@@ -82,7 +82,7 @@ export function approvalLists(R) {
 export const MACHINE_SECTIONS = [
   { title: 'Connection', rows: ['machines.label', '@reach', 'machines.enabled', 'app.launchAtLogin'] },
   { title: 'Permissions', rows: ['devices.canApprove'] },
-  { title: 'Playtests', rows: ['playtests.allowed', 'testCopies.maxPerMachine'] },
+  { title: 'Playtests', rows: ['playtests.allowed', 'playtests.scriptedCopies', 'testCopies.maxPerMachine'] },
   { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync'] },
   { title: 'Tools', rows: ['@tools'] },
   { title: 'Studio timings', note: 'Grey = same as All machines', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs'] },
@@ -106,6 +106,7 @@ const LINE = {
   'app.launchAtLogin': 'Agents reach it only while the app is running.',
   'devices.canApprove': 'Off: its window can only watch.',
   'playtests.allowed': "Agents' test copies and playtests go here.",
+  'playtests.scriptedCopies': 'Scripted test copies here at once. A 2-player test counts as 3.',
   'uploads.locked': 'Nothing is sent to Roblox while this is on.',
   'screening.enabled': 'A second opinion on every image before it goes up.',
   'screening.engine': 'The AI that judges each image, on your own login.',

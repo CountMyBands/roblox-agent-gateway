@@ -26,6 +26,7 @@ import {
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES, PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS,
   PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS, PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MESSAGE_CHARS,
+  PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS,
 } from '../src/constants/playtests.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-scripted-'));
@@ -54,8 +55,10 @@ function makeRepo(root, { units = ['Alpha', 'Beta'], serverSuites = ['Round'], c
  * Fakes for every dep. studio(target, code, datamodel) may override an
  * execute_luau answer (return undefined for the default).
  */
-function setup({ projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay } = {}) {
+function setup({ projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, machines, values, allowed } = {}) {
   const rules = createRegistry();
+  // machines(): the machines a copy may go to now (testCopies' playtestMachines); values: rule values (playtests.scriptedCopies).
+  if (values) rules.useValues(values);
   const activity = new Activity(rules);
   const calls = [];
   const touches = [];
@@ -69,7 +72,7 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
       async open(args, callCtx) {
         calls.push({ tool: 'open_test_copy', args, callCtx });
         if (open) { const r = await open(args, copyN, callCtx); if (r) return r; }
-        const target = `agent:copy${++copyN}`;
+        const target = `${args.machine ?? 'agent'}:copy${++copyN}`;
         return { ok: true, purpose: args.purpose, ...(place ? { snapshot: { place_id: 555, sha256: place().sha256 } } : {}), opened: { ok: true, status: 'connected', target_studio_id: target } };
       },
       ...(place ? { placeState: async (projectId) => { calls.push({ tool: 'placeState', projectId }); return { ok: true, ...place() }; } } : {}),
@@ -79,6 +82,7 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
       // run until it reports (playing), then close by themselves.
       playChildren: async (target) => { calls.push({ tool: 'playChildren', target }); return { ok: true, pids: children ? children(target) : (playing.get(target) ?? []) }; },
       stopPlayChildren: async (target) => { const pids = children ? children(target) : (playing.get(target) ?? []); playing.delete(target); calls.push({ tool: 'stopPlayChildren', target, pids }); return { ok: true, stopped: pids }; },
+      ...(machines ? { playtestMachines: () => machines() } : {}),
     },
   };
   const playtests = {
@@ -159,7 +163,7 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
   const sleeps = [];
   const reportDir = tmp();
   const feature = createFeature({
-    rules, activity, router: { forward: () => { throw new Error('the fake forward should be used'); } }, ...(now ? { now } : {}), ...(dataDir ? { dataDir } : {}),
+    rules, activity, router: { forward: () => { throw new Error('the fake forward should be used'); }, ...(allowed ? { playtestMachines: () => allowed() } : {}) }, ...(now ? { now } : {}), ...(dataDir ? { dataDir } : {}),
     deps: {
       testCopies, playtests, forward, closeStudio, projects, reportDir,
       // sessions(target): the play sessions the Studio list shows beside a copy (the wire meter finds its test's Studios there).
@@ -760,7 +764,7 @@ test('run_playtest async: a run that ends before any copy answers whole; async: 
   assert.equal(whole.suites.passed, 2);
   const schema = s.feature.tools[0].inputSchema.properties;
   assert.equal(schema.async.type, 'boolean');
-  assert.match(s.feature.tools[0].description, /Runs in the background: it answers at once with a run id; collect the pass\/fail JSON later with result_of \(each call waits up to 45 s\)\. When the Mac is full it waits its turn in line, so never retry\./);
+  assert.match(s.feature.tools[0].description, /Runs in the background: it answers at once with a run id; collect the pass\/fail JSON later with result_of \(each call waits up to 45 s\)\. When every playtest machine is full it waits its turn in line, so never retry\./);
 });
 
 // ------------------------------------------------------------ the line for a copy
@@ -1078,7 +1082,7 @@ test('copies: n spreads suites only over slots free now; while anyone waits in l
   const packs = s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS');
   assert.deepEqual(packs.map((e) => [e.detail.asked, e.detail.copies]), [[3, 2], [3, 1], [3, 1]]);
   assert.match(packs[0].summary, /4 suites in 2 copies, not the 3 asked, each copy's share in a Play session of its own: only 2 of 3 scripted copy slots were free$/);
-  assert.match(packs[2].summary, /4 suites in 1 copy, not the 3 asked, each copy's share in a Play session of its own: the Mac was busy \(1 waiting in line\)$/);
+  assert.match(packs[2].summary, /4 suites in 1 copy, not the 3 asked, each copy's share in a Play session of its own: the playtest machines were busy \(1 waiting in line\)$/);
 
   free = true;
   for (const go of gates.values()) go();
@@ -1091,7 +1095,7 @@ test('copies: n spreads suites only over slots free now; while anyone waits in l
   assert.equal(a3.copies.length, 1);
   assert.equal(a3.suites.passed, 4, 'every suite ran, in one copy');
   assert.equal(a3.packed, true);
-  assert.equal(a3.packed_note, 'Ran in 1 copy instead of 3 because the Mac was busy (1 waiting in line); the suites meant for each of the 3 copies still ran in a fresh Play session of their own, one after another.');
+  assert.equal(a3.packed_note, 'Ran in 1 copy instead of 3 because the playtest machines were busy (1 waiting in line); the suites meant for each of the 3 copies still ran in a fresh Play session of their own, one after another.');
   // Jungle Base keeps stateful suites apart with copies: each share got a Play session of its own (started, then stopped).
   const behindTarget = a3.copies[0].target_studio_id;
   const plays = s.calls.filter((c) => c.tool === 'start_stop_play' && c.args.target_studio_id === behindTarget).map((c) => (c.args.is_start ? 'start' : 'stop'));
@@ -1754,4 +1758,183 @@ test('run_playtest cancel: a running run has Play stopped and its copy closed on
   assert.match(decision.summary, /cancelled by the session that started it: Play stops and agent:copy1 closes$/);
   assert.equal(s.feature.summary().running, 0, 'its slot is free');
   assert.equal(s.feature.warm().length, 0, 'never kept warm');
+});
+
+// ------------------------------------------------------------ several playtest machines
+// the user 2026-12-07: "im gonna use the home pc for playtests too i got another windows laptop coming. make sure theres no
+// bugs with assigning playtests across multiple machines". Each machine with Playtests here on has its own scripted
+// slots (playtests.scriptedCopies); a copy, and all of a multi-client copy's slots, stay on one machine.
+const perMachine = (slots) => ({ machines: Object.fromEntries(Object.entries(slots).map(([m, n]) => [m, { 'playtests.scriptedCopies': n }])) });
+/** Solo copies that play until their target's gate opens (release(target), or release() for all). */
+function gated() {
+  const gates = new Map();
+  const gate = (target) => { if (!gates.has(target)) { let open; const p = new Promise((r) => { open = r; }); gates.set(target, { p, open }); } return gates.get(target); };
+  let all = false;
+  return {
+    studio: (kind, target) => (kind === 'poll' && !all ? gate(target).p.then(() => undefined) : undefined),
+    release: (target) => { if (target) gate(target).open(); else { all = true; for (const g of gates.values()) g.open(); } },
+  };
+}
+const opens = (s) => s.calls.filter((c) => c.tool === 'open_test_copy');
+const startRun = (s, args, intent) => s.feature.tools[0].handler({ project: 'Game', unit: false, ...args }, { intent }).then((r) => JSON.parse(textOf(r)));
+const answerOf = (s, run) => s.feature.tools[0].handler({ project: 'Game', result_of: run.run }, {}).then((r) => JSON.parse(textOf(r)));
+
+test('several machines: each copy goes to the machine with the most scripted slots free, none past its own playtests.scriptedCopies, and the line holds the rest', async () => {
+  const { projects } = oneProject(tmp());
+  const g = gated();
+  const s = setup({ projects, machines: () => ['agent', 'home', 'edu'], values: perMachine({ home: 2, edu: 2 }), studio: g.studio });
+  const runs = [];
+  for (let i = 0; i < 8; i++) runs.push(await startRun(s, { suites: ['Round'] }, `run ${i}`));
+  await until(() => opens(s).length === 7 && s.calls.filter((c) => c.tool === 'poll').length === 7);
+  // The Mac's 3 (the default) and each PC's 2: a tie goes to the machine listed first.
+  assert.deepEqual(opens(s).map((c) => c.args.machine), ['agent', 'agent', 'home', 'edu', 'agent', 'home', 'edu']);
+  assert.deepEqual(s.feature.summary().machines, [{ machine: 'agent', running: 3, slots: 3 }, { machine: 'home', running: 2, slots: 2 }, { machine: 'edu', running: 2, slots: 2 }]);
+  assert.equal(s.feature.summary().maxCopies, 7);
+  const hold = s.activity.list().find((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MAX_COPIES' && e.action === 'hold');
+  assert.equal(hold.summary, `run_playtest Game (${runs[7].run}) waits in line for a copy slot: agent 3 of 3, home 2 of 2, edu 2 of 2 scripted copy slots are taken, and 0 runs wait ahead`);
+  // home's first copy finishes: the run waiting takes that slot, on home.
+  g.release('home:copy3');
+  await until(() => opens(s).length === 8);
+  assert.equal(opens(s)[7].args.machine, 'home');
+  g.release();
+  await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
+  for (const run of runs) assert.equal((await answerOf(s, run)).ok, true);
+  assert.equal(s.feature.summary().running, 0);
+  assert.ok(s.feature.summary().machines.every((m) => m.running === 0));
+});
+
+test('several machines: a multi-client copy takes all its slots on one machine, waits while no single machine has them free, and never splits', async () => {
+  const { projects } = duelProject(tmp());
+  const g = gated();
+  /** @type {*} */
+  let s;
+  const atStart = [];
+  s = setup({
+    projects, machines: () => ['agent', 'home'],
+    studio: (kind, target) => { if (kind === 'multiStart') atStart.push([target, s.feature.summary().machines]); return g.studio(kind, target); },
+  });
+  const a = await startRun(s, { suites: ['Round'] }, 'solo on agent');
+  const b = await startRun(s, { suites: ['Round'] }, 'solo on home');
+  await until(() => s.calls.filter((c) => c.tool === 'poll').length === 2);
+  assert.deepEqual(opens(s).map((c) => c.args.machine), ['agent', 'home']);
+  // 4 slots are free across the two, but neither has 3: the two-player run waits.
+  const duel = await startRun(s, { suites: ['Duel'] }, 'duel');
+  await until(() => s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS' && e.action === 'hold'));
+  assert.match(s.activity.list().find((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS').summary, /waits in line for 3 copy slots on one machine .*: agent 1 of 3, home 1 of 3 scripted copy slots are taken/);
+  assert.equal(opens(s).length, 2);
+  g.release('home:copy2');
+  await until(() => s.calls.some((c) => c.tool === 'multiStart'));
+  // home emptied first: the whole test goes there, its 3 slots on home.
+  assert.equal(atStart[0][0], 'home:copy3');
+  assert.deepEqual(atStart[0][1], [{ machine: 'agent', running: 1, slots: 3 }, { machine: 'home', running: 3, slots: 3 }]);
+  g.release();
+  await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
+  for (const run of [a, b, duel]) assert.equal((await answerOf(s, run)).ok, true);
+  assert.equal(s.feature.summary().running, 0);
+});
+
+test('several machines: with no machine of 3 slots, a two-player test takes every slot of one machine (the most any has)', async () => {
+  const { projects } = duelProject(tmp());
+  /** @type {*} */
+  let s;
+  const atStart = [];
+  s = setup({ projects, machines: () => ['agent', 'home'], values: perMachine({ agent: 2, home: 2 }), studio: (kind, target) => { if (kind === 'multiStart') atStart.push([target, s.feature.summary().machines]); } });
+  const { value } = await s.run({ project: 'Game', suites: ['Duel'], unit: false });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.deepEqual(atStart, [['agent:copy1', [{ machine: 'agent', running: 2, slots: 2 }, { machine: 'home', running: 0, slots: 2 }]]]);
+  assert.equal(s.feature.summary().running, 0);
+});
+
+test('several machines: a warm copy is reused only on its own machine, never once that machine stops taking playtests', async () => {
+  const { projects } = oneProject(tmp());
+  let here = ['agent', 'home'];
+  const s = setup({ projects, machines: () => here, place: () => ({ sha256: 'aaa' }) });
+  const first = (await s.run({ project: 'Game' })).value;
+  assert.deepEqual(first.kept_warm, ['agent:copy1']);
+  assert.deepEqual(s.feature.warm().map((w) => [w.target, w.machine]), [['agent:copy1', 'agent']]);
+  const second = (await s.run({ project: 'Game' })).value;
+  assert.equal(second.copies[0].warm, 'reused');
+  assert.deepEqual(s.feature.summary().machines.map((m) => [m.machine, m.running]), [['agent', 1], ['home', 0]], 'the warm copy keeps its slot on agent');
+  // agent drops (or Playtests here goes off there): its warm copy is not reused; the next run gets a fresh copy on home.
+  here = ['home'];
+  const third = (await s.run({ project: 'Game' })).value;
+  assert.equal(third.ok, true);
+  assert.equal(third.copies[0].warm, undefined);
+  assert.equal(third.copies[0].target_studio_id, 'home:copy2');
+  assert.equal(opens(s)[1].args.machine, 'home');
+  await s.feature.stop();
+});
+
+test('several machines: a machine that leaves mid-run keeps no warm copy and takes no one from the line; the runs waiting go to the machines left', async () => {
+  const { projects } = oneProject(tmp());
+  const g = gated();
+  let here = ['agent', 'home'];
+  const s = setup({ projects, machines: () => here, values: perMachine({ agent: 1, home: 1 }), place: () => ({ sha256: 'aaa' }), studio: g.studio });
+  const a = await startRun(s, { suites: ['Round'] }, 'a');
+  const b = await startRun(s, { suites: ['Round'] }, 'b');
+  await until(() => s.calls.filter((c) => c.tool === 'poll').length === 2);
+  const c = await startRun(s, { suites: ['Round'] }, 'c');
+  await until(() => s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MAX_COPIES' && e.action === 'hold'));
+  here = ['agent'];
+  g.release('home:copy2');
+  await until(() => s.closed.includes('home:copy2'));
+  const closing = s.activity.list().find((e) => e.action === 'close' && e.studio === 'home:copy2');
+  assert.match(closing.summary, /not kept warm: 'home' no longer takes playtests/);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(opens(s).length, 2, "the run waiting did not go to home's freed slot");
+  // agent's copy goes on to the run waiting (same game): no close and reopen.
+  g.release('agent:copy1');
+  await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
+  for (const run of [a, b, c]) assert.equal((await answerOf(s, run)).ok, true);
+  assert.equal((await answerOf(s, c)).copies[0].target_studio_id, 'agent:copy1');
+  assert.equal(opens(s).length, 2);
+  await s.feature.stop();
+});
+
+test('several machines: while no machine can take a copy the line waits; a machine that joins takes it; past PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS each run is told why', async () => {
+  const { projects } = oneProject(tmp());
+  let t = Date.parse('2026-12-07T12:00:00Z');
+  let here = [];
+  const s = setup({
+    projects, now: () => t, machines: () => here, allowed: () => ['home'],
+    open: (args) => (args.machine ? undefined : { ok: false, error: "No machine that allows playtests can take a test copy right now: 'home' is not connected." }),
+  });
+  const run = await startRun(s, { suites: ['Round'] }, 'waits for home');
+  await until(() => s.activity.list().some((e) => e.action === 'hold'));
+  assert.match(s.activity.list().find((e) => e.action === 'hold').summary, /waits in line for a copy slot: no machine with Playtests here on can take a copy now, and 0 runs wait ahead/);
+  assert.equal(opens(s).length, 0);
+  // home connects: the line looks again (its recheck, or machinesChanged) and the run opens its copy there.
+  here = ['home'];
+  s.feature.machinesChanged();
+  await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
+  assert.equal((await answerOf(s, run)).ok, true);
+  assert.equal(opens(s)[0].args.machine, 'home');
+
+  // Gone again, for longer than the wait: the run goes on to open its copy, which says why.
+  here = [];
+  const late = await startRun(s, { suites: ['Round'] }, 'home stays down');
+  await until(() => s.activity.list().filter((e) => e.action === 'hold').length === 2);
+  t += PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS;
+  s.feature.machinesChanged();
+  await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
+  const answer = await answerOf(s, late);
+  assert.equal(answer.ok, false);
+  assert.match(JSON.stringify(answer), /'home' is not connected/);
+  assert.equal(opens(s)[1].args.machine, undefined, 'open() picked, and refused');
+  assert.ok(s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS'));
+  assert.equal(s.feature.summary().running, 0);
+});
+
+test('several machines: with Playtests here off everywhere a run is refused at once, never sent to the hub', async () => {
+  const { projects } = oneProject(tmp());
+  const s = setup({
+    projects, machines: () => [], allowed: () => [],
+    open: (args) => (args.machine ? undefined : { ok: false, error: 'No machine has Playtests here on, so no test copy was opened.' }),
+  });
+  const { value } = await s.run({ project: 'Game', suites: ['Round'] });
+  assert.equal(value.ok, false);
+  assert.match(JSON.stringify(value), /No machine has Playtests here on/);
+  assert.ok(!s.activity.list().some((e) => e.action === 'hold'), 'no wait in line');
+  assert.equal(opens(s).length, 1);
+  assert.equal(opens(s)[0].args.machine, undefined);
 });

@@ -21,25 +21,19 @@ const allow = (...ids) => Object.fromEntries(ids.map((id) => [id, { 'playtests.a
 const pick = (r, o = {}) => pickPlaytestMachines({ rules: r, machines: MACHINES, hub: 'win', ...o });
 const said = (r, init) => new Decision(r, init).forAgent();
 
-test('with no machine allowed, the hub plays and a named machine is not refused (v2 with no playtest machine)', () => {
+test('with no machine allowed, nothing plays, the hub included, and a named machine is refused too (PLAYTESTS_HUB_WHEN_NONE_ALLOWED off, the user 2026-12-07)', () => {
   const r = rules();
-  assert.deepEqual(pick(r), { mode: 'hub', candidates: ['win'], skipped: [] });
-  assert.deepEqual(pick(r, { asked: 'igloo' }).candidates, ['igloo']);
-  // v2 checks room and sign-in there, not the connection
-  const busy = rules({ machines: { win: { 'testCopies.maxPerMachine': 1 } } });
-  assert.deepEqual(pick(busy, { machines: [up('win', { state: 'down' }), up('agent')] }).candidates, ['win']);
-  const full = pick(busy, { machines: [up('win', { copies: 1 }), up('agent')] });
-  assert.deepEqual(full.candidates, []);
-  assert.equal(full.refusal.rule, 'testCopies.maxPerMachine');
-  assert.equal(full.refusal.action, 'refuse');
-  assert.match(said(busy, full.refusal), /'win' already has 1 test copies open, its limit/);
-});
-
-test('with nothing allowed and no hub, every copy is refused naming the constant', () => {
-  const r = rules();
-  const p = pick(r, { hub: null });
-  assert.equal(p.refusal.constant, 'playtests.PLAYTESTS_HUB_WHEN_NONE_ALLOWED');
-  assert.match(said(r, p.refusal), /No machine allows playtests.*\(fixed in code: playtests\.PLAYTESTS_HUB_WHEN_NONE_ALLOWED\)/);
+  for (const asked of [undefined, 'win', 'igloo']) {
+    const p = pick(r, { asked });
+    assert.equal(p.mode, 'hub');
+    assert.deepEqual(p.candidates, []);
+    assert.equal(p.refusal.constant, 'playtests.PLAYTESTS_HUB_WHEN_NONE_ALLOWED');
+    assert.equal(p.refusal.action, 'refuse');
+    assert.equal(said(r, p.refusal), 'No machine has Playtests here on, so no test copy was opened. Tell the user to turn on Playtests here for a machine (Settings > Devices), or report the test as untested. (fixed in code: playtests.PLAYTESTS_HUB_WHEN_NONE_ALLOWED)');
+  }
+  assert.equal(pick(r, { hub: null }).refusal.constant, 'playtests.PLAYTESTS_HUB_WHEN_NONE_ALLOWED');
+  // The hub plays when the user turns Playtests here on for it, as for any machine.
+  assert.deepEqual(pick(rules({ machines: allow('win') })).candidates, ['win']);
 });
 
 test("the user's import (agent allowed) sends every copy to agent and refuses the hub and other PCs", () => {
@@ -56,8 +50,10 @@ test("the user's import (agent allowed) sends every copy to agent and refuses th
   assert.deepEqual(down.candidates, []);
   assert.equal(down.refusal.constant, 'playtests.PLAYTESTS_HUB_WHEN_ALLOWED_DOWN');
   assert.match(said(r, down.refusal), /^'agent' allows playtests but is not connected right now\. .*Do not playtest on 'win' or any other machine\./);
-  // allowed but turned off: none allowed, so the hub plays, as v2 does with a disabled playtest machine
-  assert.deepEqual(pick(r, { machines: [up('win'), up('agent', { enabled: false, state: 'disabled' })] }).candidates, ['win']);
+  // allowed but turned off: none allowed, and the hub never steps in (PLAYTESTS_HUB_WHEN_NONE_ALLOWED off)
+  const off = pick(r, { machines: [up('win'), up('agent', { enabled: false, state: 'disabled' })] });
+  assert.deepEqual(off.candidates, []);
+  assert.equal(off.refusal.constant, 'playtests.PLAYTESTS_HUB_WHEN_NONE_ALLOWED');
 });
 
 test('several allowed machines: only usable ones are candidates, fewest copies then shortest queue first', () => {
@@ -128,6 +124,7 @@ test("a machine whose tool switches turn open_test_copy off never takes a copy, 
   const named = pick(r, { asked: 'agent' });
   assert.equal(named.refusal.rule, 'tools.disabled');
   assert.match(named.refusal.summary, /'agent' has open_test_copy turned off/);
-  const everywhere = rules({ global: { 'tools.disabled': ['open_test_copy'] } });
-  assert.equal(pick(everywhere).refusal.rule, 'tools.disabled', 'off everywhere: not even the hub');
+  const everywhere = rules({ global: { 'tools.disabled': ['open_test_copy'] }, machines: allow('agent', 'igloo') });
+  assert.deepEqual(pick(everywhere).skipped.map((x) => x.decision.rule), ['tools.disabled', 'tools.disabled'], 'off everywhere: no machine takes one');
+  assert.equal(pick(everywhere).refusal.rule, 'playtests.allowed');
 });

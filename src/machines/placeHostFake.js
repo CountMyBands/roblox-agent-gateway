@@ -315,8 +315,8 @@ export class FakePlaceHost {
   /** @param {number} pid @param {{file?: string|null}} [o] */
   async stopStudio(pid, { file = null } = {}) {
     this.#maybeFail('stopStudio');
-    // As on a Mac (STUDIO_CLOSE_ENDS_PLAY_CHILDREN): its test server and clients end first.
-    if (this.os === 'mac') await this.stopProcesses(await this.playChildren(pid));
+    // As on a Mac or Windows PC (STUDIO_CLOSE_ENDS_PLAY_CHILDREN): its test server and clients end first.
+    await this.stopProcesses(await this.playChildren(pid));
     this.stops.push({ pid, file });
     const proc = this.processes.get(pid);
     this.processes.delete(pid);

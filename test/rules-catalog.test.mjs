@@ -52,7 +52,7 @@ test('settings that only exist on a machine have no global value', () => {
   const machineOnly = r.list().filter((x) => !x.scopes.includes('global')).map((x) => x.id).sort();
   assert.deepEqual(machineOnly, [
     'app.launchAtLogin', 'devices.canApprove', 'machines.enabled', 'machines.label', 'machines.os',
-    'playtests.allowed', 'rojo.mayHost', 'rojo.maySync', 'testCopies.maxPerMachine',
+    'playtests.allowed', 'playtests.scriptedCopies', 'rojo.mayHost', 'rojo.maySync', 'testCopies.maxPerMachine',
   ]);
   assert.throws(() => r.useValues({ global: { 'machines.label': 'PC' } }), /per global/);
 });

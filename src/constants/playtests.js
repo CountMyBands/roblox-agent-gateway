@@ -428,6 +428,27 @@ export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES = 2;
 export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS = 2;
 
 /**
+ * How often runs waiting in line for a scripted copy slot look again for a machine (ms), besides whenever a slot
+ * frees: a machine may join, reconnect, sign back in, or get Playtests here or more slots turned on.
+ *
+ * Why: slots are per machine (playtests.scriptedCopies) and only a freed slot moved the line, so a machine that came
+ *   back while every run waited went unused until some other copy closed (multi-machine playtests, 2026-12-07).
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS = 15_000;
+
+/**
+ * How long runs wait in line while no machine can take a scripted copy (ms), though some machine has Playtests here
+ * on: it is down, signed out or has open_test_copy off. Past this each goes on to open its copy, which refuses with the
+ * reason. With Playtests here off everywhere they are refused at once (PLAYTESTS_HUB_WHEN_NONE_ALLOWED).
+ *
+ * Why: a Mac or PC dropping for a minute (a reconnect, a gateway update) must not fail every run in line; one that
+ *   stays down must not hold them for good either.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS = 120_000;
+
+/**
  * The line in a suite module that asks for clients, as a regular expression over the module's source; its group is
  * the number. A Luau comment, so the module itself is unchanged: `-- clients = 2` in either half of the suite.
  *
@@ -1211,20 +1232,24 @@ export const PLAYTESTS_TRANSITION_TIMEOUT_MS = 300000;
 /**
  * Hub plays when no machine allows playtests.
  *
- * Why: Until a machine allows playtests, test copies go to the hub, or to a machine the agent names, so a one-PC setup works out of the box.
- * Same for everyone: with no playtest machine chosen, the hub is the only place a test can run, so one-PC setups just work.
- * v2: server.js:1023-1027 (no playtestMachine: the hub); lib/test-copies.js:256-258 (with the hub as tester, a named machine is not refused)
- * Applies to: open_test_copy, run_playtest
+ * Why: Playtests go only to machines with "Playtests here" on; with it off everywhere, no test copy opens anywhere,
+ * the hub included, because the hub and Second PC are people's own machines (the user 2026-12-07: "never the hub or
+ * Second PC unless I turn it on"). To play on the hub, turn "Playtests here" on for it.
+ * Same for everyone: a machine plays only when its owner turned "Playtests here" on for it, so nobody's own PC is
+ * picked by default.
+ * v2: server.js:1023-1027 (no playtestMachine: the hub; v3 no longer does this)
+ * Learned from: the user 2026-12-07 (multi-machine playtests)
+ * Applies to: open_test_copy, run_playtest, wait_for_playtest
  * Agents are told: PLAYTESTS_HUB_WHEN_NONE_ALLOWED_TEXT.
- * Was the rule playtests.hubWhenNoneAllowed (a setting until 2026-12-04).
+ * Was the rule playtests.hubWhenNoneAllowed (a setting until 2026-12-04; true until 2026-12-07).
  */
-export const PLAYTESTS_HUB_WHEN_NONE_ALLOWED = true;
+export const PLAYTESTS_HUB_WHEN_NONE_ALLOWED = false;
 
 /**
  * What agents are told when PLAYTESTS_HUB_WHEN_NONE_ALLOWED acts; {placeholders} are filled in at runtime.
  * Was the agentText of the rule playtests.hubWhenNoneAllowed.
  */
-export const PLAYTESTS_HUB_WHEN_NONE_ALLOWED_TEXT = 'No machine allows playtests, so no test copy was opened. Tell the user to turn on Allow playtests for a machine, or report the test as untested.';
+export const PLAYTESTS_HUB_WHEN_NONE_ALLOWED_TEXT = 'No machine has Playtests here on, so no test copy was opened. Tell the user to turn on Playtests here for a machine (Settings > Devices), or report the test as untested.';
 
 /**
  * Use the hub while no allowed machine can play.
@@ -1260,10 +1285,12 @@ export const PLAYTESTS_HUB_WHEN_ALLOWED_DOWN_TEXT = "'{machine}' allows playtest
 export const PLAYTESTS_QUEUE_ENFORCED = false;
 
 /**
- * Scripted test copies at once.
+ * Scripted test copies at once, the default for each machine and the most copies one run spreads over.
  *
  * Why: Suites spread over parallel copies finish sooner, but each copy is a full Studio on the playtest machine.
- * Same for everyone: the scripted runner's own spread; how many copies a machine takes is Test copies at once.
+ * Each machine with Playtests here on has its own slots, the rule playtests.scriptedCopies ("Scripted test copies at
+ * once", default this); this value is its fallback and the most copies one run asks for (the copies argument).
+ * Same for everyone: the scripted runner's own spread; how many copies a machine takes is playtests.scriptedCopies.
  * v2: lib/scripted-playtests.js:29,524 (scriptedPlaytests.maxCopies; schema maximum 3)
  * Learned from: 1a76bfc
  * Applies to: run_playtest

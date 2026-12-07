@@ -719,7 +719,8 @@ export const TEST_COPIES_PICK_SIGN_IN_WAIT_MS = 2_000;
 
 /**
  * Copies waiting for room on a full machine take it in the order they asked: a newcomer queues behind anyone waiting
- * and never takes room that frees ahead of them.
+ * for the same room and never takes room that frees ahead of them. A copy asked for one machine waits only behind
+ * those asking for that machine or for any; a full Mac never holds a copy that run_playtest sends to another machine.
  *
  * Why: every waiter looked again whenever a copy closed, so whoever looked first won; runs retried in a busy loop and
  *   about 120 run_playtest calls a day failed after the 60 s wait while others jumped ahead (2026-12-06). run_playtest

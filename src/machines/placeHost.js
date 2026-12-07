@@ -45,12 +45,12 @@ import { createMacHost } from './hosts/mac.js';
  * @property {(spec: PlaceSpec, o: {background: boolean}) => Promise<{pid: number|null}>} launch
  *   starts Studio on the place; background: never take the front (Mac open -g)
  * @property {(pid: number, o?: {file?: string|null}) => Promise<void>} stopStudio
- *   ends the process and waits until it is gone; with a test-copy file, deletes it and its .lock too. On a Mac the
- *   Studios it started (a multi-client test's server and clients) end first (STUDIO_CLOSE_ENDS_PLAY_CHILDREN)
+ *   ends the process and waits until it is gone; with a test-copy file, deletes it and its .lock too. The Studios it
+ *   started (a multi-client test's server and clients) end first (STUDIO_CLOSE_ENDS_PLAY_CHILDREN), on a Mac or Windows PC
  * @property {(pid: number) => Promise<number[]>} [playChildren]
- *   the Studio processes a Studio started (a multi-client test's server and its clients), deepest first (Mac)
+ *   the Studio processes a Studio started (a multi-client test's server and its clients), deepest first (Mac, Windows)
  * @property {(pids: number[]) => Promise<void>} [stopProcesses]
- *   ends those processes and waits until they are gone (Mac)
+ *   ends those processes and waits until they are gone (Mac, Windows)
  * @property {(name: string, bytes: Buffer) => Promise<{path: string}>} writePlace
  *   writes a place file into the machine's test-copy folder and answers its path there
  * @property {() => Promise<string>} scanSignIn

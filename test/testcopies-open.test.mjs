@@ -484,6 +484,32 @@ test('room is first come first served: run_playtest waits until room frees (no 6
   assert.equal(s.tc.copies.waitingForRoom(), 0);
 });
 
+test('several machines: a copy asked for one machine waits only behind copies that want the same room; a full Mac never holds one for a Windows PC (the user 2026-12-07)', async () => {
+  const s = await setup({
+    machines: [{ id: 'win' }, { id: 'agent', os: 'mac', remote: true }, { id: 'home', os: 'windows', remote: true }],
+    values: { machines: { agent: { 'playtests.allowed': true, 'testCopies.maxPerMachine': 1 }, home: { 'playtests.allowed': true } } },
+  });
+  assert.deepEqual(s.tc.copies.playtestMachines(), ['agent', 'home'], 'the hub and machines without Playtests here never take run_playtest slots');
+  const mac = s.hosts.get('agent');
+  const holder = mac.addProcess({ file: '/Users/tester/.rag/places/other-20261207-110000.v3.rbxl' }, 60);
+  const places = [];
+  const forMac = s.tc.copies.open({ project: 'harbor', purpose: 'mac run', machine: 'agent' }, { room: { waitMs: Infinity, onWait: (at) => places.push(at.position) } });
+  await s.clock.sleep(1_000);
+  assert.equal(s.tc.copies.waitingForRoom(), 1);
+  const forHome = await s.tc.copies.open({ project: 'harbor', purpose: 'home run', machine: 'home' }, { room: { waitMs: Infinity } });
+  assert.equal(forHome.ok, true, JSON.stringify(forHome));
+  assert.equal(forHome.machine, 'home');
+  assert.ok(forHome.opened.target_studio_id.startsWith('home:'));
+  // One that may go anywhere still waits behind the Mac's: it could take the room that frees there.
+  const anywhere = s.tc.copies.open({ project: 'harbor', purpose: 'any' }, { room: { waitMs: Infinity } });
+  void s.clock.sleep(10_000).then(() => mac.stopStudio(holder));
+  const m = await forMac;
+  assert.equal(m.ok, true, JSON.stringify(m));
+  assert.equal(m.machine, 'agent');
+  assert.deepEqual([...new Set(places)], [1], 'first in its own line all along');
+  assert.equal((await anywhere).ok, true);
+});
+
 test('an open_test_copy behind others in line is told so when its wait runs out', async () => {
   const s = await setup(CAP(1));
   const host = s.hosts.get('agent');
@@ -559,8 +585,17 @@ test('a copy closed with close_studio is ended, its file deleted, and it leaves 
   assert.equal(s.launch.launcher.openedAs(id).outcome, 'closed');
 });
 
-test('a copy on the hub (no machine allows playtests) is built and opened in the data folder', async () => {
+test('with Playtests here off everywhere no copy opens, the hub included (PLAYTESTS_HUB_WHEN_NONE_ALLOWED off, the user 2026-12-07)', async () => {
   const s = await setup({ values: {} });
+  const r = await s.open({ project: 'harbor' });
+  assert.equal(r.ok, false);
+  assert.match(String(r.error), /^No machine has Playtests here on, so no test copy was opened\./);
+  assert.deepEqual(s.tc.copies.list(), []);
+  assert.deepEqual(s.tc.copies.playtestMachines(), [], 'run_playtest has no machine for its slots');
+});
+
+test('a copy on the hub (the user turned Playtests here on for it) is built and opened in the data folder', async () => {
+  const s = await setup({ values: { machines: { win: { 'playtests.allowed': true } } } });
   const r = await s.open({ project: 'harbor' }, { rawArgs: { intent: 'hub run' } });
   assert.equal(r.machine, 'win');
   assert.ok(r.file.startsWith(path.join(s.dataDir, 'places', 'copies')));
@@ -631,7 +666,7 @@ test('G11: a copy of an old place_file is not pruned at once, and a hub copy sti
   assert.equal(kept.length, TEST_COPIES_KEEP_ON_HUB + 1, 'pruned to the limit, plus the built copy the registry still lists');
 
   // A copy open on the hub keeps its file however many newer copies are made.
-  const hub = await setup({ values: {} });
+  const hub = await setup({ values: { machines: { win: { 'playtests.allowed': true } } } });
   const open = await hub.open({ project: 'harbor', place_file: src });
   assert.equal(open.machine, 'win');
   const hubDir = path.join(hub.dataDir, 'places', 'copies');

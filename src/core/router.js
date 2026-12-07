@@ -31,7 +31,7 @@ import {
   HEALTH_FORWARD_TIMEOUT_MAX_MS, HEALTH_LIST_TIMEOUT_MS, HEALTH_LONG_CALL_TIMEOUT_MS, HEALTH_LONG_RUNNING_TOOLS, HEALTH_NEVER_RETRY_TIMED_OUT_CALLS, HEALTH_PING_TIMEOUT_MS, HEALTH_PROBE_TOOLS,
   HEALTH_RETRY_AFTER_TRANSPORT_FAILURE,
 } from '../constants/health.js';
-import { PLAYTESTS_TRANSITION_SPARES_BACKEND, PLAYTESTS_TRANSITION_TIMEOUT_MS, PLAYTESTS_TRANSITION_TOOLS } from '../constants/playtests.js';
+import { PLAYTESTS_HUB_WHEN_NONE_ALLOWED, PLAYTESTS_TRANSITION_SPARES_BACKEND, PLAYTESTS_TRANSITION_TIMEOUT_MS, PLAYTESTS_TRANSITION_TOOLS } from '../constants/playtests.js';
 import {
   APP_UPDATE_HOLDS_INTENT_CHARS, APP_UPDATE_HOLDS_LIST_MAX, APP_UPDATE_LETS_COLLECTS_THROUGH, APP_UPDATE_HOLDS_TOOLS, APP_UPDATE_HOLDS_TOOLS_TEXT, APP_UPDATE_DRAIN, APP_UPDATE_PENDING_TTL_MS, APP_UPDATE_WAITS_FOR_PLAYTESTS,
 } from '../constants/app.js';
@@ -168,14 +168,14 @@ export class Router {
 
   /**
    * Whether agents playtest on this machine ("Playtests here", playtests.allowed, which
-   * playtests.autoPick was merged into): with it on somewhere, only there; off
-   * everywhere, the hub (PLAYTESTS_HUB_WHEN_NONE_ALLOWED). wait_for_playtest picks
+   * playtests.autoPick was merged into): only where it is on; off everywhere, nowhere
+   * (PLAYTESTS_HUB_WHEN_NONE_ALLOWED; the hub only with that constant on). wait_for_playtest picks
    * Studios only here, and list_roblox_studios marks the rest autoPick: false.
    * @param {string} machine
    */
   playtestsHere(machine) {
     const on = this.playtestMachines();
-    return on.length ? on.includes(machine) : machine === this.hub();
+    return on.length ? on.includes(machine) : PLAYTESTS_HUB_WHEN_NONE_ALLOWED && machine === this.hub();
   }
 
   /**

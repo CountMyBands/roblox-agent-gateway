@@ -14,23 +14,33 @@
 //     reads stdin only through $input. Its console host keeps its own reader
 //     on a redirected stdin, and [Console]::OpenStandardInput() or
 //     [Console]::In compete with it and stall past the first few KB.
+//   - A multi-client test's server and clients are Studios the copy's Studio
+//     started: found by ParentProcessId (each made after its parent, so a
+//     reused pid is never taken for a child) and ended before the copy, as on
+//     a Mac (STUDIO_CLOSE_ENDS_PLAY_CHILDREN). Stop-Process never ends a
+//     process's children by itself.
+//   - Studio's per-account settings (the MCP server switch) are read and
+//     written over ssh too, so a PC that signs into a new account gets it on.
 // v2: lib/place-hosts.js:124-176, 279-284, 318-336, 375-443.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { RECORDINGS_CAPTURE_FOLDER_WINDOWS } from '../../constants/capture.js';
 import {
-  STUDIO_HOST_CAPTURE_READ_TIMEOUT_MS, STUDIO_HOST_POWERSHELL_ARGS, STUDIO_HOST_POWERSHELL_LOCAL, STUDIO_HOST_POWERSHELL_REMOTE,
+  STUDIO_CLOSE_ENDS_PLAY_CHILDREN, STUDIO_HOST_CAPTURE_READ_TIMEOUT_MS, STUDIO_HOST_POWERSHELL_ARGS, STUDIO_HOST_POWERSHELL_LOCAL, STUDIO_HOST_POWERSHELL_REMOTE,
   STUDIO_HOST_LOG_OPEN_PLACE_PATTERN, STUDIO_HOST_LOG_PROCESS_SLACK_SECONDS, STUDIO_HOST_NOBODY_LOGGED_IN_MESSAGE, STUDIO_HOST_REMOTE_TASK_HOLD_SECONDS, STUDIO_HOST_REMOTE_TASK_PREFIX, STUDIO_HOST_SIGN_IN_LINE_CHARS,
   STUDIO_HOST_SIGN_IN_LINES, STUDIO_HOST_SIGN_IN_LOG_NAME, STUDIO_HOST_STOP_POLL_MS, STUDIO_HOST_STOP_SETTLE_MS, STUDIO_HOST_WINDOWS_LOCAL_APP_DATA,
   STUDIO_HOST_WINDOWS_NOT_INSTALLED_MESSAGE, STUDIO_HOST_WINDOWS_STOP_WAIT_MS, STUDIO_LAUNCH_WINDOWS_VIA_WMI, STUDIO_PATHS_WINDOWS_STUDIO_REGISTRY_KEY,
   STUDIO_PROCESS_NAMES,
 } from '../../constants/launches.js';
-import { SIGN_IN_ASSISTANT_SETTINGS_FOLDERS, SIGN_IN_LOG_FOLDERS, SIGN_IN_LOGS_TO_SCAN, SIGN_IN_PATTERNS_DIALOG, SIGN_IN_PATTERNS_SUCCESS } from '../../constants/signIn.js';
+import {
+  SIGN_IN_ACCOUNT_LOG_HEAD_BYTES, SIGN_IN_ACCOUNT_PATTERN, SIGN_IN_ASSISTANT_SETTINGS_BACKUP_SUFFIX, SIGN_IN_ASSISTANT_SETTINGS_FOLDERS, SIGN_IN_LOG_FOLDERS,
+  SIGN_IN_LOGS_TO_SCAN, SIGN_IN_PATTERNS_DIALOG, SIGN_IN_PATTERNS_SUCCESS,
+} from '../../constants/signIn.js';
 import { TEST_COPIES_DELIVER_STALL_MS, TEST_COPIES_DELIVER_TIMEOUT_MS, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS, TEST_COPIES_MACHINE_FOLDER_WINDOWS } from '../../constants/testCopies.js';
 import {
-  MARK, base64Lines, below, captureSegments, checkLaunchFile, checkPid, checkPlaceName, commands, encodePowerShell, extractResult,
-  placeFromCommandLine, protocolLaunch, psDecode, readLocalAccount, sshVia, writeLocalSettings, writtenPlace,
+  MARK, base64Lines, below, captureSegments, checkLaunchFile, checkPid, checkPlaceName, checkUserId, commands, encodePowerShell, extractResult,
+  placeFromCommandLine, protocolLaunch, psDecode, readLocalAccount, saidTrue, sshVia, userIdIn, writeLocalSettings, writtenPlace,
 } from './common.js';
 import { isTestCopyFile } from '../placeHost.js';
 
@@ -134,6 +144,105 @@ for($i=0;$i -lt ${POLLS} -and (Get-Process -Id ${p});$i++){Start-Sleep -Millisec
 $gone=-not (Get-Process -Id ${p})
 if($gone){Start-Sleep -Milliseconds ${STUDIO_HOST_STOP_SETTLE_MS}}${remove}
 '${MARK}'+(ConvertTo-Json -Compress -InputObject @{ok=$gone})`;
+}
+
+/**
+ * Stop-Process -Force on several processes, then wait until every one is gone.
+ * @param {number[]} pids
+ */
+export function psStopAll(pids) {
+  const list = pids.map(checkPid).join(',');
+  return `$ErrorActionPreference='SilentlyContinue'
+$ids=@(${list})
+Stop-Process -Id $ids -Force
+for($i=0;$i -lt ${POLLS} -and (Get-Process -Id $ids);$i++){Start-Sleep -Milliseconds ${STUDIO_HOST_STOP_POLL_MS}}
+$gone=-not (Get-Process -Id $ids)
+if($gone){Start-Sleep -Milliseconds ${STUDIO_HOST_STOP_SETTLE_MS}}
+'${MARK}'+(ConvertTo-Json -Compress -InputObject @{ok=$gone})`;
+}
+
+/** Every process's pid, parent pid, whether it is a Studio, and when it started (ms since 1970, this PC's clock). */
+export const psProcessTree = () => `$ErrorActionPreference='SilentlyContinue'
+$r=@(Get-CimInstance Win32_Process|%{@{pid=[int]$_.ProcessId;ppid=[int]$_.ParentProcessId;studio=($_.Name -eq '${STUDIO_PROCESS}.exe');at=$(if($_.CreationDate){[long]([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()}else{0})}})
+'${MARK}'+(ConvertTo-Json -Compress -InputObject $r)`;
+
+/**
+ * The Studios a Studio started, from psProcessTree's answer: every Studio below it (a multi-client test's server, and
+ * the clients the server starts), deepest first. A process counts as a child only if it started after its parent:
+ * Windows reuses pids, and a process whose parent died keeps the old ParentProcessId. Other children are left alone.
+ * @param {string} stdout @param {number} pid @returns {number[]}
+ */
+export function parseWindowsPlayChildren(stdout, pid) {
+  const raw = extractResult(stdout);
+  const list = (Array.isArray(raw) ? raw : raw ? [raw] : []).map((/** @type {*} */ p) => ({ pid: Number(p.pid), ppid: Number(p.ppid), studio: p.studio === true, at: Number(p.at) || 0 }));
+  const at = new Map(list.map((p) => [p.pid, p.at]));
+  /** @type {Map<number, typeof list>} */
+  const byParent = new Map();
+  for (const p of list) byParent.set(p.ppid, [...(byParent.get(p.ppid) ?? []), p]);
+  /** @type {number[]} */
+  const out = [];
+  const seen = new Set([pid]);
+  const walk = (/** @type {number} */ parent) => {
+    for (const child of byParent.get(parent) ?? []) {
+      if (seen.has(child.pid) || !child.studio || child.at < (at.get(parent) ?? 0)) continue;
+      seen.add(child.pid);
+      walk(child.pid);
+      out.push(child.pid);
+    }
+  };
+  walk(pid);
+  return out;
+}
+
+/**
+ * The Roblox account the newest Studio logs name and its AssistantSettings file, as JSON: {userId, log, settings64}
+ * (the file's bytes as base64, so no console encoding touches them). Logs are read shared: Studio holds them open.
+ */
+export const psStudioAccount = () => `$ErrorActionPreference='SilentlyContinue'
+$d=Join-Path $env:LOCALAPPDATA '${psLiteral(LOGS_BELOW)}'
+$s=Join-Path $env:LOCALAPPDATA '${psLiteral(SETTINGS_BELOW)}'
+$r=@{userId=$null;log=$null;settings64=$null}
+foreach($f in @(Get-ChildItem -LiteralPath $d -File|?{$_.Name -match '${psLiteral(STUDIO_HOST_SIGN_IN_LOG_NAME)}'}|Sort-Object LastWriteTime -Descending|Select-Object -First ${SIGN_IN_LOGS_TO_SCAN})){
+$h=[IO.File]::Open($f.FullName,'Open','Read','ReadWrite,Delete')
+if(-not $h){continue}
+try{$b=New-Object byte[] ${SIGN_IN_ACCOUNT_LOG_HEAD_BYTES};$n=$h.Read($b,0,$b.Length)}finally{$h.Close()}
+$m=[regex]::Matches([Text.Encoding]::UTF8.GetString($b,0,$n),'${psLiteral(SIGN_IN_ACCOUNT_PATTERN)}')
+if($m.Count -eq 0){continue}
+$r.userId=$m[$m.Count-1].Value;$r.log=$f.Name
+break}
+'${MARK}'+(ConvertTo-Json -Compress -InputObject $r)`;
+
+/**
+ * An account's AssistantSettings file, base64: what psStudioAccount found it to be.
+ * @param {string} userId
+ */
+export const psAssistantSettingsRead = (userId) => `$ErrorActionPreference='SilentlyContinue'
+$p=Join-Path (Join-Path $env:LOCALAPPDATA '${psLiteral(SETTINGS_BELOW)}') '${checkUserId(userId)}.json'
+'${MARK}'+(ConvertTo-Json -Compress -InputObject @{settings64=$(if(Test-Path -LiteralPath $p -PathType Leaf){[Convert]::ToBase64String([IO.File]::ReadAllBytes($p))}else{$null})})`;
+
+/**
+ * An account's Assistant settings come in on stdin as base64 lines: the old file is copied beside it first, then the
+ * new one replaces it in one move.
+ * @param {string} userId
+ */
+export const psAssistantSettingsWrite = (userId) => `$ErrorActionPreference='Stop'
+$d=Join-Path $env:LOCALAPPDATA '${psLiteral(SETTINGS_BELOW)}'
+New-Item -ItemType Directory -Force -Path $d|Out-Null
+$p=Join-Path $d '${checkUserId(userId)}.json'
+if(Test-Path -LiteralPath $p){Copy-Item -LiteralPath $p -Destination ($p+'${psLiteral(SIGN_IN_ASSISTANT_SETTINGS_BACKUP_SUFFIX)}') -Force}
+$f=[IO.File]::Create($p+'.part')
+try{foreach($l in $input){if($l){$b=[Convert]::FromBase64String($l);$f.Write($b,0,$b.Length)}}}finally{$f.Close()}
+Move-Item -Force -LiteralPath ($p+'.part') -Destination $p
+'${MARK}true'`;
+
+/**
+ * psStudioAccount's answer, then the settings file's: the account, the log that named it, and its settings text.
+ * @param {string} stdout @returns {{userId: string|null, log: string|null}}
+ */
+export function parseWindowsAccount(stdout) {
+  const raw = extractResult(stdout);
+  if (!raw || typeof raw !== 'object') throw new Error(`the account check did not finish: ${String(stdout ?? '').slice(0, 200)}`); // not-a-rule: characters quoted
+  return { userId: userIdIn(raw.userId), log: raw.log ? String(raw.log) : null };
 }
 
 /**
@@ -297,8 +406,24 @@ export function createWindowsHost({ machine, remote, run, env = process.env, hom
     },
 
     async stopStudio(pid, { file = null } = {}) {
+      checkPid(pid);
+      // STUDIO_CLOSE_ENDS_PLAY_CHILDREN: its test server and clients first; once it is gone they belong to no one.
+      if (STUDIO_CLOSE_ENDS_PLAY_CHILDREN) {
+        const children = await this.playChildren(pid).catch(() => []);
+        if (children.length) await this.stopProcesses(children).catch(() => {});
+      }
       const result = extractResult(await powershell(psStop(pid, file)));
       if (!result.ok) throw new Error(`process ${pid} is still running after Stop-Process`);
+    },
+
+    async playChildren(pid) {
+      const p = checkPid(pid);
+      return parseWindowsPlayChildren(await powershell(psProcessTree()), p);
+    },
+
+    async stopProcesses(pids) {
+      if (!pids.length) return;
+      if (!extractResult(await powershell(psStopAll(pids))).ok) throw new Error(`processes ${pids.join(', ')} are still running after Stop-Process`);
     },
 
     async writePlace(name, bytes) {
@@ -318,15 +443,25 @@ export function createWindowsHost({ machine, remote, run, env = process.env, hom
 
     async scanSignIn() { return powershell(psSignInScan()); },
 
-    // Read and written on this PC only; a remote Windows PC's account is not watched.
+    // On this PC from its files; on a remote PC over ssh (STUDIO_MCP_SETTING per account, 64a004e: a PC that signs
+    // into a new Roblox account gets Studio's MCP server switched on there too).
     async readStudioAccount() {
-      if (remote) return null;
+      if (remote) {
+        const { userId, log } = parseWindowsAccount(await powershell(psStudioAccount()));
+        if (!userId) return { userId: null, log: null, settings: null };
+        const file = extractResult(await powershell(psAssistantSettingsRead(userId)));
+        return { userId, log, settings: file?.settings64 ? Buffer.from(String(file.settings64), 'base64').toString('utf8') : null };
+      }
       const under = (/** @type {string} */ below) => path.join(localAppData(), ...below.split('\\'));
       return readLocalAccount({ files, logs: under(LOGS_BELOW), settings: under(SETTINGS_BELOW), logName: new RegExp(STUDIO_HOST_SIGN_IN_LOG_NAME) });
     },
 
     async writeAssistantSettings(userId, text) {
-      if (remote) throw new Error(`Studio's settings on '${machine.id}' can only be changed on that PC`);
+      if (remote) {
+        const [command, args] = powershellCall(psAssistantSettingsWrite(userId));
+        if (!saidTrue(await cmd.text(command, args, { input: base64Lines(Buffer.from(text, 'utf8')) }))) throw new Error(`could not write ${SETTINGS_FOLDER_WINDOWS}\\${userId}.json on '${machine.id}'`);
+        return;
+      }
       await writeLocalSettings({ files, folder: path.join(localAppData(), ...SETTINGS_BELOW.split('\\')), userId, text });
     },
 

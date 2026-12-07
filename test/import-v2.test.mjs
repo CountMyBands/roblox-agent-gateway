@@ -350,7 +350,7 @@ test('autoPick: false merges into "Playtests here": the playtest machine is turn
   assert.equal(kept.values.machines.lap?.['playtests.allowed'], undefined, 'off: the default, so not stored');
   assert.match(line(kept, 'playtests.allowed', 'lap').note, /autoPick: false: "Playtests here" is off there/);
   const hub = run(tmpFolder(two({ win: { autoPick: false } })));
-  assert.match(hub.unmapped.find((u) => u.key === 'backends[win].autoPick').reason, /the hub still plays/);
+  assert.match(hub.unmapped.find((u) => u.key === 'backends[win].autoPick').reason, /nothing plays, so turn it on/);
   const open = run(tmpFolder({ ...two({ win: { openPlace: false } }) }));
   assert.deepEqual(open.values.machines.win['tools.disabled'], ['open_place', 'open_test_copy'], 'openPlace: false = both tools off on win');
 });

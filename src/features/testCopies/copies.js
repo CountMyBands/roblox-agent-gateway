@@ -514,8 +514,32 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     return { refusal: refuse({ rule: 'playtests.allowed', summary: `Refused a test copy: no machine can take one (${reasons.join('; ')})`, agentText: AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE, detail: { reasons: reasons.join('; '), hub: router.hub() ? `'${router.hub()}'` : 'the hub' } }) };
   }
 
-  /** @type {object[]} copies waiting for room, first come first served (TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED) */
+  /**
+   * The machines a run_playtest copy may go to now, best first (run_playtest keeps its slots per machine): "Playtests
+   * here" on, enabled, connected, signed in as last checked, open_test_copy on, and reachable. A machine full under
+   * testCopies.maxPerMachine stays in: claim() waits for room there. Synchronous: no machine is asked anything.
+   * @returns {string[]}
+   */
+  function playtestMachines() {
+    /** @type {Record<string, {copies: number, queue: number, signIn?: 'signed_in'|'signed_out'|'unknown'}>} */
+    const state = {};
+    for (const b of router.enabled()) {
+      state[b.id] = { copies: 0, queue: 0, ...(signIn ? { signIn: signIn.problem(b.id) ? 'signed_out' : signIn.stateOf(b.id) } : {}) };
+    }
+    return router.pickPlaytestMachines({ state }).candidates.filter((/** @type {string} */ m) => !('problem' in hostFor(m)));
+  }
+
+  /** @type {{asked: string|null}[]} copies waiting for room, first come first served (TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED) */
   const roomQueue = [];
+  /**
+   * Whether a newcomer asking for this machine waits behind someone already in line: only behind those who could take
+   * the same room (the same machine, or either one taking any). A full Mac never holds a copy asked for home-pc.
+   * @param {string|null} asked @param {{asked: string|null}|null} ticket this call's place in line, if it has one
+   */
+  const behindSomeone = (asked, ticket) => {
+    const ahead = ticket ? roomQueue.slice(0, roomQueue.indexOf(ticket)) : roomQueue;
+    return ahead.some((t) => t.asked === null || asked === null || t.asked === asked);
+  };
 
   /**
    * Picks a machine and takes a slot on it, waiting while every machine that
@@ -531,12 +555,12 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   async function claim(asked, room = {}) {
     const started = now();
     const waitMs = room.waitMs ?? TEST_COPIES_ROOM_WAIT_MS;
-    /** @type {object|null} this call's place in roomQueue once it waits */
+    /** @type {{asked: string|null}|null} this call's place in roomQueue once it waits */
     let ticket = null;
     try {
       for (let attempt = 0; ; attempt++) {
         // Someone came first: room that frees is theirs, so a newcomer does not even look.
-        const behind = TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED && (ticket ? roomQueue[0] !== ticket : roomQueue.length > 0);
+        const behind = TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED && behindSomeone(asked, ticket);
         const got = behind ? null : await oneAtATime(async () => {
           const picked = await pickMachine(asked, attempt === 0);
           if (!('machine' in picked)) return picked;
@@ -551,10 +575,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         }
         if (got && 'refusal' in got) return got;
         if (!ticket) {
-          ticket = {};
+          ticket = { asked };
           roomQueue.push(ticket);
         }
-        const ahead = roomQueue.indexOf(ticket);
+        const ahead = roomQueue.slice(0, roomQueue.indexOf(ticket)).filter((t) => t.asked === null || asked === null || t.asked === asked).length;
         const fullText = got ? got.full.map((f) => `'${f.machine}' already has ${f.open} test copies open`).join('; ') : `${ahead} test ${ahead === 1 ? 'copy is' : 'copies are'} already waiting for room`;
         const first = got?.full[0];
         const detail = { machine: first?.machine ?? asked ?? '', open: first?.open ?? null, limit: first?.limit ?? null, seconds: Number.isFinite(waitMs) ? Math.round(waitMs / SECOND) : null, ahead };
@@ -1137,7 +1161,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
 
   return {
     open, build, saveLatest, placeState, testCopyOf, closeCopy, windowGone, touch, notePlaytest, closeIdle, sweep, list, byTarget, openCount, downloadPlace: download,
-    playChildren, stopPlayChildren,
+    playChildren, stopPlayChildren, playtestMachines,
     /** Everyone waiting for room looks again now (an update started: run_playtest's waits may end). */
     wakeWaiters: wake,
     /** Copies waiting for room now, across machines (TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED). */

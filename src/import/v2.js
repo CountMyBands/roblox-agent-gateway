@@ -546,29 +546,29 @@ export function importV2(dir, registry) {
       : !enabledLocal.includes(hub) ? `is remote or turned off; v2 uses the first local machine (${enabledLocal[0] ?? 'none'})` : undefined;
     put('machines.hub', hub, { from: 'hub', note });
   }
-  // v2's one playtest machine becomes "Allow playtests" on that machine. With
-  // no machine allowed, v3 plays on the hub (PLAYTESTS_HUB_WHEN_NONE_ALLOWED),
-  // which is what v2 does with playtestMachine unset, unknown, off or the hub.
+  // v2's one playtest machine becomes "Allow playtests" on that machine. v2 plays
+  // on the hub with playtestMachine unset, unknown, off or the hub; v3 then plays
+  // nowhere until a machine has "Playtests here" on (PLAYTESTS_HUB_WHEN_NONE_ALLOWED off, the user 2026-12-07).
   // autoPick: false merges into it (the user, 2026-12-04): that machine's "Playtests here" is off.
   const v2Hub = enabledLocal.find((n) => n === String(cfg.hub)) ?? enabledLocal[0];
   let allowedOne = false;
   if (cfg.playtestMachine !== undefined && cfg.playtestMachine !== null && cfg.playtestMachine !== '') {
     const pm = String(cfg.playtestMachine);
     const m = { scope: /** @type {const} */ ('machine'), target: pm, from: 'playtestMachine' };
-    if (!names.has(pm)) unmapped('playtestMachine', pm, 'names no machine; v2 then playtests on the hub, as v3 does with no machine allowed');
-    else if (pm === v2Hub) put('playtests.allowed', false, { ...m, note: 'the hub: v2 then plays there and lets agents name any machine, as v3 does with no machine allowed' });
+    if (!names.has(pm)) unmapped('playtestMachine', pm, 'names no machine; v2 then playtests on the hub, v3 nowhere until a machine has Playtests here on');
+    else if (pm === v2Hub) put('playtests.allowed', false, { ...m, note: 'the hub: v2 then plays there and lets agents name any machine; v3 plays nowhere until a machine has Playtests here on (turn it on for the hub to play there)' });
     else if (autoPickOff.has(pm)) {
-      put('playtests.allowed', false, { ...m, from: `playtestMachine + backends[${pm}].autoPick`, note: 'autoPick: false: "Playtests here" is off there (autoPick merged into it); v3 then plays on the hub' });
+      put('playtests.allowed', false, { ...m, from: `playtestMachine + backends[${pm}].autoPick`, note: 'autoPick: false: "Playtests here" is off there (autoPick merged into it); v3 then plays nowhere until a machine has it on' });
     } else {
       allowedOne = true;
       const off = backends.find((b) => String(b.name) === pm)?.enabled === false;
-      put('playtests.allowed', true, { ...m, note: off ? 'that machine is turned off, so v2 playtests on the hub until it is turned on; so does v3' : undefined });
+      put('playtests.allowed', true, { ...m, note: off ? 'that machine is turned off, so v2 playtests on the hub until it is turned on; v3 plays nowhere until then' : undefined });
     }
   }
   for (const id of autoPickOff) {
     if (id === String(cfg.playtestMachine ?? '')) continue;
     if (!allowedOne && id === v2Hub) {
-      unmapped(`backends[${id}].autoPick`, false, 'v3 merged autoPick into "Playtests here"; with it off on every machine the hub still plays, so turn it on for the machine that should take playtests');
+      unmapped(`backends[${id}].autoPick`, false, 'v3 merged autoPick into "Playtests here"; with it off on every machine nothing plays, so turn it on for the machine that should take playtests');
     } else {
       put('playtests.allowed', false, { scope: 'machine', target: id, from: `backends[${id}].autoPick`, note: 'autoPick: false: "Playtests here" is off there (autoPick merged into it)' });
     }

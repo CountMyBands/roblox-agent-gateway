@@ -133,6 +133,15 @@ export const AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE_ONE = 'Playtests go to {pla
 export const AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE_WITH_HUB = 'Playtests go to {playtestMachines}, never any other machine: leave out machine and open_test_copy picks one. If none of them can take a copy, wait and retry, or report the test as untested; open_test_copy refuses every other machine.';
 
 /**
+ * No machine takes playtests.
+ *
+ * Why: Sent instead of the sentences above when no machine has Playtests here on: no test copy opens anywhere, the
+ * hub included (PLAYTESTS_HUB_WHEN_NONE_ALLOWED off, the user 2026-12-07), so agents report tests as untested at once.
+ * Applies to: MCP instructions
+ */
+export const AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_NOWHERE = 'No machine takes playtests now (Playtests here is off everywhere): open_test_copy and run_playtest refuse, so report tests as untested and tell the user.';
+
+/**
  * Leave autoPick: false Studios alone.
  *
  * Why: Machines with autoPick off hold Studios people are using.
@@ -216,7 +225,7 @@ export const AGENT_TEXT_INSTRUCTIONS_OCCUPIED_BY_OWNERS = 'those machines have {
  * Learned from: parity gate P20 (2026-12-04)
  * Applies to: MCP instructions
  */
-export const AGENT_TEXT_INSTRUCTIONS_SAME_LINE = Object.freeze(['playtestsWhere', 'playtestsWhereOne', 'playtestsWhereWithHub', 'autoPickOff', 'noOsInput', 'cancelNotDecline', 'noShellBase64']);
+export const AGENT_TEXT_INSTRUCTIONS_SAME_LINE = Object.freeze(['playtestsWhere', 'playtestsWhereOne', 'playtestsWhereWithHub', 'playtestsNowhere', 'autoPickOff', 'noOsInput', 'cancelNotDecline', 'noShellBase64']);
 
 /**
  * Use the gateway's tools over hand-made Luau.
@@ -550,7 +559,7 @@ export const AGENT_TEXT_NOTES_IMAGE_SAVED = '{savedAt} To keep, attach or show i
  * Applies to: MCP instructions
  * Was the rule agentText.instructions.order (a setting until 2026-12-04).
  */
-export const AGENT_TEXT_INSTRUCTIONS_ORDER = Object.freeze(['intro', 'hubIsUsersPc', 'routing', 'intent', 'rulesHeading', 'openClose', 'editOnHub', 'playtestInCopy', 'playtestsWhere', 'playtestsWhereOne', 'playtestsWhereWithHub', 'autoPickOff', 'parallelTests', 'queuePlay', 'driveInsideStudio', 'noOsInput', 'useGatewayTools', 'uploadsWaitForApproval', 'cancelNotDecline', 'imagesSavedOnHub', 'noShellBase64', 'restartOnlyWhenDown']);
+export const AGENT_TEXT_INSTRUCTIONS_ORDER = Object.freeze(['intro', 'hubIsUsersPc', 'routing', 'intent', 'rulesHeading', 'openClose', 'editOnHub', 'playtestInCopy', 'playtestsWhere', 'playtestsWhereOne', 'playtestsWhereWithHub', 'playtestsNowhere', 'autoPickOff', 'parallelTests', 'queuePlay', 'driveInsideStudio', 'noOsInput', 'useGatewayTools', 'uploadsWaitForApproval', 'cancelNotDecline', 'imagesSavedOnHub', 'noShellBase64', 'restartOnlyWhenDown']);
 
 /**
  * What the hub is.
@@ -613,6 +622,7 @@ export const AGENT_TEXT_INSTRUCTION_SENTENCES = Object.freeze({
   playtestsWhere: AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE,
   playtestsWhereOne: AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE_ONE,
   playtestsWhereWithHub: AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE_WITH_HUB,
+  playtestsNowhere: AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_NOWHERE,
   autoPickOff: AGENT_TEXT_INSTRUCTIONS_AUTO_PICK_OFF,
   parallelTests: AGENT_TEXT_INSTRUCTIONS_PARALLEL_TESTS,
   queuePlay: AGENT_TEXT_INSTRUCTIONS_QUEUE_PLAY,

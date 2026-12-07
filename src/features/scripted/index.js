@@ -47,7 +47,7 @@ import {
   PLAYTESTS_SCRIPTED_MAX_CLIENTS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS, PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES,
-  PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS,
+  PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS, PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS, PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS,
 } from '../../constants/playtests.js';
 import {
   codeInfo, discoverTests, hasHarness, injectLuau, logLuau, multiCleanLuau, multiPollLuau, multiStartLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau,
@@ -113,7 +113,7 @@ import { parseStopResult } from '../images/recordings.js';
  * @property {string} doing     its latest progress line
  * @property {string|null} target
  * @property {string[]} suites
- * @property {number|null} room   its place in the test copies' line for room on the Mac, while it waits there
+ * @property {number|null} room   its place in the test copies' line for room on its machine, while it waits there
  *
  * @typedef {object} RunCallCtx  a run's context, handed down from the call that started it
  * @property {string} [intent]
@@ -228,7 +228,53 @@ export function createFeature(ctx) {
 
   // ------------------------------------------------------------ copies at once
 
-  let running = 0; // copies in use or opening, across every run
+  // Slots are per machine (playtests.scriptedCopies on each machine with "Playtests here" on): a copy's slot, and every
+  // slot of a multi-client copy, is on the machine its copy opens on.
+  /** @type {Map<string, number>} scripted copy slots in use per machine (copies opening, running or kept warm) */
+  const busy = new Map();
+  /** Slots in use on every machine. */
+  const runningNow = () => [...busy.values()].reduce((a, b) => a + b, 0);
+  /** Slots in use on one machine. @param {string} machine */
+  const busyOn = (machine) => busy.get(machine) ?? 0;
+  /** @param {string} machine @param {number} n */
+  const take = (machine, n) => { busy.set(machine, busyOn(machine) + n); };
+  /**
+   * The machines a scripted copy may go to now, with their slots (playtests.scriptedCopies): "Playtests here" on,
+   * enabled, connected, signed in, open_test_copy on (testCopies' playtestMachines). Without that list (a gateway
+   * without the test copies feature's machine list), one pool of PLAYTESTS_SCRIPTED_MAX_COPIES slots, machine ''.
+   * @returns {{id: string, slots: number}[]}
+   */
+  function machinesNow() {
+    const listed = deps.testCopies?.copies?.playtestMachines?.();
+    if (!listed) return [{ id: '', slots: PLAYTESTS_SCRIPTED_MAX_COPIES }];
+    return listed.map((id) => {
+      const set = Number(ctx.rules.get('playtests.scriptedCopies', { machine: id }));
+      return { id, slots: Number.isInteger(set) && set > 0 ? set : PLAYTESTS_SCRIPTED_MAX_COPIES };
+    });
+  }
+  /** Slots on every machine there is now. */
+  const slotsNow = () => machinesNow().reduce((a, m) => a + m.slots, 0);
+  /** Warm copies kept on a machine (their slots free up for someone waiting there). @param {string} machine */
+  const warmOn = (machine) => warm.filter((w) => w.machine === machine).length;
+  /**
+   * Where a copy needing weight slots goes now: the machine with the most slots free that has that many, or null.
+   * @param {number} weight @param {{id: string, slots: number}[]} machines
+   */
+  function pickFor(weight, machines) {
+    let best = null;
+    let bestFree = -1;
+    for (const m of machines) {
+      const free = m.slots - busyOn(m.id);
+      if (free >= weight && free > bestFree) { best = m.id; bestFree = free; }
+    }
+    return best;
+  }
+  /** Each machine's slots in use, for texts: "agent 3 of 3, home-pc 1 of 2". */
+  const slotsText = () => machinesNow().map((m) => `${m.id ? `${m.id} ` : ''}${busyOn(m.id)} of ${m.slots}`).join(', ');
+  /** @type {number|null} since when no machine could take a scripted copy (PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS) */
+  let noMachineSince = null;
+  /** @type {NodeJS.Timeout|null} looks again while runs wait: a machine may join, come back or have its setting changed */
+  let recheck = null;
   let lastOpenAt = 0;
   /** @type {Promise<unknown>} */
   let openChain = Promise.resolve();
@@ -253,9 +299,15 @@ export function createFeature(ctx) {
    * @property {number} passed    hand-offs that went to someone behind it (PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED)
    * @property {number} backfilled  runs let ahead of it into free slots while it waits for its weight (PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS)
    * @property {() => boolean} queued
-   * @property {(handed: Warm|null) => void} resolve  null: a slot; else a copy handed on, its slot with it
+   * @property {(got: Slot) => void} resolve
    * @property {(e: Error) => void} reject
    * @property {() => void} moved
+   */
+  /**
+   * @typedef {object} Slot  what a run gets from the line
+   * @property {string|null} machine  where its slots are ('' in one pool; null: no machine can take a copy, open() says why)
+   * @property {Warm|null} warm      a copy another run of the same game handed on, its slot with it
+   * @property {number} weight       slots it holds there
    */
   /** @type {SlotWaiter[]} */
   const slotQueue = [];
@@ -283,10 +335,10 @@ export function createFeature(ctx) {
     if (s >= 0) return roomWaiting() + openQueue.length + s + 1;
     return null;
   }
-  /** About how long the one at this place waits (s): whole rounds of PLAYTESTS_SCRIPTED_MAX_COPIES copies, each as long as recent copies held their slot. @param {number} position */
+  /** About how long the one at this place waits (s): whole rounds of every machine's slots, each as long as recent copies held their slot. @param {number} position */
   function estimateSeconds(position) {
     const recentHolds = holds.length ? holds.reduce((a, b) => a + b, 0) / holds.length / SECOND : PLAYTESTS_SCRIPTED_ESTIMATE_DEFAULT_SECONDS;
-    return Math.round(Math.ceil(position / PLAYTESTS_SCRIPTED_MAX_COPIES) * recentHolds);
+    return Math.round(Math.ceil(position / Math.max(1, slotsNow())) * recentHolds);
   }
   /** The progress line for a queued group. @param {Group} group */
   function lineText(group) {
@@ -297,69 +349,127 @@ export function createFeature(ctx) {
   }
   /** Everyone still in line hears their new place. */
   const moved = () => { for (const w of [...openQueue, ...slotQueue]) w.moved(); };
+  /** Some machine has Playtests here on (down or not): without one, nothing will ever take a copy. */
+  const anyAllowed = () => (typeof router?.playtestMachines === 'function' ? router.playtestMachines().length > 0 : true);
+  /** Looks at the line again in a while (PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS) while anyone waits in it. */
+  function armRecheck() {
+    if (recheck || stopping) return;
+    recheck = setTimeout(() => { recheck = null; if (admit()) moved(); }, PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS);
+    recheck.unref?.();
+  }
 
   /**
-   * Takes a scripted copy slot, waiting in line for one (PLAYTESTS_SCRIPTED_MAX_COPIES). Answers null for a slot, or
-   * the copy another run of the same game handed on with its slot (PLAYTESTS_SCRIPTED_WARM_HANDOFF).
+   * Takes scripted copy slots on one machine, waiting in line for them (playtests.scriptedCopies per machine). Answers
+   * the machine and the slots held there, with the copy another run of the same game handed on, its slot with it
+   * (PLAYTESTS_SCRIPTED_WARM_HANDOFF), or warm null for a fresh copy there.
    * @param {string} label @param {() => boolean} queued the run has no copy yet (it may end for an update) @param {Group} group @param {() => void} onMove
    * @param {string} project the game's project id @param {string} setup its emulated device (setupOf)
-   * @param {number} [weight] slots needed at once (a multi-client copy: PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS)
-   * @returns {Promise<Warm|null>}
+   * @param {number} [weight] slots needed at once on one machine (a multi-client copy: PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS)
+   * @returns {Promise<Slot>}
    */
   async function takeSlot(label, queued, group, onMove, project, setup, weight = 1) {
-    if (running + weight <= PLAYTESTS_SCRIPTED_MAX_COPIES && !slotQueue.length) { running += weight; return null; }
+    if (!slotQueue.length) {
+      const machines = machinesNow();
+      // Playtests here off everywhere: straight on to open(), which refuses and says so.
+      if (!machines.length && !anyAllowed()) return { machine: null, warm: null, weight: 0 };
+      const w = Math.min(weight, Math.max(0, ...machines.map((m) => m.slots)));
+      const m = machines.length ? pickFor(w, machines) : null;
+      if (m !== null) { take(m, w); return { machine: m, warm: null, weight: w }; }
+    }
     if (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE && queued() && endsQueued()) endForUpdate(label);
-    const needs = weight > 1 ? `${weight} copy slots (a server and its clients count as copies, PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS)` : 'a copy slot';
+    const needs = weight > 1 ? `${weight} copy slots on one machine (a server and its clients count as copies, PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS)` : 'a copy slot';
+    const taken = slotsText();
     activity.decide({
       constant: weight > 1 ? 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS' : 'playtests.PLAYTESTS_SCRIPTED_MAX_COPIES', action: 'hold',
-      summary: `${label} waits in line for ${needs}: ${running} of ${PLAYTESTS_SCRIPTED_MAX_COPIES} scripted copy slots are taken, and ${slotQueue.length} ${slotQueue.length === 1 ? 'run waits' : 'runs wait'} ahead`, detail: { running, label, ahead: slotQueue.length, weight },
+      summary: `${label} waits in line for ${needs}: ${taken ? `${taken} scripted copy slots are taken` : 'no machine with Playtests here on can take a copy now'}, and ${slotQueue.length} ${slotQueue.length === 1 ? 'run waits' : 'runs wait'} ahead`,
+      detail: { running: runningNow(), slots: Object.fromEntries(busy), label, ahead: slotQueue.length, weight },
     });
-    // Nobody is using the warm copies while someone waits: they give up their slots.
     return new Promise((resolve, reject) => {
+      if (!slotQueue.length) noMachineSince = null;
       slotQueue.push({ group, label, project, setup, weight, passed: 0, backfilled: 0, queued, resolve, reject, moved: onMove });
       onMove();
-      // A multi-client run at the front may let this one into a free slot (PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS).
-      if (slotQueue.length > 1 && admit()) moved();
-      makeRoom(null);
+      // A multi-client run at the front may let this one into a free slot (PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS);
+      // a machine may have room the line has not looked at yet; warm copies give up their slots for it.
+      if (admit()) moved();
     });
   }
-  /** Gives back n slots: the first in line takes them once its whole weight fits (first come, first served). @param {number} [n] */
-  function giveSlot(n = 1) {
-    running -= n;
+  /** Gives back n slots on a machine: the first in line takes them once its whole weight fits there (first come, first served). @param {string|null} machine @param {number} [n] */
+  function giveSlot(machine, n = 1) {
+    if (machine !== null && n > 0) {
+      const left = busyOn(machine) - n;
+      if (left > 0) busy.set(machine, left); else busy.delete(machine);
+    }
     admit();
     moved();
   }
   /**
-   * Lets the first in line in while its weight fits; while it doesn't, warm copies give up their slots for it, and a
-   * bounded number of runs behind it needing one slot take slots that would sit free (backfill).
+   * Lets the first in line in while its weight fits on some machine (the one with the most slots free); while it fits
+   * nowhere, warm copies on the machine closest to fitting it give up their slots for it, and a bounded number of runs
+   * behind it needing one slot take slots that would sit free (backfill). A machine whose slots could never hold the
+   * first in line takes runs behind it freely: that takes nothing from it.
    * @returns {boolean} anyone was let in
    */
   function admit() {
+    // Nobody waits: a later wait for a machine starts its own clock.
+    if (!slotQueue.length) { noMachineSince = null; return false; }
+    const machines = machinesNow();
     let any = false;
-    while (slotQueue.length && running + slotQueue[0].weight <= PLAYTESTS_SCRIPTED_MAX_COPIES) {
-      const next = /** @type {SlotWaiter} */ (slotQueue.shift());
-      running += next.weight;
-      next.resolve(null);
-      any = true;
-    }
-    // PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS: only slots that would sit free, not ones warm copies are giving up for it.
-    const head = slotQueue[0];
-    while (head && head.weight > 1 && head.backfilled < PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS
-      && running + 1 <= PLAYTESTS_SCRIPTED_MAX_COPIES && running - warm.length + head.weight > PLAYTESTS_SCRIPTED_MAX_COPIES) {
-      const i = slotQueue.findIndex((w) => w.weight === 1);
-      if (i < 0) break;
-      const [next] = slotQueue.splice(i, 1);
-      head.backfilled++;
-      running += 1;
+    if (!machines.length) {
+      // No machine can take a copy now (down, signed out, open_test_copy off): wait for one to come (back), then each
+      // goes on to open its copy, which refuses with the reason (PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS).
+      noMachineSince ??= now();
+      if (anyAllowed() && now() - noMachineSince < PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS) { armRecheck(); return false; }
+      const gone = slotQueue.splice(0);
       activity.decide({
-        constant: 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS', action: 'other',
-        summary: `${next.label} ran ahead of the multi-client run ${head.label} while it waited for ${head.weight} slots, in a slot that would have sat free (${head.backfilled} of at most ${PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS} runs let ahead of it)`,
-        detail: { label: next.label, ahead: head.label, backfilled: head.backfilled, running },
+        constant: 'playtests.PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS', action: 'other',
+        summary: `${gone.length} ${gone.length === 1 ? 'run' : 'runs'} in line went on to open a copy with no machine able to take one for ${Math.round((now() - noMachineSince) / SECOND)} s: each is told why`,
+        detail: { runs: gone.map((w) => w.label) },
       });
-      next.resolve(null);
+      noMachineSince = null;
+      for (const w of gone) w.resolve({ machine: null, warm: null, weight: 0 });
+      return true;
+    }
+    noMachineSince = null;
+    const most = Math.max(...machines.map((m) => m.slots));
+    while (slotQueue.length) {
+      const w = Math.min(slotQueue[0].weight, most);
+      const m = pickFor(w, machines);
+      if (m === null) break;
+      const next = /** @type {SlotWaiter} */ (slotQueue.shift());
+      take(m, w);
+      next.resolve({ machine: m, warm: null, weight: w });
       any = true;
     }
-    if (slotQueue.length && warm.length) void makeRoom(null);
+    const head = slotQueue[0];
+    if (!head) return any;
+    const w = Math.min(head.weight, most);
+    // PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS: only slots that would sit free, not ones warm copies are giving up for it.
+    while (w > 1) {
+      const i = slotQueue.findIndex((x) => x.weight === 1);
+      if (i < 0) break;
+      const open = machines.filter((m) => busyOn(m.id) < m.slots);
+      const never = open.find((m) => m.slots < w);
+      const bounded = head.backfilled < PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS ? open.find((m) => busyOn(m.id) - warmOn(m.id) + w > m.slots) : undefined;
+      const m = never ?? bounded;
+      if (!m) break;
+      const [next] = slotQueue.splice(i, 1);
+      take(m.id, 1);
+      if (!never) {
+        head.backfilled++;
+        activity.decide({
+          constant: 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS', action: 'other', ...(m.id ? { machine: m.id } : {}),
+          summary: `${next.label} ran ahead of the multi-client run ${head.label} while it waited for ${w} slots${m.id ? ` on one machine` : ''}, in a slot that would have sat free${m.id ? ` on '${m.id}'` : ''} (${head.backfilled} of at most ${PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS} runs let ahead of it)`,
+          detail: { label: next.label, ahead: head.label, backfilled: head.backfilled, running: runningNow(), machine: m.id },
+        });
+      }
+      next.resolve({ machine: m.id, warm: null, weight: 1 });
+      any = true;
+    }
+    // The machine closest to fitting the first in line: its warm copies close for it, one at a time.
+    const room = (/** @type {{id: string, slots: number}} */ m) => m.slots - busyOn(m.id) + warmOn(m.id);
+    const target = machines.filter((m) => m.slots >= w).sort((a, b) => room(b) - room(a))[0];
+    if (slotQueue.length && target && warmOn(target.id)) void makeRoom(target.id);
+    if (slotQueue.length) armRecheck();
     return any;
   }
   /**
@@ -387,7 +497,7 @@ export function createFeature(ctx) {
       summary: `Handed ${entry.target} straight to ${taker.label}, waiting in line${i ? ` (${i} ${i === 1 ? 'run' : 'runs'} of other games ahead of it wait on)` : ''}: no close and reopen (run ${entry.runs + 1} of at most ${PLAYTESTS_SCRIPTED_WARM_MAX_RUNS})`,
       detail: { project: entry.project, runs: entry.runs, skipped: i },
     });
-    taker.resolve(entry);
+    taker.resolve({ machine: entry.machine, warm: entry, weight: 1 });
     moved();
   }
   /**
@@ -399,12 +509,13 @@ export function createFeature(ctx) {
   function copiesNow(asked, label, suiteCount) {
     if (!PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS || asked <= 1) return { copies: asked, why: null };
     const waiting = slotQueue.length + openQueue.length + roomWaiting();
-    const free = PLAYTESTS_SCRIPTED_MAX_COPIES - running + warm.length;
+    const slots = slotsNow();
+    const free = slots - runningNow() + warm.length;
     const copies = waiting > 0 ? 1 : Math.max(1, Math.min(asked, free));
     if (copies >= asked) return { copies, why: null };
     const why = waiting > 0
-      ? `the Mac was busy (${waiting} waiting in line)`
-      : `only ${Math.max(0, free)} of ${PLAYTESTS_SCRIPTED_MAX_COPIES} scripted copy slots ${free === 1 ? 'was' : 'were'} free`;
+      ? `the playtest machines were busy (${waiting} waiting in line)`
+      : `only ${Math.max(0, free)} of ${slots} scripted copy slots ${free === 1 ? 'was' : 'were'} free`;
     const packed = `${suiteCount} suites in ${copies} ${copies === 1 ? 'copy' : 'copies'}, not the ${asked} asked, each copy's share in a Play session of its own: ${why}`;
     activity.decide({
       constant: 'playtests.PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS', action: 'other',
@@ -445,9 +556,10 @@ export function createFeature(ctx) {
    * seconds can leave one without its MCP connection. On a full Mac it waits
    * in the test copies' line until room frees (PLAYTESTS_SCRIPTED_WAIT_FOR_ROOM).
    * @param {Project} project @param {string} label @param {RunCallCtx} callCtx @param {Group} group @param {(p: Group['phase']) => void} phase @param {() => void} onMove
+   * @param {string|null} machine where its slot is ('' or null: open() picks)
    * @returns {Promise<{target: string, copy: Record<string, *>}>}
    */
-  function openCopy(project, label, callCtx, group, phase, onMove) {
+  function openCopy(project, label, callCtx, group, phase, onMove, machine) {
     const waiter = { group, moved: onMove };
     // The next copy's turn: once this one is launched (PLAYTESTS_SCRIPTED_OPEN_CHAIN_UNTIL_LAUNCHED), else once it has opened.
     /** @type {() => void} */
@@ -489,7 +601,7 @@ export function createFeature(ctx) {
         makeRoom: (machine) => makeRoom(machine),
       };
       const reply = await need('testCopies').copies.open(
-        { project: project.id, purpose, wait_seconds: PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS },
+        { project: project.id, purpose, wait_seconds: PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, ...(machine ? { machine } : {}) },
         { ...(callCtx.intent ? { intent: callCtx.intent } : {}), rawArgs: { ...(callCtx.rawArgs ?? {}), purpose }, room },
       );
       group.room = null;
@@ -585,7 +697,7 @@ export function createFeature(ctx) {
   // waiting in line (makeRoom), when an update is waiting, or after PLAYTESTS_SCRIPTED_WARM_MAX_RUNS runs. With a line,
   // a run's copy is not kept but handed straight to a waiting run of the same game (handOn), else closed.
 
-  /** @typedef {{project: string, name: string, target: string, sha256: string, setup: string, runs: number, since: number, timer: NodeJS.Timeout|null}} Warm */
+  /** @typedef {{project: string, name: string, target: string, machine: string, sha256: string, setup: string, runs: number, since: number, timer: NodeJS.Timeout|null}} Warm  machine: where its slot is (the slot's machine) */
   /** @type {Warm[]} oldest first */
   const warm = [];
   let stopping = false;
@@ -600,18 +712,21 @@ export function createFeature(ctx) {
     warm.splice(i, 1);
     if (entry.timer) clearTimeout(entry.timer);
     if (openCopies.has(entry.target)) await closeCopy(entry.target, `the warm copy of ${entry.name}`, why).catch(() => {});
-    giveSlot();
+    giveSlot(entry.machine);
   }
-  /** Room for someone in line: the oldest warm copy (on machine, or anywhere) closes. @param {string|null} machine */
+  /** Room for someone in line: the oldest warm copy (on machine, or anywhere: null or '') closes. @param {string|null} machine */
   makeRoom = async (machine) => {
-    const entry = warm.find((w) => !machine || machineOf(w.target) === machine);
+    const entry = warm.find((w) => !machine || w.machine === machine || machineOf(w.target) === machine);
     if (entry) await closeWarm(entry, 'a run or copy is waiting in line, so the warm copy gives up its place');
   };
   /** The newest warm copy of the project left on the same setup, taken out of the pool (its slot goes with it). @param {string} projectId @param {string} setup */
   function takeWarm(projectId, setup) {
+    // Only on a machine that may still take playtests (Playtests here still on, connected, signed in): one that left
+    // keeps its warm copy until the copy's timer closes it.
+    const here = new Set(machinesNow().map((m) => m.id));
     for (let i = warm.length - 1; i >= 0; i--) {
       const entry = warm[i];
-      if (entry.project !== projectId || entry.setup !== setup) continue;
+      if (entry.project !== projectId || entry.setup !== setup || !here.has(entry.machine)) continue;
       warm.splice(i, 1);
       if (entry.timer) clearTimeout(entry.timer);
       return entry;
@@ -879,7 +994,8 @@ export function createFeature(ctx) {
    */
   async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, sessions, suiteTimeoutMs, device, orientation, clip, onOpened, clients = 1, wired = [] }) {
     // PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS: a copy whose sessions start a server and clients holds that many slots while they run.
-    const weight = clients > 1 ? Math.min(PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS, PLAYTESTS_SCRIPTED_MAX_COPIES) : 1;
+    // All of them on one machine, at most as many as the machine with the most slots has (takeSlot).
+    const weight = clients > 1 ? PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS : 1;
     /** @type {Record<string, number>} */
     const timing = {};
     /** @type {Record<string, *>} */
@@ -912,7 +1028,10 @@ export function createFeature(ctx) {
     // In line, the run is named with its id: many runs of one game wait at once, and the line's decisions (holds,
     // runs let ahead, hand-offs) must say which one moved.
     const who = callCtx.runId ? `${label} (${callCtx.runId})` : label;
-    if (!reuse) reuse = await takeSlot(who, () => !callCtx.started?.(), group, inLine, project.id, setup, weight);
+    // Where this copy's slots are: a warm copy's own machine (it is reused only there), else the line's pick.
+    /** @type {Slot} */
+    const slot = reuse ? { machine: reuse.machine, warm: reuse, weight: 1 } : await takeSlot(who, () => !callCtx.started?.(), group, inLine, project.id, setup, weight);
+    reuse = slot.warm;
     const slotAt = now();
     /** @type {string|null} */
     let target = null;
@@ -923,8 +1042,10 @@ export function createFeature(ctx) {
     const openFresh = async () => {
       say(`opening a test copy of ${project.name}`);
       phase('opening');
-      const opened = await openCopy(project, label, callCtx, group, phase, onMove);
+      const opened = await openCopy(project, label, callCtx, group, phase, onMove, slot.machine);
       target = opened.target;
+      // No machine could take it when it left the line, and one came since: its slots are counted there now.
+      if (slot.machine === null) { slot.machine = machineOf(target); slot.weight = weight; take(slot.machine, weight); }
       sha256 = typeof opened.copy.snapshot?.sha256 === 'string' ? opened.copy.snapshot.sha256 : null;
       runs = 1;
       openCopies.add(target);
@@ -1098,13 +1219,15 @@ export function createFeature(ctx) {
       // How long a copy holds its slot, for the wait estimate (only copies that opened: a failed open says nothing about it).
       if (target) { holds.push(now() - slotAt); holds.splice(0, Math.max(0, holds.length - PLAYTESTS_SCRIPTED_ESTIMATE_SAMPLES)); }
       // A multi-client copy's test Studios are gone (multiSession): it goes on as any copy, with one slot.
-      if (weight > 1) giveSlot(weight - 1);
+      if (slot.weight > 1) giveSlot(slot.machine, slot.weight - 1);
       // stop() may have closed it already.
       const open = target !== null && openCopies.has(target);
-      const notKept = !open ? null : warmRefusal({ sha256, runs, out });
+      // A copy on a machine that no longer takes playtests (it dropped, signed out, or Playtests here went off) is not kept.
+      const left = slot.machine !== null && slot.machine !== '' && !machinesNow().some((m) => m.id === slot.machine);
+      const notKept = !open ? null : left ? `'${slot.machine}' no longer takes playtests` : warmRefusal({ sha256, runs, out });
       // With runs waiting in line, the copy goes on to one of the same game (handOn), else closes for them.
       const taker = open && !notKept ? handOnTo(project.id, setup) : -1;
-      const reusable = { project: project.id, name: project.name, target: /** @type {string} */ (target), sha256: /** @type {string} */ (sha256), setup, runs };
+      const reusable = { project: project.id, name: project.name, target: /** @type {string} */ (target), machine: /** @type {string} */ (slot.machine), sha256: /** @type {string} */ (sha256), setup, runs };
       if (taker >= 0) {
         say(`handing ${target} to the next run of ${project.name} in line`);
         handOn({ ...reusable, since: now(), timer: null }, taker);
@@ -1116,7 +1239,7 @@ export function createFeature(ctx) {
       } else {
         say(target ? `closing ${target}` : 'done');
         if (open) await closeCopy(/** @type {string} */ (target), label, `${label} is done with it (not kept warm: ${notKept ?? 'someone is waiting in line for a copy'})`).catch(() => {});
-        giveSlot();
+        giveSlot(slot.machine, Math.min(1, slot.weight));
       }
       group.phase = 'done';
     }
@@ -1573,7 +1696,7 @@ export function createFeature(ctx) {
 
   const tool = {
     name: 'run_playtest',
-    description: `Run a game's scripted tests in your own test copy: PlayTest/${UNITS_FOLDER} in Edit mode, then PlayTest/${SUITES_FOLDER} in Play, then the copy closes. Runs in the background: it answers at once with a run id; collect the pass/fail JSON later with result_of (each call waits up to ${Math.round(PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_MS / SECOND)} s). When the Mac is full it waits its turn in line, so never retry. ${PLAYTESTS_SCRIPTED_DESCRIPTION_HINT}.`,
+    description: `Run a game's scripted tests in your own test copy: PlayTest/${UNITS_FOLDER} in Edit mode, then PlayTest/${SUITES_FOLDER} in Play, then the copy closes. Runs in the background: it answers at once with a run id; collect the pass/fail JSON later with result_of (each call waits up to ${Math.round(PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_MS / SECOND)} s). When every playtest machine is full it waits its turn in line, so never retry. ${PLAYTESTS_SCRIPTED_DESCRIPTION_HINT}.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -1617,11 +1740,17 @@ export function createFeature(ctx) {
     },
     injectHarness,
     /** For gateway_status (runPlaytest): copies in use or opening, and the cap. */
-    summary: () => ({ running, maxCopies: PLAYTESTS_SCRIPTED_MAX_COPIES, runs: recent.filter((r) => r.state === 'running').length, inLine: slotQueue.length + openQueue.length + roomWaiting(), warm: warm.length }),
+    summary: () => ({
+      running: runningNow(), maxCopies: slotsNow(), runs: recent.filter((r) => r.state === 'running').length, inLine: slotQueue.length + openQueue.length + roomWaiting(), warm: warm.length,
+      // Each machine's scripted slots (playtests.scriptedCopies), with copies still holding slots on one that left.
+      machines: [...new Set([...machinesNow().map((m) => m.id), ...busy.keys()])].map((id) => ({ machine: id, running: busyOn(id), slots: machinesNow().find((m) => m.id === id)?.slots ?? 0 })),
+    }),
+    /** A machine joined, left, or had Playtests here or its slots changed: the line looks again now, not at its next recheck (PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS). */
+    machinesChanged: () => { if (admit()) moved(); },
     /** Room on a full machine for someone waiting (test copies' claim, for open_test_copy too): the oldest warm copy there closes. @param {string|null} machine */
     makeRoom: (machine) => makeRoom(machine),
     /** Warm copies now, oldest first: {project, target, runs, since}. */
-    warm: () => warm.map((w) => ({ project: w.name, target: w.target, runs: w.runs, since: new Date(w.since).toISOString() })),
+    warm: () => warm.map((w) => ({ project: w.name, target: w.target, machine: w.machine, runs: w.runs, since: new Date(w.since).toISOString() })),
     /**
      * Background runs still going whose call has answered, for a pending update (the router's playtestsRunning): the update
      * waits for them by name, as it waits for a run_playtest call in flight. A queued one ends at once (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE).
@@ -1637,6 +1766,7 @@ export function createFeature(ctx) {
     /** Closes the copies runs still have open, never holding the quit longer than PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS. */
     async stop() {
       stopping = true;
+      if (recheck) { clearTimeout(recheck); recheck = null; }
       for (const entry of warm.splice(0)) if (entry.timer) clearTimeout(entry.timer);
       await flushRuns();
       const left = [...openCopies, ...stranded.keys()];

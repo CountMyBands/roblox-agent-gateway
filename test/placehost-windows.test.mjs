@@ -7,7 +7,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createWindowsHost, parseLogPlaces, parseWindowsProcesses, psPlaceWrite, psStudioLogPlaces, eitherPattern } from '../src/machines/hosts/windows.js';
+import {
+  createWindowsHost, parseLogPlaces, parseWindowsProcesses, psPlaceWrite, psStudioLogPlaces, eitherPattern,
+  parseWindowsPlayChildren, psAssistantSettingsWrite, psProcessTree, psStopAll, psStudioAccount,
+} from '../src/machines/hosts/windows.js';
 import { processesShown, withLogPlaces } from '../src/machines/placeHost.js';
 import { STUDIO_HOST_LOG_OPEN_PLACE_PATTERN, STUDIO_HOST_LOG_PROCESS_SLACK_SECONDS } from '../src/constants/launches.js';
 import { base64Lines, protocolLaunch } from '../src/machines/hosts/common.js';
@@ -322,24 +325,101 @@ test('Windows: nothing an agent typed reaches PowerShell as code', async () => {
   assert.equal(protocolLaunch({ placeId: 5, universeId: null }), 'roblox-studio:1+launchmode:edit+task:EditPlace+placeId:5');
 });
 
+/** No Studio below the one stopped: psProcessTree's answer when the copy ran no multi-client test. */
+const NO_TREE = 'GATEWAY_JSON:[]';
+/** The calls without the process-tree look stopStudio makes first (STUDIO_CLOSE_ENDS_PLAY_CHILDREN). @param {*} fake */
+const withoutTree = (fake) => ({ calls: fake.calls.filter((/** @type {*} */ c) => !/ParentProcessId/.test(String(c.script))) });
+
 test('Windows: stopStudio forces the stop, waits, and deletes only a test copy and its lock', async () => {
   // v2's command, for a v3 copy (TEST_COPIES_FILE_ENDING): v2's names end .rbxl, v3's .v3.rbxl.
   const v2Copy = 'C:\\Users\\me\\AppData\\Local\\RAG\\places\\harbor-20261204-120000.rbxl';
   const v3Copy = 'C:\\Users\\me\\AppData\\Local\\RAG\\places\\harbor-20261204-120000.v3.rbxl';
   const b64 = (/** @type {string} */ t) => Buffer.from(t, 'utf8').toString('base64');
-  const copy = host(['GATEWAY_JSON:{"ok":true}']);
+  const copy = host([NO_TREE, 'GATEWAY_JSON:{"ok":true}']);
   await copy.host.stopStudio(321, { file: v3Copy });
-  assertV2({ calls: copy.fake.calls.map((/** @type {*} */ c) => ({ ...c, script: c.script == null ? c.script : String(c.script).replaceAll(b64(v3Copy), b64(v2Copy)) })) }, 'winLocal.stop');
-  const old = host(['GATEWAY_JSON:{"ok":true}']);
+  assertV2({ calls: withoutTree(copy.fake).calls.map((/** @type {*} */ c) => ({ ...c, script: c.script == null ? c.script : String(c.script).replaceAll(b64(v3Copy), b64(v2Copy)) })) }, 'winLocal.stop');
+  const old = host([NO_TREE, 'GATEWAY_JSON:{"ok":true}']);
   await old.host.stopStudio(321, { file: v2Copy });
-  assert.doesNotMatch(String(old.fake.calls[0].script), /Remove-Item/, "v2's own copy is never deleted");
-  const plain = host(['GATEWAY_JSON:{"ok":true}', 'GATEWAY_JSON:{"ok":true}']);
+  assert.doesNotMatch(String(withoutTree(old.fake).calls[0].script), /Remove-Item/, "v2's own copy is never deleted");
+  const plain = host([NO_TREE, 'GATEWAY_JSON:{"ok":true}', NO_TREE, 'GATEWAY_JSON:{"ok":true}']);
   await plain.host.stopStudio(321);
-  assertV2(plain.fake, 'winLocal.stopPlain');
+  assertV2(withoutTree(plain.fake), 'winLocal.stopPlain');
   await plain.host.stopStudio(321, { file: 'C:\\Users\\me\\Games\\Hollow.rbxl' });
-  assert.doesNotMatch(String(plain.fake.calls[1].script), /Remove-Item/, "the user's own place is never deleted");
-  const stuck = host(['GATEWAY_JSON:{"ok":false}']);
+  assert.doesNotMatch(String(withoutTree(plain.fake).calls[1].script), /Remove-Item/, "the user's own place is never deleted");
+  const stuck = host([NO_TREE, 'GATEWAY_JSON:{"ok":false}']);
   await assert.rejects(stuck.host.stopStudio(321), /process 321 is still running after Stop-Process/);
+});
+
+// the user 2026-12-07: home-pc and a Windows laptop take playtests too. A multi-client test's server and clients are
+// Studios the copy started; the join check and close_studio need them on Windows as on the Mac.
+const TREE = [
+  { pid: 4, ppid: 0, studio: false, at: 1 },
+  { pid: 500, ppid: 4, studio: true, at: 1000 }, // the copy
+  { pid: 610, ppid: 500, studio: true, at: 2000 }, // its test server
+  { pid: 620, ppid: 610, studio: true, at: 3000 }, // a player the server started
+  { pid: 630, ppid: 610, studio: true, at: 3001 }, // another
+  { pid: 640, ppid: 500, studio: false, at: 2100 }, // a crash handler: left alone
+  { pid: 650, ppid: 640, studio: true, at: 2200 }, // below it: left alone
+  { pid: 660, ppid: 500, studio: true, at: 900 }, // older than the copy: a reused pid whose parent died, never a child
+  { pid: 700, ppid: 4, studio: true, at: 1500 }, // someone else's Studio
+];
+const treeAnswer = (rows) => `GATEWAY_JSON:${JSON.stringify(rows)}`;
+
+test('Windows: playChildren walks ParentProcessId to every Studio the copy started, deepest first, and skips reused pids', async () => {
+  assert.deepEqual(parseWindowsPlayChildren(treeAnswer(TREE), 500), [620, 630, 610]);
+  assert.deepEqual(parseWindowsPlayChildren(treeAnswer(TREE), 700), []);
+  // Windows PowerShell collapses a one-element array to an object.
+  assert.deepEqual(parseWindowsPlayChildren(treeAnswer(TREE[0]), 4), []);
+  const a = host([treeAnswer(TREE)], { remote: true });
+  assert.deepEqual(await a.host.playChildren(500), [620, 630, 610]);
+  assert.match(String(a.fake.calls[0].script), /Get-CimInstance Win32_Process/);
+  assert.equal(a.fake.calls[0].command, SSH, 'over ssh on a remote PC');
+  assert.match(psProcessTree(), /ParentProcessId/);
+  assert.match(psProcessTree(), /RobloxStudioBeta\.exe/);
+});
+
+test('Windows: stopProcesses forces every pid and waits until all are gone; stopStudio ends the test Studios before the copy', async () => {
+  assert.match(psStopAll([620, 630, 610]), /\$ids=@\(620,630,610\)\r?\nStop-Process -Id \$ids -Force/);
+  assert.throws(() => psStopAll([Number('1; Remove-Item C:\\')]), /not a process id/);
+  const stuck = host(['GATEWAY_JSON:{"ok":false}']);
+  await assert.rejects(stuck.host.stopProcesses([620]), /processes 620 are still running after Stop-Process/);
+  const none = host([]);
+  await none.host.stopProcesses([]);
+  assert.equal(none.fake.calls.length, 0);
+  const a = host([treeAnswer(TREE), 'GATEWAY_JSON:{"ok":true}', 'GATEWAY_JSON:{"ok":true}'], { remote: true });
+  await a.host.stopStudio(500);
+  const scripts = a.fake.calls.map((/** @type {*} */ c) => String(c.script));
+  assert.match(scripts[0], /ParentProcessId/);
+  assert.match(scripts[1], /\$ids=@\(620,630,610\)/, 'its server and players first');
+  assert.match(scripts[2], /Stop-Process -Id 500 -Force/, 'then the copy');
+});
+
+test('Windows over ssh: the Studio account and its MCP settings are read and written there (per-account MCP switch, 64a004e)', async () => {
+  const settings = '{"mcp-server":{"enabled":false},"naïve":"ü"}';
+  const read = host([
+    'GATEWAY_JSON:{"userId":"user profile ID: 1234567","log":"0.749.0_20261207T100000Z_Studio_abc_last.log","settings64":null}',
+    `GATEWAY_JSON:{"settings64":"${Buffer.from(settings, 'utf8').toString('base64')}"}`,
+  ], { remote: true });
+  assert.deepEqual(await read.host.readStudioAccount(), { userId: '1234567', log: '0.749.0_20261207T100000Z_Studio_abc_last.log', settings });
+  assert.match(String(read.fake.calls[0].script), /\[IO\.File\]::Open\(\$f\.FullName,'Open','Read','ReadWrite,Delete'\)/, 'the log is read shared: Studio holds it open');
+  assert.match(String(read.fake.calls[1].script), /1234567\.json/);
+  const nobody = host(['GATEWAY_JSON:{"userId":null,"log":null,"settings64":null}'], { remote: true });
+  assert.deepEqual(await nobody.host.readStudioAccount(), { userId: null, log: null, settings: null });
+  assert.equal(nobody.fake.calls.length, 1);
+  await assert.rejects(host(['oops'], { remote: true }).host.readStudioAccount(), /no result in output: oops/);
+  await assert.rejects(host(['GATEWAY_JSON:true'], { remote: true }).host.readStudioAccount(), /the account check did not finish/);
+
+  const write = host(['GATEWAY_JSON:true'], { remote: true });
+  await write.host.writeAssistantSettings('1234567', settings);
+  const call = write.fake.calls[0];
+  assert.equal(Buffer.from(String(call.input).trim(), 'base64').toString('utf8'), settings, 'the file goes as base64 lines on stdin, never on the command line');
+  assert.doesNotMatch(call.args.join(' '), /mcp-server/);
+  const script = psAssistantSettingsWrite('1234567');
+  assert.match(script, /foreach\(\$l in \$input\)/);
+  assert.match(script, /Copy-Item -LiteralPath \$p -Destination \(\$p\+'\.gateway-backup'\)/, 'the old file kept beside it');
+  assert.throws(() => psAssistantSettingsWrite("1'; Remove-Item C:\\"), /not a Roblox user id/);
+  await assert.rejects(host(['GATEWAY_JSON:false'], { remote: true }).host.writeAssistantSettings('1234567', settings), /could not write .*1234567\.json on 'igloo'/);
+  assert.match(psStudioAccount(), /Select-Object -First \d+/);
 });
 
 test('Windows: the sign-in scan reads the newest Studio logs and answers the raw lines', async () => {

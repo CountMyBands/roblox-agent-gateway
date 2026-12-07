@@ -11,9 +11,9 @@
 //     under testCopies.maxPerMachine is a candidate, fewest open copies first,
 //     then shortest playtest queue. If none can take it, the copy is refused:
 //     it never falls back to the hub (PLAYTESTS_HUB_WHEN_ALLOWED_DOWN).
-//   No machine allows playtests (a fresh install, as v2 with no
-//   playtestMachine): the copy goes to the hub, or to the machine the agent
-//   names, after the sign-in and room checks (PLAYTESTS_HUB_WHEN_NONE_ALLOWED).
+//   No machine allows playtests: no copy opens anywhere, the hub included
+//   (PLAYTESTS_HUB_WHEN_NONE_ALLOWED, off since the user 2026-12-07). With that
+//   constant on it would go to the hub, or to the machine the agent names.
 //   A signed-out machine never takes one (SIGN_IN_REFUSE_LAUNCHES), nor one
 //   whose tool switches turn open_test_copy off (TOOLS_MACHINE_ARGUMENT).
 //
@@ -21,6 +21,7 @@
 import { fill, quoted } from './text.js';
 import { AGENT_TEXT_INSTRUCTIONS_HUB_UNNAMED, AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../constants/agentText.js';
 import { SIGN_IN_ONLY_USER_CLEARS_TEXT } from '../constants/signIn.js';
+import { PLAYTESTS_HUB_WHEN_NONE_ALLOWED } from '../constants/playtests.js';
 
 const COPY_TOOL = 'open_test_copy';
 
@@ -70,6 +71,9 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
 
   if (name && !byId.get(name)?.enabled) {
     return refuse({ rule: 'machines.enabled', machine: name, summary: `Refused a test copy on '${name}': no enabled machine has that name`, detail: { machine: name } });
+  }
+  if (mode === 'hub' && !PLAYTESTS_HUB_WHEN_NONE_ALLOWED) {
+    return refuse({ constant: 'playtests.PLAYTESTS_HUB_WHEN_NONE_ALLOWED', summary: `Refused a test copy${name ? ` on '${name}'` : ''}: no machine has Playtests here on`, detail: { hub: hubText, machine: name } });
   }
 
   /** @type {PickMachine[]} */

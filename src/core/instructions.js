@@ -8,6 +8,7 @@
 // v2: server.js instructions(), machinesSummary().
 import { fill, quoted } from './text.js';
 import { AGENT_TEXT_INSTRUCTION_SENTENCES as FIXED, AGENT_TEXT_INSTRUCTIONS_ORDER, AGENT_TEXT_INSTRUCTIONS_SAME_LINE } from '../constants/agentText.js';
+import { PLAYTESTS_HUB_WHEN_NONE_ALLOWED } from '../constants/playtests.js';
 
 /** A machine label that says whose it is: "<name>'s PC". */
 const OWNED_LABEL = /^\s*(\S[^']*?)['’]s\s/;
@@ -64,6 +65,7 @@ export function instructions(rules, router) {
     if (name === 'playtestsWhere' && (!testers.length || hubPlays || oneTester)) continue;
     if (name === 'playtestsWhereOne' && !oneTester) continue;
     if (name === 'playtestsWhereWithHub' && !hubPlays) continue;
+    if (name === 'playtestsNowhere' && (testers.length || PLAYTESTS_HUB_WHEN_NONE_ALLOWED)) continue;
     const inRules = heading !== null;
     const hubText = hub ? quoted(hub) : say(inRules ? 'hubUnnamed' : 'hubUnnamedInIntro');
     const text = fill(say(name), { ...vars, hub: hubText });

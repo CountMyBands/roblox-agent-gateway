@@ -47,9 +47,9 @@ test('list_roblox_studios merges every enabled machine, machine-prefixed, and co
   assert.deepEqual(full.machines.map((m) => [m.name, m.state, m.hub ?? false]), [['main-pc', 'connected', true], ['test-mac', 'connected', false]]);
   assert.equal(full.problems, undefined);
   const compact = JSON.parse(textOf(await g.call('list_roblox_studios', { compact: true })));
-  // Playtests are off everywhere, so the hub plays and the other machine is kept out of picks ("Playtests here" merged autoPick).
-  assert.deepEqual(compact.machines, ['main-pc:connected,hub', 'test-mac:connected,noAutoPick']);
-  assert.deepEqual(compact.studios[0], ['main-pc:alpha', 'Alpha', null, 'userStudio']);
+  // Playtests are off everywhere, so nothing is picked, the hub included (PLAYTESTS_HUB_WHEN_NONE_ALLOWED off; "Playtests here" merged autoPick).
+  assert.deepEqual(compact.machines, ['main-pc:connected,hub,noAutoPick', 'test-mac:connected,noAutoPick']);
+  assert.deepEqual(compact.studios[0], ['main-pc:alpha', 'Alpha', null, 'noAutoPick,userStudio']);
 });
 
 test('tool catalog: the first machine\'s schema wins, target_studio_id replaces studio_id, junk is stripped, legacy and turned-off tools are hidden', async () => {
