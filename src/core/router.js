@@ -34,7 +34,7 @@ import {
 } from '../constants/health.js';
 import { PLAYTESTS_HUB_WHEN_NONE_ALLOWED, PLAYTESTS_MACHINE_NEEDS_TOOL, PLAYTESTS_TRANSITION_SPARES_BACKEND, PLAYTESTS_TRANSITION_TIMEOUT_MS, PLAYTESTS_TRANSITION_TOOLS } from '../constants/playtests.js';
 import {
-  APP_UPDATE_HOLDS_INTENT_CHARS, APP_UPDATE_HOLDS_LIST_MAX, APP_UPDATE_LETS_COLLECTS_THROUGH, APP_UPDATE_HOLDS_TOOLS, APP_UPDATE_HOLDS_TOOLS_TEXT, APP_UPDATE_DRAIN, APP_UPDATE_PENDING_TTL_MS, APP_UPDATE_WAITS_FOR_PLAYTESTS,
+  APP_UPDATE_HOLDS_INTENT_CHARS, APP_UPDATE_HOLDS_LIST_MAX, APP_UPDATE_LETS_COLLECTS_THROUGH, APP_UPDATE_LETS_CANCELS_THROUGH, APP_UPDATE_HOLDS_TOOLS, APP_UPDATE_HOLDS_TOOLS_TEXT, APP_UPDATE_DRAIN, APP_UPDATE_PENDING_TTL_MS, APP_UPDATE_WAITS_FOR_PLAYTESTS,
 } from '../constants/app.js';
 
 /** HH:MMZ of a time (ISO string or ms), as the update refusal names it. @param {string|number} t */
@@ -107,8 +107,14 @@ const CAPTURE_TOOL = 'video_capture';
 const SCREEN_CAPTURE_TOOL = 'screen_capture'; // not-a-rule: the Studio tool's name
 const SKILL_TOOLS = /** @type {const} */ ([['list_roblox_skills', TOOLS_SKILLS_LIST_DESCRIPTION], ['get_roblox_skill', TOOLS_SKILLS_GET_DESCRIPTION]]);
 const ALWAYS_LOAD = 'anthropic/alwaysLoad';
-/** A call that only collects a background run's answer (APP_UPDATE_LETS_COLLECTS_THROUGH). @param {string} name @param {Record<string, *>} args */
-const collects = (name, args) => APP_UPDATE_LETS_COLLECTS_THROUGH && name === 'run_playtest' && typeof args?.result_of === 'string' && args.result_of.trim() !== '';
+/** A run_playtest call with a non-empty string arg: it starts nothing. @param {string} name @param {Record<string, *>} args @param {string} key */
+const only = (name, args, key) => name === 'run_playtest' && typeof args?.[key] === 'string' && args[key].trim() !== '';
+/**
+ * A call that only collects a background run's answer (APP_UPDATE_LETS_COLLECTS_THROUGH) or ends one of the caller's
+ * runs (APP_UPDATE_LETS_CANCELS_THROUGH): a pending update neither turns it away nor waits for it.
+ * @param {string} name @param {Record<string, *>} args
+ */
+const collects = (name, args) => (APP_UPDATE_LETS_COLLECTS_THROUGH && only(name, args, 'result_of')) || (APP_UPDATE_LETS_CANCELS_THROUGH && only(name, args, 'cancel'));
 
 export class Router {
   /**

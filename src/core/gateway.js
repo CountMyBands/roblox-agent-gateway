@@ -68,7 +68,7 @@ import { createFeature as createDeviceTools } from '../features/devices/index.js
 import { osOf, realPlaceHosts, studioLogPlaceReader, studioProcessLister } from '../machines/placeHost.js';
 import { MACHINES_DISPLAY_PICK_WAIT_MS, MACHINES_NAME_PATTERN } from '../constants/machines.js';
 import { SECRETS_STORE } from '../constants/accounts.js';
-import { APP_UPDATE_NAMES_SYNCS_IN_PLAY, APP_UPDATE_SYNCS_IN_PLAY_EVERY_MS } from '../constants/app.js';
+import { APP_UPDATE_NAMES_SYNCS_IN_PLAY, APP_UPDATE_SYNCS_IN_PLAY_EVERY_MS, APP_UPDATE_NAMES_RUNS_ON_ASLEEP_DISPLAYS } from '../constants/app.js';
 
 /**
  * @typedef {import('../machines/backend.js').Machine} Machine
@@ -96,6 +96,20 @@ import { APP_UPDATE_NAMES_SYNCS_IN_PLAY, APP_UPDATE_SYNCS_IN_PLAY_EVERY_MS } fro
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'package.json');
 export const VERSION = (() => { try { return String(JSON.parse(fs.readFileSync(PKG, 'utf8')).version); } catch { return 'dev'; } })();
+
+/**
+ * A pending update's notes on runs still going with a copy on a machine whose display is asleep: their results may be
+ * void (APP_UPDATE_NAMES_RUNS_ON_ASLEEP_DISPLAYS).
+ * @param {{id: string, label: string, copies: string[]}[]} runs @param {(machine: string) => boolean} isAsleep @returns {string[]}
+ */
+export function runsOnAsleepDisplays(runs, isAsleep) {
+  return runs.flatMap((r) => {
+    const asleep = r.copies.filter((target) => isAsleep(target.slice(0, Math.max(0, target.indexOf(':')))));
+    if (!asleep.length) return [];
+    const machines = [...new Set(asleep.map((target) => target.slice(0, target.indexOf(':'))))].map((m) => `'${m}'`).join(', ');
+    return [`${r.label} (${r.id}) has ${asleep.length === 1 ? 'a copy' : `${asleep.length} copies`} on ${machines}, whose display is asleep: its results may be void (${asleep.join(', ')})`];
+  });
+}
 
 /**
  * Reads a machines file: a JSON list of machines (or {machines: [...]}) in
@@ -457,7 +471,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   // APP_UPDATE_NAMES_SYNCS_IN_PLAY: while an update waits, which synced windows are in Play (read in the background; the
   // hold answers the last reading at once).
   const syncNotes = { at: 0, list: /** @type {string[]} */ ([]), loading: false };
-  const updateNotes = () => {
+  const updateNotes = () => [...syncsInPlayNotes(), ...asleepRunNotes()];
+  const syncsInPlayNotes = () => {
     if (!APP_UPDATE_NAMES_SYNCS_IN_PLAY) return [];
     if (!syncNotes.loading && Date.now() - syncNotes.at >= APP_UPDATE_SYNCS_IN_PLAY_EVERY_MS) {
       syncNotes.loading = true;
@@ -465,6 +480,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     }
     return syncNotes.list;
   };
+  // APP_UPDATE_NAMES_RUNS_ON_ASLEEP_DISPLAYS: runs going with a copy on a machine whose display is asleep may be void.
+  const asleepRunNotes = () => (APP_UPDATE_NAMES_RUNS_ON_ASLEEP_DISPLAYS ? runsOnAsleepDisplays(scripted.runningCopies(), (m) => displays.isAsleep(m)) : []);
   router.use({ hooks: { updateNotes } });
   router.use({ hooks: { playtestsRunning: () => [...Object.entries(playtests.playtests.summary() ?? {}).filter(([, q]) => q?.holder).map(([fullId, q]) => `${q.holder.label ?? 'a playtest'} in ${fullId}${q.holder.since ? ` (since ${String(q.holder.since).slice(11, 16)}Z)` : ''}`), ...scripted.detached()] } }); // not-a-rule: the time part of an ISO string
   playtests.playtests.setHooks({

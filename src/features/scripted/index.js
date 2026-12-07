@@ -2098,6 +2098,8 @@ export function createFeature(ctx) {
      * @returns {string[]}
      */
     detached: () => recent.filter((r) => r.state === 'running' && live.get(r.id)?.detached).map((r) => `${r.label} (${r.id}, started ${r.startedAt.slice(11, 16)}Z)`), // not-a-rule: the time part of an ISO string
+    /** Runs still going and the copies they opened, for a pending update's notes (APP_UPDATE_NAMES_RUNS_ON_ASLEEP_DISPLAYS). @returns {{id: string, label: string, copies: string[]}[]} */
+    runningCopies: () => recent.filter((r) => r.state === 'running').map((r) => ({ id: r.id, label: r.label, copies: [...r.copies] })),
     /** The router's hook when an update starts waiting (npm run update): queued runs with no copy end. */
     updateHeld,
     /** Fills deps after creation (hooks are read at call time). @param {Partial<Deps>} more */

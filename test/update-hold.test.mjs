@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
 import { Router } from '../src/core/router.js';
+import { runsOnAsleepDisplays } from '../src/core/gateway.js';
 import { APP_UPDATE_HOLDS_INTENT_CHARS, APP_UPDATE_PENDING_TTL_MS, APP_UPDATE_WAIT_MAX_MS } from '../src/constants/app.js';
 import { updateHoldFlag } from '../app/shell.js';
 import { mockMachine, startGateway, textOf } from './helpers.mjs';
@@ -99,6 +100,40 @@ test('collecting a background run (run_playtest result_of) is never turned away 
   assert.deepEqual(router.updateHold()?.waitingFor, ['run_playtest Game (run_2, started 12:50Z)']);
   release();
   await inFlight;
+});
+
+// 2026-12-07: Jungle Base's owner cancel was turned away "the gateway is updating" during a drain, though the hold's
+// own text says owners may stop their runs to let it go sooner.
+test('cancelling a run (run_playtest cancel) is never turned away by an update, nor waited for (APP_UPDATE_LETS_CANCELS_THROUGH)', async () => {
+  const rules = createRegistry();
+  const router = new Router({ rules, activity: new Activity(rules), backends: [], now: () => Date.parse('2026-12-05T12:59:00Z') });
+  router.holdForUpdate('npm run update', { drain: true });
+  const cancel = await router.call('run_playtest', { project: 'Game', cancel: 'run_1', intent: 'Stop my run so the update can go' });
+  assert.doesNotMatch(textOf(cancel), /The gateway is updating/);
+  assert.match(textOf((await router.call('run_playtest', { project: 'Game', cancel: '  ', intent: 'Blank cancel starts a run' }))), /^The gateway is updating/, 'a blank cancel is a run start, still turned away');
+
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  router.use({ tools: [{ name: 'run_playtest', handler: async () => { await gate; return { content: [{ type: 'text', text: '{}' }] }; } }] });
+  router.releaseUpdateHold();
+  const inFlight = router.call('run_playtest', { project: 'Game', cancel: 'run_1', intent: 'Stop my run' });
+  router.holdForUpdate('npm run update');
+  assert.deepEqual(router.updateHold()?.waitingFor, [], 'a cancel in flight is not waited for');
+  release();
+  await inFlight;
+});
+
+test('APP_UPDATE_NAMES_RUNS_ON_ASLEEP_DISPLAYS: runs going with a copy on a machine whose display is asleep are named in the notes', () => {
+  const runs = [
+    { id: 'run_1', label: 'run_playtest Jungle Base', copies: ['home:aa', 'agent:bb'] },
+    { id: 'run_2', label: 'run_playtest Hollow Game', copies: ['agent:cc'] },
+    { id: 'run_3', label: 'run_playtest Jungle Base', copies: ['home:dd', 'home:ee'] },
+  ];
+  assert.deepEqual(runsOnAsleepDisplays(runs, (m) => m === 'home'), [
+    "run_playtest Jungle Base (run_1) has a copy on 'home', whose display is asleep: its results may be void (home:aa)",
+    "run_playtest Jungle Base (run_3) has 2 copies on 'home', whose display is asleep: its results may be void (home:dd, home:ee)",
+  ]);
+  assert.deepEqual(runsOnAsleepDisplays(runs, () => false), []);
 });
 
 test('npm run update reaches the running app with --hold-for-update and --release-update-hold', () => {
