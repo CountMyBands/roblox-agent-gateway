@@ -30,7 +30,10 @@ import {
   PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS,
   PLAYTESTS_SCRIPTED_QUOTE_CHARS, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS,
   PLAYTESTS_SCRIPTED_OVERRIDES_MAX_KEYS, PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN,
+  PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES,
 } from '../src/constants/playtests.js';
+import { HEALTH_END_CALLS_ON_STUDIO_DISCONNECT_TEXT } from '../src/constants/health.js';
+import { fill } from '../src/core/text.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-scripted-'));
 const text = (value, isError = false) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }], isError });
@@ -58,7 +61,7 @@ function makeRepo(root, { units = ['Alpha', 'Beta'], serverSuites = ['Round'], c
  * Fakes for every dep. studio(target, code, datamodel) may override an
  * execute_luau answer (return undefined for the default).
  */
-function setup({ projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, machines, values, allowed, others } = {}) {
+function setup({ projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, startPlay, machines, values, allowed, others } = {}) {
   const rules = createRegistry();
   // machines(): the machines a copy may go to now (testCopies' playtestMachines); values: rule values (testCopies.maxPerMachine).
   if (values) rules.useValues(values);
@@ -98,7 +101,8 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
       { name: 'start_stop_play', async handler(args, callCtx) {
         calls.push({ tool: 'start_stop_play', args, hasForward: typeof callCtx?.forward === 'function' });
         // stopPlay(target): a stop's own answer (a dropped machine link, say); undefined is the default answer.
-        const own = !args.is_start && stopPlay ? stopPlay(args.target_studio_id) : undefined;
+        // startPlay(target): a start's own answer (Studio crashed as Play started, say).
+        const own = !args.is_start && stopPlay ? stopPlay(args.target_studio_id) : args.is_start && startPlay ? startPlay(args.target_studio_id) : undefined;
         if (own !== undefined) return own;
         return text(args.is_start ? 'Started play. READY: Play mode is up.' : 'Stopped play. READY: Edit mode.');
       } },
@@ -2235,6 +2239,68 @@ test("PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN: a machine whose Studio link is o
   assert.equal(back.length, 1);
   assert.equal(back[0].machine, 'edu');
   assert.ok(s.feature.summary().machines.every((m) => m.running === 0), 'every slot is given back');
+});
+
+/** Studio MCP's answer when a Studio drops mid-call (backend.js), as an error result. */
+const droppedMidCall = (target, tool) => text(fill(HEALTH_END_CALLS_ON_STUDIO_DISCONNECT_TEXT, { target, machine: target.split(':')[0], tool, seconds: 3 }), true);
+
+test("PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES: a copy whose Studio crashes as Play starts (the MacBook's 'quit unexpectedly', 2026-12-07 run_4f93f313) goes back to the front of the line for a fresh copy on any machine, not reported as a failure", async () => {
+  const { projects } = oneProject(tmp());
+  const s = setup({
+    projects,
+    machines: () => ['agent'],
+    startPlay: (target) => (target === 'agent:copy1' ? droppedMidCall(target, 'start_stop_play') : undefined),
+  });
+  const { value } = await s.run({ project: 'Game', suites: ['Round'] });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.equal(value.error, undefined);
+  // The same machine again: the crash is Studio's, not the machine's.
+  assert.deepEqual(opens(s).map((c) => c.args.machine), ['agent', 'agent']);
+  assert.equal(value.copies.length, 1);
+  assert.equal(value.copies[0].target_studio_id, 'agent:copy2');
+  assert.ok(s.closed.includes('agent:copy1'), 'the crashed copy is closed');
+  // No stop sent to the Studio that went away.
+  assert.equal(s.calls.filter((c) => c.tool === 'start_stop_play' && !c.args.is_start && c.args.target_studio_id === 'agent:copy1').length, 0);
+  const back = s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES');
+  assert.equal(back.length, 1);
+  assert.equal(back[0].machine, 'agent');
+  assert.equal(back[0].studio, 'agent:copy1');
+  assert.match(back[0].summary, new RegExp(`the copy's Studio on 'agent' went away as Play started, before any suite ran \\(Play did not start: Studio agent:copy1 disconnected .*back to the front of the line for a fresh copy \\(1 of at most ${PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES}\\)`));
+  assert.equal(s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES').length, 0);
+  assert.equal(s.feature.summary().running, 0);
+  assert.ok(s.feature.summary().machines.every((m) => m.running === 0), 'every slot is given back');
+});
+
+test('PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES: a Studio that goes away during the harness-ready wait is not waited out to the boot limit; a game that crashes Studio every time is reported after one retry; other Play errors are never retried', async () => {
+  const { projects } = oneProject(tmp());
+  // Play started, then the first ready check's Studio dropped.
+  const ready = setup({
+    projects,
+    machines: () => ['agent'],
+    studio: (kind, target) => (kind === 'ready' && target === 'agent:copy1' ? droppedMidCall(target, 'execute_luau') : undefined),
+  });
+  const moved = (await ready.run({ project: 'Game', suites: ['Round'] })).value;
+  assert.equal(moved.ok, true, JSON.stringify(moved));
+  assert.equal(moved.copies[0].target_studio_id, 'agent:copy2');
+  assert.equal(ready.calls.filter((c) => c.tool === 'ready' && c.target === 'agent:copy1').length, 1, 'one ready check, not a loop to the boot limit');
+  assert.equal(ready.calls.filter((c) => c.tool === 'start_stop_play' && !c.args.is_start && c.args.target_studio_id === 'agent:copy1').length, 0);
+  assert.equal(ready.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES').length, 1);
+
+  // Every copy crashes: one retry, then the error is the run's answer.
+  const always = setup({ projects, machines: () => ['agent'], startPlay: (target) => droppedMidCall(target, 'start_stop_play') });
+  const failed = (await always.run({ project: 'Game', suites: ['Round'] })).value;
+  assert.equal(failed.ok, false);
+  assert.match(failed.error, /Play did not start: Studio agent:copy2 disconnected/);
+  assert.equal(opens(always).length, 1 + PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES);
+  assert.equal(always.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES').length, PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES);
+  assert.equal(always.feature.summary().running, 0);
+
+  // A refusal from a Studio that is still there is the run's answer at once.
+  const refused = setup({ projects, machines: () => ['agent'], startPlay: () => text('Play could not start: the place has errors', true) });
+  const once = (await refused.run({ project: 'Game', suites: ['Round'] })).value;
+  assert.equal(once.ok, false);
+  assert.equal(opens(refused).length, 1);
+  assert.equal(refused.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES').length, 0);
 });
 
 // the user 2026-12-07: "Remove A game's assets won't load there." Asset load failures never stop a machine taking copies
