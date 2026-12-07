@@ -32,6 +32,8 @@
 //                 while its Studios are listed through MCP.
 //   --stale-state  the "Wave 3 check" copy stops answering; with --machines 6, Build PC's link drops after its
 //                 windows were listed (what Devices may still claim once a machine went away).
+//   --stale-link  MacBook's Studio updated under its link ("Client proxy is out of date"), which waits for a
+//                 playtest there to end before it restarts by itself (MACHINES_STALE_LINK_RESTART).
 //   --url-file    also writes the URLs there as JSON (tokens only there, never printed):
 //                 {base, admin, device, devicePort, imac: {dashboard, connect, mcp}}
 //                 imac.dashboard: the hub's dashboard as Studio-iMac sees it (view-only), on the device port;
@@ -62,6 +64,7 @@ const SIX = Number(opt('--machines') ?? 3) >= 6;
 const OBSERVE = args.includes('--observe');
 const STALE_STATE = args.includes('--stale-state');
 const STALE = SIX && args.includes('--stale-sign-in');
+const STALE_LINK = args.includes('--stale-link');
 const URL_FILE = opt('--url-file');
 const PORT = opt('--port') ? Number(opt('--port')) : 0;
 /** Ports the demo must never take: the live gateway's, v2's Rojo manager and the v3 dev ports. */
@@ -353,6 +356,12 @@ try {
     const build = hosts.get('build');
     if (build) build.account = { userId: '10000000009', settings: { 10000000009: '{\n    "integrations": {\n        "integrations": []\n    }\n}' } };
     await gw.features.signIn.studioMcp.check('build', { maxAgeMs: 0 });
+  }
+  if (STALE_LINK) {
+    // A playtest still running there holds the restart, so the note stays on screen.
+    gw.features.staleLinks.busy = () => ['run_playtest Demo playtest on agent'];
+    gw.features.staleLinks.note({ machine: 'agent', studio: null, tool: 'execute_luau', error: 'MCP error -32603: Client proxy is out of date, restart to update' });
+    await gw.features.staleLinks.tick();
   }
 
   // Every Studio listed, with its place read.
