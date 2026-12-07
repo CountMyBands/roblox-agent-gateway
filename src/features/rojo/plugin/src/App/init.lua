@@ -40,6 +40,9 @@ local StudioPluginContext = require(script.Components.Studio.StudioPluginContext
 local StatusPages = require(script.StatusPages)
 local AutomationApi = require(script.AutomationApi)
 local ProjectsPage = require(script.Gateway.ProjectsPage)
+local ChangeWindows = require(script.Gateway.ChangeWindows)
+-- The change windows are not a Page (no fade), so they are always opaque.
+local OPAQUE = Roact.createBinding(0)
 local Gateway = require(Plugin.Gateway)
 local GatewayConfig = require(Plugin.GatewayConfig)
 
@@ -155,7 +158,7 @@ function App:init()
 		-- "Restart Studio to finish the update" (the report's answer), or nil.
 		gatewayRestart = nil,
 		confirmMove = nil,
-		syncDetails = false,
+		showChanges = false,
 	})
 
 	-- RAG's logo on the toolbar; an image that does not load here falls back to Rojo's R (Icons).
@@ -449,7 +452,7 @@ end
 -- Disconnect from the panel: Rojo stops, and the gateway frees the lease.
 function App:stopSyncing()
 	self.automationApi:disconnect()
-	self:setState({ syncDetails = false })
+	self:setState({ showChanges = false })
 	task.spawn(function()
 		Gateway.disconnect()
 		self:refreshManagedProjects()
@@ -1256,12 +1259,14 @@ function App:render()
 	-- The gateway's one plugin: Rojo's client with the gateway's project list.
 	local pluginName = GatewayConfig.NAME
 	local status = self.state.appStatus
-	-- The gateway's page shows every state but Rojo's own Details, Accept and
-	-- Settings pages: connecting and a failed sync too, in its card.
+	-- The gateway's page shows every state but Rojo's own Accept and Settings
+	-- pages: connected, connecting and a failed sync too, in one view and one
+	-- style (2026-12-07: no second "Details" page in Rojo's stock style; the
+	-- sync tick opens Rojo's View changes window instead, ChangeWindows).
 	local showProjects = status == AppStatus.NotConnected
 		or status == AppStatus.Connecting
 		or status == AppStatus.Error
-		or (status == AppStatus.Connected and not self.state.syncDetails)
+		or status == AppStatus.Connected
 
 	local function createPageElement(appStatus, additionalProps)
 		additionalProps = additionalProps or {}
@@ -1325,6 +1330,7 @@ function App:render()
 						confirmMove = self.state.confirmMove,
 						syncingId = if status == AppStatus.Connected then self.managedProjectId else nil,
 						patchData = self.state.patchData,
+						address = if status == AppStatus.Connected then self.state.address else nil,
 
 						onSync = function(project)
 							-- Sync here over a stale lease (its window is gone, or is this place again) takes it over.
@@ -1343,7 +1349,7 @@ function App:render()
 							self:stopSyncing()
 						end,
 						onDetails = function()
-							self:setState({ syncDetails = true })
+							self:setState({ showChanges = true })
 						end,
 						onRetry = function()
 							self:refreshManagedProjects()
@@ -1385,28 +1391,16 @@ function App:render()
 						end,
 					}),
 
-					Connected = e(Page, {
-						component = StatusPages.Connected,
-						active = status == AppStatus.Connected and self.state.syncDetails,
-						onBack = function()
-							self:setState({ syncDetails = false })
+					-- Rojo's View changes window (and its diffs), from the panel's sync tick.
+					Changes = e(ChangeWindows, {
+						open = status == AppStatus.Connected and self.state.showChanges,
+						onClose = function()
+							self:setState({ showChanges = false })
 						end,
-						projectName = self.state.projectName,
-						address = self.state.address,
 						patchTree = self.state.patchTree,
 						patchData = self.state.patchData,
 						serveSession = self.serveSession,
-
-						onDisconnect = function()
-							self:stopSyncing()
-						end,
-
-						onNavigateSettings = function()
-							self.backPage = AppStatus.Connected
-							self:setState({
-								appStatus = AppStatus.Settings,
-							})
-						end,
+						transparency = OPAQUE,
 					}),
 
 					Settings = createPageElement(AppStatus.Settings, {

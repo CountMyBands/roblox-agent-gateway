@@ -636,4 +636,7 @@ function ConnectedPage.getDerivedStateFromProps(props)
 	}
 end
 
+-- The gateway panel opens the change list in its own window (Gateway/ChangeWindows).
+ConnectedPage.ChangesViewer = ChangesViewer
+
 return ConnectedPage

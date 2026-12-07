@@ -124,8 +124,9 @@ test('the build holds Rojo\'s client, its packages, the gateway\'s modules and t
   for (const name of ['ServeSession', 'ApiContext', 'Config', 'Settings', 'Gateway', 'GatewayAuth', CONFIG_MODULE, 'placeProjects']) {
     assert.equal(child(plugin, name).cls, 'ModuleScript', name);
   }
-  for (const name of ['ProjectsPage', 'ProjectCard', 'ProjectRow', 'Button', 'style']) child(plugin, 'App', 'Gateway', name);
-  for (const gone of ['ActiveCard', 'SyncPill', 'StatusLine']) {
+  for (const name of ['ProjectsPage', 'ProjectButton', 'ChangeWindows', 'style']) child(plugin, 'App', 'Gateway', name);
+  // ProjectCard, ProjectRow and Button went with the stock-Rojo panel (the user 2026-12-07).
+  for (const gone of ['ActiveCard', 'SyncPill', 'StatusLine', 'ProjectCard', 'ProjectRow', 'Button']) {
     assert.equal(child(plugin, 'App', 'Gateway').children.some((c) => c.props.Name === gone), false, `${gone} is gone (the user, 2026-12-06)`);
   }
   assert.equal(child(plugin, 'App', 'StatusPages').children.some((c) => c.props.Name === 'NotConnected'), false, "the gateway's list replaces it");
@@ -158,29 +159,40 @@ test('the build holds Rojo\'s client, its packages, the gateway\'s modules and t
   assert.match(app, /Icons\.check\(function\(\)/);
   assert.match(app, /if Icons\.isWarning\(state\.toolbarIcon\) then Icons\.warning\(\) else Icons\.normal\(\)/,
     'a fallback keeps a warning icon a warning icon');
+  // The panel is stock Rojo 7.7.1's connected page adapted for projects (the user 2026-12-07: "i like the default rojo
+  // layout and look"): Rojo's header with the last sync and its tick, this place's projects as Rojo connected cards
+  // that are buttons, Rojo's TextButtons under them. One view in every state: no second Details page.
   const page = panel('ProjectsPage');
-  assert.match(page, /Brand = e\(Header,/, "the page's header is the branded one");
-  assert.match(page, /e\(ProjectCard, \{/);
-  assert.match(page, /timeUtil\.elapsedToText\(/, '"2 minutes ago", as Rojo says it');
-  assert.match(page, /Assets\.Images\.Icons\.SyncSuccess/);
-  for (const text of ['"Connecting…"', '"Not syncing"', '"Other projects"', '"Projects"', `"Can't reach the gateway"`]) assert.ok(page.includes(text), text);
-  for (const [key, label] of [['Details', 'Details'], ['Settings', 'Settings'], ['Disconnect', 'Disconnect'], ['Cancel', 'Cancel'], ['Dismiss', 'Dismiss'], ['TryAgain', 'Try again']]) {
-    assert.ok(page.includes(`button("${key}", "${label}"`), `the ${label} button`);
-  }
-  assert.match(page, /button\("Disconnect", "Disconnect", props\.onDisconnect, \{ kind = "danger"/, 'Disconnect is tinted, not filled');
-  assert.match(page, /HorizontalAlignment = Enum\.HorizontalAlignment\.Right/, 'buttons right-aligned, as in Rojo');
-  assert.doesNotMatch(page, /SyncPill|StatusLine|Agent syncing|Served from/, 'no pill, footer or ambiguous title');
-  assert.match(page, /elseif props\.pickOnly then[\s\S]*are picked on the RAG dashboard/, "a machine that syncs only picks says so, not 'Can't reach'");
-  assert.match(app, /gatewayPickOnly = answer\.pickOnly == true/);
-  // Studio's default dock is 281 px: under NARROW the time is short and the buttons small, and the row wraps.
+  const card = panel('ProjectButton');
+  assert.match(page, /Header = e\(Header, \{ transparency = props\.transparency, compact = self\.state\.width > 0 and self\.state\.width < NARROW \}\)/, "Rojo's header, the version left out on a narrow dock");
   assert.match(page, /local NARROW = 360/);
-  assert.match(page, /Brand = e\(Header, \{ transparency = props\.transparency, compact = narrow \}\)/);
+  assert.match(page, /timeUtil\.elapsedToText\(/, '"20 seconds ago", as Rojo says it');
+  assert.match(page, /Assets\.Images\.Icons\.SyncSuccess/);
+  assert.match(page, /\[Roact\.Event\.Activated\] = props\.onDetails/, "the tick opens Rojo's View changes window");
+  assert.match(page, /e\(ProjectButton, \{/);
+  assert.match(page, /local TextButton = require\(Plugin\.App\.Components\.TextButton\)/, "Rojo's own buttons");
+  for (const [key, label, kind] of [['Settings', 'Settings', 'Bordered'], ['Disconnect', 'Disconnect', 'Danger'], ['Cancel', 'Cancel', 'Bordered'], ['Dismiss', 'Dismiss', 'Bordered'], ['TryAgain', 'Try again', 'Solid'], ['Move', 'Move here', 'Solid']]) {
+    assert.ok(page.includes(`button("${key}", "${label}", "${kind}"`), `the ${label} button`);
+  }
+  assert.doesNotMatch(page, /button\("Details"|"Other projects"|"Projects"/, 'no Details button and no second list: this place\'s projects only');
+  assert.match(page, /HorizontalAlignment = Enum\.HorizontalAlignment\.Right/, 'buttons right-aligned, as in Rojo');
   assert.match(page, /Wraps = true/, 'a button that does not fit goes on the next line, never cut off');
-  const card = panel('ProjectCard');
-  for (const text of ['`port {project.port}`', 'style.machine(project.hostLabel or project.machine)', 'style.Critical']) assert.ok(card.includes(text), text);
-  assert.doesNotMatch(card, /Agent syncing|Served from|This window|"Agent"|props\.agent/, 'who started the sync is not shown (the user: "I do not care if it\'s spawned by an agent")');
-  assert.doesNotMatch(page, /agent = /, 'no agent flag passed to the card');
-  assert.match(card, /line\(props\.error, 4, style\.Critical, props\.errorTip, true\)/, 'the error line wraps');
+  assert.doesNotMatch(page, /enabled = true/, "Rojo's TextButton draws enabled = true greyed: never passed");
+  for (const text of ['"Connecting…"', '"Not syncing"', `"Can't reach the gateway"`, '"No project for this place"', '"Syncs here are picked on the RAG dashboard"']) assert.ok(page.includes(text), text);
+  // No paragraph while it syncs fine: a note shows as one short line, and not at all while the sync is healthy.
+  assert.match(page, /elseif props\.note and props\.note\.text and not syncingFine and not refused then\s+noteText = short\(props\.note\.text\)/);
+  assert.match(page, /TextTruncate = Enum\.TextTruncate\.AtEnd/, 'one line, never wrapped into a paragraph');
+  assert.match(page, /elseif props\.pickOnly and mode ~= "syncing" then/, "a machine that syncs only picks says so up front (Second PC)");
+  assert.match(app, /gatewayPickOnly = answer\.pickOnly == true/);
+  // The card: Rojo's ConnectionDetails (70 high, name bold Large, the address in Code), made a button with Rojo's hover.
+  assert.match(card, /local CARD_HEIGHT = 70/);
+  assert.match(card, /FontFace = theme\.Font\.Bold,\s+TextSize = theme\.TextSize\.Large/);
+  assert.match(card, /FontFace = if props\.lineIsCode then theme\.Font\.Code else theme\.Font\.Main/);
+  assert.match(card, /e\(BorderedContainer, \{/);
+  assert.match(card, /Image = Assets\.Images\.Icons\.Checkmark/, 'the synced one is marked with Rojo\'s check');
+  assert.match(page, /line, code = addressOf\(project, props\.address\), true/, 'only the synced one shows its address');
+  assert.match(page, /style\.machine\(project\.hostLabel or project\.machine\), false/, 'the rest say their machine in plain words, no address');
+  assert.doesNotMatch(card, /Agent syncing|Served from|"Agent"|props\.agent/, 'who started the sync is not shown (the user: "I do not care if it\'s spawned by an agent")');
   // An automation caller's Disconnect frees the gateway's lease first (else ROJO_SYNC_REATTACH reconnects it);
   // the gateway's own rojo_connect says it frees it itself.
   const automationSource = child(plugin, 'App', 'AutomationApi').props.Source;
@@ -193,26 +205,19 @@ test('the build holds Rojo\'s client, its packages, the gateway\'s modules and t
   // The report says whether Rojo is Connected, not just connecting: the gateway reconnects only a sync that was.
   assert.match(appSource, /Gateway\.report\(external\.projectId, external\.status\)/);
   assert.match(child(plugin, 'Gateway').props.Source, /Gateway\.post\("report", \{ connected = connected, status = status \}\)/);
-  const row = panel('ProjectRow');
-  for (const text of ['`Move {name} here?`', '"Stops it there and syncs here."', 'text = "Move here"', 'text = "Cancel"', '"In " .. windowName(holder)']) assert.ok(row.includes(text), text);
-  assert.equal(row.match(/style\.Amber/g)?.length, 1, "amber only on the confirm's Move here: no amber border or dot");
-  // At 281 px a row's name and host wrap, beside only as much room as its button takes (QA: "[Game] Dart…").
-  assert.match(row, /room = getTextBoundsAsync\(text, theme\.Font\.Main, theme\.TextSize\.Small, math\.huge\)\.X \+ 28 \+ 10/);
-  assert.match(row, /Size = UDim2\.new\(1, -room, 0, 0\),\s+AutomaticSize = Enum\.AutomaticSize\.Y/);
-  assert.doesNotMatch(row, /BUTTON_ROOM/);
+  // A project another window has: Move here, asked first (Cancel / Move here), naming the window it stops in.
+  assert.match(page, /line, code = `Move here\? It stops in \{windowName\(project\.holder\)\}`, false/);
+  assert.match(page, /line, code = `In \{windowName\(project\.holder\)\}`, false/);
   // Rojo's servePlaceIds refusal: one plain line and no Try again (it can never work); Connect refuses it up front.
-  assert.match(page, /if placeRefused\(text\) then\s+return `\{if project then project\.name or project\.id else "This project"\} only syncs into its own place`/);
-  assert.match(page, /if card and not cantAct and not placeRefused\(props\.errorMessage\) then/);
+  assert.match(page, /if placeRefused\(text\) then\s+return "Only syncs into its own place"/);
+  assert.match(page, /if active and not cantAct and not placeRefused\(props\.errorMessage\) then/);
   assert.match(automationSource, /if game\.PlaceId == 0 and type\(project\.placeIds\) == "table" and #project\.placeIds > 0 then\s+error\(`\{project\.name or label\} only syncs into its own place`, 0\)/);
-  // Never a dead end (the user 2026-12-06): a stale lease is Sync here; a row that can't act says why on the row.
-  assert.match(page, /button\("Sync", if card\.takeover then "Sync here" else "Sync"/);
-  assert.ok(row.includes('if move then "Move here" elseif project.takeover then "Sync here" else "Sync"'), 'Sync here on a row');
-  assert.ok(row.includes('(closed)'), "a closed holder's row says so");
-  assert.match(row, /project\.action == "none" and project\.why/, 'the reason is a visible line, not only a tooltip');
-  assert.match(appSource, /self:syncProject\(project, project\.takeover == true\)/, 'Sync here sends the takeover');
-  // The banner: red stroke, one line, one button that fixes it (the user: "I didn't even know ... I needed to install the plugin").
-  assert.match(page, /put\("Banner", e\("Frame"/);
-  assert.match(page, /Stroke = e\("UIStroke", \{\s+ApplyStrokeMode = Enum\.ApplyStrokeMode\.Border,\s+Color = style\.Critical,/);
+  // Never a dead end: a tap syncs a free project (a stale lease is taken over), asks to move a held one, or says why not.
+  assert.match(page, /elseif project\.action == "sync" then[\s\S]*props\.onSync\(project\)[\s\S]*elseif project\.action == "move" then[\s\S]*props\.onAskMove\(project\)[\s\S]*said = short\(project\.why\)/);
+  assert.match(appSource, /self:syncProject\(project, project\.takeover == true\)/, 'Sync sends the takeover');
+  // The banner: one line in a Rojo card, and its one button in Rojo's row (the user: "I didn't even know ... I needed to install the plugin").
+  assert.match(page, /put\("Banner", e\(BorderedContainer, \{/);
+  assert.match(page, /button\("Fix", banner\.button, "Solid", banner\.onClick, banner\.tip\)/);
   for (const text of ['"Plugin out of date. Restart Studio to update"', `"RAG can't use this plugin. Install it from the dashboard's Projects page, then restart Studio"`, 'button = "Restart"']) assert.ok(appSource.includes(text), text);
   assert.match(appSource, /banner = self:gatewayBanner\(\),\s+refused = self\.state\.gatewayRefused ~= nil,/);
   assert.match(appSource, /if status == REFUSED then\s+self:gatewayRefused\(/);
@@ -220,14 +225,17 @@ test('the build holds Rojo\'s client, its packages, the gateway\'s modules and t
   assert.match(child(plugin, 'Gateway').props.Source, /function Gateway\.restart\(\)\s+return Gateway\.post\("restart"\)/);
   assert.match(page, /local offline = props\.online == false and not refused/, "a refused plugin is never 'Can't reach the gateway'");
   // Just after Disconnect the gateway's list may still say "here": Rojo's NotConnected wins, no "Connecting…" flash.
-  assert.match(page, /local stopped = status == "NotConnected"\s+if card == nil and mode ~= "failed" and not stopped then/);
-  // Our green is the theme: filled buttons (Sync, Try again, Accept), checkboxes, the sync tick.
+  assert.match(page, /local stopped = status == "NotConnected"[\s\S]*elseif not stopped then/);
+  // One view: Rojo's stock Connected page is no longer a page of the panel; its change list opens in its own window.
+  assert.doesNotMatch(appSource, /syncDetails|component = StatusPages\.Connected/);
+  assert.match(appSource, /Changes = e\(ChangeWindows, \{/);
+  assert.match(child(plugin, 'App', 'StatusPages', 'Connected').props.Source, /ConnectedPage\.ChangesViewer = ChangesViewer/);
+  // Our green is the theme: filled buttons (Sync, Try again, Accept), checkboxes.
   const theme = child(plugin, 'App', 'Theme').props.Source;
   assert.match(theme, /local BRAND_COLOR = Color3\.fromHex\("34D399"\)/, "the dashboard's --accent");
-  assert.match(theme, /Danger = \{/, "Rojo's Details page Disconnect is the same tinted danger button");
-  assert.match(child(plugin, 'App', 'StatusPages', 'Connected').props.Source, /text = "Disconnect",\s*style = "Danger"/);
-  for (const source of [page, card, row]) {
-    assert.doesNotMatch(source, /Spinner|Refresh/, 'no spinners or refresh button: the panel polls');
+  assert.match(theme, /Danger = \{/, 'Disconnect is the tinted danger button');
+  for (const source of [page, card]) {
+    assert.doesNotMatch(source, /Spinner|Refresh/, 'no spinners or refresh button: nothing moves, the panel polls');
   }
   assert.equal(child(plugin, CONFIG_MODULE).props.Source.match(/NAME = "([^"]+)"/)?.[1], 'Gateway', 'the dock tab and toolbar say "Gateway"');
   const names = [];
