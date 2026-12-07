@@ -254,6 +254,34 @@ export const DEVICES_PAIR_CODES_HASHED_ONLY = true;
 export const DEVICES_PAIR_ONE_CODE_AT_A_TIME = true;
 
 /**
+ * A pairing code can be made for a machine the hub already reaches over SSH (Add a machine > Code, For: that machine):
+ * the app that uses it joins that machine, under its own name and settings, instead of adding a new one named after its
+ * host. Its link is then presence only (DEVICES_LINK_SSH_PRESENCE_ONLY): Studio, launches and test copies stay on SSH,
+ * and the app brings the dashboard window, its updates and the machine's CPU and memory to list_devices.
+ *
+ * Why: SSH playtest PCs were wanted on the app the way a v2-paired SSH machine is (2026-12-07). Pairing by code always added a second
+ * machine named after the host (a duplicate of the same PC, with none of its settings), and switching such a PC to the
+ * app's own link would drop what playtests use over SSH (Studio's MCP switch, ending a playtest's child Studios).
+ * v2: none: v2 paired an SSH machine's app with install:device over SSH (scripts/install-device.mjs)
+ * Learned from: 2026-12-07, adding two Windows playtest PCs over SSH
+ * Applies to: Add a machine, Devices, POST /api/devices/pairing, POST /api/pair
+ * Agents are told: DEVICES_PAIR_ATTACH_TO_SSH_TEXT.
+ */
+export const DEVICES_PAIR_ATTACH_TO_SSH = true;
+
+/**
+ * What the hub's window is told when a code is asked for a machine it can't be made for (DEVICES_PAIR_ATTACH_TO_SSH); {machine} is its name.
+ * Why: One line that says what to pick instead.
+ */
+export const DEVICES_PAIR_ATTACH_TO_SSH_TEXT = "A code can be made only for a machine reached over SSH, and '{machine}' isn't one. Pick New machine.";
+
+/**
+ * What the joining app is told when it is not the kind of machine the code was made for (DEVICES_PAIR_ATTACH_TO_SSH); {machine}, {expected} and {actual} are filled in.
+ * Why: A Mac's app must never join a Windows PC's entry (or the other way round); one line says to make the code for the right machine.
+ */
+export const DEVICES_PAIR_ATTACH_OS_TEXT = "This code is for '{machine}', a {expected}, and this is a {actual}. Make a new code for this machine.";
+
+/**
  * Unpairing revokes every token of the machine.
  *
  * Why: Its app and its dashboard are refused until it is paired again; the machine stays listed.

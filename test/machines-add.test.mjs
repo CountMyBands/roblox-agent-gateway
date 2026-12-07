@@ -14,6 +14,7 @@ import { firstContactOptions, hostKeyOf, sshFailureLine } from '../src/machines/
 import { osFromReport } from '../src/machines/pairing.js';
 import {
   DEVICES_PAIR_CODE_MAX_ATTEMPTS, DEVICES_PAIR_CODE_MAX_ATTEMPTS_TEXT, DEVICES_PAIR_CODE_SINGLE_USE_TEXT, DEVICES_PAIR_CODE_TTL_MS, DEVICES_PAIR_CODE_TTL_MS_TEXT,
+  DEVICES_PAIR_ATTACH_OS_TEXT, DEVICES_PAIR_ATTACH_TO_SSH_TEXT,
 } from '../src/constants/devices.js';
 import {
   MACHINES_ADD_WITHOUT_STUDIO_TEXT, MACHINES_SSH_HOST_KEY_CHANGED_TEXT, MACHINES_SSH_OPTIONS, MACHINES_SSH_REMOTE_MAC, MACHINES_SSH_REMOTE_WINDOWS, MACHINES_SSH_TRUST_ON_FIRST_USE,
@@ -146,6 +147,63 @@ test('a code pairs a device once: the token works, the machine appears, a second
     const back = loadMachines(file).find((x) => x.id === 'igloos-pc');
     assert.equal(back.transport.kind, 'device');
     assert.equal(back.os, 'windows');
+  } finally { await g.close(); }
+});
+
+test('DEVICES_PAIR_ATTACH_TO_SSH: a code made for an SSH machine joins its app to that machine, under its name and settings, and adds nothing', async () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'machines.json');
+  const g = await gateway({ machinesFile: file });
+  try {
+    const before = fs.readFileSync(file, 'utf8');
+    const issued = await g.api('POST', '/devices/pairing', { attach: 'agent' });
+    assert.equal(issued.status, 201, JSON.stringify(issued.body));
+    assert.equal(issued.body.attach, 'agent');
+    assert.equal((await g.api('GET', '/devices/pairing')).body.attach, 'agent', 'the window can show who the code is for');
+
+    const paired = await g.api('POST', '/pair', { code: CODE, hostname: 'Studio-Mac.local', os: 'darwin' }, { as: null });
+    assert.equal(paired.status, 201, JSON.stringify(paired.body));
+    assert.equal(paired.body.machine, 'agent', 'the SSH machine, not a new one named after the host');
+    assert.equal(paired.body.os, 'mac');
+    assert.ok(paired.body.token);
+
+    assert.equal(fs.readFileSync(file, 'utf8'), before, 'nothing added to the machines file');
+    assert.equal([...g.gw.backends.keys()].filter((id) => /studio-mac/.test(id)).length, 0, 'and no second machine for the same PC');
+    assert.equal(g.gw.backends.get('agent').machine.transport.kind, 'ssh', 'Studio stays on SSH');
+    const map = await g.api('GET', '/devices-map', undefined, { as: paired.body.token });
+    assert.equal(map.status, 200, 'the token signs the app in as that machine');
+
+    const after = (await g.api('GET', '/devices/pairing')).body;
+    assert.equal(after.state, 'paired');
+    assert.equal(after.machine.id, 'agent');
+    const approved = (await decisions(g, 'devices.DEVICES_PAIR_ATTACH_TO_SSH')).filter((d) => d.action === 'approve');
+    assert.equal(approved.length, 1);
+    assert.equal(approved[0].machine, 'agent');
+    assert.ok(!JSON.stringify(await g.activity()).includes(paired.body.token), 'the token is never in Activity');
+  } finally { await g.close(); }
+});
+
+test('DEVICES_PAIR_ATTACH_TO_SSH: no code for a machine not reached over SSH; the wrong kind of PC is refused and the code is used up', async () => {
+  const g = await gateway();
+  try {
+    for (const id of ['win', 'nobody']) {
+      const r = await g.api('POST', '/devices/pairing', { attach: id });
+      assert.equal(r.status, 409, id);
+      assert.equal(r.body.error, fill(DEVICES_PAIR_ATTACH_TO_SSH_TEXT, { machine: id }));
+      assert.equal(r.body.reason, 'devices.DEVICES_PAIR_ATTACH_TO_SSH');
+    }
+    assert.equal((await g.api('GET', '/devices/pairing')).body.state, 'none', 'a refused ask leaves no code waiting');
+
+    await g.api('POST', '/devices/pairing', { attach: 'agent' });
+    const wrong = await g.api('POST', '/pair', { code: CODE, hostname: 'Desk-PC', os: 'win32' }, { as: null });
+    assert.equal(wrong.status, 409);
+    assert.equal(wrong.body.error, fill(DEVICES_PAIR_ATTACH_OS_TEXT, { machine: 'agent', expected: 'Mac', actual: 'Windows PC' }));
+    assert.equal((await g.api('POST', '/pair', { code: CODE, hostname: 'Studio-Mac', os: 'darwin' }, { as: null })).status, 403, 'the code is used up');
+    assert.ok(![...g.gw.backends.keys()].includes('desk-pc'), 'nothing added');
+
+    // A plain code still adds a new machine, as before.
+    await g.api('POST', '/devices/pairing', {});
+    assert.equal((await g.api('POST', '/pair', { code: CODE, hostname: 'Desk-PC', os: 'win32' }, { as: null })).body.machine, 'desk-pc');
   } finally { await g.close(); }
 });
 

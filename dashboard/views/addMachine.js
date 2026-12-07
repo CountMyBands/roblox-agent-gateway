@@ -82,13 +82,32 @@ export function mount(ctx) {
 
   const open = (/** @type {string} */ id) => ctx.navigate(`#/settings/machine/${encodeURIComponent(id)}`);
 
+  // For: a new machine, or a machine already reached over SSH whose app joins it under its own name and settings
+  // (DEVICES_PAIR_ATTACH_TO_SSH). #/add-machine/code/<machine> picks one.
+  let attach = ctx.rest?.[1] ? decodeURIComponent(ctx.rest[1]) : '';
+  /** @type {{id: string, label: string}[]} */
+  let sshMachines = [];
+  if (hub) {
+    get('/devices-map').then((m) => {
+      sshMachines = (m?.machines ?? []).filter((x) => x?.reach?.kind === 'ssh').map((x) => ({ id: String(x.id), label: String(x.label || x.id) }));
+      if (alive && tab.id === 'code') draw();
+    }, () => {});
+  }
+
+  /** @param {string} id */
+  function pickFor(id) {
+    attach = id;
+    history.replaceState(null, '', `#/add-machine/code${id ? `/${encodeURIComponent(id)}` : ''}`);
+    newCode();
+  }
+
   // -------------------------------------------------------------- Code
 
   async function newCode() {
     if (!hub || code.busy) return;
     code.busy = true; code.error = null; code.copied = false; draw();
     try {
-      const r = await post('/devices/pairing');
+      const r = await post('/devices/pairing', attach ? { attach } : {});
       Object.assign(code, { value: r.code, state: 'waiting', expiresAt: r.expiresAt, machine: null, hub: r.hub ?? null });
     } catch (e) { code.error = humanError(e, 'Could not create a pairing code.'); }
     code.busy = false;
@@ -135,8 +154,18 @@ export function mount(ctx) {
     const half = digits ? Math.ceil(digits.length / 2) : 3;
     const cell = (/** @type {string} */ d) => h('span', { class: `digit${digits ? ' on' : ''}`, 'aria-hidden': 'true' }, d);
     const shown = digits ?? ['–', '–', '–', '–', '–', '–'];
+    // Shown only while there is an SSH machine to pick; the list keeps a picked name it doesn't know yet, so the code is never for a hidden choice.
+    const forIds = sshMachines.map((m) => m.id);
+    const forRow = sshMachines.length || attach
+      ? h('label', { class: 'addm-for' }, 'For',
+        h('select', { class: 'field', 'aria-label': 'Pair the app for', onchange: (/** @type {*} */ e) => pickFor(e.target.value) },
+          h('option', { value: '', selected: !attach }, 'New machine'),
+          sshMachines.map((m) => h('option', { value: m.id, selected: m.id === attach }, `${m.label} · SSH`)),
+          attach && !forIds.includes(attach) ? h('option', { value: attach, selected: true }, attach) : null))
+      : null;
     return [
       h('div', { class: 'wdlg-b' },
+        forRow,
         h('div', { class: 'code-box', 'aria-label': digits ? `Pairing code ${code.value}` : 'No pairing code' },
           shown.slice(0, half).map(cell), h('span', { class: 'gap' }), shown.slice(half).map(cell),
           h('button', { type: 'button', class: 'btn', disabled: !digits, onclick: copy, 'data-tip': code.copied ? 'Copied' : null }, code.copied ? 'Copied' : 'Copy')),

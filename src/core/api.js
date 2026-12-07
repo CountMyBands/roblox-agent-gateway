@@ -707,9 +707,10 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
       });
     };
     const { pairing, ssh } = adding;
-    // The hub's window makes a code (shown once), watches what became of it, or drops it.
+    // The hub's window makes a code (shown once), watches what became of it, or drops it. {attach: '<machine>'}
+    // makes it for a machine reached over SSH, whose app then joins that machine (DEVICES_PAIR_ATTACH_TO_SSH).
     api.get('/devices/pairing', need('hub', 'pair devices'), addRoute(() => pairing.status()));
-    api.post('/devices/pairing', need('hub', 'pair devices'), addRoute(() => pairing.issue(), CREATED));
+    api.post('/devices/pairing', need('hub', 'pair devices'), addRoute((req) => pairing.issue({ attach: req.body?.attach ?? null }), CREATED));
     api.delete('/devices/pairing', need('hub', 'pair devices'), addRoute(() => pairing.cancel()));
     // The joining device: no token, only a valid code (DEVICES_PAIR_CODE_*).
     api.post('/pair', addRoute((req) => pairing.exchange(req.body), CREATED));

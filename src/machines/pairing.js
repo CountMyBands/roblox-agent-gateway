@@ -13,6 +13,10 @@
 // LAN, DEVICES_HUB_URL_PREFER), from issue() and status(). The answer also
 // carries the hub certificate's pin (tls/hubCert.js), which the app keeps with
 // its pairing for encrypted LAN sync (ROJO_LINKS_LAN_ENCRYPTED).
+// A code can also be made for a machine already reached over SSH
+// (DEVICES_PAIR_ATTACH_TO_SSH): the app that uses it gets a token for that
+// machine, under its name and settings, and links for presence only
+// (DEVICES_LINK_SSH_PRESENCE_ONLY); nothing is added.
 // v2: lib/devices.js:604-613 (pair: a token for the device's app, view-only until the hub allows approvals),
 // scripts/install-device.mjs (the token travelled in device.json over SSH).
 import crypto from 'node:crypto';
@@ -22,6 +26,7 @@ import {
   DEVICES_PAIR_CODE_DIGITS, DEVICES_PAIR_CODE_MAX_ATTEMPTS, DEVICES_PAIR_CODE_MAX_ATTEMPTS_TEXT, DEVICES_PAIR_CODE_SINGLE_USE_TEXT,
   DEVICES_PAIR_CODE_TTL_MS, DEVICES_PAIR_CODE_TTL_MS_TEXT,
   DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_LINK_TLS, DEVICES_MAC_DATA_DIR, DEVICES_MAC_PAIRING_FILE, DEVICES_REPAIR_OVER_SSH,
+  DEVICES_PAIR_ATTACH_TO_SSH, DEVICES_PAIR_ATTACH_TO_SSH_TEXT, DEVICES_PAIR_ATTACH_OS_TEXT,
 } from '../constants/devices.js';
 import { sshVia } from './hosts/common.js';
 import { nameFromHost, plainError } from './registry.js';
@@ -38,6 +43,8 @@ const FORBIDDEN = 403; // not-a-rule: HTTP status
 const TOO_MANY = 429; // not-a-rule: HTTP status
 const KEY_BYTES = 32; // not-a-rule: HMAC key size, as DEVICES_TOKEN_BYTES
 const DECIMAL = 10; // not-a-rule: a code is decimal digits
+const CONFLICT = 409; // not-a-rule: HTTP status
+const OS_WORD = { windows: 'Windows PC', mac: 'Mac' };
 
 const LABEL = new RegExp(MACHINES_ADD_LABEL_PATTERN);
 
@@ -61,10 +68,20 @@ export function createPairing({ auth, registry, activity, now = Date.now, random
   const hashOf = (code) => crypto.createHmac('sha256', key).update(code).digest();
   const makeCode = randomCode ?? (() => String(crypto.randomInt(0, DECIMAL ** DEVICES_PAIR_CODE_DIGITS)).padStart(DEVICES_PAIR_CODE_DIGITS, '0'));
 
-  /** @type {{hash: Buffer, issuedAt: number, expiresAt: number, failed: number}|null} the code waiting, as its keyed hash */
+  /** @type {{hash: Buffer, issuedAt: number, expiresAt: number, failed: number, attach: string|null}|null} the code waiting, as its keyed hash; attach: the SSH machine it was made for */
   let pending = null;
-  /** @type {{state: PairState, issuedAt: number|null, expiresAt: number|null, machine: {id: string, label: string, os: string}|null, at: string|null}} what became of the newest code */
-  let last = { state: 'none', issuedAt: null, expiresAt: null, machine: null, at: null };
+  /** @type {{state: PairState, issuedAt: number|null, expiresAt: number|null, machine: {id: string, label: string, os: string}|null, at: string|null, attach: string|null}} what became of the newest code */
+  let last = { state: 'none', issuedAt: null, expiresAt: null, machine: null, at: null, attach: null };
+
+  /**
+   * The SSH machine a code may be made for (DEVICES_PAIR_ATTACH_TO_SSH), or null when it isn't one.
+   * @param {string} id @returns {{id: string, label: string, os: string|null}|null}
+   */
+  function sshMachine(id) {
+    const m = machineOf(id);
+    if (!m || m.transport?.kind !== 'ssh') return null;
+    return { id, label: m.label || id, os: m.os === 'windows' || m.os === 'mac' ? m.os : null };
+  }
 
   /** Moves a code past its time to 'expired'. */
   function sweep() {
@@ -76,16 +93,21 @@ export function createPairing({ auth, registry, activity, now = Date.now, random
 
   /**
    * A new code for the hub's window, shown once; it replaces any code waiting
-   * (DEVICES_PAIR_ONE_CODE_AT_A_TIME).
-   * @returns {{code: string, expiresAt: string, ttlMs: number, hub: {kind: string, url: string}|null}}
+   * (DEVICES_PAIR_ONE_CODE_AT_A_TIME). attach: an SSH machine's name, for a
+   * code whose app joins that machine (DEVICES_PAIR_ATTACH_TO_SSH); empty: a new machine.
+   * @param {{attach?: string|null}} [o]
+   * @returns {{code: string, expiresAt: string, ttlMs: number, hub: {kind: string, url: string}|null, attach: string|null}}
    */
-  function issue() {
+  function issue({ attach = null } = {}) {
+    const target = typeof attach === 'string' && attach.trim() ? attach.trim() : null;
+    if (target && (!DEVICES_PAIR_ATTACH_TO_SSH || !sshMachine(target))) throw plainError(fill(DEVICES_PAIR_ATTACH_TO_SSH_TEXT, { machine: target }), CONFLICT, 'devices.DEVICES_PAIR_ATTACH_TO_SSH');
     const code = makeCode();
     const issuedAt = now();
-    pending = { hash: hashOf(code), issuedAt, expiresAt: issuedAt + DEVICES_PAIR_CODE_TTL_MS, failed: 0 };
-    last = { state: 'waiting', issuedAt, expiresAt: pending.expiresAt, machine: null, at: null };
-    activity.event({ type: 'device', message: `New pairing code (works once, for ${Math.round(DEVICES_PAIR_CODE_TTL_MS / 60_000)} min)` }); // not-a-rule: ms per minute
-    return { code, expiresAt: new Date(pending.expiresAt).toISOString(), ttlMs: DEVICES_PAIR_CODE_TTL_MS, hub: hubAddress() };
+    pending = { hash: hashOf(code), issuedAt, expiresAt: issuedAt + DEVICES_PAIR_CODE_TTL_MS, failed: 0, attach: target };
+    last = { state: 'waiting', issuedAt, expiresAt: pending.expiresAt, machine: null, at: null, attach: target };
+    const minutes = Math.round(DEVICES_PAIR_CODE_TTL_MS / 60_000); // not-a-rule: ms per minute
+    activity.event({ type: 'device', ...(target ? { machine: target } : {}), message: `New pairing code${target ? ` for '${target}'` : ''} (works once, for ${minutes} min)` });
+    return { code, expiresAt: new Date(pending.expiresAt).toISOString(), ttlMs: DEVICES_PAIR_CODE_TTL_MS, hub: hubAddress(), attach: target };
   }
 
   /** What became of the newest code, for the hub's window (never the code). */
@@ -94,13 +116,13 @@ export function createPairing({ auth, registry, activity, now = Date.now, random
     return {
       state: last.state,
       expiresAt: last.expiresAt ? new Date(last.expiresAt).toISOString() : null,
-      machine: last.machine, pairedAt: last.at, hub: hubAddress(),
+      machine: last.machine, pairedAt: last.at, hub: hubAddress(), attach: last.attach,
     };
   }
 
   /** Drops the code waiting. */
   function cancel() {
-    if (pending) { pending = null; last = { ...last, state: 'none' }; activity.event({ type: 'device', message: 'pairing code cancelled' }); }
+    if (pending) { pending = null; last = { ...last, state: 'none', attach: null }; activity.event({ type: 'device', message: 'pairing code cancelled' }); }
     return status();
   }
 
@@ -146,7 +168,9 @@ export function createPairing({ auth, registry, activity, now = Date.now, random
     }
 
     // The code is used up before anything else can run (DEVICES_PAIR_CODE_SINGLE_USE).
+    const attach = pending.attach;
     pending = null;
+    if (attach) return joinSsh(attach, hostname, os);
     const id = registry.freeName(nameFromHost(hostname) || (os === 'mac' ? 'mac' : 'pc'));
     // The token first, then the machine: a secret store that fails leaves no
     // machine that can never sign in, and an add that fails takes its token back.
@@ -168,6 +192,33 @@ export function createPairing({ auth, registry, activity, now = Date.now, random
     let pin = null;
     try { pin = await hubPin(); } catch { pin = null; }
     return { machine: id, label: hostname, os, token, ...(pin ? { hubCert: { sha256: pin } } : {}) };
+  }
+
+  /**
+   * The used code was made for an SSH machine (DEVICES_PAIR_ATTACH_TO_SSH): a token for that machine, nothing added.
+   * The app then links for presence only (DEVICES_LINK_SSH_PRESENCE_ONLY). A Mac's app never joins a Windows PC's
+   * entry, or the other way round.
+   * @param {string} id @param {string} hostname @param {'windows'|'mac'} os
+   */
+  async function joinSsh(id, hostname, os) {
+    const machine = sshMachine(id);
+    if (!machine) refuse('devices.DEVICES_PAIR_ATTACH_TO_SSH', fill(DEVICES_PAIR_ATTACH_TO_SSH_TEXT, { machine: id }), CONFLICT, `Refused to pair '${hostname}' with '${id}': it is no longer reached over SSH`, { hostname, machine: id });
+    if (machine.os && machine.os !== os) {
+      refuse('devices.DEVICES_PAIR_ATTACH_TO_SSH', fill(DEVICES_PAIR_ATTACH_OS_TEXT, { machine: id, expected: OS_WORD[machine.os], actual: OS_WORD[os] }), CONFLICT,
+        `Refused to pair '${hostname}' with '${id}': the code was for a ${OS_WORD[machine.os]} and this is a ${OS_WORD[os]}`, { hostname, machine: id, os });
+    }
+    const token = await auth.issueDeviceToken(id);
+    const at = new Date(now()).toISOString();
+    last = { ...last, state: 'paired', machine: { id, label: machine.label, os }, at };
+    activity.decide({
+      constant: 'devices.DEVICES_PAIR_ATTACH_TO_SSH', action: 'approve', machine: id,
+      summary: `Paired the app on '${hostname}' with '${id}' by code; the code is used up. Studio stays on SSH; the app adds its window, updates and CPU and memory. Its dashboard is view-only until the hub allows approvals.`,
+      detail: { machine: id, hostname, os },
+    });
+    /** @type {string|null} */
+    let pin = null;
+    try { pin = await hubPin(); } catch { pin = null; }
+    return { machine: id, label: machine.label, os, token, ...(pin ? { hubCert: { sha256: pin } } : {}) };
   }
 
   /**
