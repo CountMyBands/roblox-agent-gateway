@@ -30,6 +30,7 @@ import { ROJO_REMOTE_CALL_TIMEOUT_MS, ROJO_REMOTE_COMMAND, ROJO_REMOTE_LOGS_FOLD
  * @property {string} machine
  * @property {(pid: number|null, port: number, log: string) => Promise<{alive: boolean, server: ServerInfo|null, last: string|null}>} check  one trip: the pid, the port and the log's last line; throws when the machine can't be reached
  * @property {(file: string) => Promise<string|null>} read  a file's text there, null when there is none
+ * @property {(folder: string) => Promise<void>} reveal  shows a folder in Finder there; throws when it is not there
  * @property {(project: {id: string}) => string} logOf  where a project's server log is there (for people)
  *
  * @typedef {RojoProcesses & RemoteExtras} RemoteProcesses
@@ -60,6 +61,8 @@ export function checkRemotePath(file) {
 export const scripts = {
   /** @param {string} file */
   read: (file) => `: rojo-read; f=${shQuote(checkRemotePath(file))}; if [ -f "$f" ]; then ${answer({ b64: `\\"$(base64 < "$f" | tr -d '\\n')\\"` })}; else ${answer({ missing: 'true' })}; fi`,
+  /** Shows a project's folder in Finder there (the Projects drawer's Open folder). @param {string} folder */
+  reveal: (folder) => `: rojo-reveal; f=${shQuote(checkRemotePath(folder))}; if [ -d "$f" ] && open "$f"; then ${answer({ ok: 'true' })}; else ${answer({ ok: 'false' })}; fi`,
   /** @param {{folder: string, file: string, address: string, port: number, log: string}} o */
   start: ({ folder, file, address, port, log }) => [
     `: rojo-start port=${int(port)}`,
@@ -170,6 +173,10 @@ export function createRemoteProcesses({ machine, run }) {
     async read(file) {
       const out = await call(scripts.read(file));
       return out.missing ? null : Buffer.from(String(out.b64 ?? ''), 'base64').toString('utf8');
+    },
+    async reveal(folder) {
+      const out = await call(scripts.reveal(folder));
+      if (!out.ok) throw new Error(`the folder ${folder} is not there`);
     },
   };
 }

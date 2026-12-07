@@ -82,6 +82,19 @@
 .pj-port { margin-left: auto; font-size: 12px; }
 
 .pj-d-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+/* The drawer's one grey line: branch · synced N min ago (· port, only when it failed). */
+.pj-d-info { font-size: 12px; line-height: 16px; color: var(--muted); margin-bottom: -4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* A project's log window (rojoLog.js): grey mono lines, the time faint, newest at the bottom. */
+.wdlg.rl { width: 860px; }
+.wdlg.rl .rl-b { padding: 0; }
+.rl-lines { height: min(56vh, 520px); overflow: auto; padding: 12px 24px; font: 12px/18px var(--mono); color: var(--ink-2); background: var(--page); }
+.rl-line { display: flex; gap: 14px; }
+.rl-t { flex: none; width: 58px; color: var(--faint); }
+.rl-x { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rl-empty { color: var(--muted); font-family: var(--sans, inherit); font-size: 13px; }
+.rl .wdlg-f .tech-fold { margin: 0; padding: 0; border: 0; min-width: 0; }
+.rl .wdlg-f .tech-fold p { margin: 2px 0 0; font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
 .pj-d-right { margin-left: auto; display: inline-flex; align-items: center; gap: 10px; }
 .pj-rm { margin-left: auto; }
 .pj-places { list-style: none; margin: 0; padding: 2px 0; border-top: 1px solid var(--hair); border-bottom: 1px solid var(--hair); }
