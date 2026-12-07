@@ -11,6 +11,7 @@
 // window's panel asks GET /api/studio-process once when it opens (PID, age).
 import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, STATUS, syncDownLoud, syncDownStatus } from '../ui.js';
 import { get, post, isHub } from '../api.js';
+import { projectPanel } from './projectPanel.js';
 
 const POLL_MS = 3000;
 const ZOOM_MIN = 0.35;
@@ -1115,6 +1116,16 @@ export async function mount(ctx) {
       h('button', { 'aria-label': 'Zoom in', onclick: () => zoomAt(1.2) }, '+'),
       h('button', { class: 'fit', onclick: () => { fittedOnce = false; fit(); } }, icon('fit'), 'Fit')));
   const panelEl = h('aside', { class: 'dv-panel', 'aria-label': 'Details' });
+  // A clicked Rojo project: the same inspector Projects opens (the user 2026-12-07: "make it so the side bar is the same").
+  const projPanel = projectPanel({
+    ctx, hub: isHub(),
+    // Loaded, not imported: Projects imports this page, and Retry must be able to load a fresh copy of either.
+    lib: import('./projects.js').then((P) => ({ ...P, syncChoices, choiceSub, syncAsk, syncRefusal })),
+    onChange: () => { if (alive) { lastSig = ''; draw(); } },
+    onClose: () => dismissSel(),
+    onMutate: () => refresh(),
+    back: (p) => ({ fromLabel: `${p.name} · Devices`, fromHash: `#/devices/rojo/${encodeURIComponent(p.id)}` }),
+  });
   root.append(canvas, legend, panelEl);
   render(view, root);
 
@@ -1212,13 +1223,13 @@ export async function mount(ctx) {
       const target = hashFor(sel);
       if (location.hash !== target) history.pushState(null, '', target);
     }
+    if (kind === 'rojo') projPanel.open(id); else projPanel.close();
     lastSig = '';
     draw();
     requestAnimationFrame(() => {
       const live = scene.querySelector('.dv-col.sel, .dv-row.sel')?.closest('.dv-col') ?? null;
       if (live) panIntoClearArea(live);
     });
-    if (kind === 'rojo') void loadPicker(id);
     if (kind === 'studio' || kind === 'copy') {
       if (id && !String(id).startsWith('copy:')) void loadProcess(id);
       if (isHub() && kind === 'studio' && id) void loadPublish(id);
@@ -1227,6 +1238,7 @@ export async function mount(ctx) {
 
   function dismissSel() {
     sel = null;
+    projPanel.close();
     if (location.hash !== '#/devices') history.replaceState(null, '', '#/devices');
     lastSig = '';
     draw();
@@ -1259,18 +1271,6 @@ export async function mount(ctx) {
   document.addEventListener('keydown', onKey);
 
   // Data loading
-  async function loadPicker(id) {
-    try {
-      const picker = await get(`/rojo/projects/${encodeURIComponent(id)}/windows`);
-      if (sel?.kind === 'rojo' && sel.id === id) { sel.picker = picker; lastSig = ''; draw(); }
-    } catch (e) {
-      if (sel?.kind === 'rojo' && sel.id === id) {
-        const err = describeError(e, 'Could not load windows.');
-        sel.said = { ok: false, calm: true, text: err.text, tech: err.technical };
-        lastSig = ''; draw();
-      }
-    }
-  }
   async function loadProcess(id) {
     try {
       const proc = await get(`/studio-process?id=${encodeURIComponent(id)}`);
@@ -1304,8 +1304,6 @@ export async function mount(ctx) {
       error = e?.status === 401 ? 'Open the dashboard from the app to see your machines.' : 'Could not read machines.';
     }
     if (alive) draw();
-    // Even while a button runs (a restart from the footer): the windows change under it.
-    if (sel?.kind === 'rojo') void loadPicker(sel.id);
   }
 
   // Actions
@@ -1361,23 +1359,6 @@ export async function mount(ctx) {
     await refresh();
   }
 
-  async function runRojoServer(id, verb) {
-    if (!sel || sel.kind !== 'rojo' || sel.id !== id) return;
-    sel.busy = verb; sel.said = null; sel.ask = null; lastSig = ''; draw();
-    try {
-      await post(`/rojo/projects/${encodeURIComponent(id)}/${verb}`, {});
-      showToast(verb === 'stop' ? `Stopped ${id}` : verb === 'start' ? `Started ${id}` : `Restarted ${id}`);
-      notifyShell();
-    } catch (e) {
-      if (sel) {
-        const err = describeError(e);
-        sel.said = { ok: false, calm: true, text: err.text, tech: err.technical };
-      }
-    }
-    if (sel) { sel.busy = null; lastSig = ''; draw(); }
-    void refresh();
-  }
-
   /** A machine issue's fix result, by "<machine>:<issue key>": {busy} while it runs, then {text, bad}. */
   const fixSaid = new Map();
   /**
@@ -1418,71 +1399,10 @@ export async function mount(ctx) {
     await refresh();
   }
 
-  async function runRojoSync(id, body) {
-    if (!sel || sel.kind !== 'rojo' || sel.id !== id) return;
-    sel.busy = 'sync'; sel.said = null; sel.ask = null; lastSig = ''; draw();
-    try {
-      await post(`/rojo/projects/${encodeURIComponent(id)}/sync`, body);
-      showToast(body.action === 'move' ? 'Sync moved' : 'Sync disconnected');
-      notifyShell();
-    } catch (e) {
-      if (sel) {
-        const err = syncRefusal(e, (id) => { const m = (data?.machines ?? []).find((x) => x.id === id); return m ? machineName(m.label, id) : null; });
-        sel.said = {
-          ok: false,
-          calm: true,
-          text: err.text,
-          tech: err.technical,
-          action: err.action === 'restart' && body.target_studio_id ? { kind: 'restart-window', studioId: body.target_studio_id }
-            : err.action === 'install' && body.target_studio_id ? { kind: 'install-plugin', studioId: body.target_studio_id, machine: String(body.target_studio_id).slice(0, Math.max(0, String(body.target_studio_id).indexOf(':'))) }
-              : null,
-        };
-      }
-    }
-    if (sel) { sel.busy = null; lastSig = ''; draw(); }
-    await refresh();
-  }
-
-  /** "Plugin not installed · Install": the gateway's plugin on that window's machine, then Restart loads it. */
-  async function installPluginFromRojo(action, projectId) {
-    if (!sel || sel.kind !== 'rojo' || sel.id !== projectId) return;
-    sel.busy = 'install'; lastSig = ''; draw();
-    try {
-      await post('/rojo/plugin/install', action.machine ? { machine: action.machine } : {});
-      if (!sel || sel.kind !== 'rojo' || sel.id !== projectId) return;
-      sel.said = { ok: true, calm: true, text: 'Installed · restart the window to load it', tech: null, action: { kind: 'restart-window', studioId: action.studioId } };
-    } catch (e) {
-      if (sel && sel.kind === 'rojo' && sel.id === projectId) {
-        const err = describeError(e, 'Could not install the plugin.');
-        sel.said = { ok: false, calm: true, text: err.text, tech: err.technical };
-      }
-    }
-    if (sel) { sel.busy = null; lastSig = ''; draw(); }
-  }
-
-  async function restartWindowFromRojo(studioId, projectId) {
-    if (!sel || sel.kind !== 'rojo' || sel.id !== projectId) return;
-    sel.busy = 'restart-win'; lastSig = ''; draw();
-    try {
-      const out = await post('/studio-action', { id: studioId, action: 'restart' });
-      if (!sel || sel.kind !== 'rojo' || sel.id !== projectId) return;
-      sel.said = null;
-      showToast(out?.message || 'Studio restarted');
-      notifyShell();
-    } catch (e) {
-      if (sel && sel.kind === 'rojo' && sel.id === projectId) {
-        const err = describeError(e, 'Could not restart Studio.');
-        sel.said = { ok: false, calm: true, text: err.text, tech: err.technical };
-      }
-    }
-    if (sel) { sel.busy = null; lastSig = ''; draw(); }
-    await refresh();
-  }
-
   function draw() {
     const now = Date.now();
     const model = data ? buildModel(data, now) : null;
-    const sig = JSON.stringify([error, model?.columns.map((c) => [c.id, c.state, c.groups.map((g) => [g.key, g.rows.map((r) => [r.id, r.name, r.status?.word, r.holder, r.from, r.sessionNote?.text])])]), sel?.kind, sel?.id, sel?.busy, sel?.ask, sel?.said, sel?.proc?.pid, sel?.publish, sel?.picker?.holder?.target_studio_id, sel?.picker?.windows?.length, activityEntries.length]);
+    const sig = JSON.stringify([error, model?.columns.map((c) => [c.id, c.state, c.groups.map((g) => [g.key, g.rows.map((r) => [r.id, r.name, r.status?.word, r.holder, r.from, r.sessionNote?.text])])]), sel?.kind, sel?.id, sel?.busy, sel?.ask, sel?.said, sel?.proc?.pid, sel?.publish, sel?.picker?.holder?.target_studio_id, sel?.picker?.windows?.length, activityEntries.length, projPanel.sig()]);
     if (sig === lastSig) return;
     lastSig = sig;
     if (!model) {
@@ -1775,103 +1695,8 @@ export async function mount(ctx) {
 
     // ---- 2. Rojo Project panel (Option A's panel, NO "N others can't sync" line!)
     if (sel.kind === 'rojo') {
-      const entry = (data?.rojo ?? []).find((r) => r.project === sel.id);
-      const host = model.columns.find((c) => c.id === entry?.host);
-      const picker = sel.picker;
-      const labelOf = (id) => model.columns.find((c) => c.id === id)?.label ?? id;
-      const { choices } = syncChoices(picker, data, labelOf);
-      const holderId = picker?.holder?.target_studio_id ?? null;
-      const running = entry?.state === 'running';
-      const busy = Boolean(sel.busy);
-
-      const holderChoice = choices.find((ch) => ch.holds) ?? null;
-      /** Move, Disconnect or None: ask first when it lands on or pulls the sync from a window an agent works in (syncAsk). */
-      const trySync = (/** @type {*} */ body, /** @type {*} */ target) => {
-        const ask = syncAsk(target, holderChoice);
-        if (ask) { sel.ask = { ...ask, body }; sel.said = null; lastSig = ''; draw(); return; }
-        void runRojoSync(sel.id, body);
-      };
-      const tryMove = (/** @type {*} */ ch) => trySync({ action: 'move', target_studio_id: ch.id }, ch);
-
-      render(panelEl,
-        h('div', { class: 'dv-phead' },
-          h('div', { class: 'pic' }, icon('folder')),
-          h('div', { class: 'pt' },
-            h('div', { class: 'ptitle' }, entry?.name ?? sel.id),
-            factLines([entry?.port ? { ic: 'connect', text: String(entry.port), tip: 'Port' } : null]),
-            h('div', { class: 'psub' },
-              rojoMark(11),
-              host ? [' on ', h('button', { class: 'tcard-link', onclick: () => selectThing('machine', host.id, { prev: { kind: 'rojo', id: sel.id } }) }, host.label)] : null),
-            h('div', { class: 'dv-phead-acts' },
-              !running ? h('button', { class: 'btn small primary', disabled: busy || !hub, onclick: () => void runRojoServer(sel.id, 'start') }, sel.busy === 'start' ? 'Starting…' : 'Start') : null,
-              running ? h('button', { class: 'btn small', disabled: busy || !hub, onclick: () => void runRojoServer(sel.id, 'restart') }, sel.busy === 'restart' ? 'Restarting…' : 'Restart') : null,
-              running ? h('button', { class: 'btn small', disabled: busy || !hub, onclick: () => { if (holderId) { sel.ask = { kind: 'stop-rojo' }; lastSig = ''; draw(); } else void runRojoServer(sel.id, 'stop'); } }, sel.busy === 'stop' ? 'Stopping…' : 'Stop') : null,
-              h('button', { class: 'btn small', onclick: () => ctx.jumpTo(`#/projects/${encodeURIComponent(sel.id)}`, { fromLabel: `${entry?.name ?? sel.id} · Devices`, fromHash: hashFor(sel) }) }, 'View in Projects ↗'))),
-          h('button', { class: 'btn small dv-pclose', 'aria-label': 'Close', onclick: dismissSel }, icon('close'))),
-        h('div', { class: 'dv-pbody' },
-          // A dropped sync: one yellow line only when syncDownLoud; else one grey line with Reconnect (the user 2026-12-06).
-          entry?.syncDown ? (() => {
-            const sd = entry.syncDown;
-            const where = sd.label || sd.studioId;
-            const st = syncDownStatus(sd, where);
-            if (syncDownLoud(sd)) {
-              return h('div', { class: 'dv-alert warn' }, h('span', { class: 'dot warn' }),
-                h('div', null, h('b', null, st.word), h('div', null, `${st.tip}${sd.since ? ` · since ${localTime(sd.since)}` : ''}.`)));
-            }
-            const ch = choices.find((c) => c.id === sd.studioId) ?? null;
-            return h('div', { class: 'dv-sync-off' },
-              h('span', null, sd.retrying ? `Reconnecting to ${where}…` : `Not syncing · last in ${where}`),
-              sd.retrying || !hub ? null : h('button', {
-                class: 'btn small', disabled: busy || !running,
-                onclick: () => { if (ch) tryMove(ch); else void runRojoSync(sel.id, { action: 'move', target_studio_id: sd.studioId }); },
-              }, sel.busy === 'sync' ? 'Reconnecting…' : 'Reconnect'));
-          })() : null,
-          sel.ask?.kind === 'stop-rojo' ? h('div', { class: 'inline-ask' },
-            h('p', null, h('b', null, `Stop ${entry?.name ?? sel.id}?`), ' Active sync will disconnect.'),
-            h('div', { class: 'inline-ask-b' },
-              h('button', { class: 'btn small warn', onclick: () => void runRojoServer(sel.id, 'stop') }, 'Stop server'),
-              h('button', { class: 'btn small', onclick: () => { sel.ask = null; lastSig = ''; draw(); } }, 'Keep running'))) : null,
-          h('div', { class: 'dv-psec' }, h('h3', null, 'Synced window')),
-          sel.ask?.kind === 'move' || sel.ask?.kind === 'unsync' ? h('div', { class: 'inline-ask' },
-            h('p', null,
-              h('b', null, sel.ask.kind === 'move' ? `Sync ${entry?.name ?? sel.id} to ${sel.ask.target.title}?` : `Stop syncing ${entry?.name ?? sel.id} into ${sel.ask.from?.title ?? 'its window'}?`), ' ',
-              sel.ask.why),
-            h('div', { class: 'inline-ask-b' },
-              h('button', { class: 'btn small warn', onclick: () => void runRojoSync(sel.id, sel.ask.body) }, sel.ask.kind === 'move' ? 'Move sync' : 'Stop sync'),
-              h('button', { class: 'btn small', onclick: () => { sel.ask = null; lastSig = ''; draw(); } }, 'Cancel'))) : null,
-          !picker ? h('p', { class: 'muted', style: { fontSize: '12.5px', margin: 0 } }, 'Loading windows…')
-            : h('div', { class: 'dv-choices' },
-              // Studio windows, then Test copies, each under the Devices cards' heading (the user 2026-12-06: "Separate studio
-              // windows and test copies here"); None last.
-              choices.flatMap((ch, i) => [ch.group !== choices[i - 1]?.group ? h('div', { class: 'dv-choice-head' }, ch.group === 'copy' ? 'Test copies' : 'Studio windows') : null, h('div', { class: `dv-choice${ch.holds ? ' on' : ''}` },
-                h('span', { class: `radio${ch.holds ? ' on' : ''}` }),
-                h('div', { class: 'ct' },
-                  h('div', { class: 'ctitle' }, ch.title),
-                  // The radio and its Disconnect say it syncs; the rest only what changes the pick.
-                  choiceSub(ch) ? h('div', { class: 'csub' }, choiceSub(ch)) : null),
-                ch.holds
-                  ? h('button', { class: 'btn small', disabled: busy || !hub, onclick: () => trySync({ action: 'disconnect' }, null) }, 'Disconnect')
-                  : h('button', { class: 'btn small primary', disabled: busy || !hub, onclick: () => tryMove(ch) }, 'Move here'))]),
-              h('div', { class: `dv-choice dv-choice-none${!holderId ? ' on' : ''}` },
-                h('span', { class: `radio${!holderId ? ' on' : ''}` }),
-                h('div', { class: 'ct' }, h('div', { class: 'ctitle' }, 'None')),
-                holderId ? h('button', { class: 'btn small', disabled: busy || !hub, onclick: () => trySync({ action: 'none' }, null) }, 'Choose') : null)),
-          sel.said ? h('div', { class: 'dv-said-calm' },
-            h('p', { class: 'dv-said' }, sel.said.text),
-            sel.said.action?.kind === 'restart-window' && hub
-              ? h('button', {
-                class: 'btn small', disabled: busy,
-                onclick: () => void restartWindowFromRojo(sel.said.action.studioId, sel.id),
-              }, sel.busy === 'restart-win' ? 'Restarting…' : 'Restart')
-              : sel.said.action?.kind === 'install-plugin' && hub
-                ? h('button', {
-                  class: 'btn small', disabled: busy,
-                  onclick: () => void installPluginFromRojo(sel.said.action, sel.id),
-                }, sel.busy === 'install' ? 'Installing…' : 'Install')
-                : null) : null,
-          sel.said?.tech ? h('details', { class: 'tech-fold', open: sel.techOpen || null, ontoggle: (e) => { if (sel) sel.techOpen = e.currentTarget.open; } },
-            h('summary', null, 'Technical ▸'),
-            sel.said?.tech ? h('p', { class: 'mono dv-said-tech' }, sel.said.tech) : null) : null));
+      projPanel.setData({ map: data });
+      render(panelEl, projPanel.view(Date.now()));
       return;
     }
 
@@ -2066,6 +1891,7 @@ export async function mount(ctx) {
   return () => {
     alive = false;
     stop();
+    projPanel.destroy();
     window.removeEventListener('pointermove', onMove);
     window.removeEventListener('pointerup', onUp);
     window.removeEventListener('resize', onResize);

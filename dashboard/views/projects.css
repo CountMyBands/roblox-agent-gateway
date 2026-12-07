@@ -118,6 +118,9 @@
 .pj-logl.bad { color: var(--critical); }
 .pj-logt { color: var(--faint); flex: none; font-variant-numeric: tabular-nums; }
 .pj-tech { margin-top: auto; }
+.pj-loading { margin: 0; font-size: 12.5px; color: var(--muted); }
+/* Devices' 384 px panel holds the same inspector (projectPanel.js, the user 2026-12-07: "the side bar is the same"). */
+.dv-panel .pj-ins { width: auto; flex: 1; min-height: 0; border-left: 0; background: transparent; padding: 18px 18px 16px; }
 .pj-tech dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 12px; }
 .pj-tech dt { color: var(--muted); }
 .pj-tech dd { margin: 0; color: var(--ink-2); overflow-wrap: anywhere; font-size: 11.5px; }
