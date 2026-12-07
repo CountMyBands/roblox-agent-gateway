@@ -154,3 +154,30 @@ test('a connect that never reached Connected is not a drop: the lease goes and n
   assert.equal(w.connects(), before + 1, 'a sync that was connected is reconnected');
   assert.equal(w.feature.leases.holderOf(w.jb.id)?.studioId, 'win:jb');
 });
+
+test('a drop the gateway will not reconnect (a pick-only machine) is quiet: syncDown retrying false, no Decision; a test copy opened since makes it needed (the user 2026-12-06: "what if i just dont want to sync right now")', async (t) => {
+  const w = await createRojoWorld({ managerPort: 0 });
+  // Off the hub, a Studio syncs only what the user picks (rojo.maySync auto): the gateway never reconnects it by itself.
+  w.studios.add('agent:igloo', { name: `Jungle Base (placeId: ${JB_PLACE})`, placeId: JB_PLACE });
+  const jb = w.feature.api.add({ projectPath: w.project('jungle-base', { name: 'Jungle Base', servePlaceIds: [JB_PLACE] }) }).project;
+  await w.feature.start();
+  t.after(() => w.feature.stop());
+  const own = w.feature.servers.find(jb.id).project;
+  assert.equal(w.feature.sync.pickOnly('agent'), true);
+  assert.deepEqual(w.feature.sync.dropped({ fullId: 'agent:igloo', machine: 'agent' }, own), { release: true }, 'its lease goes at once');
+  assert.ok(w.activity.list().some((e) => /stopped syncing Jungle Base on its own$/.test(e.message ?? '')), 'no "reconnecting it"');
+  w.clock.advance(ROJO_SYNC_DOWN_ALERT_MS * 4);
+  w.feature.sync.sweep();
+  const down = w.feature.sync.downOf(jb.id);
+  assert.deepEqual([down.studioId, down.retrying, down.tries, down.needed], ['agent:igloo', false, 0, false], 'quiet: not retrying, nobody needs it');
+  const alerts = () => w.decisions().filter((d) => d.constant === 'rojo.ROJO_SYNC_DOWN_ALERT_MS');
+  assert.equal(alerts().length, 0, 'no Decision for a drop the user may leave');
+
+  // An agent opens a test copy of the place meanwhile: the copy may have old code, so the drop now matters.
+  assert.match(await w.feature.sync.codeWarning(jb.id, ['agent:igloo']), /has been down since/);
+  assert.equal(w.feature.sync.downOf(jb.id).needed, true);
+  assert.equal(alerts().length, 1);
+  assert.match(alerts()[0].summary, /dropped \d+ s ago and is not back; a test copy of it was opened since\./);
+  await w.feature.sync.codeWarning(jb.id, ['agent:igloo']);
+  assert.equal(alerts().length, 1, 'one Decision, not one per copy');
+});

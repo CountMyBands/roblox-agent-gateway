@@ -77,7 +77,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   const rowOf = (fullId) => snapshot().find((s) => s.target_studio_id === fullId) ?? null;
   /**
    * Syncs that dropped on their own, by project (ROJO_SYNC_REATTACH): the window, since when, the reconnect tries.
-   * @type {Map<string, {project: string, name: string, studioId: string, machine: string, label: string|null, since: number, tries: number, nextAt: number, alerted: boolean, gaveUp: boolean}>}
+   * @type {Map<string, {project: string, name: string, studioId: string, machine: string, label: string|null, since: number, tries: number, nextAt: number, alerted: boolean, gaveUp: boolean, needed: boolean}>}
    */
   const downs = new Map();
   /** Windows a reconnect runs in now. @type {Set<string>} */
@@ -99,6 +99,13 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
 
   /** Studios on this machine sync only a window the user picks on the dashboard (rojo.maySync). @param {string} machine */
   const pickOnly = (machine) => syncAccess(rules, machine, router.hub()) === 'picked';
+  /**
+   * The gateway is reconnecting this dropped sync by itself: never on a machine that syncs only what the user picks, nor
+   * after the last try. Any other drop is quiet (Devices shows grey "Not syncing"; no Decision) unless an agent's
+   * test copy needs it (needed; ROJO_SYNC_DOWN_ALERT_MS).
+   * @param {{machine: string, gaveUp: boolean}} d
+   */
+  const reconnects = (d) => ROJO_SYNC_REATTACH && !d.gaveUp && !pickOnly(d.machine);
 
   /** A window opened by the gateway (agents may take a project from it). @param {string} fullId */
   function gatewayWindow(fullId) {
@@ -281,9 +288,9 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     }
     let d = downs.get(project.id);
     if (!d || d.studioId !== target.fullId) {
-      d = { project: project.id, name: project.name, studioId: target.fullId, machine: target.machine, label: windowName(rowOf(target.fullId)), since: now(), tries: 0, nextAt: now(), alerted: false, gaveUp: false };
+      d = { project: project.id, name: project.name, studioId: target.fullId, machine: target.machine, label: windowName(rowOf(target.fullId)), since: now(), tries: 0, nextAt: now(), alerted: false, gaveUp: false, needed: false };
       downs.set(project.id, d);
-      activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${d.label ?? target.fullId} stopped syncing ${project.name} on its own${ROJO_SYNC_REATTACH ? '; reconnecting it' : ''}` });
+      activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${d.label ?? target.fullId} stopped syncing ${project.name} on its own${reconnects(d) ? '; reconnecting it' : ''}` });
     }
     alertIfLong(d);
     // A machine whose Studios sync only what the user picks: the gateway never reconnects a window there by itself.
@@ -325,13 +332,17 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     }
   }
 
-  /** A down sync still down after ROJO_SYNC_DOWN_ALERT_MS: one Decision, for the user. @param {*} d */
+  /**
+   * A down sync still down after ROJO_SYNC_DOWN_ALERT_MS: one Decision, for the user, only while the gateway is reconnecting
+   * it or an agent's test copy needs it. A drop it won't reconnect (pick-only machine, gave up) is the user's choice to
+   * leave (ROJO_SYNC_DOWN_ALERT_MS says who asked). @param {*} d
+   */
   function alertIfLong(d) {
-    if (d.alerted || now() - d.since < ROJO_SYNC_DOWN_ALERT_MS) return;
+    if (d.alerted || (!reconnects(d) && !d.needed) || now() - d.since < ROJO_SYNC_DOWN_ALERT_MS) return;
     d.alerted = true;
     activity.decide({
       constant: 'rojo.ROJO_SYNC_DOWN_ALERT_MS', action: 'other', machine: d.machine, studio: d.studioId,
-      summary: `${d.name}'s Rojo sync into ${d.label ?? d.studioId} dropped ${Math.round((now() - d.since) / SECOND)} s ago and is not back${d.gaveUp ? '' : '; the gateway keeps reconnecting it'}. Its place, and every test copy of it, may have old code until it is.`,
+      summary: `${d.name}'s Rojo sync into ${d.label ?? d.studioId} dropped ${Math.round((now() - d.since) / SECOND)} s ago and is not back${reconnects(d) ? '; the gateway keeps reconnecting it' : '; a test copy of it was opened since'}. Its place, and every test copy of it, may have old code until it is.`,
       detail: { project: d.project, studio: d.studioId, since: new Date(d.since).toISOString(), tries: d.tries },
     });
   }
@@ -349,12 +360,14 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
 
   /**
    * A project's sync that is down now (ROJO_SYNC_DOWN_ALERT_MS passed), for Devices and Projects (syncDown), or null.
-   * @param {string} projectId @returns {{studioId: string, label: string|null, machine: string, since: string, retrying: boolean, tries: number}|null}
+   * retrying: the gateway is reconnecting it now (reconnects); false is a quiet drop, unless needed: a test copy of the
+   * project was opened since it dropped.
+   * @param {string} projectId @returns {{studioId: string, label: string|null, machine: string, since: string, retrying: boolean, tries: number, needed: boolean}|null}
    */
   function downOf(projectId) {
     const d = downs.get(projectId);
     if (!d || now() - d.since < ROJO_SYNC_DOWN_ALERT_MS) return null;
-    return { studioId: d.studioId, label: d.label, machine: d.machine, since: new Date(d.since).toISOString(), retrying: !d.gaveUp, tries: d.tries };
+    return { studioId: d.studioId, label: d.label, machine: d.machine, since: new Date(d.since).toISOString(), retrying: reconnects(d), tries: d.tries, needed: d.needed };
   }
 
   /**
@@ -369,7 +382,11 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     const project = 'project' in found ? found.project : null;
     if (!project || !(projects.publicProject(project).placeIds ?? []).length) return null;
     const d = downs.get(project.id);
-    if (d) return fill(ROJO_SYNC_STALE_COPY_TEXT.down, { project: project.name, window: d.label ?? d.studioId, since: clockTime(d.since) });
+    if (d) {
+      // A test copy made while it is down needs the sync: no longer a quiet drop (syncDown.needed, ROJO_SYNC_DOWN_ALERT_MS).
+      if (!d.needed) { d.needed = true; alertIfLong(d); }
+      return fill(ROJO_SYNC_STALE_COPY_TEXT.down, { project: project.name, window: d.label ?? d.studioId, since: clockTime(d.since) });
+    }
     if (!windows.length) return fill(ROJO_SYNC_STALE_COPY_TEXT.noWindow, { project: project.name });
     for (const id of windows) {
       const run = await send(id, 'status', { timeoutSeconds: ROJO_SYNC_CHECK_SECONDS }).catch(() => null);

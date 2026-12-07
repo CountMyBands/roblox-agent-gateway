@@ -503,9 +503,13 @@ export const ROJO_SYNC_REATTACH_EVERY_MS = 15_000;
  * A dropped sync still down after this long (ms) is written to Activity once, and shows as down on Devices and Projects (syncDown) until it is back.
  *
  * Why: the user must act when a sync stays down (its place goes stale and so does every test copy of it), and a sync that
- * reconnects within seconds needs nothing from him. Calm UI: colour only when he must act.
+ * reconnects within seconds needs nothing from him. Calm UI: colour only when he must act. Only a drop the gateway is
+ * reconnecting (ROJO_SYNC_REATTACH, not on a pick-only machine, not after the last try), or one an agent's test copy of
+ * the project needs (opened since the drop: syncDown.needed), gets the Decision and syncDown.retrying or needed; any
+ * other drop is the user's choice to leave and stays quiet (syncDown with retrying: false, needed: false; no Decision).
  * Applies to: Activity, Map, Projects, rojo_projects
- * Learned from: orchestrator, 2026-12-05 ("Make a dropped sync visible")
+ * Learned from: orchestrator, 2026-12-05 ("Make a dropped sync visible"); the user, 2026-12-06 (a second user's window, yellow
+ * "dropped · retrying, 0 tries" after a deploy released it: "why are these warnings tho what if i just dont want to sync right now")
  */
 export const ROJO_SYNC_DOWN_ALERT_MS = 30_000;
 
