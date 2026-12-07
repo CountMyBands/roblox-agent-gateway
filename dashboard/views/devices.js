@@ -1284,7 +1284,13 @@ export async function mount(ctx) {
     onMutate: () => refresh(),
     back: (p) => ({ fromLabel: `${p.name} · Devices`, fromHash: `#/devices/rojo/${encodeURIComponent(p.id)}` }),
   });
-  root.append(canvas, legend, panelEl);
+  // Get started (GET /api/setup, the hub only): a new install's checklist, top left over the map; Hide puts it away
+  // (Settings › General shows it again). Each row opens where its step is done.
+  const setupEl = h('section', { class: 'dv-setup', 'aria-label': 'Get started' });
+  /** @type {*} */ let setup = null;
+  let setupSig = '';
+  let setupBusy = false;
+  root.append(canvas, setupEl, legend, panelEl);
   render(view, root);
 
   // Top bar: Map only — + Add machine on hub (no List toggle, no duplicate Settings button)
@@ -1444,8 +1450,9 @@ export async function mount(ctx) {
 
   async function refresh() {
     try {
-      const [m, act] = await Promise.all([get('/devices-map'), get('/activity').catch(() => null)]);
-      data = m; error = null;
+      const [m, act, su] = await Promise.all([get('/devices-map'), get('/activity').catch(() => null), isHub() ? get('/setup').catch(() => null) : null]);
+      data = m; error = null; setup = su;
+      drawSetup();
       if (act?.entries) activityEntries = act.entries;
       if (sel && (sel.kind === 'copy' || sel.kind === 'studio')) {
         if (sel.kind === 'copy' && String(sel.id).startsWith('copy:')) {
@@ -1555,6 +1562,39 @@ export async function mount(ctx) {
     }
     if (sel) { sel.busy = null; lastSig = ''; draw(); }
     await refresh();
+  }
+
+  /** The Get started card: hidden once dismissed or every step is done. */
+  function drawSetup() {
+    const show = Boolean(setup && !setup.hidden && !setup.complete);
+    const sig = JSON.stringify(show ? [setup.steps.map((x) => [x.id, x.done, x.line, x.action?.kind]), setupBusy] : null);
+    if (sig === setupSig) return;
+    setupSig = sig;
+    setupEl.hidden = !show;
+    if (!show) { render(setupEl, null); return; }
+    const hide = async () => {
+      setupBusy = true; drawSetup();
+      try { setup = await post('/setup/hidden', { hidden: true }); } catch (e) { showToast(humanError(e, 'Could not hide it.')); }
+      setupBusy = false; drawSetup();
+    };
+    const turnOn = async (/** @type {*} */ a) => {
+      setupBusy = true; drawSetup();
+      try { const out = await post(`/machines/${encodeURIComponent(a.machine)}/studio-mcp`, { on: true }); showToast(out?.text ?? 'Turned on.'); } catch (e) { showToast(humanError(e, 'Could not turn it on.')); }
+      setupBusy = false; void refresh();
+    };
+    render(setupEl, [
+      h('header', null,
+        h('h2', null, 'Get started'),
+        h('span', { class: 'dv-setup-n' }, `${setup.done} of ${setup.total}`),
+        h('button', { class: 'btn small ghost', disabled: setupBusy, onclick: hide }, 'Hide')),
+      h('ol', null, setup.steps.map((/** @type {*} */ st) => h('li', { class: st.done ? 'done' : null },
+        h('button', { class: 'dv-setup-row', disabled: st.done || !st.where, onclick: () => ctx.navigate(st.where) },
+          h('span', { class: 'dv-setup-mark' }, st.done ? icon('check') : null),
+          h('span', { class: 'dv-setup-txt' },
+            h('span', { class: 'dv-setup-t' }, st.title, st.optional && !st.done ? h('span', { class: 'dv-setup-opt' }, 'optional') : null),
+            st.done ? null : h('span', { class: 'dv-setup-l' }, st.line))),
+        st.action && !st.done ? h('button', { class: 'btn small', disabled: setupBusy, onclick: () => void turnOn(st.action) }, st.action.label) : null))),
+    ]);
   }
 
   function draw() {

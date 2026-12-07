@@ -70,3 +70,4 @@
 .act-seg.play { background: var(--ink-2); color: var(--page); font-weight: 600; }
 .act-seg.idle { background: repeating-linear-gradient(135deg, var(--raised) 0 4px, var(--surface-3) 4px 8px); color: var(--muted); }
 .act-now { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--ink); pointer-events: none; }
+.act-pt-none { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

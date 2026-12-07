@@ -112,6 +112,25 @@ export const APP_DESKTOP_LOG_KEEP = 3;
  */
 export const APP_FIRST_RUN_SEED_CONFIG = true;
 
+/**
+ * The setup checklist's file in the data folder (src/features/setup/index.js): when a Studio on the hub and an agent
+ * were first seen, and whether the Devices "Get started" card is hidden.
+ *
+ * Why: Those two steps stay done once seen, even with Studio closed or no agent connected right now.
+ * v2: none: new in v3 (onboarding audit, 2026-12-07)
+ */
+export const SETUP_FILE = 'setup.json';
+
+/**
+ * An install already in use the first time the checklist runs (more than one machine, a Rojo project or a key) starts
+ * with the Get started card hidden.
+ *
+ * Why: The card is for a new install; an upgraded one would show it while Studio happens to be closed.
+ * v2: none: new in v3 (onboarding audit, 2026-12-07)
+ * Applies to: the Devices Get started card, GET /api/setup
+ */
+export const SETUP_HIDE_ON_EXISTING_INSTALL = true;
+
 // ------------------------------------------------------- window and quit
 
 /**
