@@ -1,89 +1,142 @@
-/* Projects: calm collapsed-by-default rows per machine, grouped by game when a
-   game has multiple places (single-place games stay plain rows). Collapsed rows
-   show a small grey "Syncing" when syncing, red only when broken, and a right
-   chevron. Clicking opens one row in place. Follow docs/DESIGN.md. */
+/* Projects, the Split inspector (the user 2026-12-07 picked direction A): a table per machine (Project, Syncing to,
+   Branch, State), multi-place games in a darker band, and a docked inspector for the picked project. Grey when fine;
+   red only when a server failed, amber only where the user must act. Follow docs/DESIGN.md. */
 
-.pj-page { position: absolute; inset: 0; overflow: auto; padding: 20px 24px 36px; }
-.pj-in { display: flex; flex-direction: column; gap: 14px; }
-/* The page's full width (the user 2026-12-06: "why does this not fill the screen"): machine cards side by side when there
-   is room, one card stretched across when there is one machine. */
-.pj-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 560px), 1fr)); gap: 14px; align-items: start; }
+.pj-page { position: absolute; inset: 0; overflow: hidden; }
+.pj-split { position: absolute; inset: 0; display: flex; container-type: inline-size; container-name: pj; }
+.pj-listcol { flex: 1; min-width: 0; overflow: auto; padding: 18px 24px 36px; }
+.pj-in { display: flex; flex-direction: column; gap: 12px; }
 
 .pj-strip { display: flex; align-items: center; gap: 16px; padding: 10px 14px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel); font-size: 13px; color: var(--muted); }
 .pj-strip .stat { display: inline-flex; align-items: center; gap: 6px; }
 .pj-strip .stat.crit { color: var(--critical); }
 .pj-strip b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
-.pj-strip .r { margin-left: auto; font-size: 12px; color: var(--faint); }
 
-.pj-machine { padding: 14px 16px 10px; }
-.pj-mhead { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.pj-mhead svg { width: 15px; height: 15px; color: var(--ink-2); flex: none; }
-.pj-mhead h2 { margin: 0; font-size: 14.5px; font-weight: 600; color: var(--ink); }
-.pj-mhead .m-acts { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+/* A machine: its head, the column names, then the rows. */
+.pj-machine { padding: 0; overflow: hidden; }
+.pj-mhead { display: flex; align-items: center; gap: 8px; padding: 12px 16px 10px; border-bottom: 1px solid var(--hair); }
+.pj-mhead svg, .pj-empty > svg { width: 15px; height: 15px; color: var(--ink-2); flex: none; }
+.pj-mhead h2, .pj-empty h2 { margin: 0; font-size: 14.5px; font-weight: 600; color: var(--ink); }
+.pj-mhead .m-acts, .pj-empty .m-acts { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+/* A machine with no projects: one slim line. */
+.pj-empty { display: flex; align-items: center; gap: 10px; padding: 10px 16px; }
+.pj-empty .muted { font-size: 12.5px; margin-left: 4px; }
 
-.pj-list { list-style: none; margin: 0; padding: 0; }
-/* A multi-place game (the user 2026-12-06: "make the dark background go to the extents of the window and make sure the
-   items inside are the same size as the other projects"): its darker band runs edge to edge across the machine card
-   (out through the card's 16px side padding and back in), and its Game / Lobby rows are plain project rows, same
-   height, padding, icon and name and state edges as every other row. */
-.pj-group {
-  margin: 0 -16px; padding: 0 16px 2px; border-top: 1px solid var(--hair); border-bottom: 1px solid var(--hair);
-  background: color-mix(in srgb, var(--page) 58%, var(--panel));
+/* The table's columns, shared by the column names and every row. */
+.pj-cols, .pj-row {
+  display: grid; grid-template-columns: minmax(170px, 1.35fr) minmax(200px, 1.5fr) minmax(80px, 110px) 112px;
+  gap: 12px; align-items: center;
 }
-.pj-list > .pj-group:first-child { border-top: 0; }
-.pj-list > .pj-group:last-child { border-bottom: 0; margin-bottom: -10px; padding-bottom: 10px; border-radius: 0 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px); }
-.pj-group + .pj-item { border-top: 0; }
-.pj-ghead {
-  display: flex; align-items: center; gap: 10px; padding: 10px 8px 2px;
-  font-size: 12px; font-weight: 600; color: var(--muted);
-}
-.pj-glist { list-style: none; margin: 0; padding: 0; }
+.pj-cols { padding: 7px 16px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--faint); border-bottom: 1px solid var(--hair); }
+/* The column names keep their small caps: the row cells' fonts are for rows only. */
+.pj-cols > span { display: block; font: inherit; color: inherit; letter-spacing: inherit; }
+.pj-cols .pj-c-state { text-align: right; }
 
+.pj-list, .pj-glist { list-style: none; margin: 0; padding: 0; }
 .pj-item { border-top: 1px solid var(--hair); }
-.pj-item:first-child { border-top: 0; }
-.pj-item.open { background: var(--page); border-radius: var(--radius-sm); border-top-color: transparent; margin: 4px -4px; padding: 0 4px; box-shadow: inset 0 0 0 1px var(--line-2); }
-.pj-item.open + .pj-item { border-top-color: transparent; }
-.pj-item.crit { box-shadow: inset 2px 0 0 var(--critical); padding-left: 8px; }
-.pj-item.warn { box-shadow: inset 2px 0 0 var(--warn); padding-left: 8px; }
-.pj-item.open.crit { box-shadow: inset 2px 0 0 var(--critical), inset 0 0 0 1px var(--line-2); }
-.pj-item.open.warn { box-shadow: inset 2px 0 0 var(--warn), inset 0 0 0 1px var(--line-2); }
-
+.pj-list > .pj-item:first-child { border-top: 0; }
 .pj-row {
-  width: 100%; display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 6px 8px;
-  border: 0; border-radius: var(--radius-sm); background: transparent; cursor: pointer; text-align: left;
+  width: 100%; min-height: 36px; padding: 5px 16px; border: 0; background: transparent;
+  cursor: pointer; text-align: left; color: inherit; font: inherit;
 }
+.pj-item.live .pj-row { min-height: 41px; }
 .pj-row:hover { background: var(--raised); }
-.pj-item.open .pj-row:hover { background: transparent; }
-.pj-row > svg { width: 15px; height: 15px; color: var(--muted); flex: none; }
-.pj-name { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The picked one: a raised row with a green edge. */
+.pj-item.open .pj-row { background: var(--raised); box-shadow: inset 3px 0 0 var(--accent); }
+.pj-item.crit .pj-row { box-shadow: inset 2px 0 0 var(--critical); }
+.pj-item.warn .pj-row { box-shadow: inset 2px 0 0 var(--warn); }
+.pj-item.open.crit .pj-row, .pj-item.open.warn .pj-row { box-shadow: inset 3px 0 0 var(--accent); }
+
+.pj-c-name { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.pj-c-name svg { width: 14px; height: 14px; color: var(--muted); flex: none; }
+.pj-name { font-size: 13.5px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pj-item.stopped .pj-name { color: var(--muted); font-weight: 500; }
-.pj-row-st { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; color: var(--muted); white-space: nowrap; }
-.pj-row-st.crit { color: var(--critical); }
-.pj-row-st.warn { color: var(--warn); }
-.pj-chev { display: inline-flex; color: var(--faint); transition: transform .14s ease, color .14s ease; flex: none; }
-.pj-chev svg { width: 14px; height: 14px; }
-.pj-row:hover .pj-chev { color: var(--ink-2); }
-.pj-item.open .pj-chev { transform: rotate(180deg); color: var(--ink-2); }
+.pj-item.open .pj-name { color: var(--ink); }
+.pj-c-sync { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 12.5px; color: var(--ink-2); }
+.pj-win { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: 500; }
+.pj-dur { color: var(--muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pj-none { color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pj-c-branch { font-family: var(--mono); font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pj-c-state { display: flex; align-items: center; justify-content: flex-end; gap: 6px; font-size: 12px; font-weight: 500; color: var(--muted); white-space: nowrap; }
+.pj-c-state.crit { color: var(--critical); }
+.pj-c-state.warn { color: var(--warn); }
 
-/* Open row drawer */
-.pj-drawer { padding: 4px 10px 12px 33px; display: flex; flex-direction: column; gap: 10px; }
-.pj-d-status { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: 26px; }
-.pj-sync-wrap { display: inline-flex; align-items: center; gap: 8px; }
-.pj-sync-btn {
-  display: inline-flex; align-items: center; gap: 6px; height: 25px; padding: 0 9px;
-  border-radius: 999px; border: 1px solid var(--line-2); background: var(--panel);
-  color: var(--ink); font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap;
+/* A multi-place game: a darker band, its title, then its places as plain rows. */
+.pj-group { border-top: 1px solid var(--hair); border-bottom: 1px solid var(--hair); background: color-mix(in srgb, var(--page) 58%, var(--panel)); }
+.pj-list > .pj-group:first-child { border-top: 0; }
+.pj-list > .pj-group:last-child { border-bottom: 0; }
+.pj-group + .pj-item { border-top: 0; }
+.pj-ghead { padding: 7px 16px 2px; font-size: 11.5px; font-weight: 600; color: var(--muted); }
+.pj-glist > .pj-item { border-top: 1px solid rgba(255, 255, 255, 0.04); }
+.pj-glist > .pj-item:first-child { border-top: 0; }
+
+/* The docked inspector. */
+.pj-ins {
+  width: 420px; flex: none; overflow: auto; background: var(--panel); border-left: 1px solid var(--line-2);
+  display: flex; flex-direction: column; gap: 16px; padding: 20px 22px 18px;
 }
-.pj-sync-btn:hover { background: var(--surface-3); border-color: var(--accent); }
-.pj-state { font-size: 12.5px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
-.pj-state.crit { color: var(--critical); font-weight: 500; }
-.pj-state.warn { color: var(--warn); font-weight: 500; }
-.pj-sync-off { gap: 10px; }
-.pj-port { margin-left: auto; font-size: 12px; }
+.pj-ins-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.pj-ins-title { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.pj-ins-title h2 { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 18px; font-weight: 600; color: var(--ink); line-height: 1.2; overflow-wrap: anywhere; }
+.pj-ins-sub { font-size: 12.5px; color: var(--muted); }
+.pj-ins-x { flex: none; width: 28px; height: 28px; border-radius: var(--radius-sm); border: 1px solid transparent; background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.pj-ins-x:hover { background: var(--raised); color: var(--ink); }
+.pj-ins-x svg { width: 14px; height: 14px; }
 
-.pj-d-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-/* The drawer's one grey line: branch · synced N min ago (· port, only when it failed). */
-.pj-d-info { font-size: 12px; line-height: 16px; color: var(--muted); margin-bottom: -4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Its sync: the window, or why not, and the grey branch line. */
+.pj-sb { background: var(--page); border: 1px solid var(--line-2); border-radius: var(--radius); padding: 13px 14px; display: flex; flex-direction: column; gap: 10px; }
+.pj-sb-top { display: flex; align-items: center; gap: 9px; }
+.pj-sb-top .btn { margin-left: auto; flex: none; }
+.pj-sb-meta { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+.pj-sb-meta b { font-size: 13.5px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pj-sb-meta b.quiet { color: var(--ink-2); font-weight: 500; }
+.pj-sb-meta b.crit { color: var(--critical); }
+.pj-sb-meta b.warn { color: var(--warn); }
+.pj-sb-meta span { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.pj-sb-facts { padding-top: 9px; border-top: 1px solid var(--hair); font-size: 12px; line-height: 16px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.pj-acts { display: flex; flex-direction: column; gap: 8px; padding-bottom: 16px; border-bottom: 1px solid var(--hair); }
+.pj-act-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.pj-rm { margin-left: auto; }
+.pj-ask { margin-top: 2px; }
+.pj-err { font-size: 12px; color: var(--critical); }
+
+.pj-sec-t { margin: 0 0 8px; font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.pj-sec-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.pj-sec-head .pj-sec-t { margin: 0; }
+.pj-more { font-size: 12px; color: var(--muted); text-decoration: none; }
+.pj-more:hover { color: var(--ink-2); }
+.pj-places { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pj-place-row { display: flex; align-items: center; gap: 9px; min-height: 40px; padding: 6px 8px 6px 12px; background: var(--page); border: 1px solid var(--line); border-radius: var(--radius-sm); font-size: 13px; color: var(--ink); }
+.pj-place-row > svg { width: 14px; height: 14px; color: var(--muted); flex: none; }
+.pj-pl-nm { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pj-pl-r { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.pj-pl-st { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.pj-logpeek { background: var(--page); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 12px; font: 11.5px/1.65 var(--mono); color: var(--ink-2); }
+.pj-logl { display: flex; gap: 9px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pj-logl > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.pj-logl.bad { color: var(--critical); }
+.pj-logt { color: var(--faint); flex: none; font-variant-numeric: tabular-nums; }
+.pj-tech { margin-top: auto; }
+.pj-tech dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 12px; }
+.pj-tech dt { color: var(--muted); }
+.pj-tech dd { margin: 0; color: var(--ink-2); overflow-wrap: anywhere; font-size: 11.5px; }
+
+/* Narrower windows: the inspector lies over the list's right edge instead of squeezing it; then the Branch column
+   goes, then Syncing to (the row's state still says Syncing). */
+@container pj (max-width: 1080px) {
+  .pj-split.has-ins .pj-ins { position: absolute; top: 0; right: 0; bottom: 0; box-shadow: -12px 0 32px rgba(0, 0, 0, 0.35); }
+}
+@container pj (max-width: 760px) {
+  .pj-cols, .pj-row { grid-template-columns: minmax(150px, 1fr) minmax(140px, 1.2fr) 104px; }
+  .pj-c-branch { display: none; }
+  .pj-ins { width: min(420px, 100%); }
+}
+@container pj (max-width: 520px) {
+  .pj-cols, .pj-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .pj-c-sync { display: none; }
+  .pj-listcol { padding: 14px 12px 28px; }
+}
 
 /* A project's log window (rojoLog.js): grey mono lines, the time faint, newest at the bottom. */
 .wdlg.rl { width: 860px; }
@@ -95,14 +148,3 @@
 .rl-empty { color: var(--muted); font-family: var(--sans, inherit); font-size: 13px; }
 .rl .wdlg-f .tech-fold { margin: 0; padding: 0; border: 0; min-width: 0; }
 .rl .wdlg-f .tech-fold p { margin: 2px 0 0; font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
-.pj-d-right { margin-left: auto; display: inline-flex; align-items: center; gap: 10px; }
-.pj-rm { margin-left: auto; }
-.pj-places { list-style: none; margin: 0; padding: 2px 0; border-top: 1px solid var(--hair); border-bottom: 1px solid var(--hair); }
-.pj-place-row { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 4px 0; font-size: 13px; color: var(--ink-2); }
-.pj-place-row + .pj-place-row { border-top: 1px solid var(--hair); }
-.pj-place-row > svg { width: 14px; height: 14px; color: var(--muted); flex: none; }
-.pj-pl-nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pj-pl-r { display: inline-flex; align-items: center; gap: 8px; flex: none; }
-.pj-pl-st { font-size: 12px; color: var(--muted); white-space: nowrap; }
-.pj-ask { margin-top: 2px; }
-.pj-err { font-size: 12px; color: var(--critical); }

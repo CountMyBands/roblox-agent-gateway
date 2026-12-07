@@ -105,6 +105,37 @@ test('groupProjects: multi-place games group under one game heading alphabetical
   assert.equal(grouped[3].kind, 'group');
 });
 
+test('Split inspector words: how long a window has synced, a place of a game as its title, and the grey state word', () => {
+  const now = Date.parse('2026-12-07T06:00:00.000Z');
+  assert.equal(P.syncedFor('2026-12-07T04:25:00.000Z', now), '1 h 35 min');
+  assert.equal(P.syncedFor(now - 30_000, now), '1 min', 'never "0 min"');
+  assert.equal(P.syncedFor(now - 2 * 3600e3, now), '2 h');
+  assert.equal(P.syncedFor(null, now), '');
+  assert.deepEqual(P.placeTitle("[Game] Dart Fishin'"), { title: "Dart Fishin'", place: 'Game' });
+  assert.deepEqual(P.placeTitle('Jungle Base'), { title: 'Jungle Base', place: null });
+  assert.deepEqual(P.stateWord({ state: 'syncing' }), { word: 'Syncing', tone: '', tip: null });
+  assert.deepEqual(P.stateWord({ state: 'stopped' }), { word: 'Stopped', tone: '', tip: null });
+  assert.equal(P.stateWord({ state: 'error', detail: 'Port in use' }).tone, 'crit', 'red only when it failed');
+  assert.equal(P.stateWord({ state: 'missing' }).word, 'Folder missing');
+  assert.equal(P.stateWord({ state: 'running', connecting: true }).word, 'Connecting…');
+  assert.equal(P.stateWord({ state: 'running', syncDown: { retrying: false, label: 'Hollow Game' } }).tone, '', 'a dropped sync stays grey');
+  // The model keeps when the window started syncing, for "1 h 35 min" in Syncing to.
+  const map = { ...MAP, rojo: [{ project: 'hollow-game', host: 'win', syncing: { target_studio_id: 'win:harbor', name: 'Hollow Game', since: '2026-12-07T04:25:00.000Z' } }] };
+  const harbor = P.projectsModel({ list: [proj('hollow-game', 'win', 'running')], map, hub: true }).machines[0].projects[0];
+  assert.equal(harbor.since, '2026-12-07T04:25:00.000Z');
+});
+
+test('Split inspector layout: a table per machine (Project, Syncing to, Branch, State) and a docked inspector with the drawer extras folded in', () => {
+  const js = fs.readFileSync(new URL('../dashboard/views/projects.js', import.meta.url), 'utf8');
+  const css = fs.readFileSync(new URL('../dashboard/views/projects.css', import.meta.url), 'utf8');
+  for (const col of ['Project', 'Syncing to', 'Branch', 'State']) assert.ok(js.includes(`'${col}')`), col);
+  assert.match(js, /h\('aside', \{ class: 'pj-ins', 'data-project': p\.id/, 'the inspector');
+  for (const word of ["'Window ›'", "'Sync ›'", "'Open folder'", "'Log'", "'Remove'", "'Places'", "'Recent log'", "'Full log ›'", "'Technical ▸'", "'Open in Studio'"]) assert.ok(js.includes(word), word);
+  assert.doesNotMatch(js, /'Not syncing'/, 'an idle project never says Not syncing');
+  assert.match(css, /\.pj-item\.open \.pj-row \{ background: var\(--raised\); box-shadow: inset 3px 0 0 var\(--accent\); \}/, 'the picked row: raised, a green edge');
+  assert.match(css, /@container pj \(max-width: 1080px\)/, 'a narrow window: the inspector lies over the list');
+});
+
 // ------------------------------------------------------------ in a browser, on a real gateway
 
 /** @type {*} */ let g; /** @type {*} */ let srv; /** @type {*} */ let b;
@@ -128,53 +159,53 @@ after(async () => { await b?.close(); await srv?.close(); await g?.close(); });
 
 const stateOf = async () => (await g.api('GET', '/rojo/projects')).body.projects.find((p) => p.id === projectId)?.state;
 
-test('#/projects/<id> opens that project in place; Stop, Start and Restart work from the drawer; Remove asks first', { skip: NO_CHROME }, async () => {
+test('#/projects/<id> opens that project in the inspector (Split inspector, the user 2026-12-07); Stop, Start and Restart work from it; Remove asks first', { skip: NO_CHROME }, async () => {
   await b.goto(`${srv.base}/?n=1#/projects/${encodeURIComponent(projectId)}&admin=test`);
-  await b.waitFor(`${ROW(projectId)}?.classList.contains('open') && !!${ROW(projectId)}.querySelector('.pj-drawer')`, 15000, 'the project open in place');
+  await b.waitFor(`${ROW(projectId)}?.classList.contains('open') && !!document.querySelector('.pj-ins[data-project="${projectId}"]')`, 15000, 'the project picked, with the inspector open');
   assert.equal(await b.eval('document.querySelector("#title").textContent'), 'Projects', 'never Devices');
   assert.equal(await b.eval(`location.hash`), `#/projects/${encodeURIComponent(projectId)}`);
-  const click = (label) => b.eval(`(() => { const x = [...${ROW(projectId)}.querySelectorAll('.pj-drawer button')].find((y) => y.textContent.trim() === ${JSON.stringify(label)}); if (!x) return 'missing'; x.click(); return 'clicked'; })()`);
+  const click = (label) => b.eval(`(() => { const x = [...document.querySelectorAll('.pj-ins button')].find((y) => y.textContent.trim() === ${JSON.stringify(label)}); if (!x) return 'missing'; x.click(); return 'clicked'; })()`);
 
   assert.notEqual(await click('Stop'), 'missing');
   await waitFor(async () => (await stateOf()) === 'stopped', 15000, 'Stop to stop the server');
   await b.waitFor(`${ROW(projectId)}.querySelector('.pj-row .pj-row-st')?.textContent?.trim() === 'Stopped'`, 10000, 'the title bar to say Stopped while open');
-  assert.equal(await b.eval(`/not syncing/i.test(${ROW(projectId)}.textContent ?? '')`), false, 'never says not syncing');
+  assert.equal(await b.eval(`/not syncing/i.test((${ROW(projectId)}.textContent ?? '') + (document.querySelector('.pj-ins')?.textContent ?? ''))`), false, 'never says not syncing');
 
   assert.notEqual(await click('Start'), 'missing');
   await waitFor(async () => (await stateOf()) === 'running', 15000, 'Start to start it again');
-  await b.waitFor(`${ROW(projectId)}.querySelector('.pj-row .pj-row-st')?.textContent?.trim() === 'Running' && [...${ROW(projectId)}.querySelectorAll('.pj-drawer button')].some((y) => y.textContent.trim() === 'Restart')`, 10000, 'running idle turns Stopped into Running on the title bar (every row says its state, the user 2026-12-06)');
+  await b.waitFor(`${ROW(projectId)}.querySelector('.pj-row .pj-row-st')?.textContent?.trim() === 'Running' && [...document.querySelectorAll('.pj-ins button')].some((y) => y.textContent.trim() === 'Restart')`, 10000, 'running idle turns Stopped into Running on the title bar (every row says its state, the user 2026-12-06)');
 
   assert.notEqual(await click('Restart'), 'missing');
   await waitFor(async () => (await stateOf()) === 'running', 15000, 'Restart to leave it running');
 
-  await b.waitFor(`[...${ROW(projectId)}.querySelectorAll('.pj-drawer button')].some((y) => y.textContent.trim() === 'Remove' && !y.disabled)`, 15000, 'the Restart to finish');
+  await b.waitFor(`[...document.querySelectorAll('.pj-ins button')].some((y) => y.textContent.trim() === 'Remove' && !y.disabled)`, 15000, 'the Restart to finish');
 
-  // Remove asks inline in the drawer; Cancel keeps it.
+  // Remove asks inline in the inspector; Cancel keeps it.
   assert.notEqual(await click('Remove'), 'missing');
-  await b.waitFor(`/files on disk are not touched/.test(${ROW(projectId)}.querySelector('.inline-ask')?.textContent ?? '')`, 5000, 'the Remove confirm');
+  await b.waitFor(`/files on disk are not touched/.test(document.querySelector('.pj-ins .inline-ask')?.textContent ?? '')`, 5000, 'the Remove confirm');
   assert.notEqual(await click('Cancel'), 'missing');
   assert.ok(await stateOf(), 'Cancel removed nothing');
 
-  // Clicking the row header collapses it and resets the hash to #/projects.
+  // Clicking the picked row again closes the inspector and resets the hash to #/projects.
   await b.eval(`${ROW(projectId)}.querySelector('.pj-row').click()`);
-  await b.waitFor(`!${ROW(projectId)}.classList.contains('open') && location.hash === '#/projects'`, 5000, 'the row to collapse');
+  await b.waitFor(`!${ROW(projectId)}.classList.contains('open') && location.hash === '#/projects'`, 5000, 'the inspector to close');
   assert.deepEqual(b.errors, []);
 });
 
-test('rows start collapsed on #/projects with no inline buttons, each with its grey state word; clicking opens the drawer', { skip: NO_CHROME }, async () => {
+test('nothing is picked on #/projects: no inspector, no inline buttons, each row with its grey state word; a click opens the inspector', { skip: NO_CHROME }, async () => {
   await b.goto(`${srv.base}/?n=2#/projects&admin=test`);
-  await b.waitFor(`!!${ROW(projectId)}?.querySelector('.pj-row')`, 15000, 'the collapsed row');
-  assert.equal(await b.eval(`${ROW(projectId)}.classList.contains('open')`), false, 'starts collapsed');
-  assert.equal(await b.eval(`!!${ROW(projectId)}.querySelector('.pj-drawer')`), false, 'no drawer while collapsed');
-  assert.equal(await b.eval(`${ROW(projectId)}.querySelector('.pj-name').textContent.trim()`), 'Game', 'collapsed row shows the project name');
+  await b.waitFor(`!!${ROW(projectId)}?.querySelector('.pj-row')`, 15000, 'the row');
+  assert.equal(await b.eval(`${ROW(projectId)}.classList.contains('open')`), false, 'nothing picked');
+  assert.equal(await b.eval(`!!document.querySelector('.pj-ins[data-project="${projectId}"]')`), false, 'no inspector while nothing is picked');
+  assert.equal(await b.eval(`${ROW(projectId)}.querySelector('.pj-name').textContent.trim()`), 'Game', 'the row shows the project name');
   await b.waitFor(`${ROW(projectId)}.querySelector('.pj-row-st')?.textContent.trim() === 'Running'`, 10000, 'and its state, even when it only runs (the user, 2026-12-06)');
   await b.eval(`${ROW(projectId)}.querySelector('.pj-row').click()`);
-  await b.waitFor(`${ROW(projectId)}.classList.contains('open') && !!${ROW(projectId)}.querySelector('.pj-drawer')`, 5000, 'row opens on click');
-  await b.eval(`[...${ROW(projectId)}.querySelectorAll('.pj-drawer button')].find((x) => x.textContent.trim() === 'Stop').click()`);
-  await waitFor(async () => (await stateOf()) === 'stopped', 15000, 'Stop from drawer');
-  await b.waitFor(`[...${ROW(projectId)}.querySelectorAll('.pj-drawer button')].some((x) => x.textContent.trim() === 'Start')`, 10000, 'drawer offers Start');
-  await b.eval(`[...${ROW(projectId)}.querySelectorAll('.pj-drawer button')].find((x) => x.textContent.trim() === 'Start').click()`);
-  await waitFor(async () => (await stateOf()) === 'running', 15000, 'Start from drawer');
+  await b.waitFor(`${ROW(projectId)}.classList.contains('open') && !!document.querySelector('.pj-ins[data-project="${projectId}"]')`, 5000, 'a click opens the inspector');
+  await b.eval(`[...document.querySelectorAll('.pj-ins button')].find((x) => x.textContent.trim() === 'Stop').click()`);
+  await waitFor(async () => (await stateOf()) === 'stopped', 15000, 'Stop from the inspector');
+  await b.waitFor(`[...document.querySelectorAll('.pj-ins button')].some((x) => x.textContent.trim() === 'Start')`, 10000, 'the inspector offers Start');
+  await b.eval(`[...document.querySelectorAll('.pj-ins button')].find((x) => x.textContent.trim() === 'Start').click()`);
+  await waitFor(async () => (await stateOf()) === 'running', 15000, 'Start from the inspector');
   assert.deepEqual(b.errors, []);
 });
 
