@@ -19,7 +19,7 @@
 	                connecting   only that project's card    [Cancel]
 	                failed       only that project's card    [Dismiss] [Try again]
 	                otherwise    this place's projects, each [Connect]; one
-	                             another window has asks first: "Move here? It
+	                             another window has is [Move here] and asks first: "Move here? It
 	                             stops in …" [Cancel] [Move here]; one that can't
 	                             sync here is dim and says why, with no button
 	  one line    a short grey line only when there is something to say
@@ -379,8 +379,9 @@ function ProjectsPage:render()
 					end
 					buttons = {
 						{
-							key = "Connect",
-							text = "Connect",
+							-- Another window has it: a grey Move here (the owner 2026-12-07), still asked first.
+							key = "AskMove",
+							text = "Move here",
 							style = "Bordered",
 							onClick = function()
 								props.onAskMove(project)

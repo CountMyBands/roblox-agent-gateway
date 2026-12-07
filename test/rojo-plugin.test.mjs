@@ -172,7 +172,7 @@ test('the build holds Rojo\'s client, its packages, the gateway\'s modules and t
   assert.match(page, /\[Roact\.Event\.Activated\] = props\.onDetails/, "the tick opens Rojo's View changes window");
   assert.match(page, /put\(key, e\(RojoCard, cardProps\)\)/);
   // Each card's buttons, inside it.
-  for (const [key, label, kind] of [['Disconnect', 'Disconnect', 'Danger'], ['Cancel', 'Cancel', 'Bordered'], ['Dismiss', 'Dismiss', 'Bordered'], ['TryAgain', 'Try again', 'Solid'], ['Move', 'Move here', 'Solid'], ['Connect', 'Connect', 'Solid'], ['Connect', 'Connect', 'Bordered'], ['Retry', 'Try again', 'Solid']]) {
+  for (const [key, label, kind] of [['Disconnect', 'Disconnect', 'Danger'], ['Cancel', 'Cancel', 'Bordered'], ['Dismiss', 'Dismiss', 'Bordered'], ['TryAgain', 'Try again', 'Solid'], ['Move', 'Move here', 'Solid'], ['Connect', 'Connect', 'Solid'], ['AskMove', 'Move here', 'Bordered'], ['Retry', 'Try again', 'Solid']]) {
     assert.match(page, new RegExp(`key = "${key}",\\s+text = "${label}",\\s+style = "${kind}"`), `the ${label} button (${kind}) inside its card`);
   }
   // The bottom row: Settings alone, in every state.
