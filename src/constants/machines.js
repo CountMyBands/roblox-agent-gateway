@@ -294,14 +294,18 @@ export const MACHINES_SSH_TEST_TIMEOUT_MS = 30_000;
 export const MACHINES_SSH_REMOTE_MAC = '/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP';
 
 /**
- * The Studio MCP command a new Windows PC runs over SSH (cmd syntax: OpenSSH's default shell there).
+ * The Studio MCP command a new Windows PC runs over SSH: cmd /d /c around the cd and mcp.bat, so it runs whichever
+ * default shell OpenSSH has there (cmd, or Windows PowerShell 5.1, which refuses cd /d and &&). PowerShell leaves
+ * the quoted %LOCALAPPDATA% to cmd, and stdin and stdout pass through to StudioMCP either way.
  *
- * Why: Studio writes mcp.bat into %LOCALAPPDATA%\Roblox, which always starts its current StudioMCP.exe.
+ * Why: Studio writes mcp.bat into %LOCALAPPDATA%\Roblox, which always starts its current StudioMCP.exe. A Windows PC
+ * with PowerShell as OpenSSH's DefaultShell never connected with the bare cmd line.
  * v2: dashboard Add device, Windows PC (SSH) kind (docs/rebuild/inventory-screens.md A8.1)
+ * Learned from: 2026-12-07, a Windows PC whose DefaultShell is powershell.exe (PowerShell 5.1 refuses cd /d and &&)
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: Add a machine
  */
-export const MACHINES_SSH_REMOTE_WINDOWS = 'cd /d %LOCALAPPDATA%\\Roblox && mcp.bat';
+export const MACHINES_SSH_REMOTE_WINDOWS = 'cmd /d /c "cd /d %LOCALAPPDATA%\\Roblox && mcp.bat"';
 
 /**
  * The file below %LOCALAPPDATA% that shows Studio is on a Windows PC.

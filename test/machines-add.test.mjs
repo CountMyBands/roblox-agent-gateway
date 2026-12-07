@@ -271,6 +271,21 @@ test('SSH: a Windows PC is told apart through PowerShell and added', async () =>
   } finally { await g.close(); }
 });
 
+test("SSH: a Windows PC whose OpenSSH default shell is PowerShell is added with a Studio command that runs under either shell (2026-12-07)", async () => {
+  // Windows PowerShell 5.1 answers the sh check with a parse error, not cmd's "not recognized".
+  const g = await gateway({ answers: [{ code: 1, stderr: "At line:1 char:11\r\n+ uname -s; if test -x '/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP'; then\r\nMissing '(' after 'if' in if statement.\r\n" }, 'GATEWAY_JSON:{"os":"windows","studio":true}\r\n'] });
+  try {
+    const r = await g.api('POST', '/machines/ssh', { address: 'me@desk-pc.example', name: 'desk' });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.deepEqual(r.body.machine, { id: 'desk', label: 'desk', os: 'windows', reach: 'ssh' });
+    const command = g.gw.backends.get('desk').machine.transport.args.at(-1);
+    assert.equal(command, MACHINES_SSH_REMOTE_WINDOWS);
+    // One cmd /c with the whole line quoted: PowerShell then has no cd /d or && of its own to refuse, and cmd still gets mcp.bat.
+    assert.match(command, /^cmd \/d \/c "[^"]+"$/);
+    assert.match(command, /%LOCALAPPDATA%\\Roblox && mcp\.bat"$/);
+  } finally { await g.close(); }
+});
+
 test('SSH: an unreachable host says what to fix in one line and adds nothing', async () => {
   const g = await gateway({ answers: [{ code: 255, stderr: 'ssh: connect to host far.example port 22: Connection timed out\r\n' }] });
   try {
