@@ -18,7 +18,7 @@
 // v2: server.js tools(), callUnified(), callOnTarget(), parseTargetStudioId(),
 // listStudios()/toolListStudios(), checkBackendAfterTimeout().
 import { RuleRefusal } from '../rules/decision.js';
-import { NotConnected, errorText, isServerError, isTimeout } from '../machines/backend.js';
+import { NotConnected, StudioDisconnected, errorText, isServerError, isTimeout } from '../machines/backend.js';
 import { fill, textOf, textResult } from './text.js';
 import { pickPlaytestMachines } from './playtestPick.js';
 import { Clients } from './clients.js';
@@ -28,7 +28,8 @@ import {
   TOOLS_SCHEMA_SOURCE, TOOLS_SKILLS_GET_DESCRIPTION, TOOLS_SKILLS_LIST_DESCRIPTION, TOOLS_SKILLS_LOAD_ON_DEMAND, TOOLS_SCREEN_CAPTURE_DESCRIPTION_SUFFIX, TOOLS_VIDEO_CAPTURE_DESCRIPTION_SUFFIX,
 } from '../constants/tools.js';
 import {
-  HEALTH_FORWARD_TIMEOUT_MAX_MS, HEALTH_LIST_TIMEOUT_MS, HEALTH_LONG_CALL_TIMEOUT_MS, HEALTH_LONG_RUNNING_TOOLS, HEALTH_NEVER_RETRY_TIMED_OUT_CALLS, HEALTH_PING_TIMEOUT_MS, HEALTH_PROBE_TOOLS,
+  HEALTH_FORWARD_TIMEOUT_MAX_MS, HEALTH_LIST_TIMEOUT_MS, HEALTH_LONG_CALL_TIMEOUT_MS, HEALTH_LONG_RUNNING_TOOLS, HEALTH_NEVER_RETRY_TIMED_OUT_CALLS,
+  HEALTH_PING_TIMEOUT_MS, HEALTH_PROBE_TOOLS,
   HEALTH_RETRY_AFTER_TRANSPORT_FAILURE,
 } from '../constants/health.js';
 import { PLAYTESTS_HUB_WHEN_NONE_ALLOWED, PLAYTESTS_MACHINE_NEEDS_TOOL, PLAYTESTS_TRANSITION_SPARES_BACKEND, PLAYTESTS_TRANSITION_TIMEOUT_MS, PLAYTESTS_TRANSITION_TOOLS } from '../constants/playtests.js';
@@ -618,7 +619,8 @@ export class Router {
       return await backend.call(name, args, timeoutMs);
     } catch (e) {
       // A machine that could not be reached got nothing, and was just tried.
-      if (e instanceof NotConnected || isTimeout(e) || isServerError(e) || !backend.enabled || !HEALTH_RETRY_AFTER_TRANSPORT_FAILURE) throw e;
+      // A Studio that dropped its connection took the call with it: never resent (HEALTH_END_CALLS_ON_STUDIO_DISCONNECT).
+      if (e instanceof NotConnected || e instanceof StudioDisconnected || isTimeout(e) || isServerError(e) || !backend.enabled || !HEALTH_RETRY_AFTER_TRANSPORT_FAILURE) throw e;
       this.activity.decide({
         constant: 'health.HEALTH_RETRY_AFTER_TRANSPORT_FAILURE', action: 'retry', machine: backend.id, studio,
         summary: `Resent '${name}' once: the link to '${backend.id}' broke mid-call (${errorText(e)})`,
@@ -647,6 +649,14 @@ export class Router {
       if (this.hooks.decorateResult) result = await this.hooks.decorateResult({ fullId, args, result });
       return result;
     } catch (e) {
+      if (e instanceof StudioDisconnected) {
+        const d = this.activity.decide({
+          constant: 'health.HEALTH_END_CALLS_ON_STUDIO_DISCONNECT', action: 'skip', machine, studio: fullId,
+          summary: `Ended '${name}' on ${fullId} at once: Studio MCP on '${machine}' said the Studio disconnected; not resent`,
+          agentText: e.message, detail: { tool: name, target: fullId, studioId: e.studioId },
+        });
+        return textResult(d.forAgent(), true);
+      }
       if (e instanceof NotConnected || !isTimeout(e)) {
         this.#noteFailed(machine, fullId, name, errorText(e));
         const text = fill(AGENT_TEXT_REFUSALS_CALL_FAILED, { target: fullId, machine, label: backend.label, tool: name, error: errorText(e) });

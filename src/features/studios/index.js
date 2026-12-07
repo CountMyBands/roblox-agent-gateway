@@ -25,7 +25,7 @@ import { createPlaces } from './places.js';
 import { cleanPlaceName, describeUnknownStudio, resolveStudios, stripPlaceIdSuffix } from './identity.js';
 import { agentPlay, agentPlayNote } from '../playtests/agentPlay.js';
 import {
-  HEALTH_ALL_STUCK_RESTART_COOLDOWN_MS, HEALTH_CLOSED_WINDOW_HIDE_MS, HEALTH_FORGET_UNLISTED, HEALTH_IGNORE_TIMEOUT_WHILE_BUSY, HEALTH_LIST_TIMEOUT_MS, HEALTH_MAP_LIST_REFRESH_MS, HEALTH_MARKED_QUARANTINED_TEXT,
+  HEALTH_ALL_STUCK_RESTART_COOLDOWN_MS, HEALTH_CLOSED_WINDOW_HIDE_MS, HEALTH_FORGET_UNLISTED, HEALTH_IGNORE_TIMEOUT_WHILE_BUSY, HEALTH_NO_PLACE_PROBLEM_FOR_COPIES, HEALTH_LIST_TIMEOUT_MS, HEALTH_MAP_LIST_REFRESH_MS, HEALTH_MARKED_QUARANTINED_TEXT,
   HEALTH_MARKED_UNRESPONSIVE_TEXT, HEALTH_PING_TIMEOUT_MS, HEALTH_PLACES_FIRST_LIST_WAIT_MS, HEALTH_PLACES_REFRESH_MS,
   HEALTH_PLACES_SKIP_BUSY_STUDIOS, HEALTH_PROCESS_LIST_CACHE_MS, HEALTH_PROCESS_LIST_RETRY_MS, HEALTH_QUARANTINE_UNTIL_TEXT, HEALTH_UNRESPONSIVE_LISTED_TEXT,
   HEALTH_UNRESPONSIVE_NOT_LISTED_TEXT, HEALTH_UNRESPONSIVE_RECHECKING_TEXT, HEALTH_UNRESPONSIVE_UNTIL_TEXT,
@@ -548,6 +548,7 @@ export function createFeature(ctx) {
    * @returns {Promise<{machines: import('../../core/router.js').MachineRow[], studios: StudioRow[], problems: string[]}>}
    */
   async function list() {
+    watchDisconnects();
     const { machines, studios: rows, problems } = await router.listStudios();
     const failed = new Set(problems.map((p) => String(p).split(':')[0]));
     /** @type {Map<string, {id: string, name: string|null}[]>} */
@@ -689,7 +690,8 @@ export function createFeature(ctx) {
         ...(playSessions?.length ? { playSessions } : {}),
         ...(rojo?.length ? { rojo } : {}),
         place: place ? { placeId: place.placeId, universeId: place.universeId, creatorType: place.creatorType, creatorId: place.creatorId, ...(placeStale ? { stale: true } : {}) } : null,
-        ...(placeProblem ? { placeProblem } : {}),
+        // HEALTH_NO_PLACE_PROBLEM_FOR_COPIES: a test copy and a playtest's windows are unpublished on purpose.
+        ...(placeProblem && !(HEALTH_NO_PLACE_PROBLEM_FOR_COPIES && (testCopy || playSession)) ? { placeProblem } : {}),
         ...(state !== 'ok' ? { since, lastError, ...(quarantinedUntil ? { quarantinedUntil } : {}), listedSince, note: AGENT_TEXT_NOTES_UNRESPONSIVE_STUDIO } : {}),
         ...(identity ? { identity } : {}),
       };
@@ -876,8 +878,24 @@ export function createFeature(ctx) {
    * HEALTH_MAP_LIST_REFRESH_MS: while the Devices map is read, each connected machine's Studio list is asked again in
    * the background when it is older than that, so windows that closed on their own drop within a few seconds.
    */
+  /** @type {WeakSet<object>} backends whose Studio disconnects are heard (HEALTH_END_CALLS_ON_STUDIO_DISCONNECT) */
+  const watched = new WeakSet();
+  /**
+   * HEALTH_END_CALLS_ON_STUDIO_DISCONNECT: when a machine's Studio MCP says a Studio's connection dropped, its list is
+   * read again now, so the window leaves the map and its health record goes (HEALTH_FORGET_UNLISTED) without waiting
+   * for the next map refresh. Machines added later are watched at the next list.
+   */
+  function watchDisconnects() {
+    for (const b of router.backends.values()) {
+      if (watched.has(b) || typeof b.onStudioDisconnected !== 'function') continue;
+      watched.add(b);
+      b.onStudioDisconnected(() => { if (!stopped) void refreshMachine(b.id).catch(() => {}); });
+    }
+  }
+
   function refreshListsInBackground() {
     if (stopped) return;
+    watchDisconnects();
     for (const b of router.enabled()) {
       if (b.state !== 'connected') continue;
       if (clock.now() - (listedAt.get(b.id) ?? 0) < HEALTH_MAP_LIST_REFRESH_MS) continue;
@@ -1009,7 +1027,7 @@ export function createFeature(ctx) {
     name: 'studios',
     tools: [listToolDef],
     studios,
-    start() {},
+    start() { watchDisconnects(); },
     stop() { stopped = true; health.shutdown(); },
   };
 }
