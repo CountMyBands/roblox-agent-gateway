@@ -257,7 +257,7 @@ export function createFeature(ctx) {
     windows: () => sync.snapshot(),
     installMissing: deps.installMissing !== false,
   });
-  const plugin = createPluginApi({ activity, router, projects, leases, sync, links, updates, restartWindow: deps.restartUserWindow ?? null });
+  const plugin = createPluginApi({ activity, router, projects, leases, sync, links, updates, restartWindow: deps.restartUserWindow ?? null, now });
   const pluginSecrets = createPluginSecrets({ secrets: deps.secrets ?? null, activity, machines: () => [...(router.backends?.keys?.() ?? [])] });
 
   // ------------------------------------------------------------ the project functions (plugin API, dashboard)

@@ -35,8 +35,8 @@
 import { RuleRefusal } from '../../rules/decision.js';
 import { cleanPlaceName, isGenericPlaceName, placeFromListedName, stripPlaceIdSuffix } from '../studios/identity.js';
 import {
-  ROJO_CONNECT_TAKEOVER, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY, ROJO_GATEWAY_PLUGIN_ONLY_PLACE_PROJECTS, ROJO_GATEWAY_PLUGIN_RESTART_TEXT,
-  ROJO_GATEWAY_PLUGIN_VERSION,
+  ROJO_CONNECT_TAKEOVER, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY, ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY_PANEL_TEXT, ROJO_GATEWAY_PLUGIN_ONLY_PLACE_PROJECTS, ROJO_GATEWAY_PLUGIN_RESTART_TEXT,
+  ROJO_GATEWAY_PLUGIN_UNLISTED_GRACE_MS, ROJO_GATEWAY_PLUGIN_UNLISTED_PANEL_TEXT, ROJO_GATEWAY_PLUGIN_VERSION,
 } from '../../constants/rojo.js';
 
 const SESSION_CHARS = 64; // not-a-rule: a GUID's length with room to spare
@@ -45,7 +45,7 @@ const SESSION_CHARS = 64; // not-a-rule: a GUID's length with room to spare
  * @typedef {import('./sync.js').StudioRow} StudioRow
  * @typedef {import('./projects.js').Project} Project
  * @typedef {import('../../rules/decision.js').Decision} Decision
- * @typedef {{fullId: string, machine: string, why?: undefined}|{why: string, fullId?: undefined, machine?: undefined}} Who
+ * @typedef {{fullId: string, machine: string, why?: undefined}|{why: string, unlisted?: boolean, fullId?: undefined, machine?: undefined}} Who  unlisted: no listed window fits yet (the list may lag: a restart, a window just opened)
  */
 
 /**
@@ -55,10 +55,13 @@ const SESSION_CHARS = 64; // not-a-rule: a GUID's length with room to spare
  *   sync: ReturnType<typeof import('./sync.js').createSync>, links?: ReturnType<typeof import('./links.js').createLinks>|null,
  *   updates?: import('./pluginUpdates.js').PluginUpdates|null,
  *   restartWindow?: ((fullId: string) => Promise<{ok: boolean, message?: string, error?: string}>)|null,
+ *   now?: () => number,
  * }} o  updates: keeping the plugin current (without it, an older version is only told so); restartWindow: the
  *   dashboard's Save and Restart for a window (the banner's Restart)
  */
-export function createPluginApi({ activity, router, projects, leases, sync, links = null, updates = null, restartWindow = null }) {
+export function createPluginApi({ activity, router, projects, leases, sync, links = null, updates = null, restartWindow = null, now = Date.now }) {
+  /** session|project → when its window first could not be named for want of a listed window (ROJO_GATEWAY_PLUGIN_UNLISTED_GRACE_MS) @type {Map<string, number>} */
+  const unlistedSince = new Map();
   /** session → the window it was matched to @type {Map<string, string>} */
   const sessions = new Map();
   /** Decisions already recorded for a session's unknown-window sync (so a report every few seconds records it once). @type {Set<string>} */
@@ -105,6 +108,9 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     const stamped = typeof body?.studioId === 'string' ? body.studioId : '';
     const stampedRow = stamped ? rowById(stamped) : null;
     if (stampedRow && (!machine || machineOf(stamped) === machine)) return found(stamped);
+    // The stamp names a window that holds a lease here though the list doesn't show it (yet): right after a gateway
+    // restart the machine's Studio list is still loading, and the lease kept across it says which window this is.
+    if (stamped && !stampedRow && machine && machineOf(stamped) === machine && sync.projectsOf(stamped).length) return found(stamped);
     // A session matched before counts only on the same machine and only when its placeId still agrees.
     const before = session ? sessions.get(session) : undefined;
     const beforeRow = before ? rowById(before) : null;
@@ -115,9 +121,9 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     }
     if (!machine) return { why: 'the plugin did not say which machine it is on' };
     const allMine = rows.filter((r) => r.machine === machine);
-    if (!allMine.length) return { why: 'no Studio window is listed there' };
+    if (!allMine.length) return { why: 'no Studio window is listed there', unlisted: true };
     const mine = allMine.filter(isEditWindow);
-    if (!mine.length) return { why: 'no open place window is listed there' };
+    if (!mine.length) return { why: 'no open place window is listed there', unlisted: true };
     /** @param {StudioRow[]} list */
     const one = (list) => (list.length === 1 ? list[0].target_studio_id : null);
     const place = typeof body?.place === 'string' ? body.place : '';
@@ -127,17 +133,17 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
       if (same.length === 1) return found(same[0].target_studio_id);
       // Never bind a published place to a window proven to hold a different placeId.
       const unprobed = mine.filter((r) => rowPlaceId(r) === 0);
-      if (!unprobed.length) return { why: `no listed window there has place ${placeId} open yet` };
+      if (!unprobed.length) return { why: `no listed window there has place ${placeId} open yet`, unlisted: true };
       const byName = place ? one(unprobed.filter((r) => matchesPlaceName(r, place))) : null;
       if (byName) return found(byName);
       const onlyUnprobed = one(unprobed.filter((r) => !r.testCopy));
       if (onlyUnprobed) return found(onlyUnprobed);
-      return { why: `no listed window there has place ${placeId} open yet` };
+      return { why: `no listed window there has place ${placeId} open yet`, unlisted: true };
     }
     if (hasPlaceId) {
       // Unpublished local file / test copy (placeId: 0): never bind to a published place window.
       const unpublished = mine.filter((r) => rowPlaceId(r) === 0);
-      if (!unpublished.length) return { why: 'no unpublished Studio window is listed there yet' };
+      if (!unpublished.length) return { why: 'no unpublished Studio window is listed there yet', unlisted: true };
       const byName = place ? one(unpublished.filter((r) => matchesPlaceName(r, place) || r.name === place)) : null;
       const only = byName ?? one(unpublished);
       if (only) return found(only);
@@ -267,7 +273,7 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
       holds: held ? { id: held, name: p?.name ?? held, by: lease?.by ?? null } : null,
       // Studios on this machine sync only a window the user picks on the dashboard (rojo.maySync): the panel says so.
       ...(target && sync.pickOnly?.(target.machine) ? { pickOnly: true } : {}),
-      projects: oldPluginText(body, listFor(target, body?.placeId, who.why ? `The gateway can't tell which window this is (${who.why})` : undefined)),
+      projects: oldPluginText(body, listFor(target, body?.placeId, who.why ? (who.unlisted ? ROJO_GATEWAY_PLUGIN_UNLISTED_PANEL_TEXT : ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY_PANEL_TEXT) : undefined)),
     };
   }
 
@@ -311,6 +317,19 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
   /** The lease on a project is this window's, taken by its own plugin (not an agent's or the dashboard's connect, which log their own line). @param {string} projectId @param {string} fullId */
   const byPlugin = (projectId, fullId) => { const h = leases.holderOf(projectId); return h?.studioId === fullId && h.by === 'plugin'; };
 
+  /**
+   * A sync in a window no listed window fits yet is left alone for ROJO_GATEWAY_PLUGIN_UNLISTED_GRACE_MS: the list lags
+   * a gateway restart and a window just opened (the constant says what it cut). A window the gateway really can't tell
+   * apart (two of one place) is refused at once.
+   * @param {Who} who @param {string} key @returns {boolean} true: wait, keep the sync
+   */
+  function waitForList(who, key) {
+    if (!who.unlisted) return false;
+    const since = unlistedSince.get(key);
+    if (since === undefined) { unlistedSince.set(key, now()); return true; }
+    return now() - since < ROJO_GATEWAY_PLUGIN_UNLISTED_GRACE_MS;
+  }
+
   /** @param {*} body */
   function report(body) {
     const who = resolve(body);
@@ -327,13 +346,15 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     if (updates) void updates.tick();
     const base = { ok: true, studioId: who.fullId ?? null, ...plugin };
     if (!who.fullId) {
-      if (connected && ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY) {
-        const d = unknownWindow(body, who.why, `${body?.session}|${connected}`);
-        return { ...base, ...view(who, body), action: 'disconnect', why: d ? d.agentText : `The gateway can't tell which Studio window this is (${who.why}).` };
+      if (connected && ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY && !waitForList(who, `${body?.session}|${connected}`)) {
+        unknownWindow(body, who.why, `${body?.session}|${connected}`);
+        // The panel gets one short line; the reason is in the Decision (Activity, logs/rojo-sync.jsonl).
+        return { ...base, ...view(who, body), action: 'disconnect', why: ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY_PANEL_TEXT };
       }
       return { ...base, ...view(who, body), action: 'keep', ...(plugin.message ? {} : { message: "The gateway can't tell which window this is yet" }) };
     }
     const target = { fullId: who.fullId, machine: who.machine };
+    if (connected) unlistedSince.delete(`${body?.session}|${connected}`);
     sync.onStudioSeen(target.fullId);
     sync.noteSyncing?.(target.fullId, connected, live);
     const held = sync.projectsOf(target.fullId)[0] ?? null;
@@ -384,7 +405,7 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     }
     if (!who.fullId) {
       const d = /** @type {Decision} */ (unknownWindow(body, who.why));
-      return { ok: false, error: d.agentText, refused: true, reason: d.constant };
+      return { ok: false, error: ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY_PANEL_TEXT, refused: true, reason: d.constant };
     }
     const target = { fullId: who.fullId, machine: who.machine };
     const wanted = typeof body?.project === 'string' && body.project ? body.project : null;

@@ -273,7 +273,7 @@ function App:gatewayOffline(message: string?)
 	self:setState({
 		managerStatus = "Gateway not reachable",
 		managerOnline = false,
-		gatewayNote = if message then { text = message } else Roact.None,
+		gatewayNote = if message then { text = message, fromReport = true } else Roact.None,
 	})
 end
 
@@ -309,6 +309,12 @@ function App:reportToGateway()
 		return
 	end
 	self:applyGatewayAnswer(answer)
+	-- A note a report left (a refusal, the gateway offline) goes once a report names this window and keeps its sync:
+	-- it must never sit under a sync that works.
+	local note = self.state.gatewayNote
+	if note and note.fromReport and answer.window ~= nil and answer.action ~= "disconnect" then
+		self:setState({ gatewayNote = Roact.None })
+	end
 	-- The gateway installed a newer plugin on this machine: the banner says so
 	-- until Studio loads it (a restart, or Studio reloading the changed file);
 	-- while it is still installing it, the banner says that.
@@ -318,7 +324,7 @@ function App:reportToGateway()
 	})
 	if answer.action == "disconnect" and self.serveSession ~= nil then
 		local why = answer.why or "This project syncs in another window now"
-		self:setState({ gatewayNote = { text = why } })
+		self:setState({ gatewayNote = { text = why, fromReport = true } })
 		self:addNotification({ text = why, timeout = 10 })
 		self.automationApi:disconnect()
 	end

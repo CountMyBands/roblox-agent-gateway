@@ -80,7 +80,8 @@ test('restart race: plugin for a second place never binds to the first window ho
   assert.equal(beforeProjects.body.studioId, null, 'must never fall back to win:harbor which holds a different placeId');
   const beforeReport = await postPlugin(port, 'report', jbBody({ connected: jb.id }), secret);
   assert.equal(beforeReport.body.studioId, null);
-  assert.equal(beforeReport.body.action, 'disconnect');
+  // Not listed yet: its sync is left alone for ROJO_GATEWAY_PLUGIN_UNLISTED_GRACE_MS rather than cut (2026-12-07), and still bound to nothing.
+  assert.equal(beforeReport.body.action, 'keep');
   assert.equal(w.feature.leases.holderOf(jb.id), null, 'Hollow Game never gets Jungle Base lease');
   assert.ok(refreshed >= 1, 'triggered machine refresh');
 

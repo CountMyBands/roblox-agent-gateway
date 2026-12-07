@@ -27,6 +27,7 @@ import { mockMachine, startGateway } from './helpers.mjs';
 import {
   ROJO_GATEWAY_PLUGIN_AUTOMATION_VERSION, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_FOLDER,
   ROJO_GATEWAY_PLUGIN_NAME, ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES, ROJO_GATEWAY_PLUGIN_VERSION, ROJO_PLUGIN_LEGACY_FOLDER, ROJO_PLUGIN_MANAGED,
+  ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY_PANEL_TEXT, ROJO_GATEWAY_PLUGIN_UNLISTED_GRACE_MS, ROJO_GATEWAY_PLUGIN_UNLISTED_PANEL_TEXT,
   ROJO_PLUGIN_SECRET_HEADER, ROJO_PLUGIN_SECRET_PREFIX, ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_TRIES, ROJO_GATEWAY_PLUGIN_RESTART_TEXT,
 } from '../src/constants/rojo.js';
 
@@ -695,7 +696,9 @@ test('a window the gateway can\'t name can\'t sync by hand (ROJO_GATEWAY_PLUGIN_
   const unknown = await w.post('report', w.plugin('s-x', { connected: w.harbor.id }));
   assert.equal(unknown.body.studioId, null);
   assert.equal(unknown.body.action, 'disconnect');
-  assert.match(unknown.body.why, /can't tell which Studio window this is on 'win' \(2 windows there have place 555 open\)/);
+  // One short line for the panel (the user 2026-12-07: never a paragraph); the reason is in the Decision.
+  assert.equal(unknown.body.why, ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY_PANEL_TEXT);
+  assert.match(w.decisions().find((d) => d.constant === 'rojo.ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY').summary, /can't name \(2 windows there have place 555 open\)/);
   assert.ok(unknown.body.projects.every((p) => p.action === 'none'), 'its panel offers nothing to sync');
   await w.post('report', w.plugin('s-x', { connected: w.harbor.id }));
   assert.equal(w.decisions().filter((d) => d.constant === 'rojo.ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY').length, 1, 'recorded once, not every report');
@@ -712,6 +715,37 @@ test('a window the gateway can\'t name can\'t sync by hand (ROJO_GATEWAY_PLUGIN_
   const again = await w.post('report', w.plugin('s-o', { placeId: 777, pluginVersion: 1 }));
   assert.equal(again.body.restart, true);
   assert.match(again.body.message, /^Restart Studio to finish the update$/);
+});
+
+test('ROJO_GATEWAY_PLUGIN_UNLISTED_GRACE_MS: right after a restart (the machine\'s list not loaded yet) a working sync is never cut: its stamp and lease name it; an unstamped one waits, then gets one short line (the user 2026-12-07 04:10Z: "what is this?")', async (t) => {
+  const w = await world(t);
+  const synced = await w.call('rojo_connect', { target_studio_id: 'win:harbor', project: w.harbor.id });
+  assert.equal(synced.isError, false, synced.text);
+  // The gateway restarted: win's Studio list has not loaded yet.
+  for (const id of [...w.studios.windows.keys()]) if (id.startsWith('win:')) w.studios.windows.delete(id);
+  const decisions = () => w.decisions().filter((d) => d.constant === 'rojo.ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY');
+  // The stamp rojo_connect wrote names the window holding the lease: matched at once, the sync kept.
+  const stamped = await w.post('report', w.plugin('s-jb', { studioId: 'win:harbor', connected: w.harbor.id, status: 'Connected' }));
+  assert.equal(stamped.body.studioId, 'win:harbor');
+  assert.equal(stamped.body.action, 'keep');
+  assert.equal(stamped.body.window.studioId, 'win:harbor', 'the panel knows its window, so a note an earlier report left goes');
+  // A sync with no stamp waits for the list: kept, no Decision, and no paragraph on its rows.
+  const waiting = await w.post('report', w.plugin('s-hand', { connected: w.harbor.id, status: 'Connected' }));
+  assert.equal(waiting.body.studioId, null);
+  assert.equal(waiting.body.action, 'keep');
+  assert.equal(decisions().length, 0);
+  const whys = waiting.body.projects.map((p) => p.why).filter(Boolean);
+  assert.ok(whys.includes(ROJO_GATEWAY_PLUGIN_UNLISTED_PANEL_TEXT), JSON.stringify(whys));
+  assert.ok(!whys.some((y) => /can't tell/.test(y)), JSON.stringify(whys));
+  w.clock.advance(ROJO_GATEWAY_PLUGIN_UNLISTED_GRACE_MS - 1000);
+  assert.equal((await w.post('report', w.plugin('s-hand', { connected: w.harbor.id, status: 'Connected' }))).body.action, 'keep');
+  // Still no window fits after the grace: refused, with one short line; the reason is logged.
+  w.clock.advance(2000);
+  const refused = await w.post('report', w.plugin('s-hand', { connected: w.harbor.id, status: 'Connected' }));
+  assert.equal(refused.body.action, 'disconnect');
+  assert.equal(refused.body.why, ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY_PANEL_TEXT);
+  assert.equal(decisions().length, 1);
+  assert.match(decisions()[0].summary, /can't name \(no Studio window is listed there\)$/);
 });
 
 test('rojo_connect drives the gateway plugin\'s folder (stamping the window), passes the address, and still drives Rojo Multiplex\'s', () => {

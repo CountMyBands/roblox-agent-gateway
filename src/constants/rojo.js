@@ -1062,6 +1062,31 @@ export const ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS = ROJO_CONNECT_TIMEOUT_MA
 export const ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY = true;
 
 /**
+ * How long (ms) a sync in a window that no listed Studio window fits yet is left alone before ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY
+ * refuses it. A plugin whose stamp (the StudioId rojo_connect wrote) names a window holding a lease on its machine is
+ * that window at once, listed or not.
+ *
+ * Why: the Studio list lags a gateway restart and a window just opened. On 2026-12-07 at 04:10:46Z, 0.5 s after an
+ * update restarted the gateway, Jungle Base's plugin reported before win's list had loaded ("no Studio window is listed
+ * there"): the gateway refused it, the plugin cut a healthy sync, the gateway reconnected it 3 s later, and the panel
+ * kept the refusal's paragraph under a working sync (the user: "what is this?"). A window the gateway really can't tell
+ * apart (two windows of one place) is still refused at once.
+ * v2: none
+ * Applies to: the gateway's Studio plugin (every report)
+ * Learned from: orchestrator, 2026-12-07 (the user's screenshot of the Jungle Base panel)
+ */
+export const ROJO_GATEWAY_PLUGIN_UNLISTED_GRACE_MS = 60_000;
+
+/**
+ * The one short line the plugin panel shows when ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY refuses a sync there; the reason
+ * is in the Decision (Activity, logs/rojo-sync.jsonl). Calm UI: one grey line, never a paragraph (the user, 2026-12-07).
+ */
+export const ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY_PANEL_TEXT = "Can't match this window. Sync it from Devices.";
+
+/** What the plugin panel's rows say while no listed window fits this one yet (ROJO_GATEWAY_PLUGIN_UNLISTED_GRACE_MS): one short grey line. */
+export const ROJO_GATEWAY_PLUGIN_UNLISTED_PANEL_TEXT = 'Matching this window…';
+
+/**
  * The plugin panel in a published place lists only the projects whose servePlaceIds name that place (plus the one the window already syncs).
  *
  * Why: the user (2026-12-05): "other projects that dont list this place id shouldnt be listed here". A project for another game is never the one to sync into this place, so it is not offered at all, not even collapsed. An unpublished place (PlaceId 0) matches nothing and keeps the full list. Agents' rojo_connect is unchanged.
