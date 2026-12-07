@@ -20,7 +20,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { createRojoWorld, FakeRemoteHost } from '../src/features/rojo/fakes.js';
 import {
-  CONFIG_MODULE, PLUGIN_BUILD, PLUGIN_BUILD_INFO, PLUGIN_DIR, buildId, configSource, configSpan, modelHash, pluginModel, readBuild, sourceHash,
+  CONFIG_MODULE, PLUGIN_BUILD, PLUGIN_BUILD_INFO, PLUGIN_DIR, buildId, configSource, configSpan, modelHash, pluginModel, readBuild, sourceHash, swapModel,
 } from '../src/features/rojo/plugin/model.js';
 import { connectScript } from '../src/features/rojo/luau.js';
 import { mockMachine, startGateway } from './helpers.mjs';
@@ -28,7 +28,7 @@ import {
   ROJO_GATEWAY_PLUGIN_AUTOMATION_VERSION, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_FOLDER,
   ROJO_GATEWAY_PLUGIN_NAME, ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES, ROJO_GATEWAY_PLUGIN_VERSION, ROJO_PLUGIN_LEGACY_FOLDER, ROJO_PLUGIN_MANAGED,
   ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY_PANEL_TEXT, ROJO_GATEWAY_PLUGIN_UNLISTED_GRACE_MS, ROJO_GATEWAY_PLUGIN_UNLISTED_PANEL_TEXT,
-  ROJO_PLUGIN_SECRET_HEADER, ROJO_PLUGIN_SECRET_PREFIX, ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_TRIES, ROJO_GATEWAY_PLUGIN_RESTART_TEXT,
+  ROJO_PLUGIN_SECRET_HEADER, ROJO_PLUGIN_SECRET_PREFIX, ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_TRIES, ROJO_GATEWAY_PLUGIN_RESTART_TEXT, ROJO_PLUGIN_SECRET_IN_USE_HOURS,
 } from '../src/constants/rojo.js';
 
 // ------------------------------------------------------------ the model file
@@ -118,7 +118,34 @@ test('the build holds Rojo\'s client, its packages, the gateway\'s modules and t
   assert.equal(rojo.cls, 'Folder', 'the root is named Rojo: the code finds its packages from it');
   const plugin = child(rojo, 'Plugin');
   assert.equal(plugin.cls, 'Script', 'the plugin\'s entry script');
-  assert.match(plugin.props.Source, /Roact\.mount\(app, game:GetService\("CoreGui"\), "Gateway Rojo UI"\)/);
+  // The entry script only starts the loader; Main mounts the panel (ROJO_GATEWAY_PLUGIN_SWAP: a gateway update is
+  // swapped into an open Studio with no restart).
+  assert.match(plugin.props.Source, /require\(script\.Loader\)\.start\(plugin, script\)/);
+  assert.doesNotMatch(plugin.props.Source, /Roact/, 'the entry runs no panel code itself: a swap never replaces it');
+  const main = child(plugin, 'Main').props.Source;
+  assert.match(main, /Roact\.mount\([\s\S]*game:GetService\("CoreGui"\),\s+"Gateway Rojo UI"\s+\)/);
+  assert.match(main, /PluginHost\.set\(host\)[\s\S]*require\(script\.Parent\.App\)/, 'the host is known before any module loads');
+  const loader = child(plugin, 'Loader').props.Source;
+  assert.match(loader, /Loader\.VERSION = 1/);
+  assert.match(loader, /SerializationService:DeserializeInstancesAsync\(buffer\.fromstring\(bytes\)\)/);
+  assert.match(loader, /local MACHINE_KEYS = \{ "SECRET", "PORT", "MACHINE" \}/, 'the secret never travels: the installed one is kept');
+  assert.match(loader, /if RunService:IsRunning\(\) then\s+return false, "Studio is in Play"/);
+  assert.match(loader, /item\.Enabled = false/, "a swapped-in tree's scripts never run by themselves");
+  assert.match(loader, /current\.stop = run\(current\.main, plugin, host, handoff\)/, 'a build that fails: the old code runs again');
+  // Studio never makes a toolbar button with the same id twice in a session (probe 2026-12-07): kept across swaps.
+  const studio = (name) => child(plugin, 'App', 'Components', 'Studio', name).props.Source;
+  assert.match(studio('StudioToggleButton'), /PluginHost\.keep\("button:" \.\. self\.props\.name/);
+  assert.match(studio('StudioToggleButton'), /if not self\.kept then\s+self\.button:Destroy\(\)/);
+  assert.match(studio('StudioToolbar'), /PluginHost\.keep\("toolbar:" \.\. self\.props\.name/);
+  assert.match(studio('StudioPluginGui'), /PluginHost\.keep\("widget:" \.\. self\.props\.id/);
+  assert.match(child(plugin, 'soundPlayer').props.Source, /PluginHost\.keep\("widget:Rojo_soundPlayer"/);
+  const swapApp = child(plugin, 'App').props.Source;
+  assert.match(swapApp, /if swap then\s+self:swapPlugin\(swap\)/);
+  assert.match(swapApp, /if RunService:IsRunning\(\) or os\.clock\(\) < \(self\.swapRetryAt or 0\) then/, 'never in Play');
+  assert.match(swapApp, /self\.state\.confirmMove ~= nil or status == AppStatus\.Confirming or status == AppStatus\.Connecting/);
+  assert.match(swapApp, /self:syncProject\(handoff\.project or \{ id = handoff\.projectId \}, false, true\)/, 'the sync reconnects at once, already accepted');
+  assert.match(child(plugin, 'App', 'AutomationApi').props.Source, /if name ~= "AutomationVersion" and name ~= "PluginVersion" then\s+folder:SetAttribute\(name, value\)/, "the window's stamp carries over");
+  assert.match(child(plugin, 'Gateway').props.Source, /swap = PluginHost\.loader\(\),\s+swapFailed = PluginHost\.failed\(\),/);
   for (const name of ['Roact', 'Flipper', 'Promise', 't', 'Highlighter', 'msgpack', 'Log', 'Http', 'Fmt', 'RbxDom']) child(rojo, 'Packages', name);
   assert.equal(child(rojo, 'Version').cls, 'StringValue');
   for (const name of ['ServeSession', 'ApiContext', 'Config', 'Settings', 'Gateway', 'GatewayAuth', CONFIG_MODULE, 'placeProjects']) {
@@ -293,6 +320,20 @@ test('pluginModel writes one machine\'s GatewayConfig into the build and changes
   assert.throws(() => configSource({ port: 'x', machine: 'win', secret }), /not a port/);
   assert.throws(() => configSource({ port: 1, machine: 'win', secret: 'not hex' }), /hex/);
   assert.throws(() => pluginModel({ port: 1, machine: 'w', secret }, built.replace(/GatewayConfig/g, 'Other')), /exactly one GatewayConfig/);
+  // An install never writes an empty secret; only the code a running plugin swaps in has none (swapModel).
+  assert.throws(() => configSource({ port: 1, machine: 'win', secret: '' }), /hex/);
+  assert.throws(() => configSource({ port: 1, machine: 'win', secret }, { swap: true }), /no secret/);
+});
+
+test('swapModel (ROJO_GATEWAY_PLUGIN_SWAP): the same build for one machine with no secret, and nothing else changed', () => {
+  const built = readBuild();
+  const xml = swapModel({ port: 5871, machine: 'agent' }, built);
+  assert.match(configOf(xml), /\tPORT = 5871,\n\tMACHINE = "agent",\n\tSECRET = "",\n/);
+  assert.match(configOf(xml), new RegExp(`BUILD = "${buildId(built)}",`));
+  const a = configSpan(built);
+  const b = configSpan(xml);
+  assert.equal(xml.slice(0, b.start), built.slice(0, a.start));
+  assert.equal(xml.slice(b.end), built.slice(a.end));
 });
 
 // ------------------------------------------------------------ the install
@@ -323,12 +364,23 @@ test('the install writes one file for this PC with its own secret (kept only has
     assert.equal(await w.secrets.get(names[0]), 'win');
     assert.doesNotMatch(JSON.stringify(w.activity.list()), new RegExp(secret));
 
-    // Reinstalling: the copy before keeps working until Studio restarts; the one before that stops.
+    // Reinstalling: the copies before keep working while a Studio still uses them (ROJO_PLUGIN_SECRET_IN_USE_HOURS: a
+    // Studio that swaps new builds in keeps the secret it started with); beyond ROJO_PLUGIN_SECRETS_PER_MACHINE, one
+    // nothing used for a day goes.
     const second = /SECRET = "([0-9a-f]{64})"/.exec(configOf(fs.readFileSync((await w.feature.api.installPlugin()).installed, 'utf8')))[1];
     w.clock.advance(1000);
     await w.feature.api.installPlugin();
     assert.equal(await store.machineOf(second), 'win');
-    assert.equal(await store.machineOf(secret), null);
+    assert.equal(await store.machineOf(secret), 'win', 'used within the day: kept');
+    assert.equal((await w.secrets.names(ROJO_PLUGIN_SECRET_PREFIX)).length, 3);
+    // A day on, a Studio on the second copy still reports (its time is refreshed); nothing used the first.
+    const HOUR = 60 * 60 * 1000;
+    w.clock.advance((ROJO_PLUGIN_SECRET_IN_USE_HOURS - 1) * HOUR);
+    assert.equal(await store.machineOf(second), 'win');
+    w.clock.advance(2 * HOUR);
+    await w.feature.api.installPlugin();
+    assert.equal(await store.machineOf(second), 'win', 'in use: kept beyond the count');
+    assert.equal(await store.machineOf(secret), null, 'unused for a day and beyond the count: gone');
     assert.equal((await w.secrets.names(ROJO_PLUGIN_SECRET_PREFIX)).length, 2);
     assert.equal(await store.machineOf('ab'.repeat(32)), null);
     assert.equal(await store.machineOf(undefined), null);
@@ -510,6 +562,39 @@ function send(port, method, route, body, secret) {
     req.end(data ?? undefined);
   });
 }
+
+/** A plugin request whose answer is text (POST /plugin/code). @param {number} port @param {string} route @param {object} body @param {string|null} secret */
+function sendText(port, route, body, secret) {
+  return new Promise((resolve, reject) => {
+    const data = JSON.stringify(body);
+    const headers = { 'content-type': 'application/json', ...(secret ? { [ROJO_PLUGIN_SECRET_HEADER]: secret } : {}) };
+    const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: `/api${route}`, headers }, (res) => {
+      let text = '';
+      res.setEncoding('utf8');
+      res.on('data', (c) => { text += c; });
+      res.on('end', () => resolve({ status: res.statusCode, type: String(res.headers['content-type'] ?? ''), text }));
+    });
+    req.on('error', reject);
+    req.end(data);
+  });
+}
+
+test('ROJO_GATEWAY_PLUGIN_SWAP: POST /plugin/code answers the build for the machine the secret names, with no secret; another machine gets it too; no secret, no code', async (t) => {
+  const w = await world(t);
+  const hub = await sendText(w.port, '/plugin/code', w.plugin('s-harbor', { studioId: 'win:harbor' }), w.secrets.win);
+  assert.equal(hub.status, 200);
+  assert.match(hub.type, /xml/);
+  const config = configOf(hub.text);
+  assert.match(config, /\tMACHINE = "win",\n\tSECRET = "",/);
+  assert.match(config, new RegExp(`BUILD = "${buildId(readBuild())}",`));
+  assert.ok(!hub.text.includes(w.secrets.win), 'the secret never travels');
+  // The Mac's plugin, through its tunnel: the panel's routes include it, written for the Mac.
+  const mac = await sendText(w.port, '/plugin/code', w.plugin('s-mac', { machine: 'agent', placeId: 999 }), w.secrets.agent);
+  assert.equal(mac.status, 200);
+  assert.match(configOf(mac.text), /\tMACHINE = "agent",\n\tSECRET = "",/);
+  // No secret: refused like every plugin route.
+  assert.equal((await sendText(w.port, '/plugin/code', w.plugin('s-harbor', { studioId: 'win:harbor' }), null)).status, 401);
+});
 
 test('G2: another machine\'s plugin (through its tunnel) gets only the panel\'s routes; it starts only a project its own window holds', async (t) => {
   const w = await world(t);

@@ -7,6 +7,7 @@ local Roact = require(Packages.Roact)
 local Dictionary = require(Plugin.Dictionary)
 
 local StudioToolbarContext = require(script.Parent.StudioToolbarContext)
+local PluginHost = require(Plugin.PluginHost)
 
 local e = Roact.createElement
 
@@ -18,18 +19,27 @@ StudioToggleButton.defaultProps = {
 }
 
 function StudioToggleButton:init()
-	local button =
-		self.props.toolbar:CreateButton(self.props.name, self.props.tooltip, self.props.icon, self.props.text)
+	-- Studio never makes a button with the same id twice in one session, even after Destroy: a loader keeps it
+	-- across swaps, and the new code takes it over (its state set again here).
+	local button, kept = PluginHost.keep("button:" .. self.props.name, function()
+		return self.props.toolbar:CreateButton(self.props.name, self.props.tooltip, self.props.icon, self.props.text)
+	end)
 
-	button.Click:Connect(function()
+	self.clicked = button.Click:Connect(function()
 		if self.props.onClick then
 			self.props.onClick()
 		end
 	end)
 
 	button.ClickableWhenViewportHidden = true
+	if kept then
+		button.Icon = self.props.icon
+		button.Enabled = self.props.enabled
+		button:SetActive(self.props.active)
+	end
 
 	self.button = button
+	self.kept = kept
 end
 
 function StudioToggleButton:render()
@@ -51,7 +61,10 @@ function StudioToggleButton:didUpdate(lastProps)
 end
 
 function StudioToggleButton:willUnmount()
-	self.button:Destroy()
+	self.clicked:Disconnect()
+	if not self.kept then
+		self.button:Destroy()
+	end
 end
 
 local function StudioToggleButtonWrapper(props)

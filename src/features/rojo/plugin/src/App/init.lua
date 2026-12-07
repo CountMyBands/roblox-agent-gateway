@@ -44,6 +44,7 @@ local ChangeWindows = require(script.Gateway.ChangeWindows)
 -- The change windows are not a Page (no fade), so they are always opaque.
 local OPAQUE = Roact.createBinding(0)
 local Gateway = require(Plugin.Gateway)
+local PluginHost = require(Plugin.PluginHost)
 local GatewayConfig = require(Plugin.GatewayConfig)
 
 local AppStatus = strict("AppStatus", {
@@ -59,10 +60,16 @@ local e = Roact.createElement
 
 -- The plugin port's answer to a plugin it did not install (no valid machine secret).
 local REFUSED = 401
+-- How long a swap waits after the gateway did not send its build (s).
+local SWAP_RETRY_SECONDS = 60
 
 local App = Roact.Component:extend("App")
 
 function App:init()
+	-- Main keeps this App, to ask it for the handoff when a swap stops it (Loader.lua).
+	if self.props.register then
+		self.props.register(self)
+	end
 	preloadAssets()
 
 	local priorSyncInfo = self:getPriorSyncInfo()
@@ -170,7 +177,7 @@ function App:init()
 		end)
 	end)
 
-	self.automationApi = AutomationApi.new(self)
+	self.automationApi = AutomationApi.new(self, self.props.handoff)
 	self.lastExternalStatus = self:getExternalStatus()
 
 	if RunService:IsEdit() then
@@ -180,9 +187,20 @@ function App:init()
 		-- the gateway, like a Sync click; then this window reports to it.
 		-- This also fills the project list, so no separate refresh is needed.
 		-- Deferred so a request that fails at once cannot set state mid-init.
-		task.defer(function()
-			self:tryAutoConnectPlaceProject()
-		end)
+		local handoff = self.props.handoff
+		if handoff and handoff.projectId then
+			-- A swap (Loader.lua) stopped the code that synced here: the same sync reconnects at once, already
+			-- accepted in this window. Reports wait for it (gatewayBusy), so the gateway never sees it dropped.
+			self.gatewayBusy = true
+			task.defer(function()
+				self.gatewayBusy = false
+				self:syncProject(handoff.project or { id = handoff.projectId }, false, true)
+			end)
+		else
+			task.defer(function()
+				self:tryAutoConnectPlaceProject()
+			end)
+		end
 		self:startGatewayReports()
 	else
 		task.defer(function()
@@ -321,10 +339,15 @@ function App:reportToGateway()
 	-- The gateway installed a newer plugin on this machine: the banner says so
 	-- until Studio loads it (a restart, or Studio reloading the changed file);
 	-- while it is still installing it, the banner says that.
+	local swap = if type(answer.swap) == "string" and answer.swap ~= "" then answer.swap else nil
 	self:setState({
 		gatewayRestart = if answer.restart == true then (answer.message or "Restart Studio to finish the update") else Roact.None,
-		gatewayUpdating = answer.update == true and answer.restart ~= true,
+		-- A build this window swaps in by itself needs no banner (Loader.lua).
+		gatewayUpdating = answer.update == true and answer.restart ~= true and swap == nil,
 	})
+	if swap then
+		self:swapPlugin(swap)
+	end
 	if answer.action == "disconnect" and self.serveSession ~= nil then
 		local why = answer.why or "This project syncs in another window now"
 		self:setState({ gatewayNote = { text = why, fromReport = true } })
@@ -336,7 +359,7 @@ end
 -- Sync (or, with takeover, Move here after the person confirmed) a project
 -- from the panel: the gateway's lease first, then Rojo connects to the
 -- address the gateway gives. One project per window: a sync here ends first.
-function App:syncProject(project, takeover: boolean?)
+function App:syncProject(project, takeover: boolean?, accepted: boolean?)
 	if self.gatewayBusy then
 		return
 	end
@@ -360,7 +383,9 @@ function App:syncProject(project, takeover: boolean?)
 			return
 		end
 		local target = answer.project
-		local accept = GatewayConfig.AUTO_ACCEPT_PLACE_PROJECT and placeProjects.targets(project, game.PlaceId)
+		-- accepted: a sync this window had before a swap (no Accept click again).
+		local accept = accepted == true
+			or (GatewayConfig.AUTO_ACCEPT_PLACE_PROJECT and placeProjects.targets(project, game.PlaceId))
 		self.gatewayBusy = false
 		local ok, err = pcall(function()
 			return self.automationApi:connect(target.id, {
@@ -378,6 +403,58 @@ function App:syncProject(project, takeover: boolean?)
 		end
 		self:refreshManagedProjects()
 	end)
+end
+
+-- The gateway has a newer build and this plugin has the loader: swap it in
+-- now, with no restart (ROJO_GATEWAY_PLUGIN_SWAP, Loader.lua). Not while
+-- something waits on the person or on Rojo (a Move here confirm, Rojo's
+-- Accept, a connect), and never in Play. A build that fails is reported
+-- (PluginHost.failed), and the gateway asks for a restart instead.
+function App:swapPlugin(build: string)
+	if self.swapping or self.gatewayBusy or PluginHost.loader() == nil or PluginHost.failed() == build then
+		return
+	end
+	local status = self.state.appStatus
+	if self.state.confirmMove ~= nil or status == AppStatus.Confirming or status == AppStatus.Connecting then
+		return
+	end
+	if RunService:IsRunning() or os.clock() < (self.swapRetryAt or 0) then
+		return
+	end
+	self.swapping = true
+	task.spawn(function()
+		local code = Gateway.code()
+		if code == nil then
+			-- The gateway did not answer: ask again in a minute, not on every report.
+			self.swapping = false
+			self.swapRetryAt = os.clock() + SWAP_RETRY_SECONDS
+			return
+		end
+		local ok, why = PluginHost.swap(code, build)
+		if not ok then
+			self.swapping = false
+			Log.warn("Could not update the Gateway plugin without a restart: {}", why)
+		end
+		-- Swapped: this App is unmounted, and the new code runs.
+	end)
+end
+
+-- What the code that takes over needs when a swap stops this one (Main,
+-- Loader.lua): the sync to reconnect, and the window's stamp (its session and
+-- the id the gateway wrote), so the gateway knows it as the same window.
+function App:handoff()
+	local projectId = if self.serveSession ~= nil then self.managedProjectId else nil
+	local project = nil
+	for _, candidate in self.state.managedProjects or {} do
+		if candidate.id == projectId then
+			project = candidate
+		end
+	end
+	return {
+		projectId = projectId,
+		project = project,
+		folder = self.automationApi:attributes(),
+	}
 end
 
 -- The toolbar's Sync: this place's project, when exactly one lists the

@@ -80,10 +80,11 @@ export const buildId = (text) => modelHash(text).slice(0, BUILD_ID_CHARS);
  * from it, as Luau literals. Same keys as src/GatewayConfig.lua.
  * @param {{port: number, machine: string, secret: string, build?: string}} o  build: the build's id (buildId), '' for none
  */
-export function configSource({ port, machine, secret, build = '' }) {
+export function configSource({ port, machine, secret, build = '' }, { swap = false } = {}) {
   const p = Number(port);
   if (!Number.isSafeInteger(p) || p <= 0) throw new Error(`not a port: ${port}`);
-  if (typeof secret !== 'string' || !/^[0-9a-f]+$/.test(secret)) throw new Error('the plugin secret must be hex text');
+  // An install always writes a secret; only the code a running plugin swaps in has none (it keeps its own).
+  if (typeof secret !== 'string' || !(swap ? /^$/ : /^[0-9a-f]+$/).test(secret)) throw new Error(swap ? 'swapped-in code carries no secret' : 'the plugin secret must be hex text');
   if (typeof build !== 'string' || !/^[0-9a-f]*$/.test(build)) throw new Error('the build id must be hex text');
   const values = {
     PORT: String(p),
@@ -139,4 +140,15 @@ export function readBuild(file = PLUGIN_BUILD) {
 export function pluginModel({ port, machine, secret }, built = readBuild()) {
   const { start, end } = configSpan(built);
   return `${built.slice(0, start)}<string name="Source">${cdata(configSource({ port, machine, secret, build: buildId(built) }))}</string>${built.slice(end)}`;
+}
+
+/**
+ * The code a running plugin swaps in without a Studio restart (POST /api/plugin/code; ROJO_GATEWAY_PLUGIN_SWAP): the
+ * same model, its GatewayConfig with this machine's port and id, the build's id, and no secret. The plugin keeps the
+ * secret, port and machine of the copy it was installed with (plugin/src/Loader.lua), so the secret never travels.
+ * @param {{port: number, machine: string}} o @param {string} [built]
+ */
+export function swapModel({ port, machine }, built = readBuild()) {
+  const { start, end } = configSpan(built);
+  return `${built.slice(0, start)}<string name="Source">${cdata(configSource({ port, machine, secret: '', build: buildId(built) }, { swap: true }))}</string>${built.slice(end)}`;
 }

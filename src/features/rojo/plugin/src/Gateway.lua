@@ -12,6 +12,7 @@
 	              connect to (the gateway picks it: this PC, an SSH tunnel,
 	              Tailscale or LAN)
 	  disconnect  this window stops syncing
+	  code        the gateway's build, for the loader to swap in (Loader.lua)
 
 	Every request carries the machine secret (GatewayAuth). The functions
 	yield; they return nil when the gateway can't be reached.
@@ -23,6 +24,7 @@ local CoreGui = game:GetService("CoreGui")
 
 local GatewayConfig = require(script.Parent.GatewayConfig)
 local GatewayAuth = require(script.Parent.GatewayAuth)
+local PluginHost = require(script.Parent.PluginHost)
 
 local Gateway = {}
 
@@ -49,6 +51,10 @@ function Gateway.identity()
 		pluginBuild = GatewayConfig.BUILD,
 		-- This panel shows the gateway's warnings in its banner (older ones get them in text they already show).
 		banner = true,
+		-- The loader's version: this plugin swaps a new build in without a restart (Loader.lua), and the build it
+		-- could not swap in, if any (then the gateway falls back to asking for a restart).
+		swap = PluginHost.loader(),
+		swapFailed = PluginHost.failed(),
 	}
 end
 
@@ -110,6 +116,22 @@ end
 -- The banner's Restart: the gateway saves this window, then closes and reopens it.
 function Gateway.restart()
 	return Gateway.post("restart")
+end
+
+-- The gateway's build to swap in (Loader.lua): the model's text, or nil.
+function Gateway.code(): string?
+	local ok, response = pcall(function()
+		return HttpService:RequestAsync({
+			Url = Gateway.baseUrl .. "/api/plugin/code",
+			Method = "POST",
+			Headers = GatewayAuth.headers({ ["Content-Type"] = "application/json" }),
+			Body = HttpService:JSONEncode(Gateway.identity()),
+		})
+	end)
+	if not ok or not response.Success then
+		return nil
+	end
+	return response.Body
 end
 
 -- Starts a project's server (rojo_connect's start = true).

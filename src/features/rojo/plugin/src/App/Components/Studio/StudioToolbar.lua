@@ -8,13 +8,17 @@ local Dictionary = require(Plugin.Dictionary)
 
 local StudioToolbarContext = require(script.Parent.StudioToolbarContext)
 local StudioPluginContext = require(script.Parent.StudioPluginContext)
+local PluginHost = require(Plugin.PluginHost)
 
 local e = Roact.createElement
 
 local StudioToolbar = Roact.Component:extend("StudioToolbar")
 
 function StudioToolbar:init()
-	self.toolbar = self.props.plugin:CreateToolbar(self.props.name)
+	-- Kept for the session when a loader runs the plugin: a swap mounts the new code under the same toolbar.
+	self.toolbar, self.kept = PluginHost.keep("toolbar:" .. self.props.name, function()
+		return self.props.plugin:CreateToolbar(self.props.name)
+	end)
 end
 
 function StudioToolbar:render()
@@ -30,7 +34,9 @@ function StudioToolbar:didUpdate(lastProps)
 end
 
 function StudioToolbar:willUnmount()
-	self.toolbar:Destroy()
+	if not self.kept then
+		self.toolbar:Destroy()
+	end
 end
 
 local function StudioToolbarWrapper(props)

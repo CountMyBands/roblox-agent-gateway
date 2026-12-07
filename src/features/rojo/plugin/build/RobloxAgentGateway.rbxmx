@@ -106804,31 +106804,13 @@ return {
       <Properties>
         <string name="Name">Plugin</string>
         <token name="RunContext">0</token>
-        <string name="Source"><![CDATA[if not plugin then
+        <string name="Source"><![CDATA[-- The plugin's entry: the loader runs the rest (Loader.lua, Main.lua), so a
+-- gateway update can swap the code in without a Studio restart.
+if not plugin then
 	return
 end
 
-local Rojo = script:FindFirstAncestor("Rojo")
-local Packages = Rojo.Packages
-
-local Log = require(Packages.Log)
-local Roact = require(Packages.Roact)
-
-local Settings = require(script.Settings)
-local App = require(script.App)
-
-Log.setLogLevelThunk(function()
-	return Log.Level[Settings:get("logLevel")] or Log.Level.Info
-end)
-
-local app = Roact.createElement(App, {
-	plugin = plugin,
-})
-local tree = Roact.mount(app, game:GetService("CoreGui"), "Gateway Rojo UI")
-
-plugin.Unloading:Connect(function()
-	Roact.unmount(tree)
-end)
+require(script.Loader).start(plugin, script)
 ]]></string>
       </Properties>
       <Item class="ModuleScript" referent="73">
@@ -107230,6 +107212,7 @@ local ChangeWindows = require(script.Gateway.ChangeWindows)
 -- The change windows are not a Page (no fade), so they are always opaque.
 local OPAQUE = Roact.createBinding(0)
 local Gateway = require(Plugin.Gateway)
+local PluginHost = require(Plugin.PluginHost)
 local GatewayConfig = require(Plugin.GatewayConfig)
 
 local AppStatus = strict("AppStatus", {
@@ -107245,10 +107228,16 @@ local e = Roact.createElement
 
 -- The plugin port's answer to a plugin it did not install (no valid machine secret).
 local REFUSED = 401
+-- How long a swap waits after the gateway did not send its build (s).
+local SWAP_RETRY_SECONDS = 60
 
 local App = Roact.Component:extend("App")
 
 function App:init()
+	-- Main keeps this App, to ask it for the handoff when a swap stops it (Loader.lua).
+	if self.props.register then
+		self.props.register(self)
+	end
 	preloadAssets()
 
 	local priorSyncInfo = self:getPriorSyncInfo()
@@ -107356,7 +107345,7 @@ function App:init()
 		end)
 	end)
 
-	self.automationApi = AutomationApi.new(self)
+	self.automationApi = AutomationApi.new(self, self.props.handoff)
 	self.lastExternalStatus = self:getExternalStatus()
 
 	if RunService:IsEdit() then
@@ -107366,9 +107355,20 @@ function App:init()
 		-- the gateway, like a Sync click; then this window reports to it.
 		-- This also fills the project list, so no separate refresh is needed.
 		-- Deferred so a request that fails at once cannot set state mid-init.
-		task.defer(function()
-			self:tryAutoConnectPlaceProject()
-		end)
+		local handoff = self.props.handoff
+		if handoff and handoff.projectId then
+			-- A swap (Loader.lua) stopped the code that synced here: the same sync reconnects at once, already
+			-- accepted in this window. Reports wait for it (gatewayBusy), so the gateway never sees it dropped.
+			self.gatewayBusy = true
+			task.defer(function()
+				self.gatewayBusy = false
+				self:syncProject(handoff.project or { id = handoff.projectId }, false, true)
+			end)
+		else
+			task.defer(function()
+				self:tryAutoConnectPlaceProject()
+			end)
+		end
 		self:startGatewayReports()
 	else
 		task.defer(function()
@@ -107507,10 +107507,15 @@ function App:reportToGateway()
 	-- The gateway installed a newer plugin on this machine: the banner says so
 	-- until Studio loads it (a restart, or Studio reloading the changed file);
 	-- while it is still installing it, the banner says that.
+	local swap = if type(answer.swap) == "string" and answer.swap ~= "" then answer.swap else nil
 	self:setState({
 		gatewayRestart = if answer.restart == true then (answer.message or "Restart Studio to finish the update") else Roact.None,
-		gatewayUpdating = answer.update == true and answer.restart ~= true,
+		-- A build this window swaps in by itself needs no banner (Loader.lua).
+		gatewayUpdating = answer.update == true and answer.restart ~= true and swap == nil,
 	})
+	if swap then
+		self:swapPlugin(swap)
+	end
 	if answer.action == "disconnect" and self.serveSession ~= nil then
 		local why = answer.why or "This project syncs in another window now"
 		self:setState({ gatewayNote = { text = why, fromReport = true } })
@@ -107522,7 +107527,7 @@ end
 -- Sync (or, with takeover, Move here after the person confirmed) a project
 -- from the panel: the gateway's lease first, then Rojo connects to the
 -- address the gateway gives. One project per window: a sync here ends first.
-function App:syncProject(project, takeover: boolean?)
+function App:syncProject(project, takeover: boolean?, accepted: boolean?)
 	if self.gatewayBusy then
 		return
 	end
@@ -107546,7 +107551,9 @@ function App:syncProject(project, takeover: boolean?)
 			return
 		end
 		local target = answer.project
-		local accept = GatewayConfig.AUTO_ACCEPT_PLACE_PROJECT and placeProjects.targets(project, game.PlaceId)
+		-- accepted: a sync this window had before a swap (no Accept click again).
+		local accept = accepted == true
+			or (GatewayConfig.AUTO_ACCEPT_PLACE_PROJECT and placeProjects.targets(project, game.PlaceId))
 		self.gatewayBusy = false
 		local ok, err = pcall(function()
 			return self.automationApi:connect(target.id, {
@@ -107564,6 +107571,58 @@ function App:syncProject(project, takeover: boolean?)
 		end
 		self:refreshManagedProjects()
 	end)
+end
+
+-- The gateway has a newer build and this plugin has the loader: swap it in
+-- now, with no restart (ROJO_GATEWAY_PLUGIN_SWAP, Loader.lua). Not while
+-- something waits on the person or on Rojo (a Move here confirm, Rojo's
+-- Accept, a connect), and never in Play. A build that fails is reported
+-- (PluginHost.failed), and the gateway asks for a restart instead.
+function App:swapPlugin(build: string)
+	if self.swapping or self.gatewayBusy or PluginHost.loader() == nil or PluginHost.failed() == build then
+		return
+	end
+	local status = self.state.appStatus
+	if self.state.confirmMove ~= nil or status == AppStatus.Confirming or status == AppStatus.Connecting then
+		return
+	end
+	if RunService:IsRunning() or os.clock() < (self.swapRetryAt or 0) then
+		return
+	end
+	self.swapping = true
+	task.spawn(function()
+		local code = Gateway.code()
+		if code == nil then
+			-- The gateway did not answer: ask again in a minute, not on every report.
+			self.swapping = false
+			self.swapRetryAt = os.clock() + SWAP_RETRY_SECONDS
+			return
+		end
+		local ok, why = PluginHost.swap(code, build)
+		if not ok then
+			self.swapping = false
+			Log.warn("Could not update the Gateway plugin without a restart: {}", why)
+		end
+		-- Swapped: this App is unmounted, and the new code runs.
+	end)
+end
+
+-- What the code that takes over needs when a swap stops this one (Main,
+-- Loader.lua): the sync to reconnect, and the window's stamp (its session and
+-- the id the gateway wrote), so the gateway knows it as the same window.
+function App:handoff()
+	local projectId = if self.serveSession ~= nil then self.managedProjectId else nil
+	local project = nil
+	for _, candidate in self.state.managedProjects or {} do
+		if candidate.id == projectId then
+			project = candidate
+		end
+	end
+	return {
+		projectId = projectId,
+		project = project,
+		folder = self.automationApi:attributes(),
+	}
 end
 
 -- The toolbar's Sync: this place's project, when exactly one lists the
@@ -108847,7 +108906,8 @@ function AutomationApi.findProject(projects, query: string)
 	return nil, `'{query}' matches more than one project ({list}). Use the folder/name label or the project id.`
 end
 
-function AutomationApi.new(app)
+-- handoff: what the code before it handed over in a swap (App:handoff): the folder keeps its session and stamp.
+function AutomationApi.new(app, handoff)
 	local self = setmetatable({
 		__app = app,
 	}, AutomationApi)
@@ -108862,6 +108922,13 @@ function AutomationApi.new(app)
 	folder:SetAttribute("AutomationVersion", AUTOMATION_VERSION)
 	folder:SetAttribute("PluginVersion", GatewayConfig.VERSION)
 	folder:SetAttribute("Session", HttpService:GenerateGUID(false))
+	if type(handoff) == "table" and type(handoff.folder) == "table" then
+		for name, value in handoff.folder do
+			if name ~= "AutomationVersion" and name ~= "PluginVersion" then
+				folder:SetAttribute(name, value)
+			end
+		end
+	end
 
 	local function bindFunction(name: string, callback)
 		local bindable = Instance.new("BindableFunction")
@@ -108908,6 +108975,11 @@ end
 
 function AutomationApi:destroy()
 	self.__folder:Destroy()
+end
+
+-- The folder's attributes (its session, and the window id the gateway stamped), for a swap's handoff.
+function AutomationApi:attributes()
+	return self.__folder:GetAttributes()
 end
 
 function AutomationApi:listProjects()
@@ -112729,6 +112801,7 @@ local Dictionary = require(Plugin.Dictionary)
 local Theme = require(Plugin.App.Theme)
 
 local StudioPluginContext = require(script.Parent.StudioPluginContext)
+local PluginHost = require(Plugin.PluginHost)
 
 local e = Roact.createElement
 
@@ -112757,10 +112830,16 @@ function StudioPluginGui:init()
 		minimumSize.Y
 	)
 
-	local pluginGui = self.props.plugin:CreateDockWidgetPluginGui(
-		if self.props.isEphemeral then HttpService:GenerateGUID(false) else self.props.id,
-		dockWidgetPluginGuiInfo
-	)
+	-- A named widget is kept for the session when a loader runs the plugin: a swap keeps it open where it was.
+	local pluginGui, kept
+	if self.props.isEphemeral then
+		pluginGui, kept = self.props.plugin:CreateDockWidgetPluginGui(HttpService:GenerateGUID(false), dockWidgetPluginGuiInfo), false
+	else
+		pluginGui, kept = PluginHost.keep("widget:" .. self.props.id, function()
+			return self.props.plugin:CreateDockWidgetPluginGui(self.props.id, dockWidgetPluginGuiInfo)
+		end)
+	end
+	self.kept = kept
 
 	pluginGui.Name = self.props.id
 	pluginGui.Title = self.props.title
@@ -112811,7 +112890,9 @@ function StudioPluginGui:didUpdate(lastProps)
 end
 
 function StudioPluginGui:willUnmount()
-	self.pluginGui:Destroy()
+	if not self.kept then
+		self.pluginGui:Destroy()
+	end
 end
 
 local function StudioPluginGuiWrapper(props)
@@ -112843,6 +112924,7 @@ local Roact = require(Packages.Roact)
 local Dictionary = require(Plugin.Dictionary)
 
 local StudioToolbarContext = require(script.Parent.StudioToolbarContext)
+local PluginHost = require(Plugin.PluginHost)
 
 local e = Roact.createElement
 
@@ -112854,18 +112936,27 @@ StudioToggleButton.defaultProps = {
 }
 
 function StudioToggleButton:init()
-	local button =
-		self.props.toolbar:CreateButton(self.props.name, self.props.tooltip, self.props.icon, self.props.text)
+	-- Studio never makes a button with the same id twice in one session, even after Destroy: a loader keeps it
+	-- across swaps, and the new code takes it over (its state set again here).
+	local button, kept = PluginHost.keep("button:" .. self.props.name, function()
+		return self.props.toolbar:CreateButton(self.props.name, self.props.tooltip, self.props.icon, self.props.text)
+	end)
 
-	button.Click:Connect(function()
+	self.clicked = button.Click:Connect(function()
 		if self.props.onClick then
 			self.props.onClick()
 		end
 	end)
 
 	button.ClickableWhenViewportHidden = true
+	if kept then
+		button.Icon = self.props.icon
+		button.Enabled = self.props.enabled
+		button:SetActive(self.props.active)
+	end
 
 	self.button = button
+	self.kept = kept
 end
 
 function StudioToggleButton:render()
@@ -112887,7 +112978,10 @@ function StudioToggleButton:didUpdate(lastProps)
 end
 
 function StudioToggleButton:willUnmount()
-	self.button:Destroy()
+	self.clicked:Disconnect()
+	if not self.kept then
+		self.button:Destroy()
+	end
 end
 
 local function StudioToggleButtonWrapper(props)
@@ -112920,13 +113014,17 @@ local Dictionary = require(Plugin.Dictionary)
 
 local StudioToolbarContext = require(script.Parent.StudioToolbarContext)
 local StudioPluginContext = require(script.Parent.StudioPluginContext)
+local PluginHost = require(Plugin.PluginHost)
 
 local e = Roact.createElement
 
 local StudioToolbar = Roact.Component:extend("StudioToolbar")
 
 function StudioToolbar:init()
-	self.toolbar = self.props.plugin:CreateToolbar(self.props.name)
+	-- Kept for the session when a loader runs the plugin: a swap mounts the new code under the same toolbar.
+	self.toolbar, self.kept = PluginHost.keep("toolbar:" .. self.props.name, function()
+		return self.props.plugin:CreateToolbar(self.props.name)
+	end)
 end
 
 function StudioToolbar:render()
@@ -112942,7 +113040,9 @@ function StudioToolbar:didUpdate(lastProps)
 end
 
 function StudioToolbar:willUnmount()
-	self.toolbar:Destroy()
+	if not self.kept then
+		self.toolbar:Destroy()
+	end
 end
 
 local function StudioToolbarWrapper(props)
@@ -117799,6 +117899,7 @@ return {
 	              connect to (the gateway picks it: this PC, an SSH tunnel,
 	              Tailscale or LAN)
 	  disconnect  this window stops syncing
+	  code        the gateway's build, for the loader to swap in (Loader.lua)
 
 	Every request carries the machine secret (GatewayAuth). The functions
 	yield; they return nil when the gateway can't be reached.
@@ -117810,6 +117911,7 @@ local CoreGui = game:GetService("CoreGui")
 
 local GatewayConfig = require(script.Parent.GatewayConfig)
 local GatewayAuth = require(script.Parent.GatewayAuth)
+local PluginHost = require(script.Parent.PluginHost)
 
 local Gateway = {}
 
@@ -117836,6 +117938,10 @@ function Gateway.identity()
 		pluginBuild = GatewayConfig.BUILD,
 		-- This panel shows the gateway's warnings in its banner (older ones get them in text they already show).
 		banner = true,
+		-- The loader's version: this plugin swaps a new build in without a restart (Loader.lua), and the build it
+		-- could not swap in, if any (then the gateway falls back to asking for a restart).
+		swap = PluginHost.loader(),
+		swapFailed = PluginHost.failed(),
 	}
 end
 
@@ -117897,6 +118003,22 @@ end
 -- The banner's Restart: the gateway saves this window, then closes and reopens it.
 function Gateway.restart()
 	return Gateway.post("restart")
+end
+
+-- The gateway's build to swap in (Loader.lua): the model's text, or nil.
+function Gateway.code(): string?
+	local ok, response = pcall(function()
+		return HttpService:RequestAsync({
+			Url = Gateway.baseUrl .. "/api/plugin/code",
+			Method = "POST",
+			Headers = GatewayAuth.headers({ ["Content-Type"] = "application/json" }),
+			Body = HttpService:JSONEncode(Gateway.identity()),
+		})
+	end)
+	if not ok or not response.Success then
+		return nil
+	end
+	return response.Body
 end
 
 -- Starts a project's server (rojo_connect's start = true).
@@ -118305,6 +118427,238 @@ return InstanceMap
         </Properties>
       </Item>
       <Item class="ModuleScript" referent="141">
+        <Properties>
+          <string name="Name">Loader</string>
+          <string name="Source"><![CDATA[--[[
+	The plugin's loader: it runs the rest of the plugin from a tree it can
+	replace, so a gateway update reaches an open Studio with no restart and no
+	click (ROJO_GATEWAY_PLUGIN_SWAP).
+
+	Studio loads a plugin file only when it starts, and a plugin can't turn on
+	Studio's "Reload plugins on file changed" (Lua can't read or write it). So
+	the entry script (init.server.lua) only starts this loader, and the loader
+	runs Plugin.Main from the installed tree. Told to swap (the gateway's report
+	answer, App), it:
+
+	  1. deserializes the gateway's build (POST /api/plugin/code: the same
+	     model an install writes, with no secret) with SerializationService
+	  2. gives it this install's secret, port and machine (MACHINE_KEYS: the
+	     secret never travels)
+	  3. stops the running code (Main's stop: the panel unmounts and hands
+	     over what it needs: the sync to reconnect, the window's stamp)
+	  4. starts the new tree's Plugin.Main with that handoff; if it fails, the
+	     old code starts again and the swap is reported as failed
+
+	The toolbar, its button and the sound widget are kept across swaps
+	(host.keep): Studio never lets a plugin make a toolbar button with the same
+	id twice in one session, even after Destroy. Never in Play.
+
+	This file is the one part a swap never replaces: changing it needs a
+	restart, so it stays small. Loader.VERSION is what the plugin reports
+	(Gateway.identity's swap): the gateway only asks a plugin that has it.
+]]
+
+local RunService = game:GetService("RunService")
+local SerializationService = game:GetService("SerializationService")
+
+local Loader = {}
+
+Loader.VERSION = 1
+
+-- This install's own GatewayConfig values, carried into every swapped-in tree.
+local MACHINE_KEYS = { "SECRET", "PORT", "MACHINE" }
+
+-- Runs a tree's Plugin.Main: answers its stop function, or nil and why.
+local function run(main: ModuleScript, plugin: Plugin, host, handoff)
+	local ok, result = pcall(function()
+		return require(main)(plugin, host, handoff)
+	end)
+	if ok and type(result) == "function" then
+		return result
+	end
+	return nil, if ok then "Plugin.Main did not answer a stop function" else tostring(result)
+end
+
+-- A deserialized build, checked and made ready to run: its Rojo root, or an error.
+local function prepare(plugin: Plugin, bytes: string, installed)
+	local objects = SerializationService:DeserializeInstancesAsync(buffer.fromstring(bytes))
+	local root = objects[1]
+	if #objects ~= 1 or root.Name ~= "Rojo" or not root:IsA("Folder") then
+		error("the gateway's answer is not the plugin's model", 0)
+	end
+	local entry = root:FindFirstChild("Plugin")
+	local main = entry and entry:FindFirstChild("Main")
+	local config = entry and entry:FindFirstChild("GatewayConfig")
+	if not (main and main:IsA("ModuleScript") and config and config:IsA("ModuleScript")) then
+		error("the gateway's build has no Plugin.Main or GatewayConfig", 0)
+	end
+	-- Its scripts never run by themselves (only Main is required).
+	for _, item in root:GetDescendants() do
+		if item:IsA("BaseScript") then
+			item.Enabled = false
+		end
+	end
+	if entry:IsA("BaseScript") then
+		entry.Enabled = false
+	end
+	-- Under the plugin, so its modules find it (Settings, soundPlayer: FindFirstAncestorWhichIsA("Plugin")).
+	root.Parent = plugin
+	local values = require(config)
+	for _, key in MACHINE_KEYS do
+		values[key] = installed[key]
+	end
+	return root, main
+end
+
+--[[
+	Starts the plugin: entry is the installed Plugin script (its Main and
+	GatewayConfig are children). Answers the host (tests and the probe use it).
+]]
+function Loader.start(plugin: Plugin, entry: Instance)
+	local installed = require(entry:FindFirstChild("GatewayConfig"))
+	local kept = {}
+	local failed = {}
+	local swapping = false
+	local current
+
+	local host = { loader = Loader.VERSION }
+
+	-- One Studio object per key for the whole session (toolbar, button, widget).
+	function host.keep(key: string, create: () -> any): any
+		if kept[key] == nil then
+			kept[key] = create()
+		end
+		return kept[key]
+	end
+
+	-- The build this window tried to swap in and could not (reported, so the gateway stops asking).
+	function host.failed(): string?
+		return failed.build
+	end
+
+	function host.build(): string?
+		return current and current.build
+	end
+
+	-- Swaps in a new build. Answers true, or false and why.
+	function host.swap(bytes: string, build: string?): (boolean, string?)
+		if swapping then
+			return false, "a swap is already running"
+		end
+		if RunService:IsRunning() then
+			return false, "Studio is in Play"
+		end
+		if type(bytes) ~= "string" or #bytes == 0 then
+			return false, "no code to swap in"
+		end
+		swapping = true
+		local ok, root, main = pcall(prepare, plugin, bytes, installed)
+		if not ok then
+			swapping = false
+			failed.build = build
+			return false, tostring(root)
+		end
+		local okStop, handoff = pcall(current.stop, "swap")
+		if not okStop then
+			handoff = nil
+		end
+		local stop, why = run(main, plugin, host, handoff)
+		if not stop then
+			root:Destroy()
+			-- The code that ran before starts again (its modules are loaded already).
+			current.stop = run(current.main, plugin, host, handoff) or function() end
+			swapping = false
+			failed.build = build
+			return false, why
+		end
+		local old = current
+		current = { stop = stop, main = main, root = root, build = build }
+		if old.root then
+			old.root:Destroy()
+		end
+		swapping = false
+		return true
+	end
+
+	local stop, why = run(entry:FindFirstChild("Main"), plugin, host, nil)
+	if not stop then
+		error(why, 0)
+	end
+	current = { stop = stop, main = entry:FindFirstChild("Main"), root = nil, build = installed.BUILD }
+
+	plugin.Unloading:Connect(function()
+		if current then
+			pcall(current.stop, "unload")
+		end
+	end)
+
+	return host
+end
+
+return Loader
+]]></string>
+        </Properties>
+      </Item>
+      <Item class="ModuleScript" referent="142">
+        <Properties>
+          <string name="Name">Main</string>
+          <string name="Source"><![CDATA[--[[
+	What the plugin runs (Loader.lua runs it from the installed tree, or from a
+	build it swapped in): mounts the panel and answers its stop function.
+
+	host: the loader's (PluginHost: the toolbar, button and sound widget kept
+	across swaps; the swap itself). handoff: what the code before it handed
+	over when it stopped for a swap (App:handoff: the sync to reconnect, the
+	window's stamp), or nil at Studio start.
+
+	Modules load inside the function, after PluginHost knows the host: Settings
+	and soundPlayer do their work when they load.
+]]
+
+return function(plugin: Plugin, host, handoff)
+	local Rojo = script:FindFirstAncestor("Rojo")
+	local PluginHost = require(script.Parent.PluginHost)
+	PluginHost.set(host)
+
+	local Log = require(Rojo.Packages.Log)
+	local Roact = require(Rojo.Packages.Roact)
+	local Settings = require(script.Parent.Settings)
+	local App = require(script.Parent.App)
+
+	Log.setLogLevelThunk(function()
+		return Log.Level[Settings:get("logLevel")] or Log.Level.Info
+	end)
+
+	local app = nil
+	local tree = Roact.mount(
+		Roact.createElement(App, {
+			plugin = plugin,
+			handoff = handoff,
+			register = function(component)
+				app = component
+			end,
+		}),
+		game:GetService("CoreGui"),
+		"Gateway Rojo UI"
+	)
+
+	-- reason: "swap" (a new build takes over: answers the handoff) or "unload".
+	return function(reason: string?)
+		local given = nil
+		if reason == "swap" and app ~= nil then
+			local ok, result = pcall(function()
+				return app:handoff()
+			end)
+			given = if ok then result else nil
+		end
+		Roact.unmount(tree)
+		return given
+	end
+end
+]]></string>
+        </Properties>
+      </Item>
+      <Item class="ModuleScript" referent="143">
         <Properties>
           <string name="Name">PatchSet</string>
           <string name="Source"><![CDATA[--[[
@@ -118720,7 +119074,7 @@ return PatchSet
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="142">
+      <Item class="ModuleScript" referent="144">
         <Properties>
           <string name="Name">PatchTree</string>
           <string name="Source"><![CDATA[--[[
@@ -119264,7 +119618,58 @@ return PatchTree
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="143">
+      <Item class="ModuleScript" referent="145">
+        <Properties>
+          <string name="Name">PluginHost</string>
+          <string name="Source"><![CDATA[--[[
+	The loader's host for the code it runs (Loader.lua; Main sets it): Studio
+	objects kept for the whole session, and the swap to a new build. Without a
+	loader (a test, or Rojo's own tooling) keep just creates, and nothing swaps.
+]]
+
+local PluginHost = {}
+
+PluginHost.host = nil
+
+function PluginHost.set(host)
+	PluginHost.host = host
+end
+
+-- The object for key, made once per Studio session when a loader runs this
+-- plugin. Answers it and whether the loader keeps it (then never Destroy it).
+function PluginHost.keep(key: string, create: () -> any): (any, boolean)
+	local host = PluginHost.host
+	if host and host.keep then
+		return host.keep(key, create), true
+	end
+	return create(), false
+end
+
+-- The loader's version (the plugin reports it), or nil when nothing can swap.
+function PluginHost.loader(): number?
+	local host = PluginHost.host
+	return if host and host.swap then host.loader else nil
+end
+
+-- The build this window could not swap in, or nil.
+function PluginHost.failed(): string?
+	local host = PluginHost.host
+	return if host and host.failed then host.failed() else nil
+end
+
+function PluginHost.swap(bytes: string, build: string?): (boolean, string?)
+	local host = PluginHost.host
+	if not (host and host.swap) then
+		return false, "this plugin has no loader"
+	end
+	return host.swap(bytes, build)
+end
+
+return PluginHost
+]]></string>
+        </Properties>
+      </Item>
+      <Item class="ModuleScript" referent="146">
         <Properties>
           <string name="Name">Reconciler</string>
           <string name="Source"><![CDATA[--[[
@@ -119321,7 +119726,7 @@ end
 return Reconciler
 ]]></string>
         </Properties>
-        <Item class="ModuleScript" referent="144">
+        <Item class="ModuleScript" referent="147">
           <Properties>
             <string name="Name">Error</string>
             <string name="Source"><![CDATA[--[[
@@ -119365,7 +119770,7 @@ return Error
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="145">
+        <Item class="ModuleScript" referent="148">
           <Properties>
             <string name="Name">applyPatch</string>
             <string name="Source"><![CDATA[--[[
@@ -119611,7 +120016,7 @@ return applyPatch
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="146">
+        <Item class="ModuleScript" referent="149">
           <Properties>
             <string name="Name">countMatchingProperties</string>
             <string name="Source"><![CDATA[--[[
@@ -119661,7 +120066,7 @@ return countMatchingProperties
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="147">
+        <Item class="ModuleScript" referent="150">
           <Properties>
             <string name="Name">decodeValue</string>
             <string name="Source"><![CDATA[--[[
@@ -119710,7 +120115,7 @@ return decodeValue
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="148">
+        <Item class="ModuleScript" referent="151">
           <Properties>
             <string name="Name">diff</string>
             <string name="Source"><![CDATA[--[[
@@ -119905,7 +120310,7 @@ return diff
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="149">
+        <Item class="ModuleScript" referent="152">
           <Properties>
             <string name="Name">getProperty</string>
             <string name="Source"><![CDATA[--[[
@@ -119976,7 +120381,7 @@ return getProperty
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="150">
+        <Item class="ModuleScript" referent="153">
           <Properties>
             <string name="Name">hydrate</string>
             <string name="Source"><![CDATA[--[[
@@ -120170,7 +120575,7 @@ return hydrate
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="151">
+        <Item class="ModuleScript" referent="154">
           <Properties>
             <string name="Name">reify</string>
             <string name="Source"><![CDATA[--[[
@@ -120329,7 +120734,7 @@ return {
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="152">
+        <Item class="ModuleScript" referent="155">
           <Properties>
             <string name="Name">setProperty</string>
             <string name="Source"><![CDATA[--[[
@@ -120387,7 +120792,7 @@ return setProperty
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="153">
+        <Item class="ModuleScript" referent="156">
           <Properties>
             <string name="Name">trueEquals</string>
             <string name="Source"><![CDATA[--[[
@@ -120494,7 +120899,7 @@ return trueEquals
           </Properties>
         </Item>
       </Item>
-      <Item class="ModuleScript" referent="154">
+      <Item class="ModuleScript" referent="157">
         <Properties>
           <string name="Name">ServeSession</string>
           <string name="Source"><![CDATA[local StudioService = game:GetService("StudioService")
@@ -121098,7 +121503,7 @@ return ServeSession
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="155">
+      <Item class="ModuleScript" referent="158">
         <Properties>
           <string name="Name">Settings</string>
           <string name="Source"><![CDATA[--[[
@@ -121229,7 +121634,7 @@ return Settings
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="156">
+      <Item class="ModuleScript" referent="159">
         <Properties>
           <string name="Name">Timer</string>
           <string name="Source"><![CDATA[local Settings = require(script.Parent.Settings)
@@ -121292,7 +121697,7 @@ return Timer
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="157">
+      <Item class="ModuleScript" referent="160">
         <Properties>
           <string name="Name">Types</string>
           <string name="Source"><![CDATA[local Packages = script.Parent.Parent.Packages
@@ -121411,7 +121816,7 @@ return strict("Types", {
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="158">
+      <Item class="ModuleScript" referent="161">
         <Properties>
           <string name="Name">Version</string>
           <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -121650,7 +122055,7 @@ return Version
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="159">
+      <Item class="ModuleScript" referent="162">
         <Properties>
           <string name="Name">ignorePlaceIds</string>
           <string name="Source"><![CDATA[--[[
@@ -121683,7 +122088,7 @@ return {
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="160">
+      <Item class="ModuleScript" referent="163">
         <Properties>
           <string name="Name">invariant</string>
           <string name="Source"><![CDATA[local Packages = script.Parent.Parent.Packages
@@ -121719,7 +122124,7 @@ return invariant
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="161">
+      <Item class="ModuleScript" referent="164">
         <Properties>
           <string name="Name">orderSwaps</string>
           <string name="Source"><![CDATA[--[[
@@ -121769,7 +122174,7 @@ return orderSwaps
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="162">
+      <Item class="ModuleScript" referent="165">
         <Properties>
           <string name="Name">placeProjects</string>
           <string name="Source"><![CDATA[--[[
@@ -121818,7 +122223,7 @@ return placeProjects
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="163">
+      <Item class="ModuleScript" referent="166">
         <Properties>
           <string name="Name">preloadAssets</string>
           <string name="Source"><![CDATA[local ContentProvider = game:GetService("ContentProvider")
@@ -121857,17 +122262,22 @@ return preloadAssets
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="164">
+      <Item class="ModuleScript" referent="167">
         <Properties>
           <string name="Name">soundPlayer</string>
           <string name="Source"><![CDATA[-- Sounds only play in Edit mode when parented to a plugin widget, for some reason
+local PluginHost = require(script.Parent.PluginHost)
+
 local plugin = plugin or script:FindFirstAncestorWhichIsA("Plugin")
 local widget = nil
 if plugin then
-	widget = plugin:CreateDockWidgetPluginGui(
-		"Rojo_soundPlayer",
-		DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Float, false, true, 10, 10, 10, 10)
-	)
+	-- One widget id per plugin: kept across a loader's swaps (the new code would make a second one and fail).
+	widget = PluginHost.keep("widget:Rojo_soundPlayer", function()
+		return plugin:CreateDockWidgetPluginGui(
+			"Rojo_soundPlayer",
+			DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Float, false, true, 10, 10, 10, 10)
+		)
+	end)
 	widget.Name = "Rojo_soundPlayer"
 	widget.Title = "Rojo Sound Player"
 end
@@ -121901,7 +122311,7 @@ return SoundPlayer
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="165">
+      <Item class="ModuleScript" referent="168">
         <Properties>
           <string name="Name">strict</string>
           <string name="Source"><![CDATA[local function strictInner(name, target)
@@ -121931,7 +122341,7 @@ end
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="166">
+      <Item class="ModuleScript" referent="169">
         <Properties>
           <string name="Name">timeUtil</string>
           <string name="Source"><![CDATA[local timeUtil = {}
@@ -121969,7 +122379,7 @@ return timeUtil
         </Properties>
       </Item>
     </Item>
-    <Item class="StringValue" referent="167">
+    <Item class="StringValue" referent="170">
       <Properties>
         <string name="Name">Version</string>
         <string name="Value">7.7.1</string>

@@ -205,6 +205,58 @@ test('an out-of-date report reinstalls once; the window that reloads is done, a 
   assert.equal(decisionsOf(w, 'ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS').length, 2, 'no repeated Decisions');
 });
 
+test('ROJO_GATEWAY_PLUGIN_SWAP: a plugin with the loader is told to swap the new build in (no restart, no restart line); a failed swap falls back to the restart rules; one from before the loader still restarts', async () => {
+  const restarts = [];
+  const w = await createRojoWorld({
+    gatewayWindows: ['win:opened'],
+    deps: {
+      restartWindow: async (id) => { restarts.push(id); return { ok: true, restarted: true, status: 'starting', target_studio_id: null }; },
+      isBusy: () => false, lastCallAt: () => null,
+    },
+  });
+  w.studios.add('win:mine', { name: 'Hollow Game', placeId: 555 }).add('win:opened', { name: 'Other', placeId: 777 }).add('win:older', { name: 'Third', placeId: 888 });
+  const old = { machine: 'win', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, pluginBuild: '0123456789abcdef', swap: 1 };
+
+  // Told at once, while the install for the next Studio start still runs.
+  const first = report(w, { ...old, studioId: 'win:mine', session: 's1' });
+  assert.deepEqual({ update: first.update, swap: first.swap, restart: first.restart }, { update: true, swap: BUILD, restart: undefined });
+  report(w, { ...old, studioId: 'win:opened', session: 's2' });
+  await w.feature.updates.settle();
+  assert.equal(decisionsOf(w, 'ROJO_GATEWAY_PLUGIN_AUTO_UPDATE').length, 1, 'the file on disk is still updated, for the next start');
+
+  // Installed: still a swap, never the restart line; Devices shows no restart.
+  const after = report(w, { ...old, studioId: 'win:mine', session: 's1' });
+  assert.deepEqual({ swap: after.swap, restart: after.restart, message: after.message }, { swap: BUILD, restart: undefined, message: undefined });
+  assert.equal(w.feature.api.pluginRestart('win:mine'), false);
+  // A gateway window swapping is never restarted for it.
+  w.clock.advance(ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS * 1000);
+  await w.feature.updates.tick();
+  assert.deepEqual(restarts, []);
+
+  // It swapped: the new build reports, nothing more to do.
+  const swapped = report(w, { machine: 'win', studioId: 'win:mine', session: 's1', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, pluginBuild: BUILD, swap: 1 });
+  assert.deepEqual({ update: swapped.update, swap: swapped.swap }, { update: false, swap: undefined });
+
+  // The swap failed in the gateway's window: the restart rules again (an idle gateway window is restarted).
+  const failed = report(w, { ...old, studioId: 'win:opened', session: 's2', swapFailed: BUILD });
+  assert.deepEqual({ swap: failed.swap, restart: failed.restart, message: failed.message }, { swap: undefined, restart: true, message: ROJO_GATEWAY_PLUGIN_RESTART_TEXT });
+  w.clock.advance(ROJO_GATEWAY_PLUGIN_RESTART_CHECK_SECONDS * 1000);
+  await w.feature.updates.tick();
+  assert.deepEqual(restarts, ['win:opened']);
+
+  // A plugin from before the loader (no swap): the restart line, as before.
+  const older = report(w, { machine: 'win', studioId: 'win:older', session: 's3', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, pluginBuild: '0123456789abcdef' });
+  assert.deepEqual({ swap: older.swap, restart: older.restart }, { swap: undefined, restart: true });
+});
+
+test('ROJO_GATEWAY_PLUGIN_SWAP: observe mode never asks a plugin to swap', async () => {
+  const w = await createRojoWorld({ mode: 'observe' });
+  w.studios.add('win:mine', { name: 'Hollow Game', placeId: 555 });
+  const answer = report(w, { machine: 'win', studioId: 'win:mine', session: 's1', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, pluginBuild: '0123456789abcdef', swap: 1 });
+  assert.equal(answer.update, true);
+  assert.equal(answer.swap, undefined);
+});
+
 test('after a first install, windows open since before it that never report the new build are old too (Rojo Multiplex)', async () => {
   const restarts = [];
   const w = await threeMachines({

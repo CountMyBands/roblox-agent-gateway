@@ -8,7 +8,13 @@
 // front of `rojo serve` can check: the secret names the machine.
 import crypto from 'node:crypto';
 import { MemorySecretStore, SecretsUnavailable } from '../../secrets/index.js';
-import { ROJO_PLUGIN_SECRET_BYTES, ROJO_PLUGIN_SECRET_HEADER, ROJO_PLUGIN_SECRET_PREFIX, ROJO_PLUGIN_SECRETS_PER_MACHINE } from '../../constants/rojo.js';
+import {
+  ROJO_PLUGIN_SECRET_BYTES, ROJO_PLUGIN_SECRET_HEADER, ROJO_PLUGIN_SECRET_IN_USE_HOURS, ROJO_PLUGIN_SECRET_PREFIX, ROJO_PLUGIN_SECRET_TOUCH_MINUTES,
+  ROJO_PLUGIN_SECRETS_PER_MACHINE,
+} from '../../constants/rojo.js';
+
+const HOUR = 60 * 60 * 1000;
+const MINUTE = 60 * 1000;
 
 /** @param {string} value */
 const sha256 = (value) => crypto.createHash('sha256').update(value).digest('hex');
@@ -21,14 +27,16 @@ function same(a, b) {
 }
 
 /**
- * @param {{secrets?: import('../../secrets/index.js').SecretStore|null, activity: import('../../core/activity.js').Activity, machines: () => string[]}} o
+ * @param {{secrets?: import('../../secrets/index.js').SecretStore|null, activity: import('../../core/activity.js').Activity, machines: () => string[], now?: () => number}} o
  *   secrets: the gateway's store (unset: one in memory, for this run only); machines: the machines a secret may name
  */
-export function createPluginSecrets({ secrets, activity, machines }) {
+export function createPluginSecrets({ secrets, activity, machines, now = Date.now }) {
   /** @type {import('../../secrets/index.js').SecretStore} */
   let store = secrets ?? new MemorySecretStore();
   /** hash → machine, read from the store once, then kept in step. @type {Map<string, string>|null} */
   let known = null;
+  /** hash → when this run last refreshed its time in the store (ROJO_PLUGIN_SECRET_TOUCH_MINUTES). @type {Map<string, number>} */
+  const touched = new Map();
 
   /** @param {unknown} e */
   function fallBack(e) {
@@ -52,7 +60,8 @@ export function createPluginSecrets({ secrets, activity, machines }) {
 
   /**
    * A new secret for a machine's plugin copy. Only its hash is kept; beyond
-   * ROJO_PLUGIN_SECRETS_PER_MACHINE the oldest go.
+   * ROJO_PLUGIN_SECRETS_PER_MACHINE the least lately used go, except one used
+   * within ROJO_PLUGIN_SECRET_IN_USE_HOURS (a Studio still running that copy).
    * @param {string} machine @returns {Promise<string>} the secret (written into the plugin file, never logged)
    */
   async function issue(machine) {
@@ -67,6 +76,7 @@ export function createPluginSecrets({ secrets, activity, machines }) {
     // Oldest first; the one just written always stays.
     mine.sort((a, b) => (a.name.endsWith(hash) ? 1 : b.name.endsWith(hash) ? -1 : a.at.localeCompare(b.at)));
     for (const old of mine.slice(0, Math.max(0, mine.length - ROJO_PLUGIN_SECRETS_PER_MACHINE))) {
+      if (now() - (Date.parse(old.at) || 0) < ROJO_PLUGIN_SECRET_IN_USE_HOURS * HOUR) continue;
       await store.delete(old.name);
       map.delete(old.name.slice(prefix.length));
     }
@@ -84,7 +94,19 @@ export function createPluginSecrets({ secrets, activity, machines }) {
     const hash = sha256(secret);
     let match = null;
     for (const [kept, machine] of map) if (same(kept, hash)) match = machine;
+    if (match) await touch(match, hash);
     return match && machines().includes(match) ? match : null;
+  }
+
+  /**
+   * A secret in use: its time in the store is set again, at most every ROJO_PLUGIN_SECRET_TOUCH_MINUTES, so issue()
+   * keeps it (ROJO_PLUGIN_SECRET_IN_USE_HOURS). @param {string} machine @param {string} hash
+   */
+  async function touch(machine, hash) {
+    const last = touched.get(hash);
+    if (last !== undefined && now() - last < ROJO_PLUGIN_SECRET_TOUCH_MINUTES * MINUTE) return;
+    touched.set(hash, now());
+    try { await store.set(`${ROJO_PLUGIN_SECRET_PREFIX}${machine}.${hash}`, machine); } catch { /* kept as it was: only its age is not refreshed */ }
   }
 
   /** Every secret of a machine stops working (a machine removed). @param {string} machine */

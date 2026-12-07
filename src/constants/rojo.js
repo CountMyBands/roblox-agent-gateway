@@ -992,6 +992,25 @@ export const ROJO_PLUGIN_SECRET_PREFIX = 'rojo:plugin:';
 export const ROJO_PLUGIN_SECRETS_PER_MACHINE = 2;
 
 /**
+ * A plugin secret used within this many hours is never dropped, whatever ROJO_PLUGIN_SECRETS_PER_MACHINE says (h).
+ *
+ * Why: A Studio that swaps in new builds (ROJO_GATEWAY_PLUGIN_SWAP) stays open across many installs and keeps the secret of the copy it started with; dropping the oldest secrets by issue time alone would refuse it after two more installs. Each secret's time is refreshed when it is used (at most every ROJO_PLUGIN_SECRET_TOUCH_MINUTES), so only the secrets of copies nothing has used for a day go, and only beyond the per-machine count.
+ * v2: none
+ * Learned from: 2026-12-07 plugin self-update: a long-open Studio would be refused after the second gateway update
+ * Applies to: Projects
+ */
+export const ROJO_PLUGIN_SECRET_IN_USE_HOURS = 24;
+
+/**
+ * How often a plugin secret in use has its time refreshed in the secret store (min).
+ *
+ * Why: Every plugin request (a report every few seconds) proves its secret; writing the store on each would be needless work for the OS keychain. Once an hour per secret keeps ROJO_PLUGIN_SECRET_IN_USE_HOURS true with a wide margin.
+ * v2: none
+ * Applies to: Projects
+ */
+export const ROJO_PLUGIN_SECRET_TOUCH_MINUTES = 60;
+
+/**
  * The plugin API answers only requests carrying a valid machine secret.
  *
  * Why: The plugin API is forwarded over SSH to every machine whose Studios may sync, and it took any window id or machine a caller named (review findings G2/N1). With the secret it knows which machine asks, pins the request to that machine, and refuses everything else (one Decision per kind of request). Only while ROJO_PLUGIN_MANAGED: Rojo Multiplex (the fallback) sends no secret.
@@ -1151,6 +1170,16 @@ export const ROJO_GATEWAY_PLUGIN_UPDATES_FILE = 'rojo-plugin-updates.json';
  * Applies to: Projects, Devices
  */
 export const ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS = 30;
+
+/**
+ * A running plugin with the loader swaps in the gateway's new build by itself: no Studio restart, no click.
+ *
+ * Why: the user (2026-12-07): "also please auto update the plugins please". Studio loads a plugin file only at start, and its "Reload plugins on file changed" setting is off by default and out of a plugin's reach (Lua can't read or write it: it needs the RobloxEngine capability), so an install alone never reaches an open Studio. The plugin's entry script is a small loader (plugin/src/Loader.lua) that runs the rest from a tree it can replace: told by its report answer (swap: <build>), it fetches the gateway's build (POST /api/plugin/code, swapModel), deserializes it with SerializationService, keeps its own secret, port and machine, unmounts the old panel and mounts the new one under the same toolbar button. A sync in that window is reconnected at once by the new code (same lease, no Accept click). Never in Play, during a Move here confirm or Rojo's Accept; a swap that fails is reported (swapFailed) and that window falls back to the restart rules (ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS, ROJO_GATEWAY_PLUGIN_RESTART_TEXT). A plugin from before the loader still needs one restart.
+ * v2: none
+ * Learned from: 2026-12-07 the user: auto update the plugins; probes in a test copy: XML models deserialize, required from an unparented or plugin-parented tree, and a toolbar button id can never be created twice in one Studio session (the loader keeps it)
+ * Applies to: Projects, Devices
+ */
+export const ROJO_GATEWAY_PLUGIN_SWAP = true;
 
 /**
  * Test copies and idle windows the gateway opened are restarted to load an updated plugin.

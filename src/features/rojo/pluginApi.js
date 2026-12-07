@@ -341,7 +341,7 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     // The machine its secret names: only a pinned request gets its machine's plugin reinstalled.
     const pinned = body?.pinned === true && typeof body?.machine === 'string' && body.machine ? body.machine : null;
     const plugin = updates
-      ? updates.seen({ machine: pinned, fullId: who.fullId ?? null, version: body?.pluginVersion, build: body?.pluginBuild })
+      ? updates.seen({ machine: pinned, fullId: who.fullId ?? null, version: body?.pluginVersion, build: body?.pluginBuild, swap: body?.swap, swapFailed: body?.swapFailed })
       : { update: Number(body?.pluginVersion) < ROJO_GATEWAY_PLUGIN_VERSION };
     if (updates) void updates.tick();
     const base = { ok: true, studioId: who.fullId ?? null, ...plugin };

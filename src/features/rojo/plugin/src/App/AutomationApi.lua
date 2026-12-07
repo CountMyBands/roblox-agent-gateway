@@ -148,7 +148,8 @@ function AutomationApi.findProject(projects, query: string)
 	return nil, `'{query}' matches more than one project ({list}). Use the folder/name label or the project id.`
 end
 
-function AutomationApi.new(app)
+-- handoff: what the code before it handed over in a swap (App:handoff): the folder keeps its session and stamp.
+function AutomationApi.new(app, handoff)
 	local self = setmetatable({
 		__app = app,
 	}, AutomationApi)
@@ -163,6 +164,13 @@ function AutomationApi.new(app)
 	folder:SetAttribute("AutomationVersion", AUTOMATION_VERSION)
 	folder:SetAttribute("PluginVersion", GatewayConfig.VERSION)
 	folder:SetAttribute("Session", HttpService:GenerateGUID(false))
+	if type(handoff) == "table" and type(handoff.folder) == "table" then
+		for name, value in handoff.folder do
+			if name ~= "AutomationVersion" and name ~= "PluginVersion" then
+				folder:SetAttribute(name, value)
+			end
+		end
+	end
 
 	local function bindFunction(name: string, callback)
 		local bindable = Instance.new("BindableFunction")
@@ -209,6 +217,11 @@ end
 
 function AutomationApi:destroy()
 	self.__folder:Destroy()
+end
+
+-- The folder's attributes (its session, and the window id the gateway stamped), for a swap's handoff.
+function AutomationApi:attributes()
+	return self.__folder:GetAttributes()
 end
 
 function AutomationApi:listProjects()

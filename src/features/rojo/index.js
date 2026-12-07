@@ -34,14 +34,14 @@ import { sshVia } from '../../machines/hosts/common.js';
 import { createPluginApi } from './pluginApi.js';
 import { createPluginSecrets } from './pluginSecrets.js';
 import { besidePort } from '../../core/beside.js';
-import { PLUGIN_BUILD, buildId, pluginModel } from './plugin/model.js';
+import { PLUGIN_BUILD, buildId, pluginModel, swapModel } from './plugin/model.js';
 import { createPluginUpdates } from './pluginUpdates.js';
 import { bundledPlugin, hubAddresses, pluginsFolder, realProcesses, resolveRojoCommand } from './adapters.js';
 import { installOverDeviceLink, installOverSsh, writePluginFiles } from './install.js';
 import {
   ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC, ROJO_CONNECT_CARRY_ON_RESTART, ROJO_CONNECT_CARRY_PLUGIN_WAIT_MS, ROJO_CONNECT_CARRY_RETRY_MS, ROJO_CONNECT_EXCLUSIVE, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_ONE_PER_STUDIO,
   ROJO_CONNECT_START_WAIT_SECONDS, ROJO_CONNECT_TAKEOVER, ROJO_CONNECT_TIMEOUT_MAX_SECONDS, ROJO_CONNECT_TIMEOUT_MIN_SECONDS, ROJO_CONNECT_TIMEOUT_SECONDS,
-  ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES, ROJO_LEASES_FILE, ROJO_LEASES_KEEP_ACROSS_RESTARTS, ROJO_LEASES_SCHEMA_VERSION, ROJO_MANAGER_PORT, ROJO_MANAGER_V3_DEV_PORT,
+  ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES, ROJO_GATEWAY_PLUGIN_SWAP, ROJO_LEASES_FILE, ROJO_LEASES_KEEP_ACROSS_RESTARTS, ROJO_LEASES_SCHEMA_VERSION, ROJO_MANAGER_PORT, ROJO_MANAGER_V3_DEV_PORT,
   ROJO_PLUGIN_FILE_NAME, ROJO_PLUGIN_MANAGED, ROJO_PLUGIN_OLD_WINDOW_SEEN_MS, ROJO_PLUGIN_OLD_WINDOW_SEEN_MS_TEXT, ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT,
   ROJO_PLUGIN_MISSING_TEXT, ROJO_SYNC_PREFER_HUB_WINDOW, ROJO_SYNC_PREFER_HUB_WINDOW_NONE_TEXT, ROJO_SYNC_PREFER_HUB_WINDOW_TEXT, ROJO_REMOTE_HOST_OS, ROJO_START_WAIT_MAX_SECONDS, ROJO_LOG_SYNC_LINES, ROJO_LOG_SYNC_READ_BYTES,
 } from '../../constants/rojo.js';
@@ -263,7 +263,7 @@ export function createFeature(ctx) {
     installMissing: deps.installMissing !== false,
   });
   const plugin = createPluginApi({ activity, router, projects, leases, sync, links, updates, restartWindow: deps.restartUserWindow ?? null, now });
-  const pluginSecrets = createPluginSecrets({ secrets: deps.secrets ?? null, activity, machines: () => [...(router.backends?.keys?.() ?? [])] });
+  const pluginSecrets = createPluginSecrets({ secrets: deps.secrets ?? null, activity, now, machines: () => [...(router.backends?.keys?.() ?? [])] });
 
   // ------------------------------------------------------------ the project functions (plugin API, dashboard)
 
@@ -348,6 +348,20 @@ export function createFeature(ctx) {
     activity.event({ type: 'rojo', machine: remoteId, message: `installed ${what} on '${id}' at ${out.installed}${out.removed.length ? ` (removed ${out.removed.map((f) => f.split(/[\\/]/).pop()).join(', ')})` : ''}` });
     if (ROJO_PLUGIN_MANAGED) updates.recordInstall(remoteId);
     return { installed: out.installed, removed: out.removed, machine: remoteId };
+  }
+
+  /**
+   * The build a running plugin swaps in without a Studio restart (ROJO_GATEWAY_PLUGIN_SWAP, POST /api/plugin/code): the
+   * same file an install writes for that machine, minus the secret (the plugin keeps its own).
+   * @param {string|null} machine @returns {Promise<{model: string}|{error: string, notFound?: boolean}>}
+   */
+  async function pluginCode(machine) {
+    const file = ROJO_PLUGIN_MANAGED ? pluginFileToInstall() : null;
+    if (!ROJO_GATEWAY_PLUGIN_SWAP || !file || !fs.existsSync(file)) return { error: 'This gateway has no plugin build to swap in.', notFound: true };
+    if (!machine) return { error: 'Which machine asks is unknown.', notFound: true };
+    const remote = Boolean(router.backends?.get(machine)?.remote);
+    const port = remote ? ROJO_MANAGER_PORT : (manager?.port() ?? managerPort ?? ROJO_MANAGER_PORT) || ROJO_MANAGER_PORT;
+    return { model: swapModel({ port, machine }, fs.readFileSync(file, 'utf8')) };
   }
 
   /** A project on another machine: that machine must be one Rojo can run on over SSH. @param {string} host @param {*} projectPath @param {boolean} start */
@@ -581,6 +595,7 @@ export function createFeature(ctx) {
       return { ok: true, lines: [] };
     },
     installPlugin,
+    pluginCode,
     /** The picker: the windows a project could sync into. @param {string} id */
     windows(id) {
       if (!byId(id)) return unknown();

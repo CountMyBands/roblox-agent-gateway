@@ -13,6 +13,11 @@
 //             so an install Studio never loads can't loop. Not while the
 //             gateway only watches (router.mode), and only for the gateway's
 //             own plugin (ROJO_PLUGIN_MANAGED). Each install is a Decision.
+//   swap      a plugin with the loader (it reports swap: <loader version>)
+//             is told swap: <build> and swaps the new code in by itself, no
+//             restart (ROJO_GATEWAY_PLUGIN_SWAP, plugin/src/Loader.lua); it is
+//             never restarted for it unless the swap failed (swapFailed: the
+//             build it could not load), and then the rules below apply.
 //   reload    Studio reloads a plugin whose file changed when its "Reload
 //             plugins on file changed" setting is on: a window that reports
 //             the new build within ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS
@@ -33,7 +38,7 @@ import path from 'node:path';
 import {
   ROJO_GATEWAY_PLUGIN_AUTO_UPDATE, ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS, ROJO_GATEWAY_PLUGIN_RESTART_CHECK_SECONDS,
   ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS, ROJO_GATEWAY_PLUGIN_RESTART_QUIET_SECONDS, ROJO_GATEWAY_PLUGIN_RESTART_SKIPS_SYNCS, ROJO_GATEWAY_PLUGIN_RESTART_TEXT,
-  ROJO_GATEWAY_PLUGIN_UPDATES_FILE, ROJO_GATEWAY_PLUGIN_VERSION, ROJO_PLUGIN_MANAGED,
+  ROJO_GATEWAY_PLUGIN_SWAP, ROJO_GATEWAY_PLUGIN_UPDATES_FILE, ROJO_GATEWAY_PLUGIN_VERSION, ROJO_PLUGIN_MANAGED,
 } from '../../constants/rojo.js';
 
 const SECOND = 1000;
@@ -41,8 +46,9 @@ const SCHEMA_VERSION = 1; // not-a-rule: this file's own format
 
 /**
  * @typedef {{build: string|null, version: number, at: number, ok: boolean, error?: string}} MachineRecord  the last install there
- * @typedef {{machine: string, build: string, version: number, lastSeen: number, checkedAt: number, done: boolean, restarted?: boolean, held: string|null}} OldWindow
- *   a window last seen on an older plugin; done: restarted (or given up on); restarted: closed and reopened; held: why it was left for the user (once a Decision)
+ * @typedef {{machine: string, build: string, version: number, lastSeen: number, checkedAt: number, done: boolean, restarted?: boolean, swapping?: boolean, held: string|null}} OldWindow
+ *   a window last seen on an older plugin; done: restarted (or given up on); restarted: closed and reopened; swapping: it was told to swap
+ *   the new code in (never restarted meanwhile); held: why it was left for the user (once a Decision)
  * @typedef {{ok: boolean, restarted?: boolean, wait?: boolean, reason?: string, error?: string, target_studio_id?: string|null, status?: string}} RestartResult
  *   the launch feature's restart: wait (busy, playing, unreachable: try later), else final
  */
@@ -177,12 +183,13 @@ export function createPluginUpdates(o) {
    * One plugin report. machine: the machine its secret names (pinned), else
    * null (nothing is installed for an unpinned request); fullId: its window
    * when the gateway can name it. Answers what the plugin is told: update
-   * (out of date), restart (the new copy is on the machine; this window must
-   * restart to load it) and the text.
-   * @param {{machine: string|null, fullId: string|null, version: *, build: *}} r
-   * @returns {{update: boolean, restart?: true, message?: string}}
+   * (out of date), swap (the build to swap in by itself: a plugin with the loader, ROJO_GATEWAY_PLUGIN_SWAP), restart
+   * (the new copy is on the machine; this window must restart to load it) and the text.
+   * @param {{machine: string|null, fullId: string|null, version: *, build: *, swap?: *, swapFailed?: *}} r  swap: the
+   *   plugin's loader version (absent: a plugin from before it); swapFailed: a build it tried to swap in and could not
+   * @returns {{update: boolean, swap?: string, restart?: true, message?: string}}
    */
-  function seen({ machine, fullId, version, build: reported }) {
+  function seen({ machine, fullId, version, build: reported, swap, swapFailed }) {
     if (!outdated({ version, build: reported })) {
       if (fullId) { windows.delete(fullId); fresh.add(fullId); }
       // Its machine has the current copy (installed by hand, say): nothing to install there.
@@ -193,11 +200,15 @@ export function createPluginUpdates(o) {
     if (machine && ROJO_GATEWAY_PLUGIN_AUTO_UPDATE && ROJO_PLUGIN_MANAGED && full() && build() && router?.backends?.has?.(machine) && !current(machine)) {
       autoInstall(machine, from);
     }
+    // A plugin with the loader swaps the gateway's build in itself, whatever is installed on disk (that is for the next start).
+    const target = build();
+    const swapping = Boolean(ROJO_GATEWAY_PLUGIN_SWAP && machine && target && full() && Number(swap) > 0 && swapFailed !== target);
     if (fullId && machine) {
       const w = windows.get(fullId);
-      if (w) Object.assign(w, { machine, build: from.build, version: from.version, lastSeen: now() });
-      else windows.set(fullId, { machine, build: from.build, version: from.version, lastSeen: now(), checkedAt: 0, done: false, held: null });
+      if (w) Object.assign(w, { machine, build: from.build, version: from.version, lastSeen: now(), swapping });
+      else windows.set(fullId, { machine, build: from.build, version: from.version, lastSeen: now(), checkedAt: 0, done: false, swapping, held: null });
     }
+    if (swapping) return { update: true, swap: /** @type {string} */ (target) };
     if (machine && current(machine) && !installing.has(machine)) return { update: true, restart: true, message: ROJO_GATEWAY_PLUGIN_RESTART_TEXT };
     return { update: true };
   }
@@ -205,7 +216,7 @@ export function createPluginUpdates(o) {
   /** This window still runs an older plugin than the one on its machine (Devices' window row). @param {string} fullId */
   function restartNeeded(fullId) {
     const w = windows.get(fullId);
-    return Boolean(w && !w.restarted && current(w.machine) && !installing.has(w.machine) && isListed(fullId));
+    return Boolean(w && !w.restarted && !w.swapping && current(w.machine) && !installing.has(w.machine) && isListed(fullId));
   }
 
   /**
@@ -222,7 +233,8 @@ export function createPluginUpdates(o) {
       noteOldWindows();
       for (const [fullId, w] of [...windows]) {
         if (!isListed(fullId)) { windows.delete(fullId); continue; }
-        if (w.done || !o.restartWindow || !ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS || !full()) continue;
+        // A window swapping the new code in by itself is never restarted for it (ROJO_GATEWAY_PLUGIN_SWAP).
+        if (w.done || w.swapping || !o.restartWindow || !ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS || !full()) continue;
         if (!current(w.machine) || installing.has(w.machine)) continue;
         const installedAt = /** @type {MachineRecord} */ (machines.get(w.machine)).at;
         if (now() - installedAt < ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS * SECOND) continue;

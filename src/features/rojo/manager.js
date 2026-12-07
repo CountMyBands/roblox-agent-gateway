@@ -61,7 +61,7 @@ export function statusOf(body, ok = OK) {
   return body.status ?? (body.notFound ? NOT_FOUND : body.refused ? FORBIDDEN : BAD);
 }
 
-const PANEL_ROUTES = new Set(['GET /projects', 'HEAD /projects', 'GET /status', 'HEAD /status', 'POST /plugin/projects', 'POST /plugin/report', 'POST /plugin/connect', 'POST /plugin/disconnect', 'POST /plugin/restart']);
+const PANEL_ROUTES = new Set(['GET /projects', 'HEAD /projects', 'GET /status', 'HEAD /status', 'POST /plugin/projects', 'POST /plugin/report', 'POST /plugin/connect', 'POST /plugin/disconnect', 'POST /plugin/restart', 'POST /plugin/code']);
 const START_ROUTE = /^\/projects\/([^/]+)\/start$/;
 
 /**
@@ -102,6 +102,7 @@ const clean = (body) => {
  * @property {(id: string) => *} logs
  * @property {(id: string) => *} clearLogs
  * @property {(o?: {machine?: *}) => Promise<*>} installPlugin  this PC's plugins folder, or another machine's (o.machine)
+ * @property {(machine: string|null) => Promise<{model: string}|{error: string, notFound?: boolean}>} [pluginCode]  the build a running plugin swaps in (swapModel)
  * @property {{report: (body: *) => *, connect: (body: *) => Promise<*>, disconnect: (body: *) => *, projects: (body: *) => *, restart: (body: *) => Promise<*>}} [plugin]  the gateway's own plugin (pluginApi.js)
  * @property {{machineOf: (secret: unknown) => Promise<string|null>}} [pluginSecrets]  the machines' plugin secrets (pluginSecrets.js)
  * @property {() => string|null} [hub]                 the hub's machine id: other machines' plugins get the panel's routes only
@@ -222,6 +223,18 @@ export function pluginRouter({ api, activity }) {
       }
     });
   }
+  // The gateway's build for a running plugin to swap in without a restart (ROJO_GATEWAY_PLUGIN_SWAP): written for the
+  // machine its secret names, with no secret (the plugin keeps its own).
+  router.post('/plugin/code', async (req, res) => {
+    if (!api.pluginCode) { res.status(NOT_FOUND).json({ error: 'Not found' }); return; }
+    try {
+      const out = await api.pluginCode(/** @type {*} */ (req).pluginMachine ?? api.hub?.() ?? null);
+      if ('error' in out) { res.status(statusOf(out)).json(clean(out)); return; }
+      res.type('application/xml').send(out.model);
+    } catch (e) {
+      res.status(FAILED).json({ error: e instanceof Error ? e.message : String(e) });
+    }
+  });
   router.post('/plugin/install', async (req, res) => {
     if (watching(req, res, 'install the Rojo plugin')) return;
     try {

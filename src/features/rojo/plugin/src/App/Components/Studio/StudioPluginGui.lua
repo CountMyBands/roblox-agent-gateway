@@ -10,6 +10,7 @@ local Dictionary = require(Plugin.Dictionary)
 local Theme = require(Plugin.App.Theme)
 
 local StudioPluginContext = require(script.Parent.StudioPluginContext)
+local PluginHost = require(Plugin.PluginHost)
 
 local e = Roact.createElement
 
@@ -38,10 +39,16 @@ function StudioPluginGui:init()
 		minimumSize.Y
 	)
 
-	local pluginGui = self.props.plugin:CreateDockWidgetPluginGui(
-		if self.props.isEphemeral then HttpService:GenerateGUID(false) else self.props.id,
-		dockWidgetPluginGuiInfo
-	)
+	-- A named widget is kept for the session when a loader runs the plugin: a swap keeps it open where it was.
+	local pluginGui, kept
+	if self.props.isEphemeral then
+		pluginGui, kept = self.props.plugin:CreateDockWidgetPluginGui(HttpService:GenerateGUID(false), dockWidgetPluginGuiInfo), false
+	else
+		pluginGui, kept = PluginHost.keep("widget:" .. self.props.id, function()
+			return self.props.plugin:CreateDockWidgetPluginGui(self.props.id, dockWidgetPluginGuiInfo)
+		end)
+	end
+	self.kept = kept
 
 	pluginGui.Name = self.props.id
 	pluginGui.Title = self.props.title
@@ -92,7 +99,9 @@ function StudioPluginGui:didUpdate(lastProps)
 end
 
 function StudioPluginGui:willUnmount()
-	self.pluginGui:Destroy()
+	if not self.kept then
+		self.pluginGui:Destroy()
+	end
 end
 
 local function StudioPluginGuiWrapper(props)
