@@ -5,7 +5,7 @@
 // syncing (red only when broken). Follow docs/DESIGN.md.
 import { h, render, icon, rojoMark, poll, describeError, showToast, notifyShell, machineName, syncDownLoud, syncDownStatus } from '../ui.js';
 import { get, post, del, isHub } from '../api.js';
-import { hostAction, linkText, studioName } from './devices.js';
+import { hostAction, linkText, studioName, syncLink } from './devices.js';
 
 const POLL_MS = 3000;
 const ONLY_HUB = 'Only the hub PC can manage Rojo servers';
@@ -34,9 +34,12 @@ export function projectsModel({ list, map, hub }) {
     const entry = (map?.rojo ?? []).find((/** @type {*} */ r) => r.project === p.id);
     const leaseId = entry?.syncing?.target_studio_id ?? entry?.holder?.studioId ?? entry?.holder?.target_studio_id ?? null;
     // "Syncing" only while a window really is connected (the user 2026-12-06: Hollow read Syncing with no window): not when
-    // the holding window is gone, nor while the sync is marked down; those read grey Not syncing.
-    const holderGone = Boolean(entry?.syncing?.gone || (entry?.holder && entry.holder.goneAt != null));
-    const holderId = leaseId && !holderGone && !entry?.syncDown ? leaseId : null;
+    // the holding window is gone, nor while the sync is marked down, nor while its plugin isn't confirming it
+    // (syncing.connected, 13ee61e); those read grey Not syncing, and a sync just picked reads Connecting.
+    const link = syncLink(entry);
+    const holderGone = link === 'gone';
+    const holderId = leaseId && link === 'connected' && !entry?.syncDown ? leaseId : null;
+    const connecting = Boolean(leaseId && link === 'connecting' && !entry?.syncDown);
     const live = p.state === 'running';
     // missing: its project file on the hub is gone (QA 2026-12-06: ui-lab-sync kept Sync); a server still running keeps its state.
     const state = p.missing && !live && p.state !== 'starting' ? 'missing'
@@ -55,7 +58,8 @@ export function projectsModel({ list, map, hub }) {
       universeId: p.universeId ?? p.universe_id ?? null, gameName: p.gameName ?? p.game_name ?? null,
       places: Array.isArray(p.places) ? p.places : [],
       // A lease whose window is gone reads as a quiet drop too (grey Not syncing), with no Reconnect: nothing to reconnect into.
-      syncDown: entry?.syncDown ?? (leaseId && holderGone ? { studioId: leaseId, label: entry?.syncing?.name ?? entry?.holder?.label ?? null, retrying: false, tries: 0, needed: false, gone: true } : null),
+      connecting,
+      syncDown: entry?.syncDown ?? (leaseId && (holderGone || link === 'unconfirmed') ? { studioId: leaseId, label: entry?.syncing?.name ?? entry?.holder?.label ?? null, retrying: false, tries: 0, needed: false, gone: holderGone } : null),
       lastSyncedAt: p.lastSyncedAt ?? entry?.lastSyncedAt ?? null,
     };
   });
@@ -491,6 +495,7 @@ export async function mount(ctx) {
       : isWarn
         ? h('span', { class: 'pj-row-st warn' }, h('span', { class: 'dot warn' }), syncDownStatus(sd, sdWhere).word)
         : sd && p.state !== 'syncing' ? h('span', { class: 'pj-row-st', 'data-tip': syncDownStatus(sd, sdWhere).tip }, syncDownStatus(sd, sdWhere).word)
+          : p.connecting && p.state === 'running' ? h('span', { class: 'pj-row-st', 'data-tip': 'Waiting for the window to confirm the sync' }, 'Connecting…')
         // Every row says its state on the title bar, grey (the user: Anvil Game and a Lobby showed nothing while others said "Stopped").
         : h('span', { class: 'pj-row-st' }, isSyncing ? 'Syncing' : p.state === 'starting' ? 'Starting' : p.state === 'running' ? 'Running' : p.state === 'missing' ? 'Folder missing' : 'Stopped');
 

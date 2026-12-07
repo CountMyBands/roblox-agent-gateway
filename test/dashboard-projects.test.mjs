@@ -230,3 +230,21 @@ test('Syncing only while a window really is connected: a gone holder or a down s
   assert.equal(by.dig.state, 'running', 'marked down: not syncing');
   assert.equal(by.box.state, 'syncing', 'a live window is');
 });
+
+test('Projects: a lease its plugin is not confirming reads Not syncing with Reconnect; one just picked reads Connecting', () => {
+  const list = [proj('hollow-game', 'win', 'running'), proj('dig', 'win', 'running')];
+  const map = {
+    ...MAP,
+    rojo: [
+      { project: 'hollow-game', host: 'win', syncing: { target_studio_id: 'igloo:late', name: 'its too soon for that', connected: false, since: new Date(Date.now() - 600000).toISOString() } },
+      { project: 'dig', host: 'win', syncing: { target_studio_id: 'win:harbor', name: 'Hollow Game', connected: false, since: new Date().toISOString() } },
+    ],
+  };
+  const by = Object.fromEntries(P.projectsModel({ list, map, hub: true }).machines[0].projects.map((p) => [p.id, p]));
+  assert.equal(by['hollow-game'].state, 'running');
+  assert.equal(by['hollow-game'].syncDown.gone, false, 'its window is still there: Reconnect offered');
+  assert.equal(by['hollow-game'].syncDown.label, 'its too soon for that');
+  assert.equal(by.dig.state, 'running');
+  assert.equal(by.dig.connecting, true);
+  assert.equal(by.dig.syncDown, null);
+});

@@ -151,7 +151,7 @@ test('the model: hub first; each machine\'s Rojo projects, Studio windows and te
 
   assert.equal(m.columns[2].state.error.word, 'Signed out');
   assert.match(m.columns[3].state.error.word, /^Unreachable · /);
-  assert.deepEqual(m.syncs, [{ project: 'hollow-game', from: 'hollow-game', to: 'win:harbor', host: 'win' }], 'one exclusive wire, none for the idle project');
+  assert.deepEqual(m.syncs, [{ project: 'hollow-game', from: 'hollow-game', to: 'win:harbor', host: 'win', link: 'connected' }], 'one exclusive wire, none for the idle project');
 });
 
 test('the model: every project running Rojo shows on the map (the user); stopped projects stay folded in hidden', () => {
@@ -994,4 +994,17 @@ test('syncRoute: next-door cards get a short curve; a card in between makes the 
   const back = D.syncRoute(row(704, 240), row(0, 260), cards);
   assert.equal(back.detour, true);
   assert.equal(back.right, false);
+});
+
+test('syncing.connected (13ee61e): Syncing only when the plugin confirms it; Connecting right after a pick; else Not syncing', () => {
+  const NOW = Date.parse('2026-12-07T01:00:00Z');
+  const iso = (msAgo) => new Date(NOW - msAgo).toISOString();
+  const entry = (syncing) => ({ project: 'hollow-game', host: 'win', syncing: { target_studio_id: 'win:harbor', name: 'Hollow Game', ...syncing } });
+  assert.equal(D.syncLink(null, NOW), null);
+  assert.equal(D.syncLink({ project: 'x' }, NOW), null);
+  assert.equal(D.syncLink(entry({ connected: true, since: iso(600000) }), NOW), 'connected');
+  assert.equal(D.syncLink(entry({ since: iso(600000) }), NOW), 'connected', 'a gateway without the field is trusted');
+  assert.equal(D.syncLink(entry({ connected: false, since: iso(3000) }), NOW), 'connecting');
+  assert.equal(D.syncLink(entry({ connected: false, since: iso(D.SYNC_CONNECT_GRACE_MS + 1000) }), NOW), 'unconfirmed');
+  assert.equal(D.syncLink(entry({ connected: true, gone: true }), NOW), 'gone');
 });

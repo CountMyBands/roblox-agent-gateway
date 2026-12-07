@@ -398,6 +398,26 @@ function refCopyId(c) {
  * the Rojo syncs (folder row → its one holding window).
  * @param {*} map the /api/devices-map answer @param {number} [now]
  */
+/** How long a freshly picked sync reads "Connecting" before an unconfirmed one reads "Not syncing" (syncLink). */
+export const SYNC_CONNECT_GRACE_MS = 20000;
+
+/**
+ * Is a project's sync really live (the user 2026-12-06: "Syncing" only while a window is connected)? From its map entry:
+ * 'connected' when the holder's plugin confirmed it lately (syncing.connected, 13ee61e; a gateway without the field is
+ * trusted), 'connecting' for a lease picked under SYNC_CONNECT_GRACE_MS ago, 'unconfirmed' after that, 'gone' when
+ * the holder's window is gone; null with no lease.
+ * @param {*} r a /api/devices-map rojo entry @param {number} [now] @returns {'connected'|'connecting'|'unconfirmed'|'gone'|null}
+ */
+export function syncLink(r, now = Date.now()) {
+  const lease = r?.syncing ?? r?.holder ?? null;
+  if (!lease) return null;
+  if (r.syncing?.gone || (r.holder && r.holder.goneAt != null)) return 'gone';
+  if (!r.syncing || r.syncing.connected !== false) return 'connected';
+  const raw = r.syncing.since ?? r.holder?.since;
+  const since = typeof raw === 'number' ? raw : Date.parse(raw ?? '');
+  return Number.isFinite(since) && now - since < SYNC_CONNECT_GRACE_MS ? 'connecting' : 'unconfirmed';
+}
+
 export function buildModel(map, now = Date.now()) {
   const studios = new Map((map.studios ?? []).map((s) => [s.id, s]));
   const rojo = map.rojo ?? [];
@@ -507,7 +527,9 @@ export function buildModel(map, now = Date.now()) {
         const status = r.state === 'error' ? { word: 'Failed', tip: 'This Rojo server stopped with an error', tone: 'crit' }
           : sd ? syncDownStatus(sd, sd.label || sd.studioId)
             : !running ? { word: r.state === 'starting' ? 'Starting' : 'Stopped', tip: r.state === 'starting' ? 'The Rojo server is starting' : 'The Rojo server is not running', tone: 'idle' }
-              : holder ? { word: '', tip: '', tone: 'use' } : { ...STATUS.idle, tip: 'Serving, no window syncs it', tone: 'idle' };
+              : holder && syncLink(r, now) === 'connecting' ? { word: 'Connecting', tip: 'Waiting for the window to confirm the sync', tone: 'idle' }
+                : holder && syncLink(r, now) !== 'connected' ? { word: 'Not syncing', tip: 'The window is not confirming this sync', tone: 'idle' }
+                  : holder ? { word: '', tip: '', tone: 'use' } : { ...STATUS.idle, tip: 'Serving, no window syncs it', tone: 'idle' };
         g.rows.push({ kind: 'rojo', id: r.project, name: r.name || r.project, port: r.port, state: r.state, status, holder, syncDown: sd, holderLabel: holder ? `${labelOf(holder.slice(0, holder.indexOf(':')))} · ${studioName({ target_studio_id: holder, name: r.syncing?.name }, studios.get(holder), map)}` : null });
         if (holder || sd) g.active = true;
         // Its holder right below it, when the holder is in this group (a short straight sync wire).
@@ -615,7 +637,7 @@ export function buildModel(map, now = Date.now()) {
       laptop: /macbook|laptop/i.test(m.label || ''),
     };
   });
-  const syncs = rojo.filter((r) => r.host && holderOf(r)).map((r) => ({ project: r.project, from: r.project, to: holderOf(r), host: r.host }));
+  const syncs = rojo.filter((r) => r.host && holderOf(r)).map((r) => ({ project: r.project, from: r.project, to: holderOf(r), host: r.host, link: syncLink(r, now) }));
   return { columns, syncs, gateway: map.gateway ?? {}, hub: map.hub };
 }
 
@@ -1632,11 +1654,13 @@ export async function mount(ctx) {
         wires.append(svg('circle', { cx: x1, cy: y1, r: 3.2, class: `rojo-f${hi ? ' hi' : ''}` }));
         wires.append(svg('path', { class: `rojo-f${hi ? ' hi' : ''}`, d: right ? `M ${x2} ${y2} l -7.2 -4.2 v 8.4 z` : `M ${x2} ${y2} l 7.2 -4.2 v 8.4 z` }));
       }
-      wires.append(svg('path', { class: `rojo${hi ? ' hi' : ''}`, d }));
+      // A lease its window isn't confirming draws dashed (syncLink): pointed there, not syncing.
+      const live = !s.link || s.link === 'connected';
+      wires.append(svg('path', { class: `rojo${hi ? ' hi' : ''}${live ? '' : ' pend'}`, d }));
       // Its chip: a round grey R on its own arrow ("Syncing" in its tooltip), small enough for the gap between cards.
       const el = h('button', {
         class: `dv-lk rojo dot${hi ? ' hi' : ''}`, style: { left: `${mx}px`, top: `${my}px` },
-        'data-tip': 'Syncing · click to manage', 'aria-label': 'Syncing',
+        'data-tip': live ? 'Syncing · click to manage' : s.link === 'connecting' ? 'Connecting · click to manage' : 'Not syncing · click to manage', 'aria-label': live ? 'Syncing' : 'Not syncing',
         onclick: (e) => { e.stopPropagation(); selectThing('rojo', s.project); },
       }, rojoMark(12));
       pills.append(el);

@@ -124,6 +124,8 @@
 .dv-wires .rojo { stroke: var(--ink-2); stroke-width: 1.8; opacity: .78; }
 .dv-wires .rojo-f { fill: var(--ink-2); stroke: none; opacity: .82; }
 .dv-wires .rojo.hi { stroke: var(--accent); stroke-width: 2.2; opacity: 1; }
+/* A lease its window isn't confirming (syncLink): dashed and faint, not a live sync. */
+.dv-wires .rojo.pend { stroke-dasharray: 4 4; opacity: .5; }
 .dv-wires .rojo-f.hi { fill: var(--accent); opacity: 1; }
 
 /* link pills */
