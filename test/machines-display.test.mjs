@@ -25,7 +25,39 @@ test('parseDisplayScan: the newest display line across every log wins, with the 
   const scan = parseDisplayScan(['STUDIOS 2', 'LOG a_last.log', line(5_000, OFF), 'LOG b_last.log', line(1_000, ON), 'LOG c_last.log', 'GATEWAY_JSON:true'].join('\r\n'));
   assert.equal(scan.studios, 2);
   assert.deepEqual(scan.last, { at: T0 + 5_000, on: false });
-  assert.deepEqual(parseDisplayScan('STUDIOS 0\nLOG a_last.log\n'), { studios: 0, last: null });
+  assert.deepEqual(parseDisplayScan('STUDIOS 0\nLOG a_last.log\n'), { studios: 0, last: null, monitors: [] });
+});
+
+test('MACHINES_DISPLAY_FROM_WINDOWS: Windows\' own monitor state comes before Studio\'s last line, either way', () => {
+  const scan = (/** @type {string[]} */ monitors, /** @type {string} */ studio) => displayStateFrom(parseDisplayScan(['STUDIOS 0', ...monitors, 'LOG a_last.log', studio].join('\r\n')));
+  // home 2026-12-07: Studio's last line said off, and so did Windows (Availability 8, Off Line).
+  assert.deepEqual(scan(['MONITOR 8 DISPLAY\\VIZ0043\\5&22865EC3&0&UID4352'], line(0, OFF)), { state: 'asleep', at: null, via: 'windows' });
+  // The screen woken with no Studio open: Studio's old "off" no longer holds it.
+  assert.deepEqual(scan(['MONITOR 3 DISPLAY\\VIZ0043\\5&22865EC3&0&UID4352'], line(0, OFF)), { state: 'awake', at: null, via: 'windows' });
+  // Any monitor on is enough; every one must be off or in power save for asleep.
+  assert.equal(scan(['MONITOR 8 DISPLAY\\A\\1', 'MONITOR 3 DISPLAY\\B\\2'], line(0, OFF)).state, 'awake');
+  assert.equal(scan(['MONITOR 8 DISPLAY\\A\\1', 'MONITOR 15 DISPLAY\\B\\2'], line(0, ON)).state, 'asleep');
+  // Windows saying neither (no monitor listed, no value, or another value): Studio's line decides.
+  assert.deepEqual(scan([], line(0, OFF)), { state: 'asleep', at: T0, via: 'studio' });
+  assert.deepEqual(scan(['MONITOR  DISPLAY\\A\\1'], line(0, ON)), { state: 'awake', at: T0, via: 'studio' });
+  assert.deepEqual(scan(['MONITOR 2 DISPLAY\\A\\1'], line(0, OFF)), { state: 'asleep', at: T0, via: 'studio' });
+  assert.equal(scan(['MONITOR 2 DISPLAY\\A\\1'], '').state, 'unknown');
+});
+
+test('MACHINES_DISPLAY_FROM_WINDOWS: a machine held asleep is let go at the next read once Windows says a monitor is on, with no Studio open', async () => {
+  const w = world();
+  w.scans.home = ['STUDIOS 0', 'MONITOR 8 DISPLAY\\A\\1', 'LOG x_last.log', line(0, OFF)].join('\n');
+  w.scans.edu = ['STUDIOS 0', 'MONITOR 3 DISPLAY\\B\\2'].join('\n');
+  await w.displays.tick();
+  assert.equal(w.displays.isAsleep('home'), true);
+  assert.equal(w.displays.isAsleep('edu'), false);
+  assert.match(String(decisions(w.activity, 'machines.MACHINES_DISPLAY_ASLEEP_SKIPS')[0]?.summary), /Windows says every monitor is off/);
+  w.scans.home = ['STUDIOS 0', 'MONITOR 3 DISPLAY\\A\\1', 'LOG x_last.log', line(0, OFF)].join('\n');
+  w.advance(60_000);
+  await w.displays.tick();
+  assert.equal(w.displays.isAsleep('home'), false);
+  assert.equal(w.displays.noteOf('home'), null);
+  assert.ok(w.activity.list().some((e) => /home''s display is on again \(Windows says a monitor is on\)/.test(String(/** @type {*} */ (e).message ?? ''))));
 });
 
 test('displayStateFrom: the newest line stands, even hours later with no Studio running (nothing could have seen it wake)', () => {
@@ -155,7 +187,9 @@ test("the Windows read only reads: the Studio count first, each log's last displ
   const script = psDisplayScan();
   assert.match(script, /STUDIOS/);
   assert.match(script, /onMonitorO\(ff\|n\)/);
-  assert.doesNotMatch(script, /Add-Type|Set-Content|Remove-Item|New-Item|powercfg/);
+  // MACHINES_DISPLAY_FROM_WINDOWS: each real monitor's power state, read only (no Add-Type, no P/Invoke).
+  assert.match(script, /Get-CimInstance Win32_DesktopMonitor\|\?\{\$_\.PNPDeviceID -like 'DISPLAY\\\*'\}/);
+  assert.doesNotMatch(script, /Add-Type|DllImport|Set-Content|Remove-Item|New-Item|powercfg|Invoke-CimMethod|Set-CimInstance/);
 });
 
 /** A gateway whose home logged its display off hours ago and has no Studio open now (21:44Z, 2026-12-07). @param {*} t @param {(m: string) => FakePlaceHost} [made] */

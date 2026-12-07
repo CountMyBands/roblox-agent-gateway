@@ -1,17 +1,20 @@
 // @ts-check
-// Each Windows playtest machine's display: asleep or awake, from Studio's own log lines (MACHINES_DISPLAY_ASLEEP_SKIPS).
+// Each Windows playtest machine's display: asleep or awake, from Windows itself (MACHINES_DISPLAY_FROM_WINDOWS), else
+// from Studio's own log lines (MACHINES_DISPLAY_ASLEEP_SKIPS).
 // A machine whose display is asleep takes no new test copies, and Devices shows a grey note.
 //
 // A sleeping display slows Studio's Play (home: about 65 Hz instead of 240-300 Hz, characters that never moved,
 // screen_capture timeouts that restarted the machine). Every Studio on Windows logs "onMonitorOff" / "onMonitorOn" when
 // the display changes, and the state when it starts, so the newest such line across the machine's newest logs says
-// how it is now. With no Studio running nothing logs a change, so the last line stands.
+// how it is now. With no Studio running nothing logs a change, so Windows' own answer comes first: each real monitor's
+// power state (Win32_DesktopMonitor.Availability), read in the same scan. Studio's last line decides only when Windows
+// gives neither on nor off.
 //
 // Fail closed (MACHINES_DISPLAY_UNREAD_TAKES_NONE): a Windows playtest machine not read yet (the gateway just started,
 // its link just came back), or whose read failed or timed out, takes no new copies until a read says. A Mac's Studio
 // logs no display lines, so a Mac is never held here.
 import {
-  MACHINES_DISPLAY_ASLEEP_NOTE, MACHINES_DISPLAY_ASLEEP_SKIPS, MACHINES_DISPLAY_CHECK_EVERY_MS, MACHINES_DISPLAY_PATTERN_OFF, MACHINES_DISPLAY_PATTERN_ON,
+  MACHINES_DISPLAY_ASLEEP_NOTE, MACHINES_DISPLAY_ASLEEP_SKIPS, MACHINES_DISPLAY_AVAILABILITY_OFF, MACHINES_DISPLAY_AVAILABILITY_ON, MACHINES_DISPLAY_FROM_WINDOWS, MACHINES_DISPLAY_CHECK_EVERY_MS, MACHINES_DISPLAY_PATTERN_OFF, MACHINES_DISPLAY_PATTERN_ON,
   MACHINES_DISPLAY_RETRY_MS, MACHINES_DISPLAY_SCAN_TIMEOUT_MS, MACHINES_DISPLAY_UNREAD_NOTE, MACHINES_DISPLAY_UNREAD_TAKES_NONE,
 } from '../constants/machines.js';
 import { SIGN_IN_PATTERNS_LINE_TIME } from '../constants/signIn.js';
@@ -19,8 +22,8 @@ import { SIGN_IN_PATTERNS_LINE_TIME } from '../constants/signIn.js';
 /**
  * @typedef {import('../core/activity.js').Activity} Activity
  * @typedef {import('./placeHost.js').PlaceHost & {scanDisplay?: () => Promise<string>}} DisplayHost
- * @typedef {{studios: number|null, last: {at: number, on: boolean}|null}} DisplayScan
- * @typedef {'asleep'|'awake'|'unknown'|'unread'} DisplayWord  unknown: read, but no Studio there ever logged it; unread: the read failed
+ * @typedef {{studios: number|null, last: {at: number, on: boolean}|null, monitors: {availability: number, id: string}[]}} DisplayScan
+ * @typedef {'asleep'|'awake'|'unknown'|'unread'} DisplayWord  unknown: read, but neither Windows nor any Studio there said; unread: the read failed
  * @typedef {{state: DisplayWord, at: number|null, since: number, checkedAt: number, error?: string}} DisplayState
  */
 
@@ -29,8 +32,8 @@ const ON = new RegExp(MACHINES_DISPLAY_PATTERN_ON);
 const LINE_TIME = new RegExp(SIGN_IN_PATTERNS_LINE_TIME);
 
 /**
- * A host's display scan (`STUDIOS <n>`, then `LOG <name>` and its last display line per log) as the Studio count and
- * the newest display line across the logs.
+ * A host's display scan (`STUDIOS <n>`, `MONITOR <availability> <id>` per real monitor, then `LOG <name>` and its last
+ * display line per log) as the Studio count, the monitors and the newest display line across the logs.
  * @param {string} stdout @returns {DisplayScan}
  */
 export function parseDisplayScan(stdout) {
@@ -38,26 +41,44 @@ export function parseDisplayScan(stdout) {
   let studios = null;
   /** @type {{at: number, on: boolean}|null} */
   let last = null;
+  /** @type {{availability: number, id: string}[]} */
+  const monitors = [];
   for (const raw of String(stdout ?? '').split(/\r?\n/)) {
     const line = raw.trim();
     const count = /^STUDIOS\s+(\d+)$/.exec(line);
     if (count) { studios = Number(count[1]); continue; }
+    const monitor = /^MONITOR\s+(\d*)\s*(.*)$/.exec(line);
+    if (monitor) { if (monitor[1]) monitors.push({ availability: Number(monitor[1]), id: monitor[2] }); continue; }
     const on = ON.test(line);
     if (!on && !OFF.test(line)) continue;
     const at = Date.parse(LINE_TIME.exec(line)?.[1] ?? '');
     if (Number.isFinite(at) && (!last || at > last.at)) last = { at, on };
   }
-  return { studios, last };
+  return { studios, last, monitors };
 }
 
 /**
- * What a scan says: the newest line stands, whether or not a Studio still runs (nothing else could have seen it wake).
- * unknown: no Studio there logged the display at all.
- * @param {DisplayScan} scan @returns {{state: 'asleep'|'awake'|'unknown', at: number|null}}
+ * What Windows says (MACHINES_DISPLAY_FROM_WINDOWS): 'awake' when any real monitor is on, 'asleep' when every one is
+ * off or in power save, else null (none listed, or a state that says neither).
+ * @param {DisplayScan} scan @returns {'asleep'|'awake'|null}
+ */
+export function windowsSays(scan) {
+  if (!MACHINES_DISPLAY_FROM_WINDOWS || !scan.monitors?.length) return null;
+  if (scan.monitors.some((m) => MACHINES_DISPLAY_AVAILABILITY_ON.includes(m.availability))) return 'awake';
+  if (scan.monitors.every((m) => MACHINES_DISPLAY_AVAILABILITY_OFF.includes(m.availability))) return 'asleep';
+  return null;
+}
+
+/**
+ * What a scan says: Windows' own answer first; else the newest Studio line stands, whether or not a Studio still runs.
+ * unknown: neither Windows nor any Studio there said. via: who said it.
+ * @param {DisplayScan} scan @returns {{state: 'asleep'|'awake'|'unknown', at: number|null, via: 'windows'|'studio'|null}}
  */
 export function displayStateFrom(scan) {
-  if (!scan.last) return { state: 'unknown', at: null };
-  return { state: scan.last.on ? 'awake' : 'asleep', at: scan.last.at };
+  const windows = windowsSays(scan);
+  if (windows) return { state: windows, at: null, via: 'windows' };
+  if (!scan.last) return { state: 'unknown', at: null, via: null };
+  return { state: scan.last.on ? 'awake' : 'asleep', at: scan.last.at, via: 'studio' };
 }
 
 export class Displays {
@@ -175,7 +196,7 @@ export class Displays {
     return next;
   }
 
-  /** @param {string} machine @param {{state: 'asleep'|'awake'|'unknown', at: number|null}} found */
+  /** @param {string} machine @param {{state: 'asleep'|'awake'|'unknown', at: number|null, via?: 'windows'|'studio'|null}} found */
   #record(machine, found) {
     if (this.stopped) return this.states.get(machine) ?? null;
     const previous = this.states.get(machine) ?? null;
@@ -188,12 +209,12 @@ export class Displays {
     if (is && !was && MACHINES_DISPLAY_ASLEEP_SKIPS) {
       this.activity.decide({
         constant: 'machines.MACHINES_DISPLAY_ASLEEP_SKIPS', action: 'skip', machine,
-        summary: `'${machine}''s display is asleep (Studio logged it at ${new Date(found.at ?? now).toISOString()}): new test copies go to other machines until it wakes`,
-        detail: { machine, since: new Date(found.at ?? now).toISOString() },
+        summary: `'${machine}''s display is asleep (${found.via === 'windows' ? 'Windows says every monitor is off' : `Studio logged it at ${new Date(found.at ?? now).toISOString()}`}): new test copies go to other machines until it wakes`,
+        detail: { machine, since: new Date(found.at ?? now).toISOString(), via: found.via ?? 'studio' },
       });
       this.changed();
     } else if (was && !is) {
-      this.activity.event({ type: 'machine', machine, message: `'${machine}''s display is on again: it takes test copies again` });
+      this.activity.event({ type: 'machine', machine, message: `'${machine}''s display is on again${found.via === 'windows' ? ' (Windows says a monitor is on)' : ''}: it takes test copies again` });
       this.changed();
     } else if (!previous || previous.state === 'unread') {
       // Read at last: a run waiting in line while it was held looks again.

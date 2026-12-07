@@ -38,7 +38,7 @@ import {
   SIGN_IN_LOGS_TO_SCAN, SIGN_IN_PATTERNS_DIALOG, SIGN_IN_PATTERNS_SUCCESS,
 } from '../../constants/signIn.js';
 import { TEST_COPIES_DELIVER_STALL_MS, TEST_COPIES_DELIVER_TIMEOUT_MS, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS, TEST_COPIES_MACHINE_FOLDER_WINDOWS } from '../../constants/testCopies.js';
-import { MACHINES_DISPLAY_LOGS_TO_SCAN, MACHINES_DISPLAY_PATTERN_OFF, MACHINES_DISPLAY_PATTERN_ON } from '../../constants/machines.js';
+import { MACHINES_DISPLAY_LOGS_TO_SCAN, MACHINES_DISPLAY_MONITOR_IDS, MACHINES_DISPLAY_PATTERN_OFF, MACHINES_DISPLAY_PATTERN_ON } from '../../constants/machines.js';
 import {
   MARK, base64Lines, below, captureSegments, checkLaunchFile, checkPid, checkPlaceName, checkUserId, commands, encodePowerShell, extractResult,
   placeFromCommandLine, protocolLaunch, psDecode, readLocalAccount, saidTrue, sshVia, userIdIn, writeLocalSettings, writtenPlace,
@@ -289,11 +289,14 @@ Select-String -LiteralPath $_.FullName -Pattern '${psLiteral(SIGN_IN_EVENTS)}'|S
 '${MARK}true'`;
 
 /**
- * MACHINES_DISPLAY_ASLEEP_SKIPS: how many Studios run (`STUDIOS <n>`), then each newest log's last display line, as
- * `LOG <name>` and the line (features read it with machines/display.js parseDisplayScan).
+ * MACHINES_DISPLAY_ASLEEP_SKIPS: how many Studios run (`STUDIOS <n>`), each real monitor's power state as Windows
+ * reports it (`MONITOR <Win32_DesktopMonitor.Availability> <PNPDeviceID>`, MACHINES_DISPLAY_FROM_WINDOWS; a read-only
+ * CIM query), then each newest log's last display line, as `LOG <name>` and the line (features read it with
+ * machines/display.js parseDisplayScan).
  */
 export const psDisplayScan = () => `$ErrorActionPreference='SilentlyContinue'
 'STUDIOS '+@(Get-Process ${STUDIO_PROCESS}).Count
+Get-CimInstance Win32_DesktopMonitor|?{$_.PNPDeviceID -like '${psLiteral(MACHINES_DISPLAY_MONITOR_IDS)}'}|%{'MONITOR '+$_.Availability+' '+$_.PNPDeviceID}
 $d=Join-Path $env:LOCALAPPDATA '${psLiteral(LOGS_BELOW)}'
 Get-ChildItem -LiteralPath $d -File|?{$_.Name -match '${psLiteral(STUDIO_HOST_SIGN_IN_LOG_NAME)}'}|Sort-Object LastWriteTime -Descending|Select-Object -First ${MACHINES_DISPLAY_LOGS_TO_SCAN}|%{
 'LOG '+$_.Name
