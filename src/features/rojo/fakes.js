@@ -362,8 +362,12 @@ export class FakePluginStudios {
     };
   }
 
-  /** @param {string} fullId @param {string} name @param {Record<string, *>} args */
-  #call(fullId, name, args) {
+  /**
+   * A window's connect waits for w.hold (a promise) when set, then answers w.connectError (a Studio error) when set,
+   * as a slow connect that ends with a transient error does.
+   * @param {string} fullId @param {string} name @param {Record<string, *>} args
+   */
+  async #call(fullId, name, args) {
     const text = (/** @type {string} */ t, isError = false) => ({ content: [{ type: 'text', text: t }], isError });
     if (name !== 'execute_luau') return text(`no tool ${name}`, true);
     const w = this.windows.get(fullId);
@@ -379,6 +383,8 @@ export class FakePluginStudios {
     if (w.plugin === 'missing') return text(`ROJO_ERROR: ${JSON.parse(/"ROJO_ERROR: " \.\. ("(?:\\.|[^"\\])*")/.exec(code)?.[1] ?? '""')}`);
     const version = w.plugin === 'old' ? 1 : 2; // not-a-rule: fake plugin automation version
     if (action === 'connect') {
+      if (w.hold) await w.hold;
+      if (w.connectError) return text(w.connectError, true);
       if (w.plugin === 'old') return text(`ROJO_ERROR: ${JSON.parse(/error\(("(?:\\.|[^"\\])*"), 0\)/.exec(code)?.[1] ?? '""')}`);
       w.connected = project ? JSON.parse(project) : null;
       return text(JSON.stringify({ connected: true, projectId: w.connected, pluginVersion: version }));

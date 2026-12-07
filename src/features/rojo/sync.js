@@ -359,6 +359,10 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
    * again shortly (ROJO_SYNC_REATTACH_WAIT_FOR_EDIT). @param {Target} target @param {Project} project @param {*} d
    */
   async function reattach(target, project, d) {
+    // The sync came back while this try was on its way (its plugin reported it): the try's own answer no longer says
+    // anything, so a late failure is not logged as one (a second user's Hollow Game logged "failed (try 1 of N)" a second after
+    // "is back").
+    const settled = () => downs.get(project.id) !== d;
     reattaching.add(target.fullId);
     if (await inPlay(target.fullId)) {
       d.tries -= 1;
@@ -378,10 +382,12 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
       d.waitingPlay = false;
       activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${d.label ?? target.fullId} is back in Edit: reconnecting ${project.name}` });
     }
+    if (settled()) { reattaching.delete(target.fullId); return; }
     expectSync(target.fullId);
     try {
       // The same readiness connect() needs: who may sync there (a pick-only machine: as the user's pick), and the link.
       const no = accessRefusal(project, target, { picked: d.userPick === true });
+      if (no && settled()) return;
       if (no) {
         activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `reconnecting ${project.name} in ${d.label ?? target.fullId} failed (try ${d.tries} of ${ROJO_SYNC_REATTACH_TRIES}): ${no.agentText ?? no.summary}` });
         return;
@@ -389,6 +395,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
       const choice = linkFor(project, target.machine);
       if (deps.links && choice.link && choice.link !== 'thisPC') {
         const ready = await deps.links.prepare({ project, machine: target.machine, choice: /** @type {*} */ (choice), entries: leases.list() });
+        if (ready.error && settled()) return;
         if (ready.error) {
           activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `reconnecting ${project.name} in ${d.label ?? target.fullId} failed (try ${d.tries} of ${ROJO_SYNC_REATTACH_TRIES}): ${ready.error}` });
           return;
@@ -397,10 +404,12 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
       const pub = projects.publicProject(project);
       const run = await send(target.fullId, 'connect', { project: project.id, timeoutSeconds: ROJO_CONNECT_TIMEOUT_SECONDS, host: pub.host, port: pub.port });
       const ok = !run.error && syncs(run.report, project.id);
+      if (!ok && settled()) return;
       activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: ok ? `reconnected ${project.name} in ${d.label ?? target.fullId} (try ${d.tries})` : `reconnecting ${project.name} in ${d.label ?? target.fullId} failed (try ${d.tries} of ${ROJO_SYNC_REATTACH_TRIES}): ${run.error ?? run.report?.status ?? 'no answer'}` });
       // Not back() yet: the plugin's next report saying it syncs is what counts (a "connected" it never confirms
       // must not reset the tries).
     } catch (e) {
+      if (settled()) return;
       activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `reconnecting ${project.name} failed (try ${d.tries}): ${e instanceof Error ? e.message : e}` });
     } finally {
       reattaching.delete(target.fullId);

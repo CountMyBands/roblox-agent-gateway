@@ -183,6 +183,33 @@ test('a drop the gateway will not reconnect (a pick-only machine) is quiet: sync
   assert.equal(alerts().length, 1, 'one Decision, not one per copy');
 });
 
+test('a reconnect try still on its way when the sync comes back is not logged as a failure (Hollow Game on igloo, 15:34Z 2026-12-07)', async (t) => {
+  const w = await world(t);
+  assert.equal((await w.report(true)).action, 'keep');
+  const before = w.connects();
+  /** @type {() => void} */
+  let release = () => {};
+  w.win.hold = new Promise((r) => { release = () => r(undefined); });
+  w.win.connectError = 'Target is not reachable (DMN_ID_EDIT)';
+  w.win.connected = null;
+  assert.equal((await w.report(false)).action, 'keep');
+  assert.equal(w.connects(), before + 1, 'one reconnect try, its connect still on its way');
+  // The plugin syncs again by itself before that connect answers.
+  w.win.connected = w.jb.id;
+  await w.report(true);
+  assert.equal(w.entry().syncDown, null, 'back before the try answered');
+  release();
+  await settle();
+  const failed = w.activity.list().filter((e) => /reconnecting Jungle Base .*failed/.test(e.message ?? ''));
+  assert.deepEqual(failed.map((e) => e.message), [], 'no false "failed (try 1 of N)"');
+  assert.equal(w.entry().syncDown, null);
+  assert.equal(w.feature.leases.holderOf(w.jb.id)?.studioId, 'win:jb');
+  // No other try is sent once it is back.
+  w.clock.advance(ROJO_SYNC_REATTACH_EVERY_MS * 2);
+  await w.report(true);
+  assert.equal(w.connects(), before + 1);
+});
+
 test("ROJO_SYNC_REATTACH_WAIT_FOR_EDIT: a sync that drops while its window is in Play keeps its lease, spends no try, and is reconnected once the window is back in Edit (Jungle Base, 00:27Z update, 2026-12-07)", async (t) => {
   const w = await world(t);
   assert.equal((await w.report(true)).action, 'keep');
