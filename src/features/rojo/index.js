@@ -43,8 +43,10 @@ import {
   ROJO_CONNECT_START_WAIT_SECONDS, ROJO_CONNECT_TAKEOVER, ROJO_CONNECT_TIMEOUT_MAX_SECONDS, ROJO_CONNECT_TIMEOUT_MIN_SECONDS, ROJO_CONNECT_TIMEOUT_SECONDS,
   ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES, ROJO_LEASES_FILE, ROJO_LEASES_KEEP_ACROSS_RESTARTS, ROJO_LEASES_SCHEMA_VERSION, ROJO_MANAGER_PORT, ROJO_MANAGER_V3_DEV_PORT,
   ROJO_PLUGIN_FILE_NAME, ROJO_PLUGIN_MANAGED, ROJO_PLUGIN_OLD_WINDOW_SEEN_MS, ROJO_PLUGIN_OLD_WINDOW_SEEN_MS_TEXT, ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT,
-  ROJO_PLUGIN_MISSING_TEXT, ROJO_REMOTE_HOST_OS, ROJO_START_WAIT_MAX_SECONDS,
+  ROJO_PLUGIN_MISSING_TEXT, ROJO_REMOTE_HOST_OS, ROJO_START_WAIT_MAX_SECONDS, ROJO_LOG_SYNC_LINES, ROJO_LOG_SYNC_READ_BYTES,
 } from '../../constants/rojo.js';
+import { DATA_LOGS_ROJO_SYNC_FILE } from '../../constants/data.js';
+import { gitBranch, readLocal, revealOnThisPc, syncLogLines } from './details.js';
 
 /**
  * @typedef {import('./adapters.js').RojoProcesses} RojoProcesses
@@ -81,6 +83,7 @@ import {
  * @property {(args: {machine: string, place_id: number, wait_seconds: number}) => Promise<*>} [openPlace]
  *   Projects' Open in Studio: the launch feature's open_place launcher, as the user (launcher.open with byUser); unset: not offered
  * @property {(machine: string, placeId: number) => boolean} [isOpening]  a launch of that place on that machine is in flight (launcher.isOpening)
+ * @property {(folder: string) => Promise<void>} [reveal]  Projects' Open folder on the hub; default Explorer or Finder (details.js). The demo passes a no-op
  */
 
 /** v2's reply: the value as JSON text and structuredContent; an error when it has one. @param {Record<string, *>} value @param {boolean} [isError] @returns {ToolResult} */
@@ -521,7 +524,52 @@ export function createFeature(ctx) {
     logs(id) {
       const project = byId(id);
       if (!project) return unknown();
-      return { project: projects.publicProject(project), lines: projects.logLines(project), logPath: project.logPath };
+      // Its server's own log, and its lines in the Rojo sync log (the Projects drawer's Log window).
+      const syncFile = dataDir ? path.join(dataDir, 'logs', DATA_LOGS_ROJO_SYNC_FILE) : null;
+      const sync = syncLogLines(syncFile, project, { limit: ROJO_LOG_SYNC_LINES, bytes: ROJO_LOG_SYNC_READ_BYTES });
+      return { project: projects.publicProject(project), lines: projects.logLines(project), logPath: project.logPath, sync, syncLogPath: syncFile };
+    },
+    /**
+     * The Projects drawer's grey line: the git branch its folder is on (read from .git/HEAD there), its last sync and
+     * port (the dashboard shows the port only when something is wrong).
+     * @param {string} id
+     */
+    async info(id) {
+      const project = byId(id);
+      if (!project) return unknown();
+      let branch = null;
+      try {
+        if (projects.isRemote(project)) {
+          const procs = remoteFor(/** @type {string} */ (project.host));
+          if (!('error' in procs)) branch = await gitBranch(project.folderPath, (f) => procs.read(f).catch(() => null), path.posix);
+        } else {
+          branch = await gitBranch(project.folderPath, readLocal, path);
+        }
+      } catch { branch = null; }
+      return { id: project.id, branch, lastSyncedAt: syncedAt(project), port: project.port ?? null };
+    },
+    /**
+     * Opens a project's folder in the file browser of the machine that hosts it: Explorer or Finder on the hub, Finder
+     * over SSH on a Mac host.
+     * @param {string} id
+     */
+    async reveal(id) {
+      const project = byId(id);
+      if (!project) return unknown();
+      const where = project.host ?? router.hub?.() ?? null;
+      try {
+        if (projects.isRemote(project)) {
+          const procs = remoteFor(/** @type {string} */ (project.host));
+          if ('error' in procs) return { error: procs.error };
+          await procs.reveal(project.folderPath);
+        } else {
+          await (deps.reveal ?? ((/** @type {string} */ f) => revealOnThisPc(hubOs(), f)))(project.folderPath);
+        }
+      } catch (e) {
+        return { error: `Could not open ${project.name}'s folder${where ? ` on '${where}'` : ''}: ${e instanceof Error ? e.message : e}` };
+      }
+      activity.event({ type: 'rojo', ...(where ? { machine: where } : {}), message: `opened ${project.name}'s folder (${project.folderPath})` });
+      return { opened: project.folderPath, machine: where };
     },
     /** @param {string} id */
     clearLogs(id) {
