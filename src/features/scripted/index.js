@@ -49,7 +49,7 @@ import {
 } from '../../constants/playtests.js';
 import {
   codeInfo, discoverTests, hasHarness, injectLuau, logLuau, multiCleanLuau, multiPollLuau, multiStartLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau,
-  reportMarkdown, requestLuau, round, suiteClients, suiteNames, summarize, unitLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, SUITES_FOLDER,
+  reportMarkdown, requestLuau, round, salvageCases, suiteClients, suiteNames, summarize, unitLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, SUITES_FOLDER,
   manualSkippedText, suiteManual, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from './harness.js';
 import { purposeFrom } from '../../core/testCopy.js';
@@ -192,6 +192,20 @@ export function createFeature(ctx) {
     const touch = () => deps.testCopies?.copies?.touch?.(target);
     touch();
     try { return answer(await forward('execute_luau', { target_studio_id: target, code, datamodel_type: datamodel }, { timeoutMs })); } finally { touch(); }
+  };
+  /**
+   * A unit run's answer that is not a whole report: its failing cases when they can still be read (an answer cut at
+   * execute_luau's limit), each named, plus one (run) case saying why the report could not be read and how long it was.
+   * @param {string} text
+   */
+  const unreadableUnits = (text) => {
+    const suite = `(${UNITS_FOLDER.toLowerCase()})`;
+    // Not a report at all (a Luau error, say): the text itself is the reason.
+    if (!/^\s*\{/.test(text)) return { Ok: false, Cases: [{ Suite: suite, Case: '(run)', Status: 'fail', Message: text.slice(0, PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS) }] };
+    const found = salvageCases(text);
+    const what = found.length ? 'the cases that did not pass, as far as it got, are listed' : 'no case that did not pass is in the part that came back';
+    const message = `the unit report could not be read: its ${text.length}-character answer was cut short (execute_luau cuts long answers) or is not JSON; ${what}`;
+    return { Ok: false, Cases: [...found, { Suite: suite, Case: '(run)', Status: 'fail', Message: message }] };
   };
   /** @param {string} target */
   const machineOf = (target) => target.slice(0, Math.max(0, target.indexOf(':')));
@@ -915,7 +929,7 @@ export function createFeature(ctx) {
         const ran = await luau(target, unitLuau(filter), 'Edit', PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS);
         let report = null;
         try { report = JSON.parse(ran.text); } catch { /* not a report */ }
-        out.unitReport = report || { Ok: false, Cases: [{ Suite: `(${UNITS_FOLDER.toLowerCase()})`, Case: '(run)', Status: 'fail', Message: ran.text.slice(0, PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS) }] };
+        out.unitReport = report || unreadableUnits(ran.text);
         lap('units');
       }
 

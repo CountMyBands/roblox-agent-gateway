@@ -17,7 +17,7 @@ import { createFeature } from '../src/features/scripted/index.js';
 import { createRecordings } from '../src/features/images/recordings.js';
 import {
   caseLine, discoverTests, injectLuau, logLuau, luauLongString, multiCleanLuau, multiPollLuau, multiStartLuau, partition, pollLuau, readyLuau, requestLuau,
-  suiteClients, suiteNames, summarize, unitLuau, suiteManual, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
+  omittedLine, salvageCases, suiteClients, suiteNames, summarize, unitLuau, suiteManual, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from '../src/features/scripted/harness.js';
 import {
   PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_MAX_COPIES,
@@ -25,7 +25,7 @@ import {
   PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_MAX_CLIENTS,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES,
-  PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS, PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS,
+  PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS, PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MESSAGE_CHARS,
 } from '../src/constants/playtests.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-scripted-'));
@@ -1536,7 +1536,7 @@ test('harness: Luau is filled from the constants with nothing left open', () => 
   }
   assert.match(injectLuau(tests), /local function findFolders\(\)/);
   assert.match(unitLuau('Al'), /RunUnits\(roots\.Server:FindFirstChild\("Units"\), "Al"\)/);
-  assert.match(unitLuau(null), /, nil\)\)/);
+  assert.match(unitLuau(null), /FindFirstChild\("Units"\), nil\)\n/);
   assert.match(readyLuau(), /GetAttribute\("PlayTestReady"\)/);
   assert.match(readyLuau(), /game:GetService\("ReplicatedStorage"\)/);
   assert.match(logLuau(12.5), /entry\.timestamp >= 12\.5/);
@@ -1557,4 +1557,47 @@ test('harness: long strings, partition, case lines and summaries', () => {
   assert.equal(s.failed, 1);
   assert.equal(s.seconds, 2.1);
   assert.equal(s.failures[0].line, 'ERROR B > y (?s): bad');
+});
+
+// ------------------------------------------------------------ long unit reports (PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS)
+
+test('a unit report too long to send whole keeps its failures and counts the rest: units.luau is filled with the caps', () => {
+  const code = unitLuau(null);
+  assert.match(code, new RegExp(`#text <= ${PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS} `));
+  assert.match(code, new RegExp(`> ${PLAYTESTS_SCRIPTED_UNIT_REPORT_MESSAGE_CHARS} then`));
+  assert.match(code, /report\.PassedOmitted = omitted/);
+  assert.match(code, /case\.Status == "pass"/);
+  // summarize counts the omitted passing cases and says they are not listed.
+  const sum = summarize([{ Ok: false, Seconds: 5.4, PassedOmitted: 812, Cases: [{ Suite: 'OwnerSwap', Case: 'hands the NPC back', Side: 'Edit', Status: 'fail', Seconds: 0, Message: 'expected 1, got 2' }] }]);
+  assert.equal(sum.passed, 812);
+  assert.equal(sum.failed, 1);
+  assert.equal(sum.failures?.[0].line, 'FAIL OwnerSwap > hands the NPC back (0s): expected 1, got 2');
+  assert.equal(sum.lines?.at(-1), omittedLine(812));
+  assert.equal(omittedLine(1), '1 passing case not listed: the unit report was too long to send whole');
+});
+
+test('salvageCases reads the cases that did not pass out of a cut report; a pass is never one', () => {
+  const pass = (n) => ({ Seconds: 0, Side: 'Edit', Status: 'pass', Suite: 'ActionMachine', Case: `case ${n}` });
+  const whole = JSON.stringify({ Modules: 77, Ok: false, Cases: [pass(1), { Seconds: 0.1, Side: 'Edit', Status: 'fail', Suite: 'EngineSoak', Case: 'one owner', Message: 'expected 1, got 2' }, pass(2), { Status: 'error', Suite: 'Pose', Case: 'masks', Message: 'Pose:12: attempt to index nil' }, pass(3)] });
+  const cut = whole.slice(0, whole.indexOf('case 3') - 20); // not-a-rule: cuts inside the last case
+  assert.throws(() => JSON.parse(cut));
+  const found = salvageCases(cut);
+  assert.deepEqual(found.map((c) => `${c.Suite} > ${c.Case}`), ['EngineSoak > one owner', 'Pose > masks']);
+  assert.deepEqual(salvageCases('not json'), []);
+});
+
+test('run_playtest: a unit answer cut short names its failing case and says why, not just "(units) > (run)" (JB Engine, 2026-12-07)', async () => {
+  const { projects } = oneProject(tmp());
+  const pass = (n) => ({ Seconds: 0, Side: 'Edit', Status: 'pass', Suite: 'ActionMachine', Case: `phase ${n}` });
+  const cases = [...Array.from({ length: 40 }, (_, i) => pass(i)), { Seconds: 0, Side: 'Edit', Status: 'fail', Suite: 'OwnerSwap', Case: 'hands the NPC back', Message: 'OwnerSwap:41: expected 1, got 2' }, ...Array.from({ length: 40 }, (_, i) => pass(i + 40))]; // not-a-rule: passing cases around one failure
+  const whole = JSON.stringify({ Modules: 77, Seconds: 5.4, Version: 1, Ok: false, Cases: cases });
+  const cut = whole.slice(0, Math.floor(whole.length * 0.8)); // not-a-rule: execute_luau cut the answer
+  const s = setup({ projects, studio: (kind) => (kind === 'units' ? cut : undefined) });
+  await s.run({ project: 'Game', suites: [] }, {});
+  const [run] = s.feature.runs.list();
+  assert.equal(run.state, 'failed');
+  const failures = run.games[0].failures;
+  assert.equal(failures[0], 'FAIL OwnerSwap > hands the NPC back (0s): OwnerSwap:41: expected 1, got 2', 'the failing unit is named');
+  assert.equal(failures[1], `FAIL (units) > (run) (?s): the unit report could not be read: its ${cut.length}-character answer was cut short (execute_luau cuts long answers) or is not JSON; the cases that did not pass, as far as it got, are listed`);
+  assert.equal(failures.length, 2);
 });

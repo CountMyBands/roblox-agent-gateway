@@ -655,6 +655,25 @@ export const PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED = 2;
 export const PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS = 120_000;
 
 /**
+ * Longest unit report sent back whole (characters); a longer one keeps every case that did not pass and only counts the passing ones (PassedOmitted).
+ *
+ * Why: execute_luau answers are cut around 100k characters (TRANSFER_INLINE_COPY_CHUNK_CHARS). Jungle Base's 77 unit modules listed every passing case, the answer was cut, it could not be read, and the run said only "FAIL (units) > (run)" with 600 characters of passing cases, never the failing one (JB Engine, 2026-12-07: run_0368ee53, run_1260ffae).
+ * v2: none: new in v3
+ * Applies to: run_playtest
+ * Learned from: Jungle Base's orchestrator, 2026-12-07
+ */
+export const PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS = 90_000;
+
+/**
+ * Longest message kept per case that did not pass, in a unit report too long to send whole (characters; PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS).
+ *
+ * Why: Enough for a Luau error and its stack, so many failures still fit under the cut.
+ * v2: none: new in v3
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_UNIT_REPORT_MESSAGE_CHARS = 2_000;
+
+/**
  * Writing tests into the copy, time limit (ms).
  *
  * Why: Bounds the execute_luau call that writes the harness and tests into the copy.

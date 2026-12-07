@@ -19,6 +19,7 @@ import {
   PLAYTESTS_SCRIPTED_LAYOUT_FILES, PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_DEPTH, PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_ROOT, PLAYTESTS_SCRIPTED_LAYOUT_TEST_FOLDERS, PLAYTESTS_SCRIPTED_MAX_ERRORS,
   PLAYTESTS_SCRIPTED_PROTOCOL_FOLDER, PLAYTESTS_SCRIPTED_PROTOCOL_READY_ATTRIBUTE, PLAYTESTS_SCRIPTED_READY_POLL_SECONDS, PLAYTESTS_SCRIPTED_READY_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_RESULT_POLL_SECONDS, PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS, PLAYTESTS_SCRIPTED_UNCOMMITTED_IGNORE,
+  PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MESSAGE_CHARS,
   PLAYTESTS_SCRIPTED_CLIENTS_LINE, PLAYTESTS_SCRIPTED_MULTI_CLIENT_ARGS_KEY, PLAYTESTS_SCRIPTED_CLIENT_NUMBER_ATTRIBUTE, PLAYTESTS_SCRIPTED_MULTI_CLIENT_SCRIPT,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS, PLAYTESTS_SCRIPTED_PROTOCOL_CLIENT_API, PLAYTESTS_SCRIPTED_MANUAL_LINE, PLAYTESTS_SCRIPTED_WIRE_LINE,
   PLAYTESTS_SCRIPTED_WIRE_PHASE_ATTRIBUTE, PLAYTESTS_SCRIPTED_WIRE_MOVED_ATTRIBUTE, PLAYTESTS_SCRIPTED_WIRE_BURST_SECONDS, PLAYTESTS_SCRIPTED_WIRE_SAMPLE_SECONDS,
@@ -265,7 +266,10 @@ export function injectLuau(tests) {
 }
 
 /** Edit-mode Luau that runs the unit modules (optionally only names containing filter). @param {string|null|undefined} filter */
-export const unitLuau = (filter) => fillLuau(SCRIPTS.units, { ...LAYOUT, UNITS_FOLDER: str(UNITS_FOLDER), FILTER: filter ? str(filter) : 'nil' });
+export const unitLuau = (filter) => fillLuau(SCRIPTS.units, {
+  ...LAYOUT, UNITS_FOLDER: str(UNITS_FOLDER), FILTER: filter ? str(filter) : 'nil',
+  MAX_CHARS: PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS, MESSAGE_CHARS: PLAYTESTS_SCRIPTED_UNIT_REPORT_MESSAGE_CHARS,
+});
 
 /** Server Luau answering READY once the harness and its test player are ready. */
 export const readyLuau = () => fillLuau(SCRIPTS.ready, { ...PROTOCOL, READY_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_PROTOCOL_READY_ATTRIBUTE), WAIT_SECONDS: PLAYTESTS_SCRIPTED_READY_WAIT_SECONDS, POLL_SECONDS: PLAYTESTS_SCRIPTED_READY_POLL_SECONDS });
@@ -373,14 +377,32 @@ export function caseLine(result) {
 export function summarize(reports) {
   const cases = reports.flatMap((r) => r?.Cases || []);
   const failed = cases.filter((c) => c.Status !== 'pass');
+  // A unit report too long to send whole lists only the cases that did not pass and counts the rest (PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS).
+  const omitted = reports.reduce((n, r) => n + (Number(r?.PassedOmitted) || 0), 0);
   return {
-    passed: cases.length - failed.length,
+    passed: cases.length - failed.length + omitted,
     failed: failed.length,
     seconds: round(Math.max(0, ...reports.map((r) => Number(r?.Seconds) || 0))),
     ...(failed.length ? { failures: failed.map((c) => ({ line: caseLine(c), ...(c.Message && String(c.Message).includes('\n') ? { trace: c.Message } : {}) })) } : {}),
     /** @type {string[]|undefined} */
-    lines: cases.map(caseLine),
+    lines: [...cases.map(caseLine), ...(omitted ? [omittedLine(omitted)] : [])],
   };
+}
+
+/** The line standing for the passing cases a long unit report left out. @param {number} n */
+export const omittedLine = (n) => `${n} passing ${n === 1 ? 'case' : 'cases'} not listed: the unit report was too long to send whole`;
+
+/**
+ * A unit run's answer that is not a whole report (cut short, or not JSON): every case object in it that did not pass,
+ * read one by one, so a cut answer still names its failures. @param {string} text @returns {Record<string, *>[]}
+ */
+export function salvageCases(text) {
+  /** @type {Record<string, *>[]} */
+  const out = [];
+  for (const m of String(text).matchAll(/\{[^{}]*"Status":"(?!pass")[^"]*"[^{}]*\}/g)) {
+    try { out.push(JSON.parse(m[0])); } catch { /* cut inside it */ }
+  }
+  return out;
 }
 
 /** "1 manual suite skipped: NetTest (it runs only when named in suites)" @param {string[]} names */
