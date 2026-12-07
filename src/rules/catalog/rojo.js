@@ -29,6 +29,14 @@ export default [
     appliesTo: ['rojo_connect', 'Map'], v2: 'server.js:1031 (rojoMachines = [hub]); lib/rojo-tools.js:50-54,137-138',
   }),
 
+  defineRule({
+    id: 'rojo.picker.folders', title: 'Folders with game repos', group,
+    type: t.list('folder'), default: [], scopes: ['machine'], level: 'advanced',
+    why: "Where \"Host a Rojo project here\" looks for project files on this machine (~ is its home folder), and where a pasted git link is cloned (the first folder). Empty: the usual folders for its OS (ROJO_PICKER_PROJECT_FOLDERS, ~/Documents/GitHub first).",
+    learnedFrom: { date: '2026-12-07', ref: 'the gateway is for everyone: where repos live is a setting, not a fixed list' },
+    appliesTo: ['Devices'], v2: 'none (v2 projects were added by path)',
+  }),
+
   // ---------------------------------------------------------------- cross-machine sync (§5.5, features/rojo/links.js)
   defineRule({
     id: 'rojo.links.allowed', title: 'Ways a project may reach another machine', group,

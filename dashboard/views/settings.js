@@ -99,7 +99,7 @@ export const MACHINE_SECTIONS = [
   { title: 'Connection', rows: ['machines.label', '@reach', 'machines.enabled', 'app.launchAtLogin'] },
   { title: 'Permissions', rows: ['devices.canApprove'] },
   { title: 'Playtests', rows: ['playtests.allowed', 'testCopies.maxPerMachine'] },
-  { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync'] },
+  { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync', 'rojo.picker.folders'] },
   { title: 'Tools', rows: ['@tools'] },
   { title: 'Studio timings', note: 'Grey = same as All machines', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs'] },
 ];
@@ -140,6 +140,7 @@ const LINE = {
   'data.recordings.keepDays': 'Playtest videos on the hub. 0 keeps them forever.',
   'data.images.keepDays': 'Screenshots and other images tools return.',
   'transfer.insert.allowedFolders': 'Agents load model files from the hub\'s disk only from these.',
+  'rojo.picker.folders': 'Where Host a Rojo project looks. Git links clone into the first.',
   'rojo.mayHost': (m) => (m?.hub ? 'Auto: yes, the hub hosts.' : 'Auto: no, only the hub hosts.'),
   'rojo.maySync': (m) => (m?.hub ? 'Auto: yes. Syncs go here first when the game is open.' : 'Auto: yes, when the hub doesn’t have the game open.'),
   'network.port': (_m, rule) => h('span', null, 'Agents connect to ', h('span', { class: 'mono ink' }, `http://127.0.0.1:${rule?.global?.value}/mcp`)),
@@ -147,6 +148,14 @@ const LINE = {
   'machines.label': null, 'machines.os': null, 'machines.enabled': null,
   'screening.model': null, 'screening.fallbackModel': null, // the greyed box says what empty means
 };
+
+/** What an empty list row says. */
+const LIST_EMPTY = {
+  'transfer.insert.allowedFolders': 'None yet: insert_instance reads nothing.',
+  'rojo.picker.folders': 'None: the usual ones, ~/Documents/GitHub first.',
+};
+/** The greyed example in a list row's new-item box. */
+const LIST_HINT = { 'transfer.insert.allowedFolders': '~/Documents/MyModels', 'rojo.picker.folders': '~/Code' };
 
 /**
  * The windows on a machine an agent is working in now (GET /api/devices-map studios' inUse), by name:
@@ -629,7 +638,7 @@ export async function mount(ctx) {
 
     if (rule.id === 'rojo.links.allowed') return linkRows(rule, eff, set, canReset ? reset : null);
     if (rule.id === 'playtests.order') return orderRows(rule, eff, set, fk);
-    if (rule.type.kind === 'list') return listRows(rule, eff, set, canReset ? reset : null, fk);
+    if (rule.type.kind === 'list') return listRows(rule, eff, set, canReset ? reset : null, fk, m);
 
     let line = lineOf(rule.id, m, rule);
     if (scope === 'global') { const ov = overrideLine(rule, nameOf); if (ov) line = line ? h('span', null, line, ' ', ov) : ov; }
@@ -690,23 +699,23 @@ export async function mount(ctx) {
   }
 
   /** A list rule (folders): a head row with Add…, then one row per item with a remove button. */
-  function listRows(rule, eff, set, reset, fk) {
+  function listRows(rule, eff, set, reset, fk, m = null) {
     const items = eff.value ?? [];
-    const isFolders = rule.id === 'transfer.insert.allowedFolders';
+    const isFolders = rule.type.item === 'folder';
     const addKey = `${fk}:add`;
     return [
       h('div', { class: 'set-row', 'data-rule': rule.id },
-        h('div', { class: 'set-txt' }, h('div', { class: 'set-name', title: rule.why }, titleBits(rule)), h('div', { class: 'set-desc' }, lineOf(rule.id, null, rule)), errLine(fk)),
+        h('div', { class: 'set-txt' }, h('div', { class: 'set-name', title: rule.why }, titleBits(rule)), h('div', { class: 'set-desc' }, lineOf(rule.id, m, rule)), errLine(fk)),
         h('div', { class: 'set-ctl' }, reset ? resetBtn(reset, `${fk}:reset`) : null,
           h('button', { type: 'button', class: 'btn', disabled: ro, 'data-fk': addKey, onclick: () => { st.adding = rule.id; st.focusAdd = true; draw(); } }, isFolders ? 'Add folder…' : 'Add…'))),
-      !items.length && st.adding !== rule.id ? h('div', { class: 'set-item set-none' }, isFolders ? 'None yet: insert_instance reads nothing.' : 'None.') : null,
+      !items.length && st.adding !== rule.id ? h('div', { class: 'set-item set-none' }, LIST_EMPTY[rule.id] ?? 'None.') : null,
       items.map((item, i) => h('div', { class: 'set-item' },
         isFolders ? icon('folder') : null, h('span', { class: 'mono' }, item),
         h('button', { type: 'button', class: 'set-x', 'aria-label': `Remove ${item}`, 'data-tip': 'Remove', disabled: ro, 'data-fk': `${fk}:rm:${i}`, onclick: () => set(items.filter((_, j) => j !== i)) }, sicon('x')))),
       st.adding === rule.id ? h('div', { class: 'set-item' },
         isFolders ? icon('folder') : null,
         h('input', {
-          class: 'field mono set-add', type: 'text', placeholder: isFolders ? '~/Documents/MyModels' : '', 'aria-label': isFolders ? 'Folder path' : 'New item', 'data-fk': `${fk}:new`,
+          class: 'field mono set-add', type: 'text', placeholder: LIST_HINT[rule.id] ?? '', 'aria-label': isFolders ? 'Folder path' : 'New item', 'data-fk': `${fk}:new`,
           onkeydown: (e) => {
             if (e.key === 'Escape') { e.stopPropagation(); st.adding = false; draw(); }
             if (e.key === 'Enter' && e.target.value.trim()) {

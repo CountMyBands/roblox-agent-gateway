@@ -1329,10 +1329,10 @@ export const ROJO_TUNNEL_LOCAL_UP_PATTERN = 'local forwarding listening on';
 // ------------------------------------------- the "Host a Rojo project here" picker (features/rojo/picker.js)
 
 /**
- * Folders searched for Rojo project files on a machine, per OS (`~` is that machine's home).
+ * Folders searched for Rojo project files on a machine, per OS (`~` is that machine's home), when its rojo.picker.folders setting is empty; a pasted git link is cloned into the first.
  *
- * Why: The picker offers the projects already on the machine without anyone typing a path; game repos live in a handful of usual folders (the user's in Documents/GitHub), so only those are searched, never the whole disk.
- * v2: none (v2's projects were added by path, all under ~/Documents/GitHub on the hub)
+ * Why: The picker offers the projects already on the machine without anyone typing a path; game repos live in a handful of usual folders, so only those are searched, never the whole disk. A machine whose repos live elsewhere lists its own in Settings.
+ * v2: none (v2's projects were added by path)
  * Applies to: Devices (Host a Rojo project here)
  */
 export const ROJO_PICKER_PROJECT_FOLDERS = Object.freeze({
@@ -1400,15 +1400,6 @@ export const ROJO_PICKER_HOME_ONLY = true;
  * What the dashboard is told when ROJO_PICKER_HOME_ONLY acts; {placeholders} are filled in at runtime.
  */
 export const ROJO_PICKER_HOME_ONLY_TEXT = "Only folders in the home folder on '{machine}' can be browsed here, or inside a project the gateway already knows there.";
-
-/**
- * Where a pasted git link is cloned on a machine, per OS (`~` is that machine's home); the clone is the repo's own name inside it.
- *
- * Why: The folder the machine's other game repos live in (ROJO_PICKER_PROJECT_FOLDERS' first), so a cloned game sits beside them and is found next time.
- * v2: none
- * Applies to: Devices (Host a Rojo project here)
- */
-export const ROJO_PICKER_CLONE_FOLDER = Object.freeze({ windows: '~/Documents/GitHub', mac: '~/Documents/GitHub' });
 
 /**
  * Time limit of one clone (ms).

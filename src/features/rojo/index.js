@@ -382,6 +382,7 @@ export function createFeature(ctx) {
       return { kind: 'ssh', os: 'mac', via: sshVia(router.backends.get(machine).machine) };
     },
     projects: () => projects.list(),
+    folders: (machine) => /** @type {string[]} */ (rules.get('rojo.picker.folders', { machine }) ?? []),
     activity, run: deps.run, dataDir, now,
   });
 

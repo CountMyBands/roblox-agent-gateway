@@ -8,7 +8,7 @@
 // processes are in memory). Used by test/rojo-*.test.mjs.
 import { EventEmitter } from 'node:events';
 import { STUDIO_HOST_RESULT_MARK } from '../../constants/launches.js';
-import { ROJO_PICKER_CLONE_FOLDER, ROJO_PICKER_PROJECT_FOLDERS, ROJO_PICKER_SCAN_DEPTH, ROJO_PICKER_SCAN_MAX, ROJO_PICKER_SKIP_FOLDERS } from '../../constants/rojo.js';
+import { ROJO_PICKER_PROJECT_FOLDERS, ROJO_PICKER_SCAN_DEPTH, ROJO_PICKER_SCAN_MAX, ROJO_PICKER_SKIP_FOLDERS } from '../../constants/rojo.js';
 
 /**
  * @typedef {import('./adapters.js').RojoProcesses} RojoProcesses
@@ -261,7 +261,7 @@ export class FakeRemoteHost {
       if (op === 'clone') {
         const name = quoted(/name='((?:[^']|'\\'')*)'/) ?? '';
         const url = quoted(/-- '((?:[^']|'\\'')*)'/) ?? '';
-        const dir = `${this.home}/${ROJO_PICKER_CLONE_FOLDER.mac.slice(2)}/${name}`;
+        const dir = `${this.home}/${ROJO_PICKER_PROJECT_FOLDERS.mac[0].slice(2)}/${name}`;
         if (this.childrenOf(dir)) return mark({ exists: true, dir: b64(dir) });
         const repo = this.repos.get(url);
         if (!repo) return mark({ error: b64(`fatal: repository '${url}' not found`) });

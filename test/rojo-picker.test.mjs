@@ -77,6 +77,18 @@ test('the hub: recent projects first (the gateway\'s own, then ones added before
   assert.deepEqual(saved.machines.win.map((r) => r.name), ['Hollow Game', 'Gone Game'], 'newest first');
 });
 
+test("a machine's own folders (rojo.picker.folders) replace the usual ones, and a git link clones into the first", async () => {
+  const home = hubHome();
+  files(path.join(home, 'Code'), [['Obby/default.project.json', 'Obby']]);
+  const picker = createPicker({ hub: () => 'win', host: () => ({ kind: 'local', os: 'windows', home }), projects: () => [], activity: new Activity(rulesStub), dataDir: tmpDir(), folders: (m) => (m === 'win' ? ['~/Code'] : []) });
+  const out = /** @type {*} */ (await picker.detect('win'));
+  assert.deepEqual(out.found.map((f) => f.name), ['Obby'], 'only the folders set for this machine are searched');
+  assert.equal(out.cloneFolder, path.join(home, 'Code'));
+  const find = scripts.find(['~/Code', '/Volumes/Work']);
+  assert.match(find, /for f in "\$HOME"\/'Code' '\/Volumes\/Work'; do/, 'over SSH too, ~ is that machine\'s home');
+  assert.match(scripts.clone('https://github.com/someone/Obby.git', 'Obby', '~/Code'), /d="\$HOME"\/'Code'\/'Obby'/);
+});
+
 test('the hub: one folder at a time for autocomplete, inside the home folder or a known project only (one Decision per folder)', async () => {
   const home = hubHome();
   const outsideProject = path.join(tmpDir(), 'Elsewhere', 'default.project.json');

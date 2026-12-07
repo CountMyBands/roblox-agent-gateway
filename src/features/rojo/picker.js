@@ -5,13 +5,14 @@
 //
 //   detect  the machine's recent projects (the gateway's own list for that
 //           machine, then ROJO_PICKER_RECENT_FILE) and the project files found
-//           under its usual folders (ROJO_PICKER_PROJECT_FOLDERS, bounded by
+//           under its folders (rojo.picker.folders, else ROJO_PICKER_PROJECT_FOLDERS; bounded by
 //           ROJO_PICKER_SCAN_DEPTH, _SCAN_MAX and _SCAN_MAX_FOLDERS)
 //   list    one folder's sub-folders and project files, for autocomplete
 //           (ROJO_PICKER_LIST_MAX), inside the machine's home only unless it is
 //           a known project's folder (ROJO_PICKER_HOME_ONLY)
 //   clone   `git clone` of a link (ROJO_PICKER_GIT_URL_PATTERN) into
-//           ROJO_PICKER_CLONE_FOLDER/<repo>, then the project files in it
+//           the machine's first project folder/<repo> (rojo.picker.folders),
+//           then the project files in it
 //
 // The hub reads its own disk (fs); another machine (a Mac over its SSH link,
 // as remote.js) answers short sh commands through the injected process runner.
@@ -25,7 +26,7 @@ import { MARK, extractResult, shQuote, sshVia } from '../../machines/hosts/commo
 import { checkRemotePath } from './remote.js';
 import { projectNameFromFile } from './projects.js';
 import {
-  ROJO_PICKER_CLONE_FOLDER, ROJO_PICKER_CLONE_TIMEOUT_MS, ROJO_PICKER_GIT_URL_PATTERN, ROJO_PICKER_HOME_ONLY, ROJO_PICKER_LIST_MAX,
+  ROJO_PICKER_CLONE_TIMEOUT_MS, ROJO_PICKER_GIT_URL_PATTERN, ROJO_PICKER_HOME_ONLY, ROJO_PICKER_LIST_MAX,
   ROJO_PICKER_PROJECT_FOLDERS, ROJO_PICKER_RECENT_FILE, ROJO_PICKER_RECENT_MAX, ROJO_PICKER_SCAN_DEPTH, ROJO_PICKER_SCAN_MAX,
   ROJO_PICKER_SCAN_MAX_FOLDERS, ROJO_PICKER_SKIP_FOLDERS, ROJO_REMOTE_CALL_TIMEOUT_MS, ROJO_REMOTE_PATH,
 } from '../../constants/rojo.js';
@@ -88,12 +89,15 @@ function findProjects(root, levels) {
   return `find ${root} -mindepth 1 -maxdepth ${levels + 1} \\( -type d \\( ${skip} \\) -prune \\) -o -type f \\( -name '*.project.json' -o -name '*.project.jsonc' \\) -print 2>/dev/null`;
 }
 
+/** A folder for a sh line: '~' and '~/x' below "$HOME", anything else quoted. @param {string} f */
+const shFolder = (f) => (f === '~' ? '"$HOME"' : f.startsWith('~/') ? `"$HOME"/${shQuote(f.slice(2))}` : shQuote(f));
+
 /** The scripts, exported for tests and for people reading Activity. */
 export const scripts = {
-  /** The project files under the usual folders (with each file's "name" field), and the home folder. */
-  find: () => [
+  /** The project files under the machine's folders (with each file's "name" field), and the home folder. @param {string[]} [folders] */
+  find: (folders = ROJO_PICKER_PROJECT_FOLDERS.mac) => [
     ': rojo-find',
-    `r=$(for f in ${ROJO_PICKER_PROJECT_FOLDERS.mac.map((f) => (f.startsWith('~/') ? `"$HOME"/${shQuote(f.slice(2))}` : shQuote(f))).join(' ')}; do [ -d "$f" ] && ${findProjects('"$f"', ROJO_PICKER_SCAN_DEPTH)}; done | head -n ${ROJO_PICKER_SCAN_MAX})`,
+    `r=$(for f in ${folders.map(shFolder).join(' ')}; do [ -d "$f" ] && ${findProjects('"$f"', ROJO_PICKER_SCAN_DEPTH)}; done | head -n ${ROJO_PICKER_SCAN_MAX})`,
     `m=$(printf '%s\\n' "$r" | while IFS= read -r f; do [ -n "$f" ] || continue; n=$(sed -n 's/^[[:space:]]*"name"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' "$f" 2>/dev/null | head -n 1); printf '%s\\t%s\\n' "$f" "$n"; done)`,
     answer({ home: b64Of('printf %s "$HOME"'), b64: b64Of('printf %s "$m"') }),
   ].join('; '),
@@ -107,10 +111,9 @@ export const scripts = {
     `e=$(for x in .[!.]* * ; do [ -e "$x" ] || continue; if [ -d "$x" ]; then printf 'd/%s\\n' "$x"; else case "$x" in *.project.json|*.project.jsonc) printf 'f/%s\\n' "$x" ;; esac; fi; done | head -n ${ROJO_PICKER_LIST_MAX + 1})`,
     answer({ home: b64Of('printf %s "$HOME"'), b64: b64Of('printf %s "$e"') }),
   ].join('; '),
-  /** git clone into the clone folder, then its project files. @param {string} url @param {string} name */
-  clone: (url, name) => {
-    const folder = ROJO_PICKER_CLONE_FOLDER.mac;
-    const base = folder.startsWith('~/') ? `"$HOME"/${shQuote(folder.slice(2))}` : shQuote(folder);
+  /** git clone into the clone folder (the machine's first), then its project files. @param {string} url @param {string} name @param {string} [folder] */
+  clone: (url, name, folder = ROJO_PICKER_PROJECT_FOLDERS.mac[0]) => {
+    const base = shFolder(folder);
     return [
       `: rojo-clone name=${shQuote(name)}`,
       `d=${base}/${shQuote(name)}`,
@@ -166,9 +169,15 @@ async function walk(roots, levels, { max, maxFolders, top = false }) {
  * @param {import('../../core/activity.js').Activity} o.activity
  * @param {import('../../machines/hosts/common.js').Run} [o.run]  the process runner (clones; another machine's commands)
  * @param {string} o.dataDir
+ * @param {(machine: string) => string[]} [o.folders]  the machine's rojo.picker.folders; empty: ROJO_PICKER_PROJECT_FOLDERS for its OS
  * @param {() => number} [o.now]
  */
-export function createPicker({ hub, host, projects, activity, run, dataDir, now = Date.now }) {
+export function createPicker({ hub, host, projects, activity, run, dataDir, folders: ownFolders = () => [], now = Date.now }) {
+  /** Where to look on a machine, the first also where to clone. @param {string} machine @param {'windows'|'mac'} osName @returns {readonly string[]} */
+  const foldersOf = (machine, osName) => {
+    const own = (ownFolders(machine) ?? []).map((f) => String(f ?? '').trim()).filter(Boolean);
+    return own.length ? own : ROJO_PICKER_PROJECT_FOLDERS[osName];
+  };
   const recentFile = path.join(dataDir, ROJO_PICKER_RECENT_FILE);
   /** Machine + folder pairs already refused once this run (one Decision each). @type {Set<string>} */
   const refusedOnce = new Set();
@@ -231,10 +240,10 @@ export function createPicker({ hub, host, projects, activity, run, dataDir, now 
     try {
       if (h.kind === 'local') {
         home = h.home;
-        const foundPaths = await walk(ROJO_PICKER_PROJECT_FOLDERS[h.os].map((f) => expand(f, home, h.os)), ROJO_PICKER_SCAN_DEPTH, { max: ROJO_PICKER_SCAN_MAX, maxFolders: ROJO_PICKER_SCAN_MAX_FOLDERS, top: true });
+        const foundPaths = await walk(foldersOf(machine, h.os).map((f) => expand(f, home, h.os)), ROJO_PICKER_SCAN_DEPTH, { max: ROJO_PICKER_SCAN_MAX, maxFolders: ROJO_PICKER_SCAN_MAX_FOLDERS, top: true });
         files = foundPaths.map((file) => ({ file, name: projectNameFromFile(file) }));
       } else {
-        const out = await call(h, scripts.find());
+        const out = await call(h, scripts.find([...foldersOf(machine, h.os)]));
         home = unb64(out.home);
         files = lines(unb64(out.b64)).map((entry) => {
           const tab = entry.indexOf('\t');
@@ -259,7 +268,7 @@ export function createPicker({ hub, host, projects, activity, run, dataDir, now 
     const sep = h.os === 'windows' ? '\\' : '/';
     return {
       machine, os: h.os, home, sep,
-      cloneFolder: expand(ROJO_PICKER_CLONE_FOLDER[h.os], home, h.os),
+      cloneFolder: expand(foldersOf(machine, h.os)[0], home, h.os),
       recent, found, truncated: files.length >= ROJO_PICKER_SCAN_MAX,
     };
   }
@@ -326,7 +335,7 @@ export function createPicker({ hub, host, projects, activity, run, dataDir, now 
   }
 
   /**
-   * Clones a git link on a machine into ROJO_PICKER_CLONE_FOLDER/<repo>; the
+   * Clones a git link on a machine into its first project folder/<repo>; the
    * caller hosts the project file in it. Never throws.
    * @param {string} machine @param {*} rawUrl
    * @returns {Promise<{dir: string, projects: string[]}|{error: string, exists?: boolean, dir?: string, notFound?: boolean}>}
@@ -344,7 +353,7 @@ export function createPicker({ hub, host, projects, activity, run, dataDir, now 
     /** @type {string[]} */
     let files;
     if (h.kind === 'local') {
-      const folder = expand(ROJO_PICKER_CLONE_FOLDER[h.os], h.home, h.os);
+      const folder = expand(foldersOf(machine, h.os)[0], h.home, h.os);
       dir = path.join(folder, name);
       if (fs.existsSync(dir)) return { error: `${name} is already in ${folder}.`, exists: true, dir };
       try { fs.mkdirSync(folder, { recursive: true }); } catch (e) { return { error: `Could not make ${folder}: ${e instanceof Error ? e.message : e}` }; }
@@ -361,7 +370,7 @@ export function createPicker({ hub, host, projects, activity, run, dataDir, now 
     } else {
       /** @type {*} */
       let out;
-      try { out = await call(h, scripts.clone(url, name), ROJO_PICKER_CLONE_TIMEOUT_MS); } catch (e) {
+      try { out = await call(h, scripts.clone(url, name, foldersOf(machine, h.os)[0]), ROJO_PICKER_CLONE_TIMEOUT_MS); } catch (e) {
         return { error: `Could not reach '${machine}' to clone: ${e instanceof Error ? e.message : e}` };
       }
       if (out.exists) return { error: `${name} is already there.`, exists: true, dir: unb64(out.dir) };

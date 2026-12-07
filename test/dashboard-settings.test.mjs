@@ -53,7 +53,7 @@ test('the layout names only real rules, and each in a scope it has', () => {
     assert.ok(ids.has(r), `${r} is a rule`);
     assert.ok(defs.find((d) => d.id === r).scopes.includes('machine'), `${r} has a per-machine value`);
   }
-  assert.equal(defs.length, 40, 'the window is built for the 40 editable settings (no Video: videos are uploaded by hand, 2026-12-06; one Test copies at once per machine, 2026-12-07; Playtest order, 2026-12-07; Publish on your tailnet and the two update settings, 2026-12-07)');
+  assert.equal(defs.length, 41, 'the window is built for the 41 editable settings (no Video: videos are uploaded by hand, 2026-12-06; one Test copies at once per machine, 2026-12-07; Playtest order, 2026-12-07; Publish on your tailnet and the two update settings, 2026-12-07; Folders with game repos, 2026-12-07)');
 });
 
 test('Playtest order (the user 2026-12-07): All machines > Playtests lists the saved order, then every other machine with Playtests here on; a machine turned off since stays, marked off; Recent changes say "spread evenly" for none', () => {
