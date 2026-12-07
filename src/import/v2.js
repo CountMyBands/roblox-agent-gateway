@@ -550,7 +550,7 @@ export function importV2(dir, registry) {
   }
   // v2's one playtest machine becomes "Allow playtests" on that machine. v2 plays
   // on the hub with playtestMachine unset, unknown, off or the hub; v3 then plays
-  // nowhere until a machine has "Playtests here" on (PLAYTESTS_HUB_WHEN_NONE_ALLOWED off, the user 2026-12-07).
+  // nowhere until a machine has "Playtests here" on (PLAYTESTS_NONE_ALLOWED_TEXT, the user 2026-12-07).
   // autoPick: false merges into it (the user, 2026-12-04): that machine's "Playtests here" is off.
   const v2Hub = enabledLocal.find((n) => n === String(cfg.hub)) ?? enabledLocal[0];
   let allowedOne = false;

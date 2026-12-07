@@ -8,7 +8,6 @@
 // v2: server.js instructions(), machinesSummary().
 import { fill, quoted } from './text.js';
 import { AGENT_TEXT_INSTRUCTION_SENTENCES as FIXED, AGENT_TEXT_INSTRUCTIONS_ORDER, AGENT_TEXT_INSTRUCTIONS_SAME_LINE } from '../constants/agentText.js';
-import { PLAYTESTS_HUB_WHEN_NONE_ALLOWED } from '../constants/playtests.js';
 
 /** A machine label that says whose it is: "<name>'s PC". */
 const OWNED_LABEL = /^\s*(\S[^']*?)['’]s\s/;
@@ -40,7 +39,6 @@ export function instructions(rules, router) {
   const say = (/** @type {string} */ name) => lookup(name) ?? '';
   const hub = router.hub();
   const testers = router.playtestMachines();
-  const hubPlays = hub !== null && testers.includes(hub);
   const enabled = router.enabled();
   const machines = enabled
     .map((b) => fill(say('machineEntry'), { name: b.id, label: b.label, state: b.state, hubFlag: b.id === hub ? ', hub' : '' }))
@@ -49,7 +47,7 @@ export function instructions(rules, router) {
   const owners = machineOwners(enabled, hub);
   const occupied = owners.length ? fill(say('occupiedByOwners'), { who: owners.length > 1 ? 'people' : 'someone' }) : say('occupiedSomeone');
   const vars = { machines, hubName: router.hubName(), playtestMachines: testers.map(quoted).join(', '), occupied };
-  const oneTester = testers.length === 1 && !hubPlays;
+  const oneTester = testers.length === 1;
 
   /** @type {string[]} */
   const opening = [];
@@ -59,13 +57,11 @@ export function instructions(rules, router) {
   for (const name of AGENT_TEXT_INSTRUCTIONS_ORDER) {
     if (lookup(name) === undefined) continue;
     if (name === 'rulesHeading') { heading = say(name); continue; }
-    // Said only when some machine allows playtests; the "never the hub"
-    // wording only when the hub is not one of them.
-    // One playtest machine (not the hub) gets v2's own sentence, naming it.
-    if (name === 'playtestsWhere' && (!testers.length || hubPlays || oneTester)) continue;
+    // Where playtests go is Playtests here alone, the hub like any machine: one sentence for several machines with it
+    // on, v2's own for exactly one, another for none.
+    if (name === 'playtestsWhere' && (!testers.length || oneTester)) continue;
     if (name === 'playtestsWhereOne' && !oneTester) continue;
-    if (name === 'playtestsWhereWithHub' && !hubPlays) continue;
-    if (name === 'playtestsNowhere' && (testers.length || PLAYTESTS_HUB_WHEN_NONE_ALLOWED)) continue;
+    if (name === 'playtestsNowhere' && testers.length) continue;
     const inRules = heading !== null;
     const hubText = hub ? quoted(hub) : say(inRules ? 'hubUnnamed' : 'hubUnnamedInIntro');
     const text = fill(say(name), { ...vars, hub: hubText });

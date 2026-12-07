@@ -109,7 +109,6 @@ Add a machine's routes answer a refusal as one plain line the window shows as is
                testCopiesOpen,   // test copies open or being made there (never one built with open: false, nor a reference copy): the card's "N of max"
                referenceCopiesOpen,   // reference copies open there (TEST_COPIES_REFERENCE_COPIES): not in testCopiesOpen, but the limit counts them too
                studioAccount,    // {userId, account, mcpServer: 'on'|'off'|'unknown', checkedAt, why?, error?}: the Roblox account Studio there runs as and its MCP server switch; null while no Studio open there names it (`signIn.SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO`: no Studio open, or only a log older than every open Studio names one)
-               assetFaults,      // [{project, failed, example, since, until}]: games whose assets Studio there fails to load while other machines load them (playtests.PLAYTESTS_SCRIPTED_ASSET_FAULT_MS); their run_playtest runs go elsewhere meanwhile
                                  // (features/signIn/studioMcp.js); null when it can't be read (a remote Windows PC, a paired device)
                alerts: [{ id: 'studioMcpOff'|'copiesNotConnecting', sev: 'crit', text, cause, since }],   // red: the user must act ([] when fine).
                                  // studioMcpOff: SIGN_IN_STUDIO_MCP_OFF (cause: why the gateway did not turn it on); copiesNotConnecting: TEST_COPIES_NOT_CONNECTING_AFTER (cause: the likely one)

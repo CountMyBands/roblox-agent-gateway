@@ -133,8 +133,8 @@ test('machine levels (the user 2026-12-07: "many of them overlap"): Fine, Fixing
   assert.deepEqual([asleep.level, asleep.problems[0].line, asleep.problems[0].tech], ['fixing', 'Display asleep', ['Test copies go to other machines until it wakes.']]);
   assert.equal(levelOf({ ...base, state: 'connecting' }), 'fixing', 'a first connect fixes itself');
   // Two problems: the panel's banner shows the first, the other goes under Technical.
-  const two = D.machineState({ ...base, signIn: 'signed_out', assetFaults: [{ project: 'Jungle Base', example: 'x', since: null }] }, c0);
-  assert.deepEqual(two.problems.map((p) => p.level), ['needs', 'needs']);
+  const two = D.machineState({ ...base, signIn: 'signed_out', displayAsleep: { card: 'Display asleep', rest: 'x', since: null } }, c0);
+  assert.deepEqual(two.problems.map((p) => p.level), ['needs', 'fixing']);
   for (const p of [...two.problems, ...timedOut.problems, ...asleep.problems]) assert.ok(p.line.split(' ').length <= 6, `"${p.line}": six words at most`);
   // Map rows: an amber icon for what the user must do, a grey one for what fixes itself, nothing extra when fine.
   assert.equal(D.rowLevel({ word: 'Old plugin', tone: 'crit' }), 'needs');
@@ -1091,14 +1091,12 @@ test("a copy still starting is its own Studio window: shown under Test copies wi
   assert.equal(box.countTip, null, 'the tooltip is the view\'s ("the next copy waits its turn"); the count is drawn grey');
 });
 
-test("a machine failing a game's assets (PLAYTESTS_SCRIPTED_ASSET_FAULT_MS) needs the user: an amber card and one banner line, the one thing to do under Technical (edu, 2026-12-07)", () => {
-  assert.equal(D.assetFaultTitle({ project: 'Jungle Base' }), "Can't load Jungle Base's assets");
-  assert.ok(D.ASSET_FAULT_FIX.split(/[.!?]\s/).length <= 2 && D.ASSET_FAULT_FIX.length <= 90, 'one or two short sentences (calm UI)');
+test("a machine's card never says it can't load a game's assets (the user 2026-12-07: \"Remove A game's assets won't load there\"); a card that needs the user has an amber stroke", () => {
+  assert.equal(D.ASSET_FAULT_FIX, undefined);
   const st = D.machineState({ enabled: true, state: 'connected', signIn: 'signed_in', roles: [], assetFaults: [{ project: 'Jungle Base', example: 'Failed to load animation', since: null }] }, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW });
-  assert.equal(st.level, 'needs');
-  assert.deepEqual(st.problems.map((p) => [p.line, p.button, p.tech]), [["Can't load Jungle Base's assets", 'activity', [D.ASSET_FAULT_FIX, 'Failed to load animation']]]);
+  assert.deepEqual(st.problems, []);
   const css = fs.readFileSync(new URL('../dashboard/views/devices.css', import.meta.url), 'utf8');
-  assert.match(css, /\.dv-col\.lv-needs \{[^}]*--warn\b/, 'the card\'s stroke is amber, not red');
+  assert.match(css, /\.dv-col\.lv-needs \{[^}]*--warn\b/, "the card's stroke is amber, not red");
 });
 
 test('no hover-only buttons anywhere (the user 2026-12-07: "remove all buttons on hover"): hover may only lighten a row; the side panel holds the actions', () => {

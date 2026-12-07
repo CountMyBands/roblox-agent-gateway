@@ -192,9 +192,14 @@ test('the build holds Rojo\'s client, its packages, the gateway\'s modules and t
   // the settings button"). One view in every state: no second Details page.
   const page = panel('ProjectsPage');
   const card = panel('RojoCard');
-  assert.match(page, /Header = e\(Header, \{ transparency = props\.transparency, compact = self\.state\.width > 0 and self\.state\.width < NARROW \}\)/, "Rojo's header, the version left out on a narrow dock");
+  assert.match(page, /local narrow = self\.state\.width > 0 and self\.state\.width < NARROW/);
+  assert.match(page, /Header = e\(Header, \{ transparency = props\.transparency, compact = narrow \}\)/, "Rojo's header, the version left out on a narrow dock");
   assert.match(page, /local NARROW = 360/);
-  assert.match(page, /timeUtil\.elapsedToText\(/, '"20 seconds ago", as Rojo says it');
+  assert.match(page, /\(if narrow then timeUtil\.elapsedToShortText else timeUtil\.elapsedToText\)\(/,
+    '"20 seconds ago", as Rojo says it; "20s ago" on the 281 px dock so it never runs into "RAG + Rojo"');
+  const time = child(plugin, 'timeUtil').props.Source;
+  assert.match(time, /function timeUtil\.elapsedToShortText\(elapsed: number\): string/);
+  assert.match(time, /return string\.format\("%ds ago", elapsed\)/);
   assert.match(page, /Assets\.Images\.Icons\.SyncSuccess/);
   assert.match(page, /\[Roact\.Event\.Activated\] = props\.onDetails/, "the tick opens Rojo's View changes window");
   assert.match(page, /put\(key, e\(RojoCard, cardProps\)\)/);

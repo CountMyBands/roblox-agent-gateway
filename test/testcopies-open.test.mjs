@@ -650,7 +650,7 @@ test('a copy closed with close_studio is ended, its file deleted, and it leaves 
   assert.equal(s.launch.launcher.openedAs(id).outcome, 'closed');
 });
 
-test('with Playtests here off everywhere no copy opens, the hub included (PLAYTESTS_HUB_WHEN_NONE_ALLOWED off, the user 2026-12-07)', async () => {
+test('with Playtests here off everywhere no copy opens, the hub included (PLAYTESTS_NONE_ALLOWED_TEXT, the user 2026-12-07)', async () => {
   const s = await setup({ values: {} });
   const r = await s.open({ project: 'harbor' });
   assert.equal(r.ok, false);

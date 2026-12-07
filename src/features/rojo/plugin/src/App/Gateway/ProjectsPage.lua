@@ -121,7 +121,8 @@ end
 
 local ProjectsPage = Roact.Component:extend("GatewayProjectsPage")
 
--- Under this width (Studio's default dock is 281) the header leaves out Rojo's version.
+-- Under this width (Studio's default dock is 281) the header leaves out Rojo's version
+-- and says the last sync short ("42s ago"), so it never runs into "RAG + Rojo".
 local NARROW = 360
 -- How often "20 seconds ago" is redrawn, in seconds.
 local TICK = 5
@@ -218,6 +219,7 @@ function ProjectsPage:render()
 		end
 
 		-- Header, as Rojo's connected page: brand on the left, the last sync on the right.
+		local narrow = self.state.width > 0 and self.state.width < NARROW
 		local right
 		if mode == "syncing" and props.patchData and props.patchData.timestamp then
 			local warning = not syncingFine
@@ -240,7 +242,9 @@ function ProjectsPage:render()
 					Padding = UDim.new(0, 5),
 				}),
 				Ago = e("TextLabel", {
-					Text = timeUtil.elapsedToText(math.max(0, DateTime.now().UnixTimestamp - props.patchData.timestamp)),
+					Text = (if narrow then timeUtil.elapsedToShortText else timeUtil.elapsedToText)(
+						math.max(0, DateTime.now().UnixTimestamp - props.patchData.timestamp)
+					),
 					FontFace = theme.Font.Thin,
 					TextSize = theme.TextSize.Body,
 					TextColor3 = color,
@@ -278,7 +282,7 @@ function ProjectsPage:render()
 			Size = UDim2.new(1, 0, 0, 32),
 			LayoutOrder = order + 1,
 		}, {
-			Header = e(Header, { transparency = props.transparency, compact = self.state.width > 0 and self.state.width < NARROW }),
+			Header = e(Header, { transparency = props.transparency, compact = narrow }),
 			Status = right,
 		}))
 

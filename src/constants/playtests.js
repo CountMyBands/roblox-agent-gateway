@@ -440,7 +440,7 @@ export const PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS = 15_000;
 /**
  * How long runs wait in line while no machine can take a scripted copy (ms), though some machine has Playtests here
  * on: it is down, signed out or has open_test_copy off. Past this each goes on to open its copy, which refuses with the
- * reason. With Playtests here off everywhere they are refused at once (PLAYTESTS_HUB_WHEN_NONE_ALLOWED).
+ * reason. With Playtests here off everywhere they are refused at once (PLAYTESTS_NONE_ALLOWED_TEXT).
  *
  * Why: a Mac or PC dropping for a minute (a reconnect, a gateway update) must not fail every run in line; one that
  *   stays down must not hold them for good either.
@@ -1311,22 +1311,6 @@ export const PLAYTESTS_CONSOLE_READ_ERROR_MAX_CHARS = 200;
 export const PLAYTESTS_TRANSITION_TIMEOUT_MS = 300000;
 
 /**
- * Hub plays when no machine allows playtests.
- *
- * Why: Playtests go only to machines with "Playtests here" on; with it off everywhere, no test copy opens anywhere,
- * the hub included, because the hub and Second PC are people's own machines (the user 2026-12-07: "never the hub or
- * Second PC unless I turn it on"). To play on the hub, turn "Playtests here" on for it.
- * Same for everyone: a machine plays only when its owner turned "Playtests here" on for it, so nobody's own PC is
- * picked by default.
- * v2: server.js:1023-1027 (no playtestMachine: the hub; v3 no longer does this)
- * Learned from: the user 2026-12-07 (multi-machine playtests)
- * Applies to: open_test_copy, run_playtest, wait_for_playtest
- * Agents are told: PLAYTESTS_HUB_WHEN_NONE_ALLOWED_TEXT.
- * Was the rule playtests.hubWhenNoneAllowed (a setting until 2026-12-04; true until 2026-12-07).
- */
-export const PLAYTESTS_HUB_WHEN_NONE_ALLOWED = false;
-
-/**
  * The Studio tool a machine must list before it takes a playtest: a connected machine whose tool list lacks it is
  * passed over (a Decision says why), as a machine that is down is.
  *
@@ -1339,30 +1323,19 @@ export const PLAYTESTS_HUB_WHEN_NONE_ALLOWED = false;
 export const PLAYTESTS_MACHINE_NEEDS_TOOL = 'execute_luau';
 
 /**
- * What agents are told when PLAYTESTS_HUB_WHEN_NONE_ALLOWED acts; {placeholders} are filled in at runtime.
- * Was the agentText of the rule playtests.hubWhenNoneAllowed.
- */
-export const PLAYTESTS_HUB_WHEN_NONE_ALLOWED_TEXT = 'No machine has Playtests here on, so no test copy was opened. Tell the user to turn on Playtests here for a machine (Settings > Devices), or report the test as untested.';
-
-/**
- * Use the hub while no allowed machine can play.
- *
- * Why: When every machine that allows playtests is down, full or signed out, copies never go to the hub; agents wait or report the test as untested.
- * Same for everyone: copies never fall back to the hub while the chosen machines are down; that is the point of choosing them.
- * v2: lib/test-copies.js:263; server.js:1020-1026
- * Learned from: 8185413
- * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * What agents are told when no machine has Playtests here on (playtests.allowed): no test copy opens anywhere. Where
+ * playtests go is that setting alone, per machine, for every machine the same (default off); no machine plays as a
+ * fallback (the user 2026-12-07: "It's win or Second PC" should not be a separate rule).
  * Applies to: open_test_copy, run_playtest
- * Agents are told: PLAYTESTS_HUB_WHEN_ALLOWED_DOWN_TEXT.
- * Was the rule playtests.hubWhenAllowedDown (a setting until 2026-12-04).
  */
-export const PLAYTESTS_HUB_WHEN_ALLOWED_DOWN = false;
+export const PLAYTESTS_NONE_ALLOWED_TEXT = 'No machine has Playtests here on, so no test copy was opened. Tell the user to turn on Playtests here for a machine (Settings > Devices), or report the test as untested.';
 
 /**
- * What agents are told when PLAYTESTS_HUB_WHEN_ALLOWED_DOWN acts; {placeholders} are filled in at runtime.
- * Was the agentText of the rule playtests.hubWhenAllowedDown.
+ * What agents are told when the one machine with Playtests here on that could take a copy is not connected; copies
+ * never go to a machine with it off instead. {machine} is filled in at runtime.
+ * Applies to: open_test_copy, run_playtest
  */
-export const PLAYTESTS_HUB_WHEN_ALLOWED_DOWN_TEXT = "'{machine}' allows playtests but is not connected right now. Wait a minute and try again; if it stays down, tell the user. Do not playtest on {hub} or any other machine.";
+export const PLAYTESTS_MACHINE_DOWN_TEXT = "'{machine}' allows playtests but is not connected right now. Wait a minute and try again; if it stays down, tell the user. Do not playtest on any other machine.";
 
 /**
  * Block Play for agents who did not queue.
@@ -1738,8 +1711,9 @@ export const PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES = 2;
 /**
  * Error lines a copy logs when Studio there could not load one of the game's assets (a regular expression,
  * case-insensitive): an animation, sound, mesh or image Roblox refused to that Studio's account.
- * PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS of them in one copy, for a game whose assets loaded in a copy on another
- * machine, mark that machine faulted for the game (PLAYTESTS_SCRIPTED_ASSET_FAULT_MS).
+ * PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS different ones in one copy give its run an asset_warning (sounds: an
+ * audio_warning) saying what didn't load. They never stop the machine taking copies (the user 2026-12-07: "Remove A game's
+ * assets won't load there"; the per-game machine fault and the account blocks are gone).
  *
  * Why: JB copies on edu logged "Failed to load animation … serverplaceid=0" for 15 animations the same runs loaded on
  *   agent and home (2026-12-07, run_772788bd, edu:f9d1db33): Studio there was not authorised as its panel showed, and
@@ -1752,8 +1726,8 @@ export const PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN = 'Failed to load animation|
 
 /**
  * Asset-load errors (PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN) that are a sound's (a regular expression,
- * case-insensitive): they never fault a machine; PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS sounds in one copy give the
- * run an audio_warning only.
+ * case-insensitive): PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS sounds in one copy give the run an audio_warning, apart
+ * from the asset_warning of other assets.
  *
  * Why: the Mac was faulted for Jungle Base twice on "Failed to load sound … User is not authorized to access Asset"
  *   (run_6221f7e9, 2026-12-07) while its cars drove fine: the sounds belong to another group (Patio Games), and private
@@ -1764,46 +1738,11 @@ export const PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN = 'Failed to load animation|
 export const PLAYTESTS_SCRIPTED_ASSET_AUDIO_PATTERN = 'Failed to load sound|\\baudio\\b|SoundId';
 
 /**
- * How many different assets (PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN, by asset id or instance; sounds aside) one copy
- * must fail, that a copy on another machine did not fail, before its machine counts as failing the game's assets.
+ * How many different assets (PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN, by asset id or instance; sounds counted apart)
+ * one copy must fail before its run carries an asset_warning (or an audio_warning).
  *
  * Why: one missing asset is usually the game's own (a deleted or private id) and fails on every machine alike; edu
- *   failed 15 at once (2026-12-07). Three keeps a single bad id from moving every run.
+ *   failed 15 at once (2026-12-07). Three keeps a single bad id from warning on every run.
  * Applies to: run_playtest
  */
 export const PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS = 3;
-
-/**
- * How long a machine stays faulted for a game after its copy failed the game's assets while a copy on another machine
- * loaded them (PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN), in ms. Meanwhile run_playtest sends that game's runs to other
- * machines (unless it is the only one taking playtests), its card says so, and a run there that loads them clears it.
- *
- * Why: edu failed every JB run's animations for an hour (2026-12-07) until someone noticed; half an hour covers a
- *   restart or sign-in there, after which it is tried again.
- * Applies to: run_playtest, Devices
- */
-export const PLAYTESTS_SCRIPTED_ASSET_FAULT_MS = 1_800_000;
-
-/**
- * A machine faulted for a game's assets (PLAYTESTS_SCRIPTED_ASSET_FAULT_MS) is also blocked for that game by the Roblox
- * account its Studio runs as, with no time limit and failing closed. It takes no copies of the game while its Studio
- * runs as that account, or as an account the gateway can't read (no Studio open there, or none in its logs). Unlike
- * the fault, there is no fallback when every other machine is busy or avoided. The block lifts when a run there loads
- * the game's assets cleanly while Studio runs as another account. Each skip is a Decision, once per run and machine.
- * Blocks are kept in PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS_FILE across restarts.
- *
- * Why: edu's Studio ran as another Roblox user than its panel showed and voided Jungle Base runs again once its
- *   half-hour fault ran out, or whenever no other machine was free (2026-12-07).
- * Applies to: run_playtest
- */
-export const PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS = true;
-
-/**
- * The file in the gateway's data folder that holds the account blocks (PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS):
- * {blocks: [{project, machine, userId, account, since, failed, example}]}. A block with userId null takes the first
- * account read there afterwards as the blocked one, so it fails closed.
- *
- * Why: a gateway restart (every update) would otherwise drop a block and send the game back to the machine.
- * Applies to: run_playtest
- */
-export const PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS_FILE = 'asset-account-blocks.json';
