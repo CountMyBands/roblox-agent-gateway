@@ -1673,3 +1673,37 @@ export const PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN = "is not provided by mach
  * Applies to: run_playtest
  */
 export const PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES = 2;
+
+/**
+ * Error lines a copy logs when Studio there could not load one of the game's assets (a regular expression,
+ * case-insensitive): an animation, sound, mesh or image Roblox refused to that Studio's account.
+ * PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS of them in one copy, for a game whose assets loaded in a copy on another
+ * machine, mark that machine faulted for the game (PLAYTESTS_SCRIPTED_ASSET_FAULT_MS).
+ *
+ * Why: JB copies on edu logged "Failed to load animation … serverplaceid=0" for 15 animations the same runs loaded on
+ *   agent and home (2026-12-07, run_772788bd, edu:f9d1db33): Studio there was not authorised as its panel showed, and
+ *   every run of the game that landed there tested without its animations.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN = 'Failed to load animation|Animation failed to load|Failed to load sound|Failed to load mesh|Failed to load texture|assetdelivery\\.roblox\\.com/v1/asset\\?id=';
+
+/**
+ * How many asset-load errors (PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN) one copy must log before its machine counts as
+ * failing the game's assets.
+ *
+ * Why: one missing asset is usually the game's own (a deleted or private id) and fails on every machine alike; edu
+ *   failed 15 at once (2026-12-07). Three keeps a single bad id from moving every run.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS = 3;
+
+/**
+ * How long a machine stays faulted for a game after its copy failed the game's assets while a copy on another machine
+ * loaded them (PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN), in ms. Meanwhile run_playtest sends that game's runs to other
+ * machines (unless it is the only one taking playtests), its card says so, and a run there that loads them clears it.
+ *
+ * Why: edu failed every JB run's animations for an hour (2026-12-07) until someone noticed; half an hour covers a
+ *   restart or sign-in there, after which it is tried again.
+ * Applies to: run_playtest, Devices
+ */
+export const PLAYTESTS_SCRIPTED_ASSET_FAULT_MS = 1_800_000;

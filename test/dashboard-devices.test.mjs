@@ -1058,3 +1058,12 @@ test("a copy still starting is its own Studio window: shown under Test copies wi
   assert.equal(box.full, true, `${box.count}: at its limit`);
   assert.equal(box.countTip, null, 'the tooltip is the view\'s ("the next copy waits its turn"); the count is drawn grey');
 });
+
+test("a machine failing a game's assets (PLAYTESTS_SCRIPTED_ASSET_FAULT_MS) gets a short amber note on its card: what, and the one thing to do (edu, 2026-12-07)", () => {
+  assert.equal(D.assetFaultTitle({ project: 'Jungle Base' }), "Can't load Jungle Base's assets");
+  assert.ok(D.ASSET_FAULT_FIX.split(/[.!?]\s/).length <= 2 && D.ASSET_FAULT_FIX.length <= 90, 'one or two short sentences (calm UI)');
+  const js = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf8');
+  assert.match(js, /\(m\.assetFaults \?\? \[\]\)\.map\(\(f\) => h\('div', \{ class: 'dv-alert warn'/, 'the panel draws one note per game from /api/devices-map assetFaults');
+  const css = fs.readFileSync(new URL('../dashboard/views/devices.css', import.meta.url), 'utf8');
+  assert.match(css, /\.dv-alert\.warn \{[^}]*--warning/, 'amber, not red');
+});

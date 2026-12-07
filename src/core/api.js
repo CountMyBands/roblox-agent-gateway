@@ -360,6 +360,9 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
         referenceCopiesOpen: testCopies.copies.openCount?.(b.id, { kind: 'reference' }) ?? null,
         // The Roblox account Studio there runs as and its MCP server switch (SIGN_IN_STUDIO_MCP_TURN_ON), when it can be read.
         studioAccount: signIn.studioMcp?.summaryOf(b.id) ?? null,
+        // Games whose assets Studio there fails to load while other machines load them (PLAYTESTS_SCRIPTED_ASSET_FAULT_MS):
+        // their run_playtest runs go elsewhere meanwhile. [{project, failed, example, since, until}]
+        assetFaults: scripted?.assetFaults?.(b.id) ?? [],
         // Red alerts for this machine (Devices and the topbar): Studio's MCP server off, copies not connecting.
         alerts: machineAlerts(b.id),
         // MACHINES_STALE_LINK_RESTART: its Studio updated under its link, which restarts by itself when its runs end

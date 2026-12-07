@@ -23,6 +23,11 @@ const PANEL_W = 408; // 384px floating overlay + 24px clearance
 /** @param {number} n @param {string} one @param {string} [many] */
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+/** What to do when a machine fails a game's assets (PLAYTESTS_SCRIPTED_ASSET_FAULT_MS): one short line. */
+export const ASSET_FAULT_FIX = 'Its playtests go to other machines. Restart Studio there and check its account.';
+/** A machine card's note for a game whose assets fail there: "Can't load Jungle Base's assets". @param {{project: string}} f */
+export const assetFaultTitle = (f) => `Can't load ${f.project}'s assets`;
+
 /**
  * How a machine is reached, the map line's label and its panel's fact: "This PC", "SSH · Tailscale", "SSH · LAN",
  * "App · Tailscale" or "App · LAN" (paired by code, the route its app dialled), or plain "SSH" / "App". Never the port
@@ -1712,6 +1717,10 @@ export async function mount(ctx) {
           m.signIn === 'signed_out' ? h('div', { class: 'dv-alert' },
             h('span', { class: 'dot bad' }),
             h('div', null, h('b', null, 'Studio signed out', m.signInSince ? h('span', { class: 'dv-alert-since' }, ` · ${ago(m.signInSince)}`) : null), h('div', null, 'Sign in to Roblox Studio there.'))) : null,
+          // PLAYTESTS_SCRIPTED_ASSET_FAULT_MS: a game's assets fail here and load elsewhere: its runs go elsewhere meanwhile.
+          (m.assetFaults ?? []).map((f) => h('div', { class: 'dv-alert warn', 'data-fault': f.project, title: f.example || null },
+            h('span', { class: 'dot warn' }),
+            h('div', null, h('b', null, assetFaultTitle(f)), h('div', null, ASSET_FAULT_FIX)))),
           m.signIn === 'notSignedIn' ? h('div', { class: 'dv-quiet-line' },
             h('b', null, 'Not signed in'), h('span', { class: 'muted' }, ' · Open Studio there and sign in.')) : null,
           m.linkRefresh ? h('div', { class: 'dv-quiet-line', 'data-tip': m.linkRefresh.waitingFor?.length ? `Waiting for: ${m.linkRefresh.waitingFor.join('; ')}` : null },

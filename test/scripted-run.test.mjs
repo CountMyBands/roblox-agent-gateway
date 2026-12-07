@@ -2108,6 +2108,69 @@ test("PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN: a machine whose Studio link is o
   assert.ok(s.feature.summary().machines.every((m) => m.running === 0), 'every slot is given back');
 });
 
+test("PLAYTESTS_SCRIPTED_ASSET_FAULT_MS: a machine whose copy fails the game's assets that load on another machine is faulted for that game: a Decision, a warning on the run, its runs go elsewhere, its card lists it, and a clean run there clears it (edu, 2026-12-07)", async () => {
+  const { projects } = oneProject(tmp());
+  const g = gated();
+  let here = ['edu', 'agent'];
+  let eduFails = true;
+  const ANIM = (id) => ({ t: 1, k: 'E', m: `Failed to load animation with sanitized ID rbxassetid://${id}: Animation failed to load, assetId: https://assetdelivery.roblox.com/v1/asset?id=${id}&serverplaceid=0` });
+  const s = setup({
+    projects, machines: () => here,
+    studio: (kind, target, code, dm) => {
+      if (kind === 'log') return JSON.stringify(dm === 'Client' && target.startsWith('edu:') && eduFails ? [101, 102, 103, 104].map(ANIM) : []);
+      return g.studio(kind, target);
+    },
+  });
+  const onEdu = await startRun(s, { suites: ['Round'] }, 'on edu');
+  const onAgent = await startRun(s, { suites: ['Round'] }, 'on agent');
+  await until(() => s.calls.filter((c) => c.tool === 'poll').length === 2);
+  assert.deepEqual(opens(s).map((c) => c.args.machine), ['edu', 'agent']);
+  // agent's copy loads everything first; then edu's fails 4 animations agent loaded.
+  g.release('agent:copy2');
+  await until(() => s.feature.runs.list().find((r) => r.id === onAgent.run)?.state !== 'running');
+  g.release('edu:copy1');
+  await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
+  const edu = await answerOf(s, onEdu);
+  assert.match(edu.asset_warning, /^'edu' failed to load 4 of Game's assets that load on other machines .*Game's runs go to other machines for 30 min$/);
+  assert.equal(edu.copies[0].asset_warning, edu.asset_warning);
+  assert.equal((await answerOf(s, onAgent)).asset_warning, undefined);
+  const marked = s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_ASSET_FAULT_MS');
+  assert.equal(marked.length, 1);
+  assert.equal(marked[0].machine, 'edu');
+  assert.match(marked[0].summary, /'edu' failed to load 4 of Game's assets that loaded on 'agent' \(Client: Failed to load animation .*101.*\): its runs of Game go to other machines for 30 min, or until a run there loads them$/);
+  assert.deepEqual(s.feature.assetFaults('edu').map((f) => [f.project, f.failed]), [['Game', 4]]);
+  assert.deepEqual(s.feature.assetFaults('agent'), []);
+
+  // edu has as much room as agent (a tie would go to edu, listed first): the game's next run goes to agent.
+  g.release();
+  const next = (await s.run({ project: 'Game', suites: ['Round'], unit: false })).value;
+  assert.equal(next.ok, true);
+  assert.equal(opens(s).at(-1).args.machine, 'agent');
+
+  // Only edu left taking playtests: the run still goes there (never stuck); it loads them now, which clears edu.
+  here = ['edu'];
+  eduFails = false;
+  await s.run({ project: 'Game', suites: ['Round'], unit: false });
+  assert.equal(opens(s).at(-1).args.machine, 'edu');
+  assert.deepEqual(s.feature.assetFaults('edu'), []);
+  assert.match(s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_ASSET_FAULT_MS').at(-1).summary, /^'edu' loads Game's assets again: its runs may go there$/);
+});
+
+test('PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS: asset errors that fail on every machine alike, or fewer than the minimum, fault no machine', async () => {
+  const { projects } = oneProject(tmp());
+  const ANIM = { t: 1, k: 'E', m: 'Failed to load animation with sanitized ID rbxassetid://9: Animation failed to load' };
+  // Both machines fail the same deleted animation: nobody loaded it, so neither is faulted.
+  const both = setup({ projects, machines: () => ['edu', 'agent'], studio: (kind) => (kind === 'log' ? JSON.stringify([ANIM, ANIM, ANIM]) : undefined) });
+  await both.run({ project: 'Game', suites: ['Round'], unit: false });
+  await both.run({ project: 'Game', suites: ['Round'], unit: false });
+  assert.equal(both.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_ASSET_FAULT_MS').length, 0);
+  // Two errors on edu, none on agent: under the minimum.
+  const few = setup({ projects, machines: () => ['edu', 'agent'], studio: (kind, target, code, dm) => (kind === 'log' ? JSON.stringify(target.startsWith('edu:') && dm === 'Client' ? [ANIM, ANIM] : []) : undefined) });
+  await few.run({ project: 'Game', suites: ['Round'], unit: false });
+  await few.run({ project: 'Game', suites: ['Round'], unit: false });
+  assert.deepEqual(few.feature.assetFaults('edu'), []);
+});
+
 test("several machines: one cap for every copy (testCopies.maxPerMachine): a machine's run_playtest slots are its Test copies at once less the copies agents opened there (the user 2026-12-07)", async () => {
   const { projects } = oneProject(tmp());
   const g = gated();

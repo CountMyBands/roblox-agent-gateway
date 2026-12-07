@@ -38,6 +38,7 @@ import {
   PLAYTESTS_SCRIPTED_MAX_COPIES, PLAYTESTS_SCRIPTED_MAX_ERRORS, PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUOTE_CHARS,
   PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS, PLAYTESTS_TRANSIENT_ERROR_PATTERN,
   PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN, PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES,
+  PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN, PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS, PLAYTESTS_SCRIPTED_ASSET_FAULT_MS,
   PLAYTESTS_SCRIPTED_READY_CHECK_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR, PLAYTESTS_SCRIPTED_RUNS_FILE, PLAYTESTS_SCRIPTED_UPDATE_TEXT, PLAYTESTS_SCRIPTED_RUN_LABEL, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS,
   PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_TURN_RETRIES, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY, PLAYTESTS_SCRIPTED_UNITS_WITH_ALL_SUITES,
@@ -139,6 +140,7 @@ import { parseStopResult } from '../images/recordings.js';
 
 const realSleep = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const SECOND = 1000;
+const MINUTE = 60 * SECOND; // not-a-rule: unit
 const REQUEST_ID_BYTES = 4; // not-a-rule: request id length, protocol only
 const pad = (/** @type {number} */ n) => String(n).padStart(2, '0'); // not-a-rule: two-digit date parts
 
@@ -306,6 +308,62 @@ export function createFeature(ctx) {
   const allows = (avoid, id, machines) => !avoid?.size || !avoid.has(id) || machines.every((m) => avoid.has(m.id));
   /** The machines a share may go to (allows). @param {Set<string>|undefined} avoid @param {{id: string, slots: number}[]} machines */
   const usableFor = (avoid, machines) => (avoid?.size ? machines.filter((m) => allows(avoid, m.id, machines)) : machines);
+
+  // ------------------------------------------------------------ machines that fail a game's assets
+  // PLAYTESTS_SCRIPTED_ASSET_FAULT_*: a copy that logs the game's assets failing to load on a machine, while a copy on
+  // another machine loaded them, marks that machine faulted for the game: its runs go elsewhere for a while.
+  const ASSET_FAULT = new RegExp(PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN, 'i');
+  /** @typedef {{failedAt: number, failed: number, example: string, cleanAt: number}} AssetLoads */
+  /** @type {Map<string, {name: string, machines: Map<string, AssetLoads>}>} project id → what its copies loaded on each machine */
+  const assetLoads = new Map();
+  /** Whether a machine fails this game's assets now: it failed them last, recently, and another machine loaded them recently. @param {string} projectId @param {string} machine */
+  function assetFaulted(projectId, machine) {
+    const game = assetLoads.get(projectId);
+    const rec = game?.machines.get(machine);
+    if (!game || !rec || !rec.failedAt || rec.cleanAt > rec.failedAt || now() - rec.failedAt >= PLAYTESTS_SCRIPTED_ASSET_FAULT_MS) return false;
+    return [...game.machines].some(([m, r]) => m !== machine && r.cleanAt > 0 && now() - r.cleanAt < PLAYTESTS_SCRIPTED_ASSET_FAULT_MS);
+  }
+  /** Machines faulted for this game now. @param {string} projectId */
+  const faultedFor = (projectId) => [...(assetLoads.get(projectId)?.machines.keys() ?? [])].filter((m) => assetFaulted(projectId, m));
+  /** A share's avoid set with the machines failing its game's assets added. @param {Set<string>|undefined} avoid @param {string} projectId */
+  function avoidFor(avoid, projectId) {
+    const bad = faultedFor(projectId);
+    return bad.length ? new Set([...(avoid ?? []), ...bad]) : avoid;
+  }
+  /**
+   * Notes what a copy of this game loaded on its machine (its logged errors), with a Decision for each machine that
+   * becomes faulted for the game or is cleared. Answers a warning for the run when its machine is faulted now.
+   * @param {Project} project @param {string|null} machine @param {string[]} errors @param {string} label @returns {string|null}
+   */
+  function noteAssetLoads(project, machine, errors, label) {
+    if (!machine) return null;
+    const failed = errors.filter((e) => ASSET_FAULT.test(e));
+    const game = assetLoads.get(project.id) ?? { name: project.name, machines: new Map() };
+    assetLoads.set(project.id, game);
+    const before = new Set(faultedFor(project.id));
+    const rec = game.machines.get(machine) ?? { failedAt: 0, failed: 0, example: '', cleanAt: 0 };
+    game.machines.set(machine, rec);
+    if (failed.length >= PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS) Object.assign(rec, { failedAt: now(), failed: failed.length, example: failed[0] });
+    else if (!failed.length) rec.cleanAt = now();
+    const after = new Set(faultedFor(project.id));
+    const minutes = Math.round(PLAYTESTS_SCRIPTED_ASSET_FAULT_MS / MINUTE);
+    for (const m of after) {
+      if (before.has(m)) continue;
+      const r = /** @type {AssetLoads} */ (game.machines.get(m));
+      const loadedOn = [...game.machines].filter(([o, x]) => o !== m && x.cleanAt > 0).map(([o]) => `'${o}'`).join(', ');
+      activity.decide({
+        constant: 'playtests.PLAYTESTS_SCRIPTED_ASSET_FAULT_MS', action: 'other', machine: m,
+        summary: `${label}: '${m}' failed to load ${r.failed} of ${project.name}'s assets that loaded on ${loadedOn} (${r.example.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}): its runs of ${project.name} go to other machines for ${minutes} min, or until a run there loads them`,
+        detail: { project: project.name, machine: m, failed: r.failed, example: r.example, loadedOn },
+      });
+    }
+    for (const m of before) {
+      if (after.has(m)) continue;
+      activity.decide({ constant: 'playtests.PLAYTESTS_SCRIPTED_ASSET_FAULT_MS', action: 'other', machine: m, summary: `'${m}' loads ${project.name}'s assets again: its runs may go there`, detail: { project: project.name, machine: m } });
+    }
+    if (!after.has(machine)) return null;
+    return `'${machine}' failed to load ${rec.failed} of ${project.name}'s assets that load on other machines (Studio there may be signed in as another account, or stale): this copy's results may be wrong; ${project.name}'s runs go to other machines for ${minutes} min`;
+  }
   /** Each machine's slots in use, for texts: "agent 3 of 3, home-pc 1 of 2". */
   const slotsText = () => machinesNow().map((m) => `${m.id ? `${m.id} ` : ''}${busyOn(m.id)} of ${m.slots}`).join(', ');
   /** @type {number|null} since when no machine could take a scripted copy (PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS) */
@@ -413,7 +471,7 @@ export function createFeature(ctx) {
       // Playtests here off everywhere: straight on to open(), which refuses and says so.
       if (!machines.length && !anyAllowed()) return { machine: null, warm: null, weight: 0 };
       const w = Math.min(weight, Math.max(0, ...machines.map((m) => m.slots)));
-      const m = machines.length ? pickFor(w, usableFor(avoid, machines)) : null;
+      const m = machines.length ? pickFor(w, usableFor(avoidFor(avoid, project), machines)) : null;
       if (m !== null) { pickedDecision(label, m, machines); take(m, w); return { machine: m, warm: null, weight: w }; }
     }
     if (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE && queued() && endsQueued()) endForUpdate(label);
@@ -474,7 +532,7 @@ export function createFeature(ctx) {
     const most = Math.max(...machines.map((m) => m.slots));
     while (slotQueue.length) {
       const w = Math.min(slotQueue[0].weight, most);
-      const m = pickFor(w, usableFor(slotQueue[0].avoid, machines));
+      const m = pickFor(w, usableFor(avoidFor(slotQueue[0].avoid, slotQueue[0].project), machines));
       if (m === null) break;
       const next = /** @type {SlotWaiter} */ (slotQueue.shift());
       pickedDecision(next.label, m, machines);
@@ -489,7 +547,7 @@ export function createFeature(ctx) {
     while (w > 1) {
       const i = slotQueue.findIndex((x) => x.weight === 1);
       if (i < 0) break;
-      const open = machines.filter((m) => busyOn(m.id) < m.slots && allows(slotQueue[i].avoid, m.id, machines));
+      const open = machines.filter((m) => busyOn(m.id) < m.slots && allows(avoidFor(slotQueue[i].avoid, slotQueue[i].project), m.id, machines));
       const never = open.find((m) => m.slots < w);
       const bounded = head.backfilled < PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS ? open.find((m) => busyOn(m.id) - warmOn(m.id) + w > m.slots) : undefined;
       const m = never ?? bounded;
@@ -526,7 +584,7 @@ export function createFeature(ctx) {
     for (let i = 0; i < slotQueue.length; i++) {
       const w = slotQueue[i];
       // A multi-client copy needs more slots than a handed-on copy brings; a run that machine failed goes elsewhere.
-      if (w.weight === 1 && w.project === project && w.setup === setup && allows(w.avoid, machine, machines)) return i;
+      if (w.weight === 1 && w.project === project && w.setup === setup && allows(avoidFor(w.avoid, w.project), machine, machines)) return i;
       if (w.passed >= PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED) return -1;
     }
     return -1;
@@ -772,7 +830,7 @@ export function createFeature(ctx) {
   function takeWarm(projectId, setup, avoid) {
     // Only on a machine that may still take playtests (Playtests here still on, connected, signed in): one that left
     // keeps its warm copy until the copy's timer closes it.
-    const here = new Set(usableFor(avoid, machinesNow()).map((m) => m.id));
+    const here = new Set(usableFor(avoidFor(avoid, projectId), machinesNow()).map((m) => m.id));
     for (let i = warm.length - 1; i >= 0; i--) {
       const entry = warm[i];
       if (entry.project !== projectId || entry.setup !== setup || !here.has(entry.machine)) continue;
@@ -1161,6 +1219,8 @@ export function createFeature(ctx) {
       const reports = [];
       /** @type {string[]} */
       const logged = [];
+      /** @type {string[]|null} errors logged in Play (null: the copy never played), for the game's asset loads there */
+      let playErrors = null;
       /** @type {string[]} */
       const wireLines = [];
       const playable = sessions.filter((x) => x.length);
@@ -1173,6 +1233,7 @@ export function createFeature(ctx) {
           const played = await multiSession({ target: /** @type {string} */ (target), session, clients, suiteTimeoutMs, label, of, say, lap, wire });
           reports.push(played.report);
           logged.push(...played.errors);
+          playErrors = [...(playErrors ?? []), ...played.errors];
           wireLines.push(...played.wire);
           if (wireLines.length) out.wire = wireLines;
           if (played.notes.length) out.notes = [...(out.notes ?? []), ...played.notes];
@@ -1266,6 +1327,7 @@ export function createFeature(ctx) {
             try { for (const e of JSON.parse(read.text)) errors.push(`${side}: ${e.m}`); } catch { /* unreadable log */ }
           }
           logged.push(...errors);
+          playErrors = [...(playErrors ?? []), ...errors];
         } finally {
           const stopped = await callPlay('start_stop_play', { target_studio_id: target, is_start: false }).catch(() => null);
           // Still in Play (the machine's link dropped): never kept warm; closing it retries the stop (strand).
@@ -1276,6 +1338,8 @@ export function createFeature(ctx) {
       // One report for the copy: every session's cases.
       if (reports.length) out.suiteReport = reports.length === 1 ? reports[0] : { Ok: reports.every((r) => r.Ok), Seconds: reports.reduce((t, r) => t + (Number(r.Seconds) || 0), 0), Cases: reports.flatMap((r) => r.Cases ?? []) };
       if (logged.length) out.errors = logged.slice(-PLAYTESTS_SCRIPTED_MAX_ERRORS);
+      // PLAYTESTS_SCRIPTED_ASSET_FAULT_*: what this game's assets did in Play on this machine.
+      if (playErrors) { const warn = noteAssetLoads(project, target ? machineOf(target) : slot.machine, playErrors, who); if (warn) out.asset_warning = warn; }
       out.timing = timing;
       return out;
     } catch (e) {
@@ -1420,9 +1484,11 @@ export function createFeature(ctx) {
       ...manualOut,
       ...(runs.some((r) => r.errors) ? { errors: runs.flatMap((r) => r.errors || []).slice(0, PLAYTESTS_SCRIPTED_MAX_ERRORS) } : {}),
       ...(runs.some((r) => r.error) ? { error: runs.filter((r) => r.error).map((r) => r.error).join('; ') } : {}),
+      // PLAYTESTS_SCRIPTED_ASSET_FAULT_*: a copy whose machine failed the game's assets that load elsewhere: rerun those results.
+      ...(runs.some((r) => r.asset_warning) ? { asset_warning: runs.filter((r) => r.asset_warning).map((r) => r.asset_warning).join('; ') } : {}),
       ...(runs.some((r) => r.kept_warm) ? { kept_warm: runs.filter((r) => r.kept_warm).map((r) => r.target_studio_id) } : {}),
       ...(runs.some((r) => r.handed_on) ? { handed_on: runs.filter((r) => r.handed_on).map((r) => r.target_studio_id) } : {}),
-      copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, ...(r.clients ? { clients: r.clients } : {}), ...(r.warm ? { warm: 'reused' } : {}), timing: r.timing, ...(r.warning ? { warning: r.warning } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}) })),
+      copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, ...(r.clients ? { clients: r.clients } : {}), ...(r.warm ? { warm: 'reused' } : {}), timing: r.timing, ...(r.warning ? { warning: r.warning } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}), ...(r.asset_warning ? { asset_warning: r.asset_warning } : {}) })),
       ...(runs.find((r) => r.clip) ? { clip: runs.find((r) => r.clip)?.clip } : {}),
       ...(packed ? { packed: true, packed_note: packed } : {}),
       seconds: round((now() - started) / SECOND),
@@ -1837,6 +1903,15 @@ export function createFeature(ctx) {
       running: runningNow(), maxCopies: slotsNow(), runs: recent.filter((r) => r.state === 'running').length, inLine: slotQueue.length + openQueue.length + roomWaiting(), warm: warm.length,
       // Each machine's scripted slots (testCopies.maxPerMachine, less others' copies), with copies still holding slots on one that left.
       machines: [...new Set([...machinesNow().map((m) => m.id), ...busy.keys()])].map((id) => ({ machine: id, running: busyOn(id), slots: machinesNow().find((m) => m.id === id)?.slots ?? 0 })),
+    }),
+    /**
+     * The games whose assets this machine fails while another machine loads them (PLAYTESTS_SCRIPTED_ASSET_FAULT_MS),
+     * for its Devices card: [{project, failed, example, since, until}].
+     * @param {string} machine
+     */
+    assetFaults: (machine) => [...assetLoads].flatMap(([id, game]) => {
+      const r = game.machines.get(machine);
+      return r && assetFaulted(id, machine) ? [{ project: game.name, failed: r.failed, example: r.example, since: new Date(r.failedAt).toISOString(), until: new Date(r.failedAt + PLAYTESTS_SCRIPTED_ASSET_FAULT_MS).toISOString() }] : [];
     }),
     /** A machine joined, left, or had Playtests here or its slots changed: the line looks again now, not at its next recheck (PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS). */
     machinesChanged: () => { if (admit()) moved(); },
