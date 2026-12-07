@@ -762,6 +762,9 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     if (!mainWindow || mainWindow.isDestroyed()) { createWindow(); return; }
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.show();
+    // Windows swaps a process's first window show for the show state its launcher asked for; a launcher that hides
+    // its children (Node's windowsHide, a hidden updater script) left the reopened window invisible. Ask once more.
+    if (!mainWindow.isVisible()) { log('the window did not show on the first try (its launcher started the app hidden); showing it again'); mainWindow.show(); }
     mainWindow.focus();
     mainWindow.flashFrame(false);
   }

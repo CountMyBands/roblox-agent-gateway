@@ -308,7 +308,10 @@ for (const set of SETS) {
   say(`set ${change.rule}${change.target ? ` for ${change.target}` : ""}: ${JSON.stringify(change.from)} -> ${JSON.stringify(change.to)}`);
 }
 
-const startApp = (exe) => spawn(exe, ["--hidden"], { cwd: ROOT, detached: true, stdio: "ignore", windowsHide: true, env: cleanEnv() }).unref();
+// No windowsHide: it sets the new process's startup show state to "hidden", and Windows applies that to the app's
+// first window show, so a window reopened after the update (APP_REOPEN_WINDOW_FILE) stayed invisible and the
+// next update no longer noted it as open (2026-12-07). The app is a GUI exe: there is no console window to hide.
+const startApp = (exe) => spawn(exe, ["--hidden"], { cwd: ROOT, detached: true, stdio: "ignore", windowsHide: false, env: cleanEnv() }).unref();
 let placed;
 try { placed = await installBuild(LIVE, NEXT, commit ? commit.slice(0, 7) : "uncommitted"); }
 catch (error) {

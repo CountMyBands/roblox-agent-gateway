@@ -26,7 +26,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 const tempDirs = [];
 after(() => { for (const d of tempDirs) fs.rmSync(d, { recursive: true, force: true }); });
 
-function fakeElectron({ isPackaged = false, lock = true } = {}) {
+function fakeElectron({ isPackaged = false, lock = true, launchedHidden = false } = {}) {
   const calls = [];
   const notes = [];
   const windows = [];
@@ -58,9 +58,11 @@ function fakeElectron({ isPackaged = false, lock = true } = {}) {
     loadURL(url) { this.urls.push(url); return Promise.resolve(); }
     isDestroyed() { return false; }
     isMinimized() { return false; }
-    isVisible() { return true; }
+    // launchedHidden: like Windows for a process started with windowsHide, the first show() leaves the window hidden.
+    isVisible() { return launchedHidden ? Boolean(this.visible) : true; }
     isFocused() { return this.focused; }
-    show() {} focus() {} hide() {} restore() {}
+    show() { this.shows = (this.shows ?? 0) + 1; if (!launchedHidden || this.shows > 1) this.visible = true; }
+    focus() {} hide() {} restore() {}
     flashFrame(on) { this.flashed.push(on); }
     setOverlayIcon(_icon, text) { calls.push(['overlay', text]); }
   }
@@ -302,6 +304,22 @@ test('hub start without a doorway: the gateway takes the public port, no relay o
   assert.equal(seen.gatewayOptions.deps.features, undefined);
   assert.equal(e.windows[0].urls[0].startsWith(`http://127.0.0.1:${ports.public}/#admin=`), true);
   assert.equal(await shell.checkDoorway(), null, 'no watchdog');
+});
+
+test('a window whose first show is swallowed by a hidden launcher is shown again, so the next update still notes it open', async () => {
+  const e = fakeElectron({ launchedHidden: true });
+  const { deps } = hubDeps({ gw: fakeGateway(), doorway: fakeDoorway() });
+  const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'win32', assetsDir: '/assets', version: '3.0.0-test', env: {}, timers: fakeTimers() });
+  assert.equal(shell.prepare(), true);
+  await shell.start();
+  await tick();
+  const win = e.windows[0];
+  win.events.emit('ready-to-show');
+  assert.equal(win.shows, 2);
+  assert.equal(win.isVisible(), true);
+  assert.match(logOf(e), /did not show on the first try/);
+  await shell.quit('stop');
+  assert.ok(fs.existsSync(path.join(e.dataDir, APP_REOPEN_WINDOW_FILE)), 'noted as open for the next app');
 });
 
 test('--hidden starts without a window', async () => {
