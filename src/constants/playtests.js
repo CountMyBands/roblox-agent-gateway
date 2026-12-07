@@ -415,6 +415,19 @@ export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS = 3_000;
 export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES = 2;
 
 /**
+ * How many runs needing one copy slot may go ahead of a multi-client run at the front of the line, into slots that
+ * would otherwise sit free while it waits for all PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS of its own. After that the
+ * line drains for it: nobody else starts until it fits.
+ *
+ * Why: strictly first come, first served, a two-player run at the front kept two of the three slots empty for 20+
+ *   minutes behind one long copy while nineteen runs waited (another game, 2026-12-07). Letting a bounded number go
+ *   ahead fills those slots now and delays the multi-client run by at most about one copy's run; with no bound,
+ *   runs going ahead could keep it waiting for good.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS = 2;
+
+/**
  * The line in a suite module that asks for clients, as a regular expression over the module's source; its group is
  * the number. A Luau comment, so the module itself is unchanged: `-- clients = 2` in either half of the suite.
  *

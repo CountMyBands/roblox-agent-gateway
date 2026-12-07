@@ -46,6 +46,7 @@ import {
   PLAYTESTS_SCRIPTED_MAX_CLIENTS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS, PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES,
+  PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS,
 } from '../../constants/playtests.js';
 import {
   codeInfo, discoverTests, hasHarness, injectLuau, logLuau, multiCleanLuau, multiPollLuau, multiStartLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau,
@@ -248,6 +249,7 @@ export function createFeature(ctx) {
    * @property {string} setup     its emulated device (setupOf)
    * @property {number} weight    slots it needs at once (PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS for a multi-client copy, else 1)
    * @property {number} passed    hand-offs that went to someone behind it (PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED)
+   * @property {number} backfilled  runs let ahead of it into free slots while it waits for its weight (PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS)
    * @property {() => boolean} queued
    * @property {(handed: Warm|null) => void} resolve  null: a slot; else a copy handed on, its slot with it
    * @property {(e: Error) => void} reject
@@ -306,8 +308,10 @@ export function createFeature(ctx) {
     });
     // Nobody is using the warm copies while someone waits: they give up their slots.
     return new Promise((resolve, reject) => {
-      slotQueue.push({ group, label, project, setup, weight, passed: 0, queued, resolve, reject, moved: onMove });
+      slotQueue.push({ group, label, project, setup, weight, passed: 0, backfilled: 0, queued, resolve, reject, moved: onMove });
       onMove();
+      // A multi-client run at the front may let this one into a free slot (PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS).
+      if (slotQueue.length > 1 && admit()) moved();
       makeRoom(null);
     });
   }
@@ -317,14 +321,38 @@ export function createFeature(ctx) {
     admit();
     moved();
   }
-  /** Lets the first in line in while its weight fits; while it doesn't, warm copies give up their slots for it. */
+  /**
+   * Lets the first in line in while its weight fits; while it doesn't, warm copies give up their slots for it, and a
+   * bounded number of runs behind it needing one slot take slots that would sit free (backfill).
+   * @returns {boolean} anyone was let in
+   */
   function admit() {
+    let any = false;
     while (slotQueue.length && running + slotQueue[0].weight <= PLAYTESTS_SCRIPTED_MAX_COPIES) {
       const next = /** @type {SlotWaiter} */ (slotQueue.shift());
       running += next.weight;
       next.resolve(null);
+      any = true;
+    }
+    // PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS: only slots that would sit free, not ones warm copies are giving up for it.
+    const head = slotQueue[0];
+    while (head && head.weight > 1 && head.backfilled < PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS
+      && running + 1 <= PLAYTESTS_SCRIPTED_MAX_COPIES && running - warm.length + head.weight > PLAYTESTS_SCRIPTED_MAX_COPIES) {
+      const i = slotQueue.findIndex((w) => w.weight === 1);
+      if (i < 0) break;
+      const [next] = slotQueue.splice(i, 1);
+      head.backfilled++;
+      running += 1;
+      activity.decide({
+        constant: 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS', action: 'other',
+        summary: `${next.label} takes a free copy slot ahead of ${head.label}, which waits for all ${head.weight} of its own (${head.backfilled} of at most ${PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS} runs let ahead of it)`,
+        detail: { label: next.label, ahead: head.label, backfilled: head.backfilled, running },
+      });
+      next.resolve(null);
+      any = true;
     }
     if (slotQueue.length && warm.length) void makeRoom(null);
+    return any;
   }
   /**
    * Where in slotQueue a copy of this game on this setup may go (PLAYTESTS_SCRIPTED_WARM_HANDOFF): the first run of

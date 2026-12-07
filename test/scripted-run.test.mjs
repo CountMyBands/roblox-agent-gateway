@@ -24,7 +24,7 @@ import {
   PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_WARM_MAX_RUNS,
   PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_MAX_CLIENTS,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS,
-  PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES,
+  PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES, PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS,
   PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS, PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MESSAGE_CHARS,
 } from '../src/constants/playtests.js';
 
@@ -1327,6 +1327,50 @@ test('a multi-client test whose players join is never ended early', async () => 
   assert.ok(!s.calls.some((c) => c.tool === 'stopPlayChildren'));
   assert.ok(!s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS'));
   assert.ok(!s.sleeps.includes(PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS), 'its server and players were up at the first look');
+});
+
+// 2026-12-07 01:56-02:15Z: a two-player run at the front of the line waited for all 3 slots behind one long copy, and
+// strictly first come, first served, two slots sat empty while nineteen runs waited.
+test('while a multi-client run at the front waits for all its slots, PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS one-slot runs take the free ones, then the line drains for it', async () => {
+  const { projects } = duelProject(tmp());
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  // Every solo copy plays until released; the multi-client test reports at once.
+  const s = setup({ projects, studio: (kind) => (kind === 'poll' ? gate.then(() => undefined) : undefined) });
+  const start = async (suite, intent) => JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', unit: false, suites: [suite] }, { intent })));
+  const opened = () => s.calls.filter((c) => c.tool === 'open_test_copy').length;
+  const a = await start('Round', 'solo a');
+  await until(() => s.calls.some((c) => c.tool === 'poll'));
+  const duel = await start('Duel', 'duel');
+  await until(() => s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS' && e.action === 'hold'));
+  const b = await start('Round', 'solo b');
+  const c = await start('Round', 'solo c');
+  await until(() => opened() === 3);
+  const d = await start('Round', 'solo d');
+  await until(() => s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MAX_COPIES' && e.action === 'hold').length >= 1);
+  const backfills = s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS');
+  assert.equal(backfills.length, PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS);
+  assert.match(backfills[0].summary, /takes a free copy slot ahead of run_playtest Game, which waits for all 3 of its own \(1 of at most 2 runs let ahead of it\)/);
+  assert.equal(s.feature.summary().running, 3, 'the free slots are used');
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(opened(), 3, 'no fourth copy: the line drains for the multi-client run');
+  release();
+  await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
+  for (const run of [a, duel, b, c, d]) {
+    const answer = JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', result_of: run.run }, {})));
+    assert.equal(answer.ok, true, JSON.stringify(answer));
+  }
+  // The multi-client run got the next copy, before the run that came after the backfill was used up.
+  assert.deepEqual(s.calls.filter((x) => x.tool === 'multiStart').map((x) => x.target), ['agent:copy4']);
+  assert.equal(opened(), 5);
+});
+
+test('a multi-client run at the front lets nobody ahead into slots warm copies are giving up for it', async () => {
+  const { projects } = duelProject(tmp());
+  const s = setup({ projects });
+  const { value } = await s.run({ project: 'Game', unit: false });
+  assert.equal(value.ok, true);
+  assert.ok(!s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS'), 'one run of one solo share and one multi-client share: nothing to let ahead');
 });
 
 test('a multi-client test that never reports is ended: every Studio it started is closed, and the case fails', async () => {
