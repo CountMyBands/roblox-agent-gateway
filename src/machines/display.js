@@ -1,20 +1,20 @@
 // @ts-check
-// Each Windows playtest machine's display: asleep or awake, from Windows itself (MACHINES_DISPLAY_FROM_WINDOWS), else
-// from Studio's own log lines (MACHINES_DISPLAY_ASLEEP_SKIPS).
+// Each Windows playtest machine's display: asleep or awake, from Studio's own log lines (MACHINES_DISPLAY_ASLEEP_SKIPS),
+// or awake when Windows says a monitor is on (MACHINES_DISPLAY_FROM_WINDOWS).
 // A machine whose display is asleep takes no new test copies, and Devices shows a grey note.
 //
 // A sleeping display slows Studio's Play (home: about 65 Hz instead of 240-300 Hz, characters that never moved,
 // screen_capture timeouts that restarted the machine). Every Studio on Windows logs "onMonitorOff" / "onMonitorOn" when
 // the display changes, and the state when it starts, so the newest such line across the machine's newest logs says
-// how it is now. With no Studio running nothing logs a change, so Windows' own answer comes first: each real monitor's
-// power state (Win32_DesktopMonitor.Availability), read in the same scan. Studio's last line decides only when Windows
-// gives neither on nor off.
+// how it is now. With no Studio running nothing logs a change, so Windows is asked too: a real monitor whose power
+// state (Win32_DesktopMonitor.Availability, read in the same scan) is on makes it awake. Windows' "off" is ignored (it
+// read off on edu while its Studios logged the display on); Studio's last line decides then.
 //
 // Fail closed (MACHINES_DISPLAY_UNREAD_TAKES_NONE): a Windows playtest machine not read yet (the gateway just started,
 // its link just came back), or whose read failed or timed out, takes no new copies until a read says. A Mac's Studio
 // logs no display lines, so a Mac is never held here.
 import {
-  MACHINES_DISPLAY_ASLEEP_NOTE, MACHINES_DISPLAY_ASLEEP_SKIPS, MACHINES_DISPLAY_AVAILABILITY_OFF, MACHINES_DISPLAY_AVAILABILITY_ON, MACHINES_DISPLAY_FROM_WINDOWS, MACHINES_DISPLAY_CHECK_EVERY_MS, MACHINES_DISPLAY_PATTERN_OFF, MACHINES_DISPLAY_PATTERN_ON,
+  MACHINES_DISPLAY_ASLEEP_NOTE, MACHINES_DISPLAY_ASLEEP_SKIPS, MACHINES_DISPLAY_AVAILABILITY_ON, MACHINES_DISPLAY_FROM_WINDOWS, MACHINES_DISPLAY_CHECK_EVERY_MS, MACHINES_DISPLAY_PATTERN_OFF, MACHINES_DISPLAY_PATTERN_ON,
   MACHINES_DISPLAY_RETRY_MS, MACHINES_DISPLAY_SCAN_TIMEOUT_MS, MACHINES_DISPLAY_UNREAD_NOTE, MACHINES_DISPLAY_UNREAD_TAKES_NONE,
 } from '../constants/machines.js';
 import { SIGN_IN_PATTERNS_LINE_TIME } from '../constants/signIn.js';
@@ -58,19 +58,17 @@ export function parseDisplayScan(stdout) {
 }
 
 /**
- * What Windows says (MACHINES_DISPLAY_FROM_WINDOWS): 'awake' when any real monitor is on, 'asleep' when every one is
- * off or in power save, else null (none listed, or a state that says neither).
- * @param {DisplayScan} scan @returns {'asleep'|'awake'|null}
+ * What Windows says (MACHINES_DISPLAY_FROM_WINDOWS): 'awake' when any real monitor is on, else null (Windows never says
+ * asleep here: its "off" does not follow the display state Studio sees).
+ * @param {DisplayScan} scan @returns {'awake'|null}
  */
 export function windowsSays(scan) {
   if (!MACHINES_DISPLAY_FROM_WINDOWS || !scan.monitors?.length) return null;
-  if (scan.monitors.some((m) => MACHINES_DISPLAY_AVAILABILITY_ON.includes(m.availability))) return 'awake';
-  if (scan.monitors.every((m) => MACHINES_DISPLAY_AVAILABILITY_OFF.includes(m.availability))) return 'asleep';
-  return null;
+  return scan.monitors.some((m) => MACHINES_DISPLAY_AVAILABILITY_ON.includes(m.availability)) ? 'awake' : null;
 }
 
 /**
- * What a scan says: Windows' own answer first; else the newest Studio line stands, whether or not a Studio still runs.
+ * What a scan says: awake when Windows says a monitor is on; else the newest Studio line stands, whether or not a Studio still runs.
  * unknown: neither Windows nor any Studio there said. via: who said it.
  * @param {DisplayScan} scan @returns {{state: 'asleep'|'awake'|'unknown', at: number|null, via: 'windows'|'studio'|null}}
  */
@@ -209,7 +207,7 @@ export class Displays {
     if (is && !was && MACHINES_DISPLAY_ASLEEP_SKIPS) {
       this.activity.decide({
         constant: 'machines.MACHINES_DISPLAY_ASLEEP_SKIPS', action: 'skip', machine,
-        summary: `'${machine}''s display is asleep (${found.via === 'windows' ? 'Windows says every monitor is off' : `Studio logged it at ${new Date(found.at ?? now).toISOString()}`}): new test copies go to other machines until it wakes`,
+        summary: `'${machine}''s display is asleep (Studio logged it at ${new Date(found.at ?? now).toISOString()}): new test copies go to other machines until it wakes`,
         detail: { machine, since: new Date(found.at ?? now).toISOString(), via: found.via ?? 'studio' },
       });
       this.changed();

@@ -461,8 +461,8 @@ export const MACHINES_STALE_LINK_NOTE = Object.freeze({ card: 'Restarts after ru
 
 /**
  * A playtest machine whose display is asleep takes no new test copies (a Decision), and Devices shows a grey note
- * (MACHINES_DISPLAY_ASLEEP_NOTE). The state is read every MACHINES_DISPLAY_CHECK_EVERY_MS: from Windows itself
- * (MACHINES_DISPLAY_FROM_WINDOWS), else from Studio's own log lines (MACHINES_DISPLAY_PATTERN_OFF and _ON) in the
+ * (MACHINES_DISPLAY_ASLEEP_NOTE). The state is read every MACHINES_DISPLAY_CHECK_EVERY_MS: awake when Windows says a
+ * monitor is on (MACHINES_DISPLAY_FROM_WINDOWS), else from Studio's own log lines (MACHINES_DISPLAY_PATTERN_OFF and _ON) in the
  * machine's newest Studio logs, where the newest line says. Windows machines only: the user keeps the Mac awake himself.
  *
  * Why: with its display asleep, Windows throttles Studio's Play: home's play server fell from 240-300 Hz to about
@@ -486,16 +486,16 @@ export const MACHINES_DISPLAY_PATTERN_OFF = 'StudioHardwareSleepListenerLog\\] o
 export const MACHINES_DISPLAY_PATTERN_ON = 'StudioHardwareSleepListenerLog\\] onMonitorOn';
 
 /**
- * Windows itself says whether the display is on (MACHINES_DISPLAY_ASLEEP_SKIPS): each real monitor's power state
- * (Win32_DesktopMonitor.Availability, a read-only CIM query in the same display read). Any monitor on: awake; every
- * monitor off or in power save: asleep. Studio's log lines (MACHINES_DISPLAY_PATTERN_OFF and _ON) decide only when
- * Windows gives neither (no real monitor listed, or a state that is neither).
+ * Windows itself can say the display is on (MACHINES_DISPLAY_ASLEEP_SKIPS): any real monitor whose power state
+ * (Win32_DesktopMonitor.Availability, a read-only CIM query in the same display read) is on makes the machine awake,
+ * whatever Studio last logged. Windows never makes a machine asleep: anything else it says is ignored, and Studio's
+ * log lines (MACHINES_DISPLAY_PATTERN_OFF and _ON) decide.
  *
  * Why: Studio logs the display only when it changes while a Studio runs, so a display woken with no Studio open was
- *   never seen, and the machine stayed held. Windows answers every read, so waking the screen frees the machine at the
- *   next read.
- * Learned from: 2026-12-07 the user: "just ask the system". Read that evening: home and edu (Studio's last line off)
- *   gave Availability 8, the hub's display in use gave 3.
+ *   never seen, and the machine stayed held. But Windows' "off" does not follow the display state Studio (and its
+ *   throttling) sees: edu read 8 (Off Line) both while its Studios logged the display off and after they logged it on.
+ * Learned from: 2026-12-07 the user: "just ask the system". Read that evening: home and edu gave 8 all along, the hub's
+ *   display in use gave 3; edu's Studios logged off until 21:56Z and on from 22:17Z.
  * Applies to: MACHINES_DISPLAY_ASLEEP_SKIPS
  */
 export const MACHINES_DISPLAY_FROM_WINDOWS = true;
@@ -517,15 +517,6 @@ export const MACHINES_DISPLAY_MONITOR_IDS = 'DISPLAY\\*';
  * Applies to: MACHINES_DISPLAY_FROM_WINDOWS
  */
 export const MACHINES_DISPLAY_AVAILABILITY_ON = Object.freeze([3]);
-
-/**
- * Win32_DesktopMonitor.Availability values that mean the monitor is off: Power Off, Off Line, Off Duty, and the power
- * saves (Unknown, Low Power, Standby, Warning). Any other value says nothing, and Studio's lines decide.
- *
- * Platform fact (Studio, Roblox or the OS).
- * Applies to: MACHINES_DISPLAY_FROM_WINDOWS
- */
-export const MACHINES_DISPLAY_AVAILABILITY_OFF = Object.freeze([7, 8, 9, 13, 14, 15, 17]);
 
 /**
  * How often (ms) each playtest machine's display state is read, for MACHINES_DISPLAY_ASLEEP_SKIPS.

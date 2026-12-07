@@ -28,15 +28,17 @@ test('parseDisplayScan: the newest display line across every log wins, with the 
   assert.deepEqual(parseDisplayScan('STUDIOS 0\nLOG a_last.log\n'), { studios: 0, last: null, monitors: [] });
 });
 
-test('MACHINES_DISPLAY_FROM_WINDOWS: Windows\' own monitor state comes before Studio\'s last line, either way', () => {
+test('MACHINES_DISPLAY_FROM_WINDOWS: Windows saying a monitor is on makes it awake; Windows never makes it asleep (Studio\'s line decides)', () => {
   const scan = (/** @type {string[]} */ monitors, /** @type {string} */ studio) => displayStateFrom(parseDisplayScan(['STUDIOS 0', ...monitors, 'LOG a_last.log', studio].join('\r\n')));
-  // home 2026-12-07: Studio's last line said off, and so did Windows (Availability 8, Off Line).
-  assert.deepEqual(scan(['MONITOR 8 DISPLAY\\VIZ0043\\5&22865EC3&0&UID4352'], line(0, OFF)), { state: 'asleep', at: null, via: 'windows' });
+  // home 2026-12-07: Studio's last line said off, and Windows said 8 (Off Line): Studio's line decides.
+  assert.deepEqual(scan(['MONITOR 8 DISPLAY\\VIZ0043\\5&22865EC3&0&UID4352'], line(0, OFF)), { state: 'asleep', at: T0, via: 'studio' });
+  // edu 2026-12-07: its Studios logged the display on while Windows still said 8: awake, never held by Windows.
+  assert.deepEqual(scan(['MONITOR 8 DISPLAY\\SDC4164\\4&38654ACC&0&UID8388688'], line(0, ON)), { state: 'awake', at: T0, via: 'studio' });
   // The screen woken with no Studio open: Studio's old "off" no longer holds it.
   assert.deepEqual(scan(['MONITOR 3 DISPLAY\\VIZ0043\\5&22865EC3&0&UID4352'], line(0, OFF)), { state: 'awake', at: null, via: 'windows' });
-  // Any monitor on is enough; every one must be off or in power save for asleep.
+  // Any monitor on is enough; monitors all off or in power save say nothing.
   assert.equal(scan(['MONITOR 8 DISPLAY\\A\\1', 'MONITOR 3 DISPLAY\\B\\2'], line(0, OFF)).state, 'awake');
-  assert.equal(scan(['MONITOR 8 DISPLAY\\A\\1', 'MONITOR 15 DISPLAY\\B\\2'], line(0, ON)).state, 'asleep');
+  assert.deepEqual(scan(['MONITOR 8 DISPLAY\\A\\1', 'MONITOR 15 DISPLAY\\B\\2'], line(0, ON)), { state: 'awake', at: T0, via: 'studio' });
   // Windows saying neither (no monitor listed, no value, or another value): Studio's line decides.
   assert.deepEqual(scan([], line(0, OFF)), { state: 'asleep', at: T0, via: 'studio' });
   assert.deepEqual(scan(['MONITOR  DISPLAY\\A\\1'], line(0, ON)), { state: 'awake', at: T0, via: 'studio' });
@@ -51,7 +53,7 @@ test('MACHINES_DISPLAY_FROM_WINDOWS: a machine held asleep is let go at the next
   await w.displays.tick();
   assert.equal(w.displays.isAsleep('home'), true);
   assert.equal(w.displays.isAsleep('edu'), false);
-  assert.match(String(decisions(w.activity, 'machines.MACHINES_DISPLAY_ASLEEP_SKIPS')[0]?.summary), /Windows says every monitor is off/);
+  assert.match(String(decisions(w.activity, 'machines.MACHINES_DISPLAY_ASLEEP_SKIPS')[0]?.summary), /Studio logged it at/);
   w.scans.home = ['STUDIOS 0', 'MONITOR 3 DISPLAY\\A\\1', 'LOG x_last.log', line(0, OFF)].join('\n');
   w.advance(60_000);
   await w.displays.tick();
