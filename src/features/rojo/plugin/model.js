@@ -67,13 +67,28 @@ export const modelHash = (text) => crypto.createHash('sha256').update(text.repla
 
 const BUILD_ID_CHARS = 16; // not-a-rule: enough of the hash to tell two builds apart
 
+/** The GatewayConfig values the gateway's constants set (the same on every machine), as Luau literals. */
+const fixedConfig = () => ({
+  SECRET_HEADER: luauString(ROJO_PLUGIN_SECRET_HEADER),
+  SECRET_QUERY: luauString(ROJO_PLUGIN_SECRET_QUERY),
+  VERSION: String(ROJO_GATEWAY_PLUGIN_VERSION),
+  FOLDER: luauString(ROJO_GATEWAY_PLUGIN_FOLDER),
+  NAME: luauString(ROJO_GATEWAY_PLUGIN_NAME),
+  REPORT_SECONDS: String(ROJO_GATEWAY_PLUGIN_REPORT_SECONDS),
+  AUTOMATION_VERSION: String(ROJO_GATEWAY_PLUGIN_AUTOMATION_VERSION),
+  AUTO_ACCEPT_PLACE_PROJECT: ROJO_GATEWAY_PLUGIN_AUTO_ACCEPT_PLACE_PROJECT ? 'true' : 'false',
+});
+
 /**
- * A built plugin's id: its model hash, shortened. Each machine's copy carries
- * the id of the build it was made from (GatewayConfig BUILD) and reports it,
- * so the gateway can tell a copy from an older build (../pluginUpdates.js).
+ * A built plugin's id: its model hash with the GatewayConfig values the
+ * constants set, shortened. Each machine's copy carries the id of the build it
+ * was made from (GatewayConfig BUILD) and reports it, so the gateway can tell a
+ * copy from an older build (../pluginUpdates.js). The constants count too: a
+ * change to one alone (ROJO_GATEWAY_PLUGIN_AUTOMATION_VERSION) reaches every
+ * machine like a new build.
  * @param {string} text the built model's text (before any machine's settings are written in)
  */
-export const buildId = (text) => modelHash(text).slice(0, BUILD_ID_CHARS);
+export const buildId = (text) => modelHash(`${text}\n${JSON.stringify(fixedConfig())}`).slice(0, BUILD_ID_CHARS);
 
 /**
  * The GatewayConfig module for one machine: every value the plugin reads
@@ -86,19 +101,17 @@ export function configSource({ port, machine, secret, build = '' }, { swap = fal
   // An install always writes a secret; only the code a running plugin swaps in has none (it keeps its own).
   if (typeof secret !== 'string' || !(swap ? /^$/ : /^[0-9a-f]+$/).test(secret)) throw new Error(swap ? 'swapped-in code carries no secret' : 'the plugin secret must be hex text');
   if (typeof build !== 'string' || !/^[0-9a-f]*$/.test(build)) throw new Error('the build id must be hex text');
+  const { SECRET_HEADER, SECRET_QUERY, VERSION, ...rest } = fixedConfig();
+  // Same order as src/GatewayConfig.lua.
   const values = {
     PORT: String(p),
     MACHINE: luauString(machine),
     SECRET: luauString(secret),
-    SECRET_HEADER: luauString(ROJO_PLUGIN_SECRET_HEADER),
-    SECRET_QUERY: luauString(ROJO_PLUGIN_SECRET_QUERY),
-    VERSION: String(ROJO_GATEWAY_PLUGIN_VERSION),
+    SECRET_HEADER,
+    SECRET_QUERY,
+    VERSION,
     BUILD: luauString(build),
-    FOLDER: luauString(ROJO_GATEWAY_PLUGIN_FOLDER),
-    NAME: luauString(ROJO_GATEWAY_PLUGIN_NAME),
-    REPORT_SECONDS: String(ROJO_GATEWAY_PLUGIN_REPORT_SECONDS),
-    AUTOMATION_VERSION: String(ROJO_GATEWAY_PLUGIN_AUTOMATION_VERSION),
-    AUTO_ACCEPT_PLACE_PROJECT: ROJO_GATEWAY_PLUGIN_AUTO_ACCEPT_PLACE_PROJECT ? 'true' : 'false',
+    ...rest,
   };
   const lines = Object.entries(values).map(([k, v]) => `\t${k} = ${v},`);
   return `-- Written by the gateway (features/rojo/plugin/model.js) for this machine. Do not edit.\nreturn {\n${lines.join('\n')}\n}\n`;
