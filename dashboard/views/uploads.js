@@ -529,7 +529,7 @@ export async function mount(ctx) {
             h('span', { class: `up-scr-ic ${orTone}`, 'aria-hidden': 'true' }, warnIcon()),
             h('span', { class: 'up-scr-lbl' }, 'Screening: ', h('span', { class: `up-scr-v ${orTone}` }, or.verdict || 'flagged'))),
           or.reason ? h('span', { class: 'up-scr-sep', 'aria-hidden': 'true' }, '·') : null,
-          or.reason ? h('span', { class: 'up-scr-sum', title: or.reason }, or.reason) : null,
+          or.reason ? h('span', { class: 'up-scr-sum' }, or.reason) : null,
           or.reason ? h('button', { type: 'button', class: 'up-scr-more', hidden: !S.verdictOpen || null, onclick: () => { S.verdictOpen = !S.verdictOpen; drawBody(); } }, S.verdictOpen ? 'Less' : 'More') : null)) : null,
       // An alt's key: approving also grants the game Use of it, which can't be undone (UPLOADS_ALT_KEY_TEXT.granted).
       request.grant?.auto && request.grant.text ? h('div', { class: 'up-strip up-strip-note' },
@@ -835,7 +835,7 @@ export async function mount(ctx) {
           thumb(x.url, x.kind, 'up-stage-img'),
           h('span', { class: 'up-zoom-chip' }, zoomIcon(), 'Space')),
         h('div', { class: 'up-ident' },
-          h('h3', { class: 'up-fname', title: x.name }, x.name),
+          h('h3', { class: 'up-fname' }, x.name),
           h('span', { class: 'up-fspec' }, [kindWord(x.kind), x.game].filter(Boolean).join(' · '))),
         h('div', { class: `up-verdict${x.bad ? ' flag-bad' : ''}` },
           // A tick only for what went up; Cancelled and Expired are plain words.

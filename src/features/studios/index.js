@@ -25,7 +25,7 @@ import { createPlaces } from './places.js';
 import { cleanPlaceName, describeUnknownStudio, resolveStudios, stripPlaceIdSuffix } from './identity.js';
 import { agentPlay, agentPlayNote } from '../playtests/agentPlay.js';
 import {
-  HEALTH_ALL_STUCK_RESTART_COOLDOWN_MS, HEALTH_CLOSED_WINDOW_HIDE_MS, HEALTH_FORGET_UNLISTED, HEALTH_IGNORE_TIMEOUT_WHILE_BUSY, HEALTH_NO_PLACE_PROBLEM_FOR_COPIES, HEALTH_LIST_TIMEOUT_MS, HEALTH_MAP_LIST_REFRESH_MS, HEALTH_MARKED_QUARANTINED_TEXT,
+  HEALTH_ALL_STUCK_RESTART_COOLDOWN_MS, HEALTH_CLOSED_WINDOW_HIDE_MS, HEALTH_FORGET_UNLISTED, HEALTH_IGNORE_TIMEOUT_WHILE_BUSY, HEALTH_NO_PLACE_PROBLEM_FOR_COPIES, HEALTH_LIST_TIMEOUT_MS, HEALTH_MAP_LIST_REFRESH_MS, HEALTH_MAP_PLAY_MODE_EVERY_MS, HEALTH_MARKED_QUARANTINED_TEXT,
   HEALTH_MARKED_UNRESPONSIVE_TEXT, HEALTH_PING_TIMEOUT_MS, HEALTH_PLACES_FIRST_LIST_WAIT_MS, HEALTH_PLACES_REFRESH_MS,
   HEALTH_PLACES_SKIP_BUSY_STUDIOS, HEALTH_PROCESS_LIST_CACHE_MS, HEALTH_PROCESS_LIST_RETRY_MS, HEALTH_QUARANTINE_UNTIL_TEXT, HEALTH_UNRESPONSIVE_LISTED_TEXT,
   HEALTH_UNRESPONSIVE_NOT_LISTED_TEXT, HEALTH_UNRESPONSIVE_RECHECKING_TEXT, HEALTH_UNRESPONSIVE_UNTIL_TEXT,
@@ -904,6 +904,48 @@ export function createFeature(ctx) {
     }
   }
 
+  /** @type {Map<string, {mode: string, at: number}>} fullId → its mode as last read (HEALTH_MAP_PLAY_MODE_EVERY_MS) */
+  const modes = new Map();
+  /** @type {Map<string, number>} fullId → when its mode was last asked */
+  const modeAskedAt = new Map();
+
+  /**
+   * HEALTH_MAP_PLAY_MODE_EVERY_MS: while the map is read, each idle listed window's mode is read again once it is that
+   * old. Past the breaker (rawCall), so a slow answer never counts against the window; a busy, unanswering or quarantined
+   * window is skipped and keeps what was read last.
+   */
+  function refreshPlayModesInBackground() {
+    if (stopped || !HEALTH_MAP_PLAY_MODE_EVERY_MS) return;
+    const now = clock.now();
+    for (const b of router.enabled()) {
+      if (b.state !== 'connected' || !b.tools.some((x) => x.name === STATE_TOOL)) continue;
+      for (const fullId of listed.get(b.id)?.keys() ?? []) {
+        if (now - (modeAskedAt.get(fullId) ?? 0) < HEALTH_MAP_PLAY_MODE_EVERY_MS || status(fullId) !== 'idle') continue;
+        modeAskedAt.set(fullId, now); // asked now: the next map read doesn't ask again while this one runs
+        void rawCall(fullId, STATE_TOOL, {}, probeTimeoutMs(fullId))
+          .then((r) => {
+            const st = r.isError ? null : parseStudioState(textOf(r));
+            if (st) modes.set(fullId, { mode: st.mode, at: clock.now() }); else modes.delete(fullId);
+          })
+          .catch(() => { modes.delete(fullId); });
+      }
+    }
+    // Windows no longer listed: forgotten.
+    for (const fullId of [...modeAskedAt.keys()]) {
+      const machine = machineOf(fullId);
+      if (!machine || !listed.get(machine)?.has(fullId)) { modeAskedAt.delete(fullId); modes.delete(fullId); }
+    }
+  }
+
+  /**
+   * A window's mode as last read for the map ('Edit', 'Play', 'Run'), or null when unknown or too old to trust (not read
+   * within three rounds: its window was busy or didn't answer). @param {string} fullId @returns {string|null}
+   */
+  function playModeOf(fullId) {
+    const m = modes.get(fullId);
+    return m && clock.now() - m.at <= HEALTH_MAP_PLAY_MODE_EVERY_MS * 3 ? m.mode : null; // not-a-rule: three rounds
+  }
+
   /**
    * A window on the machine first listed at or after `since`, listed for
    * STUDIO_LAUNCH_START_PAGE_SETTLE_MS, that answers "Place is not open" when
@@ -965,7 +1007,7 @@ export function createFeature(ctx) {
   }
 
   const studios = {
-    parse, withStudioId, machineOf, isListed, status, busy, inUse, studioState, studioClosed, list, snapshot, noteListed, forget, closed, startPageWindow, processOf, refreshInBackground, refreshListsInBackground, refreshMachine,
+    parse, withStudioId, machineOf, isListed, status, busy, inUse, studioState, studioClosed, list, snapshot, noteListed, forget, closed, startPageWindow, processOf, refreshInBackground, refreshListsInBackground, refreshPlayModesInBackground, playModeOf, refreshMachine,
     ownerOf, guardCall, blockedResult, timeoutAnswer, markedText, unresponsiveText, callStudio, rawCall, busyWhile, windowOpenedAt,
     /** @param {string} fullId */
     machine: (fullId) => { const m = machineOf(fullId); return m ? backendOf(m) ?? null : null; },

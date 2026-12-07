@@ -465,10 +465,7 @@ export async function mount(ctx) {
           isCrit ? h('span', { class: 'dot bad' }) : isWarn ? h('span', { class: 'dot warn' }) : null,
           h('span', { class: 'ky-kchip-nm' }, slot.keyLabel),
           owner && owner.toLowerCase() !== `@${String(slot.keyLabel || '').toLowerCase()}` ? h('span', { class: 'own' }, owner) : null),
-    !isStudio && slot.keyId && !slot.fallback && hub ? h('button', {
-      class: 'ky-unpin', type: 'button', title: 'Clear slot', 'aria-label': `Clear ${slot.label}`,
-      onclick: (e) => { e.stopPropagation(); void assignSlot(slot.use, null); },
-    }, '×') : null,
+    // No hover button (the user 2026-12-07): "No key" in the slot's menu, or Delete, clears it.
     h('span', { class: 'chev', 'aria-hidden': 'true' }, '▾'));
 
     // Short words on the right; the exact scope is marked amber in the line under the slot name.
@@ -480,7 +477,7 @@ export async function mount(ctx) {
         : isCrit
           ? h('span', { class: 'ky-slot-why crit', title: slot.warning || null }, 'Check failed')
           : slot.warning
-            ? h('span', { class: 'ky-slot-why muted', title: slot.warning }, slot.warning)
+            ? h('span', { class: 'ky-slot-why muted' }, slot.warning)
             : null;
 
     // Scopes are raw detail: the row's tooltip has them all; the line shows only the ones its key lacks.
@@ -547,7 +544,7 @@ export async function mount(ctx) {
         },
         chkMark(on),
         h('span', { class: 'ky-menu-lbl' }, k.label, owner && owner.toLowerCase() !== `@${String(k.label || '').toLowerCase()}` ? h('span', { class: 'muted', style: { fontSize: '11.5px', marginLeft: '5px' } }, owner) : null),
-        note ? h('span', { class: `r${noteWarn ? ' warn' : ''}`, title: note }, note) : null);
+        note ? h('span', { class: `r${noteWarn ? ' warn' : ''}` }, note) : null);
       }),
       hub ? [h('div', { class: 'ky-menu-sep' }),
         h('button', { class: 'ky-menu-item', role: 'menuitem', onclick: () => { openMenuSlot = null; openDialog('add', null, slot.use); } }, chkMark(false), h('span', null, '+ Add new key…'))] : null);

@@ -791,7 +791,7 @@ export async function mount(ctx) {
       type: 'button', class: 'apr-pill', 'data-rule': t.rule, 'data-fk': `apr|${t.key}`, disabled: ro,
       'data-tip': ro ? 'Only the hub can change this' : up ? 'Move to Waits for you' : 'Move to Goes up on its own',
       onclick: () => move(t, !up),
-    }, h('span', { class: 'apr-ic' }, sicon(t.icon), h('span', { class: 'apr-mv', 'aria-hidden': 'true' }, up ? '→' : '←')), t.title);
+    }, h('span', { class: 'apr-ic' }, sicon(t.icon)), t.title);
     const group = (/** @type {string} */ cap, /** @type {*[]} */ pills) => (pills.length ? h('div', { class: 'apr-grp' }, h('div', { class: 'apr-cap' }, cap), h('div', { class: 'apr-pills' }, pills)) : null);
     const column = (/** @type {boolean} */ up) => {
       const here = up ? lists.up : lists.wait;

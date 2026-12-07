@@ -120,54 +120,50 @@ function markHoldsSeen(keys) {
   return changed;
 }
 
-/** The triage pill's words for a machine's or window's health reason (devices.js HEALTH_WORDS, lower case). */
+/** What the user does about a machine's or window's health reason, in a few words (devices.js NEEDS_LINE). */
 const HEALTH_TRIAGE = /** @type {Record<string, string>} */ ({
-  mcpDisconnected: 'MCP disconnected', pluginOld: 'old plugin', relayMisconfigured: 'relay misconfigured', mcpOff: 'Studio MCP off', copiesNotConnecting: "test copies aren't connecting",
+  mcpDisconnected: 'Studio isn’t answering', pluginOld: 'restart Studio to update', relayMisconfigured: 'update the app', mcpOff: 'turn on Studio MCP', copiesNotConnecting: 'test copies don’t connect',
+  studioMcpOff: 'turn on Studio MCP',
 });
 
-/** Collects every active "Needs you" item across Devices, Rojo, Uploads, and Keys. */
+/**
+ * Everything that needs the user (the user 2026-12-07: "why do we have so many i feel many of them overlap"): one item per
+ * machine (its worst problem; its windows' only when it has none of its own), per failed project, and Uploads / Keys.
+ * A machine that is offline or fixing itself is not here: nothing for the user to do (Devices shows it dimmed or grey).
+ */
 function needsYouItems() {
   /** @type {{sev: 'crit'|'warn', label: string, sub: string, hash: string, icon: string}[]} */
   const items = [];
-  for (const m of shellData.map?.machines ?? []) {
-    if (m.enabled && m.state !== 'connected') {
-      const pairAgain = m.reason === 'pairingRejected' || m.reason === 'pairingMissing';
-      items.push({
-        sev: 'crit',
-        label: pairAgain ? `${machineName(m.label, m.id)} needs pairing` : m.health?.reason === 'relayMisconfigured' ? `${machineName(m.label, m.id)}: update the app` : `${machineName(m.label, m.id)} not connected`,
-        sub: 'Devices',
-        hash: `#/devices/machine/${encodeURIComponent(m.id)}`,
-        icon: 'monitor',
-      });
-    } else if (m.signIn === 'signed_out') {
-      items.push({ sev: 'crit', label: `${machineName(m.label, m.id)} signed out`, sub: 'Devices', hash: `#/devices/machine/${encodeURIComponent(m.id)}`, icon: 'monitor' });
-    } else if (m.health?.reason) {
-      items.push({ sev: 'crit', label: `${machineName(m.label, m.id)}: ${HEALTH_TRIAGE[m.health.reason] ?? 'needs attention'}`, sub: 'Devices', hash: `#/devices/machine/${encodeURIComponent(m.id)}`, icon: 'monitor' });
-    } else if (Array.isArray(m.alerts) && m.alerts.length) {
-      const a = m.alerts[0];
-      const word = a.id === 'studioMcpOff' ? 'Studio MCP off' : a.id === 'copiesNotConnecting' ? "test copies aren't connecting" : (a.title || 'needs attention');
-      items.push({ sev: 'crit', label: `${machineName(m.label, m.id)}: ${word}`, sub: 'Devices', hash: `#/devices/machine/${encodeURIComponent(m.id)}`, icon: 'monitor' });
-    }
+  const machines = shellData.map?.machines ?? [];
+  const mine = new Set();
+  for (const m of machines) {
+    if (m.enabled === false) continue;
+    const name = machineName(m.label, m.id);
+    const at = `#/devices/machine/${encodeURIComponent(m.id)}`;
+    /** @type {string|null} */ let what = null;
+    if (m.state !== 'connected') {
+      if (m.reason === 'pairingRejected' || m.reason === 'pairingMissing') what = 'pair it again';
+      else if (m.health?.reason === 'relayMisconfigured') what = HEALTH_TRIAGE.relayMisconfigured;
+    } else if (m.signIn === 'signed_out') what = 'sign in to Studio';
+    else if (m.health?.reason) what = HEALTH_TRIAGE[m.health.reason] ?? 'needs you';
+    else if (Array.isArray(m.alerts) && m.alerts.length) what = HEALTH_TRIAGE[m.alerts[0].id] ?? 'needs you';
+    else if (Array.isArray(m.assetFaults) && m.assetFaults.length) what = `can’t load ${m.assetFaults[0].project} assets`;
+    if (what) { mine.add(m.id); items.push({ sev: 'warn', label: `${name}: ${what}`, sub: 'Devices', hash: at, icon: 'monitor' }); }
   }
-  // A window's health (old plugin, MCP disconnected, relay misconfigured), else the older pluginProblem.
+  // A window's own problem (old plugin, Studio not answering), on a machine with none of its own: one per machine.
   for (const s of shellData.map?.studios ?? []) {
     const reason = s.health?.reason ?? (s.pluginProblem ? 'pluginOld' : null);
-    if (!reason) continue;
-    const where = machineName((shellData.map?.machines ?? []).find((m) => m.id === s.machine)?.label, s.machine);
-    items.push({ sev: 'crit', label: `${where}: ${HEALTH_TRIAGE[reason] ?? 'needs attention'}`, sub: s.purpose || s.place?.name || 'Devices', hash: `#/devices/window/${encodeURIComponent(s.id)}`, icon: 'studio' });
+    if (!reason || mine.has(s.machine)) continue;
+    mine.add(s.machine);
+    const where = machineName(machines.find((m) => m.id === s.machine)?.label, s.machine);
+    items.push({ sev: 'warn', label: `${where}: ${HEALTH_TRIAGE[reason] ?? 'needs you'}`, sub: s.purpose || s.place?.name || 'Devices', hash: `#/devices/window/${encodeURIComponent(s.id)}`, icon: 'studio' });
   }
   for (const r of shellData.map?.rojo ?? []) {
     if (r.state === 'error') {
-      items.push({ sev: 'crit', label: `${r.name || r.project} failed`, sub: 'Projects', hash: `#/projects`, icon: 'folder' });
+      items.push({ sev: 'warn', label: `${r.name || r.project}: Rojo failed`, sub: 'Projects', hash: `#/projects/${encodeURIComponent(r.project)}`, icon: 'folder' });
     } else if (syncDownLoud(r.syncDown)) {
       // A dropped sync is quiet unless the gateway's reconnects keep failing or a run needs it (the user 2026-12-06).
-      items.push({
-        sev: 'warn',
-        label: `${r.name || r.project} ${syncDownStatus(r.syncDown, r.syncDown.label || r.syncDown.studioId).word.toLowerCase()}`,
-        sub: `Devices · ${r.syncDown.label || r.syncDown.studioId}`,
-        hash: `#/devices/rojo/${encodeURIComponent(r.project)}`,
-        icon: 'folder',
-      });
+      items.push({ sev: 'warn', label: `${r.name || r.project}: sync needed`, sub: `Devices · ${r.syncDown.label || r.syncDown.studioId}`, hash: `#/devices/rojo/${encodeURIComponent(r.project)}`, icon: 'folder' });
     }
   }
   if (uploadsWaiting > 0) {
@@ -176,19 +172,13 @@ function needsYouItems() {
   const seenHolds = readSeenHolds();
   const unseenHeld = (shellData.keys?.keys ?? []).filter((k) => isModeratedHold(k) && !seenHolds.has(holdToken(k)));
   for (const k of unseenHeld) {
-    items.push({
-      sev: 'crit',
-      label: `Key ${k.label || k.id} is held: Roblox moderated its account`,
-      sub: 'Keys',
-      hash: `#/keys?key=${encodeURIComponent(k.id)}`,
-      icon: 'key',
-    });
+    items.push({ sev: 'warn', label: `Key ${k.label || k.id} is held`, sub: 'Keys', hash: `#/keys?key=${encodeURIComponent(k.id)}`, icon: 'key' });
   }
   const slots = (shellData.keys?.slots ?? []).filter((s) => s.use !== 'openCloud' && !s.generic);
   const badSlots = slots.filter((s) => !s.fallback && (s.status === 'missing' || s.status === 'failed'));
   if (badSlots.length === 1) {
     items.push({
-      sev: badSlots[0].status === 'failed' ? 'crit' : 'warn',
+      sev: 'warn',
       label: `${badSlots[0].label} key ${badSlots[0].status === 'missing' ? 'missing scope' : 'needs check'}`,
       sub: 'Keys',
       hash: `#/keys?focus=${encodeURIComponent(badSlots[0].use)}`,
@@ -196,7 +186,7 @@ function needsYouItems() {
     });
   } else if (badSlots.length > 1) {
     items.push({
-      sev: badSlots.some((s) => s.status === 'failed') ? 'crit' : 'warn',
+      sev: 'warn',
       label: `${badSlots.length} key slots need attention`,
       sub: 'Keys',
       hash: '#/keys',
@@ -204,48 +194,59 @@ function needsYouItems() {
     });
   }
   if (shellData.keys?.cookie?.set && shellData.keys.cookie.valid === false) {
-    items.push({ sev: 'crit', label: 'Roblox cookie invalid', sub: 'Keys', hash: '#/keys', icon: 'lock' });
+    items.push({ sev: 'warn', label: 'Roblox cookie invalid', sub: 'Keys', hash: '#/keys', icon: 'lock' });
   }
   items.sort((a, b) => Number(a.sev !== 'crit') - Number(b.sev !== 'crit'));
   return items;
 }
 
 // The pill is one button patched in place: the shell redraws every few seconds, and a rebuilt button loses a click whose
-// press and release straddle the redraw (QA 2026-12-06). Its words change only when what needs the user changes.
+// press and release straddle the redraw (QA 2026-12-06). It is one amber count, "2 need you" (the user 2026-12-07: "the
+// top-bar pill becomes a single count"); a click opens the list, each row one short line that goes there.
 /** @type {HTMLButtonElement|null} */ let triageBtn = null;
-/** @type {*} */ let triageTop = null;
+/** @type {HTMLElement|null} */ let triageMenu = null;
 let triageSig = '';
+function closeTriage() {
+  triageMenu?.remove();
+  triageMenu = null;
+  triageBtn?.setAttribute('aria-expanded', 'false');
+}
+function openTriage() {
+  const slot = $('triage-slot');
+  const items = needsYouItems();
+  if (!slot || !items.length) return;
+  closeTriage();
+  const curLabel = TABS.find((t) => t.id === currentTab)?.label ?? 'Devices';
+  triageMenu = h('div', { class: 'triage-menu', role: 'menu' }, items.map((it) => h('button', {
+    type: 'button', class: 'triage-row', role: 'menuitem',
+    onclick: () => { closeTriage(); jumpTo(it.hash, { fromLabel: curLabel, fromHash: location.hash }); },
+  }, h('span', { class: 'dot warn' }), h('span', { class: 't-txt' }, it.label), h('span', { class: 't-sub' }, it.sub))));
+  slot.append(triageMenu);
+  triageBtn?.setAttribute('aria-expanded', 'true');
+  /** @type {HTMLButtonElement|null} */ (triageMenu.querySelector('.triage-row'))?.focus();
+}
+document.addEventListener('mousedown', (e) => { if (triageMenu && !$('triage-slot')?.contains(/** @type {Node} */ (e.target))) closeTriage(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && triageMenu) { closeTriage(); triageBtn?.focus(); } });
 function drawTriage() {
   const slot = $('triage-slot');
   if (!slot) return;
   const items = needsYouItems();
-  if (!items.length) { triageTop = null; triageSig = ''; triageBtn = null; render(slot); return; }
-  const top = items[0];
-  const more = items.length - 1;
-  const sev = top.sev === 'crit' ? 'bad' : 'warn';
-  triageTop = top;
+  if (!items.length) { closeTriage(); triageSig = ''; triageBtn = null; render(slot); return; }
   if (!triageBtn || !triageBtn.isConnected || triageBtn.parentElement !== slot) {
     triageBtn = /** @type {HTMLButtonElement} */ (h('button', {
-      type: 'button',
-      onclick: () => {
-        if (!triageTop) return;
-        const curLabel = TABS.find((t) => t.id === currentTab)?.label ?? 'Devices';
-        jumpTo(triageTop.hash, { fromLabel: curLabel, fromHash: location.hash });
-      },
+      type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
+      onclick: () => { if (triageMenu) closeTriage(); else openTriage(); },
     }));
     triageSig = '';
     render(slot, triageBtn);
   }
-  const sig = `${sev}|${top.label}|${top.sub ?? ''}|${more}`;
+  const sig = items.map((it) => it.label).join('|');
   if (sig === triageSig) return;
   triageSig = sig;
-  triageBtn.className = `triage-pill ${sev}`;
-  triageBtn.title = top.sub ? `${top.label} · ${top.sub}` : top.label;
-  triageBtn.replaceChildren(...[
-    h('span', { class: `dot ${sev}` }),
-    h('span', { class: 't-txt' }, top.label),
-    more ? h('span', { class: 't-more' }, `+${more}`) : null,
-  ].filter((x) => x !== null));
+  triageBtn.className = 'triage-pill warn';
+  triageBtn.title = items.map((it) => it.label).join('\n');
+  triageBtn.replaceChildren(h('span', { class: 'dot warn' }), h('span', { class: 't-txt' }, `${items.length} need${items.length === 1 ? 's' : ''} you`));
+  if (triageMenu) openTriage();
 }
 
 function buildJumpRows(q) {
@@ -384,7 +385,7 @@ function drawSidebar() {
     onclick: () => clearReturn(),
   },
   navIcon(t.icon), t.label,
-  t.id === 'devices' && devicesBroken ? h('span', { class: 'nav-dot', 'data-tip': `${devicesBroken} issue${devicesBroken === 1 ? '' : 's'}` }) : null,
+  t.id === 'devices' && devicesBroken ? h('span', { class: 'nav-dot', 'data-tip': `${devicesBroken} need${devicesBroken === 1 ? 's' : ''} you` }) : null,
   t.id === 'uploads' && uploadsWaiting ? h('span', { class: 'count', 'data-tip': `${uploadsWaiting} waiting for you` }, String(uploadsWaiting)) : null,
   t.id === 'keys' && keysAlerts ? h('span', { class: `count${keysCritical ? ' bad' : ''}`, 'data-tip': `${keysAlerts} key issue${keysAlerts === 1 ? '' : 's'}` }, String(keysAlerts)) : null)));
   render($('side-foot'),
@@ -571,9 +572,8 @@ async function refreshShell() {
       ]);
       shellData = { map, uploads, keys };
       uploadsWaiting = Array.isArray(uploads?.pending) ? uploads.pending.length : (uploads?.waiting ?? 0);
-      devicesBroken = (map?.machines ?? []).filter((m) => (m.enabled && m.state !== 'connected') || m.signIn === 'signed_out' || Boolean(m.health?.reason) || (Array.isArray(m.alerts) && m.alerts.length > 0)).length
-        + (map?.studios ?? []).filter((s) => Boolean(s.pluginProblem || s.health?.reason)).length
-        + (map?.rojo ?? []).filter((r) => r.state === 'error').length;
+      // The Devices dot counts what the pill lists for Devices: only what needs the user (never an offline machine).
+      devicesBroken = needsYouItems().filter((it) => it.hash.startsWith('#/devices')).length;
       if (currentTab === 'keys') markHoldsSeen(keys?.keys);
       const seen = readSeenHolds();
       const unseenHeld = (keys?.keys ?? []).filter((k) => isModeratedHold(k) && !seen.has(holdToken(k)));

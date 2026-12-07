@@ -9,7 +9,7 @@
 // basics (PID, uptime, place, state, file).
 // Data: GET /api/devices-map every 3 s (paused while the page is hidden); a
 // window's panel asks GET /api/studio-process once when it opens (PID, age).
-import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, STATUS, syncDownLoud, syncDownStatus } from '../ui.js';
+import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, STATUS, syncDownLoud, syncDownStatus, levelIcon } from '../ui.js';
 import { get, post, isHub } from '../api.js';
 import { projectPanel } from './projectPanel.js';
 
@@ -324,12 +324,62 @@ export function machineAlertFix(a) {
 }
 
 /**
+ * The four levels everything on Devices is in (the user 2026-12-07: "why do we have so many i feel many of them overlap"):
+ * fine (plain), fixing (grey: the gateway is on it), needs (amber: the user acts, one button), offline (grey, dimmed).
+ * @typedef {'fine'|'fixing'|'needs'|'offline'} Level
+ * @typedef {{key: string, level: Level, line: string, button: string|null, since: string|null, tech: string[]}} Problem
+ */
+
+/** Short lines, at most a few words: the side panel's banner; the map shows only the level's icon and stroke. */
+const NEEDS_LINE = /** @type {Record<string, string>} */ ({
+  mcpOff: 'Turn on Studio MCP', copiesNotConnecting: 'Test copies don’t connect', relayMisconfigured: 'Update the app',
+  mcpDisconnected: 'Studio isn’t answering', pluginOld: 'Restart Studio to update',
+});
+
+/**
+ * Everything wrong with a machine, worst first, one short line and at most one button each. A machine that is down
+ * has only that (what it said before is stale), except an app too old to connect. Its first one sets the level.
+ * button: 'updateApp' | 'pair' | 'recheckSignIn' | 'turnOnMcp' | 'activity' | null.
+ * @param {*} m a /api/devices-map machine @param {number} [now] @returns {Problem[]}
+ */
+export function machineProblems(m, now = Date.now()) {
+  if (!m || m.enabled === false) return [];
+  /** @type {Problem[]} */
+  const out = [];
+  if (m.state && m.state !== 'connected') {
+    if (m.health?.reason === 'relayMisconfigured') return [{ key: 'relayMisconfigured', level: 'needs', line: NEEDS_LINE.relayMisconfigured, button: 'updateApp', since: m.health.since ?? null, tech: [m.health.text].filter(Boolean) }];
+    if (isPairingReason(m.reason)) return [{ key: 'pair', level: 'needs', line: 'Pair it again', button: 'pair', since: m.reasonSince ?? null, tech: [pairingCopy(m).body] }];
+    if (m.state === 'connecting' && !m.downSince) return [{ key: 'connecting', level: 'fixing', line: 'Connecting', button: null, since: null, tech: [] }];
+    void now;
+    return [{ key: 'offline', level: 'offline', line: 'Offline', button: null, since: m.downSince ?? null, tech: [m.downReason ? `${m.downReason} · retrying` : 'Retrying'] }];
+  }
+  if (m.signIn === 'signed_out') out.push({ key: 'signedOut', level: 'needs', line: 'Sign in to Studio there', button: 'recheckSignIn', since: m.signInSince ?? null, tech: [] });
+  for (const it of machineIssues(m)) {
+    out.push({ key: it.key, level: 'needs', line: NEEDS_LINE[it.key] ?? it.title, button: it.fix === 'restart' ? null : it.fix ?? (it.key === 'studioMcpOff' || it.key === 'mcpOff' ? 'turnOnMcp' : null), since: it.since, tech: [it.line, ...it.tech].filter((t) => t && t !== NEEDS_LINE[it.key]) });
+  }
+  for (const f of m.assetFaults ?? []) out.push({ key: `assets:${f.project}`, level: 'needs', line: assetFaultTitle(f), button: 'activity', since: f.since ?? null, tech: [ASSET_FAULT_FIX, f.example].filter(Boolean) });
+  // MACHINES_STALE_LINK_RESTART: Studio updated under its link, which restarts by itself once its runs end.
+  if (m.linkRefresh) out.push({ key: 'linkRefresh', level: 'fixing', line: m.linkRefresh.card || 'Restarts after runs', button: null, since: m.linkRefresh.since ?? null, tech: [m.linkRefresh.waitingFor?.length ? `Waiting for: ${m.linkRefresh.waitingFor.join('; ')}` : ''].filter(Boolean) });
+  // The display there is asleep: test copies go to other machines until it wakes; nothing is waiting on the user.
+  if (m.displayAsleep) out.push({ key: 'displayAsleep', level: 'fixing', line: m.displayAsleep.card || 'Display asleep', button: null, since: m.displayAsleep.since ?? null, tech: [m.displayAsleep.rest].filter(Boolean) });
+  return out;
+}
+
+/**
  * The machine's state for its header: an error (red border + dot + word) or a calm subtitle.
  * hidden: Rojo projects the map leaves out (not syncing, no window open), said quietly after the rest.
  * @param {*} m a machines row @param {{studios: number, copies: number, rojo: number, hidden?: number, hub: boolean, now: number}} counts
- * @returns {{error: null|{word: string, tip: string}, sub: string, offline: boolean, pairAgain?: boolean, alerts?: *[]}}
+ * level and problems (machineProblems): what the map's icon and stroke show and the side panel's banner says.
+ * @returns {{error: null|{word: string, tip: string}, sub: string, offline: boolean, pairAgain?: boolean, alerts?: *[], level: Level, problems: Problem[]}}
  */
-export function machineState(m, { studios, copies, rojo, hidden = 0, hub, now }) {
+export function machineState(m, counts) {
+  const problems = machineProblems(m, counts.now);
+  const level = /** @type {Level} */ (m.enabled === false ? 'offline' : problems[0]?.level ?? 'fine');
+  return { ...machineStateWords(m, counts), level, problems };
+}
+
+/** @param {*} m @param {{studios: number, copies: number, rojo: number, hidden?: number, hub: boolean, now: number}} counts */
+function machineStateWords(m, { studios, copies, rojo, hidden = 0, hub, now }) {
   void now; void rojo;
   const more = hidden ? ` · ${hidden} more ${hidden === 1 ? 'project' : 'projects'}` : '';
   if (!m.enabled) return { error: null, sub: 'Off', offline: true };
@@ -364,7 +414,8 @@ export function machineState(m, { studios, copies, rojo, hidden = 0, hub, now })
   // MACHINES_DISPLAY_ASLEEP_SKIPS: other machines take its test copies until its display wakes; nothing is waiting on the user.
   if (m.displayAsleep) return { error: null, sub: `${m.displayAsleep.card || 'Display asleep'}${more}`, offline: false };
   // SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO: the last Studio there closed on its login dialog; nothing is waiting on the user.
-  if (m.signIn === 'notSignedIn') return { error: null, sub: `Not signed in${more}`, offline: false };
+  // SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO with no Studio open: nothing to do, so the card stays plain (its panel lists it as a fact).
+  if (m.signIn === 'notSignedIn') return { error: null, sub: more.replace(/^ · /, ''), offline: false };
   return { error: null, sub: more.replace(/^ · /, ''), offline: false };
 }
 
@@ -563,8 +614,9 @@ export function buildModel(map, now = Date.now()) {
         const sessionNote = playSessionNote(sessionsFor(id, null, s));
         const sd = syncDownByStudio.get(id) ?? null;
         const baseStatus = windowStatus(s, { now });
-        // A dropped sync is quiet (grey Not syncing on an idle window) unless syncDownLoud (the user 2026-12-06).
-        const status = sd && baseStatus.tone !== 'crit' && (syncDownLoud(sd) || baseStatus.tone === 'idle') ? syncDownStatus(sd, sd.projectName) : baseStatus;
+        // A dropped sync is quiet (grey Not syncing on an idle window); one a run needs is the project row's alone, not
+        // its window's too (the user 2026-12-07: one cause shows once).
+        const status = sd && baseStatus.tone === 'idle' && !syncDownLoud(sd) ? syncDownStatus(sd, sd.projectName) : baseStatus;
         placed.add(id);
         studioCount += 1;
         return { kind: 'studio', id, name: readableStudioName(s, id), status, holds, syncDown: sd, sessionNote, studio: s ?? null, reference: s?.kind === 'reference' };
@@ -597,7 +649,7 @@ export function buildModel(map, now = Date.now()) {
         const studioForStatus = s && sessions.some((x) => x.inUse) && !s.inUse ? { ...s, inUse: true } : s;
         const sd = target ? (syncDownByStudio.get(target) ?? null) : null;
         const baseStatus = windowStatus(studioForStatus, { copy: c, now });
-        const status = sd && baseStatus.tone !== 'crit' && (syncDownLoud(sd) || baseStatus.tone === 'idle') ? syncDownStatus(sd, sd.projectName) : baseStatus;
+        const status = sd && baseStatus.tone === 'idle' && !syncDownLoud(sd) ? syncDownStatus(sd, sd.projectName) : baseStatus;
         let id = copyId(c, m.id, copyCount);
         if (usedCopyIds.has(id)) id = `${id}#${copyCount}`;
         usedCopyIds.add(id);
@@ -1125,6 +1177,18 @@ function statusIconName(status) {
 }
 
 /**
+ * A row's level from its status: needs (amber: broken or a sync a run needs), fixing (grey: a copy the gateway closes,
+ * a sync it reconnects), else fine. @param {*} status @returns {Level}
+ */
+export function rowLevel(status) {
+  const tone = status?.tone ?? 'plain';
+  if (tone === 'crit' || tone === 'warn') return 'needs';
+  // A sync paused for Play comes back by itself in Edit: grey, like a reconnect.
+  if (/^(not answering|reconnecting|resumes after play)$/i.test(String(status?.word ?? ''))) return 'fixing';
+  return 'fine';
+}
+
+/**
  * A window in Play (the user 2026-12-07: "add a play icon to show what studios are playing"): by the gateway's own
  * playtest turn (heldBy playing), its folded play windows (a server and players), a play-session row, or the mode the
  * gateway last saw (playMode). Its tooltip: "In Play (Server + 1 player)". @param {*} studio @returns {{tip: string}|null}
@@ -1138,6 +1202,19 @@ export function playInfo(studio) {
   const players = sessions.filter((/** @type {*} */ p) => p.role === 'client').length;
   const parts = [servers ? 'Server' : null, players ? plural(players, 'player') : null].filter(Boolean);
   return { tip: parts.length ? `In Play (${parts.join(' + ')})` : studio.playMode === 'Run' ? 'Running' : 'In Play' };
+}
+
+/**
+ * A window row's right-hand marks, the same on the map and in the side panel: a grey play mark while it is in Play (in
+ * place of its in-use or timer mark), then its level icon when it needs the user or is fixing itself. @param {*} studio @param {*} status
+ * @returns {HTMLElement[]}
+ */
+function rightMarks(studio, status) {
+  const play = playInfo(studio);
+  const level = rowLevel(status);
+  const playMark = play ? h('span', { class: 'st ic play', 'data-tip': play.tip, 'aria-label': play.tip }, icon('play', 'dv-stic')) : null;
+  const other = level !== 'fine' ? levelIcon(level) : play ? null : statusBadge(status);
+  return /** @type {HTMLElement[]} */ ([playMark, other].filter(Boolean));
 }
 
 /** Small grey (or coloured when broken/needs-you) status icon/flag for map and list rows; full wording in tooltip. */
@@ -1177,7 +1254,7 @@ export async function mount(ctx) {
     h('span', null, svg('svg', { width: 20, height: 6 }, svg('path', { d: 'M0 3H20', class: 'lg-active' })), 'Active'),
     h('span', null, svg('svg', { width: 20, height: 6 }, svg('path', { d: 'M0 3H20', class: 'lg-standby' })), 'Standby'),
     h('span', null, svg('svg', { width: 24, height: 8 }, svg('circle', { cx: 3, cy: 4, r: 2.3, class: 'lg-rojo-f' }), svg('path', { d: 'M5 4H18', class: 'lg-rojo' }), svg('path', { d: 'M23 4l-5-3v6z', class: 'lg-rojo-f' })), 'Rojo sync'),
-    h('span', null, h('i', { class: 'lg-err' }), 'Needs attention'),
+    h('span', null, h('i', { class: 'lg-err' }), 'Needs you'),
     h('div', { class: 'dv-zoom' },
       h('button', { 'aria-label': 'Zoom out', onclick: () => zoomAt(1 / 1.2) }, '−'),
       pct,
@@ -1500,7 +1577,7 @@ export async function mount(ctx) {
   function mapColumn(c) {
     const st = c.state;
     const isSel = Boolean(sel && sel.id && c.id && sel.kind === 'machine' && sel.id === c.id);
-    return h('div', { class: `dv-col${st.error ? ' crit' : ''}${st.offline ? ' off' : ''}${isSel ? ' sel' : ''}`, 'data-machine': c.id },
+    return h('div', { class: `dv-col lv-${st.level}${st.offline ? ' off' : ''}${isSel ? ' sel' : ''}`, 'data-machine': c.id },
       h('div', { class: `dv-mhead-wrap${st.pairAgain ? ' pair-again' : ''}` },
         h('button', {
           class: 'dv-mhead', 'aria-label': `${c.label}: details`,
@@ -1509,70 +1586,51 @@ export async function mount(ctx) {
         h('div', { class: 'r1' },
           icon(c.laptop ? 'laptop' : 'monitor'),
           h('span', { class: 'nm' }, c.label),
-          st.pairAgain ? h('span', { class: 'dot bad', 'data-tip': st.error?.tip || pairingCopy(c.machine).short, 'aria-label': 'Needs pairing' }) : null,
-          c.hub ? h('span', { class: 'tag rt' }, 'Hub') : null),
-        st.pairAgain
-          ? null
-          : st.error
-            ? h('div', { class: 'r2 crit' }, h('span', { class: 'dot bad' }), h('span', { 'data-tip': st.error.tip }, st.error.word))
-            : h('div', { class: 'r2' }, st.sub)),
-        st.pairAgain
-          ? (isHub()
-            ? h('button', {
-              class: 'btn small dv-pair-btn', type: 'button',
-              onclick: (e) => { e.stopPropagation(); ctx.navigate('#/add-machine/code'); },
-            }, 'Pair again')
-            : h('span', { class: 'dv-pair-note dv-pair-btn', 'data-tip': pairingCopy(c.machine).short }, 'Pair on hub'))
-          : h('button', {
-            class: 'dv-qbtn', type: 'button', title: `${c.label} settings`, 'aria-label': `${c.label} settings`,
-            onclick: (e) => { e.stopPropagation(); ctx.navigate(`#/settings/machine/${encodeURIComponent(c.id)}`); },
-          }, icon('settings'))),
+          c.hub ? h('span', { class: 'tag rt' }, 'Hub') : null,
+          // Its level: one icon, no words (the user 2026-12-07: "just do colored icons and change the color of the stroke").
+          levelIcon(st.level)),
+        st.level === 'fine' && st.sub ? h('div', { class: 'r2' }, st.sub) : null)),
       h('div', { class: 'dv-mbody' },
         c.groups.length ? c.groups.map((g) => h('div', { class: 'dv-group' },
           // At its limit the count stays grey: nothing for the user to do, the next copy waits its turn (calm UI, the user 2026-12-07 "why does this say 2/2").
           h('div', { class: 'dv-ghead' }, h('span', null, g.name), g.count ? h('span', { class: 'dv-gcount', title: g.countTip || (g.full ? 'At its limit: the next copy waits its turn' : null) }, g.count) : null),
           g.rows.map((r) => mapRow(r))))
-          : h('div', { class: 'dv-none' }, emptyCardText(c.machine, st))));
+          : st.level === 'fine' ? h('div', { class: 'dv-none' }, emptyCardText(c.machine, st)) : null));
   }
 
   function mapRow(r) {
     const tone = r.status?.tone ?? 'plain';
     const isSel = Boolean(sel && sel.id && r.id && sel.kind === r.kind && sel.id === r.id);
-    const badge = statusBadge(r.status);
+    const level = rowLevel(r.status);
+    const badge = level === 'fine' ? statusBadge(r.status) : levelIcon(level);
 
     if (r.kind === 'rojo') {
       const btn = h('button', {
-        class: `dv-row pj ${tone === 'crit' ? 'crit' : tone === 'warn' ? 'warn' : r.holder && !r.syncDown ? 'use' : 'idle'}${isSel ? ' sel' : ''}`,
+        class: `dv-row pj ${level === 'needs' ? 'needs' : r.holder && !r.syncDown ? 'use' : 'idle'}${isSel ? ' sel' : ''}`,
         'data-row': `rojo:${r.id}`,
         onclick: (e) => { e.stopPropagation(); selectThing('rojo', r.id); },
       }, icon('folder'), h('span', { class: 'nm' }, r.name), badge ? h('span', { class: 'r' }, badge) : null);
-      return h('div', { class: 'dv-row-wrap' }, btn,
-        h('button', {
-          class: 'dv-qbtn', type: 'button', title: 'Open in Projects', 'aria-label': `Open ${r.name} in Projects`,
-          onclick: (e) => { e.stopPropagation(); ctx.jumpTo(`#/projects/${encodeURIComponent(r.id)}`, { fromLabel: `${r.name} · Devices`, fromHash: `#/devices/rojo/${encodeURIComponent(r.id)}` }); },
-        }, icon('arrowUpRight')));
+      // No hover buttons (the user 2026-12-07: "remove all buttons on hover"): a click opens the side panel, where the actions are.
+      return h('div', { class: 'dv-row-wrap' }, btn);
     }
 
-    const cls = tone === 'crit' ? 'crit' : tone === 'warn' ? 'warn' : tone === 'use' ? 'use' : r.holds?.length && !r.syncDown ? 'sync' : tone === 'idle' ? 'idle' : '';
+    const cls = level === 'needs' ? 'needs' : tone === 'use' ? 'use' : r.holds?.length && !r.syncDown ? 'sync' : tone === 'idle' ? 'idle' : '';
     const kindKey = r.kind === 'copy' ? 'copy' : 'studio';
     const fromText = r.from ? (r.sessionNote?.text ? `${r.from} · ${r.sessionNote.text}` : r.from) : (r.sessionNote?.text ?? '');
-    const rightIcon = badge;
+    // In Play (the user 2026-12-07: "as a status symbol on the right"): a grey play mark in the status slot, in place of the
+    // in-use or timer mark; a problem's icon stays beside it, rightmost.
+    const rightIcon = rightMarks(r.studio, r.status);
     const rowTarget = r.kind === 'copy' ? r.target : r.id;
     const btn = h('button', {
       class: `dv-row ${cls}${r.kind === 'copy' && !r.reference ? ' copy' : ''}${fromText ? ' from' : ''}${isSel ? ' sel' : ''}`,
       'data-row': rowTarget ? `studio:${rowTarget}` : `copy:${r.id}`,
       onclick: (e) => { e.stopPropagation(); if (!r.restarting) selectThing(kindKey, r.id); },
     },
-    // In Play: the row's own icon becomes a still grey play mark (its status icon stays on the right).
-    playInfo(r.studio) ? h('span', { class: 'ic play', 'data-tip': playInfo(r.studio)?.tip, 'aria-label': playInfo(r.studio)?.tip }, icon('play')) : r.kind === 'copy' && !r.reference ? h('span', { class: 'ic' }, icon('flask')) : icon('studio'),
-    fromText ? h('span', { class: 'nm2' }, h('span', { class: 'nm' }, r.name), h('span', { class: 'from', title: fromText }, fromText)) : h('span', { class: 'nm' }, r.name),
-    rightIcon ? h('span', { class: 'r' }, rightIcon) : null);
+    r.kind === 'copy' && !r.reference ? h('span', { class: 'ic' }, icon('flask')) : icon('studio'),
+    fromText ? h('span', { class: 'nm2' }, h('span', { class: 'nm' }, r.name), h('span', { class: 'from' }, fromText)) : h('span', { class: 'nm' }, r.name),
+    rightIcon.length ? h('span', { class: 'r' }, rightIcon) : null);
 
-    return h('div', { class: 'dv-row-wrap' }, btn,
-      rowTarget && (tone === 'use' || r.kind === 'copy') ? h('button', {
-        class: 'dv-qbtn', type: 'button', title: 'View in Activity', 'aria-label': `View ${r.name} in Activity`,
-        onclick: (e) => { e.stopPropagation(); ctx.jumpTo(`#/activity?studio=${encodeURIComponent(rowTarget)}&label=${encodeURIComponent(r.name)}`, { fromLabel: `${r.name} · Devices`, fromHash: `#/devices/${kindKey === 'studio' ? 'window' : 'copy'}/${encodeURIComponent(r.id)}` }); },
-      }, icon('activity')) : null);
+    return h('div', { class: 'dv-row-wrap' }, btn);
   }
 
   function wire(model, gwNode, cols, wires, pills) {
@@ -1689,71 +1747,58 @@ export async function mount(ctx) {
             class: `dv-open-b${fromText ? ' two' : ''}`,
             onclick: () => selectThing(k, r.id, { prev: { kind: 'machine', id: c.id } }),
           },
-          r.kind === 'rojo' ? icon('folder') : playInfo(r.studio) ? h('span', { class: 'ic play', 'data-tip': playInfo(r.studio)?.tip, 'aria-label': playInfo(r.studio)?.tip }, icon('play')) : r.kind === 'copy' && !r.reference ? icon('flask') : icon('studio'),
+          r.kind === 'rojo' ? icon('folder') : r.kind === 'copy' && !r.reference ? icon('flask') : icon('studio'),
           fromText
-            ? h('span', { class: 'nm2' }, h('span', { class: 'nm' }, r.name), h('span', { class: 'from', title: fromText }, fromText))
+            ? h('span', { class: 'nm2' }, h('span', { class: 'nm' }, r.name), h('span', { class: 'from' }, fromText))
             : h('span', { class: 'nm' }, r.name),
-          h('span', { class: 'r' }, r.kind === 'rojo' && r.holder && !r.syncDown ? h('span', { 'data-tip': 'Syncing', 'aria-label': 'Syncing' }, rojoMark(12)) : statusBadge(r.status))));
+          h('span', { class: 'r' }, r.kind === 'rojo' && r.holder && !r.syncDown ? h('span', { 'data-tip': 'Syncing', 'aria-label': 'Syncing' }, rojoMark(12)) : rightMarks(r.studio, r.status))));
         }))) : null);
-      // health first (one plain line + its fix), then alerts health doesn't cover; the gateway's longer sentences go under Technical.
-      const issues = machineIssues(m);
-      // A fix's answer is forgotten once its issue clears, so a later return starts fresh with its button.
-      for (const k of [...fixSaid.keys()]) if (k.startsWith(`${c.id}:`) && !issues.some((it) => `${c.id}:${it.key}` === k) && !fixSaid.get(k)?.busy) fixSaid.delete(k);
-      const machineTechCauses = [...new Set(issues.flatMap((it) => it.tech))];
+      // One banner: its worst problem, one short line and one button; the rest and the gateway's sentences under Technical
+      // (the user 2026-12-07: "why do we have so many i feel many of them overlap").
+      const problems = c.state.problems ?? [];
+      // A fix's answer is forgotten once its problem clears, so a later return starts fresh with its button.
+      for (const k of [...fixSaid.keys()]) if (k.startsWith(`${c.id}:`) && !problems.some((it) => `${c.id}:${it.key}` === k) && !fixSaid.get(k)?.busy) fixSaid.delete(k);
+      const top = problems[0] ?? null;
+      const machineTechCauses = [...new Set([
+        ...problems.slice(1).map((it) => `Also: ${it.line}`),
+        ...problems.flatMap((it) => it.tech),
+      ])];
       const acct = m.studioAccount ?? null;
       // the user 2026-12-06: short facts, one per quiet line under the title, not in a Technical fold; the fold is only for raw error text.
-      const machineFacts = [c.hub ? 'Hub' : linkText(m.reach), acct?.account ? String(acct.account) : null].filter(Boolean);
+      const machineFacts = [c.hub ? 'Hub' : linkText(m.reach), acct?.account ? String(acct.account) : null, m.signIn === 'notSignedIn' ? 'Not signed in' : null].filter(Boolean);
+      /** The banner's one button. @param {Problem} it */
+      const problemButton = (it) => {
+        const said = fixSaid.get(`${c.id}:${it.key}`) ?? null;
+        if (it.button === 'activity') return h('button', { class: 'btn small', onclick: () => ctx.jumpTo(`#/activity?machine=${encodeURIComponent(c.id)}`, { fromLabel: `${c.label} · Devices`, fromHash: hashFor(sel) }) }, 'See what failed');
+        if (!hub) return null;
+        if (it.button === 'pair') return h('button', { class: 'btn small', onclick: () => ctx.navigate('#/add-machine/code') }, 'Pair again');
+        if (it.button === 'recheckSignIn') return h('button', { class: 'btn small', disabled: sel?.busy === 'sign-in', onclick: () => void recheckSignIn(c.id) }, sel?.busy === 'sign-in' ? 'Checking…' : 'Re-check');
+        const label = it.button === 'turnOnMcp' ? 'Turn on MCP' : it.button === 'updateApp' ? 'Update app' : null;
+        if (!label || (said && !said.busy)) return null;
+        return h('button', { class: 'btn small', disabled: Boolean(said?.busy), onclick: () => void runMachineFix(c.id, { key: it.key, fix: it.button }) }, said?.busy ? `${label}…` : label);
+      };
+      const topSaid = top ? fixSaid.get(`${c.id}:${top.key}`) ?? null : null;
       const hasMachineTech = machineTechCauses.length > 0 || Boolean(acct?.error);
       render(panelEl,
         h('div', { class: 'dv-phead' },
           h('div', { class: 'pic' }, icon(c.laptop ? 'laptop' : 'monitor')),
           h('div', { class: 'pt' },
             h('div', { class: 'ptitle-row' },
-              h('div', { class: 'ptitle' },
-                c.label,
-                c.state.pairAgain ? h('span', { class: 'dot bad dv-pdot', 'data-tip': c.state.error?.tip || pairingCopy(m).short, 'aria-label': 'Needs pairing' }) : null),
-              c.state.pairAgain && hub ? h('button', { class: 'btn small dv-phead-pair', onclick: () => ctx.navigate('#/add-machine/code') }, 'Pair again') : null),
+              h('div', { class: 'ptitle' }, c.label)),
             factLines(machineFacts, acct?.mcpServer ? `MCP server: ${acct.mcpServer}${acct.why ? ` · ${acct.why}` : ''}` : (acct?.why || null)),
             h('div', { class: 'dv-phead-acts' },
-              m.signIn === 'signed_out' && hub ? h('button', { class: 'btn primary small', disabled: sel.busy === 'sign-in', onclick: () => void recheckSignIn(c.id) }, sel.busy === 'sign-in' ? 'Checking…' : 'Re-check sign-in') : null,
               host?.enabled ? h('button', { class: 'btn small', onclick: () => ctx.navigate(host.href) }, icon('plus'), 'Add project') : null,
               h('button', { class: 'btn small', onclick: () => ctx.navigate(`#/settings/machine/${encodeURIComponent(c.id)}`) }, 'Settings'))),
           h('button', { class: 'btn small dv-pclose', 'aria-label': 'Close', onclick: dismissSel }, icon('close'))),
         h('div', { class: 'dv-pbody' },
-          m.signIn === 'signed_out' ? h('div', { class: 'dv-alert' },
-            h('span', { class: 'dot bad' }),
-            h('div', null, h('b', null, 'Studio signed out', m.signInSince ? h('span', { class: 'dv-alert-since' }, ` · ${ago(m.signInSince)}`) : null), h('div', null, 'Sign in to Roblox Studio there.'))) : null,
-          // PLAYTESTS_SCRIPTED_ASSET_FAULT_MS: a game's assets fail here and load elsewhere: its runs go elsewhere meanwhile.
-          (m.assetFaults ?? []).map((f) => h('div', { class: 'dv-alert warn', 'data-fault': f.project, title: f.example || null },
-            h('span', { class: 'dot warn' }),
-            h('div', null, h('b', null, assetFaultTitle(f)), h('div', null, ASSET_FAULT_FIX)))),
-          m.signIn === 'notSignedIn' ? h('div', { class: 'dv-quiet-line' },
-            h('b', null, 'Not signed in'), h('span', { class: 'muted' }, ' · Open Studio there and sign in.')) : null,
-          m.linkRefresh ? h('div', { class: 'dv-quiet-line', 'data-tip': m.linkRefresh.waitingFor?.length ? `Waiting for: ${m.linkRefresh.waitingFor.join('; ')}` : null },
-            h('b', null, m.linkRefresh.word || 'Studio updated'), h('span', { class: 'muted' }, ` · ${m.linkRefresh.rest || 'Its link restarts by itself when its runs end.'}`)) : null,
-          m.displayAsleep ? h('div', { class: 'dv-quiet-line', 'data-display': 'asleep' },
-            h('b', null, m.displayAsleep.word || 'Display asleep'), h('span', { class: 'muted' }, ` · ${m.displayAsleep.rest || 'Test copies go to other machines until it wakes.'}`)) : null,
-          // An app refused for its protocol has its own issue below ("Update app"), not this generic one.
-          c.state.offline && c.state.error && m.health?.reason !== 'relayMisconfigured' ? h('div', { class: 'dv-alert' },
-            h('span', { class: 'dot bad' }),
-            h('div', null,
-              h('b', null, c.state.pairAgain ? pairingCopy(m).title : c.state.error.word),
-              c.state.pairAgain ? h('div', null, pairingCopy(m).body) : h('div', { class: 'muted' }, m.downReason ? `${m.downReason} · retrying` : 'Retrying'))) : null,
-          issues.map((it) => {
-            const said = fixSaid.get(`${c.id}:${it.key}`) ?? null;
-            const fixLabel = it.fix === 'turnOnMcp' ? 'Turn on MCP' : it.fix === 'updateApp' ? 'Update app' : null;
-            return h('div', { class: 'dv-alert dv-alert-act', 'data-issue': it.key },
-              h('span', { class: 'dot bad' }),
-              h('div', { class: 'dv-alert-t' },
-                h('b', null, it.title, it.since ? h('span', { class: 'dv-alert-since' }, ` · ${ago(it.since)}`) : null),
-                // After a fix: its own answer replaces the line (a refusal says why; the button goes).
-                said?.text ? h('div', null, said.text) : it.line ? h('div', null, it.line) : null),
-              it.fix === 'activity'
-                ? h('button', { class: 'btn small', onclick: () => ctx.jumpTo(`#/activity?machine=${encodeURIComponent(c.id)}`, { fromLabel: `${c.label} · Devices`, fromHash: hashFor(sel) }) }, 'See what failed')
-                : fixLabel && hub && (!said || said.busy)
-                  ? h('button', { class: 'btn small', disabled: Boolean(said?.busy), onclick: () => void runMachineFix(c.id, it) }, said?.busy ? `${fixLabel}…` : fixLabel)
-                  : null);
-          }),
+          // The banner: amber when the user acts (its button beside it), grey when the gateway is on it or the machine is offline.
+          top ? h('div', { class: `dv-banner lv-${top.level}`, 'data-issue': top.key },
+            top.level === 'needs' ? icon('warn', 'dv-bic') : top.level === 'offline' ? icon('offline', 'dv-bic') : icon('refresh', 'dv-bic'),
+            h('div', { class: 'dv-banner-t' },
+              h('b', null, topSaid?.text || top.line),
+              top.since && !topSaid?.text ? h('span', { class: 'dv-alert-since' }, ` · ${ago(top.since)}`) : null,
+              problems.length > 1 ? h('span', { class: 'dv-alert-since' }, ` · +${problems.length - 1} more under Technical`) : null),
+            problemButton(top)) : null,
           agentInfo ? h('div', { class: 'dv-agent-box' },
             h('div', { class: 'dv-agent-h' },
               h('span', { class: 'dv-agent-who' }, 'Last action'),
@@ -1904,7 +1949,7 @@ export async function mount(ctx) {
       h('div', { class: 'dv-phead' },
         h('div', { class: 'pic' }, c && !(modelRow?.reference || s?.kind === 'reference' || isReferenceCopy(c, data)) ? icon('flask') : icon('studio')),
         h('div', { class: 'pt' },
-          h('div', { class: 'ptitle', title: displayName }, displayName),
+          h('div', { class: 'ptitle' }, displayName),
           // the user 2026-12-06: the window's facts, each on its own quiet line, right under the title and above "on <machine>".
           factLines(winFacts, c?.file || null),
           h('div', { class: 'psub' }, subBits),
@@ -1923,12 +1968,13 @@ export async function mount(ctx) {
           sel.said.retry ? h('button', { class: 'btn small', onclick: () => { if (!sel) return; const step = sel.said?.retry; sel.said = null; if (step === 'publish') sel.ask = { kind: 'publish' }; lastSig = ''; draw(); } }, 'Try again') : null)
           : sel.said ? h('p', { class: `dv-said${sel.said.ok ? '' : ' bad'}` }, sel.said.text) : null,
         restartOff && !(winIssue?.fix === 'restart') ? h('p', { class: 'dv-said dv-restart-off' }, restartOff) : null,
-        winIssue ? h('div', { class: 'dv-alert dv-alert-act', 'data-issue': winIssue.key },
-          h('span', { class: 'dot bad' }),
-          h('div', { class: 'dv-alert-t' },
-            h('b', null, winIssue.title, winIssue.since ? h('span', { class: 'dv-alert-since' }, ` · ${ago(winIssue.since)}`) : null),
-            // Its fix can't run: the gateway's line replaces "Restart it…".
-            winIssue.fix === 'restart' && restartOff ? h('div', null, restartOff) : winIssue.line ? h('div', null, winIssue.line) : null),
+        // One banner (the user 2026-12-07): a few words and its button; the gateway's sentence is its tooltip.
+        winIssue ? h('div', { class: 'dv-banner lv-needs', 'data-issue': winIssue.key, title: winIssue.line || null },
+          icon('warn', 'dv-bic'),
+          h('div', { class: 'dv-banner-t' },
+            h('b', null, NEEDS_LINE[winIssue.key] ?? winIssue.title, winIssue.since ? h('span', { class: 'dv-alert-since' }, ` · ${ago(winIssue.since)}`) : null),
+            // Its fix can't run: the gateway's line says why.
+            winIssue.fix === 'restart' && restartOff ? h('div', { class: 'muted' }, restartOff) : null),
           winIssue.fix === 'restart' && hub && studioId && !restartOff ? h('button', {
             class: 'btn small',
             disabled: busy || machineSignedOut,
@@ -1941,7 +1987,10 @@ export async function mount(ctx) {
           const proj = droppedRojo.name || droppedRojo.project;
           const st = syncDownStatus(sd, proj);
           if (syncDownLoud(sd)) {
-            return h('div', { class: 'dv-alert warn' }, h('span', { class: 'dot warn' }), h('div', null, h('b', null, `${proj}: ${st.word.toLowerCase()}`), h('div', null, `${st.tip}.`)));
+            if (winIssue) return null; // one banner: the window's own problem first
+            return h('div', { class: 'dv-banner lv-needs', title: `${st.tip}.` }, icon('warn', 'dv-bic'),
+              h('div', { class: 'dv-banner-t' }, h('b', null, `${proj}: sync needed`)),
+              hub ? h('button', { class: 'btn small', disabled: busy, onclick: () => void reconnectSync(droppedRojo.project, studioId) }, sel.busy === 'reconnect' ? 'Reconnecting…' : 'Reconnect') : null);
           }
           // Quiet (the user 2026-12-06: "what if i just dont want to sync right now"): one grey line, Reconnect beside it.
           return h('div', { class: 'dv-sync-off' },
@@ -1951,9 +2000,7 @@ export async function mount(ctx) {
               onclick: () => void reconnectSync(droppedRojo.project, studioId),
             }, sel.busy === 'reconnect' ? 'Reconnecting…' : 'Reconnect'));
         })() : null,
-        machineSignedOut ? h('div', { class: 'dv-alert' },
-          h('span', { class: 'dot bad' }),
-          h('div', null, h('b', null, `${machineLabel} is signed out`), h('div', null, 'Publishing and restarting wait until Studio signs back in.'))) : null,
+        // A signed-out machine says so once, on its own card and panel; here only its buttons wait (their tooltips say why).
         // The last-action card (below the header and buttons); none when no tool call has been here. It never names who
         // made the call (the user 2026-12-07: nothing tells apart what an agent did from what a person did).
         (agentInfo || agentWorking) ? h('div', { class: 'dv-agent-box' },

@@ -11,7 +11,7 @@ import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
 import { Router } from '../src/core/router.js';
 import { createFeature } from '../src/features/studios/index.js';
-import { HEALTH_CLOSED_WINDOW_HIDE_MS, HEALTH_MAP_LIST_REFRESH_MS, HEALTH_QUARANTINE_RECHECK_MS } from '../src/constants/health.js';
+import { HEALTH_CLOSED_WINDOW_HIDE_MS, HEALTH_MAP_LIST_REFRESH_MS, HEALTH_MAP_PLAY_MODE_EVERY_MS, HEALTH_QUARANTINE_RECHECK_MS } from '../src/constants/health.js';
 import { PLAYTESTS_WARMUP_STARTUP_GRACE_MS } from '../src/constants/playtests.js';
 import { STUDIO_LAUNCH_START_PAGE_SETTLE_MS } from '../src/constants/launches.js';
 
@@ -311,6 +311,36 @@ test('HEALTH_CLOSED_WINDOW_HIDE_MS and HEALTH_MAP_LIST_REFRESH_MS: a window the 
   assert.equal(pc.calls.filter((c) => c.tool === 'list_roblox_studios').length, before + 1, 'once per refresh period');
   assert.deepEqual(ids(), ['pc:a', 'pc:c']);
   assert.ok(gone.includes('pc:b'));
+});
+
+test('HEALTH_MAP_PLAY_MODE_EVERY_MS: while the map is read, each idle window\'s mode is read at most that often, a stuck one never counts against it, and a closed one is forgotten', async () => {
+  const pc = fakeBackend('pc', [{ id: 'a', name: 'Hollow Game', mode: 'Play' }, { id: 'b', name: 'Obby' }, { id: 'c', name: 'Sim' }]);
+  const s = setup([pc]);
+  await s.list();
+  pc.studios[2].stuck = true; // stops answering after it was listed
+  const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+  const asks = () => pc.calls.filter((c) => c.tool === 'get_studio_state').length;
+  s.studios.refreshPlayModesInBackground();
+  s.studios.refreshPlayModesInBackground();
+  await settle();
+  assert.equal(asks(), 3, 'one read per window per period');
+  assert.deepEqual([s.studios.playModeOf('pc:a'), s.studios.playModeOf('pc:b'), s.studios.playModeOf('pc:c')], ['Play', 'Edit', null]);
+  assert.equal(s.studios.status('pc:c'), 'idle', 'a window that did not answer the read is not marked unresponsive');
+  // Play stops: the next round reads Edit.
+  pc.studios[0].mode = 'Edit';
+  await s.clock.advance(HEALTH_MAP_PLAY_MODE_EVERY_MS);
+  s.studios.refreshPlayModesInBackground();
+  await settle();
+  assert.equal(asks(), 6);
+  assert.equal(s.studios.playModeOf('pc:a'), 'Edit');
+  // Nobody reads the map: the last mode goes stale and says nothing.
+  await s.clock.advance(HEALTH_MAP_PLAY_MODE_EVERY_MS * 3 + 1);
+  assert.equal(s.studios.playModeOf('pc:a'), null);
+  // A closed window is forgotten.
+  s.studios.closed('pc:b');
+  s.studios.refreshPlayModesInBackground();
+  await settle();
+  assert.equal(s.studios.playModeOf('pc:b'), null);
 });
 
 test('STUDIO_LAUNCH_START_PAGE_SETTLE_MS: startPageWindow finds a window listed since a launch that keeps answering "Place is not open"', async () => {

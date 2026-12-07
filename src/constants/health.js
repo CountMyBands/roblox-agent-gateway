@@ -382,6 +382,19 @@ export const HEALTH_CLOSED_WINDOW_HIDE_MS = 30_000;
 export const HEALTH_MAP_LIST_REFRESH_MS = 4000;
 
 /**
+ * While the Devices map is being read, each idle Studio window's mode (Edit, Play, Run) is read in the background at most
+ * this often (ms); /api/devices-map gives it as playMode, and Devices shows a grey play mark on that window's row.
+ *
+ * Why: Play started by hand in someone's own Studio leaves no trace the gateway sees (no playtest turn, no play-session
+ * windows listed), so without asking Studio the map could not show which windows are playing. One get_studio_state read
+ * per window, past the breaker (a slow answer never marks a window unresponsive), only while someone reads the map;
+ * windows busy with a tool call are skipped and keep their last mode. 0 turns the reads off.
+ * Learned from: the user, 2026-12-07 ("add a play icon to show what studios are playing"; "as a status symbol on the right")
+ * Applies to: Devices
+ */
+export const HEALTH_MAP_PLAY_MODE_EVERY_MS = 10_000;
+
+/**
  * A Studio its machine no longer lists stops being "not answering": each list of a machine drops the health record of
  * every Studio on it that the list leaves out, and a re-check that finds the Studio unlisted drops it at once.
  *

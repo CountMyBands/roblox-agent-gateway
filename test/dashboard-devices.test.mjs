@@ -91,7 +91,9 @@ test('a window in Play shows a still grey play mark (the user 2026-12-07: "add a
   assert.deepEqual(D.playInfo({ playSessions: [{ role: 'server' }, { role: 'client', playerNumber: 1 }] }), { tip: 'In Play (Server + 1 player)' });
   assert.deepEqual(D.playInfo({ playMode: 'Play' }), { tip: 'In Play' }, 'the mode the gateway last saw');
   const js = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf8');
-  assert.match(js, /playInfo\(r\.studio\) \? h\('span', \{ class: 'ic play'/, 'on the map row and in the side panel, in place of the row icon');
+  assert.match(js, /const playMark = play \? h\('span', \{ class: 'st ic play'/, 'a status symbol on the right (the user 2026-12-07: "as a status symbol on the right")');
+  assert.equal((js.match(/rightMarks\(r\.studio, r\.status\)/g) ?? []).length, 2, 'the same marks on the map row and in the side panel');
+  assert.doesNotMatch(js, /\? h\('span', \{ class: 'ic play'/, 'the row keeps its own icon on the left');
   assert.doesNotMatch(js, /ic play[^\n]*animation/, 'no animation');
 });
 
@@ -109,23 +111,42 @@ test('status words: In use beats everything calm; copies count down; every other
   for (const s of [D.windowStatus({ inUse: true }, { now: NOW }), closing, broken]) assert.ok(s.tip, 'every status word has a tooltip');
 });
 
-test('machine headers: Signed out and Unreachable are errors (red border, dot, word); when fine no counts (the lists show them), only a full copy machine or folded projects', () => {
+test('machine levels (the user 2026-12-07: "many of them overlap"): Fine, Fixing itself, Needs you or Offline; one top problem per machine with a short line and one button, the rest under Technical; when fine no counts', () => {
   const base = { enabled: true, state: 'connected', signIn: 'signed_in', roles: [] };
-  assert.equal(D.machineState({ ...base, signIn: 'signed_out' }, { studios: 1, copies: 0, rojo: 0, hub: false, now: NOW }).error.word, 'Signed out');
-  const down = D.machineState({ ...base, state: 'down', downSince: new Date(Date.now() - 4 * 60000).toISOString() }, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW });
+  const c0 = { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW };
+  const levelOf = (/** @type {*} */ m) => D.machineState(m, c0).level;
+  const out = D.machineState({ ...base, signIn: 'signed_out' }, { ...c0, studios: 1 });
+  assert.equal(out.level, 'needs');
+  assert.deepEqual(out.problems.map((p) => [p.line, p.button]), [['Sign in to Studio there', 'recheckSignIn']]);
+  const down = D.machineState({ ...base, state: 'down', downSince: new Date(Date.now() - 4 * 60000).toISOString() }, c0);
+  assert.equal(down.level, 'offline');
   assert.equal(down.error.word, 'Not connected · 4 min');
-  const timedOut = D.machineState({ ...base, state: 'down', downReason: 'SSH timed out', downSince: new Date(Date.now() - 4 * 60000).toISOString() }, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW });
-  assert.equal(timedOut.error.tip, 'SSH timed out · retrying', 'its short reason (MACHINES_LINK_DOWN_WORDS)');
-  // SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO: a sign-out read from a Studio that has closed is quiet.
-  const quiet = D.machineState({ ...base, signIn: 'notSignedIn' }, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW });
-  assert.deepEqual([quiet.error, quiet.sub], [null, 'Not signed in']);
-  // MACHINES_STALE_LINK_RESTART: Studio updated under the link, which restarts by itself: a grey line, never an error.
-  const updating = D.machineState({ ...base, linkRefresh: { card: 'Restarts after runs', word: 'Studio updated', rest: 'x', since: null, waitingFor: [] } }, { studios: 1, copies: 0, rojo: 0, hub: false, now: NOW });
-  assert.deepEqual([updating.error, updating.sub, updating.offline], [null, 'Restarts after runs', false]);
+  const timedOut = D.machineState({ ...base, state: 'down', downReason: 'SSH timed out', downSince: new Date(Date.now() - 4 * 60000).toISOString() }, c0);
+  assert.deepEqual(timedOut.problems.map((p) => [p.level, p.line, p.tech]), [['offline', 'Offline', ['SSH timed out · retrying']]], 'one problem while down; its short reason under Technical (MACHINES_LINK_DOWN_WORDS)');
+  // SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO: a sign-out read from a Studio that has closed is a panel fact, never a level.
+  const quiet = D.machineState({ ...base, signIn: 'notSignedIn' }, c0);
+  assert.deepEqual([quiet.level, quiet.error, quiet.problems.length], ['fine', null, 0]);
+  // MACHINES_STALE_LINK_RESTART and a sleeping display: the gateway handles them, so grey Fixing itself.
+  const updating = D.machineState({ ...base, linkRefresh: { card: 'Restarts after runs', word: 'Studio updated', rest: 'x', since: null, waitingFor: [] } }, { ...c0, studios: 1 });
+  assert.deepEqual([updating.level, updating.error, updating.sub, updating.offline], ['fixing', null, 'Restarts after runs', false]);
+  const asleep = D.machineState({ ...base, displayAsleep: { card: 'Display asleep', word: 'Display asleep', rest: 'Test copies go to other machines until it wakes.', since: null } }, c0);
+  assert.deepEqual([asleep.level, asleep.problems[0].line, asleep.problems[0].tech], ['fixing', 'Display asleep', ['Test copies go to other machines until it wakes.']]);
+  assert.equal(levelOf({ ...base, state: 'connecting' }), 'fixing', 'a first connect fixes itself');
+  // Two problems: the panel's banner shows the first, the other goes under Technical.
+  const two = D.machineState({ ...base, signIn: 'signed_out', assetFaults: [{ project: 'Jungle Base', example: 'x', since: null }] }, c0);
+  assert.deepEqual(two.problems.map((p) => p.level), ['needs', 'needs']);
+  for (const p of [...two.problems, ...timedOut.problems, ...asleep.problems]) assert.ok(p.line.split(' ').length <= 6, `"${p.line}": six words at most`);
+  // Map rows: an amber icon for what the user must do, a grey one for what fixes itself, nothing extra when fine.
+  assert.equal(D.rowLevel({ word: 'Old plugin', tone: 'crit' }), 'needs');
+  assert.equal(D.rowLevel({ word: 'Sync needed', tone: 'warn' }), 'needs');
+  assert.equal(D.rowLevel({ word: 'Resumes after Play', tone: 'idle' }), 'fixing', 'a sync paused for Play comes back by itself');
+  assert.equal(D.rowLevel({ word: 'Reconnecting', tone: 'idle' }), 'fixing');
+  assert.equal(D.rowLevel({ word: 'In use', tone: 'use' }), 'fine');
   assert.equal(down.offline, true);
   assert.ok(!down.pairAgain);
   const rejected = D.machineState({ ...base, state: 'down', reach: { kind: 'device' }, reason: 'pairingRejected', reasonSince: new Date(Date.now() - 3 * 60000).toISOString() }, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW });
   assert.equal(rejected.error.word, 'Pair again');
+  assert.deepEqual([rejected.level, rejected.problems[0].button], ['needs', 'pair'], 'a refused pairing needs the user, its button Pair again');
   assert.match(rejected.error.tip, /refused/i);
   assert.equal(rejected.offline, true);
   assert.equal(rejected.pairAgain, true);
@@ -1071,11 +1092,27 @@ test("a copy still starting is its own Studio window: shown under Test copies wi
   assert.equal(box.countTip, null, 'the tooltip is the view\'s ("the next copy waits its turn"); the count is drawn grey');
 });
 
-test("a machine failing a game's assets (PLAYTESTS_SCRIPTED_ASSET_FAULT_MS) gets a short amber note on its card: what, and the one thing to do (edu, 2026-12-07)", () => {
+test("a machine failing a game's assets (PLAYTESTS_SCRIPTED_ASSET_FAULT_MS) needs the user: an amber card and one banner line, the one thing to do under Technical (edu, 2026-12-07)", () => {
   assert.equal(D.assetFaultTitle({ project: 'Jungle Base' }), "Can't load Jungle Base's assets");
   assert.ok(D.ASSET_FAULT_FIX.split(/[.!?]\s/).length <= 2 && D.ASSET_FAULT_FIX.length <= 90, 'one or two short sentences (calm UI)');
-  const js = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf8');
-  assert.match(js, /\(m\.assetFaults \?\? \[\]\)\.map\(\(f\) => h\('div', \{ class: 'dv-alert warn'/, 'the panel draws one note per game from /api/devices-map assetFaults');
+  const st = D.machineState({ enabled: true, state: 'connected', signIn: 'signed_in', roles: [], assetFaults: [{ project: 'Jungle Base', example: 'Failed to load animation', since: null }] }, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW });
+  assert.equal(st.level, 'needs');
+  assert.deepEqual(st.problems.map((p) => [p.line, p.button, p.tech]), [["Can't load Jungle Base's assets", 'activity', [D.ASSET_FAULT_FIX, 'Failed to load animation']]]);
   const css = fs.readFileSync(new URL('../dashboard/views/devices.css', import.meta.url), 'utf8');
-  assert.match(css, /\.dv-alert\.warn \{[^}]*--warning/, 'amber, not red');
+  assert.match(css, /\.dv-col\.lv-needs \{[^}]*--warn\b/, 'the card\'s stroke is amber, not red');
+});
+
+test('no hover-only buttons anywhere (the user 2026-12-07: "remove all buttons on hover"): hover may only lighten a row; the side panel holds the actions', () => {
+  const dir = new URL('../dashboard/views/', import.meta.url);
+  const sheets = [new URL('../dashboard/theme.css', import.meta.url), ...fs.readdirSync(dir).filter((f) => f.endsWith('.css')).map((f) => new URL(f, dir))];
+  for (const u of sheets) {
+    const css = fs.readFileSync(u, 'utf8');
+    // A rule whose selector hovers a parent and styles a child's opacity, display or visibility reveals something on hover.
+    for (const m of css.matchAll(/([^{}]*:(?:hover|focus-within)[^{}]*\s[^{}]*)\{([^}]*)\}/g)) {
+      assert.doesNotMatch(m[2], /\b(opacity|visibility|display)\s*:/, `${u.pathname.split('/').pop()}: "${m[1].trim()}" reveals something on hover`);
+    }
+  }
+  const js = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(js, /dv-qbtn/, 'no quick buttons beside map rows');
+  assert.doesNotMatch(js, /class: 'from', title: fromText/, 'no tooltip repeating a row\'s own words');
 });

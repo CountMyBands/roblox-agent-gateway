@@ -224,6 +224,8 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     studios.studios.refreshInBackground?.();
     // HEALTH_MAP_LIST_REFRESH_MS: windows that closed on their own leave the map within a few seconds.
     studios.studios.refreshListsInBackground?.();
+    // HEALTH_MAP_PLAY_MODE_EVERY_MS: each idle window's mode, so a window in Play shows a play mark, whoever started it.
+    studios.studios.refreshPlayModesInBackground?.();
     const hub = router.hub();
     // HEALTH_MAP_WINDOWS_NEED_LINK: a machine's windows and copies show only while its link is up (what it listed before
     // the link dropped may be long gone: a reboot); its card says "Can't see its Studios" meanwhile.
@@ -284,6 +286,7 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
         ...(s.noPlaceOpen ? { noPlaceOpen: true } : {}),
         ...(s.playSession ? { playSession: s.playSession } : {}),
         ...(playSessions.length ? { playSessions } : {}),
+        ...(studios.studios.playModeOf?.(s.target_studio_id) ? { playMode: studios.studios.playModeOf(s.target_studio_id) } : {}),
         status: s.status, inUse: s.inUse || playSessions.some((p) => p.inUse), heldBy: s.playtestHolder, rojo: s.rojo, openedAt: s.openedAt, lastCallAt: s.lastCallAt,
         lastAgentCallAt: agentCalls.get(s.target_studio_id) ?? null,
         // Still on an older Studio plugin than the one on its machine: Devices shows "Restart Studio to finish the update".

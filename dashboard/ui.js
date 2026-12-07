@@ -76,8 +76,10 @@ const ICONS = {
   chip: 'M4.8 4.8h6.4v6.4H4.8zM6.6 2.5v2.3M9.4 2.5v2.3M6.6 11.2v2.3M9.4 11.2v2.3M2.5 6.6h2.3M2.5 9.4h2.3M11.2 6.6h2.3M11.2 9.4h2.3',
   pin: 'M8 14s4.6-4.3 4.6-7.7a4.6 4.6 0 0 0-9.2 0C3.4 9.7 8 14 8 14zM8 4.8a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z',
   stop: 'M4.8 4.8h6.4v6.4H4.8z',
-  // A window in Play (Devices rows).
+  // In Play (Devices rows), fixing itself (grey), offline (a dimmed card).
   play: 'M5.2 3.6v8.8L12 8z',
+  refresh: 'M13 8a5 5 0 0 1-8.6 3.5M3 8a5 5 0 0 1 8.6-3.5M11.8 2.2v2.6H9.2M4.2 13.8v-2.6h2.6',
+  offline: 'M2.5 2.5l11 11M6.3 6.4A4.9 4.9 0 0 0 4.6 7.6M10.7 7.1a4.9 4.9 0 0 1 .7.5M2.3 5.4a8 8 0 0 1 2.1-1.5M7 3.6a8 8 0 0 1 6.7 1.8M6.4 10.2a2.3 2.3 0 0 1 3.2 0M8 12.6h.01',
 };
 
 /** @param {keyof typeof ICONS} name @param {string} [cls] */
@@ -107,6 +109,14 @@ export function syncDownLoud(sd) {
   if (!sd) return null;
   if (sd.retrying) return !sd.waitingPlay && Number(sd.tries) >= SYNC_RETRY_WARN_TRIES ? 'warn' : null;
   return sd.needed ? 'warn' : null;
+}
+
+/** A level's one icon (Devices map, Projects rows) (no words: a click opens the side panel, whose banner says what and why). @param {'fine'|'fixing'|'needs'|'offline'} level */
+export function levelIcon(level) {
+  if (level === 'needs') return h('span', { class: 'st ic lv needs', 'aria-label': 'Needs you' }, icon('warn', 'dv-stic'));
+  if (level === 'fixing') return h('span', { class: 'st ic lv fixing', 'aria-label': 'Fixing itself' }, icon('refresh', 'dv-stic'));
+  if (level === 'offline') return h('span', { class: 'st ic lv offline', 'aria-label': 'Offline' }, icon('offline', 'dv-stic'));
+  return null;
 }
 
 /**

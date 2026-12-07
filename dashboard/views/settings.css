@@ -134,10 +134,7 @@
 .apr-pill { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 10px 0 9px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: var(--raised); color: var(--ink); font: inherit; font-size: 13px; font-weight: 500; white-space: nowrap; cursor: pointer; }
 .apr-pill svg { width: 14px; height: 14px; color: var(--muted); }
 .apr-ic { position: relative; display: grid; place-items: center; width: 14px; height: 14px; }
-.apr-mv { position: absolute; inset: 0; display: grid; place-items: center; font-size: 14px; line-height: 1; color: var(--ink); opacity: 0; }
 .apr-pill:not(.fixed):not(:disabled):hover { background: var(--surface-3); }
-.apr-pill:not(.fixed):not(:disabled):hover .apr-ic svg { opacity: 0; }
-.apr-pill:not(.fixed):not(:disabled):hover .apr-mv { opacity: 1; }
 .apr-pill:disabled { cursor: default; }
 .apr-pill.fixed { background: transparent; color: var(--ink-2); cursor: default; }
 .apr-pill .apr-lk { width: 12px; height: 12px; margin-left: 1px; }

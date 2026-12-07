@@ -91,7 +91,7 @@ export function mount(ctx) {
     }
     return h('div', { class: 'conn-bar on' },
       h('span', { class: 'dot good' }),
-      h('span', { class: 'conn-bar-names', title: s.summary }, s.summary));
+      h('span', { class: 'conn-bar-names' }, s.summary));
   };
 
   const statusLine = () => {

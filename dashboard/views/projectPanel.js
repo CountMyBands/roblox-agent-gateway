@@ -335,9 +335,17 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
     const to = back(p);
 
     // The sync: the window it syncs into, or why it doesn't, and its one grey line (branch · synced N min ago).
+    // A problem is one banner, the same as Devices (the user 2026-12-07): amber when the user acts, grey while it fixes itself;
+    // raw text goes under Technical.
+    const banner = (/** @type {'needs'|'fixing'} */ level, /** @type {string} */ line, /** @type {*} */ button = null) => h('div', { class: `dv-banner lv-${level} pj-banner` },
+      icon(level === 'needs' ? 'warn' : 'refresh', 'dv-bic'), h('div', { class: 'dv-banner-t' }, h('b', null, line)), button);
+    const reconnectBtn = sd && !sd.retrying && !sd.gone && hub ? h('button', {
+      class: 'btn small', type: 'button', disabled: busy === 'sync' || p.state !== 'running',
+      onclick: () => void runSync(p, { action: 'move', target_studio_id: sd.studioId }),
+    }, busy === 'sync' ? 'Reconnecting…' : 'Reconnect') : null;
     let top;
     if (p.state === 'missing') {
-      top = h('div', { class: 'pj-sb-top' }, h('div', { class: 'pj-sb-meta' }, h('b', null, 'Folder missing'), h('span', null, p.folder || 'Its project file is gone from disk')));
+      top = banner('needs', 'Folder missing');
     } else if (p.holder) {
       top = h('div', { class: 'pj-sb-top' }, rojoMark(16),
         h('div', { class: 'pj-sb-meta' }, h('b', null, p.holder.name), h('span', null, [p.holder.isCopy ? 'Test copy' : 'Studio window', p.since ? lib.syncedFor(p.since, now) : null].filter(Boolean).join(' · '))),
@@ -346,16 +354,12 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
           onclick: () => ctx.jumpTo(`#/devices/${p.holder.isCopy ? 'copy' : 'window'}/${encodeURIComponent(p.holder.id)}`, to),
         }, 'Window ›'));
     } else if (p.state === 'error') {
-      top = h('div', { class: 'pj-sb-top' }, h('div', { class: 'pj-sb-meta' }, h('b', { class: 'crit' }, 'Rojo failed to start'), p.detail ? h('span', null, p.detail) : null));
+      top = banner('needs', 'Rojo failed to start');
     } else if (sd) {
-      const loud = syncDownLoud(sd);
       const where = sd.label || sd.studioId || 'its window';
-      top = h('div', { class: 'pj-sb-top' },
-        h('div', { class: 'pj-sb-meta' }, h('b', { class: loud ? 'warn' : null }, sd.waitingPlay ? `Resumes after Play in ${where}` : sd.retrying ? `Reconnecting to ${where}…` : `Last in ${where}`), loud ? h('span', null, syncDownStatus(sd, where).tip) : null),
-        sd.retrying || sd.gone || !hub ? null : h('button', {
-          class: 'btn small', type: 'button', disabled: busy === 'sync' || p.state !== 'running',
-          onclick: () => void runSync(p, { action: 'move', target_studio_id: sd.studioId }),
-        }, busy === 'sync' ? 'Reconnecting…' : 'Reconnect'));
+      top = syncDownLoud(sd) ? banner('needs', `${syncDownStatus(sd, where).word} · ${where}`, reconnectBtn)
+        : sd.retrying ? banner('fixing', sd.waitingPlay ? `Resumes after Play in ${where}` : `Reconnecting to ${where}…`)
+          : h('div', { class: 'pj-sb-top' }, h('div', { class: 'pj-sb-meta' }, h('b', null, `Last in ${where}`)), reconnectBtn);
     } else {
       top = h('div', { class: 'pj-sb-top' }, h('div', { class: 'pj-sb-meta' },
         h('b', { class: 'quiet' }, p.connecting ? 'Connecting…' : p.state === 'stopped' ? 'Server stopped' : 'No window yet'),
@@ -446,6 +450,8 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
         : h('div', { class: 'pj-logl pj-none' }, logs.has(p.id) ? 'Nothing logged yet' : 'Loading…')));
 
     const tech = [
+      // The banner's why, in full (the banner itself stays one short line).
+      ['Why', p.state === 'error' ? p.detail : p.state === 'missing' ? p.folder || 'Its project file is gone from disk' : sd && (syncDownLoud(sd) || sd.retrying) ? syncDownStatus(sd, sd.label || sd.studioId || 'its window').tip : null],
       ['Folder', p.folderPath], ['Project file', p.projectPath], ['Port', p.port], ['Process', p.pid], ['Rojo', p.version], ['Id', p.id],
     ].filter(([, v]) => v != null && v !== '');
 

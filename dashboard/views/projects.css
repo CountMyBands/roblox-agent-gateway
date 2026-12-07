@@ -7,10 +7,6 @@
 .pj-listcol { flex: 1; min-width: 0; overflow: auto; padding: 18px 24px 36px; }
 .pj-in { display: flex; flex-direction: column; gap: 12px; }
 
-.pj-strip { display: flex; align-items: center; gap: 16px; padding: 10px 14px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel); font-size: 13px; color: var(--muted); }
-.pj-strip .stat { display: inline-flex; align-items: center; gap: 6px; }
-.pj-strip .stat.crit { color: var(--critical); }
-.pj-strip b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 
 /* A machine: its head, the column names, then the rows. */
 .pj-machine { padding: 0; overflow: hidden; }
@@ -43,9 +39,8 @@
 .pj-row:hover { background: var(--raised); }
 /* The picked one: a raised row with a green edge. */
 .pj-item.open .pj-row { background: var(--raised); box-shadow: inset 3px 0 0 var(--accent); }
-.pj-item.crit .pj-row { box-shadow: inset 2px 0 0 var(--critical); }
-.pj-item.warn .pj-row { box-shadow: inset 2px 0 0 var(--warn); }
-.pj-item.open.crit .pj-row, .pj-item.open.warn .pj-row { box-shadow: inset 3px 0 0 var(--accent); }
+.pj-item.needs .pj-row { box-shadow: inset 2px 0 0 var(--warn); }
+.pj-item.open.needs .pj-row { box-shadow: inset 3px 0 0 var(--accent); }
 
 .pj-c-name { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .pj-c-name svg { width: 14px; height: 14px; color: var(--muted); flex: none; }
@@ -58,8 +53,10 @@
 .pj-none { color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pj-c-branch { font-family: var(--mono); font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pj-c-state { display: flex; align-items: center; justify-content: flex-end; gap: 6px; font-size: 12px; font-weight: 500; color: var(--muted); white-space: nowrap; }
-.pj-c-state.crit { color: var(--critical); }
-.pj-c-state.warn { color: var(--warn); }
+.pj-row-st { display: inline-flex; align-items: center; gap: 6px; }
+.pj-row-st .lv svg { width: 13px; height: 13px; }
+.pj-row-st.lv-needs { color: var(--ink); }
+.pj-row-st.lv-fixing { color: var(--muted); }
 
 /* A multi-place game: a darker band, its title, then its places as plain rows. */
 .pj-group { border-top: 1px solid var(--hair); border-bottom: 1px solid var(--hair); background: color-mix(in srgb, var(--page) 58%, var(--panel)); }

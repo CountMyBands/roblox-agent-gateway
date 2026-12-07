@@ -113,12 +113,15 @@ test('Split inspector words: how long a window has synced, a place of a game as 
   assert.equal(P.syncedFor(null, now), '');
   assert.deepEqual(P.placeTitle("[Game] Dart Fishin'"), { title: "Dart Fishin'", place: 'Game' });
   assert.deepEqual(P.placeTitle('Jungle Base'), { title: 'Jungle Base', place: null });
-  assert.deepEqual(P.stateWord({ state: 'syncing' }), { word: 'Syncing', tone: '', tip: null });
-  assert.deepEqual(P.stateWord({ state: 'stopped' }), { word: 'Stopped', tone: '', tip: null });
-  assert.equal(P.stateWord({ state: 'error', detail: 'Port in use' }).tone, 'crit', 'red only when it failed');
-  assert.equal(P.stateWord({ state: 'missing' }).word, 'Folder missing');
+  assert.deepEqual(P.stateWord({ state: 'syncing' }), { word: 'Syncing', tone: '', level: 'fine', tip: null });
+  assert.deepEqual(P.stateWord({ state: 'stopped' }), { word: 'Stopped', tone: '', level: 'fine', tip: null });
+  // The same four levels as Devices (the user 2026-12-07): amber Needs you, never red.
+  assert.deepEqual([P.stateWord({ state: 'error', detail: 'Port in use' }).level, P.stateWord({ state: 'error' }).tone], ['needs', 'warn'], 'a failed start needs the user, amber');
+  assert.deepEqual([P.stateWord({ state: 'missing' }).word, P.stateWord({ state: 'missing' }).level], ['Folder missing', 'needs']);
   assert.equal(P.stateWord({ state: 'running', connecting: true }).word, 'Connecting…');
-  assert.equal(P.stateWord({ state: 'running', syncDown: { retrying: false, label: 'Hollow Game' } }).tone, '', 'a dropped sync stays grey');
+  assert.deepEqual([P.stateWord({ state: 'running', syncDown: { retrying: false, label: 'Hollow Game' } }).tone, P.stateWord({ state: 'running', syncDown: { retrying: false, label: 'Hollow Game' } }).level], ['', 'fine'], 'a dropped sync stays grey');
+  assert.equal(P.stateWord({ state: 'running', syncDown: { retrying: true, waitingPlay: true, tries: 1, label: 'Hollow Game' } }).level, 'fixing', 'paused for Play: grey Fixing itself');
+  assert.equal(P.stateWord({ state: 'running', syncDown: { retrying: false, needed: true, label: 'Hollow Game' } }).level, 'needs', 'a sync a test copy needs: amber');
   // The model keeps when the window started syncing, for "1 h 35 min" in Syncing to.
   const map = { ...MAP, rojo: [{ project: 'hollow-game', host: 'win', syncing: { target_studio_id: 'win:harbor', name: 'Hollow Game', since: '2026-12-07T04:25:00.000Z' } }] };
   const harbor = P.projectsModel({ list: [proj('hollow-game', 'win', 'running')], map, hub: true }).machines[0].projects[0];

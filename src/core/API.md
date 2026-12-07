@@ -122,7 +122,8 @@ Add a machine's routes answer a refusal as one plain line the window shows as is
                                  // (the hub refused its app's device protocol; fix 'updateApp') | 'mcpOff' (Studio's MCP server off for the signed-in account; fix 'turnOnMcp') | 'copiesNotConnecting'
                projects: [{ key, name, rojo: [project], studios: [target_studio_id], testCopies: [{ target, purpose, state }] }] }],
   links:   [{ machineId, transport: 'thisPC'|'ssh', state: 'inUse'|'standby'|'offline' }],
-  studios: [{ id, machine, name, place: {id, universeId, name}|null, project, kind: 'user'|'testCopy'|'reference', purpose?, status, inUse, heldBy, rojo, openedAt, lastCallAt, lastAgentCallAt, pluginRestart?, pluginProblem? }],   // lastAgentCallAt: an agent's last tool call in it (the gateway's own probes don't count);
+  studios: [{ id, machine, name, place: {id, universeId, name}|null, project, kind: 'user'|'testCopy'|'reference', purpose?, status, inUse, heldBy, rojo, openedAt, lastCallAt, lastAgentCallAt, pluginRestart?, pluginProblem?, playMode? }],   // lastAgentCallAt: an agent's last tool call in it (the gateway's own probes don't count);
+                                 // playMode: 'Edit'|'Play'|'Run' as read in the background while the map is read (HEALTH_MAP_PLAY_MODE_EVERY_MS); absent when unknown
                                  // kind 'reference': a copy open_test_copy made of a place file that isn't its project's own (TEST_COPIES_REFERENCE_COPIES); name is
                                  // the file's name, project null, owner 'testCopy' (closes like a copy, agents may Play in it): show it under Studio windows, not test copies
                                  // pluginProblem: {reason: 'oldPlugin', text} while its plugin was refused for no machine secret (ROJO_PLUGIN_OLD_WINDOW_SEEN_MS): offer Restart

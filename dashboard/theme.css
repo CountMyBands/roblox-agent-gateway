@@ -87,7 +87,7 @@ button, input, select { font: inherit; color: inherit; }
 .nav svg *, .side-foot svg *, .set-nav-i svg * { vector-effect: non-scaling-stroke; stroke-width: var(--nav-icon-stroke); }
 .count { margin-left: auto; font-size: 12px; font-weight: 600; padding: 0 7px; border-radius: 999px; color: var(--warning); background: color-mix(in srgb, var(--warning) 14%, transparent); font-variant-numeric: tabular-nums; }
 .count.bad { color: var(--critical); background: color-mix(in srgb, var(--critical) 15%, transparent); }
-.nav-dot { margin-left: auto; width: 7px; height: 7px; border-radius: 50%; background: var(--critical); flex: none; }
+.nav-dot { margin-left: auto; width: 7px; height: 7px; border-radius: 50%; background: var(--warning); flex: none; }
 .side-foot { margin-top: auto; border-top: 1px solid var(--line); padding-top: 8px; }
 .version { padding: 4px 10px 0; font-size: 12px; color: var(--faint); }
 
@@ -119,6 +119,20 @@ button, input, select { font: inherit; color: inherit; }
 .triage-pill.warn { border-color: color-mix(in srgb, var(--warning) 50%, var(--line-2)); background: color-mix(in srgb, var(--warning) 7%, var(--panel)); }
 .triage-pill .t-txt { overflow: hidden; text-overflow: ellipsis; }
 .triage-pill .t-more { color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+/* The pill's list: one short line per thing that needs the user, each going there. */
+#triage-slot { position: relative; }
+.triage-menu {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 60; min-width: 280px; max-width: 420px; padding: 5px;
+  background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--radius); box-shadow: 0 10px 28px rgba(0, 0, 0, .45);
+  display: flex; flex-direction: column; gap: 2px;
+}
+.triage-row {
+  all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: var(--radius-sm);
+  font-size: 12.5px; color: var(--ink); cursor: pointer; white-space: nowrap;
+}
+.triage-row:hover, .triage-row:focus-visible { background: var(--raised); }
+.triage-row .t-txt { overflow: hidden; text-overflow: ellipsis; }
+.triage-row .t-sub { margin-left: auto; padding-left: 12px; color: var(--muted); font-size: 11.5px; flex: none; }
 .kbd {
   display: inline-flex; align-items: center; height: 18px; padding: 0 5px;
   border-radius: 4px; border: 1px solid var(--line-2); background: var(--page);
