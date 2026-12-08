@@ -13,8 +13,9 @@
 !include "getProcessInfo.nsh"
 Var pid
 
-; How long the uninstaller waits for the app to finish its calls and exit
-; before the stock check closes it. At least NETWORK_GATEWAY_DRAIN_MS plus
+; How long the uninstaller waits for the app (and the --quit it started) to
+; finish and exit before the stock check closes it, with or without an app
+; running. At least NETWORK_GATEWAY_DRAIN_MS plus
 ; APP_QUIT_FORCE_EXIT_MS (test/installer-nsh.test.mjs checks it).
 !define RAG_QUIT_WAIT_SECONDS 100
 
@@ -23,7 +24,9 @@ Var pid
   !ifdef BUILD_UNINSTALLER
     ${ifNot} ${isUpdated}
       DetailPrint "Quitting ${PRODUCT_NAME}"
-      ExecWait '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" --quit'
+      ; Exec, not ExecWait: the wait below is capped, so a --quit that never exits can't hang the uninstall.
+      Exec '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" --quit'
+      Sleep 1000
       StrCpy $R1 0
       ragQuitWait:
         !insertmacro FIND_PROCESS "${APP_EXECUTABLE_FILENAME}" $R0
