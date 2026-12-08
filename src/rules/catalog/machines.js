@@ -33,7 +33,7 @@ export default [
   defineRule({
     id: 'machines.id', title: 'Machine id', group,
     type: t.text(), default: '', scopes: ['machine'],
-    why: "The id agents name this machine by (in every target_studio_id). Empty makes it from the machine's name in lower snake_case (Office PC → office_pc, HomeServer → home_server); a typed id is made the same way. A new id takes effect at the next gateway start, and the old one keeps working for agents for a while.",
+    why: "The id agents name this machine by (in every target_studio_id). Empty makes it from the machine's name in lower snake_case (Office PC → office_pc, HomeServer → home_server); a typed id is made the same way. A new id takes effect at the next gateway start; the old one then stops working (agents are told the new one).",
     learnedFrom: { date: '2026-12-07', ref: "The user: 'Machine ids must be changeable … The id field: it can be edited.'" },
     applies: 'app-restart', level: 'advanced',
     appliesTo: ['list_roblox_studios', 'instructions', 'target_studio_id'],

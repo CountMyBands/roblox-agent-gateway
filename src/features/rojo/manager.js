@@ -214,9 +214,11 @@ export function pluginRouter({ api, activity }) {
     router.post(`/plugin/${action}`, express.json(), async (req, res) => {
       if (!api.plugin) { res.status(NOT_FOUND).json({ error: 'Not found' }); return; }
       try {
-        // The secret's machine, whatever machine the body names.
+        // The secret's machine, whatever machine the body names; claimed: the one the plugin says (an old id after a
+        // rename, MACHINES_RENAME_REINSTALLS_PLUGIN).
         const pinned = /** @type {*} */ (req).pluginMachine;
-        const out = await api.plugin[action]({ ...(req.body ?? {}), ...(pinned ? { machine: pinned, pinned: true } : {}) });
+        const claimed = typeof req.body?.machine === 'string' ? req.body.machine : undefined;
+        const out = await api.plugin[action]({ ...(req.body ?? {}), ...(pinned ? { machine: pinned, pinned: true, claimed } : {}) });
         res.status(statusOf(out)).json(clean(out));
       } catch (e) {
         res.status(FAILED).json({ error: e instanceof Error ? e.message : String(e) });

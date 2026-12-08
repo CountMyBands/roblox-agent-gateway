@@ -24,7 +24,9 @@ import { TEST_COPIES_IDLE_CLOSE_MINUTES } from '../constants/testCopies.js';
 import { DEVICES_UPDATES_CHECK_MINUTES, DEVICES_UPDATES_HOLD_BELOW } from '../constants/devices.js';
 import { SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO } from '../constants/signIn.js';
 import { HEALTH_MAP_WINDOWS_NEED_LINK } from '../constants/health.js';
+import { MACHINES_ID_TAKEN_TEXT } from '../constants/machines.js';
 import { idFromName } from '../machines/machineId.js';
+import { fill } from './text.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry

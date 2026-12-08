@@ -143,7 +143,7 @@ unless it is all there is. `Office PC` → `office_pc`, `HomeServer` → `home_s
 - **Change it** in Settings → the machine → *Machine name* (the id it will get shows live
   under the field), or set *Machine id* (`machines.id`) to pin one. The `machine_rename`
   MCP tool does the same (`registry.rename`). A name or id whose id another machine has,
-  is getting, or had in the last 30 days is refused (MACHINES_ID_UNIQUE).
+  or is getting at the next start is refused (MACHINES_ID_UNIQUE).
 - **When it applies:** at the next gateway start (MACHINES_RENAME_AT_START), so nothing
   running is cut. `npm run update -- --drain` is the safe point. `renameMachinesAtStart`
   (`src/machines/rename.js`) rewrites everything keyed by the old id before the gateway
@@ -153,10 +153,11 @@ unless it is all there is. `Office PC` → `office_pc`, `HomeServer` → `home_s
   `~/.rag/client.json` `device`. `machines.json` is written last. A journal
   (`machine-renames/pending.json`) makes a cut-off run finish at the next start; a run
   with nothing to do changes nothing.
-- **Old ids keep working** for 30 days (MACHINES_FORMER_ID_DAYS, kept in `machines.json`
-  `formerIds`). An agent call with an old id is routed to the new one and its result says
-  so; the agent instructions list the renames. A Studio plugin or paired device still
-  using the old id keeps connecting.
+- **Old ids stop working at once** (MACHINES_OLD_ID_REFUSED): an agent call naming one
+  is refused with the new id ("Machine 'x' is now 'y'"), never routed. The old id is kept
+  in `machines.json` `formerIds` only for that answer, and so a Studio plugin or paired
+  app installed before the rename (proved by its token) still connects and learns the new
+  id.
 - **Rollback:** each run copies every file it changes into
   `<data>/machine-renames/<stamp>/files/` (files from the home folder under `files/~/`),
   with `record.json` listing the moves. Quit the app, copy `files/` back over the data

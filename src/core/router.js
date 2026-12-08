@@ -21,7 +21,7 @@ import { RuleRefusal } from '../rules/decision.js';
 import { NotConnected, StudioDisconnected, errorText, isServerError, isTimeout } from '../machines/backend.js';
 import { fill, textOf, textResult } from './text.js';
 import { pickPlaytestMachines } from './playtestPick.js';
-import { formerId, formerIdsOf } from '../machines/machineId.js';
+import { formerId } from '../machines/machineId.js';
 import { Clients } from './clients.js';
 import {
   GATEWAY_MODE, GATEWAY_READ_ONLY_TOOLS, TOOLS_HIDE_ONLY_WHEN_OFF_EVERYWHERE, TOOLS_INTENT_REQUIRED_TEXT, TOOLS_SHADOWED, TOOLS_INTENT_OPTIONAL_FOR, TOOLS_LEGACY_HIDDEN, TOOLS_LIST_OFFLINE_MACHINES,
@@ -33,6 +33,7 @@ import {
   HEALTH_PING_TIMEOUT_MS, HEALTH_PROBE_TOOLS,
   HEALTH_RETRY_AFTER_TRANSPORT_FAILURE,
 } from '../constants/health.js';
+import { MACHINES_OLD_ID_REFUSED } from '../constants/machines.js';
 import { PLAYTESTS_MACHINE_NEEDS_TOOL, PLAYTESTS_TRANSITION_SPARES_BACKEND, PLAYTESTS_TRANSITION_TIMEOUT_MS, PLAYTESTS_TRANSITION_TOOLS } from '../constants/playtests.js';
 import {
   APP_UPDATE_HOLDS_INTENT_CHARS, APP_UPDATE_HOLDS_LIST_MAX, APP_UPDATE_LETS_COLLECTS_THROUGH, APP_UPDATE_LETS_CANCELS_THROUGH, APP_UPDATE_HOLDS_TOOLS, APP_UPDATE_HOLDS_TOOLS_TEXT, APP_UPDATE_DRAIN, APP_UPDATE_PENDING_TTL_MS, APP_UPDATE_WAITS_FOR_PLAYTESTS,
@@ -108,7 +109,6 @@ const SKILL_TOOLS = /** @type {const} */ ([['list_roblox_skills', TOOLS_SKILLS_L
 const ALWAYS_LOAD = 'anthropic/alwaysLoad';
 /** A whole target_studio_id: '<machine>:<studio id>' (machines/rename.js moves the same shape). */
 const STUDIO_ID = /^([A-Za-z0-9_-]+):(\S+)$/; // not-a-rule: the shape of a target_studio_id
-const DATE_CHARS = 10; // not-a-rule: YYYY-MM-DD of an ISO time
 /** A run_playtest call with a non-empty string arg: it starts nothing. @param {string} name @param {Record<string, *>} args @param {string} key */
 const only = (name, args, key) => name === 'run_playtest' && typeof args?.[key] === 'string' && args[key].trim() !== '';
 /**
@@ -158,54 +158,32 @@ export class Router {
   }
 
   /**
-   * The machine a name means: its id, or the machine an old id of it names (machines/rename.js) while that still works
-   * for agents (MACHINES_FORMER_ID_DAYS). any: also an old id past that time, for a caller its token proves (a Studio
-   * plugin or paired app installed before the rename).
-   * @param {*} name @param {{any?: boolean}} [o] @returns {{id: string, alias: string|null, until?: string}|null}
+   * The machine a name means: its id; with any, also the machine an old id of it names (machines/rename.js), for a caller
+   * its token proves (a Studio plugin or paired app installed before the rename) and for the refusal that names the new
+   * id. An agent's call naming an old id is refused (MACHINES_OLD_ID_REFUSED), never routed.
+   * @param {*} name @param {{any?: boolean}} [o] @returns {{id: string, alias: string|null}|null}
    */
   resolveMachine(name, { any = false } = {}) {
     const n = typeof name === 'string' ? name.trim() : '';
     if (!n) return null;
     if (this.backends.has(n)) return { id: n, alias: null };
-    const f = formerId(this.backends.values(), n, this.now());
-    return f && (f.live || any) ? { id: f.id, alias: n, until: f.until } : null;
-  }
-
-  /** Every old id still in use, newest machine order: [{old, id, until}] (AGENT_TEXT_INSTRUCTIONS_RENAMED). */
-  liveAliases() {
-    const now = this.now();
-    return [...this.backends.values()].flatMap((b) => formerIdsOf(b.machine).filter((f) => Date.parse(f.until) > now && !this.backends.has(f.id)).map((f) => ({ old: f.id, id: b.id, until: f.until })));
+    const f = any ? formerId(this.backends.values(), n) : null;
+    return f ? { id: f.id, alias: n } : null;
   }
 
   /**
-   * An agent's arguments with old machine ids (MACHINES_FORMER_ID_DAYS) put right: `machine`, and every argument that is a
-   * whole target_studio_id ('<old>:<studio>'). notes: one line per old id used (AGENT_TEXT_MACHINE_RENAMED).
-   * @param {Record<string, *>} args @returns {{args: Record<string, *>, notes: string[]}}
+   * The first machine an agent's arguments name by an old id (MACHINES_OLD_ID_REFUSED): `machine`, or an argument that is
+   * a whole target_studio_id ('<old>:<studio>'). null when none does.
+   * @param {Record<string, *>} args @returns {{old: string, id: string}|null}
    */
-  #renamedArgs(args) {
-    /** @type {Map<string, string>} */
-    const used = new Map();
-    /** @param {string} name */
-    const fix = (name) => {
-      const r = this.resolveMachine(name);
-      if (!r?.alias) return null;
-      used.set(r.alias, fill(AGENT_TEXT_MACHINE_RENAMED, { old: r.alias, id: r.id, until: String(r.until).slice(0, DATE_CHARS) }));
-      return r.id;
-    };
-    /** @type {Record<string, *>|null} */
-    let out = null;
+  #oldIdIn(args) {
     for (const [k, v] of Object.entries(args)) {
       if (typeof v !== 'string') continue;
-      let next = null;
-      if (k === 'machine') next = fix(v.trim());
-      else {
-        const m = STUDIO_ID.exec(v);
-        const id = m && !this.backends.has(m[1]) ? fix(m[1]) : null;
-        if (id && m) next = `${id}:${m[2]}`;
-      }
-      if (next !== null) (out ??= { ...args })[k] = next;
+      const name = k === 'machine' ? v.trim() : STUDIO_ID.exec(v)?.[1];
+      const r = name ? this.resolveMachine(name, { any: true }) : null;
+      if (r?.alias) return { old: r.alias, id: r.id };
     }
-    return { args: out ?? args, notes: [...used.values()] };
+    return null;
   }
 
   /** Machines that are on, in order. */
@@ -347,7 +325,7 @@ export class Router {
     return { fullId, machine, studioId, backend };
   }
 
-  /** ' (renamed to <id>)' for an old id past its time (MACHINES_FORMER_ID_DAYS), else ''. @param {string} name */
+  /** ' (it was renamed to <id>)' for an old id (MACHINES_OLD_ID_REFUSED), else ''. @param {string} name */
   #wasNamed(name) {
     const r = this.resolveMachine(name, { any: true });
     return r?.alias ? ` (it was renamed to '${r.id}'; use that)` : '';
@@ -523,13 +501,14 @@ export class Router {
   async call(name, rawArgs = {}, { session, progress } = {}) {
     // The intent is for History only; no machine or Studio sees it.
     const { intent, ...given } = rawArgs ?? {};
-    // A machine's old id still reaches it for a while; the answer says the new one (MACHINES_FORMER_ID_DAYS).
-    const { args, notes } = this.#renamedArgs(given);
+    // A machine's old id stops working when it is renamed: refused with the new one, never routed (MACHINES_OLD_ID_REFUSED).
+    const old = MACHINES_OLD_ID_REFUSED ? this.#oldIdIn(given) : null;
+    if (old) return textResult(fill(AGENT_TEXT_MACHINE_RENAMED, old), true);
+    const args = given;
     const target = typeof args.target_studio_id === 'string' && args.target_studio_id.includes(':') ? args.target_studio_id : null;
     const handle = this.clients.begin(session, name, { ...(typeof intent === 'string' && intent ? { intent } : {}), ...(target ? { target } : {}), ...(collects(name, args) ? { collect: true } : {}) });
     try {
-      const result = await this.#run(name, rawArgs ?? {}, args, intent, target, session, progress);
-      return notes.length ? { ...result, content: [...(Array.isArray(result?.content) ? result.content : []), ...notes.map((text) => ({ type: 'text', text }))] } : result;
+      return await this.#run(name, rawArgs ?? {}, args, intent, target, session, progress);
     } finally {
       this.clients.end(handle);
     }

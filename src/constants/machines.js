@@ -221,7 +221,7 @@ export const MACHINES_ADD_UNIQUE_NAMES_TEXT = 'A machine is already named {name}
  * Why: Agents type the id in every target_studio_id and `machine` argument, so it should read as the name the person
  * gave the machine, not an old nickname. The rule (machineId.js idFromName): text in brackets or parentheses is left
  * out ("Windows PC (local)" → windows_pc: it says how the machine is reached, not which one it is), apostrophes join
- * ("A second user's" → isaacs), every other character that isn't a letter or digit splits words, a word splits again at its
+ * ("A second user's" → a_second_users), every other character that isn't a letter or digit splits words, a word splits again at its
  * capitals ("MacBook" → mac_book) but a run of capitals is one word ("MIA" → mia, "USBDrive" → usb_drive), digits stay
  * with the word before them ("PC2" → pc2), letters with accents lose them, and words are joined with "_" in small
  * letters. An id typed by hand (machines.id) is made the same way. Renaming a machine renames its id at the next gateway
@@ -247,20 +247,19 @@ export const MACHINES_ID_FROM_NAME = true;
 export const MACHINES_RENAME_AT_START = true;
 
 /**
- * Days an old machine id still works in agents' calls after a rename.
+ * After a machine's id changes, its old id stops working at once: an agent's call naming it (a machine argument or a
+ * '<old>:<studio>' target) is refused with the new id (AGENT_TEXT_MACHINE_RENAMED), never routed. The old id is kept on
+ * the machine's line (formerIds) only for that answer, and so a Studio plugin or paired app installed before the rename,
+ * which its token proves, still connects and learns the new id.
  *
- * Why: Agents mid-run, skills and notes still say the old id; a call naming it goes to the renamed machine and its
- * answer says the new id (AGENT_TEXT_MACHINE_RENAMED), long enough for every running worker and note to catch up. A
- * Studio plugin or a paired app that names its machine by the old id is always understood: its token says which
- * machine it is.
- * v2: none: new in v3
- * Learned from: the user, 2026-12-07 ("Old ids keep working as aliases for a while")
- * Applies to: target_studio_id, open_place, open_test_copy, machine_screenshot, instructions
+ * Why: the user, 2026-12-08: "remove the 30 days thing if i change something i expect it to not work" (the first version
+ *   kept old ids working for 30 days).
+ * Applies to: every tool call, the device link, the Studio plugin
  */
-export const MACHINES_FORMER_ID_DAYS = 30;
+export const MACHINES_OLD_ID_REFUSED = true;
 
 /**
- * A name whose id another machine has, or had within MACHINES_FORMER_ID_DAYS, is refused.
+ * A name whose id another machine has, or will have after the next start, is refused.
  *
  * Why: Two machines with one id would send calls to the wrong one, and a live old id still routes agents' calls to the
  * machine that had it. A new machine instead gets a number after its id (mia_2).
@@ -551,3 +550,15 @@ export const MACHINES_STALE_LINK_NOTE = Object.freeze({ card: 'Restarts after ru
  * Applies to: device link
  */
 export const MACHINES_RENAME_CLIENT_FILES = Object.freeze(['~/.rag/client.json']);
+
+/**
+ * A renamed machine's Studio plugin is installed again with its new id, once: the rename forgets the machine's plugin
+ * install record (ROJO_GATEWAY_PLUGIN_UPDATES_FILE), so the plugin auto-update installs a fresh copy there, and a plugin
+ * that still reports the old id is out of date, so its window swaps in (or restarts on) the new copy. After that it
+ * reports the new id; nothing keeps the old id as a name.
+ *
+ * Why: the plugin's machine id is written into its file at install (GatewayConfig.MACHINE), so without a new install it
+ *   would say the old id forever, a lasting alias (orchestrator 2026-12-08: "only as a one-time migration, not a lasting alias").
+ * Applies to: the start's rename step, the Studio plugin's report
+ */
+export const MACHINES_RENAME_REINSTALLS_PLUGIN = true;

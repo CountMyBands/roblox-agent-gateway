@@ -109,7 +109,7 @@ test('machine_rename: through the machines registry; a dry run changes nothing; 
     rename: (machine, o) => {
       calls.push(['rename', machine, o]);
       if (o.id === 'pc_one') throw Object.assign(new Error("Another machine has the id 'pc_one'."), { status: 409, reason: 'machines.MACHINES_ID_UNIQUE' });
-      return { ok: true, id: machine, label: o.label, nextId: 'studio_mac', pending: true, aliases: [], restart: true };
+      return { ok: true, id: machine, label: o.label, nextId: 'studio_mac', pending: true, restart: true };
     },
   };
   const machines = () => ['pc_one', 'laptop'];
@@ -122,7 +122,7 @@ test('machine_rename: through the machines registry; a dry run changes nothing; 
   assert.deepEqual(JSON.parse(dry.text), { ok: true, dryRun: true, machine: 'laptop', nextId: 'studio_mac', taken: null });
   const done = JSON.parse((await call({ machine: 'laptop', name: 'Studio Mac' })).text);
   assert.equal(done.label, 'Studio Mac');
-  assert.match(done.note, /'studio_mac' applies at the next gateway start; 'laptop' keeps working/);
+  assert.match(done.note, /The new id applies at the next gateway start; the old id then stops working/);
   assert.deepEqual(calls.map((c) => c[0]), ['preview', 'rename']);
   assert.equal(calls[1][2].by, 'agent');
   const taken = await call({ machine: 'laptop', id: 'pc_one' });
