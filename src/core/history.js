@@ -9,36 +9,24 @@
 // v2: lib/call-history.js (history.jsonl, load(), finish(), append()).
 import fs from 'node:fs';
 import path from 'node:path';
-import { DATA_HISTORY_AGENT_CALLS_ONLY, DATA_HISTORY_LIMIT, DATA_HISTORY_MAX_FILE_BYTES, DATA_HISTORY_MAX_TEXT_CHARS } from '../constants/data.js';
+import { DATA_HISTORY_AGENT_CALLS_ONLY, DATA_HISTORY_LIMIT, DATA_HISTORY_MAX_FILE_BYTES } from '../constants/data.js';
+import { createLineLog, keepable } from './lineLog.js';
 
 /** The file in the data folder. */
 export const HISTORY_FILE = 'history.jsonl';
-
-/** @param {string} text @param {number} max */
-const clip = (text, max) => (text.length > max ? `${text.slice(0, max)}… (${text.length} chars)` : text);
-
-/** A copy fit to keep: every string clipped, nested values left out past one level. @param {Record<string, *>} entry */
-function keepable(entry) {
-  /** @type {Record<string, *>} */
-  const out = {};
-  for (const [key, value] of Object.entries(entry)) {
-    if (typeof value === 'string') out[key] = clip(value, DATA_HISTORY_MAX_TEXT_CHARS);
-    else if (value === null || typeof value !== 'object') out[key] = value;
-  }
-  return out;
-}
 
 /**
  * @param {{dataDir: string|null}} o  no dataDir: History is kept in memory only
  */
 export function createCallHistory({ dataDir }) {
   const file = dataDir ? path.join(dataDir, HISTORY_FILE) : null;
+  // Rotated at startup only, before the newest calls are read back.
+  const log = createLineLog(file, { maxBytes: DATA_HISTORY_MAX_FILE_BYTES, whileRunning: false });
   /** @type {Record<string, *>[]} */
   let calls = load();
 
   function load() {
     if (!file) return [];
-    try { if (fs.statSync(file).size > DATA_HISTORY_MAX_FILE_BYTES) fs.renameSync(file, `${file}.old`); } catch { /* no file yet */ }
     let text = '';
     try { text = fs.readFileSync(file, 'utf8'); } catch { return []; }
     /** @type {Record<string, *>[]} */
@@ -50,27 +38,19 @@ export function createCallHistory({ dataDir }) {
     return out.slice(-DATA_HISTORY_LIMIT);
   }
 
-  // One append at a time, so the file keeps the order calls finished in.
-  let appending = Promise.resolve();
-  /** @param {string} line */
-  const append = (line) => {
-    if (!file) return;
-    appending = appending.then(() => fs.promises.appendFile(file, line, 'utf8')).catch(() => {});
-  };
-
   return {
     /** Records an Activity entry if it is one History keeps. @param {Record<string, *>} entry */
     record(entry) {
       if (DATA_HISTORY_AGENT_CALLS_ONLY && !(entry.kind === 'event' && entry.type === 'call')) return;
-      const kept = keepable(entry);
+      const kept = keepable(entry, 0);
       calls.push(kept);
       if (calls.length > DATA_HISTORY_LIMIT) calls = calls.slice(-DATA_HISTORY_LIMIT);
-      append(`${JSON.stringify(kept)}\n`);
+      log.append(kept);
     },
     /** Every kept call, oldest first. */
     list: () => [...calls],
     /** Resolves once every append so far is on disk (tests, shutdown). */
-    flush: () => appending,
+    flush: log.flush,
   };
 }
 
