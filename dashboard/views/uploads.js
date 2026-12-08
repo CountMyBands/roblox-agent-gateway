@@ -7,7 +7,7 @@
 // image left has one, then sent as that one decision. A staged or
 // screened-out image leaves the grid, so a request half decided shows only
 // what still waits ("partial").
-import { h, render, icon, ago, poll, svg, copyText, humanError, notifyShell, machineName, metaRows } from '../ui.js';
+import { h, render, icon, ago, poll, svg, copyText, humanError, notifyShell, machineName, metaRows, segmented } from '../ui.js';
 import { get, post, blobUrl, isHub } from '../api.js';
 
 const POLL_MS = 3000;
@@ -397,10 +397,9 @@ export async function mount(ctx) {
     const n = S.list?.needsYou ?? pending().length;
     const cur = S.tab === 'waiting' ? 'waiting' : S.histFilter;
     return h('div', { class: 'up-strip' },
-      h('div', { class: 'seg up-filter up-tabs', role: 'tablist', 'aria-label': 'Uploads' },
-        [['waiting', 'Waiting'], ['all', 'All'], ['uploaded', 'Uploaded'], ['declined', 'Declined']].map(([id, label]) => h('button', {
-          class: cur === id ? 'on' : null, role: 'tab', 'aria-selected': String(cur === id), onclick: () => pickTab(/** @type {*} */ (id)),
-        }, label, id === 'waiting' && n ? h('span', { class: 'up-cnt' }, String(n)) : null))));
+      segmented([
+        { id: 'waiting', label: 'Waiting', count: n, tone: 'warn' }, { id: 'all', label: 'All' }, { id: 'uploaded', label: 'Uploaded' }, { id: 'declined', label: 'Declined' },
+      ], cur, (id) => pickTab(/** @type {*} */ (id)), { label: 'Uploads', cls: 'up-filter up-tabs', tabs: true }));
   }
 
   /** @param {'waiting'|'all'|'uploaded'|'declined'} id */

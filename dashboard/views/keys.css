@@ -7,13 +7,13 @@
 .ky-in { display: flex; flex-direction: column; gap: 20px; }
 
 .ky-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
-.ky-h h2 { margin: 0; font-size: 14.5px; font-weight: 600; color: var(--ink); }
+.ky-h h2 { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); }
 .ky-h.quiet h2 { font-size: 13.5px; color: var(--ink-2); }
 .ky-h .cap { font-size: 12px; color: var(--muted); }
 
 /* Top API Keys grid (above the slot rows!) */
 .ky-keys-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; align-items: start; }
-.ky-empty { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; font-size: 13px; color: var(--muted); }
+.ky-empty { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 
 .ky-key-card {
   position: relative; background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--radius);
@@ -22,8 +22,8 @@
 .ky-key-card.dragging-src { opacity: .45; border-style: dashed; }
 /* The app's attention style (Devices' .dv-alert): a red stroke and a faint red wash, no inner box. */
 .ky-key-card.crit, .ky-key-card.held {
-  border-color: color-mix(in srgb, var(--critical) 55%, var(--line-2));
-  background: color-mix(in srgb, var(--critical) 8%, var(--page));
+  border-color: var(--crit-line);
+  background: var(--crit-bg);
 }
 .ky-key-h { display: flex; align-items: center; gap: 7px; }
 .ky-key-h .grip { color: var(--faint); display: inline-flex; flex: none; }
@@ -52,8 +52,8 @@
 .ky-slots { list-style: none; margin: 0; padding: 0; }
 .ky-slot-row { position: relative; display: flex; align-items: center; gap: 14px; min-height: 46px; padding: 6px 16px; border-top: 1px solid var(--hair); }
 .ky-slot-row:first-child { border-top: 0; }
-.ky-slot-row.warn { box-shadow: inset 2px 0 0 var(--warn); background: color-mix(in srgb, var(--warn) 4%, var(--panel)); }
-.ky-slot-row.crit { box-shadow: inset 2px 0 0 var(--critical); background: color-mix(in srgb, var(--critical) 5%, var(--panel)); }
+.ky-slot-row.warn { box-shadow: inset 2px 0 0 var(--warn); background: var(--warn-bg); }
+.ky-slot-row.crit { box-shadow: inset 2px 0 0 var(--critical); background: var(--crit-bg); }
 .ky-slot-row.focus-hi { box-shadow: inset 2px 0 0 var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }
 .ky-slot-l { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .ky-slot-nm { font-size: 13.5px; font-weight: 500; color: var(--ink); }
@@ -67,19 +67,19 @@
   border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--page);
   cursor: pointer; text-align: left; font-size: 12.5px; color: var(--muted);
 }
-.ky-drop.warn { border-color: color-mix(in srgb, var(--warn) 50%, var(--line-2)); }
-.ky-drop.crit { border-color: color-mix(in srgb, var(--critical) 55%, var(--line-2)); }
+.ky-drop.warn { border-color: var(--warn-line); }
+.ky-drop.crit { border-color: var(--crit-line); }
 .ky-drop:hover { border-color: var(--muted); }
 .ky-page.dragging .ky-drop:not(.locked) { border-style: dashed; border-color: var(--faint); }
 .ky-drop.over-ok { border: 1.5px solid var(--accent) !important; background: color-mix(in srgb, var(--accent) 12%, var(--page)); color: var(--ink); }
-.ky-drop.over-warn { border: 1.5px solid var(--warn) !important; background: color-mix(in srgb, var(--warn) 10%, var(--page)); color: var(--ink); }
+.ky-drop.over-warn { border: 1.5px solid var(--warn) !important; background: var(--warn-bg); color: var(--ink); }
 
 .ky-kchip { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; height: 22px; padding: 0 8px; border-radius: 5px; font-size: 12px; font-weight: 500; white-space: nowrap; }
 .ky-kchip-nm { overflow: hidden; text-overflow: ellipsis; }
 .ky-kchip.ok { border: 1px solid var(--line-2); background: var(--raised); color: var(--ink); }
 .ky-kchip.held { border: 1px solid var(--line); background: var(--panel); color: var(--muted); }
-.ky-kchip.warn { border: 1px solid color-mix(in srgb, var(--warn) 50%, var(--line-2)); background: color-mix(in srgb, var(--warn) 11%, var(--page)); color: var(--ink); }
-.ky-kchip.crit { border: 1px solid color-mix(in srgb, var(--critical) 55%, var(--line-2)); background: color-mix(in srgb, var(--critical) 11%, var(--page)); color: var(--ink); }
+.ky-kchip.warn { border: 1px solid var(--warn-line); background: var(--warn-bg); color: var(--ink); }
+.ky-kchip.crit { border: 1px solid var(--crit-line); background: var(--crit-bg); color: var(--ink); }
 .ky-kchip .own { color: var(--muted); font-weight: 400; font-size: 11px; flex: none; }
 .ky-slot-note { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; display: inline-flex; align-items: center; gap: 5px; }
 .ky-slot-note.studio { color: var(--ink-2); }
@@ -110,7 +110,7 @@
 .ky-row { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 6px 16px; border-top: 1px solid var(--hair); font-size: 13px; }
 .ky-row > svg { width: 14px; height: 14px; flex: none; color: var(--muted); }
 .ky-row:first-child { border-top: 0; }
-.ky-row.crit { box-shadow: inset 2px 0 0 var(--critical); background: color-mix(in srgb, var(--critical) 5%, var(--panel)); }
+.ky-row.crit { box-shadow: inset 2px 0 0 var(--critical); background: var(--crit-bg); }
 .ky-row .r { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
 .ky-row .r.crit { color: var(--critical); font-weight: 500; }
 .ky-link { color: var(--ink-2); text-decoration: underline; text-underline-offset: 2px; }

@@ -300,7 +300,7 @@ export async function mount(ctx) {
           h('h2', null, 'API keys')),
         keys.length
           ? h('div', { class: 'ky-keys-grid' }, keys.map((k) => keyCard(k, keys, useSlots)))
-          : h('div', { class: 'card ky-empty' },
+          : h('div', { class: 'card empty sm ky-empty' },
             h('span', null, 'No Open Cloud keys yet. Agents need one to upload.', ' ', h('a', { class: 'ky-link', href: 'https://create.roblox.com/dashboard/credentials', target: '_blank', rel: 'noopener' }, 'Make one on Roblox')),
             hub ? h('button', { class: 'btn small primary', onclick: () => openDialog('add') }, '+ Add key') : null)),
 

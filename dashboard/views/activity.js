@@ -5,7 +5,7 @@
 // (the user, 2026-12-04: no side panel; no Test runs list, it repeated the lanes).
 // Mock-ups: %TEMP%/rag-rebuild/gemini/r12/activity.html, activity-playtests.html.
 // Data: GET /api/activity, /api/playtests, /api/devices-map, /api/settings.
-import { h, render, icon, ago, localTime, poll, svg, machineName, machineIconName, metaRows, listSig } from '../ui.js';
+import { h, render, icon, ago, localTime, poll, svg, machineName, machineIconName, metaRows, listSig, segmented } from '../ui.js';
 // standalone view (no cross-view import from devices.js so a broken view never breaks Activity)
 import { get, getShared, isHub } from '../api.js';
 
@@ -280,7 +280,7 @@ export async function mount(ctx) {
 
   const searchEl = h('input', { class: 'act-search', type: 'search', placeholder: 'Filter…', oninput: (e) => { S.search = e.target.value; drawFeed(); } });
   const machineEl = h('select', { class: 'field act-machine', 'aria-label': 'Machine', onchange: (e) => { S.machine = e.target.value; drawFeed(); } });
-  const chipsEl = h('div', { class: 'act-chips', role: 'group', 'aria-label': 'Feed filter' });
+  const chipsEl = h('div', { class: 'act-chips' });
   const activeFiltersEl = h('div', { class: 'act-active-filters' });
   const feedEl = h('div', { class: 'card act-feed' });
   const playtestsEl = h('div');
@@ -367,17 +367,18 @@ export async function mount(ctx) {
 
   function drawTools() {
     const needsN = S.entries.filter(isNeedsYou).length;
-    const chip = (id, label, count) => h('button', {
-      class: `act-chip${S.filter === id ? ' on' : ''}`, onclick: () => {
-        S.filter = id; S.rows = PAGE_ROWS;
-        const p = new URLSearchParams(location.hash.split('?')[1] || '');
-        if (id === 'agents') p.delete('filter'); else p.set('filter', id);
-        const qs = p.toString();
-        history.replaceState(null, '', qs ? `#/activity?${qs}` : '#/activity');
-        drawTools(); drawFeed();
-      },
-    }, label, count ? h('span', { class: 'act-n' }, String(count)) : null);
-    render(chipsEl, chip('agents', 'Actions'), chip('needs', 'Needs you', needsN), chip('all', 'Everything'), chip('system', 'System'));
+    // The same filter control as every page (ui.js segmented), not pills of its own.
+    const pick = (/** @type {string} */ id) => {
+      S.filter = id; S.rows = PAGE_ROWS;
+      const p = new URLSearchParams(location.hash.split('?')[1] || '');
+      if (id === 'agents') p.delete('filter'); else p.set('filter', id);
+      const qs = p.toString();
+      history.replaceState(null, '', qs ? `#/activity?${qs}` : '#/activity');
+      drawTools(); drawFeed();
+    };
+    render(chipsEl, segmented([
+      { id: 'agents', label: 'Actions' }, { id: 'needs', label: 'Needs you', count: needsN, tone: 'warn' }, { id: 'all', label: 'Everything' }, { id: 'system', label: 'System' },
+    ], S.filter, pick, { label: 'Feed filter' }));
     const L = labels();
     render(machineEl, h('option', { value: '' }, 'All machines'), [...L.machines].map(([id, label]) => h('option', { value: id, selected: id === S.machine || null }, label)));
     machineEl.value = S.machine;
@@ -496,7 +497,7 @@ export async function mount(ctx) {
                 h('span', { class: `act-seg ${active ? 'edit' : 'idle'}`, style: { left: `${lPct}%`, width: `${wPct}%` } }, active ? 'Active' : ''),
                 h('span', { class: 'act-now', style: { left: '100%' } })));
             }) : h('div', { class: 'act-lane' }, h('span', { class: 'act-lane-l muted' }, 'No test copies open'), h('span', { class: 'act-track' }))));
-      }) : h('div', { class: 'card empty act-pt-none', style: { padding: '18px' } }, 'No machine takes playtests yet.',
+      }) : h('div', { class: 'card empty sm act-pt-none' }, 'No machine takes playtests yet.',
         hubId() ? h('button', { class: 'btn small', onclick: () => ctx.navigate(settingRouteFor('playtests.allowed', hubId())) }, 'Turn on Playtests here') : null));
   }
 

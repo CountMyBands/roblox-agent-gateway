@@ -90,3 +90,14 @@ test('no hover tooltips: h() drops title and data-tip, nothing sets a title by h
   assert.doesNotMatch(read('../dashboard/app.js'), /initTooltips/);
   assert.doesNotMatch(read('../dashboard/theme.css'), /\.rag-tip/);
 });
+
+test('one filter control, one empty state, one set of alert tints', () => {
+  for (const f of ['activity.js', 'projects.js', 'uploads.js']) assert.match(read(`../dashboard/views/${f}`), /segmented\(\[/, f);
+  const css = ['../dashboard/theme.css', ...fs.readdirSync(new URL('../dashboard/views/', import.meta.url)).filter((f) => f.endsWith('.css')).map((f) => `../dashboard/views/${f}`)];
+  for (const f of css) {
+    const s = read(f).replace(/--(?:warn|crit)-(?:bg|tint|line):[^;]*;/g, '');
+    const shades = s.match(/color-mix\(in srgb, var\(--(?:warn|warning|critical)\) \d+%, var\(--(?:page|panel|raised|line-2)\)\)/g) ?? [];
+    assert.deepEqual(shades, [], `${f} mixes its own alert shade: use --warn-/--crit-bg, -tint, -line`);
+    assert.doesNotMatch(s, /\.(?:set-empty|apr-none|hr-none|rl-empty)\b/, f);
+  }
+});

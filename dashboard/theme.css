@@ -40,7 +40,15 @@
   --warning: #f5b83d;   /* needs you */
   --warn: var(--warning);
   --critical: #ff6a3d;  /* broken: card/row border + dot + word */
-  --rojo: #e13835;      /* Rojo brand R mark (wires stay neutral grey until broken/selected) */
+  --rojo: #e13835;
+  /* The only tints of the two alert colours (the 2026-12-08 audit found 16 shades): a surface (a row or banner that
+     needs the user), a tint (a chip, a tag, a hover on one), a line (its border). */
+  --warn-bg: color-mix(in srgb, var(--warning) 8%, var(--page));
+  --warn-tint: color-mix(in srgb, var(--warning) 14%, transparent);
+  --warn-line: color-mix(in srgb, var(--warning) 55%, var(--line-2));
+  --crit-bg: color-mix(in srgb, var(--critical) 8%, var(--page));
+  --crit-tint: color-mix(in srgb, var(--critical) 14%, transparent);
+  --crit-line: color-mix(in srgb, var(--critical) 55%, var(--line-2));      /* Rojo brand R mark (wires stay neutral grey until broken/selected) */
   /* Shape and type */
   --radius: 8px;
   --radius-sm: 6px;
@@ -85,8 +93,8 @@ button, input, select { font: inherit; color: inherit; }
 .nav svg, .side-foot svg, .set-nav-i svg { width: 16px; height: 16px; flex: none; color: var(--muted); }
 /* The same drawn line width whatever the icon's own viewBox (nav icons are 24-unit, Settings' 16-unit). */
 .nav svg *, .side-foot svg *, .set-nav-i svg * { vector-effect: non-scaling-stroke; stroke-width: var(--nav-icon-stroke); }
-.count { margin-left: auto; font-size: 12px; font-weight: 600; padding: 0 7px; border-radius: 999px; color: var(--warning); background: color-mix(in srgb, var(--warning) 14%, transparent); font-variant-numeric: tabular-nums; }
-.count.bad { color: var(--critical); background: color-mix(in srgb, var(--critical) 15%, transparent); }
+.count { margin-left: auto; font-size: 12px; font-weight: 600; padding: 0 7px; border-radius: 999px; color: var(--warning); background: var(--warn-tint); font-variant-numeric: tabular-nums; }
+.count.bad { color: var(--critical); background: var(--crit-tint); }
 .nav-dot { margin-left: auto; width: 7px; height: 7px; border-radius: 50%; background: var(--warning); flex: none; }
 .side-foot { margin-top: auto; border-top: 1px solid var(--line); padding-top: 8px; }
 .version { padding: 4px 10px 0; font-size: 12px; color: var(--faint); }
@@ -115,8 +123,8 @@ button, input, select { font: inherit; color: inherit; }
   color: var(--ink); font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; max-width: 300px;
 }
 .triage-pill:hover { background: var(--raised); border-color: var(--muted); }
-.triage-pill.bad { border-color: color-mix(in srgb, var(--critical) 55%, var(--line-2)); background: color-mix(in srgb, var(--critical) 8%, var(--panel)); }
-.triage-pill.warn { border-color: color-mix(in srgb, var(--warning) 50%, var(--line-2)); background: color-mix(in srgb, var(--warning) 7%, var(--panel)); }
+.triage-pill.bad { border-color: var(--crit-line); background: var(--crit-bg); }
+.triage-pill.warn { border-color: var(--warn-line); background: var(--warn-bg); }
 .triage-pill .t-txt { overflow: hidden; text-overflow: ellipsis; }
 .triage-pill .t-more { color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
 /* The pill's list: one short line per thing that needs the user, each going there. */
@@ -151,14 +159,18 @@ button, input, select { font: inherit; color: inherit; }
 .btn.small { height: 26px; padding: 0 10px; font-size: 12px; }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
 .btn.ghost:hover { background: var(--raised); color: var(--ink); }
-.btn.warn { border-color: color-mix(in srgb, var(--warning) 55%, var(--line-2)); background: color-mix(in srgb, var(--warning) 14%, var(--raised)); color: var(--warning); }
-.btn.warn:hover { background: color-mix(in srgb, var(--warning) 22%, var(--raised)); }
-.btn.danger { border-color: color-mix(in srgb, var(--critical) 55%, var(--line-2)); background: color-mix(in srgb, var(--critical) 14%, var(--raised)); color: var(--critical); }
-.btn.danger:hover { background: color-mix(in srgb, var(--critical) 22%, var(--raised)); }
+.btn.warn { border-color: var(--warn-line); background: var(--warn-tint); color: var(--warning); }
+.btn.warn:hover { border-color: var(--warning); }
+.btn.danger { border-color: var(--crit-line); background: var(--crit-tint); color: var(--critical); }
+.btn.danger:hover { border-color: var(--critical); }
 .btn[disabled] { opacity: .45; cursor: default; }
 .seg { display: inline-flex; border: 1px solid var(--line-2); border-radius: var(--radius-sm); overflow: hidden; }
 .seg button { border: 0; background: transparent; padding: 4px 12px; font-size: 13px; color: var(--ink-2); cursor: pointer; }
 .seg button.on { background: var(--ink); color: var(--page); font-weight: 600; }
+.seg button { display: inline-flex; align-items: center; gap: 6px; }
+.seg-n { font-size: 12px; line-height: 17px; padding: 0 6px; border-radius: 999px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--muted); background: var(--raised); }
+.seg-n.warn { color: var(--warning); background: var(--warn-tint); }
+.seg .on .seg-n { background: var(--page); }
 .switch { width: 34px; height: 20px; border-radius: 6px; background: var(--surface-3); border: 1px solid var(--line-2); position: relative; cursor: pointer; flex: none; }
 .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: 4px; background: var(--muted); transition: left .15s; }
 .switch.on { background: var(--ink); border-color: var(--ink); }
@@ -167,8 +179,8 @@ button, input, select { font: inherit; color: inherit; }
 .field { background: var(--page); border: 1px solid var(--line-2); border-radius: var(--radius-sm); padding: 5px 9px; color: var(--ink); }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
 .tag { display: inline-flex; align-items: center; gap: 4px; padding: 0 7px; height: 20px; border-radius: 999px; font-size: 12px; font-weight: 500; background: var(--raised); color: var(--ink-2); border: 1px solid var(--line-2); white-space: nowrap; }
-.tag.warn { color: var(--warning); background: color-mix(in srgb, var(--warning) 14%, transparent); border-color: transparent; }
-.tag.bad { color: var(--critical); background: color-mix(in srgb, var(--critical) 14%, transparent); border-color: transparent; }
+.tag.warn { color: var(--warning); background: var(--warn-tint); border-color: transparent; }
+.tag.bad { color: var(--critical); background: var(--crit-tint); border-color: transparent; }
 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
 .dot.bad { background: var(--critical); } .dot.warn { background: var(--warning); } .dot.good { background: var(--good); }
 .err-border { border-color: var(--critical) !important; }
@@ -177,7 +189,11 @@ button, input, select { font: inherit; color: inherit; }
 /* Overlays (Settings window, dialogs) */
 .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, .55); z-index: 100; display: flex; align-items: center; justify-content: center; }
 .window { background: var(--page); border: 1px solid var(--line-2); border-radius: var(--radius-lg); box-shadow: 0 24px 64px rgba(0, 0, 0, .5); overflow: hidden; }
-.empty { padding: 48px 24px; text-align: center; color: var(--muted); }
+/* One empty state, three sizes: a page (.empty), a section or card (.empty.sm), a line in a list (.empty.in). */
+.empty { padding: 48px 24px; text-align: center; color: var(--muted); font-size: 14px; }
+.empty.sm { padding: 14px 16px; text-align: left; font-size: 13px; }
+.empty.in { padding: 5px 0; text-align: left; font-size: 13px; }
+.empty .sub { display: block; margin-top: 4px; font-size: 12px; color: var(--desc, var(--muted)); }
 /* Never a blank page (app.js): Loading, the gateway restarting, or a page that hit an error. Small and grey: nothing for the user to do. */
 .view-state { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 48px 24px; color: var(--muted); font-size: 13px; }
 .view-state .btn { margin-left: 4px; }
@@ -185,7 +201,7 @@ button, input, select { font: inherit; color: inherit; }
 .view-state.loading .view-state-dot { display: none; }
 .banner-quiet { display: flex; align-items: center; gap: 8px; margin: 10px 24px 0; font-size: 12.5px; color: var(--muted); }
 .view-state-window { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 24px 20px; min-width: 320px; }
-.banner-down { margin: 12px 24px 0; padding: 10px 14px; border-radius: var(--radius); border: 1px solid color-mix(in srgb, var(--critical) 50%, transparent); background: color-mix(in srgb, var(--critical) 12%, transparent); color: var(--ink); font-weight: 600; }
+.banner-down { margin: 12px 24px 0; padding: 10px 14px; border-radius: var(--radius); border: 1px solid color-mix(in srgb, var(--critical) 50%, transparent); background: var(--crit-tint); color: var(--ink); font-weight: 600; }
 
 /* Shared Technical fold, Inline confirms, Links, Jump bar & Toast */
 details > summary { list-style: none; }
@@ -207,8 +223,8 @@ details > summary::-webkit-details-marker { display: none; }
 }
 .tcard-link:hover { color: var(--ink); text-decoration-color: var(--ink-2); }
 
-.inline-ask { padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--line-2)); background: color-mix(in srgb, var(--warning) 6%, var(--page)); }
-.inline-ask.bad { border-color: color-mix(in srgb, var(--critical) 50%, var(--line-2)); background: color-mix(in srgb, var(--critical) 6%, var(--page)); }
+.inline-ask { padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid var(--warn-line); background: var(--warn-bg); }
+.inline-ask.bad { border-color: var(--crit-line); background: var(--crit-bg); }
 .inline-ask p { margin: 0 0 9px; font-size: 12.5px; color: var(--ink-2); line-height: 1.4; }
 .inline-ask p b { color: var(--ink); font-weight: 600; }
 .inline-ask-b { display: flex; gap: 8px; flex-wrap: wrap; }

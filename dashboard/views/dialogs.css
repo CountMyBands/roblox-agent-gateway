@@ -113,5 +113,3 @@
 .hr-row .tx { display: flex; flex-direction: column; min-width: 0; }
 .hr-row .nm { color: var(--ink); font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hr-row .sub { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hr-none { padding: 12px 10px; font-size: 13px; color: var(--muted); }
-.hr-none .sub { display: block; margin-top: 4px; font-size: 12px; color: var(--desc); }

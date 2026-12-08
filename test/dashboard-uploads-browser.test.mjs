@@ -52,7 +52,7 @@ test('History: Copy Asset ID copies and says Copied, with no page error', { skip
   assert.equal(await b.eval(`[...document.querySelectorAll('.topbar [role=tab], #actions [role=tab]')].length`), 0, 'no Waiting/History toggle in the top bar');
   // Nothing waits here: the page opens on All, and Waiting carries no count.
   await b.waitFor(`document.querySelector('.up-strip [aria-selected=true]')?.textContent.trim() === 'All'`, 10000, 'All picked when nothing waits');
-  assert.equal(await b.eval(`document.querySelector('.up-strip .up-cnt') === null`), true);
+  assert.equal(await b.eval(`document.querySelector('.up-strip .seg-n') === null`), true);
   await b.eval(`[...document.querySelectorAll('.up-strip [role=tab]')].find((x) => x.textContent.trim() === 'Uploaded').click()`);
   await b.waitFor(`[...document.querySelectorAll('main *')].some((x) => x.childElementCount === 0 && x.textContent.trim() === 'coin')`, 10000, 'the uploaded tile');
   await b.eval(`[...document.querySelectorAll('main *')].find((x) => x.childElementCount === 0 && x.textContent.trim() === 'coin').click()`);

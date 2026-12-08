@@ -11,9 +11,6 @@
 .up-none-ic { width: 28px; height: 28px; color: var(--faint); }
 
 /* Top bar extras */
-.up-tabs button { display: inline-flex; align-items: center; gap: 6px; }
-.up-cnt { font-size: 12px; line-height: 17px; padding: 0 6px; border-radius: 999px; font-weight: 600; color: var(--warning); background: color-mix(in srgb, var(--warning) 14%, transparent); }
-.up-tabs .on .up-cnt { background: var(--page); }
 .up-where { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); margin-right: 6px; }
 .up-where svg { width: 14px; height: 14px; }
 .up-where b { color: var(--ink); font-weight: 600; }
@@ -102,11 +99,11 @@
 .up-bar-l { font-size: 12.5px; }
 
 /* Verdict corner tag: never a coloured border, so selection and verdict both show */
-.up-vtag { position: absolute; top: 5px; right: 5px; font-size: 12px; line-height: 18px; padding: 0 6px; border-radius: 999px; font-weight: 600; color: var(--warning); background: color-mix(in srgb, var(--warning) 16%, var(--page)); }
-.up-vtag.bad { color: var(--critical); background: color-mix(in srgb, var(--critical) 16%, var(--page)); }
+.up-vtag { position: absolute; top: 5px; right: 5px; font-size: 12px; line-height: 18px; padding: 0 6px; border-radius: 999px; font-weight: 600; color: var(--warning); background: var(--warn-tint); }
+.up-vtag.bad { color: var(--critical); background: var(--crit-tint); }
 /* History: an outcome that needs nothing from the user (Uploaded, Cancelled, Expired) stays grey */
 .up-vtag.quiet { color: var(--muted); font-weight: 500; background: color-mix(in srgb, var(--page) 82%, transparent); }
-.up-hist .up-vtag.bad { font-weight: 500; color: color-mix(in srgb, var(--critical) 70%, var(--ink)); background: color-mix(in srgb, var(--critical) 10%, var(--page)); }
+.up-hist .up-vtag.bad { font-weight: 500; color: color-mix(in srgb, var(--critical) 70%, var(--ink)); background: var(--crit-bg); }
 
 /* History and Uploaded: the bottom detail strip */
 .up-detail { flex: none; display: flex; align-items: center; gap: 24px; padding: 18px 24px; min-height: 236px; background: var(--panel); border-top: 1px solid var(--line-2); box-shadow: 0 -8px 24px rgba(0, 0, 0, .34); }
@@ -173,8 +170,8 @@
 /* 3. the verdict, once. A fixed height, so Decline and Approve never move between images. */
 .up-verdict { position: relative; overflow: hidden; margin-top: 14px; height: 92px; flex: none; box-sizing: border-box; padding: 14px 16px; border-radius: var(--radius); border: 1px solid var(--line-2); background: var(--raised); }
 .up-verdict.flag-warn, .up-verdict.flag-bad { padding-left: 18px; }
-.up-verdict.flag-warn { background: color-mix(in srgb, var(--warning) 7%, var(--raised)); border-color: color-mix(in srgb, var(--warning) 24%, var(--line-2)); }
-.up-verdict.flag-bad { background: color-mix(in srgb, var(--critical) 8%, var(--raised)); border-color: color-mix(in srgb, var(--critical) 28%, var(--line-2)); }
+.up-verdict.flag-warn { background: var(--warn-bg); border-color: var(--warn-line); }
+.up-verdict.flag-bad { background: var(--crit-bg); border-color: var(--crit-line); }
 .up-verdict.flag-warn::before, .up-verdict.flag-bad::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--warning); }
 .up-verdict.flag-bad::before { background: var(--critical); }
 .up-v-head { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 12.5px; line-height: 1.3; }
@@ -246,8 +243,8 @@
   overflow: hidden; text-align: left; cursor: pointer; transition: border-color .12s, background .12s;
 }
 .up-card-tile:hover:not(:disabled) { border-color: var(--muted); background: var(--raised); }
-.up-card-tile.flag-warn { border-color: color-mix(in srgb, var(--warning) 42%, var(--line-2)); }
-.up-card-tile.flag-bad { border-color: color-mix(in srgb, var(--critical) 42%, var(--line-2)); }
+.up-card-tile.flag-warn { border-color: var(--warn-line); }
+.up-card-tile.flag-bad { border-color: var(--crit-line); }
 .up-card-tile.flag-warn:hover:not(:disabled) { border-color: var(--warning); }
 .up-card-tile.flag-bad:hover:not(:disabled) { border-color: var(--critical); }
 .up-card-tile.sel, .up-card-tile:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); outline: none; }

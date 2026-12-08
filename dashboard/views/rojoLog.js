@@ -53,10 +53,10 @@ export async function mount(ctx) {
     const name = data?.project?.name ?? 'Project';
     const paths = [data?.logPath, data?.syncLogPath].filter(Boolean);
     box = h('div', { class: 'rl-lines mono', role: 'log', 'aria-live': 'off' },
-      !data && !error ? h('div', { class: 'rl-empty' }, 'Loading…')
-        : error ? h('div', { class: 'rl-empty' }, error)
+      !data && !error ? h('div', { class: 'empty sm' }, 'Loading…')
+        : error ? h('div', { class: 'empty sm' }, error)
           : rows.length ? rows.map((r) => h('div', { class: 'rl-line' }, h('span', { class: 'rl-t' }, r.time), h('span', { class: 'rl-x' }, r.text)))
-            : h('div', { class: 'rl-empty' }, tab === 'sync' ? 'No syncs logged yet.' : 'Nothing logged yet.'));
+            : h('div', { class: 'empty sm' }, tab === 'sync' ? 'No syncs logged yet.' : 'Nothing logged yet.'));
     render(root, h('div', { class: 'scrim', onclick: (/** @type {*} */ e) => { if (e.target === e.currentTarget) close(); } },
       h('div', { class: 'window dlg wdlg rl', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'rl-t' },
         h('div', { class: 'wdlg-h' }, h('h2', { id: 'rl-t' }, `${name} log`),

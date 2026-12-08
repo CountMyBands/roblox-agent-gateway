@@ -291,6 +291,22 @@ export function machineIconName(label) {
 }
 
 /**
+ * One filter control for every page (Projects, Uploads, Settings, Activity): buttons in one bordered strip, the picked
+ * one filled; a count beside a label, amber when it is something the user acts on (tone 'warn').
+ * @param {{id: string, label: string, count?: number, tone?: 'warn'|null}[]} options @param {string} current
+ * tabs: it switches what the page shows (a tab list) rather than filtering it.
+ * @param {(id: string) => void} onPick @param {{label?: string, cls?: string, tabs?: boolean}} [o]
+ */
+export function segmented(options, current, onPick, { label = '', cls = '', tabs = false } = {}) {
+  return h('div', { class: `seg${cls ? ` ${cls}` : ''}`, role: tabs ? 'tablist' : 'group', 'aria-label': label || null },
+    options.map((o) => h('button', {
+      type: 'button', class: current === o.id ? 'on' : null, onclick: () => onPick(o.id),
+      ...(tabs ? { role: 'tab', 'aria-selected': String(current === o.id) } : { 'aria-pressed': String(current === o.id) }),
+    },
+      o.label, o.count ? h('span', { class: `seg-n${o.tone ? ` ${o.tone}` : ''}` }, String(o.count)) : null)));
+}
+
+/**
  * One icon per kind of fact (the user 2026-12-08: every line under a title gets an icon, the same in every view): how long
  * it has been up or how old it is, its process, its place, the game, the machine it is on (a laptop or a desktop), an
  * account or owner, how it is reached, the hub, a folder, a branch, a countdown, the way back, who asked for it.
