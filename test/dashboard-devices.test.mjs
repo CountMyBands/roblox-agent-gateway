@@ -133,7 +133,7 @@ test('machine levels (the user 2026-12-07: "many of them overlap"): Fine, Fixing
   assert.deepEqual([asleep.level, asleep.problems.length, asleep.sub], ['fine', 0, ''], 'a sleeping display is never shown (the user 2026-12-07: "remove the display sleep warning")');
   assert.equal(levelOf({ ...base, state: 'connecting' }), 'fixing', 'a first connect fixes itself');
   // Two problems: the panel's banner shows the first, the other goes under Technical.
-  const two = D.machineState({ ...base, signIn: 'signed_out', displayAsleep: { card: 'Display asleep', rest: 'x', since: null } }, c0);
+  const two = D.machineState({ ...base, signIn: 'signed_out', linkRefresh: { card: 'Restarts after runs', since: null, waitingFor: [] } }, c0);
   assert.deepEqual(two.problems.map((p) => p.level), ['needs', 'fixing']);
   for (const p of [...two.problems, ...timedOut.problems, ...asleep.problems]) assert.ok(p.line.split(' ').length <= 6, `"${p.line}": six words at most`);
   // Map rows: an amber icon for what the user must do, a grey one for what fixes itself, nothing extra when fine.
