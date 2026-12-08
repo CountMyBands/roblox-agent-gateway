@@ -47,6 +47,11 @@ rm -rf bin/mac-tools
 mkdir -p bin
 cp -R "$CACHE/mac-tools/$tools" bin/mac-tools
 
+# Stock Rojo, pinned and checked (scripts/fetch-rojo.mjs), for Contents/Resources/rojo: a Mac hub or a
+# Mac that hosts projects needs no Rojo installed. The zip stays in the cache folder.
+rm -rf bin/rojo
+node scripts/fetch-rojo.mjs macos-aarch64 bin/rojo "$CACHE/rojo"
+
 rm -rf dist
 build() {
   $NICE npx electron-builder --mac dir --arm64 --publish never \
@@ -59,6 +64,7 @@ APP="dist/mac-arm64/Roblox Agent Gateway.app"
 # The version macOS reports for the app (app.getVersion) must be the release's, or devices would install it again and again.
 got=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist")
 [ "$got" = "$V" ] || { echo "[mac] the app says it is $got, not $V" >&2; exit 1; }
+[ -x "$APP/Contents/Resources/rojo/rojo" ] || { echo "[mac] the app has no bundled Rojo" >&2; exit 1; }
 # Ad-hoc, as CI did: a valid bundle on Apple silicon until the Mac that installs it re-signs it.
 codesign --force --deep --sign - "$APP"
 ZIP="$CACHE/out/RAG-$V-darwin-arm64.zip"

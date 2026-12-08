@@ -36,6 +36,7 @@ import { DATA_FOLDER_NAME } from "../src/constants/data.js";
 import { UPDATES_KEEP_VERSIONS, UPDATES_REPO } from "../src/constants/app.js";
 import { PLATFORMS, SHIPPABLE_PATHS, highestTagVersion, macBuilder, missingPlatforms, nextVersion, planRelease, pruneList, sshFor, summaryLine, tagVersion, zipName } from "./release-lib.mjs";
 import { sha256File, writeManifest } from "./release-manifest.mjs";
+import { fetchRojo } from "./fetch-rojo.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const argv = process.argv.slice(2);
@@ -196,8 +197,19 @@ async function buildWindows() {
     await run("npx install-electron", [], { cwd: src, prefix: p, shell: true })
       .catch(() => run("npx install-electron", [], { cwd: src, prefix: p, shell: true, env: cleanEnv({ ELECTRON_MIRROR: "https://npmmirror.com/mirrors/electron/" }) }));
   }
-  // The bundled Rojo is only for the hub (npm run prepare:rojo); apps on devices do not serve projects.
-  fs.mkdirSync(path.join(src, "bin", "rojo"), { recursive: true });
+  // Rojo comes with the app, so a hub installed from a release needs none of its own: the same rojo.exe this hub
+  // runs (npm run prepare:rojo, the rojo-multiplex build) when there is one, else stock Rojo, pinned (scripts/fetch-rojo.mjs).
+  const ownRojo = path.join(ROOT, "bin", "rojo", "rojo.exe");
+  if (fs.existsSync(ownRojo)) {
+    fs.mkdirSync(path.join(src, "bin", "rojo"), { recursive: true });
+    fs.copyFileSync(ownRojo, path.join(src, "bin", "rojo", "rojo.exe"));
+    // Which Rojo the zip carries, in the deploy log: the hub's own build depends on the checkout that builds the release.
+    const said = spawnSync(ownRojo, ["--version"], { encoding: "utf8", windowsHide: true, timeout: 15_000 });
+    const version = `${said.stdout ?? ""}`.trim().replace(/^rojo\s+/i, "") || "version unknown";
+    console.log(`${p} [rojo] hub's rojo.exe ${version} sha256 ${(await sha256File(ownRojo)).slice(0, 12)} (${ownRojo})`);
+  } else {
+    await fetchRojo({ platform: "windows-x86_64", out: path.join(src, "bin", "rojo"), cache: path.join(WORK, "rojo"), log: (l) => console.log(`${p} ${l}`) });
+  }
   const flags = [`-c.extraMetadata.version=${V}`, `-c.extraMetadata.buildCommit=${sha}`, "-c.extraMetadata.buildDirty=false", "-c.electronDist=node_modules/electron/dist"];
   await run(`npx electron-builder --win dir --x64 --publish never ${flags.map((f) => `"${f}"`).join(" ")}`, [], { cwd: src, prefix: p, shell: true });
   const unpacked = path.join(src, "dist", "win-unpacked");

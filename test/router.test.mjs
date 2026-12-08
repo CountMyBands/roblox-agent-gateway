@@ -17,14 +17,21 @@ before(async () => {
     mockMachine('main-pc', { MOCK_DESC: 'FIRST', MOCK_JUNK_SCHEMA: '1' }),
     mockMachine('test-mac', { MOCK_DESC: 'SECOND', MOCK_LEGACY: '1', MOCK_STUDIOS: '[{"id":"gamma","name":"Gamma"},{"id":"delta"}]' }),
     mockMachine('spare', {}, { enabled: false }),
-  ]);
+  ], {
+    // The hub plays by default (hubDefault); these tests start with Playtests here off everywhere.
+    values: [{ rule: 'playtests.allowed', scope: 'machine', target: 'main-pc', value: false }],
+  });
 });
 after(async () => { await g?.close(); });
 
-/** Sets rule values for one test and clears them afterwards. */
+/** Sets rule values for one test and puts back what was stored before afterwards (nothing, or the setup's value). */
 async function withRules(t, values) {
+  const stored = values.map((v) => {
+    const e = g.gw.rules.effective(v.rule, v.scope === 'machine' ? { machine: v.target } : {});
+    return e.from === (v.scope === 'machine' ? 'machine' : 'user') ? e.value : undefined;
+  });
   for (const v of values) g.gw.store.set({ by: 'test', ...v });
-  t.after(() => { for (const v of values) g.gw.store.set({ by: 'test', ...v, value: undefined }); });
+  t.after(() => { values.forEach((v, i) => g.gw.store.set({ by: 'test', ...v, value: stored[i] })); });
 }
 
 /** Decisions naming a rule id, or a constant ('area.NAME'). */
@@ -171,7 +178,8 @@ test('instructions are assembled from the fixed sentences with machine names fil
   assert.match(changed, /says where\. Copy it where you need it with save_image/, "fixed sentences keep their place in the order, on v2's lines");
 
   // Several machines, the hub among them: every one is listed and the hub is not refused.
-  await withRules(t, [{ rule: 'playtests.allowed', scope: 'machine', target: 'main-pc', value: true }]);
+  // Three copies on the hub too (its own default is one), so the pick orders by open copies, not by room.
+  await withRules(t, [{ rule: 'playtests.allowed', scope: 'machine', target: 'main-pc', value: true }, { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'main-pc', value: 3 }]);
   const third = new Client({ name: 'third-agent', version: '1' });
   await third.connect(new StreamableHTTPClientTransport(new URL(g.gw.url)));
   const both = third.getInstructions();

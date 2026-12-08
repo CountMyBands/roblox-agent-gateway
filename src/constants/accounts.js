@@ -135,6 +135,15 @@ export const ACCOUNTS_CHANGE_ONLY_FROM_HUB_TEXT = 'Accounts can only be changed 
  */
 export const ACCOUNTS_SECRETS_NEVER_SHOWN = true;
 
+/**
+ * Agents may add an Open Cloud key with set_key (the key goes in, never comes back out).
+ *
+ * Why: The user 2026-12-07 (onboarding Q3, answer A): an agent doing the setup can add the key the person gives it. The key is input only: no tool result, Activity line or page shows it (ACCOUNTS_SECRETS_NEVER_SHOWN); each add is an Activity line naming set_key, and the key shows on the Keys page like any other. Off: set_key refuses and only the Keys page adds keys.
+ * v2: none (v2 had no key tool)
+ * Safety rail: protects the Roblox account.
+ */
+export const KEYS_AGENTS_MAY_ADD = true;
+
 // ------------------------------------------- settings cut on 2026-12-04
 // The user: "If everyone would have it on, or everyone would have it off, it
 // isn't a setting." Each of these was an editable rule until then.

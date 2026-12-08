@@ -51,7 +51,7 @@ test('a project added on the Mac is read and served there, over its SSH link; a 
   // Over the Mac's own ssh arguments, the path quoted, never on this PC.
   const start = w.remote.calls[1].script;
   assert.match(start, /cd '\/Users\/alex\/Games\/Hollow Game'\\''s'/);
-  assert.match(start, /nohup rojo serve '\/Users\/alex\/Games\/Hollow Game'\\''s\/default\.project\.json' --address '127\.0\.0\.1' --port \d+ >> /);
+  assert.match(start, /nohup "\$R" serve '\/Users\/alex\/Games\/Hollow Game'\\''s\/default\.project\.json' --address '127\.0\.0\.1' --port \d+ >> /);
   assert.equal(w.procs.spawned.length, 0, 'no Rojo on this PC');
   await new Promise((r) => setImmediate(r)); // the pid comes back over SSH
   assert.deepEqual(w.remote.serving(), [p.port]);
@@ -206,4 +206,30 @@ test('G9: a remote log line with ANSI colours or control characters comes back i
   assert.match(w.remote.calls.find((c) => c.op === 'check').script, /l=\$\(tail -n 1 "\$d"\/'[^']+' 2>\/dev\/null \| cut -c1-300 \| base64 \| tr -d '\\n'\)/);
   const copied = w.feature.servers.logLines(project).find((l) => l.includes('[rojo]'));
   assert.match(copied, /\[rojo\] Rojo server listening\ton "port"\\ \u0007done$/, 'colours stripped, the rest kept as written');
+});
+
+test("a remote Mac with no Rojo on PATH runs the gateway app's own; a Rojo on PATH still wins", async (t) => {
+  const { spawnSync } = await import('node:child_process');
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { tmpDir } = await import('./helpers.mjs');
+  const { pickRojo } = await import('../src/features/rojo/remote.js');
+  const { ROJO_REMOTE_BUNDLED_ROJO } = await import('../src/constants/rojo.js');
+  const { APP_PRODUCT_NAME } = await import('../src/constants/app.js');
+  const sh = spawnSync('sh', ['-c', 'echo ok'], { encoding: 'utf8' });
+  if (sh.stdout?.trim() !== 'ok') { t.skip('no sh here'); return; }
+  const home = tmpDir();
+  const exe = (/** @type {string} */ file) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, '#!/bin/sh\necho rojo\n'); fs.chmodSync(file, 0o755); }; // not-a-rule: file mode
+  // HOME and PATH are set inside sh (a Windows sh is found on the normal PATH); the answer is "<HOME>|<R>".
+  const pick = (/** @type {string} */ extra) => {
+    const out = spawnSync('sh', ['-c', `HOME=$(cd "$1" && pwd); PATH="$HOME/$2:/usr/bin:/bin"; ${pickRojo}; printf '%s|%s' "$HOME" "$R"`, 'sh', home, extra], { encoding: 'utf8' }).stdout;
+    const [h, r] = String(out).split('|');
+    return r?.startsWith(h) ? `~${r.slice(h.length)}` : r;
+  };
+  assert.equal(pick('nowhere'), 'rojo', 'nothing anywhere: plain rojo, so the log says command not found');
+  exe(path.join(home, 'Applications', `${APP_PRODUCT_NAME}.app`, ...ROJO_REMOTE_BUNDLED_ROJO.split('/')));
+  assert.equal(pick('nowhere'), `~/Applications/${APP_PRODUCT_NAME}.app/${ROJO_REMOTE_BUNDLED_ROJO}`);
+  exe(path.join(home, 'bin', 'rojo'));
+  assert.equal(pick('bin'), 'rojo', "a Rojo on PATH (a project's Rokit pin) wins");
+  fs.rmSync(home, { recursive: true, force: true });
 });
