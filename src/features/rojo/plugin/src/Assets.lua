@@ -20,7 +20,7 @@ local Assets = {
 		PluginButton = "rbxassetid://3405341609",
 		PluginButtonConnected = "rbxassetid://9529783993",
 		PluginButtonWarning = "rbxassetid://9529784530",
-		-- The gateway's own toolbar button: RAG's hub logo, and the same in amber when it needs a look (the user, 2026-12-05).
+		-- The gateway's own toolbar button: RAG's hub logo, and the same in amber when it needs a look (2026-12-05).
 		-- Uploaded through the gateway (request 899). PluginButton stays Rojo's mark, for the panel's Rojo rows.
 		GatewayButton = "rbxassetid://81197264247255",
 		GatewayButtonWarning = "rbxassetid://140382742120027",

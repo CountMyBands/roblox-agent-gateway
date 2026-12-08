@@ -415,7 +415,7 @@ function ProjectsPage:render()
 		if offline then
 			noteText = nil
 		elseif props.pickOnly and mode ~= "syncing" then
-			-- A machine whose syncs are picked on the dashboard (Second PC): say so up front, in one line.
+			-- A machine whose syncs are picked on the dashboard (a pick-only machine): say so up front, in one line.
 			noteText = "Syncs here are picked on the RAG dashboard"
 		elseif props.note and props.note.text and not syncingFine and not refused then
 			noteText = short(props.note.text)
