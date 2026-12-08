@@ -7,7 +7,7 @@ import path from 'node:path';
 import { createFakeWorld } from '../src/machines/placeHostFake.js';
 import { createFeature as createSignIn } from '../src/features/signIn/index.js';
 import { parseSignInScan, signInStateFrom, signedOutMessage } from '../src/features/signIn/scan.js';
-import { SIGN_IN_CHECK_EVERY_MS, SIGN_IN_SIGNED_OUT_CHECK_EVERY_MS } from '../src/constants/signIn.js';
+import { SIGN_IN_CHECK_EVERY_MS, SIGN_IN_LOG_READ_EVERY_MS, SIGN_IN_SIGNED_OUT_CHECK_EVERY_MS, SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS } from '../src/constants/signIn.js';
 
 async function setup(o = {}) {
   const w = await createFakeWorld(o);
@@ -121,4 +121,63 @@ test('there is always a watch (SIGN_IN_ENABLED), and the feature adds no agent t
   const s = await setup();
   assert.ok(s.watch);
   assert.deepEqual(s.feature.tools, []);
+});
+
+// ---------------------------------------------------------------- one Studio-log reader (logReader.js)
+
+/** Counts each machine's host reads. */
+function countReads(hosts) {
+  const counts = {};
+  for (const [id, host] of hosts) {
+    counts[id] = { scanSignIn: 0, readStudioAccount: 0, listStudioProcesses: 0 };
+    for (const method of Object.keys(counts[id])) {
+      const orig = host[method].bind(host);
+      host[method] = async (...args) => { counts[id][method]++; return orig(...args); };
+    }
+  }
+  return counts;
+}
+
+test('one Studio-log reader: a round reads each machine once and hands it to both watches (sign-in and the MCP switch)', async () => {
+  const s = await setup({ machines: [{ id: 'win' }, { id: 'agent', os: 'mac', remote: true }], deps: { fetch: null } });
+  const mac = s.hosts.get('agent');
+  mac.logSignIn('dialog');
+  mac.addProcess({ placeId: 5 }, 60);
+  mac.account = { userId: '10000000001', settings: { 10000000001: '{"mcp-server": {"enabled": true}}' } };
+  const counts = countReads(s.hosts);
+  await s.feature.reader.round();
+  assert.deepEqual(counts.agent, { scanSignIn: 1, readStudioAccount: 1, listStudioProcesses: 1 }, 'the Studio list both use is read once');
+  assert.equal(s.watch.stateOf('agent'), 'signed_out');
+  assert.equal(s.watch.summary().agent.studioOpen, true, 'sign-in had the shared Studio list');
+  assert.equal(s.feature.studioMcp.summaryOf('agent').mcpServer, 'on', 'the MCP switch had the same round');
+  assert.ok(s.activity.list().some((e) => e.type === 'sign-in' && e.machine === 'agent' && /showed its login dialog/.test(e.message)), 'the same Activity entry as before');
+  // A check outside a round reads fresh.
+  await s.watch.check('agent', { maxAgeMs: 0 });
+  assert.equal(counts.agent.scanSignIn, 2);
+  assert.equal(counts.agent.listStudioProcesses, 2);
+});
+
+test('one Studio-log reader: one timer; each watch keeps its own cadence (SIGN_IN_LOG_READ_EVERY_MS rounds, the MCP switch every SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS)', async () => {
+  const s = await setup({ machines: [{ id: 'win' }], deps: { fetch: null } });
+  const win = s.hosts.get('win');
+  win.logSignIn('dialog');
+  win.addProcess({ placeId: 5 }, 60);
+  win.account = { userId: '10000000002', settings: { 10000000002: '{"mcp-server": {"enabled": true}}' } };
+  const counts = countReads(s.hosts);
+  assert.equal(s.watch.everyMs, SIGN_IN_LOG_READ_EVERY_MS, 'sign-in comes every round');
+  assert.equal(s.feature.studioMcp.everyMs, SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS);
+  const rounds = SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS / SIGN_IN_LOG_READ_EVERY_MS;
+  for (let i = 1; i <= rounds * 2; i++) {
+    s.clock.advance(SIGN_IN_LOG_READ_EVERY_MS);
+    await s.feature.reader.tick();
+    assert.equal(counts.win.scanSignIn, i, `round ${i}: the signed-out machine is read every round`);
+    assert.equal(counts.win.readStudioAccount, Math.floor(i / rounds), `round ${i}: the MCP switch only every ${rounds} rounds`);
+  }
+  s.feature.start();
+  assert.ok(s.feature.reader.timer, 'the reader holds the one timer');
+  assert.ok(!('timer' in s.watch) && !('timer' in s.feature.studioMcp), 'the watches have none');
+  s.feature.stop();
+  assert.equal(s.feature.reader.timer, null);
+  await s.feature.reader.tick();
+  assert.equal(counts.win.scanSignIn, rounds * 2, 'stopped: no more rounds');
 });

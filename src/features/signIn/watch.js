@@ -8,15 +8,18 @@
 // A machine is checked soon after start, every SIGN_IN_CHECK_EVERY_MS, every
 // SIGN_IN_SIGNED_OUT_CHECK_EVERY_MS while it is signed out (so the alert
 // clears soon after the user signs in), and on demand before a launch there.
+// The rounds come from the feature's one Studio-log reader (logReader.js),
+// which shares each machine's reads with Studio's MCP switch (studioMcp.js).
 // States persist (SIGN_IN_PERSIST_STATE), loaded as never checked, so a
 // machine signed out before a restart stays refused until checked again.
 // v2: lib/studio-signin.js:95-233 (createSignInWatch).
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseSignInScan, signInStateFrom, signedOutMessage } from './scan.js';
+import { StudioLogs } from './logReader.js';
 import {
   SIGN_IN_CHECK_BEFORE_LAUNCH, SIGN_IN_CHECK_EVERY_MS, SIGN_IN_CONNECTED_MACHINES_ONLY, SIGN_IN_PERSIST_STATE, SIGN_IN_REUSE_MS,
-  SIGN_IN_SIGNED_OUT_CHECK_EVERY_MS, SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO, SIGN_IN_STARTUP_DELAY_MS, SIGN_IN_UNKNOWN_KEEPS_STATE,
+  SIGN_IN_SIGNED_OUT_CHECK_EVERY_MS, SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO, SIGN_IN_UNKNOWN_KEEPS_STATE,
 } from '../../constants/signIn.js';
 import { writeFileAtomic } from '../../core/files.js';
 import { errorText } from '../../core/text.js';
@@ -68,10 +71,8 @@ export class SignInWatch {
     this.states = new Map();
     /** @type {Map<string, Promise<MachineState|null>>} */
     this.running = new Map();
-    /** @type {NodeJS.Timeout|null} */
-    this.timer = null;
-    /** @type {NodeJS.Timeout|null} */
-    this.first = null;
+    /** How often its rounds come (logReader.js): each machine is then checked when due by its state. */
+    this.everyMs = Math.min(SIGN_IN_SIGNED_OUT_CHECK_EVERY_MS, SIGN_IN_CHECK_EVERY_MS);
     this.stopped = false;
     this.#load(seed);
   }
@@ -101,16 +102,19 @@ export class SignInWatch {
     }
   }
 
-  /** @param {string} machine @returns {Promise<(FoundState & {label: string, studioOpen: boolean|null})|null>} */
-  async #scan(machine) {
-    const reach = this.hostFor(machine);
+  /**
+   * @param {string} machine @param {StudioLogs|null} [read] this round's read of the machine (logReader.js); else a fresh one
+   * @returns {Promise<(FoundState & {label: string, studioOpen: boolean|null})|null>}
+   */
+  async #scan(machine, read = null) {
+    const logs = read ?? new StudioLogs(this.hostFor(machine));
+    const { reach } = logs;
     if ('problem' in reach) return null;
-    const logs = parseSignInScan(await reach.host.scanSignIn());
-    const found = signInStateFrom(logs);
+    const found = signInStateFrom(parseSignInScan(await logs.scan()));
     // A sign-out read from the newest log may be a Studio that has closed since: is one running there now?
     let studioOpen = null;
     if (found.state === 'signed_out' && SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO) {
-      studioOpen = await reach.host.listStudioProcesses().then((procs) => procs.length > 0, () => null);
+      studioOpen = await logs.processes().then((procs) => procs.length > 0, () => null);
     }
     return { ...found, label: reach.label || machine, studioOpen };
   }
@@ -137,17 +141,17 @@ export class SignInWatch {
 
   /**
    * Checks a machine now, or answers a check younger than maxAgeMs. Answers
-   * its state, or null when it can't be checked.
-   * @param {string} machine @param {{maxAgeMs?: number}} [o] @returns {Promise<MachineState|null>}
+   * its state, or null when it can't be checked. logs: the reader's round read of it (logReader.js).
+   * @param {string} machine @param {{maxAgeMs?: number, logs?: () => StudioLogs}} [o] @returns {Promise<MachineState|null>}
    */
-  check(machine, { maxAgeMs = SIGN_IN_REUSE_MS } = {}) {
+  check(machine, { maxAgeMs = SIGN_IN_REUSE_MS, logs } = {}) {
     const known = this.states.get(machine);
     if (known && this.now() - known.checkedAt < maxAgeMs) return Promise.resolve(known);
     const pending = this.running.get(machine);
     if (pending) return pending;
     const promise = (async () => {
       try {
-        const found = await this.#scan(machine);
+        const found = await this.#scan(machine, logs ? logs() : null);
         return found ? this.#record(machine, found) : this.states.get(machine) ?? null;
       } catch (e) {
         const current = this.states.get(machine);
@@ -186,31 +190,23 @@ export class SignInWatch {
     return this.states.get(machine)?.state ?? 'unknown';
   }
 
-  /** One round: each machine due for a check is checked. */
-  async tick() {
+  /**
+   * One round: each machine due for a check is checked, with the round's read of it (logReader.js; default: a fresh read).
+   * @param {(machine: string) => StudioLogs} [logsOf]
+   */
+  async tick(logsOf) {
     if (this.stopped) return;
     const now = this.now();
     await Promise.all(this.machines().map((machine) => {
       const known = this.states.get(machine);
       const every = known?.state === 'signed_out' ? SIGN_IN_SIGNED_OUT_CHECK_EVERY_MS : SIGN_IN_CHECK_EVERY_MS;
-      return !known || now - known.checkedAt >= every ? this.check(machine, { maxAgeMs: 0 }) : null;
+      return !known || now - known.checkedAt >= every ? this.check(machine, { maxAgeMs: 0, ...(logsOf ? { logs: () => logsOf(machine) } : {}) }) : null;
     }));
   }
 
-  start() {
-    if (this.timer || this.stopped) return;
-    this.first = setTimeout(() => { void this.tick(); }, SIGN_IN_STARTUP_DELAY_MS);
-    this.first.unref?.();
-    this.timer = setInterval(() => { void this.tick(); }, Math.min(SIGN_IN_SIGNED_OUT_CHECK_EVERY_MS, SIGN_IN_CHECK_EVERY_MS));
-    this.timer.unref?.();
-  }
-
+  /** No more rounds (the reader's timer is the feature's: logReader.js). */
   stop() {
     this.stopped = true;
-    if (this.first) clearTimeout(this.first);
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
-    this.first = null;
   }
 
   /** Per machine, for gateway_status and the dashboard. */
