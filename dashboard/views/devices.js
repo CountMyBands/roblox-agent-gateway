@@ -10,7 +10,7 @@
 // Data: GET /api/devices-map every 3 s (paused while the page is hidden); a
 // window's panel asks GET /api/studio-process once when it opens (PID, age).
 import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, PROBLEMS, LEVEL_RANK } from '../ui.js';
-import { get, post, isHub } from '../api.js';
+import { get, getShared, post, isHub } from '../api.js';
 import { projectPanel } from './projectPanel.js';
 
 const POLL_MS = 3000;
@@ -1489,7 +1489,7 @@ export async function mount(ctx) {
     try {
       // The activity log only while a panel shows its Last action (a machine, a window or a copy), and only its calls:
       // the whole log every 3 s for one line was most of this page's traffic.
-      const [m, act, su] = await Promise.all([get('/devices-map'), wantsActivity() ? get('/activity?kind=call').catch(() => null) : null, isHub() ? get('/setup').catch(() => null) : null]);
+      const [m, act, su] = await Promise.all([getShared('/devices-map'), wantsActivity() ? get('/activity?kind=call').catch(() => null) : null, isHub() ? get('/setup').catch(() => null) : null]);
       data = m; error = null; setup = su;
       drawSetup();
       activityEntries = wantsActivity() ? act?.entries ?? activityEntries : [];

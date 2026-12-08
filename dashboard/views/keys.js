@@ -2,7 +2,7 @@
 // not in a sidebar). Calm grey when healthy, amber only on missing scope / no key,
 // red only on failed. Follow docs/DESIGN.md.
 import { h, render, icon, ago, poll, humanError, showToast, notifyShell } from '../ui.js';
-import { get, post, del, isHub } from '../api.js';
+import { get, getShared, post, del, isHub } from '../api.js';
 
 const POLL_MS = 5000;
 const SEEN_HOLDS_KEY = 'rag.seenHeldKeys';
@@ -167,7 +167,7 @@ export async function mount(ctx) {
 
   async function refresh() {
     try {
-      data = await get('/keys');
+      data = await getShared('/keys');
       // Acknowledge Roblox moderation holds once the user has opened Keys so the first-time topbar alert clears cleanly.
       const held = (data?.keys ?? []).filter((k) => isKeyHeld(k) && !isManualHold(k));
       if (held.length) {

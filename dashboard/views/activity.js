@@ -7,7 +7,7 @@
 // Data: GET /api/activity, /api/playtests, /api/devices-map, /api/settings.
 import { h, render, icon, ago, localTime, poll, svg, machineName, machineIconName, metaRows, listSig } from '../ui.js';
 // standalone view (no cross-view import from devices.js so a broken view never breaks Activity)
-import { get, isHub } from '../api.js';
+import { get, getShared, isHub } from '../api.js';
 
 const POLL_MS = 3000;
 const SETTINGS_EVERY = 10; // re-read /api/settings every 10th poll
@@ -297,8 +297,8 @@ export async function mount(ctx) {
   async function load() {
     const [act, pt, map, settings] = await Promise.all([
       get('/activity').catch(() => null),
-      get('/playtests').catch(() => null),
-      get('/devices-map').catch(() => null),
+      get('/playtests?only=copies').catch(() => null),
+      getShared('/devices-map').catch(() => null),
       S.settings ? Promise.resolve(S.settings) : get('/settings').catch(() => null),
     ]);
     S.error = act ? '' : 'Could not read Activity.';

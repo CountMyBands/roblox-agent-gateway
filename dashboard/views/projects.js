@@ -3,7 +3,7 @@
 // State), grouped by game when a game has multiple places (single-place games stay plain rows), and a docked inspector
 // for the project picked in it, the same inspector Devices opens (projectPanel.js). Grey when fine; red only when it failed, amber only where the user must act. Follow docs/DESIGN.md.
 import { h, render, icon, rojoMark, poll, describeError, machineName, machineIconName, syncDownLoud, syncDownStatus, ago, problemIcon, problemOf } from '../ui.js';
-import { get, isHub } from '../api.js';
+import { get, getShared, isHub } from '../api.js';
 import { hostAction, linkText, studioName, syncLink, syncChoices, choiceSub, syncAsk, syncRefusal } from './devices.js';
 import { projectPanel, projectInfo, onProjectInfo } from './projectPanel.js';
 
@@ -311,7 +311,7 @@ export async function mount(ctx) {
 
   async function refresh() {
     try {
-      const [l, m] = await Promise.all([get('/rojo/projects'), get('/devices-map').catch(() => null)]);
+      const [l, m] = await Promise.all([get('/rojo/projects'), getShared('/devices-map').catch(() => null)]);
       list = l?.projects ?? []; map = m; error = null;
     } catch (e) {
       error = e?.status === 401 ? 'Open the dashboard from the app to see projects.' : 'Could not read projects.';

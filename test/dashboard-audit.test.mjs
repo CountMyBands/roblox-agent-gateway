@@ -41,3 +41,22 @@ test('the project panel\'s reads run from the host\'s poll, not only on a redraw
   assert.match(read('../dashboard/views/projects.js'), /panel\.tick\(\);/);
   assert.match(read('../dashboard/views/devices.js'), /projPanel\.tick\(\);/);
 });
+
+test('one read per endpoint: the shell and the open page share /devices-map and /keys; the badge reads /tray', () => {
+  const api = read('../dashboard/api.js');
+  assert.match(api, /export function getShared\(p\)/);
+  assert.match(api, /shared\.clear\(\); return api\(p, \{ method: 'POST'/, 'a write starts fresh');
+  const app = read('../dashboard/app.js');
+  assert.match(app, /getShared\('\/devices-map'\)/);
+  assert.match(app, /get\('\/tray'\)/);
+  assert.doesNotMatch(app, /get\('\/uploads'\)/, 'never all of Uploads for one count');
+  for (const f of ['devices.js', 'projects.js', 'activity.js']) assert.match(read(`../dashboard/views/${f}`), /getShared\('\/devices-map'\)/, f);
+  assert.match(read('../dashboard/views/keys.js'), /getShared\('\/keys'\)/);
+  assert.match(read('../dashboard/views/activity.js'), /\/playtests\?only=copies/);
+});
+
+test('poll reads at once when the tab shows again, and never runs two reads at once', () => {
+  const ui = read('../dashboard/ui.js');
+  assert.match(ui, /addEventListener\('visibilitychange', onShow\)/);
+  assert.match(ui, /if \(stopped \|\| running\) return;/);
+});

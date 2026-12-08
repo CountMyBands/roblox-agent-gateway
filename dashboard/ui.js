@@ -483,14 +483,20 @@ export function onPollError(fn) { pollError = fn; }
  * @param {() => Promise<void>} fn @param {number} ms
  */
 export function poll(fn, ms) {
-  let timer = 0; let stopped = false;
+  let timer = 0; let stopped = false; let running = false;
   const tick = async () => {
-    if (stopped) return;
+    if (stopped || running) return;
+    clearTimeout(timer);
+    running = true;
     if (!document.hidden) { try { await fn(); } catch (e) { if (!stopped) pollError(e); } }
+    running = false;
     if (!stopped) timer = window.setTimeout(tick, ms);
   };
+  // Back to the tab: read at once, not up to a poll later (a hidden tab reads nothing).
+  const onShow = () => { if (!document.hidden) void tick(); };
+  document.addEventListener('visibilitychange', onShow);
   tick();
-  return () => { stopped = true; clearTimeout(timer); };
+  return () => { stopped = true; clearTimeout(timer); document.removeEventListener('visibilitychange', onShow); };
 }
 
 /**
