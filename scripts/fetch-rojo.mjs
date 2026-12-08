@@ -106,7 +106,7 @@ export async function fetchRojo({ platform = rojoPlatform(), out, cache = null, 
   fs.writeFileSync(`${file}.tmp`, unzipOne(zip, exe));
   fs.renameSync(`${file}.tmp`, file);
   if (!platform.startsWith('windows')) fs.chmodSync(file, 0o755); // rwxr-xr-x
-  log(`[rojo] ${file} <- Rojo ${ROJO_VERSION} (${platform})`);
+  log(`[rojo] stock ${ROJO_VERSION} (${platform}) -> ${file}`);
   return file;
 }
 

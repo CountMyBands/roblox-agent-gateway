@@ -203,7 +203,10 @@ async function buildWindows() {
   if (fs.existsSync(ownRojo)) {
     fs.mkdirSync(path.join(src, "bin", "rojo"), { recursive: true });
     fs.copyFileSync(ownRojo, path.join(src, "bin", "rojo", "rojo.exe"));
-    console.log(`${p} [rojo] the hub's own ${ownRojo}`);
+    // Which Rojo the zip carries, in the deploy log: the hub's own build depends on the checkout that builds the release.
+    const said = spawnSync(ownRojo, ["--version"], { encoding: "utf8", windowsHide: true, timeout: 15_000 });
+    const version = `${said.stdout ?? ""}`.trim().replace(/^rojo\s+/i, "") || "version unknown";
+    console.log(`${p} [rojo] hub's rojo.exe ${version} sha256 ${(await sha256File(ownRojo)).slice(0, 12)} (${ownRojo})`);
   } else {
     await fetchRojo({ platform: "windows-x86_64", out: path.join(src, "bin", "rojo"), cache: path.join(WORK, "rojo"), log: (l) => console.log(`${p} ${l}`) });
   }
