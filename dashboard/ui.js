@@ -97,6 +97,7 @@ const ICONS = {
   // each error"): see PROBLEMS.
   signedOut: 'M8 2.8a2.3 2.3 0 1 1 0 4.6 2.3 2.3 0 0 1 0-4.6zM3.5 13.5c.5-2.4 2.3-3.8 4.5-3.8s4 1.4 4.5 3.8M2.5 2.5l11 11',
   pluginOld: 'M2.5 7h2.1a1.3 1.3 0 1 1 2.6 0h2.1v6.5H2.5zM12.5 13.5V3M10.5 5l2-2 2 2',
+  pluginStopped: 'M2.5 7h2.1a1.3 1.3 0 1 1 2.6 0h2.1v6.5H2.5zM11.5 4v6M14 4v6',
   mcpOff: 'M6 2.5v3M10 2.5v3M4.5 5.5h7v2.5a3.5 3.5 0 0 1-7 0zM8 11.5v2.5M2.5 2.5l11 11',
   linkBroken: 'M6.5 9.5 4.8 11.2a2 2 0 0 1-2.8-2.8L3.7 6.7M9.5 6.5l1.7-1.7a2 2 0 0 1 2.8 2.8l-1.7 1.7M6 2.5V4M2.5 6H4M10 13.5V12M13.5 10H12',
   copiesOff: 'M6 2h4M6.5 2v4L3 13h10L9.5 6V2M2.5 2.5l11 11',
@@ -145,6 +146,9 @@ export const PROBLEMS = {
   rojoFailed: { level: 'critical', icon: 'folderX', label: 'Rojo failed', todo: 'Rojo failed' },
   folderMissing: { level: 'critical', icon: 'folderOff', label: 'Folder missing', todo: 'Folder missing' },
   pluginOld: { level: 'needs', icon: 'pluginOld', label: 'Old plugin', todo: 'Restart Studio to update' },
+  // The plugin is installed but died in that window (the swap loop ran it out of memory, 2026-12-08): nothing syncs
+  // there until the window restarts.
+  pluginNotLoaded: { level: 'critical', icon: 'pluginStopped', label: 'Plugin stopped', todo: 'Restart this window' },
   syncNeeded: { level: 'needs', icon: 'sync', label: 'Sync needed', todo: 'Sync needed' },
   syncRetrying: { level: 'needs', icon: 'sync', label: 'Sync retrying', todo: 'Sync needed' },
   copyNotAnswering: { level: 'fixing', icon: 'notAnswering', label: 'Not answering' },

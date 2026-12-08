@@ -299,6 +299,8 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
                 lib.choiceSub(ch) ? h('div', { class: 'csub' }, lib.choiceSub(ch)) : null),
               ch.holds
                 ? h('button', { class: 'btn small', disabled, onclick: () => trySync({ action: 'disconnect' }, null) }, 'Disconnect')
+                // Its plugin stopped (pluginNotLoaded): Move here can't sync it, Restart brings the plugin back.
+                : ch.stopped ? h('button', { class: 'btn small', disabled, onclick: () => void restartWindow(ch.id) }, 'Restart')
                 // The window a dropped sync was in: Reconnect (the panel has no card at the top to hold it any more).
                 : h('button', { class: 'btn small', disabled, onclick: () => trySync({ action: 'move', target_studio_id: ch.id }, ch) }, p.syncDown?.studioId === ch.id ? 'Reconnect' : 'Move here')),
           ]),

@@ -1188,3 +1188,22 @@ test('one row per restart, cleared the moment its new window connects (the user 
   assert.match(src, /\(data\.restarting \?\? \[\]\)\.some\(\(\/\*\* @type \{\*\} \*\/ r\) => r\.id === sel\.id\)/, 'the next poll keeps a restart panel open');
   assert.match(src, /sel\?\.id === id && panelEl\.childElementCount\) \{ dismissSel\(\)/, 'a click on the selected row closes only a panel that shows');
 });
+
+test('plugin stopped (the user 2026-12-08 "this doesnt work": Move here said "Plugin not installed" for a window whose plugin died): red "Plugin stopped", Restart, never Install', async () => {
+  const { PROBLEMS, describeError } = await import('../dashboard/ui.js');
+  assert.deepEqual([PROBLEMS.pluginNotLoaded.level, PROBLEMS.pluginNotLoaded.label, PROBLEMS.pluginNotLoaded.todo], ['critical', 'Plugin stopped', 'Restart this window']);
+  const text = 'The plugin stopped in this window. Restart it to sync.';
+  const dead = { id: 'win:q4', status: 'idle', pluginProblem: { reason: 'pluginNotLoaded', text }, health: { reason: 'pluginNotLoaded', text, fix: 'restart' } };
+  const st = D.windowStatus(dead, { now: NOW });
+  assert.deepEqual([st.word, st.key, st.tone], ['Plugin stopped', 'pluginNotLoaded', 'crit']);
+  assert.deepEqual(D.windowStatus({ ...dead, health: null }, { now: NOW }).key, 'pluginNotLoaded', 'from pluginProblem alone too');
+  // The Synced window list says why before anyone presses; the row's button is Restart (projectPanel.js).
+  const map = { machines: [{ id: 'win', label: 'MIA' }], studios: [{ ...dead, machine: 'win' }], rojo: [] };
+  const picked = D.syncChoices({ holder: null, windows: [{ target_studio_id: 'win:q4', machine: 'win', name: 'q4 sprint', kind: 'user', allowed: true, compatible: true, placeMatches: true }] }, map, () => 'MIA');
+  assert.equal(picked.choices[0].stopped, true);
+  assert.equal(D.choiceSub(picked.choices[0]), 'plugin stopped');
+  // The gateway's answer reads as its sentence and a Restart, never "Plugin not installed" / Install.
+  const err = describeError({ status: 409, body: { ok: false, error: text, reason: 'pluginRestart', refused: true } });
+  assert.notEqual(err.action, 'install');
+  assert.doesNotMatch(err.text, /not installed/i);
+});

@@ -1008,7 +1008,7 @@ export const ROJO_PLUGIN_NOT_LOADED = true;
 /**
  * The sentence for ROJO_PLUGIN_NOT_LOADED.
  */
-export const ROJO_PLUGIN_NOT_LOADED_TEXT = "The plugin isn't loaded in this window. Restart the window to sync it.";
+export const ROJO_PLUGIN_NOT_LOADED_TEXT = 'The plugin stopped in this window. Restart it to sync.';
 
 /**
  * Another machine's plugin gets only the panel's routes on the plugin API.
