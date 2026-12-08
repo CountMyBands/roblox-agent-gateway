@@ -35,7 +35,7 @@ import { createStudioMcpResolver } from '../machines/studioMcpPath.js';
 import { Router } from './router.js';
 import { startServer } from './server.js';
 import { stopStep } from './stopStep.js';
-import { apiRouter } from './api.js';
+import { apiRouter, signInShown } from './api.js';
 import { createAuth, loadAdminToken } from './auth.js';
 import { createMachineRegistry } from '../machines/registry.js';
 import { formerIdsOf } from '../machines/machineId.js';
@@ -502,13 +502,18 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       id: s.target_studio_id, machine: s.machine, notAnswering: s.health?.state !== 'ok', testCopy: Boolean(s.testCopy),
       pluginProblem: rojo.api.pluginProblem?.(s.target_studio_id) ?? null, relay: transfer.studioRelaySummary(s.target_studio_id),
     })),
-    machines: () => [...router.backends.values()].map((b) => {
-      const off = signIn.studioMcp?.problem(b.id) ?? null;
-      return {
-        id: b.id, label: b.label, enabled: b.enabled, connected: b.state === 'connected',
-        mcpOff: off ? { text: off } : null, copies: L.copyStreaks?.alertOf(b.id) ?? null, protocol: devices.protocolRefusedOf?.(b.id) ?? null,
-      };
-    }),
+    machines: () => {
+      const signedIn = signIn.watch.summary();
+      return [...router.backends.values()].map((b) => {
+        const off = signIn.studioMcp?.alertOf?.(b.id) ?? null;
+        // The same sign-in Devices shows (api.js signInShown): 'signed_out' only while the link is up with a Studio open there.
+        const signedOut = signInShown(b.state, signedIn[b.id]) === 'signed_out' ? { since: signedIn[b.id]?.since ?? null } : null;
+        return {
+          id: b.id, label: b.label, enabled: b.enabled, connected: b.state === 'connected', signedOut,
+          mcpOff: off ? { text: off.text, cause: off.why ?? null, since: off.since ?? null } : null, copies: L.copyStreaks?.alertOf(b.id) ?? null, protocol: devices.protocolRefusedOf?.(b.id) ?? null,
+        };
+      });
+    },
   });
 
   // machines.staleLinkRestart: a machine whose Studio updated under its link ("Client proxy is out of date") takes no

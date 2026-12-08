@@ -117,8 +117,15 @@ Add a machine's routes answer a refusal as one plain line the window shows as is
                                  // studioMcpOff: SIGN_IN_STUDIO_MCP_OFF (cause: why the gateway did not turn it on); copiesNotConnecting: TEST_COPIES_NOT_CONNECTING_AFTER (cause: the likely one)
                linkRefresh,      // {card, word, rest, since, waitingFor: [string]}|null: Studio updated under its link ("Client proxy is out of date"), which restarts by
                                  // itself once nothing runs there (machines.staleLinkRestart); grey, nothing for the user to do. null while fine or down
-               health,           // Health|null (features/deviceHealth): its worst problem. reason 'mcpDisconnected' (the gateway can't reach it) | 'relayMisconfigured'
-                                 // (the hub refused its app's device protocol; fix 'updateApp') | 'mcpOff' (Studio's MCP server off for the signed-in account; fix 'turnOnMcp') | 'copiesNotConnecting'
+               health,           // Health|null (features/deviceHealth): its worst problem. reason 'relayMisconfigured' (the hub refused its app's device protocol, why its
+                                 // link is down; fix 'updateApp') | 'mcpDisconnected' (the gateway can't reach it) | 'signedOut' (fix 'recheckSignIn') | 'mcpOff' (Studio's
+                                 // MCP server off for the signed-in account; fix 'turnOnMcp') | 'copiesNotConnecting' (fix 'activity'); text ends ": <cause>" when there is one
+               problems: [{ key, since, text, cause, fix }],   // everything Devices shows for it, worst first, in that same order ([] when fine or turned off);
+                                 // one list from health, alerts and sign-in, so the dashboard merges nothing. key: a health reason above; since: ISO, when its own
+                                 // feature says it started (else when health first saw it), or null; text: the gateway's sentence; cause: why, or null; fix: as Health.
+                                 // signedOut only while the link is up with a Studio open there (HEALTH_STATUS_SIGNED_OUT; the sign-in watch logs it, health doesn't).
+                                 // While the link is down only relayMisconfigured and mcpDisconnected (HEALTH_STATUS_DOWN_SHOWS_ONLY_LINK); state, reason and
+                                 // downReason say which kind of down (offline, connecting, pair again)
                projects: [{ key, name, rojo: [project], studios: [target_studio_id], testCopies: [{ target, purpose, state }] }] }],
   links:   [{ machineId, transport: 'thisPC'|'ssh', state: 'inUse'|'standby'|'offline' }],
   studios: [{ id, machine, name, place: {id, universeId, name}|null, project, kind: 'user'|'testCopy'|'reference', purpose?, status, inUse, heldBy, rojo, openedAt, lastCallAt, lastAgentCallAt, pluginRestart?, pluginProblem?, playMode? }],   // lastAgentCallAt: an agent's last tool call in it (the gateway's own probes don't count);
@@ -128,8 +135,9 @@ Add a machine's routes answer a refusal as one plain line the window shows as is
                                  // pluginProblem: {reason: 'oldPlugin', text} while its plugin was refused for no machine secret (ROJO_PLUGIN_OLD_WINDOW_SEEN_MS): offer Restart
                                  // health: Health|null, its worst problem. reason 'mcpDisconnected' (Studio's MCP stopped answering it; fix 'restart') | 'pluginOld' (fix 'restart')
                                  // | 'relayMisconfigured' (its copy relay check fell back to the inline path; text names the setting; fix null)
-                                 // Health = { reason, text, fix: 'restart'|'updateApp'|'turnOnMcp'|null, since (ISO), also: [reason] } (fix 'restart' = POST /studio-action {action: 'restart'};
-                                 // 'updateApp' = POST /machines/:id/app-update; 'turnOnMcp' = POST /machines/:id/studio-mcp {on: true});
+                                 // Health = { reason, text, fix: 'restart'|'updateApp'|'turnOnMcp'|'recheckSignIn'|'activity'|null, since (ISO), also: [reason] } (fix 'restart' = POST /studio-action {action: 'restart'};
+                                 // 'updateApp' = POST /machines/:id/app-update; 'turnOnMcp' = POST /machines/:id/studio-mcp {on: true};
+                                 // 'recheckSignIn' = POST /machines/:id/sign-in/check; 'activity' = Activity for that machine, to see what failed there);
                                  // each reason is written to Activity (type 'health') once when it starts and once when it clears (HEALTH_STATUS_CHECK_EVERY_MS)
   testCopies: [ListedCopy],   // features/testCopies/README.md: purpose, state, placeId, project, ..., plus closesAt (lastUsedAt + testCopies.idleCloseMinutes, the copy's machine's value, while open); never a reference copy
   referenceCopies: [ListedCopy],   // the reference copies (kind 'reference', reference: the file's name), same fields; their windows are studios rows of kind 'reference'

@@ -378,6 +378,8 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
         linkRefresh: b.state === 'connected' ? features.staleLinks?.noteOf?.(b.id) ?? null : null,
         // Its worst problem and the fix (features/deviceHealth): {reason, text, fix, since, also}, or null.
         health: health?.machineOf(b.id) ?? null,
+        // Everything Devices shows for it, worst first (features/deviceHealth: health, alerts and sign-in in one list).
+        problems: health?.problemsOf?.(b.id) ?? [],
         projects: [...groups.values()],
       };
     });
