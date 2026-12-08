@@ -185,13 +185,24 @@ export function createPluginUpdates(o) {
    * when the gateway can name it. Answers what the plugin is told: update
    * (out of date), swap (the build to swap in by itself: a plugin with the loader, ROJO_GATEWAY_PLUGIN_SWAP), restart
    * (the new copy is on the machine; this window must restart to load it) and the text.
-   * @param {{machine: string|null, fullId: string|null, version: *, build: *, swap?: *, swapFailed?: *}} r  swap: the
-   *   plugin's loader version (absent: a plugin from before it); swapFailed: a build it tried to swap in and could not
+   * @param {{machine: string|null, fullId: string|null, version: *, build: *, swap?: *, swapFailed?: *, oldId?: string}} r  swap: the
+   *   plugin's loader version (absent: a plugin from before it); swapFailed: a build it tried to swap in and could not;
+   *   oldId: the machine's old id, which the plugin still says (pluginApi's named)
    * @returns {{update: boolean, swap?: string, restart?: true, message?: string}}
    */
-  function seen({ machine, fullId, version, build: reported, swap, swapFailed }) {
+  function seen({ machine, fullId, version, build: reported, swap, swapFailed, oldId }) {
     if (!outdated({ version, build: reported })) {
       if (fullId) { windows.delete(fullId); fresh.add(fullId); }
+      if (oldId) {
+        // It still says its machine's old id (MACHINES_RENAME_REINSTALLS_PLUGIN): the id is the one its Studio loaded at
+        // start, and a swap keeps it (Loader.lua's MACHINE_KEYS), so swapping can never change it; telling it to swap
+        // looped every report, each swap dropping the window's Rojo sync. Only the copy on disk carries the new id, for
+        // Studio's next start; the secret already names the machine, so nothing else needs the new id now.
+        if (machine && ROJO_GATEWAY_PLUGIN_AUTO_UPDATE && ROJO_PLUGIN_MANAGED && full() && build() && router?.backends?.has?.(machine) && !current(machine)) {
+          autoInstall(machine, { version: Number(version) || 0, build: `old id ${oldId}` });
+        }
+        return { update: false };
+      }
       // Its machine has the current copy (installed by hand, say): nothing to install there.
       if (machine && !current(machine) && typeof reported === 'string' && reported && reported === build() && router?.backends?.has?.(machine)) recordInstall(machine);
       return { update: false };

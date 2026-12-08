@@ -571,12 +571,15 @@ export const MACHINES_RENAME_CLIENT_FILES = Object.freeze(['~/.rag/client.json']
 
 /**
  * A renamed machine's Studio plugin is installed again with its new id, once: the rename forgets the machine's plugin
- * install record (ROJO_GATEWAY_PLUGIN_UPDATES_FILE), so the plugin auto-update installs a fresh copy there, and a plugin
- * that still reports the old id is out of date, so its window swaps in (or restarts on) the new copy. After that it
- * reports the new id; nothing keeps the old id as a name.
+ * install record (ROJO_GATEWAY_PLUGIN_UPDATES_FILE), and a plugin that still reports the old id gets a fresh copy
+ * installed there. Its window keeps the id it started with (a swap carries the install's id over, Loader.lua) until
+ * Studio's next start, so the old id alone never makes it out of date; its secret already names the machine. After that
+ * start it reports the new id; nothing keeps the old id as a name.
  *
  * Why: the plugin's machine id is written into its file at install (GatewayConfig.MACHINE), so without a new install it
  *   would say the old id forever, a lasting alias (orchestrator 2026-12-08: "only as a one-time migration, not a lasting alias").
+ *   Counting the old id as out of date told every open window to swap on every report, forever (2026-12-08 after the
+ *   rename: each swap dropped the window's Rojo sync and reran its place's auto-connect).
  * Applies to: the start's rename step, the Studio plugin's report
  */
 export const MACHINES_RENAME_REINSTALLS_PLUGIN = true;

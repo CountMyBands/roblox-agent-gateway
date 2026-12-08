@@ -393,18 +393,29 @@ test('restart: observe mode ends nothing', async () => {
   assert.equal(s.hosts.get('win').processes.has(pid), true);
 });
 
-test('MACHINES_RENAME_REINSTALLS_PLUGIN: a plugin still saying its machine\'s old id is out of date once, swaps in the copy with the new id, then reports the new id', async () => {
+// 2026-12-08: after a rename every open window on the hub was told to swap on every report (a swap keeps the id the
+// window started with), so each one dropped its Rojo sync every few seconds.
+test('MACHINES_RENAME_REINSTALLS_PLUGIN: a plugin still saying its machine\'s old id gets the new copy installed, is never told to swap for it, and reports the new id after its next start', async () => {
   const w = await createRojoWorld({});
   w.router.backends.get('win').machine.formerIds = [{ id: 'old_pc', at: new Date(0).toISOString() }];
   w.studios.add('win:mine', { name: 'A Game', placeId: 555 });
   // The old copy: the current build, but the old id written into it.
   const before = report(w, { machine: 'old_pc', studioId: 'win:mine', session: 's1', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, pluginBuild: BUILD, swap: 1 });
-  assert.deepEqual({ update: before.update, swap: before.swap }, { update: true, swap: BUILD }, 'told to swap in the new copy');
+  assert.deepEqual({ update: before.update, swap: before.swap }, { update: false, swap: undefined }, 'a swap could not change its id');
   // As the plugin port sends it: pinned by its secret to the new id, the old id the plugin said kept as claimed.
   w.studios.add('win:other', { name: 'B Game', placeId: 556 });
-  const pinned = report(w, { machine: 'win', claimed: 'old_pc', studioId: 'win:other', session: 's2', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, pluginBuild: BUILD, swap: 1 });
-  assert.deepEqual({ update: pinned.update, swap: pinned.swap }, { update: true, swap: BUILD }, 'pinned too: told to swap in the new copy');
+  const installs = () => decisionsOf(w, 'ROJO_GATEWAY_PLUGIN_AUTO_UPDATE').length;
+  const installed = installs();
+  for (let i = 0; i < 3; i++) {
+    const pinned = report(w, { machine: 'win', claimed: 'old_pc', studioId: 'win:other', session: 's2', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, pluginBuild: BUILD, swap: 1 });
+    assert.deepEqual({ update: pinned.update, swap: pinned.swap, restart: pinned.restart }, { update: false, swap: undefined, restart: undefined }, 'pinned: every report, no swap and no restart');
+    await w.feature.updates.settle();
+  }
+  assert.equal(installs(), installed + 1, 'the copy with the new id is installed on its machine, once');
   assert.equal(report(w, { machine: 'win', claimed: 'win', studioId: 'win:other', session: 's2', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, pluginBuild: BUILD, swap: 1 }).update, false, 'its own id: nothing to do');
+  // An old build with the old id still swaps in the new build, once; after that the old id alone asks nothing.
+  const stale = report(w, { machine: 'win', claimed: 'old_pc', studioId: 'win:other', session: 's2', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, pluginBuild: 'older', swap: 1 });
+  assert.equal(stale.swap, BUILD);
   await w.feature.updates.settle();
   // The new copy says the new id: nothing more to do, and the old id is not needed again.
   const after = report(w, { machine: 'win', studioId: 'win:mine', session: 's1', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, pluginBuild: BUILD, swap: 1 });
