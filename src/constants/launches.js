@@ -971,6 +971,21 @@ export const STUDIO_USER_RESTART_ANSWER_MS = 3000;
 export const STUDIO_USER_RESTART_SHOW_FAILED_MS = 600_000;
 
 /**
+ * A user's restart is done once the machine's Studio list shows a new window (first listed after the click, not a
+ * test copy, not the closed one) on the same place or file: its name carries the place id, or is the place's name, or
+ * is the file's name. Its "Restarting…" or "Didn't reopen" row goes at that list, whether or not the launch matched
+ * that window itself.
+ *
+ * Why: the row cleared only when the launch's own record connected (launcher.openedAs). A launch that could not tell
+ *   the new window was its own (a Windows PC over SSH lists a window by its place's name alone, and the place read can
+ *   fail while the window loads) gave up after STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, and a failed row ignored the window
+ *   connecting after that: up to about 13 minutes of "Restarting" for a window already open.
+ * Learned from: 2026-12-08 (UX, an Second PC restart)
+ * Applies to: GET /api/devices-map (restarting)
+ */
+export const STUDIO_USER_RESTART_CLEARS_ON_LIST = true;
+
+/**
  * What the dashboard's window buttons (Save, Restart, Stop) say back, and what Activity records as the user's.
  *
  * Why: these are the user's own clicks on a Studio window or test copy (userActions.js), so the answer names the window and says plainly what happened or why not; {name} is the window, {error} the reason.

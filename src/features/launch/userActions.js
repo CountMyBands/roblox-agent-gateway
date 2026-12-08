@@ -26,7 +26,11 @@
 // publish checks it here.
 import { fill } from '../../core/text.js';
 import { baseName } from '../../machines/placeHost.js';
-import { STUDIO_USER_ACTION_TEXTS, STUDIO_USER_RESTART_ANSWER_MS, STUDIO_USER_RESTART_SHOW_FAILED_MS, STUDIO_USER_RESTART_START_PAGE, STUDIO_LAUNCH_CONNECT_TIMEOUT_MS } from '../../constants/launches.js';
+import { STUDIO_USER_ACTION_TEXTS, STUDIO_USER_RESTART_ANSWER_MS, STUDIO_USER_RESTART_CLEARS_ON_LIST, STUDIO_USER_RESTART_SHOW_FAILED_MS, STUDIO_USER_RESTART_START_PAGE, STUDIO_LAUNCH_CONNECT_TIMEOUT_MS } from '../../constants/launches.js';
+import { placeIdInName } from './studios.js';
+
+/** A window's listed name without its "(placeId: N)", for comparing. @param {string|null|undefined} name */
+const bareName = (name) => String(name ?? '').replace(/\s*\(placeId:\s*\d+\)\s*$/i, '').trim().toLowerCase();
 
 /**
  * @typedef {{ok: boolean, message?: string, error?: string, target_studio_id?: string|null, unsaved_work?: string, version?: number|null, technical?: string, busy?: boolean}} ActionResult
@@ -78,9 +82,12 @@ export function createUserActions({ activity, studios, launcher, closer, restart
    * The user's restarts still reopening, by the closed window's id, until the reopened window connects; one that
    * didn't come back keeps its reason (error) for STUDIO_USER_RESTART_SHOW_FAILED_MS. key: machine and place, as the
    * launcher keys the reopen.
-   * @type {Map<string, {id: string, machine: string, name: string, key: string, since: number, error: string|null, failedAt: number|null}>}
+   * place: what it reopens (null: the Start Page).
+   * @type {Map<string, {id: string, machine: string, name: string, key: string, place: {place_id: number}|{file: string}|null, since: number, error: string|null, failedAt: number|null}>}
    */
   const reopening = new Map();
+  /** fullId → when a Studio list first showed it (STUDIO_USER_RESTART_CLEARS_ON_LIST). @type {Map<string, number>} */
+  const firstListed = new Map();
   /** @param {string} machine @param {*} place */
   const reopenKey = (machine, place) => (place?.file ? `${machine}|file:${place.file}` : `${machine}|place:${place?.place_id}`);
   /** A reopen that did not come back: recorded once, kept with its reason. @param {string} id @param {string} error */
@@ -225,7 +232,7 @@ export function createUserActions({ activity, studios, launcher, closer, restart
     }
     // The normal launch path: the gap between launches, sign-in checks and warm-up all hold. Its connection is not
     // waited for, and the click is answered after STUDIO_USER_RESTART_ANSWER_MS at most: Devices shows the reopen.
-    reopening.set(id, { id, machine, name: named.get(id) ?? nameOf(id), key: reopenKey(machine, place), since: now(), error: null, failedAt: null });
+    reopening.set(id, { id, machine, name: named.get(id) ?? nameOf(id), key: reopenKey(machine, place), place, since: now(), error: null, failedAt: null });
     const opening = launcher.open({ machine, ...place, wait_seconds: 0 }, { byUser: !agentsWindow }).then((again) => {
       const ok = Boolean(again.ok) || again.status === 'starting';
       if (ok && held.length) carryOnReopen({ fromId: id, machine, place, held, targetStudioId: /** @type {*} */ (again).target_studio_id ?? null });
@@ -255,7 +262,7 @@ export function createUserActions({ activity, studios, launcher, closer, restart
       record(id, message, false, closed.technical);
       return { ok: false, error: message, ...(closed.technical ? { technical: closed.technical } : {}) };
     }
-    reopening.set(id, { id, machine, name: named.get(id) ?? nameOf(id), key: `${machine}|startPage`, since: now(), error: null, failedAt: null });
+    reopening.set(id, { id, machine, name: named.get(id) ?? nameOf(id), key: `${machine}|startPage`, place: null, since: now(), error: null, failedAt: null });
     const opening = launcher.openStartPage(machine, { byUser: !agentsWindow }).then((again) => {
       if (again.ok) reopening.delete(id); // the Start Page window shows by itself once Studio connects
       else reopenFailed(id, again.message);
@@ -291,6 +298,31 @@ export function createUserActions({ activity, studios, launcher, closer, restart
     reopened(machine, place) {
       const key = reopenKey(machine, place);
       for (const [id, r] of reopening) if (r.key === key && !r.error) reopening.delete(id);
+    },
+
+    /**
+     * STUDIO_USER_RESTART_CLEARS_ON_LIST: every Studio list of a machine (the router's noteListed). A restart there is
+     * done once a window first listed after its click, not a test copy and not the closed one, shows its place or file;
+     * a "Didn't reopen" row goes too, as the window did come back.
+     * @param {string} machine @param {{id: string, name?: string|null}[]} list
+     */
+    listed(machine, list) {
+      if (!STUDIO_USER_RESTART_CLEARS_ON_LIST) return;
+      const t = now();
+      const ids = new Set(list.map((s) => `${machine}:${s.id}`));
+      for (const fullId of ids) if (!firstListed.has(fullId)) firstListed.set(fullId, t);
+      for (const fullId of [...firstListed.keys()]) if (fullId.startsWith(`${machine}:`) && !ids.has(fullId)) firstListed.delete(fullId);
+      for (const [id, r] of reopening) {
+        if (r.machine !== machine || !r.place) continue;
+        const place = r.place;
+        const back = list.find((s) => {
+          const fullId = `${machine}:${s.id}`;
+          if (fullId === id || (firstListed.get(fullId) ?? 0) <= r.since || testCopies()?.testCopyOf(fullId)) return false;
+          if ('file' in place) return bareName(s.name) === baseName(place.file).toLowerCase();
+          return placeIdInName(s.name) === place.place_id || (Boolean(bareName(s.name)) && bareName(s.name) === bareName(r.name));
+        });
+        if (back) reopening.delete(id);
+      }
     },
 
     /**
