@@ -992,30 +992,11 @@ export const ROJO_PLUGIN_SECRET_PREFIX = 'rojo:plugin:';
 /**
  * Plugin secrets kept per machine.
  *
- * Why: A new install writes a new secret; the one before stays valid so the Studios still running the earlier copy keep working until they restart. Older ones are dropped.
+ * Why: A new install writes a new secret; the one before stays valid so the Studios still running the earlier copy keep working until they restart. Older ones are dropped, but only once no open Studio on that machine may still use them: each request names its window, and a secret beyond the count lives exactly while a listed window proves it, or while a listed window has not yet said which it uses (no time window; a Studio that swaps builds in, ROJO_GATEWAY_PLUGIN_SWAP, keeps the secret it started with).
  * v2: none
  * Applies to: Projects
  */
 export const ROJO_PLUGIN_SECRETS_PER_MACHINE = 2;
-
-/**
- * A plugin secret used within this many hours is never dropped, whatever ROJO_PLUGIN_SECRETS_PER_MACHINE says (h).
- *
- * Why: A Studio that swaps in new builds (ROJO_GATEWAY_PLUGIN_SWAP) stays open across many installs and keeps the secret of the copy it started with; dropping the oldest secrets by issue time alone would refuse it after two more installs. Each secret's time is refreshed when it is used (at most every ROJO_PLUGIN_SECRET_TOUCH_MINUTES), so only the secrets of copies nothing has used for a day go, and only beyond the per-machine count.
- * v2: none
- * Learned from: 2026-12-07 plugin self-update: a long-open Studio would be refused after the second gateway update
- * Applies to: Projects
- */
-export const ROJO_PLUGIN_SECRET_IN_USE_HOURS = 24;
-
-/**
- * How often a plugin secret in use has its time refreshed in the secret store (min).
- *
- * Why: Every plugin request (a report every few seconds) proves its secret; writing the store on each would be needless work for the OS keychain. Once an hour per secret keeps ROJO_PLUGIN_SECRET_IN_USE_HOURS true with a wide margin.
- * v2: none
- * Applies to: Projects
- */
-export const ROJO_PLUGIN_SECRET_TOUCH_MINUTES = 60;
 
 /**
  * The plugin API answers only requests carrying a valid machine secret.

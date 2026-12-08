@@ -23,12 +23,12 @@ import {
   CONFIG_MODULE, PLUGIN_BUILD, PLUGIN_BUILD_INFO, PLUGIN_DIR, buildId, configSource, configSpan, modelHash, pluginModel, readBuild, sourceHash, swapModel,
 } from '../src/features/rojo/plugin/model.js';
 import { connectScript } from '../src/features/rojo/luau.js';
-import { mockMachine, startGateway } from './helpers.mjs';
+import { mockMachine, startGateway, waitFor } from './helpers.mjs';
 import {
   ROJO_GATEWAY_PLUGIN_AUTOMATION_VERSION, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_FOLDER,
   ROJO_GATEWAY_PLUGIN_NAME, ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES, ROJO_GATEWAY_PLUGIN_VERSION, ROJO_PLUGIN_LEGACY_FOLDER, ROJO_PLUGIN_MANAGED,
   ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY_PANEL_TEXT, ROJO_GATEWAY_PLUGIN_UNLISTED_GRACE_MS, ROJO_GATEWAY_PLUGIN_UNLISTED_PANEL_TEXT,
-  ROJO_PLUGIN_SECRET_HEADER, ROJO_PLUGIN_SECRET_PREFIX, ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_TRIES, ROJO_GATEWAY_PLUGIN_RESTART_TEXT, ROJO_PLUGIN_SECRET_IN_USE_HOURS,
+  ROJO_PLUGIN_SECRET_HEADER, ROJO_PLUGIN_SECRET_PREFIX, ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_TRIES, ROJO_GATEWAY_PLUGIN_RESTART_TEXT,
   ROJO_PLUGIN_COPY_SYNC_AUTOMATION_VERSION,
 } from '../src/constants/rojo.js';
 
@@ -370,24 +370,31 @@ test('the install writes one file for this PC with its own secret (kept only has
     assert.equal(await w.secrets.get(names[0]), 'win');
     assert.doesNotMatch(JSON.stringify(w.activity.list()), new RegExp(secret));
 
-    // Reinstalling: the copies before keep working while a Studio still uses them (ROJO_PLUGIN_SECRET_IN_USE_HOURS: a
-    // Studio that swaps new builds in keeps the secret it started with); beyond ROJO_PLUGIN_SECRETS_PER_MACHINE, one
-    // nothing used for a day goes.
-    const second = /SECRET = "([0-9a-f]{64})"/.exec(configOf(fs.readFileSync((await w.feature.api.installPlugin()).installed, 'utf8')))[1];
+    // Reinstalling: beyond ROJO_PLUGIN_SECRETS_PER_MACHINE the oldest goes, but never while an open Studio may still
+    // use it (no clock: a Studio that swaps builds in keeps the secret it started with for as long as it is open).
+    w.studios.add('win:long', { name: 'Hollow Game', placeId: 555 });
+    assert.equal(await store.machineOf(secret, 'win:long'), 'win', 'the long-open window proves the first secret');
+    const secretOf = (/** @type {*} */ out) => /SECRET = "([0-9a-f]{64})"/.exec(configOf(fs.readFileSync(out.installed, 'utf8')))[1];
     w.clock.advance(1000);
-    await w.feature.api.installPlugin();
+    const second = secretOf(await w.feature.api.installPlugin());
+    w.clock.advance(1000);
+    const third = secretOf(await w.feature.api.installPlugin());
+    assert.equal((await w.secrets.names(ROJO_PLUGIN_SECRET_PREFIX)).length, 3, 'one beyond the count, kept for the open window');
+    assert.equal(await store.machineOf(secret, 'win:long'), 'win', 'still in use: kept');
     assert.equal(await store.machineOf(second), 'win');
-    assert.equal(await store.machineOf(secret), 'win', 'used within the day: kept');
-    assert.equal((await w.secrets.names(ROJO_PLUGIN_SECRET_PREFIX)).length, 3);
-    // A day on, a Studio on the second copy still reports (its time is refreshed); nothing used the first.
-    const HOUR = 60 * 60 * 1000;
-    w.clock.advance((ROJO_PLUGIN_SECRET_IN_USE_HOURS - 1) * HOUR);
-    assert.equal(await store.machineOf(second), 'win');
-    w.clock.advance(2 * HOUR);
-    await w.feature.api.installPlugin();
-    assert.equal(await store.machineOf(second), 'win', 'in use: kept beyond the count');
-    assert.equal(await store.machineOf(secret), null, 'unused for a day and beyond the count: gone');
-    assert.equal((await w.secrets.names(ROJO_PLUGIN_SECRET_PREFIX)).length, 2);
+    // A new window has not said which secret it uses yet: nothing beyond the count goes while that is unknown.
+    w.studios.add('win:fresh', { name: 'Prairie Fort', placeId: 777 });
+    w.studios.windows.delete('win:long');
+    w.clock.advance(1000);
+    const fourth = secretOf(await w.feature.api.installPlugin());
+    assert.equal((await w.secrets.names(ROJO_PLUGIN_SECRET_PREFIX)).length, 4, 'a window not heard from yet may use any of them');
+    // It proves the newest one: the others beyond the count go at once, with no wait.
+    assert.equal(await store.machineOf(fourth, 'win:fresh'), 'win');
+    await waitFor(async () => (await w.secrets.names(ROJO_PLUGIN_SECRET_PREFIX)).length === 2, 5000, 'the unused secrets to go');
+    assert.equal(await store.machineOf(secret), null, 'its window closed: gone');
+    assert.equal(await store.machineOf(second), null, 'beyond the count and nothing uses it: gone');
+    assert.equal(await store.machineOf(third), 'win', 'the copy before stays (ROJO_PLUGIN_SECRETS_PER_MACHINE)');
+    assert.equal(await store.machineOf(fourth), 'win');
     assert.equal(await store.machineOf('ab'.repeat(32)), null);
     assert.equal(await store.machineOf(undefined), null);
 
