@@ -571,10 +571,8 @@ export function createFeature(ctx) {
     if (args.check_only !== true) {
       if (!key) {
         if (!pending.length) return textResult('Nothing to paste: no pending copies on the gateway. Run copy_instance on the source Studio first.', true);
-        const newest = pending[pending.length - 1];
-        const machine = machineOf(destination);
-        key = newest.key;
-        activity.decide({ constant: 'transfer.TRANSFER_PASTE_NEWEST_WHEN_NO_KEY', action: 'other', machine, studio: destination, summary: `paste_instance on ${destination} named no key; pasting the newest copy, ${key}${newest.name ? ` (${newest.name})` : ''}`, detail: { key, name: newest.name } });
+        // Never a guess: the newest copy may be another agent's.
+        return json({ ok: false, error: 'paste_instance needs key: the key copy_instance gave you. Nothing was pasted. The copies waiting are listed in pending; another agent may have made some of them.', pending: pending.map(pendingRow) }, true);
       }
       if (!isKey(key) || !store.get(key)) return json({ ok: false, error: `No pending copy with key '${key}' (already pasted, expired, or never copied).`, pending: pending.map(pendingRow) }, true);
     }
@@ -655,7 +653,7 @@ export function createFeature(ctx) {
           type: 'object',
           properties: {
             target_studio_id: { type: 'string', description: 'The destination Studio, machine-prefixed.' },
-            key: { type: 'string', description: 'From copy_instance. Default: the latest pending copy.' },
+            key: { type: 'string', description: 'From copy_instance. Required to paste; check_only: true lists the pending keys.' },
             destination_parent: { type: 'string', description: `DataModel path to paste under. Default: ${TRANSFER_PASTE_DEFAULT_PARENT}.` },
             keep: { type: 'boolean', description: 'Keep the copy after pasting, e.g. to paste it into several Studios.' },
             check_only: { type: 'boolean', description: 'Only check this Studio and list pending copies; paste nothing.' },

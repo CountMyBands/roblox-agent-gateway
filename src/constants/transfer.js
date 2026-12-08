@@ -648,13 +648,3 @@ export const TRANSFER_PUBLIC_URL = null;
  */
 export const TRANSFER_ALLOW_TOGGLE_HTTP_ENABLED = true;
 
-/**
- * Paste the newest copy when no key is given.
- *
- * Why: Saves passing keys around; the newest copy may be another agent's.
- * Same for everyone: pasting the newest copy when no key is given is what every agent expects.
- * v2: server.js:1382-1386
- * Applies to: paste_instance
- * Was the rule transfer.paste.newestWhenNoKey (a setting until 2026-12-04).
- */
-export const TRANSFER_PASTE_NEWEST_WHEN_NO_KEY = true;
