@@ -9,7 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRojoWorld } from '../src/features/rojo/fakes.js';
 import { RojoLeases } from '../src/core/rojoLease.js';
-import { ROJO_CONNECT_CARRY_PLUGIN_WAIT_MS, ROJO_CONNECT_CARRY_RETRY_MS, ROJO_CONNECT_RELEASE_AFTER_GONE_MS, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_PLUGIN_MISSING_TEXT } from '../src/constants/rojo.js';
+import { ROJO_CONNECT_CARRY_PLUGIN_WAIT_MS, ROJO_CONNECT_CARRY_RETRY_MS, ROJO_CONNECT_RELEASE_AFTER_GONE_MS, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_PLUGIN_MISSING_TEXT, ROJO_PLUGIN_NOT_LOADED_TEXT } from '../src/constants/rojo.js';
 
 /** A world with the Hollow Game project and windows: Alex's own Studio, an open_place window and a test copy on win, one Studio on the Mac. */
 async function harbor(o = {}) {
@@ -324,4 +324,41 @@ test('ROJO_CONNECT_CARRY_PLUGIN_WAIT_MS: a reopened window whose gateway plugin 
   const last = w.decisions().filter((d) => d.constant === 'rojo.ROJO_CONNECT_CARRY_ON_RESTART');
   assert.equal(last.length, 2, 'one more Decision, not one per try');
   assert.match(last[1].summary, /^Could not carry the Rojo sync of 'Hollow Game'/);
+});
+
+test('ROJO_PLUGIN_NOT_LOADED: Move here into a window whose plugin is not running, on a machine it is installed on, says Restart, never Install, and says so at once next time', async () => {
+  const w = await harbor();
+  w.studios.add('win:dead', { name: 'Hollow Game', placeId: 555, plugin: 'missing' });
+  // No install on record there: the plugin may really be missing, so the answer stays Install.
+  const before = await w.feature.api.pick(w.id, { action: 'move', target_studio_id: 'win:dead' });
+  assert.equal(before.ok, false);
+  assert.ok(String(before.error).includes(ROJO_PLUGIN_MISSING_TEXT), before.error);
+  assert.equal(w.feature.api.pluginProblem('win:dead'), null);
+
+  w.feature.updates.recordInstall('win');
+  const out = await w.feature.api.pick(w.id, { action: 'move', target_studio_id: 'win:dead' });
+  assert.deepEqual([out.ok, out.error, out.reason, out.refused], [false, ROJO_PLUGIN_NOT_LOADED_TEXT, 'pluginRestart', true]);
+  assert.ok(String(out.technical).includes(ROJO_PLUGIN_MISSING_TEXT), 'the script\'s own words stay under Technical');
+  assert.equal(w.feature.leases.holderOf(w.id), null, 'nothing holds it');
+  assert.deepEqual(w.feature.api.pluginProblem('win:dead'), { reason: 'pluginNotLoaded', text: ROJO_PLUGIN_NOT_LOADED_TEXT }, 'Devices marks the window');
+  assert.equal(w.activity.list().filter((e) => /plugin isn't running in this window/.test(e.message ?? '')).length, 1);
+
+  // The next Move here is refused at once, with the same Restart.
+  w.studios.windows.get('win:dead').fail = 'must not run a script';
+  const again = await w.feature.api.pick(w.id, { action: 'move', target_studio_id: 'win:dead' });
+  assert.deepEqual([again.error, again.reason, again.refused], [ROJO_PLUGIN_NOT_LOADED_TEXT, 'pluginRestart', true]);
+  delete w.studios.windows.get('win:dead').fail;
+
+  // Agents get the same sentence, naming the window.
+  const agent = await w.call('rojo_connect', { target_studio_id: 'win:dead', project: 'Hollow Game' });
+  assert.equal(agent.value.error, `win:dead: ${ROJO_PLUGIN_NOT_LOADED_TEXT}`);
+
+  // Its plugin reports again: the mark goes, and Move here syncs.
+  w.clock.advance(1000);
+  w.studios.windows.get('win:dead').plugin = 'ok';
+  w.feature.sync.noteSyncing('win:dead', null, false);
+  assert.equal(w.feature.api.pluginProblem('win:dead'), null);
+  const moved = await w.feature.api.pick(w.id, { action: 'move', target_studio_id: 'win:dead' });
+  assert.equal(moved.ok, true, JSON.stringify(moved));
+  assert.equal(w.feature.leases.holderOf(w.id).studioId, 'win:dead');
 });

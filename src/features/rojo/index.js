@@ -41,7 +41,7 @@ import {
   ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC, ROJO_CONNECT_CARRY_ON_RESTART, ROJO_CONNECT_CARRY_PLUGIN_WAIT_MS, ROJO_CONNECT_CARRY_RETRY_MS, ROJO_CONNECT_EXCLUSIVE, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_ONE_PER_STUDIO,
   ROJO_CONNECT_START_WAIT_SECONDS, ROJO_CONNECT_TAKEOVER, ROJO_CONNECT_TIMEOUT_MAX_SECONDS, ROJO_CONNECT_TIMEOUT_MIN_SECONDS, ROJO_CONNECT_TIMEOUT_SECONDS,
   ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_SWAP, ROJO_LEASES_FILE, ROJO_LEASES_KEEP_ACROSS_RESTARTS, ROJO_LEASES_SCHEMA_VERSION, ROJO_MANAGER_PORT,
-  ROJO_PLUGIN_OLD_WINDOW_SEEN_MS, ROJO_PLUGIN_OLD_WINDOW_SEEN_MS_TEXT, ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT,
+  ROJO_PLUGIN_NOT_LOADED, ROJO_PLUGIN_NOT_LOADED_TEXT, ROJO_PLUGIN_OLD_WINDOW_SEEN_MS, ROJO_PLUGIN_OLD_WINDOW_SEEN_MS_TEXT, ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT,
   ROJO_PLUGIN_MISSING_TEXT, ROJO_SYNC_PREFER_HUB_WINDOW, ROJO_SYNC_PREFER_HUB_WINDOW_NONE_TEXT, ROJO_SYNC_PREFER_HUB_WINDOW_TEXT, ROJO_REMOTE_HOST_OS, ROJO_START_WAIT_MAX_SECONDS, ROJO_LOG_SYNC_LINES, ROJO_LOG_SYNC_READ_BYTES,
 } from '../../constants/rojo.js';
 import { DATA_LOGS_ROJO_SYNC_FILE } from '../../constants/data.js';
@@ -451,6 +451,26 @@ export function createFeature(ctx) {
 
   /** Windows whose plugin the plugin API refused lately (an old plugin): fullId → when (ROJO_PLUGIN_OLD_WINDOW_SEEN_MS). @type {Map<string, number>} */
   const oldPlugins = new Map();
+  /** Windows a connect found with no gateway plugin running, on a machine it is installed on (ROJO_PLUGIN_NOT_LOADED): fullId → when. @type {Map<string, number>} */
+  const notLoaded = new Map();
+  /**
+   * A connect's error, said plainly (ROJO_PLUGIN_NOT_LOADED): no plugin running in a window on a machine the gateway
+   * installed it on means the window needs a restart, not an install. Marks the window for Devices and the next Move here.
+   * @param {string} fullId @param {string} error @returns {{error: string, reason?: string, technical?: string}}
+   */
+  function explainConnect(fullId, error) {
+    const machine = fullId.slice(0, Math.max(0, fullId.indexOf(':')));
+    if (!ROJO_PLUGIN_NOT_LOADED || !error.includes(ROJO_PLUGIN_MISSING_TEXT) || !updates.installedOn(machine)) return { error };
+    const rows = sync.snapshot();
+    const listed = new Set(rows.map((r) => r.target_studio_id));
+    for (const id of notLoaded.keys()) if (!listed.has(id)) notLoaded.delete(id);
+    if (!notLoaded.has(fullId)) {
+      const row = rows.find((r) => r.target_studio_id === fullId);
+      activity.event({ type: 'rojo', machine, studio: fullId, message: `${(row && sync.windowName(row)) || fullId}: the gateway's plugin isn't running in this window (it is installed on this machine); restart the window to load it` });
+    }
+    notLoaded.set(fullId, now());
+    return { error: ROJO_PLUGIN_NOT_LOADED_TEXT, reason: 'pluginRestart', technical: error };
+  }
   const api = {
     list: () => projects.list(),
     /** Every project, each with its places (placesOf): the dashboard's list (the plugin API keeps list(), with no other machines' windows). */
@@ -600,9 +620,12 @@ export function createFeature(ctx) {
       if (!byId(id)) return unknown();
       // ROJO_PLUGIN_OLD_WINDOW_SEEN_MS: a window on an old plugin never syncs until it restarts.
       const old = typeof body.target_studio_id === 'string' && body.action !== 'disconnect' ? api.pluginProblem(body.target_studio_id) : null;
-      if (old) return { ok: false, error: old.text, reason: old.reason, refused: true };
+      // ROJO_PLUGIN_NOT_LOADED: reason 'pluginRestart', so the panel offers Restart for that window.
+      if (old) return { ok: false, error: old.text, reason: old.reason === 'pluginNotLoaded' ? 'pluginRestart' : old.reason, refused: true };
       const out = await sync.pick(id, { action: body.action, target_studio_id: body.target_studio_id, timeoutSeconds: ROJO_CONNECT_TIMEOUT_SECONDS });
-      return out.ok ? out : { ...out, ...(out.reason ? { refused: true } : {}) };
+      if (out.ok) return out;
+      const said = body.action === 'move' && typeof out.error === 'string' ? explainConnect(String(body.target_studio_id), out.error) : null;
+      return { ...out, ...(said ?? {}), ...(out.reason || said?.reason ? { refused: true } : {}) };
     },
     /** The Devices map's rojo list. */
     map: () => sync.map().map((e) => ({ ...e, lastSyncedAt: e.state === 'removed' ? null : syncedAt({ id: e.project, lastSyncedAt: e.lastSyncedAt ?? null }) })),
@@ -625,10 +648,18 @@ export function createFeature(ctx) {
       if (id) oldPlugins.set(id, now());
       return id;
     },
-    /** A request from this window passed the secret check: its plugin is current. @param {*} studioId */
-    pluginAccepted: (studioId) => { if (typeof studioId === 'string') oldPlugins.delete(studioId); },
-    /** Devices' per-window problem while its plugin was refused lately: {reason: 'oldPlugin', text}, else null. @param {string} fullId */
+    /** A request from this window passed the secret check: its plugin is current, and running. @param {*} studioId */
+    pluginAccepted: (studioId) => { if (typeof studioId === 'string') { oldPlugins.delete(studioId); notLoaded.delete(studioId); } },
+    /**
+     * Devices' per-window problem: {reason: 'pluginNotLoaded', text} after a connect found no plugin running there
+     * (ROJO_PLUGIN_NOT_LOADED), {reason: 'oldPlugin', text} while its plugin was refused lately, else null.
+     * @param {string} fullId
+     */
     pluginProblem(fullId) {
+      const missedAt = notLoaded.get(fullId);
+      // Its plugin reported since (sync.lastReportAt): it runs again.
+      if (missedAt !== undefined && (sync.lastReportAt(fullId) ?? -1) > missedAt) notLoaded.delete(fullId);
+      else if (missedAt !== undefined) return { reason: 'pluginNotLoaded', text: ROJO_PLUGIN_NOT_LOADED_TEXT };
       const at = oldPlugins.get(fullId);
       if (!at || now() - at > ROJO_PLUGIN_OLD_WINDOW_SEEN_MS) return null;
       return { reason: 'oldPlugin', text: ROJO_PLUGIN_OLD_WINDOW_SEEN_MS_TEXT };
@@ -779,7 +810,8 @@ export function createFeature(ctx) {
       }
       const out = await sync.connect({ target: t, project, takeover: args.takeover === true, by: 'agent', timeoutSeconds, forward });
       const pub = projects.publicProject(project);
-      if (out.error) return reply({ error: out.error, target_studio_id: t.fullId, project: pub, ...(out.previous ? { previous: out.previous } : {}) });
+      const said = out.error ? explainConnect(t.fullId, out.error) : null;
+      if (said) return reply({ error: said.reason ? `${t.fullId}: ${said.error}` : said.error, target_studio_id: t.fullId, project: pub, ...(out.previous ? { previous: out.previous } : {}) });
       const takenOver = out.lease.detail?.outcome === 'takenOver';
       return reply({ ok: true, action, target_studio_id: t.fullId, ...out.report, project: pub, ...(takenOver ? { notice: out.lease.forAgent(), previous: out.previous } : {}) });
     }
