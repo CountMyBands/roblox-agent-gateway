@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Activity } from '../src/core/activity.js';
-import { createActivityLog, isRojoEntry } from '../src/core/activityLog.js';
+import { createActivityLog, isDeviceEntry, isRojoEntry } from '../src/core/activityLog.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { DATA_HISTORY_MAX_TEXT_CHARS, DATA_LOGS_ROJO_SYNC_FILE, DATA_LOGS_ROJO_SYNC_MAX_BYTES } from '../src/constants/data.js';
 
@@ -67,6 +67,14 @@ test('isRojoEntry: rojo events and rojo.* Decisions (constants and rules) only',
   assert.equal(isRojoEntry({ kind: 'decision', constant: 'rojo.ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY' }), true);
   assert.equal(isRojoEntry({ kind: 'decision', rule: 'rojo.maySync' }), true);
   assert.equal(isRojoEntry({ kind: 'decision', constant: 'playtests.PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS' }), false);
+});
+
+test('isDeviceEntry (the device log, DATA_LOGS_DEVICES_FILE): device and app-error lines and devices.* Decisions only', () => {
+  assert.equal(isDeviceEntry({ kind: 'event', type: 'device', message: "closed a plain connection on the LAN from 'laptop' (192.0.2.7), the device link" }), true);
+  assert.equal(isDeviceEntry({ kind: 'event', type: 'app-error' }), true);
+  assert.equal(isDeviceEntry({ kind: 'event', type: 'rojo' }), false);
+  assert.equal(isDeviceEntry({ kind: 'decision', constant: 'devices.DEVICES_ONE_CONNECTION_PER_DEVICE' }), true);
+  assert.equal(isDeviceEntry({ kind: 'decision', constant: 'rojo.ROJO_SYNC_REATTACH' }), false);
 });
 
 test('no data folder: nothing is written', async () => {

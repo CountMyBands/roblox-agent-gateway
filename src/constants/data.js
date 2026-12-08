@@ -79,6 +79,25 @@ export const DATA_LOGS_ROJO_SYNC_FILE = 'rojo-sync.jsonl';
  */
 export const DATA_LOGS_ROJO_SYNC_MAX_BYTES = 2_097_152;
 
+/**
+ * The device log, under the data folder's logs: every device Activity line (an app connected or gone, a refused or closed connection with its machine and route, an app's error) and every devices.* Decision, one JSON object per line, kept across restarts.
+ *
+ * Why: Those lived only in the in-memory feed (History keeps agent calls only), so after 3.0.202 closed the LAN to plain connections nothing on disk said which machine was turned away or on which route.
+ * v2: none: new in v3
+ * Learned from: orchestrator, 2026-12-08 ("the hub must log each refusal with machine and route")
+ * Applies to: paired machines, activity
+ */
+export const DATA_LOGS_DEVICES_FILE = 'devices.jsonl';
+
+/**
+ * Move the device log to one .old copy past (bytes).
+ *
+ * Why: Checked when the log opens and on every append, so the log never grows without bound and the newest lines stay in the live file.
+ * v2: none: new in v3
+ * Applies to: paired machines
+ */
+export const DATA_LOGS_DEVICES_MAX_BYTES = 2_097_152;
+
 // ------------------------------------------------------------ recordings and images
 
 /**

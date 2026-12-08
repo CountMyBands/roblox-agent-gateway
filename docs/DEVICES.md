@@ -22,8 +22,14 @@ name, the same prefix as its target Studio IDs. The Devices page shows each one'
 
 **The LAN is encrypted** (`DEVICES_LINK_TLS`, the user: right after the cut-over; TLS only
 since 2026-12-08). On the LAN the device port takes only TLS, with the hub's own
-certificate: a plain connection there is closed unanswered (an Activity line on the hub
-says so), and without a certificate the port stays off the LAN.
+certificate: a plain connection there is closed unanswered, and without a certificate the
+port stays off the LAN. Each closed connection is an Activity line on the hub, also kept
+in `<data>/logs/devices.jsonl` (`DATA_LOGS_DEVICES_FILE`, every device line and
+`devices.*` Decision): which machine (named by the token in the request it sent; the
+token is never logged), what it asked for (the device link, or the request's path) and
+from which address. An app's own hub requests (update check and download, the tray,
+settings) go the way its device link connected (the link's `origin`), so an app linked
+over the tailnet never asks the LAN address it picked at start.
 Plain HTTP stays on loopback (this PC, and Tailscale's `serve --http`, which comes in
 there). An app that holds the hub's pin uses the LAN only through TLS pinned to the
 hub's certificate: its link, its own requests (`/api/connect`, the tray, updates) and

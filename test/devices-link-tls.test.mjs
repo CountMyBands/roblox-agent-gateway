@@ -40,7 +40,7 @@ async function hub() {
   assert.equal(res.status, 201);
   const pin = pinOf(fs.readFileSync(path.join(dataDir, NETWORK_HUB_CERT_FILE), 'utf8'));
   const port = gw.devices.listening.port;
-  return { gw, pin, port, loopback: `http://127.0.0.1:${port}` };
+  return { gw, pin, port, dataDir, loopback: `http://127.0.0.1:${port}` };
 }
 
 /** The real device client, reaching "hub.lan" on loopback; every plain and TLS dial is recorded. */
@@ -147,6 +147,8 @@ test('a pinned app on the LAN dials TLS from the first try (the hub takes only T
     assert.equal(info.pong, true);
     assert.equal(h.gw.devices.describe('mac_tls').tls, true, 'the hub sees the link as TLS');
     assert.equal(h.gw.devices.describe('mac_tls').pinned, true, 'its hello says it holds the pin');
+    const deviceLog = path.join(h.dataDir, 'logs', 'devices.jsonl');
+    await waitFor(() => fs.existsSync(deviceLog) && /app connected/.test(fs.readFileSync(deviceLog, 'utf8')), 3000, 'the device log on disk');
 
     // A reconnect goes straight to TLS: no plain dial to the LAN again.
     const before = d.dials.length;
@@ -229,18 +231,32 @@ test('the device port on the LAN takes only TLS: a plain connection is closed un
   const rules = createRegistry();
   const cert = makeSelfSignedCert();
   const activity = new Activity(rules);
-  const link = createDeviceLink({ machines: () => new Map(), activity, rules, authorize: async () => null, lanAt: () => '127.0.0.2', hubTls: async () => cert });
+  // A paired machine's token names it; any other is no one's.
+  const authorize = async (req) => (req.headers.authorization === 'Bearer laptop-token' ? { device: 'laptop' } : null);
+  const link = createDeviceLink({ machines: () => new Map(), activity, rules, authorize, lanAt: () => '127.0.0.2', hubTls: async () => cert });
   try {
     const at = await link.listen({ port: 0, lan: false });
     const on = await link.setLan(true);
     assert.equal(on.lan, '127.0.0.2');
     // Unanswered, not a 403: an app from before this took 401/403 as "refused" and any answer as "the LAN is back".
     const plainLan = await new Promise((resolve) => {
-      http.get({ host: '127.0.0.2', port: at.port, path: '/api/connect' }, (res) => { res.resume(); resolve(`answered ${res.statusCode}`); })
+      http.get({ host: '127.0.0.2', port: at.port, path: '/api/connect?x=1' }, (res) => { res.resume(); resolve(`answered ${res.statusCode}`); })
         .on('error', (e) => resolve(e.code));
     });
     assert.ok(['ECONNRESET', 'ECONNABORTED', 'EPIPE'].includes(plainLan), `closed unanswered: ${plainLan}`);
-    assert.ok(activity.list().some((e) => e.kind === 'event' && /closed a plain connection from 127\.0\.0\.\d+ on the LAN: the device port takes only TLS there/.test(e.message)));
+    const closed = () => activity.list().filter((e) => e.kind === 'event' && /^closed a plain connection on the LAN/.test(e.message));
+    await waitFor(() => closed().length === 1, 3000, 'the Activity line for the closed connection');
+    assert.match(closed()[0].message, /from 127\.0\.0\.\d+ \(no paired machine's token\), GET \/api\/connect: the device port takes only TLS on the LAN/);
+    assert.equal(closed()[0].machine, undefined);
+    // An app's link with its token: the line names the machine and the route, never the token.
+    const ws = new WebSocket(`ws://127.0.0.2:${at.port}${DEVICES_LINK_PATH}`, { headers: { authorization: 'Bearer laptop-token' } });
+    await new Promise((resolve) => { ws.on('error', resolve); ws.on('close', resolve); ws.on('open', () => resolve('open')); });
+    await waitFor(() => closed().length === 2, 3000, "the Activity line naming the app's machine");
+    const named = closed()[1];
+    assert.equal(named.machine, 'laptop');
+    assert.equal(named.route, 'lan');
+    assert.match(named.message, /from 'laptop' \(127\.0\.0\.\d+\), the device link: the device port takes only TLS on the LAN .*update it, or pair it again/);
+    assert.ok(!JSON.stringify(closed()).includes('laptop-token'), 'the token is never logged');
     const pinned = pinnedFetch({ pin: () => cert.pin, connect: (o) => tls.connect({ ...o, host: '127.0.0.2', servername: undefined }) });
     assert.equal((await pinned(`https://${LAN}:${at.port}/api/connect`)).status, 401, 'TLS on the LAN is served (no token: refused by the route)');
     const plainHere = await fetch(`http://127.0.0.1:${at.port}/api/connect`);

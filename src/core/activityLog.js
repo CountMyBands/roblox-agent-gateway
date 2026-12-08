@@ -31,6 +31,13 @@ export function createActivityLog({ dataDir, file, match, maxBytes }) {
 
 /** @typedef {ReturnType<typeof createActivityLog>} ActivityLog */
 
+/** Whether an Activity entry is about paired machines' links: a 'device' or 'app-error' event or a devices.* Decision. @param {Record<string, *>} entry */
+export function isDeviceEntry(entry) {
+  if (entry.kind === 'event') return entry.type === 'device' || entry.type === 'app-error';
+  if (entry.kind !== 'decision') return false;
+  return String(entry.constant ?? entry.rule ?? '').startsWith('devices.');
+}
+
 /** Whether an Activity entry is about Rojo syncs: a 'rojo' event or a rojo.* Decision. @param {Record<string, *>} entry */
 export function isRojoEntry(entry) {
   if (entry.kind === 'event') return entry.type === 'rojo';

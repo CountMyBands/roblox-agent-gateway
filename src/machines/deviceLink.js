@@ -883,6 +883,33 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   serveDashboard(app);
   app.use((_req, res) => { res.status(NOT_FOUND).json({ error: "This is the hub's device port: the gateway app on a paired machine connects here." }); });
 
+  /**
+   * The Activity line (and the device log) for a plain connection the LAN closed: which machine sent it (the Bearer
+   * token in the request it sent, read only to name it; nothing is answered), what it asked for (the device link or
+   * the request's path) and from where.
+   * @param {Buffer} chunk the connection's first bytes @param {string} from its address
+   */
+  async function notePlainClosed(chunk, from) {
+    const lines = chunk.toString('latin1').split('\r\n');
+    const [method = '', target = ''] = (lines[0] ?? '').split(' ');
+    /** @param {string} name */
+    const header = (name) => lines.slice(1).find((l) => l.toLowerCase().startsWith(`${name}:`))?.slice(name.length + 1).trim() ?? '';
+    const pathname = target.startsWith('/') ? target.split('?')[0] : null;
+    const what = pathname === DEVICES_LINK_PATH && /websocket/i.test(header('upgrade')) ? 'the device link'
+      : pathname ? `${method} ${pathname}` : 'not an HTTP request';
+    /** @type {string|null} */
+    let machine = null;
+    const authorization = header('authorization');
+    if (authorization) {
+      try { machine = (await authorize(/** @type {*} */ ({ headers: { authorization } })))?.device ?? null; } catch { machine = null; }
+    }
+    const who = machine ? `'${machine}' (${from})` : `${from} (no paired machine's token)`;
+    activity.event({
+      type: 'device', ...(machine ? { machine } : {}), route: 'lan', from,
+      message: `closed a plain connection on the LAN from ${who}, ${what}: the device port takes only TLS on the LAN (DEVICES_LINK_TLS)${machine ? '; its app has no pin for the hub or is older: update it, or pair it again' : ''}`,
+    });
+  }
+
   /** Whether the device port serves TLS this run (DEVICES_LINK_TLS and a certificate); the welcome says so to pinned apps. */
   let tlsServed = false;
 
@@ -921,8 +948,9 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
             // The LAN takes TLS only: a plain connection is closed unanswered, never served. Unanswered, not a 403: an
             // app from before this took a 401/403 as "this machine is refused" and kept retrying the LAN, and took any
             // HTTP answer as the LAN being back; a closed connection sends it on to its next route (Tailscale).
-            activity.event({ type: 'device', message: `closed a plain connection from ${socket.remoteAddress ?? 'unknown'} on the LAN: the device port takes only TLS there (DEVICES_LINK_TLS)` });
+            const from = socket.remoteAddress ?? 'an unknown address';
             socket.destroy();
+            void notePlainClosed(chunk, from);
             return;
           }
           (overTls ? secure : server).emit('connection', socket);
