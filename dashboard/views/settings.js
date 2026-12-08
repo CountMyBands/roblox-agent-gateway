@@ -18,7 +18,7 @@ export const PAGES = {
   general: { title: 'General', icon: 'sliders', sections: [{ title: 'Gateway', rows: ['@hub', '@setup'] }] },
   agents: {
     title: 'Agents', group: 'Rules', icon: 'chat', sections: [
-      { title: 'Release checks', rows: ['playtests.scripted.maxCopiesPerRun', 'playtests.scripted.maxClients', 'playtests.scripted.keepWarmMinutes', 'playtests.scripted.reportDir'] },
+      { title: 'Release checks', rows: ['playtests.scripted.maxCopiesPerRun', 'playtests.scripted.maxClients', 'playtests.scripted.keepWarmMinutes', 'playtests.scripted.reportDir', 'playtests.scripted.notifyCli'] },
       { title: 'Model files', rows: ['transfer.insert.allowedFolders'] },
       { title: 'Saved images', rows: ['capture.saveImage.allowedFolders'] },
     ],
@@ -171,6 +171,7 @@ const LINE = {
   'playtests.scripted.maxCopiesPerRun': 'Most test copies one run uses at once.',
   'playtests.scripted.maxClients': 'Most players in a multiplayer test. Each one uses a copy slot.',
   'playtests.scripted.reportDir': 'Where release-check reports go.',
+  'playtests.scripted.notifyCli': 'Tells an agent’s T3 thread when its run ends.',
   'machines.staleLinkRestart': 'Once nothing runs there. Off: someone restarts it.',
   'app.notify.approval': 'An upload is waiting for you.',
   'app.notify.signIn': 'Studio on a machine signed out.',
@@ -304,7 +305,7 @@ export const isFullFolder = (text) => /^(~(?:[\\/]|$)|[\\/]|[A-Za-z]:[\\/])/.tes
 export const FOLDER_NOT_FULL = 'Give the full path, like C:\\Users\\you\\Models or ~/Models.';
 
 /** What an empty text setting means, shown greyed in its box (a model box names its engine's default: modelHint). */
-const EMPTY_MEANS = { 'screening.model': 'Default model', 'screening.fallbackModel': 'Default model', 'playtests.scripted.reportDir': 'Gateway data folder', 'uploads.attribution': 'No line' };
+const EMPTY_MEANS = { 'screening.model': 'Default model', 'screening.fallbackModel': 'Default model', 'playtests.scripted.reportDir': 'Gateway data folder', 'playtests.scripted.notifyCli': 'T3’s own command', 'uploads.attribution': 'No line' };
 
 /** Each screening model box and the engine setting it belongs to. */
 export const MODEL_OF_ENGINE = { 'screening.model': 'screening.engine', 'screening.fallbackModel': 'screening.fallbackEngine' };
