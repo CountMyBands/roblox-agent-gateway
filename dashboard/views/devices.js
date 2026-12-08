@@ -1413,7 +1413,8 @@ export async function mount(ctx) {
   }
 
   function selectThing(kind, id, { fromRoute = false, prev = null } = {}) {
-    if (!fromRoute && sel?.kind === kind && sel?.id === id) { dismissSel(); return; }
+    // A second click closes the panel, only when it shows: a click never ends up doing nothing (the user 2026-12-08).
+    if (!fromRoute && sel?.kind === kind && sel?.id === id && panelEl.childElementCount) { dismissSel(); return; }
     sel = { kind, id, picker: null, proc: null, publish: undefined, restart: null, ask: null, busy: null, said: null, prev, techOpen: false };
     if (!fromRoute) {
       const target = hashFor(sel);
@@ -1494,7 +1495,8 @@ export async function mount(ctx) {
             void loadProcess(sel.id);
           }
         }
-        const exists = (data.studios ?? []).some((s) => s.id === sel.id) || Boolean(findCopy(data, sel.id));
+        // A restart's closed window stays selectable while the gateway lists the restart (the user 2026-12-08).
+        const exists = (data.studios ?? []).some((s) => s.id === sel.id) || Boolean(findCopy(data, sel.id)) || (data.restarting ?? []).some((/** @type {*} */ r) => r.id === sel.id);
         if (!exists) { dismissSel(); return; }
       }
     } catch (e) {

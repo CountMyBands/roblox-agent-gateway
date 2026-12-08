@@ -1191,4 +1191,6 @@ test('one row per restart, cleared the moment its new window connects (the user 
   assert.equal(D.restartIssue(failed.restart).key, 'didntReopen');
   const src = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf8');
   assert.doesNotMatch(src, /if \(!r\.restarting\) selectThing/, 'no row ignores a click');
+  assert.match(src, /\(data\.restarting \?\? \[\]\)\.some\(\(\/\*\* @type \{\*\} \*\/ r\) => r\.id === sel\.id\)/, 'the next poll keeps a restart panel open');
+  assert.match(src, /sel\?\.id === id && panelEl\.childElementCount\) \{ dismissSel\(\)/, 'a click on the selected row closes only a panel that shows');
 });
