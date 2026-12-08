@@ -101,3 +101,16 @@ test('one filter control, one empty state, one set of alert tints', () => {
     assert.doesNotMatch(s, /\.(?:set-empty|apr-none|hr-none|rl-empty)\b/, f);
   }
 });
+
+test('one wording table per problem: PROBLEMS holds the tag, the heading and what to do; no view keeps its own copy', () => {
+  assert.equal(U.problemWord('mcpOff'), 'MCP off');
+  assert.equal(U.problemTitle('mcpOff'), 'Studio MCP is off');
+  assert.equal(U.problemTitle('pluginOld'), 'Old plugin', 'the heading falls back to the tag');
+  assert.equal(U.problemTodo('mcpOff'), 'Turn on Studio MCP');
+  assert.equal(U.problemTodo('mcpOff', { inline: true }), 'turn on Studio MCP');
+  assert.equal(U.problemTodo('mcpDisconnected', { inline: true }), 'Studio isn’t answering', 'a name keeps its capital');
+  assert.equal(U.problemTodo('rojoFailed', { inline: true }), 'Rojo failed');
+  assert.equal(U.problemWord('somethingNew'), 'Needs attention');
+  assert.equal(U.problemTodo('somethingNew'), null);
+  for (const f of ['../dashboard/app.js', '../dashboard/views/devices.js']) assert.doesNotMatch(read(f), /HEALTH_WORDS|HEALTH_TITLES|NEEDS_LINE|HEALTH_TRIAGE/, f);
+});

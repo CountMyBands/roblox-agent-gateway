@@ -8,7 +8,7 @@
 // "Gateway restarting… reconnecting" and mounts again by itself when the
 // gateway answers. A page that throws shows "This page hit an error" with Retry
 // (the error goes to the console), and the sidebar keeps working.
-import { h, render, navIcon, icon, poll, onPollError, clearToast, humanError, machineName, syncDownLoud, syncDownStatus, problemOf, windowProblemKey } from './ui.js';
+import { h, render, navIcon, icon, poll, onPollError, clearToast, humanError, machineName, syncDownLoud, syncDownStatus, problemOf, problemTodo, windowProblemKey } from './ui.js';
 import { get, getShared, signedIn, reachable, isHub } from './api.js';
 import { settingsJumpRows } from './jump.js';
 
@@ -120,12 +120,6 @@ function markHoldsSeen(keys) {
   return changed;
 }
 
-/** What the user does about a machine's or window's health reason, in a few words (devices.js NEEDS_LINE). */
-const HEALTH_TRIAGE = /** @type {Record<string, string>} */ ({
-  mcpDisconnected: 'Studio isn’t answering', pluginOld: 'restart Studio to update', relayMisconfigured: 'update the app', mcpOff: 'turn on Studio MCP', copiesNotConnecting: 'test copies don’t connect',
-  studioMcpOff: 'turn on Studio MCP',
-});
-
 /**
  * Everything that needs you: one item per red or amber icon on Devices and Projects (a machine's worst problem, each
  * window's, each project's; 2026-12-07: the count must match the icons), then Uploads / Keys.
@@ -134,6 +128,7 @@ const HEALTH_TRIAGE = /** @type {Record<string, string>} */ ({
 function needsYouItems() {
   /** @type {{sev: 'crit'|'warn', label: string, sub: string, hash: string, icon: string}[]} */
   const items = [];
+  const IN = { inline: true };
   // A problem's own icon and level (ui.js PROBLEMS), the same as on Devices and Projects: red when it stops working.
   const of = (/** @type {string} */ key) => { const p = problemOf(key); return { sev: /** @type {'crit'|'warn'} */ (p.level === 'critical' ? 'crit' : 'warn'), icon: p.icon }; };
   const machines = shellData.map?.machines ?? [];
@@ -144,11 +139,11 @@ function needsYouItems() {
     /** @type {string|null} */ let what = null;
     /** @type {string} */ let key = '';
     if (m.state !== 'connected') {
-      if (m.reason === 'pairingRejected' || m.reason === 'pairingMissing') { what = 'pair it again'; key = 'pair'; }
-      else if (m.health?.reason === 'relayMisconfigured') { what = HEALTH_TRIAGE.relayMisconfigured; key = 'relayMisconfigured'; }
-    } else if (m.signIn === 'signed_out') { what = 'sign in to Studio'; key = 'signedOut'; }
-    else if (m.health?.reason) { what = HEALTH_TRIAGE[m.health.reason] ?? 'needs you'; key = m.health.reason; }
-    else if (Array.isArray(m.alerts) && m.alerts.length) { what = HEALTH_TRIAGE[m.alerts[0].id] ?? 'needs you'; key = m.alerts[0].id; }
+      if (m.reason === 'pairingRejected' || m.reason === 'pairingMissing') { what = problemTodo('pair', IN); key = 'pair'; }
+      else if (m.health?.reason === 'relayMisconfigured') { what = problemTodo('relayMisconfigured', IN); key = 'relayMisconfigured'; }
+    } else if (m.signIn === 'signed_out') { what = problemTodo('signedOut', IN); key = 'signedOut'; }
+    else if (m.health?.reason) { what = problemTodo(m.health.reason, IN) ?? 'needs you'; key = m.health.reason; }
+    else if (Array.isArray(m.alerts) && m.alerts.length) { what = problemTodo(m.alerts[0].id, IN) ?? 'needs you'; key = m.alerts[0].id; }
     if (what) { items.push({ ...of(key), label: `${name}: ${what}`, sub: 'Devices', hash: at }); }
   }
   // Every window with a red or amber icon on the map is its own item (the user 2026-12-07: "it says 1 needs you but theres
@@ -159,22 +154,23 @@ function needsYouItems() {
     if (!m || m.enabled === false || m.state !== 'connected') continue;
     const reason = windowProblemKey(s);
     if (!reason || problemOf(reason).level === 'fixing') continue;
-    const what = reason === 'notAnswering' ? 'not answering' : HEALTH_TRIAGE[reason] ?? 'needs you';
+    const what = problemTodo(reason, IN) ?? 'needs you';
     items.push({ ...of(reason), label: `${s.purpose || s.place?.name || s.name || 'Studio'}: ${what}`, sub: machineName(m.label, m.id), hash: `#/devices/window/${encodeURIComponent(s.id)}` });
   }
   // A restart of yours that didn't reopen: its red row on the map.
   for (const rs of shellData.map?.restarting ?? []) {
     if (!rs?.error) continue;
-    items.push({ ...of('didntReopen'), label: `${rs.name || rs.id}: didn’t reopen`, sub: machineName(machines.find((x) => x.id === rs.machine)?.label, rs.machine), hash: `#/devices/machine/${encodeURIComponent(rs.machine)}` });
+    items.push({ ...of('didntReopen'), label: `${rs.name || rs.id}: ${problemTodo('didntReopen', IN)}`, sub: machineName(machines.find((x) => x.id === rs.machine)?.label, rs.machine), hash: `#/devices/machine/${encodeURIComponent(rs.machine)}` });
   }
   for (const r of shellData.map?.rojo ?? []) {
     if (r.missing && r.state !== 'running' && r.state !== 'starting') {
-      items.push({ ...of('folderMissing'), label: `${r.name || r.project}: folder missing`, sub: 'Projects', hash: `#/projects/${encodeURIComponent(r.project)}` });
+      items.push({ ...of('folderMissing'), label: `${r.name || r.project}: ${problemTodo('folderMissing', IN)}`, sub: 'Projects', hash: `#/projects/${encodeURIComponent(r.project)}` });
     } else if (r.state === 'error') {
-      items.push({ ...of('rojoFailed'), label: `${r.name || r.project}: Rojo failed`, sub: 'Projects', hash: `#/projects/${encodeURIComponent(r.project)}` });
+      items.push({ ...of('rojoFailed'), label: `${r.name || r.project}: ${problemTodo('rojoFailed', IN)}`, sub: 'Projects', hash: `#/projects/${encodeURIComponent(r.project)}` });
     } else if (syncDownLoud(r.syncDown)) {
       // A dropped sync is quiet unless the gateway's reconnects keep failing or a run needs it (the user 2026-12-06).
-      items.push({ ...of(syncDownStatus(r.syncDown, r.name || r.project).key), label: `${r.name || r.project}: sync needed`, sub: `Devices · ${r.syncDown.label || r.syncDown.studioId}`, hash: `#/devices/rojo/${encodeURIComponent(r.project)}` });
+      const key = syncDownStatus(r.syncDown, r.name || r.project).key;
+      items.push({ ...of(key), label: `${r.name || r.project}: ${problemTodo(key, IN) ?? 'sync needed'}`, sub: `Devices · ${r.syncDown.label || r.syncDown.studioId}`, hash: `#/devices/rojo/${encodeURIComponent(r.project)}` });
     }
   }
   if (uploadsWaiting > 0) {

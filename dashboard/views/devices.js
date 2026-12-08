@@ -9,7 +9,7 @@
 // basics (PID, uptime, place, state, file).
 // Data: GET /api/devices-map every 3 s (paused while the page is hidden); a
 // window's panel asks GET /api/studio-process once when it opens (PID, age).
-import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, PROBLEMS, LEVEL_RANK } from '../ui.js';
+import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK } from '../ui.js';
 import { get, getShared, post, isHub } from '../api.js';
 import { projectPanel } from './projectPanel.js';
 
@@ -187,7 +187,7 @@ export function windowStatus(studio, { copy = null, now }) {
   if (notAnswering) return { word: 'Not answering', key: 'notAnswering', tip: 'This Studio stopped answering: the gateway holds calls to it for now', tone: 'crit' };
   // health (Devices-health back end): the worst of MCP disconnected / old plugin / relay misconfigured, one plain sentence.
   if (studio?.health?.reason) {
-    const word = HEALTH_WORDS[studio.health.reason] ?? 'Needs attention';
+    const word = problemWord(studio.health.reason);
     return { word, key: studio.health.reason, flag: word, tip: studio.health.text || word, tone: 'crit' };
   }
   // An old plugin, refused (pluginProblem) or waiting for a restart to finish an update (pluginRestart: a window the
@@ -246,19 +246,6 @@ function pairingCopy(m) {
   };
 }
 
-/**
- * Short red words for a machine's or window's health reason (the user: "status in device for not having the right
- * plugin / mcp disconnected / relay protocol misconfigured"). The back end's health.text says the rest.
- */
-export const HEALTH_WORDS = /** @type {Record<string, string>} */ ({
-  mcpDisconnected: 'MCP disconnected', pluginOld: 'Old plugin', relayMisconfigured: 'Relay misconfigured',
-  mcpOff: 'MCP off', copiesNotConnecting: 'Copies not connecting',
-});
-/** Side-panel headings for the same reasons. */
-const HEALTH_TITLES = /** @type {Record<string, string>} */ ({
-  mcpDisconnected: 'MCP disconnected', pluginOld: 'Old plugin', relayMisconfigured: 'Relay misconfigured',
-  mcpOff: 'Studio MCP is off', copiesNotConnecting: 'Test copies aren’t connecting',
-});
 /** Studio MCP off: the panel's one line (the Turn on MCP button sits beside it; the gateway's sentence is under Technical). */
 export const MCP_OFF_LINE = 'Agents can’t use Studio there until it’s on.';
 /** A machine alert id → the health reason that covers it. */
@@ -280,7 +267,7 @@ export function machineIssues(m) {
     const alert = (m.alerts ?? []).find((/** @type {*} */ a) => ALERT_REASON[a?.id] === health.reason);
     const short = health.reason === 'mcpOff' ? MCP_OFF_LINE : null;
     const tech = [short && health.text, alert?.cause && alert.cause !== health.text ? alert.cause : null].filter(Boolean);
-    out.push({ key: health.reason, title: HEALTH_TITLES[health.reason] ?? 'Needs attention', line: short || health.text || '', since: health.since ?? null,
+    out.push({ key: health.reason, title: problemTitle(health.reason), line: short || health.text || '', since: health.since ?? null,
       fix: health.fix ?? (health.reason === 'copiesNotConnecting' ? 'activity' : null), tech });
   }
   for (const a of down || !Array.isArray(m?.alerts) ? [] : m.alerts.filter(Boolean)) {
@@ -292,19 +279,11 @@ export function machineIssues(m) {
   return out;
 }
 
-/** Short header word for a machine alert from /api/devices-map. @param {*} a */
-function machineAlertWord(a) {
-  if (a?.id === 'studioMcpOff') return 'MCP off';
-  if (a?.id === 'copiesNotConnecting') return 'Copies not connecting';
-  return a?.title || 'Needs attention';
-}
+/** Short header word for a machine alert from /api/devices-map: its problem's (PROBLEMS), else the gateway's title. @param {*} a */
+function machineAlertWord(a) { return PROBLEMS[a?.id] ? problemWord(a.id) : a?.title || 'Needs attention'; }
 
 /** Plain side-panel heading for a machine alert. @param {*} a */
-function machineAlertTitle(a) {
-  if (a?.id === 'studioMcpOff') return 'Studio MCP is off';
-  if (a?.id === 'copiesNotConnecting') return 'Test copies aren’t connecting';
-  return a?.title || 'Needs attention';
-}
+function machineAlertTitle(a) { return PROBLEMS[a?.id] ? problemTitle(a.id) : a?.title || 'Needs attention'; }
 
 /**
  * A machine alert's one plain line for the side panel and its button
@@ -330,12 +309,6 @@ export function machineAlertFix(a) {
  * @typedef {{key: string, level: Level, line: string, button: string|null, since: string|null, tech: string[]}} Problem
  */
 
-/** Short lines, at most a few words: the side panel's banner; the map shows only the level's icon and stroke. */
-const NEEDS_LINE = /** @type {Record<string, string>} */ ({
-  mcpOff: 'Turn on Studio MCP', copiesNotConnecting: 'Test copies don’t connect', relayMisconfigured: 'Update the app',
-  mcpDisconnected: 'Studio isn’t answering', pluginOld: 'Restart Studio to update',
-});
-
 /**
  * Everything wrong with a machine, worst first, one short line and at most one button each. A machine that is down
  * has only that (what it said before is stale), except an app too old to connect. Its first one sets the level.
@@ -347,15 +320,15 @@ export function machineProblems(m, now = Date.now()) {
   /** @type {Problem[]} */
   const out = [];
   if (m.state && m.state !== 'connected') {
-    if (m.health?.reason === 'relayMisconfigured') return [{ key: 'relayMisconfigured', level: problemOf('relayMisconfigured').level, line: NEEDS_LINE.relayMisconfigured, button: 'updateApp', since: m.health.since ?? null, tech: [m.health.text].filter(Boolean) }];
-    if (isPairingReason(m.reason)) return [{ key: 'pair', level: problemOf('pair').level, line: 'Pair it again', button: 'pair', since: m.reasonSince ?? null, tech: [pairingCopy(m).body] }];
+    if (m.health?.reason === 'relayMisconfigured') return [{ key: 'relayMisconfigured', level: problemOf('relayMisconfigured').level, line: problemTodo('relayMisconfigured'), button: 'updateApp', since: m.health.since ?? null, tech: [m.health.text].filter(Boolean) }];
+    if (isPairingReason(m.reason)) return [{ key: 'pair', level: problemOf('pair').level, line: problemTodo('pair'), button: 'pair', since: m.reasonSince ?? null, tech: [pairingCopy(m).body] }];
     if (m.state === 'connecting' && !m.downSince) return [{ key: 'connecting', level: problemOf('connecting').level, line: 'Connecting', button: null, since: null, tech: [] }];
     void now;
     return [{ key: 'offline', level: problemOf('offline').level, line: 'Offline', button: null, since: m.downSince ?? null, tech: [m.downReason ? `${m.downReason} · retrying` : 'Retrying'] }];
   }
-  if (m.signIn === 'signed_out') out.push({ key: 'signedOut', level: problemOf('signedOut').level, line: 'Sign in to Studio there', button: 'recheckSignIn', since: m.signInSince ?? null, tech: [] });
+  if (m.signIn === 'signed_out') out.push({ key: 'signedOut', level: problemOf('signedOut').level, line: problemTodo('signedOut'), button: 'recheckSignIn', since: m.signInSince ?? null, tech: [] });
   for (const it of machineIssues(m)) {
-    out.push({ key: it.key, level: problemOf(it.key).level, line: NEEDS_LINE[it.key] ?? it.title, button: it.fix === 'restart' ? null : it.fix ?? (it.key === 'studioMcpOff' || it.key === 'mcpOff' ? 'turnOnMcp' : null), since: it.since, tech: [it.line, ...it.tech].filter((t) => t && t !== NEEDS_LINE[it.key]) });
+    out.push({ key: it.key, level: problemOf(it.key).level, line: problemTodo(it.key) ?? it.title, button: it.fix === 'restart' ? null : it.fix ?? (it.key === 'studioMcpOff' || it.key === 'mcpOff' ? 'turnOnMcp' : null), since: it.since, tech: [it.line, ...it.tech].filter((t) => t && t !== problemTodo(it.key)) });
   }
   // machines.staleLinkRestart: Studio updated under its link, which restarts by itself once its runs end.
   if (m.linkRefresh) out.push({ key: 'linkRefresh', level: problemOf('linkRefresh').level, line: m.linkRefresh.card || 'Restarts after runs', button: null, since: m.linkRefresh.since ?? null, tech: [m.linkRefresh.waitingFor?.length ? `Waiting for: ${m.linkRefresh.waitingFor.join('; ')}` : ''].filter(Boolean) });
@@ -397,7 +370,7 @@ function machineStateWords(m, { studios, copies, rojo, hidden = 0, hub, now }) {
   if (m.signIn === 'signed_out') return { error: STATUS.signedOut, sub: '', offline: false };
   const alerts = Array.isArray(m.alerts) ? m.alerts.filter(Boolean) : [];
   if (m.health?.reason) {
-    const word = HEALTH_WORDS[m.health.reason] ?? 'Needs attention';
+    const word = problemWord(m.health.reason);
     const n = machineIssues(m).length;
     return { error: { word: `${word}${n > 1 ? ` +${n - 1}` : ''}`, tip: m.health.text || word }, sub: '', offline: false, alerts };
   }
@@ -1993,7 +1966,7 @@ export async function mount(ctx) {
     const restartOff = sel.restart?.off ?? null;
     // health (MCP disconnected / old plugin / relay misconfigured), else the older pluginProblem: one plain line + its fix.
     const winIssue = s?.health?.reason
-      ? { key: s.health.reason, title: HEALTH_WORDS[s.health.reason] ?? 'Needs attention', line: s.health.text || '', fix: s.health.fix ?? null, since: s.health.since ?? null }
+      ? { key: s.health.reason, title: problemWord(s.health.reason), line: s.health.text || '', fix: s.health.fix ?? null, since: s.health.since ?? null }
       : s?.pluginProblem || s?.pluginRestart
         ? { key: 'pluginOld', title: 'Old plugin', line: s.pluginProblem?.text || 'This window runs an old plugin. Restart it to sync.', fix: 'restart', since: null }
         // Restarting (its reopened window still loading) or didn't reopen: the same banner as its closed-window panel.
@@ -2097,7 +2070,7 @@ export async function mount(ctx) {
         winIssue ? h('div', { class: `dv-banner lv-${problemOf(winIssue.key).level}`, 'data-issue': winIssue.key, title: winIssue.line || null },
           icon(problemOf(winIssue.key).icon, 'dv-bic'),
           h('div', { class: 'dv-banner-t' },
-            h('b', null, NEEDS_LINE[winIssue.key] ?? winIssue.title, winIssue.since ? h('span', { class: 'dv-alert-since' }, ` · ${ago(winIssue.since)}`) : null),
+            h('b', null, problemTodo(winIssue.key) ?? winIssue.title, winIssue.since ? h('span', { class: 'dv-alert-since' }, ` · ${ago(winIssue.since)}`) : null),
             // Its fix can't run: the gateway's line says why.
             winIssue.fix === 'restart' && restartOff ? h('div', { class: 'muted' }, restartOff) : null),
           winIssue.fix === 'restart' && hub && studioId && !restartOff ? h('button', {
