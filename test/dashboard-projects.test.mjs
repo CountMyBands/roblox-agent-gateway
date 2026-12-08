@@ -14,7 +14,7 @@ import { startDashboardServer } from './dashboard-server.mjs';
 
 globalThis.location = /** @type {*} */ ({ hash: '', pathname: '/', search: '', origin: 'http://127.0.0.1:1', port: '1' });
 globalThis.sessionStorage = /** @type {*} */ ({ getItem: () => null, setItem: () => {} });
-globalThis.history = /** @type {*} */ ({ replaceState: () => {} });
+globalThis.history = /** @type {*} */ ({ replaceState: () => {}, pushState: () => {} });
 const P = await import('../dashboard/views/projects.js');
 const NO_CHROME = chromePath() ? false : 'Chrome is not installed (set RAG_TEST_CHROME)';
 

@@ -149,3 +149,11 @@ test('one focus trap: Tab stays inside the topmost open dialog, whichever view o
   assert.match(read('../dashboard/app.js'), /if \(trapDialogTab\(e\)\) return;/);
   assert.doesNotMatch(read('../dashboard/views/settings.js'), /function trapTab/);
 });
+
+test('one panel route: Devices and Projects push when a panel opens and replace when it closes', () => {
+  for (const f of ['devices.js', 'projects.js']) {
+    const s = read(`../dashboard/views/${f}`);
+    assert.match(s, /panelRoute\(/, f);
+    assert.doesNotMatch(s, /history\.(?:push|replace)State/, f);
+  }
+});

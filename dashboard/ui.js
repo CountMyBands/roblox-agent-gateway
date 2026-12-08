@@ -272,6 +272,16 @@ export function syncDownStatus(sd, other) {
     : { word: 'Not syncing', state: 'notSyncing', tip: `Not syncing with ${other}`, tone: 'idle' };
 }
 
+/**
+ * A side panel's route, the same on every page (the 2026-12-08 audit: Devices pushed, Projects replaced): opening a
+ * panel is a step Back undoes; closing it replaces the step, so Back never reopens what was just closed.
+ * @param {string} hash @param {{open: boolean}} o
+ */
+export function panelRoute(hash, { open }) {
+  if (location.hash === hash) return;
+  if (open) history.pushState(null, '', hash); else history.replaceState(null, '', hash);
+}
+
 /** What Tab can reach inside a dialog. */
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 

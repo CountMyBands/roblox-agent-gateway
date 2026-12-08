@@ -15,7 +15,7 @@ import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
 // The dashboard modules read location/sessionStorage when imported (api.js takes the token from the fragment).
 globalThis.location = /** @type {*} */ ({ hash: '', pathname: '/', search: '', origin: 'http://127.0.0.1:1', port: '1' });
 globalThis.sessionStorage = /** @type {*} */ ({ getItem: () => null, setItem: () => {} });
-globalThis.history = /** @type {*} */ ({ replaceState: () => {} });
+globalThis.history = /** @type {*} */ ({ replaceState: () => {}, pushState: () => {} });
 const D = await import('../dashboard/views/devices.js');
 const H = await import('../dashboard/views/hostRojo.js');
 

@@ -2,7 +2,7 @@
 // Projects, the Split inspector (the user 2026-12-07 picked direction A): a table per machine (Project, Syncing to, Branch,
 // State), grouped by game when a game has multiple places (single-place games stay plain rows), and a docked inspector
 // for the project picked in it, the same inspector Devices opens (projectPanel.js). Grey when fine; red only when it failed, amber only where the user must act. Follow docs/DESIGN.md.
-import { h, render, icon, rojoMark, poll, describeError, machineName, machineIconName, segmented, syncDownLoud, syncDownStatus, ago, problemIcon, problemOf } from '../ui.js';
+import { h, render, icon, rojoMark, poll, describeError, machineName, machineIconName, segmented, syncDownLoud, syncDownStatus, ago, problemIcon, problemOf, panelRoute } from '../ui.js';
 import { get, getShared, isHub } from '../api.js';
 import { hostAction, linkText, studioName, syncLink, syncChoices, choiceSub, syncAsk, syncRefusal } from './devices.js';
 import { projectPanel, projectInfo, onProjectInfo } from './projectPanel.js';
@@ -323,7 +323,7 @@ export async function mount(ctx) {
   function select(id) {
     if (id) panel.open(id); else panel.close();
     const hash = id ? `#/projects/${encodeURIComponent(id)}` : '#/projects';
-    if (location.hash !== hash) history.replaceState(null, '', hash);
+    panelRoute(hash, { open: Boolean(id) });
     redraw();
   }
 

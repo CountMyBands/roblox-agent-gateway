@@ -9,7 +9,7 @@
 // basics (PID, uptime, place, state, file).
 // Data: GET /api/devices-map every 3 s (paused while the page is hidden); a
 // window's panel asks GET /api/studio-process once when it opens (PID, age).
-import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK } from '../ui.js';
+import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK, panelRoute } from '../ui.js';
 import { get, getShared, post, isHub } from '../api.js';
 import { projectPanel } from './projectPanel.js';
 import { RAW_TARGET_ID, PLACE_ID_SUFFIX, AGENT_COPY_NAME, NO_GAME_NAME, gameNameFrom, copyGame, copyTitle, readableStudioName, isReferenceCopy, referenceName, studioName } from '../names.js';
@@ -1241,7 +1241,7 @@ export async function mount(ctx) {
     sel = { kind, id, picker: null, proc: null, publish: undefined, restart: null, ask: null, busy: null, said: null, prev, techOpen: false };
     if (!fromRoute) {
       const target = hashFor(sel);
-      if (location.hash !== target) history.pushState(null, '', target);
+      panelRoute(target, { open: true });
     }
     if (kind === 'rojo') projPanel.open(id); else projPanel.close();
     lastSig = '';
@@ -1260,7 +1260,7 @@ export async function mount(ctx) {
   function dismissSel() {
     sel = null;
     projPanel.close();
-    if (location.hash !== '#/devices') history.replaceState(null, '', '#/devices');
+    panelRoute('#/devices', { open: false });
     lastSig = '';
     draw();
   }
