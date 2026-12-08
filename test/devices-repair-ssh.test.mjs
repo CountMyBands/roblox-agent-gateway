@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createAuth } from '../src/core/auth.js';
 import { createPairing } from '../src/machines/pairing.js';
-import { repairTarget } from '../app/shell.js';
+import { pairFileOf, repairTarget } from '../app/shell.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { MARK, decodePowerShell } from '../src/machines/hosts/common.js';
 import { DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_MAC_PAIRING_FILE } from '../src/constants/devices.js';
@@ -91,6 +91,13 @@ test('re-pair over SSH refuses what is not a Mac reached over SSH, and the flag 
   assert.equal(repairTarget(['app.exe', '--repair-device', '--allow-file-access-from-files', '--original-process-start-time=1', 'agent']), 'agent');
   assert.equal(repairTarget(['app.exe', '--allow-file-access-from-files', '--repair-device=agent']), 'agent');
   assert.equal(repairTarget(['app.exe', '--repair-device', '--allow-file-access-from-files']), null);
+  // --pair-file reads the same way (a Windows PC's re-pair request).
+  const FILE = 'C:\\Users\\me\\AppData\\Roaming\\data\\pair-request.json';
+  assert.equal(pairFileOf(['app.exe', '--hidden', '--pair-file', FILE]), FILE);
+  assert.equal(pairFileOf(['app.exe', '--hidden', '--pair-file', '--allow-file-access-from-files', '--original-process-start-time=1', FILE]), FILE);
+  assert.equal(pairFileOf(['app.exe', `--pair-file=${FILE}`]), FILE);
+  assert.equal(pairFileOf(['app.exe', '--pair-file', '--hidden']), null);
+  assert.equal(pairFileOf(['app.exe', '--hidden']), null);
 });
 
 // ------------------------------------------------------------------ a Windows PC: a one-time code its app uses itself

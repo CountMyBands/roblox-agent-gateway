@@ -216,7 +216,9 @@ starts the app as `--hidden --pair-file <that file>` in the logged-on user's des
 (a one-shot scheduled task, as for Studio; a running app takes it from that second start).
 The app reads and deletes the file, tries the code at each address, the LAN first (TLS, with
 the hub's pin checked), and the pairing shows in Activity like any other. It never opens a
-window. An app older than `DEVICES_REPAIR_MIN_APP_VERSION` (the first that reads the request)
+window, not even when the app before had one open; a running app reads the flag past the
+switches Chromium adds to a second start. Each window the app opens logs why in desktop.log
+(`window: opened (...)`), so one nobody expected can be traced. An app older than `DEVICES_REPAIR_MIN_APP_VERSION` (the first that reads the request)
 is refused before any code is made; so are a PC with no one logged on and a PC without the app.
 
 The hub itself is not updated from releases: it is where the code is changed, and it

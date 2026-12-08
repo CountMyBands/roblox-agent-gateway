@@ -97,6 +97,17 @@ export const repairTarget = (argv) => {
   const name = joined ? joined.slice('--repair-device='.length) : at >= 0 ? String(argv.slice(at + 1).find((a) => !a.startsWith('-')) ?? '') : '';
   return /^\w[\w-]*$/.test(name) ? name : null;
 };
+/**
+ * `--pair-file=<file>` or `--pair-file <file>` (DEVICES_REPAIR_OVER_SSH on Windows): the hub's re-pair request, or null.
+ * As with --repair-device, a second start reaches the running app with Chromium's switches between the flag and the file.
+ * @param {string[]} argv
+ */
+export const pairFileOf = (argv) => {
+  const joined = argv.find((a) => a.startsWith('--pair-file='));
+  const at = argv.indexOf('--pair-file');
+  const file = joined ? joined.slice('--pair-file='.length) : at >= 0 ? String(argv.slice(at + 1).find((a) => !a.startsWith('-')) ?? '') : '';
+  return file || null;
+};
 export { redactTokens }; // desktop.log and errors bound for Activity (src/core/text.js)
 /**
  * The desktop.log line for a window 'console-message' at error level, or null (APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE).
@@ -377,10 +388,10 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
           : hold === 'hold' ? 'an update is waiting: new playtests are turned away until it goes' : 'the update stopped waiting: playtests can start again');
       } else if (flag) void quitApp(/** @type {*} */ (flag.slice(2)));
       else if (repair) void repairDevice(repair);
-      else if (argOf(other, '--pair-file')) void pairFromFile(String(argOf(other, '--pair-file')));
-      else showWindow();
+      else if (pairFileOf(other)) void pairFromFile(String(pairFileOf(other)));
+      else showWindow('a second start of the app');
     });
-    app.on('activate', showWindow);
+    app.on('activate', () => showWindow('the Dock icon'));
     app.on('window-all-closed', () => { if (ownSwitch('app.window.quitWhenClosed', false)) void quitApp('quit'); });
     app.on('before-quit', (/** @type {*} */ event) => {
       if (shutdownComplete || isQuitting || !APP_QUIT_DRAIN_FIRST) return;
@@ -408,7 +419,11 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       }
       syncStartMenuShortcut();
       if (fs.existsSync(path.join(dataDir, 'config.json'))) throw new Error(`${dataDir} holds a config.json, so it looks like a v2 data folder; v3 keeps its own (${DATA_FOLDER_NAME}).`);
-      if (hiddenAtLaunch && reopenNoted()) { hiddenAtLaunch = false; log('the app before had its window open when it stopped; showing it'); }
+      // A re-pair start (--pair-file) is the hub's, with no one at this PC asking for a window: it uses the note up and stays hidden.
+      if (hiddenAtLaunch && reopenNoted()) {
+        if (pairFileOf(argv)) log('the app before had its window open when it stopped; a re-pair start keeps it closed');
+        else { hiddenAtLaunch = false; log('the app before had its window open when it stopped; showing it'); }
+      }
       secrets = deps.createSecretStore({ kind: SECRETS_STORE, dataDir, deps: { safeStorage: electron.safeStorage } });
       mode = await pickMode();
       log(`starting as ${mode === 'hub' ? 'the hub' : pairingWanted ? 'a device waiting to be paired' : 'a paired device'} (${APP_PRODUCT_NAME} ${version})`);
@@ -521,7 +536,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       return 'device';
     }
     if (fs.existsSync(machinesFile())) return 'hub';
-    if (await readPairing() || (argOf(argv, '--pair') && argOf(argv, '--code')) || argOf(argv, '--pair-file')) return 'device';
+    if (await readPairing() || (argOf(argv, '--pair') && argOf(argv, '--code')) || pairFileOf(argv)) return 'device';
     if (!DEVICES_APP_FIRST_START_PAIRS || argv.includes('--hub') || !thisPc(platform)) return 'hub';
     log('First start with no pairing and no hub config: showing the pairing window (start with --hub to make this PC the hub).');
     pairingWanted = true;
@@ -552,7 +567,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     windowAllowed = true;
     if (!tray) createTray();
     buildTrayMenu();
-    if (!hiddenAtLaunch) showWindow();
+    if (!hiddenAtLaunch) showWindow('the pairing cannot be read');
     void refreshTray();
     notify(APP_PRODUCT_NAME, DEVICES_APP_PAIRING_LOCKED_TEXT);
     while (!isQuitting) {
@@ -647,7 +662,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     if (doorwayActive) startWatchdog((await doorway.health())?.pid ?? null);
     if (!UPDATES_HUB_SELF_UPDATE) releases.start();
     windowAllowed = true;
-    if (!hiddenAtLaunch) createWindow();
+    if (!hiddenAtLaunch) createWindow('the app started without --hidden');
     createTray();
     intervals.push(timers.setInterval(() => void refreshTray(), APP_TRAY_POLL_MS));
     if (watchdog) intervals.push(timers.setInterval(() => void checkDoorway(), NETWORK_DOORWAY_WATCHDOG_CHECK_MS));
@@ -750,7 +765,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       },
     });
     flushAppErrors();
-    const pairFile = argOf(argv, '--pair-file');
+    const pairFile = pairFileOf(argv);
     if (pairFile) await pairFromFile(pairFile);
     const pairHub = argOf(argv, '--pair');
     const pairCode = argOf(argv, '--code');
@@ -776,7 +791,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     windowAllowed = true;
     // A window left open by the wait for the keychain moves to the hub's dashboard; a tray from it stays.
     if (mainWindow && !mainWindow.isDestroyed()) showPage(mainWindow, freshUrl());
-    else if (!hiddenAtLaunch) createWindow();
+    else if (!hiddenAtLaunch) createWindow('the app started without --hidden');
     // Paired in the pairing window: the dashboard has taken its place.
     if (pairWindow && !pairWindow.isDestroyed()) pairWindow.close();
     if (tray) { buildTrayMenu(); void refreshTray(); } else createTray();
@@ -1021,10 +1036,15 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   /** @param {string} name */
   const assetPath = (name) => path.join(assetsDir, name);
 
-  function showWindow() {
+  /**
+   * Shows the window, making it if needed. Why it opened goes to desktop.log (the app logs everything), so a window
+   * nobody expected can be told from the log. @param {string} why
+   */
+  function showWindow(why) {
     if (pairingWanted && !isQuitting) { openPairingWindow(); return; }
     if (!windowAllowed || isQuitting) return;
-    if (!mainWindow || mainWindow.isDestroyed()) { createWindow(); return; }
+    if (!mainWindow || mainWindow.isDestroyed()) { createWindow(why); return; }
+    if (!mainWindow.isVisible() || mainWindow.isMinimized()) log(`window: opened (${why})`);
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.show();
     // Windows swaps a process's first window show for the show state its launcher asked for; a launcher that hides
@@ -1037,7 +1057,8 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   // The window's console errors logged this minute (APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE).
   const consoleMinute = { start: 0, count: 0, dropped: 0 };
 
-  function createWindow() {
+  /** @param {string} why what asked for it, logged when it first shows */
+  function createWindow(why) {
     const window = new BrowserWindow({
       width: APP_WINDOW_WIDTH, height: APP_WINDOW_HEIGHT, minWidth: APP_WINDOW_MIN_WIDTH, minHeight: APP_WINDOW_MIN_HEIGHT,
       title: APP_PRODUCT_NAME, backgroundColor: WINDOW_BACKGROUND, autoHideMenuBar: true, show: false, icon: assetPath(platform === 'win32' ? 'icon.ico' : 'icon.png'),
@@ -1090,7 +1111,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     // Closing the window destroys it (APP_WINDOW_CLOSE_ACTION), so a dashboard nobody looks at holds no memory and polls nothing.
     window.on('close', (/** @type {*} */ event) => { if (APP_WINDOW_CLOSE_ACTION === 'hide' && !isQuitting) { event.preventDefault(); window.hide(); } });
     window.on('closed', () => { if (mainWindow === window) mainWindow = null; });
-    window.once('ready-to-show', () => { if (mainWindow === window) showWindow(); });
+    window.once('ready-to-show', () => { if (mainWindow === window) showWindow(why); });
     if (platform === 'win32' && badge) window.setOverlayIcon(overlayIcon(badge.art), badge.text);
     showPage(window, freshUrl());
   }
@@ -1153,7 +1174,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   function announceRequest({ request, notify: how = {} }) {
     if (notifyOn('app.notify.approval')) notify('Approval needed', `${request?.title ?? 'An upload'}
 ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound === false });
-    if (how.bringToFront) showWindow(); else flash();
+    if (how.bringToFront) showWindow('an upload waits for approval'); else flash();
     void refreshTray();
   }
 
@@ -1165,7 +1186,7 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
   function notify(title, body, { silent = false } = {}) {
     if (!Notification.isSupported()) return;
     const n = new Notification({ title, body, silent, urgency: 'critical', icon: assetPath('icon.png') });
-    n.on('click', showWindow);
+    n.on('click', () => showWindow(`the notification "${title}" was clicked`));
     n.show();
   }
 
@@ -1193,7 +1214,7 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
   function createTray() {
     tray = new Tray(trayIcon('off'));
     tray.setToolTip(`${APP_PRODUCT_NAME} - starting...`);
-    if (APP_TRAY_CLICK_OPENS_WINDOW) { tray.on('click', showWindow); tray.on('double-click', showWindow); }
+    if (APP_TRAY_CLICK_OPENS_WINDOW) { tray.on('click', () => showWindow('the tray icon was clicked')); tray.on('double-click', () => showWindow('the tray icon was clicked')); }
     buildTrayMenu();
     void refreshTray();
   }
@@ -1273,12 +1294,12 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
 
   function buildTrayMenu() {
     if (!tray) return;
-    const signInItems = signedOut.length ? [...signedOut.map((m) => ({ label: `Sign in needed: Studio on ${m.machine} is signed out`, click: showWindow })), { type: 'separator' }] : [];
+    const signInItems = signedOut.length ? [...signedOut.map((m) => ({ label: `Sign in needed: Studio on ${m.machine} is signed out`, click: () => showWindow('the tray menu') })), { type: 'separator' }] : [];
     const approvalsItem = { label: approvalsWaiting ? `${plural(approvalsWaiting, 'upload')} waiting for you` : 'No uploads waiting for you', enabled: false };
     if (mode === 'device') {
       tray.setContextMenu(Menu.buildFromTemplate([
         ...signInItems, approvalsItem, { label: deviceLine(), enabled: false }, { type: 'separator' },
-        { label: `Open ${APP_PRODUCT_NAME}`, click: showWindow },
+        { label: `Open ${APP_PRODUCT_NAME}`, click: () => showWindow('the tray menu') },
         ...(macAccess ? [{ label: macAccess.lastStatus && !macAccess.lastStatus.allGranted ? 'Permissions… (needs you)' : 'Permissions…', click: () => macAccess.showPermissions() }] : []),
         { label: 'Reload', click: () => { if (mainWindow && !mainWindow.isDestroyed()) showPage(mainWindow, freshUrl()); } },
         updateReady
@@ -1297,7 +1318,7 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
     const items = {
       signInAlerts: signInItems,
       approvalsWaiting: [approvalsItem, { type: 'separator' }],
-      openWindow: [{ label: `Open ${APP_PRODUCT_NAME}`, click: showWindow }],
+      openWindow: [{ label: `Open ${APP_PRODUCT_NAME}`, click: () => showWindow('the tray menu') }],
       restartGateway: [{ label: doorwayActive ? 'Restart Gateway (agents wait)' : 'Restart Gateway', click: () => void quitApp('restart') }],
       restartAllBackends: [{ label: 'Restart All Backends', click: () => void restartAllBackends() }, { type: 'separator' }],
       // A dev run would register node_modules\electron\dist\electron.exe, which the OS lists as "Electron".
