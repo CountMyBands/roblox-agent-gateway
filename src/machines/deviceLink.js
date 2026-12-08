@@ -85,7 +85,7 @@ import { WebSocketServer } from 'ws';
 import { JSONRPCMessageSchema } from '@modelcontextprotocol/sdk/types.js';
 import { NotConnected, errorText } from './backend.js';
 import { osOf } from './placeHost.js';
-import { fill } from '../core/text.js';
+import { fill, redactTokens } from '../core/text.js';
 import { serveDashboard } from '../core/server.js';
 import { Decision } from '../rules/decision.js';
 import { ruleDefault } from '../rules/defaults.js';
@@ -305,7 +305,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     const minute = appErrorsThisMinute.get(machine);
     if (!minute || t - minute.start >= MINUTE_MS) appErrorsThisMinute.set(machine, { start: t, count: 1 });
     else if (++minute.count > APP_ERRORS_TO_ACTIVITY_PER_MINUTE) return;
-    activity.event({ type: 'app-error', machine, message: `The app on '${machine}' hit an error: ${text.trim().slice(0, APP_ERROR_ACTIVITY_CHARS)}` });
+    activity.event({ type: 'app-error', machine, message: `The app on '${machine}' hit an error: ${redactTokens(text).trim().slice(0, APP_ERROR_ACTIVITY_CHARS)}` });
   }
   /** @type {{state: string, host: string|null}} the device port on the tailnet: 'pending'|'disabled'|'skipped'|'unavailable'|'published'|'failed: ...' */
   const tailnet = { state: 'pending', host: null };

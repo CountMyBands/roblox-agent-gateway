@@ -41,6 +41,7 @@ import { doorwayPorts } from './doorwayControl.js';
 import { createDoorwayWatchdog } from './doorwayWatchdog.js';
 import { createStallWatch } from './stallWatch.js';
 import { trayStatus } from '../src/core/tray.js';
+import { redactTokens } from '../src/core/text.js';
 import { pinnedFetch } from '../src/devices/hubTls.js';
 import { hubBase } from '../src/devices/routes.js';
 import { normalPin } from '../src/tls/hubCert.js';
@@ -96,10 +97,7 @@ export const repairTarget = (argv) => {
   const name = joined ? joined.slice('--repair-device='.length) : at >= 0 ? String(argv.slice(at + 1).find((a) => !a.startsWith('-')) ?? '') : '';
   return /^\w[\w-]*$/.test(name) ? name : null;
 };
-/** Cuts tokens out of text bound for desktop.log: the window's #admin= / #device=, token= in a query, a Bearer header. @param {string} text */
-export const redactTokens = (text) => String(text)
-  .replace(/((?:admin|device|token|rag_token)=)[^&\s#'"]+/gi, '$1[hidden]')
-  .replace(/(Bearer\s+)[^\s'"]+/gi, '$1[hidden]');
+export { redactTokens }; // desktop.log and errors bound for Activity (src/core/text.js)
 /**
  * The desktop.log line for a window 'console-message' at error level, or null (APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE).
  * Takes Electron's event object ({level: 'error', message, lineNumber, sourceId}) or the older positional arguments (Chromium's numeric level).

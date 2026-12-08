@@ -23,3 +23,12 @@ export const quoted = (name) => `'${name}'`;
 
 /** An error's message, or the thrown value as text. @param {unknown} e */
 export const errorText = (e) => (e instanceof Error ? e.message : String(e));
+
+/**
+ * Cuts tokens out of text bound for a log or Activity: a window's #admin= / #device=, token= in a query, a Bearer
+ * header. The app's desktop.log and the errors it sends, and the hub's record of those errors (an older app sends
+ * them uncut). @param {string} text
+ */
+export const redactTokens = (text) => String(text)
+  .replace(/((?:admin|device|token|rag_token)=)[^&\s#'"]+/gi, '$1[hidden]')
+  .replace(/(Bearer\s+)[^\s'"]+/gi, '$1[hidden]');

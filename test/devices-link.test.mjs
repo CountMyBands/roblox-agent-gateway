@@ -282,6 +282,12 @@ test("APP_ERRORS_TO_ACTIVITY: a paired machine's app errors, kept while its link
     assert.match(got()[0].message, /^The app on 'macbook' hit an error: Uncaught error .*TimeoutError/);
     d.client.reportError('window renderer gone: crashed (exit code 5)');
     await waitFor(() => got().length === 2, 5000, 'a live error');
+    // An older app sends its errors uncut (3.0.202 quoted the window's URL with its token): the hub cuts tokens out.
+    const leaked = 'ab12'.repeat(16);
+    d.client.reportError(`Unhandled rejection: ERR_ABORTED (-3) loading 'https://hub.test:4760/#device=${leaked}' (Bearer ${leaked} sent)`);
+    await waitFor(() => got().length === 3, 5000, 'an uncut error');
+    assert.match(got()[2].message, /#device=\[hidden\]' \(Bearer \[hidden\] sent\)/);
+    assert.ok(!got()[2].message.includes(leaked), 'the token never reaches Activity or the device log');
   } finally {
     await d.client.stop();
     await gw.close();
