@@ -362,7 +362,8 @@ export const SIGN_IN_ACCOUNT_CHANGED_TEXT = 'Studio on {machine} is now signed i
  * after the oldest Studio open on that machine (the time in its name, against each process's age). With no Studio open,
  * or when only an older log names an account (a Studio that just started logs it a little later), Devices shows no
  * account, the "MCP server is off" alert stays quiet, no account change is logged and the switch is not turned on.
- * A machine whose Studios' ages or log time can't be read keeps the newest log's account, as before.
+ * So does a machine whose Studios, their ages or the log's time can't be read: its account is unknown, never the
+ * newest log's (the user, 2026-12-08).
  *
  * Why: the check takes the newest of SIGN_IN_LOGS_TO_SCAN logs that names an account. After edu rebooted, its new
  * Studio had not logged one yet, so a log from months before named "The user (@altaccount)"; Devices showed that account while

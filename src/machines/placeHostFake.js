@@ -357,7 +357,8 @@ export class FakePlaceHost {
   async readStudioAccount() {
     this.#maybeFail('readStudioAccount');
     if (!this.account) return null;
-    const { userId, settings, log = 'fake_Studio_last.log' } = this.account;
+    // By default the log that names the account began now, as a Studio open there writes it (its time in the name).
+    const { userId, settings, log = `0.700_${new Date(this.clock.now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')}_Studio_FAKE_last.log` } = this.account;
     return { userId, log, settings: settings[userId] ?? null };
   }
 
