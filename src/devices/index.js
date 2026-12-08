@@ -48,7 +48,7 @@ export async function startDevice(o) {
   /** @type {NodeJS.Timeout|null} */
   let retry = null;
   let stopped = false;
-  const wanted = () => o.agentMcpPort ?? resolveAgentMcpPort(undefined, hubPort);
+  const wanted = () => o.agentMcpPort ?? resolveAgentMcpPort(hubPort);
 
   /** The hub said another gateway port: the endpoint closes and opens there (a pending retry simply uses it). */
   async function follow() {
