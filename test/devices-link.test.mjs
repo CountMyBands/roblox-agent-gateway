@@ -81,8 +81,12 @@ async function hub({ mode = 'full', shell = {} } = {}) {
   return { gw, api, port };
 }
 
-/** The app on the "device": the real client, the mock Studio MCP, a fake place host. @param {string} name */
-function device(name = 'macbook') {
+/**
+ * The app on the "device": the real client, the mock Studio MCP, a fake place host.
+ * formFactor: its laptop-or-desktop probe (default: answers at once, can't tell).
+ * @param {string} name @param {{formFactor?: () => Promise<string|null>}} [o]
+ */
+function device(name = 'macbook', { formFactor = async () => null } = {}) {
   const secrets = new MemorySecretStore();
   const host = /** @type {*} */ (new FakePlaceHost({ machine: name, os: 'mac', remote: false, clock: new FakeClock() }));
   host.captures = new Map();
@@ -90,7 +94,7 @@ function device(name = 'macbook') {
   host.addProcess({ placeId: 77, commandLine: 'RobloxStudio -placeId 77' }, 30);
   const lines = [];
   const client = createDeviceClient({
-    secrets, placeHost: host, version: '3.0.0-test', hostname: name, platform: 'darwin', timing: CLIENT_TIMING, now: LINK_CLOCK.now, log: (l) => lines.push(l),
+    secrets, placeHost: host, version: '3.0.0-test', hostname: name, platform: 'darwin', timing: CLIENT_TIMING, now: LINK_CLOCK.now, log: (l) => lines.push(l), formFactor,
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: `${name}-studio`, MOCK_STUDIOS: JSON.stringify([{ id: 'harbor', name: 'Hollow Game' }]) } },
   });
   return { client, secrets, host, lines };
@@ -522,6 +526,29 @@ test('the app keeps the id the hub welcomes it with: after a rename its next hel
     await waitFor(() => gw.backends.get(paired.machine)?.state === 'connected', 15000, 'the renamed machine to come up');
     await waitFor(async () => JSON.parse(String(await d.secrets.get(DEVICES_CLIENT_PAIRING_SECRET_NAME))).machine === paired.machine, 5000, 'the pairing to keep the new id');
     assert.ok(d.lines.some((l) => l.includes(`renamed this machine 'old_mac' → '${paired.machine}'`)), d.lines.join('\n'));
+  } finally {
+    await d.client.stop();
+    await gw.close();
+  }
+});
+
+test("the first hello says the machine's type even when the probe answers after the app started (it waits for the probe, not a reconnect)", async () => {
+  const { gw, api } = await hub();
+  /** @type {(v: string|null) => void} */
+  let answer = () => {};
+  const probe = new Promise((resolve) => { answer = resolve; });
+  const d = device('laptop-mac', { formFactor: () => probe });
+  try {
+    const paired = await d.client.pair({ hubUrl: gw.devices.base, code: CODE });
+    d.client.start();
+    // The probe hasn't answered: the app doesn't dial yet, so it never sends a hello without the type.
+    await new Promise((resolve) => setTimeout(resolve, CLIENT_TIMING.connectTimeoutMs));
+    assert.notEqual(gw.backends.get(paired.machine)?.state, 'connected');
+    answer('laptop');
+    await waitFor(() => gw.backends.get(paired.machine)?.state === 'connected', 15000, 'the machine to come up');
+    assert.equal(gw.devices.describe(paired.machine).client.formFactor, 'laptop');
+    const shown = (await api('GET', '/devices-map')).body?.machines?.find((m) => m.id === paired.machine);
+    assert.equal(shown?.formFactorReported, 'laptop', JSON.stringify(shown));
   } finally {
     await d.client.stop();
     await gw.close();

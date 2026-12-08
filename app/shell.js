@@ -719,8 +719,8 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
           const origin = linkOrigin();
           if (origin) { log(`Device: using the hub at ${origin}.`); windowOrigin = gatewayOrigin = origin; }
           if (changed && mainWindow && !mainWindow.isDestroyed()) void freshUrl().then((url) => mainWindow?.loadURL(url));
-        // The link moved to another route: the window follows it while nobody is using it (followLink).
-        } else if (next.state === 'connected' && next.origin && gatewayOrigin && next.origin !== gatewayOrigin) followLink();
+        // The link moved to another route: the window follows it while nobody is using it, or at once when its own address stopped answering (followLink).
+        } else if (next.state === 'connected' && next.origin && gatewayOrigin && next.origin !== gatewayOrigin) void followLink();
         if (changed) buildTrayMenu();
         if (refusedForProtocol(next)) checkForUpdateNow();
         if (back) checkAfterReconnect();
@@ -824,25 +824,57 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
 
   /**
    * Where the app's own hub requests go (update check and download, the tray, settings): the link's route while it is
-   * connected, even while the window waits to follow it (followLink skips a focused window), else the window's origin.
+   * connected, even while the window waits to follow it (followLink waits while the window is in use and its address answers), else the window's origin.
    * @returns {string|null}
    */
   const hubNow = () => (mode === 'device' ? linkOrigin() : null) || gatewayOrigin;
 
-  /** The window moves to the device link's route, while nobody is using it (DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED). */
-  function followLink() {
-    if (isQuitting) return;
-    if (DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused()) return;
-    const origin = linkOrigin();
-    if (origin && origin !== gatewayOrigin) { log(`Device: using the hub at ${origin}.`); gatewayOrigin = origin; useWindowOrigin(origin); }
+  /** Whether someone is using the window now (visible and focused): a move then waits (DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED). */
+  const windowInUse = () => DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED && Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused());
+
+  /**
+   * Why the hub no longer answers at this address, or null while it does: one GET with this device's token
+   * (hubGet, DEVICES_APP_HUB_PROBE_TIMEOUT_MS). Any HTTP answer counts, even an error status: only a connection that
+   * fails, is closed unanswered or times out means the address is gone.
+   * @param {string} origin @returns {Promise<string|null>}
+   */
+  async function addressGone(origin) {
+    try {
+      await hubGet(origin, '/api/tray', (await readPairing())?.token);
+      return null;
+    } catch (e) {
+      return /** @type {Error} */ (e)?.message || String(e);
+    }
   }
 
-  /** Every DEVICES_APP_REPICK_MS: the window follows the link (followLink), and Start at login is synced. */
+  /**
+   * The window moves to the device link's route while nobody is using it (DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED). A
+   * window in use moves too when its own address no longer answers (the hub stopped taking that route), so it never
+   * sits on a hub that isn't answering while the link is up on another route; one that still answers waits.
+   */
+  async function followLink() {
+    if (isQuitting) return;
+    const origin = linkOrigin();
+    if (!origin || origin === gatewayOrigin) return;
+    let why = null;
+    if (windowInUse() && gatewayOrigin) {
+      why = await addressGone(gatewayOrigin);
+      if (!why) return;
+    }
+    // The link may have moved again, or dropped, during that check.
+    const to = linkOrigin();
+    if (isQuitting || !to || to === gatewayOrigin) return;
+    log(why ? `Device: the window's hub address ${gatewayOrigin} stopped answering (${why}); using the hub at ${to}.` : `Device: using the hub at ${to}.`);
+    gatewayOrigin = to;
+    useWindowOrigin(to);
+  }
+
+  /** Every DEVICES_APP_REPICK_MS: the window follows the link (followLink), and Start at login is synced while nobody is using the window. */
   async function repickHub() {
     if (isQuitting) return;
-    if (DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused()) return;
-    followLink();
-    void syncLaunchAtLogin();
+    const inUse = windowInUse();
+    await followLink();
+    if (!inUse) void syncLaunchAtLogin();
   }
 
   // ------------------------------------------------------------ the pairing window (DEVICES_APP_FIRST_START_PAIRS)

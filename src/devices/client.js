@@ -73,7 +73,7 @@ import { fill } from '../core/text.js';
 import { pluginsFolder } from '../features/rojo/adapters.js';
 import { checkPluginName, writePluginFiles } from '../features/rojo/install.js';
 import { createRojoForwards } from './rojoForward.js';
-import { localFormFactor, localFormFactorNow } from '../machines/formFactor.js';
+import { localFormFactor } from '../machines/formFactor.js';
 import { PinMismatch, normalPin, pinnedConnect } from '../tls/hubCert.js';
 import { firstFetch, hostPort, onLan, secureUrl, tlsFor } from './hubTls.js';
 import { hubBase, portOf, routeOrigin, routeRank, routesOf, validPort, withPort } from './routes.js';
@@ -142,6 +142,7 @@ export { hubBase };
  *   rojoForward?: {connect?: (o: import('node:tls').ConnectionOptions) => import('node:tls').TLSSocket, localPort?: (port: number) => number},
  *   tlsConnect?: (o: import('node:tls').ConnectionOptions) => import('node:tls').TLSSocket,
  *   now?: () => number,
+ *   formFactor?: () => Promise<string|null>,
  * }} o
  *   studioMcp: how this machine's StudioMCP starts ({command, args, env}); placeHost: this machine's own place host
  *   (createPlaceHost with remote: false and the app's process runner; tests: FakePlaceHost);
@@ -150,10 +151,12 @@ export { hubBase };
  *   onAgentPort: the hub's gateway port (its welcome's agentPort), each time it says one: index.js moves this machine's agents' endpoint to it
  *   fetch, connect: how it reaches the hub (pairing and route probes; the link): tests and the demo map made-up addresses to loopback
  *   rojoForward: tests: how the LAN forwards reach the relay (tls.connect) and where they listen (rojoForward.js)
+ *   formFactor: this machine's laptop-or-desktop probe (machines/formFactor.js localFormFactor; tests: a fake)
  */
 export function createDeviceClient({
   secrets, studioMcp, placeHost = null, mac = null, pluginsDir = null, version = '', hostname = os.hostname(), platform = process.platform,
   timing = {}, log = () => {}, onState = () => {}, onAgentPort = () => {}, fetch: doFetch = fetch, connect = (url, options) => new WebSocket(url, options), now = Date.now, rojoForward = {}, tlsConnect = undefined,
+  formFactor = localFormFactor,
 }) {
   const reconnectMinMs = timing.reconnectMinMs ?? DEVICES_CLIENT_RECONNECT_MIN_MS;
   const reconnectMaxMs = timing.reconnectMaxMs ?? DEVICES_CLIENT_RECONNECT_MAX_MS;
@@ -360,8 +363,12 @@ export function createDeviceClient({
     return {};
   }
 
-  // Probed now, so the first hello can already say it.
-  void localFormFactor();
+  // Probed now, and every dial waits for its answer (the probe's own timeout, MACHINES_FORM_FACTOR_PROBE_TIMEOUT_MS),
+  // so the first hello already says it: the hub reads it only from a hello, and a hello sent before the probe answered
+  // left Devices without the machine's type until its next reconnect.
+  /** @type {string|null} */
+  let myFormFactor = null;
+  const formFactorProbed = formFactor().then((v) => { myFormFactor = v ?? null; }, () => {});
 
   /** What this machine is, for list_devices (DEVICES_SHARE_SYSTEM_INFO). */
   function systemInfo() {
@@ -488,6 +495,7 @@ export function createDeviceClient({
    * @returns {Promise<{welcomed: boolean, rejected: string|null, rejectedBy?: string|null, switched: boolean, reason: string, lasted: number}>}
    */
   async function dial(route, p) {
+    await formFactorProbed;
     if (!tlsFor(route.url, p)) {
       // The hub takes only TLS on the LAN, and TLS needs the pin: with none, this route is skipped, never dialled plain.
       if (DEVICES_LINK_TLS && onLan(route.url)) {
@@ -554,8 +562,8 @@ export function createDeviceClient({
         openedAt = now();
         send({
           type: 'hello', protocol: DEVICES_PROTOCOL_VERSION, machine: p.machine, route: route.kind, hostname, os: platform,
-          // formFactor: laptop or desktop from its battery (machines/formFactor.js), for Devices' icon; absent until probed.
-          client: { version, platform, arch: process.arch, ...(localFormFactorNow() ? { formFactor: /** @type {string} */ (localFormFactorNow()) } : {}) }, capabilities: Object.keys(METHODS),
+          // formFactor: laptop or desktop from its hardware (machines/formFactor.js), for Devices' icon; absent when the probe couldn't tell.
+          client: { version, platform, arch: process.arch, ...(myFormFactor ? { formFactor: myFormFactor } : {}) }, capabilities: Object.keys(METHODS),
           ...(agentMcpUrl ? { agentMcp: agentMcpUrl } : {}),
           // Whether this pairing holds the hub's pin (yes/no only): without one the LAN is skipped (DEVICES_LINK_TLS).
           pinned: Boolean(normalPin(p.hubPin)),

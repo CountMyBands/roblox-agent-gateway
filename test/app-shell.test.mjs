@@ -848,6 +848,65 @@ test('the device window follows the device link\'s route (src/devices/routes.js)
   await shell.quit('quit');
 });
 
+test("a window in use follows the link at once when its own address stops answering (the hub stopped taking that route), and waits while it still answers", async () => {
+  const e = fakeElectron();
+  const pairing = { hubUrl: 'http://hub.test:4760', machine: 'laptop', token: 'fake-device-token', routes: [] };
+  const { deps, started, fetched } = followDeps(pairing);
+  const LAN = 'http://lan.test:4760';
+  const TAILNET = 'http://hub.tail0a1b2c.ts.net:4760';
+  let lanGone = false;
+  // Any HTTP answer counts as answering, even an error status; a connection closed unanswered does not.
+  deps.fetch = async (url) => {
+    fetched.push(String(url));
+    if (lanGone && String(url).startsWith(LAN)) throw new TypeError('fetch failed: other side closed');
+    return { ok: false, status: 401 };
+  };
+  const timers = heldTimers();
+  const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'win32', assetsDir: '/a', version: '3.0.0-test', timers });
+  shell.prepare();
+  await shell.start();
+  await tick(); await tick(); await tick();
+  const win = e.windows[0];
+  const { onState } = started[0];
+  onState({ state: 'connected', route: 'lan', machine: 'laptop', origin: LAN });
+  await tick(); await tick();
+  assert.equal(win.urls.at(-1), `${LAN}/#device=${encodeURIComponent(pairing.token)}`);
+
+  // In use, and the window's address still answers: the link's move waits, as before.
+  win.focused = true;
+  const loads = win.urls.length;
+  onState({ state: 'connected', route: 'tailscale', machine: 'laptop', origin: TAILNET });
+  await tick(); await tick(); await tick();
+  assert.equal(win.urls.length, loads, 'never reloaded under the person while its address answers');
+  assert.ok(fetched.some((u) => u.startsWith(`${LAN}/api/`)), 'it asked the address it is on');
+  // The interval fires repickHub without waiting for it, as the real timer does.
+  const repick = timers.intervals.find((t) => t.ms === DEVICES_APP_REPICK_MS);
+  repick.fn();
+  await tick(); await tick(); await tick();
+  assert.equal(win.urls.length, loads, 'the repick waits too');
+
+  // The hub stops taking the LAN: the next check moves the window to the link's route though it is in use.
+  lanGone = true;
+  repick.fn();
+  await tick(); await tick(); await tick();
+  assert.equal(win.urls.at(-1), `${TAILNET}/#device=${encodeURIComponent(pairing.token)}`, 'it follows the link');
+  assert.equal(shell.state.gatewayOrigin, TAILNET);
+  assert.ok(logOf(e).includes(`the window's hub address ${LAN} stopped answering`), logOf(e));
+
+  // The same at once when the link moves (no wait for the repick): back to the LAN, which is gone again.
+  lanGone = false;
+  win.focused = false;
+  onState({ state: 'connected', route: 'lan', machine: 'laptop', origin: LAN });
+  assert.equal(shell.state.gatewayOrigin, LAN);
+  win.focused = true;
+  lanGone = true;
+  onState({ state: 'connected', route: 'tailscale', machine: 'laptop', origin: TAILNET });
+  await tick(); await tick(); await tick();
+  assert.equal(shell.state.gatewayOrigin, TAILNET, 'a link move follows at once when the address is gone');
+  assert.equal(timers.timeouts.length, 0, 'no new timer');
+  await shell.quit('quit');
+});
+
 test("the device window never opens on a second address: while the link can't reach the hub it says so, and it opens the dashboard when the link is up (the user 2026-12-08)", async () => {
   const e = fakeElectron();
   const pairing = { hubUrl: 'http://hub.test:4760', machine: 'laptop', token: 'fake-device-token', routes: [] };
