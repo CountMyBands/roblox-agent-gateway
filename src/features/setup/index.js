@@ -2,9 +2,10 @@
 // Setting up an install: the same checklist for a person (Devices' "Get
 // started" card, GET /api/setup) and for an agent doing the setup
 // (gateway_setup), plus the MCP tools for the steps an agent may take itself:
-// add_machine (over SSH, the same checks as Add a machine › SSH) and
-// remove_machine (MACHINES_REMOVE). Steps only a person can do say so: a
-// pairing code and keys are secrets, so they never go through an agent.
+// add_machine (over SSH, the same checks as Add a machine › SSH),
+// remove_machine (MACHINES_REMOVE) and set_key (KEYS_AGENTS_MAY_ADD: the key
+// goes in, never comes back out). Steps only a person can do say so: a
+// pairing code shows only on the hub's own screen.
 //
 // Each step is worked out from what the gateway already knows (machines,
 // Studios listed, agents connected, Playtests here, Rojo projects, keys);
@@ -18,6 +19,7 @@ import path from 'node:path';
 import { textResult } from '../../core/text.js';
 import { SETUP_FILE, SETUP_HIDE_ON_EXISTING_INSTALL } from '../../constants/app.js';
 import { MACHINES_REMOVE } from '../../constants/machines.js';
+import { ACCOUNTS_KEYS_USES, KEYS_AGENTS_MAY_ADD } from '../../constants/accounts.js';
 
 /**
  * @typedef {{id: string, title: string, done: boolean, optional: boolean, line: string, where: string|null,
@@ -28,7 +30,8 @@ import { MACHINES_REMOVE } from '../../constants/machines.js';
 /**
  * @param {{router: *, rules: *, activity: *, dataDir?: string, now?: () => number, deps: {
  *   studios?: {snapshot: () => {machine: string}[]}, studioMcp?: () => *, projects?: {list: () => *[]},
- *   keyCount?: () => number, adding?: () => *, revoke?: (id: string) => Promise<number>, mcpUrl?: () => string|null}}} ctx
+ *   keyCount?: () => number, adding?: () => *, revoke?: (id: string) => Promise<number>, mcpUrl?: () => string|null,
+ *   keys?: () => {list: () => Promise<{keys: *[]}>, add: (input: *, caller: *) => Promise<{keys: *[]}>}|null}}} ctx
  */
 export function createFeature(ctx) {
   const { router, deps } = ctx;
@@ -113,7 +116,7 @@ export function createFeature(ctx) {
     steps.push({
       id: 'keys', title: 'Add an Open Cloud key', done: keys > 0, optional: true,
       line: keys ? `${keys} key${keys === 1 ? '' : 's'} added.` : 'For uploads. Make one at create.roblox.com.',
-      where: '#/keys', agent: 'Only a person adds keys (Keys tab): a key is a secret and never goes through an agent.',
+      where: '#/keys', agent: KEYS_AGENTS_MAY_ADD ? 'set_key with the key the user gives you (and a label). The key is never shown back.' : 'Only a person adds keys (Keys tab).',
     });
     steps.push({
       id: 'machines', title: 'Add another machine', done: router.backends.size > 1, optional: true,
@@ -138,6 +141,30 @@ export function createFeature(ctx) {
     if (!w) return { ok: false, error: "Studio's MCP switch isn't watched on this gateway." };
     if (!router.backends.has(machine)) return { ok: false, error: `No machine '${machine}' in the gateway.` };
     return w.turnOnByHand(machine);
+  }
+
+  /**
+   * Adds an Open Cloud key for an agent (set_key, KEYS_AGENTS_MAY_ADD): on the
+   * active account, as the Keys page's Add does, then checked with Roblox. The
+   * answer and the Activity line name the key, never its value.
+   * @param {{key?: *, label?: *, uses?: *}} input @param {string} [intent]
+   */
+  async function addKey(input, intent) {
+    if (!KEYS_AGENTS_MAY_ADD) throw Object.assign(new Error('Agents may not add keys here (KEYS_AGENTS_MAY_ADD): the user adds it on the Keys page.'), { plain: true });
+    const k = deps.keys?.();
+    if (!k) throw Object.assign(new Error('This gateway has no Keys page to add to.'), { plain: true });
+    const value = typeof input?.key === 'string' ? input.key.trim() : '';
+    if (!value) throw Object.assign(new Error('Give the key in key.'), { plain: true });
+    const uses = Array.isArray(input?.uses) ? input.uses.filter((/** @type {*} */ u) => ACCOUNTS_KEYS_USES.includes(u)) : [];
+    const before = new Set((await k.list()).keys.map((x) => x.id));
+    const out = await k.add({ label: typeof input?.label === 'string' ? input.label : '', value, uses }, { hub: true });
+    const added = out.keys.find((x) => !before.has(x.id));
+    if (!added) throw Object.assign(new Error('The key was not added.'), { plain: true });
+    ctx.activity?.event({ type: 'keys', message: `Key ${added.label} added by set_key${intent ? `: ${intent}` : ''}` });
+    return {
+      added: { id: added.id, label: added.label, uses: added.uses, status: added.status, check: added.check, permissions: added.permissions },
+      next: added.check?.ok ? 'Done. Uploads can use it.' : 'Added, but Roblox did not accept it yet: the user checks it on the Keys page.',
+    };
   }
 
   /** @param {string} id @param {string} by */
@@ -213,7 +240,26 @@ export function createFeature(ctx) {
         try { return textResult(JSON.stringify(await removeMachine(String(args?.machine ?? ''), 'remove_machine'))); } catch (e) { return textResult(e instanceof Error ? e.message : String(e), true); }
       },
     },
+    {
+      name: 'set_key',
+      description: "Add an Open Cloud API key the user gave you (for uploads, place downloads and Publish). It goes on the Keys page like any key and is checked with Roblox; the answer says its permissions and never repeats the key. Only with a key the user handed you for this gateway.",
+      inputSchema: {
+        type: 'object',
+        properties: {
+          key: { type: 'string', description: 'The Open Cloud API key (create.roblox.com › Credentials).' },
+          label: { type: 'string', description: "A name for it on the Keys page, e.g. 'Uploads'. Empty: Roblox's name for the key." },
+          uses: { type: 'array', items: { type: 'string', enum: [...ACCOUNTS_KEYS_USES] }, description: 'What it may sign. Empty: everything its permissions allow.' },
+        },
+        required: ['key'],
+        additionalProperties: false,
+      },
+      readOnly: false,
+      /** @param {Record<string, *>} args @param {{intent?: string}} [callCtx] */
+      async handler(args, callCtx) {
+        try { return textResult(JSON.stringify(await addKey(args, callCtx?.intent))); } catch (e) { return textResult(e instanceof Error ? e.message : String(e), true); }
+      },
+    },
   ];
 
-  return { name: 'setup', tools, checklist, setHidden, turnOnStudioMcp, removeMachine };
+  return { name: 'setup', tools, checklist, setHidden, turnOnStudioMcp, removeMachine, addKey };
 }
