@@ -1152,6 +1152,8 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
    * AssetService:CreateAssetAsync inside the target Studio, under its
    * signed-in user or group_id. With uploads.autoUpload.animations on (the
    * default) it runs at once; off, it waits on the approval card like the rest.
+   * With group_id, the Studio's account must be a member of that group: checked (checkAnimations) before anything
+   * runs or is queued, and again by the upload itself. dry_run: that check only, nothing uploaded or queued.
    * @param {*} args
    */
   async function animationsTool(args) {
@@ -1170,6 +1172,23 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       if (!/^\d+$/.test(String(args.group_id).trim())) return fail(`upload_animations: group_id must be a numeric Roblox group id, got '${args.group_id}'.`);
       groupId = String(args.group_id).trim();
     }
+    // The paths and the account first (uploads nothing): a group needs the Studio's account to be a member of it.
+    const dryRun = args.dry_run === true;
+    /** @type {{userId?: number|null, group?: {id: number, name?: string, role?: string, rank?: number}|null}|null} */
+    let account = null;
+    if (groupId || dryRun) {
+      const checked = await studio.checkAnimations(target, { paths, groupId });
+      if (checked.error) return fail(`upload_animations: ${checked.error}`);
+      account = checked.report?.account ?? null;
+      if (dryRun) {
+        return result({
+          ok: true, dry_run: true, uploaded: 0, creatorType: checked.report.creatorType, creatorId: checked.report.creatorId ?? null,
+          account, total: checked.report.total, items: checked.report.items,
+          note: 'Dry run: nothing was uploaded or queued. Call again without dry_run to upload.',
+        });
+      }
+    }
+    const asWho = groupId ? `group ${groupId}${account?.group ? ` (as user ${account.userId}, ${account.group.role ?? 'member'}, rank ${account.group.rank ?? '?'})` : ''}` : "the Studio's signed-in user";
     const run = async () => {
       const outcome = await studio.createAnimations(target, { paths, description, groupId });
       if (outcome.error) return { error: outcome.error };
@@ -1184,7 +1203,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       const report = outcome.report;
       const ok = report.failed === 0;
       return result({
-        ok, creatorType: report.creatorType, creatorId: report.creatorId ?? null, total: report.total, uploaded: report.uploaded, failed: report.failed, items: report.items,
+        ok, creatorType: report.creatorType, creatorId: report.creatorId ?? null, ...(report.account ? { account: report.account } : {}), total: report.total, uploaded: report.uploaded, failed: report.failed, items: report.items,
         note: ok ? UPLOADS_TEXT_ANIMATIONS_OK : UPLOADS_TEXT_ANIMATIONS_FAILED,
       }, !ok && report.uploaded === 0);
     }
@@ -1197,7 +1216,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       fields: [
         { label: 'Animations', value: String(paths.length), strong: true },
         { label: 'Studio', value: target.fullId, mono: true },
-        { label: 'Uploads as', value: groupId ? `group ${groupId}` : "the Studio's signed-in user" },
+        { label: 'Uploads as', value: asWho },
         { label: 'Description', value: description, block: true },
       ],
       banners: [{ level: 'info', text: 'Animation assets cannot be deleted afterwards, only archived.' }],
@@ -1206,7 +1225,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     }, async () => {
       const outcome = await run();
       if (outcome.error) throw new Error(outcome.error);
-      return summarize(outcome.report.items, groupId ? `group ${groupId}` : "the Studio's signed-in user");
+      return summarize(outcome.report.items, asWho);
     });
     activity.event({ type: 'upload-approval', message: `upload_animations request #${request.id} waits for approval (Animation uploads wait for approval is on)`, id: request.id });
     return finishRequest(request);
@@ -2055,7 +2074,8 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         target_studio_id: { type: 'string', description: 'The Studio holding the KeyframeSequences, machine-prefixed.' },
         instance_paths: { type: 'array', items: { type: 'string' }, description: 'KeyframeSequence paths (not containers), e.g. ["game.Workspace.Rig.AnimSaves.Walk"].' },
         description: { type: 'string', description: `Description for every asset. Default '${UPLOADS_ANIMATIONS_DEFAULT_DESCRIPTION}'.` },
-        group_id: { type: 'string', description: 'Group to own them (needs upload rights there). Default: the logged-in user.' },
+        group_id: { type: 'string', description: "Group to own them (any group id). The Studio's signed-in account must be a member with rights to create the group's assets; membership is checked first. Default: the signed-in user." },
+        dry_run: { type: 'boolean', description: 'Only check the paths and the account (and its group role and rank): nothing is uploaded or queued.' },
       },
       required: ['target_studio_id', 'instance_paths'],
       additionalProperties: false,

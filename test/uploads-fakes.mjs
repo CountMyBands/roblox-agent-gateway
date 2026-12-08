@@ -153,6 +153,9 @@ export function fakeStudio({ id = 'win', place = { placeId: 123, universeId: 456
     log,
     badParents: new Set(['game.Nowhere']),
     insertFails: false,
+    // The Studio's signed-in user and the groups it is in ({id: {role, rank}}), for upload_animations' account check.
+    userId: 2001,
+    groups: { 42: { role: 'Admin', rank: 254 } },
     animation: (paths) => ({ creatorType: 'User', total: paths.length, uploaded: paths.length, failed: 0, items: paths.map((p, i) => ({ asset: p, name: p.split('.').pop(), ok: true, id: 7000 + i, reference: `rbxassetid://${7000 + i}` })) }),
   };
   const text = (value, isError = false) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }], isError });
@@ -172,6 +175,14 @@ export function fakeStudio({ id = 'win', place = { placeId: 123, universeId: 456
         if (studio.insertFails) return text('INSERT_ERROR: LoadAsset failed: HTTP 403');
         const name = JSON.parse(/local NAME = (".*")/.exec(code)[1]);
         return text({ parent, path: `${parent}.${name}`, className: 'Model', meshParts: 2 });
+      }
+      // The check (no CreateAssetAsync in it): the account and, with a group, its membership; it uploads nothing.
+      if (code.includes('gateway:animation-check')) {
+        const paths = JSON.parse(`[${/local PATHS = \{(.*)\}/.exec(code)[1]}]`);
+        const group = /local GROUP_ID = (\d+)/.exec(code)?.[1] ?? null;
+        const member = group ? studio.groups[group] : null;
+        if (group && !member) return text(`UPLOAD_ERROR: Studio's account (user ${studio.userId}) is not a member of group ${group}, so it can't create assets for it; nothing was uploaded.`);
+        return text({ place: 'Fake Place', creatorType: group ? 'Group' : 'User', creatorId: group ? Number(group) : studio.userId, account: { userId: studio.userId, group: member ? { id: Number(group), name: 'Fake Group', ...member } : null }, total: paths.length, items: paths.map((p) => ({ asset: p, name: p.split('.').pop(), keyframes: 3 })) });
       }
       if (code.includes('gateway:upload-animation')) {
         const paths = JSON.parse(`[${/local PATHS = \{(.*)\}/.exec(code)[1]}]`);
