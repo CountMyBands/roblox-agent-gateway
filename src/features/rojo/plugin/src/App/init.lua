@@ -493,7 +493,7 @@ end
 
 -- What the panel's banner says, with the one button that fixes it, or nil:
 -- this window's plugin is refused, out of date, or a window the gateway
--- can't name (the user 2026-12-06: "the feedback on this is terrible").
+-- can't name (2026-12-06: "the feedback on this is terrible").
 function App:gatewayBanner()
 	local state = self.state
 	local refresh = function()

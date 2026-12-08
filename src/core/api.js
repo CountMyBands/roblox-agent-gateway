@@ -38,6 +38,7 @@ import { idFromName } from '../machines/machineId.js';
  * @typedef {object} ApiFeatures  the feature modules the API reads (src/core/gateway.js)
  * @property {ReturnType<typeof import('../features/studios/index.js').createFeature>} studios
  * @property {ReturnType<typeof import('../features/playtests/index.js').createFeature>} playtests
+ * @property {ReturnType<typeof import('../features/setup/index.js').createFeature>} [setup]  the setup checklist and Remove machine (GET /setup, DELETE /machines/:id)
  * @property {ReturnType<typeof import('../features/launch/index.js').createFeature>} [launch]  the window panel's buttons (POST /studio-action, GET /studio-action/check)
  * @property {ReturnType<typeof import('../features/signIn/index.js').createFeature>} signIn
  * @property {ReturnType<typeof import('../features/testCopies/index.js').createFeature>} testCopies
@@ -730,6 +731,19 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
       onRulesChanged?.();
       return out;
     }));
+    // Remove a machine (MACHINES_REMOVE): never the hub; a machine paired by code loses its tokens.
+    if (features.setup) {
+      const setup = features.setup;
+      api.delete('/machines/:id', need('hub', 'remove machines'), addRoute((req) => setup.removeMachine(String(req.params.id ?? ''), 'dashboard')));
+    }
+  }
+
+  // ------------------------------------------------------------ setup (Devices' Get started card)
+
+  if (features.setup) {
+    const setup = features.setup;
+    api.get('/setup', need('hub', 'see the setup checklist'), route(() => setup.checklist()));
+    api.post('/setup/hidden', need('hub', 'hide the setup checklist'), route((req) => setup.setHidden(req.body?.hidden !== false)));
   }
 
   return api;

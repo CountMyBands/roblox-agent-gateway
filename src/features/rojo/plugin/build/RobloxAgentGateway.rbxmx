@@ -107661,7 +107661,7 @@ end
 
 -- What the panel's banner says, with the one button that fixes it, or nil:
 -- this window's plugin is refused, out of date, or a window the gateway
--- can't name (the user 2026-12-06: "the feedback on this is terrible").
+-- can't name (2026-12-06: "the feedback on this is terrible").
 function App:gatewayBanner()
 	local state = self.state
 	local refresh = function()
@@ -115027,7 +115027,7 @@ function ProjectsPage:render()
 		if offline then
 			noteText = nil
 		elseif props.pickOnly and mode ~= "syncing" then
-			-- A machine whose syncs are picked on the dashboard (Second PC): say so up front, in one line.
+			-- A machine whose syncs are picked on the dashboard (a pick-only machine): say so up front, in one line.
 			noteText = "Syncs here are picked on the RAG dashboard"
 		elseif props.note and props.note.text and not syncingFine and not refused then
 			noteText = short(props.note.text)
@@ -117532,7 +117532,7 @@ local Assets = {
 		PluginButton = "rbxassetid://3405341609",
 		PluginButtonConnected = "rbxassetid://9529783993",
 		PluginButtonWarning = "rbxassetid://9529784530",
-		-- The gateway's own toolbar button: RAG's hub logo, and the same in amber when it needs a look (the user, 2026-12-05).
+		-- The gateway's own toolbar button: RAG's hub logo, and the same in amber when it needs a look (2026-12-05).
 		-- Uploaded through the gateway (request 899). PluginButton stays Rojo's mark, for the panel's Rojo rows.
 		GatewayButton = "rbxassetid://81197264247255",
 		GatewayButtonWarning = "rbxassetid://140382742120027",

@@ -10,9 +10,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Backend } from './backend.js';
 import { fill } from '../core/text.js';
-import { MACHINES_ADD_NAME_MAX_CHARS, MACHINES_ADD_UNIQUE_NAMES_TEXT, MACHINES_ID_TAKEN_TEXT, MACHINES_ID_UNIQUE, MACHINES_NAME_PATTERN, MACHINES_RENAME_AT_START } from '../constants/machines.js';
 import { formerIdsOf, idFromName } from './machineId.js';
 import { takenBy, wantedId } from './rename.js';
+import {
+  MACHINES_ADD_NAME_MAX_CHARS, MACHINES_ADD_UNIQUE_NAMES_TEXT, MACHINES_ID_TAKEN_TEXT, MACHINES_ID_UNIQUE, MACHINES_NAME_PATTERN, MACHINES_REMOVE_BUSY_TEXT,
+  MACHINES_REMOVE_NOT_HUB_TEXT, MACHINES_RENAME_AT_START,
+} from '../constants/machines.js';
 
 /**
  * @typedef {import('./backend.js').Machine} Machine
@@ -160,7 +163,53 @@ export function createMachineRegistry({ router, rules, activity, cacheDir, clien
     return backend;
   }
 
-  return { add, named, freeName, file, rename, previewId, nextIdOf };
+  /** Takes the machine out of the machines file, keeping everything else in it. @param {string} id */
+  function unsave(id) {
+    if (!file) return false;
+    /** @type {*} */
+    let data;
+    try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { if (/** @type {*} */ (e)?.code === 'ENOENT') return false; throw e; }
+    const list = Array.isArray(data) ? data : (data.machines ?? []);
+    const kept = list.filter((/** @type {*} */ m) => m?.id !== id);
+    if (kept.length === list.length) return false;
+    if (Array.isArray(data)) data = kept; else data.machines = kept;
+    const tmp = `${file}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8');
+    fs.renameSync(tmp, file);
+    return true;
+  }
+
+  /**
+   * Removes a machine (MACHINES_REMOVE): never the hub, nor one with calls in
+   * flight. Its link stops, it leaves the router and the machines file, and
+   * a machine paired by code loses its tokens (its app is refused). Its
+   * settings stay in rules.json, so adding it again under the same name
+   * brings them back. Nothing on the machine itself is touched.
+   * @param {string} id @param {{revoke?: (id: string) => Promise<number>, by?: string}} [o]
+   * @returns {Promise<{machine: string, label: string, revoked: number, fileUpdated: boolean}>}
+   */
+  async function remove(id, { revoke, by = 'dashboard' } = {}) {
+    const name = named(id);
+    const backend = name ? router.backends.get(name) : null;
+    if (!name || !backend) throw plainError(`No machine '${id}' in the gateway.`, NOT_FOUND);
+    if (name === router.hub()) throw plainError(MACHINES_REMOVE_NOT_HUB_TEXT, CONFLICT, 'machines.MACHINES_REMOVE');
+    if (backend.inFlight > 0) throw plainError(fill(MACHINES_REMOVE_BUSY_TEXT, { name: backend.label || name }), CONFLICT, 'machines.MACHINES_REMOVE');
+    await backend.stop({ disabled: true });
+    router.backends.delete(name);
+    let fileUpdated = false;
+    try { fileUpdated = unsave(name); } catch (e) {
+      activity.event({ type: 'machine', machine: name, message: `removed, but the machines file could not be updated (${e instanceof Error ? e.message : e}); it comes back at the next start` });
+    }
+    const revoked = revoke ? await revoke(name).catch(() => 0) : 0;
+    activity.decide({
+      constant: 'machines.MACHINES_REMOVE', action: 'other', machine: name,
+      summary: `Removed '${name}' (${by})${revoked ? `: revoked ${revoked} app token(s)` : ''}. Its settings are kept for a machine added again under that name.`,
+      detail: { machine: name, revoked, fileUpdated, by },
+    });
+    return { machine: name, label: backend.label || name, revoked, fileUpdated };
+  }
+
+  return { add, remove, named, freeName, file, rename, previewId, nextIdOf };
 }
 
 /** @typedef {ReturnType<typeof createMachineRegistry>} MachineRegistry */

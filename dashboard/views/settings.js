@@ -15,7 +15,7 @@ import { get, post, del, isHub } from '../api.js';
 
 /** Pages with global rules, in the left list's order. `rows` are rule ids; '@tools' is the tools grid, '@hub' the hub row. */
 export const PAGES = {
-  general: { title: 'General', icon: 'sliders', sections: [{ title: 'Gateway', rows: ['@hub'] }] },
+  general: { title: 'General', icon: 'sliders', sections: [{ title: 'Gateway', rows: ['@hub', '@setup'] }] },
   agents: {
     title: 'Agents', group: 'Rules', icon: 'chat', sections: [
       { title: 'Release checks', rows: ['playtests.scripted.reportDir'] },
@@ -538,7 +538,9 @@ export async function mount(ctx) {
         get('/settings'), get('/status').catch(() => null), get('/devices-map').catch(() => null), get('/tools').catch(() => null),
         get('/settings/history').then((x) => x?.changes ?? [], () => null),
       ]);
-      Object.assign(cache, { settings, status, map, tools, history });
+      // Get started (GET /api/setup): the hub only, for General's Show row.
+      const setup = isHub() ? await get('/setup').catch(() => null) : null;
+      Object.assign(cache, { settings, status, map, tools, history, setup });
       st.loadError = null;
     } catch (e) { st.loadError = humanError(e, 'Could not load settings.'); }
     if (alive) draw();
@@ -1000,7 +1002,7 @@ export async function mount(ctx) {
     const R = rules(); const p = PAGES[pageId]; const placed = placeRules(cache.settings.rules);
     const out = p.sections.map((s) => {
       if (s.rows[0] === '@tools') return toolsSection('global');
-      return section(s.title, s.note, s.rows.map((id) => (id === '@hub' ? hubRow() : id === '@approval' ? approvalTable() : R.get(id) ? ruleRow(R.get(id), 'global') : null)));
+      return section(s.title, s.note, s.rows.map((id) => (id === '@hub' ? hubRow() : id === '@setup' ? setupRow() : id === '@approval' ? approvalTable() : R.get(id) ? ruleRow(R.get(id), 'global') : null)));
     });
     if (pageId === 'general' && placed.otherGlobal.length) out.push(section('Other', null, placed.otherGlobal.map((id) => ruleRow(R.get(id), 'global'))));
     return out;
@@ -1026,7 +1028,51 @@ export async function mount(ctx) {
       out.push(section(s.title, s.note, rows, s.title === 'Connection' ? { right: h('div', { class: 'set-sec-r' }, state) } : {}));
     }
     if (placed.otherMachine.length) out.push(section('Other', null, placed.otherMachine.map((id) => ruleRow(R.get(id), 'machine', m))));
+    if (!m.hub && !ro) out.push(section('Remove', null, [removeRow(m)]));
     return out;
+  }
+
+  /** General's "Get started" row: the Devices checklist, shown again once hidden (GET/POST /api/setup). */
+  function setupRow() {
+    const su = cache.setup;
+    if (!su) return null;
+    const show = async () => {
+      try { cache.setup = await post('/setup/hidden', { hidden: !su.hidden }); st.errors.delete('setup|'); } catch (e) { st.errors.set('setup|', humanError(e, 'Could not change it.')); }
+      if (alive) draw();
+    };
+    return h('div', { class: 'set-row' },
+      h('div', { class: 'set-txt' },
+        h('div', { class: 'set-name' }, 'Get started', h('span', { class: 'sep' }, '·'), `${su.done} of ${su.total} done`),
+        h('div', { class: 'set-desc' }, 'The setup checklist on Devices.'),
+        errLine('setup|')),
+      h('div', { class: 'set-ctl' }, h('button', { type: 'button', class: 'btn', disabled: ro, onclick: show }, su.hidden ? 'Show' : 'Hide')));
+  }
+
+  /** "Remove this machine" (DELETE /api/machines/:id, MACHINES_REMOVE): asks once, then leaves for All machines. */
+  function removeRow(m) {
+    const asking = st.removeAsk === m.id;
+    const remove = async () => {
+      st.removeBusy = m.id; draw();
+      try {
+        await del(`/machines/${encodeURIComponent(m.id)}`);
+        st.removeAsk = null; st.errors.delete(`remove|${m.id}`);
+        showToast(`Removed ${m.name}`); notifyShell();
+        await load();
+        ctx.navigate('#/settings/all');
+      } catch (e) { st.errors.set(`remove|${m.id}`, humanError(e, 'Could not remove it.')); }
+      st.removeBusy = null;
+      if (alive) draw();
+    };
+    return h('div', { class: 'set-row' },
+      h('div', { class: 'set-txt' },
+        h('div', { class: 'set-name' }, 'Remove this machine'),
+        h('div', { class: 'set-desc' }, m.reach === 'device' ? 'Its app is unpaired. Nothing on the machine changes.' : 'The gateway stops reaching it. Nothing on the machine changes.'),
+        errLine(`remove|${m.id}`)),
+      h('div', { class: 'set-ctl' }, asking
+        ? h('span', { class: 'set-ask' }, `Remove ${m.name}?`,
+          h('button', { type: 'button', class: 'btn', disabled: st.removeBusy === m.id, onclick: () => void remove() }, st.removeBusy === m.id ? 'Removing…' : 'Remove'),
+          h('button', { type: 'button', class: 'btn ghost', disabled: st.removeBusy === m.id, onclick: () => { st.removeAsk = null; draw(); } }, 'Keep'))
+        : h('button', { type: 'button', class: 'btn', onclick: () => { st.removeAsk = m.id; draw(); } }, 'Remove…')));
   }
 
   /** Recent changes (#/settings/changes): newest first, each with Undo while its value is still the one in force. */

@@ -95,3 +95,23 @@
 .checks div.warn { color: var(--warning); }
 .checks .sub { margin: -4px 0 0 18px; font-size: 12px; color: var(--muted); align-self: flex-start; }
 .form-row .field.bad { border-color: var(--critical); }
+
+/* ---------- Add project (hostRojo.js): restored, the 2026-12-05 UX merge (2b4ce45) dropped these with devices.css's old block */
+.wdlg.hr { width: 600px; }
+.hr-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.hr-on { color: var(--muted); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hr-box { position: relative; }
+.hr-box > svg { position: absolute; left: 11px; top: 50%; width: 14px; height: 14px; margin-top: -7px; color: var(--muted); pointer-events: none; }
+.hr-field { height: 36px; width: 100%; box-sizing: border-box; padding-left: 32px; font-size: 13px; }
+.hr-field[disabled] { opacity: .6; }
+.hr-list { margin: 10px -8px 0; height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; }
+.hr-group { padding: 10px 10px 4px; font-size: 12px; color: var(--muted); }
+.hr-row { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 10px; border-radius: var(--radius-sm); cursor: pointer; flex: none; }
+.hr-row:hover, .hr-row.on { background: var(--raised); }
+.hr-row[aria-disabled="true"] { cursor: default; }
+.hr-row > svg { width: 16px; height: 16px; flex: none; color: var(--muted); }
+.hr-row .tx { display: flex; flex-direction: column; min-width: 0; }
+.hr-row .nm { color: var(--ink); font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hr-row .sub { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hr-none { padding: 12px 10px; font-size: 13px; color: var(--muted); }
+.hr-none .sub { display: block; margin-top: 4px; font-size: 12px; color: var(--desc); }

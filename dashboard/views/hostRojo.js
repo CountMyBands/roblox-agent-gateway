@@ -189,7 +189,7 @@ export function buildGroups({ query, picker, listing, cloned = null }) {
   if (recent.length) groups.push({ label: 'Recent', rows: recent.map((p) => projectRow(p, home, sep, 'recent')) });
   const found = picker.found.filter(match);
   if (found.length) groups.push({ label: 'Found', rows: found.map((p) => projectRow(p, home, sep, 'found')) });
-  if (!groups.length) groups.push({ label: null, rows: [{ key: 'note', kind: 'note', title: t ? 'No match' : 'No projects found' }] });
+  if (!groups.length) groups.push({ label: null, rows: [{ key: 'note', kind: 'note', title: t ? 'No match' : 'No projects found', sub: 'A project is a folder with a default.project.json. Type its path or paste a git link.' }] });
   return groups;
 }
 
@@ -376,7 +376,7 @@ export async function mount(ctx) {
     render(list, gs.map((g) => [
       g.label ? h('div', { class: 'hr-group' }, g.label) : null,
       g.rows.map((r) => (r.kind === 'note'
-        ? h('div', { class: 'hr-none' }, r.title)
+        ? h('div', { class: 'hr-none' }, r.title, r.sub ? h('span', { class: 'sub' }, r.sub) : null)
         : h('div', {
           class: `hr-row${r.key === highlighted || (auto && r === first) ? ' on' : ''}`, role: 'option', 'aria-selected': String(r.key === highlighted), title: r.tip ?? null, 'aria-disabled': busy ? 'true' : null,
           onmousedown: (/** @type {MouseEvent} */ e) => e.preventDefault(),

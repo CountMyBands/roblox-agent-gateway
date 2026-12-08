@@ -302,3 +302,25 @@
 .dv-banner-t { flex: 1; min-width: 0; }
 .dv-banner-t b { color: var(--ink); font-weight: 600; }
 .dv-banner button { flex: none; }
+
+/* ---------- Get started (a new install's checklist, GET /api/setup): top left over the map, grey, no colour */
+.dv-setup { position: absolute; top: 16px; left: 24px; z-index: 6; width: 320px; background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--radius-lg); box-shadow: 0 6px 24px rgba(0, 0, 0, .35); overflow: hidden; }
+.dv-setup[hidden] { display: none; }
+.dv-setup header { display: flex; align-items: center; gap: 8px; padding: 12px 10px 8px 16px; }
+.dv-setup h2 { margin: 0; font-size: 14px; font-weight: 600; color: var(--ink); }
+.dv-setup-n { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.dv-setup header .btn { margin-left: auto; }
+.dv-setup ol { list-style: none; margin: 0; padding: 0 6px 8px; }
+.dv-setup li { display: flex; align-items: center; gap: 6px; }
+.dv-setup li > .btn { flex: none; margin-right: 6px; }
+.dv-setup-row { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 10px; padding: 7px 10px; border: 0; border-radius: var(--radius-sm); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.dv-setup-row:hover:not(:disabled) { background: var(--raised); }
+.dv-setup-row:disabled { cursor: default; }
+.dv-setup-mark { flex: none; width: 16px; height: 16px; margin-top: 1px; border: 1.5px solid var(--line-2); border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: var(--ink-2); }
+.dv-setup-mark svg { width: 11px; height: 11px; }
+.dv-setup li.done .dv-setup-mark { border-color: var(--surface-3); background: var(--surface-3); }
+.dv-setup-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dv-setup-t { font-size: 13px; font-weight: 500; color: var(--ink); display: flex; align-items: baseline; gap: 8px; }
+.dv-setup li.done .dv-setup-t { color: var(--muted); font-weight: 400; }
+.dv-setup-opt { font-size: 11px; font-weight: 400; color: var(--muted); }
+.dv-setup-l { font-size: 12px; color: var(--desc); line-height: 1.35; }
