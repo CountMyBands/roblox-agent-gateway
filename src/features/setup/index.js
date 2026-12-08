@@ -2,10 +2,11 @@
 // Setting up an install: the same checklist for a person (Devices' "Get
 // started" card, GET /api/setup) and for an agent doing the setup
 // (gateway_setup), plus the MCP tools for the steps an agent may take itself:
-// add_machine (over SSH, the same checks as Add a machine › SSH),
-// remove_machine (MACHINES_REMOVE) and set_key (KEYS_AGENTS_MAY_ADD: the key
-// goes in, never comes back out). Steps only a person can do say so: a
-// pairing code shows only on the hub's own screen.
+// add_machine (over SSH, the same checks as Add a machine › SSH) and set_key
+// (KEYS_AGENTS_MAY_ADD: the key goes in, never comes back out). Steps only a
+// person can do say so: a pairing code shows only on the hub's own screen, and
+// removing a machine is the person's (MACHINES_REMOVE: Settings › the machine ›
+// Remove, DELETE /api/machines/:id), never an agent tool.
 //
 // Each step is worked out from what the gateway already knows (machines,
 // Studios listed, agents connected, Playtests here, Rojo projects, keys);
@@ -222,21 +223,6 @@ export function createFeature(ctx) {
           const out = await a.ssh.add({ address: args?.address, name: args?.name });
           return textResult(JSON.stringify(out));
         } catch (e) { return textResult(errorText(e), true); }
-      },
-    },
-    {
-      name: 'remove_machine',
-      description: "Remove a machine from the gateway (never the hub). Its link stops and a machine paired by code loses its pairing; its settings on the gateway are deleted; nothing on the machine itself changes. Only when the user asked.",
-      inputSchema: {
-        type: 'object',
-        properties: { machine: { type: 'string', description: 'The machine name (list_devices).' } },
-        required: ['machine'],
-        additionalProperties: false,
-      },
-      readOnly: false,
-      /** @param {Record<string, *>} args */
-      async handler(args) {
-        try { return textResult(JSON.stringify(await removeMachine(String(args?.machine ?? ''), 'remove_machine'))); } catch (e) { return textResult(errorText(e), true); }
       },
     },
     {

@@ -1,7 +1,7 @@
 // Setting up an install (src/features/setup/index.js): the Get started
 // checklist (GET /api/setup, gateway_setup), add_machine over a fake ssh
-// runner, and removing a machine (remove_machine, DELETE /api/machines/:id,
-// MACHINES_REMOVE). New machines never connect (addMachines.start is a
+// runner, and removing a machine (the person's: DELETE /api/machines/:id,
+// MACHINES_REMOVE; agents have no tool for it). New machines never connect (addMachines.start is a
 // no-op), so nothing reaches a real machine.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -55,7 +55,7 @@ test('an install already in use starts with the card hidden', async () => {
   } finally { await g.close(); }
 });
 
-test('add_machine adds a Mac over SSH and remove_machine takes it out again; the hub stays', async () => {
+test('add_machine adds a Mac over SSH and the person removes it again in the app (no agent tool for it); the hub stays', async () => {
   const g = await fresh();
   try {
     const added = await g.call('add_machine', { intent: 'test', address: 'you@studio-mac.example', name: 'Studio Mac' });
@@ -67,18 +67,21 @@ test('add_machine adds a Mac over SSH and remove_machine takes it out again; the
     assert.deepEqual(file.machines.map((/** @type {*} */ m) => m.id), ['win', id]);
     assert.equal(file.machines[1].transport.args.at(-1), MACHINES_SSH_REMOTE_MAC);
 
-    const hub = await g.call('remove_machine', { intent: 'test', machine: 'win' });
-    assert.equal(hub.isError, true);
-    assert.equal(text(hub), MACHINES_REMOVE_NOT_HUB_TEXT);
+    // Only the person removes a machine (the user, 2026-12-08): agents have no tool for it.
+    const listed = (await g.client.listTools()).tools.map((/** @type {*} */ t) => t.name);
+    assert.ok(listed.includes('add_machine') && !listed.includes('remove_machine'), listed.join(', '));
+    const hub = await g.api('DELETE', '/machines/win');
+    assert.equal(hub.status, 409);
+    assert.equal(hub.body.error, MACHINES_REMOVE_NOT_HUB_TEXT);
     assert.ok(g.gw.backends.has('win'));
 
     g.gw.store.set({ by: 'test', rule: 'machines.label', scope: 'machine', target: id, value: 'Old Mac' });
-    const removed = await g.call('remove_machine', { intent: 'test', machine: id });
-    assert.ok(!removed.isError, text(removed));
+    const removed = await g.api('DELETE', `/machines/${id}`);
+    assert.equal(removed.status, 200, removed.text);
     assert.equal(g.gw.backends.has(id), false);
-    assert.deepEqual(JSON.parse(text(removed)).settingsDeleted, ['machines.label'], 'its settings go with it (the user, 2026-12-08)');
+    assert.deepEqual(removed.body.settingsDeleted, ['machines.label'], 'its settings go with it (the user, 2026-12-08)');
     assert.deepEqual(g.gw.store.data.values.machines?.[id] ?? {}, {}, 'nothing left to come back for a machine added again under that id');
-    assert.ok(g.gw.store.history().some((/** @type {*} */ c) => c.rule === 'machines.label' && c.target === id && c.from === 'Old Mac' && !('to' in c) && c.by === 'remove_machine'), 'the deletion is in the settings history');
+    assert.ok(g.gw.store.history().some((/** @type {*} */ c) => c.rule === 'machines.label' && c.target === id && c.from === 'Old Mac' && !('to' in c) && c.by === 'dashboard'), 'the deletion is in the settings history');
     assert.deepEqual(JSON.parse(fs.readFileSync(g.machinesFile, 'utf8')).machines.map((/** @type {*} */ m) => m.id), ['win']);
     const d = (await g.activity()).filter((/** @type {*} */ e) => e.kind === 'decision' && e.constant === 'machines.MACHINES_REMOVE');
     assert.ok(d.some((/** @type {*} */ e) => e.summary.startsWith(`Removed '${id}'`) && /Deleted its 1 setting\(s\): machines\.label/.test(e.summary)));

@@ -286,7 +286,7 @@ export const MACHINES_ID_TAKEN_TEXT = "'{name}' would be id {id}, which {other} 
 export const MACHINES_RENAME_BACKUP_FOLDER = 'machine-renames';
 
 /**
- * A machine can be removed from the gateway (Settings › the machine › Remove, the remove_machine tool), except the hub
+ * A machine can be removed from the gateway by the person (Settings › the machine › Remove), except the hub
  * and a machine with calls in flight. Its link stops, it leaves the machines file, a machine paired by code loses
  * its tokens, and its per-machine settings are deleted (each a change in the settings history, the whole a Decision in
  * Activity), so a machine added again under the same id starts from the defaults. Nothing on the machine itself (its
@@ -294,10 +294,11 @@ export const MACHINES_RENAME_BACKUP_FOLDER = 'machine-renames';
  *
  * Why: Before 2026-12-07 a machine, once added, stayed forever (Unpair only revoked tokens): the onboarding audit
  * found no way to undo Add a machine. Its settings were kept and came back with a new machine of the same id until
- * the user, 2026-12-08.
+ * the user, 2026-12-08. Agents had a remove_machine tool until the user, 2026-12-08: only the person removes a machine,
+ * in the app.
  * v2: none: v2 had DELETE /api/backends/:name, the same idea.
- * Applies to: Settings › machine, remove_machine, DELETE /api/machines/:id
- * Agents are told: MACHINES_REMOVE_NOT_HUB_TEXT, MACHINES_REMOVE_BUSY_TEXT.
+ * Applies to: Settings › machine, DELETE /api/machines/:id
+ * The person is told: MACHINES_REMOVE_NOT_HUB_TEXT, MACHINES_REMOVE_BUSY_TEXT.
  */
 export const MACHINES_REMOVE = true;
 

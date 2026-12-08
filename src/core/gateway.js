@@ -564,7 +564,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   };
   authRef = auth;
   pairingRef = adding.pairing;
-  // Setting up the install: Devices' Get started card, gateway_setup, add_machine and remove_machine.
+  // Setting up the install: Devices' Get started card, gateway_setup, add_machine and set_key; Remove a machine is the person's.
   const setup = createSetup({
     ...ctx,
     deps: {
