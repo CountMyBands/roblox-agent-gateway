@@ -20,7 +20,7 @@ import path from 'node:path';
 import { describeSecret } from '../../secrets/index.js';
 import { secretName } from '../uploads/accounts.js';
 import { errorText } from '../../machines/backend.js';
-import { ACCOUNTS_KEYS_USES, ACCOUNTS_KEY_USE_LABELS, KEYS_CHECK_TIMEOUT_MS, KEYS_GATEWAY_SECRETS, KEYS_GRANT_USES, KEYS_INTROSPECT_URL, KEYS_SCOPES_FOR_USE, KEYS_STUDIO_SIGN_IN, KEYS_STUDIO_SIGN_IN_LABEL, KEYS_STUDIO_SIGN_IN_OPTIONAL, KEYS_STUDIO_SIGN_IN_TEXT, KEYS_STUDIO_SIGN_IN_USES, KEYS_HOLD_MODERATED, KEYS_MANUAL_HOLD_TEXT, KEYS_MODERATED_MATCH, KEYS_MODERATED_TEXT, KEYS_HOLD_CLEARS_ON_CHECK } from '../../constants/accounts.js';
+import { ACCOUNTS_KEYS_USES, ACCOUNTS_KEY_USE_LABELS, KEYS_CHECK_TIMEOUT_MS, KEYS_GATEWAY_SECRETS, KEYS_GRANT_USES, KEYS_INTROSPECT_URL, KEYS_SCOPES_FOR_USE, KEYS_STUDIO_SIGN_IN, KEYS_STUDIO_SIGN_IN_LABEL, KEYS_STUDIO_SIGN_IN_OPTIONAL, KEYS_STUDIO_SIGN_IN_TEXT, KEYS_STUDIO_SIGN_IN_USES, KEYS_STUDIO_SIGN_IN_DEFAULT_USES, KEYS_HOLD_MODERATED, KEYS_MANUAL_HOLD_TEXT, KEYS_MODERATED_MATCH, KEYS_MODERATED_TEXT, KEYS_HOLD_CLEARS_ON_CHECK } from '../../constants/accounts.js';
 import { TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_SCOPE } from '../../constants/testCopies.js';
 import { UPLOADS_ALT_KEY_GRANT_SCOPE } from '../../constants/uploads.js';
 import { fill } from '../../core/text.js';
@@ -143,24 +143,30 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
    */
   let holds = {};
   /** The slots set to Studio's sign-in by choice (KEYS_STUDIO_SIGN_IN_OPTIONAL); the Studio-only ones are always it. @type {Set<string>} */
-  let studioSlots = new Set();
+  let studioSlots = new Set(KEYS_STUDIO_SIGN_IN_DEFAULT_USES);
+  /** The default slots (KEYS_STUDIO_SIGN_IN_DEFAULT_USES) already put on Studio's sign-in once; a person may move them after. @type {Set<string>} */
+  let defaulted = new Set(KEYS_STUDIO_SIGN_IN_DEFAULT_USES);
   /** An older keys.json still had the auto-grant switch (options): written again without it. */
   let dropOptions = false;
+  let newDefaults = false;
   try {
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
     checks = saved.checks ?? {};
     holds = saved.holds && typeof saved.holds === 'object' ? saved.holds : {};
     studioSlots = new Set((Array.isArray(saved.studio) ? saved.studio : []).filter((/** @type {*} */ u) => KEYS_STUDIO_SIGN_IN_OPTIONAL.includes(u)));
+    defaulted = new Set(Array.isArray(saved.defaults) ? saved.defaults : []);
+    // KEYS_STUDIO_SIGN_IN_DEFAULT_USES: a slot that newly takes a key starts on Studio's sign-in, once, as it always signed before.
+    for (const use of KEYS_STUDIO_SIGN_IN_DEFAULT_USES) if (!defaulted.has(use)) { studioSlots.add(use); defaulted.add(use); newDefaults = true; }
     dropOptions = saved.options !== undefined;
   } catch { checks = {}; }
   const saveChecks = () => {
     fs.mkdirSync(dataDir, { recursive: true });
     const temp = `${file}.tmp`;
-    fs.writeFileSync(temp, `${JSON.stringify({ checks, holds, studio: [...studioSlots] }, null, 2)}\n`, { mode: OWNER_ONLY });
+    fs.writeFileSync(temp, `${JSON.stringify({ checks, holds, studio: [...studioSlots], defaults: [...defaulted] }, null, 2)}\n`, { mode: OWNER_ONLY });
     fs.renameSync(temp, file);
   };
   // The user (2026-12-06): no auto-grant switch; grants always happen on approval (the stored switch goes).
-  if (dropOptions) saveChecks();
+  if (dropOptions || newDefaults) saveChecks();
   /** Whether a use signs with Studio's sign-in now: fixed (KEYS_STUDIO_SIGN_IN_USES) or chosen (KEYS_STUDIO_SIGN_IN_OPTIONAL). @param {string} use */
   const viaStudio = (use) => KEYS_STUDIO_SIGN_IN_USES.includes(use) || studioSlots.has(use);
   /** A key's owner from its last check: {userId, name} (name only when it is the account's own user), or null. @param {*} account @param {*} key */

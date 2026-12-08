@@ -184,6 +184,14 @@ export function fakeStudio({ id = 'win', place = { placeId: 123, universeId: 456
         if (group && !member) return text(`UPLOAD_ERROR: Studio's account (user ${studio.userId}) is not a member of group ${group}, so it can't create assets for it; nothing was uploaded.`);
         return text({ place: 'Fake Place', creatorType: group ? 'Group' : 'User', creatorId: group ? Number(group) : studio.userId, account: { userId: studio.userId, group: member ? { id: Number(group), name: 'Fake Group', ...member } : null }, total: paths.length, items: paths.map((p) => ({ asset: p, name: p.split('.').pop(), keyframes: 3 })) });
       }
+      // The Animations slot on a key: one KeyframeSequence's .rbxm bytes (fake ones here); it uploads nothing.
+      if (code.includes('gateway:animation-export')) {
+        const [assetPath] = JSON.parse(`[${/local PATHS = \{(.*)\}/.exec(code)[1]}]`);
+        if (studio.exportFails) return text(`UPLOAD_ERROR: Studio could not serialize '${assetPath}' (SerializationService): no; nothing was uploaded.`);
+        const name = assetPath.split('.').pop();
+        const bytes = Buffer.from(`<roblox!${name}`, 'latin1');
+        return text({ asset: assetPath, name, bytes: bytes.length, base64: bytes.toString('base64') });
+      }
       if (code.includes('gateway:upload-animation')) {
         const paths = JSON.parse(`[${/local PATHS = \{(.*)\}/.exec(code)[1]}]`);
         return text(studio.animation(paths));
@@ -220,7 +228,7 @@ export async function makeUploads({ values = {}, deps = {}, provider = fakeProvi
   return { feature, rules, activity, router, studio, roblox, provider, secrets, dataDir, call, hub, decisions: () => activity.list().filter((e) => e.kind === 'decision') };
 }
 
-/** Every slot a key can fill (all but Studio-only Animations). */
+/** The key slots an account's key fills here (Animations start on Studio's sign-in, KEYS_STUDIO_SIGN_IN_DEFAULT_USES). */
 export const ALL_KEY_SLOTS = ['image', 'audio', 'model', 'gamepass', 'product', 'badge', 'place', 'publish'];
 
 /** An account with one Open Cloud key in every key slot (a key in no slot signs nothing), and optionally a cookie. */

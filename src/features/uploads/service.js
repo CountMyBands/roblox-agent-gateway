@@ -1172,8 +1172,10 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       if (!/^\d+$/.test(String(args.group_id).trim())) return fail(`upload_animations: group_id must be a numeric Roblox group id, got '${args.group_id}'.`);
       groupId = String(args.group_id).trim();
     }
-    // The paths and the account first (uploads nothing): a group needs the Studio's account to be a member of it.
     const dryRun = args.dry_run === true;
+    // The Keys tab's Animations slot on a key (KEYS_STUDIO_SIGN_IN_OPTIONAL): Open Cloud uploads them; on Studio's sign-in, the Studio does.
+    if (keysHook?.viaStudio && !keysHook.viaStudio(useOf('Animations') ?? '')) return animationsByKey({ args, target, paths, description, groupId, dryRun, fail });
+    // The paths and the account first (uploads nothing): a group needs the Studio's account to be a member of it.
     /** @type {{userId?: number|null, group?: {id: number, name?: string, role?: string, rank?: number}|null}|null} */
     let account = null;
     if (groupId || dryRun) {
@@ -1226,6 +1228,93 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       const outcome = await run();
       if (outcome.error) throw new Error(outcome.error);
       return summarize(outcome.report.items, asWho);
+    });
+    activity.event({ type: 'upload-approval', message: `upload_animations request #${request.id} waits for approval (Animation uploads wait for approval is on)`, id: request.id });
+    return finishRequest(request);
+  }
+
+  /**
+   * upload_animations with a key in the Animations slot: the Studio only serializes each KeyframeSequence
+   * (exportAnimation) and the hub uploads the .rbxm through Open Cloud's Assets API (assetType Animation) as
+   * group_id, or else as the key's owner. A group-owned key needs asset:read and asset:write (KEYS_SCOPES_FOR_USE);
+   * no Studio account has to be in the group. Same approval rule as the Studio route; dry_run uploads nothing.
+   * @param {{args: *, target: Target, paths: string[], description: string, groupId: string|null, dryRun: boolean, fail: (e: string) => ToolResult}} o
+   */
+  async function animationsByKey({ args, target, paths, description, groupId, dryRun, fail }) {
+    const credentials = await credentialsNow(null, 'Animations');
+    const problems = credentialProblems(credentials);
+    if (problems.length) return fail(`upload_animations: ${problems.join('; ')}; nothing was uploaded.`);
+    const signer = /** @type {Signer} */ (credentials.signer);
+    const keyLabel = signer?.label ?? 'the Animations key';
+    const ownerId = signer?.owner?.userId ?? null;
+    /** @type {{type: string, id: string}|null} */
+    const creator = groupId ? { type: 'group', id: groupId } : ownerId ? { type: 'user', id: String(ownerId) } : null;
+    if (!creator) return fail(`upload_animations: the key in the Animations slot (${keyLabel}) has no known owner user, so pass group_id for the group it belongs to; nothing was uploaded.`);
+    const missing = signer && keysHook?.checkOf(signer.keyId) ? KEYS_SCOPES_FOR_USE.animation.filter((scope) => !keyHas(signer.keyId, scope)).map(([name, op]) => `${name}:${op}`) : [];
+    // The paths first (no group check: the key's own group governs what it may create).
+    const checked = await studio.checkAnimations(target, { paths, groupId: null });
+    if (checked.error) return fail(`upload_animations: ${checked.error}`);
+    const asWho = `${creator.type} ${creator.id} (key ${keyLabel}, Open Cloud)`;
+    const creatorType = creator.type === 'group' ? 'Group' : 'User';
+    if (dryRun) {
+      return result({
+        ok: true, dry_run: true, uploaded: 0, route: 'open-cloud', key: keyLabel, creatorType, creatorId: Number(creator.id),
+        ...(missing.length ? { missingScopes: missing } : {}), total: checked.report.total, items: checked.report.items,
+        note: `Dry run: nothing was uploaded or queued.${missing.length ? ` The key lacks ${missing.join(', ')}, so the upload would fail.` : ''} Call again without dry_run to upload.`,
+      });
+    }
+    const run = async () => {
+      const creds = await requireCredentials(null, 'Animations');
+      const items = [];
+      for (const [index, assetPath] of paths.entries()) {
+        const exported = await studio.exportAnimation(target, assetPath);
+        if ('error' in exported) { items.push({ asset: assetPath, name: assetPath.split('.').pop(), ok: false, error: exported.error }); continue; }
+        try {
+          const assetId = await roblox.createAsset({
+            apiKey: creds.apiKey, assetType: 'Animation', displayName: exported.name, description, creator,
+            filePath: `${exported.name}.rbxm`, fileContent: exported.content,
+          });
+          items.push({ asset: assetPath, name: exported.name, ok: true, id: Number(assetId) || assetId, reference: `rbxassetid://${assetId}` });
+        } catch (error) {
+          items.push({ asset: assetPath, name: exported.name, ok: false, error: errorText(error) });
+          // KEYS_HOLD_MODERATED: Roblox moderated the key's account: held now, and the rest are not sent.
+          if (creds.signer && keysHook?.noteError?.(creds.signer.keyId, errorText(error))) {
+            const why = (await keysHook.resolve(useOf('Animations') ?? ''))?.held ?? errorText(error);
+            for (const rest of paths.slice(index + 1)) items.push({ asset: rest, name: rest.split('.').pop(), ok: false, error: why });
+            break;
+          }
+        }
+      }
+      const uploaded = items.filter((item) => item.ok).length;
+      const report = { route: 'open-cloud', key: keyLabel, creatorType, creatorId: Number(creator.id), total: items.length, uploaded, failed: items.length - uploaded, items };
+      activity.event({ type: 'upload', machine: target.machine, studio: target.fullId, message: `upload_animations: ${uploaded}/${items.length} uploaded as ${asWho}${report.failed === 0 ? '' : ` (${report.failed} failed)`}` });
+      return report;
+    };
+    if (rules.get('uploads.autoUpload.animations')) {
+      const report = await run();
+      const ok = report.failed === 0;
+      return result({ ok, ...report, note: ok ? UPLOADS_TEXT_ANIMATIONS_OK : UPLOADS_TEXT_ANIMATIONS_FAILED }, !ok && report.uploaded === 0);
+    }
+    const request = queue.create({
+      tool: 'upload_animations', type: 'Animations', account: keyLabel, accountId: null, model: args.model ?? null, target: target.fullId,
+      project: { target: target.fullId, machine: target.machine }, editable: {}, noAutoDecide: true,
+      title: `Upload ${paths.length} animation${paths.length === 1 ? '' : 's'}`,
+      subtitle: subtitle(paths.join(', ')),
+      fields: [
+        { label: 'Animations', value: String(paths.length), strong: true },
+        { label: 'Studio', value: target.fullId, mono: true },
+        { label: 'Uploads as', value: asWho },
+        { label: 'Description', value: description, block: true },
+      ],
+      banners: [
+        { level: 'info', text: 'Animation assets cannot be deleted afterwards, only archived.' },
+        ...(missing.length ? [{ level: 'warning', text: `The key ${keyLabel} lacks ${missing.join(', ')}: Roblox will refuse the upload.` }] : []),
+      ],
+      files: [], batchKind: 'animations',
+      batch: paths.map((/** @type {string} */ p) => ({ name: p.split('.').pop(), asset: p })),
+    }, async () => {
+      const report = await run();
+      return summarize(report.items, asWho);
     });
     activity.event({ type: 'upload-approval', message: `upload_animations request #${request.id} waits for approval (Animation uploads wait for approval is on)`, id: request.id });
     return finishRequest(request);
@@ -2074,8 +2163,8 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         target_studio_id: { type: 'string', description: 'The Studio holding the KeyframeSequences, machine-prefixed.' },
         instance_paths: { type: 'array', items: { type: 'string' }, description: 'KeyframeSequence paths (not containers), e.g. ["game.Workspace.Rig.AnimSaves.Walk"].' },
         description: { type: 'string', description: `Description for every asset. Default '${UPLOADS_ANIMATIONS_DEFAULT_DESCRIPTION}'.` },
-        group_id: { type: 'string', description: "Group to own them (any group id). The Studio's signed-in account must be a member with rights to create the group's assets; membership is checked first. Default: the signed-in user." },
-        dry_run: { type: 'boolean', description: 'Only check the paths and the account (and its group role and rank): nothing is uploaded or queued.' },
+        group_id: { type: 'string', description: "Group to own them (any group id). On Studio's sign-in, the Studio's signed-in account must be a member with rights to create the group's assets; membership is checked first. With a key in the Animations slot, it must be the group's key (asset:read, asset:write). Default: the signed-in user, or the key's owner." },
+        dry_run: { type: 'boolean', description: 'Only check the paths and who would upload them (the account and its group role and rank, or the key): nothing is uploaded or queued.' },
       },
       required: ['target_studio_id', 'instance_paths'],
       additionalProperties: false,

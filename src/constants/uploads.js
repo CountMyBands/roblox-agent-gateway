@@ -1028,7 +1028,7 @@ export const UPLOADS_TEXT_ANIMATIONS_FAILED = 'Some uploads failed; see items[].
  * v2: server.js:2676
  * Applies to: upload_animations
  */
-export const UPLOADS_TEXT_ANIMATIONS_NO_APPROVAL = "Upload KeyframeSequences from a Studio (Edit mode) as Animation assets, without an approval step, by running AssetService:CreateAssetAsync in that Studio under its logged-in user or group_id - don't hand-roll it in execute_luau. Each is named after its KeyframeSequence; returns per-entry id and reference (rbxassetid://) or error. Animations can't be deleted, only archived: confirm bulk uploads with the user.";
+export const UPLOADS_TEXT_ANIMATIONS_NO_APPROVAL = "Upload KeyframeSequences from a Studio (Edit mode) as Animation assets, without an approval step, by running AssetService:CreateAssetAsync in that Studio under its logged-in user or group_id (or, with a key in the Keys tab's Animations slot, through Open Cloud with that key) - don't hand-roll it in execute_luau. Each is named after its KeyframeSequence; returns per-entry id and reference (rbxassetid://) or error. Animations can't be deleted, only archived: confirm bulk uploads with the user.";
 
 /**
  * What upload_animations says while uploads.autoUpload.animations is off; {contract} is UPLOADS_TEXT_APPROVAL_CONTRACT.
@@ -1037,7 +1037,7 @@ export const UPLOADS_TEXT_ANIMATIONS_NO_APPROVAL = "Upload KeyframeSequences fro
  * v2: none (v2 never put animations through the queue)
  * Applies to: upload_animations
  */
-export const UPLOADS_TEXT_ANIMATIONS_WITH_APPROVAL = "Upload KeyframeSequences from a Studio (Edit mode) as Animation assets by running AssetService:CreateAssetAsync in that Studio under its logged-in user or group_id, once the user approves - don't hand-roll it in execute_luau. Each is named after its KeyframeSequence; returns per-entry id and reference (rbxassetid://) or error. Animations can't be deleted, only archived. {contract}";
+export const UPLOADS_TEXT_ANIMATIONS_WITH_APPROVAL = "Upload KeyframeSequences from a Studio (Edit mode) as Animation assets by running AssetService:CreateAssetAsync in that Studio under its logged-in user or group_id (or, with a key in the Keys tab's Animations slot, through Open Cloud with that key), once the user approves - don't hand-roll it in execute_luau. Each is named after its KeyframeSequence; returns per-entry id and reference (rbxassetid://) or error. Animations can't be deleted, only archived. {contract}";
 
 /**
  * Only the hub's own dashboard may approve when a caller names no device.
