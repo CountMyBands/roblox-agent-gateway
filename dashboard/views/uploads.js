@@ -86,6 +86,36 @@ export function earlyOf(request) {
 }
 
 /**
+ * The rows no person decides any more: uploaded on their own (the screening called them clear) or left out by the
+ * screening, each with its word ('Uploaded', 'Failed', 'Left out'). The waiting grid's All shows them after the rest, in
+ * grey, so its count is the request's (the user 2026-12-08: "why does it say upload 3 images when theres only one").
+ * @param {*} request @returns {(ReturnType<typeof rowsOf>[number] & {done: string})[]}
+ */
+export function doneRows(request) {
+  const out = new Set((request?.screenedOut ?? []).map((e) => e.index));
+  const early = earlyOf(request);
+  return rowsOf(request).filter((r) => out.has(r.i) || early.has(r.i))
+    .map((r) => ({ ...r, done: out.has(r.i) ? 'Left out' : early.get(r.i)?.ok ? 'Uploaded' : 'Failed' }));
+}
+
+/** A request type's word for one and for several. */
+const NOUNS = /** @type {Record<string, [string, string]>} */ ({
+  Images: ['image', 'images'], Audios: ['audio file', 'audio files'], Models: ['model', 'models'], Meshes: ['mesh', 'meshes'], Animations: ['animation', 'animations'],
+});
+/** @param {*} request @param {number} n */
+export const nounOf = (request, n) => (NOUNS[request?.type] ?? ['item', 'items'])[n === 1 ? 0 : 1];
+
+/**
+ * A request's name in its head and its list row: what needs the user first ("1 image waiting") once some of it is done
+ * without them (uploaded on its own, or left out); its own title ("Upload 3 images") otherwise.
+ * @param {*} request @param {ReturnType<typeof countsOf>} [c]
+ */
+export function leadTitle(request, c = countsOf(request)) {
+  if (!c.done || !c.waiting) return request?.title || `Request ${request?.id}`;
+  return `${c.waiting} ${nounOf(request, c.waiting)} waiting`;
+}
+
+/**
  * The screening's concerns about one file, as v2's detail listed them: severity,
  * the standard it falls under (area), the image's label and the reason. When the
  * screening gave no concern of its own for the file, one line from its verdict and reason.
@@ -111,8 +141,11 @@ export function countsOf(request, staged = new Map()) {
   const early = earlyOf(request);
   // What went up on its own is off the card: total and decided count only what a person sees.
   const total = all.length - early.size;
+  // The filter chips once some rows are done: All is every row, Flagged and Clear split all of them.
+  const flaggedAll = all.filter((r) => isFlagged(r.verdict)).length;
   return {
     total, waiting: waiting.length, flagged, clear: waiting.length - flagged,
+    count: all.length, done: early.size + leftOut, flaggedAll, clearAll: all.length - flaggedAll,
     leftOut, staged: staged.size, decided: total - waiting.length,
     uploaded: [...early.values()].filter((e) => e?.ok).length,
     screening: request?.review?.state === 'running',
@@ -376,8 +409,14 @@ export async function mount(ctx) {
 
   // ------------------------------------------------------------ drawing
 
-  function visibleRows(request) {
-    const rows = waitingRows(request, stagedOf(request.id));
+  /**
+   * The rows the filter shows that wait on a person (what Approve all, the stepper and the keys work on); withDone adds
+   * the request's done rows after them, in grey (the grid), except under Waiting.
+   * @param {*} request @param {{withDone?: boolean}} [o]
+   */
+  function visibleRows(request, { withDone = false } = {}) {
+    const waiting = waitingRows(request, stagedOf(request.id));
+    const rows = withDone && S.filter !== 'waiting' ? [...waiting, ...doneRows(request)] : waiting;
     if (S.filter === 'flagged') return rows.filter((r) => isFlagged(r.verdict));
     if (S.filter === 'clear') return rows.filter((r) => !isFlagged(r.verdict));
     return rows;
@@ -459,7 +498,7 @@ export async function mount(ctx) {
           : c.screening ? [`${c.total} ${c.total === 1 ? 'item' : 'items'} · screening…`]
             : ready ? [h('span', { class: 'dot warn' }), 'Ready to upload']
               : partial ? [h('span', { class: 'dot warn' }), `${c.decided} decided · ${c.waiting} waiting for you`]
-                : c.uploaded ? [h('span', { class: 'dot warn' }), `${c.waiting} waiting · ${c.uploaded} uploaded · ${ago(r.createdAt)}`]
+                : c.uploaded ? [h('span', { class: 'dot warn' }), `${c.uploaded} uploaded · ${ago(r.createdAt)}`]
                   : [h('span', { class: 'dot warn' }), `${c.total} ${c.total === 1 ? 'item' : 'items'}${c.flagged ? ` · ${c.flagged} flagged` : ''} · ${ago(r.createdAt)}`];
         const firsts = waitingRows(r).slice(0, 4);
         return h('button', {
@@ -468,7 +507,7 @@ export async function mount(ctx) {
         },
         h('span', { class: 'up-q-thumb' }, firsts.map((row) => h('i', { class: row.verdict === 'violation' ? 'c' : row.verdict === 'caution' ? 'w' : null }, thumb(row.url, row.kind, 'up-q-img')))),
         h('span', { class: 'up-q-meta' },
-          h('span', { class: 'up-q-t' }, [gameOf(r), r.title].filter(Boolean).join(' · ')),
+          h('span', { class: 'up-q-t' }, [gameOf(r), leadTitle(r, c)].filter(Boolean).join(' · ')),
           h('span', { class: 'up-q-s' }, sub)));
       })));
   }
@@ -486,14 +525,15 @@ export async function mount(ctx) {
     const approvedCount = [...staged.values()].filter((v) => v === 'approve').length;
     const readyToUpload = Boolean(ask || allDecided);
     const showStagedGrid = Boolean(ask || busy || allDecided);
-    const gridRows = showStagedGrid ? waitingRows(request) : rows;
+    const gridRows = showStagedGrid ? waitingRows(request) : visibleRows(request, { withDone: true });
     if (S.sel && S.sel.i !== null && !waitingRows(request, staged).some((r) => r.i === S.sel?.i)) S.sel.i = null;
     const selRow = !showStagedGrid && S.sel?.i !== null && S.sel?.i !== undefined ? waitingRows(request, staged).find((r) => r.i === S.sel?.i) : null;
 
     const headTag = busy ? h('span', { class: 'tag' }, busy)
       : readyToUpload ? h('span', { class: 'tag' }, approvedCount ? 'Ready to upload' : 'Ready to decline')
         : partial ? h('span', { class: 'tag warn' }, `${c.decided} decided · ${c.waiting} waiting for you`)
-          : c.uploaded ? [h('span', { class: 'tag warn' }, `${c.waiting} waiting`), h('span', { class: 'tag' }, `${c.uploaded} uploaded`)]
+          // Some went up on their own: the title says what waits, a grey tag what is done.
+          : c.uploaded ? h('span', { class: 'tag' }, `${c.uploaded} uploaded`)
             // Untouched: the title and the All / Flagged / Clear counts already say it.
             : null;
 
@@ -501,7 +541,7 @@ export async function mount(ctx) {
       h('div', { class: 'up-in up-head-in' },
         h('div', { class: 'up-head-l' },
           h('div', { class: 'up-head-t' },
-            h('h2', null, request.title || `Request ${request.id}`),
+            h('h2', null, leadTitle(request, c)),
             headTag),
           // The facts are the same for every image, so they live here once; the full set behind Details (the user's pick, Gemini's design).
           h('div', { class: 'up-head-sub' },
@@ -567,7 +607,10 @@ export async function mount(ctx) {
           ]
           : [
             h('div', { class: 'seg up-filter', role: 'group', 'aria-label': 'Show' },
-              [['all', `All (${c.waiting})`], ['flagged', `Flagged (${c.flagged})`], ['clear', `Clear (${c.clear})`]].map(([id, label]) => h('button', { class: S.filter === id ? 'on' : null, onclick: () => { S.filter = id; if (S.sel && !visibleRows(request).some((x) => x.i === S.sel?.i)) S.sel.i = null; drawBody(); } }, label))),
+              // Some done without the user: All counts every row and Waiting what is theirs, so the chips add up to the head.
+              (c.done
+                ? [['all', `All (${c.count})`], ['waiting', `Waiting (${c.waiting})`], ['flagged', `Flagged (${c.flaggedAll})`], ['clear', `Clear (${c.clearAll})`]]
+                : [['all', `All (${c.waiting})`], ['flagged', `Flagged (${c.flagged})`], ['clear', `Clear (${c.clear})`]]).map(([id, label]) => h('button', { class: S.filter === id ? 'on' : null, onclick: () => { S.filter = id; if (S.sel && !visibleRows(request).some((x) => x.i === S.sel?.i)) S.sel.i = null; drawBody(); } }, label))),
           ];
     const bar = h('div', { class: 'up-bar' }, h('div', { class: 'up-in up-bar-in' }, barInner));
 
@@ -611,6 +654,7 @@ export async function mount(ctx) {
 
   /** A waiting media card: square preview + filename + per-image screening reason right on the tile; while confirming/uploading, approved/declined tiles stay visible dimmed with a calm corner mark. */
   function tile(r, request, on, pick, { choice = null, locked = false } = {}) {
+    if (r.done) return doneTile(r);
     const flag = flagOf(r.verdict);
     const reason = flag ? (request?.ownerReview?.flagged?.find((f) => f.index === r.i)?.reason || noteOf(request, r.i)) : '';
     const tip = choice === 'approve'
@@ -634,6 +678,16 @@ export async function mount(ctx) {
       h('span', { class: 'up-tile-meta' },
         h('span', { class: 'up-tile-name' }, stripExt(r.fileName || r.name)),
         sub));
+  }
+
+  /** A row done without the user (uploaded on its own, or left out): grey, its word under its name, not a button to press. @param {*} r */
+  function doneTile(r) {
+    const ok = r.done === 'Uploaded';
+    return h('button', { class: `up-tile up-card-tile up-done ${ok ? 'staged-ok' : 'staged-no'}`, disabled: true, 'data-i': r.i, title: `${r.fileName} · ${r.done}` },
+      h('span', { class: 'up-tile-box' }, thumb(r.url, r.kind), h('span', { class: `up-staged-ic${ok ? '' : ' no'}`, 'aria-label': r.done }, ok ? checkIcon() : closeIcon())),
+      h('span', { class: 'up-tile-meta' },
+        h('span', { class: 'up-tile-name' }, stripExt(r.fileName || r.name)),
+        h('span', { class: 'up-tile-why staged' }, r.done)));
   }
 
   const fieldOf = (request, label) => (request.fields ?? []).find((f) => f.label === label)?.value ?? '';
