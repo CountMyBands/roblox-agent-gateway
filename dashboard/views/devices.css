@@ -195,14 +195,14 @@
 .dv-psec h3 { margin: 0; }
 .dv-divider { border: 0; border-top: 1px solid var(--hair); margin: 2px 0; }
 
-.dv-alert { display: flex; align-items: flex-start; gap: 8px; padding: 9px 11px; border-radius: var(--radius-sm); border: 1px solid color-mix(in srgb, var(--critical) 55%, var(--line-2)); background: color-mix(in srgb, var(--critical) 8%, var(--page)); font-size: 12.5px; color: var(--ink-2); line-height: 1.4; }
+.dv-alert { display: flex; align-items: flex-start; gap: 8px; padding: 9px 11px; border-radius: var(--radius-sm); border: 1px solid var(--crit-line); background: var(--crit-bg); font-size: 12.5px; color: var(--ink-2); line-height: 1.4; }
 .dv-alert-act { align-items: center; }
 /* A game's assets fail on this machine (PLAYTESTS_SCRIPTED_ASSET_FAULT_MS): amber, the user can fix it there. */
-.dv-alert.warn { border-color: color-mix(in srgb, var(--warning) 55%, var(--line-2)); background: color-mix(in srgb, var(--warning) 8%, var(--page)); }
+.dv-alert.warn { border-color: var(--warn-line); background: var(--warn-bg); }
 .dv-alert-act .dot { margin-top: 0; }
 .dv-alert-act .dv-alert-t { flex: 1; min-width: 0; }
 .dv-alert-act button { flex: none; }
-.dv-alert.warn { border-color: color-mix(in srgb, var(--warn) 55%, var(--line-2)); background: color-mix(in srgb, var(--warn) 8%, var(--page)); }
+.dv-alert.warn { border-color: var(--warn-line); background: var(--warn-bg); }
 .dv-alert .dot { margin-top: 5px; }
 .dv-alert b { color: var(--ink); }
 /* A panel's few facts on the line under its title (the user 2026-12-06: no Technical fold for PID / up / place). */
@@ -270,10 +270,10 @@
 /* The side panel's one banner (the user 2026-12-07): its worst problem in a few words and one button; amber when the user acts,
    grey when the gateway is on it or the machine is offline; the rest under Technical. */
 .dv-banner { display: flex; align-items: center; gap: 9px; padding: 9px 11px; border-radius: var(--radius-sm); border: 1px solid var(--line-2); background: var(--page); font-size: 12.5px; color: var(--ink-2); line-height: 1.35; }
-.dv-banner.lv-needs { border-color: color-mix(in srgb, var(--warn) 60%, var(--line-2)); background: color-mix(in srgb, var(--warn) 8%, var(--page)); }
+.dv-banner.lv-needs { border-color: var(--warn-line); background: var(--warn-bg); }
 .dv-banner .dv-bic { width: 15px; height: 15px; flex: none; color: var(--muted); }
 .dv-banner.lv-needs .dv-bic { color: var(--warn); }
-.dv-banner.lv-critical { border-color: color-mix(in srgb, var(--critical) 60%, var(--line-2)); background: color-mix(in srgb, var(--critical) 8%, var(--page)); }
+.dv-banner.lv-critical { border-color: var(--crit-line); background: var(--crit-bg); }
 .dv-banner.lv-critical .dv-bic { color: var(--critical); }
 .dv-banner-t { flex: 1; min-width: 0; }
 .dv-banner-t b { color: var(--ink); font-weight: 600; }
@@ -283,7 +283,7 @@
 .dv-setup { position: absolute; top: 16px; left: 24px; z-index: 6; width: 320px; background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--radius-lg); box-shadow: 0 6px 24px rgba(0, 0, 0, .35); overflow: hidden; }
 .dv-setup[hidden] { display: none; }
 .dv-setup header { display: flex; align-items: center; gap: 8px; padding: 12px 10px 8px 16px; }
-.dv-setup h2 { margin: 0; font-size: 14px; font-weight: 600; color: var(--ink); }
+.dv-setup h2 { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); }
 .dv-setup-n { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .dv-setup header .btn { margin-left: auto; }
 .dv-setup ol { list-style: none; margin: 0; padding: 0 6px 8px; }

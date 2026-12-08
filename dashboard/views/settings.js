@@ -897,11 +897,11 @@ export async function mount(ctx) {
       return write('tools.disabled', { scope, target, value: next });
     };
     const body = !cache.tools
-      ? h('div', { class: 'set-empty' }, 'The tool list is not available.')
+      ? h('div', { class: 'empty sm' }, 'The tool list is not available.')
       : !names.length
-        ? h('div', { class: 'set-empty' }, scope === 'machine' ? 'No tools known yet: they show once this machine has connected.' : 'No tools known yet.')
+        ? h('div', { class: 'empty sm' }, scope === 'machine' ? 'No tools known yet: they show once this machine has connected.' : 'No tools known yet.')
         : !groups.length
-          ? h('div', { class: 'set-empty' }, 'No tool matches the filter.')
+          ? h('div', { class: 'empty sm' }, 'No tool matches the filter.')
           : groups.map((g) => h('div', { class: `tool-group${g.off ? ' off' : ''}` },
             h('div', { class: 'tool-head' }, g.off ? (scope === 'machine' ? 'Off on this machine' : 'Off everywhere') : g.title, h('span', { class: 'n' }, String(g.tools.length)),
               g.tools.some((n) => !locked.has(n)) ? h('span', { class: 'tool-all', 'data-tip': g.off ? 'Turn these back on' : `Turn every ${g.title} tool off` },
@@ -958,7 +958,7 @@ export async function mount(ctx) {
       return h('div', { class: 'apr-col' },
         h('div', { class: 'apr-h' }, sicon(up ? 'up' : 'wait'), h('span', { class: 'apr-t' }, up ? 'Goes up on its own' : 'Waits for you'),
           showAll ? h('button', { type: 'button', class: 'btn small', 'data-fk': `apr|all-${up ? 'up' : 'wait'}`, disabled: ro, onclick: () => moveAll(up) }, up ? 'All go up' : 'All wait') : null),
-        body.length ? body : h('div', { class: 'apr-none' }, 'Nothing'));
+        body.length ? body : h('div', { class: 'empty in' }, 'Nothing'));
     };
     const errs = APPROVAL_TYPES.map((t) => errLine(`${t.rule}|`)).filter(Boolean);
     return h('div', { class: 'apr' },
@@ -1113,7 +1113,7 @@ export async function mount(ctx) {
 
   /** Recent changes (#/settings/changes): newest first, each with Undo while its value is still the one in force. */
   function changesPage() {
-    if (!cache.history) return [h('div', { class: 'set-empty big' }, 'The list of changes is not available.')];
+    if (!cache.history) return [h('div', { class: 'empty' }, 'The list of changes is not available.')];
     const rows = recentChanges(cache.history, cache.settings).map(({ change: c, rule, undoable }) => {
       const key = `undo:${c.id}`;
       const where = c.target ? (c.scope === 'machine' ? nameOf(c.target) : `Place ${c.target}`) : null;
@@ -1130,7 +1130,7 @@ export async function mount(ctx) {
           onclick: () => (rule?.lockedBy ? openLock(c, rule) : undo(c)),
         }, 'Undo') : null));
     });
-    return [section('Recent changes', null, rows.length ? rows : [h('div', { class: 'set-empty' }, 'No changes yet.')])];
+    return [section('Recent changes', null, rows.length ? rows : [h('div', { class: 'empty sm' }, 'No changes yet.')])];
   }
 
   function searchPage(q) {
@@ -1148,7 +1148,7 @@ export async function mount(ctx) {
       out.push(section(`Machines · ${m.name}`, null, rows));
     }
     const any = out.filter(Boolean);
-    return any.length ? any : [h('div', { class: 'set-empty big' }, `Nothing matches "${q.trim()}".`)];
+    return any.length ? any : [h('div', { class: 'empty' }, `Nothing matches "${q.trim()}".`)];
   }
 
   // -------------------------------------------------------------- the change-hub dialog
@@ -1270,13 +1270,13 @@ export async function mount(ctx) {
   }
 
   function body() {
-    if (st.loadError && !cache.settings) return [h('div', { class: 'set-empty big' }, h('span', { class: 'dot bad' }), ` Settings could not load: ${st.loadError}`)];
-    if (!cache.settings) return [h('div', { class: 'set-empty big' }, 'Loading…')];
+    if (st.loadError && !cache.settings) return [h('div', { class: 'empty' }, h('span', { class: 'dot bad' }), ` Settings could not load: ${st.loadError}`)];
+    if (!cache.settings) return [h('div', { class: 'empty' }, 'Loading…')];
     const q = st.query.trim();
     if (q) return searchPage(q);
     if (st.route.machine) {
       const m = routeMachine();
-      return m ? machinePage(m) : [h('div', { class: 'set-empty big' }, `No machine named "${st.route.machine}".`)];
+      return m ? machinePage(m) : [h('div', { class: 'empty' }, `No machine named "${st.route.machine}".`)];
     }
     if (st.route.page === 'changes') return changesPage();
     return globalPage(st.route.page);

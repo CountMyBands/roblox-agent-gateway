@@ -5,7 +5,7 @@
 // (the user, 2026-12-04: no side panel; no Test runs list, it repeated the lanes).
 // Mock-ups: %TEMP%/rag-rebuild/gemini/r12/activity.html, activity-playtests.html.
 // Data: GET /api/activity, /api/playtests, /api/devices-map, /api/settings.
-import { h, render, icon, ago, localTime, poll, svg, machineName, machineIconName, metaRows, listSig } from '../ui.js';
+import { h, render, icon, ago, localTime, poll, svg, machineName, machineIconName, metaRows, listSig, segmented } from '../ui.js';
 // standalone view (no cross-view import from devices.js so a broken view never breaks Activity)
 import { get, getShared, isHub } from '../api.js';
 
@@ -23,6 +23,17 @@ const PLACE_ID_SUFFIX = /\s*\(placeId:\s*\d+\)\s*$/i;
 const RAW_STUDIO_ID = /^[a-z0-9_.-]+:[0-9a-f]{6,}(?:-[0-9a-f]+)*$/i;
 
 /** Machine labels and each Studio's place name, from the Devices map (or /api/status). @param {*} map @param {*} [status] */
+/**
+ * A gateway decision's line as the user reads it: without the launch key it starts with ("<machine>|file:<path>: ",
+ * "<machine>|place:<id>: "; the Where column names the machine) and with a machine's name where it says '<id>'.
+ * @param {string} text @param {Map<string, string>} [machines] id → name
+ */
+export function plainSummary(text, machines = new Map()) {
+  return String(text ?? '')
+    .replace(/^[\w.-]+\|(?:file|place):.*?:\s+(?=\S)/, '')
+    .replace(/'([\w.-]+)'/g, (m, id) => (machines.has(id) ? String(machines.get(id)) : m));
+}
+
 export function labelsFrom(map, status) {
   const machines = new Map();
   for (const m of status?.machines ?? []) machines.set(m.name, machineName(m.label, m.name));
@@ -269,7 +280,7 @@ export async function mount(ctx) {
 
   const searchEl = h('input', { class: 'act-search', type: 'search', placeholder: 'Filter…', oninput: (e) => { S.search = e.target.value; drawFeed(); } });
   const machineEl = h('select', { class: 'field act-machine', 'aria-label': 'Machine', onchange: (e) => { S.machine = e.target.value; drawFeed(); } });
-  const chipsEl = h('div', { class: 'act-chips', role: 'group', 'aria-label': 'Feed filter' });
+  const chipsEl = h('div', { class: 'act-chips' });
   const activeFiltersEl = h('div', { class: 'act-active-filters' });
   const feedEl = h('div', { class: 'card act-feed' });
   const playtestsEl = h('div');
@@ -344,7 +355,7 @@ export async function mount(ctx) {
       if (S.agent && who.toLowerCase() !== S.agent.toLowerCase()) continue;
       const machineLabel = e.machine ? (L.machines.get(e.machine) ?? e.machine) : '';
       const place = e.studio ? (L.studios.get(e.studio) ?? '') : '';
-      const text = e.kind === 'decision' ? e.summary : call ? (e.intent || e.tool) : e.message;
+      const text = e.kind === 'decision' ? plainSummary(e.summary, L.machines) : call ? (e.intent || e.tool) : e.message;
       const chip = e.kind === 'decision' && e.rule ? (e.ruleTitle || e.rule) : null;
       if (q && !`${who} ${machineLabel} ${place} ${text} ${chip ?? ''}`.toLowerCase().includes(q)) continue;
       out.push({ key: `${i}:${e.at}`, who, machine: e.machine, machineLabel, studio: e.studio, place, text, chip, failed: Boolean(call && e.isError) || Boolean(e.kind === 'event' && e.failed) || isAppError(e), at: e.at, entry: e });
@@ -356,17 +367,18 @@ export async function mount(ctx) {
 
   function drawTools() {
     const needsN = S.entries.filter(isNeedsYou).length;
-    const chip = (id, label, count) => h('button', {
-      class: `act-chip${S.filter === id ? ' on' : ''}`, onclick: () => {
-        S.filter = id; S.rows = PAGE_ROWS;
-        const p = new URLSearchParams(location.hash.split('?')[1] || '');
-        if (id === 'agents') p.delete('filter'); else p.set('filter', id);
-        const qs = p.toString();
-        history.replaceState(null, '', qs ? `#/activity?${qs}` : '#/activity');
-        drawTools(); drawFeed();
-      },
-    }, label, count ? h('span', { class: 'act-n' }, String(count)) : null);
-    render(chipsEl, chip('agents', 'Actions'), chip('needs', 'Needs you', needsN), chip('all', 'Everything'), chip('system', 'System'));
+    // The same filter control as every page (ui.js segmented), not pills of its own.
+    const pick = (/** @type {string} */ id) => {
+      S.filter = id; S.rows = PAGE_ROWS;
+      const p = new URLSearchParams(location.hash.split('?')[1] || '');
+      if (id === 'agents') p.delete('filter'); else p.set('filter', id);
+      const qs = p.toString();
+      history.replaceState(null, '', qs ? `#/activity?${qs}` : '#/activity');
+      drawTools(); drawFeed();
+    };
+    render(chipsEl, segmented([
+      { id: 'agents', label: 'Actions' }, { id: 'needs', label: 'Needs you', count: needsN, tone: 'warn' }, { id: 'all', label: 'Everything' }, { id: 'system', label: 'System' },
+    ], S.filter, pick, { label: 'Feed filter' }));
     const L = labels();
     render(machineEl, h('option', { value: '' }, 'All machines'), [...L.machines].map(([id, label]) => h('option', { value: id, selected: id === S.machine || null }, label)));
     machineEl.value = S.machine;
@@ -485,7 +497,7 @@ export async function mount(ctx) {
                 h('span', { class: `act-seg ${active ? 'edit' : 'idle'}`, style: { left: `${lPct}%`, width: `${wPct}%` } }, active ? 'Active' : ''),
                 h('span', { class: 'act-now', style: { left: '100%' } })));
             }) : h('div', { class: 'act-lane' }, h('span', { class: 'act-lane-l muted' }, 'No test copies open'), h('span', { class: 'act-track' }))));
-      }) : h('div', { class: 'card empty act-pt-none', style: { padding: '18px' } }, 'No machine takes playtests yet.',
+      }) : h('div', { class: 'card empty sm act-pt-none' }, 'No machine takes playtests yet.',
         hubId() ? h('button', { class: 'btn small', onclick: () => ctx.navigate(settingRouteFor('playtests.allowed', hubId())) }, 'Turn on Playtests here') : null));
   }
 

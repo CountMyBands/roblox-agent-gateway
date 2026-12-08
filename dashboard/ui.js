@@ -12,6 +12,9 @@ export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs ?? {})) {
     if (v === undefined || v === null || v === false) continue;
+    // No hover tooltips anywhere (the user 2026-12-07): a browser title or a data-tip never reaches the page. What a
+    // control is for stays in its words, its aria-label (screen readers) or its side panel.
+    if (k === 'title' || k === 'data-tip') continue;
     if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
     else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
     else el.setAttribute(k, v === true ? '' : String(v));
@@ -285,6 +288,22 @@ export function machineName(label, id = '') {
  */
 export function machineIconName(label) {
   return /macbook|laptop/i.test(String(label ?? '')) ? 'laptop' : 'monitor';
+}
+
+/**
+ * One filter control for every page (Projects, Uploads, Settings, Activity): buttons in one bordered strip, the picked
+ * one filled; a count beside a label, amber when it is something the user acts on (tone 'warn').
+ * @param {{id: string, label: string, count?: number, tone?: 'warn'|null}[]} options @param {string} current
+ * tabs: it switches what the page shows (a tab list) rather than filtering it.
+ * @param {(id: string) => void} onPick @param {{label?: string, cls?: string, tabs?: boolean}} [o]
+ */
+export function segmented(options, current, onPick, { label = '', cls = '', tabs = false } = {}) {
+  return h('div', { class: `seg${cls ? ` ${cls}` : ''}`, role: tabs ? 'tablist' : 'group', 'aria-label': label || null },
+    options.map((o) => h('button', {
+      type: 'button', class: current === o.id ? 'on' : null, onclick: () => onPick(o.id),
+      ...(tabs ? { role: 'tab', 'aria-selected': String(current === o.id) } : { 'aria-pressed': String(current === o.id) }),
+    },
+      o.label, o.count ? h('span', { class: `seg-n${o.tone ? ` ${o.tone}` : ''}` }, String(o.count)) : null)));
 }
 
 /**
