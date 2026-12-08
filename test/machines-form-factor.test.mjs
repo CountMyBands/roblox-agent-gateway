@@ -5,13 +5,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { detectFormFactor, formFactorOf } from '../src/machines/formFactor.js';
 
-test('Windows: a Win32_Battery instance means a laptop; none, a desktop; no answer, unknown', async () => {
+test('Windows: a laptop chassis type means a laptop; any other, a desktop (a UPS battery never counts); no answer, unknown', async () => {
   /** @type {string[][]} */ const calls = [];
   const exec = (out) => async (cmd, args) => { calls.push([cmd, ...args]); return out; };
-  assert.equal(await detectFormFactor({ platform: 'win32', exec: exec('1\r\n') }), 'laptop');
-  assert.equal(await detectFormFactor({ platform: 'win32', exec: exec('0\r\n') }), 'desktop');
+  assert.equal(await detectFormFactor({ platform: 'win32', exec: exec('10\r\n') }), 'laptop');
+  assert.equal(await detectFormFactor({ platform: 'win32', exec: exec('3\r\n') }), 'desktop');
+  assert.equal(await detectFormFactor({ platform: 'win32', exec: exec('3\r\n31\r\n') }), 'laptop', 'any laptop type among several');
   assert.equal(await detectFormFactor({ platform: 'win32', exec: exec('') }), null);
-  assert.ok(calls.every((c) => c[0] === 'powershell.exe' && !c.join(' ').includes('Add-Type')), 'a CIM query, never Add-Type');
+  assert.ok(calls.every((c) => c[0] === 'powershell.exe' && c.join(' ').includes('Win32_SystemEnclosure') && !c.join(' ').includes('Add-Type')), 'a CIM query, never Add-Type');
 });
 
 test('macOS: pmset lists an InternalBattery on a laptop; Linux: a BAT power supply', async () => {

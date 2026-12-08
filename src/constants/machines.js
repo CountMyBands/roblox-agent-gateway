@@ -566,3 +566,15 @@ export const MACHINES_RENAME_REINSTALLS_PLUGIN = true;
  * Applies to: Devices, Settings, list_devices
  */
 export const MACHINES_FORM_FACTOR_PROBE_TIMEOUT_MS = 5_000;
+
+/**
+ * Windows chassis types (Win32_SystemEnclosure.ChassisTypes, SMBIOS) that mean a laptop: portable, laptop, notebook,
+ * sub notebook, tablet, convertible, detachable. Any other type is a desktop.
+ *
+ * Why: a battery count calls a desktop on a USB UPS a laptop; the chassis type is what the hardware says it is.
+ * Platform fact (Studio, Roblox or the OS).
+ * v2: none
+ * Learned from: the 2026-12-08 dashboard audit (a desktop hub drew as a laptop from its battery count)
+ * Applies to: Devices, Settings
+ */
+export const MACHINES_LAPTOP_CHASSIS_TYPES = Object.freeze([8, 9, 10, 14, 30, 31, 32]);
