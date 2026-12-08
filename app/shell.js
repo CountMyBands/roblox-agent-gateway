@@ -552,7 +552,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
    * A page from this app itself, when there is no hub address to load: the app's icon, one line, and a grey second line.
    * @param {string} text @param {string} [sub]
    */
-  const messagePage = (text, sub = '') => `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><meta charset="utf-8"><title>${APP_PRODUCT_NAME}</title><body style="margin:0;display:grid;place-items:center;height:100vh;background:${WINDOW_BACKGROUND};color:#e8e8ea;font:15px/1.5 -apple-system,Segoe UI,sans-serif"><div style="max-width:420px;padding:24px;text-align:center"><img src="data:image/svg+xml;base64,${lockedIcon()}" width="56" height="56" alt=""><p>${htmlText(text)}</p>${sub ? `<p style="color:#8b8c90;font-size:13px">${htmlText(sub)}</p>` : ''}</div>`)}`;
+  const messagePage = (text, sub = '') => notePage(text, `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><meta charset="utf-8"><title>${APP_PRODUCT_NAME}</title><body style="margin:0;display:grid;place-items:center;height:100vh;background:${WINDOW_BACKGROUND};color:#e8e8ea;font:15px/1.5 -apple-system,Segoe UI,sans-serif"><div style="max-width:420px;padding:24px;text-align:center"><img src="data:image/svg+xml;base64,${lockedIcon()}" width="56" height="56" alt=""><p>${htmlText(text)}</p>${sub ? `<p style="color:#8b8c90;font-size:13px">${htmlText(sub)}</p>` : ''}</div>`)}`);
   /** The window's page while the pairing can't be read. */
   const lockedPage = () => messagePage(DEVICES_APP_PAIRING_LOCKED_TEXT);
   /** The window's page until the device link is up (C12): what the link is doing now, in plain words, from its own state. */
@@ -675,7 +675,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     if (!origin || origin === windowOrigin) return;
     log(`The window now loads ${origin}.`);
     windowOrigin = origin;
-    if (mainWindow && !mainWindow.isDestroyed()) void mainWindow.loadURL(dashboardUrl());
+    if (mainWindow && !mainWindow.isDestroyed()) showPage(mainWindow, dashboardUrl());
   }
 
   // ------------------------------------------------------------ the device
@@ -718,7 +718,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
         if (windowAllowed && !gatewayOrigin) {
           const origin = linkOrigin();
           if (origin) { log(`Device: using the hub at ${origin}.`); windowOrigin = gatewayOrigin = origin; }
-          if (changed && mainWindow && !mainWindow.isDestroyed()) void freshUrl().then((url) => mainWindow?.loadURL(url));
+          if (changed && mainWindow && !mainWindow.isDestroyed()) showPage(mainWindow, freshUrl());
         // The link moved to another route: the window follows it while nobody is using it, or at once when its own address stopped answering (followLink).
         } else if (next.state === 'connected' && next.origin && gatewayOrigin && next.origin !== gatewayOrigin) void followLink();
         if (changed) buildTrayMenu();
@@ -750,7 +750,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     windowOrigin = gatewayOrigin = linkOrigin();
     windowAllowed = true;
     // A window left open by the wait for the keychain moves to the hub's dashboard; a tray from it stays.
-    if (mainWindow && !mainWindow.isDestroyed()) void freshUrl().then((url) => mainWindow.loadURL(url));
+    if (mainWindow && !mainWindow.isDestroyed()) showPage(mainWindow, freshUrl());
     else if (!hiddenAtLaunch) createWindow();
     // Paired in the pairing window: the dashboard has taken its place.
     if (pairWindow && !pairWindow.isDestroyed()) pairWindow.close();
@@ -1026,14 +1026,23 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     window.webContents.on('will-navigate', (/** @type {*} */ event, /** @type {string} */ url) => {
       if (APP_WINDOW_LOCK_TO_DASHBOARD && !url.startsWith(`${windowOrigin}/`)) event.preventDefault();
     });
-    window.webContents.on('did-fail-load', (/** @type {*} */ _event, /** @type {number} */ code, /** @type {string} */ _description, /** @type {string} */ url, /** @type {boolean} */ isMainFrame) => {
-      if (!isMainFrame || code === USER_ABORTED || isQuitting || !url.startsWith(String(windowOrigin))) return;
+    // Each page the window ends on, and each that fails, is one line in desktop.log, so what the window shows can be
+    // told from the log alone. A load another load replaced (ERR_ABORTED) is not a failure: the newer one reports.
+    window.webContents.on('did-finish-load', () => {
+      log(`window: showing ${pageName(window.webContents.getURL?.() || pageAsked)}`);
+    });
+    window.webContents.on('did-fail-load', (/** @type {*} */ _event, /** @type {number} */ code, /** @type {string} */ description, /** @type {string} */ url, /** @type {boolean} */ isMainFrame) => {
+      if (!isMainFrame || code === USER_ABORTED) return;
+      const retry = !isQuitting && url.startsWith(String(windowOrigin));
+      const waitMs = mode === 'device' ? DEVICES_APP_RELOAD_AFTER_FAIL_MS : APP_WINDOW_RELOAD_AFTER_FAIL_MS;
+      log(`window: ${pageName(url)} didn't load: ${description || 'no reason given'} (${code})${retry ? `; trying again in ${Math.round(waitMs / SECOND_MS)} s` : ''}`);
+      if (!retry) return;
       // The gateway may be restarting; a device waits longer for a hub that may be asleep, then loads the link's route.
-      timers.setTimeout(async () => {
+      timers.setTimeout(() => {
         if (window.isDestroyed()) return;
         if (mode === 'device') { const origin = linkOrigin(); if (origin) windowOrigin = gatewayOrigin = origin; }
-        void window.loadURL(await freshUrl());
-      }, mode === 'device' ? DEVICES_APP_RELOAD_AFTER_FAIL_MS : APP_WINDOW_RELOAD_AFTER_FAIL_MS);
+        showPage(window, freshUrl());
+      }, waitMs);
     });
     // The page's own errors and a crashed or hung renderer go to desktop.log (APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE), so a blank window leaves a trace.
     window.webContents.on('console-message', (/** @type {*} */ event, /** @type {*[]} */ ...rest) => {
@@ -1058,7 +1067,53 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     window.on('closed', () => { if (mainWindow === window) mainWindow = null; });
     window.once('ready-to-show', () => { if (mainWindow === window) showWindow(); });
     if (platform === 'win32' && badge) window.setOverlayIcon(overlayIcon(badge.art), badge.text);
-    void freshUrl().then((url) => window.loadURL(url));
+    showPage(window, freshUrl());
+  }
+
+  /** The newest load asked of the window (showPage): a load asked before it that resolves later is dropped. */
+  let pageSeq = 0;
+  /** The address of the newest load asked of the window. */
+  let pageAsked = '';
+  /** The last message page made (messagePage), so its load lines can name it by its text. */
+  let shownMessage = { url: '', text: '' };
+
+  /** A message page's address, remembered with its text (pageName). @param {string} text @param {string} url */
+  function notePage(text, url) {
+    shownMessage = { url, text };
+    return url;
+  }
+
+  /**
+   * A page the window loads, named for desktop.log without its token: the dashboard by its origin, a message page
+   * by its text.
+   * @param {string} url
+   */
+  function pageName(url) {
+    if (String(url).startsWith('data:')) return url === shownMessage.url ? `the page "${shownMessage.text}"` : 'a message page';
+    try { return `the dashboard at ${new URL(url).origin}`; } catch { return 'a page'; }
+  }
+
+  /**
+   * Every load of the main window goes through here. The newest load asked for wins: one asked earlier whose address
+   * comes later (a keychain read) is dropped, never shown over it. Electron's promise is always handled: a load that a
+   * newer load replaces rejects with ERR_ABORTED (Electron names the newer page in it), which is expected, and any
+   * other failure is logged by did-fail-load. An address given as text loads at once.
+   * @param {*} window @param {string|Promise<string>} next the page's address, or its address once read
+   */
+  function showPage(window, next) {
+    const seq = ++pageSeq;
+    const failed = (/** @type {*} */ e) => {
+      // A Chromium load error: a newer load replaced it (ERR_ABORTED, USER_ABORTED), or did-fail-load has logged it.
+      if (typeof e?.errno === 'number') return;
+      log(`window: no page loaded: ${e?.message ?? e}`);
+    };
+    const load = (/** @type {string} */ url) => {
+      if (seq !== pageSeq || !window || window.isDestroyed()) return;
+      pageAsked = url;
+      Promise.resolve(window.loadURL(url)).catch(failed);
+    };
+    if (typeof next === 'string') load(next);
+    else next.then(load, failed);
   }
 
   /** The window's address with a token read now (a device's comes from its pairing). */
@@ -1200,7 +1255,7 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
         ...signInItems, approvalsItem, { label: deviceLine(), enabled: false }, { type: 'separator' },
         { label: `Open ${APP_PRODUCT_NAME}`, click: showWindow },
         ...(macAccess ? [{ label: macAccess.lastStatus && !macAccess.lastStatus.allGranted ? 'Permissions… (needs you)' : 'Permissions…', click: () => macAccess.showPermissions() }] : []),
-        { label: 'Reload', click: () => { if (mainWindow && !mainWindow.isDestroyed()) void freshUrl().then((url) => mainWindow.loadURL(url)); } },
+        { label: 'Reload', click: () => { if (mainWindow && !mainWindow.isDestroyed()) showPage(mainWindow, freshUrl()); } },
         updateReady
           ? { label: `Install Update ${updateReady} (restarts the app)`, click: () => { timers.setTimeout(() => void updater?.check({ install: true }), DEVICES_UPDATES_CHECK_WHEN_HUB_ASKS_MS); } }
           : { label: `Check for Updates (this is ${version})`, click: () => { timers.setTimeout(() => void updater?.check(), DEVICES_UPDATES_CHECK_WHEN_HUB_ASKS_MS); } },

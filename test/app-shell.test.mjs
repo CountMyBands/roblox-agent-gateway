@@ -848,6 +848,55 @@ test('the device window follows the device link\'s route (src/devices/routes.js)
   await shell.quit('quit');
 });
 
+test("the device window at start: the link's page, then one dashboard load once the link is up; a replaced load is handled, and each page shown or failed is a log line", async () => {
+  const e = fakeElectron();
+  const Base = e.electron.BrowserWindow;
+  e.electron.BrowserWindow = class extends Base {
+    loadURL(url) {
+      this.urls.push(url);
+      // As Electron: a load still going when a newer one starts is rejected with ERR_ABORTED, naming the newer page.
+      this.pending?.reject(Object.assign(new Error(`ERR_ABORTED (-3) loading '${url}'`), { errno: -3, code: 'ERR_ABORTED', url }));
+      return new Promise((resolve, reject) => { this.pending = { resolve, reject }; });
+    }
+    finish() { this.pending?.resolve(); this.pending = null; this.webContents.emit('did-finish-load'); }
+  };
+  const unhandled = [];
+  const onUnhandled = (err) => unhandled.push(err);
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    const pairing = { hubUrl: 'http://hub.test:4760', machine: 'laptop', token: 'fake-device-token', routes: [] };
+    const { deps, started } = followDeps(pairing);
+    const timers = heldTimers();
+    const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'darwin', assetsDir: '/a', version: '3.0.0-test', timers });
+    shell.prepare();
+    await shell.start();
+    await tick(); await tick(); await tick();
+    const win = e.windows[0];
+    assert.equal(win.urls.length, 1, 'one load at start: the link page');
+    assert.match(pageText(win.urls[0]), /Connecting to the hub/);
+    const LAN = 'https://lan.test:4760';
+    started[0].onState({ state: 'connected', route: 'lan', machine: 'laptop', origin: LAN });
+    await tick(); await tick(); await tick();
+    assert.deepEqual(win.urls.slice(1), [`${LAN}/#device=${encodeURIComponent(pairing.token)}`], 'then exactly one dashboard load');
+    win.finish();
+    await tick(); await tick();
+    assert.deepEqual(unhandled, [], 'the replaced link-page load is handled, never an unhandled rejection');
+    assert.ok(logOf(e).includes(`window: showing the dashboard at ${LAN}`), logOf(e));
+    assert.ok(!/window: showing the page "Connecting/.test(logOf(e)), 'the replaced page never finished, so it is not logged as shown');
+
+    // A load that fails says why, without the token, and that it tries again.
+    win.webContents.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', `${LAN}/#device=${encodeURIComponent(pairing.token)}`, true);
+    assert.ok(logOf(e).includes(`window: the dashboard at ${LAN} didn't load: ERR_CONNECTION_REFUSED (-102); trying again in `), logOf(e));
+    assert.ok(!logOf(e).includes(pairing.token), 'no token in the log');
+    // A replaced load (ERR_ABORTED) is not a failure line.
+    win.webContents.emit('did-fail-load', {}, -3, 'ERR_ABORTED', `${LAN}/`, true);
+    assert.ok(!logOf(e).includes("didn't load: ERR_ABORTED"));
+    await shell.quit('quit');
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+});
+
 test("a window in use follows the link at once when its own address stops answering (the hub stopped taking that route), and waits while it still answers", async () => {
   const e = fakeElectron();
   const pairing = { hubUrl: 'http://hub.test:4760', machine: 'laptop', token: 'fake-device-token', routes: [] };
