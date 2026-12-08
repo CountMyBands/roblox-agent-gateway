@@ -62,6 +62,7 @@ import {
   DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL, DEVICES_UPDATES_CHECK_ON_RECONNECT, DEVICES_UPDATES_CHECK_WHEN_HUB_ASKS_MS, DEVICES_UPDATES_PROTOCOL_REFUSAL_CHECK_GAP_MS,
 } from '../src/constants/devices.js';
 import { MACHINES_SSH_REMOTE_MAC } from '../src/constants/machines.js';
+import { idFromName } from '../src/machines/machineId.js';
 
 /** Lifecycle flags, sent to the running copy by starting the app again (APP_SINGLE_INSTANCE). */
 export const LIFECYCLE = Object.freeze(['--restart', '--stop', '--quit']);
@@ -163,12 +164,15 @@ const SECOND_MS = 1000; // not-a-rule: ms per second, for the stall line
 const CERT = Object.freeze({ trust: 0, refuse: -2, chromium: -3 }); // not-a-rule: Electron's setCertificateVerifyProc answers
 
 /**
- * This PC as the hub's first machine, as v2's shipped config.json had it (APP_FIRST_RUN_SEED_CONFIG).
- * @param {string} platform @returns {import('../src/core/gateway.js').Machine|null}
+ * This PC as the hub's first machine (APP_FIRST_RUN_SEED_CONFIG): named after the computer (its host name), its id made
+ * from that name (MACHINES_ID_FROM_NAME), so nothing about any one install is written in the code.
+ * @param {string} platform @param {string} [host] the computer's name (os.hostname()) @returns {import('../src/core/gateway.js').Machine|null}
  */
-export function thisPc(platform = process.platform) {
-  if (platform === 'win32') return { id: 'win', label: 'This PC', enabled: true, transport: { kind: 'local', command: 'cmd.exe', args: ['/c', 'cd /d %LOCALAPPDATA%\\Roblox && .\\mcp.bat'], env: {} } };
-  if (platform === 'darwin') return { id: 'mac', label: 'This Mac', enabled: true, transport: { kind: 'local', command: MACHINES_SSH_REMOTE_MAC, args: [], env: {} } };
+export function thisPc(platform = process.platform, host = os.hostname()) {
+  const name = String(host ?? '').split('.')[0].trim() || (platform === 'darwin' ? 'Mac' : 'PC');
+  const id = idFromName(name) || (platform === 'darwin' ? 'mac' : 'pc');
+  if (platform === 'win32') return { id, label: name, enabled: true, transport: { kind: 'local', command: 'cmd.exe', args: ['/c', 'cd /d %LOCALAPPDATA%\\Roblox && .\\mcp.bat'], env: {} } };
+  if (platform === 'darwin') return { id, label: name, enabled: true, transport: { kind: 'local', command: MACHINES_SSH_REMOTE_MAC, args: [], env: {} } };
   return null;
 }
 
@@ -180,6 +184,7 @@ export function thisPc(platform = process.platform) {
  *   startDevice(o) (src/devices/index.js), createPlaceHost(o), createUpdater(o), fetch,
  *   adoptV2Pairing?({secrets, log}) → {adopted, machine?, why}: src/devices/v2Pairing.js (v2's device.json, before the mode is picked),
  *   firstRunImport?({dataDir, secrets}) → {ran, why, announce(activity)}: src/import/firstRun.js migrateFromV2OnFirstRun (P3's v2 import),
+ *   renameMachines?({dataDir, machinesFile, secrets, log}): src/machines/rename.js renameMachinesAtStart (renamed machines' new ids, before the gateway),
  *   v2Dir?: v2's data folder (defaultV2Folder()): a first start with its config.json there is the hub, to import it (DEVICES_APP_FIRST_START_PAIRS),
  *   mac?: {signing: macSigning.js, access: macAccess.js} on a Mac
  * @param {{electron: *, deps: *, argv?: string[], platform?: string, assetsDir: string, version: string, env?: NodeJS.ProcessEnv,
@@ -597,6 +602,10 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
 
   async function startHub() {
     const migration = await firstRun();
+    // Renamed machines get their new ids now, before anything runs (MACHINES_RENAME_AT_START; an update drains first).
+    if (deps.renameMachines) {
+      try { await deps.renameMachines({ dataDir, machinesFile: machinesFile(), secrets, log }); } catch (e) { log(`Machine rename failed: ${/** @type {Error} */ (e).message}; the machines keep their ids`); }
+    }
     const registry = deps.createRegistry();
     new deps.RuleStore(dataDir, registry); // the person's values, so network.port is theirs before anything listens
     const ports = doorwayPorts(registry.get('network.port'));

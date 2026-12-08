@@ -32,6 +32,7 @@ import { createSecretStore } from '../src/secrets/index.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { RuleStore } from '../src/rules/store.js';
 import { migrateFromV2OnFirstRun, defaultV2Folder } from '../src/import/firstRun.js';
+import { renameMachinesAtStart } from '../src/machines/rename.js';
 import { safeStorageUnsealer, seedV2SafeStorageKey } from '../src/import/unseal.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -65,6 +66,8 @@ const shell = createShell({
     seedV2Key: ({ dataDir }) => seedV2SafeStorageKey({ dataDir, v2Dir: defaultV2Folder() }),
     // The first-run v2 import (src/import/firstRun.js): carries v2's config over on a fresh data folder, and v2's
     // sealed Open Cloud keys, opened with this app's safeStorage.
+    // Renamed machines' new ids, moved through every data file before the gateway starts (src/machines/rename.js).
+    renameMachines: renameMachinesAtStart,
     firstRunImport: ({ dataDir, secrets }) => migrateFromV2OnFirstRun({ dataDir, secrets, v2Dir: defaultV2Folder(), unseal: safeStorageUnsealer(electron.safeStorage) }),
   },
 });

@@ -27,6 +27,7 @@ import { createProcessRunner } from '../src/machines/hosts/run.js';
 import { resolveDevicePort } from '../src/machines/deviceLink.js';
 import { DATA_FOLDER_NAME } from '../src/constants/data.js';
 import { besideOptions } from '../src/core/beside.js';
+import { renameMachinesAtStart } from '../src/machines/rename.js';
 
 const args = process.argv.slice(2);
 const opt = (/** @type {string} */ name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
@@ -46,6 +47,10 @@ if (fs.existsSync(path.join(data, 'config.json'))) {
   console.error(`${data} holds a config.json, so it looks like a v2 data folder. Give v3 its own folder (e.g. %APPDATA%/${DATA_FOLDER_NAME}).`);
   process.exit(2);
 }
+
+// Renamed machines get their new ids before the gateway starts, as in the app (MACHINES_RENAME_AT_START). The secret
+// store is the app's (OS keychain), so device and plugin secrets keep their old names here; the gateway still reads them.
+await renameMachinesAtStart({ dataDir: data, machinesFile: path.resolve(machinesFile), log: (line) => console.log(line) });
 
 const gateway = await createGateway({
   machines: loadMachines(path.resolve(machinesFile)),

@@ -29,7 +29,7 @@ import { createStudioMcpResolver } from './studioMcpPath.js';
  * @typedef {import('../core/activity.js').Activity} Activity
  * @typedef {{kind: 'local'|'ssh'|'device', command: string, args?: string[], env?: Record<string, string>}} Transport
  *   device: a machine paired by code, reached through its gateway app (machines/pairing.js)
- * @typedef {{id: string, label?: string, enabled?: boolean, os?: 'windows'|'mac', transport: Transport}} Machine
+ * @typedef {{id: string, label?: string, enabled?: boolean, os?: 'windows'|'mac', formerIds?: {id: string, until: string}[], transport: Transport}} Machine
  * @typedef {import('@modelcontextprotocol/sdk/shared/transport.js').Transport & {pid?: number|null, closeReason?: string}} Link
  * @typedef {{transport: (machine: string) => Link|null}} DeviceLinks  the device link (deviceLink.js): a machine's MCP tunnel, or null while its app is not connected
  *   os: what the machine said it runs when it was added (pairing); the machines.os rule still wins

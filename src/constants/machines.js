@@ -8,13 +8,13 @@
 /**
  * Allowed machine names.
  *
- * Why: A machine name is the part of target_studio_id before the colon, so it can only use letters, digits and hyphens; paired devices are named after their machine, so the same pattern applies to them.
+ * Why: A machine name is the part of target_studio_id before the colon, so it can only use letters, digits, underscores and hyphens (ids made from names are lower snake_case, MACHINES_ID_FROM_NAME; hyphens and capitals are kept for machines named before); paired devices are named after their machine, so the same pattern applies to them.
  * v2: server.js:179 (safeName); lib/devices.js:37 (NAME_PATTERN for device names; target_studio_id = machine:id, split at the first colon)
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: Devices, list_devices
  * Was the fixed rule machines.namePattern.
  */
-export const MACHINES_NAME_PATTERN = '^[A-Za-z0-9-]+$';
+export const MACHINES_NAME_PATTERN = '^[A-Za-z0-9_-]+$';
 
 /**
  * How often (ms) the gateway asks a connected machine's Studio MCP for its tools again while the list it gave is empty.
@@ -212,6 +212,79 @@ export const MACHINES_ADD_UNIQUE_NAMES = true;
  * Why: One short line that says what to do.
  */
 export const MACHINES_ADD_UNIQUE_NAMES_TEXT = 'A machine is already named {name}. Pick another name.';
+
+// ------------------------------------------- machine ids from names (src/machines/machineId.js, src/machines/rename.js)
+
+/**
+ * A machine's id is its name in lower snake_case, unless an id is set for it (machines.id).
+ *
+ * Why: Agents type the id in every target_studio_id and `machine` argument, so it should read as the name the person
+ * gave the machine, not an old nickname. The rule (machineId.js idFromName): text in brackets or parentheses is left
+ * out ("Windows PC (local)" → windows_pc: it says how the machine is reached, not which one it is), apostrophes join
+ * ("a second user's" → isaacs), every other character that isn't a letter or digit splits words, a word splits again at its
+ * capitals ("MacBook" → mac_book) but a run of capitals is one word ("MIA" → mia, "USBDrive" → usb_drive), digits stay
+ * with the word before them ("PC2" → pc2), letters with accents lose them, and words are joined with "_" in small
+ * letters. An id typed by hand (machines.id) is made the same way. Renaming a machine renames its id at the next gateway
+ * start (MACHINES_RENAME_AT_START).
+ * v2: none: v2's names were typed by hand
+ * Learned from: the user, 2026-12-07 ("Machine ids must be changeable, and each id is derived from the machine's name";
+ * then "lower snake_case, split at capitals")
+ * Applies to: Settings, Add a machine, target_studio_id, instructions
+ */
+export const MACHINES_ID_FROM_NAME = true;
+
+/**
+ * A renamed machine's id changes when the gateway next starts, not at once.
+ *
+ * Why: Every running playtest, test copy, Rojo sync and queued run names its machine by id; changing it under them would
+ * cut them. At start nothing runs yet (an update drains first, APP_UPDATE_DRAIN), so one migration
+ * (src/machines/rename.js) moves everything keyed by the old id in one go, with a backup and a journal that a start
+ * interrupted part-way finishes.
+ * v2: none: new in v3
+ * Learned from: the user, 2026-12-07 ("Rename must be safe while tests run: never cut a running playtest")
+ * Applies to: Settings, machines file, every data file keyed by machine
+ */
+export const MACHINES_RENAME_AT_START = true;
+
+/**
+ * Days an old machine id still works in agents' calls after a rename.
+ *
+ * Why: Agents mid-run, skills and notes still say the old id; a call naming it goes to the renamed machine and its
+ * answer says the new id (AGENT_TEXT_MACHINE_RENAMED), long enough for every running worker and note to catch up. A
+ * Studio plugin or a paired app that names its machine by the old id is always understood: its token says which
+ * machine it is.
+ * v2: none: new in v3
+ * Learned from: the user, 2026-12-07 ("Old ids keep working as aliases for a while")
+ * Applies to: target_studio_id, open_place, open_test_copy, machine_screenshot, instructions
+ */
+export const MACHINES_FORMER_ID_DAYS = 30;
+
+/**
+ * A name whose id another machine has, or had within MACHINES_FORMER_ID_DAYS, is refused.
+ *
+ * Why: Two machines with one id would send calls to the wrong one, and a live old id still routes agents' calls to the
+ * machine that had it. A new machine instead gets a number after its id (mia_2).
+ * v2: server.js:3241 (409 "Backend name already exists.")
+ * Applies to: Settings, Add a machine
+ * Agents are told: MACHINES_ID_TAKEN_TEXT.
+ */
+export const MACHINES_ID_UNIQUE = true;
+
+/**
+ * What the person is told when MACHINES_ID_UNIQUE refuses a name; {name} the name typed, {id} its id, {other} the machine that has it.
+ * Why: One short line that says what to do.
+ */
+export const MACHINES_ID_TAKEN_TEXT = "'{name}' would be id {id}, which {other} uses. Pick another name.";
+
+/**
+ * Folder in the data folder where each rename's backup and journal are kept.
+ *
+ * Why: Every file the rename rewrites is copied here first, with a record of what moved, so one rename can be undone
+ * by hand (docs/DEVICES.md, Renaming a machine).
+ * v2: none: new in v3
+ * Applies to: Settings
+ */
+export const MACHINES_RENAME_BACKUP_FOLDER = 'machine-renames';
 
 /**
  * One machine per SSH address.
@@ -459,3 +532,14 @@ export const MACHINES_STALE_LINK_RESTART_GAP_MS = 10 * 60_000;
  */
 export const MACHINES_STALE_LINK_NOTE = Object.freeze({ card: 'Restarts after runs', word: 'Studio updated', rest: 'Its link restarts by itself when its runs end.' });
 
+/**
+ * Files outside the data folder that name this hub's machines, moved by a rename too ('~' is the home folder): v2's
+ * command-line client keeps the machine it signs in as in its client.json `device`.
+ *
+ * Why: v2's client on the hub PC signs in as its machine; after a rename it would say the old
+ * id. The hub accepts the old id from a token-proven client anyway (deviceLink.js), but the file then says the new one.
+ * v2: client/rag-client.mjs:22-36 (~/.rag/client.json {device, token, routes})
+ * Platform fact (v2's client's own file).
+ * Applies to: device link
+ */
+export const MACHINES_RENAME_CLIENT_FILES = Object.freeze(['~/.rag/client.json']);

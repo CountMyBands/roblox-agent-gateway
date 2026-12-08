@@ -48,10 +48,12 @@ export async function loadAdminToken(secrets, activity) {
 }
 
 /**
- * @param {{secrets: SecretStore, adminToken: string, machines: () => string[]}} o
+ * @param {{secrets: SecretStore, adminToken: string, machines: () => string[], renamed?: (name: string) => string|null}} o
  *   machines: the machine names a device token may be issued for
+ *   renamed: the machine an old id now names (machines/rename.js), for a token kept under it when the start's rename
+ *   could not move the secret store
  */
-export function createAuth({ secrets, adminToken, machines }) {
+export function createAuth({ secrets, adminToken, machines, renamed = () => null }) {
   /**
    * The caller a request's headers prove, or null.
    * @param {{headers: Record<string, string|string[]|undefined>}} req @returns {Promise<Caller|null>}
@@ -70,7 +72,9 @@ export function createAuth({ secrets, adminToken, machines }) {
     for (const n of names) if (same(n.slice(-hash.length), hash) && n.at(-hash.length - 1) === '.') match = n;
     if (!match) return null;
     const machine = match.slice(DEVICES_TOKEN_SECRET_PREFIX.length, -(hash.length + 1));
-    return machines().includes(machine) ? { device: machine } : null;
+    if (machines().includes(machine)) return { device: machine };
+    const current = renamed(machine);
+    return current && machines().includes(current) ? { device: current } : null;
   }
 
   /**

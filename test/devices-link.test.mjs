@@ -482,3 +482,44 @@ test('a gateway without a device port opens none, and a paired machine just wait
     assert.equal(gw.devices.transport('win'), null);
   } finally { await gw.close(); }
 });
+
+test('an app that still says its machine\'s old id (renamed on the hub) is let in by its token and told the new id; another name is refused', async () => {
+  const { gw } = await hub();
+  try {
+    const { token, machine } = await pairRaw(gw.devices.base);
+    // As after a start that renamed 'oldbox' to this machine (machines/rename.js): its old id is kept, however old.
+    gw.backends.get(machine).machine.formerIds = [{ id: 'oldbox', until: new Date(Date.now() - 1000).toISOString() }];
+    const app = raw(gw.devices.url, token);
+    await app.opened;
+    app.hello({ machine: 'oldbox' });
+    await waitFor(() => app.got.some((m) => m.type === 'welcome'), 5000, 'the welcome');
+    assert.equal(app.got.find((m) => m.type === 'welcome').machine, machine, 'the welcome names the new id');
+    app.ws.close();
+    await app.closed;
+
+    const other = raw(gw.devices.url, token);
+    await other.opened;
+    other.hello({ machine: 'somebody-else' });
+    await other.closed;
+    assert.deepEqual(other.got.map((m) => [m.type, m.constant]), [['reject', 'devices.DEVICES_LINK_NEEDS_TOKEN']]);
+  } finally { await gw.close(); }
+});
+
+test('the app keeps the id the hub welcomes it with: after a rename its next hello says the new id', async () => {
+  const { gw } = await hub();
+  const d = device('studio-mac');
+  try {
+    const paired = await d.client.pair({ hubUrl: gw.devices.base, code: CODE });
+    // The pairing says the old id; the hub knows the machine by its new one, with the old one kept.
+    const kept = JSON.parse(String(await d.secrets.get(DEVICES_CLIENT_PAIRING_SECRET_NAME)));
+    await d.secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ ...kept, machine: 'old_mac' }));
+    gw.backends.get(paired.machine).machine.formerIds = [{ id: 'old_mac', until: new Date(Date.now() + 60_000).toISOString() }];
+    d.client.start();
+    await waitFor(() => gw.backends.get(paired.machine)?.state === 'connected', 15000, 'the renamed machine to come up');
+    await waitFor(async () => JSON.parse(String(await d.secrets.get(DEVICES_CLIENT_PAIRING_SECRET_NAME))).machine === paired.machine, 5000, 'the pairing to keep the new id');
+    assert.ok(d.lines.some((l) => l.includes(`renamed this machine 'old_mac' → '${paired.machine}'`)), d.lines.join('\n'));
+  } finally {
+    await d.client.stop();
+    await gw.close();
+  }
+});

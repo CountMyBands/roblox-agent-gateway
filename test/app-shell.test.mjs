@@ -196,7 +196,8 @@ async function startHub({ active = true, platform = 'win32', isPackaged = false,
 const logOf = (e) => { try { return fs.readFileSync(path.join(e.dataDir, APP_DESKTOP_LOG_FILE), 'utf8'); } catch { return ''; } };
 
 test('thisPc and lifecycle flags', () => {
-  assert.equal(thisPc('win32').id, 'win');
+  assert.equal(thisPc('win32', 'Office-PC.lan').id, 'office_pc', 'named after the computer, its id made from that name');
+  assert.equal(thisPc('win32', 'Office-PC.lan').label, 'Office-PC');
   assert.equal(thisPc('darwin').transport.kind, 'local');
   assert.equal(thisPc('linux'), null);
   assert.equal(lifecycleFlag(['x', '--restart']), '--restart');
@@ -295,7 +296,7 @@ test('hub start behind the doorway: first-run import, seeded machines file, gate
   assert.equal(seen.firstRun[0].dataDir, e.dataDir);
   assert.ok(seen.firstRun[0].secrets, 'and got the secret store');
   const machines = JSON.parse(fs.readFileSync(path.join(e.dataDir, DATA_MACHINES_FILE), 'utf8')).machines;
-  assert.deepEqual(machines.map((m) => m.id), ['win'], 'seeded with this PC');
+  assert.deepEqual(machines.map((m) => m.id), [thisPc('win32').id], 'seeded with this PC');
   assert.equal(seen.gatewayOptions.port, ports.gateway);
   assert.equal(seen.gatewayOptions.deps.features.transfer.relayListenPort, ports.relayUpstream);
   assert.equal(seen.gatewayOptions.deps.safeStorage, e.electron.safeStorage, 'the OS keychain is Electron safeStorage');
@@ -953,7 +954,7 @@ test('"Make this PC the hub" in the pairing window: the hub first run seeds this
   await tick();
   assert.equal(imports.length, 1, 'the v2 import hook ran');
   const machines = JSON.parse(fs.readFileSync(path.join(e.dataDir, DATA_MACHINES_FILE), 'utf8')).machines;
-  assert.deepEqual(machines.map((m) => m.id), ['win']);
+  assert.deepEqual(machines.map((m) => m.id), [thisPc('win32').id]);
   assert.ok(e.calls.some((c) => c[0] === 'relaunch'), 'restarted');
   assert.ok(fs.existsSync(path.join(e.dataDir, APP_REOPEN_WINDOW_FILE)), 'the hub opens its window after the restart');
   assert.match(logOf(e), /Make this PC the hub \(pairing window\): restarting as the hub/);

@@ -71,11 +71,11 @@ const decisions = async (g, constant) => (await g.activity()).filter((e) => e.ki
 // ------------------------------------------------------------------ helpers
 
 test('machine names come from typed labels and host names', () => {
-  assert.equal(nameFrom("MacBook Pro"), 'alexs-macbook-pro');
-  assert.equal(nameFrom('  --Igloo_PC!! '), 'igloo-pc');
+  assert.equal(nameFrom("MacBook Pro"), 'alexs_mac_book_pro');
+  assert.equal(nameFrom('  --Igloo_PC!! '), 'igloo_pc');
   assert.equal(nameFrom('!!!'), '');
   assert.equal(nameFromHost('macbook.tailnet.ts.net'), 'macbook');
-  assert.equal(nameFromHost('100.101.7.9'), '100-101-7-9');
+  assert.equal(nameFromHost('100.101.7.9'), '100_101_7_9');
   assert.equal(nameFrom('x'.repeat(80)).length, 32);
   assert.equal(osFromReport('darwin'), 'mac');
   assert.equal(osFromReport('Win32'), 'windows');
@@ -113,7 +113,7 @@ test('a code pairs a device once: the token works, the machine appears, a second
 
     const paired = await g.api('POST', '/pair', { code: '123 456', hostname: 'Igloos-PC.local', os: 'win32' }, { as: null });
     assert.equal(paired.status, 201);
-    assert.equal(paired.body.machine, 'igloos-pc');
+    assert.equal(paired.body.machine, 'igloos_pc');
     assert.equal(paired.body.label, 'Igloos-PC.local');
     assert.equal(paired.body.os, 'windows');
     assert.ok(paired.body.token, 'a device token comes back');
@@ -121,16 +121,16 @@ test('a code pairs a device once: the token works, the machine appears, a second
     // The token signs the device in, as that machine.
     const map = await g.api('GET', '/devices-map', undefined, { as: paired.body.token });
     assert.equal(map.status, 200);
-    const m = map.body.machines.find((x) => x.id === 'igloos-pc');
+    const m = map.body.machines.find((x) => x.id === 'igloos_pc');
     assert.ok(m, 'the new machine is on the map');
     assert.equal(m.reach.kind, 'device');
     assert.equal(m.label, 'Igloos-PC.local');
-    assert.ok((await g.api('GET', '/settings')).body.machines.includes('igloos-pc'), 'and in Settings');
-    assert.equal(g.gw.backends.get('igloos-pc').remote, true);
+    assert.ok((await g.api('GET', '/settings')).body.machines.includes('igloos_pc'), 'and in Settings');
+    assert.equal(g.gw.backends.get('igloos_pc').remote, true);
 
     const after = await g.api('GET', '/devices/pairing');
     assert.equal(after.body.state, 'paired');
-    assert.deepEqual(after.body.machine, { id: 'igloos-pc', label: 'Igloos-PC.local', os: 'windows' });
+    assert.deepEqual(after.body.machine, { id: 'igloos_pc', label: 'Igloos-PC.local', os: 'windows' });
 
     const again = await g.api('POST', '/pair', { code: CODE, hostname: 'Other', os: 'mac' }, { as: null });
     assert.equal(again.status, 403);
@@ -139,12 +139,12 @@ test('a code pairs a device once: the token works, the machine appears, a second
 
     const approved = (await decisions(g, 'devices.DEVICES_PAIR_CODE_SINGLE_USE')).filter((d) => d.action === 'approve');
     assert.equal(approved.length, 1);
-    assert.equal(approved[0].machine, 'igloos-pc');
+    assert.equal(approved[0].machine, 'igloos_pc');
     const everything = JSON.stringify(await g.activity());
     assert.ok(!everything.includes(CODE) && !everything.includes(paired.body.token), 'neither the code nor the token is in Activity');
 
     // It is written to the machines file, and reads back as a device-linked Windows machine.
-    const back = loadMachines(file).find((x) => x.id === 'igloos-pc');
+    const back = loadMachines(file).find((x) => x.id === 'igloos_pc');
     assert.equal(back.transport.kind, 'device');
     assert.equal(back.os, 'windows');
   } finally { await g.close(); }
@@ -168,7 +168,7 @@ test('DEVICES_PAIR_ATTACH_TO_SSH: a code made for an SSH machine joins its app t
     assert.ok(paired.body.token);
 
     assert.equal(fs.readFileSync(file, 'utf8'), before, 'nothing added to the machines file');
-    assert.equal([...g.gw.backends.keys()].filter((id) => /studio-mac/.test(id)).length, 0, 'and no second machine for the same PC');
+    assert.equal([...g.gw.backends.keys()].filter((id) => /studio_mac/.test(id)).length, 0, 'and no second machine for the same PC');
     assert.equal(g.gw.backends.get('agent').machine.transport.kind, 'ssh', 'Studio stays on SSH');
     const map = await g.api('GET', '/devices-map', undefined, { as: paired.body.token });
     assert.equal(map.status, 200, 'the token signs the app in as that machine');
@@ -199,11 +199,11 @@ test('DEVICES_PAIR_ATTACH_TO_SSH: no code for a machine not reached over SSH; th
     assert.equal(wrong.status, 409);
     assert.equal(wrong.body.error, fill(DEVICES_PAIR_ATTACH_OS_TEXT, { machine: 'agent', expected: 'Mac', actual: 'Windows PC' }));
     assert.equal((await g.api('POST', '/pair', { code: CODE, hostname: 'Studio-Mac', os: 'darwin' }, { as: null })).status, 403, 'the code is used up');
-    assert.ok(![...g.gw.backends.keys()].includes('desk-pc'), 'nothing added');
+    assert.ok(![...g.gw.backends.keys()].includes('desk_pc'), 'nothing added');
 
     // A plain code still adds a new machine, as before.
     await g.api('POST', '/devices/pairing', {});
-    assert.equal((await g.api('POST', '/pair', { code: CODE, hostname: 'Desk-PC', os: 'win32' }, { as: null })).body.machine, 'desk-pc');
+    assert.equal((await g.api('POST', '/pair', { code: CODE, hostname: 'Desk-PC', os: 'win32' }, { as: null })).body.machine, 'desk_pc');
   } finally { await g.close(); }
 });
 
@@ -211,7 +211,7 @@ test('the same host name pairs as a second machine with a free name', async () =
   const g = await gateway();
   try {
     await g.api('POST', '/devices/pairing');
-    assert.equal((await g.api('POST', '/pair', { code: CODE, hostname: 'agent', os: 'darwin' }, { as: null })).body.machine, 'agent-2');
+    assert.equal((await g.api('POST', '/pair', { code: CODE, hostname: 'agent', os: 'darwin' }, { as: null })).body.machine, 'agent_2');
   } finally { await g.close(); }
 });
 
@@ -295,7 +295,7 @@ test('SSH: a Mac is tested with the hub\'s own key setup and added', async () =>
   try {
     const r = await g.api('POST', '/machines/ssh', { address: 'igloo@macmini.tail1.ts.net', name: "a second user's Mac" });
     assert.equal(r.status, 201, JSON.stringify(r.body));
-    assert.deepEqual(r.body.machine, { id: 'igloos-mac', label: "a second user's Mac", os: 'mac', reach: 'ssh' });
+    assert.deepEqual(r.body.machine, { id: 'igloos_mac', label: "a second user's Mac", os: 'mac', reach: 'ssh' });
 
     assert.equal(g.fake.calls.length, 1);
     const call = g.fake.calls[0];
@@ -305,15 +305,15 @@ test('SSH: a Mac is tested with the hub\'s own key setup and added', async () =>
     assert.equal(call.args.at(-2), 'igloo@macmini.tail1.ts.net');
     assert.match(call.args.at(-1), /uname -s/);
 
-    const b = g.gw.backends.get('igloos-mac');
+    const b = g.gw.backends.get('igloos_mac');
     assert.ok(b && b.remote);
     assert.equal(b.machine.transport.kind, 'ssh');
     assert.equal(b.machine.transport.args.at(-1), MACHINES_SSH_REMOTE_MAC);
-    assert.ok((await g.api('GET', '/settings')).body.machines.includes('igloos-mac'));
-    const reach = (await g.api('GET', '/devices-map')).body.machines.find((m) => m.id === 'igloos-mac').reach;
+    assert.ok((await g.api('GET', '/settings')).body.machines.includes('igloos_mac'));
+    const reach = (await g.api('GET', '/devices-map')).body.machines.find((m) => m.id === 'igloos_mac').reach;
     assert.equal(reach.kind, 'ssh');
     assert.equal(reach.port, 22, "the map's line label: ssh's default port");
-    assert.equal(loadMachines(file).find((m) => m.id === 'igloos-mac').transport.args.at(-1), MACHINES_SSH_REMOTE_MAC);
+    assert.equal(loadMachines(file).find((m) => m.id === 'igloos_mac').transport.args.at(-1), MACHINES_SSH_REMOTE_MAC);
   } finally { await g.close(); }
 });
 
@@ -322,10 +322,10 @@ test('SSH: a Windows PC is told apart through PowerShell and added', async () =>
   try {
     const r = await g.api('POST', '/machines/ssh', { host: 'gaming-pc', user: 'igloo' });
     assert.equal(r.status, 201, JSON.stringify(r.body));
-    assert.deepEqual(r.body.machine, { id: 'gaming-pc', label: 'gaming-pc', os: 'windows', reach: 'ssh' });
+    assert.deepEqual(r.body.machine, { id: 'gaming_pc', label: 'gaming-pc', os: 'windows', reach: 'ssh' });
     assert.equal(g.fake.calls.length, 2);
     assert.match(g.fake.calls[1].script, /Test-Path/, 'the PowerShell check looks for mcp.bat');
-    assert.equal(g.gw.backends.get('gaming-pc').machine.transport.args.at(-1), MACHINES_SSH_REMOTE_WINDOWS);
+    assert.equal(g.gw.backends.get('gaming_pc').machine.transport.args.at(-1), MACHINES_SSH_REMOTE_WINDOWS);
   } finally { await g.close(); }
 });
 
@@ -414,7 +414,7 @@ test('SSH: the first contact trusts a new host key, records it, and answers its 
     assert.deepEqual(hostKeyMode(g.fake.calls[1].args), ['StrictHostKeyChecking=yes']);
     assert.ok(!g.fake.calls[1].args.includes('-v'));
     // The machine's own connections (Studio link, place host, tunnels) are strict: never accept-new.
-    const args = g.gw.backends.get('studio-pc').machine.transport.args;
+    const args = g.gw.backends.get('studio_pc').machine.transport.args;
     assert.deepEqual(hostKeyMode(args), ['StrictHostKeyChecking=yes']);
     assert.ok(!args.includes('-v'));
     // Activity: the trust, with the fingerprint, and the add line.
@@ -423,7 +423,7 @@ test('SSH: the first contact trusts a new host key, records it, and answers its 
     assert.equal(trusted[0].action, 'approve');
     assert.equal(trusted[0].detail.hostKey, FINGERPRINT);
     assert.ok(trusted[0].summary.includes(FINGERPRINT));
-    assert.ok((await g.activity()).some((e) => e.type === 'machine' && e.machine === 'studio-pc' && e.message.includes(FINGERPRINT)));
+    assert.ok((await g.activity()).some((e) => e.type === 'machine' && e.machine === 'studio_pc' && e.message.includes(FINGERPRINT)));
   } finally { await g.close(); }
 });
 
@@ -463,7 +463,7 @@ test('SSH: observe mode refuses the test with 409 and runs nothing; the dry chec
     assert.equal(g.fake.calls.length, 0, 'nothing ran');
     const c = await g.api('POST', '/machines/ssh/check', { address: 'me@mac.local', name: 'Studio Mac' });
     assert.equal(c.status, 200);
-    assert.equal(c.body.id, 'studio-mac');
+    assert.equal(c.body.id, 'studio_mac');
     assert.equal(c.body.address, 'me@mac.local');
   } finally { await g.close(); }
 });
@@ -558,8 +558,8 @@ test('G15: a secret store that fails while pairing leaves no machine behind that
     assert.equal((await g.api('POST', '/devices/pairing')).status, 201);
     const r = await g.api('POST', '/pair', { code: CODE, hostname: 'Studio-Mac', os: 'mac' }, { as: null });
     assert.ok(r.status >= 400, r.text);
-    assert.equal(g.gw.backends.get('studio-mac'), undefined, 'no machine was added');
-    assert.ok(!(await g.api('GET', '/settings')).body.machines.includes('studio-mac'));
+    assert.equal(g.gw.backends.get('studio_mac'), undefined, 'no machine was added');
+    assert.ok(!(await g.api('GET', '/settings')).body.machines.includes('studio_mac'));
     assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).machines.map((m) => m.id), ['win'], 'nor saved');
   } finally {
     await g.close();

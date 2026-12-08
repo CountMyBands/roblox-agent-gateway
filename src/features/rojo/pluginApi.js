@@ -470,5 +470,18 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     return { ok: true, released };
   }
 
-  return { projects: list, report, connect, disconnect, restart, resolve };
+  /**
+   * The body with its machine as the gateway names it now: a plugin installed before its machine was renamed
+   * (machines/rename.js) still says the old id, however long ago (its secret proves the machine).
+   * @param {*} body
+   */
+  const named = (body) => {
+    if (typeof body?.machine !== 'string' || !body.machine || router.backends?.has?.(body.machine)) return body;
+    const r = router.resolveMachine?.(body.machine, { any: true });
+    return r?.alias ? { ...body, machine: r.id } : body;
+  };
+  return {
+    projects: (/** @type {*} */ b) => list(named(b)), report: (/** @type {*} */ b) => report(named(b)), connect: (/** @type {*} */ b) => connect(named(b)),
+    disconnect: (/** @type {*} */ b) => disconnect(named(b)), restart: (/** @type {*} */ b) => restart(named(b)), resolve: (/** @type {*} */ b) => resolve(named(b)),
+  };
 }

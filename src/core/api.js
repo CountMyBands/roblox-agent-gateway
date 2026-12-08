@@ -22,6 +22,9 @@ import { TEST_COPIES_IDLE_CLOSE_MINUTES } from '../constants/testCopies.js';
 import { DEVICES_UPDATES_CHECK_MINUTES, DEVICES_UPDATES_HOLD_BELOW } from '../constants/devices.js';
 import { SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO } from '../constants/signIn.js';
 import { HEALTH_MAP_WINDOWS_NEED_LINK } from '../constants/health.js';
+import { MACHINES_ID_TAKEN_TEXT } from '../constants/machines.js';
+import { formerIdsOf, idFromName } from '../machines/machineId.js';
+import { fill } from './text.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -609,14 +612,26 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
       ...(def.scopes.includes('global') ? { global: shown(rules.effective(def.id)) } : {}),
       ...(def.scopes.includes('machine') ? { machines: Object.fromEntries(machineIds.filter((m) => !only || m === only).map((m) => [m, shown(rules.effective(def.id, { machine: m }))])) } : {}),
     }));
-    return { machines: machineIds, rules: rulesOut };
+    // Each machine's id after the next start and its old ids still in use, for the name field's live id
+    // (MACHINES_ID_FROM_NAME) and its clash check (MACHINES_ID_UNIQUE).
+    const ids = Object.fromEntries(machineIds.map((m) => [m, { next: adding?.registry?.nextIdOf?.(m) ?? m, formerIds: formerIdsOf(router.backends.get(m)?.machine) }]));
+    return { machines: machineIds, rules: rulesOut, ids };
   };
   api.get('/settings', need('any'), route((req) => settingsList(typeof req.query.machine === 'string' && req.query.machine ? req.query.machine : null)));
   api.post('/settings', need('hub', 'change settings'), route((req) => {
     const { rule, scope = 'global', target, value, reset = false, unlock = false } = req.body ?? {};
     if (typeof rule !== 'string' || !rule) throw new Error('Name the rule to change.');
     if (value === undefined && reset !== true) throw new Error('Give a value, or reset: true to go back to the layer below.');
-    const change = store.set({ rule, scope, ...(target ? { target: String(target) } : {}), value: reset === true ? undefined : value, by: 'dashboard', unlock: unlock === true });
+    // A machine's name or id: refused when the id it gives is another machine's, or not an id (MACHINES_ID_UNIQUE).
+    if (scope === 'machine' && target && (rule === 'machines.label' || rule === 'machines.id') && adding?.registry) {
+      const given = reset === true ? '' : String(value ?? '');
+      if (rule === 'machines.id' && given.trim() && !idFromName(given)) throw Object.assign(new Error(`'${given}' can't be a machine id: use letters and digits.`), { status: BAD_REQUEST });
+      const p = adding.registry.previewId(String(target), rule === 'machines.label' ? { label: given } : { id: idFromName(given) });
+      if (p.taken) throw Object.assign(new Error(fill(MACHINES_ID_TAKEN_TEXT, { name: given, id: p.nextId, other: p.taken })), { status: CONFLICT, reason: 'machines.MACHINES_ID_UNIQUE' });
+    }
+    // A typed id is kept as an id (MACHINES_ID_FROM_NAME: "Mac Book" → mac_book).
+    const kept = rule === 'machines.id' && typeof value === 'string' ? idFromName(value) || undefined : value;
+    const change = store.set({ rule, scope, ...(target ? { target: String(target) } : {}), value: reset === true ? undefined : kept, by: 'dashboard', unlock: unlock === true });
     activity.event({ type: 'setting', message: `${rule}${change.target ? ` on ${change.target}` : ''} ${reset === true ? 'reset' : `set to ${JSON.stringify(value)}`} from the dashboard`, ...(scope === 'machine' && target ? { machine: String(target) } : {}) });
     onRulesChanged?.();
     return { change, effective: shown(rules.effective(rule, scope === 'machine' && target ? { machine: String(target) } : {})) };
@@ -745,6 +760,15 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     // SSH: a dry check of the input, and the test-and-add, which reaches the machine.
     api.post('/machines/ssh/check', need('hub', 'add machines'), addRoute((req) => ssh.check(req.body)));
     api.post('/machines/ssh', need('hub', 'add machines'), full('reach another machine over SSH'), addRoute((req) => ssh.add(req.body), CREATED));
+    // Renaming a machine (MACHINES_RENAME_AT_START): the id it would get (no change), and the rename itself.
+    api.get('/machines/:machine/id', need('any'), addRoute((req) => adding.registry.previewId(req.params.machine, {
+      ...(typeof req.query.label === 'string' ? { label: req.query.label } : {}), ...(typeof req.query.id === 'string' ? { id: idFromName(req.query.id) } : {}),
+    })));
+    api.post('/machines/:machine/rename', need('hub', 'rename machines'), addRoute((req) => {
+      const out = adding.registry.rename(req.params.machine, { ...(typeof req.body?.label === 'string' ? { label: req.body.label } : {}), ...(typeof req.body?.id === 'string' ? { id: req.body.id } : {}), by: 'dashboard' });
+      onRulesChanged?.();
+      return out;
+    }));
   }
 
   return api;

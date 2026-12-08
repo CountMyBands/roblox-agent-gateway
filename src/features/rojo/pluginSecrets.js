@@ -27,10 +27,11 @@ function same(a, b) {
 }
 
 /**
- * @param {{secrets?: import('../../secrets/index.js').SecretStore|null, activity: import('../../core/activity.js').Activity, machines: () => string[], now?: () => number}} o
- *   secrets: the gateway's store (unset: one in memory, for this run only); machines: the machines a secret may name
+ * @param {{secrets?: import('../../secrets/index.js').SecretStore|null, activity: import('../../core/activity.js').Activity, machines: () => string[], now?: () => number, renamed?: (name: string) => string|null}} o
+ *   secrets: the gateway's store (unset: one in memory, for this run only); machines: the machines a secret may name;
+ *   renamed: the machine an old id now names (machines/rename.js), for a secret kept under it
  */
-export function createPluginSecrets({ secrets, activity, machines, now = Date.now }) {
+export function createPluginSecrets({ secrets, activity, machines, now = Date.now, renamed = () => null }) {
   /** @type {import('../../secrets/index.js').SecretStore} */
   let store = secrets ?? new MemorySecretStore();
   /** hash → machine, read from the store once, then kept in step. @type {Map<string, string>|null} */
@@ -95,7 +96,10 @@ export function createPluginSecrets({ secrets, activity, machines, now = Date.no
     let match = null;
     for (const [kept, machine] of map) if (same(kept, hash)) match = machine;
     if (match) await touch(match, hash);
-    return match && machines().includes(match) ? match : null;
+    if (!match) return null;
+    if (machines().includes(match)) return match;
+    const current = renamed(match);
+    return current && machines().includes(current) ? current : null;
   }
 
   /**

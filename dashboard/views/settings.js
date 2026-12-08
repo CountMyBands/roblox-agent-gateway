@@ -95,7 +95,7 @@ export function approvalLists(R) {
 
 /** A machine's page. '@reach' is the read-only "how it is reached" row. */
 export const MACHINE_SECTIONS = [
-  { title: 'Connection', rows: ['machines.label', '@reach', 'machines.enabled', 'app.launchAtLogin'] },
+  { title: 'Connection', rows: ['machines.label', 'machines.id', '@reach', 'machines.enabled', 'app.launchAtLogin'] },
   { title: 'Permissions', rows: ['devices.canApprove'] },
   { title: 'Playtests', rows: ['playtests.allowed', 'testCopies.maxPerMachine'] },
   { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync'] },
@@ -140,9 +140,65 @@ const LINE = {
   'rojo.maySync': (m) => (m?.hub ? 'Auto: yes. Syncs go here first when the game is open.' : 'Auto: yes, when the hub doesn’t have the game open.'),
   'network.port': (_m, rule) => h('span', null, 'Agents connect to ', h('span', { class: 'mono ink' }, `http://127.0.0.1:${rule?.global?.value}/mcp`)),
   // Title-only rows on a machine page.
-  'machines.label': null, 'machines.os': null, 'machines.enabled': null,
+  'machines.label': null, 'machines.os': null, 'machines.enabled': null, 'machines.id': null,
   'screening.model': null, 'screening.fallbackModel': null, // the greyed box says what empty means
 };
+
+// ------------------------------------------------------------------ machine ids
+
+/**
+ * A machine id made from a name, in lower snake_case: the dashboard's copy of src/machines/machineId.js idFromName
+ * (MACHINES_ID_FROM_NAME; test/dashboard-settings.test.mjs keeps the two the same). '' when the name has no letter or digit.
+ * @param {*} name @returns {string}
+ */
+export function idFromName(name) {
+  const plain = String(name ?? '').normalize('NFKD').replace(/\p{M}/gu, '').replace(/['’`]/g, '');
+  const split = (s) => s.split(/[^A-Za-z0-9]+/).filter(Boolean);
+  const outside = split(plain.replace(/\([^)]*\)|\[[^\]]*\]|\{[^}]*\}/g, ' '));
+  const words = (outside.length ? outside : split(plain)).flatMap((w) => w.match(/[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+\d*|[A-Z]+\d*|\d+[a-z]*/g) ?? []);
+  return words.join('_').toLowerCase().slice(0, ID_MAX_CHARS).replace(/_+$/, '');
+}
+const ID_MAX_CHARS = 32; // MACHINES_ADD_NAME_MAX_CHARS
+
+/**
+ * What a machine's id will be with this name and id typed (either left out: as saved), and whether another machine
+ * has it, is getting it, or had it lately (MACHINES_ID_UNIQUE). ids: GET /api/settings ids ({machine: {next, formerIds}}).
+ * @param {{id: string, configLabel?: string}} m @param {Record<string, {next: string, formerIds: {id: string, until: string}[]}>} ids
+ * @param {{label?: string, id?: string, savedLabel?: string, savedId?: string}} o @param {number} [now]
+ * @returns {{id: string, next: string, taken: string|null, formerIds: {id: string, until: string}[]}}
+ */
+export function machineIdState(m, ids, { label, id, savedLabel = '', savedId = '' }, now = Date.now()) {
+  const pinned = idFromName(id ?? savedId);
+  const name = (label ?? savedLabel).trim() || m.configLabel || '';
+  const next = pinned || idFromName(name) || m.id;
+  const want = next.toLowerCase();
+  let taken = null;
+  if (next !== m.id) {
+    for (const [other, o] of Object.entries(ids ?? {})) {
+      if (other === m.id) continue;
+      if (other.toLowerCase() === want || String(o.next).toLowerCase() === want || (o.formerIds ?? []).some((f) => f.id.toLowerCase() === want && Date.parse(f.until) > now)) { taken = other; break; }
+    }
+  }
+  const formerIds = (ids?.[m.id]?.formerIds ?? []).filter((f) => Date.parse(f.until) > now);
+  return { id: m.id, next, taken, formerIds };
+}
+
+/**
+ * The short line under a machine's Name (and Id) row: its id, the id it gets after a restart, or whose id that is.
+ * @param {{id: string, next: string, taken: string|null, formerIds: {id: string, until: string}[]}} st @param {(id: string) => string} nameOf
+ * @returns {{text: string, bad: boolean, parts: (string|{id: string})[]}} parts: the text with each id marked (shown in mono)
+ */
+export function idLine(st, nameOf = (x) => x) {
+  const old = st.formerIds.map((f) => f.id);
+  /** @type {(string|{id: string})[]} */
+  const parts = st.taken ? [{ id: st.next }, ` is ${nameOf(st.taken)}'s id. Pick another name.`]
+    : st.next !== st.id ? ['Id ', { id: st.id }, ' → ', { id: st.next }, ' after a restart']
+      : ['Id ', { id: st.id }, ...(old.length ? [' · ', { id: old.join(', ') }, ' still works'] : [])];
+  return { text: parts.map((x) => (typeof x === 'string' ? x : x.id)).join(''), bad: Boolean(st.taken), parts };
+}
+
+/** idLine's parts as nodes: each id in mono. @param {(string|{id: string})[]} parts */
+const idNodes = (parts) => parts.map((x) => (typeof x === 'string' ? x : h('span', { class: 'mono' }, x.id)));
 
 /**
  * The windows on a machine an agent is working in now (GET /api/devices-map studios' inUse), by name:
@@ -587,8 +643,9 @@ export async function mount(ctx) {
         }
         return h('input', {
           class: `field set-text${hint ? ' mono' : ''}`, type: 'text', value: hint?.off ? '' : Array.isArray(v) ? v.join(', ') : v || o.fallback || '', 'aria-label': rule.title, 'data-fk': o.fk, disabled: ro || hint?.off,
-          placeholder: rule.id === 'machines.label' ? o.placeholder ?? '' : hint?.placeholder ?? EMPTY_MEANS[rule.id] ?? '',
+          placeholder: rule.id === 'machines.label' || rule.id === 'machines.id' ? o.placeholder ?? '' : hint?.placeholder ?? EMPTY_MEANS[rule.id] ?? '',
           onchange: (e) => set(t.kind === 'machines' ? e.target.value.split(',').map((x) => x.trim()).filter(Boolean) : e.target.value),
+          oninput: o.onInput ? (e) => o.onInput(e.target.value) : undefined,
           onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); },
         });
       }
@@ -629,6 +686,24 @@ export async function mount(ctx) {
 
     let line = lineOf(rule.id, m, rule);
     if (scope === 'global') { const ov = overrideLine(rule, nameOf); if (ov) line = line ? h('span', null, line, ' ', ov) : ov; }
+    // A machine's name and id: the id agents use, live while typing (MACHINES_ID_FROM_NAME), on the Name row; the Id row
+    // shows the id made from the name as its placeholder.
+    const naming = scope === 'machine' && (rule.id === 'machines.label' || rule.id === 'machines.id');
+    /** @type {{label?: string, id?: string}} */
+    const typing = {};
+    const saved = () => ({ savedLabel: String(rules().get('machines.label')?.machines?.[m.id]?.value ?? ''), savedId: String(rules().get('machines.id')?.machines?.[m.id]?.value ?? '') });
+    const idCap = `idcap-${m?.id ?? ''}`;
+    if (naming && rule.id === 'machines.label') {
+      const l = idLine(machineIdState(m, cache.settings?.ids ?? {}, saved()), nameOf);
+      line = h('span', { id: idCap, class: l.bad ? 'set-id-bad' : null }, idNodes(l.parts));
+    }
+    const onInput = naming ? (/** @type {string} */ text) => {
+      typing[rule.id === 'machines.label' ? 'label' : 'id'] = text;
+      const l = idLine(machineIdState(m, cache.settings?.ids ?? {}, { ...saved(), ...typing }), nameOf);
+      const el = document.getElementById(idCap);
+      if (el) { el.replaceChildren(...idNodes(l.parts).map((x) => (typeof x === 'string' ? document.createTextNode(x) : x))); el.classList.toggle('set-id-bad', l.bad); }
+    } : undefined;
+    const idPlaceholder = rule.id === 'machines.id' && m ? idFromName(saved().savedLabel || m.configLabel) || m.id : undefined;
     return h('div', { class: `set-row${st.highlight === rule.id ? ' set-hl' : ''}`, 'data-rule': rule.id },
       h('div', { class: 'set-txt' },
         h('div', { class: 'set-name', title: rule.why }, titleBits(rule, { perMachine: scope === 'global' && rule.scopes.includes('machine') })),
@@ -636,7 +711,7 @@ export async function mount(ctx) {
         errLine(fk)),
       h('div', { class: 'set-ctl' },
         canReset ? resetBtn(reset, `${fk}:reset`) : null,
-        control(rule, eff, set, { fk, inherited: sharesGlobal && !owns, placeholder: m?.id, fallback: rule.id === 'machines.label' ? m?.configLabel : undefined })));
+        control(rule, eff, set, { fk, inherited: sharesGlobal && !owns, placeholder: idPlaceholder ?? m?.id, fallback: rule.id === 'machines.label' ? m?.configLabel : undefined, onInput })));
   }
 
   /** rojo.links.allowed as one switch per way. */
