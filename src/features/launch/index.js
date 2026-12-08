@@ -126,7 +126,7 @@ export function createFeature(ctx) {
   });
   baselines = createBaselines({ studios, launcher, activity });
   const closer = createCloser({ rules, activity, studios, launcher, hostFor, guard, testCopies: () => testCopies, playtestHolder: deps.playtestHolder, now, exampleMachine, processOf: deps.processOf ?? null, onClosed: windowClosed });
-  // Restarting an idle window the gateway opened (restart.js): the Rojo feature's plugin update uses it.
+  // Restarting a window the gateway opened (restart.js): the person's Restart (userActions.js).
   const restarter = createRestarter({ activity, studios, launcher, hostFor, guard, testCopies: () => testCopies, playtestHolder: deps.playtestHolder, now });
   // The user's own Save / Restart / Stop buttons on a window (userActions.js, POST /api/studio-action).
   // Publish (publish.js): the active upload account's place key, and the test copies' download of a place's latest saved version.
@@ -220,7 +220,7 @@ export function createFeature(ctx) {
     onWindowClosed(fn) { closedListeners.add(fn); return () => { closedListeners.delete(fn); }; },
     /** Lets close_studio close test copies through the test-copies feature. @param {{testCopies: import('./closer.js').TestCopiesForClose}} o */
     attach(o) { testCopies = o.testCopies; },
-    /** Ends an idle window the gateway opened and opens the same place or copy again (restart.js); never the user's own or an unsaved one. @param {string} fullId @param {{stillIdle?: () => boolean, why?: string}} [o] */
+    /** Ends a window the gateway opened and opens the same place or copy again (restart.js), for the person's Restart; never the user's own or an unsaved one. @param {string} fullId @param {{why?: string, discardUnsaved?: boolean, userClick?: boolean}} [o] */
     restart(fullId, o) { return restarter.restart(fullId, o); },
     /** For other features: run housekeeping in a window without it counting as the user's edits. @template T @param {string} fullId @param {() => Promise<T>} task */
     keepingUndoBaseline(fullId, task) { return /** @type {ReturnType<typeof createBaselines>} */ (baselines).keeping(fullId, task); },

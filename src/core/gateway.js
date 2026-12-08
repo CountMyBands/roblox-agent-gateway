@@ -304,8 +304,6 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       secrets,
       // Agents may take a project over only from a window the gateway opened: a test copy or an open_place launch.
       isGatewayWindow: (/** @type {string} */ id) => Boolean(copiesFeature?.copies.testCopyOf(id)) || L.launcher.openedAs(id)?.launched === true,
-      // A plugin update restarts idle windows the gateway opened (the launch feature's restart), never the user's own.
-      restartWindow: (/** @type {string} */ id, /** @type {*} */ o) => L.restart(id, o),
       // The plugin banner's Restart: the person's own click in that window, so the dashboard's Save, then its Restart.
       restartUserWindow: async (/** @type {string} */ id) => {
         const saved = await L.userActions.run(id, 'save');
@@ -315,8 +313,6 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       // own click, so the relaunch cooldown never holds it.
       openPlace: (/** @type {*} */ args) => L.launcher.open(args, { byUser: true, userClick: true }),
       isOpening: (/** @type {string} */ machine, /** @type {number} */ placeId) => L.launcher.isOpening(machine, placeId),
-      isBusy: (/** @type {string} */ id) => S.inUse(id),
-      lastCallAt: (/** @type {string} */ id) => S.lastCallAt(id),
       ...(deps.sleep ? { sleep: deps.sleep } : {}),
       // The process runner installs the Rojo plugin on a Mac or Windows machine over its SSH link (only real entry points pass one).
       ...(deps.run ? { run: deps.run } : {}),

@@ -14,29 +14,23 @@
 //             gateway only watches (router.mode). Each install is a Decision.
 //   swap      a plugin with the loader (it reports swap: <loader version>)
 //             is told swap: <build> and swaps the new code in by itself, no
-//             restart (ROJO_GATEWAY_PLUGIN_SWAP, plugin/src/Loader.lua); it is
-//             never restarted for it unless the swap failed (swapFailed: the
-//             build it could not load), and then the rules below apply.
+//             restart (ROJO_GATEWAY_PLUGIN_SWAP, plugin/src/Loader.lua); a
+//             swap that failed (swapFailed: the build it could not load) is
+//             tagged as below.
 //   reload    Studio reloads a plugin whose file changed when its "Reload
 //             plugins on file changed" setting is on: a window that reports
 //             the new build within ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS
 //             needs nothing more.
 //   restart   a window still on the old build after that (or, after a first
 //             install, a window open since before it that never reported the
-//             new build: it runs Rojo Multiplex or no plugin): a test copy or a
-//             window the gateway opened is closed and reopened when idle (the
-//             launch feature's restart: no call in flight or in the last
-//             ROJO_GATEWAY_PLUGIN_RESTART_QUIET_SECONDS, not in Play, no
-//             unsaved changes), one Decision each; any other window (the
-//             user's own, one with unsaved changes, or one holding a Rojo
-//             sync: ROJO_GATEWAY_PLUGIN_RESTART_SKIPS_SYNCS) is never restarted and
-//             shows ROJO_GATEWAY_PLUGIN_RESTART_TEXT, in its plugin's footer
-//             and on Devices.
+//             new build: it runs no plugin or an older one) is never restarted
+//             by the gateway (the user, 2026-12-08): it shows
+//             ROJO_GATEWAY_PLUGIN_RESTART_TEXT, in its plugin's footer and on
+//             Devices, until the person restarts it.
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  ROJO_GATEWAY_PLUGIN_AUTO_UPDATE, ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS, ROJO_GATEWAY_PLUGIN_RESTART_CHECK_SECONDS,
-  ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS, ROJO_GATEWAY_PLUGIN_RESTART_QUIET_SECONDS, ROJO_GATEWAY_PLUGIN_RESTART_SKIPS_SYNCS, ROJO_GATEWAY_PLUGIN_RESTART_TEXT,
+  ROJO_GATEWAY_PLUGIN_AUTO_UPDATE, ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS, ROJO_GATEWAY_PLUGIN_RESTART_TEXT,
   ROJO_GATEWAY_PLUGIN_SWAP, ROJO_GATEWAY_PLUGIN_UPDATES_FILE, ROJO_GATEWAY_PLUGIN_VERSION,
 } from '../../constants/rojo.js';
 import { writeFileAtomic } from '../../core/files.js';
@@ -47,11 +41,8 @@ const SCHEMA_VERSION = 1; // not-a-rule: this file's own format
 
 /**
  * @typedef {{build: string|null, version: number, at: number, ok: boolean, error?: string}} MachineRecord  the last install there
- * @typedef {{machine: string, build: string, version: number, lastSeen: number, checkedAt: number, done: boolean, restarted?: boolean, swapping?: boolean, held: string|null}} OldWindow
- *   a window last seen on an older plugin; done: restarted (or given up on); restarted: closed and reopened; swapping: it was told to swap
- *   the new code in (never restarted meanwhile); held: why it was left for the user (once a Decision)
- * @typedef {{ok: boolean, restarted?: boolean, wait?: boolean, reason?: string, error?: string, target_studio_id?: string|null, status?: string}} RestartResult
- *   the launch feature's restart: wait (busy, playing, unreachable: try later), else final
+ * @typedef {{machine: string, build: string, version: number, lastSeen: number, swapping?: boolean}} OldWindow
+ *   a window last seen on an older plugin; swapping: it was told to swap the new code in
  */
 
 /**
@@ -59,23 +50,14 @@ const SCHEMA_VERSION = 1; // not-a-rule: this file's own format
  *   activity: import('../../core/activity.js').Activity, router: *, dataDir: string, now: () => number,
  *   currentBuild: () => string|null,
  *   install: (machine: string) => Promise<{error: string}|{installed: string}>,
- *   restartWindow?: ((fullId: string, o: {stillIdle: () => boolean, why: string}) => Promise<RestartResult>)|null,
- *   isGatewayWindow?: (fullId: string) => boolean,
- *   isBusy?: (fullId: string) => boolean,
- *   lastCallAt?: (fullId: string) => number|null,
  *   isListed?: (fullId: string) => boolean,
- *   syncsOf?: (fullId: string) => string[],
  *   windows?: () => {target_studio_id: string, machine: string, listedSince?: string}[],
  *   installMissing?: boolean,
- * }} o  windows: every listed Studio (sync.snapshot); syncsOf: the projects a window holds (sync.projectsOf); installMissing: install on connected machines with no copy (default true)
+ * }} o  windows: every listed Studio (sync.snapshot); installMissing: install on connected machines with no copy (default true)
  */
 export function createPluginUpdates(o) {
   const { activity, router, dataDir, now, currentBuild, install } = o;
-  const isGatewayWindow = o.isGatewayWindow ?? (() => false);
-  const isBusy = o.isBusy ?? (() => false);
-  const lastCallAt = o.lastCallAt ?? (() => null);
   const isListed = o.isListed ?? (() => true);
-  const syncsOf = o.syncsOf ?? (() => []);
   const listedWindows = o.windows ?? (() => []);
   const installMissing = o.installMissing !== false;
   const file = path.join(dataDir, ROJO_GATEWAY_PLUGIN_UPDATES_FILE);
@@ -217,7 +199,7 @@ export function createPluginUpdates(o) {
     if (fullId && machine) {
       const w = windows.get(fullId);
       if (w) Object.assign(w, { machine, build: from.build, version: from.version, lastSeen: now(), swapping });
-      else windows.set(fullId, { machine, build: from.build, version: from.version, lastSeen: now(), checkedAt: 0, done: false, swapping, held: null });
+      else windows.set(fullId, { machine, build: from.build, version: from.version, lastSeen: now(), swapping });
     }
     if (swapping) return { update: true, swap: /** @type {string} */ (target) };
     if (machine && current(machine) && !installing.has(machine)) return { update: true, restart: true, message: ROJO_GATEWAY_PLUGIN_RESTART_TEXT };
@@ -227,64 +209,17 @@ export function createPluginUpdates(o) {
   /** This window still runs an older plugin than the one on its machine (Devices' window row). @param {string} fullId */
   function restartNeeded(fullId) {
     const w = windows.get(fullId);
-    return Boolean(w && !w.restarted && !w.swapping && current(w.machine) && !installing.has(w.machine) && isListed(fullId));
+    return Boolean(w && !w.swapping && current(w.machine) && !installing.has(w.machine) && isListed(fullId));
   }
 
-  /**
-   * Restarts the windows due for it (every polling pass, and after a report):
-   * a test copy or a window the gateway opened, still on the old plugin
-   * ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS after the install, checked at most
-   * every ROJO_GATEWAY_PLUGIN_RESTART_CHECK_SECONDS. One at a time.
-   */
-  async function tick() {
+  /** Every polling pass, and after a report: installs where missing, and notes windows open since before an install. */
+  function tick() {
     if (ticking) return;
     ticking = true;
     try {
       installWhereMissing();
       noteOldWindows();
-      for (const [fullId, w] of [...windows]) {
-        if (!isListed(fullId)) { windows.delete(fullId); continue; }
-        // A window swapping the new code in by itself is never restarted for it (ROJO_GATEWAY_PLUGIN_SWAP).
-        if (w.done || w.swapping || !o.restartWindow || !ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS || !full()) continue;
-        if (!current(w.machine) || installing.has(w.machine)) continue;
-        const installedAt = /** @type {MachineRecord} */ (machines.get(w.machine)).at;
-        if (now() - installedAt < ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS * SECOND) continue;
-        if (now() - w.checkedAt < ROJO_GATEWAY_PLUGIN_RESTART_CHECK_SECONDS * SECOND) continue;
-        w.checkedAt = now();
-        if (!isGatewayWindow(fullId)) { hold(fullId, w, 'the user opened it'); continue; }
-        // A restart reopens the place as a new window and its sync would end there (ROJO_GATEWAY_PLUGIN_RESTART_SKIPS_SYNCS).
-        const syncing = ROJO_GATEWAY_PLUGIN_RESTART_SKIPS_SYNCS ? syncsOf(fullId) : [];
-        if (syncing.length) { hold(fullId, w, `it holds the Rojo sync of ${syncing.join(', ')}`); continue; }
-        const last = lastCallAt(fullId);
-        if (isBusy(fullId) || (last != null && now() - last < ROJO_GATEWAY_PLUGIN_RESTART_QUIET_SECONDS * SECOND)) continue;
-        /** @type {RestartResult} */
-        let out;
-        try {
-          out = await track(o.restartWindow(fullId, { stillIdle: () => !isBusy(fullId), why: 'to load the updated Studio plugin' }));
-        } catch (e) {
-          out = { ok: false, error: errorText(e) };
-        }
-        if (out.wait) continue;
-        if (out.ok && out.restarted) {
-          // Kept (done) until it leaves the list, so it is never restarted twice.
-          w.done = true;
-          w.restarted = true;
-          activity.decide({
-            constant: 'rojo.ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS', action: 'restart', machine: w.machine, studio: fullId,
-            summary: `Restarted ${fullId} to load the updated Studio plugin${out.target_studio_id ? ` (now ${out.target_studio_id})` : ''}`,
-            detail: { window: fullId, reopened: out.target_studio_id ?? out.status ?? 'starting' },
-          });
-          continue;
-        }
-        if (out.reason === 'unsaved_changes' || out.reason === 'not_opened_by_gateway') { hold(fullId, w, out.reason === 'unsaved_changes' ? 'it has unsaved changes' : 'the user opened it'); continue; }
-        // Anything else (the reopen failed, no process found): not tried again for this window.
-        w.done = true;
-        activity.decide({
-          constant: 'rojo.ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS', action: 'skip', machine: w.machine, studio: fullId,
-          summary: `Could not restart ${fullId} to load the updated Studio plugin: ${out.error ?? out.reason ?? 'unknown'}`,
-          detail: { window: fullId, error: out.error ?? out.reason ?? 'unknown' },
-        });
-      }
+      for (const fullId of [...windows.keys()]) if (!isListed(fullId)) windows.delete(fullId);
     } finally {
       ticking = false;
     }
@@ -312,9 +247,9 @@ export function createPluginUpdates(o) {
 
   /**
    * After an install, the windows on that machine listed since before it that
-   * never reported the new build (they run Rojo Multiplex, an older copy, or
-   * none) are old windows too, once ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS
-   * has passed: restarted or tagged like the ones that report.
+   * never reported the new build (they run an older copy or none) are old
+   * windows too, once ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS has passed:
+   * tagged like the ones that report.
    */
   function noteOldWindows() {
     const rows = listedWindows();
@@ -328,26 +263,15 @@ export function createPluginUpdates(o) {
       if (now() - installedAt < ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS * SECOND) continue;
       const since = Date.parse(row.listedSince ?? '') || /** @type {number} */ (firstSeen.get(id));
       if (since > installedAt) continue; // opened after the install: it loaded the new copy
-      windows.set(id, { machine: row.machine, build: '', version: 0, lastSeen: now(), checkedAt: 0, done: false, held: null });
+      windows.set(id, { machine: row.machine, build: '', version: 0, lastSeen: now() });
     }
-  }
-
-  /** A window left for the user to restart: one Decision, the tag stays. @param {string} fullId @param {OldWindow} w @param {string} why */
-  function hold(fullId, w, why) {
-    if (w.held === why) return;
-    w.held = why;
-    activity.decide({
-      constant: 'rojo.ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS', action: 'skip', machine: w.machine, studio: fullId,
-      summary: `Left ${fullId} open on the old Studio plugin: ${why}. It shows "${ROJO_GATEWAY_PLUGIN_RESTART_TEXT}".`,
-      detail: { window: fullId, why },
-    });
   }
 
   return {
     outdated, seen, recordInstall, restartNeeded, tick,
     /** Every machine's last install. */
     machines: () => Object.fromEntries(machines),
-    /** Tests: waits for the installs and restarts running now. */
+    /** Tests: waits for the installs running now. */
     async settle() { while (running.size) await Promise.allSettled([...running]); },
   };
 }

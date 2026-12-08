@@ -1,15 +1,13 @@
 // @ts-check
 // Restarting a window the gateway opened: its Studio ended and the same place
-// or test copy opened again, for housekeeping that needs a fresh Studio (the
-// Rojo feature, to load an updated plugin: ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS).
-// Only when it is idle, checked here in this order:
+// or test copy opened again, for the person's own Restart (the dashboard's, the
+// plugin banner's). Never on the gateway's own initiative. Checked in this order:
 //   1. the gateway opened it (an open_place launch or a test copy): never the
 //      user's own Studio;
 //   2. no playtest turn and not in Play (Edit mode, read from the window);
 //   3. no unsaved changes against its undo baseline (unsaved.js): a window
 //      with edits, or one it can't judge, is left alone (unless the user
-//      asked: discardUnsaved, the dashboard's Restart button);
-//   4. the caller's stillIdle() (no agent call in flight) right before it ends.
+//      asked: discardUnsaved, the dashboard's Restart button).
 // A test copy's file is kept (it is reopened, not thrown away). The reopened
 // window gets a new target_studio_id; the old one settles "closed", so
 // open_place hands out the new one.
@@ -36,11 +34,11 @@ import { isLaunchedProcess } from './processMatch.js';
 export function createRestarter({ activity, studios, launcher, hostFor, guard, testCopies, playtestHolder = () => null, now = Date.now }) {
   /**
    * @param {string} id the window's target_studio_id
-   * @param {{stillIdle?: () => boolean, why?: string, discardUnsaved?: boolean, userClick?: boolean}} [o] discardUnsaved: the user asked (the dashboard's Restart), so unsaved edits do not stop it;
+   * @param {{why?: string, discardUnsaved?: boolean, userClick?: boolean}} [o] discardUnsaved: the user asked (the dashboard's Restart), so unsaved edits do not stop it;
    *   userClick: the user's own Restart click, so the reopen is never held by the relaunch cooldown
    * @returns {Promise<RestartResult>}
    */
-  async function restart(id, { stillIdle = () => true, why = '', discardUnsaved = false, userClick = false } = {}) {
+  async function restart(id, { why = '', discardUnsaved = false, userClick = false } = {}) {
     const machine = id.includes(':') ? id.slice(0, id.indexOf(':')) : '';
     if (!machine) return { ok: false, reason: 'bad_target', error: `not a target_studio_id: '${id}'` };
     if (guard.blocked('close', { machine, studio: id, summary: `Did not restart ${id}: observe mode` })) return { ok: false, reason: 'observe_mode' };
@@ -78,8 +76,6 @@ export function createRestarter({ activity, studios, launcher, hostFor, guard, t
       if (showing.length === 1) [proc] = showing;
     }
     if (!proc) return { ok: false, reason: 'no_process', error: `no Studio process on '${machine}' is the one the gateway opened (pid ${opened.pid ?? 'unknown'}; ${processesShown(procs)}${logProblem ? `; ${logProblem}` : ''})` };
-    // 4. Still nobody using it.
-    if (!stillIdle()) return { ok: false, wait: true, reason: 'busy' };
     try { await reach.host.stopStudio(proc.pid); } catch (e) {
       return { ok: false, reason: 'stop_failed', error: `could not end Studio (pid ${proc.pid}): ${e instanceof Error ? e.message : e}` };
     }

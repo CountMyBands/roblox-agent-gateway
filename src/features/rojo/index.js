@@ -69,12 +69,8 @@ import { writeFileAtomic } from '../../core/files.js';
  * @property {RojoLeases} [leases]              share the gateway's leases (so the studios feature's rojoProjectsOf sees them)
  * @property {import('./sync.js').SyncDeps['studios']} [studios]  the studios feature's state (studios.studios)
  * @property {(fullId: string) => boolean} [isGatewayWindow]       the gateway opened this window (test copy or open_place launch)
- * @property {(fullId: string, o: {stillIdle: () => boolean, why: string}) => Promise<import('./pluginUpdates.js').RestartResult>} [restartWindow]
- *   the launch feature's restart (an idle window the gateway opened, closed and reopened) for a plugin update; unset: none restarted
  * @property {(fullId: string) => Promise<{ok: boolean, message?: string, error?: string}>} [restartUserWindow]
  *   the dashboard's Save then Restart for one window (launch/userActions.js), for the plugin banner's Restart button
- * @property {(fullId: string) => boolean} [isBusy]                 an agent call is in flight there, or a playtest turn (studios inUse)
- * @property {(fullId: string) => number|null} [lastCallAt]         when the last call to that window started (studios lastCallAt)
  * @property {boolean} [installMissing]        install the plugin on every connected machine with no copy of this build (default true; createRojoWorld turns it off unless a test asks)
  * @property {(ms: number) => Promise<void>} [sleep]
  * @property {string} [pickerHome]              the hub's home folder for the "Host a Rojo project here" picker (picker.js); default os.homedir(). Tests and the demo pass a temp folder
@@ -249,11 +245,7 @@ export function createFeature(ctx) {
   const updates = createPluginUpdates({
     activity, router, dataDir, now, currentBuild,
     install: (machine) => installPlugin({ machine }),
-    restartWindow: deps.restartWindow ?? null,
-    isGatewayWindow: deps.isGatewayWindow ?? ((id) => sync.gatewayWindow(id)),
-    isBusy: deps.isBusy, lastCallAt: deps.lastCallAt,
     isListed: (id) => sync.isListed(id),
-    syncsOf: (id) => sync.projectsOf(id),
     windows: () => sync.snapshot(),
     installMissing: deps.installMissing !== false,
   });

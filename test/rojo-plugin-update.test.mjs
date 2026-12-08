@@ -1,15 +1,15 @@
 // Keeping every machine's Studio plugin current (features/rojo/pluginUpdates.js,
 // ROJO_GATEWAY_PLUGIN_AUTO_UPDATE; Alex 2026-12-04 Q14 b), and the launch
-// feature's restart of an idle window the gateway opened (launch/restart.js):
+// feature's restart of a window the gateway opened (launch/restart.js, the person's Restart):
 //   - an out-of-date report (older version or build) reinstalls the plugin on
 //     that machine once per build, kept across restarts; a Decision each;
 //   - a connected machine with no copy at all (after the cut-over: Rojo
 //     Multiplex, which never reports) gets exactly one install; a second
 //     start installs nothing;
 //   - nothing installs while the gateway only watches;
-//   - a window still on the old plugin after ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS:
-//     a gateway window is restarted when idle; the user's own is never, and
-//     shows ROJO_GATEWAY_PLUGIN_RESTART_TEXT (plugin answer, Devices);
+//   - a window still on the old plugin after ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS
+//     is never restarted by the gateway (the user, 2026-12-08): it shows
+//     ROJO_GATEWAY_PLUGIN_RESTART_TEXT (plugin answer, Devices);
 //   - restart.js never restarts the user's own window, one in Play or one
 //     with unsaved changes.
 // Fakes only: fake Studios, the fake runner, fake place hosts. No real machine.
@@ -24,8 +24,7 @@ import { createFeature as createLaunch } from '../src/features/launch/index.js';
 import { PLUGIN_BUILD, buildId, readBuild } from '../src/features/rojo/plugin/model.js';
 import { STUDIO_HOST_RESULT_MARK } from '../src/constants/launches.js';
 import {
-  ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS, ROJO_GATEWAY_PLUGIN_RESTART_CHECK_SECONDS,
-  ROJO_GATEWAY_PLUGIN_RESTART_QUIET_SECONDS, ROJO_GATEWAY_PLUGIN_RESTART_TEXT, ROJO_GATEWAY_PLUGIN_UPDATES_FILE, ROJO_GATEWAY_PLUGIN_VERSION,
+  ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS, ROJO_GATEWAY_PLUGIN_RESTART_TEXT, ROJO_GATEWAY_PLUGIN_UPDATES_FILE, ROJO_GATEWAY_PLUGIN_VERSION,
 } from '../src/constants/rojo.js';
 
 const BUILD = buildId(readBuild(PLUGIN_BUILD));
@@ -122,7 +121,7 @@ test('a failed install is recorded and not tried again for that build (no loop)'
   assert.equal(fake.calls.length, calls, 'not retried');
 });
 
-test('observe mode: nothing is installed and nothing restarted', async () => {
+test('observe mode: nothing is installed', async () => {
   const w = await threeMachines({ mode: 'observe' });
   w.studios.add('win:old', { name: 'Old' });
   await w.feature.updates.tick();
@@ -135,16 +134,8 @@ test('observe mode: nothing is installed and nothing restarted', async () => {
   assert.equal(decisionsOf(w, 'ROJO_GATEWAY_PLUGIN_AUTO_UPDATE').length, 0);
 });
 
-test('an out-of-date report reinstalls once; the window that reloads is done, a gateway window is restarted when idle, the user\'s own shows the restart line', async () => {
-  const restarts = [];
-  let busy = false;
-  const w = await createRojoWorld({
-    gatewayWindows: ['win:opened'],
-    deps: {
-      restartWindow: async (id, o) => { restarts.push({ id, idle: o.stillIdle() }); return { ok: true, restarted: true, status: 'starting', target_studio_id: null }; },
-      isBusy: () => busy, lastCallAt: () => null,
-    },
-  });
+test('an out-of-date report reinstalls once; the window that reloads is done; the others, the gateway\'s own too, show the restart line and are never restarted', async () => {
+  const w = await createRojoWorld({ gatewayWindows: ['win:opened'] });
   w.studios.add('win:mine', { name: 'Hollow Game', placeId: 555 }).add('win:opened', { name: 'Other', placeId: 777 }).add('win:reloads', { name: 'Third', placeId: 888 });
   const old = { machine: 'win', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, pluginBuild: '0123456789abcdef' };
 
@@ -180,40 +171,21 @@ test('an out-of-date report reinstalls once; the window that reloads is done, a 
   await w.feature.updates.settle();
   assert.equal(decisionsOf(w, 'ROJO_GATEWAY_PLUGIN_AUTO_UPDATE').length, 1);
 
-  // Before the reload wait: nobody is restarted.
-  await w.feature.updates.tick();
-  assert.equal(restarts.length, 0);
-  // After it: the gateway's window is restarted when idle; a busy one waits.
-  w.clock.advance(ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS * 1000);
-  busy = true;
-  await w.feature.updates.tick();
-  assert.equal(restarts.length, 0, 'an agent call in flight: not now');
-  busy = false;
-  w.clock.advance(ROJO_GATEWAY_PLUGIN_RESTART_CHECK_SECONDS * 1000);
-  await w.feature.updates.tick();
-  assert.deepEqual(restarts, [{ id: 'win:opened', idle: true }]);
-  const restarted = decisionsOf(w, 'ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS').filter((d) => d.action === 'restart');
-  assert.deepEqual(restarted.map((d) => d.studio), ['win:opened']);
-  // The user's own window is never restarted: one Decision, and its tag stays.
-  const left = decisionsOf(w, 'ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS').filter((d) => d.action === 'skip');
-  assert.deepEqual(left.map((d) => d.studio), ['win:mine']);
-  assert.match(left[0].summary, /the user opened it/);
+  // After the reload wait, and long after: nothing is restarted, nothing closed; both old windows show the restart line.
+  const listed = () => w.studios.snapshot().map((r) => r.target_studio_id).sort();
+  const before = listed();
+  for (let i = 0; i < 3; i++) {
+    w.clock.advance(ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS * 1000);
+    await w.feature.updates.tick();
+  }
+  assert.deepEqual(listed(), before, 'every window still open');
   assert.equal(w.feature.api.pluginRestart('win:mine'), true);
-  w.clock.advance(ROJO_GATEWAY_PLUGIN_RESTART_CHECK_SECONDS * 1000);
-  await w.feature.updates.tick();
-  assert.equal(restarts.length, 1, 'restarted once');
-  assert.equal(decisionsOf(w, 'ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS').length, 2, 'no repeated Decisions');
+  assert.equal(w.feature.api.pluginRestart('win:opened'), true, 'the gateway\'s own window too');
+  assert.equal(w.decisions().filter((d) => d.action === 'restart').length, 0);
 });
 
-test('ROJO_GATEWAY_PLUGIN_SWAP: a plugin with the loader is told to swap the new build in (no restart, no restart line); a failed swap falls back to the restart rules; one from before the loader still restarts', async () => {
-  const restarts = [];
-  const w = await createRojoWorld({
-    gatewayWindows: ['win:opened'],
-    deps: {
-      restartWindow: async (id) => { restarts.push(id); return { ok: true, restarted: true, status: 'starting', target_studio_id: null }; },
-      isBusy: () => false, lastCallAt: () => null,
-    },
-  });
+test('ROJO_GATEWAY_PLUGIN_SWAP: a plugin with the loader is told to swap the new build in (no restart line); a failed swap, or one from before the loader, shows the restart line', async () => {
+  const w = await createRojoWorld({ gatewayWindows: ['win:opened'] });
   w.studios.add('win:mine', { name: 'Hollow Game', placeId: 555 }).add('win:opened', { name: 'Other', placeId: 777 }).add('win:older', { name: 'Third', placeId: 888 });
   const old = { machine: 'win', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, pluginBuild: '0123456789abcdef', swap: 1 };
 
@@ -228,21 +200,15 @@ test('ROJO_GATEWAY_PLUGIN_SWAP: a plugin with the loader is told to swap the new
   const after = report(w, { ...old, studioId: 'win:mine', session: 's1' });
   assert.deepEqual({ swap: after.swap, restart: after.restart, message: after.message }, { swap: BUILD, restart: undefined, message: undefined });
   assert.equal(w.feature.api.pluginRestart('win:mine'), false);
-  // A gateway window swapping is never restarted for it.
-  w.clock.advance(ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS * 1000);
-  await w.feature.updates.tick();
-  assert.deepEqual(restarts, []);
 
   // It swapped: the new build reports, nothing more to do.
   const swapped = report(w, { machine: 'win', studioId: 'win:mine', session: 's1', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, pluginBuild: BUILD, swap: 1 });
   assert.deepEqual({ update: swapped.update, swap: swapped.swap }, { update: false, swap: undefined });
 
-  // The swap failed in the gateway's window: the restart rules again (an idle gateway window is restarted).
+  // The swap failed in the gateway's window: the restart line, left for the person.
   const failed = report(w, { ...old, studioId: 'win:opened', session: 's2', swapFailed: BUILD });
   assert.deepEqual({ swap: failed.swap, restart: failed.restart, message: failed.message }, { swap: undefined, restart: true, message: ROJO_GATEWAY_PLUGIN_RESTART_TEXT });
-  w.clock.advance(ROJO_GATEWAY_PLUGIN_RESTART_CHECK_SECONDS * 1000);
-  await w.feature.updates.tick();
-  assert.deepEqual(restarts, ['win:opened']);
+  assert.equal(w.feature.api.pluginRestart('win:opened'), true);
 
   // A plugin from before the loader (no swap): the restart line, as before.
   const older = report(w, { machine: 'win', studioId: 'win:older', session: 's3', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, pluginBuild: '0123456789abcdef' });
@@ -257,16 +223,8 @@ test('ROJO_GATEWAY_PLUGIN_SWAP: observe mode never asks a plugin to swap', async
   assert.equal(answer.swap, undefined);
 });
 
-test('after a first install, windows open since before it that never report the new build are old too (Rojo Multiplex)', async () => {
-  const restarts = [];
-  const w = await threeMachines({
-    deps: {
-      run: installRunner().run, installMissing: true,
-      isGatewayWindow: (id) => id === 'agent:copy',
-      restartWindow: async (id) => { restarts.push(id); return { ok: true, restarted: true, status: 'starting' }; },
-      lastCallAt: () => null,
-    },
-  });
+test('after a first install, windows open since before it that never report the new build are old too', async () => {
+  const w = await threeMachines({ deps: { run: installRunner().run, installMissing: true, isGatewayWindow: (id) => id === 'agent:copy' } });
   w.studios.add('agent:copy', { name: 'Copy', placeId: 1, testCopy: true }).add('agent:alexs', { name: 'Hollow', placeId: 2 });
   await w.feature.updates.tick();
   await w.feature.updates.settle();
@@ -276,59 +234,9 @@ test('after a first install, windows open since before it that never report the 
   await w.feature.updates.tick();
   w.clock.advance(ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS * 1000);
   await w.feature.updates.tick();
-  assert.deepEqual(restarts, ['agent:copy'], 'the test copy restarts on its own');
+  assert.equal(w.feature.api.pluginRestart('agent:copy'), true, 'the test copy shows the restart line too, never restarted');
   assert.equal(w.feature.api.pluginRestart('agent:alexs'), true, "Alex's own window shows the restart line");
   assert.equal(w.feature.api.pluginRestart('agent:new'), false);
-});
-
-test('a window used in the last ROJO_GATEWAY_PLUGIN_RESTART_QUIET_SECONDS is not restarted yet', async () => {
-  const restarts = [];
-  let last = null;
-  const w = await createRojoWorld({
-    gatewayWindows: ['win:opened'],
-    deps: { restartWindow: async (id) => { restarts.push(id); return { ok: false, reason: 'unsaved_changes' }; }, lastCallAt: () => last },
-  });
-  w.studios.add('win:opened', { name: 'Other', placeId: 777 });
-  report(w, { machine: 'win', studioId: 'win:opened', pluginVersion: 1 });
-  await w.feature.updates.settle();
-  w.clock.advance(ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS * 1000);
-  last = w.clock.now() - 1000;
-  await w.feature.updates.tick();
-  assert.equal(restarts.length, 0);
-  w.clock.advance(ROJO_GATEWAY_PLUGIN_RESTART_QUIET_SECONDS * 1000);
-  await w.feature.updates.tick();
-  assert.deepEqual(restarts, ['win:opened']);
-  // Unsaved changes: left for the user, the tag stays.
-  assert.equal(w.feature.api.pluginRestart('win:opened'), true);
-  assert.match(decisionsOf(w, 'ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS')[0].summary, /unsaved changes/);
-});
-
-test('a gateway window that holds a Rojo sync is not restarted for a plugin update (ROJO_GATEWAY_PLUGIN_RESTART_SKIPS_SYNCS); once released it is', async () => {
-  const restarts = [];
-  const w = await createRojoWorld({
-    gatewayWindows: ['win:opened'],
-    deps: { restartWindow: async (id) => { restarts.push(id); return { ok: true, restarted: true, status: 'starting' }; }, lastCallAt: () => null },
-  });
-  w.studios.add('win:opened', { name: 'Hollow Game', placeId: 555 });
-  const { project } = w.feature.api.add({ projectPath: w.project('harbor', { name: 'Hollow Game', servePlaceIds: [555] }) });
-  assert.equal((await w.call('rojo_connect', { target_studio_id: 'win:opened', project: project.id })).isError, false);
-  report(w, { machine: 'win', studioId: 'win:opened', pluginVersion: 1 });
-  await w.feature.updates.settle();
-  w.clock.advance(ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS * 1000);
-  await w.feature.updates.tick();
-  assert.deepEqual(restarts, [], 'the sync would end in the reopened window');
-  const [left] = decisionsOf(w, 'ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS');
-  assert.equal(left.action, 'skip');
-  assert.match(left.summary, new RegExp(`it holds the Rojo sync of ${project.id}`));
-  assert.equal(w.feature.api.pluginRestart('win:opened'), true, 'it shows the restart line');
-  assert.deepEqual(w.feature.rojoProjectsOf('win:opened'), [project.id], 'the sync is untouched');
-
-  // The sync is stopped: the idle window is restarted like any other.
-  await w.call('rojo_connect', { target_studio_id: 'win:opened', action: 'disconnect' });
-  assert.deepEqual(w.feature.rojoProjectsOf('win:opened'), []);
-  w.clock.advance(ROJO_GATEWAY_PLUGIN_RESTART_CHECK_SECONDS * 1000);
-  await w.feature.updates.tick();
-  assert.deepEqual(restarts, ['win:opened']);
 });
 
 // ------------------------------------------------------------ launch/restart.js
@@ -349,7 +257,7 @@ test('restart: an idle window the gateway opened is ended and the same place ope
   const host = s.hosts.get('win');
   const pid = s.launch.launcher.openedAs(opened.target_studio_id).pid;
   const launches = host.launches.length;
-  const out = await s.launch.restart(opened.target_studio_id, { why: 'to load the updated Studio plugin' });
+  const out = await s.launch.restart(opened.target_studio_id, { why: 'from the dashboard' });
   assert.equal(out.ok, true, JSON.stringify(out));
   assert.equal(out.restarted, true);
   assert.equal(host.processes.has(pid), false, 'the old Studio ended');
@@ -358,7 +266,7 @@ test('restart: an idle window the gateway opened is ended and the same place ope
   assert.equal(s.launch.launcher.openedAs(opened.target_studio_id).outcome, 'closed', 'the old id is never handed out again');
 });
 
-test("restart: never the user's own window, one in Play, one with unsaved changes, or one that got busy", async () => {
+test("restart: never the user's own window, one in Play, or one with unsaved changes", async () => {
   const s = await launchWorld();
   s.studios.add('win', { id: 'mine', name: 'Hollow (placeId: 5)', placeId: 5 });
   const mine = s.hosts.get('win').addProcess({ placeId: 5 }, 600);
@@ -378,9 +286,6 @@ test("restart: never the user's own window, one in Play, one with unsaved change
   const unsaved = await s.launch.restart(a.target_studio_id);
   assert.equal(unsaved.reason, 'unsaved_changes');
   assert.equal(unsaved.wait, undefined, 'final: left for the user');
-  s.studios.get(a.target_studio_id).undo = null;
-  const busy = await s.launch.restart(a.target_studio_id, { stillIdle: () => false });
-  assert.deepEqual({ wait: busy.wait, reason: busy.reason }, { wait: true, reason: 'busy' });
   assert.equal(s.hosts.get('win').processes.has(pid), true, 'still open');
 });
 

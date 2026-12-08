@@ -1116,7 +1116,7 @@ export const ROJO_GATEWAY_PLUGIN_UPDATES_FILE = 'rojo-plugin-updates.json';
 /**
  * How long after an install the gateway waits for open Studios to load the new plugin on their own (s).
  *
- * Why: Studio reloads a local plugin whose file changed when "Reload plugins on file changed" is on (Studio Settings; Rojo's own plugin workflow relies on it), so a window may update with no restart. One that still reports the old build after this wait needs a restart: a test copy or an idle window the gateway opened is restarted (ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS); any other shows ROJO_GATEWAY_PLUGIN_RESTART_TEXT.
+ * Why: Studio reloads a local plugin whose file changed when "Reload plugins on file changed" is on (Studio Settings; Rojo's own plugin workflow relies on it), so a window may update with no restart. One that still reports the old build after this wait shows ROJO_GATEWAY_PLUGIN_RESTART_TEXT; the gateway never restarts it (the user, 2026-12-08).
  * v2: none
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: Projects, Devices
@@ -1126,7 +1126,7 @@ export const ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS = 30;
 /**
  * A running plugin with the loader swaps in the gateway's new build by itself: no Studio restart, no click.
  *
- * Why: the user (2026-12-07): "also please auto update the plugins please". Studio loads a plugin file only at start, and its "Reload plugins on file changed" setting is off by default and out of a plugin's reach (Lua can't read or write it: it needs the RobloxEngine capability), so an install alone never reaches an open Studio. The plugin's entry script is a small loader (plugin/src/Loader.lua) that runs the rest from a tree it can replace: told by its report answer (swap: <build>), it fetches the gateway's build (POST /api/plugin/code, swapModel), deserializes it with SerializationService, keeps its own secret, port and machine, unmounts the old panel and mounts the new one under the same toolbar button. A sync in that window is reconnected at once by the new code (same lease, no Accept click). Never in Play, during a Move here confirm or Rojo's Accept; a swap that fails is reported (swapFailed) and that window falls back to the restart rules (ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS, ROJO_GATEWAY_PLUGIN_RESTART_TEXT). A plugin from before the loader still needs one restart.
+ * Why: the user (2026-12-07): "also please auto update the plugins please". Studio loads a plugin file only at start, and its "Reload plugins on file changed" setting is off by default and out of a plugin's reach (Lua can't read or write it: it needs the RobloxEngine capability), so an install alone never reaches an open Studio. The plugin's entry script is a small loader (plugin/src/Loader.lua) that runs the rest from a tree it can replace: told by its report answer (swap: <build>), it fetches the gateway's build (POST /api/plugin/code, swapModel), deserializes it with SerializationService, keeps its own secret, port and machine, unmounts the old panel and mounts the new one under the same toolbar button. A sync in that window is reconnected at once by the new code (same lease, no Accept click). Never in Play, during a Move here confirm or Rojo's Accept; a swap that fails is reported (swapFailed) and that window shows ROJO_GATEWAY_PLUGIN_RESTART_TEXT. A plugin from before the loader still needs one restart, by the person.
  * v2: none
  * Learned from: 2026-12-07 the user: auto update the plugins; probes in a test copy: XML models deserialize, required from an unparented or plugin-parented tree, and a toolbar button id can never be created twice in one Studio session (the loader keeps it)
  * Applies to: Projects, Devices
@@ -1134,49 +1134,10 @@ export const ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS = 30;
 export const ROJO_GATEWAY_PLUGIN_SWAP = true;
 
 /**
- * Test copies and idle windows the gateway opened are restarted to load an updated plugin.
- *
- * Why: the user (2026-12-04, Q14 b): Studio loads a plugin file at start, so a window still running the old copy is closed and the same place or copy reopened (the launch feature's close and open), only when it is idle: no agent call in flight or in the last ROJO_GATEWAY_PLUGIN_RESTART_QUIET_SECONDS, not in Play, no playtest turn, no unsaved changes. The user's own windows (not opened by the gateway) and any window with unsaved changes are never restarted: they show ROJO_GATEWAY_PLUGIN_RESTART_TEXT on Devices and in the plugin. The reopened window gets a new target_studio_id.
- * v2: none
- * Learned from: 2026-12-04 the user (Q14 b): restart Studio after reinstalling, never their own windows
- * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
- * Applies to: Projects, Devices, open_place, open_test_copy
- */
-export const ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS = true;
-
-/**
- * A window that holds a Rojo sync is never restarted for a plugin update: it is left open and shows ROJO_GATEWAY_PLUGIN_RESTART_TEXT.
- *
- * Why: The restart reopens the place as a new window with a new target_studio_id, and the sync's lease stays with the old one until it is freed as gone (ROJO_CONNECT_RELEASE_AFTER_GONE_MS), so the sync simply ends. Carrying the lease and reconnecting would have to guess the same project, folder and code in a window nobody checked; skipping is the safer choice. Once the sync is released (the user moves or stops it), the window is restarted like any other idle one.
- * v2: none
- * Learned from: 2026-12-06 07:49Z: the 3.0.184 plugin update restarted "its too soon for that" (Hollow Game) and "q4 sprint" (Chrono Game) on win; both syncs were lost until reconnected by hand
- * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
- * Applies to: Projects, Devices, rojo_connect
- */
-export const ROJO_GATEWAY_PLUGIN_RESTART_SKIPS_SYNCS = true;
-
-/**
- * How long a window the gateway opened must have had no agent call before it is restarted for a plugin update (s).
- *
- * Why: "No call in flight" alone would restart a window between two calls of the same agent's work; a minute without a call means nobody is using it right now.
- * v2: none
- * Applies to: Projects, Devices
- */
-export const ROJO_GATEWAY_PLUGIN_RESTART_QUIET_SECONDS = 60;
-
-/**
- * How often a window waiting for its plugin-update restart is checked again (s).
- *
- * Why: A busy, playing or unsaved window is looked at again later rather than on every report; the unsaved check asks Studio, so it is kept rare.
- * v2: none
- * Applies to: Projects, Devices
- */
-export const ROJO_GATEWAY_PLUGIN_RESTART_CHECK_SECONDS = 30;
-
-/**
  * What a window still running an out-of-date plugin shows (the plugin's footer, Devices' window row).
  *
- * Why: The new plugin is on that machine; this window loads it once Studio restarts. Grey, no colour: nothing breaks meanwhile.
+ * Why: The new plugin is on that machine; this window loads it once Studio restarts. The gateway never restarts it itself, not even a window it opened (the user, 2026-12-08: removed ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS). Grey, no colour: nothing breaks meanwhile.
+ * Learned from: 2026-12-06 07:49Z: a plugin-update restart reopened two windows and lost their Rojo syncs; 2026-12-08 the user: never restart idle Studios after a plugin update
  * v2: none
  * Applies to: Projects, Devices
  */
