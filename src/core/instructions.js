@@ -9,6 +9,7 @@
 import { fill, quoted } from './text.js';
 import { AGENT_TEXT_INSTRUCTION_SENTENCES as FIXED, AGENT_TEXT_INSTRUCTIONS_ORDER, AGENT_TEXT_INSTRUCTIONS_SAME_LINE } from '../constants/agentText.js';
 import { syncOrder } from './rojoAccess.js';
+import { machineNamed } from './router.js';
 
 /** A machine label that says whose it is: "<name>'s PC". */
 const OWNED_LABEL = /^\s*(\S[^']*?)['’]s\s/;
@@ -42,7 +43,7 @@ export function instructions(rules, router) {
   const testers = router.playtestMachines();
   const enabled = router.enabled();
   const machines = enabled
-    .map((b) => fill(say('machineEntry'), { name: b.id, label: b.label, state: b.state, hubFlag: b.id === hub ? ', hub' : '' }))
+    .map((b) => fill(say('machineEntry'), { ...machineNamed(b), hubFlag: b.id === hub ? ', hub' : '' }))
     .join(', ') || say('noMachines');
   // {occupied}: v2's "those machines have … working on them" when the other machines say whose they are.
   const owners = machineOwners(enabled, hub);

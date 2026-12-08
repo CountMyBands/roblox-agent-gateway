@@ -6,6 +6,7 @@
 // app reads it in its own process; a paired device's app asks the hub for it
 // (GET /api/tray with its token).
 // v2: server.js GET /api/tray; electron/main.cjs refreshTray (states, approvalsFrom, signInFrom).
+import { machineNamed } from './router.js';
 
 /**
  * @param {{router: import('./router.js').Router, signIn: {watch: {signedOut: () => *[]}}, uploads: {api: {list: (o?: {history?: number}) => *}}, desktop?: (() => *)|null}} o
@@ -17,7 +18,7 @@ export function trayStatus({ router, signIn, uploads, desktop = null }) {
   let signedOut = [];
   try { signedOut = signIn.watch.signedOut(); } catch { /* the sign-in watch is not ready */ }
   return {
-    machines: [...router.backends.values()].map((b) => ({ name: b.id, label: b.label, enabled: b.enabled, state: b.state })),
+    machines: [...router.backends.values()].map(machineNamed),
     approvals,
     signIn: signedOut,
     desktop: desktop?.() ?? null,

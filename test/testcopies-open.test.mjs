@@ -378,7 +378,7 @@ test("TEST_COPIES_REFERENCE_COPIES: a place_file that isn't the project's own is
   assert.match(ref.file, /\/pt-2-build-the-pyramid-\d{8}-\d{6}\.v3\.rbxl$/, 'the copy file is named after the reference');
   assert.ok(isTestCopyFile(ref.file), 'still a gateway copy file');
   const target = ref.opened.target_studio_id;
-  assert.deepEqual(s.tc.copies.testCopyOf(target), { machine: 'agent', file: ref.file, pid: s.tc.copies.testCopyOf(target).pid, purpose: 'Pyramid reference captures', project: 'Hollow Game', placeId: null, kind: 'reference', reference: 'Pt 2 Build the Pyramid' });
+  assert.deepEqual(s.tc.copies.testCopyOf(target), { machine: 'agent', file: ref.file, pid: s.tc.copies.testCopyOf(target).pid, launchedAt: s.tc.copies.testCopyOf(target).launchedAt, purpose: 'Pyramid reference captures', project: 'Hollow Game', placeId: null, kind: 'reference', reference: 'Pt 2 Build the Pyramid' });
   assert.deepEqual(s.tc.copies.list().map((c) => [c.kind, c.reference]), [['reference', 'Pt 2 Build the Pyramid']]);
   // The project's own places stay test copies: its folder, its name or a word of it, a place it serves, a name that says nothing.
   const repo = path.join(s.dataDir, fs.readdirSync(s.dataDir).find((n) => n.startsWith('repo-')));

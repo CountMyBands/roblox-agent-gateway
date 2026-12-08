@@ -18,8 +18,15 @@ import { APP_ID, APP_MAIN_STALL_CHECK_MS, APP_MAIN_STALL_LOG_MS } from '../src/c
 import { createStallWatch } from '../app/stallWatch.js';
 import { APP_DESKTOP_LOG_FILE, APP_DESKTOP_LOG_KEEP, APP_DESKTOP_LOG_MAX_MB, APP_ERRORS_TO_ACTIVITY_PER_MINUTE, APP_REOPEN_WINDOW_FILE, APP_REOPEN_WINDOW_WITHIN_MS, APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE } from '../src/constants/app.js';
 import { NETWORK_GATEWAY_DRAIN_MS } from '../src/constants/network.js';
-import { DEVICES_CLIENT_PAIRING_SECRET_NAME } from '../src/constants/devices.js';
+import { DEVICES_APP_REPICK_MS, DEVICES_CLIENT_PAIRING_SECRET_NAME } from '../src/constants/devices.js';
+
+/** The words of a page the app draws itself (a data: URL), or '' for any other address. @param {string} url */
+const pageText = (url) => (String(url).startsWith('data:text/html') ? decodeURIComponent(String(url).slice(String(url).indexOf(',') + 1)).replace(/<[^>]*>/g, ' ') : '');
 import { makeSelfSignedCert } from '../src/tls/hubCert.js';
+import { routeOrigin } from '../src/devices/routes.js';
+
+/** The fake device link comes up on a route (as the real client's onState says it): the window follows its origin. */
+const linkUp = (o, origin, route = 'manual') => o.onState?.({ state: 'connected', route, machine: 'laptop', origin });
 
 const TOKEN = 'fake/admin+token';
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -558,7 +565,7 @@ test('devices.updates.autoInstall on a device: read from the hub at each check; 
   const deps = {
     createSecretStore: () => ({ get: async (name) => (name === DEVICES_CLIENT_PAIRING_SECRET_NAME ? JSON.stringify(pairing) : null) }),
     run: async () => ({ code: 0 }),
-    startDevice: async () => ({ client: { pair: async () => ({}) }, stop: async () => {} }),
+    startDevice: async (o) => { linkUp(o, 'http://hub.test:4760'); return { client: { pair: async () => ({}) }, stop: async () => {} }; },
     createPlaceHost: () => ({}),
     createUpdater: (o) => { given = o; return { start: () => {}, stop: () => {}, check: async (c) => { checks.push(c ?? {}); return null; } }; },
     fetch: async (url) => {
@@ -627,10 +634,10 @@ function deviceDeps({ secrets, started }) {
   return {
     createSecretStore: () => secrets,
     run: async () => ({ code: 0 }),
-    startDevice: async (o) => { started.push(o); return { client: { pair: async () => ({}) }, stop: async () => {} }; },
+    startDevice: async (o) => { started.push(o); linkUp(o, 'http://hub.test:4760'); return { client: { pair: async () => ({}) }, stop: async () => {} }; },
     createPlaceHost: () => ({}),
     createUpdater: () => ({ start: () => started.push('updater'), stop: () => {}, check: async () => {} }),
-    fetch: async (url) => (url.endsWith('/api/connect') ? { ok: true } : { ok: false }),
+    fetch: async () => ({ ok: false }),
     // Starting a hub here is the bug: these fail the test.
     createGateway: async () => { throw new Error('a paired machine started as a hub'); },
   };
@@ -692,7 +699,8 @@ test('device mode over the LAN to a hub that speaks TLS: https only, its request
     const deps = {
       createSecretStore: () => ({ has: async () => true, get: async (name) => (name === DEVICES_CLIENT_PAIRING_SECRET_NAME ? JSON.stringify(pairing) : null) }),
       run: async () => ({ code: 0 }),
-      startDevice: async () => ({ client: { pair: async () => ({}) }, stop: async () => {} }),
+      // The link is on the LAN route: its origin (routes.js) is https, the hub's port taking only TLS there.
+      startDevice: async (o) => { linkUp(o, routeOrigin('ws://hub.test:4760/devices', pairing), 'lan'); return { client: { pair: async () => ({}) }, stop: async () => {} }; },
       createPlaceHost: () => ({}),
       createUpdater: (o) => { deps.updaterFetch = o.fetch; return { start: () => {}, stop: () => {}, check: async () => {} }; },
       fetch: async (url) => { plain.push(String(url)); return { ok: false }; },
@@ -704,7 +712,8 @@ test('device mode over the LAN to a hub that speaks TLS: https only, its request
     await tick(); await tick();
     assert.equal(shell.state.gatewayOrigin, 'https://hub.test:4760', 'the LAN address over TLS');
     assert.equal(e.windows[0].urls[0], `https://hub.test:4760/#device=${encodeURIComponent(pairing.token)}`);
-    assert.deepEqual(seen[0], ['/api/connect', `Bearer ${pairing.token}`], 'the token went over the pinned TLS connection');
+    await shell.refreshTray();
+    assert.deepEqual(seen[0], ['/api/tray', `Bearer ${pairing.token}`], 'the token went over the pinned TLS connection');
     assert.deepEqual(plain, [], 'nothing to the hub in the clear');
     assert.equal(deps.updaterFetch !== undefined, true, 'the updater fetches through the same pinned path');
     // The window: the hub's certificate is trusted by its pin, another one refused, other hosts left to Chromium.
@@ -724,7 +733,7 @@ test('device mode: a pairing starts the device side and opens the hub dashboard 
   const deps = {
     createSecretStore: () => ({ get: async (name) => (name === DEVICES_CLIENT_PAIRING_SECRET_NAME ? JSON.stringify(pairing) : null) }),
     run: async () => ({ code: 0 }),
-    startDevice: async (o) => { started.push(o); return { client: { pair: async () => ({}) }, stop: async () => started.push('stopped') }; },
+    startDevice: async (o) => { started.push(o); linkUp(o, 'http://lan.test:4760', 'lan'); return { client: { pair: async () => ({}) }, stop: async () => started.push('stopped') }; },
     createPlaceHost: () => ({}),
     createUpdater: () => ({ start: () => started.push('updater'), stop: () => {}, check: async () => {} }),
     fetch: async (url, o) => {
@@ -741,7 +750,8 @@ test('device mode: a pairing starts the device side and opens the hub dashboard 
   assert.equal(shell.state.mode, 'device');
   assert.equal(started[0].secrets !== undefined, true);
   assert.ok(started.includes('updater'));
-  assert.equal(shell.state.gatewayOrigin, 'http://lan.test:4760', 'the LAN route answered first');
+  assert.equal(shell.state.gatewayOrigin, 'http://lan.test:4760', 'the route the link is on');
+  assert.ok(!fetched.some(([url]) => url.endsWith('/api/connect')), 'the window never probes the hub on its own');
   assert.equal(e.windows[0].urls[0], `http://lan.test:4760/#device=${encodeURIComponent(pairing.token)}`);
   assert.ok(fetched.every(([, auth]) => auth === `Bearer ${pairing.token}`));
   await shell.refreshTray();
@@ -750,6 +760,106 @@ test('device mode: a pairing starts the device side and opens the hub dashboard 
   assert.ok(!logOf(e).includes(pairing.token));
   await shell.quit('quit');
   assert.ok(started.includes('stopped'));
+});
+
+/** Timers that keep every interval and timeout for the test to run by its ms. */
+function heldTimers() {
+  const intervals = [];
+  const timeouts = [];
+  return {
+    intervals, timeouts,
+    setInterval: (fn, ms) => { const t = { fn, ms }; intervals.push(t); return t; },
+    clearInterval: () => {},
+    setTimeout: (fn, ms) => { timeouts.push({ fn, ms }); return { unref() {} }; },
+  };
+}
+
+/** A paired device whose fake link comes up only when the test says (o.onState). */
+function followDeps(pairing) {
+  const started = [];
+  const fetched = [];
+  const deps = {
+    createSecretStore: () => ({ get: async (name) => (name === DEVICES_CLIENT_PAIRING_SECRET_NAME ? JSON.stringify(pairing) : null) }),
+    run: async () => ({ code: 0 }),
+    startDevice: async (o) => { started.push(o); return { client: { pair: async () => ({}) }, stop: async () => {} }; },
+    createPlaceHost: () => ({}),
+    createUpdater: () => ({ start: () => {}, stop: () => {}, check: async () => {} }),
+    fetch: async (url) => { fetched.push(String(url)); return { ok: false }; },
+  };
+  return { deps, started, fetched };
+}
+
+test('the device window follows the device link\'s route (src/devices/routes.js): it waits for the link at start, moves with it only while not in use, and never probes the hub itself', async () => {
+  const e = fakeElectron();
+  const pairing = { hubUrl: 'http://hub.test:4760', machine: 'laptop', token: 'fake-device-token', routes: [] };
+  const { deps, started, fetched } = followDeps(pairing);
+  const timers = heldTimers();
+  const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'win32', assetsDir: '/a', version: '3.0.0-test', timers });
+  shell.prepare();
+  const running = shell.start();
+  await running;
+  await tick(); await tick(); await tick();
+  const win = e.windows[0];
+  assert.ok(win, 'the window opens at once');
+  assert.match(pageText(win.urls.at(-1)), /Connecting to the hub/, 'with what the link is doing: it has no hub address yet');
+  assert.equal(timers.timeouts.length, 0, 'no timer: it waits for the link, never for a clock');
+  const { onState } = started[0];
+  onState({ state: 'connecting', route: 'lan', machine: 'laptop' });
+  await tick(); await tick();
+  assert.match(pageText(win.urls.at(-1)), /Trying the LAN/, 'the route it is trying');
+  const TAILNET = 'http://hub.tail0a1b2c.ts.net:4760';
+  onState({ state: 'connected', route: 'tailscale', machine: 'laptop', origin: TAILNET });
+  await tick(); await tick();
+  assert.equal(win.urls.at(-1), `${TAILNET}/#device=${encodeURIComponent(pairing.token)}`, 'the route the link connected through');
+
+  // Home again: the link moves to the LAN. The window is in use, so it stays; the repick moves it once it is not.
+  win.focused = true;
+  const loads = win.urls.length;
+  onState({ state: 'connected', route: 'lan', machine: 'laptop', origin: 'http://lan.test:4760' });
+  await tick();
+  assert.equal(win.urls.length, loads, 'never reloaded under the person');
+  const repick = timers.intervals.find((t) => t.ms === DEVICES_APP_REPICK_MS);
+  await repick.fn();
+  assert.equal(win.urls.length, loads, 'the repick waits while the window is in use');
+  win.focused = false;
+  await repick.fn();
+  assert.equal(win.urls.at(-1), `http://lan.test:4760/#device=${encodeURIComponent(pairing.token)}`);
+  assert.equal(shell.state.gatewayOrigin, 'http://lan.test:4760', 'the app\'s own requests follow too');
+  // Not in use: a move of the link moves the window at once.
+  onState({ state: 'connected', route: 'tailscale', machine: 'laptop', origin: TAILNET });
+  assert.equal(win.urls.at(-1), `${TAILNET}/#device=${encodeURIComponent(pairing.token)}`);
+  // A dropped link leaves the window where it is.
+  onState({ state: 'disconnected', reason: 'connection closed', machine: 'laptop' });
+  await repick.fn();
+  assert.equal(shell.state.gatewayOrigin, TAILNET);
+  assert.ok(!fetched.some((url) => url.endsWith('/api/connect')), 'the window never probes the hub on its own');
+  await shell.quit('quit');
+});
+
+test("the device window never opens on a second address: while the link can't reach the hub it says so, and it opens the dashboard when the link is up (the user 2026-12-08)", async () => {
+  const e = fakeElectron();
+  const pairing = { hubUrl: 'http://hub.test:4760', machine: 'laptop', token: 'fake-device-token', routes: [] };
+  const { deps, started } = followDeps(pairing);
+  const timers = heldTimers();
+  const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'win32', assetsDir: '/a', version: '3.0.0-test', timers });
+  shell.prepare();
+  await shell.start();
+  await tick(); await tick(); await tick();
+  started[0].onState({ state: 'disconnected', reason: 'no route answered', machine: 'laptop' });
+  await tick(); await tick();
+  const win = e.windows[0];
+  assert.match(pageText(win.urls.at(-1)), /Can't reach the hub\.\s+no route answered/);
+  assert.ok(!win.urls.some((u) => u.startsWith('http://hub.test')), 'never the paired address');
+  assert.equal(shell.state.gatewayOrigin, null);
+  started[0].onState({ state: 'refused', reason: 'protocol 2', machine: 'laptop' });
+  await tick(); await tick();
+  assert.match(pageText(win.urls.at(-1)), /The hub refused this machine\.\s+protocol 2/);
+  // The link comes up later: the window opens the dashboard on its route at once (there was nothing to interrupt).
+  win.focused = true;
+  started[0].onState({ state: 'connected', route: 'lan', machine: 'laptop', origin: 'http://lan.test:4760' });
+  await tick(); await tick();
+  assert.equal(win.urls.at(-1), `http://lan.test:4760/#device=${encodeURIComponent(pairing.token)}`);
+  await shell.quit('quit');
 });
 
 test('DEVICES_APP_UNPAIR: a paired machine leaves its hub from the tray in two clicks, then restarts to the pairing window', async () => {
@@ -762,7 +872,7 @@ test('DEVICES_APP_UNPAIR: a paired machine leaves its hub from the tray in two c
   const deps = {
     createSecretStore: () => ({ get: async (name) => (name === DEVICES_CLIENT_PAIRING_SECRET_NAME ? JSON.stringify(pairing) : null) }),
     run: async () => ({ code: 0 }),
-    startDevice: async () => ({ client: { pair: async () => ({}), forget: async () => { forgot++; } }, stop: async () => {} }),
+    startDevice: async (o) => { linkUp(o, 'http://hub.test:4760'); return { client: { pair: async () => ({}), forget: async () => { forgot++; } }, stop: async () => {} }; },
     createPlaceHost: () => ({}),
     createUpdater: () => ({ start: () => {}, stop: () => {}, check: async () => {} }),
     fetch: async (url) => (url.includes('/api/tray') ? { ok: true, json: async () => ({ machines: [], approvals: 0, signIn: [] }) } : { ok: url.endsWith('/api/connect') }),
@@ -796,7 +906,8 @@ test("DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL: refused for its device protocol
   const deps = {
     createSecretStore: () => ({ get: async (name) => (name === DEVICES_CLIENT_PAIRING_SECRET_NAME ? JSON.stringify(pairing) : null) }),
     run: async () => ({ code: 0 }),
-    startDevice: async (o) => { started.push(o); return { client: { pair: async () => ({}) }, stop: async () => {} }; },
+    // The link's first try found no route: the window opens on the paired address at once.
+    startDevice: async (o) => { started.push(o); o.onState({ state: 'disconnected', reason: 'no route answered', machine: 'laptop' }); return { client: { pair: async () => ({}) }, stop: async () => {} }; },
     createPlaceHost: () => ({}),
     createUpdater: () => ({ start: () => {}, stop: () => {}, check: async () => { checks++; return null; } }),
     fetch: async (url) => ({ ok: url.endsWith('/api/connect') }),
@@ -829,7 +940,8 @@ test("DEVICES_UPDATES_CHECK_ON_RECONNECT: when the link comes back after a drop 
   const deps = {
     createSecretStore: () => ({ get: async (name) => (name === DEVICES_CLIENT_PAIRING_SECRET_NAME ? JSON.stringify(pairing) : null) }),
     run: async () => ({ code: 0 }),
-    startDevice: async (o) => { started.push(o); return { client: { pair: async () => ({}) }, stop: async () => {} }; },
+    // The link's first try found no route: the window opens on the paired address at once.
+    startDevice: async (o) => { started.push(o); o.onState({ state: 'disconnected', reason: 'no route answered', machine: 'laptop' }); return { client: { pair: async () => ({}) }, stop: async () => {} }; },
     createPlaceHost: () => ({}),
     createUpdater: () => ({ start: () => {}, stop: () => {}, check: async () => { checks++; return null; } }),
     fetch: async (url) => ({ ok: url.endsWith('/api/connect') }),
@@ -853,7 +965,7 @@ test("DEVICES_UPDATES_CHECK_ON_RECONNECT: when the link comes back after a drop 
   await shell.quit('quit');
 });
 
-test("updates go the way the device link connected: a start that picked the LAN address (nothing answered yet) never sends the update check there once the link is up over the tailnet", async () => {
+test("the app's own hub requests (updates) take the device link's route at once, even while the window waits to follow it", async () => {
   const e = fakeElectron();
   const pairing = { hubUrl: 'http://hub.lan.test:4760', machine: 'laptop', token: 'fake-device-token', routes: [{ kind: 'tailscale', url: 'ws://hub.tail.ts.net:4760/devices' }] };
   const started = [];
@@ -864,21 +976,26 @@ test("updates go the way the device link connected: a start that picked the LAN 
     startDevice: async (o) => { started.push(o); return { client: { pair: async () => ({}) }, stop: async () => {} }; },
     createPlaceHost: () => ({}),
     createUpdater: (o) => { given = o; return { start: () => {}, stop: () => {}, check: async () => null }; },
-    fetch: async () => { throw new Error('fetch failed'); }, // at start nothing answers (the tailnet not up yet)
+    fetch: async () => { throw new Error('fetch failed'); },
   };
   const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'win32', assetsDir: '/a', version: '3.0.0-test', timers: fakeTimers() });
   shell.prepare();
-  await shell.start();
+  const running = shell.start();
+  await tick();
+  const { onState } = started[0];
+  const TAILNET = 'http://hub.tail.ts.net:4760';
+  onState({ state: 'connected', route: 'tailscale', origin: TAILNET, machine: 'laptop' });
+  await running;
   await tick();
   const origin = () => (typeof given.hubOrigin === 'function' ? given.hubOrigin() : given.hubOrigin);
-  assert.equal(origin(), 'http://hub.lan.test:4760', 'before the link is up: the picked address');
-  const { onState } = started[0];
-  onState({ state: 'connected', route: 'tailscale', origin: 'http://hub.tail.ts.net:4760', machine: 'laptop' });
-  assert.equal(origin(), 'http://hub.tail.ts.net:4760', "the link's route");
+  assert.equal(origin(), TAILNET, "the link's route");
+  // Home again while the person uses the window: it stays on the tailnet, the update check goes over the LAN (TLS).
+  e.windows[0].focused = true;
   onState({ state: 'connected', route: 'lan', origin: 'https://hub.lan.test:4760', machine: 'laptop' });
-  assert.equal(origin(), 'https://hub.lan.test:4760', 'back on the LAN: its TLS address');
+  assert.equal(shell.state.gatewayOrigin, TAILNET, 'the window waits');
+  assert.equal(origin(), 'https://hub.lan.test:4760', 'updates do not wait');
   onState({ state: 'disconnected', reason: 'no route answered', machine: 'laptop' });
-  assert.equal(origin(), 'http://hub.lan.test:4760', 'link down: the picked address again');
+  assert.equal(origin(), TAILNET, "link down: the window's address");
   await shell.quit('quit');
 });
 
@@ -907,6 +1024,7 @@ function freshDeps({ pairResult = null } = {}) {
             pairs.push({ hubUrl, code });
             if (pairResult) throw pairResult;
             store.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ hubUrl, machine: 'laptop', token: 'fake-device-token', routes: [] }));
+            linkUp(o, hubUrl);
             return { machine: 'laptop', label: 'LAPTOP', os: 'windows' };
           },
         },

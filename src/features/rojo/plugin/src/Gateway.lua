@@ -58,9 +58,8 @@ function Gateway.identity()
 	}
 end
 
--- One request. Returns the decoded answer and the HTTP status, or nil when
--- nothing answered.
-function Gateway.request(method: string, path: string, body: any?): (any?, number?)
+-- One request with the gateway's headers and a JSON body: the raw response, or nil when nothing answered.
+local function send(method: string, path: string, body: any?)
 	local ok, response = pcall(function()
 		return HttpService:RequestAsync({
 			Url = Gateway.baseUrl .. path,
@@ -69,7 +68,14 @@ function Gateway.request(method: string, path: string, body: any?): (any?, numbe
 			Body = if body ~= nil then HttpService:JSONEncode(body) else nil,
 		})
 	end)
-	if not ok then
+	return if ok then response else nil
+end
+
+-- One request. Returns the decoded answer and the HTTP status, or nil when
+-- nothing answered.
+function Gateway.request(method: string, path: string, body: any?): (any?, number?)
+	local response = send(method, path, body)
+	if not response then
 		return nil, nil
 	end
 	local decoded, data = pcall(function()
@@ -120,15 +126,8 @@ end
 
 -- The gateway's build to swap in (Loader.lua): the model's text, or nil.
 function Gateway.code(): string?
-	local ok, response = pcall(function()
-		return HttpService:RequestAsync({
-			Url = Gateway.baseUrl .. "/api/plugin/code",
-			Method = "POST",
-			Headers = GatewayAuth.headers({ ["Content-Type"] = "application/json" }),
-			Body = HttpService:JSONEncode(Gateway.identity()),
-		})
-	end)
-	if not ok or not response.Success then
+	local response = send("POST", "/api/plugin/code", Gateway.identity())
+	if not response or not response.Success then
 		return nil
 	end
 	return response.Body

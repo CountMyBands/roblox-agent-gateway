@@ -15,17 +15,21 @@
 // setting that is off is turned on (SIGN_IN_STUDIO_MCP_TURN_ON: backed up,
 // replaced in one move); anywhere it stays off, Devices shows a red alert
 // (SIGN_IN_STUDIO_MCP_OFF).
+// It is read every SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS in the rounds of the
+// feature's one Studio-log reader (logReader.js), which shares each machine's
+// reads (its Studio processes) with the sign-in watch (watch.js).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fill, errorText } from '../../core/text.js';
 import {
   SIGN_IN_ACCOUNT_CHANGED, SIGN_IN_ACCOUNT_CHANGED_TEXT, SIGN_IN_ACCOUNT_LOG_SLACK_MS, SIGN_IN_ACCOUNT_NAME_URL, SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO,
-  SIGN_IN_REUSE_MS, SIGN_IN_STARTUP_DELAY_MS, SIGN_IN_STUDIO_MCP_ALERT_RECHECK_MS, SIGN_IN_STUDIO_MCP_OFF_NEEDS_OPEN_STUDIO,
+  SIGN_IN_REUSE_MS, SIGN_IN_STUDIO_MCP_ALERT_RECHECK_MS, SIGN_IN_STUDIO_MCP_OFF_NEEDS_OPEN_STUDIO,
   SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS, SIGN_IN_STUDIO_MCP_OFF, SIGN_IN_STUDIO_MCP_OFF_TEXT, SIGN_IN_STUDIO_MCP_TURN_ON,
   SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND, SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND_TEXT, SIGN_IN_STUDIO_MCP_TURN_ON_PER_HOUR, SIGN_IN_STUDIO_MCP_TURN_ON_TEXT,
   SIGN_IN_STUDIO_MCP_WORKING_WINS,
 } from '../../constants/signIn.js';
 import { writeFileAtomic } from '../../core/files.js';
+import { StudioLogs } from './logReader.js';
 
 /**
  * @typedef {import('../../core/activity.js').Activity} Activity
@@ -143,10 +147,8 @@ export class StudioMcpWatch {
     this.names = new Map();
     /** @type {Record<string, {userId: string, account: string|null}>} */
     this.saved = {};
-    /** @type {NodeJS.Timeout|null} */
-    this.timer = null;
-    /** @type {NodeJS.Timeout|null} */
-    this.first = null;
+    /** How often its rounds come (logReader.js). */
+    this.everyMs = SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS;
     this.stopped = false;
     if (file) { try { this.saved = JSON.parse(fs.readFileSync(file, 'utf8')).machines ?? {}; } catch { this.saved = {}; } }
   }
@@ -171,15 +173,15 @@ export class StudioMcpWatch {
   /**
    * Reads a machine now, or answers a read younger than maxAgeMs. Answers its
    * state, or null when its account can't be read (a remote Windows PC, a
-   * paired device, a machine that is down).
-   * @param {string} machine @param {{maxAgeMs?: number}} [o] @returns {Promise<McpState|null>}
+   * paired device, a machine that is down). logs: the reader's round read of it (logReader.js).
+   * @param {string} machine @param {{maxAgeMs?: number, logs?: () => StudioLogs}} [o] @returns {Promise<McpState|null>}
    */
-  check(machine, { maxAgeMs = SIGN_IN_REUSE_MS } = {}) {
+  check(machine, { maxAgeMs = SIGN_IN_REUSE_MS, logs } = {}) {
     const known = this.states.get(machine);
     if (known && this.now() - known.checkedAt < maxAgeMs) return Promise.resolve(known);
     const pending = this.running.get(machine);
     if (pending) return pending;
-    const promise = this.#check(machine).catch((e) => {
+    const promise = this.#check(machine, logs ?? (() => new StudioLogs(this.hostFor(machine)))).catch((e) => {
       const current = this.states.get(machine);
       if (current) Object.assign(current, { error: errorText(e), checkedAt: this.now() });
       return current ?? null;
@@ -188,18 +190,19 @@ export class StudioMcpWatch {
     return promise;
   }
 
-  /** @param {string} machine @returns {Promise<McpState|null>} */
-  async #check(machine) {
-    const reach = this.hostFor(machine);
-    if ('problem' in reach || typeof reach.host.readStudioAccount !== 'function') return null;
+  /** @param {string} machine @param {() => StudioLogs} read the machine's read (a round's, or a fresh one) @returns {Promise<McpState|null>} */
+  async #check(machine, read) {
+    const logs = read();
+    const { reach } = logs;
+    if ('problem' in reach || !logs.has('readStudioAccount')) return null;
     const { host } = reach;
     const label = reach.label || machine;
-    const found = await host.readStudioAccount();
+    const found = await logs.account();
     const previous = this.states.get(machine) ?? null;
     // SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO: an account from no open Studio, or from a log older than every open one,
     // is a guess (edu, 2026-12-07): nothing is shown, logged or turned on for it, and what was known is kept for later.
-    const processes = SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO && typeof host.listStudioProcesses === 'function'
-      ? await host.listStudioProcesses().catch(() => null)
+    const processes = SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO && logs.has('listStudioProcesses')
+      ? await logs.processes().catch(() => null)
       : null;
     if (!found?.userId || !accountIsLive({ name: found.log, processes, now: this.now() })) {
       if (!previous && !found?.userId) return null;
@@ -360,24 +363,17 @@ export class StudioMcpWatch {
     return { userId: s.userId, account: s.account, mcpServer: on ? 'on' : s.enabled === false ? 'off' : 'unknown', checkedAt: new Date(s.checkedAt).toISOString(), ...(s.why ? { why: s.why } : {}), ...(s.error ? { error: s.error } : {}) };
   }
 
-  async tick() {
+  /**
+   * One round, with the round's read of each machine (logReader.js; default: a fresh read).
+   * @param {(machine: string) => StudioLogs} [logsOf]
+   */
+  async tick(logsOf) {
     if (this.stopped) return;
-    await Promise.all(this.machines().map((machine) => this.check(machine, { maxAgeMs: SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS })));
+    await Promise.all(this.machines().map((machine) => this.check(machine, { maxAgeMs: SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS, ...(logsOf ? { logs: () => logsOf(machine) } : {}) })));
   }
 
-  start() {
-    if (this.timer || this.stopped) return;
-    this.first = setTimeout(() => { void this.tick(); }, SIGN_IN_STARTUP_DELAY_MS);
-    this.first.unref?.();
-    this.timer = setInterval(() => { void this.tick(); }, SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS);
-    this.timer.unref?.();
-  }
-
+  /** No more rounds (the reader's timer is the feature's: logReader.js). */
   stop() {
     this.stopped = true;
-    if (this.first) clearTimeout(this.first);
-    if (this.timer) clearInterval(this.timer);
-    this.first = null;
-    this.timer = null;
   }
 }

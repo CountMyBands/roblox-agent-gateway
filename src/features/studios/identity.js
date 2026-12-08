@@ -7,11 +7,16 @@
 // proxy's id does not appear in any of them, so a process is matched to an
 // unknown Studio by elimination: processes that belong to the Studios whose
 // place is known are set aside, and what remains is the answer (one process)
-// or the candidates (several). Pure.
+// or the candidates (several). Pure. Which process a window is (its launch's
+// pid, its place, file or title, its play-session role) is asked of
+// launch/processMatch.js, the one matcher close_studio also uses.
 // v2: lib/studio-identity.js (whole file).
 import { HEALTH_IDENTITY_MAX_CANDIDATES, HEALTH_STARTING_WINDOW_SECONDS } from '../../constants/health.js';
 import { isTestCopyFile, sameFile } from '../../machines/placeHost.js';
+import { claimsProcess, isLaunchedProcess, parseProcessRole } from '../launch/processMatch.js';
 import { TEST_COPIES_AGENT_NAME, TEST_COPIES_AGENT_NAME_PURPOSE_MAX_CHARS, TEST_COPIES_REFERENCE_AGENT_NAME } from '../../constants/testCopies.js';
+
+export { claimsProcess, parseProcessRole };
 
 /**
  * @typedef {{pid: number, title?: string|null, file?: string|null, placeId?: number|null, age?: number|null, commandLine?: string|null}} StudioProcess
@@ -21,7 +26,7 @@ import { TEST_COPIES_AGENT_NAME, TEST_COPIES_AGENT_NAME_PURPOSE_MAX_CHARS, TEST_
  * @typedef {ProcessSummary | {candidates: ProcessSummary[]}} Identity
  * @typedef {'testCopy'|'playSession'|'agent'|'user'|'startPage'|'unknown'} StudioOwner
  * @typedef {{role: 'server'|'client'|'unknown', parentStudioId: string|null, parentTestCopy: string|null, parentName: string|null, playerNumber: number|null, pid: number|null, sessionGuid: string|null}} PlaySessionInfo
- * @typedef {{target_studio_id: string, listedName?: string|null, placeId?: number|null, placeName?: string|null, reportedName?: string|null, unpublished?: boolean, noPlaceOpen?: boolean, runContext?: 'edit'|'server'|'client'|null, hadEdit?: boolean, localPlayer?: string|null, testCopy?: {target?: string, file?: string|null, pid?: number|null, purpose?: string|null, placeId?: string|number|null, project?: string|null, kind?: 'test'|'reference', reference?: string|null}|null, openedAs?: {launched?: boolean, pid?: number|null, file?: string|null, placeId?: number|null}|null, listedForSeconds?: number|null, unresponsive?: boolean}} ResolvableStudio
+ * @typedef {{target_studio_id: string, listedName?: string|null, placeId?: number|null, placeName?: string|null, reportedName?: string|null, unpublished?: boolean, noPlaceOpen?: boolean, runContext?: 'edit'|'server'|'client'|null, hadEdit?: boolean, localPlayer?: string|null, testCopy?: {target?: string, file?: string|null, pid?: number|null, launchedAt?: number|null, purpose?: string|null, placeId?: string|number|null, project?: string|null, kind?: 'test'|'reference', reference?: string|null}|null, openedAs?: {launched?: boolean, pid?: number|null, launchedAt?: number|null, file?: string|null, placeId?: number|null}|null, listedForSeconds?: number|null, unresponsive?: boolean}} ResolvableStudio
  * @typedef {{process: StudioProcess|null, pid: number|null, identity: Identity|null, owner: StudioOwner, playSession: PlaySessionInfo|null, displayName: string, agentName: string|null, fileName: string|null}} ResolvedStudio
  */
 
@@ -32,7 +37,6 @@ const GENERIC_PLACE_NAME = /^(?:place\d*|game)$/i;
 const PLACE_FILE_NAME = /\.rbxlx?$/i;
 const FALLBACK_PLACE_ID_NAME = /^Place\s+\d+$/i;
 const PLAYER_NAME = /^player\s*(\d+)$/i;
-const STUDIO_PLAYER_INSTANCE = /^studioplayer_(\d+)$/i;
 
 /** @param {*} file */
 const baseName = (file) => String(file || '').split(/[\\/]/).pop() ?? '';
@@ -87,39 +91,6 @@ export function cleanPlaceName(placeName, listedName) {
   return place || listed || null;
 }
 
-/**
- * What a Roblox Studio process's command line says about its role:
- *   - `-task StartServer` / `-instanceId StudioServer` → local multi-client Server
- *   - `-task StartClient` / `-instanceId StudioPlayer_N` → local multi-client Player (N + 1)
- *   - `-editpid <pid>` → the parent Edit Studio's PID
- *   - `-parentPid <pid>` → launcher/server PID
- *   - `-playTestSessionGuid <guid>` → groups a Server and its Players
- *   - no task, no place, no file → Studio Start Page (no place open)
- * Pure.
- * @param {StudioProcess|null|undefined} proc
- * @returns {{role: 'edit'|'server'|'client'|null, editPid: number|null, parentPid: number|null, playerNumber: number|null, sessionGuid: string|null, startPage: boolean}}
- */
-export function parseProcessRole(proc) {
-  const line = String(proc?.commandLine ?? '');
-  const taskMatch = /(?:^|\s)-task\s+(\S+)|[+]task:([^+\s]+)/i.exec(line);
-  const task = lower(taskMatch?.[1] || taskMatch?.[2] || '');
-  const instMatch = /(?:^|\s)-instanceId\s+(\S+)/i.exec(line);
-  const instanceId = instMatch?.[1] ?? '';
-  const playerMatch = STUDIO_PLAYER_INSTANCE.exec(instanceId);
-  const playerNumber = playerMatch ? Number(playerMatch[1]) + 1 : null;
-  /** @type {'edit'|'server'|'client'|null} */
-  let role = null;
-  if (task === 'startserver' || lower(instanceId) === 'studioserver') role = 'server';
-  else if (task === 'startclient' || playerNumber !== null) role = 'client';
-  else if (task === 'editfile' || task === 'editplace') role = 'edit';
-  const editPid = posInt(/(?:^|\s)-editpid\s+(\d+)/i.exec(line)?.[1]);
-  const parentPid = posInt(/(?:^|\s)-parentPid\s+(\d+)/i.exec(line)?.[1]);
-  const sessionGuid = /(?:^|\s)-playTestSessionGuid\s+([0-9a-f-]+)/i.exec(line)?.[1] ?? null;
-  const hasPlace = Boolean(posInt(proc?.placeId) || proc?.file);
-  const looksLikeStartPage = Boolean(line) && !role && !hasPlace && /(?:^|\s)-(?:userid|baseUrl|channel|parentPid)\b/i.test(line);
-  return { role, editPid, parentPid, playerNumber, sessionGuid, startPage: looksLikeStartPage };
-}
-
 /** @param {'server'|'client'|'unknown'} role @param {number|null} playerNumber @param {string|null} parentName */
 export function playSessionLabel(role, playerNumber, parentName) {
   const part = role === 'server' ? 'Server'
@@ -156,27 +127,6 @@ export function placeFromListedName(name) {
 const namesOf = (studio) => /** @type {string[]} */ ((studio.names || []).filter(Boolean));
 /** @param {KnownStudio} studio */
 const isKnown = (studio) => Boolean(studio.placeId || studio.file || namesOf(studio).length);
-
-/**
- * Does this process belong to a Studio whose place is known?
- * A normal Edit Studio never claims a multi-client StartServer/StartClient child process.
- * @param {KnownStudio} studio @param {StudioProcess} proc
- */
-export function claimsProcess(studio, proc) {
-  const parsed = parseProcessRole(proc);
-  const procPlayRole = parsed.role === 'server' || parsed.role === 'client' ? parsed.role : null;
-  if (studio.playSessionRole) {
-    if (procPlayRole !== studio.playSessionRole) return false;
-  } else if (procPlayRole) {
-    return false;
-  }
-  if (studio.placeId && posInt(proc.placeId) === studio.placeId) return true;
-  if (studio.file && proc.file && (sameFile(proc.file, studio.file) || lower(baseName(proc.file)) === lower(baseName(studio.file)))) return true;
-  // Windows titles a window "<place or file> - Roblox Studio".
-  if (proc.title && namesOf(studio).some((name) => lower(proc.title).startsWith(`${lower(name)} - `))) return true;
-  if (proc.title && studio.file && lower(proc.title).includes(lower(baseName(studio.file)))) return true;
-  return false;
-}
 
 /** @param {StudioProcess} proc @returns {ProcessSummary} */
 export function processSummary(proc) {
@@ -278,11 +228,14 @@ export function describeUnknownStudio({ unresponsive, identity, listedForSeconds
  * Full per-machine Studio identification: ties every listed Studio connection
  * to its OS process, owner (testCopy, playSession, agent, user, startPage, or
  * unknown), parent play-session link, and clean readable name. Pure.
+ * A launch's recorded pid is pinned only while that process is still the launch's (processMatch.js
+ * isLaunchedProcess): its age is judged against listedAt, when the process list was taken (none: not judged).
  * @param {ResolvableStudio[]} studios
  * @param {StudioProcess[]|null|undefined} processes
+ * @param {{listedAt?: number|null}} [o]
  * @returns {Map<string, ResolvedStudio>}
  */
-export function resolveStudios(studios, processes) {
+export function resolveStudios(studios, processes, { listedAt = null } = {}) {
   const procs = (Array.isArray(processes) ? processes : []).map((proc) => ({ proc, info: parseProcessRole(proc) }));
   /** @type {Set<number>} */
   const claimedPids = new Set();
@@ -336,7 +289,11 @@ export function resolveStudios(studios, processes) {
   for (const s of studios) {
     const knownPid = posInt(s.testCopy?.pid) || posInt(s.openedAs?.pid);
     if (knownPid) {
-      const hit = unclaimed().find((p) => p.proc.pid === knownPid);
+      // Only while that pid is still the launch's: not younger than it, not showing another place or file.
+      const launch = posInt(s.testCopy?.pid)
+        ? { launchedAt: s.testCopy?.launchedAt ?? null, place: { file: s.testCopy?.file ?? null } }
+        : { launchedAt: s.openedAs?.launchedAt ?? null, place: { file: s.openedAs?.file ?? null, place_id: s.openedAs?.placeId ?? null } };
+      const hit = unclaimed().find((p) => p.proc.pid === knownPid && isLaunchedProcess(p.proc, launch, listedAt ?? Number.NaN, sameFile));
       if (hit) { bind(s.target_studio_id, hit); continue; }
     }
     const ownFile = s.testCopy?.file || s.openedAs?.file;

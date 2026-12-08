@@ -20,6 +20,7 @@
     --faint: #6b6c70;
     --accent: #34d399;
     --warning: #f5b83d;
+    --warn-tint: color-mix(in srgb, var(--warning) 14%, transparent);
     --radius: 8px;
     --radius-sm: 6px;
     --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
@@ -151,7 +152,7 @@
   }
   .state.off {
     color: var(--warning);
-    background: color-mix(in srgb, var(--warning) 14%, transparent);
+    background: var(--warn-tint);
   }
   .state.on {
     color: var(--muted);

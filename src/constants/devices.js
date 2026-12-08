@@ -632,9 +632,9 @@ export const DEVICES_CLIENT_RECONNECT_MAX_MS = 30_000;
 export const DEVICES_CLIENT_REFUSED_PAUSE_MS = 30_000;
 
 /**
- * Device window's hub check time limit (ms).
+ * Device app's time limit for one request to the hub (ms): its tray and its own settings.
  *
- * Why: The device app's window tries each hub address briefly to pick one that answers.
+ * Why: The device app's window used to try each hub address this briefly to pick one that answers; since the window opens on the device link's route (src/devices/routes.js) it is the limit for the app's own requests to the hub.
  * v2: electron/main.cjs:681-701,712
  * Applies to: Devices
  * Was the fixed rule devices.app.hubProbeTimeoutMs.
@@ -652,9 +652,9 @@ export const DEVICES_APP_HUB_PROBE_TIMEOUT_MS = 2500;
 export const DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED = true;
 
 /**
- * How often the device window looks for a better hub address (ms).
+ * How often the device window checks that it is on the device link's route (ms).
  *
- * Why: Back on the LAN after a day on Tailscale, the window moves to the faster address within this long (only while nobody is using it).
+ * Why: Back on the LAN after a day on Tailscale, the link moves at once; the window follows it within this long (only while nobody is using it), or at once when the link moves while the window is not in use.
  * v2: electron/main.cjs:818-823 (setInterval(..., 2 * 60 * 1000))
  * Applies to: Devices
  */

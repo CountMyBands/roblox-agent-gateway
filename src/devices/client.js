@@ -53,9 +53,12 @@
 // tailnet), then the address it was paired with. While connected on a lesser
 // route, the better ones are probed every DEVICES_CLIENT_BETTER_ROUTE_CHECK_MS
 // (DEVICES_CLIENT_BETTER_ROUTE_PROBE_MS each); when one answers the app
-// reconnects through it at once (back on the LAN when it gets home). The hub
-// silent for DEVICES_MISSED_HEARTBEATS beats ends the connection. Nothing here
-// logs the token.
+// reconnects through it at once (back on the LAN when it gets home). The routes
+// and their order come from routes.js, the one route picker: the app's window
+// follows the route the link is on (hubOrigin(), and origin in the connected
+// state) and never probes on its own. The hub silent for
+// DEVICES_MISSED_HEARTBEATS beats ends the connection. Nothing here logs the
+// token.
 // A hub whose device port moves at its next start (devices.port) says so
 // (nextPort): the paired address is then tried on that port too, and moves to
 // it once the hub answers there. Its welcome also says its gateway port
@@ -73,10 +76,11 @@ import { createRojoForwards } from './rojoForward.js';
 import { localFormFactor, localFormFactorNow } from '../machines/formFactor.js';
 import { PinMismatch, normalPin, pinnedConnect } from '../tls/hubCert.js';
 import { firstFetch, hostPort, onLan, secureUrl, tlsFor } from './hubTls.js';
+import { hubBase, portOf, routeOrigin, routeRank, routesOf, validPort, withPort } from './routes.js';
 import {
   DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_LINK_SSH_PRESENCE_ONLY_TEXT, DEVICES_CLIENT_BETTER_ROUTE_CHECK_MS, DEVICES_CLIENT_BETTER_ROUTE_PROBE_MS, DEVICES_CLIENT_CONNECT_TIMEOUT_MS, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_CLIENT_RECONNECT_MAX_MS, DEVICES_CLIENT_RECONNECT_MIN_MS,
-  DEVICES_CLIENT_REFUSED_PAUSE_MS, DEVICES_HEARTBEAT_MS, DEVICES_HELLO_TIMEOUT_MS, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_PATH, DEVICES_LINK_PIECES_ABANDONED_MS, DEVICES_LINK_TLS, DEVICES_MAX_MESSAGE_MB,
-  DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS, DEVICES_PROTOCOL_VERSION, DEVICES_ROUTE_ORDER, DEVICES_SHARE_SYSTEM_INFO,
+  DEVICES_CLIENT_REFUSED_PAUSE_MS, DEVICES_HEARTBEAT_MS, DEVICES_HELLO_TIMEOUT_MS, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_PIECES_ABANDONED_MS, DEVICES_LINK_TLS, DEVICES_MAX_MESSAGE_MB,
+  DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS, DEVICES_PROTOCOL_VERSION, DEVICES_SHARE_SYSTEM_INFO,
 } from '../constants/devices.js';
 import { APP_ERROR_ACTIVITY_CHARS, APP_ERRORS_QUEUED_MAX } from '../constants/app.js';
 import { doubled } from '../core/backoff.js';
@@ -90,9 +94,8 @@ import { doubled } from '../core/backoff.js';
  *   nextPort: the device port the hub said it takes at its next start (devices.port): hubUrl is tried on it too, and
  *     moves to it once the hub answers there;
  *   agentPort: the hub's gateway port (network.port), where this machine's agents' endpoint opens
- * @typedef {{state: 'unpaired'|'connecting'|'connected'|'disconnected'|'refused'|'stopped', route?: string, origin?: string, reason?: string, constant?: string, machine?: string}} LinkState
- *   origin (when connected): the hub's http(s) base on the route the link connected on (https when that link is TLS),
- *     so the app's own hub requests (updates, tray) go the way that works from here;
+ * @typedef {{state: 'unpaired'|'connecting'|'connected'|'disconnected'|'refused'|'stopped', route?: string, reason?: string, constant?: string, machine?: string, origin?: string}} LinkState
+ *   origin: when connected, the hub's http(s) origin on that route (routes.js routeOrigin), which the app's window follows
  *   constant: the hub's rule behind a refusal (its reject frame), e.g. 'devices.DEVICES_PROTOCOL_VERSION'
  * @typedef {{reconnectMinMs?: number, reconnectMaxMs?: number, refusedPauseMs?: number, connectTimeoutMs?: number, missedHeartbeats?: number, betterRouteCheckMs?: number, betterRouteProbeMs?: number}} ClientTiming
  *   tests pass shorter times; the app uses the constants
@@ -117,25 +120,8 @@ const UNAUTHORIZED = 401; // not-a-rule: HTTP status
 const FORBIDDEN = 403; // not-a-rule: HTTP status
 const ID_BYTES = 8; // not-a-rule: width of a transfer id
 
-/** The hub's http(s) base from what the person typed or the hub showed. @param {string} url */
-export function hubBase(url) {
-  const u = new URL(/^[a-z]+:\/\//i.test(String(url).trim()) ? String(url).trim() : `http://${String(url).trim()}`);
-  const protocol = u.protocol === 'wss:' || u.protocol === 'https:' ? 'https:' : 'http:';
-  return `${protocol}//${u.host}`;
-}
-/** The link's ws(s) URL on a hub base. @param {string} base */
-const linkUrl = (base) => `${base.replace(/^http/, 'ws')}${DEVICES_LINK_PATH}`;
-const MAX_PORT = 65535; // not-a-rule: the largest TCP port
-/** A TCP port number. @param {*} v @returns {v is number} */
-const validPort = (v) => Number.isInteger(v) && v > 0 && v <= MAX_PORT;
-/** A hub base on another port, or null. @param {string} base @param {number} port */
-function withPort(base, port) {
-  try { const u = new URL(base); u.port = String(port); return hubBase(u.href); } catch { return null; }
-}
-/** The port a ws(s)/http(s) URL names, or null. @param {string} url */
-function portOf(url) {
-  try { const n = Number(new URL(url).port); return validPort(n) ? n : null; } catch { return null; }
-}
+/** The hub's http(s) base (routes.js), here too for callers that had it from the link. */
+export { hubBase };
 
 /**
  * @param {{
@@ -189,6 +175,8 @@ export function createDeviceClient({
   let wake = null;
   /** @type {Promise<void>|null} */
   let running = null;
+  /** @type {string|null} the http(s) origin of the route the link is on now (routes.js routeOrigin), null while it is down */
+  let origin = null;
 
   /** @param {LinkState} s */
   function setState(s) {
@@ -249,21 +237,6 @@ export function createDeviceClient({
     await forwards.close();
     await secrets.delete(DEVICES_CLIENT_PAIRING_SECRET_NAME);
     try { socket?.close(); } catch { /* gone */ }
-  }
-
-  /** @param {string} kind */
-  const order = (kind) => { const i = DEVICES_ROUTE_ORDER.indexOf(kind); return i < 0 ? DEVICES_ROUTE_ORDER.length : i; };
-
-  /**
-   * The routes to try, best first: the hub's (DEVICES_ROUTE_ORDER), then the paired address, and that address on the
-   * port the hub said it moves to (nextPort). @param {Pairing} p
-   */
-  function routesOf(p) {
-    const given = (p.routes ?? []).filter((r) => r && /^wss?:\/\//.test(String(r.url)));
-    const moved = validPort(p.nextPort) ? withPort(p.hubUrl, p.nextPort) : null;
-    const manual = [{ kind: 'manual', url: linkUrl(p.hubUrl) }, ...(moved ? [{ kind: 'manual', url: linkUrl(moved) }] : [])];
-    const all = [...given, ...manual].sort((a, b) => order(a.kind) - order(b.kind));
-    return all.filter((r, i) => all.findIndex((x) => x.url === r.url) === i);
   }
 
   // ------------------------------------------------------------ what the hub may ask
@@ -612,11 +585,12 @@ export function createDeviceClient({
             keeping = keeping.then(() => keepMachine(p, m.machine)).then(() => keepRoutes(p, m.routes)).then(() => keepPorts(p, m, route)).then(() => checkPin(p, m.hubCert))
               .catch((e) => log(`could not keep what the hub said: ${errorText(e)}`));
             log(`connected to the hub via ${route.kind}${secure ? ' (TLS, pinned)' : ''} as '${m.machine ?? p.machine}'`);
-            setState({ state: 'connected', route: route.kind, origin: hubBase(url), machine: String(m.machine ?? p.machine) });
+            origin = routeOrigin(route.url, p);
+            setState({ state: 'connected', route: route.kind, machine: String(m.machine ?? p.machine), origin });
             // A better route (DEVICES_ROUTE_ORDER) that answers again takes over: back on the LAN at home.
             better = setInterval(() => {
               void (async () => {
-                const ahead = routesOf({ ...p, routes: named }).filter((r) => order(r.kind) < order(route.kind) && r.url !== route.url);
+                const ahead = routesOf({ ...p, routes: named }).filter((r) => routeRank(r.kind) < routeRank(route.kind) && r.url !== route.url);
                 for (const r of ahead) {
                   if (switched || ws.readyState !== ws.OPEN) return;
                   if (await answers(r.url, p)) {
@@ -666,7 +640,7 @@ export function createDeviceClient({
         if (watchdog) clearInterval(watchdog);
         if (better) clearInterval(better);
         if (sendNow === send) { sendNow = null; hubTakesAgents = false; presence = false; failAgentCalls(switched ? 'it is moving to a better route' : 'it closed during the call'); }
-        if (socket === ws) socket = null;
+        if (socket === ws) { socket = null; origin = null; }
         // The hub's sessions die with the link: stop this StudioMCP, drop pieces in flight.
         void closeMcp();
         uploads.clear();
@@ -864,6 +838,11 @@ export function createDeviceClient({
     reconnect() { try { socket?.terminate(); } catch { /* gone */ } },
     /** @returns {LinkState} */
     get state() { return state; },
+    /**
+     * The hub's http(s) origin on the route the link is on now (routes.js routeOrigin: https on the LAN when pinned),
+     * or null while it is not connected: the app's window and requests follow it instead of probing on their own.
+     */
+    hubOrigin() { return state.state === 'connected' ? origin : null; },
     /** Whether a pairing is kept (never the token). */
     async paired() { const p = await readPairing(); return p ? { hubUrl: p.hubUrl, machine: p.machine } : null; },
     /** The hub's gateway port as its last welcome said (agentPort), or null: where this machine's agents' endpoint opens at start. */

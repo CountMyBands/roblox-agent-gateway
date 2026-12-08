@@ -24,7 +24,7 @@ Every setting a person can change is a declared rule, with a default (today's v2
 
 - `define.js`: `defineRule` and the rule types.
 - `registry.js`: layered values (default → preset → user → machine → place), with where each value came from.
-- `store.js`: `rules.json` (versioned, migrated with a backup; one older than `OLDEST_MIGRATED_SCHEMA` starts fresh, backed up) and `rules-history.jsonl` (every change, revertible).
+- `store.js`: `rules.json` (versioned, migrated with a backup; one older than `OLDEST_MIGRATED_SCHEMA` starts fresh, backed up) and `rules-history.jsonl` (every change, revertible; written through `core/lineLog.js` in its sync mode, never capped, since a change's id is its line number).
 - `decision.js`: every automatic action names its rule, or the constant behind it when no setting governs it; refusals are `RuleRefusal`s.
 - `catalog/`: every rule, one file per group (conventions in `catalog/README.md`). 36 today, all editable: the user (2026-12-04), "If everyone would have it on, or everyone would have it off, it isn't a setting." The 83 cut that day are constants now.
 

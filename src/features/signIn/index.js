@@ -4,10 +4,13 @@
 // a signed-out machine (SIGN_IN_REFUSE_LAUNCHES, applied by those features) and
 // the app can raise its "Sign in needed" alert. It adds no agent tools: the
 // state shows in gateway_status and the dashboard through watch.summary().
+// Both watches (sign-in, Studio's MCP switch) are fed by one Studio-log reader
+// with one timer (logReader.js): each round reads a machine once for both.
 // v2: lib/studio-signin.js; server.js:803-815, 2938-2942.
 import path from 'node:path';
 import { SignInWatch, watchedMachines } from './watch.js';
 import { StudioMcpWatch } from './studioMcp.js';
+import { StudioLogReader } from './logReader.js';
 import { placeHostResolver } from '../../machines/placeHost.js';
 
 /**
@@ -39,12 +42,15 @@ export function createFeature(ctx) {
       return Boolean(b && b.state === 'connected' && b.toolsFrom === 'live' && b.tools.length > 0);
     },
   });
+  // One timer and one read of each machine per round, for both watches.
+  const reader = new StudioLogReader({ hostFor, watches: [watch, studioMcp] });
   return {
     name: 'signIn',
     tools: [],
     watch,
     studioMcp,
-    start() { watch.start(); studioMcp.start(); },
-    stop() { watch.stop(); studioMcp.stop(); },
+    reader,
+    start() { reader.start(); },
+    stop() { reader.stop(); watch.stop(); studioMcp.stop(); },
   };
 }

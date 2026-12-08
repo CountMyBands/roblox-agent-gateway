@@ -419,6 +419,16 @@ export const SIGN_IN_STUDIO_MCP_ALERT_RECHECK_MS = 15_000;
 export const SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS = 120_000;
 
 /**
+ * How often the one Studio-log reader runs its round (ms): the shortest of the sign-in and Studio MCP cadences.
+ *
+ * Why: Sign-in (SIGN_IN_CHECK_EVERY_MS, SIGN_IN_SIGNED_OUT_CHECK_EVERY_MS) and Studio's MCP switch
+ *   (SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS) read the same machines' Studio logs; one timer (src/features/signIn/logReader.js)
+ *   reads each machine once per round and hands what it read to both, each on its own cadence as before.
+ * Learned from: the whole-app audit's Studio-log unification (C13): the two watches each had their own timer.
+ */
+export const SIGN_IN_LOG_READ_EVERY_MS = Math.min(SIGN_IN_SIGNED_OUT_CHECK_EVERY_MS, SIGN_IN_CHECK_EVERY_MS, SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS);
+
+/**
  * Where an account's name is looked up ({userId} is filled in).
  *
  * Why: Activity lines and alerts name the account the way people know it, not by number.

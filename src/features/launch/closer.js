@@ -17,9 +17,9 @@
 // something was lost.
 // v2: lib/studio-closer.js (createStudioCloser).
 import { assessUnsaved } from './unsaved.js';
-import { claimsProcess, isLaunchedProcess } from './processMatch.js';
+import { claimsProcess, launchedProcess } from './processMatch.js';
 import { fill, errorText } from '../../core/text.js';
-import { isTestCopyFile, processesShown, sameFile, withLogPlaces } from '../../machines/placeHost.js';
+import { isTestCopyFile, processesShown, withLogPlaces } from '../../machines/placeHost.js';
 import {
   STUDIO_CLOSE_EXACT_PROCESS_ONLY, STUDIO_CLOSE_GATEWAY_OPENED_ONLY, STUDIO_CLOSE_GATEWAY_OPENED_ONLY_TEXT, STUDIO_CLOSE_NOT_DURING_PLAYTEST,
   STUDIO_USER_ACTION_TEXTS,
@@ -92,16 +92,17 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
   /**
    * The process showing this Studio: the recorded pid of a window the gateway
    * launched (unless the OS gave that number to a younger process, or it
-   * shows another place); otherwise the one process whose place matches.
+   * shows another place); otherwise the one process whose place matches (processMatch.js: never a multi-client
+   * test's server or client process for an Edit window).
    * @param {PlaceProcess[]} procs @param {string} id @param {ReturnType<Launcher['openedAs']>} opened @param {boolean} alive
    * @param {import('./studios.js').Identity} identity  what the window is known to show
    * Several processes on one gateway copy file (isTestCopyFile: TEST_COPIES_RECOGNISE_PATTERN) are that copy: all of them close.
    * @returns {{proc: PlaceProcess, also?: PlaceProcess[]}|{gone: true}|{problem: string}}
    */
   function findProcess(procs, id, opened, alive, identity) {
-    if (opened?.launched && opened.pid) {
-      const proc = procs.find((p) => p.pid === opened.pid);
-      if (proc && isLaunchedProcess(proc, opened, now(), sameFile)) return { proc };
+    if (opened?.launched) {
+      const proc = launchedProcess(procs, opened, now());
+      if (proc) return { proc };
     }
     if (opened?.launched && !alive) return { gone: true };
     const matches = procs.filter((p) => claimsProcess(identity, p));
@@ -163,7 +164,7 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
     }
     /** @type {PlaceProcess[]} */
     let procs;
-    try { procs = await reach.host.listStudioProcesses(); } catch (e) {
+    try { procs = await reach.host.listStudioProcesses({ fresh: true }); } catch (e) {
       return reply({ ok: false, status: 'failed', target_studio_id: id, closed: false, error: `Could not list the Studios on '${machine}': ${e instanceof Error ? e.message : e}` });
     }
     // A window the gateway didn't launch is matched by its listed name, known only once this machine was listed here

@@ -25,10 +25,11 @@ import { RuleRefusal } from '../../rules/decision.js';
 import { fill, errorText } from '../../core/text.js';
 import { baseName, isTestCopyFile, isWindowsPath, normalizeFile, sameFile } from '../../machines/placeHost.js';
 import { signedOutMessage } from '../signIn/scan.js';
+import { launchedProcess } from './processMatch.js';
 import {
   STUDIO_LAUNCH_CLOSED_SKIPS_COOLDOWN, STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, STUDIO_LAUNCH_CONNECT_TIMEOUT_MS_TEXT, STUDIO_LAUNCH_FAILED_TEXT,
   STUDIO_LAUNCH_IDENTIFY_POLL_MS, STUDIO_LAUNCH_IDENTIFY_TIMEOUT_MS, STUDIO_LAUNCH_IN_BACKGROUND, STUDIO_LAUNCH_MAX_WAIT_MS,
-  STUDIO_LAUNCH_ONE_PER_MACHINE_AT_ONCE, STUDIO_LAUNCH_PID_REUSE_SLACK_MS, STUDIO_LAUNCH_PLACE_FILE_RULES, STUDIO_LAUNCH_PLACE_FILE_RULES_TEXT,
+  STUDIO_LAUNCH_ONE_PER_MACHINE_AT_ONCE, STUDIO_LAUNCH_PLACE_FILE_RULES, STUDIO_LAUNCH_PLACE_FILE_RULES_TEXT,
   STUDIO_LAUNCH_POLL_MS, STUDIO_LAUNCH_RECORD_LIMIT, STUDIO_LAUNCH_RECORD_TTL_MS, STUDIO_LAUNCH_REFUSE_UNKNOWN_UNIVERSE,
   STUDIO_LAUNCH_UNIVERSE_LOOKUP_TIMEOUT_MS, STUDIO_LAUNCH_UNIVERSE_LOOKUP_URL, STUDIO_LAUNCH_WAIT_MS, STUDIO_LAUNCH_YOUNGEST_PROCESS_GUESS,
   STUDIO_LAUNCH_NEVER_OPEN_TWICE_TEXT, STUDIO_LAUNCH_RESUME_AFTER_RESTART,
@@ -357,8 +358,8 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     if (!TEST_COPIES_CLOSE_ABANDONED || !record.launched || !record.testCopy || !record.pid || !copy || !isTestCopyFile(copy)) return false;
     if (guard.blocked('closeAbandoned', { machine: record.machine, summary: `${record.key}: did not close the test copy that never connected: observe mode`, detail: { pid: record.pid, file: copy } })) return false;
     try {
-      const procs = await host.listStudioProcesses();
-      const proc = procs.find((p) => p.pid === record.pid && sameFile(p.file, copy));
+      // Only while that pid is still this launch's and holds the copy (processMatch.js, as close_studio asks).
+      const proc = launchedProcess(await host.listStudioProcesses({ fresh: true }), record, now(), { holdsFile: true });
       if (!proc) return false;
       await host.stopStudio(proc.pid, { file: copy });
       Object.assign(record, { closedByGateway: true });
@@ -385,12 +386,9 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     if (rules.get('studio.launch.closeStartPage') === false) return false;
     if (guard.blocked('closeAbandoned', { machine: record.machine, summary: `${record.key}: did not close the Studio left on its Start Page: observe mode`, detail: { pid: record.pid } })) return false;
     try {
-      const proc = (await host.listStudioProcesses()).find((p) => p.pid === record.pid);
+      // The pid still shows this launch and is not younger than it: never another window that took the number (processMatch.js).
+      const proc = launchedProcess(await host.listStudioProcesses({ fresh: true }), record, now());
       if (!proc) return false;
-      // The pid still shows this launch: never another place's window that took the number.
-      const want = record.place?.place_id;
-      if (want && proc.placeId && String(proc.placeId) !== String(want)) return false;
-      if (record.place?.file && proc.file && !sameFile(proc.file, record.place.file)) return false;
       await host.stopStudio(proc.pid);
       Object.assign(record, { closedByGateway: true });
       save();
@@ -522,13 +520,11 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     }
 
     // 2. Already running, MCP or not: never launch it again (STUDIO_LAUNCH_NEVER_OPEN_TWICE).
-    const procs = await host.listStudioProcesses();
+    const procs = await host.listStudioProcesses({ fresh: true });
     {
-      // A recorded pid only counts while that process is as old as the launch;
-      // a younger one is the OS reusing the number for another window.
-      const rec = record;
-      const recorded = (/** @type {PlaceProcess} */ p) => Boolean(rec?.pid) && p.pid === rec?.pid && (p.age === null || p.age * SECOND >= now() - rec.launchedAt - STUDIO_LAUNCH_PID_REUSE_SLACK_MS);
-      const running = procs.find(recorded) || procs.find((p) => processMatches(p, spec));
+      // A recorded pid only counts while that process is still the launch's (processMatch.js): a younger one is the
+      // OS reusing the number for another window. Otherwise any process showing the place: never open it twice.
+      const running = launchedProcess(procs, record, now()) || procs.find((p) => processMatches(p, spec));
       if (running) {
         const ours = Boolean(record && record.pid === running.pid);
         const startedAt = ours && record ? (record.startedAt || record.launchedAt) : running.age !== null ? now() - running.age * SECOND : 0;
@@ -594,7 +590,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
       await sleep(gap, stopping.signal);
       if (stopped()) return { result: answer('failed', spec, { message: 'The gateway is shutting down; nothing was launched. Try again in a minute.' }) };
     }
-    const before = new Set((await host.listStudioProcesses().catch(() => procs)).map((p) => p.pid));
+    const before = new Set((await host.listStudioProcesses({ fresh: true }).catch(() => procs)).map((p) => p.pid));
     record = addRecord({ key, machine: spec.machine, place: placeOf(spec), launched: true, pid: null, launchedAt: now(), outcome: 'launching', ...(spec.testCopy ? { testCopy: true } : {}), ...(spec.byUser ? { byUser: true } : {}) });
     activity.event({ type: 'open-place', machine: spec.machine, message: `${key}: launching` });
     /** @type {{pid: number|null}|undefined} */
@@ -626,7 +622,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   async function identify(host, spec, before, spawnedPid) {
     const deadline = now() + STUDIO_LAUNCH_IDENTIFY_TIMEOUT_MS;
     while (!stopped()) {
-      const procs = await host.listStudioProcesses().catch(() => /** @type {PlaceProcess[]} */ ([]));
+      const procs = await host.listStudioProcesses({ fresh: true }).catch(() => /** @type {PlaceProcess[]} */ ([]));
       if (spawnedPid && procs.some((p) => p.pid === spawnedPid)) return spawnedPid;
       const fresh = procs.filter((p) => !before.has(p.pid));
       const match = fresh.find((p) => processMatches(p, spec));

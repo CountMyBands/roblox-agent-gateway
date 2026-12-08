@@ -41,7 +41,7 @@ import {
   TEST_COPIES_FLAG_UNPLAYED, TEST_COPIES_ONLY_PROJECT_PLACES, TEST_COPIES_ONLY_PROJECT_PLACES_TEXT, TEST_COPIES_PLACE_FILE_MATCHES_PROJECT, TEST_COPIES_PLACE_FILE_MATCHES_PROJECT_TEXT,
   TEST_COPIES_UNPLAYED_TEXT, TEST_COPIES_REFERENCE_COPIES, TEST_COPIES_COUNT_PLAY_PROCESSES,
 } from '../../constants/testCopies.js';
-import { parseProcessRole } from '../studios/identity.js';
+import { launchedProcess, parseProcessRole } from '../launch/processMatch.js';
 import { STUDIO_LAUNCH_WAIT_MS } from '../../constants/launches.js';
 import { realSleep } from '../launch/launcher.js';
 import { ACCOUNTS_COOKIE_USER_AGENT } from '../../constants/accounts.js';
@@ -893,7 +893,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     // Its game for the Studio list's name ("<game> (test copy)"): a local copy's own PlaceId is 0, so it comes from
     // the record, else from the project whose name the file starts with.
     return {
-      machine: opened.machine, file: f, pid: opened.pid, ...(opened.reopened ? { reopened: true } : {}), purpose: record?.purpose ?? null,
+      machine: opened.machine, file: f, pid: opened.pid, launchedAt: opened.launchedAt ?? null, ...(opened.reopened ? { reopened: true } : {}), purpose: record?.purpose ?? null,
       project: record?.project ?? projectOfFile(f), placeId: record?.placeId ?? null,
       // TEST_COPIES_REFERENCE_COPIES: a copy of a reference place file, named after it.
       kind: record?.kind === 'reference' ? 'reference' : 'test', reference: record?.reference ?? null,
@@ -959,12 +959,11 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     if ('problem' in reach) return { ok: false, error: activity.decide({ action: 'refuse', ...reach.problem }).forAgent() };
     /** @type {import('../../machines/placeHost.js').PlaceProcess[]} */
     let procs;
-    try { procs = await reach.host.listStudioProcesses(); } catch (e) {
+    try { procs = await reach.host.listStudioProcesses({ fresh: true }); } catch (e) {
       return { ok: false, error: `Could not list the Studios on '${copy.machine}': ${errorText(e)}` };
     }
     // Only a process that has this copy open: a recorded pid can have been reused.
-    const byPid = procs.find((p) => p.pid === copy.pid && (!TEST_COPIES_CLOSE_MATCHES_PID_AND_FILE || sameFile(p.file, copy.file)));
-    let proc = byPid || procs.find((p) => sameFile(p.file, copy.file));
+    let proc = copyProcessIn(procs, copy);
     // A copy Studio reopened by itself (STUDIO_LAUNCH_ADOPT_REOPENED_COPIES) may name no file on its command line: its Studio log does.
     if (!proc && copy.reopened) proc = (await withLogPlaces(reach.host, procs)).procs.find((p) => sameFile(p.file, copy.file));
     if (!proc) {
@@ -1235,9 +1234,22 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     if ('problem' in reach) return { ok: false, error: reach.problem.summary };
     /** @type {import('../../machines/placeHost.js').PlaceProcess[]} */
     let procs;
-    try { procs = await reach.host.listStudioProcesses(); } catch (e) { return { ok: false, error: `Could not list the Studios on '${copy.machine}': ${errorText(e)}` }; }
-    const proc = procs.find((p) => p.pid === copy.pid && (!TEST_COPIES_CLOSE_MATCHES_PID_AND_FILE || sameFile(p.file, copy.file))) || procs.find((p) => sameFile(p.file, copy.file));
+    try { procs = await reach.host.listStudioProcesses({ fresh: true }); } catch (e) { return { ok: false, error: `Could not list the Studios on '${copy.machine}': ${errorText(e)}` }; }
+    const proc = copyProcessIn(procs, copy);
     return { ok: true, host: reach.host, pid: proc?.pid ?? null };
+  }
+
+  /**
+   * A test copy's process in a machine's list: its launch's pid while that is still the launch's and holds the copy's
+   * file (processMatch.js, TEST_COPIES_CLOSE_MATCHES_PID_AND_FILE), else the process that has the file open (each copy's
+   * file is its own), else null.
+   * @template {import('../../machines/placeHost.js').PlaceProcess} P
+   * @param {P[]} procs @param {{pid: number|null, launchedAt?: number|null, file: string}} copy @returns {P|null}
+   */
+  function copyProcessIn(procs, copy) {
+    const launch = { pid: copy.pid, launchedAt: copy.launchedAt ?? null, place: { file: copy.file } };
+    return launchedProcess(procs, launch, now(), { holdsFile: TEST_COPIES_CLOSE_MATCHES_PID_AND_FILE })
+      ?? procs.find((p) => sameFile(p.file, copy.file)) ?? null;
   }
 
   /**

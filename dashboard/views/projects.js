@@ -48,7 +48,7 @@ export function projectsModel({ list, map, hub }) {
       const at = holderId.slice(0, holderId.indexOf(':'));
       const isCopy = copies.has(holderId);
       const name = studioName({ target_studio_id: holderId, name: entry?.syncing?.name }, studios.get(holderId), map);
-      holder = { id: holderId, isCopy, name: at && at !== p.machine ? `${labelOf(at)} · ${name}` : name, tip: `Syncing to ${labelOf(at)} · ${name}` };
+      holder = { id: holderId, isCopy, name: at && at !== p.machine ? `${labelOf(at)} · ${name}` : name, where: at ? `${labelOf(at)} · ${name}` : name, tip: `Syncing to ${labelOf(at)} · ${name}` };
     }
     return {
       id: p.id, name: p.name || p.id, machine: p.machine || map?.hub || '', port: p.port ?? null, state, detail: p.detail ?? null,

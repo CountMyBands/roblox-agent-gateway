@@ -16,6 +16,7 @@ const MIN = 60 * 1000;
 const WINDOW_PAST = 30 * MIN; // the timeline's last 30 minutes
 const WINDOW_AHEAD = 8 * MIN; // room after "now" for "closes in N min"
 const IDLE_GAP = 3 * MIN; // no call for this long reads as Idle (opening and warm-up never do)
+const SEG_WORD_MIN = 2 * MIN; // a lane stretch shorter than this has no word (it would show cut to one letter)
 
 // ------------------------------------------------------------------ the model (pure, tested)
 
@@ -409,6 +410,8 @@ export async function mount(ctx) {
     const studiosById = new Map((S.map?.studios ?? []).map((s) => [s.id, s]));
     const machineIds = new Set(copies.map((c) => c.machine));
     for (const m of S.map?.machines ?? []) if ((m.roles ?? []).includes('playtests')) machineIds.add(m.id);
+    // Who holds each window's playtest turn (the map's heldBy), as laneOf reads the queue: a copy in Play shows Play.
+    const queue = Object.fromEntries((S.map?.studios ?? []).filter((s) => s.heldBy).map((s) => [s.id, { holder: s.heldBy }]));
 
     render(playtestsEl,
       h('div', { class: 'act-pt-head' }, h('h2', null, 'Playtests')),
@@ -434,21 +437,23 @@ export async function mount(ctx) {
               // Single source of truth with Devices: inUse = active!
               const active = Boolean(s?.inUse);
               const game = copyGame(c, S.map, s);
-              const opened = Math.max(start, Date.parse(c.openedAt) || (now - 5 * MIN));
               const stateText = active ? '' : c.closesAt ? `Closes in ${Math.max(1, Math.ceil((Date.parse(c.closesAt) - now) / MIN))} min` : '';
-              const wPct = Math.max(8, (100 * (now - opened)) / WINDOW_PAST);
-              const lPct = Math.min(100 - wPct, Math.max(0, (100 * (opened - start)) / WINDOW_PAST));
+              // Its Edit / Play / Idle stretches (laneOf, from its calls and playtest events in Activity), not one bar.
+              const lane = laneOf(c, S.entries, queue, now, pt?.idleCloseMinutes ?? 0);
+              const last = lane.segs.length - 1;
+              const segs = lane.segs.map((sg, i) => {
+                const word = sg.to - sg.from < SEG_WORD_MIN ? '' : sg.kind === 'play' ? 'Play' : i === last && sg.kind === 'edit' && active ? 'Active' : '';
+                return h('span', { class: `act-seg ${sg.kind}`, style: { left: pct(sg.from), width: `${(100 * (sg.to - sg.from)) / WINDOW_PAST}%` } }, word);
+              });
               return h('div', {
-                class: 'act-lane click', role: 'button', tabindex: 0,
-                onclick: () => ctx.jumpTo(`#/devices/copy/${encodeURIComponent(c.target)}`, { fromLabel: 'Activity', fromHash: location.hash }),
+                class: `act-lane${c.target ? ' click' : ''}`, role: c.target ? 'button' : null, tabindex: c.target ? 0 : null,
+                onclick: c.target ? () => ctx.jumpTo(`#/devices/copy/${encodeURIComponent(c.target)}`, { fromLabel: 'Activity', fromHash: location.hash }) : null,
               },
               h('span', { class: 'act-lane-l' },
                 h('span', { class: 'act-lane-n' }, icon('flask', `act-flask${active ? ' on' : ''}`), copyTitle(c, S.map, s)),
                 // Its facts with their icons, as every panel's (ui.js metaRows; the user 2026-12-08).
                 metaRows([game ? { kind: 'game', text: game, label: 'Game' } : null, stateText ? { kind: 'closes', text: stateText } : null])),
-              h('span', { class: 'act-track' },
-                h('span', { class: `act-seg ${active ? 'edit' : 'idle'}`, style: { left: `${lPct}%`, width: `${wPct}%` } }, active ? 'Active' : ''),
-                h('span', { class: 'act-now', style: { left: '100%' } })));
+              h('span', { class: 'act-track' }, ...segs, h('span', { class: 'act-now', style: { left: '100%' } })));
             }) : h('div', { class: 'act-lane' }, h('span', { class: 'act-lane-l muted' }, 'No test copies open'), h('span', { class: 'act-track' }))));
       }) : h('div', { class: 'card empty sm act-pt-none' }, 'No machine takes playtests yet.',
         hubId() ? h('button', { class: 'btn small', onclick: () => ctx.navigate(settingRouteFor('playtests.allowed', hubId())) }, 'Turn on Playtests here') : null));

@@ -24,6 +24,7 @@ import { fill, textOf, textResult } from '../../core/text.js';
 import { createHealth, realClock } from './health.js';
 import { createPlaces } from './places.js';
 import { cleanPlaceName, describeUnknownStudio, resolveStudios, stripPlaceIdSuffix } from './identity.js';
+import { launchedProcess } from '../launch/processMatch.js';
 import { agentPlay, agentPlayNote } from '../playtests/agentPlay.js';
 import {
   HEALTH_CLOSED_WINDOW_HIDE_MS, HEALTH_FORGET_UNLISTED, HEALTH_IGNORE_TIMEOUT_WHILE_BUSY, HEALTH_NO_PLACE_PROBLEM_FOR_COPIES, HEALTH_LIST_TIMEOUT_MS, HEALTH_MAP_LIST_REFRESH_MS, HEALTH_MAP_PLAY_MODE_EVERY_MS, HEALTH_MARKED_QUARANTINED_TEXT,
@@ -53,7 +54,7 @@ import {
  *
  * @typedef {object} Hooks  filled in by other features (see README.md); every one is optional
  * @property {(fullId: string) => *} [testCopyOf]          the test copy record when this Studio is one, else null
- * @property {(fullId: string) => ({launched?: boolean, connectedAt?: number|null, pid?: number|null}|null|undefined)} [openedAs]  open_place's launch record
+ * @property {(fullId: string) => ({launched?: boolean, connectedAt?: number|null, pid?: number|null, launchedAt?: number|null, place?: {place_id?: number|null, file?: string|null}|null}|null|undefined)} [openedAs]  open_place's launch record
  * @property {(fullId: string) => string[]} [rojoProjectsOf] Rojo projects this window syncs (RojoLeases holders)
  * @property {(fullId: string) => ({state: string, label?: string|null}|null)} [playtestHolder] who holds its playtest turn
  *
@@ -475,13 +476,14 @@ export function createFeature(ctx) {
         runContext: entry?.runContext ?? null,
         hadEdit: Boolean(entry?.hadEdit),
         localPlayer: entry?.localPlayer ?? null,
-        testCopy: copy ? { target: fullId, file: copy.file ?? null, pid: copy.pid ?? null, purpose: copy.purpose ?? null, placeId: copy.placeId ?? null, project: copy.project ?? null, kind: copy.kind ?? 'test', reference: copy.reference ?? null } : null,
-        openedAs: opened ? { launched: Boolean(opened.launched), pid: opened.pid ?? null, file: /** @type {*} */ (opened).place?.file ?? null, placeId: /** @type {*} */ (opened).place?.place_id ?? null } : null,
+        testCopy: copy ? { target: fullId, file: copy.file ?? null, pid: copy.pid ?? null, launchedAt: copy.launchedAt ?? null, purpose: copy.purpose ?? null, placeId: copy.placeId ?? null, project: copy.project ?? null, kind: copy.kind ?? 'test', reference: copy.reference ?? null } : null,
+        openedAs: opened ? { launched: Boolean(opened.launched), pid: opened.pid ?? null, launchedAt: opened.launchedAt ?? null, file: opened.place?.file ?? null, placeId: opened.place?.place_id ?? null } : null,
         listedForSeconds: firstSeenAt ? (clock.now() - firstSeenAt) / 1000 : null,
         unresponsive: health.state(fullId).state !== 'ok',
       };
     });
-    return resolveStudios(resolvable, processes);
+    // The cached list's own time, so a launch's pid is judged against the ages it lists (processMatch.js isLaunchedProcess).
+    return resolveStudios(resolvable, processes, { listedAt: processCache.get(machine)?.at || null });
   }
 
   /** Whether a machine has a Studio that needs OS process matching. @param {string} fullId @param {string|null} listedName */
@@ -753,8 +755,11 @@ export function createFeature(ctx) {
         if (byLog?.process) return found(byLog.process);
       }
     }
-    const pinned = hooks.testCopyOf?.(fullId)?.pid ?? hooks.openedAs?.(fullId)?.pid;
-    const own = pinned ? procs.find((p) => p.pid === pinned) : null;
+    // Its launch's pid, only while that process is still the launch's (processMatch.js, as close_studio asks).
+    const copy = hooks.testCopyOf?.(fullId);
+    const opened = hooks.openedAs?.(fullId);
+    const launch = copy?.pid ? { pid: copy.pid, launchedAt: copy.launchedAt ?? null, place: { file: copy.file ?? null } } : opened;
+    const own = launchedProcess(procs, launch, processCache.get(machine)?.at || Number.NaN);
     if (own) return found(own);
     const candidates = res?.identity && 'candidates' in res.identity ? res.identity.candidates.length : 0;
     return { problem: candidates ? `${candidates} Studio processes on '${machine}' match it` : `no Studio process on '${machine}' matches it` };

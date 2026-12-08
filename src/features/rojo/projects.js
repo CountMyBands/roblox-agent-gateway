@@ -31,6 +31,8 @@ import {
   ROJO_RESTART_MAX_MS, ROJO_RESTART_MIN_MS, ROJO_SERVE_ADDRESS, ROJO_START_TIMEOUT_MS, ROJO_STOP_ON_QUIT, ROJO_WAIT_RUNNING_POLL_MS,
 } from '../../constants/rojo.js';
 import { writeFileAtomic } from '../../core/files.js';
+import { createLineLog } from '../../core/lineLog.js';
+import { sleep as realSleep } from '../../core/sleep.js';
 import { backoffFor } from '../../core/backoff.js';
 
 /**
@@ -155,7 +157,7 @@ const cleanLine = (value) => String(value).replace(/\u001b\[[0-?]*[ -/]*[@-~]/g,
  * }} o  onTick: called after every polling pass (the feature sweeps its leases there);
  *   remote: a machine's processes over its SSH link (remote.js), or why it has none
  */
-export function createProjects({ rules, activity, router, dataDir, processes, rojoCommand, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), managerPort = ROJO_MANAGER_PORT, onTick = () => {}, remote = () => ({ error: 'this gateway serves Rojo projects on this PC only' }) }) {
+export function createProjects({ rules, activity, router, dataDir, processes, rojoCommand, now = Date.now, sleep = realSleep, managerPort = ROJO_MANAGER_PORT, onTick = () => {}, remote = () => ({ error: 'this gateway serves Rojo projects on this PC only' }) }) {
   const configPath = path.join(dataDir, ROJO_PROJECTS_FILE);
   const logsDir = path.join(dataDir, ...ROJO_LOGS_FOLDER);
   fs.mkdirSync(logsDir, { recursive: true });
@@ -270,14 +272,24 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
 
   // ------------------------------------------------------------ logs
 
+  /**
+   * Each server's text log writer, by its file. Sync, so logLines() reads a line the moment it is noted; past
+   * ROJO_MAX_LOG_BYTES it keeps its newest ROJO_MAX_LOG_LINES lines in place (the server's own output shares the file).
+   * @type {Map<string, ReturnType<typeof createLineLog>>}
+   */
+  const logs = new Map();
+  /** @param {Project} project */
+  function logOf(project) {
+    let log = logs.get(project.logPath);
+    if (!log) logs.set(project.logPath, log = createLineLog(project.logPath, { maxBytes: ROJO_MAX_LOG_BYTES, keepLines: ROJO_MAX_LOG_LINES, sync: true }));
+    return log;
+  }
+
   /** @param {Project} project @param {string} source @param {*} message */
   function note(project, source, message) {
     const text = cleanLine(message);
     if (!text) return;
-    fs.appendFileSync(project.logPath, `[${new Date(now()).toISOString()}] [${source}] ${text}\n`);
-    try {
-      if (fs.statSync(project.logPath).size > ROJO_MAX_LOG_BYTES) fs.writeFileSync(project.logPath, `${logLines(project).join('\n')}\n`);
-    } catch { /* trimmed next time */ }
+    logOf(project).appendText(`[${new Date(now()).toISOString()}] [${source}] ${text}`);
   }
 
   /** @param {Project} project @param {number} [limit] */
@@ -714,6 +726,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     await stop(project);
     if (project.pid) return false;
     projects.delete(project.id);
+    logs.delete(project.logPath);
     save();
     activity.event({ type: 'rojo', message: `removed project ${project.name} (${project.projectPath})` });
     return true;

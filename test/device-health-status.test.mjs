@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createDeviceHealth, machineProblems, machineShown, windowProblems } from '../src/features/deviceHealth/index.js';
-import { HEALTH_STATUS_WINDOW_NOT_ANSWERING_TEXT } from '../src/constants/health.js';
+import { HEALTH_STATUS_CHECK_EVERY_MS, HEALTH_STATUS_WINDOW_NOT_ANSWERING_TEXT } from '../src/constants/health.js';
 import { DEVICES_PROTOCOL_VERSION } from '../src/constants/devices.js';
 
 const OLD = { reason: 'oldPlugin', text: 'This window runs an old plugin. Restart it to sync.' };
@@ -111,4 +111,22 @@ test('one problems list per machine: signed out, MCP off, copies, worst first, e
   assert.deepEqual(h.problemsOf('agent'), []);
   assert.deepEqual(events.slice(3).map((e) => e.message).sort(), ['Mac: MCP disconnected cleared', "Mac: Studio's MCP server off cleared", 'Mac: test copies not connecting cleared']);
   assert.deepEqual(h.problemsOf('nobody'), [], 'an unknown machine has none');
+});
+
+test('ensureFresh works health out only when the last result is missing, older than the timer interval, or marked stale', () => {
+  let t = Date.parse('2026-12-08T10:00:00Z');
+  let reads = 0;
+  const h = createDeviceHealth({ activity: { event: () => {} }, now: () => t, windows: () => [], machines: () => { reads += 1; return []; } });
+  assert.equal(h.ensureFresh(), true, 'nothing worked out yet');
+  assert.equal(h.ensureFresh(), false, 'a second read in a row uses it');
+  assert.equal(reads, 1);
+  t += HEALTH_STATUS_CHECK_EVERY_MS - 1;
+  assert.equal(h.ensureFresh(), false, 'still within the interval');
+  t += 1;
+  assert.equal(h.ensureFresh(), true, 'as old as the interval: worked out again');
+  h.refresh(); // the timer's own pass
+  assert.equal(h.ensureFresh(), false, "the timer's result counts");
+  h.markStale();
+  assert.equal(h.ensureFresh(), true, 'marked stale (a dashboard action)');
+  assert.equal(reads, 4);
 });

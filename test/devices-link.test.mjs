@@ -146,7 +146,9 @@ test('pair, connect, list its Studios, forward a call, use its place host, lose 
     d.client.start();
     await waitFor(() => backend.state === 'connected', 15000, 'the paired machine to come up');
     assert.equal(d.client.state.state, 'connected');
-    assert.equal(d.client.state.origin, new URL(net1.base).origin, "the address it connected on (plain on loopback): the app's own hub requests go there too");
+    // The app's window follows the route the link is on (routes.js): its http origin, in the state and from hubOrigin().
+    assert.equal(d.client.hubOrigin(), net1.base);
+    assert.equal(d.client.state.origin, net1.base);
     assert.ok(backend.tools.some((t) => t.name === 'execute_luau'));
     assert.ok(gw.devices.connected('macbook'));
     await waitFor(() => gw.devices.status().macbook?.info, 5000, 'system info');
@@ -203,6 +205,7 @@ test('pair, connect, list its Studios, forward a call, use its place host, lose 
     await waitFor(() => backend.state !== 'connected', 5000, 'the unpaired machine to go down');
     assert.equal(gw.devices.connected('macbook'), false);
     await waitFor(() => d.client.state.state === 'refused', 5000, 'the app to be refused');
+    assert.equal(d.client.hubOrigin(), null, 'no route while the link is down');
     assert.equal(d.client.state.reason, DEVICES_LINK_NEEDS_TOKEN_TEXT);
     const old = raw(gw.devices.url, kept.token);
     await old.closed;

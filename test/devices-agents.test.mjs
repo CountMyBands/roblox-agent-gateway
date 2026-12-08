@@ -416,6 +416,8 @@ test('the app moves back to a better route when it answers again', async () => {
     // The welcome named the tailnet route, which ranks above a manual one (DEVICES_ROUTE_ORDER): the app moves to it.
     await waitFor(() => d.app.client.state.state === 'connected' && d.app.client.state.route === 'tailscale', 10000, 'the move to the tailnet');
     assert.ok(d.lines.some((l) => l.startsWith('tailscale answers again; moving to it from manual')), d.lines.join('\n'));
+    // The app's window follows the link (routes.js): the origin is now the tailnet's.
+    assert.equal(d.app.client.hubOrigin(), `http://${TAILNET}:${gw.devices.listening.port}`);
     const kept = JSON.parse(String(await d.secrets.get(DEVICES_CLIENT_PAIRING_SECRET_NAME)));
     assert.deepEqual(kept.routes, [{ kind: 'tailscale', url: `ws://${TAILNET}:${gw.devices.listening.port}/devices` }]);
     await waitFor(() => gw.backends.get('travel')?.state === 'connected', 15000, 'the machine back up');

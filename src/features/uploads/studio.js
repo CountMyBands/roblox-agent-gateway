@@ -8,6 +8,7 @@
 import { LUAU_CHECK_ANIMATION, LUAU_CREATE_ANIMATION, LUAU_EXPORT_ANIMATION, LUAU_INSERT_ASSET, LUAU_PLACE_INFO, fillLuau, luauString, luauStringList } from './luau.js';
 import { textOf } from '../../core/text.js';
 import { HEALTH_PLACES_MAX_AGE_FOR_UPLOADS_MS } from '../../constants/health.js';
+import { sleep as realSleep } from '../../core/sleep.js';
 import { UPLOADS_INSERT_RETRY_ATTEMPTS, UPLOADS_INSERT_RETRY_DELAY_MS, UPLOADS_LUAU_ERROR_PREFIXES, UPLOADS_PLACE_REQUIRE_PUBLISHED, UPLOADS_STUDIO_IMAGE_TEXT, UPLOADS_STUDIO_IMAGE_TIMEOUT_MS } from '../../constants/uploads.js';
 
 /**
@@ -69,7 +70,7 @@ export function assetIdFrom(text, url) {
  *   rules: validated, re-read past HEALTH_PLACES_MAX_AGE_FOR_UPLOADS_MS); else
  *   this module reads the place itself
  */
-export function createStudioAccess({ router, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), requirePlace: sharedRequirePlace }) {
+export function createStudioAccess({ router, now = Date.now, sleep = realSleep, requirePlace: sharedRequirePlace }) {
   /** @type {Map<string, {info: PlaceInfo, checkedAt: number}>} */
   const places = new Map();
 

@@ -4,6 +4,7 @@
 // to the group and never followed up).
 import { execFile } from 'node:child_process';
 import { PROCESS_KILL_GRACE_MS, PROCESS_KILL_POLL_MS } from '../constants/machines.js';
+import { sleep as realSleep } from './sleep.js';
 
 /**
  * Whether a process exists (signal 0 only asks; EPERM: it exists but is someone else's).
@@ -23,7 +24,7 @@ export function pidAlive(pid, kill = process.kill.bind(process)) {
  */
 export async function killProcessTree(pid, {
   platform = process.platform, kill = process.kill.bind(process), exec = execFile,
-  sleep = (ms) => new Promise((r) => setTimeout(r, ms)), graceMs = PROCESS_KILL_GRACE_MS,
+  sleep = realSleep, graceMs = PROCESS_KILL_GRACE_MS,
 } = {}) {
   if (!Number.isSafeInteger(pid) || pid <= 0) return;
   if (platform === 'win32') {

@@ -11,8 +11,9 @@
 //
 // machine_screenshot asks a machine's app for an OS screenshot
 // ('screen.capture' on the Mac app): a Studio's
-// whole window (its process found as v2 did: the file the gateway opened it
-// with, else its place, file or window title) or the main display. It runs
+// whole window (its process found as v2 did: the pid the gateway launched it
+// as while that is still its process, the file it opened it with, else its
+// place, file or window title: launch/processMatch.js) or the main display. It runs
 // only inside the app there, under its own privacy permissions
 // (SCREENSHOTS_VIA_APP_ONLY): never over ssh, never anything else. The image
 // is saved in the data folder's IMAGES_FOLDER as v2 did, and the result gives
@@ -23,7 +24,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fill } from '../../core/text.js';
 import { errorText } from '../../machines/backend.js';
-import { claimsProcess, placeFromListedName } from '../studios/identity.js';
+import { placeFromListedName } from '../studios/identity.js';
+import { claimsProcess, launchedProcess } from '../launch/processMatch.js';
 import { IMAGES_FOLDER, SCREENSHOTS_APP_NEEDED_TEXT, SCREENSHOTS_NEED_TARGET_TEXT, SCREENSHOTS_TIMEOUT_MS, SCREENSHOTS_VIA_APP_ONLY, SCREENSHOTS_VIA_APP_ONLY_TEXT } from '../../constants/capture.js';
 import { DEVICES_LIST_STATE_NOTES, DEVICES_NO_APP_CONNECTED_TEXT, DEVICES_NO_SUCH_DEVICE_TEXT, DEVICES_TOKEN_SECRET_PREFIX } from '../../constants/devices.js';
 
@@ -126,7 +128,9 @@ export function createFeature(ctx) {
     let procs;
     try { procs = (await reach.host.listStudioProcesses()) ?? []; } catch (e) { return { problem: `could not list the Studios on '${machine}': ${errorText(e)}` }; }
     const opened = deps.openedAs?.(fullId) ?? null;
-    if (opened?.pid && procs.some((p) => p.pid === opened.pid)) return { pid: opened.pid };
+    // Its launch's pid only while that process is still the launch's (processMatch.js, as close_studio asks).
+    const launched = launchedProcess(procs, opened, now());
+    if (launched) return { pid: launched.pid };
     let matches = opened?.place?.file ? procs.filter((p) => p.file && base(p.file) === base(opened.place.file)) : [];
     if (!matches.length) {
       const entry = deps.studios?.placeEntry(fullId) ?? null;
