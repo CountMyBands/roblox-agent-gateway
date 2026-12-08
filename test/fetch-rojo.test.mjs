@@ -69,3 +69,18 @@ test('fetch-rojo: the Mac app carries Rojo where a remote host looks for it', as
   assert.match(sh, /node scripts\/fetch-rojo\.mjs macos-aarch64 bin\/rojo/);
   assert.match(sh, /Contents\/Resources\/rojo\/rojo" \] \|\| \{ echo "\[mac\] the app has no bundled Rojo"/);
 });
+
+test('fetch-rojo: a download that stalls is stopped at the timeout, body included', async () => {
+  const out = tmpDir();
+  /** @type {AbortSignal|undefined} */
+  let seen;
+  // Answers at once, then the body never arrives: only the signal ends it.
+  const fetch = /** @type {*} */ (async (/** @type {string} */ _url, /** @type {*} */ init) => {
+    seen = init?.signal;
+    return { ok: true, status: 200, arrayBuffer: () => new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason))) };
+  });
+  await assert.rejects(fetchRojo({ platform: 'macos-aarch64', out, fetch, log: () => {}, timeoutMs: 50 }), /no answer within 0 s/); // not-a-rule: a short test timeout
+  assert.ok(seen instanceof AbortSignal);
+  assert.deepEqual(fs.readdirSync(out), []);
+  fs.rmSync(out, { recursive: true, force: true });
+});
