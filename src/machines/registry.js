@@ -53,7 +53,7 @@ export const nameFromHost = (host) => nameFrom(hostLabel(host));
 
 /**
  * @param {{router: Router, rules: Registry, activity: Activity, cacheDir?: string, clientVersion?: string, file?: string|null, start?: (b: Backend) => void, deviceLink?: import('./backend.js').DeviceLinks|null, store?: import('../rules/store.js').RuleStore|null}} o
- *   store: where rename() writes a new name or id (machines.label, machines.id)
+ *   store: where rename() writes a new name or id (machines.label, machines.id), and where remove() deletes the machine's settings
  *   file: the machines file to add new machines to (bin/dev.mjs's --machines); without one they last for this run only.
  *   start: how a new machine starts connecting (default: Backend.start(); tests pass a no-op so nothing is spawned)
  *   deviceLink: how a machine paired by code is reached (machines/deviceLink.js)
@@ -183,10 +183,11 @@ export function createMachineRegistry({ router, rules, activity, cacheDir, clien
    * Removes a machine (MACHINES_REMOVE): never the hub, nor one with calls in
    * flight. Its link stops, it leaves the router and the machines file, and
    * a machine paired by code loses its tokens (its app is refused). Its
-   * settings stay in rules.json, so adding it again under the same name
-   * brings them back. Nothing on the machine itself is touched.
+   * per-machine settings are deleted, each change in the settings history,
+   * so a machine added again under the same id starts from the defaults.
+   * Nothing on the machine itself is touched.
    * @param {string} id @param {{revoke?: (id: string) => Promise<number>, by?: string}} [o]
-   * @returns {Promise<{machine: string, label: string, revoked: number, fileUpdated: boolean}>}
+   * @returns {Promise<{machine: string, label: string, revoked: number, fileUpdated: boolean, settingsDeleted: string[]}>}
    */
   async function remove(id, { revoke, by = 'dashboard' } = {}) {
     const name = named(id);
@@ -201,12 +202,33 @@ export function createMachineRegistry({ router, rules, activity, cacheDir, clien
       activity.event({ type: 'machine', machine: name, message: `removed, but the machines file could not be updated (${e instanceof Error ? e.message : e}); it comes back at the next start` });
     }
     const revoked = revoke ? await revoke(name).catch(() => 0) : 0;
+    const settingsDeleted = deleteSettings(name, by);
+    const deletedText = settingsDeleted.length ? ` Deleted its ${settingsDeleted.length} setting(s): ${settingsDeleted.join(', ')}.` : '';
     activity.decide({
       constant: 'machines.MACHINES_REMOVE', action: 'other', machine: name,
-      summary: `Removed '${name}' (${by})${revoked ? `: revoked ${revoked} app token(s)` : ''}. Its settings are kept for a machine added again under that name.`,
-      detail: { machine: name, revoked, fileUpdated, by },
+      summary: `Removed '${name}' (${by})${revoked ? `: revoked ${revoked} app token(s)` : ''}.${deletedText}`,
+      detail: { machine: name, revoked, fileUpdated, by, settingsDeleted: settingsDeleted.join(', ') },
     });
-    return { machine: name, label: backend.label || name, revoked, fileUpdated };
+    return { machine: name, label: backend.label || name, revoked, fileUpdated, settingsDeleted };
+  }
+
+  /**
+   * Deletes every per-machine setting of a removed machine (MACHINES_REMOVE), one recorded change each. A value the
+   * store refuses to clear is left and logged. @param {string} name @param {string} by @returns {string[]} the rule ids deleted
+   */
+  function deleteSettings(name, by) {
+    if (!store) return [];
+    /** @type {string[]} */
+    const deleted = [];
+    for (const rule of Object.keys(store.data.values.machines?.[name] ?? {})) {
+      try {
+        store.set({ rule, scope: 'machine', target: name, value: undefined, by, unlock: true });
+        deleted.push(rule);
+      } catch (e) {
+        activity.event({ type: 'machine', machine: name, message: `removed, but its setting ${rule} could not be deleted (${e instanceof Error ? e.message : e})` });
+      }
+    }
+    return deleted;
   }
 
   return { add, remove, named, freeName, file, rename, previewId, nextIdOf };

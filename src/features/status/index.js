@@ -29,7 +29,7 @@ import { agentPlay } from '../playtests/agentPlay.js';
  * @property {{summary: () => *}} [playtests]          the playtests feature's interface (queues by Studio)
  * @property {{healthSummary: () => {targetStudioId: string, [k: string]: *}[], snapshot?: () => Record<string, *>[]}} [studios]  the studios feature's interface
  * @property {{list: () => Record<string, *>[]}} [testCopies]  the test-copies feature's copies
- * @property {{list: () => {pending: *[], needsYou: number, locked: boolean}}} [uploads]  the uploads feature's api
+ * @property {{list: (o?: {history?: number}) => {pending: *[], needsYou: number, locked: boolean}}} [uploads]  the uploads feature's api
  * @property {() => string|null} [uploadAccount]       the active upload account's label
  * @property {{statusForAgents: () => *, summary?: () => {machines?: {name: string, relay?: *}[]}}} [transfer]  the transfer feature
  * @property {{summary: () => *}} [scripted]           the scripted-playtests feature (run_playtest)
@@ -109,7 +109,7 @@ export function createFeature(ctx) {
 
   /** Uploads waiting for approval, as v2's assets part. */
   function assets() {
-    const list = part(() => deps.uploads?.list());
+    const list = part(() => deps.uploads?.list({ history: 0 }));
     if (!list) return null;
     return { pending: list.pending.length, needsYou: list.needsYou, uploadsLocked: Boolean(list.locked), account: part(() => deps.uploadAccount?.()) ?? null };
   }

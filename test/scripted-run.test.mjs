@@ -36,7 +36,7 @@ import {
   PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS, PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MESSAGE_CHARS,
   PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS,
   PLAYTESTS_SCRIPTED_QUOTE_CHARS, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS,
-  PLAYTESTS_SCRIPTED_OVERRIDES_MAX_KEYS, PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN,
+  PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN,
   PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES,
 } from '../src/constants/playtests.js';
 import { HEALTH_END_CALLS_ON_STUDIO_DISCONNECT_TEXT } from '../src/constants/health.js';
@@ -2471,8 +2471,9 @@ test('overrides: checked before any copy opens (keys, values, overrides_module, 
   assert.match(parseOverrides({ 'Body..Machine': true }, 'M').error, /not a dotted path/);
   assert.match(parseOverrides({ 'Body.Machine': null }, 'M').error, /no null/);
   assert.match(parseOverrides({ Parts: ['A', null] }, 'M').error, /no null/);
-  const many = Object.fromEntries(Array.from({ length: PLAYTESTS_SCRIPTED_OVERRIDES_MAX_KEYS + 1 }, (_, i) => [`K${i}`, i]));
-  assert.match(parseOverrides(many, 'M').error, new RegExp(`at most ${PLAYTESTS_SCRIPTED_OVERRIDES_MAX_KEYS}`));
+  // No cap on how many keys one run sets (the user, 2026-12-08).
+  const many = Object.fromEntries(Array.from({ length: 500 }, (_, i) => [`K${i}`, i]));
+  assert.equal(/** @type {*} */ (parseOverrides(many, 'M')).overrides.length, 500);
 });
 
 test('overrides_module: a repo path is found through the Rojo tree; a DataModel path is taken as given', () => {

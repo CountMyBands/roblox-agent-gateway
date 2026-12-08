@@ -18,7 +18,9 @@ async function gateway(t) {
 
 test("Turn on MCP (health fix turnOnMcp): win, not a playtest machine, gets Studio's MCP server turned on for its account", async (t) => {
   const { m, host } = await gateway(t);
-  host.account = { userId: '10000003', settings: { 10000003: OFF } };
+  // The log naming the account began a moment ago on the gateway's own clock (the host's fake clock is days behind it).
+  const log = `0.749_${new Date(Date.now() - 1000).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')}_Studio_ABC12_last.log`;
+  host.account = { userId: '10000003', settings: { 10000003: OFF }, log };
   host.addProcess({ placeId: 5 }, 60); // SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO: the account shows while a Studio is open
   const done = await m.api('POST', '/machines/win/studio-mcp', { on: true });
   assert.equal(done.status, 200, JSON.stringify(done.body));

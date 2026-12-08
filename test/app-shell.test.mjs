@@ -498,7 +498,7 @@ test('Start at login follows app.launchAtLogin, only for the installed app', asy
   assert.equal(installed.e.calls.filter((c) => c[0] === 'loginItem').at(-1)[1].openAtLogin, false);
 });
 
-test('Start Menu shortcut: the installed Windows app keeps it on its own exe with its id; dev runs and the Mac leave it alone', async () => {
+test('Start Menu shortcut: the installed Windows app keeps it on its own exe with its id, never recreates a deleted one; dev runs and the Mac leave it alone', async () => {
   const lnkOf = (e) => path.join(e.appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Roblox Agent Gateway.lnk');
   const boot = async ({ platform = 'win32', isPackaged = true, existing = null } = {}) => {
     const e = fakeElectron({ isPackaged });
@@ -525,7 +525,7 @@ test('Start Menu shortcut: the installed Windows app keeps it on its own exe wit
   assert.match(logOf(stale.e), /Start Menu shortcut pointed at .*win-unpacked-1b6f485.*; now /);
 
   const missing = await boot();
-  assert.equal(missing.writes[0][1], 'create');
+  assert.equal(missing.writes.length, 0, 'a shortcut the user deleted is never made again');
 
   const right = await boot({ existing: { target: process.execPath.toUpperCase(), icon: process.execPath, appUserModelId: APP_ID } });
   assert.equal(right.writes.length, 0, 'a shortcut already on this exe is left as it is');

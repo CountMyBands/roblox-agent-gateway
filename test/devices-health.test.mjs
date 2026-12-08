@@ -57,7 +57,7 @@ test('SIGN_IN_STUDIO_MCP_WORKING_WINS: a machine whose live link lists Studio to
 /** A Studio log name for a time, as Studio writes it (the machine's UTC clock). @param {number} at */
 const logAt = (at) => `0.749.0.1_${new Date(at).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')}_Studio_ABC12_last.log`;
 
-test('logStartedAt and accountIsLive: a log counts when it began no earlier than the oldest open Studio (less the slack); unknown stays as before', () => {
+test('logStartedAt and accountIsLive: a log counts when it began no earlier than the oldest open Studio (less the slack); when that cannot be read the account is unknown, never the newest log one', () => {
   assert.equal(logStartedAt('0.749.0.7491426_20261207T185759Z_Studio_27AB0_last.log'), Date.parse('2026-12-07T18:57:59Z'));
   assert.equal(logStartedAt('fake_Studio_last.log'), null);
   const now = Date.parse('2026-12-07T19:00:00Z');
@@ -66,9 +66,9 @@ test('logStartedAt and accountIsLive: a log counts when it began no earlier than
   assert.equal(accountIsLive({ name: logAt(now - 120_000 - SIGN_IN_ACCOUNT_LOG_SLACK_MS + 1000), processes: open, now }), true, 'within the slack');
   assert.equal(accountIsLive({ name: logAt(Date.parse('2026-09-01T10:00:00Z')), processes: open, now }), false, 'a months-old log');
   assert.equal(accountIsLive({ name: logAt(now - 60_000), processes: [], now }), false, 'no Studio open');
-  assert.equal(accountIsLive({ name: logAt(now - 60_000), processes: null, now }), true, 'processes unknown: as before');
-  assert.equal(accountIsLive({ name: logAt(0), processes: [{ age: null }], now }), true, 'ages unknown: as before');
-  assert.equal(accountIsLive({ name: 'fake_Studio_last.log', processes: open, now }), true, 'a log name without a time: as before');
+  assert.equal(accountIsLive({ name: logAt(now - 60_000), processes: null, now }), false, 'processes unknown: account unknown');
+  assert.equal(accountIsLive({ name: logAt(0), processes: [{ age: null }], now }), false, 'ages unknown: account unknown, never from a months-old log');
+  assert.equal(accountIsLive({ name: 'fake_Studio_last.log', processes: open, now }), false, 'a log name without a time: account unknown');
 });
 
 test('SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO: an old log\'s account is never shown, alerted, logged or turned on; the open Studio\'s own log is (edu, 2026-12-07)', async () => {
@@ -186,13 +186,14 @@ test('SIGN_IN_STUDIO_MCP_OFF_NEEDS_OPEN_STUDIO: the alert shows only while a Stu
   await s.watch.running.get('agent');
   assert.equal(s.watch.problem('agent'), null);
   assert.equal(s.watch.alertOf('agent'), null);
-  // A machine whose Studios can't be listed shows no alert (nothing says a Studio is open there).
-  const u = await watchWorld({ playtest: [] });
+  // A machine whose Studios can't be listed: its account is unknown, so no alert, no account and nothing turned on.
+  const u = await watchWorld();
   u.mac.account = { userId: '43', settings: { 43: OFF } };
   u.mac.listStudioProcesses = undefined;
-  const st = await u.watch.check('agent', { maxAgeMs: 0 });
-  assert.equal(st.problem !== null, true, 'the setting is still known to be off');
+  await u.watch.check('agent', { maxAgeMs: 0 });
   assert.equal(u.watch.problem('agent'), null);
+  assert.equal(u.watch.summaryOf('agent'), null, 'no account shown');
+  assert.equal(u.mac.settingsWrites.length, 0, 'never written for an account it cannot place');
 });
 
 test('SIGN_IN_STUDIO_MCP_TURN_ON_PER_HOUR: when something keeps turning it off, the gateway stops writing and raises the alert', async () => {

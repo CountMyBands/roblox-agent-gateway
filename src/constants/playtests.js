@@ -786,13 +786,6 @@ export const PLAYTESTS_SCRIPTED_OVERRIDES_MARK_ATTRIBUTE = '__RAGOverrides';
 export const PLAYTESTS_SCRIPTED_OVERRIDES_APPLIED_ATTRIBUTE = '__RAGOverridesApplied';
 /** Attribute where the wrapped module, required in Edit, leaves why a key could not be set. Applies to: run_playtest */
 export const PLAYTESTS_SCRIPTED_OVERRIDES_ERROR_ATTRIBUTE = '__RAGOverridesError';
-/**
- * Most keys one run's overrides may set.
- *
- * Why: a dry flip sets one switch or a handful; hundreds would be a settings file of their own.
- * Applies to: run_playtest
- */
-export const PLAYTESTS_SCRIPTED_OVERRIDES_MAX_KEYS = 50;
 
 /**
  * Reading console errors, time limit (ms).

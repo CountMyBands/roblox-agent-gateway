@@ -72,12 +72,16 @@ test('add_machine adds a Mac over SSH and remove_machine takes it out again; the
     assert.equal(text(hub), MACHINES_REMOVE_NOT_HUB_TEXT);
     assert.ok(g.gw.backends.has('win'));
 
+    g.gw.store.set({ by: 'test', rule: 'machines.label', scope: 'machine', target: id, value: 'Old Mac' });
     const removed = await g.call('remove_machine', { intent: 'test', machine: id });
     assert.ok(!removed.isError, text(removed));
     assert.equal(g.gw.backends.has(id), false);
+    assert.deepEqual(JSON.parse(text(removed)).settingsDeleted, ['machines.label'], 'its settings go with it (the user, 2026-12-08)');
+    assert.deepEqual(g.gw.store.data.values.machines?.[id] ?? {}, {}, 'nothing left to come back for a machine added again under that id');
+    assert.ok(g.gw.store.history().some((/** @type {*} */ c) => c.rule === 'machines.label' && c.target === id && c.from === 'Old Mac' && !('to' in c) && c.by === 'remove_machine'), 'the deletion is in the settings history');
     assert.deepEqual(JSON.parse(fs.readFileSync(g.machinesFile, 'utf8')).machines.map((/** @type {*} */ m) => m.id), ['win']);
     const d = (await g.activity()).filter((/** @type {*} */ e) => e.kind === 'decision' && e.constant === 'machines.MACHINES_REMOVE');
-    assert.ok(d.some((/** @type {*} */ e) => e.summary.startsWith(`Removed '${id}'`)));
+    assert.ok(d.some((/** @type {*} */ e) => e.summary.startsWith(`Removed '${id}'`) && /Deleted its 1 setting\(s\): machines\.label/.test(e.summary)));
   } finally { await g.close(); }
 });
 

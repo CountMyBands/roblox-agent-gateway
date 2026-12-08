@@ -30,14 +30,14 @@ import { signedOutMessage } from '../signIn/scan.js';
 import {
   TEST_COPIES_CLOSE_MATCHES_PID_AND_FILE, TEST_COPIES_DELETE_ON_CLOSE, TEST_COPIES_DOWNLOAD_ERROR_CHARS, TEST_COPIES_DOWNLOAD_MIN_BYTES,
   TEST_COPIES_DOWNLOAD_SHARE_CONCURRENT, TEST_COPIES_DOWNLOAD_TIMEOUT_MS, TEST_COPIES_DOWNLOAD_URL_COOKIE, TEST_COPIES_DOWNLOAD_URL_OPEN_CLOUD,
-  TEST_COPIES_DOWNLOAD_VIA, TEST_COPIES_DOWNLOAD_VIA_TEXT, TEST_COPIES_FILE_ENDING, TEST_COPIES_FILE_SLUG_MAX_CHARS, TEST_COPIES_FRESH_DOWNLOAD_AFTER_SAVE, TEST_COPIES_GIT_STATE_TIMEOUT_MS, TEST_COPIES_WARN_STALE_CODE, TEST_COPIES_STALE_SOURCE_TEXT,
+  TEST_COPIES_DOWNLOAD_VIA, TEST_COPIES_DOWNLOAD_VIA_TEXT, TEST_COPIES_FILE_ENDING, TEST_COPIES_FILE_SLUG_MAX_CHARS, TEST_COPIES_GIT_STATE_TIMEOUT_MS, TEST_COPIES_WARN_STALE_CODE, TEST_COPIES_STALE_SOURCE_TEXT,
   TEST_COPIES_ROJO_SYNC, TEST_COPIES_ROJO_SYNC_EVERY_COPY, TEST_COPIES_ROJO_SYNC_FAILED_TEXT, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS,
   TEST_COPIES_KEEP_ON_HUB, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS, TEST_COPIES_MERGE_REPO_ALLOWED, TEST_COPIES_MERGE_REPO_ALLOWED_TEXT,
   TEST_COPIES_NAME_RESERVE_MS, TEST_COPIES_NEVER_CLOSE_ACTIVE, TEST_COPIES_NEXT_STEP_TEXT, TEST_COPIES_OPEN_FAILED_PLAIN, TEST_COPIES_OPEN_FAILED_TEXT, TEST_COPIES_PLACE_FILE_HUB_ONLY,
-  TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, TEST_COPIES_REUSE_SNAPSHOT_SECONDS, TEST_COPIES_SPARE_STARTING_WINDOWS, TEST_COPIES_STRAY_CLOSE_MINUTES,
+  TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, TEST_COPIES_SPARE_STARTING_WINDOWS, TEST_COPIES_STRAY_CLOSE_MINUTES,
   TEST_COPIES_STRAY_MIN_AGE_MINUTES, TEST_COPIES_STRAY_SWEEP_EVERY, TEST_COPIES_SWEEP_ONLY_LISTED_MACHINES, TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES,
   TEST_COPIES_ROOM_POLL_MS, TEST_COPIES_ROOM_WAIT_MS, TEST_COPIES_ROOM_WAIT_TEXT, TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED, TEST_COPIES_ROOM_QUEUE_TEXT, TEST_COPIES_PICK_SIGN_IN_WAIT_MS,
-  TEST_COPIES_SAVE_ONLY_STATUSES, TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_MODERATED_TEXT, TEST_COPIES_DOWNLOAD_HELD_TEXT, TEST_COPIES_DOWNLOAD_NOTHING_TEXT, TEST_COPIES_BUILT_KEEP_MINUTES,
+  TEST_COPIES_SAVE_ONLY_STATUSES, TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_MODERATED_TEXT, TEST_COPIES_DOWNLOAD_HELD_TEXT, TEST_COPIES_DOWNLOAD_NOTHING_TEXT,
   TEST_COPIES_FLAG_UNPLAYED, TEST_COPIES_ONLY_PROJECT_PLACES, TEST_COPIES_ONLY_PROJECT_PLACES_TEXT, TEST_COPIES_PLACE_FILE_MATCHES_PROJECT, TEST_COPIES_PLACE_FILE_MATCHES_PROJECT_TEXT,
   TEST_COPIES_UNPLAYED_TEXT, TEST_COPIES_REFERENCE_COPIES, TEST_COPIES_COUNT_PLAY_PROCESSES,
 } from '../../constants/testCopies.js';
@@ -155,7 +155,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   const fetchImpl = deps.fetch ?? fetch;
   const gitState = deps.gitState ?? defaultGitState;
   const sleep = deps.sleep ?? realSleep;
-  /** @type {Map<number, Promise<{file: string, reused: boolean, via?: string}>>} one download per place at a time */
+  /** @type {Map<number, Promise<{file: string, via?: string}>>} one download per place at a time */
   const downloads = new Map();
   /** @type {Map<string, number>} copy file names handed out recently → when */
   const naming = new Map();
@@ -267,10 +267,13 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     throw new Error(fill(TEST_COPIES_DOWNLOAD_VIA_TEXT, { placeId, tried }));
   }
 
-  /** @param {number} placeId @param {number} reuseSeconds */
-  async function snapshot(placeId, reuseSeconds) {
+  /**
+   * The place's latest saved version, downloaded now: an earlier download is never reused. Only copies asked
+   * for while this download runs share it (TEST_COPIES_DOWNLOAD_SHARE_CONCURRENT).
+   * @param {number} placeId
+   */
+  async function snapshot(placeId) {
     const file = path.join(snapshotDir, `${placeId}.rbxl`);
-    try { if (reuseSeconds > 0 && (now() - fs.statSync(file).mtimeMs) / SECOND <= reuseSeconds) return { file, reused: true }; } catch { /* no snapshot yet */ }
     let pending = TEST_COPIES_DOWNLOAD_SHARE_CONCURRENT ? downloads.get(placeId) : undefined;
     if (!pending) {
       pending = (async () => {
@@ -279,10 +282,11 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         await fs.promises.mkdir(snapshotDir, { recursive: true });
         await fs.promises.writeFile(`${file}.tmp`, bytes);
         await fs.promises.rename(`${file}.tmp`, file);
+        hashes.delete(file); // new bytes, even when their time and size match the last download's
         const t = new Date(now());
         await fs.promises.utimes(file, t, t);
         activity.event({ type: 'test-copy', message: `downloaded place ${placeId} (${bytes.length} bytes, ${via})` });
-        return { file, reused: false, via };
+        return { file, via };
       })().finally(() => downloads.delete(placeId));
       downloads.set(placeId, pending);
     }
@@ -333,9 +337,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   }
 
   // The snapshot, copied to its own file on the hub: that is the test copy.
-  /** @param {Project} project @param {{placeId: number|null, placeFile: string|null, reuseSeconds: number, reference?: string|null}} o reference: a reference copy's name, which names its file */
-  async function build(project, { placeId, placeFile, reuseSeconds, reference = null }) {
-    const source = placeFile ? { file: placeFile, reused: true, via: 'file' } : await snapshot(/** @type {number} */ (placeId), reuseSeconds);
+  /** @param {Project} project @param {{placeId: number|null, placeFile: string|null, reference?: string|null}} o reference: a reference copy's name, which names its file */
+  async function build(project, { placeId, placeFile, reference = null }) {
+    const source = placeFile ? { file: placeFile, via: 'file' } : await snapshot(/** @type {number} */ (placeId));
     // Copies opened in the same second must not share a file. A number before
     // the stamp keeps them recognisable (TEST_COPIES_RECOGNISE_PATTERN).
     const t = now();
@@ -413,7 +417,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
 
   /**
    * What a fresh copy of the project would be made from right now, by the same steps open() takes (the hub's Studios of
-   * the place saved first, then the place's latest saved version, downloaded again after a save): its sha256 hash. A copy
+   * the place saved first, then the place's latest saved version, downloaded now): its sha256 hash. A copy
    * made from the same bytes holds the same place (run_playtest's warm copies, PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY).
    * unsure: a hub Studio could not be saved, so the place may lag what Rojo synced.
    * @param {string} projectRef
@@ -428,9 +432,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       /** @type {{target_studio_id?: string, status: string, error?: string}[]} */
       let saved;
       try { saved = await saveLatest(/** @type {number} */ (placeId), found.project.id); } catch (e) { saved = [{ status: 'Failed', error: errText(e) }]; }
-      const reuseSeconds = TEST_COPIES_FRESH_DOWNLOAD_AFTER_SAVE && saved.some((s) => s.status === 'Saved') ? 0 : TEST_COPIES_REUSE_SNAPSHOT_SECONDS;
       const notSaved = saved.find((s) => !['Saved', 'NotNeeded'].includes(s.status));
-      const snap = await snapshot(/** @type {number} */ (placeId), reuseSeconds);
+      const snap = await snapshot(/** @type {number} */ (placeId));
       return { ok: true, sha256: await hashOf(snap.file), ...(notSaved ? { unsure: `${notSaved.target_studio_id ?? 'a hub Studio'} could not be saved first (${notSaved.status}${notSaved.error ? `: ${notSaved.error}` : ''})` } : {}) };
     } catch (e) {
       return { ok: false, error: errText(e) };
@@ -754,7 +757,6 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         });
       }
     }
-    let reuseSeconds = Number.isFinite(Number(args.reuse_snapshot_seconds)) && args.reuse_snapshot_seconds !== null ? Math.max(0, Number(args.reuse_snapshot_seconds)) : TEST_COPIES_REUSE_SNAPSHOT_SECONDS;
     if (args.merge_repo === true && !TEST_COPIES_MERGE_REPO_ALLOWED) return refuse({ constant: 'testCopies.TEST_COPIES_MERGE_REPO_ALLOWED', summary: 'Refused merge_repo: the gateway no longer runs Lune', agentText: TEST_COPIES_MERGE_REPO_ALLOWED_TEXT });
 
     const started = now();
@@ -762,7 +764,6 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     let saved = null;
     if (placeId) { // TEST_COPIES_SAVE_HUB_STUDIOS_FIRST
       try { saved = await saveLatest(placeId, project.id); } catch (e) { saved = [{ status: 'Failed', error: errText(e) }]; }
-      if (TEST_COPIES_FRESH_DOWNLOAD_AFTER_SAVE && saved.some((s) => s.status === 'Saved')) reuseSeconds = 0;
     }
     // TEST_COPIES_WARN_STALE_CODE: is the project's Rojo sync live in a hub Studio of the place just saved?
     /** @type {string|null} */
@@ -773,7 +774,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     }
     /** @type {Awaited<ReturnType<typeof build>>} */
     let copy;
-    try { copy = await build(project, { placeId, placeFile, reuseSeconds, reference }); } catch (e) {
+    try { copy = await build(project, { placeId, placeFile, reference }); } catch (e) {
       return { ok: false, stage: 'build', error: errText(e), project: project.name };
     }
     // TEST_COPIES_STALE_SOURCE_TEXT: which saved place this stale copy is, by when its bytes were first downloaded.
@@ -814,7 +815,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       purpose,
       ...(reference ? { kind: 'reference', reference } : {}),
       project: { id: project.id, name: project.name },
-      snapshot: { ...(placeFile ? { file: placeFile } : { place_id: placeId, downloaded: !copy.source.reused, ...(copy.source.via ? { via: copy.source.via } : {}) }), sha256: await hashOf(copy.file) },
+      snapshot: { ...(placeFile ? { file: placeFile } : { place_id: placeId, downloaded: true, ...(copy.source.via ? { via: copy.source.via } : {}) }), sha256: await hashOf(copy.file) },
       ...(git ? { repo: git } : {}),
       code: 'the saved place as is: the code Rojo had synced into it when it was saved',
       ...(saved ? { saved } : {}),
@@ -1156,8 +1157,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    * launch record is gone (pruned, or the launch never started) once they
    * are no longer being made: they would otherwise show 'starting' and hold
    * a slot for good. A copy built with open: false and never opened is not a
-   * test copy on any list (TEST_COPIES_BUILT_KEEP_MINUTES) unless built: true;
-   * once opened (open_place on its file) it follows its launch like the rest.
+   * test copy on any list unless built: true, and its record lasts as long as
+   * its file (TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS); once opened (open_place
+   * on its file) it follows its launch like the rest.
    * @param {{built?: boolean}} [o]
    * @returns {ListedCopy[]}
    */
@@ -1169,8 +1171,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     for (const [key, r] of registry) {
       const launch = launcher.stateOf(r.machine, r.file);
       const ended = launch ? ['closed', 'failed', 'open_without_mcp'].includes(launch.outcome) : r.opened && !making(r);
-      // A copy built with open: false leaves after TEST_COPIES_BUILT_KEEP_MINUTES (never while it is being opened, nor once open_place opened its file).
-      const stale = !r.opened && !launch && !making(r) && t - Date.parse(r.openedAt) > Math.min(TEST_COPIES_BUILT_KEEP_MINUTES * MINUTE, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS * DAY);
+      // A copy built with open: false leaves with its file, cleared from the machine's copy folder after
+      // TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS (never while it is being opened, nor once open_place opened its file).
+      const stale = !r.opened && !launch && !making(r) && t - Date.parse(r.openedAt) > TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS * DAY;
       if (ended || stale) { registry.delete(key); changed = true; continue; }
       const target = launch?.outcome === 'connected' ? launch.targetStudioId ?? r.target : r.target;
       const state = !r.opened && !launch ? 'built' : target && launch?.outcome === 'connected' ? 'open' : 'starting';

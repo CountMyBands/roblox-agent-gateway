@@ -146,6 +146,8 @@ test('/api/uploads says who is looking: the hub may approve, a device only with 
     assert.equal(hub.status, 200);
     assert.deepEqual(hub.body.you, { hub: true, device: null, canApprove: true });
     assert.ok(Array.isArray(hub.body.pending) && Array.isArray(hub.body.history));
+    const counting = await g.api('GET', '/uploads?history=0');
+    assert.deepEqual([counting.status, counting.body.history], [200, []], "the app shell's poll asks for no history, only what waits");
     const token = (await g.api('POST', '/devices/agent/tokens')).body.token;
     const before = await g.api('GET', '/uploads', undefined, { as: token });
     assert.equal(before.status, 200, 'a device may read the queue');

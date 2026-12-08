@@ -63,15 +63,16 @@ export function logStartedAt(name) {
 
 /**
  * SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO: whether the account in this log is the one a Studio open now runs as. No
- * Studio open: false. Unknown (no process list, no ages, a log name without a time): true, as before the rule.
+ * Studio open: false. Can't tell (no process list, no ages, a log name without a time): false too, so the account is
+ * unknown rather than the newest log's, which may be months old.
  * @param {{name: string|null, processes: {age: number|null}[]|null, now: number}} o @returns {boolean}
  */
 export function accountIsLive({ name, processes, now }) {
-  if (!SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO || processes === null) return true;
-  if (!processes.length) return false;
+  if (!SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO) return true;
+  if (processes === null || !processes.length) return false;
   const ages = processes.map((p) => p.age).filter((a) => typeof a === 'number' && Number.isFinite(a));
   const began = logStartedAt(name);
-  if (!ages.length || began === null) return true;
+  if (!ages.length || began === null) return false;
   const oldestStart = now - Math.max(...ages) * SECOND_MS;
   return began >= oldestStart - SIGN_IN_ACCOUNT_LOG_SLACK_MS;
 }

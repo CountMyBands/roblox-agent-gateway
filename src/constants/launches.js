@@ -1045,15 +1045,6 @@ export const STUDIO_PUBLISH_KEY_CHECK_URL = 'https://apis.roblox.com/api-keys/v1
 export const STUDIO_PUBLISH_SCOPE = Object.freeze({ name: 'universe-places', operation: 'write' });
 
 /**
- * How long a key's answer to "may it publish?" is kept (ms).
- *
- * Why: The panel asks each time a window is opened in it; a key's permissions rarely change, and five minutes lets a newly added permission show soon.
- * v2: none: v2 could not publish
- * Applies to: GET /api/studio-action/check
- */
-export const STUDIO_PUBLISH_KEY_CHECK_CACHE_MS = 5 * 60_000;
-
-/**
  * Longest wait for each Open Cloud call while publishing (ms).
  *
  * Why: A place file can be tens of MB; two minutes covers the upload on a slow line without leaving the button spinning forever.

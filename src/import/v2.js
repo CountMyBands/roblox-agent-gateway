@@ -127,7 +127,7 @@ const HEALTH = {
 /** @type {Table} */
 const TEST_COPIES = {
   keep: 'testCopies.TEST_COPIES_KEEP_ON_HUB',
-  reuseSnapshotSeconds: 'testCopies.TEST_COPIES_REUSE_SNAPSHOT_SECONDS',
+  reuseSnapshotSeconds: { skip: 'a place download is never reused: every copy downloads the place again (the user, 2026-12-08)' },
   idleCloseMinutes: 'testCopies.idleCloseMinutes',
   strayCloseMinutes: 'testCopies.TEST_COPIES_STRAY_CLOSE_MINUTES',
   orphanMinAgeMinutes: 'testCopies.TEST_COPIES_STRAY_MIN_AGE_MINUTES',

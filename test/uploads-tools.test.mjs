@@ -4,10 +4,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeUploads, addAccount, writePng, writeWav, fakeProvider, fakeRoblox, verdictsByLabel, TARGET, MODEL } from './uploads-fakes.mjs';
-import { UPLOADS_TEXT_ANIMATIONS_NO_APPROVAL, UPLOADS_SCREENED_OUT_PREFIX } from '../src/constants/uploads.js';
+import { UPLOADS_MONETIZATION_EXISTING_NAME_PAGE_SIZE, UPLOADS_TEXT_ANIMATIONS_NO_APPROVAL, UPLOADS_SCREENED_OUT_PREFIX } from '../src/constants/uploads.js';
+import { createRobloxClient } from '../src/features/uploads/roblox.js';
 
 const images = (dir, ...names) => names.map((n) => ({ file: writePng(dir, n) }));
 
@@ -163,7 +165,8 @@ test('every image flagged: the whole request is declined with each item\'s reaso
   assert.equal(r.data.state, 'denied');
   assert.equal(r.data.decided_by, 'screening');
   assert.deepEqual(r.data.items.map((i) => i.error), ['screening: shows something bad', 'screening: shows something bad']);
-  assert.match(r.data.note, /^Nothing was sent to Roblox\. .*Fix it yourself: edit each declined item/);
+  assert.match(r.data.note, /^Nothing was sent to Roblox\. .*Stop here: do not upload these items again on your own.*ask what they want/);
+  assert.doesNotMatch(r.data.note, /without asking|yourself in a new request/, 'a decline never tells the agent to resubmit on its own (the user, 2026-12-08)');
   assert.equal(all.roblox.calls.filter((c) => c.path === '/assets/v1/assets').length, 0);
 });
 
@@ -544,4 +547,55 @@ test('icons and pass edits are separate: a pass with an icon waits, a price chan
   await addAccount(edits);
   const plain = await edits.call('upload_game_passes', { target_studio_id: TARGET, game_passes: [{ name: 'VIP', price: 10 }], model: MODEL });
   assert.equal(plain.data.state, 'pending', 'no icon: a pass edit, waits with pass edits off');
+});
+
+test('the duplicate-name check reads every page of passes and products, not only the first (no total cap)', async () => {
+  const SIZE = UPLOADS_MONETIZATION_EXISTING_NAME_PAGE_SIZE;
+  const passes = Array.from({ length: SIZE * 2 + 5 }, (_, i) => ({ id: i + 1, name: `Pass ${i + 1}` }));
+  const products = Array.from({ length: SIZE + 3 }, (_, i) => ({ productId: i + 1, name: `Product ${i + 1}` }));
+  /** @type {string[]} */
+  const asked = [];
+  const json = (/** @type {*} */ body) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  const fetch = async (/** @type {*} */ url) => {
+    const u = new URL(String(url));
+    asked.push(u.pathname + u.search);
+    if (u.host === 'games.roblox.com') {
+      const at = Number(u.searchParams.get('cursor') ?? 0);
+      const next = at + SIZE < passes.length ? String(at + SIZE) : null;
+      return json({ data: passes.slice(at, at + SIZE), nextPageCursor: next });
+    }
+    // Products by page number (no token), the last page short.
+    const n = Number(u.searchParams.get('pageNumber'));
+    return json({ developerProducts: products.slice((n - 1) * SIZE, n * SIZE) });
+  };
+  const roblox = createRobloxClient({ fetch: /** @type {*} */ (fetch) });
+  const gotPasses = await roblox.listGamePasses(7);
+  assert.equal(gotPasses.length, passes.length);
+  assert.equal(gotPasses.at(-1).name, `Pass ${passes.length}`);
+  assert.equal(asked.filter((a) => a.includes('game-passes')).length, 3);
+  const gotProducts = await roblox.listDeveloperProducts('KEY', 7);
+  assert.deepEqual(gotProducts.map((p) => p.productId), products.map((p) => p.productId));
+
+  // A server that ignores paging (the same page every time) or repeats a cursor never loops.
+  const stuck = createRobloxClient({ fetch: /** @type {*} */ (async (/** @type {*} */ url) => (String(url).includes('games.roblox.com')
+    ? json({ data: passes.slice(0, SIZE), nextPageCursor: 'same' })
+    : json({ developerProducts: products.slice(0, SIZE) }))) });
+  assert.equal((await stuck.listGamePasses(7)).length, SIZE);
+  assert.equal((await stuck.listDeveloperProducts('KEY', 7)).length, SIZE);
+});
+
+test('the dashboard gets every kept request in History (no 80-row cut); list({history: 0}) leaves history out for callers that only count', async () => {
+  // 85 decided requests already kept (more than the 80 the dashboard used to get).
+  const N = 85;
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-uploads-'));
+  fs.mkdirSync(path.join(dataDir, 'uploads'), { recursive: true });
+  const items = Array.from({ length: N }, (_, i) => ({ id: i + 1, tool: 'upload_images', state: 'cancelled', createdAt: new Date(Date.UTC(2026, 11, 1, 0, i)).toISOString(), files: [], items: [] }));
+  fs.writeFileSync(path.join(dataDir, 'uploads', 'requests.json'), JSON.stringify({ nextId: N + 1, items }));
+  const u = await makeUploads({ dataDir });
+  const all = u.feature.api.list();
+  assert.equal(all.history.length, N);
+  assert.equal(all.history[0].id, N, 'newest first');
+  assert.deepEqual(u.feature.api.list({ history: 0 }).history, []);
+  assert.equal(u.feature.api.list({ history: 3 }).history.length, 3);
+  assert.equal((await u.feature.api.listWithSigners()).history.length, N);
 });

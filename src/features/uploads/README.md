@@ -68,7 +68,7 @@ Every refusal throws a `RuleRefusal` whose `decision` names the rule or constant
 
 | Call | Returns |
 |---|---|
-| `list()` | `{pending, history, needsYou, locked, forcedLock, screening}`: pending oldest first, the last `UPLOADS_HISTORY_DASHBOARD_ROWS` decided newest first, the icon-badge count, the lock state, and whether the screening program is there. Copies, safe to send. |
+| `list()` | `{pending, history, needsYou, locked, forcedLock, screening}`: pending oldest first, every kept decided request newest first (`list({history: n})`: only the n newest), the icon-badge count, the lock state, and whether the screening program is there. Copies, safe to send. |
 | `get(id)` | one request (a copy), or null |
 | `needsYouCount()` | requests waiting on a person: pending, not still being screened, not about to approve themselves |
 | `busy()` | uploads under way (a restart waits for these) |
@@ -88,7 +88,7 @@ There is no reveal: v2's eye icon is gone (rebuild plan §3.3, `ACCOUNTS_SECRETS
 
 Settings: `uploads.locked`, `uploads.autoUpload.<type>` (one per asset type: images, icons, audio, video, meshes, models, animations, passEdits; on = goes up without asking), `screening.enabled`, `screening.engine`, `screening.model`, `screening.fallbackEngine`, `screening.fallbackModel`, `screening.effort`, `uploads.approvalExpiryHours` (undecided requests expire), `uploads.monetization.createOnSale`, `uploads.badges.createActive`, `uploads.attribution` (the line added to descriptions; empty: none), `uploads.altKey.grantUse` (approving another account's upload grants the game Use), `devices.canApprove` (read only).
 
-Fixed in code (`src/constants/`): `UPLOADS_NOTIFY_SOUND`, `UPLOADS_NOTIFY_BRING_TO_FRONT`, `UPLOADS_AUTO_DECIDE_DECLINE_VIOLATIONS`, `UPLOADS_AUTO_DECIDE_SPLIT_VIOLATIONS`, `UPLOADS_AUTO_DECIDE_CAUTION`, `UPLOADS_LEDGER_DUPLICATE_CONTENT`, `UPLOADS_IMAGES_BLEED_ALPHA`, `UPLOADS_ON_DECLINE_AGENT_ACTION`, `SCREENING_FALLBACK_ON`, `SCREENING_ON_ERROR`, `SCREENING_PROMPT`, `SECRETS_STORE`, `ACCOUNTS_COOKIE_ALLOWED`. Every automatic approval, decline, skip, expiry and refusal is a Decision in Activity.
+Fixed in code (`src/constants/`): `UPLOADS_NOTIFY_SOUND`, `UPLOADS_NOTIFY_BRING_TO_FRONT`, `UPLOADS_AUTO_DECIDE_DECLINE_VIOLATIONS`, `UPLOADS_AUTO_DECIDE_SPLIT_VIOLATIONS`, `UPLOADS_AUTO_DECIDE_CAUTION`, `UPLOADS_LEDGER_DUPLICATE_CONTENT`, `UPLOADS_IMAGES_BLEED_ALPHA`, `UPLOADS_TEXT_ON_DECLINE`, `SCREENING_FALLBACK_ON`, `SCREENING_ON_ERROR`, `SCREENING_PROMPT`, `SECRETS_STORE`, `ACCOUNTS_COOKIE_ALLOWED`. Every automatic approval, decline, skip, expiry and refusal is a Decision in Activity.
 
 ## Screening providers
 

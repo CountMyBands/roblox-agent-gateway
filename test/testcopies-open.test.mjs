@@ -13,7 +13,7 @@ import { createFeature as createSignIn } from '../src/features/signIn/index.js';
 import { createFeature as createTestCopies } from '../src/features/testCopies/index.js';
 import { parseProjectJson } from '../src/features/testCopies/project.js';
 import { isTestCopyFile } from '../src/machines/placeHost.js';
-import { TEST_COPIES_BUILT_KEEP_MINUTES, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS } from '../src/constants/testCopies.js';
+import { TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS } from '../src/constants/testCopies.js';
 
 const PLACE = 555;
 const AGENT_ALLOWED = { machines: { agent: { 'playtests.allowed': true } } };
@@ -112,20 +112,21 @@ test('purpose: an explicit purpose wins over the intent; none gives null; it sur
   assert.deepEqual(again.copies.list().map((c) => c.purpose), ['Edge cleanup verify', null]);
 });
 
-test('copies made in the same second get distinct files; a fresh download is reused within the window unless a save happened', async () => {
-  const s = await setup();
+test('copies made in the same second get distinct files, and each one downloads the place again (never a download from moments ago)', async () => {
+  let downloads = 0;
+  const roblox = fakeRoblox();
+  const fetch = async (/** @type {*} */ url, /** @type {*} */ init) => { if (String(url).startsWith('https://cdn.test/place/')) downloads += 1; return roblox.fetch(url, init); };
+  const s = await setup({ deps: { fetch } });
   const a = await s.open({ project: 'harbor', open: false });
   const b = await s.open({ project: 'harbor', open: false });
   assert.notEqual(a.file, b.file);
   assert.match(b.file, /hollow-game-2-\d{8}-\d{6}\.v3\.rbxl$/);
-  assert.equal(b.snapshot.downloaded, false, 'reused the download from moments ago');
-  s.studios.add('win', { id: 'main', name: 'Hollow Game (placeId: 555)', placeId: PLACE });
-  const c = await s.open({ project: 'harbor', open: false });
-  assert.equal(c.snapshot.downloaded, true, 'a new save makes the earlier download stale');
-  assert.match(c.next, /Open it with open_place/);
+  assert.equal(b.snapshot.downloaded, true);
+  assert.equal(downloads, 2, 'the second copy fetched the place again, one second later');
+  assert.match(b.next, /Open it with open_place/);
 });
 
-test('TEST_COPIES_BUILT_KEEP_MINUTES: a copy built with open: false is never listed or counted as a test copy, and is forgotten after a while unless opened', async () => {
+test('a copy built with open: false is never listed or counted as a test copy until open_place opens its file', async () => {
   const s = await setup();
   const built = await s.open({ project: 'harbor', purpose: 'JB download check', open: false });
   assert.equal(built.ok, true);
@@ -137,10 +138,9 @@ test('TEST_COPIES_BUILT_KEEP_MINUTES: a copy built with open: false is never lis
   assert.equal(opened.status, 'connected', JSON.stringify(opened));
   assert.deepEqual(s.tc.copies.list().map((c) => [c.purpose, c.state]), [['JB download check', 'open']]);
   assert.equal(s.tc.copies.openCount(built.machine), 1);
-  // Another one never opened is forgotten after TEST_COPIES_BUILT_KEEP_MINUTES.
+  // Another one never opened stays known (off the list) while its file may still be on the machine.
   const left = await s.open({ project: 'harbor', purpose: 'left built', open: false });
-  s.clock.advance(TEST_COPIES_BUILT_KEEP_MINUTES * 60 * 1000 + 1000);
-  assert.equal(s.tc.copies.list({ built: true }).some((c) => c.file === left.file), false);
+  assert.equal(s.tc.copies.list({ built: true }).some((c) => c.file === left.file), true);
   assert.deepEqual(s.tc.copies.list().map((c) => c.purpose), ['JB download check']);
 });
 
@@ -163,7 +163,7 @@ test("a copy whose project's Rojo sync is down says it may have old code (TEST_C
   assert.equal(down.stale_source, true, 'a flag an agent can check, not only words');
   // TEST_COPIES_STALE_SOURCE_TEXT: which saved place it is, by when these bytes were first downloaded.
   assert.match(down.warning, new RegExp(`It is built from place ${PLACE} as last saved on Roblox: every download since \\d\\d:\\d\\d:\\d\\dZ has been this same file\\.`));
-  const again = await s.open({ project: 'harbor', open: false, reuse_snapshot_seconds: 0 });
+  const again = await s.open({ project: 'harbor', open: false });
   const since = (/** @type {string} */ text) => /since (\d\d:\d\d:\d\dZ) has been/.exec(text)?.[1];
   assert.equal(since(again.warning), since(down.warning), 'the same bytes downloaded again keep their first time');
   answer = null;
@@ -254,7 +254,7 @@ test('TEST_COPIES_DOWNLOAD_FALLBACK_KEYS: a place key Roblox refuses as moderate
   assert.deepEqual(noted, ['k-prompts'], 'the moderated key was held');
   // Next time the held key is not tried at all.
   roblox.calls.length = 0;
-  const again = await s.open({ project: 'harbor', open: false, reuse_snapshot_seconds: 0 });
+  const again = await s.open({ project: 'harbor', open: false });
   assert.equal(again.ok, true, JSON.stringify(again));
   assert.deepEqual(roblox.calls.filter((c) => c.url.includes('asset-delivery-api')).map((c) => c.key), ['BANDS']);
 });
@@ -586,7 +586,7 @@ test('an open_test_copy waiting on a full machine asks run_playtest to close a w
   assert.ok(s.hosts.get('agent').launches[0].at - t0 <= 5_000, 'opened at the next look, not after a minute');
 });
 
-test('placeState: what a fresh copy would be made from now (save first, download after a save), the same hash as the copy made from it', async () => {
+test('placeState: what a fresh copy would be made from now (save first, then download), the same hash as the copy made from it', async () => {
   let version = 1;
   const roblox = fakeRoblox();
   // The place's latest saved version: its bytes change when version does.
@@ -602,10 +602,8 @@ test('placeState: what a fresh copy would be made from now (save first, download
   assert.deepEqual(same, { ok: true, sha256: r.snapshot.sha256 }, 'unchanged place: the same bytes');
   assert.equal(s.studios.saved.length, 2, 'the hub Studio is saved first, as for a copy');
 
-  // Nothing new saved: within TEST_COPIES_REUSE_SNAPSHOT_SECONDS the snapshot is reused, exactly as a fresh copy would be.
+  // Changed on Roblox moments later, with nothing saved here: the place is downloaded again, never an earlier download.
   version = 2;
-  assert.equal((await s.tc.copies.placeState('harbor')).sha256, r.snapshot.sha256);
-  s.clock.advance(61_000);
   const changed = await s.tc.copies.placeState('harbor');
   assert.equal(changed.ok, true);
   assert.notEqual(changed.sha256, r.snapshot.sha256, 'the place downloaded again: new bytes mean a changed place');
@@ -788,16 +786,24 @@ test("the user's Restart on a copy keeps its file and purpose (even with edits);
   assert.deepEqual(s.tc.copies.list(), [], 'closed and gone from the list');
 });
 
-test('TEST_COPIES_BUILT_KEEP_MINUTES: a copy built with open: false (never opened) leaves the list after a few minutes, not days', async () => {
+test('a copy built with open: false stays a test copy with its purpose for as long as its file is kept (no shorter window), and leaves with the file', async () => {
   const s = await setup();
   const r = await s.open({ project: 'harbor', open: false, purpose: 'download check' });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.deepEqual(s.tc.copies.list({ built: true }).map((c) => [c.purpose, c.state]), [['download check', 'built']]);
   assert.deepEqual(s.tc.copies.list(), [], 'never on the list or Devices as a test copy');
-  s.clock.advance(9 * 60 * 1000);
-  assert.equal(s.tc.copies.list({ built: true }).length, 1, 'still known within the window (an agent may open it)');
+  assert.equal(s.tc.copies.openCount(r.machine), 0, 'holds no slot');
+  // An hour later, open_place on its file still opens it as that test copy.
+  s.clock.advance(60 * 60 * 1000);
+  const opened = await s.launch.launcher.open({ machine: r.machine, file: r.file }, { testCopy: true });
+  assert.equal(opened.status, 'connected', JSON.stringify(opened));
+  assert.deepEqual(s.tc.copies.list().map((c) => [c.purpose, c.state]), [['download check', 'open']]);
+  // One never opened leaves when the machine's copy folder clears its file.
+  const left = await s.open({ project: 'harbor', open: false, purpose: 'left built' });
+  s.clock.advance(TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS * 24 * 60 * 60 * 1000 - 60 * 1000);
+  assert.equal(s.tc.copies.list({ built: true }).some((c) => c.file === left.file), true, 'its file may still be there');
   s.clock.advance(2 * 60 * 1000);
-  assert.deepEqual(s.tc.copies.list({ built: true }), [], 'forgotten');
+  assert.equal(s.tc.copies.list({ built: true }).some((c) => c.file === left.file), false, 'gone with its file');
 });
 
 test('TEST_COPIES_OPEN_FAILED_PLAIN: a copy that failed to open says so plainly and never points at another window', async () => {

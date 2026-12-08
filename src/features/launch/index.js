@@ -131,7 +131,7 @@ export function createFeature(ctx) {
   // The user's own Save / Restart / Stop buttons on a window (userActions.js, POST /api/studio-action).
   // Publish (publish.js): the active upload account's place key, and the test copies' download of a place's latest saved version.
   const publisher = deps.publisher !== undefined ? deps.publisher : deps.publishKey ? createPublisher({
-    fetch: deps.fetch ?? fetch, key: deps.publishKey, now,
+    fetch: deps.fetch ?? fetch, key: deps.publishKey,
     download: async (placeId) => {
       if (!testCopies?.downloadPlace) throw new Error('the test copies feature is not running');
       return testCopies.downloadPlace(placeId);

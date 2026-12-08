@@ -156,7 +156,7 @@ test('the three tools are declared with v2\'s names and schemas, none read-only,
     assert.deepEqual(Object.keys(byName.paste_instance.inputSchema.properties), ['target_studio_id', 'key', 'destination_parent', 'keep', 'check_only', 'discard']);
     assert.deepEqual(byName.insert_instance.inputSchema.required, ['target_studio_id', 'file_path']);
     assert.match(byName.insert_instance.inputSchema.properties.file_path.description, /C:\/models, .*art/);
-    assert.match(byName.paste_instance.inputSchema.properties.key.description, /Default: the latest pending copy/);
+    assert.match(byName.paste_instance.inputSchema.properties.key.description, /Required to paste/);
   } finally { await f.close(); }
 });
 
@@ -181,7 +181,7 @@ test('copy_instance/paste_instance relay opaque payloads over HTTP without expos
     assert.equal(destinationCheck.ok, true);
     assert.deepEqual(destinationCheck.pending, []);
 
-    // Copy -> paste (newest, no key).
+    // Copy -> paste with no key: refused, the waiting keys listed (the newest may be another agent's) -> paste by key.
     const copied = jsonText(await call('copy_instance', { target_studio_id: 'test:alpha', instance_paths: ['game.Workspace.House', 'game.ReplicatedStorage.Sword'] }));
     assert.equal(copied.ok, true, JSON.stringify(copied));
     assert.equal(copied.stage, 'copied');
@@ -190,7 +190,12 @@ test('copy_instance/paste_instance relay opaque payloads over HTTP without expos
     assert.equal(copied.count, 2);
     assert.equal(JSON.stringify(copied).includes('RBXM-PAYLOAD'), false, 'payload bytes never appear in a tool result');
     assert.equal(feature.statusForAgents().pending, 1);
-    const pasted = jsonText(await call('paste_instance', { target_studio_id: 'test:beta', destination_parent: 'game.ServerStorage' }));
+    const keyless = await call('paste_instance', { target_studio_id: 'test:beta', destination_parent: 'game.ServerStorage' });
+    assert.equal(keyless.isError, true);
+    assert.match(jsonText(keyless).error, /needs key.*Nothing was pasted/);
+    assert.deepEqual(jsonText(keyless).pending.map((/** @type {*} */ p) => p.key), [copied.key]);
+    assert.equal(feature.statusForAgents().pending, 1, 'still waiting');
+    const pasted = jsonText(await call('paste_instance', { target_studio_id: 'test:beta', key: copied.key, destination_parent: 'game.ServerStorage' }));
     assert.equal(pasted.ok, true, JSON.stringify(pasted));
     assert.equal(pasted.key, copied.key);
     assert.equal(pasted.bytes, copied.bytes);
@@ -199,9 +204,6 @@ test('copy_instance/paste_instance relay opaque payloads over HTTP without expos
     assert.equal(pasted.deletedFromGateway, true);
     assert.equal(JSON.stringify(pasted).includes('RBXM-PAYLOAD'), false);
     assert.equal(feature.summary().pending.length, 0);
-    const newest = f.decisions({ constant: 'transfer.TRANSFER_PASTE_NEWEST_WHEN_NO_KEY' });
-    assert.equal(newest.length, 1, 'picking the newest copy is a Decision');
-    assert.equal(newest[0].detail.key, copied.key);
 
     // Copy with label -> paste with keep -> paste again by key -> gone -> nothing left -> discard.
     const staged = jsonText(await call('copy_instance', { target_studio_id: 'test:alpha', instance_paths: ['game.Workspace.Tree'], label: 'tree' }));
@@ -469,7 +471,7 @@ test('G14: the transfer scripts are the gateway\'s own, not agent calls: no Hist
   try {
     const copied = jsonText(await f.call('copy_instance', { target_studio_id: 'test:alpha', instance_paths: ['game.Workspace.House'] }));
     assert.equal(copied.ok, true, JSON.stringify(copied));
-    const pasted = jsonText(await f.call('paste_instance', { target_studio_id: 'test:beta', destination_parent: 'game.ServerStorage' }));
+    const pasted = jsonText(await f.call('paste_instance', { target_studio_id: 'test:beta', key: copied.key, destination_parent: 'game.ServerStorage' }));
     assert.equal(pasted.ok, true, JSON.stringify(pasted));
     assert.ok(f.fake.runs.length >= 3, 'the scripts ran in Studio');
     assert.deepEqual(f.activity.list().filter((e) => e.type === 'call'), [], 'no agent call in History');
