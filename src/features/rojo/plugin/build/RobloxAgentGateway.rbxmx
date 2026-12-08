@@ -107580,6 +107580,12 @@ function App:swapPlugin(build: string)
 	if self.swapping or self.gatewayBusy or PluginHost.loader() == nil or PluginHost.failed() == build then
 		return
 	end
+	-- The build that runs already: swapping it in again changes nothing, and every swap loads a whole new copy of
+	-- the plugin that Studio keeps until it closes. Told so on every report (a gateway that kept asking, 2026-12-08),
+	-- a window swapped hundreds of times until the plugin ran out of memory and could no longer sync.
+	if PluginHost.build() == build then
+		return
+	end
 	local status = self.state.appStatus
 	if self.state.confirmMove ~= nil or status == AppStatus.Confirming or status == AppStatus.Connecting then
 		return
@@ -119641,6 +119647,12 @@ end
 function PluginHost.loader(): number?
 	local host = PluginHost.host
 	return if host and host.swap then host.loader else nil
+end
+
+-- The build running now (the installed one, or the last swapped in), or nil without a loader.
+function PluginHost.build(): string?
+	local host = PluginHost.host
+	return if host and host.build then host.build() else nil
 end
 
 -- The build this window could not swap in, or nil.

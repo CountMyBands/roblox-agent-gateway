@@ -28,6 +28,12 @@ function PluginHost.loader(): number?
 	return if host and host.swap then host.loader else nil
 end
 
+-- The build running now (the installed one, or the last swapped in), or nil without a loader.
+function PluginHost.build(): string?
+	local host = PluginHost.host
+	return if host and host.build then host.build() else nil
+end
+
 -- The build this window could not swap in, or nil.
 function PluginHost.failed(): string?
 	local host = PluginHost.host
