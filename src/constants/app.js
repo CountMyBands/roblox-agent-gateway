@@ -495,38 +495,6 @@ export const APP_WINDOW_QUIT_WHEN_CLOSED = false;
 export const APP_BADGE_ENABLED = true;
 
 /**
- * Notify when an upload needs approval.
- *
- * Why: A waiting upload holds up an agent; this is the one thing worth interrupting for (the taskbar button also flashes). Paired devices notify too, unless turned off on that machine.
- * Same for everyone: a waiting upload holds up an agent; machines that can approve are always told.
- * v2: electron/main.cjs:338-356; devices: electron/main.cjs:612-615 (was app.notify.approvalOnDevices)
- * Applies to: Approvals
- * Was the rule app.notify.approval (a setting until 2026-12-04).
- */
-export const APP_NOTIFY_APPROVAL = true;
-
-/**
- * Notify when a machine signs out.
- *
- * Why: A signed-out machine refuses every launch until someone signs in by hand, so the app shows a "Sign in needed" notification, tray item and badge.
- * Same for everyone: a signed-out machine refuses every launch until someone signs in, so it is always worth a notification.
- * v2: electron/main.cjs:404, 420-439 (signed-out badge beats pending approvals)
- * Applies to: tray, notifications
- * Was the rule app.notify.signIn (a setting until 2026-12-04).
- */
-export const APP_NOTIFY_SIGN_IN = true;
-
-/**
- * Notify when a device updates itself.
- *
- * Why: The app quits and restarts to install; the notification says why it vanished.
- * Same for everyone: the notification says why the app vanished.
- * v2: electron/main.cjs:772-774
- * Was the rule app.notify.updating (a setting until 2026-12-04).
- */
-export const APP_NOTIFY_UPDATING = true;
-
-/**
  * The app's own release repository: the default of the updates.repo setting, and where npm run release publishes.
  *
  * Why: Releases of this app are published there; a hub fetches from the updates.repo setting, which starts here.

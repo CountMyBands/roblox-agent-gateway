@@ -508,10 +508,11 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     }),
   });
 
-  // MACHINES_STALE_LINK_RESTART: a machine whose Studio updated under its link ("Client proxy is out of date") takes no
+  // machines.staleLinkRestart: a machine whose Studio updated under its link ("Client proxy is out of date") takes no
   // new test copies, and its link restarts by itself once no copy is in Play, no run_playtest copy and no Studio opening there.
   const staleLinks = new StaleLinks({
     backends: router.backends, activity, ...(deps.now ? { now: deps.now } : {}),
+    enabled: (machine) => rules.get('machines.staleLinkRestart', { machine }) !== false,
     busy: (machine) => {
       const on = `${machine}:`;
       const plays = Object.entries(playtests.playtests.summary() ?? {})

@@ -113,7 +113,7 @@ Add a machine's routes answer a refusal as one plain line the window shows as is
                alerts: [{ id: 'studioMcpOff'|'copiesNotConnecting', sev: 'crit', text, cause, since }],   // red: the user must act ([] when fine).
                                  // studioMcpOff: SIGN_IN_STUDIO_MCP_OFF (cause: why the gateway did not turn it on); copiesNotConnecting: TEST_COPIES_NOT_CONNECTING_AFTER (cause: the likely one)
                linkRefresh,      // {card, word, rest, since, waitingFor: [string]}|null: Studio updated under its link ("Client proxy is out of date"), which restarts by
-                                 // itself once nothing runs there (MACHINES_STALE_LINK_RESTART); grey, nothing for the user to do. null while fine or down
+                                 // itself once nothing runs there (machines.staleLinkRestart); grey, nothing for the user to do. null while fine or down
                health,           // Health|null (features/deviceHealth): its worst problem. reason 'mcpDisconnected' (the gateway can't reach it) | 'relayMisconfigured'
                                  // (the hub refused its app's device protocol; fix 'updateApp') | 'mcpOff' (Studio's MCP server off for the signed-in account; fix 'turnOnMcp') | 'copiesNotConnecting'
                projects: [{ key, name, rojo: [project], studios: [target_studio_id], testCopies: [{ target, purpose, state }] }] }],

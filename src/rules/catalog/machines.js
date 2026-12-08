@@ -55,4 +55,14 @@ export default [
     applies: 'machine-reconnect', level: 'advanced',
     v2: 'lib/place-hosts.js:358-365 (os key; local = process.platform; remote: .app/ or /Applications/ = mac, mcp.bat, %LOCALAPPDATA% or \\Roblox = windows)',
   }),
+  // Read by src/machines/staleLinks.js when a call there fails with "Client proxy is out of date".
+  defineRule({
+    id: 'machines.staleLinkRestart', title: 'Restart the link after a Studio update', group,
+    type: t.switch(), default: true, scopes: ['global', 'machine'],
+    why: "Studio updates itself under a running Studio link, and every call there then fails. On: the machine takes no new test copies and its link restarts by itself once nothing runs there. Off: calls fail until someone restarts it.",
+    learnedFrom: { date: '2026-12-07', ref: 'an updated Studio failed every run_playtest copy for an hour' },
+    applies: 'immediately', level: 'advanced',
+    appliesTo: ['open_test_copy', 'run_playtest', 'Devices'],
+    v2: 'none',
+  }),
 ];

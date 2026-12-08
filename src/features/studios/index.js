@@ -226,19 +226,20 @@ export function createFeature(ctx) {
   /**
    * When every Studio on a machine is quarantined, its MCP server (or its
    * link to Studio) may be what is wedged: restart it, at most once per
-   * HEALTH_ALL_STUCK_RESTART_COOLDOWN_MS (HEALTH_RESTART_WHEN_ALL_STUCK: always).
+   * HEALTH_ALL_STUCK_RESTART_COOLDOWN_MS, while health.restartWhenAllStuck is on there.
    * @param {string} fullId
    */
   async function restartIfAllStuck(fullId) {
     const t = parse(fullId);
     if ('problem' in t) return;
+    if (rules.get('health.restartWhenAllStuck', { machine: t.machine }) === false) return;
     const ids = [...(listed.get(t.machine)?.keys() ?? [])];
     if (!ids.length || !ids.every((id) => health.blocked(id))) return;
     const last = allStuckRestartAt.get(t.machine);
     if (last !== undefined && clock.now() - last < HEALTH_ALL_STUCK_RESTART_COOLDOWN_MS) return;
     allStuckRestartAt.set(t.machine, clock.now());
     activity.decide({
-      constant: 'health.HEALTH_RESTART_WHEN_ALL_STUCK', action: 'restart', machine: t.machine, studio: fullId,
+      rule: 'health.restartWhenAllStuck', action: 'restart', machine: t.machine, studio: fullId,
       summary: `Restarting '${t.machine}': every Studio on it (${ids.length}) stopped responding`,
       detail: { studios: ids, lastTool: health.state(fullId).state === 'ok' ? null : /** @type {*} */ (health.state(fullId)).lastTool },
     });

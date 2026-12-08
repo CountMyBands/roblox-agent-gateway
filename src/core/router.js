@@ -90,8 +90,8 @@ import {
  * @property {(fullId: string) => string} [markedText]  the {marked} part of a timeout answer
  * @property {(o: {fullId: string, args: Record<string, *>, result: ToolResult}) => Promise<ToolResult>} [decorateResult]  playtest hints
  * @property {(machine: string, studios: {id: string, name: string|null}[]) => void} [noteListed]  every Studio list, to the studios feature
- * @property {(o: {machine: string, studio: string, tool: string, error: string}) => void} [callFailed]  a Studio call's error (MACHINES_STALE_LINK_RESTART)
- * @property {(machine: string) => boolean} [linkStale]  the machine waits for its link to restart: test copies pass it over (MACHINES_STALE_LINK_RESTART)
+ * @property {(o: {machine: string, studio: string, tool: string, error: string}) => void} [callFailed]  a Studio call's error (machines.staleLinkRestart)
+ * @property {(machine: string) => boolean} [linkStale]  the machine waits for its link to restart: test copies pass it over (machines.staleLinkRestart)
  * @property {(targetStudioId: string, tool?: string, args?: Record<string, *>) => void} [touch]  test copies' idle clock; after the call, the tool and its arguments (TEST_COPIES_FLAG_UNPLAYED)
  * @property {(tool: string, result: ToolResult, args: Record<string, *>) => ToolResult} [saveImages]  saves every returned image on the hub
  * @property {{started: (t: StudioRef) => void, collect: (t: StudioRef, r: ToolResult) => Promise<ToolResult>, takeStoppedByPlay: (fullId: string) => ToolResult|null, beforeStart?: (t: StudioRef) => Promise<void>, startFailed?: (t: StudioRef) => void}} [recordings]
@@ -755,7 +755,7 @@ export class Router {
     }
   }
 
-  /** A Studio call's error, to the callFailed hook (MACHINES_STALE_LINK_RESTART); never throws. @param {string} machine @param {string} studio @param {string} tool @param {string} error */
+  /** A Studio call's error, to the callFailed hook (machines.staleLinkRestart); never throws. @param {string} machine @param {string} studio @param {string} tool @param {string} error */
   #noteFailed(machine, studio, tool, error) {
     try { this.hooks.callFailed?.({ machine, studio, tool, error }); } catch { /* a hook's fault never changes the call's answer */ }
   }
