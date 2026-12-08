@@ -259,6 +259,7 @@ details > summary::-webkit-details-marker { display: none; }
 .meta.inline { flex-direction: row; flex-wrap: wrap; column-gap: 14px; row-gap: 2px; }
 .meta-row { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .meta-row > svg, .meta-row > .rojo-r { width: 13px; height: 13px; flex: none; color: var(--faint); }
+.meta-row > .rojo-r { background: currentColor; -webkit-mask: url(rojo-r.png) center / contain no-repeat; mask: url(rojo-r.png) center / contain no-repeat; }
 .meta-row .meta-t { min-width: 0; overflow-wrap: anywhere; }
 .meta-row.warn, .meta-row.warn > svg { color: var(--warn); }
 .meta-row.crit, .meta-row.crit > svg { color: var(--critical); }
