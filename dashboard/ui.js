@@ -272,6 +272,30 @@ export function syncDownStatus(sd, other) {
     : { word: 'Not syncing', state: 'notSyncing', tip: `Not syncing with ${other}`, tone: 'idle' };
 }
 
+/** What Tab can reach inside a dialog. */
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Keeps Tab inside the topmost open dialog (any [aria-modal="true"], whichever view opened it: the 2026-12-08 audit
+ * found only Settings' confirms trapped it). The shell calls it for every Tab; true when it moved the focus.
+ * @param {KeyboardEvent} e @returns {boolean}
+ */
+export function trapDialogTab(e) {
+  if (e.key !== 'Tab' || e.defaultPrevented) return false;
+  const box = /** @type {HTMLElement|undefined} */ ([...document.querySelectorAll('[aria-modal="true"]')].pop());
+  if (!box) return false;
+  const f = /** @type {HTMLElement[]} */ ([...box.querySelectorAll(FOCUSABLE)]).filter((el) => el.getClientRects().length > 0);
+  if (!f.length) return false;
+  const first = f[0]; const last = f[f.length - 1];
+  const at = /** @type {Element|null} */ (document.activeElement);
+  const wrap = !at || !box.contains(at) ? (e.shiftKey ? last : first)
+    : e.shiftKey && at === first ? last : !e.shiftKey && at === last ? first : null;
+  if (!wrap) return false;
+  e.preventDefault();
+  wrap.focus();
+  return true;
+}
+
 /**
  * A list's redraw signature: its length and its first and last entries' times, so a capped log (the gateway keeps the
  * newest entries) still redraws when a new entry pushes an old one out (its length alone stops changing).

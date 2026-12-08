@@ -1171,7 +1171,7 @@ export async function mount(ctx) {
     return h('div', { class: 'scrim dlg-scrim', onclick: (e) => { if (e.target === e.currentTarget) close(); } },
       h('div', {
         class: 'window dlg hub-dlg', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'hub-dlg-t', 'aria-describedby': 'hub-dlg-d',
-        onkeydown: (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } trapTab(e); },
+        onkeydown: (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } },
       },
       h('h2', { id: 'hub-dlg-t', class: 'dlg-title' }, sicon('warn', 'warn-ic'), 'Change the hub?'),
       h('div', { id: 'hub-dlg-d', class: 'dlg-body' },
@@ -1202,7 +1202,7 @@ export async function mount(ctx) {
     return h('div', { class: 'scrim dlg-scrim', onclick: (e) => { if (e.target === e.currentTarget) close(); } },
       h('div', {
         class: 'window dlg hub-dlg off-dlg', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'off-dlg-t', 'aria-describedby': 'off-dlg-d',
-        onkeydown: (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } trapTab(e); },
+        onkeydown: (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } },
       },
       h('h2', { id: 'off-dlg-t', class: 'dlg-title' }, sicon('warn', 'warn-ic'), `Turn off ${name}?`),
       h('div', { id: 'off-dlg-d', class: 'dlg-body' }, h('p', null, h('b', { class: 'ink' }, where), `${d.working.length === 1 ? ' is' : ' are'} in use. Turning it off stops that work.`)),
@@ -1229,7 +1229,7 @@ export async function mount(ctx) {
     return h('div', { class: 'scrim dlg-scrim', onclick: (e) => { if (e.target === e.currentTarget) close(); } },
       h('div', {
         class: 'window dlg hub-dlg lock-dlg', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'lock-dlg-t', 'aria-describedby': 'lock-dlg-d',
-        onkeydown: (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } trapTab(e); },
+        onkeydown: (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } },
       },
       h('h2', { id: 'lock-dlg-t', class: 'dlg-title' }, sicon('warn', 'warn-ic'), isHubRule ? 'Change the hub back?' : `Undo ${d.rule.title}?`),
       h('div', { id: 'lock-dlg-d', class: 'dlg-body' },
@@ -1330,15 +1330,6 @@ export async function mount(ctx) {
       const el = /** @type {HTMLElement|null} */ (root.querySelector(`[data-fk="${CSS.escape(fk)}"]`));
       if (el) { el.focus({ preventScroll: true }); if (caret && 'setSelectionRange' in el) try { /** @type {*} */ (el).setSelectionRange(caret[0], caret[1]); } catch { /* not a text input */ } }
     }
-  }
-
-  /** Keeps Tab inside the open dialog. @param {KeyboardEvent} e */
-  function trapTab(e) {
-    if (e.key !== 'Tab') return;
-    const f = [...root.querySelectorAll('.hub-dlg button:not([disabled]), .hub-dlg select')];
-    if (!f.length) return;
-    const first = /** @type {HTMLElement} */ (f[0]); const last = /** @type {HTMLElement} */ (f[f.length - 1]);
-    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   }
 
   const onKey = (e) => {

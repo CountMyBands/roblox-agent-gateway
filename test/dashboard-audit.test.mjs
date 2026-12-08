@@ -131,3 +131,21 @@ test('Keys, Uploads and Settings errors show their problem\'s own icon, never a 
   assert.equal(U.PROBLEMS.keyOnHold.level, 'fixing', 'a hold you set is grey, not an error');
   assert.match(read('../dashboard/theme.css'), /\.st\.ic\.lv\.critical, \.st\.ic\.lv\.critical svg \{ color: var\(--critical\); \}/, 'the colours work on every page');
 });
+
+test('one focus trap: Tab stays inside the topmost open dialog, whichever view opened it', () => {
+  const el = (name) => ({ name, getClientRects: () => [1], focus() { globalThis.document.activeElement = this; } });
+  const a = el('a'); const b = el('b'); const outside = el('page');
+  const box = { querySelectorAll: () => [a, b], contains: (x) => x === a || x === b };
+  globalThis.document = /** @type {*} */ ({ activeElement: b, querySelectorAll: (q) => (q === '[aria-modal="true"]' ? [box] : []) });
+  const key = (shiftKey = false) => ({ key: 'Tab', shiftKey, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
+  assert.equal(U.trapDialogTab(/** @type {*} */ (key())), true); assert.equal(document.activeElement, a, 'Tab on the last wraps to the first');
+  assert.equal(U.trapDialogTab(/** @type {*} */ (key(true))), true); assert.equal(document.activeElement, b, 'Shift+Tab on the first wraps to the last');
+  document.activeElement = outside;
+  assert.equal(U.trapDialogTab(/** @type {*} */ (key())), true); assert.equal(document.activeElement, a, 'focus outside comes back in');
+  document.activeElement = a;
+  assert.equal(U.trapDialogTab(/** @type {*} */ (key())), false, 'inside, Tab moves as usual');
+  globalThis.document = /** @type {*} */ ({ activeElement: null, querySelectorAll: () => [] });
+  assert.equal(U.trapDialogTab(/** @type {*} */ (key())), false, 'no dialog: nothing to do');
+  assert.match(read('../dashboard/app.js'), /if \(trapDialogTab\(e\)\) return;/);
+  assert.doesNotMatch(read('../dashboard/views/settings.js'), /function trapTab/);
+});

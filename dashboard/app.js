@@ -8,7 +8,7 @@
 // "Gateway restarting… reconnecting" and mounts again by itself when the
 // gateway answers. A page that throws shows "This page hit an error" with Retry
 // (the error goes to the console), and the sidebar keeps working.
-import { h, render, navIcon, icon, poll, onPollError, clearToast, humanError, machineName, syncDownLoud, syncDownStatus, problemOf, problemTodo, windowProblemKey } from './ui.js';
+import { h, render, navIcon, icon, poll, onPollError, clearToast, humanError, machineName, syncDownLoud, syncDownStatus, problemOf, problemTodo, windowProblemKey, trapDialogTab } from './ui.js';
 import { get, getShared, signedIn, reachable, isHub } from './api.js';
 import { settingsJumpRows } from './jump.js';
 import { studioName, copyTitle } from './names.js';
@@ -631,6 +631,7 @@ try {
 } catch { /* no long-task timing in this browser */ }
 
 document.addEventListener('keydown', (e) => {
+  if (trapDialogTab(e)) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
     if (jumpOpen) closeJump(); else openJump();
