@@ -56,6 +56,10 @@
 // reconnects through it at once (back on the LAN when it gets home). The hub
 // silent for DEVICES_MISSED_HEARTBEATS beats ends the connection. Nothing here
 // logs the token.
+// A hub whose device port moves at its next start (devices.port) says so
+// (nextPort): the paired address is then tried on that port too, and moves to
+// it once the hub answers there. Its welcome also says its gateway port
+// (agentPort, network.port), where index.js opens the agents' endpoint.
 // v2: client/rag-client.mjs (runSocket, dial, session, METHODS), electron/main.cjs (device mode).
 import os from 'node:os';
 import crypto from 'node:crypto';
@@ -79,9 +83,12 @@ import { APP_ERROR_ACTIVITY_CHARS, APP_ERRORS_QUEUED_MAX } from '../constants/ap
  * @typedef {import('../secrets/index.js').SecretStore} SecretStore
  * @typedef {import('../machines/placeHost.js').PlaceHost} PlaceHost
  * @typedef {import('../machines/backend.js').Transport} Transport
- * @typedef {{hubUrl: string, machine: string, token: string, routes?: {kind: string, url: string}[], hubPin?: string|null, hubTls?: boolean}} Pairing
+ * @typedef {{hubUrl: string, machine: string, token: string, routes?: {kind: string, url: string}[], hubPin?: string|null, hubTls?: boolean, nextPort?: number|null, agentPort?: number|null}} Pairing
  *   hubPin: the hub certificate's pin (tls/hubCert.js), for encrypted LAN sync;
- *   hubTls: the hub said its device port speaks TLS (DEVICES_LINK_TLS): from then on the LAN only over TLS pinned to hubPin
+ *   hubTls: the hub said its device port speaks TLS (DEVICES_LINK_TLS): from then on the LAN only over TLS pinned to hubPin;
+ *   nextPort: the device port the hub said it takes at its next start (devices.port): hubUrl is tried on it too, and
+ *     moves to it once the hub answers there;
+ *   agentPort: the hub's gateway port (network.port), where this machine's agents' endpoint opens
  * @typedef {{state: 'unpaired'|'connecting'|'connected'|'disconnected'|'refused'|'stopped', route?: string, reason?: string, constant?: string, machine?: string}} LinkState
  *   constant: the hub's rule behind a refusal (its reject frame), e.g. 'devices.DEVICES_PROTOCOL_VERSION'
  * @typedef {{reconnectMinMs?: number, reconnectMaxMs?: number, refusedPauseMs?: number, connectTimeoutMs?: number, missedHeartbeats?: number, betterRouteCheckMs?: number, betterRouteProbeMs?: number}} ClientTiming
@@ -115,6 +122,17 @@ export function hubBase(url) {
 }
 /** The link's ws(s) URL on a hub base. @param {string} base */
 const linkUrl = (base) => `${base.replace(/^http/, 'ws')}${DEVICES_LINK_PATH}`;
+const MAX_PORT = 65535; // not-a-rule: the largest TCP port
+/** A TCP port number. @param {*} v @returns {v is number} */
+const validPort = (v) => Number.isInteger(v) && v > 0 && v <= MAX_PORT;
+/** A hub base on another port, or null. @param {string} base @param {number} port */
+function withPort(base, port) {
+  try { const u = new URL(base); u.port = String(port); return hubBase(u.href); } catch { return null; }
+}
+/** The port a ws(s)/http(s) URL names, or null. @param {string} url */
+function portOf(url) {
+  try { const n = Number(new URL(url).port); return validPort(n) ? n : null; } catch { return null; }
+}
 
 /**
  * @param {{
@@ -129,6 +147,7 @@ const linkUrl = (base) => `${base.replace(/^http/, 'ws')}${DEVICES_LINK_PATH}`;
  *   timing?: ClientTiming,
  *   log?: (line: string) => void,
  *   onState?: (s: LinkState) => void,
+ *   onAgentPort?: (port: number) => void,
  *   fetch?: typeof fetch,
  *   connect?: (url: string, options: WebSocket.ClientOptions) => WebSocket,
  *   rojoForward?: {connect?: (o: import('node:tls').ConnectionOptions) => import('node:tls').TLSSocket, localPort?: (port: number) => number},
@@ -139,12 +158,13 @@ const linkUrl = (base) => `${base.replace(/^http/, 'ws')}${DEVICES_LINK_PATH}`;
  *   (createPlaceHost with remote: false and the app's process runner; tests: FakePlaceHost);
  *   mac: on a Mac, the app's Mac access (screenshots and permissions, answered as screen.capture and permissions.*); null elsewhere
  *   pluginsDir: this machine's Studio plugins folder; default ROJO_PLUGIN_INSTALL_FOLDER(_MAC) (tests: a temp folder)
+ *   onAgentPort: the hub's gateway port (its welcome's agentPort), each time it says one: index.js moves this machine's agents' endpoint to it
  *   fetch, connect: how it reaches the hub (pairing and route probes; the link): tests and the demo map made-up addresses to loopback
  *   rojoForward: tests: how the LAN forwards reach the relay (tls.connect) and where they listen (rojoForward.js)
  */
 export function createDeviceClient({
   secrets, studioMcp, placeHost = null, mac = null, pluginsDir = null, version = '', hostname = os.hostname(), platform = process.platform,
-  timing = {}, log = () => {}, onState = () => {}, fetch: doFetch = fetch, connect = (url, options) => new WebSocket(url, options), now = Date.now, rojoForward = {}, tlsConnect = undefined,
+  timing = {}, log = () => {}, onState = () => {}, onAgentPort = () => {}, fetch: doFetch = fetch, connect = (url, options) => new WebSocket(url, options), now = Date.now, rojoForward = {}, tlsConnect = undefined,
 }) {
   const reconnectMinMs = timing.reconnectMinMs ?? DEVICES_CLIENT_RECONNECT_MIN_MS;
   const reconnectMaxMs = timing.reconnectMaxMs ?? DEVICES_CLIENT_RECONNECT_MAX_MS;
@@ -220,10 +240,15 @@ export function createDeviceClient({
   /** @param {string} kind */
   const order = (kind) => { const i = DEVICES_ROUTE_ORDER.indexOf(kind); return i < 0 ? DEVICES_ROUTE_ORDER.length : i; };
 
-  /** The routes to try, best first: the hub's (DEVICES_ROUTE_ORDER), then the paired address. @param {Pairing} p */
+  /**
+   * The routes to try, best first: the hub's (DEVICES_ROUTE_ORDER), then the paired address, and that address on the
+   * port the hub said it moves to (nextPort). @param {Pairing} p
+   */
   function routesOf(p) {
     const given = (p.routes ?? []).filter((r) => r && /^wss?:\/\//.test(String(r.url)));
-    const all = [...given, { kind: 'manual', url: linkUrl(p.hubUrl) }].sort((a, b) => order(a.kind) - order(b.kind));
+    const moved = validPort(p.nextPort) ? withPort(p.hubUrl, p.nextPort) : null;
+    const manual = [{ kind: 'manual', url: linkUrl(p.hubUrl) }, ...(moved ? [{ kind: 'manual', url: linkUrl(moved) }] : [])];
+    const all = [...given, ...manual].sort((a, b) => order(a.kind) - order(b.kind));
     return all.filter((r, i) => all.findIndex((x) => x.url === r.url) === i);
   }
 
@@ -257,6 +282,8 @@ export function createDeviceClient({
   }
   /** Whether the hub's welcome said it takes agent calls. */
   let hubTakesAgents = false;
+  /** What the hub's messages say is kept with the pairing one message at a time (each step reads it and writes it back). */
+  let keeping = Promise.resolve();
   /** @type {string|null} the hub certificate's pin this machine keeps (tls/hubCert.js), for encrypted LAN sync */
   let hubPin = null;
   /** @type {string|null} the pin of a hub that said its port speaks TLS, this run (so a pairing not yet rewritten never dials the LAN in the clear) */
@@ -555,14 +582,15 @@ export function createDeviceClient({
             watchdog.unref?.();
             if (Array.isArray(m.routes)) named = m.routes;
             // Each of these reads the pairing and writes it back, so one after another, never at once (else one write
-            // undoes another): the machine's id (renamed on the hub), the routes, the pin, then the word that the port
+            // undoes another), and after any routes message before it: the machine's id (renamed on the hub), the
+            // routes, the ports (a device port that moves, the gateway port), the pin, then the word that the port
             // speaks TLS. A LAN link still in the clear then moves to TLS at once.
-            void keepMachine(p, m.machine).then(() => keepRoutes(p, m.routes)).then(() => keepPin(p, m.hubCert)).then(() => keepTls(p, m.hubCert)).then(() => {
+            keeping = keeping.then(() => keepMachine(p, m.machine)).then(() => keepRoutes(p, m.routes)).then(() => keepPorts(p, m, route)).then(() => keepPin(p, m.hubCert)).then(() => keepTls(p, m.hubCert)).then(() => {
               if (secure || switched || ws.readyState !== ws.OPEN || !tlsFor(route.url, p)) return;
               switched = true;
               log(`the hub's device port speaks TLS; moving the ${route.kind} link to it`);
               ws.close();
-            });
+            }).catch((e) => log(`could not keep what the hub said: ${errorText(e)}`));
             log(`connected to the hub via ${route.kind}${secure ? ' (TLS, pinned)' : ''} as '${m.machine ?? p.machine}'`);
             setState({ state: 'connected', route: route.kind, machine: String(m.machine ?? p.machine) });
             // A better route (DEVICES_ROUTE_ORDER) that answers again takes over: back on the LAN at home.
@@ -584,7 +612,10 @@ export function createDeviceClient({
             return;
           }
           case 'routes':
-            if (Array.isArray(m.routes)) { named = m.routes; void keepRoutes(p, m.routes); }
+            if (Array.isArray(m.routes)) {
+              named = m.routes;
+              keeping = keeping.then(() => keepRoutes(p, m.routes)).then(() => keepPorts(p, m, null)).catch((e) => log(`could not keep what the hub said: ${errorText(e)}`));
+            }
             return;
           case 'agent-reply': {
             const c = agentCalls.get(Number(m.id));
@@ -719,6 +750,35 @@ export function createDeviceClient({
     } catch (e) { log(`could not keep the hub's routes: ${errorText(e)}`); }
   }
 
+  /**
+   * The hub's ports from a welcome or routes message, kept with the pairing: nextPort, the device port it takes at its
+   * next start (devices.port), so the paired address is tried there too; once welcomed there (route: the one dialled)
+   * the hub has moved, and the paired address moves with it. agentPort, its gateway port (network.port), goes to
+   * onAgentPort each time it is said, so this machine's agents' endpoint follows it.
+   * @param {Pairing} p @param {*} m @param {{kind: string, url: string}|null} route
+   */
+  async function keepPorts(p, m, route) {
+    const next = validPort(m?.nextPort) ? m.nextPort : null;
+    const gateway = validPort(m?.agentPort) ? m.agentPort : null;
+    /** @type {Partial<Pairing>} */
+    const change = {};
+    if (route && validPort(p.nextPort) && !next && portOf(route.url) === p.nextPort) {
+      const moved = withPort(p.hubUrl, p.nextPort);
+      if (moved && moved !== p.hubUrl) change.hubUrl = moved;
+    }
+    if ((validPort(p.nextPort) ? p.nextPort : null) !== next) change.nextPort = next;
+    if (gateway && gateway !== p.agentPort) change.agentPort = gateway;
+    if (gateway) { try { onAgentPort(gateway); } catch (e) { log(`the agents' endpoint: ${errorText(e)}`); } }
+    if (!Object.keys(change).length) return;
+    Object.assign(p, change);
+    try {
+      const current = await readPairing();
+      if (current && current.token === p.token) await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ ...current, ...change }));
+      if (change.hubUrl) log(`the hub moved to ${change.hubUrl}`);
+      else if (change.nextPort) log(`the hub moves its device port to ${change.nextPort} at its next start`);
+    } catch (e) { log(`could not keep the hub's ports: ${errorText(e)}`); }
+  }
+
   // ------------------------------------------------------------ staying connected
 
   /** A wait that stop() and pair() cut short. @param {number} ms */
@@ -809,6 +869,10 @@ export function createDeviceClient({
     get state() { return state; },
     /** Whether a pairing is kept (never the token). */
     async paired() { const p = await readPairing(); return p ? { hubUrl: p.hubUrl, machine: p.machine } : null; },
+    /** The hub's gateway port as its last welcome said (agentPort), or null: where this machine's agents' endpoint opens at start. */
+    async savedAgentPort() {
+      try { const p = await readPairing(); return validPort(p?.agentPort) ? p.agentPort : null; } catch { return null; }
+    },
   };
 }
 

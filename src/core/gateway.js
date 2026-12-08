@@ -176,6 +176,10 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     hubPin: () => hubCertRef?.pin() ?? null,
     // The device port serves TLS with the same certificate (DEVICES_LINK_TLS).
     hubTls: async () => (hubCertRef ? hubCertRef.ensure() : null),
+    // A new devices.port applies at the next start; apps are told it now, only when the hub runs on the rule's port
+    // (never a dev or test port), and the gateway port their agents' endpoints take (network.port).
+    nextPort: devicePort !== null && devicePort === rules.get('devices.port') ? () => /** @type {number} */ (rules.get('devices.port')) : () => null,
+    agentPort: () => /** @type {number} */ (rules.get('network.port')),
     ...(deps.devices?.timing ? { timing: deps.devices.timing } : {}),
     // Tests: the heartbeat check's clock, so a busy test machine never misses a beat that never went missing.
     ...(deps.devices?.now ? { now: deps.devices.now } : {}),

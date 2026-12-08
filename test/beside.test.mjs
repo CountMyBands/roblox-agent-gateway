@@ -13,7 +13,7 @@ import { createRegistry } from '../src/rules/catalog/index.js';
 import { GATEWAY_RELEASE } from '../src/constants/app.js';
 import { GATEWAY_MODE } from '../src/constants/tools.js';
 import { NETWORK_V3_DEV_PORT } from '../src/constants/network.js';
-import { DEVICES_AGENT_MCP_PORT, DEVICES_AGENT_MCP_V3_DEV_PORT, DEVICES_PORT, DEVICES_V3_DEV_PORT } from '../src/constants/devices.js';
+import { DEVICES_AGENT_MCP_V3_DEV_PORT, DEVICES_V3_DEV_PORT } from '../src/constants/devices.js';
 import { ROJO_MANAGER_V3_DEV_PORT } from '../src/constants/rojo.js';
 import { TRANSFER_RELAY_PORT, TRANSFER_RELAY_V3_DEV_PORT } from '../src/constants/transfer.js';
 
@@ -26,8 +26,8 @@ test('beside by default until the cut-over; the switch picks the release ports a
   assert.equal(GATEWAY_MODE, GATEWAY_RELEASE ? 'full' : 'observe');
   const r = createRegistry();
   assert.equal(resolvePort(r), GATEWAY_RELEASE ? r.get('network.port') : NETWORK_V3_DEV_PORT);
-  assert.equal(resolveDevicePort(), GATEWAY_RELEASE ? DEVICES_PORT : DEVICES_V3_DEV_PORT);
-  assert.equal(resolveAgentMcpPort(), GATEWAY_RELEASE ? DEVICES_AGENT_MCP_PORT : DEVICES_AGENT_MCP_V3_DEV_PORT);
+  assert.equal(resolveDevicePort(r), GATEWAY_RELEASE ? r.get('devices.port') : DEVICES_V3_DEV_PORT);
+  assert.equal(resolveAgentMcpPort(), GATEWAY_RELEASE ? r.get('network.port') : DEVICES_AGENT_MCP_V3_DEV_PORT);
   const door = doorwayPorts(r.get('network.port'));
   assert.equal(door.public, GATEWAY_RELEASE ? r.get('network.port') : NETWORK_V3_DEV_PORT);
 });
@@ -37,7 +37,7 @@ test('besidePort: the dev port beside a live gateway, else null so the release p
   assert.equal(besidePort(NETWORK_V3_DEV_PORT, true), 5747);
   assert.equal(besidePort(NETWORK_V3_DEV_PORT, false), null);
   assert.equal(resolvePort(r, besidePort(NETWORK_V3_DEV_PORT, false)), 4747, 'the product takes 4747');
-  assert.equal(resolveDevicePort(besidePort(DEVICES_V3_DEV_PORT, false)), 4760);
+  assert.equal(resolveDevicePort(r, besidePort(DEVICES_V3_DEV_PORT, false)), 4760);
   assert.equal(resolveAgentMcpPort(besidePort(DEVICES_AGENT_MCP_V3_DEV_PORT, false)), 4747);
   assert.equal(besidePort(TRANSFER_RELAY_V3_DEV_PORT, false) ?? TRANSFER_RELAY_PORT, 4750);
 });

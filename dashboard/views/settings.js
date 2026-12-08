@@ -37,7 +37,7 @@ export const PAGES = {
       { title: 'Ways a project may reach another machine', note: 'Each extra way shares your code further', rows: ['rojo.links.allowed'] },
     ],
   },
-  network: { title: 'Network', group: 'System', icon: 'globe', sections: [{ title: 'Reaching the hub', rows: ['network.port', 'devices.allowLan', 'devices.tailscalePublish'] }] },
+  network: { title: 'Network', group: 'System', icon: 'globe', sections: [{ title: 'Reaching the hub', rows: ['network.port', 'devices.port', 'devices.allowLan', 'devices.tailscalePublish'] }] },
   storage: { title: 'Storage', group: 'System', icon: 'disk', sections: [{ title: 'How long', rows: ['data.recordings.keepDays', 'data.images.keepDays'] }] },
   updates: { title: 'Updates', group: 'System', icon: 'refresh', sections: [{ title: 'App updates for devices', rows: ['updates.enabled', 'updates.repo'] }] },
   // "All machines" sits above the hub in the Machines list (the user, 2026-12-04): the value every machine
@@ -188,6 +188,7 @@ const LINE = {
   'rojo.mayHost': (m) => (m?.hub ? 'Auto: yes, the hub hosts.' : 'Auto: no, only the hub hosts.'),
   'rojo.maySync': (m) => (m?.hub ? 'Auto: yes. Syncs go here first when the game is open.' : 'Auto: yes, when the hub doesn’t have the game open.'),
   'network.port': (_m, rule) => h('span', null, 'Agents connect to ', h('span', { class: 'mono ink' }, `http://127.0.0.1:${rule?.global?.value}/mcp`)),
+  'devices.port': 'Paired machines offline when it changes must pair again.',
   // Title-only rows on a machine page.
   'machines.label': null, 'machines.os': null, 'machines.enabled': null, 'machines.id': null,
   'screening.model': null, 'screening.fallbackModel': null, // the greyed box says what empty means

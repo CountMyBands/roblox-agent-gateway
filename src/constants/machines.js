@@ -494,7 +494,7 @@ export const MACHINES_SSH_FAILURES_TEXT = 'SSH failed. Run ssh {user}@{host} her
 /**
  * Why a machine paired by code has no Studio link yet; {machine} is its name.
  *
- * Why: A machine paired by code is reached only through its gateway app's device link (src/machines/deviceLink.js, on DEVICES_PORT); while the app is not connected the machine is down with this reason, and it comes back by itself when the app reconnects.
+ * Why: A machine paired by code is reached only through its gateway app's device link (src/machines/deviceLink.js, on the devices.port rule's port); while the app is not connected the machine is down with this reason, and it comes back by itself when the app reconnects.
  * v2: lib/devices.js (devices connected their RAG client over ws://<hub>:4760/devices)
  * Applies to: Devices, Settings, gateway_status
  */

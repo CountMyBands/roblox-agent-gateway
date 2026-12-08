@@ -25,6 +25,8 @@ import path from 'node:path';
 import { createGateway, loadMachines } from '../src/core/gateway.js';
 import { createProcessRunner } from '../src/machines/hosts/run.js';
 import { resolveDevicePort } from '../src/machines/deviceLink.js';
+import { createRegistry } from '../src/rules/catalog/index.js';
+import { RuleStore } from '../src/rules/store.js';
 import { DATA_FOLDER_NAME } from '../src/constants/data.js';
 import { besideOptions } from '../src/core/beside.js';
 import { renameMachinesAtStart } from '../src/machines/rename.js';
@@ -52,13 +54,18 @@ if (fs.existsSync(path.join(data, 'config.json'))) {
 // store is the app's (OS keychain), so device and plugin secrets keep their old names here; the gateway still reads them.
 await renameMachinesAtStart({ dataDir: data, machinesFile: path.resolve(machinesFile), log: (line) => console.log(line) });
 
+// The person's values, so devices.port is theirs before anything listens (as in the app).
+const registry = createRegistry();
+new RuleStore(data, registry);
+
 const gateway = await createGateway({
   machines: loadMachines(path.resolve(machinesFile)),
   // Add a machine (dashboard) writes new machines back to this file.
   machinesFile: path.resolve(machinesFile),
   dataDir: data,
+  registry,
   ...(portArg ? { port: Number(portArg) } : beside ? { port: beside.port } : {}),
-  devicePort: devicePortArg ? Number(devicePortArg) : beside ? beside.devicePort : resolveDevicePort(),
+  devicePort: devicePortArg ? Number(devicePortArg) : beside ? beside.devicePort : resolveDevicePort(registry),
   ...(beside ? { mode: beside.mode } : {}),
   deps: { run: createProcessRunner(), ...(beside ? { features: beside.features } : {}) },
 });

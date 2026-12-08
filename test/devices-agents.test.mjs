@@ -23,7 +23,7 @@ import { Activity } from '../src/core/activity.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import {
-  DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_AGENT_MCP_PORT, DEVICES_AGENT_MCP_V3_DEV_PORT, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_HUB_ONLY_ACTIONS_TEXT,
+  DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_AGENT_MCP_V3_DEV_PORT, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_HUB_ONLY_ACTIONS_TEXT,
 } from '../src/constants/devices.js';
 import { MOCK, mockMachine, testDeps, tmpDir, waitFor } from './helpers.mjs';
 
@@ -274,10 +274,14 @@ test('the device endpoint answers only to a loopback Host and fails fast before 
 });
 
 test('agent ports: the dev port until the cut-over, then the hub\'s own agent port', () => {
-  // GATEWAY_RELEASE empties the dev port at the cut-over.
-  assert.equal(resolveAgentMcpPort(), besidePort(DEVICES_AGENT_MCP_V3_DEV_PORT) ?? DEVICES_AGENT_MCP_PORT);
-  assert.equal(resolveAgentMcpPort(null), DEVICES_AGENT_MCP_PORT);
-  assert.equal(defaultAgentAddress(), `http://127.0.0.1:${besidePort(DEVICES_AGENT_MCP_V3_DEV_PORT) ?? DEVICES_AGENT_MCP_PORT}/mcp`);
+  // GATEWAY_RELEASE empties the dev port at the cut-over. Then the hub's gateway port (network.port), its default before the hub says.
+  const gatewayDefault = createRegistry().get('network.port');
+  assert.equal(resolveAgentMcpPort(), besidePort(DEVICES_AGENT_MCP_V3_DEV_PORT) ?? gatewayDefault);
+  assert.equal(resolveAgentMcpPort(null), gatewayDefault);
+  assert.equal(resolveAgentMcpPort(null, 5123), 5123, 'the port the hub said');
+  assert.equal(resolveAgentMcpPort(DEVICES_AGENT_MCP_V3_DEV_PORT, 5123), DEVICES_AGENT_MCP_V3_DEV_PORT, 'beside a live gateway the dev port wins');
+  assert.equal(defaultAgentAddress(), `http://127.0.0.1:${besidePort(DEVICES_AGENT_MCP_V3_DEV_PORT) ?? gatewayDefault}/mcp`);
+  assert.equal(defaultAgentAddress(5123), `http://127.0.0.1:${besidePort(DEVICES_AGENT_MCP_V3_DEV_PORT) ?? 5123}/mcp`);
 });
 
 // ------------------------------------------------------------------ 2. the hub's dashboard on the device port

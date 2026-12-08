@@ -3,6 +3,7 @@
 // apply immediately but live in long-running pieces are put into effect here.
 //   playtests.*         the playtest queue re-reads its rules
 //   devices.allowLan    the device port opens or closes on the LAN (v2's toggle re-listened at once)
+//   devices.port        applies at the next start; connected apps are told the new port now (deviceLink portChanged)
 //   machines.enabled    a machine turned off is disconnected; one turned on connects
 //   rojo.maySync, rojo.mayHost, rojo.links.allowed
 //                       a Rojo lease the rules now refuse is released, a Decision naming the rule
@@ -13,7 +14,7 @@ import { errorText } from '../machines/backend.js';
  * @param {{
  *   rules: import('../rules/registry.js').Registry, activity: import('./activity.js').Activity,
  *   backends: () => Iterable<{id: string, enabled: boolean, state: string, start: () => void, stop: (o?: {disabled?: boolean}) => Promise<void>}>,
- *   devices?: {setLan: (lan: boolean) => Promise<*>}|null,
+ *   devices?: {setLan: (lan: boolean) => Promise<*>, portChanged?: () => void}|null,
  *   rojo?: {revalidateLeases: () => string[]}|null,
  *   playtests?: {rulesChanged: () => void}|null,
  * }} o
@@ -21,6 +22,7 @@ import { errorText } from '../machines/backend.js';
  */
 export function createRulesApplier({ rules, activity, backends, devices = null, rojo = null, playtests = null }) {
   let lan = rules.get('devices.allowLan') !== false;
+  let devicePort = rules.get('devices.port');
 
   /** @param {string} what @param {() => unknown} fn */
   const step = async (what, fn) => {
@@ -34,6 +36,12 @@ export function createRulesApplier({ rules, activity, backends, devices = null, 
       if (want === lan) return;
       lan = want;
       await devices?.setLan(want);
+    });
+    await step('the paired apps', () => {
+      const want = rules.get('devices.port');
+      if (want === devicePort) return;
+      devicePort = want;
+      devices?.portChanged?.();
     });
     for (const b of [...backends()]) {
       await step(`machine '${b.id}'`, async () => {
