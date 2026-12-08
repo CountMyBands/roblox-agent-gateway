@@ -346,6 +346,22 @@ export const STUDIO_PROCESS_NAMES = Object.freeze(['RobloxStudioBeta', '/RobloxS
  */
 export const STUDIO_PROCESS_WINDOW_TITLE = '{name} - Roblox Studio';
 
+/**
+ * How long (ms) one machine's Studio process list is shared by every caller that asks for it.
+ *
+ * Why: Several features list a machine's Studio processes on their own timers (the launcher's watch, test copies' room
+ * check and sweep, the sign-in watch, the window panel, screenshots), and each listing spawns tasklist/PowerShell or
+ * ps, over SSH or the device link for another machine. Calls landing within this long share one listing (and calls
+ * made while one is running wait for it). Kept short, so a list is never older than a couple of seconds, far under
+ * STUDIO_LAUNCH_PID_REUSE_SLACK_MS (a process's age in it is judged against its launch). The gateway's own launches
+ * and closes through a host forget its list at once, and callers that act on the list (close_studio, restart, the
+ * launcher's never-open-twice check and new-pid search, closing a test copy) ask for a fresh one.
+ * v2: none (each caller listed on its own)
+ * Learned from: the whole-app audit, 2026-12-08 (S17)
+ * Applies to: open_place, open_test_copy, close_studio, run_playtest, Devices, machine_screenshot
+ */
+export const STUDIO_PROCESS_LIST_CACHE_MS = 2000;
+
 // ------------------------------------------------------------ undo baseline
 
 /**

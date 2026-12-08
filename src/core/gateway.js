@@ -67,7 +67,7 @@ import { createFeature as createSetup } from '../features/setup/index.js';
 import { createFeature as createDeviceTools } from '../features/devices/index.js';
 import { createFeature as createSettingsTools } from '../features/settings/index.js';
 import { createSettings } from './settings.js';
-import { osOf, realPlaceHosts, studioLogPlaceReader, studioProcessLister } from '../machines/placeHost.js';
+import { createProcessListCache, osOf, realPlaceHosts, studioLogPlaceReader, studioProcessLister } from '../machines/placeHost.js';
 import { MACHINES_NAME_PATTERN } from '../constants/machines.js';
 import { SECRETS_STORE } from '../constants/accounts.js';
 import { APP_UPDATE_NAMES_SYNCS_IN_PLAY, APP_UPDATE_SYNCS_IN_PLAY_EVERY_MS } from '../constants/app.js';
@@ -210,8 +210,14 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   // Each machine's OS side: the test's fakes, else the real hosts when a runner was passed in, else none (the resolver's NotYetPorted stubs).
   // A machine paired by code: its own app's place host, through the device link.
   const otherHosts = deps.placeHost ?? (deps.run ? realPlaceHosts({ rules, run: deps.run }) : undefined);
+  // One short-lived Studio process list per machine, shared by every feature's host for it (STUDIO_PROCESS_LIST_CACHE_MS).
+  // Tests that hand in their own hosts (deps.placeHost) change their processes directly, so theirs are left as given.
+  const processLists = deps.placeHost ? null : createProcessListCache();
   /** @type {(machine: string, backend: *) => import('../machines/placeHost.js').PlaceHost|null} */
-  const placeHost = (machine, backend) => (backend?.machine?.transport?.kind === 'device' ? devices.placeHost(backend) : otherHosts?.(machine, backend) ?? null);
+  const placeHost = (machine, backend) => {
+    const host = backend?.machine?.transport?.kind === 'device' ? devices.placeHost(backend) : otherHosts?.(machine, backend) ?? null;
+    return host && processLists ? processLists.wrap(machine, host) : host;
+  };
 
   // 1. Where keys, cookies and tokens live.
   const secrets = deps.secrets ?? createSecretStore({ kind: SECRETS_STORE, dataDir, deps: { safeStorage: deps.safeStorage } });

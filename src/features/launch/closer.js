@@ -164,7 +164,7 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
     }
     /** @type {PlaceProcess[]} */
     let procs;
-    try { procs = await reach.host.listStudioProcesses(); } catch (e) {
+    try { procs = await reach.host.listStudioProcesses({ fresh: true }); } catch (e) {
       return reply({ ok: false, status: 'failed', target_studio_id: id, closed: false, error: `Could not list the Studios on '${machine}': ${e instanceof Error ? e.message : e}` });
     }
     // A window the gateway didn't launch is matched by its listed name, known only once this machine was listed here

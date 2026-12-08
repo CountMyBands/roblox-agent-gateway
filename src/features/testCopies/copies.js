@@ -959,7 +959,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     if ('problem' in reach) return { ok: false, error: activity.decide({ action: 'refuse', ...reach.problem }).forAgent() };
     /** @type {import('../../machines/placeHost.js').PlaceProcess[]} */
     let procs;
-    try { procs = await reach.host.listStudioProcesses(); } catch (e) {
+    try { procs = await reach.host.listStudioProcesses({ fresh: true }); } catch (e) {
       return { ok: false, error: `Could not list the Studios on '${copy.machine}': ${errorText(e)}` };
     }
     // Only a process that has this copy open: a recorded pid can have been reused.
@@ -1234,7 +1234,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     if ('problem' in reach) return { ok: false, error: reach.problem.summary };
     /** @type {import('../../machines/placeHost.js').PlaceProcess[]} */
     let procs;
-    try { procs = await reach.host.listStudioProcesses(); } catch (e) { return { ok: false, error: `Could not list the Studios on '${copy.machine}': ${errorText(e)}` }; }
+    try { procs = await reach.host.listStudioProcesses({ fresh: true }); } catch (e) { return { ok: false, error: `Could not list the Studios on '${copy.machine}': ${errorText(e)}` }; }
     const proc = copyProcessIn(procs, copy);
     return { ok: true, host: reach.host, pid: proc?.pid ?? null };
   }

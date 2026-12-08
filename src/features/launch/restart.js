@@ -60,7 +60,7 @@ export function createRestarter({ activity, studios, launcher, hostFor, guard, t
     if ('problem' in reach) return { ok: false, wait: true, reason: 'unreachable', error: reach.problem.summary };
     /** @type {import('../../machines/placeHost.js').PlaceProcess[]} */
     let procs;
-    try { procs = await reach.host.listStudioProcesses(); } catch (e) { return { ok: false, wait: true, reason: 'unreachable', error: errorText(e) }; }
+    try { procs = await reach.host.listStudioProcesses({ fresh: true }); } catch (e) { return { ok: false, wait: true, reason: 'unreachable', error: errorText(e) }; }
     const place = opened.place;
     // The recorded pid, only while it is still the Studio launched there and, for a file, still holds it (closer.js asks
     // the same: processMatch.js).

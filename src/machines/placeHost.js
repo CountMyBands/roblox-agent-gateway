@@ -13,9 +13,11 @@
 // to wire a runner (tests above all) can reach a real machine. Tests use the
 // in-memory fake in placeHostFake.js or a fake runner. Nothing an agent typed
 // may ever reach a shell as code: ids are integers and paths travel as base64
-// (PowerShell) or single-quoted literals (sh), as in v2.
+// (PowerShell) or single-quoted literals (sh), as in v2. The gateway shares
+// one short-lived Studio process list per machine across all its hosts
+// (createProcessListCache, STUDIO_PROCESS_LIST_CACHE_MS).
 // v2: lib/place-hosts.js (createPlaceHost, backendOs, isTestCopyFile).
-import { STUDIO_CLOSE_MATCH_BY_LOG, STUDIO_LAUNCH_PLACE_FILE_RULES } from '../constants/launches.js';
+import { STUDIO_CLOSE_MATCH_BY_LOG, STUDIO_LAUNCH_PLACE_FILE_RULES, STUDIO_PROCESS_LIST_CACHE_MS } from '../constants/launches.js';
 import { TEST_COPIES_RECOGNISE_PATTERN } from '../constants/testCopies.js';
 import { createWindowsHost } from './hosts/windows.js';
 import { createMacHost } from './hosts/mac.js';
@@ -41,7 +43,8 @@ import { createMacHost } from './hosts/mac.js';
  * @typedef {object} PlaceHost
  * @property {'windows'|'mac'} os
  * @property {boolean} remote
- * @property {() => Promise<PlaceProcess[]>} listStudioProcesses
+ * @property {(o?: {fresh?: boolean}) => Promise<PlaceProcess[]>} listStudioProcesses
+ *   fresh: a new listing, never the machine's shared one (createProcessListCache); the adapters themselves always list anew
  * @property {(file: string) => Promise<boolean>} fileExists
  * @property {(spec: PlaceSpec, o: {background: boolean}) => Promise<{pid: number|null}>} launch
  *   starts Studio on the place; background: never take the front (Mac open -g)
@@ -230,6 +233,72 @@ export async function withLogPlaces(host, procs) {
 export function processesShown(procs) {
   if (!procs.length) return 'no Studio processes';
   return procs.map((p) => `pid ${p.pid}: ${p.placeId ? `place ${p.placeId}` : p.file ? baseName(p.file) : p.title ? `"${p.title}"` : 'no place or title'}${p.placeFrom === 'log' ? ' (from its log)' : ''}`).join('; ');
+}
+
+// ------------------------------------------------------------ one process list per machine
+
+/**
+ * @typedef {object} ProcessListCache
+ * @property {(machine: string, host: PlaceHost) => PlaceHost} wrap
+ *   the same host, whose listStudioProcesses shares one listing per machine (listStudioProcesses({fresh: true}) lists
+ *   anew), and whose launch, stopStudio and stopProcesses forget the machine's list once they return
+ * @property {(machine: string) => void} forget  drops a machine's list (a listing still running is not shared after)
+ */
+
+/**
+ * One short-lived Studio process list per machine, shared by every host made for it (the launch feature's and the
+ * sign-in watch's resolvers make their own), so calls landing close together spawn one tasklist/ps
+ * (STUDIO_PROCESS_LIST_CACHE_MS). A failed listing is never kept. Each caller gets its own array (the processes in
+ * it are shared and never changed). Their ages are as listed, up to ttlMs old.
+ * @param {{ttlMs?: number, now?: () => number}} [o]
+ * @returns {ProcessListCache}
+ */
+export function createProcessListCache({ ttlMs = STUDIO_PROCESS_LIST_CACHE_MS, now = Date.now } = {}) {
+  /** @type {Map<string, {list: PlaceProcess[]|null, at: number, loading: Promise<PlaceProcess[]>|null, generation: number}>} */
+  const machines = new Map();
+  const entryOf = (/** @type {string} */ machine) => {
+    let e = machines.get(machine);
+    if (!e) { e = { list: null, at: 0, loading: null, generation: 0 }; machines.set(machine, e); }
+    return e;
+  };
+  /** @param {string} machine */
+  const forget = (machine) => {
+    const e = entryOf(machine);
+    Object.assign(e, { list: null, at: 0, loading: null, generation: e.generation + 1 });
+  };
+  /** @param {string} machine @param {PlaceHost} host @param {boolean} fresh @returns {Promise<PlaceProcess[]>} */
+  const list = (machine, host, fresh) => {
+    const e = entryOf(machine);
+    if (!fresh && e.list && now() - e.at < ttlMs) return Promise.resolve([...e.list]);
+    if (!fresh && e.loading) return e.loading.then((procs) => [...procs]);
+    const generation = e.generation;
+    /** @type {Promise<PlaceProcess[]>} */
+    const loading = Promise.resolve().then(() => host.listStudioProcesses()).then((procs) => {
+      const got = Array.isArray(procs) ? procs : [];
+      if (e.generation === generation) Object.assign(e, { list: got, at: now() });
+      return got;
+    }).finally(() => { if (e.loading === loading) e.loading = null; });
+    e.loading = loading;
+    return loading.then((procs) => [...procs]);
+  };
+  return {
+    forget,
+    wrap(machine, host) {
+      // A Proxy, not a copy (as observe.js guardHost): hosts may be class instances with private fields (the fake),
+      // so every method runs with the host itself as `this`.
+      return /** @type {PlaceHost} */ (new Proxy(host, {
+        get(target, prop) {
+          const value = Reflect.get(target, prop, target);
+          if (typeof value !== 'function') return value;
+          if (prop === 'listStudioProcesses') return (/** @type {{fresh?: boolean}} */ o = {}) => list(machine, target, o?.fresh === true);
+          if (prop === 'launch' || prop === 'stopStudio' || prop === 'stopProcesses') {
+            return async (/** @type {*[]} */ ...args) => { try { return await value.apply(target, args); } finally { forget(machine); } };
+          }
+          return value.bind(target);
+        },
+      }));
+    },
+  };
 }
 
 /**
