@@ -6,15 +6,22 @@
 // (core/auth.js): '<ROJO_PLUGIN_SECRET_PREFIX><machine>.<hash>' → machine.
 // machineOf() is what the plugin API checks (manager.js), and what a relay in
 // front of `rojo serve` can check: the secret names the machine.
+//
+// An install writes a new secret; beyond ROJO_PLUGIN_SECRETS_PER_MACHINE the
+// oldest go, but never one an open Studio may still use. There is no clock:
+// each request names its window (the studioId stamp the gateway gave it), so
+// the gateway knows which secret each listed window proves. A secret beyond
+// the count lives exactly while a listed window uses it, or while a listed
+// window of that machine has not yet said which one it uses (right after a
+// gateway restart, or a window that never reports). It goes once those
+// windows close or prove a newer one. A Studio that swaps builds in
+// (ROJO_GATEWAY_PLUGIN_SWAP) keeps the secret it started with, so this keeps
+// it working for as long as it stays open.
 import crypto from 'node:crypto';
 import { MemorySecretStore, SecretsUnavailable } from '../../secrets/index.js';
 import {
-  ROJO_PLUGIN_SECRET_BYTES, ROJO_PLUGIN_SECRET_HEADER, ROJO_PLUGIN_SECRET_IN_USE_HOURS, ROJO_PLUGIN_SECRET_PREFIX, ROJO_PLUGIN_SECRET_TOUCH_MINUTES,
-  ROJO_PLUGIN_SECRETS_PER_MACHINE,
+  ROJO_PLUGIN_SECRET_BYTES, ROJO_PLUGIN_SECRET_HEADER, ROJO_PLUGIN_SECRET_PREFIX, ROJO_PLUGIN_SECRETS_PER_MACHINE,
 } from '../../constants/rojo.js';
-
-const HOUR = 60 * 60 * 1000;
-const MINUTE = 60 * 1000;
 
 /** @param {string} value */
 const sha256 = (value) => crypto.createHash('sha256').update(value).digest('hex');
@@ -27,17 +34,22 @@ function same(a, b) {
 }
 
 /**
- * @param {{secrets?: import('../../secrets/index.js').SecretStore|null, activity: import('../../core/activity.js').Activity, machines: () => string[], now?: () => number, renamed?: (name: string) => string|null}} o
+ * @param {{secrets?: import('../../secrets/index.js').SecretStore|null, activity: import('../../core/activity.js').Activity, machines: () => string[], windows?: (machine: string) => string[], renamed?: (name: string) => string|null}} o
  *   secrets: the gateway's store (unset: one in memory, for this run only); machines: the machines a secret may name;
- *   renamed: the machine an old id now names (machines/rename.js), for a secret kept under it
+ *   windows: a machine's listed Studio windows that run the plugin (full ids); renamed: the machine an old id now names
+ *   (machines/rename.js), for a secret kept under it
  */
-export function createPluginSecrets({ secrets, activity, machines, now = Date.now, renamed = () => null }) {
+export function createPluginSecrets({ secrets, activity, machines, windows = () => [], renamed = () => null }) {
   /** @type {import('../../secrets/index.js').SecretStore} */
   let store = secrets ?? new MemorySecretStore();
   /** hash → machine, read from the store once, then kept in step. @type {Map<string, string>|null} */
   let known = null;
-  /** hash → when this run last refreshed its time in the store (ROJO_PLUGIN_SECRET_TOUCH_MINUTES). @type {Map<string, number>} */
-  const touched = new Map();
+  /** window (full id) → the hash of the secret it last proved, this run. @type {Map<string, string>} */
+  const usedBy = new Map();
+  /** machine → its windows and their secrets when a secret beyond the count was last kept for them. @type {Map<string, string>} */
+  const held = new Map();
+  /** machine → its prune running now. @type {Map<string, Promise<void>>} */
+  const pruning = new Map();
 
   /** @param {unknown} e */
   function fallBack(e) {
@@ -60,9 +72,51 @@ export function createPluginSecrets({ secrets, activity, machines, now = Date.no
   }
 
   /**
-   * A new secret for a machine's plugin copy. Only its hash is kept; beyond
-   * ROJO_PLUGIN_SECRETS_PER_MACHINE the least lately used go, except one used
-   * within ROJO_PLUGIN_SECRET_IN_USE_HOURS (a Studio still running that copy).
+   * Which secrets a machine's open Studios may still use: those its listed windows proved, or any of them while one
+   * hasn't said (an empty list too: it may still be loading after a restart). key changes when the windows do.
+   * @param {string} machine
+   */
+  function inUse(machine) {
+    const listed = windows(machine);
+    for (const id of usedBy.keys()) if (id.startsWith(`${machine}:`) && !listed.includes(id)) usedBy.delete(id);
+    const hashes = new Set(listed.flatMap((id) => usedBy.get(id) ?? []));
+    const unknown = !listed.length || listed.some((id) => !usedBy.has(id));
+    return { hashes, unknown, key: listed.map((id) => `${id}=${usedBy.get(id) ?? '?'}`).sort().join(',') };
+  }
+
+  /**
+   * Drops a machine's secrets beyond ROJO_PLUGIN_SECRETS_PER_MACHINE (oldest first; the newest always stays) that no
+   * open Studio may use. One kept for a window is looked at again when that machine's windows change (machineOf).
+   * @param {string} machine  the machine the secrets are kept under @param {string} [newest]  the hash just issued
+   */
+  async function prune(machine, newest) {
+    const map = await load();
+    const prefix = `${ROJO_PLUGIN_SECRET_PREFIX}${machine}.`;
+    const mine = [];
+    for (const name of await store.names(prefix)) mine.push({ name, hash: name.slice(prefix.length), at: (await store.meta(name))?.setAt ?? '' });
+    mine.sort((a, b) => (a.hash === newest ? 1 : b.hash === newest ? -1 : a.at.localeCompare(b.at)));
+    const use = inUse(machine);
+    let keptOne = false;
+    for (const old of mine.slice(0, Math.max(0, mine.length - ROJO_PLUGIN_SECRETS_PER_MACHINE))) {
+      if (use.unknown || use.hashes.has(old.hash)) { keptOne = true; continue; }
+      await store.delete(old.name);
+      map.delete(old.hash);
+    }
+    if (keptOne) held.set(machine, use.key); else held.delete(machine);
+  }
+
+  /** prune(), one at a time per machine. @param {string} machine @param {string} [newest] */
+  function pruneOnce(machine, newest) {
+    const run = (pruning.get(machine) ?? Promise.resolve()).then(() => prune(machine, newest));
+    const settled = run.catch(() => {});
+    pruning.set(machine, settled);
+    void settled.then(() => { if (pruning.get(machine) === settled) pruning.delete(machine); });
+    return run;
+  }
+
+  /**
+   * A new secret for a machine's plugin copy. Only its hash is kept; beyond ROJO_PLUGIN_SECRETS_PER_MACHINE the
+   * oldest go, except one an open Studio may still use (prune).
    * @param {string} machine @returns {Promise<string>} the secret (written into the plugin file, never logged)
    */
   async function issue(machine) {
@@ -72,45 +126,32 @@ export function createPluginSecrets({ secrets, activity, machines, now = Date.no
     const prefix = `${ROJO_PLUGIN_SECRET_PREFIX}${machine}.`;
     try { await store.set(`${prefix}${hash}`, machine); } catch (e) { fallBack(e); await store.set(`${prefix}${hash}`, machine); }
     map.set(hash, machine);
-    const mine = [];
-    for (const name of await store.names(prefix)) mine.push({ name, at: (await store.meta(name))?.setAt ?? '' });
-    // Oldest first; the one just written always stays.
-    mine.sort((a, b) => (a.name.endsWith(hash) ? 1 : b.name.endsWith(hash) ? -1 : a.at.localeCompare(b.at)));
-    for (const old of mine.slice(0, Math.max(0, mine.length - ROJO_PLUGIN_SECRETS_PER_MACHINE))) {
-      if (now() - (Date.parse(old.at) || 0) < ROJO_PLUGIN_SECRET_IN_USE_HOURS * HOUR) continue;
-      await store.delete(old.name);
-      map.delete(old.name.slice(prefix.length));
-    }
+    await pruneOnce(machine, hash);
     return secret;
   }
 
   /**
-   * The machine a secret was issued for, or null (unknown secret, or a
-   * machine no longer in the gateway). Every kept hash is compared in constant time.
-   * @param {unknown} secret @returns {Promise<string|null>}
+   * The machine a secret was issued for, or null (unknown secret, or a machine no longer in the gateway). Every kept
+   * hash is compared in constant time. window: the request's studioId stamp; a window of that machine is noted as
+   * using this secret.
+   * @param {unknown} secret @param {unknown} [window] @returns {Promise<string|null>}
    */
-  async function machineOf(secret) {
+  async function machineOf(secret, window) {
     if (typeof secret !== 'string' || !secret) return null;
     const map = await load();
     const hash = sha256(secret);
     let match = null;
     for (const [kept, machine] of map) if (same(kept, hash)) match = machine;
-    if (match) await touch(match, hash);
     if (!match) return null;
-    if (machines().includes(match)) return match;
-    const current = renamed(match);
-    return current && machines().includes(current) ? current : null;
-  }
-
-  /**
-   * A secret in use: its time in the store is set again, at most every ROJO_PLUGIN_SECRET_TOUCH_MINUTES, so issue()
-   * keeps it (ROJO_PLUGIN_SECRET_IN_USE_HOURS). @param {string} machine @param {string} hash
-   */
-  async function touch(machine, hash) {
-    const last = touched.get(hash);
-    if (last !== undefined && now() - last < ROJO_PLUGIN_SECRET_TOUCH_MINUTES * MINUTE) return;
-    touched.set(hash, now());
-    try { await store.set(`${ROJO_PLUGIN_SECRET_PREFIX}${machine}.${hash}`, machine); } catch { /* kept as it was: only its age is not refreshed */ }
+    const current = machines().includes(match) ? match : renamed(match);
+    if (!current || !machines().includes(current)) return null;
+    if (current === match) {
+      if (typeof window === 'string' && window.startsWith(`${match}:`)) usedBy.set(window, hash);
+      // A secret beyond the count was kept for this machine's windows: look again once they have changed.
+      const was = held.get(match);
+      if (was !== undefined && !pruning.has(match) && inUse(match).key !== was) void pruneOnce(match).catch(() => {});
+    }
+    return current;
   }
 
   /** Every secret of a machine stops working (a machine removed). @param {string} machine */
@@ -122,6 +163,7 @@ export function createPluginSecrets({ secrets, activity, machines, now = Date.no
       if (await store.delete(name)) n++;
       map.delete(name.slice(prefix.length));
     }
+    held.delete(machine);
     return n;
   }
 

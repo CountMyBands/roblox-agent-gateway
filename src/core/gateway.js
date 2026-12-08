@@ -534,7 +534,9 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   router.use({
     tools: features.flatMap((f) => /** @type {*} */ (f.tools)),
     hooks: {
-      guardCall: S.guardCall, timeoutAnswer: S.timeoutAnswer, markedText: S.markedText, noteListed: S.noteListed,
+      guardCall: S.guardCall, timeoutAnswer: S.timeoutAnswer, markedText: S.markedText,
+      // STUDIO_USER_RESTART_CLEARS_ON_LIST: a user restart is done once the list shows its window again.
+      noteListed: (machine, list) => { S.noteListed(machine, list); L.userActions.listed(machine, list); },
       decorateResult: playtests.playtests.decorateResult,
       touch: (id, tool, args) => testCopies.copies.touch(id, tool, args),
       saveImages: images.save,
