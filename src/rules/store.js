@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { constant } from '../constants/index.js';
 import { writeFileAtomic } from '../core/files.js';
+import { createLineLog } from '../core/lineLog.js';
 
 export const SCHEMA_VERSION = 8;
 
@@ -59,6 +60,9 @@ export const OLDEST_MIGRATED_SCHEMA = 8;
 const MIGRATIONS = [];
 
 export class RuleStore {
+  /** rules-history.jsonl's writer @type {ReturnType<typeof createLineLog>} */
+  #historyLog;
+
   /**
    * @param {string} dir   data folder; the store owns rules.json and rules-history.jsonl in it
    * @param {import('./registry.js').Registry} registry
@@ -70,6 +74,8 @@ export class RuleStore {
     this.registry = registry;
     this.log = log;
     fs.mkdirSync(dir, { recursive: true });
+    // Never capped (an id is a line number, so the file only grows); sync, so set()'s id is read back from disk at once.
+    this.#historyLog = createLineLog(this.historyFile, { sync: true });
     this.data = this.#load();
     registry.useValues(this.data.values);
   }
@@ -139,7 +145,7 @@ export class RuleStore {
     this.#write(this.data);
     /** @type {Change} */
     const change = { rule, scope, ...(target ? { target } : {}), ...(from !== undefined ? { from } : {}), ...(value !== undefined ? { to: value } : {}), by, ...(lock ? { unlocked: lock.ref } : {}), ...(reverts ? { reverts } : {}), at: new Date().toISOString() };
-    fs.appendFileSync(this.historyFile, JSON.stringify(change) + '\n', 'utf8');
+    this.#historyLog.append(change); // sync: on disk before history() counts it for the id below
     return { id: String(this.history().length), ...change };
   }
 
