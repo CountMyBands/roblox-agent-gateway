@@ -1,8 +1,8 @@
 // @ts-check
 // Playtests: where agents' test copies go and who may play where, per
-// machine, plus the Play warm-up a slow PC needs. The queue, start_stop_play's
-// time limit, the hub fallbacks and run_playtest's limits are fixed in
-// src/constants/playtests.js.
+// machine, the Play warm-up a slow PC needs, and run_playtest's copies per run
+// and players per multiplayer test. The queue, start_stop_play's time limit
+// and the hub fallbacks are fixed in src/constants/playtests.js.
 import { defineRule, t } from '../define.js';
 
 const group = 'playtests';
@@ -53,6 +53,20 @@ export default [
   // 2026-12-04 (the user, Q2 B); store.js migrates a stored "off" onto it.
 
   // ---------------------------------------------------------------- run_playtest's release checks
+  defineRule({
+    id: 'playtests.scripted.maxCopiesPerRun', title: 'Copies per run', group,
+    type: t.number({ min: 1, max: 12 }), default: 3, level: 'advanced',
+    why: "The most test copies one run_playtest spreads its suites over at once (its copies argument). Each copy still counts toward its machine's Test copies at once.",
+    learnedFrom: { ref: '1a76bfc; the user 2026-12-07: a setting, not a fixed limit' },
+    appliesTo: ['run_playtest'], v2: 'lib/scripted-playtests.js:29,524 (scriptedPlaytests.maxCopies; schema maximum 3)',
+  }),
+  defineRule({
+    id: 'playtests.scripted.maxClients', title: 'Players in a multiplayer test', group,
+    type: t.number({ min: 1, max: 8 }), default: 2, level: 'advanced',
+    why: "The most players a multiplayer suite plays with (a suite's '-- clients = N' line, or run_playtest's clients). A suite asking for more plays with this many. The server and its players take this many plus one of the machine's Test copies at once.",
+    learnedFrom: { date: '2026-12-06', ref: 'a server plus 2 players was the most the playtest Mac held without memory pressure; the user 2026-12-07: a setting, not a fixed limit' },
+    appliesTo: ['run_playtest'], v2: 'new in v3',
+  }),
   defineRule({
     id: 'playtests.scripted.reportDir', title: 'Release-check reports folder', group,
     type: t.text(), default: '', level: 'advanced',

@@ -12,6 +12,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRegistry } from '../src/rules/catalog/index.js';
+import playtestRules from '../src/rules/catalog/playtests.js';
+
+/** The settings' defaults: copies one run spreads over, players in a multiplayer test, and the slots such a test holds. */
+const defaultOf = (/** @type {string} */ id) => Number(playtestRules.find((r) => r.id === id)?.default);
+const MAX_COPIES = defaultOf('playtests.scripted.maxCopiesPerRun');
+const MAX_CLIENTS = defaultOf('playtests.scripted.maxClients');
+const MULTI_SLOTS = MAX_CLIENTS + 1;
 import { Activity } from '../src/core/activity.js';
 import { createFeature } from '../src/features/scripted/index.js';
 import { createRecordings } from '../src/features/images/recordings.js';
@@ -21,10 +28,10 @@ import {
 } from '../src/features/scripted/harness.js';
 import { parseOverrides, resolveModule } from '../src/features/scripted/overrides.js';
 import {
-  PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_MAX_COPIES,
+  PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, 
   PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_WARM_MAX_RUNS,
-  PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_MAX_CLIENTS,
-  PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS,
+  PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, 
+  PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES, PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS,
   PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS, PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MESSAGE_CHARS,
   PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS,
@@ -282,18 +289,18 @@ test('run_playtest: copies spreads suites, units on the first copy only, launche
   const s = setup({ projects });
   const { value } = await s.run({ project: 'Game', copies: 9 });
   assert.equal(value.ok, true);
-  assert.equal(value.copies.length, PLAYTESTS_SCRIPTED_MAX_COPIES, 'capped at the most copies at once');
-  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, PLAYTESTS_SCRIPTED_MAX_COPIES);
+  assert.equal(value.copies.length, MAX_COPIES, 'capped at the most copies at once');
+  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, MAX_COPIES);
   assert.equal(s.calls.filter((c) => c.tool === 'units').length, 1);
   assert.equal(s.calls.find((c) => c.tool === 'units').target, 'agent:copy1');
   assert.deepEqual([...s.sent.values()].map((x) => x.names).flat().sort(), ['A', 'B', 'C', 'D']);
   assert.equal(value.suites.passed, 4);
-  assert.equal(s.closed.length, PLAYTESTS_SCRIPTED_MAX_COPIES);
+  assert.equal(s.closed.length, MAX_COPIES);
   // Every launch after the first waited out the gap, as a hold Decision.
-  assert.equal(s.sleeps.length, PLAYTESTS_SCRIPTED_MAX_COPIES - 1);
+  assert.equal(s.sleeps.length, MAX_COPIES - 1);
   assert.ok(s.sleeps.every((ms) => ms > 0 && ms <= PLAYTESTS_SCRIPTED_OPEN_GAP_MS));
   const holds = s.activity.list().filter((e) => e.kind === 'decision' && e.constant === 'playtests.PLAYTESTS_SCRIPTED_OPEN_GAP_MS');
-  assert.equal(holds.length, PLAYTESTS_SCRIPTED_MAX_COPIES - 1);
+  assert.equal(holds.length, MAX_COPIES - 1);
   assert.equal(s.feature.summary().running, 0, 'every slot given back');
 });
 
@@ -726,7 +733,8 @@ test('run_playtest: not wired is an error, never a crash; the tool is not read-o
   assert.equal(r.isError, true);
   assert.match(textOf(r), /not wired: the gateway gave it no projects/);
   assert.equal(f.tools[0].readOnly, false);
-  assert.equal(f.tools[0].inputSchema.properties.copies.maximum, PLAYTESTS_SCRIPTED_MAX_COPIES);
+  assert.equal('maximum' in f.tools[0].inputSchema.properties.copies, false, 'the Copies per run setting caps it, not the schema');
+  assert.equal('maximum' in f.tools[0].inputSchema.properties.clients, false, 'the Players setting caps it, not the schema');
   assert.match(f.tools[0].description, /PlayTest\/Units in Edit mode, then PlayTest\/Suites in Play/);
   await f.stop();
 });
@@ -987,16 +995,16 @@ test('a run waiting in line for a slot closes a warm copy of another game to get
   const other = { id: 'p2', name: 'Other', projectPath: makeRepo(tmp()).projectPath };
   const projects = { find: (q) => (q === 'Other' || q === 'p2' ? { project: other } : one.projects.find(q)), list: () => [{ id: 'p1' }, { id: 'p2' }] };
   const s = setup({ projects, place: () => ({ sha256: 'aaa' }) });
-  for (let i = 0; i < PLAYTESTS_SCRIPTED_MAX_COPIES; i++) await s.run({ project: 'Game', copies: 1 }, { intent: `warm ${i}` });
+  for (let i = 0; i < MAX_COPIES; i++) await s.run({ project: 'Game', copies: 1 }, { intent: `warm ${i}` });
   // Sequential runs reuse one warm copy; fill every slot with warm copies of Game at once instead.
   const all = await Promise.all([0, 1, 2].map(() => s.run({ project: 'Game', copies: 1 })));
   for (const r of all) assert.equal(r.value.ok, true);
-  assert.equal(s.feature.warm().length, PLAYTESTS_SCRIPTED_MAX_COPIES);
-  assert.equal(s.feature.summary().running, PLAYTESTS_SCRIPTED_MAX_COPIES);
+  assert.equal(s.feature.warm().length, MAX_COPIES);
+  assert.equal(s.feature.summary().running, MAX_COPIES);
   const r = await s.run({ project: 'Other' });
   assert.equal(r.value.ok, true);
   assert.equal(s.closed.length, 1, 'the oldest warm copy gave up its slot');
-  assert.equal(s.feature.summary().running, PLAYTESTS_SCRIPTED_MAX_COPIES);
+  assert.equal(s.feature.summary().running, MAX_COPIES);
   await s.feature.stop();
 });
 
@@ -1014,7 +1022,7 @@ test('with a line, a finished copy goes straight to the next run of the same gam
   const start = async (project, intent) => JSON.parse(textOf(await s.feature.tools[0].handler({ project, suites: ['Round'], unit: false }, { intent })));
   const opened = () => s.calls.filter((c) => c.tool === 'open_test_copy').length;
   const g = [];
-  for (let i = 0; i < PLAYTESTS_SCRIPTED_MAX_COPIES; i++) g.push(await start('Game', `G${i}`));
+  for (let i = 0; i < MAX_COPIES; i++) g.push(await start('Game', `G${i}`));
   await until(() => gates.size === 3);
   const o = await start('Other', 'O');
   g.push(await start('Game', 'G3'));
@@ -1070,7 +1078,7 @@ test('PLAYTESTS_SCRIPTED_WARM_HANDOFF goes only to the same game on the same dev
   });
   s.feature.setHooks({ updatePending: () => pending });
   const start = async (args, intent) => JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', suites: ['Round'], unit: false, ...args }, { intent })));
-  for (let i = 0; i < PLAYTESTS_SCRIPTED_MAX_COPIES; i++) await start({}, `G${i}`);
+  for (let i = 0; i < MAX_COPIES; i++) await start({}, `G${i}`);
   await until(() => gates.size === 3);
   await start({ device: 'iPhone 14' }, 'phone');
   gates.get('agent:copy1')(); gates.delete('agent:copy1');
@@ -1150,8 +1158,8 @@ test('a packed copy waits for its suites as long as the copies it stands for wou
     studio: (kind, target) => (kind === 'poll' && target === 'agent:copy4' ? (t += 60_000, 'PENDING') : undefined),
   });
   const start = async (args, intent) => JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', unit: false, ...args }, { intent })));
-  for (let i = 0; i < PLAYTESTS_SCRIPTED_MAX_COPIES; i++) await start({ suites: ['A'] }, `busy ${i}`);
-  await until(() => gates.size === PLAYTESTS_SCRIPTED_MAX_COPIES);
+  for (let i = 0; i < MAX_COPIES; i++) await start({ suites: ['A'] }, `busy ${i}`);
+  await until(() => gates.size === MAX_COPIES);
   const packed = await start({ copies: 3 }, 'packed');
   free = true;
   for (const go of gates.values()) go();
@@ -1254,10 +1262,10 @@ test('a suite with a "-- clients = 2" line plays in a multiplayer test of its ow
   assert.ok(value.errors.includes('Client 2: oops'), 'each client\'s console errors come back');
   assert.deepEqual(s.closed.sort(), ['agent:copy1', 'agent:copy2']);
   // It waited for all its slots: the solo copy held one.
-  assert.ok(s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS' && e.action === 'hold'));
+  assert.ok(s.activity.list().some((e) => e.rule === 'playtests.scripted.maxClients' && e.action === 'hold' && e.action === 'hold'));
 });
 
-test('a multi-client copy holds PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS slots while its test runs, then gives them back', async () => {
+test('a multi-client copy holds MULTI_SLOTS slots while its test runs, then gives them back', async () => {
   const { projects } = duelProject(tmp());
   let release;
   const gate = new Promise((r) => { release = r; });
@@ -1266,9 +1274,9 @@ test('a multi-client copy holds PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS slots whil
   const start = async (args, intent) => JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', unit: false, ...args }, { intent })));
   const duel = await start({ suites: ['Duel'] }, 'duel');
   await until(() => s.calls.some((c) => c.tool === 'multiPoll'));
-  assert.equal(PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS, PLAYTESTS_SCRIPTED_MAX_COPIES, 'two clients take every scripted slot');
+  assert.equal(MULTI_SLOTS, MAX_COPIES, 'two clients take every scripted slot');
   const round = await start({ suites: ['Round'] }, 'round');
-  await until(() => s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MAX_COPIES' && e.action === 'hold'));
+  await until(() => s.activity.list().some((e) => e.rule === 'testCopies.maxPerMachine' && e.action === 'hold'));
   assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, 1, 'no second copy while the server and clients run');
   release();
   await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
@@ -1421,18 +1429,18 @@ test('while a multi-client run at the front waits for all its slots, PLAYTESTS_S
   const a = await start('Round', 'solo a');
   await until(() => s.calls.some((c) => c.tool === 'poll'));
   const duel = await start('Duel', 'duel');
-  await until(() => s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS' && e.action === 'hold'));
+  await until(() => s.activity.list().some((e) => e.rule === 'playtests.scripted.maxClients' && e.action === 'hold' && e.action === 'hold'));
   const b = await start('Round', 'solo b');
   const c = await start('Round', 'solo c');
   await until(() => opened() === 3);
   const d = await start('Round', 'solo d');
-  await until(() => s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MAX_COPIES' && e.action === 'hold').length >= 1);
+  await until(() => s.activity.list().filter((e) => e.rule === 'testCopies.maxPerMachine' && e.action === 'hold').length >= 1);
   const backfills = s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS');
   assert.equal(backfills.length, PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS);
   // Each names both runs by id, so the order can be followed in Activity (orchestrator, 2026-12-07).
   assert.deepEqual(backfills.map((e) => e.summary), [b, c].map((run, i) => `run_playtest Game (${run.run}) ran ahead of the multi-client run run_playtest Game (${duel.run}) while it waited for 3 slots, in a slot that would have sat free (${i + 1} of at most 2 runs let ahead of it)`));
   // Holds name the run too.
-  assert.ok(s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS' && e.summary.startsWith(`run_playtest Game (${duel.run}) waits in line for 3 copy slots`)));
+  assert.ok(s.activity.list().some((e) => e.rule === 'playtests.scripted.maxClients' && e.action === 'hold' && e.summary.startsWith(`run_playtest Game (${duel.run}) waits in line for 3 copy slots`)));
   assert.equal(s.feature.summary().running, 3, 'the free slots are used');
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(opened(), 3, 'no fourth copy: the line drains for the multi-client run');
@@ -1477,7 +1485,7 @@ test('a multi-client test that never reports is ended: every Studio it started i
   assert.deepEqual(s.closed, ['agent:copy1']);
 });
 
-test('clients: n plays every suite asked with n clients; clients: 1 plays them solo; more than PLAYTESTS_SCRIPTED_MAX_CLIENTS plays with the most', async () => {
+test('clients: n plays every suite asked with n clients; clients: 1 plays them solo; more than MAX_CLIENTS plays with the most', async () => {
   let { projects } = duelProject(tmp());
   let s = setup({ projects });
   let { value } = await s.run({ project: 'Game', suites: ['Round', 'Duel'], unit: false, clients: 2 });
@@ -1490,9 +1498,9 @@ test('clients: n plays every suite asked with n clients; clients: 1 plays them s
   assert.equal(s.calls.filter((c) => c.tool === 'multiStart').length, 0);
   ({ projects } = duelProject(tmp()));
   s = setup({ projects });
-  ({ value } = await s.run({ project: 'Game', suites: ['Duel'], unit: false, clients: PLAYTESTS_SCRIPTED_MAX_CLIENTS + 2 }));
-  assert.deepEqual(value.copies.map((c) => c.clients), [PLAYTESTS_SCRIPTED_MAX_CLIENTS]);
-  assert.ok(s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MAX_CLIENTS'));
+  ({ value } = await s.run({ project: 'Game', suites: ['Duel'], unit: false, clients: MAX_CLIENTS + 2 }));
+  assert.deepEqual(value.copies.map((c) => c.clients), [MAX_CLIENTS]);
+  assert.ok(s.activity.list().some((e) => e.rule === 'playtests.scripted.maxClients' && e.action === 'other'));
 });
 
 /** A game with a solo Round suite and a manual Bench suite (its server half's `-- manual` line). */
@@ -1866,7 +1874,7 @@ test('several machines: each copy goes to the machine with the most scripted slo
   assert.deepEqual(opens(s).map((c) => c.args.machine), ['agent', 'agent', 'home', 'edu', 'agent', 'home', 'edu']);
   assert.deepEqual(s.feature.summary().machines, [{ machine: 'agent', running: 3, slots: 3 }, { machine: 'home', running: 2, slots: 2 }, { machine: 'edu', running: 2, slots: 2 }]);
   assert.equal(s.feature.summary().maxCopies, 7);
-  const hold = s.activity.list().find((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MAX_COPIES' && e.action === 'hold');
+  const hold = s.activity.list().find((e) => e.rule === 'testCopies.maxPerMachine' && e.action === 'hold');
   assert.equal(hold.summary, `run_playtest Game (${runs[7].run}) waits in line for a copy slot: agent 3 of 3, home 2 of 2, edu 2 of 2 scripted copy slots are taken, and 0 runs wait ahead`);
   // home's first copy finishes: the run waiting takes that slot, on home.
   g.release('home:copy3');
@@ -1952,8 +1960,8 @@ test('several machines: a multi-client copy takes all its slots on one machine, 
   assert.deepEqual(opens(s).map((c) => c.args.machine), ['agent', 'home']);
   // 4 slots are free across the two, but neither has 3: the two-player run waits.
   const duel = await startRun(s, { suites: ['Duel'] }, 'duel');
-  await until(() => s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS' && e.action === 'hold'));
-  assert.match(s.activity.list().find((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS').summary, /waits in line for 3 copy slots on one machine .*: agent 1 of 3, home 1 of 3 scripted copy slots are taken/);
+  await until(() => s.activity.list().some((e) => e.rule === 'playtests.scripted.maxClients' && e.action === 'hold' && e.action === 'hold'));
+  assert.match(s.activity.list().find((e) => e.rule === 'playtests.scripted.maxClients' && e.action === 'hold').summary, /waits in line for 3 copy slots on one machine .*: agent 1 of 3, home 1 of 3 scripted copy slots are taken/);
   assert.equal(opens(s).length, 2);
   g.release('home:copy2');
   await until(() => s.calls.some((c) => c.tool === 'multiStart'));
@@ -2007,7 +2015,7 @@ test('several machines: a machine that leaves mid-run keeps no warm copy and tak
   const b = await startRun(s, { suites: ['Round'] }, 'b');
   await until(() => s.calls.filter((c) => c.tool === 'poll').length === 2);
   const c = await startRun(s, { suites: ['Round'] }, 'c');
-  await until(() => s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MAX_COPIES' && e.action === 'hold'));
+  await until(() => s.activity.list().some((e) => e.rule === 'testCopies.maxPerMachine' && e.action === 'hold'));
   here = ['agent'];
   g.release('home:copy2');
   await until(() => s.closed.includes('home:copy2'));
@@ -2537,4 +2545,22 @@ test('overrides: a transient Studio error sends them again (the module is wrappe
   assert.equal(tries, 2);
   assert.deepEqual(value.overrides, [{ key: 'Speed', old: false, new: 3 }]);
   assert.ok(s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES' && /did not answer the overrides/.test(e.summary)));
+});
+
+test('Copies per run and Players in a multiplayer test are settings: a run follows the values set (the user 2026-12-07)', async () => {
+  let { projects } = duelProject(tmp());
+  let s = setup({ projects, values: { global: { 'playtests.scripted.maxClients': 3 } } });
+  let { value } = await s.run({ project: 'Game', suites: ['Duel'], unit: false, clients: 5 });
+  assert.deepEqual(value.copies.map((c) => c.clients), [3], 'three players when the setting says three');
+  assert.ok(s.activity.list().some((e) => e.rule === 'playtests.scripted.maxClients' && e.action === 'other' && e.detail.most === 3));
+  ({ projects } = duelProject(tmp()));
+  s = setup({ projects, values: { global: { 'playtests.scripted.maxClients': 1 } } });
+  ({ value } = await s.run({ project: 'Game', suites: ['Duel'], unit: false, clients: 2 }));
+  assert.deepEqual(value.copies.map((c) => c.clients ?? 1), [1], 'one: multiplayer suites play solo');
+  assert.equal(s.calls.filter((c) => c.tool === 'multiStart').length, 0);
+
+  ({ projects } = oneProject(tmp(), { serverSuites: ['A', 'B', 'C', 'D'], clientSuites: [] }));
+  s = setup({ projects, values: { global: { 'playtests.scripted.maxCopiesPerRun': 2 } } });
+  ({ value } = await s.run({ project: 'Game', copies: 4, unit: false }));
+  assert.equal(value.copies.length, 2, 'at most the Copies per run setting');
 });

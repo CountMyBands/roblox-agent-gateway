@@ -57,7 +57,7 @@ test('settings that only exist on a machine have no global value', () => {
   assert.throws(() => r.useValues({ global: { 'machines.label': 'PC' } }), /per global/);
 });
 
-test('counts by level and group; settings a person can change stay few', (t) => {
+test('counts by level and group (a diagnostic only: there is no cap on how many settings there are, the user 2026-12-07)', (t) => {
   const list = createRegistry().list();
   const n = (/** @type {(r: any) => boolean} */ f) => list.filter(f).length;
   const constants = Object.values(AREAS).reduce((sum, mod) => sum + Object.keys(mod).length, 0);
@@ -65,25 +65,6 @@ test('counts by level and group; settings a person can change stay few', (t) => 
   for (const level of ['essential', 'advanced', 'platform']) t.diagnostic(`  ${level}: ${n((r) => r.level === level)}`);
   for (const [group, rules] of Object.entries(GROUPS)) t.diagnostic(`  ${group}: ${rules.length} rules, ${Object.keys(AREAS[group]).length} constants`);
   assert.equal(n((r) => ['essential', 'advanced', 'platform'].includes(r.level)), list.length, 'every rule has a known level');
-  // Alex (2026-12-04): "If everyone would have it on, or everyone would have
-  // it off, it isn't a setting." A value everyone shares is a documented
-  // constant, not a rule; 32 settings after the cut. 36 since the screening
-  // engine and fallback engine (Claude Code or Codex) became choices: people
-  // have one program or the other (Alex, 2026-12-04), both under Advanced. 34 since
-  // "Agents may start Play" and "Agents may record video here" became their tool switches (Alex, Q1). 33 since
-  // "Agents may open places" became open_place and open_test_copy's switches per machine. 32 since
-  // "Gateway may pick this machine" (autoPick) merged into "Playtests here" (Alex, Q2 B). 37 since
-  // the three approval switches became one per asset type (Alex, 2026-12-05: the two lists). 36 since
-  // "Scripted test copies at once" merged into "Test copies at once" (Alex, 2026-12-07). 37 since
-  // "Playtest order" (Alex, 2026-12-07: "like i can pick where playtests go?"). 40 since publishing on the
-  // tailnet and the release repository became settings again (2026-12-07: no special rules for one person's
-  // setup; everything a person would set differently is a setting). 41 since where a machine's game repos
-  // live (the Rojo picker's folders) became a setting per machine. 42 since each machine's "Machine id"
-  // (Alex, 2026-12-07: "Machine ids must be changeable … The id field: it can be edited"). 44 since
-  // "Sync order" and "Save the synced Studio first" (what was a hub-only rule in code is a setting). 50 since the
-  // stuck-Studio and stale-link restarts, the three notifications and the Mac focus guard became settings again
-  // (2026-12-07: a person may want any of them off; nothing fixed for one setup).
-  assert.ok(list.length <= 50, `${list.length} rules: make values everyone shares constants in src/constants/ instead of adding settings`);
 });
 
 test('no catalog rule is fixed: values nobody can change live in src/constants/, not in the app', () => {

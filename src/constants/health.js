@@ -256,16 +256,6 @@ export const HEALTH_QUARANTINE_RECHECK_MS = 15_000;
  */
 export const HEALTH_QUARANTINE_RECHECK_MAX_MS = 120_000;
 
-/**
- * At most one all-stuck restart per (ms).
- *
- * Why: Stops a machine whose Studios stay stuck from being restarted over and over.
- * v2: lib/target-health.js:25-27; server.js:1654
- * Learned from: 72de798
- * Was the fixed rule health.allStuckRestartCooldownMs.
- */
-export const HEALTH_ALL_STUCK_RESTART_COOLDOWN_MS = 600_000;
-
 // ------------------------------------------------------------ cached facts about Studios
 
 /**

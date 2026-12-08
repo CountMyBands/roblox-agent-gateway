@@ -16,7 +16,8 @@
 // noteListed()/forgetStudio() 1727-1747, markBusy() 1749-1754,
 // studioProcesses() 1756-1768, identityOf() 1911-1918, callOnTarget() health
 // parts 2123-2176, unresponsiveState() 2178-2186, recheckTarget() 2190-2220,
-// restartIfAllStuck() 1651-1663, checkBackendAfterTimeout() 1633-1648,
+// checkBackendAfterTimeout() 1633-1648 (v2's restartIfAllStuck() 1651-1663 is gone: no machine restarts by itself
+// when its Studios hang; each window shows "not answering" and the user restarts it),
 // studioState() 2295-2299, studioClosed() 2407-2414, playWarmup()'s window age 2423-2438.
 import { NotConnected, errorText, isServerError, isTimeout } from '../../machines/backend.js';
 import { fill, textOf, textResult } from '../../core/text.js';
@@ -25,7 +26,7 @@ import { createPlaces } from './places.js';
 import { cleanPlaceName, describeUnknownStudio, resolveStudios, stripPlaceIdSuffix } from './identity.js';
 import { agentPlay, agentPlayNote } from '../playtests/agentPlay.js';
 import {
-  HEALTH_ALL_STUCK_RESTART_COOLDOWN_MS, HEALTH_CLOSED_WINDOW_HIDE_MS, HEALTH_FORGET_UNLISTED, HEALTH_IGNORE_TIMEOUT_WHILE_BUSY, HEALTH_NO_PLACE_PROBLEM_FOR_COPIES, HEALTH_LIST_TIMEOUT_MS, HEALTH_MAP_LIST_REFRESH_MS, HEALTH_MAP_PLAY_MODE_EVERY_MS, HEALTH_MARKED_QUARANTINED_TEXT,
+  HEALTH_CLOSED_WINDOW_HIDE_MS, HEALTH_FORGET_UNLISTED, HEALTH_IGNORE_TIMEOUT_WHILE_BUSY, HEALTH_NO_PLACE_PROBLEM_FOR_COPIES, HEALTH_LIST_TIMEOUT_MS, HEALTH_MAP_LIST_REFRESH_MS, HEALTH_MAP_PLAY_MODE_EVERY_MS, HEALTH_MARKED_QUARANTINED_TEXT,
   HEALTH_MARKED_UNRESPONSIVE_TEXT, HEALTH_PING_TIMEOUT_MS, HEALTH_PLACES_FIRST_LIST_WAIT_MS, HEALTH_PLACES_REFRESH_MS,
   HEALTH_PLACES_SKIP_BUSY_STUDIOS, HEALTH_PROCESS_LIST_CACHE_MS, HEALTH_PROCESS_LIST_RETRY_MS, HEALTH_QUARANTINE_UNTIL_TEXT, HEALTH_UNRESPONSIVE_LISTED_TEXT,
   HEALTH_UNRESPONSIVE_NOT_LISTED_TEXT, HEALTH_UNRESPONSIVE_RECHECKING_TEXT, HEALTH_UNRESPONSIVE_UNTIL_TEXT,
@@ -120,8 +121,6 @@ export function createFeature(ctx) {
   const lastCall = new Map();
   /** @type {Map<string, {list: StudioProcess[]|null, at: number, loading: Promise<StudioProcess[]|null>|null, error: string|null}>} */
   const processCache = new Map();
-  /** @type {Map<string, number>} machine → last all-stuck restart */
-  const allStuckRestartAt = new Map();
   /** @type {Set<string>} machines whose MCP server is being pinged */
   const pinging = new Set();
   /** @type {Map<string, Promise<boolean>>} in-flight single-machine Studio list refreshes */
@@ -196,7 +195,6 @@ export function createFeature(ctx) {
   const health = createHealth({
     rules, activity, clock,
     recheck: (fullId, timeoutMs) => recheck(fullId, timeoutMs),
-    onQuarantine: (fullId) => { void restartIfAllStuck(fullId).catch(() => {}); },
     onRejoin: (fullId) => { const m = machineOf(fullId); if (m && mayProbe(m)) void places.probe(fullId).catch(() => {}); },
   });
 
@@ -221,29 +219,6 @@ export function createFeature(ctx) {
     } finally {
       pinging.delete(backend.id);
     }
-  }
-
-  /**
-   * When every Studio on a machine is quarantined, its MCP server (or its
-   * link to Studio) may be what is wedged: restart it, at most once per
-   * HEALTH_ALL_STUCK_RESTART_COOLDOWN_MS, while health.restartWhenAllStuck is on there.
-   * @param {string} fullId
-   */
-  async function restartIfAllStuck(fullId) {
-    const t = parse(fullId);
-    if ('problem' in t) return;
-    if (rules.get('health.restartWhenAllStuck', { machine: t.machine }) === false) return;
-    const ids = [...(listed.get(t.machine)?.keys() ?? [])];
-    if (!ids.length || !ids.every((id) => health.blocked(id))) return;
-    const last = allStuckRestartAt.get(t.machine);
-    if (last !== undefined && clock.now() - last < HEALTH_ALL_STUCK_RESTART_COOLDOWN_MS) return;
-    allStuckRestartAt.set(t.machine, clock.now());
-    activity.decide({
-      rule: 'health.restartWhenAllStuck', action: 'restart', machine: t.machine, studio: fullId,
-      summary: `Restarting '${t.machine}': every Studio on it (${ids.length}) stopped responding`,
-      detail: { studios: ids, lastTool: health.state(fullId).state === 'ok' ? null : /** @type {*} */ (health.state(fullId)).lastTool },
-    });
-    await t.backend.restart(`every Studio on this machine (${ids.length}) stopped responding`).catch(() => {});
   }
 
   /**

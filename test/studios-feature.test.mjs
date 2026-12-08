@@ -216,29 +216,18 @@ test('guardCall: a Play transition, or a timeout while another call runs, adds n
   assert.equal(s.studios.isQuarantined('pc:b'), true, 'health.callTimeoutMs waited out counts as two strikes');
 });
 
-test('every Studio on a machine stuck: one restart per cooldown, only while health.restartWhenAllStuck is on', async () => {
+test('every Studio on a machine stuck: nothing restarts by itself; each window is "not answering" until the user restarts it (2026-12-07)', async () => {
   const pc = fakeBackend('pc', [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }]);
   const s = setup([pc]);
   await s.list();
   const fail = async () => { throw timeout(); };
   await assert.rejects(s.studios.guardCall(s.studios.parse('pc:a'), 'echo', 90000, fail));
-  await Promise.resolve();
-  assert.equal(pc.restarts.length, 0, 'one stuck Studio of two restarts nothing');
   await assert.rejects(s.studios.guardCall(s.studios.parse('pc:b'), 'echo', 90000, fail));
   for (let i = 0; i < 5; i++) await Promise.resolve();
-  assert.equal(pc.restarts.length, 1);
-  assert.match(pc.restarts[0], /every Studio on this machine \(2\) stopped responding/);
-  assert.equal(s.decisions('health.restartWhenAllStuck')[0].action, 'restart');
-
-  // Off on this machine: every Studio stuck restarts nothing.
-  const off = fakeBackend('pc', [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }]);
-  const o = setup([off], { values: { machines: { pc: { 'health.restartWhenAllStuck': false } } } });
-  await o.list();
-  await assert.rejects(o.studios.guardCall(o.studios.parse('pc:a'), 'echo', 90000, fail));
-  await assert.rejects(o.studios.guardCall(o.studios.parse('pc:b'), 'echo', 90000, fail));
-  for (let i = 0; i < 5; i++) await Promise.resolve();
-  assert.equal(off.restarts.length, 0, 'the machine waits for someone to restart it');
-  assert.equal(o.decisions('health.restartWhenAllStuck').length, 0);
+  assert.equal(pc.restarts.length, 0, 'no automatic restart');
+  assert.equal(s.activity.list().some((e) => e.kind === 'decision' && e.action === 'restart'), false);
+  assert.notEqual(s.studios.healthMonitor.state('pc:a').state, 'ok', 'the window shows it is not answering');
+  assert.notEqual(s.studios.healthMonitor.state('pc:b').state, 'ok');
 });
 
 test('a Studio leaving its machine\'s list is forgotten and announced; lookups report machine, window age and status', async () => {

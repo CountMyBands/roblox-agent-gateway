@@ -18,7 +18,7 @@ export const PAGES = {
   general: { title: 'General', icon: 'sliders', sections: [{ title: 'Gateway', rows: ['@hub', '@setup'] }] },
   agents: {
     title: 'Agents', group: 'Rules', icon: 'chat', sections: [
-      { title: 'Release checks', rows: ['playtests.scripted.reportDir'] },
+      { title: 'Release checks', rows: ['playtests.scripted.maxCopiesPerRun', 'playtests.scripted.maxClients', 'playtests.scripted.reportDir'] },
       { title: 'Model files', rows: ['transfer.insert.allowedFolders'] },
     ],
   },
@@ -49,7 +49,7 @@ export const PAGES = {
       { title: 'Playtests', rows: ['playtests.order', 'testCopies.saveSyncHolder'] },
       { title: 'Tools', rows: ['@tools'] },
       { title: 'Studio timings', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs'] },
-      { title: 'When Studio gets stuck', rows: ['health.restartWhenAllStuck', 'machines.staleLinkRestart'] },
+      { title: 'Studio updates', rows: ['machines.staleLinkRestart'] },
       { title: 'Notifications', rows: ['app.notify.approval', 'app.notify.signIn', 'app.notify.updating'] },
     ],
   },
@@ -129,7 +129,7 @@ export const MACHINE_SECTIONS = [
   { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync', 'rojo.picker.folders'] },
   { title: 'Tools', rows: ['@tools'] },
   { title: 'Studio timings', note: 'Grey = same as All machines', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs'] },
-  { title: 'When Studio gets stuck', note: 'Grey = same as All machines', rows: ['health.restartWhenAllStuck', 'machines.staleLinkRestart'] },
+  { title: 'Studio updates', note: 'Grey = same as All machines', rows: ['machines.staleLinkRestart'] },
   { title: 'Notifications', note: 'Grey = same as All machines', rows: ['app.notify.approval', 'app.notify.signIn', 'app.notify.updating'] },
 ];
 /**
@@ -162,8 +162,9 @@ const LINE = {
   'screening.enabled': 'A second opinion on every image before it goes up.',
   'screening.engine': 'The AI that judges each image, on your own login.',
   'screening.fallbackEngine': 'Used when the first one has no usage left.',
+  'playtests.scripted.maxCopiesPerRun': 'Most test copies one run uses at once.',
+  'playtests.scripted.maxClients': 'Most players in a multiplayer test. Each one uses a copy slot.',
   'playtests.scripted.reportDir': 'Where release-check reports go.',
-  'health.restartWhenAllStuck': 'Restarts its link. Ends the playtests running there.',
   'machines.staleLinkRestart': 'Once nothing runs there. Off: someone restarts it.',
   'app.notify.approval': 'An upload is waiting for you.',
   'app.notify.signIn': 'Studio on a machine signed out.',

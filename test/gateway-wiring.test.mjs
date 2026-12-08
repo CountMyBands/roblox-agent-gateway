@@ -12,7 +12,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { mockMachine, sleep, startGateway, textOf, tmpDir } from './helpers.mjs';
 import { HEALTH_FORWARD_TIMEOUT_MAX_MS } from '../src/constants/health.js';
-import { PLAYTESTS_SCRIPTED_MAX_COPIES, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS } from '../src/constants/playtests.js';
+import { PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS } from '../src/constants/playtests.js';
+import { createRegistry } from '../src/rules/catalog/index.js';
 import { ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_TIMEOUT_SECONDS } from '../src/constants/rojo.js';
 
 /** @type {Awaited<ReturnType<typeof startGateway>>} */
@@ -216,7 +217,7 @@ test('gateway_status runs in observe mode (read-only), shows every part and neve
   for (const m of status.machines) for (const key of ['command', 'args', 'env', 'pid']) assert.equal(m[key], undefined, `${m.name} hides ${key}`);
   for (const m of status.machines) assert.equal(typeof m.restarts, 'number', `${m.name} says how often it was restarted (v2's restarts, P28)`);
   assert.deepEqual({ ...status.runPlaytest, machines: undefined }, { running: 0, maxCopies: status.runPlaytest.machines.reduce((a, m) => a + m.slots, 0), runs: 0, inLine: 0, warm: 0, machines: undefined });
-  for (const m of status.runPlaytest.machines) assert.deepEqual(m, { machine: m.machine, running: 0, slots: PLAYTESTS_SCRIPTED_MAX_COPIES });
+  for (const m of status.runPlaytest.machines) assert.deepEqual(m, { machine: m.machine, running: 0, slots: Number(createRegistry().get('testCopies.maxPerMachine', { machine: m.machine })) });
   assert.ok(Array.isArray(status.testCopies));
   assert.ok(status.signIn && typeof status.signIn === 'object');
   assert.ok('playtests' in status && 'launches' in status && 'transfer' in status);

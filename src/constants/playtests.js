@@ -339,28 +339,7 @@ export const PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS = true;
  */
 export const PLAYTESTS_SCRIPTED_PACKED_TEXT = 'Ran in {copies} instead of {asked} because {why}; the suites meant for each of the {asked} copies still ran in a fresh Play session of their own, one after another.';
 
-/**
- * Most clients a multi-client suite plays with (a suite's `-- clients = N` line, or run_playtest's clients: N). A
- * suite asking for more plays with this many, and the answer says so.
- *
- * Why: a Studio multiplayer test is a server process plus one process per client beside the copy's own Studio, each
- *   about as heavy as a copy (ps on 'agent', 2026-12-06: 350-630 MB each at start). Two clients is four Studio
- *   processes, the most the 24 GB Mac held without critical memory pressure (2026-12-06 readings: warn from 4 Studios).
- * Applies to: run_playtest
- */
-export const PLAYTESTS_SCRIPTED_MAX_CLIENTS = 2;
 
-/**
- * Scripted copy slots (PLAYTESTS_SCRIPTED_MAX_COPIES) a copy running multi-client suites holds while it runs them; it
- * waits in line until that many are free, and gives the extra back once its sessions are done. Such a copy never takes
- * a warm copy or one handed on (each holds one slot), and its suites never share a copy or a Play session with others.
- *
- * Why: a server plus PLAYTESTS_SCRIPTED_MAX_CLIENTS clients is three more Studio processes on the Mac, so the copy
- *   counts as all the scripted copies there may be at once: the Mac never runs more Studios than the measured limit
- *   (orchestrator, 2026-12-06: "count a multi-client copy as heavier in the cap").
- * Applies to: run_playtest
- */
-export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS = 3;
 
 /**
  * How long a multi-client session's server and clients get to close by themselves after the test ends, before the
@@ -418,7 +397,7 @@ export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES = 2;
 
 /**
  * How many runs needing one copy slot may go ahead of a multi-client run at the front of the line, into slots that
- * would otherwise sit free while it waits for all PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS of its own. After that the
+ * would otherwise sit free while it waits for all the slots it needs (its server and players, clients + 1). After that the
  * line drains for it: nobody else starts until it fits.
  *
  * Why: strictly first come, first served, a two-player run at the front kept two of the three slots empty for 20+
@@ -1352,20 +1331,6 @@ export const PLAYTESTS_MACHINE_DOWN_TEXT = "'{machine}' allows playtests but is 
  */
 export const PLAYTESTS_QUEUE_ENFORCED = false;
 
-/**
- * Scripted test copies at once without a machine list (one pool), a machine's slots when its cap can't be read, and the
- * most copies one run spreads over.
- *
- * Why: Suites spread over parallel copies finish sooner, but each copy is a full Studio on the playtest machine.
- * Each machine with Playtests here on has its own slots: its "Test copies at once" (testCopies.maxPerMachine, the one
- * cap for every copy there since 2026-12-07) less the copies agents opened there; this value is the fallback and the
- * most copies one run asks for (the copies argument). Same for everyone: the scripted runner's own spread.
- * v2: lib/scripted-playtests.js:29,524 (scriptedPlaytests.maxCopies; schema maximum 3)
- * Learned from: 1a76bfc
- * Applies to: run_playtest
- * Was the rule playtests.scripted.maxCopies (a setting until 2026-12-04).
- */
-export const PLAYTESTS_SCRIPTED_MAX_COPIES = 3;
 
 /**
  * Test harness start time limit (ms).
@@ -1642,7 +1607,7 @@ export const PLAYTESTS_SCRIPTED_COLLECT_TEXT = "Running in the background. Colle
 export const PLAYTESTS_SCRIPTED_RUNS_FILE = 'playtest-runs.json';
 
 /**
- * A run_playtest still waiting for its first copy slot (PLAYTESTS_SCRIPTED_MAX_COPIES) when an update starts waiting
+ * A run_playtest still waiting for its first copy slot (testCopies.maxPerMachine) when an update starts waiting
  * (npm run update) ends at once with PLAYTESTS_SCRIPTED_UPDATE_TEXT; a run already in a copy goes on to the end.
  *
  * Why: the update waits for every run_playtest call in flight, so a queue of runs behind the copy limit kept new runs

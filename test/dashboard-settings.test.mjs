@@ -53,7 +53,6 @@ test('the layout names only real rules, and each in a scope it has', () => {
     assert.ok(ids.has(r), `${r} is a rule`);
     assert.ok(defs.find((d) => d.id === r).scopes.includes('machine'), `${r} has a per-machine value`);
   }
-  assert.equal(defs.length, 50, 'the window is built for the 50 editable settings (no Video: videos are uploaded by hand, 2026-12-06; one Test copies at once per machine, 2026-12-07; Playtest order, 2026-12-07; Publish on your tailnet and the two update settings, 2026-12-07; Folders with game repos, 2026-12-07; Machine id, 2026-12-07; Sync order and Save the synced Studio first, 2026-12-07; the two restarts, three notifications and the focus guard, 2026-12-07)');
 });
 
 test('Playtest order (Alex 2026-12-07): All machines > Playtests lists the saved order, then every other machine with Playtests here on; a machine turned off since stays, marked off; Recent changes say "spread evenly" for none', () => {
@@ -86,9 +85,9 @@ test('Sync order (rojo.syncOrder, a setting so no machine is named in code): Rul
 
 test("Alex's annotation (2026-12-04): All machines holds Tools and the timings, machine pages go Permissions, Playtests, Rojo, Tools, Studio timings; Screening above an Approval table by asset type", () => {
   assert.deepEqual(Object.keys(S.PAGES), ['general', 'agents', 'uploads', 'rojo', 'network', 'storage', 'updates', 'all'], 'no Studio page: its timings are on All machines');
-  assert.deepEqual(S.PAGES.all.sections.map((s) => s.title), ['Playtests', 'Tools', 'Studio timings', 'When Studio gets stuck', 'Notifications'], 'Agents may start Play is the start_stop_play switch under Tools (Alex, Q1: remove it)');
+  assert.deepEqual(S.PAGES.all.sections.map((s) => s.title), ['Playtests', 'Tools', 'Studio timings', 'Studio updates', 'Notifications'], 'Agents may start Play is the start_stop_play switch under Tools (Alex, Q1: remove it)');
   assert.ok(!S.PAGES.agents.sections.some((s) => s.rows.includes('@tools') || s.rows.includes('playtests.agentPlay')), 'Agents no longer holds Tools or Agents may start Play');
-  assert.deepEqual(S.MACHINE_SECTIONS.map((s) => s.title), ['Connection', 'Permissions', 'Playtests', 'Rojo', 'Tools', 'Studio timings', 'When Studio gets stuck', 'Notifications']);
+  assert.deepEqual(S.MACHINE_SECTIONS.map((s) => s.title), ['Connection', 'Permissions', 'Playtests', 'Rojo', 'Tools', 'Studio timings', 'Studio updates', 'Notifications']);
   assert.deepEqual(S.PAGES.uploads.sections.map((s) => s.title), ['Screening', 'Approval']);
   assert.deepEqual(S.PAGES.uploads.sections[1].rows, ['uploads.locked', '@approval']);
   assert.deepEqual(S.APPROVAL_TYPES.map((t) => [t.title, t.screened]), [

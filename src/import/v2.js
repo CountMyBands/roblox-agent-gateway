@@ -119,7 +119,7 @@ const HEALTH = {
   quarantineAfter: 'health.HEALTH_QUARANTINE_AFTER',
   quarantineMs: 'health.HEALTH_QUARANTINE_RECHECK_MS',
   maxQuarantineMs: 'health.HEALTH_QUARANTINE_RECHECK_MAX_MS',
-  allStuckRestartCooldownMs: 'health.HEALTH_ALL_STUCK_RESTART_COOLDOWN_MS',
+  allStuckRestartCooldownMs: { skip: 'v3 never restarts a machine by itself when its Studios hang (the user, 2026-12-07)' },
 };
 
 // "testCopies" (lib/test-copies.js DEFAULT_TEST_COPY_CONFIG)
@@ -138,7 +138,7 @@ const TEST_COPIES = {
 // "scriptedPlaytests" (lib/scripted-playtests.js DEFAULT_SCRIPTED_CONFIG)
 /** @type {Table} */
 const SCRIPTED = {
-  maxCopies: 'playtests.PLAYTESTS_SCRIPTED_MAX_COPIES',
+  maxCopies: 'playtests.scripted.maxCopiesPerRun',
   openGapMs: 'playtests.PLAYTESTS_SCRIPTED_OPEN_GAP_MS',
   bootTimeoutMs: 'playtests.PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS',
   suiteTimeoutMs: 'playtests.PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS',

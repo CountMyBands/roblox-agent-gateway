@@ -96,7 +96,7 @@ import { AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../../constants/ag
  * @property {() => void} [onLaunched]  the copy's Studio was launched (or nothing was): what is left is the wait for its connection
  * @property {(machine: string) => Promise<unknown>|void} [makeRoom]  close a copy nobody is using on that full machine (run_playtest's warm copies)
  * @property {number} [weight]  Studios the copy runs at once on its machine (a multi-client test's copy, server and players:
- *   PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS); it waits until that many fit, and holds them until reserve(target, 0) or it closes
+ *   clients + 1); it waits until that many fit, and holds them until reserve(target, 0) or it closes
  */
 
 const MINUTE = 60 * 1000;

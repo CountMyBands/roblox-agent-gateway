@@ -18,7 +18,7 @@
 //   5. keeps the copy warm for the next run of the game for a while, or
 //      closes it, and answers JSON (or, in the background, keeps it for
 //      result_of).
-// Suites can be spread over up to PLAYTESTS_SCRIPTED_MAX_COPIES copies at
+// Suites can be spread over up to playtests.scripted.maxCopiesPerRun copies at
 // once (one agent's calls in one message run one after another, so this is
 // how a batch runs in parallel). Results can be written as a release-check
 // report. Recent runs are kept for the dashboard (runs.list(), README.md).
@@ -35,7 +35,7 @@ import {
   PLAYTESTS_SCRIPTED_ALL_MEANS_ONE_PER_REPO, PLAYTESTS_SCRIPTED_BOOT_PROBLEMS_SHOWN, PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_CLOSE_FAILURE_CHARS, PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS, PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS,
   PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_DEFAULT_COPIES, PLAYTESTS_SCRIPTED_DESCRIPTION_HINT, PLAYTESTS_SCRIPTED_ERRORS_FROM_BEFORE_PLAY_SECONDS,
   PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS, PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_LOGS_TIMEOUT_MS,
-  PLAYTESTS_SCRIPTED_MAX_COPIES, PLAYTESTS_SCRIPTED_MAX_ERRORS, PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUOTE_CHARS,
+  PLAYTESTS_SCRIPTED_MAX_ERRORS, PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUOTE_CHARS,
   PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS, PLAYTESTS_TRANSIENT_ERROR_PATTERN,
   PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN, PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES, PLAYTESTS_SCRIPTED_PLAY_CRASH_PATTERN, PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES,
   PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN, PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS,
@@ -47,7 +47,7 @@ import {
   PLAYTESTS_SCRIPTED_KEEP_WARM_MS, PLAYTESTS_SCRIPTED_WARM_MAX_RUNS, PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY,
   PLAYTESTS_SCRIPTED_WARM_HANDOFF, PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED, PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS,
   PLAYTESTS_SCRIPTED_OPEN_CHAIN_UNTIL_LAUNCHED, PLAYTESTS_SCRIPTED_PACKED_TEXT,
-  PLAYTESTS_SCRIPTED_MAX_CLIENTS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS,
+  PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS, PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS, PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS, PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS,
@@ -60,6 +60,7 @@ import {
 import { parseOverrides, resolveModule } from './overrides.js';
 import { pickedText, playtestOrder } from '../../core/playtestPick.js';
 import { purposeFrom } from '../../core/testCopy.js';
+import playtestRules from '../../rules/catalog/playtests.js';
 import { parseStopResult } from '../images/recordings.js';
 
 /**
@@ -337,6 +338,15 @@ export function createFeature(ctx) {
   // less the copies others opened there): a copy's slot, and every slot of a multi-client copy, is on the machine its copy opens on.
   /** @type {Map<string, number>} scripted copy slots in use per machine (copies opening, running or kept warm) */
   const busy = new Map();
+  /** The most copies one run spreads over ("Copies per run", playtests.scripted.maxCopiesPerRun). */
+  const maxCopies = () => wholeRule('playtests.scripted.maxCopiesPerRun');
+  /** The most players in a multiplayer test ("Players in a multiplayer test", playtests.scripted.maxClients). */
+  const maxClients = () => wholeRule('playtests.scripted.maxClients');
+  /** A whole-number setting, or its catalog default when it is unset or unreadable. @param {string} id */
+  function wholeRule(id) {
+    const n = Number(ctx.rules.get(id));
+    return Number.isInteger(n) && n > 0 ? n : Number(playtestRules.find((r) => r.id === id)?.default);
+  }
   /** Slots in use on every machine. */
   const runningNow = () => [...busy.values()].reduce((a, b) => a + b, 0);
   /** Slots in use on one machine. @param {string} machine */
@@ -348,16 +358,16 @@ export function createFeature(ctx) {
    * open_test_copy on (testCopies' playtestMachines). A machine's slots are its "Test copies at once"
    * (testCopies.maxPerMachine, the one cap for every copy there) less the copies agents opened there with open_test_copy
    * (with their server and players), so the two never add up past it. Without that list (a gateway without the test
-   * copies feature's machine list), one pool of PLAYTESTS_SCRIPTED_MAX_COPIES slots, machine ''.
+   * copies feature's machine list), one pool of maxCopies() slots, machine ''.
    * @returns {{id: string, slots: number}[]}
    */
   function machinesNow() {
     const copies = deps.testCopies?.copies;
     const listed = copies?.playtestMachines?.();
-    if (!listed) return [{ id: '', slots: PLAYTESTS_SCRIPTED_MAX_COPIES }];
+    if (!listed) return [{ id: '', slots: maxCopies() }];
     return listed.map((id) => {
       const set = Number(ctx.rules.get('testCopies.maxPerMachine', { machine: id }));
-      const cap = Number.isInteger(set) && set > 0 ? set : PLAYTESTS_SCRIPTED_MAX_COPIES;
+      const cap = Number.isInteger(set) && set > 0 ? set : maxCopies();
       const others = Number(copies?.openCount?.(id, { others: true }) ?? 0) || 0;
       return { id, slots: Math.max(0, cap - others) };
     });
@@ -453,7 +463,7 @@ export function createFeature(ctx) {
   // One line, first come first served, in three parts, front to back:
   //   1. waiting for room on the Mac (test copies' own line, which open_test_copy shares): copies.waitingForRoom();
   //   2. waiting for the open chain (one scripted launch at a time, PLAYTESTS_SCRIPTED_OPEN_GAP_MS apart): openQueue;
-  //   3. waiting for a scripted copy slot (PLAYTESTS_SCRIPTED_MAX_COPIES): slotQueue.
+  //   3. waiting for a scripted copy slot (testCopies.maxPerMachine): slotQueue.
   // A slot that frees passes straight to the first in slotQueue, so nobody arriving later takes it. A copy a run is
   // done with may go, slot and all, to the first in slotQueue running the same game (PLAYTESTS_SCRIPTED_WARM_HANDOFF).
 
@@ -463,7 +473,7 @@ export function createFeature(ctx) {
    * @property {string} label
    * @property {string} project   its game's project id (hand-offs)
    * @property {string} setup     its emulated device (setupOf)
-   * @property {number} weight    slots it needs at once (PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS for a multi-client copy, else 1)
+   * @property {number} weight    slots it needs at once (a multi-client copy: its server and players, clients + 1; else 1)
    * @property {number} passed    hand-offs that went to someone behind it (PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED)
    * @property {number} backfilled  runs let ahead of it into free slots while it waits for its weight (PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS)
    * @property {Set<string>} [avoid]  machines that could not run it before (runShare, PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES)
@@ -533,7 +543,7 @@ export function createFeature(ctx) {
    * (PLAYTESTS_SCRIPTED_WARM_HANDOFF), or warm null for a fresh copy there.
    * @param {string} label @param {() => boolean} queued the run has no copy yet (it may end for an update) @param {Group} group @param {() => void} onMove
    * @param {string} project the game's project id @param {string} setup its emulated device (setupOf)
-   * @param {number} [weight] slots needed at once on one machine (a multi-client copy: PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS)
+   * @param {number} [weight] slots needed at once on one machine (a multi-client copy: clients + 1)
    * @param {boolean} [front] it waited its turn once already (PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES): it goes first in line
    * @param {Set<string>} [avoid] machines that could not run it before (runShare): another one takes it while there is one
    * @returns {Promise<Slot>}
@@ -548,10 +558,10 @@ export function createFeature(ctx) {
       if (m !== null) { pickedDecision(label, m, machines); take(m, w); return { machine: m, warm: null, weight: w }; }
     }
     if (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE && queued() && endsQueued()) endForUpdate(label);
-    const needs = weight > 1 ? `${weight} copy slots on one machine (a server and its clients count as copies, PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS)` : 'a copy slot';
+    const needs = weight > 1 ? `${weight} copy slots on one machine (a server and its players count as copies)` : 'a copy slot';
     const taken = slotsText();
     activity.decide({
-      constant: weight > 1 ? 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS' : 'playtests.PLAYTESTS_SCRIPTED_MAX_COPIES', action: 'hold',
+      rule: weight > 1 ? 'playtests.scripted.maxClients' : 'testCopies.maxPerMachine', action: 'hold',
       summary: `${label} waits in line for ${needs}: ${taken ? `${taken} scripted copy slots are taken` : 'no machine with Playtests here on can take a copy now'}, and ${front ? 0 : slotQueue.length} ${!front && slotQueue.length === 1 ? 'run waits' : 'runs wait'} ahead${front ? ' (it goes first: its last copy was on a machine that could not run it)' : ''}`,
       detail: { running: runningNow(), slots: Object.fromEntries(busy), label, ahead: front ? 0 : slotQueue.length, weight },
     });
@@ -1189,9 +1199,9 @@ export function createFeature(ctx) {
    *   overrides: set in the copy's settings before the harness, Units and Play (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY)
    */
   async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, sessions, suiteTimeoutMs, device, orientation, clip, onOpened, clients = 1, wired = [], front = false, avoid = undefined, overrides = null }) {
-    // PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS: a copy whose sessions start a server and clients holds that many slots while they run.
+    // A copy whose sessions start a server and clients holds a slot for each of them (clients + 1) while they run.
     // All of them on one machine, at most as many as the machine with the most slots has (takeSlot).
-    const weight = clients > 1 ? PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS : 1;
+    const weight = clients > 1 ? clients + 1 : 1;
     /** @type {Record<string, number>} */
     const timing = {};
     /** @type {Record<string, *>} */
@@ -1568,24 +1578,25 @@ export function createFeature(ctx) {
     }
     const code = await codeInfo(repoDir, git);
     // Multi-client suites (`-- clients = N`, or clients: N for every suite asked) play apart from the rest: in a copy of
-    // their own, each in a multiplayer test of its own (never packed with others), at most PLAYTESTS_SCRIPTED_MAX_CLIENTS clients.
+    // their own, each in a multiplayer test of its own (never packed with others), at most maxClients() clients.
     const askedClients = args.clients == null ? null : Math.max(1, Math.trunc(Number(args.clients)) || 1);
     const wantsClients = (/** @type {string} */ name) => askedClients ?? suiteClients(tests, name);
-    const over = suites.filter((name) => wantsClients(name) > PLAYTESTS_SCRIPTED_MAX_CLIENTS);
+    const most = maxClients();
+    const over = suites.filter((name) => wantsClients(name) > most);
     if (over.length) {
       activity.decide({
-        constant: 'playtests.PLAYTESTS_SCRIPTED_MAX_CLIENTS', action: 'other',
-        summary: `${label}: ${over.join(', ')} asked for more than ${PLAYTESTS_SCRIPTED_MAX_CLIENTS} clients; they play with ${PLAYTESTS_SCRIPTED_MAX_CLIENTS}`, detail: { suites: over, most: PLAYTESTS_SCRIPTED_MAX_CLIENTS },
+        rule: 'playtests.scripted.maxClients', action: 'other',
+        summary: `${label}: ${over.join(', ')} asked for more than ${most} clients; they play with ${most}`, detail: { suites: over, most },
       });
     }
     /** @type {Map<number, string[]>} multi-client suites by their number of clients */
     const multi = new Map();
     for (const name of suites) {
-      const n = Math.min(wantsClients(name), PLAYTESTS_SCRIPTED_MAX_CLIENTS);
+      const n = Math.min(wantsClients(name), most);
       if (n > 1) multi.set(n, [...(multi.get(n) ?? []), name]);
     }
-    const solo = suites.filter((name) => Math.min(wantsClients(name), PLAYTESTS_SCRIPTED_MAX_CLIENTS) <= 1);
-    const asked = Math.max(1, Math.min(Number(args.copies) || PLAYTESTS_SCRIPTED_DEFAULT_COPIES, PLAYTESTS_SCRIPTED_MAX_COPIES, Math.max(1, solo.length)));
+    const solo = suites.filter((name) => Math.min(wantsClients(name), most) <= 1);
+    const asked = Math.max(1, Math.min(Number(args.copies) || PLAYTESTS_SCRIPTED_DEFAULT_COPIES, maxCopies(), Math.max(1, solo.length)));
     // From here to taking the slots (runInCopy, up to its first wait) nothing waits, so the count holds.
     const { copies, why } = solo.length > 1 ? copiesNow(asked, label, solo.length) : { copies: asked, why: null };
     // The suites each asked-for copy would run; a packed copy runs those of several, each in a Play session of its own.
@@ -1967,7 +1978,7 @@ export function createFeature(ctx) {
           if (base) result.report = writeReport([result], base);
           value = result;
         } else {
-          results = await Promise.all(projects.map((project) => runProject(project, { ...args, copies: args.copies || PLAYTESTS_SCRIPTED_MAX_COPIES }, runCtx, onOpened)
+          results = await Promise.all(projects.map((project) => runProject(project, { ...args, copies: args.copies || maxCopies() }, runCtx, onOpened)
             .catch((e) => ({ project: { id: project.id, name: project.name }, ok: false, error: e instanceof Error ? e.message : String(e) }))));
           const tested = results.filter((r) => !r.untested);
           value = {
@@ -2014,8 +2025,8 @@ export function createFeature(ctx) {
         suites: { description: "Suite names, or 'all' (default; leaves out suites with a '-- manual' line, which run only when named). [] runs units only.", anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'string' }] },
         unit: { type: 'boolean', description: `Run PlayTest/${UNITS_FOLDER} first. Default: when suites is 'all'.` },
         filter: { type: 'string', description: 'Only unit modules whose name contains this.' },
-        copies: { type: 'integer', minimum: 1, maximum: PLAYTESTS_SCRIPTED_MAX_COPIES, description: `Copies to spread suites over at once; fewer while others wait in line, each share still in its own Play session. Default ${PLAYTESTS_SCRIPTED_DEFAULT_COPIES}.` },
-        clients: { type: 'integer', minimum: 1, maximum: PLAYTESTS_SCRIPTED_MAX_CLIENTS, description: `Play every suite asked with a server and this many clients, each suite in its own test. A suite can ask itself with a '-- clients = ${PLAYTESTS_SCRIPTED_MAX_CLIENTS}' line, and for its clients' network KB/s per phase with '-- wire = true'.` },
+        copies: { type: 'integer', minimum: 1, description: `Copies to spread suites over at once, at most the Copies per run setting; fewer while others wait in line, each share still in its own Play session. Default ${PLAYTESTS_SCRIPTED_DEFAULT_COPIES}.` },
+        clients: { type: 'integer', minimum: 1, description: `Play every suite asked with a server and this many clients (at most the Players in a multiplayer test setting), each suite in its own test. A suite can ask itself with a '-- clients = N' line, and for its clients' network KB/s per phase with '-- wire = true'.` },
         device: { type: 'string', description: 'Emulated device during Play, as set_emulated_device.' },
         orientation: { type: 'string', enum: ['portrait', 'landscape'] },
         clip: { type: 'boolean', description: 'Record one clip of the suite run.' },
