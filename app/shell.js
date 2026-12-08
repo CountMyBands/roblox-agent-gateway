@@ -14,7 +14,8 @@
 //      never logged), and the tray, refreshed every APP_TRAY_POLL_MS
 //   5. Start at login (the app.launchAtLogin rule for this machine) applied to the OS login items
 // On a paired machine (no machines file, a pairing in the secret store, or --pair <hub> --code <code>):
-//   startDevice() (src/devices/index.js), the window on the hub's dashboard at <hub>/#device=<token>,
+//   startDevice() (src/devices/index.js), the window on the hub's dashboard at <hub>/#device=<token>, where <hub> is
+//   the route the device link is on (src/devices/routes.js is the one route picker; the window never probes),
 //   the device tray, the self-updater (updater.js) and, on a Mac, signing and permissions (macSigning.js,
 //   macAccess.js).
 // On a first start with nothing to go on (DEVICES_APP_FIRST_START_PAIRS): a device with no pairing yet, which shows the
@@ -40,8 +41,8 @@ import { doorwayPorts } from './doorwayControl.js';
 import { createDoorwayWatchdog } from './doorwayWatchdog.js';
 import { createStallWatch } from './stallWatch.js';
 import { trayStatus } from '../src/core/tray.js';
-import { hubBase } from '../src/devices/client.js';
-import { pinnedFetch, secureUrl, tlsFor } from '../src/devices/hubTls.js';
+import { pinnedFetch } from '../src/devices/hubTls.js';
+import { hubBase, pairedOrigin } from '../src/devices/routes.js';
 import { normalPin } from '../src/tls/hubCert.js';
 import {
   APP_DESKTOP_LOG_FILE, APP_DESKTOP_LOG_KEEP, APP_DESKTOP_LOG_MAX_MB, APP_ERROR_ACTIVITY_CHARS, APP_ERRORS_QUEUED_MAX, APP_ERRORS_TO_ACTIVITY, APP_ERRORS_TO_ACTIVITY_PER_MINUTE, APP_FIRST_RUN_SEED_CONFIG, APP_GPU, APP_ID, APP_LAUNCH_AT_LOGIN_HIDDEN, APP_LAUNCH_AT_LOGIN_PACKAGED_ONLY,
@@ -57,7 +58,7 @@ import { portCensus } from './portCensus.js';
 import { SECRETS_STORE } from '../src/constants/accounts.js';
 import {
   DEVICES_APP_FIRST_START_PAIRS, DEVICES_APP_HUB_PROBE_TIMEOUT_MS, DEVICES_APP_NEVER_HUB_WHEN_PAIRED, DEVICES_APP_PAIRING_LOCKED_RETRY_MS, DEVICES_APP_PAIRING_LOCKED_TEXT,
-  DEVICES_APP_PAIRING_WINDOW_HEIGHT, DEVICES_APP_PAIRING_WINDOW_WIDTH, DEVICES_PAIR_CODE_DIGITS, DEVICES_APP_RELOAD_AFTER_FAIL_MS, DEVICES_APP_REPICK_MS, DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED,
+  DEVICES_APP_PAIRING_WINDOW_HEIGHT, DEVICES_APP_PAIRING_WINDOW_WIDTH, DEVICES_PAIR_CODE_DIGITS, DEVICES_APP_RELOAD_AFTER_FAIL_MS, DEVICES_APP_REPICK_MS, DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED, DEVICES_APP_WAIT_FOR_LINK_MS,
   DEVICES_APP_UNPAIR, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL, DEVICES_UPDATES_CHECK_ON_RECONNECT, DEVICES_UPDATES_CHECK_WHEN_HUB_ASKS_MS, DEVICES_UPDATES_PROTOCOL_REFUSAL_CHECK_GAP_MS,
 } from '../src/constants/devices.js';
 import { MACHINES_SSH_REMOTE_MAC } from '../src/constants/machines.js';
@@ -249,7 +250,9 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   /** @type {{hub: string, error: string|null}} what the pairing window starts with (a failed --pair start) */
   let pairingPrefill = { hub: '', error: null };
   /** @type {((paired: boolean) => void)|null} */ let pairingDone = null;
-  /** @type {{state: string, route?: string, reason?: string, machine?: string}} */ let link = { state: 'starting' };
+  /** @type {{state: string, route?: string, reason?: string, machine?: string, origin?: string}} */ let link = { state: 'starting' };
+  /** @type {Set<() => void>} waiting for the link's first try over its routes (waitForLink) */
+  const linkWaiters = new Set();
   // The tray's last answer
   let approvalsWaiting = 0;
   /** @type {{machine: string, label?: string, fix?: string}[]} */ let signedOut = [];
@@ -698,6 +701,10 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
         const back = next.state === 'connected' && link.state !== 'connected' && linkWasUp;
         if (next.state === 'connected') linkWasUp = true;
         link = next;
+        // The link's first try is over (it connected, or no route answered): the window can open (waitForLink).
+        if (['connected', 'disconnected', 'refused'].includes(next.state)) for (const done of [...linkWaiters]) done();
+        // The link moved to another route: the window follows it while nobody is using it (followLink).
+        if (next.state === 'connected' && next.origin && gatewayOrigin && next.origin !== gatewayOrigin) followLink();
         if (changed) buildTrayMenu();
         if (refusedForProtocol(next)) checkForUpdateNow();
         if (back) checkAfterReconnect();
@@ -723,7 +730,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       if (!(await askForPairing())) return;
     }
     pinWindowToHub();
-    windowOrigin = gatewayOrigin = await pickHubOrigin();
+    windowOrigin = gatewayOrigin = await waitForLink();
     windowAllowed = true;
     // A window left open by the wait for the keychain moves to the hub's dashboard; a tray from it stays.
     if (mainWindow && !mainWindow.isDestroyed()) void freshUrl().then((url) => mainWindow.loadURL(url));
@@ -733,7 +740,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     if (tray) { buildTrayMenu(); void refreshTray(); } else createTray();
     if (macAccess) void macAccess.checkAtStart().catch((/** @type {Error} */ e) => log(`[mac] permissions check failed: ${e.message}`));
     intervals.push(timers.setInterval(() => void refreshTray(), APP_TRAY_POLL_MS));
-    // Move the window to a better address (back on the LAN) while nobody is looking at it, so a reload never interrupts.
+    // Move the window to the link's route (back on the LAN) while nobody is looking at it, so a reload never interrupts.
     intervals.push(timers.setInterval(() => void repickHub(), DEVICES_APP_REPICK_MS));
     watchStalls();
     // New releases come through the hub (releases.js → updater.js).
@@ -795,33 +802,39 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     });
   }
 
-  /** The hub's addresses, best first: the routes the hub named (the LAN before Tailscale), then the paired address. */
-  async function hubOrigins() {
-    const p = await readPairing();
-    if (!p) return [];
-    const fromRoutes = (p.routes ?? []).map((r) => { try { return hubBase(r.url); } catch { return null; } }).filter(Boolean);
-    // Over the LAN: https only, pinned (the hub takes only TLS there: DEVICES_LINK_TLS; hubFetch and the window's check).
-    return [...new Set([...fromRoutes, hubBase(p.hubUrl)].map((o) => (tlsFor(/** @type {string} */ (o), p) ? secureUrl(/** @type {string} */ (o)) : o)))];
-  }
+  /** The hub's origin on the route the device link is on now, or null while it is not connected (src/devices/routes.js). */
+  const linkOrigin = () => (link.state === 'connected' ? link.origin ?? device?.client?.hubOrigin?.() ?? null : null);
 
-  /** The first of them that answers this device's token. */
-  async function pickHubOrigin() {
-    const p = await readPairing();
-    const origins = await hubOrigins();
-    for (const origin of origins) {
-      try {
-        const res = await hubGet(origin, '/api/connect', p?.token);
-        if (res.ok) return origin;
-      } catch { /* the next one */ }
+  /**
+   * The window's hub address at start: the route the device link connected through. Waits for the link's first try over
+   * its routes, at most DEVICES_APP_WAIT_FOR_LINK_MS; a link not up by then gives the paired address, and the window
+   * moves to the link's route once it is up (repickHub).
+   */
+  async function waitForLink() {
+    if (!linkOrigin() && !['disconnected', 'refused'].includes(link.state)) {
+      await new Promise((resolve) => {
+        const done = () => { linkWaiters.delete(done); resolve(undefined); };
+        linkWaiters.add(done);
+        timers.setTimeout(done, DEVICES_APP_WAIT_FOR_LINK_MS);
+      });
     }
-    return origins.at(-1) ?? null;
+    const p = await readPairing();
+    return linkOrigin() ?? (p ? pairedOrigin(p) : null);
   }
 
+  /** The window moves to the device link's route, while nobody is using it (DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED). */
+  function followLink() {
+    if (isQuitting) return;
+    if (DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused()) return;
+    const origin = linkOrigin();
+    if (origin && origin !== gatewayOrigin) { log(`Device: using the hub at ${origin}.`); gatewayOrigin = origin; useWindowOrigin(origin); }
+  }
+
+  /** Every DEVICES_APP_REPICK_MS: the window follows the link (followLink), and Start at login is synced. */
   async function repickHub() {
     if (isQuitting) return;
     if (DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused()) return;
-    const origin = await pickHubOrigin();
-    if (origin && origin !== gatewayOrigin) { log(`Device: using the hub at ${origin}.`); gatewayOrigin = origin; useWindowOrigin(origin); }
+    followLink();
     void syncLaunchAtLogin();
   }
 
@@ -976,10 +989,10 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     });
     window.webContents.on('did-fail-load', (/** @type {*} */ _event, /** @type {number} */ code, /** @type {string} */ _description, /** @type {string} */ url, /** @type {boolean} */ isMainFrame) => {
       if (!isMainFrame || code === USER_ABORTED || isQuitting || !url.startsWith(String(windowOrigin))) return;
-      // The gateway may be restarting; a device waits longer for a hub that may be asleep, then tries its addresses again.
+      // The gateway may be restarting; a device waits longer for a hub that may be asleep, then loads the link's route.
       timers.setTimeout(async () => {
         if (window.isDestroyed()) return;
-        if (mode === 'device') { const origin = await pickHubOrigin(); if (origin) windowOrigin = gatewayOrigin = origin; }
+        if (mode === 'device') { const origin = linkOrigin(); if (origin) windowOrigin = gatewayOrigin = origin; }
         void window.loadURL(await freshUrl());
       }, mode === 'device' ? DEVICES_APP_RELOAD_AFTER_FAIL_MS : APP_WINDOW_RELOAD_AFTER_FAIL_MS);
     });

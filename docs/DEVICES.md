@@ -26,7 +26,7 @@ certificate: a plain connection there is closed unanswered (an Activity line on 
 says so), and without a certificate the port stays off the LAN.
 Plain HTTP stays on loopback (this PC, and Tailscale's `serve --http`, which comes in
 there). An app that holds the hub's pin uses the LAN only through TLS pinned to the
-hub's certificate: its link, its own requests (`/api/connect`, the tray, updates) and
+hub's certificate: its link, its own requests (the tray, its settings, updates) and
 its window (Electron's certificate check, by pin). Pairing on the LAN goes over TLS
 too: the app keeps the pin only when the hub's answer names the certificate it showed.
 Nothing is sent before the pin matches. A pairing made before pins is refused on the
@@ -39,8 +39,9 @@ The client tries them top to bottom and reconnects through the first that works;
 one carrying it is marked **In use**. Opening a route gives up after 5 seconds, so a LAN
 address away from home falls through to Tailscale quickly; while on a lower route the
 client checks the ones above every 2 minutes and moves up when one answers. The app's
-window does the same with the dashboard (it switches address only while the window is
-hidden or not focused). The device port also serves the whole hub
+window does not pick on its own: it opens the dashboard on the route the link is using
+(`src/devices/routes.js` is the one route picker) and follows the link when it moves,
+switching address only while the window is hidden or not focused. The device port also serves the whole hub
 (dashboard, API, MCP) to paired devices: every request needs the device's token
 (`Authorization: Bearer`, or a `rag_token` cookie), because requests arrive through
 Tailscale serve and the LAN, where the address proves nothing. The port listens on
