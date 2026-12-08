@@ -689,6 +689,24 @@ export const ROJO_CONNECT_RELEASE_AFTER_GONE_MS = 120000;
 export const ROJO_CONNECT_FREE_GONE_HOLDER = true;
 
 /**
+ * A window whose place is closed and opened again comes back under a new Studio id; its sync follows it there. When a
+ * lease's window leaves the Studio list and exactly one window of the same place, on the same machine, of the same
+ * kind (the user's own, or one the gateway opened; never a test copy), first appears after the old one was last listed
+ * and holds no sync, the lease moves to it, kept as the same person's, and the gateway connects it once. Anything less
+ * certain (no new window, two of them, a window that was already open) moves nothing: the lease waits out
+ * ROJO_CONNECT_RELEASE_AFTER_GONE_MS as before.
+ *
+ * Why: the reopened window's own plugin connects on open only when the old window is already off the list, and it
+ *   seldom is that fast, so nothing synced the new window and the lease named a window that no longer existed (the
+ *   panel said "can't tell which window this is"). A reopen is the user's own action on the same window; it should not
+ *   cost them the sync.
+ * Learned from: 2026-12-08 02:31:57Z: the user saved and reopened a place on the hub; its sync stayed down until an
+ *   agent connected the new window by hand at 02:34:37Z.
+ * Applies to: the Rojo leases, the periodic sync check
+ */
+export const ROJO_SYNC_FOLLOWS_REOPENED_WINDOW = true;
+
+/**
  * The Restart button on a window (Devices, the window panel) carries the window's Rojo syncs to the reopened window of the same place.
  *
  * Why: A restart closes the window and opens the same place as a new window with a new target_studio_id; the sync stayed with the closed one, so the reopened place had no sync and test copies made from it ran old code until someone reconnected it. The same projects are connected into the reopened window as soon as it connects (the same project, folder and place: nothing else changes).

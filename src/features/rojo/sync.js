@@ -26,7 +26,7 @@ import { connectScript, readReport } from './luau.js';
 import { TEST_COPIES_ROJO_SYNC_LINKS } from '../../constants/testCopies.js';
 import {
   ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_FREE_GONE_HOLDER, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_SAME_GAME_ONLY, ROJO_CONNECT_SAME_GAME_ONLY_TEXT, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_LEASES_DROP_PLACE_MISMATCH,
-  ROJO_SYNC_CHECK_SECONDS, ROJO_SYNC_CONNECTED_REPORT_MS, ROJO_SYNC_PREFER_HUB_WINDOW, ROJO_SYNC_DOWN_ALERT_MS, ROJO_SYNC_REATTACH, ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_PLAY_CHECK_MS, ROJO_SYNC_REATTACH_TRIES, ROJO_SYNC_REATTACH_USER_PICKS, ROJO_SYNC_REATTACH_WAIT_FOR_EDIT, ROJO_SYNC_STALE_COPY_TEXT,
+  ROJO_SYNC_CHECK_SECONDS, ROJO_SYNC_CONNECTED_REPORT_MS, ROJO_SYNC_FOLLOWS_REOPENED_WINDOW, ROJO_SYNC_PREFER_HUB_WINDOW, ROJO_SYNC_DOWN_ALERT_MS, ROJO_SYNC_REATTACH, ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_PLAY_CHECK_MS, ROJO_SYNC_REATTACH_TRIES, ROJO_SYNC_REATTACH_USER_PICKS, ROJO_SYNC_REATTACH_WAIT_FOR_EDIT, ROJO_SYNC_STALE_COPY_TEXT,
 } from '../../constants/rojo.js';
 
 const SECOND = 1000;
@@ -319,12 +319,87 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     const rows = snapshot();
     const listed = new Set(rows.map((s) => s.target_studio_id));
     for (const { holder } of leases.list()) if (holder && holder.goneAt !== null && listed.has(holder.studioId)) leases.onStudioSeen(holder.studioId);
+    noteListed(rows);
+    const followed = followReopened(rows);
     const freed = leases.sweep(now());
     for (const d of freed) record(d);
     const mismatched = dropPlaceMismatches(rows);
     for (const d of downs.values()) alertIfLong(d);
     if (freed.length || mismatched) changed();
-    return freed.length + mismatched;
+    return freed.length + mismatched + followed;
+  }
+
+  // ------------------------------------------------------------ a reopened window (ROJO_SYNC_FOLLOWS_REOPENED_WINDOW)
+
+  /** When each window was first seen listed, this run. @type {Map<string, number>} */
+  const firstListed = new Map();
+  /** Each window's place and kind when last seen listed; kept for a lease's window after it leaves the list. @type {Map<string, {at: number, place: number, user: boolean}>} */
+  const lastListed = new Map();
+  /** Projects being moved to a reopened window now. @type {Set<string>} */
+  const following = new Set();
+
+  /** @param {StudioRow[]} rows */
+  function noteListed(rows) {
+    const at = now();
+    const listed = new Set();
+    for (const r of rows) {
+      const id = r.target_studio_id;
+      listed.add(id);
+      if (!firstListed.has(id)) firstListed.set(id, at);
+      lastListed.set(id, { at, place: windowPlaceId(r), user: !gatewayWindow(id) });
+    }
+    const holders = new Set(leases.list().map((e) => e.holder?.studioId).filter(Boolean));
+    for (const id of [...firstListed.keys()]) if (!listed.has(id)) firstListed.delete(id);
+    for (const id of [...lastListed.keys()]) if (!listed.has(id) && !holders.has(id)) lastListed.delete(id);
+  }
+
+  /**
+   * Moves each lease whose window left the list to the one window that reopened its place (see the constant), and
+   * connects it there once. @param {StudioRow[]} rows @returns {number} how many moved
+   */
+  function followReopened(rows) {
+    if (!ROJO_SYNC_FOLLOWS_REOPENED_WINDOW) return 0;
+    const listed = new Set(rows.map((r) => r.target_studio_id));
+    let moved = 0;
+    for (const { project: id, holder } of leases.list()) {
+      if (!holder || listed.has(holder.studioId) || following.has(id)) continue;
+      const last = lastListed.get(holder.studioId);
+      if (!last || !last.place) continue;
+      const next = rows.filter((r) => r.machine === holder.machine && r.testCopy !== true && r.noPlaceOpen !== true
+        && windowPlaceId(r) === last.place && (firstListed.get(r.target_studio_id) ?? 0) > last.at
+        && !gatewayWindow(r.target_studio_id) === last.user && !projectsOf(r.target_studio_id).length);
+      if (next.length !== 1) continue;
+      const project = projects.find(id).project;
+      if (!project || project.id !== id) continue;
+      moved += 1;
+      void follow(holder, next[0], project);
+    }
+    return moved;
+  }
+
+  /** @param {import('../../core/rojoLease.js').Lease} holder @param {StudioRow} row @param {Project} project */
+  async function follow(holder, row, project) {
+    following.add(project.id);
+    const target = { fullId: row.target_studio_id, machine: row.machine };
+    const name = windowName(row) || target.fullId;
+    try {
+      if (!leases.release(project.id, holder.studioId)) return;
+      lastListed.delete(holder.studioId);
+      forgetDown(project.id);
+      changed();
+      activity.decide({
+        constant: 'rojo.ROJO_SYNC_FOLLOWS_REOPENED_WINDOW', action: 'other', machine: target.machine, studio: target.fullId,
+        summary: `${holder.label ?? holder.studioId} on '${target.machine}' was closed and its place opened again as ${name}: ${project.name} now syncs there`,
+        detail: { project: project.id, from: holder.studioId, to: target.fullId, by: holder.by },
+      });
+      const out = await connect({ target, project, by: holder.by ?? 'agent', timeoutSeconds: ROJO_CONNECT_TIMEOUT_SECONDS });
+      if (out.error) activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `connecting ${project.name} in the reopened ${name} failed: ${out.error}` });
+    } catch (e) {
+      const why = e instanceof RuleRefusal ? e.decision.summary : e instanceof Error ? e.message : String(e);
+      activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `connecting ${project.name} in the reopened ${name} failed: ${why}` });
+    } finally {
+      following.delete(project.id);
+    }
   }
 
   // ------------------------------------------------------------ dropped syncs (ROJO_SYNC_REATTACH)
