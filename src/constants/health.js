@@ -572,3 +572,34 @@ export const HEALTH_STATUS_MACHINE_DOWN_TEXT = "{machine} isn't connected to the
  * Applies to: the dashboard's Devices (studios[].health and machines[].health reason relayMisconfigured)
  */
 export const HEALTH_STATUS_RELAY = true;
+
+/**
+ * A machine whose Studio is signed out (with a Studio open there: SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO) is one of its
+ * problems on Devices, first while its link is up, with Re-check sign-in. It is not written to Activity by the health
+ * status: the sign-in watch writes its own line when a machine signs out and when it signs in again.
+ *
+ * Why: Devices merged the sign-in state into each machine's problems itself, beside the health and the alerts; one list
+ * from the gateway keeps the card, the panel and the topbar saying the same thing. Signed out is red: every launch
+ * there waits for a sign-in (the user 2026-12-07: "for signed out thats a critical error so it should be red").
+ * Learned from: the UX worker, 2026-12-07 (C11: one problems list per machine on /devices-map)
+ * Applies to: GET /api/devices-map machines[].problems (key signedOut, fix recheckSignIn)
+ */
+export const HEALTH_STATUS_SIGNED_OUT = true;
+
+/**
+ * What Devices says for HEALTH_STATUS_SIGNED_OUT; {placeholders} are filled in at runtime.
+ */
+export const HEALTH_STATUS_SIGNED_OUT_TEXT = 'Studio on {machine} is signed out: launches there wait until someone signs in.';
+
+/**
+ * While a machine's link is down, its problems list holds only the link's own (mcpDisconnected) and an app the hub
+ * refused for its device protocol (relayMisconfigured, first: it is why the link is down, and Update app fixes it).
+ * Studio's MCP switch and test-copy streaks read before the drop stay out of the list until the link is back; they still
+ * count for health's Activity lines, so a drop never logs them as cleared.
+ *
+ * Why: what a machine said before its link dropped is stale (a reboot or sign-in may have changed it), and Devices
+ * already dropped it on its own (the user 2026-12-07; QA 2026-12-06: only an app that needs updating still says so).
+ * Learned from: the UX worker, 2026-12-07 (C11: one problems list per machine on /devices-map)
+ * Applies to: GET /api/devices-map machines[].problems
+ */
+export const HEALTH_STATUS_DOWN_SHOWS_ONLY_LINK = true;
