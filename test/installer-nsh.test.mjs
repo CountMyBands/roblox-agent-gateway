@@ -21,7 +21,8 @@ test('installer.nsh: the uninstaller runs the app with --quit, then the stock ch
   assert.ok(body, 'customCheckAppRunning is defined');
   const unOnly = body.match(/!ifdef BUILD_UNINSTALLER([\s\S]*?)!endif/)?.[1] ?? '';
   assert.match(unOnly, /\$\{ifNot\} \$\{isUpdated\}/, 'an update (old uninstaller with --updated) does not quit the app');
-  assert.match(unOnly, /ExecWait '"\$INSTDIR\\\$\{APP_EXECUTABLE_FILENAME\}" --quit'/);
+  assert.match(unOnly, /^\s*Exec '"\$INSTDIR\\\$\{APP_EXECUTABLE_FILENAME\}" --quit'/m);
+  assert.doesNotMatch(unOnly, /ExecWait/, 'an uncapped wait could hang the uninstall if the app never exits');
   assert.match(unOnly, /FIND_PROCESS "\$\{APP_EXECUTABLE_FILENAME\}"/, 'it waits for the app to exit');
   assert.ok(body.indexOf('IS_POWERSHELL_AVAILABLE') < body.indexOf('FIND_PROCESS'), 'FIND_PROCESS needs IS_POWERSHELL_AVAILABLE first');
   assert.ok(body.trimEnd().endsWith('!insertmacro _CHECK_APP_RUNNING'), 'the stock check still runs last');
