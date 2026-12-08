@@ -530,7 +530,9 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   // Saved History (core/history.js): the calls from before a restart too.
   api.get('/history', need('any'), route(() => ({ calls: activity.calls().map(withReadOnly) })));
 
-  api.get('/playtests', need('any'), route(() => {
+  // ?only=copies: the copies alone (the dashboard's Activity lanes), without filtering the whole activity log every poll.
+  api.get('/playtests', need('any'), route((req) => {
+    if (req.query.only === 'copies') return { copies: testCopies.copies.list(), idleCloseMinutes: rules.get('testCopies.idleCloseMinutes') };
     const timeline = activity.list().filter((e) => (e.kind === 'event' && (PLAYTEST_EVENTS.has(e.type) || (e.type === 'call' && PLAYTEST_TOOLS.has(e.tool))))
       || (e.kind === 'decision' && PLAYTEST_REASONS.test(String(e.rule ?? e.constant ?? ''))));
     return { copies: testCopies.copies.list(), queue: playtests.playtests.summary(), timeline, testRuns: scripted ? scripted.runs.list() : [], idleCloseMinutes: rules.get('testCopies.idleCloseMinutes') };

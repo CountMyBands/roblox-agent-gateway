@@ -233,6 +233,16 @@ export function syncDownStatus(sd, other) {
     : { word: 'Not syncing', state: 'notSyncing', tip: `Not syncing with ${other}`, tone: 'idle' };
 }
 
+/**
+ * A list's redraw signature: its length and its first and last entries' times, so a capped log (the gateway keeps the
+ * newest entries) still redraws when a new entry pushes an old one out (its length alone stops changing).
+ * @param {*[]|null|undefined} list
+ */
+export function listSig(list) {
+  const n = list?.length ?? 0;
+  return n ? `${n}|${list?.[0]?.at ?? ''}|${list?.[n - 1]?.at ?? ''}|${list?.[n - 1]?.type ?? ''}` : '0';
+}
+
 /** "3 min ago" style relative time. @param {string|number|Date} t */
 export function ago(t) {
   const s = Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 1000));
@@ -473,14 +483,20 @@ export function onPollError(fn) { pollError = fn; }
  * @param {() => Promise<void>} fn @param {number} ms
  */
 export function poll(fn, ms) {
-  let timer = 0; let stopped = false;
+  let timer = 0; let stopped = false; let running = false;
   const tick = async () => {
-    if (stopped) return;
+    if (stopped || running) return;
+    clearTimeout(timer);
+    running = true;
     if (!document.hidden) { try { await fn(); } catch (e) { if (!stopped) pollError(e); } }
+    running = false;
     if (!stopped) timer = window.setTimeout(tick, ms);
   };
+  // Back to the tab: read at once, not up to a poll later (a hidden tab reads nothing).
+  const onShow = () => { if (!document.hidden) void tick(); };
+  document.addEventListener('visibilitychange', onShow);
   tick();
-  return () => { stopped = true; clearTimeout(timer); };
+  return () => { stopped = true; clearTimeout(timer); document.removeEventListener('visibilitychange', onShow); };
 }
 
 /**

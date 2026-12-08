@@ -56,8 +56,26 @@ export async function api(path, o = {}) {
 }
 
 export const get = (p) => api(p);
-export const post = (p, body = {}) => api(p, { method: 'POST', body });
-export const del = (p) => api(p, { method: 'DELETE' });
+export const post = (p, body = {}) => { shared.clear(); return api(p, { method: 'POST', body }); };
+export const del = (p) => { shared.clear(); return api(p, { method: 'DELETE' }); };
+
+/**
+ * How old a shared read may be. The shell (every 4 s) and the open page (every 3 s) poll the same endpoints; within this
+ * window one answer, or one request still on its way, serves both. Any write (post, del) starts fresh.
+ */
+const SHARED_FRESH_MS = 2500;
+/** @type {Map<string, {at: number, p: Promise<*>}>} */
+const shared = new Map();
+
+/** A poll's read of `p`, shared with the shell's and other views' polls of the same path (SHARED_FRESH_MS). @param {string} p */
+export function getShared(p) {
+  const hit = shared.get(p);
+  if (hit && Date.now() - hit.at < SHARED_FRESH_MS) return hit.p;
+  const entry = { at: Date.now(), p: get(p) };
+  shared.set(p, entry);
+  entry.p.catch(() => { if (shared.get(p) === entry) shared.delete(p); });
+  return entry.p;
+}
 
 /** True when the gateway answers at all (any HTTP answer, even an error page): false while it restarts. */
 export async function reachable() {

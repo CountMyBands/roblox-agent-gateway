@@ -90,6 +90,9 @@ test('/api/activity and /api/history mark read-only calls; /api/playtests says w
     assert.ok(calls.length && calls.every((c) => typeof c.readOnly === 'boolean'));
     const pt = await g.api('GET', '/playtests');
     assert.equal(pt.body.idleCloseMinutes, 10, 'testCopies.idleCloseMinutes, its default');
+    // ?only=copies: what the Activity lanes read every 3 s, without the whole log filtered into a timeline.
+    const lite = await g.api('GET', '/playtests?only=copies');
+    assert.deepEqual(Object.keys(lite.body).sort(), ['copies', 'idleCloseMinutes']);
   } finally {
     await g.close();
   }

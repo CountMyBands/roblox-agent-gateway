@@ -9,7 +9,7 @@
 // gateway answers. A page that throws shows "This page hit an error" with Retry
 // (the error goes to the console), and the sidebar keeps working.
 import { h, render, navIcon, icon, poll, onPollError, clearToast, humanError, machineName, syncDownLoud, syncDownStatus, problemOf, windowProblemKey } from './ui.js';
-import { get, signedIn, reachable, isHub } from './api.js';
+import { get, getShared, signedIn, reachable, isHub } from './api.js';
 import { settingsJumpRows } from './jump.js';
 
 /** A page's code that hasn't arrived after this long counts as not answering (the gateway is restarting). */
@@ -578,13 +578,15 @@ async function refreshShell() {
     gatewayVersion = typeof status?.version === 'string' ? status.version : gatewayVersion;
     if (downSince !== null || viewState === 'offline') back();
     if (signedIn()) {
-      const [uploads, map, keys] = await Promise.all([
-        get('/uploads?history=0').catch(() => null), // the pill counts what waits; history is the Uploads view's
-        get('/devices-map').catch(() => null),
-        isHub() ? get('/keys').catch(() => null) : Promise.resolve(null),
+      // The badge's count from /tray (the uploads that wait for the user, not every pending request with its signer
+      // card); the map and keys shared with the open page's own polls (api.js getShared).
+      const [tray, map, keys] = await Promise.all([
+        get('/tray').catch(() => null),
+        getShared('/devices-map').catch(() => null),
+        isHub() ? getShared('/keys').catch(() => null) : Promise.resolve(null),
       ]);
-      shellData = { map, uploads, keys };
-      uploadsWaiting = Array.isArray(uploads?.pending) ? uploads.pending.length : (uploads?.waiting ?? 0);
+      shellData = { map, keys };
+      uploadsWaiting = Number(tray?.approvals ?? 0) || 0;
       // The Devices dot counts what the pill lists for Devices: only what needs the user (never an offline machine).
       devicesBroken = needsYouItems().filter((it) => it.hash.startsWith('#/devices')).length;
       if (currentTab === 'keys') markHoldsSeen(keys?.keys);

@@ -9,8 +9,8 @@
 // basics (PID, uptime, place, state, file).
 // Data: GET /api/devices-map every 3 s (paused while the page is hidden); a
 // window's panel asks GET /api/studio-process once when it opens (PID, age).
-import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, panelHead, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, PROBLEMS, LEVEL_RANK } from '../ui.js';
-import { get, post, isHub } from '../api.js';
+import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, PROBLEMS, LEVEL_RANK } from '../ui.js';
+import { get, getShared, post, isHub } from '../api.js';
 import { projectPanel } from './projectPanel.js';
 
 const POLL_MS = 3000;
@@ -1402,6 +1402,19 @@ export async function mount(ctx) {
     if (k && id) selectThing(k, id, { fromRoute: true });
   }
 
+  /** Whether the open panel shows a Last action (it reads the activity log). */
+  function wantsActivity() {
+    return sel?.kind === 'machine' || sel?.kind === 'studio' || sel?.kind === 'copy';
+  }
+
+  /** The activity log's calls, read at once when a panel that shows its Last action opens. */
+  async function loadActivity() {
+    const act = await get('/activity?kind=call').catch(() => null);
+    if (!alive || !wantsActivity() || !act?.entries) return;
+    activityEntries = act.entries;
+    draw();
+  }
+
   function selectThing(kind, id, { fromRoute = false, prev = null } = {}) {
     // A second click closes the panel, only when it shows: a click never ends up doing nothing (the user 2026-12-08).
     if (!fromRoute && sel?.kind === kind && sel?.id === id && panelEl.childElementCount) { dismissSel(); return; }
@@ -1413,6 +1426,7 @@ export async function mount(ctx) {
     if (kind === 'rojo') projPanel.open(id); else projPanel.close();
     lastSig = '';
     draw();
+    if (wantsActivity()) void loadActivity();
     requestAnimationFrame(() => {
       const live = scene.querySelector('.dv-col.sel, .dv-row.sel')?.closest('.dv-col') ?? null;
       if (live) panIntoClearArea(live);
@@ -1473,10 +1487,12 @@ export async function mount(ctx) {
 
   async function refresh() {
     try {
-      const [m, act, su] = await Promise.all([get('/devices-map'), get('/activity').catch(() => null), isHub() ? get('/setup').catch(() => null) : null]);
+      // The activity log only while a panel shows its Last action (a machine, a window or a copy), and only its calls:
+      // the whole log every 3 s for one line was most of this page's traffic.
+      const [m, act, su] = await Promise.all([getShared('/devices-map'), wantsActivity() ? get('/activity?kind=call').catch(() => null) : null, isHub() ? get('/setup').catch(() => null) : null]);
       data = m; error = null; setup = su;
       drawSetup();
-      if (act?.entries) activityEntries = act.entries;
+      activityEntries = wantsActivity() ? act?.entries ?? activityEntries : [];
       if (sel && (sel.kind === 'copy' || sel.kind === 'studio')) {
         if (sel.kind === 'copy' && String(sel.id).startsWith('copy:')) {
           const promoted = (data.testCopies ?? []).find((c, i) => c.target && copyId({ ...c, target: '' }, c.machine, i) === sel.id);
@@ -1492,7 +1508,9 @@ export async function mount(ctx) {
     } catch (e) {
       error = e?.status === 401 ? 'Open the dashboard from the app to see your machines.' : 'Could not read machines.';
     }
-    if (alive) draw();
+    if (!alive) return;
+    if (sel?.kind === 'rojo' && data) { projPanel.setData({ map: data }); projPanel.tick(); }
+    draw();
   }
 
   // Actions
@@ -1624,7 +1642,7 @@ export async function mount(ctx) {
   function draw() {
     const now = Date.now();
     const model = data ? buildModel(data, now) : null;
-    const sig = JSON.stringify([error, model?.columns.map((c) => [c.id, c.state, c.groups.map((g) => [g.key, g.rows.map((r) => [r.id, r.name, r.status?.word, r.holder, r.from, r.sessionNote?.text])])]), sel?.kind, sel?.id, sel?.busy, sel?.ask, sel?.said, sel?.proc?.pid, sel?.publish, sel?.picker?.holder?.target_studio_id, sel?.picker?.windows?.length, activityEntries.length, projPanel.sig()]);
+    const sig = JSON.stringify([error, model?.columns.map((c) => [c.id, c.state, c.groups.map((g) => [g.key, g.rows.map((r) => [r.id, r.name, r.status?.word, r.holder, r.from, r.sessionNote?.text])])]), sel?.kind, sel?.id, sel?.busy, sel?.ask, sel?.said, sel?.proc?.pid, sel?.publish, sel?.picker?.holder?.target_studio_id, sel?.picker?.windows?.length, listSig(activityEntries), projPanel.sig()]);
     if (sig === lastSig) return;
     lastSig = sig;
     if (!model) {
