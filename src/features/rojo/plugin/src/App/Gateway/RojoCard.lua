@@ -12,13 +12,9 @@
 	  line       the second line: the address in Code, or plain words; wrap = true
 	             lets it take more lines (a banner's instructions)
 
-	  icons      titleIcon and lineIcon (Assets.Images.Facts): the dashboard's icon for
-	             what the title or line names (a game, window, machine, address),
-	             in the line's grey on the left, as the dashboard's panel facts
-
-	props: title, titleIcon, line, lineIcon, lineIsCode, lineColor, wrap, dim, tip,
-	buttons ({ key, text, style, onClick, tip }), width (the card's width in px, 0
-	while unknown), layoutOrder, transparency
+	props: title, line, lineIsCode, lineColor, wrap, dim, tip, buttons ({ key, text,
+	style, onClick, tip }), width (the card's width in px, 0 while unknown),
+	layoutOrder, transparency
 ]]
 
 local Rojo = script:FindFirstAncestor("Rojo")
@@ -43,32 +39,6 @@ local GAP = 10
 local BUTTON_HEIGHT = 34
 -- The name keeps at least this much room beside the buttons, or they go under it.
 local MIN_TEXT = 140
--- A fact's icon: the title's and the line's, a little under their text size, then a gap.
-local TITLE_ICON = 16
-local LINE_ICON = 14
-local ICON_GAP = 6
-
--- A text label with its icon on the left (none: the label alone). The icon sits on the text's first line.
-local function withIcon(icon, size, lineSize, height, order, color, transparency, label)
-	if not icon then
-		return label
-	end
-	return e("Frame", {
-		Size = UDim2.new(1, 0, 0, height),
-		LayoutOrder = order,
-		BackgroundTransparency = 1,
-	}, {
-		Icon = e("ImageLabel", {
-			Image = icon,
-			ImageColor3 = color,
-			ImageTransparency = transparency,
-			Size = UDim2.fromOffset(size, size),
-			Position = UDim2.fromOffset(0, math.floor((lineSize - size) / 2)),
-			BackgroundTransparency = 1,
-		}),
-		Label = label,
-	})
-end
 
 local function RojoCard(props)
 	return Theme.with(function(theme)
@@ -86,13 +56,11 @@ local function RojoCard(props)
 		local below = #buttons > 0 and (props.wrap or (width > 0 and inner - buttonsWidth - GAP < MIN_TEXT))
 		local textWidth = if below or #buttons == 0 then inner else inner - buttonsWidth - GAP
 
-		local lineIconWidth = if props.lineIcon then LINE_ICON + ICON_GAP else 0
-		local titleIconWidth = if props.titleIcon then TITLE_ICON + ICON_GAP else 0
 		local lineHeight = theme.TextSize.Medium
 		if props.wrap and props.line and width > 0 then
 			lineHeight = math.max(
 				lineHeight,
-				getTextBoundsAsync(props.line, theme.Font.Main, theme.TextSize.Medium, math.max(1, textWidth - lineIconWidth)).Y
+				getTextBoundsAsync(props.line, theme.Font.Main, theme.TextSize.Medium, math.max(1, textWidth)).Y
 			)
 		end
 		local hasLine = props.line ~= nil and props.line ~= ""
@@ -146,54 +114,34 @@ local function RojoCard(props)
 				Position = textPosition,
 				BackgroundTransparency = 1,
 			}, {
-				ProjectName = withIcon(
-					props.titleIcon,
-					TITLE_ICON,
-					theme.TextSize.Large,
-					theme.TextSize.Large,
-					1,
-					theme.SubTextColor,
-					props.transparency,
-					e("TextLabel", {
-						Text = props.title or "",
-						FontFace = theme.Font.Bold,
-						TextSize = theme.TextSize.Large,
-						TextColor3 = nameColor,
+				ProjectName = e("TextLabel", {
+					Text = props.title or "",
+					FontFace = theme.Font.Bold,
+					TextSize = theme.TextSize.Large,
+					TextColor3 = nameColor,
+					TextTransparency = props.transparency,
+					TextXAlignment = Enum.TextXAlignment.Left,
+					TextTruncate = Enum.TextTruncate.AtEnd,
+					Size = UDim2.new(1, 0, 0, theme.TextSize.Large),
+					LayoutOrder = 1,
+					BackgroundTransparency = 1,
+				}),
+				Address = if hasLine
+					then e("TextLabel", {
+						Text = props.line,
+						FontFace = if props.lineIsCode then theme.Font.Code else theme.Font.Main,
+						TextSize = theme.TextSize.Medium,
+						TextColor3 = props.lineColor
+							or (if props.lineIsCode then theme.ConnectionDetails.AddressColor else theme.SubTextColor),
 						TextTransparency = props.transparency,
 						TextXAlignment = Enum.TextXAlignment.Left,
-						TextTruncate = Enum.TextTruncate.AtEnd,
-						Size = UDim2.new(1, -titleIconWidth, 0, theme.TextSize.Large),
-						Position = UDim2.fromOffset(titleIconWidth, 0),
-						LayoutOrder = 1,
+						TextYAlignment = Enum.TextYAlignment.Top,
+						TextWrapped = props.wrap == true,
+						TextTruncate = if props.wrap then Enum.TextTruncate.None else Enum.TextTruncate.AtEnd,
+						Size = UDim2.new(1, 0, 0, lineHeight),
+						LayoutOrder = 2,
 						BackgroundTransparency = 1,
 					})
-				),
-				Address = if hasLine
-					then withIcon(
-						props.lineIcon,
-						LINE_ICON,
-						theme.TextSize.Medium,
-						lineHeight,
-						2,
-						theme.SubTextColor,
-						props.transparency,
-						e("TextLabel", {
-							Text = props.line,
-							FontFace = if props.lineIsCode then theme.Font.Code else theme.Font.Main,
-							TextSize = theme.TextSize.Medium,
-							TextColor3 = props.lineColor
-								or (if props.lineIsCode then theme.ConnectionDetails.AddressColor else theme.SubTextColor),
-							TextTransparency = props.transparency,
-							TextXAlignment = Enum.TextXAlignment.Left,
-							TextYAlignment = Enum.TextYAlignment.Top,
-							TextWrapped = props.wrap == true,
-							TextTruncate = if props.wrap then Enum.TextTruncate.None else Enum.TextTruncate.AtEnd,
-							Size = UDim2.new(1, -lineIconWidth, 0, lineHeight),
-							Position = UDim2.fromOffset(lineIconWidth, 0),
-							LayoutOrder = 2,
-							BackgroundTransparency = 1,
-						})
-					)
 					else nil,
 				Layout = e("UIListLayout", {
 					VerticalAlignment = if below then Enum.VerticalAlignment.Top else Enum.VerticalAlignment.Center,
