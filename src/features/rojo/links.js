@@ -1,5 +1,5 @@
 // @ts-check
-// How a project reaches a Studio on another machine (docs/REBUILD-PLAN.md
+// How a project reaches a Studio on another machine (the rebuild plan
 // §5.5), and the machinery each link needs:
 //
 //   thisPC     a Studio on the host itself: nothing to do.

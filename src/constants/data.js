@@ -122,9 +122,9 @@ export const DATA_FOLDER = null;
 /**
  * The app's own data folder name, under %APPDATA% (Windows) or ~/Library/Application Support (macOS).
  *
- * Why: v3 keeps its own folder before and after the cut-over (GATEWAY_RELEASE does not change it), so v2's folder (roblox-agent-gateway) is never written to and the rollback (quit v3, start v2) finds v2's config and data as they were (docs/REBUILD-PLAN.md §6.3 step 5). v3 reads v2's folder only through the import (src/import/v2.js). The app shell sets its data folder to this name explicitly, never from package.json's name or productName, which may match v2's.
+ * Why: v3 keeps its own folder before and after the cut-over (GATEWAY_RELEASE does not change it), so v2's folder (roblox-agent-gateway) is never written to and the rollback (quit v3, start v2) finds v2's config and data as they were (the rebuild plan §6.3 step 5). v3 reads v2's folder only through the import (src/import/v2.js). The app shell sets its data folder to this name explicitly, never from package.json's name or productName, which may match v2's.
  * v2: electron/main.cjs:117 (app.getPath("userData"), %APPDATA%\roblox-agent-gateway)
- * Learned from: docs/REBUILD-PLAN.md §6.1; docs/CUTOVER.md
+ * Learned from: the rebuild plan §6.1; the cut-over notes
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  */
 export const DATA_FOLDER_NAME = 'agent-gateway-v3';

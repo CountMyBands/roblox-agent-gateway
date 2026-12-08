@@ -24,7 +24,7 @@ export const ROJO_MANAGER_PORT = 34_871;
  *
  * Why: The live gateway (v2) serves the Rojo Multiplex plugin on ROJO_MANAGER_PORT; a v3 dev run must never take that port (it would grab it the moment v2 restarts, and the user's plugin would talk to the wrong gateway). Like NETWORK_V3_DEV_PORT (5747) it sits beside the dev gateway port; from the cut-over (GATEWAY_RELEASE) besidePort() (src/core/beside.js) picks ROJO_MANAGER_PORT instead.
  * v2: none: new in v3
- * Learned from: docs/REBUILD-PLAN.md §6.1
+ * Learned from: the rebuild plan §6.1
  * Applies to: rojo_projects, rojo_project, rojo_connect, Projects
  */
 export const ROJO_MANAGER_V3_DEV_PORT = 5871;
@@ -877,7 +877,7 @@ export const ROJO_CONNECT_CALL_MARGIN_SECONDS = 20;
  * The gateway's plugin file name, in Studio's plugins folder.
  *
  * Why: One plugin, the gateway's: Rojo's client (the author's Rojo Multiplex fork, vendored in features/rojo/plugin/) with the gateway's project list and leases built in. Built with `npm run build:plugin` as Roblox's XML model format, so the install can write each machine's own settings into it; Studio loads it from its plugins folder like a .rbxm.
- * v2: none (v2 installs RojoMultiplex.rbxm; docs/rebuild/rojo-plugin.md)
+ * v2: none (v2 installs RojoMultiplex.rbxm; the Rojo plugin design notes)
  * Learned from: 2026-12-04 the user: one gateway plugin, RAG and Rojo together
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: Projects

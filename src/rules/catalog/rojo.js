@@ -3,7 +3,7 @@
 // (rojo.mayHost, rojo.maySync, read by src/core/rojoAccess.js; their 'auto'
 // default is today's behaviour: projects are served on the hub and only hub
 // Studios sync), and the ways a project may reach another machine (planned
-// in docs/REBUILD-PLAN.md §5.5). Ports, the loopback-only serve address and
+// in the rebuild plan §5.5). Ports, the loopback-only serve address and
 // the one-window-at-a-time lease (src/core/rojoLease.js) are fixed in
 // src/constants/rojo.js.
 import { defineRule, t } from '../define.js';

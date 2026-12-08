@@ -1,5 +1,5 @@
 // @ts-check
-// `rojo serve` on a machine other than the hub (docs/REBUILD-PLAN.md §5.5,
+// `rojo serve` on a machine other than the hub (the rebuild plan §5.5,
 // RojoProject.hostMachineId): the same RojoProcesses projects.js uses for this
 // PC, done with short sh commands over the machine's own SSH link through the
 // injected process runner (machines/hosts/run.js; tests: a fake). Built for

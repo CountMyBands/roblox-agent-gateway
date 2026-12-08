@@ -12,7 +12,7 @@
 // process goes through the injected runner (tests: a fake), and the API puts
 // the test behind full(), since it reaches another machine. A failed test
 // answers one plain line from MACHINES_SSH_FAILURES.
-// v2: server.js:3236-3252 (POST /api/backends); dashboard Add device (docs/rebuild/inventory-screens.md A8.1).
+// v2: server.js:3236-3252 (POST /api/backends); dashboard Add device (the v2 screen inventory A8.1).
 import { fill } from '../core/text.js';
 import { encodePowerShell, extractResult, MARK, psDecode, shQuote } from './hosts/common.js';
 import { STUDIO_HOST_POWERSHELL_ARGS, STUDIO_HOST_POWERSHELL_REMOTE } from '../constants/launches.js';

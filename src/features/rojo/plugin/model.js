@@ -14,7 +14,7 @@
 //           that machine, the machine's id and its own secret, and the
 //           build's id (buildId), which the plugin reports so an older copy
 //           is reinstalled (../pluginUpdates.js).
-// Server side: ../pluginApi.js. Design: docs/rebuild/rojo-plugin.md.
+// Server side: ../pluginApi.js. Design: the Rojo plugin design notes.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';

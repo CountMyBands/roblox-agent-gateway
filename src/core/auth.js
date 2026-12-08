@@ -1,5 +1,5 @@
 // @ts-check
-// Who is calling the dashboard API. Not an Origin check (docs/REBUILD-PLAN.md
+// Who is calling the dashboard API. Not an Origin check (the rebuild plan
 // §3.3): the hub's own dashboard holds a random per-install admin token, kept
 // in the secret store and sent as a header (NETWORK_ADMIN_TOKEN_HEADER); a
 // paired device holds a scoped token of its own, sent as a Bearer header and

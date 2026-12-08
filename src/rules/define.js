@@ -3,7 +3,7 @@
 // routing choice, a refusal, a sentence sent to agents) is declared here as a
 // rule with a default, a reason and a type, so the dashboard can show it and
 // the user can change it. Values nobody changes are documented constants in
-// src/constants/ instead. See docs/REBUILD-PLAN.md §3.1.
+// src/constants/ instead. See the rebuild plan §3.1.
 
 /**
  * @typedef {'global'|'machine'|'place'} Scope

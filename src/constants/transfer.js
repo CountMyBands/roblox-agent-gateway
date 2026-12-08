@@ -407,7 +407,7 @@ export const TRANSFER_INSERT_EXAMPLE_PATH = 'C:/Users/you/Documents/GitHub/Proje
  *
  * Why: v3's relay must never take the live gateway's relay port (4750); like NETWORK_V3_DEV_PORT (5747) it sits at the dev gateway port + 3, and from the cut-over (GATEWAY_RELEASE) besidePort() (src/core/beside.js) picks the rule's port instead.
  * v2: none: new in v3
- * Learned from: docs/REBUILD-PLAN.md §6.1
+ * Learned from: the rebuild plan §6.1
  * Applies to: copy_instance, paste_instance, insert_instance
  */
 export const TRANSFER_RELAY_V3_DEV_PORT = 5750;
@@ -578,7 +578,7 @@ export const TRANSFER_INLINE_ALLOWED_TEXT = '{target} cannot use HTTP for the re
 /**
  * Name the relay token is kept under in the secret store.
  *
- * Why: v2 kept it in config.json (transfer.token); v3 keeps secrets only in the secret store (docs/REBUILD-PLAN.md §3.3).
+ * Why: v2 kept it in config.json (transfer.token); v3 keeps secrets only in the secret store (the rebuild plan §3.3).
  * v2: server.js:756 (config.transfer.token)
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: copy_instance, paste_instance, insert_instance

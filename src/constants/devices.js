@@ -1116,7 +1116,7 @@ export const DEVICES_UPDATES_AUTO_INSTALL = true;
  * Where agents on a paired device connect: http://127.0.0.1:<port>/mcp, served by the gateway app on that device.
  *
  * Why: the user (2026-12-04): each paired device gets a local MCP endpoint. An agent there uses its own machine's address with no token in its config; the app passes every call to the hub over the device link. 4747 is the hub's own agent port, so an agent's config reads the same on every machine. Bound to 127.0.0.1 only, with the loopback Host guard (NETWORK_GUARD_LOOPBACK_HOST).
- * v2: none: v2's device agents called <hubUrl>/mcp on the hub's device port with a token (docs/DEVICES.md; inventory-screens.md:511)
+ * v2: none: v2's device agents called <hubUrl>/mcp on the hub's device port with a token (docs/DEVICES.md; the v2 screen inventory)
  * Applies to: Devices, Connect
  */
 export const DEVICES_AGENT_MCP_PORT = 4747;

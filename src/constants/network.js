@@ -12,7 +12,7 @@
  *
  * Why: v3 listens here during development so it never takes the live gateway's port; from the cut-over (GATEWAY_RELEASE) besidePort() (src/core/beside.js) picks the gateway port instead, unless a dev run asks for --beside.
  * v2: none: new in v3
- * Learned from: docs/REBUILD-PLAN.md §6.1
+ * Learned from: the rebuild plan §6.1
  * Applies to: mcp, activity
  * Was the fixed rule network.v3DevPort.
  */
@@ -375,7 +375,7 @@ export const NETWORK_GUARD_DASHBOARD_TOKEN_TEXT = 'Refused: only the Roblox Agen
  * The header the dashboard sends the admin token in.
  *
  * Why: The admin API trusts a per-install random token sent as a header, never an Origin or a cookie (a cookie rides along on any page's form post), so a local agent or web page without the token is refused.
- * v2: lib/dashboard-auth.js (x-rag-dashboard, per launch); docs/REBUILD-PLAN.md §3.3 (per install, OS keychain, header)
+ * v2: lib/dashboard-auth.js (x-rag-dashboard, per launch); the rebuild plan §3.3 (per install, OS keychain, header)
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: dashboard
  */

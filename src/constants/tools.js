@@ -285,7 +285,7 @@ export const TOOLS_OFF_BY_DEFAULT = Object.freeze([
  * Why: While v3 is built beside the live gateway it only lists Studios and forwards read-only tools, because two gateways launching on one machine bring back the sign-out race; cut-over sets it to full.
  * Same for everyone: a build phase, not a preference: observe while v3 runs beside v2, full from the cut-over.
  * v2: none: new in v3 (v2 always acts in full)
- * Learned from: docs/REBUILD-PLAN.md §6.3
+ * Learned from: the rebuild plan §6.3
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: tools
  * Agents are told: GATEWAY_MODE_TEXT.

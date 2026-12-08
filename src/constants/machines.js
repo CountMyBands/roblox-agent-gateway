@@ -306,7 +306,7 @@ export const MACHINES_ADD_ONE_PER_ADDRESS_TEXT = '{address} is already added as 
  * The ssh program when no machine is reached over SSH yet.
  *
  * Why: Windows 10 and later and macOS ship OpenSSH on the PATH; once an SSH machine exists, the newest one's own ssh program is used instead (MACHINES_SSH_REUSE_KEY).
- * v2: dashboard Add device (C:\Program Files\OpenSSH\OpenSSH-Win64\ssh.exe prefilled; docs/rebuild/inventory-screens.md A8.1)
+ * v2: dashboard Add device (C:\Program Files\OpenSSH\OpenSSH-Win64\ssh.exe prefilled; the v2 screen inventory A8.1)
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: Add a machine
  */
@@ -316,7 +316,7 @@ export const MACHINES_SSH_COMMAND = 'ssh';
  * ssh options every SSH machine gets.
  *
  * Why: No terminal, never a password prompt (BatchMode), a 10 s connect limit and keepalives, so a dead link is noticed; the same options v2's machines use. Plus a strict host-key check, whatever ~/.ssh/config says: once a machine is added (its key recorded on first contact, MACHINES_SSH_TRUST_ON_FIRST_USE), an unknown or changed key is refused on every connection it makes (Studio link, place host, tunnels).
- * v2: config.json backends[].args; dashboard Add device arguments (docs/rebuild/inventory-screens.md B4) (v2 left StrictHostKeyChecking to ssh's default, which BatchMode makes strict)
+ * v2: config.json backends[].args; dashboard Add device arguments (the v2 screen inventory B4) (v2 left StrictHostKeyChecking to ssh's default, which BatchMode makes strict)
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: Add a machine
  */
@@ -356,7 +356,7 @@ export const MACHINES_SSH_HOST_KEY_CHANGED_TEXT = "{host}'s SSH key changed, so 
  * Reuse the hub's SSH key setup.
  *
  * Why: Keys are never pasted into the dashboard: a new SSH machine takes the newest SSH machine's ssh program and its -i, -F and IdentitiesOnly options; with none, ssh's own agent and ~/.ssh/config decide.
- * v2: dashboard Add device (the SSH key was prefilled from the newest SSH device; docs/rebuild/inventory-screens.md A8.1)
+ * v2: dashboard Add device (the SSH key was prefilled from the newest SSH device; the v2 screen inventory A8.1)
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: Add a machine
  */
@@ -395,7 +395,7 @@ export const MACHINES_SSH_TEST_TIMEOUT_MS = 30_000;
  * The Studio MCP command a new Mac runs over SSH.
  *
  * Why: Studio's MCP server lives inside the app bundle; its path also tells the place hosts the machine is a Mac.
- * v2: dashboard Add device, Mac (SSH) kind (docs/rebuild/inventory-screens.md A8.1)
+ * v2: dashboard Add device, Mac (SSH) kind (the v2 screen inventory A8.1)
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: Add a machine
  */
@@ -408,7 +408,7 @@ export const MACHINES_SSH_REMOTE_MAC = '/Applications/RobloxStudio.app/Contents/
  *
  * Why: Studio writes mcp.bat into %LOCALAPPDATA%\Roblox, which always starts its current StudioMCP.exe. A Windows PC
  * with PowerShell as OpenSSH's DefaultShell never connected with the bare cmd line.
- * v2: dashboard Add device, Windows PC (SSH) kind (docs/rebuild/inventory-screens.md A8.1)
+ * v2: dashboard Add device, Windows PC (SSH) kind (the v2 screen inventory A8.1)
  * Learned from: 2026-12-07, a Windows PC whose DefaultShell is powershell.exe (PowerShell 5.1 refuses cd /d and &&)
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: Add a machine
