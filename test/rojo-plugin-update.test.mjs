@@ -392,3 +392,21 @@ test('restart: observe mode ends nothing', async () => {
   assert.equal((await s.launch.restart(a.target_studio_id)).reason, 'observe_mode');
   assert.equal(s.hosts.get('win').processes.has(pid), true);
 });
+
+test('MACHINES_RENAME_REINSTALLS_PLUGIN: a plugin still saying its machine\'s old id is out of date once, swaps in the copy with the new id, then reports the new id', async () => {
+  const w = await createRojoWorld({});
+  w.router.backends.get('win').machine.formerIds = [{ id: 'old_pc', at: new Date(0).toISOString() }];
+  w.studios.add('win:mine', { name: 'A Game', placeId: 555 });
+  // The old copy: the current build, but the old id written into it.
+  const before = report(w, { machine: 'old_pc', studioId: 'win:mine', session: 's1', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, pluginBuild: BUILD, swap: 1 });
+  assert.deepEqual({ update: before.update, swap: before.swap }, { update: true, swap: BUILD }, 'told to swap in the new copy');
+  // As the plugin port sends it: pinned by its secret to the new id, the old id the plugin said kept as claimed.
+  w.studios.add('win:other', { name: 'B Game', placeId: 556 });
+  const pinned = report(w, { machine: 'win', claimed: 'old_pc', studioId: 'win:other', session: 's2', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, pluginBuild: BUILD, swap: 1 });
+  assert.deepEqual({ update: pinned.update, swap: pinned.swap }, { update: true, swap: BUILD }, 'pinned too: told to swap in the new copy');
+  assert.equal(report(w, { machine: 'win', claimed: 'win', studioId: 'win:other', session: 's2', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, pluginBuild: BUILD, swap: 1 }).update, false, 'its own id: nothing to do');
+  await w.feature.updates.settle();
+  // The new copy says the new id: nothing more to do, and the old id is not needed again.
+  const after = report(w, { machine: 'win', studioId: 'win:mine', session: 's1', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, pluginBuild: BUILD, swap: 1 });
+  assert.deepEqual({ update: after.update, swap: after.swap }, { update: false, swap: undefined });
+});

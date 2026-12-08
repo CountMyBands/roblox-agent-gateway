@@ -116,7 +116,7 @@ export function loadMachines(file) {
     return {
       id: m.id, label: typeof m.label === 'string' ? m.label : '', enabled: m.enabled !== false,
       ...(m.os === 'windows' || m.os === 'mac' ? { os: m.os } : {}),
-      // Ids it had before a rename (machines/rename.js): agents' calls naming one still reach it (MACHINES_FORMER_ID_DAYS).
+      // Ids it had before a rename (machines/rename.js): agents' calls naming one are refused with the new id (MACHINES_OLD_ID_REFUSED).
       ...(formerIdsOf(m).length ? { formerIds: formerIdsOf(m) } : {}),
       transport: { kind: device ? 'device' : m.transport.kind === 'ssh' ? 'ssh' : 'local', command: String(m.transport.command ?? ''), args: Array.isArray(m.transport.args) ? m.transport.args.map(String) : [], env: m.transport.env && typeof m.transport.env === 'object' ? m.transport.env : {} },
     };

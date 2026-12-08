@@ -6,8 +6,9 @@
 // playtest, copy, sync or queued run is cut. Then one migration moves
 // everything keyed by the old id to the new one:
 //
-//   machines.json      the machine's id; the old one goes to its formerIds,
-//                      which agents may still use for MACHINES_FORMER_ID_DAYS
+//   machines.json      the machine's id; the old one goes to its formerIds, so
+//                      a call naming it is refused with the new id
+//                      (MACHINES_OLD_ID_REFUSED)
 //   rules.json         values.machines.<id>, machines.hub, and every value of
 //                      a rule whose type is a list of machines (playtests.order)
 //   rules-history      a change's target (scope machine), and from/to of the
@@ -40,15 +41,26 @@ import path from 'node:path';
 import { idFromName, formerIdsOf } from './machineId.js';
 import { GROUPS } from '../rules/catalog/index.js';
 import {
-  MACHINES_FORMER_ID_DAYS, MACHINES_ID_TAKEN_TEXT, MACHINES_NAME_PATTERN, MACHINES_RENAME_AT_START, MACHINES_RENAME_BACKUP_FOLDER,
-  MACHINES_RENAME_CLIENT_FILES,
+  MACHINES_ID_TAKEN_TEXT, MACHINES_NAME_PATTERN, MACHINES_RENAME_AT_START, MACHINES_RENAME_BACKUP_FOLDER,
+  MACHINES_RENAME_CLIENT_FILES, MACHINES_RENAME_REINSTALLS_PLUGIN,
 } from '../constants/machines.js';
 import { DATA_MACHINES_FILE } from '../constants/data.js';
 import { DEVICES_MAC_PAIRING_FILE, DEVICES_TOKEN_SECRET_PREFIX } from '../constants/devices.js';
-import { ROJO_PLUGIN_SECRET_PREFIX } from '../constants/rojo.js';
+import { ROJO_GATEWAY_PLUGIN_UPDATES_FILE, ROJO_PLUGIN_SECRET_PREFIX } from '../constants/rojo.js';
+
+/**
+ * The plugin install records (ROJO_GATEWAY_PLUGIN_UPDATES_FILE) without the renamed machines' (MACHINES_RENAME_REINSTALLS_PLUGIN):
+ * their installed plugin still carries the old id, so the gateway installs it again with the new one.
+ * @param {*} v the file, ids moved @param {Map<string, string>} map
+ */
+function forgetInstalls(v, map) {
+  if (!v?.machines || typeof v.machines !== 'object') return v;
+  const gone = new Set([...map.keys(), ...map.values()]);
+  if (!Object.keys(v.machines).some((m) => gone.has(m))) return v;
+  return { ...v, machines: Object.fromEntries(Object.entries(v.machines).filter(([m]) => !gone.has(m))) };
+}
 import { fill } from '../core/text.js';
 
-const DAY_MS = 86_400_000; // not-a-rule: milliseconds in a day
 const RULES_FILE = 'rules.json'; // rules/store.js
 const RULES_HISTORY_FILE = 'rules-history.jsonl'; // rules/store.js
 const SECRETS_FILE = 'keychain.json'; // secrets/os.js: sealed values, copied as they are
@@ -85,18 +97,18 @@ export function wantedId(m, own) {
 }
 
 /**
- * Whether an id is free for a machine: not another machine's id, its next id, or an old id of another machine still in
- * use (MACHINES_ID_UNIQUE). Case is ignored. Returns the machine that has it, or null.
+ * Whether an id is free for a machine: not another machine's id or its next id (MACHINES_ID_UNIQUE). An old id is free:
+ * it stopped working when its machine was renamed (MACHINES_OLD_ID_REFUSED). Case is ignored. Returns the machine that
+ * has it, or null.
  * @param {string} id @param {string} self  the machine asking (its own ids are free to it)
- * @param {{id: string, next: string, formerIds: {id: string, until: string}[]}[]} all @param {number} now
+ * @param {{id: string, next: string}[]} all @param {number} [_now]
  * @returns {string|null}
  */
-export function takenBy(id, self, all, now) {
+export function takenBy(id, self, all, _now) {
   const want = id.toLowerCase();
   for (const o of all) {
     if (o.id === self) continue;
     if (o.id.toLowerCase() === want || o.next.toLowerCase() === want) return o.id;
-    if (o.formerIds.some((f) => f.id.toLowerCase() === want && Date.parse(f.until) > now)) return o.id;
   }
   return null;
 }
@@ -109,7 +121,7 @@ export function takenBy(id, self, all, now) {
  */
 export function plannedRenames(machines, rules, now) {
   const own = rules?.values?.machines ?? {};
-  const all = machines.map((m) => ({ id: m.id, next: wantedId(m, own[m.id]), formerIds: formerIdsOf(m), label: own[m.id]?.['machines.label'] || m.label || m.id }));
+  const all = machines.map((m) => ({ id: m.id, next: wantedId(m, own[m.id]), label: own[m.id]?.['machines.label'] || m.label || m.id }));
   const pattern = new RegExp(MACHINES_NAME_PATTERN);
   /** @type {Move[]} */
   const moves = [];
@@ -118,7 +130,7 @@ export function plannedRenames(machines, rules, now) {
   for (const m of all) {
     if (m.next === m.id) continue;
     if (!pattern.test(m.next)) { skipped.push({ from: m.id, to: m.next, why: `'${m.next}' breaks the machine id pattern` }); continue; }
-    // Another machine's id, its own wish or an old id of it still in use: this one keeps its id (two wishing the same: neither moves).
+    // Another machine's id or its own wish: this one keeps its id (two wishing the same: neither moves).
     const other = takenBy(m.next, m.id, all, now);
     if (other) { skipped.push({ from: m.id, to: m.next, why: fill(MACHINES_ID_TAKEN_TEXT, { name: m.label, id: m.next, other }) }); continue; }
     moves.push({ from: m.id, to: m.next });
@@ -230,17 +242,18 @@ function moveHistoryIds(c, map) {
 }
 
 /**
- * The machines file's lines with ids moved: the new id, and the old one first in formerIds (until now +
- * MACHINES_FORMER_ID_DAYS). A former id equal to the new id is dropped (renamed back).
+ * The machines file's lines with ids moved: the new id, and the old one first in formerIds (with the rename time), so a
+ * call naming it is refused with the new id (MACHINES_OLD_ID_REFUSED). A former id equal to the new id is dropped
+ * (renamed back).
  * @param {*} data machines.json as read @param {Map<string, string>} map @param {number} now
  */
 export function moveMachineLines(data, map, now) {
-  const until = new Date(now + MACHINES_FORMER_ID_DAYS * DAY_MS).toISOString();
+  const at = new Date(now).toISOString();
   const list = Array.isArray(data) ? data : data?.machines ?? [];
   const lines = list.map((/** @type {*} */ m) => {
     if (!m || typeof m.id !== 'string' || !map.has(m.id)) return m;
     const to = /** @type {string} */ (map.get(m.id));
-    const formerIds = [{ id: m.id, until }, ...formerIdsOf(m).filter((f) => f.id !== m.id && f.id !== to)];
+    const formerIds = [{ id: m.id, at }, ...formerIdsOf(m).filter((f) => f.id !== m.id && f.id !== to)];
     return { ...m, id: to, formerIds };
   });
   return Array.isArray(data) ? lines : { ...data, machines: lines };
@@ -380,7 +393,7 @@ export async function renameMachinesAtStart({ dataDir, machinesFile = path.join(
   };
   // The secret store's files as they are (sealed), before any secret moves.
   for (const rel of [SECRETS_FILE, DEVICES_MAC_PAIRING_FILE]) keep(rel);
-  for (const rel of dataFiles(dataDir)) rewrite(rel, (text) => movedText(rel, text, (v) => moveIds(v, map)));
+  for (const rel of dataFiles(dataDir)) rewrite(rel, (text) => movedText(rel, text, (v) => (rel === ROJO_GATEWAY_PLUGIN_UPDATES_FILE && MACHINES_RENAME_REINSTALLS_PLUGIN ? forgetInstalls(moveIds(v, map), map) : moveIds(v, map))));
   rewrite(RULES_HISTORY_FILE, (text) => movedText(RULES_HISTORY_FILE, text, (v) => moveHistoryIds(v, map)));
   // v2's client.json outside the data folder: its `device`, backed up under files/~/.
   for (const name of MACHINES_RENAME_CLIENT_FILES) {
@@ -425,6 +438,6 @@ export async function renameMachinesAtStart({ dataDir, machinesFile = path.join(
   fs.mkdirSync(backup, { recursive: true });
   writeWhole(path.join(backup, 'record.json'), `${JSON.stringify({ at: new Date(at).toISOString(), moves, changed, secrets: secretMoves.map((s) => s.from.replace(/\.[0-9a-f]+$/, '.…')), failed, undo: "Quit the app, copy files/ back over the data folder (files/~/ to the home folder), then start it." }, null, 2)}\n`);
   fs.rmSync(journal, { force: true });
-  log(`Renamed machine ids: ${moves.map((m) => `${m.from} → ${m.to}`).join(', ')}. The old ids work for agents for ${MACHINES_FORMER_ID_DAYS} days. Backup: ${backup}`);
+  log(`Renamed machine ids: ${moves.map((m) => `${m.from} → ${m.to}`).join(', ')}. The old ids no longer work. Backup: ${backup}`);
   return { moves, skipped, failed, backup };
 }

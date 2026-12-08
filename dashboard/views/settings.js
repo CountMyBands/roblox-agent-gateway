@@ -200,12 +200,13 @@ const ID_MAX_CHARS = 32; // MACHINES_ADD_NAME_MAX_CHARS
 
 /**
  * What a machine's id will be with this name and id typed (either left out: as saved), and whether another machine
- * has it, is getting it, or had it lately (MACHINES_ID_UNIQUE). ids: GET /api/settings ids ({machine: {next, formerIds}}).
- * @param {{id: string, configLabel?: string}} m @param {Record<string, {next: string, formerIds: {id: string, until: string}[]}>} ids
- * @param {{label?: string, id?: string, savedLabel?: string, savedId?: string}} o @param {number} [now]
- * @returns {{id: string, next: string, taken: string|null, formerIds: {id: string, until: string}[]}}
+ * has it or is getting it (MACHINES_ID_UNIQUE). An old id is free: it stopped working at its rename. ids: GET /api/settings
+ * ids ({machine: {next}}).
+ * @param {{id: string, configLabel?: string}} m @param {Record<string, {next: string}>} ids
+ * @param {{label?: string, id?: string, savedLabel?: string, savedId?: string}} o
+ * @returns {{id: string, next: string, taken: string|null}}
  */
-export function machineIdState(m, ids, { label, id, savedLabel = '', savedId = '' }, now = Date.now()) {
+export function machineIdState(m, ids, { label, id, savedLabel = '', savedId = '' }) {
   const pinned = idFromName(id ?? savedId);
   const name = (label ?? savedLabel).trim() || m.configLabel || '';
   const next = pinned || idFromName(name) || m.id;
@@ -214,24 +215,22 @@ export function machineIdState(m, ids, { label, id, savedLabel = '', savedId = '
   if (next !== m.id) {
     for (const [other, o] of Object.entries(ids ?? {})) {
       if (other === m.id) continue;
-      if (other.toLowerCase() === want || String(o.next).toLowerCase() === want || (o.formerIds ?? []).some((f) => f.id.toLowerCase() === want && Date.parse(f.until) > now)) { taken = other; break; }
+      if (other.toLowerCase() === want || String(o.next).toLowerCase() === want) { taken = other; break; }
     }
   }
-  const formerIds = (ids?.[m.id]?.formerIds ?? []).filter((f) => Date.parse(f.until) > now);
-  return { id: m.id, next, taken, formerIds };
+  return { id: m.id, next, taken };
 }
 
 /**
  * The short line under a machine's Name (and Id) row: its id, the id it gets after a restart, or whose id that is.
- * @param {{id: string, next: string, taken: string|null, formerIds: {id: string, until: string}[]}} st @param {(id: string) => string} nameOf
+ * @param {{id: string, next: string, taken: string|null}} st @param {(id: string) => string} nameOf
  * @returns {{text: string, bad: boolean, parts: (string|{id: string})[]}} parts: the text with each id marked (shown in mono)
  */
 export function idLine(st, nameOf = (x) => x) {
-  const old = st.formerIds.map((f) => f.id);
   /** @type {(string|{id: string})[]} */
   const parts = st.taken ? [{ id: st.next }, ` is ${nameOf(st.taken)}'s id. Pick another name.`]
     : st.next !== st.id ? ['Id ', { id: st.id }, ' → ', { id: st.next }, ' after a restart']
-      : ['Id ', { id: st.id }, ...(old.length ? [' · ', { id: old.join(', ') }, ' still works'] : [])];
+      : ['Id ', { id: st.id }];
   return { text: parts.map((x) => (typeof x === 'string' ? x : x.id)).join(''), bad: Boolean(st.taken), parts };
 }
 

@@ -7,7 +7,7 @@
 // refused for agents; settings hold no secrets (keys, tokens and pairing
 // codes live in the secret store, never in a rule). machine_rename renames a
 // machine through the machines registry (its name now; its id, derived from
-// the name, at the next gateway start, the old id kept as an alias).
+// the name, at the next gateway start; the old id then stops working).
 import { textResult } from '../../core/text.js';
 
 /**
@@ -121,7 +121,7 @@ export function createFeature({ settings, machines, exampleMachine, renamer = ()
     const o = { ...('name' in args ? { label: String(args.name ?? '') } : {}), ...('id' in args ? { id: String(args.id ?? '') } : {}) };
     if (args.dry_run === true) return json({ ok: true, dryRun: true, machine, ...reg.previewId(machine, o) });
     const out = reg.rename(machine, { ...o, by: 'agent' });
-    const note = out?.pending ? `The new id '${out.nextId}' applies at the next gateway start; '${out.id}' keeps working until then and as an alias after.` : undefined;
+    const note = out?.pending ? 'The new id applies at the next gateway start; the old id then stops working (calls with it are refused, naming the new one).' : undefined;
     void callCtx;
     return json({ ...out, ...(note ? { note } : {}) });
   }
@@ -185,7 +185,7 @@ export function createFeature({ settings, machines, exampleMachine, renamer = ()
     },
     {
       name: 'machine_rename',
-      description: "Rename a machine, as on its Settings page: its name shows at once; its id (lower snake_case, from the name unless given) changes at the next gateway start, and the old id keeps working as an alias. dry_run: true only says what the id would be and whether it is taken.",
+      description: "Rename a machine, as on its Settings page: its name shows at once; its id (lower snake_case, from the name unless given) changes at the next gateway start, and the old id then stops working (calls with it are refused, naming the new one). dry_run: true only says what the id would be and whether it is taken.",
       get inputSchema() {
         return {
           type: 'object',

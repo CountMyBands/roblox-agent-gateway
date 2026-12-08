@@ -32,6 +32,7 @@
 // window on that machine with its place (or, failing that, its name, or the
 // only window there). A window it can't name can't hold a lease, so its sync
 // is refused (ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY).
+import { MACHINES_RENAME_REINSTALLS_PLUGIN } from '../../constants/machines.js';
 import { RuleRefusal } from '../../rules/decision.js';
 import { cleanPlaceName, isGenericPlaceName, placeFromListedName, stripPlaceIdSuffix } from '../studios/identity.js';
 import {
@@ -472,13 +473,17 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
 
   /**
    * The body with its machine as the gateway names it now: a plugin installed before its machine was renamed
-   * (machines/rename.js) still says the old id, however long ago (its secret proves the machine).
+   * (machines/rename.js) still says the old id until its new copy loads (its secret proves the machine). Such a plugin
+   * reports a build no copy has, so it counts as out of date and swaps in the copy with the new id (MACHINES_RENAME_REINSTALLS_PLUGIN).
    * @param {*} body
    */
   const named = (body) => {
+    // Pinned by its secret to the new id, while the plugin itself still says the old one.
+    const claimed = body?.pinned === true && typeof body.claimed === 'string' && body.claimed !== body.machine ? body.claimed : null;
+    if (claimed && MACHINES_RENAME_REINSTALLS_PLUGIN && router.resolveMachine?.(claimed, { any: true })?.id === body.machine) return { ...body, pluginBuild: `old id ${claimed}` };
     if (typeof body?.machine !== 'string' || !body.machine || router.backends?.has?.(body.machine)) return body;
     const r = router.resolveMachine?.(body.machine, { any: true });
-    return r?.alias ? { ...body, machine: r.id } : body;
+    return r?.alias ? { ...body, machine: r.id, ...(MACHINES_RENAME_REINSTALLS_PLUGIN ? { pluginBuild: `old id ${body.machine}` } : {}) } : body;
   };
   return {
     projects: (/** @type {*} */ b) => list(named(b)), report: (/** @type {*} */ b) => report(named(b)), connect: (/** @type {*} */ b) => connect(named(b)),

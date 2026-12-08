@@ -2163,7 +2163,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         target_studio_id: { type: 'string', description: 'The Studio holding the KeyframeSequences, machine-prefixed.' },
         instance_paths: { type: 'array', items: { type: 'string' }, description: 'KeyframeSequence paths (not containers), e.g. ["game.Workspace.Rig.AnimSaves.Walk"].' },
         description: { type: 'string', description: `Description for every asset. Default '${UPLOADS_ANIMATIONS_DEFAULT_DESCRIPTION}'.` },
-        group_id: { type: 'string', description: "Group to own them (any group id). On Studio's sign-in, the Studio's signed-in account must be a member with rights to create the group's assets; membership is checked first. With a key in the Animations slot, it must be the group's key (asset:read, asset:write). Default: the signed-in user, or the key's owner." },
+        group_id: { type: 'string', description: "Group to own them (any group id). On Studio's sign-in, the Studio's signed-in account must be a member with rights to create the group's assets; membership is checked first. With a key in the Animations slot (not yet proven by a real upload), it must be the group's key (asset:read, asset:write). Default: the signed-in user, or the key's owner." },
         dry_run: { type: 'boolean', description: 'Only check the paths and who would upload them (the account and its group role and rank, or the key): nothing is uploaded or queued.' },
       },
       required: ['target_studio_id', 'instance_paths'],

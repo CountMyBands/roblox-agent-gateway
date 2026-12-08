@@ -12,7 +12,7 @@ import { RuleLocked } from '../rules/store.js';
 import { fill } from './text.js';
 import { SETTINGS_AGENTS_SAFETY_RAIL_TEXT, SETTINGS_AGENTS_LOCKED_TEXT } from '../constants/tools.js';
 import { MACHINES_ID_TAKEN_TEXT } from '../constants/machines.js';
-import { formerIdsOf, idFromName } from '../machines/machineId.js';
+import { idFromName } from '../machines/machineId.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -62,10 +62,10 @@ export function createSettings({ rules, store, activity, machines, onRulesChange
       ...(def.scopes.includes('global') ? { global: shown(rules.effective(def.id)) } : {}),
       ...(def.scopes.includes('machine') ? { machines: Object.fromEntries(machineIds.filter((m) => !only || m === only).map((m) => [m, shown(rules.effective(def.id, { machine: m }))])) } : {}),
     }));
-    // Each machine's id after the next start and its old ids still in use, for the name field's live id
+    // Each machine's id after the next start, for the name field's live id
     // (MACHINES_ID_FROM_NAME) and its clash check (MACHINES_ID_UNIQUE).
     const reg = registry();
-    const ids = Object.fromEntries(machineIds.map((m) => [m, { next: reg?.nextIdOf?.(m) ?? m, formerIds: formerIdsOf(machineOf(m)) }]));
+    const ids = Object.fromEntries(machineIds.map((m) => [m, { next: reg?.nextIdOf?.(m) ?? m }]));
     return { machines: machineIds, rules: rulesOut, ids };
   }
 
