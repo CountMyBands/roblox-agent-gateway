@@ -431,7 +431,8 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
 
   /**
    * APP_START_MENU_SHORTCUT: Windows takes the taskbar icon from the Start Menu shortcut with the app's id, so the
-   * installed app keeps that shortcut on its own exe (one left on a deleted build shows a blank page). Never throws.
+   * installed app keeps that shortcut on its own exe (one left on a deleted build shows a blank page). A shortcut that
+   * is not there is never made: the user may have deleted it. Never throws.
    */
   function syncStartMenuShortcut() {
     const sh = electron.shell;
@@ -440,12 +441,13 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     const file = path.join(app.getPath('appData'), ...APP_START_MENU_DIR, `${APP_PRODUCT_NAME}.lnk`);
     const same = (/** @type {string|undefined} */ a) => typeof a === 'string' && path.resolve(a).toLowerCase() === path.resolve(exe).toLowerCase();
     try {
-      /** @type {*} */ let have = null;
-      if (fs.existsSync(file)) { try { have = sh.readShortcutLink(file); } catch { have = {}; } }
-      if (have && same(have.target) && same(have.icon) && have.appUserModelId === APP_ID) return;
-      const ok = sh.writeShortcutLink(file, have ? 'replace' : 'create', { target: exe, cwd: path.dirname(exe), icon: exe, iconIndex: 0, appUserModelId: APP_ID, description: APP_PRODUCT_NAME });
+      if (!fs.existsSync(file)) return;
+      /** @type {*} */ let have;
+      try { have = sh.readShortcutLink(file); } catch { have = {}; }
+      if (same(have.target) && same(have.icon) && have.appUserModelId === APP_ID) return;
+      const ok = sh.writeShortcutLink(file, 'replace', { target: exe, cwd: path.dirname(exe), icon: exe, iconIndex: 0, appUserModelId: APP_ID, description: APP_PRODUCT_NAME });
       if (!ok) log(`could not write the Start Menu shortcut ${file}`);
-      else log(have ? `Start Menu shortcut pointed at ${have.target || 'nothing readable'} (id ${have.appUserModelId || 'none'}); now ${exe}` : `Start Menu shortcut created for ${exe}`);
+      else log(`Start Menu shortcut pointed at ${have.target || 'nothing readable'} (id ${have.appUserModelId || 'none'}); now ${exe}`);
     } catch (e) {
       log(`Start Menu shortcut ${file}: ${/** @type {Error} */ (e).message}`);
     }

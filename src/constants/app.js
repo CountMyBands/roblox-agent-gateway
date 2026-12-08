@@ -552,8 +552,9 @@ export const APP_PRODUCT_NAME = 'Roblox Agent Gateway';
 export const APP_ID = 'com.robloxagentgateway.app';
 
 /**
- * On Windows, the installed app checks its Start Menu shortcut at every start and rewrites it when it is missing or
- * points anywhere but the running exe (target, icon and AppUserModelID APP_ID).
+ * On Windows, the installed app checks its Start Menu shortcut at every start and rewrites it when it points anywhere
+ * but the running exe (target, icon and AppUserModelID APP_ID). A missing shortcut is never recreated: the user may have
+ * deleted it (the user, 2026-12-08).
  *
  * Why: Windows draws a window's taskbar icon from the Start Menu shortcut that carries the window's AppUserModelID. The
  * shortcut was left pointing at a side build that had been deleted (dist/win-unpacked-1b6f485), so the taskbar showed a
