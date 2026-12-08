@@ -23,4 +23,11 @@ export default [
     learnedFrom: { date: '2026-12-07', ref: 'the user: "PLEASE NO SPECIAL RULES FOR MY DEVICES THE GATEWAY SHOULD BE FOR EVERYONE AND EASILY CUSTOMIZABLE" (replaces the constant TEST_COPIES_SAVE_OFF_HUB_SYNC_HOLDER, which was off)' },
     appliesTo: tools, v2: 'new in v3',
   }),
+  defineRule({
+    id: 'testCopies.idleCloseMinutes', title: 'Close unused test copies after', group,
+    type: t.duration('min', { min: 0 }), default: 10, scopes: ['global', 'machine'], safetyRail: false, level: 'advanced',
+    why: 'Agents forget to close copies. A copy no tool has touched for this long is closed and its file deleted, unless a playtest or a call is running in it. 0 never closes one this way.',
+    learnedFrom: { date: '2026-12-08', ref: 'e95f30d; was the constant TEST_COPIES_IDLE_CLOSE_MINUTES; the user 2026-12-08: a setting' },
+    appliesTo: tools, v2: 'lib/test-copies.js:38,441-449 (testCopies.idleCloseMinutes)',
+  }),
 ];

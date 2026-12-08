@@ -1,8 +1,9 @@
 // Projects' Open in Studio: a Rojo project's places (its servePlaceIds) on
 // GET /api/rojo/projects, each with its name and the Studios that have it
 // open, and POST /api/rojo/projects/:id/open, which opens one on the hub
-// through open_place's launcher (gap, cooldown, never twice) as Alex: the
-// window is his own Studio, so agents never take its sync, close or restart it.
+// through open_place's launcher (gap, never twice; the relaunch cooldown holds
+// agents only, never his click) as Alex: the window is his own Studio, so
+// agents never take its sync, close or restart it.
 // Fakes only (createRojoWorld, the fake place hosts, mock machines): no Studio,
 // no Rojo, no network.
 import test from 'node:test';
@@ -45,18 +46,21 @@ test('the launcher: a place Alex opens is his own Studio (openedAs launched: fal
   assert.equal(closed.reason, 'not_opened_by_gateway');
 });
 
-test('the launcher: a refusal Alex gets carries its reason; agents\' open_place answer keeps v2\'s shape', async () => {
+test("the launcher: the relaunch cooldown never holds Alex's own Open click; agents are refused, in v2's shape; a refusal Alex gets carries its reason", async () => {
   const s = await launchWorld({ plan: { kind: 'none' } });
-  const first = await s.launch.launcher.open({ machine: 'win', place_id: 9 }, { byUser: true });
+  const first = await s.launch.launcher.open({ machine: 'win', place_id: 9 }, { byUser: true, userClick: true });
   assert.equal(first.status, 'failed');
-  // Within the cooldown: refused, naming the constant for the dashboard only.
-  const again = await s.launch.launcher.open({ machine: 'win', place_id: 9 }, { byUser: true });
-  assert.equal(again.status, 'refused');
-  assert.equal(again.reason, 'launches.STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS');
+  // Within the cooldown: an agent is refused, without the dashboard's reason.
   const agent = await s.open({ machine: 'win', place_id: 9 });
   assert.equal(agent.status, 'refused');
   assert.equal(agent.reason, undefined);
-  const bad = await s.launch.launcher.open({ machine: 'win', place_id: -1 }, { byUser: true });
+  assert.match(agent.message, /rule: Wait before reopening a place that never connected/);
+  // Alex's click launches again at once (the user, 2026-12-08), whatever the setting.
+  s.rules.useValues({ global: { 'studio.launch.relaunchCooldownMinutes': 1440 } });
+  const again = await s.launch.launcher.open({ machine: 'win', place_id: 9 }, { byUser: true, userClick: true });
+  assert.notEqual(again.status, 'refused', again.message);
+  assert.equal(s.hosts.get('win').launches.length, 2, 'launched again');
+  const bad = await s.launch.launcher.open({ machine: 'win', place_id: -1 }, { byUser: true, userClick: true });
   assert.equal(bad.reason, 'launches.STUDIO_LAUNCH_VALIDATE_ARGS');
 });
 
@@ -146,13 +150,14 @@ test('POST /api/rojo/projects/:id/open through the whole gateway: hub only, open
   const launcher = g.gw.features.launch.launcher;
   const asked = [];
   const real = launcher.open;
-  launcher.open = async (args, o) => { asked.push({ args, o }); return { ok: false, status: 'refused', message: 'Its last launch never connected.', reason: 'launches.STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS' }; };
+  launcher.open = async (args, o) => { asked.push({ args, o }); return { ok: false, status: 'refused', message: 'Studio on win is signed out.', reason: 'signIn.SIGN_IN_REFUSE_LAUNCHES' }; };
   t.after(() => { launcher.open = real; });
   const refused = await g.api('POST', `/rojo/projects/${id}/open`, { placeId: HARBOR });
   assert.equal(refused.status, 403, refused.text);
-  assert.deepEqual([refused.body.outcome, refused.body.reason, refused.body.error], ['refused', 'launches.STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS', 'Its last launch never connected.']);
+  assert.deepEqual([refused.body.outcome, refused.body.reason, refused.body.error], ['refused', 'signIn.SIGN_IN_REFUSE_LAUNCHES', 'Studio on win is signed out.']);
   assert.equal(refused.body.refused, undefined, 'the marker is not sent');
-  assert.deepEqual(asked, [{ args: { machine: 'win', place_id: HARBOR, wait_seconds: 0 }, o: { byUser: true } }]);
+  // Alex's own click: the relaunch cooldown never holds it (userClick).
+  assert.deepEqual(asked, [{ args: { machine: 'win', place_id: HARBOR, wait_seconds: 0 }, o: { byUser: true, userClick: true } }]);
 
   const device = (await g.api('POST', '/devices/win/tokens')).body.token;
   assert.equal((await g.api('POST', `/rojo/projects/${id}/open`, { placeId: HARBOR }, { as: device })).status, 403, 'devices may not open places');

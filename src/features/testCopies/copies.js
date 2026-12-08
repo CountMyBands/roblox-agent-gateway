@@ -11,7 +11,7 @@
 //                host's writePlace) and opened there through open_place.
 // Where it goes is src/core/playtestPick.js. Each copy records its purpose
 // (src/core/testCopy.js purposeFrom), so the Devices map names it. Copies an
-// agent forgot are closed by the sweep: unused (TEST_COPIES_IDLE_CLOSE_MINUTES),
+// agent forgot are closed by the sweep: unused (testCopies.idleCloseMinutes),
 // unresponsive, or open with no Studio connected (stray). Never a copy with a
 // playtest held or a call running, and never a window the user opened.
 // Observe mode (GATEWAY_MODE): no copy is made, closed or deleted, and the
@@ -36,7 +36,7 @@ import {
   TEST_COPIES_NAME_RESERVE_MS, TEST_COPIES_NEVER_CLOSE_ACTIVE, TEST_COPIES_NEXT_STEP_TEXT, TEST_COPIES_OPEN_FAILED_PLAIN, TEST_COPIES_OPEN_FAILED_TEXT, TEST_COPIES_PLACE_FILE_HUB_ONLY,
   TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, TEST_COPIES_REUSE_SNAPSHOT_SECONDS, TEST_COPIES_SPARE_STARTING_WINDOWS, TEST_COPIES_STRAY_CLOSE_MINUTES,
   TEST_COPIES_STRAY_MIN_AGE_MINUTES, TEST_COPIES_STRAY_SWEEP_EVERY, TEST_COPIES_SWEEP_ONLY_LISTED_MACHINES, TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES,
-  TEST_COPIES_IDLE_CLOSE_MINUTES, TEST_COPIES_ROOM_POLL_MS, TEST_COPIES_ROOM_WAIT_MS, TEST_COPIES_ROOM_WAIT_TEXT, TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED, TEST_COPIES_ROOM_QUEUE_TEXT, TEST_COPIES_PICK_SIGN_IN_WAIT_MS,
+  TEST_COPIES_ROOM_POLL_MS, TEST_COPIES_ROOM_WAIT_MS, TEST_COPIES_ROOM_WAIT_TEXT, TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED, TEST_COPIES_ROOM_QUEUE_TEXT, TEST_COPIES_PICK_SIGN_IN_WAIT_MS,
   TEST_COPIES_SAVE_ONLY_STATUSES, TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_MODERATED_TEXT, TEST_COPIES_DOWNLOAD_HELD_TEXT, TEST_COPIES_DOWNLOAD_NOTHING_TEXT, TEST_COPIES_BUILT_KEEP_MINUTES,
   TEST_COPIES_FLAG_UNPLAYED, TEST_COPIES_ONLY_PROJECT_PLACES, TEST_COPIES_ONLY_PROJECT_PLACES_TEXT, TEST_COPIES_PLACE_FILE_MATCHES_PROJECT, TEST_COPIES_PLACE_FILE_MATCHES_PROJECT_TEXT,
   TEST_COPIES_UNPLAYED_TEXT, TEST_COPIES_REFERENCE_COPIES, TEST_COPIES_COUNT_PLAY_PROCESSES,
@@ -1024,7 +1024,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
 
   /**
    * Closes copies left behind: listed copies no tool has touched for
-   * TEST_COPIES_IDLE_CLOSE_MINUTES, listed copies unresponsive for
+   * testCopies.idleCloseMinutes (its machine's value), listed copies unresponsive for
    * TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES, and, on the given machines, copy
    * processes no listed Studio accounts for (TEST_COPIES_STRAY_CLOSE_MINUTES).
    * Only ever test copies, and never one that is active.
@@ -1072,9 +1072,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       }
     }
 
-    const idleMs = TEST_COPIES_IDLE_CLOSE_MINUTES * MINUTE;
     for (const id of listed) {
       const machine = id.slice(0, id.indexOf(':'));
+      const idleMs = Number(rules.get('testCopies.idleCloseMinutes', { machine })) * MINUTE;
       if (!(idleMs > 0) || closed.some((c) => c.target_studio_id === id)) continue;
       const last = lastUsed.get(id);
       if (last === undefined) { lastUsed.set(id, t); continue; }
@@ -1087,7 +1087,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         }
         continue;
       }
-      closed.push(await closeCopy(id, `unused for ${Math.round(idle / MINUTE)} min`, { constant: 'testCopies.TEST_COPIES_IDLE_CLOSE_MINUTES', detail: { minutes: Math.round(idle / MINUTE) } }));
+      closed.push(await closeCopy(id, `unused for ${Math.round(idle / MINUTE)} min`, { rule: 'testCopies.idleCloseMinutes', detail: { minutes: Math.round(idle / MINUTE) } }));
       lastUsed.delete(id);
     }
     for (const id of [...lastUsed.keys()]) if (!listed.has(id)) lastUsed.delete(id);

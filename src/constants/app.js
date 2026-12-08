@@ -494,16 +494,6 @@ export const APP_LAUNCH_AT_LOGIN_HIDDEN = true;
 export const APP_GPU = false;
 
 /**
- * Quit when the window closes.
- *
- * Why: Agents need the gateway while nobody looks at it, so the app keeps running in the tray; Quit is in the tray menu.
- * Same for everyone: agents need the gateway while nobody looks at it; Quit is in the tray.
- * v2: electron/main.cjs:807
- * Was the rule app.window.quitWhenClosed (a setting until 2026-12-04).
- */
-export const APP_WINDOW_QUIT_WHEN_CLOSED = false;
-
-/**
  * Show a badge on the app icon.
  *
  * Why: A taskbar overlay (Windows) or dock count (Mac) when something needs the user.

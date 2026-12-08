@@ -1,8 +1,10 @@
 // @ts-check
-// The asset upload service: the kill switch and, per asset type, what may be
-// uploaded without a person approving it. The rest of the approval gate (request lifetimes,
-// what screening verdicts decline, notifications, attribution, Roblox's
-// limits, what agents are told) is fixed in src/constants/uploads.js.
+// The asset upload service: the kill switch, per asset type what may be
+// uploaded without a person approving it, how long an undecided request lasts,
+// and what a new upload is on Roblox (on sale, active, its description line,
+// the Use grant for another account's upload). The rest of the approval gate
+// (what screening verdicts decline, notifications, Roblox's limits, what
+// agents are told) is fixed in src/constants/uploads.js.
 // v2: lib/assets/*, plus upload_animations in server.js.
 import { defineRule, t } from '../define.js';
 
@@ -72,4 +74,42 @@ export default [
     type: t.switch(), default: true, safetyRail: true,
     why: x.why, appliesTo: x.tools, v2: x.v2,
   })),
+  defineRule({
+    id: 'uploads.approvalExpiryHours', title: 'Undecided uploads expire after', group,
+    type: t.duration('h', { min: 1, max: 720 }), default: 24, safetyRail: true, level: 'advanced',
+    why: 'An upload request nobody approves or declines this long expires, and its agent is told so; nothing is sent to Roblox. It keeps a request from uploading days later, when it may no longer be wanted.',
+    learnedFrom: { date: '2026-12-08', ref: 'was the constant UPLOADS_APPROVAL_TTL_HOURS; the user 2026-12-08: a setting' },
+    agentText: 'Request {id} expired undecided after {ttlHours}h.',
+    appliesTo: [...UPLOAD_TOOLS, 'Approvals'], v2: 'lib/assets/service.js (assets.requestTtlHours)',
+  }),
+
+  // ------------------------------------------------- what an upload makes on Roblox
+  defineRule({
+    id: 'uploads.monetization.createOnSale', title: 'New passes and products go on sale', group,
+    type: t.switch(), default: true, level: 'advanced',
+    why: 'A game pass or developer product the gateway creates is put on sale at its price at once. Off: it is created off sale, and someone puts it on sale on Creator Hub.',
+    learnedFrom: { date: '2026-12-08', ref: 'was the constant UPLOADS_MONETIZATION_CREATE_ON_SALE; the user 2026-12-08: a setting' },
+    appliesTo: ['upload_game_passes', 'upload_products'], v2: 'lib/assets/roblox-client.js (isForSale: true)',
+  }),
+  defineRule({
+    id: 'uploads.badges.createActive', title: 'New badges are active', group,
+    type: t.switch(), default: true, level: 'advanced',
+    why: 'A badge the gateway creates can be awarded at once. Off: it is created inactive, and someone turns it on on Creator Hub.',
+    learnedFrom: { date: '2026-12-08', ref: 'was the constant UPLOADS_BADGES_CREATE_ACTIVE; the user 2026-12-08: a setting' },
+    appliesTo: ['upload_badges'], v2: 'lib/assets/roblox-client.js (isActive: true)',
+  }),
+  defineRule({
+    id: 'uploads.attribution', title: 'Line added to descriptions', group,
+    type: t.text(), default: 'Uploaded in an automation by {model}', safetyRail: true, level: 'advanced',
+    why: "The gateway adds this line to every description it sends to Roblox, with {model} replaced by the agent's model name, so anyone can see an automation made the asset. Agents can't forge, double or remove it. Empty adds no line.",
+    learnedFrom: { date: '2026-12-08', ref: 'was the constants UPLOADS_ATTRIBUTION_ENABLED and UPLOADS_ATTRIBUTION_TEMPLATE; the user 2026-12-08: a setting agents cannot change' },
+    appliesTo: UPLOAD_TOOLS, v2: 'lib/assets/attribution.js:9,24-28 (uploads.attribution.enabled, uploads.attribution.template)',
+  }),
+  defineRule({
+    id: 'uploads.altKey.grantUse', title: "Let your game use another account's uploads", group,
+    type: t.switch(), default: true, safetyRail: true, level: 'advanced',
+    why: "When an upload is made with another account's key, that account owns the audio, animation or model, and your game can't use it until it is granted Use. On: approving the upload grants it, when the key may. A grant can't be undone. Off: the card says the key's owner must grant it on Creator Hub.",
+    learnedFrom: { date: '2026-12-08', ref: 'alt-account keys 2026-12-05; was always on (UPLOADS_ALT_KEY_GRANT_TYPES); the user 2026-12-08: a setting agents cannot change' },
+    appliesTo: ['upload_audios', 'upload_animations', 'upload_models', 'Approvals'], v2: 'new in v3',
+  }),
 ];

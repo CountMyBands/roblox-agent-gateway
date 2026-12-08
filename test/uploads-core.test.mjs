@@ -163,12 +163,22 @@ test('media probing reads real sizes and durations and blocks what Roblox refuse
 // ------------------------------------------------------------------ attribution
 
 test('attribution: exactly one stamp, always the gateway\'s, and the model name is required', () => {
-  assert.equal(withAttribution('A shovel.', 'Claude Opus 5'), 'A shovel.\n\nUploaded in an automation by Claude Opus 5');
-  assert.equal(withAttribution('A shovel.\nUploaded in an automation by Someone Else', 'M2'), 'A shovel.\n\nUploaded in an automation by M2');
-  assert.equal(withAttribution('', 'M2'), 'Uploaded in an automation by M2');
-  assert.equal(withAttribution('Body\nUploaded in an automation by X', 'M2', { enabled: false }), 'Body');
-  assert.throws(() => withAttribution('x', ''), AttributionError);
-  assert.throws(() => withAttribution('x', 'a'.repeat(61)), /short model name/);
+  const template = 'Uploaded in an automation by {model}'; // uploads.attribution's default
+  assert.equal(withAttribution('A shovel.', 'Claude Opus 5', { template }), 'A shovel.\n\nUploaded in an automation by Claude Opus 5');
+  assert.equal(withAttribution('A shovel.\nUploaded in an automation by Someone Else', 'M2', { template }), 'A shovel.\n\nUploaded in an automation by M2');
+  assert.equal(withAttribution('', 'M2', { template }), 'Uploaded in an automation by M2');
+  assert.throws(() => withAttribution('x', '', { template }), AttributionError);
+  assert.throws(() => withAttribution('x', 'a'.repeat(61), { template }), /short model name/);
+});
+
+test('attribution: the line is the setting\'s text; a forged copy of it is stripped; empty adds none (the user, 2026-12-08)', () => {
+  const template = 'Made by {model} for Hollow Game (automated)';
+  assert.equal(withAttribution('Loot.', 'M2', { template }), 'Loot.\n\nMade by M2 for Hollow Game (automated)');
+  assert.equal(withAttribution('Loot.\nMade by Nobody for Hollow Game (automated)', 'M2', { template }), 'Loot.\n\nMade by M2 for Hollow Game (automated)', 'a forged line goes');
+  assert.equal(withAttribution('Loot.', 'M2', { template: 'Automated upload' }), 'Loot.\n\nAutomated upload', 'no {model} is fine');
+  assert.equal(withAttribution('  Loot.  ', 'M2', { template: '' }), 'Loot.', 'empty: no line');
+  assert.equal(withAttribution('Loot.', 'M2', { template: '   ' }), 'Loot.');
+  assert.throws(() => withAttribution('x', '', { template: '' }), AttributionError, 'the model name is still required');
 });
 
 // ------------------------------------------------------------------ bleeding

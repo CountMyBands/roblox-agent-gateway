@@ -215,7 +215,7 @@ test('cancel_asset_request withdraws a pending request with a reason; anything e
   assert.match((await u.call('cancel_asset_request', { request_id: 99, reason: 'x' })).data.error, /No request 99/);
 });
 
-test('undecided requests expire after UPLOADS_APPROVAL_TTL_HOURS, as a Decision', async () => {
+test('undecided requests expire after uploads.approvalExpiryHours, as a Decision', async () => {
   let now = Date.parse('2026-12-04T00:00:00Z');
   const u = await makeUploads({ now: () => now, values: { global: { 'uploads.autoUpload.images': false } } });
   await addAccount(u);
@@ -229,8 +229,25 @@ test('undecided requests expire after UPLOADS_APPROVAL_TTL_HOURS, as a Decision'
   assert.equal(r.data.state, 'expired');
   assert.match(r.data.error, /Nobody decided within 24h/);
   const d = u.decisions().at(-1);
-  assert.equal(d.constant, 'uploads.UPLOADS_APPROVAL_TTL_HOURS');
+  assert.equal(d.rule, 'uploads.approvalExpiryHours');
   assert.equal(d.action, 'close');
+});
+
+test('uploads.approvalExpiryHours is read at each sweep: 2 h expires a request after 2 h, not a day (the user, 2026-12-08)', async () => {
+  let now = Date.parse('2026-12-04T00:00:00Z');
+  const u = await makeUploads({ now: () => now, values: { global: { 'uploads.autoUpload.images': false, 'uploads.approvalExpiryHours': 2 } } });
+  await addAccount(u);
+  await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'a.png'), model: MODEL });
+  now += 1 * 3600_000;
+  u.feature.service.sweep();
+  assert.equal((await u.call('asset_request_status', { request_id: 1, wait: false })).data.state, 'pending');
+  now += 1.5 * 3600_000;
+  u.feature.service.sweep();
+  const r = await u.call('asset_request_status', { request_id: 1, wait: false });
+  assert.equal(r.data.state, 'expired');
+  assert.match(r.data.error, /2h/);
+  const d = u.decisions().at(-1);
+  assert.deepEqual([d.rule, d.value, d.detail.ttlHours], ['uploads.approvalExpiryHours', 2, 2]);
 });
 
 test('meshes upload as models and are inserted under the parent; a bad parent is refused first; a failed insert keeps the upload', async () => {
@@ -280,6 +297,35 @@ test('gamepasses: created on sale in the place\'s universe; icons wait for the s
   assert.equal(edit.data.items[0].is_for_sale, false);
   const patch = u.roblox.calls.find((c) => c.method === 'PATCH');
   assert.equal(patch.field('name'), undefined, 'only the fields given change');
+});
+
+test('uploads.monetization.createOnSale and uploads.badges.createActive off (the user, 2026-12-08): new passes and products start off sale, new badges inactive', async () => {
+  const u = await makeUploads({ roblox: fakeRoblox({ quota: 5 }), values: { global: { 'uploads.monetization.createOnSale': false, 'uploads.badges.createActive': false } } });
+  await addAccount(u);
+  assert.equal((await u.call('upload_game_passes', { target_studio_id: TARGET, game_passes: [{ name: 'VIP', price: 100 }], model: MODEL })).data.state, 'completed');
+  assert.equal((await u.call('upload_products', { target_studio_id: TARGET, products: [{ name: '100 Coins', price: 25 }], model: MODEL })).data.state, 'completed');
+  assert.equal((await u.call('upload_badges', { target_studio_id: TARGET, badges: [{ name: 'One' }], model: MODEL })).data.state, 'completed');
+  const posts = u.roblox.calls.filter((c) => c.method === 'POST');
+  const pass = posts.find((c) => /game-passes$/.test(c.path));
+  const product = posts.find((c) => /developer-products$/.test(c.path));
+  const badge = posts.find((c) => /legacy-badges/.test(c.path));
+  assert.deepEqual([pass?.field('isForSale'), product?.field('isForSale'), badge?.field('isActive')], ['false', 'false', 'false']);
+  // Back on: read on each use.
+  u.rules.useValues({});
+  await u.call('upload_game_passes', { target_studio_id: TARGET, game_passes: [{ name: 'Speed', price: 50 }], model: MODEL });
+  assert.equal(u.roblox.calls.filter((c) => c.method === 'POST' && /game-passes$/.test(c.path)).at(-1).field('isForSale'), 'true');
+});
+
+test('uploads.attribution (the user, 2026-12-08): the line sent is the setting\'s, with the model; empty sends the description alone', async () => {
+  const u = await makeUploads({ values: { global: { 'uploads.attribution': 'Made by {model} (automated)' } } });
+  await addAccount(u);
+  await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'a.png'), description: 'Loot.', model: MODEL });
+  const sent = () => JSON.parse(u.roblox.calls.filter((c) => c.path === '/assets/v1/assets').at(-1).field('request')).description;
+  assert.equal(sent(), `Loot.\n\nMade by ${MODEL} (automated)`);
+  u.rules.useValues({ global: { 'uploads.attribution': '' } });
+  await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'b.png'), description: 'Loot.', model: MODEL });
+  assert.equal(sent(), 'Loot.');
+  assert.equal(u.rules.def('uploads.attribution').safetyRail, true, 'agents can never change it');
 });
 
 test('developer products need a price each and go straight through without icons', async () => {

@@ -213,7 +213,7 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
     const r = await feature.tools[0].handler(args.result_of || 'async' in args ? args : { ...args, async: false }, callCtx);
     return { result: r, value: JSON.parse(textOf(r)) };
   };
-  return { feature, activity, calls, touches, closed, sleeps, reportDir, run, sent, multi };
+  return { feature, activity, rules, calls, touches, closed, sleeps, reportDir, run, sent, multi };
 }
 
 function oneProject(root, opts) {
@@ -255,9 +255,9 @@ test('run_playtest: units in Edit, then suites in Play, in a fresh copy that is 
   assert.deepEqual(s.closed, ['agent:copy1']);
   assert.ok(s.calls.find((c) => c.tool === 'inject').timeoutMs > 0, 'each luau call carries its own limit');
 
-  // The close is a Decision naming its constant.
+  // The close is a Decision naming its rule.
   const close = s.activity.list().find((e) => e.kind === 'decision' && e.action === 'close');
-  assert.equal(close.constant, 'playtests.PLAYTESTS_SCRIPTED_KEEP_WARM_MS');
+  assert.equal(close.rule, 'playtests.scripted.keepWarmMinutes');
   assert.equal(close.studio, 'agent:copy1');
 });
 
@@ -929,7 +929,7 @@ test('a run\'s copy is kept warm and reused by the next run of the game while th
   assert.equal(third.copies[0].target_studio_id, 'agent:copy2');
   assert.deepEqual(s.closed, ['agent:copy1']);
   const stale = s.activity.list().find((e) => e.kind === 'decision' && e.action === 'close' && e.studio === 'agent:copy1');
-  assert.equal(stale.constant, 'playtests.PLAYTESTS_SCRIPTED_KEEP_WARM_MS');
+  assert.equal(stale.rule, 'playtests.scripted.keepWarmMinutes');
   assert.match(stale.summary, /not reused: Game's place changed since the copy was made/);
   assert.deepEqual(s.feature.warm().map((w) => w.target), ['agent:copy2']);
   assert.equal(s.feature.summary().running, 1);
@@ -939,6 +939,27 @@ test('a run\'s copy is kept warm and reused by the next run of the game while th
   const fourth = (await s.run({ project: 'Game' })).value;
   assert.equal(fourth.copies[0].target_studio_id, 'agent:copy3');
   assert.ok(s.activity.list().some((e) => e.action === 'close' && /the place may lag Rojo: win:main could not be saved first/.test(e.summary)));
+  await s.feature.stop();
+});
+
+test('playtests.scripted.keepWarmMinutes is read on each run: 1 min keeps the copy 60 s; 0 closes it right away (the user, 2026-12-08)', async () => {
+  const { projects } = oneProject(tmp());
+  const s = setup({ projects, place: () => ({ sha256: 'aaa' }), values: { global: { 'playtests.scripted.keepWarmMinutes': 1 } } });
+  const first = (await s.run({ project: 'Game' })).value;
+  assert.deepEqual(first.kept_warm, ['agent:copy1']);
+  const kept = s.activity.list().find((e) => e.kind === 'decision' && e.rule === 'playtests.scripted.keepWarmMinutes' && e.action === 'other');
+  assert.match(kept.summary, /up to 60 s/);
+  assert.equal(kept.value, 1);
+  // Turned off between runs: the next run reuses nothing and closes its copy at once.
+  s.rules.useValues({ global: { 'playtests.scripted.keepWarmMinutes': 0 } });
+  await s.feature.makeRoom('agent');
+  const second = (await s.run({ project: 'Game' })).value;
+  assert.equal(second.ok, true);
+  assert.equal(second.kept_warm, undefined);
+  assert.equal(second.copies[0].warm, undefined);
+  assert.deepEqual(s.feature.warm(), []);
+  assert.ok(s.closed.includes(second.copies[0].target_studio_id), 'closed after the run');
+  assert.ok(s.activity.list().some((e) => e.action === 'close' && e.studio === second.copies[0].target_studio_id && /warm copies are off/.test(e.summary)), 'it says why');
   await s.feature.stop();
 });
 

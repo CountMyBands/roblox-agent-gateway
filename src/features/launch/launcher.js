@@ -15,7 +15,8 @@
 // (STUDIO_LAUNCH_ONE_PER_MACHINE_AT_ONCE), launches on one machine spaced by
 // studio.launch.gapMs (two Studios starting together sign the account out), a
 // cooldown after a launch that never connected
-// (STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS), and no launch into a signed-out machine
+// (studio.launch.relaunchCooldownMinutes; it holds agents only, never the
+// user's own Open or Restart click), and no launch into a signed-out machine
 // (SIGN_IN_REFUSE_LAUNCHES).
 // v2: lib/place-launcher.js (createPlaceLauncher).
 import fs from 'node:fs';
@@ -30,7 +31,7 @@ import {
   STUDIO_LAUNCH_ONE_PER_MACHINE_AT_ONCE, STUDIO_LAUNCH_PID_REUSE_SLACK_MS, STUDIO_LAUNCH_PLACE_FILE_RULES, STUDIO_LAUNCH_PLACE_FILE_RULES_TEXT,
   STUDIO_LAUNCH_POLL_MS, STUDIO_LAUNCH_RECORD_LIMIT, STUDIO_LAUNCH_RECORD_TTL_MS, STUDIO_LAUNCH_REFUSE_UNKNOWN_UNIVERSE,
   STUDIO_LAUNCH_UNIVERSE_LOOKUP_TIMEOUT_MS, STUDIO_LAUNCH_UNIVERSE_LOOKUP_URL, STUDIO_LAUNCH_WAIT_MS, STUDIO_LAUNCH_YOUNGEST_PROCESS_GUESS,
-  STUDIO_LAUNCH_NEVER_OPEN_TWICE_TEXT, STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS, STUDIO_LAUNCH_RESUME_AFTER_RESTART,
+  STUDIO_LAUNCH_NEVER_OPEN_TWICE_TEXT, STUDIO_LAUNCH_RESUME_AFTER_RESTART,
   STUDIO_LAUNCH_START_PAGE_CHECK_EVERY_MS, STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS, STUDIO_LAUNCH_START_PAGE_FAIL_MS, STUDIO_LAUNCH_ADOPT_REOPENED_COPIES, STUDIO_LAUNCH_START_PAGE_FAIL_MS_TEXT,
   STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID, STUDIO_LAUNCH_MATCH_UNTITLED_EVERY_MS,
 } from '../../constants/launches.js';
@@ -50,7 +51,8 @@ import {
  * @typedef {import('./studios.js').StudioAccess} StudioAccess
  * @typedef {import('../signIn/watch.js').SignInWatch} SignInWatch
  *
- * @typedef {{machine: string, placeId?: number, universeId?: number|null, file?: string, testCopy?: boolean, byUser?: boolean}} Spec  byUser: the user opened it from the dashboard (Projects' Open in Studio)
+ * @typedef {{machine: string, placeId?: number, universeId?: number|null, file?: string, testCopy?: boolean, byUser?: boolean, userClick?: boolean}} Spec  byUser: the user opened it from the dashboard (Projects' Open in Studio);
+ *   userClick: the user's own Open or Restart click (the dashboard, the app or the plugin's banner), whoever's window it is: never held by the relaunch cooldown
  *
  * @typedef {object} LaunchRecord  one entry of launches.json
  * @property {string} key                 '<machine>|place:<id>' or '<machine>|file:<path>'
@@ -80,6 +82,7 @@ import {
 // "closed": close_studio ended the window; the place may be opened again at once.
 const TERMINAL = new Set(['connected', 'open_without_mcp', 'failed', 'closed']);
 const SECOND = 1000;
+const MINUTE = 60 * SECOND; // not-a-rule: unit
 const seconds = (/** @type {number} */ ms) => Math.max(0, Math.round(ms / SECOND));
 const positiveInt = (/** @type {*} */ v) => { const n = Number(v); return Number.isSafeInteger(n) && n > 0 ? n : null; };
 const given = (/** @type {*} */ v) => v !== undefined && v !== null && v !== '';
@@ -371,13 +374,15 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   /**
    * A launch that came up on its Start Page: a test copy closes as any abandoned one; any other window the gateway
    * launched closes too while the launch is young (STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS) and its process is still
-   * that launch's: no place has loaded and nobody has used it yet. The user's own (byUser) never.
+   * that launch's: no place has loaded and nobody has used it yet. The user's own (byUser) never, nor any with
+   * studio.launch.closeStartPage off (read on each use).
    * @param {LaunchRecord} record @param {PlaceHost} host @returns {Promise<boolean>} closed
    */
   async function closeStartPage(record, host) {
     if (record.testCopy) return closeAbandoned(record, host);
     const age = now() - (record.launchedAt || 0);
     if (!record.launched || record.byUser || !record.pid || !(age <= STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS)) return false;
+    if (rules.get('studio.launch.closeStartPage') === false) return false;
     if (guard.blocked('closeAbandoned', { machine: record.machine, summary: `${record.key}: did not close the Studio left on its Start Page: observe mode`, detail: { pid: record.pid } })) return false;
     try {
       const proc = (await host.listStudioProcesses()).find((p) => p.pid === record.pid);
@@ -554,11 +559,12 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
       const signedOut = await signIn.problemNow(spec.machine).catch(() => null);
       if (signedOut) return { result: refuse(spec, { constant: 'signIn.SIGN_IN_REFUSE_LAUNCHES', summary: `Refused to open ${describePlace(spec)} on '${spec.machine}': Studio there is signed out`, detail: { signedOut, label } }, { signed_out: true }) };
     }
+    // The relaunch cooldown holds agents' open_place only: the user's own Open or Restart click always launches.
     const t = now();
-    const cooldown = STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS;
-    if (record?.launched && (record.outcome === 'failed' || record.outcome === 'open_without_mcp') && record.outcomeAt && t - record.outcomeAt < cooldown) {
+    const cooldown = spec.userClick ? 0 : Number(rules.get('studio.launch.relaunchCooldownMinutes', { machine: spec.machine })) * MINUTE;
+    if (cooldown > 0 && record?.launched && (record.outcome === 'failed' || record.outcome === 'open_without_mcp') && record.outcomeAt && t - record.outcomeAt < cooldown) {
       const wait = seconds(cooldown - (t - record.outcomeAt));
-      return { result: refuse(spec, { constant: 'launches.STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS', summary: `Refused to relaunch ${describePlace(spec)} on '${spec.machine}' for ${wait}s: its last launch never connected (${record.outcome})`, detail: { place: describePlace(spec), machine: spec.machine, ago: seconds(t - record.launchedAt), wait, outcome: record.outcome, message: record.message ?? '', why: record.message ? `${record.outcome}: ${record.message}` : record.outcome } }) };
+      return { result: refuse(spec, { rule: 'studio.launch.relaunchCooldownMinutes', summary: `Refused to relaunch ${describePlace(spec)} on '${spec.machine}' for ${wait}s: its last launch never connected (${record.outcome})`, detail: { place: describePlace(spec), machine: spec.machine, ago: seconds(t - record.launchedAt), wait, outcome: record.outcome, message: record.message ?? '', why: record.message ? `${record.outcome}: ${record.message}` : record.outcome } }) };
     }
     if (spec.file && !(await host.fileExists(spec.file))) {
       return { result: refuse(spec, { constant: 'launches.STUDIO_LAUNCH_VALIDATE_ARGS', summary: `Refused to open '${spec.file}' on '${spec.machine}': no such file`, detail: { problem: `There is no file at '${spec.file}' on '${spec.machine}'. Check the path with the user.` } }) };
@@ -639,10 +645,11 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
    * @param {Record<string, *>} args @param {{testCopy?: boolean, byUser?: boolean, onLaunched?: () => void}} [o] testCopy: opened by open_test_copy;
    *   byUser: the user opened it from the dashboard (Projects' Open in Studio): the same rules, but the window is their own
    *   (openedAs says launched: false, so agents never take its sync, close or restart it), and a refusal carries its reason;
+   *   userClick: the user's own Open or Restart click, whoever's window it is: the relaunch cooldown never holds it;
    *   onLaunched: called once the launch itself is done (or nothing was launched), before the wait for its connection
    * @returns {Promise<Answer>}
    */
-  async function open(args = {}, { testCopy = false, byUser = false, onLaunched } = {}) {
+  async function open(args = {}, { testCopy = false, byUser = false, userClick = false, onLaunched } = {}) {
     const parsed = parseSpec(args);
     if ('error' in parsed) {
       const d = activity.decide({ constant: 'launches.STUDIO_LAUNCH_VALIDATE_ARGS', action: 'refuse', summary: `Refused open_place: ${parsed.error}`, detail: { problem: parsed.error } });
@@ -650,6 +657,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     }
     const spec = parsed;
     if (byUser) spec.byUser = true;
+    if (userClick) spec.userClick = true;
     // GATEWAY_MODE: while the gateway only watches, nothing is launched (the router refuses open_place first; this covers callers inside the gateway).
     const observing = guard.blocked('launch', { machine: spec.machine, summary: `Did not open ${describePlace(spec)} on '${spec.machine}': observe mode`, detail: { place: describePlace(spec) } });
     if (observing) return answer('refused', spec, { message: observing.forAgent(), ...(byUser ? { reason: observing.rule ?? observing.constant } : {}) });
@@ -661,10 +669,13 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     const deadline = now() + waitMs;
     const key = keyOf(spec);
 
-    let decision = deciding.get(key);
+    // A click decides on its own, after any agent's decision in flight for the place (the machine lock): it must
+    // never share an agent's refusal by the relaunch cooldown.
+    const decidingKey = spec.userClick ? `${key}|click` : key;
+    let decision = deciding.get(decidingKey);
     if (!decision) {
-      decision = withMachineLock(spec.machine, () => decide(key, spec, reach.host, reach.label)).finally(() => deciding.delete(key));
-      deciding.set(key, decision);
+      decision = withMachineLock(spec.machine, () => decide(key, spec, reach.host, reach.label)).finally(() => deciding.delete(decidingKey));
+      deciding.set(decidingKey, decision);
     }
     /** @type {Outcome} */
     let outcome;

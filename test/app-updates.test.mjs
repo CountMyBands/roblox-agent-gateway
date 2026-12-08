@@ -233,6 +233,47 @@ test('updater: a newer release from the hub is downloaded, checked, unpacked and
   assert.equal(quit, 1);
 });
 
+test('updater: with devices.updates.autoInstall off a newer version is only announced; the tray\'s pick (install) installs it (the user, 2026-12-08)', async () => {
+  const dataDir = temp();
+  const version = '3.2.0';
+  const name = `Roblox-Agent-Gateway-${version}-${platformKey('win32', 'x64')}.zip`;
+  const body = 'new app';
+  const hub = 'http://hub.test:4760';
+  const fetched = [];
+  const fakeFetch = async (url) => {
+    fetched.push(url);
+    if (url === `${hub}/api/updates`) return { ok: true, json: async () => ({ latest: { version, assets: [{ platform: 'win32-x64', name, sha256: sha(body) }] } }) };
+    if (url === `${hub}/api/updates/download/${encodeURIComponent(name)}`) return { ok: true, status: 200, body: new Response(body).body };
+    return { ok: false, status: 404 };
+  };
+  const ran = [];
+  const run = async (command, args) => {
+    ran.push(command);
+    if (command === 'tar') { const staging = args[args.indexOf('-C') + 1]; fs.mkdirSync(path.join(staging, 'win-unpacked')); fs.writeFileSync(path.join(staging, 'win-unpacked', 'Roblox Agent Gateway.exe'), ''); }
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  let auto = false;
+  let quit = 0;
+  const ready = [];
+  const updater = createUpdater({
+    isPackaged: true, version: '3.1.0', hubOrigin: () => hub, token: async () => 't', dataDir, run, quit: () => { quit++; },
+    autoInstall: async () => auto, onAvailable: (o) => ready.push(o.version),
+    fetch: fakeFetch, execPath: path.join('C:', 'Apps', 'RAG', 'Roblox Agent Gateway.exe'), platform: 'win32', arch: 'x64', pid: 4321,
+  });
+  assert.equal(await updater.check(), null, 'not installed');
+  assert.deepEqual(ready, [version], 'announced as ready');
+  assert.deepEqual([ran, quit], [[], 0]);
+  assert.ok(!fetched.some((u) => u.includes('/download/')), 'nothing downloaded');
+  // The person picks it in the tray: installed whatever the switch says.
+  assert.equal(await updater.check({ install: true }), version);
+  assert.equal(quit, 1);
+  // The switch turned on: the next check installs by itself.
+  auto = true;
+  assert.equal(await updater.check(), version);
+  assert.equal(quit, 2);
+  assert.deepEqual(ready, [version]);
+});
+
 test('updater: a download that does not match its hash is thrown away and nothing is swapped', async () => {
   const dataDir = temp();
   const ran = [];

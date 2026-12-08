@@ -433,16 +433,6 @@ export const UPLOADS_INSERT_RETRY_DELAY_MS = 5000;
 // -------------------------------------------- passes, products, badges
 
 /**
- * New passes and products go on sale at once.
- *
- * Why: Matches how a creator expects a new pass or product to behave.
- * v2: lib/assets/roblox.js:129,148
- * Applies to: upload_game_passes, upload_products
- * Was the fixed rule uploads.monetization.createOnSale.
- */
-export const UPLOADS_MONETIZATION_CREATE_ON_SALE = true;
-
-/**
  * Roblox's share of a sale.
  *
  * Why: Used to show the net Robux on edit cards.
@@ -478,16 +468,6 @@ export const UPLOADS_BADGES_PAID_NEEDS_EXPLICIT_SOURCE = true;
  * Was the agentText of the fixed rule uploads.badges.paidNeedsExplicitSource.
  */
 export const UPLOADS_BADGES_PAID_NEEDS_EXPLICIT_SOURCE_TEXT = 'Funds that pay the fee for badges past the free quota. Spends real Robux: ask the user first.';
-
-/**
- * New badges are active.
- *
- * Why: Players can earn a badge as soon as it exists.
- * v2: lib/assets/roblox.js:212
- * Applies to: upload_badges
- * Was the fixed rule uploads.badges.createActive.
- */
-export const UPLOADS_BADGES_CREATE_ACTIVE = true;
 
 /**
  * A badge without a description uses its name.
@@ -532,17 +512,6 @@ export const UPLOADS_BADGES_ICON_NEEDS_COOKIE = true;
  * Was the fixed rule uploads.animations.defaultDescription.
  */
 export const UPLOADS_ANIMATIONS_DEFAULT_DESCRIPTION = 'Uploaded via Roblox Agent Gateway';
-
-// ---------------------------------------------------------- attribution
-
-/**
- * Attribution line.
- *
- * Why: The line appended to every uploaded description.
- * v2: lib/assets/attribution.js:9,27
- * Was the fixed rule uploads.attribution.template.
- */
-export const UPLOADS_ATTRIBUTION_TEMPLATE = 'Uploaded in an automation by {model}';
 
 // ------------------------------------------------------ Roblox API client
 
@@ -1067,24 +1036,6 @@ export const UPLOADS_DEVICE_CANNOT_APPROVE_TEXT = "'{device}' may not {action} u
 // isn't a setting." Each of these was an editable rule until then.
 
 /**
- * Undecided requests expire after (h).
- *
- * Why: A request nobody decided must not upload days later, when it may no longer be wanted.
- * Same for everyone: an undecided request must not upload days later; a day suits everyone.
- * v2: lib/assets/service.js:38,1547,1267; lib/assets/requests.js:241-253 (assets.requestTtlHours)
- * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
- * Agents are told: UPLOADS_APPROVAL_TTL_HOURS_TEXT.
- * Was the rule uploads.approval.ttlHours (a setting until 2026-12-04).
- */
-export const UPLOADS_APPROVAL_TTL_HOURS = 24;
-
-/**
- * What agents are told when UPLOADS_APPROVAL_TTL_HOURS acts; {placeholders} are filled in at runtime.
- * Was the agentText of the rule uploads.approval.ttlHours.
- */
-export const UPLOADS_APPROVAL_TTL_HOURS_TEXT = 'Request {id} expired undecided after {ttlHours}h.';
-
-/**
  * Approval notification plays a sound.
  *
  * Why: A waiting upload holds up an agent, so the notification asks for attention.
@@ -1184,17 +1135,6 @@ export const UPLOADS_LEDGER_DUPLICATE_CONTENT = 'warn';
  * Doc-only: always on: src/features/uploads/service.js bleeds every PNG headed for Roblox.
  */
 export const UPLOADS_IMAGES_BLEED_ALPHA = true;
-
-/**
- * Stamp the model name on every description.
- *
- * Why: Discloses that an automation made the asset; agents cannot forge, double or remove it.
- * Same for everyone: the disclosure that automation made an asset is always on, and agents can't remove it.
- * v2: lib/assets/attribution.js:24-28
- * Applies to: upload_images, upload_audios, upload_videos, upload_models, upload_meshes, upload_game_passes, upload_products, update_game_passes, update_products, upload_badges, update_badges
- * Was the rule uploads.attribution.enabled (a setting until 2026-12-04).
- */
-export const UPLOADS_ATTRIBUTION_ENABLED = true;
 
 /**
  * What agents do with declined items.
@@ -1336,6 +1276,7 @@ export const UPLOADS_ALT_KEY_TEXT = Object.freeze({
   ungranted: "{owner} will own it, so {experience} can't use it until {owner} grants it on Creator Hub ({why}).",
   granted: "Grants {experience} use (can't be undone)",
   grantScope: 'its key lacks asset-permissions:write',
+  grantOff: 'automatic grants are off in Settings',
   experience: "The key's owner, {owner}, is not {creator}, who owns {experience}: Roblox refuses this unless {owner} has rights in that experience.",
 });
 

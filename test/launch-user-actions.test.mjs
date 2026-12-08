@@ -65,6 +65,25 @@ test('Restart closes the window and opens the same place on the same machine thr
   assert.ok(launches[1].at - launches[0].at >= GAP, 'studio.launch.gapMs still spaces it');
 });
 
+test("the relaunch cooldown never holds the user's own Restart: the place reopens although an agent's launch of it just failed (the user, 2026-12-08)", async () => {
+  const s = await setup({ plan: { kind: 'none' }, values: { global: { 'studio.launch.relaunchCooldownMinutes': 1440 } } });
+  const host = s.hosts.get('win');
+  assert.equal((await s.launch.launcher.open({ machine: 'win', place_id: 9 })).status, 'failed', 'the launch never showed a process');
+  const held = await s.launch.launcher.open({ machine: 'win', place_id: 9 });
+  assert.equal(held.status, 'refused', 'agents wait out the cooldown');
+  const refusals = () => s.decisions().filter((d) => d.rule === 'studio.launch.relaunchCooldownMinutes').length;
+  assert.equal(refusals(), 1);
+  // The user's own window of that place; the reopen will show a process.
+  host.plan.kind = 'process';
+  s.studios.add('win', { id: 'mine', name: 'Hollow Game (placeId: 9)', placeId: 9 });
+  host.addProcess({ placeId: 9 }, 600);
+  const r = await s.run('win:mine', 'restart');
+  assert.equal(r.ok, true, r.error);
+  assert.equal(host.launches.length, 2, 'reopened through the launcher');
+  assert.deepEqual(host.launches[1].spec, { placeId: 9, universeId: 9 });
+  assert.equal(refusals(), 1, 'no cooldown refusal for the click');
+});
+
 test("ROJO_CONNECT_CARRY_ON_RESTART: Restart hands the window's Rojo syncs to the reopened window once it connects", async () => {
   /** @type {*[]} */
   const carried = [];

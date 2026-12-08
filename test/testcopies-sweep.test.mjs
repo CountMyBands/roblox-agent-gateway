@@ -49,9 +49,28 @@ test('a copy no tool touched for testCopies.idleCloseMinutes is closed and its f
   assert.equal(closed[0].target_studio_id, id);
   assert.equal(s.hosts.get('agent').files.has(r.file), false);
   assert.deepEqual(s.tc.copies.list(), []);
-  const d = s.decisions().find((x) => x.constant === 'testCopies.TEST_COPIES_IDLE_CLOSE_MINUTES');
+  const d = s.decisions().find((x) => x.rule === 'testCopies.idleCloseMinutes');
   assert.equal(d.action, 'close');
   assert.match(d.summary, /"sweep test".*unused for 11 min/);
+});
+
+test('testCopies.idleCloseMinutes is read on each sweep, per machine: 3 min on that machine closes sooner, 0 never closes (the user, 2026-12-08)', async () => {
+  const s = await setup({ agent: { 'testCopies.idleCloseMinutes': 3 } });
+  const r = await s.openCopy();
+  const id = r.opened.target_studio_id;
+  s.clock.advance(2 * MIN);
+  assert.deepEqual(await s.sweep(), []);
+  s.clock.advance(2 * MIN);
+  const closed = await s.sweep();
+  assert.deepEqual(closed.map((c) => c.target_studio_id), [id], 'closed after 4 min, well before the default 10');
+  const d = s.decisions().find((x) => x.rule === 'testCopies.idleCloseMinutes');
+  assert.equal(d.value, 3, "the decision carries the machine's value");
+
+  const never = await setup({ agent: { 'testCopies.idleCloseMinutes': 0 } });
+  await never.openCopy();
+  never.clock.advance(120 * MIN);
+  assert.deepEqual(await never.sweep(), [], '0: never closed for being unused');
+  assert.equal(never.tc.copies.list().length, 1);
 });
 
 test('an active copy is never closed, and the reason is recorded once', async () => {

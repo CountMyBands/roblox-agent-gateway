@@ -51,7 +51,7 @@ import {
   APP_START_MENU_DIR, APP_START_MENU_SHORTCUT, APP_STARTUP_GATEWAY_WAIT_MS, APP_STARTUP_ON_FAILURE, APP_TRAY_CLICK_OPENS_WINDOW, APP_UNCAUGHT_LOGGED, APP_UNCAUGHT_STACK_CHARS, APP_TRAY_ICON_PX, APP_TRAY_MENU, APP_TRAY_POLL_MS,
   APP_MAIN_STALL_ACTIVITY_LINES, APP_MAIN_STALL_CHECK_MS, APP_MAIN_STALL_LOG_MS,
   APP_WINDOW_CLOSE_ACTION, APP_WINDOW_CONSOLE_ERROR_MAX_CHARS, APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE, APP_WINDOW_EXTERNAL_LINKS_IN_BROWSER, APP_WINDOW_HEIGHT, APP_WINDOW_LOCK_TO_DASHBOARD, APP_WINDOW_MIN_HEIGHT,
-  APP_WINDOW_MIN_WIDTH, APP_WINDOW_QUIT_WHEN_CLOSED, APP_WINDOW_RELOAD_AFTER_FAIL_MS, APP_WINDOW_WIDTH, MAC_SIGNING_MODE, UPDATES_HUB_SELF_UPDATE,
+  APP_WINDOW_MIN_WIDTH, APP_WINDOW_RELOAD_AFTER_FAIL_MS, APP_WINDOW_WIDTH, MAC_SIGNING_MODE, UPDATES_HUB_SELF_UPDATE,
 } from '../src/constants/app.js';
 import { DATA_FOLDER, DATA_FOLDER_NAME, DATA_MACHINES_FILE } from '../src/constants/data.js';
 import { NETWORK_DOORWAY_WATCHDOG_CHECK_MS, NETWORK_GATEWAY_DRAIN_MS } from '../src/constants/network.js';
@@ -162,8 +162,11 @@ const USER_ABORTED = -3; // not-a-rule: Chromium's ERR_ABORTED (a navigation rep
 const MB = 1024 * 1024; // not-a-rule: bytes per MB
 const MINUTE_MS = 60_000; // not-a-rule: one minute, the unit of APP_ERRORS_TO_ACTIVITY_PER_MINUTE
 const SECOND_MS = 1000; // not-a-rule: ms per second, for the stall line
-/** The settings the app reads for its own machine (readOwnSwitches): Start at login, the notifications and the Mac focus guard. */
-const OWN_SWITCHES = /** @type {const} */ (['app.launchAtLogin', 'app.notify.approval', 'app.notify.signIn', 'app.notify.updating', 'capture.focusGuard']);
+/**
+ * The settings the app reads for its own machine (readOwnSwitches): Start at login, the notifications, the Mac focus guard,
+ * whether closing the window quits, and whether a device installs updates by itself.
+ */
+const OWN_SWITCHES = /** @type {const} */ (['app.launchAtLogin', 'app.notify.approval', 'app.notify.signIn', 'app.notify.updating', 'capture.focusGuard', 'app.window.quitWhenClosed', 'devices.updates.autoInstall']);
 const CERT = Object.freeze({ trust: 0, refuse: -2, chromium: -3 }); // not-a-rule: Electron's setCertificateVerifyProc answers
 
 /**
@@ -223,6 +226,8 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   /** The tray's Unpair from hub was clicked once (DEVICES_APP_UNPAIR); the next click unpairs. */
   let unpairArmed = false;
   /** @type {*} */ let updater = null;
+  /** A newer version the hub offers that waits for the person (devices.updates.autoInstall off): the tray offers it. @type {string|null} */
+  let updateReady = null;
   let protocolRefusalCheckAt = 0; // the last DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL check
   /** Refused for its protocol: ask the hub for its version now, not at the next scheduled check. */
   const checkForUpdateNow = () => {
@@ -387,7 +392,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       else showWindow();
     });
     app.on('activate', showWindow);
-    app.on('window-all-closed', () => { if (APP_WINDOW_QUIT_WHEN_CLOSED) void quitApp('quit'); });
+    app.on('window-all-closed', () => { if (ownSwitch('app.window.quitWhenClosed', false)) void quitApp('quit'); });
     app.on('before-quit', (/** @type {*} */ event) => {
       if (shutdownComplete || isQuitting || !APP_QUIT_DRAIN_FIRST) return;
       // A quit from outside the app (the OS, an installer): finish the calls in progress first.
@@ -781,6 +786,18 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       quit: () => quitApp('quit'),
       signApp: mac && app.isPackaged ? { script: mac.signing.installSignScript(dataDir), dir: mac.signing.signingDir(dataDir) } : null,
       onUpdate: (/** @type {{version: string}} */ { version: next }) => { if (notifyOn('app.notify.updating')) notify(`${APP_PRODUCT_NAME} is updating`, `Installing ${next}; it restarts by itself.`); },
+      // devices.updates.autoInstall for this machine, read fresh at each check (the last known value while the hub is away).
+      autoInstall: async () => {
+        const read = await readOwnSwitches();
+        if (read['devices.updates.autoInstall'] !== null) ownSwitches['devices.updates.autoInstall'] = read['devices.updates.autoInstall'];
+        return ownSwitch('devices.updates.autoInstall', true);
+      },
+      // With it off, the tray says an update is ready and installs it when picked.
+      onAvailable: (/** @type {{version: string}} */ { version: next }) => {
+        if (updateReady === next) return;
+        updateReady = next;
+        buildTrayMenu();
+      },
     });
     updater.start();
     void syncLaunchAtLogin();
@@ -1165,7 +1182,9 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
         { label: `Open ${APP_PRODUCT_NAME}`, click: showWindow },
         ...(macAccess ? [{ label: macAccess.lastStatus && !macAccess.lastStatus.allGranted ? 'Permissions… (needs you)' : 'Permissions…', click: () => macAccess.showPermissions() }] : []),
         { label: 'Reload', click: () => { if (mainWindow && !mainWindow.isDestroyed()) void freshUrl().then((url) => mainWindow.loadURL(url)); } },
-        { label: `Check for Updates (this is ${version})`, click: () => { timers.setTimeout(() => void updater?.check(), DEVICES_UPDATES_CHECK_WHEN_HUB_ASKS_MS); } },
+        updateReady
+          ? { label: `Install Update ${updateReady} (restarts the app)`, click: () => { timers.setTimeout(() => void updater?.check({ install: true }), DEVICES_UPDATES_CHECK_WHEN_HUB_ASKS_MS); } }
+          : { label: `Check for Updates (this is ${version})`, click: () => { timers.setTimeout(() => void updater?.check(), DEVICES_UPDATES_CHECK_WHEN_HUB_ASKS_MS); } },
         { type: 'separator' },
         // Leaving the hub (DEVICES_APP_UNPAIR): two clicks, never a message box (APP_ERRORS_TO_ACTIVITY logs those as errors).
         ...(DEVICES_APP_UNPAIR && device && !pairingWanted ? (unpairArmed
@@ -1248,6 +1267,19 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
 
   /** A notification setting for this machine (app.notify.*): on until a setting says off. @param {string} id */
   const notifyOn = (id) => ownSwitches[id] !== false;
+
+  /**
+   * One of this machine's own switches now: the hub reads its rules as they are; a device its last read (readOwnSwitches),
+   * or the rule's default until the first read.
+   * @param {typeof OWN_SWITCHES[number]} id @param {boolean} fallback the rule's default
+   */
+  function ownSwitch(id, fallback) {
+    if (mode === 'hub' && gw) {
+      const v = gw.rules.get(id, { machine: gw.router.hub() ?? undefined });
+      return typeof v === 'boolean' ? v : fallback;
+    }
+    return typeof ownSwitches[id] === 'boolean' ? ownSwitches[id] : fallback;
+  }
 
   /**
    * Brings this machine in line with its own settings: the OS login item (only when it changed, and only for the

@@ -306,8 +306,9 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
         const saved = await L.userActions.run(id, 'save');
         return saved.ok ? L.userActions.run(id, 'restart') : saved;
       },
-      // Projects' Open in Studio: open_place's launcher, as the user (their own Studio, never the gateway's).
-      openPlace: (/** @type {*} */ args) => L.launcher.open(args, { byUser: true }),
+      // Projects' Open in Studio: open_place's launcher, as the user (their own Studio, never the gateway's), and their
+      // own click, so the relaunch cooldown never holds it.
+      openPlace: (/** @type {*} */ args) => L.launcher.open(args, { byUser: true, userClick: true }),
       isOpening: (/** @type {string} */ machine, /** @type {number} */ placeId) => L.launcher.isOpening(machine, placeId),
       isBusy: (/** @type {string} */ id) => S.inUse(id),
       lastCallAt: (/** @type {string} */ id) => S.lastCallAt(id),
@@ -361,7 +362,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       copySync: (/** @type {string} */ projectId, /** @type {string} */ target, /** @type {number} */ placeId, /** @type {number} */ timeoutSeconds) => rojo.copySync(projectId, target, placeId, timeoutSeconds),
       // open_test_copy harness: true: run_playtest's harness injection (scripted is made below; read at call time).
       injectHarness: (/** @type {string} */ projectId, /** @type {string} */ target) => scripted.injectHarness(projectId, target),
-      // A full machine with someone waiting: run_playtest's warm copies give up their places (PLAYTESTS_SCRIPTED_KEEP_WARM_MS).
+      // A full machine with someone waiting: run_playtest's warm copies give up their places (playtests.scripted.keepWarmMinutes).
       makeRoom: (/** @type {string} */ machine) => scripted.makeRoom(machine),
       unresponsive: () => S.healthSummary().filter((h) => h.quarantined).map((h) => ({ targetStudioId: h.targetStudioId, since: h.since, quarantined: true })),
       ...fd.testCopies,

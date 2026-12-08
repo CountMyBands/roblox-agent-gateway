@@ -1111,17 +1111,6 @@ export const DEVICES_PORT = 4760;
  */
 export const DEVICES_SHARE_SYSTEM_INFO = true;
 
-/**
- * Install device updates without asking.
- *
- * Why: Keeps every device on the same version as the hub: a newer version is downloaded, verified and installed, and the app restarts by itself.
- * Same for everyone: every device must run the hub's version to talk to it.
- * v2: electron/updater.cjs:118-162
- * Applies to: Devices, Updates
- * Was the rule devices.updates.autoInstall (a setting until 2026-12-04).
- */
-export const DEVICES_UPDATES_AUTO_INSTALL = true;
-
 // ---------------------------------------------------------------- agents on a paired device
 
 /**

@@ -559,6 +559,70 @@ test('app.notify.approval off for this machine: no notification for a new reques
   assert.deepEqual(e.windows[0].flashed, [true]);
 });
 
+test('app.window.quitWhenClosed: closing the last window leaves the app in the tray; on for this machine, it quits (read when the window closes; the user, 2026-12-08)', async () => {
+  const values = {};
+  const { e, gw } = await startHub({ values });
+  e.appEvents.emit('window-all-closed');
+  await tick(); await tick();
+  assert.ok(!gw.order.some((x) => x[0] === 'close'), 'off (the default): still running');
+  values['app.window.quitWhenClosed'] = true;
+  e.appEvents.emit('window-all-closed');
+  await tick(); await tick(); await tick();
+  assert.ok(gw.order.some((x) => x[0] === 'close'), 'on: quits');
+});
+
+test('devices.updates.autoInstall on a device: read from the hub at each check; off, the tray says an update is ready and installs it when picked; app.window.quitWhenClosed comes from the hub too (the user, 2026-12-08)', async () => {
+  const e = fakeElectron();
+  const trays = [];
+  const BaseTray = e.electron.Tray;
+  e.electron.Tray = class extends BaseTray { constructor() { super(); trays.push(this); } };
+  const pairing = { hubUrl: 'http://hub.test:4760', machine: 'laptop', token: 'fake-device-token', routes: [] };
+  const own = { 'devices.updates.autoInstall': false, 'app.window.quitWhenClosed': false };
+  /** @type {*} */
+  let given = null;
+  const checks = [];
+  const timers = steppedTimers();
+  const deps = {
+    createSecretStore: () => ({ get: async (name) => (name === DEVICES_CLIENT_PAIRING_SECRET_NAME ? JSON.stringify(pairing) : null) }),
+    run: async () => ({ code: 0 }),
+    startDevice: async () => ({ client: { pair: async () => ({}) }, stop: async () => {} }),
+    createPlaceHost: () => ({}),
+    createUpdater: (o) => { given = o; return { start: () => {}, stop: () => {}, check: async (c) => { checks.push(c ?? {}); return null; } }; },
+    fetch: async (url) => {
+      if (url.includes('/api/settings?machine=laptop')) return { ok: true, json: async () => ({ rules: Object.entries(own).map(([id, value]) => ({ id, machines: { laptop: { value } } })) }) };
+      if (url.includes('/api/tray')) return { ok: true, json: async () => ({ machines: [], approvals: 0, signIn: [] }) };
+      return { ok: url.endsWith('/api/connect') };
+    },
+  };
+  const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'win32', assetsDir: '/a', version: '3.0.0-test', timers });
+  shell.prepare();
+  await shell.start();
+  await tick(); await tick();
+  assert.equal(await given.autoInstall(), false, "this machine's setting, from the hub");
+  own['devices.updates.autoInstall'] = true;
+  assert.equal(await given.autoInstall(), true, 'read again at the next check');
+  await shell.refreshTray();
+  const menu = () => trays.at(-1).menus.at(-1);
+  const item = (label) => menu().find((i) => String(i.label ?? '').startsWith(label));
+  assert.ok(item('Check for Updates'), 'nothing ready yet');
+  given.onAvailable({ version: '3.0.9' });
+  assert.ok(item('Install Update 3.0.9'), 'the tray says an update is ready');
+  assert.ok(!item('Check for Updates'));
+  item('Install Update 3.0.9').click();
+  await timers.runAll();
+  assert.deepEqual(checks.at(-1), { install: true }, 'the pick installs it');
+  // Closing the window: off keeps it in the tray; on for this machine (read from the hub), it quits.
+  e.appEvents.emit('window-all-closed');
+  await tick();
+  assert.doesNotMatch(logOf(e), /quit requested/);
+  own['app.window.quitWhenClosed'] = true;
+  await shell.syncLaunchAtLogin();
+  e.appEvents.emit('window-all-closed');
+  await tick(); await tick(); await tick();
+  assert.match(logOf(e), /quit requested/);
+  await timers.runAll();
+});
+
 /** Timers whose timeouts run only when the test says so. */
 function steppedTimers() {
   const pending = [];

@@ -164,7 +164,8 @@ export const STUDIO_LAUNCH_START_PAGE_CHECK_EVERY_MS = 10_000;
 /**
  * A Studio the gateway launched (open_place, not one the user opened from the dashboard) that came up on its Start Page is
  * closed when STUDIO_LAUNCH_START_PAGE_FAIL_MS finds it at most this long after its launch (ms), test copy or not, and
- * only while it is still that launch's process on the Start Page; found later, it is left open. close_studio also
+ * only while it is still that launch's process on the Start Page; found later, it is left open. Whether such a window
+ * (not a test copy) is closed at all is the setting studio.launch.closeStartPage (on by default). close_studio also
  * treats such a window as the gateway's (launcher.openedAs knows its Start Page window), with nothing unsaved in it.
  * 0: only test copies (TEST_COPIES_CLOSE_ABANDONED).
  *
@@ -589,25 +590,6 @@ export const STUDIO_LAUNCH_NEVER_OPEN_TWICE = true;
  * Was the agentText of the rule studio.launch.neverOpenTwice.
  */
 export const STUDIO_LAUNCH_NEVER_OPEN_TWICE_TEXT = "Studio is starting {place} on '{machine}' but it is not connected yet. Call open_place again with the same arguments to keep waiting - it never opens a second window.";
-
-/**
- * Cooldown after a launch that never connected (ms).
- *
- * Why: A place whose launch never connected is not relaunched for a while, so agents tell the user instead of looping.
- * Same for everyone: nobody wants a launch that never connected retried in a loop; 10 min gives the user time to look.
- * v2: lib/place-launcher.js:36, 361-364 (openPlace.relaunchCooldownMs); per-place/machine rate caps removed in 841c85e
- * Learned from: 72de798, 841c85e
- * Applies to: open_place, open_test_copy
- * Agents are told: STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS_TEXT.
- * Was the rule studio.launch.relaunchCooldownMs (a setting until 2026-12-04).
- */
-export const STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS = 600000;
-
-/**
- * What agents are told when STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS acts; {placeholders} are filled in at runtime.
- * Was the agentText of the rule studio.launch.relaunchCooldownMs.
- */
-export const STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS_TEXT = "The gateway launched {place} on '{machine}' {ago}s ago and it never connected ({why}). It will not launch it again for another {wait}s. Tell the user rather than retrying.";
 
 /**
  * Never close a window with unsaved edits.

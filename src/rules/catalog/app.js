@@ -1,7 +1,8 @@
 // @ts-check
-// The desktop app: whether it starts at login on each machine, and where the
-// hub gets app releases for paired devices. The tray, badges, notifications
-// and closing versus quitting are fixed in src/constants/app.js.
+// The desktop app: whether it starts at login on each machine, its
+// notifications, whether closing its window quits it, and where the hub gets
+// app releases for paired devices. The tray and badges are fixed in
+// src/constants/app.js.
 // v2: electron/*.cjs and lib/updates.js.
 import { defineRule, t } from '../define.js';
 import { UPDATES_REPO } from '../../constants/app.js';
@@ -55,5 +56,15 @@ export default [
     applies: 'immediately', level: 'advanced',
     appliesTo: ['Updates'],
     v2: 'electron/main.cjs:772-774 (app.notify.updating)',
+  }),
+  // Read by the app (app/shell.js, its own switches) for its own machine, when its last window closes.
+  defineRule({
+    id: 'app.window.quitWhenClosed', title: 'Quit when the window closes', group,
+    type: t.switch(), default: false, scopes: ['global', 'machine'], level: 'advanced',
+    why: "Agents reach the gateway only while the app runs, so closing its window leaves it running in the tray; Quit is in the tray menu. On: closing the window quits the app, and agents can't reach this machine until it starts again.",
+    learnedFrom: { date: '2026-12-08', ref: 'was the constant APP_WINDOW_QUIT_WHEN_CLOSED (a setting until 2026-12-04); the user 2026-12-08: a setting again' },
+    applies: 'immediately',
+    appliesTo: ['Tray'],
+    v2: 'electron/main.cjs:807 (app.window.quitWhenClosed)',
   }),
 ];
