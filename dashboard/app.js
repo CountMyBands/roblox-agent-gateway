@@ -139,12 +139,12 @@ function needsYouItems() {
     const at = `#/devices/machine/${encodeURIComponent(m.id)}`;
     /** @type {string|null} */ let what = null;
     /** @type {string} */ let key = '';
+    // The machine's worst problem, from the gateway's one list (machines[].problems), as Devices shows it.
+    const top = Array.isArray(m.problems) ? m.problems[0] : null;
     if (m.state !== 'connected') {
       if (m.reason === 'pairingRejected' || m.reason === 'pairingMissing') { what = problemTodo('pair', IN); key = 'pair'; }
-      else if (m.health?.reason === 'relayMisconfigured') { what = problemTodo('relayMisconfigured', IN); key = 'relayMisconfigured'; }
-    } else if (m.signIn === 'signed_out') { what = problemTodo('signedOut', IN); key = 'signedOut'; }
-    else if (m.health?.reason) { what = problemTodo(m.health.reason, IN) ?? 'needs you'; key = m.health.reason; }
-    else if (Array.isArray(m.alerts) && m.alerts.length) { what = problemTodo(m.alerts[0].id, IN) ?? 'needs you'; key = m.alerts[0].id; }
+      else if (m.problems?.some((/** @type {*} */ p) => p?.key === 'relayMisconfigured')) { what = problemTodo('relayMisconfigured', IN); key = 'relayMisconfigured'; }
+    } else if (top?.key) { what = problemTodo(top.key, IN) ?? 'needs you'; key = top.key; }
     if (what) { items.push({ ...of(key), label: `${name}: ${what}`, sub: 'Devices', hash: at }); }
   }
   // Every window with a red or amber icon on the map is its own item (the user 2026-12-07: "it says 1 needs you but theres
