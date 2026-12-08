@@ -342,7 +342,7 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     // The machine its secret names: only a pinned request gets its machine's plugin reinstalled.
     const pinned = body?.pinned === true && typeof body?.machine === 'string' && body.machine ? body.machine : null;
     const plugin = updates
-      ? updates.seen({ machine: pinned, fullId: who.fullId ?? null, version: body?.pluginVersion, build: body?.pluginBuild, swap: body?.swap, swapFailed: body?.swapFailed })
+      ? updates.seen({ machine: pinned, fullId: who.fullId ?? null, version: body?.pluginVersion, build: body?.pluginBuild, swap: body?.swap, swapFailed: body?.swapFailed, oldId: body?.oldId })
       : { update: Number(body?.pluginVersion) < ROJO_GATEWAY_PLUGIN_VERSION };
     if (updates) void updates.tick();
     const base = { ok: true, studioId: who.fullId ?? null, ...plugin };
@@ -473,17 +473,18 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
 
   /**
    * The body with its machine as the gateway names it now: a plugin installed before its machine was renamed
-   * (machines/rename.js) still says the old id until its new copy loads (its secret proves the machine). Such a plugin
-   * reports a build no copy has, so it counts as out of date and swaps in the copy with the new id (MACHINES_RENAME_REINSTALLS_PLUGIN).
+   * (machines/rename.js) still says the old id until Studio starts again on the new copy (its secret proves the machine).
+   * Its old id (oldId) gets the new copy installed on its machine (MACHINES_RENAME_REINSTALLS_PLUGIN); it is never
+   * counted as out of date for it, since a swap keeps the id the window started with (pluginUpdates.seen).
    * @param {*} body
    */
   const named = (body) => {
     // Pinned by its secret to the new id, while the plugin itself still says the old one.
     const claimed = body?.pinned === true && typeof body.claimed === 'string' && body.claimed !== body.machine ? body.claimed : null;
-    if (claimed && MACHINES_RENAME_REINSTALLS_PLUGIN && router.resolveMachine?.(claimed, { any: true })?.id === body.machine) return { ...body, pluginBuild: `old id ${claimed}` };
+    if (claimed && MACHINES_RENAME_REINSTALLS_PLUGIN && router.resolveMachine?.(claimed, { any: true })?.id === body.machine) return { ...body, oldId: claimed };
     if (typeof body?.machine !== 'string' || !body.machine || router.backends?.has?.(body.machine)) return body;
     const r = router.resolveMachine?.(body.machine, { any: true });
-    return r?.alias ? { ...body, machine: r.id, ...(MACHINES_RENAME_REINSTALLS_PLUGIN ? { pluginBuild: `old id ${body.machine}` } : {}) } : body;
+    return r?.alias ? { ...body, machine: r.id, ...(MACHINES_RENAME_REINSTALLS_PLUGIN ? { oldId: body.machine } : {}) } : body;
   };
   return {
     projects: (/** @type {*} */ b) => list(named(b)), report: (/** @type {*} */ b) => report(named(b)), connect: (/** @type {*} */ b) => connect(named(b)),
