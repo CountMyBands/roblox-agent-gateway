@@ -82,3 +82,11 @@ test('Keys: a missing scope reads in words (no raw scope codes on screen)', asyn
   assert.ok(words.includes('Asset permissions write (to let games use them)'), words.join());
   assert.match(read('../dashboard/views/keys.js'), /`Needs \$\{x\.w \?\? x\.t\}`/);
 });
+
+test('no hover tooltips: h() drops title and data-tip, nothing sets a title by hand, no tooltip code is left', () => {
+  assert.match(read('../dashboard/ui.js'), /if \(k === 'title' \|\| k === 'data-tip'\) continue;/);
+  const files = ['../dashboard/app.js', ...fs.readdirSync(new URL('../dashboard/views/', import.meta.url)).filter((f) => f.endsWith('.js')).map((f) => `../dashboard/views/${f}`)];
+  for (const f of files) assert.doesNotMatch(read(f), /(?<!document)\.title = |setAttribute\('(?:title|data-tip)'/, f);
+  assert.doesNotMatch(read('../dashboard/app.js'), /initTooltips/);
+  assert.doesNotMatch(read('../dashboard/theme.css'), /\.rag-tip/);
+});

@@ -12,6 +12,9 @@ export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs ?? {})) {
     if (v === undefined || v === null || v === false) continue;
+    // No hover tooltips anywhere (the user 2026-12-07): a browser title or a data-tip never reaches the page. What a
+    // control is for stays in its words, its aria-label (screen readers) or its side panel.
+    if (k === 'title' || k === 'data-tip') continue;
     if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
     else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
     else el.setAttribute(k, v === true ? '' : String(v));

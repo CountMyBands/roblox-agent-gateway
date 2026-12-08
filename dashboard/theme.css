@@ -173,16 +173,6 @@ button, input, select { font: inherit; color: inherit; }
 .dot.bad { background: var(--critical); } .dot.warn { background: var(--warning); } .dot.good { background: var(--good); }
 .err-border { border-color: var(--critical) !important; }
 
-/* Tooltips: managed by app.js (#tip) so long tips wrap and stay inside the viewport. */
-.rag-tip {
-  position: fixed; z-index: 9999; max-width: min(320px, calc(100vw - 16px));
-  padding: 6px 10px; border-radius: var(--radius-sm);
-  background: var(--surface-3); border: 1px solid var(--line-2); color: var(--ink);
-  font-size: 12px; font-weight: 400; line-height: 1.4;
-  white-space: normal; overflow-wrap: break-word; pointer-events: none;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
-}
-.rag-tip[hidden] { display: none; }
 
 /* Overlays (Settings window, dialogs) */
 .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, .55); z-index: 100; display: flex; align-items: center; justify-content: center; }
