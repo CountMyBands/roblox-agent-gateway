@@ -67,7 +67,8 @@ test('G4: each settings change puts the immediate rules into effect: LAN listene
 test('G4: devices.allowLan opens and closes the device port\'s LAN listener at once; this PC\'s port stays', async () => {
   const rules = createRegistry();
   const activity = new Activity(rules);
-  const link = createDeviceLink({ machines: () => new Map(), activity, rules, authorize: async () => null, lanAt: () => '127.0.0.2' });
+  // The LAN takes TLS only (DEVICES_LINK_TLS), so the LAN side opens only with a certificate; a plain request there is answered 403.
+  const link = createDeviceLink({ machines: () => new Map(), activity, rules, authorize: async () => null, lanAt: () => '127.0.0.2', hubTls: async () => makeSelfSignedCert() });
   try {
     const at = await link.listen({ port: 0, lan: false });
     assert.equal(at.lan, null);

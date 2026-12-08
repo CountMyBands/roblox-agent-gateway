@@ -94,7 +94,7 @@ import {
   DEVICES_HUB_URL_PREFER, DEVICES_ROUTE_ORDER,
   DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY, DEVICES_HEARTBEAT_MS, DEVICES_HELLO_TIMEOUT_MS, DEVICES_HUB_DRIVEN_ONLY_TEXT, DEVICES_INFO_TIMEOUT_MS, DEVICES_LAN_PREFER_ADAPTERS,
   DEVICES_LAN_PRIVATE_RANGES, DEVICES_LAN_SKIP_ADAPTERS, DEVICES_LINK_APP_MACHINES_ONLY_TEXT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_NEEDS_TOKEN_TEXT,
-  DEVICES_LINK_PATH, DEVICES_LINK_TLS, DEVICES_LISTEN_RETRY_MS, DEVICES_MAX_MESSAGE_MB, DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS,
+  DEVICES_LINK_LAN_PLAIN_TEXT, DEVICES_LINK_PATH, DEVICES_LINK_TLS, DEVICES_LISTEN_RETRY_MS, DEVICES_MAX_MESSAGE_MB, DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS,
   DEVICES_PROTOCOL_VERSION, DEVICES_PROTOCOL_VERSION_TEXT, DEVICES_REQUEST_TIMEOUT_MS, DEVICES_SHARE_SYSTEM_INFO,
   DEVICES_APP_LACKS_METHOD_TEXT, DEVICES_LINK_SSH_PRESENCE_ONLY, DEVICES_LINK_SSH_PRESENCE_ONLY_TEXT,
 } from '../constants/devices.js';
@@ -267,7 +267,7 @@ export function lanAddress(interfaces = os.networkInterfaces()) {
  *     agents' endpoint on it, so an agent's config reads the same on every machine; null: not said
  *   lanAt: this PC's LAN address for the LAN listener (default lanAddress(); tests pass a second loopback address)
  *   hubPin: the hub certificate's pin (tls/hubCert.js), sent in each welcome to a machine paired by code; null: none
- *   hubTls: the hub's certificate (tls/hubCert.js), served on the device port beside plain HTTP (DEVICES_LINK_TLS); null: plain only
+ *   hubTls: the hub's certificate (tls/hubCert.js), served on the device port (DEVICES_LINK_TLS): on the LAN only TLS; null: the port stays off the LAN
  *   machines: the router's backends (read at call time); authorize: auth.callerOf (a device's Bearer token);
  *   pairing: the code exchange POST /api/pair answers on the device port;
  *   agents: answers a device's agents' MCP requests (agentEndpoint.js handleLink, as that device); without it they are refused;
@@ -887,16 +887,19 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
 
   /**
    * The device port on one address: one TCP listener that hands each connection to TLS (the hub's certificate,
-   * DEVICES_LINK_TLS) when its first byte opens a TLS handshake, else to plain HTTP. One port, both ways: apps that
-   * pinned the hub's certificate speak TLS on the LAN; older apps, v2's and Tailscale's serve keep plain HTTP.
-   * @param {number} port @param {string} host @returns {Promise<{server: DevicePortServer|null, error: *}>}
+   * DEVICES_LINK_TLS) when its first byte opens a TLS handshake, else to plain HTTP. On loopback both ways (this PC,
+   * and Tailscale's serve, which comes in there); on the LAN only TLS: a plain request gets DEVICES_LINK_LAN_PLAIN_TEXT
+   * and the connection ends, and without a certificate the port stays off the LAN.
+   * @param {number} port @param {string} host @param {{plain: boolean}} o  plain: plain HTTP allowed here (loopback)
+   * @returns {Promise<{server: DevicePortServer|null, error: *}>}
    */
-  async function listenOn(port, host) {
+  async function listenOn(port, host, { plain }) {
     /** @type {import('../tls/hubCert.js').HubCert|null} */
     let cert = null;
     if (DEVICES_LINK_TLS) {
       try { cert = await hubTls(); } catch (e) { activity.event({ type: 'device', message: `device port without TLS: ${errorText(e)}` }); }
     }
+    if (!plain && !cert) return { server: null, error: new Error('no certificate for TLS, and the LAN takes TLS only (DEVICES_LINK_TLS)') };
     return new Promise((resolve) => {
       const server = http.createServer(app);
       server.on('upgrade', (req, socket, head) => { void handleUpgrade(req, socket, head); });
@@ -912,7 +915,13 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
         socket.once('data', (chunk) => {
           socket.pause();
           socket.unshift(chunk);
-          (secure && chunk[0] === TLS_HANDSHAKE ? secure : server).emit('connection', socket);
+          const overTls = Boolean(secure) && chunk[0] === TLS_HANDSHAKE;
+          if (!overTls && !plain) {
+            // The LAN takes TLS only: a plain request is answered in words and closed, never served.
+            socket.end(`HTTP/1.1 ${FORBIDDEN} Forbidden\r\ncontent-type: text/plain; charset=utf-8\r\nconnection: close\r\ncontent-length: ${Buffer.byteLength(DEVICES_LINK_LAN_PLAIN_TEXT)}\r\n\r\n${DEVICES_LINK_LAN_PLAIN_TEXT}`);
+            return;
+          }
+          (overTls ? secure : server).emit('connection', socket);
           process.nextTick(() => socket.resume());
         });
       }));
@@ -934,7 +943,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     if (closing || listening.port === null) return;
     let again = false;
     if (!servers.local) {
-      const { server, error } = await listenOn(listening.port, '127.0.0.1');
+      const { server, error } = await listenOn(listening.port, '127.0.0.1', { plain: true });
       if (server) {
         servers.local = server;
         const a = server.address();
@@ -955,7 +964,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       listening.lan = null;
     }
     if (lan && !servers.lan) {
-      const { server, error } = await listenOn(/** @type {number} */ (listening.port), lan);
+      const { server, error } = await listenOn(/** @type {number} */ (listening.port), lan, { plain: false });
       if (server) {
         servers.lan = server;
         listening.lan = lan;

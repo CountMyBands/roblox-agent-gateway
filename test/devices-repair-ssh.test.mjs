@@ -51,7 +51,7 @@ test('re-pair over SSH: a fresh token goes into the Mac\'s pairing file on stdin
   assert.equal(p.machine, 'agent');
   assert.equal(p.hubUrl, 'http://hub.tail.ts.net:4760');
   assert.equal(p.hubPin, 'ab'.repeat(32));
-  assert.equal(p.hubTls, true);
+  assert.equal(p.hubTls, undefined, 'the pin alone means TLS on the LAN');
   assert.deepEqual(await s.auth.callerOf(bearer(p.token)), { device: 'agent' }, 'the new token works');
   assert.equal(await s.auth.callerOf(bearer(old)), null, 'the old one is revoked');
 });

@@ -91,13 +91,22 @@ export const DEVICES_HUB_URL_PREFER = Object.freeze(['tailscale', 'lan']);
 export const DEVICES_LISTEN_RETRY_MS = 5000;
 
 /**
- * The device port speaks TLS too, with the hub's certificate, and an app that holds the hub's pin talks to it over the LAN only that way.
+ * The device port speaks TLS with the hub's certificate, and on the LAN only TLS: plain HTTP only on loopback (this PC) and the tailnet (Tailscale's serve comes in on loopback).
  *
- * Why: the user (2026-12-04, a: right after the cut-over): the link between the hub and a paired machine carries that machine's token, its agents' calls and its files; on the LAN it went in the clear. The port serves TLS and plain HTTP side by side (the first byte tells them apart), so older apps, v2's and Tailscale's serve keep working; each welcome tells a pinned app the port speaks TLS, and from then on that app reaches the hub over the LAN only through TLS pinned to the hub's certificate (tls/hubCert.js: no CA, no warnings), its link, its requests and its window alike. A LAN connection that fails TLS is never retried in the clear: the app moves to its next route (Tailscale, itself encrypted), and machines reached over SSH keep their SSH link whatever happens here.
+ * Why: the user (2026-12-04, a: right after the cut-over): the link between the hub and a paired machine carries that machine's token, its agents' calls and its files; on the LAN it went in the clear. Until 2026-12-08 the LAN took plain HTTP beside TLS for older apps; the user (2026-12-08, #11 A): the LAN refuses plain HTTP. An app that holds the hub's pin reaches the hub over the LAN only through TLS pinned to the hub's certificate (tls/hubCert.js: no CA, no warnings), its link, its requests and its window alike, and pairs over the LAN through TLS too, checking the certificate against the pin the hub answers with. A plain request on the LAN gets DEVICES_LINK_LAN_PLAIN_TEXT; without a certificate the port stays off the LAN. A LAN connection that fails TLS is never retried in the clear: the app moves to its next route (Tailscale, itself encrypted), and machines reached over SSH keep their SSH link whatever happens here.
  * v2: none (v2's device link was plain ws:// on the LAN)
  * Applies to: Devices
  */
 export const DEVICES_LINK_TLS = true;
+
+/**
+ * What a plain HTTP request to the device port on the LAN is answered (403), before the connection ends.
+ *
+ * Why: DEVICES_LINK_TLS: the LAN takes TLS only. The words say what to do, for an app's log or a browser.
+ * v2: none
+ * Applies to: Devices
+ */
+export const DEVICES_LINK_LAN_PLAIN_TEXT = "This hub takes only encrypted (TLS) connections on the LAN. Update the Roblox Agent Gateway app, or pair it again; on this PC use 127.0.0.1, or the hub's Tailscale name.";
 
 // ---------------------------------------------------------------- pairing and tokens
 

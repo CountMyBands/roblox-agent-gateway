@@ -16,18 +16,21 @@ name, the same prefix as its target Studio IDs. The Devices page shows each one'
 | Route | How the client reaches the hub |
 |---|---|
 | **Local** | This PC: the hub runs `client/rag-client.mjs` itself (plain Node) over stdin/stdout. |
-| **LAN** | `ws://<hub LAN IP>:4760/devices`, the shortest path at home. On by default; the **LAN** switch under Settings > Devices turns it off (`devices.allowLan` in `config.json` sets the default). |
+| **LAN** | `wss://<hub LAN IP>:4760/devices` (TLS only, pinned), the shortest path at home. On by default; the **LAN** switch under Settings > Devices turns it off (`devices.allowLan` in `config.json` sets the default). |
 | **Tailscale** | The app dials `ws://<hub>.ts.net:4760/devices` from anywhere; the hub publishes its device port with `tailscale serve --http=4760` (tailnet only; WireGuard encrypts it). |
 | **Manual** | A `ws://` or `wss://` URL added in Settings > Devices. |
 
-**The LAN is encrypted** (`DEVICES_LINK_TLS`, the user: right after the cut-over). The device
-port speaks TLS with the hub's own certificate next to plain HTTP (the first byte tells
-them apart), so older apps and Tailscale's `serve --http` keep working. Each
-welcome tells an app that holds the hub's pin that the port speaks TLS; the app keeps
-that with its pairing (`hubTls`), moves its LAN link over at once, and from then on uses
-the LAN only through TLS pinned to the hub's certificate: its link, its own requests
-(`/api/connect`, the tray, updates) and its window (Electron's certificate check, by
-pin). Nothing is sent before the pin matches. A LAN route that fails TLS (a wrong
+**The LAN is encrypted** (`DEVICES_LINK_TLS`, the user: right after the cut-over; TLS only
+since 2026-12-08). On the LAN the device port takes only TLS, with the hub's own
+certificate: a plain HTTP request there gets a 403 that says so
+(`DEVICES_LINK_LAN_PLAIN_TEXT`), and without a certificate the port stays off the LAN.
+Plain HTTP stays on loopback (this PC, and Tailscale's `serve --http`, which comes in
+there). An app that holds the hub's pin uses the LAN only through TLS pinned to the
+hub's certificate: its link, its own requests (`/api/connect`, the tray, updates) and
+its window (Electron's certificate check, by pin). Pairing on the LAN goes over TLS
+too: the app keeps the pin only when the hub's answer names the certificate it showed.
+Nothing is sent before the pin matches. A pairing made before pins is refused on the
+LAN and moves to Tailscale until it is paired again. A LAN route that fails TLS (a wrong
 certificate, an older hub) is given up, never retried in the clear: the app moves to
 Tailscale, and a machine reached over SSH keeps its SSH link either way. Loopback and the
 tailnet stay as they are. `list_devices` shows `tls: true` for a link that came in over TLS.

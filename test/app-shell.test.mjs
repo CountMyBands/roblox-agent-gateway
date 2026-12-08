@@ -687,7 +687,7 @@ test('device mode over the LAN to a hub that speaks TLS: https only, its request
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const port = server.address().port;
   try {
-    const pairing = { hubUrl: 'http://hub.test:4760', machine: 'laptop', token: 'fake-device-token', routes: [], hubPin: cert.pin, hubTls: true };
+    const pairing = { hubUrl: 'http://hub.test:4760', machine: 'laptop', token: 'fake-device-token', routes: [], hubPin: cert.pin };
     const plain = [];
     const deps = {
       createSecretStore: () => ({ has: async () => true, get: async (name) => (name === DEVICES_CLIENT_PAIRING_SECRET_NAME ? JSON.stringify(pairing) : null) }),

@@ -1,8 +1,8 @@
 // @ts-check
-// TLS on the device port, the paired app's side (DEVICES_LINK_TLS). Once the
-// hub's welcome has said its device port speaks TLS (the pairing keeps
-// hubTls: true next to hubPin), the app reaches the hub over the LAN only
-// through TLS pinned to the hub's certificate (tls/hubCert.js pinnedConnect):
+// TLS on the device port, the paired app's side (DEVICES_LINK_TLS). The hub's
+// port takes only TLS on the LAN, so an app that keeps the hub's pin reaches
+// the hub over the LAN only through TLS pinned to the hub's certificate
+// (tls/hubCert.js pinnedConnect):
 // its link (client.js dial), its own requests (the app's /api calls, the
 // updater: pinnedFetch) and its window (app/shell.js, the same pin). Nothing
 // is sent before the pin matches. Loopback and the tailnet keep their own way
@@ -11,7 +11,7 @@ import http from 'node:http';
 import net from 'node:net';
 import tls from 'node:tls';
 import { Readable } from 'node:stream';
-import { normalPin, pinnedConnect } from '../tls/hubCert.js';
+import { firstConnect, normalPin, pinnedConnect } from '../tls/hubCert.js';
 import { DEVICES_LINK_TLS } from '../constants/devices.js';
 
 const TAILNET_SUFFIX = '.ts.net'; // not-a-rule: Tailscale's MagicDNS names
@@ -37,13 +37,21 @@ function isTailnet(host) {
 }
 
 /**
- * Whether this pairing reaches the hub at url over pinned TLS: the hub said its
- * port speaks TLS, a pin is kept, and url is a plain ws:// or http:// address
- * that is neither this machine nor the tailnet.
- * @param {string} url @param {{hubTls?: boolean, hubPin?: string|null}|null|undefined} p
+ * Whether this pairing reaches the hub at url over pinned TLS: a pin is kept,
+ * and url is a plain ws:// or http:// address that is neither this machine nor
+ * the tailnet (the hub's port takes only TLS there: DEVICES_LINK_TLS).
+ * @param {string} url @param {{hubPin?: string|null}|null|undefined} p
  */
 export function tlsFor(url, p) {
-  if (!DEVICES_LINK_TLS || p?.hubTls !== true || !normalPin(p?.hubPin)) return false;
+  if (!DEVICES_LINK_TLS || !normalPin(p?.hubPin)) return false;
+  return onLan(url);
+}
+
+/**
+ * A plain ws:// or http:// address that is neither this machine nor the tailnet: the hub takes only TLS there.
+ * @param {string} url
+ */
+export function onLan(url) {
   /** @type {URL} */
   let u;
   try { u = new URL(url); } catch { return false; }
@@ -77,39 +85,62 @@ export function pinnedFetch({ pin, fallback = fetch, connect = tls.connect }) {
     const want = normalPin(await pin());
     // An https:// hub address with no pin: never a CA check in its place, the pinned way only.
     const socket = await pinnedConnect({ host, port: Number(u.port) || HTTPS_PORT, pin: want, connect });
-    return new Promise((resolve, reject) => {
-      const signal = init.signal ?? null;
-      const why = () => (signal?.reason instanceof Error ? signal.reason : new Error('aborted'));
-      // Timed out during the pinned connect: fail the fetch here. Destroying a request with no 'error' listener yet threw
-      // the TimeoutError at the process (the Mac's 2026-12-05 uncaught errors, the 3.0.74 error box) and never settled.
-      if (signal?.aborted) { socket.destroy(); reject(why()); return; }
-      /** @type {Record<string, string>} */
-      const headers = {};
-      new Headers(init.headers ?? {}).forEach((value, name) => { headers[name] = value; });
-      const req = http.request({ host, port: Number(u.port) || HTTPS_PORT, path: `${u.pathname}${u.search}`, method: init.method ?? 'GET', headers, createConnection: () => socket });
-      // No agent: with one (even agent: false) Node dials the address itself and createConnection is never used.
-      const abort = () => { req.destroy(why()); };
-      signal?.addEventListener('abort', abort, { once: true });
-      // on, not once: a second error after the first (the socket going too) must not reach the process.
-      req.on('error', (e) => { signal?.removeEventListener('abort', abort); socket.destroy(); reject(e); });
-      req.once('response', (res) => {
-        signal?.removeEventListener('abort', abort);
-        res.once('end', () => socket.destroy());
-        const status = res.statusCode ?? 0;
-        /** @type {[string, string][]} */
-        const pairs = [];
-        for (const [name, value] of Object.entries(res.headers)) {
-          if (value === undefined) continue;
-          for (const v of Array.isArray(value) ? value : [value]) pairs.push([name, String(v)]);
-        }
-        const body = NO_BODY.has(status) || init.method === 'HEAD' ? null : /** @type {ReadableStream} */ (Readable.toWeb(res));
-        if (!body) res.resume();
-        resolve(new Response(body, { status, statusText: res.statusMessage ?? '', headers: pairs }));
-      });
-      const payload = init.body;
-      if (payload === undefined || payload === null) req.end();
-      else if (typeof payload === 'string' || payload instanceof Uint8Array) req.end(payload);
-      else { req.destroy(); reject(new TypeError('pinnedFetch sends text or bytes only')); }
-    });
+    return requestOn(socket, u, init);
   };
+}
+
+/**
+ * Pairing on the LAN (the hub takes only TLS there, DEVICES_LINK_TLS): the request goes over TLS before this machine
+ * holds a pin, and the answer comes with the pin of the certificate the hub showed, for the caller to check.
+ * @param {{connect?: (o: tls.ConnectionOptions) => tls.TLSSocket}} [o]
+ * @returns {(url: string, init?: RequestInit) => Promise<{response: Response, pin: string|null}>}
+ */
+export function firstFetch({ connect = tls.connect } = {}) {
+  return async (url, init = {}) => {
+    const u = new URL(secureUrl(url));
+    const { socket, pin } = await firstConnect({ ...hostPort(u.href), connect });
+    return { response: await requestOn(socket, u, init), pin };
+  };
+}
+
+/**
+ * One HTTP request over a TLS socket already open to the hub, as a Response (streamed body).
+ * @param {tls.TLSSocket} socket @param {URL} u @param {RequestInit} init @returns {Promise<Response>}
+ */
+function requestOn(socket, u, init) {
+  const host = u.hostname.replace(/^\[|\]$/g, '');
+  return new Promise((resolve, reject) => {
+    const signal = init.signal ?? null;
+    const why = () => (signal?.reason instanceof Error ? signal.reason : new Error('aborted'));
+    // Timed out during the pinned connect: fail the fetch here. Destroying a request with no 'error' listener yet threw
+    // the TimeoutError at the process (the Mac's 2026-12-05 uncaught errors, the 3.0.74 error box) and never settled.
+    if (signal?.aborted) { socket.destroy(); reject(why()); return; }
+    /** @type {Record<string, string>} */
+    const headers = {};
+    new Headers(init.headers ?? {}).forEach((value, name) => { headers[name] = value; });
+    const req = http.request({ host, port: Number(u.port) || HTTPS_PORT, path: `${u.pathname}${u.search}`, method: init.method ?? 'GET', headers, createConnection: () => socket });
+    // No agent: with one (even agent: false) Node dials the address itself and createConnection is never used.
+    const abort = () => { req.destroy(why()); };
+    signal?.addEventListener('abort', abort, { once: true });
+    // on, not once: a second error after the first (the socket going too) must not reach the process.
+    req.on('error', (e) => { signal?.removeEventListener('abort', abort); socket.destroy(); reject(e); });
+    req.once('response', (res) => {
+      signal?.removeEventListener('abort', abort);
+      res.once('end', () => socket.destroy());
+      const status = res.statusCode ?? 0;
+      /** @type {[string, string][]} */
+      const pairs = [];
+      for (const [name, value] of Object.entries(res.headers)) {
+        if (value === undefined) continue;
+        for (const v of Array.isArray(value) ? value : [value]) pairs.push([name, String(v)]);
+      }
+      const body = NO_BODY.has(status) || init.method === 'HEAD' ? null : /** @type {ReadableStream} */ (Readable.toWeb(res));
+      if (!body) res.resume();
+      resolve(new Response(body, { status, statusText: res.statusMessage ?? '', headers: pairs }));
+    });
+    const payload = init.body;
+    if (payload === undefined || payload === null) req.end();
+    else if (typeof payload === 'string' || payload instanceof Uint8Array) req.end(payload);
+    else { req.destroy(); reject(new TypeError('pinnedFetch sends text or bytes only')); }
+  });
 }

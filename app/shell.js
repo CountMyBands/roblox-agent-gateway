@@ -795,7 +795,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     const p = await readPairing();
     if (!p) return [];
     const fromRoutes = (p.routes ?? []).map((r) => { try { return hubBase(r.url); } catch { return null; } }).filter(Boolean);
-    // Over the LAN, once the hub's port speaks TLS: https only, pinned (DEVICES_LINK_TLS; hubFetch and the window's check).
+    // Over the LAN: https only, pinned (the hub takes only TLS there: DEVICES_LINK_TLS; hubFetch and the window's check).
     return [...new Set([...fromRoutes, hubBase(p.hubUrl)].map((o) => (tlsFor(/** @type {string} */ (o), p) ? secureUrl(/** @type {string} */ (o)) : o)))];
   }
 

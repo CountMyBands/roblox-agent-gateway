@@ -227,7 +227,26 @@ export class PinMismatch extends Error {
  */
 export function pinnedConnect({ host, port, pin, connect = tls.connect, timeoutMs = NETWORK_HUB_TLS_CONNECT_TIMEOUT_MS }) {
   const want = normalPin(pin);
-  if (!want) return Promise.reject(new PinMismatch('this machine has no pin for the hub\'s certificate yet: it gets one when it pairs, or at its next connection to the hub'));
+  if (!want) return Promise.reject(new PinMismatch('this machine has no pin for the hub\'s certificate yet: it gets one when it pairs'));
+  return tlsTo({ host, port, connect, timeoutMs, check: (got) => got === want });
+}
+
+/**
+ * The TLS connection pairing makes before this machine holds a pin: any certificate, and the caller gets its pin to
+ * check against the one the hub answers with (pair in devices/client.js). Nothing but the pairing request goes over it.
+ * @param {{host: string, port: number, connect?: (o: tls.ConnectionOptions) => tls.TLSSocket, timeoutMs?: number}} o
+ * @returns {Promise<{socket: tls.TLSSocket, pin: string|null}>}
+ */
+export async function firstConnect({ host, port, connect = tls.connect, timeoutMs = NETWORK_HUB_TLS_CONNECT_TIMEOUT_MS }) {
+  const socket = await tlsTo({ host, port, connect, timeoutMs, check: () => true });
+  return { socket, pin: normalPin(socket.getPeerCertificate()?.fingerprint256) };
+}
+
+/**
+ * @param {{host: string, port: number, connect: (o: tls.ConnectionOptions) => tls.TLSSocket, timeoutMs: number, check: (pin: string|null) => boolean}} o
+ * @returns {Promise<tls.TLSSocket>}
+ */
+function tlsTo({ host, port, connect, timeoutMs, check }) {
   return new Promise((resolve, reject) => {
     const socket = connect({ host, port, rejectUnauthorized: false, minVersion: /** @type {tls.SecureVersion} */ (NETWORK_HUB_TLS_MIN_VERSION), ...(net.isIP(host) ? {} : { servername: host }) });
     const timer = setTimeout(() => { socket.destroy(); reject(new Error(`the hub at ${host}:${port} did not finish TLS within ${Math.round(timeoutMs / 1000)} s`)); }, timeoutMs); // not-a-rule: ms per second
@@ -236,7 +255,7 @@ export function pinnedConnect({ host, port, pin, connect = tls.connect, timeoutM
     socket.once('secureConnect', () => {
       clearTimeout(timer);
       const got = normalPin(socket.getPeerCertificate()?.fingerprint256);
-      if (got !== want) {
+      if (!check(got)) {
         socket.destroy();
         reject(new PinMismatch(`the hub at ${host}:${port} showed a certificate that is not the one this machine was paired with; pair this machine again`));
         return;

@@ -16,6 +16,7 @@ import { createDeviceLink } from '../src/machines/deviceLink.js';
 import { createDeviceClient } from '../src/devices/client.js';
 import { startDevice } from '../src/devices/index.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
+import { makeSelfSignedCert } from '../src/tls/hubCert.js';
 import { DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_LINK_PATH, DEVICES_PROTOCOL_VERSION } from '../src/constants/devices.js';
 import { MOCK, waitFor } from './helpers.mjs';
 
@@ -84,7 +85,7 @@ test('a new device port is told to connected apps at once (routes and nextPort),
   let next = /** @type {number|null} */ (null);
   const link = createDeviceLink({
     machines: () => new Map([['mac', { id: 'mac', enabled: false, state: 'down', machine: { transport: { kind: 'device' } } }]]),
-    activity, rules, authorize: async () => ({ device: 'mac' }), lanAt: () => '127.0.0.2',
+    activity, rules, authorize: async () => ({ device: 'mac' }), lanAt: () => '127.0.0.2', hubTls: async () => makeSelfSignedCert(),
     nextPort: () => next, agentPort: () => rules.get('network.port'),
   });
   try {

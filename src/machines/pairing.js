@@ -25,7 +25,7 @@ import { MACHINES_ADD_LABEL_PATTERN, MACHINES_ADD_OS, MACHINES_ADD_OS_TEXT } fro
 import {
   DEVICES_PAIR_CODE_DIGITS, DEVICES_PAIR_CODE_MAX_ATTEMPTS, DEVICES_PAIR_CODE_MAX_ATTEMPTS_TEXT, DEVICES_PAIR_CODE_SINGLE_USE_TEXT,
   DEVICES_PAIR_CODE_TTL_MS, DEVICES_PAIR_CODE_TTL_MS_TEXT,
-  DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_LINK_TLS, DEVICES_MAC_DATA_DIR, DEVICES_MAC_PAIRING_FILE, DEVICES_REPAIR_OVER_SSH,
+  DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_MAC_DATA_DIR, DEVICES_MAC_PAIRING_FILE, DEVICES_REPAIR_OVER_SSH,
   DEVICES_PAIR_ATTACH_TO_SSH, DEVICES_PAIR_ATTACH_TO_SSH_TEXT, DEVICES_PAIR_ATTACH_OS_TEXT,
 } from '../constants/devices.js';
 import { sshVia } from './hosts/common.js';
@@ -241,7 +241,7 @@ export function createPairing({ auth, registry, activity, now = Date.now, random
     let pin = null;
     try { pin = await hubPin(); } catch { pin = null; }
     const token = await auth.issueDeviceToken(id, { keepOthers: true });
-    const pairing = { hubUrl: address.url, machine: id, token, routes: [], hubPin: pin, ...(pin && DEVICES_LINK_TLS ? { hubTls: true } : {}) };
+    const pairing = { hubUrl: address.url, machine: id, token, routes: [], hubPin: pin };
     const file = { [DEVICES_CLIENT_PAIRING_SECRET_NAME]: { value: JSON.stringify(pairing), setAt: new Date(now()).toISOString() } };
     const dir = DEVICES_MAC_DATA_DIR.replace(/'/g, `'\\''`);
     const name = DEVICES_MAC_PAIRING_FILE.replace(/'/g, `'\\''`);
