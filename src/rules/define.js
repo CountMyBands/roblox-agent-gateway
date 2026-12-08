@@ -26,6 +26,8 @@
  * @property {string} group         Rules page group id
  * @property {RuleType} type
  * @property {*} default            today's behaviour (decision 2026-12-04: defaults never change behaviour)
+ * @property {*} [hubDefault]       a machine-scoped rule's default on the hub machine (router.hub()) instead of default; any
+ *                                  stored value still wins (the user 2026-12-07: the hub takes one playtest by default)
  * @property {Scope[]} scopes       where the value may be set, as given ('global' when none are): ['machine'] for a
  *                                  setting that only exists on each machine's page (a machine's name), ['global', 'machine'] for one
  *                                  with a value everywhere that a machine may override (the launch gap)
@@ -130,6 +132,11 @@ export function defineRule(def) {
   if ('fixed' in def) throw new Error(`${where}: a value nobody can change is not a rule; make it a documented constant in src/constants/<area>.js`);
   const bad = checkValue(def.type, def.default);
   if (bad) throw new Error(`${where}: default ${JSON.stringify(def.default)} ${bad}`);
+  if ('hubDefault' in def) {
+    if (!scopes.includes('machine')) throw new Error(`${where}: hubDefault needs the machine scope (it is the hub machine's own default)`);
+    const badHub = checkValue(def.type, def.hubDefault);
+    if (badHub) throw new Error(`${where}: hubDefault ${JSON.stringify(def.hubDefault)} ${badHub}`);
+  }
   return Object.freeze({
     level: 'essential',
     applies: 'immediately',

@@ -26,9 +26,9 @@ export default [
   // run on several machines).
   defineRule({
     id: 'playtests.allowed', title: 'Playtests here', group,
-    type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
-    why: "Agents' test copies open, and wait_for_playtest picks Studios, only on machines where this is on, so nobody playtests on a PC someone is using; with it off everywhere, nothing plays, the hub included. Turn it on for every machine that should share the playtests; copies spread over them. An ordinary per-machine permission, not a role.",
-    learnedFrom: { date: '2026-12-04', ref: "8185413, 9c90cb1, e53bfad; the user: playtests on several machines; autoPick merged in (Q2 B); 2026-12-07: never the hub or Second PC unless turned on" },
+    type: t.switch(), default: false, hubDefault: true, scopes: ['machine'], safetyRail: true, level: 'essential',
+    why: "Agents' test copies open, and wait_for_playtest picks Studios, only on machines where this is on, so nobody playtests on a PC someone is using; with it off everywhere, nothing plays. The hub has it on by default, with one test copy at a time (Test copies at once), so a one-PC install can playtest; other machines start off. Turn it on for every machine that should share the playtests; copies spread over them. An ordinary per-machine permission, not a role.",
+    learnedFrom: { date: '2026-12-04', ref: "8185413, 9c90cb1, e53bfad; the user: playtests on several machines; autoPick merged in (Q2 B); 2026-12-07: never the hub or Second PC unless turned on; 2026-12-07 onboarding Q2: \"by default allow 1 playtest slot on the hub machine\" (hubDefault; a stored value wins)" },
     agentText: "Playtests are not allowed on '{machine}'. They go to {allowed}: leave out machine and open_test_copy picks one. If something can only be tested on {where}, list it as untested and tell the user.",
     appliesTo: [...copies, ...queue, 'instructions'],
     v2: 'server.js:1023-1027 (config.playtestMachine, one machine; unset, unknown or disabled = the hub); lib/test-copies.js:256-262 (the last sentence: lib/test-copies.js:260, parity P26); server.js:2383-2385,2393 (backend autoPick)',

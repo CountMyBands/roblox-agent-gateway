@@ -195,6 +195,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   }
   const router = new Router({ rules, activity, backends, ...(mode ? { mode } : {}) });
   routerRef = router;
+  // A rule's hubDefault applies on the hub machine (src/rules/registry.js).
+  rules.setHub?.(() => router.hub());
   const fd = deps.features ?? {};
   const ctx = { rules, activity, router, machines: router.backends, dataDir, ...(deps.now ? { now: deps.now } : {}) };
   /** @param {string} fullId */

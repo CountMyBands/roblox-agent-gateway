@@ -2,7 +2,8 @@
 // The registry holds every declared rule and answers "what is this rule's
 // value here, and why". Values come in layers; the last layer that sets a
 // value wins, and the answer always says which layer that was:
-//   default (the rule's definition) → preset → user (global) → machine → place
+//   default (the rule's definition; on the hub machine its hubDefault, when it
+//   has one) → preset → user (global) → machine → place
 // Values nobody changes are not rules; they are constants in src/constants/.
 import { checkValue } from './define.js';
 
@@ -19,9 +20,9 @@ import { checkValue } from './define.js';
  *
  * @typedef {object} Effective
  * @property {*} value
- * @property {'default'|'preset'|'user'|'machine'|'place'} from
- * @property {*} default
- * @property {boolean} changed  differs from the default
+ * @property {'default'|'hub default'|'preset'|'user'|'machine'|'place'} from
+ * @property {*} default        this machine's default: the hubDefault on the hub, else the rule's default
+ * @property {boolean} changed  differs from that default
  */
 
 export class Registry {
@@ -35,6 +36,8 @@ export class Registry {
     this.values = {};
     /** @type {Set<string>} ids read at least once, for the coverage check */
     this.reads = new Set();
+    /** @type {() => string|null} the hub machine's id, for hubDefault (setHub) */
+    this.hubId = () => null;
     for (const r of rules) this.add(r);
   }
 
@@ -50,6 +53,11 @@ export class Registry {
     const r = this.rules.get(id);
     if (!r) throw new Error(`unknown rule ${id}: every rule must be declared in src/rules/catalog`);
     return r;
+  }
+
+  /** Where the hub is (router.hub()), so a rule's hubDefault applies on it. @param {() => string|null} fn */
+  setHub(fn) {
+    this.hubId = fn;
   }
 
   /** @param {Record<string, *>} preset */
@@ -73,9 +81,13 @@ export class Registry {
   effective(id, ctx = {}) {
     const r = this.def(id);
     this.reads.add(id);
+    let hub = null;
+    if (ctx.machine && Object.hasOwn(r, 'hubDefault')) { try { hub = this.hubId(); } catch { hub = null; } }
+    const onHub = Boolean(hub) && ctx.machine === hub;
+    const base = onHub ? r.hubDefault : r.default;
     /** @type {Effective['from']} */
-    let from = 'default';
-    let value = r.default;
+    let from = onHub ? 'hub default' : 'default';
+    let value = base;
     if (Object.hasOwn(this.preset, id)) { value = this.preset[id]; from = 'preset'; }
     if (Object.hasOwn(this.values.global ?? {}, id)) { value = this.values.global?.[id]; from = 'user'; }
     if (ctx.machine && r.scopes.includes('machine')) {
@@ -86,7 +98,7 @@ export class Registry {
       const p = this.values.places?.[ctx.place];
       if (p && Object.hasOwn(p, id)) { value = p[id]; from = 'place'; }
     }
-    return { value, from, default: r.default, changed: !sameValue(value, r.default) };
+    return { value, from, default: base, changed: !sameValue(value, base) };
   }
 
   /** Shorthand for effective(id, ctx).value. @param {string} id @param {Context} [ctx] */
