@@ -106,6 +106,15 @@ const ICONS = {
   pending: 'M3.6 8h.01M8 8h.01M12.4 8h.01',
   syncOff: 'M3 5.5h9.5M10.5 3.5l2 2-2 2M13 10.5H3.5M5.5 8.5l-2 2 2 2M2.5 2.5l11 11',
   pause: 'M6 4v8M10 4v8',
+  // Keys, Uploads and Settings problems (the 2026-12-08 audit: a red dot said nothing about which error).
+  ban: 'M8 2.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11zM4.1 4.1l7.8 7.8',
+  keyMinus: 'M10.5 5.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM6.2 7.3 2.5 11v2.5H5l1.5-1.5v-1.2h1.2M10.5 12.5h4',
+  keyX: 'M10.5 5.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM6.2 7.3 2.5 11v2.5H5l1.5-1.5v-1.2h1.2M11 10.5l3 3M14 10.5l-3 3',
+  keyPause: 'M10.5 5.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM6.2 7.3 2.5 11v2.5H5l1.5-1.5v-1.2h1.2M11.5 10.5v3.5M14 10.5v3.5',
+  alertCircle: 'M8 2.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11zM8 5.2v3.6M8 10.8h.01',
+  checkX: 'M8 2.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11zM6.2 6.2l3.6 3.6M9.8 6.2 6.2 9.8',
+  shieldX: 'M8 1.8 13 3.6v4.1c0 3-2.1 5.3-5 6.5-2.9-1.2-5-3.5-5-6.5V3.6zM6.3 6l3.4 3.4M9.7 6 6.3 9.4',
+  uploadX: 'M6 10V3M3 5.5 6 2.5 9 5.5M2.5 13h5M10 10l3.5 3.5M13.5 10 10 13.5',
 };
 
 /**
@@ -141,6 +150,16 @@ export const PROBLEMS = {
   connecting: { level: 'fixing', icon: 'refresh', label: 'Connecting' },
   linkRefresh: { level: 'fixing', icon: 'refresh', label: 'Restarts after runs' },
   offline: { level: 'offline', icon: 'offline', label: 'Offline' },
+  // Keys, Uploads and Settings.
+  keyHeld: { level: 'critical', icon: 'ban', label: 'Account moderated' },
+  keyOnHold: { level: 'fixing', icon: 'keyPause', label: 'On hold (you)' },
+  keyInvalid: { level: 'critical', icon: 'keyX', label: 'Key can’t sign' },
+  keyCheckFailed: { level: 'critical', icon: 'checkX', label: 'Check failed' },
+  scopeMissing: { level: 'needs', icon: 'keyMinus', label: 'Missing scope' },
+  uploadBlocked: { level: 'critical', icon: 'shieldX', label: 'Blocked' },
+  uploadFailed: { level: 'critical', icon: 'uploadX', label: 'Failed' },
+  cookieInvalid: { level: 'critical', icon: 'lock', label: 'Cookie invalid' },
+  actionFailed: { level: 'critical', icon: 'alertCircle', label: 'Didn’t work' },
 };
 
 /** A problem's short tag ("MCP off"); an unknown key "Needs attention". @param {string} key */

@@ -220,7 +220,7 @@
 .up-strip { flex: none; border-bottom: 1px solid var(--line); background: var(--panel); font-size: 12.5px; color: var(--ink-2); }
 .up-strip-in { display: flex; align-items: center; gap: 8px; padding-top: 8px; padding-bottom: 8px; min-height: 36px; }
 .up-strip-scr.open .up-strip-in { align-items: flex-start; }
-.up-strip-err .dot { flex: none; }
+.up-strip-err .st.ic { flex: none; }
 .up-strip-err b { color: var(--ink); font-weight: 600; flex: none; }
 .up-scr-lead { flex: none; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .up-scr-h { display: flex; align-items: center; gap: 6px; font-size: 12.5px; line-height: 1.35; }

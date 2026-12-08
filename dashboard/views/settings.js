@@ -8,7 +8,7 @@
 // failed write shows its error under the row. "Recent changes" at the foot of
 // the System pages (#/settings/changes) lists each change with Undo. A rule not placed below
 // still shows, under "Other", so a new rule is never hidden.
-import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName } from '../ui.js';
+import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName, problemIcon } from '../ui.js';
 import { get, post, del, isHub } from '../api.js';
 
 // ------------------------------------------------------------------ layout
@@ -730,7 +730,7 @@ export async function mount(ctx) {
   }
 
   const resetBtn = (onclick, fk) => h('button', { type: 'button', class: 'set-reset', 'data-fk': fk, disabled: ro, onclick }, 'Reset');
-  const errLine = (key) => (st.errors.has(key) ? h('div', { class: 'set-err', role: 'alert' }, h('span', { class: 'dot bad' }), st.errors.get(key)) : null);
+  const errLine = (key) => (st.errors.has(key) ? h('div', { class: 'set-err', role: 'alert' }, problemIcon('actionFailed'), st.errors.get(key)) : null);
   const titleBits = (rule, { perMachine = false } = {}) => [
     rule.title,
     perMachine ? h('span', { class: 'set-mark' }, icon('monitor')) : null,
@@ -1011,7 +1011,7 @@ export async function mount(ctx) {
         h('div', { class: 'set-txt' },
           h('div', { class: 'set-name' }, 'App'),
           h('div', { class: 'set-desc' }, desc),
-          err ? h('div', { class: 'set-err', role: 'alert' }, h('span', { class: 'dot bad' }), err) : null),
+          err ? h('div', { class: 'set-err', role: 'alert' }, problemIcon('actionFailed'), err) : null),
         h('div', { class: 'set-ctl' }, gone
           ? (hub ? h('button', { type: 'button', class: 'btn primary', onclick: () => ctx.navigate('#/add-machine/code') }, 'Pair again') : null)
           : h('button', { type: 'button', class: 'btn', disabled: ro, 'data-fk': `unpair-${m.id}`, onclick: unpair }, 'Unpair')));
@@ -1048,11 +1048,11 @@ export async function mount(ctx) {
     const pairBroken = m.state !== 'connected' && (m.reason === 'pairingRejected' || m.reason === 'pairingMissing');
     // Signed out has its own banner above; the Connection header says only how the link is.
     const state = !m.enabled ? h('span', { class: 'muted' }, 'Turned off') : m.hub ? h('span', { class: 'muted' }, 'This PC')
-      : m.state === 'connected' ? h('span', { class: 'muted' }, 'Connected') : pairBroken ? h('span', { class: 'set-state-bad' }, h('span', { class: 'dot bad' }), 'Pair again') : h('span', { class: 'set-state-bad' }, h('span', { class: 'dot bad' }), 'Not connected');
+      : m.state === 'connected' ? h('span', { class: 'muted' }, 'Connected') : pairBroken ? h('span', { class: 'set-state-bad' }, problemIcon('pair'), 'Pair again') : h('span', { class: 'set-state-bad muted' }, problemIcon('offline'), 'Not connected');
     const out = [];
     if (m.signedOut) {
       out.push(h('div', { class: 'set-alert-banner', role: 'alert' },
-        h('span', { class: 'dot bad' }),
+        problemIcon('signedOut'),
         h('div', null,
           h('b', null, 'Studio signed out'),
           h('span', { class: 'muted' }, 'Sign in to Roblox Studio there.'))));
@@ -1180,7 +1180,7 @@ export async function mount(ctx) {
       h('label', { class: 'dlg-field' }, h('span', null, 'New hub'),
         h('select', { class: 'field', 'data-fk': 'hubPick', onchange: (e) => { d.pick = e.target.value; } },
           others.map((m) => h('option', { value: m.id, selected: m.id === d.pick ? true : null }, `${m.name}${m.enabled ? '' : ' (turned off)'}`)))),
-      d.error ? h('div', { class: 'set-err', role: 'alert' }, h('span', { class: 'dot bad' }), d.error) : null,
+      d.error ? h('div', { class: 'set-err', role: 'alert' }, problemIcon('actionFailed'), d.error) : null,
       h('div', { class: 'dlg-actions' },
         h('button', { type: 'button', class: 'btn', disabled: d.busy, onclick: confirm }, d.busy ? 'Changing…' : 'Change hub'),
         h('button', { type: 'button', class: 'btn primary', 'data-fk': 'hubCancel', 'data-autofocus': '', onclick: close }, 'Cancel'))));
@@ -1235,7 +1235,7 @@ export async function mount(ctx) {
       h('div', { id: 'lock-dlg-d', class: 'dlg-body' },
         h('p', null, isHubRule ? 'The hub goes back to ' : `${d.rule.title} goes back to `, h('b', { class: 'ink' }, back), isHubRule ? '. Changing it:' : '.'),
         isHubRule ? h('ul', null, h('li', null, 'moves edits and Rojo to another machine'), h('li', null, 'may break every game\'s agent and Rojo connections')) : null),
-      d.error ? h('div', { class: 'set-err', role: 'alert' }, h('span', { class: 'dot bad' }), d.error) : null,
+      d.error ? h('div', { class: 'set-err', role: 'alert' }, problemIcon('actionFailed'), d.error) : null,
       h('div', { class: 'dlg-actions' },
         h('button', { type: 'button', class: 'btn', disabled: d.busy, onclick: confirm }, d.busy ? 'Undoing…' : 'Undo'),
         h('button', { type: 'button', class: 'btn primary', 'data-fk': 'lockCancel', 'data-autofocus': '', onclick: close }, 'Cancel'))));
@@ -1253,7 +1253,7 @@ export async function mount(ctx) {
       h('div', { class: 'set-nav-h' }, 'Rules'), page('agents'), page('uploads'), page('rojo'),
       h('div', { class: 'set-nav-h' }, 'Machines'), page('all'),
       !shows.machines ? null : ms.map((m) => item(`#/settings/machine/${encodeURIComponent(m.id)}`, icon(machineIcon(m)), m.name, !q && routeMachine()?.id === m.id,
-        m.signedOut ? h('span', { class: 'dot bad' }) : m.hub ? h('span', { class: 'tag set-hub' }, 'Hub') : !m.enabled ? h('span', { class: 'set-off' }, 'off') : null)),
+        m.signedOut ? problemIcon('signedOut') : m.hub ? h('span', { class: 'tag set-hub' }, 'Hub') : !m.enabled ? h('span', { class: 'set-off' }, 'off') : null)),
       shows.add ? item('#/add-machine', icon('plus'), 'Add a machine', false, null) : null,
       h('div', { class: 'set-nav-h' }, 'System'), page('network'), page('storage'), page('updates'),
       // Recent changes (with Undo) lives here; the user removed the "N changed from default" footer (2026-12-04).
@@ -1269,7 +1269,7 @@ export async function mount(ctx) {
   }
 
   function body() {
-    if (st.loadError && !cache.settings) return [h('div', { class: 'empty' }, h('span', { class: 'dot bad' }), ` Settings could not load: ${st.loadError}`)];
+    if (st.loadError && !cache.settings) return [h('div', { class: 'empty' }, problemIcon('actionFailed'), ` Settings could not load: ${st.loadError}`)];
     if (!cache.settings) return [h('div', { class: 'empty' }, 'Loading…')];
     const q = st.query.trim();
     if (q) return searchPage(q);

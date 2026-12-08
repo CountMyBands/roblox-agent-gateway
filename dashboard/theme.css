@@ -183,6 +183,12 @@ button, input, select { font: inherit; color: inherit; }
 .tag.bad { color: var(--critical); background: var(--crit-tint); border-color: transparent; }
 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
 .dot.bad { background: var(--critical); } .dot.warn { background: var(--warning); } .dot.good { background: var(--good); }
+/* A problem's own icon (ui.js problemIcon), coloured by its level, on every page. */
+.st.ic.lv { display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.st.ic.lv.critical { color: var(--critical); }
+.st.ic.lv.needs { color: var(--warn); }
+.st.ic.lv.fixing, .st.ic.lv.offline { color: var(--muted); }
+.dv-stic { width: 14px; height: 14px; flex: none; }
 .err-border { border-color: var(--critical) !important; }
 
 

@@ -1,7 +1,7 @@
 // Keys (the user's pick: Option B's layout, with the key list ABOVE the slot rows,
 // not in a sidebar). Calm grey when healthy, amber only on missing scope / no key,
 // red only on failed. Follow docs/DESIGN.md.
-import { h, render, icon, ago, poll, humanError, showToast, notifyShell } from '../ui.js';
+import { h, render, icon, ago, poll, humanError, showToast, notifyShell, problemIcon } from '../ui.js';
 import { get, getShared, post, del, isHub } from '../api.js';
 
 const POLL_MS = 5000;
@@ -376,9 +376,9 @@ export async function mount(ctx) {
         h('span', { class: 'nm' }, k.label),
         owner && owner.toLowerCase() !== `@${String(k.label || '').toLowerCase()}` ? h('span', { class: 'own' }, owner) : null),
       isHeld
-        ? h('span', { class: 'ky-key-st crit' }, h('span', { class: 'dot bad' }), heldWord)
+        ? h('span', { class: `ky-key-st${manual ? '' : ' crit'}` }, problemIcon(manual ? 'keyOnHold' : 'keyHeld'), heldWord)
         : h('span', { class: `ky-key-st${isCrit ? ' crit' : isWarn ? ' warn' : ''}` },
-          isCrit ? h('span', { class: 'dot bad' }) : isWarn ? h('span', { class: 'dot warn' }) : null,
+          isCrit ? problemIcon(k.status === 'failed' ? 'keyCheckFailed' : 'keyInvalid') : isWarn ? problemIcon('scopeMissing') : null,
           // A fine key says nothing (grey when fine); the rest in words.
           k.status === 'ok' ? '' : keyStatusWord(k.status))),
     isHeld
@@ -468,7 +468,7 @@ export async function mount(ctx) {
       : !slot.keyId || slot.fallback
         ? h('span', { class: 'ky-slot-note' }, 'No key')
         : h('span', { class: `ky-kchip ${isCrit ? 'crit' : isWarn ? 'warn' : isHeldSlot ? 'held' : 'ok'}` },
-          isCrit ? h('span', { class: 'dot bad' }) : isWarn ? h('span', { class: 'dot warn' }) : null,
+          isCrit ? problemIcon('keyCheckFailed') : isWarn ? problemIcon('scopeMissing') : null,
           h('span', { class: 'ky-kchip-nm' }, slot.keyLabel),
           owner && owner.toLowerCase() !== `@${String(slot.keyLabel || '').toLowerCase()}` ? h('span', { class: 'own' }, owner) : null),
     // No hover button (the user 2026-12-07): "No key" in the slot's menu, or Delete, clears it.
@@ -578,7 +578,7 @@ export async function mount(ctx) {
             c.who ? h('span', { class: 'muted' }, `· @${c.who}`) : !c.set ? h('span', { class: 'muted' }, '· Not set') : null,
             h('span', { class: `r${bad ? ' crit' : ''}` },
               c.set ? [
-                bad ? h('span', { class: 'dot bad' }) : null,
+                bad ? problemIcon('cookieInvalid') : null,
                 h('span', null, bad ? 'Invalid' : c.valid ? 'Valid' : 'Not checked'),
                 hub ? [
                   h('button', { class: 'btn small', onclick: () => void cookieCall(() => post('/keys/cookie/check', {}), 'Checked cookie', 'Could not check the cookie.') }, 'Check'),

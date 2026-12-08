@@ -7,7 +7,7 @@
 // image left has one, then sent as that one decision. A staged or
 // screened-out image leaves the grid, so a request half decided shows only
 // what still waits ("partial").
-import { h, render, icon, ago, poll, svg, copyText, humanError, notifyShell, machineName, metaRows, segmented } from '../ui.js';
+import { h, render, icon, ago, poll, svg, copyText, humanError, notifyShell, machineName, metaRows, segmented, problemIcon } from '../ui.js';
 import { get, post, blobUrl, isHub } from '../api.js';
 
 const POLL_MS = 3000;
@@ -540,9 +540,9 @@ export async function mount(ctx) {
       request.grant?.auto && request.grant.text ? h('div', { class: 'up-strip up-strip-note' },
         h('div', { class: 'up-in up-strip-in' }, h('span', { class: 'up-note-msg' }, request.grant.text))) : null,
       request.blocked ? h('div', { class: 'up-strip up-strip-err' },
-        h('div', { class: 'up-in up-strip-in' }, h('span', { class: 'dot bad' }), h('b', null, 'Blocked'), h('span', { class: 'up-note-msg' }, request.blockedReason || 'This request cannot be uploaded.'))) : null,
+        h('div', { class: 'up-in up-strip-in' }, problemIcon('uploadBlocked'), h('b', null, 'Blocked'), h('span', { class: 'up-note-msg' }, request.blockedReason || 'This request cannot be uploaded.'))) : null,
       failure ? h('div', { class: 'up-strip up-strip-err' },
-        h('div', { class: 'up-in up-strip-in' }, h('span', { class: 'dot bad' }), h('b', null, 'Failed'), h('span', { class: 'up-note-msg' }, failure))) : null,
+        h('div', { class: 'up-in up-strip-in' }, problemIcon('uploadFailed'), h('b', null, 'Failed'), h('span', { class: 'up-note-msg' }, failure))) : null,
     ];
 
     const uploadN = approvedCount || c.total;
@@ -864,7 +864,7 @@ export async function mount(ctx) {
             },
           }, icon('copy'), 'Copy Asset ID') : null,
           x.reviewable && isHub() ? h('button', { class: 'btn', onclick: () => reviewMyself(x.id) }, 'Review it myself') : null),
-        S.reviewError ? h('div', { class: 'up-note bad', style: { margin: '10px 0 0' } }, h('span', { class: 'dot bad' }), S.reviewError) : null));
+        S.reviewError ? h('div', { class: 'up-note bad', style: { margin: '10px 0 0' } }, problemIcon('actionFailed'), S.reviewError) : null));
   }
 
   /** "Review it myself" (UPLOADS_OWNER_REVIEW): reopens the declined request in Waiting, the same files, nothing re-filed. @param {*} id */
