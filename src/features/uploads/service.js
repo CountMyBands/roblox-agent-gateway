@@ -37,7 +37,7 @@ import {
   UPLOADS_BADGES_PAID_NEEDS_EXPLICIT_SOURCE, UPLOADS_BADGES_PAID_NEEDS_EXPLICIT_SOURCE_TEXT, UPLOADS_BADGES_PAYMENT_SOURCES, UPLOADS_BADGES_SKIP_FLAGGED_ICON,
   UPLOADS_BATCH_MAX_ITEMS, UPLOADS_BATCH_ONE_BLOCKER_BLOCKS_ALL, UPLOADS_BATCH_REFUSE_DUPLICATE_FILES, UPLOADS_BATCH_REFUSE_DUPLICATE_NAMES,
   UPLOADS_CANCEL_REQUIRE_REASON, UPLOADS_CANCEL_REQUIRE_REASON_TEXT, UPLOADS_CARD_SUBTITLE_MAX_CHARS, UPLOADS_CREDENTIALS_CHECK_AT_APPROVAL,
-  UPLOADS_DECLINED_PREFIX, UPLOADS_DEVICE_CANNOT_APPROVE_TEXT, UPLOADS_FILE_PREVIEW_HEADERS, UPLOADS_FILE_URL_TEMPLATE, UPLOADS_HISTORY_DASHBOARD_ROWS,
+  UPLOADS_DECLINED_PREFIX, UPLOADS_DEVICE_CANNOT_APPROVE_TEXT, UPLOADS_FILE_PREVIEW_HEADERS, UPLOADS_FILE_URL_TEMPLATE,
   UPLOADS_INSERT_DEFAULT_PARENT, UPLOADS_LIMITS_MESH_EXTENSIONS, UPLOADS_LOCKED_BY_ENV, UPLOADS_LOCKED_BY_LAUNCH_FLAG, UPLOADS_MESHES_CHECK_PARENT_FIRST,
   UPLOADS_MONETIZATION_MARKETPLACE_CUT, UPLOADS_NAMING_FROM_FILE, UPLOADS_ROBLOX_POLL_MS, UPLOADS_SCREENED_OUT_PREFIX, UPLOADS_STAGING_REMOVE_RETRIES,
   UPLOADS_STAGING_REMOVE_RETRY_DELAY_MS, UPLOADS_TEXT_ANIMATIONS_FAILED, UPLOADS_TEXT_ANIMATIONS_NO_APPROVAL, UPLOADS_TEXT_ANIMATIONS_OK,
@@ -1791,12 +1791,17 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
 
   const api = {
     events,
-    /** Pending requests (oldest first), recent history (newest first) and the badge count. */
-    list() {
+    /**
+     * Pending requests (oldest first), history (newest first) and the badge count. History is every kept request
+     * (UPLOADS_HISTORY_MAX_ITEMS) unless o.history limits it to that many newest rows (0: none, for callers that only
+     * count). @param {{history?: number}} [o]
+     */
+    list({ history } = {}) {
+      const kept = queue.history();
       return {
         pending: structuredClone(queue.pending()),
         // ownerReviewable: History offers "Review it myself" on it (UPLOADS_OWNER_REVIEW).
-        history: structuredClone(queue.history().slice(0, UPLOADS_HISTORY_DASHBOARD_ROWS)).map((/** @type {*} */ r) => (ownerReviewProblem(r) ? r : { ...r, ownerReviewable: true })),
+        history: structuredClone(Number.isInteger(history) && /** @type {number} */ (history) >= 0 ? kept.slice(0, history) : kept).map((/** @type {*} */ r) => (ownerReviewProblem(r) ? r : { ...r, ownerReviewable: true })),
         needsYou: needsYouCount(),
         locked: Boolean(rules.get('uploads.locked')) || forcedLock,
         forcedLock,
@@ -1807,10 +1812,10 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     get: (id) => { const r = queue.get(id); return r ? structuredClone(r) : null; },
     /**
      * list(), with each pending request's signer lines filled in now (signerCard: signer, creator, grant, warning),
-     * since keys can be swapped while a request waits. For GET /api/uploads.
+     * since keys can be swapped while a request waits. For GET /api/uploads. @param {{history?: number}} [o]
      */
-    async listWithSigners() {
-      const out = api.list();
+    async listWithSigners(o = {}) {
+      const out = api.list(o);
       await Promise.all(out.pending.map(async (/** @type {*} */ r) => {
         try { Object.assign(r, await signerCard(r)); } catch { Object.assign(r, { signer: null, creator: null, grant: null, warning: null }); }
       }));

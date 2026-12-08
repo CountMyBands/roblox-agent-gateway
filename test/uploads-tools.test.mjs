@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeUploads, addAccount, writePng, writeWav, fakeProvider, fakeRoblox, verdictsByLabel, TARGET, MODEL } from './uploads-fakes.mjs';
@@ -535,4 +536,20 @@ test('the duplicate-name check reads every page of passes and products, not only
     : json({ developerProducts: products.slice(0, SIZE) }))) });
   assert.equal((await stuck.listGamePasses(7)).length, SIZE);
   assert.equal((await stuck.listDeveloperProducts('KEY', 7)).length, SIZE);
+});
+
+test('the dashboard gets every kept request in History (no 80-row cut); list({history: 0}) leaves history out for callers that only count', async () => {
+  // 85 decided requests already kept (more than the 80 the dashboard used to get).
+  const N = 85;
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-uploads-'));
+  fs.mkdirSync(path.join(dataDir, 'uploads'), { recursive: true });
+  const items = Array.from({ length: N }, (_, i) => ({ id: i + 1, tool: 'upload_images', state: 'cancelled', createdAt: new Date(Date.UTC(2026, 11, 1, 0, i)).toISOString(), files: [], items: [] }));
+  fs.writeFileSync(path.join(dataDir, 'uploads', 'requests.json'), JSON.stringify({ nextId: N + 1, items }));
+  const u = await makeUploads({ dataDir });
+  const all = u.feature.api.list();
+  assert.equal(all.history.length, N);
+  assert.equal(all.history[0].id, N, 'newest first');
+  assert.deepEqual(u.feature.api.list({ history: 0 }).history, []);
+  assert.equal(u.feature.api.list({ history: 3 }).history.length, 3);
+  assert.equal((await u.feature.api.listWithSigners()).history.length, N);
 });

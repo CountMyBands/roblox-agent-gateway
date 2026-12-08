@@ -579,7 +579,7 @@ async function refreshShell() {
     if (downSince !== null || viewState === 'offline') back();
     if (signedIn()) {
       const [uploads, map, keys] = await Promise.all([
-        get('/uploads').catch(() => null),
+        get('/uploads?history=0').catch(() => null), // the pill counts what waits; history is the Uploads view's
         get('/devices-map').catch(() => null),
         isHub() ? get('/keys').catch(() => null) : Promise.resolve(null),
       ]);

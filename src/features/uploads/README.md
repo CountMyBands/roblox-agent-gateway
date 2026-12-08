@@ -68,7 +68,7 @@ Every refusal throws a `RuleRefusal` whose `decision` names the rule or constant
 
 | Call | Returns |
 |---|---|
-| `list()` | `{pending, history, needsYou, locked, forcedLock, screening}`: pending oldest first, the last `UPLOADS_HISTORY_DASHBOARD_ROWS` decided newest first, the icon-badge count, the lock state, and whether the screening program is there. Copies, safe to send. |
+| `list()` | `{pending, history, needsYou, locked, forcedLock, screening}`: pending oldest first, every kept decided request newest first (`list({history: n})`: only the n newest), the icon-badge count, the lock state, and whether the screening program is there. Copies, safe to send. |
 | `get(id)` | one request (a copy), or null |
 | `needsYouCount()` | requests waiting on a person: pending, not still being screened, not about to approve themselves |
 | `busy()` | uploads under way (a restart waits for these) |

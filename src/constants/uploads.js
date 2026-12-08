@@ -119,16 +119,6 @@ export const UPLOADS_SNAPSHOTS_KEEP_DAYS = null;
  */
 export const UPLOADS_HISTORY_MAX_ITEMS = 200;
 
-/**
- * History rows sent to the dashboard.
- *
- * Why: Bounds the size of each dashboard poll.
- * v2: lib/assets/service.js:1489
- * Applies to: Approvals
- * Was the fixed rule uploads.history.dashboardRows.
- */
-export const UPLOADS_HISTORY_DASHBOARD_ROWS = 80;
-
 // ------------------------------------------------- automatic decisions
 
 /**

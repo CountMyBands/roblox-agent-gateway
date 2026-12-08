@@ -505,10 +505,12 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   // ------------------------------------------------------------ uploads
 
   // you: who is looking, so a device without devices.canApprove sees the queue view-only.
-  api.get('/uploads', need('any'), route((_req, res) => {
+  // ?history=<n>: only the n newest history rows (the app shell's poll asks for 0); without it, every kept request.
+  api.get('/uploads', need('any'), route((req, res) => {
     const caller = callerOf(res);
     const canApprove = Boolean(caller.hub) || rules.get('devices.canApprove', { machine: caller.device }) === true;
-    return uploads.api.listWithSigners().then((/** @type {*} */ list) => ({ ...list, you: { hub: Boolean(caller.hub), device: caller.device ?? null, canApprove } }));
+    const rows = req.query.history !== undefined ? Number(req.query.history) : NaN;
+    return uploads.api.listWithSigners(Number.isInteger(rows) && rows >= 0 ? { history: rows } : {}).then((/** @type {*} */ list) => ({ ...list, you: { hub: Boolean(caller.hub), device: caller.device ?? null, canApprove } }));
   }));
   api.get('/uploads/requests/:id', need('any'), route(async (req) => {
     const r = await uploads.api.getWithSigner(req.params.id);

@@ -8,12 +8,12 @@
 // v2: server.js GET /api/tray; electron/main.cjs refreshTray (states, approvalsFrom, signInFrom).
 
 /**
- * @param {{router: import('./router.js').Router, signIn: {watch: {signedOut: () => *[]}}, uploads: {api: {list: () => *}}, desktop?: (() => *)|null}} o
+ * @param {{router: import('./router.js').Router, signIn: {watch: {signedOut: () => *[]}}, uploads: {api: {list: (o?: {history?: number}) => *}}, desktop?: (() => *)|null}} o
  * @returns {{machines: {name: string, label: string, enabled: boolean, state: string}[], approvals: number, signIn: *[], desktop: *}}
  */
 export function trayStatus({ router, signIn, uploads, desktop = null }) {
   let approvals = 0;
-  try { approvals = Number(uploads.api.list()?.needsYou ?? 0) || 0; } catch { /* the uploads feature is not ready */ }
+  try { approvals = Number(uploads.api.list({ history: 0 })?.needsYou ?? 0) || 0; } catch { /* the uploads feature is not ready */ }
   let signedOut = [];
   try { signedOut = signIn.watch.signedOut(); } catch { /* the sign-in watch is not ready */ }
   return {
