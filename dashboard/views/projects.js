@@ -316,7 +316,9 @@ export async function mount(ctx) {
     } catch (e) {
       error = e?.status === 401 ? 'Open the dashboard from the app to see projects.' : 'Could not read projects.';
     }
-    if (alive) draw();
+    if (!alive) return;
+    if (list) { panel.setData({ list, map }); panel.tick(); }
+    draw();
   }
 
   /** Show a project in the inspector (null closes it); the hash follows so a reload keeps it. @param {string|null} id */

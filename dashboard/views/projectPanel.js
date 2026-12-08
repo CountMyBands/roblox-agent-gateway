@@ -479,6 +479,9 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
       if ('list' in d) hostList = d.list ?? null;
     },
     view,
+    /** The host's poll: starts the reads the open project needs when they are due (its window picker, its log), even when
+     * nothing else changed and the host skips its redraw (they ran only on a redraw, about once a minute). @param {number} [now] */
+    tick(now = Date.now()) { ensureLoads(now); },
     /** What the inspector shows, for the host's redraw signature. */
     sig() {
       if (!id) return null;

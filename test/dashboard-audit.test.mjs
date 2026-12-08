@@ -1,0 +1,43 @@
+// The 2026-12-08 dashboard audit: bugs where one view's copy of shared logic drifted, and polling that fetched the same
+// data again and again. Each test names what it pins.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+
+const U = await import('../dashboard/ui.js');
+const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
+
+test('listSig: a capped log still changes when a new entry pushes the oldest out (its length alone does not)', () => {
+  const full = [{ at: 't1', type: 'call' }, { at: 't2', type: 'call' }];
+  const next = [{ at: 't2', type: 'call' }, { at: 't3', type: 'call' }];
+  assert.equal(full.length, next.length);
+  assert.notEqual(U.listSig(full), U.listSig(next));
+  assert.equal(U.listSig(full), U.listSig([...full]));
+  assert.equal(U.listSig([]), U.listSig(null));
+});
+
+test('Activity and Devices redraw on listSig, never on the log length alone', () => {
+  assert.match(read('../dashboard/views/activity.js'), /listSig\(S\.entries\)/);
+  const dev = read('../dashboard/views/devices.js');
+  assert.match(dev, /listSig\(activityEntries\)/);
+  assert.doesNotMatch(dev, /activityEntries\.length/);
+});
+
+test('Devices reads the activity log only while a panel shows its Last action, and only its calls', () => {
+  const dev = read('../dashboard/views/devices.js');
+  assert.doesNotMatch(dev, /get\('\/activity'\)/, 'never the whole log');
+  assert.match(dev, /wantsActivity\(\) \? get\('\/activity\?kind=call'\)/);
+  assert.match(dev, /if \(wantsActivity\(\)\) void loadActivity\(\);/, 'read at once when such a panel opens');
+});
+
+test('Keys: the poll redraws only on a change, and never under the user\'s typing (the hold reason lost focus)', () => {
+  const keys = read('../dashboard/views/keys.js');
+  assert.match(keys, /sig !== refreshSig && !typing/);
+  assert.match(keys, /content\.contains\(document\.activeElement\)/);
+});
+
+test('the project panel\'s reads run from the host\'s poll, not only on a redraw', () => {
+  assert.match(read('../dashboard/views/projectPanel.js'), /tick\(now = Date\.now\(\)\) \{ ensureLoads\(now\); \}/);
+  assert.match(read('../dashboard/views/projects.js'), /panel\.tick\(\);/);
+  assert.match(read('../dashboard/views/devices.js'), /projPanel\.tick\(\);/);
+});

@@ -5,7 +5,7 @@
 // (the user, 2026-12-04: no side panel; no Test runs list, it repeated the lanes).
 // Mock-ups: %TEMP%/rag-rebuild/gemini/r12/activity.html, activity-playtests.html.
 // Data: GET /api/activity, /api/playtests, /api/devices-map, /api/settings.
-import { h, render, icon, ago, localTime, poll, svg, machineName, machineIconName, metaRows } from '../ui.js';
+import { h, render, icon, ago, localTime, poll, svg, machineName, machineIconName, metaRows, listSig } from '../ui.js';
 // standalone view (no cross-view import from devices.js so a broken view never breaks Activity)
 import { get, isHub } from '../api.js';
 
@@ -306,7 +306,7 @@ export async function mount(ctx) {
     if (pt) S.playtests = pt;
     if (map) S.map = map;
     if (settings) S.settings = settings;
-    const sig = JSON.stringify([S.entries.length, S.playtests?.copies?.length, S.map?.studios?.map((s) => [s.id, s.inUse])]);
+    const sig = JSON.stringify([listSig(S.entries), S.playtests?.copies?.length, S.map?.studios?.map((s) => [s.id, s.inUse])]);
     if (alive && sig !== lastSig) { lastSig = sig; draw(); }
   }
 

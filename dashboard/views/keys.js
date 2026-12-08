@@ -158,6 +158,7 @@ export async function mount(ctx) {
   let busyId = null;
   let dialog = null;
   let alive = true;
+  let refreshSig = '';
 
   function drawActions() {
     render(ctx.actions(), hub ? h('button', { class: 'btn', onclick: () => openDialog('add') }, '+ Add key') : null);
@@ -187,7 +188,11 @@ export async function mount(ctx) {
     } catch (e) {
       error = e?.status === 403 || e?.status === 401 ? 'Keys are managed on the hub PC.' : 'Could not read keys.';
     }
-    if (alive) draw();
+    // Redraw only when something changed (the "N min ago" words once a minute), and never under the user's typing: a
+    // rebuild every poll took the hold reason's box away mid-word. Its next change draws once the box is left.
+    const sig = JSON.stringify([data, error, Math.floor(Date.now() / 60000)]);
+    const typing = content.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? '');
+    if (alive && sig !== refreshSig && !typing) { refreshSig = sig; draw(); }
   }
 
   async function assignSlot(use, keyId) {

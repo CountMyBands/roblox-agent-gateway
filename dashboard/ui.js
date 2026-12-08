@@ -233,6 +233,16 @@ export function syncDownStatus(sd, other) {
     : { word: 'Not syncing', state: 'notSyncing', tip: `Not syncing with ${other}`, tone: 'idle' };
 }
 
+/**
+ * A list's redraw signature: its length and its first and last entries' times, so a capped log (the gateway keeps the
+ * newest entries) still redraws when a new entry pushes an old one out (its length alone stops changing).
+ * @param {*[]|null|undefined} list
+ */
+export function listSig(list) {
+  const n = list?.length ?? 0;
+  return n ? `${n}|${list?.[0]?.at ?? ''}|${list?.[n - 1]?.at ?? ''}|${list?.[n - 1]?.type ?? ''}` : '0';
+}
+
 /** "3 min ago" style relative time. @param {string|number|Date} t */
 export function ago(t) {
   const s = Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 1000));
