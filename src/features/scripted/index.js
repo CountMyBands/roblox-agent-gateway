@@ -40,7 +40,7 @@ import {
   PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN, PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES, PLAYTESTS_SCRIPTED_PLAY_CRASH_PATTERN, PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES,
   PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN, PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS,
   PLAYTESTS_SCRIPTED_READY_CHECK_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR, PLAYTESTS_SCRIPTED_RUNS_FILE, PLAYTESTS_SCRIPTED_UPDATE_TEXT, PLAYTESTS_SCRIPTED_RUN_LABEL, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS,
-  PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_NOT_RUN_TEXT, PLAYTESTS_SCRIPTED_TURN_RETRIES, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS,
+  PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_NOT_RUN_TEXT, PLAYTESTS_SCRIPTED_CLIENTS_NEVER_CONNECTED_TEXT, PLAYTESTS_SCRIPTED_TURN_RETRIES, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY, PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY, PLAYTESTS_SCRIPTED_ASSET_AUDIO_PATTERN, PLAYTESTS_SCRIPTED_UNITS_WITH_ALL_SUITES,
   PLAYTESTS_SCRIPTED_ASYNC_DEFAULT, PLAYTESTS_SCRIPTED_COLLECT_TEXT, PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_MS,
   PLAYTESTS_SCRIPTED_ESTIMATE_DEFAULT_SECONDS, PLAYTESTS_SCRIPTED_ESTIMATE_SAMPLES, PLAYTESTS_SCRIPTED_WAIT_FOR_ROOM,
@@ -53,7 +53,7 @@ import {
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS, PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS, PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS,
 } from '../../constants/playtests.js';
 import {
-  codeInfo, discoverTests, hasHarness, injectLuau, logLuau, mergeReports, multiCleanLuau, multiPollLuau, multiStartLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau,
+  codeInfo, discoverTests, hasHarness, injectLuau, logLuau, mergeReports, playersLuau, multiCleanLuau, multiPollLuau, multiStartLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau,
   reportMarkdown, requestLuau, round, salvageCases, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, overridesLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, SUITES_FOLDER,
   manualSkippedText, suiteManual, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from './harness.js';
@@ -1004,7 +1004,11 @@ export function createFeature(ctx) {
    * Waits up to PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS for a just-started multi-client test's server and all its
    * players to be running beside the copy. joined: null when this machine cannot list a Studio's children (no check).
    * lost: one of them went away before all were up (it crashed), so it answers at once with the most that ran.
-   * @param {string} target @param {number} clients @returns {Promise<{joined: boolean|null, running: number, lost?: number}>}
+   * With every Studio running, the test's server is asked how many players it has connected (connectedCheck): a
+   * player's Studio can run without ever joining (run_5d159e76's ActionsTwoPlayers: both opened in Edit), so running
+   * Studios alone are not joined players. unconnected: the server answered, with fewer players than the test's.
+   * @param {string} target @param {number} clients
+   * @returns {Promise<{joined: boolean|null, running: number, lost?: number, connected?: number, unconnected?: boolean}>}
    */
   async function joinCheck(target, clients) {
     const copies = deps.testCopies?.copies;
@@ -1016,13 +1020,43 @@ export function createFeature(ctx) {
       const seen = await copies.playChildren(target);
       if (!seen.ok) return { joined: null, running };
       running = seen.pids.length;
-      // The server and every player: one Studio more than there are clients.
-      if (running >= clients + 1) return { joined: true, running };
+      // The server and every player: one Studio more than there are clients; then the players the server has.
+      if (running >= clients + 1) return connectedCheck(target, clients, running, deadline);
       // One of the test's Studios went away before every player was up (Studio crashed as it started Play): the rest
       // can never all join, so no waiting out the limit.
       if (running < most) return { joined: false, running, lost: most };
       most = Math.max(most, running);
       if (now() >= deadline) return { joined: false, running };
+      await sleep(PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS);
+    }
+  }
+
+  /**
+   * joinCheck's second half: the players the test's server (its play session beside the copy, in the Studio list)
+   * has connected, looked at until they are all there or the same join limit passes. A machine whose Studio list
+   * shows no server for the copy can't be asked, and the running Studios stand (joined, as before).
+   * @param {string} target @param {number} clients @param {number} running @param {number} deadline
+   * @returns {Promise<{joined: boolean, running: number, connected?: number, unconnected?: boolean}>}
+   */
+  async function connectedCheck(target, clients, running, deadline) {
+    const list = deps.studios?.list;
+    if (!list) return { joined: true, running };
+    /** @type {number|null} the server's last answer */
+    let connected = null;
+    for (;;) {
+      const copy = (await list().catch(() => ({ studios: [] }))).studios.find((/** @type {*} */ s) => s.target_studio_id === target);
+      const sessions = copy?.playSessions ?? [];
+      const server = sessions.find((/** @type {*} */ k) => k.role === 'server')?.target_studio_id;
+      if (!server && !sessions.length) return { joined: true, running };
+      if (server) {
+        const answer = await luau(server, playersLuau(), 'Server', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS).catch(() => null);
+        const n = answer && !answer.isError && /^\d+$/.test(answer.text) ? Number(answer.text) : null;
+        if (n !== null) {
+          connected = n;
+          if (n >= clients) return { joined: true, running, connected: n };
+        }
+      }
+      if (now() >= deadline) return connected === null ? { joined: true, running } : { joined: false, running, connected, unconnected: true };
       await sleep(PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS);
     }
   }
@@ -1125,7 +1159,9 @@ export function createFeature(ctx) {
         // never runs the gateway's script that would give up on them; the copy would hold the Mac's slots for nothing.
         const join = await joinCheck(target, clients);
         if (join.joined === false) {
-          const why = join.lost
+          const why = join.unconnected
+            ? fill(PLAYTESTS_SCRIPTED_CLIENTS_NEVER_CONNECTED_TEXT, { connected: join.connected ?? 0, clients, seconds: PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS })
+            : join.lost
             ? `one of the test's Studios went away (crashed) before its ${clients} players joined: ${join.lost} of its ${clients + 1} Studios (a server and ${clients} players) had started, then ${join.running}`
             : `the ${clients} test players never joined: ${join.running} of the test's ${clients + 1} Studios (a server and ${clients} players) were running ${PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS} s after it started`;
           // Ending its Studios ends the test: the copy's Edit answers this id at once and can start another.
@@ -1137,14 +1173,15 @@ export function createFeature(ctx) {
           // Only the test's own "ended without a report" (or a failed start) is an ended stall; a real report stands.
           const stalled = after === 'WAITING' || (Array.isArray(ending?.Cases) && ending.Cases.length === 1 && ending.Cases[0]?.Case === '(run)');
           if (!stalled) { raw = after; break; }
-          const again = attempt < PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES && after !== 'WAITING';
+          // Players whose Studios run but never connected: a wrong start, reported, never tried again (orchestrator, 2026-12-08).
+          const again = !join.unconnected && attempt < PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES && after !== 'WAITING';
           activity.decide({
             constant: 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS', action: again ? 'other' : 'skip', machine: machineOf(target), studio: target,
-            summary: `${label}: ${suite}: ${why}; ended it${again ? ', trying once more' : ` (try ${attempt} of ${PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES}), so its slots are free`}`,
-            detail: { suites: session, clients, running: join.running, attempt },
+            summary: `${label}: ${suite}: ${why}; ended it${again ? ', trying once more' : join.unconnected ? ', so its slots are free' : ` (try ${attempt} of ${PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES}), so its slots are free`}`,
+            detail: { suites: session, clients, running: join.running, attempt, ...(join.unconnected ? { connected: join.connected } : {}) },
           });
           if (again) { say(`${why}; starting the test again in ${target}${of}`); continue; }
-          neverJoined = `${why} (${attempt === 1 ? 'one try' : `${attempt} tries`})`;
+          neverJoined = join.unconnected ? why : `${why} (${attempt === 1 ? 'one try' : `${attempt} tries`})`;
           break;
         }
         if (wire) metering = wireMeter({ target, id, clients, suite, suiteTimeoutMs, label, ended: () => ended }).catch((e) => ({ lines: [], note: errorText(e) }));

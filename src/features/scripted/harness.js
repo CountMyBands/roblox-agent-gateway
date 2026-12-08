@@ -224,7 +224,7 @@ const load = (name) => fs.readFileSync(path.join(LUAU_DIR, `${name}.luau`), 'utf
 const SCRIPTS = Object.freeze({
   inject: load('inject'), overrides: load('overrides'), overridesTail: load('overrides-tail'), units: load('units'), unitsPoll: load('units-poll'), ready: load('ready'), request: load('request'), poll: load('poll'), log: load('log'),
   multiServer: load('multi-server'), multiClient: load('multi-client'), multiStart: load('multi-start'), multiPoll: load('multi-poll'), multiClean: load('multi-clean'),
-  wireSample: load('wire-sample'), wireRead: load('wire-read'), wireState: load('wire-state'),
+  wireSample: load('wire-sample'), wireRead: load('wire-read'), wireState: load('wire-state'), players: load('players'),
 });
 
 /** A JS value as a Luau string literal (JSON escapes are Luau escapes). @param {*} v */
@@ -355,6 +355,9 @@ export const wireReadLuau = (id) => fillLuau(SCRIPTS.wireRead, { KEY: wireKey(id
  * (up to the poll wait); answers its value.
  * @param {{set?: string, want?: string}} o
  */
+/** Server Luau: how many players a multi-client test's server has connected (joinCheck). */
+export const playersLuau = () => SCRIPTS.players;
+
 export const wireStateLuau = ({ set, want }) => fillLuau(SCRIPTS.wireState, {
   STATE_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_WIRE_STATE_ATTRIBUTE), SET: set ? str(set) : 'nil', WANT: want ? str(want) : 'nil',
   WAIT_SECONDS: PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS, POLL_SECONDS: PLAYTESTS_SCRIPTED_RESULT_POLL_SECONDS,

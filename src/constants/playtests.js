@@ -396,6 +396,18 @@ export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS = 3_000;
 export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES = 2;
 
 /**
+ * Why a multi-client test failed when every one of its Studios ran but its server had fewer players than the test's
+ * after PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS ({connected} of {clients}, {seconds}). Never tried again
+ * (PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES is for players whose Studios never started).
+ *
+ * Why: run_5d159e76 (2026-12-08): ActionsTwoPlayers' two player Studios opened in Edit and never joined; the join
+ *   check counted the running Studios, called them joined, and the test failed 120 s later as "0 of 2 clients had the
+ *   PlayTest harness ready". Orchestrator: count connected clients, report this, add no retry.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_CLIENTS_NEVER_CONNECTED_TEXT = "{connected} of {clients} test players connected to the test's server {seconds} s after it started: the others' Studios opened but never connected (opened in Edit)";
+
+/**
  * How many runs needing one copy slot may go ahead of a multi-client run at the front of the line, into slots that
  * would otherwise sit free while it waits for all the slots it needs (its server and players, clients + 1). After that the
  * line drains for it: nobody else starts until it fits.

@@ -28,7 +28,7 @@ import {
 } from '../src/features/scripted/harness.js';
 import { parseOverrides, resolveModule } from '../src/features/scripted/overrides.js';
 import {
-  PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_NOT_RUN_TEXT,
+  PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_NOT_RUN_TEXT, PLAYTESTS_SCRIPTED_CLIENTS_NEVER_CONNECTED_TEXT,
   PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_WARM_MAX_RUNS,
   PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, 
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS,
@@ -118,6 +118,7 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
   const forward = async (name, args, o) => {
     const { target_studio_id: target, code = '', datamodel_type: dm } = args;
     const kind = name !== 'execute_luau' ? name
+      : code.includes('PLAYERS_CONNECTED') ? 'players'
       : code.includes('OVERRIDES_ERROR') ? 'overrides'
       : code.includes('ExecuteMultiplayerTestAsync') ? 'multiStart'
       : code.includes('ServerStatsItem') ? 'wireSample'
@@ -181,6 +182,8 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
         const sides = ['Server', ...Array.from({ length: Clients }, (_, i) => `Client ${i + 1}`)];
         return text(JSON.stringify({ Ok: true, Seconds: 4, Clients, Cases: Names.flatMap((n) => sides.map((side) => ({ Suite: n, Case: 'sees the other player', Status: 'pass', Seconds: 1, Side: side, Clients }))), Errors: ['Client 2: oops'] }));
       }
+      // The test's server: every player connected (any number at least the test's).
+      case 'players': return text(String(MAX_CLIENTS));
       case 'multiClean': return text('CLEAN 2');
       case 'video_capture': return text(args.is_start ? 'recording' : 'stopped {"artifacts":{"video":"C:/clips/a.mp4"}}');
       default: return text(`unexpected ${kind}`, true);
@@ -1452,6 +1455,52 @@ test('a multi-client test whose players join is never ended early', async () => 
   assert.ok(!s.calls.some((c) => c.tool === 'stopPlayChildren'));
   assert.ok(!s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS'));
   assert.ok(!s.sleeps.includes(PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS), 'its server and players were up at the first look');
+});
+
+// run_5d159e76 (2026-12-08): ActionsTwoPlayers' two player Studios opened in Edit and never joined; three Studios
+// ran, so the join check called the test joined and it failed 120 s later as "0 of 2 clients had the harness ready".
+function connectSetup(answers) {
+  const { projects } = duelProject(tmp());
+  let t = Date.parse('2026-12-08T07:27:19Z');
+  const ended = '{"Ok":false,"Cases":[{"Suite":"(harness)","Case":"(run)","Side":"Server","Status":"fail","Message":"the multiplayer test ended without a report"}]}';
+  const looks = [];
+  const s = setup({
+    projects, now: () => t,
+    // The copy's test: its server and two players, as the Studio list shows them (their Studios run either way).
+    sessions: (id) => (id === 'agent:copy1' ? [{ target_studio_id: 'agent:srv1', role: 'server' }, { target_studio_id: 'agent:cl1', role: 'client' }, { target_studio_id: 'agent:cl2', role: 'client' }] : []),
+    studio: (kind, target) => {
+      if (kind === 'players') { looks.push(target); t += PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS; return answers(looks.length); }
+      // Its Studios were ended: the test ends with no report.
+      if (kind === 'multiPoll' && s.calls.some((c) => c.tool === 'stopPlayChildren')) return ended;
+      return undefined;
+    },
+  });
+  return { s, looks };
+}
+
+test('a multi-client test whose player Studios run but never connect to its server fails as never connected, at the join limit, with no second try', async () => {
+  const c = connectSetup(() => '0');
+  const { value } = await c.s.run({ project: 'Game', suites: ['Duel'], unit: false });
+  assert.equal(value.ok, false);
+  assert.equal(c.s.calls.filter((x) => x.tool === 'multiStart').length, 1, 'never started again');
+  assert.ok(c.looks.every((target) => target === 'agent:srv1'), 'the test\'s server was asked');
+  const text = fill(PLAYTESTS_SCRIPTED_CLIENTS_NEVER_CONNECTED_TEXT, { connected: 0, clients: 2, seconds: PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS });
+  assert.equal(value.suites.failures[0].line, `FAIL (harness) > (join) [Server] (?s): ${text}`);
+  const join = c.s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS');
+  assert.deepEqual(join.map((e) => [e.action, e.detail.connected]), [['skip', 0]]);
+  assert.match(join[0].summary, /opened but never connected \(opened in Edit\); ended it, so its slots are free$/);
+  assert.equal(c.s.calls.filter((x) => x.tool === 'stopPlayChildren').length >= 1, true, 'its Studios ended');
+  assert.deepEqual(c.s.closed, ['agent:copy1']);
+  assert.equal(c.s.feature.summary().running, 0, 'every slot back');
+});
+
+test('a multi-client test whose players connect a few looks after their Studios start runs as usual', async () => {
+  const c = connectSetup((n) => (n < 3 ? String(n - 1) : '2'));
+  const { value } = await c.s.run({ project: 'Game', suites: ['Duel'], unit: false });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.equal(c.looks.length, 3);
+  assert.ok(!c.s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS'));
+  assert.equal(c.s.calls.filter((x) => x.tool === 'multiStart').length, 1);
 });
 
 // 2026-12-03 09:20Z: a two-player test's player Studio on the MacBook crashed 3 s after it started (the Play-start
