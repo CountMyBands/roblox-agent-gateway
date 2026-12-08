@@ -446,7 +446,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   // couple of minutes, and a check that only counted Studio processes let
   // every agent asking in that time through (11 copies on a 4-copy budget,
   // 2026-12-04). Picks run one at a time, so two can't take the last slot.
-  /** @type {Set<{machine: string, file: string|null, extra?: number, scripted?: boolean}>} copies picked but not yet launched; file once delivered; extra: its server and players to come (Room.weight - 1); scripted: run_playtest's */
+  /** @type {Set<{machine: string, file: string|null, extra?: number, scripted?: boolean, purpose?: string|null, project?: string, placeId?: string, openedAt?: string}>} copies picked but not yet launched; file once delivered; extra: its server and players to come (Room.weight - 1); scripted: run_playtest's; purpose, project, placeId, openedAt: what beingMade lists */
   const starting = new Set();
   /** @type {Map<string, {machine: string, extra: number}>} open copies holding room for the server and players their test will start (Room.weight) */
   const reserved = new Map();
@@ -698,6 +698,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       if ('refusal' in picked) return picked.refusal;
       callCtx.room?.onClaimed?.();
       const { slot } = picked;
+      // What it is for, so Devices lists it while it is still being made (beingMade): "N of M" counts it from here.
+      Object.assign(slot, { purpose, project: project.name, openedAt: new Date(now()).toISOString() });
       try {
         const made = await make({ args, purpose, hub, project, machine: picked.machine, reach: picked.reach, slot, waited: picked.waited, onLaunched: callCtx.room?.onLaunched, scripted: Boolean(callCtx.room) });
         // Its server and players keep their room once the copy is open (reserve), with no moment between where a pick could take it.
@@ -757,6 +759,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       }
     }
 
+    if (slot && placeId) Object.assign(slot, { placeId: String(placeId) });
     const started = now();
     /** @type {{target_studio_id?: string, status: string, error?: string}[]|null} */
     let saved = null;
@@ -1189,6 +1192,17 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     return out.sort((a, b) => a.openedAt.localeCompare(b.openedAt));
   }
 
+  /**
+   * Copies picked a machine but not built and delivered yet (no file, so not on list()): openCount counts them, so
+   * Devices lists them too, each as a 'starting' copy with no window or file, or its "N of M" says more than it shows
+   * (the user asked why a full machine showed one row fewer than its count).
+   * @returns {ListedCopy[]}
+   */
+  const beingMade = () => [...starting].filter((s) => !s.file).map((s) => {
+    const at = s.openedAt ?? new Date(now()).toISOString();
+    return { target: '', machine: s.machine, file: '', placeId: s.placeId, project: s.project, purpose: s.purpose ?? null, kind: /** @type {const} */ ('test'), openedAt: at, lastUsedAt: at, state: /** @type {const} */ ('starting') };
+  });
+
   /** One copy by its window, or null. @param {string} targetStudioId */
   const byTarget = (targetStudioId) => list().find((c) => c.target === targetStudioId) ?? null;
 
@@ -1255,7 +1269,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   }
 
   return {
-    open, build, saveLatest, placeState, testCopyOf, closeCopy, windowGone, touch, notePlaytest, closeIdle, sweep, list, byTarget, openCount, downloadPlace: download,
+    open, build, saveLatest, placeState, testCopyOf, closeCopy, windowGone, touch, notePlaytest, closeIdle, sweep, list, beingMade, byTarget, openCount,downloadPlace: download,
     playChildren, stopPlayChildren, playtestMachines, reserve,
     /** Everyone waiting for room looks again now (an update started: run_playtest's waits may end). */
     wakeWaiters: wake,

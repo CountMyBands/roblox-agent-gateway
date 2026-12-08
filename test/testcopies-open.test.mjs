@@ -456,6 +456,23 @@ test('copies being built or launched count against the limit, so agents asking t
   assert.equal(s.hosts.get('agent').launches.length, 2, 'only two Studios were launched');
 });
 
+test('a copy still being made (no file yet) is listed by beingMade with its purpose, so Devices shows every copy "N of M" counts (the user 2026-12-08)', async () => {
+  let release = () => {};
+  const gate = new Promise((r) => { release = r; });
+  const roblox = fakeRoblox();
+  const s = await setup({ deps: { fetch: async (url, init) => { if (String(url).startsWith('https://cdn.test/')) await gate; return roblox.fetch(url, init); } } });
+  const opening = s.open({ project: 'harbor', purpose: 'Late-strike check' });
+  for (let i = 0; i < 200 && !s.tc.copies.beingMade().length; i++) await new Promise((r) => setImmediate(r));
+  const [made] = s.tc.copies.beingMade();
+  assert.ok(made, 'listed while it downloads');
+  assert.deepEqual([made.machine, made.target, made.file, made.purpose, made.project, made.placeId, made.state, made.kind], ['agent', '', '', 'Late-strike check', 'Hollow Game', '555', 'starting', 'test']);
+  assert.equal(s.tc.copies.openCount('agent', { kind: 'test' }), 1, 'the count it matches');
+  assert.equal(s.tc.copies.list().length, 0, 'not on the registry list yet');
+  release();
+  assert.equal((await opening).ok, true);
+  assert.deepEqual(s.tc.copies.beingMade(), [], 'gone once it has a file');
+});
+
 test("a multi-client test's server and clients take room as copies (TEST_COPIES_COUNT_PLAY_PROCESSES); its copy finds and ends them, and closing the copy ends them first (STUDIO_CLOSE_ENDS_PLAY_CHILDREN)", async () => {
   const s = await setup(CAP(4));
   const host = s.hosts.get('agent');
