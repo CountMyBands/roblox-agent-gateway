@@ -138,7 +138,7 @@ export const ACCOUNTS_SECRETS_NEVER_SHOWN = true;
 /**
  * Agents may add an Open Cloud key with set_key (the key goes in, never comes back out).
  *
- * Why: the user 2026-12-07 (onboarding Q3, answer A): an agent doing the setup can add the key the person gives it. The key is input only: no tool result, Activity line or page shows it (ACCOUNTS_SECRETS_NEVER_SHOWN); each add is an Activity line naming set_key, and the key shows on the Keys page like any other. Off: set_key refuses and only the Keys page adds keys.
+ * Why: The user 2026-12-07 (onboarding Q3, answer A): an agent doing the setup can add the key the person gives it. The key is input only: no tool result, Activity line or page shows it (ACCOUNTS_SECRETS_NEVER_SHOWN); each add is an Activity line naming set_key, and the key shows on the Keys page like any other. Off: set_key refuses and only the Keys page adds keys.
  * v2: none (v2 had no key tool)
  * Safety rail: protects the Roblox account.
  */
