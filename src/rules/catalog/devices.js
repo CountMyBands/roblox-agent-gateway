@@ -1,7 +1,8 @@
 // @ts-check
 // Paired devices: whether devices may reach the hub over the LAN or the
-// tailnet, and which machines may approve uploads. The device port, pairing,
-// system info and device updates are fixed in src/constants/devices.js.
+// tailnet, which machines may approve uploads, and whether a device's app
+// installs updates by itself. The device port, pairing, system info and how
+// updates are checked are fixed in src/constants/devices.js.
 import { defineRule, t } from '../define.js';
 
 const group = 'devices';
@@ -28,5 +29,14 @@ export default [
     why: 'On: this machine can approve or decline every upload. Off: its dashboard is view-only. Only the hub can change this.',
     learnedFrom: { date: '2026-12-04', ref: "The user: 'If the device has permission to approve uploads it can approve all uploads.'" },
     appliesTo: [...views, 'Uploads'], v2: 'lib/devices.js:112,125 (canApprove, uncommitted); lib/request-guard.js:98',
+  }),
+  // Read by the desktop app (app/shell.js, its own switches) for its own machine, at each update check.
+  defineRule({
+    id: 'devices.updates.autoInstall', title: 'Install app updates by itself', group,
+    type: t.switch(), default: true, scopes: ['global', 'machine'], level: 'advanced',
+    why: "A paired machine's app downloads, checks and installs the hub's version when the hub moves on, then restarts by itself. Off: its tray says an update is ready, and it installs when someone picks it there. An app on another version than the hub may stop working with it.",
+    learnedFrom: { date: '2026-12-08', ref: 'was the constant DEVICES_UPDATES_AUTO_INSTALL (a setting until 2026-12-04); the user 2026-12-08: a setting again' },
+    applies: 'immediately',
+    appliesTo: ['Devices', 'Updates', 'Tray'], v2: 'electron/updater.cjs:118-162 (devices.updates.autoInstall)',
   }),
 ];

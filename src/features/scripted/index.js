@@ -44,7 +44,7 @@ import {
   PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY, PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY, PLAYTESTS_SCRIPTED_ASSET_AUDIO_PATTERN, PLAYTESTS_SCRIPTED_UNITS_WITH_ALL_SUITES,
   PLAYTESTS_SCRIPTED_ASYNC_DEFAULT, PLAYTESTS_SCRIPTED_COLLECT_TEXT, PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_MS,
   PLAYTESTS_SCRIPTED_ESTIMATE_DEFAULT_SECONDS, PLAYTESTS_SCRIPTED_ESTIMATE_SAMPLES, PLAYTESTS_SCRIPTED_WAIT_FOR_ROOM,
-  PLAYTESTS_SCRIPTED_KEEP_WARM_MS, PLAYTESTS_SCRIPTED_WARM_MAX_RUNS, PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY,
+  PLAYTESTS_SCRIPTED_WARM_MAX_RUNS, PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY,
   PLAYTESTS_SCRIPTED_WARM_HANDOFF, PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED, PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS,
   PLAYTESTS_SCRIPTED_OPEN_CHAIN_UNTIL_LAUNCHED, PLAYTESTS_SCRIPTED_PACKED_TEXT,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS,
@@ -211,7 +211,7 @@ export function createFeature(ctx) {
   const call = async (name, args) => answer(await forward(name, args));
   /** @param {string} target @param {string} code @param {'Edit'|'Server'|'Client'} datamodel @param {number} timeoutMs */
   const luau = async (target, code, datamodel, timeoutMs) => {
-    // The run's own calls are use of its copy: the test copies' idle sweep (TEST_COPIES_IDLE_CLOSE_MINUTES) closed a
+    // The run's own calls are use of its copy: the test copies' idle sweep (testCopies.idleCloseMinutes) closed a
     // multi-client copy mid-run, "unused for 10 min", while its polls went on, as nothing held Play there (2026-12-06).
     const touch = () => deps.testCopies?.copies?.touch?.(target);
     touch();
@@ -812,7 +812,7 @@ export function createFeature(ctx) {
   /** @param {string} target @param {string} label @param {string} [why] why it closes (default: the run is done with it and does not keep it) */
   async function closeCopy(target, label, why) {
     activity.decide({
-      constant: 'playtests.PLAYTESTS_SCRIPTED_KEEP_WARM_MS', action: 'close', machine: machineOf(target), studio: target,
+      rule: 'playtests.scripted.keepWarmMinutes', action: 'close', machine: machineOf(target), studio: target,
       summary: `Closing ${target}: ${why ?? `${label} is done with it`}`, detail: { label },
     });
     const failed = await tryClose(target);
@@ -878,7 +878,7 @@ export function createFeature(ctx) {
   }
 
   // ------------------------------------------------------------ warm copies
-  // A run's copy may stay open for the next run of the same game (PLAYTESTS_SCRIPTED_KEEP_WARM_MS). It keeps its
+  // A run's copy may stay open for the next run of the same game (playtests.scripted.keepWarmMinutes). It keeps its
   // scripted slot and its place under the Mac's cap, and is reused only when a fresh copy would hold the very same
   // place (PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY). It is closed after that long unused, at once when anyone is
   // waiting in line (makeRoom), when an update is waiting, or after PLAYTESTS_SCRIPTED_WARM_MAX_RUNS runs. With a line,
@@ -891,6 +891,8 @@ export function createFeature(ctx) {
   /** The emulated device a copy was left on: only a run asking for the same one may reuse it. @param {string} [device] @param {string} [orientation] */
   const setupOf = (device, orientation) => `${device ?? ''}|${orientation ?? ''}`;
   const someoneWaits = () => slotQueue.length > 0 || openQueue.length > 0 || roomWaiting() > 0;
+  /** How long a finished run's copy is kept warm, read on each use (playtests.scripted.keepWarmMinutes); 0: never kept. */
+  const keepWarmMs = () => Math.max(0, Number(ctx.rules.get('playtests.scripted.keepWarmMinutes')) || 0) * MINUTE;
 
   /** Closes a warm copy and frees its slot. @param {Warm} entry @param {string} why */
   async function closeWarm(entry, why) {
@@ -928,13 +930,14 @@ export function createFeature(ctx) {
     /** @type {Warm} */
     const entry = { ...o, since: now(), timer: null };
     warm.push(entry);
-    entry.timer = setTimeout(() => { void closeWarm(entry, `kept warm ${Math.round(PLAYTESTS_SCRIPTED_KEEP_WARM_MS / SECOND)} s and no run of ${o.name} came`); }, PLAYTESTS_SCRIPTED_KEEP_WARM_MS);
+    const keepMs = keepWarmMs();
+    entry.timer = setTimeout(() => { void closeWarm(entry, `kept warm ${Math.round(keepMs / SECOND)} s and no run of ${o.name} came`); }, keepMs);
     entry.timer.unref?.();
-    // Its idle clock restarts now, so the test copies' sweep (TEST_COPIES_IDLE_CLOSE_MINUTES) leaves it to this timer.
+    // Its idle clock restarts now, so the test copies' sweep (testCopies.idleCloseMinutes) leaves it to this timer.
     need('testCopies').copies.touch?.(o.target);
     activity.decide({
-      constant: 'playtests.PLAYTESTS_SCRIPTED_KEEP_WARM_MS', action: 'other', machine: machineOf(o.target), studio: o.target,
-      summary: `Kept ${o.target} open for the next run of ${o.name}, up to ${Math.round(PLAYTESTS_SCRIPTED_KEEP_WARM_MS / SECOND)} s (run ${o.runs} of at most ${PLAYTESTS_SCRIPTED_WARM_MAX_RUNS})`, detail: { project: o.project, runs: o.runs },
+      rule: 'playtests.scripted.keepWarmMinutes', action: 'other', machine: machineOf(o.target), studio: o.target,
+      summary: `Kept ${o.target} open for the next run of ${o.name}, up to ${Math.round(keepMs / SECOND)} s (run ${o.runs} of at most ${PLAYTESTS_SCRIPTED_WARM_MAX_RUNS})`, detail: { project: o.project, runs: o.runs },
     });
   }
   /**
@@ -942,7 +945,7 @@ export function createFeature(ctx) {
    * @param {{sha256: string|null, runs: number, out: Record<string, *>}} o @returns {string|null}
    */
   function warmRefusal({ sha256, runs, out }) {
-    if (!(PLAYTESTS_SCRIPTED_KEEP_WARM_MS > 0)) return 'warm copies are off';
+    if (!(keepWarmMs() > 0)) return 'warm copies are off';
     if (stopping) return 'the gateway is stopping';
     if (out.error) return 'the run broke';
     if (out.playNotStopped) return 'Play could not be stopped in it';
@@ -1232,7 +1235,7 @@ export function createFeature(ctx) {
     // A warm copy of this game brings its slot along; otherwise the run waits in line for one.
     // A run of the same game may hand its copy over while this one waits (PLAYTESTS_SCRIPTED_WARM_HANDOFF).
     // A multi-client copy needs all its slots at once, more than a warm copy brings: it takes a fresh one.
-    let reuse = PLAYTESTS_SCRIPTED_KEEP_WARM_MS > 0 && weight === 1 ? takeWarm(project.id, setup, avoid) : null;
+    let reuse = keepWarmMs() > 0 && weight === 1 ? takeWarm(project.id, setup, avoid) : null;
     // In line, the run is named with its id: many runs of one game wait at once, and the line's decisions (holds,
     // runs let ahead, hand-offs) must say which one moved.
     const who = callCtx.runId ? `${label} (${callCtx.runId})` : label;

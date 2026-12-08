@@ -204,7 +204,7 @@ export function createUserActions({ activity, studios, launcher, closer, restart
   async function restart(id) {
     if (testCopies()?.testCopyOf(id)) {
       // restart.js keeps the copy's file, so it reopens with its purpose and name; the user's click throws its edits away.
-      const r = await restarter.restart(id, { why: 'from the dashboard', discardUnsaved: true });
+      const r = await restarter.restart(id, { why: 'from the dashboard', discardUnsaved: true, userClick: true });
       const reason = r.reason === 'playtest' || r.reason === 'playing' ? STUDIO_USER_ACTION_TEXTS.restartPlaying : null;
       const message = r.ok ? say(STUDIO_USER_ACTION_TEXTS.restarted, id)
         : say(reason ?? STUDIO_USER_ACTION_TEXTS.restartFailed, id, { error: r.reason === 'no_process' ? STUDIO_USER_ACTION_TEXTS.noProcess : r.error || r.reason || 'it could not be restarted' });
@@ -230,10 +230,11 @@ export function createUserActions({ activity, studios, launcher, closer, restart
       record(id, message, false, closed.technical);
       return { ok: false, error: message, ...(closed.technical ? { technical: closed.technical } : {}) };
     }
-    // The normal launch path: the gap between launches, sign-in checks and warm-up all hold. Its connection is not
-    // waited for, and the click is answered after STUDIO_USER_RESTART_ANSWER_MS at most: Devices shows the reopen.
+    // The normal launch path: the gap between launches, sign-in checks and warm-up all hold, but never the relaunch
+    // cooldown (the user's own click, userClick). Its connection is not waited for, and the click is answered after
+    // STUDIO_USER_RESTART_ANSWER_MS at most: Devices shows the reopen.
     reopening.set(id, { id, machine, name: named.get(id) ?? nameOf(id), key: reopenKey(machine, place), place, since: now(), error: null, failedAt: null });
-    const opening = launcher.open({ machine, ...place, wait_seconds: 0 }, { byUser: !agentsWindow }).then((again) => {
+    const opening = launcher.open({ machine, ...place, wait_seconds: 0 }, { byUser: !agentsWindow, userClick: true }).then((again) => {
       const ok = Boolean(again.ok) || again.status === 'starting';
       if (ok && held.length) carryOnReopen({ fromId: id, machine, place, held, targetStudioId: /** @type {*} */ (again).target_studio_id ?? null });
       if (!ok) reopenFailed(id, String(again.message ?? again.status ?? 'it could not be opened'));

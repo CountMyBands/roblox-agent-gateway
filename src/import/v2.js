@@ -56,6 +56,7 @@ const isObject = (/** @type {*} */ v) => Boolean(v) && typeof v === 'object' && 
 const same = (/** @type {*} */ a, /** @type {*} */ b) => JSON.stringify(a) === JSON.stringify(b);
 const on = (/** @type {*} */ v) => v !== false; // v2 reads these switches as "on unless false"
 const BYTES_PER_MB = 1024 * 1024; // not-a-rule: unit conversion
+const MS_PER_MINUTE = 60 * 1000; // not-a-rule: unit conversion
 
 /**
  * A mapping entry for one v2 key. A target is a rule id, or 'area.NAME' for a
@@ -85,7 +86,7 @@ const OPEN_PLACE = {
   connectTimeoutMs: 'launches.STUDIO_LAUNCH_CONNECT_TIMEOUT_MS',
   identifyTimeoutMs: 'launches.STUDIO_LAUNCH_IDENTIFY_TIMEOUT_MS',
   identifyPollMs: 'launches.STUDIO_LAUNCH_IDENTIFY_POLL_MS',
-  relaunchCooldownMs: 'launches.STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS',
+  relaunchCooldownMs: { rules: 'studio.launch.relaunchCooldownMinutes', convert: (ms) => (typeof ms === 'number' ? ms / MS_PER_MINUTE : ms), note: 'v2 relaunchCooldownMs, in minutes' },
   signInCheckAfterMs: 'signIn.SIGN_IN_AFTER_LAUNCH_CHECK_MS',
   signInCheckEveryMs: 'signIn.SIGN_IN_AFTER_LAUNCH_CHECK_EVERY_MS',
   launchGapMs: 'studio.launch.gapMs',
@@ -127,7 +128,7 @@ const HEALTH = {
 const TEST_COPIES = {
   keep: 'testCopies.TEST_COPIES_KEEP_ON_HUB',
   reuseSnapshotSeconds: 'testCopies.TEST_COPIES_REUSE_SNAPSHOT_SECONDS',
-  idleCloseMinutes: 'testCopies.TEST_COPIES_IDLE_CLOSE_MINUTES',
+  idleCloseMinutes: 'testCopies.idleCloseMinutes',
   strayCloseMinutes: 'testCopies.TEST_COPIES_STRAY_CLOSE_MINUTES',
   orphanMinAgeMinutes: 'testCopies.TEST_COPIES_STRAY_MIN_AGE_MINUTES',
   unresponsiveCloseMinutes: 'testCopies.TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES',
@@ -209,7 +210,7 @@ const INSERT = {
 /** @type {Table} */
 const ASSETS = {
   approvalWaitMs: 'uploads.UPLOADS_APPROVAL_WAIT_MS',
-  requestTtlHours: 'uploads.UPLOADS_APPROVAL_TTL_HOURS',
+  requestTtlHours: 'uploads.approvalExpiryHours',
   maxHistory: 'uploads.UPLOADS_HISTORY_MAX_ITEMS',
   uploadsLocked: 'uploads.locked',
   bleedImages: 'uploads.UPLOADS_IMAGES_BLEED_ALPHA',

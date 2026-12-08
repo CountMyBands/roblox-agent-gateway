@@ -736,18 +736,6 @@ export const TEST_COPIES_SAVE_ONLY_STATUSES = Object.freeze(['idle', 'busy']);
  */
 export const TEST_COPIES_DOWNLOAD_ACCOUNT = 'activeUploadAccount';
 
-/**
- * Close a copy left unused for (min).
- *
- * Why: Agents forget to close copies; one no tool has touched for this long is closed and its file deleted (0 never).
- * Same for everyone: a copy nobody touched for 10 min is forgotten, and everyone wants it closed.
- * v2: lib/test-copies.js:38,441-449
- * Learned from: e95f30d
- * Applies to: open_test_copy, run_playtest
- * Was the rule testCopies.idleCloseMinutes (a setting until 2026-12-04).
- */
-export const TEST_COPIES_IDLE_CLOSE_MINUTES = 10;
-
 // ---------------------------------------------------------------- room on a machine (testCopies.maxPerMachine)
 
 /**

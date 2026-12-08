@@ -85,11 +85,11 @@ test('Sync order (rojo.syncOrder, a setting so no machine is named in code): Rul
 
 test("Alex's annotation (2026-12-04): All machines holds Tools and the timings, machine pages go Permissions, Playtests, Rojo, Tools, Studio timings; Screening above an Approval table by asset type", () => {
   assert.deepEqual(Object.keys(S.PAGES), ['general', 'agents', 'uploads', 'rojo', 'network', 'storage', 'updates', 'all'], 'no Studio page: its timings are on All machines');
-  assert.deepEqual(S.PAGES.all.sections.map((s) => s.title), ['Playtests', 'Tools', 'Studio timings', 'Studio updates', 'Notifications'], 'Agents may start Play is the start_stop_play switch under Tools (Alex, Q1: remove it)');
+  assert.deepEqual(S.PAGES.all.sections.map((s) => s.title), ['Playtests', 'Tools', 'Studio timings', 'Studio windows', 'Studio updates', 'Notifications', 'App'], 'Agents may start Play is the start_stop_play switch under Tools (Alex, Q1: remove it)');
   assert.ok(!S.PAGES.agents.sections.some((s) => s.rows.includes('@tools') || s.rows.includes('playtests.agentPlay')), 'Agents no longer holds Tools or Agents may start Play');
-  assert.deepEqual(S.MACHINE_SECTIONS.map((s) => s.title), ['Connection', 'Permissions', 'Playtests', 'Rojo', 'Tools', 'Studio timings', 'Studio updates', 'Notifications']);
-  assert.deepEqual(S.PAGES.uploads.sections.map((s) => s.title), ['Screening', 'Approval']);
-  assert.deepEqual(S.PAGES.uploads.sections[1].rows, ['uploads.locked', '@approval']);
+  assert.deepEqual(S.MACHINE_SECTIONS.map((s) => s.title), ['Connection', 'Permissions', 'Playtests', 'Rojo', 'Tools', 'Studio timings', 'Studio updates', 'Notifications', 'App']);
+  assert.deepEqual(S.PAGES.uploads.sections.map((s) => s.title), ['Screening', 'Approval', 'New on Roblox']);
+  assert.deepEqual(S.PAGES.uploads.sections[1].rows, ['uploads.locked', '@approval', 'uploads.approvalExpiryHours']);
   assert.deepEqual(S.APPROVAL_TYPES.map((t) => [t.title, t.screened]), [
     ['Images', true], ['Badge, pass & product icons', true], ['Audio', false],
     ['Meshes', false], ['Models', false], ['Animations', false], ['Pass & product edits', false],
@@ -98,6 +98,22 @@ test("Alex's annotation (2026-12-04): All machines holds Tools and the timings, 
   const placed = S.placeRules(defs.map((d) => ({ id: d.id, scopes: [...d.scopes] })));
   for (const t of S.APPROVAL_TYPES) assert.equal(placed.global.get(t.rule), 'uploads');
   assert.equal(placed.global.get('tools.disabled'), 'all');
+});
+
+test('the settings made visible 2026-12-08 sit where a user would look: uploads on Uploads, launches and copies under All machines and each machine, the app beside Notifications', () => {
+  const placed = S.placeRules(defs.map((d) => ({ id: d.id, scopes: [...d.scopes] })));
+  const section = (/** @type {*[]} */ sections, /** @type {string} */ id) => sections.find((s) => s.rows.includes(id))?.title;
+  assert.deepEqual(['uploads.approvalExpiryHours', 'uploads.monetization.createOnSale', 'uploads.badges.createActive', 'uploads.attribution', 'uploads.altKey.grantUse'].map((id) => [placed.global.get(id), section(S.PAGES.uploads.sections, id)]),
+    [['uploads', 'Approval'], ['uploads', 'New on Roblox'], ['uploads', 'New on Roblox'], ['uploads', 'New on Roblox'], ['uploads', 'New on Roblox']]);
+  assert.deepEqual([placed.global.get('playtests.scripted.keepWarmMinutes'), section(S.PAGES.agents.sections, 'playtests.scripted.keepWarmMinutes')], ['agents', 'Release checks']);
+  for (const [id, title] of [['testCopies.idleCloseMinutes', 'Playtests'], ['studio.launch.relaunchCooldownMinutes', 'Studio timings'], ['app.window.quitWhenClosed', 'App'], ['devices.updates.autoInstall', 'App']]) {
+    assert.equal(placed.global.get(id), 'all', `${id} under All machines`);
+    assert.equal(section(S.PAGES.all.sections, id), title);
+    assert.equal(section(S.MACHINE_SECTIONS, id), title, `${id} on each machine's page too`);
+    assert.deepEqual([...defs.find((d) => d.id === id).scopes], ['global', 'machine']);
+  }
+  assert.equal(section(S.PAGES.all.sections, 'studio.launch.closeStartPage'), 'Studio windows');
+  for (const id of ['uploads.attribution', 'uploads.altKey.grantUse']) assert.equal(defs.find((d) => d.id === id).safetyRail, true, `${id}: agents can't change it`);
 });
 
 test("Approval's two lists (Alex, 2026-12-05): where a type sits is its switch; flagged images pinned on Waits while any screened type goes up", () => {

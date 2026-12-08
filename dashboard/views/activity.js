@@ -48,6 +48,7 @@ export function formatValue(value, id = '') {
     if (/Ms$/.test(id)) return `${Math.round(value / 100) / 10} s`;
     if (/Seconds$/.test(id)) return `${value} s`;
     if (/Minutes$/.test(id)) return `${value} min`;
+    if (/Hours$/.test(id)) return `${value} h`;
     if (/Days$/.test(id)) return `${value} d`;
     return String(value);
   }

@@ -34,10 +34,11 @@ import { processesShown, sameFile, withLogPlaces } from '../../machines/placeHos
 export function createRestarter({ activity, studios, launcher, hostFor, guard, testCopies, playtestHolder = () => null }) {
   /**
    * @param {string} id the window's target_studio_id
-   * @param {{stillIdle?: () => boolean, why?: string, discardUnsaved?: boolean}} [o] discardUnsaved: the user asked (the dashboard's Restart), so unsaved edits do not stop it
+   * @param {{stillIdle?: () => boolean, why?: string, discardUnsaved?: boolean, userClick?: boolean}} [o] discardUnsaved: the user asked (the dashboard's Restart), so unsaved edits do not stop it;
+   *   userClick: the user's own Restart click, so the reopen is never held by the relaunch cooldown
    * @returns {Promise<RestartResult>}
    */
-  async function restart(id, { stillIdle = () => true, why = '', discardUnsaved = false } = {}) {
+  async function restart(id, { stillIdle = () => true, why = '', discardUnsaved = false, userClick = false } = {}) {
     const machine = id.includes(':') ? id.slice(0, id.indexOf(':')) : '';
     if (!machine) return { ok: false, reason: 'bad_target', error: `not a target_studio_id: '${id}'` };
     if (guard.blocked('close', { machine, studio: id, summary: `Did not restart ${id}: observe mode` })) return { ok: false, reason: 'observe_mode' };
@@ -83,7 +84,7 @@ export function createRestarter({ activity, studios, launcher, hostFor, guard, t
     activity.event({ type: 'close-studio', machine, studio: id, message: `restarted ${copy ? 'test copy' : 'window'} pid ${proc.pid}${why ? ` ${why}` : ''}; reopening it` });
     // The same place or copy, not waited for: it connects in the background like any launch.
     const args = place.file ? { machine, file: place.file, wait_seconds: 0 } : { machine, place_id: place.place_id, ...(place.universe_id ? { universe_id: place.universe_id } : {}), wait_seconds: 0 };
-    const again = await launcher.open(args, { testCopy: Boolean(copy) || Boolean(opened.testCopy) });
+    const again = await launcher.open(args, { testCopy: Boolean(copy) || Boolean(opened.testCopy), ...(userClick ? { userClick: true } : {}) });
     if (!again.ok) return { ok: false, reason: 'reopen_failed', error: String(again.message ?? again.status ?? 'reopen failed') };
     return { ok: true, restarted: true, status: String(again.status ?? ''), target_studio_id: /** @type {*} */ (again).target_studio_id ?? null };
   }

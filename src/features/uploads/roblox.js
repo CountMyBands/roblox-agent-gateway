@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { mimeFor } from './media.js';
 import {
-  UPLOADS_BADGES_CREATE_ACTIVE, UPLOADS_MONETIZATION_CREATE_ON_SALE, UPLOADS_MONETIZATION_EXISTING_NAME_LOOKUP,
+  UPLOADS_MONETIZATION_EXISTING_NAME_LOOKUP,
   UPLOADS_ALT_KEY_GRANT_URL, UPLOADS_ROBLOX_BADGE_ICON_TIMEOUT_MS, UPLOADS_ROBLOX_CALL_TIMEOUT_MS, UPLOADS_ROBLOX_CSRF_RETRIES, UPLOADS_ROBLOX_CSRF_TIMEOUT_MS,
   UPLOADS_ROBLOX_ERROR_DETAIL_CHARS, UPLOADS_ROBLOX_GAME_ICON_SIZE, UPLOADS_ROBLOX_HEADSHOT_CACHE_MS, UPLOADS_ROBLOX_HEADSHOT_RETRY_MS,
   UPLOADS_ROBLOX_HEADSHOT_SIZE, UPLOADS_ROBLOX_ICON_ERROR_DETAIL_CHARS, UPLOADS_ROBLOX_LOOKUP_TIMEOUT_MS, UPLOADS_ROBLOX_POLL_MS,
@@ -137,12 +137,15 @@ export function createRobloxClient({ fetch: doFetch = globalThis.fetch, sleep = 
     return pollOperation(apiKey, started.path, { onTick });
   }
 
-  /** @param {string} url @param {string} idField @param {{apiKey: string, name: string, description: string, price: number, iconPath?: string, iconContent?: Buffer}} o */
-  async function createMonetization(url, idField, { apiKey, name, description, price, iconPath, iconContent }) {
+  /**
+   * onSale: on sale at once (the caller passes uploads.monetization.createOnSale).
+   * @param {string} url @param {string} idField @param {{apiKey: string, name: string, description: string, price: number, onSale: boolean, iconPath?: string, iconContent?: Buffer}} o
+   */
+  async function createMonetization(url, idField, { apiKey, name, description, price, onSale, iconPath, iconContent }) {
     const { body, contentType } = multipart([
       { name: 'name', data: name },
       { name: 'description', data: description },
-      { name: 'isForSale', data: String(UPLOADS_MONETIZATION_CREATE_ON_SALE) },
+      { name: 'isForSale', data: String(onSale !== false) },
       { name: 'price', data: String(price) },
       ...(iconPath ? [{ name: 'file', filename: path.basename(iconPath), contentType: mimeFor(iconPath), data: iconContent }] : []),
     ]);
@@ -227,14 +230,14 @@ export function createRobloxClient({ fetch: doFetch = globalThis.fetch, sleep = 
 
     badgeQuota: (/** @type {*} */ universeId) => lookup(BADGE_QUOTA_URL(universeId)),
     badgeCreationPrice: () => lookup(BADGE_METADATA_URL).then((data) => data.badgeCreationPrice),
-    /** @param {{apiKey: string, universeId: *, name: string, description: string, paymentSource: number, expectedCost: number}} o */
-    async createBadge({ apiKey, universeId, name, description, paymentSource, expectedCost }) {
+    /** active: awardable at once (the caller passes uploads.badges.createActive). @param {{apiKey: string, universeId: *, name: string, description: string, paymentSource: number, expectedCost: number, active: boolean}} o */
+    async createBadge({ apiKey, universeId, name, description, paymentSource, expectedCost, active }) {
       const { body, contentType } = multipart([
         { name: 'name', data: name },
         { name: 'description', data: description },
         { name: 'paymentSourceType', data: String(paymentSource) },
         { name: 'expectedCost', data: String(expectedCost) },
-        { name: 'isActive', data: String(UPLOADS_BADGES_CREATE_ACTIVE) },
+        { name: 'isActive', data: String(active !== false) },
       ]);
       const result = await call(BADGE_CREATE_URL(universeId), { method: 'POST', headers: { 'x-api-key': apiKey, 'Content-Type': contentType, Accept: 'application/json' }, body });
       if (!result.id) throw new RobloxError(`No badge id in response: ${JSON.stringify(result)}`, OK, result);

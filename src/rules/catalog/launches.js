@@ -1,7 +1,8 @@
 // @ts-check
 // Opening Studio: the gap between launches on one machine, longer on a slow
-// PC. Never opening a place twice, the relaunch cooldown and the unsaved-edits
-// check on close_studio are fixed in src/constants/launches.js.
+// PC, how long agents wait to reopen a place that never connected, and whether
+// a Studio stuck on its Start Page is closed. Never opening a place twice and
+// the unsaved-edits check on close_studio are fixed in src/constants/launches.js.
 import { defineRule, t } from '../define.js';
 
 const group = 'launches';
@@ -16,5 +17,23 @@ export default [
     agentText: 'Waiting {remaining} s before this launch.',
     appliesTo: ['open_place', 'open_test_copy', 'run_playtest'],
     v2: 'lib/place-launcher.js:41-45, 383-388 (openPlace.launchGapMs)',
+  }),
+  defineRule({
+    id: 'studio.launch.relaunchCooldownMinutes', title: 'Wait before reopening a place that never connected', group,
+    type: t.duration('min', { min: 0, max: 1440 }), default: 10, scopes: ['global', 'machine'], level: 'advanced',
+    why: "A place whose launch never connected is not reopened by agents' open_place for this long, so agents tell the user instead of retrying in a loop. The user's own Open and Restart clicks never wait. 0 lets agents retry at once.",
+    learnedFrom: { date: '2026-12-08', ref: '72de798, 841c85e; was the constant STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS; the user 2026-12-08: a setting, and it never holds their own clicks' },
+    applies: 'immediately',
+    agentText: "The gateway launched {place} on '{machine}' {ago}s ago and it never connected ({why}). It will not launch it again for another {wait}s. Tell the user rather than retrying.",
+    appliesTo: ['open_place', 'open_test_copy'],
+    v2: 'lib/place-launcher.js:36, 361-364 (openPlace.relaunchCooldownMs)',
+  }),
+  defineRule({
+    id: 'studio.launch.closeStartPage', title: 'Close Studio stuck on the Start Page', group,
+    type: t.switch(), default: true, level: 'advanced',
+    why: 'A Studio an agent opened that comes up on its Start Page within a minute of launching, with no place loaded, is closed, so it does not sit holding memory. Off: it stays open until someone closes it. Test copies and windows the user opened are not affected.',
+    learnedFrom: { date: '2026-12-08', ref: "2026-12-06 (pid 57698 on a playtest Mac stayed open two hours); the user 2026-12-08: a setting" },
+    appliesTo: ['open_place', 'close_studio'],
+    v2: 'new in v3',
   }),
 ];

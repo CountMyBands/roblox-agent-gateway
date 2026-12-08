@@ -19,7 +19,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import {
-  DEVICES_UPDATES_AUTO_INSTALL, DEVICES_UPDATES_CHECK_MINUTES, DEVICES_UPDATES_DOWNLOAD_TIMEOUT_MS, DEVICES_UPDATES_FIRST_CHECK_MS, DEVICES_UPDATES_MAC_ROLLBACK,
+  DEVICES_UPDATES_CHECK_MINUTES, DEVICES_UPDATES_DOWNLOAD_TIMEOUT_MS, DEVICES_UPDATES_FIRST_CHECK_MS, DEVICES_UPDATES_MAC_ROLLBACK,
   DEVICES_UPDATES_META_TIMEOUT_MS, DEVICES_UPDATES_PACKAGED_ONLY, DEVICES_UPDATES_SOURCE, DEVICES_UPDATES_UNPACK_TIMEOUT_MS, DEVICES_UPDATES_VERIFY_SHA256,
   DEVICES_UPDATES_WINDOWS_ROLLBACK,
 } from '../src/constants/devices.js';
@@ -168,14 +168,17 @@ export async function startSwap(run, script, platform = process.platform) {
  *   log?: (line: string) => void,
  *   onUpdate?: (o: {version: string}) => void,
  *   onAvailable?: (o: {version: string}) => void,
+ *   autoInstall?: () => boolean|Promise<boolean>,
  *   signApp?: {script: string, dir: string}|null,
  *   fetch?: typeof fetch,
  *   execPath?: string, platform?: string, arch?: string, pid?: number,
  * }} o
  *   token: the device's own token (from the pairing in the secret store); hubOrigin: the hub address in use;
- *   quit: quits the app cleanly (the swap script waits for it); onUpdate: tells the person why the app vanishes (app.notify.updating)
+ *   quit: quits the app cleanly (the swap script waits for it); onUpdate: tells the person why the app vanishes (app.notify.updating);
+ *   autoInstall: whether an update installs by itself (devices.updates.autoInstall for this machine), asked at each check;
+ *   onAvailable: with it off, a newer version is ready (the tray offers it; check({install: true}) installs it)
  */
-export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, run, quit, log = () => {}, onUpdate = () => {}, onAvailable = () => {}, signApp = null, fetch: doFetch = fetch, execPath = process.execPath, platform = process.platform, arch = process.arch, pid = process.pid }) {
+export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, run, quit, log = () => {}, onUpdate = () => {}, onAvailable = () => {}, autoInstall = () => true, signApp = null, fetch: doFetch = fetch, execPath = process.execPath, platform = process.platform, arch = process.arch, pid = process.pid }) {
   if (DEVICES_UPDATES_SOURCE !== 'hub') throw new Error(`devices update from '${DEVICES_UPDATES_SOURCE}', which this app does not know`);
   const dir = path.join(dataDir, 'updates');
   let busy = false;
@@ -184,8 +187,12 @@ export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, 
   const origin = () => (typeof hubOrigin === 'function' ? hubOrigin() : hubOrigin);
   const headers = async () => { const t = await token(); return t ? { authorization: `Bearer ${t}` } : {}; };
 
-  /** One check; the new version once it is being installed, else null. */
-  async function check() {
+  /**
+   * One check; the new version once it is being installed, else null. install: the person picked it (the tray), so it
+   * installs whatever devices.updates.autoInstall says.
+   * @param {{install?: boolean}} [o]
+   */
+  async function check({ install = false } = {}) {
     if (busy || (DEVICES_UPDATES_PACKAGED_ONLY && !isPackaged)) return null;
     const base = origin();
     if (!base) return null;
@@ -200,7 +207,7 @@ export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, 
       if (!asset) return null;
       const target = installTarget(execPath, platform);
       if (!target) { log(`update ${latest.version}: cannot tell where this app is installed (${execPath})`); return null; }
-      if (!DEVICES_UPDATES_AUTO_INSTALL) { onAvailable({ version: latest.version }); return null; }
+      if (!install && !(await autoInstall())) { log(`update ${latest.version} is ready (this is ${version}); it installs when picked in the tray (devices.updates.autoInstall is off)`); onAvailable({ version: latest.version }); return null; }
       log(`update ${latest.version} available (this is ${version}); downloading ${asset.name}`);
 
       fs.mkdirSync(dir, { recursive: true });

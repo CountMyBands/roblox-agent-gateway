@@ -46,7 +46,7 @@ import {
   UPLOADS_TEXT_NOT_INSERTED, UPLOADS_TEXT_NOTHING_SENT, UPLOADS_TEXT_PARTIAL, UPLOADS_VIDEOS_BY_HAND_TEXT,
   UPLOADS_TEXT_PARTIAL_ICONS, UPLOADS_TEXT_PARTIAL_SCREENING, UPLOADS_TEXT_PARTLY_UPLOADED, UPLOADS_TEXT_REST_PERMANENT, UPLOADS_TEXT_SOME_FAILED,
   UPLOADS_TEXT_STILL_PENDING, UPLOADS_TEXT_UNFLAGGED_IN_DECLINED,
-  UPLOADS_APPROVAL_TTL_HOURS, UPLOADS_APPROVAL_TTL_HOURS_TEXT, UPLOADS_NOTIFY_SOUND, UPLOADS_NOTIFY_BRING_TO_FRONT, UPLOADS_ATTRIBUTION_ENABLED,
+  UPLOADS_NOTIFY_SOUND, UPLOADS_NOTIFY_BRING_TO_FRONT,
   UPLOADS_LEDGER_DUPLICATE_CONTENT, UPLOADS_ON_DECLINE_AGENT_ACTION_TEXT, UPLOADS_AUTO_DECIDE_DECLINE_VIOLATIONS, UPLOADS_UPLOAD_CLEAR_AT_ONCE,
   UPLOADS_OWNER_REVIEW, UPLOADS_OWNER_REVIEW_BANNER_TEXT, UPLOADS_OWNER_REVIEW_CONFIRM_TEXT,
   UPLOADS_TEXT_HELD, UPLOADS_TEXT_HELD_CHOICES, UPLOADS_TEXT_HELD_WAIT, UPLOADS_TEXT_EARLY_KEPT, UPLOADS_TEXT_STATUS_TOOL, UPLOADS_TEXT_CANCEL_TOOL,
@@ -165,7 +165,9 @@ const extensionsFor = (/** @type {*} */ spec) => [...(spec.extensions || /** @ty
  */
 export function createUploadService({ rules, activity, router, dataDir, now = Date.now, deps = {} }) {
   const dir = path.join(dataDir, 'uploads');
-  const queue = new RequestQueue({ dir, now, ttlHours: () => UPLOADS_APPROVAL_TTL_HOURS });
+  /** How long an undecided request lasts, read on each use (uploads.approvalExpiryHours). */
+  const ttlHours = () => Number(rules.get('uploads.approvalExpiryHours'));
+  const queue = new RequestQueue({ dir, now, ttlHours });
   const ledger = new Ledger(dir, { now });
   /** @type {SecretStore} */
   const secrets = deps.secrets ?? createSecretStore({ kind: SECRETS_STORE, dataDir, deps: { safeStorage: deps.safeStorage, now } });
@@ -283,7 +285,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
   /**
    * Who an upload is created as, and what an alt's key means for it: a key whose owner is not the user who owns the
    * place creates assets as its owner (UPLOADS_ALT_KEY_CREATES_AS_OWNER), and the kinds an experience can't use from
-   * another owner need a "Use" grant (UPLOADS_ALT_KEY_GRANT_TYPES), made at approval when the Keys tab's switch is on
+   * another owner need a "Use" grant (UPLOADS_ALT_KEY_GRANT_TYPES), made at approval when uploads.altKey.grantUse is on
    * and the key may (else the warning says the owner must); things made inside the experience only warn
    * (UPLOADS_ALT_KEY_WARN_EXPERIENCE). Group places: as the group, as before.
    * @param {PlaceInfo} place @param {string|null} kind @param {Signer|null} signer @param {string} [experienceName]
@@ -300,12 +302,14 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       if (!UPLOADS_ALT_KEY_CREATES_AS_OWNER) return { creator: own, grant: null, warning: null };
       const creator = { type: 'user', id: ownerId };
       if (!kind || !UPLOADS_ALT_KEY_GRANT_TYPES.includes(kind)) return { creator, grant: null, warning: null };
-      // The user (2026-12-06): no switch; approving an alt's upload grants it whenever its key may (asset-permissions:write).
-      const auto = keyHas(/** @type {Signer} */ (signer).keyId, UPLOADS_ALT_KEY_GRANT_SCOPE);
+      // Approving an alt's upload grants it when uploads.altKey.grantUse is on (read on each use; a safety rail: a grant
+      // can't be undone) and its key may (asset-permissions:write).
+      const allowed = rules.get('uploads.altKey.grantUse') !== false;
+      const auto = allowed && keyHas(/** @type {Signer} */ (signer).keyId, UPLOADS_ALT_KEY_GRANT_SCOPE);
       return {
         creator,
         grant: { needed: true, universeId: String(place.universeId), experienceName: experience, assetType: kind, auto, ...(auto ? { text: fill(UPLOADS_ALT_KEY_TEXT.granted, { experience }) } : {}) },
-        warning: auto ? null : fill(UPLOADS_ALT_KEY_TEXT.ungranted, { owner, experience, why: UPLOADS_ALT_KEY_TEXT.grantScope }),
+        warning: auto ? null : fill(UPLOADS_ALT_KEY_TEXT.ungranted, { owner, experience, why: allowed ? UPLOADS_ALT_KEY_TEXT.grantScope : UPLOADS_ALT_KEY_TEXT.grantOff }),
       };
     }
     if (!UPLOADS_ALT_KEY_WARN_EXPERIENCE) return { creator: own, grant: null, warning: null };
@@ -474,8 +478,8 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     return { banner: { level: UPLOADS_LEDGER_DUPLICATE_CONTENT, text }, blocker: null };
   }
 
-  /** The description as it goes to Roblox, always stamped (UPLOADS_ATTRIBUTION_ENABLED). @param {*} description @param {*} model */
-  const attributed = (description, model) => withAttribution(description, model, { enabled: UPLOADS_ATTRIBUTION_ENABLED });
+  /** The description as it goes to Roblox, with the line set in uploads.attribution (none when empty). @param {*} description @param {*} model */
+  const attributed = (description, model) => withAttribution(description, model, { template: String(rules.get('uploads.attribution') ?? '') });
 
   // ------------------------------------------------------- alpha bleeding
 
@@ -857,7 +861,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
           progress(`Creating ${index + 1} of ${jobs.length} as ${nowCreds.label}: ${job.name}`);
           try {
             const iconArgs = at >= 0 ? { iconPath: approved.files[at], iconContent: media[at] } : {};
-            const fields = { apiKey: nowCreds.apiKey, universeId: place.universeId, name: job.name, description: job.description, price: job.price, ...iconArgs };
+            const fields = { apiKey: nowCreds.apiKey, universeId: place.universeId, name: job.name, description: job.description, price: job.price, onSale: rules.get('uploads.monetization.createOnSale') !== false, ...iconArgs };
             const id = isPass ? await roblox.createGamePass(fields) : await roblox.createDeveloperProduct(fields);
             results.push({ name: job.name, ok: true, id, price: job.price, icon: job.icon ? stage.nameOf(job.icon.path) : null });
           } catch (error) {
@@ -955,6 +959,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
             const id = await roblox.createBadge({
               apiKey: nowCreds.apiKey, universeId: place.universeId, name: job.name, description: job.description,
               paymentSource: /** @type {*} */ (UPLOADS_BADGES_PAYMENT_SOURCES)[paid || 'user'], expectedCost,
+              active: rules.get('uploads.badges.createActive') !== false,
             });
             // Badges are created with the default icon; setting the real one is
             // a separate cookie call that must not undo the creation.
@@ -1382,7 +1387,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     const earlyItems = early ? { items: agentItems(request) } : {};
     if (request.state === 'failed') return result({ ok: false, ...base, error: request.error, ...(items ? { items: items.map(stripIndex) } : earlyItems), note: UPLOADS_TEXT_FAILED_AFTER_APPROVAL }, true);
     if (request.state === 'expired') {
-      return result({ ok: false, ...base, error: request.error || fill(UPLOADS_APPROVAL_TTL_HOURS_TEXT, { id: request.id, ttlHours: UPLOADS_APPROVAL_TTL_HOURS }), ...earlyItems, note: sentNote }, true);
+      return result({ ok: false, ...base, error: request.error || fill(String(rules.def('uploads.approvalExpiryHours').agentText), { id: request.id, ttlHours: ttlHours() }), ...earlyItems, note: sentNote }, true);
     }
     if (request.state === 'cancelled') {
       return result({
@@ -2200,10 +2205,10 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     sweep,
   };
 
-  /** Expires undecided requests (UPLOADS_APPROVAL_TTL_HOURS), each a Decision. */
+  /** Expires undecided requests (uploads.approvalExpiryHours), each a Decision. */
   function sweep() {
     for (const request of queue.sweep()) {
-      activity.decide({ constant: 'uploads.UPLOADS_APPROVAL_TTL_HOURS', action: 'close', machine: request.project?.machine, summary: `Upload request #${request.id} expired undecided`, detail: { id: request.id, ttlHours: UPLOADS_APPROVAL_TTL_HOURS } });
+      activity.decide({ rule: 'uploads.approvalExpiryHours', action: 'close', machine: request.project?.machine, summary: `Upload request #${request.id} expired undecided`, detail: { id: request.id, ttlHours: ttlHours() } });
     }
   }
 }

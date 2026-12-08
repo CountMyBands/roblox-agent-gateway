@@ -2,8 +2,8 @@
 //   - the key the Keys tab resolves for the use signs, read when the card is read and again at approval;
 //   - its owner (from the key's check with Open Cloud) is who an asset upload is created as when that is not the
 //     user who owns the place (UPLOADS_ALT_KEY_CREATES_AS_OWNER); kinds the game can't use from another owner get a
-//     "Use" grant at approval whenever the key may (UPLOADS_ALT_KEY_GRANT_TYPES; no switch since 2026-12-06),
-//     else the card's warning says the owner must grant it;
+//     "Use" grant at approval whenever the key may and uploads.altKey.grantUse is on (UPLOADS_ALT_KEY_GRANT_TYPES;
+//     a setting since 2026-12-08, on by default), else the card's warning says the owner must grant it;
 //   - passes and products only warn (UPLOADS_ALT_KEY_WARN_EXPERIENCE, Q3 = A);
 //   - History records uploadedAs and grant.
 // Fakes only: no key, Studio or Roblox call is real.
@@ -89,6 +89,23 @@ test('audio by an alt: a key without asset-permissions:write warns; one with it 
   const done = s.u.feature.api.list().history[0];
   assert.deepEqual(done.grant, { universeId: '2', ok: true });
   assert.equal(done.result.items[0].grant.ok, true);
+});
+
+test("uploads.altKey.grantUse off (the user, 2026-12-08): approving an alt's audio grants nothing, even with a key that may; the card says the owner must grant it", async () => {
+  const s = await setup({ altScopes: [...ASSETS, GRANTS], values: { global: { 'uploads.autoUpload.audio': false, 'uploads.altKey.grantUse': false } } });
+  await s.u.call('upload_audios', { target_studio_id: TARGET, audios: [{ file: writeWav(s.u.dataDir, 'boom.wav') }], model: MODEL });
+  const c = await s.card(1);
+  assert.equal(c.grant.auto, false);
+  assert.equal(c.warning, "Alt Guy will own it, so Fake Game can't use it until Alt Guy grants it on Creator Hub (automatic grants are off in Settings).");
+  await s.u.feature.api.approve(1, s.u.hub);
+  assert.equal(s.grants().length, 0, 'no grant sent');
+  assert.equal(s.u.feature.api.list().history[0].grant ?? null, null);
+  // Turned back on, the next approval grants again: read on each use.
+  s.u.rules.useValues({ global: { 'uploads.autoUpload.audio': false } });
+  await s.u.call('upload_audios', { target_studio_id: TARGET, audios: [{ file: writeWav(s.u.dataDir, 'boom2.wav') }], model: MODEL });
+  assert.equal((await s.card(2)).grant.auto, true);
+  await s.u.feature.api.approve(2, s.u.hub);
+  assert.equal(s.grants().length, 1);
 });
 
 test('a product signed by an alt warns on its card and still goes ahead (Q3 = A); a key swapped into the slot while it waits signs instead', async () => {

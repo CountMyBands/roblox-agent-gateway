@@ -20,7 +20,6 @@ import { trayStatus } from './tray.js';
 import { statusOf as rojoStatusOf } from '../features/rojo/manager.js';
 import { placeFromListedName, stripPlaceIdSuffix } from '../features/studios/identity.js';
 import { TOOLS_LEGACY_HIDDEN, TOOLS_MACHINE_ARGUMENT, TOOLS_PLAIN_NAMES, TOOLS_SHADOWED, GATEWAY_READ_ONLY_TOOLS } from '../constants/tools.js';
-import { TEST_COPIES_IDLE_CLOSE_MINUTES } from '../constants/testCopies.js';
 import { DEVICES_UPDATES_CHECK_MINUTES, DEVICES_UPDATES_HOLD_BELOW } from '../constants/devices.js';
 import { SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO } from '../constants/signIn.js';
 import { HEALTH_MAP_WINDOWS_NEED_LINK } from '../constants/health.js';
@@ -245,10 +244,11 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     // the link dropped may be long gone: a reboot); its card says "Can't see its Studios" meanwhile.
     const linkUp = (/** @type {string} */ machine) => !HEALTH_MAP_WINDOWS_NEED_LINK || router.backends.get(machine)?.state === 'connected';
     const listed = studios.studios.snapshot().filter((s) => linkUp(s.machine));
-    // Each copy's idle-close time (TEST_COPIES_IDLE_CLOSE_MINUTES after its last call), for "Closes in N min".
-    const copies = testCopies.copies.list().filter((c) => linkUp(c.machine)).map((c) => ({
-      ...c, closesAt: c.state === 'open' && TEST_COPIES_IDLE_CLOSE_MINUTES > 0 ? new Date(Date.parse(c.lastUsedAt) + TEST_COPIES_IDLE_CLOSE_MINUTES * 60 * 1000).toISOString() : null,
-    }));
+    // Each copy's idle-close time (testCopies.idleCloseMinutes, its machine's value, after its last call), for "Closes in N min".
+    const copies = testCopies.copies.list().filter((c) => linkUp(c.machine)).map((c) => {
+      const idleMin = Number(rules.get('testCopies.idleCloseMinutes', { machine: c.machine }));
+      return { ...c, closesAt: c.state === 'open' && idleMin > 0 ? new Date(Date.parse(c.lastUsedAt) + idleMin * 60 * 1000).toISOString() : null };
+    });
     const signedIn = signIn.watch.summary();
     // Devices health status: each window's and machine's worst problem, read fresh for this map.
     const health = features.deviceHealth ?? null;
@@ -544,7 +544,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   api.get('/playtests', need('any'), route(() => {
     const timeline = activity.list().filter((e) => (e.kind === 'event' && (PLAYTEST_EVENTS.has(e.type) || (e.type === 'call' && PLAYTEST_TOOLS.has(e.tool))))
       || (e.kind === 'decision' && PLAYTEST_REASONS.test(String(e.rule ?? e.constant ?? ''))));
-    return { copies: testCopies.copies.list(), queue: playtests.playtests.summary(), timeline, testRuns: scripted ? scripted.runs.list() : [], idleCloseMinutes: TEST_COPIES_IDLE_CLOSE_MINUTES };
+    return { copies: testCopies.copies.list(), queue: playtests.playtests.summary(), timeline, testRuns: scripted ? scripted.runs.list() : [], idleCloseMinutes: rules.get('testCopies.idleCloseMinutes') };
   }));
 
   // ------------------------------------------------------------ Rojo projects and the picker (features/rojo/README.md)

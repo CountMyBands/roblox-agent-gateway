@@ -22,7 +22,7 @@ import { createBaselines } from './unsaved.js';
 import { createStudioAccess } from './studios.js';
 import { createModeGuard } from './observe.js';
 import { placeHostResolver } from '../../machines/placeHost.js';
-import { STUDIO_CLOSE_TEST_COPY_ALIAS, STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, STUDIO_LAUNCH_MAX_WAIT_MS, STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS, STUDIO_LAUNCH_WAIT_MS, STUDIO_UNDO_BASELINE_WAIT_MS } from '../../constants/launches.js';
+import { STUDIO_CLOSE_TEST_COPY_ALIAS, STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, STUDIO_LAUNCH_MAX_WAIT_MS, STUDIO_LAUNCH_WAIT_MS, STUDIO_UNDO_BASELINE_WAIT_MS } from '../../constants/launches.js';
 
 /**
  * @typedef {import('../../rules/registry.js').Registry} Registry
@@ -152,8 +152,10 @@ export function createFeature(ctx) {
     {
       name: 'open_place',
       get description() {
-        const minutes = Math.round(STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS / SECOND / 60);
-        return `Open a place in Studio on a machine and wait until it connects; never open Studio any other way. Never opens a place twice. 'connected': use target_studio_id. 'starting': still loading - call again with the same arguments. 'open_without_mcp': open but not connected (MCP off or stuck on a dialog) - stop, ask the user, never call again for that place. 'refused'/'failed': final - tell the user the message. A launch that never connected is not retried for ${minutes} min.`;
+        // The relaunch cooldown as All machines sets it (studio.launch.relaunchCooldownMinutes; a machine may differ).
+        const minutes = Number(rules.get('studio.launch.relaunchCooldownMinutes'));
+        const cooldown = minutes > 0 ? ` A launch that never connected is not retried for ${minutes} min.` : '';
+        return `Open a place in Studio on a machine and wait until it connects; never open Studio any other way. Never opens a place twice. 'connected': use target_studio_id. 'starting': still loading - call again with the same arguments. 'open_without_mcp': open but not connected (MCP off or stuck on a dialog) - stop, ask the user, never call again for that place. 'refused'/'failed': final - tell the user the message.${cooldown}`;
       },
       inputSchema: {
         type: 'object',

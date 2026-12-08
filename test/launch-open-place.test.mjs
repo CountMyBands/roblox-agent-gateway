@@ -118,11 +118,31 @@ test('a launch that never showed a process fails, and is not relaunched until th
   const refused = await s.open({ machine: 'agent', place_id: 5 });
   assert.equal(refused.status, 'refused');
   assert.match(refused.message, /never connected \(failed: [^)]*no new Studio process appeared[^)]*\)\. It will not launch it again for another \d+s/, 'P24: v2 says why: (outcome: message)');
-  assert.match(refused.message, /fixed in code: launches.STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS/);
+  assert.match(refused.message, /\(rule: Wait before reopening a place that never connected\)$/);
+  assert.equal(s.decisions().at(-1).rule, 'studio.launch.relaunchCooldownMinutes');
   s.clock.advance(COOLDOWN);
   s.hosts.get('agent').plan.kind = 'process';
   const ok = await s.open({ machine: 'agent', place_id: 5 });
   assert.equal(ok.status, 'connected');
+});
+
+test('studio.launch.relaunchCooldownMinutes is read on each launch, per machine: 2 min there holds agents 2 min; 0 lets them retry at once (the user, 2026-12-08)', async () => {
+  const s = await setup({ plan: { kind: 'none' }, values: { machines: { agent: { 'studio.launch.relaunchCooldownMinutes': 2 } } } });
+  assert.equal((await s.open({ machine: 'agent', place_id: 5 })).status, 'failed');
+  const held = await s.open({ machine: 'agent', place_id: 5 });
+  assert.equal(held.status, 'refused');
+  assert.match(held.message, /It will not launch it again for another (\d+)s/);
+  assert.ok(Number(/another (\d+)s/.exec(held.message)?.[1]) <= 120, held.message);
+  s.clock.advance(2 * 60_000);
+  assert.equal((await s.open({ machine: 'agent', place_id: 5 })).status, 'failed', 'launched again after 2 min, not 10');
+  assert.equal(s.hosts.get('agent').launches.length, 2);
+  // 0: no cooldown at all.
+  s.rules.useValues({ machines: { agent: { 'studio.launch.relaunchCooldownMinutes': 0 } } });
+  assert.equal((await s.open({ machine: 'agent', place_id: 5 })).status, 'failed');
+  assert.equal(s.hosts.get('agent').launches.length, 3);
+  // Other machines keep the All machines value (10 min).
+  assert.equal((await s.open({ machine: 'win', place_id: 6 })).status, 'failed');
+  assert.equal((await s.open({ machine: 'win', place_id: 6 })).status, 'refused');
 });
 
 test('STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID: a file launch whose window Studio MCP lists by its id alone connects by its process; an untitled window of another process is never taken (home, 2026-12-07)', async () => {
@@ -273,9 +293,14 @@ test('launches are persisted: a restarted launcher still knows the windows it op
   assert.ok(second >= t0);
 });
 
-test('the description states the cooldown fixed in code', async () => {
+test('the description states the relaunch cooldown as set, and leaves it out at 0', async () => {
   const s = await setup();
   assert.match(s.launch.tools[0].description, /not retried for 10 min/);
+  s.rules.useValues({ global: { 'studio.launch.relaunchCooldownMinutes': 3 } });
+  assert.match(s.launch.tools[0].description, /not retried for 3 min/);
+  s.rules.useValues({ global: { 'studio.launch.relaunchCooldownMinutes': 0 } });
+  assert.doesNotMatch(s.launch.tools[0].description, /not retried/);
+  s.rules.useValues({});
   assert.equal(s.launch.tools.find((t) => t.name === 'close_test_copy').hidden, true);
 });
 
@@ -315,6 +340,17 @@ test("STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS: a place the gateway launched tha
   assert.equal(lateRecord.launched, false, "the newest launch with that window is Alex's: not the gateway's");
   const refused = (await s.launch.tools.find((t) => t.name === 'close_studio').handler({ target_studio_id: 'agent:startpage' })).structuredContent;
   assert.equal(refused.reason, 'not_opened_by_gateway');
+});
+
+test('studio.launch.closeStartPage off: a window an agent opened that came up on its Start Page stays open (the user, 2026-12-08)', async () => {
+  const s = await setup({ plan: { connectAfterMs: null }, values: { global: { 'studio.launch.closeStartPage': false } }, deps: { startPageOf: async (machine, since) => (s.clock.now() - since >= STUDIO_LAUNCH_START_PAGE_FAIL_MS ? `${machine}:startpage` : null) } });
+  const host = s.hosts.get('agent');
+  const r = await s.open({ machine: 'agent', place_id: 7 });
+  assert.equal(r.status, 'failed', r.message);
+  assert.equal(r.start_page, true);
+  assert.doesNotMatch(r.message, /closed that window/);
+  assert.equal((await host.listStudioProcesses()).some((p) => p.pid === r.pid), true, 'left open');
+  assert.equal(s.decisions().some((x) => x.constant === 'launches.STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS'), false);
 });
 
 test('close_studio closes a Start Page window a failed gateway launch left open: it is the gateway\'s and Studio says no place is open', async () => {

@@ -6,7 +6,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mockMachine, startGateway } from './helpers.mjs';
-import { TEST_COPIES_IDLE_CLOSE_MINUTES } from '../src/constants/testCopies.js';
 
 globalThis.location ??= /** @type {*} */ ({ hash: '', pathname: '/', search: '' });
 const A = await import('../dashboard/views/activity.js');
@@ -38,7 +37,9 @@ test('feed: Changes hides reads, Failed shows errors, Gateway decisions only dec
 });
 
 test('a decision fixed in code gets a dashed chip with the constant\'s name', () => {
-  assert.deepEqual(A.reasonChip({ constant: 'testCopies.TEST_COPIES_IDLE_CLOSE_MINUTES' }), { text: 'test copies idle close minutes', value: '', fixed: true });
+  assert.deepEqual(A.reasonChip({ constant: 'testCopies.TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES' }), { text: 'test copies unresponsive close minutes', value: '', fixed: true });
+  assert.deepEqual(A.reasonChip({ rule: 'testCopies.idleCloseMinutes', ruleTitle: 'Close unused test copies after', value: 10 }), { text: 'Close unused test copies after', value: '10 min', fixed: false });
+  assert.equal(A.formatValue(24, 'uploads.approvalExpiryHours'), '24 h');
   assert.equal(A.formatValue(true), 'On');
   assert.equal(A.formatValue(30, 'playtests.warmupSeconds'), '30 s');
   assert.equal(A.formatValue(1500, 'health.callTimeoutMs'), '1.5 s');
@@ -88,7 +89,7 @@ test('/api/activity and /api/history mark read-only calls; /api/playtests says w
     const calls = (await g.api('GET', '/history')).body.calls;
     assert.ok(calls.length && calls.every((c) => typeof c.readOnly === 'boolean'));
     const pt = await g.api('GET', '/playtests');
-    assert.equal(pt.body.idleCloseMinutes, TEST_COPIES_IDLE_CLOSE_MINUTES);
+    assert.equal(pt.body.idleCloseMinutes, 10, 'testCopies.idleCloseMinutes, its default');
   } finally {
     await g.close();
   }

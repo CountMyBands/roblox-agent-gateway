@@ -58,7 +58,6 @@ import { FakeRemoteHost } from '../src/features/rojo/fakes.js';
 import { FakeClock, FakePlaceHost, FakeStudios } from '../src/machines/placeHostFake.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import { DEVICES_CLIENT_PAIRING_SECRET_NAME } from '../src/constants/devices.js';
-import { TEST_COPIES_IDLE_CLOSE_MINUTES } from '../src/constants/testCopies.js';
 import { MOCK, testDeps, tmpDir, waitFor } from '../test/helpers.mjs';
 import { fakeProvider, fakeRoblox, writePng } from '../test/uploads-fakes.mjs';
 
@@ -295,6 +294,8 @@ const gw = await createGateway({
     },
   }),
 });
+/** The MacBook's idle close (testCopies.idleCloseMinutes), for keeping the "Wave 3 check" copy minutes from closing. */
+const idleCloseMinutes = () => Number(gw.rules.get('testCopies.idleCloseMinutes', { machine: 'agent' }));
 
 // The paired machine's app (src/devices/index.js startDevice, as the app shell starts it), in this
 // process: its token stays in memory; its agent endpoint takes a free loopback port.
@@ -460,7 +461,7 @@ try {
   const macProject = (await api('POST', '/rojo/projects', { machine: 'agent', projectPath: MAC_PROJECT, start: true }))?.project;
   // A copy is made only from its project's places (TEST_COPIES_ONLY_PROJECT_PLACES): Wave 3 copies prairie-fort's.
   hosts.get('agent').plan.windowId = 'wave3';
-  shift = -(TEST_COPIES_IDLE_CLOSE_MINUTES - 6) * MINUTE;
+  shift = -(idleCloseMinutes() - 6) * MINUTE;
   await call('open_test_copy', { project: macProject?.id ?? 'prairie-fort', place_id: PLACES.orchard.placeId, purpose: 'Wave 3 check', intent: 'Check wave 3 spawns in Prairie Fort' });
   shift = 0;
   // Later launches (Restart, a copy opened from the dashboard) get windows of their own, not Wave 3's id.
@@ -509,8 +510,8 @@ if (STALE_STATE) {
 // Keep the "Wave 3 check" copy about 6 minutes from closing, and the Studio list fresh.
 const keepAlive = setInterval(() => {
   const wave = gw.features.testCopies.copies.byTarget('agent:wave3');
-  if (wave && Date.parse(wave.lastUsedAt) + (TEST_COPIES_IDLE_CLOSE_MINUTES - 5) * MINUTE < Date.now()) {
-    shift = -(TEST_COPIES_IDLE_CLOSE_MINUTES - 6) * MINUTE;
+  if (wave && Date.parse(wave.lastUsedAt) + (idleCloseMinutes() - 5) * MINUTE < Date.now()) {
+    shift = -(idleCloseMinutes() - 6) * MINUTE;
     gw.features.testCopies.copies.touch('agent:wave3');
     shift = 0;
   }

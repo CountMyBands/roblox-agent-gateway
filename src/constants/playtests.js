@@ -612,21 +612,6 @@ export const PLAYTESTS_SCRIPTED_OPEN_CHAIN_UNTIL_LAUNCHED = true;
 export const PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS = 150;
 
 /**
- * How long a run's copy stays open after the run, kept warm for the next run of the same game (ms); 0: every run
- * opens a fresh copy and closes it (as 9effae8 did).
- *
- * Why: opening and loading a copy was most of every run (Daily Usage, 2026-12-06: 75% of 1,400 runs' time went to
- *   waiting for, opening and closing copies), and agents re-run the same game minutes apart while they fix it.
- *   A warm copy is reused only when it is the place a fresh copy would be made from (PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY).
- *   It holds its scripted slot and its place under its machine's cap (testCopies.maxPerMachine) like any copy, and it is
- *   closed at once when any run or copy is waiting in line (unless handed on, PLAYTESTS_SCRIPTED_WARM_HANDOFF), when
- *   an update is waiting, or after this long unused.
- * v2: lib/scripted-playtests.js kept warm copies until 9effae8 (2026-12-03) dropped them: it could not tell a stale copy.
- * Applies to: run_playtest
- */
-export const PLAYTESTS_SCRIPTED_KEEP_WARM_MS = 5 * 60_000;
-
-/**
  * A warm copy is reused only when a fresh copy would be made from the very same place file: before each reuse, the
  * hub's Studios of the place are saved and its latest saved version fetched, as open_test_copy does, and the file's
  * SHA-256 must match the one the warm copy was made from. Otherwise, or when a hub Studio could not be saved, or the

@@ -18,7 +18,7 @@ export const PAGES = {
   general: { title: 'General', icon: 'sliders', sections: [{ title: 'Gateway', rows: ['@hub', '@setup'] }] },
   agents: {
     title: 'Agents', group: 'Rules', icon: 'chat', sections: [
-      { title: 'Release checks', rows: ['playtests.scripted.maxCopiesPerRun', 'playtests.scripted.maxClients', 'playtests.scripted.reportDir'] },
+      { title: 'Release checks', rows: ['playtests.scripted.maxCopiesPerRun', 'playtests.scripted.maxClients', 'playtests.scripted.keepWarmMinutes', 'playtests.scripted.reportDir'] },
       { title: 'Model files', rows: ['transfer.insert.allowedFolders'] },
     ],
   },
@@ -26,7 +26,9 @@ export const PAGES = {
   uploads: {
     title: 'Uploads & screening', group: 'Rules', icon: 'upload', sections: [
       { title: 'Screening', rows: ['screening.enabled', 'screening.engine', 'screening.model', 'screening.fallbackEngine', 'screening.fallbackModel', 'screening.effort'] },
-      { title: 'Approval', rows: ['uploads.locked', '@approval'] },
+      { title: 'Approval', rows: ['uploads.locked', '@approval', 'uploads.approvalExpiryHours'] },
+      // What an upload makes on Roblox (the user, 2026-12-08: settings, default as before).
+      { title: 'New on Roblox', rows: ['uploads.monetization.createOnSale', 'uploads.badges.createActive', 'uploads.attribution', 'uploads.altKey.grantUse'] },
     ],
   },
   rojo: {
@@ -46,11 +48,13 @@ export const PAGES = {
       // Agents starting Play and recording video are the start_stop_play and video_capture switches under Tools
       // (their own settings were retired 2026-12-04, the user: "remove settings that are already other settings").
       // Which machine fills first (the user 2026-12-07: "like i can pick where playtests go?"): orderRows.
-      { title: 'Playtests', rows: ['playtests.order', 'testCopies.saveSyncHolder'] },
+      { title: 'Playtests', rows: ['playtests.order', 'testCopies.saveSyncHolder', 'testCopies.idleCloseMinutes'] },
       { title: 'Tools', rows: ['@tools'] },
-      { title: 'Studio timings', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs'] },
+      { title: 'Studio timings', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs', 'studio.launch.relaunchCooldownMinutes'] },
+      { title: 'Studio windows', rows: ['studio.launch.closeStartPage'] },
       { title: 'Studio updates', rows: ['machines.staleLinkRestart'] },
       { title: 'Notifications', rows: ['app.notify.approval', 'app.notify.signIn', 'app.notify.updating'] },
+      { title: 'App', rows: ['app.window.quitWhenClosed', 'devices.updates.autoInstall'] },
     ],
   },
 };
@@ -125,12 +129,13 @@ export function approvalLists(R) {
 export const MACHINE_SECTIONS = [
   { title: 'Connection', rows: ['machines.label', 'machines.id', '@reach', 'machines.enabled', 'app.launchAtLogin'] },
   { title: 'Permissions', rows: ['devices.canApprove'] },
-  { title: 'Playtests', rows: ['playtests.allowed', 'testCopies.maxPerMachine', 'capture.focusGuard'] },
+  { title: 'Playtests', rows: ['playtests.allowed', 'testCopies.maxPerMachine', 'testCopies.idleCloseMinutes', 'capture.focusGuard'] },
   { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync', 'rojo.picker.folders'] },
   { title: 'Tools', rows: ['@tools'] },
-  { title: 'Studio timings', note: 'Grey = same as All machines', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs'] },
+  { title: 'Studio timings', note: 'Grey = same as All machines', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs', 'studio.launch.relaunchCooldownMinutes'] },
   { title: 'Studio updates', note: 'Grey = same as All machines', rows: ['machines.staleLinkRestart'] },
   { title: 'Notifications', note: 'Grey = same as All machines', rows: ['app.notify.approval', 'app.notify.signIn', 'app.notify.updating'] },
+  { title: 'App', note: 'Grey = same as All machines', rows: ['app.window.quitWhenClosed', 'devices.updates.autoInstall'] },
 ];
 /**
  * Rules kept in the catalog but not shown until something reads them, each
@@ -142,8 +147,8 @@ export const NOT_SHOWN_YET = new Map([
   ['machines.os', 'Auto-detected from the machine; not shown as a user setting (the user, 2026-12-05).'],
 ]);
 
-/** Rows the hub's own page leaves out: the hub is always on and always approves. */
-const NOT_ON_HUB = new Set(['machines.enabled', 'devices.canApprove']);
+/** Rows the hub's own page leaves out: the hub is always on and always approves, and is updated by hand (UPDATES_HUB_SELF_UPDATE). */
+const NOT_ON_HUB = new Set(['machines.enabled', 'devices.canApprove', 'devices.updates.autoInstall']);
 
 /** Rows only a machine of this OS shows (its OS as the hub knows it; unknown shows them). */
 const ONLY_ON_OS = new Map([['capture.focusGuard', 'mac']]);
@@ -170,6 +175,17 @@ const LINE = {
   'app.notify.signIn': 'Studio on a machine signed out.',
   'app.notify.updating': 'The app restarts to install.',
   'capture.focusGuard': 'Hands the front window back to you.',
+  'testCopies.idleCloseMinutes': 'A copy no agent has used this long closes. 0 never.',
+  'playtests.scripted.keepWarmMinutes': 'The next run of the same game reuses it. 0 closes it at once.',
+  'uploads.approvalExpiryHours': 'An upload nobody decides on is dropped after this.',
+  'uploads.monetization.createOnSale': 'Off: they start off sale.',
+  'uploads.badges.createActive': 'Off: they start inactive.',
+  'uploads.attribution': '{model} is the agent’s model. Empty adds no line.',
+  'uploads.altKey.grantUse': 'Granted on approval. A grant can’t be undone.',
+  'studio.launch.relaunchCooldownMinutes': 'How long agents wait to reopen a place that never connected.',
+  'studio.launch.closeStartPage': 'Closes a window an agent opened that loaded no place.',
+  'app.window.quitWhenClosed': 'Off: the app keeps running in the tray.',
+  'devices.updates.autoInstall': 'Off: the tray says when an update is ready.',
   'screening.effort': 'Higher is slower and more thorough.',
   'studio.launch.gapMs': 'Two starting together can sign Roblox out.',
   'playtests.warmupSeconds': 'Lets a new window finish loading before Play.',
@@ -283,7 +299,7 @@ export const isFullFolder = (text) => /^(~(?:[\\/]|$)|[\\/]|[A-Za-z]:[\\/])/.tes
 export const FOLDER_NOT_FULL = 'Give the full path, like C:\\Users\\you\\Models or ~/Models.';
 
 /** What an empty text setting means, shown greyed in its box (a model box names its engine's default: modelHint). */
-const EMPTY_MEANS = { 'screening.model': 'Default model', 'screening.fallbackModel': 'Default model', 'playtests.scripted.reportDir': 'Gateway data folder' };
+const EMPTY_MEANS = { 'screening.model': 'Default model', 'screening.fallbackModel': 'Default model', 'playtests.scripted.reportDir': 'Gateway data folder', 'uploads.attribution': 'No line' };
 
 /** Each screening model box and the engine setting it belongs to. */
 export const MODEL_OF_ENGINE = { 'screening.model': 'screening.engine', 'screening.fallbackModel': 'screening.fallbackEngine' };
