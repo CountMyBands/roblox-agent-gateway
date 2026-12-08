@@ -3,9 +3,13 @@
 // Devices never talk to GitHub: they install what the hub serves from <data>/updates/<version>/
 // (app/releases.js), and only the hub's own version (UPDATES_DEVICES_MATCH_HUB). So a release is:
 //   1. a version: the commit's release tag, or one past the highest v<major.minor>.N tag;
-//   2. the Windows zip, packed here from a clean copy of the commit (its own node_modules, kept
-//      between runs) and smoke-started like npm run update does, and at the same time the Mac zip,
-//      built on the Mac over the gateway's SSH link (scripts/release-build-mac.sh: background, nice);
+//   2. the Windows zip (scripts/release-build-win.mjs: a clean copy of the commit, its own node_modules
+//      kept between runs, smoke-started like npm run update does), built on the Windows machine
+//      <data>/release-builders.json names, over the gateway's SSH link, or here when it names none;
+//      and at the same time the Mac zip, built on the Mac the same way (scripts/release-build-mac.sh).
+//      Both builds run in the background at low priority. A named builder that fails stops the release;
+//      nothing falls back to building here. release-builders.json: {"win32-x64": "<machine id>",
+//      "darwin-arm64": "<machine id>"} (ids from machines.json; either may be left out);
 //   3. latest.json (scripts/release-manifest.mjs), the tag v<version> pushed to GitHub, the folder
 //      moved into the hub's updates folder (staged), the oldest beyond UPDATES_KEEP_VERSIONS removed;
 //   4. a copy on GitHub Releases (gh release create; no Actions minutes), only an archive and a
@@ -22,7 +26,8 @@
 //                                      no tag, no staging, no upload
 //   npm run release -- --no-upload     no GitHub copy
 //   npm run release -- --no-mac        Windows only (the Mac is down); a later run adds the Mac
-//   npm run release -- --mac <id>      the Mac to build on (machines.json id; default the first Mac reached over SSH)
+//   npm run release -- --mac <id>      the Mac to build on (machines.json id; default release-builders.json's, else the first Mac reached over SSH)
+//   npm run release -- --win <id>      the Windows machine to build on (default release-builders.json's, else this PC)
 //   npm run release -- --force         a new version even when nothing shippable changed
 //   npm run release -- --ref <commit>  another commit than HEAD
 //   npm run release -- --plan          only say what it would do (version, what it would build), then stop
@@ -34,9 +39,8 @@ import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { DATA_FOLDER_NAME } from "../src/constants/data.js";
 import { UPDATES_KEEP_VERSIONS, UPDATES_REPO } from "../src/constants/app.js";
-import { PLATFORMS, SHIPPABLE_PATHS, highestTagVersion, macBuilder, missingPlatforms, nextVersion, planRelease, pruneList, sshFor, summaryLine, tagVersion, zipName } from "./release-lib.mjs";
+import { BUILDERS_FILE, PLATFORMS, SHIPPABLE_PATHS, highestTagVersion, macBuilder, missingPlatforms, nextVersion, planRelease, pruneList, releaseBuilders, sshFor, summaryLine, tagVersion, winBuildCommand, winZipCommand, zipName } from "./release-lib.mjs";
 import { sha256File, writeManifest } from "./release-manifest.mjs";
-import { fetchRojo } from "./fetch-rojo.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const argv = process.argv.slice(2);
@@ -44,7 +48,6 @@ const flag = (name) => argv.includes(name);
 const option = (name, fallback) => { const i = argv.indexOf(name); return i >= 0 && argv[i + 1] ? argv[i + 1] : fallback; };
 const DRY = flag("--dry-run");
 const UPLOAD = !flag("--no-upload") && !DRY;
-const MAC_ID = option("--mac", null);
 const WANT = PLATFORMS.filter((p) => !(flag("--no-mac") && p.startsWith("darwin")) && !(flag("--no-win") && p.startsWith("win32")));
 const FORCE = flag("--force");
 const EXE_NAME = "Roblox Agent Gateway.exe";
@@ -53,12 +56,17 @@ const UPDATES_DIR = path.join(DATA_DIR, "updates");
 const WORK = path.join(process.env.LOCALAPPDATA || os.tmpdir(), "rag-release");
 const MAC_CACHE = "$HOME/Library/Caches/rag-release";
 const TAR = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe"); // bsdtar: Git Bash's GNU tar reads "C:" as a host
+/** machines.json's machines (how to reach each builder). */
+const machines = () => JSON.parse(fs.readFileSync(path.join(DATA_DIR, "machines.json"), "utf8")).machines ?? [];
+const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };
+/** Which machine builds each platform: --win / --mac, else <data>/release-builders.json, else this PC / the first Mac. */
+const BUILDERS = releaseBuilders({ win: option("--win", null), mac: option("--mac", null) }, readJson(path.join(DATA_DIR, BUILDERS_FILE)));
 const started = Date.now();
-const since = () => `${Math.round((Date.now() - started) / 1000)} s`;
+const since =() => `${Math.round((Date.now() - started) / 1000)} s`;
 const say = (m) => console.log(`[release] ${m}`);
 const die = (m) => { console.error(`[release] ${m}`); process.exit(1); };
 
-if (process.platform !== "win32") die("npm run release runs on the hub (Windows): it packs the Windows app there and the Mac app over SSH.");
+if (process.platform !== "win32") die("npm run release runs on the hub (Windows): it tags, stages and archives there, and builds over SSH.");
 
 /** A shell spawned by an agent host carries ELECTRON_RUN_AS_NODE=1, which breaks electron-builder's Electron. */
 function cleanEnv(extra = {}) {
@@ -74,7 +82,7 @@ function run(command, args, { cwd, prefix, env = cleanEnv(), shell = false, inpu
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { cwd, env, shell, windowsHide: true, stdio: [input ? "pipe" : "ignore", "pipe", "pipe"] });
     let out = "";
-    const show = (chunk) => { for (const line of String(chunk).split(/\r?\n/)) if (line.trim()) console.log(`${prefix} ${line}`); };
+    const show = (chunk) => { for (const line of String(chunk).split(/\r?\n/)) if (line.trim()) console.log(prefix ? `${prefix} ${line}` : line); };
     child.stdout.on("data", (c) => { out += c; show(c); });
     child.stderr.on("data", show);
     if (input) input(child.stdin);
@@ -149,82 +157,65 @@ function archive() {
 }
 
 /**
- * The production modules (package.json's dependencies and theirs) that the packed app.asar lacks
- * (npm run update checks the same; 2026-12-06 a pack held 22 of 98).
- * @param {string} asarFile @param {string} src
+ * The commit as a tar file for the Windows build, with what the builder cannot get from git: the hub's own rojo.exe
+ * (bin/rojo/, the rojo-multiplex build npm run prepare:rojo makes) and its rules.json (.release/, for the smoke start).
  */
-async function missingPackedModules(asarFile, src) {
-  const asar = await import("@electron/asar");
-  const listed = new Set((asar.listPackage ?? asar.default.listPackage)(asarFile, { isPack: false }).map((p) => p.replace(/\\/g, "/")));
-  const read = (name) => { try { return JSON.parse(fs.readFileSync(path.join(src, "node_modules", name, "package.json"), "utf8")); } catch { return null; } };
-  const seen = new Set();
-  const queue = Object.keys(JSON.parse(fs.readFileSync(path.join(src, "package.json"), "utf8")).dependencies ?? {});
-  const missing = [];
-  while (queue.length) {
-    const name = queue.shift();
-    if (seen.has(name)) continue;
-    seen.add(name);
-    const pkg = read(name);
-    if (!pkg) continue;
-    if (!listed.has(`/node_modules/${name}/package.json`)) missing.push(name);
-    queue.push(...Object.keys(pkg.dependencies ?? {}));
-  }
-  return missing;
+function winArchive() {
+  const tar = path.join(WORK, `src-win-${sha.slice(0, 12)}.tar`);
+  if (fs.existsSync(tar)) return tar;
+  const extras = [];
+  const ownRojo = path.join(ROOT, "bin", "rojo", "rojo.exe");
+  if (fs.existsSync(ownRojo)) extras.push("--prefix=bin/rojo/", `--add-file=${ownRojo}`);
+  const rules = path.join(DATA_DIR, "rules.json");
+  if (fs.existsSync(rules)) extras.push("--prefix=.release/", `--add-file=${rules}`);
+  execFileSync("git", ["-C", ROOT, "archive", "--format=tar", "-o", tar, ...extras, ...(extras.length ? ["--prefix="] : []), sha], { windowsHide: true });
+  return tar;
 }
 
-/** Windows, here: a clean copy of the commit beside the node_modules it keeps between runs. */
+/** The zip and its sha256 a build printed (RELEASE_ZIP / RELEASE_SHA256). @param {string} out */
+function builtZip(out) {
+  const file = /RELEASE_ZIP:(.+)/.exec(out)?.[1]?.trim();
+  const hash = /RELEASE_SHA256:([0-9a-f]{64})/.exec(out)?.[1];
+  if (!file || !hash) throw new Error("the build printed no zip");
+  return { file, hash };
+}
+
+/**
+ * Windows: scripts/release-build-win.mjs on the machine release-builders.json (or --win) names, over SSH like the Mac,
+ * or here when none is named. A named builder that cannot build stops the release: it never falls back to this PC.
+ */
 async function buildWindows() {
   const p = "[win]";
   const t0 = Date.now();
-  const dir = path.join(WORK, "win");
-  const src = path.join(dir, "src");
-  fs.mkdirSync(src, { recursive: true });
-  for (const name of fs.readdirSync(src)) if (name !== "node_modules") fs.rmSync(path.join(src, name), { recursive: true, force: true });
-  execFileSync(TAR, ["-xf", archive(), "-C", src], { windowsHide: true });
-  const lockHash = String(await sha256File(path.join(src, "package-lock.json")));
-  const lockFile = path.join(dir, "lock.sha256");
-  if (!fs.existsSync(path.join(src, "node_modules")) || (fs.existsSync(lockFile) ? fs.readFileSync(lockFile, "utf8") : "") !== lockHash) {
-    console.log(`${p} npm ci (package-lock.json changed)`);
-    fs.rmSync(lockFile, { force: true });
-    await run("npm ci --no-audit --no-fund --loglevel=error", [], { cwd: src, prefix: p, shell: true });
-    fs.writeFileSync(lockFile, lockHash);
-  }
-  const electron = path.join(src, "node_modules", "electron");
-  const want = JSON.parse(fs.readFileSync(path.join(electron, "package.json"), "utf8")).version;
-  const have = (() => { try { return fs.readFileSync(path.join(electron, "dist", "version"), "utf8").trim(); } catch { return null; } })();
-  if (have !== want || !fs.existsSync(path.join(electron, "dist", "electron.exe"))) {
-    console.log(`${p} fetching Electron ${want}`);
-    await run("npx install-electron", [], { cwd: src, prefix: p, shell: true })
-      .catch(() => run("npx install-electron", [], { cwd: src, prefix: p, shell: true, env: cleanEnv({ ELECTRON_MIRROR: "https://npmmirror.com/mirrors/electron/" }) }));
-  }
-  // Rojo comes with the app, so a hub installed from a release needs none of its own: the same rojo.exe this hub
-  // runs (npm run prepare:rojo, the rojo-multiplex build) when there is one, else stock Rojo, pinned (scripts/fetch-rojo.mjs).
-  const ownRojo = path.join(ROOT, "bin", "rojo", "rojo.exe");
-  if (fs.existsSync(ownRojo)) {
-    fs.mkdirSync(path.join(src, "bin", "rojo"), { recursive: true });
-    fs.copyFileSync(ownRojo, path.join(src, "bin", "rojo", "rojo.exe"));
-    // Which Rojo the zip carries, in the deploy log: the hub's own build depends on the checkout that builds the release.
-    const said = spawnSync(ownRojo, ["--version"], { encoding: "utf8", windowsHide: true, timeout: 15_000 });
-    const version = `${said.stdout ?? ""}`.trim().replace(/^rojo\s+/i, "") || "version unknown";
-    console.log(`${p} [rojo] hub's rojo.exe ${version} sha256 ${(await sha256File(ownRojo)).slice(0, 12)} (${ownRojo})`);
-  } else {
-    await fetchRojo({ platform: "windows-x86_64", out: path.join(src, "bin", "rojo"), cache: path.join(WORK, "rojo"), log: (l) => console.log(`${p} ${l}`) });
-  }
-  const flags = [`-c.extraMetadata.version=${V}`, `-c.extraMetadata.buildCommit=${sha}`, "-c.extraMetadata.buildDirty=false", "-c.electronDist=node_modules/electron/dist"];
-  await run(`npx electron-builder --win dir --x64 --publish never ${flags.map((f) => `"${f}"`).join(" ")}`, [], { cwd: src, prefix: p, shell: true });
-  const unpacked = path.join(src, "dist", "win-unpacked");
-  const asarFile = path.join(unpacked, "resources", "app.asar");
-  const missing = await missingPackedModules(asarFile, src);
-  if (missing.length) throw new Error(`the packed app lacks ${missing.length} module(s): ${missing.slice(0, 12).join(", ")}`);
-  // The same check npm run update makes: its gateway must start from the packed app.asar (observe mode, spare ports).
-  const smoke = spawnSync(path.join(unpacked, EXE_NAME), [path.join(src, "scripts", "smoke-start.mjs"), asarFile, path.join(DATA_DIR, "rules.json")], {
-    cwd: src, encoding: "utf8", windowsHide: true, timeout: 90_000, env: cleanEnv({ ELECTRON_RUN_AS_NODE: "1" }),
-  });
-  const line = `${smoke.stdout ?? ""}`.split(/\r?\n/).find((l) => l.startsWith("SMOKE ")) ?? `no answer (exit ${smoke.status})`;
-  if (!line.startsWith(`SMOKE OK ${V}`)) throw new Error(`the packed app did not start: ${line}`);
-  console.log(`${p} ${line}`);
   const zip = path.join(OUT, zipName(V, "win32-x64"));
-  execFileSync(TAR, ["-a", "-c", "-f", zip, "-C", unpacked, ...fs.readdirSync(unpacked)], { windowsHide: true });
+  const tar = winArchive();
+  if (BUILDERS["win32-x64"]) {
+    const id = BUILDERS["win32-x64"];
+    const machine = machines().find((m) => m.id === id);
+    if (!machine) throw new Error(`the Windows builder '${id}' is not in machines.json (${BUILDERS_FILE} or --win names it)`);
+    const ssh = sshFor(machine);
+    console.log(`${p} building on '${id}' over SSH`);
+    const out = await run(ssh.command, [...ssh.args, winBuildCommand(V, sha)], { prefix: "", input: (stdin) => fs.createReadStream(tar).pipe(stdin) })
+      .catch((error) => { throw error.exitCode === 255 ? new Error(`cannot reach the Windows builder '${id}' over SSH`) : error; });
+    const { hash } = builtZip(out);
+    const copy = spawn(ssh.command, [...ssh.args, winZipCommand(V)], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    copy.stderr.on("data", (c) => console.log(`${p} ${String(c).trim()}`));
+    const exited = new Promise((resolve, reject) => { copy.on("error", reject); copy.on("close", resolve); });
+    const [, code] = await Promise.all([pipeline(copy.stdout, fs.createWriteStream(zip)), exited]);
+    if (code !== 0) throw new Error(`copying the zip from '${id}' failed (exit ${code})`);
+    if ((await sha256File(zip)) !== hash) throw new Error(`the zip from '${id}' changed on the way here (SHA-256 differs)`);
+  } else {
+    // This PC: the same script in WORK/win (src/ keeps its node_modules between runs).
+    const cache = path.join(WORK, "win");
+    const incoming = path.join(cache, "incoming");
+    fs.rmSync(incoming, { recursive: true, force: true });
+    fs.mkdirSync(incoming, { recursive: true });
+    execFileSync(TAR, ["-xf", tar, "-C", incoming], { windowsHide: true });
+    const out = await run(process.execPath, [path.join(incoming, "scripts", "release-build-win.mjs"), V, sha], { cwd: incoming, prefix: "" });
+    const { file, hash } = builtZip(out);
+    fs.copyFileSync(file, zip);
+    if ((await sha256File(zip)) !== hash) throw new Error("the zip changed while copying it (SHA-256 differs)");
+  }
   console.log(`${p} ${path.basename(zip)} ${Math.round(fs.statSync(zip).size / 1e6)} MB in ${Math.round((Date.now() - t0) / 1000)} s`);
 }
 
@@ -232,9 +223,9 @@ async function buildWindows() {
 async function buildMac() {
   const p = "[mac]";
   const t0 = Date.now();
-  const machines = JSON.parse(fs.readFileSync(path.join(DATA_DIR, "machines.json"), "utf8")).machines ?? [];
-  const mac = macBuilder(machines, MAC_ID);
-  if (!mac) throw new Error(MAC_ID ? `no machine '${MAC_ID}' in machines.json` : "no Mac reached over SSH in machines.json (name one with --mac <id>, or use --no-mac)");
+  const MAC_ID = BUILDERS["darwin-arm64"];
+  const mac = macBuilder(machines(), MAC_ID);
+  if (!mac) throw new Error(MAC_ID ? `no machine '${MAC_ID}' in machines.json` : `no Mac reached over SSH in machines.json (name one with --mac <id> or in ${BUILDERS_FILE}, or use --no-mac)`);
   const ssh = sshFor(mac);
   const remote = [
     "set -e",
@@ -269,7 +260,7 @@ if (todo.length) {
   const results = await Promise.allSettled(todo.map((platform) => builds[platform]()));
   let failed = results.map((r, i) => [todo[i], r]).filter(([, r]) => r.status === "rejected");
   for (const [platform, r] of failed) console.error(`[release] ${platform} failed: ${r.reason?.message ?? r.reason}`);
-  fs.rmSync(path.join(WORK, `src-${sha.slice(0, 12)}.tar`), { force: true });
+  for (const t of [`src-${sha.slice(0, 12)}.tar`, `src-win-${sha.slice(0, 12)}.tar`]) fs.rmSync(path.join(WORK, t), { force: true });
   // A Mac that is asleep never holds up a deploy: Windows ships now, a later run on this commit adds the Mac (reuse).
   // A Mac that answers but fails to build stops the release, like any other failure.
   const asleep = failed.filter(([platform, r]) => platform.startsWith("darwin") && r.reason?.unreachable);

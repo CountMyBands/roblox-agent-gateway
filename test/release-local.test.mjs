@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { highestTagVersion, macBuilder, missingPlatforms, nextVersion, planRelease, pruneList, sshFor, summaryLine, tagVersion, zipName } from '../scripts/release-lib.mjs';
+import { BUILDERS_FILE, highestTagVersion, macBuilder, missingPlatforms, nextVersion, planRelease, pruneList, releaseBuilders, sshFor, summaryLine, tagVersion, winBuildCommand, winZipCommand, zipName } from '../scripts/release-lib.mjs';
 import { writeManifest } from '../scripts/release-manifest.mjs';
 
 test('nextVersion: one past the highest tag of this major.minor, local or on GitHub; numbers, not text', () => {
@@ -68,6 +68,25 @@ test('macBuilder: the named machine, else the first Mac reached over SSH (no mac
   assert.equal(macBuilder([win, paired, mac])?.id, 'mini');
   assert.equal(macBuilder([win, mac], 'pc')?.id, 'pc', 'a named machine is taken as given; sshFor says if it cannot build');
   assert.equal(macBuilder([win, winSsh]), undefined);
+});
+
+test('releaseBuilders: the command line first, else release-builders.json, else none (this PC / the first Mac); ids only', () => {
+  assert.deepEqual(releaseBuilders({}, null), { 'win32-x64': null, 'darwin-arm64': null });
+  assert.deepEqual(releaseBuilders({}, { 'win32-x64': 'box', 'darwin-arm64': 'laptop' }), { 'win32-x64': 'box', 'darwin-arm64': 'laptop' });
+  assert.deepEqual(releaseBuilders({ win: 'other', mac: null }, { 'win32-x64': 'box', 'darwin-arm64': 'laptop' }), { 'win32-x64': 'other', 'darwin-arm64': 'laptop' });
+  assert.deepEqual(releaseBuilders({ win: '  ' }, { 'win32-x64': ' ', 'darwin-arm64': 7 }), { 'win32-x64': null, 'darwin-arm64': null }, 'blank or odd values name no builder');
+  assert.equal(BUILDERS_FILE, 'release-builders.json');
+});
+
+test('winBuildCommand / winZipCommand: one cmd line with no inner quotes (cmd or PowerShell SSH shells), version and commit checked', () => {
+  const build = winBuildCommand('3.0.201', 'abcdef1234567');
+  assert.match(build, /^cmd \/d \/c "[^"]*"$/, 'only the outer quotes');
+  assert.match(build, /tar -xf - && node scripts\\release-build-win\.mjs 3\.0\.201 abcdef1234567"$/);
+  assert.match(build, /rag-release\\incoming/);
+  assert.match(winZipCommand('3.0.201'), /^cmd \/d \/c "cd \/d %LOCALAPPDATA%\\rag-release\\src && node scripts\\release-build-win\.mjs --cat 3\.0\.201"$/);
+  assert.throws(() => winBuildCommand('3.0.201 & del x', 'abc1234'), /not a version/);
+  assert.throws(() => winBuildCommand('3.0.201', 'zz'), /not a version/);
+  assert.throws(() => winZipCommand('x'), /not a version/);
 });
 
 test('summaryLine says what happened in one line', () => {

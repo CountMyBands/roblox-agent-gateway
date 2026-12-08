@@ -105,6 +105,37 @@ export function macBuilder(machines, wanted = null) {
   return machines.find((m) => m.transport?.kind === "ssh" && isMac(m));
 }
 
+/** The file in the hub's data folder that names the machine each platform builds on: {"win32-x64": "<id>", "darwin-arm64": "<id>"}. */
+export const BUILDERS_FILE = "release-builders.json";
+
+/**
+ * The machine id each platform builds on: the command line's (--win/--mac) first, else release-builders.json's, else
+ * null (Windows: this PC; the Mac: the first Mac reached over SSH, macBuilder). Ids only, never a name in code.
+ * @param {{win?: string|null, mac?: string|null}} cli @param {*} file  release-builders.json's contents, or null
+ * @returns {{"win32-x64": string|null, "darwin-arm64": string|null}}
+ */
+export function releaseBuilders(cli, file) {
+  const pick = (/** @type {string|null|undefined} */ a, /** @type {*} */ b) => (typeof a === "string" && a.trim()) || (typeof b === "string" && b.trim()) || null;
+  return { "win32-x64": pick(cli.win, file?.["win32-x64"]), "darwin-arm64": pick(cli.mac, file?.["darwin-arm64"]) };
+}
+
+/**
+ * The command a Windows builder runs over SSH: unpack the commit streamed on stdin into
+ * %LOCALAPPDATA%\rag-release\incoming and build it (scripts/release-build-win.mjs). One cmd line with no inner quotes,
+ * so it reads the same whether the builder's SSH shell is cmd or PowerShell.
+ * @param {string} version @param {string} sha
+ */
+export function winBuildCommand(version, sha) {
+  if (!/^\d+\.\d+\.\d+$/.test(version) || !/^[0-9a-f]{7,40}$/.test(sha)) throw new Error(`not a version and commit: ${version} ${sha}`);
+  return `cmd /d /c "cd /d %LOCALAPPDATA% && (if exist rag-release\\incoming rmdir /s /q rag-release\\incoming) & mkdir rag-release\\incoming && cd rag-release\\incoming && tar -xf - && node scripts\\release-build-win.mjs ${version} ${sha}"`;
+}
+
+/** The command a Windows builder runs over SSH to write the zip it built for `version` to stdout. @param {string} version */
+export function winZipCommand(version) {
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`not a version: ${version}`);
+  return `cmd /d /c "cd /d %LOCALAPPDATA%\\rag-release\\src && node scripts\\release-build-win.mjs --cat ${version}"`;
+}
+
 /**
  * The line `npm run release` prints when it is done, for the deploy and its log.
  * @param {{action: string, version: string, staged: string|null, uploaded: boolean|null, seconds: number}} o
