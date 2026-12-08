@@ -17,6 +17,7 @@
 // state(): "starting" until ssh reports the forward (the same "remote forward
 // success" line the relay's forward waits for, printed at -v), then "up";
 // "down" between attempts; "stopped" after stop(). error(): ssh's last word.
+import { createSshForward } from '../../machines/sshForward.js';
 import { spawn as spawnProcess } from 'node:child_process';
 import { fill } from '../../core/text.js';
 import { TRANSFER_FORWARD_FAILURE_PATTERN, TRANSFER_FORWARD_UP_PATTERN } from '../../constants/transfer.js';
@@ -52,84 +53,22 @@ export function tunnelArgs(sshArgs, { port, remotePort, direction = 'R' }) {
  *   name: the machine; what: what it carries, for people ("Hollow Game's port 34900")
  */
 export function createTunnel({ name, what, command, args, port, remotePort = port, direction = 'R', env = process.env, log = () => {}, onRetry = () => {}, spawn = /** @type {Spawn} */ (/** @type {*} */ (spawnProcess)), now = Date.now }) {
-  /** @type {ChildLike|null} */
-  let child = null;
-  /** @type {TunnelState} */
-  let state = 'down';
-  /** @type {string|null} */
-  let error = null;
-  /** @type {NodeJS.Timeout|null} */
-  let timer = null;
-  let backoff = ROJO_TUNNEL_RETRY_MIN_MS;
-  let stopped = false;
-  let startedAt = 0;
-  let attempts = 0;
-
-  function attempt() {
-    timer = null;
-    if (stopped) return;
-    state = 'starting';
-    startedAt = now();
-    attempts += 1;
-    let lastLine = '';
-    /** @type {ChildLike} */
-    let proc;
-    try {
-      proc = spawn(command, tunnelArgs(args, { port, remotePort, direction }), { env, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
-    } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
-      retry();
-      return;
-    }
-    child = proc;
-    proc.stderr?.setEncoding?.('utf8');
-    proc.stderr?.on('data', (/** @type {*} */ chunk) => {
-      for (const line of String(chunk).split(/\r?\n/)) {
-        if (!line.trim()) continue;
-        if (UP[direction].test(line)) {
-          if (state !== 'up') log(direction === 'L' ? `Rojo tunnel up: ${what} on '${name}' reaches this PC's 127.0.0.1:${port}` : `Rojo tunnel up: ${what} reaches '${name}' at its 127.0.0.1:${remotePort}`);
-          state = 'up';
-          error = null;
-        } else if (FAILED.test(line)) {
-          lastLine = line.replace(/^debug\d:\s*/, '').trim();
-        }
-      }
-    });
-    proc.on('error', (/** @type {Error} */ e) => { lastLine = e.message; });
-    proc.on('exit', (/** @type {number|null} */ code) => {
-      if (child === proc) child = null;
-      if (stopped) return;
-      const wasUp = state === 'up';
-      error = lastLine || `ssh exited with code ${code}`;
-      state = 'down';
-      log(wasUp ? `Rojo tunnel for ${what} to '${name}' dropped (${error}); reconnecting` : `Rojo tunnel for ${what} to '${name}' failed: ${error}`);
-      if (now() - startedAt >= ROJO_TUNNEL_STEADY_MS) backoff = ROJO_TUNNEL_RETRY_MIN_MS;
-      retry();
-    });
-  }
-
-  function retry() {
-    if (stopped || timer) return;
-    state = 'down';
-    const delay = backoff;
-    backoff = Math.min(backoff * 2, ROJO_TUNNEL_RETRY_MAX_MS);
-    onRetry({ delayMs: delay, error });
-    timer = setTimeout(attempt, delay);
-    timer.unref?.();
-  }
-
-  return {
-    start() { stopped = false; if (!child && !timer) attempt(); },
-    stop() {
-      stopped = true;
-      state = 'stopped';
-      if (timer) { clearTimeout(timer); timer = null; }
-      if (child) { try { child.kill(); } catch { /* already gone */ } child = null; }
+  const fwd = createSshForward({
+    command, args: tunnelArgs(args, { port, remotePort, direction }), env, up: UP[direction], failed: FAILED, log, onRetry, spawn, now,
+    retryMinMs: ROJO_TUNNEL_RETRY_MIN_MS, retryMaxMs: ROJO_TUNNEL_RETRY_MAX_MS, steadyMs: ROJO_TUNNEL_STEADY_MS,
+    said: {
+      up: () => (direction === 'L' ? `Rojo tunnel up: ${what} on '${name}' reaches this PC's 127.0.0.1:${port}` : `Rojo tunnel up: ${what} reaches '${name}' at its 127.0.0.1:${remotePort}`),
+      dropped: (error) => `Rojo tunnel for ${what} to '${name}' dropped (${error}); reconnecting`,
+      failed: (error) => `Rojo tunnel for ${what} to '${name}' failed: ${error}`,
     },
+  });
+  return {
+    start: fwd.start,
+    stop: fwd.stop,
     /** @returns {TunnelState} */
-    state: () => state,
-    error: () => error,
-    attempts: () => attempts,
-    summary: () => ({ state, port, remotePort, direction, ...(error && state !== 'up' ? { error } : {}) }),
+    state: () => fwd.state(),
+    error: () => fwd.error(),
+    attempts: () => fwd.attempts(),
+    summary: () => ({ state: fwd.state(), port, remotePort, direction, ...(fwd.error() && fwd.state() !== 'up' ? { error: fwd.error() } : {}) }),
   };
 }
