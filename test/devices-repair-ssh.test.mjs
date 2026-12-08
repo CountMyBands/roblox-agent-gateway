@@ -16,7 +16,7 @@ const mac = { id: 'agent', label: 'MacBook', os: 'mac', transport: { kind: 'ssh'
 const activity = { decide: (d) => ({ ...d, forAgent: () => d.summary }), event: () => {} };
 const bearer = (token) => ({ headers: { authorization: `Bearer ${token}` } });
 
-function setup({ answer = { code: 0, stdout: 'REPAIRtrue\n', stderr: '' }, answers = null, machine = mac, hubRoutes = () => [], hubVersion = null } = {}) {
+function setup({ answer = { code: 0, stdout: 'REPAIRtrue\n', stderr: '' }, answers = null, machine = mac, hubRoutes = () => [], minAppVersion = undefined } = {}) {
   const secrets = new MemorySecretStore();
   const auth = createAuth({ secrets, adminToken: 'admin', machines: () => ['agent', 'win'] });
   const runs = [];
@@ -24,7 +24,7 @@ function setup({ answer = { code: 0, stdout: 'REPAIRtrue\n', stderr: '' }, answe
   const pairing = createPairing({
     auth, registry: /** @type {*} */ ({}), activity: /** @type {*} */ (activity),
     hubAddress: () => ({ kind: 'tailscale', url: 'http://hub.tail.ts.net:4760' }), hubPin: async () => 'ab'.repeat(32),
-    machineOf: (id) => (id === machine.id ? machine : null), run, hubRoutes, hubVersion,
+    machineOf: (id) => (id === machine.id ? machine : null), run, hubRoutes, minAppVersion,
   });
   return { auth, pairing, runs };
 }
@@ -101,7 +101,7 @@ const found = (o) => ({ code: 0, stdout: `${MARK}${JSON.stringify({ exe: 'C:\\Us
 const scriptOf = (r) => decodePowerShell(r.args.at(-1).split(' ').at(-1));
 
 test("re-pair a Windows PC over SSH: a one-time code for that machine goes with the hub's addresses (the LAN first) on stdin, and its app, started with --pair-file in the user's session, gets a token with it", async () => {
-  const s = setup({ machine: pc, hubRoutes: ROUTES, hubVersion: '3.0.205', answers: [found(), { code: 0, stdout: `${MARK}{"ok":true}\n`, stderr: '' }] });
+  const s = setup({ machine: pc, hubRoutes: ROUTES, answers: [found(), { code: 0, stdout: `${MARK}{"ok":true}\n`, stderr: '' }] });
   const old = await s.auth.issueDeviceToken('agent');
   const done = await s.pairing.repairOverSsh('agent');
   assert.equal(done.machine, 'agent');
@@ -117,6 +117,8 @@ test("re-pair a Windows PC over SSH: a one-time code for that machine goes with 
   assert.match(script, /--hidden --pair-file/);
   assert.match(script, /LogonType Interactive/);
   assert.match(script, /\$input/, 'the request comes on stdin');
+  // A decoded name passed bare to Join-Path reaches it as a byte array and a stray argument (2026-12-08, live on a PC).
+  assert.match(script, /\$f=Join-Path \(Join-Path \$env:APPDATA \(\[Text\.Encoding\]::UTF8\.GetString\([^\n]*\)\)\) \(\[Text\.Encoding\]::UTF8\.GetString\(/);
   for (const r of s.runs) assert.ok(!r.args.join(' ').includes(request.code) && !scriptOf(r).includes(request.code), 'the code is never on a command line');
   assert.deepEqual(await s.auth.callerOf(bearer(old)), { device: 'agent' }, 'the old token works until the app uses the code');
   // The app exchanges the code as any pairing does (POST /api/pair): a token for the same machine, the old one revoked.
@@ -127,20 +129,23 @@ test("re-pair a Windows PC over SSH: a one-time code for that machine goes with 
   assert.equal(await s.auth.callerOf(bearer(old)), null);
 });
 
-test('re-pair a Windows PC over SSH: an app older than the hub, no one logged on or no app is refused before any code; a request that fails cancels its code', async () => {
-  const older = setup({ machine: pc, hubRoutes: ROUTES, hubVersion: '3.0.205', answers: [found({ version: '3.0.201' })] });
-  await assert.rejects(older.pairing.repairOverSsh('agent'), /has app 3\.0\.201, older than this hub's 3\.0\.205: update it first/);
+test('re-pair a Windows PC over SSH: an app too old to read the request, no one logged on or no app is refused before any code; a request that fails cancels its code', async () => {
+  const older = setup({ machine: pc, hubRoutes: ROUTES, answers: [found({ version: '3.0.201' })] });
+  await assert.rejects(older.pairing.repairOverSsh('agent'), /has app 3\.0\.201, older than 3\.0\.204, the first that reads a re-pair request \(DEVICES_REPAIR_MIN_APP_VERSION\): update it first/);
   assert.equal(older.runs.length, 1);
   assert.equal(older.pairing.status().state, 'none', 'no code was made');
-  const nobody = setup({ machine: pc, hubRoutes: ROUTES, hubVersion: '3.0.205', answers: [found({ session: false })] });
+  const nobody = setup({ machine: pc, hubRoutes: ROUTES, answers: [found({ session: false })] });
   await assert.rejects(nobody.pairing.repairOverSsh('agent'), /No one is logged on to 'agent'/);
-  const none = setup({ machine: pc, hubRoutes: ROUTES, hubVersion: '3.0.205', answers: [found({ exe: '' })] });
+  const none = setup({ machine: pc, hubRoutes: ROUTES, answers: [found({ exe: '' })] });
   await assert.rejects(none.pairing.repairOverSsh('agent'), /not installed/);
-  const failed = setup({ machine: pc, hubRoutes: ROUTES, hubVersion: '3.0.205', answers: [found(), { code: 0, stdout: `${MARK}{"error":"Access is denied."}\n`, stderr: '' }] });
+  const failed = setup({ machine: pc, hubRoutes: ROUTES, answers: [found(), { code: 0, stdout: `${MARK}{"error":"Access is denied."}\n`, stderr: '' }] });
   await assert.rejects(failed.pairing.repairOverSsh('agent'), /Access is denied/);
   assert.equal(failed.pairing.status().state, 'none', 'the code is cancelled');
-  const dev = setup({ machine: pc, hubRoutes: ROUTES, hubVersion: 'dev', answers: [found({ version: '3.0.1' }), { code: 0, stdout: `${MARK}{"ok":true}\n`, stderr: '' }] });
-  assert.equal((await dev.pairing.repairOverSsh('agent')).machine, 'agent', 'a dev hub has no version to compare');
+  // An app behind the hub but new enough to read the request is asked (3.0.204 under a 3.0.205 hub, 2026-12-08).
+  const behind = setup({ machine: pc, hubRoutes: ROUTES, answers: [found({ version: '3.0.204' }), { code: 0, stdout: `${MARK}{"ok":true}\n`, stderr: '' }] });
+  assert.equal((await behind.pairing.repairOverSsh('agent')).version, '3.0.204');
+  const later = setup({ machine: pc, hubRoutes: ROUTES, minAppVersion: '3.1.0', answers: [found({ version: '3.0.205' })] });
+  await assert.rejects(later.pairing.repairOverSsh('agent'), /older than 3\.1\.0/);
 });
 
 test('re-pair over SSH through the gateway: an SSH machine whose Studio MCP is a Mac app counts as a Mac with no os in its config', async () => {

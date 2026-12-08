@@ -160,7 +160,7 @@ ${psAppExe(product)}
 if(-not (Test-Path -LiteralPath $e)){${psError(STUDIO_HOST_WINDOWS_NOT_INSTALLED_MESSAGE)};exit}
 if(-not (Get-Process explorer -ErrorAction SilentlyContinue|?{$_.SessionId -gt 0})){${psError(STUDIO_HOST_NOBODY_LOGGED_IN_MESSAGE)};exit}
 $t=(@($input) -join [Environment]::NewLine).Trim()
-$f=Join-Path (Join-Path $env:APPDATA ${psDecode(dataFolder)}) ${psDecode(requestFile)}
+$f=Join-Path (Join-Path $env:APPDATA (${psDecode(dataFolder)})) (${psDecode(requestFile)})
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $f)|Out-Null
 [IO.File]::WriteAllText($f,$t)
 $n='${STUDIO_HOST_REMOTE_TASK_PREFIX}'+[guid]::NewGuid().ToString('N')

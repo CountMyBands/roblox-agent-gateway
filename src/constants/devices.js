@@ -582,6 +582,15 @@ export const DEVICES_REPAIR_OVER_SSH = true;
 /** A Windows app's re-pair request from the hub (DEVICES_REPAIR_OVER_SSH), in its data folder until the app reads and deletes it. */
 export const DEVICES_REPAIR_REQUEST_FILE = 'pair-request.json';
 
+/**
+ * The first app version that reads the hub's re-pair request (--pair-file, DEVICES_REPAIR_OVER_SSH on Windows); an older app is not asked.
+ *
+ * Why: An older app takes an unknown flag on a second start as "show the window", so the request would open a window on that PC and pair nothing. Comparing with the hub's own version instead refused a 3.0.204 app, which reads it, once the hub moved on to 3.0.205.
+ * v2: none: new in v3
+ * Applies to: Devices
+ */
+export const DEVICES_REPAIR_MIN_APP_VERSION = '3.0.204';
+
 // ---------------------------------------------------------------- the companion app's connection
 
 /**

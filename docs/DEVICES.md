@@ -216,8 +216,8 @@ starts the app as `--hidden --pair-file <that file>` in the logged-on user's des
 (a one-shot scheduled task, as for Studio; a running app takes it from that second start).
 The app reads and deletes the file, tries the code at each address, the LAN first (TLS, with
 the hub's pin checked), and the pairing shows in Activity like any other. It never opens a
-window. An app older than the hub is refused before any code is made, since it may not read
-the request; so are a PC with no one logged on and a PC without the app.
+window. An app older than `DEVICES_REPAIR_MIN_APP_VERSION` (the first that reads the request)
+is refused before any code is made; so are a PC with no one logged on and a PC without the app.
 
 The hub itself is not updated from releases: it is where the code is changed, and it
 deploys itself with `npm run update`. That stamps the commit it was built from (and
