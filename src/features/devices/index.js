@@ -88,6 +88,8 @@ export function createFeature(ctx) {
       devices.push({
         name: b.id, label: b.label || b.id, state, studio, ...(note ? { note } : {}),
         route: app.connected ? app.route : local ? 'local' : null,
+        // Whether its app's link to the hub is TLS (DEVICES_LINK_TLS); null with no app link (the hub itself, or none).
+        tls: app.connected ? Boolean(app.tls) : null,
         client: app.connected ? app.client : null,
         app: version,
         capabilities: app.connected ? app.capabilities : [],
@@ -187,7 +189,7 @@ export function createFeature(ctx) {
   const tools = [
     {
       name: 'list_devices',
-      description: "List the gateway's machines (the target Studio ID prefixes): studio is the machine's Studio link (what agents use; 'connected' means its Studios work), state is its Roblox Agent Gateway app's link ('connected', 'disconnected', 'not_paired': only machine_screenshot and app info need the app), with a note when they disagree, plus route, client and app version, platform, capabilities and last system info. Read-only.",
+      description: "List the gateway's machines (the target Studio ID prefixes): studio is the machine's Studio link (what agents use; 'connected' means its Studios work), state is its Roblox Agent Gateway app's link ('connected', 'disconnected', 'not_paired': only machine_screenshot and app info need the app), with a note when they disagree, plus route, tls (whether its app's link is encrypted with TLS), client and app version, platform, capabilities and last system info. Read-only.",
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       readOnly: true,
       handler: async () => json(await list()),

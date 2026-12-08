@@ -154,10 +154,11 @@ test("v2's app connects with its v2 token: welcomed, pinged, asked for info, lis
     assert.deepEqual(Object.keys(body).sort(), ['allowLan', 'appsConnected', 'clientVersion', 'connected', 'devices', 'hubUrl', 'lanAddress', 'listening', 'port', 'tailscale', 'total'].sort());
     assert.equal(body.total, 3);
     const agent = body.devices.find((/** @type {*} */ d) => d.name === 'agent');
-    assert.deepEqual(Object.keys(agent).sort(), ['app', 'capabilities', 'client', 'info', 'label', 'lastError', 'lastSeen', 'name', 'route', 'state', 'studio', 'updateAvailable'].sort());
+    assert.deepEqual(Object.keys(agent).sort(), ['app', 'capabilities', 'client', 'info', 'label', 'lastError', 'lastSeen', 'name', 'route', 'state', 'studio', 'tls', 'updateAvailable'].sort());
     assert.equal(agent.studio, 'connected');
     assert.equal(agent.state, 'connected');
     assert.equal(agent.route, 'tailscale');
+    assert.equal(agent.tls, false, 'its link came in as plain HTTP');
     assert.equal(agent.client.version, '0.2.0');
     assert.equal(agent.client.hostname, 'agent-host');
     assert.equal(agent.app, '2.40.0');
@@ -366,6 +367,7 @@ test("v3's app on a Mac answers screen.capture and permissions through its Mac a
     await waitFor(() => gw.backends.get('imac')?.state === 'connected', 15000, 'the Mac');
     const row = parsed(await call(gw, 'list_devices')).devices.find((/** @type {*} */ d) => d.name === 'imac');
     assert.equal(row.route, 'manual', 'the route its hello names');
+    assert.equal(typeof row.tls, 'boolean', 'whether its link is TLS (DEVICES_LINK_TLS)');
     assert.ok(['screen.capture', 'permissions.status', 'permissions.show'].every((m) => row.capabilities.includes(m)));
     assert.equal(row.updateAvailable, true, "a test app's version differs from the hub's");
 
