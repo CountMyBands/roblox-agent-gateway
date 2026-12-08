@@ -29,6 +29,7 @@ import {
   ROJO_GATEWAY_PLUGIN_NAME, ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES, ROJO_GATEWAY_PLUGIN_VERSION, ROJO_PLUGIN_LEGACY_FOLDER, ROJO_PLUGIN_MANAGED,
   ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY_PANEL_TEXT, ROJO_GATEWAY_PLUGIN_UNLISTED_GRACE_MS, ROJO_GATEWAY_PLUGIN_UNLISTED_PANEL_TEXT,
   ROJO_PLUGIN_SECRET_HEADER, ROJO_PLUGIN_SECRET_PREFIX, ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_TRIES, ROJO_GATEWAY_PLUGIN_RESTART_TEXT, ROJO_PLUGIN_SECRET_IN_USE_HOURS,
+  ROJO_PLUGIN_COPY_SYNC_AUTOMATION_VERSION,
 } from '../src/constants/rojo.js';
 
 // ------------------------------------------------------------ the model file
@@ -869,4 +870,19 @@ test('rojo_connect drives the gateway plugin\'s folder (stamping the window), pa
   assert.match(connectScript('connect', { project: 'x', timeoutSeconds: 5, copyOf: '1; os.exit()' }), /local copyOf = nil\n/, 'a number or nil, never raw');
   assert.match(connectScript('connect', { project: 'x', timeoutSeconds: 5 }), /host = nil, port = nil/);
   assert.match(connectScript('connect', { project: 'x', timeoutSeconds: 5, host: '"; os.exit()', port: 'x' }), /host = "\\"; os\.exit\(\)", port = nil/, 'quoted, never raw');
+});
+
+// 3.0.197: src/GatewayConfig.lua said 4 but model.js wrote the constant (3) into every installed copy, so every test
+// copy's one-time sync was refused as an old plugin; and a constant change alone never changed the build id.
+test('ROJO_GATEWAY_PLUGIN_AUTOMATION_VERSION: the installed plugin reports what a copy sync needs, the source agrees, and the constants count in the build id', () => {
+  assert.ok(ROJO_GATEWAY_PLUGIN_AUTOMATION_VERSION >= ROJO_PLUGIN_COPY_SYNC_AUTOMATION_VERSION);
+  const source = fs.readFileSync(path.join(PLUGIN_DIR, 'src', 'GatewayConfig.lua'), 'utf8');
+  assert.match(source, new RegExp(`AUTOMATION_VERSION = ${ROJO_GATEWAY_PLUGIN_AUTOMATION_VERSION},`));
+  const config = configSource({ port: 5871, machine: 'win', secret: 'ab', build: '' });
+  assert.match(config, new RegExp(`AUTOMATION_VERSION = ${ROJO_GATEWAY_PLUGIN_AUTOMATION_VERSION},`));
+  // Same keys in the same order as the source module.
+  const keys = (/** @type {string} */ text) => [...text.matchAll(/^\t([A-Z_]+) = /gm)].map((m) => m[1]);
+  assert.deepEqual(keys(config), keys(source));
+  const built = readBuild();
+  assert.notEqual(buildId(built), modelHash(built).slice(0, buildId(built).length), 'the build id covers the constants, not the model alone');
 });
