@@ -9,9 +9,11 @@
 // basics (PID, uptime, place, state, file).
 // Data: GET /api/devices-map every 3 s (paused while the page is hidden); a
 // window's panel asks GET /api/studio-process once when it opens (PID, age).
-import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, PROBLEMS, LEVEL_RANK } from '../ui.js';
+import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK } from '../ui.js';
 import { get, getShared, post, isHub } from '../api.js';
 import { projectPanel } from './projectPanel.js';
+import { RAW_TARGET_ID, PLACE_ID_SUFFIX, AGENT_COPY_NAME, NO_GAME_NAME, gameNameFrom, copyGame, copyTitle, readableStudioName, isReferenceCopy, referenceName, studioName } from '../names.js';
+export { copyGame, copyTitle, readableStudioName, isReferenceCopy, referenceName, studioName };
 
 const POLL_MS = 3000;
 const ZOOM_MIN = 0.35;
@@ -27,7 +29,7 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /**
  * How a machine is reached, the map line's label and its panel's fact: "This PC", "SSH · Tailscale", "SSH · LAN",
  * "App · Tailscale" or "App · LAN" (paired by code, the route its app dialled), or plain "SSH" / "App". Never the port
- * (the user 2026-12-07: "why does it say the port"); that is in the tooltip (linkTip).
+ * (the user 2026-12-07: "why does it say the port").
  * @param {{kind: string, via?: string}} reach
  */
 export function linkText(reach) {
@@ -37,118 +39,10 @@ export function linkText(reach) {
   return via ? `${kind} · ${via}` : kind;
 }
 
-/** The line label's tooltip: "SSH over Tailscale, port 22". @param {{kind: string, via?: string, port?: number}} reach */
-export function linkTip(reach) {
-  if (reach?.kind === 'thisPC' || !reach?.kind) return 'This PC: no network link';
-  const what = `${reach.kind === 'device' ? 'Gateway app' : 'SSH'}${reach.via ? ` over ${{ tailscale: 'Tailscale', lan: 'the LAN' }[reach.via] ?? reach.via}` : ''}`;
-  return reach.port ? `${what}, port ${reach.port}` : what;
-}
-
 /** Minutes until a copy closes by itself, at least 1. @param {string|null|undefined} closesAt @param {number} now */
 export function minutesLeft(closesAt, now) {
   const t = Date.parse(String(closesAt ?? ''));
   return Number.isFinite(t) ? Math.max(1, Math.ceil((t - now) / 60000)) : null;
-}
-
-/** Raw machine-prefixed Studio id (e.g. "agent:84261289-..."), never shown as a window title. */
-const RAW_TARGET_ID = /^[a-z0-9_.-]+:[0-9a-f]{6,}(?:-[0-9a-f]+)*$/i;
-const GENERIC_DATAMODEL_NAME = /^(?:place\d*|game)$/i;
-const PLACE_ID_SUFFIX = /\s*\(placeId:\s*\d+\)\s*$/i;
-/** What agents call a test copy (TEST_COPIES_AGENT_NAME): "<game> (test copy)[: <purpose>]". */
-const AGENT_COPY_NAME = /^(.*?)\s*\(test copy\)(?::\s*(.+))?$/i;
-/** A test copy's own .rbxl file name (v3 "<slug>-<yyyymmdd>-<hhmmss>.v3.rbxl", v2 without ".v3"): never a game name. */
-const COPY_FILE_NAME = /-\d{8}-\d{6}(?:\.v3)?\.rbxlx?$/i;
-/** A name that says nothing about the game ("Unidentified Studio", "Opening Studio", a .rbxl file). */
-const NO_GAME_NAME = /^(?:unidentified|unresponsive|opening) studio\b|\.rbxlx?$/i;
-
-/**
- * A plain game name from one candidate, or null when it is an id, a file,
- * "Unidentified Studio" or the agents' "<game> (test copy)" (its game part is kept).
- * @param {*} v @returns {string|null}
- */
-function gameNameFrom(v) {
-  if (typeof v !== 'string') return null;
-  let t = v.trim().replace(PLACE_ID_SUFFIX, '').trim();
-  // An older map's "Place <name>" fallback glued onto a real name (the user 2026-12-06: "Place Chrono Game").
-  if (/^Place \D/.test(t)) t = t.slice(6).trim();
-  const agent = AGENT_COPY_NAME.exec(t);
-  if (agent) t = agent[1].trim();
-  if (!t || RAW_TARGET_ID.test(t) || GENERIC_DATAMODEL_NAME.test(t) || NO_GAME_NAME.test(t) || COPY_FILE_NAME.test(t) || /^\d+$/.test(t) || /^Place \d+$/.test(t)) return null;
-  return t;
-}
-
-/**
- * The game a test copy was made from, for people: its record's project name,
- * else the name of a window or Rojo project on its place, else whatever its own
- * window says (never "Unidentified Studio" or its file name). null when nothing knows.
- * @param {*} c the copy (map.testCopies record and/or the grouped entry) @param {*} map /api/devices-map @param {*} [s] its window's studios row
- * @returns {string|null}
- */
-export function copyGame(c, map, s = null) {
-  const keys = [c?.placeId, s?.place?.id, c?.project].filter((x) => x != null && x !== '').map(String);
-  const copyTargets = new Set((map?.testCopies ?? []).map((/** @type {*} */ x) => x.target).filter(Boolean));
-  for (const key of keys) {
-    // A window of the same place (the user's own, never another copy: Studio names a copy after its file).
-    for (const w of map?.studios ?? []) {
-      if (w.kind === 'testCopy' || copyTargets.has(w.id)) continue;
-      if (String(w.place?.id ?? '') === key || String(w.project ?? '') === key) { const n = gameNameFrom(w.place?.name) ?? gameNameFrom(w.name); if (n) return n; }
-    }
-    const r = (map?.rojo ?? []).find((/** @type {*} */ x) => x.project === key || (x.placeIds ?? []).map(String).includes(key));
-    const rn = gameNameFrom(r?.name);
-    if (rn) return rn;
-  }
-  // The copy's project is only the agent's label unless the copy came from a known place: a copy of another file
-  // ("Pyramid reference captures", project "Chrono Game") never claims that game (the user 2026-12-06).
-  return (c?.placeId ? gameNameFrom(c?.project) : null) ?? gameNameFrom(s?.place?.name) ?? gameNameFrom(s?.name) ?? null;
-}
-
-/**
- * A test copy's title: its purpose, else "<game> test copy", else "Test copy".
- * Never "Unidentified Studio (test copy)" (the user, 2026-12-06: three Jungle Base copies said that).
- * @param {*} c @param {*} map @param {*} [s] @returns {string}
- */
-export function copyTitle(c, map, s = null) {
-  if (isReferenceCopy(c, map)) return referenceName(c, s);
-  const purpose = typeof c?.purpose === 'string' ? c.purpose.trim() : '';
-  if (purpose && !RAW_TARGET_ID.test(purpose)) return purpose;
-  const agent = AGENT_COPY_NAME.exec(String(s?.name ?? '').trim());
-  if (agent?.[2]) return agent[2].trim();
-  const game = copyGame(c, map, s);
-  return game ? `${game} test copy` : 'Test copy';
-}
-
-/**
- * Plain human-readable name for a Studio window, never a raw agent:<uuid> id.
- * @param {*} studio @param {string} id @returns {string}
- */
-export function readableStudioName(studio, id) {
-  const clean = (/** @type {*} */ v) => {
-    if (typeof v !== 'string') return null;
-    const trimmed = v.trim();
-    if (!trimmed || trimmed === id || RAW_TARGET_ID.test(trimmed)) return null;
-    const t = trimmed.replace(PLACE_ID_SUFFIX, '').trim();
-    // The agents' "<game> (test copy)[: purpose]": the purpose, else "<game> test copy", never "Unidentified Studio (test copy)".
-    const agent = AGENT_COPY_NAME.exec(t);
-    if (agent) return agent[2]?.trim() || (gameNameFrom(agent[1]) ? `${agent[1].trim()} test copy` : 'Test copy');
-    if (COPY_FILE_NAME.test(t)) return 'Test copy';
-    return t || null;
-  };
-  const place = clean(studio?.place?.name);
-  const own = clean(studio?.name);
-  if (place && !GENERIC_DATAMODEL_NAME.test(place)) return place;
-  if (own && !GENERIC_DATAMODEL_NAME.test(own)) return own;
-  if (place) return place;
-  if (own) return own;
-  const owner = studio?.owner ?? studio?.kind ?? null;
-  if (owner === 'startPage' || studio?.noPlaceOpen) return 'Studio Start Page';
-  if (owner === 'playSession' || studio?.playSession) {
-    const role = studio?.playSession?.role;
-    const num = studio?.playSession?.playerNumber;
-    if (role === 'server') return 'Playtest server';
-    if (role === 'client') return num ? `Playtest player ${num}` : 'Playtest client';
-    return 'Playtest window';
-  }
-  return 'Unidentified Studio';
 }
 
 /**
@@ -187,7 +81,7 @@ export function windowStatus(studio, { copy = null, now }) {
   if (notAnswering) return { word: 'Not answering', key: 'notAnswering', tip: 'This Studio stopped answering: the gateway holds calls to it for now', tone: 'crit' };
   // health (Devices-health back end): the worst of MCP disconnected / old plugin / relay misconfigured, one plain sentence.
   if (studio?.health?.reason) {
-    const word = HEALTH_WORDS[studio.health.reason] ?? 'Needs attention';
+    const word = problemWord(studio.health.reason);
     return { word, key: studio.health.reason, flag: word, tip: studio.health.text || word, tone: 'crit' };
   }
   // An old plugin, refused (pluginProblem) or waiting for a restart to finish an update (pluginRestart: a window the
@@ -246,19 +140,6 @@ function pairingCopy(m) {
   };
 }
 
-/**
- * Short red words for a machine's or window's health reason (the user: "status in device for not having the right
- * plugin / mcp disconnected / relay protocol misconfigured"). The back end's health.text says the rest.
- */
-export const HEALTH_WORDS = /** @type {Record<string, string>} */ ({
-  mcpDisconnected: 'MCP disconnected', pluginOld: 'Old plugin', relayMisconfigured: 'Relay misconfigured',
-  mcpOff: 'MCP off', copiesNotConnecting: 'Copies not connecting',
-});
-/** Side-panel headings for the same reasons. */
-const HEALTH_TITLES = /** @type {Record<string, string>} */ ({
-  mcpDisconnected: 'MCP disconnected', pluginOld: 'Old plugin', relayMisconfigured: 'Relay misconfigured',
-  mcpOff: 'Studio MCP is off', copiesNotConnecting: 'Test copies aren’t connecting',
-});
 /** Studio MCP off: the panel's one line (the Turn on MCP button sits beside it; the gateway's sentence is under Technical). */
 export const MCP_OFF_LINE = 'Agents can’t use Studio there until it’s on.';
 /** A machine alert id → the health reason that covers it. */
@@ -280,7 +161,7 @@ export function machineIssues(m) {
     const alert = (m.alerts ?? []).find((/** @type {*} */ a) => ALERT_REASON[a?.id] === health.reason);
     const short = health.reason === 'mcpOff' ? MCP_OFF_LINE : null;
     const tech = [short && health.text, alert?.cause && alert.cause !== health.text ? alert.cause : null].filter(Boolean);
-    out.push({ key: health.reason, title: HEALTH_TITLES[health.reason] ?? 'Needs attention', line: short || health.text || '', since: health.since ?? null,
+    out.push({ key: health.reason, title: problemTitle(health.reason), line: short || health.text || '', since: health.since ?? null,
       fix: health.fix ?? (health.reason === 'copiesNotConnecting' ? 'activity' : null), tech });
   }
   for (const a of down || !Array.isArray(m?.alerts) ? [] : m.alerts.filter(Boolean)) {
@@ -292,19 +173,11 @@ export function machineIssues(m) {
   return out;
 }
 
-/** Short header word for a machine alert from /api/devices-map. @param {*} a */
-function machineAlertWord(a) {
-  if (a?.id === 'studioMcpOff') return 'MCP off';
-  if (a?.id === 'copiesNotConnecting') return 'Copies not connecting';
-  return a?.title || 'Needs attention';
-}
+/** Short header word for a machine alert from /api/devices-map: its problem's (PROBLEMS), else the gateway's title. @param {*} a */
+function machineAlertWord(a) { return PROBLEMS[a?.id] ? problemWord(a.id) : a?.title || 'Needs attention'; }
 
 /** Plain side-panel heading for a machine alert. @param {*} a */
-function machineAlertTitle(a) {
-  if (a?.id === 'studioMcpOff') return 'Studio MCP is off';
-  if (a?.id === 'copiesNotConnecting') return 'Test copies aren’t connecting';
-  return a?.title || 'Needs attention';
-}
+function machineAlertTitle(a) { return PROBLEMS[a?.id] ? problemTitle(a.id) : a?.title || 'Needs attention'; }
 
 /**
  * A machine alert's one plain line for the side panel and its button
@@ -330,12 +203,6 @@ export function machineAlertFix(a) {
  * @typedef {{key: string, level: Level, line: string, button: string|null, since: string|null, tech: string[]}} Problem
  */
 
-/** Short lines, at most a few words: the side panel's banner; the map shows only the level's icon and stroke. */
-const NEEDS_LINE = /** @type {Record<string, string>} */ ({
-  mcpOff: 'Turn on Studio MCP', copiesNotConnecting: 'Test copies don’t connect', relayMisconfigured: 'Update the app',
-  mcpDisconnected: 'Studio isn’t answering', pluginOld: 'Restart Studio to update',
-});
-
 /**
  * Everything wrong with a machine, worst first, one short line and at most one button each. A machine that is down
  * has only that (what it said before is stale), except an app too old to connect. Its first one sets the level.
@@ -347,15 +214,15 @@ export function machineProblems(m, now = Date.now()) {
   /** @type {Problem[]} */
   const out = [];
   if (m.state && m.state !== 'connected') {
-    if (m.health?.reason === 'relayMisconfigured') return [{ key: 'relayMisconfigured', level: problemOf('relayMisconfigured').level, line: NEEDS_LINE.relayMisconfigured, button: 'updateApp', since: m.health.since ?? null, tech: [m.health.text].filter(Boolean) }];
-    if (isPairingReason(m.reason)) return [{ key: 'pair', level: problemOf('pair').level, line: 'Pair it again', button: 'pair', since: m.reasonSince ?? null, tech: [pairingCopy(m).body] }];
+    if (m.health?.reason === 'relayMisconfigured') return [{ key: 'relayMisconfigured', level: problemOf('relayMisconfigured').level, line: problemTodo('relayMisconfigured'), button: 'updateApp', since: m.health.since ?? null, tech: [m.health.text].filter(Boolean) }];
+    if (isPairingReason(m.reason)) return [{ key: 'pair', level: problemOf('pair').level, line: problemTodo('pair'), button: 'pair', since: m.reasonSince ?? null, tech: [pairingCopy(m).body] }];
     if (m.state === 'connecting' && !m.downSince) return [{ key: 'connecting', level: problemOf('connecting').level, line: 'Connecting', button: null, since: null, tech: [] }];
     void now;
     return [{ key: 'offline', level: problemOf('offline').level, line: 'Offline', button: null, since: m.downSince ?? null, tech: [m.downReason ? `${m.downReason} · retrying` : 'Retrying'] }];
   }
-  if (m.signIn === 'signed_out') out.push({ key: 'signedOut', level: problemOf('signedOut').level, line: 'Sign in to Studio there', button: 'recheckSignIn', since: m.signInSince ?? null, tech: [] });
+  if (m.signIn === 'signed_out') out.push({ key: 'signedOut', level: problemOf('signedOut').level, line: problemTodo('signedOut'), button: 'recheckSignIn', since: m.signInSince ?? null, tech: [] });
   for (const it of machineIssues(m)) {
-    out.push({ key: it.key, level: problemOf(it.key).level, line: NEEDS_LINE[it.key] ?? it.title, button: it.fix === 'restart' ? null : it.fix ?? (it.key === 'studioMcpOff' || it.key === 'mcpOff' ? 'turnOnMcp' : null), since: it.since, tech: [it.line, ...it.tech].filter((t) => t && t !== NEEDS_LINE[it.key]) });
+    out.push({ key: it.key, level: problemOf(it.key).level, line: problemTodo(it.key) ?? it.title, button: it.fix === 'restart' ? null : it.fix ?? (it.key === 'studioMcpOff' || it.key === 'mcpOff' ? 'turnOnMcp' : null), since: it.since, tech: [it.line, ...it.tech].filter((t) => t && t !== problemTodo(it.key)) });
   }
   // machines.staleLinkRestart: Studio updated under its link, which restarts by itself once its runs end.
   if (m.linkRefresh) out.push({ key: 'linkRefresh', level: problemOf('linkRefresh').level, line: m.linkRefresh.card || 'Restarts after runs', button: null, since: m.linkRefresh.since ?? null, tech: [m.linkRefresh.waitingFor?.length ? `Waiting for: ${m.linkRefresh.waitingFor.join('; ')}` : ''].filter(Boolean) });
@@ -397,7 +264,7 @@ function machineStateWords(m, { studios, copies, rojo, hidden = 0, hub, now }) {
   if (m.signIn === 'signed_out') return { error: STATUS.signedOut, sub: '', offline: false };
   const alerts = Array.isArray(m.alerts) ? m.alerts.filter(Boolean) : [];
   if (m.health?.reason) {
-    const word = HEALTH_WORDS[m.health.reason] ?? 'Needs attention';
+    const word = problemWord(m.health.reason);
     const n = machineIssues(m).length;
     return { error: { word: `${word}${n > 1 ? ` +${n - 1}` : ''}`, tip: m.health.text || word }, sub: '', offline: false, alerts };
   }
@@ -429,29 +296,6 @@ export function copyId(c, machine = '', idx = 0) {
   if (c?.file) return `copy:${m}:${c.file}`;
   if (c?.openedAt) return `copy:${m}:${c.openedAt}:${c.purpose ?? ''}`;
   return `copy:${m}:${c?.purpose ?? ''}:${idx}`;
-}
-
-/**
- * A copy of a place file that is not one of its project's own places (the user 2026-12-06: the "Build the Pyramid"
- * reference file): just a place opened on that machine, so it sits under Studio windows, not Test copies, and does
- * not count in the box's "N of max". Only the gateway says so (295b834: kind 'reference', the referenceCopies list,
- * a studios row of kind 'reference'); never guessed from a missing place id (a place_file copy of the project's own
- * place, "Saved 20261205.rbxl", is a test copy).
- * @param {*} c a copy record, grouped copy entry or studios row @param {*} [map] /api/devices-map
- */
-export function isReferenceCopy(c, map = null) {
-  if (!c) return false;
-  if (c.kind === 'reference') return true;
-  if (typeof c.kind === 'string') return false;
-  return (map?.referenceCopies ?? []).some((/** @type {*} */ x) => (x?.target && x.target === (c.target ?? c.id)) || (x?.file && x.file === c.file));
-}
-
-/** A reference copy's name: the gateway's `reference` (the place file's name), else what the agent called it. @param {*} c @param {*} [s] */
-export function referenceName(c, s = null) {
-  if (typeof c?.reference === 'string' && c.reference.trim()) return c.reference.trim();
-  if (s?.kind === 'reference' && typeof s.name === 'string' && s.name.trim()) return s.name.trim();
-  const purpose = typeof c?.purpose === 'string' && c.purpose.trim() ? c.purpose.trim() : null;
-  return purpose ?? (s?.place?.name || 'Place file');
 }
 
 /** Find a test copy in map.testCopies by either its Studio target or its synthetic copyId. */
@@ -1078,24 +922,6 @@ export function hostAction(column, { hub }) {
   return { enabled: false, tip: `Allow it in Settings › ${column.label} › Machine may host Rojo projects` };
 }
 
-/** A gateway id for a Studio nobody could identify: "agent:84261289-fca0-…" (a machine, then a long hex id). */
-const RAW_STUDIO_ID = /^[\w.-]+:[0-9a-f]{6,}(?:-[0-9a-f]+)*$/i;
-
-/**
- * A Studio window's human name, never a raw id (the user, 2026-12-05): a copy's
- * purpose, else its place, else its window name; "Unidentified Studio" when
- * all the gateway has is an id.
- * @param {{target_studio_id?: string, name?: string, kind?: string}} w @param {*} [s] its /api/devices-map studio row
- */
-export function studioName(w, s, map = null) {
-  const id = String(w.target_studio_id ?? s?.id ?? '');
-  const rec = id ? (map?.testCopies ?? []).find((/** @type {*} */ c) => c.target === id) ?? null : null;
-  if (w.kind === 'testCopy' || s?.kind === 'testCopy' || rec) {
-    return copyTitle({ ...(rec ?? {}), purpose: rec?.purpose ?? s?.purpose ?? null }, map, { ...(s ?? {}), name: s?.name ?? w.name });
-  }
-  return readableStudioName({ ...(s ?? {}), name: s?.name ?? w.name }, id);
-}
-
 /** Whether a non-holding window is compatible with this project (same game's place or unpublished copy). */
 function isCompatibleSyncWindow(w) {
   if (typeof w.compatible === 'boolean') return w.compatible;
@@ -1246,25 +1072,19 @@ export function playInfo(studio) {
 function rightMarks(studio, status) {
   const play = playInfo(studio);
   const level = rowLevel(status);
-  const playMark = play ? h('span', { class: 'st ic play', 'data-tip': play.tip, 'aria-label': play.tip }, icon('play', 'dv-stic')) : null;
+  const playMark = play ? h('span', { class: 'st ic play', 'aria-label': play.tip }, icon('play', 'dv-stic')) : null;
   const other = level !== 'fine' ? rowProblemIcon(status) : play ? null : statusBadge(status);
   return /** @type {HTMLElement[]} */ ([playMark, other].filter(Boolean));
 }
 
-/** Small grey (or coloured when broken/needs-you) status icon/flag for map and list rows; full wording in tooltip. */
+/** Small grey (or coloured when it needs you) status icon for a fine row: its state's own icon, its word for screen readers. */
 function statusBadge(status) {
   const w = visibleWord(status?.word);
   const ic = statusIconName(status);
   if (!w || !ic) return null;
   const tone = status?.tone ?? 'plain';
-  const tip = status?.tip && status.tip !== w ? `${w} — ${status.tip}` : w;
-  if (status?.flag) {
-    return h('span', { class: `st flag ${tone === 'warn' ? 'warn' : 'crit'}`, 'data-tip': tip, title: tip, 'aria-label': w },
-      h('span', { class: `dot ${tone === 'warn' ? 'warn' : 'bad'}` }),
-      status.flag);
-  }
   const cls = `st ic${tone === 'crit' ? ' crit' : tone === 'warn' ? ' warn' : ''}`;
-  return h('span', { class: cls, 'data-tip': w, title: tip, 'aria-label': w }, icon(ic, 'dv-stic'));
+  return h('span', { class: cls, 'aria-label': w }, icon(ic, 'dv-stic'));
 }
 
 /** @param {*} ctx */
@@ -1283,7 +1103,7 @@ export async function mount(ctx) {
   const canvas = h('div', { class: 'dv-canvas', role: 'region', 'aria-label': 'Devices map' });
   const scene = h('div', { class: 'dv-scene' });
   canvas.append(scene);
-  const pct = h('button', { class: 'pct', 'data-tip': 'Reset to 100%', onclick: () => zoomAt(1 / zoom) }, '100%');
+  const pct = h('button', { class: 'pct', onclick: () => zoomAt(1 / zoom) }, '100%');
   const legend = h('div', { class: 'dv-legend' },
     h('span', null, svg('svg', { width: 20, height: 6 }, svg('path', { d: 'M0 3H20', class: 'lg-active' })), 'Active'),
     h('span', null, svg('svg', { width: 20, height: 6 }, svg('path', { d: 'M0 3H20', class: 'lg-standby' })), 'Standby'),
@@ -1688,7 +1508,7 @@ export async function mount(ctx) {
       h('div', { class: 'dv-mbody' },
         c.groups.length ? c.groups.map((g) => h('div', { class: 'dv-group' },
           // At its limit the count stays grey: nothing for the user to do, the next copy waits its turn (calm UI, the user 2026-12-07 "why does this say 2/2").
-          h('div', { class: 'dv-ghead' }, h('span', null, g.name), g.count ? h('span', { class: 'dv-gcount', title: g.countTip || (g.full ? 'At its limit: the next copy waits its turn' : null) }, g.count) : null),
+          h('div', { class: 'dv-ghead' }, h('span', null, g.name), g.count ? h('span', { class: 'dv-gcount' }, g.count) : null),
           g.rows.map((r) => mapRow(r))))
           : st.level === 'fine' ? h('div', { class: 'dv-none' }, emptyCardText(c.machine, st)) : null));
   }
@@ -1778,7 +1598,7 @@ export async function mount(ctx) {
       wires.append(svg('path', { class: c.link.state === 'inUse' ? 'ah-u' : 'ah-s', d: `M ${ex} ${ey} l -4.2 -7.2 h 8.4 z` }));
       // How it is reached, grey on the line's middle (brighter while in use); the port in its tooltip.
       const my = (sy + 3 * (sy + dy) + 3 * (ey - dy) + ey) / 8;
-      pills.append(h('span', { class: `dv-lk${c.link.state === 'inUse' ? ' use' : ''}`, style: { left: `${(sx + ex) / 2}px`, top: `${my}px` }, 'data-tip': linkTip(c.machine.reach) }, linkText(c.machine.reach)));
+      pills.append(h('span', { class: `dv-lk${c.link.state === 'inUse' ? ' use' : ''}`, style: { left: `${(sx + ex) / 2}px`, top: `${my}px` } }, linkText(c.machine.reach)));
     });
     // Each Rojo sync in one machine card gets its own lane right of the rows (the user 2026-12-06: "space them out so
     // they're not overlapping"): the shortest span innermost, so nested arrows never cross; a chip on every arrow.
@@ -1834,7 +1654,7 @@ export async function mount(ctx) {
       // Its chip: a round grey R on its own arrow ("Syncing" in its tooltip), small enough for the gap between cards.
       const el = h('button', {
         class: `dv-lk rojo dot${hi ? ' hi' : ''}`, style: { left: `${mx}px`, top: `${my}px` },
-        'data-tip': live ? 'Syncing · click to manage' : s.link === 'connecting' ? 'Connecting · click to manage' : s.link === 'paused' ? 'Resumes after Play · click to manage' : 'Not syncing · click to manage', 'aria-label': live ? 'Syncing' : s.link === 'paused' ? 'Paused for Play' : 'Not syncing',
+        'aria-label': live ? 'Syncing' : s.link === 'paused' ? 'Paused for Play' : 'Not syncing',
         onclick: (e) => { e.stopPropagation(); selectThing('rojo', s.project); },
       }, rojoMark(12));
       pills.append(el);
@@ -1872,7 +1692,7 @@ export async function mount(ctx) {
           fromText
             ? h('span', { class: 'nm2' }, h('span', { class: 'nm' }, r.name), h('span', { class: 'from' }, fromText))
             : h('span', { class: 'nm' }, r.name),
-          h('span', { class: 'r' }, r.kind === 'rojo' && r.holder && !r.syncDown ? h('span', { 'data-tip': 'Syncing', 'aria-label': 'Syncing' }, rojoMark(12)) : rightMarks(r.studio, r.status))));
+          h('span', { class: 'r' }, r.kind === 'rojo' && r.holder && !r.syncDown ? h('span', { 'aria-label': 'Syncing' }, rojoMark(12)) : rightMarks(r.studio, r.status))));
         }))) : null);
       // One banner: its worst problem, one short line and one button; the rest and the gateway's sentences under Technical
       // (the user 2026-12-07: "why do we have so many i feel many of them overlap").
@@ -1993,7 +1813,7 @@ export async function mount(ctx) {
     const restartOff = sel.restart?.off ?? null;
     // health (MCP disconnected / old plugin / relay misconfigured), else the older pluginProblem: one plain line + its fix.
     const winIssue = s?.health?.reason
-      ? { key: s.health.reason, title: HEALTH_WORDS[s.health.reason] ?? 'Needs attention', line: s.health.text || '', fix: s.health.fix ?? null, since: s.health.since ?? null }
+      ? { key: s.health.reason, title: problemWord(s.health.reason), line: s.health.text || '', fix: s.health.fix ?? null, since: s.health.since ?? null }
       : s?.pluginProblem || s?.pluginRestart
         ? { key: 'pluginOld', title: 'Old plugin', line: s.pluginProblem?.text || 'This window runs an old plugin. Restart it to sync.', fix: 'restart', since: null }
         // Restarting (its reopened window still loading) or didn't reopen: the same banner as its closed-window panel.
@@ -2081,7 +1901,6 @@ export async function mount(ctx) {
         below: [!sel.ask ? h('div', { class: 'ph-acts' }, headerActions(wa?.actions ?? [], { restartOff, issueFix: winIssue?.fix }).map((act) => h('button', {
           class: 'btn small',
           disabled: busy || Boolean(act.off) || (act.key === 'publish' && machineSignedOut),
-          title: act.key === 'publish' && machineSignedOut ? `${machineLabel} is signed out` : act.off || null,
           onclick: () => onActionClick(act),
         }, sel.busy === act.key ? `${act.label}…` : act.label))) : null],
         onClose: dismissSel,
@@ -2094,16 +1913,15 @@ export async function mount(ctx) {
           : sel.said ? h('p', { class: `dv-said${sel.said.ok ? '' : ' bad'}` }, sel.said.text) : null,
         restartOff && !(winIssue?.fix === 'restart') ? h('p', { class: 'dv-said dv-restart-off' }, restartOff) : null,
         // One banner (the user 2026-12-07): a few words and its button; the gateway's sentence is its tooltip.
-        winIssue ? h('div', { class: `dv-banner lv-${problemOf(winIssue.key).level}`, 'data-issue': winIssue.key, title: winIssue.line || null },
+        winIssue ? h('div', { class: `dv-banner lv-${problemOf(winIssue.key).level}`, 'data-issue': winIssue.key },
           icon(problemOf(winIssue.key).icon, 'dv-bic'),
           h('div', { class: 'dv-banner-t' },
-            h('b', null, NEEDS_LINE[winIssue.key] ?? winIssue.title, winIssue.since ? h('span', { class: 'dv-alert-since' }, ` · ${ago(winIssue.since)}`) : null),
+            h('b', null, problemTodo(winIssue.key) ?? winIssue.title, winIssue.since ? h('span', { class: 'dv-alert-since' }, ` · ${ago(winIssue.since)}`) : null),
             // Its fix can't run: the gateway's line says why.
             winIssue.fix === 'restart' && restartOff ? h('div', { class: 'muted' }, restartOff) : null),
           winIssue.fix === 'restart' && hub && studioId && !restartOff ? h('button', {
             class: 'btn small',
             disabled: busy || machineSignedOut,
-            title: machineSignedOut ? `${machineLabel} is signed out` : null,
             // The user's own window confirms first, as the header's Restart does (unsaved edits are thrown away).
             onclick: () => { if (wa && !wa.copy && studioId === sel.id) { sel.ask = { kind: 'restart' }; sel.said = null; lastSig = ''; draw(); } else void runStudioAction(studioId, 'restart', { displayName }); },
           }, sel.busy === 'restart' ? 'Restarting…' : 'Restart') : null) : null,
@@ -2113,7 +1931,7 @@ export async function mount(ctx) {
           const st = syncDownStatus(sd, proj);
           if (syncDownLoud(sd)) {
             if (winIssue) return null; // one banner: the window's own problem first
-            return h('div', { class: 'dv-banner lv-needs', title: `${st.tip}.` }, icon(problemOf(st.key).icon, 'dv-bic'),
+            return h('div', { class: 'dv-banner lv-needs' }, icon(problemOf(st.key).icon, 'dv-bic'),
               h('div', { class: 'dv-banner-t' }, h('b', null, `${proj}: sync needed`)),
               hub ? h('button', { class: 'btn small', disabled: busy, onclick: () => void reconnectSync(droppedRojo.project, studioId) }, sel.busy === 'reconnect' ? 'Reconnecting…' : 'Reconnect') : null);
           }

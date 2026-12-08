@@ -101,3 +101,33 @@ test('one filter control, one empty state, one set of alert tints', () => {
     assert.doesNotMatch(s, /\.(?:set-empty|apr-none|hr-none|rl-empty)\b/, f);
   }
 });
+
+test('one wording table per problem: PROBLEMS holds the tag, the heading and what to do; no view keeps its own copy', () => {
+  assert.equal(U.problemWord('mcpOff'), 'MCP off');
+  assert.equal(U.problemTitle('mcpOff'), 'Studio MCP is off');
+  assert.equal(U.problemTitle('pluginOld'), 'Old plugin', 'the heading falls back to the tag');
+  assert.equal(U.problemTodo('mcpOff'), 'Turn on Studio MCP');
+  assert.equal(U.problemTodo('mcpOff', { inline: true }), 'turn on Studio MCP');
+  assert.equal(U.problemTodo('mcpDisconnected', { inline: true }), 'Studio isn’t answering', 'a name keeps its capital');
+  assert.equal(U.problemTodo('rojoFailed', { inline: true }), 'Rojo failed');
+  assert.equal(U.problemWord('somethingNew'), 'Needs attention');
+  assert.equal(U.problemTodo('somethingNew'), null);
+  for (const f of ['../dashboard/app.js', '../dashboard/views/devices.js']) assert.doesNotMatch(read(f), /HEALTH_WORDS|HEALTH_TITLES|NEEDS_LINE|HEALTH_TRIAGE/, f);
+});
+
+test('one window namer: Devices, Activity and the shell all name windows and copies through names.js', () => {
+  assert.match(read('../dashboard/views/devices.js'), /from '\.\.\/names\.js'/);
+  assert.match(read('../dashboard/views/activity.js'), /from '\.\.\/names\.js'/);
+  assert.match(read('../dashboard/app.js'), /from '\.\/names\.js'/);
+  for (const f of ['../dashboard/app.js', '../dashboard/views/activity.js']) {
+    const s = read(f);
+    assert.doesNotMatch(s, /purpose \|\| 'Test copy'|'Studio window'|const RAW_STUDIO_ID|const PLACE_ID_SUFFIX/, f);
+  }
+});
+
+test('Keys, Uploads and Settings errors show their problem\'s own icon, never a bare red dot', () => {
+  for (const f of ['keys.js', 'uploads.js', 'settings.js']) assert.doesNotMatch(read(`../dashboard/views/${f}`), /class: 'dot bad'/, f);
+  for (const k of ['keyHeld', 'keyOnHold', 'keyInvalid', 'keyCheckFailed', 'scopeMissing', 'cookieInvalid', 'uploadBlocked', 'uploadFailed', 'actionFailed']) assert.ok(U.PROBLEMS[k], k);
+  assert.equal(U.PROBLEMS.keyOnHold.level, 'fixing', 'a hold you set is grey, not an error');
+  assert.match(read('../dashboard/theme.css'), /\.st\.ic\.lv\.critical, \.st\.ic\.lv\.critical svg \{ color: var\(--critical\); \}/, 'the colours work on every page');
+});

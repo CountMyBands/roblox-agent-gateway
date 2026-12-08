@@ -97,7 +97,7 @@ export function mount(ctx) {
   const statusLine = () => {
     const seen = tabSession(clientsAns, tab);
     // Connected: the green bar above already names it, so the footer stays quiet.
-    if (seen) return h('div', { class: 'wait on', role: 'status', title: `${seen.name} connected ${ago(seen.at) === 'now' ? 'just now' : `${ago(seen.at)} ago`}` });
+    if (seen) return h('div', { class: 'wait on', role: 'status' });
     return h('div', { class: 'wait', role: 'status' },
       h('span', { class: 'ring', 'aria-hidden': 'true' }),
       `Not connected · ${tab.id === 'other' ? 'waiting for agent' : tab.label}`);

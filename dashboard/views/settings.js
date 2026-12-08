@@ -8,7 +8,7 @@
 // failed write shows its error under the row. "Recent changes" at the foot of
 // the System pages (#/settings/changes) lists each change with Undo. A rule not placed below
 // still shows, under "Other", so a new rule is never hidden.
-import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName } from '../ui.js';
+import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName, problemIcon } from '../ui.js';
 import { get, post, del, isHub } from '../api.js';
 
 // ------------------------------------------------------------------ layout
@@ -729,12 +729,12 @@ export async function mount(ctx) {
     }
   }
 
-  const resetBtn = (onclick, fk) => h('button', { type: 'button', class: 'set-reset', 'data-fk': fk, disabled: ro, 'data-tip': 'Back to the value below', onclick }, 'Reset');
-  const errLine = (key) => (st.errors.has(key) ? h('div', { class: 'set-err', role: 'alert' }, h('span', { class: 'dot bad' }), st.errors.get(key)) : null);
+  const resetBtn = (onclick, fk) => h('button', { type: 'button', class: 'set-reset', 'data-fk': fk, disabled: ro, onclick }, 'Reset');
+  const errLine = (key) => (st.errors.has(key) ? h('div', { class: 'set-err', role: 'alert' }, problemIcon('actionFailed'), st.errors.get(key)) : null);
   const titleBits = (rule, { perMachine = false } = {}) => [
     rule.title,
-    perMachine ? h('span', { class: 'set-mark', 'data-tip': 'A machine can set its own' }, icon('monitor')) : null,
-    rule.safetyRail ? h('span', { class: 'set-mark', 'data-tip': 'Safety rail: protects your account, machines or games' }, sicon('shield')) : null,
+    perMachine ? h('span', { class: 'set-mark' }, icon('monitor')) : null,
+    rule.safetyRail ? h('span', { class: 'set-mark' }, sicon('shield')) : null,
   ];
   /** @param {string} id @param {*} m @param {*} rule */
   const lineOf = (id, m, rule) => {
@@ -782,7 +782,7 @@ export async function mount(ctx) {
     const idPlaceholder = rule.id === 'machines.id' && m ? idFromName(saved().savedLabel || m.configLabel) || m.id : undefined;
     return h('div', { class: `set-row${st.highlight === rule.id ? ' set-hl' : ''}`, 'data-rule': rule.id },
       h('div', { class: 'set-txt' },
-        h('div', { class: 'set-name', title: rule.why }, titleBits(rule, { perMachine: scope === 'global' && rule.scopes.includes('machine') })),
+        h('div', { class: 'set-name' }, titleBits(rule, { perMachine: scope === 'global' && rule.scopes.includes('machine') })),
         line ? h('div', { class: 'set-desc' }, line) : null,
         errLine(fk)),
       h('div', { class: 'set-ctl' },
@@ -797,7 +797,7 @@ export async function mount(ctx) {
     const fk = `${rule.id}|`;
     return [
       ...kinds.map((k) => h('div', { class: 'set-row', 'data-rule': rule.id },
-        h('div', { class: 'set-txt' }, h('div', { class: 'set-name', title: rule.why }, k.title, k.id !== 'thisPC' && rule.safetyRail ? h('span', { class: 'set-mark', 'data-tip': 'Safety rail: shares your source code further' }, sicon('shield')) : null), k.line ? h('div', { class: 'set-desc' }, k.line) : null),
+        h('div', { class: 'set-txt' }, h('div', { class: 'set-name' }, k.title, k.id !== 'thisPC' && rule.safetyRail ? h('span', { class: 'set-mark' }, sicon('shield')) : null), k.line ? h('div', { class: 'set-desc' }, k.line) : null),
         h('div', { class: 'set-ctl' }, k.fixed ? null : sw(on.has(k.id), (v) => set(v ? [...(eff.value ?? []), k.id] : (eff.value ?? []).filter((x) => x !== k.id)), k.title, `${fk}${k.id}`)))),
       reset || st.errors.has(fk) ? h('div', { class: 'set-row set-row-foot' }, h('div', { class: 'set-txt' }, errLine(fk)), h('div', { class: 'set-ctl' }, reset ? resetBtn(reset, `${fk}:reset`) : null)) : null,
     ];
@@ -825,7 +825,7 @@ export async function mount(ctx) {
     return [
       h('div', { class: `set-row${st.highlight === rule.id ? ' set-hl' : ''}`, 'data-rule': rule.id },
         h('div', { class: 'set-txt' },
-          h('div', { class: 'set-name', title: rule.why }, titleBits(rule)),
+          h('div', { class: 'set-name' }, titleBits(rule)),
           h('div', { class: 'set-desc' }, cfg.lines[inOrder ? 1 : 0]),
           errLine(fk)),
         h('div', { class: 'set-ctl' }, seg)),
@@ -833,8 +833,8 @@ export async function mount(ctx) {
         h('span', { class: 'set-ord' }, String(i + 1)),
         h('span', { class: 'set-ord-name' }, nameOf(x.id)),
         x.on ? null : h('span', { class: 'muted set-ord-note' }, cfg.off),
-        h('button', { type: 'button', class: 'set-x', 'aria-label': `Move ${nameOf(x.id)} up`, 'data-tip': 'Up', disabled: ro || i === 0, 'data-fk': `${fk}:up:${x.id}`, onclick: () => move(i, -1) }, sicon('up')),
-        h('button', { type: 'button', class: 'set-x', 'aria-label': `Move ${nameOf(x.id)} down`, 'data-tip': 'Down', disabled: ro || i === list.length - 1, 'data-fk': `${fk}:down:${x.id}`, onclick: () => move(i, 1) }, sicon('down')))) : null,
+        h('button', { type: 'button', class: 'set-x', 'aria-label': `Move ${nameOf(x.id)} up`, disabled: ro || i === 0, 'data-fk': `${fk}:up:${x.id}`, onclick: () => move(i, -1) }, sicon('up')),
+        h('button', { type: 'button', class: 'set-x', 'aria-label': `Move ${nameOf(x.id)} down`, disabled: ro || i === list.length - 1, 'data-fk': `${fk}:down:${x.id}`, onclick: () => move(i, 1) }, sicon('down')))) : null,
     ];
   }
 
@@ -845,13 +845,13 @@ export async function mount(ctx) {
     const addKey = `${fk}:add`;
     return [
       h('div', { class: 'set-row', 'data-rule': rule.id },
-        h('div', { class: 'set-txt' }, h('div', { class: 'set-name', title: rule.why }, titleBits(rule)), h('div', { class: 'set-desc' }, lineOf(rule.id, m, rule)), errLine(fk)),
+        h('div', { class: 'set-txt' }, h('div', { class: 'set-name' }, titleBits(rule)), h('div', { class: 'set-desc' }, lineOf(rule.id, m, rule)), errLine(fk)),
         h('div', { class: 'set-ctl' }, reset ? resetBtn(reset, `${fk}:reset`) : null,
           h('button', { type: 'button', class: 'btn', disabled: ro, 'data-fk': addKey, onclick: () => { st.adding = rule.id; st.focusAdd = true; draw(); } }, isFolders ? 'Add folder…' : 'Add…'))),
       !items.length && st.adding !== rule.id ? h('div', { class: 'set-item set-none' }, LIST_EMPTY[rule.id] ?? 'None.') : null,
       items.map((item, i) => h('div', { class: 'set-item' },
         isFolders ? icon('folder') : null, h('span', { class: 'mono' }, item),
-        h('button', { type: 'button', class: 'set-x', 'aria-label': `Remove ${item}`, 'data-tip': 'Remove', disabled: ro, 'data-fk': `${fk}:rm:${i}`, onclick: () => set(items.filter((_, j) => j !== i)) }, sicon('x')))),
+        h('button', { type: 'button', class: 'set-x', 'aria-label': `Remove ${item}`, disabled: ro, 'data-fk': `${fk}:rm:${i}`, onclick: () => set(items.filter((_, j) => j !== i)) }, sicon('x')))),
       st.adding === rule.id ? h('div', { class: 'set-item' },
         isFolders ? icon('folder') : null,
         h('input', {
@@ -904,19 +904,19 @@ export async function mount(ctx) {
           ? h('div', { class: 'empty sm' }, 'No tool matches the filter.')
           : groups.map((g) => h('div', { class: `tool-group${g.off ? ' off' : ''}` },
             h('div', { class: 'tool-head' }, g.off ? (scope === 'machine' ? 'Off on this machine' : 'Off everywhere') : g.title, h('span', { class: 'n' }, String(g.tools.length)),
-              g.tools.some((n) => !locked.has(n)) ? h('span', { class: 'tool-all', 'data-tip': g.off ? 'Turn these back on' : `Turn every ${g.title} tool off` },
+              g.tools.some((n) => !locked.has(n)) ? h('span', { class: 'tool-all' },
                 sw(!g.off, (v) => setGroup(g.tools, v), `${g.off ? 'Off' : g.title}: all on or off`, `${fk}:group:${g.title}`)) : null),
             h('div', { class: 'tool-grid' }, g.tools.map((n) => h('div', { class: 'tool' },
               // The plain-English name on top, the id agents call under it (TOOLS_PLAIN_NAMES).
               h('span', { class: 'tool-txt' }, h('span', { class: 'tool-name' }, toolName(n, plain)), h('span', { class: 'mono' }, n)),
               locked.has(n)
-                ? h('span', { 'data-tip': TOOL_OFF_EVERYWHERE_TIP }, h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-checked': 'false', 'aria-label': `${toolName(n, plain)}: ${TOOL_OFF_EVERYWHERE_TIP}`, 'data-fk': `${fk}:${n}`, disabled: true }))
+                ? h('span', null, h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-checked': 'false', 'aria-label': `${toolName(n, plain)}: ${TOOL_OFF_EVERYWHERE_TIP}`, 'data-fk': `${fk}:${n}`, disabled: true }))
                 : sw(!off.has(n), (v) => set(n, v), toolName(n, plain), `${fk}:${n}`))))));
     return h('section', { class: 'set-sec' },
       h('div', { class: 'set-sec-h' },
         h('h3', null, 'Tools',
-          rule.safetyRail ? h('span', { class: 'set-mark', 'data-tip': 'Safety rail: only you turn tools on or off' }, sicon('shield')) : null,
-          scope === 'global' ? h('span', { class: 'set-mark', 'data-tip': 'A machine can set its own' }, icon('monitor')) : null),
+          rule.safetyRail ? h('span', { class: 'set-mark' }, sicon('shield')) : null,
+          scope === 'global' ? h('span', { class: 'set-mark' }, icon('monitor')) : null),
         h('div', { class: 'set-sec-r' },
           owns && (scope === 'machine' || eff.changed) ? resetBtn(() => write('tools.disabled', { scope, target, reset: true }), `${fk}:reset`) : null,
           names.length ? h('span', { class: 'muted' }, `${onCount} of ${names.length} on`) : null,
@@ -944,14 +944,13 @@ export async function mount(ctx) {
     const moveAll = async (/** @type {boolean} */ up) => { for (const t of APPROVAL_TYPES) if (R.get(t.rule)?.global && (R.get(t.rule).global.value === true) !== up) await move(t, up); };
     const pill = (/** @type {*} */ t, /** @type {boolean} */ up) => h('button', {
       type: 'button', class: 'apr-pill', 'data-rule': t.rule, 'data-fk': `apr|${t.key}`, disabled: ro,
-      'data-tip': ro ? 'Only the hub can change this' : up ? 'Move to Waits for you' : 'Move to Goes up on its own',
       onclick: () => move(t, !up),
     }, h('span', { class: 'apr-ic' }, sicon(t.icon)), t.title);
     const group = (/** @type {string} */ cap, /** @type {*[]} */ pills) => (pills.length ? h('div', { class: 'apr-grp' }, h('div', { class: 'apr-cap' }, cap), h('div', { class: 'apr-pills' }, pills)) : null);
     const column = (/** @type {boolean} */ up) => {
       const here = up ? lists.up : lists.wait;
       const screened = here.screened.map((t) => pill(t, up));
-      if (!up && lists.flagged) screened.push(h('span', { class: 'apr-pill fixed', 'data-tip': 'The screening flagged it: always waits for you' }, sicon('flag'), 'Flagged images', sicon('lock', 'apr-lk')));
+      if (!up && lists.flagged) screened.push(h('span', { class: 'apr-pill fixed' }, sicon('flag'), 'Flagged images', sicon('lock', 'apr-lk')));
       const scrCap = !screeningOn ? 'Screening is off: images wait' : up ? 'Screened by AI · clear ones only' : 'Screened by AI';
       const body = [group(scrCap, screened), group("Can't be screened", here.other.map((t) => pill(t, up)))].filter(Boolean);
       const showAll = lists.all !== (up ? 'up' : 'wait');
@@ -972,8 +971,8 @@ export async function mount(ctx) {
     const cur = machines().find((m) => m.hub);
     return h('div', { class: 'set-row', 'data-rule': 'machines.hub' },
       h('div', { class: 'set-txt' },
-        h('div', { class: 'set-name', title: rule?.why }, rule?.title ?? 'Hub machine', h('span', { class: 'sep' }, '·'), cur?.name ?? hubId() ?? 'not set',
-          rule?.safetyRail ? h('span', { class: 'set-mark', 'data-tip': 'Safety rail' }, sicon('shield')) : null),
+        h('div', { class: 'set-name' }, rule?.title ?? 'Hub machine', h('span', { class: 'sep' }, '·'), cur?.name ?? hubId() ?? 'not set',
+          rule?.safetyRail ? h('span', { class: 'set-mark' }, sicon('shield')) : null),
         h('div', { class: 'set-desc' }, LINE['machines.hub']),
         errLine('machines.hub|')),
       h('div', { class: 'set-ctl' }, changeHubBtn()));
@@ -982,7 +981,7 @@ export async function mount(ctx) {
     const others = machines().filter((m) => !m.hub);
     const tip = ro ? 'Only the hub can change this' : !others.length ? 'Add a second machine first' : null;
     const b = h('button', { type: 'button', class: 'btn', disabled: ro || !others.length, 'data-fk': 'changeHub', onclick: () => { st.hubDialog = { pick: others.find((m) => m.enabled)?.id ?? others[0]?.id, error: null, busy: false }; draw(); } }, 'Change hub…');
-    return tip ? h('span', { 'data-tip': tip }, b) : b;
+    return tip ? h('span', null, b) : b;
   };
 
   /** The read-only "how it is reached" row on a machine page. */
@@ -1012,10 +1011,10 @@ export async function mount(ctx) {
         h('div', { class: 'set-txt' },
           h('div', { class: 'set-name' }, 'App'),
           h('div', { class: 'set-desc' }, desc),
-          err ? h('div', { class: 'set-err', role: 'alert' }, h('span', { class: 'dot bad' }), err) : null),
+          err ? h('div', { class: 'set-err', role: 'alert' }, problemIcon('actionFailed'), err) : null),
         h('div', { class: 'set-ctl' }, gone
           ? (hub ? h('button', { type: 'button', class: 'btn primary', onclick: () => ctx.navigate('#/add-machine/code') }, 'Pair again') : null)
-          : h('button', { type: 'button', class: 'btn', disabled: ro, 'data-fk': `unpair-${m.id}`, 'data-tip': ro ? 'Only the hub can change this' : 'Its app is refused until paired again', onclick: unpair }, 'Unpair')));
+          : h('button', { type: 'button', class: 'btn', disabled: ro, 'data-fk': `unpair-${m.id}`, onclick: unpair }, 'Unpair')));
     }
     return h('div', { class: 'set-row' },
       h('div', { class: 'set-txt' },
@@ -1049,11 +1048,11 @@ export async function mount(ctx) {
     const pairBroken = m.state !== 'connected' && (m.reason === 'pairingRejected' || m.reason === 'pairingMissing');
     // Signed out has its own banner above; the Connection header says only how the link is.
     const state = !m.enabled ? h('span', { class: 'muted' }, 'Turned off') : m.hub ? h('span', { class: 'muted' }, 'This PC')
-      : m.state === 'connected' ? h('span', { class: 'muted' }, 'Connected') : pairBroken ? h('span', { class: 'set-state-bad' }, h('span', { class: 'dot bad' }), 'Pair again') : h('span', { class: 'set-state-bad' }, h('span', { class: 'dot bad' }), 'Not connected');
+      : m.state === 'connected' ? h('span', { class: 'muted' }, 'Connected') : pairBroken ? h('span', { class: 'set-state-bad' }, problemIcon('pair'), 'Pair again') : h('span', { class: 'set-state-bad muted' }, problemIcon('offline'), 'Not connected');
     const out = [];
     if (m.signedOut) {
       out.push(h('div', { class: 'set-alert-banner', role: 'alert' },
-        h('span', { class: 'dot bad' }),
+        problemIcon('signedOut'),
         h('div', null,
           h('b', null, 'Studio signed out'),
           h('span', { class: 'muted' }, 'Sign in to Roblox Studio there.'))));
@@ -1122,11 +1121,11 @@ export async function mount(ctx) {
       const what = c.rule === 'machines.hub' ? `${hubName(c.from)} → ${hubName(c.to)}` : fromTo;
       return h('div', { class: 'set-row', 'data-change': c.id },
         h('div', { class: 'set-txt' },
-          h('div', { class: 'set-name', title: rule?.why ?? c.rule }, rule?.title ?? c.rule, where ? [h('span', { class: 'sep' }, '·'), where] : null),
+          h('div', { class: 'set-name' }, rule?.title ?? c.rule, where ? [h('span', { class: 'sep' }, '·'), where] : null),
           h('div', { class: 'set-desc' }, [what, c.reverts ? 'undo' : null, ago(c.at) === 'now' ? 'just now' : `${ago(c.at)} ago`].filter(Boolean).join(' · ')),
           errLine(key)),
         h('div', { class: 'set-ctl' }, undoable ? h('button', {
-          type: 'button', class: 'set-reset', 'data-fk': `${key}:btn`, disabled: ro, 'data-tip': ro ? 'Only the hub can change this' : 'Put the value before it back',
+          type: 'button', class: 'set-reset', 'data-fk': `${key}:btn`, disabled: ro, 
           onclick: () => (rule?.lockedBy ? openLock(c, rule) : undo(c)),
         }, 'Undo') : null));
     });
@@ -1181,7 +1180,7 @@ export async function mount(ctx) {
       h('label', { class: 'dlg-field' }, h('span', null, 'New hub'),
         h('select', { class: 'field', 'data-fk': 'hubPick', onchange: (e) => { d.pick = e.target.value; } },
           others.map((m) => h('option', { value: m.id, selected: m.id === d.pick ? true : null }, `${m.name}${m.enabled ? '' : ' (turned off)'}`)))),
-      d.error ? h('div', { class: 'set-err', role: 'alert' }, h('span', { class: 'dot bad' }), d.error) : null,
+      d.error ? h('div', { class: 'set-err', role: 'alert' }, problemIcon('actionFailed'), d.error) : null,
       h('div', { class: 'dlg-actions' },
         h('button', { type: 'button', class: 'btn', disabled: d.busy, onclick: confirm }, d.busy ? 'Changing…' : 'Change hub'),
         h('button', { type: 'button', class: 'btn primary', 'data-fk': 'hubCancel', 'data-autofocus': '', onclick: close }, 'Cancel'))));
@@ -1236,7 +1235,7 @@ export async function mount(ctx) {
       h('div', { id: 'lock-dlg-d', class: 'dlg-body' },
         h('p', null, isHubRule ? 'The hub goes back to ' : `${d.rule.title} goes back to `, h('b', { class: 'ink' }, back), isHubRule ? '. Changing it:' : '.'),
         isHubRule ? h('ul', null, h('li', null, 'moves edits and Rojo to another machine'), h('li', null, 'may break every game\'s agent and Rojo connections')) : null),
-      d.error ? h('div', { class: 'set-err', role: 'alert' }, h('span', { class: 'dot bad' }), d.error) : null,
+      d.error ? h('div', { class: 'set-err', role: 'alert' }, problemIcon('actionFailed'), d.error) : null,
       h('div', { class: 'dlg-actions' },
         h('button', { type: 'button', class: 'btn', disabled: d.busy, onclick: confirm }, d.busy ? 'Undoing…' : 'Undo'),
         h('button', { type: 'button', class: 'btn primary', 'data-fk': 'lockCancel', 'data-autofocus': '', onclick: close }, 'Cancel'))));
@@ -1254,7 +1253,7 @@ export async function mount(ctx) {
       h('div', { class: 'set-nav-h' }, 'Rules'), page('agents'), page('uploads'), page('rojo'),
       h('div', { class: 'set-nav-h' }, 'Machines'), page('all'),
       !shows.machines ? null : ms.map((m) => item(`#/settings/machine/${encodeURIComponent(m.id)}`, icon(machineIcon(m)), m.name, !q && routeMachine()?.id === m.id,
-        m.signedOut ? h('span', { class: 'dot bad', title: 'Signed out of Roblox Studio' }) : m.hub ? h('span', { class: 'tag set-hub' }, 'Hub') : !m.enabled ? h('span', { class: 'set-off' }, 'off') : null)),
+        m.signedOut ? problemIcon('signedOut') : m.hub ? h('span', { class: 'tag set-hub' }, 'Hub') : !m.enabled ? h('span', { class: 'set-off' }, 'off') : null)),
       shows.add ? item('#/add-machine', icon('plus'), 'Add a machine', false, null) : null,
       h('div', { class: 'set-nav-h' }, 'System'), page('network'), page('storage'), page('updates'),
       // Recent changes (with Undo) lives here; the user removed the "N changed from default" footer (2026-12-04).
@@ -1270,7 +1269,7 @@ export async function mount(ctx) {
   }
 
   function body() {
-    if (st.loadError && !cache.settings) return [h('div', { class: 'empty' }, h('span', { class: 'dot bad' }), ` Settings could not load: ${st.loadError}`)];
+    if (st.loadError && !cache.settings) return [h('div', { class: 'empty' }, problemIcon('actionFailed'), ` Settings could not load: ${st.loadError}`)];
     if (!cache.settings) return [h('div', { class: 'empty' }, 'Loading…')];
     const q = st.query.trim();
     if (q) return searchPage(q);
@@ -1314,7 +1313,7 @@ export async function mount(ctx) {
           nav()),
         h('section', { class: 'set-main' },
           h('header', { class: 'set-head' }, crumbs(), h('div', { class: 'set-head-r' }, headNote(),
-            h('button', { type: 'button', class: 'set-close', 'aria-label': 'Close settings', 'data-tip': 'Close · Esc', onclick: () => ctx.closeOverlay() }, icon('close')))),
+            h('button', { type: 'button', class: 'set-close', 'aria-label': 'Close settings', onclick: () => ctx.closeOverlay() }, icon('close')))),
           h('div', { class: 'set-body' }, h('div', { class: 'set-col' }, body()))))),
     hubDialog(), lockDialog(), offDialog());
 

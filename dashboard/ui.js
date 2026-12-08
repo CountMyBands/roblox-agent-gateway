@@ -106,6 +106,15 @@ const ICONS = {
   pending: 'M3.6 8h.01M8 8h.01M12.4 8h.01',
   syncOff: 'M3 5.5h9.5M10.5 3.5l2 2-2 2M13 10.5H3.5M5.5 8.5l-2 2 2 2M2.5 2.5l11 11',
   pause: 'M6 4v8M10 4v8',
+  // Keys, Uploads and Settings problems (the 2026-12-08 audit: a red dot said nothing about which error).
+  ban: 'M8 2.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11zM4.1 4.1l7.8 7.8',
+  keyMinus: 'M10.5 5.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM6.2 7.3 2.5 11v2.5H5l1.5-1.5v-1.2h1.2M10.5 12.5h4',
+  keyX: 'M10.5 5.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM6.2 7.3 2.5 11v2.5H5l1.5-1.5v-1.2h1.2M11 10.5l3 3M14 10.5l-3 3',
+  keyPause: 'M10.5 5.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM6.2 7.3 2.5 11v2.5H5l1.5-1.5v-1.2h1.2M11.5 10.5v3.5M14 10.5v3.5',
+  alertCircle: 'M8 2.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11zM8 5.2v3.6M8 10.8h.01',
+  checkX: 'M8 2.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11zM6.2 6.2l3.6 3.6M9.8 6.2 6.2 9.8',
+  shieldX: 'M8 1.8 13 3.6v4.1c0 3-2.1 5.3-5 6.5-2.9-1.2-5-3.5-5-6.5V3.6zM6.3 6l3.4 3.4M9.7 6 6.3 9.4',
+  uploadX: 'M6 10V3M3 5.5 6 2.5 9 5.5M2.5 13h5M10 10l3.5 3.5M13.5 10 10 13.5',
 };
 
 /**
@@ -113,24 +122,27 @@ const ICONS = {
  * the side-panel banner, the Projects page and the "N need you" list. Levels: critical (red: it stops the machine or
  * window working), needs (amber: it still works, but wants you), fixing (grey: the gateway is on it), offline (grey,
  * dimmed: the machine is away; the gateway keeps retrying). label: the icon's accessible name (no tooltip).
+ * The one wording table for each problem (the 2026-12-08 audit: six copies had drifted): word (the short tag; label when
+ * absent), title (the side panel's heading; word when absent), todo (what to do or what's wrong, in a few words: the
+ * banner and the "N need you" list). Read them through problemWord / problemTitle / problemTodo.
  * @typedef {'fine'|'fixing'|'needs'|'critical'|'offline'} Level
- * @type {Record<string, {level: Level, icon: keyof typeof ICONS, label: string}>}
+ * @type {Record<string, {level: Level, icon: keyof typeof ICONS, label: string, word?: string, title?: string, todo?: string}>}
  */
 export const PROBLEMS = {
-  signedOut: { level: 'critical', icon: 'signedOut', label: 'Signed out' },
-  pair: { level: 'critical', icon: 'key', label: 'Not paired' },
-  relayMisconfigured: { level: 'critical', icon: 'updateApp', label: 'App too old' },
-  mcpOff: { level: 'critical', icon: 'mcpOff', label: 'Studio MCP off' },
-  studioMcpOff: { level: 'critical', icon: 'mcpOff', label: 'Studio MCP off' },
-  copiesNotConnecting: { level: 'critical', icon: 'copiesOff', label: 'Test copies not connecting' },
-  mcpDisconnected: { level: 'critical', icon: 'linkBroken', label: 'MCP disconnected' },
-  notAnswering: { level: 'critical', icon: 'notAnswering', label: 'Not answering' },
-  didntReopen: { level: 'critical', icon: 'windowX', label: 'Didn’t reopen' },
-  rojoFailed: { level: 'critical', icon: 'folderX', label: 'Rojo failed' },
-  folderMissing: { level: 'critical', icon: 'folderOff', label: 'Folder missing' },
-  pluginOld: { level: 'needs', icon: 'pluginOld', label: 'Old plugin' },
-  syncNeeded: { level: 'needs', icon: 'sync', label: 'Sync needed' },
-  syncRetrying: { level: 'needs', icon: 'sync', label: 'Sync retrying' },
+  signedOut: { level: 'critical', icon: 'signedOut', label: 'Signed out', todo: 'Sign in to Studio there' },
+  pair: { level: 'critical', icon: 'key', label: 'Not paired', todo: 'Pair it again' },
+  relayMisconfigured: { level: 'critical', icon: 'updateApp', label: 'App too old', word: 'Relay misconfigured', todo: 'Update the app' },
+  mcpOff: { level: 'critical', icon: 'mcpOff', label: 'Studio MCP off', word: 'MCP off', title: 'Studio MCP is off', todo: 'Turn on Studio MCP' },
+  studioMcpOff: { level: 'critical', icon: 'mcpOff', label: 'Studio MCP off', word: 'MCP off', title: 'Studio MCP is off', todo: 'Turn on Studio MCP' },
+  copiesNotConnecting: { level: 'critical', icon: 'copiesOff', label: 'Test copies not connecting', word: 'Copies not connecting', title: 'Test copies aren’t connecting', todo: 'Test copies don’t connect' },
+  mcpDisconnected: { level: 'critical', icon: 'linkBroken', label: 'MCP disconnected', todo: 'Studio isn’t answering' },
+  notAnswering: { level: 'critical', icon: 'notAnswering', label: 'Not answering', todo: 'Not answering' },
+  didntReopen: { level: 'critical', icon: 'windowX', label: 'Didn’t reopen', todo: 'Didn’t reopen' },
+  rojoFailed: { level: 'critical', icon: 'folderX', label: 'Rojo failed', todo: 'Rojo failed' },
+  folderMissing: { level: 'critical', icon: 'folderOff', label: 'Folder missing', todo: 'Folder missing' },
+  pluginOld: { level: 'needs', icon: 'pluginOld', label: 'Old plugin', todo: 'Restart Studio to update' },
+  syncNeeded: { level: 'needs', icon: 'sync', label: 'Sync needed', todo: 'Sync needed' },
+  syncRetrying: { level: 'needs', icon: 'sync', label: 'Sync retrying', todo: 'Sync needed' },
   copyNotAnswering: { level: 'fixing', icon: 'notAnswering', label: 'Not answering' },
   reconnecting: { level: 'fixing', icon: 'refresh', label: 'Reconnecting' },
   restarting: { level: 'fixing', icon: 'refresh', label: 'Restarting' },
@@ -138,7 +150,31 @@ export const PROBLEMS = {
   connecting: { level: 'fixing', icon: 'refresh', label: 'Connecting' },
   linkRefresh: { level: 'fixing', icon: 'refresh', label: 'Restarts after runs' },
   offline: { level: 'offline', icon: 'offline', label: 'Offline' },
+  // Keys, Uploads and Settings.
+  keyHeld: { level: 'critical', icon: 'ban', label: 'Account moderated' },
+  keyOnHold: { level: 'fixing', icon: 'keyPause', label: 'On hold (you)' },
+  keyInvalid: { level: 'critical', icon: 'keyX', label: 'Key can’t sign' },
+  keyCheckFailed: { level: 'critical', icon: 'checkX', label: 'Check failed' },
+  scopeMissing: { level: 'needs', icon: 'keyMinus', label: 'Missing scope' },
+  uploadBlocked: { level: 'critical', icon: 'shieldX', label: 'Blocked' },
+  uploadFailed: { level: 'critical', icon: 'uploadX', label: 'Failed' },
+  cookieInvalid: { level: 'critical', icon: 'lock', label: 'Cookie invalid' },
+  actionFailed: { level: 'critical', icon: 'alertCircle', label: 'Didn’t work' },
 };
+
+/** A problem's short tag ("MCP off"); an unknown key "Needs attention". @param {string} key */
+export const problemWord = (key) => PROBLEMS[key]?.word ?? PROBLEMS[key]?.label ?? 'Needs attention';
+/** A problem's side-panel heading ("Studio MCP is off"). @param {string} key */
+export const problemTitle = (key) => PROBLEMS[key]?.title ?? problemWord(key);
+/**
+ * What to do about a problem, or what is wrong, in a few words ("Turn on Studio MCP"); null when it has none.
+ * inline: lower-cased to follow a name ("MacBook: turn on Studio MCP"), except a leading Studio or Rojo.
+ * @param {string} key @param {{inline?: boolean}} [o] @returns {string|null}
+ */
+export function problemTodo(key, { inline = false } = {}) {
+  const t = PROBLEMS[key]?.todo ?? null;
+  return t && inline && !/^(?:Studio|Rojo)\b/.test(t) ? t[0].toLowerCase() + t.slice(1) : t;
+}
 
 /**
  * The icon of a state that is not a problem, one per meaning (the user 2026-12-08, "what does clock mean"): on its way

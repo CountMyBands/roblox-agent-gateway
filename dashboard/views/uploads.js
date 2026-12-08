@@ -7,7 +7,7 @@
 // image left has one, then sent as that one decision. A staged or
 // screened-out image leaves the grid, so a request half decided shows only
 // what still waits ("partial").
-import { h, render, icon, ago, poll, svg, copyText, humanError, notifyShell, machineName, metaRows, segmented } from '../ui.js';
+import { h, render, icon, ago, poll, svg, copyText, humanError, notifyShell, machineName, metaRows, segmented, problemIcon } from '../ui.js';
 import { get, post, blobUrl, isHub } from '../api.js';
 
 const POLL_MS = 3000;
@@ -514,8 +514,8 @@ export async function mount(ctx) {
             ], { inline: true }),
             h('details', { class: 'up-disc' },
               h('summary', null, 'Details', svg('svg', { viewBox: '0 0 12 12', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'aria-hidden': 'true' }, svg('path', { d: 'M3 4.5 6 7.5 9 4.5' }))),
-              h('dl', { class: 'up-disc-pop' }, requestFacts(request).flatMap(([k, v]) => [h('dt', null, k), h('dd', { title: v }, v)]))))),
-        S.viewOnly ? h('div', { class: 'up-viewonly', 'data-tip': 'Turn on "Can approve uploads" for this device in Settings on the hub' }, icon('eye'), 'View only on this device')
+              h('dl', { class: 'up-disc-pop' }, requestFacts(request).flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)]))))),
+        S.viewOnly ? h('div', { class: 'up-viewonly' }, icon('eye'), 'View only on this device')
           : h('div', { class: 'up-head-acts' },
             busy || ask ? null
               // One pair that follows the filter: its count is what the grid shows (the user: "Approve all 6"); none when it shows nothing.
@@ -540,9 +540,9 @@ export async function mount(ctx) {
       request.grant?.auto && request.grant.text ? h('div', { class: 'up-strip up-strip-note' },
         h('div', { class: 'up-in up-strip-in' }, h('span', { class: 'up-note-msg' }, request.grant.text))) : null,
       request.blocked ? h('div', { class: 'up-strip up-strip-err' },
-        h('div', { class: 'up-in up-strip-in' }, h('span', { class: 'dot bad' }), h('b', null, 'Blocked'), h('span', { class: 'up-note-msg' }, request.blockedReason || 'This request cannot be uploaded.'))) : null,
+        h('div', { class: 'up-in up-strip-in' }, problemIcon('uploadBlocked'), h('b', null, 'Blocked'), h('span', { class: 'up-note-msg' }, request.blockedReason || 'This request cannot be uploaded.'))) : null,
       failure ? h('div', { class: 'up-strip up-strip-err' },
-        h('div', { class: 'up-in up-strip-in' }, h('span', { class: 'dot bad' }), h('b', null, 'Failed'), h('span', { class: 'up-note-msg' }, failure))) : null,
+        h('div', { class: 'up-in up-strip-in' }, problemIcon('uploadFailed'), h('b', null, 'Failed'), h('span', { class: 'up-note-msg' }, failure))) : null,
     ];
 
     const uploadN = approvedCount || c.total;
@@ -629,7 +629,7 @@ export async function mount(ctx) {
       : choice === 'decline'
         ? h('span', { class: 'up-tile-why staged' }, 'Declined')
         : reason ? h('span', { class: 'up-tile-why' }, reason) : null;
-    return h('button', { class: cls, onclick: pick, disabled: locked || null, 'aria-pressed': String(on), 'data-i': r.i, title: tip },
+    return h('button', { class: cls, onclick: pick, disabled: locked || null, 'aria-pressed': String(on), 'data-i': r.i },
       h('span', { class: 'up-tile-box' }, thumb(r.url, r.kind), badge),
       h('span', { class: 'up-tile-meta' },
         h('span', { class: 'up-tile-name' }, stripExt(r.fileName || r.name)),
@@ -683,19 +683,19 @@ export async function mount(ctx) {
     return h('aside', { class: 'up-insp', role: 'region', 'aria-label': 'Selected image' },
       h('div', { class: 'up-insp-bar' },
         h('div', { class: 'up-stepper' },
-          h('button', { class: 'up-step-btn', title: 'Previous (←)', 'aria-label': 'Previous image', disabled: list.length < 2 || null, onclick: () => step(-1) }, '←'),
+          h('button', { class: 'up-step-btn', 'aria-label': 'Previous image', disabled: list.length < 2 || null, onclick: () => step(-1) }, '←'),
           h('span', { class: 'up-pos' }, h('b', null, String(pos + 1)), ` of ${list.length}`),
-          h('button', { class: 'up-step-btn', title: 'Next (→)', 'aria-label': 'Next image', disabled: list.length < 2 || null, onclick: () => step(1) }, '→')),
-        h('button', { class: 'up-close-btn', title: 'Close (Esc)', 'aria-label': 'Close', onclick: close }, h('kbd', { class: 'kbd' }, 'Esc'), closeIcon())),
+          h('button', { class: 'up-step-btn', 'aria-label': 'Next image', disabled: list.length < 2 || null, onclick: () => step(1) }, '→')),
+        h('button', { class: 'up-close-btn', 'aria-label': 'Close', onclick: close }, h('kbd', { class: 'kbd' }, 'Esc'), closeIcon())),
       h('div', { class: 'up-insp-body' },
-        h('button', { class: `up-stage${flag ? ` ${flag.cls}` : ''}`, title: 'Full size (Space)', onclick: () => lightbox(r) },
+        h('button', { class: `up-stage${flag ? ` ${flag.cls}` : ''}`, onclick: () => lightbox(r) },
           thumb(r.url, r.kind, 'up-stage-img'),
           h('span', { class: 'up-zoom-chip' }, zoomIcon(), 'Space')),
         h('div', { class: 'up-ident' },
-          h('h3', { class: 'up-fname', title: r.fileName || r.name }, r.fileName || r.name),
+          h('h3', { class: 'up-fname' }, r.fileName || r.name),
           h('span', { class: 'up-fspec' }, [r.dimensions.replace(' x ', ' × '), typeWord(r), r.bytes].filter(Boolean).join(' · '))),
         verdictCard(request, r, flag),
-        S.viewOnly ? h('div', { class: 'up-insp-viewonly', 'data-tip': 'Turn on "Can approve uploads" for this device in Settings on the hub' }, icon('eye'), 'View only on this device')
+        S.viewOnly ? h('div', { class: 'up-insp-viewonly' }, icon('eye'), 'View only on this device')
           : h('div', { class: 'up-decide' },
             h('button', { class: 'up-act-btn', disabled: !canDecide || null, onclick: () => decideOne(request, r.i, 'decline') }, 'Decline', h('kbd', { class: 'kbd' }, 'D')),
             h('button', { class: 'up-act-btn primary', disabled: !canDecide || null, onclick: () => decideOne(request, r.i, 'approve') }, 'Approve', h('kbd', { class: 'kbd' }, 'A'))),
@@ -714,7 +714,7 @@ export async function mount(ctx) {
           h('span', { class: 'up-v-sev' }, sev.charAt(0).toUpperCase() + sev.slice(1)),
           top.area ? [h('span', { class: 'up-v-dot' }, '·'), h('span', { class: 'up-v-cat' }, top.area)] : null),
         h('p', { class: 'up-v-reason' }, top.detail || noteOf(request, r.i) || 'Flagged by the screening'),
-        more.length ? h('div', { class: 'up-v-more', title: more.map((c) => [c.severity, c.area, c.detail].filter(Boolean).join(' · ')).join('\n') }, `+${more.length} more`) : null);
+        more.length ? h('div', { class: 'up-v-more' }, `+${more.length} more`) : null);
     }
     const state = request.review?.state;
     const [title, note] = r.verdict === 'clear' ? ['Clear', 'No issues found by screening.']
@@ -810,11 +810,11 @@ export async function mount(ctx) {
                 // Every tile names its outcome (the user); grey unless it did not go up for a reason (muted red).
                 const tag = h('span', { class: `up-vtag ${x.bad ? 'bad' : 'quiet'}` }, x.decision);
                 return h('button', {
-                  class: `up-tile${sel?.key === x.key ? ' sel' : ''}`, 'aria-pressed': String(sel?.key === x.key), title: x.assetId ? `${x.name} · rbxassetid://${x.assetId}` : x.name, onclick: () => { S.histSel = x.key; drawBody(); },
+                  class: `up-tile${sel?.key === x.key ? ' sel' : ''}`, 'aria-pressed': String(sel?.key === x.key), onclick: () => { S.histSel = x.key; drawBody(); },
                 },
                 h('span', { class: 'up-tile-box has-tag' }, thumb(x.url, x.kind), tag),
                 h('span', { class: 'up-tile-name' }, stripExt(x.name)),
-                h('span', { class: 'up-tile-sub', title: x.how }, [x.how, x.at ? ago(x.at) : ''].filter(Boolean).join(' · ')));
+                h('span', { class: 'up-tile-sub' }, [x.how, x.at ? ago(x.at) : ''].filter(Boolean).join(' · ')));
               })) : h('div', { class: 'empty' }, all.length ? 'Nothing matches.' : 'Nothing yet. Agents’ uploads wait here for you to approve.'))),
           sel ? histInspector(shown, sel) : null)));
   }
@@ -831,12 +831,12 @@ export async function mount(ctx) {
     return h('aside', { class: 'up-insp', role: 'region', 'aria-label': 'Selected item' },
       h('div', { class: 'up-insp-bar' },
         h('div', { class: 'up-stepper' },
-          h('button', { class: 'up-step-btn', title: 'Previous (←)', 'aria-label': 'Previous item', disabled: list.length < 2 || null, onclick: () => step(-1) }, '←'),
+          h('button', { class: 'up-step-btn', 'aria-label': 'Previous item', disabled: list.length < 2 || null, onclick: () => step(-1) }, '←'),
           h('span', { class: 'up-pos' }, h('b', null, String(pos + 1)), ` of ${list.length}`),
-          h('button', { class: 'up-step-btn', title: 'Next (→)', 'aria-label': 'Next item', disabled: list.length < 2 || null, onclick: () => step(1) }, '→')),
-        h('button', { class: 'up-close-btn', title: 'Close (Esc)', 'aria-label': 'Close', onclick: close }, h('kbd', { class: 'kbd' }, 'Esc'), closeIcon())),
+          h('button', { class: 'up-step-btn', 'aria-label': 'Next item', disabled: list.length < 2 || null, onclick: () => step(1) }, '→')),
+        h('button', { class: 'up-close-btn', 'aria-label': 'Close', onclick: close }, h('kbd', { class: 'kbd' }, 'Esc'), closeIcon())),
       h('div', { class: 'up-insp-body' },
-        h('button', { class: `up-stage${x.bad ? ' flag-bad' : ''}`, title: 'Full size (Space)', onclick: () => lightbox(x) },
+        h('button', { class: `up-stage${x.bad ? ' flag-bad' : ''}`, onclick: () => lightbox(x) },
           thumb(x.url, x.kind, 'up-stage-img'),
           h('span', { class: 'up-zoom-chip' }, zoomIcon(), 'Space')),
         h('div', { class: 'up-ident' },
@@ -864,7 +864,7 @@ export async function mount(ctx) {
             },
           }, icon('copy'), 'Copy Asset ID') : null,
           x.reviewable && isHub() ? h('button', { class: 'btn', onclick: () => reviewMyself(x.id) }, 'Review it myself') : null),
-        S.reviewError ? h('div', { class: 'up-note bad', style: { margin: '10px 0 0' } }, h('span', { class: 'dot bad' }), S.reviewError) : null));
+        S.reviewError ? h('div', { class: 'up-note bad', style: { margin: '10px 0 0' } }, problemIcon('actionFailed'), S.reviewError) : null));
   }
 
   /** "Review it myself" (UPLOADS_OWNER_REVIEW): reopens the declined request in Waiting, the same files, nothing re-filed. @param {*} id */

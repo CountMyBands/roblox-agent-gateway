@@ -1,7 +1,7 @@
 // Keys (the user's pick: Option B's layout, with the key list ABOVE the slot rows,
 // not in a sidebar). Calm grey when healthy, amber only on missing scope / no key,
 // red only on failed. Follow docs/DESIGN.md.
-import { h, render, icon, ago, poll, humanError, showToast, notifyShell } from '../ui.js';
+import { h, render, icon, ago, poll, humanError, showToast, notifyShell, problemIcon } from '../ui.js';
 import { get, getShared, post, del, isHub } from '../api.js';
 
 const POLL_MS = 5000;
@@ -376,16 +376,16 @@ export async function mount(ctx) {
         h('span', { class: 'nm' }, k.label),
         owner && owner.toLowerCase() !== `@${String(k.label || '').toLowerCase()}` ? h('span', { class: 'own' }, owner) : null),
       isHeld
-        ? h('span', { class: 'ky-key-st crit' }, h('span', { class: 'dot bad' }), heldWord)
+        ? h('span', { class: `ky-key-st${manual ? '' : ' crit'}` }, problemIcon(manual ? 'keyOnHold' : 'keyHeld'), heldWord)
         : h('span', { class: `ky-key-st${isCrit ? ' crit' : isWarn ? ' warn' : ''}` },
-          isCrit ? h('span', { class: 'dot bad' }) : isWarn ? h('span', { class: 'dot warn' }) : null,
+          isCrit ? problemIcon(k.status === 'failed' ? 'keyCheckFailed' : 'keyInvalid') : isWarn ? problemIcon('scopeMissing') : null,
           // A fine key says nothing (grey when fine); the rest in words.
           k.status === 'ok' ? '' : keyStatusWord(k.status))),
     isHeld
       ? h('div', { class: 'ky-key-sub ky-held-line' }, h('span', { class: 'ky-held-txt' }, heldLine), heldWhen ? h('span', { class: 'ky-held-when' }, `· ${heldWhen}`) : null)
-      : summaryText ? h('div', { class: 'ky-key-sub', title: k.check?.at ? `Checked ${ago(k.check.at) === 'now' ? 'just now' : `${ago(k.check.at)} ago`}` : null }, summaryText) : null,
+      : summaryText ? h('div', { class: 'ky-key-sub' }, summaryText) : null,
     // Its scopes, one quiet line each, only what it has.
-    keyScopes(k).length ? h('ul', { class: 'ky-scopes' }, keyScopes(k).map((s) => h('li', { title: s.name }, h('span', { class: 'k' }, s.label), h('span', { class: 'v' }, s.ops)))) : null,
+    keyScopes(k).length ? h('ul', { class: 'ky-scopes' }, keyScopes(k).map((s) => h('li', null, h('span', { class: 'k' }, s.label), h('span', { class: 'v' }, s.ops)))) : null,
     removingKeyId === k.id
       ? h('div', { class: 'inline-ask bad' },
         h('p', null, h('b', null, `Remove ${k.label}?`), pinned.length ? ` ${pinned.length} pinned ${pinned.length === 1 ? 'slot' : 'slots'} will have no key.` : ' No slots pinned.'),
@@ -410,7 +410,6 @@ export async function mount(ctx) {
         : hub && isHeld ? h('div', { class: 'ky-key-acts' },
           h('button', {
             class: 'btn small', disabled: clearBusy,
-            'data-tip': manual ? 'Sign with this key again' : 'Only once its ban is over',
             onclick: () => void clearHold(),
           }, clearBusy ? 'Clearing…' : 'Clear hold'),
           h('button', { class: 'btn small ghost', onclick: () => openDialog('edit', k) }, 'Edit'),
@@ -441,7 +440,6 @@ export async function mount(ctx) {
       class: `ky-drop${isStudioOnly ? ' locked' : ''}${isWarn ? ' warn' : ''}${isCrit ? ' crit' : ''}`,
       tabindex: 0, role: 'button', 'aria-haspopup': 'menu', 'aria-expanded': String(isMenu),
       'data-slot': slot.use,
-      'data-tip': isStudioOnly ? (slot.why || `${slot.label || slot.use} uploads through ${STUDIO_LABEL}.`) : null,
       onclick: (e) => { e.stopPropagation(); openMenuSlot = isMenu ? null : slot.use; draw(); },
       onkeydown: (e) => {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openMenuSlot = isMenu ? null : slot.use; draw(); }
@@ -470,7 +468,7 @@ export async function mount(ctx) {
       : !slot.keyId || slot.fallback
         ? h('span', { class: 'ky-slot-note' }, 'No key')
         : h('span', { class: `ky-kchip ${isCrit ? 'crit' : isWarn ? 'warn' : isHeldSlot ? 'held' : 'ok'}` },
-          isCrit ? h('span', { class: 'dot bad' }) : isWarn ? h('span', { class: 'dot warn' }) : null,
+          isCrit ? problemIcon('keyCheckFailed') : isWarn ? problemIcon('scopeMissing') : null,
           h('span', { class: 'ky-kchip-nm' }, slot.keyLabel),
           owner && owner.toLowerCase() !== `@${String(slot.keyLabel || '').toLowerCase()}` ? h('span', { class: 'own' }, owner) : null),
     // No hover button (the user 2026-12-07): "No key" in the slot's menu, or Delete, clears it.
@@ -479,11 +477,11 @@ export async function mount(ctx) {
     // Short words on the right; the exact scope is marked amber in the line under the slot name.
     const heldManual = isHeldSlot && (slot.status === 'held' || isManualHold(k));
     const slotWhy = isHeldSlot
-      ? h('span', { class: `ky-slot-why ${heldManual ? 'muted' : 'crit'}`, title: slot.warning || null }, heldManual ? 'On hold (you)' : 'Account moderated')
+      ? h('span', { class: `ky-slot-why ${heldManual ? 'muted' : 'crit'}` }, heldManual ? 'On hold (you)' : 'Account moderated')
       : isWarn
-        ? h('span', { class: 'ky-slot-why warn', title: slot.warning || null }, 'Missing scope')
+        ? h('span', { class: 'ky-slot-why warn' }, 'Missing scope')
         : isCrit
-          ? h('span', { class: 'ky-slot-why crit', title: slot.warning || null }, 'Check failed')
+          ? h('span', { class: 'ky-slot-why crit' }, 'Check failed')
           : slot.warning
             ? h('span', { class: 'ky-slot-why muted' }, slot.warning)
             : null;
@@ -495,17 +493,9 @@ export async function mount(ctx) {
       // In the words Roblox's key page uses (Asset permissions · write), never the raw scope code (no codes on screen).
       ...parts.filter((x) => x.miss).map((x) => h('span', { class: 'miss' }, `Needs ${x.w ?? x.t}`)),
     ].filter(Boolean).flatMap((el, i) => (i ? [' · ', el] : [el]));
-    // Why Studio's sign-in can't take this slot (studioWhy), or why it is Studio-only (why).
-    const slotTip = isStudioOnly
-      ? slot.why
-      : isHeldSlot
-        ? (k?.held?.text || slot.warning || null)
-        : !slotSupportsStudio(slot) && slot.studioWhy
-          ? slot.studioWhy
-          : null;
 
     return h('li', { class: `ky-slot-row${isWarn ? ' warn' : ''}${isCrit ? ' crit' : ''}${isFocused ? ' focus-hi' : ''}` },
-      h('div', { class: 'ky-slot-l', 'data-tip': slotTip || null, title: slotTip ? null : parts.map((x) => x.t).join(' · ') },
+      h('div', { class: 'ky-slot-l' },
         h('span', { class: 'ky-slot-nm' }, slot.label || slot.use),
         slotQual.length ? h('span', { class: 'ky-slot-qual' }, slotQual) : null),
       slotWhy,
@@ -588,7 +578,7 @@ export async function mount(ctx) {
             c.who ? h('span', { class: 'muted' }, `· @${c.who}`) : !c.set ? h('span', { class: 'muted' }, '· Not set') : null,
             h('span', { class: `r${bad ? ' crit' : ''}` },
               c.set ? [
-                bad ? h('span', { class: 'dot bad' }) : null,
+                bad ? problemIcon('cookieInvalid') : null,
                 h('span', null, bad ? 'Invalid' : c.valid ? 'Valid' : 'Not checked'),
                 hub ? [
                   h('button', { class: 'btn small', onclick: () => void cookieCall(() => post('/keys/cookie/check', {}), 'Checked cookie', 'Could not check the cookie.') }, 'Check'),
