@@ -8,7 +8,7 @@
 // on disk so a down machine's tools stay listed, and can be pinged without
 // reaching any Studio. Every number here comes from a rule.
 // v2: server.js addRuntime/connect/markDown/stop/restart/backendAnswers/callOnBackend.
-import { execFile } from 'node:child_process';
+import { killProcessTree } from '../core/processes.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -44,20 +44,8 @@ export const isTimeout = (e) => (e instanceof McpError && e.code === ErrorCode.R
 /** The server answered with a JSON-RPC error: it is alive, nothing to restart. @param {unknown} e */
 export const isServerError = (e) => e instanceof McpError && e.code !== ErrorCode.ConnectionClosed && e.code !== ErrorCode.RequestTimeout;
 
-/**
- * Ends a process and every process it started (taskkill /T on Windows); never throws.
- * @param {number} pid @returns {Promise<void>}
- */
-export function killProcessTree(pid) {
-  return new Promise((resolve) => {
-    if (process.platform === 'win32') {
-      execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => resolve());
-      return;
-    }
-    try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
-    resolve();
-  });
-}
+/** Ends a process and every process it started; never throws (src/core/processes.js). */
+export { killProcessTree };
 
 /** The machine could not be reached, so nothing was sent. */
 export class NotConnected extends Error {

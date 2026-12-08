@@ -36,6 +36,7 @@ import {
 } from '../src/constants/network.js';
 import { TRANSFER_RELAY_PORT, TRANSFER_RELAY_V3_DEV_PORT } from '../src/constants/transfer.js';
 import { besidePort } from '../src/core/beside.js';
+import { pidAlive } from '../src/core/processes.js';
 
 /** The doorway's source in this package (copied to <data>/doorway/doorway.mjs to run). */
 export const DOORWAY_SOURCE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'doorway.js');
@@ -313,11 +314,6 @@ export function createDoorwayControl({ dataDir, ports, spawn, fetch: doFetch = /
 }
 
 /** @typedef {ReturnType<typeof createDoorwayControl>} DoorwayControl */
-
-/** Whether a process exists (signal 0 only asks; EPERM: it exists but is someone else's). @param {number} pid */
-function pidAlive(pid) {
-  try { process.kill(pid, 0); return true; } catch (/** @type {*} */ e) { return e?.code === 'EPERM'; }
-}
 
 /**
  * The OS's name for a process (node.exe), or null when there is none. Windows: tasklist; elsewhere: ps.

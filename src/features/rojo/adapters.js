@@ -7,6 +7,7 @@
 // test ever starts Rojo or opens a project port.
 // v2: lib/rojo-projects.js probe(), isRojoProcess(), killTree(), pidAlive(),
 // decodeMsgpack(), launch(); server.js bundledFile(), runnableRojo(), ROJO_COMMAND.
+import { killProcessTree, pidAlive } from '../../core/processes.js';
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -36,11 +37,7 @@ import {
  * @typedef {{tailscale: string|null, lan: string|null}} HubAddresses  this PC's tailnet and local network IPv4 addresses, if any
  */
 
-/** @param {number|null|undefined} pid */
-export function pidAlive(pid) {
-  if (!pid) return false;
-  try { process.kill(pid, 0); return true; } catch (e) { return /** @type {*} */ (e).code === 'EPERM'; }
-}
+export { pidAlive };
 
 /**
  * Just enough MessagePack for Rojo's server info (the current protocol answers in it):
@@ -137,17 +134,9 @@ export function isRojoProcess(pid) {
   });
 }
 
-/** @param {number} pid @returns {Promise<void>} */
-export function killTree(pid) {
-  return new Promise((resolve) => {
-    if (!pidAlive(pid)) return resolve();
-    if (process.platform === 'win32') {
-      execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => resolve());
-    } else {
-      try { process.kill(-pid, 'SIGTERM'); } catch { try { process.kill(pid, 'SIGTERM'); } catch { /* already gone */ } }
-      resolve();
-    }
-  });
+/** Ends a Rojo server and its children (src/core/processes.js). @param {number} pid @returns {Promise<void>} */
+export async function killTree(pid) {
+  if (pidAlive(pid)) await killProcessTree(pid);
 }
 
 /**

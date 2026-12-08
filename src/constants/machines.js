@@ -578,3 +578,25 @@ export const MACHINES_FORM_FACTOR_PROBE_TIMEOUT_MS = 5_000;
  * Applies to: Devices, Settings
  */
 export const MACHINES_LAPTOP_CHASSIS_TYPES = Object.freeze([8, 9, 10, 14, 30, 31, 32]);
+
+/**
+ * How long (ms) a process asked to end (SIGTERM, on macOS and Linux) gets before it is forced (SIGKILL), with its
+ * children (src/core/processes.js). Windows ends the whole tree at once (taskkill /T /F).
+ *
+ * Why: a polite stop lets Rojo and a Studio link close their files and sockets; one that ignores it must still go, or
+ * its port stays taken. The two killers it replaced did one or the other, never both.
+ * v2: none (v2 sent SIGTERM only)
+ * Learned from: the 2026-12-08 audit (two process-tree killers that disagreed)
+ * Applies to: Rojo servers, Studio links, close_studio
+ */
+export const PROCESS_KILL_GRACE_MS = 3_000;
+
+/**
+ * How often (ms) the killer looks whether the process it asked to end has gone, within PROCESS_KILL_GRACE_MS.
+ *
+ * Why: short enough that a process that ends at once is not waited on for the whole grace.
+ * v2: none
+ * Learned from: the 2026-12-08 audit
+ * Applies to: Rojo servers, Studio links, close_studio
+ */
+export const PROCESS_KILL_POLL_MS = 100;

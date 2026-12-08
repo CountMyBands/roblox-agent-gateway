@@ -32,17 +32,15 @@
 //
 // v2: electron/doorway-watchdog.cjs (the same logic, the same states).
 import { NETWORK_DOORWAY_WATCHDOG_BACKOFF_MS, NETWORK_DOORWAY_WATCHDOG_SILENT_CHECKS } from '../src/constants/network.js';
+import { pidAlive } from '../src/core/processes.js';
 
 /**
  * @typedef {'up'|'down'|'respawning'|'failed'} WatchState
  * @typedef {{state: WatchState, pid: number|null, since: number, failures: number, nextAttemptAt: number|null, lastError: string|null, deaths: number, respawns: number}} WatchSnapshot
  */
 
-/** Whether a process exists (signal 0 only asks; EPERM means it exists but is someone else's). @param {number|null} pid */
-export function defaultIsAlive(pid) {
-  if (!Number.isInteger(pid) || /** @type {number} */ (pid) <= 0) return false;
-  try { process.kill(/** @type {number} */ (pid), 0); return true; } catch (/** @type {*} */ error) { return error.code === 'EPERM'; }
-}
+/** Whether a process exists (src/core/processes.js). @param {number|null} pid */
+export const defaultIsAlive = (pid) => pidAlive(pid);
 
 /**
  * @param {{
