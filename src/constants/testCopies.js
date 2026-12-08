@@ -19,16 +19,6 @@
 export const TEST_COPIES_HUB_SAVE_TIMEOUT_MS = 300_000;
 
 /**
- * Download again after a fresh save.
- *
- * Why: A new save makes any earlier download stale, so the reuse window is skipped.
- * v2: lib/test-copies.js:296
- * Applies to: open_test_copy, run_playtest
- * Was the fixed rule testCopies.freshDownloadAfterSave.
- */
-export const TEST_COPIES_FRESH_DOWNLOAD_AFTER_SAVE = true;
-
-/**
  * Download route.
  *
  * Why: The Open Cloud key is tried first; the .ROBLOSECURITY cookie is the fallback when the key cannot download places.
@@ -108,16 +98,6 @@ export const TEST_COPIES_DOWNLOAD_MIN_BYTES = 16;
  * Was the fixed rule testCopies.download.shareConcurrent.
  */
 export const TEST_COPIES_DOWNLOAD_SHARE_CONCURRENT = true;
-
-/**
- * Reuse a recent download for (s).
- *
- * Why: Copies opened within a minute of each other use the same download instead of fetching again.
- * v2: lib/test-copies.js:36,287 (testCopies.reuseSnapshotSeconds; per-call reuse_snapshot_seconds)
- * Applies to: open_test_copy, run_playtest
- * Was the fixed rule testCopies.reuseSnapshotSeconds.
- */
-export const TEST_COPIES_REUSE_SNAPSHOT_SECONDS = 60;
 
 /**
  * Take the place from the project.
@@ -297,22 +277,13 @@ export const TEST_COPIES_MACHINE_FOLDER_WINDOWS = '%LOCALAPPDATA%\\RAG\\places';
 export const TEST_COPIES_MACHINE_FOLDER_MAC = '~/.rag/places';
 
 /**
- * Minutes the gateway keeps the record of a copy built with open: false (delivered, never opened); then it is forgotten. It is never
- * listed as a test copy nor counted on the machine card ("N of M"): it holds no Studio and no slot (copies.list({built: true}) still finds
- * it, so open_place on its file within this time keeps its purpose). Its file stays on the machine until TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS,
- * and an open_place of it after that is an ordinary window.
- *
- * Why: the rebuild worker's own download check (open_test_copy {open: false}, 2026-12-05 23:35Z) sat greyed out under the Mac's Test copies
- * for hours, and Devices counted it ("5 of 4"); a built record only left after TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS.
- * Learned from: 2026-12-05, the user ("what is wrong with JB download check, it's just not doing anything"); orchestrator, Devices health ("Built-but-never-opened copies never appear as test copies")
- * Applies to: open_test_copy, Devices
- */
-export const TEST_COPIES_BUILT_KEEP_MINUTES = 10;
-
-/**
  * Clear the copy folder of files older than (days).
  *
  * Why: Copies left behind by crashes are deleted on each delivery so they don't fill the machine's disk.
+ * A copy built with open: false (delivered, never opened) keeps its record on the hub as long as its file may still be on the machine:
+ * open_place on its file opens it as that test copy, with its purpose, and its record leaves with the file. It is never listed as a test
+ * copy nor counted on the machine card ("N of M") until it is opened (copies.list({built: true}) still finds it). No shorter window
+ * (the user, 2026-12-08).
  * v2: lib/place-hosts.js:51,331,458
  * Applies to: open_test_copy, run_playtest
  * Was the fixed rule testCopies.machineFolder.purgeDays.
