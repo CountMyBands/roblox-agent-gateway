@@ -99,7 +99,7 @@ export function windowStatus(studio, { copy = null, now }) {
   }
   if (studio?.inUse) return { ...STATUS.inUse, tone: 'use' };
   if (copy) {
-    if (copy.state === 'starting') return { word: 'Opening', state: 'opening', tip: 'Studio is opening this playtest copy', tone: 'idle' };
+    if (copy.state === 'starting') return { word: 'Opening…', state: 'opening', tip: 'Studio is opening this playtest copy', tone: 'idle' };
     if (copy.state === 'built') return { word: 'Not opened', state: 'notOpened', tip: 'The copy is made but not opened yet', tone: 'idle' };
     const min = minutesLeft(copy.closesAt, now);
     return min !== null ? { ...STATUS.closesIn(min), tone: 'idle' } : { ...STATUS.idle, tone: 'idle' };
@@ -684,13 +684,15 @@ export function windowActions(map, id, { hub, now, publish, restart = null }) {
     : map.gateway?.mode && map.gateway.mode !== 'full' ? 'The gateway is only watching for now'
       : machine && machine.state !== 'connected' ? `${machineName(machine.label, machineId)} is not connected`
         : c && c.state === 'built' ? 'Not opened yet'
-          : c && (c.state === 'starting' || !c.target) ? 'Still opening'
             : playing ? 'A playtest is running: stop it first'
               : null;
   // Only a window that really isn't answering (not one with an old plugin or the relay off: those still save).
   const stuck = s && (s.status === 'quarantined' || s.status === 'unresponsive' || s.health?.reason === 'mcpDisconnected') ? 'Studio is not answering' : null;
   const noPlace = s?.owner === 'startPage' || s?.noPlaceOpen ? 'No place is open in this window' : null;
   const name = c ? copyTitle(c, map, s) : readableStudioName(s, id);
+  // A copy still opening (being made, or launched with no window yet) has nothing to press: no buttons, its grey
+  // "Opening…" says why (the user 2026-12-08).
+  if (c && c.state !== 'built' && (c.state === 'starting' || !c.target)) return { copy: true, name, actions: [] };
   return {
     copy: Boolean(c), name,
     actions: [

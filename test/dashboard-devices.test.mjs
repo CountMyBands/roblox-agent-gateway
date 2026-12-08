@@ -520,7 +520,7 @@ test("a window panel's buttons (Alex): Save, Publish, Restart, Close; Alex's own
   assert.equal(D.windowActions(playing, 'win:harbor', { hub: true, now: NOW, publish: { off: null } })?.actions[1].off, 'A playtest is running: stop it first', 'Publish too');
   const opening = sampleMap();
   opening.testCopies[0].state = 'starting';
-  assert.equal(D.windowActions(opening, 'agent:wave3', { hub: true, now: NOW })?.actions[1].off, 'Still opening');
+  assert.deepEqual(D.windowActions(opening, 'agent:wave3', { hub: true, now: NOW })?.actions, [], 'a copy still opening has no buttons yet');
   const watching = sampleMap();
   watching.gateway.mode = 'observe';
   assert.equal(D.windowActions(watching, 'win:harbor', { hub: true, now: NOW })?.actions[0].off, 'The gateway is only watching for now');

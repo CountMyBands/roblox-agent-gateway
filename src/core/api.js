@@ -235,7 +235,8 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     const linkUp = (/** @type {string} */ machine) => !HEALTH_MAP_WINDOWS_NEED_LINK || router.backends.get(machine)?.state === 'connected';
     const listed = studios.studios.snapshot().filter((s) => linkUp(s.machine));
     // Each copy's idle-close time (testCopies.idleCloseMinutes, its machine's value, after its last call), for "Closes in N min".
-    const copies = testCopies.copies.list().filter((c) => linkUp(c.machine)).map((c) => {
+    // With those still being made (no file yet), as testCopiesOpen counts them, so a machine's "N of M" matches its rows.
+    const copies = [...testCopies.copies.list(), ...(testCopies.copies.beingMade?.() ?? [])].filter((c) => linkUp(c.machine)).map((c) => {
       const idleMin = Number(rules.get('testCopies.idleCloseMinutes', { machine: c.machine }));
       return { ...c, closesAt: c.state === 'open' && idleMin > 0 ? new Date(Date.parse(c.lastUsedAt) + idleMin * 60 * 1000).toISOString() : null };
     });
