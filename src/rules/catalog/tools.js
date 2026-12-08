@@ -13,7 +13,7 @@ export default [
   defineRule({
     id: 'tools.disabled', title: 'Tools turned off', group,
     // TOOLS_OFF_BY_DEFAULT: Studio's generate tools and subagent start off (the user, 2026-12-06).
-    type: t.list('string'), default: [...TOOLS_OFF_BY_DEFAULT], scopes: ['global', 'machine'],
+    type: t.list('string'), default: [...TOOLS_OFF_BY_DEFAULT], scopes: ['global', 'machine'], safetyRail: true,
     why: 'Tools the user does not want agents to call: off everywhere at the global level, or on one machine at the machine level. A call to one is refused.',
     agentText: "Tool '{tool}' is disabled in Roblox Agent Gateway.",
     appliesTo: ['Tools'],

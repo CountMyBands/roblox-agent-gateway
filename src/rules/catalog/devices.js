@@ -10,7 +10,7 @@ const views = ['Devices', 'list_devices'];
 export default [
   defineRule({
     id: 'devices.allowLan', title: 'Devices may connect over the LAN', group,
-    type: t.switch(), default: true, applies: 'immediately', level: 'essential',
+    type: t.switch(), default: true, applies: 'immediately', safetyRail: true, level: 'essential',
     why: 'Fastest at home, but it opens the device port to the local network (a token is still needed); off keeps devices on the tailnet.',
     learnedFrom: { ref: '8b1bb59' },
     appliesTo: [...views, 'dashboard'], v2: 'lib/devices.js:33-34, 581-584, 700-706 (allowLan; devices.json wins; dashboard toggle re-listens at once)',

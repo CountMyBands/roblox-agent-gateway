@@ -4,12 +4,13 @@
 // same way, so a value set by an agent is checked, stored, recorded in the
 // history and applied exactly like one set on the dashboard.
 //
-// Agents may change ordinary settings only: a safety rail, a locked rule or
-// one of SETTINGS_AGENTS_PROTECTED is always refused, with a line that sends
-// the user to Settings (the user, 2026-12-07: never by an agent, no approval card).
+// Agents may change ordinary settings only: a safety rail or a locked rule
+// is always refused, with a line that sends the user to Settings (the user,
+// 2026-12-07: never by an agent, no approval card). Which rules are rails is
+// the catalog's safetyRail flag, so Settings shows the same shield.
 import { RuleLocked } from '../rules/store.js';
 import { fill } from './text.js';
-import { SETTINGS_AGENTS_PROTECTED, SETTINGS_AGENTS_PROTECTED_TEXT, SETTINGS_AGENTS_SAFETY_RAIL_TEXT, SETTINGS_AGENTS_LOCKED_TEXT } from '../constants/tools.js';
+import { SETTINGS_AGENTS_SAFETY_RAIL_TEXT, SETTINGS_AGENTS_LOCKED_TEXT } from '../constants/tools.js';
 import { MACHINES_ID_TAKEN_TEXT } from '../constants/machines.js';
 import { formerIdsOf, idFromName } from '../machines/machineId.js';
 
@@ -90,7 +91,6 @@ export function createSettings({ rules, store, activity, machines, onRulesChange
     const at = { title: def.title, rule: def.id };
     if (def.lockedBy) return { text: fill(SETTINGS_AGENTS_LOCKED_TEXT, at), reason: 'locked' };
     if (def.safetyRail) return { text: fill(SETTINGS_AGENTS_SAFETY_RAIL_TEXT, at), reason: 'safetyRail' };
-    if (SETTINGS_AGENTS_PROTECTED.includes(def.id)) return { text: fill(SETTINGS_AGENTS_PROTECTED_TEXT, at), reason: 'protected' };
     return null;
   }
 

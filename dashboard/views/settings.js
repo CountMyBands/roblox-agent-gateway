@@ -848,7 +848,9 @@ export async function mount(ctx) {
                 : sw(!off.has(n), (v) => set(n, v), toolName(n, plain), `${fk}:${n}`))))));
     return h('section', { class: 'set-sec' },
       h('div', { class: 'set-sec-h' },
-        h('h3', null, 'Tools', scope === 'global' ? h('span', { class: 'set-mark', 'data-tip': 'A machine can set its own' }, icon('monitor')) : null),
+        h('h3', null, 'Tools',
+          rule.safetyRail ? h('span', { class: 'set-mark', 'data-tip': 'Safety rail: only you turn tools on or off' }, sicon('shield')) : null,
+          scope === 'global' ? h('span', { class: 'set-mark', 'data-tip': 'A machine can set its own' }, icon('monitor')) : null),
         h('div', { class: 'set-sec-r' },
           owns && (scope === 'machine' || eff.changed) ? resetBtn(() => write('tools.disabled', { scope, target, reset: true }), `${fk}:reset`) : null,
           names.length ? h('span', { class: 'muted' }, `${onCount} of ${names.length} on`) : null,

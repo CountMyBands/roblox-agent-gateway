@@ -9,7 +9,6 @@ import { createRegistry } from '../src/rules/catalog/index.js';
 import { RuleStore } from '../src/rules/store.js';
 import { createSettings } from '../src/core/settings.js';
 import { createFeature } from '../src/features/settings/index.js';
-import { SETTINGS_AGENTS_PROTECTED } from '../src/constants/tools.js';
 
 function world() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'settings-tools-'));
@@ -39,7 +38,7 @@ test('settings_list: every setting, its value, and whether agents may change it;
     assert.equal(byId['playtests.allowed'].agentsMayChange, false);
     assert.equal(byId['playtests.allowed'].why_not, 'safetyRail');
     assert.equal(byId['machines.hub'].why_not, 'locked');
-    for (const id of SETTINGS_AGENTS_PROTECTED) assert.equal(byId[id].why_not, 'protected', id);
+    for (const id of ['tools.disabled', 'devices.allowLan', 'network.port']) assert.equal(byId[id].why_not, 'safetyRail', id);
     const only = await w.call('settings_list', { group: 'playtests' });
     assert.ok(only.data.settings.length > 0 && only.data.settings.every((s) => s.group === 'playtests'));
     const tools = createFeature({ settings: () => null, machines: () => [], exampleMachine: () => 'x' }).tools;
@@ -67,14 +66,14 @@ test('settings_update: an ordinary setting changes as on the dashboard, recorded
   } finally { w.done(); }
 });
 
-test('settings_update refuses safety rails, locked and protected settings, bad values, unknown machines and the wrong scope', async () => {
+test('settings_update refuses safety rails, locked settings, bad values, unknown machines and the wrong scope', async () => {
   const w = world();
   try {
     const rail = await w.call('settings_update', { rule: 'playtests.allowed', machine: 'laptop', value: true });
     assert.equal(rail.error, true);
     assert.match(rail.text, /safety rail: only the user changes it/);
     assert.match((await w.call('settings_update', { rule: 'machines.hub', value: 'laptop' })).text, /is locked/);
-    assert.match((await w.call('settings_update', { rule: 'tools.disabled', value: [] })).text, /only the user changes it/);
+    assert.match((await w.call('settings_update', { rule: 'tools.disabled', value: [] })).text, /safety rail: only the user changes it/);
     assert.equal(w.rules.get('playtests.allowed', { machine: 'laptop' }), false, 'nothing changed');
     assert.match((await w.call('settings_update', { rule: 'data.images.keepDays', value: 'soon' })).text, /keepDays/);
     assert.match((await w.call('settings_update', { rule: 'machines.label', machine: 'nope', value: 'x' })).text, /No machine 'nope'/);

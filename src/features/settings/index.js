@@ -3,7 +3,7 @@
 // gateway's settings over MCP, so an agent can set up someone's gateway the
 // way they would on the dashboard's Settings page. The same service the
 // dashboard uses (src/core/settings.js) checks, stores, records and applies
-// each change. Safety rails, locked rules and SETTINGS_AGENTS_PROTECTED are
+// each change. Safety rails and locked rules are always
 // refused for agents; settings hold no secrets (keys, tokens and pairing
 // codes live in the secret store, never in a rule). machine_rename renames a
 // machine through the machines registry (its name now; its id, derived from

@@ -419,19 +419,7 @@ export const TOOLS_PLAIN_NAMES = Object.freeze({
 
 // ------------------------------------------------------------ settings over MCP (src/core/settings.js)
 
-/**
- * Settings agents may never change, beyond safety rails and locked rules (always refused).
- *
- * Why: tools.disabled is the user's own say over which tools agents may call, so an agent turning a tool back on would grant itself a permission; devices.allowLan opens the device port to the local network; network.port moves the endpoint agents reach the gateway on and can cut every agent off. Ordinary settings are fine for agents (the user, 2026-12-07: Q1 B, no approval card).
- * v2: none (v2 had no settings tools)
- * Applies to: settings_update, settings_revert
- */
-export const SETTINGS_AGENTS_PROTECTED = Object.freeze(['tools.disabled', 'devices.allowLan', 'network.port']);
-
-/** What an agent is told when it tries to change SETTINGS_AGENTS_PROTECTED. */
-export const SETTINGS_AGENTS_PROTECTED_TEXT = "'{title}' ({rule}) changes what agents may do or how they reach the gateway, so only the user changes it, in the dashboard's Settings. Tell the user what to change and why.";
-
-/** What an agent is told when it tries to change a safety rail. */
+/** What an agent is told when it tries to change a safety rail (a rule marked safetyRail in src/rules/catalog/). */
 export const SETTINGS_AGENTS_SAFETY_RAIL_TEXT = "'{title}' ({rule}) is a safety rail: only the user changes it, in the dashboard's Settings. Tell the user what to change and why.";
 
 /** What an agent is told when it tries to change a locked rule (lockedBy). */

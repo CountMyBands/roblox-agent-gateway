@@ -9,7 +9,7 @@ const group = 'network';
 export default [
   defineRule({
     id: 'network.port', title: 'Gateway port', group,
-    type: t.number({ min: 1, max: 65535 }), default: 4747,
+    type: t.number({ min: 1, max: 65535 }), default: 4747, safetyRail: true,
     why: 'Agents connect to http://127.0.0.1:<port>/mcp and the dashboard is served on the same port; change it if another program holds it.',
     applies: 'app-restart', level: 'essential',
     appliesTo: ['mcp', 'dashboard'],
