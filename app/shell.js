@@ -249,7 +249,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   /** @type {{hub: string, error: string|null}} what the pairing window starts with (a failed --pair start) */
   let pairingPrefill = { hub: '', error: null };
   /** @type {((paired: boolean) => void)|null} */ let pairingDone = null;
-  /** @type {{state: string, route?: string, reason?: string, machine?: string}} */ let link = { state: 'starting' };
+  /** @type {{state: string, route?: string, origin?: string, reason?: string, machine?: string}} */ let link = { state: 'starting' };
   // The tray's last answer
   let approvalsWaiting = 0;
   /** @type {{machine: string, label?: string, fix?: string}[]} */ let signedOut = [];
@@ -739,7 +739,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     // New releases come through the hub (releases.js → updater.js).
     updater = deps.createUpdater({
       isPackaged: app.isPackaged, version, dataDir, run: deps.run,
-      hubOrigin: () => gatewayOrigin,
+      hubOrigin: hubNow,
       fetch: hubFetch,
       token: async () => (await readPairing())?.token ?? null,
       log: (/** @type {string} */ line) => log(`[update] ${line}`),
@@ -797,6 +797,15 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     const fromRoutes = (p.routes ?? []).map((r) => { try { return hubBase(r.url); } catch { return null; } }).filter(Boolean);
     // Over the LAN: https only, pinned (the hub takes only TLS there: DEVICES_LINK_TLS; hubFetch and the window's check).
     return [...new Set([...fromRoutes, hubBase(p.hubUrl)].map((o) => (tlsFor(/** @type {string} */ (o), p) ? secureUrl(/** @type {string} */ (o)) : o)))];
+  }
+
+  /**
+   * Where the app's own hub requests go (updates, the tray, settings): the route the device link is connected on, so they
+   * take the way that works from here (the tailnet away from home, pinned TLS on the LAN); else the picked origin.
+   * @returns {string|null}
+   */
+  function hubNow() {
+    return (mode === 'device' && link.state === 'connected' && link.origin) || gatewayOrigin;
   }
 
   /** The first of them that answers this device's token. */
@@ -1064,9 +1073,10 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
   async function readTray() {
     if (mode === 'hub') return gw ? trayStatus({ router: gw.router, signIn: gw.features.signIn, uploads: gw.features.uploads, desktop: desktopAlert }) : null;
     const p = await readPairing();
-    if (!p || !gatewayOrigin) return null;
+    const origin = hubNow();
+    if (!p || !origin) return null;
     try {
-      const res = await hubFetch(`${gatewayOrigin}/api/tray`, { headers: { authorization: `Bearer ${p.token}` }, signal: AbortSignal.timeout(DEVICES_APP_HUB_PROBE_TIMEOUT_MS) });
+      const res = await hubFetch(`${origin}/api/tray`, { headers: { authorization: `Bearer ${p.token}` }, signal: AbortSignal.timeout(DEVICES_APP_HUB_PROBE_TIMEOUT_MS) });
       return res.ok ? await res.json() : null;
     } catch { return null; }
   }
@@ -1087,7 +1097,7 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
     const status = await readTray();
     if (!status) {
       tray.setImage(trayIcon(mode === 'device' ? 'critical' : 'off'));
-      tray.setToolTip(tooltip({ badge: null, machines: [], extra: mode === 'device' ? `cannot reach the hub at ${gatewayOrigin}` : 'starting...' }));
+      tray.setToolTip(tooltip({ badge: null, machines: [], extra: mode === 'device' ? `cannot reach the hub at ${hubNow()}` : 'starting...' }));
       return;
     }
     const previous = approvalsWaiting;
@@ -1212,9 +1222,10 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
       return out;
     }
     const p = await readPairing();
-    if (!p || !gatewayOrigin) return out;
+    const origin = hubNow();
+    if (!p || !origin) return out;
     try {
-      const res = await hubFetch(`${gatewayOrigin}/api/settings?machine=${encodeURIComponent(p.machine)}`, { headers: { authorization: `Bearer ${p.token}` }, signal: AbortSignal.timeout(DEVICES_APP_HUB_PROBE_TIMEOUT_MS) });
+      const res = await hubFetch(`${origin}/api/settings?machine=${encodeURIComponent(p.machine)}`, { headers: { authorization: `Bearer ${p.token}` }, signal: AbortSignal.timeout(DEVICES_APP_HUB_PROBE_TIMEOUT_MS) });
       if (!res.ok) return out;
       const rules = (await res.json())?.rules ?? [];
       for (const id of OWN_SWITCHES) {

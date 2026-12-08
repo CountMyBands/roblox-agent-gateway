@@ -141,6 +141,7 @@ test('a pinned app on the LAN dials TLS from the first try (the hub takes only T
     assert.ok(!d.dials.some((x) => x.url && !x.tls && x.url.includes(LAN)), `never a plain dial to the LAN: ${JSON.stringify(d.dials)}`);
     assert.equal((await d.stored()).hubTls, undefined, 'the pin alone is enough: nothing more is kept');
     assert.equal(d.client.state.state, 'connected');
+    assert.equal(d.client.state.origin, `https://${LAN}:${h.port}`, "the app's own hub requests (updates) take the same TLS address");
     // It works over TLS: the hub asks the device something and gets the answer.
     const info = await h.gw.devices.call('mac_tls', 'ping', {});
     assert.equal(info.pong, true);

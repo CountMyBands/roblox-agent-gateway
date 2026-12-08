@@ -146,6 +146,7 @@ test('pair, connect, list its Studios, forward a call, use its place host, lose 
     d.client.start();
     await waitFor(() => backend.state === 'connected', 15000, 'the paired machine to come up');
     assert.equal(d.client.state.state, 'connected');
+    assert.equal(d.client.state.origin, new URL(net1.base).origin, "the address it connected on (plain on loopback): the app's own hub requests go there too");
     assert.ok(backend.tools.some((t) => t.name === 'execute_luau'));
     assert.ok(gw.devices.connected('macbook'));
     await waitFor(() => gw.devices.status().macbook?.info, 5000, 'system info');

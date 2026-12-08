@@ -853,6 +853,35 @@ test("DEVICES_UPDATES_CHECK_ON_RECONNECT: when the link comes back after a drop 
   await shell.quit('quit');
 });
 
+test("updates go the way the device link connected: a start that picked the LAN address (nothing answered yet) never sends the update check there once the link is up over the tailnet", async () => {
+  const e = fakeElectron();
+  const pairing = { hubUrl: 'http://hub.lan.test:4760', machine: 'laptop', token: 'fake-device-token', routes: [{ kind: 'tailscale', url: 'ws://hub.tail.ts.net:4760/devices' }] };
+  const started = [];
+  /** @type {*} */ let given = null;
+  const deps = {
+    createSecretStore: () => ({ get: async (name) => (name === DEVICES_CLIENT_PAIRING_SECRET_NAME ? JSON.stringify(pairing) : null) }),
+    run: async () => ({ code: 0 }),
+    startDevice: async (o) => { started.push(o); return { client: { pair: async () => ({}) }, stop: async () => {} }; },
+    createPlaceHost: () => ({}),
+    createUpdater: (o) => { given = o; return { start: () => {}, stop: () => {}, check: async () => null }; },
+    fetch: async () => { throw new Error('fetch failed'); }, // at start nothing answers (the tailnet not up yet)
+  };
+  const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'win32', assetsDir: '/a', version: '3.0.0-test', timers: fakeTimers() });
+  shell.prepare();
+  await shell.start();
+  await tick();
+  const origin = () => (typeof given.hubOrigin === 'function' ? given.hubOrigin() : given.hubOrigin);
+  assert.equal(origin(), 'http://hub.lan.test:4760', 'before the link is up: the picked address');
+  const { onState } = started[0];
+  onState({ state: 'connected', route: 'tailscale', origin: 'http://hub.tail.ts.net:4760', machine: 'laptop' });
+  assert.equal(origin(), 'http://hub.tail.ts.net:4760', "the link's route");
+  onState({ state: 'connected', route: 'lan', origin: 'https://hub.lan.test:4760', machine: 'laptop' });
+  assert.equal(origin(), 'https://hub.lan.test:4760', 'back on the LAN: its TLS address');
+  onState({ state: 'disconnected', reason: 'no route answered', machine: 'laptop' });
+  assert.equal(origin(), 'http://hub.lan.test:4760', 'link down: the picked address again');
+  await shell.quit('quit');
+});
+
 // ---------------------------------------------------------------- a first start: the pairing window (DEVICES_APP_FIRST_START_PAIRS)
 
 /**

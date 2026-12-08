@@ -90,7 +90,9 @@ import { doubled } from '../core/backoff.js';
  *   nextPort: the device port the hub said it takes at its next start (devices.port): hubUrl is tried on it too, and
  *     moves to it once the hub answers there;
  *   agentPort: the hub's gateway port (network.port), where this machine's agents' endpoint opens
- * @typedef {{state: 'unpaired'|'connecting'|'connected'|'disconnected'|'refused'|'stopped', route?: string, reason?: string, constant?: string, machine?: string}} LinkState
+ * @typedef {{state: 'unpaired'|'connecting'|'connected'|'disconnected'|'refused'|'stopped', route?: string, origin?: string, reason?: string, constant?: string, machine?: string}} LinkState
+ *   origin (when connected): the hub's http(s) base on the route the link connected on (https when that link is TLS),
+ *     so the app's own hub requests (updates, tray) go the way that works from here;
  *   constant: the hub's rule behind a refusal (its reject frame), e.g. 'devices.DEVICES_PROTOCOL_VERSION'
  * @typedef {{reconnectMinMs?: number, reconnectMaxMs?: number, refusedPauseMs?: number, connectTimeoutMs?: number, missedHeartbeats?: number, betterRouteCheckMs?: number, betterRouteProbeMs?: number}} ClientTiming
  *   tests pass shorter times; the app uses the constants
@@ -610,7 +612,7 @@ export function createDeviceClient({
             keeping = keeping.then(() => keepMachine(p, m.machine)).then(() => keepRoutes(p, m.routes)).then(() => keepPorts(p, m, route)).then(() => checkPin(p, m.hubCert))
               .catch((e) => log(`could not keep what the hub said: ${errorText(e)}`));
             log(`connected to the hub via ${route.kind}${secure ? ' (TLS, pinned)' : ''} as '${m.machine ?? p.machine}'`);
-            setState({ state: 'connected', route: route.kind, machine: String(m.machine ?? p.machine) });
+            setState({ state: 'connected', route: route.kind, origin: hubBase(url), machine: String(m.machine ?? p.machine) });
             // A better route (DEVICES_ROUTE_ORDER) that answers again takes over: back on the LAN at home.
             better = setInterval(() => {
               void (async () => {
