@@ -10,7 +10,7 @@ import { STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, STUDIO_USER_RESTART_SHOW_FAILED_MS } 
 
 const GAP = 15000;
 
-// Second PC, 2026-12-08: the new window connected, but the launch could not tell it was its own, so Devices kept
+// A second PC, 2026-12-08: the new window connected, but the launch could not tell it was its own, so Devices kept
 // "Restarting…" (then "Didn't reopen") for up to ~13 min.
 test("STUDIO_USER_RESTART_CLEARS_ON_LIST: a restart is done once the machine's list shows a new window on its place, even when the launch never matched it", async () => {
   const s = await setup();

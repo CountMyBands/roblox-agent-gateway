@@ -980,7 +980,7 @@ export const STUDIO_USER_RESTART_SHOW_FAILED_MS = 600_000;
  *   the new window was its own (a Windows PC over SSH lists a window by its place's name alone, and the place read can
  *   fail while the window loads) gave up after STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, and a failed row ignored the window
  *   connecting after that: up to about 13 minutes of "Restarting" for a window already open.
- * Learned from: 2026-12-08 (UX, an Second PC restart)
+ * Learned from: 2026-12-08 (UX, a restart on a second PC)
  * Applies to: GET /api/devices-map (restarting)
  */
 export const STUDIO_USER_RESTART_CLEARS_ON_LIST = true;
