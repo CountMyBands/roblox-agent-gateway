@@ -2,7 +2,7 @@
 // Projects, the Split inspector (the user 2026-12-07 picked direction A): a table per machine (Project, Syncing to, Branch,
 // State), grouped by game when a game has multiple places (single-place games stay plain rows), and a docked inspector
 // for the project picked in it, the same inspector Devices opens (projectPanel.js). Grey when fine; red only when it failed, amber only where the user must act. Follow docs/DESIGN.md.
-import { h, render, icon, rojoMark, poll, describeError, machineName, syncDownLoud, syncDownStatus, ago, problemIcon, problemOf } from '../ui.js';
+import { h, render, icon, rojoMark, poll, describeError, machineName, machineIconName, syncDownLoud, syncDownStatus, ago, problemIcon, problemOf } from '../ui.js';
 import { get, isHub } from '../api.js';
 import { hostAction, linkText, studioName, syncLink, syncChoices, choiceSub, syncAsk, syncRefusal } from './devices.js';
 import { projectPanel, projectInfo, onProjectInfo } from './projectPanel.js';
@@ -73,7 +73,7 @@ export function projectsModel({ list, map, hub }) {
     const n = (/** @type {string} */ s) => mine.filter((p) => p.state === s).length;
     const host = m ? hostAction({ id, label: labelOf(id), machine: m }, { hub }) : null;
     return {
-      id, label: labelOf(id), hub: id === map?.hub, laptop: /macbook|laptop/i.test(labelOf(id)),
+      id, label: labelOf(id), hub: id === map?.hub, laptop: machineIconName(labelOf(id)) === 'laptop',
       link: m?.reach ? linkText(m.reach) : '', offline: Boolean(m) && m.state !== 'connected',
       host, projects: mine,
       counts: { syncing: n('syncing'), running: n('running'), starting: n('starting'), error: n('error'), stopped: n('stopped') },
@@ -255,7 +255,7 @@ export function placeTitle(name) {
  * icons on everything should describe the error a bit and be unique to each error"): critical (red: Failed, Folder
  * missing), needs (amber: a loud dropped sync), fixing (grey: reconnecting, or paused for Play), else fine. Its sentence
  * (tip) shows in the side panel, never on hover. tone stays for callers that colour a word.
- * @param {*} p @returns {{word: string, tone: ''|'warn'|'crit', key: string|null, level: 'fine'|'fixing'|'needs'|'critical', tip: string|null}}
+ * @param {*} p @returns {{word: string, state?: string, tone: ''|'warn'|'crit', key: string|null, level: 'fine'|'fixing'|'needs'|'critical', tip: string|null}}
  */
 export function stateWord(p) {
   const sd = p.syncDown;
@@ -266,11 +266,11 @@ export function stateWord(p) {
   if (p.state === 'missing') return { word: 'Folder missing', tone: 'crit', ...of('folderMissing'), tip: 'Its project file is gone from disk' };
   if (sd && p.state !== 'syncing') {
     const s = syncDownStatus(sd, where);
-    return sd.retrying ? { word: s.word, tone: '', ...of(s.key), tip: s.tip } : { word: s.word, tone: '', key: null, level: 'fine', tip: s.tip };
+    return sd.retrying ? { word: s.word, tone: '', ...of(s.key), tip: s.tip } : { word: s.word, state: 'notSyncing', tone: '', key: null, level: 'fine', tip: s.tip };
   }
-  if (p.connecting && p.state === 'running') return { word: 'Connecting…', tone: '', key: null, level: 'fine', tip: 'Waiting for the window to confirm the sync' };
+  if (p.connecting && p.state === 'running') return { word: 'Connecting…', state: 'connecting', tone: '', key: null, level: 'fine', tip: 'Waiting for the window to confirm the sync' };
   const WORDS = { syncing: 'Syncing', starting: 'Starting', running: 'Running', stopped: 'Stopped' };
-  return { word: /** @type {*} */ (WORDS)[p.state] ?? 'Stopped', tone: '', key: null, level: 'fine', tip: null };
+  return { word: /** @type {*} */ (WORDS)[p.state] ?? 'Stopped', state: /** @type {*} */ (WORDS)[p.state] ? p.state : 'stopped', tone: '', key: null, level: 'fine', tip: null };
 }
 
 /** @param {*} ctx */

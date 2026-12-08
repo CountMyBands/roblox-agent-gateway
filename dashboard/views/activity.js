@@ -5,7 +5,7 @@
 // (the user, 2026-12-04: no side panel; no Test runs list, it repeated the lanes).
 // Mock-ups: %TEMP%/rag-rebuild/gemini/r12/activity.html, activity-playtests.html.
 // Data: GET /api/activity, /api/playtests, /api/devices-map, /api/settings.
-import { h, render, icon, ago, localTime, poll, svg, machineName } from '../ui.js';
+import { h, render, icon, ago, localTime, poll, svg, machineName, machineIconName, metaRows } from '../ui.js';
 // standalone view (no cross-view import from devices.js so a broken view never breaks Activity)
 import { get, isHub } from '../api.js';
 
@@ -453,7 +453,7 @@ export async function mount(ctx) {
         const pct = (t) => `${Math.max(0, Math.min(100, (100 * (t - start)) / WINDOW_PAST))}%`;
         return h('div', { class: 'card act-mc' },
           h('div', { class: 'act-mc-head' },
-            icon(m?.remote ? 'laptop' : 'monitor'),
+            icon(machineIconName(m?.label ?? L.machines.get(id))),
             // The lanes below are the copies: no link tag, no count (the user 2026-12-06).
             h('span', { class: 'act-mc-name' }, L.machines.get(id) ?? id)),
           h('div', { class: 'act-tl' },
@@ -478,7 +478,8 @@ export async function mount(ctx) {
               },
               h('span', { class: 'act-lane-l' },
                 h('span', { class: 'act-lane-n' }, icon('flask', `act-flask${active ? ' on' : ''}`), c.purpose || 'Test copy'),
-                h('span', { class: 'act-lane-s' }, [game, stateText].filter(Boolean).join(' · '))),
+                // Its facts with their icons, as every panel's (ui.js metaRows; the user 2026-12-08).
+                metaRows([{ kind: 'game', text: game, label: 'Game' }, stateText ? { kind: 'closes', text: stateText } : null])),
               h('span', { class: 'act-track' },
                 h('span', { class: `act-seg ${active ? 'edit' : 'idle'}`, style: { left: `${lPct}%`, width: `${wPct}%` } }, active ? 'Active' : ''),
                 h('span', { class: 'act-now', style: { left: '100%' } })));

@@ -8,7 +8,7 @@
 // failed write shows its error under the row. "Recent changes" at the foot of
 // the System pages (#/settings/changes) lists each change with Undo. A rule not placed below
 // still shows, under "Other", so a new rule is never hidden.
-import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName } from '../ui.js';
+import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName } from '../ui.js';
 import { get, post, del, isHub } from '../api.js';
 
 // ------------------------------------------------------------------ layout
@@ -585,7 +585,7 @@ export async function mount(ctx) {
     });
   }
   const nameOf = (id) => machines().find((m) => m.id === id)?.name ?? id;
-  const machineIcon = (m) => (/macbook|laptop/i.test(m.name) ? 'laptop' : 'monitor'); // the same rule as the Devices map
+  const machineIcon = (m) => machineIconName(m.name);
   /** The machine a route names, by id or by name. */
   const routeMachine = () => {
     const want = st.route.machine;

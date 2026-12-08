@@ -75,6 +75,12 @@ const ICONS = {
   clock: 'M8 2.2a5.8 5.8 0 1 1 0 11.6A5.8 5.8 0 0 1 8 2.2zM8 4.8V8l2.2 1.4',
   chip: 'M4.8 4.8h6.4v6.4H4.8zM6.6 2.5v2.3M9.4 2.5v2.3M6.6 11.2v2.3M9.4 11.2v2.3M2.5 6.6h2.3M2.5 9.4h2.3M11.2 6.6h2.3M11.2 9.4h2.3',
   pin: 'M8 14s4.6-4.3 4.6-7.7a4.6 4.6 0 0 0-9.2 0C3.4 9.7 8 14 8 14zM8 4.8a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z',
+  // Panel facts (metaRows): the game a window or upload is for, an account or owner, how a machine is reached, a branch.
+  game: 'M4.6 5h6.8a3 3 0 0 1 2.9 3.7l-.6 2.5a1.5 1.5 0 0 1-2.6.6L9.8 10.4H6.2L4.9 11.8a1.5 1.5 0 0 1-2.6-.6l-.6-2.5A3 3 0 0 1 4.6 5zM5.4 6.9v2.2M4.3 8h2.2M10.6 7.4h.01M11.6 8.6h.01',
+  user: 'M8 2.8a2.3 2.3 0 1 1 0 4.6 2.3 2.3 0 0 1 0-4.6zM3.5 13.5c.5-2.4 2.3-3.8 4.5-3.8s4 1.4 4.5 3.8',
+  link: 'M6.6 9.4l2.8-2.8M7.2 4.6l.9-.9a2.5 2.5 0 0 1 3.5 3.5l-.9.9M8.8 11.4l-.9.9a2.5 2.5 0 0 1-3.5-3.5l.9-.9',
+  branch: 'M5 2.5v11M11 5.6a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM11 5.6c0 3.1-6 2.4-6 5.6',
+  chat: 'M2.5 3h11v7.5H7L4.5 13v-2.5h-2z',
   stop: 'M4.8 4.8h6.4v6.4H4.8z',
   // In Play (Devices rows), fixing itself (grey), offline (a dimmed card).
   play: 'M5.2 3.6v8.8L12 8z',
@@ -93,6 +99,9 @@ const ICONS = {
   folderX: 'M2 4.5h4l1.5 1.5H14v6.5H2zM6.6 7.6l2.8 2.8M9.4 7.6l-2.8 2.8',
   folderOff: 'M2 4.5h4l1.5 1.5H14v6.5H2zM2.5 2.5l11 11',
   sync: 'M3 5.5h9.5M10.5 3.5l2 2-2 2M13 10.5H3.5M5.5 8.5l-2 2 2 2',
+  // States (STATE_ICONS): on its way (opening, starting, connecting), a sync that is off.
+  pending: 'M3.6 8h.01M8 8h.01M12.4 8h.01',
+  syncOff: 'M3 5.5h9.5M10.5 3.5l2 2-2 2M13 10.5H3.5M5.5 8.5l-2 2 2 2M2.5 2.5l11 11',
   pause: 'M6 4v8M10 4v8',
 };
 
@@ -127,6 +136,16 @@ export const PROBLEMS = {
   linkRefresh: { level: 'fixing', icon: 'refresh', label: 'Restarts after runs' },
   offline: { level: 'offline', icon: 'offline', label: 'Offline' },
 };
+
+/**
+ * The icon of a state that is not a problem, one per meaning (the user 2026-12-08, "what does clock mean"): on its way
+ * (dots), stopped or not opened (a square), a sync that is off (crossed arrows), a copy's countdown (a timer), in use (a
+ * pulse), syncing (arrows). A plain fine state (idle, running) has none: calm when nothing needs saying.
+ */
+export const STATE_ICONS = /** @type {Record<string, keyof typeof ICONS>} */ ({
+  opening: 'pending', starting: 'pending', connecting: 'pending', stopped: 'stop', notOpened: 'stop',
+  notSyncing: 'syncOff', closesIn: 'timer', inUse: 'busy', syncing: 'sync',
+});
 
 /**
  * A Studio window's problem key (PROBLEMS), as Devices' windowStatus orders them: a window that stopped answering (a
@@ -211,7 +230,7 @@ export function syncDownStatus(sd, other) {
   if (sd.retrying && sd.waitingPlay) return { word: 'Resumes after Play', key: 'resumesAfterPlay', tip: `The sync with ${other} is paused while the window is in Play; it reconnects by itself in Edit`, tone: 'idle' };
   return sd.retrying
     ? { word: 'Reconnecting', key: 'reconnecting', tip: `The sync with ${other} dropped; the gateway is reconnecting it`, tone: 'idle' }
-    : { word: 'Not syncing', tip: `Not syncing with ${other}`, tone: 'idle' };
+    : { word: 'Not syncing', state: 'notSyncing', tip: `Not syncing with ${other}`, tone: 'idle' };
 }
 
 /** "3 min ago" style relative time. @param {string|number|Date} t */
@@ -248,6 +267,57 @@ export function localDateTime(t) {
  */
 export function machineName(label, id = '') {
   return String(label ?? '').trim() || String(id ?? '');
+}
+
+/**
+ * A machine's icon, one rule for every view (Devices, Projects, Activity, Settings): a laptop when its name says it is
+ * one, else a desktop. @param {string|null|undefined} label @returns {'laptop'|'monitor'}
+ */
+export function machineIconName(label) {
+  return /macbook|laptop/i.test(String(label ?? '')) ? 'laptop' : 'monitor';
+}
+
+/**
+ * One icon per kind of fact (the user 2026-12-08: every line under a title gets an icon, the same in every view): how long
+ * it has been up or how old it is, its process, its place, the game, the machine it is on (a laptop or a desktop), an
+ * account or owner, how it is reached, the hub, a folder, a branch, a countdown, the way back, who asked for it.
+ */
+export const META_ICONS = /** @type {const} */ ({
+  age: 'clock', pid: 'chip', placeId: 'pin', game: 'game', machine: 'monitor', laptop: 'laptop', account: 'user',
+  reach: 'link', hub: 'hub', folder: 'folder', branch: 'branch', closes: 'timer', back: 'back', stopped: 'stop', askedBy: 'chat',
+});
+
+/**
+ * @typedef {{kind?: keyof typeof META_ICONS, ic?: string, mark?: Node, text: *, label?: string, tone?: 'warn'|'crit'|null, onclick?: (() => void)|null}} Meta
+ */
+
+/**
+ * A title's facts, one quiet line each with its icon (META_ICONS by kind, or its own ic or mark), the same in every panel.
+ * A fact with onclick is a link (a machine, a project, Back). inline: the same facts side by side, for a page-wide header.
+ * @param {(Meta|null|undefined|false)[]} items @param {{inline?: boolean}} [o]
+ */
+export function metaRows(items, { inline = false } = {}) {
+  const list = /** @type {Meta[]} */ (items.filter(Boolean));
+  if (!list.length) return null;
+  return h('div', { class: `meta${inline ? ' inline' : ''}` }, list.map((m) => {
+    const name = m.ic ?? (m.kind ? META_ICONS[m.kind] : null);
+    const mark = m.mark ?? (name ? icon(/** @type {*} */ (name)) : null);
+    const text = m.onclick ? h('button', { type: 'button', class: 'meta-link', onclick: m.onclick }, m.text) : h('span', { class: 'meta-t' }, m.text);
+    return h('div', { class: `meta-row${m.tone ? ` ${m.tone}` : ''}`, 'aria-label': m.label ? `${m.label}: ${typeof m.text === 'string' ? m.text : ''}`.trim() : null }, mark, text);
+  }));
+}
+
+/**
+ * A side panel's head, the same in Devices, Projects and Uploads (the user 2026-12-08): its picture, the title (it wraps,
+ * up to three lines, and never runs under the X), its facts (metaRows), whatever the view adds below (a state line, its
+ * buttons), and the X.
+ * @param {{pic?: string|Node|null, title: *, meta?: (Meta|null|undefined|false)[], below?: *[], onClose?: (() => void)|null, cls?: string}} o
+ */
+export function panelHead({ pic = null, title, meta = [], below = [], onClose = null, cls = '' }) {
+  return h('div', { class: `ph${cls ? ` ${cls}` : ''}` },
+    pic ? h('div', { class: 'ph-pic' }, typeof pic === 'string' ? icon(/** @type {*} */ (pic)) : pic) : null,
+    h('div', { class: 'ph-t' }, h('h2', { class: 'ph-title' }, title), metaRows(meta), ...below),
+    onClose ? h('button', { type: 'button', class: 'ph-x', 'aria-label': 'Close', onclick: onClose }, icon('close')) : null);
 }
 
 const RAW_ID_PREFIX =/^(?:[a-z0-9_-]+:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:\s*/i;
@@ -418,9 +488,9 @@ export function poll(fn, ms) {
  * (the user 2026-12-07: "i dont want to distinguish thing that agents did and things that were done by a human anywhere").
  */
 export const STATUS = {
-  inUse: { word: 'In use', tip: 'Something is running in this window right now' },
+  inUse: { word: 'In use', state: 'inUse', tip: 'Something is running in this window right now' },
   idle: { word: 'Idle', tip: 'Open, nobody is using it' },
-  closesIn: (min) => ({ word: `Closes in ${min} min`, tip: `Unused playtest copy · closes by itself in ${min} min` }),
+  closesIn: (min) => ({ word: `Closes in ${min} min`, state: 'closesIn', tip: `Unused playtest copy · closes by itself in ${min} min` }),
   signedOut: { word: 'Signed out', tip: 'Studio on this machine is signed out: launches wait until someone signs in' },
   unreachable: (since) => ({ word: `Not connected · ${since}`, tip: 'The gateway can’t reach this machine and keeps trying' }),
   pairAgain: (reason, since = null) => ({

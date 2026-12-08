@@ -9,7 +9,7 @@
 // basics (PID, uptime, place, state, file).
 // Data: GET /api/devices-map every 3 s (paused while the page is hidden); a
 // window's panel asks GET /api/studio-process once when it opens (PID, age).
-import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, PROBLEMS, LEVEL_RANK } from '../ui.js';
+import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, panelHead, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, PROBLEMS, LEVEL_RANK } from '../ui.js';
 import { get, post, isHub } from '../api.js';
 import { projectPanel } from './projectPanel.js';
 
@@ -204,8 +204,8 @@ export function windowStatus(studio, { copy = null, now }) {
   }
   if (studio?.inUse) return { ...STATUS.inUse, tone: 'use' };
   if (copy) {
-    if (copy.state === 'starting') return { word: 'Opening', tip: 'Studio is opening this playtest copy', tone: 'idle' };
-    if (copy.state === 'built') return { word: 'Not opened', tip: 'The copy is made but not opened yet', tone: 'idle' };
+    if (copy.state === 'starting') return { word: 'Opening', state: 'opening', tip: 'Studio is opening this playtest copy', tone: 'idle' };
+    if (copy.state === 'built') return { word: 'Not opened', state: 'notOpened', tip: 'The copy is made but not opened yet', tone: 'idle' };
     const min = minutesLeft(copy.closesAt, now);
     return min !== null ? { ...STATUS.closesIn(min), tone: 'idle' } : { ...STATUS.idle, tone: 'idle' };
   }
@@ -625,9 +625,9 @@ export function buildModel(map, now = Date.now()) {
         const sd = r.syncDown ?? null;
         const status = r.state === 'error' ? { word: 'Failed', key: 'rojoFailed', tip: 'This Rojo server stopped with an error', tone: 'crit' }
           : sd ? syncDownStatus(sd, sd.label || sd.studioId)
-            : !running ? { word: r.state === 'starting' ? 'Starting' : 'Stopped', tip: r.state === 'starting' ? 'The Rojo server is starting' : 'The Rojo server is not running', tone: 'idle' }
-              : holder && syncLink(r, now) === 'connecting' ? { word: 'Connecting', tip: 'Waiting for the window to confirm the sync', tone: 'idle' }
-                : holder && syncLink(r, now) !== 'connected' ? { word: 'Not syncing', tip: 'The window is not confirming this sync', tone: 'idle' }
+            : !running ? { word: r.state === 'starting' ? 'Starting' : 'Stopped', state: r.state === 'starting' ? 'starting' : 'stopped', tip: r.state === 'starting' ? 'The Rojo server is starting' : 'The Rojo server is not running', tone: 'idle' }
+              : holder && syncLink(r, now) === 'connecting' ? { word: 'Connecting', state: 'connecting', tip: 'Waiting for the window to confirm the sync', tone: 'idle' }
+                : holder && syncLink(r, now) !== 'connected' ? { word: 'Not syncing', state: 'notSyncing', tip: 'The window is not confirming this sync', tone: 'idle' }
                   : holder ? { word: '', tip: '', tone: 'use' } : { ...STATUS.idle, tip: 'Serving, no window syncs it', tone: 'idle' };
         g.rows.push({ kind: 'rojo', id: r.project, name: r.name || r.project, port: r.port, state: r.state, status, holder, syncDown: sd, holderLabel: holder ? `${labelOf(holder.slice(0, holder.indexOf(':')))} · ${studioName({ target_studio_id: holder, name: r.syncing?.name }, studios.get(holder), map)}` : null });
         if (holder || sd) g.active = true;
@@ -738,7 +738,7 @@ export function buildModel(map, now = Date.now()) {
       id: m.id, label: machineName(m.label, m.id), hub, machine: m, link, groups: lists, state,
       // Stopped projects left off the map: listed in the machine side panel so a click can start them.
       hidden: hiddenRows,
-      laptop: /macbook|laptop/i.test(m.label || ''),
+      laptop: machineIconName(m.label) === 'laptop',
     };
   });
   // A dropped sync is never drawn live, even while its lease is kept: 'paused' while it waits for Play to end, else 'down'.
@@ -1057,18 +1057,6 @@ export function placeSyncChips(chips) {
   return chips;
 }
 
-/**
- * A panel's facts, one quiet line each (the user 2026-12-06: "on all separate lines"). A fact with an icon shows the icon
- * instead of its label (the user 2026-12-06: "Add icons instead of having text here"); the label is its tooltip.
- * @param {(string|{ic: string, text: string, tip: string}|null|undefined|false)[]} facts @param {string|null} [title]
- */
-function factLines(facts, title = null) {
-  const list = facts.filter(Boolean);
-  return list.length ? h('div', { class: 'dv-facts', title: title || null }, list.map((t) => typeof t === 'string'
-    ? h('div', null, t)
-    : h('div', { class: 'dv-fact', 'data-tip': t.tip, 'aria-label': `${t.tip} ${t.text}` }, icon(/** @type {*} */ (t.ic)), h('span', null, t.text)))) : null;
-}
-
 export function closeErrorText(e) {
   if (e?.body?.reason === 'playtest_running') return 'A playtest is running in this window';
   // An older gateway's close_studio words for agents (40bfa6a sends userError instead): only Close says "close it".
@@ -1195,15 +1183,17 @@ function latestAgentFor(entries, { studioId = null, machineId = null }) {
 const HIDDEN_STATUS_WORDS = new Set(['Idle']);
 const visibleWord = (w) => (w && !HIDDEN_STATUS_WORDS.has(w) ? w : '');
 
-/** Shared icon name per status so map nodes and side panels always match. */
+/**
+ * A status's icon, the same on map rows and in side panels: its problem's own icon, else its state's (ui.js STATE_ICONS:
+ * one per meaning, the user 2026-12-08 "what does clock mean"), else none (a plain fine state says nothing).
+ */
 function statusIconName(status) {
   const w = visibleWord(status?.word);
   if (!w) return null;
-  const tone = status?.tone ?? 'plain';
-  if (tone === 'crit' || tone === 'warn') return 'warn';
-  if (tone === 'use') return 'busy';
-  if (/^stopped$|^not opened$/i.test(w)) return 'stop';
-  return 'timer';
+  const p = rowProblem(status);
+  if (p) return problemOf(p.key, p.level).icon;
+  if (status?.tone === 'use') return STATE_ICONS.inUse;
+  return (status?.state && STATE_ICONS[status.state]) || null;
 }
 
 /**
@@ -1725,16 +1715,18 @@ export async function mount(ctx) {
    * The panel of a restart whose window is closed: its name and machine, one banner ("Restarting · 40 s", grey, or red
    * "Didn't reopen" with why), and where to look (Activity). @param {*} row a restartingRow
    */
+  /** A machine's fact icon: a laptop or a desktop, as its card on the map. @param {string} id */
+  function machineKind(id) {
+    return machineIconName((data?.machines ?? []).find((/** @type {*} */ x) => x.id === id)?.label) === 'laptop' ? 'laptop' : 'machine';
+  }
+
   function restartPanel(row) {
     const rs = row.restart;
     const issue = restartIssue(rs);
     const lv = problemOf(issue.key).level;
     const mLabel = machineName((data?.machines ?? []).find((/** @type {*} */ x) => x.id === rs.machine)?.label, rs.machine);
     return [
-      h('div', { class: 'dv-phead' },
-        h('div', { class: 'pic' }, icon('studio')),
-        h('div', { class: 'pt' }, h('div', { class: 'ptitle' }, row.name), h('div', { class: 'psub' }, `on ${mLabel}`)),
-        h('button', { class: 'btn small dv-pclose', 'aria-label': 'Close', onclick: dismissSel }, icon('close'))),
+      panelHead({ pic: 'studio', title: row.name, meta: [{ kind: machineKind(rs.machine), text: mLabel, label: 'Machine', onclick: () => selectThing('machine', rs.machine) }], onClose: dismissSel }),
       h('div', { class: 'dv-pbody' },
         h('div', { class: `dv-banner lv-${lv}`, 'data-issue': issue.key },
           icon(problemOf(issue.key).icon, 'dv-bic'),
@@ -1876,7 +1868,12 @@ export async function mount(ctx) {
       ])];
       const acct = m.studioAccount ?? null;
       // The user 2026-12-06: short facts, one per quiet line under the title, not in a Technical fold; the fold is only for raw error text.
-      const machineFacts = [c.hub ? 'Hub' : linkText(m.reach), acct?.account ? String(acct.account) : null, m.signIn === 'notSignedIn' ? 'Not signed in' : null].filter(Boolean);
+      // Each with its icon (the user 2026-12-08), the same block as every panel's (ui.js metaRows).
+      const machineMeta = [
+        c.hub ? { kind: 'hub', text: 'Hub' } : linkText(m.reach) ? { kind: 'reach', text: linkText(m.reach), label: 'Reached by' } : null,
+        acct?.account ? { kind: 'account', text: String(acct.account), label: 'Studio account' } : null,
+        m.signIn === 'notSignedIn' ? { ic: 'signedOut', text: 'Not signed in' } : null,
+      ];
       /** The banner's one button. @param {Problem} it */
       const problemButton = (it) => {
         const said = fixSaid.get(`${c.id}:${it.key}`) ?? null;
@@ -1889,18 +1886,19 @@ export async function mount(ctx) {
         return h('button', { class: 'btn small', disabled: Boolean(said?.busy), onclick: () => void runMachineFix(c.id, { key: it.key, fix: it.button }) }, said?.busy ? `${label}…` : label);
       };
       const topSaid = top ? fixSaid.get(`${c.id}:${top.key}`) ?? null : null;
-      const hasMachineTech = machineTechCauses.length > 0 || Boolean(acct?.error);
+      // What used to be the facts' hover (no hover tips, the user 2026-12-07): the Studio MCP server and why, under Technical.
+      const acctTech = acct?.mcpServer ? `MCP server: ${acct.mcpServer}${acct.why ? ` · ${acct.why}` : ''}` : (acct?.why || null);
+      const hasMachineTech = machineTechCauses.length > 0 || Boolean(acct?.error) || Boolean(acctTech);
       render(panelEl,
-        h('div', { class: 'dv-phead' },
-          h('div', { class: 'pic' }, icon(c.laptop ? 'laptop' : 'monitor')),
-          h('div', { class: 'pt' },
-            h('div', { class: 'ptitle-row' },
-              h('div', { class: 'ptitle' }, c.label)),
-            factLines(machineFacts, acct?.mcpServer ? `MCP server: ${acct.mcpServer}${acct.why ? ` · ${acct.why}` : ''}` : (acct?.why || null)),
-            h('div', { class: 'dv-phead-acts' },
-              host?.enabled ? h('button', { class: 'btn small', onclick: () => ctx.navigate(host.href) }, icon('plus'), 'Add project') : null,
-              h('button', { class: 'btn small', onclick: () => ctx.navigate(`#/settings/machine/${encodeURIComponent(c.id)}`) }, 'Settings'))),
-          h('button', { class: 'btn small dv-pclose', 'aria-label': 'Close', onclick: dismissSel }, icon('close'))),
+        panelHead({
+          pic: c.laptop ? 'laptop' : 'monitor',
+          title: c.label,
+          meta: machineMeta,
+          below: [h('div', { class: 'ph-acts' },
+            host?.enabled ? h('button', { class: 'btn small', onclick: () => ctx.navigate(host.href) }, icon('plus'), 'Add project') : null,
+            h('button', { class: 'btn small', onclick: () => ctx.navigate(`#/settings/machine/${encodeURIComponent(c.id)}`) }, 'Settings'))],
+          onClose: dismissSel,
+        }),
         h('div', { class: 'dv-pbody' },
           // The banner: red when it stops the machine working, amber when it still works but the user acts (its button
           // beside it), grey when the gateway is on it or the machine is offline; the problem's own icon, as on the map.
@@ -1931,6 +1929,7 @@ export async function mount(ctx) {
           hasMachineTech ? h('details', { class: 'tech-fold', open: sel.techOpen || null, ontoggle: (e) => { if (sel) sel.techOpen = e.currentTarget.open; } },
             h('summary', null, 'Technical ▸'),
             acct?.error ? h('p', { class: 'mono dv-said-tech' }, String(acct.error)) : null,
+            acctTech ? h('p', { class: 'mono dv-said-tech' }, acctTech) : null,
             machineTechCauses.map((cause) => h('p', { class: 'mono dv-said-tech' }, cause))) : null));
       return;
     }
@@ -2031,56 +2030,44 @@ export async function mount(ctx) {
       return null;
     };
 
-    const winFacts = [
-      up ? { ic: 'clock', text: up, tip: 'Up' } : null,
-      pid ? { ic: 'chip', text: String(pid), tip: 'Process ID' } : null,
-      s?.place?.id ? { ic: 'pin', text: String(s.place.id), tip: 'Place ID' } : null,
-    ];
-    const subBits = [
-      sel.prev ? [h('button', { class: 'tcard-link', onclick: () => selectThing(sel.prev.kind, sel.prev.id) }, '← Back'), ' · '] : null,
-      gameName && !displayName.includes(gameName) ? `${gameName} · ` : (startPage ? 'No place open · ' : ''),
-      'on ',
-      h('button', { class: 'tcard-link', onclick: () => selectThing('machine', mId, { prev: { kind: sel.kind, id: sel.id } }) }, machineLabel),
-    ];
-
     // "In use" is the last-action card's green dot below; the header doesn't repeat it.
     // A window with an issue banner below doesn't say it here too (the user 2026-12-06: "you don't need old plugin
     // underneath the title because you already have that banner").
-    const stateText = winIssue ? '' : startPage ? 'No place open' : status.tone === 'use' ? '' : visibleWord(status.word);
+    const stateText = winIssue ? '' : startPage ? '' : status.tone === 'use' ? '' : visibleWord(status.word);
     const stateIc = startPage ? null : statusIconName(status);
-    const stateBits = [];
-    if (stateText) {
-      if (stateIc) stateBits.push(icon(stateIc, 'dv-stic'));
-      stateBits.push(h('span', null, stateText));
-    }
-    if (sessionNote) {
-      if (stateBits.length) stateBits.push(h('span', { class: 'muted' }, '·'));
-      stateBits.push(h('span', { class: 'muted' }, `Playtest ${sessionNote.summary}`));
-    }
-    if (syncedRojo) {
-      if (stateBits.length) stateBits.push(h('span', { class: 'muted' }, '·'));
-      // The R in the facts' grey, drawn like Settings' Rojo icon (Rojo red stays on the map's Syncing pill).
-      stateBits.push(rojoMark(11), h('button', { class: 'tcard-link', onclick: () => selectThing('rojo', syncedRojo.project, { prev: { kind: sel.kind, id: sel.id } }) }, syncedRojo.name || syncedRojo.project));
-      // Its sync dropped (the lease is kept while the gateway reconnects it): never shown as if it syncs.
-      if (syncedRojo.syncDown?.studioId === studioId) stateBits.push(h('span', { class: 'muted' }, syncedRojo.syncDown.waitingPlay ? ' · paused for Play' : ' · not syncing'));
-    }
+    const backTo = sel.prev;
+    // Every fact on its own line with its icon (the user 2026-12-08), the same as every other panel (ui.js metaRows).
+    const winMeta = [
+      backTo ? { kind: 'back', text: 'Back', onclick: () => selectThing(backTo.kind, backTo.id) } : null,
+      up ? { kind: 'age', text: up, label: 'Up' } : null,
+      pid ? { kind: 'pid', text: String(pid), label: 'Process' } : null,
+      s?.place?.id ? { kind: 'placeId', text: String(s.place.id), label: 'Place' } : null,
+      startPage ? { kind: 'game', text: 'No place open' } : gameName && !displayName.includes(gameName) ? { kind: 'game', text: gameName, label: 'Game' } : null,
+      { kind: machineKind(mId), text: machineLabel, label: 'Machine', onclick: () => selectThing('machine', mId, { prev: { kind: sel.kind, id: sel.id } }) },
+      stateText ? { ic: stateIc ?? undefined, text: stateText, tone: status.tone === 'crit' ? 'crit' : status.tone === 'warn' ? 'warn' : null } : null,
+      sessionNote ? { ic: 'play', text: `Playtest ${sessionNote.summary}` } : null,
+      // The R in the facts' grey, drawn like Settings' Rojo icon (Rojo red stays on the map's Syncing pill). A dropped
+      // sync (the lease is kept while the gateway reconnects it) is never shown as if it syncs.
+      syncedRojo ? {
+        mark: rojoMark(13),
+        text: `${syncedRojo.name || syncedRojo.project}${syncedRojo.syncDown?.studioId === studioId ? (syncedRojo.syncDown.waitingPlay ? ' · paused for Play' : ' · not syncing') : ''}`,
+        onclick: () => selectThing('rojo', syncedRojo.project, { prev: { kind: sel.kind, id: sel.id } }),
+      } : null,
+    ];
 
     render(panelEl,
-      h('div', { class: 'dv-phead' },
-        h('div', { class: 'pic' }, c && !(modelRow?.reference || s?.kind === 'reference' || isReferenceCopy(c, data)) ? icon('flask') : icon('studio')),
-        h('div', { class: 'pt' },
-          h('div', { class: 'ptitle' }, displayName),
-          // The user 2026-12-06: the window's facts, each on its own quiet line, right under the title and above "on <machine>".
-          factLines(winFacts, c?.file || null),
-          h('div', { class: 'psub' }, subBits),
-          stateBits.length ? h('div', { class: `dv-phead-state${!stateText ? '' : status.tone === 'crit' ? ' crit' : status.tone === 'warn' ? ' warn' : ''}` }, stateBits) : null,
-          !sel.ask ? h('div', { class: 'dv-phead-acts' }, headerActions(wa?.actions ?? [], { restartOff, issueFix: winIssue?.fix }).map((act) => h('button', {
-            class: 'btn small',
-            disabled: busy || Boolean(act.off) || (act.key === 'publish' && machineSignedOut),
-            title: act.key === 'publish' && machineSignedOut ? `${machineLabel} is signed out` : act.off || null,
-            onclick: () => onActionClick(act),
-          }, sel.busy === act.key ? `${act.label}…` : act.label))) : null),
-        h('button', { class: 'btn small dv-pclose', 'aria-label': 'Close', onclick: dismissSel }, icon('close'))),
+      panelHead({
+        pic: c && !(modelRow?.reference || s?.kind === 'reference' || isReferenceCopy(c, data)) ? 'flask' : 'studio',
+        title: displayName,
+        meta: winMeta,
+        below: [!sel.ask ? h('div', { class: 'ph-acts' }, headerActions(wa?.actions ?? [], { restartOff, issueFix: winIssue?.fix }).map((act) => h('button', {
+          class: 'btn small',
+          disabled: busy || Boolean(act.off) || (act.key === 'publish' && machineSignedOut),
+          title: act.key === 'publish' && machineSignedOut ? `${machineLabel} is signed out` : act.off || null,
+          onclick: () => onActionClick(act),
+        }, sel.busy === act.key ? `${act.label}…` : act.label))) : null],
+        onClose: dismissSel,
+      }),
       h('div', { class: 'dv-pbody' },
         sel.ask ? askBox() : null,
         sel.said?.calm ? h('div', { class: 'dv-said-calm' },

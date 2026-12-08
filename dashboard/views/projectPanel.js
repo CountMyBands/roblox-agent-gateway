@@ -9,7 +9,7 @@
 //
 // lib (or a promise of it): projects.js's projectsModel, lifecycle, infoLine, logLine, syncedFor, placeTitle, stateWord,
 // rowError and devices.js's syncChoices, choiceSub, syncAsk, syncRefusal.
-import { h, icon, rojoMark, describeError, showToast, notifyShell, machineName, syncDownLoud, syncDownStatus, problemOf } from '../ui.js';
+import { h, icon, rojoMark, describeError, showToast, notifyShell, machineName, machineIconName, panelHead, STATE_ICONS, syncDownLoud, syncDownStatus, problemOf } from '../ui.js';
 import { get, post, del } from '../api.js';
 // No page module is imported here: a page whose own file failed loads again by a new URL on Retry, and a static import
 // of it by its plain URL would keep the broken copy (test/dashboard-resilience.test.mjs). The host hands its helpers in.
@@ -322,16 +322,16 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
     if (!id) return null;
     ensureLoads(now);
     const found = lib ? current() : null;
-    const close = h('button', { class: 'pj-ins-x', type: 'button', 'aria-label': 'Close', title: 'Close', onclick: () => onClose() }, icon('close'));
     if (!found || !found.p) {
       return h('div', { class: 'pj-ins', 'data-project': id, role: 'complementary' },
-        h('div', { class: 'pj-ins-head' }, h('div', { class: 'pj-ins-title' }, h('h2', null, libFailed ? 'Could not load this panel' : found ? 'Project not found' : 'Loading…')), close));
+        panelHead({ pic: 'folder', title: libFailed ? 'Could not load this panel' : found ? 'Project not found' : 'Loading…', onClose: () => onClose() }));
     }
     const { p, machine } = found;
     const lc = lib.lifecycle(p);
     const sd = p.syncDown;
     const st = lib.stateWord(p);
     const t = lib.placeTitle(p.name);
+    const mLabel = machine?.label ?? machineName(p.machine);
     const to = back(p);
 
     // No card at the top (the user 2026-12-07: "remove th embed thing at the top"): Synced window and Places below already
@@ -444,11 +444,17 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
     ].filter(([, v]) => v != null && v !== '');
 
     return h('div', { class: 'pj-ins', 'data-project': p.id, role: 'complementary', 'aria-label': `${p.name} details` },
-      h('div', { class: 'pj-ins-head' },
-        h('div', { class: 'pj-ins-title' },
-          h('h2', null, t.title, t.place ? h('span', { class: 'tag' }, t.place) : null),
-          h('div', { class: 'pj-ins-sub' }, [machine?.label ?? machineName(p.machine), st.word].join(' · '))),
-        close),
+      // The same head as every panel (the user 2026-12-08): each fact on its own line with its icon. Its state line shows
+      // its problem's icon, else its state's, else the Rojo R (running, nothing to say).
+      panelHead({
+        pic: 'folder',
+        title: [t.title, t.place ? h('span', { class: 'tag' }, t.place) : null],
+        meta: [
+          { ic: machineIconName(mLabel), text: mLabel, label: 'Machine' },
+          { mark: st.key ? icon(problemOf(st.key).icon) : st.state && STATE_ICONS[st.state] ? icon(STATE_ICONS[st.state]) : rojoMark(13), text: st.word, tone: st.tone || null },
+        ],
+        onClose: () => onClose(),
+      }),
       top,
       actions,
       lc.sync ? windowsSection(p) : null,

@@ -189,22 +189,6 @@
   background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--radius-lg);
   box-shadow: -8px 8px 36px rgba(0, 0, 0, .5); overflow: hidden;
 }
-.dv-phead { display: flex; align-items: flex-start; gap: 11px; padding: 16px 16px 14px; border-bottom: 1px solid var(--line); }
-.dv-phead .pic { width: 32px; height: 32px; flex: none; display: grid; place-items: center; border-radius: var(--radius-sm); background: var(--raised); border: 1px solid var(--line-2); }
-.dv-phead .pic svg { width: 15px; height: 15px; color: var(--ink-2); }
-.dv-phead .pt { min-width: 0; flex: 1; }
-.dv-phead .ptitle-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.dv-phead .ptitle { display: inline-flex; align-items: center; gap: 7px; font-size: 15.5px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
-.dv-phead .dv-pdot { flex: none; }
-.dv-phead .dv-phead-pair { flex: none; margin-left: auto; }
-.dv-phead .ptitle .mono { font-size: 12px; font-weight: 500; margin-left: 4px; }
-.dv-phead .psub { margin-top: 2px; font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-.dv-phead-state { margin-top: 6px; font-size: 12px; color: var(--ink-2); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.dv-phead-state.crit { color: var(--critical); }
-.dv-phead-state.warn { color: var(--warn); }
-.dv-phead-acts { margin-top: 10px; display: flex; gap: 7px; flex-wrap: wrap; }
-.dv-pclose { width: 28px; height: 28px; padding: 0; justify-content: center; flex: none; }
-.dv-pclose svg { width: 14px; height: 14px; }
 .dv-pbody { padding: 14px 16px 18px; overflow: auto; flex: 1; display: flex; flex-direction: column; gap: 12px; }
 .dv-pbody h3 { margin: 4px 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .dv-psec { display: flex; align-items: baseline; justify-content: space-between; }
@@ -222,14 +206,6 @@
 .dv-alert .dot { margin-top: 5px; }
 .dv-alert b { color: var(--ink); }
 /* A panel's few facts on the line under its title (the user 2026-12-06: no Technical fold for PID / up / place). */
-.dv-phead .dv-facts { margin-top: 3px; font-size: 12px; line-height: 1.5; color: var(--faint); font-variant-numeric: tabular-nums; }
-/* the user 2026-12-06: icons instead of "Up", "PID", "Place"; the facts, "on <machine>" and the Rojo line in one grey. */
-.dv-phead .dv-fact { display: flex; align-items: center; gap: 6px; width: fit-content; }
-.dv-phead .dv-fact svg { width: 12px; height: 12px; flex: none; }
-.dv-phead .psub, .dv-phead-state { color: var(--faint); }
-.dv-phead .psub .tcard-link, .dv-phead-state .tcard-link { color: inherit; }
-.dv-phead .psub .tcard-link:hover, .dv-phead-state .tcard-link:hover { color: var(--ink); }
-.dv-phead .dv-facts + .psub { margin-top: 3px; }
 /* A box's count on its header's right (Test copies "2 of 3"): grey, amber only when full. */
 .dv-ghead { display: flex; justify-content: space-between; gap: 8px; }
 .dv-gcount { font-weight: 500; color: var(--faint); font-variant-numeric: tabular-nums; }
