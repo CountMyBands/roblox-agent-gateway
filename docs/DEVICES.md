@@ -132,6 +132,36 @@ To install by hand instead: unzip the app from the latest GitHub release (or a b
 then put the `device.json` that **Pair** on the hub's Devices page saves into the data
 folder above (`{ "hubUrl", "device", "token", "routes" }`).
 
+## Machine ids and renaming a machine
+
+A machine's id (the `<id>:` in every `target_studio_id`) is made from its name in lower
+snake_case (`src/machines/machineId.js`, MACHINES_ID_FROM_NAME): words split at spaces,
+punctuation and capitals, apostrophes and accents dropped, a part in brackets dropped
+unless it is all there is. `Office PC` → `office_pc`, `HomeServer` → `home_server`,
+`EDU` → `edu`. The name is kept exactly as typed; the code adds nothing to it.
+
+- **Change it** in Settings → the machine → *Machine name* (the id it will get shows live
+  under the field), or set *Machine id* (`machines.id`) to pin one. The `machine_rename`
+  MCP tool does the same (`registry.rename`). A name or id whose id another machine has,
+  is getting, or had in the last 30 days is refused (MACHINES_ID_UNIQUE).
+- **When it applies:** at the next gateway start (MACHINES_RENAME_AT_START), so nothing
+  running is cut. `npm run update -- --drain` is the safe point. `renameMachinesAtStart`
+  (`src/machines/rename.js`) rewrites everything keyed by the old id before the gateway
+  starts: per-machine settings and machine-valued rules, history, the data folder's JSON
+  and JSONL files (fields named like `machine`, `host`, `hub`; `machines` maps and lists;
+  whole `<id>:<studio>` strings), the secret store's device and plugin tokens, and the CLI's
+  `~/.rag/client.json` `device`. `machines.json` is written last. A journal
+  (`machine-renames/pending.json`) makes a cut-off run finish at the next start; a run
+  with nothing to do changes nothing.
+- **Old ids keep working** for 30 days (MACHINES_FORMER_ID_DAYS, kept in `machines.json`
+  `formerIds`). An agent call with an old id is routed to the new one and its result says
+  so; the agent instructions list the renames. A Studio plugin or paired device still
+  using the old id keeps connecting.
+- **Rollback:** each run copies every file it changes into
+  `<data>/machine-renames/<stamp>/files/` (files from the home folder under `files/~/`),
+  with `record.json` listing the moves. Quit the app, copy `files/` back over the data
+  folder (and `files/~/` over the home folder), then start the version you want.
+
 ## Updates
 
 `npm run release` on the hub (`scripts/release.mjs`, run before `npm run update`) builds

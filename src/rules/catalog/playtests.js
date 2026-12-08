@@ -15,9 +15,9 @@ export default [
   defineRule({
     id: 'playtests.warmupSeconds', title: 'Play warm-up after a window opens', group,
     type: t.duration('s', { min: 0, max: 300 }), default: 30, scopes: ['global', 'machine'], safetyRail: true, level: 'essential',
-    why: 'Studio sometimes crashes when Play starts while a place it just opened is still loading, so a young window waits (0 off); a slow PC needs longer.',
-    learnedFrom: { ref: '9c90cb1 (4% of starts within 30 s crashed vs 0.3% later)' },
-    agentText: 'The gateway held this start for {seconds}s: the window had just connected, and Studio crashes when play starts while a place is still loading. No need to wait yourself.',
+    why: 'A window that just opened waits this long before Play, so its place finishes loading first (0 off); a slow PC needs longer.',
+    learnedFrom: { ref: '9c90cb1 (2026-11: 4% of starts within 30 s crashed vs 0.3% later); 2026-12-07 recheck: past 30 s the rate stays ~0.3% at any age, so a longer wait does not prevent the remaining crashes (PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES retries them)' },
+    agentText: 'The gateway held this start for {seconds}s so the window that just connected could finish loading its place. No need to wait yourself.',
     appliesTo: play, v2: 'server.js:2413-2438 (playWarmupSeconds)',
   }),
 

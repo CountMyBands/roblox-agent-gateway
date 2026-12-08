@@ -79,6 +79,7 @@
 //                  a change of routes is sent as a new welcome (v2 ignores {type:'routes'}), as v2's hub did
 //   both         ping/pong, request/response: the same frames
 // v2: lib/devices.js (the WebSocket server, sessions, heartbeat, pair/unpair), client/rag-client.mjs.
+import { formerIdsOf } from './machineId.js';
 import http from 'node:http';
 import net from 'node:net';
 import tls from 'node:tls';
@@ -606,7 +607,9 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   function hello(socket, machine, data, address, presence = false) {
     const m = parse(data);
     if (!protocolOk(socket, machine, m)) return null;
-    if (m.machine !== undefined && m.machine !== machine) {
+    // An app paired before its machine was renamed still says the old id (machines/rename.js); its token decides, and
+    // the welcome tells it the new one.
+    if (m.machine !== undefined && m.machine !== machine && !wasCalled(machine, m.machine)) {
       rejectSocket(socket, machine, 'devices.DEVICES_LINK_NEEDS_TOKEN', DEVICES_LINK_NEEDS_TOKEN_TEXT, `Refused an app that says it is '${String(m.machine).slice(0, SHOWN_CHARS)}' but holds '${machine}''s token`);
       return null;
     }
@@ -616,6 +619,9 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       capabilities: Array.isArray(m.capabilities) ? m.capabilities.map(String) : [], agentMcp: presence ? null : agentAddress(m.agentMcp),
     }, { v2: false, presence });
   }
+
+  /** Whether a machine had this id before a rename (its formerIds, however old). @param {string} machine @param {*} name */
+  const wasCalled = (machine, name) => typeof name === 'string' && formerIdsOf(machines().get(machine)?.machine).some((f) => f.id === name);
 
   /** @param {*} v @returns {string|null} a device's own text, cut to SHOWN_CHARS */
   const text = (v) => (typeof v === 'string' ? v.slice(0, SHOWN_CHARS) : null);
@@ -649,7 +655,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       try { caller = await authorize(/** @type {*} */ ({ headers: { authorization: `Bearer ${m.token}` }, socket: req.socket })); } catch { caller = null; }
     }
     const machine = caller?.device;
-    if (!machine || machine !== m.device) {
+    if (!machine || (machine !== m.device && !wasCalled(machine, m.device))) {
       rejectSocket(socket, machines().has(said) ? said : '', 'devices.DEVICES_LINK_NEEDS_TOKEN', DEVICES_LINK_NEEDS_TOKEN_TEXT,
         `Refused a v2 app from ${req.socket.remoteAddress ?? 'an unknown address'}${said ? ` that says it is '${said}'` : ''}: no valid device token`);
       return null;

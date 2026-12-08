@@ -52,6 +52,7 @@
 .set-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: 600; color: var(--ink); font-size: 14px; line-height: 20px; }
 .set-name .sep { color: var(--muted); font-weight: 400; }
 .set-desc { margin-top: 2px; font-size: 13px; line-height: 18px; color: var(--desc); }
+.set-desc .set-id-bad { color: var(--warning); }
 .set-mark { display: inline-flex; color: var(--muted); }
 .set-mark svg { width: 13px; height: 13px; }
 .set-ctl { flex: none; display: flex; align-items: center; gap: 10px; }

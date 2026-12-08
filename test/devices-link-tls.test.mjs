@@ -137,9 +137,9 @@ test('a pinned app on the LAN moves its link to TLS as soon as the hub says its 
     assert.equal((await d.stored()).hubTls, true, 'kept with the pairing');
     assert.equal(d.client.state.state, 'connected');
     // It works over TLS: the hub asks the device something and gets the answer.
-    const info = await h.gw.devices.call('mac-tls', 'ping', {});
+    const info = await h.gw.devices.call('mac_tls', 'ping', {});
     assert.equal(info.pong, true);
-    assert.equal(h.gw.devices.describe('mac-tls').tls, true, 'the hub sees the link as TLS');
+    assert.equal(h.gw.devices.describe('mac_tls').tls, true, 'the hub sees the link as TLS');
 
     // A reconnect goes straight to TLS: no plain dial to the LAN again.
     const before = d.dials.length;

@@ -38,6 +38,7 @@ import { stopStep } from './stopStep.js';
 import { apiRouter } from './api.js';
 import { createAuth, loadAdminToken } from './auth.js';
 import { createMachineRegistry } from '../machines/registry.js';
+import { formerIdsOf } from '../machines/machineId.js';
 import { createSshAdd } from '../machines/sshAdd.js';
 import { createPairing } from '../machines/pairing.js';
 import { createDeviceLink } from '../machines/deviceLink.js';
@@ -100,7 +101,7 @@ export const VERSION = (() => { try { return String(JSON.parse(fs.readFileSync(P
 
 /**
  * Reads a machines file: a JSON list of machines (or {machines: [...]}) in
- * the shape the v2 import produces: {id, label?, enabled?, os?, transport: {kind, command, args?, env?}}.
+ * the shape the v2 import produces: {id, label?, enabled?, os?, formerIds?, transport: {kind, command, args?, env?}}.
  * A machine paired by code has transport.kind 'device' and no command (machines/pairing.js).
  * @param {string} file @returns {Machine[]}
  */
@@ -114,6 +115,8 @@ export function loadMachines(file) {
     return {
       id: m.id, label: typeof m.label === 'string' ? m.label : '', enabled: m.enabled !== false,
       ...(m.os === 'windows' || m.os === 'mac' ? { os: m.os } : {}),
+      // Ids it had before a rename (machines/rename.js): agents' calls naming one still reach it (MACHINES_FORMER_ID_DAYS).
+      ...(formerIdsOf(m).length ? { formerIds: formerIdsOf(m) } : {}),
       transport: { kind: device ? 'device' : m.transport.kind === 'ssh' ? 'ssh' : 'local', command: String(m.transport.command ?? ''), args: Array.isArray(m.transport.args) ? m.transport.args.map(String) : [], env: m.transport.env && typeof m.transport.env === 'object' ? m.transport.env : {} },
     };
   });
@@ -522,7 +525,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   });
 
   // Settings, one service for the dashboard's /api/settings and the settings_* tools (applyRules is set below, before any call).
-  const settings = createSettings({ rules, store, activity, machines: () => [...router.backends.keys()], onRulesChanged: () => { void applyRules(); } });
+  const settings = createSettings({ rules, store, activity, machines: () => [...router.backends.keys()], onRulesChanged: () => { void applyRules(); }, registry: () => machineRegistryRef, machineOf: (m) => router.backends.get(m)?.machine ?? null });
   /** The machines registry, built below (machine_rename reads it once it exists). @type {*} */
   let machineRegistryRef = null;
   const settingsTools = createSettingsTools({ settings: () => settings, machines: () => [...router.backends.keys()], exampleMachine: () => String(router.hubName?.() ?? router.hub?.() ?? 'machine'), renamer: () => /** @type {*} */ (machineRegistryRef) });
@@ -542,10 +545,10 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
 
   // The dashboard API, and who may call it.
   const adminToken = await loadAdminToken(secrets, activity);
-  const auth = createAuth({ secrets, adminToken, machines: () => [...router.backends.keys()] });
+  const auth = createAuth({ secrets, adminToken, machines: () => [...router.backends.keys()], renamed: (n) => router.resolveMachine(n, { any: true })?.id ?? null });
   // Add a machine: over SSH (tested through the runner) or a device paired by code.
   const am = deps.addMachines ?? {};
-  machineRegistryRef = createMachineRegistry({ router, rules, activity, cacheDir, clientVersion: VERSION, file: machinesFile, deviceLink: devices, ...(am.start ? { start: am.start } : {}) });
+  machineRegistryRef = createMachineRegistry({ router, rules, activity, cacheDir, clientVersion: VERSION, file: machinesFile, deviceLink: devices, store, ...(am.start ? { start: am.start } : {}) });
   const machineRegistry = machineRegistryRef;
   const adding = {
     registry: machineRegistry,

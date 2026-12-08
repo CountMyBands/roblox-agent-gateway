@@ -51,7 +51,7 @@ test('settings that only exist on a machine have no global value', () => {
   const r = createRegistry();
   const machineOnly = r.list().filter((x) => !x.scopes.includes('global')).map((x) => x.id).sort();
   assert.deepEqual(machineOnly, [
-    'app.launchAtLogin', 'devices.canApprove', 'machines.enabled', 'machines.label', 'machines.os',
+    'app.launchAtLogin', 'devices.canApprove', 'machines.enabled', 'machines.id', 'machines.label', 'machines.os',
     'playtests.allowed', 'rojo.mayHost', 'rojo.maySync', 'rojo.picker.folders', 'testCopies.maxPerMachine',
   ]);
   assert.throws(() => r.useValues({ global: { 'machines.label': 'PC' } }), /per global/);
@@ -78,8 +78,9 @@ test('counts by level and group; settings a person can change stay few', (t) => 
   // "Playtest order" (Alex, 2026-12-07: "like i can pick where playtests go?"). 40 since publishing on the
   // tailnet and the release repository became settings again (2026-12-07: no special rules for one person's
   // setup; everything a person would set differently is a setting). 41 since where a machine's game repos
-  // live (the Rojo picker's folders) became a setting per machine.
-  assert.ok(list.length <= 41, `${list.length} rules: make values everyone shares constants in src/constants/ instead of adding settings`);
+  // live (the Rojo picker's folders) became a setting per machine. 42 since each machine's "Machine id"
+  // (Alex, 2026-12-07: "Machine ids must be changeable … The id field: it can be edited").
+  assert.ok(list.length <= 42, `${list.length} rules: make values everyone shares constants in src/constants/ instead of adding settings`);
 });
 
 test('no catalog rule is fixed: values nobody can change live in src/constants/, not in the app', () => {

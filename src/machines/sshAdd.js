@@ -22,7 +22,7 @@ import {
   MACHINES_SSH_HOST_KEY_CHANGED_TEXT, MACHINES_SSH_HOST_PATTERN, MACHINES_SSH_OPTIONS, MACHINES_SSH_REMOTE_MAC, MACHINES_SSH_REMOTE_WINDOWS,
   MACHINES_SSH_REUSE_KEY, MACHINES_SSH_TEST_TIMEOUT_MS, MACHINES_SSH_TRUST_ON_FIRST_USE, MACHINES_SSH_USER_PATTERN, MACHINES_SSH_WINDOWS_STUDIO_FILE,
 } from '../constants/machines.js';
-import { nameFrom, nameFromHost, plainError } from './registry.js';
+import { hostLabel, nameFrom, nameFromHost, plainError } from './registry.js';
 
 /**
  * @typedef {import('./hosts/common.js').Run} Run
@@ -146,7 +146,8 @@ export function createSshAdd({ registry, router, activity, run = null }) {
     const target = `${user}@${host}`.toLowerCase();
     const same = [...router.backends.values()].find((x) => x.machine.transport?.kind === 'ssh' && (x.machine.transport.args ?? []).some((a) => String(a).toLowerCase() === target));
     if (same) throw inputError(fill(MACHINES_ADD_ONE_PER_ADDRESS_TEXT, { address: `${user}@${host}`, name: same.label }), 'address', CONFLICT, 'machines.MACHINES_ADD_ONE_PER_ADDRESS');
-    return { user, host, address: `${user}@${host}`, id, label: typed };
+    // No name typed: the machine is labelled with its host name, its id made from that (MACHINES_ID_FROM_NAME).
+    return { user, host, address: `${user}@${host}`, id, label: typed || hostLabel(host) };
   }
 
   /**

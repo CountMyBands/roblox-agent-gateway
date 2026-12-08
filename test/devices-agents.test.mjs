@@ -287,8 +287,8 @@ test('the dashboard on the device port: a device reads the views, cannot change 
   const d = await device('studio-imac');
   try {
     await d.app.client.pair({ hubUrl: gw.devices.base, code: CODE });
-    await waitFor(() => gw.backends.get('studio-imac')?.state === 'connected', 15000, 'the paired machine');
-    await waitFor(() => gw.devices.status()['studio-imac']?.app?.agentMcp, 5000, 'its agent address');
+    await waitFor(() => gw.backends.get('studio_imac')?.state === 'connected', 15000, 'the paired machine');
+    await waitFor(() => gw.devices.status()['studio_imac']?.app?.agentMcp, 5000, 'its agent address');
     const token = await d.token();
 
     // The static dashboard, with the strict CSP; it holds no secrets.
@@ -304,10 +304,10 @@ test('the dashboard on the device port: a device reads the views, cannot change 
       assert.equal(r.status, 200, `${route}: ${r.text.slice(0, 200)}`);
     }
     const uploads = await onDevicePort(gw, 'GET', '/api/uploads', { token });
-    assert.deepEqual(uploads.body.you, { hub: false, device: 'studio-imac', canApprove: false });
+    assert.deepEqual(uploads.body.you, { hub: false, device: 'studio_imac', canApprove: false });
     // Its Connect window: its own agent address.
     const connect = await onDevicePort(gw, 'GET', '/api/connect', { token });
-    assert.deepEqual(connect.body, { machine: 'studio-imac', mcpUrl: d.app.agentMcp.url });
+    assert.deepEqual(connect.body, { machine: 'studio_imac', mcpUrl: d.app.agentMcp.url });
 
     // Hub-only actions are refused.
     const setting = await onDevicePort(gw, 'POST', '/api/settings', { token, body: { rule: 'uploads.locked', value: true } });
@@ -321,7 +321,7 @@ test('the dashboard on the device port: a device reads the views, cannot change 
     const before = await onDevicePort(gw, 'POST', '/api/uploads/requests/nope/decline', { token, body: {} });
     assert.equal(before.status, 403);
     assert.equal(before.body.reason, 'devices.canApprove');
-    assert.equal((await api('POST', '/settings', { rule: 'devices.canApprove', scope: 'machine', target: 'studio-imac', value: true })).status, 200);
+    assert.equal((await api('POST', '/settings', { rule: 'devices.canApprove', scope: 'machine', target: 'studio_imac', value: true })).status, 200);
     const after = await onDevicePort(gw, 'POST', '/api/uploads/requests/nope/decline', { token, body: {} });
     assert.equal(after.status, 400, 'past the gate: there is no such request');
     assert.match(after.body.error, /No request nope/);

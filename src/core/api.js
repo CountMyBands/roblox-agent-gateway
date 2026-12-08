@@ -24,6 +24,7 @@ import { TEST_COPIES_IDLE_CLOSE_MINUTES } from '../constants/testCopies.js';
 import { DEVICES_UPDATES_CHECK_MINUTES, DEVICES_UPDATES_HOLD_BELOW } from '../constants/devices.js';
 import { SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO } from '../constants/signIn.js';
 import { HEALTH_MAP_WINDOWS_NEED_LINK } from '../constants/health.js';
+import { idFromName } from '../machines/machineId.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -93,7 +94,7 @@ export function signInShown(linkState, s) {
 }
 
 export function apiRouter({ rules, store, settings: given = null, activity, router, auth, leases, features, info, onRulesChanged, adding, devices, desktop = /** @type {(() => *)|null} */ (null), releases = /** @type {import('../../app/releases.js').Releases|null} */ (null) }) {
-  const settings = given ?? createSettings({ rules, store, activity, machines: () => [...router.backends.keys()], onRulesChanged: onRulesChanged ?? null });
+  const settings = given ?? createSettings({ rules, store, activity, machines: () => [...router.backends.keys()], onRulesChanged: onRulesChanged ?? null, registry: () => adding?.registry ?? null, machineOf: (m) => router.backends.get(m)?.machine ?? null });
   const api = express.Router();
   const { studios, playtests, signIn, testCopies, uploads, rojo, scripted } = features;
 
@@ -720,6 +721,15 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     // SSH: a dry check of the input, and the test-and-add, which reaches the machine.
     api.post('/machines/ssh/check', need('hub', 'add machines'), addRoute((req) => ssh.check(req.body)));
     api.post('/machines/ssh', need('hub', 'add machines'), full('reach another machine over SSH'), addRoute((req) => ssh.add(req.body), CREATED));
+    // Renaming a machine (MACHINES_RENAME_AT_START): the id it would get (no change), and the rename itself.
+    api.get('/machines/:machine/id', need('any'), addRoute((req) => adding.registry.previewId(req.params.machine, {
+      ...(typeof req.query.label === 'string' ? { label: req.query.label } : {}), ...(typeof req.query.id === 'string' ? { id: idFromName(req.query.id) } : {}),
+    })));
+    api.post('/machines/:machine/rename', need('hub', 'rename machines'), addRoute((req) => {
+      const out = adding.registry.rename(req.params.machine, { ...(typeof req.body?.label === 'string' ? { label: req.body.label } : {}), ...(typeof req.body?.id === 'string' ? { id: req.body.id } : {}), by: 'dashboard' });
+      onRulesChanged?.();
+      return out;
+    }));
   }
 
   return api;

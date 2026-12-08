@@ -53,7 +53,7 @@ test('the layout names only real rules, and each in a scope it has', () => {
     assert.ok(ids.has(r), `${r} is a rule`);
     assert.ok(defs.find((d) => d.id === r).scopes.includes('machine'), `${r} has a per-machine value`);
   }
-  assert.equal(defs.length, 41, 'the window is built for the 41 editable settings (no Video: videos are uploaded by hand, 2026-12-06; one Test copies at once per machine, 2026-12-07; Playtest order, 2026-12-07; Publish on your tailnet and the two update settings, 2026-12-07; Folders with game repos, 2026-12-07)');
+  assert.equal(defs.length, 42, 'the window is built for the 42 editable settings (no Video: videos are uploaded by hand, 2026-12-06; one Test copies at once per machine, 2026-12-07; Playtest order, 2026-12-07; Publish on your tailnet and the two update settings, 2026-12-07; Folders with game repos, 2026-12-07; Machine id, 2026-12-07)');
 });
 
 test('Playtest order (Alex 2026-12-07): All machines > Playtests lists the saved order, then every other machine with Playtests here on; a machine turned off since stays, marked off; Recent changes say "spread evenly" for none', () => {
@@ -324,4 +324,21 @@ test('insert_instance folders must be full paths: the box says so, and the API r
     const good = await g.api('POST', '/settings', { rule: 'transfer.insert.allowedFolders', scope: 'global', value: ['~/Models', 'C:\\Models'] });
     assert.equal(good.status, 200, good.text);
   } finally { await g.close(); }
+});
+
+test('machine ids (MACHINES_ID_FROM_NAME): the dashboard makes the same id as the gateway, live, and says when it changes or is taken', async () => {
+  const { idFromName } = await import('../src/machines/machineId.js');
+  for (const name of ['MIA', 'MacBook', 'DE', 'EDU', 'Kim', "Kim's PC (SSH)", "Alex's MacBook Pro", 'USBDrive', 'PC2', '10.0.0.7', 'Zoë’s Mac', 'home-pc', '!!!', 'x'.repeat(80), 'iMac', 'Studio-iMac']) {
+    assert.equal(S.idFromName(name), idFromName(name), name);
+  }
+  const ids = { win: { next: 'mia', formerIds: [] }, agent: { next: 'agent', formerIds: [{ id: 'old_mac', until: '2099-01-01T00:00:00Z' }] }, home: { next: 'home', formerIds: [] } };
+  const m = { id: 'win', configLabel: 'Windows PC (local)' };
+  assert.equal(S.idLine(S.machineIdState(m, ids, { savedLabel: 'MIA' })).text, 'Id win → mia after a restart');
+  assert.equal(S.idLine(S.machineIdState(m, ids, { savedLabel: 'MIA', label: 'Home' }), (x) => (x === 'home' ? 'DE' : x)).text, "home is DE's id. Pick another name.");
+  assert.equal(S.idLine(S.machineIdState(m, ids, { savedLabel: 'MIA', label: 'Old Mac' })).bad, true, 'an old id still in use is taken');
+  assert.equal(S.idLine(S.machineIdState(m, ids, { savedLabel: 'MIA', id: 'Den Box' })).text, 'Id win → den_box after a restart', 'a typed id wins over the name');
+  assert.deepEqual(S.idLine(S.machineIdState({ id: 'agent' }, ids, { savedLabel: 'agent' })).parts, ['Id ', { id: 'agent' }, ' · ', { id: 'old_mac' }, ' still works']);
+  assert.equal(S.idLine(S.machineIdState({ id: 'win', configLabel: 'Windows PC' }, ids, {})).text, 'Id win → windows_pc after a restart', 'no name of its own: the machines file label');
+  const connection = S.MACHINE_SECTIONS.find((s) => s.title === 'Connection');
+  assert.deepEqual(connection.rows.slice(0, 2), ['machines.label', 'machines.id'], 'Name, then Id, at the top of the machine page');
 });

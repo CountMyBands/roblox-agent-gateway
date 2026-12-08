@@ -178,7 +178,7 @@ test('start_stop_play holds a start on a window that just connected, says so, an
   now += 5000;
   const result = await s.call('start_stop_play', { target_studio_id: 'mac:a', is_start: true });
   assert.equal(s.slept[0], 25_000, 'held until the window is 30 s old');
-  assert.match(textOf(result), /The gateway held this start for 25s: the window had just connected.*\(rule: Play warm-up after a window opens\)/s);
+  assert.match(textOf(result), /The gateway held this start for 25s so the window that just connected could finish loading its place.*\(rule: Play warm-up after a window opens\)/s);
   assert.equal(s.decisions('playtests.warmupSeconds')[0].action, 'hold');
 
   // A window open before the gateway started, or the rule at 0, is not held.

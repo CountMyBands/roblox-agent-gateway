@@ -70,6 +70,27 @@ export const AGENT_TEXT_INSTRUCTIONS_HUB_UNNAMED = 'the hub';
 export const AGENT_TEXT_INSTRUCTIONS_ROUTING = "Every Studio-bound call takes a target_studio_id from list_roblox_studios (machine-prefixed, e.g. '{hubName}:<id>'); nothing is remembered between calls.";
 
 /**
+ * Which machines were renamed, while their old ids still work (MACHINES_FORMER_ID_DAYS); {renamed}: "'win' is now 'mia', …", {until}: the last day.
+ *
+ * Why: Agents' skills and notes still name machines by their old ids; told once here, and in every answer to a call that used one
+ * (AGENT_TEXT_MACHINE_RENAMED), they switch before the old ids stop working. Said only while some old id is in use.
+ * v2: none: new in v3
+ * Learned from: the user, 2026-12-07 ("Tool results say when an alias was used")
+ * Applies to: MCP instructions
+ */
+export const AGENT_TEXT_INSTRUCTIONS_RENAMED = 'Renamed machines: {renamed}. The old ids still work until {until}; use the new ones.';
+
+/**
+ * Added to the answer of a call that named a machine by an old id (MACHINES_FORMER_ID_DAYS); {old}, {id}, {until}.
+ *
+ * Why: The call still goes to the renamed machine, so a worker mid-run never breaks; the line tells it the id to use from now on.
+ * v2: none: new in v3
+ * Learned from: the user, 2026-12-07 ('Tool results say when an alias was used (e.g. "machine 'win' is now 'mia'")')
+ * Applies to: every tool with target_studio_id or machine
+ */
+export const AGENT_TEXT_MACHINE_RENAMED = "Machine '{old}' is now '{id}'. Use '{id}': the old id stops working on {until}.";
+
+/**
  * Every call says why.
  *
  * Why: The user follows what agents do on the History page.
@@ -551,7 +572,7 @@ export const AGENT_TEXT_NOTES_IMAGE_SAVED = '{savedAt} To keep, attach or show i
  * Applies to: MCP instructions
  * Was the rule agentText.instructions.order (a setting until 2026-12-04).
  */
-export const AGENT_TEXT_INSTRUCTIONS_ORDER = Object.freeze(['intro', 'hubIsUsersPc', 'routing', 'intent', 'rulesHeading', 'openClose', 'editWhereOpen', 'playtestInCopy', 'playtestsWhere', 'playtestsWhereOne', 'playtestsNowhere', 'autoPickOff', 'parallelTests', 'queuePlay', 'driveInsideStudio', 'noOsInput', 'useGatewayTools', 'uploadsWaitForApproval', 'cancelNotDecline', 'imagesSavedOnHub', 'noShellBase64', 'restartOnlyWhenDown']);
+export const AGENT_TEXT_INSTRUCTIONS_ORDER = Object.freeze(['intro', 'hubIsUsersPc', 'routing', 'renamed', 'intent', 'rulesHeading', 'openClose', 'editWhereOpen', 'playtestInCopy', 'playtestsWhere', 'playtestsWhereOne', 'playtestsNowhere', 'autoPickOff', 'parallelTests', 'queuePlay', 'driveInsideStudio', 'noOsInput', 'useGatewayTools', 'uploadsWaitForApproval', 'cancelNotDecline', 'imagesSavedOnHub', 'noShellBase64', 'restartOnlyWhenDown']);
 
 /**
  * What the hub is.
@@ -610,6 +631,7 @@ export const AGENT_TEXT_INSTRUCTION_SENTENCES = Object.freeze({
   hubUnnamedInIntro: AGENT_TEXT_INSTRUCTIONS_HUB_UNNAMED_IN_INTRO,
   hubUnnamed: AGENT_TEXT_INSTRUCTIONS_HUB_UNNAMED,
   routing: AGENT_TEXT_INSTRUCTIONS_ROUTING,
+  renamed: AGENT_TEXT_INSTRUCTIONS_RENAMED,
   intent: AGENT_TEXT_INSTRUCTIONS_INTENT,
   rulesHeading: AGENT_TEXT_INSTRUCTIONS_RULES_HEADING,
   openClose: AGENT_TEXT_INSTRUCTIONS_OPEN_CLOSE,

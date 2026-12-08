@@ -554,10 +554,10 @@ export function createDeviceClient({
             watchdog = setInterval(() => { if (now() - lastHeard > beat * missed) { log('the hub stopped answering'); ws.terminate(); } }, beat);
             watchdog.unref?.();
             if (Array.isArray(m.routes)) named = m.routes;
-            void keepRoutes(p, m.routes);
-            // The pin first, then the word that the port speaks TLS (both write the pairing). A LAN link still in
-            // the clear then moves to TLS at once.
-            void keepPin(p, m.hubCert).then(() => keepTls(p, m.hubCert)).then(() => {
+            // Each of these reads the pairing and writes it back, so one after another, never at once (else one write
+            // undoes another): the machine's id (renamed on the hub), the routes, the pin, then the word that the port
+            // speaks TLS. A LAN link still in the clear then moves to TLS at once.
+            void keepMachine(p, m.machine).then(() => keepRoutes(p, m.routes)).then(() => keepPin(p, m.hubCert)).then(() => keepTls(p, m.hubCert)).then(() => {
               if (secure || switched || ws.readyState !== ws.OPEN || !tlsFor(route.url, p)) return;
               switched = true;
               log(`the hub's device port speaks TLS; moving the ${route.kind} link to it`);
@@ -694,6 +694,21 @@ export function createDeviceClient({
   }
 
   /** Keeps the routes the hub named for the next time. @param {Pairing} p @param {*} routes */
+  /**
+   * The hub's name for this machine, kept with the pairing when it changed (the machine was renamed on the hub,
+   * MACHINES_RENAME_AT_START): the next hello says the new id. @param {Pairing} p @param {*} given
+   */
+  async function keepMachine(p, given) {
+    if (typeof given !== 'string' || !given || given === p.machine) return;
+    const before = p.machine;
+    p.machine = given;
+    try {
+      const current = await readPairing();
+      if (current && current.token === p.token) await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ ...current, machine: given }));
+      log(`the hub renamed this machine '${before}' → '${given}'`);
+    } catch (e) { log(`could not keep the hub's new name for this machine: ${errorText(e)}`); }
+  }
+
   async function keepRoutes(p, routes) {
     if (!Array.isArray(routes)) return;
     const clean = routes.filter((r) => r && typeof r.url === 'string' && /^wss?:\/\//.test(r.url)).map((r) => ({ kind: String(r.kind ?? 'manual'), url: r.url }));

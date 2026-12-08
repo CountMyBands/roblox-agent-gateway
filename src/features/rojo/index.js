@@ -263,7 +263,7 @@ export function createFeature(ctx) {
     installMissing: deps.installMissing !== false,
   });
   const plugin = createPluginApi({ activity, router, projects, leases, sync, links, updates, restartWindow: deps.restartUserWindow ?? null, now });
-  const pluginSecrets = createPluginSecrets({ secrets: deps.secrets ?? null, activity, now, machines: () => [...(router.backends?.keys?.() ?? [])] });
+  const pluginSecrets = createPluginSecrets({ secrets: deps.secrets ?? null, activity, now, machines: () => [...(router.backends?.keys?.() ?? [])], renamed: (n) => router.resolveMachine?.(n, { any: true })?.id ?? null });
 
   // ------------------------------------------------------------ the project functions (plugin API, dashboard)
 

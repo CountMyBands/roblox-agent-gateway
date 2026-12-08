@@ -935,12 +935,15 @@ export const ROJO_PLUGIN_LEGACY_FOLDER = 'RojoMultiplex';
 /**
  * The plugin's automation version (CoreGui folder attribute AutomationVersion).
  *
- * Why: 3: Connect takes the address the gateway picked (host, port). Rojo Multiplex is 2 (Connect takes accept); rojo_connect needs ROJO_PLUGIN_MIN_AUTOMATION_VERSION.
+ * Why: 4: Connect takes copyOf (a test copy's one-time sync, ROJO_PLUGIN_COPY_SYNC_AUTOMATION_VERSION). 3: Connect takes
+ * the address the gateway picked (host, port). Rojo Multiplex is 2 (Connect takes accept); rojo_connect needs
+ * ROJO_PLUGIN_MIN_AUTOMATION_VERSION. The installed plugin reports this value (model.js writes it into GatewayConfig),
+ * not src/GatewayConfig.lua's: 3.0.197 left it at 3, so every copy's sync was refused as an old plugin.
  * v2: lib/rojo-tools.js:10 (2)
  * Platform fact (Studio, Roblox or the OS).
- * Applies to: rojo_connect
+ * Applies to: rojo_connect, TEST_COPIES_ROJO_SYNC
  */
-export const ROJO_GATEWAY_PLUGIN_AUTOMATION_VERSION = 3;
+export const ROJO_GATEWAY_PLUGIN_AUTOMATION_VERSION = 4;
 
 /**
  * The header every request from the gateway's plugin carries its machine secret in.

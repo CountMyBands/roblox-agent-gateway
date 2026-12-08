@@ -45,6 +45,7 @@
 // Without --url-file it prints the dashboard URL with the admin token
 // (#admin=...) and a paired device's URL (#device=...); with it, only where the
 // tokens are. Ctrl+C stops it and deletes its temp folder.
+import { idFromName } from '../src/machines/machineId.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createGateway } from '../src/core/gateway.js';
@@ -297,7 +298,7 @@ const gw = await createGateway({
 
 // The paired machine's app (src/devices/index.js startDevice, as the app shell starts it), in this
 // process: its token stays in memory; its agent endpoint takes a free loopback port.
-const PAIRED = 'studio-imac';
+const PAIRED = idFromName('Studio-iMac'); // its id, made from its host name (MACHINES_ID_FROM_NAME)
 const deviceHost = new FakePlaceHost({ machine: PAIRED, os: 'mac', remote: false, clock });
 deviceHost.addProcess({ pid: 2871, placeId: PLACES.obby.placeId, title: `${PLACES.obby.name} - Roblox Studio` }, 64 * 60);
 const deviceSecrets = new MemorySecretStore();

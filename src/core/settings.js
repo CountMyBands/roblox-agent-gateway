@@ -10,6 +10,8 @@
 import { RuleLocked } from '../rules/store.js';
 import { fill } from './text.js';
 import { SETTINGS_AGENTS_PROTECTED, SETTINGS_AGENTS_PROTECTED_TEXT, SETTINGS_AGENTS_SAFETY_RAIL_TEXT, SETTINGS_AGENTS_LOCKED_TEXT } from '../constants/tools.js';
+import { MACHINES_ID_TAKEN_TEXT } from '../constants/machines.js';
+import { formerIdsOf, idFromName } from '../machines/machineId.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -35,15 +37,21 @@ const statusError = (message, status) => Object.assign(new Error(message), { sta
 const NOT_FOUND = 404; // not-a-rule: HTTP status
 const FORBIDDEN = 403; // not-a-rule: HTTP status
 const BAD_REQUEST = 400; // not-a-rule: HTTP status
+const CONFLICT = 409; // not-a-rule: HTTP status
+/** The rules a machine's id comes from (MACHINES_ID_FROM_NAME). */
+const ID_RULES = ['machines.label', 'machines.id'];
 
 /** @param {Effective} e */
 export const shown = (e) => ({ value: e.value, from: e.from, changed: e.changed });
 
 /**
- * @param {{rules: Registry, store: RuleStore, activity: Activity, machines: () => string[], onRulesChanged?: (() => void)|null}} o
+ * @param {{rules: Registry, store: RuleStore, activity: Activity, machines: () => string[], onRulesChanged?: (() => void)|null,
+ *   registry?: () => *, machineOf?: (id: string) => *}} o
  *   machines: the machine ids a machine value may name (the router's backends)
+ *   registry: the machines registry (nextIdOf, previewId), for each machine's id after the next start and its clash check
+ *   machineOf: a machine's entry (its former ids)
  */
-export function createSettings({ rules, store, activity, machines, onRulesChanged = null }) {
+export function createSettings({ rules, store, activity, machines, onRulesChanged = null, registry = () => null, machineOf = () => null }) {
   /** Every rule with its values. @param {string|null} [only] one machine's values, or every machine's */
   function list(only = null) {
     const machineIds = machines();
@@ -53,7 +61,28 @@ export function createSettings({ rules, store, activity, machines, onRulesChange
       ...(def.scopes.includes('global') ? { global: shown(rules.effective(def.id)) } : {}),
       ...(def.scopes.includes('machine') ? { machines: Object.fromEntries(machineIds.filter((m) => !only || m === only).map((m) => [m, shown(rules.effective(def.id, { machine: m }))])) } : {}),
     }));
-    return { machines: machineIds, rules: rulesOut };
+    // Each machine's id after the next start and its old ids still in use, for the name field's live id
+    // (MACHINES_ID_FROM_NAME) and its clash check (MACHINES_ID_UNIQUE).
+    const reg = registry();
+    const ids = Object.fromEntries(machineIds.map((m) => [m, { next: reg?.nextIdOf?.(m) ?? m, formerIds: formerIdsOf(machineOf(m)) }]));
+    return { machines: machineIds, rules: rulesOut, ids };
+  }
+
+  /**
+   * A machine's name or id: refused when the id it gives is another machine's, or not an id
+   * (MACHINES_ID_UNIQUE); a typed id is kept as an id ("Mac Book" → mac_book). Returns the value to store.
+   * @param {string} rule @param {string|undefined} scope @param {*} target @param {*} value @param {boolean} reset
+   */
+  function checkId(rule, scope, target, value, reset) {
+    if (!ID_RULES.includes(rule) || scope !== 'machine' || !target) return value;
+    const given = reset ? '' : String(value ?? '');
+    if (rule === 'machines.id' && given.trim() && !idFromName(given)) throw statusError(`'${given}' can't be a machine id: use letters and digits.`, BAD_REQUEST);
+    const reg = registry();
+    if (reg?.previewId) {
+      const p = reg.previewId(String(target), rule === 'machines.label' ? { label: given } : { id: idFromName(given) });
+      if (p.taken) throw Object.assign(statusError(fill(MACHINES_ID_TAKEN_TEXT, { name: given, id: p.nextId, other: p.taken }), CONFLICT), { reason: 'machines.MACHINES_ID_UNIQUE' });
+    }
+    return rule === 'machines.id' && typeof value === 'string' ? idFromName(value) || undefined : value;
   }
 
   /** Why an agent may not change this rule, or null when it may. @param {RuleDef} def @returns {{text: string, reason: string}|null} */
@@ -94,7 +123,8 @@ export function createSettings({ rules, store, activity, machines, onRulesChange
       unlock = false;
     }
     checkTarget(scope, target);
-    const change = store.set({ rule, scope, ...(target ? { target: String(target) } : {}), value: reset === true ? undefined : value, by, unlock: unlock === true });
+    const kept = checkId(rule, scope, target, value, reset === true);
+    const change = store.set({ rule, scope, ...(target ? { target: String(target) } : {}), value: reset === true ? undefined : kept, by, unlock: unlock === true });
     const from = by === 'agent' ? `by an agent${who ? ` (${who})` : ''}` : 'from the dashboard';
     activity.event({ type: 'setting', message: `${rule}${change.target ? ` on ${change.target}` : ''} ${reset === true ? 'reset' : `set to ${JSON.stringify(value)}`} ${from}`, ...(scope === 'machine' && target ? { machine: String(target) } : {}) });
     onRulesChanged?.();
