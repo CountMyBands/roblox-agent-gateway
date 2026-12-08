@@ -335,7 +335,7 @@ const CHOICE_LABEL = { auto: 'Auto', windows: 'Windows', mac: 'Mac', yes: 'Yes',
 /** Tool groups by purpose, in order; the first that matches a name wins. Unmatched tools go to "Other". */
 export const TOOL_GROUPS = [
   { title: 'Uploads', test: (n) => /^(upload_|update_)/.test(n) || ['asset_request_status', 'cancel_asset_request', 'asset_context'].includes(n) },
-  { title: 'Studio windows', test: (n) => ['open_place', 'open_test_copy', 'close_studio', 'close_test_copy', 'save_place', 'list_roblox_studios', 'get_studio_state', 'list_devices', 'gateway_status', 'gateway_restart'].includes(n) },
+  { title: 'Studio windows', test: (n) => ['open_place', 'open_test_copy', 'close_studio', 'save_place', 'list_roblox_studios', 'get_studio_state', 'list_devices', 'gateway_status', 'gateway_restart'].includes(n) },
   { title: 'Playtests', test: (n) => ['start_stop_play', 'wait_for_playtest', 'run_playtest', 'user_mouse_input', 'user_keyboard_input', 'character_navigation', 'get_console_output', 'set_emulated_device', 'video_capture', 'screen_capture', 'machine_screenshot'].includes(n) },
   { title: 'Read the place', test: (n) => ['search_game_tree', 'inspect_instance', 'script_read', 'script_search', 'script_grep', 'list_plugin_actions'].includes(n) },
   { title: 'Edit the place', test: (n) => ['execute_luau', 'multi_edit', 'insert_asset', 'insert_instance', 'copy_instance', 'paste_instance', 'open_plugin', 'search_asset'].includes(n) || n.startsWith('rojo_') },

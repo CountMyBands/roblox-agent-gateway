@@ -301,7 +301,6 @@ test('the description states the relaunch cooldown as set, and leaves it out at 
   s.rules.useValues({ global: { 'studio.launch.relaunchCooldownMinutes': 0 } });
   assert.doesNotMatch(s.launch.tools[0].description, /not retried/);
   s.rules.useValues({});
-  assert.equal(s.launch.tools.find((t) => t.name === 'close_test_copy').hidden, true);
 });
 
 test("STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS: a place the gateway launched that came up on its Start Page closes too while the launch is young; found later, or Alex's own, it stays; close_studio may close one that stayed (pid 57698, 2026-12-06)", async () => {
