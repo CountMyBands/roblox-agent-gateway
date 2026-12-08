@@ -1139,3 +1139,20 @@ test('each problem has its own icon (the user 2026-12-07: "the error icons on ev
   assert.match(css, /\.dv-col\.lv-critical \{[^}]*--critical\b/, "a critical card's stroke is red");
   assert.match(css, /\.dv-banner\.lv-critical \.dv-bic \{[^}]*--critical\b/);
 });
+
+test('"N need you" counts every red or amber icon (the user 2026-12-07: "it says 1 needs you but theres 2 errors"): each window is its own item, never one per machine', async () => {
+  const U = await import('../dashboard/ui.js');
+  const old = { id: 'w:a', machine: 'w', pluginProblem: { text: 'old' } };
+  assert.equal(U.windowProblemKey(old), 'pluginOld');
+  assert.equal(U.windowProblemKey({ ...old, health: { reason: 'mcpDisconnected' } }), 'mcpDisconnected');
+  assert.equal(U.windowProblemKey({ ...old, status: 'quarantined' }), 'notAnswering');
+  assert.equal(U.windowProblemKey({ status: 'quarantined', testCopy: true }), 'copyNotAnswering', 'grey: not counted');
+  assert.equal(U.windowProblemKey({ id: 'w:b' }), null);
+  // The same rule as the map's rows: every key windowProblemKey gives is the one windowStatus gives.
+  for (const s of [old, { ...old, health: { reason: 'mcpDisconnected', text: 'x' } }, { ...old, status: 'quarantined' }, { status: 'quarantined', testCopy: true }]) {
+    assert.equal(U.windowProblemKey(s), D.windowStatus(s, { now: NOW }).key);
+  }
+  const app = fs.readFileSync(new URL('../dashboard/app.js', import.meta.url), 'utf8');
+  assert.match(app, /windowProblemKey\(s\)/, 'the list asks each window');
+  assert.doesNotMatch(app, /mine\.has\(/, 'no one-item-per-machine grouping');
+});

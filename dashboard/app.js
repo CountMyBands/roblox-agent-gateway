@@ -8,7 +8,7 @@
 // "Gateway restarting… reconnecting" and mounts again by itself when the
 // gateway answers. A page that throws shows "This page hit an error" with Retry
 // (the error goes to the console), and the sidebar keeps working.
-import { h, render, navIcon, icon, poll, onPollError, clearToast, humanError, machineName, syncDownLoud, syncDownStatus, problemOf } from './ui.js';
+import { h, render, navIcon, icon, poll, onPollError, clearToast, humanError, machineName, syncDownLoud, syncDownStatus, problemOf, windowProblemKey } from './ui.js';
 import { get, signedIn, reachable, isHub } from './api.js';
 import { settingsJumpRows } from './jump.js';
 
@@ -127,8 +127,8 @@ const HEALTH_TRIAGE = /** @type {Record<string, string>} */ ({
 });
 
 /**
- * Everything that needs the user (the user 2026-12-07: "why do we have so many i feel many of them overlap"): one item per
- * machine (its worst problem; its windows' only when it has none of its own), per failed project, and Uploads / Keys.
+ * Everything that needs you: one item per red or amber icon on Devices and Projects (a machine's worst problem, each
+ * window's, each project's; 2026-12-07: the count must match the icons), then Uploads / Keys.
  * A machine that is offline or fixing itself is not here: nothing for the user to do (Devices shows it dimmed or grey).
  */
 function needsYouItems() {
@@ -137,7 +137,6 @@ function needsYouItems() {
   // A problem's own icon and level (ui.js PROBLEMS), the same as on Devices and Projects: red when it stops working.
   const of = (/** @type {string} */ key) => { const p = problemOf(key); return { sev: /** @type {'crit'|'warn'} */ (p.level === 'critical' ? 'crit' : 'warn'), icon: p.icon }; };
   const machines = shellData.map?.machines ?? [];
-  const mine = new Set();
   for (const m of machines) {
     if (m.enabled === false) continue;
     const name = machineName(m.label, m.id);
@@ -150,18 +149,28 @@ function needsYouItems() {
     } else if (m.signIn === 'signed_out') { what = 'sign in to Studio'; key = 'signedOut'; }
     else if (m.health?.reason) { what = HEALTH_TRIAGE[m.health.reason] ?? 'needs you'; key = m.health.reason; }
     else if (Array.isArray(m.alerts) && m.alerts.length) { what = HEALTH_TRIAGE[m.alerts[0].id] ?? 'needs you'; key = m.alerts[0].id; }
-    if (what) { mine.add(m.id); items.push({ ...of(key), label: `${name}: ${what}`, sub: 'Devices', hash: at }); }
+    if (what) { items.push({ ...of(key), label: `${name}: ${what}`, sub: 'Devices', hash: at }); }
   }
-  // A window's own problem (old plugin, Studio not answering), on a machine with none of its own: one per machine.
+  // Every window with a red or amber icon on the map is its own item (the user 2026-12-07: "it says 1 needs you but theres
+  // 2 errors"): someone counting icons sees the same number. The same order as Devices' windowStatus: a window of
+  // yours not answering, its health, an old plugin. A test copy not answering is grey (the gateway closes it): not here.
   for (const s of shellData.map?.studios ?? []) {
-    const reason = s.health?.reason ?? (s.pluginProblem ? 'pluginOld' : null);
-    if (!reason || mine.has(s.machine)) continue;
-    mine.add(s.machine);
-    const where = machineName(machines.find((m) => m.id === s.machine)?.label, s.machine);
-    items.push({ ...of(reason), label: `${where}: ${HEALTH_TRIAGE[reason] ?? 'needs you'}`, sub: s.purpose || s.place?.name || 'Devices', hash: `#/devices/window/${encodeURIComponent(s.id)}` });
+    const m = machines.find((x) => x.id === s.machine);
+    if (!m || m.enabled === false || m.state !== 'connected') continue;
+    const reason = windowProblemKey(s);
+    if (!reason || problemOf(reason).level === 'fixing') continue;
+    const what = reason === 'notAnswering' ? 'not answering' : HEALTH_TRIAGE[reason] ?? 'needs you';
+    items.push({ ...of(reason), label: `${s.purpose || s.place?.name || s.name || 'Studio'}: ${what}`, sub: machineName(m.label, m.id), hash: `#/devices/window/${encodeURIComponent(s.id)}` });
+  }
+  // A restart of yours that didn't reopen: its red row on the map.
+  for (const rs of shellData.map?.restarting ?? []) {
+    if (!rs?.error) continue;
+    items.push({ ...of('didntReopen'), label: `${rs.name || rs.id}: didn’t reopen`, sub: machineName(machines.find((x) => x.id === rs.machine)?.label, rs.machine), hash: `#/devices/machine/${encodeURIComponent(rs.machine)}` });
   }
   for (const r of shellData.map?.rojo ?? []) {
-    if (r.state === 'error') {
+    if (r.missing && r.state !== 'running' && r.state !== 'starting') {
+      items.push({ ...of('folderMissing'), label: `${r.name || r.project}: folder missing`, sub: 'Projects', hash: `#/projects/${encodeURIComponent(r.project)}` });
+    } else if (r.state === 'error') {
       items.push({ ...of('rojoFailed'), label: `${r.name || r.project}: Rojo failed`, sub: 'Projects', hash: `#/projects/${encodeURIComponent(r.project)}` });
     } else if (syncDownLoud(r.syncDown)) {
       // A dropped sync is quiet unless the gateway's reconnects keep failing or a run needs it (the user 2026-12-06).
