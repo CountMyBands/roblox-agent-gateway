@@ -269,6 +269,8 @@ export function createPluginUpdates(o) {
 
   return {
     outdated, seen, recordInstall, restartNeeded, tick,
+    /** The gateway has installed its plugin on this machine (any build) (ROJO_PLUGIN_NOT_LOADED). @param {string} machine */
+    installedOn: (machine) => Boolean(machines.get(machine)?.ok),
     /** Every machine's last install. */
     machines: () => Object.fromEntries(machines),
     /** Tests: waits for the installs running now. */

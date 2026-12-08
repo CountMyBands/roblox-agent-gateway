@@ -3,8 +3,8 @@
 // on GET /api/devices-map as `health` (the worst one) and, for a machine, `problems` (every one Devices shows), each
 // with the fix the dashboard offers, and one Activity line when a problem starts and one when it clears. It only reads
 // what other features already know (no Studio is asked):
-//   window:  mcpDisconnected (Studio's MCP stopped answering it), pluginOld (its plugin was refused for an old
-//            secret), relayMisconfigured (its copy relay check fell back to the inline path)
+//   window:  mcpDisconnected (Studio's MCP stopped answering it), pluginNotLoaded (a connect found no plugin running
+//            there, ROJO_PLUGIN_NOT_LOADED), pluginOld (its plugin was refused for an old secret), relayMisconfigured (its copy relay check fell back to the inline path)
 //   machine: relayMisconfigured (the hub refused its app's device protocol), mcpDisconnected (the gateway can't reach
 //            it), signedOut (HEALTH_STATUS_SIGNED_OUT), mcpOff (Studio's MCP server off for the signed-in account),
 //            copiesNotConnecting
@@ -18,7 +18,7 @@ import { fill } from '../../core/text.js';
 
 /**
  * @typedef {import('../../core/activity.js').Activity} Activity
- * @typedef {'pluginOld'|'mcpDisconnected'|'mcpOff'|'copiesNotConnecting'|'relayMisconfigured'|'signedOut'} Reason
+ * @typedef {'pluginOld'|'pluginNotLoaded'|'mcpDisconnected'|'mcpOff'|'copiesNotConnecting'|'relayMisconfigured'|'signedOut'} Reason
  * @typedef {'restart'|'updateApp'|'turnOnMcp'|'recheckSignIn'|'activity'|null} Fix  restart: POST /api/studio-action {action: 'restart'};
  *   updateApp: POST /api/machines/:id/app-update; turnOnMcp: POST /api/machines/:id/studio-mcp {on: true};
  *   recheckSignIn: POST /api/machines/:id/sign-in/check; activity: Activity for that machine (see what failed there)
@@ -49,7 +49,7 @@ import { fill } from '../../core/text.js';
 
 /** Short names for Activity's "cleared" lines. @type {Record<Reason, string>} */
 const LABEL = {
-  pluginOld: 'old plugin', mcpDisconnected: 'MCP disconnected', mcpOff: "Studio's MCP server off",
+  pluginOld: 'old plugin', pluginNotLoaded: 'plugin not loaded', mcpDisconnected: 'MCP disconnected', mcpOff: "Studio's MCP server off",
   copiesNotConnecting: "test copies not connecting", relayMisconfigured: 'relay misconfigured', signedOut: 'signed out',
 };
 
@@ -75,7 +75,7 @@ export function windowProblems(w) {
   const out = [];
   // HEALTH_STATUS_COPY_NOT_ANSWERING_QUIET: a test copy that stops answering is closed by the gateway itself, not the user.
   if (HEALTH_STATUS_WINDOW_NOT_ANSWERING && w.notAnswering && !(HEALTH_STATUS_COPY_NOT_ANSWERING_QUIET && w.testCopy)) out.push({ reason: 'mcpDisconnected', text: HEALTH_STATUS_WINDOW_NOT_ANSWERING_TEXT, fix: 'restart' });
-  if (w.pluginProblem) out.push({ reason: 'pluginOld', text: w.pluginProblem.text, fix: 'restart' });
+  if (w.pluginProblem) out.push({ reason: w.pluginProblem.reason === 'pluginNotLoaded' ? 'pluginNotLoaded' : 'pluginOld', text: w.pluginProblem.text, fix: 'restart' });
   if (HEALTH_STATUS_RELAY && w.relay?.mode === 'inline') out.push({ reason: 'relayMisconfigured', text: String(w.relay.fix || w.relay.reason || "This Studio can't reach the copy relay over HTTP."), fix: null });
   return out;
 }

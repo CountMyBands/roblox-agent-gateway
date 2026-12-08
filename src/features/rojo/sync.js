@@ -981,6 +981,8 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     connect, claim, send, expectSync, isConnecting, changed, holderView, disconnect, status, candidates, pick, map, projectsOf, syncMachines, accessRefusal, gameRefusal, compatibility, linkFor, gatewayWindow, record, sweep, preferredWindow, syncOrder, copySync, copySyncOf,
     windowName, windowPlaceId, pickOnly,
     dropped, back, forgetDown, downOf, codeWarning, confirmSync, noteSyncing, syncingNow, syncsInPlay,
+    /** When this window's plugin last reported (or a connect script answered there), or null. @param {string} fullId */
+    lastReportAt: (fullId) => lastSyncing.get(fullId)?.at ?? null,
     /** The Studio list now (the studios feature's snapshot), for naming a plugin's window. */
     snapshot,
     /** Refreshes one machine's Studio list when a plugin reports a window not yet in snapshot(). @param {string} machine */

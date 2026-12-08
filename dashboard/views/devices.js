@@ -142,56 +142,24 @@ function pairingCopy(m) {
 
 /** Studio MCP off: the panel's one line (the Turn on MCP button sits beside it; the gateway's sentence is under Technical). */
 export const MCP_OFF_LINE = 'Agents can’t use Studio there until it’s on.';
-/** A machine alert id → the health reason that covers it. */
-const ALERT_REASON = /** @type {Record<string, string>} */ ({ studioMcpOff: 'mcpOff', copiesNotConnecting: 'copiesNotConnecting' });
-
 /**
- * A machine's side-panel issues, worst first, each one plain line and its fix:
- * health first (when the back end sends it), then any alert health does not already cover.
- * fix: 'restart' | 'updateApp' | 'activity' (see what failed) | null (the line says what to do).
+ * A machine's side-panel issues, worst first, each one plain line and its fix: the gateway's own list
+ * (/devices-map machines[].problems, from deviceHealth, its alerts and sign-in; the 2026-12-08 audit: the dashboard
+ * merged health and alerts a third time). fix: 'updateApp' | 'recheckSignIn' | 'turnOnMcp' | 'activity' | null.
  * @param {*} m a machines row @returns {{key: string, title: string, line: string, fix: string|null, since: string|null, tech: string[]}[]}
  */
 export function machineIssues(m) {
-  const out = [];
   // A machine that is down already has its one "Not connected" / "Pair again" block, and what it said before the link
   // dropped is stale (the user 2026-12-07, edu): only an app that needs updating still says so (QA 2026-12-06, the iMac).
   const down = m && m.enabled !== false && m.state && m.state !== 'connected';
-  const health = m?.health?.reason && !(down && m.health.reason !== 'relayMisconfigured') ? m.health : null;
-  if (health) {
-    const alert = (m.alerts ?? []).find((/** @type {*} */ a) => ALERT_REASON[a?.id] === health.reason);
-    const short = health.reason === 'mcpOff' ? MCP_OFF_LINE : null;
-    const tech = [short && health.text, alert?.cause && alert.cause !== health.text ? alert.cause : null].filter(Boolean);
-    out.push({ key: health.reason, title: problemTitle(health.reason), line: short || health.text || '', since: health.since ?? null,
-      fix: health.fix ?? (health.reason === 'copiesNotConnecting' ? 'activity' : null), tech });
-  }
-  for (const a of down || !Array.isArray(m?.alerts) ? [] : m.alerts.filter(Boolean)) {
-    const reason = ALERT_REASON[a.id];
-    if (health && reason === health.reason) continue;
-    const f = machineAlertFix(a);
-    out.push({ key: a.id, title: machineAlertTitle(a), line: f.line, fix: f.button, since: a.since ?? null, tech: [a.text, a.cause].filter((t) => t && t !== f.line) });
-  }
-  return out;
-}
-
-/** Short header word for a machine alert from /api/devices-map: its problem's (PROBLEMS), else the gateway's title. @param {*} a */
-function machineAlertWord(a) { return PROBLEMS[a?.id] ? problemWord(a.id) : a?.title || 'Needs attention'; }
-
-/** Plain side-panel heading for a machine alert. @param {*} a */
-function machineAlertTitle(a) { return PROBLEMS[a?.id] ? problemTitle(a.id) : a?.title || 'Needs attention'; }
-
-/**
- * A machine alert's one plain line for the side panel and its button
- * ('turnOnMcp': POST /machines/:id/studio-mcp; 'activity': see what failed there; null: no fix on the dashboard).
- * The gateway's full sentence (a.text) and cause go under Technical.
- * @param {*} a @returns {{line: string, button: 'turnOnMcp'|'activity'|null}}
- */
-export function machineAlertFix(a) {
-  if (a?.id === 'studioMcpOff') return { line: MCP_OFF_LINE, button: 'turnOnMcp' };
-  if (a?.id === 'copiesNotConnecting') {
-    const cause = typeof a.cause === 'string' && a.cause.trim() ? a.cause.trim() : '';
-    return { line: cause || 'The last copies opened but never connected.', button: 'activity' };
-  }
-  return { line: a?.text || a?.cause || '', button: null };
+  return (Array.isArray(m?.problems) ? m.problems : [])
+    .filter((/** @type {*} */ p) => p?.key && !(down && p.key !== 'relayMisconfigured'))
+    .map((/** @type {*} */ p) => {
+      // Studio MCP off: one short line here (its button beside it); the gateway's sentence under Technical.
+      const short = p.key === 'mcpOff' ? MCP_OFF_LINE : null;
+      return { key: p.key, title: problemTitle(p.key), line: short || p.text || '', fix: p.fix ?? null, since: p.since ?? null,
+        tech: [short && p.text, p.cause].filter(Boolean) };
+    });
 }
 
 /**
@@ -214,15 +182,15 @@ export function machineProblems(m, now = Date.now()) {
   /** @type {Problem[]} */
   const out = [];
   if (m.state && m.state !== 'connected') {
-    if (m.health?.reason === 'relayMisconfigured') return [{ key: 'relayMisconfigured', level: problemOf('relayMisconfigured').level, line: problemTodo('relayMisconfigured'), button: 'updateApp', since: m.health.since ?? null, tech: [m.health.text].filter(Boolean) }];
+    const relay = machineIssues(m).find((it) => it.key === 'relayMisconfigured');
+    if (relay) return [{ key: 'relayMisconfigured', level: problemOf('relayMisconfigured').level, line: problemTodo('relayMisconfigured'), button: 'updateApp', since: relay.since, tech: [relay.line].filter(Boolean) }];
     if (isPairingReason(m.reason)) return [{ key: 'pair', level: problemOf('pair').level, line: problemTodo('pair'), button: 'pair', since: m.reasonSince ?? null, tech: [pairingCopy(m).body] }];
     if (m.state === 'connecting' && !m.downSince) return [{ key: 'connecting', level: problemOf('connecting').level, line: 'Connecting', button: null, since: null, tech: [] }];
     void now;
     return [{ key: 'offline', level: problemOf('offline').level, line: 'Offline', button: null, since: m.downSince ?? null, tech: [m.downReason ? `${m.downReason} · retrying` : 'Retrying'] }];
   }
-  if (m.signIn === 'signed_out') out.push({ key: 'signedOut', level: problemOf('signedOut').level, line: problemTodo('signedOut'), button: 'recheckSignIn', since: m.signInSince ?? null, tech: [] });
   for (const it of machineIssues(m)) {
-    out.push({ key: it.key, level: problemOf(it.key).level, line: problemTodo(it.key) ?? it.title, button: it.fix === 'restart' ? null : it.fix ?? (it.key === 'studioMcpOff' || it.key === 'mcpOff' ? 'turnOnMcp' : null), since: it.since, tech: [it.line, ...it.tech].filter((t) => t && t !== problemTodo(it.key)) });
+    out.push({ key: it.key, level: problemOf(it.key).level, line: problemTodo(it.key) ?? it.title, button: it.fix, since: it.since, tech: [it.line, ...it.tech].filter((t) => t && t !== problemTodo(it.key)) });
   }
   // machines.staleLinkRestart: Studio updated under its link, which restarts by itself once its runs end.
   if (m.linkRefresh) out.push({ key: 'linkRefresh', level: problemOf('linkRefresh').level, line: m.linkRefresh.card || 'Restarts after runs', button: null, since: m.linkRefresh.since ?? null, tech: [m.linkRefresh.waitingFor?.length ? `Waiting for: ${m.linkRefresh.waitingFor.join('; ')}` : ''].filter(Boolean) });
@@ -252,7 +220,8 @@ function machineStateWords(m, { studios, copies, rojo, hidden = 0, hub, now }) {
   if (!m.enabled) return { error: null, sub: 'Off', offline: true };
   if (m.state !== 'connected') {
     // The hub refused its app for another protocol version: say so instead of "Unreachable".
-    if (m.health?.reason === 'relayMisconfigured') return { error: { word: 'Update app', tip: m.health.text || 'Update the app on this machine' }, sub: '', offline: true };
+    const relay = machineIssues(m).find((it) => it.key === 'relayMisconfigured');
+    if (relay) return { error: { word: 'Update app', tip: relay.line || 'Update the app on this machine' }, sub: '', offline: true };
     if (isPairingReason(m.reason)) {
       const since = m.reasonSince ? ago(m.reasonSince) : null;
       return { error: STATUS.pairAgain(m.reason, since), sub: '', offline: true, pairAgain: true };
@@ -261,18 +230,12 @@ function machineStateWords(m, { studios, copies, rojo, hidden = 0, hub, now }) {
     const since = m.downSince ? ago(m.downSince) : 'now';
     return { error: { ...STATUS.unreachable(since), ...(m.downReason ? { tip: `${m.downReason} · retrying` } : {}) }, sub: '', offline: true };
   }
-  if (m.signIn === 'signed_out') return { error: STATUS.signedOut, sub: '', offline: false };
   const alerts = Array.isArray(m.alerts) ? m.alerts.filter(Boolean) : [];
-  if (m.health?.reason) {
-    const word = problemWord(m.health.reason);
-    const n = machineIssues(m).length;
-    return { error: { word: `${word}${n > 1 ? ` +${n - 1}` : ''}`, tip: m.health.text || word }, sub: '', offline: false, alerts };
-  }
-  if (alerts.length) {
-    const first = alerts[0];
-    const word = machineAlertWord(first);
-    const extra = alerts.length > 1 ? ` +${alerts.length - 1}` : '';
-    return { error: { word: `${word}${extra}`, tip: first.text || first.cause || word }, sub: '', offline: false, alerts };
+  const issues = machineIssues(m);
+  if (issues[0]?.key === 'signedOut') return { error: STATUS.signedOut, sub: '', offline: false };
+  if (issues.length) {
+    const word = problemWord(issues[0].key);
+    return { error: { word: `${word}${issues.length > 1 ? ` +${issues.length - 1}` : ''}`, tip: issues[0].line || word }, sub: '', offline: false, alerts };
   }
   // Fine: the card's own lists say what is open, so no counts here; the Test copies box says "N of max" itself.
   void studios; void copies;

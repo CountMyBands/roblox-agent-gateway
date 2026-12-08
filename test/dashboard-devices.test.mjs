@@ -40,7 +40,7 @@ function sampleMap() {
           { key: '4417301', name: 'Hollow Game', rojo: ['hollow-game'], studios: ['win:harbor'], testCopies: [] },
           { key: '5523002', name: 'Diamond Dig', rojo: [], studios: ['win:dig'], testCopies: [] },
         ] },
-      { id: 'igloo', label: "Kim's PC", enabled: true, state: 'connected', remote: true, roles: [], signIn: 'signed_out', reach: { kind: 'ssh', via: 'tailscale' }, downSince: null, testCopiesMax: null,
+      { id: 'igloo', label: "Kim's PC", enabled: true, state: 'connected', remote: true, roles: [], signIn: 'signed_out', problems: [{ key: 'signedOut', since: null, text: 'Studio there is signed out.', cause: null, fix: 'recheckSignIn' }], reach: { kind: 'ssh', via: 'tailscale' }, downSince: null, testCopiesMax: null,
         projects: [{ key: '6630003', name: 'Prairie Fort', rojo: [], studios: ['igloo:orchard'], testCopies: [] }] },
       { id: 'mini', label: 'Mac mini', enabled: true, state: 'down', remote: true, roles: [], signIn: 'unknown', reach: { kind: 'ssh' }, downSince: new Date(NOW - 4 * 60000).toISOString(), testCopiesMax: null, projects: [] },
     ],
@@ -113,7 +113,7 @@ test('machine levels (Alex 2026-12-07: "many of them overlap"; "for signed out t
   const base = { enabled: true, state: 'connected', signIn: 'signed_in', roles: [] };
   const c0 = { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW };
   const levelOf = (/** @type {*} */ m) => D.machineState(m, c0).level;
-  const out = D.machineState({ ...base, signIn: 'signed_out' }, { ...c0, studios: 1 });
+  const out = D.machineState({ ...base, signIn: 'signed_out', problems: [{ key: 'signedOut', since: null, text: 'Studio there is signed out.', cause: null, fix: 'recheckSignIn' }] }, { ...c0, studios: 1 });
   assert.equal(out.level, 'critical', 'signed out stops the machine working: red');
   assert.deepEqual(out.problems.map((p) => [p.key, p.line, p.button]), [['signedOut', 'Sign in to Studio there', 'recheckSignIn']]);
   const down = D.machineState({ ...base, state: 'down', downSince: new Date(Date.now() - 4 * 60000).toISOString() }, c0);
@@ -131,11 +131,11 @@ test('machine levels (Alex 2026-12-07: "many of them overlap"; "for signed out t
   assert.deepEqual([asleep.level, asleep.problems.length, asleep.sub], ['fine', 0, ''], 'a sleeping display is never shown (Alex 2026-12-07: "remove the display sleep warning")');
   assert.equal(levelOf({ ...base, state: 'connecting' }), 'fixing', 'a first connect fixes itself');
   // Two problems: the panel's banner shows the first, the other goes under Technical.
-  const two = D.machineState({ ...base, signIn: 'signed_out', linkRefresh: { card: 'Restarts after runs', since: null, waitingFor: [] } }, c0);
+  const two = D.machineState({ ...base, signIn: 'signed_out', problems: [{ key: 'signedOut', since: null, text: 'Studio there is signed out.', cause: null, fix: 'recheckSignIn' }], linkRefresh: { card: 'Restarts after runs', since: null, waitingFor: [] } }, c0);
   assert.deepEqual(two.problems.map((p) => p.level), ['critical', 'fixing']);
   // Worst first: an old plugin (amber) after Studio MCP off (red), whatever order the gateway sends them in.
-  const mixed = D.machineProblems({ ...base, health: { reason: 'pluginOld', text: 'old' }, alerts: [{ id: 'studioMcpOff', text: 'off' }] });
-  assert.deepEqual(mixed.map((p) => [p.key, p.level]), [['studioMcpOff', 'critical'], ['pluginOld', 'needs']]);
+  const mixed = D.machineProblems({ ...base, problems: [{ key: 'pluginOld', text: 'old', fix: null }, { key: 'mcpOff', text: 'off', fix: 'turnOnMcp' }] });
+  assert.deepEqual(mixed.map((p) => [p.key, p.level]), [['mcpOff', 'critical'], ['pluginOld', 'needs']]);
   for (const p of [...two.problems, ...timedOut.problems, ...asleep.problems]) assert.ok(p.line.split(' ').length <= 6, `"${p.line}": six words at most`);
   // Map rows: red when the window doesn't work, amber when Alex must do something, grey when it fixes itself, nothing
   // extra when fine; each problem by its own key (ui.js PROBLEMS).
@@ -805,17 +805,17 @@ test('describeError and humanError: strip studio ids, RAG request failed, HTTP c
 test('device health statuses: pluginProblem (Old plugin), machine alerts (MCP off, Copies not connecting), and pickOnly in syncChoices', () => {
   const base = { id: 'agent', label: "Alex's MacBook", enabled: true, state: 'connected', roles: ['playtests'], testCopiesMax: 3 };
   // Calm when alerts is empty
-  assert.equal(D.machineState({ ...base, alerts: [] }, { studios: 1, copies: 0, rojo: 0, hub: false, now: NOW }).error, null);
+  assert.equal(D.machineState({ ...base, problems: [] }, { studios: 1, copies: 0, rojo: 0, hub: false, now: NOW }).error, null);
   // studioMcpOff -> MCP off
   const mcpOff = D.machineState({
     ...base,
-    alerts: [{ id: 'studioMcpOff', sev: 'crit', text: "Alex's MacBook: Studio's MCP server is off.", cause: 'left to owner', since: new Date(NOW - 120000).toISOString() }],
+    problems: [{ key: 'mcpOff', text: "Alex's MacBook: Studio's MCP server is off.", cause: 'left to owner', since: new Date(NOW - 120000).toISOString(), fix: 'turnOnMcp' }],
   }, { studios: 1, copies: 0, rojo: 0, hub: false, now: NOW });
   assert.equal(mcpOff.error?.word, 'MCP off');
   // copiesNotConnecting -> Copies not connecting
   const noConn = D.machineState({
     ...base,
-    alerts: [{ id: 'copiesNotConnecting', sev: 'crit', text: "Alex's MacBook: test copies aren't connecting", cause: 'Start Page' }],
+    problems: [{ key: 'copiesNotConnecting', text: "Alex's MacBook: test copies aren't connecting", cause: 'Start Page', since: null, fix: 'activity' }],
   }, { studios: 1, copies: 0, rojo: 0, hub: false, now: NOW });
   assert.equal(noConn.error?.word, 'Copies not connecting');
   // studios[].pluginProblem -> Old plugin (crit flag)
@@ -847,28 +847,25 @@ test('device health (Alex: "status for not having the right plugin / mcp disconn
   assert.equal(words.pluginOld.word, 'Old plugin');
   assert.equal(words.relayMisconfigured.word, 'Relay misconfigured');
   for (const w of Object.values(words)) assert.equal(w.tone, 'crit', 'red even while an agent works there');
-  // Machines: health's word on the card, "+N" for an alert it doesn't cover.
-  const mcp = { ...base, health: { reason: 'mcpOff', text: "Studio's MCP server is off for @altaccount.", fix: null, since, also: ['copiesNotConnecting'] },
-    alerts: [{ id: 'studioMcpOff', sev: 'crit', text: "Studio's MCP server is off for @altaccount.", cause: 'keeps turning off', since }, { id: 'copiesNotConnecting', sev: 'crit', text: "copies aren't connecting", cause: "Studio's MCP server is off", since }] };
+  // Machines: the gateway's one list (/devices-map machines[].problems, worst first); the card says the first, "+N" for the rest.
+  const mcp = { ...base, problems: [
+    { key: 'mcpOff', text: "Studio's MCP server is off for @altaccount.", cause: 'keeps turning off', since, fix: 'turnOnMcp' },
+    { key: 'copiesNotConnecting', text: "copies aren't connecting", cause: "Studio's MCP server is off", since, fix: 'activity' },
+  ] };
   assert.equal(D.machineState(mcp, { studios: 1, copies: 0, rojo: 0, hub: false, now: NOW }).error?.word, 'MCP off +1');
   // A down machine says so once (its Unreachable block), never again as "MCP disconnected" (QA 2026-12-06).
-  assert.deepEqual(D.machineIssues({ id: 'imac', enabled: true, state: 'disconnected', health: { reason: 'mcpDisconnected', text: "Studio-iMac isn't connected to the gateway." } }), []);
+  assert.deepEqual(D.machineIssues({ id: 'imac', enabled: true, state: 'disconnected', problems: [{ key: 'mcpDisconnected', text: "Studio-iMac isn't connected to the gateway.", fix: null }] }), []);
   const issues = D.machineIssues(mcp);
-  assert.deepEqual(issues.map((i) => i.key), ['mcpOff', 'copiesNotConnecting'], 'health first; the alert health covers is not repeated');
+  assert.deepEqual(issues.map((i) => i.key), ['mcpOff', 'copiesNotConnecting'], 'in the gateway\'s order');
   assert.equal(issues[0].line, 'Agents can’t use Studio there until it’s on.', 'one short line beside Turn on MCP (Alex 2026-12-07)');
   assert.deepEqual(issues[0].tech, ["Studio's MCP server is off for @altaccount.", 'keeps turning off'], 'the gateway\'s sentence and the cause go under Technical');
+  assert.deepEqual([issues[0].fix, issues[1].fix], ['turnOnMcp', 'activity'], 'each with its own fix');
   // A down machine shows none of what it said before the link dropped (Alex 2026-12-07, edu).
   assert.deepEqual(D.machineIssues({ ...mcp, state: 'down' }), []);
-  assert.equal(issues[1].fix, 'activity', 'copies not connecting: See what failed');
-  assert.equal(D.machineIssues({ ...mcp, health: { ...mcp.health, fix: 'turnOnMcp' } })[0].fix, 'turnOnMcp', 'health.fix (1fdff27): Turn on MCP');
   // A machine whose app speaks another protocol: "Update app", not "Unreachable".
-  const old = { ...base, state: 'disconnected', health: { reason: 'relayMisconfigured', text: 'This app speaks device protocol 2; the hub speaks 3. Update the app.', fix: 'updateApp', since, also: [] } };
+  const old = { ...base, state: 'disconnected', problems: [{ key: 'relayMisconfigured', text: 'This app speaks device protocol 2; the hub speaks 3. Update the app.', fix: 'updateApp', since }, { key: 'mcpDisconnected', text: 'x', fix: null }] };
   assert.equal(D.machineState(old, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW }).error?.word, 'Update app');
-  // Without health (before the back end sends it) the alerts still say one plain line each.
-  assert.deepEqual(D.machineIssues({ ...base, alerts: mcp.alerts }).map((i) => [i.key, i.line, i.fix]), [
-    ['studioMcpOff', 'Agents can’t use Studio there until it’s on.', 'turnOnMcp'],
-    ['copiesNotConnecting', "Studio's MCP server is off", 'activity'],
-  ]);
+  assert.deepEqual(D.machineProblems(old).map((p) => [p.key, p.button]), [['relayMisconfigured', 'updateApp']]);
 });
 
 test('QA 2026-12-06: Alex\'s own window asks before Restart and Close (also while an agent works there, never calling it a test copy); a copy restarts and closes at once', () => {

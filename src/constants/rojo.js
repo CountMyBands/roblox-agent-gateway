@@ -991,6 +991,26 @@ export const ROJO_PLUGIN_OLD_WINDOW_SEEN_MS = 120_000;
 export const ROJO_PLUGIN_OLD_WINDOW_SEEN_MS_TEXT = 'This window runs an old plugin. Restart it to sync.';
 
 /**
+ * A connect whose window has no gateway plugin running (ROJO_PLUGIN_MISSING_TEXT), on a machine where the gateway has
+ * installed it, says the plugin isn't loaded in that window and to restart the window (reason 'pluginRestart'), never
+ * "install it". The window is marked (pluginProblem, reason 'pluginNotLoaded') so Devices and the next Move here say
+ * so at once, until that window's plugin is heard from again or the window closes.
+ *
+ * Why: q4 sprint's plugin died from a swap loop that ran it out of memory; Move here then said "Plugin not installed ·
+ * Install", but it was installed, and only restarting the window brought it back. A window opened before the install
+ * is the same: installing again does nothing for it.
+ * Learned from: the user, 2026-12-08 ("this doesnt work", Move here into q4 sprint)
+ * Applies to: rojo_connect, Devices and Projects' Move here (POST /api/rojo/projects/:id/sync), GET /api/devices-map
+ * Agents are told: ROJO_PLUGIN_NOT_LOADED_TEXT.
+ */
+export const ROJO_PLUGIN_NOT_LOADED = true;
+
+/**
+ * The sentence for ROJO_PLUGIN_NOT_LOADED.
+ */
+export const ROJO_PLUGIN_NOT_LOADED_TEXT = "The plugin isn't loaded in this window. Restart the window to sync it.";
+
+/**
  * Another machine's plugin gets only the panel's routes on the plugin API.
  *
  * Why: The plugin API's port is forwarded over SSH to every machine whose Studios may sync, so anything on that machine with its plugin's secret reaches it (review finding G2). It gets what the panel needs: the project list, report, Sync, Disconnect, and starting a project its own window holds (rojo_connect's start). Adding, stopping and removing projects and installing plugins stay with the hub (its own plugin, or the dashboard behind the admin token); anything else is refused (403, one Decision per machine and kind of request).
