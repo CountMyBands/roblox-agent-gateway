@@ -87,6 +87,7 @@ export function windowStatus(studio, { copy = null, now }) {
   // An old plugin, refused (pluginProblem) or waiting for a restart to finish an update (pluginRestart: a window the
   // gateway doesn't restart itself, e.g. one holding a Rojo sync): one tag, "Old plugin" (the user 2026-12-06: "use the old
   // plugin one only"); the panel's Restart is the fix.
+  if (pluginStopped(studio)) return { word: 'Plugin stopped', key: 'pluginNotLoaded', flag: 'Plugin stopped', tip: studio.pluginProblem?.text || 'Restart this window', tone: 'crit' };
   if (studio?.pluginProblem || studio?.pluginRestart) {
     return {
       word: 'Old plugin',
@@ -903,6 +904,9 @@ function isCompatibleSyncWindow(w) {
  * @param {*} picker GET /api/rojo/projects/:id/windows @param {*} map /api/devices-map @param {(machine: string) => string} labelOf
  * @returns {{choices: {id: string, title: string, holds: boolean, placeMatches: boolean, unpublished: boolean, kind: string, working: boolean}[], refused: {id: string, title: string, why: string}[]}}
  */
+/** The gateway's plugin is installed there but stopped in this window: only a restart brings it back. @param {*} s a map studio */
+export const pluginStopped = (s) => s?.health?.reason === 'pluginNotLoaded' || s?.pluginProblem?.reason === 'pluginNotLoaded';
+
 export function syncChoices(picker, map, labelOf) {
   const studioOf = (/** @type {string} */ id) => (map?.studios ?? []).find((/** @type {*} */ s) => s.id === id);
   // The places the project serves: the picker's project, else the map's Rojo entry.
@@ -931,7 +935,7 @@ export function syncChoices(picker, map, labelOf) {
     if (!w.holds && reference && !w.placeMatches) { refused.push({ id: w.target_studio_id, title, why: 'A copy of another place file' }); continue; }
     if (!w.holds && working) { refused.push({ id: w.target_studio_id, title, why: 'In use' }); continue; }
     // Who opened a window is the back end's business (it keeps agents off the user's own windows); the picker never says it.
-    choices.push({ id: w.target_studio_id, title, holds: Boolean(w.holds), placeMatches: Boolean(w.placeMatches), unpublished: Boolean(w.unpublished), pickOnly: Boolean(w.pickOnly), kind: copy ? 'Test copy' : '', group: copy ? 'copy' : 'window', working });
+    choices.push({ id: w.target_studio_id, title, holds: Boolean(w.holds), placeMatches: Boolean(w.placeMatches), unpublished: Boolean(w.unpublished), pickOnly: Boolean(w.pickOnly), kind: copy ? 'Test copy' : '', group: copy ? 'copy' : 'window', working, stopped: pluginStopped(s) });
   }
   choices.sort((a, b) => Number(a.group === 'copy') - Number(b.group === 'copy') || Number(b.holds) - Number(a.holds) || Number(b.placeMatches) - Number(a.placeMatches));
   return { choices, refused };
@@ -941,10 +945,12 @@ export function syncChoices(picker, map, labelOf) {
  * A picker row's one quiet line: only what changes the pick (a test copy, an
  * unpublished copy, one in use). Nothing for the window it syncs now: its
  * radio and Disconnect say so.
- * @param {{holds: boolean, kind: string, unpublished: boolean, working: boolean, pickOnly?: boolean}} ch
+ * @param {{holds: boolean, kind: string, unpublished: boolean, working: boolean, pickOnly?: boolean, stopped?: boolean}} ch
  */
 export function choiceSub(ch) {
   if (ch.holds) return '';
+  // Its plugin stopped: say so before anyone presses (Move here could not sync it); the row's button is Restart.
+  if (ch.stopped) return 'plugin stopped';
   // No "you pick" (the user 2026-12-06: "why does it still say you pick under Second PC?"): a pick-only window is just a row.
   // No "Test copy" either: the picker groups copies under their own heading (the user 2026-12-06).
   return [ch.unpublished ? 'unpublished' : '', ch.working ? 'in use' : ''].filter(Boolean).join(' · ');
@@ -1776,6 +1782,8 @@ export async function mount(ctx) {
     // health (MCP disconnected / old plugin / relay misconfigured), else the older pluginProblem: one plain line + its fix.
     const winIssue = s?.health?.reason
       ? { key: s.health.reason, title: problemWord(s.health.reason), line: s.health.text || '', fix: s.health.fix ?? null, since: s.health.since ?? null }
+      : pluginStopped(s)
+        ? { key: 'pluginNotLoaded', title: 'Plugin stopped', line: s.pluginProblem?.text || '', fix: 'restart', since: null }
       : s?.pluginProblem || s?.pluginRestart
         ? { key: 'pluginOld', title: 'Old plugin', line: s.pluginProblem?.text || 'This window runs an old plugin. Restart it to sync.', fix: 'restart', since: null }
         // Restarting (its reopened window still loading) or didn't reopen: the same banner as its closed-window panel.
