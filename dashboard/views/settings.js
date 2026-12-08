@@ -129,7 +129,7 @@ const LINE = {
   'playtests.scripted.reportDir': 'Where release-check reports go.',
   'screening.effort': 'Higher is slower and more thorough.',
   'studio.launch.gapMs': 'Two starting together can sign Roblox out.',
-  'playtests.warmupSeconds': 'Play too soon can crash Studio.',
+  'playtests.warmupSeconds': 'Lets a new window finish loading before Play.',
   'health.callTimeoutMs': 'How long one call to Studio may take.',
   'health.probeTimeoutMs': 'A slow answer to a short check means Studio is stuck.',
   'devices.allowLan': 'Fastest at home. Off keeps devices on your tailnet.',
