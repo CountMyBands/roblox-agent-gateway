@@ -276,24 +276,29 @@ test('slots (Alex: "drag and drop a key in for each situation"): one key per slo
   await assert.rejects(keys.assign('image', 'nope', u.hub.caller), /No such key/);
 });
 
-test("Studio's sign-in only where it truly works: Animations fixed; Images a choice; Place downloads and Publish say why not; every other slot keys only", async () => {
+test("Studio's sign-in only where it truly works: Animations and Images a choice (Animations start on it); Place downloads and Publish say why not; every other slot keys only", async () => {
   const { u, keys } = await setup({ [SECRET]: { body: GOOD } });
   let view = await keys.add({ label: 'main', value: SECRET, uses: ['image'] }, u.hub.caller);
   const id = view.keys[0].id;
   const slot = (v, use) => v.slots.find((s) => s.use === use);
   assert.deepEqual(
     ['status', 'studio', 'studioOnly', 'studioAllowed', 'keyId', 'keyLabel'].map((k) => slot(view, 'animation')[k]),
-    ['studio', true, true, true, null, KEYS_STUDIO_SIGN_IN_LABEL], 'Animations: Studio\'s sign-in, fixed');
-  assert.deepEqual(slot(view, 'animation').needs, [], 'no key path');
-  assert.deepEqual(slot(view, 'animation').candidates, []);
-  assert.match(slot(view, 'animation').why, /^Animations upload only through Studio's sign-in/);
+    ['studio', true, false, true, null, KEYS_STUDIO_SIGN_IN_LABEL], "Animations: on Studio's sign-in by default (KEYS_STUDIO_SIGN_IN_DEFAULT_USES), a key may replace it");
+  assert.deepEqual(slot(view, 'animation').needs.map((n) => `${n.name ?? n[0]}:${n.operation ?? n[1]}`).sort(), ['asset:read', 'asset:write'], 'a key needs the Assets API scopes');
+  assert.equal(slot(view, 'animation').candidates.length, 1, 'the key is offered');
+  assert.equal(slot(view, 'animation').why, null);
   assert.deepEqual([slot(view, 'image').studio, slot(view, 'image').studioOnly, slot(view, 'image').studioAllowed, slot(view, 'image').studioWhy], [false, false, true, null]);
   for (const use of ['audio', 'model', 'gamepass', 'product', 'badge']) assert.equal(slot(view, use).studioAllowed, false, use);
   assert.match(slot(view, 'place').studioWhy, /opening the place in a window/);
   assert.match(slot(view, 'publish').studioWhy, /Publish dialog/);
-  await assert.rejects(keys.assign('animation', id, u.hub.caller), /Animations upload only through Studio's sign-in/);
+  view = await keys.assign('animation', id, u.hub.caller);
+  assert.deepEqual([slot(view, 'animation').status, slot(view, 'animation').keyId], ['ok', id], 'a key in the Animations slot');
+  assert.equal((await keys.resolve('animation')).keyId, id);
+  // The default applies once: a restart keeps the key the person picked.
+  const restarted = createKeys({ uploads: u.feature, secrets: u.secrets, dataDir: path.join(u.dataDir, 'uploads'), activity: u.activity, fetch: async () => { throw new Error('no check'); } });
+  assert.equal((await restarted.resolve('animation'))?.keyId, id, 'not put back on Studio\'s sign-in');
   view = await keys.assign('animation', KEYS_STUDIO_SIGN_IN, u.hub.caller);
-  assert.equal(slot(view, 'animation').status, 'studio', 'picking it again changes nothing');
+  assert.equal(slot(view, 'animation').status, 'studio', 'back on Studio\'s sign-in');
   await assert.rejects(keys.assign('audio', KEYS_STUDIO_SIGN_IN, u.hub.caller), /^Error: Studio has no upload tool for Audio/);
   await assert.rejects(keys.assign('place', KEYS_STUDIO_SIGN_IN, u.hub.caller), /opening the place in a window/);
   await assert.rejects(keys.assign('publish', KEYS_STUDIO_SIGN_IN, u.hub.caller), /Publish dialog/);
@@ -429,4 +434,78 @@ test('checkOf: a key\'s last check for the gateway\'s own callers, never its val
   assert.deepEqual([c.ok, c.at, c.scopes.map((x) => x.name), c.enabled, c.expired], [true, '2026-12-05T12:00:00.000Z', ['asset', 'game-pass', 'universe-places'], true, false]);
   assert.doesNotMatch(JSON.stringify(c), new RegExp(SECRET));
   assert.equal(keys.checkOf('nope'), null);
+});
+
+test('upload_animations with a key in the Animations slot: the Studio serializes, Open Cloud uploads as group_id (or the key\'s owner) through the same approval rule; dry_run sends nothing; the default stays Studio\'s sign-in', async () => {
+  const PATHS = ['game.Workspace.Rig.AnimSaves.Walk', 'game.Workspace.Rig.AnimSaves.Run'];
+  const TARGET = 'win:studio-1';
+  const posts = (u) => u.roblox.calls.filter((c) => c.path === '/assets/v1/assets' && c.method === 'POST');
+  const scripts = (u, tag) => u.studio.log.filter((c) => String(c.args.code).includes(tag));
+
+  // The default: Studio's sign-in, as before (the Studio uploads; nothing goes to Open Cloud).
+  const { u, keys } = await setup();
+  const id = (await keys.add({ label: 'Group key', value: SECRET, uses: [] }, u.hub.caller)).keys[0].id;
+  await u.call('upload_animations', { target_studio_id: TARGET, instance_paths: PATHS });
+  assert.equal(scripts(u, 'gateway:upload-animation').length, 1);
+  assert.equal(posts(u).length, 0);
+
+  await keys.assign('animation', id, u.hub.caller);
+  // Dry run: the paths only (no group check in the Studio, the key's group governs), nothing exported or sent.
+  const dry = await u.call('upload_animations', { target_studio_id: TARGET, instance_paths: PATHS, group_id: '42', dry_run: true });
+  assert.deepEqual([dry.data.ok, dry.data.dry_run, dry.data.route, dry.data.key, dry.data.creatorType, dry.data.creatorId, dry.data.uploaded], [true, true, 'open-cloud', 'Group key', 'Group', 42, 0]);
+  assert.equal(dry.data.missingScopes, undefined, 'the key has asset:read and asset:write');
+  assert.match(scripts(u, 'gateway:animation-check').at(-1).args.code, /local GROUP_ID = nil/);
+  assert.equal(scripts(u, 'gateway:animation-export').length, 0);
+  assert.equal(posts(u).length, 0, 'nothing sent');
+
+  // Auto upload (uploads.autoUpload.animations on): one export and one Assets API create per sequence, as the group.
+  const r = await u.call('upload_animations', { target_studio_id: TARGET, instance_paths: PATHS, group_id: '42', description: 'Rig moves' });
+  assert.equal(r.data.ok, true);
+  assert.deepEqual([r.data.route, r.data.creatorType, r.data.creatorId, r.data.uploaded, r.data.failed], ['open-cloud', 'Group', 42, 2, 0]);
+  assert.deepEqual(r.data.items.map((i) => [i.name, i.ok, /^rbxassetid:\/\/\d+$/.test(i.reference)]), [['Walk', true, true], ['Run', true, true]]);
+  assert.equal(scripts(u, 'gateway:upload-animation').length, 1, 'no CreateAssetAsync in the Studio on the key route');
+  assert.equal(scripts(u, 'gateway:animation-export').length, 2);
+  const [walk] = posts(u);
+  assert.equal(walk.headers['x-api-key'], SECRET);
+  assert.deepEqual(JSON.parse(walk.field('request')), { assetType: 'Animation', displayName: 'Walk', description: 'Rig moves', creationContext: { creator: { groupId: '42' } } });
+  assert.match(walk.text, /filename="Walk\.rbxm"\r\nContent-Type: model\/x-rbxm\r\n\r\n<roblox!Walk/);
+
+  // No group_id: the key's owner (its check said user 111).
+  const mine = await u.call('upload_animations', { target_studio_id: TARGET, instance_paths: [PATHS[0]] });
+  assert.deepEqual([mine.data.creatorType, mine.data.creatorId], ['User', 111]);
+  assert.deepEqual(JSON.parse(posts(u).at(-1).field('request')).creationContext, { creator: { userId: '111' } });
+
+  // A failed export is that item's error; nothing of it is sent.
+  u.studio.exportFails = true;
+  const failed = await u.call('upload_animations', { target_studio_id: TARGET, instance_paths: [PATHS[0]], group_id: '42' });
+  assert.equal(failed.data.ok, false);
+  assert.match(failed.data.items[0].error, /could not serialize/);
+  assert.equal(posts(u).length, 3);
+  u.studio.exportFails = false;
+
+  // The approval rule holds on this route too: a card, nothing exported or sent until approved.
+  const g = await setup(undefined, { values: { global: { 'uploads.autoUpload.animations': false } } });
+  const gid = (await g.keys.add({ label: 'Group key', value: SECRET, uses: [] }, g.u.hub.caller)).keys[0].id;
+  await g.keys.assign('animation', gid, g.u.hub.caller);
+  const p = await g.u.call('upload_animations', { target_studio_id: TARGET, instance_paths: PATHS, group_id: '42' });
+  assert.equal(p.data.state, 'pending');
+  assert.equal(g.u.feature.api.get(1).fields.find((f) => f.label === 'Uploads as').value, 'group 42 (key Group key, Open Cloud)');
+  assert.equal(scripts(g.u, 'gateway:animation-export').length + posts(g.u).length, 0, 'nothing before approval');
+  await g.u.feature.api.approve(1, g.u.hub);
+  assert.equal(posts(g.u).length, 2);
+
+  // A key without the Assets API scopes: the dry run says so (and the card would warn).
+  const bare = await setup({ [SECRET]: { body: { ...GOOD, scopes: [] } } });
+  const bid = (await bare.keys.add({ label: 'Bare', value: SECRET, uses: [] }, bare.u.hub.caller)).keys[0].id;
+  await bare.keys.assign('animation', bid, bare.u.hub.caller);
+  const bareDry = await bare.u.call('upload_animations', { target_studio_id: TARGET, instance_paths: PATHS, group_id: '42', dry_run: true });
+  assert.deepEqual(bareDry.data.missingScopes, ['asset:read', 'asset:write']);
+  assert.match(bareDry.data.note, /lacks asset:read, asset:write/);
+
+  // An empty slot signs nothing: refused, nothing sent.
+  await keys.assign('animation', null, u.hub.caller);
+  const none = await u.call('upload_animations', { target_studio_id: TARGET, instance_paths: PATHS, group_id: '42' });
+  assert.equal(none.data.ok, false);
+  assert.match(none.data.error, /nothing was uploaded/);
+  assert.equal(posts(u).length, 3);
 });

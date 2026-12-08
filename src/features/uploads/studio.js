@@ -5,7 +5,7 @@
 // inserted, inserting it, and uploading KeyframeSequences.
 // v2: server.js probePlace(), requirePlace(), validatePlaceReport(),
 // resolveInsertParent(), insertAsset(), runLuauReport().
-import { LUAU_CREATE_ANIMATION, LUAU_INSERT_ASSET, LUAU_PLACE_INFO, fillLuau, luauString, luauStringList } from './luau.js';
+import { LUAU_CHECK_ANIMATION, LUAU_CREATE_ANIMATION, LUAU_EXPORT_ANIMATION, LUAU_INSERT_ASSET, LUAU_PLACE_INFO, fillLuau, luauString, luauStringList } from './luau.js';
 import { textOf } from '../../core/text.js';
 import { HEALTH_PLACES_MAX_AGE_FOR_UPLOADS_MS } from '../../constants/health.js';
 import { UPLOADS_INSERT_RETRY_ATTEMPTS, UPLOADS_INSERT_RETRY_DELAY_MS, UPLOADS_LUAU_ERROR_PREFIXES, UPLOADS_PLACE_REQUIRE_PUBLISHED, UPLOADS_STUDIO_IMAGE_TEXT, UPLOADS_STUDIO_IMAGE_TIMEOUT_MS } from '../../constants/uploads.js';
@@ -141,6 +141,28 @@ export function createStudioAccess({ router, now = Date.now, sleep = (ms) => new
       }
       if (run.error) throw new Error(run.error);
       return /** @type {*} */ (run).report;
+    },
+
+    /**
+     * upload_animations' check and dry run: resolves the KeyframeSequences and reads the Studio's signed-in account
+     * and, with a group, its role and rank there (a non-member is refused). Uploads nothing.
+     * @param {Target} target @param {{paths: string[], groupId: string|null}} o
+     */
+    checkAnimations(target, { paths, groupId }) {
+      return runLuauReport(target, LUAU_CHECK_ANIMATION, { PATHS: luauStringList(paths), GROUP_ID: groupId ?? 'nil' }, UPLOADS_LUAU_ERROR_PREFIXES.animation);
+    },
+
+    /**
+     * One KeyframeSequence as .rbxm bytes, for the Animations slot on a key (Open Cloud uploads them). Uploads nothing.
+     * @param {Target} target @param {string} assetPath @returns {Promise<{error: string}|{name: string, content: Buffer}>}
+     */
+    async exportAnimation(target, assetPath) {
+      const run = await runLuauReport(target, LUAU_EXPORT_ANIMATION, { PATHS: luauStringList([assetPath]) }, UPLOADS_LUAU_ERROR_PREFIXES.animation);
+      if (run.error) return { error: run.error };
+      const report = /** @type {*} */ (run).report;
+      const content = Buffer.from(String(report.base64 ?? ''), 'base64');
+      if (!content.length || content.length !== Number(report.bytes)) return { error: `Studio's export of '${assetPath}' came back incomplete (${content.length} of ${report.bytes} bytes); nothing was uploaded.` };
+      return { name: String(report.name), content };
     },
 
     /**
