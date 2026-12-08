@@ -229,7 +229,7 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
    * @param {{fullId: string, machine: string}|null} target @param {*} placeId @param {string} [noWindow]
    * @param {*[]} [all] projects.list(), when the caller already has it
    */
-  function listFor(target, placeId, noWindow = "The gateway can't tell which window this is", all = projects.list()) {
+  function listFor(target, placeId, noWindow = 'Lost track of this window', all = projects.list()) {
     const place = Number(placeId) || 0;
     // One Studio list for the whole answer: the plugin asks every few seconds, and each held project named its window
     // up to three times.
@@ -303,7 +303,7 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
    */
   async function restart(body) {
     const who = resolve(body);
-    if (!who.fullId) return { ok: false, error: `The gateway can't tell which window this is${who.why ? ` (${who.why})` : ''}` };
+    if (!who.fullId) return { ok: false, error: `Lost track of this window${who.why ? ` (${who.why})` : ''}` };
     if (!restartWindow) return { ok: false, error: 'This gateway cannot restart Studio windows' };
     activity.event({ type: 'rojo', machine: who.machine, studio: who.fullId, message: `${studioLabel(who.fullId)}: Restart asked from its plugin's banner` });
     const out = await restartWindow(who.fullId);
@@ -359,7 +359,7 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
         // The panel gets one short line; the reason is in the Decision (Activity, logs/rojo-sync.jsonl).
         return { ...base, ...view(who, body), action: 'disconnect', why: ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY_PANEL_TEXT };
       }
-      return { ...base, ...view(who, body), action: 'keep', ...(plugin.message ? {} : { message: "The gateway can't tell which window this is yet" }) };
+      return { ...base, ...view(who, body), action: 'keep', ...(plugin.message ? {} : { message: 'Lost track of this window' }) };
     }
     const target = { fullId: who.fullId, machine: who.machine };
     if (connected) unlistedSince.delete(`${body?.session}|${connected}`);

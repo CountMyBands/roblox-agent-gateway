@@ -527,7 +527,7 @@ function App:gatewayBanner()
 	elseif state.gatewayUpdating then
 		return { text = "Plugin out of date. The gateway is installing the new one" }
 	elseif state.managerOnline == true and state.gatewayWindow == nil then
-		return { text = "The gateway can't tell which window this is", button = "Try again", onClick = refresh }
+		return { text = "Lost track of this window", button = "Try again", onClick = refresh }
 	end
 	return nil
 end

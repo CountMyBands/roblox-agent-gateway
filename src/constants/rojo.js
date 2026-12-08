@@ -1073,7 +1073,7 @@ export const ROJO_GATEWAY_PLUGIN_UNLISTED_GRACE_MS = 60_000;
  * The one short line the plugin panel shows when ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY refuses a sync there; the reason
  * is in the Decision (Activity, logs/rojo-sync.jsonl). Calm UI: one grey line, never a paragraph (the user, 2026-12-07).
  */
-export const ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY_PANEL_TEXT = "Can't match this window. Sync it from Devices.";
+export const ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY_PANEL_TEXT = 'Lost track of this window. Sync it from Devices.';
 
 /** What the plugin panel's rows say while no listed window fits this one yet (ROJO_GATEWAY_PLUGIN_UNLISTED_GRACE_MS): one short grey line. */
 export const ROJO_GATEWAY_PLUGIN_UNLISTED_PANEL_TEXT = 'Matching this window…';
