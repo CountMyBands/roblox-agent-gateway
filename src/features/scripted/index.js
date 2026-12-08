@@ -40,7 +40,7 @@ import {
   PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN, PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES, PLAYTESTS_SCRIPTED_PLAY_CRASH_PATTERN, PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES,
   PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN, PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS,
   PLAYTESTS_SCRIPTED_READY_CHECK_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR, PLAYTESTS_SCRIPTED_RUNS_FILE, PLAYTESTS_SCRIPTED_UPDATE_TEXT, PLAYTESTS_SCRIPTED_RUN_LABEL, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS,
-  PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_TURN_RETRIES, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS,
+  PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_NOT_RUN_TEXT, PLAYTESTS_SCRIPTED_TURN_RETRIES, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY, PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY, PLAYTESTS_SCRIPTED_ASSET_AUDIO_PATTERN, PLAYTESTS_SCRIPTED_UNITS_WITH_ALL_SUITES,
   PLAYTESTS_SCRIPTED_ASYNC_DEFAULT, PLAYTESTS_SCRIPTED_COLLECT_TEXT, PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_MS,
   PLAYTESTS_SCRIPTED_ESTIMATE_DEFAULT_SECONDS, PLAYTESTS_SCRIPTED_ESTIMATE_SAMPLES, PLAYTESTS_SCRIPTED_WAIT_FOR_ROOM,
@@ -53,7 +53,7 @@ import {
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS, PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS, PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS,
 } from '../../constants/playtests.js';
 import {
-  codeInfo, discoverTests, hasHarness, injectLuau, logLuau, multiCleanLuau, multiPollLuau, multiStartLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau,
+  codeInfo, discoverTests, hasHarness, injectLuau, logLuau, mergeReports, multiCleanLuau, multiPollLuau, multiStartLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau,
   reportMarkdown, requestLuau, round, salvageCases, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, overridesLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, SUITES_FOLDER,
   manualSkippedText, suiteManual, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from './harness.js';
@@ -1190,6 +1190,65 @@ export function createFeature(ctx) {
     return { report: { Ok: false, Cases: [{ Suite: '(harness)', Case: '(run)', Side: 'Server', Clients: clients, Status: 'fail', Message: message }] }, errors, wire: wireLines, notes: [] };
   }
 
+  // ------------------------------------------------------------ one Play session's suites
+
+  /**
+   * A Play session's suites, one request each (PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS is each suite's own limit, so a
+   * session of many suites never runs out of time as a whole; see that constant for the run that did). A suite that gives no answer in its time fails by name; the suites after it in that session
+   * are reported as not run (it may still be running in the game), never sent beside it.
+   * @param {{target: string, session: string[], suiteTimeoutMs: number, label: string, of: string, say: (text: string) => void, callCtx: RunCallCtx}} o
+   * @returns {Promise<Record<string, *>>} one report for the session (mergeReports)
+   */
+  async function playSuites({ target, session, suiteTimeoutMs, label, of, say, callCtx }) {
+    /** @type {Record<string, *>[]} */
+    const results = [];
+    /** @type {string|null} the suite still running when its time ran out */
+    let hung = null;
+    for (const [k, name] of session.entries()) {
+      if (hung) {
+        results.push({ Ok: false, Cases: [{ Suite: name, Case: '(not run)', Side: 'Server', Status: 'fail', Message: fill(PLAYTESTS_SCRIPTED_NOT_RUN_TEXT, { suite: hung, seconds: round(suiteTimeoutMs / SECOND) }) }] });
+        continue;
+      }
+      if (cancelledWhy(callCtx)) break;
+      if (session.length > 1) say(`playing suite ${name} (${k + 1} of ${session.length}) in ${target}${of}`);
+      const id = `rp_${randomId()}`;
+      const sent = await luau(target, requestLuau(id, [name]), 'Server', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS);
+      if (sent.text !== 'SENT') throw new Error(`sending the suite request failed: ${sent.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
+      let raw = 'PENDING';
+      const deadline = now() + suiteTimeoutMs;
+      // A transient error from the play server (PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES) is tried again, not taken as the answer.
+      let hiccups = 0;
+      while (raw === 'PENDING' && now() < deadline && !cancelledWhy(callCtx)) {
+        const polled = await luau(target, pollLuau(id), 'Server', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS);
+        raw = polled.text;
+        if (raw === 'PENDING') { hiccups = 0; continue; }
+        if (!polled.isError || !TRANSIENT_ERROR.test(raw) || hiccups >= PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES || now() >= deadline) break;
+        hiccups++;
+        activity.decide({
+          constant: 'playtests.PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES', action: 'other', machine: machineOf(target), studio: target,
+          summary: `${label}: the play server did not answer a suite poll (${raw.split('\n')[0].slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}); trying again in ${round(PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS / SECOND)} s (${hiccups} of at most ${PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES})`,
+          detail: { suites: [name], hiccups },
+        });
+        await sleep(PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS);
+        raw = 'PENDING';
+      }
+      halt(callCtx);
+      let response = null;
+      try { response = JSON.parse(raw); } catch { /* not JSON */ }
+      if (raw === 'PENDING') {
+        hung = name;
+        activity.decide({
+          constant: 'playtests.PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS', action: 'skip', machine: machineOf(target), studio: target,
+          summary: `${label}: ${name} gave no answer within ${round(suiteTimeoutMs / SECOND)} s${k + 1 < session.length ? `; the ${session.length - k - 1} after it in this Play session are reported as not run` : ''}`,
+          detail: { suite: name, suiteTimeoutMs, notRun: session.slice(k + 1) },
+        });
+      }
+      results.push(response?.Ok ? response.Result
+        : { Ok: false, Cases: [{ Suite: name, Case: '(run)', Side: 'Server', Status: 'fail', Message: response?.Error || (raw === 'PENDING' ? `no answer within ${round(suiteTimeoutMs / SECOND)}s` : raw.slice(0, PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS)) }] });
+    }
+    return mergeReports(results);
+  }
+
   // ------------------------------------------------------------ one copy's share
 
   /**
@@ -1404,38 +1463,7 @@ export function createFeature(ctx) {
               const recording = await call('video_capture', { target_studio_id: target, is_start: true, datamodel_type: 'Client' });
               if (recording.isError) out.clipError = recording.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS);
             }
-            const id = `rp_${randomId()}`;
-            const sent = await luau(target, requestLuau(id, session), 'Server', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS);
-            if (sent.text !== 'SENT') throw new Error(`sending the suite request failed: ${sent.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
-            let raw = 'PENDING';
-            const deadline = now() + suiteTimeoutMs;
-            // A transient error from the play server (PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES) is tried again, not taken as the answer.
-            let hiccups = 0;
-            while (raw === 'PENDING' && now() < deadline && !cancelledWhy(callCtx)) {
-              const polled = await luau(target, pollLuau(id), 'Server', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS);
-              raw = polled.text;
-              if (raw === 'PENDING') { hiccups = 0; continue; }
-              if (!polled.isError || !TRANSIENT_ERROR.test(raw) || hiccups >= PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES || now() >= deadline) break;
-              hiccups++;
-              activity.decide({
-                constant: 'playtests.PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES', action: 'other', machine: machineOf(target), studio: target,
-                summary: `${label}: the play server did not answer a suite poll (${raw.split('\n')[0].slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}); trying again in ${round(PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS / SECOND)} s (${hiccups} of at most ${PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES})`,
-                detail: { suites: session, hiccups },
-              });
-              await sleep(PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS);
-              raw = 'PENDING';
-            }
-            halt(callCtx);
-            let response = null;
-            try { response = JSON.parse(raw); } catch { /* not JSON */ }
-            if (raw === 'PENDING') {
-              activity.decide({
-                constant: 'playtests.PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS', action: 'skip', machine: machineOf(target), studio: target,
-                summary: `${label}: the suites gave no answer within ${round(suiteTimeoutMs / SECOND)} s`, detail: { suites: session, suiteTimeoutMs },
-              });
-            }
-            reports.push(response?.Ok ? response.Result
-              : { Ok: false, Cases: [{ Suite: '(harness)', Case: '(run)', Side: 'Server', Status: 'fail', Message: response?.Error || (raw === 'PENDING' ? `no answer within ${round(suiteTimeoutMs / SECOND)}s` : raw.slice(0, PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS)) }] });
+            reports.push(await playSuites({ target: /** @type {string} */ (target), session, suiteTimeoutMs, label, of, say, callCtx }));
             if (clip && n === 0 && !out.clipError) {
               // Through the router, so the recordings hook copies the clip to <data>/recordings/<id>/ on the hub as it does for video_capture.
               const stopped = await call('video_capture', { target_studio_id: target, is_start: false, datamodel_type: 'Client' });
@@ -1465,7 +1493,7 @@ export function createFeature(ctx) {
         }
       }
       // One report for the copy: every session's cases.
-      if (reports.length) out.suiteReport = reports.length === 1 ? reports[0] : { Ok: reports.every((r) => r.Ok), Seconds: reports.reduce((t, r) => t + (Number(r.Seconds) || 0), 0), Cases: reports.flatMap((r) => r.Cases ?? []) };
+      if (reports.length) out.suiteReport = mergeReports(reports);
       if (logged.length) out.errors = logged.slice(-PLAYTESTS_SCRIPTED_MAX_ERRORS);
       // PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN: what this game's assets did in Play on this machine (reported only).
       if (playErrors) {

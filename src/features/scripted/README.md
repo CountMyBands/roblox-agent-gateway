@@ -24,7 +24,7 @@ Every hold, skip and close is a Decision naming its setting or constant:
 - waiting for a copy slot: `testCopies.maxPerMachine` (a run spreads over at most `playtests.scripted.maxCopiesPerRun` copies)
 - the gap between copy launches: `PLAYTESTS_SCRIPTED_OPEN_GAP_MS`
 - a harness that never got ready: `PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS`
-- suites that never answered: `PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS`
+- a suite that never answered: `PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS`, each suite's own (a Play session sends its suites one request each); the ones after it in that session are named as not run (`PLAYTESTS_SCRIPTED_NOT_RUN_TEXT`)
 - each copy closed, kept warm, or not reused: the rule `playtests.scripted.keepWarmMinutes`
 - a copy handed straight to the next run of the same game in line: `PLAYTESTS_SCRIPTED_WARM_HANDOFF`
 - suites put in fewer copies than asked: `PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS`

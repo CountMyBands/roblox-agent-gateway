@@ -397,6 +397,21 @@ export function caseLine(result) {
 }
 
 /**
+ * Several suite reports as one, as if one run made them: every case, the seconds added up, Ok only when all were.
+ * One report stands as it is. Used for a Play session's per-suite requests and a copy's sessions.
+ * @param {Array<Record<string, *>>} reports
+ * @returns {Record<string, *>}
+ */
+export function mergeReports(reports) {
+  if (reports.length === 1) return reports[0];
+  return {
+    Ok: reports.length > 0 && reports.every((r) => r?.Ok === true),
+    Seconds: reports.reduce((t, r) => t + (Number(r?.Seconds) || 0), 0),
+    Cases: reports.flatMap((r) => r?.Cases ?? []),
+  };
+}
+
+/**
  * Pass and fail counts over several copies' reports.
  * @param {Array<Record<string, *>|null|undefined>} reports
  */

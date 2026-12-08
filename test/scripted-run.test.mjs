@@ -23,12 +23,12 @@ import { Activity } from '../src/core/activity.js';
 import { createFeature } from '../src/features/scripted/index.js';
 import { createRecordings } from '../src/features/images/recordings.js';
 import {
-  caseLine, discoverTests, injectLuau, logLuau, luauLongString, multiCleanLuau, multiPollLuau, multiStartLuau, partition, pollLuau, readyLuau, requestLuau,
+  caseLine, discoverTests, injectLuau, logLuau, luauLongString, mergeReports, multiCleanLuau, multiPollLuau, multiStartLuau, partition, pollLuau, readyLuau, requestLuau,
   omittedLine, salvageCases, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, overridesLuau, OVERRIDES_HEAD, suiteManual, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from '../src/features/scripted/harness.js';
 import { parseOverrides, resolveModule } from '../src/features/scripted/overrides.js';
 import {
-  PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, 
+  PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_NOT_RUN_TEXT,
   PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_WARM_MAX_RUNS,
   PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, 
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS,
@@ -240,7 +240,9 @@ test('run_playtest: units in Edit, then suites in Play, in a fresh copy that is 
   for (const k of ['open', 'inject', 'units', 'boot', 'suites', 'stop']) assert.equal(typeof value.copies[0].timing[k], 'number', k);
 
   const order = s.calls.map((c) => c.tool);
-  assert.deepEqual(order, ['open_test_copy', 'inject', 'units', 'unitsPoll', 'wait_for_playtest', 'start_stop_play', 'ready', 'request', 'poll', 'log', 'log', 'start_stop_play', 'close_studio']);
+  assert.deepEqual(order, ['open_test_copy', 'inject', 'units', 'unitsPoll', 'wait_for_playtest', 'start_stop_play', 'ready', 'request', 'poll', 'request', 'poll', 'log', 'log', 'start_stop_play', 'close_studio']);
+  // One request per suite in the Play session (PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS is each suite's own).
+  assert.deepEqual(s.calls.filter((c) => c.tool === 'request').map((c) => JSON.parse(/\[(=*)\[\n([\s\S]*?)\]\1\]/.exec(c.args.code)[2])), [['Hud'], ['Round']]);
   const open = s.calls[0];
   // The copy is named with the agent's intent (Alex, 2026-12-05), never "run_playtest Game".
   assert.deepEqual(open.args, { project: 'p1', purpose: 'Check the round flow', wait_seconds: PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS });
@@ -251,7 +253,7 @@ test('run_playtest: units in Edit, then suites in Play, in a fresh copy that is 
   assert.deepEqual(s.calls.filter((c) => c.tool === 'log').map((c) => c.datamodel), ['Server', 'Client']);
   assert.deepEqual(s.calls.find((c) => c.tool === 'wait_for_playtest').args, { target_studio_id: 'agent:copy1', label: 'run_playtest Game', wait_seconds: PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS });
   assert.ok(s.calls.filter((c) => c.tool === 'start_stop_play').every((c) => c.hasForward), 'start_stop_play gets a forward');
-  assert.deepEqual(s.sent.get('agent:copy1').names, ['Hud', 'Round']);
+  assert.deepEqual(s.sent.get('agent:copy1').names, ['Round'], 'the last request: the session\'s last suite');
   assert.deepEqual(s.closed, ['agent:copy1']);
   assert.ok(s.calls.find((c) => c.tool === 'inject').timeoutMs > 0, 'each luau call carries its own limit');
 
@@ -293,7 +295,7 @@ test('run_playtest: copies spreads suites, units on the first copy only, launche
   assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, MAX_COPIES);
   assert.equal(s.calls.filter((c) => c.tool === 'units').length, 1);
   assert.equal(s.calls.find((c) => c.tool === 'units').target, 'agent:copy1');
-  assert.deepEqual([...s.sent.values()].map((x) => x.names).flat().sort(), ['A', 'B', 'C', 'D']);
+  assert.deepEqual(s.calls.filter((c) => c.tool === 'request').map((c) => JSON.parse(/\[(=*)\[\n([\s\S]*?)\]\1\]/.exec(c.args.code)[2])).flat().sort(), ['A', 'B', 'C', 'D']);
   assert.equal(value.suites.passed, 4);
   assert.equal(s.closed.length, MAX_COPIES);
   // Every launch after the first waited out the gap, as a hold Decision.
@@ -310,11 +312,10 @@ test('run_playtest: failing cases make ok false and keep their lines; console er
     projects,
     studio: (kind, target) => {
       if (kind !== 'poll') return undefined;
-      const { id } = s.sent.get(target);
-      return JSON.stringify({ Id: id, Ok: true, Result: { Ok: false, Seconds: 2, Cases: [
-        { Suite: 'Round', Case: 'starts', Status: 'pass', Seconds: 1 },
-        { Suite: 'Hud', Case: 'shows timer', Status: 'fail', Seconds: 0.5, Side: 'Client', Message: 'expected 10\nstack line', Metrics: { Phase: 'Intermission' } },
-      ] } });
+      const { id, names: [name] } = s.sent.get(target);
+      return JSON.stringify({ Id: id, Ok: true, Result: name === 'Round'
+        ? { Ok: true, Seconds: 1, Cases: [{ Suite: 'Round', Case: 'starts', Status: 'pass', Seconds: 1 }] }
+        : { Ok: false, Seconds: 1, Cases: [{ Suite: 'Hud', Case: 'shows timer', Status: 'fail', Seconds: 0.5, Side: 'Client', Message: 'expected 10\nstack line', Metrics: { Phase: 'Intermission' } }] } });
     },
   });
   const { result, value } = await s.run({ project: 'Game' });
@@ -1158,7 +1159,7 @@ test('copies: n spreads suites only over slots free now; while anyone waits in l
   const plays = s.calls.filter((c) => c.tool === 'start_stop_play' && c.args.target_studio_id === behindTarget).map((c) => (c.args.is_start ? 'start' : 'stop'));
   assert.deepEqual(plays, ['start', 'stop', 'start', 'stop', 'start', 'stop']);
   const requested = s.calls.filter((c) => c.tool === 'request' && c.target === behindTarget).map((c) => JSON.parse(/\[(=*)\[\n([\s\S]*?)\]\1\]/.exec(c.args.code)[2]));
-  assert.deepEqual(requested, [['A', 'D'], ['B'], ['C']], 'the suites each of the 3 copies would have run, one session each');
+  assert.deepEqual(requested, [['A'], ['D'], ['B'], ['C']], 'the suites each of the 3 copies would have run, one session each (A and D together), one request per suite');
   assert.equal((await answer(full)).copies.length, 1);
   // Line empty and slots free: as many copies as asked.
   const t = setup({ projects });
@@ -1189,9 +1190,72 @@ test('a packed copy waits for its suites as long as the copies it stands for wou
   assert.deepEqual(a.copies.map((c) => c.target_studio_id), ['agent:copy4']);
   // Three Play sessions, each with the limit of the copy it stands for.
   const timeouts = s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS');
-  assert.deepEqual(timeouts.map((e) => [e.detail.suites, e.detail.suiteTimeoutMs]), [[['A'], PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS], [['B'], PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS], [['C'], PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS]]);
+  assert.deepEqual(timeouts.map((e) => [e.detail.suite, e.detail.suiteTimeoutMs]), [['A', PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS], ['B', PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS], ['C', PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS]]);
   assert.ok(a.copies[0].timing.suites >= 3 * PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS / 1000, `the sessions' times add up: ${a.copies[0].timing.suites} s`);
-  assert.deepEqual(a.suites.failures.map((f) => f.line), Array(3).fill(`FAIL (harness) > (run) (?s): no answer within ${PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS / 1000}s`));
+  assert.deepEqual(a.suites.failures.map((f) => f.line), ['A', 'B', 'C'].map((n) => `FAIL ${n} > (run) (?s): no answer within ${PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS / 1000}s`), 'each hung suite failed by name');
+});
+
+// run_5d159e76 (2026-12-08): a whole-game run packed into one copy gave each Play session about 60 suites and one
+// PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS for all of them; every session ran out and no suite there reported.
+test('a Play session of many suites sends one request per suite, each with its own limit: suites that together take far longer than the limit all report', async () => {
+  const names = ['A', 'B', 'C', 'D', 'E', 'F'];
+  const { projects } = oneProject(tmp(), { serverSuites: names, clientSuites: [] });
+  const LIMIT = PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS;
+  let t = Date.parse('2026-12-08T07:00:00Z');
+  const asked = new Map(); // target -> when its request was sent and how many suites it named
+  const s = setup({
+    projects, now: () => t,
+    // The game runs a request's suites one after another, each half the limit; a poll waits a quarter of it.
+    studio: (kind, target, code) => {
+      if (kind === 'request') { asked.set(target, { at: t, count: JSON.parse(/\[(=*)\[\n([\s\S]*?)\]\1\]/.exec(code)[2]).length }); return undefined; }
+      if (kind !== 'poll') return undefined;
+      t += LIMIT / 4;
+      const { at, count } = asked.get(target);
+      return t - at < count * LIMIT / 2 ? 'PENDING' : undefined;
+    },
+  });
+  const { value } = await s.run({ project: 'Game', unit: false });
+  assert.equal(value.ok, true, JSON.stringify(value.suites));
+  assert.equal(value.suites.passed, names.length, 'every suite reported');
+  assert.equal(s.calls.filter((c) => c.tool === 'request').length, names.length);
+  assert.equal(s.calls.filter((c) => c.tool === 'start_stop_play' && c.args.is_start).length, 1, 'all in one Play session');
+  assert.ok(value.copies[0].timing.suites > 2 * LIMIT / 1000, `the session took ${value.copies[0].timing.suites} s, longer than one limit`);
+  assert.ok(!s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS'), 'no suite ran out');
+});
+
+test('a suite that never answers fails by name; the ones before it keep their results, the ones after it in that Play session are named as not run and never sent', async () => {
+  const { projects } = oneProject(tmp(), { serverSuites: ['A', 'B', 'C', 'D'], clientSuites: [] });
+  let t = Date.parse('2026-12-08T07:00:00Z');
+  const s = setup({
+    projects, now: () => t,
+    studio: (kind, target) => {
+      if (kind !== 'poll' || s.sent.get(target).names[0] !== 'B') return undefined;
+      t += 60_000;
+      return 'PENDING';
+    },
+  });
+  const { value } = await s.run({ project: 'Game', unit: false });
+  assert.equal(value.ok, false);
+  assert.equal(value.suites.passed, 1, 'A');
+  const limit = PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS / 1000;
+  assert.deepEqual(value.suites.failures.map((f) => f.line), [
+    `FAIL B > (run) (?s): no answer within ${limit}s`,
+    `FAIL C > (not run) (?s): ${fill(PLAYTESTS_SCRIPTED_NOT_RUN_TEXT, { suite: 'B', seconds: limit })}`,
+    `FAIL D > (not run) (?s): ${fill(PLAYTESTS_SCRIPTED_NOT_RUN_TEXT, { suite: 'B', seconds: limit })}`,
+  ]);
+  assert.deepEqual(s.calls.filter((c) => c.tool === 'request').map((c) => JSON.parse(/\[(=*)\[\n([\s\S]*?)\]\1\]/.exec(c.args.code)[2])), [['A'], ['B']], 'nothing sent beside the hung suite');
+  const timeout = s.activity.list().find((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS');
+  assert.deepEqual(timeout.detail, { suite: 'B', suiteTimeoutMs: PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, notRun: ['C', 'D'] });
+  assert.match(timeout.summary, /B gave no answer within \d+ s; the 2 after it in this Play session are reported as not run$/);
+  assert.deepEqual(s.closed, ['agent:copy1'], 'Play stopped and the copy closed as usual');
+});
+
+test('mergeReports: one report stands; several become one with every case, the seconds added up, Ok only when all were', () => {
+  const one = { Ok: true, Seconds: 2, Cases: [{ Suite: 'A' }], Suites: ['A'] };
+  assert.equal(mergeReports([one]), one);
+  assert.deepEqual(mergeReports([one, { Ok: false, Seconds: 1.5, Cases: [{ Suite: 'B' }] }]), { Ok: false, Seconds: 3.5, Cases: [{ Suite: 'A' }, { Suite: 'B' }] });
+  assert.equal(mergeReports([one, one]).Ok, true);
+  assert.equal(mergeReports([]).Ok, false, 'nothing ran: not Ok');
 });
 
 test('the next scripted copy opens once the previous one is launched, not connected; the open gap still spaces them (PLAYTESTS_SCRIPTED_OPEN_CHAIN_UNTIL_LAUNCHED)', async () => {
@@ -2112,7 +2176,7 @@ test('a suite poll the play server fails with a transient error is tried again (
   const s = setup({ projects, studio: (kind) => (kind === 'poll' && ++polls <= 2 ? text(UNREACHABLE, true) : undefined) });
   const { value } = await s.run({ project: 'Game', unit: false });
   assert.equal(value.ok, true, JSON.stringify(value));
-  assert.equal(polls, 3, 'two hiccups, then the report');
+  assert.equal(polls, 4, "two hiccups, then the first suite's report; the second suite's first poll answers");
   const tries = s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES');
   assert.deepEqual(tries.map((e) => e.summary.replace(/^.*?: /, '')), [1, 2].map((n) => `the play server did not answer a suite poll (Network action ExecuteLuau.runCode sent to DMN_ID_PLAYSERVER failed - Target is not reachable (ExecuteLuau.runCode, DMN_ID_PLAYSERVER). No OnInvoke handler responded for this action. Sender: DMN_ID_STANDALONE.); trying again in ${PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS / 1000} s (${n} of at most ${PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES})`));
   assert.equal(s.sleeps.filter((ms) => ms === PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS).length, 2);
@@ -2124,14 +2188,15 @@ test('a play server that stays unreachable fails the suites after PLAYTESTS_SCRI
   const s = setup({ projects, studio: (kind) => (kind === 'poll' ? (polls++, text(UNREACHABLE, true)) : undefined) });
   const { value } = await s.run({ project: 'Game', unit: false });
   assert.equal(value.ok, false);
-  assert.equal(polls, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES + 1);
-  assert.match(value.suites.failures[0].line, /^FAIL \(harness\) > \(run\) .*Target is not reachable/);
+  assert.equal(polls, 2 * (PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES + 1), 'each of the 2 suites, tried that often');
+  assert.deepEqual(value.suites.failures.map((f) => f.line.replace(/ \(\?s\).*/, '')), ['FAIL Hud > (run)', 'FAIL Round > (run)']);
+  assert.match(value.suites.failures[0].line, /Target is not reachable/);
 
   let other = 0;
   const t = setup({ projects, studio: (kind) => (kind === 'poll' ? (other++, text('Server.PlayTest:12: attempt to index nil', true)) : undefined) });
   const r = (await t.run({ project: 'Game', unit: false })).value;
   assert.equal(r.ok, false);
-  assert.equal(other, 1, 'not a transient error: no retry');
+  assert.equal(other, 2, 'not a transient error: no retry (one poll for each of the 2 suites)');
   assert.ok(!t.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES'));
 });
 

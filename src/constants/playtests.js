@@ -324,7 +324,7 @@ export const PLAYTESTS_SCRIPTED_DEFAULT_COPIES = 1;
  * waits in line for a copy, all of a game's suites go into one copy; otherwise into no more copies than the scripted
  * slots free (warm copies of other games count as free: they give way). A copy standing in for several runs the
  * suites each of them would have run in a fresh Play session of its own (started, then stopped, one after another,
- * each with its own PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS), so suites kept apart by copies stay apart; the answer says
+ * each suite with its own PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS), so suites kept apart by copies stay apart; the answer says
  * packed: true and PLAYTESTS_SCRIPTED_PACKED_TEXT. false: always the copies asked for.
  *
  * Why: every extra copy costs about 100 s to open and boot (playtest-runs.json, 2026-12-06: 13 of 60 games split over
@@ -1312,15 +1312,28 @@ export const PLAYTESTS_QUEUE_ENFORCED = false;
 export const PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS = 120000;
 
 /**
- * Suite run time limit (ms).
+ * Suite run time limit (ms): each suite's own, from its request to its answer (a Play session sends its suites one
+ * request each, playSuites); a multi-client test (one suite) gets it for its suite too.
  *
- * Why: One copy's whole suite run must end even if a test hangs.
- * Same for everyone: a hung suite must end, and 10 min suits every suite.
+ * Why: A hung suite must end; 10 min suits every suite. It used to cover a whole Play session, so a packed or
+ * whole-game session of about 60 suites (9,250 s of Jungle Base's suites over 3 sessions, run_5d159e76, 2026-12-08)
+ * ran out with no suite reported.
+ * Same for everyone.
  * v2: lib/scripted-playtests.js:32,375
  * Applies to: run_playtest
  * Was the rule playtests.scripted.suiteTimeoutMs (a setting until 2026-12-04).
  */
 export const PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS = 600000;
+
+/**
+ * What a suite after a hung one in the same Play session says (PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS); {suite} is the
+ * hung one, {seconds} its limit.
+ *
+ * Why: The hung suite may still be running in the game, and suites sent beside it could pass or fail because of it;
+ * so the rest are named, not sent, and the run still answers for every suite.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_NOT_RUN_TEXT = 'not run: {suite} gave no answer within {seconds}s and may still be running in this Play session; run this suite again on its own';
 
 /**
  * Release-check folder in the gateway's data folder, used while playtests.scripted.reportDir is empty.
@@ -1394,7 +1407,7 @@ export const PLAYTESTS_SCRIPTED_READY_POLL_SECONDS = 0.25;
 /**
  * How long one result poll waits inside Studio for the harness's Response (s).
  *
- * Why: Each poll is one execute_luau call that loops in the game this long before answering PENDING; the whole run is bounded by PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS.
+ * Why: Each poll is one execute_luau call that loops in the game this long before answering PENDING; each suite's wait is bounded by PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS.
  * v2: lib/scripted-playtests.js:182 (pollLuau deadline os.clock() + 20)
  * Applies to: run_playtest
  */
