@@ -52,7 +52,7 @@ export function scopeParts(slot, allSlots) {
   const lacksGrant = new Set(hasKey ? (slot.grantMissing ?? []).map((m) => `${m.name}:${m.operation}`) : []);
   const base = raw.filter((n) => n.for !== 'grant' && !n.grant).map((n) => {
     const t = `${n.name}:${n.operation}`;
-    return { t, w: `${scopeWord(n.name)} ${n.operation}`, miss: lacks.has(t), tip: lacks.has(t) ? `${slot.keyLabel || 'This key'} lacks ${t}` : undefined };
+    return { t, w: `${scopeWord(n.name)} ${String(n.operation).replace(/-/g, ' ')}`, miss: lacks.has(t), tip: lacks.has(t) ? `${slot.keyLabel || 'This key'} lacks ${t}` : undefined };
   });
   const grantItems = [
     ...raw.filter((n) => n.for === 'grant' || n.grant),
@@ -65,7 +65,7 @@ export function scopeParts(slot, allSlots) {
     if (seen.has(label)) continue;
     seen.add(label);
     const miss = lacksGrant.has(label);
-    grant.push({ t: `${label} (to grant game use)`, w: `${scopeWord(g.name)} ${g.operation} (to let games use them)`, miss, tip: miss ? `${slot.keyLabel || 'This key'} uploads, but can't give games use of them` : undefined });
+    grant.push({ t: `${label} (to grant game use)`, w: `${scopeWord(g.name)} ${String(g.operation).replace(/-/g, ' ')} (to let games use them)`, miss, tip: miss ? `${slot.keyLabel || 'This key'} uploads, but can't give games use of them` : undefined });
   }
   const hasSeparatePublish = (allSlots ?? []).some((s) => s.use === 'publish');
   const prefix = slot.use === 'place' && !hasSeparatePublish ? [{ t: 'download + publish', miss: false }] : [];
