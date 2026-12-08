@@ -64,7 +64,7 @@ function render(svg, size, out) {
   // Chrome's window can't be narrower than about 500 px, so the page is shot large and cropped to size below.
   const shot = path.join(work, 'shot.png');
   execFileSync(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars', `--user-data-dir=${profile}`, '--force-device-scale-factor=1',
-    '--default-background-color=00000000', `--window-size=${Math.max(size, 600)},${Math.max(size, 600)}`, `--screenshot=${shot}`, `file:///${page.replace(/\\/g, '/')}`], { stdio: 'ignore', timeout: 60_000 });
+    '--default-background-color=00000000', `--window-size=${Math.max(size, 600)},${Math.max(size, 600)}`, `--screenshot=${shot}`, `file:///${page.replace(/\\/g, '/')}`], { stdio: 'ignore', windowsHide: true, timeout: 60_000 });
   fs.writeFileSync(out, cropPng(fs.readFileSync(shot), size));
 }
 

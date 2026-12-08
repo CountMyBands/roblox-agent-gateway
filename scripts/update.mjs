@@ -248,7 +248,7 @@ const buildInfo = packFlags.length ? ` -- ${packFlags.map((flag) => `"${flag}"`)
 say(`packing${commit ? ` ${commit.slice(0, 7)}${dirty ? " with uncommitted changes" : ""}` : ""}${releaseVersion ? ` as ${releaseVersion}` : ""}...`);
 try { fs.rmSync(NEXT_OUT, { recursive: true, force: true }); }
 catch (error) { console.error(`[update] ${heldMessage(NEXT_OUT, error.code)} The running app was not touched.`); process.exit(1); }
-const pack = spawnSync(`npm run pack${buildInfo}`, { cwd: packRoot, stdio: "inherit", shell: true, env: cleanEnv() });
+const pack = spawnSync(`npm run pack${buildInfo}`, { cwd: packRoot, stdio: "inherit", shell: true, windowsHide: true, env: cleanEnv() });
 // The clean copy's junction goes first, so removing the copy can never reach the checkout's node_modules.
 if (packRoot !== ROOT) { fs.rmSync(path.join(packRoot, "node_modules")); fs.rmSync(packRoot, { recursive: true, force: true }); }
 if (pack.status !== 0 || !fs.existsSync(path.join(NEXT, EXE_NAME))) {

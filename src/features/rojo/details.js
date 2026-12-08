@@ -86,7 +86,8 @@ export function revealCommand(os, folder) {
 export async function revealOnThisPc(os, folder) {
   if (!fs.existsSync(folder)) throw new Error(`the folder ${folder} is not there`);
   const [command, args] = revealCommand(os, folder);
-  const child = spawn(command, args, { detached: true, stdio: 'ignore' });
+  // Explorer / Finder is the window the user asked for: windowsHide false on purpose (true would start it hidden).
+  const child = spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: false });
   child.on('error', () => { /* nothing to report: the dashboard already said it asked */ });
   child.unref();
 }

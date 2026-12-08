@@ -132,6 +132,9 @@ button, input, select { font: inherit; color: inherit; }
 }
 .triage-row:hover, .triage-row:focus-visible { background: var(--raised); }
 .triage-row .t-txt { overflow: hidden; text-overflow: ellipsis; }
+.triage-row .t-ic { display: inline-flex; flex: none; color: var(--warning); }
+.triage-row .t-ic.crit { color: var(--critical); }
+.triage-row .t-ic svg { width: 14px; height: 14px; }
 .triage-row .t-sub { margin-left: auto; padding-left: 12px; color: var(--muted); font-size: 11.5px; flex: none; }
 .kbd {
   display: inline-flex; align-items: center; height: 18px; padding: 0 5px;

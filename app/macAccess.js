@@ -242,7 +242,7 @@ export function createMacAccess({ electron, dataDir, run, spawn, log = () => {},
       const tool = toolPath('rag-mac-control');
       if (!fs.existsSync(tool)) return;
       const started = Date.now();
-      child = spawn(tool, ['keep-back'], { stdio: ['pipe', 'pipe', 'pipe'] });
+      child = spawn(tool, ['keep-back'], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
       child.stdin.on('error', () => {});
       let buffered = '';
       child.stdout.on('data', (/** @type {Buffer} */ chunk) => {
