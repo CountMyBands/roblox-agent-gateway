@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url';
 import { signatureStatus } from './macSigning.js';
 import { APP_ID } from '../src/constants/app.js';
 import {
-  FOCUS_GUARD_ENABLED, FOCUS_GUARD_RESTART_MAX_MS, FOCUS_GUARD_RESTART_MIN_MS, FOCUS_GUARD_STEADY_MS, MAC_PERMISSIONS_ACCESSIBILITY_PANE,
+  FOCUS_GUARD_RESTART_MAX_MS, FOCUS_GUARD_RESTART_MIN_MS, FOCUS_GUARD_STEADY_MS, MAC_PERMISSIONS_ACCESSIBILITY_PANE,
   MAC_PERMISSIONS_CHECK_TIMEOUT_MS, MAC_PERMISSIONS_HELPER_TIMEOUT_MS, MAC_PERMISSIONS_PROMPT_AT_START, MAC_PERMISSIONS_REFRESH_MS,
   MAC_PERMISSIONS_REQUEST_TIMEOUT_MS, MAC_PERMISSIONS_SCREEN_RECORDING_PANE, MAC_PERMISSIONS_WINDOW_HEIGHT, MAC_PERMISSIONS_WINDOW_WIDTH,
   SCREENSHOTS_JPEG_MAX_SIDE_PX, SCREENSHOTS_JPEG_QUALITY, SCREENSHOTS_PNG_MAX_MB, SCREENSHOTS_VIA_APP_ONLY,
@@ -229,16 +229,17 @@ export function createMacAccess({ electron, dataDir, run, spawn, log = () => {},
 
   // ---------------------------------------------------------- focus guard
 
-  // rag-mac-control keep-back, for as long as the app runs (FOCUS_GUARD_ENABLED): test copies open in the background,
+  // rag-mac-control keep-back, for as long as the app runs and capture.focusGuard is on for this Mac (setFocusGuard): test copies open in the background,
   // and when one takes the front by itself (starting or stopping play does), the person's app gets it back. It exits
   // when its stdin closes, so it never outlives the app. A guard that stops is restarted after
   // FOCUS_GUARD_RESTART_MIN_MS, doubling to FOCUS_GUARD_RESTART_MAX_MS; one that ran FOCUS_GUARD_STEADY_MS starts over.
   const focusGuard = (() => {
     /** @type {*} */ let child = null;
     let stopped = false;
+    let wanted = true;
     let failures = 0;
     function start() {
-      if (stopped || child || !FOCUS_GUARD_ENABLED) return;
+      if (stopped || child || !wanted) return;
       const tool = toolPath('rag-mac-control');
       if (!fs.existsSync(tool)) return;
       const started = Date.now();
@@ -267,7 +268,17 @@ export function createMacAccess({ electron, dataDir, run, spawn, log = () => {},
       child.once('error', (/** @type {Error} */ e) => { log(`focus guard did not start: ${e.message}`); again(); });
       child.once('exit', again);
     }
-    return { start, stop() { stopped = true; child?.kill(); } };
+    /** capture.focusGuard: on starts it, off stops it (an exit while off is not restarted). @param {boolean} on */
+    function set(on) {
+      if (on === wanted) return;
+      wanted = on;
+      log(`focus guard ${on ? 'on' : 'off'} (capture.focusGuard)`);
+      if (on) { failures = 0; start(); return; }
+      const running = child;
+      child = null;
+      running?.kill();
+    }
+    return { start, set, stop() { stopped = true; child?.kill(); } };
   })();
   focusGuard.start();
   app.once('will-quit', () => focusGuard.stop());
@@ -284,6 +295,8 @@ export function createMacAccess({ electron, dataDir, run, spawn, log = () => {},
   registerIpc();
   return {
     methods, status, request, showPermissions, checkAtStart, capture,
+    /** capture.focusGuard for this Mac, from the app shell. @param {boolean} on */
+    setFocusGuard: (on) => focusGuard.set(on),
     get lastStatus() { return lastStatus; },
     /** @param {(s: *) => void} listener */
     onStatus(listener) { listeners.add(listener); return () => listeners.delete(listener); },

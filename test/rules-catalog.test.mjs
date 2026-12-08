@@ -51,7 +51,7 @@ test('settings that only exist on a machine have no global value', () => {
   const r = createRegistry();
   const machineOnly = r.list().filter((x) => !x.scopes.includes('global')).map((x) => x.id).sort();
   assert.deepEqual(machineOnly, [
-    'app.launchAtLogin', 'devices.canApprove', 'machines.enabled', 'machines.id', 'machines.label', 'machines.os',
+    'app.launchAtLogin', 'capture.focusGuard', 'devices.canApprove', 'machines.enabled', 'machines.id', 'machines.label', 'machines.os',
     'playtests.allowed', 'rojo.mayHost', 'rojo.maySync', 'rojo.picker.folders', 'testCopies.maxPerMachine',
   ]);
   assert.throws(() => r.useValues({ global: { 'machines.label': 'PC' } }), /per global/);
@@ -80,8 +80,10 @@ test('counts by level and group; settings a person can change stay few', (t) => 
   // setup; everything a person would set differently is a setting). 41 since where a machine's game repos
   // live (the Rojo picker's folders) became a setting per machine. 42 since each machine's "Machine id"
   // (Alex, 2026-12-07: "Machine ids must be changeable … The id field: it can be edited"). 44 since
-  // "Sync order" and "Save the synced Studio first" (what was a hub-only rule in code is a setting).
-  assert.ok(list.length <= 44, `${list.length} rules: make values everyone shares constants in src/constants/ instead of adding settings`);
+  // "Sync order" and "Save the synced Studio first" (what was a hub-only rule in code is a setting). 50 since the
+  // stuck-Studio and stale-link restarts, the three notifications and the Mac focus guard became settings again
+  // (2026-12-07: a person may want any of them off; nothing fixed for one setup).
+  assert.ok(list.length <= 50, `${list.length} rules: make values everyone shares constants in src/constants/ instead of adding settings`);
 });
 
 test('no catalog rule is fixed: values nobody can change live in src/constants/, not in the app', () => {

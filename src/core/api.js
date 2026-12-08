@@ -94,7 +94,8 @@ export function signInShown(linkState, s) {
 }
 
 export function apiRouter({ rules, store, settings: given = null, activity, router, auth, leases, features, info, onRulesChanged, adding, devices, desktop = /** @type {(() => *)|null} */ (null), releases = /** @type {import('../../app/releases.js').Releases|null} */ (null) }) {
-  const settings = given ?? createSettings({ rules, store, activity, machines: () => [...router.backends.keys()], onRulesChanged: onRulesChanged ?? null, registry: () => adding?.registry ?? null, machineOf: (m) => router.backends.get(m)?.machine ?? null });
+  const settings = given ?? createSettings({ rules, store, activity, machines: () => [...router.backends.keys()], onRulesChanged: onRulesChanged ?? null, registry: () => adding?.registry ?? null, machineOf: (m) => router.backends.get(m)?.machine ?? null,
+    osOf: (m) => { const b = router.backends.get(m); return b ? osOf(b.machine, rules, b.remote) : null; } });
   const api = express.Router();
   const { studios, playtests, signIn, testCopies, uploads, rojo, scripted } = features;
 
@@ -375,7 +376,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
         studioAccount: signIn.studioMcp?.summaryOf(b.id) ?? null,
         // Red alerts for this machine (Devices and the topbar): Studio's MCP server off, copies not connecting.
         alerts: machineAlerts(b.id),
-        // MACHINES_STALE_LINK_RESTART: its Studio updated under its link, which restarts by itself when its runs end
+        // machines.staleLinkRestart: its Studio updated under its link, which restarts by itself when its runs end
         // (a grey note: {card, word, rest, since, waitingFor}), or null.
         linkRefresh: b.state === 'connected' ? features.staleLinks?.noteOf?.(b.id) ?? null : null,
         // Its worst problem and the fix (features/deviceHealth): {reason, text, fix, since, also}, or null.

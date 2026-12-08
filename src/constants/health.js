@@ -508,17 +508,6 @@ export const HEALTH_PLACES_PROBLEM_MAX_CHARS = 500;
  */
 export const HEALTH_LONG_CALL_TIMEOUT_MS = 600000;
 
-/**
- * Restart a machine when all its Studios are stuck.
- *
- * Why: When every Studio on a machine stops answering, its MCP server is likely what is wedged; a restart ends its playtests.
- * Same for everyone: when every Studio on a machine hangs, its MCP server is wedged and a restart is the fix.
- * v2: server.js:1645-1660 (restartIfAllStuck), 777
- * Learned from: 72de798
- * Was the rule health.restartWhenAllStuck (a setting until 2026-12-04).
- */
-export const HEALTH_RESTART_WHEN_ALL_STUCK = true;
-
 // ------------------------------------------- added with the v3 wiring pass
 
 /**

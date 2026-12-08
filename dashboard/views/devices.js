@@ -357,7 +357,7 @@ export function machineProblems(m, now = Date.now()) {
   for (const it of machineIssues(m)) {
     out.push({ key: it.key, level: problemOf(it.key).level, line: NEEDS_LINE[it.key] ?? it.title, button: it.fix === 'restart' ? null : it.fix ?? (it.key === 'studioMcpOff' || it.key === 'mcpOff' ? 'turnOnMcp' : null), since: it.since, tech: [it.line, ...it.tech].filter((t) => t && t !== NEEDS_LINE[it.key]) });
   }
-  // MACHINES_STALE_LINK_RESTART: Studio updated under its link, which restarts by itself once its runs end.
+  // machines.staleLinkRestart: Studio updated under its link, which restarts by itself once its runs end.
   if (m.linkRefresh) out.push({ key: 'linkRefresh', level: problemOf('linkRefresh').level, line: m.linkRefresh.card || 'Restarts after runs', button: null, since: m.linkRefresh.since ?? null, tech: [m.linkRefresh.waitingFor?.length ? `Waiting for: ${m.linkRefresh.waitingFor.join('; ')}` : ''].filter(Boolean) });
   // A sleeping display is never shown (the user 2026-12-07: "remove the display sleep warning"): test copies quietly go
   // to other machines meanwhile (MACHINES_DISPLAY_ASLEEP_SKIPS), and the machine looks normal.
@@ -409,7 +409,7 @@ function machineStateWords(m, { studios, copies, rojo, hidden = 0, hub, now }) {
   }
   // Fine: the card's own lists say what is open, so no counts here; the Test copies box says "N of max" itself.
   void studios; void copies;
-  // MACHINES_STALE_LINK_RESTART: Studio updated under the link, which restarts by itself; nothing is waiting on the user.
+  // machines.staleLinkRestart: Studio updated under the link, which restarts by itself; nothing is waiting on the user.
   if (m.linkRefresh) return { error: null, sub: `${m.linkRefresh.card || 'Restarts after runs'}${more}`, offline: false };
   // SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO: the last Studio there closed on its login dialog; nothing is waiting on the user.
   // SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO with no Studio open: nothing to do, so the card stays plain (its panel lists it as a fact).

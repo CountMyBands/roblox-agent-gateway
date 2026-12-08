@@ -522,20 +522,6 @@ export const IMAGES_SAVE_ALL = true;
 export const IMAGES_SAVE_IMAGE_ALLOWED_FOLDERS = null;
 
 /**
- * Give the front window back on Macs.
- *
- * Why: When a test copy's Studio takes the front by itself, the Mac app hands it back to what the person was using.
- * Same for everyone: a test copy must never keep the front window from the person on a Mac.
- * v2: electron/mac-access.cjs:203-249 (rag-mac-control keep-back for the app's lifetime); lib/recorder/mac-control.swift:103-112
- * Learned from: 9b94652
- * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
- * Setup-specific: this is one person's own setup; give it a neutral value before strangers install.
- * Applies to: open_test_copy, start_stop_play
- * Was the rule focusGuard.enabled (a setting until 2026-12-04).
- */
-export const FOCUS_GUARD_ENABLED = true;
-
-/**
  * Show the permissions window at start until granted.
  *
  * Why: Screenshots need Screen Recording and the focus guard needs Accessibility; the window comes forward until both are on.

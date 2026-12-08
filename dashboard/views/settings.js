@@ -49,6 +49,8 @@ export const PAGES = {
       { title: 'Playtests', rows: ['playtests.order', 'testCopies.saveSyncHolder'] },
       { title: 'Tools', rows: ['@tools'] },
       { title: 'Studio timings', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs'] },
+      { title: 'When Studio gets stuck', rows: ['health.restartWhenAllStuck', 'machines.staleLinkRestart'] },
+      { title: 'Notifications', rows: ['app.notify.approval', 'app.notify.signIn', 'app.notify.updating'] },
     ],
   },
 };
@@ -123,10 +125,12 @@ export function approvalLists(R) {
 export const MACHINE_SECTIONS = [
   { title: 'Connection', rows: ['machines.label', 'machines.id', '@reach', 'machines.enabled', 'app.launchAtLogin'] },
   { title: 'Permissions', rows: ['devices.canApprove'] },
-  { title: 'Playtests', rows: ['playtests.allowed', 'testCopies.maxPerMachine'] },
+  { title: 'Playtests', rows: ['playtests.allowed', 'testCopies.maxPerMachine', 'capture.focusGuard'] },
   { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync', 'rojo.picker.folders'] },
   { title: 'Tools', rows: ['@tools'] },
   { title: 'Studio timings', note: 'Grey = same as All machines', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs'] },
+  { title: 'When Studio gets stuck', note: 'Grey = same as All machines', rows: ['health.restartWhenAllStuck', 'machines.staleLinkRestart'] },
+  { title: 'Notifications', note: 'Grey = same as All machines', rows: ['app.notify.approval', 'app.notify.signIn', 'app.notify.updating'] },
 ];
 /**
  * Rules kept in the catalog but not shown until something reads them, each
@@ -141,6 +145,11 @@ export const NOT_SHOWN_YET = new Map([
 /** Rows the hub's own page leaves out: the hub is always on and always approves. */
 const NOT_ON_HUB = new Set(['machines.enabled', 'devices.canApprove']);
 
+/** Rows only a machine of this OS shows (its OS as the hub knows it; unknown shows them). */
+const ONLY_ON_OS = new Map([['capture.focusGuard', 'mac']]);
+/** @param {{os?: string|null, osDetected?: string|null}} m @param {string} id */
+const wrongOs = (m, id) => { const want = ONLY_ON_OS.get(id); const os = m.osDetected ?? null; return Boolean(want && os && os !== want); };
+
 /** The one line under a rule's name (the full `why` is on hover). A rule without one shows its `why`. */
 const LINE = {
   'machines.hub': 'Where the gateway runs, and where edits and Rojo happen.',
@@ -154,6 +163,12 @@ const LINE = {
   'screening.engine': 'The AI that judges each image, on your own login.',
   'screening.fallbackEngine': 'Used when the first one has no usage left.',
   'playtests.scripted.reportDir': 'Where release-check reports go.',
+  'health.restartWhenAllStuck': 'Restarts its link. Ends the playtests running there.',
+  'machines.staleLinkRestart': 'Once nothing runs there. Off: someone restarts it.',
+  'app.notify.approval': 'An upload is waiting for you.',
+  'app.notify.signIn': 'Studio on a machine signed out.',
+  'app.notify.updating': 'The app restarts to install.',
+  'capture.focusGuard': 'Hands the front window back to you.',
   'screening.effort': 'Higher is slower and more thorough.',
   'studio.launch.gapMs': 'Two starting together can sign Roblox out.',
   'playtests.warmupSeconds': 'Lets a new window finish loading before Play.',
@@ -548,7 +563,7 @@ export async function mount(ctx) {
 
   const rules = () => new Map((cache.settings?.rules ?? []).map((r) => [r.id, r]));
   const hubId = () => cache.status?.hub ?? cache.map?.hub ?? null;
-  /** @returns {{id: string, name: string, hub: boolean, os: string, reach: string, state: string, enabled: boolean, connectedAt: string|null}[]} */
+  /** @returns {{id: string, name: string, hub: boolean, os: string, osDetected: string|null, reach: string, state: string, enabled: boolean, connectedAt: string|null}[]} */
   function machines() {
     const R = rules();
     return (cache.settings?.machines ?? []).map((id) => {
@@ -563,6 +578,7 @@ export async function mount(ctx) {
         signedOut: mm ? mm.signIn === 'signed_out' : s?.signIn === 'signed_out' || s?.robloxAuth === 'signed_out' || Boolean(s?.signedOut),
         reason: mm?.reason ?? null, reasonSince: mm?.reasonSince ?? null,
         enabled: R.get('machines.enabled')?.machines?.[id]?.value !== false, connectedAt: s?.connectedAt ?? null,
+        osDetected: cache.settings?.os?.[id] ?? null,
       };
     });
   }
@@ -1022,7 +1038,7 @@ export async function mount(ctx) {
     }
     for (const s of MACHINE_SECTIONS) {
       if (s.rows[0] === '@tools') { out.push(toolsSection('machine', m)); continue; }
-      const rows = s.rows.filter((id) => !(m.hub && NOT_ON_HUB.has(id))).map((id) => (id === '@reach' ? reachRow(m) : R.get(id) ? ruleRow(R.get(id), 'machine', m) : null));
+      const rows = s.rows.filter((id) => !(m.hub && NOT_ON_HUB.has(id)) && !wrongOs(m, id)).map((id) => (id === '@reach' ? reachRow(m) : R.get(id) ? ruleRow(R.get(id), 'machine', m) : null));
       out.push(section(s.title, s.note, rows, s.title === 'Connection' ? { right: h('div', { class: 'set-sec-r' }, state) } : {}));
     }
     if (placed.otherMachine.length) out.push(section('Other', null, placed.otherMachine.map((id) => ruleRow(R.get(id), 'machine', m))));
@@ -1062,7 +1078,7 @@ export async function mount(ctx) {
       out.push(section(p.title, null, rows));
     }
     for (const m of machines()) {
-      const rows = MACHINE_SECTIONS.flatMap((s) => s.rows).filter((id) => !id.startsWith('@') && !(m.hub && NOT_ON_HUB.has(id)) && !R.get(id)?.scopes.includes('global') && hit(id)).map((id) => ruleRow(R.get(id), 'machine', m));
+      const rows = MACHINE_SECTIONS.flatMap((s) => s.rows).filter((id) => !id.startsWith('@') && !(m.hub && NOT_ON_HUB.has(id)) && !wrongOs(m, id) && !R.get(id)?.scopes.includes('global') && hit(id)).map((id) => ruleRow(R.get(id), 'machine', m));
       out.push(section(`Machines · ${m.name}`, null, rows));
     }
     const any = out.filter(Boolean);

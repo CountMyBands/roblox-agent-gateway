@@ -21,7 +21,7 @@ test('each kind of call gets the time limit its rule sets, and a timed-out call 
   const g = await startGateway([
     mockMachine('pc', {
       // gamma stays responsive, so the machine never has every Studio quarantined
-      // (the studios feature's breaker would restart it: HEALTH_RESTART_WHEN_ALL_STUCK).
+      // (the studios feature's breaker would restart it: health.restartWhenAllStuck).
       MOCK_STUDIOS: '[{"id":"alpha","name":"Alpha"},{"id":"stuck","name":"Stuck","stuck":true},{"id":"gamma","name":"Gamma"}]',
       MOCK_DELAY_TOOLS: '{"start_stop_play":4000}',
     }),
