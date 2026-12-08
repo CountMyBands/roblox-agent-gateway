@@ -23,7 +23,6 @@ import { luauString } from '../luau.js';
 import {
   ROJO_GATEWAY_PLUGIN_AUTO_ACCEPT_PLACE_PROJECT, ROJO_GATEWAY_PLUGIN_AUTOMATION_VERSION, ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_FOLDER,
   ROJO_GATEWAY_PLUGIN_NAME, ROJO_GATEWAY_PLUGIN_REPORT_SECONDS, ROJO_GATEWAY_PLUGIN_VERSION, ROJO_PLUGIN_SECRET_HEADER,
-  ROJO_PLUGIN_SECRET_QUERY,
 } from '../../../constants/rojo.js';
 
 /** This folder: the vendored plugin source and its project file. */
@@ -70,7 +69,6 @@ const BUILD_ID_CHARS = 16; // not-a-rule: enough of the hash to tell two builds 
 /** The GatewayConfig values the gateway's constants set (the same on every machine), as Luau literals. */
 const fixedConfig = () => ({
   SECRET_HEADER: luauString(ROJO_PLUGIN_SECRET_HEADER),
-  SECRET_QUERY: luauString(ROJO_PLUGIN_SECRET_QUERY),
   VERSION: String(ROJO_GATEWAY_PLUGIN_VERSION),
   FOLDER: luauString(ROJO_GATEWAY_PLUGIN_FOLDER),
   NAME: luauString(ROJO_GATEWAY_PLUGIN_NAME),
@@ -101,14 +99,13 @@ export function configSource({ port, machine, secret, build = '' }, { swap = fal
   // An install always writes a secret; only the code a running plugin swaps in has none (it keeps its own).
   if (typeof secret !== 'string' || !(swap ? /^$/ : /^[0-9a-f]+$/).test(secret)) throw new Error(swap ? 'swapped-in code carries no secret' : 'the plugin secret must be hex text');
   if (typeof build !== 'string' || !/^[0-9a-f]*$/.test(build)) throw new Error('the build id must be hex text');
-  const { SECRET_HEADER, SECRET_QUERY, VERSION, ...rest } = fixedConfig();
+  const { SECRET_HEADER, VERSION, ...rest } = fixedConfig();
   // Same order as src/GatewayConfig.lua.
   const values = {
     PORT: String(p),
     MACHINE: luauString(machine),
     SECRET: luauString(secret),
     SECRET_HEADER,
-    SECRET_QUERY,
     VERSION,
     BUILD: luauString(build),
     ...rest,

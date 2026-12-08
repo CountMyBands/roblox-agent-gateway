@@ -107047,9 +107047,7 @@ function ApiContext:connectWebSocket(packetHandlers)
 	local url = ("%s/api/socket/%s"):format(self.__baseUrl, self.__messageCursor)
 	-- Convert HTTP/HTTPS URL to WS/WSS
 	url = url:gsub("^http://", "ws://"):gsub("^https://", "wss://")
-	-- The gateway's machine secret in the URL too (GatewayAuth.url), in case Studio drops the header below.
-	url = GatewayAuth.url(url)
-	-- The gateway's machine secret, as on every HTTP request (GatewayAuth). Studio refuses
+	-- The gateway's machine secret, as on every HTTP request (GatewayAuth), never in the URL. Studio refuses
 	-- an empty Headers table ("Headers should be a table"), so none is passed without a secret.
 	local headers = GatewayAuth.headers()
 
@@ -107580,6 +107578,12 @@ end
 -- (PluginHost.failed), and the gateway asks for a restart instead.
 function App:swapPlugin(build: string)
 	if self.swapping or self.gatewayBusy or PluginHost.loader() == nil or PluginHost.failed() == build then
+		return
+	end
+	-- The build that runs already: swapping it in again changes nothing, and every swap loads a whole new copy of
+	-- the plugin that Studio keeps until it closes. Told so on every report (a gateway that kept asking, 2026-12-08),
+	-- a window swapped hundreds of times until the plugin ran out of memory and could no longer sync.
+	if PluginHost.build() == build then
 		return
 	end
 	local status = self.state.appStatus
@@ -118047,6 +118051,10 @@ return Gateway
 	to the Rojo server address the gateway hands out (the Http package and
 	ApiContext's WebSocket both call headers()). The gateway answers only
 	requests that carry a valid one, and knows the machine from it.
+
+	Never in a URL: Studio writes a failed request's URL to its log. Studio's
+	WebSocket client sends custom headers on Windows and Mac (checked
+	2026-12-08 against a probe server), so the WebSocket needs no URL copy.
 ]]
 
 local GatewayConfig = require(script.Parent.GatewayConfig)
@@ -118065,19 +118073,6 @@ function GatewayAuth.headers(extra: { [string]: string }?): { [string]: string }
 		headers[GatewayConfig.SECRET_HEADER] = GatewayConfig.SECRET
 	end
 	return headers
-end
-
--- A URL with the machine secret added as GatewayConfig.SECRET_QUERY (the
--- gateway's ROJO_PLUGIN_SECRET_QUERY). Only for the live-sync WebSocket, which
--- sends it as well as the header in case Studio's WebSocket client drops
--- custom headers; the gateway's relay strips it before Rojo sees the request.
--- The secret is hex, so it needs no escaping.
-function GatewayAuth.url(url: string): string
-	if GatewayConfig.SECRET == "" or GatewayConfig.SECRET_QUERY == nil then
-		return url
-	end
-	local joiner = if string.find(url, "?", 1, true) then "&" else "?"
-	return url .. joiner .. GatewayConfig.SECRET_QUERY .. "=" .. GatewayConfig.SECRET
 end
 
 return GatewayAuth
@@ -118102,7 +118097,6 @@ return {
 	MACHINE = "",
 	SECRET = "",
 	SECRET_HEADER = "x-rag-plugin-secret",
-	SECRET_QUERY = "rag_plugin_secret",
 	VERSION = 3,
 	BUILD = "",
 	FOLDER = "RobloxAgentGateway",
@@ -119653,6 +119647,12 @@ end
 function PluginHost.loader(): number?
 	local host = PluginHost.host
 	return if host and host.swap then host.loader else nil
+end
+
+-- The build running now (the installed one, or the last swapped in), or nil without a loader.
+function PluginHost.build(): string?
+	local host = PluginHost.host
+	return if host and host.build then host.build() else nil
 end
 
 -- The build this window could not swap in, or nil.

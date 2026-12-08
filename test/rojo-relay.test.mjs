@@ -21,7 +21,7 @@ import { createRojoWorld } from '../src/features/rojo/fakes.js';
 import { createRelay } from '../src/features/rojo/relay.js';
 import { createRojoForwards } from '../src/devices/rojoForward.js';
 import { makeSelfSignedCert } from '../src/tls/hubCert.js';
-import { ROJO_PLUGIN_SECRET_HEADER, ROJO_PLUGIN_SECRET_QUERY } from '../src/constants/rojo.js';
+import { ROJO_PLUGIN_SECRET_HEADER } from '../src/constants/rojo.js';
 import { configSource } from '../src/features/rojo/plugin/model.js';
 
 const LAN_IP = '192.168.1.20';
@@ -237,7 +237,7 @@ test('a LAN relay with no certificate does not start: the LAN is never served un
   assert.equal(r.address(), null, 'nothing listens');
 });
 
-test('the secret in the URL (ROJO_PLUGIN_SECRET_QUERY): taken when the header is missing, the header wins, and Rojo never sees it', async (t) => {
+test('the secret is taken only from the header, never from a URL, and no URL query is recorded (Studio logs URLs)', async (t) => {
   const rojo = await fakeRojo(t);
   const refused = [];
   const relay = createRelay({
@@ -248,34 +248,39 @@ test('the secret in the URL (ROJO_PLUGIN_SECRET_QUERY): taken when the header is
   t.after(() => relay.close());
   assert.deepEqual(await relay.start(), {});
   const { port } = relay.address();
-  const q = (/** @type {string} */ v) => `${ROJO_PLUGIN_SECRET_QUERY}=${v}`;
 
-  // Studio's WebSocket with only the URL token (as if it dropped the header): through, and the token is stripped.
-  const ws = await socket(port, null, `/api/socket/3?${q('good')}`);
+  // The WebSocket with the header: through (Studio sends custom headers on Windows and Mac).
+  const ws = await socket(port, 'good', '/api/socket/3');
   assert.deepEqual([ws.status, ws.echo], [101, 'hello']);
   assert.equal(rojo.upgrades.at(-1).url, '/api/socket/3');
   // Rojo 7.7 answers 404 to a Host other than its own address and port: the relay's Host is replaced.
   assert.equal(rojo.upgrades.at(-1).headers.host, `127.0.0.1:${rojo.port}`);
-  // Other query values stay; a bad token is refused before Rojo, and its value is not in the refusal's path.
-  assert.equal((await socket(port, null, `/api/socket/3?a=1&${q('bad')}&b=2`)).status, 403);
-  assert.equal((await socket(port, null, '/api/socket/3')).status, 401);
-  assert.deepEqual(refused.map((r) => [r.status, r.path, r.websocket]), [[403, '/api/socket/3?a=1&b=2', true], [401, '/api/socket/3', true]]);
+  assert.equal(rojo.upgrades.at(-1).headers[ROJO_PLUGIN_SECRET_HEADER], undefined, 'the secret stays with the relay');
+  // A secret in the URL counts for nothing (an old plugin's ?rag_plugin_secret=), and the refusal records no query.
+  assert.equal((await socket(port, null, '/api/socket/3?rag_plugin_secret=good')).status, 401);
+  assert.equal((await get(port, null, '/api/rojo?x=1&rag_plugin_secret=good')).status, 401);
+  assert.equal((await socket(port, 'bad', '/api/socket/3?a=1')).status, 403);
+  assert.deepEqual(refused.map((r) => [r.status, r.path, r.websocket]), [[401, '/api/socket/3', true], [401, '/api/rojo', false], [403, '/api/socket/3', true]]);
+  assert.ok(!JSON.stringify(refused).includes('good'), 'no secret in what is recorded');
   assert.equal(rojo.upgrades.length, 1);
-  // The header wins over the URL; plain HTTP takes the URL token too, stripped the same way.
-  assert.equal((await socket(port, 'bad', `/api/socket/3?${q('good')}`)).status, 403);
-  assert.equal((await get(port, null, `/api/rojo?x=1&${q('good')}`)).status, 200);
+  // Plain HTTP with the header: through, its query left as it was.
+  assert.equal((await get(port, 'good', '/api/rojo?x=1')).status, 200);
   assert.equal(rojo.hits.at(-1).url, '/api/rojo?x=1');
-  assert.equal(rojo.hits.at(-1).headers.host, `127.0.0.1:${rojo.port}`);
-  assert.equal((await get(port, 'good', `/api/rojo?${q('%E0%A4%A')}`)).status, 200, 'a malformed token is dropped, the header still counts');
-  assert.equal(rojo.hits.at(-1).url, '/api/rojo');
   assert.equal(rojo.hits.at(-1).headers[ROJO_PLUGIN_SECRET_HEADER], undefined);
 });
 
-test('the plugin sends the secret both ways on the WebSocket, and the install writes the query name', () => {
+test('the plugin sends the secret only as a header: no URL carries it, and the install writes no query name', () => {
   const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'features', 'rojo', 'plugin', 'src');
   const api = fs.readFileSync(path.join(dir, 'ApiContext.lua'), 'utf8');
   const ws = api.slice(api.indexOf('function ApiContext:connectWebSocket'));
-  assert.match(ws, /url = GatewayAuth\.url\(url\)[\s\S]*local headers = GatewayAuth\.headers\(\)[\s\S]*CreateWebStreamClient[\s\S]*Headers = if next\(headers\) then headers else nil/, 'header and URL token; no empty Headers table, which Studio refuses');
-  assert.match(fs.readFileSync(path.join(dir, 'GatewayConfig.lua'), 'utf8'), new RegExp(`SECRET_QUERY = "${ROJO_PLUGIN_SECRET_QUERY}"`));
-  assert.match(configSource({ port: 1, machine: 'm', secret: 'ab' }), new RegExp(`SECRET_QUERY = "${ROJO_PLUGIN_SECRET_QUERY}"`));
+  assert.match(ws, /local headers = GatewayAuth\.headers\(\)[\s\S]*CreateWebStreamClient[\s\S]*Headers = if next\(headers\) then headers else nil/, 'the header; no empty Headers table, which Studio refuses');
+  assert.doesNotMatch(api, /GatewayAuth\.url/);
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, 'GatewayAuth.lua'), 'utf8'), /function GatewayAuth\.url|SECRET_QUERY/);
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, 'GatewayConfig.lua'), 'utf8'), /SECRET_QUERY/);
+  assert.doesNotMatch(configSource({ port: 1, machine: 'm', secret: 'ab' }), /SECRET_QUERY|rag_plugin_secret/);
+  // Every plugin source: the secret is read only in GatewayAuth, onto headers.
+  for (const file of fs.readdirSync(dir, { recursive: true }).map(String).filter((f) => f.endsWith('.lua'))) {
+    const text = fs.readFileSync(path.join(dir, file), 'utf8');
+    if (path.basename(file) !== 'GatewayAuth.lua' && path.basename(file) !== 'Loader.lua') assert.doesNotMatch(text, /GatewayConfig\.SECRET\b/, `${file} reads no secret`);
+  }
 });

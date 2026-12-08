@@ -32,7 +32,7 @@ test('syncDownStatus: "Resumes after Play" in grey while the reconnect waits for
 
 test('syncDownStatus: grey words when quiet, "Reconnecting" only while retrying, never crit', () => {
   assert.deepEqual(U.syncDownStatus({ retrying: false, tries: 0 }, 'its too soon for that'),
-    { word: 'Not syncing', tip: 'Not syncing with its too soon for that', tone: 'idle' });
+    { word: 'Not syncing', state: 'notSyncing', tip: 'Not syncing with its too soon for that', tone: 'idle' });
   assert.equal(U.syncDownStatus({ retrying: true, tries: 1 }, 'x').word, 'Reconnecting');
   assert.equal(U.syncDownStatus({ retrying: true, tries: 1 }, 'x').tone, 'idle');
   assert.equal(U.syncDownStatus({ retrying: true, tries: 4 }, 'x').word, 'Sync retrying');

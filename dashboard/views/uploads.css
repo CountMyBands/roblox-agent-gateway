@@ -45,7 +45,7 @@
 .up-head-l { min-width: 0; flex: 1; }
 .up-head-t { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .up-head-t h2 { margin: 0; font-size: 15.5px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.up-head-sub { margin-top: 2px; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.up-head-sub { margin-top: 4px; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
 .up-head-acts { flex: none; display: flex; align-items: center; gap: 8px; }
 .up-viewonly { flex: none; display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--muted); }
 .up-viewonly svg { width: 14px; height: 14px; }
@@ -128,7 +128,8 @@
 
 /* The request's facts once, in the header; the full set behind Details */
 .up-head-sub { display: flex; align-items: center; gap: 10px; }
-.up-head-facts { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.up-head-sub .meta { margin-top: 0; min-width: 0; flex-wrap: nowrap; overflow: hidden; }
+.up-head-sub .meta-row { white-space: nowrap; }
 .up-disc { position: relative; flex: none; }
 .up-disc summary { list-style: none; display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 4px; font-size: 12px; color: var(--muted); cursor: pointer; user-select: none; }
 .up-disc summary::-webkit-details-marker { display: none; }

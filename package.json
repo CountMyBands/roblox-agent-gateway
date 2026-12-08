@@ -10,7 +10,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "test": "node --test --test-concurrency=1 test/*.test.mjs",
+    "test": "node scripts/run-tests.mjs",
     "check:rules": "node scripts/check-hidden-rules.mjs && node scripts/check-windows-hide.mjs && node scripts/check-personal-literals.mjs",
     "build:plugin": "node scripts/build-plugin.mjs",
     "check": "npm run check:rules && npm test",

@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 import { createShell } from './shell.js';
 import { createDoorwayControl } from './doorwayControl.js';
+import { createWorkerProbe } from './doorwayProbe.js';
 import { createReleases } from './releases.js';
 import { createUpdater } from './updater.js';
 import * as macSigning from './macSigning.js';
@@ -51,7 +52,8 @@ const shell = createShell({
   deps: {
     createGateway, loadMachines, resolveDevicePort, createSecretStore, createRegistry, RuleStore,
     run, spawn, fetch,
-    doorwayControl: (/** @type {*} */ o) => createDoorwayControl({ ...o, spawn }),
+    // Its health check runs in a worker thread, so a busy main thread never reads as a silent doorway (doorwayProbe.js).
+    doorwayControl: (/** @type {*} */ o) => createDoorwayControl({ ...o, spawn, probe: createWorkerProbe() }),
     createReleases, createUpdater, startDevice, createPlaceHost, mac,
     // Renamed machines' new ids, moved through every data file before the gateway starts (src/machines/rename.js).
     renameMachines: renameMachinesAtStart,

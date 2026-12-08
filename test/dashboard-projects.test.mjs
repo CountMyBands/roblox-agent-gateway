@@ -113,8 +113,8 @@ test('Split inspector words: how long a window has synced, a place of a game as 
   assert.equal(P.syncedFor(null, now), '');
   assert.deepEqual(P.placeTitle("[Game] Dart Fishin'"), { title: "Dart Fishin'", place: 'Game' });
   assert.deepEqual(P.placeTitle('Jungle Base'), { title: 'Jungle Base', place: null });
-  assert.deepEqual(P.stateWord({ state: 'syncing' }), { word: 'Syncing', tone: '', key: null, level: 'fine', tip: null });
-  assert.deepEqual(P.stateWord({ state: 'stopped' }), { word: 'Stopped', tone: '', key: null, level: 'fine', tip: null });
+  assert.deepEqual(P.stateWord({ state: 'syncing' }), { word: 'Syncing', state: 'syncing', tone: '', key: null, level: 'fine', tip: null });
+  assert.deepEqual(P.stateWord({ state: 'stopped' }), { word: 'Stopped', state: 'stopped', tone: '', key: null, level: 'fine', tip: null });
   // The same four levels as Devices (Alex 2026-12-07): amber Needs you, never red.
   assert.deepEqual([P.stateWord({ state: 'error', detail: 'Port in use' }).level, P.stateWord({ state: 'error' }).key], ['critical', 'rojoFailed'], 'a failed start: red, its own icon');
   assert.deepEqual([P.stateWord({ state: 'missing' }).word, P.stateWord({ state: 'missing' }).level, P.stateWord({ state: 'missing' }).key], ['Folder missing', 'critical', 'folderMissing']);

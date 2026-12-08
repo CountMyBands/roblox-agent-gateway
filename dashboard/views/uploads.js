@@ -7,7 +7,7 @@
 // image left has one, then sent as that one decision. A staged or
 // screened-out image leaves the grid, so a request half decided shows only
 // what still waits ("partial").
-import { h, render, icon, ago, poll, svg, copyText, humanError, notifyShell, machineName } from '../ui.js';
+import { h, render, icon, ago, poll, svg, copyText, humanError, notifyShell, machineName, metaRows } from '../ui.js';
 import { get, post, blobUrl, isHub } from '../api.js';
 
 const POLL_MS = 3000;
@@ -506,7 +506,13 @@ export async function mount(ctx) {
             headTag),
           // The facts are the same for every image, so they live here once; the full set behind Details (the user's pick, Gemini's design).
           h('div', { class: 'up-head-sub' },
-            h('span', { class: 'up-head-facts' }, [gameOf(request), creatorOf(request), request.model, ago(request.createdAt) === 'now' ? 'just now' : `${ago(request.createdAt)} ago`].filter(Boolean).join(' · ')),
+            // Each fact with its icon, as every panel's (ui.js metaRows; the user 2026-12-08), side by side in this wide header.
+            metaRows([
+              gameOf(request) ? { kind: 'game', text: gameOf(request), label: 'Game' } : null,
+              creatorOf(request) ? { kind: 'account', text: creatorOf(request), label: 'Uploads to' } : null,
+              request.model ? { kind: 'askedBy', text: request.model, label: 'Asked by' } : null,
+              request.createdAt ? { kind: 'age', text: ago(request.createdAt) === 'now' ? 'just now' : `${ago(request.createdAt)} ago`, label: 'Asked' } : null,
+            ], { inline: true }),
             h('details', { class: 'up-disc' },
               h('summary', null, 'Details', svg('svg', { viewBox: '0 0 12 12', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'aria-hidden': 'true' }, svg('path', { d: 'M3 4.5 6 7.5 9 4.5' }))),
               h('dl', { class: 'up-disc-pop' }, requestFacts(request).flatMap(([k, v]) => [h('dt', null, k), h('dd', { title: v }, v)]))))),

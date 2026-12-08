@@ -19,7 +19,8 @@
 // and moving the window onto the gateway's own port; the first answer clears it.
 //
 // options:
-//   health()      -> { pid, ... } when /__doorway answers, else null
+//   health()      -> { pid, ... } when /__doorway answers, else null (in the app asked and timed in a worker
+//                    thread, doorwayProbe.js: a stalled main thread is never a silent doorway)
 //   isAlive(pid)  -> whether that process still exists
 //   respawn()     -> true once a doorway answers again (doorwayControl.js ensure)
 //   stopSilent(pid) -> stops a silent doorway process; true once it has exited
