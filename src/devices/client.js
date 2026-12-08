@@ -75,7 +75,7 @@ import { PinMismatch, normalPin, pinnedConnect } from '../tls/hubCert.js';
 import { firstFetch, hostPort, onLan, secureUrl, tlsFor } from './hubTls.js';
 import {
   DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_LINK_SSH_PRESENCE_ONLY_TEXT, DEVICES_CLIENT_BETTER_ROUTE_CHECK_MS, DEVICES_CLIENT_BETTER_ROUTE_PROBE_MS, DEVICES_CLIENT_CONNECT_TIMEOUT_MS, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_CLIENT_RECONNECT_MAX_MS, DEVICES_CLIENT_RECONNECT_MIN_MS,
-  DEVICES_CLIENT_REFUSED_PAUSE_MS, DEVICES_HEARTBEAT_MS, DEVICES_HELLO_TIMEOUT_MS, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_PATH, DEVICES_LINK_PIECES_ABANDONED_MS, DEVICES_MAX_MESSAGE_MB,
+  DEVICES_CLIENT_REFUSED_PAUSE_MS, DEVICES_HEARTBEAT_MS, DEVICES_HELLO_TIMEOUT_MS, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_PATH, DEVICES_LINK_PIECES_ABANDONED_MS, DEVICES_LINK_TLS, DEVICES_MAX_MESSAGE_MB,
   DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS, DEVICES_PROTOCOL_VERSION, DEVICES_ROUTE_ORDER, DEVICES_SHARE_SYSTEM_INFO,
 } from '../constants/devices.js';
 import { APP_ERROR_ACTIVITY_CHARS, APP_ERRORS_QUEUED_MAX } from '../constants/app.js';
@@ -513,7 +513,14 @@ export function createDeviceClient({
    * @returns {Promise<{welcomed: boolean, rejected: string|null, rejectedBy?: string|null, switched: boolean, reason: string, lasted: number}>}
    */
   async function dial(route, p) {
-    if (!tlsFor(route.url, p)) return dialOn(route, p, route.url, {});
+    if (!tlsFor(route.url, p)) {
+      // The hub takes only TLS on the LAN, and TLS needs the pin: with none, this route is skipped, never dialled plain.
+      if (DEVICES_LINK_TLS && onLan(route.url)) {
+        log(`${route.kind} ${route.url}: skipped, the hub takes only TLS on the LAN and this pairing holds no pin for it; pair again to use the LAN`);
+        return { welcomed: false, rejected: null, switched: false, reason: 'no pin for TLS on the LAN', lasted: 0 };
+      }
+      return dialOn(route, p, route.url, {});
+    }
     /** @type {import('node:tls').TLSSocket} */
     let secured;
     try {
@@ -677,6 +684,8 @@ export function createDeviceClient({
         return true;
       } catch { return false; }
     }
+    // The LAN without a pin is never used (dial), so it never counts as a better route.
+    if (DEVICES_LINK_TLS && onLan(url)) return false;
     try {
       await doFetch(url.replace(/^ws/, 'http'), { signal: AbortSignal.timeout(probeMs) });
       return true;

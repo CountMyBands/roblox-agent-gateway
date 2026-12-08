@@ -7,7 +7,6 @@
 // addresses (127.0.0.1 and 127.0.0.2) on free ports.
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
-import http from 'node:http';
 import net from 'node:net';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
@@ -75,9 +74,10 @@ test('G4: devices.allowLan opens and closes the device port\'s LAN listener at o
     const on = await link.setLan(true);
     assert.equal(on.lan, '127.0.0.2');
     assert.equal(on.port, at.port);
+    // Whether the port takes a TCP connection there (the LAN side then wants TLS; plain is closed unanswered).
     const reach = (host) => new Promise((resolve) => {
-      const req = http.get({ host, port: at.port, path: '/' }, (res) => { res.resume(); resolve('open'); });
-      req.on('error', (e) => resolve(e.code));
+      const s = net.connect({ host, port: at.port }, () => { s.destroy(); resolve('open'); });
+      s.on('error', (e) => resolve(e.code));
     });
     assert.equal(await reach('127.0.0.2'), 'open', 'the LAN side answers');
     const off = await link.setLan(false);

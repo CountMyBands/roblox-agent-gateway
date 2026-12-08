@@ -21,7 +21,7 @@ import { makeSelfSignedCert, pinOf } from '../src/tls/hubCert.js';
 import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { NETWORK_ADMIN_TOKEN_HEADER, NETWORK_HUB_CERT_FILE } from '../src/constants/network.js';
-import { DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_LINK_LAN_PLAIN_TEXT, DEVICES_LINK_PATH } from '../src/constants/devices.js';
+import { DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_LINK_PATH } from '../src/constants/devices.js';
 import { MOCK, mockMachine, testDeps, tmpDir, waitFor } from './helpers.mjs';
 
 const CODE = '515151';
@@ -223,22 +223,22 @@ test('pairing on the LAN goes over TLS, and keeps the pin only when the hub answ
   }
 });
 
-test('the device port on the LAN takes only TLS: plain HTTP is refused in words, TLS is served; without a certificate it stays off the LAN', async () => {
+test('the device port on the LAN takes only TLS: a plain connection is closed unanswered (an Activity line), TLS is served; without a certificate it stays off the LAN', async () => {
   const rules = createRegistry();
   const cert = makeSelfSignedCert();
-  const link = createDeviceLink({ machines: () => new Map(), activity: new Activity(rules), rules, authorize: async () => null, lanAt: () => '127.0.0.2', hubTls: async () => cert });
+  const activity = new Activity(rules);
+  const link = createDeviceLink({ machines: () => new Map(), activity, rules, authorize: async () => null, lanAt: () => '127.0.0.2', hubTls: async () => cert });
   try {
     const at = await link.listen({ port: 0, lan: false });
     const on = await link.setLan(true);
     assert.equal(on.lan, '127.0.0.2');
-    const plainLan = await new Promise((resolve, reject) => {
-      http.get({ host: '127.0.0.2', port: at.port, path: '/api/connect' }, (res) => {
-        let text = '';
-        res.on('data', (c) => { text += c; });
-        res.on('end', () => resolve({ status: res.statusCode, text }));
-      }).on('error', reject);
+    // Unanswered, not a 403: an app from before this took 401/403 as "refused" and any answer as "the LAN is back".
+    const plainLan = await new Promise((resolve) => {
+      http.get({ host: '127.0.0.2', port: at.port, path: '/api/connect' }, (res) => { res.resume(); resolve(`answered ${res.statusCode}`); })
+        .on('error', (e) => resolve(e.code));
     });
-    assert.deepEqual(plainLan, { status: 403, text: DEVICES_LINK_LAN_PLAIN_TEXT });
+    assert.ok(['ECONNRESET', 'ECONNABORTED', 'EPIPE'].includes(plainLan), `closed unanswered: ${plainLan}`);
+    assert.ok(activity.list().some((e) => e.kind === 'event' && /closed a plain connection from 127\.0\.0\.\d+ on the LAN: the device port takes only TLS there/.test(e.message)));
     const pinned = pinnedFetch({ pin: () => cert.pin, connect: (o) => tls.connect({ ...o, host: '127.0.0.2', servername: undefined }) });
     assert.equal((await pinned(`https://${LAN}:${at.port}/api/connect`)).status, 401, 'TLS on the LAN is served (no token: refused by the route)');
     const plainHere = await fetch(`http://127.0.0.1:${at.port}/api/connect`);
@@ -270,5 +270,22 @@ test('a hub without TLS (an older one) leaves a TLS-pinned app on its next route
   } finally {
     await d.client.stop();
     await new Promise((r) => server.close(r));
+  }
+});
+
+test('a pairing with no pin skips its LAN routes (the hub takes only TLS there) and connects on the next one, never plain on the LAN', async () => {
+  const h = await hub();
+  const d = device('mac-no-pin');
+  try {
+    await d.client.pair({ hubUrl: h.loopback, code: CODE });
+    const p = await d.stored();
+    await d.secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ ...p, hubPin: null, routes: [{ kind: 'lan', url: `ws://${LAN}:${h.port}${DEVICES_LINK_PATH}` }] }));
+    d.client.start();
+    await waitFor(() => d.client.state.state === 'connected', 8000, 'connected on the next route');
+    assert.ok(d.lines.some((l) => /lan ws:\/\/hub\.lan:\d+\/devices: skipped, the hub takes only TLS on the LAN and this pairing holds no pin/.test(l)), d.lines.join('\n'));
+    assert.ok(!d.dials.some((x) => (x.url ?? '').includes(LAN) || x.tlsTo === LAN), `never dialled the LAN: ${JSON.stringify(d.dials)}`);
+  } finally {
+    await d.client.stop();
+    await h.gw.close();
   }
 });

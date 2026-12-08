@@ -94,7 +94,7 @@ import {
   DEVICES_HUB_URL_PREFER, DEVICES_ROUTE_ORDER,
   DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY, DEVICES_HEARTBEAT_MS, DEVICES_HELLO_TIMEOUT_MS, DEVICES_HUB_DRIVEN_ONLY_TEXT, DEVICES_INFO_TIMEOUT_MS, DEVICES_LAN_PREFER_ADAPTERS,
   DEVICES_LAN_PRIVATE_RANGES, DEVICES_LAN_SKIP_ADAPTERS, DEVICES_LINK_APP_MACHINES_ONLY_TEXT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_NEEDS_TOKEN_TEXT,
-  DEVICES_LINK_LAN_PLAIN_TEXT, DEVICES_LINK_PATH, DEVICES_LINK_TLS, DEVICES_LISTEN_RETRY_MS, DEVICES_MAX_MESSAGE_MB, DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS,
+  DEVICES_LINK_PATH, DEVICES_LINK_TLS, DEVICES_LISTEN_RETRY_MS, DEVICES_MAX_MESSAGE_MB, DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS,
   DEVICES_PROTOCOL_VERSION, DEVICES_PROTOCOL_VERSION_TEXT, DEVICES_REQUEST_TIMEOUT_MS, DEVICES_SHARE_SYSTEM_INFO,
   DEVICES_APP_LACKS_METHOD_TEXT, DEVICES_LINK_SSH_PRESENCE_ONLY, DEVICES_LINK_SSH_PRESENCE_ONLY_TEXT,
 } from '../constants/devices.js';
@@ -888,8 +888,8 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   /**
    * The device port on one address: one TCP listener that hands each connection to TLS (the hub's certificate,
    * DEVICES_LINK_TLS) when its first byte opens a TLS handshake, else to plain HTTP. On loopback both ways (this PC,
-   * and Tailscale's serve, which comes in there); on the LAN only TLS: a plain request gets DEVICES_LINK_LAN_PLAIN_TEXT
-   * and the connection ends, and without a certificate the port stays off the LAN.
+   * and Tailscale's serve, which comes in there); on the LAN only TLS: a plain connection is closed unanswered (an
+   * Activity line says so), and without a certificate the port stays off the LAN.
    * @param {number} port @param {string} host @param {{plain: boolean}} o  plain: plain HTTP allowed here (loopback)
    * @returns {Promise<{server: DevicePortServer|null, error: *}>}
    */
@@ -917,8 +917,11 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
           socket.unshift(chunk);
           const overTls = Boolean(secure) && chunk[0] === TLS_HANDSHAKE;
           if (!overTls && !plain) {
-            // The LAN takes TLS only: a plain request is answered in words and closed, never served.
-            socket.end(`HTTP/1.1 ${FORBIDDEN} Forbidden\r\ncontent-type: text/plain; charset=utf-8\r\nconnection: close\r\ncontent-length: ${Buffer.byteLength(DEVICES_LINK_LAN_PLAIN_TEXT)}\r\n\r\n${DEVICES_LINK_LAN_PLAIN_TEXT}`);
+            // The LAN takes TLS only: a plain connection is closed unanswered, never served. Unanswered, not a 403: an
+            // app from before this took a 401/403 as "this machine is refused" and kept retrying the LAN, and took any
+            // HTTP answer as the LAN being back; a closed connection sends it on to its next route (Tailscale).
+            activity.event({ type: 'device', message: `closed a plain connection from ${socket.remoteAddress ?? 'unknown'} on the LAN: the device port takes only TLS there (DEVICES_LINK_TLS)` });
+            socket.destroy();
             return;
           }
           (overTls ? secure : server).emit('connection', socket);

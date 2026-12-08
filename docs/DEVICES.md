@@ -22,8 +22,8 @@ name, the same prefix as its target Studio IDs. The Devices page shows each one'
 
 **The LAN is encrypted** (`DEVICES_LINK_TLS`, the user: right after the cut-over; TLS only
 since 2026-12-08). On the LAN the device port takes only TLS, with the hub's own
-certificate: a plain HTTP request there gets a 403 that says so
-(`DEVICES_LINK_LAN_PLAIN_TEXT`), and without a certificate the port stays off the LAN.
+certificate: a plain connection there is closed unanswered (an Activity line on the hub
+says so), and without a certificate the port stays off the LAN.
 Plain HTTP stays on loopback (this PC, and Tailscale's `serve --http`, which comes in
 there). An app that holds the hub's pin uses the LAN only through TLS pinned to the
 hub's certificate: its link, its own requests (`/api/connect`, the tray, updates) and

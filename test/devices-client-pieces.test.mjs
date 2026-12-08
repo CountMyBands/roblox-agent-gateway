@@ -47,7 +47,7 @@ async function app(t) {
   const pids = path.join(dir, 'pids.txt');
   fs.writeFileSync(script, "import fs from 'node:fs';\nfs.appendFileSync(process.argv[2], `${process.pid}\\n`);\nprocess.stdin.on('end', () => process.exit(0));\nprocess.stdin.resume();\nsetInterval(() => {}, 1 << 30);\n", 'utf8');
   const secrets = new MemorySecretStore();
-  await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ hubUrl: 'http://hub.invalid:1', machine: 'mac', token: 'x'.repeat(64) }));
+  await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ hubUrl: 'http://127.0.0.1:1', machine: 'mac', token: 'x'.repeat(64) }));
   const host = /** @type {*} */ (new FakePlaceHost({ machine: 'mac', os: 'mac', remote: false, clock: new FakeClock() }));
   host.captures = new Map();
   host.readCapture = async (/** @type {string} */ rel) => host.captures.get(String(rel)) ?? Buffer.alloc(0);
