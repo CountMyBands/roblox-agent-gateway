@@ -70,6 +70,7 @@ import { fill } from '../core/text.js';
 import { pluginsFolder } from '../features/rojo/adapters.js';
 import { checkPluginName, writePluginFiles } from '../features/rojo/install.js';
 import { createRojoForwards } from './rojoForward.js';
+import { localFormFactor, localFormFactorNow } from '../machines/formFactor.js';
 import { PinMismatch, normalPin, pinnedConnect } from '../tls/hubCert.js';
 import { hostPort, secureUrl, tlsFor } from './hubTls.js';
 import {
@@ -375,6 +376,9 @@ export function createDeviceClient({
     return {};
   }
 
+  // Probed now, so the first hello can already say it.
+  void localFormFactor();
+
   /** What this machine is, for list_devices (DEVICES_SHARE_SYSTEM_INFO). */
   function systemInfo() {
     if (!DEVICES_SHARE_SYSTEM_INFO) return {};
@@ -558,7 +562,8 @@ export function createDeviceClient({
         openedAt = now();
         send({
           type: 'hello', protocol: DEVICES_PROTOCOL_VERSION, machine: p.machine, route: route.kind, hostname, os: platform,
-          client: { version, platform, arch: process.arch }, capabilities: Object.keys(METHODS),
+          // formFactor: laptop or desktop from its battery (machines/formFactor.js), for Devices' icon; absent until probed.
+          client: { version, platform, arch: process.arch, ...(localFormFactorNow() ? { formFactor: /** @type {string} */ (localFormFactorNow()) } : {}) }, capabilities: Object.keys(METHODS),
           ...(agentMcpUrl ? { agentMcp: agentMcpUrl } : {}),
         });
       });

@@ -73,7 +73,7 @@ export function projectsModel({ list, map, hub }) {
     const n = (/** @type {string} */ s) => mine.filter((p) => p.state === s).length;
     const host = m ? hostAction({ id, label: labelOf(id), machine: m }, { hub }) : null;
     return {
-      id, label: labelOf(id), hub: id === map?.hub, laptop: machineIconName(labelOf(id)) === 'laptop',
+      id, label: labelOf(id), hub: id === map?.hub, laptop: machineIconName((map?.machines ?? []).find((/** @type {*} */ x) => x.id === id)) === 'laptop',
       link: m?.reach ? linkText(m.reach) : '', offline: Boolean(m) && m.state !== 'connected',
       host, projects: mine,
       counts: { syncing: n('syncing'), running: n('running'), starting: n('starting'), error: n('error'), stopped: n('stopped') },

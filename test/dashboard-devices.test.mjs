@@ -30,7 +30,7 @@ function sampleMap() {
     gateway: { host: '127.0.0.1', port: 5999, version: 'x', mode: 'full' },
     hub: 'win',
     machines: [
-      { id: 'agent', label: "Alex's MacBook", enabled: true, state: 'connected', remote: true, roles: ['playtests'], signIn: 'signed_in', reach: { kind: 'ssh', via: 'tailscale' }, downSince: null, testCopiesMax: 3,
+      { id: 'agent', label: "Alex's MacBook", formFactor: 'laptop', enabled: true, state: 'connected', remote: true, roles: ['playtests'], signIn: 'signed_in', reach: { kind: 'ssh', via: 'tailscale' }, downSince: null, testCopiesMax: 3,
         projects: [
           { key: '4417301', name: 'Hollow Game', rojo: [], studios: ['agent:harbor'], testCopies: [{ target: 'agent:alley', purpose: 'Alley combat loop', state: 'open' }] },
           { key: '6630003', name: null, rojo: [], studios: [], testCopies: [{ target: 'agent:wave3', purpose: 'Wave 3 check', state: 'open' }] },

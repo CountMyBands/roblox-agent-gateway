@@ -555,3 +555,14 @@ export const MACHINES_STALE_LINK_NOTE = Object.freeze({ card: 'Restarts after ru
  * Applies to: the start's rename step, the Studio plugin's report
  */
 export const MACHINES_RENAME_REINSTALLS_PLUGIN = true;
+
+/**
+ * How long (ms) the laptop-or-desktop probe may run (src/machines/formFactor.js: a battery query on Windows, pmset on
+ * macOS) before the machine reports no form factor and Devices draws the desktop icon.
+ *
+ * Why: the query answers in well under a second; one that hangs must not hold the app's hello or the hub's start.
+ * v2: none (v2 drew no machine icons)
+ * Learned from: the 2026-12-08 dashboard audit (the laptop icon came from the word "laptop" in a machine's name)
+ * Applies to: Devices, Settings, list_devices
+ */
+export const MACHINES_FORM_FACTOR_PROBE_TIMEOUT_MS = 5_000;

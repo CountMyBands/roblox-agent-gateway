@@ -582,7 +582,7 @@ export function buildModel(map, now = Date.now()) {
       id: m.id, label: machineName(m.label, m.id), hub, machine: m, link, groups: lists, state,
       // Stopped projects left off the map: listed in the machine side panel so a click can start them.
       hidden: hiddenRows,
-      laptop: machineIconName(m.label) === 'laptop',
+      laptop: machineIconName(m) === 'laptop',
     };
   });
   // A dropped sync is never drawn live, even while its lease is kept: 'paused' while it waits for Play to end, else 'down'.
@@ -1555,7 +1555,7 @@ export async function mount(ctx) {
    */
   /** A machine's fact icon: a laptop or a desktop, as its card on the map. @param {string} id */
   function machineKind(id) {
-    return machineIconName((data?.machines ?? []).find((/** @type {*} */ x) => x.id === id)?.label) === 'laptop' ? 'laptop' : 'machine';
+    return machineIconName((data?.machines ?? []).find((/** @type {*} */ x) => x.id === id)) === 'laptop' ? 'laptop' : 'machine';
   }
 
   function restartPanel(row) {

@@ -353,11 +353,11 @@ export function machineName(label, id = '') {
 }
 
 /**
- * A machine's icon, one rule for every view (Devices, Projects, Activity, Settings): a laptop when its name says it is
- * one, else a desktop. @param {string|null|undefined} label @returns {'laptop'|'monitor'}
+ * A machine's icon: a laptop or a desktop, from what the machine reports or its Machine type setting (the map's
+ * formFactor). Never from its name (the 2026-12-08 audit). @param {{formFactor?: string|null}|null|undefined} m a /api/devices-map machine
  */
-export function machineIconName(label) {
-  return /macbook|laptop/i.test(String(label ?? '')) ? 'laptop' : 'monitor';
+export function machineIconName(m) {
+  return m?.formFactor === 'laptop' ? 'laptop' : 'monitor';
 }
 
 /**

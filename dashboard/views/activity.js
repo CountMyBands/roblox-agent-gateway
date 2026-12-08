@@ -421,7 +421,7 @@ export async function mount(ctx) {
         const pct = (t) => `${Math.max(0, Math.min(100, (100 * (t - start)) / WINDOW_PAST))}%`;
         return h('div', { class: 'card act-mc' },
           h('div', { class: 'act-mc-head' },
-            icon(machineIconName(m?.label ?? L.machines.get(id))),
+            icon(machineIconName(m)),
             // The lanes below are the copies: no link tag, no count (the user 2026-12-06).
             h('span', { class: 'act-mc-name' }, L.machines.get(id) ?? id)),
           h('div', { class: 'act-tl' },

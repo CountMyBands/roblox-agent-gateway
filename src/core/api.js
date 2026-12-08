@@ -14,6 +14,7 @@ import { RuleRefusal } from '../rules/decision.js';
 import { RuleLocked } from '../rules/store.js';
 import { createSettings } from './settings.js';
 import { errorText } from '../machines/backend.js';
+import { formFactorOf, localFormFactorNow } from '../machines/formFactor.js';
 import { osOf } from '../machines/placeHost.js';
 import { mayHost } from './rojoAccess.js';
 import { trayStatus } from './tray.js';
@@ -340,8 +341,12 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
       // An app paired by code: the route its hello says it dialled (Tailscale or LAN), while it is connected.
       const route = b.machine?.transport?.kind === 'device' ? devices?.describe?.(b.id)?.route : null;
       const via = route === 'tailscale' || route === 'lan' ? route : b.remote ? reachVia(b) : null;
+      // Laptop or desktop: the machine's own report (its app's hello; the hub's own probe), the setting over it.
+      const reportedForm = b.remote ? formFactorOf(devices?.describe?.(b.id)?.client?.formFactor) : localFormFactorNow();
+      const setForm = rules.get('machines.formFactor', { machine: b.id });
       return {
         id: b.id, label: b.label, enabled: b.enabled, state: b.state, remote: Boolean(b.remote),
+        formFactor: formFactorOf(setForm) ?? reportedForm, formFactorReported: reportedForm,
         roles: [b.id === hub && 'hub', rules.get('playtests.allowed', { machine: b.id }) === true && 'playtests', mayHost(rules, b.id, hub) && 'rojoHost'].filter(Boolean),
         // SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO: nothing about sign-in while the link is down (that check is from before
         // it dropped), and 'notSignedIn' (quiet) for a sign-out read from a Studio that is no longer running.

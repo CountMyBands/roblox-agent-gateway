@@ -55,6 +55,15 @@ export default [
     applies: 'machine-reconnect', level: 'advanced',
     v2: 'lib/place-hosts.js:358-365 (os key; local = process.platform; remote: .app/ or /Applications/ = mac, mcp.bat, %LOCALAPPDATA% or \\Roblox = windows)',
   }),
+  defineRule({
+    id: 'machines.formFactor', title: 'Machine type', group,
+    type: t.choice(['auto', 'laptop', 'desktop']), default: 'auto', scopes: ['machine'],
+    why: 'Whether Devices and Settings draw this machine as a laptop or a desktop. Auto uses what the machine reports (a built-in battery means a laptop); set it when that is wrong or the machine has no app to report it.',
+    learnedFrom: { date: '2026-12-08', ref: 'dashboard audit: the laptop icon came from the word "laptop" in a machine\'s name' },
+    applies: 'immediately', level: 'advanced',
+    appliesTo: ['Devices', 'dashboard'],
+    v2: 'none',
+  }),
   // Read by src/machines/staleLinks.js when a call there fails with "Client proxy is out of date".
   defineRule({
     id: 'machines.staleLinkRestart', title: 'Restart the link after a Studio update', group,

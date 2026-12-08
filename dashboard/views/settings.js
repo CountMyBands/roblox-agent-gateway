@@ -128,7 +128,7 @@ export function approvalLists(R) {
 
 /** A machine's page. '@reach' is the read-only "how it is reached" row. */
 export const MACHINE_SECTIONS = [
-  { title: 'Connection', rows: ['machines.label', 'machines.id', '@reach', 'machines.enabled', 'app.launchAtLogin'] },
+  { title: 'Connection', rows: ['machines.label', 'machines.id', 'machines.formFactor', '@reach', 'machines.enabled', 'app.launchAtLogin'] },
   { title: 'Permissions', rows: ['devices.canApprove'] },
   { title: 'Playtests', rows: ['playtests.allowed', 'testCopies.maxPerMachine', 'testCopies.idleCloseMinutes', 'capture.focusGuard'] },
   { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync', 'rojo.picker.folders'] },
@@ -205,6 +205,7 @@ const LINE = {
   'rojo.maySync': (m) => (m?.hub ? 'Auto: yes. Syncs go here first when the game is open.' : 'Auto: yes, when the hub doesn’t have the game open.'),
   'network.port': (_m, rule) => h('span', null, 'Agents connect to ', h('span', { class: 'mono ink' }, `http://127.0.0.1:${rule?.global?.value}/mcp`)),
   'devices.port': 'Paired machines offline when it changes must pair again.',
+  'machines.formFactor': (m) => (m?.formFactorReported ? `Auto: a ${m.formFactorReported}, as the machine reports.` : 'Auto: a desktop until the machine reports what it is.'),
   // Title-only rows on a machine page.
   'machines.label': null, 'machines.os': null, 'machines.enabled': null, 'machines.id': null,
   'screening.model': null, 'screening.fallbackModel': null, // the greyed box says what empty means
@@ -330,7 +331,7 @@ const customOpen = new Set();
 export const RECENT_CHANGES = 12;
 
 /** Choice labels as shown. */
-const CHOICE_LABEL = { auto: 'Auto', windows: 'Windows', mac: 'Mac', yes: 'Yes', dashboard: 'When I pick', no: 'No', none: 'None', claude: 'Claude Code', codex: 'Codex', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'X-high', max: 'Max' };
+const CHOICE_LABEL = { auto: 'Auto', windows: 'Windows', mac: 'Mac', laptop: 'Laptop', desktop: 'Desktop', yes: 'Yes', dashboard: 'When I pick', no: 'No', none: 'None', claude: 'Claude Code', codex: 'Codex', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'X-high', max: 'Max' };
 
 /** Tool groups by purpose, in order; the first that matches a name wins. Unmatched tools go to "Other". */
 export const TOOL_GROUPS = [
@@ -601,11 +602,12 @@ export async function mount(ctx) {
         reason: mm?.reason ?? null, reasonSince: mm?.reasonSince ?? null,
         enabled: R.get('machines.enabled')?.machines?.[id]?.value !== false, connectedAt: s?.connectedAt ?? null,
         osDetected: cache.settings?.os?.[id] ?? null,
+        formFactor: mm?.formFactor ?? null, formFactorReported: mm?.formFactorReported ?? null,
       };
     });
   }
   const nameOf = (id) => machines().find((m) => m.id === id)?.name ?? id;
-  const machineIcon = (m) => machineIconName(m.name);
+  const machineIcon = (m) => machineIconName(m);
   /** The machine a route names, by id or by name. */
   const routeMachine = () => {
     const want = st.route.machine;

@@ -9,7 +9,7 @@
 //
 // lib (or a promise of it): projects.js's projectsModel, lifecycle, infoLine, logLine, syncedFor, placeTitle, stateWord,
 // rowError and devices.js's syncChoices, choiceSub, syncAsk, syncRefusal.
-import { h, icon, rojoMark, describeError, showToast, notifyShell, machineName, machineIconName, panelHead, STATE_ICONS, syncDownLoud, syncDownStatus, problemOf } from '../ui.js';
+import { h, icon, rojoMark, describeError, showToast, notifyShell, machineName, panelHead, STATE_ICONS, syncDownLoud, syncDownStatus, problemOf } from '../ui.js';
 import { get, post, del } from '../api.js';
 // No page module is imported here: a page whose own file failed loads again by a new URL on Retry, and a static import
 // of it by its plain URL would keep the broken copy (test/dashboard-resilience.test.mjs). The host hands its helpers in.
@@ -444,7 +444,7 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
         pic: 'folder',
         title: [t.title, t.place ? h('span', { class: 'tag' }, t.place) : null],
         meta: [
-          { ic: machineIconName(mLabel), text: mLabel, label: 'Machine' },
+          { ic: machine?.laptop ? 'laptop' : 'monitor', text: mLabel, label: 'Machine' },
           { mark: st.key ? icon(problemOf(st.key).icon) : st.state && STATE_ICONS[st.state] ? icon(STATE_ICONS[st.state]) : rojoMark(13), text: st.word, tone: st.tone || null },
         ],
         onClose: () => onClose(),

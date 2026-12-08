@@ -355,6 +355,8 @@ try {
   // The hub plays by default (hubDefault); this demo's hub is someone's PC with it turned off.
   gw.store.set({ by: 'demo', rule: 'playtests.allowed', scope: 'machine', target: 'win', value: false });
   gw.store.set({ by: 'demo', rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 3 });
+  // The pretend machines have no app to report what they are (machines/formFactor.js): their Machine type says it.
+  for (const m of machines.filter((x) => x.id === 'agent' || x.id === 'laptop')) gw.store.set({ by: 'demo', rule: 'machines.formFactor', scope: 'machine', target: m.id, value: 'laptop' });
   gw.store.set({ by: 'demo', rule: 'uploads.autoUpload.images', value: true });
 
   // Sign-in, read from each machine's (fake) Studio logs: Second PC shows the login dialog.
