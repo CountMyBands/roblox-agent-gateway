@@ -9,7 +9,7 @@
 //
 // lib (or a promise of it): projects.js's projectsModel, lifecycle, infoLine, logLine, syncedFor, placeTitle, stateWord,
 // rowError and devices.js's syncChoices, choiceSub, syncAsk, syncRefusal.
-import { h, icon, rojoMark, describeError, showToast, notifyShell, machineName, syncDownLoud, syncDownStatus } from '../ui.js';
+import { h, icon, rojoMark, describeError, showToast, notifyShell, machineName, syncDownLoud, syncDownStatus, problemOf } from '../ui.js';
 import { get, post, del } from '../api.js';
 // No page module is imported here: a page whose own file failed loads again by a new URL on Retry, and a static import
 // of it by its plain URL would keep the broken copy (test/dashboard-resilience.test.mjs). The host hands its helpers in.
@@ -335,17 +335,17 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
     const to = back(p);
 
     // The sync: the window it syncs into, or why it doesn't, and its one grey line (branch · synced N min ago).
-    // A problem is one banner, the same as Devices (the user 2026-12-07): amber when the user acts, grey while it fixes itself;
-    // raw text goes under Technical.
-    const banner = (/** @type {'needs'|'fixing'} */ level, /** @type {string} */ line, /** @type {*} */ button = null) => h('div', { class: `dv-banner lv-${level} pj-banner` },
-      icon(level === 'needs' ? 'warn' : 'refresh', 'dv-bic'), h('div', { class: 'dv-banner-t' }, h('b', null, line)), button);
+    // A problem is one banner, the same as Devices (the user 2026-12-07): red when it doesn't work, amber when the user acts,
+    // grey while it fixes itself, with the problem's own icon (ui.js PROBLEMS); raw text goes under Technical.
+    const banner = (/** @type {string} */ key, /** @type {string} */ line, /** @type {*} */ button = null) => h('div', { class: `dv-banner lv-${problemOf(key).level} pj-banner` },
+      icon(problemOf(key).icon, 'dv-bic'), h('div', { class: 'dv-banner-t' }, h('b', null, line)), button);
     const reconnectBtn = sd && !sd.retrying && !sd.gone && hub ? h('button', {
       class: 'btn small', type: 'button', disabled: busy === 'sync' || p.state !== 'running',
       onclick: () => void runSync(p, { action: 'move', target_studio_id: sd.studioId }),
     }, busy === 'sync' ? 'Reconnecting…' : 'Reconnect') : null;
     let top;
     if (p.state === 'missing') {
-      top = banner('needs', 'Folder missing');
+      top = banner('folderMissing', 'Folder missing');
     } else if (p.holder) {
       top = h('div', { class: 'pj-sb-top' }, rojoMark(16),
         h('div', { class: 'pj-sb-meta' }, h('b', null, p.holder.name), h('span', null, [p.holder.isCopy ? 'Test copy' : 'Studio window', p.since ? lib.syncedFor(p.since, now) : null].filter(Boolean).join(' · '))),
@@ -354,11 +354,11 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
           onclick: () => ctx.jumpTo(`#/devices/${p.holder.isCopy ? 'copy' : 'window'}/${encodeURIComponent(p.holder.id)}`, to),
         }, 'Window ›'));
     } else if (p.state === 'error') {
-      top = banner('needs', 'Rojo failed to start');
+      top = banner('rojoFailed', 'Rojo failed to start');
     } else if (sd) {
       const where = sd.label || sd.studioId || 'its window';
-      top = syncDownLoud(sd) ? banner('needs', `${syncDownStatus(sd, where).word} · ${where}`, reconnectBtn)
-        : sd.retrying ? banner('fixing', sd.waitingPlay ? `Resumes after Play in ${where}` : `Reconnecting to ${where}…`)
+      top = syncDownLoud(sd) ? banner(syncDownStatus(sd, where).key, `${syncDownStatus(sd, where).word} · ${where}`, reconnectBtn)
+        : sd.retrying ? banner(sd.waitingPlay ? 'resumesAfterPlay' : 'reconnecting', sd.waitingPlay ? `Resumes after Play in ${where}` : `Reconnecting to ${where}…`)
           : h('div', { class: 'pj-sb-top' }, h('div', { class: 'pj-sb-meta' }, h('b', null, `Last in ${where}`)), reconnectBtn);
     } else {
       top = h('div', { class: 'pj-sb-top' }, h('div', { class: 'pj-sb-meta' },

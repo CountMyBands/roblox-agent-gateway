@@ -2,7 +2,7 @@
 // Projects, the Split inspector (the user 2026-12-07 picked direction A): a table per machine (Project, Syncing to, Branch,
 // State), grouped by game when a game has multiple places (single-place games stay plain rows), and a docked inspector
 // for the project picked in it, the same inspector Devices opens (projectPanel.js). Grey when fine; red only when it failed, amber only where the user must act. Follow docs/DESIGN.md.
-import { h, render, icon, rojoMark, poll, describeError, machineName, syncDownLoud, syncDownStatus, ago, levelIcon } from '../ui.js';
+import { h, render, icon, rojoMark, poll, describeError, machineName, syncDownLoud, syncDownStatus, ago, problemIcon, problemOf } from '../ui.js';
 import { get, isHub } from '../api.js';
 import { hostAction, linkText, studioName, syncLink, syncChoices, choiceSub, syncAsk, syncRefusal } from './devices.js';
 import { projectPanel, projectInfo, onProjectInfo } from './projectPanel.js';
@@ -251,21 +251,26 @@ export function placeTitle(name) {
 }
 
 /**
- * A row's state word and its level, the same four as Devices (the user 2026-12-07: "many of them overlap"): needs (amber
- * icon and stroke: Failed, Folder missing, a loud dropped sync), fixing (grey icon: reconnecting, or paused for Play),
- * else fine. Its sentence (tip) shows in the side panel, never on hover. tone stays for callers that colour a word.
- * @param {*} p @returns {{word: string, tone: ''|'warn', level: 'fine'|'fixing'|'needs', tip: string|null}}
+ * A row's state word, its problem (key, ui.js PROBLEMS) and level, the same as Devices (the user 2026-12-07: "the error
+ * icons on everything should describe the error a bit and be unique to each error"): critical (red: Failed, Folder
+ * missing), needs (amber: a loud dropped sync), fixing (grey: reconnecting, or paused for Play), else fine. Its sentence
+ * (tip) shows in the side panel, never on hover. tone stays for callers that colour a word.
+ * @param {*} p @returns {{word: string, tone: ''|'warn'|'crit', key: string|null, level: 'fine'|'fixing'|'needs'|'critical', tip: string|null}}
  */
 export function stateWord(p) {
   const sd = p.syncDown;
   const where = sd ? sd.label || sd.studioId || 'its window' : '';
-  if (p.state === 'error') return { word: 'Failed', tone: 'warn', level: 'needs', tip: p.detail ?? null };
-  if (sd && syncDownLoud(sd)) return { word: syncDownStatus(sd, where).word, tone: 'warn', level: 'needs', tip: syncDownStatus(sd, where).tip };
-  if (p.state === 'missing') return { word: 'Folder missing', tone: 'warn', level: 'needs', tip: 'Its project file is gone from disk' };
-  if (sd && p.state !== 'syncing') return { word: syncDownStatus(sd, where).word, tone: '', level: sd.retrying ? 'fixing' : 'fine', tip: syncDownStatus(sd, where).tip };
-  if (p.connecting && p.state === 'running') return { word: 'Connecting…', tone: '', level: 'fine', tip: 'Waiting for the window to confirm the sync' };
+  const of = (/** @type {string} */ key) => ({ key, level: /** @type {'fixing'|'needs'|'critical'} */ (problemOf(key).level) });
+  if (p.state === 'error') return { word: 'Failed', tone: 'crit', ...of('rojoFailed'), tip: p.detail ?? null };
+  if (sd && syncDownLoud(sd)) { const s = syncDownStatus(sd, where); return { word: s.word, tone: 'warn', ...of(s.key), tip: s.tip }; }
+  if (p.state === 'missing') return { word: 'Folder missing', tone: 'crit', ...of('folderMissing'), tip: 'Its project file is gone from disk' };
+  if (sd && p.state !== 'syncing') {
+    const s = syncDownStatus(sd, where);
+    return sd.retrying ? { word: s.word, tone: '', ...of(s.key), tip: s.tip } : { word: s.word, tone: '', key: null, level: 'fine', tip: s.tip };
+  }
+  if (p.connecting && p.state === 'running') return { word: 'Connecting…', tone: '', key: null, level: 'fine', tip: 'Waiting for the window to confirm the sync' };
   const WORDS = { syncing: 'Syncing', starting: 'Starting', running: 'Running', stopped: 'Stopped' };
-  return { word: /** @type {*} */ (WORDS)[p.state] ?? 'Stopped', tone: '', level: 'fine', tip: null };
+  return { word: /** @type {*} */ (WORDS)[p.state] ?? 'Stopped', tone: '', key: null, level: 'fine', tip: null };
 }
 
 /** @param {*} ctx */
@@ -392,7 +397,7 @@ export async function mount(ctx) {
           : [h('span', { class: 'pj-none' }, '—')];
     const isOpen = panel.id === p.id;
     return h('li', {
-      class: `pj-item${p.state === 'stopped' || p.state === 'missing' ? ' stopped' : ''}${p.holder ? ' live' : ''}${isOpen ? ' open' : ''}${st.level === 'needs' ? ' needs' : ''}`,
+      class: `pj-item${p.state === 'stopped' || p.state === 'missing' ? ' stopped' : ''}${p.holder ? ' live' : ''}${isOpen ? ' open' : ''}${st.level === 'needs' || st.level === 'critical' ? ` ${st.level}` : ''}`,
       'data-project': p.id,
     },
     h('button', {
@@ -403,8 +408,9 @@ export async function mount(ctx) {
     h('span', { class: 'pj-c-name' }, icon('folder'), h('span', { class: 'pj-name' }, label)),
     h('span', { class: 'pj-c-sync', title: p.holder?.tip ?? null }, ...syncCell),
     h('span', { class: 'pj-c-branch' }, branch ?? '—'),
-    // Its level as one icon (amber only when the user acts) before a plain word; the why is in the side panel, not on hover.
-    h('span', { class: `pj-c-state pj-row-st lv-${st.level}` }, levelIcon(st.level), st.word)));
+    // Its problem's own icon (red when it doesn't work, amber when the user acts) before a plain word; the why is in the
+    // side panel, not on hover.
+    h('span', { class: `pj-c-state pj-row-st lv-${st.level}` }, st.key ? problemIcon(st.key, st.level) : null, st.word)));
   }
 
   const onSubroute = (/** @type {*} */ e) => {

@@ -80,7 +80,70 @@ const ICONS = {
   play: 'M5.2 3.6v8.8L12 8z',
   refresh: 'M13 8a5 5 0 0 1-8.6 3.5M3 8a5 5 0 0 1 8.6-3.5M11.8 2.2v2.6H9.2M4.2 13.8v-2.6h2.6',
   offline: 'M2.5 2.5l11 11M6.3 6.4A4.9 4.9 0 0 0 4.6 7.6M10.7 7.1a4.9 4.9 0 0 1 .7.5M2.3 5.4a8 8 0 0 1 2.1-1.5M7 3.6a8 8 0 0 1 6.7 1.8M6.4 10.2a2.3 2.3 0 0 1 3.2 0M8 12.6h.01',
+  // One per problem (the user 2026-12-07: "the error icons on everything should describe the error a bit and be unique to
+  // each error"): see PROBLEMS.
+  signedOut: 'M8 2.8a2.3 2.3 0 1 1 0 4.6 2.3 2.3 0 0 1 0-4.6zM3.5 13.5c.5-2.4 2.3-3.8 4.5-3.8s4 1.4 4.5 3.8M2.5 2.5l11 11',
+  pluginOld: 'M2.5 7h2.1a1.3 1.3 0 1 1 2.6 0h2.1v6.5H2.5zM12.5 13.5V3M10.5 5l2-2 2 2',
+  mcpOff: 'M6 2.5v3M10 2.5v3M4.5 5.5h7v2.5a3.5 3.5 0 0 1-7 0zM8 11.5v2.5M2.5 2.5l11 11',
+  linkBroken: 'M6.5 9.5 4.8 11.2a2 2 0 0 1-2.8-2.8L3.7 6.7M9.5 6.5l1.7-1.7a2 2 0 0 1 2.8 2.8l-1.7 1.7M6 2.5V4M2.5 6H4M10 13.5V12M13.5 10H12',
+  copiesOff: 'M6 2h4M6.5 2v4L3 13h10L9.5 6V2M2.5 2.5l11 11',
+  updateApp: 'M8 2.5v7M5 6.5 8 9.5 11 6.5M3 11.5v2h10v-2',
+  notAnswering: 'M2.5 3h11v7.5H7L4.5 13v-2.5h-2zM6.3 5l3.4 3.4M9.7 5 6.3 8.4',
+  windowX: 'M2.5 3.5h11v9h-11zM2.5 6h11M6.3 7.8l3.4 3.4M9.7 7.8l-3.4 3.4',
+  folderX: 'M2 4.5h4l1.5 1.5H14v6.5H2zM6.6 7.6l2.8 2.8M9.4 7.6l-2.8 2.8',
+  folderOff: 'M2 4.5h4l1.5 1.5H14v6.5H2zM2.5 2.5l11 11',
+  sync: 'M3 5.5h9.5M10.5 3.5l2 2-2 2M13 10.5H3.5M5.5 8.5l-2 2 2 2',
+  pause: 'M6 4v8M10 4v8',
 };
+
+/**
+ * Every problem the dashboard shows, its level and its own icon (the user 2026-12-07): the same on the Devices map, its rows,
+ * the side-panel banner, the Projects page and the "N need you" list. Levels: critical (red: it stops the machine or
+ * window working), needs (amber: it still works, but wants you), fixing (grey: the gateway is on it), offline (grey,
+ * dimmed: the machine is away; the gateway keeps retrying). label: the icon's accessible name (no tooltip).
+ * @typedef {'fine'|'fixing'|'needs'|'critical'|'offline'} Level
+ * @type {Record<string, {level: Level, icon: keyof typeof ICONS, label: string}>}
+ */
+export const PROBLEMS = {
+  signedOut: { level: 'critical', icon: 'signedOut', label: 'Signed out' },
+  pair: { level: 'critical', icon: 'key', label: 'Not paired' },
+  relayMisconfigured: { level: 'critical', icon: 'updateApp', label: 'App too old' },
+  mcpOff: { level: 'critical', icon: 'mcpOff', label: 'Studio MCP off' },
+  studioMcpOff: { level: 'critical', icon: 'mcpOff', label: 'Studio MCP off' },
+  copiesNotConnecting: { level: 'critical', icon: 'copiesOff', label: 'Test copies not connecting' },
+  mcpDisconnected: { level: 'critical', icon: 'linkBroken', label: 'MCP disconnected' },
+  notAnswering: { level: 'critical', icon: 'notAnswering', label: 'Not answering' },
+  didntReopen: { level: 'critical', icon: 'windowX', label: 'Didn’t reopen' },
+  rojoFailed: { level: 'critical', icon: 'folderX', label: 'Rojo failed' },
+  folderMissing: { level: 'critical', icon: 'folderOff', label: 'Folder missing' },
+  pluginOld: { level: 'needs', icon: 'pluginOld', label: 'Old plugin' },
+  syncNeeded: { level: 'needs', icon: 'sync', label: 'Sync needed' },
+  syncRetrying: { level: 'needs', icon: 'sync', label: 'Sync retrying' },
+  copyNotAnswering: { level: 'fixing', icon: 'notAnswering', label: 'Not answering' },
+  reconnecting: { level: 'fixing', icon: 'refresh', label: 'Reconnecting' },
+  resumesAfterPlay: { level: 'fixing', icon: 'pause', label: 'Resumes after Play' },
+  connecting: { level: 'fixing', icon: 'refresh', label: 'Connecting' },
+  linkRefresh: { level: 'fixing', icon: 'refresh', label: 'Restarts after runs' },
+  offline: { level: 'offline', icon: 'offline', label: 'Offline' },
+};
+
+/** Worst first: what a machine's or project's level is when it has several problems. */
+export const LEVEL_RANK = /** @type {Record<string, number>} */ ({ critical: 4, needs: 3, fixing: 2, offline: 1, fine: 0 });
+
+/** A problem's level and icon by its key; an unknown key needs you, with the plain warning sign. @param {string} key @param {Level} [fallback] */
+export function problemOf(key, fallback = 'needs') {
+  return PROBLEMS[key] ?? { level: fallback, icon: /** @type {keyof typeof ICONS} */ ('warn'), label: 'Needs attention' };
+}
+
+/**
+ * A problem's one icon (Devices map and rows, Projects rows): its own picture, coloured by its level, no words and no
+ * tooltip (a click opens the side panel, whose banner says what and why). @param {string} key @param {Level} [level] its level when not PROBLEMS'
+ */
+export function problemIcon(key, level) {
+  const p = problemOf(key, level);
+  const lv = level ?? p.level;
+  return h('span', { class: `st ic lv ${lv}`, 'data-problem': key, 'aria-label': p.label }, icon(p.icon, 'dv-stic'));
+}
 
 /** @param {keyof typeof ICONS} name @param {string} [cls] */
 export function icon(name, cls) {
@@ -111,8 +174,9 @@ export function syncDownLoud(sd) {
   return sd.needed ? 'warn' : null;
 }
 
-/** A level's one icon (Devices map, Projects rows) (no words: a click opens the side panel, whose banner says what and why). @param {'fine'|'fixing'|'needs'|'offline'} level */
+/** A level's plain icon, for a problem with no key of its own (problemIcon has the per-problem ones). @param {Level} level */
 export function levelIcon(level) {
+  if (level === 'critical') return h('span', { class: 'st ic lv critical', 'aria-label': 'Not working' }, icon('warn', 'dv-stic'));
   if (level === 'needs') return h('span', { class: 'st ic lv needs', 'aria-label': 'Needs you' }, icon('warn', 'dv-stic'));
   if (level === 'fixing') return h('span', { class: 'st ic lv fixing', 'aria-label': 'Fixing itself' }, icon('refresh', 'dv-stic'));
   if (level === 'offline') return h('span', { class: 'st ic lv offline', 'aria-label': 'Offline' }, icon('offline', 'dv-stic'));
@@ -123,17 +187,17 @@ export function levelIcon(level) {
  * A dropped sync's status word, tip and tone. "Reconnecting" only while the gateway really reconnects (retrying);
  * "Resumes after Play" while that waits for its window to leave Play (waitingPlay). An amber tip says what to do.
  * @param {{retrying?: boolean, tries?: number, needed?: boolean, waitingPlay?: boolean}} sd @param {string} other the project, or the window it synced into
- * @returns {{word: string, tip: string, tone: 'warn'|'idle'}}
+ * @returns {{word: string, key?: string, tip: string, tone: 'warn'|'idle'}}
  */
 export function syncDownStatus(sd, other) {
   if (syncDownLoud(sd)) {
     return sd.retrying
-      ? { word: 'Sync retrying', tip: `Reconnecting ${other} keeps failing (${sd.tries} tries). Reconnect it by hand, or check its Rojo server`, tone: 'warn' }
-      : { word: 'Sync needed', tip: `Test copies made since it dropped may have old code. Reconnect the sync with ${other}`, tone: 'warn' };
+      ? { word: 'Sync retrying', key: 'syncRetrying', tip: `Reconnecting ${other} keeps failing (${sd.tries} tries). Reconnect it by hand, or check its Rojo server`, tone: 'warn' }
+      : { word: 'Sync needed', key: 'syncNeeded', tip: `Test copies made since it dropped may have old code. Reconnect the sync with ${other}`, tone: 'warn' };
   }
-  if (sd.retrying && sd.waitingPlay) return { word: 'Resumes after Play', tip: `The sync with ${other} is paused while the window is in Play; it reconnects by itself in Edit`, tone: 'idle' };
+  if (sd.retrying && sd.waitingPlay) return { word: 'Resumes after Play', key: 'resumesAfterPlay', tip: `The sync with ${other} is paused while the window is in Play; it reconnects by itself in Edit`, tone: 'idle' };
   return sd.retrying
-    ? { word: 'Reconnecting', tip: `The sync with ${other} dropped; the gateway is reconnecting it`, tone: 'idle' }
+    ? { word: 'Reconnecting', key: 'reconnecting', tip: `The sync with ${other} dropped; the gateway is reconnecting it`, tone: 'idle' }
     : { word: 'Not syncing', tip: `Not syncing with ${other}`, tone: 'idle' };
 }
 

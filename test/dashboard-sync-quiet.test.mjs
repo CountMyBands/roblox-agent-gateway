@@ -24,7 +24,7 @@ test('syncDownLoud: quiet unless retrying with several failed tries, or needed',
 
 test('syncDownStatus: "Resumes after Play" in grey while the reconnect waits for Edit; amber tips say what to do', () => {
   assert.deepEqual(U.syncDownStatus({ retrying: true, tries: 0, needed: true, waitingPlay: true }, 'Hollow Game'),
-    { word: 'Resumes after Play', tip: 'The sync with Hollow Game is paused while the window is in Play; it reconnects by itself in Edit', tone: 'idle' });
+    { word: 'Resumes after Play', key: 'resumesAfterPlay', tip: 'The sync with Hollow Game is paused while the window is in Play; it reconnects by itself in Edit', tone: 'idle' });
   assert.match(U.syncDownStatus({ retrying: false, needed: true }, 'x').tip, /Reconnect the sync with x$/);
   assert.match(U.syncDownStatus({ retrying: true, tries: 4 }, 'x').tip, /Reconnect it by hand/);
   for (const sd of [{ retrying: false, needed: true }, { retrying: true, tries: 4 }]) assert.doesNotMatch(U.syncDownStatus(sd, 'x').tip, /agent's run/, 'never blames a run Alex cannot act on');

@@ -8,7 +8,7 @@
 // "Gateway restarting… reconnecting" and mounts again by itself when the
 // gateway answers. A page that throws shows "This page hit an error" with Retry
 // (the error goes to the console), and the sidebar keeps working.
-import { h, render, navIcon, icon, poll, onPollError, clearToast, humanError, machineName, syncDownLoud, syncDownStatus } from './ui.js';
+import { h, render, navIcon, icon, poll, onPollError, clearToast, humanError, machineName, syncDownLoud, syncDownStatus, problemOf } from './ui.js';
 import { get, signedIn, reachable, isHub } from './api.js';
 import { settingsJumpRows } from './jump.js';
 
@@ -134,6 +134,8 @@ const HEALTH_TRIAGE = /** @type {Record<string, string>} */ ({
 function needsYouItems() {
   /** @type {{sev: 'crit'|'warn', label: string, sub: string, hash: string, icon: string}[]} */
   const items = [];
+  // A problem's own icon and level (ui.js PROBLEMS), the same as on Devices and Projects: red when it stops working.
+  const of = (/** @type {string} */ key) => { const p = problemOf(key); return { sev: /** @type {'crit'|'warn'} */ (p.level === 'critical' ? 'crit' : 'warn'), icon: p.icon }; };
   const machines = shellData.map?.machines ?? [];
   const mine = new Set();
   for (const m of machines) {
@@ -141,13 +143,14 @@ function needsYouItems() {
     const name = machineName(m.label, m.id);
     const at = `#/devices/machine/${encodeURIComponent(m.id)}`;
     /** @type {string|null} */ let what = null;
+    /** @type {string} */ let key = '';
     if (m.state !== 'connected') {
-      if (m.reason === 'pairingRejected' || m.reason === 'pairingMissing') what = 'pair it again';
-      else if (m.health?.reason === 'relayMisconfigured') what = HEALTH_TRIAGE.relayMisconfigured;
-    } else if (m.signIn === 'signed_out') what = 'sign in to Studio';
-    else if (m.health?.reason) what = HEALTH_TRIAGE[m.health.reason] ?? 'needs you';
-    else if (Array.isArray(m.alerts) && m.alerts.length) what = HEALTH_TRIAGE[m.alerts[0].id] ?? 'needs you';
-    if (what) { mine.add(m.id); items.push({ sev: 'warn', label: `${name}: ${what}`, sub: 'Devices', hash: at, icon: 'monitor' }); }
+      if (m.reason === 'pairingRejected' || m.reason === 'pairingMissing') { what = 'pair it again'; key = 'pair'; }
+      else if (m.health?.reason === 'relayMisconfigured') { what = HEALTH_TRIAGE.relayMisconfigured; key = 'relayMisconfigured'; }
+    } else if (m.signIn === 'signed_out') { what = 'sign in to Studio'; key = 'signedOut'; }
+    else if (m.health?.reason) { what = HEALTH_TRIAGE[m.health.reason] ?? 'needs you'; key = m.health.reason; }
+    else if (Array.isArray(m.alerts) && m.alerts.length) { what = HEALTH_TRIAGE[m.alerts[0].id] ?? 'needs you'; key = m.alerts[0].id; }
+    if (what) { mine.add(m.id); items.push({ ...of(key), label: `${name}: ${what}`, sub: 'Devices', hash: at }); }
   }
   // A window's own problem (old plugin, Studio not answering), on a machine with none of its own: one per machine.
   for (const s of shellData.map?.studios ?? []) {
@@ -155,14 +158,14 @@ function needsYouItems() {
     if (!reason || mine.has(s.machine)) continue;
     mine.add(s.machine);
     const where = machineName(machines.find((m) => m.id === s.machine)?.label, s.machine);
-    items.push({ sev: 'warn', label: `${where}: ${HEALTH_TRIAGE[reason] ?? 'needs you'}`, sub: s.purpose || s.place?.name || 'Devices', hash: `#/devices/window/${encodeURIComponent(s.id)}`, icon: 'studio' });
+    items.push({ ...of(reason), label: `${where}: ${HEALTH_TRIAGE[reason] ?? 'needs you'}`, sub: s.purpose || s.place?.name || 'Devices', hash: `#/devices/window/${encodeURIComponent(s.id)}` });
   }
   for (const r of shellData.map?.rojo ?? []) {
     if (r.state === 'error') {
-      items.push({ sev: 'warn', label: `${r.name || r.project}: Rojo failed`, sub: 'Projects', hash: `#/projects/${encodeURIComponent(r.project)}`, icon: 'folder' });
+      items.push({ ...of('rojoFailed'), label: `${r.name || r.project}: Rojo failed`, sub: 'Projects', hash: `#/projects/${encodeURIComponent(r.project)}` });
     } else if (syncDownLoud(r.syncDown)) {
       // A dropped sync is quiet unless the gateway's reconnects keep failing or a run needs it (the user 2026-12-06).
-      items.push({ sev: 'warn', label: `${r.name || r.project}: sync needed`, sub: `Devices · ${r.syncDown.label || r.syncDown.studioId}`, hash: `#/devices/rojo/${encodeURIComponent(r.project)}`, icon: 'folder' });
+      items.push({ ...of(syncDownStatus(r.syncDown, r.name || r.project).key), label: `${r.name || r.project}: sync needed`, sub: `Devices · ${r.syncDown.label || r.syncDown.studioId}`, hash: `#/devices/rojo/${encodeURIComponent(r.project)}` });
     }
   }
   if (uploadsWaiting > 0) {
@@ -219,7 +222,7 @@ function openTriage() {
   triageMenu = h('div', { class: 'triage-menu', role: 'menu' }, items.map((it) => h('button', {
     type: 'button', class: 'triage-row', role: 'menuitem',
     onclick: () => { closeTriage(); jumpTo(it.hash, { fromLabel: curLabel, fromHash: location.hash }); },
-  }, h('span', { class: 'dot warn' }), h('span', { class: 't-txt' }, it.label), h('span', { class: 't-sub' }, it.sub))));
+  }, h('span', { class: `t-ic ${it.sev}` }, icon(/** @type {*} */ (it.icon))), h('span', { class: 't-txt' }, it.label), h('span', { class: 't-sub' }, it.sub))));
   slot.append(triageMenu);
   triageBtn?.setAttribute('aria-expanded', 'true');
   /** @type {HTMLButtonElement|null} */ (triageMenu.querySelector('.triage-row'))?.focus();
@@ -239,12 +242,14 @@ function drawTriage() {
     triageSig = '';
     render(slot, triageBtn);
   }
-  const sig = items.map((it) => it.label).join('|');
+  const sig = items.map((it) => `${it.sev}:${it.label}`).join('|');
   if (sig === triageSig) return;
   triageSig = sig;
-  triageBtn.className = 'triage-pill warn';
+  // Red when anything has stopped working (items are worst first), else amber.
+  const worst = items[0].sev === 'crit' ? 'bad' : 'warn';
+  triageBtn.className = `triage-pill ${worst}`;
   triageBtn.title = items.map((it) => it.label).join('\n');
-  triageBtn.replaceChildren(h('span', { class: 'dot warn' }), h('span', { class: 't-txt' }, `${items.length} need${items.length === 1 ? 's' : ''} you`));
+  triageBtn.replaceChildren(h('span', { class: `dot ${worst}` }),h('span', { class: 't-txt' }, `${items.length} need${items.length === 1 ? 's' : ''} you`));
   if (triageMenu) openTriage();
 }
 

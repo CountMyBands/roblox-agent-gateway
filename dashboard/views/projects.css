@@ -40,7 +40,8 @@
 /* The picked one: a raised row with a green edge. */
 .pj-item.open .pj-row { background: var(--raised); box-shadow: inset 3px 0 0 var(--accent); }
 .pj-item.needs .pj-row { box-shadow: inset 2px 0 0 var(--warn); }
-.pj-item.open.needs .pj-row { box-shadow: inset 3px 0 0 var(--accent); }
+.pj-item.critical .pj-row { box-shadow: inset 2px 0 0 var(--critical); }
+.pj-item.open.needs .pj-row, .pj-item.open.critical .pj-row { box-shadow: inset 3px 0 0 var(--accent); }
 
 .pj-c-name { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .pj-c-name svg { width: 14px; height: 14px; color: var(--muted); flex: none; }
@@ -55,7 +56,7 @@
 .pj-c-state { display: flex; align-items: center; justify-content: flex-end; gap: 6px; font-size: 12px; font-weight: 500; color: var(--muted); white-space: nowrap; }
 .pj-row-st { display: inline-flex; align-items: center; gap: 6px; }
 .pj-row-st .lv svg { width: 13px; height: 13px; }
-.pj-row-st.lv-needs { color: var(--ink); }
+.pj-row-st.lv-needs, .pj-row-st.lv-critical { color: var(--ink); }
 .pj-row-st.lv-fixing { color: var(--muted); }
 
 /* A multi-place game: a darker band, its title, then its places as plain rows. */
