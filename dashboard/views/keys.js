@@ -468,20 +468,20 @@ export async function mount(ctx) {
       : !slot.keyId || slot.fallback
         ? h('span', { class: 'ky-slot-note' }, 'No key')
         : h('span', { class: `ky-kchip ${isCrit ? 'crit' : isWarn ? 'warn' : isHeldSlot ? 'held' : 'ok'}` },
-          isCrit ? problemIcon('keyCheckFailed') : isWarn ? problemIcon('scopeMissing') : null,
           h('span', { class: 'ky-kchip-nm' }, slot.keyLabel),
           owner && owner.toLowerCase() !== `@${String(slot.keyLabel || '').toLowerCase()}` ? h('span', { class: 'own' }, owner) : null),
     // No hover button (the user 2026-12-07): "No key" in the slot's menu, or Delete, clears it.
     h('span', { class: 'chev', 'aria-hidden': 'true' }, '▾'));
 
-    // Short words on the right; the exact scope is marked amber in the line under the slot name.
+    // Short words on the right, each with its problem's icon beside it (as the key rows above); the
+    // exact scope is marked amber in the line under the slot name.
     const heldManual = isHeldSlot && (slot.status === 'held' || isManualHold(k));
     const slotWhy = isHeldSlot
-      ? h('span', { class: `ky-slot-why ${heldManual ? 'muted' : 'crit'}` }, heldManual ? 'On hold (you)' : 'Account moderated')
+      ? h('span', { class: `ky-slot-why ${heldManual ? 'muted' : 'crit'}` }, problemIcon(heldManual ? 'keyOnHold' : 'keyHeld'), heldManual ? 'On hold (you)' : 'Account moderated')
       : isWarn
-        ? h('span', { class: 'ky-slot-why warn' }, 'Missing scope')
+        ? h('span', { class: 'ky-slot-why warn' }, problemIcon('scopeMissing'), 'Missing scope')
         : isCrit
-          ? h('span', { class: 'ky-slot-why crit' }, 'Check failed')
+          ? h('span', { class: 'ky-slot-why crit' }, problemIcon('keyCheckFailed'), 'Check failed')
           : slot.warning
             ? h('span', { class: 'ky-slot-why muted' }, slot.warning)
             : null;

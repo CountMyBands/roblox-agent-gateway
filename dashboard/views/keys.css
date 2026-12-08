@@ -84,7 +84,7 @@
 .ky-slot-note { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; display: inline-flex; align-items: center; gap: 5px; }
 .ky-slot-note.studio { color: var(--ink-2); }
 .ky-slot-note.crit { color: var(--ink); }
-.ky-slot-why { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ky-slot-why { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: inline-flex; align-items: center; gap: 5px; }
 .ky-slot-why.muted { color: var(--muted); }
 .ky-slot-why.warn { color: var(--warn); }
 .ky-slot-why.crit { color: var(--critical); }
