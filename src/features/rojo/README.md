@@ -120,8 +120,7 @@ The routes are the same as v2's: `GET /api/projects` `{version: 1, projects}`, `
 - Another machine's plugin (its secret, through the forwarded port) gets only the panel's routes (`ROJO_PLUGIN_API_OTHER_MACHINES_PANEL_ONLY`): the project list, status, `/api/plugin/*`, and start of a project whose lease its machine holds. Adding, stopping, deleting and installing answer 403 "Only the hub manages Rojo projects", one Decision per machine and kind.
 - Watching only (`GATEWAY_MODE` observe) answers 409 to what the dashboard also gates: install, start/stop/restart, an add with `start`, and deleting a running or remote project.
 - It answers only to a loopback Host.
-- It takes changes only with no Origin or a loopback one.
-- It sends CORS `*` (`ROJO_PLUGIN_CORS_ORIGINS`).
+- It answers only Studio (`ROJO_PLUGIN_API_STUDIO_ONLY`): no CORS headers, no OPTIONS preflight, and any request with an `Origin` header (a web page's) is refused with 403, one Decision per method. Studio's HttpService sends no Origin.
 - While the port is busy it retries every `ROJO_MANAGER_RETRY_MS`, and records one Decision.
 
 ## The gateway's plugin (`ROJO_PLUGIN_MANAGED`, on)

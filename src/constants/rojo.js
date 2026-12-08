@@ -222,14 +222,21 @@ export const ROJO_PLUGIN_COPY_SYNC_AUTOMATION_VERSION = 4;
 export const ROJO_PLUGIN_MIN_AUTOMATION_VERSION_TEXT = "This Studio has an old Rojo plugin that cannot accept the sync by itself. Install the gateway's plugin from the Projects page and restart this Studio.";
 
 /**
- * Web pages allowed to read the project list.
+ * The plugin API answers Studio only: no CORS headers, no preflight, and a request carrying an Origin header is refused.
  *
- * Why: The plugin API answers any origin; that also lets a local web page read project paths (changes stay blocked).
- * v2: lib/rojo-projects.js:485-486
- * Applies to: Projects
- * Was the fixed rule rojo.plugin.corsOrigins.
+ * Why: Browsers send Origin on every cross-origin fetch; Studio's HttpService never does. With CORS open to any origin (v2's '*', ROJO_PLUGIN_CORS_ORIGINS until 2026-12-08), any web page open on the PC could read the project list and its paths. Nothing in the dashboard or the app calls this port; the dashboard uses its own /api on the gateway port.
+ * v2: lib/rojo-projects.js:485-486 (CORS '*'; v2 answered every origin)
+ * Learned from: (the user, 2026-12-08) safety sweep
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: rojo_connect, Projects
+ * Agents are told: ROJO_PLUGIN_API_STUDIO_ONLY_TEXT.
  */
-export const ROJO_PLUGIN_CORS_ORIGINS = Object.freeze(['*']);
+export const ROJO_PLUGIN_API_STUDIO_ONLY = true;
+
+/**
+ * What a caller is told when ROJO_PLUGIN_API_STUDIO_ONLY acts.
+ */
+export const ROJO_PLUGIN_API_STUDIO_ONLY_TEXT = "Refused: the Rojo plugin port answers Studio's plugin only, never a web page.";
 
 // ---------------------------------------------------------------- rojo_connect
 

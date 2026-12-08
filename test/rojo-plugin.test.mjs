@@ -554,15 +554,18 @@ test('every plugin request needs a machine secret and is pinned to that machine'
   assert.equal(w.feature.leases.holderOf(w.protect.id).studioId, 'agent:mac');
 });
 
-/** Any plugin API request with a machine's secret (or none). @param {number} port @param {string} method @param {string} route @param {object|undefined} body @param {string|null} secret */
-function send(port, method, route, body, secret) {
+/**
+ * Any plugin API request with a machine's secret (or none).
+ * @param {number} port @param {string} method @param {string} route @param {object|undefined} body @param {string|null} secret @param {Record<string, string>} [extra] more headers
+ */
+function send(port, method, route, body, secret, extra = {}) {
   return new Promise((resolve, reject) => {
     const data = body === undefined ? null : JSON.stringify(body);
-    const headers = { ...(data ? { 'content-type': 'application/json' } : {}), ...(secret ? { [ROJO_PLUGIN_SECRET_HEADER]: secret } : {}) };
+    const headers = { ...(data ? { 'content-type': 'application/json' } : {}), ...(secret ? { [ROJO_PLUGIN_SECRET_HEADER]: secret } : {}), ...extra };
     const req = http.request({ host: '127.0.0.1', port, method, path: `/api${route}`, headers }, (res) => {
       let text = '';
       res.on('data', (c) => { text += c; });
-      res.on('end', () => { let json = null; try { json = JSON.parse(text); } catch { /* not JSON */ } resolve({ status: res.statusCode, body: json }); });
+      res.on('end', () => { let json = null; try { json = JSON.parse(text); } catch { /* not JSON */ } resolve({ status: res.statusCode, headers: res.headers, body: json }); });
     });
     req.on('error', reject);
     req.end(data ?? undefined);
@@ -635,6 +638,33 @@ test('G2: another machine\'s plugin (through its tunnel) gets only the panel\'s 
   assert.equal(started.status, 200, JSON.stringify(started.body));
   // The hub's own plugin keeps every route (v2's manager port).
   assert.equal((await send(w.port, 'POST', `/projects/${id}/stop`, {}, w.secrets.win)).status, 200);
+});
+
+test('ROJO_PLUGIN_API_STUDIO_ONLY: a request with an Origin header (a web page) is refused, even with a secret; the plugin\'s own request works, with no CORS headers', async (t) => {
+  const w = await world(t);
+  // What Gateway.lua sends through HttpService: the secret and Content-Type, no Origin.
+  const studio = await send(w.port, 'POST', '/plugin/projects', w.plugin('s-harbor', { studioId: 'win:harbor' }), w.secrets.win);
+  assert.equal(studio.status, 200, JSON.stringify(studio.body));
+  assert.ok(Array.isArray(studio.body.projects));
+  assert.equal(studio.headers['access-control-allow-origin'], undefined);
+  // A browser: every origin, a loopback one too, for reads, changes and the preflight.
+  for (const [method, route, body, origin] of [
+    ['GET', '/projects', undefined, 'https://evil.example'],
+    ['POST', '/plugin/projects', w.plugin('s-harbor'), 'http://localhost:4747'],
+    ['POST', `/projects/${encodeURIComponent(w.harbor.id)}/start`, {}, 'http://127.0.0.1:1'],
+    ['OPTIONS', '/projects', undefined, 'https://evil.example'],
+    ['GET', '/projects', undefined, 'null'],
+  ]) {
+    const r = await send(w.port, method, route, body, w.secrets.win, { origin });
+    assert.equal(r.status, 403, `${method} ${route} from ${origin}`);
+    assert.match(String(r.body?.error), /answers Studio's plugin only/);
+    assert.equal(r.headers['access-control-allow-origin'], undefined);
+  }
+  assert.equal(w.procs.spawned.length, 0, 'nothing started');
+  const refused = w.decisions().filter((d) => d.constant === 'rojo.ROJO_PLUGIN_API_STUDIO_ONLY');
+  assert.deepEqual(refused.map((d) => d.action), ['refuse', 'refuse', 'refuse'], 'one Decision per method, not per request');
+  // No preflight without an Origin either: OPTIONS is no route.
+  assert.notEqual((await send(w.port, 'OPTIONS', '/projects', undefined, w.secrets.win)).status, 204);
 });
 
 test('N1: a session id the hub\'s window used can\'t name it from another machine\'s plugin', async (t) => {
