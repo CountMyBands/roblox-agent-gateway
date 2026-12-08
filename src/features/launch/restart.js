@@ -16,6 +16,7 @@
 import { assessUnsaved } from './unsaved.js';
 import { processesShown, sameFile, withLogPlaces } from '../../machines/placeHost.js';
 import { errorText } from '../../core/text.js';
+import { isLaunchedProcess } from './processMatch.js';
 
 /**
  * @typedef {{ok: boolean, restarted?: boolean, wait?: boolean, reason?: string, error?: string, target_studio_id?: string|null, status?: string}} RestartResult
@@ -32,7 +33,7 @@ import { errorText } from '../../core/text.js';
  * @param {() => import('./closer.js').TestCopiesForClose|null} o.testCopies
  * @param {(targetStudioId: string) => {state: string}|null} [o.playtestHolder]
  */
-export function createRestarter({ activity, studios, launcher, hostFor, guard, testCopies, playtestHolder = () => null }) {
+export function createRestarter({ activity, studios, launcher, hostFor, guard, testCopies, playtestHolder = () => null, now = Date.now }) {
   /**
    * @param {string} id the window's target_studio_id
    * @param {{stillIdle?: () => boolean, why?: string, discardUnsaved?: boolean, userClick?: boolean}} [o] discardUnsaved: the user asked (the dashboard's Restart), so unsaved edits do not stop it;
@@ -64,7 +65,8 @@ export function createRestarter({ activity, studios, launcher, hostFor, guard, t
     try { procs = await reach.host.listStudioProcesses(); } catch (e) { return { ok: false, wait: true, reason: 'unreachable', error: errorText(e) }; }
     const place = opened.place;
     const shows = (/** @type {import('../../machines/placeHost.js').PlaceProcess} */ p) => (place.file ? sameFile(p.file, place.file) : !p.placeId || p.placeId === place.place_id);
-    let proc = opened.pid ? procs.find((p) => p.pid === opened.pid && shows(p)) : null;
+    // The recorded pid, only while it is still the Studio launched there (closer.js asks the same: processMatch.js).
+    let proc = opened.pid ? procs.find((p) => p.pid === opened.pid && shows(p) && isLaunchedProcess(p, opened, now(), sameFile)) : null;
     /** @type {string|null} */
     let logProblem = null;
     if (!proc && !opened.pid) {

@@ -17,12 +17,12 @@
 // something was lost.
 // v2: lib/studio-closer.js (createStudioCloser).
 import { assessUnsaved } from './unsaved.js';
-import { claimsProcess } from './processMatch.js';
+import { claimsProcess, isLaunchedProcess } from './processMatch.js';
 import { fill, errorText } from '../../core/text.js';
 import { isTestCopyFile, processesShown, sameFile, withLogPlaces } from '../../machines/placeHost.js';
 import {
   STUDIO_CLOSE_EXACT_PROCESS_ONLY, STUDIO_CLOSE_GATEWAY_OPENED_ONLY, STUDIO_CLOSE_GATEWAY_OPENED_ONLY_TEXT, STUDIO_CLOSE_NOT_DURING_PLAYTEST,
-  STUDIO_LAUNCH_PID_REUSE_SLACK_MS, STUDIO_USER_ACTION_TEXTS,
+  STUDIO_USER_ACTION_TEXTS,
 } from '../../constants/launches.js';
 
 /**
@@ -43,7 +43,6 @@ import {
  * @typedef {{state: string, label?: string}} Holder  an agent's playtest turn on a window
  */
 
-const SECOND = 1000;
 const NO_PLACE_OPEN = /Place is not open/i; // not-a-rule: Studio's own answer on its Start Page
 
 /** What each unsaved_work value means, for the answer. @param {string} unsaved */
@@ -102,10 +101,7 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
   function findProcess(procs, id, opened, alive, identity) {
     if (opened?.launched && opened.pid) {
       const proc = procs.find((p) => p.pid === opened.pid);
-      const tooYoung = proc && proc.age != null && opened.launchedAt && proc.age * SECOND < now() - opened.launchedAt - STUDIO_LAUNCH_PID_REUSE_SLACK_MS;
-      const otherPlace = proc && ((opened.place?.place_id && proc.placeId && proc.placeId !== opened.place.place_id)
-        || (opened.place?.file && proc.file && !sameFile(proc.file, opened.place.file)));
-      if (proc && !tooYoung && !otherPlace) return { proc };
+      if (proc && isLaunchedProcess(proc, opened, now(), sameFile)) return { proc };
     }
     if (opened?.launched && !alive) return { gone: true };
     const matches = procs.filter((p) => claimsProcess(identity, p));

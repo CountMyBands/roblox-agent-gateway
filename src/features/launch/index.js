@@ -127,7 +127,7 @@ export function createFeature(ctx) {
   baselines = createBaselines({ studios, launcher, activity });
   const closer = createCloser({ rules, activity, studios, launcher, hostFor, guard, testCopies: () => testCopies, playtestHolder: deps.playtestHolder, now, exampleMachine, processOf: deps.processOf ?? null, onClosed: windowClosed });
   // Restarting an idle window the gateway opened (restart.js): the Rojo feature's plugin update uses it.
-  const restarter = createRestarter({ activity, studios, launcher, hostFor, guard, testCopies: () => testCopies, playtestHolder: deps.playtestHolder });
+  const restarter = createRestarter({ activity, studios, launcher, hostFor, guard, testCopies: () => testCopies, playtestHolder: deps.playtestHolder, now });
   // The user's own Save / Restart / Stop buttons on a window (userActions.js, POST /api/studio-action).
   // Publish (publish.js): the active upload account's place key, and the test copies' download of a place's latest saved version.
   const publisher = deps.publisher !== undefined ? deps.publisher : deps.publishKey ? createPublisher({
