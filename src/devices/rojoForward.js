@@ -20,6 +20,7 @@
 import net from 'node:net';
 import { pinnedConnect } from '../tls/hubCert.js';
 import { ROJO_SERVE_ADDRESS } from '../constants/rojo.js';
+import { errorText } from '../core/text.js';
 
 /**
  * @typedef {{port: number, host: string, relayPort: number}} ForwardSpec  port: on this machine's loopback; host, relayPort: the hub's LAN relay
@@ -62,7 +63,7 @@ export function createRojoForwards({ pin, connect, localPort = (port) => port, l
       local.resume();
     }, (e) => {
       // Once per kind of failure per forward, not per request.
-      const why = e instanceof Error ? e.message : String(e);
+      const why = errorText(e);
       if (!told.has(why)) { told.add(why); log(`Rojo over the LAN (port ${spec.port}): ${why}`); }
       local.destroy();
     });
@@ -92,7 +93,7 @@ export function createRojoForwards({ pin, connect, localPort = (port) => port, l
       const probe = await pinnedConnect({ host: spec.host, port: spec.relayPort, pin: pin(), ...(connect ? { connect } : {}) });
       probe.destroy();
     } catch (e) {
-      entry.error = e instanceof Error ? e.message : String(e);
+      entry.error = errorText(e);
     }
     log(entry.error ? `Rojo over the LAN on port ${spec.port}: ${entry.error}` : `Rojo over the LAN: port ${spec.port} here carried to the hub's ${spec.host}:${spec.relayPort}, encrypted`);
   }

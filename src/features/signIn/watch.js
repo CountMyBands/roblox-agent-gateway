@@ -19,6 +19,7 @@ import {
   SIGN_IN_SIGNED_OUT_CHECK_EVERY_MS, SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO, SIGN_IN_STARTUP_DELAY_MS, SIGN_IN_UNKNOWN_KEEPS_STATE,
 } from '../../constants/signIn.js';
 import { writeFileAtomic } from '../../core/files.js';
+import { errorText } from '../../core/text.js';
 
 /**
  * @typedef {import('../../core/activity.js').Activity} Activity
@@ -150,7 +151,7 @@ export class SignInWatch {
         return found ? this.#record(machine, found) : this.states.get(machine) ?? null;
       } catch (e) {
         const current = this.states.get(machine);
-        if (current) current.error = e instanceof Error ? e.message : String(e);
+        if (current) current.error = errorText(e);
         return current ?? null;
       } finally {
         this.running.delete(machine);

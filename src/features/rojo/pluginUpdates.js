@@ -40,6 +40,7 @@ import {
   ROJO_GATEWAY_PLUGIN_SWAP, ROJO_GATEWAY_PLUGIN_UPDATES_FILE, ROJO_GATEWAY_PLUGIN_VERSION,
 } from '../../constants/rojo.js';
 import { writeFileAtomic } from '../../core/files.js';
+import { errorText } from '../../core/text.js';
 
 const SECOND = 1000;
 const SCHEMA_VERSION = 1; // not-a-rule: this file's own format
@@ -160,7 +161,7 @@ export function createPluginUpdates(o) {
     const job = (async () => {
       /** @type {{error: string}|{installed: string}} */
       let out;
-      try { out = await install(machine); } catch (e) { out = { error: e instanceof Error ? e.message : String(e) }; }
+      try { out = await install(machine); } catch (e) { out = { error: errorText(e) }; }
       const failed = 'error' in out ? out.error : null;
       // installPlugin records a success itself; a failure is recorded here, so it is not tried again for this build.
       if (failed) recordInstall(machine, { ok: false, error: failed });
@@ -261,7 +262,7 @@ export function createPluginUpdates(o) {
         try {
           out = await track(o.restartWindow(fullId, { stillIdle: () => !isBusy(fullId), why: 'to load the updated Studio plugin' }));
         } catch (e) {
-          out = { ok: false, error: e instanceof Error ? e.message : String(e) };
+          out = { ok: false, error: errorText(e) };
         }
         if (out.wait) continue;
         if (out.ok && out.restarted) {

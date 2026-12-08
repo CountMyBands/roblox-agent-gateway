@@ -18,7 +18,7 @@
 // v2: lib/studio-closer.js (createStudioCloser).
 import { assessUnsaved } from './unsaved.js';
 import { claimsProcess } from './processMatch.js';
-import { fill } from '../../core/text.js';
+import { fill, errorText } from '../../core/text.js';
 import { isTestCopyFile, processesShown, sameFile, withLogPlaces } from '../../machines/placeHost.js';
 import {
   STUDIO_CLOSE_EXACT_PROCESS_ONLY, STUDIO_CLOSE_GATEWAY_OPENED_ONLY, STUDIO_CLOSE_GATEWAY_OPENED_ONLY_TEXT, STUDIO_CLOSE_NOT_DURING_PLAYTEST,
@@ -151,7 +151,7 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
     }
 
     // 3. Unsaved work.
-    const editRead = state || (ours && opened?.startPage) ? await studios.editState(id).catch((e) => ({ error: e instanceof Error ? e.message : String(e) })) : { error: 'its mode could not be read (it may be unresponsive or not connected)' };
+    const editRead = state || (ours && opened?.startPage) ? await studios.editState(id).catch((e) => ({ error: errorText(e) })) : { error: 'its mode could not be read (it may be unresponsive or not connected)' };
     // A launch that failed on the Start Page (STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS): Studio itself says no place is open, so nothing can be lost.
     const emptyStartPage = ours && opened?.startPage && 'error' in editRead && NO_PLACE_OPEN.test(String(editRead.error));
     const assessed = emptyStartPage ? { unsaved: 'none', why: 'it is on the Start Page with no place open' } : assessUnsaved(editRead, ours ? opened?.undoBaseline ?? null : null);

@@ -22,7 +22,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { RuleRefusal } from '../../rules/decision.js';
-import { fill } from '../../core/text.js';
+import { fill, errorText } from '../../core/text.js';
 import { baseName, isTestCopyFile, isWindowsPath, normalizeFile, sameFile } from '../../machines/placeHost.js';
 import { signedOutMessage } from '../signIn/scan.js';
 import {
@@ -257,7 +257,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     const untitled = (/** @type {import('./studios.js').Listed} */ e) => { const name = e.name.trim(); return !name || name === e.target_studio_id.slice(e.target_studio_id.indexOf(':') + 1); };
     const entries = (await studios.listOn(spec.machine)).filter((e) => untitled(e) && !isClosed(e.target_studio_id) && !held.has(e.target_studio_id));
     for (const e of entries) {
-      const found = await processOf(e.target_studio_id).catch((err) => ({ problem: err instanceof Error ? err.message : String(err) }));
+      const found = await processOf(e.target_studio_id).catch((err) => ({ problem: errorText(err) }));
       if (found && 'pid' in found && Number(found.pid) === Number(record.pid)) return e;
       seen.set(e.target_studio_id, found && 'pid' in found ? `pid ${found.pid}` : String(found?.problem ?? 'no answer'));
     }
@@ -575,7 +575,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
         /** @type {number|null} */
         let universeId;
         try { universeId = await findUniverse(placeId); } catch (e) {
-          if (STUDIO_LAUNCH_REFUSE_UNKNOWN_UNIVERSE) return { result: refuse(spec, { constant: 'launches.STUDIO_LAUNCH_REFUSE_UNKNOWN_UNIVERSE', summary: `Refused place ${placeId}: its universe could not be looked up`, detail: { placeId, error: e instanceof Error ? e.message : String(e) } }) };
+          if (STUDIO_LAUNCH_REFUSE_UNKNOWN_UNIVERSE) return { result: refuse(spec, { constant: 'launches.STUDIO_LAUNCH_REFUSE_UNKNOWN_UNIVERSE', summary: `Refused place ${placeId}: its universe could not be looked up`, detail: { placeId, error: errorText(e) } }) };
           universeId = null;
         }
         if (!universeId && STUDIO_LAUNCH_REFUSE_UNKNOWN_UNIVERSE) return { result: refuse(spec, { constant: 'launches.STUDIO_LAUNCH_REFUSE_UNKNOWN_UNIVERSE', summary: `Refused place ${placeId}: Roblox has no such place`, agentText: `Roblox has no place ${placeId}. Check the place id.`, detail: { placeId } }) };

@@ -20,3 +20,6 @@ export const fill = (text, vars) => String(text).replace(/\{(\w+)\}/g, (m, k) =>
 
 /** 'name' in single quotes, as v2 writes machine names to agents. @param {string} name */
 export const quoted = (name) => `'${name}'`;
+
+/** An error's message, or the thrown value as text. @param {unknown} e */
+export const errorText = (e) => (e instanceof Error ? e.message : String(e));

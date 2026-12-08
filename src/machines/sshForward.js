@@ -9,6 +9,7 @@
 // error(): ssh's last word on a failed attempt.
 import { spawn as spawnProcess } from 'node:child_process';
 import { doubled } from '../core/backoff.js';
+import { errorText } from '../core/text.js';
 
 /**
  * @typedef {'starting'|'up'|'down'|'stopped'} ForwardState
@@ -52,7 +53,7 @@ export function createSshForward({
     try {
       proc = spawn(command, args, { env, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
       retry();
       return;
     }

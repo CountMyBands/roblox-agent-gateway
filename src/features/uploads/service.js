@@ -30,7 +30,7 @@ import { createStudioAccess, parseTarget } from './studio.js';
 import { createSecretStore } from '../../secrets/index.js';
 import { RuleRefusal } from '../../rules/decision.js';
 import { uploadTypeOf } from '../../rules/catalog/uploads.js';
-import { fill } from '../../core/text.js';
+import { fill, errorText } from '../../core/text.js';
 import {
   UPLOADS_APPROVAL_ANSWER_INLINE, UPLOADS_APPROVAL_SWEEP_MS, UPLOADS_APPROVAL_WAIT_MS, UPLOADS_APPROVE_NEEDS_CALLER, UPLOADS_APPROVE_NEEDS_CALLER_TEXT,
   UPLOADS_AUTO_DECIDE_REQUIRE_FULL_COVERAGE, UPLOADS_ANIMATIONS_DEFAULT_DESCRIPTION, UPLOADS_BADGES_DESCRIPTION_FROM_NAME, UPLOADS_BADGES_ICON_NEEDS_COOKIE,
@@ -85,7 +85,6 @@ const ASSET_USES = new Set(Object.entries(KEYS_SCOPES_FOR_USE).filter(([, scopes
 /** A refusal of the agent's arguments, said to the agent as it is. */
 export class ToolError extends Error {}
 
-const errorText = (/** @type {*} */ error) => (error instanceof Error ? error.message : String(error));
 const isRecord = (/** @type {*} */ value) => value && typeof value === 'object' && !Array.isArray(value);
 const robux = (/** @type {number} */ amount) => `${Number(amount).toLocaleString('en-US')} Robux`;
 const netOf = (/** @type {number} */ price) => robux(Math.floor(price * (1 - UPLOADS_MONETIZATION_MARKETPLACE_CUT)));

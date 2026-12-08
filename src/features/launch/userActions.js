@@ -24,7 +24,7 @@
 //            ("This updates the live game"); check() gives the button's reason.
 // Never during a playtest: close_studio and restart.js refuse that already;
 // publish checks it here.
-import { fill } from '../../core/text.js';
+import { fill, errorText } from '../../core/text.js';
 import { baseName } from '../../machines/placeHost.js';
 import { STUDIO_USER_ACTION_TEXTS, STUDIO_USER_RESTART_ANSWER_MS, STUDIO_USER_RESTART_CLEARS_ON_LIST, STUDIO_USER_RESTART_SHOW_FAILED_MS, STUDIO_USER_RESTART_START_PAGE, STUDIO_LAUNCH_CONNECT_TIMEOUT_MS } from '../../constants/launches.js';
 import { placeIdInName } from './studios.js';
@@ -240,7 +240,7 @@ export function createUserActions({ activity, studios, launcher, closer, restart
       if (!ok) reopenFailed(id, String(again.message ?? again.status ?? 'it could not be opened'));
       else if (again.status === 'connected') reopening.delete(id);
       return again;
-    }, (e) => { reopenFailed(id, e instanceof Error ? e.message : String(e)); return null; });
+    }, (e) => { reopenFailed(id, errorText(e)); return null; });
     const again = await Promise.race([opening, sleep(STUDIO_USER_RESTART_ANSWER_MS).then(() => undefined)]);
     const failed = reopening.get(id)?.error ?? null;
     if (failed) return { ok: false, error: failed };
@@ -268,7 +268,7 @@ export function createUserActions({ activity, studios, launcher, closer, restart
       if (again.ok) reopening.delete(id); // the Start Page window shows by itself once Studio connects
       else reopenFailed(id, again.message);
       return again;
-    }, (e) => { reopenFailed(id, e instanceof Error ? e.message : String(e)); return null; });
+    }, (e) => { reopenFailed(id, errorText(e)); return null; });
     await Promise.race([opening, sleep(STUDIO_USER_RESTART_ANSWER_MS)]);
     const failed = reopening.get(id)?.error ?? null;
     if (failed) return { ok: false, error: failed };

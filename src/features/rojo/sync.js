@@ -20,7 +20,7 @@
 // v2: lib/rojo-tools.js toolConnect() (no leases in v2).
 import { RuleRefusal } from '../../rules/decision.js';
 import { maySync, syncAccess, syncRefusal, syncOrder as orderSyncs } from '../../core/rojoAccess.js';
-import { fill, textOf } from '../../core/text.js';
+import { fill, textOf, errorText } from '../../core/text.js';
 import { cleanPlaceName, placeFromListedName, stripPlaceIdSuffix } from '../studios/identity.js';
 import { connectScript, readReport } from './luau.js';
 import { TEST_COPIES_ROJO_SYNC_LINKS } from '../../constants/testCopies.js';
@@ -395,7 +395,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
       const out = await connect({ target, project, by: holder.by ?? 'agent', timeoutSeconds: ROJO_CONNECT_TIMEOUT_SECONDS });
       if (out.error) activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `connecting ${project.name} in the reopened ${name} failed: ${out.error}` });
     } catch (e) {
-      const why = e instanceof RuleRefusal ? e.decision.summary : e instanceof Error ? e.message : String(e);
+      const why = e instanceof RuleRefusal ? e.decision.summary : errorText(e);
       activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `connecting ${project.name} in the reopened ${name} failed: ${why}` });
     } finally {
       following.delete(project.id);
@@ -728,10 +728,10 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
             : { ok: false, link, error: `the plugin did not say it synced (status ${run.report?.status ?? 'unknown'})` };
       }
     } catch (e) {
-      out = { ok: false, link, error: e instanceof Error ? e.message : String(e) };
+      out = { ok: false, link, error: errorText(e) };
     }
     // Disconnected whatever happened: a connect that timed out leaves Rojo's session running in the copy.
-    const off = await send(target.fullId, 'disconnect', { timeoutSeconds, forward }).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
+    const off = await send(target.fullId, 'disconnect', { timeoutSeconds, forward }).catch((e) => ({ error: errorText(e) }));
     leases.removeGuest(project.id, target.fullId);
     copySyncs.set(target.fullId, { project: project.id, done: true, at: now() });
     // Finished copy syncs are remembered while their window is listed (its late reports must never take a lease).

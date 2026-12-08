@@ -23,7 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pickedText } from '../../core/playtestPick.js';
 import { purposeFrom } from '../../core/testCopy.js';
-import { fill } from '../../core/text.js';
+import { fill, errorText } from '../../core/text.js';
 import { baseName, isPlaceFile, isTestCopyFile, sameFile, withLogPlaces } from '../../machines/placeHost.js';
 import { isOwnPlaceFile, placeFileMismatch, placeFileName, projectPlaceId, servedPlaceIds } from './project.js';
 import { signedOutMessage } from '../signIn/scan.js';
@@ -110,7 +110,6 @@ const STAMP_CHARS = 15; // not-a-rule: 'yyyymmdd-hhmmss' is 15 characters
 const stamp = (/** @type {number} */ t) => new Date(t).toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, STAMP_CHARS);
 /** Registry key: the machine and the file, compared as sameFile compares them. @param {string} machine @param {string} file */
 const keyOf = (machine, file) => `${machine}|${String(file).replace(/\\/g, '/').toLowerCase()}`;
-const errText = (/** @type {unknown} */ e) => (e instanceof Error ? e.message : String(e));
 /** Calls that neither use a copy nor playtest in it (TEST_COPIES_FLAG_UNPLAYED). */
 const PLAYTEST_NEUTRAL_TOOLS = new Set(['open_test_copy', 'close_studio']);
 
@@ -182,7 +181,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       fs.writeFileSync(`${registryFile}.tmp`, `${JSON.stringify({ copies: [...registry.values()] }, null, 2)}\n`, 'utf8');
       fs.renameSync(`${registryFile}.tmp`, registryFile);
     } catch (e) {
-      activity.event({ type: 'test-copy', message: `could not save test-copies.json: ${errText(e)}` });
+      activity.event({ type: 'test-copy', message: `could not save test-copies.json: ${errorText(e)}` });
     }
   };
 
@@ -257,8 +256,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         if (bytes.length < TEST_COPIES_DOWNLOAD_MIN_BYTES) throw new Error(`the download has only ${bytes.length} bytes`);
         return { bytes, via: route.via };
       } catch (e) {
-        failures.push(`${route.via}: ${errText(e)}`);
-        if (route.keyId && c.noteError(route.keyId, errText(e)) && route.keyId === c.keyId) moderated = true;
+        failures.push(`${route.via}: ${errorText(e)}`);
+        if (route.keyId && c.noteError(route.keyId, errorText(e)) && route.keyId === c.keyId) moderated = true;
       }
     }
     const tried = failures.length ? ` (${failures.join('; ')})` : moderated || heldByHand ? '' : TEST_COPIES_DOWNLOAD_NOTHING_TEXT;
@@ -431,12 +430,12 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       if (!Number.isSafeInteger(placeId) || /** @type {number} */ (placeId) <= 0) return { ok: false, error: fill(TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, { project: found.project.name }) };
       /** @type {{target_studio_id?: string, status: string, error?: string}[]} */
       let saved;
-      try { saved = await saveLatest(/** @type {number} */ (placeId), found.project.id); } catch (e) { saved = [{ status: 'Failed', error: errText(e) }]; }
+      try { saved = await saveLatest(/** @type {number} */ (placeId), found.project.id); } catch (e) { saved = [{ status: 'Failed', error: errorText(e) }]; }
       const notSaved = saved.find((s) => !['Saved', 'NotNeeded'].includes(s.status));
       const snap = await snapshot(/** @type {number} */ (placeId));
       return { ok: true, sha256: await hashOf(snap.file), ...(notSaved ? { unsure: `${notSaved.target_studio_id ?? 'a hub Studio'} could not be saved first (${notSaved.status}${notSaved.error ? `: ${notSaved.error}` : ''})` } : {}) };
     } catch (e) {
-      return { ok: false, error: errText(e) };
+      return { ok: false, error: errorText(e) };
     }
   }
 
@@ -554,7 +553,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         // moment its copy is picked (held room), not only once they run.
         if (TEST_COPIES_COUNT_PLAY_PROCESSES) open += Math.max(heldFor(machine), procs.filter((p) => { const { role } = parseProcessRole(p); return role === 'server' || role === 'client'; }).length);
       } catch (e) {
-        last = { rule: 'testCopies.maxPerMachine', machine, summary: `Could not check the Studios open on '${machine}'`, agentText: `Could not check the Studios open on '${machine}': ${errText(e)}`, detail: { machine } };
+        last = { rule: 'testCopies.maxPerMachine', machine, summary: `Could not check the Studios open on '${machine}'`, agentText: `Could not check the Studios open on '${machine}': ${errorText(e)}`, detail: { machine } };
         reasons.push(`could not check the Studios open on '${machine}'`);
         continue;
       }
@@ -762,7 +761,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     /** @type {{target_studio_id?: string, status: string, error?: string}[]|null} */
     let saved = null;
     if (placeId) { // TEST_COPIES_SAVE_HUB_STUDIOS_FIRST
-      try { saved = await saveLatest(placeId, project.id); } catch (e) { saved = [{ status: 'Failed', error: errText(e) }]; }
+      try { saved = await saveLatest(placeId, project.id); } catch (e) { saved = [{ status: 'Failed', error: errorText(e) }]; }
     }
     // TEST_COPIES_WARN_STALE_CODE: is the project's Rojo sync live in a hub Studio of the place just saved?
     /** @type {string|null} */
@@ -774,7 +773,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     /** @type {Awaited<ReturnType<typeof build>>} */
     let copy;
     try { copy = await build(project, { placeId, placeFile, reference }); } catch (e) {
-      return { ok: false, stage: 'build', error: errText(e), project: project.name };
+      return { ok: false, stage: 'build', error: errorText(e), project: project.name };
     }
     // TEST_COPIES_STALE_SOURCE_TEXT: which saved place this stale copy is, by when its bytes were first downloaded.
     if (staleCode && placeId) {
@@ -786,7 +785,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     let file = copy.file;
     if (machine !== hub) {
       try { file = (await reach.host.writePlace(copy.name, await fs.promises.readFile(copy.file))).path; } catch (e) {
-        return { ok: false, stage: 'deliver', error: `Built ${copy.name} but could not copy it to '${machine}': ${errText(e)}`, hub_file: copy.file };
+        return { ok: false, stage: 'deliver', error: `Built ${copy.name} but could not copy it to '${machine}': ${errorText(e)}`, hub_file: copy.file };
       }
     }
     if (slot) slot.file = file;
@@ -837,7 +836,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         // TEST_COPIES_ROJO_SYNC: the project's files now, synced once into the copy before anything runs in it.
         if (TEST_COPIES_ROJO_SYNC && deps.copySync && placeId && !reference && (TEST_COPIES_ROJO_SYNC_EVERY_COPY || staleCode)) {
           const synced = await deps.copySync(project.id, opened.target_studio_id, placeId, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS)
-            .catch((/** @type {*} */ e) => ({ ok: false, error: errText(e) }));
+            .catch((/** @type {*} */ e) => ({ ok: false, error: errorText(e) }));
           if (synced.ok) {
             value.rojo_sync = { synced: true, ...(synced.link ? { link: synced.link } : {}), ...(synced.seconds != null ? { seconds: synced.seconds } : {}) };
             value.code = `the project's files as Rojo served them at ${clockTime(now())}${git ? ` (${git.commit})` : ''}, synced once into the saved place as the copy opened`;
@@ -958,7 +957,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     /** @type {import('../../machines/placeHost.js').PlaceProcess[]} */
     let procs;
     try { procs = await reach.host.listStudioProcesses(); } catch (e) {
-      return { ok: false, error: `Could not list the Studios on '${copy.machine}': ${errText(e)}` };
+      return { ok: false, error: `Could not list the Studios on '${copy.machine}': ${errorText(e)}` };
     }
     // Only a process that has this copy open: a recorded pid can have been reused.
     const byPid = procs.find((p) => p.pid === copy.pid && (!TEST_COPIES_CLOSE_MATCHES_PID_AND_FILE || sameFile(p.file, copy.file)));
@@ -974,7 +973,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       return { ok: true, target_studio_id: id, closed: false, message: "That test copy's window is already closed." };
     }
     try { await reach.host.stopStudio(proc.pid, { file: TEST_COPIES_DELETE_ON_CLOSE ? copy.file : null }); } catch (e) {
-      return { ok: false, error: `Could not close the test copy's Studio (pid ${proc.pid}) on '${copy.machine}': ${errText(e)}` };
+      return { ok: false, error: `Could not close the test copy's Studio (pid ${proc.pid}) on '${copy.machine}': ${errorText(e)}` };
     }
     lastUsed.delete(id);
     spared.delete(id);
@@ -1121,7 +1120,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
           closed.push({ ok: true, machine, pid: proc.pid, closed: true });
           strays.delete(key);
         } catch (e) {
-          activity.event({ type: 'test-copy', machine, message: `could not close stray test copy pid ${proc.pid}: ${errText(e)}` });
+          activity.event({ type: 'test-copy', machine, message: `could not close stray test copy pid ${proc.pid}: ${errorText(e)}` });
         }
       }
       for (const key of [...strays.keys()]) if (key.startsWith(`${machine}:`) && !seen.has(key)) strays.delete(key);
@@ -1222,7 +1221,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     if ('problem' in reach) return { ok: false, error: reach.problem.summary };
     /** @type {import('../../machines/placeHost.js').PlaceProcess[]} */
     let procs;
-    try { procs = await reach.host.listStudioProcesses(); } catch (e) { return { ok: false, error: `Could not list the Studios on '${copy.machine}': ${errText(e)}` }; }
+    try { procs = await reach.host.listStudioProcesses(); } catch (e) { return { ok: false, error: `Could not list the Studios on '${copy.machine}': ${errorText(e)}` }; }
     const proc = procs.find((p) => p.pid === copy.pid && (!TEST_COPIES_CLOSE_MATCHES_PID_AND_FILE || sameFile(p.file, copy.file))) || procs.find((p) => sameFile(p.file, copy.file));
     return { ok: true, host: reach.host, pid: proc?.pid ?? null };
   }
@@ -1236,7 +1235,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     if (!found.ok) return found;
     if (!found.host.playChildren) return { ok: false, error: 'this machine cannot list the Studios a Studio started' };
     if (found.pid === null) return { ok: true, pids: [] };
-    try { return { ok: true, pids: await found.host.playChildren(found.pid) }; } catch (e) { return { ok: false, error: errText(e) }; }
+    try { return { ok: true, pids: await found.host.playChildren(found.pid) }; } catch (e) { return { ok: false, error: errorText(e) }; }
   }
 
   /**
@@ -1252,7 +1251,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       const pids = await found.host.playChildren(found.pid);
       if (pids.length) await found.host.stopProcesses(pids);
       return { ok: true, stopped: pids };
-    } catch (e) { return { ok: false, error: errText(e) }; }
+    } catch (e) { return { ok: false, error: errorText(e) }; }
   }
 
   return {

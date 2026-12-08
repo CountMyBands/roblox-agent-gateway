@@ -16,7 +16,7 @@
 // v2: none: new in v3 (onboarding audit, 2026-12-07).
 import fs from 'node:fs';
 import path from 'node:path';
-import { textResult } from '../../core/text.js';
+import { textResult, errorText } from '../../core/text.js';
 import { SETUP_FILE, SETUP_HIDE_ON_EXISTING_INSTALL } from '../../constants/app.js';
 import { MACHINES_REMOVE } from '../../constants/machines.js';
 import { ACCOUNTS_KEYS_USES, KEYS_AGENTS_MAY_ADD } from '../../constants/accounts.js';
@@ -221,7 +221,7 @@ export function createFeature(ctx) {
         try {
           const out = await a.ssh.add({ address: args?.address, name: args?.name });
           return textResult(JSON.stringify(out));
-        } catch (e) { return textResult(e instanceof Error ? e.message : String(e), true); }
+        } catch (e) { return textResult(errorText(e), true); }
       },
     },
     {
@@ -236,7 +236,7 @@ export function createFeature(ctx) {
       readOnly: false,
       /** @param {Record<string, *>} args */
       async handler(args) {
-        try { return textResult(JSON.stringify(await removeMachine(String(args?.machine ?? ''), 'remove_machine'))); } catch (e) { return textResult(e instanceof Error ? e.message : String(e), true); }
+        try { return textResult(JSON.stringify(await removeMachine(String(args?.machine ?? ''), 'remove_machine'))); } catch (e) { return textResult(errorText(e), true); }
       },
     },
     {
@@ -255,7 +255,7 @@ export function createFeature(ctx) {
       readOnly: false,
       /** @param {Record<string, *>} args @param {{intent?: string}} [callCtx] */
       async handler(args, callCtx) {
-        try { return textResult(JSON.stringify(await addKey(args, callCtx?.intent))); } catch (e) { return textResult(e instanceof Error ? e.message : String(e), true); }
+        try { return textResult(JSON.stringify(await addKey(args, callCtx?.intent))); } catch (e) { return textResult(errorText(e), true); }
       },
     },
   ];

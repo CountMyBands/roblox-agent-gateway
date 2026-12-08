@@ -17,7 +17,7 @@
 // (SIGN_IN_STUDIO_MCP_OFF).
 import fs from 'node:fs';
 import path from 'node:path';
-import { fill } from '../../core/text.js';
+import { fill, errorText } from '../../core/text.js';
 import {
   SIGN_IN_ACCOUNT_CHANGED, SIGN_IN_ACCOUNT_CHANGED_TEXT, SIGN_IN_ACCOUNT_LOG_SLACK_MS, SIGN_IN_ACCOUNT_NAME_URL, SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO,
   SIGN_IN_REUSE_MS, SIGN_IN_STARTUP_DELAY_MS, SIGN_IN_STUDIO_MCP_ALERT_RECHECK_MS, SIGN_IN_STUDIO_MCP_OFF_NEEDS_OPEN_STUDIO,
@@ -181,7 +181,7 @@ export class StudioMcpWatch {
     if (pending) return pending;
     const promise = this.#check(machine).catch((e) => {
       const current = this.states.get(machine);
-      if (current) Object.assign(current, { error: e instanceof Error ? e.message : String(e), checkedAt: this.now() });
+      if (current) Object.assign(current, { error: errorText(e), checkedAt: this.now() });
       return current ?? null;
     }).finally(() => this.running.delete(machine));
     this.running.set(machine, promise);

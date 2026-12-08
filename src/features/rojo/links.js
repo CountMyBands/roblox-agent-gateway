@@ -45,6 +45,7 @@ import {
   ROJO_LINKS_FORWARD_MANAGER_PORT, ROJO_LINKS_LAN_ENCRYPTED, ROJO_LINKS_PREFERENCE, ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY, ROJO_MANAGER_PORT,
   ROJO_REMOTE_HOST_LINKS, ROJO_SERVE_ADDRESS, ROJO_TUNNEL_SECRET_CHECK, ROJO_TUNNEL_UP_WAIT_MS, ROJO_WAIT_RUNNING_POLL_MS,
 } from '../../constants/rojo.js';
+import { errorText } from '../../core/text.js';
 
 const UNAUTHORIZED = 401; // not-a-rule: HTTP status
 const FORBIDDEN = 403; // not-a-rule: HTTP status
@@ -420,7 +421,7 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
       const done = devices.call(machine, 'rojo.forwards', { forwards: list }).then((r) => {
         const bad = (Array.isArray(r?.forwards) ? r.forwards : []).filter((/** @type {*} */ f) => f?.error);
         return bad.length ? { error: bad.map((/** @type {*} */ f) => `port ${f.port}: ${f.error}`).join('; ') } : {};
-      }, (e) => ({ error: e instanceof Error ? e.message : String(e) }));
+      }, (e) => ({ error: errorText(e) }));
       const entry = { key, session, done };
       forwards.set(machine, entry);
       void done.then((out) => {

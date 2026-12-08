@@ -15,6 +15,7 @@ import {
   HEALTH_LAST_ERROR_MAX_CHARS, HEALTH_QUARANTINE_AFTER, HEALTH_QUARANTINE_RECHECK_MAX_MS, HEALTH_QUARANTINE_RECHECK_MS,
 } from '../../constants/health.js';
 import { doubled } from '../../core/backoff.js';
+import { errorText } from '../../core/text.js';
 
 /**
  * @typedef {import('../../rules/registry.js').Registry} Registry
@@ -144,7 +145,7 @@ export function createHealth({ rules, activity, recheck, clock = realClock, onQu
     entry.checking = (async () => {
       /** @type {RecheckOutcome} */
       let outcome;
-      try { outcome = await recheck(fullId, timeoutMs); } catch (e) { outcome = { result: 'timeout', error: e instanceof Error ? e.message : String(e) }; }
+      try { outcome = await recheck(fullId, timeoutMs); } catch (e) { outcome = { result: 'timeout', error: errorText(e) }; }
       const result = typeof outcome === 'string' ? outcome : outcome?.result;
       if (entries.get(fullId) !== entry || stopped) return;
       if (result === 'ok') succeeded(fullId);

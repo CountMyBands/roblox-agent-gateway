@@ -22,7 +22,7 @@ import { RuleRefusal } from '../../rules/decision.js';
 import { maySync } from '../../core/rojoAccess.js';
 import { osOf } from '../../machines/placeHost.js';
 import { RojoLeases } from '../../core/rojoLease.js';
-import { fill, quoted } from '../../core/text.js';
+import { fill, quoted, errorText } from '../../core/text.js';
 import { stripPlaceIdSuffix } from '../studios/identity.js';
 import { createProjects } from './projects.js';
 import { createSync } from './sync.js';
@@ -724,7 +724,7 @@ export function createFeature(ctx) {
           const r = await sync.connect({ target: t, project, by, picked: by === 'user', timeoutSeconds: ROJO_CONNECT_TIMEOUT_SECONDS });
           error = r.error ?? null;
         } catch (e) {
-          error = e instanceof RuleRefusal ? e.decision.summary : e instanceof Error ? e.message : String(e);
+          error = e instanceof RuleRefusal ? e.decision.summary : errorText(e);
         }
         // The reopened window's plugin is still starting: try again shortly, while there is time.
         if (!error || !error.includes(ROJO_PLUGIN_MISSING_TEXT) || now() + ROJO_CONNECT_CARRY_RETRY_MS > until) break;

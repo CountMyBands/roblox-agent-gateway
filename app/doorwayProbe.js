@@ -12,6 +12,7 @@
 // the result when it can. The worker's code is inline (eval), so it loads the
 // same way from the package's archive as from a checkout.
 import { Worker } from 'node:worker_threads';
+import { errorText } from '../src/core/text.js';
 
 // One request: a fresh connection every time (agent: false, Connection: close; see oneShotFetch in doorwayControl.js).
 const SOURCE = `
@@ -66,7 +67,7 @@ export function createWorkerProbe() {
       for (const answer of pending.values()) answer({ lost: why });
       pending.clear();
     };
-    w.on('error', (e) => lost(e instanceof Error ? e.message : String(e)));
+    w.on('error', (e) => lost(errorText(e)));
     w.on('exit', (exitCode) => lost(`exited with code ${exitCode}`));
     return w;
   };

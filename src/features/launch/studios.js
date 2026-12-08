@@ -8,7 +8,7 @@
 // editState() 2303, runLuauReport() 1134, identityOf() 1911, parseStudioState() 136,
 // the saveLatest save_place parse 2862-2867.
 import { Router } from '../../core/router.js';
-import { textOf } from '../../core/text.js';
+import { textOf, errorText } from '../../core/text.js';
 import { baseName } from '../../machines/placeHost.js';
 import { HEALTH_LIST_TIMEOUT_MS } from '../../constants/health.js';
 import { TEST_COPIES_HUB_SAVE_TIMEOUT_MS } from '../../constants/testCopies.js';
@@ -130,7 +130,7 @@ export function createStudioAccess({ router, rules, placeOf }) {
         if (start < 0 || end <= start) return { error: `Unexpected execute_luau output from '${fullId}'` };
         return { report: JSON.parse(text.slice(start, end + 1)) };
       } catch (e) {
-        return { error: e instanceof Error ? e.message : String(e) };
+        return { error: errorText(e) };
       }
     },
     async save(fullId) {
@@ -144,7 +144,7 @@ export function createStudioAccess({ router, rules, placeOf }) {
         const failed = result.isError || value?.status === 'Failed';
         return { status: value?.status || (result.isError ? 'Failed' : 'unknown'), ...(value?.version ? { version: value.version } : {}), ...(failed ? { error: value?.message || text } : {}) };
       } catch (e) {
-        return { status: 'Failed', error: e instanceof Error ? e.message : String(e) };
+        return { status: 'Failed', error: errorText(e) };
       }
     },
     async listAll() {

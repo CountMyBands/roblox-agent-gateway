@@ -30,6 +30,7 @@ import {
   ROJO_MANAGER_RETRY_MS, ROJO_PLUGIN_API_OTHER_MACHINES_PANEL_ONLY, ROJO_PLUGIN_API_REQUIRES_SECRET, ROJO_PLUGIN_API_STUDIO_ONLY,
   ROJO_PLUGIN_API_STUDIO_ONLY_TEXT, ROJO_PLUGIN_OLD_WINDOW_SEEN_MS_TEXT, ROJO_PLUGIN_SECRET_HEADER,
 } from '../../constants/rojo.js';
+import { errorText } from '../../core/text.js';
 
 // HTTP status codes (protocol, not policy).
 const OK = 200; // not-a-rule: HTTP status
@@ -201,7 +202,7 @@ export function pluginRouter({ api, activity }) {
       const out = await api.add({ projectPath: req.body?.projectPath, start: req.body?.start === true });
       res.status(statusOf(out, out.existing ? OK : CREATED)).json(clean(out));
     } catch (e) {
-      res.status(FAILED).json({ error: e instanceof Error ? e.message : String(e) });
+      res.status(FAILED).json({ error: errorText(e) });
     }
   });
   // The gateway's own plugin: what it syncs, and its Connect and Disconnect.
@@ -216,7 +217,7 @@ export function pluginRouter({ api, activity }) {
         const out = await api.plugin[action]({ ...(req.body ?? {}), ...(pinned ? { machine: pinned, pinned: true, claimed } : {}) });
         res.status(statusOf(out)).json(clean(out));
       } catch (e) {
-        res.status(FAILED).json({ error: e instanceof Error ? e.message : String(e) });
+        res.status(FAILED).json({ error: errorText(e) });
       }
     });
   }
@@ -229,7 +230,7 @@ export function pluginRouter({ api, activity }) {
       if ('error' in out) { res.status(statusOf(out)).json(clean(out)); return; }
       res.type('application/xml').send(out.model);
     } catch (e) {
-      res.status(FAILED).json({ error: e instanceof Error ? e.message : String(e) });
+      res.status(FAILED).json({ error: errorText(e) });
     }
   });
   router.post('/plugin/install', async (req, res) => {
@@ -238,7 +239,7 @@ export function pluginRouter({ api, activity }) {
       const out = await api.installPlugin();
       res.status(out.error ? FAILED : OK).json(clean(out));
     } catch (e) {
-      res.status(FAILED).json({ error: e instanceof Error ? e.message : String(e) });
+      res.status(FAILED).json({ error: errorText(e) });
     }
   });
   router.all('/projects/:id/:action?', async (req, res) => {
@@ -256,7 +257,7 @@ export function pluginRouter({ api, activity }) {
       else out = { error: 'Not found', notFound: true };
       res.status(statusOf(out)).json(clean(out));
     } catch (e) {
-      res.status(FAILED).json({ error: e instanceof Error ? e.message : String(e) });
+      res.status(FAILED).json({ error: errorText(e) });
     }
   });
   return router;

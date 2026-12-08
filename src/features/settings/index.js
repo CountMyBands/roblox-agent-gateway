@@ -8,7 +8,7 @@
 // codes live in the secret store, never in a rule). machine_rename renames a
 // machine through the machines registry (its name now; its id, derived from
 // the name, at the next gateway start; the old id then stops working).
-import { textResult } from '../../core/text.js';
+import { textResult, errorText } from '../../core/text.js';
 
 /**
  * @typedef {import('../../core/settings.js').Settings} Settings
@@ -19,7 +19,7 @@ import { textResult } from '../../core/text.js';
 /** @param {*} value @returns {ToolResult} */
 const json = (value) => /** @type {*} */ ({ content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value, isError: false });
 /** @param {*} e @returns {ToolResult} */
-const failed = (e) => textResult(e instanceof Error ? e.message : String(e), true);
+const failed = (e) => textResult(errorText(e), true);
 const RECENT_CHANGES = 5; // not-a-rule: how many of a setting's past changes settings_get shows
 
 /** A rule's type as an agent needs it to give a value. @param {RuleType} t */

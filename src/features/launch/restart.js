@@ -15,6 +15,7 @@
 // open_place hands out the new one.
 import { assessUnsaved } from './unsaved.js';
 import { processesShown, sameFile, withLogPlaces } from '../../machines/placeHost.js';
+import { errorText } from '../../core/text.js';
 
 /**
  * @typedef {{ok: boolean, restarted?: boolean, wait?: boolean, reason?: string, error?: string, target_studio_id?: string|null, status?: string}} RestartResult
@@ -53,14 +54,14 @@ export function createRestarter({ activity, studios, launcher, hostFor, guard, t
     if (!state) return { ok: false, wait: true, reason: 'unreachable' };
     if (state.mode !== 'Edit') return { ok: false, wait: true, reason: 'playing' };
     // 3. Unsaved work.
-    const assessed = assessUnsaved(await studios.editState(id).catch((e) => ({ error: e instanceof Error ? e.message : String(e) })), opened.undoBaseline ?? null);
+    const assessed = assessUnsaved(await studios.editState(id).catch((e) => ({ error: errorText(e) })), opened.undoBaseline ?? null);
     if (!discardUnsaved && assessed.unsaved !== 'none' && assessed.unsaved !== 'team_create') return { ok: false, reason: 'unsaved_changes', error: assessed.why };
     // The process.
     const reach = hostFor(machine);
     if ('problem' in reach) return { ok: false, wait: true, reason: 'unreachable', error: reach.problem.summary };
     /** @type {import('../../machines/placeHost.js').PlaceProcess[]} */
     let procs;
-    try { procs = await reach.host.listStudioProcesses(); } catch (e) { return { ok: false, wait: true, reason: 'unreachable', error: e instanceof Error ? e.message : String(e) }; }
+    try { procs = await reach.host.listStudioProcesses(); } catch (e) { return { ok: false, wait: true, reason: 'unreachable', error: errorText(e) }; }
     const place = opened.place;
     const shows = (/** @type {import('../../machines/placeHost.js').PlaceProcess} */ p) => (place.file ? sameFile(p.file, place.file) : !p.placeId || p.placeId === place.place_id);
     let proc = opened.pid ? procs.find((p) => p.pid === opened.pid && shows(p)) : null;

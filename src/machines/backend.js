@@ -20,7 +20,7 @@ import {
   HEALTH_CONNECT_TIMEOUT_MS, HEALTH_END_CALLS_ON_STUDIO_DISCONNECT, HEALTH_END_CALLS_ON_STUDIO_DISCONNECT_TEXT, HEALTH_PING_TIMEOUT_MS, HEALTH_STUDIO_DISCONNECT_PATTERNS, HEALTH_RECONNECT_INITIAL_MS, HEALTH_RECONNECT_MAX_MS, HEALTH_STOP_CLOSE_TIMEOUT_MS, HEALTH_TOOLS_LIST_TIMEOUT_MS,
 } from '../constants/health.js';
 import { MACHINES_DEVICE_LINK_WAITING_MESSAGE, MACHINES_EMPTY_TOOLS_RELIST_MS, MACHINES_LENIENT_TOOL_SCHEMAS, MACHINES_LINK_DOWN_WORDS, MACHINES_LENIENT_TOOL_SCHEMAS_STRIP_KEYS } from '../constants/machines.js';
-import { fill } from '../core/text.js';
+import { fill, errorText } from '../core/text.js';
 import { TOOLS_LEGACY_HIDDEN } from '../constants/tools.js';
 import { createStudioMcpResolver } from './studioMcpPath.js';
 import { doubled } from '../core/backoff.js';
@@ -38,8 +38,7 @@ import { doubled } from '../core/backoff.js';
  * @typedef {'disabled'|'down'|'connecting'|'connected'} State
  */
 
-/** @param {unknown} e */
-export const errorText = (e) => (e instanceof Error ? e.message : String(e));
+export { errorText };
 /** The SDK words its own timeout "MCP error -32001: Request timed out". @param {unknown} e */
 export const isTimeout = (e) => (e instanceof McpError && e.code === ErrorCode.RequestTimeout) || /timed?\s*out|timeout/i.test(errorText(e));
 /** The server answered with a JSON-RPC error: it is alive, nothing to restart. @param {unknown} e */

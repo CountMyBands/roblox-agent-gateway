@@ -29,7 +29,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fill, textOf } from '../../core/text.js';
+import { fill, textOf, errorText } from '../../core/text.js';
 import {
   PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY, PLAYTESTS_SCRIPTED_CANCEL_TEXT,
   PLAYTESTS_SCRIPTED_ALL_MEANS_ONE_PER_REPO, PLAYTESTS_SCRIPTED_BOOT_PROBLEMS_SHOWN, PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_CLOSE_FAILURE_CHARS, PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS, PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS,
@@ -826,7 +826,7 @@ export function createFeature(ctx) {
   /** Closes a copy; answers why it failed, or null once it closed. @param {string} target @returns {Promise<string|null>} */
   async function tryClose(target) {
     let reply;
-    try { reply = await need('closeStudio')({ target_studio_id: target }); } catch (e) { reply = { ok: false, error: e instanceof Error ? e.message : String(e) }; }
+    try { reply = await need('closeStudio')({ target_studio_id: target }); } catch (e) { reply = { ok: false, error: errorText(e) }; }
     if (!errorOf(reply)) return null;
     return (reply?.content ? textOf(reply) : String(reply?.error ?? '')) || 'no answer';
   }
@@ -962,7 +962,7 @@ export function createFeature(ctx) {
     if (!PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY) return null;
     const check = need('testCopies').copies.placeState;
     if (!check) return 'the gateway cannot check what a fresh copy would hold';
-    const state = await check(project.id).catch((/** @type {unknown} */ e) => ({ ok: false, error: e instanceof Error ? e.message : String(e) }));
+    const state = await check(project.id).catch((/** @type {unknown} */ e) => ({ ok: false, error: errorText(e) }));
     if (!state.ok) return `could not check the place: ${state.error}`;
     if (state.unsure) return `the place may lag Rojo: ${state.unsure}`;
     if (state.sha256 !== entry.sha256) return `${project.name}'s place changed since the copy was made`;
@@ -1147,7 +1147,7 @@ export function createFeature(ctx) {
           neverJoined = `${why} (${attempt === 1 ? 'one try' : `${attempt} tries`})`;
           break;
         }
-        if (wire) metering = wireMeter({ target, id, clients, suite, suiteTimeoutMs, label, ended: () => ended }).catch((e) => ({ lines: [], note: e instanceof Error ? e.message : String(e) }));
+        if (wire) metering = wireMeter({ target, id, clients, suite, suiteTimeoutMs, label, ended: () => ended }).catch((e) => ({ lines: [], note: errorText(e) }));
         const deadline = now() + waitMs;
         while (raw === 'WAITING' && now() < deadline) {
           const polled = await luau(target, multiPollLuau(id), 'Edit', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS);
@@ -1476,7 +1476,7 @@ export function createFeature(ctx) {
       out.timing = timing;
       return out;
     } catch (e) {
-      out.error = e instanceof Error ? e.message : String(e);
+      out.error = errorText(e);
       out.timing = timing;
       if (!testsBegan && !cancelledWhy(callCtx) && MACHINE_FAULT.test(out.error)) out.machineFault = (target ? machineOf(target) : slot.machine) || '?';
       if (playCrashed && !cancelledWhy(callCtx)) out.playCrash = (target ? machineOf(target) : slot.machine) || '?';
@@ -1728,7 +1728,7 @@ export function createFeature(ctx) {
           await fs.promises.writeFile(`${runsFile}.tmp`, text, 'utf8');
           await fs.promises.rename(`${runsFile}.tmp`, runsFile);
         } catch (e) {
-          activity.event({ type: 'run-playtest', message: `could not save ${PLAYTESTS_SCRIPTED_RUNS_FILE}: ${e instanceof Error ? e.message : String(e)}` });
+          activity.event({ type: 'run-playtest', message: `could not save ${PLAYTESTS_SCRIPTED_RUNS_FILE}: ${errorText(e)}` });
         }
       } while (saveAgain);
     })().finally(() => { saving = null; });
@@ -1982,7 +1982,7 @@ export function createFeature(ctx) {
           value = result;
         } else {
           results = await Promise.all(projects.map((project) => runProject(project, { ...args, copies: args.copies || maxCopies() }, runCtx, onOpened)
-            .catch((e) => ({ project: { id: project.id, name: project.name }, ok: false, error: e instanceof Error ? e.message : String(e) }))));
+            .catch((e) => ({ project: { id: project.id, name: project.name }, ok: false, error: errorText(e) }))));
           const tested = results.filter((r) => !r.untested);
           value = {
             ok: tested.every((r) => r.ok),
@@ -1994,7 +1994,7 @@ export function createFeature(ctx) {
           if (base) value.report = writeReport(results, base);
         }
       } catch (e) {
-        value = { ok: false, error: e instanceof Error ? e.message : String(e) };
+        value = { ok: false, error: errorText(e) };
         results = [{ project: { name: record.project }, ...value }];
         // report: true writes one even for a run that broke, so the agent finds an answer there.
         if (base) { try { value.report = writeReport(results, base); } catch { /* the error answer still goes back */ } }
@@ -2051,7 +2051,7 @@ export function createFeature(ctx) {
       if (Array.isArray(normalized.suites) && normalized.suites.length === 0) normalized.unit = normalized.unit !== false;
       /** @type {{value: Record<string, *>, isError: boolean}} */
       let out;
-      try { out = await toolRun(normalized, callCtx ?? {}); } catch (e) { out = { value: { ok: false, error: e instanceof Error ? e.message : String(e) }, isError: true }; }
+      try { out = await toolRun(normalized, callCtx ?? {}); } catch (e) { out = { value: { ok: false, error: errorText(e) }, isError: true }; }
       const { value, isError } = out;
       return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value, isError };
     },

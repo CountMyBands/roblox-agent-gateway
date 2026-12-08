@@ -15,7 +15,7 @@
 // key introspection); a key without universe-places:write disables Publish
 // with the reason. A key that can't be asked (offline, Roblox down) leaves
 // the button on: Roblox's own refusal is the answer then.
-import { fill } from '../../core/text.js';
+import { fill, errorText } from '../../core/text.js';
 import {
   STUDIO_PUBLISH_URL, STUDIO_PUBLISH_KEY_CHECK_URL, STUDIO_PUBLISH_SCOPE,
   STUDIO_PUBLISH_TIMEOUT_MS, STUDIO_PUBLISH_ERROR_CHARS, STUDIO_USER_ACTION_TEXTS, STUDIO_PUBLISH_BUSY_STATUSES,
@@ -118,7 +118,7 @@ export function createPublisher({ fetch: doFetch = globalThis.fetch, key, downlo
       try {
         ({ bytes } = await download(placeId));
       } catch (e) {
-        return { ok: false, error: `its saved version could not be downloaded (${e instanceof Error ? e.message : String(e)})` };
+        return { ok: false, error: `its saved version could not be downloaded (${errorText(e)})` };
       }
       // A place file is binary (.rbxl, starts "<roblox!") unless it is XML (.rbxlx, "<roblox " or "<roblox xmlns").
       const head = bytes.subarray(0, HEAD_BYTES).toString('latin1').trimStart();
@@ -138,7 +138,7 @@ export function createPublisher({ fetch: doFetch = globalThis.fetch, key, downlo
         const body = await response.json().catch(() => ({}));
         return { ok: true, version: Number.isInteger(body?.versionNumber) ? body.versionNumber : null, bytes: bytes.length };
       } catch (e) {
-        return { ok: false, error: e instanceof Error ? e.message : String(e) };
+        return { ok: false, error: errorText(e) };
       }
     },
   };
