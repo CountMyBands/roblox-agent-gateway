@@ -834,6 +834,6 @@ export class Router {
 
   /** For status views. */
   status() {
-    return { hub: this.hub(), mode: this.mode, machines: [...this.backends.values()].map((b) => b.summary()), gatewayTools: [...this.features.keys()], updatePending: this.updateHold() };
+    return { hub: this.hub(), mode: this.mode, machines: [...this.backends.values()].map((b) => b.summary()), updatePending: this.updateHold() };
   }
 }
