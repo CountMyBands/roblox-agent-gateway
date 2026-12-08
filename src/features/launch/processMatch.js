@@ -1,43 +1,118 @@
 // @ts-check
-// Tying a listed Studio window to its OS process without asking the window:
-// by the place on the process's command line, its file, or its window title
-// (Windows titles a window "<place or file> - Roblox Studio",
-// STUDIO_PROCESS_WINDOW_TITLE).
-// v2: lib/studio-identity.js:34-42 (claimsProcess).
-import { baseName } from '../../machines/placeHost.js';
+// "Which OS process is this Studio": the one place the gateway answers it, with close_studio's rules as the reference.
+// - A launch's recorded pid counts only while it is still that launch's Studio (launchedProcess / isLaunchedProcess):
+//   not younger than the launch (the OS reuses numbers, STUDIO_LAUNCH_PID_REUSE_SLACK_MS) and not showing another
+//   place or file; a test copy's process must also still hold the copy's file (holdsFile).
+// - A listed window the gateway can't tie to a pid is matched by the place on the process's command line, its file,
+//   or its window title (Windows titles a window "<place or file> - Roblox Studio", STUDIO_PROCESS_WINDOW_TITLE)
+//   (claimsProcess); a multi-client test's server and client processes are never an Edit window's.
+// Used by close_studio, the gateway's restart, the launcher's own closes and its never-open-twice check, test copies,
+// the window panel's process (studios/identity.js) and screenshots (devices). Pure.
+// v2: lib/studio-identity.js:34-42 (claimsProcess); lib/test-copies.js:382 (pid and file).
+import { baseName, sameFile } from '../../machines/placeHost.js';
 import { STUDIO_LAUNCH_PID_REUSE_SLACK_MS, STUDIO_PROCESS_WINDOW_TITLE } from '../../constants/launches.js';
+
+/**
+ * @typedef {{pid: number, age?: number|null, placeId?: number|null, file?: string|null, title?: string|null, commandLine?: string|null}} ListedProcess
+ *   one Studio process as a machine lists it (placeHost.js PlaceProcess, studios/identity.js StudioProcess)
+ * @typedef {{pid?: number|null, launchedAt?: number|null, place?: {place_id?: number|null, file?: string|null}|null}} LaunchOf
+ *   what the gateway recorded when it launched a window: its pid, when, and the place or file it opened
+ * @typedef {{placeId?: number|null, file?: string|null, names?: (string|null|undefined)[], playSessionRole?: 'server'|'client'|null}} ClaimedStudio
+ *   what is known about a listed window without asking it
+ */
 
 /** The text a window title starts with before the place name ends ('{name} - Roblox Studio' → ' - '). */
 const TITLE_SEPARATOR = STUDIO_PROCESS_WINDOW_TITLE.replace('{name}', '').split('Roblox Studio')[0];
+const STUDIO_PLAYER_INSTANCE = /^studioplayer_(\d+)$/i;
 const lower = (/** @type {*} */ t) => String(t ?? '').toLowerCase();
+/** @param {*} value @returns {number|null} */
+const posInt = (value) => { const n = Number(value); return Number.isSafeInteger(n) && n > 0 ? n : null; };
 /** A process's age is in seconds. */
 const SECOND_MS = 1000;
 
 /**
- * Does this process belong to a Studio whose place is known?
- * @param {{placeId?: number|null, file?: string|null, names?: (string|null|undefined)[]}} studio
- * @param {import('../../machines/placeHost.js').PlaceProcess} proc
+ * What a Roblox Studio process's command line says about its role:
+ *   - `-task StartServer` / `-instanceId StudioServer` → local multi-client Server
+ *   - `-task StartClient` / `-instanceId StudioPlayer_N` → local multi-client Player (N + 1)
+ *   - `-editpid <pid>` → the parent Edit Studio's PID
+ *   - `-parentPid <pid>` → launcher/server PID
+ *   - `-playTestSessionGuid <guid>` → groups a Server and its Players
+ *   - no task, no place, no file → Studio Start Page (no place open)
+ * Pure.
+ * @param {ListedProcess|null|undefined} proc
+ * @returns {{role: 'edit'|'server'|'client'|null, editPid: number|null, parentPid: number|null, playerNumber: number|null, sessionGuid: string|null, startPage: boolean}}
+ */
+export function parseProcessRole(proc) {
+  const line = String(proc?.commandLine ?? '');
+  const taskMatch = /(?:^|\s)-task\s+(\S+)|[+]task:([^+\s]+)/i.exec(line);
+  const task = lower(taskMatch?.[1] || taskMatch?.[2] || '');
+  const instMatch = /(?:^|\s)-instanceId\s+(\S+)/i.exec(line);
+  const instanceId = instMatch?.[1] ?? '';
+  const playerMatch = STUDIO_PLAYER_INSTANCE.exec(instanceId);
+  const playerNumber = playerMatch ? Number(playerMatch[1]) + 1 : null;
+  /** @type {'edit'|'server'|'client'|null} */
+  let role = null;
+  if (task === 'startserver' || lower(instanceId) === 'studioserver') role = 'server';
+  else if (task === 'startclient' || playerNumber !== null) role = 'client';
+  else if (task === 'editfile' || task === 'editplace') role = 'edit';
+  const editPid = posInt(/(?:^|\s)-editpid\s+(\d+)/i.exec(line)?.[1]);
+  const parentPid = posInt(/(?:^|\s)-parentPid\s+(\d+)/i.exec(line)?.[1]);
+  const sessionGuid = /(?:^|\s)-playTestSessionGuid\s+([0-9a-f-]+)/i.exec(line)?.[1] ?? null;
+  const hasPlace = Boolean(posInt(proc?.placeId) || proc?.file);
+  const looksLikeStartPage = Boolean(line) && !role && !hasPlace && /(?:^|\s)-(?:userid|baseUrl|channel|parentPid)\b/i.test(line);
+  return { role, editPid, parentPid, playerNumber, sessionGuid, startPage: looksLikeStartPage };
+}
+
+/**
+ * Does this process belong to a Studio whose place is known? By the place on its command line, its file (by name,
+ * whichever folder), or its window title. A normal Edit Studio never claims a multi-client StartServer/StartClient
+ * child process; a play-session window (playSessionRole) claims only a child of its role.
+ * @param {ClaimedStudio} studio @param {ListedProcess} proc
  */
 export function claimsProcess(studio, proc) {
-  if (studio.placeId && proc.placeId === studio.placeId) return true;
-  if (studio.file && proc.file && lower(baseName(proc.file)) === lower(studio.file)) return true;
+  const parsed = parseProcessRole(proc);
+  const procPlayRole = parsed.role === 'server' || parsed.role === 'client' ? parsed.role : null;
+  if (studio.playSessionRole) {
+    if (procPlayRole !== studio.playSessionRole) return false;
+  } else if (procPlayRole) {
+    return false;
+  }
+  if (studio.placeId && posInt(proc.placeId) === studio.placeId) return true;
+  if (studio.file && proc.file && (sameFile(proc.file, studio.file) || lower(baseName(proc.file)) === lower(baseName(studio.file)))) return true;
   const names = (studio.names ?? []).filter(Boolean);
   if (proc.title && names.some((name) => lower(proc.title).startsWith(`${lower(name)}${TITLE_SEPARATOR}`))) return true;
-  if (proc.title && studio.file && lower(proc.title).includes(lower(studio.file))) return true;
+  if (proc.title && studio.file && lower(proc.title).includes(lower(baseName(studio.file)))) return true;
   return false;
 }
 
 /**
  * Whether the process at a window's recorded pid is still the Studio the gateway launched there: it shows that place
  * (or says none), and it is not younger than the launch (the OS gave the number to a newer process,
- * STUDIO_LAUNCH_PID_REUSE_SLACK_MS). Close and the gateway's own restart both ask this.
- * @param {import('../../machines/placeHost.js').PlaceProcess} proc
- * @param {{launchedAt?: number|null, place?: {place_id?: number|null, file?: string|null}|null}|null|undefined} opened
- * @param {number} now @param {(a: *, b: *) => boolean} sameFile
+ * STUDIO_LAUNCH_PID_REUSE_SLACK_MS). With no now (NaN) the age is not judged.
+ * @param {ListedProcess} proc @param {LaunchOf|null|undefined} opened
+ * @param {number} now  when the list was taken @param {(a: *, b: *) => boolean} same  file equality (placeHost.js sameFile)
  */
-export function isLaunchedProcess(proc, opened, now, sameFile) {
+export function isLaunchedProcess(proc, opened, now, same = sameFile) {
   const tooYoung = proc.age != null && opened?.launchedAt && proc.age * SECOND_MS < now - opened.launchedAt - STUDIO_LAUNCH_PID_REUSE_SLACK_MS;
   const otherPlace = (opened?.place?.place_id && proc.placeId && proc.placeId !== opened.place.place_id)
-    || (opened?.place?.file && proc.file && !sameFile(proc.file, opened.place.file));
+    || (opened?.place?.file && proc.file && !same(proc.file, opened.place.file));
   return !tooYoung && !otherPlace;
+}
+
+/**
+ * The process at a launch's recorded pid while it is still that launch's Studio (isLaunchedProcess), else null.
+ * holdsFile: it must also name the launch's file on its command line, not merely no other file (a test copy, whose
+ * file is what it is: TEST_COPIES_CLOSE_MATCHES_PID_AND_FILE; the gateway's restart; closing a copy that never connected).
+ * @template {ListedProcess} P
+ * @param {P[]} procs @param {LaunchOf|null|undefined} opened
+ * @param {number} now  when the list was taken (NaN: the age is not judged) @param {{holdsFile?: boolean}} [o]
+ * @returns {P|null}
+ */
+export function launchedProcess(procs, opened, now, { holdsFile = false } = {}) {
+  const pid = opened?.pid;
+  if (!pid) return null;
+  const proc = procs.find((p) => p.pid === pid);
+  if (!proc || !isLaunchedProcess(proc, opened, now)) return null;
+  if (holdsFile && opened?.place?.file && !sameFile(proc.file, opened.place.file)) return null;
+  return proc;
 }

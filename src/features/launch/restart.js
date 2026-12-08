@@ -14,7 +14,7 @@
 import { assessUnsaved } from './unsaved.js';
 import { processesShown, sameFile, withLogPlaces } from '../../machines/placeHost.js';
 import { errorText } from '../../core/text.js';
-import { isLaunchedProcess } from './processMatch.js';
+import { launchedProcess } from './processMatch.js';
 
 /**
  * @typedef {{ok: boolean, restarted?: boolean, wait?: boolean, reason?: string, error?: string, target_studio_id?: string|null, status?: string}} RestartResult
@@ -62,9 +62,9 @@ export function createRestarter({ activity, studios, launcher, hostFor, guard, t
     let procs;
     try { procs = await reach.host.listStudioProcesses(); } catch (e) { return { ok: false, wait: true, reason: 'unreachable', error: errorText(e) }; }
     const place = opened.place;
-    const shows = (/** @type {import('../../machines/placeHost.js').PlaceProcess} */ p) => (place.file ? sameFile(p.file, place.file) : !p.placeId || p.placeId === place.place_id);
-    // The recorded pid, only while it is still the Studio launched there (closer.js asks the same: processMatch.js).
-    let proc = opened.pid ? procs.find((p) => p.pid === opened.pid && shows(p) && isLaunchedProcess(p, opened, now(), sameFile)) : null;
+    // The recorded pid, only while it is still the Studio launched there and, for a file, still holds it (closer.js asks
+    // the same: processMatch.js).
+    let proc = launchedProcess(procs, opened, now(), { holdsFile: true });
     /** @type {string|null} */
     let logProblem = null;
     if (!proc && !opened.pid) {
