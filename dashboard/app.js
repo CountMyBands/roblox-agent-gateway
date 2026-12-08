@@ -11,6 +11,7 @@
 import { h, render, navIcon, icon, poll, onPollError, clearToast, humanError, machineName, syncDownLoud, syncDownStatus, problemOf, problemTodo, windowProblemKey } from './ui.js';
 import { get, getShared, signedIn, reachable, isHub } from './api.js';
 import { settingsJumpRows } from './jump.js';
+import { studioName, copyTitle } from './names.js';
 
 /** A page's code that hasn't arrived after this long counts as not answering (the gateway is restarting). */
 const VIEW_LOAD_TIMEOUT_MS = 8000;
@@ -155,7 +156,7 @@ function needsYouItems() {
     const reason = windowProblemKey(s);
     if (!reason || problemOf(reason).level === 'fixing') continue;
     const what = problemTodo(reason, IN) ?? 'needs you';
-    items.push({ ...of(reason), label: `${s.purpose || s.place?.name || s.name || 'Studio'}: ${what}`, sub: machineName(m.label, m.id), hash: `#/devices/window/${encodeURIComponent(s.id)}` });
+    items.push({ ...of(reason), label: `${studioName({ target_studio_id: s.id }, s, shellData.map)}: ${what}`, sub: machineName(m.label, m.id), hash: `#/devices/window/${encodeURIComponent(s.id)}` });
   }
   // A restart of yours that didn't reopen: its red row on the map.
   for (const rs of shellData.map?.restarting ?? []) {
@@ -280,14 +281,14 @@ function buildJumpRows(q) {
     }
   }
   for (const c of shellData.map?.testCopies ?? []) {
-    const label = c.purpose || 'Test copy';
+    const label = copyTitle(c, shellData.map);
     if (match(label, `test copy ${c.project || ''}`)) {
       things.push({ label, sub: 'Devices', hash: `#/devices/copy/${encodeURIComponent(c.target)}`, ic: 'flask' });
     }
   }
   for (const s of shellData.map?.studios ?? []) {
     if (s.kind === 'testCopy' || s.kind === 'playSession') continue;
-    const label = s.place?.name || s.name || 'Studio window';
+    const label = studioName({ target_studio_id: s.id }, s, shellData.map);
     const where = mLabel(s.machine);
     if (match(label, `studio window ${where}`)) {
       things.push({ label, sub: where, hash: `#/devices/window/${encodeURIComponent(s.id)}`, ic: 'studio' });

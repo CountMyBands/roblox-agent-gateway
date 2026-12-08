@@ -114,3 +114,13 @@ test('one wording table per problem: PROBLEMS holds the tag, the heading and wha
   assert.equal(U.problemTodo('somethingNew'), null);
   for (const f of ['../dashboard/app.js', '../dashboard/views/devices.js']) assert.doesNotMatch(read(f), /HEALTH_WORDS|HEALTH_TITLES|NEEDS_LINE|HEALTH_TRIAGE/, f);
 });
+
+test('one window namer: Devices, Activity and the shell all name windows and copies through names.js', () => {
+  assert.match(read('../dashboard/views/devices.js'), /from '\.\.\/names\.js'/);
+  assert.match(read('../dashboard/views/activity.js'), /from '\.\.\/names\.js'/);
+  assert.match(read('../dashboard/app.js'), /from '\.\/names\.js'/);
+  for (const f of ['../dashboard/app.js', '../dashboard/views/activity.js']) {
+    const s = read(f);
+    assert.doesNotMatch(s, /purpose \|\| 'Test copy'|'Studio window'|const RAW_STUDIO_ID|const PLACE_ID_SUFFIX/, f);
+  }
+});

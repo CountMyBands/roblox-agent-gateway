@@ -8,6 +8,7 @@
 import { h, render, icon, ago, localTime, poll, svg, machineName, machineIconName, metaRows, listSig, segmented } from '../ui.js';
 // standalone view (no cross-view import from devices.js so a broken view never breaks Activity)
 import { get, getShared, isHub } from '../api.js';
+import { studioName, copyTitle, copyGame } from '../names.js';
 
 const POLL_MS = 3000;
 const SETTINGS_EVERY = 10; // re-read /api/settings every 10th poll
@@ -19,8 +20,6 @@ const IDLE_GAP = 3 * MIN; // no call for this long reads as Idle (opening and wa
 
 // ------------------------------------------------------------------ the model (pure, tested)
 
-const PLACE_ID_SUFFIX = /\s*\(placeId:\s*\d+\)\s*$/i;
-const RAW_STUDIO_ID = /^[a-z0-9_.-]+:[0-9a-f]{6,}(?:-[0-9a-f]+)*$/i;
 
 /** Machine labels and each Studio's place name, from the Devices map (or /api/status). @param {*} map @param {*} [status] */
 /**
@@ -38,16 +37,11 @@ export function labelsFrom(map, status) {
   const machines = new Map();
   for (const m of status?.machines ?? []) machines.set(m.name, machineName(m.label, m.name));
   for (const m of map?.machines ?? []) machines.set(m.id, machineName(m.label, m.id));
+  // Every window and copy by the one namer Devices uses (names.js); '' when all anyone knows is an id.
   const studios = new Map();
-  for (const s of map?.studios ?? []) {
-    let label = '';
-    for (const raw of [s.place?.name, s.name]) {
-      if (typeof raw !== 'string') continue;
-      const clean = raw.trim().replace(PLACE_ID_SUFFIX, '').trim();
-      if (clean && clean !== s.id && !RAW_STUDIO_ID.test(clean)) { label = clean; break; }
-    }
-    studios.set(s.id, label);
-  }
+  const known = (/** @type {string} */ n) => (n === 'Unidentified Studio' ? '' : n);
+  for (const s of map?.studios ?? []) studios.set(s.id, known(studioName({ target_studio_id: s.id }, s, map)));
+  for (const c of map?.testCopies ?? []) if (c?.target && !studios.has(c.target)) studios.set(c.target, studioName({ target_studio_id: c.target, kind: 'testCopy' }, null, map));
   return { machines, studios };
 }
 
@@ -290,18 +284,7 @@ export async function mount(ctx) {
       h('div', { class: 'act-tools' }, chipsEl, h('div', { class: 'act-tools-r' }, machineEl, h('label', { class: 'act-search-wrap' }, icon('search'), searchEl))),
       activeFiltersEl, feedEl, playtestsEl)));
 
-  function labels() {
-    const base = labelsFrom(S.map);
-    for (const c of S.map?.testCopies ?? []) {
-      if (!c.target) continue;
-      // Never "Unidentified Studio (test copy)" or the copy's .rbxl name: its purpose, else "<game> test copy".
-      const own = base.studios.get(c.target) || '';
-      const game = typeof c.project === 'string' && !/^\d+$/.test(c.project) ? c.project : '';
-      const plain = own && !/\(test copy\)|^(?:unidentified|unresponsive|opening) studio\b|\.rbxlx?$/i.test(own) ? own : '';
-      base.studios.set(c.target, c.purpose || plain || (game ? `${game} test copy` : 'Test copy'));
-    }
-    return base;
-  }
+  function labels() { return labelsFrom(S.map); }
 
   /** The hub's machine id, for the empty Playtests line's button (the hub's dashboard only). */
   const hubId = () => (isHub() ? (S.map?.machines ?? []).find((/** @type {*} */ m) => m.hub || m.roles?.includes('hub'))?.id ?? null : null);
@@ -480,7 +463,7 @@ export async function mount(ctx) {
               const s = studiosById.get(c.target);
               // Single source of truth with Devices: inUse = active!
               const active = Boolean(s?.inUse);
-              const game = s?.place?.name || (c.project && !/^\d+$/.test(String(c.project)) ? c.project : 'Game');
+              const game = copyGame(c, S.map, s);
               const opened = Math.max(start, Date.parse(c.openedAt) || (now - 5 * MIN));
               const stateText = active ? '' : c.closesAt ? `Closes in ${Math.max(1, Math.ceil((Date.parse(c.closesAt) - now) / MIN))} min` : '';
               const wPct = Math.max(8, (100 * (now - opened)) / WINDOW_PAST);
@@ -490,9 +473,9 @@ export async function mount(ctx) {
                 onclick: () => ctx.jumpTo(`#/devices/copy/${encodeURIComponent(c.target)}`, { fromLabel: 'Activity', fromHash: location.hash }),
               },
               h('span', { class: 'act-lane-l' },
-                h('span', { class: 'act-lane-n' }, icon('flask', `act-flask${active ? ' on' : ''}`), c.purpose || 'Test copy'),
+                h('span', { class: 'act-lane-n' }, icon('flask', `act-flask${active ? ' on' : ''}`), copyTitle(c, S.map, s)),
                 // Its facts with their icons, as every panel's (ui.js metaRows; the user 2026-12-08).
-                metaRows([{ kind: 'game', text: game, label: 'Game' }, stateText ? { kind: 'closes', text: stateText } : null])),
+                metaRows([game ? { kind: 'game', text: game, label: 'Game' } : null, stateText ? { kind: 'closes', text: stateText } : null])),
               h('span', { class: 'act-track' },
                 h('span', { class: `act-seg ${active ? 'edit' : 'idle'}`, style: { left: `${lPct}%`, width: `${wPct}%` } }, active ? 'Active' : ''),
                 h('span', { class: 'act-now', style: { left: '100%' } })));
