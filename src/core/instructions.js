@@ -8,6 +8,7 @@
 // v2: server.js instructions(), machinesSummary().
 import { fill, quoted } from './text.js';
 import { AGENT_TEXT_INSTRUCTION_SENTENCES as FIXED, AGENT_TEXT_INSTRUCTIONS_ORDER, AGENT_TEXT_INSTRUCTIONS_SAME_LINE } from '../constants/agentText.js';
+import { syncOrder } from './rojoAccess.js';
 
 const DATE_CHARS = 10; // not-a-rule: YYYY-MM-DD of an ISO time
 
@@ -71,7 +72,10 @@ export function instructions(rules, router) {
     if (name === 'renamed' && !aliases.length) continue;
     const inRules = heading !== null;
     const hubText = hub ? quoted(hub) : say(inRules ? 'hubUnnamed' : 'hubUnnamedInIntro');
-    const text = fill(say(name), { ...vars, hub: hubText });
+    // {syncFirst}: where edits go first, the first machine in rojo.syncOrder (the hub by default).
+    const first = syncOrder(rules, enabled.map((b) => b.id), hub)[0] ?? hub;
+    const syncFirst = first && first !== hub ? quoted(first) : hub ? fill(say('syncFirstHub'), { hub: hubText }) : hubText;
+    const text = fill(say(name), { ...vars, hub: hubText, syncFirst });
     if (inRules && lines.length && AGENT_TEXT_INSTRUCTIONS_SAME_LINE.includes(name)) lines[lines.length - 1] += ` ${text}`;
     else (inRules ? lines : opening).push(text);
   }

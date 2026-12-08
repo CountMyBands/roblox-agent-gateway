@@ -1,8 +1,9 @@
 // @ts-check
 // Rojo projects: which machines host projects and which sync them
-// (rojo.mayHost, rojo.maySync, read by src/core/rojoAccess.js; their 'auto'
-// default is today's behaviour: projects are served on the hub and only hub
-// Studios sync), and the ways a project may reach another machine (planned
+// (rojo.mayHost, rojo.maySync, read by src/core/rojoAccess.js: 'auto' serves
+// projects on the hub and lets every machine's Studios sync), which machine's
+// Studio a sync goes to first (rojo.syncOrder, read by features/rojo/sync.js
+// preferredWindow), and the ways a project may reach another machine (planned
 // in the rebuild plan §5.5). Ports, the loopback-only serve address and
 // the one-window-at-a-time lease (src/core/rojoLease.js) are fixed in
 // src/constants/rojo.js.
@@ -35,6 +36,13 @@ export default [
     why: "Where \"Host a Rojo project here\" looks for project files on this machine (~ is its home folder), and where a pasted git link is cloned (the first folder). Empty: the usual folders for its OS (ROJO_PICKER_PROJECT_FOLDERS, ~/Documents/GitHub first).",
     learnedFrom: { date: '2026-12-07', ref: 'the gateway is for everyone: where repos live is a setting, not a fixed list' },
     appliesTo: ['Devices'], v2: 'none (v2 projects were added by path)',
+  }),
+  defineRule({
+    id: 'rojo.syncOrder', title: 'Sync order', group,
+    type: t.machines(), default: [], safetyRail: false, level: 'advanced',
+    why: "Which machine's Studio a project syncs into when rojo_connect names no window: the first machine in this list with a Studio of the game open. Empty: the hub first, then the other machines in machine order. Machines left off a list come after it. A sync already running stays where it is; a test copy is never picked.",
+    learnedFrom: { date: '2026-12-07', ref: "the user: syncs prefer the hub user's Studio, else whichever Studio has the game open, for every game; no machine named in code (publishable app)" },
+    appliesTo: ['rojo_connect'], v2: 'new in v3',
   }),
 
   // ---------------------------------------------------------------- cross-machine sync (§5.5, features/rojo/links.js)

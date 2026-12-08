@@ -53,7 +53,7 @@ test('the layout names only real rules, and each in a scope it has', () => {
     assert.ok(ids.has(r), `${r} is a rule`);
     assert.ok(defs.find((d) => d.id === r).scopes.includes('machine'), `${r} has a per-machine value`);
   }
-  assert.equal(defs.length, 42, 'the window is built for the 42 editable settings (no Video: videos are uploaded by hand, 2026-12-06; one Test copies at once per machine, 2026-12-07; Playtest order, 2026-12-07; Publish on your tailnet and the two update settings, 2026-12-07; Folders with game repos, 2026-12-07; Machine id, 2026-12-07)');
+  assert.equal(defs.length, 44, 'the window is built for the 44 editable settings (no Video: videos are uploaded by hand, 2026-12-06; one Test copies at once per machine, 2026-12-07; Playtest order, 2026-12-07; Publish on your tailnet and the two update settings, 2026-12-07; Folders with game repos, 2026-12-07; Machine id, 2026-12-07; Sync order and Save the synced Studio first, 2026-12-07)');
 });
 
 test('Playtest order (Alex 2026-12-07): All machines > Playtests lists the saved order, then every other machine with Playtests here on; a machine turned off since stays, marked off; Recent changes say "spread evenly" for none', () => {
@@ -69,6 +69,19 @@ test('Playtest order (Alex 2026-12-07): All machines > Playtests lists the saved
   assert.equal(S.changeWords(rule, [], 'global'), 'spread evenly');
   assert.equal(S.changeWords(rule, ['home', 'agent'], 'global'), 'home, agent');
   assert.equal(S.PAGES.all.sections[0].rows[0], 'playtests.order');
+});
+
+test('Sync order (rojo.syncOrder, a setting so no machine is named in code): Rules > Rojo lists it; empty is "hub first", the hub leads the list In order starts from', () => {
+  const all = [{ id: 'agent', enabled: true }, { id: 'win', enabled: true }, { id: 'den', enabled: true }, { id: 'edu', enabled: true }];
+  const allowed = (id) => id !== 'edu';
+  assert.deepEqual(S.playtestOrderList([], all, allowed, 'win').map((x) => x.id), ['win', 'agent', 'den'], 'the hub first, then machine order; a machine whose Studios may not sync is left out');
+  assert.deepEqual(S.playtestOrderList(['den', 'edu'], all, allowed, 'win'), [{ id: 'den', on: true }, { id: 'edu', on: false }, { id: 'win', on: true }, { id: 'agent', on: true }]);
+  const rule = defs.find((d) => d.id === 'rojo.syncOrder');
+  assert.deepEqual([...rule.scopes], ['global']);
+  assert.equal(rule.default.length, 0, 'empty by default: the hub first, so nothing changes for a machine set up before it');
+  assert.equal(S.changeWords(rule, [], 'global'), 'hub first');
+  assert.equal(S.changeWords(rule, ['den', 'win'], 'global'), 'den, win');
+  assert.deepEqual(S.PAGES.rojo.sections.map((x) => x.rows[0]), ['rojo.syncOrder', 'rojo.links.allowed']);
 });
 
 test("Alex's annotation (2026-12-04): All machines holds Tools and the timings, machine pages go Permissions, Playtests, Rojo, Tools, Studio timings; Screening above an Approval table by asset type", () => {

@@ -20,6 +20,7 @@
 //
 // v2: electron/main.cjs:126-250 (prepareDataRoot's doorway block, findNode,
 // doorwayHealth, stopDoorway, ensureDoorway).
+import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -31,7 +32,7 @@ import {
   NETWORK_DOORWAY_KEEP_ALIVE_MS, NETWORK_DOORWAY_MAX_BODY_BYTES, NETWORK_DOORWAY_NEVER_REPLAY_CHANGES, NETWORK_DOORWAY_NEVER_REPLAY_CHANGES_TEXT,
   NETWORK_DOORWAY_ORPHAN_CHECK_MS, NETWORK_DOORWAY_ORPHAN_EXIT_MS, NETWORK_DOORWAY_POLL_MS, NETWORK_DOORWAY_RETRY_MS, NETWORK_DOORWAY_START_WAIT_MS,
   NETWORK_DOORWAY_STOP_WAIT_MS, NETWORK_DOORWAY_TOKEN_BYTES, NETWORK_DOORWAY_WARM_MS, NETWORK_DOORWAY_WARM_PROBE_TIMEOUT_MS, NETWORK_GATEWAY_INTERNAL_PORT,
-  NETWORK_INTERNAL_PORT_OFFSET, NETWORK_RELAY_INTERNAL_PORT, NETWORK_V3_DEV_PORT,
+  NETWORK_DOORWAY_WATCHDOG_STOPS_SILENT, NETWORK_INTERNAL_PORT_OFFSET, NETWORK_LOCAL_PORTS_GONE_CODES, NETWORK_RELAY_INTERNAL_PORT, NETWORK_V3_DEV_PORT,
 } from '../src/constants/network.js';
 import { TRANSFER_RELAY_PORT, TRANSFER_RELAY_V3_DEV_PORT } from '../src/constants/transfer.js';
 import { besidePort } from '../src/core/beside.js';
@@ -155,7 +156,7 @@ export function oneShotFetch(url, init = {}) {
  *   enabled: default NETWORK_DOORWAY_ENABLED; timing: tests pass shorter waits;
  *   otherStateFiles: another gateway's doorway.json whose doorway may hold these ports (main.js: v2's, for the cut-over)
  */
-export function createDoorwayControl({ dataDir, ports, spawn, fetch: doFetch = /** @type {*} */ (oneShotFetch),findNode: whichNode = () => findNode(), source = DOORWAY_SOURCE, log = () => {}, enabled = NETWORK_DOORWAY_ENABLED, timing = {}, env = process.env, otherStateFiles = [] }) {
+export function createDoorwayControl({ dataDir, ports, spawn, fetch: doFetch = /** @type {*} */ (oneShotFetch),findNode: whichNode = () => findNode(), source = DOORWAY_SOURCE, log = () => {}, enabled = NETWORK_DOORWAY_ENABLED, timing = {}, env = process.env, otherStateFiles = [], processName: nameOf = processName, kill: killPid = (/** @type {number} */ pid) => process.kill(pid), isAlive: alive = pidAlive }) {
   const healthTimeoutMs = timing.healthTimeoutMs ?? NETWORK_DOORWAY_HEALTH_TIMEOUT_MS;
   const startWaitMs = timing.startWaitMs ?? NETWORK_DOORWAY_START_WAIT_MS;
   const stopWaitMs = timing.stopWaitMs ?? NETWORK_DOORWAY_STOP_WAIT_MS;
@@ -165,12 +166,36 @@ export function createDoorwayControl({ dataDir, ports, spawn, fetch: doFetch = /
   const base = `http://127.0.0.1:${ports.public}`;
 
   /** @param {string} url @param {RequestInit} [init] @returns {Promise<*>} */
+  /** @type {string|null} why the last request failed (an error code), null after one that answered */
+  let lastFailure = null;
   async function fetchJson(url, init = {}) {
     try {
       const res = await doFetch(url, { ...init, signal: AbortSignal.timeout(healthTimeoutMs) });
+      lastFailure = null;
       if (!res.ok) return null;
       return await res.json();
-    } catch { return null; }
+    } catch (/** @type {*} */ e) {
+      lastFailure = String(e?.code ?? e?.cause?.code ?? e?.name ?? 'error');
+      return null;
+    }
+  }
+
+  /** NETWORK_LOCAL_PORTS_GONE_CODES: the error code when the last check could not open a connection at all, else null. */
+  const noFreePorts = () => (lastFailure && NETWORK_LOCAL_PORTS_GONE_CODES.includes(lastFailure) ? lastFailure : null);
+
+  /**
+   * NETWORK_DOORWAY_WATCHDOG_STOPS_SILENT: stops a doorway process that no longer answers, so a new one can take its
+   * ports. Only a node process (the OS's name for that pid); true once it has exited.
+   * @param {number|null} pid
+   */
+  async function stopSilent(pid) {
+    if (!NETWORK_DOORWAY_WATCHDOG_STOPS_SILENT || !Number.isInteger(pid) || /** @type {number} */ (pid) <= 0) return false;
+    const name = await nameOf(/** @type {number} */ (pid)).catch(() => null);
+    if (!name || !/^node(\.exe)?$/i.test(name.trim())) { log(`Doorway pid ${pid} is ${name ? `'${name.trim()}'` : 'not found'}, not node; left alone.`); return false; }
+    try { killPid(/** @type {number} */ (pid)); } catch (/** @type {*} */ e) { if (e?.code !== 'ESRCH') { log(`Could not stop doorway pid ${pid}: ${e?.message ?? e}`); return false; } }
+    const gone = await until(async () => !alive(/** @type {number} */ (pid)), stopWaitMs);
+    log(gone ? `Stopped doorway pid ${pid}, which no longer answered.` : `Doorway pid ${pid} did not exit after it was stopped.`);
+    return Boolean(gone);
   }
 
   /** @returns {Promise<DoorwayHealth|null>} the doorway's answer on the public port, or null */
@@ -266,7 +291,31 @@ export function createDoorwayControl({ dataDir, ports, spawn, fetch: doFetch = /
     return Boolean(started);
   }
 
-  return { ports, health, ensure, stop, statePath };
+  return { ports, health, ensure, stop, statePath, noFreePorts, stopSilent };
 }
 
 /** @typedef {ReturnType<typeof createDoorwayControl>} DoorwayControl */
+
+/** Whether a process exists (signal 0 only asks; EPERM: it exists but is someone else's). @param {number} pid */
+function pidAlive(pid) {
+  try { process.kill(pid, 0); return true; } catch (/** @type {*} */ e) { return e?.code === 'EPERM'; }
+}
+
+/**
+ * The OS's name for a process (node.exe), or null when there is none. Windows: tasklist; elsewhere: ps.
+ * @param {number} pid @returns {Promise<string|null>}
+ */
+export function processName(pid) {
+  const [cmd, args] = process.platform === 'win32'
+    ? ['tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH']]
+    : ['ps', ['-p', String(pid), '-o', 'comm=']];
+  return new Promise((resolve) => {
+    execFile(cmd, args, { windowsHide: true, timeout: NETWORK_DOORWAY_STOP_WAIT_MS }, (error, stdout) => {
+      if (error) return resolve(null);
+      const text = String(stdout).trim();
+      if (process.platform !== 'win32') return resolve(text ? path.basename(text) : null);
+      const first = /^"([^"]+)","(\d+)"/.exec(text);
+      resolve(first && Number(first[2]) === pid ? first[1] : null);
+    });
+  });
+}

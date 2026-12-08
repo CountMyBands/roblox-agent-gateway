@@ -44,6 +44,16 @@ test('P20: a fresh install stays neutral: nobody is said to be at its machines',
   assert.match(several, /Playtests go to the machines with Playtests here on, 'a', 'b', never any other machine: leave out machine and open_test_copy picks one\./);
 });
 
+test('rojo.syncOrder decides where edits go first: the hub by default, else the first machine listed that may sync', () => {
+  const r = createRegistry();
+  r.useValues({ global: { 'rojo.syncOrder': ['den', 'pc'] } });
+  const text = instructions(r, router({ hub: 'pc', testers: ['lap'], machines: [['pc', 'PC'], ['lap', 'Laptop'], ['den', 'Den PC']] }));
+  assert.match(text, /in a Studio that has the game open: the user's on 'den' first, else one open on another machine\./);
+  r.useValues({ global: { 'rojo.syncOrder': ['den', 'pc'] }, machines: { den: { 'rojo.maySync': 'no' } } });
+  const skipped = instructions(r, router({ hub: 'pc', testers: ['lap'], machines: [['pc', 'PC'], ['lap', 'Laptop'], ['den', 'Den PC']] }));
+  assert.match(skipped, /the user's on the hub, 'pc', first,/);
+});
+
 test("machineOwners reads whose a machine is from its label, never the hub's", () => {
   assert.deepEqual(machineOwners([{ id: 'pc', label: "Cy's PC" }, { id: 'lap', label: "Ann's laptop" }, { id: 'x', label: 'Mac mini' }], 'pc'), ['ann']);
   assert.deepEqual(machineOwners([{ id: 'lap', label: 'Laptop' }], 'pc'), []);

@@ -79,8 +79,9 @@ test('counts by level and group; settings a person can change stay few', (t) => 
   // tailnet and the release repository became settings again (2026-12-07: no special rules for one person's
   // setup; everything a person would set differently is a setting). 41 since where a machine's game repos
   // live (the Rojo picker's folders) became a setting per machine. 42 since each machine's "Machine id"
-  // (Alex, 2026-12-07: "Machine ids must be changeable … The id field: it can be edited").
-  assert.ok(list.length <= 42, `${list.length} rules: make values everyone shares constants in src/constants/ instead of adding settings`);
+  // (Alex, 2026-12-07: "Machine ids must be changeable … The id field: it can be edited"). 44 since
+  // "Sync order" and "Save the synced Studio first" (what was a hub-only rule in code is a setting).
+  assert.ok(list.length <= 44, `${list.length} rules: make values everyone shares constants in src/constants/ instead of adding settings`);
 });
 
 test('no catalog rule is fixed: values nobody can change live in src/constants/, not in the app', () => {

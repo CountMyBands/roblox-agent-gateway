@@ -1,7 +1,7 @@
 // @ts-check
-// open_test_copy and run_playtest: how many throwaway copies each machine runs at once. How a
-// copy is made, delivered and cleaned up is fixed in
-// src/constants/testCopies.js.
+// open_test_copy and run_playtest: how many throwaway copies each machine runs at once, and
+// whether the Studio holding the project's Rojo sync is saved before a copy. How a copy is
+// made, delivered and cleaned up is fixed in src/constants/testCopies.js.
 import { defineRule, t } from '../define.js';
 
 const group = 'testCopies';
@@ -15,5 +15,12 @@ export default [
     learnedFrom: { date: '2026-12-07', ref: "8b1bb59; v2 maxCopies 3 on the 24 GB Mac (11 copies swap-saturated it 2026-12-04); the user 2026-12-07 merged \"Scripted test copies at once\" into it (rules schema 8)" },
     agentText: "'{machine}' already has {open} test copies open, its limit. Close yours if you are done with it (close_studio), wait for another agent to close theirs, or use another machine.",
     appliesTo: tools, v2: 'server.js:2841,3215 (backend maxTestCopies); lib/test-copies.js:246-251',
+  }),
+  defineRule({
+    id: 'testCopies.saveSyncHolder', title: 'Save the synced Studio first', group,
+    type: t.switch(), default: true, safetyRail: false, level: 'advanced',
+    why: "A copy is downloaded from Roblox, so only code a saved Studio holds is in it. On: before a copy, the Studio holding the project's Rojo sync is saved, on whichever machine it is, as the hub's Studios of the game are. Off: it is left alone, and a copy made while it syncs elsewhere may hold old code and says so. Saving publishes that Studio's place to Roblox.",
+    learnedFrom: { date: '2026-12-07', ref: 'the user: "PLEASE NO SPECIAL RULES FOR MY DEVICES THE GATEWAY SHOULD BE FOR EVERYONE AND EASILY CUSTOMIZABLE" (replaces the constant TEST_COPIES_SAVE_OFF_HUB_SYNC_HOLDER, which was off)' },
+    appliesTo: tools, v2: 'new in v3',
   }),
 ];

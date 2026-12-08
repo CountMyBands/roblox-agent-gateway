@@ -135,7 +135,11 @@ test('Split inspector layout: a table per machine (Project, Syncing to, Branch, 
   for (const col of ['Project', 'Syncing to', 'Branch', 'State']) assert.ok(js.includes(`'${col}')`), col);
   assert.match(panel, /h\('div', \{ class: 'pj-ins', 'data-project': p\.id, role: 'complementary'/, 'the inspector');
   for (const word of ["'Window ›'", "'Open folder'", "'Log'", "'Remove'", "'Synced window'", "'Move here'", "'Disconnect'", "'Places'", "'Recent log'", "'Full log ›'", "'Technical ▸'", "'Open in Studio'"]) assert.ok(panel.includes(word), word);
-  assert.doesNotMatch(panel, /'Not syncing'|'Sync ›'/, 'an idle project never says Not syncing; the windows are in the inspector, no jump to Devices');
+  // Alex 2026-12-07: "remove th embed thing at the top and make remove a button".
+  assert.doesNotMatch(panel, /class: 'pj-sb'|pj-sb-top|'Server stopped'|'No window yet'/, 'no card at the top of the panel; only a problem banner');
+  assert.match(panel, /class: 'btn small danger pj-rm'/, 'Remove is a red button in the row');
+  assert.doesNotMatch(css, /\.pj-rm \{ margin-left: auto/, 'beside Log, not pushed to its own line');
+  assert.doesNotMatch(panel, /'Not syncing'|'Sync ›'/,'an idle project never says Not syncing; the windows are in the inspector, no jump to Devices');
   assert.match(css, /\.pj-item\.open \.pj-row \{ background: var\(--raised\); box-shadow: inset 3px 0 0 var\(--accent\); \}/, 'the picked row: raised, a green edge');
   assert.match(css, /@container pj \(max-width: 1080px\)/, 'a narrow window: the inspector lies over the list');
 });

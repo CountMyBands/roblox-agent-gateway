@@ -295,31 +295,35 @@ export const ROJO_CONNECT_SAME_GAME_ONLY = true;
 export const ROJO_CONNECT_SAME_GAME_ONLY_TEXT = '{window} is a different game; {project} only syncs into {place}';
 
 /**
- * Where a project syncs when no window is named (rojo_connect without target_studio_id): the user's own Studio of the
- * game on the hub; else a Studio with the game open on another machine whose Studios may sync (rojo.maySync), the
- * user's own before one the gateway opened; never a test copy, a play session or a Start Page. With none open, nothing
- * syncs: the agent is told to open the game on the hub (open_place) and call again. A project that already syncs
- * stays where it is; when the user later opens the game on the hub, the sync stays put too (never pulled from a
- * window mid-work) and the Studio plugin's Move here moves it in one click.
+ * Where a project syncs when no window is named (rojo_connect without target_studio_id): a Studio of the game on the
+ * first machine in rojo.syncOrder (empty, the default: the hub, then the other machines) whose Studios may sync
+ * (rojo.maySync), the user's own before one the gateway opened; never a test copy, a play session or a Start Page.
+ * With none open, nothing syncs: the agent is told to open the game on the first machine of that order (open_place)
+ * and call again. A project that already syncs stays where it is; when the game later opens on a machine earlier in
+ * the order, the sync stays put too (never pulled from a window mid-work) and the Studio plugin's Move here moves it
+ * in one click.
  *
- * Why: the user is the hub. Syncs go to their Studio when they have the game open, else to the one that does (a second user's, say),
- * with no dashboard pick needed; with none open, his Studio is the one to open.
+ * Why: the hub's user is the one editing. Syncs go to their Studio when they have the game open, else to the one that
+ * does, with no dashboard pick needed; with none open, theirs is the one to open. The order is a setting so no
+ * machine is named in code.
  * Applies to: rojo_connect
- * Learned from: the user, 2026-12-07 ("it should prefer to pick mine, but if i dont have it open and igloo does it should
- * just sync there. if no one has it open prefer opening mine. goes for all games cause im the hub")
+ * Learned from: the user, 2026-12-07 (the hub user's Studio first, else whichever Studio has the game open, else open
+ * it on the hub; every game), then rojo.syncOrder the same day (no special rules for one machine)
  * Agents are told: ROJO_SYNC_PREFER_HUB_WINDOW_TEXT, and ROJO_SYNC_PREFER_HUB_WINDOW_NONE_TEXT when no Studio has it open.
  */
 export const ROJO_SYNC_PREFER_HUB_WINDOW = true;
 
 /**
- * rojo_connect's description line for ROJO_SYNC_PREFER_HUB_WINDOW; {hub} is the hub machine.
+ * rojo_connect's description line for ROJO_SYNC_PREFER_HUB_WINDOW; {order} is rojo.syncOrder's machines, first to
+ * last ("'win', then 'agent', 'den'").
  */
-export const ROJO_SYNC_PREFER_HUB_WINDOW_TEXT = "Leave out target_studio_id to let the gateway pick: the user's Studio of the game on the hub, '{hub}', else a Studio with it open on another machine.";
+export const ROJO_SYNC_PREFER_HUB_WINDOW_TEXT = 'Leave out target_studio_id to let the gateway pick a Studio with the game open, trying machines in this order: {order}.';
 
 /**
- * What rojo_connect answers under ROJO_SYNC_PREFER_HUB_WINDOW when no Studio has the project's game open.
+ * What rojo_connect answers under ROJO_SYNC_PREFER_HUB_WINDOW when no Studio has the project's game open; {first} is
+ * the first machine in rojo.syncOrder.
  */
-export const ROJO_SYNC_PREFER_HUB_WINDOW_NONE_TEXT = "No Studio has {project} open, so nothing was synced. Open it on the hub, '{hub}', with open_place ({place}), then call rojo_connect again without target_studio_id.";
+export const ROJO_SYNC_PREFER_HUB_WINDOW_NONE_TEXT = "No Studio has {project} open, so nothing was synced. Open it on '{first}' with open_place ({place}), then call rojo_connect again without target_studio_id.";
 
 /**
  * Ask before stopping someone else's server.

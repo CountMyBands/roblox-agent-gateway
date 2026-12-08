@@ -300,7 +300,8 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
                 lib.choiceSub(ch) ? h('div', { class: 'csub' }, lib.choiceSub(ch)) : null),
               ch.holds
                 ? h('button', { class: 'btn small', disabled, onclick: () => trySync({ action: 'disconnect' }, null) }, 'Disconnect')
-                : h('button', { class: 'btn small', disabled, onclick: () => trySync({ action: 'move', target_studio_id: ch.id }, ch) }, 'Move here')),
+                // The window a dropped sync was in: Reconnect (the panel has no card at the top to hold it any more).
+                : h('button', { class: 'btn small', disabled, onclick: () => trySync({ action: 'move', target_studio_id: ch.id }, ch) }, p.syncDown?.studioId === ch.id ? 'Reconnect' : 'Move here')),
           ]),
           h('div', { class: `dv-choice dv-choice-none${!holderId ? ' on' : ''}` },
             h('span', { class: `radio${!holderId ? ' on' : ''}` }),
@@ -330,12 +331,11 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
     const lc = lib.lifecycle(p);
     const sd = p.syncDown;
     const st = lib.stateWord(p);
-    const info = projectInfo(p.id, now);
     const t = lib.placeTitle(p.name);
     const to = back(p);
 
-    // The sync: the window it syncs into, or why it doesn't, and its one grey line (branch · synced N min ago).
-    // A problem is one banner, the same as Devices (the user 2026-12-07): red when it doesn't work, amber when the user acts,
+    // No card at the top (the user 2026-12-07: "remove th embed thing at the top"): Synced window and Places below already
+    // say which window it syncs into. Only a problem shows here, as one banner, the same as Devices (the user 2026-12-07): red when it doesn't work, amber when the user acts,
     // grey while it fixes itself, with the problem's own icon (ui.js PROBLEMS); raw text goes under Technical.
     const banner = (/** @type {string} */ key, /** @type {string} */ line, /** @type {*} */ button = null) => h('div', { class: `dv-banner lv-${problemOf(key).level} pj-banner` },
       icon(problemOf(key).icon, 'dv-bic'), h('div', { class: 'dv-banner-t' }, h('b', null, line)), button);
@@ -343,30 +343,17 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
       class: 'btn small', type: 'button', disabled: busy === 'sync' || p.state !== 'running',
       onclick: () => void runSync(p, { action: 'move', target_studio_id: sd.studioId }),
     }, busy === 'sync' ? 'Reconnecting…' : 'Reconnect') : null;
-    let top;
+    /** @type {*} */ let top = null;
     if (p.state === 'missing') {
       top = banner('folderMissing', 'Folder missing');
-    } else if (p.holder) {
-      top = h('div', { class: 'pj-sb-top' }, rojoMark(16),
-        h('div', { class: 'pj-sb-meta' }, h('b', null, p.holder.name), h('span', null, [p.holder.isCopy ? 'Test copy' : 'Studio window', p.since ? lib.syncedFor(p.since, now) : null].filter(Boolean).join(' · '))),
-        h('button', {
-          class: 'btn small', type: 'button', title: p.holder.tip,
-          onclick: () => ctx.jumpTo(`#/devices/${p.holder.isCopy ? 'copy' : 'window'}/${encodeURIComponent(p.holder.id)}`, to),
-        }, 'Window ›'));
     } else if (p.state === 'error') {
       top = banner('rojoFailed', 'Rojo failed to start');
-    } else if (sd) {
+    } else if (sd && !p.holder) {
       const where = sd.label || sd.studioId || 'its window';
       top = syncDownLoud(sd) ? banner(syncDownStatus(sd, where).key, `${syncDownStatus(sd, where).word} · ${where}`, reconnectBtn)
         : sd.retrying ? banner(sd.waitingPlay ? 'resumesAfterPlay' : 'reconnecting', sd.waitingPlay ? `Resumes after Play in ${where}` : `Reconnecting to ${where}…`)
-          : h('div', { class: 'pj-sb-top' }, h('div', { class: 'pj-sb-meta' }, h('b', null, `Last in ${where}`)), reconnectBtn);
-    } else {
-      top = h('div', { class: 'pj-sb-top' }, h('div', { class: 'pj-sb-meta' },
-        h('b', { class: 'quiet' }, p.connecting ? 'Connecting…' : p.state === 'stopped' ? 'Server stopped' : 'No window yet'),
-        h('span', null, p.state === 'stopped' ? 'Start it, then pick a window below' : 'Pick one below')));
+          : null;
     }
-    const line = p.state === 'missing' ? '' : lib.infoLine(p, info);
-    const syncBox = h('div', { class: 'pj-sb' }, top, line ? h('div', { class: 'pj-sb-facts pj-d-info' }, line) : null);
 
     const serverAsk = ask && ask.kind === 'stop'
       ? h('div', { class: 'inline-ask pj-ask' },
@@ -401,8 +388,9 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
           onclick: () => void revealFolder(p),
         }, busy === 'reveal' ? 'Opening…' : 'Open folder'),
         h('button', { class: 'btn small', type: 'button', onclick: () => { location.hash = `#/rojo-log/${encodeURIComponent(p.id)}`; } }, 'Log'),
+        // A real button in the row (the user 2026-12-07: "make remove a button"), red as it confirms first.
         hub ? h('button', {
-          class: 'btn small ghost pj-rm', disabled: Boolean(busy),
+          class: 'btn small danger pj-rm', type: 'button', disabled: Boolean(busy),
           onclick: () => { ask = { kind: 'remove' }; onChange(); },
         }, 'Remove') : null),
       serverAsk,
@@ -461,7 +449,7 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
           h('h2', null, t.title, t.place ? h('span', { class: 'tag' }, t.place) : null),
           h('div', { class: 'pj-ins-sub' }, [machine?.label ?? machineName(p.machine), st.word].join(' · '))),
         close),
-      syncBox,
+      top,
       actions,
       lc.sync ? windowsSection(p) : null,
       places,

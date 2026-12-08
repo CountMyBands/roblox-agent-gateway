@@ -127,6 +127,18 @@ export const PROBLEMS = {
   offline: { level: 'offline', icon: 'offline', label: 'Offline' },
 };
 
+/**
+ * A Studio window's problem key (PROBLEMS), as Devices' windowStatus orders them: a window that stopped answering (a
+ * test copy's is grey: the gateway closes it), its health, an old plugin; null when it is fine.
+ * @param {*} s a /api/devices-map studios row @returns {string|null}
+ */
+export function windowProblemKey(s) {
+  if (!s) return null;
+  if (s.status === 'quarantined' || s.status === 'unresponsive') return s.testCopy || s.kind === 'testCopy' ? 'copyNotAnswering' : 'notAnswering';
+  if (s.health?.reason) return s.health.reason;
+  return s.pluginProblem || s.pluginRestart ? 'pluginOld' : null;
+}
+
 /** Worst first: what a machine's or project's level is when it has several problems. */
 export const LEVEL_RANK = /** @type {Record<string, number>} */ ({ critical: 4, needs: 3, fixing: 2, offline: 1, fine: 0 });
 

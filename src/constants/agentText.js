@@ -60,6 +60,15 @@ export const AGENT_TEXT_INSTRUCTIONS_HUB_UNNAMED_IN_INTRO = "the gateway's own P
 export const AGENT_TEXT_INSTRUCTIONS_HUB_UNNAMED = 'the hub';
 
 /**
+ * {syncFirst} in AGENT_TEXT_INSTRUCTIONS_EDIT_WHERE_OPEN when the first machine in rojo.syncOrder is the hub (the
+ * default); another machine first is named alone ('den').
+ *
+ * Why: Keeps the default line as it was: "the user's on the hub, 'win', first".
+ * Applies to: MCP instructions
+ */
+export const AGENT_TEXT_INSTRUCTIONS_SYNC_FIRST_HUB = 'the hub, {hub},';
+
+/**
  * Every call names its Studio.
  *
  * Why: Routing is stateless, so each call must say which Studio it is for; v2 hard-coded the example as one machine name.
@@ -587,10 +596,11 @@ export const AGENT_TEXT_INSTRUCTIONS_ORDER = Object.freeze(['intro', 'hubIsUsers
 export const AGENT_TEXT_INSTRUCTIONS_HUB_IS_USERS_PC = "The hub, {hub}, is the user's own PC, with their Studio and repos.";
 
 /**
- * Edit the game in a Studio that has it open: the hub's first, else one on another machine.
+ * Edit the game in a Studio that has it open: one on the first machine in rojo.syncOrder (the hub by default) first,
+ * else one on another machine. {syncFirst} is that machine (AGENT_TEXT_INSTRUCTIONS_SYNC_FIRST_HUB for the hub).
  *
- * Why: the user is the hub, so their Studio of the game comes first; when they don't have it open, the Studio that does
- * (a second user's, say) is the one to edit in, the same order rojo_connect picks a sync window in (ROJO_SYNC_PREFER_HUB_WINDOW).
+ * Why: The user editing comes first; when their Studio doesn't have the game open, the Studio that does is the one to
+ * edit in, the same order rojo_connect picks a sync window in (ROJO_SYNC_PREFER_HUB_WINDOW, rojo.syncOrder).
  * Playtests still go to test copies (AGENT_TEXT_INSTRUCTIONS_PLAYTEST_IN_COPY), and nobody's own Studio is closed or
  * restarted unasked (AGENT_TEXT_INSTRUCTIONS_OPEN_CLOSE).
  * v2: server.js:2700-2717 (instructions()); server.js:2707 said edits go to the hub only
@@ -599,7 +609,7 @@ export const AGENT_TEXT_INSTRUCTIONS_HUB_IS_USERS_PC = "The hub, {hub}, is the u
  * Applies to: MCP instructions
  * Was the rule agentText.instructions.editOnHub (a setting until 2026-12-04).
  */
-export const AGENT_TEXT_INSTRUCTIONS_EDIT_WHERE_OPEN = "Make in-Studio edits (building, moving instances, editing the place) in a Studio that has the game open: the user's on the hub, {hub}, first, else one open on another machine.";
+export const AGENT_TEXT_INSTRUCTIONS_EDIT_WHERE_OPEN = "Make in-Studio edits (building, moving instances, editing the place) in a Studio that has the game open: the user's on {syncFirst} first, else one open on another machine.";
 
 /**
  * Playtest in your own test copy.
@@ -630,6 +640,7 @@ export const AGENT_TEXT_INSTRUCTION_SENTENCES = Object.freeze({
   noMachines: AGENT_TEXT_INSTRUCTIONS_NO_MACHINES,
   hubUnnamedInIntro: AGENT_TEXT_INSTRUCTIONS_HUB_UNNAMED_IN_INTRO,
   hubUnnamed: AGENT_TEXT_INSTRUCTIONS_HUB_UNNAMED,
+  syncFirstHub: AGENT_TEXT_INSTRUCTIONS_SYNC_FIRST_HUB,
   routing: AGENT_TEXT_INSTRUCTIONS_ROUTING,
   renamed: AGENT_TEXT_INSTRUCTIONS_RENAMED,
   intent: AGENT_TEXT_INSTRUCTIONS_INTENT,

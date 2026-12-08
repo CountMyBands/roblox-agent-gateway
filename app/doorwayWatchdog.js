@@ -8,17 +8,23 @@
 // A doorway counts as gone when /__doorway does not answer and either its
 // process has exited, or it has stayed silent for
 // NETWORK_DOORWAY_WATCHDOG_SILENT_CHECKS checks in a row (a hung process, or
-// one whose pid now belongs to something else). The watchdog never kills
-// anything: a respawn into a port that is still held just fails, and failures
-// are retried after NETWORK_DOORWAY_WATCHDOG_BACKOFF_MS (5, 15, 30, then every
-// 60 s) and reported through onChange, which the shell turns into the app
-// icon's badge, the dashboard's alert (GET /api/status "desktop") and moving
-// the window onto the gateway's own port.
+// one whose pid now belongs to something else). A silent one still running is
+// stopped first (stopSilent, NETWORK_DOORWAY_WATCHDOG_STOPS_SILENT), so the new
+// one can take the port. A check that could not open a connection at all
+// (noFreePorts, NETWORK_LOCAL_PORTS_GONE_CODES: this PC is out of ephemeral
+// ports) is not a miss: nothing is stopped or replaced, and onNoPorts runs once.
+// Failed respawns are retried after NETWORK_DOORWAY_WATCHDOG_BACKOFF_MS (5, 15,
+// 30, then every 60 s) and reported through onChange, which the shell turns
+// into the app icon's badge, the dashboard's alert (GET /api/status "desktop")
+// and moving the window onto the gateway's own port; the first answer clears it.
 //
 // options:
 //   health()      -> { pid, ... } when /__doorway answers, else null
 //   isAlive(pid)  -> whether that process still exists
 //   respawn()     -> true once a doorway answers again (doorwayControl.js ensure)
+//   stopSilent(pid) -> stops a silent doorway process; true once it has exited
+//   noFreePorts() -> the error code when the last check could not open a connection, else null
+//   onNoPorts(code) once per stretch without free ports (the shell logs a port census)
 //   log(message)
 //   onChange(snapshot) when the state changes (up / down / respawning / failed)
 //   backoffMs, silentChecks, now: tests pass their own
@@ -41,6 +47,9 @@ export function defaultIsAlive(pid) {
  * @param {{
  *   health: () => Promise<{pid?: number}|null>,
  *   respawn: () => Promise<boolean>|boolean,
+ *   stopSilent?: (pid: number) => Promise<boolean>,
+ *   noFreePorts?: () => string|null,
+ *   onNoPorts?: (code: string) => void,
  *   pid?: number|null,
  *   isAlive?: (pid: number|null) => boolean,
  *   log?: (message: string) => void,
@@ -54,6 +63,9 @@ export function createDoorwayWatchdog(options) {
   const {
     health,
     respawn,
+    stopSilent = async () => false,
+    noFreePorts = () => null,
+    onNoPorts = () => {},
     isAlive = defaultIsAlive,
     log = () => {},
     onChange = () => {},
@@ -74,6 +86,8 @@ export function createDoorwayWatchdog(options) {
   let lastError = null;
   let deaths = 0;
   let respawns = 0;
+  /** whether this stretch without free ports was logged */
+  let portsNoted = false;
   /** @type {Promise<WatchSnapshot>|null} the check in progress; overlapping calls share it */
   let running = null;
 
@@ -95,6 +109,17 @@ export function createDoorwayWatchdog(options) {
 
   async function runCheck() {
     const answer = await safeHealth();
+    if (answer) portsNoted = false;
+    const gone = answer ? null : noFreePorts();
+    if (gone) {
+      // The check never reached the doorway: nothing to judge it by.
+      if (!portsNoted) {
+        portsNoted = true;
+        log(`This PC has no free network ports (${gone}): the doorway can't be checked until some free up; nothing is replaced meanwhile.`);
+        onNoPorts(gone);
+      }
+      return snapshot();
+    }
     if (answer) {
       if (state !== 'up') log(`Doorway answering again (pid ${answer.pid ?? '?'}) without a respawn from this app.`);
       else if (pid && answer.pid && answer.pid !== pid) log(`Doorway is now pid ${answer.pid} (was ${pid}).`);
@@ -118,6 +143,8 @@ export function createDoorwayWatchdog(options) {
         : `Doorway died${pid ? ` (pid ${pid} has exited)` : ''}; nothing serves the public ports. Starting a new one.`);
       setState('down', alive ? 'not answering' : 'process exited');
     }
+    // A silent doorway still running holds the ports: stop it before starting a new one.
+    if (pid && isAlive(pid)) await stopSilent(pid);
     if (now() < nextAttemptAt) return snapshot();
 
     const started = now();
@@ -130,11 +157,12 @@ export function createDoorwayWatchdog(options) {
     if (ok) {
       const after = await safeHealth();
       pid = after?.pid ?? null;
+      if (!pid) log('The new doorway answered its start but not the next check; its pid is read at the next check.');
       misses = 0;
       failures = 0;
       nextAttemptAt = 0;
       respawns++;
-      log(`Doorway respawned in ${tookMs} ms (pid ${pid ?? '?'}).`);
+      log(`Doorway respawned in ${tookMs} ms${pid ? ` (pid ${pid})` : ''}.`);
       setState('up');
     } else {
       failures++;
