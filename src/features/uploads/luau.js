@@ -61,19 +61,37 @@ return HttpService:JSONEncode({
 })
 `;
 
-// Upload each KeyframeSequence as an Animation asset with
-// AssetService:CreateAssetAsync (plugin context, no prompt).
-export const LUAU_CREATE_ANIMATION = String.raw`--[[gateway:upload-animation]]
-local PATHS = __PATHS__
-local DESCRIPTION = __DESCRIPTION__
-local GROUP_ID = __GROUP_ID__
-local HttpService = game:GetService("HttpService")
-local AssetService = game:GetService("AssetService")
-` + LUAU_RESOLVE_PATH + String.raw`
-if typeof(AssetService.CreateAssetAsync) ~= "function" then
-	return "UPLOAD_ERROR: AssetService:CreateAssetAsync is not available in this Studio (update Roblox Studio)."
+// The Studio's signed-in account and, with GROUP_ID, its membership there
+// (GroupService:GetGroupsAsync: role and rank). A non-member is refused, since
+// it can't create assets for the group. Roblox has no Luau call for a role's
+// permissions, so a member whose role can't create assets still fails at
+// CreateAssetAsync with Roblox's own reason. Sets ACCOUNT.
+const LUAU_ANIMATION_ACCOUNT = String.raw`
+local ACCOUNT = { userId = nil, group = nil }
+do
+	local okUser, userId = pcall(function() return game:GetService("StudioService"):GetUserId() end)
+	if okUser and tonumber(userId) and tonumber(userId) > 0 then ACCOUNT.userId = tonumber(userId) end
+	if GROUP_ID then
+		if not ACCOUNT.userId then
+			return "UPLOAD_ERROR: Studio's signed-in account can't be read, so its membership of group " .. GROUP_ID .. " can't be checked; nothing was uploaded. Sign in to Studio there and try again."
+		end
+		local okGroups, groups = pcall(function() return game:GetService("GroupService"):GetGroupsAsync(ACCOUNT.userId) end)
+		if not okGroups then
+			return "UPLOAD_ERROR: could not read the groups of Studio's account (user " .. ACCOUNT.userId .. "): " .. tostring(groups) .. "; nothing was uploaded."
+		end
+		for _, g in ipairs(groups) do
+			if tonumber(g.Id) == GROUP_ID then ACCOUNT.group = { id = GROUP_ID, name = g.Name, role = g.Role, rank = g.Rank } end
+		end
+		if not ACCOUNT.group then
+			return "UPLOAD_ERROR: Studio's account (user " .. ACCOUNT.userId .. ") is not a member of group " .. GROUP_ID .. ", so it can't create assets for it; nothing was uploaded. Sign in to Studio there with an account that can create the group's assets."
+		end
+	end
 end
-local sequences = {}
+`;
+
+// Resolve PATHS to KeyframeSequences (sets SEQUENCES), refusing anything else.
+const LUAU_ANIMATION_SEQUENCES = String.raw`
+local SEQUENCES = {}
 for _, rawPath in ipairs(PATHS) do
 	local instance, problem = resolvePath(rawPath)
 	if not instance then return "UPLOAD_ERROR: " .. problem end
@@ -85,9 +103,47 @@ for _, rawPath in ipairs(PATHS) do
 		local hint = #found > 0 and (" It contains " .. #found .. " KeyframeSequence(s): " .. table.concat(found, ", ") .. " - pass those paths instead.") or ""
 		return "UPLOAD_ERROR: '" .. rawPath .. "' is a " .. instance.ClassName .. ", not a KeyframeSequence." .. hint
 	end
-	table.insert(sequences, { path = rawPath, instance = instance })
+	table.insert(SEQUENCES, { path = rawPath, instance = instance })
 end
-if #sequences == 0 then return "UPLOAD_ERROR: no instance paths were given." end
+if #SEQUENCES == 0 then return "UPLOAD_ERROR: no instance paths were given." end
+`;
+
+// upload_animations' check and dry run: the paths and the account only; it
+// uploads nothing (no CreateAssetAsync in it).
+export const LUAU_CHECK_ANIMATION = String.raw`--[[gateway:animation-check]]
+local PATHS = __PATHS__
+local GROUP_ID = __GROUP_ID__
+local HttpService = game:GetService("HttpService")
+` + LUAU_RESOLVE_PATH + LUAU_ANIMATION_ACCOUNT + LUAU_ANIMATION_SEQUENCES + String.raw`
+local items = {}
+for _, entry in ipairs(SEQUENCES) do
+	table.insert(items, { asset = entry.path, name = entry.instance.Name, keyframes = #entry.instance:GetKeyframes() })
+end
+return HttpService:JSONEncode({
+	place = game.Name,
+	creatorType = GROUP_ID and "Group" or "User",
+	creatorId = GROUP_ID or ACCOUNT.userId,
+	account = ACCOUNT,
+	total = #items,
+	items = items,
+})
+`;
+
+// Upload each KeyframeSequence as an Animation asset with
+// AssetService:CreateAssetAsync (plugin context, no prompt), after the same
+// account check as LUAU_CHECK_ANIMATION (time may pass between the two).
+export const LUAU_CREATE_ANIMATION = String.raw`--[[gateway:upload-animation]]
+local PATHS = __PATHS__
+local DESCRIPTION = __DESCRIPTION__
+local GROUP_ID = __GROUP_ID__
+local HttpService = game:GetService("HttpService")
+local AssetService = game:GetService("AssetService")
+` + LUAU_RESOLVE_PATH + String.raw`
+if typeof(AssetService.CreateAssetAsync) ~= "function" then
+	return "UPLOAD_ERROR: AssetService:CreateAssetAsync is not available in this Studio (update Roblox Studio)."
+end
+` + LUAU_ANIMATION_ACCOUNT + LUAU_ANIMATION_SEQUENCES + String.raw`
+local sequences = SEQUENCES
 local results, uploaded, failed = {}, 0, 0
 for _, entry in ipairs(sequences) do
 	local params = {
@@ -121,6 +177,7 @@ return HttpService:JSONEncode({
 	placeId = game.PlaceId,
 	creatorType = GROUP_ID and "Group" or "User",
 	creatorId = GROUP_ID,
+	account = ACCOUNT,
 	total = #results,
 	uploaded = uploaded,
 	failed = failed,

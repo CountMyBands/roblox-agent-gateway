@@ -5,7 +5,7 @@
 // inserted, inserting it, and uploading KeyframeSequences.
 // v2: server.js probePlace(), requirePlace(), validatePlaceReport(),
 // resolveInsertParent(), insertAsset(), runLuauReport().
-import { LUAU_CREATE_ANIMATION, LUAU_INSERT_ASSET, LUAU_PLACE_INFO, fillLuau, luauString, luauStringList } from './luau.js';
+import { LUAU_CHECK_ANIMATION, LUAU_CREATE_ANIMATION, LUAU_INSERT_ASSET, LUAU_PLACE_INFO, fillLuau, luauString, luauStringList } from './luau.js';
 import { textOf } from '../../core/text.js';
 import { HEALTH_PLACES_MAX_AGE_FOR_UPLOADS_MS } from '../../constants/health.js';
 import { UPLOADS_INSERT_RETRY_ATTEMPTS, UPLOADS_INSERT_RETRY_DELAY_MS, UPLOADS_LUAU_ERROR_PREFIXES, UPLOADS_PLACE_REQUIRE_PUBLISHED, UPLOADS_STUDIO_IMAGE_TEXT, UPLOADS_STUDIO_IMAGE_TIMEOUT_MS } from '../../constants/uploads.js';
@@ -148,6 +148,15 @@ export function createStudioAccess({ router, now = Date.now, sleep = (ms) => new
      * its signed-in user or a group. Only ids and names come back.
      * @param {Target} target @param {{paths: string[], description: string, groupId: string|null}} o
      */
+    /**
+     * upload_animations' check and dry run: resolves the KeyframeSequences and reads the Studio's signed-in account
+     * and, with a group, its role and rank there (a non-member is refused). Uploads nothing.
+     * @param {Target} target @param {{paths: string[], groupId: string|null}} o
+     */
+    checkAnimations(target, { paths, groupId }) {
+      return runLuauReport(target, LUAU_CHECK_ANIMATION, { PATHS: luauStringList(paths), GROUP_ID: groupId ?? 'nil' }, UPLOADS_LUAU_ERROR_PREFIXES.animation);
+    },
+
     createAnimations(target, { paths, description, groupId }) {
       return runLuauReport(target, LUAU_CREATE_ANIMATION, { PATHS: luauStringList(paths), DESCRIPTION: luauString(description), GROUP_ID: groupId ?? 'nil' }, UPLOADS_LUAU_ERROR_PREFIXES.animation);
     },

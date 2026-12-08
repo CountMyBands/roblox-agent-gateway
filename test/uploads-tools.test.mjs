@@ -369,12 +369,65 @@ test('upload_animations runs in the Studio without approval by default; the rule
   const gated = await makeUploads({ values: { global: { 'uploads.autoUpload.animations': false } } });
   const p = await gated.call('upload_animations', { target_studio_id: TARGET, instance_paths: ['game.Workspace.Rig.AnimSaves.Walk'], group_id: '42' });
   assert.equal(p.data.state, 'pending', 'no auto-approval even though it carries no image');
-  assert.equal(gated.studio.log.length, 0, 'nothing ran in Studio yet');
+  assert.equal(gated.studio.log.filter((c) => String(c.args.code).includes('gateway:upload-animation')).length, 0, 'nothing uploaded yet (only the group check ran)');
   const done = await gated.feature.api.approve(1, gated.hub);
   assert.equal(done.state, 'completed');
   assert.match(gated.studio.log.at(-1).args.code, /local GROUP_ID = 42/);
   const status = await gated.call('asset_request_status', { request_id: 1, wait: false });
   assert.equal(status.data.items[0].ok, true);
+});
+
+// 2026-12-08: a game's animations play only when its owner (a group) owns them. group_id names any group; the
+// Studio's signed-in account must be a member, checked before anything is uploaded or queued.
+test('upload_animations group_id: the Studio account\'s membership is checked first (role and rank on the card and in the answer); a non-member is refused with nothing run or queued; dry_run uploads nothing', async () => {
+  const PATHS = ['game.Workspace.Rig.AnimSaves.Walk', 'game.Workspace.Rig.AnimSaves.Run'];
+  const creates = (u) => u.studio.log.filter((c) => String(c.args.code).includes('gateway:upload-animation')).length;
+  const checks = (u) => u.studio.log.filter((c) => String(c.args.code).includes('gateway:animation-check'));
+
+  // The check script uploads nothing, and the upload script checks membership again before CreateAssetAsync.
+  const { LUAU_CHECK_ANIMATION, LUAU_CREATE_ANIMATION } = await import('../src/features/uploads/luau.js');
+  assert.doesNotMatch(LUAU_CHECK_ANIMATION, /CreateAssetAsync/);
+  assert.match(LUAU_CHECK_ANIMATION, /GroupService"\):GetGroupsAsync\(ACCOUNT\.userId\)/);
+  const create = LUAU_CREATE_ANIMATION;
+  assert.ok(create.indexOf('GetGroupsAsync') > 0 && create.indexOf('GetGroupsAsync') < create.indexOf('CreateAssetAsync(entry.instance'), 'membership is checked before any CreateAssetAsync');
+
+  // Dry run: the check only, no upload, no request.
+  const u = await makeUploads();
+  const dry = await u.call('upload_animations', { target_studio_id: TARGET, instance_paths: PATHS, group_id: '42', dry_run: true });
+  assert.equal(dry.data.ok, true);
+  assert.equal(dry.data.dry_run, true);
+  assert.equal(dry.data.uploaded, 0);
+  assert.deepEqual([dry.data.creatorType, dry.data.creatorId], ['Group', 42]);
+  assert.deepEqual(dry.data.account, { userId: 2001, group: { id: 42, name: 'Fake Group', role: 'Admin', rank: 254 } });
+  assert.deepEqual(dry.data.items.map((i) => i.name), ['Walk', 'Run']);
+  assert.equal(creates(u), 0, 'nothing uploaded');
+  assert.equal(u.feature.api.list().pending.length + u.feature.api.list().history.length, 0, 'nothing queued');
+
+  // Not a member: refused before any upload, auto or queued.
+  const notMember = await u.call('upload_animations', { target_studio_id: TARGET, instance_paths: PATHS, group_id: '77' });
+  assert.equal(notMember.data.ok, false);
+  assert.match(notMember.data.error, /not a member of group 77, so it can't create assets for it; nothing was uploaded/);
+  assert.equal(creates(u), 0);
+  const gated = await makeUploads({ values: { global: { 'uploads.autoUpload.animations': false } } });
+  const refused = await gated.call('upload_animations', { target_studio_id: TARGET, instance_paths: PATHS, group_id: '77' });
+  assert.equal(refused.data.ok, false);
+  assert.equal(gated.feature.api.list().pending.length + gated.feature.api.list().history.length, 0, 'no approval card for a non-member');
+
+  // A member, through the approval queue: the card says who uploads, the check ran first, the upload only on approval.
+  const p = await gated.call('upload_animations', { target_studio_id: TARGET, instance_paths: PATHS, group_id: '42' });
+  assert.equal(p.data.state, 'pending');
+  assert.equal(checks(gated).length, 2, 'one check per call, the refused one included');
+  assert.equal(creates(gated), 0, 'nothing uploaded before approval');
+  assert.equal(gated.feature.api.get(1).fields.find((f) => f.label === 'Uploads as').value, 'group 42 (as user 2001, Admin, rank 254)');
+  await gated.feature.api.approve(1, gated.hub);
+  assert.equal(creates(gated), 1);
+  assert.match(gated.studio.log.at(-1).args.code, /local GROUP_ID = 42/);
+
+  // No group, no dry run: no check, straight to the upload as before.
+  const plain = await makeUploads();
+  await plain.call('upload_animations', { target_studio_id: TARGET, instance_paths: PATHS });
+  assert.equal(checks(plain).length, 0);
+  assert.equal(creates(plain), 1);
 });
 
 test('asset_context says what an upload from this Studio would use, without any secret', async () => {
