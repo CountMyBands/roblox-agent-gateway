@@ -32,6 +32,7 @@ import {
 } from '../../constants/rojo.js';
 import { writeFileAtomic } from '../../core/files.js';
 import { createLineLog } from '../../core/lineLog.js';
+import { sleep as realSleep } from '../../core/sleep.js';
 import { backoffFor } from '../../core/backoff.js';
 
 /**
@@ -156,7 +157,7 @@ const cleanLine = (value) => String(value).replace(/\u001b\[[0-?]*[ -/]*[@-~]/g,
  * }} o  onTick: called after every polling pass (the feature sweeps its leases there);
  *   remote: a machine's processes over its SSH link (remote.js), or why it has none
  */
-export function createProjects({ rules, activity, router, dataDir, processes, rojoCommand, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), managerPort = ROJO_MANAGER_PORT, onTick = () => {}, remote = () => ({ error: 'this gateway serves Rojo projects on this PC only' }) }) {
+export function createProjects({ rules, activity, router, dataDir, processes, rojoCommand, now = Date.now, sleep = realSleep, managerPort = ROJO_MANAGER_PORT, onTick = () => {}, remote = () => ({ error: 'this gateway serves Rojo projects on this PC only' }) }) {
   const configPath = path.join(dataDir, ROJO_PROJECTS_FILE);
   const logsDir = path.join(dataDir, ...ROJO_LOGS_FOLDER);
   fs.mkdirSync(logsDir, { recursive: true });

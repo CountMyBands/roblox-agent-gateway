@@ -769,6 +769,11 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     fallback: (url, init) => deps.fetch(url, init),
     ...(deps.tlsConnect ? { connect: deps.tlsConnect } : {}),
   });
+  /**
+   * A GET to the hub's API with this device's token, given up after DEVICES_APP_HUB_PROBE_TIMEOUT_MS.
+   * @param {string} origin @param {string} apiPath from /api on @param {string|undefined} token
+   */
+  const hubGet = (origin, apiPath, token) => hubFetch(`${origin}${apiPath}`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(DEVICES_APP_HUB_PROBE_TIMEOUT_MS) });
 
   /**
    * The window trusts the hub's https address only with the pinned certificate (DEVICES_LINK_TLS): its own check,
@@ -805,7 +810,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     const origins = await hubOrigins();
     for (const origin of origins) {
       try {
-        const res = await hubFetch(`${origin}/api/connect`, { headers: { authorization: `Bearer ${p?.token}` }, signal: AbortSignal.timeout(DEVICES_APP_HUB_PROBE_TIMEOUT_MS) });
+        const res = await hubGet(origin, '/api/connect', p?.token);
         if (res.ok) return origin;
       } catch { /* the next one */ }
     }
@@ -1066,7 +1071,7 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
     const p = await readPairing();
     if (!p || !gatewayOrigin) return null;
     try {
-      const res = await hubFetch(`${gatewayOrigin}/api/tray`, { headers: { authorization: `Bearer ${p.token}` }, signal: AbortSignal.timeout(DEVICES_APP_HUB_PROBE_TIMEOUT_MS) });
+      const res = await hubGet(gatewayOrigin, '/api/tray', p.token);
       return res.ok ? await res.json() : null;
     } catch { return null; }
   }
@@ -1214,7 +1219,7 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
     const p = await readPairing();
     if (!p || !gatewayOrigin) return out;
     try {
-      const res = await hubFetch(`${gatewayOrigin}/api/settings?machine=${encodeURIComponent(p.machine)}`, { headers: { authorization: `Bearer ${p.token}` }, signal: AbortSignal.timeout(DEVICES_APP_HUB_PROBE_TIMEOUT_MS) });
+      const res = await hubGet(gatewayOrigin, `/api/settings?machine=${encodeURIComponent(p.machine)}`, p.token);
       if (!res.ok) return out;
       const rules = (await res.json())?.rules ?? [];
       for (const id of OWN_SWITCHES) {

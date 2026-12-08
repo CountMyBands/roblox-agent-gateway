@@ -27,6 +27,7 @@ import { HEALTH_MAP_WINDOWS_NEED_LINK } from '../constants/health.js';
 import { MACHINES_ID_TAKEN_TEXT } from '../constants/machines.js';
 import { idFromName } from '../machines/machineId.js';
 import { fill } from './text.js';
+import { machineBasics } from './router.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -354,7 +355,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
       const reportedForm = b.remote ? formFactorOf(devices?.describe?.(b.id)?.client?.formFactor) : localFormFactorNow();
       const setForm = rules.get('machines.formFactor', { machine: b.id });
       return {
-        id: b.id, label: b.label, enabled: b.enabled, state: b.state, remote: Boolean(b.remote),
+        ...machineBasics(b), remote: Boolean(b.remote),
         formFactor: formFactorOf(setForm) ?? reportedForm, formFactorReported: reportedForm,
         roles: [b.id === hub && 'hub', rules.get('playtests.allowed', { machine: b.id }) === true && 'playtests', mayHost(rules, b.id, hub) && 'rojoHost'].filter(Boolean),
         // SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO: nothing about sign-in while the link is down (that check is from before

@@ -20,6 +20,7 @@ import path from 'node:path';
 import { errorText } from '../../machines/backend.js';
 import { isInside } from '../transfer/insert.js';
 import { DATA_RECORDINGS_SWEEP_MS } from '../../constants/data.js';
+import { sleep as realSleep } from '../../core/sleep.js';
 import {
   RECORDINGS_CAPTURE_FOLDER_MAC, RECORDINGS_CAPTURE_FOLDER_WINDOWS, RECORDINGS_CAPTURE_ROOT, RECORDINGS_COPY_TO_HUB, RECORDINGS_FOLDER,
   RECORDINGS_ONLY_FROM_CAPTURE_FOLDER, RECORDINGS_SEGMENT_PATTERN, RECORDINGS_STOPPED_BY_PLAY_TEXT,
@@ -86,7 +87,7 @@ export function parseStopResult(result) {
  * Whether agents may record on a machine is its video_capture tool switch, checked by the router before this.
  * @param {{rules: Registry, activity: Activity, dataDir: string, hostFor: HostFor, now?: () => number, sleep?: (ms: number) => Promise<void>}} o
  */
-export function createRecordings({ rules, activity, dataDir, hostFor, now = Date.now, sleep = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms)) }) {
+export function createRecordings({ rules, activity, dataDir, hostFor, now = Date.now, sleep = realSleep }) {
   const dir = path.join(dataDir, RECORDINGS_FOLDER);
   /** @type {Map<string, {machine: string, startedAt: number}>} */
   const recording = new Map();

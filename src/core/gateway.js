@@ -32,7 +32,7 @@ import { createActivityLog, isRojoEntry } from './activityLog.js';
 import { DATA_LOGS_ROJO_SYNC_FILE, DATA_LOGS_ROJO_SYNC_MAX_BYTES } from '../constants/data.js';
 import { Backend } from '../machines/backend.js';
 import { createStudioMcpResolver } from '../machines/studioMcpPath.js';
-import { Router } from './router.js';
+import { Router, machineBasics } from './router.js';
 import { startServer } from './server.js';
 import { stopStep } from './stopStep.js';
 import { apiRouter, signInShown } from './api.js';
@@ -515,7 +515,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
         // The same sign-in Devices shows (api.js signInShown): 'signed_out' only while the link is up with a Studio open there.
         const signedOut = signInShown(b.state, signedIn[b.id]) === 'signed_out' ? { since: signedIn[b.id]?.since ?? null } : null;
         return {
-          id: b.id, label: b.label, enabled: b.enabled, connected: b.state === 'connected', signedOut,
+          ...machineBasics(b), connected: b.state === 'connected', signedOut,
           mcpOff: off ? { text: off.text, cause: off.why ?? null, since: off.since ?? null } : null, copies: L.copyStreaks?.alertOf(b.id) ?? null, protocol: devices.protocolRefusedOf?.(b.id) ?? null,
         };
       });

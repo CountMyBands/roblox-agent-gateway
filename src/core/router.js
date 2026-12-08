@@ -118,6 +118,19 @@ const only = (name, args, key) => name === 'run_playtest' && typeof args?.[key] 
  */
 const collects = (name, args) => (APP_UPDATE_LETS_COLLECTS_THROUGH && only(name, args, 'result_of')) || (APP_UPDATE_LETS_CANCELS_THROUGH && only(name, args, 'cancel'));
 
+/**
+ * The fields a per-machine row starts with, in this order (the test-copy pick, /api/devices-map, device health):
+ * spread it, then add the row's own fields.
+ * @param {Pick<Backend, 'id'|'label'|'enabled'|'state'>} b
+ */
+export const machineBasics = (b) => ({ id: b.id, label: b.label, enabled: b.enabled, state: b.state });
+
+/**
+ * machineBasics with the id as `name`, for the rows that say name (the app's tray, the agents' instructions).
+ * @param {Pick<Backend, 'id'|'label'|'enabled'|'state'>} b
+ */
+export const machineNamed = (b) => ({ name: b.id, label: b.label, enabled: b.enabled, state: b.state });
+
 export class Router {
   /**
    * @param {{rules: Registry, activity: Activity, backends: Backend[], mode?: 'observe'|'full', clients?: Clients, now?: () => number}} o
@@ -227,7 +240,7 @@ export class Router {
    * @param {{asked?: string|null, state?: Record<string, Partial<Pick<PickMachine, 'copies'|'queue'|'signIn'>>>}} [o]
    */
   pickPlaytestMachines({ asked, state = {} } = {}) {
-    const machines = [...this.backends.values()].map((b) => ({ id: b.id, label: b.label, enabled: b.enabled, state: b.state, studioTools: (b.tools ?? []).some((/** @type {{name: string}} */ t) => t.name === PLAYTESTS_MACHINE_NEEDS_TOOL), linkStale: this.hooks.linkStale?.(b.id) === true, ...state[b.id] }));
+    const machines = [...this.backends.values()].map((b) => ({ ...machineBasics(b), studioTools: (b.tools ?? []).some((/** @type {{name: string}} */ t) => t.name === PLAYTESTS_MACHINE_NEEDS_TOOL), linkStale: this.hooks.linkStale?.(b.id) === true, ...state[b.id] }));
     return pickPlaytestMachines({ rules: this.rules, machines, hub: this.hub(), asked });
   }
 

@@ -15,6 +15,7 @@ import {
   UPLOADS_ROBLOX_POLL_TIMEOUT_MS, UPLOADS_ROBLOX_UPLOAD_TIMEOUT_MS, UPLOADS_ROBLOX_WHO_AM_I_TIMEOUT_MS,
 } from '../../constants/uploads.js';
 import { ACCOUNTS_COOKIE_USER_AGENT } from '../../constants/accounts.js';
+import { sleep as realSleep } from '../../core/sleep.js';
 
 const ASSETS_URL = 'https://apis.roblox.com/assets/v1/assets';
 const OPERATION_URL = 'https://apis.roblox.com/assets/v1';
@@ -80,7 +81,7 @@ function networkError(error, url, method) {
 /**
  * @param {{fetch?: typeof fetch, sleep?: (ms: number) => Promise<void>, now?: () => number}} [deps]
  */
-export function createRobloxClient({ fetch: doFetch = globalThis.fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now } = {}) {
+export function createRobloxClient({ fetch: doFetch = globalThis.fetch, sleep = realSleep, now = Date.now } = {}) {
   /** @param {string} url @param {{method?: string, headers?: Record<string, string>, body?: *, timeoutMs?: number}} [o] */
   async function call(url, { method = 'GET', headers = {}, body, timeoutMs = UPLOADS_ROBLOX_CALL_TIMEOUT_MS } = {}) {
     let response;

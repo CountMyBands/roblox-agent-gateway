@@ -62,6 +62,7 @@ import { pickedText, playtestOrder } from '../../core/playtestPick.js';
 import { purposeFrom } from '../../core/testCopy.js';
 import playtestRules from '../../rules/catalog/playtests.js';
 import { parseStopResult } from '../images/recordings.js';
+import { sleep as realSleep } from '../../core/sleep.js';
 
 /**
  * @typedef {import('../../rules/registry.js').Registry} Registry
@@ -145,7 +146,6 @@ import { parseStopResult } from '../images/recordings.js';
  * @property {string} doing
  */
 
-const realSleep = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const SECOND = 1000;
 const MINUTE = 60 * SECOND; // not-a-rule: unit
 const REQUEST_ID_BYTES = 4; // not-a-rule: request id length, protocol only

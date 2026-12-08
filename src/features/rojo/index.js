@@ -47,6 +47,7 @@ import {
 import { DATA_LOGS_ROJO_SYNC_FILE } from '../../constants/data.js';
 import { gitBranch, readLocal, revealOnThisPc, syncLogLines } from './details.js';
 import { writeFileAtomic } from '../../core/files.js';
+import { sleep as realSleep } from '../../core/sleep.js';
 
 /**
  * @typedef {import('./adapters.js').RojoProcesses} RojoProcesses
@@ -98,7 +99,7 @@ export function createFeature(ctx) {
   const now = ctx.now ?? Date.now;
   const managerPort = deps.managerPort === undefined ? ROJO_MANAGER_PORT : deps.managerPort;
   const leases = deps.leases ?? new RojoLeases({ rules });
-  const sleep = deps.sleep ?? ((/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms)));
+  const sleep = deps.sleep ?? realSleep;
 
   /** One remote host's processes per SSH transport, made on first use. @type {Map<string, {key: string, procs: import('./remote.js').RemoteProcesses}>} */
   const remoteHosts = new Map();
