@@ -656,12 +656,12 @@ export const UPLOADS_TEXT_PARTIAL_SCREENING = "Images the screening calls clear 
 /**
  * Flagged icons in a pass, product or badge batch.
  *
- * Why: Entries skipped for their icon must be noticed and resent fixed.
+ * Why: Entries skipped for their icon must be noticed; the user decides whether they are resent (the user, 2026-12-08).
  * v2: lib/assets/service.js:956
  * Applies to: upload_game_passes, upload_products, update_game_passes, update_products, upload_badges
  * Was the fixed rule uploads.text.partialIcons.
  */
-export const UPLOADS_TEXT_PARTIAL_ICONS = "Entries whose icon the screening flags are skipped (error 'screening: <reason>'; fix each icon and resend those entries yourself in a new request, never unchanged) and the rest go through, so read each item's ok/error.";
+export const UPLOADS_TEXT_PARTIAL_ICONS = "Entries whose icon the screening flags are skipped (error 'screening: <reason>'; never resend those on your own: tell the user and ask) and the rest go through, so read each item's ok/error.";
 
 /**
  * Partly uploaded result.
@@ -670,7 +670,7 @@ export const UPLOADS_TEXT_PARTIAL_ICONS = "Entries whose icon the screening flag
  * v2: lib/assets/service.js:1226
  * Was the fixed rule uploads.text.partlyUploaded.
  */
-export const UPLOADS_TEXT_PARTLY_UPLOADED = "PARTLY UPLOADED: {screened} left out because the screening flagged them (items[].error starts 'screening:'). Edit each one to fix its reason and upload it again yourself in a new request - never unchanged, and without asking the user first.";
+export const UPLOADS_TEXT_PARTLY_UPLOADED = "PARTLY UPLOADED: {screened} left out because the screening flagged them (items[].error starts 'screening:'). Do not upload them again on your own: tell the user which were left out and why, and ask what they want.";
 
 /**
  * A request held for a person after some images went up or were flagged; {tally} is e.g. '3 uploaded, 2 flagged, 1 waiting'.
@@ -725,11 +725,11 @@ export const UPLOADS_TEXT_EARLY_KEPT = '{count} clear image(s) were already uplo
 /**
  * Unflagged items in a declined batch.
  *
- * Why: Items declined only along with the rest should be resent unchanged.
+ * Why: Tells the user (through the agent) which items were declined only along with the rest.
  * v2: lib/assets/service.js:1253
  * Was the fixed rule uploads.text.unflaggedInDeclined.
  */
-export const UPLOADS_TEXT_UNFLAGGED_IN_DECLINED = 'The {count} with flagged: false were not objected to themselves; include them as they are.';
+export const UPLOADS_TEXT_UNFLAGGED_IN_DECLINED = 'The {count} with flagged: false were not objected to themselves.';
 
 /**
  * Failed upload answer.
@@ -1197,24 +1197,15 @@ export const UPLOADS_IMAGES_BLEED_ALPHA = true;
 export const UPLOADS_ATTRIBUTION_ENABLED = true;
 
 /**
- * What agents do with declined items.
+ * What agents are told about a declined request: stop and ask the user; never upload the items again on their own.
  *
- * Why: Agents fix each declined or flagged item for its stated reason and upload it again themselves, never unchanged.
- * Same for everyone: every re-upload waits for approval again, so agents fixing declined items themselves is always safe.
- * v2: lib/assets/service.js:955-956,1226,1252
- * Only told to agents; the gateway does not enforce it.
+ * Why: a decline is the user's answer (or the screening's, on their behalf); an agent resubmitting on its own, even
+ * changed, overrides it. Agents were told to re-upload "without asking the user first" until the user, 2026-12-08.
+ * Only told to agents; the gateway does not enforce it (every new request still waits for approval).
+ * v2: lib/assets/service.js:955-956,1226,1252 (told agents to fix and resend; replaced)
  * Applies to: upload_images, upload_audios, upload_videos, upload_models, upload_meshes, upload_game_passes, upload_products, update_game_passes, update_products, upload_badges, update_badges, asset_request_status
- * Agents are told: UPLOADS_ON_DECLINE_AGENT_ACTION_TEXT.
- * Was the rule uploads.onDecline.agentAction (a setting until 2026-12-04).
- * Doc-only: the only value: src/features/uploads/service.js tells agents to fix each item and upload it again.
  */
-export const UPLOADS_ON_DECLINE_AGENT_ACTION = 'selfFix';
-
-/**
- * What agents are told when UPLOADS_ON_DECLINE_AGENT_ACTION acts; {placeholders} are filled in at runtime.
- * Was the agentText of the rule uploads.onDecline.agentAction.
- */
-export const UPLOADS_ON_DECLINE_AGENT_ACTION_TEXT = 'Fix it yourself: edit each declined item to address its reason, then upload again in a new request without asking the user first. Never resend an item unchanged.';
+export const UPLOADS_TEXT_ON_DECLINE = 'Stop here: do not upload these items again on your own, changed or not. Tell the user what was declined and why, and ask what they want; upload again only if they ask you to.';
 
 // ------------------------------------------------------------ open_cloud_invoke (src/features/uploads/openCloud.js)
 

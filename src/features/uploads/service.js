@@ -47,7 +47,7 @@ import {
   UPLOADS_TEXT_PARTIAL_ICONS, UPLOADS_TEXT_PARTIAL_SCREENING, UPLOADS_TEXT_PARTLY_UPLOADED, UPLOADS_TEXT_REST_PERMANENT, UPLOADS_TEXT_SOME_FAILED,
   UPLOADS_TEXT_STILL_PENDING, UPLOADS_TEXT_UNFLAGGED_IN_DECLINED,
   UPLOADS_APPROVAL_TTL_HOURS, UPLOADS_APPROVAL_TTL_HOURS_TEXT, UPLOADS_NOTIFY_SOUND, UPLOADS_NOTIFY_BRING_TO_FRONT, UPLOADS_ATTRIBUTION_ENABLED,
-  UPLOADS_LEDGER_DUPLICATE_CONTENT, UPLOADS_ON_DECLINE_AGENT_ACTION_TEXT, UPLOADS_AUTO_DECIDE_DECLINE_VIOLATIONS, UPLOADS_UPLOAD_CLEAR_AT_ONCE,
+  UPLOADS_LEDGER_DUPLICATE_CONTENT, UPLOADS_TEXT_ON_DECLINE, UPLOADS_AUTO_DECIDE_DECLINE_VIOLATIONS, UPLOADS_UPLOAD_CLEAR_AT_ONCE,
   UPLOADS_OWNER_REVIEW, UPLOADS_OWNER_REVIEW_BANNER_TEXT, UPLOADS_OWNER_REVIEW_CONFIRM_TEXT,
   UPLOADS_TEXT_HELD, UPLOADS_TEXT_HELD_CHOICES, UPLOADS_TEXT_HELD_WAIT, UPLOADS_TEXT_EARLY_KEPT, UPLOADS_TEXT_STATUS_TOOL, UPLOADS_TEXT_CANCEL_TOOL,
   UPLOADS_ALT_KEY_CREATES_AS_OWNER, UPLOADS_ALT_KEY_GRANT_SCOPE, UPLOADS_ALT_KEY_GRANT_TYPES, UPLOADS_ALT_KEY_NAME_CACHE_MS, UPLOADS_ALT_KEY_TEXT,
@@ -1327,9 +1327,6 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
   const result = (value, isError = false) => ({ content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value, isError });
   const failure = (/** @type {string} */ message) => result({ ok: false, error: message }, true);
 
-  /** What agents are told about declined items: fix them and upload again (UPLOADS_ON_DECLINE_AGENT_ACTION). */
-  const onDeclineText = () => UPLOADS_ON_DECLINE_AGENT_ACTION_TEXT;
-
   /**
    * How a request reads back to the agent: only what it did not already send
    * or know, and a note only when there is something to act on.
@@ -1374,7 +1371,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         note: [
           sentNote,
           declined.length ? fill(UPLOADS_TEXT_DECLINED_REASONS, { screened: UPLOADS_SCREENED_OUT_PREFIX.trim(), declined: UPLOADS_DECLINED_PREFIX.trim() }) : '',
-          onDeclineText(),
+          UPLOADS_TEXT_ON_DECLINE,
           unflagged ? fill(UPLOADS_TEXT_UNFLAGGED_IN_DECLINED, { count: unflagged }) : '',
         ].filter(Boolean).join(' '),
       }, true);

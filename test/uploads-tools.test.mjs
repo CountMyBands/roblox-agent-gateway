@@ -163,7 +163,8 @@ test('every image flagged: the whole request is declined with each item\'s reaso
   assert.equal(r.data.state, 'denied');
   assert.equal(r.data.decided_by, 'screening');
   assert.deepEqual(r.data.items.map((i) => i.error), ['screening: shows something bad', 'screening: shows something bad']);
-  assert.match(r.data.note, /^Nothing was sent to Roblox\. .*Fix it yourself: edit each declined item/);
+  assert.match(r.data.note, /^Nothing was sent to Roblox\. .*Stop here: do not upload these items again on your own.*ask what they want/);
+  assert.doesNotMatch(r.data.note, /without asking|yourself in a new request/, 'a decline never tells the agent to resubmit on its own (the user, 2026-12-08)');
   assert.equal(all.roblox.calls.filter((c) => c.path === '/assets/v1/assets').length, 0);
 });
 
