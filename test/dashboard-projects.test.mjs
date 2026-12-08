@@ -78,7 +78,9 @@ test('each state\'s buttons: Start when stopped, Retry when failed, Stop while s
   assert.deepEqual(P.lifecycle({ state: 'running' }), { main: ['restart', 'stop'], stopAsks: false, sync: true });
   assert.deepEqual(P.lifecycle({ state: 'syncing' }), { main: ['restart', 'stop'], stopAsks: true, sync: true });
   assert.deepEqual(P.lifecycle({ state: 'missing' }), { main: [], stopAsks: false, sync: false }, 'a project whose folder is gone: only Remove');
-  assert.deepEqual(P.logLine('[2026-12-05T03:10:04.511Z] [gateway] Started Rojo'), { time: '03:10:04', text: '[gateway] Started Rojo', bad: false });
+  // The Recent log's time is the viewer's own (the user 2026-12-08: it showed the UTC clock), with seconds.
+  const local = new Date('2026-12-05T03:10:04.511Z').toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+  assert.deepEqual(P.logLine('[2026-12-05T03:10:04.511Z] [gateway] Started Rojo'), { time: local, text: '[gateway] Started Rojo', bad: false });
   assert.equal(P.logLine('[2026-12-05T03:10:04.511Z] error: port in use').bad, true);
   assert.equal(P.shortPath('/Users/alex/Games/x'), '~/Games/x');
 });

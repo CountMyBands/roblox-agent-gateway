@@ -23,11 +23,15 @@ export function h(tag, attrs, ...kids) {
   return el;
 }
 
-/** @param {Node} el @param {*} kids */
+/**
+ * Every text the dashboard draws goes through here, so a UTC time in the gateway's own words ("since 01:36Z") is shown
+ * in the viewer's local time wherever it appears (localizeTimes).
+ * @param {Node} el @param {*} kids
+ */
 function append(el, kids) {
   for (const k of kids.flat(Infinity)) {
     if (k === null || k === undefined || k === false) continue;
-    el.appendChild(k instanceof Node ? k : document.createTextNode(String(k)));
+    el.appendChild(k instanceof Node ? k : document.createTextNode(localizeTimes(String(k))));
   }
 }
 
@@ -347,21 +351,63 @@ export function ago(t) {
   return `${Math.round(s / 86400)} d`;
 }
 
-/** Short local clock time (e.g. "2:14 PM"), never raw UTC. @param {string|number|Date} t */
+// Times people see are always in the viewer's own time zone and clock style (12 or 24 hour), from the browser and OS,
+// never a fixed zone (the user 2026-12-08: "make sure that everything in the app is in local time"). Stored data and
+// agents' results stay UTC ISO; these helpers convert only for the screen. One format everywhere: hour and minute,
+// plus seconds in logs; a date only when it isn't today.
+const HOUR_MINUTE = /** @type {const} */ ({ hour: 'numeric', minute: '2-digit' });
+const MINUTE_MS = 60_000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
+
+/** @param {string|number|Date|null|undefined} t @returns {Date|null} */
+const dateOf = (t) => { if (t == null || t === '') return null; const d = new Date(t); return Number.isFinite(d.getTime()) ? d : null; };
+
+/** Local clock time, "2:14 PM" (or "14:14" where the OS uses 24 hours); '' for no time. @param {string|number|Date|null|undefined} t */
 export function localTime(t) {
-  const d = new Date(t);
-  if (!Number.isFinite(d.getTime())) return '';
-  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const d = dateOf(t);
+  return d ? d.toLocaleTimeString([], HOUR_MINUTE) : '';
 }
 
-/** Local date + time ("Today, 2:14 PM" or "Dec 5, 2:14 PM"). @param {string|number|Date} t */
+/** Local clock time with seconds, for log lines: "2:14:05 PM". @param {string|number|Date|null|undefined} t */
+export function localClock(t) {
+  const d = dateOf(t);
+  return d ? d.toLocaleTimeString([], { ...HOUR_MINUTE, second: '2-digit' }) : '';
+}
+
+/** Local date and time: "Today, 2:14 PM", "Yesterday, 2:14 PM" or "Dec 5, 2:14 PM". @param {string|number|Date|null|undefined} t */
 export function localDateTime(t) {
-  const d = new Date(t);
-  if (!Number.isFinite(d.getTime())) return '';
-  const now = new Date();
-  const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
-  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  return sameDay ? `Today, ${time}` : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`;
+  const d = dateOf(t);
+  if (!d) return '';
+  const time = localTime(d);
+  const today = new Date();
+  if (d.toDateString() === today.toDateString()) return `Today, ${time}`;
+  if (d.toDateString() === new Date(today.getTime() - DAY_MS).toDateString()) return `Yesterday, ${time}`;
+  return `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`;
+}
+
+/** A full ISO time in a text ("2026-12-08T01:36:28.511Z"). */
+const ISO_IN_TEXT = /\b\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?Z\b/g;
+/** A UTC clock time in a text ("01:36Z", "01:36:28Z"), as the gateway writes them for agents. */
+const UTC_CLOCK_IN_TEXT = /\b(\d\d):(\d\d)(?::(\d\d))?Z\b/g;
+
+/**
+ * The gateway's own words with every UTC time in them shown in local time: full ISO times as localDateTime, "01:36Z"
+ * clock times as localTime (localClock with seconds). A clock time has no date: it is taken as the one nearest `at`
+ * (the time of the entry that says it).
+ * @param {*} text @param {string|number|Date|null} [at]
+ */
+export function localizeTimes(text, at = null) {
+  if (typeof text !== 'string' || !/\dZ\b/.test(text)) return text;
+  const ref = dateOf(at)?.getTime() ?? Date.now();
+  return text
+    .replace(ISO_IN_TEXT, (iso) => localDateTime(iso))
+    .replace(UTC_CLOCK_IN_TEXT, (_m, hh, mm, ss) => {
+      const r = new Date(ref);
+      let t = Date.UTC(r.getUTCFullYear(), r.getUTCMonth(), r.getUTCDate(), Number(hh), Number(mm), Number(ss ?? 0));
+      if (t - ref > DAY_MS / 2) t -= DAY_MS;
+      else if (ref - t > DAY_MS / 2) t += DAY_MS;
+      return ss ? localClock(t) : localTime(t);
+    });
 }
 
 /**

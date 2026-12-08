@@ -5,7 +5,7 @@
 // (the user, 2026-12-04: no side panel; no Test runs list, it repeated the lanes).
 // Mock-ups: %TEMP%/rag-rebuild/gemini/r12/activity.html, activity-playtests.html.
 // Data: GET /api/activity, /api/playtests, /api/devices-map, /api/settings.
-import { h, render, icon, ago, localTime, poll, svg, machineName, machineIconName, metaRows, listSig, segmented, techFold } from '../ui.js';
+import { h, render, icon, ago, localTime, localizeTimes, poll, svg, machineName, machineIconName, metaRows, listSig, segmented, techFold } from '../ui.js';
 // standalone view (no cross-view import from devices.js so a broken view never breaks Activity)
 import { get, getShared, isHub } from '../api.js';
 import { studioName, copyTitle, copyGame } from '../names.js';
@@ -310,7 +310,7 @@ export async function mount(ctx) {
       if (S.agent && who.toLowerCase() !== S.agent.toLowerCase()) continue;
       const machineLabel = e.machine ? (L.machines.get(e.machine) ?? e.machine) : '';
       const place = e.studio ? (L.studios.get(e.studio) ?? '') : '';
-      const text = e.kind === 'decision' ? plainSummary(e.summary, L.machines) : call ? (e.intent || e.tool) : e.message;
+      const text = localizeTimes(e.kind === 'decision' ? plainSummary(e.summary, L.machines) : call ? (e.intent || e.tool) : e.message, e.at);
       const chip = e.kind === 'decision' && e.rule ? (e.ruleTitle || e.rule) : null;
       if (q && !`${who} ${machineLabel} ${place} ${text} ${chip ?? ''}`.toLowerCase().includes(q)) continue;
       out.push({ key: `${i}:${e.at}`, who, machine: e.machine, machineLabel, studio: e.studio, place, text, chip, failed: Boolean(call && e.isError) || Boolean(e.kind === 'event' && e.failed) || isAppError(e), at: e.at, entry: e });
@@ -382,7 +382,7 @@ export async function mount(ctx) {
       const e = r.entry;
       const def = e.rule ? (S.settings?.rules ?? []).find((x) => x.id === e.rule) : null;
       return [row, h('div', { class: 'act-open' },
-        r.failed ? h('div', { style: { fontSize: '12.5px', color: 'var(--critical)', fontWeight: 500 } }, isAppError(e) ? 'App error — full trace saved in desktop.log.' : `Failed${e.error ? `: ${e.error}` : ' — call returned an error.'}`) : null,
+        r.failed ? h('div', { style: { fontSize: '12.5px', color: 'var(--critical)', fontWeight: 500 } }, isAppError(e) ? 'App error — full trace saved in desktop.log.' : `Failed${e.error ? `: ${localizeTimes(e.error, e.at)}` : ' — call returned an error.'}`) : null,
         r.text && (isAppError(e) || r.text.length > 52) ? h('div', { style: { fontSize: '12.5px', color: 'var(--ink-2)', lineHeight: '1.45', maxWidth: '680px' } }, r.text) : null,
         e.rule ? h('div', { class: 'act-because' },
           h('div', { style: { fontWeight: 600, color: 'var(--ink)' } }, e.ruleTitle || e.rule),

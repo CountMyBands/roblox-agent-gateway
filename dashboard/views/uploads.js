@@ -7,7 +7,7 @@
 // image left has one, then sent as that one decision. A staged or
 // screened-out image leaves the grid, so a request half decided shows only
 // what still waits ("partial").
-import { h, render, icon, ago, poll, svg, copyText, humanError, notifyShell, machineName, metaRows, segmented, problemIcon, agoText, closeButton } from '../ui.js';
+import { h, render, icon, ago, poll, svg, copyText, humanError, notifyShell, machineName, metaRows, segmented, problemIcon, agoText, closeButton, localDateTime } from '../ui.js';
 import { get, post, blobUrl, isHub } from '../api.js';
 
 const POLL_MS = 3000;
@@ -922,16 +922,8 @@ const kindWord = (kind) => ({ image: 'Image', audio: 'Audio', video: 'Video' }[k
 /** "PNG" from image/png. @param {*} r */
 const typeWord = (r) => (r.mimeType ? r.mimeType.split('/')[1]?.toUpperCase().replace('JPEG', 'JPG') ?? '' : '');
 
-/** "Today, 11:02" / "3 Dec, 11:02". @param {string} t */
-function when(t) {
-  const d = new Date(t);
-  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  const today = new Date();
-  if (d.toDateString() === today.toDateString()) return `Today, ${time}`;
-  const y = new Date(today); y.setDate(today.getDate() - 1);
-  if (d.toDateString() === y.toDateString()) return `Yesterday, ${time}`;
-  return `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${time}`;
-}
+/** "Today, 11:02 AM" / "Yesterday, …" / "Dec 3, …" (ui.js localDateTime). @param {string} t */
+const when = (t) => localDateTime(t);
 
 /** A line glyph standing in for a file that is not an image (or would not load). @param {string} kind @param {string} cls */
 function glyph(kind, cls) {

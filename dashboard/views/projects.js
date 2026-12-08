@@ -2,7 +2,7 @@
 // Projects, the Split inspector (the user 2026-12-07 picked direction A): a table per machine (Project, Syncing to, Branch,
 // State), grouped by game when a game has multiple places (single-place games stay plain rows), and a docked inspector
 // for the project picked in it, the same inspector Devices opens (projectPanel.js). Grey when fine; red only when it failed, amber only where the user must act. Follow docs/DESIGN.md.
-import { h, render, icon, rojoMark, poll, describeError, machineName, machineIconName, segmented, syncDownLoud, syncDownStatus, ago, problemIcon, problemOf, panelRoute } from '../ui.js';
+import { h, render, icon, rojoMark, poll, describeError, machineName, machineIconName, segmented, syncDownLoud, syncDownStatus, ago, problemIcon, problemOf, panelRoute, localClock, localizeTimes } from '../ui.js';
 import { get, getShared, isHub } from '../api.js';
 import { hostAction, linkText, studioName, syncLink, syncChoices, choiceSub, syncAsk, syncRefusal } from './devices.js';
 import { projectPanel, projectInfo, onProjectInfo } from './projectPanel.js';
@@ -213,10 +213,11 @@ export function infoLine(p, info) {
   ].filter(Boolean).join(' · ');
 }
 
-/** A log line "[2026-…T03:10:04.511Z] text". @param {string} line */
+/** A log line "[2026-…T03:10:04.511Z] text", its time in the viewer's own time (ui.js localClock). @param {string} line */
 export function logLine(line) {
-  const m = /^\[(\d{4}-\d\d-\d\dT(\d\d:\d\d:\d\d)[^\]]*)\]\s?(.*)$/.exec(String(line));
-  return m ? { time: m[2], text: m[3], bad: /\b(error|failed|panic)\b/i.test(m[3]) } : { time: '', text: String(line), bad: /\b(error|failed|panic)\b/i.test(String(line)) };
+  const m = /^\[(\d{4}-\d\d-\d\dT[^\]]*)\]\s?(.*)$/.exec(String(line));
+  const text = m ? localizeTimes(m[2], m[1]) : String(line);
+  return { time: m ? localClock(m[1]) : '', text, bad: /\b(error|failed|panic)\b/i.test(text) };
 }
 
 /**
