@@ -29,7 +29,7 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /**
  * How a machine is reached, the map line's label and its panel's fact: "This PC", "SSH · Tailscale", "SSH · LAN",
  * "App · Tailscale" or "App · LAN" (paired by code, the route its app dialled), or plain "SSH" / "App". Never the port
- * (the user 2026-12-07: "why does it say the port"); that is in the tooltip (linkTip).
+ * (the user 2026-12-07: "why does it say the port").
  * @param {{kind: string, via?: string}} reach
  */
 export function linkText(reach) {
@@ -37,13 +37,6 @@ export function linkText(reach) {
   const kind = reach.kind === 'device' ? 'App' : 'SSH';
   const via = { tailscale: 'Tailscale', lan: 'LAN' }[reach?.via ?? ''];
   return via ? `${kind} · ${via}` : kind;
-}
-
-/** The line label's tooltip: "SSH over Tailscale, port 22". @param {{kind: string, via?: string, port?: number}} reach */
-export function linkTip(reach) {
-  if (reach?.kind === 'thisPC' || !reach?.kind) return 'This PC: no network link';
-  const what = `${reach.kind === 'device' ? 'Gateway app' : 'SSH'}${reach.via ? ` over ${{ tailscale: 'Tailscale', lan: 'the LAN' }[reach.via] ?? reach.via}` : ''}`;
-  return reach.port ? `${what}, port ${reach.port}` : what;
 }
 
 /** Minutes until a copy closes by itself, at least 1. @param {string|null|undefined} closesAt @param {number} now */
@@ -1079,25 +1072,19 @@ export function playInfo(studio) {
 function rightMarks(studio, status) {
   const play = playInfo(studio);
   const level = rowLevel(status);
-  const playMark = play ? h('span', { class: 'st ic play', 'data-tip': play.tip, 'aria-label': play.tip }, icon('play', 'dv-stic')) : null;
+  const playMark = play ? h('span', { class: 'st ic play', 'aria-label': play.tip }, icon('play', 'dv-stic')) : null;
   const other = level !== 'fine' ? rowProblemIcon(status) : play ? null : statusBadge(status);
   return /** @type {HTMLElement[]} */ ([playMark, other].filter(Boolean));
 }
 
-/** Small grey (or coloured when broken/needs-you) status icon/flag for map and list rows; full wording in tooltip. */
+/** Small grey (or coloured when it needs you) status icon for a fine row: its state's own icon, its word for screen readers. */
 function statusBadge(status) {
   const w = visibleWord(status?.word);
   const ic = statusIconName(status);
   if (!w || !ic) return null;
   const tone = status?.tone ?? 'plain';
-  const tip = status?.tip && status.tip !== w ? `${w} — ${status.tip}` : w;
-  if (status?.flag) {
-    return h('span', { class: `st flag ${tone === 'warn' ? 'warn' : 'crit'}`, 'data-tip': tip, title: tip, 'aria-label': w },
-      h('span', { class: `dot ${tone === 'warn' ? 'warn' : 'bad'}` }),
-      status.flag);
-  }
   const cls = `st ic${tone === 'crit' ? ' crit' : tone === 'warn' ? ' warn' : ''}`;
-  return h('span', { class: cls, 'data-tip': w, title: tip, 'aria-label': w }, icon(ic, 'dv-stic'));
+  return h('span', { class: cls, 'aria-label': w }, icon(ic, 'dv-stic'));
 }
 
 /** @param {*} ctx */
@@ -1116,7 +1103,7 @@ export async function mount(ctx) {
   const canvas = h('div', { class: 'dv-canvas', role: 'region', 'aria-label': 'Devices map' });
   const scene = h('div', { class: 'dv-scene' });
   canvas.append(scene);
-  const pct = h('button', { class: 'pct', 'data-tip': 'Reset to 100%', onclick: () => zoomAt(1 / zoom) }, '100%');
+  const pct = h('button', { class: 'pct', onclick: () => zoomAt(1 / zoom) }, '100%');
   const legend = h('div', { class: 'dv-legend' },
     h('span', null, svg('svg', { width: 20, height: 6 }, svg('path', { d: 'M0 3H20', class: 'lg-active' })), 'Active'),
     h('span', null, svg('svg', { width: 20, height: 6 }, svg('path', { d: 'M0 3H20', class: 'lg-standby' })), 'Standby'),
@@ -1521,7 +1508,7 @@ export async function mount(ctx) {
       h('div', { class: 'dv-mbody' },
         c.groups.length ? c.groups.map((g) => h('div', { class: 'dv-group' },
           // At its limit the count stays grey: nothing for the user to do, the next copy waits its turn (calm UI, the user 2026-12-07 "why does this say 2/2").
-          h('div', { class: 'dv-ghead' }, h('span', null, g.name), g.count ? h('span', { class: 'dv-gcount', title: g.countTip || (g.full ? 'At its limit: the next copy waits its turn' : null) }, g.count) : null),
+          h('div', { class: 'dv-ghead' }, h('span', null, g.name), g.count ? h('span', { class: 'dv-gcount' }, g.count) : null),
           g.rows.map((r) => mapRow(r))))
           : st.level === 'fine' ? h('div', { class: 'dv-none' }, emptyCardText(c.machine, st)) : null));
   }
@@ -1611,7 +1598,7 @@ export async function mount(ctx) {
       wires.append(svg('path', { class: c.link.state === 'inUse' ? 'ah-u' : 'ah-s', d: `M ${ex} ${ey} l -4.2 -7.2 h 8.4 z` }));
       // How it is reached, grey on the line's middle (brighter while in use); the port in its tooltip.
       const my = (sy + 3 * (sy + dy) + 3 * (ey - dy) + ey) / 8;
-      pills.append(h('span', { class: `dv-lk${c.link.state === 'inUse' ? ' use' : ''}`, style: { left: `${(sx + ex) / 2}px`, top: `${my}px` }, 'data-tip': linkTip(c.machine.reach) }, linkText(c.machine.reach)));
+      pills.append(h('span', { class: `dv-lk${c.link.state === 'inUse' ? ' use' : ''}`, style: { left: `${(sx + ex) / 2}px`, top: `${my}px` } }, linkText(c.machine.reach)));
     });
     // Each Rojo sync in one machine card gets its own lane right of the rows (the user 2026-12-06: "space them out so
     // they're not overlapping"): the shortest span innermost, so nested arrows never cross; a chip on every arrow.
@@ -1667,7 +1654,7 @@ export async function mount(ctx) {
       // Its chip: a round grey R on its own arrow ("Syncing" in its tooltip), small enough for the gap between cards.
       const el = h('button', {
         class: `dv-lk rojo dot${hi ? ' hi' : ''}`, style: { left: `${mx}px`, top: `${my}px` },
-        'data-tip': live ? 'Syncing · click to manage' : s.link === 'connecting' ? 'Connecting · click to manage' : s.link === 'paused' ? 'Resumes after Play · click to manage' : 'Not syncing · click to manage', 'aria-label': live ? 'Syncing' : s.link === 'paused' ? 'Paused for Play' : 'Not syncing',
+        'aria-label': live ? 'Syncing' : s.link === 'paused' ? 'Paused for Play' : 'Not syncing',
         onclick: (e) => { e.stopPropagation(); selectThing('rojo', s.project); },
       }, rojoMark(12));
       pills.append(el);
@@ -1705,7 +1692,7 @@ export async function mount(ctx) {
           fromText
             ? h('span', { class: 'nm2' }, h('span', { class: 'nm' }, r.name), h('span', { class: 'from' }, fromText))
             : h('span', { class: 'nm' }, r.name),
-          h('span', { class: 'r' }, r.kind === 'rojo' && r.holder && !r.syncDown ? h('span', { 'data-tip': 'Syncing', 'aria-label': 'Syncing' }, rojoMark(12)) : rightMarks(r.studio, r.status))));
+          h('span', { class: 'r' }, r.kind === 'rojo' && r.holder && !r.syncDown ? h('span', { 'aria-label': 'Syncing' }, rojoMark(12)) : rightMarks(r.studio, r.status))));
         }))) : null);
       // One banner: its worst problem, one short line and one button; the rest and the gateway's sentences under Technical
       // (the user 2026-12-07: "why do we have so many i feel many of them overlap").
@@ -1914,7 +1901,6 @@ export async function mount(ctx) {
         below: [!sel.ask ? h('div', { class: 'ph-acts' }, headerActions(wa?.actions ?? [], { restartOff, issueFix: winIssue?.fix }).map((act) => h('button', {
           class: 'btn small',
           disabled: busy || Boolean(act.off) || (act.key === 'publish' && machineSignedOut),
-          title: act.key === 'publish' && machineSignedOut ? `${machineLabel} is signed out` : act.off || null,
           onclick: () => onActionClick(act),
         }, sel.busy === act.key ? `${act.label}…` : act.label))) : null],
         onClose: dismissSel,
@@ -1927,7 +1913,7 @@ export async function mount(ctx) {
           : sel.said ? h('p', { class: `dv-said${sel.said.ok ? '' : ' bad'}` }, sel.said.text) : null,
         restartOff && !(winIssue?.fix === 'restart') ? h('p', { class: 'dv-said dv-restart-off' }, restartOff) : null,
         // One banner (the user 2026-12-07): a few words and its button; the gateway's sentence is its tooltip.
-        winIssue ? h('div', { class: `dv-banner lv-${problemOf(winIssue.key).level}`, 'data-issue': winIssue.key, title: winIssue.line || null },
+        winIssue ? h('div', { class: `dv-banner lv-${problemOf(winIssue.key).level}`, 'data-issue': winIssue.key },
           icon(problemOf(winIssue.key).icon, 'dv-bic'),
           h('div', { class: 'dv-banner-t' },
             h('b', null, problemTodo(winIssue.key) ?? winIssue.title, winIssue.since ? h('span', { class: 'dv-alert-since' }, ` · ${ago(winIssue.since)}`) : null),
@@ -1936,7 +1922,6 @@ export async function mount(ctx) {
           winIssue.fix === 'restart' && hub && studioId && !restartOff ? h('button', {
             class: 'btn small',
             disabled: busy || machineSignedOut,
-            title: machineSignedOut ? `${machineLabel} is signed out` : null,
             // The user's own window confirms first, as the header's Restart does (unsaved edits are thrown away).
             onclick: () => { if (wa && !wa.copy && studioId === sel.id) { sel.ask = { kind: 'restart' }; sel.said = null; lastSig = ''; draw(); } else void runStudioAction(studioId, 'restart', { displayName }); },
           }, sel.busy === 'restart' ? 'Restarting…' : 'Restart') : null) : null,
@@ -1946,7 +1931,7 @@ export async function mount(ctx) {
           const st = syncDownStatus(sd, proj);
           if (syncDownLoud(sd)) {
             if (winIssue) return null; // one banner: the window's own problem first
-            return h('div', { class: 'dv-banner lv-needs', title: `${st.tip}.` }, icon(problemOf(st.key).icon, 'dv-bic'),
+            return h('div', { class: 'dv-banner lv-needs' }, icon(problemOf(st.key).icon, 'dv-bic'),
               h('div', { class: 'dv-banner-t' }, h('b', null, `${proj}: sync needed`)),
               hub ? h('button', { class: 'btn small', disabled: busy, onclick: () => void reconnectSync(droppedRojo.project, studioId) }, sel.busy === 'reconnect' ? 'Reconnecting…' : 'Reconnect') : null);
           }

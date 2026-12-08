@@ -135,14 +135,14 @@ export function mount(ctx) {
     // Cancel drops a code still waiting, so it can no longer pair anything (QA 2026-12-06); Close (after pairing) only closes.
     const close = (label = 'Cancel') => h('button', { type: 'button', class: 'btn', 'data-autofocus': '', onclick: async () => { if (label === 'Cancel') await dropWaitingCode(code, () => del('/devices/pairing')); ctx.closeOverlay(); } }, label);
     if (!hub) return [h('div', { class: 'addm-line' }, 'Only the hub can pair machines'), h('div', { class: 'r' }, close('Close'))];
-    if (code.error) return [h('div', { class: 'addm-line', role: 'alert', title: code.error }, h('span', { class: 'dot bad' }), h('span', { class: 't' }, code.error)), h('div', { class: 'r' }, close(), h('button', { type: 'button', class: 'btn primary', onclick: newCode }, 'New code'))];
+    if (code.error) return [h('div', { class: 'addm-line', role: 'alert' }, h('span', { class: 'dot bad' }), h('span', { class: 't' }, code.error)), h('div', { class: 'r' }, close(), h('button', { type: 'button', class: 'btn primary', onclick: newCode }, 'New code'))];
     if (code.busy) return [h('div', { class: 'addm-line' }, h('span', { class: 'ring' }), 'Making a code…'), h('div', { class: 'r' }, close())];
     if (code.state === 'paired' && code.machine) {
       return [h('div', { class: 'addm-line', role: 'status' }, h('span', { class: 'dot done' }), 'Paired ', h('b', null, code.machine.label)),
         h('div', { class: 'r' }, close('Close'), h('button', { type: 'button', class: 'btn primary', onclick: () => open(code.machine.id) }, 'Open'))];
     }
     if (code.state === 'waiting') {
-      return [h('div', { class: 'addm-line', role: 'status', 'data-tip': 'The code works once' }, h('span', { class: 'ring' }), `Waiting · ${minutesLeft(code.expiresAt)}`),
+      return [h('div', { class: 'addm-line', role: 'status' }, h('span', { class: 'ring' }), `Waiting · ${minutesLeft(code.expiresAt)}`),
         h('div', { class: 'r' }, close(), h('button', { type: 'button', class: 'btn', onclick: newCode }, 'New code'))];
     }
     const line = code.state === 'expired' ? 'Code expired' : code.state === 'locked' ? 'Too many wrong codes' : '';
@@ -168,11 +168,11 @@ export function mount(ctx) {
         forRow,
         h('div', { class: 'code-box', 'aria-label': digits ? `Pairing code ${code.value}` : 'No pairing code' },
           shown.slice(0, half).map(cell), h('span', { class: 'gap' }), shown.slice(half).map(cell),
-          h('button', { type: 'button', class: 'btn', disabled: !digits, onclick: copy, 'data-tip': code.copied ? 'Copied' : null }, code.copied ? 'Copied' : 'Copy')),
+          h('button', { type: 'button', class: 'btn', disabled: !digits, onclick: copy }, code.copied ? 'Copied' : 'Copy')),
         h('ol', { class: 'steps' },
           h('li', null, h('span', { class: 'num' }, '1'), 'Install the app on the other machine'),
           h('li', null, h('span', { class: 'num' }, '2'), code.hub ? 'Open it, enter this address and the code' : 'Open it and enter this code',
-            code.hub ? h('span', { class: 'addr mono', 'data-tip': code.hub.kind === 'tailscale' ? 'The hub on your tailnet' : 'The hub on this network' }, hubShown(code.hub)) : null))),
+            code.hub ? h('span', { class: 'addr mono' }, hubShown(code.hub)) : null))),
       h('div', { class: 'wdlg-f' }, codeFoot()),
     ];
   };
@@ -205,7 +205,7 @@ export function mount(ctx) {
     const row = (/** @type {string} */ mark, /** @type {string} */ text) => h('div', { class: mark === 'wait' ? null : mark },
       mark === 'wait' ? h('span', { class: 'ring', 'aria-hidden': 'true' }) : h('span', { class: `dot ${mark === 'bad' ? 'bad' : mark === 'warn' ? 'warn' : 'done'}`, 'aria-hidden': 'true' }), text);
     // Quiet lines under a row: the host key (full fingerprint on hover) and what to do about a warning.
-    const sub = (/** @type {string} */ text, /** @type {string|null} */ tip = null) => h('p', { class: 'sub', 'data-tip': tip }, text);
+    const sub = (/** @type {string} */ text, /** @type {string|null} */ tip = null) => h('p', { class: 'sub' }, text);
     const studioWarning = ssh.warnings.find((w) => w.step === 'studio');
     const input = (/** @type {'address'|'name'} */ key, /** @type {Record<string, *>} */ attrs) => h('input', {
       ...attrs, 'data-field': key, value: ssh[key], disabled: !hub || ssh.busy || Boolean(ssh.added),
@@ -216,14 +216,14 @@ export function mount(ctx) {
     const line = !hub ? h('div', { class: 'addm-line' }, 'Only the hub can add machines')
       : ssh.busy ? h('div', { class: 'addm-line', role: 'status' }, h('span', { class: 'ring' }), 'Checking…')
         : ssh.added ? h('div', { class: 'addm-line', role: 'status' }, h('span', { class: 'dot done' }), 'Added ', h('b', null, ssh.added.label))
-          : ssh.error ? h('div', { class: 'addm-line', role: 'alert', title: ssh.error }, h('span', { class: 'dot bad' }), h('span', { class: 't' }, ssh.error))
+          : ssh.error ? h('div', { class: 'addm-line', role: 'alert' }, h('span', { class: 'dot bad' }), h('span', { class: 't' }, ssh.error))
             : h('div', { class: 'addm-line' });
     return [
       h('div', { class: 'wdlg-b' },
         h('div', { class: 'form-row' },
           h('label', null, 'Address', input('address', { type: 'text', placeholder: 'you@macbook.tailnet.ts.net', autocomplete: 'off', spellcheck: 'false', 'data-autofocus': '' })),
           h('label', null, 'Name', input('name', { type: 'text', placeholder: 'MacBook', autocomplete: 'off' }))),
-        h('div', { class: 'keyline', 'data-tip': "Uses this PC's SSH setup" }, 'SSH key:', h('b', null, 'Automatic')),
+        h('div', { class: 'keyline' }, 'SSH key:', h('b', null, 'Automatic')),
         h('div', { class: 'checks', 'aria-label': 'Checks before adding' },
           row(marks.reach, 'Reached address'),
           ssh.added && ssh.hostKey ? sub(`Key ${shortKey(ssh.hostKey.fingerprint)}`, `${ssh.hostKey.type} ${ssh.hostKey.fingerprint}`) : null,

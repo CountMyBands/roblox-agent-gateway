@@ -76,10 +76,8 @@ test('line labels (Alex 2026-12-07): how each machine is reached on its Gateway 
   assert.equal(D.linkText({ kind: 'device', via: 'tailscale', port: 4760 }), 'App · Tailscale');
   assert.equal(D.linkText({ kind: 'device', via: 'lan' }), 'App · LAN');
   assert.equal(D.linkText({ kind: 'device' }), 'App');
-  assert.equal(D.linkTip({ kind: 'ssh', via: 'tailscale', port: 22 }), 'SSH over Tailscale, port 22');
-  assert.equal(D.linkTip({ kind: 'device', via: 'lan', port: 4760 }), 'Gateway app over the LAN, port 4760');
   const js = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf8');
-  assert.match(js, /'data-tip': linkTip\(c\.machine\.reach\) \}, linkText\(c\.machine\.reach\)\)\);/, 'the label sits on the line');
+  assert.match(js, /top: `\$\{my\}px` \} \}, linkText\(c\.machine\.reach\)\)\);/, 'the label sits on the line');
   assert.match(js, /h\('span', \{ class: 'addr' \}, `localhost:\$\{gwPort\}`\)/, 'localhost:<port> under Gateway');
 });
 

@@ -353,11 +353,11 @@ export async function mount(ctx) {
   function line() {
     if (!hub) return h('div', { class: 'addm-line' }, 'Only the hub can add projects');
     if (!machine) return h('div', { class: 'addm-line' }, `No machine '${machineId}'`);
-    if (!mayHost) return h('div', { class: 'addm-line', 'data-tip': `Settings › ${label} › Machine may host Rojo projects` }, `${label} may not host projects`);
+    if (!mayHost) return h('div', { class: 'addm-line' }, `${label} may not host projects`);
     if (busy) return h('div', { class: 'addm-line', role: 'status' }, h('span', { class: 'ring' }), busy === 'cloning' ? 'Cloning…' : 'Adding…');
     if (!result) return h('div', { class: 'addm-line' });
     const dot = result.tone === 'bad' ? h('span', { class: 'dot bad' }) : result.tone === 'done' ? h('span', { class: 'dot done' }) : null;
-    return h('div', { class: 'addm-line', role: result.tone === 'bad' ? 'alert' : 'status', title: result.tip },
+    return h('div', { class: 'addm-line', role: result.tone === 'bad' ? 'alert' : 'status' },
       dot, h('span', { class: 't' }, result.text, result.name ? ' ' : null, result.name ? h('b', null, result.name) : null));
   }
 
@@ -378,7 +378,7 @@ export async function mount(ctx) {
       g.rows.map((r) => (r.kind === 'note'
         ? h('div', { class: 'empty sm' }, r.title, r.sub ? h('span', { class: 'sub' }, r.sub) : null)
         : h('div', {
-          class: `hr-row${r.key === highlighted || (auto && r === first) ? ' on' : ''}`, role: 'option', 'aria-selected': String(r.key === highlighted), title: r.tip ?? null, 'aria-disabled': busy ? 'true' : null,
+          class: `hr-row${r.key === highlighted || (auto && r === first) ? ' on' : ''}`, role: 'option', 'aria-selected': String(r.key === highlighted), 'aria-disabled': busy ? 'true' : null,
           onmousedown: (/** @type {MouseEvent} */ e) => e.preventDefault(),
           onclick: () => activate(r),
         },

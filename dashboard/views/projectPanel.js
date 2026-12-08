@@ -14,7 +14,6 @@ import { get, post, del } from '../api.js';
 // No page module is imported here: a page whose own file failed loads again by a new URL on Retry, and a static import
 // of it by its plain URL would keep the broken copy (test/dashboard-resilience.test.mjs). The host hands its helpers in.
 
-const ONLY_HUB = 'Only the hub PC can manage Rojo servers';
 const WORD = { start: 'Start', retry: 'Retry', restart: 'Restart', stop: 'Stop' };
 const routeOf = (/** @type {string} */ a) => (a === 'retry' ? 'start' : a);
 
@@ -375,7 +374,6 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
         lc.main.map((a) => h('button', {
           class: `btn small${a === 'start' || a === 'retry' ? ' primary' : ''}`,
           disabled: Boolean(busy) || !hub,
-          'data-tip': !hub ? ONLY_HUB : null,
           onclick: () => {
             if (a === 'stop' && lc.stopAsks) { ask = { kind: 'stop' }; onChange(); }
             else void runServer(p, a);
@@ -383,8 +381,6 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
         }, busy === a ? `${/** @type {*} */ (WORD)[a]}…` : /** @type {*} */ (WORD)[a])),
         p.state === 'missing' ? null : h('button', {
           class: 'btn small', type: 'button', disabled: Boolean(busy) || !hub,
-          'data-tip': !hub ? 'Only the hub PC can open project folders' : null,
-          title: hub ? p.folderPath || null : null,
           onclick: () => void revealFolder(p),
         }, busy === 'reveal' ? 'Opening…' : 'Open folder'),
         h('button', { class: 'btn small', type: 'button', onclick: () => { location.hash = `#/rojo-log/${encodeURIComponent(p.id)}`; } }, 'Log'),
@@ -415,7 +411,6 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
                   : h('span', { class: 'pj-pl-st' }, !pl.openOnHub && win.machineLabel ? `Open · ${machineName(win.machineLabel)}` : 'Open'),
                 h('button', {
                   class: 'btn small', type: 'button',
-                  title: `Jump to ${win.name || plName}${win.machineLabel ? ` on ${machineName(win.machineLabel)}` : ''}`,
                   onclick: () => ctx.jumpTo(`#/devices/window/${encodeURIComponent(win.target_studio_id)}`, to),
                 }, 'Window ›'),
               ]
@@ -423,7 +418,6 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
                 ? h('button', { class: 'btn small', type: 'button', disabled: true }, 'Opening…')
                 : h('button', {
                   class: 'btn small', type: 'button', disabled: !hub,
-                  'data-tip': !hub ? ONLY_HUB : null,
                   onclick: () => void openPlace(p, pl),
                 }, 'Open in Studio')));
       }))) : null;

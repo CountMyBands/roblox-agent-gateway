@@ -11,7 +11,6 @@ import { get, getShared, isHub } from '../api.js';
 import { studioName, copyTitle, copyGame } from '../names.js';
 
 const POLL_MS = 3000;
-const SETTINGS_EVERY = 10; // re-read /api/settings every 10th poll
 const PAGE_ROWS = 10;
 const MIN = 60 * 1000;
 const WINDOW_PAST = 30 * MIN; // the timeline's last 30 minutes
@@ -79,16 +78,6 @@ const isAppError = (e) => e.kind === 'event' && e.type === 'app-error';
 export function whoCalled(e, labels) {
   const name = e.agent || e.client || 'Unnamed client';
   return e.via ? `${name} · ${labels.machines.get(e.via) ?? e.via}` : name;
-}
-/**
- * The Who cell: an agent on a paired device reads on two lines, the agent's name
- * over a quiet device name, so neither is cut off in the narrow column.
- */
-function whoCell(r) {
-  const [name, device] = r.kind === 'decision' ? [r.who] : r.who.split(' · ');
-  return h('span', { class: `act-who${device ? ' via' : ''}`, title: r.who },
-    r.kind === 'decision' ? shield(`act-shield${r.refused ? ' refused' : ''}`) : null,
-    device ? [h('span', { class: 'act-who-n' }, name), h('span', { class: 'act-who-d' }, device)] : name);
 }
 const CHANGE_EVENTS = new Set(['setting', 'upload-approved', 'upload-declined', 'upload-images-declined', 'device', 'run-playtest', 'studio-action']);
 
@@ -183,23 +172,6 @@ export function laneOf(copy, timeline, queue, now, idleCloseMinutes = 0) {
     else segs.push({ kind: s.kind, from: a, to: b });
   }
   return { segs, mode: current, since, closesAt };
-}
-
-/**
- * The agent that opened a test copy (its first call there), for the lane's
- * "from" line. @param {*} copy @param {*[]} timeline
- */
-export function openerOf(copy, timeline) {
-  const first = (timeline ?? []).find((e) => isCall(e) && copy.target && e.studio === copy.target);
-  return first ? (first.agent || first.client || '') : '';
-}
-
-/** What a row adds when opened, beyond what the row already shows; null when nothing. @param {*} row */
-export function hasMore(row) {
-  const e = row.entry ?? {};
-  if (row.kind === 'decision') return Boolean(e.rule || e.constant || (e.agentText && e.agentText !== e.summary));
-  if (row.kind === 'call') return Boolean(e.tool);
-  return String(row.text ?? '').length > 90;
 }
 
 /** A test run's counts (run_playtest). @param {*} run */
@@ -404,7 +376,7 @@ export async function mount(ctx) {
       h('span', { class: 'act-who' }, r.failed ? h('span', { class: 'dot bad' }) : null, r.who),
       h('span', { class: 'act-where' }, whereEl),
       h('span', { class: 'act-text' }, h('span', { class: 'act-text-t' }, r.text), r.chip ? h('span', { class: 'act-rchip' }, r.chip) : null),
-      h('span', { class: 'act-ago', title: `${ago(r.at)} ago` }, localTime(r.at)));
+      h('span', { class: 'act-ago' }, localTime(r.at)));
 
       if (!on) return row;
       const e = r.entry;

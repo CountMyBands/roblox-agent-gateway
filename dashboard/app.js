@@ -97,7 +97,7 @@ function drawReturn() {
   if (!returnTrail) { render(slot); return; }
   const { label, hash } = returnTrail;
   render(slot, h('button', {
-    class: 'return-chip', type: 'button', title: `Return to ${label}`,
+    class: 'return-chip', type: 'button', 
     onclick: () => { returnTrail = null; location.hash = hash; },
   }, `← ${label}`));
 }
@@ -385,7 +385,7 @@ function drawSidebar() {
   const jumpSlot = $('side-jump');
   if (jumpSlot) {
     render(jumpSlot, h('button', {
-      class: 'side-jump', type: 'button', title: 'Jump to anything (Ctrl+K)',
+      class: 'side-jump', type: 'button', 
       onclick: () => openJump(),
     }, icon('search'), h('span', null, 'Jump to…'), h('kbd', { class: 'kbd' }, 'Ctrl+K')));
   }
@@ -394,9 +394,9 @@ function drawSidebar() {
     onclick: () => clearReturn(),
   },
   navIcon(t.icon), t.label,
-  t.id === 'devices' && devicesBroken ? h('span', { class: 'nav-dot', 'data-tip': `${devicesBroken} need${devicesBroken === 1 ? 's' : ''} you` }) : null,
-  t.id === 'uploads' && uploadsWaiting ? h('span', { class: 'count', 'data-tip': `${uploadsWaiting} waiting for you` }, String(uploadsWaiting)) : null,
-  t.id === 'keys' && keysAlerts ? h('span', { class: `count${keysCritical ? ' bad' : ''}`, 'data-tip': `${keysAlerts} key issue${keysAlerts === 1 ? '' : 's'}` }, String(keysAlerts)) : null)));
+  t.id === 'devices' && devicesBroken ? h('span', { class: 'nav-dot' }) : null,
+  t.id === 'uploads' && uploadsWaiting ? h('span', { class: 'count' }, String(uploadsWaiting)) : null,
+  t.id === 'keys' && keysAlerts ? h('span', { class: `count${keysCritical ? ' bad' : ''}` }, String(keysAlerts)) : null)));
   render($('side-foot'),
     h('a', { href: '#/settings', class: route.overlay === 'settings' ? 'on' : null }, navIcon('settings'), 'Settings'),
     h('a', { href: '#/connect', class: route.overlay === 'connect' ? 'on' : null }, navIcon('connect'), 'Connect'),

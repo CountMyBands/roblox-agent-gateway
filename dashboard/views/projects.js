@@ -402,11 +402,10 @@ export async function mount(ctx) {
     },
     h('button', {
       class: 'pj-row', type: 'button', 'aria-pressed': String(isOpen),
-      title: p.folderPath || p.projectPath || null,
       onclick: () => select(isOpen ? null : p.id),
     },
     h('span', { class: 'pj-c-name' }, icon('folder'), h('span', { class: 'pj-name' }, label)),
-    h('span', { class: 'pj-c-sync', title: p.holder?.tip ?? null }, ...syncCell),
+    h('span', { class: 'pj-c-sync' }, ...syncCell),
     h('span', { class: 'pj-c-branch' }, branch ?? '—'),
     // Its problem's own icon (red when it doesn't work, amber when the user acts) before a plain word; the why is in the
     // side panel, not on hover.
