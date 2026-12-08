@@ -12,7 +12,7 @@
 // add the checks show the host key trusted on first contact as one grey line
 // (the full SHA256 fingerprint on hover), and a machine without Studio is
 // added with its Studio row in amber and one line on what to do.
-import { h, render, icon, poll, humanError } from '../ui.js';
+import { h, render, icon, poll, humanError, closeButton } from '../ui.js';
 import { get, post, del, isHub } from '../api.js';
 
 export const TABS = [{ id: 'code', label: 'Code' }, { id: 'ssh', label: 'SSH' }];
@@ -242,7 +242,7 @@ export function mount(ctx) {
     render(root, h('div', { class: 'scrim', onclick: (e) => { if (e.target === e.currentTarget) ctx.closeOverlay(); } },
       h('div', { class: 'window dlg wdlg narrow', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'addm-t' },
         h('div', { class: 'wdlg-h' }, h('h2', { id: 'addm-t' }, 'Add a machine'),
-          h('button', { type: 'button', class: 'wdlg-x', 'aria-label': 'Close', onclick: () => ctx.closeOverlay() }, icon('close'))),
+          closeButton(() => ctx.closeOverlay())),
         h('div', { class: 'tabs', role: 'tablist' }, TABS.map((t) => h('button', {
           type: 'button', role: 'tab', 'aria-selected': t === tab ? 'true' : 'false', class: t === tab ? 'on' : null,
           onclick: () => { tab = t; history.replaceState(null, '', `#/add-machine/${t.id}`); draw(); root.querySelector('.tabs .on')?.focus(); if (t.id === 'code' && code.state !== 'waiting' && !code.value) newCode(); },

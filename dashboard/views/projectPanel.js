@@ -9,7 +9,7 @@
 //
 // lib (or a promise of it): projects.js's projectsModel, lifecycle, infoLine, logLine, syncedFor, placeTitle, stateWord,
 // rowError and devices.js's syncChoices, choiceSub, syncAsk, syncRefusal.
-import { h, icon, rojoMark, describeError, showToast, notifyShell, machineName, panelHead, STATE_ICONS, syncDownLoud, syncDownStatus, problemOf } from '../ui.js';
+import { h, icon, rojoMark, describeError, showToast, notifyShell, machineName, panelHead, STATE_ICONS, syncDownLoud, syncDownStatus, problemOf, techFold } from '../ui.js';
 import { get, post, del } from '../api.js';
 // No page module is imported here: a page whose own file failed loads again by a new URL on Retry, and a static import
 // of it by its plain URL would keep the broken copy (test/dashboard-resilience.test.mjs). The host hands its helpers in.
@@ -313,7 +313,7 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
           : syncSaid.action?.kind === 'install-plugin' && hub
             ? h('button', { class: 'btn small', disabled: Boolean(busy), onclick: () => void installPlugin(syncSaid.action) }, busy === 'install' ? 'Installing…' : 'Install')
             : null,
-        syncSaid.technical ? h('details', { class: 'tech-fold' }, h('summary', null, 'Technical ▸'), h('p', { class: 'mono dv-said-tech' }, syncSaid.technical)) : null) : null);
+        syncSaid.technical ? techFold(h('p', { class: 'mono dv-said-tech' }, syncSaid.technical)) : null) : null);
   }
 
   /** The inspector for the open project, or null when none is open. @param {number} [now] */
@@ -391,7 +391,7 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
         }, 'Remove') : null),
       serverAsk,
       serverSaid ? h('div', { class: 'pj-err' }, serverSaid.text,
-        serverSaid.technical ? h('details', { class: 'tech-fold' }, h('summary', null, 'Technical ▸'), h('p', { class: 'mono' }, serverSaid.technical)) : null) : null);
+        serverSaid.technical ? techFold(h('p', { class: 'mono' }, serverSaid.technical)) : null) : null);
 
     const places = lc.sync && p.places.length ? h('section', { class: 'pj-sec' },
       h('h3', { class: 'pj-sec-t' }, 'Places'),
@@ -454,8 +454,7 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
       lc.sync ? windowsSection(p) : null,
       places,
       recent,
-      tech.length ? h('details', { class: 'tech-fold pj-tech' }, h('summary', null, 'Technical ▸'),
-        h('dl', null, tech.map(([k, v]) => [h('dt', null, k), h('dd', { class: 'mono' }, String(v))]))) : null);
+      tech.length ? techFold(h('dl', null, tech.map(([k, v]) => [h('dt', null, k), h('dd', { class: 'mono' }, String(v))])), { class: 'pj-tech' }) : null);
   }
 
   return {

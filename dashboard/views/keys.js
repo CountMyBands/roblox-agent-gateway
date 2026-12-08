@@ -1,7 +1,7 @@
 // Keys (the user's pick: Option B's layout, with the key list ABOVE the slot rows,
 // not in a sidebar). Calm grey when healthy, amber only on missing scope / no key,
 // red only on failed. Follow docs/DESIGN.md.
-import { h, render, icon, ago, poll, humanError, showToast, notifyShell, problemIcon } from '../ui.js';
+import { h, render, icon, ago, poll, humanError, showToast, notifyShell, problemIcon, agoText, closeButton } from '../ui.js';
 import { get, getShared, post, del, isHub } from '../api.js';
 
 const POLL_MS = 5000;
@@ -254,7 +254,7 @@ export async function mount(ctx) {
     render(dialogEl, h('div', { class: 'scrim', onclick: (e) => { if (e.target === e.currentTarget && !d.busy) close(); } },
       h('div', { class: 'window dlg wdlg narrow', role: 'dialog', 'aria-modal': 'true', onkeydown: (e) => { if (e.key === 'Escape' && !d.busy) close(); } },
         h('div', { class: 'wdlg-h' }, h('h2', null, title),
-          h('button', { class: 'wdlg-x', 'aria-label': 'Close', onclick: close, disabled: d.busy }, icon('close'))),
+          closeButton(close, { disabled: d.busy })),
         h('div', { class: 'wdlg-b', style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
           !isCookie ? h('label', { style: { display: 'flex', flexDirection: 'column', gap: '5px', fontSize: '12.5px' } },
             h('span', { class: 'muted' }, 'Name'),
@@ -326,7 +326,7 @@ export async function mount(ctx) {
     const summaryText = pinned.length ? '' : 'In no slot · signs nothing';
     const clearBusy = busyId === `clear:${k.id}`;
     const holdBusy = busyId === `hold:${k.id}`;
-    const heldWhen = k.held?.at ? (ago(k.held.at) === 'now' ? 'just now' : `${ago(k.held.at)} ago`) : '';
+    const heldWhen = k.held?.at ? agoText(k.held.at) : '';
     const manualReason = manual && typeof k.held?.reason === 'string' ? k.held.reason.trim() : '';
     // One short line under the name (the user: "make this shorter, like a red stroke, like the rest of the error stuff").
     const heldWord = manual ? 'On hold (you)' : 'Account moderated';

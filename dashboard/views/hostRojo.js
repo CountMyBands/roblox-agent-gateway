@@ -14,7 +14,7 @@
 // (POST /api/rojo/projects {machine, projectPath, start: true}); the result is
 // one line in the footer. The new project shows in that machine's column on
 // the next Devices poll. Only the hub adds projects.
-import { h, render, icon, rojoMark, svg, humanError, machineName } from '../ui.js';
+import { h, render, icon, rojoMark, svg, humanError, machineName, closeButton } from '../ui.js';
 import { get, post, isHub } from '../api.js';
 
 const CONFLICT = 409; // not-a-rule: HTTP status of an action the gateway does not take now
@@ -396,7 +396,7 @@ export async function mount(ctx) {
   render(root, h('div', { class: 'scrim', onclick: (/** @type {*} */ e) => { if (e.target === e.currentTarget) ctx.closeOverlay(); } },
     h('div', { class: 'window dlg wdlg hr', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'hr-t' },
       h('div', { class: 'wdlg-h' }, h('h2', { id: 'hr-t', class: 'hr-title' }, rojoMark(16), 'Add project', h('span', { class: 'hr-on' }, label)),
-        h('button', { type: 'button', class: 'wdlg-x', 'aria-label': 'Close', onclick: () => ctx.closeOverlay() }, icon('close'))),
+        closeButton(() => ctx.closeOverlay())),
       h('div', { class: 'wdlg-b' }, h('div', { class: 'hr-box' }, icon('search'), input), list),
       footer)));
   drawAll();

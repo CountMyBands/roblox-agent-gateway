@@ -7,7 +7,7 @@
 // image left has one, then sent as that one decision. A staged or
 // screened-out image leaves the grid, so a request half decided shows only
 // what still waits ("partial").
-import { h, render, icon, ago, poll, svg, copyText, humanError, notifyShell, machineName, metaRows, segmented, problemIcon } from '../ui.js';
+import { h, render, icon, ago, poll, svg, copyText, humanError, notifyShell, machineName, metaRows, segmented, problemIcon, agoText, closeButton } from '../ui.js';
 import { get, post, blobUrl, isHub } from '../api.js';
 
 const POLL_MS = 3000;
@@ -510,7 +510,7 @@ export async function mount(ctx) {
               gameOf(request) ? { kind: 'game', text: gameOf(request), label: 'Game' } : null,
               creatorOf(request) ? { kind: 'account', text: creatorOf(request), label: 'Uploads to' } : null,
               request.model ? { kind: 'askedBy', text: request.model, label: 'Asked by' } : null,
-              request.createdAt ? { kind: 'age', text: ago(request.createdAt) === 'now' ? 'just now' : `${ago(request.createdAt)} ago`, label: 'Asked' } : null,
+              request.createdAt ? { kind: 'age', text: agoText(request.createdAt), label: 'Asked' } : null,
             ], { inline: true }),
             h('details', { class: 'up-disc' },
               h('summary', null, 'Details', svg('svg', { viewBox: '0 0 12 12', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'aria-hidden': 'true' }, svg('path', { d: 'M3 4.5 6 7.5 9 4.5' }))),
@@ -595,7 +595,7 @@ export async function mount(ctx) {
       h('div', { class: 'window dlg wdlg narrow up-confirm-dlg', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'up-confirm-t' },
         h('div', { class: 'wdlg-h' },
           h('h2', { id: 'up-confirm-t' }, `Upload ${count} ${count === 1 ? 'image' : 'images'} anyway?`),
-          h('button', { type: 'button', class: 'wdlg-x', 'aria-label': 'Cancel', onclick: cancel }, icon('close'))),
+          closeButton(cancel, { label: 'Cancel' })),
         h('div', { class: 'wdlg-b up-confirm-b' },
           h('div', { class: 'up-scr-h' },
             h('span', { class: `up-scr-ic ${tone}`, 'aria-hidden': 'true' }, warnIcon()),

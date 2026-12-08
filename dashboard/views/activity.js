@@ -5,7 +5,7 @@
 // (the user, 2026-12-04: no side panel; no Test runs list, it repeated the lanes).
 // Mock-ups: %TEMP%/rag-rebuild/gemini/r12/activity.html, activity-playtests.html.
 // Data: GET /api/activity, /api/playtests, /api/devices-map, /api/settings.
-import { h, render, icon, ago, localTime, poll, svg, machineName, machineIconName, metaRows, listSig, segmented } from '../ui.js';
+import { h, render, icon, ago, localTime, poll, svg, machineName, machineIconName, metaRows, listSig, segmented, techFold } from '../ui.js';
 // standalone view (no cross-view import from devices.js so a broken view never breaks Activity)
 import { get, getShared, isHub } from '../api.js';
 import { studioName, copyTitle, copyGame } from '../names.js';
@@ -391,12 +391,10 @@ export async function mount(ctx) {
             class: 'btn small',
             onclick: () => ctx.jumpTo(settingRouteFor(e.rule, e.machine), { fromLabel: 'Activity', fromHash: location.hash }),
           }, 'Open setting ›'))) : null,
-        h('details', { class: 'tech-fold', style: { marginTop: 0, paddingTop: 0, borderTop: 0 } },
-          h('summary', null, 'Technical ▸'),
-          h('dl', { class: 'tech-kv' },
+        techFold(h('dl', { class: 'tech-kv' },
             e.tool ? [h('dt', null, 'Tool'), h('dd', { class: 'mono' }, e.tool)] : null,
             typeof e.ms === 'number' ? [h('dt', null, 'Duration'), h('dd', null, `${e.ms} ms`)] : null,
-            e.constant ? [h('dt', null, 'Constant'), h('dd', { class: 'mono' }, e.constant)] : null)))];
+            e.constant ? [h('dt', null, 'Constant'), h('dd', { class: 'mono' }, e.constant)] : null), { style: { marginTop: 0, paddingTop: 0, borderTop: 0 } }))];
     }) : h('div', { class: 'empty' }, S.error || 'No matching activity.');
 
     const foot = h('div', { class: 'act-foot' },

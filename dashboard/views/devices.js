@@ -9,7 +9,7 @@
 // basics (PID, uptime, place, state, file).
 // Data: GET /api/devices-map every 3 s (paused while the page is hidden); a
 // window's panel asks GET /api/studio-process once when it opens (PID, age).
-import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK, panelRoute } from '../ui.js';
+import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK, panelRoute, agoWords, techFold } from '../ui.js';
 import { get, getShared, post, isHub } from '../api.js';
 import { projectPanel } from './projectPanel.js';
 import { RAW_TARGET_ID, PLACE_ID_SUFFIX, AGENT_COPY_NAME, NO_GAME_NAME, gameNameFrom, copyGame, copyTitle, readableStudioName, isReferenceCopy, referenceName, studioName } from '../names.js';
@@ -126,7 +126,7 @@ export function isPairingReason(reason) {
 function pairingCopy(m) {
   if (m?.reason === 'pairingRejected') {
     const since = m.reasonSince ? ago(m.reasonSince) : null;
-    const when = since ? (since === 'now' ? 'just now' : `${since} ago`) : null;
+    const when = since ? agoWords(since) : null;
     return {
       short: 'Pairing refused',
       title: when ? `Pairing refused · ${when}` : 'Pairing refused',
@@ -1764,11 +1764,10 @@ export async function mount(ctx) {
               class: 'dv-open-b',
               onclick: () => selectThing('rojo', r.id, { prev: { kind: 'machine', id: c.id } }),
             }, icon('folder'), h('span', { class: 'nm' }, r.name), h('span', { class: 'r' }, statusBadge(r.status))))))) : null,
-          hasMachineTech ? h('details', { class: 'tech-fold', open: sel.techOpen || null, ontoggle: (e) => { if (sel) sel.techOpen = e.currentTarget.open; } },
-            h('summary', null, 'Technical ▸'),
+          hasMachineTech ? techFold([
             acct?.error ? h('p', { class: 'mono dv-said-tech' }, String(acct.error)) : null,
             acctTech ? h('p', { class: 'mono dv-said-tech' }, acctTech) : null,
-            machineTechCauses.map((cause) => h('p', { class: 'mono dv-said-tech' }, cause))) : null));
+            machineTechCauses.map((cause) => h('p', { class: 'mono dv-said-tech' }, cause))], { open: sel.techOpen || null, ontoggle: (e) => { if (sel) sel.techOpen = e.currentTarget.open; } }) : null));
       return;
     }
 
@@ -1960,9 +1959,7 @@ export async function mount(ctx) {
               onclick: () => ctx.jumpTo(`#/activity?studio=${encodeURIComponent(studioId)}&label=${encodeURIComponent(displayName)}`, { fromLabel: `${displayName} · Devices`, fromHash: hashFor(sel) }),
             }, 'View in Activity ›') : null)) : null,
         // Only a failure's raw words fold under Technical (its facts are on the line under the title).
-        sel.said?.tech ? h('details', { class: 'tech-fold', open: sel.techOpen || null, ontoggle: (e) => { if (sel) sel.techOpen = e.currentTarget.open; } },
-          h('summary', null, 'Technical ▸'),
-          h('p', { class: 'mono dv-said-tech' }, sel.said.tech)) : null));
+        sel.said?.tech ? techFold(h('p', { class: 'mono dv-said-tech' }, sel.said.tech), { open: sel.techOpen || null, ontoggle: (e) => { if (sel) sel.techOpen = e.currentTarget.open; } }) : null));
   }
 
   applyRoute(ctx.rest);

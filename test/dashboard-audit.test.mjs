@@ -157,3 +157,13 @@ test('one panel route: Devices and Projects push when a panel opens and replace 
     assert.doesNotMatch(s, /history\.(?:push|replace)State/, f);
   }
 });
+
+test('shared helpers: "just now / N ago", the dialog X and the Technical fold each have one copy', () => {
+  assert.equal(U.agoWords('now'), 'just now');
+  assert.equal(U.agoWords('5 min'), '5 min ago');
+  const views = ['../dashboard/ui.js', ...fs.readdirSync(new URL('../dashboard/views/', import.meta.url)).filter((f) => f.endsWith('.js')).map((f) => `../dashboard/views/${f}`)];
+  const all = views.map((f) => read(f)).join('\n');
+  assert.equal((all.match(/'just now'/g) ?? []).length, 1, 'only agoWords says it');
+  assert.equal((all.match(/class: 'wdlg-x'/g) ?? []).length, 1, 'only closeButton draws the X');
+  assert.equal((all.match(/'Technical ▸'/g) ?? []).length, 1, 'only techFold folds');
+});

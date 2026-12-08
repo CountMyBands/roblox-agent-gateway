@@ -282,6 +282,27 @@ export function panelRoute(hash, { open }) {
   if (open) history.pushState(null, '', hash); else history.replaceState(null, '', hash);
 }
 
+/** An ago() word in a sentence: "just now", else "5 min ago". @param {string} word */
+export const agoWords = (word) => (word === 'now' ? 'just now' : `${word} ago`);
+/** How long ago a time was, in a sentence ("just now", "5 min ago"). @param {string|number|Date} t */
+export const agoText = (t) => agoWords(ago(t));
+
+/**
+ * A dialog's close button (the X in its corner), the same in every dialog. @param {() => void} onclick
+ * @param {{disabled?: boolean, label?: string}} [o] label: what it says to screen readers ('Close', or 'Cancel' where it cancels)
+ */
+export function closeButton(onclick, { disabled = false, label = 'Close' } = {}) {
+  return h('button', { type: 'button', class: 'wdlg-x', 'aria-label': label, onclick, disabled: disabled || null }, icon('close'));
+}
+
+/**
+ * The raw details under a plain line, folded ("Technical ▸"), the same everywhere. @param {*} kids
+ * @param {Record<string, *>} [attrs] more on the details element (open, ontoggle, style, a class of its own)
+ */
+export function techFold(kids, attrs = {}) {
+  return h('details', { ...attrs, class: `tech-fold${attrs.class ? ` ${attrs.class}` : ''}` }, h('summary', null, 'Technical ▸'), kids);
+}
+
 /** What Tab can reach inside a dialog. */
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -601,7 +622,7 @@ export const STATUS = {
   pairAgain: (reason, since = null) => ({
     word: 'Pair again',
     tip: reason === 'pairingRejected'
-      ? `This machine’s pairing token was refused${since ? ` (${since === 'now' ? 'just now' : `${since} ago`})` : ''} — pair it again with a code`
+      ? `This machine’s pairing token was refused${since ? ` (${agoWords(since)})` : ''} — pair it again with a code`
       : 'This machine is not paired anymore — pair it again with a code',
   }),
 };

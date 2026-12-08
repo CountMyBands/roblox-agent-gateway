@@ -2,7 +2,7 @@
 // A project's Rojo log in the app (#/rojo-log/<id>): the Projects drawer's Log button. Two tabs, Server (its rojo
 // serve log, logs/rojo/<id>.log) and Sync (its lines in logs/rojo-sync.jsonl); grey mono lines with the time faint,
 // newest at the bottom, the file paths under Technical. Follow docs/DESIGN.md.
-import { h, render, icon, poll } from '../ui.js';
+import { h, render, icon, poll, closeButton, techFold } from '../ui.js';
 import { get } from '../api.js';
 
 const POLL_MS = 3000;
@@ -60,14 +60,14 @@ export async function mount(ctx) {
     render(root, h('div', { class: 'scrim', onclick: (/** @type {*} */ e) => { if (e.target === e.currentTarget) close(); } },
       h('div', { class: 'window dlg wdlg rl', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'rl-t' },
         h('div', { class: 'wdlg-h' }, h('h2', { id: 'rl-t' }, `${name} log`),
-          h('button', { type: 'button', class: 'wdlg-x', 'aria-label': 'Close', onclick: close }, icon('close'))),
+          closeButton(close)),
         h('div', { class: 'tabs', role: 'tablist' }, [['server', 'Server'], ['sync', 'Sync']].map(([k, label]) => h('button', {
           type: 'button', role: 'tab', 'aria-selected': String(tab === k), class: tab === k ? 'on' : null,
           onclick: () => { tab = /** @type {'server'|'sync'} */ (k); box = null; history.replaceState(null, '', `#/rojo-log/${encodeURIComponent(id)}${k === 'sync' ? '/sync' : ''}`); draw(); },
         }, label))),
         h('div', { class: 'wdlg-b rl-b' }, box),
         h('div', { class: 'wdlg-f' },
-          paths.length ? h('details', { class: 'tech-fold' }, h('summary', null, 'Technical ▸'), paths.map((p) => h('p', { class: 'mono' }, p))) : null,
+          paths.length ? techFold(paths.map((p) => h('p', { class: 'mono' }, p))) : null,
           h('div', { class: 'r' }, h('button', { type: 'button', class: 'btn', onclick: close }, 'Close'))))));
     if (stick && box) box.scrollTop = box.scrollHeight;
   }

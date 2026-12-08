@@ -1,7 +1,7 @@
 // Connect an agent — compact 480px dialog (Option A pick).
 // Lists ALL live connected sessions in a top bar, single-line client tabs,
 // safe clipboard copy, and tab-accurate status in the footer.
-import { h, render, icon, ago, poll, copyText } from '../ui.js';
+import { h, render, icon, ago, poll, copyText, closeButton } from '../ui.js';
 import { get, isHub } from '../api.js';
 
 const POLL_MS = 3000;
@@ -108,7 +108,7 @@ export function mount(ctx) {
     render(root, h('div', { class: 'scrim', onclick: (e) => { if (e.target === e.currentTarget) ctx.closeOverlay(); } },
       h('div', { class: 'window dlg wdlg compact', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'connect-t' },
         h('div', { class: 'wdlg-h' }, h('h2', { id: 'connect-t' }, 'Connect an agent'),
-          h('button', { type: 'button', class: 'wdlg-x', 'aria-label': 'Close', onclick: () => ctx.closeOverlay() }, icon('close'))),
+          closeButton(() => ctx.closeOverlay())),
         sessionsBar(),
         h('div', { class: 'tabs', role: 'tablist' }, CLIENTS.map((c) => h('button', {
           type: 'button', role: 'tab', 'aria-selected': c === tab ? 'true' : 'false', class: c === tab ? 'on' : null,

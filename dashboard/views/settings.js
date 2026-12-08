@@ -8,7 +8,7 @@
 // failed write shows its error under the row. "Recent changes" at the foot of
 // the System pages (#/settings/changes) lists each change with Undo. A rule not placed below
 // still shows, under "Other", so a new rule is never hidden.
-import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName, problemIcon } from '../ui.js';
+import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName, problemIcon, agoText } from '../ui.js';
 import { get, post, del, isHub } from '../api.js';
 
 // ------------------------------------------------------------------ layout
@@ -995,7 +995,7 @@ export async function mount(ctx) {
           h('div', { class: 'set-desc' }, 'The gateway runs here', port ? [', at ', h('span', { class: 'mono ink' }, `127.0.0.1:${port}`)] : null, '.')),
         h('div', { class: 'set-ctl' }, changeHubBtn()));
     }
-    const since = m.state === 'connected' && m.connectedAt ? `connected ${ago(m.connectedAt) === 'now' ? 'just now' : `${ago(m.connectedAt)} ago`}` : null;
+    const since = m.state === 'connected' && m.connectedAt ? `connected ${agoText(m.connectedAt)}` : null;
     if (m.reach === 'device') {
       // Paired by code (Add a machine > Code): its app holds a device token; Unpair revokes it.
       const pairBroken = m.reason === 'pairingRejected' || m.reason === 'pairingMissing';
@@ -1124,7 +1124,7 @@ export async function mount(ctx) {
       return h('div', { class: 'set-row', 'data-change': c.id },
         h('div', { class: 'set-txt' },
           h('div', { class: 'set-name' }, rule?.title ?? c.rule, where ? [h('span', { class: 'sep' }, '·'), where] : null),
-          h('div', { class: 'set-desc' }, [what, c.reverts ? 'undo' : null, ago(c.at) === 'now' ? 'just now' : `${ago(c.at)} ago`].filter(Boolean).join(' · ')),
+          h('div', { class: 'set-desc' }, [what, c.reverts ? 'undo' : null, agoText(c.at)].filter(Boolean).join(' · ')),
           errLine(key)),
         h('div', { class: 'set-ctl' }, undoable ? h('button', {
           type: 'button', class: 'set-reset', 'data-fk': `${key}:btn`, disabled: ro, 
