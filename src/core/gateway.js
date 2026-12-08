@@ -572,6 +572,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       // A machine paired by code loses its tokens and its link with it.
       revoke: async (id) => { const n = await auth.revokeDeviceTokens(id); devices?.drop(id, 'removed'); return n; },
       mcpUrl: () => (listening ? `http://127.0.0.1:${listening}/mcp` : null),
+      keys: () => keys,
       ...fd.setup,
     },
   });

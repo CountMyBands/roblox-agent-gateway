@@ -14,7 +14,7 @@ v3 replaced v2 in one cut-over commit; the rollback point is the tag `v2-final`.
    - **Add a Rojo project:** Projects › Add project, a folder with a `default.project.json`. The app brings its own [Rojo](https://rojo.space) on Windows and Mac, so there is nothing to install. On a Mac it is stock Rojo 7.7.1: a file that disappears mid-sync (a package manager, a branch switch) can stop its server, and the gateway starts it again.
    - **Add an Open Cloud key** for uploads: Keys › Add key, made at create.roblox.com › Credentials. Agents' uploads wait in Uploads for you to approve.
    - **Add another machine:** Add a machine › Code (install the app there and enter the code), or › SSH (`user@host`, which the hub already reaches with an SSH key).
-3. **An agent can do the setup too:** `gateway_setup` lists what's left and how. `add_machine` adds a machine over SSH, `rojo_project` adds projects, and `remove_machine` removes one. Pairing codes and keys are secrets, so a person enters those.
+3. **An agent can do the setup too:** `gateway_setup` lists what's left and how. `add_machine` adds a machine over SSH, `rojo_project` adds projects, `set_key` adds an Open Cloud key you give it (never shown back), and `remove_machine` removes one. A pairing code shows only on the hub, so a person enters that.
 
 **Remove a machine:** Settings › the machine › Remove. **Leave:** uninstall (on Windows it quits the app first), or quit from the tray and delete the app. The data folder (`agent-gateway-v3` in `%APPDATA%` or `~/Library/Application Support`) and `RobloxAgentGateway.rbxmx` in Studio's Plugins folder stay until you delete them.
 
