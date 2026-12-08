@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { mimeFor } from './media.js';
 import {
-  UPLOADS_BADGES_CREATE_ACTIVE, UPLOADS_MONETIZATION_CREATE_ON_SALE, UPLOADS_MONETIZATION_EXISTING_NAME_LOOKUP,
+  UPLOADS_BADGES_CREATE_ACTIVE, UPLOADS_MONETIZATION_CREATE_ON_SALE, UPLOADS_MONETIZATION_EXISTING_NAME_PAGE_SIZE,
   UPLOADS_ALT_KEY_GRANT_URL, UPLOADS_ROBLOX_BADGE_ICON_TIMEOUT_MS, UPLOADS_ROBLOX_CALL_TIMEOUT_MS, UPLOADS_ROBLOX_CSRF_RETRIES, UPLOADS_ROBLOX_CSRF_TIMEOUT_MS,
   UPLOADS_ROBLOX_ERROR_DETAIL_CHARS, UPLOADS_ROBLOX_GAME_ICON_SIZE, UPLOADS_ROBLOX_HEADSHOT_CACHE_MS, UPLOADS_ROBLOX_HEADSHOT_RETRY_MS,
   UPLOADS_ROBLOX_HEADSHOT_SIZE, UPLOADS_ROBLOX_ICON_ERROR_DETAIL_CHARS, UPLOADS_ROBLOX_LOOKUP_TIMEOUT_MS, UPLOADS_ROBLOX_POLL_MS,
@@ -210,6 +210,32 @@ export function createRobloxClient({ fetch: doFetch = globalThis.fetch, sleep = 
   /** @type {Map<string, {at: number, ttl: number, value: Promise<string|null>}>} */
   const headshots = new Map();
 
+  /**
+   * Every item of a paged list, UPLOADS_MONETIZATION_EXISTING_NAME_PAGE_SIZE a page, with no total cap. Stops at the last
+   * page (no next cursor, or a short page), at an empty page, and when Roblox hands back a cursor or a page it gave before.
+   * @param {(at: {cursor: string|null, page: number}) => Promise<{items: *[], cursor: string|null, last?: boolean}>} fetchPage
+   */
+  async function allPages(fetchPage) {
+    /** @type {*[]} */
+    const items = [];
+    const seen = new Set();
+    /** @type {string|null} */
+    let cursor = null;
+    for (let page = 1; ; page += 1) {
+      const got = await fetchPage({ cursor, page });
+      const first = got.items.length ? JSON.stringify(got.items[0]) : null;
+      if (first === null || seen.has(`item:${first}`)) break;
+      seen.add(`item:${first}`);
+      items.push(...got.items);
+      if (got.cursor) {
+        if (seen.has(`cursor:${got.cursor}`)) break;
+        seen.add(`cursor:${got.cursor}`);
+        cursor = got.cursor;
+      } else if (got.last || got.items.length < UPLOADS_MONETIZATION_EXISTING_NAME_PAGE_SIZE || cursor !== null) break;
+    }
+    return items;
+  }
+
   const groupInfo = (/** @type {*} */ groupId) => soft(lookup(`https://groups.roblox.com/v1/groups/${groupId}`));
   const userInfo = (/** @type {*} */ userId) => soft(lookup(`https://users.roblox.com/v1/users/${userId}`));
 
@@ -222,8 +248,14 @@ export function createRobloxClient({ fetch: doFetch = globalThis.fetch, sleep = 
     updateDeveloperProduct: (/** @type {*} */ { universeId, productId, ...fields }) => updateMonetization(`${PRODUCT_URL(universeId)}/${productId}`, fields),
     getGamePass: (/** @type {string} */ apiKey, /** @type {*} */ universeId, /** @type {*} */ id) => lookup(`${GAMEPASS_URL(universeId)}/${id}/creator`, { 'x-api-key': apiKey, Accept: 'application/json' }),
     getDeveloperProduct: (/** @type {string} */ apiKey, /** @type {*} */ universeId, /** @type {*} */ id) => lookup(`${PRODUCT_URL(universeId)}/${id}/creator`, { 'x-api-key': apiKey, Accept: 'application/json' }),
-    listGamePasses: (/** @type {*} */ universeId) => soft(lookup(`https://games.roblox.com/v1/games/${universeId}/game-passes?limit=${UPLOADS_MONETIZATION_EXISTING_NAME_LOOKUP}&sortOrder=Asc`).then((page) => page.data || [])),
-    listDeveloperProducts: (/** @type {string} */ apiKey, /** @type {*} */ universeId) => soft(lookup(`${PRODUCT_URL(universeId)}/creator?pageNumber=1&pageSize=${UPLOADS_MONETIZATION_EXISTING_NAME_LOOKUP}`, { 'x-api-key': apiKey, Accept: 'application/json' }).then((page) => page.developerProducts || page.data || [])),
+    listGamePasses: (/** @type {*} */ universeId) => soft(allPages(async ({ cursor }) => {
+      const page = await lookup(`https://games.roblox.com/v1/games/${universeId}/game-passes?limit=${UPLOADS_MONETIZATION_EXISTING_NAME_PAGE_SIZE}&sortOrder=Asc${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+      return { items: page?.data || [], cursor: page?.nextPageCursor || null };
+    })),
+    listDeveloperProducts: (/** @type {string} */ apiKey, /** @type {*} */ universeId) => soft(allPages(async ({ cursor, page: n }) => {
+      const page = await lookup(`${PRODUCT_URL(universeId)}/creator?pageSize=${UPLOADS_MONETIZATION_EXISTING_NAME_PAGE_SIZE}${cursor ? `&pageToken=${encodeURIComponent(cursor)}` : `&pageNumber=${n}`}`, { 'x-api-key': apiKey, Accept: 'application/json' });
+      return { items: page?.developerProducts || page?.data || [], cursor: page?.nextPageToken || null, last: page?.FinalPage === true };
+    })),
 
     badgeQuota: (/** @type {*} */ universeId) => lookup(BADGE_QUOTA_URL(universeId)),
     badgeCreationPrice: () => lookup(BADGE_METADATA_URL).then((data) => data.badgeCreationPrice),

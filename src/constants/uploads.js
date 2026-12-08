@@ -453,13 +453,15 @@ export const UPLOADS_MONETIZATION_CREATE_ON_SALE = true;
 export const UPLOADS_MONETIZATION_MARKETPLACE_CUT = 0.3;
 
 /**
- * Existing items read for duplicate names.
+ * Page size when reading a universe's existing passes or products for duplicate names. Every page is read, with no
+ * total cap: a clash on item 101 is warned about like one on item 1.
  *
- * Why: One page of existing passes or products is read to warn about name clashes (no paging in v2).
- * v2: lib/assets/roblox.js:191,195; lib/assets/service.js:560-569
+ * Why: Roblox's list endpoints take at most 100 a page. v2 read only the first page; the check reads them all since
+ * the user, 2026-12-08.
+ * v2: lib/assets/roblox.js:191,195; lib/assets/service.js:560-569 (first page only)
  * Was the fixed rule uploads.monetization.existingNameLookup.
  */
-export const UPLOADS_MONETIZATION_EXISTING_NAME_LOOKUP = 100;
+export const UPLOADS_MONETIZATION_EXISTING_NAME_PAGE_SIZE = 100;
 
 /**
  * Paid badges need the agent to name who pays.
