@@ -199,7 +199,7 @@ const LINE = {
   'data.recordings.keepDays': 'Playtest videos on the hub. 0 keeps them forever.',
   'data.images.keepDays': 'Screenshots and other images tools return.',
   'transfer.insert.allowedFolders': 'Agents load model files from the hub\'s disk only from these.',
-  'capture.saveImage.allowedFolders': 'Agents copy screenshots on the hub only into these.',
+  'capture.saveImage.allowedFolders': 'Where agents may copy screenshots on the hub.',
   'rojo.picker.folders': 'Where Host a Rojo project looks. Git links clone into the first.',
   'rojo.mayHost': (m) => (m?.hub ? 'Auto: yes, the hub hosts.' : 'Auto: no, only the hub hosts.'),
   'rojo.maySync': (m) => (m?.hub ? 'Auto: yes. Syncs go here first when the game is open.' : 'Auto: yes, when the hub doesn’t have the game open.'),
@@ -213,7 +213,7 @@ const LINE = {
 /** What an empty list row says. */
 const LIST_EMPTY = {
   'transfer.insert.allowedFolders': 'None yet: insert_instance reads nothing.',
-  'capture.saveImage.allowedFolders': 'None yet: only the gateway’s own image folder.',
+  'capture.saveImage.allowedFolders': 'None: any folder.',
   'rojo.picker.folders': 'None: the usual ones, ~/Documents/GitHub first.',
 };
 /** The greyed example in a list row's new-item box. */

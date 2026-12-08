@@ -48,7 +48,7 @@ export function createFeature(ctx) {
             source: { type: 'string', description: 'The path from a tool result\'s "Image saved at" line (or machine_screenshot\'s path).' },
             from_tool: { type: 'string', description: "Instead of source: copy the newest image this tool returned, e.g. 'screen_capture'." },
             target_studio_id: { type: 'string', description: 'With from_tool: only images taken of this Studio (machine-prefixed). Use it, since other agents take screenshots too.' },
-            destination: { type: 'string', description: `Absolute path on the hub PC to write, ending in .png or .jpg to match the image, inside one of: ${images.folders().join(', ')} (the user adds folders in Settings > Agents). Folders are created.` },
+            destination: { type: 'string', description: `Absolute path on the hub PC to write, ending in .png or .jpg to match the image${images.folders() ? `, inside one of: ${images.folders()?.join(', ')} (the user sets these in Settings > Agents)` : ''}. Folders are created.` },
             overwrite: { type: 'boolean', description: 'Replace a file already at destination. Default false.' },
           },
           required: ['destination'],

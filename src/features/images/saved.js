@@ -7,9 +7,9 @@
 //
 // save_image then copies one of those saved images to a file the agent names
 // (an attachments folder, a repo's docs), so it never needs a shell for that
-// either: only inside the gateway's own image folder or a folder the
-// capture.saveImage.allowedFolders rule lists, checked on the real path (links,
-// '..' and letter case resolved).
+// either: anywhere on the hub while the capture.saveImage.allowedFolders rule
+// lists none, else only inside the gateway's own image folder or a listed
+// folder, checked on the real path (links, '..' and letter case resolved).
 // v2: lib/saved-images.js.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -146,8 +146,15 @@ export function createSavedImages({ rules, activity, dataDir, now = Date.now }) 
   /** @param {import('../../rules/decision.js').DecisionInit} init @returns {never} */
   const refuse = (init) => { throw new RuleRefusal(activity.decide(init)); };
 
-  /** Where save_image may write: the gateway's image folder, then the capture.saveImage.allowedFolders rule's ('~' expanded). */
-  const folders = () => [dir, .../** @type {string[]} */ (rules.get('capture.saveImage.allowedFolders')).map((f) => expandHome(f))];
+  /**
+   * Where save_image may write: null (anywhere) while the capture.saveImage.allowedFolders rule lists none, else the
+   * gateway's image folder and the listed ones ('~' expanded).
+   * @returns {string[]|null}
+   */
+  const folders = () => {
+    const listed = /** @type {string[]} */ (rules.get('capture.saveImage.allowedFolders'));
+    return listed.length ? [dir, ...listed.map((f) => expandHome(f))] : null;
+  };
 
   /** save_image. @param {Record<string, *>} args @returns {ToolResult} */
   function saveImage(args = {}) {
@@ -184,15 +191,15 @@ export function createSavedImages({ rules, activity, dataDir, now = Date.now }) 
     if (format && format !== wanted) {
       refuse({ constant: 'capture.IMAGES_SAVE_IMAGE_EXTENSIONS', action: 'refuse', summary: `Refused save_image: ${destination} does not match the image's format`, agentText: `the image is a ${format === 'png' ? 'PNG' : 'JPEG'}; name the destination ${format === 'png' ? '.png' : '.jpg'}.`, detail: { destination, format } });
     }
-    // Only inside the gateway's image folder or a listed one (capture.saveImage.allowedFolders), on the real path.
+    // With folders listed (capture.saveImage.allowedFolders): only inside one of them or the image folder, on the real path.
     const allowed = folders();
     const real = realTarget(destination);
-    const inside = real !== null && allowed.some((folder) => {
+    const inside = !allowed || (real !== null && allowed.some((folder) => {
       let base;
       try { base = fs.realpathSync.native(folder); } catch { return false; }
       return isInside(base, real);
-    });
-    if (!inside) {
+    }));
+    if (!inside && allowed) {
       refuse({ rule: 'capture.saveImage.allowedFolders', action: 'refuse', summary: `Refused save_image: ${destination} is outside the folders it may write into`, detail: { path: destination, folders: allowed.join(', ') } });
     }
     if (destination === source) return json({ ok: true, path: destination, source, bytes: stat.size });
@@ -201,7 +208,7 @@ export function createSavedImages({ rules, activity, dataDir, now = Date.now }) 
     }
     try {
       // Written to the real path checked above, so a link can't send it elsewhere.
-      const target = /** @type {string} */ (real);
+      const target = real ?? destination;
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.copyFileSync(source, target);
     } catch (e) {

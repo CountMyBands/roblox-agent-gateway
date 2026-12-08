@@ -129,11 +129,21 @@ function refusedByFolders(r, file) {
   assert.equal(fs.existsSync(file), false, `nothing written at ${file}`);
 }
 
-test('save_image by default writes only into the gateway\'s own image folder (capture.saveImage.allowedFolders empty)', async () => {
+test('save_image by default writes to any folder on the hub (capture.saveImage.allowedFolders empty)', async () => {
   const other = tmpDir();
-  const { feature, saveImage, rules, dataDir } = fixture();
+  const { feature, saveImage, rules } = fixture();
   assert.deepEqual(rules.get('capture.saveImage.allowedFolders'), []);
-  assert.equal(rules.def('capture.saveImage.allowedFolders').safetyRail, true, 'agents cannot widen it');
+  assert.equal(rules.def('capture.saveImage.allowedFolders').safetyRail, true, 'agents cannot change it');
+  const mine = /Image saved at (.+?)\. /.exec(feature.save('screen_capture', imageResult(PNG)).content.at(-1).text)[1];
+  const anywhere = path.join(other, 'repo', 'docs', 'shot.png');
+  assert.equal(body(await saveImage({ source: mine, destination: anywhere })).ok, true);
+  assert.deepEqual(fs.readFileSync(anywhere), PNG);
+  assert.doesNotMatch(feature.tools[0].inputSchema.properties.destination.description, /inside one of/);
+});
+
+test('save_image with folders listed writes into them and the gateway\'s own image folder only', async () => {
+  const other = tmpDir();
+  const { feature, saveImage, dataDir } = allowing(tmpDir());
   const mine = /Image saved at (.+?)\. /.exec(feature.save('screen_capture', imageResult(PNG)).content.at(-1).text)[1];
   const own = path.join(dataDir, 'screenshots', 'kept', 'copy.png');
   assert.equal(body(await saveImage({ source: mine, destination: own })).ok, true);
@@ -141,7 +151,7 @@ test('save_image by default writes only into the gateway\'s own image folder (ca
   refusedByFolders(await saveImage({ source: mine, destination: path.join(other, 'no.png') }), path.join(other, 'no.png'));
   // The gateway's data folder itself is not the image folder.
   refusedByFolders(await saveImage({ source: mine, destination: path.join(dataDir, 'rules.png') }), path.join(dataDir, 'rules.png'));
-  assert.match(feature.tools[0].inputSchema.properties.destination.description, new RegExp(`inside one of: ${path.join(dataDir, 'screenshots').replace(/[\\.]/g, '\\$&')} \\(`));
+  assert.match(feature.tools[0].inputSchema.properties.destination.description, new RegExp(`inside one of: ${path.join(dataDir, 'screenshots').replace(/[\\.]/g, '\\$&')}, `));
 });
 
 test('save_image writes into a listed folder, never outside it: .. and links are resolved before the check', async (t) => {
