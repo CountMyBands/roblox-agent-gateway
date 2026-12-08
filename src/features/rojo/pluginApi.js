@@ -180,21 +180,23 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     return d.agentText;
   }
 
-  /** A window as the panel names it. @param {string} fullId */
-  function windowView(fullId) {
+  /**
+   * A window as the panel names it. @param {string} fullId
+   * @param {*[]} [rows] the Studio list, when the caller already has it (one list per answer, not one per project)
+   */
+  function windowView(fullId, rows = sync.snapshot()) {
     const machine = machineOf(fullId);
-    const row = sync.snapshot().find((r) => r.target_studio_id === fullId);
+    const row = rows.find((r) => r.target_studio_id === fullId);
     return { studioId: fullId, machine, machineLabel: labelOf(machine), name: rowCleanName(row) };
   }
 
   /**
    * Whether two of the user's own windows show the same place under the same name (one is that place reopened; the
    * other's lease is stale). A window the gateway opened (an agent's copy of the place) is never "the same": it gets
-   * Move here, confirmed. @param {string} a @param {string} b
+   * Move here, confirmed. @param {string} a @param {string} b @param {*[]} [rows] the Studio list, as windowView
    */
-  function sameWindow(a, b) {
+  function sameWindow(a, b, rows = sync.snapshot()) {
     if (sync.gatewayWindow(a) || sync.gatewayWindow(b)) return false;
-    const rows = sync.snapshot();
     const ra = rows.find((r) => r.target_studio_id === a);
     const rb = rows.find((r) => r.target_studio_id === b);
     if (!ra || !rb || ra.machine !== rb.machine) return false;
@@ -225,19 +227,23 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
    * In a published place only the projects that name it are listed, and the
    * one this window syncs (ROJO_GATEWAY_PLUGIN_ONLY_PLACE_PROJECTS).
    * @param {{fullId: string, machine: string}|null} target @param {*} placeId @param {string} [noWindow]
+   * @param {*[]} [all] projects.list(), when the caller already has it
    */
-  function listFor(target, placeId, noWindow = "The gateway can't tell which window this is") {
+  function listFor(target, placeId, noWindow = "The gateway can't tell which window this is", all = projects.list()) {
     const place = Number(placeId) || 0;
-    const all = projects.list();
+    // One Studio list for the whole answer: the plugin asks every few seconds, and each held project named its window
+    // up to three times.
+    const rows = sync.snapshot();
     const missing = new Set(all.filter((/** @type {*} */ p) => p.missing).map((/** @type {*} */ p) => p.id));
     const listed = all.map((/** @type {*} */ p) => {
       const holder = leases.holderOf(p.id);
       const holderGateway = holder ? sync.gatewayWindow(holder.studioId) : false;
+      const holderView = holder ? windowView(holder.studioId, rows) : null;
       const base = {
         // machine: where it is hosted; host and port: Rojo's address as the project list gives it (the sync's own comes from connect).
         id: p.id, name: p.name, label: p.label, machine: p.machine, hostLabel: labelOf(p.machine), host: p.host, port: p.port, state: p.state,
         placeIds: p.placeIds ?? [], placeMatches: place > 0 && (p.placeIds ?? []).includes(place),
-        holder: holder ? { ...windowView(holder.studioId), name: windowView(holder.studioId).name ?? stripPlaceIdSuffix(holder.label), userStudio: !holderGateway, by: holder.by } : null,
+        holder: holderView ? { ...holderView, name: holderView.name ?? stripPlaceIdSuffix(holder?.label), userStudio: !holderGateway, by: holder?.by } : null,
       };
       if (!target) return { ...base, action: 'none', why: noWindow };
       if (holder?.studioId === target.fullId) return { ...base, action: 'here' };
@@ -250,8 +256,8 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
       // The window holding it is gone, or is this same place again under the same name (a reopened Studio): a stale
       // lease, so Sync here takes it over with one click (the user 2026-12-06: "how tf do i use this it has no buttons").
       const gone = !sync.isListed?.(holder.studioId);
-      if (gone || sameWindow(holder.studioId, target.fullId)) return { ...base, action: 'sync', takeover: true, ...(gone ? { holderGone: true } : {}) };
-      const where = `Synced to ${labelOf(holder.machine)} › ${windowView(holder.studioId).name ?? stripPlaceIdSuffix(holder.label) ?? holder.studioId} now`;
+      if (gone || sameWindow(holder.studioId, target.fullId, rows)) return { ...base, action: 'sync', takeover: true, ...(gone ? { holderGone: true } : {}) };
+      const where = `Synced to ${labelOf(holder.machine)} › ${holderView?.name ?? stripPlaceIdSuffix(holder.label) ?? holder.studioId} now`;
       if (ROJO_CONNECT_TAKEOVER !== 'onRequest') return { ...base, action: 'none', why: where };
       // Held by another live window: Move here, always. The panel is a person's click (agents use rojo_connect), so a
       // window the gateway opened offers it too; the person confirms it in the row.
@@ -267,14 +273,15 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
   function view(who, body) {
     const target = who.fullId ? { fullId: who.fullId, machine: who.machine } : null;
     const held = target ? sync.projectsOf(target.fullId)[0] ?? null : null;
-    const p = held ? projects.list().find((/** @type {*} */ x) => x.id === held) : null;
+    const all = projects.list();
+    const p = held ? all.find((/** @type {*} */ x) => x.id === held) : null;
     const lease = held ? leases.holderOf(held) : null;
     return {
       window: target ? windowView(target.fullId) : null,
       holds: held ? { id: held, name: p?.name ?? held, by: lease?.by ?? null } : null,
       // Studios on this machine sync only a window the user picks on the dashboard (rojo.maySync): the panel says so.
       ...(target && sync.pickOnly?.(target.machine) ? { pickOnly: true } : {}),
-      projects: oldPluginText(body, listFor(target, body?.placeId, who.why ? (who.unlisted ? ROJO_GATEWAY_PLUGIN_UNLISTED_PANEL_TEXT : ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY_PANEL_TEXT) : undefined)),
+      projects: oldPluginText(body, listFor(target, body?.placeId, who.why ? (who.unlisted ? ROJO_GATEWAY_PLUGIN_UNLISTED_PANEL_TEXT : ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY_PANEL_TEXT) : undefined, all)),
     };
   }
 
