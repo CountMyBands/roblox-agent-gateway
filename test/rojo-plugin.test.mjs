@@ -233,7 +233,17 @@ test('the build holds Rojo\'s client, its packages, the gateway\'s modules and t
   assert.match(card, /row\[button\.key\] = e\(TextButton, \{/, "Rojo's TextButtons inside the card");
   assert.match(card, /local below = #buttons > 0 and \(props\.wrap or \(width > 0 and inner - buttonsWidth - GAP < MIN_TEXT\)\)/, 'a narrow dock puts them under the text, never cut off');
   assert.doesNotMatch(card, /ImageButton|Activated/, 'the card itself is not a button: only its buttons are');
-  assert.match(page, /line = if active then addressOf\(active, props\.address\) else props\.address,\s+lineIsCode = true,/, 'the synced one shows its address');
+  assert.match(page, /line = if active then addressOf\(active, props\.address\) else props\.address,\s+lineIcon = Assets\.Images\.Facts\.Address,\s+lineIsCode = true,/, 'the synced one shows its address, with its icon');
+  // Each fact with the dashboard's icon for it (S10, the user picked A 2026-12-08): the game on a project card's title,
+  // the machine on its line, a window where the line names one, the address while it syncs; none for a reason.
+  const assets = child(plugin, 'Assets').props.Source;
+  for (const k of ['Game', 'Window', 'Machine', 'Address']) assert.match(assets, new RegExp(`${k} = "rbxassetid://\\d+"`), `Facts.${k}`);
+  assert.match(page, /local lineIcon = Assets\.Images\.Facts\.Machine/);
+  assert.equal((page.match(/lineIcon = Assets\.Images\.Facts\.Window/g) ?? []).length, 2, '"Move here? It stops in …" and "In …" name a window');
+  assert.match(page, /line, tip, dim = short\(project\.why\), project\.why, true\s+lineIcon = nil/, 'a reason has no icon');
+  assert.match(page, /titleIcon = Assets\.Images\.Facts\.Game,/);
+  assert.match(card, /ImageColor3 = color,/, 'tinted, never its own colour');
+  assert.match(card, /Size = UDim2\.new\(1, -lineIconWidth, 0, lineHeight\),/, 'the line makes room for its icon');
   assert.match(page, /local line, tip, buttons, dim = style\.machine\(project\.hostLabel or project\.machine\), nil, nil, false/, 'the rest say their machine in plain words, no address');
   assert.doesNotMatch(card, /Agent syncing|Served from|"Agent"|props\.agent/, 'who started the sync is not shown (Alex: "I do not care if it\'s spawned by an agent")');
   // An automation caller's Disconnect frees the gateway's lease first (else ROJO_SYNC_REATTACH reconnects it);
