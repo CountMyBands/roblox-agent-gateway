@@ -229,9 +229,7 @@ function ApiContext:connectWebSocket(packetHandlers)
 	local url = ("%s/api/socket/%s"):format(self.__baseUrl, self.__messageCursor)
 	-- Convert HTTP/HTTPS URL to WS/WSS
 	url = url:gsub("^http://", "ws://"):gsub("^https://", "wss://")
-	-- The gateway's machine secret in the URL too (GatewayAuth.url), in case Studio drops the header below.
-	url = GatewayAuth.url(url)
-	-- The gateway's machine secret, as on every HTTP request (GatewayAuth). Studio refuses
+	-- The gateway's machine secret, as on every HTTP request (GatewayAuth), never in the URL. Studio refuses
 	-- an empty Headers table ("Headers should be a table"), so none is passed without a secret.
 	local headers = GatewayAuth.headers()
 

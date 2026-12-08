@@ -8,6 +8,10 @@
 	to the Rojo server address the gateway hands out (the Http package and
 	ApiContext's WebSocket both call headers()). The gateway answers only
 	requests that carry a valid one, and knows the machine from it.
+
+	Never in a URL: Studio writes a failed request's URL to its log. Studio's
+	WebSocket client sends custom headers on Windows and Mac (checked
+	2026-12-08 against a probe server), so the WebSocket needs no URL copy.
 ]]
 
 local GatewayConfig = require(script.Parent.GatewayConfig)
@@ -26,19 +30,6 @@ function GatewayAuth.headers(extra: { [string]: string }?): { [string]: string }
 		headers[GatewayConfig.SECRET_HEADER] = GatewayConfig.SECRET
 	end
 	return headers
-end
-
--- A URL with the machine secret added as GatewayConfig.SECRET_QUERY (the
--- gateway's ROJO_PLUGIN_SECRET_QUERY). Only for the live-sync WebSocket, which
--- sends it as well as the header in case Studio's WebSocket client drops
--- custom headers; the gateway's relay strips it before Rojo sees the request.
--- The secret is hex, so it needs no escaping.
-function GatewayAuth.url(url: string): string
-	if GatewayConfig.SECRET == "" or GatewayConfig.SECRET_QUERY == nil then
-		return url
-	end
-	local joiner = if string.find(url, "?", 1, true) then "&" else "?"
-	return url .. joiner .. GatewayConfig.SECRET_QUERY .. "=" .. GatewayConfig.SECRET
 end
 
 return GatewayAuth
