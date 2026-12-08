@@ -234,6 +234,19 @@ test('APP_UNCAUGHT_LOGGED: an error nothing caught goes to desktop.log with its 
   proc.emit('unhandledRejection', 'plain reason');
   assert.match(logOf(e), /Uncaught error \(logged, no dialog; the app keeps running\): Error: device link broke\n\s+at /);
   assert.match(logOf(e), /Unhandled rejection \(logged, no dialog; the app keeps running\): plain reason/);
+  // A failed window load quotes its URL, which carries the device token (2026-12-08: a device's desktop.log had it).
+  proc.emit('unhandledRejection', new Error("ERR_ABORTED (-3) loading 'https://192.168.0.2:4760/#device=0123abcdef'"));
+  assert.match(logOf(e), /loading 'https:\/\/192\.168\.0\.2:4760\/#device=\[hidden\]'/);
+  assert.doesNotMatch(logOf(e), /0123abcdef/, 'the token never reaches desktop.log');
+});
+
+test('APP_ERRORS_TO_ACTIVITY: an error that quotes a dashboard URL reaches Activity without its token', async () => {
+  const proc = new EventEmitter();
+  const { gw } = await startHub({ proc });
+  proc.emit('unhandledRejection', new Error("loading 'https://hub:4760/#admin=feedface99'"));
+  const messages = gw.activity.entries.filter((x) => x.type === 'app-error').map((x) => x.message);
+  assert.ok(messages.some((m) => m.includes('#admin=[hidden]')), messages.join(' | '));
+  assert.ok(!messages.some((m) => m.includes('feedface99')), 'the token never reaches Activity');
 });
 
 test('APP_ERRORS_TO_ACTIVITY: errors before and after the gateway is up reach Activity; helper deaths and box text are logged; a flood is capped', async () => {
@@ -243,8 +256,7 @@ test('APP_ERRORS_TO_ACTIVITY: errors before and after the gateway is up reach Ac
   const { e, gw } = await startHub({ proc, dialog });
   const errors = () => gw.activity.entries.filter((x) => x.type === 'app-error');
   proc.emit('uncaughtException', new Error('TimeoutError: The operation was aborted due to timeout'));
-  assert.match(errors()[0].message, /^The app hit an error: Uncaught error \(logged, no dialog; the app keeps running\): Error: TimeoutError/);
-  e.appEvents.emit('child-process-gone', {}, { type: 'GPU', reason: 'crashed', exitCode: 11 });
+  assert.match(errors()[0].message, /^The app hit an error: Uncaught error \(logged, no dialog; the app keeps running\): Error: TimeoutError/);  e.appEvents.emit('child-process-gone', {}, { type: 'GPU', reason: 'crashed', exitCode: 11 });
   e.appEvents.emit('child-process-gone', {}, { type: 'Utility', name: 'Network Service', reason: 'clean-exit', exitCode: 0 });
   assert.match(logOf(e), /App helper process gone: GPU \(crashed, exit code 11\)/);
   assert.doesNotMatch(logOf(e), /Network Service/, 'a clean exit is not an error');

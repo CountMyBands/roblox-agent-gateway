@@ -265,11 +265,11 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   /** desktop.log's size so far (-1: not read yet), for the roll-over (APP_DESKTOP_LOG_MAX_MB). */
   let logBytes = -1;
 
-  /** @param {string} message */
+  /** One desktop.log line, tokens cut out (redactTokens): an error can quote the window's <hub>/#device=<token>. @param {string} message */
   function log(message) {
     if (!dataDir) return;
     const file = path.join(dataDir, APP_DESKTOP_LOG_FILE);
-    const line = `[${new Date().toISOString()}] ${String(message).trim()}\n`;
+    const line = `[${new Date().toISOString()}] ${redactTokens(message).trim()}\n`;
     try {
       if (logBytes < 0) { try { logBytes = fs.statSync(file).size; } catch { logBytes = 0; } }
       if (logBytes > 0 && logBytes + Buffer.byteLength(line) > APP_DESKTOP_LOG_MAX_MB * MB) {
@@ -296,7 +296,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     const t = Date.now();
     if (t - appErrorMinute.start >= MINUTE_MS) Object.assign(appErrorMinute, { start: t, count: 0 });
     if (++appErrorMinute.count > APP_ERRORS_TO_ACTIVITY_PER_MINUTE) return;
-    appErrors.push(String(text).trim().slice(0, APP_ERROR_ACTIVITY_CHARS));
+    appErrors.push(redactTokens(text).trim().slice(0, APP_ERROR_ACTIVITY_CHARS));
     if (appErrors.length > APP_ERRORS_QUEUED_MAX) appErrors.splice(0, appErrors.length - APP_ERRORS_QUEUED_MAX);
     flushAppErrors();
   }
