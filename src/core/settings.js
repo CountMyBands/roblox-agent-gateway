@@ -58,7 +58,7 @@ export function createSettings({ rules, store, activity, machines, onRulesChange
     const machineIds = machines();
     const rulesOut = rules.list().map((def) => ({
       id: def.id, title: def.title, group: def.group, level: def.level ?? null, type: def.type, scopes: def.scopes, why: def.why,
-      safetyRail: Boolean(def.safetyRail), lockedBy: def.lockedBy ?? null, applies: def.applies ?? null, appliesTo: def.appliesTo ?? [], default: def.default,
+      safetyRail: Boolean(def.safetyRail), lockedBy: def.lockedBy ?? null, applies: def.applies ?? null, appliesTo: def.appliesTo ?? [], default: def.default, hubDefault: def.hubDefault ?? null,
       ...(def.scopes.includes('global') ? { global: shown(rules.effective(def.id)) } : {}),
       ...(def.scopes.includes('machine') ? { machines: Object.fromEntries(machineIds.filter((m) => !only || m === only).map((m) => [m, shown(rules.effective(def.id, { machine: m }))])) } : {}),
     }));

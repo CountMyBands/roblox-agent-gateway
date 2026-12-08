@@ -351,6 +351,8 @@ try {
   const connected = machines.filter((m) => m.id !== 'mini').map((m) => m.id);
   await waitFor(() => connected.every((id) => gw.backends.get(id)?.state === 'connected'), 30000, 'the mock machines to connect');
   gw.store.set({ by: 'demo', rule: 'playtests.allowed', scope: 'machine', target: 'agent', value: true });
+  // The hub plays by default (hubDefault); this demo's hub is someone's PC with it turned off.
+  gw.store.set({ by: 'demo', rule: 'playtests.allowed', scope: 'machine', target: 'win', value: false });
   gw.store.set({ by: 'demo', rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 3 });
   gw.store.set({ by: 'demo', rule: 'uploads.autoUpload.images', value: true });
 

@@ -55,6 +55,8 @@ before(async () => {
     values: [
       { rule: 'playtests.allowed', scope: 'machine', target: 'agent', value: true },
       { rule: 'uploads.autoUpload.images', value: false },
+      // The hub plays by default (hubDefault); here only 'agent' takes copies.
+      { rule: 'playtests.allowed', scope: 'machine', target: 'win', value: false },
     ],
     deps: {
       fetch: roblox.fetch,
@@ -116,7 +118,7 @@ test('settings: written through the API, read back with where each value comes f
   assert.equal(read.body.rules.length, createRegistry().list().length, 'every rule, and only rules');
   const max = read.body.rules.find((r) => r.id === 'testCopies.maxPerMachine');
   assert.deepEqual(max.machines.agent, { value: 2, from: 'machine', changed: true });
-  assert.equal(max.machines.win.from, 'default');
+  assert.equal(max.machines.win.from, 'hub default', "the hub's own default (one copy at a time)");
   assert.ok(read.body.rules.every((r) => r.why && r.title && r.type), 'each rule says what it is and why');
   assert.equal((await g.api('GET', '/settings/history')).body.changes.at(-1).by, 'dashboard');
 

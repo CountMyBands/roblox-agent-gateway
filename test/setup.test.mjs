@@ -32,7 +32,9 @@ test('a fresh install shows the checklist; an agent call ticks Connect an agent'
     assert.equal(before.status, 200);
     assert.equal(before.body.hidden, false);
     assert.deepEqual(before.body.steps.map((/** @type {*} */ s) => s.id), ['studio', 'agent', 'playtests', 'project', 'keys', 'machines']);
-    assert.equal(before.body.steps.find((/** @type {*} */ s) => s.id === 'playtests').done, false);
+    const pt = before.body.steps.find((/** @type {*} */ s) => s.id === 'playtests');
+    assert.equal(pt.done, true, 'the hub takes playtests by default (hubDefault), so this step starts done');
+    assert.match(pt.line, /^Playtests run on /);
 
     const out = JSON.parse(text(await g.call('gateway_setup', { intent: 'test' })));
     assert.equal(out.steps.find((/** @type {*} */ s) => s.id === 'agent').done, true);
