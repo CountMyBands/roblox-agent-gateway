@@ -140,6 +140,8 @@ Add a machine's routes answer a refusal as one plain line the window shows as is
                                  // 'updateApp' = POST /machines/:id/app-update; 'turnOnMcp' = POST /machines/:id/studio-mcp {on: true};
                                  // 'recheckSignIn' = POST /machines/:id/sign-in/check; 'activity' = Activity for that machine, to see what failed there);
                                  // each reason is written to Activity (type 'health') once when it starts and once when it clears (HEALTH_STATUS_CHECK_EVERY_MS)
+                                 // the map reads health as that timer last worked it out (deviceHealth.ensureFresh: worked out again only when missing,
+                                 // older than HEALTH_STATUS_CHECK_EVERY_MS, or after any non-GET /api call answered, e.g. Re-check sign-in)
   testCopies: [ListedCopy],   // features/testCopies/README.md: purpose, state, placeId, project, ..., plus closesAt (lastUsedAt + testCopies.idleCloseMinutes, the copy's machine's value, while open); never a reference copy. Copies still being made (a machine picked, no file yet: copies.beingMade) are listed too, state 'starting' with target and file '', so every copy testCopiesOpen counts has a row
   referenceCopies: [ListedCopy],   // the reference copies (kind 'reference', reference: the file's name), same fields; their windows are studios rows of kind 'reference'
   restarting: [{id, machine, name, since, error}],   // windows closed by Restart (POST /api/studio-action) whose new window has not connected yet: Devices shows each as one "Restarting…" row in place of the old one; error (a one-line why) once the reopen failed, kept STUDIO_USER_RESTART_SHOW_FAILED_MS

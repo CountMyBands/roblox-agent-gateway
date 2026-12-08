@@ -118,6 +118,8 @@ export function createDeviceHealth({ activity, now = Date.now, windows, machines
   const shown = new Map();
   /** @type {*} */
   let timer = null;
+  /** When refresh() last ran (ms), or null before the first. */
+  let refreshedAt = /** @type {number|null} */ (null);
 
   /**
    * Records what holds now for one window or machine: an Activity line for each problem that started or cleared.
@@ -149,6 +151,7 @@ export function createDeviceHealth({ activity, now = Date.now, windows, machines
 
   /** Re-reads every window and machine. A window that left the list is forgotten without a "cleared" line. */
   function refresh() {
+    refreshedAt = now();
     const seen = new Set();
     for (const m of machines()) {
       const key = `machine:${m.id}`;
@@ -172,6 +175,18 @@ export function createDeviceHealth({ activity, now = Date.now, windows, machines
     name: 'deviceHealth',
     tools: [],
     refresh,
+    /**
+     * Refreshes only when the last result is missing or older than the timer's HEALTH_STATUS_CHECK_EVERY_MS, so a
+     * reader (GET /api/devices-map) uses what the timer last worked out instead of recomputing on every request.
+     * @returns {boolean} whether it refreshed
+     */
+    ensureFresh() {
+      if (refreshedAt !== null && now() - refreshedAt < HEALTH_STATUS_CHECK_EVERY_MS) return false;
+      refresh();
+      return true;
+    },
+    /** The next ensureFresh() refreshes (something it reads just changed, e.g. a dashboard action). */
+    markStale() { refreshedAt = null; },
     /** @param {string} id @returns {Health|null} */
     windowOf: (id) => current.get(`window:${id}`) ?? null,
     /** @param {string} id @returns {Health|null} */

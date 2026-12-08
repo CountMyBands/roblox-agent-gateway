@@ -76,3 +76,19 @@ test("Re-check sign-in (QA 2026-12-06): POST /machines/:id/sign-in/check reads S
   assert.ok(!map.body.machines.find((x) => x.id === 'win').problems.some((p) => p.key === 'signedOut'), 'and its problems list drops it');
   assert.equal((await m.api('POST', '/machines/nope/sign-in/check', {})).status, 404);
 });
+
+test("GET /devices-map reads health as its timer last worked it out: two reads in a row don't recompute; a dashboard action makes the next one", async (t) => {
+  const { m } = await gateway(t);
+  const health = m.gw.features.deviceHealth;
+  const ensure = health.ensureFresh;
+  /** @type {boolean[]} */
+  const worked = [];
+  health.ensureFresh = () => { const did = ensure(); worked.push(did); return did; };
+  health.markStale();
+  await m.api('GET', '/devices-map');
+  await m.api('GET', '/devices-map');
+  assert.deepEqual(worked, [true, false], "the second read uses the first one's result");
+  await m.api('POST', '/machines/nope/sign-in/check', {});
+  await m.api('GET', '/devices-map');
+  assert.deepEqual(worked, [true, false, true], 'after a dashboard action the map works it out again');
+});

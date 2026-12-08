@@ -102,6 +102,13 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   const api = express.Router();
   const { studios, playtests, signIn, testCopies, uploads, rojo, scripted } = features;
 
+  // The map reads health as its timer last worked it out; a dashboard action (Re-check sign-in, Turn on MCP, ...) may
+  // change what it says, so once one has answered the next map read works it out again.
+  api.use((req, res, next) => {
+    if (req.method !== 'GET') res.on('finish', () => features.deviceHealth?.markStale());
+    next();
+  });
+
   /** Sends an error: refusals are Forbidden, locks Conflict. @param {import('express').Response} res @param {unknown} e */
   const fail = (res, e) => {
     if (res.headersSent) return;
@@ -241,9 +248,10 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
       return { ...c, closesAt: c.state === 'open' && idleMin > 0 ? new Date(Date.parse(c.lastUsedAt) + idleMin * 60 * 1000).toISOString() : null };
     });
     const signedIn = signIn.watch.summary();
-    // Devices health status: each window's and machine's worst problem, read fresh for this map.
+    // Devices health status: each window's and machine's worst problem, as its timer last worked it out (worked out
+    // here only when that is missing or older than the timer's interval, never on every read).
     const health = features.deviceHealth ?? null;
-    try { health?.refresh(); } catch { /* the map still answers */ }
+    try { health?.ensureFresh(); } catch { /* the map still answers */ }
     const entries = activity.list();
     /** @type {Map<string, string>} window → when an agent's tool call last ran in it (the gateway's own probes don't count) */
     const agentCalls = new Map();
