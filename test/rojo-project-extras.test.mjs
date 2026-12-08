@@ -127,7 +127,7 @@ test('dashboard: one grey info line, the port only when it failed; the log windo
 
   assert.deepEqual(serverLine('plain text'), { time: '', text: 'plain text' });
   assert.equal(serverLine('[2026-12-07T04:10:52.000Z] Rojo server listening').text, 'Rojo server listening');
-  assert.match(serverLine('[2026-12-07T04:10:52.000Z] x').time, /^\d\d:\d\d:\d\d$/);
+  assert.equal(serverLine('[2026-12-07T04:10:52.000Z] x').time, new Date('2026-12-07T04:10:52.000Z').toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }), 'local time, with seconds');
   const data = { lines: ['[2026-12-07T04:10:52.000Z] a'], sync: [{ at: '2026-12-07T04:10:52.000Z', text: 'b', machine: 'win' }] };
   assert.deepEqual(logRows(data, 'server').map((r) => r.text), ['a']);
   assert.deepEqual(logRows(data, 'sync').map((r) => r.text), ['b']);

@@ -473,7 +473,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
   function ledgerCheck(hash, name) {
     const previous = ledger.lookup(hash);
     if (!previous) return { banner: null, blocker: null };
-    const text = `${name}: this exact file was already uploaded on ${new Date(previous.at).toLocaleString()} as ${previous.assetType} ${previous.assetId}. Approving creates a second copy.`;
+    const text = `${name}: this exact file was already uploaded on ${new Date(previous.at).toISOString()} as ${previous.assetType} ${previous.assetId}. Approving creates a second copy.`;
     return { banner: { level: UPLOADS_LEDGER_DUPLICATE_CONTENT, text }, blocker: null };
   }
 

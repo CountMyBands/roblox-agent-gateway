@@ -2,30 +2,25 @@
 // A project's Rojo log in the app (#/rojo-log/<id>): the Projects drawer's Log button. Two tabs, Server (its rojo
 // serve log, logs/rojo/<id>.log) and Sync (its lines in logs/rojo-sync.jsonl); grey mono lines with the time faint,
 // newest at the bottom, the file paths under Technical. Follow docs/DESIGN.md.
-import { h, render, icon, poll, closeButton, techFold } from '../ui.js';
+import { h, render, icon, poll, closeButton, techFold, localClock, localizeTimes } from '../ui.js';
 import { get } from '../api.js';
 
 const POLL_MS = 3000;
 /** How close to the bottom (px) still counts as "at the bottom", so new lines keep it scrolled down. */
 const STICK_PX = 24;
 
-/** "14:03:22" in this PC's time from an ISO time; '' when there is none. @param {string|null|undefined} iso */
-export function logTime(iso) {
-  const t = Date.parse(String(iso ?? ''));
-  if (!Number.isFinite(t)) return '';
-  const d = new Date(t);
-  return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':');
-}
+/** A log time in this viewer's time and clock style (ui.js localClock); '' when there is none. @param {string|null|undefined} iso */
+export const logTime = (iso) => localClock(iso);
 
 /** A server log line "[2026-…Z] text" as {time, text}. @param {string} line */
 export function serverLine(line) {
   const m = /^\[([^\]]+)\]\s?(.*)$/.exec(String(line));
-  return m && Number.isFinite(Date.parse(m[1])) ? { time: logTime(m[1]), text: m[2] } : { time: '', text: String(line) };
+  return m && Number.isFinite(Date.parse(m[1])) ? { time: logTime(m[1]), text: localizeTimes(m[2], m[1]) } : { time: '', text: String(line) };
 }
 
 /** The window's rows for a tab. @param {*} data @param {'server'|'sync'} tab @returns {{time: string, text: string}[]} */
 export function logRows(data, tab) {
-  if (tab === 'sync') return (data?.sync ?? []).map((/** @type {*} */ e) => ({ time: logTime(e.at), text: String(e.text ?? '') }));
+  if (tab === 'sync') return (data?.sync ?? []).map((/** @type {*} */ e) => ({ time: logTime(e.at), text: localizeTimes(String(e.text ?? ''), e.at) }));
   return (data?.lines ?? []).map(serverLine);
 }
 
