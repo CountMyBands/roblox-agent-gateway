@@ -185,9 +185,9 @@ button, input, select { font: inherit; color: inherit; }
 .dot.bad { background: var(--critical); } .dot.warn { background: var(--warning); } .dot.good { background: var(--good); }
 /* A problem's own icon (ui.js problemIcon), coloured by its level, on every page. */
 .st.ic.lv { display: inline-flex; align-items: center; justify-content: center; flex: none; }
-.st.ic.lv.critical { color: var(--critical); }
-.st.ic.lv.needs { color: var(--warn); }
-.st.ic.lv.fixing, .st.ic.lv.offline { color: var(--muted); }
+.st.ic.lv.critical, .st.ic.lv.critical svg { color: var(--critical); }
+.st.ic.lv.needs, .st.ic.lv.needs svg { color: var(--warn); }
+.st.ic.lv.fixing, .st.ic.lv.offline, .st.ic.lv.fixing svg, .st.ic.lv.offline svg { color: var(--muted); }
 .dv-stic { width: 14px; height: 14px; flex: none; }
 .err-border { border-color: var(--critical) !important; }
 

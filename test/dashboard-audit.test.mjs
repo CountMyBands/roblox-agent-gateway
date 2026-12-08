@@ -129,5 +129,5 @@ test('Keys, Uploads and Settings errors show their problem\'s own icon, never a 
   for (const f of ['keys.js', 'uploads.js', 'settings.js']) assert.doesNotMatch(read(`../dashboard/views/${f}`), /class: 'dot bad'/, f);
   for (const k of ['keyHeld', 'keyOnHold', 'keyInvalid', 'keyCheckFailed', 'scopeMissing', 'cookieInvalid', 'uploadBlocked', 'uploadFailed', 'actionFailed']) assert.ok(U.PROBLEMS[k], k);
   assert.equal(U.PROBLEMS.keyOnHold.level, 'fixing', 'a hold you set is grey, not an error');
-  assert.match(read('../dashboard/theme.css'), /\.st\.ic\.lv\.critical \{ color: var\(--critical\); \}/, 'the colours work on every page');
+  assert.match(read('../dashboard/theme.css'), /\.st\.ic\.lv\.critical, \.st\.ic\.lv\.critical svg \{ color: var\(--critical\); \}/, 'the colours work on every page');
 });
