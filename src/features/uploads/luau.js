@@ -129,6 +129,33 @@ return HttpService:JSONEncode({
 })
 `;
 
+// The Animations slot on a key (Open Cloud): one KeyframeSequence as .rbxm
+// bytes (SerializationService:SerializeInstancesAsync), base64 for the trip
+// back; the hub uploads them. Uploads nothing itself.
+export const LUAU_EXPORT_ANIMATION = String.raw`--[[gateway:animation-export]]
+local PATHS = __PATHS__
+local HttpService = game:GetService("HttpService")
+` + LUAU_RESOLVE_PATH + LUAU_ANIMATION_SEQUENCES + String.raw`
+local entry = SEQUENCES[1]
+local okSer, data = pcall(function() return game:GetService("SerializationService"):SerializeInstancesAsync({ entry.instance }) end)
+if not okSer or typeof(data) ~= "buffer" then
+	return "UPLOAD_ERROR: Studio could not serialize '" .. entry.path .. "' (SerializationService): " .. tostring(data) .. "; nothing was uploaded."
+end
+local ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+local size, out = buffer.len(data), table.create(math.ceil(buffer.len(data) / 3)) -- not-a-rule: base64 (3 bytes to 4 six-bit letters)
+for i = 0, size - 1, 3 do -- not-a-rule: base64 (3 bytes to 4 six-bit letters)
+	local a = buffer.readu8(data, i) -- not-a-rule: base64 (3 bytes to 4 six-bit letters)
+	local b = i + 1 < size and buffer.readu8(data, i + 1) or 0 -- not-a-rule: base64 (3 bytes to 4 six-bit letters)
+	local c = i + 2 < size and buffer.readu8(data, i + 2) or 0 -- not-a-rule: base64 (3 bytes to 4 six-bit letters)
+	local n = a * 65536 + b * 256 + c -- not-a-rule: base64 (3 bytes to 4 six-bit letters)
+	local s1, s2 = bit32.extract(n, 18, 6) + 1, bit32.extract(n, 12, 6) + 1 -- not-a-rule: base64 (3 bytes to 4 six-bit letters)
+	local s3, s4 = bit32.extract(n, 6, 6) + 1, bit32.extract(n, 0, 6) + 1 -- not-a-rule: base64 (3 bytes to 4 six-bit letters)
+	table.insert(out, ALPHABET:sub(s1, s1) .. ALPHABET:sub(s2, s2) -- not-a-rule: base64 (3 bytes to 4 six-bit letters)
+		.. (i + 1 < size and ALPHABET:sub(s3, s3) or "=") .. (i + 2 < size and ALPHABET:sub(s4, s4) or "=")) -- not-a-rule: base64 (3 bytes to 4 six-bit letters)
+end
+return HttpService:JSONEncode({ asset = entry.path, name = entry.instance.Name, bytes = size, base64 = table.concat(out) })
+`;
+
 // Upload each KeyframeSequence as an Animation asset with
 // AssetService:CreateAssetAsync (plugin context, no prompt), after the same
 // account check as LUAU_CHECK_ANIMATION (time may pass between the two).

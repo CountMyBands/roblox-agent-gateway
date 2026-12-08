@@ -196,14 +196,15 @@ export const KEYS_CHECK_TIMEOUT_MS = 15_000;
  * POST /assets/v1/assets is asset:write and reading the asset back asset:read; game passes game-pass:read/write; developer products
  * developer-product:read/write; POST /legacy-badges/v1/universes/{id}/badges (and its PATCH) legacy-universe.badge:manage-and-spend-robux;
  * GET /asset-delivery-api/v1/assetId/{id} legacy-asset:manage; POST /universes/v1/{u}/places/{p}/versions universe-places:write.
- * Animations take no key (KEYS_STUDIO_SIGN_IN_USES).
+ * Animations go up through the same Assets API as .rbxm (assetType Animation, model/x-rbxm; create.roblox.com/docs/cloud/guides/usage-assets,
+ * read 2026-12-08), so their key needs asset:read and asset:write; on Studio's sign-in (the default) they take no key.
  * Applies to: Keys
  */
 export const KEYS_SCOPES_FOR_USE = Object.freeze({
   image: [['asset', 'read'], ['asset', 'write']],
   audio: [['asset', 'read'], ['asset', 'write']],
   model: [['asset', 'read'], ['asset', 'write']],
-  animation: [],
+  animation: [['asset', 'read'], ['asset', 'write']],
   gamepass: [['game-pass', 'read'], ['game-pass', 'write']],
   product: [['developer-product', 'read'], ['developer-product', 'write']],
   badge: [['legacy-universe.badge', 'manage-and-spend-robux']],
@@ -313,14 +314,24 @@ export const KEYS_HOLD_CLEARS_ON_CHECK = false;
 export const KEYS_STUDIO_SIGN_IN_LABEL = "Studio's sign-in";
 
 /**
- * The upload uses that go only through Studio's sign-in: their slot shows KEYS_STUDIO_SIGN_IN, fixed, and takes no key.
+ * The upload uses that go only through Studio's sign-in: their slot shows KEYS_STUDIO_SIGN_IN, fixed, and takes no key. None now.
  *
- * Why: upload_animations turns KeyframeSequences that live in the Studio into Animation assets with AssetService:CreateAssetAsync, as the
- * Studio's signed-in user (or a group); no key ever signed them, though the slot used to take one.
+ * Why: Animations were here until 2026-12-08: Open Cloud's Assets API now takes them as .rbxm, so their slot takes a key too
+ * (KEYS_STUDIO_SIGN_IN_OPTIONAL), and a group-owned key uploads them as that group with no Studio account in the group.
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: Keys, upload_animations
  */
-export const KEYS_STUDIO_SIGN_IN_USES = Object.freeze(['animation']);
+export const KEYS_STUDIO_SIGN_IN_USES = /** @type {readonly string[]} */ (Object.freeze([]));
+
+/**
+ * The slots on Studio's sign-in until a key is picked for them: a fresh install starts them there, and an existing one is moved
+ * there once (keys.json notes it in "defaults"), so nothing changes until someone picks a key.
+ *
+ * Why: Animations always went through Studio's sign-in (AssetService:CreateAssetAsync); when their slot began to take a key
+ * (2026-12-08), it had to keep doing that until a key is chosen.
+ * Applies to: Keys, upload_animations
+ */
+export const KEYS_STUDIO_SIGN_IN_DEFAULT_USES = Object.freeze(['animation']);
 
 /**
  * The uses whose slot may be set to Studio's sign-in instead of a key (KEYS_STUDIO_SIGN_IN), as a choice beside the keys.
@@ -329,10 +340,12 @@ export const KEYS_STUDIO_SIGN_IN_USES = Object.freeze(['animation']);
  * (UPLOADS_STUDIO_IMAGE_URL_TTL_MS); still screened and approval-gated. Place downloads and Publish are left out
  * (KEYS_STUDIO_SIGN_IN_TEXT.place, .publish): Studio can do neither without a dialog, a window or a save.
  * Platform fact (Studio, Roblox or the OS).
+ * Animations: upload_animations' AssetService:CreateAssetAsync in the Studio, as its signed-in user or a group it is in; a key
+ * instead uploads them through Open Cloud (the Studio only serializes them).
  * Learned from: 2026-12-06, the user: "Studio's sign-in only where it truly works"
- * Applies to: Keys, upload_images
+ * Applies to: Keys, upload_images, upload_animations
  */
-export const KEYS_STUDIO_SIGN_IN_OPTIONAL = Object.freeze(['image']);
+export const KEYS_STUDIO_SIGN_IN_OPTIONAL = Object.freeze(['image', 'animation']);
 
 /** Why a key can't go in a Studio-only slot (KEYS_STUDIO_SIGN_IN_USES), or Studio's sign-in in a key slot; {label} is the use's. place and publish say why those two can't (GET /api/keys slots[].studioWhy). */
 export const KEYS_STUDIO_SIGN_IN_TEXT = Object.freeze({
