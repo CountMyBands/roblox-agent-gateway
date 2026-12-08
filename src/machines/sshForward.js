@@ -8,6 +8,7 @@
 // state(): "starting" until ssh reports the forward, then "up"; "down" between attempts; "stopped" after stop().
 // error(): ssh's last word on a failed attempt.
 import { spawn as spawnProcess } from 'node:child_process';
+import { doubled } from '../core/backoff.js';
 
 /**
  * @typedef {'starting'|'up'|'down'|'stopped'} ForwardState
@@ -86,7 +87,7 @@ export function createSshForward({
     if (stopped || timer) return;
     state = 'down';
     const delay = backoff;
-    backoff = Math.min(backoff * 2, retryMaxMs);
+    backoff = doubled(backoff, retryMaxMs);
     onRetry({ delayMs: delay, error });
     timer = setTimeout(attempt, delay);
     timer.unref?.();

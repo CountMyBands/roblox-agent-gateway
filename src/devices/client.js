@@ -79,6 +79,7 @@ import {
   DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS, DEVICES_PROTOCOL_VERSION, DEVICES_ROUTE_ORDER, DEVICES_SHARE_SYSTEM_INFO,
 } from '../constants/devices.js';
 import { APP_ERROR_ACTIVITY_CHARS, APP_ERRORS_QUEUED_MAX } from '../constants/app.js';
+import { doubled } from '../core/backoff.js';
 
 /**
  * @typedef {import('../secrets/index.js').SecretStore} SecretStore
@@ -820,7 +821,7 @@ export function createDeviceClient({
       if (outcome?.welcomed && outcome.lasted >= reconnectMaxMs) backoff = reconnectMinMs;
       setState({ state: 'disconnected', reason: outcome?.reason ?? 'no route answered', machine: p.machine });
       await pause(backoff);
-      backoff = Math.min(backoff * 2, reconnectMaxMs);
+      backoff = doubled(backoff, reconnectMaxMs);
     }
   }
 

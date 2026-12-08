@@ -31,6 +31,7 @@ import {
   ROJO_RESTART_MAX_MS, ROJO_RESTART_MIN_MS, ROJO_SERVE_ADDRESS, ROJO_START_TIMEOUT_MS, ROJO_STOP_ON_QUIT, ROJO_WAIT_RUNNING_POLL_MS,
 } from '../../constants/rojo.js';
 import { writeFileAtomic } from '../../core/files.js';
+import { backoffFor } from '../../core/backoff.js';
 
 /**
  * @typedef {import('./adapters.js').RojoProcesses} RojoProcesses
@@ -331,7 +332,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
       if (procs.remote) {
         // Each try is an SSH command: the next waits with the crash backoff instead of every polling pass.
         project.failures += 1;
-        project.retryAt = now() + Math.min(ROJO_RESTART_MIN_MS * 2 ** (project.failures - 1), ROJO_RESTART_MAX_MS);
+        project.retryAt = now() + backoffFor(project.failures, ROJO_RESTART_MIN_MS, ROJO_RESTART_MAX_MS);
       }
     });
     project.pid = child.pid || null;
@@ -425,7 +426,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
       save();
       if (project.desiredRunning && ROJO_RESTART_CRASHED) {
         project.failures += 1;
-        const delay = Math.min(ROJO_RESTART_MIN_MS * 2 ** (project.failures - 1), ROJO_RESTART_MAX_MS);
+        const delay = backoffFor(project.failures, ROJO_RESTART_MIN_MS, ROJO_RESTART_MAX_MS);
         project.retryAt = now() + delay;
         project.state = 'error';
         project.detail = `Rojo exited${why ? `: ${why}` : ''}. Retrying in ${Math.round(delay / 1000)}s.`;

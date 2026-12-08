@@ -23,6 +23,7 @@ import { MACHINES_DEVICE_LINK_WAITING_MESSAGE, MACHINES_EMPTY_TOOLS_RELIST_MS, M
 import { fill } from '../core/text.js';
 import { TOOLS_LEGACY_HIDDEN } from '../constants/tools.js';
 import { createStudioMcpResolver } from './studioMcpPath.js';
+import { doubled } from '../core/backoff.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -369,7 +370,7 @@ export class Backend {
     const first = HEALTH_RECONNECT_INITIAL_MS;
     const max = HEALTH_RECONNECT_MAX_MS;
     const delay = Math.min(this.backoff ?? first, max);
-    this.backoff = Math.min(delay * 2, max);
+    this.backoff = doubled(delay, max);
     if (!this.announcedDown) {
       this.announcedDown = true;
       this.activity.decide({

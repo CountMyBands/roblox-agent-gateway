@@ -14,6 +14,7 @@
 import {
   HEALTH_LAST_ERROR_MAX_CHARS, HEALTH_QUARANTINE_AFTER, HEALTH_QUARANTINE_RECHECK_MAX_MS, HEALTH_QUARANTINE_RECHECK_MS,
 } from '../../constants/health.js';
+import { doubled } from '../../core/backoff.js';
 
 /**
  * @typedef {import('../../rules/registry.js').Registry} Registry
@@ -103,7 +104,7 @@ export function createHealth({ rules, activity, recheck, clock = realClock, onQu
     if (first) activity.event({ type: 'health', machine, studio: fullId, message: `not responding: ${tool ? `'${tool}' ` : ''}${entry.lastError}` });
     if (entry.quarantined) {
       // A failed re-check: wait longer before the next one.
-      entry.backoffMs = Math.min(entry.backoffMs * 2, HEALTH_QUARANTINE_RECHECK_MAX_MS);
+      entry.backoffMs = doubled(entry.backoffMs, HEALTH_QUARANTINE_RECHECK_MAX_MS);
       schedule(entry, entry.backoffMs);
     } else if (entry.strikes >= HEALTH_QUARANTINE_AFTER) {
       entry.quarantined = true;
