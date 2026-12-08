@@ -455,11 +455,23 @@ export function segmented(options, current, onPick, { label = '', cls = '', tabs
 export const META_ICONS = /** @type {const} */ ({
   age: 'clock', pid: 'chip', placeId: 'pin', game: 'game', machine: 'monitor', laptop: 'laptop', account: 'user',
   reach: 'link', hub: 'hub', folder: 'folder', branch: 'branch', closes: 'timer', back: 'back', stopped: 'stop', askedBy: 'chat',
+  window: 'studio', copy: 'flask',
 });
 
 /**
  * @typedef {{kind?: keyof typeof META_ICONS, ic?: string, mark?: Node, text: *, label?: string, tone?: 'warn'|'crit'|null, onclick?: (() => void)|null}} Meta
  */
+
+/**
+ * The window a project syncs into, as a panel fact: the window's icon (a test copy's flask), "Machine · window", and a
+ * link that opens that window's panel; the same fact wherever a sync's window is named (the user 2026-12-08: "make this a
+ * window icon and say the name of the window and a link to it like the window has for the project").
+ * @param {{id: string, where: string, isCopy?: boolean}} holder @param {(id: string, isCopy: boolean) => void} open
+ * @returns {Meta}
+ */
+export const syncedWindowMeta = (holder, open) => ({
+  kind: holder.isCopy ? 'copy' : 'window', text: holder.where, label: 'Syncing into', onclick: () => open(holder.id, Boolean(holder.isCopy)),
+});
 
 /**
  * A title's facts, one quiet line each with its icon (META_ICONS by kind, or its own ic or mark), the same in every panel.
