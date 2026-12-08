@@ -20,6 +20,7 @@ export const PAGES = {
     title: 'Agents', group: 'Rules', icon: 'chat', sections: [
       { title: 'Release checks', rows: ['playtests.scripted.maxCopiesPerRun', 'playtests.scripted.maxClients', 'playtests.scripted.reportDir'] },
       { title: 'Model files', rows: ['transfer.insert.allowedFolders'] },
+      { title: 'Saved images', rows: ['capture.saveImage.allowedFolders'] },
     ],
   },
   // Screening first: an image is screened, then approved (the user, 2026-12-04). '@approval' is the two lists by asset type.
@@ -182,6 +183,7 @@ const LINE = {
   'data.recordings.keepDays': 'Playtest videos on the hub. 0 keeps them forever.',
   'data.images.keepDays': 'Screenshots and other images tools return.',
   'transfer.insert.allowedFolders': 'Agents load model files from the hub\'s disk only from these.',
+  'capture.saveImage.allowedFolders': 'Agents copy screenshots on the hub only into these.',
   'rojo.picker.folders': 'Where Host a Rojo project looks. Git links clone into the first.',
   'rojo.mayHost': (m) => (m?.hub ? 'Auto: yes, the hub hosts.' : 'Auto: no, only the hub hosts.'),
   'rojo.maySync': (m) => (m?.hub ? 'Auto: yes. Syncs go here first when the game is open.' : 'Auto: yes, when the hub doesn’t have the game open.'),
@@ -194,10 +196,11 @@ const LINE = {
 /** What an empty list row says. */
 const LIST_EMPTY = {
   'transfer.insert.allowedFolders': 'None yet: insert_instance reads nothing.',
+  'capture.saveImage.allowedFolders': 'None yet: only the gateway’s own image folder.',
   'rojo.picker.folders': 'None: the usual ones, ~/Documents/GitHub first.',
 };
 /** The greyed example in a list row's new-item box. */
-const LIST_HINT = { 'transfer.insert.allowedFolders': '~/Documents/MyModels', 'rojo.picker.folders': '~/Code' };
+const LIST_HINT = { 'transfer.insert.allowedFolders': '~/Documents/MyModels', 'capture.saveImage.allowedFolders': '~/Pictures/Screenshots', 'rojo.picker.folders': '~/Code' };
 // ------------------------------------------------------------------ machine ids
 
 /**

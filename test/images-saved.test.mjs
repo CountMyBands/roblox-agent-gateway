@@ -71,9 +71,12 @@ test('a result without images is left untouched (every image is saved: IMAGES_SA
   assert.equal(fs.existsSync(path.join(dataDir, 'screenshots')), false);
 });
 
+/** A fixture whose save_image may write into one more folder (capture.saveImage.allowedFolders). @param {string} out */
+const allowing = (out) => fixture({ values: { global: { 'capture.saveImage.allowedFolders': [out] } } });
+
 test('save_image copies by source path or by the newest image of a tool on a Studio', async () => {
-  const { feature, saveImage } = fixture();
   const out = tmpDir();
+  const { feature, saveImage } = allowing(out);
   const mine = /Image saved at (.+?)\. /.exec(feature.save('screen_capture', imageResult(PNG), { target_studio_id: 'win:mine' }).content.at(-1).text)[1];
   feature.save('screen_capture', imageResult(JPEG), { target_studio_id: 'win:other' });
 
@@ -93,8 +96,8 @@ test('save_image copies by source path or by the newest image of a tool on a Stu
 });
 
 test('save_image refusals each name their reason: unsaved sources, wrong extensions, overwrites, folders outside the rule', async () => {
-  const { feature, saveImage, activity } = fixture();
   const out = tmpDir();
+  const { feature, saveImage, activity } = allowing(out);
   const mine = /Image saved at (.+?)\. /.exec(feature.save('screen_capture', imageResult(PNG)).content.at(-1).text)[1];
   const elsewhere = path.join(out, 'not-saved.png');
   fs.writeFileSync(elsewhere, PNG);
@@ -117,14 +120,71 @@ test('save_image refusals each name their reason: unsaved sources, wrong extensi
   assert.equal(activity.list().filter((e) => e.kind === 'decision' && e.action === 'refuse').length, 4);
 });
 
-test('save_image writes to any absolute path on the hub (IMAGES_SAVE_IMAGE_ALLOWED_FOLDERS: null)', async () => {
-  const one = tmpDir();
+/** The refusal's rule, its line for the agent, and that nothing was written. @param {*} r @param {string} file */
+function refusedByFolders(r, file) {
+  assert.equal(r.refusal?.decision.rule, 'capture.saveImage.allowedFolders', JSON.stringify(r.content));
+  assert.match(r.content[0].text, /is outside the folders save_image may write into/);
+  assert.match(r.content[0].text, /Settings > Agents/);
+  assert.match(r.content[0].text, /rule: Folders save_image may write/);
+  assert.equal(fs.existsSync(file), false, `nothing written at ${file}`);
+}
+
+test('save_image by default writes only into the gateway\'s own image folder (capture.saveImage.allowedFolders empty)', async () => {
   const other = tmpDir();
-  const { feature, saveImage } = fixture();
+  const { feature, saveImage, rules, dataDir } = fixture();
+  assert.deepEqual(rules.get('capture.saveImage.allowedFolders'), []);
+  assert.equal(rules.def('capture.saveImage.allowedFolders').safetyRail, true, 'agents cannot widen it');
   const mine = /Image saved at (.+?)\. /.exec(feature.save('screen_capture', imageResult(PNG)).content.at(-1).text)[1];
-  assert.equal(body(await saveImage({ source: mine, destination: path.join(one, 'new', 'ok.png') })).ok, true);
-  assert.equal(body(await saveImage({ source: mine, destination: path.join(other, 'yes.png') })).ok, true);
-  assert.doesNotMatch(feature.tools[0].inputSchema.properties.destination.description, /under /);
+  const own = path.join(dataDir, 'screenshots', 'kept', 'copy.png');
+  assert.equal(body(await saveImage({ source: mine, destination: own })).ok, true);
+  assert.deepEqual(fs.readFileSync(own), PNG);
+  refusedByFolders(await saveImage({ source: mine, destination: path.join(other, 'no.png') }), path.join(other, 'no.png'));
+  // The gateway's data folder itself is not the image folder.
+  refusedByFolders(await saveImage({ source: mine, destination: path.join(dataDir, 'rules.png') }), path.join(dataDir, 'rules.png'));
+  assert.match(feature.tools[0].inputSchema.properties.destination.description, new RegExp(`inside one of: ${path.join(dataDir, 'screenshots').replace(/[\\.]/g, '\\$&')} \\(`));
+});
+
+test('save_image writes into a listed folder, never outside it: .. and links are resolved before the check', async (t) => {
+  const allowed = tmpDir();
+  const outside = tmpDir();
+  const { feature, saveImage } = allowing(allowed);
+  const mine = /Image saved at (.+?)\. /.exec(feature.save('screen_capture', imageResult(PNG)).content.at(-1).text)[1];
+  assert.equal(body(await saveImage({ source: mine, destination: path.join(allowed, 'new', 'ok.png') })).ok, true);
+  assert.match(feature.tools[0].inputSchema.properties.destination.description, new RegExp(allowed.replace(/[\\.]/g, '\\$&')));
+  refusedByFolders(await saveImage({ source: mine, destination: path.join(outside, 'no.png') }), path.join(outside, 'no.png'));
+
+  // '..' climbing out of the folder (left unjoined, as an agent would type it).
+  const climb = `${allowed}${path.sep}new${path.sep}..${path.sep}..${path.sep}${path.basename(outside)}${path.sep}up.png`;
+  refusedByFolders(await saveImage({ source: mine, destination: climb }), path.join(outside, 'up.png'));
+  assert.equal(body(await saveImage({ source: mine, destination: `${allowed}${path.sep}new${path.sep}..${path.sep}down.png` })).ok, true, "'..' that stays inside is fine");
+
+  // A link inside the folder that points outside: the real path counts (a junction needs no admin on Windows).
+  const link = path.join(allowed, 'link');
+  try { fs.symlinkSync(outside, link, 'junction'); } catch (e) { t.skip(`no links here: ${e.code}`); return; }
+  refusedByFolders(await saveImage({ source: mine, destination: path.join(link, 'through.png') }), path.join(outside, 'through.png'));
+  refusedByFolders(await saveImage({ source: mine, destination: path.join(link, 'deeper', 'through.png') }), path.join(outside, 'deeper'));
+  // A link whose target is gone would create it wherever it points.
+  const dangling = path.join(allowed, 'dangling');
+  const gone = path.join(outside, 'gone');
+  fs.mkdirSync(gone);
+  fs.symlinkSync(gone, dangling, 'junction');
+  fs.rmdirSync(gone);
+  refusedByFolders(await saveImage({ source: mine, destination: path.join(dangling, 'x.png') }), gone);
+  // And a link outside that points into the folder is fine: it lands inside.
+  const inward = path.join(outside, 'inward');
+  fs.symlinkSync(allowed, inward, 'junction');
+  assert.equal(body(await saveImage({ source: mine, destination: path.join(inward, 'in.png') })).ok, true);
+  assert.deepEqual(fs.readFileSync(path.join(allowed, 'in.png')), PNG);
+});
+
+test('save_image folders compare without letter case on Windows', { skip: process.platform !== 'win32' && 'Windows paths only' }, async () => {
+  const allowed = tmpDir();
+  const outside = tmpDir();
+  const { feature, saveImage } = fixture({ values: { global: { 'capture.saveImage.allowedFolders': [allowed.toUpperCase()] } } });
+  const mine = /Image saved at (.+?)\. /.exec(feature.save('screen_capture', imageResult(PNG)).content.at(-1).text)[1];
+  assert.equal(body(await saveImage({ source: mine, destination: path.join(allowed.toLowerCase(), 'case.png') })).ok, true);
+  assert.deepEqual(fs.readFileSync(path.join(allowed, 'case.png')), PNG);
+  refusedByFolders(await saveImage({ source: mine, destination: path.join(outside.toUpperCase(), 'no.png') }), path.join(outside, 'no.png'));
 });
 
 test('saved images older than data.images.keepDays are pruned when new ones arrive, at most hourly, as a Decision', () => {
