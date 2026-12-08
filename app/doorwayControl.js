@@ -130,13 +130,16 @@ export function oneShotFetch(url, init = {}) {
       res.on('end', () => {
         const status = res.statusCode ?? 0;
         const text = Buffer.concat(chunks).toString('utf8');
-        resolve({ ok: status >= 200 && status < 300, status, json: async () => JSON.parse(text) }); // not-a-rule: HTTP success range
+        resolve({ ok: httpOk(status), status, json: async () => JSON.parse(text) });
       });
     });
     req.on('error', reject);
     req.end();
   });
 }
+
+/** @param {number|null|undefined} status */
+const httpOk = (status) => Number(status) >= 200 && Number(status) < 300; // not-a-rule: HTTP success range
 
 /**
  * @param {{
@@ -151,12 +154,15 @@ export function oneShotFetch(url, init = {}) {
  *   timing?: {healthTimeoutMs?: number, startWaitMs?: number, stopWaitMs?: number, pollMs?: number},
  *   env?: NodeJS.ProcessEnv,
  *   otherStateFiles?: string[],
+ *   probe?: import('./doorwayProbe.js').DoorwayProbe|null,
  * }} o
+ *   probe: where health() asks /__doorway and times it (main.js: a worker thread, doorwayProbe.js, so a stalled main
+ *   thread never reads as a silent doorway); without it, this thread does;
  *   spawn: node's child_process.spawn in the app (main.js), a fake in tests; source: the doorway file to copy (default DOORWAY_SOURCE);
  *   enabled: default NETWORK_DOORWAY_ENABLED; timing: tests pass shorter waits;
  *   otherStateFiles: another gateway's doorway.json whose doorway may hold these ports (main.js: v2's, for the cut-over)
  */
-export function createDoorwayControl({ dataDir, ports, spawn, fetch: doFetch = /** @type {*} */ (oneShotFetch),findNode: whichNode = () => findNode(), source = DOORWAY_SOURCE, log = () => {}, enabled = NETWORK_DOORWAY_ENABLED, timing = {}, env = process.env, otherStateFiles = [], processName: nameOf = processName, kill: killPid = (/** @type {number} */ pid) => process.kill(pid), isAlive: alive = pidAlive }) {
+export function createDoorwayControl({ dataDir, ports, spawn, fetch: doFetch = /** @type {*} */ (oneShotFetch),findNode: whichNode = () => findNode(), source = DOORWAY_SOURCE, log = () => {}, enabled = NETWORK_DOORWAY_ENABLED, timing = {}, env = process.env, otherStateFiles = [], probe = null, processName: nameOf = processName, kill: killPid = (/** @type {number} */ pid) => process.kill(pid), isAlive: alive = pidAlive }) {
   const healthTimeoutMs = timing.healthTimeoutMs ?? NETWORK_DOORWAY_HEALTH_TIMEOUT_MS;
   const startWaitMs = timing.startWaitMs ?? NETWORK_DOORWAY_START_WAIT_MS;
   const stopWaitMs = timing.stopWaitMs ?? NETWORK_DOORWAY_STOP_WAIT_MS;
@@ -200,8 +206,26 @@ export function createDoorwayControl({ dataDir, ports, spawn, fetch: doFetch = /
 
   /** @returns {Promise<DoorwayHealth|null>} the doorway's answer on the public port, or null */
   async function health() {
-    const answer = await fetchJson(`${base}${DOORWAY_PATH}`);
+    const url = `${base}${DOORWAY_PATH}`;
+    const answer = probe ? await probed(url) : await fetchJson(url);
     return answer?.doorway ? answer : null;
+  }
+
+  /** @type {boolean} whether the probe's worker going away was logged (once) */
+  let lostLogged = false;
+  /** /__doorway asked and timed by the probe (off this thread); its failure feeds noFreePorts as fetchJson's does. @param {string} url */
+  async function probed(url) {
+    const r = await /** @type {import('./doorwayProbe.js').DoorwayProbe} */ (probe).probe(url, healthTimeoutMs);
+    if (r.lost) {
+      // The worker went away, so the request was never made: this one check is asked and timed here instead.
+      if (!lostLogged) { lostLogged = true; log(`Doorway check worker ${r.lost}; this check runs on the main thread.`); }
+      return fetchJson(url);
+    }
+    lostLogged = false;
+    if (r.failure) { lastFailure = r.failure; return null; }
+    lastFailure = null;
+    if (!httpOk(r.status)) return null;
+    try { return JSON.parse(r.text ?? ''); } catch { return null; }
   }
 
   /** @template T @param {() => Promise<T>} check @param {number} timeoutMs @returns {Promise<T|null>} */
