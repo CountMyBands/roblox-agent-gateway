@@ -3,7 +3,6 @@
 // and overrides_module found in the copy's DataModel, from a repo path through the game's Rojo project tree or from a
 // DataModel path as given. overridesLuau (harness.js) writes them into each copy of the run.
 import path from 'node:path';
-import { PLAYTESTS_SCRIPTED_OVERRIDES_MAX_KEYS } from '../../constants/playtests.js';
 import { nodeFiles } from './harness.js';
 
 /** @typedef {{key: string, path: string[], value: *}} Override */
@@ -27,7 +26,6 @@ export function parseOverrides(raw, module) {
   if (typeof raw !== 'object' || Array.isArray(raw)) return { error: 'overrides must be an object of dotted keys to values, e.g. {"Body.Machine": true}.' };
   const keys = Object.keys(raw);
   if (!keys.length) return { error: 'overrides is empty: leave it out, or name at least one key.' };
-  if (keys.length > PLAYTESTS_SCRIPTED_OVERRIDES_MAX_KEYS) return { error: `overrides sets ${keys.length} keys; at most ${PLAYTESTS_SCRIPTED_OVERRIDES_MAX_KEYS}.` };
   if (typeof module !== 'string' || !module.trim()) return { error: 'overrides needs overrides_module: the settings ModuleScript, as a repo path (src/Shared/Settings) or a DataModel path (ReplicatedStorage.Shared.Settings).' };
   /** @type {Override[]} */
   const overrides = [];
