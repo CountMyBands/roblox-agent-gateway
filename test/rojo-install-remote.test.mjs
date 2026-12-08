@@ -163,7 +163,7 @@ test('a machine paired by code: the plugin crosses the device link in pieces and
   fs.writeFileSync(path.join(pluginsDir, 'RojoMultiplex.rbxm'), 'old');
   fs.writeFileSync(path.join(pluginsDir, 'Mine.rbxmx'), 'mine');
   const secrets = new MemorySecretStore();
-  await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ hubUrl: 'http://hub.invalid:1', machine: 'imac', token: 'x'.repeat(64) }));
+  await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ hubUrl: 'http://127.0.0.1:1', machine: 'imac', token: 'x'.repeat(64) }));
   /** @type {FakeHubSocket|null} */
   let hub = null;
   const lines = [];
