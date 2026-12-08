@@ -20,7 +20,7 @@
     --muted: #8b8c90;
     --faint: #6b6c70;
     --accent: #34d399;
-    --bad: #f07a6a;
+    --critical: #ff6a3d;
     --radius: 8px;
     --radius-sm: 6px;
     --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
@@ -54,7 +54,7 @@
   }
   input::placeholder { color: var(--faint); }
   input:focus { outline: none; border-color: var(--muted); }
-  input.bad { border-color: var(--bad); }
+  input.bad { border-color: var(--critical); }
   input:disabled { opacity: 0.6; }
   .mono { font-family: var(--mono); font-size: 13px; }
   #code { height: 44px; font-family: var(--mono); font-size: 22px; letter-spacing: 0.35em; text-align: center; }
@@ -62,7 +62,7 @@
   .line { min-height: 20px; display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--muted); }
   .line .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; display: none; }
   .line.bad { color: var(--ink-2); }
-  .line.bad .dot { display: block; background: var(--bad); }
+  .line.bad .dot { display: block; background: var(--critical); }
   .line.ok .dot { display: block; background: var(--accent); }
   .line .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
