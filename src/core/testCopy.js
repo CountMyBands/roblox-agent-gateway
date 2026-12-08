@@ -18,6 +18,7 @@ import { TEST_COPIES_PURPOSE_MAX_CHARS } from '../constants/testCopies.js';
  * @property {string|null} purpose what it is for: the agent's purpose/label, else the call's intent; null if neither was given
  * @property {'test'|'reference'} [kind] 'reference' for a copy of a place file that isn't its project's (TEST_COPIES_REFERENCE_COPIES)
  * @property {string|null} [reference] a reference copy's name, from its place file
+ * @property {string} [run]        the run_playtest run it is for (its id), when a run opened it
  * @property {string} openedAt     ISO time
  * @property {string} lastUsedAt   ISO time of the last call on it (TEST_COPIES_TOUCH_ON_EVERY_CALL)
  */

@@ -311,9 +311,21 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
         health: health?.windowOf(s.target_studio_id) ?? null,
       };
     });
+    // One run_playtest run spread over several copies (Copies per run): each says which part it is, in the order they
+    // opened ("Part 1 of 2"), so two copies with one title on two machines read as one run, not as a duplicate.
+    /** @type {Map<string, typeof copies>} */
+    const runs = new Map();
+    for (const c of copies) if (c.run && c.kind !== 'reference') runs.set(c.run, [...(runs.get(c.run) ?? []), c]);
+    const runPartOf = (/** @type {(typeof copies)[number]} */ c) => {
+      const parts = c.run ? runs.get(c.run) : null;
+      if (!parts || parts.length < 2) return null;
+      const ordered = [...parts].sort((a, b) => a.openedAt.localeCompare(b.openedAt));
+      return { index: ordered.indexOf(c) + 1, of: ordered.length };
+    };
     const allCopies = copies.map((c) => {
       const playSessions = c.target ? sessionsByParent.get(c.target) : null;
-      return playSessions?.length ? { ...c, playSessions } : c;
+      const runPart = runPartOf(c);
+      return { ...c, ...(playSessions?.length ? { playSessions } : {}), ...(runPart ? { runPart } : {}) };
     });
     // Reference copies (TEST_COPIES_REFERENCE_COPIES) are Studio windows on the map, never test copies.
     const enrichedCopies = allCopies.filter((c) => c.kind !== 'reference');

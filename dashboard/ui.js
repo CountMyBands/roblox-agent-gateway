@@ -455,7 +455,7 @@ export function segmented(options, current, onPick, { label = '', cls = '', tabs
 export const META_ICONS = /** @type {const} */ ({
   age: 'clock', pid: 'chip', placeId: 'pin', game: 'game', machine: 'monitor', laptop: 'laptop', account: 'user',
   reach: 'link', hub: 'hub', folder: 'folder', branch: 'branch', closes: 'timer', back: 'back', stopped: 'stop', askedBy: 'chat',
-  window: 'studio', copy: 'flask',
+  window: 'studio', copy: 'flask', run: 'copy',
 });
 
 /**

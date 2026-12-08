@@ -794,6 +794,8 @@ export function createFeature(ctx) {
         ...(PLAYTESTS_SCRIPTED_OPEN_CHAIN_UNTIL_LAUNCHED ? { onLaunched: launched } : {}),
         makeRoom: (machine) => makeRoom(machine),
         ...(weight > 1 ? { weight } : {}),
+        // The copies one run spreads over (Copies per run) read as parts of it on Devices.
+        ...(callCtx.runId ? { run: callCtx.runId } : {}),
       };
       const reply = await need('testCopies').copies.open(
         { project: project.id, purpose, wait_seconds: PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, ...(machine ? { machine } : {}) },

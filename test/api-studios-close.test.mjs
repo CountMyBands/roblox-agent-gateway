@@ -54,3 +54,17 @@ test('a bad target is a 400, and a paired device may not close windows', async (
   assert.ok([401, 403].includes(device.status), `a device gets ${device.status}`);
   assert.equal(host.stops.length, 0);
 });
+
+test('GET /devices-map: the copies of one run_playtest run over several copies say which part each is, in the order they opened (the user 2026-12-08: "why is this duped")', async (t) => {
+  const { m } = await gatewayWithUsersWindow(t);
+  const copies = m.gw.features.testCopies.copies;
+  const at = (s) => new Date(NOW + s * 1000).toISOString();
+  const copy = (target, run, s) => ({ target, machine: 'win', file: `C:/copies/${target}.rbxl`, purpose: 'Prove dash', kind: 'test', openedAt: at(s), lastUsedAt: at(s), state: 'open', ...(run ? { run } : {}) });
+  copies.list = () => [copy('win:b', 'run_1', 2), copy('win:a', 'run_1', 1), copy('win:solo', 'run_2', 3), copy('win:own', null, 4)];
+  copies.beingMade = () => [{ ...copy('', 'run_1', 5), state: 'starting', file: '' }];
+  const map = await m.api('GET', '/devices-map');
+  const parts = map.body.testCopies.map((c) => [c.target, c.runPart ?? null]);
+  assert.deepEqual(parts, [
+    ['win:b', { index: 2, of: 3 }], ['win:a', { index: 1, of: 3 }], ['win:solo', null], ['win:own', null], ['', { index: 3, of: 3 }],
+  ], 'a run alone in its copy, or a copy of no run, says nothing');
+});

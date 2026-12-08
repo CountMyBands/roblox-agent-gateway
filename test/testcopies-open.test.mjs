@@ -473,6 +473,22 @@ test('a copy still being made (no file yet) is listed by beingMade with its purp
   assert.deepEqual(s.tc.copies.beingMade(), [], 'gone once it has a file');
 });
 
+test("a run_playtest copy carries its run's id (Room.run) while being made and once open, so Devices shows the copies of one run as its parts (the user 2026-12-08: \"why is this duped\")", async () => {
+  let release = () => {};
+  const gate = new Promise((r) => { release = r; });
+  const roblox = fakeRoblox();
+  const s = await setup({ deps: { fetch: async (url, init) => { if (String(url).startsWith('https://cdn.test/')) await gate; return roblox.fetch(url, init); } } });
+  const opening = s.tc.copies.open({ project: 'harbor', purpose: 'Prove dash' }, { room: { run: 'run_abc' } });
+  for (let i = 0; i < 200 && !s.tc.copies.beingMade().length; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(s.tc.copies.beingMade()[0]?.run, 'run_abc', 'being made');
+  release();
+  await opening;
+  assert.equal(s.tc.copies.list()[0]?.run, 'run_abc', 'open');
+  const plain = await s.open({ project: 'harbor', purpose: 'not a run' });
+  assert.equal(plain.ok, true);
+  assert.equal(s.tc.copies.list().find((c) => c.purpose === 'not a run')?.run, undefined, "open_test_copy's own copies have none");
+});
+
 test("a multi-client test's server and clients take room as copies (TEST_COPIES_COUNT_PLAY_PROCESSES); its copy finds and ends them, and closing the copy ends them first (STUDIO_CLOSE_ENDS_PLAY_CHILDREN)", async () => {
   const s = await setup(CAP(4));
   const host = s.hosts.get('agent');

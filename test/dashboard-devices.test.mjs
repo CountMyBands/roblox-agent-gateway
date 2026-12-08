@@ -90,7 +90,7 @@ test('a window in Play shows a still grey play mark (Alex 2026-12-07: "add a pla
   assert.deepEqual(D.playInfo({ playMode: 'Play' }), { tip: 'In Play' }, 'the mode the gateway last saw');
   const js = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf8');
   assert.match(js, /const playMark = play \? h\('span', \{ class: 'st ic play'/, 'a status symbol on the right (Alex 2026-12-07: "as a status symbol on the right")');
-  assert.equal((js.match(/rightMarks\(r\.studio, r\.status\)/g) ?? []).length, 2, 'the same marks on the map row and in the side panel');
+  assert.equal((js.match(/rightMarks\(r\.studio, r\.status\)/g) ?? []).length, 3, "the same marks on the map row, the machine panel's list and a copy panel's Same run list");
   assert.doesNotMatch(js, /\? h\('span', \{ class: 'ic play'/, 'the row keeps its own icon on the left');
   assert.doesNotMatch(js, /ic play[^\n]*animation/, 'no animation');
 });
@@ -311,6 +311,25 @@ test("a Studio window's panel (Alex): state, PID, uptime, machine, place and its
   assert.equal(D.studioFacts(map, 'win:gone', { now: NOW }), null, 'a closed window has no panel');
 
   assert.deepEqual([40, 12 * 60, 2 * 3600, 2 * 3600 + 14 * 60, 3 * 86400 + 4 * 3600, null].map(D.uptimeText), ['40 s', '12 min', '2 h', '2 h 14 min', '3 d 4 h', null]);
+});
+
+test('one run over two copies on two machines (the user 2026-12-08: "why is this duped"): each row says "Part N of 2" after its game, the panel lists the other', () => {
+  const map = sampleMap();
+  const alley = map.testCopies.find((c) => c.target === 'agent:alley');
+  Object.assign(alley, { run: 'run_1', runPart: { index: 1, of: 2 } });
+  map.studios.push({ id: 'win:alley2', machine: 'win', name: 'Alley combat loop', status: 'connected', inUse: false, testCopy: true });
+  map.testCopies.push({ target: 'win:alley2', machine: 'win', purpose: 'Alley combat loop', state: 'open', placeId: '4417301', run: 'run_1', runPart: { index: 2, of: 2 } });
+  map.machines.find((m) => m.id === 'win').projects[0].testCopies.push({ target: 'win:alley2', purpose: 'Alley combat loop', state: 'open' });
+  const rows = D.buildModel(map, NOW).columns.flatMap((c) => c.groups.flatMap((g) => g.rows)).filter((r) => r.kind === 'copy');
+  const one = rows.find((r) => r.target === 'agent:alley');
+  const two = rows.find((r) => r.target === 'win:alley2');
+  assert.equal(one.from, 'Hollow Game · Part 1 of 2');
+  assert.equal(two.from, 'Hollow Game · Part 2 of 2');
+  assert.equal(rows.find((r) => r.target === 'agent:wave3').from.includes('Part'), false, 'a copy alone in no run: its game only');
+  assert.equal(D.runPartText({ runPart: { index: 1, of: 1 } }), null, 'a run with one copy left says nothing');
+  const src = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf-8');
+  assert.match(src, /runPart \? \{ kind: 'run', text: runPart, label: 'Run' \}/, 'the panel says which part');
+  assert.match(src, /h\('h3', null, 'Same run'\)/, "and lists the run's other copies");
 });
 
 test("GET /api/studio-process: a window's PID and how long it has run, from its machine's Studio processes", async (t) => {

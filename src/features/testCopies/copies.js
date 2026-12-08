@@ -86,7 +86,7 @@ import { AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../../constants/ag
  * @property {(machine: string) => Promise<unknown>|void} [makeRoom]  close a copy nobody is using on a full machine while someone waits (run_playtest's warm copies)
  *
  * @typedef {import('../../core/testCopy.js').TestCopy & {state: 'built'|'starting'|'open'}} ListedCopy
- * @typedef {{machine: string, file: string, target: string|null, pid: number|null, placeId: string|null, project: string|null, purpose: string|null, openedAt: string, opened: boolean, kind?: 'test'|'reference', reference?: string|null, scripted?: boolean}} CopyRecord
+ * @typedef {{machine: string, file: string, target: string|null, pid: number|null, placeId: string|null, project: string|null, purpose: string|null, openedAt: string, opened: boolean, kind?: 'test'|'reference', reference?: string|null, scripted?: boolean, run?: string}} CopyRecord
  *
  * @typedef {object} Room  how a caller inside the gateway waits for room (run_playtest); open_test_copy uses the defaults
  * @property {number} [waitMs]  how long to wait (default TEST_COPIES_ROOM_WAIT_MS; Infinity: until room frees)
@@ -95,6 +95,7 @@ import { AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../../constants/ag
  * @property {() => void} [onClaimed]  room was found: the copy is being made
  * @property {() => void} [onLaunched]  the copy's Studio was launched (or nothing was): what is left is the wait for its connection
  * @property {(machine: string) => Promise<unknown>|void} [makeRoom]  close a copy nobody is using on that full machine (run_playtest's warm copies)
+ * @property {string} [run]  the run_playtest run it is for (its id), so the copies one run spreads over read as parts of it
  * @property {number} [weight]  Studios the copy runs at once on its machine (a multi-client test's copy, server and players:
  *   clients + 1); it waits until that many fit, and holds them until reserve(target, 0) or it closes
  */
@@ -446,7 +447,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   // couple of minutes, and a check that only counted Studio processes let
   // every agent asking in that time through (11 copies on a 4-copy budget,
   // 2026-12-04). Picks run one at a time, so two can't take the last slot.
-  /** @type {Set<{machine: string, file: string|null, extra?: number, scripted?: boolean, purpose?: string|null, project?: string, placeId?: string, openedAt?: string}>} copies picked but not yet launched; file once delivered; extra: its server and players to come (Room.weight - 1); scripted: run_playtest's; purpose, project, placeId, openedAt: what beingMade lists */
+  /** @type {Set<{machine: string, file: string|null, extra?: number, scripted?: boolean, purpose?: string|null, project?: string, placeId?: string, openedAt?: string, run?: string}>} copies picked but not yet launched; file once delivered; extra: its server and players to come (Room.weight - 1); scripted: run_playtest's; purpose, project, placeId, openedAt: what beingMade lists */
   const starting = new Set();
   /** @type {Map<string, {machine: string, extra: number}>} open copies holding room for the server and players their test will start (Room.weight) */
   const reserved = new Map();
@@ -699,9 +700,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       callCtx.room?.onClaimed?.();
       const { slot } = picked;
       // What it is for, so Devices lists it while it is still being made (beingMade): "N of M" counts it from here.
-      Object.assign(slot, { purpose, project: project.name, openedAt: new Date(now()).toISOString() });
+      Object.assign(slot, { purpose, project: project.name, openedAt: new Date(now()).toISOString(), ...(callCtx.room?.run ? { run: callCtx.room.run } : {}) });
       try {
-        const made = await make({ args, purpose, hub, project, machine: picked.machine, reach: picked.reach, slot, waited: picked.waited, onLaunched: callCtx.room?.onLaunched, scripted: Boolean(callCtx.room) });
+        const made = await make({ args, purpose, hub, project, machine: picked.machine, reach: picked.reach, slot, waited: picked.waited, onLaunched: callCtx.room?.onLaunched, scripted: Boolean(callCtx.room), run: callCtx.room?.run });
         // Its server and players keep their room once the copy is open (reserve), with no moment between where a pick could take it.
         const target = made?.opened?.target_studio_id;
         if (slot.extra && typeof target === 'string' && target) reserve(target, slot.extra);
@@ -716,10 +717,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
 
   /**
    * Builds, delivers and (unless open: false) opens the copy on the chosen machine.
-   * @param {{args: Record<string, *>, purpose: string|null, hub: string, project: Project, machine: string, reach: Reach, slot: {machine: string, file: string|null}|null, waited: number, onLaunched?: () => void, scripted?: boolean}} o
+   * @param {{args: Record<string, *>, purpose: string|null, hub: string, project: Project, machine: string, reach: Reach, slot: {machine: string, file: string|null}|null, waited: number, onLaunched?: () => void, scripted?: boolean, run?: string}} o
    *   scripted: run_playtest's copy (it came with a room), which run_playtest counts in its own slots (openCount others)
    */
-  async function make({ args, purpose, hub, project, machine, reach, slot, waited, onLaunched, scripted = false }) {
+  async function make({ args, purpose, hub, project, machine, reach, slot, waited, onLaunched, scripted = false, run }) {
 
     /** @type {string|null} */
     let placeFile = null;
@@ -795,7 +796,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     const bytes = (await fs.promises.stat(copy.file)).size;
     activity.event({ type: 'test-copy', machine, message: `${reference ? `Reference copy for ${project.name}` : project.name}${git ? ` at ${git.commit}` : ''} on ${placeFile ? baseName(placeFile) : `place ${placeId}`} -> ${machine}:${file}${purpose ? ` (${purpose})` : ''}` });
     /** @type {CopyRecord} */
-    const record = { machine, file, target: null, pid: null, placeId: placeId ? String(placeId) : null, project: project.name, purpose, openedAt: new Date(started).toISOString(), opened: args.open !== false, kind: reference ? 'reference' : 'test', reference, ...(scripted ? { scripted: true } : {}) };
+    const record = { machine, file, target: null, pid: null, placeId: placeId ? String(placeId) : null, project: project.name, purpose, openedAt: new Date(started).toISOString(), opened: args.open !== false, kind: reference ? 'reference' : 'test', reference, ...(scripted ? { scripted: true } : {}), ...(run ? { run } : {}) };
     registry.set(keyOf(machine, file), record);
     saveRegistry();
 
@@ -1184,7 +1185,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         placeId: r.placeId ?? undefined, project: r.project ?? undefined, purpose: r.purpose,
         kind: r.kind === 'reference' ? 'reference' : 'test', ...(r.kind === 'reference' ? { reference: r.reference ?? null } : {}),
         openedAt: r.openedAt, lastUsedAt: used ? new Date(used).toISOString() : r.openedAt,
-        state,
+        state, ...(r.run ? { run: r.run } : {}),
       });
     }
     if (changed) saveRegistry();
@@ -1199,7 +1200,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    */
   const beingMade = () => [...starting].filter((s) => !s.file).map((s) => {
     const at = s.openedAt ?? new Date(now()).toISOString();
-    return { target: '', machine: s.machine, file: '', placeId: s.placeId, project: s.project, purpose: s.purpose ?? null, kind: /** @type {const} */ ('test'), openedAt: at, lastUsedAt: at, state: /** @type {const} */ ('starting') };
+    return { target: '', machine: s.machine, file: '', placeId: s.placeId, project: s.project, purpose: s.purpose ?? null, kind: /** @type {const} */ ('test'), openedAt: at, lastUsedAt: at, state: /** @type {const} */ ('starting'), ...(s.run ? { run: s.run } : {}) };
   });
 
   /** One copy by its window, or null. @param {string} targetStudioId */

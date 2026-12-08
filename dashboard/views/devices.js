@@ -262,6 +262,14 @@ export function copyId(c, machine = '', idx = 0) {
   return `copy:${m}:${c?.purpose ?? ''}:${idx}`;
 }
 
+/**
+ * Which part of its run a copy is, when one run_playtest run spread over several copies (the API's runPart): "Part 1 of
+ * 2", on its row's second line and its panel, so copies with one title on two machines read as one run (the user
+ * 2026-12-08: "why is this duped"). null for a copy alone in its run, or not a run's.
+ * @param {*} c @returns {string|null}
+ */
+export const runPartText = (c) => (c?.runPart && c.runPart.of > 1 ? `Part ${c.runPart.index} of ${c.runPart.of}` : null);
+
 /** Find a test copy in map.testCopies by either its Studio target or its synthetic copyId. */
 function findCopy(map, id) {
   if (!id) return null;
@@ -486,7 +494,9 @@ export function buildModel(map, now = Date.now()) {
           // A group keyed by a place id has the server's name for that place; one keyed by a name is only the agent's
           // label (a copy of another file can carry it): no game line rather than a wrong one.
           const game = c.game ?? (/^\d+$/.test(String(g.key ?? '')) ? gameNameFrom(g.name) : null);
-          testCopies.rows.push({ ...c, nested: false, solo: false, from: game, fromWhere: game ? `${game}${where}` : null });
+          // A run's part follows the game ("Hollow Game · Part 1 of 2").
+          const from = [game, runPartText(c.copy)].filter(Boolean).join(' · ') || null;
+          testCopies.rows.push({ ...c, nested: false, solo: false, from, fromWhere: game ? `${game}${where}` : null });
         }
         testCopies.active ||= copies.some((x) => x.status?.tone === 'use');
       }
@@ -1775,6 +1785,16 @@ export async function mount(ctx) {
     const pid = sel.proc?.pid ?? s?.pid ?? c?.pid ?? null;
     const opened = Date.parse(c?.openedAt ?? s?.openedAt ?? '');
     const up = uptimeText(Number.isFinite(opened) ? (Date.now() - opened) / 1000 : null);
+    // One run over several copies: which part this is, and the run's other copies as links to their panels.
+    const runPart = runPartText(c);
+    /** @type {Map<string, *>} */
+    const sameRun = new Map();
+    if (runPart) {
+      for (const r of model.columns.flatMap((col) => col.groups.flatMap((g) => g.rows))) {
+        if (r.kind === 'copy' && r.id !== sel.id && r.copy?.run === c.run && runPartText(r.copy)) sameRun.set(r.id, r);
+      }
+    }
+    const runRows = [...sameRun.values()].sort((a, b) => a.copy.runPart.index - b.copy.runPart.index);
     const droppedRojo = studioId ? (data?.rojo ?? []).find((r) => r.syncDown?.studioId === studioId) ?? null : null;
     const syncedRojo = studioId ? (data?.rojo ?? []).find((r) => (r.syncing?.target_studio_id ?? r.holder?.studioId ?? r.holder?.target_studio_id) === studioId) ?? null : null;
     const agentInfo = studioId ? latestAgentFor(activityEntries, { studioId }) : null;
@@ -1856,6 +1876,7 @@ export async function mount(ctx) {
       { kind: machineKind(mId), text: machineLabel, label: 'Machine', onclick: () => selectThing('machine', mId, { prev: { kind: sel.kind, id: sel.id } }) },
       stateText ? { ic: stateIc ?? undefined, text: stateText, tone: status.tone === 'crit' ? 'crit' : status.tone === 'warn' ? 'warn' : null } : null,
       sessionNote ? { ic: 'play', text: `Playtest ${sessionNote.summary}` } : null,
+      runPart ? { kind: 'run', text: runPart, label: 'Run' } : null,
       // The R in the facts' grey, drawn like Settings' Rojo icon (Rojo red stays on the map's Syncing pill). A dropped
       // sync (the lease is kept while the gateway reconnects it) is never shown as if it syncs.
       syncedRojo ? {
@@ -1915,6 +1936,18 @@ export async function mount(ctx) {
               onclick: () => void reconnectSync(droppedRojo.project, studioId),
             }, sel.busy === 'reconnect' ? 'Reconnecting…' : 'Reconnect'));
         })() : null,
+        // The run's other copies (its parts on other machines or this one), each a link to its panel.
+        runRows.length ? h('div', { class: 'dv-psec-group dv-same-run' },
+          h('div', { class: 'dv-psec' }, h('h3', null, 'Same run')),
+          h('ul', { class: 'dv-open' }, runRows.map((r) => {
+            const where = machineName((data?.machines ?? []).find((x) => x.id === r.copy.machine)?.label, r.copy.machine);
+            return h('li', null, h('button', {
+              class: 'dv-open-b two',
+              onclick: () => selectThing('copy', r.id, { prev: { kind: sel.kind, id: sel.id } }),
+            }, icon('flask'),
+            h('span', { class: 'nm2' }, h('span', { class: 'nm' }, where), h('span', { class: 'from' }, runPartText(r.copy))),
+            h('span', { class: 'r' }, rightMarks(r.studio, r.status))));
+          }))) : null,
         // A signed-out machine says so once, on its own card and panel; here only its buttons wait (their tooltips say why).
         // The last-action card (below the header and buttons); none when no tool call has been here. It never names who
         // made the call (the user 2026-12-07: nothing tells apart what an agent did from what a person did).
