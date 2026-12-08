@@ -197,8 +197,16 @@ async function buildWindows() {
     await run("npx install-electron", [], { cwd: src, prefix: p, shell: true })
       .catch(() => run("npx install-electron", [], { cwd: src, prefix: p, shell: true, env: cleanEnv({ ELECTRON_MIRROR: "https://npmmirror.com/mirrors/electron/" }) }));
   }
-  // Stock Rojo, pinned (scripts/fetch-rojo.mjs): someone whose hub is installed from a release needs no Rojo of their own.
-  await fetchRojo({ platform: "windows-x86_64", out: path.join(src, "bin", "rojo"), cache: path.join(WORK, "rojo"), log: (l) => console.log(`${p} ${l}`) });
+  // Rojo comes with the app, so a hub installed from a release needs none of its own: the same rojo.exe this hub
+  // runs (npm run prepare:rojo, the rojo-multiplex build) when there is one, else stock Rojo, pinned (scripts/fetch-rojo.mjs).
+  const ownRojo = path.join(ROOT, "bin", "rojo", "rojo.exe");
+  if (fs.existsSync(ownRojo)) {
+    fs.mkdirSync(path.join(src, "bin", "rojo"), { recursive: true });
+    fs.copyFileSync(ownRojo, path.join(src, "bin", "rojo", "rojo.exe"));
+    console.log(`${p} [rojo] the hub's own ${ownRojo}`);
+  } else {
+    await fetchRojo({ platform: "windows-x86_64", out: path.join(src, "bin", "rojo"), cache: path.join(WORK, "rojo"), log: (l) => console.log(`${p} ${l}`) });
+  }
   const flags = [`-c.extraMetadata.version=${V}`, `-c.extraMetadata.buildCommit=${sha}`, "-c.extraMetadata.buildDirty=false", "-c.electronDist=node_modules/electron/dist"];
   await run(`npx electron-builder --win dir --x64 --publish never ${flags.map((f) => `"${f}"`).join(" ")}`, [], { cwd: src, prefix: p, shell: true });
   const unpacked = path.join(src, "dist", "win-unpacked");

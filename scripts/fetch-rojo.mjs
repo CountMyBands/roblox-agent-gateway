@@ -1,6 +1,7 @@
 // Stock Rojo for the app to bundle (bin/rojo/rojo or rojo.exe), from Rojo's own
 // GitHub release, pinned by version and checked by sha256. Release builds use
-// it (scripts/release.mjs for Windows, scripts/release-build-mac.sh on the Mac),
+// it (scripts/release-build-mac.sh on the Mac; scripts/release.mjs for Windows
+// when the hub has no rojo-multiplex build of its own in bin/rojo),
 // and npm run prepare:rojo falls back to it with no rojo-multiplex checkout,
 // so a hub or a Mac that hosts projects needs no Rojo installed.
 //
@@ -20,6 +21,8 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 export const ROJO_VERSION = '7.7.1';
+/** How long the download may take, start to end: a stalled one must not hold a release (and the hub's update hold) for ever. */
+export const ROJO_FETCH_TIMEOUT_MS = 60_000;
 /** sha256 of rojo-<version>-<platform>.zip. */
 export const ROJO_ZIPS = Object.freeze({
   'macos-aarch64': 'a702659940f6ca061a62df34aa0002ff024aa264efb859007ba890e9524753a4',
@@ -73,9 +76,9 @@ const sha256 = (/** @type {Buffer} */ bytes) => createHash('sha256').update(byte
 /**
  * Puts Rojo for `platform` in `out` and answers its path. A cached zip is used
  * when its sha256 still matches; a download that does not match is refused.
- * @param {{platform?: string|null, out: string, cache?: string|null, fetch?: typeof globalThis.fetch, log?: (line: string) => void}} o
+ * @param {{platform?: string|null, out: string, cache?: string|null, fetch?: typeof globalThis.fetch, log?: (line: string) => void, timeoutMs?: number}} o
  */
-export async function fetchRojo({ platform = rojoPlatform(), out, cache = null, fetch = globalThis.fetch, log = console.log }) {
+export async function fetchRojo({ platform = rojoPlatform(), out, cache = null, fetch = globalThis.fetch, log = console.log, timeoutMs = ROJO_FETCH_TIMEOUT_MS }) {
   if (!platform || !ROJO_ZIPS[/** @type {keyof typeof ROJO_ZIPS} */ (platform)]) throw new Error(`no pinned Rojo for ${platform ?? `${process.platform}-${process.arch}`}`);
   const want = ROJO_ZIPS[/** @type {keyof typeof ROJO_ZIPS} */ (platform)];
   const zipName = `rojo-${ROJO_VERSION}-${platform}.zip`;
@@ -84,9 +87,16 @@ export async function fetchRojo({ platform = rojoPlatform(), out, cache = null, 
   if (!zip || sha256(zip) !== want) {
     const url = `https://github.com/rojo-rbx/rojo/releases/download/v${ROJO_VERSION}/${zipName}`;
     log(`[rojo] downloading ${url}`);
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
-    zip = Buffer.from(await res.arrayBuffer());
+    // One signal for the request and the body, so a download that stalls part way also stops.
+    const signal = AbortSignal.timeout(timeoutMs);
+    try {
+      const res = await fetch(url, { signal });
+      if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+      zip = Buffer.from(await res.arrayBuffer());
+    } catch (e) {
+      if (signal.aborted) throw new Error(`${url}: no answer within ${Math.round(timeoutMs / 1000)} s`);
+      throw e;
+    }
     if (sha256(zip) !== want) throw new Error(`${zipName} does not match its pinned sha256; not used`);
     if (cached) { fs.mkdirSync(cache, { recursive: true }); fs.writeFileSync(cached, zip); }
   }
