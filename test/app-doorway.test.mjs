@@ -325,14 +325,53 @@ test('control: no node, no doorway (and it says how to fix it); turned off, noth
   assert.equal(started.length, 0);
 });
 
-test('control: a doorway that never answers leaves the app without one, and the old state file is put back', async () => {
+test('control: a doorway that never answers and is gone leaves the app without one, and the old state file is put back', async () => {
   const dataDir = tmpDir();
   const ports = await testPorts();
-  const control = createDoorwayControl({ dataDir, ports, spawn: () => ({ pid: 1, on() {}, unref() {} }), findNode: () => '/fake/node', timing: { ...TIMING, startWaitMs: 200 } });
+  const lines = [];
+  const control = createDoorwayControl({ dataDir, ports, spawn: () => ({ pid: 4242, on() {}, unref() {} }), findNode: () => '/fake/node', timing: { ...TIMING, startWaitMs: 200 }, isAlive: () => false, log: (l) => lines.push(l) });
   fs.mkdirSync(path.join(dataDir, 'doorway'), { recursive: true });
   fs.writeFileSync(control.statePath, '{"token":"old"}');
   assert.equal(await control.ensure(), false);
   assert.equal(fs.readFileSync(control.statePath, 'utf8'), '{"token":"old"}');
+  assert.ok(lines.some((l) => /^Doorway did not start/.test(l)));
+});
+
+test('control: a doorway still starting after the wait keeps its own token in doorway.json, so the next stop works (2026-12-08 14:10Z outage)', async () => {
+  const dataDir = tmpDir();
+  const ports = await testPorts();
+  const lines = [];
+  const control = createDoorwayControl({ dataDir, ports, spawn: () => ({ pid: 4242, on() {}, unref() {} }), findNode: () => '/fake/node', timing: { ...TIMING, startWaitMs: 200 }, isAlive: (pid) => pid === 4242, log: (l) => lines.push(l) });
+  fs.mkdirSync(path.join(dataDir, 'doorway'), { recursive: true });
+  fs.writeFileSync(control.statePath, '{"token":"old"}');
+  assert.equal(await control.ensure(), false, 'not answering yet: the app runs without it for now');
+  const token = JSON.parse(fs.readFileSync(control.statePath, 'utf8')).token;
+  assert.notEqual(token, 'old', 'the late doorway answers only this token');
+  assert.match(token, /^[0-9a-f]+$/);
+  assert.ok(lines.some((l) => /pid 4242\) has not answered within 0 s; it is still running, so doorway.json keeps its token/.test(l)), lines.join('\n'));
+});
+
+test('control: a refused stop is logged with its reason, and the old doorway stays', async () => {
+  const lines = [];
+  const asked = [];
+  const fetch = async (url, init = {}) => {
+    asked.push(`${init.method ?? 'GET'} ${new URL(url).pathname}`);
+    if (url.endsWith('/__doorway/stop')) return { ok: false, status: 401, json: async () => ({}) };
+    return { ok: true, status: 200, json: async () => ({ doorway: true, version: 'older', pid: 7436, routes: [] }) };
+  };
+  const dataDir = tmpDir();
+  const control = createDoorwayControl({ dataDir, ports: FAKE_PORTS, spawn: () => { throw new Error('must not start a second doorway'); }, fetch, findNode: () => '/fake/node', timing: TIMING, log: (l) => lines.push(l) });
+  fs.mkdirSync(path.join(dataDir, 'doorway'), { recursive: true });
+  fs.writeFileSync(control.statePath, '{"token":"stale"}');
+  assert.equal(await control.ensure(), false);
+  assert.ok(asked.includes('POST /__doorway/stop'));
+  assert.ok(lines.some((l) => /^The doorway refused to stop \(HTTP 401\): the token in .*doorway\.json is not the running doorway's\.$/.test(l)), lines.join('\n'));
+  assert.ok(lines.some((l) => /The old doorway would not stop/.test(l)));
+
+  const none = [];
+  const noToken = createDoorwayControl({ dataDir: tmpDir(), ports: FAKE_PORTS, spawn: () => ({}), fetch, findNode: () => '/fake/node', timing: TIMING, log: (l) => none.push(l) });
+  assert.equal(await noToken.stop(), false);
+  assert.ok(none.some((l) => /holds no token/.test(l)));
 });
 
 // ------------------------------------------------------------ the v3 gateway behind it
