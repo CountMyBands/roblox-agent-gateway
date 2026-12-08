@@ -279,33 +279,21 @@ test('control: starts a doorway from a copy in the data folder on plain node, wi
   }
 });
 
-test("control at the cut-over: v2's doorway on the public ports is stopped with v2's own token, then v3's starts (parity N4)", async () => {
-  const dataDir = tmpDir();
-  const v2Dir = tmpDir();
+test("control: another gateway's doorway on the public ports is never moved without its token, and the app says so", async () => {
   const ports = await testPorts();
-  // v2's doorway: outlives v2's app, holds the public port, answers only the token in v2's doorway.json.
-  const v2 = createDoorway({ routes: [{ name: 'gateway', listenPort: ports.public, upstreamPort: ports.gateway, gated: true }], token: 'v2-token', version: 'v2-doorway', log: () => {}, ...FAST, onStopped: () => {} });
-  await v2.listen();
-  const v2State = path.join(v2Dir, 'doorway', 'doorway.json');
-  fs.mkdirSync(path.dirname(v2State), { recursive: true });
-  fs.writeFileSync(v2State, JSON.stringify({ routes: [], token: 'v2-token' }));
+  // Another doorway holds the public port and answers only its own token.
+  const other = createDoorway({ routes: [{ name: 'gateway', listenPort: ports.public, upstreamPort: ports.gateway, gated: true }], token: 'other-token', version: 'other-doorway', log: () => {}, ...FAST, onStopped: () => {} });
+  await other.listen();
   const { spawn, started } = inProcessSpawn();
   const lines = [];
   try {
-    // Without v2's token the old doorway can't be moved, and the app says so (the bug the probe found).
     const blind = createDoorwayControl({ dataDir: tmpDir(), ports, spawn, findNode: () => '/fake/node', log: (l) => lines.push(l), timing: TIMING });
     assert.equal(await blind.ensure(), false);
     assert.ok(lines.some((l) => /would not stop/.test(l)));
-    assert.equal((await blind.health())?.version, 'v2-doorway', 'a wrong or missing token changes nothing');
-
-    const control = createDoorwayControl({ dataDir, ports, spawn, findNode: () => '/fake/node', log: (l) => lines.push(l), timing: TIMING, otherStateFiles: [v2State, path.join(tmpDir(), 'missing.json')] });
-    assert.equal(await control.ensure(), true);
-    assert.equal(started.length, 1);
-    assert.notEqual((await control.health())?.version, 'v2-doorway', "v3's doorway holds the port now");
-    // Rollback direction: v3's own token stops v3's doorway (v2's app then starts its own).
-    assert.equal(await control.stop(), true);
+    assert.equal((await blind.health())?.version, 'other-doorway', 'a wrong or missing token changes nothing');
+    assert.equal(started.length, 0);
   } finally {
-    await v2.stop('test over');
+    await other.stop('test over');
     for (const s of started) await s.doorway.stop('test over');
   }
 });

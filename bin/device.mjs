@@ -7,12 +7,12 @@
 //
 //   node bin/device.mjs --hub <http://hub:port> [--code <123456>] [--data <folder>] [--studio-mcp <command>] [--agent-port <n>]
 //
-// --hub   the hub's device port (bin/dev.mjs prints it; DEVICES_V3_DEV_PORT until the cut-over)
+// --hub   the hub's device port (bin/dev.mjs prints it)
 // --code  the code from the hub's Add a machine > Code window (pairs first)
 // --studio-mcp  this machine's StudioMCP; default: the one Studio installs
 //         (MACHINES_SSH_REMOTE_MAC on a Mac, %LOCALAPPDATA%\Roblox\mcp.bat on Windows)
 // --agent-port  where agents on this machine connect (http://127.0.0.1:<n>/mcp);
-//         default DEVICES_AGENT_MCP_V3_DEV_PORT (5761) until the cut-over
+//         default DEVICES_AGENT_MCP_PORT
 //
 // The pairing (with its token) is kept only in the secret store
 // (SECRETS_STORE). Outside the desktop app the OS keychain cannot be used, so

@@ -238,25 +238,6 @@ export const KEYS_GATEWAY_SECRETS = Object.freeze([
 ]);
 
 /**
- * The retired Generic Open Cloud slot's stored use id: a key still marked with it (accounts.json) loses the mark on load, and nothing
- * takes its place: empty slots refuse (ACCOUNTS_KEYS_PICK_ORDER) and open_cloud_invoke always goes through Studio's sign-in.
- *
- * Why: the user (2026-12-06): "Remove the Generic Open Cloud slot"; a key never lands in a slot by itself any more (the first key, or v2's
- * general key, used to fill it).
- * v2: none
- * Applies to: Keys, open_cloud_invoke
- */
-export const KEYS_GENERIC_USE = 'openCloud';
-
-/**
- * The retired Video slot's stored use id: a key still marked with it (accounts.json) loses the mark on load, once (slots layout 3).
- *
- * Why: the user (2026-12-06): "I don't need anyone to upload videos, I do that manually, plus the API is broken."
- * Applies to: Keys, upload_videos (UPLOADS_VIDEOS_BY_HAND_TEXT)
- */
-export const KEYS_VIDEO_USE = 'video';
-
-/**
  * The Keys slot picker's value for "Studio's sign-in" (POST /api/keys/uses/:use {keyId: 'studio'}; GET /api/keys slots[].studio).
  *
  * Why: the user's rule (2026-12-05): never use the Roblox Studio MCP's own upload tools unless that asset type's slot is set to Studio's sign-in;

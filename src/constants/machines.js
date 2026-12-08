@@ -540,18 +540,6 @@ export const MACHINES_STALE_LINK_RESTART_GAP_MS = 10 * 60_000;
 export const MACHINES_STALE_LINK_NOTE = Object.freeze({ card: 'Restarts after runs', word: 'Studio updated', rest: 'Its link restarts by itself when its runs end.' });
 
 /**
- * Files outside the data folder that name this hub's machines, moved by a rename too ('~' is the home folder): v2's
- * command-line client keeps the machine it signs in as in its client.json `device`.
- *
- * Why: v2's client on the hub PC signs in as its machine; after a rename it would say the old
- * id. The hub accepts the old id from a token-proven client anyway (deviceLink.js), but the file then says the new one.
- * v2: client/rag-client.mjs:22-36 (~/.rag/client.json {device, token, routes})
- * Platform fact (v2's client's own file).
- * Applies to: device link
- */
-export const MACHINES_RENAME_CLIENT_FILES = Object.freeze(['~/.rag/client.json']);
-
-/**
  * A renamed machine's Studio plugin is installed again with its new id, once: the rename forgets the machine's plugin
  * install record (ROJO_GATEWAY_PLUGIN_UPDATES_FILE), so the plugin auto-update installs a fresh copy there, and a plugin
  * that still reports the old id is out of date, so its window swaps in (or restarts on) the new copy. After that it

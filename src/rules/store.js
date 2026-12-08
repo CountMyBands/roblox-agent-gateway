@@ -2,13 +2,14 @@
 // The user's rule values on disk: one versioned JSON file plus an append-only
 // history of every change (old → new, who, when), so any change can be seen
 // and reverted. Migrations are ordered, run once, back the file up first and
-// are recorded in the file itself. Nothing is migrated silently.
+// are recorded in the file itself. Nothing is migrated silently. A file older
+// than OLDEST_MIGRATED_SCHEMA is not migrated: it is backed up and the store
+// starts fresh, every setting at its default, and says so (the user, 2026-12-08).
 //
 // Only rules take values. A rules.json naming an id the catalog does not
 // declare fails to load, so a release that turns a rule into a constant
 // (src/constants/) must add a migration below that removes its stored values.
 import fs from 'node:fs';
-import { TOOLS_OFF_BY_DEFAULT } from '../constants/tools.js';
 import path from 'node:path';
 import { constant } from '../constants/index.js';
 
@@ -19,7 +20,7 @@ export const SCHEMA_VERSION = 8;
  * @typedef {object} RulesFile
  * @property {number} schemaVersion
  * @property {Values} values
- * @property {{from: number, to: number, at: string, backup: string}[]} migrations
+ * @property {{from: number, to: number, at: string, backup: string, fresh?: boolean}[]} migrations  fresh: started over from a file too old to migrate
  *
  * @typedef {object} Change
  * @property {string} rule
@@ -49,142 +50,24 @@ export class RuleLocked extends Error {
   }
 }
 
-/**
- * Rules retired because a tool switch already does their job (the user, 2026-12-04: "remove settings
- * that are already other settings"), and that switch's tool: a stored "off" becomes the tool turned
- * off (tools.disabled) at the same scope, so nothing behaves differently. Schema 2 retired the
- * first two; schema 3 machines.allowOpenPlace (the user, 2026-12-04: "Per-machine tool switches take over").
- */
-export const RETIRED_TO_TOOL_SWITCH = Object.freeze({
-  'playtests.agentPlay': ['start_stop_play'],
-  'recordings.allowed': ['video_capture'],
-  'machines.allowOpenPlace': ['open_place', 'open_test_copy'],
-});
+/** The oldest schema this app migrates; an older rules.json starts fresh (backed up first). */
+export const OLDEST_MIGRATED_SCHEMA = 8;
 
-/**
- * Moves retired rules' values onto tools.disabled in one scope's map (global, or one machine's).
- * A machine's list adds to the global one (router.toolsOff), so a machine with no list of its own gets just the tools.
- * @param {Record<string, *>|undefined} map @param {string[]} ids the RETIRED_TO_TOOL_SWITCH ids this step retires
- */
-function retireToToolSwitch(map, ids) {
-  if (!map) return;
-  for (const id of ids) {
-    if (!(id in map)) continue;
-    if (map[id] === false) {
-      const off = Array.isArray(map['tools.disabled']) ? map['tools.disabled'] : [];
-      map['tools.disabled'] = [...new Set([...off, ...RETIRED_TO_TOOL_SWITCH[/** @type {keyof RETIRED_TO_TOOL_SWITCH} */ (id)]])].sort();
-    }
-    delete map[id];
-  }
-}
-
-/** One migration step that retires `ids` onto their tool switches in every scope. @param {number} to @param {string[]} ids */
-const retiring = (to, ids) => (/** @type {any} */ f) => {
-  const values = f.values ?? {};
-  retireToToolSwitch(values.global, ids);
-  for (const map of Object.values(values.machines ?? {})) retireToToolSwitch(map, ids);
-  for (const map of Object.values(values.places ?? {})) retireToToolSwitch(map, ids);
-  return { ...f, schemaVersion: to, values };
-};
-
-/** Ordered migrations: index n upgrades schemaVersion n to n+1. */
+/** Ordered migrations: index n upgrades schemaVersion OLDEST_MIGRATED_SCHEMA + n by one. None yet. */
 /** @type {((f: any) => any)[]} */
-/**
- * Schema 5: the three approval rules split into one "goes up on its own"
- * switch per asset type (catalog/uploads.js UPLOAD_TYPES). Each old value
- * carries to every type it covered; invert: the old rule said "wait", the
- * new one says "goes up".
- */
-export const SPLIT_TO_UPLOAD_TYPES = Object.freeze({
-  'uploads.autoDecide.approveClear': { to: ['uploads.autoUpload.images', 'uploads.autoUpload.icons'], invert: false },
-  'uploads.autoDecide.approveWithoutImages': { to: ['uploads.autoUpload.audio', 'uploads.autoUpload.video', 'uploads.autoUpload.meshes', 'uploads.autoUpload.models', 'uploads.autoUpload.passEdits'], invert: false },
-  'uploads.animations.requireApproval': { to: ['uploads.autoUpload.animations'], invert: true },
-});
-
-/**
- * Schema 8: "Scripted test copies at once" (playtests.scriptedCopies, default 3) merged into "Test copies at once"
- * (testCopies.maxPerMachine), one cap for every copy on a machine (the user, 2026-12-07: "merge them into one"). Where either
- * was set, the machine keeps the smaller of the two as they applied (an empty "Test copies at once" was no limit, an
- * unset scripted cap was 3), within the rule's 1 to 12: a Mac set to 4 copies with no scripted cap ends at 3.
- */
-export const MERGED_SCRIPTED_COPIES = Object.freeze({ from: 'playtests.scriptedCopies', to: 'testCopies.maxPerMachine', fromDefault: 3, min: 1, max: 12 });
-
-const MIGRATIONS = [
-  // 0 → 1: files written before schemaVersion existed.
-  (f) => ({ schemaVersion: 1, values: f.values ?? {}, migrations: f.migrations ?? [] }),
-  // 1 → 2: playtests.agentPlay and recordings.allowed retired onto their tool switches (RETIRED_TO_TOOL_SWITCH).
-  retiring(2, ['playtests.agentPlay', 'recordings.allowed']),
-  // 2 → 3: machines.allowOpenPlace off becomes open_place and open_test_copy off on that machine.
-  retiring(3, ['machines.allowOpenPlace']),
-  // 3 → 4: playtests.autoPick merged into playtests.allowed ("Playtests here"): where it was off, playtests are off.
-  (f) => {
-    const values = f.values ?? {};
-    for (const map of [values.global, ...Object.values(values.machines ?? {}), ...Object.values(values.places ?? {})]) {
-      if (!map || !('playtests.autoPick' in map)) continue;
-      if (map['playtests.autoPick'] === false && map['playtests.allowed'] === true) map['playtests.allowed'] = false;
-      delete map['playtests.autoPick'];
-    }
-    return { ...f, schemaVersion: 4, values };
-  },
-  // 4 → 5: the three approval rules become one per asset type (SPLIT_TO_UPLOAD_TYPES), same behaviour.
-  (f) => {
-    const values = f.values ?? {};
-    for (const map of [values.global, ...Object.values(values.machines ?? {}), ...Object.values(values.places ?? {})]) {
-      if (!map) continue;
-      for (const [old, { to, invert }] of Object.entries(SPLIT_TO_UPLOAD_TYPES)) {
-        if (!(old in map)) continue;
-        if (typeof map[old] === 'boolean') for (const id of to) if (!(id in map)) map[id] = invert ? !map[old] : map[old];
-        delete map[old];
-      }
-    }
-    return { ...f, schemaVersion: 5, values };
-  },
-  // 5 → 6: Studio's generate tools and subagent start off (TOOLS_OFF_BY_DEFAULT): a saved global tools.disabled gets them once
-  // (with no saved list the new default already has them). Turning one back on afterwards sticks. The short-lived switch
-  // tools.studioGenerateBlocked (live 2026-12-06 at 84cd6ab, schema 5) is dropped; where it was turned off, the generate tools stay on
-  // (only subagent turns off).
-  (f) => {
-    const values = f.values ?? {};
-    const g = values.global;
-    const allowed = g?.['tools.studioGenerateBlocked'] === false;
-    for (const map of [values.global, ...Object.values(values.machines ?? {}), ...Object.values(values.places ?? {})]) if (map) delete map['tools.studioGenerateBlocked'];
-    if (g && allowed) g['tools.disabled'] = [...new Set([...(Array.isArray(g['tools.disabled']) ? g['tools.disabled'] : []), 'subagent'])].sort();
-    else if (g && Array.isArray(g['tools.disabled'])) g['tools.disabled'] = [...new Set([...g['tools.disabled'], ...TOOLS_OFF_BY_DEFAULT])].sort();
-    return { ...f, schemaVersion: 6, values };
-  },
-  // 6 → 7: "Video uploads without asking" is gone with upload_videos (UPLOADS_VIDEOS_BY_HAND_TEXT, the user 2026-12-06): its value is dropped.
-  (f) => {
-    const values = f.values ?? {};
-    for (const map of [values.global, ...Object.values(values.machines ?? {}), ...Object.values(values.places ?? {})]) if (map) delete map['uploads.autoUpload.video'];
-    return { ...f, schemaVersion: 7, values };
-  },
-  // 7 → 8: playtests.scriptedCopies merged into testCopies.maxPerMachine (MERGED_SCRIPTED_COPIES): the smaller of the two as they applied.
-  (f) => {
-    const values = f.values ?? {};
-    const { from, to, fromDefault, min, max } = MERGED_SCRIPTED_COPIES;
-    for (const [scope, map] of [['global', values.global], ...Object.values(values.machines ?? {}).map((m) => ['machine', m]), ...Object.values(values.places ?? {}).map((m) => ['place', m])]) {
-      if (!map || !(from in map || to in map)) continue;
-      // Only a machine's values count: neither rule ever applied globally or to a place.
-      if (scope === 'machine') {
-        const capped = typeof map[to] === 'number' ? map[to] : Infinity;
-        const scripted = typeof map[from] === 'number' ? map[from] : fromDefault;
-        map[to] = Math.max(min, Math.min(max, capped, scripted));
-      } else delete map[to];
-      delete map[from];
-    }
-    return { ...f, schemaVersion: 8, values };
-  },
-];
+const MIGRATIONS = [];
 
 export class RuleStore {
   /**
    * @param {string} dir   data folder; the store owns rules.json and rules-history.jsonl in it
    * @param {import('./registry.js').Registry} registry
+   * @param {{log?: (line: string) => void}} [o]  log: where a fresh start is told (the app's log; default the console)
    */
-  constructor(dir, registry) {
+  constructor(dir, registry, { log = (line) => console.warn(line) } = {}) {
     this.file = path.join(dir, 'rules.json');
     this.historyFile = path.join(dir, 'rules-history.jsonl');
     this.registry = registry;
+    this.log = log;
     fs.mkdirSync(dir, { recursive: true });
     this.data = this.#load();
     registry.useValues(this.data.values);
@@ -196,15 +79,31 @@ export class RuleStore {
     let f = JSON.parse(fs.readFileSync(this.file, 'utf8'));
     const start = Number.isInteger(f.schemaVersion) ? f.schemaVersion : 0;
     if (start > SCHEMA_VERSION) throw new Error(`rules.json is schema ${start}, newer than this app (${SCHEMA_VERSION}). Update the app, or restore a backup.`);
+    if (start < OLDEST_MIGRATED_SCHEMA) return this.#startFresh(start);
     if (start < SCHEMA_VERSION) {
       const backup = `${this.file}.v${start}.bak`;
       fs.copyFileSync(this.file, backup);
       for (let v = start; v < SCHEMA_VERSION; v++) {
-        f = MIGRATIONS[v](f);
+        f = MIGRATIONS[v - OLDEST_MIGRATED_SCHEMA](f);
         f.migrations.push({ from: v, to: v + 1, at: new Date().toISOString(), backup });
       }
       this.#write(f);
     }
+    return f;
+  }
+
+  /**
+   * A rules.json older than OLDEST_MIGRATED_SCHEMA: backed up beside itself, then replaced by a fresh one (every
+   * setting at its default) that records the start-over; the log says where the old file is. The history stays.
+   * @param {number} start its schemaVersion @returns {RulesFile}
+   */
+  #startFresh(start) {
+    const backup = `${this.file}.v${start}.bak`;
+    fs.copyFileSync(this.file, backup);
+    /** @type {RulesFile} */
+    const f = { schemaVersion: SCHEMA_VERSION, values: {}, migrations: [{ from: start, to: SCHEMA_VERSION, at: new Date().toISOString(), backup, fresh: true }] };
+    this.#write(f);
+    this.log(`rules.json was schema ${start}, older than this app migrates (${OLDEST_MIGRATED_SCHEMA}): started fresh with every setting at its default; the old file is at ${backup}`);
     return f;
   }
 

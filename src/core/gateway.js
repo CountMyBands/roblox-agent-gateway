@@ -46,7 +46,6 @@ import { StaleLinks } from '../machines/staleLinks.js';
 import { createAgentEndpoint } from './agentEndpoint.js';
 import { ownerOf } from './clients.js';
 import { createRulesApplier } from './rulesApplied.js';
-import { DEVICES_V3_DEV_PORT } from '../constants/devices.js';
 import { RojoLeases } from './rojoLease.js';
 import { createSecretStore } from '../secrets/index.js';
 import { createHubCert } from '../tls/hubCert.js';
@@ -93,8 +92,9 @@ import { APP_UPDATE_NAMES_SYNCS_IN_PLAY, APP_UPDATE_SYNCS_IN_PLAY_EVERY_MS } fro
  * @property {{run?: import('../machines/hosts/common.js').Run, start?: (b: Backend) => void, randomCode?: () => string, now?: () => number}} [addMachines]
  *   Add a machine (machines/registry.js, sshAdd.js, pairing.js): run tests an SSH address (default: deps.run; tests pass a fake runner here,
  *   never deps.run); start connects a new machine (default Backend.start; tests pass a no-op); randomCode, now: tests' known pairing code and clock
- * @property {{timing?: import('../machines/deviceLink.js').Timing, run?: import('../machines/hosts/common.js').Run}} [devices]  the device link (machines/deviceLink.js): tests pass shorter heartbeats;
- *   run: the process runner for the Tailscale CLI (tests and the demo pass a fake; default deps.run, never on DEVICES_V3_DEV_PORT)
+ * @property {{timing?: import('../machines/deviceLink.js').Timing, run?: import('../machines/hosts/common.js').Run, skipTailnet?: {constant: string, why: string}}} [devices]  the device link (machines/deviceLink.js): tests pass shorter heartbeats;
+ *   run: the process runner for the Tailscale CLI (tests and the demo pass a fake; default deps.run);
+ *   skipTailnet: never publish the device port on the tailnet, and why (a dev run beside a live gateway: besideOptions())
  */
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'package.json');
@@ -156,9 +156,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   /** @type {import('../tls/hubCert.js').HubCertSource|null} the hub's certificate (encrypted LAN sync), made once the secret store exists */
   let hubCertRef = null;
   // Publishing on the tailnet changes this PC's Tailscale settings, so a dev
-  // run beside v2 (DEVICES_V3_DEV_PORT) never does, unless a fake runner is given.
+  // run beside a live gateway never does (deps.devices.skipTailnet).
   const tailscaleRun = deps.devices?.run ?? deps.run ?? null;
-  const devRun = !deps.devices?.run && DEVICES_V3_DEV_PORT !== null && devicePort === DEVICES_V3_DEV_PORT;
   const devices = createDeviceLink({
     machines: () => routerRef?.backends ?? new Map(), activity, rules,
     authorize: async (req) => (authRef ? authRef.callerOf(req) : null),
@@ -170,9 +169,9 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     },
     // The dashboard on the device port, for paired machines' tokens.
     dashboard: () => apiRef,
-    tailscale: { run: tailscaleRun, skip: devRun ? { constant: 'devices.DEVICES_V3_DEV_PORT', why: 'v3 runs beside the live gateway' } : null },
+    tailscale: { run: tailscaleRun, skip: deps.devices?.skipTailnet ?? null },
     hub: { name: 'agent-gateway', version: VERSION },
-    // Each welcome carries the hub certificate's pin, so a machine paired before pins gets it (ROJO_LINKS_LAN_ENCRYPTED).
+    // Each welcome carries the hub certificate's pin, so the app can check it against its pairing's (ROJO_LINKS_LAN_ENCRYPTED).
     hubPin: () => hubCertRef?.pin() ?? null,
     // The device port serves TLS with the same certificate (DEVICES_LINK_TLS).
     hubTls: async () => (hubCertRef ? hubCertRef.ensure() : null),

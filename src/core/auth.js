@@ -10,7 +10,7 @@
 import crypto from 'node:crypto';
 import { errorText } from '../machines/backend.js';
 import { NETWORK_ADMIN_TOKEN_BYTES, NETWORK_ADMIN_TOKEN_HEADER, NETWORK_ADMIN_TOKEN_SECRET_NAME } from '../constants/network.js';
-import { DEVICES_MAX_TOKENS_PER_DEVICE, DEVICES_TOKEN_BYTES, DEVICES_TOKEN_SECRET_PREFIX } from '../constants/devices.js';
+import { DEVICES_TOKEN_BYTES, DEVICES_TOKEN_SECRET_PREFIX } from '../constants/devices.js';
 
 /**
  * @typedef {import('../secrets/index.js').SecretStore} SecretStore
@@ -78,22 +78,21 @@ export function createAuth({ secrets, adminToken, machines, renamed = () => null
   }
 
   /**
-   * A new scoped token for a machine's dashboard, shown once. Only its hash
-   * is kept; beyond DEVICES_MAX_TOKENS_PER_DEVICE the oldest are dropped.
+   * A new scoped token for a machine, shown once. Only its hash is kept. One
+   * token per machine: the new one replaces every other the machine had, so
+   * a re-paired machine's old token stops working at once.
    * newMachine: pairing issues the token just before it adds the machine, so
    * a secret store that fails leaves no machine behind (callerOf still
    * accepts the token only once the machine exists).
-   * @param {string} machine @param {{newMachine?: boolean}} [o] @returns {Promise<string>}
+   * keepOthers: the old tokens stay until the caller revokes them (re-pairing
+   * over SSH replaces them only once the new pairing is written there).
+   * @param {string} machine @param {{newMachine?: boolean, keepOthers?: boolean}} [o] @returns {Promise<string>}
    */
-  async function issueDeviceToken(machine, { newMachine = false } = {}) {
+  async function issueDeviceToken(machine, { newMachine = false, keepOthers = false } = {}) {
     if (!newMachine && !machines().includes(machine)) throw new Error(`No machine is named '${machine}'.`);
     const token = crypto.randomBytes(DEVICES_TOKEN_BYTES).toString('hex');
-    const prefix = `${DEVICES_TOKEN_SECRET_PREFIX}${machine}.`;
-    await secrets.set(`${prefix}${sha256(token)}`, machine);
-    const mine = [];
-    for (const name of await secrets.names(prefix)) mine.push({ name, at: (await secrets.meta(name))?.setAt ?? '' });
-    mine.sort((a, b) => a.at.localeCompare(b.at));
-    for (const old of mine.slice(0, Math.max(0, mine.length - DEVICES_MAX_TOKENS_PER_DEVICE))) await secrets.delete(old.name);
+    await secrets.set(`${DEVICES_TOKEN_SECRET_PREFIX}${machine}.${sha256(token)}`, machine);
+    if (!keepOthers) await revokeDeviceTokens(machine, { keep: token });
     return token;
   }
 

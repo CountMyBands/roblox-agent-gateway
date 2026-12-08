@@ -56,6 +56,19 @@ test('re-pair over SSH: a fresh token goes into the Mac\'s pairing file on stdin
   assert.equal(await s.auth.callerOf(bearer(old)), null, 'the old one is revoked');
 });
 
+test('one token per machine: pairing again replaces the old token at once (the user, 2026-12-08)', async () => {
+  const s = setup();
+  const first = await s.auth.issueDeviceToken('agent');
+  const second = await s.auth.issueDeviceToken('agent');
+  assert.equal(await s.auth.callerOf(bearer(first)), null, 'the old token stops working');
+  assert.deepEqual(await s.auth.callerOf(bearer(second)), { device: 'agent' }, 'the newest works');
+  // Held while a re-pair writes the new one (keepOthers), then revoked by the caller.
+  const third = await s.auth.issueDeviceToken('agent', { keepOthers: true });
+  assert.deepEqual(await s.auth.callerOf(bearer(second)), { device: 'agent' });
+  assert.equal(await s.auth.revokeDeviceTokens('agent', { keep: third }), 1);
+  assert.equal(await s.auth.callerOf(bearer(second)), null);
+});
+
 test('re-pair over SSH: a write that fails revokes only the new token and keeps the old one', async () => {
   const s = setup({ answer: { code: 255, stdout: '', stderr: 'Connection refused' } });
   const old = await s.auth.issueDeviceToken('agent');

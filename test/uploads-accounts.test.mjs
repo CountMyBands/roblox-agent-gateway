@@ -76,17 +76,17 @@ test('a key signs only the slots it is in; a key in no slot signs nothing and ne
   assert.equal(u.roblox.calls.find((c) => /developer-products$/.test(c.path) && c.method === 'POST').headers['x-api-key'], 'PRODUCTS-ONLY');
 });
 
-test('accounts.json migration, once: the Generic mark comes off, the Place downloads key also fills Publish; a file already migrated is left alone', async () => {
+test('accounts.json migration, once: the Place downloads key also fills Publish; retired marks are left as they are; a file already migrated is left alone', async () => {
   const u = await makeUploads();
   const dir = path.join(u.dataDir, 'uploads');
   const write = (o) => fs.writeFileSync(path.join(dir, 'accounts.json'), JSON.stringify(o));
   write({ activeId: 'a', accounts: [{ id: 'a', label: 'A', keys: [{ id: 'k1', label: 'bands', uses: ['audio', 'video', 'place', 'openCloud'] }, { id: 'k2', label: 'gen', uses: ['openCloud'] }] }] });
   let store = new AccountStore(dir, { secrets: u.secrets });
-  assert.deepEqual(store.accounts[0].keys.map((k) => k.uses), [['audio', 'place', 'publish'], []], 'no Generic, no Video (videos are uploaded by hand)');
-  assert.equal(store.migrated.length, 4);
+  assert.deepEqual(store.accounts[0].keys.map((k) => k.uses), [['audio', 'video', 'place', 'openCloud', 'publish'], ['openCloud']], 'the retired marks are not stripped on load (the user, 2026-12-08)');
+  assert.equal(store.migrated.length, 1);
   const saved = JSON.parse(fs.readFileSync(path.join(dir, 'accounts.json'), 'utf8'));
   assert.equal(saved.slotsVersion, 3);
-  assert.deepEqual(saved.accounts[0].keys[0].uses, ['audio', 'place', 'publish']);
+  assert.deepEqual(saved.accounts[0].keys[0].uses, ['audio', 'video', 'place', 'openCloud', 'publish']);
   // Alex empties Publish afterwards: a restart doesn't put it back.
   write({ ...saved, accounts: [{ ...saved.accounts[0], keys: [{ ...saved.accounts[0].keys[0], uses: ['audio', 'place'] }, saved.accounts[0].keys[1]] }] });
   store = new AccountStore(dir, { secrets: u.secrets });

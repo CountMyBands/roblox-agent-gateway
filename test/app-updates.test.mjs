@@ -119,40 +119,6 @@ test('UPDATES_DEVICES_MATCH_HUB: the hub offers only the release of its own vers
   assert.match(s.lastError, /not found/);
 });
 
-test('DEVICES_UPDATES_HOLD_BELOW: a device is offered nothing older than its minimum and cannot download it; others still are', async () => {
-  const dataDir = temp();
-  const source = fakeSource([release('3.2.0'), release('3.2.1')]);
-  const rel = createReleases({ dataDir, releases: source });
-  await rel.check();
-  const heldMachines = new Map([['agent', '3.2.1']]);
-  const pass = (req, res, next) => { res.locals.device = req.get('x-device'); next(); };
-  const app = express();
-  app.use('/api/updates', rel.router({ any: pass, hub: pass }, (res) => heldMachines.get(res.locals.device) ?? null));
-  const server = app.listen(0, '127.0.0.1');
-  await new Promise((r) => server.once('listening', r));
-  const base = `http://127.0.0.1:${server.address().port}/api/updates`;
-  const as = (device) => ({ headers: { 'x-device': device } });
-  try {
-    const held = await (await fetch(base, as('agent'))).json();
-    assert.equal(held.latest, null, 'nothing offered while held');
-    assert.equal(held.held, true);
-    const free = await (await fetch(base, as('igloo'))).json();
-    assert.equal(free.latest.version, '3.2.0');
-    const name = encodeURIComponent(free.latest.assets[0].name);
-    assert.equal((await fetch(`${base}/download/${name}`, as('agent'))).status, 404, 'a held device cannot fetch the file either');
-    assert.equal((await fetch(`${base}/download/${name}`, as('igloo'))).status, 200);
-    source.next();
-    await rel.check();
-    assert.equal((await (await fetch(base, as('agent'))).json()).latest.version, '3.2.1', 'offered once the newest release reaches its minimum');
-    heldMachines.set('agent', '9.9.9');
-    assert.equal((await (await fetch(base, as('agent'))).json()).latest, null);
-    heldMachines.delete('agent');
-    assert.equal((await (await fetch(base, as('agent'))).json()).latest.version, '3.2.1', 'no minimum, no hold');
-  } finally {
-    await new Promise((r) => server.close(r));
-  }
-});
-
 test('the gateway serves the app: /api/updates, /api/tray and the desktop alert on /api/status', async () => {
   const dataDir = temp();
   const rel = createReleases({ dataDir, releases: fakeSource([release('3.1.0')]) });

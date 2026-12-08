@@ -15,13 +15,12 @@ import { createReleases } from '../app/releases.js';
 import { VERSION, createGateway } from '../src/core/gateway.js';
 import { createDeviceClient, hubBase } from '../src/devices/client.js';
 import { lanAddress, resolveDevicePort } from '../src/machines/deviceLink.js';
-import { besidePort } from '../src/core/beside.js';
 import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import {
   DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_HUB_DRIVEN_ONLY_TEXT, DEVICES_LINK_APP_MACHINES_ONLY_TEXT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_NEEDS_TOKEN_TEXT,
-  DEVICES_LINK_PATH, DEVICES_MAX_MESSAGE_MB, DEVICES_PORT, DEVICES_PROTOCOL_VERSION, DEVICES_UPDATES_CHECK_MINUTES, DEVICES_V3_DEV_PORT,
+  DEVICES_LINK_PATH, DEVICES_MAX_MESSAGE_MB, DEVICES_PORT, DEVICES_PROTOCOL_VERSION, DEVICES_UPDATES_CHECK_MINUTES,
 } from '../src/constants/devices.js';
 import { MACHINES_DEVICE_LINK_WAITING_MESSAGE } from '../src/constants/machines.js';
 import { fill } from '../src/core/text.js';
@@ -226,14 +225,11 @@ test('pair, connect, list its Studios, forward a call, use its place host, lose 
 test('the link needs a device token of a machine paired by code; the admin header and other tokens are refused', async () => {
   const { gw, api } = await hub();
   try {
-    // No header at all opens (v2's app puts its token in the hello: DEVICES_V2_CLIENTS_ACCEPTED), but a hello with no token is refused.
+    // No header at all is refused before the socket opens (v2's app, with its token in the hello, is no longer taken).
     const none = raw(gw.devices.url, null);
-    await none.opened;
-    none.hello();
     await none.closed;
-    assert.equal(none.out.status, null, 'opened');
-    assert.equal(none.out.code, 1008);
-    assert.deepEqual(none.got.map((m) => [m.type, m.reason, m.constant]), [['reject', DEVICES_LINK_NEEDS_TOKEN_TEXT, 'devices.DEVICES_LINK_NEEDS_TOKEN']]);
+    assert.equal(none.out.status, 401);
+    assert.deepEqual([none.out.body.error, none.out.body.reason, none.got.length], [DEVICES_LINK_NEEDS_TOKEN_TEXT, 'devices.DEVICES_LINK_NEEDS_TOKEN', 0]);
     assert.equal(decisions(gw, 'devices.DEVICES_LINK_NEEDS_TOKEN').length, 1);
 
     const admin = new WebSocket(gw.devices.url, { headers: { [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() } });
@@ -257,8 +253,8 @@ test('the link needs a device token of a machine paired by code; the admin heade
     assert.equal(elsewhere.status, 401);
     const upgradeOnly = await fetch(`${gw.devices.base}/elsewhere`);
     assert.equal(upgradeOnly.status, 404);
-    // The same refusal from the same address in a row is recorded once (the tokenless hello above was one, the upgrades one more).
-    assert.equal(decisions(gw, 'devices.DEVICES_LINK_NEEDS_TOKEN').length, 2);
+    // The same refusal from the same address in a row is recorded once (no header, the admin header and a wrong token).
+    assert.equal(decisions(gw, 'devices.DEVICES_LINK_NEEDS_TOKEN').length, 1);
     assert.equal(decisions(gw, 'devices.DEVICES_LINK_APP_MACHINES_ONLY').length, 1);
   } finally { await gw.close(); }
 });
@@ -370,7 +366,6 @@ test("Update app (health fix updateApp): the hub can't push to an app it refused
   const { gw, api } = await hub({ shell: { releases } });
   try {
     assert.equal((await api('POST', '/machines/nope/app-update')).status, 404);
-    // A Windows PC: a Mac is never offered a build older than DEVICES_UPDATES_HOLD_BELOW.mac, and the test hub is 3.0.0.
     const { token } = await pairRaw(gw.devices.base, 'rawbox', 'windows');
     await waitFor(() => gw.backends.has('rawbox'), 5000, 'the paired machine');
     const notYet = await api('POST', '/machines/rawbox/app-update');
@@ -464,8 +459,7 @@ test('observe mode: the link carries reads, and the router still refuses changes
 // ------------------------------------------------------------------ small parts
 
 test('ports, addresses and hub URLs', () => {
-  assert.equal(resolveDevicePort(), besidePort(DEVICES_V3_DEV_PORT) ?? DEVICES_PORT, 'the dev port until the cut-over (GATEWAY_RELEASE)');
-  assert.equal(resolveDevicePort(null), DEVICES_PORT);
+  assert.equal(resolveDevicePort(), DEVICES_PORT);
   assert.equal(hubBase('192.168.1.10:5760'), 'http://192.168.1.10:5760');
   assert.equal(hubBase(`ws://hub.tail.ts.net:5760${DEVICES_LINK_PATH}`), 'http://hub.tail.ts.net:5760');
   assert.equal(hubBase('https://hub.example'), 'https://hub.example');

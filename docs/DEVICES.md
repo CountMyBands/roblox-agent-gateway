@@ -22,7 +22,7 @@ name, the same prefix as its target Studio IDs. The Devices page shows each one'
 
 **The LAN is encrypted** (`DEVICES_LINK_TLS`, the user: right after the cut-over). The device
 port speaks TLS with the hub's own certificate next to plain HTTP (the first byte tells
-them apart), so v2's app, older v3 apps and Tailscale's `serve --http` keep working. Each
+them apart), so older apps and Tailscale's `serve --http` keep working. Each
 welcome tells an app that holds the hub's pin that the port speaks TLS; the app keeps
 that with its pairing (`hubTls`), moves its LAN link over at once, and from then on uses
 the LAN only through TLS pinned to the hub's certificate: its link, its own requests
@@ -149,8 +149,8 @@ unless it is all there is. `Office PC` → `office_pc`, `HomeServer` → `home_s
   (`src/machines/rename.js`) rewrites everything keyed by the old id before the gateway
   starts: per-machine settings and machine-valued rules, history, the data folder's JSON
   and JSONL files (fields named like `machine`, `host`, `hub`; `machines` maps and lists;
-  whole `<id>:<studio>` strings), the secret store's device and plugin tokens, and the CLI's
-  `~/.rag/client.json` `device`. `machines.json` is written last. A journal
+  whole `<id>:<studio>` strings) and the secret store's device and plugin tokens
+  (v2's `~/.rag/client.json` is no longer touched). `machines.json` is written last. A journal
   (`machine-renames/pending.json`) makes a cut-off run finish at the next start; a run
   with nothing to do changes nothing.
 - **Old ids stop working at once** (MACHINES_OLD_ID_REFUSED): an agent call naming one
@@ -195,12 +195,6 @@ prompt): the hub re-pairs such a Mac over SSH (`DEVICES_REPAIR_OVER_SSH`), run o
 as `"Roblox Agent Gateway.exe" --repair-device <machine>`. It issues a new token, writes the
 pairing into the Mac's `pairing.json` on stdin over the machine's own SSH link, then revokes
 the machine's other tokens; the token never leaves the hub's process but on that stdin.
-
-A machine in `DEVICES_UPDATES_HOLD_BELOW` (the Mac, `agent`) is offered no release older
-than its minimum: `/api/updates` answers `latest: null, held: true` and its downloads 404,
-so it never goes back to a build that reads its pairing from the keychain (the Mac's minimum is 3.0.74, the first with the pairing file). A self-signed Mac app has no Apple Team ID, so the keychain
-trusts each build rather than the signer, and every new build would ask for keychain
-access again.
 
 The hub itself is not updated from releases: it is where the code is changed, and it
 deploys itself with `npm run update`. That stamps the commit it was built from (and

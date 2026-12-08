@@ -8,9 +8,9 @@
 // ---------------------------------------------------------------- servers and ports
 
 /**
- * Rojo Multiplex plugin port.
+ * The gateway's plugin API port.
  *
- * Why: The Rojo Multiplex plugin in Studio looks for the project list on this port.
+ * Why: The gateway's plugin in Studio looks for the project list on this port.
  * v2: lib/rojo-projects.js:22 (rojo.managerPort); server.js:3286-3303
  * Learned from: 3c6e053
  * Platform fact (Studio, Roblox or the OS).
@@ -18,16 +18,6 @@
  * Was the fixed rule rojo.managerPort.
  */
 export const ROJO_MANAGER_PORT = 34_871;
-
-/**
- * Plugin API port while v3 runs beside a live gateway (until the cut-over, or bin/dev.mjs --beside); otherwise ROJO_MANAGER_PORT.
- *
- * Why: The live gateway (v2) serves the Rojo Multiplex plugin on ROJO_MANAGER_PORT; a v3 dev run must never take that port (it would grab it the moment v2 restarts, and the user's plugin would talk to the wrong gateway). Like NETWORK_V3_DEV_PORT (5747) it sits beside the dev gateway port; from the cut-over (GATEWAY_RELEASE) besidePort() (src/core/beside.js) picks ROJO_MANAGER_PORT instead.
- * v2: none: new in v3
- * Learned from: the rebuild plan §6.1
- * Applies to: rojo_projects, rojo_project, rojo_connect, Projects
- */
-export const ROJO_MANAGER_V3_DEV_PORT = 5871;
 
 /**
  * Retry a busy plugin port every (ms).
@@ -399,7 +389,7 @@ export const ROJO_TUNNEL_SECRET_CHECK = true;
 /**
  * LAN sync is encrypted: TLS between the gateway's own apps, pinned to the hub's certificate.
  *
- * Why: the user (Q17): Rojo sync over the LAN must be encrypted, by default. Studio's Rojo client can't pin a certificate and refuses a self-signed one, so the encrypted hop is between the gateway's processes: the hub's LAN relay serves only TLS with the hub's certificate (src/tls/hubCert.js; no plain-HTTP listener on the LAN address), and on a machine paired by code the gateway app listens on that machine's loopback at the project's port and carries each connection to the relay over TLS pinned to the certificate's SHA-256 fingerprint (src/devices/rojoForward.js), so Studio is pointed at localhost there. The pin travels with pairing (machines/pairing.js); a pairing made before pins gets it once over the device link's welcome, and a different one is never taken afterwards. The plugin secret is checked by the relay as before, inside TLS. A machine reached over SSH syncs over its SSH tunnel (already encrypted), so a LAN sync to it is refused, naming this, rather than sent in the clear: allow sshTunnel for it. Tailscale stays as it was: WireGuard already encrypts it, and Studio connects to the tailnet relay directly.
+ * Why: the user (Q17): Rojo sync over the LAN must be encrypted, by default. Studio's Rojo client can't pin a certificate and refuses a self-signed one, so the encrypted hop is between the gateway's processes: the hub's LAN relay serves only TLS with the hub's certificate (src/tls/hubCert.js; no plain-HTTP listener on the LAN address), and on a machine paired by code the gateway app listens on that machine's loopback at the project's port and carries each connection to the relay over TLS pinned to the certificate's SHA-256 fingerprint (src/devices/rojoForward.js), so Studio is pointed at localhost there. The pin travels with pairing only (machines/pairing.js): a pairing made before pins is never given one later (it pairs again: the user, 2026-12-08), and a different one is never taken. The plugin secret is checked by the relay as before, inside TLS. A machine reached over SSH syncs over its SSH tunnel (already encrypted), so a LAN sync to it is refused, naming this, rather than sent in the clear: allow sshTunnel for it. Tailscale stays as it was: WireGuard already encrypts it, and Studio connects to the tailnet relay directly.
  * v2: none (v2 synced only on the hub)
  * Learned from: 2026-12-04 the user (Q17): LAN sync encrypted, by default
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.

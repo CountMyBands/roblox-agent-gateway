@@ -66,7 +66,7 @@ export default [
   // without a person; off = it waits in Uploads. Screened types (images, icons)
   // go up on their own only when the screening calls every image clear; a
   // flagged image always waits (UPLOADS_AUTO_DECIDE_CAUTION). Until 2026-12-05
-  // these were three switches (store.js schema 5 splits their values).
+  // these were three switches.
   ...UPLOAD_TYPES.map((x) => defineRule({
     id: x.rule, title: x.title, group,
     type: t.switch(), default: true, safetyRail: true,

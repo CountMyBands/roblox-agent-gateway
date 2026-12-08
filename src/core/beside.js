@@ -1,14 +1,11 @@
 // @ts-check
-// Beside a live gateway, or the product. Until the cut-over v3 runs beside v2:
-// its own dev ports (the *_V3_DEV_PORT constants: 5747, 5750, 5760, 5761,
-// 5871) and observe mode (GATEWAY_MODE). From the cut-over (GATEWAY_RELEASE)
-// it is the product, on the release ports (4747, 4750, 4760, 34871) in full
-// mode, unless a dev run asks to stay beside one (bin/dev.mjs --beside).
-// The dev ports stay named constants either way; this picks between them.
+// Beside a live gateway, or the product. Until the cut-over v3 ran beside v2:
+// its own dev ports (NETWORK_V3_DEV_PORT 5747, TRANSFER_RELAY_V3_DEV_PORT
+// 5750) and observe mode (GATEWAY_MODE). From the cut-over (GATEWAY_RELEASE)
+// it is the product, on the release ports in full mode, unless a dev run asks
+// to stay beside one (bin/dev.mjs --beside).
 import { GATEWAY_RELEASE } from '../constants/app.js';
 import { NETWORK_V3_DEV_PORT } from '../constants/network.js';
-import { DEVICES_V3_DEV_PORT } from '../constants/devices.js';
-import { ROJO_MANAGER_V3_DEV_PORT } from '../constants/rojo.js';
 import { TRANSFER_RELAY_V3_DEV_PORT } from '../constants/transfer.js';
 
 /** Whether a run is beside a live gateway when nothing says otherwise: until the cut-over (GATEWAY_RELEASE). */
@@ -26,17 +23,19 @@ export function besidePort(devPort, beside = besideByDefault()) {
 }
 
 /**
- * What a dev run passes to createGateway to stay beside a live gateway after
- * the cut-over (bin/dev.mjs --beside): every *_V3_DEV_PORT and observe mode,
- * so it never takes the product's ports and never launches, closes or plays.
- * Before the cut-over these are the defaults anyway.
- * @returns {{port: number, devicePort: number, mode: 'observe', features: {rojo: {managerPort: number}, transfer: {relayPort: number}}}}
+ * What a dev run passes to createGateway to stay beside a live gateway
+ * (bin/dev.mjs --beside): the dev gateway and relay ports, any free port for
+ * the device port and the plugin API, observe mode, and no tailnet publishing,
+ * so it never takes the product's ports, never changes this PC's Tailscale
+ * settings and never launches, closes or plays.
+ * @returns {{port: number, devicePort: number, mode: 'observe', features: {rojo: {managerPort: number}, transfer: {relayPort: number}}, devices: {skipTailnet: {constant: string, why: string}}}}
  */
 export function besideOptions() {
   return {
     port: NETWORK_V3_DEV_PORT,
-    devicePort: DEVICES_V3_DEV_PORT,
+    devicePort: 0,
     mode: 'observe',
-    features: { rojo: { managerPort: ROJO_MANAGER_V3_DEV_PORT }, transfer: { relayPort: TRANSFER_RELAY_V3_DEV_PORT } },
+    features: { rojo: { managerPort: 0 }, transfer: { relayPort: TRANSFER_RELAY_V3_DEV_PORT } },
+    devices: { skipTailnet: { constant: 'network.NETWORK_V3_DEV_PORT', why: 'a dev run beside a live gateway' } },
   };
 }

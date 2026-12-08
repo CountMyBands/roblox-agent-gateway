@@ -19,10 +19,8 @@
 //   macAccess.js).
 // On a first start with nothing to go on (DEVICES_APP_FIRST_START_PAIRS): a device with no pairing yet, which shows the
 //   pairing window (pairing.html, pairingPreload.cjs): the hub address and the code from Add a machine > Code, Pair, or
-//   "Make this PC the hub" (the first run below, then a restart). --hub, or v2's hub config to import, makes it the hub.
-// The hub runs the first-run import hook (deps.firstRunImport, src/import/firstRun.js) before
-//   the gateway on every start (it acts only on a fresh folder), then seeds the machines file with this PC
-//   when there is still none (APP_FIRST_RUN_SEED_CONFIG).
+//   "Make this PC the hub" (the first run below, then a restart). --hub makes it the hub.
+// The hub's first run seeds the machines file with this PC when there is still none (APP_FIRST_RUN_SEED_CONFIG).
 //
 // Quitting (quitApp): "quit" stops the Rojo servers (features.rojo.shutdown({quit: true}),
 // ROJO_STOP_ON_QUIT), closes the gateway as a real quit (close({quitting: true})) and stops the
@@ -185,10 +183,7 @@ export function thisPc(platform = process.platform, host = os.hostname()) {
  *   createGateway, loadMachines, resolveDevicePort, createSecretStore, createRegistry, RuleStore (load the rules before the gateway),
  *   doorwayControl({dataDir, ports, log}) → DoorwayControl, createReleases({dataDir, run, log}), run (the process runner),
  *   startDevice(o) (src/devices/index.js), createPlaceHost(o), createUpdater(o), fetch,
- *   adoptV2Pairing?({secrets, log}) → {adopted, machine?, why}: src/devices/v2Pairing.js (v2's device.json, before the mode is picked),
- *   firstRunImport?({dataDir, secrets}) → {ran, why, announce(activity)}: src/import/firstRun.js migrateFromV2OnFirstRun (P3's v2 import),
  *   renameMachines?({dataDir, machinesFile, secrets, log}): src/machines/rename.js renameMachinesAtStart (renamed machines' new ids, before the gateway),
- *   v2Dir?: v2's data folder (defaultV2Folder()): a first start with its config.json there is the hub, to import it (DEVICES_APP_FIRST_START_PAIRS),
  *   mac?: {signing: macSigning.js, access: macAccess.js} on a Mac
  * @param {{electron: *, deps: *, argv?: string[], platform?: string, assetsDir: string, version: string, env?: NodeJS.ProcessEnv,
  *   timers?: {setInterval: typeof setInterval, clearInterval: typeof clearInterval, setTimeout: typeof setTimeout},
@@ -362,14 +357,6 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
         };
       }
     }
-    // Before Electron reads Local State: a fresh folder takes v2's safeStorage key, so v2's sealed keys open
-    // in this process (deps.seedV2Key, src/import/unseal.js; never replaces a key v3 already has).
-    if (deps.seedV2Key) {
-      try {
-        const seed = deps.seedV2Key({ dataDir });
-        if (seed?.seeded) log(`First start: ${seed.why}.`);
-      } catch (e) { log(`v2's safeStorage key not carried: ${/** @type {Error} */ (e).message}`); }
-    }
     if (!APP_GPU) app.disableHardwareAcceleration();
     if (APP_SINGLE_INSTANCE && !app.requestSingleInstanceLock()) { shutdownComplete = true; app.quit(); return false; }
     app.on('second-instance', (/** @type {*} */ _event, /** @type {string[]} */ other) => {
@@ -492,8 +479,8 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   /**
    * Hub or paired device. A machine that holds a pairing is a device, always (DEVICES_APP_NEVER_HUB_WHEN_PAIRED): a machines
    * file next to it (a hub start that should never have happened) is ignored. Else the machines file means the hub; else a
-   * pairing (kept, carried over from v2, or asked for with --pair) means a device. A first start with none of these is the
-   * hub only with --hub or v2's hub config to import; else a device that shows the pairing window (DEVICES_APP_FIRST_START_PAIRS).
+   * pairing (kept, or asked for with --pair) means a device. A first start with none of these is the hub only with
+   * --hub; else a device that shows the pairing window (DEVICES_APP_FIRST_START_PAIRS).
    */
   async function pickMode() {
     if (DEVICES_APP_NEVER_HUB_WHEN_PAIRED && await holdsPairing()) {
@@ -501,22 +488,8 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       return 'device';
     }
     if (fs.existsSync(machinesFile())) return 'hub';
-    // A machine paired with v2 whose app just updated: v2's pairing (device.json) is kept first (DEVICES_V2_PAIRING_ADOPTED).
-    if (!(await readPairing()) && deps.adoptV2Pairing) {
-      try {
-        const adopted = await deps.adoptV2Pairing({ secrets, log });
-        if (adopted.adopted) log(`First start after v2: paired as '${adopted.machine}' with v2's pairing.`);
-      } catch (e) {
-        log(`v2 pairing not adopted: ${/** @type {Error} */ (e).message}`);
-        // There was a v2 pairing to carry over (adoption only throws once it has one) but no keychain to keep it in:
-        // still a paired machine, so a device that waits for the keychain, never a second hub.
-        if (DEVICES_APP_NEVER_HUB_WHEN_PAIRED) { pairingLocked = true; return 'device'; }
-      }
-    }
     if (await readPairing() || (argOf(argv, '--pair') && argOf(argv, '--code'))) return 'device';
     if (!DEVICES_APP_FIRST_START_PAIRS || argv.includes('--hub') || !thisPc(platform)) return 'hub';
-    const v2Config = deps.v2Dir ? path.join(deps.v2Dir, 'config.json') : null;
-    if (v2Config && fs.existsSync(v2Config)) { log(`First start: v2's hub config is at ${v2Config}, so this PC is the hub and imports it.`); return 'hub'; }
     log('First start with no pairing and no hub config: showing the pairing window (start with --hub to make this PC the hub).');
     pairingWanted = true;
     return 'device';
@@ -538,7 +511,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     let status = await pairingStatus();
     if (status.pairing && !pairingLocked) return true;
     if (status.pairing) { pairingLocked = false; return true; }
-    // Nothing held and nothing to carry over (a --pair start): nothing to wait for.
+    // Nothing held (a --pair start): nothing to wait for.
     if (!pairingLocked && !(await holdsPairing())) return true;
     pairingLocked = true;
     link = { state: 'locked', reason: DEVICES_APP_PAIRING_LOCKED_TEXT };
@@ -552,8 +525,6 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     while (!isQuitting) {
       await new Promise((resolve) => { timers.setTimeout(resolve, DEVICES_APP_PAIRING_LOCKED_RETRY_MS); });
       if (isQuitting) return false;
-      // A v2 pairing that could not be carried over gets another try first.
-      if (!(await holdsPairing()) && deps.adoptV2Pairing) { try { await deps.adoptV2Pairing({ secrets, log }); } catch { /* still locked */ } }
       status = await pairingStatus();
       if (status.pairing) {
         log('The pairing can be read again; starting the device.');
@@ -571,34 +542,20 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     try { return fs.readFileSync(assetPath('icon.svg')).toString('base64'); } catch { return ''; }
   }
 
-  /**
-   * The first-run step on the hub, before the gateway: P3's v2 import (src/import/firstRun.js migrateFromV2OnFirstRun,
-   * through deps.firstRunImport; it does nothing unless the folder is fresh or has secrets waiting), then, with still no
-   * machines file, this PC as the first machine (APP_FIRST_RUN_SEED_CONFIG).
-   * @returns {Promise<{announce: (activity: *) => void}>}
-   */
-  async function firstRun() {
-    /** @type {{ran?: boolean, why?: string, announce?: (activity: *) => void}} */
-    let migration = {};
-    if (deps.firstRunImport) {
-      try {
-        migration = (await deps.firstRunImport({ dataDir, secrets })) ?? {};
-        log(migration.ran ? 'First start: carried the v2 config over (see Activity).' : `v2 import: ${migration.why ?? 'nothing to do'}.`);
-      } catch (e) { log(`v2 import failed: ${/** @type {Error} */ (e).message}`); }
-    }
+  /** The first-run step on the hub, before the gateway: with no machines file yet, this PC as the first machine (APP_FIRST_RUN_SEED_CONFIG). */
+  function firstRun() {
     if (!fs.existsSync(machinesFile()) && APP_FIRST_RUN_SEED_CONFIG) {
       const pc = thisPc(platform);
       fs.writeFileSync(machinesFile(), JSON.stringify({ machines: pc ? [pc] : [] }, null, 2));
       log(`First start: ${DATA_MACHINES_FILE} holds ${pc ? `this PC ('${pc.id}')` : 'no machine yet'}.`);
     }
-    return { announce: migration.announce ?? (() => {}) };
   }
 
   /** --quit with no app running: stops the doorway on this app's public ports, if one answers. */
   async function closeLeftDoorway() {
     try {
       const registry = deps.createRegistry();
-      new deps.RuleStore(dataDir, registry);
+      new deps.RuleStore(dataDir, registry, { log });
       const control = deps.doorwayControl({ dataDir, ports: doorwayPorts(registry.get('network.port')), log });
       if (!(await control.health())) return;
       log((await control.stop()) ? 'Quit with no app running: closed the doorway it left.' : 'Quit with no app running: the doorway did not stop.');
@@ -608,13 +565,13 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   // ------------------------------------------------------------ the hub
 
   async function startHub() {
-    const migration = await firstRun();
+    firstRun();
     // Renamed machines get their new ids now, before anything runs (MACHINES_RENAME_AT_START; an update drains first).
     if (deps.renameMachines) {
       try { await deps.renameMachines({ dataDir, machinesFile: machinesFile(), secrets, log }); } catch (e) { log(`Machine rename failed: ${/** @type {Error} */ (e).message}; the machines keep their ids`); }
     }
     const registry = deps.createRegistry();
-    new deps.RuleStore(dataDir, registry); // the person's values, so network.port is theirs before anything listens
+    new deps.RuleStore(dataDir, registry, { log }); // the person's values, so network.port is theirs before anything listens
     const ports = doorwayPorts(registry.get('network.port'));
     doorway = deps.doorwayControl({ dataDir, ports, log });
     doorwayActive = await doorway.ensure();
@@ -633,7 +590,6 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       },
     }, { desktop: desktopAlert, releases });
     gw = await Promise.race([started, new Promise((_resolve, reject) => { timers.setTimeout(() => reject(new Error(`the gateway did not start within ${APP_STARTUP_GATEWAY_WAIT_MS} ms`)), APP_STARTUP_GATEWAY_WAIT_MS).unref?.(); })]);
-    migration.announce(gw.activity);
     flushAppErrors();
     // A new approval request is the one thing worth interrupting for: a notification (with sound unless
     // UPLOADS_NOTIFY_SOUND is off) and the taskbar button flashing, or the window brought forward (UPLOADS_NOTIFY_BRING_TO_FRONT).
@@ -932,13 +888,13 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     } finally { pairingBusy = false; }
   }
 
-  /** "Make this PC the hub": the hub's first run (the v2 import, this PC in the machines file), then a restart as the hub. */
+  /** "Make this PC the hub": the hub's first run (this PC in the machines file), then a restart as the hub. */
   async function makeThisPcTheHub() {
     if (!pairingWanted || isQuitting || pairingBusy) return { ok: false, error: 'Busy.' };
     if (await holdsPairing()) return { ok: false, error: 'This machine is paired already.' };
     pairingBusy = true;
     try {
-      await firstRun();
+      firstRun();
     } catch (e) {
       pairingBusy = false;
       logError(`Make this PC the hub failed: ${/** @type {Error} */ (e).message}`);

@@ -4,7 +4,7 @@ v3's own Electron app. `main.js` (package.json `main`) gathers the real pieces a
 
 | File | What it does | v2 |
 |---|---|---|
-| `main.js` | The Electron entry: real runner and spawn, `createGateway`, `startDevice`, the secret store with Electron's `safeStorage`, the first-run v2 import (`src/import/firstRun.js`, with `unseal.js` on Windows) | `electron/main.cjs` |
+| `main.js` | The Electron entry: real runner and spawn, `createGateway`, `startDevice`, the secret store with Electron's `safeStorage` | `electron/main.cjs` |
 | `shell.js` | Single instance, data folder (`DATA_FOLDER_NAME`), hub or device mode, window on `#admin=` / `#device=`, tray and badge, notifications (approvals with sound and taskbar flash), Start at login (`app.launchAtLogin`), the Windows Start Menu shortcut kept on the running exe with `APP_ID` (`APP_START_MENU_SHORTCUT`: the taskbar icon comes from it), quit and restart | `electron/main.cjs` |
 | `badge.js` | Tray state, badge pick (`APP_BADGE_PRIORITY`: doorway, sign-in, approvals), tooltip | `main.cjs` pickBadge, tooltip |
 | `doorway.js` | The doorway: a standalone Node program that holds the public ports (gateway and relay) across a gateway restart, up to `NETWORK_DOORWAY_HOLD_MS`, never replays a change, waits for the machines after a start | `lib/doorway.mjs` |

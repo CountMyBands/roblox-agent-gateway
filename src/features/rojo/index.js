@@ -33,7 +33,6 @@ import { createPicker, hubHome, hubOs } from './picker.js';
 import { sshVia } from '../../machines/hosts/common.js';
 import { createPluginApi } from './pluginApi.js';
 import { createPluginSecrets } from './pluginSecrets.js';
-import { besidePort } from '../../core/beside.js';
 import { PLUGIN_BUILD, buildId, pluginModel, swapModel } from './plugin/model.js';
 import { createPluginUpdates } from './pluginUpdates.js';
 import { hubAddresses, pluginsFolder, realProcesses, resolveRojoCommand } from './adapters.js';
@@ -41,7 +40,7 @@ import { installOverDeviceLink, installOverSsh, writePluginFiles } from './insta
 import {
   ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC, ROJO_CONNECT_CARRY_ON_RESTART, ROJO_CONNECT_CARRY_PLUGIN_WAIT_MS, ROJO_CONNECT_CARRY_RETRY_MS, ROJO_CONNECT_EXCLUSIVE, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_ONE_PER_STUDIO,
   ROJO_CONNECT_START_WAIT_SECONDS, ROJO_CONNECT_TAKEOVER, ROJO_CONNECT_TIMEOUT_MAX_SECONDS, ROJO_CONNECT_TIMEOUT_MIN_SECONDS, ROJO_CONNECT_TIMEOUT_SECONDS,
-  ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_SWAP, ROJO_LEASES_FILE, ROJO_LEASES_KEEP_ACROSS_RESTARTS, ROJO_LEASES_SCHEMA_VERSION, ROJO_MANAGER_PORT, ROJO_MANAGER_V3_DEV_PORT,
+  ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_SWAP, ROJO_LEASES_FILE, ROJO_LEASES_KEEP_ACROSS_RESTARTS, ROJO_LEASES_SCHEMA_VERSION, ROJO_MANAGER_PORT,
   ROJO_PLUGIN_OLD_WINDOW_SEEN_MS, ROJO_PLUGIN_OLD_WINDOW_SEEN_MS_TEXT, ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT,
   ROJO_PLUGIN_MISSING_TEXT, ROJO_SYNC_PREFER_HUB_WINDOW, ROJO_SYNC_PREFER_HUB_WINDOW_NONE_TEXT, ROJO_SYNC_PREFER_HUB_WINDOW_TEXT, ROJO_REMOTE_HOST_OS, ROJO_START_WAIT_MAX_SECONDS, ROJO_LOG_SYNC_LINES, ROJO_LOG_SYNC_READ_BYTES,
 } from '../../constants/rojo.js';
@@ -55,7 +54,7 @@ import { gitBranch, readLocal, revealOnThisPc, syncLogLines } from './details.js
  * @typedef {object} RojoDeps  all optional; tests pass fakes for processes, rojoCommand, managerPort, pluginFile and pluginsDir
  * @property {RojoProcesses} [processes]        default: the real ones (adapters.js)
  * @property {string} [rojoCommand]             default: resolveRojoCommand (RAG_ROJO, the bundled Rojo, rojo on PATH)
- * @property {number|null} [managerPort]        the plugin API's port; default ROJO_MANAGER_V3_DEV_PORT while v3 runs beside v2, else ROJO_MANAGER_PORT; 0 = any free port; null = no plugin API
+ * @property {number|null} [managerPort]        the plugin API's port; default ROJO_MANAGER_PORT; 0 = any free port (bin/dev.mjs --beside); null = no plugin API
  * @property {string|null} [pluginFile]         the gateway's built plugin (plugin/build/, ROJO_GATEWAY_PLUGIN_FILE_NAME); default the checked-in build; null: none
  * @property {import('../../secrets/index.js').SecretStore} [secrets]  where the machines' plugin secrets are kept (hashed); default one in memory (this run only)
  * @property {string} [pluginsDir]              this PC's Studio plugins folder; default ROJO_PLUGIN_INSTALL_FOLDER (Windows) or ROJO_PLUGIN_INSTALL_FOLDER_MAC
@@ -100,8 +99,7 @@ const clamp = (value, fallback, min, max) => {
 export function createFeature(ctx) {
   const { rules, activity, router, dataDir, deps = {} } = ctx;
   const now = ctx.now ?? Date.now;
-  // While v3 is built beside the live gateway, its plugin API stays off v2's port (ROJO_MANAGER_V3_DEV_PORT).
-  const managerPort = deps.managerPort === undefined ? (besidePort(ROJO_MANAGER_V3_DEV_PORT) ?? ROJO_MANAGER_PORT) : deps.managerPort;
+  const managerPort = deps.managerPort === undefined ? ROJO_MANAGER_PORT : deps.managerPort;
   const leases = deps.leases ?? new RojoLeases({ rules });
   const sleep = deps.sleep ?? ((/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms)));
 

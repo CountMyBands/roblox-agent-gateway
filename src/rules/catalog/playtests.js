@@ -41,16 +41,15 @@ export default [
     appliesTo: copies, v2: 'new in v3',
   }),
   // run_playtest's own cap, playtests.scriptedCopies ("Scripted test copies at once"), was merged into
-  // testCopies.maxPerMachine ("Test copies at once") 2026-12-07 (the user: one cap for every copy); store.js schema 8.
+  // testCopies.maxPerMachine ("Test copies at once") 2026-12-07 (the user: one cap for every copy).
 
   // ---------------------------------------------------------------- who may play where
   // Whether agents may start Play is the start_stop_play tool switch (tools.disabled,
   // everywhere or per machine), as in v2. Its own rule, playtests.agentPlay, was retired
-  // 2026-12-04 (the user: remove it); store.js migrates a stored "off" onto the switch and
-  // src/features/playtests/agentPlay.js reads the switch.
+  // 2026-12-04 (the user: remove it); src/features/playtests/agentPlay.js reads the switch.
   // Whether the gateway may pick a machine's Studios for wait_for_playtest is
   // "Playtests here" too: playtests.autoPick was merged into playtests.allowed
-  // 2026-12-04 (the user, Q2 B); store.js migrates a stored "off" onto it.
+  // 2026-12-04 (the user, Q2 B).
 
   // ---------------------------------------------------------------- run_playtest's release checks
   defineRule({
