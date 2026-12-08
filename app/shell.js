@@ -55,6 +55,7 @@ import {
 } from '../src/constants/app.js';
 import { DATA_FOLDER, DATA_FOLDER_NAME, DATA_MACHINES_FILE } from '../src/constants/data.js';
 import { NETWORK_DOORWAY_WATCHDOG_CHECK_MS, NETWORK_GATEWAY_DRAIN_MS } from '../src/constants/network.js';
+import { portCensus } from './portCensus.js';
 import { SECRETS_STORE } from '../src/constants/accounts.js';
 import {
   DEVICES_APP_FIRST_START_PAIRS, DEVICES_APP_HUB_PROBE_TIMEOUT_MS, DEVICES_APP_NEVER_HUB_WHEN_PAIRED, DEVICES_APP_PAIRING_LOCKED_RETRY_MS, DEVICES_APP_PAIRING_LOCKED_TEXT,
@@ -655,6 +656,10 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       pid,
       health: () => doorway.health(),
       respawn: () => (isQuitting ? false : doorway.ensure()),
+      stopSilent: async (pid) => (isQuitting ? false : (await doorway.stopSilent?.(pid)) ?? false),
+      noFreePorts: () => doorway.noFreePorts?.() ?? null,
+      // NETWORK_PORT_CENSUS_TOP: what holds the ports, while it still does.
+      onNoPorts: () => { void portCensus().then((line) => { if (line) log(line); }, () => {}); },
       log: (message) => { log(message); try { gw?.activity.event({ type: 'doorway', message }); } catch { /* not ready */ } },
       onChange: (snapshot) => {
         const failed = snapshot.state === 'failed' || (snapshot.state === 'respawning' && snapshot.failures > 0);

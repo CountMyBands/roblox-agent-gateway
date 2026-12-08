@@ -322,7 +322,7 @@ export const NETWORK_DOORWAY_WATCHDOG_CHECK_MS = 5000;
 /**
  * Missed checks before a doorway whose process still runs counts as gone.
  *
- * Why: A doorway that has exited is replaced at once; one whose process is still there but does not answer (hung, or its pid now belongs to something else) gets this many checks first. The watchdog never kills anything: a respawn into a port still held just fails, and is retried.
+ * Why: A doorway that has exited is replaced at once; one whose process is still there but does not answer (hung, or its pid now belongs to something else) gets this many checks first, then is stopped (NETWORK_DOORWAY_WATCHDOG_STOPS_SILENT) before a new one starts. A check that could not even open a connection (NETWORK_LOCAL_PORTS_GONE_CODES) is not a miss.
  * v2: electron/doorway-watchdog.cjs:7-11,39
  * Applies to: the app shell
  */
@@ -336,6 +336,40 @@ export const NETWORK_DOORWAY_WATCHDOG_SILENT_CHECKS = 3;
  * Applies to: the app shell
  */
 export const NETWORK_DOORWAY_WATCHDOG_BACKOFF_MS = Object.freeze([5000, 15_000, 30_000, 60_000]);
+
+/**
+ * A doorway whose process still runs but has missed NETWORK_DOORWAY_WATCHDOG_SILENT_CHECKS checks is stopped (its pid,
+ * once the OS says that pid is a node process) and the app waits for it to exit before starting a new one.
+ *
+ * Why: the new doorway could never listen while the old one held the port (EADDRINUSE), so a hung doorway was never
+ *   replaced, only retried with growing gaps while the alert stayed up.
+ * Learned from: 2026-12-08 00:04Z (3.0.198): "could not listen: listen EADDRINUSE: address already in use 127.0.0.1:4747".
+ * Applies to: the app shell
+ */
+export const NETWORK_DOORWAY_WATCHDOG_STOPS_SILENT = true;
+
+/**
+ * Connection errors that mean this PC could not open a connection at all (Windows' ephemeral ports used up, Tcpip
+ * event 4231), not that the far end is down. A doorway check that fails with one is not a miss: the doorway cannot be
+ * judged, so it is neither stopped nor replaced, and the app logs a port census (NETWORK_PORT_CENSUS_TOP) once.
+ *
+ * Why: the hub ran out of ephemeral ports; every new connection failed for about a minute (the doorway check, Rojo,
+ *   Open Cloud), so the watchdog took a healthy doorway for hung, tried to replace it (EADDRINUSE), and showed the red
+ *   "Agents' port 4747 stopped answering" alert.
+ * Learned from: 2026-12-08 00:03:37Z, Tcpip 4231 on the hub (logged about 30 times since 2026-10-17).
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: the app shell
+ */
+export const NETWORK_LOCAL_PORTS_GONE_CODES = Object.freeze(['ENOBUFS', 'EADDRINUSE', 'EADDRNOTAVAIL']);
+
+/**
+ * How many remote ports and processes a port census names (the most TIME_WAIT sockets by remote port, the most open
+ * connections by process), logged when NETWORK_LOCAL_PORTS_GONE_CODES acts, so the next exhaustion names its source.
+ *
+ * Why: the 2026-12-08 exhaustion had cleared before anyone could see what held the ports.
+ * Applies to: the app shell
+ */
+export const NETWORK_PORT_CENSUS_TOP = 5;
 
 // ------------------------------------------- settings cut on 2026-12-04
 // the user: "If everyone would have it on, or everyone would have it off, it

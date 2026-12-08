@@ -239,6 +239,8 @@ async function testPorts() {
 }
 
 const TIMING = { healthTimeoutMs: 500, startWaitMs: 3000, stopWaitMs: 3000, pollMs: 25 };
+/** Ports nothing listens on: the control is given fakes for every request. */
+const FAKE_PORTS = { public: 1, gateway: 2, relay: 3, relayUpstream: 4 };
 
 test('control: starts a doorway from a copy in the data folder on plain node, with a clean env, a log file and a stop token', async () => {
   const dataDir = tmpDir();
@@ -374,4 +376,37 @@ test('a v3 gateway restart behind the doorway: agents on the public port are hel
     await gw.close().catch(() => {});
     await doorway.stop('test over');
   }
+});
+
+test("NETWORK_LOCAL_PORTS_GONE_CODES: noFreePorts names a check that could not open a connection, and clears on the next answer", async () => {
+  let fail = null;
+  const fetch = async () => { if (fail) throw Object.assign(new TypeError("fetch failed"), { cause: { code: fail } }); return { ok: true, json: async () => ({ doorway: true, pid: 9 }) }; };
+  const control = createDoorwayControl({ dataDir: tmpDir(), ports: FAKE_PORTS, spawn: () => ({ pid: 1, on() {}, unref() {} }), fetch, findNode: () => "/fake/node", timing: TIMING });
+  assert.equal(control.noFreePorts(), null);
+  fail = "ENOBUFS";
+  assert.equal(await control.health(), null);
+  assert.equal(control.noFreePorts(), "ENOBUFS");
+  fail = "ECONNREFUSED";
+  await control.health();
+  assert.equal(control.noFreePorts(), null, "a refused connection reached the port: the doorway is down, not the PC");
+  fail = null;
+  assert.equal((await control.health())?.pid, 9);
+  assert.equal(control.noFreePorts(), null);
+});
+
+test("NETWORK_DOORWAY_WATCHDOG_STOPS_SILENT: stopSilent stops a node process and waits for it to exit; anything else is left alone", async () => {
+  const killed = [];
+  const alive = new Set([41, 42]);
+  const lines = [];
+  const control = createDoorwayControl({
+    dataDir: tmpDir(), ports: FAKE_PORTS, spawn: () => ({ pid: 1, on() {}, unref() {} }), findNode: () => "/fake/node", timing: TIMING, log: (l) => lines.push(l),
+    processName: async (pid) => (pid === 41 ? "node.exe" : pid === 42 ? "chrome.exe" : null),
+    kill: (pid) => { killed.push(pid); alive.delete(pid); },
+    isAlive: (pid) => alive.has(pid),
+  });
+  assert.equal(await control.stopSilent(41), true);
+  assert.equal(await control.stopSilent(42), false);
+  assert.equal(await control.stopSilent(43), false);
+  assert.deepEqual(killed, [41]);
+  assert.ok(lines.some((l) => /pid 42 is 'chrome.exe', not node; left alone/.test(l)));
 });

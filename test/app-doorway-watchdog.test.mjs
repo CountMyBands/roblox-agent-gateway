@@ -189,3 +189,54 @@ test("the defaults are the documented constants: 5, 15, 30, then every 60 s; 3 s
   }
   assert.deepEqual(waits, [5000, 15000, 30000, 60000, 60000]);
 });
+
+// 2026-12-08 00:03Z: the hub ran out of ephemeral ports (Tcpip 4231); the check could not even connect, and a healthy
+// doorway was taken for hung (NETWORK_LOCAL_PORTS_GONE_CODES).
+test("a check that could not open a connection (no free ports) is not a miss: nothing is stopped or replaced, logged once", async () => {
+  let code = null;
+  const noPorts = [];
+  const stopped = [];
+  const { world, watch } = harness({ options: { noFreePorts: () => code, onNoPorts: (c) => noPorts.push(c), stopSilent: async (pid) => { stopped.push(pid); return true; } } });
+  world.up = false; code = "ENOBUFS";
+  for (let i = 0; i < 6; i++) assert.equal((await watch.check()).state, "up");
+  assert.equal(world.respawns, 0);
+  assert.deepEqual(stopped, []);
+  assert.deepEqual(noPorts, ["ENOBUFS"]);
+  assert.equal(world.logs.filter((l) => /no free network ports \(ENOBUFS\)/.test(l)).length, 1);
+  assert.deepEqual(world.changes, [], "no alert");
+  // Ports free up and it answers: a later stretch is logged again.
+  world.up = true; code = null;
+  await watch.check();
+  world.up = false; code = "EADDRINUSE";
+  await watch.check();
+  assert.deepEqual(noPorts, ["ENOBUFS", "EADDRINUSE"]);
+});
+
+// 3.0.198: the new doorway hit EADDRINUSE because the silent one still held the port (NETWORK_DOORWAY_WATCHDOG_STOPS_SILENT).
+test("a silent doorway still running is stopped before a new one starts", async () => {
+  const order = [];
+  const { world, watch } = harness({
+    onRespawn: async () => { order.push("respawn"); world.pid = 200; world.up = true; world.alive = true; return true; },
+    options: { stopSilent: async (pid) => { order.push(`stop ${pid}`); world.alive = false; return true; } },
+  });
+  world.up = false;
+  for (let i = 0; i < NETWORK_DOORWAY_WATCHDOG_SILENT_CHECKS; i++) await watch.check();
+  assert.deepEqual(order, ["stop 100", "respawn"]);
+  assert.equal(watch.snapshot().pid, 200);
+  assert.ok(world.logs.includes("Doorway respawned in 0 ms (pid 200)."));
+});
+
+test("a dead doorway is not stopped (nothing to stop); a respawn whose next check fails says so instead of 'pid ?'", async () => {
+  const stopped = [];
+  let answers = 0;
+  const { world, watch } = harness({
+    onRespawn: async () => { world.pid = 300; world.alive = true; return true; },
+    options: { stopSilent: async (pid) => { stopped.push(pid); return true; }, health: async () => (world.up && ++answers ? { doorway: true, pid: world.pid } : null) },
+  });
+  world.up = false; world.alive = false;
+  await watch.check();
+  assert.deepEqual(stopped, []);
+  assert.ok(world.logs.some((l) => /answered its start but not the next check/.test(l)));
+  assert.ok(world.logs.includes("Doorway respawned in 0 ms."));
+  assert.ok(!world.logs.some((l) => l.includes("pid ?")));
+});
