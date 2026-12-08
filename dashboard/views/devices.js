@@ -1958,7 +1958,8 @@ export async function mount(ctx) {
     const machineLabel = machineName(machine?.label, mId);
     const machineSignedOut = machine?.signIn === 'signed_out';
     const status = windowStatus(s, { copy: c, now: Date.now() });
-    const displayName = c ? copyTitle(c, data, s) : readableStudioName(s, studioId || sel.id);
+    // A reopened window still loading is called by the place it restarts, as its row is.
+    const displayName = c ? copyTitle(c, data, s) : modelRow?.restart && modelRow.name ? modelRow.name : readableStudioName(s, studioId || sel.id);
     const gameName = (c ? copyGame(c, data, s) : null) || gameNameFrom(s?.place?.name) || '';
     const startPage = Boolean(s?.noPlaceOpen || s?.owner === 'startPage');
     const sessionNote = modelRow?.sessionNote ?? playSessionNote(c?.playSessions ?? s?.playSessions);
