@@ -208,7 +208,7 @@ export const APP_REOPEN_WINDOW_FILE = 'reopen-window.json';
 
 /**
  * npm run update waits, after packing, until no playtest is running before it stops the app; meanwhile the gateway
- * starts no new playtest (APP_UPDATE_HOLDS_TOOLS) and tells agents to retry.
+ * starts no new playtest (APP_UPDATE_HOLDS_TOOLS): those calls wait for the new gateway (APP_UPDATE_QUEUES_HELD_CALLS).
  *
  * Why: Agents kept starting playtests back to back, so a deploy waited over an hour for a quiet moment, and a deploy
  * that stopped the app anyway would have cut runs off. With an update pending, the runs already going finish, new
@@ -219,15 +219,37 @@ export const APP_REOPEN_WINDOW_FILE = 'reopen-window.json';
  */
 export const APP_UPDATE_WAITS_FOR_PLAYTESTS = true;
 
-/** The tools that start a playtest (or a copy to play in), which an update pending turns away (APP_UPDATE_WAITS_FOR_PLAYTESTS) and waits for. */
+/** The tools that start a playtest (or a copy to play in), which an update pending holds for the new gateway (APP_UPDATE_QUEUES_HELD_CALLS) and waits for. */
 export const APP_UPDATE_HOLDS_TOOLS = Object.freeze(['run_playtest', 'open_test_copy', 'wait_for_playtest']);
 
 /**
  * What an agent is told when an update pending turns its call away (APP_UPDATE_WAITS_FOR_PLAYTESTS); {tool}, {since}, {count}, {runs}.
+ * Over HTTP such calls are held instead (APP_UPDATE_QUEUES_HELD_CALLS); this is for a call made inside the hub's own process.
  *
  * Why: Agents and orchestrators must see the update is not stuck and what it waits for, so a run's owner can choose to stop it (orchestrator, 2026-12-05: "name what it's waiting on and since when").
  */
 export const APP_UPDATE_HOLDS_TOOLS_TEXT = 'The gateway is updating (since {since}) and waits for {count} to end: {runs}. So {tool} was turned away and nothing started. Retry in about 2 minutes; whoever owns those runs may stop them to let it go sooner.';
+
+/**
+ * While an update is pending, a call it holds (APP_UPDATE_HOLDS_TOOLS) is queued instead of turned away: the gateway
+ * answers it "not run, held for the update" (NETWORK_DRAINING_UPDATE) before it reaches any tool, and the doorway (or,
+ * for an agent on a paired machine, that machine's app) keeps the agent's call open and sends it again until the new
+ * gateway takes it. A held call that cannot run then gets the ordinary error of that call, never a silent drop.
+ *
+ * Why: the update hold turned away about 225 calls a day during 11–17 deploys a day, and every thread retried them,
+ *   which costs a lot (the user 2026-12-08: "queue through updates").
+ * Applies to: run_playtest, open_test_copy, wait_for_playtest, npm run update
+ * Learned from: the user via Daily Usage, 2026-12-08
+ */
+export const APP_UPDATE_QUEUES_HELD_CALLS = true;
+
+/**
+ * What a held call's answer says when nothing holds it for the update (a client that reaches the gateway directly,
+ * not through the doorway or a paired machine's app); {tool}, {since}.
+ *
+ * Why: such a client sees the hold's 503; it must know nothing ran and that it may send the call again.
+ */
+export const APP_UPDATE_QUEUES_HELD_CALLS_TEXT = 'The gateway is updating (since {since}), so {tool} did not run yet. Through the gateway port the doorway holds it and runs it on the new gateway; this client reached the gateway directly, so send it again once the update is done.';
 
 /**
  * run_playtest with result_of only collects a run's answer: a pending update neither turns it away nor waits for it.

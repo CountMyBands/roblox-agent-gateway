@@ -1,33 +1,51 @@
 // The deploy drain (APP_UPDATE_WAITS_FOR_PLAYTESTS): npm run update, once packed,
-// holds the gateway: new playtests (run_playtest, open_test_copy) are turned
-// away with a retry message while the running ones end; everything else goes
-// on. The hold ends when the update releases it or after APP_UPDATE_PENDING_TTL_MS.
+// holds the gateway: new playtests (run_playtest, open_test_copy, wait_for_playtest)
+// do not start while the running ones end; everything else goes on. Over HTTP
+// such a call gets 503 with the draining header 'update' (APP_UPDATE_QUEUES_HELD_CALLS),
+// which the doorway and a paired machine's app hold until the next gateway; a
+// call made inside the hub process is turned away with a retry message. The
+// hold ends when the update releases it or after APP_UPDATE_PENDING_TTL_MS.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
 import { Router } from '../src/core/router.js';
-import { APP_UPDATE_HOLDS_INTENT_CHARS, APP_UPDATE_PENDING_TTL_MS, APP_UPDATE_WAIT_MAX_MS } from '../src/constants/app.js';
+import { APP_UPDATE_HOLDS_INTENT_CHARS, APP_UPDATE_PENDING_TTL_MS, APP_UPDATE_WAIT_MAX_MS, APP_UPDATE_QUEUES_HELD_CALLS } from '../src/constants/app.js';
+import { NETWORK_DRAINING_HEADER, NETWORK_DRAINING_UPDATE } from '../src/constants/network.js';
+import { heldReply } from '../src/core/agentEndpoint.js';
 import { updateHoldFlag } from '../app/shell.js';
 import { mockMachine, startGateway, textOf } from './helpers.mjs';
 
-test('an update hold turns new playtests away with a retry, lets other calls through, and shows in /api/status until released', async () => {
+test('an update hold answers new playtests with the update header (nothing runs), lets other calls through, and shows in /api/status until released', async () => {
   const g = await startGateway([mockMachine('win')], { mode: 'full' });
   try {
     assert.equal((await g.api('POST', '/update-hold', { by: 'x' }, { as: null })).status, 401, 'the hub only');
     let r = await g.api('POST', '/update-hold', { by: 'npm run update' });
     assert.equal(r.status, 200, r.text);
     assert.equal(r.body.hold.by, 'npm run update');
+    assert.equal(APP_UPDATE_QUEUES_HELD_CALLS, true);
     for (const tool of ['run_playtest', 'open_test_copy', 'wait_for_playtest']) {
-      const out = await g.call(tool, { intent: 'Try a playtest during an update' });
-      assert.equal(out.isError, true);
-      assert.match(textOf(out), new RegExp(`^The gateway is updating \\(since \\d\\d:\\d\\dZ\\) and waits for 0 runs to end: nothing now \\(it stops in a moment\\)\\. So ${tool} was turned away and nothing started\\. Retry in about 2 minutes`), 'the call turned away is not one it waits for');
+      const res = await fetch(g.gw.url, {
+        method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: tool, arguments: { intent: 'Try a playtest during an update' } } }),
+      });
+      assert.equal(res.status, 503);
+      assert.equal(res.headers.get(NETWORK_DRAINING_HEADER), NETWORK_DRAINING_UPDATE, 'the doorway holds it');
+      const body = await res.json();
+      assert.equal(body.id, 3);
+      assert.match(body.error.message, new RegExp(`^The gateway is updating \\(since \\d\\d:\\d\\dZ\\), so ${tool} did not run yet\\..*send it again once the update is done`));
+      // A client that reached the gateway directly sees that text as its error.
+      await assert.rejects(g.call(tool, { intent: 'Try a playtest during an update' }), /did not run yet/);
     }
+    const cancel = await fetch(g.gw.url, {
+      method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'run_playtest', arguments: { cancel: 'run_x', intent: 'Cancel during an update' } } }),
+    });
+    assert.notEqual(cancel.headers.get(NETWORK_DRAINING_HEADER), NETWORK_DRAINING_UPDATE, 'a cancel or result_of is never held');
     const other = await g.call('execute_luau', { target_studio_id: 'win:alpha', intent: 'Edit while an update waits', code: 'print(1)', datamodel_type: 'Edit' });
     assert.equal(other.isError, false, textOf(other));
     const status = await (await fetch(`${g.base}/api/status`)).json();
     assert.equal(status.updatePending.by, 'npm run update');
-    assert.ok((await g.activity()).some((e) => e.constant === 'app.APP_UPDATE_WAITS_FOR_PLAYTESTS' && e.action === 'refuse'));
     r = await g.api('DELETE', '/update-hold');
     assert.equal(r.body.hold, null);
     const after = await g.call('run_playtest', { intent: 'Try again after the hold' });
@@ -135,9 +153,7 @@ test('APP_UPDATE_DRAIN: a drain hold turns new playtests away, keeps queued runs
     const r = await g.api('POST', '/update-hold', { by: 'npm run update', drain: true });
     assert.equal(r.status, 200, r.text);
     assert.equal(r.body.hold.drain, true);
-    const out = await g.call('run_playtest', { intent: 'A new run during a drain' });
-    assert.equal(out.isError, true);
-    assert.match(textOf(out), /^The gateway is updating/, 'new runs are still turned away');
+    await assert.rejects(g.call('run_playtest', { intent: 'A new run during a drain' }), /^.*The gateway is updating.*did not run yet/, 'new runs still do not start');
     assert.equal((await (await fetch(`${g.base}/api/status`)).json()).updatePending.drain, true);
     assert.ok((await g.activity()).some((e) => e.type === 'update' && /the ones already queued still run/.test(e.message ?? '')));
     const normal = await g.api('POST', '/update-hold', { by: 'npm run update' });
@@ -165,4 +181,24 @@ test('APP_UPDATE_NAMES_SYNCS_IN_PLAY: a pending update names the Rojo syncs in P
   const hold = router.updateHold();
   assert.deepEqual(hold?.notes, [line]);
   assert.deepEqual(hold?.waitingFor, [], 'a synced window in Play never holds the update');
+});
+
+test('router.heldByUpdate: only a pending update holds, only the playtest tools, never result_of or cancel; heldReply carries the id', () => {
+  const rules = createRegistry();
+  const router = new Router({ rules, activity: new Activity(rules), backends: [], now: () => Date.parse('2026-12-05T12:00:00Z') });
+  const call = (name, args = {}) => ({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name, arguments: args } });
+  assert.equal(router.heldByUpdate(call('run_playtest')), null, 'no update pending');
+  router.holdForUpdate('npm run update');
+  assert.deepEqual(router.heldByUpdate(call('run_playtest')), { tool: 'run_playtest', since: '12:00Z' });
+  assert.equal(router.heldByUpdate(call('execute_luau')), null);
+  assert.equal(router.heldByUpdate(call('run_playtest', { result_of: 'run_1' })), null);
+  assert.equal(router.heldByUpdate(call('run_playtest', { cancel: 'run_1' })), null);
+  assert.equal(router.heldByUpdate({ jsonrpc: '2.0', id: 1, method: 'tools/list' }), null);
+  assert.equal(router.heldByUpdate([call('execute_luau'), call('open_test_copy')])?.tool, 'open_test_copy', 'a batch with one is held whole');
+  const reply = heldReply(call('run_playtest'), { tool: 'run_playtest', since: '12:00Z' });
+  assert.equal(reply.status, 503);
+  assert.equal(reply.headers[NETWORK_DRAINING_HEADER], NETWORK_DRAINING_UPDATE);
+  assert.equal(JSON.parse(reply.body).id, 9);
+  router.releaseUpdateHold();
+  assert.equal(router.heldByUpdate(call('run_playtest')), null);
 });

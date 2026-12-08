@@ -271,6 +271,36 @@ export const NETWORK_DOORWAY_TOKEN_BYTES = 24;
 export const NETWORK_DRAINING_HEADER = 'x-gateway-draining';
 
 /**
+ * NETWORK_DRAINING_HEADER's value on a call a pending update holds (APP_UPDATE_QUEUES_HELD_CALLS); a closing gateway sends '1'.
+ *
+ * Why: the gateway answering it is up and stays up until the update goes, so the doorway holds such a call without
+ *   counting the wait against NETWORK_DOORWAY_HOLD_MS (that is for a gateway that cannot be reached) and asks again every
+ *   NETWORK_DOORWAY_UPDATE_RETRY_MS. The doorway (app/doorway.js UPDATE_HOLD) cannot import this file, so it holds the same value.
+ * Applies to: mcp, the doorway, paired machines' agent endpoints
+ */
+export const NETWORK_DRAINING_UPDATE = 'update';
+
+/**
+ * How often a call held for an update asks the gateway again (ms).
+ *
+ * Why: an update waits for running playtests, often many minutes; each held call asks again until the new gateway takes
+ *   it. Asking every NETWORK_DOORWAY_RETRY_MS (a restart's few seconds) would send several requests a second per held
+ *   call for that whole time.
+ * Applies to: the doorway, paired machines' agent endpoints
+ */
+export const NETWORK_DOORWAY_UPDATE_RETRY_MS = 2000;
+
+/**
+ * What a call held for an update says on its stream every NETWORK_MCP_KEEPALIVE_MS while it waits; {tool}, {seconds}.
+ *
+ * Why: a held call's client gives up on a stream that is silent for 300 s, and an update can wait longer than that for
+ *   running playtests, so the doorway (and a paired machine's agent endpoint) opens the answer as a stream and keeps it
+ *   talking, as the gateway does for a long call; the agent sees why its call has not started.
+ * Applies to: the doorway, paired machines' agent endpoints
+ */
+export const NETWORK_DOORWAY_UPDATE_HOLD_TEXT = '{tool} is held until the gateway update is done ({seconds} s so far); it runs on the new gateway, so do not send it again.';
+
+/**
  * How long a closing gateway lets calls already inside finish (ms).
  *
  * Why: A restart or update from the app first lets running tool calls and uploads finish (APP_QUIT_DRAIN_FIRST), for up to this long, before the process goes; new calls meanwhile wait in the doorway. Tests and dev runs close at once.

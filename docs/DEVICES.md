@@ -178,9 +178,9 @@ unless it is all there is. `Office PC` → `office_pc`, `HomeServer` → `home_s
 ## Updates
 
 `npm run release` on the hub (`scripts/release.mjs`, run before `npm run update`) builds
-a release with no GitHub Actions: the Windows app on the hub (smoke-started like a deploy)
-and the macOS (Apple silicon) app on the Mac over the gateway's SSH link
-(`scripts/release-build-mac.sh`), both as zips with `latest.json` (each file's platform,
+a release with no GitHub Actions: the Windows app on a Windows builder (smoke-started like a deploy)
+and the macOS (Apple silicon) app on a Mac, each over the gateway's SSH link
+(`scripts/release-build-win.mjs`, `scripts/release-build-mac.sh`), both as zips with `latest.json` (each file's platform,
 size and SHA-256). It tags the commit `v<major>.<minor>.<n>` (one past the newest tag),
 moves the files into the hub's `<data>/updates/<version>/` and copies them to a GitHub
 release as an archive. It builds nothing when no app file changed since the last release,
@@ -212,6 +212,47 @@ The hub itself is not updated from releases: it is where the code is changed, an
 deploys itself with `npm run update`. That stamps the commit it was built from (and
 whether it had uncommitted changes) into the packed app. `config.json` can set
 `updates.repo`, `updates.checkMinutes`, or `updates.enabled: false`.
+
+Which machines build a release comes from `<data>/release-builders.json`
+(`{"win32-x64": "<machine>", "darwin-arm64": "<machine>"}`, or `--win`/`--mac`); a
+Windows builder gets `scripts/release-build-win.mjs` over SSH. A named builder that fails
+stops the release; it never falls back to building on the hub.
+
+### Calls during an update
+
+`npm run update -- --drain` holds the gateway until the running playtests end. Meanwhile
+a new `run_playtest`, `open_test_copy` or `wait_for_playtest` does not start
+(`APP_UPDATE_QUEUES_HELD_CALLS`): the gateway answers it 503 with
+`x-gateway-draining: update` before any tool runs, and the doorway keeps the agent's call
+open and asks again every `NETWORK_DOORWAY_UPDATE_RETRY_MS` until the new gateway takes it.
+The agent sees one slow call, not a refusal. A client that accepts a stream gets the answer
+as a stream at once, with a note every `NETWORK_MCP_KEEPALIVE_MS` that the call is held
+(clients give up after 300 s of silence); the new gateway's answer follows on it. An agent
+on a paired machine is held the same way by that machine's app (`src/devices/agentMcp.js`),
+through the link dropping while the hub restarts. A held call that cannot run gets an
+error: the doorway's `NETWORK_DOORWAY_HOLD_MS_TEXT` when the new gateway does not come up
+within `NETWORK_DOORWAY_HOLD_MS`, or the tool's own error. A client that reaches the gateway
+port directly, not through the doorway, gets `APP_UPDATE_QUEUES_HELD_CALLS_TEXT`. Results
+of runs already started (`result_of`) and cancels are never held.
+
+### Deploy windows
+
+The hub deploys (`npm run release`, then `npm run update -- --drain`) in three fixed
+windows a day. Everything else waits for the next one. Deploy outside a window only when
+something is broken: a regression that blocks agents or the user.
+
+| Window (UTC) | Eastern (EST, UTC−5) | Why this hour |
+|---|---|---|
+| 06:00 | 01:00 | Fewest playtest minutes of the day (about 50 run-minutes an hour) |
+| 16:00 | 11:00 | Fewest calls of the daytime hours (about 230 an hour) |
+| 21:00 | 16:00 | Fewest daytime playtest minutes (about 80 run-minutes an hour) |
+
+Start the deploy within the window's first 30 minutes. The drain then waits for the
+playtests already running. The hours come from `<data>/history.jsonl`, 2026-12-05 to
+2026-12-08: calls ended per UTC hour, and the minutes `run_playtest` was running in each
+hour. Before this, there were 11–17 deploys a day. Pick the hours again from the same file
+when the usage changes. The windows are fixed in UTC; in summer (EDT, UTC−4) the Eastern
+times are an hour later.
 
 The round **Updates** button at the bottom of the dashboard's sidebar shows a dot when something
 needs a look. It opens a popover with:

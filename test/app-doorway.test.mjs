@@ -11,11 +11,12 @@ import path from 'node:path';
 import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { createDoorway } from '../app/doorway.js';
+import { createDoorway, DRAINING_HEADER, UPDATE_HOLD } from '../app/doorway.js';
 import { createDoorwayControl, doorwayConfig, doorwayPorts, findNode, DOORWAY_SOURCE, NODE_ENV_VAR } from '../app/doorwayControl.js';
 import { createGateway } from '../src/core/gateway.js';
 import {
   NETWORK_DOORWAY_HOLD_MS, NETWORK_DOORWAY_HOLD_MS_TEXT, NETWORK_DOORWAY_NEVER_REPLAY_CHANGES_TEXT, NETWORK_DOORWAY_RETRY_MS, NETWORK_DOORWAY_WARM_MS, NETWORK_V3_DEV_PORT,
+  NETWORK_DRAINING_HEADER, NETWORK_DRAINING_UPDATE, NETWORK_DOORWAY_UPDATE_HOLD_TEXT, NETWORK_DOORWAY_UPDATE_RETRY_MS, NETWORK_MCP_KEEPALIVE_MS,
 } from '../src/constants/network.js';
 import { TRANSFER_RELAY_PORT, TRANSFER_RELAY_V3_DEV_PORT } from '../src/constants/transfer.js';
 import { mockMachine, sleep, testDeps, tmpDir, waitFor } from './helpers.mjs';
@@ -35,7 +36,8 @@ const reservePort = () => new Promise((resolve, reject) => {
 /** Test timings: every value the doorway needs, short. */
 const FAST = {
   holdMs: 3000, warmMs: 1500, warmProbeTimeoutMs: 500, retryMs: 50, orphanExitMs: 0, orphanCheckMs: 1000, maxBodyBytes: 1024 * 1024,
-  keepAliveMs: 1000, headersTimeoutMs: 5000, texts: { hold: NETWORK_DOORWAY_HOLD_MS_TEXT, neverReplay: NETWORK_DOORWAY_NEVER_REPLAY_CHANGES_TEXT },
+  keepAliveMs: 1000, headersTimeoutMs: 5000, updateRetryMs: 50, streamKeepAliveMs: 100,
+  texts: { hold: NETWORK_DOORWAY_HOLD_MS_TEXT, neverReplay: NETWORK_DOORWAY_NEVER_REPLAY_CHANGES_TEXT, updateHold: NETWORK_DOORWAY_UPDATE_HOLD_TEXT },
 };
 
 // A stand-in gateway: answers /api/status from `status`, everything else through `handle`.
@@ -397,4 +399,124 @@ test("NETWORK_DOORWAY_WATCHDOG_STOPS_SILENT: stopSilent stops a node process and
   assert.equal(await control.stopSilent(43), false);
   assert.deepEqual(killed, [41]);
   assert.ok(lines.some((l) => /pid 42 is 'chrome.exe', not node; left alone/.test(l)));
+});
+
+// ------------------------------------------------------------ calls held for an update (APP_UPDATE_QUEUES_HELD_CALLS)
+
+test('UPDATE_HOLD and DRAINING_HEADER match src/constants/network.js, and the app writes the update hold into the config', () => {
+  assert.equal(UPDATE_HOLD, NETWORK_DRAINING_UPDATE);
+  assert.equal(DRAINING_HEADER, NETWORK_DRAINING_HEADER);
+  const config = doorwayConfig(doorwayPorts(NETWORK_V3_DEV_PORT));
+  assert.equal(config.updateRetryMs, NETWORK_DOORWAY_UPDATE_RETRY_MS);
+  assert.equal(config.streamKeepAliveMs, NETWORK_MCP_KEEPALIVE_MS);
+  assert.equal(config.texts.updateHold, NETWORK_DOORWAY_UPDATE_HOLD_TEXT);
+});
+
+const CALL = { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'run_playtest', arguments: { intent: 'x' } } };
+
+test('a call the gateway holds for an update is held past holdMs while the gateway says so, then delivered once; a JSON answer goes out as JSON', { timeout: 20_000 }, async () => {
+  let holding = true;
+  await withDoorway({ holdMs: 300 }, async ({ origin, upstreamPort, lines, doorway }) => {
+    const gw = await fakeGateway(upstreamPort, {
+      handle: (req, res, body) => {
+        if (holding) { res.writeHead(503, { 'content-type': 'application/json', [DRAINING_HEADER]: UPDATE_HOLD }); res.end('{}'); return; }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: JSON.parse(body).id, result: { content: [{ type: 'text', text: 'ran' }] } }));
+      },
+    });
+    try {
+      const answer = post(`${origin}/mcp`, CALL, { accept: 'application/json' });
+      await sleep(1000);
+      assert.equal(doorway.held, 1, 'held three times longer than holdMs, without a stream: the client took none');
+      assert.notEqual(doorway.state, 'down', 'a gateway that answers is not marked down');
+      holding = false;
+      const res = await answer;
+      assert.equal(res.status, 200);
+      assert.equal((await res.json()).result.content[0].text, 'ran');
+      assert.equal(gw.seen.filter((r) => r.url === '/mcp').length > 2, true, 'asked again every updateRetryMs');
+      assert.ok(lines.some((l) => /holding run_playtest for the gateway's update/.test(l)));
+      assert.ok(lines.some((l) => /delivered run_playtest, held \d+s/.test(l)));
+    } finally { await gw.close(); }
+  });
+});
+
+test('a held call whose client takes a stream gets one at once that keeps talking, then the answer on it; the unreachable deadline starts at the last update answer', { timeout: 20_000 }, async () => {
+  let phase = 'update';
+  await withDoorway({ holdMs: 2000 }, async ({ origin, upstreamPort }) => {
+    let gw = await fakeGateway(upstreamPort, {
+      // As server.js: held for the update, then (closing) the draining '1' on what still arrives, then the port closes.
+      handle: (_req, res) => { res.writeHead(503, { 'content-type': 'application/json', [DRAINING_HEADER]: phase === 'update' ? UPDATE_HOLD : '1' }); res.end('{}'); },
+    });
+    const body = { ...CALL, params: { ...CALL.params, _meta: { progressToken: 'p1' } } };
+    const res = await post(`${origin}/mcp`, body, { accept: 'application/json, text/event-stream' });
+    assert.equal(res.status, 200, 'the stream opens while the call is held');
+    assert.match(res.headers.get('content-type'), /text\/event-stream/);
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    const readUntil = async (re) => { while (!re.test(text)) { const { value, done } = await reader.read(); if (done) break; text += decoder.decode(value); } };
+    await readUntil(/notifications\/progress/);
+    assert.match(text, /"progressToken":"p1"/);
+    assert.match(text, /run_playtest is held until the gateway update is done/);
+    // The update goes: the old gateway drains and stops, a new one comes up a moment later and runs the call.
+    phase = 'closing';
+    await sleep(200);
+    await new Promise((done) => gw.server.close(() => done()));
+    phase = 'restart';
+    await sleep(500);
+    gw = await fakeGateway(upstreamPort, {
+      handle: (_req, out, raw) => {
+        out.writeHead(200, { 'content-type': 'text/event-stream' });
+        out.end(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: JSON.parse(raw).id, result: { content: [{ type: 'text', text: 'ran on the new gateway' }] } })}\n\n`);
+      },
+    });
+    try {
+      await readUntil(/ran on the new gateway/);
+      assert.match(text, /"id":7,"result"/);
+      assert.equal(phase, 'restart');
+    } finally { await gw.close(); }
+  });
+});
+
+test('a held call whose gateway never comes back ends with the hold text as an event on its stream', { timeout: 20_000 }, async () => {
+  await withDoorway({ holdMs: 400 }, async ({ origin, upstreamPort }) => {
+    const gw = await fakeGateway(upstreamPort, {
+      handle: (_req, res) => { res.writeHead(503, { [DRAINING_HEADER]: UPDATE_HOLD }); res.end(); },
+    });
+    const res = await post(`${origin}/mcp`, CALL, { accept: 'application/json, text/event-stream' });
+    await sleep(200);
+    await gw.close();
+    const text = await res.text();
+    assert.match(text, /event: message\ndata: \{"jsonrpc":"2.0","id":7,"error"/);
+    assert.match(text, /did not come back within/);
+  });
+});
+
+test('APP_UPDATE_QUEUES_HELD_CALLS end to end: a playtest call during a pending update waits in the doorway and runs on the next gateway', { timeout: 60_000 }, async () => {
+  const ports = await testPorts();
+  for (const port of Object.values(ports)) assert.ok(!LIVE_PORTS.has(port));
+  const doorway = createDoorway({ ...doorwayConfig(ports), ...FAST, holdMs: 30_000, warmMs: 10_000, token: 't', version: 'test', log: () => {} });
+  await doorway.listen();
+  const dataDir = tmpDir();
+  const start = () => createGateway({ machines: [mockMachine('alpha')], dataDir, port: ports.gateway, deps: testDeps({ features: { transfer: { relayPort: undefined, relayListenPort: ports.relayUpstream } } }) });
+  let gw = await start();
+  const client = new Client({ name: 'update-hold-test', version: '1.0.0' });
+  try {
+    await waitFor(() => gw.backends.get('alpha')?.state === 'connected', 20_000, 'alpha');
+    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${ports.public}/mcp`)));
+    gw.router.holdForUpdate('npm run update');
+    const during = client.callTool({ name: 'run_playtest', arguments: { intent: 'Queue during an update' } });
+    // Other calls go on while the update waits.
+    assert.match(JSON.stringify(await client.callTool({ name: 'list_roblox_studios', arguments: { intent: 'test' } })), /alpha/);
+    await sleep(300);
+    assert.equal(doorway.held, 1, 'the playtest call is held, not refused');
+    await gw.close();
+    gw = await start();
+    const out = JSON.stringify(await during);
+    assert.doesNotMatch(out, /The gateway is updating/, 'it ran on the new gateway');
+  } finally {
+    await client.close().catch(() => {});
+    await gw.close().catch(() => {});
+    await doorway.stop('test over');
+  }
 });

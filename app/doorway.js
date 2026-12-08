@@ -20,6 +20,17 @@
 //     mid-call) is NOT replayed unless it is a GET or HEAD: an upload or a
 //     tool call may already have happened, and running it twice is worse
 //     than an error.
+//   - A call the gateway answers with DRAINING_HEADER: UPDATE_HOLD was not
+//     run: an update is waiting for running playtests, and the gateway holds
+//     back calls that would start new ones (src/core/router.js heldByUpdate,
+//     APP_UPDATE_QUEUES_HELD_CALLS). The doorway holds such a call for as long
+//     as the gateway keeps saying so, asking again every updateRetryMs, and
+//     then holds it like any other through the restart, so the new gateway
+//     runs it. An agent's client gives up on an answer that stays silent for
+//     300 s, so while it holds a call whose client takes a stream, the
+//     doorway answers with the stream at once and says every
+//     streamKeepAliveMs that the call is still held; the gateway's answer then
+//     goes out on that same stream.
 //
 // v2: lib/doorway.mjs (the same program; v3 takes its numbers and agent texts
 // from the config instead of defaults in the file).
@@ -34,6 +45,8 @@ export const DOORWAY_PATH = '/__doorway';
 export const DRAINING_HEADER = 'x-gateway-draining';
 /** The header that carries the stop token. */
 export const TOKEN_HEADER = 'x-doorway-token';
+/** DRAINING_HEADER's value on a call a pending update holds (src/constants/network.js NETWORK_DRAINING_UPDATE; this file imports nothing of v3). */
+export const UPDATE_HOLD = 'update';
 
 const OK = 200; // not-a-rule: HTTP status
 const BAD_REQUEST = 400; // not-a-rule: HTTP status
@@ -62,14 +75,16 @@ const SECOND = 1000; // not-a-rule: ms per second
  * @property {number} retryMs           NETWORK_DOORWAY_RETRY_MS
  * @property {number} keepAliveMs       NETWORK_DOORWAY_KEEP_ALIVE_MS
  * @property {number} headersTimeoutMs  NETWORK_DOORWAY_HEADERS_TIMEOUT_MS
+ * @property {number} updateRetryMs     NETWORK_DOORWAY_UPDATE_RETRY_MS
+ * @property {number} streamKeepAliveMs NETWORK_MCP_KEEPALIVE_MS
  * @property {boolean} [neverReplayChanges] NETWORK_DOORWAY_NEVER_REPLAY_CHANGES (default true)
- * @property {{hold?: string, neverReplay?: string}} [texts]  NETWORK_DOORWAY_HOLD_MS_TEXT ({seconds}), NETWORK_DOORWAY_NEVER_REPLAY_CHANGES_TEXT ({why})
+ * @property {{hold?: string, neverReplay?: string, updateHold?: string}} [texts]  NETWORK_DOORWAY_HOLD_MS_TEXT ({seconds}), NETWORK_DOORWAY_NEVER_REPLAY_CHANGES_TEXT ({why}), NETWORK_DOORWAY_UPDATE_HOLD_TEXT ({tool}, {seconds})
  * @property {string} [version]         default: a hash of this file
  * @property {(message: string) => void} [log]
  * @property {() => void} [onStopped]
  */
 
-const REQUIRED = /** @type {const} */ (['holdMs', 'warmMs', 'warmProbeTimeoutMs', 'orphanExitMs', 'orphanCheckMs', 'maxBodyBytes', 'retryMs', 'keepAliveMs', 'headersTimeoutMs']);
+const REQUIRED = /** @type {const} */ (['holdMs', 'warmMs', 'warmProbeTimeoutMs', 'orphanExitMs', 'orphanCheckMs', 'maxBodyBytes', 'retryMs', 'keepAliveMs', 'headersTimeoutMs', 'updateRetryMs', 'streamKeepAliveMs']);
 
 // Hop-by-hop headers belong to one connection, never to the next one.
 const HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade', 'te', 'trailer']);
@@ -79,6 +94,16 @@ const strip = (headers) => Object.fromEntries(Object.entries(headers).filter(([k
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /** @param {string} text @param {Record<string, string|number>} values */
 const fill = (text, values) => text.replace(/\{(\w+)\}/g, (all, key) => (key in values ? String(values[key]) : all));
+/** One SSE event carrying a JSON-RPC message (MCP Streamable HTTP). @param {string} json */
+const sseEvent = (json) => `event: message\ndata: ${json}\n\n`;
+/** @param {Buffer} body @returns {*} the request's JSON-RPC message (the first of a batch), or null */
+function rpcOf(body) {
+  try {
+    const parsed = JSON.parse(body.toString('utf8') || 'null');
+    const first = Array.isArray(parsed) ? parsed[0] : parsed;
+    return first && typeof first === 'object' ? first : null;
+  } catch { return null; }
+}
 
 /** A short hash of this file: the app replaces a running doorway whose version differs. */
 export function sourceVersion(file = fileURLToPath(import.meta.url)) {
@@ -96,6 +121,7 @@ export function createDoorway(options) {
   const texts = {
     hold: settings.texts?.hold ?? 'The gateway did not come back within {seconds}s.',
     neverReplay: settings.texts?.neverReplay ?? 'The gateway stopped while handling this request ({why}); it may or may not have run.',
+    updateHold: settings.texts?.updateHold ?? '{tool} is held until the gateway update is done ({seconds} s so far); it runs on the new gateway.',
   };
   const log = settings.log ?? ((/** @type {string} */ message) => process.stdout.write(`[${new Date().toISOString()}] ${message}\n`));
   const version = settings.version ?? sourceVersion();
@@ -115,6 +141,8 @@ export function createDoorway(options) {
   const servers = [];
   /** @type {NodeJS.Timeout|null} */
   let orphanTimer = null;
+  /** Answers the doorway opened as a stream itself (a call held for an update); what follows goes out as SSE events. */
+  const streams = new WeakSet();
 
   /** @param {string} why */
   function markDown(why) {
@@ -181,11 +209,14 @@ export function createDoorway(options) {
 
   /** @param {http.ServerResponse} res @param {number} status @param {string} message @param {Buffer} [body] */
   function reply(res, status, message, body) {
-    if (res.headersSent || res.destroyed) { res.destroy(); return; }
     // A JSON-RPC call gets a JSON-RPC error, so an MCP client shows the
     // message rather than a bare status code.
-    let id = null;
-    try { id = JSON.parse(body?.toString('utf8') || 'null')?.id ?? null; } catch { /* not JSON */ }
+    const id = body ? rpcOf(body)?.id ?? null : null;
+    if (streams.has(res) && !res.writableEnded && !res.destroyed) {
+      res.end(sseEvent(JSON.stringify({ jsonrpc: '2.0', id, error: { code: JSON_RPC_SERVER_ERROR, message } })));
+      return;
+    }
+    if (res.headersSent || res.destroyed) { res.destroy(); return; }
     const payload = id !== null ? { jsonrpc: '2.0', id, error: { code: JSON_RPC_SERVER_ERROR, message } } : { error: message };
     res.writeHead(status, { 'content-type': 'application/json', connection: 'close' });
     res.end(JSON.stringify(payload));
@@ -195,7 +226,7 @@ export function createDoorway(options) {
    * One attempt at the gateway: "sent" when a response has been piped to the
    * client, or a reason the caller can act on.
    * @param {Route} route @param {http.IncomingMessage} req @param {http.ServerResponse} res @param {Buffer} body
-   * @returns {Promise<{sent?: true, gone?: true, retry?: true, lost?: true, why?: string}>}
+   * @returns {Promise<{sent?: true, gone?: true, retry?: true, update?: true, lost?: true, why?: string}>}
    */
   function attempt(route, req, res, body) {
     return new Promise((resolve) => {
@@ -206,7 +237,7 @@ export function createDoorway(options) {
       // Only a failed attempt removes its listener: a sent one still needs it
       // to cut the gateway off if the agent hangs up mid-response.
       const clientGone = () => { if (!settled) { upstream.destroy(); finish({ gone: true }); } };
-      /** @param {{sent?: true, gone?: true, retry?: true, lost?: true, why?: string}} outcome */
+      /** @param {{sent?: true, gone?: true, retry?: true, update?: true, lost?: true, why?: string}} outcome */
       const finish = (outcome) => {
         if (settled) return;
         settled = true;
@@ -217,14 +248,18 @@ export function createDoorway(options) {
       upstream = http.request({ host, port: route.upstreamPort, method: req.method, path: req.url, headers, agent: false });
       upstream.on('socket', (socket) => socket.once('connect', () => { connected = true; }));
       upstream.on('response', (response) => {
-        if (response.headers[DRAINING_HEADER]) {
-          // The old process is on its way out and did not touch the request.
+        const draining = response.headers[DRAINING_HEADER];
+        if (draining) {
+          // The gateway did not touch the request: it is on its way out, or holds the call for an update.
           response.resume();
-          finish({ retry: true, why: 'gateway draining' });
+          finish(draining === UPDATE_HOLD ? { retry: true, update: true, why: 'gateway update' } : { retry: true, why: 'gateway draining' });
           return;
         }
-        res.writeHead(response.statusCode || BAD_GATEWAY, strip(response.headers));
-        response.pipe(res);
+        if (streams.has(res)) intoStream(response, res, body);
+        else {
+          res.writeHead(response.statusCode || BAD_GATEWAY, strip(response.headers));
+          response.pipe(res);
+        }
         response.on('error', () => res.destroy());
         res.once('close', () => { if (!res.writableFinished) upstream.destroy(); });
         finish({ sent: true });
@@ -238,13 +273,71 @@ export function createDoorway(options) {
     });
   }
 
+  /**
+   * The gateway's answer to a held call, on the stream the doorway already opened: an SSE answer as it comes, a JSON
+   * one as one event, anything else as a JSON-RPC error.
+   * @param {http.IncomingMessage} response @param {http.ServerResponse} res @param {Buffer} body
+   */
+  function intoStream(response, res, body) {
+    if (String(response.headers['content-type'] ?? '').includes('text/event-stream')) { response.pipe(res); return; }
+    /** @type {Buffer[]} */
+    const chunks = [];
+    response.on('data', (chunk) => chunks.push(chunk));
+    response.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8');
+      let parsed = null;
+      try { parsed = JSON.parse(text); } catch { /* not JSON */ }
+      const rpc = Array.isArray(parsed) ? parsed[0] : parsed;
+      if (rpc && typeof rpc === 'object' && rpc.jsonrpc) { res.end(sseEvent(JSON.stringify(parsed))); return; }
+      reply(res, response.statusCode || BAD_GATEWAY, String(rpc?.error ?? text) || `HTTP ${response.statusCode}`, body);
+    });
+  }
+
+  /**
+   * Opens the answer as a stream for a call held for an update, when its client takes one, and keeps it talking
+   * every streamKeepAliveMs (a progress notification against the client's progressToken, else a debug log message,
+   * as the gateway's own keep-alive does), skipping a tick while quiet() says an attempt is under way (its answer may
+   * be going out on the stream). Returns a stop function; null when the client takes no stream.
+   * @param {http.IncomingMessage} req @param {http.ServerResponse} res @param {Buffer} body @param {string} tool @param {number} since
+   * @param {() => boolean} quiet
+   * @returns {(() => void)|null}
+   */
+  function holdStream(req, res, body, tool, since, quiet) {
+    if (res.headersSent || res.destroyed || !String(req.headers.accept ?? '').includes('text/event-stream')) return null;
+    res.writeHead(OK, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'close' });
+    res.flushHeaders();
+    streams.add(res);
+    const token = rpcOf(body)?.params?._meta?.progressToken;
+    const hasToken = typeof token === 'string' || typeof token === 'number';
+    let ticks = 0;
+    const timer = setInterval(() => {
+      if (quiet() || res.writableEnded || res.destroyed) return;
+      ticks += 1;
+      const message = fill(texts.updateHold, { tool, seconds: Math.round((Date.now() - since) / SECOND) });
+      const notification = hasToken
+        ? { jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken: token, progress: ticks, message } }
+        : { jsonrpc: '2.0', method: 'notifications/message', params: { level: 'debug', logger: 'agent-gateway', data: message } };
+      res.write(sseEvent(JSON.stringify(notification)));
+    }, settings.streamKeepAliveMs);
+    timer.unref();
+    return () => clearInterval(timer);
+  }
+
   /** @param {Route} route @param {http.IncomingMessage} req @param {http.ServerResponse} res */
   async function forward(route, req, res) {
     /** @type {Buffer} */
     let body;
     try { body = await readBody(req); } catch (/** @type {*} */ error) { reply(res, error.status || BAD_REQUEST, `Could not read the request: ${error.message}`); return; }
 
-    const deadline = Date.now() + settings.holdMs;
+    let deadline = Date.now() + settings.holdMs;
+    /** When the gateway first held this call for an update (0: it has not). */
+    let heldSince = 0;
+    /** @type {(() => void)|null} stops the held call's stream keep-alive */
+    let stopKeepAlive = null;
+    /** An attempt is under way: the keep-alive stays silent so it never cuts into the gateway's answer. */
+    let trying = false;
+    const keepTalking = () => { if (!stopKeepAlive) stopKeepAlive = holdStream(req, res, body, tool, heldSince, () => trying); };
+    const tool = String(rpcOf(body)?.params?.name ?? req.url);
     const gate = route.gated && req.method === 'POST' && String(req.url).split('?')[0] === '/mcp';
     let gone = false;
     res.on('close', () => { if (!res.writableFinished) gone = true; });
@@ -260,9 +353,25 @@ export function createDoorway(options) {
           await Promise.race([warming, sleep(Math.max(0, deadline - Date.now()))]);
           if (gone) return;
         }
-        const outcome = await attempt(route, req, res, body);
-        if (outcome.sent) { if (route === primary) markUp(); return; }
+        trying = true;
+        const outcome = await attempt(route, req, res, body).finally(() => { trying = false; });
+        if (outcome.sent) {
+          stopKeepAlive?.();
+          if (route === primary) markUp();
+          if (heldSince) log(`delivered ${tool}, held ${Math.round((Date.now() - heldSince) / SECOND)}s for the gateway's update`);
+          return;
+        }
         if (outcome.gone) return;
+        if (outcome.update) {
+          // The gateway is up and holds this call until its update: hold it here, without the unreachable-gateway
+          // deadline, which starts again once the gateway stops answering.
+          if (!heldSince) { heldSince = Date.now(); log(`holding ${tool} for the gateway's update`); }
+          hold();
+          keepTalking();
+          await sleep(settings.updateRetryMs);
+          deadline = Date.now() + settings.holdMs;
+          continue;
+        }
         if (outcome.lost) {
           if (route === primary) markDown(String(outcome.why));
           if (settings.neverReplayChanges !== false && req.method !== 'GET' && req.method !== 'HEAD') {
@@ -277,9 +386,11 @@ export function createDoorway(options) {
           return;
         }
         hold();
+        if (heldSince) keepTalking();
         await sleep(Math.min(settings.retryMs, Math.max(0, deadline - Date.now())));
       }
     } finally {
+      stopKeepAlive?.();
       if (counted) held--;
     }
   }

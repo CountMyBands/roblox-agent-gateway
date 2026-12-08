@@ -17,7 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { errorText } from '../machines/backend.js';
-import { createAgentEndpoint, SESSION_HEADER, sessionIdOf } from './agentEndpoint.js';
+import { createAgentEndpoint, SESSION_HEADER, sessionIdOf, heldReply } from './agentEndpoint.js';
 import { ownerOf } from './clients.js';
 import { besidePort } from './beside.js';
 import { NETWORK_GUARD_LOOPBACK_HOST, NETWORK_JSON_BODY_LIMIT_BYTES, NETWORK_LOOPBACK_ONLY, NETWORK_V3_DEV_PORT, NETWORK_DRAINING_HEADER, NETWORK_GATEWAY_DRAIN_POLL_MS } from '../constants/network.js';
@@ -112,6 +112,13 @@ export async function startServer({ rules, router, activity, version, port, api,
   const endpoint = createAgentEndpoint({ rules, router, version });
 
   app.post('/mcp', async (req, res) => {
+    // APP_UPDATE_QUEUES_HELD_CALLS: nothing runs; the doorway holds the call and sends it to the next gateway.
+    const held = router.heldByUpdate(req.body);
+    if (held) {
+      const r = heldReply(req.body, held);
+      res.status(r.status).set(r.headers).send(r.body);
+      return;
+    }
     // Who is calling: an initialize gets a session id in Mcp-Session-Id, which
     // the client sends back on every later request. The transport stays
     // stateless; the id only names the client (router.clients).

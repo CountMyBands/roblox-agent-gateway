@@ -36,7 +36,7 @@ import {
 import { MACHINES_OLD_ID_REFUSED } from '../constants/machines.js';
 import { PLAYTESTS_MACHINE_NEEDS_TOOL, PLAYTESTS_TRANSITION_SPARES_BACKEND, PLAYTESTS_TRANSITION_TIMEOUT_MS, PLAYTESTS_TRANSITION_TOOLS } from '../constants/playtests.js';
 import {
-  APP_UPDATE_HOLDS_INTENT_CHARS, APP_UPDATE_HOLDS_LIST_MAX, APP_UPDATE_LETS_COLLECTS_THROUGH, APP_UPDATE_LETS_CANCELS_THROUGH, APP_UPDATE_HOLDS_TOOLS, APP_UPDATE_HOLDS_TOOLS_TEXT, APP_UPDATE_DRAIN, APP_UPDATE_PENDING_TTL_MS, APP_UPDATE_WAITS_FOR_PLAYTESTS,
+  APP_UPDATE_HOLDS_INTENT_CHARS, APP_UPDATE_HOLDS_LIST_MAX, APP_UPDATE_LETS_COLLECTS_THROUGH, APP_UPDATE_LETS_CANCELS_THROUGH, APP_UPDATE_HOLDS_TOOLS, APP_UPDATE_HOLDS_TOOLS_TEXT, APP_UPDATE_DRAIN, APP_UPDATE_PENDING_TTL_MS, APP_UPDATE_WAITS_FOR_PLAYTESTS, APP_UPDATE_QUEUES_HELD_CALLS,
 } from '../constants/app.js';
 
 /** HH:MMZ of a time (ISO string or ms), as the update refusal names it. @param {string|number} t */
@@ -291,6 +291,27 @@ export class Router {
     });
     const waitingFor = [...calls, ...(this.hooks.playtestsRunning?.() ?? [])];
     return { by: p.by, since: new Date(p.since).toISOString(), drain: p.drain === true, waitingFor, notes: this.hooks.updateNotes?.() ?? [] };
+  }
+
+  /**
+   * The first tool call in an MCP request that a pending update holds (APP_UPDATE_HOLDS_TOOLS; collects and cancels go
+   * through), or null. The HTTP endpoint (server.js) and the device link (agentEndpoint.js handleLink) answer such a
+   * request "not run, held for the update" (NETWORK_DRAINING_UPDATE) before it reaches any tool, so the doorway or the
+   * paired machine's app holds it and runs it on the next gateway (APP_UPDATE_QUEUES_HELD_CALLS).
+   * @param {*} body a JSON-RPC message or batch
+   * @returns {{tool: string, since: string}|null}
+   */
+  heldByUpdate(body) {
+    if (!APP_UPDATE_QUEUES_HELD_CALLS || !this.pendingUpdate) return null;
+    for (const m of Array.isArray(body) ? body : [body]) {
+      if (!m || typeof m !== 'object' || m.method !== 'tools/call') continue;
+      const name = String(m.params?.name ?? '');
+      const args = m.params?.arguments && typeof m.params.arguments === 'object' ? m.params.arguments : {};
+      if (!APP_UPDATE_HOLDS_TOOLS.includes(name) || collects(name, args)) continue;
+      const hold = this.updateHold();
+      if (hold) return { tool: name, since: clock(hold.since) };
+    }
+    return null;
   }
 
   /** What a call turned away by a pending update is told: since when, and what it waits for. @param {string} tool @param {{since: string, waitingFor: string[]}} hold */

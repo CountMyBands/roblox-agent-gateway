@@ -20,6 +20,9 @@ import { CallToolRequestSchema, ListToolsRequestSchema, ErrorCode } from '@model
 import { instructions } from './instructions.js';
 import { keepAlive } from './keepAlive.js';
 import { errorText } from '../machines/backend.js';
+import { fill } from './text.js';
+import { APP_UPDATE_QUEUES_HELD_CALLS_TEXT } from '../constants/app.js';
+import { NETWORK_DRAINING_HEADER, NETWORK_DRAINING_UPDATE } from '../constants/network.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -37,9 +40,27 @@ export const AGENT_HEADERS = Object.freeze(['accept', 'content-type', 'mcp-proto
 const OK = 200; // not-a-rule: HTTP status
 const NOT_ALLOWED = 405; // not-a-rule: HTTP status
 const FAILED = 500; // not-a-rule: HTTP status
+const UNAVAILABLE = 503; // not-a-rule: HTTP status
 
 /** A usable session id from a header value, or undefined. @param {*} v @returns {string|undefined} */
 export const sessionIdOf = (v) => (typeof v === 'string' && SESSION_ID.test(v) ? v : undefined);
+
+/**
+ * The answer to a request a pending update holds (router.heldByUpdate, APP_UPDATE_QUEUES_HELD_CALLS): unavailable, with
+ * NETWORK_DRAINING_HEADER: NETWORK_DRAINING_UPDATE, which the doorway and a paired machine's app read as "nothing ran;
+ * hold it and send it again", and a JSON-RPC error a client that reached the gateway directly can read.
+ * @param {*} body the request's JSON-RPC message or batch @param {{tool: string, since: string}} held @returns {LinkReply}
+ */
+export function heldReply(body, held) {
+  const first = Array.isArray(body) ? body.find((m) => m && typeof m === 'object') : body;
+  const id = first && typeof first === 'object' && 'id' in first ? first.id : null;
+  const message = fill(APP_UPDATE_QUEUES_HELD_CALLS_TEXT, { tool: held.tool, since: held.since });
+  return {
+    status: UNAVAILABLE,
+    headers: { 'content-type': 'application/json', [NETWORK_DRAINING_HEADER]: NETWORK_DRAINING_UPDATE },
+    body: JSON.stringify({ jsonrpc: '2.0', id, error: { code: ErrorCode.InternalError, message } }),
+  };
+}
 
 /**
  * @param {{rules: Registry, router: Router, version: string, keepAliveMs?: number}} o  keepAliveMs: tests only (default NETWORK_MCP_KEEPALIVE_MS)
@@ -102,6 +123,9 @@ export function createAgentEndpoint({ rules, router, version, keepAliveMs }) {
       return ended ? { status: OK, headers: {}, body: '' } : { status: NOT_ALLOWED, headers: { 'content-type': 'text/plain' }, body: 'Stateless MCP endpoint.' };
     }
     if (method !== 'POST') return { status: NOT_ALLOWED, headers: { 'content-type': 'text/plain' }, body: 'Stateless MCP endpoint; use POST.' };
+    // APP_UPDATE_QUEUES_HELD_CALLS: the device's app holds this call and sends it to the next gateway.
+    const held = router.heldByUpdate(req.body);
+    if (held) return heldReply(req.body, held);
     const { session, opened } = sessionFor(req.body, sent, owner, { strict: true });
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     const server = makeMcpServer(session);
