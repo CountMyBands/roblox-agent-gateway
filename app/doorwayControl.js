@@ -42,6 +42,8 @@ import { pidAlive } from '../src/core/processes.js';
 /** The doorway's source in this package (copied to <data>/doorway/doorway.mjs to run). */
 export const DOORWAY_SOURCE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'doorway.js');
 const VERSION_CHARS = 12; // not-a-rule: short hash width, as v2
+const UNAUTHORIZED = 401; // not-a-rule: HTTP status
+const SECOND = 1000; // not-a-rule: ms per second
 
 // The app's own variables that must not reach plain node: Electron's (they
 // would make node act as Electron) and a NODE_OPTIONS meant for the app.
@@ -246,13 +248,28 @@ export function createDoorwayControl({ dataDir, ports, spawn, fetch: doFetch = /
 
   /**
    * Asks the doorway on the public port to stop with this app's own token; true once it has gone.
-   * A token that is not the running doorway's is refused and changes nothing.
+   * A token that is not the running doorway's is refused and changes nothing. Each way it fails is logged with why.
    */
   async function stop() {
     const token = tokenIn(statePath);
-    if (token === null) return false;
-    const asked = await fetchJson(`${base}${DOORWAY_PATH}/stop`, { method: 'POST', headers: { [TOKEN_HEADER]: token } });
-    return asked?.ok ? Boolean(await until(async () => !(await health()), stopWaitMs)) : false;
+    if (token === null) { log(`Could not ask the doorway to stop: ${statePath} holds no token.`); return false; }
+    /** @type {{ok: boolean, status: number}|null} */
+    let res = null;
+    try {
+      res = await doFetch(`${base}${DOORWAY_PATH}/stop`, { method: 'POST', headers: { [TOKEN_HEADER]: token }, signal: AbortSignal.timeout(healthTimeoutMs) });
+    } catch (/** @type {*} */ e) {
+      log(`The doorway did not answer the request to stop (${String(e?.code ?? e?.cause?.code ?? e?.name ?? 'error')}).`);
+      return false;
+    }
+    if (!res.ok) {
+      log(res.status === UNAUTHORIZED
+        ? `The doorway refused to stop (HTTP ${res.status}): the token in ${statePath} is not the running doorway's.`
+        : `The doorway refused to stop (HTTP ${res.status}).`);
+      return false;
+    }
+    const gone = Boolean(await until(async () => !(await health()), stopWaitMs));
+    if (!gone) log(`The doorway took the request to stop but still answered after ${Math.round(stopWaitMs / SECOND)} s.`);
+    return gone;
   }
 
   /**
@@ -297,9 +314,13 @@ export function createDoorwayControl({ dataDir, ports, spawn, fetch: doFetch = /
     const out = fs.openSync(path.join(logDir, 'doorway.log'), 'a');
     const childEnv = { ...env };
     for (const key of SCRUBBED_ENV) delete childEnv[key];
+    /** @type {number|null} the doorway process started now, while it may still come up */
+    let childPid = null;
     try {
       const child = spawn(node, [script, '--config', statePath], { cwd: dir, detached: true, windowsHide: true, stdio: ['ignore', out, out], env: childEnv });
-      child.on('error', (/** @type {Error} */ error) => log(`Doorway failed to start: ${error.message}`));
+      childPid = Number.isInteger(child.pid) ? /** @type {number} */ (child.pid) : null;
+      child.on('error', (/** @type {Error} */ error) => { childPid = null; log(`Doorway failed to start: ${error.message}`); });
+      child.on('exit', () => { childPid = null; });
       child.unref();
     } catch (e) {
       log(`Doorway failed to start: ${/** @type {Error} */ (e).message}`);
@@ -308,9 +329,16 @@ export function createDoorwayControl({ dataDir, ports, spawn, fetch: doFetch = /
     }
     // Started means this version answers: an old doorway still finishing its stop is not it.
     const started = await until(async () => { const h = await health(); return h?.version === version ? h : null; }, startWaitMs);
-    log(started ? `Doorway ${version} started with ${node} (pid ${started.pid}).` : 'Doorway did not start; see logs/doorway.log. Running without it.');
-    if (!started && previous) { try { fs.writeFileSync(statePath, previous); } catch { /* leave it */ } }
-    return Boolean(started);
+    if (started) { log(`Doorway ${version} started with ${node} (pid ${started.pid}).`); return true; }
+    // The doorway started now is still running: it is slow to come up, and once it does it answers only the token
+    // just written, so that stays. Put back only when it is gone (it could not take the ports).
+    if (childPid !== null && alive(childPid)) {
+      log(`Doorway ${version} (pid ${childPid}) has not answered within ${Math.round(startWaitMs / SECOND)} s; it is still running, so doorway.json keeps its token. See logs/doorway.log. Running without it for now.`);
+      return false;
+    }
+    log('Doorway did not start; see logs/doorway.log. Running without it.');
+    if (previous) { try { fs.writeFileSync(statePath, previous); } catch { /* leave it */ } }
+    return false;
   }
 
   return { ports, health, ensure, stop, statePath, noFreePorts, stopSilent };
