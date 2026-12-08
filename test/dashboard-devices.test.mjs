@@ -1018,7 +1018,9 @@ test('a restarted window (map.restarting): its row says Restarting… until the 
   const igloo = D.buildModel(map, NOW).columns.find((c) => c.id === 'igloo');
   const row = igloo.groups.flatMap((g) => g.rows).find((r) => r.id === 'igloo:orchard');
   assert.deepEqual([row.kind, row.name, row.status.word, row.status.tone, row.restarting], ['studio', 'Prairie Fort', 'Restarting…', 'idle', true]);
-  assert.equal(D.rowTarget(row), null, 'nothing to select in a window that is gone');
+  assert.deepEqual(D.rowTarget(row), { kind: 'studio', id: 'igloo:orchard' }, "never a dead row (the user 2026-12-08): a click opens the restart's panel");
+  assert.deepEqual(D.restartIssue(map.restarting[0]), { key: 'restarting', title: 'Restarting', line: '', fix: null, since: map.restarting[0].since });
+  assert.equal(D.rowProblem(row.status).key, 'restarting', 'a grey Restarting icon');
   // The old row, if the map still lists it, is replaced rather than shown twice.
   const both = sampleMap();
   both.restarting = map.restarting;
@@ -1127,7 +1129,7 @@ test('each problem has its own icon (Alex 2026-12-07: "the error icons on everyt
   const U = await import('../dashboard/ui.js');
   // Same problem, different words: Studio MCP off (machine alert or health), a dropped sync (needed or retrying), and the
   // grey "the gateway is on it" spinner share; everything else is unique.
-  const shared = new Set(['studioMcpOff', 'syncRetrying', 'copyNotAnswering', 'connecting', 'linkRefresh']);
+  const shared = new Set(['studioMcpOff', 'syncRetrying', 'copyNotAnswering', 'connecting', 'linkRefresh', 'restarting']);
   const icons = Object.entries(U.PROBLEMS).filter(([k]) => !shared.has(k)).map(([, p]) => p.icon);
   assert.equal(new Set(icons).size, icons.length, `one icon per problem: ${icons.join(', ')}`);
   assert.ok(!icons.includes('warn'), 'no generic warning sign');
@@ -1154,4 +1156,40 @@ test('"N need you" counts every red or amber icon (Alex 2026-12-07: "it says 1 n
   const app = fs.readFileSync(new URL('../dashboard/app.js', import.meta.url), 'utf8');
   assert.match(app, /windowProblemKey\(s\)/, 'the list asks each window');
   assert.doesNotMatch(app, /mine\.has\(/, 'no one-item-per-machine grouping');
+});
+
+test('one row per restart, cleared the moment its new window connects (the user 2026-12-08: "i just restarted this place and i cant click on it")', () => {
+  const since = new Date(NOW - 20_000).toISOString();
+  const later = new Date(NOW - 5_000).toISOString();
+  const earlier = new Date(NOW - 3_600_000).toISOString();
+  const rs = { id: 'igloo:old', machine: 'igloo', name: 'Its Too Late', since, error: null };
+  const row = (id, name, openedAt, place = name) => ({ kind: 'studio', id, name, studio: { id, kind: 'user', openedAt, place: place ? { name: place } : null } });
+  // The reopened window is there, named: done, even while the gateway still lists the restart.
+  assert.deepEqual(D.restartPlacement(rs, [row('igloo:new', 'Its Too Late', later)]), { done: true, at: -1 });
+  // A window of that place opened before the restart is not the reopened one.
+  assert.deepEqual(D.restartPlacement(rs, [row('igloo:other', 'Its Too Late', earlier)]), { done: false, at: -1 });
+  // The reopened window still loading ("Opening Studio"): the restart takes that row, so it is one row, and a click
+  // opens the new window.
+  assert.deepEqual(D.restartPlacement(rs, [row('igloo:a', 'Lobby', earlier), row('igloo:new', 'Opening Studio', later, null)]), { done: false, at: 1 });
+  const map = sampleMap();
+  map.studios = map.studios.filter((s) => s.id !== 'igloo:orchard');
+  map.studios.push({ id: 'igloo:new', machine: 'igloo', name: 'Opening Studio', kind: 'user', owner: 'user', status: 'idle', openedAt: later, place: null });
+  const im = map.machines.find((m) => m.id === 'igloo');
+  im.projects = [...(im.projects ?? []).map((p) => ({ ...p, studios: (p.studios ?? []).filter((id) => id !== 'igloo:orchard') })), { key: 'opening', name: null, rojo: [], studios: ['igloo:new'], testCopies: [] }];
+  map.restarting = [{ ...rs, id: 'igloo:orchard', name: 'Prairie Fort' }];
+  const rows = D.buildModel(map, NOW).columns.find((c) => c.id === 'igloo').groups.flatMap((g) => g.rows).filter((r) => r.kind === 'studio');
+  const mine = rows.filter((r) => r.id === 'igloo:new' || r.id === 'igloo:orchard');
+  assert.deepEqual(mine.map((r) => [r.id, r.name, r.status.word]), [['igloo:new', 'Prairie Fort', 'Restarting…']], "one row, the new window's");
+  // Named now: the restart row is gone, the window is its normal self.
+  map.studios = map.studios.map((s) => (s.id === 'igloo:new' ? { ...s, name: 'Prairie Fort', place: { id: 6630003, name: 'Prairie Fort' } } : s));
+  const after = D.buildModel(map, NOW).columns.find((c) => c.id === 'igloo').groups.flatMap((g) => g.rows).filter((r) => r.id === 'igloo:new' || r.id === 'igloo:orchard');
+  assert.deepEqual(after.map((r) => [r.id, Boolean(r.restarting)]), [['igloo:new', false]]);
+  // A failed reopen stays, red, and opens its panel.
+  const failed = D.restartingRow({ ...rs, error: 'signed out' });
+  assert.deepEqual(D.rowTarget(failed), { kind: 'studio', id: 'igloo:old' });
+  assert.equal(D.restartIssue(failed.restart).key, 'didntReopen');
+  const src = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /if \(!r\.restarting\) selectThing/, 'no row ignores a click');
+  assert.match(src, /\(data\.restarting \?\? \[\]\)\.some\(\(\/\*\* @type \{\*\} \*\/ r\) => r\.id === sel\.id\)/, 'the next poll keeps a restart panel open');
+  assert.match(src, /sel\?\.id === id && panelEl\.childElementCount\) \{ dismissSel\(\)/, 'a click on the selected row closes only a panel that shows');
 });

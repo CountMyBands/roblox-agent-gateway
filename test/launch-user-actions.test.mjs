@@ -10,6 +10,46 @@ import { STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, STUDIO_USER_RESTART_SHOW_FAILED_MS } 
 
 const GAP = 15000;
 
+// A second PC, 2026-12-08: the new window connected, but the launch could not tell it was its own, so Devices kept
+// "Restarting…" (then "Didn't reopen") for up to ~13 min.
+test("STUDIO_USER_RESTART_CLEARS_ON_LIST: a restart is done once the machine's list shows a new window on its place, even when the launch never matched it", async () => {
+  const s = await setup();
+  const host = s.hosts.get('win');
+  host.plan = { ...host.plan, connectAfterMs: null };
+  s.studios.add('win', { id: 'late', name: 'its too soon for that (placeId: 7)', placeId: 7 });
+  s.studios.add('win', { id: 'other', name: 'its too soon for that', placeId: 7 });
+  host.addProcess({ placeId: 7 }, 600);
+  // Listed before the click: an older window of the same place never counts as the reopened one.
+  s.launch.userActions.listed('win', [{ id: 'late', name: 'its too soon for that (placeId: 7)' }, { id: 'other', name: 'its too soon for that' }]);
+  s.clock.advance(1000);
+  assert.equal((await s.run('win:late', 'restart')).ok, true);
+  assert.equal(s.launch.userActions.restarting().length, 1);
+  s.launch.userActions.listed('win', [{ id: 'other', name: 'its too soon for that' }]);
+  assert.equal(s.launch.userActions.restarting().length, 1, 'the window that was already open is not it');
+  // A test copy of the place, and a window on another place, are not it either.
+  s.launch.userActions.listed('win', [{ id: 'other', name: 'its too soon for that' }, { id: 'sim', name: 'Sim (placeId: 8)' }]);
+  assert.equal(s.launch.userActions.restarting().length, 1);
+  // The new window, listed by its place's name alone (a Windows PC over SSH): done.
+  s.clock.advance(1000);
+  s.launch.userActions.listed('win', [{ id: 'other', name: 'its too soon for that' }, { id: 'new', name: 'its too soon for that' }]);
+  assert.deepEqual(s.launch.userActions.restarting(), []);
+});
+
+test("STUDIO_USER_RESTART_CLEARS_ON_LIST: a \"Didn't reopen\" row goes when the window does come back; a file restart matches the file's name", async () => {
+  const s = await setup();
+  const host = s.hosts.get('win');
+  host.plan = { ...host.plan, connectAfterMs: null };
+  s.studios.add('win', { id: 'sim', name: 'Sim (placeId: 8)', placeId: 8 });
+  host.addProcess({ placeId: 8 }, 700);
+  assert.equal((await s.run('win:sim', 'restart')).ok, true);
+  for (let i = 0; i < 40 && !s.launch.userActions.restarting()[0]?.error; i++) await s.clock.sleep(STUDIO_LAUNCH_CONNECT_TIMEOUT_MS / 10);
+  assert.match(String(s.launch.userActions.restarting()[0]?.error), /could not open it again/);
+  s.clock.advance(1000);
+  s.launch.userActions.listed('win', [{ id: 'back', name: 'Sim (placeId: 8)' }]);
+  assert.deepEqual(s.launch.userActions.restarting(), []);
+});
+
+
 async function setup(o = {}, deps = {}) {
   const w = await createFakeWorld(o);
   w.router.mode = 'full';

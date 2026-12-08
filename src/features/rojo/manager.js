@@ -104,7 +104,7 @@ const clean = (body) => {
  * @property {(o?: {machine?: *}) => Promise<*>} installPlugin  this PC's plugins folder, or another machine's (o.machine)
  * @property {(machine: string|null) => Promise<{model: string}|{error: string, notFound?: boolean}>} [pluginCode]  the build a running plugin swaps in (swapModel)
  * @property {{report: (body: *) => *, connect: (body: *) => Promise<*>, disconnect: (body: *) => *, projects: (body: *) => *, restart: (body: *) => Promise<*>}} [plugin]  the gateway's own plugin (pluginApi.js)
- * @property {{machineOf: (secret: unknown) => Promise<string|null>}} [pluginSecrets]  the machines' plugin secrets (pluginSecrets.js)
+ * @property {{machineOf: (secret: unknown, window?: unknown) => Promise<string|null>}} [pluginSecrets]  the machines' plugin secrets (pluginSecrets.js)
  * @property {() => string|null} [hub]                 the hub's machine id: other machines' plugins get the panel's routes only
  * @property {(id: string) => string|null} [holderMachine]  the machine whose window holds a project's lease
  * @property {() => string} [mode]                     GATEWAY_MODE: 'observe' refuses starting, stopping and removing servers (conflict)
@@ -146,7 +146,8 @@ export function pluginRouter({ api, activity }) {
     const secrets = api.pluginSecrets;
     if (req.method === 'OPTIONS' || !secrets || !ROJO_PLUGIN_MANAGED || !ROJO_PLUGIN_API_REQUIRES_SECRET) return next();
     let machine = null;
-    try { machine = await secrets.machineOf(req.headers[ROJO_PLUGIN_SECRET_HEADER]); } catch { machine = null; }
+    // The window's stamp too: an older secret stays valid while a window still uses it (pluginSecrets.js).
+    try { machine = await secrets.machineOf(req.headers[ROJO_PLUGIN_SECRET_HEADER], req.body?.studioId); } catch { machine = null; }
     if (machine) {
       /** @type {*} */ (req).pluginMachine = machine;
       api.pluginAccepted?.(req.body?.studioId);
