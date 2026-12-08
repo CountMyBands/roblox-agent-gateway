@@ -47,12 +47,13 @@ export const shown = (e) => ({ value: e.value, from: e.from, changed: e.changed 
 
 /**
  * @param {{rules: Registry, store: RuleStore, activity: Activity, machines: () => string[], onRulesChanged?: (() => void)|null,
- *   registry?: () => *, machineOf?: (id: string) => *}} o
+ *   registry?: () => *, machineOf?: (id: string) => *, osOf?: (id: string) => (string|null)}} o
  *   machines: the machine ids a machine value may name (the router's backends)
  *   registry: the machines registry (nextIdOf, previewId), for each machine's id after the next start and its clash check
  *   machineOf: a machine's entry (its former ids)
+ *   osOf: a machine's OS ('windows', 'mac' or null), so Settings shows a Mac-only setting only on Macs
  */
-export function createSettings({ rules, store, activity, machines, onRulesChanged = null, registry = () => null, machineOf = () => null }) {
+export function createSettings({ rules, store, activity, machines, onRulesChanged = null, registry = () => null, machineOf = () => null, osOf = () => null }) {
   /** Every rule with its values. @param {string|null} [only] one machine's values, or every machine's */
   function list(only = null) {
     const machineIds = machines();
@@ -66,7 +67,8 @@ export function createSettings({ rules, store, activity, machines, onRulesChange
     // (MACHINES_ID_FROM_NAME) and its clash check (MACHINES_ID_UNIQUE).
     const reg = registry();
     const ids = Object.fromEntries(machineIds.map((m) => [m, { next: reg?.nextIdOf?.(m) ?? m, formerIds: formerIdsOf(machineOf(m)) }]));
-    return { machines: machineIds, rules: rulesOut, ids };
+    const os = Object.fromEntries(machineIds.map((m) => [m, osOf(m) ?? null]));
+    return { machines: machineIds, rules: rulesOut, ids, os };
   }
 
   /**

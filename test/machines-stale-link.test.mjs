@@ -1,4 +1,4 @@
-// MACHINES_STALE_LINK_RESTART: a machine whose Studio updated under its link (Studio MCP answers "Client proxy is out
+// machines.staleLinkRestart: a machine whose Studio updated under its link (Studio MCP answers "Client proxy is out
 // of date, restart to update") is passed over for new test copies, shows a grey note, and has its link restarted by
 // the gateway itself once nothing runs there. Mock Studio MCP and fakes only: never a real Studio or machine.
 import test from 'node:test';
@@ -23,8 +23,9 @@ function fakeBackend(id) {
   };
 }
 
-function world() {
+function world(values = {}) {
   const rules = createRegistry();
+  rules.useValues({ global: values.global ?? {}, machines: values.machines ?? {} });
   const activity = new Activity(rules);
   const edu = fakeBackend('edu');
   const home = fakeBackend('home');
@@ -34,15 +35,16 @@ function world() {
   let t = 1_000_000;
   let changed = 0;
   const links = new StaleLinks({
-    backends: /** @type {*} */ (backends), activity, busy: (m) => running[m] ?? [], changed: () => { changed += 1; }, now: () => t, everyMs: 60_000,
+    backends: /** @type {*} */ (backends), activity, busy: (m) => running[m] ?? [],
+    enabled: (m) => rules.get('machines.staleLinkRestart', { machine: m }) !== false, changed: () => { changed += 1; }, now: () => t, everyMs: 60_000,
   });
   return { rules, activity, edu, home, running, links, advance: (/** @type {number} */ ms) => { t += ms; }, changes: () => changed };
 }
 
 /** @param {Activity} activity @param {string} action */
-const decisions = (activity, action) => activity.list().filter((e) => e.kind === 'decision' && /** @type {*} */ (e).constant === 'machines.MACHINES_STALE_LINK_RESTART' && /** @type {*} */ (e).action === action);
+const decisions = (activity, action) => activity.list().filter((e) => e.kind === 'decision' && /** @type {*} */ (e).rule === 'machines.staleLinkRestart' && /** @type {*} */ (e).action === action);
 
-test('MACHINES_STALE_LINK_RESTART: "Client proxy is out of date" marks the machine once (a Decision); other errors never do', async (t) => {
+test('machines.staleLinkRestart: "Client proxy is out of date" marks the machine once (a Decision); other errors never do', async (t) => {
   const w = world();
   t.after(() => w.links.stop());
   assert.equal(w.links.note({ machine: 'edu', studio: 'edu:copy-1', tool: 'execute_luau', error: 'Studio edu:copy-1 not found' }), false);
@@ -61,7 +63,7 @@ test('MACHINES_STALE_LINK_RESTART: "Client proxy is out of date" marks the machi
   assert.equal(w.links.noteOf('home'), null);
 });
 
-test('MACHINES_STALE_LINK_RESTART: the link restarts only once nothing runs there, and only that machine\'s link', async (t) => {
+test('machines.staleLinkRestart: the link restarts only once nothing runs there, and only that machine\'s link', async (t) => {
   const w = world();
   t.after(() => w.links.stop());
   w.links.note({ machine: 'edu', studio: 'edu:copy-1', tool: 'execute_luau', error: STALE_ERROR });
@@ -85,7 +87,19 @@ test('MACHINES_STALE_LINK_RESTART: the link restarts only once nothing runs ther
   assert.match(/** @type {*} */ (restarted[0]).summary, /^Restarting 'edu''s Studio link: its Studio updated under it .* and nothing runs there now$/);
 });
 
-test('MACHINES_STALE_LINK_RESTART: a link restarted another way (gateway_restart) clears the mark without a second restart', async (t) => {
+test('machines.staleLinkRestart off on a machine: its "out of date" answers mark nothing and nothing restarts; others still do', async (t) => {
+  const w = world({ machines: { edu: { 'machines.staleLinkRestart': false } } });
+  t.after(() => w.links.stop());
+  assert.equal(w.links.note({ machine: 'edu', studio: 'edu:copy-1', tool: 'execute_luau', error: STALE_ERROR }), false);
+  assert.equal(w.links.isStale('edu'), false);
+  assert.equal(decisions(w.activity, 'hold').length, 0);
+  w.advance(60_000);
+  await w.links.tick();
+  assert.equal(w.edu.restarts.length, 0, 'the link waits for someone to restart it');
+  assert.equal(w.links.note({ machine: 'home', studio: 'home:copy-1', tool: 'execute_luau', error: STALE_ERROR }), true);
+});
+
+test('machines.staleLinkRestart: a link restarted another way (gateway_restart) clears the mark without a second restart', async (t) => {
   const w = world();
   t.after(() => w.links.stop());
   w.links.note({ machine: 'edu', tool: 'execute_luau', error: STALE_ERROR });
@@ -111,7 +125,7 @@ test('MACHINES_STALE_LINK_RESTART_GAP_MS: still out of date right after its rest
   assert.equal(w.edu.restarts.length, 2);
 });
 
-test('MACHINES_STALE_LINK_RESTART: the test copy pick passes a marked machine over, with a Decision naming the constant', () => {
+test('machines.staleLinkRestart: the test copy pick passes a marked machine over, with a Decision naming the setting', () => {
   const rules = createRegistry();
   rules.useValues({ machines: { edu: { 'playtests.allowed': true }, home: { 'playtests.allowed': true } } });
   const machines = [
@@ -121,11 +135,11 @@ test('MACHINES_STALE_LINK_RESTART: the test copy pick passes a marked machine ov
   const pick = pickPlaytestMachines({ rules, machines, hub: 'win' });
   assert.deepEqual(pick.candidates, ['home']);
   const skipped = pick.skipped.find((s) => s.machine === 'edu');
-  assert.equal(/** @type {*} */ (skipped?.decision).constant, 'machines.MACHINES_STALE_LINK_RESTART');
+  assert.equal(/** @type {*} */ (skipped?.decision).rule, 'machines.staleLinkRestart');
   assert.match(skipped?.reason ?? '', /waits for its Studio link to restart/);
 });
 
-test('MACHINES_STALE_LINK_RESTART end to end: Studio updates under a running link, the gateway marks the machine, then restarts its link by itself and calls answer again', async (t) => {
+test('machines.staleLinkRestart end to end: Studio updates under a running link, the gateway marks the machine, then restarts its link by itself and calls answer again', async (t) => {
   const dir = tmpDir();
   const flag = path.join(dir, 'studio-updated');
   const g = await startGateway([mockMachine('edu', { MOCK_STALE_PROXY_FILE: flag })]);
@@ -142,7 +156,7 @@ test('MACHINES_STALE_LINK_RESTART end to end: Studio updates under a running lin
   await waitFor(() => backend.generation > before && backend.state === 'connected', 20000, 'edu\'s link to restart by itself');
   const after = await state();
   assert.equal(after.isError ?? false, false, textOf(after));
-  const entries = g.gw.activity.list().filter((e) => e.kind === 'decision' && /** @type {*} */ (e).constant === 'machines.MACHINES_STALE_LINK_RESTART');
+  const entries = g.gw.activity.list().filter((e) => e.kind === 'decision' && /** @type {*} */ (e).rule === 'machines.staleLinkRestart');
   assert.deepEqual(entries.map((e) => /** @type {*} */ (e).action), ['hold', 'restart']);
   const map = await g.api('GET', '/devices-map');
   assert.equal(map.body.machines.find((/** @type {*} */ x) => x.id === 'edu').linkRefresh, null, 'the note goes with the restart');

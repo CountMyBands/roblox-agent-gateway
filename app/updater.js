@@ -173,7 +173,7 @@ export async function startSwap(run, script, platform = process.platform) {
  *   execPath?: string, platform?: string, arch?: string, pid?: number,
  * }} o
  *   token: the device's own token (from the pairing in the secret store); hubOrigin: the hub address in use;
- *   quit: quits the app cleanly (the swap script waits for it); onUpdate: tells the person why the app vanishes (APP_NOTIFY_UPDATING)
+ *   quit: quits the app cleanly (the swap script waits for it); onUpdate: tells the person why the app vanishes (app.notify.updating)
  */
 export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, run, quit, log = () => {}, onUpdate = () => {}, onAvailable = () => {}, signApp = null, fetch: doFetch = fetch, execPath = process.execPath, platform = process.platform, arch = process.arch, pid = process.pid }) {
   if (DEVICES_UPDATES_SOURCE !== 'hub') throw new Error(`devices update from '${DEVICES_UPDATES_SOURCE}', which this app does not know`);

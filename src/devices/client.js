@@ -25,7 +25,7 @@
 //                               window ({pid}) or the screen ({display: true}) for
 //                               machine_screenshot, and its privacy permissions;
 //                               the same names v2's Mac app answers, so the hub asks
-//                               both alike. The focus guard (FOCUS_GUARD_ENABLED)
+//                               both alike. The focus guard (capture.focusGuard)
 //                               runs in the app's Mac access for as long as the app
 //                               does; test copies open in the background (open -g)
 //   plugin.installChunk / plugin.install

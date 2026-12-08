@@ -1,8 +1,8 @@
 // @ts-check
 // Studio health: how long a Studio call may take before the Studio counts as
-// hung, longer on a slow PC. Reconnecting, the per-Studio circuit breaker,
-// the long-tool limit and restarting a wedged machine are fixed in
-// src/constants/health.js.
+// hung, longer on a slow PC, and whether a machine whose Studios all hang is
+// restarted. Reconnecting, the per-Studio circuit breaker, the long-tool
+// limit and the restart cooldown are fixed in src/constants/health.js.
 import { defineRule, t } from '../define.js';
 
 const group = 'health';
@@ -24,5 +24,14 @@ export default [
     applies: 'immediately', level: 'advanced',
     appliesTo: ['get_studio_state', 'list_roblox_studios'],
     v2: 'lib/target-health.js:13-15; server.js:2129 (health.probeTimeoutMs)',
+  }),
+  // Read by the studios feature (restartIfAllStuck) for the stuck machine.
+  defineRule({
+    id: 'health.restartWhenAllStuck', title: 'Restart when every Studio hangs', group,
+    type: t.switch(), default: true, scopes: ['global', 'machine'],
+    why: "When every Studio on a machine stops answering, its Studio link is likely what is wedged: restart it (at most once per cooldown). That ends the playtests running there. Off: the machine waits for someone to restart it.",
+    learnedFrom: { ref: '72de798' },
+    applies: 'immediately', level: 'advanced',
+    v2: 'server.js:1645-1660 (restartIfAllStuck), 777 (health.restartWhenAllStuck)',
   }),
 ];

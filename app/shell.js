@@ -47,7 +47,7 @@ import { pinnedFetch, secureUrl, tlsFor } from '../src/devices/hubTls.js';
 import { normalPin } from '../src/tls/hubCert.js';
 import {
   APP_DESKTOP_LOG_FILE, APP_DESKTOP_LOG_KEEP, APP_DESKTOP_LOG_MAX_MB, APP_ERROR_ACTIVITY_CHARS, APP_ERRORS_QUEUED_MAX, APP_ERRORS_TO_ACTIVITY, APP_ERRORS_TO_ACTIVITY_PER_MINUTE, APP_FIRST_RUN_SEED_CONFIG, APP_GPU, APP_ID, APP_LAUNCH_AT_LOGIN_HIDDEN, APP_LAUNCH_AT_LOGIN_PACKAGED_ONLY,
-  APP_NOTIFY_APPROVAL, APP_NOTIFY_SIGN_IN, APP_NOTIFY_UPDATING, APP_PRODUCT_NAME, APP_QUIT_DRAIN_FIRST, APP_QUIT_FORCE_EXIT_MS, APP_REOPEN_WINDOW_FILE, APP_REOPEN_WINDOW_WITHIN_MS, APP_SINGLE_INSTANCE,
+  APP_PRODUCT_NAME, APP_QUIT_DRAIN_FIRST, APP_QUIT_FORCE_EXIT_MS, APP_REOPEN_WINDOW_FILE, APP_REOPEN_WINDOW_WITHIN_MS, APP_SINGLE_INSTANCE,
   APP_START_MENU_DIR, APP_START_MENU_SHORTCUT, APP_STARTUP_GATEWAY_WAIT_MS, APP_STARTUP_ON_FAILURE, APP_TRAY_CLICK_OPENS_WINDOW, APP_UNCAUGHT_LOGGED, APP_UNCAUGHT_STACK_CHARS, APP_TRAY_ICON_PX, APP_TRAY_MENU, APP_TRAY_POLL_MS,
   APP_MAIN_STALL_ACTIVITY_LINES, APP_MAIN_STALL_CHECK_MS, APP_MAIN_STALL_LOG_MS,
   APP_WINDOW_CLOSE_ACTION, APP_WINDOW_CONSOLE_ERROR_MAX_CHARS, APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE, APP_WINDOW_EXTERNAL_LINKS_IN_BROWSER, APP_WINDOW_HEIGHT, APP_WINDOW_LOCK_TO_DASHBOARD, APP_WINDOW_MIN_HEIGHT,
@@ -162,6 +162,8 @@ const USER_ABORTED = -3; // not-a-rule: Chromium's ERR_ABORTED (a navigation rep
 const MB = 1024 * 1024; // not-a-rule: bytes per MB
 const MINUTE_MS = 60_000; // not-a-rule: one minute, the unit of APP_ERRORS_TO_ACTIVITY_PER_MINUTE
 const SECOND_MS = 1000; // not-a-rule: ms per second, for the stall line
+/** The settings the app reads for its own machine (readOwnSwitches): Start at login, the notifications and the Mac focus guard. */
+const OWN_SWITCHES = /** @type {const} */ (['app.launchAtLogin', 'app.notify.approval', 'app.notify.signIn', 'app.notify.updating', 'capture.focusGuard']);
 const CERT = Object.freeze({ trust: 0, refuse: -2, chromium: -3 }); // not-a-rule: Electron's setCertificateVerifyProc answers
 
 /**
@@ -252,6 +254,8 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   /** @type {import('./badge.js').Badge|null} */ let badge = null;
   /** @type {boolean|null} */ let loginItem = null;
   /** @type {boolean|null} */ let wantLogin = null;
+  /** This machine's own switches as last read (readOwnSwitches); a missing one keeps its default. @type {Record<string, boolean>} */
+  const ownSwitches = {};
 
   // ------------------------------------------------------------ log
 
@@ -776,7 +780,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       log: (/** @type {string} */ line) => log(`[update] ${line}`),
       quit: () => quitApp('quit'),
       signApp: mac && app.isPackaged ? { script: mac.signing.installSignScript(dataDir), dir: mac.signing.signingDir(dataDir) } : null,
-      onUpdate: (/** @type {{version: string}} */ { version: next }) => { if (APP_NOTIFY_UPDATING) notify(`${APP_PRODUCT_NAME} is updating`, `Installing ${next}; it restarts by itself.`); },
+      onUpdate: (/** @type {{version: string}} */ { version: next }) => { if (notifyOn('app.notify.updating')) notify(`${APP_PRODUCT_NAME} is updating`, `Installing ${next}; it restarts by itself.`); },
     });
     updater.start();
     void syncLaunchAtLogin();
@@ -1032,7 +1036,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
 
   /** A request that now waits on the person (the uploads feature's 'request' event). @param {{request: *, notify?: {sound?: boolean, bringToFront?: boolean}}} e */
   function announceRequest({ request, notify: how = {} }) {
-    if (APP_NOTIFY_APPROVAL) notify('Approval needed', `${request?.title ?? 'An upload'}
+    if (notifyOn('app.notify.approval')) notify('Approval needed', `${request?.title ?? 'An upload'}
 ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound === false });
     if (how.bringToFront) showWindow(); else flash();
     void refreshTray();
@@ -1113,7 +1117,7 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
     approvalsWaiting = Number(status.approvals) || 0;
     const was = signedOut;
     signedOut = Array.isArray(status.signIn) ? status.signIn : [];
-    if (APP_NOTIFY_SIGN_IN) {
+    if (notifyOn('app.notify.signIn')) {
       for (const m of signedOut) {
         if (was.some((w) => w.machine === m.machine)) continue;
         notify('Sign in needed', `Studio on ${m.machine} is signed out. ${m.fix ?? 'Open Roblox Studio there and sign in.'}`);
@@ -1121,7 +1125,7 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
       }
     }
     // The hub announces each request as it arrives (announceRequest); a device learns of them here.
-    if (mode === 'device' && APP_NOTIFY_APPROVAL && approvalsWaiting > previous) {
+    if (mode === 'device' && notifyOn('app.notify.approval') && approvalsWaiting > previous) {
       notify('Approval needed', `${plural(approvalsWaiting, 'upload')} waiting for you`);
       flash();
     }
@@ -1212,23 +1216,48 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
     return app.isPackaged ? { path: process.execPath, args } : { path: process.execPath, args: [app.getAppPath(), ...args] };
   }
 
-  /** This machine's app.launchAtLogin: the hub's rules here, the hub's settings for this device on a device. */
-  async function readLaunchAtLogin() {
-    if (mode === 'hub') return gw ? gw.rules.get('app.launchAtLogin', { machine: gw.router.hub() ?? undefined }) === true : null;
+  /**
+   * This machine's own switches: the hub's rules here, the hub's settings for this device on a device. Each is
+   * true, false or null (not known yet).
+   * @returns {Promise<Record<typeof OWN_SWITCHES[number], boolean|null>>}
+   */
+  async function readOwnSwitches() {
+    /** @type {Record<string, boolean|null>} */
+    const out = Object.fromEntries(OWN_SWITCHES.map((id) => [id, null]));
+    if (mode === 'hub') {
+      if (!gw) return out;
+      for (const id of OWN_SWITCHES) {
+        const v = gw.rules.get(id, { machine: gw.router.hub() ?? undefined });
+        out[id] = typeof v === 'boolean' ? v : null;
+      }
+      return out;
+    }
     const p = await readPairing();
-    if (!p || !gatewayOrigin) return null;
+    if (!p || !gatewayOrigin) return out;
     try {
       const res = await hubFetch(`${gatewayOrigin}/api/settings?machine=${encodeURIComponent(p.machine)}`, { headers: { authorization: `Bearer ${p.token}` }, signal: AbortSignal.timeout(DEVICES_APP_HUB_PROBE_TIMEOUT_MS) });
-      if (!res.ok) return null;
-      const rule = (await res.json())?.rules?.find((/** @type {*} */ r) => r.id === 'app.launchAtLogin');
-      const v = rule?.machines?.[p.machine]?.value;
-      return typeof v === 'boolean' ? v : null;
-    } catch { return null; }
+      if (!res.ok) return out;
+      const rules = (await res.json())?.rules ?? [];
+      for (const id of OWN_SWITCHES) {
+        const v = rules.find((/** @type {*} */ r) => r.id === id)?.machines?.[p.machine]?.value;
+        out[id] = typeof v === 'boolean' ? v : null;
+      }
+    } catch { /* the hub is away: keep what is known */ }
+    return out;
   }
 
-  /** Brings the OS login item in line with the rule (only when it changed, and only for the installed app). */
+  /** A notification setting for this machine (app.notify.*): on until a setting says off. @param {string} id */
+  const notifyOn = (id) => ownSwitches[id] !== false;
+
+  /**
+   * Brings this machine in line with its own settings: the OS login item (only when it changed, and only for the
+   * installed app), the notification switches and, on a Mac, the focus guard.
+   */
   async function syncLaunchAtLogin() {
-    const want = await readLaunchAtLogin();
+    const read = await readOwnSwitches();
+    for (const [id, v] of Object.entries(read)) if (v !== null) ownSwitches[id] = v;
+    if (macAccess && read['capture.focusGuard'] !== null) macAccess.setFocusGuard?.(read['capture.focusGuard']);
+    const want = read['app.launchAtLogin'] === null ? null : read['app.launchAtLogin'] === true;
     if (want === null) return;
     const changed = want !== wantLogin;
     wantLogin = want;

@@ -31,4 +31,29 @@ export default [
     why: "The GitHub repository (owner/name) the hub fetches releases from, with this PC's GitHub CLI login.",
     appliesTo: ['Devices', 'Updates'], v2: 'lib/updates.js:17 (updates.repo)',
   }),
+  // Desktop notifications, read by the app (app/shell.js) for its own machine, like app.launchAtLogin.
+  defineRule({
+    id: 'app.notify.approval', title: 'Notify: upload needs approval', group,
+    type: t.switch(), default: true, scopes: ['global', 'machine'],
+    why: 'A waiting upload holds up an agent, so the app notifies and flashes its taskbar button. Only on machines that can approve.',
+    applies: 'immediately', level: 'advanced',
+    appliesTo: ['Approvals', 'Tray'],
+    v2: 'electron/main.cjs:338-356, 612-615 (app.notify.approval, app.notify.approvalOnDevices)',
+  }),
+  defineRule({
+    id: 'app.notify.signIn', title: 'Notify: Studio signed out', group,
+    type: t.switch(), default: true, scopes: ['global', 'machine'],
+    why: 'A signed-out Studio refuses every launch until someone signs in by hand. The tray and badge say so either way.',
+    applies: 'immediately', level: 'advanced',
+    appliesTo: ['Tray'],
+    v2: 'electron/main.cjs:404, 420-439 (app.notify.signIn)',
+  }),
+  defineRule({
+    id: 'app.notify.updating', title: 'Notify: app is updating', group,
+    type: t.switch(), default: true, scopes: ['global', 'machine'],
+    why: 'The app quits and restarts to install an update; the notification says why it vanished.',
+    applies: 'immediately', level: 'advanced',
+    appliesTo: ['Updates'],
+    v2: 'electron/main.cjs:772-774 (app.notify.updating)',
+  }),
 ];

@@ -509,10 +509,11 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     }),
   });
 
-  // MACHINES_STALE_LINK_RESTART: a machine whose Studio updated under its link ("Client proxy is out of date") takes no
+  // machines.staleLinkRestart: a machine whose Studio updated under its link ("Client proxy is out of date") takes no
   // new test copies, and its link restarts by itself once no copy is in Play, no run_playtest copy and no Studio opening there.
   const staleLinks = new StaleLinks({
     backends: router.backends, activity, ...(deps.now ? { now: deps.now } : {}),
+    enabled: (machine) => rules.get('machines.staleLinkRestart', { machine }) !== false,
     busy: (machine) => {
       const on = `${machine}:`;
       const plays = Object.entries(playtests.playtests.summary() ?? {})
@@ -526,7 +527,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   });
 
   // Settings, one service for the dashboard's /api/settings and the settings_* tools (applyRules is set below, before any call).
-  const settings = createSettings({ rules, store, activity, machines: () => [...router.backends.keys()], onRulesChanged: () => { void applyRules(); }, registry: () => machineRegistryRef, machineOf: (m) => router.backends.get(m)?.machine ?? null });
+  const settings = createSettings({ rules, store, activity, machines: () => [...router.backends.keys()], onRulesChanged: () => { void applyRules(); }, registry: () => machineRegistryRef, machineOf: (m) => router.backends.get(m)?.machine ?? null,
+    osOf: (m) => { const b = router.backends.get(m); return b ? osOf(b.machine, rules, b.remote) : null; } });
   /** The machines registry, built below (machine_rename reads it once it exists). @type {*} */
   let machineRegistryRef = null;
   const settingsTools = createSettingsTools({ settings: () => settings, machines: () => [...router.backends.keys()], exampleMachine: () => String(router.hubName?.() ?? router.hub?.() ?? 'machine'), renamer: () => /** @type {*} */ (machineRegistryRef) });

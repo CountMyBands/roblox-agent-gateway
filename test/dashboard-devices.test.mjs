@@ -126,7 +126,7 @@ test('machine levels (Alex 2026-12-07: "many of them overlap"; "for signed out t
   // SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO: a sign-out read from a Studio that has closed is a panel fact, never a level.
   const quiet = D.machineState({ ...base, signIn: 'notSignedIn' }, c0);
   assert.deepEqual([quiet.level, quiet.error, quiet.problems.length], ['fine', null, 0]);
-  // MACHINES_STALE_LINK_RESTART and a sleeping display: the gateway handles them, so grey Fixing itself.
+  // machines.staleLinkRestart and a sleeping display: the gateway handles them, so grey Fixing itself.
   const updating = D.machineState({ ...base, linkRefresh: { card: 'Restarts after runs', word: 'Studio updated', rest: 'x', since: null, waitingFor: [] } }, { ...c0, studios: 1 });
   assert.deepEqual([updating.level, updating.error, updating.sub, updating.offline], ['fixing', null, 'Restarts after runs', false]);
   const asleep = D.machineState({ ...base, displayAsleep: { card: 'Display asleep', word: 'Display asleep', rest: 'Test copies go to other machines until it wakes.', since: null } }, c0);

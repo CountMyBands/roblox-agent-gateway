@@ -228,7 +228,17 @@ test('every Studio on a machine stuck: one restart per cooldown, only while heal
   for (let i = 0; i < 5; i++) await Promise.resolve();
   assert.equal(pc.restarts.length, 1);
   assert.match(pc.restarts[0], /every Studio on this machine \(2\) stopped responding/);
-  assert.equal(s.decisions('health.HEALTH_RESTART_WHEN_ALL_STUCK')[0].action, 'restart');
+  assert.equal(s.decisions('health.restartWhenAllStuck')[0].action, 'restart');
+
+  // Off on this machine: every Studio stuck restarts nothing.
+  const off = fakeBackend('pc', [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }]);
+  const o = setup([off], { values: { machines: { pc: { 'health.restartWhenAllStuck': false } } } });
+  await o.list();
+  await assert.rejects(o.studios.guardCall(o.studios.parse('pc:a'), 'echo', 90000, fail));
+  await assert.rejects(o.studios.guardCall(o.studios.parse('pc:b'), 'echo', 90000, fail));
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  assert.equal(off.restarts.length, 0, 'the machine waits for someone to restart it');
+  assert.equal(o.decisions('health.restartWhenAllStuck').length, 0);
 });
 
 test('a Studio leaving its machine\'s list is forgotten and announced; lookups report machine, window age and status', async () => {

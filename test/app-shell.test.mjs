@@ -103,7 +103,7 @@ function fakeTimers() {
   };
 }
 
-function fakeGateway({ launchAtLogin = false } = {}) {
+function fakeGateway({ launchAtLogin = false, values = {} } = {}) {
   const order = [];
   const events = new EventEmitter();
   const activity = { entries: [], event(e) { this.entries.push(e); } };
@@ -115,7 +115,7 @@ function fakeGateway({ launchAtLogin = false } = {}) {
       mode: 'full', hub: () => 'win',
       backends: new Map([['win', { id: 'win', label: 'This PC', enabled: true, state: 'connected', restart: async () => {} }]]),
     },
-    rules: { get: (id) => (id === 'app.launchAtLogin' ? launchAtLogin : undefined) },
+    rules: { get: (id) => (Object.hasOwn(values, id) ? values[id] : id === 'app.launchAtLogin' ? launchAtLogin : undefined) },
     store: { set: (o) => { gw.stored.push(o); launchAtLogin = o.value; } },
     features: {
       uploads: { api: { events, list: () => ({ needsYou: 0 }) } },
@@ -179,10 +179,10 @@ function hubDeps({ gw, doorway, firstRun = null, v2Dir = v2HubFolder() }) {
   };
 }
 
-async function startHub({ active = true, platform = 'win32', isPackaged = false, launchAtLogin = false, argv = [], proc = null, dialog = null, v2 = true } = {}) {
+async function startHub({ active = true, platform = 'win32', isPackaged = false, launchAtLogin = false, values = {}, argv = [], proc = null, dialog = null, v2 = true } = {}) {
   const e = fakeElectron({ isPackaged });
   if (dialog) e.electron.dialog = dialog;
-  const gw = fakeGateway({ launchAtLogin });
+  const gw = fakeGateway({ launchAtLogin, values });
   const doorway = fakeDoorway({ active });
   const { deps, seen } = hubDeps({ gw, doorway, ...(v2 ? {} : { v2Dir: null }) });
   const timers = fakeTimers();
@@ -548,6 +548,15 @@ test('a new approval request: notification (silent when sound is off) and the ta
   assert.deepEqual(e.windows[0].flashed, [true]);
   gw.features.uploads.api.events.emit('request', { request: { title: 'Loud' }, notify: { sound: true } });
   assert.equal(e.notes.at(-1).silent, false);
+});
+
+test('app.notify.approval off for this machine: no notification for a new request, the taskbar still flashes', async () => {
+  const { e, gw, shell } = await startHub({ values: { 'app.notify.approval': false } });
+  await shell.syncLaunchAtLogin();
+  gw.features.uploads.api.events.emit('request', { request: { title: 'Sword mesh' }, notify: { sound: true, bringToFront: false } });
+  await tick();
+  assert.equal(e.notes.some((n) => n.title === 'Approval needed'), false);
+  assert.deepEqual(e.windows[0].flashed, [true]);
 });
 
 /** Timers whose timeouts run only when the test says so. */
