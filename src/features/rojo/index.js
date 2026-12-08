@@ -36,13 +36,13 @@ import { createPluginSecrets } from './pluginSecrets.js';
 import { besidePort } from '../../core/beside.js';
 import { PLUGIN_BUILD, buildId, pluginModel, swapModel } from './plugin/model.js';
 import { createPluginUpdates } from './pluginUpdates.js';
-import { bundledPlugin, hubAddresses, pluginsFolder, realProcesses, resolveRojoCommand } from './adapters.js';
+import { hubAddresses, pluginsFolder, realProcesses, resolveRojoCommand } from './adapters.js';
 import { installOverDeviceLink, installOverSsh, writePluginFiles } from './install.js';
 import {
   ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC, ROJO_CONNECT_CARRY_ON_RESTART, ROJO_CONNECT_CARRY_PLUGIN_WAIT_MS, ROJO_CONNECT_CARRY_RETRY_MS, ROJO_CONNECT_EXCLUSIVE, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_ONE_PER_STUDIO,
   ROJO_CONNECT_START_WAIT_SECONDS, ROJO_CONNECT_TAKEOVER, ROJO_CONNECT_TIMEOUT_MAX_SECONDS, ROJO_CONNECT_TIMEOUT_MIN_SECONDS, ROJO_CONNECT_TIMEOUT_SECONDS,
-  ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES, ROJO_GATEWAY_PLUGIN_SWAP, ROJO_LEASES_FILE, ROJO_LEASES_KEEP_ACROSS_RESTARTS, ROJO_LEASES_SCHEMA_VERSION, ROJO_MANAGER_PORT, ROJO_MANAGER_V3_DEV_PORT,
-  ROJO_PLUGIN_FILE_NAME, ROJO_PLUGIN_MANAGED, ROJO_PLUGIN_OLD_WINDOW_SEEN_MS, ROJO_PLUGIN_OLD_WINDOW_SEEN_MS_TEXT, ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT,
+  ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_SWAP, ROJO_LEASES_FILE, ROJO_LEASES_KEEP_ACROSS_RESTARTS, ROJO_LEASES_SCHEMA_VERSION, ROJO_MANAGER_PORT, ROJO_MANAGER_V3_DEV_PORT,
+  ROJO_PLUGIN_OLD_WINDOW_SEEN_MS, ROJO_PLUGIN_OLD_WINDOW_SEEN_MS_TEXT, ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT,
   ROJO_PLUGIN_MISSING_TEXT, ROJO_SYNC_PREFER_HUB_WINDOW, ROJO_SYNC_PREFER_HUB_WINDOW_NONE_TEXT, ROJO_SYNC_PREFER_HUB_WINDOW_TEXT, ROJO_REMOTE_HOST_OS, ROJO_START_WAIT_MAX_SECONDS, ROJO_LOG_SYNC_LINES, ROJO_LOG_SYNC_READ_BYTES,
 } from '../../constants/rojo.js';
 import { DATA_LOGS_ROJO_SYNC_FILE } from '../../constants/data.js';
@@ -57,7 +57,6 @@ import { gitBranch, readLocal, revealOnThisPc, syncLogLines } from './details.js
  * @property {string} [rojoCommand]             default: resolveRojoCommand (RAG_ROJO, the bundled Rojo, rojo on PATH)
  * @property {number|null} [managerPort]        the plugin API's port; default ROJO_MANAGER_V3_DEV_PORT while v3 runs beside v2, else ROJO_MANAGER_PORT; 0 = any free port; null = no plugin API
  * @property {string|null} [pluginFile]         the gateway's built plugin (plugin/build/, ROJO_GATEWAY_PLUGIN_FILE_NAME); default the checked-in build; null: none
- * @property {string|null} [legacyPluginFile]   Rojo Multiplex, installed only as the ROJO_PLUGIN_MANAGED fallback; default the bundled bin/rojo/RojoMultiplex.rbxm
  * @property {import('../../secrets/index.js').SecretStore} [secrets]  where the machines' plugin secrets are kept (hashed); default one in memory (this run only)
  * @property {string} [pluginsDir]              this PC's Studio plugins folder; default ROJO_PLUGIN_INSTALL_FOLDER (Windows) or ROJO_PLUGIN_INSTALL_FOLDER_MAC
  * @property {import('../../machines/hosts/common.js').Run} [run]  the process runner, for installing the plugin on another machine and running Rojo there over SSH (tests: a fake); unset: neither
@@ -236,14 +235,12 @@ export function createFeature(ctx) {
   }
 
   const sync = createSync({ rules, activity, router, projects, leases, now, deps: { studios: deps.studios, isGatewayWindow: deps.isGatewayWindow, links, onChange: leasesChanged } });
-  // The plugin file an install writes: the gateway's build (ROJO_PLUGIN_MANAGED), else Rojo Multiplex.
-  const pluginFileToInstall = () => (ROJO_PLUGIN_MANAGED
-    ? (deps.pluginFile === undefined ? PLUGIN_BUILD : deps.pluginFile)
-    : (deps.legacyPluginFile === undefined ? bundledPlugin() : deps.legacyPluginFile));
+  // The plugin file an install writes: the gateway's own build.
+  const pluginFileToInstall = () => (deps.pluginFile === undefined ? PLUGIN_BUILD : deps.pluginFile);
   /** The id of the build an install writes now (read again when the file changes, as after `npm run build:plugin`). @type {{key: string, id: string|null}|null} */
   let buildCache = null;
   const currentBuild = () => {
-    const file = ROJO_PLUGIN_MANAGED ? pluginFileToInstall() : null;
+    const file = pluginFileToInstall();
     if (!file) return null;
     let st;
     try { st = fs.statSync(file); } catch { return null; }
@@ -290,39 +287,33 @@ export function createFeature(ctx) {
   }, built);
 
   /**
-   * Installs the Studio plugin on a machine: with ROJO_PLUGIN_MANAGED the
-   * gateway's one plugin (Rojo built in), written for that machine, and the
-   * plugin files the gateway installed before are removed
-   * (ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES, those exact names only); without it
-   * (the fallback) Rojo Multiplex alone, as v2, and the gateway's plugin
-   * removed. This PC (the default, or a machine that is not remote) by
+   * Installs the Studio plugin on a machine: the gateway's one plugin (Rojo
+   * built in), written for that machine; no other file in the plugins folder
+   * is touched. This PC (the default, or a machine that is not remote) by
    * writing the file; a Mac (ROJO_PLUGIN_INSTALL_FOLDER_MAC) or a Windows
    * machine (ROJO_PLUGIN_INSTALL_FOLDER, that user's) over its SSH link
    * through the process runner; a machine paired by code through its app,
    * over the device link (install.js).
-   * @param {{machine?: *}} [o] @returns {Promise<{installed: string, removed: string[], machine: string|null}|{error: string}>}
+   * @param {{machine?: *}} [o] @returns {Promise<{installed: string, machine: string|null}|{error: string}>}
    */
   async function installPlugin({ machine } = {}) {
     const file = pluginFileToInstall();
     if (!file || !fs.existsSync(file)) {
-      return { error: ROJO_PLUGIN_MANAGED ? "The gateway's plugin is not built (npm run build:plugin)." : 'The gateway has no bundled Rojo Multiplex plugin to install.' };
+      return { error: "The gateway's plugin is not built (npm run build:plugin)." };
     }
     const id = machine == null || machine === '' ? null : String(machine);
     const backend = id ? router.backends?.get(id) : null;
     if (id && !backend) return { error: `Unknown machine '${id}'.` };
-    const name = ROJO_PLUGIN_MANAGED ? ROJO_GATEWAY_PLUGIN_FILE_NAME : ROJO_PLUGIN_FILE_NAME;
-    const old = ROJO_PLUGIN_MANAGED ? [...ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES] : [ROJO_GATEWAY_PLUGIN_FILE_NAME];
-    const what = ROJO_PLUGIN_MANAGED ? "the gateway's Studio plugin" : 'the Rojo Multiplex plugin';
+    const name = ROJO_GATEWAY_PLUGIN_FILE_NAME;
+    const what = "the gateway's Studio plugin";
     /** @param {string} where @param {boolean} remote @returns {Promise<Buffer>} */
-    const bytesFor = async (where, remote) => (ROJO_PLUGIN_MANAGED
-      ? Buffer.from(await gatewayPlugin(fs.readFileSync(file, 'utf8'), where, remote), 'utf8')
-      : fs.readFileSync(file));
+    const bytesFor = async (where, remote) => Buffer.from(await gatewayPlugin(fs.readFileSync(file, 'utf8'), where, remote), 'utf8');
     if (!backend?.remote) {
       const where = id ?? router.hub?.() ?? '';
-      const { installed: destination, removed } = writePluginFiles({ dir: deps.pluginsDir ?? pluginsFolder(deps.env), name, bytes: await bytesFor(where, false), remove: old });
-      activity.event({ type: 'rojo', ...(id ? { machine: id } : {}), message: `installed ${what} at ${destination}${removed.length ? ` (removed ${removed.map((f) => path.basename(f)).join(', ')})` : ''}` });
-      if (ROJO_PLUGIN_MANAGED && where) updates.recordInstall(where);
-      return { installed: destination, removed, machine: where || null };
+      const { installed: destination } = writePluginFiles({ dir: deps.pluginsDir ?? pluginsFolder(deps.env), name, bytes: await bytesFor(where, false) });
+      activity.event({ type: 'rojo', ...(id ? { machine: id } : {}), message: `installed ${what} at ${destination}` });
+      if (where) updates.recordInstall(where);
+      return { installed: destination, machine: where || null };
     }
     const remoteId = /** @type {string} */ (id);
     /** @param {*} e */
@@ -333,7 +324,7 @@ export function createFeature(ctx) {
       // A machine paired by code: its app writes the file there.
       if (!deps.devices) return { error: `The gateway has no device link, so it cannot reach '${id}' to install the Rojo plugin.` };
       try {
-        out = await installOverDeviceLink({ devices: deps.devices, machine: remoteId, name, remove: old, bytes: await bytesFor(remoteId, true) });
+        out = await installOverDeviceLink({ devices: deps.devices, machine: remoteId, name, bytes: await bytesFor(remoteId, true) });
       } catch (e) { return failed(e); }
     } else {
       const os = osOf(backend.machine, rules, true);
@@ -342,12 +333,12 @@ export function createFeature(ctx) {
       }
       if (!deps.run) return { error: `The gateway has no process runner, so it cannot reach '${id}' to install the Rojo plugin.` };
       try {
-        out = await installOverSsh({ machine: backend.machine, os, run: deps.run, name, remove: old, bytes: await bytesFor(remoteId, true) });
+        out = await installOverSsh({ machine: backend.machine, os, run: deps.run, name, bytes: await bytesFor(remoteId, true) });
       } catch (e) { return failed(e); }
     }
-    activity.event({ type: 'rojo', machine: remoteId, message: `installed ${what} on '${id}' at ${out.installed}${out.removed.length ? ` (removed ${out.removed.map((f) => f.split(/[\\/]/).pop()).join(', ')})` : ''}` });
-    if (ROJO_PLUGIN_MANAGED) updates.recordInstall(remoteId);
-    return { installed: out.installed, removed: out.removed, machine: remoteId };
+    activity.event({ type: 'rojo', machine: remoteId, message: `installed ${what} on '${id}' at ${out.installed}` });
+    updates.recordInstall(remoteId);
+    return { installed: out.installed, machine: remoteId };
   }
 
   /**
@@ -356,7 +347,7 @@ export function createFeature(ctx) {
    * @param {string|null} machine @returns {Promise<{model: string}|{error: string, notFound?: boolean}>}
    */
   async function pluginCode(machine) {
-    const file = ROJO_PLUGIN_MANAGED ? pluginFileToInstall() : null;
+    const file = pluginFileToInstall();
     if (!ROJO_GATEWAY_PLUGIN_SWAP || !file || !fs.existsSync(file)) return { error: 'This gateway has no plugin build to swap in.', notFound: true };
     if (!machine) return { error: 'Which machine asks is unknown.', notFound: true };
     const remote = Boolean(router.backends?.get(machine)?.remote);

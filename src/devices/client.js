@@ -408,8 +408,7 @@ export function createDeviceClient({
     // The gateway's Studio plugin, written here; only the gateway's own plugin file names (checkPluginName).
     'plugin.install': (p) => {
       const bytes = takeUpload(p, 'plugin');
-      const remove = Array.isArray(p.remove) ? p.remove.map(checkPluginName) : [];
-      const out = writePluginFiles({ dir: pluginsDir ?? pluginsFolder(), name: checkPluginName(p.name), bytes, remove });
+      const out = writePluginFiles({ dir: pluginsDir ?? pluginsFolder(), name: checkPluginName(p.name), bytes });
       log(`installed the gateway's Studio plugin at ${out.installed}`);
       return out;
     },

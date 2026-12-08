@@ -2,7 +2,6 @@
 -- capability Stats.Network's byte and packet counters need). Reads the client's totals every SAMPLE seconds and cuts them into
 -- one row per phase (the Workspace attribute PHASE), with the BURST seconds after each bump of MOVED (and after the
 -- start) counted apart from the steady rate. Stops when the test's server sets STATE to "done"; wire-read collects.
--- PHASE and MOVED also answer to their first names (OLD_PHASE, OLD_MOVED), so suites written before the rename still count.
 local KEY = __KEY__
 local okStats, stats = pcall(function() return game:GetService("Stats").Network.ServerStatsItem.Stats end)
 if not okStats then return "ERROR Stats.Network is not readable here: " .. tostring(stats) end
@@ -16,12 +15,11 @@ _G[KEY] = meter
 task.spawn(function()
 	local player = Players.LocalPlayer
 	meter.Client = (player and player:GetAttribute(__CLIENT_NUMBER_ATTRIBUTE__)) or 0
-	local function attr(name, old) local v = workspace:GetAttribute(name) if v == nil then v = workspace:GetAttribute(old) end return v end
-	local function phaseNow() return tostring(attr(__PHASE_ATTRIBUTE__, __OLD_PHASE_ATTRIBUTE__) or "Start") end
+	local function phaseNow() return tostring(workspace:GetAttribute(__PHASE_ATTRIBUTE__) or "Start") end
 	local function fresh(phase, t) return { Phase = phase, T = t, Steady = { Rx = 0, Tx = 0, RxP = 0, TxP = 0, S = 0 }, Burst = { Rx = 0, Tx = 0, RxP = 0, TxP = 0, S = 0 }, Peak = 0, PeakAt = 0 } end
 	local rx, tx, t = read("totalBytesReceived"), read("totalBytesSent"), os.clock()
 	local rxp, txp = read("totalPacketsReceived"), read("totalPacketsSent")
-	local markedAt, mark = t, attr(__MOVED_ATTRIBUTE__, __OLD_MOVED_ATTRIBUTE__)
+	local markedAt, mark = t, workspace:GetAttribute(__MOVED_ATTRIBUTE__)
 	local row = fresh(phaseNow(), t)
 	local function close(now)
 		local st, bu = row.Steady, row.Burst
@@ -38,7 +36,7 @@ task.spawn(function()
 		task.wait(__SAMPLE_SECONDS__)
 		local rx2, tx2, t2 = read("totalBytesReceived"), read("totalBytesSent"), os.clock()
 		local rxp2, txp2 = read("totalPacketsReceived"), read("totalPacketsSent")
-		local moved = attr(__MOVED_ATTRIBUTE__, __OLD_MOVED_ATTRIBUTE__)
+		local moved = workspace:GetAttribute(__MOVED_ATTRIBUTE__)
 		if moved ~= mark then mark, markedAt = moved, t2 end
 		local into = if t2 - markedAt < __BURST_SECONDS__ then row.Burst else row.Steady
 		into.Rx += rx2 - rx

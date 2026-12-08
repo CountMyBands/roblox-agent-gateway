@@ -1691,9 +1691,10 @@ test('harness: multi-client Luau is filled with nothing left open; a suite asks 
     assert.doesNotMatch(code, /__[A-Z_]+__/, code.slice(0, 80));
   }
   assert.match(wireSampleLuau('mc_1'), /local KEY = "GatewayMultiClientWire_mc_1"/);
-  // The kit's own names first, the first sampler's names still read (PLAYTESTS_SCRIPTED_WIRE_OLD_ATTRIBUTES).
-  assert.match(wireSampleLuau('mc_1'), /attr\("GatewayWirePhase", "BenchPhase"\)/);
-  assert.match(wireSampleLuau('mc_1'), /attr\("GatewayWireMoved", "BenchMoved"\)/);
+  // Only the kit's own names are read (the user, 2026-12-08): the first sampler's names are gone.
+  assert.match(wireSampleLuau('mc_1'), /workspace:GetAttribute\("GatewayWirePhase"\)/);
+  assert.match(wireSampleLuau('mc_1'), /workspace:GetAttribute\("GatewayWireMoved"\)/);
+  assert.doesNotMatch(wireSampleLuau('mc_1'), /Bench/);
   assert.match(wireStateLuau({ set: 'go' }), /local SET = "go"\n[\s\S]*local WANT = nil/);
   assert.match(wireStateLuau({ want: 'done' }), /local SET = nil\n[\s\S]*local WANT = "done"/);
   assert.equal(suiteWire(tests, 'Duel'), false);

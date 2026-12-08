@@ -1,7 +1,6 @@
 // @ts-check
 // close_studio: an agent closes a Studio window on any machine, test copies
-// included (close_test_copy, its old name, stays as a hidden alias for test
-// copies only: STUDIO_CLOSE_TEST_COPY_ALIAS).
+// included.
 //
 // Closing ends the Studio process: Studio can't be asked to close and save
 // from outside, and a polite close would leave a "Save changes?" dialog that
@@ -20,9 +19,9 @@
 import { assessUnsaved } from './unsaved.js';
 import { claimsProcess } from './processMatch.js';
 import { fill } from '../../core/text.js';
-import { processesShown, sameFile, withLogPlaces } from '../../machines/placeHost.js';
+import { isTestCopyFile, processesShown, sameFile, withLogPlaces } from '../../machines/placeHost.js';
 import {
-  STUDIO_CLOSE_COPY_FILE_PATTERN, STUDIO_CLOSE_EXACT_PROCESS_ONLY, STUDIO_CLOSE_GATEWAY_OPENED_ONLY, STUDIO_CLOSE_GATEWAY_OPENED_ONLY_TEXT, STUDIO_CLOSE_NOT_DURING_PLAYTEST,
+  STUDIO_CLOSE_EXACT_PROCESS_ONLY, STUDIO_CLOSE_GATEWAY_OPENED_ONLY, STUDIO_CLOSE_GATEWAY_OPENED_ONLY_TEXT, STUDIO_CLOSE_NOT_DURING_PLAYTEST,
   STUDIO_LAUNCH_PID_REUSE_SLACK_MS, STUDIO_USER_ACTION_TEXTS,
 } from '../../constants/launches.js';
 
@@ -45,7 +44,6 @@ import {
  */
 
 const SECOND = 1000;
-const COPY_FILE = new RegExp(STUDIO_CLOSE_COPY_FILE_PATTERN, 'i');
 const NO_PLACE_OPEN = /Place is not open/i; // not-a-rule: Studio's own answer on its Start Page
 
 /** What each unsaved_work value means, for the answer. @param {string} unsaved */
@@ -98,7 +96,7 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
    * shows another place); otherwise the one process whose place matches.
    * @param {PlaceProcess[]} procs @param {string} id @param {ReturnType<Launcher['openedAs']>} opened @param {boolean} alive
    * @param {import('./studios.js').Identity} identity  what the window is known to show
-   * Several processes on one gateway copy file (STUDIO_CLOSE_COPY_FILE_PATTERN) are that copy: all of them close.
+   * Several processes on one gateway copy file (isTestCopyFile: TEST_COPIES_RECOGNISE_PATTERN) are that copy: all of them close.
    * @returns {{proc: PlaceProcess, also?: PlaceProcess[]}|{gone: true}|{problem: string}}
    */
   function findProcess(procs, id, opened, alive, identity) {
@@ -114,7 +112,7 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
     if (matches.length === 1) return { proc: matches[0] };
     if (!matches.length) return opened?.launched ? { gone: true } : { problem: `no Studio process on that machine shows this window's place${identity.placeId ? ` (place ${identity.placeId})` : identity.file ? ` ('${identity.file}')` : ''}` };
     if (!STUDIO_CLOSE_EXACT_PROCESS_ONLY) return { proc: matches[0] };
-    const files = new Set(matches.map((p) => (p.file && COPY_FILE.test(String(p.file)) ? String(p.file).toLowerCase() : null)));
+    const files = new Set(matches.map((p) => (p.file && isTestCopyFile(p.file) ? String(p.file).toLowerCase() : null)));
     if (files.size === 1 && !files.has(null)) return { proc: matches[0], also: matches.slice(1) };
     return { problem: `${matches.length} Studio processes on that machine show this window's place (pids ${matches.map((p) => p.pid).join(', ')}), so the gateway cannot tell which one is this window` };
   }
@@ -225,16 +223,5 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
     });
   }
 
-  /** close_test_copy, from before close_studio: test copies only. @param {Record<string, *>} args */
-  async function closeTestCopyAlias(args = {}) {
-    const id = String(args.target_studio_id ?? '').trim();
-    const observing = guard.blocked('close', { machine: id.includes(':') ? id.slice(0, id.indexOf(':')) : undefined, studio: id, summary: `Did not close ${id}: observe mode` });
-    if (observing) return reply({ ok: false, status: 'refused', reason: 'observe_mode', target_studio_id: id, closed: false, error: observing.forAgent() });
-    if (!testCopies()?.testCopyOf(id)) {
-      return refuse(id, 'not_a_test_copy', { constant: 'launches.STUDIO_CLOSE_TEST_COPY_ALIAS', summary: `Refused close_test_copy on '${id}': not a test copy`, agentText: `'${id}' is not a test copy the gateway opened. close_test_copy is now close_studio; use close_studio, which closes other windows only under its own checks.` });
-    }
-    return closeTestCopy(id);
-  }
-
-  return { close, closeTestCopyAlias };
+  return { close };
 }

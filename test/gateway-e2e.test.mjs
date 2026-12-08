@@ -77,7 +77,6 @@ test('the catalog: Studio tools, the gateway\'s own tools and the extended Studi
   for (const own of ['list_roblox_studios', 'open_place', 'close_studio', 'open_test_copy', 'wait_for_playtest', 'start_stop_play', 'upload_images', 'asset_request_status', 'copy_instance', 'paste_instance', 'insert_instance', 'save_image', 'execute_luau']) {
     assert.ok(names.includes(own), `${own} is listed`);
   }
-  assert.ok(!names.includes('close_test_copy'), 'the old name is never listed');
   const play = (await g.client.listTools()).tools.find((t) => t.name === 'start_stop_play');
   assert.ok(play.inputSchema.properties.target_studio_id, 'an extended Studio tool still takes target_studio_id');
   assert.match(play.description, /wait_for_playtest/, 'and carries the gateway\'s description suffix');

@@ -6,8 +6,8 @@
 // same answers as v2's manager port.
 //
 // Every request must carry a machine's plugin secret in
-// ROJO_PLUGIN_SECRET_HEADER (ROJO_PLUGIN_API_REQUIRES_SECRET, while
-// ROJO_PLUGIN_MANAGED): the secret names the machine, and the plugin's
+// ROJO_PLUGIN_SECRET_HEADER (ROJO_PLUGIN_API_REQUIRES_SECRET): the secret
+// names the machine, and the plugin's
 // requests are pinned to it, whatever machine or window they name. Another
 // machine (its plugin reaches this port through its SSH tunnel) gets only the
 // panel's routes: the list, report, Sync, Disconnect, and starting a project
@@ -26,7 +26,7 @@
 import http from 'node:http';
 import express from 'express';
 import {
-  ROJO_MANAGER_RETRY_MS, ROJO_PLUGIN_API_OTHER_MACHINES_PANEL_ONLY, ROJO_PLUGIN_API_REQUIRES_SECRET, ROJO_PLUGIN_CORS_ORIGINS, ROJO_PLUGIN_MANAGED,
+  ROJO_MANAGER_RETRY_MS, ROJO_PLUGIN_API_OTHER_MACHINES_PANEL_ONLY, ROJO_PLUGIN_API_REQUIRES_SECRET, ROJO_PLUGIN_CORS_ORIGINS,
   ROJO_PLUGIN_OLD_WINDOW_SEEN_MS_TEXT, ROJO_PLUGIN_SECRET_HEADER,
 } from '../../constants/rojo.js';
 
@@ -144,7 +144,7 @@ export function pluginRouter({ api, activity }) {
   router.use(express.json());
   router.use(async (req, res, next) => {
     const secrets = api.pluginSecrets;
-    if (req.method === 'OPTIONS' || !secrets || !ROJO_PLUGIN_MANAGED || !ROJO_PLUGIN_API_REQUIRES_SECRET) return next();
+    if (req.method === 'OPTIONS' || !secrets || !ROJO_PLUGIN_API_REQUIRES_SECRET) return next();
     let machine = null;
     try { machine = await secrets.machineOf(req.headers[ROJO_PLUGIN_SECRET_HEADER]); } catch { machine = null; }
     if (machine) {

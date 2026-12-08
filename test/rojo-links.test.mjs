@@ -16,7 +16,7 @@ import { tunnelArgs } from '../src/features/rojo/tunnel.js';
 import { macPluginInstallScript, hubAddresses, pluginsFolder } from '../src/features/rojo/adapters.js';
 import {
   ROJO_CONNECT_RELEASE_AFTER_GONE_MS, ROJO_LEASES_FILE, ROJO_LEASES_SCHEMA_VERSION, ROJO_LINKS_PREFERENCE, ROJO_MANAGER_PORT,
-  ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES, ROJO_GATEWAY_PLUGIN_VERSION, ROJO_TUNNEL_RETRY_MIN_MS, ROJO_TUNNEL_UP_WAIT_MS,
+  ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_VERSION, ROJO_TUNNEL_RETRY_MIN_MS, ROJO_TUNNEL_UP_WAIT_MS,
 } from '../src/constants/rojo.js';
 import { STUDIO_HOST_RESULT_MARK } from '../src/constants/launches.js';
 import { makeSelfSignedCert } from '../src/tls/hubCert.js';
@@ -388,7 +388,7 @@ test('the manager port rides along for the plugin\'s project list, once per mach
   assert.deepEqual(links.guards().map((g) => g.project), [w.sim.id], "the released project's secret check closed");
   leases.release(w.sim.id, 'agent:mac2');
   await links.reconcile(leases.list());
-  // The gateway's own plugin (ROJO_PLUGIN_MANAGED) keeps the list reachable on a machine whose Studios may sync.
+  // The gateway's own plugin keeps the list reachable on a machine whose Studios may sync.
   assert.deepEqual(ssh.live(), [forwardOf(5871, ROJO_MANAGER_PORT)]);
   // A machine whose Studios sync only what is picked on the dashboard keeps it too: its panel lists the
   // projects and says so, and a window picked there reports its sync (QA 2026-12-06: "Can't reach the gateway" forever).
@@ -412,16 +412,16 @@ test('the plugin installs on a Mac over its SSH link through the process runner;
   const out = await w.feature.api.installPlugin({ machine: 'agent' });
   assert.deepEqual(out, {
     installed: `~/Documents/Roblox/Plugins/${ROJO_GATEWAY_PLUGIN_FILE_NAME}`,
-    removed: ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES.map((n) => `~/Documents/Roblox/Plugins/${n}`),
     machine: 'agent',
   });
   assert.equal(runs.length, 1, 'one file, one command');
   assert.equal(runs[0].command, 'ssh');
   assert.deepEqual(runs[0].args.slice(0, 2), ['-T', 'alex@agent']);
-  assert.equal(runs[0].args[2], macPluginInstallScript(ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES));
+  assert.equal(runs[0].args[2], macPluginInstallScript(ROJO_GATEWAY_PLUGIN_FILE_NAME));
   assert.match(runs[0].args[2], /^d="\$HOME"\/'Documents\/Roblox\/Plugins' && mkdir -p "\$d" && t="\$\(dirname "\$d"\)"\/'\.RobloxAgentGateway\.rbxmx\.part'\.\$\$ && \{ cat > "\$t" && mv -f "\$t" "\$d"\/'RobloxAgentGateway\.rbxmx' \|\| \{ rm -f "\$t"; false; \}; \} && rm -f "\$d"\/'RobloxAgentGateway\.rbxmx\.part'/,
     'staged beside the plugins folder, never inside it, removed if the write fails; an old .part inside is removed');
-  assert.match(runs[0].args[2], / && rm -f "\$d"\/'RojoMultiplex\.rbxm' "\$d"\/'AgentGatewayRojo\.rbxmx' && echo /, 'only the files the gateway installed before');
+  assert.match(runs[0].args[2], /'RobloxAgentGateway\.rbxmx\.part' && echo /, 'nothing else is removed');
+  assert.doesNotMatch(runs[0].args[2], /RojoMultiplex|AgentGatewayRojo/, 'old-named plugins are left alone (the user, 2026-12-08)');
   const sent = String(runs[0].input);
   assert.match(sent, /^<roblox version="4">/, 'the bytes go on stdin, never on the command line');
   assert.match(sent, new RegExp(`PORT = ${ROJO_MANAGER_PORT},\n\tMACHINE = "agent",\n\tSECRET = "[0-9a-f]{64}",`), 'it finds the gateway at the forwarded plugin port, knows its machine and has its own secret');

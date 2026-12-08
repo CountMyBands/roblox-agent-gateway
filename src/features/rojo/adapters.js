@@ -16,7 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MARK, shQuote } from '../../machines/hosts/common.js';
 import {
-  ROJO_BIN_FOLDER, ROJO_COMMAND, ROJO_PLUGIN_FILE_NAME, ROJO_PLUGIN_INSTALL_FOLDER, ROJO_PLUGIN_INSTALL_FOLDER_MAC, ROJO_PROBE_MAX_BYTES, ROJO_PROBE_TIMEOUT_MS,
+  ROJO_BIN_FOLDER, ROJO_COMMAND, ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_PLUGIN_INSTALL_FOLDER, ROJO_PLUGIN_INSTALL_FOLDER_MAC, ROJO_PROBE_MAX_BYTES, ROJO_PROBE_TIMEOUT_MS,
 } from '../../constants/rojo.js';
 
 /**
@@ -198,8 +198,8 @@ export function hubAddresses(interfaces = os.networkInterfaces) {
 export function bundledFile(...parts) {
   const v3 = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
   const resources = /** @type {*} */ (process).resourcesPath;
-  // v3's own bin/ first, then the repo's (where v2 keeps rojo.exe and the plugin today).
-  const candidates = [resources && path.join(resources, ...parts), path.join(v3, 'bin', ...parts), path.join(v3, '..', 'bin', ...parts)].filter(Boolean);
+  // The packaged app's resources first, then the checkout's own bin/.
+  const candidates = [resources && path.join(resources, ...parts), path.join(v3, 'bin', ...parts)].filter(Boolean);
   return candidates.find((file) => fs.existsSync(file)) || null;
 }
 
@@ -232,16 +232,15 @@ export function runnableRojo(bundled, dataDir) {
 }
 
 /**
- * The Rojo program (ROJO_COMMAND): RAG_ROJO (or v2's ROJO_MULTIPLEX_ROJO), then
- * the bundled Rojo (with the Windows symlink fix), then rojo on PATH.
+ * The Rojo program (ROJO_COMMAND): RAG_ROJO, then the bundled Rojo (with the
+ * Windows symlink fix), then rojo on PATH. Only a hub built with npm run
+ * prepare:rojo bundles one (release builds and Mac builds do not, and nothing
+ * downloads Rojo), so PATH stays the way a fresh install finds it.
  * @param {{dataDir: string, env?: NodeJS.ProcessEnv}} o
  */
 export function resolveRojoCommand({ dataDir, env = process.env }) {
-  return ROJO_COMMAND ?? env.RAG_ROJO ?? env.ROJO_MULTIPLEX_ROJO ?? runnableRojo(bundledFile('rojo', process.platform === 'win32' ? 'rojo.exe' : 'rojo'), dataDir) ?? 'rojo';
+  return ROJO_COMMAND ?? env.RAG_ROJO ?? runnableRojo(bundledFile('rojo', process.platform === 'win32' ? 'rojo.exe' : 'rojo'), dataDir) ?? 'rojo';
 }
-
-/** The bundled Rojo Multiplex plugin (the ROJO_PLUGIN_MANAGED fallback only), or null. The gateway's own plugin is built into features/rojo/plugin/build/. */
-export const bundledPlugin = () => bundledFile('rojo', ROJO_PLUGIN_FILE_NAME);
 
 /** A ~/ folder constant as the part below the home folder. @param {string} folder */
 const belowHome = (folder) => folder.replace(/^~\//, '');
@@ -257,19 +256,16 @@ export function pluginsFolder(env = process.env, { platform = process.platform, 
 }
 
 /**
- * The sh script that writes a plugin file (the gateway's own, or Rojo
- * Multiplex as the fallback) into a Mac's plugins folder
- * (ROJO_PLUGIN_INSTALL_FOLDER_MAC), its bytes coming in raw on stdin, removes
- * the named older files there (exact names, nothing else), and answers
- * `<MARK>true` once the file is in place. No agent text reaches it.
- * @param {string} [fileName] @param {readonly string[]} [remove] file names to remove from that folder
+ * The sh script that writes the gateway's plugin file into a Mac's plugins
+ * folder (ROJO_PLUGIN_INSTALL_FOLDER_MAC), its bytes coming in raw on stdin,
+ * and answers `<MARK>true` once the file is in place. No agent text reaches it.
+ * @param {string} [fileName]
  */
-export function macPluginInstallScript(fileName = ROJO_PLUGIN_FILE_NAME, remove = []) {
+export function macPluginInstallScript(fileName = ROJO_GATEWAY_PLUGIN_FILE_NAME) {
   const dir = shQuote(belowHome(ROJO_PLUGIN_INSTALL_FOLDER_MAC));
   const part = shQuote(`${fileName}.part`);
   // Staged beside the plugins folder (same disk, so mv is a rename), never inside it, and removed if the write fails:
   // a write cut short leaves nothing Studio would see. An older version's .part inside the folder is removed too.
   const staged = shQuote(`.${fileName}.part`);
-  const gone = remove.filter((n) => n && !/[/\\]/.test(n) && n !== fileName).map((n) => `"$d"/${shQuote(n)}`);
-  return `d="$HOME"/${dir} && mkdir -p "$d" && t="$(dirname "$d")"/${staged}.$$ && { cat > "$t" && mv -f "$t" "$d"/${shQuote(fileName)} || { rm -f "$t"; false; }; } && rm -f "$d"/${part}${gone.length ? ` && rm -f ${gone.join(' ')}` : ''} && echo ${MARK}true`;
+  return `d="$HOME"/${dir} && mkdir -p "$d" && t="$(dirname "$d")"/${staged}.$$ && { cat > "$t" && mv -f "$t" "$d"/${shQuote(fileName)} || { rm -f "$t"; false; }; } && rm -f "$d"/${part} && echo ${MARK}true`;
 }

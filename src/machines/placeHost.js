@@ -16,7 +16,7 @@
 // (PowerShell) or single-quoted literals (sh), as in v2.
 // v2: lib/place-hosts.js (createPlaceHost, backendOs, isTestCopyFile).
 import { STUDIO_CLOSE_MATCH_BY_LOG, STUDIO_LAUNCH_PLACE_FILE_RULES } from '../constants/launches.js';
-import { TEST_COPIES_RECOGNISE_PATTERN, TEST_COPIES_RECOGNISE_RBXLX } from '../constants/testCopies.js';
+import { TEST_COPIES_RECOGNISE_PATTERN } from '../constants/testCopies.js';
 import { createWindowsHost } from './hosts/windows.js';
 import { createMacHost } from './hosts/mac.js';
 
@@ -101,17 +101,15 @@ export const baseName = (file) => String(file ?? '').split(/[\\/]/).pop() ?? '';
 export const sameFile = (a, b) => Boolean(a) && Boolean(b) && String(a).replace(/\\/g, '/').toLowerCase() === String(b).replace(/\\/g, '/').toLowerCase();
 
 const COPY = new RegExp(TEST_COPIES_RECOGNISE_PATTERN, 'i');
-const COPY_XML = new RegExp(TEST_COPIES_RECOGNISE_PATTERN.replace(/\\\.rbxl\$$/, '\\.rbxlx$'), 'i');
 
 /**
  * A test copy wherever it lives: a machine's places folder or the hub's
- * <data>/places/copies, named <project>-<yyyymmdd>-<hhmmss>.rbxl. Only these
- * may be closed by the sweeps and have their file deleted.
+ * <data>/places/copies, named <project>-<yyyymmdd>-<hhmmss>.v3.rbxl (or
+ * .v3.rbxlx). Only these may be closed by the sweeps and have their file deleted.
  * @param {*} file
  */
 export function isTestCopyFile(file) {
-  const f = String(file ?? '');
-  return COPY.test(f) || (TEST_COPIES_RECOGNISE_RBXLX && COPY_XML.test(f));
+  return COPY.test(String(file ?? ''));
 }
 
 /** Whether a name ends in a place file extension Studio opens. @param {*} file */

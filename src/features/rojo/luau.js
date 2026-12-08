@@ -5,14 +5,12 @@
 // address the gateway picked, and accepting the initial sync without the
 // confirmation prompt), disconnect, or status. It also stamps the window's
 // gateway id into that folder, so the plugin knows which window it is in
-// (features/rojo/pluginApi.js). A Studio still running Rojo Multiplex
-// (CoreGui[ROJO_PLUGIN_LEGACY_FOLDER]: the ROJO_PLUGIN_MANAGED fallback, or
-// not restarted since the install) is driven the same way.
+// (features/rojo/pluginApi.js). Only the gateway's own plugin is driven.
 // Placeholders __NAME__ are filled with quoted literals (luauString) or
 // trusted numbers and booleans, never raw agent text.
 // v2: lib/rojo-tools.js LUAU_CONNECT.
 import {
-  ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC, ROJO_GATEWAY_PLUGIN_FOLDER, ROJO_PLUGIN_COPY_SYNC_AUTOMATION_VERSION, ROJO_PLUGIN_LEGACY_FOLDER, ROJO_PLUGIN_MIN_AUTOMATION_VERSION, ROJO_PLUGIN_MIN_AUTOMATION_VERSION_TEXT,
+  ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC, ROJO_GATEWAY_PLUGIN_FOLDER, ROJO_PLUGIN_COPY_SYNC_AUTOMATION_VERSION, ROJO_PLUGIN_MIN_AUTOMATION_VERSION, ROJO_PLUGIN_MIN_AUTOMATION_VERSION_TEXT,
   ROJO_PLUGIN_MISSING_TEXT,
 } from '../../constants/rojo.js';
 
@@ -26,14 +24,10 @@ export const LUAU_CONNECT = String.raw`
 local HttpService = game:GetService("HttpService")
 local CoreGui = game:GetService("CoreGui")
 local folder = CoreGui:FindFirstChild(__GATEWAY_FOLDER__)
-if folder then
-	folder:SetAttribute("StudioId", __STUDIO__)
-else
-	folder = CoreGui:FindFirstChild(__LEGACY_FOLDER__)
-end
 if not folder then
 	return "ROJO_ERROR: " .. __MISSING__
 end
+folder:SetAttribute("StudioId", __STUDIO__)
 local version = folder:GetAttribute("AutomationVersion") or 1
 local action = __ACTION__
 local ok, result = pcall(function()
@@ -79,7 +73,6 @@ export function connectScript(action, { project = '', timeoutSeconds, studioId =
   const c = Number(copyOf);
   return fillLuau(LUAU_CONNECT, {
     GATEWAY_FOLDER: luauString(ROJO_GATEWAY_PLUGIN_FOLDER),
-    LEGACY_FOLDER: luauString(ROJO_PLUGIN_LEGACY_FOLDER),
     HOST: host ? luauString(host) : 'nil',
     PORT: port != null && Number.isSafeInteger(p) && p > 0 ? String(p) : 'nil',
     STUDIO: luauString(studioId),
