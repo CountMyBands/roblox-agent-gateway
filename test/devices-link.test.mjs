@@ -16,12 +16,13 @@ import { VERSION, createGateway } from '../src/core/gateway.js';
 import { createDeviceClient, hubBase } from '../src/devices/client.js';
 import { lanAddress, resolveDevicePort } from '../src/machines/deviceLink.js';
 import { besidePort } from '../src/core/beside.js';
+import { createRegistry } from '../src/rules/catalog/index.js';
 import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import {
   DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_HUB_DRIVEN_ONLY_TEXT, DEVICES_LINK_APP_MACHINES_ONLY_TEXT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_NEEDS_TOKEN_TEXT,
-  DEVICES_LINK_PATH, DEVICES_MAX_MESSAGE_MB, DEVICES_PORT, DEVICES_PROTOCOL_VERSION, DEVICES_UPDATES_CHECK_MINUTES, DEVICES_V3_DEV_PORT,
+  DEVICES_LINK_PATH, DEVICES_MAX_MESSAGE_MB, DEVICES_PROTOCOL_VERSION, DEVICES_UPDATES_CHECK_MINUTES, DEVICES_V3_DEV_PORT,
 } from '../src/constants/devices.js';
 import { MACHINES_DEVICE_LINK_WAITING_MESSAGE } from '../src/constants/machines.js';
 import { fill } from '../src/core/text.js';
@@ -464,8 +465,11 @@ test('observe mode: the link carries reads, and the router still refuses changes
 // ------------------------------------------------------------------ small parts
 
 test('ports, addresses and hub URLs', () => {
-  assert.equal(resolveDevicePort(), besidePort(DEVICES_V3_DEV_PORT) ?? DEVICES_PORT, 'the dev port until the cut-over (GATEWAY_RELEASE)');
-  assert.equal(resolveDevicePort(null), DEVICES_PORT);
+  const rules = createRegistry();
+  assert.equal(resolveDevicePort(rules), besidePort(DEVICES_V3_DEV_PORT) ?? rules.get('devices.port'), 'the dev port until the cut-over (GATEWAY_RELEASE)');
+  assert.equal(resolveDevicePort(rules, null), 4760, 'the devices.port rule, 4760 by default');
+  rules.useValues({ global: { 'devices.port': 4800 } });
+  assert.equal(resolveDevicePort(rules, null), 4800);
   assert.equal(hubBase('192.168.1.10:5760'), 'http://192.168.1.10:5760');
   assert.equal(hubBase(`ws://hub.tail.ts.net:5760${DEVICES_LINK_PATH}`), 'http://hub.tail.ts.net:5760');
   assert.equal(hubBase('https://hub.example'), 'https://hub.example');

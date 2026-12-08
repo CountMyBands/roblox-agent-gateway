@@ -1,7 +1,7 @@
 // @ts-check
 // The device link, hub side: how a machine paired by code (Add a machine >
 // Code, pairing.js) is reached. The gateway app on that machine dials out to
-// the hub's device port (DEVICES_PORT; DEVICES_V3_DEV_PORT until the
+// the hub's device port (the devices.port rule; DEVICES_V3_DEV_PORT until the
 // cut-over) at DEVICES_LINK_PATH, a WebSocket, sending its device token as a
 // Bearer header; the hub never dials in. A missing, wrong or revoked token is
 // refused before the socket opens (DEVICES_LINK_NEEDS_TOKEN), and so is a
@@ -48,11 +48,19 @@
 // (LAN, tailnet) and hubUrl() the address the Add a machine > Code window
 // offers (DEVICES_HUB_URL_PREFER).
 //
+// A new device port (devices.port) applies at the next start. Until then
+// each welcome and routes message names it (nextPort) and repeats the routes
+// on it, and a change is pushed to the connected apps at once (portChanged()),
+// so they keep the new address and find the hub there after the restart. An
+// app that was offline the whole time still dials the old port: pair it again.
+// Each welcome also names the hub's gateway port (agentPort, network.port):
+// the app opens its agents' endpoint on that port (devices/agentMcp.js).
+//
 // Messages (JSON text frames; DEVICES_PROTOCOL_VERSION):
 //   app → hub  {type:'hello', protocol, machine?, hostname, os, client:{version, platform, arch}, capabilities, agentMcp?}
-//   hub → app  {type:'welcome', protocol, hub, machine, heartbeatMs, routes, agents, hubCert?:{sha256}} | {type:'reject', reason, constant}
+//   hub → app  {type:'welcome', protocol, hub, machine, heartbeatMs, routes, nextPort?, agentPort?, agents, hubCert?:{sha256}} | {type:'reject', reason, constant}
 //              hubCert: the hub certificate's pin (tls/hubCert.js) for encrypted LAN sync; an app paired before pins keeps it once
-//   hub → app  {type:'routes', routes}                  (the routes changed: Tailscale published)
+//   hub → app  {type:'routes', routes, nextPort?, agentPort?} (the routes changed: Tailscale published, the LAN switch, a new device port)
 //   app → hub  {type:'agent', id, method, headers, body} hub → app {type:'agent-reply', id, status, headers, body}
 //   hub → app  {type:'request', id, method, params}     app → hub {type:'response', id, result} | {type:'response', id, error:{message}}
 //   both       {type:'ping', t} | {type:'pong', t}
@@ -95,12 +103,13 @@ import { fill } from '../core/text.js';
 import { serveDashboard } from '../core/server.js';
 import { besidePort } from '../core/beside.js';
 import { Decision } from '../rules/decision.js';
+import { ruleDefault } from '../rules/defaults.js';
 import { serverOptions } from '../tls/hubCert.js';
 import {
-  DEVICES_AGENT_MCP_PORT, DEVICES_AGENT_MCP_V3_DEV_PORT, DEVICES_HUB_URL_PREFER, DEVICES_ROUTE_ORDER,
+  DEVICES_AGENT_MCP_V3_DEV_PORT, DEVICES_HUB_URL_PREFER, DEVICES_ROUTE_ORDER,
   DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY, DEVICES_HEARTBEAT_MS, DEVICES_HELLO_TIMEOUT_MS, DEVICES_HUB_DRIVEN_ONLY_TEXT, DEVICES_INFO_TIMEOUT_MS, DEVICES_LAN_PREFER_ADAPTERS,
   DEVICES_LAN_PRIVATE_RANGES, DEVICES_LAN_SKIP_ADAPTERS, DEVICES_LINK_APP_MACHINES_ONLY_TEXT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_NEEDS_TOKEN_TEXT,
-  DEVICES_LINK_PATH, DEVICES_LINK_TLS, DEVICES_LISTEN_RETRY_MS, DEVICES_MAX_MESSAGE_MB, DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS, DEVICES_PORT,
+  DEVICES_LINK_PATH, DEVICES_LINK_TLS, DEVICES_LISTEN_RETRY_MS, DEVICES_MAX_MESSAGE_MB, DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS,
   DEVICES_PROTOCOL_VERSION, DEVICES_PROTOCOL_VERSION_TEXT, DEVICES_REQUEST_TIMEOUT_MS, DEVICES_SHARE_SYSTEM_INFO, DEVICES_V3_DEV_PORT,
   DEVICES_APP_LACKS_METHOD_TEXT, DEVICES_LINK_SSH_PRESENCE_ONLY, DEVICES_LINK_SSH_PRESENCE_ONLY_TEXT, DEVICES_V2_CLIENTS_ACCEPTED, DEVICES_V2_CLIENTS_ACCEPTED_TEXT,
 } from '../constants/devices.js';
@@ -164,6 +173,7 @@ const UNAVAILABLE = 503; // not-a-rule: HTTP status
 const FAILED = 500; // not-a-rule: HTTP status
 const RPC_INTERNAL = -32603; // not-a-rule: JSON-RPC internal error code
 const TOO_BIG = 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH'; // the ws library's code for a message over maxPayload
+const MAX_PORT = 65535; // not-a-rule: the largest TCP port
 
 /** @param {number} bytes */
 const megabytes = (bytes) => (bytes / MB).toFixed(1);
@@ -177,6 +187,8 @@ function parse(data) {
 }
 /** An HTTP answer carrying one JSON-RPC error, for an agent's call that could not be run. @param {number} status @param {string} message @returns {LinkReply} */
 const rpcFailure = (status, message) => ({ status, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: RPC_INTERNAL, message } }) });
+/** A TCP port number (not 0: a test's "any free port"). @param {*} v @returns {v is number} */
+const validPort = (v) => Number.isInteger(v) && v > 0 && v <= MAX_PORT;
 /** A device's agent address as its hello gave it: http on this machine's loopback, path /mcp; else null. @param {*} v */
 function agentAddress(v) {
   try {
@@ -184,8 +196,12 @@ function agentAddress(v) {
     return u.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname) && u.pathname === '/mcp' && !u.search && !u.username && !u.password ? u.href : null;
   } catch { return null; }
 }
-/** Where an agent on a paired device connects when its app has not said (DEVICES_AGENT_MCP_PORT). */
-export const defaultAgentAddress = () => `http://127.0.0.1:${besidePort(DEVICES_AGENT_MCP_V3_DEV_PORT) ?? DEVICES_AGENT_MCP_PORT}/mcp`;
+/**
+ * Where an agent on a paired device connects when its app has not said: the hub's gateway port (network.port; its
+ * default when not given), or the dev port beside a live gateway.
+ * @param {number|null} [port] the network.port rule's value
+ */
+export const defaultAgentAddress = (port = null) => `http://127.0.0.1:${besidePort(DEVICES_AGENT_MCP_V3_DEV_PORT) ?? port ?? ruleDefault('network.port')}/mcp`;
 
 /** The Tailscale CLI on this PC (TRANSFER_TAILSCALE_BINARY, else its usual install places, else PATH). */
 function tailscaleBinary() {
@@ -196,11 +212,12 @@ function tailscaleBinary() {
 }
 
 /**
- * The device port v3 listens on: the dev port beside a live gateway, else DEVICES_PORT.
- * @param {number|null} [devPort] default besidePort(DEVICES_V3_DEV_PORT): the dev port until the cut-over, then null
+ * The device port v3 listens on: the dev port beside a live gateway, else the devices.port rule.
+ * @param {Registry} rules @param {number|null} [devPort] default besidePort(DEVICES_V3_DEV_PORT): the dev port until the cut-over, then null
+ * @returns {number}
  */
-export function resolveDevicePort(devPort = besidePort(DEVICES_V3_DEV_PORT)) {
-  return devPort ?? DEVICES_PORT;
+export function resolveDevicePort(rules, devPort = besidePort(DEVICES_V3_DEV_PORT)) {
+  return devPort ?? /** @type {number} */ (rules.get('devices.port'));
 }
 
 // ------------------------------------------------------------ the LAN address
@@ -256,7 +273,14 @@ export function lanAddress(interfaces = os.networkInterfaces()) {
  *   lanAt?: () => string|null,
  *   hubPin?: () => string|null,
  *   hubTls?: () => Promise<import('../tls/hubCert.js').HubCert|null>,
+ *   nextPort?: () => number|null,
+ *   agentPort?: () => number|null,
  * }} o
+ *   nextPort: the device port the hub takes at its next start (the devices.port rule) when it listens on the rule's
+ *     port now; null otherwise (a dev or test port). When it differs from the port open now, each welcome and routes
+ *     message names it (nextPort) with routes on it too, so connected apps move there when the hub restarts.
+ *   agentPort: the hub's gateway port (the network.port rule): each welcome names it (agentPort), and an app opens its
+ *     agents' endpoint on it, so an agent's config reads the same on every machine; null: not said
  *   lanAt: this PC's LAN address for the LAN listener (default lanAddress(); tests pass a second loopback address)
  *   hubPin: the hub certificate's pin (tls/hubCert.js), sent in each welcome to a machine paired by code; null: none
  *   hubTls: the hub's certificate (tls/hubCert.js), served on the device port beside plain HTTP (DEVICES_LINK_TLS); null: plain only
@@ -267,7 +291,7 @@ export function lanAddress(interfaces = os.networkInterfaces()) {
  *   tailscale: run: the process runner for the Tailscale CLI (only real entry points pass one; tests a fake);
  *   skip: why not to publish this run (a dev run beside v2), named in a Decision
  */
-export function createDeviceLink({ machines, activity, rules, authorize, pairing = () => null, agents = null, dashboard = () => null, tailscale = {}, hub = { name: 'agent-gateway', version: '' }, timing = {}, now = Date.now, lanAt = () => lanAddress(), hubPin = () => null, hubTls = async () => null }) {
+export function createDeviceLink({ machines, activity, rules, authorize, pairing = () => null, agents = null, dashboard = () => null, tailscale = {}, hub = { name: 'agent-gateway', version: '' }, timing = {}, now = Date.now, lanAt = () => lanAddress(), hubPin = () => null, hubTls = async () => null, nextPort = () => null, agentPort = () => null }) {
   const heartbeatMs = timing.heartbeatMs ?? DEVICES_HEARTBEAT_MS;
   const missed = timing.missedHeartbeats ?? DEVICES_MISSED_HEARTBEATS;
   const helloTimeoutMs = timing.helloTimeoutMs ?? DEVICES_HELLO_TIMEOUT_MS;
@@ -736,16 +760,23 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     return session;
   }
 
+  /** The ports a welcome and a routes message name: the device port of the hub's next start, when it moves, and its gateway port. */
+  const ports = () => {
+    const next = movingTo();
+    const gateway = agentPort();
+    return { ...(next ? { nextPort: next } : {}), ...(validPort(gateway) ? { agentPort: gateway } : {}) };
+  };
+
   /** The welcome a session gets (and v2's app again whenever the routes change). @param {Session} session */
   const welcome = (session) => {
     // A machine paired by code gets the hub certificate's pin (encrypted LAN sync, ROJO_LINKS_LAN_ENCRYPTED); v2's app and presence links don't sync.
     const pin = session.presence || session.v2 ? null : hubPin();
-    return { type: 'welcome', protocol: DEVICES_PROTOCOL_VERSION, hub, machine: session.machine, heartbeatMs, routes: routes(), agents: !session.presence && Boolean(agents), ...(session.presence ? { presence: true } : {}), ...(pin ? { hubCert: { sha256: pin, ...(tlsServed ? { tls: true } : {}) } } : {}) };
+    return { type: 'welcome', protocol: DEVICES_PROTOCOL_VERSION, hub, machine: session.machine, heartbeatMs, routes: routes(), ...ports(), agents: !session.presence && Boolean(agents), ...(session.presence ? { presence: true } : {}), ...(pin ? { hubCert: { sha256: pin, ...(tlsServed ? { tls: true } : {}) } } : {}) };
   };
 
   /** Tells every connected app the routes changed: {type:'routes'}, or a new welcome for v2's app, which reads only that. */
   function pushRoutes() {
-    for (const session of sessions.values()) trySend(session, session.v2 ? welcome(session) : { type: 'routes', routes: routes() });
+    for (const session of sessions.values()) trySend(session, session.v2 ? welcome(session) : { type: 'routes', routes: routes(), ...ports() });
   }
 
   /**
@@ -904,7 +935,8 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   app.get('/api/connect', (_req, res) => {
     const machine = String(res.locals.device);
     const device = machines().get(machine)?.machine?.transport?.kind === 'device';
-    res.json({ machine, mcpUrl: sessions.get(machine)?.app.agentMcp ?? agentAt.get(machine) ?? (device ? defaultAgentAddress() : null) });
+    const gateway = agentPort();
+    res.json({ machine, mcpUrl: sessions.get(machine)?.app.agentMcp ?? agentAt.get(machine) ?? (device ? defaultAgentAddress(validPort(gateway) ? gateway : null) : null) });
   });
   app.use('/api', express.json({ limit: NETWORK_JSON_BODY_LIMIT_BYTES }), (req, res, next) => {
     const api = dashboard();
@@ -1091,13 +1123,38 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   /** @param {string} kind */
   const routeRank = (kind) => { const i = DEVICES_ROUTE_ORDER.indexOf(kind); return i < 0 ? DEVICES_ROUTE_ORDER.length : i; };
 
-  /** Where the app may dial, best first (DEVICES_ROUTE_ORDER): the LAN, then the tailnet. */
+  /** The device port of the hub's next start (nextPort) when it differs from the one open now; else null. */
+  function movingTo() {
+    const next = nextPort();
+    return listening.port && validPort(next) && next !== listening.port ? next : null;
+  }
+
+  /**
+   * Where the app may dial, best first (DEVICES_ROUTE_ORDER): the LAN, then the tailnet. While the device port moves at
+   * the next start (movingTo), each also on the new port, after the one open now: the app keeps them and finds the hub there.
+   */
   function routes() {
     /** @type {{kind: string, url: string}[]} */
     const out = [];
-    if (listening.lan && listening.port) out.push({ kind: 'lan', url: `ws://${listening.lan}:${listening.port}${DEVICES_LINK_PATH}` });
-    if (tailnet.state === 'published' && tailnet.host && listening.port) out.push({ kind: 'tailscale', url: `ws://${tailnet.host}:${listening.port}${DEVICES_LINK_PATH}` });
+    const next = movingTo();
+    /** @param {string} kind @param {string} host */
+    const add = (kind, host) => {
+      out.push({ kind, url: `ws://${host}:${listening.port}${DEVICES_LINK_PATH}` });
+      if (next) out.push({ kind, url: `ws://${host}:${next}${DEVICES_LINK_PATH}` });
+    };
+    if (listening.lan && listening.port) add('lan', listening.lan);
+    if (tailnet.state === 'published' && tailnet.host && listening.port) add('tailscale', tailnet.host);
     return out.sort((a, b) => routeRank(a.kind) - routeRank(b.kind));
+  }
+
+  /**
+   * The devices.port rule changed: every connected app is told the port the hub takes at its next start (or that it
+   * stays), so it finds the hub there after the restart.
+   */
+  function portChanged() {
+    pushRoutes();
+    const next = movingTo();
+    if (next) activity.event({ type: 'device', message: `the device port moves to ${next} at the next start; told ${sessions.size} connected app${sessions.size === 1 ? '' : 's'}` });
   }
 
   /**
@@ -1174,7 +1231,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   }
 
   return {
-    listen, setLan, close, transport, placeHost, call, drop, status, routes, hubUrl, describe, offers,
+    listen, setLan, portChanged, close, transport, placeHost, call, drop, status, routes, hubUrl, describe, offers,
     /** The hub's name and version, as its welcome gives them. */
     hub: { ...hub },
     /** This PC's LAN address for the device port (lanAt), for list_devices. */

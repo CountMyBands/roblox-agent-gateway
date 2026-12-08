@@ -1,14 +1,26 @@
 // @ts-check
-// Paired devices: whether devices may reach the hub over the LAN or the
-// tailnet, which machines may approve uploads, and whether a device's app
-// installs updates by itself. The device port, pairing, system info and how
-// updates are checked are fixed in src/constants/devices.js.
+// Paired devices: the device port, whether devices may reach the hub over the
+// LAN or the tailnet, which machines may approve uploads, and whether a
+// device's app installs updates by itself. Pairing, system info and how updates
+// are checked are fixed in src/constants/devices.js.
 import { defineRule, t } from '../define.js';
 
 const group = 'devices';
 const views = ['Devices', 'list_devices'];
 
 export default [
+  // Was the constant DEVICES_PORT until the user made the hub's ports settings (the user, 2026-12-08). Read by
+  // src/machines/deviceLink.js resolveDevicePort() at start; connected apps learn a new value at once (the welcome's and
+  // the routes message's nextPort) and move to it when the hub restarts on it.
+  defineRule({
+    id: 'devices.port', title: 'Device port', group,
+    type: t.number({ min: 1, max: 65535 }), default: 4760, safetyRail: true,
+    why: "Paired machines' apps and their dashboards reach the hub on this port; change it if another program holds it. Apps connected when it changes move to it by themselves; one offline then must be paired again.",
+    learnedFrom: { ref: '3c6e053' },
+    applies: 'app-restart', level: 'advanced',
+    appliesTo: [...views, 'machine_screenshot', 'dashboard'],
+    v2: 'lib/devices.js:26-27 (devices.port); server.js:2935-2943 (env STUDIO_GATEWAY_DEVICE_PORT)',
+  }),
   defineRule({
     id: 'devices.allowLan', title: 'Devices may connect over the LAN', group,
     type: t.switch(), default: true, applies: 'immediately', safetyRail: true, level: 'essential',

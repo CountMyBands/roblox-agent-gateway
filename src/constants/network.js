@@ -96,25 +96,6 @@ export const NETWORK_GUARD_LOOPBACK_HOST = true;
  */
 export const NETWORK_GUARD_LOOPBACK_HOST_TEXT = 'Refused: the dashboard answers only to 127.0.0.1 or localhost.';
 
-/**
- * Changes only from the dashboard's own page.
- *
- * Why: A change request whose Origin is another site is refused, so no web page can post forms to the gateway.
- * v2: lib/request-guard.js:74-80
- * Learned from: e95f30d
- * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
- * Applies to: dashboard
- * Agents are told: NETWORK_GUARD_SAME_ORIGIN_TEXT.
- * Was the fixed rule network.guard.sameOrigin.
- */
-export const NETWORK_GUARD_SAME_ORIGIN = true;
-
-/**
- * What agents are told when NETWORK_GUARD_SAME_ORIGIN acts; {placeholders} are filled in at runtime.
- * Was the agentText of the fixed rule network.guard.sameOrigin.
- */
-export const NETWORK_GUARD_SAME_ORIGIN_TEXT = 'Refused: changes are accepted only from the dashboard itself.';
-
 // ------------------------------------------------------------ doorway (holds requests across restarts)
 
 /**

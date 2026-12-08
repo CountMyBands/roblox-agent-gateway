@@ -465,9 +465,9 @@ export const DEVICES_MAX_MESSAGE_MB_TEXT = 'A {mb} MB message is too big for the
 export const DEVICES_LINK_PATH = '/devices';
 
 /**
- * The device port v3 listens on beside a live gateway (until the cut-over, or bin/dev.mjs --beside); otherwise DEVICES_PORT.
+ * The device port v3 listens on beside a live gateway (until the cut-over, or bin/dev.mjs --beside); otherwise the devices.port rule.
  *
- * Why: v2 holds DEVICES_PORT on this PC, so v3 takes its own port until the cut-over (GATEWAY_RELEASE), as NETWORK_V3_DEV_PORT does for the gateway port.
+ * Why: v2 holds the device port (4760) on this PC, so v3 takes its own port until the cut-over (GATEWAY_RELEASE), as NETWORK_V3_DEV_PORT does for the gateway port.
  * v2: none: new in v3 (dev runs only)
  * Applies to: Devices
  */
@@ -1089,18 +1089,6 @@ export const DEVICES_UPDATES_ASSET_NAME_PATTERN = '^[A-Za-z0-9._-]+$';
 // isn't a setting." Each of these was an editable rule until then.
 
 /**
- * Device port.
- *
- * Why: Companion apps and remote dashboards reach the hub on this port.
- * Same for everyone: one fixed port; nobody changed it.
- * v2: lib/devices.js:26-27 (devices.port); server.js:2935-2943 (env STUDIO_GATEWAY_DEVICE_PORT)
- * Learned from: 3c6e053
- * Applies to: Devices, list_devices, machine_screenshot, dashboard
- * Was the rule devices.port (a setting until 2026-12-04).
- */
-export const DEVICES_PORT = 4760;
-
-/**
  * Devices report system info.
  *
  * Why: Host name, user name, CPU, memory and uptime are sent to the hub for list_devices.
@@ -1114,18 +1102,9 @@ export const DEVICES_SHARE_SYSTEM_INFO = true;
 // ---------------------------------------------------------------- agents on a paired device
 
 /**
- * Where agents on a paired device connect: http://127.0.0.1:<port>/mcp, served by the gateway app on that device.
+ * The port a paired device's agent endpoint takes while v3 is built beside v2 (until the cut-over, or --beside); otherwise the hub's gateway port (the network.port rule, which the hub's welcome names as agentPort), so an agent's config reads the same on every machine.
  *
- * Why: the user (2026-12-04): each paired device gets a local MCP endpoint. An agent there uses its own machine's address with no token in its config; the app passes every call to the hub over the device link. 4747 is the hub's own agent port, so an agent's config reads the same on every machine. Bound to 127.0.0.1 only, with the loopback Host guard (NETWORK_GUARD_LOOPBACK_HOST).
- * v2: none: v2's device agents called <hubUrl>/mcp on the hub's device port with a token (docs/DEVICES.md; the v2 screen inventory)
- * Applies to: Devices, Connect
- */
-export const DEVICES_AGENT_MCP_PORT = 4747;
-
-/**
- * The port a paired device's agent endpoint takes while v3 is built beside v2 (until the cut-over, or --beside; otherwise DEVICES_AGENT_MCP_PORT).
- *
- * Why: v2 holds 4747 on the hub PC, and a dev hub (NETWORK_V3_DEV_PORT, 5747) and a dev device may run on one PC; 5761 sits beside DEVICES_V3_DEV_PORT and clashes with neither. From the cut-over (GATEWAY_RELEASE) besidePort() (src/core/beside.js) picks DEVICES_AGENT_MCP_PORT instead.
+ * Why: v2 holds 4747 on the hub PC, and a dev hub (NETWORK_V3_DEV_PORT, 5747) and a dev device may run on one PC; 5761 sits beside DEVICES_V3_DEV_PORT and clashes with neither. From the cut-over (GATEWAY_RELEASE) besidePort() (src/core/beside.js) picks the hub's port instead (src/devices/agentMcp.js resolveAgentMcpPort). Until 2026-12-08 the release port was its own constant, DEVICES_AGENT_MCP_PORT (4747), a copy of network.port's default (the user, 2026-12-08).
  * v2: none: new in v3 (dev runs only)
  * Applies to: Devices, Connect
  */

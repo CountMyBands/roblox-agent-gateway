@@ -10,8 +10,10 @@
 //
 // It creates the device client (client.js: the link the hub reaches this
 // machine's Studio through), starts this machine's agent endpoint on
-// loopback (agentMcp.js, DEVICES_AGENT_MCP_PORT) and keeps the link up. A busy
-// agent port is tried again every DEVICES_LISTEN_RETRY_MS; the link runs
+// loopback (agentMcp.js, on the hub's gateway port: network.port as the hub's
+// welcome last said, kept with the pairing) and keeps the link up. When a
+// welcome names another gateway port the endpoint moves to it. A busy agent
+// port is tried again every DEVICES_LISTEN_RETRY_MS; the link runs
 // meanwhile. The shell passes the OS keychain as secrets (src/secrets/os.js
 // with Electron's safeStorage), so the pairing and its token never touch a
 // plain file.
@@ -22,22 +24,48 @@ import { DEVICES_LISTEN_RETRY_MS } from '../constants/devices.js';
 
 /**
  * @param {Parameters<typeof createDeviceClient>[0] & {agentMcpPort?: number}} o
- *   the device client's options (client.js), and agentMcpPort: default resolveAgentMcpPort(); tests and the demo pass 0
+ *   the device client's options (client.js), and agentMcpPort: a fixed port (tests and the demo pass 0); default
+ *   resolveAgentMcpPort() with the hub's gateway port, following the hub when it says another
  */
 export async function startDevice(o) {
   const log = o.log ?? (() => {});
-  const client = createDeviceClient(o);
+  /** The hub's gateway port as it last said (null: not yet). @type {number|null} */
+  let hubPort = null;
+  /** Moves of the endpoint, one at a time. */
+  let moving = Promise.resolve();
+  const client = createDeviceClient({
+    ...o,
+    onAgentPort: (port) => {
+      o.onAgentPort?.(port);
+      hubPort = port;
+      if (o.agentMcpPort !== undefined) return;
+      moving = moving.then(follow).catch((e) => log(`the agent endpoint could not move: ${errorText(e)}`));
+    },
+  });
+  hubPort = await client.savedAgentPort();
   /** @type {Awaited<ReturnType<typeof startAgentMcp>>|null} */
   let agentMcp = null;
   /** @type {NodeJS.Timeout|null} */
   let retry = null;
   let stopped = false;
+  const wanted = () => o.agentMcpPort ?? resolveAgentMcpPort(undefined, hubPort);
+
+  /** The hub said another gateway port: the endpoint closes and opens there (a pending retry simply uses it). */
+  async function follow() {
+    if (stopped || !agentMcp || agentMcp.port === wanted()) return;
+    const from = agentMcp.port;
+    await agentMcp.close();
+    agentMcp = null;
+    client.setAgentMcpUrl(null);
+    log(`the hub's gateway port is ${wanted()}: moving the agents' endpoint from ${from}`);
+    await listen();
+  }
 
   async function listen() {
     retry = null;
     if (stopped) return;
     try {
-      agentMcp = await startAgentMcp({ client, port: o.agentMcpPort ?? resolveAgentMcpPort(), log });
+      agentMcp = await startAgentMcp({ client, port: wanted(), log });
       log(`agents on this machine connect to ${agentMcp.url}`);
       // The hub learns the address from the next hello.
       if (client.state.state === 'connected') client.reconnect();
@@ -57,6 +85,7 @@ export async function startDevice(o) {
     async stop() {
       stopped = true;
       if (retry) clearTimeout(retry);
+      await moving;
       await agentMcp?.close();
       await client.stop();
     },

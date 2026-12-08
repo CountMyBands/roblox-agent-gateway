@@ -509,19 +509,6 @@ export const SCREENSHOTS_JPEG_QUALITY = 80;
 export const IMAGES_SAVE_ALL = true;
 
 /**
- * Where save_image may write.
- *
- * Why: Empty means any absolute path on the hub; a list limits where agents may write images.
- * Same for everyone: save_image writes where the agent asks on the hub; nobody restricted it.
- * v2: lib/saved-images.js:113-121
- * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
- * Applies to: save_image
- * Was the rule images.saveImage.allowedFolders (a setting until 2026-12-04).
- * Doc-only: null is the only value: save_image writes to any absolute path on the hub (src/features/images/saved.js).
- */
-export const IMAGES_SAVE_IMAGE_ALLOWED_FOLDERS = null;
-
-/**
  * Show the permissions window at start until granted.
  *
  * Why: Screenshots need Screen Recording and the focus guard needs Accessibility; the window comes forward until both are on.

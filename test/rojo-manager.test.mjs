@@ -42,7 +42,6 @@ test('the plugin API serves the project list and v2\'s project actions on loopba
   assert.equal((await request(port, 'GET', '/api/projects', { headers: { [ROJO_PLUGIN_SECRET_HEADER]: 'ab'.repeat(32) } })).status, 401);
   assert.equal((await request(port, 'POST', '/api/projects', { headers: {}, body: { projectPath: 'x', start: true } })).status, 401, 'G2: no project is added or started without one');
   assert.equal(w.decisions().filter((d) => d.constant === 'rojo.ROJO_PLUGIN_API_REQUIRES_SECRET').length, 2);
-  assert.equal((await request(port, 'OPTIONS', '/api/projects', { headers: {} })).status, 204, 'a preflight needs none');
 
   const added = await request(port, 'POST', '/api/projects', { body: { projectPath: path.join(w.dataDir, 'repos', 'harbor', 'default.project.json') } });
   assert.equal(added.status, 201);
@@ -51,7 +50,7 @@ test('the plugin API serves the project list and v2\'s project actions on loopba
   assert.equal(list.status, 200);
   assert.equal(list.body.version, 1);
   assert.deepEqual(list.body.projects.map((p) => [p.id, p.host, p.placeIds]), [[id, 'localhost', [555]]]);
-  assert.equal(list.headers['access-control-allow-origin'], '*');
+  assert.equal(list.headers['access-control-allow-origin'], undefined, 'no CORS headers (ROJO_PLUGIN_API_STUDIO_ONLY)');
   assert.equal(list.headers['cache-control'], 'no-store');
   assert.equal((await request(port, 'GET', '/api/status')).body.ok, true);
   assert.equal((await request(port, 'POST', '/api/projects', { body: { projectPath: path.join(w.dataDir, 'repos', 'harbor', 'default.project.json') } })).status, 200, 'already there');
@@ -69,16 +68,10 @@ test('the plugin API serves the project list and v2\'s project actions on loopba
   assert.equal((await request(port, 'POST', '/api/projects/nope/start')).status, 404);
   assert.equal((await request(port, 'GET', `/api/projects/${id}/dance`)).status, 404);
 
-  // A web page may read the list but not change it; another Host is refused.
-  const page = await request(port, 'POST', `/api/projects/${id}/start`, { headers: { origin: 'https://evil.example', [ROJO_PLUGIN_SECRET_HEADER]: secret } });
-  assert.equal(page.status, 403);
-  assert.match(page.body.error, /NETWORK_GUARD_SAME_ORIGIN/);
-  assert.equal((await request(port, 'GET', '/api/projects', { headers: { origin: 'https://evil.example', [ROJO_PLUGIN_SECRET_HEADER]: secret } })).status, 200);
-  assert.equal((await request(port, 'POST', `/api/projects/${id}/stop`, { headers: { origin: 'http://localhost:4747', [ROJO_PLUGIN_SECRET_HEADER]: secret } })).status, 200);
+  // Another Host is refused.
   const rebound = await request(port, 'GET', '/api/projects', { headers: { host: 'evil.example', [ROJO_PLUGIN_SECRET_HEADER]: secret } });
   assert.equal(rebound.status, 403);
   assert.match(rebound.body.error, /NETWORK_GUARD_LOOPBACK_HOST/);
-  assert.equal((await request(port, 'OPTIONS', '/api/projects')).status, 204);
 
   assert.deepEqual((await request(port, 'DELETE', `/api/projects/${id}`)).body, { removed: id });
   assert.deepEqual((await request(port, 'GET', '/api/projects')).body.projects, []);

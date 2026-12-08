@@ -59,11 +59,12 @@ import { portCensus } from './portCensus.js';
 import { SECRETS_STORE } from '../src/constants/accounts.js';
 import {
   DEVICES_APP_FIRST_START_PAIRS, DEVICES_APP_HUB_PROBE_TIMEOUT_MS, DEVICES_APP_NEVER_HUB_WHEN_PAIRED, DEVICES_APP_PAIRING_LOCKED_RETRY_MS, DEVICES_APP_PAIRING_LOCKED_TEXT,
-  DEVICES_APP_PAIRING_WINDOW_HEIGHT, DEVICES_APP_PAIRING_WINDOW_WIDTH, DEVICES_PAIR_CODE_DIGITS, DEVICES_PORT, DEVICES_APP_RELOAD_AFTER_FAIL_MS, DEVICES_APP_REPICK_MS, DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED,
+  DEVICES_APP_PAIRING_WINDOW_HEIGHT, DEVICES_APP_PAIRING_WINDOW_WIDTH, DEVICES_PAIR_CODE_DIGITS, DEVICES_APP_RELOAD_AFTER_FAIL_MS, DEVICES_APP_REPICK_MS, DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED,
   DEVICES_APP_UNPAIR, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL, DEVICES_UPDATES_CHECK_ON_RECONNECT, DEVICES_UPDATES_CHECK_WHEN_HUB_ASKS_MS, DEVICES_UPDATES_PROTOCOL_REFUSAL_CHECK_GAP_MS,
 } from '../src/constants/devices.js';
 import { MACHINES_SSH_REMOTE_MAC } from '../src/constants/machines.js';
 import { idFromName } from '../src/machines/machineId.js';
+import { ruleDefault } from '../src/rules/defaults.js';
 
 /** Lifecycle flags, sent to the running copy by starting the app again (APP_SINGLE_INSTANCE). */
 export const LIFECYCLE = Object.freeze(['--restart', '--stop', '--quit']);
@@ -121,7 +122,8 @@ const argOf =(argv, name) => { const i = argv.indexOf(name); return i >= 0 && ar
 
 /**
  * The hub address typed into the pairing window, as the device client dials it: a bare host gets http:// and, without
- * a port, the device port (DEVICES_PORT), so "work-pc" and "work-pc.tailnet.ts.net" both work. Null when it is no address.
+ * a port, the default device port (the devices.port rule's default: this machine can't know the hub's own setting, so a
+ * hub on another port is typed with it), so "work-pc" and "work-pc.tailnet.ts.net" both work. Null when it is no address.
  * @param {*} input @returns {string|null}
  */
 export function pairingHubUrl(input) {
@@ -131,7 +133,7 @@ export function pairingHubUrl(input) {
     const schemed = /^[a-z]+:\/\//i.test(s);
     const u = new URL(schemed ? s : `http://${s}`);
     if (!u.hostname) return null;
-    if (!schemed && !u.port) u.port = String(DEVICES_PORT);
+    if (!schemed && !u.port) u.port = String(ruleDefault('devices.port'));
     return hubBase(u.href);
   } catch { return null; }
 }
@@ -631,7 +633,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       machinesFile: machinesFile(),
       dataDir,
       port: doorwayActive ? ports.gateway : ports.public,
-      devicePort: deps.resolveDevicePort(),
+      devicePort: deps.resolveDevicePort(registry),
       registry,
       deps: {
         run: deps.run, safeStorage: electron.safeStorage, secrets,

@@ -16,24 +16,24 @@
 // Starting, stopping or removing a server and the install are refused while
 // the gateway only watches (GATEWAY_MODE, 409), as on the dashboard.
 //
-// It answers only to a loopback Host (NETWORK_GUARD_LOOPBACK_HOST) and takes
-// changes only without an Origin or from a loopback one
-// (NETWORK_GUARD_SAME_ORIGIN): a web page may read the list
-// (ROJO_PLUGIN_CORS_ORIGINS) but not change it. If another program holds the
+// It answers only to a loopback Host (NETWORK_GUARD_LOOPBACK_HOST) and only
+// to Studio (ROJO_PLUGIN_API_STUDIO_ONLY): no CORS headers, no preflight, and
+// any request with an Origin header (every browser fetch from another origin
+// has one; Studio's HttpService never sends one) is refused, so a web page
+// can neither read nor change anything here. If another program holds the
 // port, it retries every ROJO_MANAGER_RETRY_MS.
 // v2: lib/rojo-projects.js router; server.js:3296-3324 (listenRojoManager);
 // lib/request-guard.js localRequestProblem without the dashboard token.
 import http from 'node:http';
 import express from 'express';
 import {
-  ROJO_MANAGER_RETRY_MS, ROJO_PLUGIN_API_OTHER_MACHINES_PANEL_ONLY, ROJO_PLUGIN_API_REQUIRES_SECRET, ROJO_PLUGIN_CORS_ORIGINS, ROJO_PLUGIN_MANAGED,
-  ROJO_PLUGIN_OLD_WINDOW_SEEN_MS_TEXT, ROJO_PLUGIN_SECRET_HEADER,
+  ROJO_MANAGER_RETRY_MS, ROJO_PLUGIN_API_OTHER_MACHINES_PANEL_ONLY, ROJO_PLUGIN_API_REQUIRES_SECRET, ROJO_PLUGIN_API_STUDIO_ONLY, ROJO_PLUGIN_MANAGED,
+  ROJO_PLUGIN_API_STUDIO_ONLY_TEXT, ROJO_PLUGIN_OLD_WINDOW_SEEN_MS_TEXT, ROJO_PLUGIN_SECRET_HEADER,
 } from '../../constants/rojo.js';
 
 // HTTP status codes (protocol, not policy).
 const OK = 200; // not-a-rule: HTTP status
 const CREATED = 201; // not-a-rule: HTTP status
-const NO_CONTENT = 204; // not-a-rule: HTTP status
 const BAD = 400; // not-a-rule: HTTP status
 const UNAUTHORIZED = 401; // not-a-rule: HTTP status
 const FORBIDDEN = 403; // not-a-rule: HTTP status
@@ -41,18 +41,12 @@ const NOT_FOUND = 404; // not-a-rule: HTTP status
 const CONFLICT = 409; // not-a-rule: HTTP status
 const FAILED = 500; // not-a-rule: HTTP status
 const LOOPBACK_NAMES = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
-const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /** @param {string|undefined} value */
 function hostName(value) {
   const h = String(value ?? '').trim().toLowerCase();
   if (h.startsWith('[')) return h.slice(0, h.indexOf(']') + 1);
   return h.replace(/:\d+$/, '');
-}
-
-/** @param {string|undefined} origin */
-function originHost(origin) {
-  try { return new URL(String(origin)).host; } catch { return null; }
 }
 
 /** An answer's HTTP status: errors carry their own (not found for an unknown project), else bad request. @param {*} body @param {number} [ok] */
@@ -126,16 +120,17 @@ export function pluginRouter({ api, activity }) {
       const d = activity.decide({ constant: 'network.NETWORK_GUARD_LOOPBACK_HOST', action: 'refuse', summary: `Refused ${req.method} ${req.path} on the Rojo plugin port for host ${host || '(none)'}`, detail: { host, path: req.path } });
       return res.status(FORBIDDEN).json({ error: d.forAgent() });
     }
+    // ROJO_PLUGIN_API_STUDIO_ONLY: a browser's request carries Origin (a preflight too); Studio's never does.
     const origin = req.headers.origin;
-    if (!SAFE_METHODS.has(req.method) && origin != null) {
-      const from = originHost(origin);
-      if (!from || !LOOPBACK_NAMES.has(hostName(from))) {
-        const d = activity.decide({ constant: 'network.NETWORK_GUARD_SAME_ORIGIN', action: 'refuse', summary: `Refused ${req.method} ${req.path} on the Rojo plugin port from origin ${origin}`, detail: { origin, path: req.path } });
-        return res.status(FORBIDDEN).json({ error: d.forAgent() });
+    if (ROJO_PLUGIN_API_STUDIO_ONLY && origin !== undefined) {
+      // A page that keeps polling is recorded once per method, not once per request.
+      const kind = `origin ${req.method}`;
+      if (!refusedKinds.has(kind)) {
+        refusedKinds.add(kind);
+        activity.decide({ constant: 'rojo.ROJO_PLUGIN_API_STUDIO_ONLY', action: 'refuse', summary: `Refused ${req.method} ${req.path} on the Rojo plugin port from a web page (${String(origin)})`, detail: { origin: String(origin), path: req.path } });
       }
+      return res.status(FORBIDDEN).json({ error: ROJO_PLUGIN_API_STUDIO_ONLY_TEXT });
     }
-    const allow = ROJO_PLUGIN_CORS_ORIGINS.includes('*') ? '*' : (origin && ROJO_PLUGIN_CORS_ORIGINS.includes(String(origin)) ? String(origin) : null);
-    if (allow) res.set('Access-Control-Allow-Origin', allow);
     res.set('Cache-Control', 'no-store');
     next();
   });
@@ -144,7 +139,7 @@ export function pluginRouter({ api, activity }) {
   router.use(express.json());
   router.use(async (req, res, next) => {
     const secrets = api.pluginSecrets;
-    if (req.method === 'OPTIONS' || !secrets || !ROJO_PLUGIN_MANAGED || !ROJO_PLUGIN_API_REQUIRES_SECRET) return next();
+    if (!secrets || !ROJO_PLUGIN_MANAGED || !ROJO_PLUGIN_API_REQUIRES_SECRET) return next();
     let machine = null;
     // The window's stamp too: an older secret stays valid while a window still uses it (pluginSecrets.js).
     try { machine = await secrets.machineOf(req.headers[ROJO_PLUGIN_SECRET_HEADER], req.body?.studioId); } catch { machine = null; }
@@ -197,7 +192,6 @@ export function pluginRouter({ api, activity }) {
     res.status(CONFLICT).json({ error: d.forAgent() });
     return true;
   };
-  router.options(/.*/, (_req, res) => { res.set('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS').set('Access-Control-Allow-Headers', 'content-type').sendStatus(NO_CONTENT); });
   router.get('/projects', (_req, res) => { res.json({ version: 1, projects: api.list() }); });
   router.get('/status', (_req, res) => { res.json({ ok: true, projects: api.list() }); });
   router.post('/projects', express.json(), async (req, res) => {

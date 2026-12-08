@@ -171,7 +171,7 @@ const UPDATES = {
 // "devices" in config.json (lib/devices.js DEFAULT_DEVICES_CONFIG; tailscale at server.js:2947)
 /** @type {Table} */
 const DEVICES_BLOCK = {
-  port: 'devices.DEVICES_PORT',
+  port: 'devices.port',
   heartbeatMs: 'devices.DEVICES_HEARTBEAT_MS',
   requestTimeoutMs: 'devices.DEVICES_REQUEST_TIMEOUT_MS',
   restartMinMs: 'devices.DEVICES_LOCAL_CLIENT_RESTART_MIN_MS',

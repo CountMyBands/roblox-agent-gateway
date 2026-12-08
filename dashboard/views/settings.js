@@ -20,6 +20,7 @@ export const PAGES = {
     title: 'Agents', group: 'Rules', icon: 'chat', sections: [
       { title: 'Release checks', rows: ['playtests.scripted.maxCopiesPerRun', 'playtests.scripted.maxClients', 'playtests.scripted.keepWarmMinutes', 'playtests.scripted.reportDir'] },
       { title: 'Model files', rows: ['transfer.insert.allowedFolders'] },
+      { title: 'Saved images', rows: ['capture.saveImage.allowedFolders'] },
     ],
   },
   // Screening first: an image is screened, then approved (the user, 2026-12-04). '@approval' is the two lists by asset type.
@@ -38,7 +39,7 @@ export const PAGES = {
       { title: 'Ways a project may reach another machine', note: 'Each extra way shares your code further', rows: ['rojo.links.allowed'] },
     ],
   },
-  network: { title: 'Network', group: 'System', icon: 'globe', sections: [{ title: 'Reaching the hub', rows: ['network.port', 'devices.allowLan', 'devices.tailscalePublish'] }] },
+  network: { title: 'Network', group: 'System', icon: 'globe', sections: [{ title: 'Reaching the hub', rows: ['network.port', 'devices.port', 'devices.allowLan', 'devices.tailscalePublish'] }] },
   storage: { title: 'Storage', group: 'System', icon: 'disk', sections: [{ title: 'How long', rows: ['data.recordings.keepDays', 'data.images.keepDays'] }] },
   updates: { title: 'Updates', group: 'System', icon: 'refresh', sections: [{ title: 'App updates for devices', rows: ['updates.enabled', 'updates.repo'] }] },
   // "All machines" sits above the hub in the Machines list (the user, 2026-12-04): the value every machine
@@ -198,10 +199,12 @@ const LINE = {
   'data.recordings.keepDays': 'Playtest videos on the hub. 0 keeps them forever.',
   'data.images.keepDays': 'Screenshots and other images tools return.',
   'transfer.insert.allowedFolders': 'Agents load model files from the hub\'s disk only from these.',
+  'capture.saveImage.allowedFolders': 'Agents copy screenshots on the hub only into these.',
   'rojo.picker.folders': 'Where Host a Rojo project looks. Git links clone into the first.',
   'rojo.mayHost': (m) => (m?.hub ? 'Auto: yes, the hub hosts.' : 'Auto: no, only the hub hosts.'),
   'rojo.maySync': (m) => (m?.hub ? 'Auto: yes. Syncs go here first when the game is open.' : 'Auto: yes, when the hub doesn’t have the game open.'),
   'network.port': (_m, rule) => h('span', null, 'Agents connect to ', h('span', { class: 'mono ink' }, `http://127.0.0.1:${rule?.global?.value}/mcp`)),
+  'devices.port': 'Paired machines offline when it changes must pair again.',
   // Title-only rows on a machine page.
   'machines.label': null, 'machines.os': null, 'machines.enabled': null, 'machines.id': null,
   'screening.model': null, 'screening.fallbackModel': null, // the greyed box says what empty means
@@ -210,10 +213,11 @@ const LINE = {
 /** What an empty list row says. */
 const LIST_EMPTY = {
   'transfer.insert.allowedFolders': 'None yet: insert_instance reads nothing.',
+  'capture.saveImage.allowedFolders': 'None yet: only the gateway’s own image folder.',
   'rojo.picker.folders': 'None: the usual ones, ~/Documents/GitHub first.',
 };
 /** The greyed example in a list row's new-item box. */
-const LIST_HINT = { 'transfer.insert.allowedFolders': '~/Documents/MyModels', 'rojo.picker.folders': '~/Code' };
+const LIST_HINT = { 'transfer.insert.allowedFolders': '~/Documents/MyModels', 'capture.saveImage.allowedFolders': '~/Pictures/Screenshots', 'rojo.picker.folders': '~/Code' };
 // ------------------------------------------------------------------ machine ids
 
 /**

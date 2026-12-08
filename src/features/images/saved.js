@@ -7,14 +7,16 @@
 //
 // save_image then copies one of those saved images to a file the agent names
 // (an attachments folder, a repo's docs), so it never needs a shell for that
-// either.
+// either: only inside the gateway's own image folder or a folder the
+// capture.saveImage.allowedFolders rule lists, checked on the real path (links,
+// '..' and letter case resolved).
 // v2: lib/saved-images.js.
 import fs from 'node:fs';
 import path from 'node:path';
 import { RuleRefusal } from '../../rules/decision.js';
 import { errorText } from '../../machines/backend.js';
 import { fill } from '../../core/text.js';
-import { isInside } from '../transfer/insert.js';
+import { expandHome, isInside } from '../transfer/insert.js';
 import { AGENT_TEXT_NOTES_IMAGE_SAVED } from '../../constants/agentText.js';
 import { DATA_IMAGES_PRUNE_EVERY_MS } from '../../constants/data.js';
 import {
@@ -36,6 +38,26 @@ const MIME_JPEG = 'image/jpeg';
 
 /** @param {*} value @param {boolean} [isError] @returns {ToolResult} */
 const json = (value, isError = false) => ({ content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value, isError });
+
+/**
+ * Where writing to `file` really lands: the real path of its nearest existing ancestor (links and junctions followed,
+ * letter case as on disk) with the rest of the path after it. null when a link on the way points nowhere: writing
+ * through it would create its target, wherever that is.
+ * @param {string} file an absolute, resolved path @returns {string|null}
+ */
+export function realTarget(file) {
+  /** @type {string[]} */
+  const rest = [];
+  let at = file;
+  for (;;) {
+    try { return path.join(fs.realpathSync.native(at), ...rest); } catch { /* not there (yet) */ }
+    try { if (fs.lstatSync(at).isSymbolicLink()) return null; } catch { /* not there at all */ }
+    const parent = path.dirname(at);
+    if (parent === at) return null;
+    rest.unshift(path.basename(at));
+    at = parent;
+  }
+}
 
 /**
  * @param {{rules: Registry, activity: Activity, dataDir: string, now?: () => number}} o
@@ -124,6 +146,9 @@ export function createSavedImages({ rules, activity, dataDir, now = Date.now }) 
   /** @param {import('../../rules/decision.js').DecisionInit} init @returns {never} */
   const refuse = (init) => { throw new RuleRefusal(activity.decide(init)); };
 
+  /** Where save_image may write: the gateway's image folder, then the capture.saveImage.allowedFolders rule's ('~' expanded). */
+  const folders = () => [dir, .../** @type {string[]} */ (rules.get('capture.saveImage.allowedFolders')).map((f) => expandHome(f))];
+
   /** save_image. @param {Record<string, *>} args @returns {ToolResult} */
   function saveImage(args = {}) {
     const hasSource = typeof args.source === 'string' && Boolean(args.source.trim());
@@ -159,19 +184,31 @@ export function createSavedImages({ rules, activity, dataDir, now = Date.now }) 
     if (format && format !== wanted) {
       refuse({ constant: 'capture.IMAGES_SAVE_IMAGE_EXTENSIONS', action: 'refuse', summary: `Refused save_image: ${destination} does not match the image's format`, agentText: `the image is a ${format === 'png' ? 'PNG' : 'JPEG'}; name the destination ${format === 'png' ? '.png' : '.jpg'}.`, detail: { destination, format } });
     }
-    // Any absolute path on the hub (IMAGES_SAVE_IMAGE_ALLOWED_FOLDERS: null).
+    // Only inside the gateway's image folder or a listed one (capture.saveImage.allowedFolders), on the real path.
+    const allowed = folders();
+    const real = realTarget(destination);
+    const inside = real !== null && allowed.some((folder) => {
+      let base;
+      try { base = fs.realpathSync.native(folder); } catch { return false; }
+      return isInside(base, real);
+    });
+    if (!inside) {
+      refuse({ rule: 'capture.saveImage.allowedFolders', action: 'refuse', summary: `Refused save_image: ${destination} is outside the folders it may write into`, detail: { path: destination, folders: allowed.join(', ') } });
+    }
     if (destination === source) return json({ ok: true, path: destination, source, bytes: stat.size });
     if (IMAGES_SAVE_IMAGE_OVERWRITE_NEEDS_FLAG && fs.existsSync(destination) && args.overwrite !== true) {
       refuse({ constant: 'capture.IMAGES_SAVE_IMAGE_OVERWRITE_NEEDS_FLAG', action: 'refuse', summary: `Refused save_image: ${destination} already exists`, detail: { destination } });
     }
     try {
-      fs.mkdirSync(path.dirname(destination), { recursive: true });
-      fs.copyFileSync(source, destination);
+      // Written to the real path checked above, so a link can't send it elsewhere.
+      const target = /** @type {string} */ (real);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.copyFileSync(source, target);
     } catch (e) {
       return json({ ok: false, error: `could not write ${destination}: ${errorText(e)}` }, true);
     }
     return json({ ok: true, path: destination, source, bytes: stat.size });
   }
 
-  return { dir, save, saveImage, prune, recent: () => [...recent] };
+  return { dir, save, saveImage, prune, folders, recent: () => [...recent] };
 }
