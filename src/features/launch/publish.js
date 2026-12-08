@@ -15,10 +15,9 @@
 // key introspection); a key without universe-places:write disables Publish
 // with the reason. A key that can't be asked (offline, Roblox down) leaves
 // the button on: Roblox's own refusal is the answer then.
-import crypto from 'node:crypto';
 import { fill } from '../../core/text.js';
 import {
-  STUDIO_PUBLISH_URL, STUDIO_PUBLISH_KEY_CHECK_URL, STUDIO_PUBLISH_SCOPE, STUDIO_PUBLISH_KEY_CHECK_CACHE_MS,
+  STUDIO_PUBLISH_URL, STUDIO_PUBLISH_KEY_CHECK_URL, STUDIO_PUBLISH_SCOPE,
   STUDIO_PUBLISH_TIMEOUT_MS, STUDIO_PUBLISH_ERROR_CHARS, STUDIO_USER_ACTION_TEXTS, STUDIO_PUBLISH_BUSY_STATUSES,
 } from '../../constants/launches.js';
 
@@ -63,23 +62,19 @@ async function errorOf(response) {
  * @param {typeof fetch} [o.fetch]
  * @param {() => Promise<string|{apiKey: string, why?: string}>} o.key the Publish slot's key ('' when none; {apiKey: '', why} when it can't sign, e.g. held)
  * @param {(placeId: number) => Promise<{bytes: Buffer}>} o.download Roblox's latest saved version of a place
- * @param {() => number} [o.now]
  */
-export function createPublisher({ fetch: doFetch = globalThis.fetch, key, download, now = Date.now }) {
+export function createPublisher({ fetch: doFetch = globalThis.fetch, key, download }) {
   /** The Publish key now, and why there is none. */
   const keyNow = async () => {
     const k = await key();
     return typeof k === 'string' ? { apiKey: k, why: k ? null : STUDIO_USER_ACTION_TEXTS.publishNoKey } : { apiKey: k?.apiKey ?? '', why: k?.apiKey ? null : k?.why || STUDIO_USER_ACTION_TEXTS.publishNoKey };
   };
 
-  /** Each key's introspection answer (its scopes, never the key), by the key's hash. @type {Map<string, {at: number, body: *}>} */
-  const asked = new Map();
-
-  /** keyMayPublish's answer from Open Cloud, null when it could not be asked. @param {string} apiKey @param {number|null} universeId */
+  /**
+   * keyMayPublish's answer from Open Cloud, asked now (never an earlier answer, so a permission just added shows at once),
+   * null when it could not be asked. @param {string} apiKey @param {number|null} universeId
+   */
   async function mayPublish(apiKey, universeId) {
-    const id = crypto.createHash('sha256').update(apiKey).digest('hex');
-    const hit = asked.get(id);
-    if (hit && now() - hit.at < STUDIO_PUBLISH_KEY_CHECK_CACHE_MS) return keyMayPublish(hit.body, universeId);
     try {
       const response = await doFetch(STUDIO_PUBLISH_KEY_CHECK_URL, {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ apiKey }),
@@ -87,9 +82,7 @@ export function createPublisher({ fetch: doFetch = globalThis.fetch, key, downlo
       });
       if (!response.ok) return null;
       const answer = await response.json();
-      const body = { enabled: answer?.enabled, expired: answer?.expired, scopes: answer?.scopes };
-      asked.set(id, { at: now(), body });
-      return keyMayPublish(body, universeId);
+      return keyMayPublish({ enabled: answer?.enabled, expired: answer?.expired, scopes: answer?.scopes }, universeId);
     } catch {
       return null;
     }
@@ -97,8 +90,8 @@ export function createPublisher({ fetch: doFetch = globalThis.fetch, key, downlo
 
   return {
     /**
-     * Why Publish can't be used on a game now, or null. Asks Open Cloud at
-     * most once per key per STUDIO_PUBLISH_KEY_CHECK_CACHE_MS.
+     * Why Publish can't be used on a game now, or null. Asks Open Cloud each
+     * time: the panel asks when a window is selected, and Publish asks again.
      * @param {number|null} [universeId] @returns {Promise<string|null>}
      */
     async whyNot(universeId = null) {

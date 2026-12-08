@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { createFakeWorld } from '../src/machines/placeHostFake.js';
 import { createFeature as createLaunch } from '../src/features/launch/index.js';
 import { createPublisher, keyMayPublish } from '../src/features/launch/publish.js';
-import { STUDIO_PUBLISH_KEY_CHECK_CACHE_MS, STUDIO_USER_ACTION_TEXTS } from '../src/constants/launches.js';
+import { STUDIO_USER_ACTION_TEXTS } from '../src/constants/launches.js';
 
 const PLACE = Buffer.from('<roblox!\x89\xff\r\n\x1a\n binary place bytes');
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -23,7 +23,7 @@ function fakeCloud({ scopes = [{ name: 'universe-places', operations: ['write'] 
     if (m && init.method === 'POST') return publish === 200 ? json({ versionNumber: 42 }) : json({ errors: [{ message: 'Forbidden' }] }, publish);
     return json({ message: 'no route' }, 404);
   };
-  return { fetch, calls };
+  return { fetch, calls, scopes };
 }
 
 test('keyMayPublish: universe-places Write, for this game or every game ("*"); a key that is off or expired', () => {
@@ -40,21 +40,19 @@ test('keyMayPublish: universe-places Write, for this game or every game ("*"); a
   assert.equal(keyMayPublish({}), 'no');
 });
 
-test("whyNot: no key, a key without the permission (one reason naming it and where), a key that may; each key asked once per cache window", async () => {
-  let t = 0;
+test("whyNot: no key, a key without the permission (one reason naming it and where), a key that may; Open Cloud is asked every time, never an earlier answer", async () => {
   const none = createPublisher({ fetch: fakeCloud().fetch, key: async () => '', download: async () => ({ bytes: PLACE }) });
   assert.equal(await none.whyNot(), STUDIO_USER_ACTION_TEXTS.publishNoKey);
 
   const readOnly = fakeCloud({ scopes: [{ name: 'universe-places', operations: ['read'] }] });
-  const p = createPublisher({ fetch: readOnly.fetch, key: async () => 'KEY-A', download: async () => ({ bytes: PLACE }), now: () => t });
+  const p = createPublisher({ fetch: readOnly.fetch, key: async () => 'KEY-A', download: async () => ({ bytes: PLACE }) });
   assert.equal(await p.whyNot(), STUDIO_USER_ACTION_TEXTS.publishNeedsScope);
   assert.match(STUDIO_USER_ACTION_TEXTS.publishNeedsScope, /universe-places Write.*create\.roblox\.com/);
   assert.deepEqual(JSON.parse(readOnly.calls[0].body), { apiKey: 'KEY-A' });
-  await p.whyNot();
-  assert.equal(readOnly.calls.length, 1, 'asked once');
-  t += STUDIO_PUBLISH_KEY_CHECK_CACHE_MS;
-  await p.whyNot();
-  assert.equal(readOnly.calls.length, 2, 'asked again after the cache window');
+  // The permission is added at Roblox a moment later: the next check sees it at once.
+  readOnly.scopes.splice(0, 1, { name: 'universe-places', operations: ['read', 'write'] });
+  assert.equal(await p.whyNot(), null);
+  assert.equal(readOnly.calls.length, 2, 'asked again, not served from an earlier answer');
 
   const ok = createPublisher({ fetch: fakeCloud().fetch, key: async () => 'KEY-B', download: async () => ({ bytes: PLACE }) });
   assert.equal(await ok.whyNot(), null);
