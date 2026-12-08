@@ -5,7 +5,9 @@
 // dashboard uses (src/core/settings.js) checks, stores, records and applies
 // each change. Safety rails, locked rules and SETTINGS_AGENTS_PROTECTED are
 // refused for agents; settings hold no secrets (keys, tokens and pairing
-// codes live in the secret store, never in a rule).
+// codes live in the secret store, never in a rule). machine_rename renames a
+// machine through the machines registry (its name now; its id, derived from
+// the name, at the next gateway start, the old id kept as an alias).
 import { textResult } from '../../core/text.js';
 
 /**
@@ -28,10 +30,17 @@ function typeOf(t) {
 }
 
 /**
- * @param {{settings: () => Settings|null, machines: () => string[], exampleMachine: () => string}} ctx
- *   settings: the gateway's settings service (null until the gateway has built it)
+ * @typedef {object} Renamer the machines registry's rename side (src/machines/registry.js)
+ * @property {(machine: string, o: {label?: string, id?: string, by: string}) => *} rename
+ * @property {(machine: string, o: {label?: string, id?: string}) => {nextId: string, taken: string|null}} previewId
  */
-export function createFeature({ settings, machines, exampleMachine }) {
+
+/**
+ * @param {{settings: () => Settings|null, machines: () => string[], exampleMachine: () => string, renamer?: () => Renamer|null}} ctx
+ *   settings: the gateway's settings service (null until the gateway has built it)
+ *   renamer: the machines registry, once it can rename (null before)
+ */
+export function createFeature({ settings, machines, exampleMachine, renamer = () => null }) {
   const svc = () => {
     const s = settings();
     if (!s) throw new Error('Settings are not ready yet; try again in a moment.');
@@ -102,6 +111,21 @@ export function createFeature({ settings, machines, exampleMachine }) {
     return json({ ok: true, change: { id: out.change.id, rule: out.change.rule, ...(out.change.target ? { machine: out.change.target } : {}), to: out.change.to ?? null, ...(out.change.reverts ? { undid: out.change.reverts } : {}) }, effective: out.effective });
   }
 
+  /** @param {Record<string, *>} args @param {*} callCtx */
+  function rename(args, callCtx) {
+    const reg = renamer();
+    if (!reg || typeof reg.rename !== 'function') throw new Error('This gateway cannot rename machines yet; the user can rename one in Settings, on its machine page.');
+    const machine = typeof args.machine === 'string' ? args.machine.trim() : '';
+    if (!machine) throw new Error(`Name the machine to rename (${machines().join(', ') || 'none'}).`);
+    if (!('name' in args) && !('id' in args)) throw new Error('Give a new name, an id, or both.');
+    const o = { ...('name' in args ? { label: String(args.name ?? '') } : {}), ...('id' in args ? { id: String(args.id ?? '') } : {}) };
+    if (args.dry_run === true) return json({ ok: true, dryRun: true, machine, ...reg.previewId(machine, o) });
+    const out = reg.rename(machine, { ...o, by: 'agent' });
+    const note = out?.pending ? `The new id '${out.nextId}' applies at the next gateway start; '${out.id}' keeps working until then and as an alias after.` : undefined;
+    void callCtx;
+    return json({ ...out, ...(note ? { note } : {}) });
+  }
+
   /** @param {(args: Record<string, *>, callCtx: *) => ToolResult} fn */
   const guarded = (fn) => async (/** @type {Record<string, *>} */ args, /** @type {*} */ callCtx) => {
     try { return fn(args ?? {}, callCtx); } catch (e) { return failed(e); }
@@ -158,6 +182,23 @@ export function createFeature({ settings, machines, exampleMachine }) {
         };
       },
       handler: guarded(revert),
+    },
+    {
+      name: 'machine_rename',
+      description: "Rename a machine, as on its Settings page: its name shows at once; its id (lower snake_case, from the name unless given) changes at the next gateway start, and the old id keeps working as an alias. dry_run: true only says what the id would be and whether it is taken.",
+      get inputSchema() {
+        return {
+          type: 'object',
+          properties: {
+            machine: { type: 'string', description: `The machine's id now (or a former id), e.g. '${exampleMachine()}'.` },
+            name: { type: 'string', description: "The new name, exactly as it should show. '' goes back to the name in the machines file." },
+            id: { type: 'string', description: "A fixed id instead of one from the name (lower snake_case). '' follows the name again." },
+            dry_run: { type: 'boolean', description: 'true: change nothing, only answer the id it would get and whether another machine has it.' },
+          },
+          required: ['machine'], additionalProperties: false,
+        };
+      },
+      handler: guarded(rename),
     },
   ];
 

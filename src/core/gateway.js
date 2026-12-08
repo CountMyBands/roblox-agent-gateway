@@ -302,7 +302,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
         const saved = await L.userActions.run(id, 'save');
         return saved.ok ? L.userActions.run(id, 'restart') : saved;
       },
-      // Projects' Open in Studio: open_place's launcher, as the user (his own Studio, never the gateway's).
+      // Projects' Open in Studio: open_place's launcher, as the user (their own Studio, never the gateway's).
       openPlace: (/** @type {*} */ args) => L.launcher.open(args, { byUser: true }),
       isOpening: (/** @type {string} */ machine, /** @type {number} */ placeId) => L.launcher.isOpening(machine, placeId),
       isBusy: (/** @type {string} */ id) => S.inUse(id),
@@ -523,7 +523,9 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
 
   // Settings, one service for the dashboard's /api/settings and the settings_* tools (applyRules is set below, before any call).
   const settings = createSettings({ rules, store, activity, machines: () => [...router.backends.keys()], onRulesChanged: () => { void applyRules(); } });
-  const settingsTools = createSettingsTools({ settings: () => settings, machines: () => [...router.backends.keys()], exampleMachine: () => String(router.hubName?.() ?? router.hub?.() ?? 'machine') });
+  /** The machines registry, built below (machine_rename reads it once it exists). @type {*} */
+  let machineRegistryRef = null;
+  const settingsTools = createSettingsTools({ settings: () => settings, machines: () => [...router.backends.keys()], exampleMachine: () => String(router.hubName?.() ?? router.hub?.() ?? 'machine'), renamer: () => /** @type {*} */ (machineRegistryRef) });
   const features = [studios, playtests, signIn, L, rojo, testCopies, U, transfer, images, deviceTools, scripted, status, deviceHealth, settingsTools];
   router.use({
     tools: features.flatMap((f) => /** @type {*} */ (f.tools)),
@@ -543,7 +545,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const auth = createAuth({ secrets, adminToken, machines: () => [...router.backends.keys()] });
   // Add a machine: over SSH (tested through the runner) or a device paired by code.
   const am = deps.addMachines ?? {};
-  const machineRegistry = createMachineRegistry({ router, rules, activity, cacheDir, clientVersion: VERSION, file: machinesFile, deviceLink: devices, ...(am.start ? { start: am.start } : {}) });
+  machineRegistryRef = createMachineRegistry({ router, rules, activity, cacheDir, clientVersion: VERSION, file: machinesFile, deviceLink: devices, ...(am.start ? { start: am.start } : {}) });
+  const machineRegistry = machineRegistryRef;
   const adding = {
     registry: machineRegistry,
     ssh: createSshAdd({ registry: machineRegistry, router, activity, run: am.run ?? deps.run ?? null }),

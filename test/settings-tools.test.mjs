@@ -102,3 +102,34 @@ test('settings_revert: undo a change by its id, or reset a setting to the value 
     assert.equal(w.rules.get('playtests.allowed', { machine: 'laptop' }), true);
   } finally { w.done(); }
 });
+
+test('machine_rename: through the machines registry; a dry run changes nothing; a pending id says when it applies; no registry, a plain refusal', async () => {
+  const calls = [];
+  const renamer = {
+    previewId: (machine, o) => { calls.push(['preview', machine, o]); return { nextId: 'studio_mac', taken: null }; },
+    rename: (machine, o) => {
+      calls.push(['rename', machine, o]);
+      if (o.id === 'pc_one') throw Object.assign(new Error("Another machine has the id 'pc_one'."), { status: 409, reason: 'machines.MACHINES_ID_UNIQUE' });
+      return { ok: true, id: machine, label: o.label, nextId: 'studio_mac', pending: true, aliases: [], restart: true };
+    },
+  };
+  const machines = () => ['pc_one', 'laptop'];
+  const feature = createFeature({ settings: () => null, machines, exampleMachine: () => 'pc_one', renamer: () => renamer });
+  const call = async (args, f = feature) => {
+    const r = await f.tools.find((t) => t.name === 'machine_rename').handler(args, { intent: 'name the Mac' });
+    return { error: r.isError, text: r.content[0].text };
+  };
+  const dry = await call({ machine: 'laptop', name: 'Studio Mac', dry_run: true });
+  assert.deepEqual(JSON.parse(dry.text), { ok: true, dryRun: true, machine: 'laptop', nextId: 'studio_mac', taken: null });
+  const done = JSON.parse((await call({ machine: 'laptop', name: 'Studio Mac' })).text);
+  assert.equal(done.label, 'Studio Mac');
+  assert.match(done.note, /'studio_mac' applies at the next gateway start; 'laptop' keeps working/);
+  assert.deepEqual(calls.map((c) => c[0]), ['preview', 'rename']);
+  assert.equal(calls[1][2].by, 'agent');
+  const taken = await call({ machine: 'laptop', id: 'pc_one' });
+  assert.equal(taken.error, true);
+  assert.match(taken.text, /Another machine has the id/);
+  assert.match((await call({ machine: 'laptop' })).text, /Give a new name, an id, or both/);
+  const none = createFeature({ settings: () => null, machines, exampleMachine: () => 'pc_one' });
+  assert.match((await call({ machine: 'laptop', name: 'X' }, none)).text, /cannot rename machines yet/);
+});
