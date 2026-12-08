@@ -570,14 +570,17 @@ export const DEVICES_MAC_PAIRING_FILE = 'pairing.json';
 export const DEVICES_MAC_DATA_DIR = 'Library/Application Support/agent-gateway-v3';
 
 /**
- * The hub may re-pair a Mac it reaches over SSH, writing a fresh pairing straight into its pairing file.
+ * The hub may re-pair the app on a machine it reaches over SSH, with no one at that machine: a Mac gets a fresh pairing written straight into its pairing file; a Windows PC gets a one-time pairing code for that machine, which its app exchanges itself.
  *
- * Why: A Mac whose pairing is sealed in its keychain can only read it through a keychain prompt, which kept coming back for the user. The hub issues a new token, writes {hubUrl, machine, token, hubPin} into the Mac's DEVICES_MAC_PAIRING_FILE (0600) on stdin over the machine's own SSH link, and only then revokes the machine's other tokens, so the app never reads the keychain. Run from the hub PC: the app's --repair-device <machine> (only the hub's own process holds the token store).
+ * Why: A Mac whose pairing is sealed in its keychain can only read it through a keychain prompt, which kept coming back for the user. The hub issues a new token, writes {hubUrl, machine, token, hubPin} into the Mac's DEVICES_MAC_PAIRING_FILE (0600) on stdin over the machine's own SSH link, and only then revokes the machine's other tokens, so the app never reads the keychain. A Windows app keeps its pairing sealed by its own process, so the hub makes a code for the machine (DEVICES_PAIR_ATTACH_TO_SSH), writes {code, hubs} on stdin into DEVICES_REPAIR_REQUEST_FILE in the app's data folder and starts the app with --pair-file in the logged-on user's session; the app pairs over the hub's routes (the LAN first, over TLS with the hub's pin) and deletes the file. That put a v2-paired app with no pin back on the hub after the LAN took only TLS (2026-12-08), when its tailnet route could not reach the hub. The code never leaves the hub's process but on that stdin. Run from the hub PC: the app's --repair-device <machine> (only the hub's own process holds the token store); an app older than the hub is refused, since it may not read the request.
  * v2: scripts/install-device.mjs (the token travelled in device.json over SSH)
  * Applies to: Devices
- * Learned from: the user, 2026-12-05 ("the keychain prompt keeps coming back")
+ * Learned from: the user, 2026-12-05 ("the keychain prompt keeps coming back"); 2026-12-08 (re-pair a Windows PC remotely, no one at it)
  */
 export const DEVICES_REPAIR_OVER_SSH = true;
+
+/** A Windows app's re-pair request from the hub (DEVICES_REPAIR_OVER_SSH), in its data folder until the app reads and deletes it. */
+export const DEVICES_REPAIR_REQUEST_FILE = 'pair-request.json';
 
 // ---------------------------------------------------------------- the companion app's connection
 

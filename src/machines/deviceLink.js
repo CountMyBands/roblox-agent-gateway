@@ -1222,6 +1222,8 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     protocolRefusedOf: (machine) => (sessions.has(machine) ? null : protocolRefused.get(machine) ?? null),
     /** Where the device port listens ({port, local, lan}). */
     get listening() { return { ...listening }; },
+    /** Where an app may dial, best first (the welcome's routes): a Windows re-pair over SSH (pairing.js) tries them. */
+    routes: () => routes(),
     /** ws:// URL of the link on this PC (tests). */
     get url() { return listening.local ? `ws://${listening.local}${DEVICES_LINK_PATH}` : null; },
     /** http:// base of the device port on this PC (pairing). */

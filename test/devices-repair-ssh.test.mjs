@@ -9,21 +9,22 @@ import { createAuth } from '../src/core/auth.js';
 import { createPairing } from '../src/machines/pairing.js';
 import { repairTarget } from '../app/shell.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
+import { MARK, decodePowerShell } from '../src/machines/hosts/common.js';
 import { DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_MAC_PAIRING_FILE } from '../src/constants/devices.js';
 
 const mac = { id: 'agent', label: 'MacBook', os: 'mac', transport: { kind: 'ssh', command: 'ssh', args: ['-T', 'me@mac.example', 'placeholder'] } };
 const activity = { decide: (d) => ({ ...d, forAgent: () => d.summary }), event: () => {} };
 const bearer = (token) => ({ headers: { authorization: `Bearer ${token}` } });
 
-function setup({ answer = { code: 0, stdout: 'REPAIRtrue\n', stderr: '' }, machine = mac } = {}) {
+function setup({ answer = { code: 0, stdout: 'REPAIRtrue\n', stderr: '' }, answers = null, machine = mac, hubRoutes = () => [], hubVersion = null } = {}) {
   const secrets = new MemorySecretStore();
   const auth = createAuth({ secrets, adminToken: 'admin', machines: () => ['agent', 'win'] });
   const runs = [];
-  const run = async (command, args, o) => { runs.push({ command, args, input: o?.input }); return answer; };
+  const run = async (command, args, o) => { runs.push({ command, args, input: o?.input }); return answers ? answers.shift() : answer; };
   const pairing = createPairing({
     auth, registry: /** @type {*} */ ({}), activity: /** @type {*} */ (activity),
     hubAddress: () => ({ kind: 'tailscale', url: 'http://hub.tail.ts.net:4760' }), hubPin: async () => 'ab'.repeat(32),
-    machineOf: (id) => (id === machine.id ? machine : null), run,
+    machineOf: (id) => (id === machine.id ? machine : null), run, hubRoutes, hubVersion,
   });
   return { auth, pairing, runs };
 }
@@ -79,8 +80,8 @@ test('re-pair over SSH: a write that fails revokes only the new token and keeps 
 });
 
 test('re-pair over SSH refuses what is not a Mac reached over SSH, and the flag parses safely', async () => {
-  const pc = setup({ machine: { ...mac, os: 'windows' } });
-  await assert.rejects(pc.pairing.repairOverSsh('agent'), /not a Mac/);
+  const pc = setup({ machine: { ...mac, os: 'linux' } });
+  await assert.rejects(pc.pairing.repairOverSsh('agent'), /neither a Mac nor a Windows PC/);
   await assert.rejects(pc.pairing.repairOverSsh('nope'), /No machine/);
   assert.equal(pc.runs.length, 0);
   assert.equal(repairTarget(['app.exe', '--repair-device', 'agent']), 'agent');
@@ -90,6 +91,56 @@ test('re-pair over SSH refuses what is not a Mac reached over SSH, and the flag 
   assert.equal(repairTarget(['app.exe', '--repair-device', '--allow-file-access-from-files', '--original-process-start-time=1', 'agent']), 'agent');
   assert.equal(repairTarget(['app.exe', '--allow-file-access-from-files', '--repair-device=agent']), 'agent');
   assert.equal(repairTarget(['app.exe', '--repair-device', '--allow-file-access-from-files']), null);
+});
+
+// ------------------------------------------------------------------ a Windows PC: a one-time code its app uses itself
+
+const pc = { id: 'agent', label: 'Spare PC', os: 'windows', transport: { kind: 'ssh', command: 'ssh', args: ['-T', 'me@pc.example', 'placeholder'] } };
+const ROUTES = () => [{ kind: 'lan', url: 'ws://192.0.2.10:4760/devices' }, { kind: 'tailscale', url: 'ws://hub.tail.ts.net:4760/devices' }];
+const found = (o) => ({ code: 0, stdout: `${MARK}${JSON.stringify({ exe: 'C:\\Users\\me\\AppData\\Local\\Programs\\Roblox Agent Gateway\\Roblox Agent Gateway.exe', version: '3.0.205', session: true, ...o })}\n`, stderr: '' });
+const scriptOf = (r) => decodePowerShell(r.args.at(-1).split(' ').at(-1));
+
+test("re-pair a Windows PC over SSH: a one-time code for that machine goes with the hub's addresses (the LAN first) on stdin, and its app, started with --pair-file in the user's session, gets a token with it", async () => {
+  const s = setup({ machine: pc, hubRoutes: ROUTES, hubVersion: '3.0.205', answers: [found(), { code: 0, stdout: `${MARK}{"ok":true}\n`, stderr: '' }] });
+  const old = await s.auth.issueDeviceToken('agent');
+  const done = await s.pairing.repairOverSsh('agent');
+  assert.equal(done.machine, 'agent');
+  assert.equal(done.version, '3.0.205');
+  assert.deepEqual(done.hubs, ['http://192.0.2.10:4760', 'http://hub.tail.ts.net:4760']);
+  assert.equal(s.runs.length, 2, 'one read (the app, its version, a session), one request');
+  const request = JSON.parse(s.runs[1].input.toString('utf8'));
+  assert.deepEqual(request.hubs, done.hubs);
+  assert.match(request.code, /^\d+$/);
+  assert.equal(s.pairing.status().state, 'waiting');
+  assert.equal(s.pairing.status().attach, 'agent', 'the code is for this machine');
+  const script = scriptOf(s.runs[1]);
+  assert.match(script, /--hidden --pair-file/);
+  assert.match(script, /LogonType Interactive/);
+  assert.match(script, /\$input/, 'the request comes on stdin');
+  for (const r of s.runs) assert.ok(!r.args.join(' ').includes(request.code) && !scriptOf(r).includes(request.code), 'the code is never on a command line');
+  assert.deepEqual(await s.auth.callerOf(bearer(old)), { device: 'agent' }, 'the old token works until the app uses the code');
+  // The app exchanges the code as any pairing does (POST /api/pair): a token for the same machine, the old one revoked.
+  const paired = await s.pairing.exchange({ code: request.code, hostname: 'SPARE-PC', os: 'win32' });
+  assert.equal(paired.machine, 'agent');
+  assert.equal(paired.hubCert.sha256, 'ab'.repeat(32), 'with the pin: the LAN over TLS from now on');
+  assert.deepEqual(await s.auth.callerOf(bearer(paired.token)), { device: 'agent' });
+  assert.equal(await s.auth.callerOf(bearer(old)), null);
+});
+
+test('re-pair a Windows PC over SSH: an app older than the hub, no one logged on or no app is refused before any code; a request that fails cancels its code', async () => {
+  const older = setup({ machine: pc, hubRoutes: ROUTES, hubVersion: '3.0.205', answers: [found({ version: '3.0.201' })] });
+  await assert.rejects(older.pairing.repairOverSsh('agent'), /has app 3\.0\.201, older than this hub's 3\.0\.205: update it first/);
+  assert.equal(older.runs.length, 1);
+  assert.equal(older.pairing.status().state, 'none', 'no code was made');
+  const nobody = setup({ machine: pc, hubRoutes: ROUTES, hubVersion: '3.0.205', answers: [found({ session: false })] });
+  await assert.rejects(nobody.pairing.repairOverSsh('agent'), /No one is logged on to 'agent'/);
+  const none = setup({ machine: pc, hubRoutes: ROUTES, hubVersion: '3.0.205', answers: [found({ exe: '' })] });
+  await assert.rejects(none.pairing.repairOverSsh('agent'), /not installed/);
+  const failed = setup({ machine: pc, hubRoutes: ROUTES, hubVersion: '3.0.205', answers: [found(), { code: 0, stdout: `${MARK}{"error":"Access is denied."}\n`, stderr: '' }] });
+  await assert.rejects(failed.pairing.repairOverSsh('agent'), /Access is denied/);
+  assert.equal(failed.pairing.status().state, 'none', 'the code is cancelled');
+  const dev = setup({ machine: pc, hubRoutes: ROUTES, hubVersion: 'dev', answers: [found({ version: '3.0.1' }), { code: 0, stdout: `${MARK}{"ok":true}\n`, stderr: '' }] });
+  assert.equal((await dev.pairing.repairOverSsh('agent')).machine, 'agent', 'a dev hub has no version to compare');
 });
 
 test('re-pair over SSH through the gateway: an SSH machine whose Studio MCP is a Mac app counts as a Mac with no os in its config', async () => {

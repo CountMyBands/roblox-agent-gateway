@@ -1119,6 +1119,49 @@ test("the app's own hub requests (updates) take the device link's route at once,
   await shell.quit('quit');
 });
 
+test("DEVICES_REPAIR_OVER_SSH: the hub's re-pair request (--pair-file) is read and deleted at once, its code tried at each hub address in turn, never logged, never a window; a second start hands one to the running app", async () => {
+  const e = fakeElectron();
+  const pairing = { hubUrl: 'http://hub.tail.ts.net:4760', machine: 'spare', token: 'old-device-token', routes: [] };
+  const CODE = '493817';
+  const tried = [];
+  const deps = {
+    createSecretStore: () => ({ get: async (name) => (name === DEVICES_CLIENT_PAIRING_SECRET_NAME ? JSON.stringify(pairing) : null) }),
+    run: async () => ({ code: 0 }),
+    startDevice: async () => ({
+      client: { pair: async ({ hubUrl, code }) => { tried.push([hubUrl, code]); if (hubUrl.includes('tail')) throw new Error('fetch failed'); return { machine: 'spare' }; } },
+      stop: async () => {},
+    }),
+    createPlaceHost: () => ({}),
+    createUpdater: () => ({ start: () => {}, stop: () => {}, check: async () => null }),
+    fetch: async () => { throw new Error('fetch failed'); },
+  };
+  const request = (name) => {
+    const file = path.join(e.dataDir, name);
+    fs.mkdirSync(e.dataDir, { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ code: CODE, hubs: ['http://hub.tail.ts.net:4760', 'http://192.0.2.10:4760'] }));
+    return file;
+  };
+  const first = request('pair-request.json');
+  const shell = createShell({ electron: e.electron, deps, argv: ['--hidden', '--pair-file', first], platform: 'win32', assetsDir: '/a', version: '3.0.0-test', timers: fakeTimers() });
+  shell.prepare();
+  await shell.start();
+  await tick();
+  assert.deepEqual(tried, [['http://hub.tail.ts.net:4760', CODE], ['http://192.0.2.10:4760', CODE]], 'each address in turn, until one pairs');
+  assert.equal(fs.existsSync(first), false, 'the request is deleted');
+  assert.equal(e.windows.length, 0, 'no window');
+  assert.match(logOf(e), /Paired again with http:\/\/192\.0\.2\.10:4760 as 'spare' \(the hub's re-pair request\)/);
+  // A second start (the hub's task while the app runs): the running app takes it, still no window.
+  tried.length = 0;
+  const second = request('pair-request-2.json');
+  e.appEvents.emit('second-instance', {}, ['app', '--hidden', '--pair-file', second]);
+  await tick(); await tick();
+  assert.equal(tried.length, 2);
+  assert.equal(fs.existsSync(second), false);
+  assert.equal(e.windows.length, 0);
+  assert.ok(!logOf(e).includes(CODE), 'the code never reaches the log');
+  await shell.quit('quit');
+});
+
 // ---------------------------------------------------------------- a first start: the pairing window (DEVICES_APP_FIRST_START_PAIRS)
 
 /**

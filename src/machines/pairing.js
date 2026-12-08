@@ -25,10 +25,13 @@ import { MACHINES_ADD_LABEL_PATTERN, MACHINES_ADD_OS, MACHINES_ADD_OS_TEXT } fro
 import {
   DEVICES_PAIR_CODE_DIGITS, DEVICES_PAIR_CODE_MAX_ATTEMPTS, DEVICES_PAIR_CODE_MAX_ATTEMPTS_TEXT, DEVICES_PAIR_CODE_SINGLE_USE_TEXT,
   DEVICES_PAIR_CODE_TTL_MS, DEVICES_PAIR_CODE_TTL_MS_TEXT,
-  DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_MAC_DATA_DIR, DEVICES_MAC_PAIRING_FILE, DEVICES_REPAIR_OVER_SSH,
+  DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_MAC_DATA_DIR, DEVICES_MAC_PAIRING_FILE, DEVICES_REPAIR_OVER_SSH, DEVICES_REPAIR_REQUEST_FILE,
   DEVICES_PAIR_ATTACH_TO_SSH, DEVICES_PAIR_ATTACH_TO_SSH_TEXT, DEVICES_PAIR_ATTACH_OS_TEXT,
 } from '../constants/devices.js';
-import { sshVia } from './hosts/common.js';
+import { extractResult, sshVia } from './hosts/common.js';
+import { powershellVia, psAppFind, psAppPairRequest } from './hosts/windows.js';
+import { APP_PRODUCT_NAME } from '../constants/app.js';
+import { DATA_FOLDER_NAME } from '../constants/data.js';
 import { nameFromHost, plainError } from './registry.js';
 
 /**
@@ -60,9 +63,11 @@ export function osFromReport(os) {
  *   randomCode: tests pass a known code; default DEVICES_PAIR_CODE_DIGITS random digits;
  *   hubAddress: the address a new device dials (the device link's hubUrl()); null while none is open beyond this PC;
  *   hubPin: the hub certificate's pin (tls/hubCert.js), given to the new device; null: none (no LAN sync until it pairs again)
- *   machineOf, run: a machine's config and the process runner, for repairOverSsh (DEVICES_REPAIR_OVER_SSH)
+ *   machineOf, run: a machine's config and the process runner, for repairOverSsh (DEVICES_REPAIR_OVER_SSH);
+ *   hubRoutes: the routes the device link names (deviceLink routes(), the LAN first), where a Windows app re-pairs;
+ *   hubVersion: this hub's version: a Windows app older than it is not asked to re-pair (it may not read the request)
  */
-export function createPairing({ auth, registry, activity, now = Date.now, randomCode, hubAddress = () => null, hubPin = () => null, machineOf = () => null, run = null }) {
+export function createPairing({ auth, registry, activity, now = Date.now, randomCode, hubAddress = () => null, hubPin = () => null, machineOf = () => null, run = null, hubRoutes = () => [], hubVersion = null }) {
   const key = crypto.randomBytes(KEY_BYTES);
   /** @param {string} code */
   const hashOf = (code) => crypto.createHmac('sha256', key).update(code).digest();
@@ -233,7 +238,8 @@ export function createPairing({ auth, registry, activity, now = Date.now, random
     if (!DEVICES_REPAIR_OVER_SSH) throw new Error('Re-pairing over SSH is turned off (DEVICES_REPAIR_OVER_SSH).');
     const machine = machineOf(id);
     if (!machine) throw new Error(`No machine is named '${id}'.`);
-    if (machine.os !== 'mac') throw new Error(`'${id}' is not a Mac; only a Mac keeps its pairing in a file.`);
+    if (machine.os === 'windows') return repairWindows(id, machine);
+    if (machine.os !== 'mac') throw new Error(`'${id}' is neither a Mac nor a Windows PC, so it cannot be re-paired over SSH.`);
     if (!run) throw new Error('The hub has no process runner, so it cannot reach the machine over SSH.');
     const address = hubAddress();
     if (!address) throw new Error('The hub has no address a device can dial (no LAN or tailnet open).');
@@ -261,7 +267,59 @@ export function createPairing({ auth, registry, activity, now = Date.now, random
       summary: `Re-paired '${id}' over SSH: a new token in its ${DEVICES_MAC_PAIRING_FILE}; revoked ${revoked} old token(s)`,
       detail: { machine: id, revoked },
     });
-    return { machine: id, revoked, file: `~/${DEVICES_MAC_DATA_DIR}/${DEVICES_MAC_PAIRING_FILE}` };
+    return { machine: id, revoked, file: `~/${DEVICES_MAC_DATA_DIR}/${DEVICES_MAC_PAIRING_FILE}`, message: `re-paired '${id}' over SSH: a new token in its ${DEVICES_MAC_PAIRING_FILE}; revoked ${revoked} old token(s)` };
+  }
+
+  /** The parts of an x.y.z version, or [] for anything else. @param {*} v @returns {number[]} */
+  const versionParts = (v) => (/^v?(\d+)\.(\d+)\.(\d+)/.exec(String(v ?? '')) ?? []).slice(1).map(Number);
+  /** Whether version a is older than b (an unreadable a is; an unreadable b, such as a dev hub, never). @param {*} a @param {*} b */
+  function olderThan(a, b) {
+    const [x, y] = [versionParts(a), versionParts(b)];
+    if (!y.length) return false;
+    if (!x.length) return true;
+    for (let i = 0; i < y.length; i++) if (x[i] !== y[i]) return x[i] < y[i];
+    return false;
+  }
+  /** The http(s) base of a link URL (ws://host:port/devices → http://host:port). @param {string} url */
+  const baseOf = (url) => { try { const u = new URL(url); return `${u.protocol === 'wss:' || u.protocol === 'https:' ? 'https:' : 'http:'}//${u.host}`; } catch { return null; } };
+
+  /**
+   * Re-pairs a Windows PC's app over its SSH link (DEVICES_REPAIR_OVER_SSH): a one-time code made for that machine
+   * (DEVICES_PAIR_ATTACH_TO_SSH) goes with the hub's addresses, the LAN first, on stdin into the app's
+   * DEVICES_REPAIR_REQUEST_FILE, and the app is started with --pair-file in the logged-on user's session; it exchanges
+   * the code itself (its pairing stays sealed by its own process) and the pairing shows in Activity as any other. The
+   * code never leaves this process but on that stdin; a request that cannot be written cancels it.
+   * @param {string} id @param {*} machine
+   * @returns {Promise<{machine: string, file: string, version: string, hubs: string[], message: string}>}
+   */
+  async function repairWindows(id, machine) {
+    if (!run) throw new Error('The hub has no process runner, so it cannot reach the machine over SSH.');
+    const address = hubAddress();
+    const hubs = /** @type {string[]} */ ([...new Set([...hubRoutes().map((r) => baseOf(r.url)), address ? baseOf(address.url) : null].filter(Boolean))]);
+    if (!hubs.length) throw new Error('The hub has no address a device can dial (no LAN or tailnet open).');
+    const ps = powershellVia(machine);
+    const [findCommand, findArgs] = ps(psAppFind(APP_PRODUCT_NAME));
+    const found = extractResult((await run(findCommand, findArgs, { timeoutMs: 30_000 })).stdout); // not-a-rule: one small read over SSH
+    if (!found.exe) throw new Error(`The gateway app is not installed for the SSH user on '${id}'.`);
+    if (!found.session) throw new Error(`No one is logged on to '${id}', so its app has no desktop session to start in.`);
+    if (olderThan(found.version, hubVersion)) throw new Error(`'${id}' has app ${found.version || '(unknown version)'}, older than this hub's ${hubVersion}: update it first (an older app may not read the request).`);
+    const { code } = issue({ attach: id });
+    try {
+      const [command, args] = ps(psAppPairRequest(APP_PRODUCT_NAME, DATA_FOLDER_NAME, DEVICES_REPAIR_REQUEST_FILE));
+      const r = await run(command, args, { input: Buffer.from(`${JSON.stringify({ code, hubs })}\n`), timeoutMs: 60_000 }); // not-a-rule: one small file and a task over SSH
+      const out = extractResult(r.stdout);
+      if (out.error) throw new Error(out.error);
+      if (!out.ok) throw new Error(r.problem ?? (String(r.stderr || '').trim() || `exit code ${r.code}`));
+    } catch (e) {
+      cancel();
+      throw e;
+    }
+    activity.decide({
+      constant: 'devices.DEVICES_REPAIR_OVER_SSH', action: 'approve', machine: id,
+      summary: `Asked the app on '${id}' (${found.version}) to pair again: a one-time code for '${id}' in its ${DEVICES_REPAIR_REQUEST_FILE}, to use at ${hubs.join(', ')}`,
+      detail: { machine: id, version: found.version, hubs },
+    });
+    return { machine: id, file: DEVICES_REPAIR_REQUEST_FILE, version: found.version, hubs, message: `asked the app on '${id}' (${found.version}) to pair again with a one-time code (${DEVICES_REPAIR_REQUEST_FILE}); its pairing shows in Activity` };
   }
 
   return { issue, status, cancel, exchange, repairOverSsh };

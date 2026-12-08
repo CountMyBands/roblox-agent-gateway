@@ -377,6 +377,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
           : hold === 'hold' ? 'an update is waiting: new playtests are turned away until it goes' : 'the update stopped waiting: playtests can start again');
       } else if (flag) void quitApp(/** @type {*} */ (flag.slice(2)));
       else if (repair) void repairDevice(repair);
+      else if (argOf(other, '--pair-file')) void pairFromFile(String(argOf(other, '--pair-file')));
       else showWindow();
     });
     app.on('activate', showWindow);
@@ -457,7 +458,31 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   }
 
   /**
-   * Another start asked the hub to re-pair a Mac over SSH (DEVICES_REPAIR_OVER_SSH): only this
+   * The hub's re-pair request (DEVICES_REPAIR_OVER_SSH on Windows): {code, hubs} in a file the hub wrote over SSH,
+   * read and deleted at once; the code is tried at each hub address in turn (the LAN first, over TLS with the hub's
+   * pin) and replaces the pairing here. Never logs the code. @param {string} file
+   */
+  async function pairFromFile(file) {
+    /** @type {*} */
+    let request = null;
+    try { request = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { log(`--pair-file: could not read the request: ${/** @type {Error} */ (e).message}`); }
+    try { fs.rmSync(file, { force: true }); } catch (e) { log(`--pair-file: could not delete the request: ${/** @type {Error} */ (e).message}`); }
+    const hubs = Array.isArray(request?.hubs) ? request.hubs.filter((/** @type {*} */ h) => typeof h === 'string' && h) : [];
+    if (typeof request?.code !== 'string' || !hubs.length) { if (request) log('--pair-file: the request has no code or no hub address'); return; }
+    if (!device?.client) { log('--pair-file: this app is not running as a device, so it cannot pair'); return; }
+    for (const hub of hubs) {
+      try {
+        const paired = await device.client.pair({ hubUrl: hub, code: request.code });
+        log(`Paired again with ${hubBase(hub)} as '${paired.machine}' (the hub's re-pair request).`);
+        return;
+      } catch (e) {
+        log(`the hub's re-pair request: pairing at ${hubBase(hub)} failed: ${/** @type {Error} */ (e).message}`);
+      }
+    }
+  }
+
+  /**
+   * Another start asked the hub to re-pair a machine's app over SSH (DEVICES_REPAIR_OVER_SSH): only this
    * process holds the token store, so the work happens here; the outcome goes to the log and Activity.
    * @param {string} machine
    */
@@ -465,7 +490,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     if (mode !== 'hub' || !gw) { log(`--repair-device ${machine}: only the running hub can re-pair a machine`); return; }
     try {
       const done = await gw.adding.pairing.repairOverSsh(machine);
-      log(`re-paired '${done.machine}' over SSH: a new token in ${done.file}; revoked ${done.revoked} old token(s)`);
+      log(done.message);
     } catch (e) {
       log(`--repair-device ${machine} failed: ${/** @type {Error} */ (e).message}`);
     }
@@ -496,7 +521,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       return 'device';
     }
     if (fs.existsSync(machinesFile())) return 'hub';
-    if (await readPairing() || (argOf(argv, '--pair') && argOf(argv, '--code'))) return 'device';
+    if (await readPairing() || (argOf(argv, '--pair') && argOf(argv, '--code')) || argOf(argv, '--pair-file')) return 'device';
     if (!DEVICES_APP_FIRST_START_PAIRS || argv.includes('--hub') || !thisPc(platform)) return 'hub';
     log('First start with no pairing and no hub config: showing the pairing window (start with --hub to make this PC the hub).');
     pairingWanted = true;
@@ -725,6 +750,8 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       },
     });
     flushAppErrors();
+    const pairFile = argOf(argv, '--pair-file');
+    if (pairFile) await pairFromFile(pairFile);
     const pairHub = argOf(argv, '--pair');
     const pairCode = argOf(argv, '--code');
     if (pairHub && pairCode && !(await readPairing())) {

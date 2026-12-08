@@ -208,6 +208,17 @@ as `"Roblox Agent Gateway.exe" --repair-device <machine>`. It issues a new token
 pairing into the Mac's `pairing.json` on stdin over the machine's own SSH link, then revokes
 the machine's other tokens; the token never leaves the hub's process but on that stdin.
 
+The same flag re-pairs a Windows PC the hub reaches over SSH, with no one at it: its app
+keeps its pairing sealed by its own process, so the hub makes a one-time code for that
+machine (as Add a machine › Code › Pair the app for does) and writes `{code, hubs}` on stdin
+into `pair-request.json` in the app's data folder (`DEVICES_REPAIR_REQUEST_FILE`). It then
+starts the app as `--hidden --pair-file <that file>` in the logged-on user's desktop session
+(a one-shot scheduled task, as for Studio; a running app takes it from that second start).
+The app reads and deletes the file, tries the code at each address, the LAN first (TLS, with
+the hub's pin checked), and the pairing shows in Activity like any other. It never opens a
+window. An app older than the hub is refused before any code is made, since it may not read
+the request; so are a PC with no one logged on and a PC without the app.
+
 The hub itself is not updated from releases: it is where the code is changed, and it
 deploys itself with `npm run update`. That stamps the commit it was built from (and
 whether it had uncommitted changes) into the packed app. `config.json` can set

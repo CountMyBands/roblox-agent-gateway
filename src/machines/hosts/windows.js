@@ -129,6 +129,51 @@ try{Start-ScheduledTask -TaskName $n;Start-Sleep -Seconds ${STUDIO_HOST_REMOTE_T
 '${MARK}{"ok":true}'`;
 
 /**
+ * The gateway app installed for this user ($e: its exe), from its uninstall entry (the installer lets the folder
+ * change), else the installer's default folder. @param {string} product the app's product name
+ */
+const psAppExe = (product) => `$p=${psDecode(product)}
+$k=@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall','HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall')|%{Get-ChildItem $_ -ErrorAction SilentlyContinue}|Get-ItemProperty -ErrorAction SilentlyContinue|?{$_.DisplayName -like ($p+'*') -and $_.InstallLocation}|Select-Object -First 1
+$d=if($k){$k.InstallLocation}else{Join-Path $env:LOCALAPPDATA (Join-Path 'Programs' $p)}
+$e=Join-Path $d ($p+'.exe')`;
+
+/**
+ * The gateway app on this machine (DEVICES_REPAIR_OVER_SSH): its exe, its version, and whether someone is logged on
+ * (an app started for them runs in their desktop session). @param {string} product
+ */
+export const psAppFind = (product) => `$ErrorActionPreference='SilentlyContinue'
+${psAppExe(product)}
+$ok=Test-Path -LiteralPath $e
+$v=if($ok){[string](Get-Item -LiteralPath $e).VersionInfo.ProductVersion}else{''}
+$s=[bool](Get-Process explorer|?{$_.SessionId -gt 0})
+'${MARK}'+(ConvertTo-Json -Compress -InputObject @{exe=$(if($ok){$e}else{''});version=$v;session=$s})`;
+
+/**
+ * A re-pair request for the gateway app (DEVICES_REPAIR_OVER_SSH): the request read from stdin (PowerShell over SSH
+ * reads it only through $input) into the app's data folder, then the app started with --hidden --pair-file <that
+ * file> in the logged-on user's desktop session (a one-shot Interactive scheduled task, as for Studio). A running app
+ * takes the request from that second start; the app deletes the file once read, and so does this script if the
+ * task cannot start. @param {string} product @param {string} dataFolder @param {string} requestFile
+ */
+export const psAppPairRequest = (product, dataFolder, requestFile) => `$ErrorActionPreference='Stop'
+${psAppExe(product)}
+if(-not (Test-Path -LiteralPath $e)){${psError(STUDIO_HOST_WINDOWS_NOT_INSTALLED_MESSAGE)};exit}
+if(-not (Get-Process explorer -ErrorAction SilentlyContinue|?{$_.SessionId -gt 0})){${psError(STUDIO_HOST_NOBODY_LOGGED_IN_MESSAGE)};exit}
+$t=(@($input) -join [Environment]::NewLine).Trim()
+$f=Join-Path (Join-Path $env:APPDATA ${psDecode(dataFolder)}) ${psDecode(requestFile)}
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $f)|Out-Null
+[IO.File]::WriteAllText($f,$t)
+$n='${STUDIO_HOST_REMOTE_TASK_PREFIX}'+[guid]::NewGuid().ToString('N')
+try{
+$a=New-ScheduledTaskAction -Execute $e -Argument ('--hidden --pair-file "'+$f+'"')
+$u=New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive
+$s=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
+Register-ScheduledTask -TaskName $n -Action $a -Principal $u -Settings $s -Force|Out-Null
+try{Start-ScheduledTask -TaskName $n;Start-Sleep -Seconds ${STUDIO_HOST_REMOTE_TASK_HOLD_SECONDS}}finally{Unregister-ScheduledTask -TaskName $n -Confirm:$false}
+}catch{Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue;throw}
+'${MARK}{"ok":true}'`;
+
+/**
  * Stop-Process -Force, then wait until it is gone; with a test copy, delete
  * the file and Studio's lock beside it too.
  * @param {number} pid @param {string|null} [file]
