@@ -30,6 +30,7 @@ import {
   ROJO_MAX_LOG_BYTES, ROJO_MAX_LOG_LINES, ROJO_POLL_MS, ROJO_PORTS_FIRST, ROJO_PROJECTS_FILE, ROJO_REMOTE_CHECK_MS, ROJO_REMOTE_COMMAND, ROJO_RESTART_CRASHED,
   ROJO_RESTART_MAX_MS, ROJO_RESTART_MIN_MS, ROJO_SERVE_ADDRESS, ROJO_START_TIMEOUT_MS, ROJO_STOP_ON_QUIT, ROJO_WAIT_RUNNING_POLL_MS,
 } from '../../constants/rojo.js';
+import { writeFileAtomic } from '../../core/files.js';
 
 /**
  * @typedef {import('./adapters.js').RojoProcesses} RojoProcesses
@@ -256,9 +257,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
         ...(p.lastSyncedAt ? { lastSyncedAt: new Date(p.lastSyncedAt).toISOString() } : {}),
       })),
     };
-    const tmp = `${configPath}.tmp`;
-    fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`);
-    fs.renameSync(tmp, configPath);
+    writeFileAtomic(configPath, `${JSON.stringify(value, null, 2)}\n`);
   }
 
   /** @param {Set<number>} [used] */

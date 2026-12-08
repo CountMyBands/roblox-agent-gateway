@@ -18,6 +18,7 @@ import {
   SIGN_IN_CHECK_BEFORE_LAUNCH, SIGN_IN_CHECK_EVERY_MS, SIGN_IN_CONNECTED_MACHINES_ONLY, SIGN_IN_PERSIST_STATE, SIGN_IN_REUSE_MS,
   SIGN_IN_SIGNED_OUT_CHECK_EVERY_MS, SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO, SIGN_IN_STARTUP_DELAY_MS, SIGN_IN_UNKNOWN_KEEPS_STATE,
 } from '../../constants/signIn.js';
+import { writeFileAtomic } from '../../core/files.js';
 
 /**
  * @typedef {import('../../core/activity.js').Activity} Activity
@@ -93,9 +94,7 @@ export class SignInWatch {
     if (!this.file) return;
     const machines = Object.fromEntries([...this.states].map(([m, s]) => [m, { state: s.state, at: s.at, since: s.since, log: s.log, place: s.place, label: s.label }]));
     try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      fs.writeFileSync(`${this.file}.tmp`, `${JSON.stringify({ machines }, null, 2)}\n`, 'utf8');
-      fs.renameSync(`${this.file}.tmp`, this.file);
+      writeFileAtomic(this.file, `${JSON.stringify({ machines }, null, 2)}\n`);
     } catch (e) {
       this.activity.event({ type: 'sign-in', message: `could not save sign-in.json: ${e instanceof Error ? e.message : e}` });
     }

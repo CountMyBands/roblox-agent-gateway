@@ -6,6 +6,7 @@
 // gateway's own secrets always use the OS keychain (os.js, SECRETS_STORE).
 import fs from 'node:fs';
 import path from 'node:path';
+import { writeFileAtomic } from '../core/files.js';
 
 /** @typedef {import('./index.js').SecretMeta} SecretMeta */
 /** @typedef {Record<string, {value: string, setAt: string}>} Saved */
@@ -32,10 +33,7 @@ export class PlaintextFileStore {
 
   /** A whole file or none: a half-written file would lose every secret. @param {Saved} data */
   #write(data) {
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const temp = `${this.file}.tmp`;
-    fs.writeFileSync(temp, `${JSON.stringify(data, null, 2)}\n`, { mode: OWNER_ONLY });
-    fs.renameSync(temp, this.file);
+    writeFileAtomic(this.file, `${JSON.stringify(data, null, 2)}\n`, { mode: OWNER_ONLY });
   }
 
   /** @param {string} name */

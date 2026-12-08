@@ -39,6 +39,7 @@ import { TEST_COPIES_CLOSE_ABANDONED } from '../../constants/testCopies.js';
 import {
   SIGN_IN_AFTER_LAUNCH_CHECK_EVERY_MS, SIGN_IN_AFTER_LAUNCH_CHECK_MS, SIGN_IN_AFTER_LAUNCH_CHECK_MS_TEXT, SIGN_IN_LAUNCH_SLACK_MS,
 } from '../../constants/signIn.js';
+import { writeFileAtomic } from '../../core/files.js';
 
 /**
  * @typedef {import('../../rules/registry.js').Registry} Registry
@@ -186,8 +187,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     if (written >= wanted) return;
     try {
       fs.mkdirSync(dataDir, { recursive: true });
-      fs.writeFileSync(`${file}.tmp`, snapshot(), 'utf8');
-      fs.renameSync(`${file}.tmp`, file);
+      writeFileAtomic(file, snapshot());
     } catch (e) { saveFailed(e); }
     written = wanted;
   }

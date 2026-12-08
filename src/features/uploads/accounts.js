@@ -18,6 +18,7 @@ import { describeSecret } from '../../secrets/index.js';
 import {
   ACCOUNTS_BLANK_KEEPS_SECRET, ACCOUNTS_FIRST_BECOMES_ACTIVE, ACCOUNTS_KEYS_PICK_ORDER, ACCOUNTS_KEYS_USES, ACCOUNTS_STRIP_PASTED_QUOTES, ACCOUNTS_KEY_USE_LABELS,
 } from '../../constants/accounts.js';
+import { writeFileAtomic } from '../../core/files.js';
 
 /**
  * @typedef {import('../../secrets/index.js').SecretStore} SecretStore
@@ -97,9 +98,7 @@ export class AccountStore {
   }
 
   save() {
-    const temp = `${this.file}.tmp`;
-    fs.writeFileSync(temp, `${JSON.stringify({ activeId: this.activeId, slotsVersion: SLOTS_VERSION, accounts: this.accounts }, null, 2)}\n`, { mode: OWNER_ONLY });
-    fs.renameSync(temp, this.file);
+    writeFileAtomic(this.file, `${JSON.stringify({ activeId: this.activeId, slotsVersion: SLOTS_VERSION, accounts: this.accounts }, null, 2)}\n`, { mode: OWNER_ONLY });
   }
 
   /** @param {string|null|undefined} id */

@@ -46,6 +46,7 @@ import {
 } from '../../constants/rojo.js';
 import { DATA_LOGS_ROJO_SYNC_FILE } from '../../constants/data.js';
 import { gitBranch, readLocal, revealOnThisPc, syncLogLines } from './details.js';
+import { writeFileAtomic } from '../../core/files.js';
 
 /**
  * @typedef {import('./adapters.js').RojoProcesses} RojoProcesses
@@ -161,8 +162,7 @@ export function createFeature(ctx) {
     if (text === lastSaved) return;
     try {
       fs.mkdirSync(dataDir, { recursive: true });
-      fs.writeFileSync(`${leasesFile}.tmp`, text, 'utf8');
-      fs.renameSync(`${leasesFile}.tmp`, leasesFile);
+      writeFileAtomic(leasesFile, text);
       lastSaved = text;
     } catch (e) {
       activity.event({ type: 'rojo', message: `could not save the Rojo leases to ${leasesFile}: ${e instanceof Error ? e.message : e}` });

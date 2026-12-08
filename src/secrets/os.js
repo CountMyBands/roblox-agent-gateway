@@ -23,6 +23,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { SecretsUnavailable } from './errors.js';
+import { writeFileAtomic } from '../core/files.js';
 
 /**
  * Electron's safeStorage, or anything shaped like it.
@@ -66,10 +67,7 @@ export class OsKeychainStore {
 
   /** @param {Saved} data */
   #write(data) {
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const temp = `${this.file}.tmp`;
-    fs.writeFileSync(temp, `${JSON.stringify(data, null, 2)}\n`, { mode: OWNER_ONLY });
-    fs.renameSync(temp, this.file);
+    writeFileAtomic(this.file, `${JSON.stringify(data, null, 2)}\n`, { mode: OWNER_ONLY });
   }
 
   /** @param {string} name */

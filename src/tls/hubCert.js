@@ -26,6 +26,7 @@ import {
   NETWORK_HUB_CERT_COMMON_NAME, NETWORK_HUB_CERT_CURVE, NETWORK_HUB_CERT_FILE, NETWORK_HUB_CERT_KEY_SECRET_NAME, NETWORK_HUB_CERT_NOT_AFTER,
   NETWORK_HUB_TLS_CONNECT_TIMEOUT_MS, NETWORK_HUB_TLS_MIN_VERSION,
 } from '../constants/network.js';
+import { writeFileAtomic } from '../core/files.js';
 
 /**
  * @typedef {{cert: string, key: string, pin: string}} HubCert  PEM certificate, PEM private key (pkcs8), the pin (sha256 hex)
@@ -187,8 +188,7 @@ export function createHubCert({ dataDir, secrets = null, activity = null, now = 
     // The key first, then the file: a file without its key is never left behind.
     await store.set(NETWORK_HUB_CERT_KEY_SECRET_NAME, made.key);
     fs.mkdirSync(dataDir, { recursive: true });
-    fs.writeFileSync(`${file}.tmp`, made.cert, 'utf8');
-    fs.renameSync(`${file}.tmp`, file);
+    writeFileAtomic(file, made.cert);
     say(cert || key
       ? `made a new certificate for encrypted LAN sync (the old ${cert ? 'key' : 'certificate'} was missing or did not match): machines paired by code must be paired again to sync over the LAN`
       : 'made the certificate for encrypted LAN sync; machines paired by code get its pin when they pair or next connect');

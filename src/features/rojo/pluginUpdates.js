@@ -39,6 +39,7 @@ import {
   ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS, ROJO_GATEWAY_PLUGIN_RESTART_QUIET_SECONDS, ROJO_GATEWAY_PLUGIN_RESTART_SKIPS_SYNCS, ROJO_GATEWAY_PLUGIN_RESTART_TEXT,
   ROJO_GATEWAY_PLUGIN_SWAP, ROJO_GATEWAY_PLUGIN_UPDATES_FILE, ROJO_GATEWAY_PLUGIN_VERSION,
 } from '../../constants/rojo.js';
+import { writeFileAtomic } from '../../core/files.js';
 
 const SECOND = 1000;
 const SCHEMA_VERSION = 1; // not-a-rule: this file's own format
@@ -108,8 +109,7 @@ export function createPluginUpdates(o) {
     try {
       fs.mkdirSync(dataDir, { recursive: true });
       const text = `${JSON.stringify({ schemaVersion: SCHEMA_VERSION, machines: Object.fromEntries(machines) }, null, 2)}\n`;
-      fs.writeFileSync(`${file}.tmp`, text, 'utf8');
-      fs.renameSync(`${file}.tmp`, file);
+      writeFileAtomic(file, text);
     } catch (e) {
       activity.event({ type: 'rojo', message: `could not save ${ROJO_GATEWAY_PLUGIN_UPDATES_FILE}: ${e instanceof Error ? e.message : e}` });
     }

@@ -58,6 +58,7 @@ function forgetInstalls(v, map) {
   return { ...v, machines: Object.fromEntries(Object.entries(v.machines).filter(([m]) => !gone.has(m))) };
 }
 import { fill } from '../core/text.js';
+import { writeFileAtomic } from '../core/files.js';
 
 const RULES_FILE = 'rules.json'; // rules/store.js
 const RULES_HISTORY_FILE = 'rules-history.jsonl'; // rules/store.js
@@ -141,9 +142,7 @@ const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 /** Writes a file whole (temp file, then rename), keeping its indentation. @param {string} file @param {string} text */
 function writeWhole(file, text) {
-  const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, text, 'utf8');
-  fs.renameSync(tmp, file);
+  writeFileAtomic(file, text);
 }
 
 /** JSON text in the indentation the file had: two spaces when its second character is a line break. @param {string} before @param {*} data */

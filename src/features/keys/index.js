@@ -24,6 +24,7 @@ import { ACCOUNTS_KEYS_USES, ACCOUNTS_KEY_USE_LABELS, KEYS_CHECK_TIMEOUT_MS, KEY
 import { TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_SCOPE } from '../../constants/testCopies.js';
 import { UPLOADS_ALT_KEY_GRANT_SCOPE } from '../../constants/uploads.js';
 import { fill } from '../../core/text.js';
+import { writeFileAtomic } from '../../core/files.js';
 
 const CHECKS_FILE = 'keys.json'; // not-a-rule: file name
 const OWNER_ONLY = 0o600; // not-a-rule: POSIX file mode (owner read/write)
@@ -161,9 +162,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
   } catch { checks = {}; }
   const saveChecks = () => {
     fs.mkdirSync(dataDir, { recursive: true });
-    const temp = `${file}.tmp`;
-    fs.writeFileSync(temp, `${JSON.stringify({ checks, holds, studio: [...studioSlots], defaults: [...defaulted] }, null, 2)}\n`, { mode: OWNER_ONLY });
-    fs.renameSync(temp, file);
+    writeFileAtomic(file, `${JSON.stringify({ checks, holds, studio: [...studioSlots], defaults: [...defaulted] }, null, 2)}\n`, { mode: OWNER_ONLY });
   };
   // The user (2026-12-06): no auto-grant switch; grants always happen on approval (the stored switch goes).
   if (dropOptions || newDefaults) saveChecks();

@@ -30,6 +30,7 @@ import {
   ROJO_PICKER_PROJECT_FOLDERS, ROJO_PICKER_RECENT_FILE, ROJO_PICKER_RECENT_MAX, ROJO_PICKER_SCAN_DEPTH, ROJO_PICKER_SCAN_MAX,
   ROJO_PICKER_SCAN_MAX_FOLDERS, ROJO_PICKER_SKIP_FOLDERS, ROJO_REMOTE_CALL_TIMEOUT_MS, ROJO_REMOTE_PATH,
 } from '../../constants/rojo.js';
+import { writeFileAtomic } from '../../core/files.js';
 
 /** A Rojo project file's name. */
 export const PROJECT_FILE_NAME = /\.project\.jsonc?$/i;
@@ -198,8 +199,7 @@ export function createPicker({ hub, host, projects, activity, run, dataDir, fold
     all[machine] = [{ projectPath: project.projectPath, name: project.name, at: now() }, ...list].slice(0, ROJO_PICKER_RECENT_MAX);
     try {
       fs.mkdirSync(dataDir, { recursive: true });
-      fs.writeFileSync(`${recentFile}.tmp`, `${JSON.stringify({ schemaVersion: 1, machines: all }, null, 2)}\n`, 'utf8');
-      fs.renameSync(`${recentFile}.tmp`, recentFile);
+      writeFileAtomic(recentFile, `${JSON.stringify({ schemaVersion: 1, machines: all }, null, 2)}\n`);
     } catch (e) {
       activity.event({ type: 'rojo', machine, message: `could not remember the project in ${recentFile}: ${e instanceof Error ? e.message : e}` });
     }

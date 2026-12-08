@@ -25,6 +25,7 @@ import {
   SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND, SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND_TEXT, SIGN_IN_STUDIO_MCP_TURN_ON_PER_HOUR, SIGN_IN_STUDIO_MCP_TURN_ON_TEXT,
   SIGN_IN_STUDIO_MCP_WORKING_WINS,
 } from '../../constants/signIn.js';
+import { writeFileAtomic } from '../../core/files.js';
 
 /**
  * @typedef {import('../../core/activity.js').Activity} Activity
@@ -153,9 +154,7 @@ export class StudioMcpWatch {
   #save() {
     if (!this.file) return;
     try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      fs.writeFileSync(`${this.file}.tmp`, `${JSON.stringify({ machines: this.saved }, null, 2)}\n`, 'utf8');
-      fs.renameSync(`${this.file}.tmp`, this.file);
+      writeFileAtomic(this.file, `${JSON.stringify({ machines: this.saved }, null, 2)}\n`);
     } catch { /* the next change saves again */ }
   }
 

@@ -20,6 +20,7 @@ import { textResult } from '../../core/text.js';
 import { SETUP_FILE, SETUP_HIDE_ON_EXISTING_INSTALL } from '../../constants/app.js';
 import { MACHINES_REMOVE } from '../../constants/machines.js';
 import { ACCOUNTS_KEYS_USES, KEYS_AGENTS_MAY_ADD } from '../../constants/accounts.js';
+import { writeFileAtomic } from '../../core/files.js';
 
 /**
  * @typedef {{id: string, title: string, done: boolean, optional: boolean, line: string, where: string|null,
@@ -56,9 +57,7 @@ export function createFeature(ctx) {
   function store() {
     if (!file || !saved) return;
     try {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(`${file}.tmp`, JSON.stringify(saved, null, 2));
-      fs.renameSync(`${file}.tmp`, file);
+      writeFileAtomic(file, JSON.stringify(saved, null, 2));
     } catch { /* the card comes back next start; nothing else depends on it */ }
   }
   /** @param {() => *[]|undefined} fn */

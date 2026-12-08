@@ -16,6 +16,7 @@ import {
   MACHINES_ADD_NAME_MAX_CHARS, MACHINES_ADD_UNIQUE_NAMES_TEXT, MACHINES_ID_TAKEN_TEXT, MACHINES_ID_UNIQUE, MACHINES_NAME_PATTERN, MACHINES_REMOVE_BUSY_TEXT,
   MACHINES_REMOVE_NOT_HUB_TEXT, MACHINES_RENAME_AT_START,
 } from '../constants/machines.js';
+import { writeFileAtomic } from '../core/files.js';
 
 /**
  * @typedef {import('./backend.js').Machine} Machine
@@ -133,10 +134,7 @@ export function createMachineRegistry({ router, rules, activity, cacheDir, clien
     try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { if (/** @type {*} */ (e)?.code !== 'ENOENT') throw e; }
     if (Array.isArray(data)) data.push(machine);
     else (data.machines ??= []).push(machine);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8');
-    fs.renameSync(tmp, file);
+    writeFileAtomic(file, JSON.stringify(data, null, 2) + '\n');
     return true;
   }
 
@@ -173,9 +171,7 @@ export function createMachineRegistry({ router, rules, activity, cacheDir, clien
     const kept = list.filter((/** @type {*} */ m) => m?.id !== id);
     if (kept.length === list.length) return false;
     if (Array.isArray(data)) data = kept; else data.machines = kept;
-    const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8');
-    fs.renameSync(tmp, file);
+    writeFileAtomic(file, JSON.stringify(data, null, 2) + '\n');
     return true;
   }
 

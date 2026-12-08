@@ -12,6 +12,7 @@ import {
   UPLOADS_APPROVAL_EDITABLE_FIELDS_ONLY, UPLOADS_BLOCKED_NEVER_APPROVE, UPLOADS_CANCEL_PENDING_ONLY, UPLOADS_HISTORY_MAX_ITEMS,
   UPLOADS_LEDGER_MAX_ENTRIES, UPLOADS_RESTART_FAIL_IN_FLIGHT, UPLOADS_RESTART_FAIL_IN_FLIGHT_TEXT,
 } from '../../constants/uploads.js';
+import { writeFileAtomic } from '../../core/files.js';
 
 /**
  * @typedef {'pending'|'approved'|'running'|'completed'|'failed'|'denied'|'expired'|'cancelled'} RequestState
@@ -81,9 +82,7 @@ export class RequestQueue extends EventEmitter {
 
   save() {
     const items = this.items.slice(-this.maxHistory);
-    const temp = `${this.file}.tmp`;
-    fs.writeFileSync(temp, JSON.stringify({ nextId: this.nextId, items }, null, 2));
-    fs.renameSync(temp, this.file);
+    writeFileAtomic(this.file, JSON.stringify({ nextId: this.nextId, items }, null, 2));
   }
 
   /** @param {*} id @returns {UploadRequest|null} */

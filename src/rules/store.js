@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { constant } from '../constants/index.js';
+import { writeFileAtomic } from '../core/files.js';
 
 export const SCHEMA_VERSION = 8;
 
@@ -109,9 +110,7 @@ export class RuleStore {
 
   /** @param {RulesFile} f */
   #write(f) {
-    const tmp = `${this.file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(f, null, 2) + '\n', 'utf8');
-    fs.renameSync(tmp, this.file);
+    writeFileAtomic(this.file, JSON.stringify(f, null, 2) + '\n');
   }
 
   /**
