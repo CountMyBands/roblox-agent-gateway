@@ -1102,7 +1102,7 @@ export async function mount(ctx) {
     return h('div', { class: 'set-row' },
       h('div', { class: 'set-txt' },
         h('div', { class: 'set-name' }, 'Remove this machine'),
-        h('div', { class: 'set-desc' }, m.reach === 'device' ? 'Its app is unpaired. Nothing on the machine changes.' : 'The gateway stops reaching it. Nothing on the machine changes.'),
+        h('div', { class: 'set-desc' }, m.reach === 'device' ? 'Its app is unpaired and its settings here are deleted. Nothing on the machine changes.' : 'The gateway stops reaching it and deletes its settings here. Nothing on the machine changes.'),
         errLine(`remove|${m.id}`)),
       h('div', { class: 'set-ctl' }, asking
         ? h('span', { class: 'set-ask' }, `Remove ${m.name}?`,
