@@ -36,7 +36,7 @@ test('opens a file in the background, answers connected, and a second call never
   assert.match(first.target_studio_id, /^win:/);
   assert.equal(s.hosts.get('win').launches.length, 1);
   assert.equal(s.hosts.get('win').launches[0].background, true, 'STUDIO_LAUNCH_IN_BACKGROUND');
-  const again = await s.open({ machine: 'win', file: 'c:/games/harbor.rbxl'.replace(/\//g, '\\') });
+  const again = await s.open({ machine: 'win', file: 'c:/games/hollow.rbxl'.replace(/\//g, '\\') });
   assert.equal(again.status, 'connected');
   assert.equal(again.target_studio_id, first.target_studio_id);
   assert.equal(s.hosts.get('win').launches.length, 1, 'never a second window');
