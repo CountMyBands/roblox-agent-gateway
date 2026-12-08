@@ -24,6 +24,14 @@ local Assets = {
 		-- Uploaded through the gateway (request 899). PluginButton stays Rojo's mark, for the panel's Rojo rows.
 		GatewayButton = "rbxassetid://81197264247255",
 		GatewayButtonWarning = "rbxassetid://140382742120027",
+		-- The panel's facts, each with the dashboard's icon for it (white lines, tinted grey where drawn): the game a
+		-- project card is for, a Studio window, a machine, an address. Uploaded through the gateway (request 989).
+		Facts = {
+			Game = "rbxassetid://71783894237150",
+			Window = "rbxassetid://81505237242618",
+			Machine = "rbxassetid://88943693743958",
+			Address = "rbxassetid://90797667880386",
+		},
 		Icons = {
 			Close = "rbxassetid://6012985953",
 			Back = "rbxassetid://6017213752",

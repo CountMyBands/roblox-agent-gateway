@@ -311,13 +311,16 @@ function ProjectsPage:render()
 			-- Syncing: only this project's card, Disconnect inside it. The rest come back after Disconnect.
 			card("Active", {
 				title = if active then active.name or active.id else "Rojo",
+				titleIcon = if active then Assets.Images.Facts.Game else nil,
 				line = if active then addressOf(active, props.address) else props.address,
+				lineIcon = Assets.Images.Facts.Address,
 				lineIsCode = true,
 				buttons = { { key = "Disconnect", text = "Disconnect", style = "Danger", onClick = props.onDisconnect, tip = "Stop syncing in this window" } },
 			})
 		elseif mode == "connecting" then
 			card("Active", {
 				title = if active then active.name or active.id else "Rojo",
+				titleIcon = if active then Assets.Images.Facts.Game else nil,
 				line = "Connecting…",
 				buttons = { { key = "Cancel", text = "Cancel", style = "Bordered", onClick = props.onDisconnect } },
 			})
@@ -335,6 +338,7 @@ function ProjectsPage:render()
 			end
 			card("Active", {
 				title = if active then active.name or active.id else "Rojo",
+				titleIcon = if active then Assets.Images.Facts.Game else nil,
 				line = plainError(props.errorMessage, active),
 				lineColor = theme.Button.Danger.Enabled.TextColor,
 				-- What failed is read whole: it wraps, and the buttons go under it.
@@ -346,10 +350,13 @@ function ProjectsPage:render()
 			-- Not syncing: this place's projects, each with a Connect button inside.
 			for _, project in list do
 				local line, tip, buttons, dim = style.machine(project.hostLabel or project.machine), nil, nil, false
+				-- The line's icon: the machine Rojo runs on, or a window when it names one; none for a reason.
+				local lineIcon = Assets.Images.Facts.Machine
 				-- The Move here question is read whole: it wraps, and its buttons go under it.
 				local wrap = confirming == project
 				if confirming == project then
 					line = `Move here? It stops in {windowName(project.holder)}`
+					lineIcon = Assets.Images.Facts.Window
 					buttons = {
 						{ key = "Cancel", text = "Cancel", style = "Bordered", onClick = props.onCancelMove },
 						{
@@ -379,6 +386,7 @@ function ProjectsPage:render()
 				elseif project.action == "move" then
 					if project.holder then
 						line = `In {windowName(project.holder)}`
+						lineIcon = Assets.Images.Facts.Window
 					end
 					buttons = {
 						{
@@ -395,13 +403,16 @@ function ProjectsPage:render()
 				else
 					-- Can't sync here: dim, why in one line, no button.
 					line, tip, dim = short(project.why), project.why, true
+					lineIcon = nil
 					if line == "" then
 						line = "Can't sync here"
 					end
 				end
 				card("P_" .. project.id, {
 					title = project.name or project.id,
+					titleIcon = Assets.Images.Facts.Game,
 					line = line,
+					lineIcon = lineIcon,
 					wrap = wrap,
 					tip = tip,
 					dim = dim,

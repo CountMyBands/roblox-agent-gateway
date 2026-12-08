@@ -4,6 +4,7 @@
 // /api/uploads' `you` (a device without devices.canApprove sees it view-only).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { mockMachine, startGateway } from './helpers.mjs';
 
 // The dashboard modules expect a browser; the model functions need none of it.
@@ -97,9 +98,25 @@ test("the detail shows v2's flag text: severity, category, image label, then the
   assert.deepEqual(U.concernsOf({ ...r, review: { state: 'running' } }, 1), [], 'nothing while it runs');
 });
 
+test('some went up on their own (the user 2026-12-08: "why does it say upload 3 images when theres only one"): the head leads with what waits, All counts every image, the chips add up', () => {
+  const r = { ...request({ partial: { at: '2026-12-05T10:00:00.000Z', byIndex: { 0: { index: 0, ok: true, id: '555' }, 3: { index: 3, ok: true, id: '556' } } } }), type: 'Images' };
+  const c = U.countsOf(r);
+  assert.equal(U.leadTitle(r, c), '2 images waiting', 'not "Upload 4 images"');
+  assert.deepEqual([c.count, c.waiting, c.flaggedAll, c.clearAll], [4, 2, 2, 2], 'All 4 = Flagged 2 + Clear 2; Waiting 2');
+  assert.deepEqual(U.doneRows(r).map((x) => [x.i, x.done]), [[0, 'Uploaded'], [3, 'Uploaded']], 'shown in All, done, in grey');
+  const one = { ...r, partial: { at: r.partial.at, byIndex: { 0: { index: 0, ok: true, id: '555' }, 2: { index: 2, ok: false, error: 'x' }, 3: { index: 3, ok: true, id: '556' } } } };
+  assert.equal(U.leadTitle(one), '1 image waiting');
+  assert.equal(U.leadTitle(request()), 'Upload 4 images', 'nothing done yet: its own title');
+  assert.equal(U.nounOf({ type: 'Meshes' }, 1), 'mesh');
+  const src = fs.readFileSync(new URL('../dashboard/views/uploads.js', import.meta.url), 'utf-8');
+  assert.match(src, /h\('h2', null, leadTitle\(request, c\)\)/, 'the head');
+  assert.match(src, /\[gameOf\(r\), leadTitle\(r, c\)\]/, 'the list row');
+  assert.match(src, /\['all', `All \(\$\{c\.count\}\)`\], \['waiting', `Waiting \(\$\{c\.waiting\}\)`\]/, 'the chips');
+});
+
 test('counts: flagged = caution or violation; screened-out and staged images leave the grid', () => {
   const r = request();
-  assert.deepEqual(U.countsOf(r), { total: 4, waiting: 4, flagged: 2, clear: 2, leftOut: 0, staged: 0, decided: 0, uploaded: 0, screening: false });
+  assert.deepEqual(U.countsOf(r), { total: 4, waiting: 4, flagged: 2, clear: 2, count: 4, done: 0, flaggedAll: 2, clearAll: 2, leftOut: 0, staged: 0, decided: 0, uploaded: 0, screening: false });
   const partial = request({ screenedOut: [{ index: 2, label: 'icon_2.png', reason: 'gore' }] });
   const staged = new Map([[0, 'approve']]);
   assert.deepEqual(U.waitingRows(partial, staged).map((x) => x.i), [1, 3], 'only what still waits is shown');
