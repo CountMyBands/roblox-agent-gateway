@@ -11,12 +11,12 @@ v3 replaced v2 in one cut-over commit; the rollback point is the tag `v2-final`.
    - **Open Roblox Studio** and turn on *Studio as MCP server* in Studio's Assistant settings. The gateway's Studio plugin installs itself.
    - **Connect an agent:** Connect (bottom left) gives the one command for Claude Code, Codex, Cursor and others. Agents reach `http://127.0.0.1:4747/mcp`.
    - **Pick where playtests run:** Settings › a machine › *Playtests here*. Only a person can turn it on.
-   - **Add a Rojo project:** Projects › Add project, a folder with a `default.project.json`. On a Mac, install [Rojo](https://rojo.space) yourself; Windows bundles it.
+   - **Add a Rojo project:** Projects › Add project, a folder with a `default.project.json`. The app brings its own [Rojo](https://rojo.space) on Windows and Mac, so there is nothing to install.
    - **Add an Open Cloud key** for uploads: Keys › Add key, made at create.roblox.com › Credentials. Agents' uploads wait in Uploads for you to approve.
    - **Add another machine:** Add a machine › Code (install the app there and enter the code), or › SSH (`user@host`, which the hub already reaches with an SSH key).
 3. **An agent can do the setup too:** `gateway_setup` lists what's left and how. `add_machine` adds a machine over SSH, `rojo_project` adds projects, and `remove_machine` removes one. Pairing codes and keys are secrets, so a person enters those.
 
-**Remove a machine:** Settings › the machine › Remove. **Leave:** quit from the tray, then uninstall. The data folder (`agent-gateway-v3` in `%APPDATA%` or `~/Library/Application Support`) and `RobloxAgentGateway.rbxmx` in Studio's Plugins folder stay until you delete them.
+**Remove a machine:** Settings › the machine › Remove. **Leave:** uninstall (on Windows it quits the app first), or quit from the tray and delete the app. The data folder (`agent-gateway-v3` in `%APPDATA%` or `~/Library/Application Support`) and `RobloxAgentGateway.rbxmx` in Studio's Plugins folder stay until you delete them.
 
 ## Rules
 

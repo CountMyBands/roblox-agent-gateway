@@ -1241,6 +1241,26 @@ export const ROJO_REMOTE_HOST_OS = Object.freeze(['mac']);
 export const ROJO_REMOTE_COMMAND = 'rojo';
 
 /**
+ * Where a remote host's gateway app may be, when no ROJO_REMOTE_COMMAND is on its PATH: these folders, then wherever Spotlight finds the app (APP_ID).
+ *
+ * Why: The Mac app carries Rojo (ROJO_REMOTE_BUNDLED_ROJO), so a Mac that hosts projects needs nothing installed; a Rojo on PATH still wins so a project's Rokit, Aftman or Foreman pin is kept.
+ * v2: none
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: rojo_project, rojo_connect
+ */
+export const ROJO_REMOTE_APP_FOLDERS = Object.freeze(['/Applications', '~/Applications']);
+
+/**
+ * The bundled Rojo's path inside the Mac app (package.json build.mac.extraResources: bin/rojo → Contents/Resources/rojo).
+ *
+ * Why: The fallback ROJO_REMOTE_APP_FOLDERS runs.
+ * v2: none
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: rojo_project, rojo_connect
+ */
+export const ROJO_REMOTE_BUNDLED_ROJO = 'Contents/Resources/rojo/rojo';
+
+/**
  * Folders put before PATH on a remote host.
  *
  * Why: A command over SSH runs without the login shell's PATH, so the usual homes of Rojo and its toolchain managers are added.

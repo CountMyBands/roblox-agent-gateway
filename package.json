@@ -84,6 +84,15 @@
       ],
       "icon": "app/assets/icon-1024.png",
       "category": "public.app-category.developer-tools",
+      "extraResources": [
+        {
+          "from": "bin/rojo",
+          "to": "rojo",
+          "filter": [
+            "rojo"
+          ]
+        }
+      ],
       "extraFiles": [
         {
           "from": "bin/mac-tools",

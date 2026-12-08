@@ -36,6 +36,7 @@ import { DATA_FOLDER_NAME } from "../src/constants/data.js";
 import { UPDATES_KEEP_VERSIONS, UPDATES_REPO } from "../src/constants/app.js";
 import { PLATFORMS, SHIPPABLE_PATHS, highestTagVersion, macBuilder, missingPlatforms, nextVersion, planRelease, pruneList, sshFor, summaryLine, tagVersion, zipName } from "./release-lib.mjs";
 import { sha256File, writeManifest } from "./release-manifest.mjs";
+import { fetchRojo } from "./fetch-rojo.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const argv = process.argv.slice(2);
@@ -196,8 +197,8 @@ async function buildWindows() {
     await run("npx install-electron", [], { cwd: src, prefix: p, shell: true })
       .catch(() => run("npx install-electron", [], { cwd: src, prefix: p, shell: true, env: cleanEnv({ ELECTRON_MIRROR: "https://npmmirror.com/mirrors/electron/" }) }));
   }
-  // The bundled Rojo is only for the hub (npm run prepare:rojo); apps on devices do not serve projects.
-  fs.mkdirSync(path.join(src, "bin", "rojo"), { recursive: true });
+  // Stock Rojo, pinned (scripts/fetch-rojo.mjs): someone whose hub is installed from a release needs no Rojo of their own.
+  await fetchRojo({ platform: "windows-x86_64", out: path.join(src, "bin", "rojo"), cache: path.join(WORK, "rojo"), log: (l) => console.log(`${p} ${l}`) });
   const flags = [`-c.extraMetadata.version=${V}`, `-c.extraMetadata.buildCommit=${sha}`, "-c.extraMetadata.buildDirty=false", "-c.electronDist=node_modules/electron/dist"];
   await run(`npx electron-builder --win dir --x64 --publish never ${flags.map((f) => `"${f}"`).join(" ")}`, [], { cwd: src, prefix: p, shell: true });
   const unpacked = path.join(src, "dist", "win-unpacked");

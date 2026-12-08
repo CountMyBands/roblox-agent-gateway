@@ -18,7 +18,10 @@
 import path from 'node:path';
 import { MARK, extractResult, shQuote, sshVia } from '../../machines/hosts/common.js';
 import { decodeMsgpack } from './adapters.js';
-import { ROJO_REMOTE_CALL_TIMEOUT_MS, ROJO_REMOTE_COMMAND, ROJO_REMOTE_LOGS_FOLDER, ROJO_REMOTE_PATH } from '../../constants/rojo.js';
+import {
+  ROJO_REMOTE_APP_FOLDERS, ROJO_REMOTE_BUNDLED_ROJO, ROJO_REMOTE_CALL_TIMEOUT_MS, ROJO_REMOTE_COMMAND, ROJO_REMOTE_LOGS_FOLDER, ROJO_REMOTE_PATH,
+} from '../../constants/rojo.js';
+import { APP_ID, APP_PRODUCT_NAME } from '../../constants/app.js';
 
 /**
  * @typedef {import('./adapters.js').RojoProcesses} RojoProcesses
@@ -57,6 +60,21 @@ export function checkRemotePath(file) {
   return path.posix.normalize(f);
 }
 
+/** A folder in sh: '~/x' as "$HOME"/'x', anything else quoted whole. @param {string} folder */
+const shFolder = (folder) => (folder.startsWith('~/') ? `"$HOME"/${shQuote(folder.slice(2))}` : shQuote(folder));
+const APP_BUNDLE = `${APP_PRODUCT_NAME}.app`;
+
+/**
+ * Sets R to the Rojo to run: ROJO_REMOTE_COMMAND when it is on PATH (a
+ * project's Rokit pin wins), else the gateway app's own (ROJO_REMOTE_APP_FOLDERS,
+ * then Spotlight by APP_ID), else ROJO_REMOTE_COMMAND so the log says
+ * "command not found". Run after PATH is set. Exported for tests.
+ */
+export const pickRojo = [
+  `R=${shQuote(ROJO_REMOTE_COMMAND)}`,
+  `if ! command -v "$R" >/dev/null 2>&1; then a=$({ printf '%s\\n' ${ROJO_REMOTE_APP_FOLDERS.map((f) => `${shFolder(f)}/${shQuote(APP_BUNDLE)}`).join(' ')}; mdfind ${shQuote(`kMDItemCFBundleIdentifier == '${APP_ID}'`)} 2>/dev/null; } | while IFS= read -r b; do if [ -x "$b"/${shQuote(ROJO_REMOTE_BUNDLED_ROJO)} ]; then printf '%s' "$b"/${shQuote(ROJO_REMOTE_BUNDLED_ROJO)}; break; fi; done); if [ -n "$a" ]; then R="$a"; fi; fi`,
+].join('; ');
+
 /** The scripts, exported for tests and for people reading Activity. */
 export const scripts = {
   /** @param {string} file */
@@ -70,7 +88,8 @@ export const scripts = {
     `if [ ! -f ${shQuote(checkRemotePath(file))} ]; then ${answer({ error: '\\"the project file is gone\\"' })}; exit 0; fi`,
     `cd ${shQuote(checkRemotePath(folder))} || exit 1`,
     `PATH="${ROJO_REMOTE_PATH}:$PATH"; export PATH`,
-    `nohup ${ROJO_REMOTE_COMMAND} serve ${shQuote(checkRemotePath(file))} --address ${shQuote(address)} --port ${int(port)} >> "$d"/${shQuote(log)} 2>&1 < /dev/null &`,
+    pickRojo,
+    `nohup "$R" serve ${shQuote(checkRemotePath(file))} --address ${shQuote(address)} --port ${int(port)} >> "$d"/${shQuote(log)} 2>&1 < /dev/null &`,
     answer({ pid: '$!' }),
   ].join('; '),
   /** @param {{pid: number|null, port: number, log: string}} o */
