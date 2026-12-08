@@ -42,7 +42,7 @@ import { createDoorwayWatchdog } from './doorwayWatchdog.js';
 import { createStallWatch } from './stallWatch.js';
 import { trayStatus } from '../src/core/tray.js';
 import { pinnedFetch } from '../src/devices/hubTls.js';
-import { hubBase, pairedOrigin } from '../src/devices/routes.js';
+import { hubBase } from '../src/devices/routes.js';
 import { normalPin } from '../src/tls/hubCert.js';
 import {
   APP_DESKTOP_LOG_FILE, APP_DESKTOP_LOG_KEEP, APP_DESKTOP_LOG_MAX_MB, APP_ERROR_ACTIVITY_CHARS, APP_ERRORS_QUEUED_MAX, APP_ERRORS_TO_ACTIVITY, APP_ERRORS_TO_ACTIVITY_PER_MINUTE, APP_FIRST_RUN_SEED_CONFIG, APP_GPU, APP_ID, APP_LAUNCH_AT_LOGIN_HIDDEN, APP_LAUNCH_AT_LOGIN_PACKAGED_ONLY,
@@ -58,7 +58,7 @@ import { portCensus } from './portCensus.js';
 import { SECRETS_STORE } from '../src/constants/accounts.js';
 import {
   DEVICES_APP_FIRST_START_PAIRS, DEVICES_APP_HUB_PROBE_TIMEOUT_MS, DEVICES_APP_NEVER_HUB_WHEN_PAIRED, DEVICES_APP_PAIRING_LOCKED_RETRY_MS, DEVICES_APP_PAIRING_LOCKED_TEXT,
-  DEVICES_APP_PAIRING_WINDOW_HEIGHT, DEVICES_APP_PAIRING_WINDOW_WIDTH, DEVICES_PAIR_CODE_DIGITS, DEVICES_APP_RELOAD_AFTER_FAIL_MS, DEVICES_APP_REPICK_MS, DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED, DEVICES_APP_WAIT_FOR_LINK_MS,
+  DEVICES_APP_PAIRING_WINDOW_HEIGHT, DEVICES_APP_PAIRING_WINDOW_WIDTH, DEVICES_PAIR_CODE_DIGITS, DEVICES_APP_RELOAD_AFTER_FAIL_MS, DEVICES_APP_REPICK_MS, DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED,
   DEVICES_APP_UNPAIR, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL, DEVICES_UPDATES_CHECK_ON_RECONNECT, DEVICES_UPDATES_CHECK_WHEN_HUB_ASKS_MS, DEVICES_UPDATES_PROTOCOL_REFUSAL_CHECK_GAP_MS,
 } from '../src/constants/devices.js';
 import { MACHINES_SSH_REMOTE_MAC } from '../src/constants/machines.js';
@@ -251,8 +251,6 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   let pairingPrefill = { hub: '', error: null };
   /** @type {((paired: boolean) => void)|null} */ let pairingDone = null;
   /** @type {{state: string, route?: string, reason?: string, machine?: string, origin?: string}} */ let link = { state: 'starting' };
-  /** @type {Set<() => void>} waiting for the link's first try over its routes (waitForLink) */
-  const linkWaiters = new Set();
   // The tray's last answer
   let approvalsWaiting = 0;
   /** @type {{machine: string, label?: string, fix?: string}[]} */ let signedOut = [];
@@ -548,8 +546,22 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     return false;
   }
 
-  /** The window's page while the pairing can't be read: the message only, from this app (there is no hub address to load). */
-  const lockedPage = () => `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><meta charset="utf-8"><title>${APP_PRODUCT_NAME}</title><body style="margin:0;display:grid;place-items:center;height:100vh;background:${WINDOW_BACKGROUND};color:#e8e8ea;font:15px/1.5 -apple-system,Segoe UI,sans-serif"><div style="max-width:420px;padding:24px;text-align:center"><img src="data:image/svg+xml;base64,${lockedIcon()}" width="56" height="56" alt=""><p>${DEVICES_APP_PAIRING_LOCKED_TEXT}</p></div>`)}`;
+  /** @param {string} s */
+  const htmlText = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c);
+  /**
+   * A page from this app itself, when there is no hub address to load: the app's icon, one line, and a grey second line.
+   * @param {string} text @param {string} [sub]
+   */
+  const messagePage = (text, sub = '') => `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><meta charset="utf-8"><title>${APP_PRODUCT_NAME}</title><body style="margin:0;display:grid;place-items:center;height:100vh;background:${WINDOW_BACKGROUND};color:#e8e8ea;font:15px/1.5 -apple-system,Segoe UI,sans-serif"><div style="max-width:420px;padding:24px;text-align:center"><img src="data:image/svg+xml;base64,${lockedIcon()}" width="56" height="56" alt=""><p>${htmlText(text)}</p>${sub ? `<p style="color:#8b8c90;font-size:13px">${htmlText(sub)}</p>` : ''}</div>`)}`;
+  /** The window's page while the pairing can't be read. */
+  const lockedPage = () => messagePage(DEVICES_APP_PAIRING_LOCKED_TEXT);
+  /** The window's page until the device link is up (C12): what the link is doing now, in plain words, from its own state. */
+  const linkPage = () => {
+    if (link.state === 'refused') return messagePage('The hub refused this machine.', String(link.reason ?? ''));
+    if (link.state === 'disconnected') return messagePage("Can't reach the hub.", String(link.reason ?? ''));
+    if (link.state === 'unpaired') return messagePage('Not paired with a hub yet.');
+    return messagePage('Connecting to the hub…', link.route ? `Trying ${link.route === 'tailscale' ? 'Tailscale' : link.route === 'lan' ? 'the LAN' : link.route}` : '');
+  };
   function lockedIcon() {
     try { return fs.readFileSync(assetPath('icon.svg')).toString('base64'); } catch { return ''; }
   }
@@ -701,10 +713,14 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
         const back = next.state === 'connected' && link.state !== 'connected' && linkWasUp;
         if (next.state === 'connected') linkWasUp = true;
         link = next;
-        // The link's first try is over (it connected, or no route answered): the window can open (waitForLink).
-        if (['connected', 'disconnected', 'refused'].includes(next.state)) for (const done of [...linkWaiters]) done();
+        // The window has no hub address until the link is up: it opens the dashboard on the link's route the moment the
+        // link connects, and until then shows what the link is doing (linkPage).
+        if (windowAllowed && !gatewayOrigin) {
+          const origin = linkOrigin();
+          if (origin) { log(`Device: using the hub at ${origin}.`); windowOrigin = gatewayOrigin = origin; }
+          if (changed && mainWindow && !mainWindow.isDestroyed()) void freshUrl().then((url) => mainWindow?.loadURL(url));
         // The link moved to another route: the window follows it while nobody is using it (followLink).
-        if (next.state === 'connected' && next.origin && gatewayOrigin && next.origin !== gatewayOrigin) followLink();
+        } else if (next.state === 'connected' && next.origin && gatewayOrigin && next.origin !== gatewayOrigin) followLink();
         if (changed) buildTrayMenu();
         if (refusedForProtocol(next)) checkForUpdateNow();
         if (back) checkAfterReconnect();
@@ -730,7 +746,8 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       if (!(await askForPairing())) return;
     }
     pinWindowToHub();
-    windowOrigin = gatewayOrigin = await waitForLink();
+    // The hub's address is the link's route, once it is up; until then the window shows the link's state (linkPage).
+    windowOrigin = gatewayOrigin = linkOrigin();
     windowAllowed = true;
     // A window left open by the wait for the keychain moves to the hub's dashboard; a tray from it stays.
     if (mainWindow && !mainWindow.isDestroyed()) void freshUrl().then((url) => mainWindow.loadURL(url));
@@ -804,23 +821,6 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
 
   /** The hub's origin on the route the device link is on now, or null while it is not connected (src/devices/routes.js). */
   const linkOrigin = () => (link.state === 'connected' ? link.origin ?? device?.client?.hubOrigin?.() ?? null : null);
-
-  /**
-   * The window's hub address at start: the route the device link connected through. Waits for the link's first try over
-   * its routes, at most DEVICES_APP_WAIT_FOR_LINK_MS; a link not up by then gives the paired address, and the window
-   * moves to the link's route once it is up (repickHub).
-   */
-  async function waitForLink() {
-    if (!linkOrigin() && !['disconnected', 'refused'].includes(link.state)) {
-      await new Promise((resolve) => {
-        const done = () => { linkWaiters.delete(done); resolve(undefined); };
-        linkWaiters.add(done);
-        timers.setTimeout(done, DEVICES_APP_WAIT_FOR_LINK_MS);
-      });
-    }
-    const p = await readPairing();
-    return linkOrigin() ?? (p ? pairedOrigin(p) : null);
-  }
 
   /** The window moves to the device link's route, while nobody is using it (DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED). */
   function followLink() {
@@ -1025,6 +1025,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   /** The window's address with a token read now (a device's comes from its pairing). */
   async function freshUrl() {
     if (mode === 'device' && pairingLocked) return lockedPage();
+    if (mode === 'device' && !windowOrigin) return linkPage();
     if (mode === 'device') deviceToken = (await readPairing())?.token ?? null;
     return dashboardUrl();
   }
@@ -1105,7 +1106,7 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
     const status = await readTray();
     if (!status) {
       tray.setImage(trayIcon(mode === 'device' ? 'critical' : 'off'));
-      tray.setToolTip(tooltip({ badge: null, machines: [], extra: mode === 'device' ? `cannot reach the hub at ${gatewayOrigin}` : 'starting...' }));
+      tray.setToolTip(tooltip({ badge: null, machines: [], extra: mode === 'device' ? (gatewayOrigin ? `cannot reach the hub at ${gatewayOrigin}` : deviceLine()) : 'starting...' }));
       return;
     }
     const previous = approvalsWaiting;

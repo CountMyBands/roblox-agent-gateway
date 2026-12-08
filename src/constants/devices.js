@@ -634,7 +634,7 @@ export const DEVICES_CLIENT_REFUSED_PAUSE_MS = 30_000;
 /**
  * Device app's time limit for one request to the hub (ms): its tray and its own settings.
  *
- * Why: The device app's window used to try each hub address this briefly to pick one that answers; since the window follows the device link's route (src/devices/routes.js, DEVICES_APP_WAIT_FOR_LINK_MS) it is the limit for the app's own requests to the hub.
+ * Why: The device app's window used to try each hub address this briefly to pick one that answers; since the window opens on the device link's route (src/devices/routes.js) it is the limit for the app's own requests to the hub.
  * v2: electron/main.cjs:681-701,712
  * Applies to: Devices
  * Was the fixed rule devices.app.hubProbeTimeoutMs.
@@ -650,15 +650,6 @@ export const DEVICES_APP_HUB_PROBE_TIMEOUT_MS = 2500;
  * Was the fixed rule devices.app.repickOnlyWhenUnfocused.
  */
 export const DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED = true;
-
-/**
- * How long the device window waits at start for the device link to pick its route (ms).
- *
- * Why: The window opens on the hub address the link connected through (the link is the one route picker: src/devices/routes.js), so it waits for the link's first try over the routes: the LAN gives up after DEVICES_CLIENT_CONNECT_TIMEOUT_MS away from home, then Tailscale answers. A link still not up by then opens the window on the paired address (it reloads once the link is up: DEVICES_APP_REPICK_MS).
- * Learned from: the whole-app audit's route unification (C12): the window used to probe the hub's addresses itself, up to DEVICES_APP_HUB_PROBE_TIMEOUT_MS each.
- * Applies to: Devices
- */
-export const DEVICES_APP_WAIT_FOR_LINK_MS = 15_000;
 
 /**
  * How often the device window checks that it is on the device link's route (ms).

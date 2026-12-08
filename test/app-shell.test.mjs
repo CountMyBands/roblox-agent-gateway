@@ -18,7 +18,10 @@ import { APP_ID, APP_MAIN_STALL_CHECK_MS, APP_MAIN_STALL_LOG_MS } from '../src/c
 import { createStallWatch } from '../app/stallWatch.js';
 import { APP_DESKTOP_LOG_FILE, APP_DESKTOP_LOG_KEEP, APP_DESKTOP_LOG_MAX_MB, APP_ERRORS_TO_ACTIVITY_PER_MINUTE, APP_REOPEN_WINDOW_FILE, APP_REOPEN_WINDOW_WITHIN_MS, APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE } from '../src/constants/app.js';
 import { NETWORK_GATEWAY_DRAIN_MS } from '../src/constants/network.js';
-import { DEVICES_APP_REPICK_MS, DEVICES_APP_WAIT_FOR_LINK_MS, DEVICES_CLIENT_PAIRING_SECRET_NAME } from '../src/constants/devices.js';
+import { DEVICES_APP_REPICK_MS, DEVICES_CLIENT_PAIRING_SECRET_NAME } from '../src/constants/devices.js';
+
+/** The words of a page the app draws itself (a data: URL), or '' for any other address. @param {string} url */
+const pageText = (url) => (String(url).startsWith('data:text/html') ? decodeURIComponent(String(url).slice(String(url).indexOf(',') + 1)).replace(/<[^>]*>/g, ' ') : '');
 import { makeSelfSignedCert } from '../src/tls/hubCert.js';
 import { routeOrigin } from '../src/devices/routes.js';
 
@@ -794,28 +797,30 @@ test('the device window follows the device link\'s route (src/devices/routes.js)
   const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'win32', assetsDir: '/a', version: '3.0.0-test', timers });
   shell.prepare();
   const running = shell.start();
+  await running;
   await tick(); await tick(); await tick();
-  assert.equal(e.windows.length, 0, 'no window until the link has a route');
-  assert.ok(timers.timeouts.some((t) => t.ms === DEVICES_APP_WAIT_FOR_LINK_MS), 'it waits at most DEVICES_APP_WAIT_FOR_LINK_MS');
+  const win = e.windows[0];
+  assert.ok(win, 'the window opens at once');
+  assert.match(pageText(win.urls.at(-1)), /Connecting to the hub/, 'with what the link is doing: it has no hub address yet');
+  assert.equal(timers.timeouts.length, 0, 'no timer: it waits for the link, never for a clock');
   const { onState } = started[0];
   onState({ state: 'connecting', route: 'lan', machine: 'laptop' });
-  await tick();
-  assert.equal(e.windows.length, 0, 'still trying its routes');
+  await tick(); await tick();
+  assert.match(pageText(win.urls.at(-1)), /Trying the LAN/, 'the route it is trying');
   const TAILNET = 'http://hub.tail0a1b2c.ts.net:4760';
   onState({ state: 'connected', route: 'tailscale', machine: 'laptop', origin: TAILNET });
-  await running;
   await tick(); await tick();
-  const win = e.windows[0];
   assert.equal(win.urls.at(-1), `${TAILNET}/#device=${encodeURIComponent(pairing.token)}`, 'the route the link connected through');
 
   // Home again: the link moves to the LAN. The window is in use, so it stays; the repick moves it once it is not.
   win.focused = true;
+  const loads = win.urls.length;
   onState({ state: 'connected', route: 'lan', machine: 'laptop', origin: 'http://lan.test:4760' });
   await tick();
-  assert.equal(win.urls.length, 1, 'never reloaded under the person');
+  assert.equal(win.urls.length, loads, 'never reloaded under the person');
   const repick = timers.intervals.find((t) => t.ms === DEVICES_APP_REPICK_MS);
   await repick.fn();
-  assert.equal(win.urls.length, 1, 'the repick waits while the window is in use');
+  assert.equal(win.urls.length, loads, 'the repick waits while the window is in use');
   win.focused = false;
   await repick.fn();
   assert.equal(win.urls.at(-1), `http://lan.test:4760/#device=${encodeURIComponent(pairing.token)}`);
@@ -831,26 +836,30 @@ test('the device window follows the device link\'s route (src/devices/routes.js)
   await shell.quit('quit');
 });
 
-test('the device window opens on the paired address when the link has no route yet: at once when its first try failed, else after DEVICES_APP_WAIT_FOR_LINK_MS', async () => {
-  for (const firstTry of ['failed', 'slow']) {
-    const e = fakeElectron();
-    const pairing = { hubUrl: 'http://hub.test:4760', machine: 'laptop', token: 'fake-device-token', routes: [] };
-    const { deps, started } = followDeps(pairing);
-    const timers = heldTimers();
-    const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'win32', assetsDir: '/a', version: '3.0.0-test', timers });
-    shell.prepare();
-    const running = shell.start();
-    await tick(); await tick(); await tick();
-    if (firstTry === 'failed') started[0].onState({ state: 'disconnected', reason: 'no route answered', machine: 'laptop' });
-    else timers.timeouts.find((t) => t.ms === DEVICES_APP_WAIT_FOR_LINK_MS).fn();
-    await running;
-    await tick(); await tick();
-    assert.equal(e.windows[0].urls[0], `http://hub.test:4760/#device=${encodeURIComponent(pairing.token)}`, firstTry);
-    // The link comes up later: the window moves to its route (not in use).
-    started[0].onState({ state: 'connected', route: 'lan', machine: 'laptop', origin: 'http://lan.test:4760' });
-    assert.equal(e.windows[0].urls.at(-1), `http://lan.test:4760/#device=${encodeURIComponent(pairing.token)}`, firstTry);
-    await shell.quit('quit');
-  }
+test("the device window never opens on a second address: while the link can't reach the hub it says so, and it opens the dashboard when the link is up (the user 2026-12-08)", async () => {
+  const e = fakeElectron();
+  const pairing = { hubUrl: 'http://hub.test:4760', machine: 'laptop', token: 'fake-device-token', routes: [] };
+  const { deps, started } = followDeps(pairing);
+  const timers = heldTimers();
+  const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'win32', assetsDir: '/a', version: '3.0.0-test', timers });
+  shell.prepare();
+  await shell.start();
+  await tick(); await tick(); await tick();
+  started[0].onState({ state: 'disconnected', reason: 'no route answered', machine: 'laptop' });
+  await tick(); await tick();
+  const win = e.windows[0];
+  assert.match(pageText(win.urls.at(-1)), /Can't reach the hub\.\s+no route answered/);
+  assert.ok(!win.urls.some((u) => u.startsWith('http://hub.test')), 'never the paired address');
+  assert.equal(shell.state.gatewayOrigin, null);
+  started[0].onState({ state: 'refused', reason: 'protocol 2', machine: 'laptop' });
+  await tick(); await tick();
+  assert.match(pageText(win.urls.at(-1)), /The hub refused this machine\.\s+protocol 2/);
+  // The link comes up later: the window opens the dashboard on its route at once (there was nothing to interrupt).
+  win.focused = true;
+  started[0].onState({ state: 'connected', route: 'lan', machine: 'laptop', origin: 'http://lan.test:4760' });
+  await tick(); await tick();
+  assert.equal(win.urls.at(-1), `http://lan.test:4760/#device=${encodeURIComponent(pairing.token)}`);
+  await shell.quit('quit');
 });
 
 test('DEVICES_APP_UNPAIR: a paired machine leaves its hub from the tray in two clicks, then restarts to the pairing window', async () => {

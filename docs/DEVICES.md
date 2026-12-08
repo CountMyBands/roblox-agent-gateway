@@ -40,7 +40,9 @@ one carrying it is marked **In use**. Opening a route gives up after 5 seconds, 
 address away from home falls through to Tailscale quickly; while on a lower route the
 client checks the ones above every 2 minutes and moves up when one answers. The app's
 window does not pick on its own: it opens the dashboard on the route the link is using
-(`src/devices/routes.js` is the one route picker) and follows the link when it moves,
+(`src/devices/routes.js` is the one route picker) and follows the link when it moves.
+Until the link is up it has no hub address: it says what the link is doing (connecting,
+or why it can't reach the hub), with no timer and no second address. It moves
 switching address only while the window is hidden or not focused. The device port also serves the whole hub
 (dashboard, API, MCP) to paired devices: every request needs the device's token
 (`Authorization: Bearer`, or a `rag_token` cookie), because requests arrive through

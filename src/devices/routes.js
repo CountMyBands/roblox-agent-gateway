@@ -4,8 +4,8 @@
 // http(s) origin each one gives the app's window and its own requests
 // (app/shell.js). The link chooses which route it uses (it dials them in this
 // order, moves up when a better one answers); the window does not probe on its
-// own, it follows the route the link is on (client.hubOrigin()), and before the
-// link is up, the paired address (pairedOrigin).
+// own, it follows the route the link is on (client.hubOrigin()); before the
+// link is up it has no hub address and shows what the link is doing.
 import { DEVICES_LINK_PATH, DEVICES_ROUTE_ORDER } from '../constants/devices.js';
 import { secureUrl, tlsFor } from './hubTls.js';
 
