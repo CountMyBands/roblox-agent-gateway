@@ -117,7 +117,7 @@ export const MACHINES_STUDIO_PROTOCOL_REGISTRY_KEY = 'HKCU\\Software\\Classes\\r
 export const MACHINES_STUDIO_REGISTRY_TIMEOUT_MS = 10_000;
 
 // ------------------------------------------- settings cut on 2026-12-04
-// the user: "If everyone would have it on, or everyone would have it off, it
+// The user: "If everyone would have it on, or everyone would have it off, it
 // isn't a setting." Each of these was an editable rule until then.
 
 /**
@@ -453,7 +453,7 @@ export const MACHINES_STALE_LINK_RESTART_GAP_MS = 10 * 60_000;
  * Devices' grey note while a machine waits for MACHINES_STALE_LINK_RESTART: the card's line and the panel's line
  * (word, then the rest). Nothing for the user to do, so grey.
  *
- * Why: the user 2026-12-05 wants grey when nothing needs him and short captions.
+ * Why: the user 2026-12-05 wants grey when nothing needs them and short captions.
  * v2: none
  * Applies to: Devices (machine card and panel)
  */

@@ -21,7 +21,7 @@ const allow = (...ids) => Object.fromEntries(ids.map((id) => [id, { 'playtests.a
 const pick = (r, o = {}) => pickPlaytestMachines({ rules: r, machines: MACHINES, hub: 'win', ...o });
 const said = (r, init) => new Decision(r, init).forAgent();
 
-test("with no machine allowed, nothing plays and a named machine is refused too; Playtests here alone decides, the hub like any machine (the user 2026-12-07: \"It's win or Second PC\" is not a separate rule)", () => {
+test("with no machine allowed, nothing plays and a named machine is refused too; Playtests here alone decides, the hub like any machine (Alex 2026-12-07: \"It's win or Kim's PC\" is not a separate rule)", () => {
   const r = rules();
   for (const asked of [undefined, 'win', 'igloo']) {
     const p = pick(r, { asked });
@@ -32,7 +32,7 @@ test("with no machine allowed, nothing plays and a named machine is refused too;
     assert.equal(said(r, p.refusal), 'No machine has Playtests here on, so no test copy was opened. Tell the user to turn on Playtests here for a machine (Settings > Devices), or report the test as untested. (rule: Playtests here)');
   }
   assert.equal(pick(r, { hub: null }).refusal.rule, 'playtests.allowed');
-  // The hub and Second PC play when Playtests here is on for them, as for any machine; a named one too.
+  // The hub and Kim's PC play when Playtests here is on for them, as for any machine; a named one too.
   assert.deepEqual(pick(rules({ machines: allow('win') })).candidates, ['win']);
   assert.deepEqual(pick(rules({ machines: allow('win', 'igloo') }), { asked: 'igloo' }).candidates, ['igloo']);
   assert.deepEqual(pick(rules({ machines: allow('igloo', 'agent') })).candidates, ['agent', 'igloo']);
@@ -41,7 +41,7 @@ test("with no machine allowed, nothing plays and a named machine is refused too;
   assert.match(said(rules(), hubDown.refusal), /^'win' allows playtests but is not connected right now\. .*Do not playtest on any other machine\./);
 });
 
-test("the user's import (agent allowed) sends every copy to agent and refuses the hub and other PCs", () => {
+test("Alex's import (agent allowed) sends every copy to agent and refuses the hub and other PCs", () => {
   const r = rules({ machines: allow('agent') });
   assert.deepEqual(pick(r), { candidates: ['agent'], skipped: [] });
   for (const other of ['win', 'igloo']) {
@@ -77,7 +77,7 @@ test('several allowed machines: only usable ones are candidates, fewest copies t
   assert.deepEqual(pick(r, { machines, asked: 'mac2' }).candidates, ['mac2']);
 });
 
-test('playtests.order (the user 2026-12-07): the first machine in the order comes first however many copies it has; a full one drops out, so the next takes the copy; unlisted machines come last', () => {
+test('playtests.order (Alex 2026-12-07): the first machine in the order comes first however many copies it has; a full one drops out, so the next takes the copy; unlisted machines come last', () => {
   const machines = [up('win'), up('agent', { copies: 0 }), up('home', { copies: 2 }), up('edu', { copies: 0 })];
   const allowed = { ...allow('agent', 'edu'), home: { 'playtests.allowed': true, 'testCopies.maxPerMachine': 3 } };
   const ordered = rules({ global: { 'playtests.order': ['home', 'agent', 'edu'] }, machines: allowed });

@@ -76,7 +76,7 @@ local function run()
 		-- A harness whose server module runs suites for a list of players, client 1 first
 		-- (Service:RunSuites(names, players, clientAPI)), pairs the halves itself (its t.syncHalf); it runs them, and its
 		-- sides "Client1", "Client2" read as the gateway's "Client 1", "Client 2".
-		-- Only a pairing harness (its Runner has Meet: Framework v2, Jungle Base) takes a list: v1's RunSuites takes one
+		-- Only a pairing harness (its Runner has Meet: Framework v2) takes a list: v1's RunSuites takes one
 		-- Player and its client half fails on a list, so a v1 harness runs below without pairing, and the report says so.
 		local gotService, Service = pcall(require, roots.Server[__SERVER_MODULE__])
 		local gotRunner, PairingRunner = pcall(require, roots.Client[__RUNNER_MODULE__])

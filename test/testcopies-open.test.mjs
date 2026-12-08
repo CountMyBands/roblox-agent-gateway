@@ -292,7 +292,7 @@ test('a place key refused as moderated whose fallback cannot read the place eith
 test('TEST_COPIES_DOWNLOAD_FALLBACK_KEYS: an empty Place downloads slot, or a key Roblox refuses for any reason, falls back to the keys that can read places', async () => {
   const roblox = moderatedRoblox();
   const fallbacks = async () => [{ keyId: 'k-bands', label: 'altaccount', apiKey: 'BANDS' }];
-  // No key in the slot (the user moving keys): not "neither a key nor a cookie".
+  // No key in the slot (Alex moving keys): not "neither a key nor a cookie".
   const empty = await setup({ deps: { fetch: roblox.fetch, credentials: () => ({ apiKey: '', fallbacks, noteError: () => false }) } });
   const r = await empty.open({ project: 'harbor', open: false });
   assert.equal(r.ok, true, JSON.stringify(r));
@@ -528,7 +528,7 @@ test('room is first come first served: run_playtest waits until room frees (no 6
   assert.equal(s.tc.copies.waitingForRoom(), 0);
 });
 
-test('several machines: a copy asked for one machine waits only behind copies that want the same room; a full Mac never holds one for a Windows PC (the user 2026-12-07)', async () => {
+test('several machines: a copy asked for one machine waits only behind copies that want the same room; a full Mac never holds one for a Windows PC (Alex 2026-12-07)', async () => {
   const s = await setup({
     machines: [{ id: 'win' }, { id: 'agent', os: 'mac', remote: true }, { id: 'home', os: 'windows', remote: true }],
     values: { machines: { agent: { 'playtests.allowed': true, 'testCopies.maxPerMachine': 1 }, home: { 'playtests.allowed': true } } },
@@ -625,7 +625,7 @@ test('with two machines allowed, the one with fewer copies takes it', async () =
   assert.deepEqual([a.machine, b.machine], ['agent', 'mac2']);
 });
 
-test('playtests.order (the user 2026-12-07): open_test_copy fills the first machine in the order, then the next once it is full, each pick a Decision', async () => {
+test('playtests.order (Alex 2026-12-07): open_test_copy fills the first machine in the order, then the next once it is full, each pick a Decision', async () => {
   const s = await setup({
     machines: [{ id: 'win' }, { id: 'agent', os: 'mac', remote: true }, { id: 'mac2', os: 'mac', remote: true }],
     values: { global: { 'playtests.order': ['mac2', 'agent'] }, machines: { agent: { 'playtests.allowed': true }, mac2: { 'playtests.allowed': true, 'testCopies.maxPerMachine': 2 } } },
@@ -650,7 +650,7 @@ test('a copy closed with close_studio is ended, its file deleted, and it leaves 
   assert.equal(s.launch.launcher.openedAs(id).outcome, 'closed');
 });
 
-test('with Playtests here off everywhere no copy opens, the hub included (PLAYTESTS_NONE_ALLOWED_TEXT, the user 2026-12-07)', async () => {
+test('with Playtests here off everywhere no copy opens, the hub included (PLAYTESTS_NONE_ALLOWED_TEXT, Alex 2026-12-07)', async () => {
   const s = await setup({ values: {} });
   const r = await s.open({ project: 'harbor' });
   assert.equal(r.ok, false);
@@ -659,7 +659,7 @@ test('with Playtests here off everywhere no copy opens, the hub included (PLAYTE
   assert.deepEqual(s.tc.copies.playtestMachines(), [], 'run_playtest has no machine for its slots');
 });
 
-test('a copy on the hub (the user turned Playtests here on for it) is built and opened in the data folder', async () => {
+test('a copy on the hub (Alex turned Playtests here on for it) is built and opened in the data folder', async () => {
   const s = await setup({ values: { machines: { win: { 'playtests.allowed': true } } } });
   const r = await s.open({ project: 'harbor' }, { rawArgs: { intent: 'hub run' } });
   assert.equal(r.machine, 'win');
@@ -892,7 +892,7 @@ test('place files are never read, written, copied or hashed whole on the gateway
   assert.match(source, /fs\.createReadStream\(file\)/, 'the hash is streamed');
 });
 
-test("one cap for every copy (Test copies at once, the user 2026-12-07): a 2-player run_playtest copy holds room for its server and player from the moment it is picked, until reserve(target, 0); openCount others leaves run_playtest's own out", async () => {
+test("one cap for every copy (Test copies at once, Alex 2026-12-07): a 2-player run_playtest copy holds room for its server and player from the moment it is picked, until reserve(target, 0); openCount others leaves run_playtest's own out", async () => {
   const s = await setup(CAP(3));
   // An agent's copy is open: a 2-player copy (3 Studios) does not fit beside it.
   const mine = await s.open({ project: 'harbor', purpose: 'agent copy' });
@@ -919,7 +919,7 @@ test("one cap for every copy (Test copies at once, the user 2026-12-07): a 2-pla
   assert.equal(s.tc.copies.openCount('agent', { others: true }), 1);
 });
 
-test('TEST_COPIES_SAVE_OFF_HUB_SYNC_HOLDER: the Studio syncing the project on another machine is saved before a copy only while it is on (off until the user decides)', async () => {
+test('TEST_COPIES_SAVE_OFF_HUB_SYNC_HOLDER: the Studio syncing the project on another machine is saved before a copy only while it is on (off until Alex decides)', async () => {
   const s = await setup({ deps: { syncHolder: (id) => (id === 'harbor' ? 'agent:own' : null) } });
   s.studios.add('agent', { id: 'own', name: 'Hollow Game (placeId: 555)', placeId: PLACE });
   const r = await s.open({ project: 'harbor' }, { intent: 'Check the synced code on the Mac' });

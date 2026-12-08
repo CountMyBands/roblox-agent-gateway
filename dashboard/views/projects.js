@@ -32,7 +32,7 @@ export function projectsModel({ list, map, hub }) {
   const projects = (list ?? []).map((/** @type {*} */ p) => {
     const entry = (map?.rojo ?? []).find((/** @type {*} */ r) => r.project === p.id);
     const leaseId = entry?.syncing?.target_studio_id ?? entry?.holder?.studioId ?? entry?.holder?.target_studio_id ?? null;
-    // "Syncing" only while a window really is connected (the user 2026-12-06: Hollow read Syncing with no window): not when
+    // "Syncing" only while a window really is connected (the user 2026-12-06: Hollow Game read Syncing with no window): not when
     // the holding window is gone, nor while the sync is marked down, nor while its plugin isn't confirming it
     // (syncing.connected, 13ee61e); those read grey Not syncing, and a sync just picked reads Connecting.
     const link = syncLink(entry);

@@ -14,7 +14,7 @@ This guide defines the visual rules, interaction model, and backend contracts fo
    - *Don't:* Paint healthy Rojo sync wires red, colour declined items red, or put green "OK" dots on healthy machines at rest.
 
 2. **Pass the 3-second test on every screen.**
-   - *Why:* the user checks the dashboard between Studio tasks to see what is running and what needs him.
+   - *Why:* the user checks the dashboard between Studio tasks to see what is running and what needs them.
    - *Do:* Show the single worst active issue verbatim in the fixed-slot topbar Triage Pill (`● Second PC signed out +2`) and keep each tab's primary map or list above the fold.
    - *Don't:* Stack dynamic banners that shift the page down, hide outgoing upload accounts, or bury key-slot health behind extra clicks.
 
@@ -82,7 +82,7 @@ Devices (map selection), Uploads Waiting (selected image), and Uploads History (
 ## 3. Per-Tab Contracts
 
 ### Devices (Map only)
-- **No redundant words (the user, 2026-12-06):** machine names drop a trailing `(local)` / `(SSH)` (`machineName` in ui.js); no connection words outside Technical; no counts a list beside them already shows; no who-did-it lines; no help sentences ("Click an image…", "Drag a key…").
+- **No redundant words (the user, 2026-12-06):** machine names show exactly as typed (`machineName` in ui.js; no word is added or cut); no connection words outside Technical; no counts a list beside them already shows; no who-did-it lines; no help sentences ("Click an image…", "Drag a key…").
 - Map-only view (no Map/List toggle): dotted dark canvas, top Gateway card (its address `localhost:<port>` grey under the name; the user 2026-12-07 "the gateway showed localhost:port underneath the word gateway"), curved links, each with a small grey label on its middle saying how the machine is reached (`This PC`, `SSH · Tailscale`, `App · Tailscale`, LAN instead of Tailscale off the tailnet; never the port: the user 2026-12-07 "why does it say the port"), brighter while the machine is in use; its tooltip adds the port (`SSH over Tailscale, port 22`), machine columns (`Rojo projects` / `Studio windows` / `Test copies`), and calm neutral Rojo sync wires (red = broken only).
 - **Studio-window identification:** `owner` values are `user`, `testCopy`, `playSession`, and `startPage`. Never show `"Yours"` or `"Idle"` badges anywhere (test copies stay distinguishable by their own group/naming). When `owner === 'startPage'`, show `"Studio Start Page"`; when `noPlaceOpen` is true, show grey `"No place open"`. In both cases disable `Save`, `Publish`, and `Restart` while keeping `Close` enabled. Put `pid` under `Technical ▸`. Fold `playSessions[]` (`role`, `playerNumber`) onto the parent copy row (`+2 players`) and list `Playtest: Server, Player 1, Player 2` in details.
 - **Close confirmation (`409 needsConfirm`):** triggers for non-gateway windows and `unsaved_changes`. Show the window's name, machine, and PID from `body.window { name, machineLabel, place, pid, age }`, warn about unsaved Studio edits, offer `Save first` (unless Start Page), and retry with `confirm: true`. When refused because a playtest is running, show the server's refusal inline without a confirm prompt.

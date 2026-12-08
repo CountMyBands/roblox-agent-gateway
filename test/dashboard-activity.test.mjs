@@ -23,7 +23,7 @@ test('feed: Changes hides reads, Failed shows errors, Gateway decisions only dec
     { kind: 'event', type: 'call', tool: 'run_playtest', readOnly: false, isError: true, intent: 'Release check', at: at(2 * MIN, now) },
     { kind: 'event', type: 'machine', message: 'agent connected', machine: 'agent', at: at(1 * MIN, now) },
   ];
-  const labels = A.labelsFrom({ machines: [{ id: 'win', label: 'Windows PC' }, { id: 'agent', label: "MacBook" }], studios: [{ id: 'win:harbor', place: { name: 'Hollow Game' } }] });
+  const labels = A.labelsFrom({ machines: [{ id: 'win', label: 'Windows PC' }, { id: 'agent', label: "Alex's MacBook" }], studios: [{ id: 'win:harbor', place: { name: 'Hollow Game' } }] });
   const changes = A.feedRows(entries, { filter: 'changes' }, labels);
   assert.deepEqual(changes.map((r) => r.text), ['Release check', 'Held launch 12 s', 'Move the lights'], 'reads and plain events are hidden, newest first');
   assert.deepEqual(changes[2].where, ['Windows PC', 'Hollow Game']);
@@ -114,9 +114,9 @@ test('app-error events show as App with the error style and count under failed',
   const entries = [
     { kind: 'event', type: 'app-error', machine: 'agent', message: "The app on 'agent' hit an error: TimeoutError", at: '2026-12-05T10:02:00.000Z' },
   ];
-  const labels = { machines: new Map([['agent', "MacBook"]]), studios: new Map() };
+  const labels = { machines: new Map([['agent', "Alex's MacBook"]]), studios: new Map() };
   const all = A.feedRows(entries, { filter: 'all' }, labels);
-  assert.deepEqual(all.map((r) => [r.who, r.where, r.failed]), [['App', ["MacBook"], true]]);
+  assert.deepEqual(all.map((r) => [r.who, r.where, r.failed]), [['App', ["Alex's MacBook"], true]]);
   assert.equal(A.feedRows(entries, { filter: 'failed' }, labels).length, 1);
   assert.equal(A.feedCounts(entries).failed, 1);
 });
@@ -132,7 +132,7 @@ test('a stale tab refused for its token is logged quietly under System, never Ne
       assert.equal(A.isNeedsYou(e), false, 'not Needs you');
       assert.equal(A.isSystemNoise(e), true, 'under System');
     }
-    // Another refusal still needs the user.
+    // Another refusal still needs Alex.
     assert.equal(A.isNeedsYou({ kind: 'decision', rule: 'rojo.maySync', summary: "Refused Rojo sync of 'p' on 'agent': Studios there may not sync" }), true);
   } finally { await g.close(); }
 });

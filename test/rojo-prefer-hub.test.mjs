@@ -1,4 +1,4 @@
-// ROJO_SYNC_PREFER_HUB_WINDOW (the user 2026-12-07: "it should prefer to pick mine, but if i dont have it open and igloo
+// ROJO_SYNC_PREFER_HUB_WINDOW (Alex 2026-12-07: "it should prefer to pick mine, but if i dont have it open and igloo
 // does it should just sync there. if no one has it open prefer opening mine. goes for all games cause im the hub"):
 // rojo_connect without target_studio_id picks the hub's Studio of the game, else one with it open on another machine
 // (no dashboard pick needed), never a test copy; with none open it syncs nothing and says to open it on the hub.
@@ -9,7 +9,7 @@ import { createRojoWorld } from '../src/features/rojo/fakes.js';
 
 const HARBOR = 555;
 
-/** Hollow Game hosted on the hub, 'win'; Second PC over SSH. @param {[string, *][]} windows */
+/** Hollow Game hosted on the hub, 'win'; Kim's PC over SSH. @param {[string, *][]} windows */
 async function world(windows) {
   const w = await createRojoWorld({ machines: [{ id: 'win' }, { id: 'igloo', remote: true }] });
   for (const [id, o] of windows) w.studios.add(id, o);
@@ -17,7 +17,7 @@ async function world(windows) {
   return { ...w, id: project.id };
 }
 
-test("no window named: the user's hub Studio of the game first, even when a second user has it open too; a test copy never", async () => {
+test("no window named: Alex's hub Studio of the game first, even when Kim has it open too; a test copy never", async () => {
   const w = await world([
     ['win:copy', { name: 'Hollow Game copy', placeId: HARBOR, testCopy: true }],
     ['igloo:pc', { name: 'Hollow Game', placeId: HARBOR }],
@@ -31,7 +31,7 @@ test("no window named: the user's hub Studio of the game first, even when a seco
   assert.ok(w.decisions().some((d) => d.constant === 'rojo.ROJO_SYNC_PREFER_HUB_WINDOW' && /Picked win:alex .*the hub/.test(d.summary)));
 });
 
-test("the hub doesn't have the game open: a second user's Studio that does syncs, with no dashboard pick", async () => {
+test("the hub doesn't have the game open: Kim's Studio that does syncs, with no dashboard pick", async () => {
   const w = await world([
     ['win:other', { name: 'Sim', placeId: 777 }],
     ['igloo:pc', { name: 'Hollow Game', placeId: HARBOR }],
@@ -51,7 +51,7 @@ test('no Studio has the game open: nothing syncs, and the answer says to open it
   assert.equal(w.studios.scripts.length, 0);
 });
 
-test("a project already syncing stays where it is when the user's Studio opens later (Move here moves it)", async () => {
+test("a project already syncing stays where it is when Alex's Studio opens later (Move here moves it)", async () => {
   const w = await world([['igloo:pc', { name: 'Hollow Game', placeId: HARBOR }]]);
   assert.equal((await w.call('rojo_connect', { project: 'Hollow Game' })).value.target_studio_id, 'igloo:pc');
   w.studios.add('win:alex', { name: 'Hollow Game', placeId: HARBOR });

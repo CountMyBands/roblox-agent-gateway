@@ -1,4 +1,4 @@
-// The screening engines (the user, 2026-12-04: "Make sure they can use claude
+// The screening engines (Alex, 2026-12-04: "Make sure they can use claude
 // code or codex"): Claude Code and Codex each build their own command line and
 // read their own answer, the fallback may be the other engine, and a missing
 // program holds the request for a person naming the setting. Every process

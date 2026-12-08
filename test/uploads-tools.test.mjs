@@ -26,7 +26,7 @@ test('the tool list: every v2 upload tool plus upload_animations and the wrapped
   assert.match(anim.description, /once the user approves.*Opens ONE approval request/);
 });
 
-test('upload_videos (the user, 2026-12-06: "I don\'t need anyone to upload videos, I do that manually"): never listed; a call gets one plain line and a Decision; nothing is filed', async () => {
+test('upload_videos (Alex, 2026-12-06: "I don\'t need anyone to upload videos, I do that manually"): never listed; a call gets one plain line and a Decision; nothing is filed', async () => {
   const u = await makeUploads();
   const videos = u.feature.tools.find((t) => t.name === 'upload_videos');
   assert.equal(videos.hidden, true);

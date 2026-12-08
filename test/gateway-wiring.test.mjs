@@ -86,7 +86,7 @@ test('the Rojo tools are listed and the projects come from the Rojo feature (ope
   assert.deepEqual(g.gw.features.rojo.projects.list(), [{ id: projectId, name: 'Game' }]);
 });
 
-test('rojo_connect: one window at a time; a second window is refused naming the holder, and agents never take over from the user\'s own Studio', async (t) => {
+test('rojo_connect: one window at a time; a second window is refused naming the holder, and agents never take over from Alex\'s own Studio', async (t) => {
   // win:other counts as a window the gateway launched (open_place): the
   // gateway's isGatewayWindow reads the launcher at call time.
   const launcher = g.gw.features.launch.launcher;
@@ -109,19 +109,19 @@ test('rojo_connect: one window at a time; a second window is refused naming the 
   assert.match(textOf(second), /already syncing to Studio Game \(2\) \(win:other\) on 'win'.*takeover: true.*\(fixed in code: rojo\.ROJO_CONNECT_EXCLUSIVE\)/s);
   assert.equal(sent.win.length, sentBefore, 'nothing ran');
 
-  // takeover: true moves it from the gateway's window (disconnecting it first) into the user's.
-  const moved = await g.call('rojo_connect', { target_studio_id: 'win:alex', project: 'Game', takeover: true, intent: 'Sync Game into the user\'s Studio' });
+  // takeover: true moves it from the gateway's window (disconnecting it first) into Alex's.
+  const moved = await g.call('rojo_connect', { target_studio_id: 'win:alex', project: 'Game', takeover: true, intent: 'Sync Game into Alex\'s Studio' });
   assert.equal(moved.isError, false, textOf(moved));
   assert.deepEqual(json(moved).previous, { target_studio_id: 'win:other', disconnected: true });
   assert.deepEqual(g.gw.features.rojo.rojoProjectsOf('win:alex'), [projectId]);
 
-  // Now the user's own Studio holds it: agents can't take it, with or without takeover.
+  // Now Alex's own Studio holds it: agents can't take it, with or without takeover.
   sentBefore = sent.win.length;
   const takeover = await g.call('rojo_connect', { target_studio_id: 'win:other', project: 'Game', takeover: true, intent: 'Take the sync back' });
   assert.equal(takeover.isError, true);
   assert.match(textOf(takeover), /user's own Studio Game \(win:alex\) on 'win'.*even with takeover: true.*rojo\.ROJO_CONNECT_KEEP_USER_STUDIO/s);
   assert.equal(sent.win.length, sentBefore, 'nothing ran in either window');
-  assert.deepEqual(g.gw.features.rojo.rojoProjectsOf('win:alex'), [projectId], 'the user\'s window keeps it');
+  assert.deepEqual(g.gw.features.rojo.rojoProjectsOf('win:alex'), [projectId], 'Alex\'s window keeps it');
   assert.equal((await decisions('rojo.ROJO_CONNECT_KEEP_USER_STUDIO')).at(-1).detail.takeoverAsked, true);
 
   // The Devices map and the Studio list show who syncs what.
@@ -132,7 +132,7 @@ test('rojo_connect: one window at a time; a second window is refused naming the 
   assert.deepEqual(map.body.studios.find((s) => s.id === 'win:alex').rojo, [projectId]);
 });
 
-test('/api/rojo: the picker moves the sync between the user\'s windows; devices may read but not move; errors map to 404/403/400', async () => {
+test('/api/rojo: the picker moves the sync between Alex\'s windows; devices may read but not move; errors map to 404/403/400', async () => {
   const picker = await g.api('GET', `/rojo/projects/${projectId}/windows`);
   assert.equal(picker.status, 200, picker.text);
   assert.equal(picker.body.holder.target_studio_id, 'win:alex');
@@ -141,7 +141,7 @@ test('/api/rojo: the picker moves the sync between the user\'s windows; devices 
   const other = picker.body.windows.find((w) => w.target_studio_id === 'win:other');
   assert.deepEqual([other.kind, other.allowed], ['user', true]);
   const mac = picker.body.windows.find((w) => w.target_studio_id === 'agent:copy');
-  // Off the hub a Studio may sync too (rojo.maySync auto, the user 2026-12-07: no pickOnly); this mock Mac is not reached
+  // Off the hub a Studio may sync too (rojo.maySync auto, Alex 2026-12-07: no pickOnly); this mock Mac is not reached
   // over SSH, so no link reaches it.
   assert.deepEqual([mac.allowed, mac.pickOnly, mac.reason], [false, undefined, 'rojo.ROJO_LINKS_PREFERENCE']);
 

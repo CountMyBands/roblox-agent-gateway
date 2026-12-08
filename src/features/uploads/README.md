@@ -43,7 +43,7 @@ Schemas and result shapes are v2's. Each tool is `{name, description, inputSchem
 
 ## Partial upload and what the agent hears
 
-the user (batch 8, 2026-12-05): pass ones go, the rest stay queued (`UPLOADS_UPLOAD_CLEAR_AT_ONCE`).
+The user (batch 8, 2026-12-05): pass ones go, the rest stay queued (`UPLOADS_UPLOAD_CLEAR_AT_ONCE`).
 
 - Once the screening has spoken, the images it called clear **one by one** upload at once (`queue.runPart`, under `uploads.autoUpload.images`, a Decision in Activity); the request stays `pending` with the rest. Image batches only; a pass, product or badge waits whole.
 - A violation is still left out for good (`UPLOADS_AUTO_DECIDE_DECLINE_VIOLATIONS`); caution and unscreened images wait for a person.

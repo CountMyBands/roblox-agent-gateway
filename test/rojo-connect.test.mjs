@@ -11,7 +11,7 @@ import { createRojoWorld } from '../src/features/rojo/fakes.js';
 import { RojoLeases } from '../src/core/rojoLease.js';
 import { ROJO_CONNECT_CARRY_PLUGIN_WAIT_MS, ROJO_CONNECT_CARRY_RETRY_MS, ROJO_CONNECT_RELEASE_AFTER_GONE_MS, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_PLUGIN_MISSING_TEXT } from '../src/constants/rojo.js';
 
-/** A world with the Hollow Game project and windows: the user's own Studio, an open_place window and a test copy on win, one Studio on the Mac. */
+/** A world with the Hollow Game project and windows: Alex's own Studio, an open_place window and a test copy on win, one Studio on the Mac. */
 async function harbor(o = {}) {
   const w = await createRojoWorld({ gatewayWindows: ['win:opened'], ...o });
   w.studios.add('win:alex', { name: 'Hollow Game', placeId: 555 })
@@ -75,7 +75,7 @@ test('takeover: true moves it from a window the gateway opened, disconnecting th
 
 test("agents never take a project from the user's own Studio, with or without takeover", async () => {
   const w = await harbor();
-  // the user synced his own Studio from the picker.
+  // Alex synced his own Studio from the picker.
   const moved = await w.feature.api.pick(w.id, { action: 'move', target_studio_id: 'win:alex' });
   assert.equal(moved.ok, true, moved.error);
   for (const takeover of [false, true]) {
@@ -104,7 +104,7 @@ test('the picker lists candidate windows, moves the sync anywhere (the user may)
     ['win:opened', 'opened', false, true, true, true],
     ['win:other', 'user', false, false, false, false],
   ]);
-  // A Studio off the hub may sync too (rojo.maySync auto, the user 2026-12-07): no pick-only mark.
+  // A Studio off the hub may sync too (rojo.maySync auto, Alex 2026-12-07): no pick-only mark.
   assert.equal(c.windows.find((x) => x.target_studio_id === 'agent:mac').pickOnly, undefined);
   // ROJO_CONNECT_SAME_GAME_ONLY: another game's window says why, in plain words.
   const other = c.windows.find((x) => x.target_studio_id === 'win:other');
@@ -250,7 +250,7 @@ test('observe mode lists projects but runs no rojo_project or rojo_connect; desc
 test('ROJO_CONNECT_FREE_GONE_HOLDER: a window closed while holding a project frees it at once for a window of the same machine (no two-minute wait)', async () => {
   const w = await harbor();
   assert.equal((await w.feature.api.pick(w.id, { action: 'move', target_studio_id: 'win:alex' })).ok, true);
-  // the user restarts his Studio: the old window leaves the list, the same place opens as a new one.
+  // Alex restarts his Studio: the old window leaves the list, the same place opens as a new one.
   w.studios.windows.delete('win:alex');
   w.studios.add('win:alex2', { name: 'Hollow Game', placeId: 555 });
   const r = await w.call('rojo_connect', { target_studio_id: 'win:alex2', project: 'Hollow Game' });

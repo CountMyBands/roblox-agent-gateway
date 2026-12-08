@@ -90,7 +90,7 @@ test("ROJO_CONNECT_CARRY_ON_RESTART: Restart hands the window's Rojo syncs to th
   assert.equal(carried.length, 1);
 });
 
-test("STUDIO_USER_RESTART_ANSWER_MS: Restart answers once the window is closed; Devices lists it as restarting until the reopened window connects, or with why it didn't (the user 2026-12-06: \"it didn't disappear\")", async () => {
+test("STUDIO_USER_RESTART_ANSWER_MS: Restart answers once the window is closed; Devices lists it as restarting until the reopened window connects, or with why it didn't (Alex 2026-12-06: \"it didn't disappear\")", async () => {
   const s = await setup();
   const host = s.hosts.get('win');
   s.studios.add('win', { id: 'late', name: 'its too soon for that (placeId: 7)', placeId: 7 });
@@ -122,10 +122,10 @@ test("STUDIO_USER_RESTART_ANSWER_MS: Restart answers once the window is closed; 
   assert.deepEqual(s.launch.userActions.restarting(), []);
 });
 
-test("STUDIO_CLOSE_MATCH_BY_LOG: Restart on a Windows PC whose Studios show no title or place (Second PC over SSH) finds the window by each process's own log", async () => {
+test("STUDIO_CLOSE_MATCH_BY_LOG: Restart on a Windows PC whose Studios show no title or place (Kim's PC over SSH) finds the window by each process's own log", async () => {
   const s = await setup();
   const host = s.hosts.get('win');
-  // 2026-12-06, Second PC: two Studios opened from the Start Page, empty command lines, no titles over SSH.
+  // 2026-12-06, Kim's PC: two Studios opened from the Start Page, empty command lines, no titles over SSH.
   s.studios.add('win', { id: 'late', name: 'its too soon for that', placeId: 100000000000001 });
   s.studios.add('win', { id: 'branch', name: 'Jungle Base', placeId: 100000000000002 });
   const late = host.addProcess({ pid: 18420 }, 138629);
@@ -174,7 +174,7 @@ test('STUDIO_CLOSE_MATCH_BY_LOG: a log read that fails is named in the reason; t
   assert.equal(host.stops.length, 0);
 });
 
-test("Restart on Second PC: a window listed by name alone reopens the place it reported (the place Devices shows), and Jungle Base the same way", async () => {
+test("Restart on Kim's PC: a window listed by name alone reopens the place it reported (the place Devices shows), and Jungle Base the same way", async () => {
   const s = await setup();
   const host = s.hosts.get('win');
   // 3.0.184, 2026-12-06: "Could not restart its too soon for that: the gateway does not know which place or file it has open".
@@ -201,7 +201,7 @@ test("Restart on Second PC: a window listed by name alone reopens the place it r
   // first reopen ends; the reopen follows.
   for (let i = 0; i < 200 && host.launches.length < 2; i++) await new Promise((r) => setImmediate(r));
   assert.deepEqual(host.launches.at(-1).spec, { placeId: 100000000000002, universeId: 100000000000002 });
-  // Restarted by the user, they stay the user's own windows: never "opened by an agent".
+  // Restarted by Alex, they stay the user's own windows: never "opened by an agent".
   assert.deepEqual(opens, [true, true], "both reopened as the user's (byUser)");
 });
 

@@ -409,7 +409,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   api.get('/studio-process', need('any'), route((req) => studios.studios.processOf(String(req.query.id ?? ''))));
   // Devices' Close (the user, 2026-12-05): any Studio window the gateway sees, through close_studio's own checks. A test
   // copy closes at once. Any other window answers 409 needsConfirm until the dashboard's confirm dialog sends
-  // confirm: true, which stands for user_studio and discard_unsaved (the user closing his own window, edits and all).
+  // confirm: true, which stands for user_studio and discard_unsaved (the user closing their own window, edits and all).
   // Never while a playtest runs there (STUDIO_CLOSE_NOT_DURING_PLAYTEST).
   api.post('/studios/close', need('hub', 'close Studio windows'), full('close Studio windows'), route(async (req, res) => {
     const closeTool = router.features.get('close_studio');
@@ -646,7 +646,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   }));
 
   // ------------------------------------------------------------ keys (the Keys tab; never a value)
-  // the user 2026-12-05: no accounts ("I never used the users thing"): /api/accounts is gone. The keys
+  // The user 2026-12-05: no accounts ("I never used the users thing"): /api/accounts is gone. The keys
   // and the cookie still sit on the uploads feature's one account, under the harbor.
 
   if (features.keys) {

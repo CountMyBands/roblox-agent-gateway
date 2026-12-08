@@ -1,5 +1,5 @@
 {
-  "what": "The gateway's Studio plugin: the Rojo plugin (client) from the user's Rojo Multiplex fork, vendored and changed to read its project list, leases and sync address from the gateway.",
+  "what": "The gateway's Studio plugin: the Rojo plugin (client) from the author's Rojo Multiplex fork, vendored and changed to read its project list, leases and sync address from the gateway.",
   "license": "MPL-2.0 (LICENSE.txt). Changed files are listed under changes; the packages keep their own LICENSE files.",
   "source": {
     "repository": "https://github.com/CountMyBands/rojo-multiplex (a fork of https://github.com/rojo-rbx/rojo)",

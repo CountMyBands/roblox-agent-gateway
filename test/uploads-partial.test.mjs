@@ -1,4 +1,4 @@
-// Partial upload (the user, batch 8 + 2026-12-05): the images the screening calls
+// Partial upload (Alex, batch 8 + 2026-12-05): the images the screening calls
 // clear go up at once, flagged and unscreened ones wait for a person, and the
 // calling agent is told per image what happened and what it may do next.
 import test from 'node:test';
@@ -40,9 +40,9 @@ test('clear images upload at once, the caution one waits, and the call answers e
   const d = u.decisions().find((x) => x.action === 'approve');
   assert.equal(d.rule, 'uploads.autoUpload.images');
   assert.match(d.summary, /Uploaded 2 of 3 from request #1 without asking.*1 waits for a person/);
-  assert.equal(u.feature.api.needsYouCount(), 1, 'the rest still needs the user');
+  assert.equal(u.feature.api.needsYouCount(), 1, 'the rest still needs Alex');
 
-  // the user approves the rest: only the held one is sent, and the result lists all three in order.
+  // Alex approves the rest: only the held one is sent, and the result lists all three in order.
   const done = await u.feature.api.approve(1, u.hub);
   assert.equal(done.state, 'completed');
   assert.equal(posts(u), 3, 'nothing uploaded twice');
@@ -66,7 +66,7 @@ test('a held request polled again waits instead of answering at once; re-upload 
   const status = await u.call('asset_request_status', { request_id: 1, wait: false });
   assert.equal(status.data.state, 'cancelled');
   assert.deepEqual(status.data.items.map((i) => i.status), ['uploaded', 'flagged']);
-  assert.equal(u.feature.api.list().pending.length, 0, 'off the user\'s queue');
+  assert.equal(u.feature.api.list().pending.length, 0, 'off Alex\'s queue');
 });
 
 test('a violation is left out for good, a caution waits, clear goes; declining the rest keeps the uploaded one in the result', async () => {

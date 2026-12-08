@@ -66,7 +66,7 @@ import {
  * @property {string} [targetStudioId]
  * @property {string} [name]
  * @property {boolean} [testCopy]
- * @property {boolean} [byUser]       the user opened it from the dashboard: his own Studio, not the gateway's (openedAs says launched: false)
+ * @property {boolean} [byUser]       the user opened it from the dashboard: their own Studio, not the gateway's (openedAs says launched: false)
  * @property {boolean} [signedOut]
  * @property {boolean} [startPage]        Studio came up on its Start Page (STUDIO_LAUNCH_START_PAGE_FAIL_MS)
  * @property {string} [startPageWindow]   that Start Page window's target_studio_id
@@ -371,7 +371,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   /**
    * A launch that came up on its Start Page: a test copy closes as any abandoned one; any other window the gateway
    * launched closes too while the launch is young (STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS) and its process is still
-   * that launch's: no place has loaded and nobody has used it yet. the user's own (byUser) never.
+   * that launch's: no place has loaded and nobody has used it yet. The user's own (byUser) never.
    * @param {LaunchRecord} record @param {PlaceHost} host @returns {Promise<boolean>} closed
    */
   async function closeStartPage(record, host) {
@@ -637,7 +637,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   /**
    * open_place. Answers v2's shape: {ok, status, machine, place, message, ...}.
    * @param {Record<string, *>} args @param {{testCopy?: boolean, byUser?: boolean, onLaunched?: () => void}} [o] testCopy: opened by open_test_copy;
-   *   byUser: the user opened it from the dashboard (Projects' Open in Studio): the same rules, but the window is his own
+   *   byUser: the user opened it from the dashboard (Projects' Open in Studio): the same rules, but the window is their own
    *   (openedAs says launched: false, so agents never take its sync, close or restart it), and a refusal carries its reason;
    *   onLaunched: called once the launch itself is done (or nothing was launched), before the wait for its connection
    * @returns {Promise<Answer>}
@@ -750,7 +750,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
       const r = records[i];
       // A launch that failed on the Start Page knows that window too (STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS): close_studio may close it.
       if (r.targetStudioId === targetStudioId || (r.startPage && r.startPageWindow === targetStudioId)) {
-        // A window the user opened from the dashboard is his own Studio, as one he opened himself (byUser).
+        // A window the user opened from the dashboard is their own Studio, as one they opened themselves (byUser).
         return { startPage: Boolean(r.startPage), reopened: false, machine: r.machine, place: r.place, pid: r.pid || null, testCopy: Boolean(r.testCopy), launched: Boolean(r.launched) && !r.byUser, byUser: Boolean(r.byUser), launchedAt: r.launchedAt || null, connectedAt: r.outcome === 'connected' ? r.outcomeAt || null : null, outcome: r.outcome, undoBaseline: typeof r.undoBaseline === 'string' ? r.undoBaseline : null };
       }
     }

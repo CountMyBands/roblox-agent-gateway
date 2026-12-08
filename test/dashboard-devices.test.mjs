@@ -30,7 +30,7 @@ function sampleMap() {
     gateway: { host: '127.0.0.1', port: 5999, version: 'x', mode: 'full' },
     hub: 'win',
     machines: [
-      { id: 'agent', label: "MacBook", enabled: true, state: 'connected', remote: true, roles: ['playtests'], signIn: 'signed_in', reach: { kind: 'ssh', via: 'tailscale' }, downSince: null, testCopiesMax: 3,
+      { id: 'agent', label: "Alex's MacBook", enabled: true, state: 'connected', remote: true, roles: ['playtests'], signIn: 'signed_in', reach: { kind: 'ssh', via: 'tailscale' }, downSince: null, testCopiesMax: 3,
         projects: [
           { key: '4417301', name: 'Hollow Game', rojo: [], studios: ['agent:harbor'], testCopies: [{ target: 'agent:alley', purpose: 'Alley combat loop', state: 'open' }] },
           { key: '6630003', name: null, rojo: [], studios: [], testCopies: [{ target: 'agent:wave3', purpose: 'Wave 3 check', state: 'open' }] },
@@ -40,7 +40,7 @@ function sampleMap() {
           { key: '4417301', name: 'Hollow Game', rojo: ['hollow-game'], studios: ['win:harbor'], testCopies: [] },
           { key: '5523002', name: 'Diamond Dig', rojo: [], studios: ['win:dig'], testCopies: [] },
         ] },
-      { id: 'igloo', label: "Second PC", enabled: true, state: 'connected', remote: true, roles: [], signIn: 'signed_out', reach: { kind: 'ssh', via: 'tailscale' }, downSince: null, testCopiesMax: null,
+      { id: 'igloo', label: "Kim's PC", enabled: true, state: 'connected', remote: true, roles: [], signIn: 'signed_out', reach: { kind: 'ssh', via: 'tailscale' }, downSince: null, testCopiesMax: null,
         projects: [{ key: '6630003', name: 'Prairie Fort', rojo: [], studios: ['igloo:orchard'], testCopies: [] }] },
       { id: 'mini', label: 'Mac mini', enabled: true, state: 'down', remote: true, roles: [], signIn: 'unknown', reach: { kind: 'ssh' }, downSince: new Date(NOW - 4 * 60000).toISOString(), testCopiesMax: null, projects: [] },
     ],
@@ -71,7 +71,7 @@ test('link pills: This PC, SSH · Tailscale, SSH · LAN, or plain SSH', () => {
   assert.equal(D.linkText({ kind: 'ssh' }), 'SSH');
 });
 
-test('line labels (the user 2026-12-07): how each machine is reached on its Gateway → machine line, never the port (it is in the tooltip); the gateway\'s address under its name', () => {
+test('line labels (Alex 2026-12-07): how each machine is reached on its Gateway → machine line, never the port (it is in the tooltip); the gateway\'s address under its name', () => {
   assert.equal(D.linkText({ kind: 'ssh', via: 'tailscale', port: 22 }), 'SSH · Tailscale');
   assert.equal(D.linkText({ kind: 'device', via: 'tailscale', port: 4760 }), 'App · Tailscale');
   assert.equal(D.linkText({ kind: 'device', via: 'lan' }), 'App · LAN');
@@ -83,7 +83,7 @@ test('line labels (the user 2026-12-07): how each machine is reached on its Gate
   assert.match(js, /h\('span', \{ class: 'addr' \}, `localhost:\$\{gwPort\}`\)/, 'localhost:<port> under Gateway');
 });
 
-test('a window in Play shows a still grey play mark (the user 2026-12-07: "add a play icon to show what studios are playing")', () => {
+test('a window in Play shows a still grey play mark (Alex 2026-12-07: "add a play icon to show what studios are playing")', () => {
   assert.equal(D.playInfo({ status: 'ok' }), null, 'not playing: no mark');
   assert.equal(D.playInfo(null), null);
   assert.deepEqual(D.playInfo({ heldBy: { state: 'playing' } }), { tip: 'In Play' }, "an agent's playtest turn");
@@ -91,7 +91,7 @@ test('a window in Play shows a still grey play mark (the user 2026-12-07: "add a
   assert.deepEqual(D.playInfo({ playSessions: [{ role: 'server' }, { role: 'client', playerNumber: 1 }] }), { tip: 'In Play (Server + 1 player)' });
   assert.deepEqual(D.playInfo({ playMode: 'Play' }), { tip: 'In Play' }, 'the mode the gateway last saw');
   const js = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf8');
-  assert.match(js, /const playMark = play \? h\('span', \{ class: 'st ic play'/, 'a status symbol on the right (the user 2026-12-07: "as a status symbol on the right")');
+  assert.match(js, /const playMark = play \? h\('span', \{ class: 'st ic play'/, 'a status symbol on the right (Alex 2026-12-07: "as a status symbol on the right")');
   assert.equal((js.match(/rightMarks\(r\.studio, r\.status\)/g) ?? []).length, 2, 'the same marks on the map row and in the side panel');
   assert.doesNotMatch(js, /\? h\('span', \{ class: 'ic play'/, 'the row keeps its own icon on the left');
   assert.doesNotMatch(js, /ic play[^\n]*animation/, 'no animation');
@@ -99,7 +99,7 @@ test('a window in Play shows a still grey play mark (the user 2026-12-07: "add a
 
 test('status words: In use beats everything calm; copies count down; every other window is Idle, whoever opened it; broken ones are red', () => {
   assert.equal(D.windowStatus({ inUse: true, status: 'busy' }, { now: NOW }).word, 'In use');
-  assert.equal(D.windowStatus({ inUse: false, status: 'idle', lastAgentCallAt: null, owner: 'user' }, { now: NOW }).word, 'Idle', 'no "Yours": nothing tells apart who opened a window (the user 2026-12-07)');
+  assert.equal(D.windowStatus({ inUse: false, status: 'idle', lastAgentCallAt: null, owner: 'user' }, { now: NOW }).word, 'Idle', 'no "Yours": nothing tells apart who opened a window (Alex 2026-12-07)');
   assert.equal(D.windowStatus({ inUse: false, status: 'idle', lastAgentCallAt: 'x' }, { now: NOW }).word, 'Idle');
   const closing = D.windowStatus({ inUse: false, status: 'idle' }, { copy: { state: 'open', closesAt: new Date(NOW + 5.2 * 60000).toISOString() }, now: NOW });
   assert.deepEqual([closing.word, closing.tone], ['Closes in 6 min', 'idle']);
@@ -111,7 +111,7 @@ test('status words: In use beats everything calm; copies count down; every other
   for (const s of [D.windowStatus({ inUse: true }, { now: NOW }), closing, broken]) assert.ok(s.tip, 'every status word has a tooltip');
 });
 
-test('machine levels (the user 2026-12-07: "many of them overlap"): Fine, Fixing itself, Needs you or Offline; one top problem per machine with a short line and one button, the rest under Technical; when fine no counts', () => {
+test('machine levels (Alex 2026-12-07: "many of them overlap"): Fine, Fixing itself, Needs you or Offline; one top problem per machine with a short line and one button, the rest under Technical; when fine no counts', () => {
   const base = { enabled: true, state: 'connected', signIn: 'signed_in', roles: [] };
   const c0 = { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW };
   const levelOf = (/** @type {*} */ m) => D.machineState(m, c0).level;
@@ -136,7 +136,7 @@ test('machine levels (the user 2026-12-07: "many of them overlap"): Fine, Fixing
   const two = D.machineState({ ...base, signIn: 'signed_out', displayAsleep: { card: 'Display asleep', rest: 'x', since: null } }, c0);
   assert.deepEqual(two.problems.map((p) => p.level), ['needs', 'fixing']);
   for (const p of [...two.problems, ...timedOut.problems, ...asleep.problems]) assert.ok(p.line.split(' ').length <= 6, `"${p.line}": six words at most`);
-  // Map rows: an amber icon for what the user must do, a grey one for what fixes itself, nothing extra when fine.
+  // Map rows: an amber icon for what Alex must do, a grey one for what fixes itself, nothing extra when fine.
   assert.equal(D.rowLevel({ word: 'Old plugin', tone: 'crit' }), 'needs');
   assert.equal(D.rowLevel({ word: 'Sync needed', tone: 'warn' }), 'needs');
   assert.equal(D.rowLevel({ word: 'Resumes after Play', tone: 'idle' }), 'fixing', 'a sync paused for Play comes back by itself');
@@ -146,7 +146,7 @@ test('machine levels (the user 2026-12-07: "many of them overlap"): Fine, Fixing
   assert.ok(!down.pairAgain);
   const rejected = D.machineState({ ...base, state: 'down', reach: { kind: 'device' }, reason: 'pairingRejected', reasonSince: new Date(Date.now() - 3 * 60000).toISOString() }, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW });
   assert.equal(rejected.error.word, 'Pair again');
-  assert.deepEqual([rejected.level, rejected.problems[0].button], ['needs', 'pair'], 'a refused pairing needs the user, its button Pair again');
+  assert.deepEqual([rejected.level, rejected.problems[0].button], ['needs', 'pair'], 'a refused pairing needs Alex, its button Pair again');
   assert.match(rejected.error.tip, /refused/i);
   assert.equal(rejected.offline, true);
   assert.equal(rejected.pairAgain, true);
@@ -159,12 +159,12 @@ test('machine levels (the user 2026-12-07: "many of them overlap"): Fine, Fixing
   assert.equal(pairedOff.error.word, 'Not connected · 5 min', 'a code-paired machine without reason still reads Not connected');
   assert.ok(!pairedOff.pairAgain);
   assert.equal(D.machineState({ ...base, state: 'connecting' }, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW }).error, null, 'a first connect is not an error');
-  // the user 2026-12-06: no counts the card's own lists already show.
+  // Alex 2026-12-06: no counts the card's own lists already show.
   assert.equal(D.machineState(base, { studios: 2, copies: 0, rojo: 2, hub: true, now: NOW }).sub, '');
   assert.equal(D.machineState(base, { studios: 2, copies: 0, rojo: 15, hidden: 13, hub: true, now: NOW }).sub, '13 more projects', 'the projects left off the map, quietly');
   assert.equal(D.machineState(base, { studios: 0, copies: 0, rojo: 1, hidden: 1, hub: false, now: NOW }).sub, '1 more project');
   assert.equal(D.machineState({ ...base, roles: ['playtests'], testCopiesMax: 3 }, { studios: 1, copies: 2, rojo: 0, hub: false, now: NOW }).sub, '');
-  // The Test copies box says "3 of 3" in its own header (the user 2026-12-06), so the card's line never repeats it.
+  // The Test copies box says "3 of 3" in its own header (Alex 2026-12-06), so the card's line never repeats it.
   assert.equal(D.machineState({ ...base, roles: ['playtests'], testCopiesMax: 3 }, { studios: 1, copies: 3, rojo: 0, hub: false, now: NOW }).sub, '');
   assert.equal(D.machineState({ ...base, roles: ['playtests'], testCopiesMax: null }, { studios: 1, copies: 2, rojo: 0, hub: false, now: NOW }).sub, '');
   assert.equal(D.machineState({ ...base, enabled: false }, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW }).sub, 'Off');
@@ -176,7 +176,7 @@ test('the model: hub first; each machine\'s Rojo projects, Studio windows and te
   const win = m.columns[0];
   assert.equal(win.hub, true);
   assert.equal(m.columns.filter((c) => c.hub).length, 1, 'the Hub badge only on the hub');
-  // Separate lists (the user, 2026-12-05): projects, then windows.
+  // Separate lists (Alex, 2026-12-05): projects, then windows.
   assert.deepEqual(win.groups.map((g) => g.name), ['Rojo projects', 'Studio windows']);
   const [projects, windows] = win.groups.map((g) => g.rows);
   assert.deepEqual(projects.map((r) => [r.kind, r.id, r.status.word]), [['rojo', 'hollow-game', ''], ['rojo', 'diamond-dig', 'Idle']], 'a syncing one has its wire, no word; an idle project with its place open still shows, no wire');
@@ -192,7 +192,7 @@ test('the model: hub first; each machine\'s Rojo projects, Studio windows and te
   assert.equal(mac.state.sub, '', '2 of 3 copies: not full, nothing to say');
   // Every copy sits in the machine's one "Test copies" group, last, never
   // nested under its place, its second line just the game it was copied
-  // from (the user, 2026-12-04, 2026-12-05).
+  // from (Alex, 2026-12-04, 2026-12-05).
   assert.deepEqual(mac.groups.map((g) => g.name), ['Studio windows', 'Test copies'], 'no projects list where none is active');
   const [harborGroup, copiesGroup] = mac.groups;
   assert.deepEqual(harborGroup.rows.map((r) => [r.kind, r.name, r.status.word]), [['studio', 'Hollow Game', 'Idle']]);
@@ -207,7 +207,7 @@ test('the model: hub first; each machine\'s Rojo projects, Studio windows and te
   assert.deepEqual(m.syncs, [{ project: 'hollow-game', from: 'hollow-game', to: 'win:harbor', host: 'win', link: 'connected' }], 'one exclusive wire, none for the idle project');
 });
 
-test('the model: every project running Rojo shows on the map (the user); stopped projects stay folded in hidden', () => {
+test('the model: every project running Rojo shows on the map (Alex); stopped projects stay folded in hidden', () => {
   const map = sampleMap();
   map.rojo.push({ project: 'lobby-ui', name: 'lobby-ui', host: 'win', port: 34874, state: 'stopped', holder: null, also: [], syncing: null, placeIds: [999] });
   map.rojo.push({ project: 'shop-ui', name: 'shop-ui', host: 'win', port: 34875, state: 'running', holder: null, also: [], syncing: null, placeIds: [998] });
@@ -217,7 +217,7 @@ test('the model: every project running Rojo shows on the map (the user); stopped
   assert.deepEqual(D.rowTarget(win.hidden[0]), { kind: 'project', id: 'lobby-ui' }, 'a click opens its picker, where it can be started');
   assert.equal(win.state.sub, '1 more project');
 
-  // A Rojo server that failed needs the user: drawn even when not running.
+  // A Rojo server that failed needs Alex: drawn even when not running.
   map.rojo.find((r) => r.project === 'lobby-ui').state = 'error';
   assert.ok(D.buildModel(map, NOW).columns[0].groups[0].rows.some((r) => r.id === 'lobby-ui'), 'a failed one shows');
 });
@@ -233,7 +233,7 @@ test('the model: a Rojo project hosted on the Mac sits in the Mac\'s column with
   const harbor = mac.groups[1];
   assert.equal(row.port, 34880);
   assert.equal(row.holder, 'agent:harbor');
-  assert.equal(row.holderLabel, "MacBook · Hollow Game");
+  assert.equal(row.holderLabel, "Alex's MacBook · Hollow Game");
   assert.deepEqual(D.rowTarget(row), { kind: 'project', id: 'harbor-mac-1a2b' }, 'a click opens that project\'s picker');
   assert.deepEqual(D.rowTarget(harbor.rows[0]), { kind: 'studio', id: 'agent:harbor' }, 'a window row opens its basics');
   assert.ok(m.syncs.some((s) => s.host === 'agent' && s.from === 'harbor-mac-1a2b' && s.to === 'agent:harbor'), 'the Syncing wire');
@@ -257,16 +257,16 @@ test('the side panel: "Host a Rojo project here" only on the hub\'s dashboard; a
   assert.deepEqual(D.hostAction(col('win'), { hub: true }), { enabled: true, href: '#/host-rojo/win' });
   const igloo = D.hostAction(col('igloo'), { hub: true });
   assert.equal(igloo.enabled, false);
-  assert.match(igloo.tip, /^Allow it in Settings › Second PC › /);
+  assert.match(igloo.tip, /^Allow it in Settings › Kim's PC › /);
   for (const id of ['agent', 'win', 'igloo']) assert.equal(D.hostAction(col(id), { hub: false }), null, 'a paired device never sees it');
 });
 
 test('the Host dialog posts {machine, projectPath, start} and shows one line: Added, a refusal to fix, or a plain Not available (the gateway\'s mode never shows)', async () => {
   /** @type {*[]} */
   const sent = [];
-  const ok = await H.addProject({ machine: 'agent', projectPath: '  /Users/tester/Games/harbor/default.project.json ', post: async (path, body) => { sent.push([path, body]); return { project: { name: 'hollow-game', projectPath: body.projectPath } }; } });
-  assert.deepEqual(sent, [['/rojo/projects', { machine: 'agent', projectPath: '/Users/tester/Games/harbor/default.project.json', start: true }]]);
-  assert.deepEqual(H.resultLine(ok), { text: 'Added', name: 'hollow-game', tip: '/Users/tester/Games/harbor/default.project.json', tone: 'done' });
+  const ok = await H.addProject({ machine: 'agent', projectPath: '  /Users/alex/Games/harbor/default.project.json ', post: async (path, body) => { sent.push([path, body]); return { project: { name: 'hollow-game', projectPath: body.projectPath } }; } });
+  assert.deepEqual(sent, [['/rojo/projects', { machine: 'agent', projectPath: '/Users/alex/Games/harbor/default.project.json', start: true }]]);
+  assert.deepEqual(H.resultLine(ok), { text: 'Added', name: 'hollow-game', tip: '/Users/alex/Games/harbor/default.project.json', tone: 'done' });
   const fail = (status, error) => async () => { throw Object.assign(new Error(error), { status, body: { error } }); };
   const bad = H.resultLine(await H.addProject({ machine: 'agent', projectPath: '/x/none.project.json', post: fail(400, "There is no project file at /x/none.project.json on 'agent'.") }));
   assert.deepEqual([bad.tone, bad.text], ['bad', "There is no project file at /x/none.project.json on 'agent'."]);
@@ -274,7 +274,7 @@ test('the Host dialog posts {machine, projectPath, start} and shows one line: Ad
   assert.deepEqual([watching.tone, watching.text, watching.tip], ['calm', 'Not available', null], 'no red, and the mode is never shown');
 });
 
-test("a Studio window's panel (the user): state, PID, uptime, machine, place and its id, the Rojo project it syncs; a copy adds where it came from and its file", () => {
+test("a Studio window's panel (Alex): state, PID, uptime, machine, place and its id, the Rojo project it syncs; a copy adds where it came from and its file", () => {
   const map = sampleMap();
   map.testCopies[0] = { ...map.testCopies[0], pid: 1001, file: '/Users/tester/.rag/places/orchard-copy.rbxl', openedAt: new Date(NOW - 12 * 60000).toISOString() };
   const model = D.buildModel(map, NOW);
@@ -290,11 +290,11 @@ test("a Studio window's panel (the user): state, PID, uptime, machine, place and
   assert.equal(kv(D.studioFacts(map, 'win:harbor', { now: NOW + 3 * 60000, proc: { pid: 18244, age: 60, at: NOW } })).Up, '4 min', 'the uptime ticks on from when it was read');
 
   const copyRow = model.columns.find((c) => c.id === 'agent')?.groups.flatMap((g) => g.rows).find((r) => r.id === 'agent:wave3');
-  assert.equal(copyRow?.from, 'Prairie Fort', 'the row says just the game (the user)');
+  assert.equal(copyRow?.from, 'Prairie Fort', 'the row says just the game (Alex)');
   const wave = D.studioFacts(map, 'agent:wave3', { now: NOW, proc: null, from: copyRow?.fromWhere });
   assert.equal(wave?.copy, true);
   assert.equal(wave?.title, 'Wave 3 check', "a copy's title is its purpose");
-  assert.deepEqual(kv(wave), { State: 'Closes in 6 min', From: "Prairie Fort · Second PC", PID: '1001', Up: '12 min', Machine: "MacBook", Place: 'Prairie Fort 6630003', File: '/Users/tester/.rag/places/orchard-copy.rbxl' },
+  assert.deepEqual(kv(wave), { State: 'Closes in 6 min', From: "Prairie Fort · Kim's PC", PID: '1001', Up: '12 min', Machine: "Alex's MacBook", Place: 'Prairie Fort 6630003', File: '/Users/tester/.rag/places/orchard-copy.rbxl' },
     "while the process loads, the copy's own record gives its PID and when it opened");
 
   const lost = D.studioFacts(map, 'agent:harbor', { now: NOW, proc: { problem: "no Studio process on 'agent' matches it", at: NOW } });
@@ -329,7 +329,7 @@ before(async () => {
   const place = { placeId: HARBOR.id, universeId: 7, creatorId: 9, creatorType: 'Group', name: 'Hollow Game' };
   g = await startGateway([
     mockMachine('win', { MOCK_STUDIOS: '[{"id":"harbor","name":"Hollow Game"}]', MOCK_PLACES: JSON.stringify({ harbor: place }), MOCK_ROJO: '1' }, { label: 'Windows PC' }),
-    { id: 'agent', label: "MacBook", enabled: true, transport: { kind: 'ssh', command: process.execPath, args: [MOCK, 'macbook.tail1234.ts.net'], env: { MOCK_NAME: 'agent', MOCK_STUDIOS: '[{"id":"harbor","name":"Hollow Game"}]', MOCK_PLACES: JSON.stringify({ harbor: place }) } } },
+    { id: 'agent', label: "Alex's MacBook", enabled: true, transport: { kind: 'ssh', command: process.execPath, args: [MOCK, 'alex-macbook.tail1234.ts.net'], env: { MOCK_NAME: 'agent', MOCK_STUDIOS: '[{"id":"harbor","name":"Hollow Game"}]', MOCK_PLACES: JSON.stringify({ harbor: place }) } } },
     { id: 'build', label: 'Build PC', enabled: true, transport: { kind: 'ssh', command: process.execPath, args: [MOCK, '-o', 'Port=2222', '192.168.1.40'], env: { MOCK_NAME: 'build', MOCK_STUDIOS: '[]' } } },
   ], {
     mode: 'full',
@@ -404,15 +404,15 @@ test('watching only (observe mode): the dashboard may not move a Rojo sync or se
 });
 
 test('a project hosted on the Mac, end to end: added through the API, served there, drawn in the Mac\'s column, its picker lists every machine\'s windows; observe mode refuses the add (409) and the dialog says only Not available', async (t) => {
-  const HARBOR_FILE = '/Users/tester/Games/hollow-game/default.project.json';
+  const HARBOR_FILE = '/Users/alex/Games/hollow-game/default.project.json';
   const mac = new FakeRemoteHost({ machine: 'agent' });
   mac.project(HARBOR_FILE, { name: 'hollow-game', servePlaceIds: [HARBOR.id] });
   const place = { placeId: HARBOR.id, universeId: 7, creatorId: 9, creatorType: 'Group', name: 'Hollow Game' };
   const ssh = (/** @type {string} */ id, /** @type {string} */ label, /** @type {Record<string, string>} */ env) => ({ id, label, enabled: true, transport: { kind: 'ssh', command: process.execPath, args: [MOCK, `${id}.tail1234.ts.net`], env: { MOCK_NAME: id, ...env } } });
   const m = await startGateway([
     mockMachine('win', { MOCK_STUDIOS: '[{"id":"harbor","name":"Hollow Game"}]', MOCK_PLACES: JSON.stringify({ harbor: place }), MOCK_ROJO: '1' }, { label: 'Windows PC' }),
-    ssh('agent', "MacBook", { MOCK_STUDIOS: '[{"id":"harbor","name":"Hollow Game"}]', MOCK_PLACES: JSON.stringify({ harbor: place }), MOCK_ROJO: '1' }),
-    ssh('igloo', "Second PC", { MOCK_STUDIOS: '[{"id":"pc","name":"Hollow Game"}]', MOCK_PLACES: JSON.stringify({ pc: place }) }),
+    ssh('agent', "Alex's MacBook", { MOCK_STUDIOS: '[{"id":"harbor","name":"Hollow Game"}]', MOCK_PLACES: JSON.stringify({ harbor: place }), MOCK_ROJO: '1' }),
+    ssh('igloo', "Kim's PC", { MOCK_STUDIOS: '[{"id":"pc","name":"Hollow Game"}]', MOCK_PLACES: JSON.stringify({ pc: place }) }),
   ], {
     mode: 'full',
     values: [{ rule: 'rojo.mayHost', scope: 'machine', target: 'agent', value: 'yes' }, { rule: 'machines.os', scope: 'machine', target: 'agent', value: 'mac' }],
@@ -455,7 +455,7 @@ test('a project hosted on the Mac, end to end: added through the API, served the
     if (r.status >= 400) throw Object.assign(new Error(r.body?.error ?? r.text), { status: r.status, body: r.body });
     return r.body;
   };
-  const out = await H.addProject({ machine: 'agent', projectPath: '/Users/tester/Games/other/default.project.json', post: viaApi });
+  const out = await H.addProject({ machine: 'agent', projectPath: '/Users/alex/Games/other/default.project.json', post: viaApi });
   assert.deepEqual([out.ok, /** @type {*} */ (out).status], [false, 409]);
   assert.equal(H.resultLine(out).text, 'Not available');
   const hub = await m.api('POST', '/rojo/projects', H.hostBody('win', 'C:/nowhere/default.project.json'));
@@ -470,12 +470,12 @@ test('Close (POST /api/studios/close): a playtest says so plainly; a failure sho
   assert.equal(D.closeErrorText(err(400, { error: 'bad target' })), 'bad target');
   assert.equal(D.closeErrorText({}), 'It could not be closed');
   // The confirm names the exact window from the 409's window (rebuild worker, cef8ac0).
-  assert.equal(D.closeAskText('Jungle Base', { target_studio_id: 'agent:6553', name: 'Jungle Base', machine: 'agent', machineLabel: "MacBook", place: { id: 100000000000002, name: 'Jungle Base' }, pid: 6553, age: 60, openedAt: null }), "Close 'Jungle Base' on MacBook (pid 6553)?");
+  assert.equal(D.closeAskText('Jungle Base', { target_studio_id: 'agent:6553', name: 'Jungle Base', machine: 'agent', machineLabel: "Alex's MacBook", place: { id: 100000000000002, name: 'Jungle Base' }, pid: 6553, age: 60, openedAt: null }), "Close 'Jungle Base' on Alex's MacBook (pid 6553)?");
   assert.equal(D.closeAskText('Hollow Game', { name: null, machineLabel: 'Windows PC' }), "Close 'Hollow Game' on Windows PC?", 'no pid when the process was not found');
   assert.equal(D.closeAskText('Hollow Game', null), "Close 'Hollow Game'?");
 });
 
-test("a window panel's buttons (the user): Save, Publish, Restart, Close; the user's own windows confirm first, copies do not; each says why it can't run", () => {
+test("a window panel's buttons (Alex): Save, Publish, Restart, Close; Alex's own windows confirm first, copies do not; each says why it can't run", () => {
   const map = sampleMap();
   const by = (a) => Object.fromEntries(a.actions.map((x) => [x.key, [x.off, x.confirm]]));
   const harbor = D.windowActions(map, 'win:harbor', { hub: true, now: NOW, publish: { off: null } });
@@ -520,7 +520,7 @@ test("a window panel's buttons (the user): Save, Publish, Restart, Close; the us
   assert.equal(D.windowActions(map, 'win:gone', { hub: true, now: NOW }), null);
 });
 
-test("a run_playtest copy: titled with the agent's words, its second line the game, never the copy's file name (the user, 2026-12-05)", () => {
+test("a run_playtest copy: titled with the agent's words, its second line the game, never the copy's file name (Alex, 2026-12-05)", () => {
   const map = sampleMap();
   const FILE = 'jungle-base-20261205-102028.v3.rbxl';
   const place = { id: 7700001, universeId: 9, name: FILE };
@@ -538,7 +538,7 @@ test("a run_playtest copy: titled with the agent's words, its second line the ga
   assert.ok(!String(bare?.from).includes('.rbxl'), bare?.from);
 });
 
-test('a connected copy with no purpose never reads "Unidentified Studio (test copy)": "Test copy" + its game, from 99b7977\'s per-copy placeId/project (the user, 2026-12-06)', () => {
+test('a connected copy with no purpose never reads "Unidentified Studio (test copy)": "Test copy" + its game, from 99b7977\'s per-copy placeId/project (Alex, 2026-12-06)', () => {
   const map = sampleMap();
   const FILE = 'jungle-base-20261206-010203.v3.rbxl';
   const agent = map.machines.find((m) => m.id === 'agent');
@@ -549,7 +549,7 @@ test('a connected copy with no purpose never reads "Unidentified Studio (test co
     map.studios.push({ id, machine: 'agent', name: 'Unidentified Studio (test copy)', place: { id: 7700001, universeId: 9, name: FILE }, project: '7700001', kind: 'testCopy', purpose: null, status: 'idle', inUse: false, heldBy: null, rojo: [], openedAt: null, lastCallAt: null, lastAgentCallAt: null });
     map.testCopies.push({ target: id, machine: 'agent', purpose: null, state: 'open', file: `/x/${FILE}`, placeId: '7700001', project: '7700001', closesAt: null });
   }
-  // the user's own Jungle Base window on the hub names the game.
+  // Alex's own Jungle Base window on the hub names the game.
   map.studios.push({ id: 'win:jb', machine: 'win', name: 'Jungle Base', place: { id: 7700001, universeId: 9, name: 'Jungle Base' }, project: '7700001', kind: 'user', status: 'idle', inUse: false, heldBy: null, rojo: [], openedAt: null, lastCallAt: null, lastAgentCallAt: null });
   const rows = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent')?.groups.flatMap((g) => g.rows).filter((r) => r.kind === 'copy' && /^agent:jb/.test(r.id)) ?? [];
   assert.equal(rows.length, 3);
@@ -569,7 +569,7 @@ test('a connected copy with no purpose never reads "Unidentified Studio (test co
   assert.equal(D.studioName({ target_studio_id: 'agent:zz', name: 'Hollow Game (test copy)' }, null), 'Hollow Game test copy');
 });
 
-test('Studio names are for people: never a raw id, "Unidentified Studio" when the id is all there is (the user, 2026-12-05)', () => {
+test('Studio names are for people: never a raw id, "Unidentified Studio" when the id is all there is (Alex, 2026-12-05)', () => {
   assert.equal(D.studioName({ target_studio_id: 'agent:84261289-fca0-4c1e-9d2b-1f0e3a7b6c55' }, null), 'Unidentified Studio');
   assert.equal(D.studioName({ target_studio_id: 'agent:84261289-fca0', name: 'agent:84261289-fca0' }, { id: 'agent:84261289-fca0', name: 'agent:84261289-fca0' }), 'Unidentified Studio');
   assert.equal(D.studioName({ target_studio_id: 'win:harbor', name: 'harbor.rbxl' }, { place: { name: 'Hollow Game' } }), 'Hollow Game');
@@ -592,11 +592,11 @@ test('the Synced window picker: only holder and compatible windows (same game or
     ],
   };
   const { choices, refused } = D.syncChoices(picker, map, labelOf);
-  assert.deepEqual(choices.map((c) => [c.title, c.holds]), [['Windows PC · Hollow Game', true], ["MacBook · Hollow Game", false]]);
+  assert.deepEqual(choices.map((c) => [c.title, c.holds]), [['Windows PC · Hollow Game', true], ["Alex's MacBook · Hollow Game", false]]);
   assert.deepEqual(refused.map((r) => [r.title, r.why]), [
     ['Windows PC · Diamond Dig', 'Different game'],
-    ["MacBook · Alley combat loop", 'Test copies do not sync'],
-    ["Second PC · Unidentified Studio", 'Rojo serves the hub\'s files to the hub and the playtest Mac only'],
+    ["Alex's MacBook · Alley combat loop", 'Test copies do not sync'],
+    ["Kim's PC · Unidentified Studio", 'Rojo serves the hub\'s files to the hub and the playtest Mac only'],
   ]);
   // Explicit server compatibility field: unpublished copies with compatible: true stay; incompatible stays hidden; holder always kept
   const withCompat = D.syncChoices({
@@ -622,7 +622,7 @@ test('the Synced window picker: only holder and compatible windows (same game or
   assert.deepEqual(solo.choices.map((c) => c.title), ['Windows PC · Hollow Game']);
   assert.deepEqual(D.syncChoices(null, map, labelOf), { choices: [], refused: [] });
 
-  // the user 2026-12-06: windows then copies (their own headings); no copy of another game's place even when the back end
+  // Alex 2026-12-06: windows then copies (their own headings); no copy of another game's place even when the back end
   // calls it compatible (a copy's place id is 0), no reference copy, nothing an agent works in.
   const grouped = D.syncChoices({
     project: { id: 'hollow-game', placeIds: [4417301] },
@@ -642,7 +642,7 @@ test('the Synced window picker: only holder and compatible windows (same game or
     { id: 'agent:busy', machine: 'agent', name: 'Busy Hollow copy', owner: 'testCopy', kind: 'testCopy', project: '4417301', status: 'busy', inUse: true },
   ] }, labelOf);
   assert.deepEqual(grouped.choices.map((c) => [c.group, c.title]), [
-    ['window', 'Windows PC · Hollow Game'], ['window', "Second PC · Hollow Game"], ['copy', "MacBook · Hollow copy"],
+    ['window', 'Windows PC · Hollow Game'], ['window', "Kim's PC · Hollow Game"], ['copy', "Alex's MacBook · Hollow copy"],
   ]);
   assert.deepEqual(grouped.refused.map((r) => r.why), ['Different game', 'A copy of another place file', 'In use']);
   assert.equal(D.choiceSub(grouped.choices[2]), '', 'the heading says it is a test copy');
@@ -653,7 +653,7 @@ test('two copies of the same game (open or still opening with empty target) each
     hub: 'win',
     machines: [
       {
-        id: 'agent', label: "MacBook", enabled: true, state: 'connected', remote: true, roles: ['playtests'],
+        id: 'agent', label: "Alex's MacBook", enabled: true, state: 'connected', remote: true, roles: ['playtests'],
         reach: { kind: 'ssh', via: 'tailscale' }, testCopiesMax: 4,
         projects: [
           {
@@ -713,7 +713,7 @@ test("two copies of different games starting on one machine at once never borrow
     hub: 'win',
     machines: [
       {
-        id: 'agent', label: "MacBook", enabled: true, state: 'connected', remote: true, roles: ['playtests'],
+        id: 'agent', label: "Alex's MacBook", enabled: true, state: 'connected', remote: true, roles: ['playtests'],
         reach: { kind: 'ssh', via: 'tailscale' }, testCopiesMax: 4,
         projects: [
           { key: '1001', name: null, rojo: [], studios: [], testCopies: [{ target: '', purpose: 'Retry GunStore on iPhone 13', state: 'starting', file: '/tmp/jb-gun.rbxl', placeId: '1001', project: 'Jungle Base' }] },
@@ -742,7 +742,7 @@ test("two copies of different games starting on one machine at once never borrow
     hub: 'win',
     machines: [
       {
-        id: 'agent', label: "MacBook", enabled: true, state: 'connected', remote: true, roles: ['playtests'],
+        id: 'agent', label: "Alex's MacBook", enabled: true, state: 'connected', remote: true, roles: ['playtests'],
         reach: { kind: 'ssh', via: 'tailscale' }, testCopiesMax: 4,
         projects: [
           { key: '1001', name: 'Jungle Base', rojo: [], studios: [], testCopies: [{ target: '', purpose: 'Retry GunStore', state: 'starting' }] },
@@ -796,19 +796,19 @@ test('describeError and humanError: strip studio ids, RAG request failed, HTTP c
 });
 
 test('device health statuses: pluginProblem (Old plugin), machine alerts (MCP off, Copies not connecting), and pickOnly in syncChoices', () => {
-  const base = { id: 'agent', label: "MacBook", enabled: true, state: 'connected', roles: ['playtests'], testCopiesMax: 3 };
+  const base = { id: 'agent', label: "Alex's MacBook", enabled: true, state: 'connected', roles: ['playtests'], testCopiesMax: 3 };
   // Calm when alerts is empty
   assert.equal(D.machineState({ ...base, alerts: [] }, { studios: 1, copies: 0, rojo: 0, hub: false, now: NOW }).error, null);
   // studioMcpOff -> MCP off
   const mcpOff = D.machineState({
     ...base,
-    alerts: [{ id: 'studioMcpOff', sev: 'crit', text: "MacBook: Studio's MCP server is off.", cause: 'left to owner', since: new Date(NOW - 120000).toISOString() }],
+    alerts: [{ id: 'studioMcpOff', sev: 'crit', text: "Alex's MacBook: Studio's MCP server is off.", cause: 'left to owner', since: new Date(NOW - 120000).toISOString() }],
   }, { studios: 1, copies: 0, rojo: 0, hub: false, now: NOW });
   assert.equal(mcpOff.error?.word, 'MCP off');
   // copiesNotConnecting -> Copies not connecting
   const noConn = D.machineState({
     ...base,
-    alerts: [{ id: 'copiesNotConnecting', sev: 'crit', text: "MacBook: test copies aren't connecting", cause: 'Start Page' }],
+    alerts: [{ id: 'copiesNotConnecting', sev: 'crit', text: "Alex's MacBook: test copies aren't connecting", cause: 'Start Page' }],
   }, { studios: 1, copies: 0, rojo: 0, hub: false, now: NOW });
   assert.equal(noConn.error?.word, 'Copies not connecting');
   // studios[].pluginProblem -> Old plugin (crit flag)
@@ -816,7 +816,7 @@ test('device health statuses: pluginProblem (Old plugin), machine alerts (MCP of
   assert.equal(oldPlug.word, 'Old plugin');
   assert.equal(oldPlug.flag, 'Old plugin');
   assert.equal(oldPlug.tone, 'crit');
-  // pluginRestart (an update waits for a restart) is the same one tag, not "Restart to update" (the user 2026-12-06)
+  // pluginRestart (an update waits for a restart) is the same one tag, not "Restart to update" (Alex 2026-12-06)
   const waits = D.windowStatus({ id: 'win:harbor', status: 'idle', pluginRestart: true }, { now: NOW });
   assert.deepEqual([waits.word, waits.flag, waits.tone], ['Old plugin', 'Old plugin', 'crit']);
   assert.equal('updateTag' in D, false);
@@ -831,8 +831,8 @@ test('device health statuses: pluginProblem (Old plugin), machine alerts (MCP of
   assert.equal(picked.choices[0].pickOnly, true);
 });
 
-test('device health (the user: "status for not having the right plugin / mcp disconnected / relay protocol misconfigured"): one red word on the row or card, one plain line + its fix in the panel', () => {
-  const base = { id: 'agent', label: "MacBook", enabled: true, state: 'connected', roles: ['playtests'], testCopiesMax: 3, alerts: [] };
+test('device health (Alex: "status for not having the right plugin / mcp disconnected / relay protocol misconfigured"): one red word on the row or card, one plain line + its fix in the panel', () => {
+  const base = { id: 'agent', label: "Alex's MacBook", enabled: true, state: 'connected', roles: ['playtests'], testCopiesMax: 3, alerts: [] };
   const since = new Date(NOW - 5 * 60000).toISOString();
   // Windows: health beats the older pluginProblem, one word each, red.
   const words = Object.fromEntries(['mcpDisconnected', 'pluginOld', 'relayMisconfigured'].map((reason) => [reason, D.windowStatus({ id: 'agent:a', status: 'idle', inUse: true, health: { reason, text: 'x', fix: null, since, also: [] } }, { now: NOW })]));
@@ -848,9 +848,9 @@ test('device health (the user: "status for not having the right plugin / mcp dis
   assert.deepEqual(D.machineIssues({ id: 'imac', enabled: true, state: 'disconnected', health: { reason: 'mcpDisconnected', text: "Studio-iMac isn't connected to the gateway." } }), []);
   const issues = D.machineIssues(mcp);
   assert.deepEqual(issues.map((i) => i.key), ['mcpOff', 'copiesNotConnecting'], 'health first; the alert health covers is not repeated');
-  assert.equal(issues[0].line, 'Agents can’t use Studio there until it’s on.', 'one short line beside Turn on MCP (the user 2026-12-07)');
+  assert.equal(issues[0].line, 'Agents can’t use Studio there until it’s on.', 'one short line beside Turn on MCP (Alex 2026-12-07)');
   assert.deepEqual(issues[0].tech, ["Studio's MCP server is off for @altaccount.", 'keeps turning off'], 'the gateway\'s sentence and the cause go under Technical');
-  // A down machine shows none of what it said before the link dropped (the user 2026-12-07, edu).
+  // A down machine shows none of what it said before the link dropped (Alex 2026-12-07, edu).
   assert.deepEqual(D.machineIssues({ ...mcp, state: 'down' }), []);
   assert.equal(issues[1].fix, 'activity', 'copies not connecting: See what failed');
   assert.equal(D.machineIssues({ ...mcp, health: { ...mcp.health, fix: 'turnOnMcp' } })[0].fix, 'turnOnMcp', 'health.fix (1fdff27): Turn on MCP');
@@ -864,13 +864,13 @@ test('device health (the user: "status for not having the right plugin / mcp dis
   ]);
 });
 
-test('QA 2026-12-06: the user\'s own window asks before Restart and Close (also while an agent works there, never calling it a test copy); a copy restarts and closes at once', () => {
+test('QA 2026-12-06: Alex\'s own window asks before Restart and Close (also while an agent works there, never calling it a test copy); a copy restarts and closes at once', () => {
   const map = sampleMap();
   const mine = D.windowActions(map, 'win:dig', { hub: true, now: NOW, publish: { off: null } });
   const act = (/** @type {*} */ wa, /** @type {string} */ key) => wa.actions.find((/** @type {*} */ a) => a.key === key);
   assert.deepEqual(D.actionAsk(act(mine, 'restart'), { agentWorking: false, copy: false }), { kind: 'restart' }, 'Restart throws unsaved edits away: it asks');
   assert.deepEqual(D.actionAsk(act(mine, 'stop'), { agentWorking: false, copy: false }), { kind: 'stop', win: null, agentWorking: false });
-  assert.deepEqual(D.actionAsk(act(mine, 'stop'), { agentWorking: true, copy: false }), { kind: 'stop', win: null, agentWorking: true }, 'an agent at work in the user\'s window: the window confirm (Save first), not "Close this test copy"');
+  assert.deepEqual(D.actionAsk(act(mine, 'stop'), { agentWorking: true, copy: false }), { kind: 'stop', win: null, agentWorking: true }, 'an agent at work in Alex\'s window: the window confirm (Save first), not "Close this test copy"');
   assert.deepEqual(D.actionAsk(act(mine, 'publish'), { agentWorking: false, copy: false }), { kind: 'publish' });
   assert.equal(D.actionAsk(act(mine, 'save'), { agentWorking: false, copy: false }), null);
   const copy = D.windowActions(map, 'agent:wave3', { hub: true, now: NOW });
@@ -881,7 +881,7 @@ test('QA 2026-12-06: the user\'s own window asks before Restart and Close (also 
 
 test('QA 2026-12-06: a Rojo sync change asks first when it pulls the sync from a window an agent works in (Move elsewhere, Disconnect, None) or lands on one; otherwise it runs at once', () => {
   const busy = { title: 'Windows PC · Hollow Game', working: true };
-  const calm = { title: "MacBook · Hollow Game", working: false };
+  const calm = { title: "Alex's MacBook · Hollow Game", working: false };
   assert.equal(D.syncAsk(calm, { title: 'x', working: false }), null, 'no agent either side: no question');
   assert.equal(D.syncAsk(null, calm), null, 'Disconnect from an idle window: at once');
   assert.deepEqual(D.syncAsk(null, busy), { kind: 'unsync', target: null, from: busy, why: 'Windows PC · Hollow Game is in use; its sync stops.' }, 'Disconnect or None under a working agent asks');
@@ -900,11 +900,11 @@ test('no redundant words: machine names exactly as typed (2026-12-07); the picke
     { target_studio_id: 'win:late', machine: 'win', name: 'its too soon for that', kind: 'opened', holds: false, allowed: true, compatible: true },
     { target_studio_id: 'igloo:late', machine: 'igloo', name: 'its too soon for that', kind: 'user', holds: false, allowed: true, compatible: true, pickOnly: true },
   ] };
-  const { choices } = D.syncChoices(picker, { studios: [], machines: [] }, (id) => machineName(id === 'win' ? 'Windows PC' : "Second PC", id));
+  const { choices } = D.syncChoices(picker, { studios: [], machines: [] }, (id) => machineName(id === 'win' ? 'Windows PC' : "Kim's PC", id));
   assert.deepEqual(choices.map((ch) => [ch.title, D.choiceSub(ch)]), [
     ['Windows PC · Hollow Game', ''],
     ['Windows PC · its too soon for that', ''],
-    ["Second PC · its too soon for that", ''], // never "you pick" (the user 2026-12-06)
+    ["Kim's PC · its too soon for that", ''], // never "you pick" (Alex 2026-12-06)
   ]);
   assert.ok(!JSON.stringify(choices).includes('Opened by'), 'who opened a window stays in the back end');
 
@@ -960,17 +960,17 @@ test('a copy from a place file with no place id ("Pyramid reference captures" la
   assert.ok(!mac.groups.find((g) => g.name === 'Test copies').rows.some((r) => r.id === 'agent:ref'));
 });
 
-test('a refused Move here reads as one short line naming machines as the user knows them; the whole sentence sits under Technical (QA 2026-12-06)', () => {
+test('a refused Move here reads as one short line naming machines as Alex knows them; the whole sentence sits under Technical (QA 2026-12-06)', () => {
   const err = (body) => Object.assign(new Error(body.error), { status: 409, body });
-  const names = { win: 'Windows PC', agent: "MacBook" };
+  const names = { win: 'Windows PC', agent: "Alex's MacBook" };
   const nameOf = (id) => names[id] ?? null;
   const host = D.syncRefusal(err({ ok: false, refused: true, reason: 'rojo.ROJO_REMOTE_HOST_LINKS', error: "Rojo project 'hollow-game' is hosted on 'agent', and a project hosted there reaches only Studios on 'agent' itself or on the hub 'win' (over an SSH tunnel). Use a Studio on 'agent' or 'win'. (fixed in code: rojo.ROJO_REMOTE_HOST_LINKS)" }), nameOf);
-  assert.equal(host.text, "Syncs only into MacBook or Windows PC");
+  assert.equal(host.text, "Syncs only into Alex's MacBook or Windows PC");
   assert.match(host.technical, /hosted on 'agent'/);
   const lan = D.syncRefusal(err({ ok: false, refused: true, reason: 'rojo.ROJO_LINKS_LAN_ENCRYPTED', error: "Rojo project 'hollow-game' reaches 'agent' over the LAN only encrypted, through the gateway app on a machine paired by code; 'agent' is reached over SSH, so it syncs over its SSH tunnel. Ask the user to allow the SSH tunnel (Settings, Rojo), or use a Studio on 'win'. (fixed in code: rojo.ROJO_LINKS_LAN_ENCRYPTED)" }), nameOf);
-  assert.equal(lan.text, "MacBook needs its SSH tunnel · allow it in Settings");
+  assert.equal(lan.text, "Alex's MacBook needs its SSH tunnel · allow it in Settings");
   const other = D.syncRefusal(err({ ok: false, error: "Studios on 'agent' may not sync. Ask the user to change it in Settings." }), nameOf);
-  assert.equal(other.text, "Studios on MacBook may not sync");
+  assert.equal(other.text, "Studios on Alex's MacBook may not sync");
   assert.ok(!/'(agent|win)'/.test([host.text, lan.text, other.text].join(' ')), 'no raw machine ids in the line');
   const plugin = D.syncRefusal(err({ ok: false, error: "The gateway's Rojo plugin is not running in this Studio. Install it from the gateway's Projects page (Install Studio plugin), then restart this Studio." }), nameOf);
   assert.deepEqual([plugin.text, plugin.action], ['Plugin not installed', 'install'], 'a fix-it error keeps its own line and button');
@@ -1001,9 +1001,9 @@ test('reference copies from the gateway (295b834): a studios row of kind referen
   assert.equal(D.isReferenceCopy({ target: 'agent:pyr2' }, map), true);
 });
 
-test('a restarted window (map.restarting): its row says Restarting… until the new window connects, a failed reopen says why in one line, and the sync picker no longer offers it (the user 2026-12-06 20:37Z)', () => {
+test('a restarted window (map.restarting): its row says Restarting… until the new window connects, a failed reopen says why in one line, and the sync picker no longer offers it (Alex 2026-12-06 20:37Z)', () => {
   const map = sampleMap();
-  // a second user's window was closed by Restart; the new one is still opening.
+  // Kim's window was closed by Restart; the new one is still opening.
   map.studios = map.studios.filter((s) => s.id !== 'igloo:orchard');
   map.restarting = [{ id: 'igloo:orchard', machine: 'igloo', name: 'Prairie Fort', since: new Date(NOW - 5000).toISOString(), error: null }];
   const igloo = D.buildModel(map, NOW).columns.find((c) => c.id === 'igloo');
@@ -1016,7 +1016,7 @@ test('a restarted window (map.restarting): its row says Restarting… until the 
   const rows = D.buildModel(both, NOW).columns.find((c) => c.id === 'igloo').groups.flatMap((g) => g.rows).filter((r) => r.id === 'igloo:orchard');
   assert.deepEqual(rows.map((r) => r.status.word), ['Restarting…']);
   // A reopen that failed: red, one line saying why.
-  const failed = D.restartingRow({ id: 'igloo:orchard', machine: 'igloo', name: 'Prairie Fort', since: null, error: "Stopped Prairie Fort but could not open it again: Second PC is signed out of Roblox" });
+  const failed = D.restartingRow({ id: 'igloo:orchard', machine: 'igloo', name: 'Prairie Fort', since: null, error: "Stopped Prairie Fort but could not open it again: Kim's PC is signed out of Roblox" });
   assert.deepEqual([failed.status.word, failed.status.tone, failed.status.flag], ["Didn't reopen", 'crit', "Didn't reopen"]);
   assert.match(failed.status.tip, /^Stopped Prairie Fort but could not open it again: /);
   assert.equal(D.restartingRow({ id: 'win:x', machine: 'win', name: '', since: null, error: null }).name, 'win:x');
@@ -1037,7 +1037,7 @@ test('syncRoute: next-door cards get a short curve; a card in between makes the 
   const near = D.syncRoute(row(0, 260), row(352, 300), cards);
   assert.equal(near.detour, false);
   assert.match(near.d, /^M [\d.]+ [\d.]+ C /);
-  // Windows PC to Second PC, across the MacBook: a detour under the tallest card it passes.
+  // Windows PC to Kim's PC, across the MacBook: a detour under the tallest card it passes.
   const far = D.syncRoute(row(0, 260), row(704, 240), cards);
   assert.equal(far.detour, true);
   const tallest = 200 + 420;
@@ -1053,7 +1053,7 @@ test('syncRoute: next-door cards get a short curve; a card in between makes the 
   // A second detour runs one lane lower, its uprights one step further from the cards it passes.
   const far2 = D.syncRoute(row(0, 300), row(704, 280), cards, 1);
   assert.ok(far2.chip.y > far.chip.y);
-  // Leftward (Second PC back to the hub) mirrors it.
+  // Leftward (Kim's PC back to the hub) mirrors it.
   const back = D.syncRoute(row(704, 240), row(0, 260), cards);
   assert.equal(back.detour, true);
   assert.equal(back.right, false);
@@ -1072,7 +1072,7 @@ test('syncing.connected (13ee61e): Syncing only when the plugin confirms it; Con
   assert.equal(D.syncLink(entry({ connected: true, gone: true }), NOW), 'gone');
 });
 
-test("a copy still starting is its own Studio window: shown under Test copies with its purpose, never as a bare \"Test copy\" window; a full machine's count stays grey (edu, the user 2026-12-07: \"why does this say 2/2\")", () => {
+test("a copy still starting is its own Studio window: shown under Test copies with its purpose, never as a bare \"Test copy\" window; a full machine's count stays grey (edu, Alex 2026-12-07: \"why does this say 2/2\")", () => {
   const map = sampleMap();
   const file = String.raw`C:\Users\tester\AppData\Local\RAG\places\jungle-base-20261207-143254.v3.rbxl`;
   map.studios.push({ id: 'agent:w1a', machine: 'agent', name: 'jungle-base-20261207-143254.v3.rbxl', place: null, project: null, kind: 'testCopy', testCopy: true, status: 'idle', inUse: false, heldBy: null, rojo: [], openedAt: null, lastCallAt: null, lastAgentCallAt: null });
@@ -1091,7 +1091,7 @@ test("a copy still starting is its own Studio window: shown under Test copies wi
   assert.equal(box.countTip, null, 'the tooltip is the view\'s ("the next copy waits its turn"); the count is drawn grey');
 });
 
-test("a machine's card never says it can't load a game's assets (the user 2026-12-07: \"Remove A game's assets won't load there\"); a card that needs the user has an amber stroke", () => {
+test("a machine's card never says it can't load a game's assets (Alex 2026-12-07: \"Remove A game's assets won't load there\"); a card that needs Alex has an amber stroke", () => {
   assert.equal(D.ASSET_FAULT_FIX, undefined);
   const st = D.machineState({ enabled: true, state: 'connected', signIn: 'signed_in', roles: [], assetFaults: [{ project: 'Jungle Base', example: 'Failed to load animation', since: null }] }, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW });
   assert.deepEqual(st.problems, []);
@@ -1099,7 +1099,7 @@ test("a machine's card never says it can't load a game's assets (the user 2026-1
   assert.match(css, /\.dv-col\.lv-needs \{[^}]*--warn\b/, "the card's stroke is amber, not red");
 });
 
-test('no hover-only buttons anywhere (the user 2026-12-07: "remove all buttons on hover"): hover may only lighten a row; the side panel holds the actions', () => {
+test('no hover-only buttons anywhere (Alex 2026-12-07: "remove all buttons on hover"): hover may only lighten a row; the side panel holds the actions', () => {
   const dir = new URL('../dashboard/views/', import.meta.url);
   const sheets = [new URL('../dashboard/theme.css', import.meta.url), ...fs.readdirSync(dir).filter((f) => f.endsWith('.css')).map((f) => new URL(f, dir))];
   for (const u of sheets) {

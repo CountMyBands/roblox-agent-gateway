@@ -1,4 +1,4 @@
-// Projects' "recently synced" order (the user, 2026-12-06): each project's
+// Projects' "recently synced" order (Alex, 2026-12-06): each project's
 // lastSyncedAt on GET /api/rojo/projects (listWithPlaces) and the devices
 // map's rojo entries (map). It moves when a window's sync starts or stops,
 // reads now while one holds it, is kept in the projects file across a gateway

@@ -119,13 +119,13 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   const pickOnly = (machine) => syncAccess(rules, machine, router.hub()) === 'picked';
   /**
    * The gateway is reconnecting this dropped sync by itself: on a machine that syncs only what the user picks, only a sync
-   * the user picked himself (userPick, ROJO_SYNC_REATTACH_USER_PICKS); never after the last try. Any other drop is quiet (Devices shows grey "Not syncing"; no Decision) unless an agent's
+   * The user picked themselves (userPick, ROJO_SYNC_REATTACH_USER_PICKS); never after the last try. Any other drop is quiet (Devices shows grey "Not syncing"; no Decision) unless an agent's
    * test copy needs it (needed; ROJO_SYNC_DOWN_ALERT_MS).
    * @param {{machine: string, gaveUp: boolean, userPick?: boolean}} d
    */
   const reconnects = (d) => ROJO_SYNC_REATTACH && !d.gaveUp && (!pickOnly(d.machine) || d.userPick === true);
   /**
-   * ROJO_SYNC_REATTACH_USER_PICKS: the window's lease on the project is one the user made himself (by 'user': the dashboard's
+   * ROJO_SYNC_REATTACH_USER_PICKS: the window's lease on the project is one the user made themselves (by 'user': the dashboard's
    * picker or Connect), the only kind a pick-only machine gets back by itself. An agent's lease never is.
    * @param {Target} target @param {Project} project
    */
@@ -350,7 +350,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
       activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${d.label ?? target.fullId} stopped syncing ${project.name} on its own${reconnects(d) ? '; reconnecting it' : ''}` });
     }
     alertIfLong(d);
-    // A machine whose Studios sync only what the user picks: the gateway reconnects only a sync the user picked himself there
+    // A machine whose Studios sync only what the user picks: the gateway reconnects only a sync the user picked themselves there
     // (ROJO_SYNC_REATTACH_USER_PICKS), never an agent's.
     if (!ROJO_SYNC_REATTACH || d.gaveUp || (pickOnly(target.machine) && !d.userPick)) return { release: true };
     if (d.tries >= ROJO_SYNC_REATTACH_TRIES) {
@@ -796,7 +796,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
       .filter((s) => holder?.studioId === s.target_studio_id || (s.owner !== 'playSession' && s.owner !== 'startPage' && s.noPlaceOpen !== true))
       .map((s) => {
         const target = { fullId: s.target_studio_id, machine: s.machine };
-        // The picker is the user's: a window on a machine that syncs only what he picks is offered (pickOnly says so).
+        // The picker is the user's: a window on a machine that syncs only what they pick is offered (pickOnly says so).
         const no = accessRefusal(project, target, { picked: true });
         const placeId = windowPlaceId(s) || null;
         return {

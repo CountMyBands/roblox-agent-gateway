@@ -14,7 +14,7 @@ const NO_CHROME = chromePath() ? false : 'Chrome is not installed (set RAG_TEST_
 
 before(async () => {
   if (NO_CHROME) return;
-  g = await startGateway([mockMachine('win', {}, { label: 'Windows PC' }), mockMachine('agent', {}, { label: "MacBook" })], { mode: 'full' });
+  g = await startGateway([mockMachine('win', {}, { label: 'Windows PC' }), mockMachine('agent', {}, { label: "Alex's MacBook" })], { mode: 'full' });
   // The real gateway behind a shim: an agent is working in a window on 'agent', and settings writes are counted.
   stub = http.createServer(async (req, res) => {
     const chunks = [];
@@ -46,7 +46,7 @@ test('turning off a machine an agent works on asks first; Cancel changes nothing
   assert.equal(await b.eval(`${sw}.getAttribute('aria-checked')`), 'true');
   await b.eval(`${sw}.click()`);
   await b.waitFor(`!!document.querySelector('#overlay .off-dlg')`, 5000, 'the ask');
-  assert.match(await b.eval(`document.querySelector('#overlay .off-dlg').textContent`), /Turn off MacBook\?.*Wave 3 check is in use/);
+  assert.match(await b.eval(`document.querySelector('#overlay .off-dlg').textContent`), /Turn off Alex's MacBook\?.*Wave 3 check is in use/);
   assert.deepEqual(posts, [], 'nothing saved while it asks');
   await b.eval(`${btn('Cancel')}.click()`);
   await b.waitFor(`!document.querySelector('#overlay .off-dlg')`, 5000, 'the ask closed');
@@ -61,7 +61,7 @@ test('turning off a machine an agent works on asks first; Cancel changes nothing
   assert.deepEqual(b.errors, [], 'no uncaught errors');
 });
 
-test('the first Settings open draws once, complete: no half-empty "Loading…" frame first (the user 2026-12-06: "it flickered")', { skip: NO_CHROME }, async () => {
+test('the first Settings open draws once, complete: no half-empty "Loading…" frame first (Alex 2026-12-06: "it flickered")', { skip: NO_CHROME }, async () => {
   await b.goto(`${srv.base}/?n=4#/devices&admin=test`);
   await b.waitFor(`!!document.querySelector('.dv-col')`, 15000, 'the Devices map');
   // Watch every frame the overlay goes through on the first open.

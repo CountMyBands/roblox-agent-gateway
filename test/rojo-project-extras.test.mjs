@@ -1,4 +1,4 @@
-// The Projects drawer's extras (the user, 2026-12-07): Open folder (Explorer or Finder on the machine that hosts it), one
+// The Projects drawer's extras (Alex, 2026-12-07): Open folder (Explorer or Finder on the machine that hosts it), one
 // grey line (git branch · last synced, the port only when it failed), and its log in the app (its server log plus its
 // lines in logs/rojo-sync.jsonl). Fakes only (createRojoWorld): no Rojo, no Studio, no Explorer.
 import test from 'node:test';
@@ -71,17 +71,17 @@ test('syncLogLines: only its own entries (id or name), newest last, a cut first 
 
 test('Open folder commands: Explorer on Windows, open on a Mac, a quoted Finder script over SSH', async () => {
   assert.deepEqual(revealCommand('windows', 'C:\\Games\\harbor'), ['explorer.exe', ['C:\\Games\\harbor']]);
-  assert.deepEqual(revealCommand('mac', '/Users/tester/harbor'), ['open', ['/Users/tester/harbor']]);
-  const s = scripts.reveal("/Users/tester/it's here");
+  assert.deepEqual(revealCommand('mac', '/Users/alex/harbor'), ['open', ['/Users/alex/harbor']]);
+  const s = scripts.reveal("/Users/alex/it's here");
   assert.match(s, /open "\$f"/);
-  assert.ok(s.includes(`'/Users/tester/it'\\''s here'`), s);
+  assert.ok(s.includes(`'/Users/alex/it'\\''s here'`), s);
   assert.throws(() => scripts.reveal('relative/path'), /absolute path/);
 
   /** @type {string[]} */ const seen = [];
   const answerWith = (ok) => async (/** @type {string} */ _c, /** @type {string[]} */ a) => { seen.push(String(a.at(-1))); return { code: 0, stdout: `${MARK}{"ok":${ok}}\n`, stderr: '' }; };
-  const machine = { id: 'agent', transport: { command: 'ssh', args: ['me@mac.local', 'true'] } };
-  await createRemoteProcesses({ machine: /** @type {*} */ (machine), run: answerWith(true) }).reveal('/Users/tester/harbor');
-  await assert.rejects(createRemoteProcesses({ machine: /** @type {*} */ (machine), run: answerWith(false) }).reveal('/Users/tester/gone'), /not there/);
+  const machine = { id: 'agent', transport: { command: 'ssh', args: ['alex@mac.local', 'true'] } };
+  await createRemoteProcesses({ machine: /** @type {*} */ (machine), run: answerWith(true) }).reveal('/Users/alex/harbor');
+  await assert.rejects(createRemoteProcesses({ machine: /** @type {*} */ (machine), run: answerWith(false) }).reveal('/Users/alex/gone'), /not there/);
   assert.ok(seen.some((x) => x.includes('rojo-reveal')), 'the script ran over SSH');
 });
 

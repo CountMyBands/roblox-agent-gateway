@@ -62,7 +62,7 @@ test('a blank secret keeps what is stored; a key can be relabelled or removed; r
   assert.equal((await u.feature.api.accounts.list()).accounts.length, 0);
 });
 
-test('a key signs only the slots it is in; a key in no slot signs nothing and never lands in a slot by itself (no Generic slot, the user 2026-12-06)', async () => {
+test('a key signs only the slots it is in; a key in no slot signs nothing and never lands in a slot by itself (no Generic slot, Alex 2026-12-06)', async () => {
   const u = await makeUploads();
   const { account } = await u.feature.api.accounts.save({ label: 'A', key: { value: 'LOOSE' } }, u.hub);
   assert.deepEqual(account.keys[0].uses, [], 'a first key in no slot stays in none');
@@ -87,7 +87,7 @@ test('accounts.json migration, once: the Generic mark comes off, the Place downl
   const saved = JSON.parse(fs.readFileSync(path.join(dir, 'accounts.json'), 'utf8'));
   assert.equal(saved.slotsVersion, 3);
   assert.deepEqual(saved.accounts[0].keys[0].uses, ['audio', 'place', 'publish']);
-  // the user empties Publish afterwards: a restart doesn't put it back.
+  // Alex empties Publish afterwards: a restart doesn't put it back.
   write({ ...saved, accounts: [{ ...saved.accounts[0], keys: [{ ...saved.accounts[0].keys[0], uses: ['audio', 'place'] }, saved.accounts[0].keys[1]] }] });
   store = new AccountStore(dir, { secrets: u.secrets });
   assert.deepEqual(store.accounts[0].keys[0].uses, ['audio', 'place']);

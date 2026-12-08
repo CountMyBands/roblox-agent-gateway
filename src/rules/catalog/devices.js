@@ -26,7 +26,7 @@ export default [
     id: 'devices.canApprove', title: 'Can approve uploads', group,
     type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
     why: 'On: this machine can approve or decline every upload. Off: its dashboard is view-only. Only the hub can change this.',
-    learnedFrom: { date: '2026-12-04', ref: "the user: 'If the device has permission to approve uploads it can approve all uploads.'" },
+    learnedFrom: { date: '2026-12-04', ref: "The user: 'If the device has permission to approve uploads it can approve all uploads.'" },
     appliesTo: [...views, 'Uploads'], v2: 'lib/devices.js:112,125 (canApprove, uncommitted); lib/request-guard.js:98',
   }),
 ];

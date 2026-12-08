@@ -495,7 +495,7 @@ export const HEALTH_IDENTITY_MAX_CANDIDATES = 6;
 export const HEALTH_PLACES_PROBLEM_MAX_CHARS = 500;
 
 // ------------------------------------------- settings cut on 2026-12-04
-// the user: "If everyone would have it on, or everyone would have it off, it
+// The user: "If everyone would have it on, or everyone would have it off, it
 // isn't a setting." Each of these was an editable rule until then.
 
 /**

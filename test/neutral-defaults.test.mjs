@@ -1,9 +1,9 @@
 // A stranger's install names no one's machines, people, folders, models or
-// games: the defaults are neutral and the user's own values arrive through the v2
-// import (test/import-v2.test.mjs). This greps src/ for the Setup-specific
+// games: the defaults are neutral and Alex's own values arrive through the v2
+// import (test/import-v2.test.mjs). This greps src/ for the Alex-specific
 // values v3 used to carry (code and text, not comments or learnedFrom history;
 // src/import/v2.js is skipped: it holds v2's own built-in values so the import
-// can carry them onto the user's install). run_playtest finds a game's harness by
+// can carry them onto Alex's install). run_playtest finds a game's harness by
 // its PlayTest folder under src, whatever the layout. And no file anywhere in
 // the repo (code, tests, docs, comments) holds a real network address, login,
 // Roblox ID or account name: tests use fakes.
@@ -22,18 +22,18 @@ import { SCREENING_PROMPT } from '../src/constants/screening.js';
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
 const IMPORTER = path.join(SRC, 'import', 'v2.js');
 
-/** The Setup-specific values removed from src (each: what it was). */
+/** The Alex-specific values removed from src (each: what it was). */
 const REMOVED = [
-  [/gpt-5\.6-luna/, "the user's screening model"],
-  [/gpt-reserve/, "the user's fallback screening model"],
-  [/\.t3[\\/]userdata/, "the user's T3 attachments folder"],
-  [/Services[\\/]Core[\\/]PlayTest|Controllers[\\/]Core[\\/]PlayTest/, "the user's Framework harness folders"],
-  [/Framework PlayTest/, "the user's Framework named in agent text"],
-  [/someuser/i, "the user's Windows user name"],
+  [/gpt-5\.6-luna/, "Alex's screening model"],
+  [/gpt-reserve/, "Alex's fallback screening model"],
+  [/\.t3[\\/]userdata/, "Alex's T3 attachments folder"],
+  [/Services[\\/]Core[\\/]PlayTest|Controllers[\\/]Core[\\/]PlayTest/, "Alex's Framework harness folders"],
+  [/Framework PlayTest/, "Alex's Framework named in agent text"],
+  [/someuser/i, "Alex's Windows user name"],
   [/\bAlex\b|\bKim\b/, "people's names"],
-  [/e\.g\. '(win|agent|igloo)\b/, "the user's machine names as examples"],
-  [/terminated once/, "the user's account history"],
-  [/people working on them/, "the user's machines in agent text"],
+  [/e\.g\. '(win|agent|igloo)\b/, "Alex's machine names as examples"],
+  [/terminated once/, "Alex's account history"],
+  [/people working on them/, "Alex's machines in agent text"],
 ];
 
 /** @param {string} dir @returns {string[]} */
@@ -49,7 +49,7 @@ const isCode = (line) => {
   return t && !t.startsWith('//') && !t.startsWith('*') && !t.startsWith('/*') && !t.startsWith('--') && !/learnedFrom/.test(t);
 };
 
-test('a fresh install carries none of the Setup-specific values v3 used to have', () => {
+test('a fresh install carries none of the Alex-specific values v3 used to have', () => {
   const hits = [];
   for (const file of files(SRC)) {
     if (file === IMPORTER) continue;
@@ -70,7 +70,7 @@ test('fresh defaults are neutral: nothing configured that names a person, folder
   assert.equal(reg.get('screening.fallbackModel'), '', "empty: the fallback engine's own default model");
   assert.equal(reg.get('playtests.scripted.reportDir'), '', "empty: the gateway's data folder");
   assert.deepEqual(reg.get('transfer.insert.allowedFolders'), [], 'none: insert_instance reads nothing until folders are added');
-  for (const def of reg.list()) assert.ok(!def.setupSpecific || ['devices.allowLan'].includes(def.id), `${def.id} still has a Setup-specific default`);
+  for (const def of reg.list()) assert.ok(!def.setupSpecific || ['devices.allowLan'].includes(def.id), `${def.id} still has a Alex-specific default`);
   const text = [...Object.values(AGENT_TEXT_INSTRUCTION_SENTENCES), SCREENING_PROMPT, ...reg.list().map((d) => `${d.title} ${d.why} ${d.agentText ?? ''}`)].join('\n');
   assert.doesNotMatch(text, /\bAlex\b|\bKim\b|terminated once|MacBook/);
 });
@@ -84,7 +84,7 @@ test('run_playtest finds the harness by its PlayTest folder under src, in any la
     }
     return root;
   };
-  // A framework that nests services (the layout the user's games use).
+  // A framework that nests services (the layout Alex's games use).
   const deep = make([['src/Common/Server/Services/Core/PlayTest', 'Service.lua'], ['src/Common/Client/Controllers/Core/PlayTest', 'Controller.lua'], ['src/Common/Shared', 'Util.lua']]);
   const d = findHarnessDirs(deep);
   assert.equal(d.serverDir, path.join(deep, 'src/Common/Server/Services/Core/PlayTest'));
@@ -99,7 +99,7 @@ test('run_playtest finds the harness by its PlayTest folder under src, in any la
 });
 
 /**
- * Real values that must never be in the repo again (the user 2026-12-07: scrubbed
+ * Real values that must never be in the repo again (Alex 2026-12-07: scrubbed
  * from every file and from history). Only their hashes are kept, so this list
  * does not itself put them back: sha256('rag-scrub:<kind>:<value>'), first 24
  * hex characters. Kinds: word (a name or login, case-sensitive), winuser (the

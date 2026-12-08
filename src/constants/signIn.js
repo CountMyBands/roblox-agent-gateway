@@ -365,7 +365,7 @@ export const SIGN_IN_ACCOUNT_CHANGED_TEXT = 'Studio on {machine} is now signed i
  * A machine whose Studios' ages or log time can't be read keeps the newest log's account, as before.
  *
  * Why: the check takes the newest of SIGN_IN_LOGS_TO_SCAN logs that names an account. After edu rebooted, its new
- * Studio had not logged one yet, so a log from months before named "the user (@altaccount)"; Devices showed that account while
+ * Studio had not logged one yet, so a log from months before named "The user (@altaccount)"; Devices showed that account while
  * edu's Studio really ran as another one, which could not load Jungle Base's private assets.
  * Same for everyone: what Devices says.
  * v2: none
@@ -426,7 +426,7 @@ export const SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS = 120_000;
 export const SIGN_IN_ACCOUNT_NAME_URL = 'https://users.roblox.com/v1/users/{userId}';
 
 // ------------------------------------------- settings cut on 2026-12-04
-// the user: "If everyone would have it on, or everyone would have it off, it
+// The user: "If everyone would have it on, or everyone would have it off, it
 // isn't a setting." Each of these was an editable rule until then.
 
 /**

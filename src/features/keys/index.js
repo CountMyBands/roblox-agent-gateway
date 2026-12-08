@@ -11,7 +11,7 @@
 //
 // Keys and the cookie still live on the uploads feature's account
 // (features/uploads/accounts.js), which is what signs uploads, place
-// downloads and Publish. the user never used more than one account ("the users
+// downloads and Publish. The user never used more than one account ("the users
 // thing"), so this tab has none: a key added here goes on the active account,
 // or on a new "Default" one when there is none. A key's check (its scopes,
 // never the key) is kept in keys.json beside the accounts.
@@ -159,7 +159,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
     fs.writeFileSync(temp, `${JSON.stringify({ checks, holds, studio: [...studioSlots] }, null, 2)}\n`, { mode: OWNER_ONLY });
     fs.renameSync(temp, file);
   };
-  // the user (2026-12-06): no auto-grant switch; grants always happen on approval (the stored switch goes).
+  // The user (2026-12-06): no auto-grant switch; grants always happen on approval (the stored switch goes).
   if (dropOptions) saveChecks();
   /** Whether a use signs with Studio's sign-in now: fixed (KEYS_STUDIO_SIGN_IN_USES) or chosen (KEYS_STUDIO_SIGN_IN_OPTIONAL). @param {string} use */
   const viaStudio = (use) => KEYS_STUDIO_SIGN_IN_USES.includes(use) || studioSlots.has(use);

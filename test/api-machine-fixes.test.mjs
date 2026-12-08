@@ -1,4 +1,4 @@
-// The fix buttons beside a machine's Devices health status (the user, 2026-12-05: "a fix button with each device
+// The fix buttons beside a machine's Devices health status (Alex, 2026-12-05: "a fix button with each device
 // health status"): POST /api/machines/:id/studio-mcp (Turn on MCP). Update app (POST /api/machines/:id/app-update)
 // needs a refused device link and is in devices-link.test.mjs. Fake place host only: no Studio, no real settings file.
 import { test } from 'node:test';

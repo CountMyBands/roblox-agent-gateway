@@ -819,7 +819,7 @@ export function studioFacts(map, id, { now, proc = null, from = null }) {
 /**
  * A window panel's buttons: Save, Publish and Restart (POST /api/studio-action)
  * and Close (POST /api/studios/close, close_studio's own checks), each with the
- * one-line reason it can't be used now (null when it can). the user's own windows
+ * one-line reason it can't be used now (null when it can). The user's own windows
  * confirm before Close and Restart (unsaved edits are thrown away) and before
  * Publish (it updates the live game); test copies the gateway opened close and
  * restart at once and are never published. publish: the server's answer for
@@ -886,7 +886,7 @@ export function syncAsk(target, holder) {
 
 /**
  * What clicking a window panel button asks first, or null to run it at once.
- * Publish always asks (it updates the live game). the user's own windows ask before
+ * Publish always asks (it updates the live game). The user's own windows ask before
  * Restart and Close (unsaved edits are thrown away), also while an agent works
  * there; a test copy closes at once unless an agent is working in it.
  * @param {{key: string, confirm: boolean}} act @param {{agentWorking: boolean, copy: boolean}} o
@@ -1113,7 +1113,7 @@ export function syncChoices(picker, map, labelOf) {
     const working = s ? windowStatus(s, { now: Date.now() })?.tone === 'use' : false;
     if (!w.holds && !w.allowed) { refused.push({ id: w.target_studio_id, title, why: w.why || 'The gateway may not sync this window' }); continue; }
     if (!w.holds && !isCompatibleSyncWindow(w)) { refused.push({ id: w.target_studio_id, title, why: w.why || 'Different game' }); continue; }
-    // the user 2026-12-06: no copies of another game's place (the back end calls a copy with no place id compatible), no
+    // The user 2026-12-06: no copies of another game's place (the back end calls a copy with no place id compatible), no
     // reference copies (another place file), and nothing in use.
     if (!w.holds && !w.placeMatches && game && serves.length && !serves.includes(game)) { refused.push({ id: w.target_studio_id, title, why: 'Different game' }); continue; }
     if (!w.holds && reference && !w.placeMatches) { refused.push({ id: w.target_studio_id, title, why: 'A copy of another place file' }); continue; }
@@ -1759,7 +1759,7 @@ export async function mount(ctx) {
         ...problems.flatMap((it) => it.tech),
       ])];
       const acct = m.studioAccount ?? null;
-      // the user 2026-12-06: short facts, one per quiet line under the title, not in a Technical fold; the fold is only for raw error text.
+      // The user 2026-12-06: short facts, one per quiet line under the title, not in a Technical fold; the fold is only for raw error text.
       const machineFacts = [c.hub ? 'Hub' : linkText(m.reach), acct?.account ? String(acct.account) : null, m.signIn === 'notSignedIn' ? 'Not signed in' : null].filter(Boolean);
       /** The banner's one button. @param {Problem} it */
       const problemButton = (it) => {
@@ -1945,7 +1945,7 @@ export async function mount(ctx) {
         h('div', { class: 'pic' }, c && !(modelRow?.reference || s?.kind === 'reference' || isReferenceCopy(c, data)) ? icon('flask') : icon('studio')),
         h('div', { class: 'pt' },
           h('div', { class: 'ptitle' }, displayName),
-          // the user 2026-12-06: the window's facts, each on its own quiet line, right under the title and above "on <machine>".
+          // The user 2026-12-06: the window's facts, each on its own quiet line, right under the title and above "on <machine>".
           factLines(winFacts, c?.file || null),
           h('div', { class: 'psub' }, subBits),
           stateBits.length ? h('div', { class: `dv-phead-state${!stateText ? '' : status.tone === 'crit' ? ' crit' : status.tone === 'warn' ? ' warn' : ''}` }, stateBits) : null,
@@ -1974,7 +1974,7 @@ export async function mount(ctx) {
             class: 'btn small',
             disabled: busy || machineSignedOut,
             title: machineSignedOut ? `${machineLabel} is signed out` : null,
-            // the user's own window confirms first, as the header's Restart does (unsaved edits are thrown away).
+            // The user's own window confirms first, as the header's Restart does (unsaved edits are thrown away).
             onclick: () => { if (wa && !wa.copy && studioId === sel.id) { sel.ask = { kind: 'restart' }; sel.said = null; lastSig = ''; draw(); } else void runStudioAction(studioId, 'restart', { displayName }); },
           }, sel.busy === 'restart' ? 'Restarting…' : 'Restart') : null) : null,
         droppedRojo ? (() => {

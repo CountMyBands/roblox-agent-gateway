@@ -231,7 +231,7 @@ test('run_playtest: units in Edit, then suites in Play, in a fresh copy that is 
   const order = s.calls.map((c) => c.tool);
   assert.deepEqual(order, ['open_test_copy', 'inject', 'units', 'unitsPoll', 'wait_for_playtest', 'start_stop_play', 'ready', 'request', 'poll', 'log', 'log', 'start_stop_play', 'close_studio']);
   const open = s.calls[0];
-  // The copy is named with the agent's intent (the user, 2026-12-05), never "run_playtest Game".
+  // The copy is named with the agent's intent (Alex, 2026-12-05), never "run_playtest Game".
   assert.deepEqual(open.args, { project: 'p1', purpose: 'Check the round flow', wait_seconds: PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS });
   assert.equal(open.callCtx.intent, 'Check the round flow');
   assert.equal(s.calls.find((c) => c.tool === 'inject').datamodel, 'Edit');
@@ -1786,7 +1786,7 @@ test('run_playtest cancel: a running run has Play stopped and its copy closed on
 });
 
 // ------------------------------------------------------------ several playtest machines
-// the user 2026-12-07: "im gonna use the home pc for playtests too i got another windows laptop coming. make sure theres no
+// Alex 2026-12-07: "im gonna use the home pc for playtests too i got another windows laptop coming. make sure theres no
 // bugs with assigning playtests across multiple machines". Each machine with Playtests here on has its own scripted
 // slots (testCopies.maxPerMachine); a copy, and all of a multi-client copy's slots, stay on one machine.
 const perMachine = (slots) => ({ machines: Object.fromEntries(Object.entries(slots).map(([m, n]) => [m, { 'testCopies.maxPerMachine': n }])) });
@@ -1828,7 +1828,7 @@ test('several machines: each copy goes to the machine with the most scripted slo
   assert.ok(s.feature.summary().machines.every((m) => m.running === 0));
 });
 
-test('playtests.order (the user 2026-12-07: "like i can pick where playtests go?"): copies fill the first machine in the order before the next, overflow to the next only when it is full, and each pick is a Decision', async () => {
+test('playtests.order (Alex 2026-12-07: "like i can pick where playtests go?"): copies fill the first machine in the order before the next, overflow to the next only when it is full, and each pick is a Decision', async () => {
   const { projects } = oneProject(tmp());
   const g = gated();
   const values = { global: { 'playtests.order': ['home', 'agent', 'edu'] }, ...perMachine({ home: 2, edu: 2 }) };
@@ -2238,7 +2238,7 @@ test("PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN: a machine whose Studio link is o
   assert.ok(s.feature.summary().machines.every((m) => m.running === 0), 'every slot is given back');
 });
 
-// the user 2026-12-07: "Remove A game's assets won't load there." Asset load failures never stop a machine taking copies
+// Alex 2026-12-07: "Remove A game's assets won't load there." Asset load failures never stop a machine taking copies
 // (the per-game fault of a8ba7de/6850e27 and e35ce04's account blocks are gone); the run still says what didn't load.
 test('PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN: assets a copy failed to load are reported on the run (asset_warning, audio_warning), never held against its machine', async () => {
   const pattern = new RegExp(PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN, 'i');
@@ -2288,7 +2288,7 @@ test('PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS: fewer different assets than the
   assert.equal(r.audio_warning, undefined);
 });
 
-test("several machines: one cap for every copy (testCopies.maxPerMachine): a machine's run_playtest slots are its Test copies at once less the copies agents opened there (the user 2026-12-07)", async () => {
+test("several machines: one cap for every copy (testCopies.maxPerMachine): a machine's run_playtest slots are its Test copies at once less the copies agents opened there (Alex 2026-12-07)", async () => {
   const { projects } = oneProject(tmp());
   const g = gated();
   let agentCopies = 2;

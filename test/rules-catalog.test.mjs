@@ -65,17 +65,17 @@ test('counts by level and group; settings a person can change stay few', (t) => 
   for (const level of ['essential', 'advanced', 'platform']) t.diagnostic(`  ${level}: ${n((r) => r.level === level)}`);
   for (const [group, rules] of Object.entries(GROUPS)) t.diagnostic(`  ${group}: ${rules.length} rules, ${Object.keys(AREAS[group]).length} constants`);
   assert.equal(n((r) => ['essential', 'advanced', 'platform'].includes(r.level)), list.length, 'every rule has a known level');
-  // the user (2026-12-04): "If everyone would have it on, or everyone would have
+  // Alex (2026-12-04): "If everyone would have it on, or everyone would have
   // it off, it isn't a setting." A value everyone shares is a documented
   // constant, not a rule; 32 settings after the cut. 36 since the screening
   // engine and fallback engine (Claude Code or Codex) became choices: people
-  // have one program or the other (the user, 2026-12-04), both under Advanced. 34 since
-  // "Agents may start Play" and "Agents may record video here" became their tool switches (the user, Q1). 33 since
+  // have one program or the other (Alex, 2026-12-04), both under Advanced. 34 since
+  // "Agents may start Play" and "Agents may record video here" became their tool switches (Alex, Q1). 33 since
   // "Agents may open places" became open_place and open_test_copy's switches per machine. 32 since
-  // "Gateway may pick this machine" (autoPick) merged into "Playtests here" (the user, Q2 B). 37 since
-  // the three approval switches became one per asset type (the user, 2026-12-05: the two lists). 36 since
-  // "Scripted test copies at once" merged into "Test copies at once" (the user, 2026-12-07). 37 since
-  // "Playtest order" (the user, 2026-12-07: "like i can pick where playtests go?"). 40 since publishing on the
+  // "Gateway may pick this machine" (autoPick) merged into "Playtests here" (Alex, Q2 B). 37 since
+  // the three approval switches became one per asset type (Alex, 2026-12-05: the two lists). 36 since
+  // "Scripted test copies at once" merged into "Test copies at once" (Alex, 2026-12-07). 37 since
+  // "Playtest order" (Alex, 2026-12-07: "like i can pick where playtests go?"). 40 since publishing on the
   // tailnet and the release repository became settings again (2026-12-07: no special rules for one person's
   // setup; everything a person would set differently is a setting). 41 since where a machine's game repos
   // live (the Rojo picker's folders) became a setting per machine.

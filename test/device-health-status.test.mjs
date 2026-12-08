@@ -1,4 +1,4 @@
-// Devices health status (the user, 2026-12-06: "Add status in device for not having the right plugin / mcp disconnected /
+// Devices health status (Alex, 2026-12-06: "Add status in device for not having the right plugin / mcp disconnected /
 // relay protocol misconfigured"): one health field per window and machine, with its fix, logged when it starts and clears.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,10 +20,10 @@ test('a window: MCP not answering, then an old plugin, then a relay that fell ba
 });
 
 test('a machine: down, an app on another device protocol, MCP off, copies not connecting; a machine turned off has none', () => {
-  const m = { id: 'agent', label: "the user's Mac", enabled: true, connected: false, protocol: { theirs: '0' }, mcpOff: { text: 'agent: Studio’s MCP server is off for X.' }, copies: { text: "agent: test copies aren't connecting", cause: "Studio's MCP server is off" } };
+  const m = { id: 'agent', label: "Alex's Mac", enabled: true, connected: false, protocol: { theirs: '0' }, mcpOff: { text: 'agent: Studio’s MCP server is off for X.' }, copies: { text: "agent: test copies aren't connecting", cause: "Studio's MCP server is off" } };
   const all = machineProblems(m);
   assert.deepEqual(all.map((p) => [p.reason, p.fix]), [['mcpDisconnected', null], ['relayMisconfigured', 'updateApp'], ['mcpOff', 'turnOnMcp'], ['copiesNotConnecting', null]]);
-  assert.equal(all[0].text, "the user's Mac isn't connected to the gateway.");
+  assert.equal(all[0].text, "Alex's Mac isn't connected to the gateway.");
   assert.equal(all[1].text, `This app speaks device protocol 0; the hub speaks ${DEVICES_PROTOCOL_VERSION}. Update the app.`);
   assert.equal(all[3].text, "agent: test copies aren't connecting: Studio's MCP server is off");
   assert.deepEqual(machineProblems({ ...m, enabled: false }), []);

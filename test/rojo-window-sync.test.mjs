@@ -347,7 +347,7 @@ rl.on('line', (line) => {
     `Syncing wire should land on Jungle Base (midY=${ui.jbMidY}), not Hollow Game (midY=${ui.harborMidY}); wireEndY=${ui.wireEndY}`);
 });
 
-test('naming rule (the user 10:43 UTC): Studio window = published place title (file name only for unpublished), Rojo project = project file "name" (never folder name)', async (t) => {
+test('naming rule (Alex 10:43 UTC): Studio window = published place title (file name only for unpublished), Rojo project = project file "name" (never folder name)', async (t) => {
   // 1. resolveStudios: published place never uses file name or (placeId: ...); unpublished falls back to file name.
   const resolved = resolveStudios([
     { target_studio_id: 'win:pub', listedName: `its too soon for that (placeId: ${HARBOR_PLACE_ID})`, placeId: HARBOR_PLACE_ID, placeName: 'Hollow Game', hadEdit: true },
@@ -421,7 +421,7 @@ test('a lease whose window has a place its project does not serve is forgotten (
   await w.feature.start();
   t.after(() => w.feature.stop());
 
-  // As on 2026-12-05: Jungle Base's lease sits on the user's Hollow window (a plugin matched to the wrong window, saved and restored).
+  // As on 2026-12-05: Jungle Base's lease sits on Alex's Hollow window (a plugin matched to the wrong window, saved and restored).
   w.feature.leases.acquire(jb.id, { id: 'win:harbor', machine: 'win', label: 'its too soon for that' }, { by: 'plugin', now: w.clock.now() });
   w.feature.leases.acquire(lab.id, { id: 'win:copy', machine: 'win' }, { by: 'agent', now: w.clock.now() });
   assert.equal(w.feature.leases.holderOf(jb.id)?.studioId, 'win:harbor');
@@ -432,7 +432,7 @@ test('a lease whose window has a place its project does not serve is forgotten (
   const d = w.activity.list().find((e) => e.constant === 'rojo.ROJO_LEASES_DROP_PLACE_MISMATCH');
   assert.match(d.summary, new RegExp(`Forgot that its too soon for that syncs 'Jungle Base': that window has place ${HARBOR_PLACE_ID} open`));
 
-  // The sweep runs inside every claim too: Jungle Base now goes to its own window, and Hollow Game to the user's window.
+  // The sweep runs inside every claim too: Jungle Base now goes to its own window, and Hollow Game to Alex's window.
   const own = (/** @type {*} */ p) => w.feature.servers.find(p.id).project;
   w.feature.sync.claim({ target: { fullId: 'win:jb', machine: 'win' }, project: own(jb) });
   assert.equal(w.feature.leases.holderOf(jb.id)?.studioId, 'win:jb');
@@ -448,7 +448,7 @@ test('after a restart, a sync restored onto the wrong window re-attaches to its 
   w.studios.add('win:jb', { name: `Jungle Base (placeId: ${JUNGLE_BASE_PLACE_ID})`, placeId: JUNGLE_BASE_PLACE_ID });
   w.feature.api.add({ projectPath: w.project('harbor', { name: 'Hollow Game', servePlaceIds: [HARBOR_PLACE_ID] }) });
   const jb = w.feature.api.add({ projectPath: w.project('jungle-base', { name: 'Jungle Base', servePlaceIds: [JUNGLE_BASE_PLACE_ID] }) }).project;
-  // What the restart restored: the lease a build without the placeId check had put on the user's Hollow window (its plugin
+  // What the restart restored: the lease a build without the placeId check had put on Alex's Hollow window (its plugin
   // session was matched there, so before the restart every report agreed and the sync kept working).
   const { restored } = w.feature.leases.restore([{ project: jb.id, studioId: 'win:harbor', machine: 'win', label: 'its too soon for that', since: w.clock.now(), by: 'plugin', link: 'thisPC' }], { now: w.clock.now(), isListed: () => true });
   assert.equal(restored.length, 1);

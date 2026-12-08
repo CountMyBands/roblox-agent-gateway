@@ -86,7 +86,7 @@ test('re-pair over SSH through the gateway: an SSH machine whose Studio MCP is a
   const dataDir = tmpDir();
   const runs = [];
   const run = async (command, args, o) => { runs.push({ command, args, input: o?.input }); return { code: 0, stdout: 'REPAIRtrue\n', stderr: '' }; };
-  const machine = { id: 'agent', label: "MacBook (SSH)", enabled: false, transport: { kind: 'ssh', command: 'ssh', args: ['-T', 'me@mac.example', '/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP'], env: {} } };
+  const machine = { id: 'agent', label: "Alex's MacBook (SSH)", enabled: false, transport: { kind: 'ssh', command: 'ssh', args: ['-T', 'me@mac.example', '/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP'], env: {} } };
   const gw = await createGateway({ machines: [machine], dataDir, port: 0, deps: testDeps({ addMachines: { run } }) });
   try {
     // No device address is open in a test, so it stops there: past the Mac check, before any token or ssh.

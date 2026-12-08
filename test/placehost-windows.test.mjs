@@ -238,8 +238,8 @@ test('Windows: the process list runs v2\'s PowerShell, locally and over ssh, and
   assert.throws(() => parseWindowsProcesses('Access denied'), /no result/);
 });
 
-test("STUDIO_CLOSE_MATCH_BY_LOG: each Studio's own log names its place (Second PC over SSH shows no titles and empty command lines)", async () => {
-  // What Second PC answered on 2026-12-06 (read-only): two Studios opened from the Start Page.
+test("STUDIO_CLOSE_MATCH_BY_LOG: each Studio's own log names its place (Kim's PC over SSH shows no titles and empty command lines)", async () => {
+  // What Kim's PC answered on 2026-12-06 (read-only): two Studios opened from the Start Page.
   const answer = [{ pid: 18420, log: '0.749.0.7491426_20261204T115110Z_Studio_3165C_last.log', place: '100000000000001' }, { pid: 40212, log: '0.749.0.7491426_20261204T234419Z_Studio_E613E_last.log', place: '100000000000002' }, { pid: 9, log: null, place: null }, { pid: 10, log: 'x', place: 'C:/Users/me/Documents/Games/Ragdoll Physics.rbxlx' }];
   const a = host([`GATEWAY_JSON:${JSON.stringify(answer)}`], { remote: true });
   const logs = await a.host.studioLogPlaces();
@@ -350,7 +350,7 @@ test('Windows: stopStudio forces the stop, waits, and deletes only a test copy a
   await assert.rejects(stuck.host.stopStudio(321), /process 321 is still running after Stop-Process/);
 });
 
-// the user 2026-12-07: home-pc and a Windows laptop take playtests too. A multi-client test's server and clients are
+// Alex 2026-12-07: home-pc and a Windows laptop take playtests too. A multi-client test's server and clients are
 // Studios the copy started; the join check and close_studio need them on Windows as on the Mac.
 const TREE = [
   { pid: 4, ppid: 0, studio: false, at: 1 },

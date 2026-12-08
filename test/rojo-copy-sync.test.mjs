@@ -47,7 +47,7 @@ test('a copy syncs once over its own SSH tunnel beside the holder, with its sour
   const entry = w.feature.leases.list().find((e) => e.project === w.harbor.id);
   assert.equal(entry.holder.studioId, 'agent:mac');
   assert.deepEqual(entry.also.map((g) => ({ studioId: g.studioId, guest: g.guest, link: g.link })), [{ studioId: 'home:copy', guest: true, link: 'sshTunnel' }]);
-  assert.ok(w.ssh.live().some((f) => f.startsWith(`127.0.0.1:${w.harbor.port}:`)) && w.ssh.runs.some((r) => r.args.includes('me@home') && !r.killed), 'a tunnel to home for the project');
+  assert.ok(w.ssh.live().some((f) => f.startsWith(`127.0.0.1:${w.harbor.port}:`)) && w.ssh.runs.some((r) => r.args.includes('alex@home') && !r.killed), 'a tunnel to home for the project');
   const check = w.relays.guards().find((g) => g.o.targetPort === w.harbor.port)?.o.check;
   const secrets = { home: await w.feature.pluginSecrets.issue('home'), win: await w.feature.pluginSecrets.issue('win') };
   assert.deepEqual(await check(secrets.home), { ok: true });
@@ -68,7 +68,7 @@ test('a copy syncs once over its own SSH tunnel beside the holder, with its sour
   assert.deepEqual(w.feature.leases.holderOf(w.harbor.id), holderBefore);
   assert.equal(w.scriptsOf('agent:mac').length, agentScripts);
   await w.settle();
-  assert.ok(!w.ssh.runs.some((r) => r.args.includes('me@home') && r.args.some((a) => String(a).endsWith(`:${w.harbor.port}`) || String(a).startsWith(`127.0.0.1:${w.harbor.port}:`)) && !r.killed), 'the project tunnel to home stopped');
+  assert.ok(!w.ssh.runs.some((r) => r.args.includes('alex@home') && r.args.some((a) => String(a).endsWith(`:${w.harbor.port}`) || String(a).startsWith(`127.0.0.1:${w.harbor.port}:`)) && !r.killed), 'the project tunnel to home stopped');
   assert.equal((await check(secrets.home)).status, 403);
   assert.ok(w.activity.list().some((e) => e.kind === 'event' && /Hollow Game copy got a one-time sync of Hollow Game \(test copy, \d+ s, over sshTunnel\)/.test(e.message)));
   assert.ok(!w.feature.leases.save().some((l) => l.studioId === 'home:copy'), 'a guest is never saved');

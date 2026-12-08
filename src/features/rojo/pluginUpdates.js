@@ -1,6 +1,6 @@
 // @ts-check
 // Keeping every machine's Studio plugin current (ROJO_GATEWAY_PLUGIN_AUTO_UPDATE,
-// the user 2026-12-04 Q14 b). The plugin reports its version and build id on every
+// The user 2026-12-04 Q14 b). The plugin reports its version and build id on every
 // report (pluginApi.js); one older than this gateway's is out of date:
 //
 //   install   the first out-of-date report from a machine starts the install

@@ -105,7 +105,7 @@ export const DATA_IMAGES_PRUNE_EVERY_MS = 3_600_000;
 
 
 // ------------------------------------------- settings cut on 2026-12-04
-// the user: "If everyone would have it on, or everyone would have it off, it
+// The user: "If everyone would have it on, or everyone would have it off, it
 // isn't a setting." Each of these was an editable rule until then.
 
 /**
@@ -184,7 +184,7 @@ export const DATA_V2_IMPORT_RECORD_FILE = 'migrated-from-v2.json';
 /**
  * Who the v2 import's changes are attributed to: the rules history's "by", and the one Activity entry the import makes.
  *
- * Why: A setting carried from v2 says so in its history, so the user can tell it from a change he made in v3 (and revert it like any other).
+ * Why: A setting carried from v2 says so in its history, so the user can tell it from a change they made in v3 (and revert it like any other).
  * v2: none: new in v3
  * Applies to: the v2 import, Settings history, Activity
  */

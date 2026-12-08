@@ -1,7 +1,7 @@
 // A window's Rojo sync that drops on its own (no Disconnect from the panel or an agent):
 //   - the gateway keeps the lease and reconnects it (ROJO_SYNC_REATTACH), every ROJO_SYNC_REATTACH_EVERY_MS,
 //     up to ROJO_SYNC_REATTACH_TRIES tries, then lets the lease go;
-//   - down past ROJO_SYNC_DOWN_ALERT_MS: one Decision for the user, and /api/devices-map's entry carries syncDown
+//   - down past ROJO_SYNC_DOWN_ALERT_MS: one Decision for Alex, and /api/devices-map's entry carries syncDown
 //     (what Devices and Projects colour a row by);
 //   - codeWarning: why a test copy of the place may hold old code (down, not synced anywhere, no window);
 //   - a window in Play is not reconnected until it is back in Edit, and waiting spends no try (ROJO_SYNC_REATTACH_WAIT_FOR_EDIT).
@@ -101,7 +101,7 @@ test('a sync still down after ROJO_SYNC_DOWN_ALERT_MS: one Decision, syncDown on
   const gaveUp = w.decisions().filter((d) => d.constant === 'rojo.ROJO_SYNC_REATTACH');
   assert.equal(gaveUp.length, 1);
   assert.match(gaveUp[0].summary, new RegExp(`after ${ROJO_SYNC_REATTACH_TRIES} tries`));
-  assert.equal(w.entry().syncDown.retrying, false, 'still coloured: the user must act');
+  assert.equal(w.entry().syncDown.retrying, false, 'still coloured: Alex must act');
   assert.equal(w.decisions().filter((d) => d.constant === 'rojo.ROJO_SYNC_DOWN_ALERT_MS').length, 1, 'one alert, not one per report');
 
   // Someone connects it again: it starts over, and it is no longer down.
@@ -156,9 +156,9 @@ test('a connect that never reached Connected is not a drop: the lease goes and n
   assert.equal(w.feature.leases.holderOf(w.jb.id)?.studioId, 'win:jb');
 });
 
-test('a drop the gateway will not reconnect (a pick-only machine) is quiet: syncDown retrying false, no Decision; a test copy opened since makes it needed (the user 2026-12-06: "what if i just dont want to sync right now")', async (t) => {
+test('a drop the gateway will not reconnect (a pick-only machine) is quiet: syncDown retrying false, no Decision; a test copy opened since makes it needed (Alex 2026-12-06: "what if i just dont want to sync right now")', async (t) => {
   const w = await createRojoWorld({ managerPort: 0, values: { machines: { agent: { 'rojo.maySync': 'dashboard' } } } });
-  // On a machine that syncs only what the user picks (rojo.maySync dashboard): the gateway never reconnects it by itself.
+  // On a machine that syncs only what Alex picks (rojo.maySync dashboard): the gateway never reconnects it by itself.
   w.studios.add('agent:igloo', { name: `Jungle Base (placeId: ${JB_PLACE})`, placeId: JB_PLACE });
   const jb = w.feature.api.add({ projectPath: w.project('jungle-base', { name: 'Jungle Base', servePlaceIds: [JB_PLACE] }) }).project;
   await w.feature.start();
@@ -172,7 +172,7 @@ test('a drop the gateway will not reconnect (a pick-only machine) is quiet: sync
   const down = w.feature.sync.downOf(jb.id);
   assert.deepEqual([down.studioId, down.retrying, down.tries, down.needed], ['agent:igloo', false, 0, false], 'quiet: not retrying, nobody needs it');
   const alerts = () => w.decisions().filter((d) => d.constant === 'rojo.ROJO_SYNC_DOWN_ALERT_MS');
-  assert.equal(alerts().length, 0, 'no Decision for a drop the user may leave');
+  assert.equal(alerts().length, 0, 'no Decision for a drop Alex may leave');
 
   // An agent opens a test copy of the place meanwhile: the copy may have old code, so the drop now matters.
   assert.match(await w.feature.sync.codeWarning(jb.id, ['agent:igloo']), /has been down since/);
@@ -215,7 +215,7 @@ test("ROJO_SYNC_REATTACH_WAIT_FOR_EDIT: a sync that drops while its window is in
   assert.equal((await w.report(true)).action, 'keep');
   const before = w.connects();
   w.win.mode = 'Play';
-  w.win.connected = null; // the update cut Rojo's socket while the user was in Play
+  w.win.connected = null; // the update cut Rojo's socket while Alex was in Play
   assert.equal((await w.report(false)).action, 'keep');
   // Far longer than every try would take: none is spent and the lease stays.
   for (let i = 0; i < (ROJO_SYNC_REATTACH_TRIES + 2) * 4; i += 1) { w.clock.advance(ROJO_SYNC_REATTACH_EVERY_MS); await w.report(false); }
@@ -226,9 +226,9 @@ test("ROJO_SYNC_REATTACH_WAIT_FOR_EDIT: a sync that drops while its window is in
   assert.equal(waits.length, 1, 'said once, not per report');
   assert.match(waits[0].summary, /^Jungle Base is in Play: reconnecting Jungle Base waits until it is back in Edit \(its lease is kept\)$/);
   assert.equal(w.entry().syncDown.retrying, true, 'still down, and still being reconnected');
-  assert.equal(w.entry().syncDown.waitingPlay, true, 'Devices shows "Resumes after Play" in grey, nothing for the user to do');
+  assert.equal(w.entry().syncDown.waitingPlay, true, 'Devices shows "Resumes after Play" in grey, nothing for Alex to do');
 
-  // the user stops Play: the next look reconnects it, with every try still left.
+  // Alex stops Play: the next look reconnects it, with every try still left.
   w.win.mode = 'Edit';
   w.clock.advance(ROJO_SYNC_REATTACH_PLAY_CHECK_MS);
   await w.report(false);
@@ -241,7 +241,7 @@ test("ROJO_SYNC_REATTACH_WAIT_FOR_EDIT: a sync that drops while its window is in
   assert.equal(w.feature.leases.holderOf(w.jb.id)?.studioId, 'win:jb');
 });
 
-test('ROJO_SYNC_CONNECTED_REPORT_MS: syncing.connected is true only while the holder\'s plugin lately said Rojo is Connected; a held lease whose plugin went quiet reads false (the user 2026-12-07: Hollow "Syncing" after a deploy cut it)', async (t) => {
+test('ROJO_SYNC_CONNECTED_REPORT_MS: syncing.connected is true only while the holder\'s plugin lately said Rojo is Connected; a held lease whose plugin went quiet reads false (Alex 2026-12-07: Hollow "Syncing" after a deploy cut it)', async (t) => {
   const w = await world(t);
   const syncing = () => w.entry().syncing;
   // The connect script's own answer said it syncs; once that is older than ROJO_SYNC_CONNECTED_REPORT_MS with no report, it is not confirmed.
@@ -294,7 +294,7 @@ async function pickOnlyWorld(t, by) {
   return { ...w, jb, win, report, connects };
 }
 
-test("ROJO_SYNC_REATTACH_USER_PICKS: on a pick-only machine, a sync the user picked himself that drops (a gateway restart cut it) keeps its lease and is reconnected, waiting out Play first (the user, 2026-12-07: Hollow on Second PC)", async (t) => {
+test("ROJO_SYNC_REATTACH_USER_PICKS: on a pick-only machine, a sync Alex picked himself that drops (a gateway restart cut it) keeps its lease and is reconnected, waiting out Play first (Alex, 2026-12-07: Hollow on Kim's PC)", async (t) => {
   const w = await pickOnlyWorld(t, 'user');
   assert.equal(w.feature.leases.holderOf(w.jb.id)?.by, 'user');
   await w.report(true);
@@ -319,7 +319,7 @@ test("ROJO_SYNC_REATTACH_USER_PICKS: on a pick-only machine, a sync the user pic
   assert.ok(w.activity.list().some((e) => /reconnected Jungle Base in .* \(try 1\)/.test(e.message ?? '')));
   await w.report(true);
   assert.equal(w.feature.sync.downOf(w.jb.id), null, 'back');
-  assert.equal(w.feature.leases.holderOf(w.jb.id)?.by, 'user', 'still the user\'s pick');
+  assert.equal(w.feature.leases.holderOf(w.jb.id)?.by, 'user', 'still Alex\'s pick');
 });
 
 test('ROJO_SYNC_REATTACH_USER_PICKS: an agent\'s lease on a pick-only machine is never reconnected: it goes at once, nothing is sent', async (t) => {
@@ -337,7 +337,7 @@ test('ROJO_SYNC_REATTACH_USER_PICKS: an agent\'s lease on a pick-only machine is
   }
 });
 
-test('a sync paused for Play: a copy made meanwhile says it is paused, a pending update names it, and its return is said (another game, 2026-12-07)', async (t) => {
+test('a sync paused for Play: a copy made meanwhile says it is paused, a pending update names it, and its return is said (Sunset, 2026-12-07)', async (t) => {
   const w = await world(t);
   assert.equal((await w.report(true)).action, 'keep');
   // Live and in Play: an update now would pause it (APP_UPDATE_NAMES_SYNCS_IN_PLAY).

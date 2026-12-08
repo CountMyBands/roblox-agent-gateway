@@ -394,7 +394,7 @@ export const TRANSFER_INSERT_ALWAYS_DELETE = true;
  *
  * Why: Shows agents the shape of a valid path; it should follow the allowed folders.
  * v2: server.js:1425,2663
- * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
+ * Setup-specific: this is one person's own setup; give it a neutral value before strangers install.
  * Applies to: insert_instance
  * Was the fixed rule transfer.insert.examplePath.
  */
@@ -586,7 +586,7 @@ export const TRANSFER_INLINE_ALLOWED_TEXT = '{target} cannot use HTTP for the re
 export const TRANSFER_RELAY_TOKEN_SECRET_NAME = 'transfer:relayToken';
 
 // ------------------------------------------- settings cut on 2026-12-04
-// the user: "If everyone would have it on, or everyone would have it off, it
+// The user: "If everyone would have it on, or everyone would have it off, it
 // isn't a setting." Each of these was an editable rule until then.
 
 /**

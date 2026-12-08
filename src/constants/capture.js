@@ -466,7 +466,7 @@ export const RECORDINGS_SEGMENT_PATTERN = '^[A-Za-z0-9._-]+$';
 export const RECORDINGS_STOPPED_BY_PLAY_TEXT = 'The gateway stopped this recording when start_stop_play stopped play, so nothing was lost; this is its result.';
 
 // ------------------------------------------- settings cut on 2026-12-04
-// the user: "If everyone would have it on, or everyone would have it off, it
+// The user: "If everyone would have it on, or everyone would have it off, it
 // isn't a setting." Each of these was an editable rule until then.
 
 /**
@@ -529,7 +529,7 @@ export const IMAGES_SAVE_IMAGE_ALLOWED_FOLDERS = null;
  * v2: electron/mac-access.cjs:203-249 (rag-mac-control keep-back for the app's lifetime); lib/recorder/mac-control.swift:103-112
  * Learned from: 9b94652
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
- * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
+ * Setup-specific: this is one person's own setup; give it a neutral value before strangers install.
  * Applies to: open_test_copy, start_stop_play
  * Was the rule focusGuard.enabled (a setting until 2026-12-04).
  */

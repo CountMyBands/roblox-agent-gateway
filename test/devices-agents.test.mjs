@@ -36,7 +36,7 @@ const HEARTBEAT = { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 500, 
 const LINK_CLOCK = new FakeClock();
 const CLIENT_TIMING = { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 400, missedHeartbeats: 8 };
 const RESERVED = new Set([4747, 4748, 4750, 4760, 5747, 5760, 5761, 34871]);
-const TAILNET = 'hub.your-tailnet.ts.net';
+const TAILNET = 'hub.tail1234.ts.net';
 
 /** A TCP proxy in front of a port; blackhole drops every byte both ways. @param {number} target */
 async function proxy(target) {
@@ -430,7 +430,7 @@ test('the app moves back to a better route when it answers again', async () => {
 
 test('the dashboard: the Code window shows host:port, and Connect on a paired machine shows its own agent address', async () => {
   // The dashboard modules read location/sessionStorage when imported; this page is a paired machine's.
-  globalThis.location = /** @type {*} */ ({ hash: '', pathname: '/', search: '', origin: 'http://hub.your-tailnet.ts.net:5760' });
+  globalThis.location = /** @type {*} */ ({ hash: '', pathname: '/', search: '', origin: 'http://hub.tail1234.ts.net:5760' });
   globalThis.sessionStorage = /** @type {*} */ ({ getItem: () => JSON.stringify({ kind: 'device', token: 'not-a-real-token' }), setItem: () => {} });
   globalThis.history = /** @type {*} */ ({ replaceState: () => {} });
   const A = await import('../dashboard/views/addMachine.js');
@@ -444,5 +444,5 @@ test('the dashboard: the Code window shows host:port, and Connect on a paired ma
   assert.equal(A.hubShown(null), '');
   assert.equal(await C.ownMcpUrl(async () => ({ machine: 'studio-imac', mcpUrl: 'http://127.0.0.1:5761/mcp' })), 'http://127.0.0.1:5761/mcp', 'its app\'s address, not the device port');
   assert.equal(await C.ownMcpUrl(async () => ({ machine: 'agent', mcpUrl: null })), null, 'a machine without the app has none');
-  assert.equal(await C.ownMcpUrl(async () => { throw Object.assign(new Error('nope'), { status: 404 }); }), 'http://hub.your-tailnet.ts.net:5760/mcp', 'no such route: the hub\'s own port');
+  assert.equal(await C.ownMcpUrl(async () => { throw Object.assign(new Error('nope'), { status: 404 }); }), 'http://hub.tail1234.ts.net:5760/mcp', 'no such route: the hub\'s own port');
 });

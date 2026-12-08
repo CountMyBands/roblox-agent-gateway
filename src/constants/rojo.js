@@ -302,7 +302,7 @@ export const ROJO_CONNECT_SAME_GAME_ONLY_TEXT = '{window} is a different game; {
  * stays where it is; when the user later opens the game on the hub, the sync stays put too (never pulled from a
  * window mid-work) and the Studio plugin's Move here moves it in one click.
  *
- * Why: the user is the hub. Syncs go to his Studio when he has the game open, else to the one that does (a second user's, say),
+ * Why: the user is the hub. Syncs go to their Studio when they have the game open, else to the one that does (a second user's, say),
  * with no dashboard pick needed; with none open, his Studio is the one to open.
  * Applies to: rojo_connect
  * Learned from: the user, 2026-12-07 ("it should prefer to pick mine, but if i dont have it open and igloo does it should
@@ -528,7 +528,7 @@ export const ROJO_SYNC_REATTACH_WAIT_FOR_EDIT = true;
 /**
  * On a machine whose Studios sync only what the user picks (rojo.maySync: a dashboard-only machine such as Second PC), a
  * dropped sync is reconnected like any other (ROJO_SYNC_REATTACH, ROJO_SYNC_REATTACH_WAIT_FOR_EDIT) when its lease is one
- * the user made himself (by 'user': the dashboard's picker or Connect). An agent's lease there is never reconnected: agents
+ * The user made themselves (by 'user': the dashboard's picker or Connect). An agent's lease there is never reconnected: agents
  * still cannot pick or connect a window on such a machine.
  *
  * Why: Every gateway restart cuts each plugin's Rojo socket, and a pick-only machine's sync then stayed down: Hollow
@@ -536,7 +536,7 @@ export const ROJO_SYNC_REATTACH_WAIT_FOR_EDIT = true;
  * someone picked it again.
  * v2: none: new in v3
  * Applies to: Map, the Studio plugin
- * Learned from: the user, 2026-12-07 (yes to reconnecting his own picks on Second PC after a restart or a link reset)
+ * Learned from: the user, 2026-12-07 (yes to reconnecting their own picks on Second PC after a restart or a link reset)
  */
 export const ROJO_SYNC_REATTACH_USER_PICKS = true;
 
@@ -576,7 +576,7 @@ export const ROJO_SYNC_STALE_COPY_TEXT = Object.freeze({
 });
 
 // ------------------------------------------- settings cut on 2026-12-04
-// the user: "If everyone would have it on, or everyone would have it off, it
+// The user: "If everyone would have it on, or everyone would have it off, it
 // isn't a setting." Each of these was an editable rule until then.
 
 /**
@@ -876,7 +876,7 @@ export const ROJO_CONNECT_CALL_MARGIN_SECONDS = 20;
 /**
  * The gateway's plugin file name, in Studio's plugins folder.
  *
- * Why: One plugin, the gateway's: Rojo's client (the user's Rojo Multiplex fork, vendored in features/rojo/plugin/) with the gateway's project list and leases built in. Built with `npm run build:plugin` as Roblox's XML model format, so the install can write each machine's own settings into it; Studio loads it from its plugins folder like a .rbxm.
+ * Why: One plugin, the gateway's: Rojo's client (the author's Rojo Multiplex fork, vendored in features/rojo/plugin/) with the gateway's project list and leases built in. Built with `npm run build:plugin` as Roblox's XML model format, so the install can write each machine's own settings into it; Studio loads it from its plugins folder like a .rbxm.
  * v2: none (v2 installs RojoMultiplex.rbxm; docs/rebuild/rojo-plugin.md)
  * Learned from: 2026-12-04 the user: one gateway plugin, RAG and Rojo together
  * Platform fact (Studio, Roblox or the OS).
@@ -1186,7 +1186,7 @@ export const ROJO_GATEWAY_PLUGIN_SWAP = true;
  *
  * Why: the user (2026-12-04, Q14 b): Studio loads a plugin file at start, so a window still running the old copy is closed and the same place or copy reopened (the launch feature's close and open), only when it is idle: no agent call in flight or in the last ROJO_GATEWAY_PLUGIN_RESTART_QUIET_SECONDS, not in Play, no playtest turn, no unsaved changes. The user's own windows (not opened by the gateway) and any window with unsaved changes are never restarted: they show ROJO_GATEWAY_PLUGIN_RESTART_TEXT on Devices and in the plugin. The reopened window gets a new target_studio_id.
  * v2: none
- * Learned from: 2026-12-04 the user (Q14 b): restart Studio after reinstalling, never his own windows
+ * Learned from: 2026-12-04 the user (Q14 b): restart Studio after reinstalling, never their own windows
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: Projects, Devices, open_place, open_test_copy
  */

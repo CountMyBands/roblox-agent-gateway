@@ -1,6 +1,6 @@
 // The Keys view (dashboard/views/keys.js): each slot's scope line marks the
 // scopes its key lacks (6c8fd54's slot.missing / slot.grantMissing), so the
-// right side can just say "Missing scope" (the user: no text walls). The view's
+// right side can just say "Missing scope" (Alex: no text walls). The view's
 // DOM is checked by screenshots (bin/demo.mjs + scripts/shoot.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -46,7 +46,7 @@ test('QA 2026-12-06: a key card says its state in words, never the raw status co
   assert.equal(K.keyStatusWord('something-new'), 'Needs a look');
 });
 
-test('a key card lists its own scopes (the user 2026-12-06: "just list the scopes underneath"): only what it has, in words', () => {
+test('a key card lists its own scopes (Alex 2026-12-06: "just list the scopes underneath"): only what it has, in words', () => {
   const keys = [
     { id: 'a', label: 'mainaccount', permissions: { granted: [{ name: 'asset', operations: ['read', 'write'], limited: false }, { name: 'game-pass', operations: ['write'], limited: false }, { name: 'universe-places', operations: ['write'], limited: false }], missing: [] } },
     { id: 'b', label: 'altaccount', permissions: { granted: [{ name: 'asset', operations: ['read', 'write'], limited: false }, { name: 'game-pass', operations: ['write'], limited: true }], missing: [{ name: 'legacy-universe.badge', operation: 'manage-and-spend-robux', for: ['badge'] }, { name: 'game-pass', operation: 'read', for: ['gamepass'] }] } },

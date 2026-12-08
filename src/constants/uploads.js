@@ -683,7 +683,7 @@ export const UPLOADS_TEXT_HELD = 'WAITING FOR A PERSON: {tally}; items[].status 
 /**
  * The agent's two choices when images were flagged.
  *
- * Why: the user: the agent decides whether to wait for him or fix the images and re-upload; cancelling the old request keeps duplicates off his queue.
+ * Why: the user: the agent decides whether to wait for them or fix the images and re-upload; cancelling the old request keeps duplicates off their queue.
  * Applies to: upload_images, asset_request_status
  */
 export const UPLOADS_TEXT_HELD_CHOICES = "Choose: wait for the person (call asset_request_status with request_id {id}; it long-polls), or fix each flagged image for its reason, upload the fixed ones as a new request, then cancel_asset_request {id} so the person sees no duplicates. Cancelling withdraws everything still waiting on {id}, so put any 'waiting' ones in the new request too. Never resend an image unchanged.";
@@ -1063,7 +1063,7 @@ export const UPLOADS_APPROVE_NEEDS_CALLER_TEXT = 'Only the hub dashboard, or a d
 export const UPLOADS_DEVICE_CANNOT_APPROVE_TEXT = "'{device}' may not {action} uploads: turn on \"Can approve uploads\" for it on the hub.";
 
 // ------------------------------------------- settings cut on 2026-12-04
-// the user: "If everyone would have it on, or everyone would have it off, it
+// The user: "If everyone would have it on, or everyone would have it off, it
 // isn't a setting." Each of these was an editable rule until then.
 
 /**
@@ -1117,9 +1117,9 @@ export const UPLOADS_NOTIFY_BRING_TO_FRONT = false;
 export const UPLOADS_AUTO_DECIDE_DECLINE_VIOLATIONS = true;
 
 /**
- * The owner may review a request the screening declined himself: the hub's History offers "Review it myself" on it, which reopens it as pending in Waiting (same files, no re-file), the screening's verdict and reasons in red. Approving it then asks UPLOADS_OWNER_REVIEW_CONFIRM_TEXT once and is a Decision with the user as the decider. Per request, never a switch: the decline rail stays on for everything else.
+ * The owner may review a request the screening declined themselves: the hub's History offers "Review it myself" on it, which reopens it as pending in Waiting (same files, no re-file), the screening's verdict and reasons in red. Approving it then asks UPLOADS_OWNER_REVIEW_CONFIRM_TEXT once and is a Decision with the user as the decider. Per request, never a switch: the decline rail stays on for everything else.
  *
- * Why: The screening called the user's own blood decals (request 929) a violation and declined them, with no way for him to judge them himself short of turning screening off for everything.
+ * Why: The screening called the user's own blood decals (request 929) a violation and declined them, with no way for them to judge them themselves short of turning screening off for everything.
  * Same for everyone: only the hub's dashboard can reopen or approve over the screening; no agent tool reaches it.
  * Applies to: upload_images, upload_audios, upload_videos (media batches the screening declined whole; a batch that inserts into Studio is filed again instead)
  * Learned from: 2026-12-05, the user via the orchestrator (request 929)
@@ -1221,7 +1221,7 @@ export const UPLOADS_ON_DECLINE_AGENT_ACTION_TEXT = 'Fix it yourself: edit each 
 /**
  * open_cloud_invoke never makes what the approval-queued upload tools make: these Open Cloud calls are refused (the rest go through Studio's sign-in, the only way open_cloud_invoke signs), naming the gateway tool to use instead.
  *
- * Why: the user's standing rule is that every upload waits for his approval. Studio's own open_cloud_invoke can send files and create or change assets, developer products, game passes, badges and place versions directly, with no card, so the gateway refuses those shapes. One entry per endpoint family: method list, path pattern (without the query) and the tool to name; adding a family is one entry.
+ * Why: the user's standing rule is that every upload waits for their approval. Studio's own open_cloud_invoke can send files and create or change assets, developer products, game passes, badges and place versions directly, with no card, so the gateway refuses those shapes. One entry per endpoint family: method list, path pattern (without the query) and the tool to name; adding a family is one entry.
  * v2: none (v2 forwarded open_cloud_invoke untouched)
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Learned from: 2026-12-05, the Generic Open Cloud key design (orchestrator: "go with A and A")
@@ -1297,10 +1297,10 @@ export const UPLOADS_STUDIO_IMAGE_TEXT = Object.freeze({
 /**
  * A key whose owner is not the user who owns the place (an alt's key) creates image, audio, video, model, mesh and animation assets as its owner.
  *
- * Why: An Open Cloud key can only create assets as its own user (or a group that user manages), so creating them as the place's owner fails. the user wants an alt's key to upload for his games, so the asset is the alt's, and the card says so (signer, creator).
+ * Why: An Open Cloud key can only create assets as its own user (or a group that user manages), so creating them as the place's owner fails. The user wants an alt's key to upload for their games, so the asset is the alt's, and the card says so (signer, creator).
  * v2: none (v2 refused, ACCOUNTS_USER_PLACE_NEEDS_SAME_USER)
  * Platform fact (Studio, Roblox or the OS).
- * Learned from: 2026-12-05, alt-account keys (orchestrator: "the user wants an alt account's key used instead of his main one")
+ * Learned from: 2026-12-05, alt-account keys (orchestrator: "The user wants an alt account's key used instead of their main one")
  * Applies to: upload_images, upload_audios, upload_videos, upload_models, upload_meshes, upload_animations
  */
 export const UPLOADS_ALT_KEY_CREATES_AS_OWNER = true;

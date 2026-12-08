@@ -1,6 +1,6 @@
 // @ts-check
 // The gateway's one Studio plugin (Rojo's client with the gateway's project
-// list built in, vendored from the user's Rojo Multiplex fork: SOURCE.json) as
+// list built in, vendored from the author's Rojo Multiplex fork: SOURCE.json) as
 // the file each machine gets.
 //
 //   build   `npm run build:plugin` (scripts/build-plugin.mjs) runs `rojo

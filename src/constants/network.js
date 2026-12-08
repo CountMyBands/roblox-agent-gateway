@@ -338,7 +338,7 @@ export const NETWORK_DOORWAY_WATCHDOG_SILENT_CHECKS = 3;
 export const NETWORK_DOORWAY_WATCHDOG_BACKOFF_MS = Object.freeze([5000, 15_000, 30_000, 60_000]);
 
 // ------------------------------------------- settings cut on 2026-12-04
-// the user: "If everyone would have it on, or everyone would have it off, it
+// The user: "If everyone would have it on, or everyone would have it off, it
 // isn't a setting." Each of these was an editable rule until then.
 
 /**

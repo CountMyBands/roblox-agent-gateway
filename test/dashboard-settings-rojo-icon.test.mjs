@@ -1,4 +1,4 @@
-// the user (2026-12-04): the Rojo icon in Settings is drawn in the text colour like
+// Alex (2026-12-04): the Rojo icon in Settings is drawn in the text colour like
 // the other category icons; Rojo red stays only on Devices' Syncing pill.
 import test from 'node:test';
 import assert from 'node:assert/strict';

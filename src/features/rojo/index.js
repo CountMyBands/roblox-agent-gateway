@@ -422,7 +422,7 @@ export function createFeature(ctx) {
   /**
    * Projects' Open in Studio: opens one of a project's places in Studio on the
    * hub, through open_place's launcher (its launch gap, cooldown, sign-in
-   * check and never-open-twice), as the user: the window is his own Studio. A
+   * check and never-open-twice), as the user: the window is their own Studio. A
    * place already open on the hub is answered with that window instead.
    * @param {string} id @param {{placeId?: *}} body
    */

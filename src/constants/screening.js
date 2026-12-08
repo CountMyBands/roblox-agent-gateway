@@ -451,7 +451,7 @@ export const SCREENING_STDERR_TAIL_CHARS = 300;
 export const SCREENING_IMAGE_KINDS = Object.freeze(['Images', 'Gamepasses', 'Gamepass edits', 'Products', 'Product edits', 'Badges']);
 
 // ------------------------------------------- settings cut on 2026-12-04
-// the user: "If everyone would have it on, or everyone would have it off, it
+// The user: "If everyone would have it on, or everyone would have it off, it
 // isn't a setting." Each of these was an editable rule until then.
 
 /**

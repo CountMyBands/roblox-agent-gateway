@@ -71,10 +71,10 @@ const BYTES_PER_MB = 1024 * 1024; // not-a-rule: unit conversion
  * @typedef {Record<string, Entry>} Table
  */
 
-// the user (P10 B, 2026-12-04): v3 keeps its own neutral SCREENING_PROMPT; v2's
+// The user (P10 B, 2026-12-04): v3 keeps its own neutral SCREENING_PROMPT; v2's
 // prompt, with its "already terminated once" account-history line, is never
 // carried, as an override or otherwise.
-const SKIP_PROMPT = "the user (P10 B): v3 keeps its own neutral screening prompt (screening.SCREENING_PROMPT); v2's prompt and its account-history line are not carried";
+const SKIP_PROMPT = "P10 B: v3 keeps its own neutral screening prompt (screening.SCREENING_PROMPT); v2's prompt and its account-history line are not carried";
 
 // config.json "openPlace" (lib/place-launcher.js DEFAULT_OPEN_PLACE_CONFIG)
 /** @type {Table} */

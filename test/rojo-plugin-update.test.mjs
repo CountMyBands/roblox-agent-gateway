@@ -1,5 +1,5 @@
 // Keeping every machine's Studio plugin current (features/rojo/pluginUpdates.js,
-// ROJO_GATEWAY_PLUGIN_AUTO_UPDATE; the user 2026-12-04 Q14 b), and the launch
+// ROJO_GATEWAY_PLUGIN_AUTO_UPDATE; Alex 2026-12-04 Q14 b), and the launch
 // feature's restart of an idle window the gateway opened (launch/restart.js):
 //   - an out-of-date report (older version or build) reinstalls the plugin on
 //     that machine once per build, kept across restarts; a Decision each;
@@ -35,7 +35,7 @@ const fromLines = (input) => Buffer.concat(String(input).split('\n').filter(Bool
 /** A fake runner that answers a Mac's and a Windows machine's plugin install. */
 function installRunner() {
   return createFakeRunner((call) => {
-    if (call.args.includes('me@igloo')) return `${MARK}${JSON.stringify({ path: `C:\\Users\\igloo\\AppData\\Local\\Roblox\\Plugins\\${ROJO_GATEWAY_PLUGIN_FILE_NAME}`, size: fromLines(call.input).length, removed: [] })}\n`;
+    if (call.args.includes('alex@igloo')) return `${MARK}${JSON.stringify({ path: `C:\\Users\\igloo\\AppData\\Local\\Roblox\\Plugins\\${ROJO_GATEWAY_PLUGIN_FILE_NAME}`, size: fromLines(call.input).length, removed: [] })}\n`;
     return `${MARK}true\n`; // the Mac's sh script
   });
 }
@@ -109,7 +109,7 @@ test("a new build after a restart updates each machine once, naming the build on
 });
 
 test('a failed install is recorded and not tried again for that build (no loop)', async () => {
-  const fake = createFakeRunner((call) => (call.args.includes('me@agent') ? { code: 255, stderr: 'ssh: connect to host agent: Connection refused' } : `${MARK}true\n`));
+  const fake = createFakeRunner((call) => (call.args.includes('alex@agent') ? { code: 255, stderr: 'ssh: connect to host agent: Connection refused' } : `${MARK}true\n`));
   const w = await threeMachines({ fake, deps: { run: fake.run, installMissing: true } });
   await w.feature.updates.tick();
   await w.feature.updates.settle();
@@ -277,7 +277,7 @@ test('after a first install, windows open since before it that never report the 
   w.clock.advance(ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS * 1000);
   await w.feature.updates.tick();
   assert.deepEqual(restarts, ['agent:copy'], 'the test copy restarts on its own');
-  assert.equal(w.feature.api.pluginRestart('agent:alexs'), true, "the user's own window shows the restart line");
+  assert.equal(w.feature.api.pluginRestart('agent:alexs'), true, "Alex's own window shows the restart line");
   assert.equal(w.feature.api.pluginRestart('agent:new'), false);
 });
 

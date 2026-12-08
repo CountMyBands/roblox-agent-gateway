@@ -15,7 +15,7 @@ test('home paths, tailnet hosts and Roblox ids are caught; placeholders are not'
   assert.deepEqual(hits("const p = 'C:/Users/you/Documents';"), []);
   assert.deepEqual(hits("const p = '/Users/tester/.rag/places';"), []);
   assert.deepEqual(hits('const p = `/Users/${name}/x`;'), []);
-  assert.equal(hits("const h = 'desk.your-tailnet.ts.net';").length, 1);
+  assert.equal(hits("const h = 'desk.tail1234.ts.net';").length, 1);
   assert.deepEqual(hits("const h = 'hub-pc.your-tailnet.ts.net';"), []);
   assert.equal(hits("const group = '123456789';").length, 1);
 });

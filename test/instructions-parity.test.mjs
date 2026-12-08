@@ -16,8 +16,8 @@ const router = ({ hub, testers, machines }) => ({
 });
 
 // v2 server.js:2708-2718 with hub 'pc', playtestMachine 'lap', plus two changes v3 made on purpose: test copies are
-// for playtests and reference place files that need Play (the user, 2026-12-06, AGENT_TEXT_INSTRUCTIONS_PLAYTEST_IN_COPY),
-// and edits go to whichever Studio has the game open, the hub's first (the user, 2026-12-07, AGENT_TEXT_INSTRUCTIONS_EDIT_WHERE_OPEN).
+// for playtests and reference place files that need Play (Alex, 2026-12-06, AGENT_TEXT_INSTRUCTIONS_PLAYTEST_IN_COPY),
+// and edits go to whichever Studio has the game open, the hub's first (Alex, 2026-12-07, AGENT_TEXT_INSTRUCTIONS_EDIT_WHERE_OPEN).
 const V2_RULES = `Rules:
 - Open Studio only through open_place (or open_test_copy), never any other way. Close a window you opened with close_studio once you are done with it; leave the user's own Studios open unless they ask you to close one.
 - Make in-Studio edits (building, moving instances, editing the place) in a Studio that has the game open: the user's on the hub, 'pc', first, else one open on another machine.

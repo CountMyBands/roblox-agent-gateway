@@ -245,8 +245,8 @@ test("SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND: Devices' Turn on button writes it on a
   s.mac.failures.writeAssistantSettings = new Error('Permission denied');
   assert.match((await s.watch.turnOnByHand('agent')).error, /Writing Studio's settings file on agent label failed: Permission denied/);
   assert.equal(s.mac.settingsWrites.length, writes);
-  const bare = new StudioMcpWatch({ hostFor: () => ({ host: /** @type {*} */ ({}), label: 'a second user PC' }), machines: () => [], playtestMachine: () => false, activity: s.activity });
-  assert.match((await bare.turnOnByHand('igloo')).error, /can't change Studio's settings on a second user PC/);
+  const bare = new StudioMcpWatch({ hostFor: () => ({ host: /** @type {*} */ ({}), label: 'Kim PC' }), machines: () => [], playtestMachine: () => false, activity: s.activity });
+  assert.match((await bare.turnOnByHand('igloo')).error, /can't change Studio's settings on Kim PC/);
   const away = new StudioMcpWatch({ hostFor: () => ({ problem: { summary: "Machine 'x' is not enabled", agentText: "Machine 'x' is not enabled in the gateway." } }), machines: () => [], playtestMachine: () => false, activity: s.activity });
   assert.equal((await away.turnOnByHand('x')).error, "Machine 'x' is not enabled in the gateway.");
 });

@@ -55,7 +55,7 @@ const WINDOWS_ANSWERS = [{ code: 1, stderr: "'uname' is not recognized as an int
 async function gateway({ answers = [], mode = 'full', machinesFile } = {}) {
   const fake = createFakeRunner(answers);
   const clock = { t: Date.now() };
-  const agent = { id: 'agent', label: "MacBook", enabled: false, transport: { kind: 'ssh', command: 'ssh-test', args: ['-T', '-i', 'C:/keys/id_test', '-o', 'IdentitiesOnly=yes', 'me@mac.example', MACHINES_SSH_REMOTE_MAC], env: {} } };
+  const agent = { id: 'agent', label: "Alex's MacBook", enabled: false, transport: { kind: 'ssh', command: 'ssh-test', args: ['-T', '-i', 'C:/keys/id_test', '-o', 'IdentitiesOnly=yes', 'alex@mac.example', MACHINES_SSH_REMOTE_MAC], env: {} } };
   const machines = [mockMachine('win'), agent];
   if (machinesFile) fs.writeFileSync(machinesFile, JSON.stringify({ machines }, null, 2));
   const g = await startGateway(machines, {
@@ -71,7 +71,7 @@ const decisions = async (g, constant) => (await g.activity()).filter((e) => e.ki
 // ------------------------------------------------------------------ helpers
 
 test('machine names come from typed labels and host names', () => {
-  assert.equal(nameFrom("MacBook Pro"), 'alexs-macbook-pro');
+  assert.equal(nameFrom("Alex's MacBook Pro"), 'alexs-macbook-pro');
   assert.equal(nameFrom('  --Igloo_PC!! '), 'igloo-pc');
   assert.equal(nameFrom('!!!'), '');
   assert.equal(nameFromHost('macbook.tailnet.ts.net'), 'macbook');
@@ -85,7 +85,7 @@ test('machine names come from typed labels and host names', () => {
 test('ssh failures become one plain line that says what to fix', () => {
   const v = { user: 'alex', host: 'mac.example' };
   assert.match(sshFailureLine('ssh: connect to host mac.example port 22: Connection timed out', v).line, /^Can't reach mac\.example\./);
-  assert.match(sshFailureLine('me@mac.example: Permission denied (publickey).', v).line, /refused this PC's key/);
+  assert.match(sshFailureLine('alex@mac.example: Permission denied (publickey).', v).line, /refused this PC's key/);
   assert.equal(sshFailureLine('Host key verification failed.', v).line, fill(MACHINES_SSH_HOST_KEY_CHANGED_TEXT, v));
   assert.equal(sshFailureLine(CHANGED_KEY, v).constant, 'machines.MACHINES_SSH_HOST_KEY_CHANGED');
   assert.equal(sshFailureLine('debug1: Connection closed by peer\nssh: connect to host x port 22: Connection refused', v).line, 'SSH is off on mac.example. Turn on Remote Login or OpenSSH Server.', '-v debug lines never match');
@@ -111,26 +111,26 @@ test('a code pairs a device once: the token works, the machine appears, a second
     assert.equal(status.body.state, 'waiting');
     assert.ok(!JSON.stringify(status.body).includes(CODE), 'the code is shown once, never again');
 
-    const paired = await g.api('POST', '/pair', { code: '123 456', hostname: 'Igloos-PC.local', os: 'win32' }, { as: null });
+    const paired = await g.api('POST', '/pair', { code: '123 456', hostname: 'Kims-PC.local', os: 'win32' }, { as: null });
     assert.equal(paired.status, 201);
-    assert.equal(paired.body.machine, 'igloos-pc');
-    assert.equal(paired.body.label, 'Igloos-PC.local');
+    assert.equal(paired.body.machine, 'kims-pc');
+    assert.equal(paired.body.label, 'Kims-PC.local');
     assert.equal(paired.body.os, 'windows');
     assert.ok(paired.body.token, 'a device token comes back');
 
     // The token signs the device in, as that machine.
     const map = await g.api('GET', '/devices-map', undefined, { as: paired.body.token });
     assert.equal(map.status, 200);
-    const m = map.body.machines.find((x) => x.id === 'igloos-pc');
+    const m = map.body.machines.find((x) => x.id === 'kims-pc');
     assert.ok(m, 'the new machine is on the map');
     assert.equal(m.reach.kind, 'device');
-    assert.equal(m.label, 'Igloos-PC.local');
-    assert.ok((await g.api('GET', '/settings')).body.machines.includes('igloos-pc'), 'and in Settings');
-    assert.equal(g.gw.backends.get('igloos-pc').remote, true);
+    assert.equal(m.label, 'Kims-PC.local');
+    assert.ok((await g.api('GET', '/settings')).body.machines.includes('kims-pc'), 'and in Settings');
+    assert.equal(g.gw.backends.get('kims-pc').remote, true);
 
     const after = await g.api('GET', '/devices/pairing');
     assert.equal(after.body.state, 'paired');
-    assert.deepEqual(after.body.machine, { id: 'igloos-pc', label: 'Igloos-PC.local', os: 'windows' });
+    assert.deepEqual(after.body.machine, { id: 'kims-pc', label: 'Kims-PC.local', os: 'windows' });
 
     const again = await g.api('POST', '/pair', { code: CODE, hostname: 'Other', os: 'mac' }, { as: null });
     assert.equal(again.status, 403);
@@ -139,12 +139,12 @@ test('a code pairs a device once: the token works, the machine appears, a second
 
     const approved = (await decisions(g, 'devices.DEVICES_PAIR_CODE_SINGLE_USE')).filter((d) => d.action === 'approve');
     assert.equal(approved.length, 1);
-    assert.equal(approved[0].machine, 'igloos-pc');
+    assert.equal(approved[0].machine, 'kims-pc');
     const everything = JSON.stringify(await g.activity());
     assert.ok(!everything.includes(CODE) && !everything.includes(paired.body.token), 'neither the code nor the token is in Activity');
 
     // It is written to the machines file, and reads back as a device-linked Windows machine.
-    const back = loadMachines(file).find((x) => x.id === 'igloos-pc');
+    const back = loadMachines(file).find((x) => x.id === 'kims-pc');
     assert.equal(back.transport.kind, 'device');
     assert.equal(back.os, 'windows');
   } finally { await g.close(); }
@@ -293,27 +293,27 @@ test('SSH: a Mac is tested with the hub\'s own key setup and added', async () =>
   const file = path.join(dir, 'machines.json');
   const g = await gateway({ answers: [MAC_ANSWER], machinesFile: file });
   try {
-    const r = await g.api('POST', '/machines/ssh', { address: 'igloo@macmini.tail1.ts.net', name: "a second user's Mac" });
+    const r = await g.api('POST', '/machines/ssh', { address: 'kim@macmini.tail1.ts.net', name: "Kim's Mac" });
     assert.equal(r.status, 201, JSON.stringify(r.body));
-    assert.deepEqual(r.body.machine, { id: 'igloos-mac', label: "a second user's Mac", os: 'mac', reach: 'ssh' });
+    assert.deepEqual(r.body.machine, { id: 'kims-mac', label: "Kim's Mac", os: 'mac', reach: 'ssh' });
 
     assert.equal(g.fake.calls.length, 1);
     const call = g.fake.calls[0];
     assert.equal(call.command, 'ssh-test', 'the newest SSH machine\'s ssh program');
     assert.deepEqual(call.args.slice(0, firstContactOptions().length), firstContactOptions());
     assert.ok(call.args.includes('C:/keys/id_test') && call.args.includes('IdentitiesOnly=yes'), 'its key options');
-    assert.equal(call.args.at(-2), 'igloo@macmini.tail1.ts.net');
+    assert.equal(call.args.at(-2), 'kim@macmini.tail1.ts.net');
     assert.match(call.args.at(-1), /uname -s/);
 
-    const b = g.gw.backends.get('igloos-mac');
+    const b = g.gw.backends.get('kims-mac');
     assert.ok(b && b.remote);
     assert.equal(b.machine.transport.kind, 'ssh');
     assert.equal(b.machine.transport.args.at(-1), MACHINES_SSH_REMOTE_MAC);
-    assert.ok((await g.api('GET', '/settings')).body.machines.includes('igloos-mac'));
-    const reach = (await g.api('GET', '/devices-map')).body.machines.find((m) => m.id === 'igloos-mac').reach;
+    assert.ok((await g.api('GET', '/settings')).body.machines.includes('kims-mac'));
+    const reach = (await g.api('GET', '/devices-map')).body.machines.find((m) => m.id === 'kims-mac').reach;
     assert.equal(reach.kind, 'ssh');
     assert.equal(reach.port, 22, "the map's line label: ssh's default port");
-    assert.equal(loadMachines(file).find((m) => m.id === 'igloos-mac').transport.args.at(-1), MACHINES_SSH_REMOTE_MAC);
+    assert.equal(loadMachines(file).find((m) => m.id === 'kims-mac').transport.args.at(-1), MACHINES_SSH_REMOTE_MAC);
   } finally { await g.close(); }
 });
 
@@ -404,7 +404,7 @@ test('host keys: the -v line gives the fingerprint and whether this contact reco
 test('SSH: the first contact trusts a new host key, records it, and answers its fingerprint; the machine stays strict', async () => {
   const g = await gateway({ answers: [{ code: 1, stdout: '', stderr: `${FIRST_CONTACT}\r\n'uname' is not recognized as an internal or external command` }, 'GATEWAY_JSON:{"os":"windows","studio":true}\r\n'] });
   try {
-    const r = await g.api('POST', '/machines/ssh', { address: 'igloo@macmini.tail1.ts.net', name: 'Studio PC' });
+    const r = await g.api('POST', '/machines/ssh', { address: 'kim@macmini.tail1.ts.net', name: 'Studio PC' });
     assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.deepEqual(r.body.hostKey, { type: 'ssh-ed25519', fingerprint: FINGERPRINT, recorded: true });
     assert.deepEqual(r.body.warnings, []);

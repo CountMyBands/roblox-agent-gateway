@@ -1,4 +1,4 @@
-// the user (2026-12-04): the main sidebar uses the Settings sidebar's icon stroke and
+// Alex (2026-12-04): the main sidebar uses the Settings sidebar's icon stroke and
 // text. One rule in theme.css styles both, so they can't drift apart again.
 import test from 'node:test';
 import assert from 'node:assert/strict';

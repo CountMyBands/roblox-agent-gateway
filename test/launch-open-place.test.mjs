@@ -279,7 +279,7 @@ test('the description states the cooldown fixed in code', async () => {
   assert.equal(s.launch.tools.find((t) => t.name === 'close_test_copy').hidden, true);
 });
 
-test("STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS: a place the gateway launched that came up on its Start Page closes too while the launch is young; found later, or the user's own, it stays; close_studio may close one that stayed (pid 57698, 2026-12-06)", async () => {
+test("STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS: a place the gateway launched that came up on its Start Page closes too while the launch is young; found later, or Alex's own, it stays; close_studio may close one that stayed (pid 57698, 2026-12-06)", async () => {
   let after = STUDIO_LAUNCH_START_PAGE_FAIL_MS;
   const s = await setup({ plan: { connectAfterMs: null }, deps: { startPageOf: async (machine, since) => (s.clock.now() - since >= after ? `${machine}:startpage` : null) } });
   const host = s.hosts.get('agent');
@@ -302,7 +302,7 @@ test("STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS: a place the gateway launched tha
   assert.doesNotMatch(late.message, /closed that window/);
   assert.equal(await alive(late.pid), true);
 
-  // the user opened it from the dashboard (byUser): his window, never closed.
+  // Alex opened it from the dashboard (byUser): his window, never closed.
   after = STUDIO_LAUNCH_START_PAGE_FAIL_MS;
   const his = await s.launch.launcher.open({ machine: 'agent', place_id: 9 }, { byUser: true });
   assert.equal(his.start_page, true);
@@ -312,7 +312,7 @@ test("STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS: a place the gateway launched tha
   s.studios.add('agent', { id: 'startpage', name: 'Studio Start Page', noPlace: true });
   const lateRecord = s.launch.launcher.openedAs('agent:startpage');
   assert.equal(lateRecord.startPage, true);
-  assert.equal(lateRecord.launched, false, "the newest launch with that window is the user's: not the gateway's");
+  assert.equal(lateRecord.launched, false, "the newest launch with that window is Alex's: not the gateway's");
   const refused = (await s.launch.tools.find((t) => t.name === 'close_studio').handler({ target_studio_id: 'agent:startpage' })).structuredContent;
   assert.equal(refused.reason, 'not_opened_by_gateway');
 });

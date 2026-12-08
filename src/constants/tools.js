@@ -247,7 +247,7 @@ export const TOOLS_INTENT_OPTIONAL_FOR = Object.freeze([
 ]);
 
 // ------------------------------------------- settings cut on 2026-12-04
-// the user: "If everyone would have it on, or everyone would have it off, it
+// The user: "If everyone would have it on, or everyone would have it off, it
 // isn't a setting." Each of these was an editable rule until then.
 
 /**

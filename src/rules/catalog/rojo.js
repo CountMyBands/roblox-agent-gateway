@@ -17,7 +17,7 @@ export default [
     type: t.choice(['auto', 'yes', 'no']), default: 'auto', scopes: ['machine'], level: 'essential',
     why: "A host runs a Rojo server for each of its projects from its own disk; auto means yes on the hub only, as today.",
     agentText: "'{machine}' does not host Rojo projects. Projects are hosted on {hostMachines}.",
-    learnedFrom: { date: '2026-12-04', ref: 'the user: the hub is not responsible for Rojo' },
+    learnedFrom: { date: '2026-12-04', ref: 'The user: the hub is not responsible for Rojo' },
     appliesTo: [...tools, 'Projects', 'Map'], v2: 'server.js:1031 (rojoMachines = [hub]); lib/rojo-projects.js serves on the hub only',
   }),
   defineRule({
@@ -25,7 +25,7 @@ export default [
     type: t.choice(['auto', 'yes', 'dashboard', 'no']), default: 'auto', scopes: ['machine'], level: 'essential',
     why: "Syncing replaces a Studio's project folders. auto (and yes): any Studio here may sync; the gateway prefers the hub's own Studio of the game, else whichever Studio has it open. dashboard: only a window picked on the dashboard (the project picker's Move here); rojo_connect and the Studio plugin's own Sync are refused there. no: never.",
     agentText: "Studios on '{machine}' may not sync Rojo projects. Pick a Studio on {syncMachines} from list_roblox_studios.",
-    learnedFrom: { date: '2026-12-07', ref: "the user: \"it should prefer to pick mine, but if i dont have it open and igloo does it should just sync there. if no one has it open prefer opening mine. goes for all games cause im the hub\" (replaces 2026-12-06: Second PC only by dashboard pick)" },
+    learnedFrom: { date: '2026-12-07', ref: "The user: \"it should prefer to pick mine, but if i dont have it open and [another user] does it should just sync there. if no one has it open prefer opening mine. goes for all games cause im the hub\" (replaces 2026-12-06: Second PC only by dashboard pick)" },
     appliesTo: ['rojo_connect', 'Map'], v2: 'server.js:1031 (rojoMachines = [hub]); lib/rojo-tools.js:50-54,137-138',
   }),
 
@@ -43,7 +43,7 @@ export default [
     type: t.list(), default: ['thisPC', 'sshTunnel'], safetyRail: true, level: 'essential',
     why: "Choose from thisPC, sshTunnel, tailscale and lan. sshTunnel forwards the project's port over the machine's own SSH link, so the server stays on loopback; tailscale and lan offer it on this PC's tailnet or local network address through the gateway's relay, which lets in only the machine in your gateway that holds the sync (Rojo itself stays on loopback; on the LAN the gateway app on a machine paired by code carries it encrypted, pinned to this PC's certificate, and a machine reached over SSH uses its tunnel). thisPC and sshTunnel are on by default (a machine's Studios still sync only where rojo.maySync allows); the first allowed one that reaches the machine is used, in that order.",
     agentText: "Rojo project '{project}' is hosted on '{host}', and a Studio on '{machine}' can reach it only through a link that is turned on (allowed: {links}). Use a Studio on '{host}'.",
-    learnedFrom: { date: '2026-12-04', ref: 'the user: the SSH tunnel is on by default for everyone' },
+    learnedFrom: { date: '2026-12-04', ref: 'The user: the SSH tunnel is on by default for everyone' },
     appliesTo: ['rojo_connect', 'Projects', 'Map'], v2: 'new in v3',
   }),
 ];

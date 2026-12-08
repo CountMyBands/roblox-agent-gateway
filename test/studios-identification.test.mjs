@@ -23,8 +23,8 @@ globalThis.sessionStorage = /** @type {*} */ ({ getItem: () => null, setItem: ()
 globalThis.history = /** @type {*} */ ({ replaceState: () => {} });
 const D = await import('../dashboard/views/devices.js');
 
-const COPY1 = '/Users/tester/.rag/places/jungle-base-20261205-102028.v3.rbxl';
-const COPY2 = '/Users/tester/.rag/places/jungle-base-20261205-101706.v3.rbxl';
+const COPY1 = '/Users/alex/.rag/places/jungle-base-20261205-102028.v3.rbxl';
+const COPY2 = '/Users/alex/.rag/places/jungle-base-20261205-101706.v3.rbxl';
 
 const MAC_PS = [
   ' 6553 01-06:24:32 /Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio -userid 10000000001 -parentPid 98316 -parentSessionGuid 01257cc7-e4fe-46a3-bdde-961fccff7ee4 -baseUrl https://www.roblox.com/ -channel production',
@@ -165,11 +165,11 @@ test('resolveStudios distinguishes open_place agent windows, orphaned copy files
     { target_studio_id: 'mac:mystery', listedName: null, listedForSeconds: 120 },
   ], [
     { pid: 500, placeId: 111, age: 40 },
-    { pid: 501, file: '/Users/tester/.rag/places/harbor-20261205-100000.v3.rbxl', age: 200 },
+    { pid: 501, file: '/Users/alex/.rag/places/harbor-20261205-100000.v3.rbxl', age: 200 },
   ]);
   assert.equal(res.get('mac:opened').owner, 'agent');
   assert.equal(res.get('mac:opened').pid, 500);
-  assert.equal(res.get('mac:orphan-copy').owner, 'agent', 'a test-copy file is never the user\'s own Studio');
+  assert.equal(res.get('mac:orphan-copy').owner, 'agent', 'a test-copy file is never Alex\'s own Studio');
   assert.equal(res.get('mac:orphan-copy').pid, 501);
   assert.equal(res.get('mac:young').owner, 'unknown');
   assert.equal(res.get('mac:young').displayName, 'Opening Studio');
@@ -223,7 +223,7 @@ test('end-to-end: list_roblox_studios, gateway_status, /api/devices-map and /api
   };
   const g = await startGateway([
     { id: 'win', label: 'Windows PC', enabled: true, transport: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'win', MOCK_STUDIOS: '[]' } } },
-    { id: 'agent', label: "MacBook", enabled: true, transport: { kind: 'ssh', command: process.execPath, args: [MOCK, 'mac.tail.ts.net'], env: { MOCK_NAME: 'agent', MOCK_STUDIOS: JSON.stringify(macStudios), MOCK_PLACES: JSON.stringify(macPlaces) } } },
+    { id: 'agent', label: "Alex's MacBook", enabled: true, transport: { kind: 'ssh', command: process.execPath, args: [MOCK, 'mac.tail.ts.net'], env: { MOCK_NAME: 'agent', MOCK_STUDIOS: JSON.stringify(macStudios), MOCK_PLACES: JSON.stringify(macPlaces) } } },
   ], {
     dataDir, mode: 'full',
     values: [{ rule: 'playtests.allowed', scope: 'machine', target: 'agent', value: true }, { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 4 }],
@@ -303,7 +303,7 @@ test('processOf force-refreshes a stale process cache when a newly listed Studio
   const rules = createRegistry();
   const activity = new Activity(rules);
   const backend = {
-    id: 'agent', label: "MacBook", enabled: true, state: 'connected', remote: true, generation: 0,
+    id: 'agent', label: "Alex's MacBook", enabled: true, state: 'connected', remote: true, generation: 0,
     tools: [{ name: 'list_roblox_studios', inputSchema: { type: 'object', properties: {} } }, { name: 'execute_luau', inputSchema: { type: 'object', properties: { studio_id: { type: 'string' } } } }],
     studios: [{ id: 'copy2', name: 'jungle-base-20261205-101706.v3.rbxl' }],
     async call(tool, args) {
@@ -350,7 +350,7 @@ test("STUDIO_CLOSE_MATCH_BY_LOG: the window panel finds a Windows PC's Studio ov
   const rules = createRegistry();
   const activity = new Activity(rules);
   const backend = {
-    id: 'igloo', label: "Second PC (SSH)", enabled: true, state: 'connected', remote: true, generation: 0,
+    id: 'igloo', label: "Kim's PC (SSH)", enabled: true, state: 'connected', remote: true, generation: 0,
     tools: [{ name: 'list_roblox_studios', inputSchema: { type: 'object', properties: {} } }, { name: 'execute_luau', inputSchema: { type: 'object', properties: { studio_id: { type: 'string' } } } }],
     studios: [{ id: 'late', name: 'its too soon for that' }, { id: 'branch', name: 'Jungle Base' }],
     async call(tool, args) {

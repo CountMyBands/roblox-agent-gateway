@@ -539,7 +539,7 @@ export const AGENT_TEXT_NOTES_CLOSE_YOUR_COPY = "This is your test copy. If you 
 export const AGENT_TEXT_NOTES_IMAGE_SAVED = '{savedAt} To keep, attach or show it, use save_image to copy it where you need it (or attach it by path); never decode or re-save the image through a shell.';
 
 // ------------------------------------------- settings cut on 2026-12-04
-// the user: "If everyone would have it on, or everyone would have it off, it
+// The user: "If everyone would have it on, or everyone would have it off, it
 // isn't a setting." Each of these was an editable rule until then.
 
 /**
@@ -568,7 +568,7 @@ export const AGENT_TEXT_INSTRUCTIONS_HUB_IS_USERS_PC = "The hub, {hub}, is the u
 /**
  * Edit the game in a Studio that has it open: the hub's first, else one on another machine.
  *
- * Why: the user is the hub, so his Studio of the game comes first; when he doesn't have it open, the Studio that does
+ * Why: the user is the hub, so their Studio of the game comes first; when they don't have it open, the Studio that does
  * (a second user's, say) is the one to edit in, the same order rojo_connect picks a sync window in (ROJO_SYNC_PREFER_HUB_WINDOW).
  * Playtests still go to test copies (AGENT_TEXT_INSTRUCTIONS_PLAYTEST_IN_COPY), and nobody's own Studio is closed or
  * restarted unasked (AGENT_TEXT_INSTRUCTIONS_OPEN_CLOSE).
@@ -583,7 +583,7 @@ export const AGENT_TEXT_INSTRUCTIONS_EDIT_WHERE_OPEN = "Make in-Studio edits (bu
 /**
  * Playtest in your own test copy.
  *
- * Why: Playing in the user's Studio interrupts them and can lose their unsaved work. Test copies are for playtests: on 2026-12-06 an agent opened one on the Mac for "Pyramid reference captures" (listed under Chrono Game). the user then settled it: a reference place file that needs Play may use a copy, shown as a reference copy (TEST_COPIES_REFERENCE_COPIES); plain viewing goes through open_place.
+ * Why: Playing in the user's Studio interrupts them and can lose their unsaved work. Test copies are for playtests: on 2026-12-06 an agent opened one on the Mac for "Pyramid reference captures" (listed under Chrono Game). The user then settled it: a reference place file that needs Play may use a copy, shown as a reference copy (TEST_COPIES_REFERENCE_COPIES); plain viewing goes through open_place.
  * Same for everyone: the gateway's own wording: playing in the user's Studio interrupts them.
  * v2: server.js:2700-2717 (instructions())
  * Only told to agents; the gateway does not enforce it.

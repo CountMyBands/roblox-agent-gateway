@@ -1,11 +1,11 @@
-// Never a blank dashboard (the user, 2026-12-05: "i clicked on uploads and the app
+// Never a blank dashboard (Alex, 2026-12-05: "i clicked on uploads and the app
 // broke, are you fr?" ... "add more tests so this can't happen"). Every sidebar
 // route renders in a real headless Chrome:
 //   (a) with live-shaped data (the demo gateway, bin/demo.mjs),
 //   (b) with the API answering 500, and recovers when it answers again,
 //   (c) with empty data (a gateway with no machines and nothing queued),
 //   (d) with a page whose code throws, and recovers on Retry.
-// And end to end: the gateway restarts mid-navigation (the bug the user hit: the
+// And end to end: the gateway restarts mid-navigation (the bug Alex hit: the
 // Uploads click landed while the hub was restarting).
 // Set RAG_TEST_SHOTS=<folder> to keep screenshots of the restart and error states.
 import { test, before, after } from 'node:test';
@@ -183,11 +183,11 @@ test('(d) a page that mounts but throws in its poll before drawing anything gets
   await until(shown(r), 'Projects renders after Retry');
 });
 
-test('end to end: the gateway restarts mid-navigation (the user\'s Uploads click), the page says so quietly, follows the click, and comes back by itself; then every route in one window', { skip: NO_CHROME }, async () => {
+test('end to end: the gateway restarts mid-navigation (Alex\'s Uploads click), the page says so quietly, follows the click, and comes back by itself; then every route in one window', { skip: NO_CHROME }, async () => {
   srv.setUpstream(live); srv.setMode('up');
   await open('#/devices');
   await until(shown(ROUTES[0]), 'Devices first');
-  // The gateway goes away (a deploy restart), then the user clicks Uploads.
+  // The gateway goes away (a deploy restart), then Alex clicks Uploads.
   await srv.stop();
   await b?.eval(`document.querySelector('#nav a[href="#/uploads"]').click()`);
   const look = await until(`(() => { const l = ${LOOK}; return l.title === 'Uploads' && l.nav === 'Uploads' && l.viewState === 'offline' ? l : null; })()`, 'Uploads: title, sidebar and the reconnecting state while the gateway is down');

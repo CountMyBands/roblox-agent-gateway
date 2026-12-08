@@ -377,7 +377,7 @@ test('a test copy with no place of its own (PlaceId 0) is named by its project, 
   assert.equal(out.studios.find((x) => x.target_studio_id === 'mac:old').name, 'Place 777 (test copy): check');
 });
 
-test("the gateway's own reads keep a Studio busy but never in use: Devices showed a second user's own windows as an agent working while they were read over SSH (2026-12-06)", async () => {
+test("the gateway's own reads keep a Studio busy but never in use: Devices showed Kim's own windows as an agent working while they were read over SSH (2026-12-06)", async () => {
   const igloo = fakeBackend('igloo', [{ id: 'late', name: 'its too soon for that', place: place(100000000000001) }], { remote: true });
   let release;
   const gate = new Promise((resolve) => { release = resolve; });

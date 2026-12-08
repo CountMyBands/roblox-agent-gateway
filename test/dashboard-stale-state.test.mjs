@@ -1,4 +1,4 @@
-// What Devices and gateway_status say must still be true (the user, 2026-12-07: "Can you find all these types of weird
+// What Devices and gateway_status say must still be true (Alex, 2026-12-07: "Can you find all these types of weird
 // bugs please and figure it all out"). Each test replays one live case from 2026-12-07:
 //   - home:666cae74 / edu:0c7d1c21: a call timed out after its window had closed, and the Studio stayed
 //     "unresponsive" for good (HEALTH_FORGET_UNLISTED);
@@ -158,7 +158,7 @@ test('HEALTH_MAP_WINDOWS_NEED_LINK: a machine whose link is down shows no window
   assert.ok((await ids()).includes('edu:pre-reboot'), 'back once the link is up and lists it');
 });
 
-test("HEALTH_STATUS_COPY_NOT_ANSWERING_QUIET: a test copy that stops answering is grey with no health problem; the user's own window stays red", () => {
+test("HEALTH_STATUS_COPY_NOT_ANSWERING_QUIET: a test copy that stops answering is grey with no health problem; Alex's own window stays red", () => {
   // Devices health (the panel's red line and Restart).
   assert.deepEqual(windowProblems({ id: 'edu:c', machine: 'edu', notAnswering: true, testCopy: true }), []);
   assert.equal(windowProblems({ id: 'win:j', machine: 'win', notAnswering: true })[0]?.reason, 'mcpDisconnected');

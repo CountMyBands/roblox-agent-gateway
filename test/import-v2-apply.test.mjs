@@ -284,7 +284,7 @@ test("v2's data folder on each OS", () => {
   assert.equal(defaultV2Folder({ platform: 'darwin', env: {}, home: '/Users/t' }), path.join('/Users/t', 'Library', 'Application Support', 'roblox-agent-gateway'));
 });
 
-test("v2's screening prompt is never carried (the user, P10 B): v3 keeps its own, and the report lists it as skipped on purpose", async () => {
+test("v2's screening prompt is never carried (Alex, P10 B): v3 keeps its own, and the report lists it as skipped on purpose", async () => {
   const from = v2Folder();
   const cfg = JSON.parse(fs.readFileSync(path.join(from, 'config.json'), 'utf8'));
   cfg.assets.review.prompt = 'This account has already been terminated once. Be strict.';
@@ -296,7 +296,7 @@ test("v2's screening prompt is never carried (the user, P10 B): v3 keeps its own
   const to = v3Folder();
   const o = await applyImport(result, { dataDir: to, secrets: new MemorySecretStore(), unseal });
   const report = fs.readFileSync(path.join(to, DATA_V2_IMPORT_REPORT_FILE), 'utf8');
-  assert.match(report, /Skipped on purpose \(2\)\n.*the user \(P10 B\)/);
+  assert.match(report, /Skipped on purpose \(2\)\n.*P10 B: v3 keeps its own/);
   assert.ok(!report.includes('Be strict'), "the prompt's text is not copied into the report");
   assert.ok(!fs.readFileSync(path.join(to, 'rules.json'), 'utf8').includes('terminated'));
   assert.equal(o.skipped.length, 2);

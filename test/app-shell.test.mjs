@@ -387,7 +387,7 @@ test("the window's console errors and a crashed renderer go to desktop.log, toke
   assert.equal((log.match(/window console error/g) ?? []).length, APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE, 'capped within the minute');
 });
 
-test('APP_MAIN_STALL_LOG_MS (the user, 2026-12-06: "the gateway just froze ... and it also lost its icon"): a late timer is a busy main process, logged with what Activity said meanwhile', async () => {
+test('APP_MAIN_STALL_LOG_MS (Alex, 2026-12-06: "the gateway just froze ... and it also lost its icon"): a late timer is a busy main process, logged with what Activity said meanwhile', async () => {
   // The watch itself: on time, nothing; a stretch at or past the limit, its length and start.
   let t = 1000;
   const stalls = [];

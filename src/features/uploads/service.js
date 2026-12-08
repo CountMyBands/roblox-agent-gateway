@@ -300,7 +300,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       if (!UPLOADS_ALT_KEY_CREATES_AS_OWNER) return { creator: own, grant: null, warning: null };
       const creator = { type: 'user', id: ownerId };
       if (!kind || !UPLOADS_ALT_KEY_GRANT_TYPES.includes(kind)) return { creator, grant: null, warning: null };
-      // the user (2026-12-06): no switch; approving an alt's upload grants it whenever its key may (asset-permissions:write).
+      // The user (2026-12-06): no switch; approving an alt's upload grants it whenever its key may (asset-permissions:write).
       const auto = keyHas(/** @type {Signer} */ (signer).keyId, UPLOADS_ALT_KEY_GRANT_SCOPE);
       return {
         creator,

@@ -1,4 +1,4 @@
-// The Keys tab (the user, 2026-12-05): every secret in one place, never a value.
+// The Keys tab (Alex, 2026-12-05): every secret in one place, never a value.
 // Keys and the cookie live on the uploads account; a key's check is Open
 // Cloud's introspection answer (a fake fetch here); the gateway's own secrets
 // are listed by what and when. The /api/keys routes are the hub's only.
@@ -216,7 +216,7 @@ test('/api/keys: the hub only; adds, checks, replaces, removes through the route
   } finally { await g.close(); }
 });
 
-test('slots (the user: "drag and drop a key in for each situation"): one key per slot, one key in many slots; an empty slot refuses and nothing falls through; needs, grantNeeds and the warnings come from the server', async () => {
+test('slots (Alex: "drag and drop a key in for each situation"): one key per slot, one key in many slots; an empty slot refuses and nothing falls through; needs, grantNeeds and the warnings come from the server', async () => {
   const BANDS = { ...GOOD, name: 'altaccount', scopes: [{ name: 'asset', operations: ['read', 'write'] }, { name: 'legacy-asset', operations: ['manage'] }, { name: 'legacy-universe.badge', operations: ['manage-and-spend-robux', 'write'] }] };
   const ALT = { ...GOOD, name: 'MisalignedAgent', authorizedUserId: 333, scopes: [{ name: 'asset', operations: ['read', 'write'] }, { name: 'asset-permissions', operations: ['write'] }] };
   const { u, keys } = await setup({ BANDS: { body: BANDS }, ALT: { body: ALT } });
@@ -348,7 +348,7 @@ test('keys.json from before: the auto-grant switch is dropped on load', async ()
   assert.equal(k.setOptions, undefined);
 });
 
-test('resolve (the user: "Keys are set on the hub and can be changed out at any given time"): which key signs a use right now and whose it is, never its value; a key swapped into the slot signs from then on', async () => {
+test('resolve (Alex: "Keys are set on the hub and can be changed out at any given time"): which key signs a use right now and whose it is, never its value; a key swapped into the slot signs from then on', async () => {
   const ALT = 'ALT-KEY-VALUE-456';
   const { u, keys } = await setup({ [SECRET]: { body: GOOD }, [ALT]: { body: { ...GOOD, name: 'altaccount', authorizedUserId: 222 } } });
   let view = await keys.add({ label: 'Main', value: SECRET, uses: ['image', 'audio'] }, u.hub.caller);
@@ -382,18 +382,18 @@ test('downloadKeys and the Place downloads slot: the fallback key is named whene
   assert.deepEqual((await keys.downloadKeys(view.keys[0].id)).map((k) => [k.label, k.apiKey]), [['two', 'B']]);
 });
 
-test('a hold by hand (the user: "let me add holds myself") works exactly like the moderation hold, is marked manual, survives a restart, and only Clear hold lifts it', async () => {
+test('a hold by hand (Alex: "let me add holds myself") works exactly like the moderation hold, is marked manual, survives a restart, and only Clear hold lifts it', async () => {
   const READ = { ...GOOD, name: 'reader', scopes: [{ name: 'legacy-asset', operations: ['manage'] }, { name: 'asset', operations: ['read', 'write'] }] };
   const { u, keys } = await setup({ A: { body: READ }, B: { body: READ } });
   let view = await keys.add({ label: 'one', value: 'A', uses: ['place', 'image'] }, u.hub.caller);
   view = await keys.add({ label: 'two', value: 'B', uses: [] }, u.hub.caller);
   const one = view.keys[0].id;
   const slot = (v, use) => v.slots.find((s) => s.use === use);
-  view = await keys.hold(one, '  lending it to a second user  ', u.hub.caller);
+  view = await keys.hold(one, '  lending it to Kim  ', u.hub.caller);
   const card = view.keys.find((k) => k.id === one);
   assert.equal(card.status, 'held');
-  assert.deepEqual([card.held.source, card.held.reason, card.held.at], ['manual', 'lending it to a second user', '2026-12-05T12:00:00.000Z']);
-  assert.equal(card.held.text, "the key 'one' is on hold (put on hold in Keys: lending it to a second user), so nothing signs with it until the hold is cleared on the key in Keys (Clear hold)");
+  assert.deepEqual([card.held.source, card.held.reason, card.held.at], ['manual', 'lending it to Kim', '2026-12-05T12:00:00.000Z']);
+  assert.equal(card.held.text, "the key 'one' is on hold (put on hold in Keys: lending it to Kim), so nothing signs with it until the hold is cleared on the key in Keys (Clear hold)");
   // Its slots refuse; Place downloads borrow the other key; the picker warns.
   assert.deepEqual([slot(view, 'image').status, slot(view, 'image').warning], ['held', 'on hold (you)']);
   assert.deepEqual([slot(view, 'place').status, slot(view, 'place').downloadFallback?.label], ['held', 'two']);
@@ -401,7 +401,7 @@ test('a hold by hand (the user: "let me add holds myself") works exactly like th
   assert.deepEqual([cand.held, cand.ok, cand.warning], [true, false, 'on hold (you)']);
   assert.match((await keys.resolve('image')).held, /^the key 'one' is on hold/);
   assert.deepEqual((await keys.downloadKeys(null)).map((k) => k.label), ['two'], 'never a fallback');
-  assert.ok(u.activity.list().some((e) => e.type === 'keys' && /Key one put on hold in Keys: lending it to a second user/.test(e.message)));
+  assert.ok(u.activity.list().some((e) => e.type === 'keys' && /Key one put on hold in Keys: lending it to Kim/.test(e.message)));
   // A later "User is moderated" makes it the moderation hold it now is; holding by hand again leaves that alone.
   assert.equal(keys.noteError(one, '403 User is moderated'), true);
   view = await keys.list();

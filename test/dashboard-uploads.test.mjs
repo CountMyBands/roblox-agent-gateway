@@ -50,7 +50,7 @@ test('partial upload: images that went up on their own leave the grid and the co
   assert.equal(U.historyItems([{ ...declined, ownerReviewable: true }]).every((x) => x.reviewable), true, 'History offers "Review it myself" on a request the screening declined (UPLOADS_OWNER_REVIEW)');
 });
 
-test('History holds what went up too (the user, 2026-12-05): early uploads of waiting requests and the uploaded files of finished ones, newest first, with who asked', () => {
+test('History holds what went up too (Alex, 2026-12-05): early uploads of waiting requests and the uploaded files of finished ones, newest first, with who asked', () => {
   const waiting = request({ id: 8, model: 'Claude Opus 5.5', partial: { at: '2026-12-05T10:00:00.000Z', byIndex: { 0: { index: 0, ok: true, id: '555' } } } });
   const done = request({
     id: 6, state: 'completed', model: 'Codex', decidedBy: 'user', approvedBy: 'hub', finishedAt: '2026-12-05T11:00:00.000Z', screenedOut: [{ index: 2, reason: 'gore' }],
@@ -82,7 +82,7 @@ test("History times are each record's own: decided, else finished, else asked; a
   assert.equal(early[0].at, '2026-12-05T05:02:00.000Z', 'an early upload reads when it went up');
 });
 
-test('the grid puts flagged first (red, then amber, then the rest), each in request order (the user, 2026-12-04)', () => {
+test('the grid puts flagged first (red, then amber, then the rest), each in request order (Alex, 2026-12-04)', () => {
   assert.deepEqual(U.waitingRows(request()).map((x) => x.i), [2, 1, 0, 3]);
   assert.deepEqual(['violation', 'caution', 'clear', null].map(U.flagRank), [0, 1, 2, 2]);
 });

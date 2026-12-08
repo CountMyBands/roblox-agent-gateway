@@ -38,7 +38,7 @@ export function maySync(rules, machine, hub) {
   return syncAccess(rules, machine, hub) === 'any';
 }
 
-/** A window the user picks on the dashboard may sync here (also where only he may). @param {Registry} rules @param {string} machine @param {string|null} hub */
+/** A window the user picks on the dashboard may sync here (also where only they may). @param {Registry} rules @param {string} machine @param {string|null} hub */
 export function mayPickSync(rules, machine, hub) {
   return syncAccess(rules, machine, hub) !== 'none';
 }

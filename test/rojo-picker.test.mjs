@@ -32,7 +32,7 @@ function files(root, rels) {
   }
 }
 
-/** A hub home with the user's layout: repos in Documents/GitHub, plus the folders the search must skip. */
+/** A hub home with Alex's layout: repos in Documents/GitHub, plus the folders the search must skip. */
 function hubHome() {
   const home = tmpDir();
   files(path.join(home, 'Documents', 'GitHub'), [
@@ -114,12 +114,12 @@ test('the hub: one folder at a time for autocomplete, inside the home folder or 
 });
 
 test('git links: https, ssh and git@ only, never one carrying a password or token, and never anything a shell or git would read as an option', () => {
-  for (const ok of ['https://github.com/someone/Hollow-Game.git', 'https://github.com/someone/Hollow-Game', 'git@github.com:someone/Hollow-Game.git', 'ssh://git@github.com/someone/harbor.git']) assert.ok(isGitUrl(ok), ok);
-  for (const bad of ['https://alex:ghp_abc@github.com/someone/x.git', 'https://ghp_abc@github.com/someone/x.git', '--upload-pack=touch /tmp/x', 'ext::sh -c touch', "git@github.com:someone/x'; rm -rf ~", 'file:///etc', 'C:\\Users\\alex', 'http://github.com/a/b']) assert.equal(isGitUrl(bad), false, bad);
-  assert.equal(repoName('https://github.com/someone/Hollow-Game.git'), 'Hollow-Game');
-  assert.equal(repoName('git@github.com:someone/protect.git/'), 'protect');
-  assert.equal(H.repoNameOf('git@github.com:someone/Hollow-Game.git'), 'Hollow-Game', 'the window shows the same name');
-  const script = scripts.clone('https://github.com/someone/Hollow-Game.git', 'Hollow-Game');
+  for (const ok of ['https://github.com/alex/Hollow-Game.git', 'https://github.com/alex/Hollow-Game', 'git@github.com:alex/Hollow-Game.git', 'ssh://git@github.com/alex/harbor.git']) assert.ok(isGitUrl(ok), ok);
+  for (const bad of ['https://alex:ghp_abc@github.com/alex/x.git', 'https://ghp_abc@github.com/alex/x.git', '--upload-pack=touch /tmp/x', 'ext::sh -c touch', "git@github.com:alex/x'; rm -rf ~", 'file:///etc', 'C:\\Users\\alex', 'http://github.com/a/b']) assert.equal(isGitUrl(bad), false, bad);
+  assert.equal(repoName('https://github.com/alex/Hollow-Game.git'), 'Hollow-Game');
+  assert.equal(repoName('git@github.com:alex/protect.git/'), 'protect');
+  assert.equal(H.repoNameOf('git@github.com:alex/Hollow-Game.git'), 'Hollow-Game', 'the window shows the same name');
+  const script = scripts.clone('https://github.com/alex/Hollow-Game.git', 'Hollow-Game');
   assert.match(script, /git clone --quiet -- 'https:\/\/github\.com\/alex\/Hollow-Game\.git' "\$d"/, 'the link after --, quoted');
   assert.match(script, /GIT_TERMINAL_PROMPT=0/, 'never waits on a prompt');
   assert.match(scripts.list("/Users/tester/it's here", false), /d='\/Users\/tester\/it'\\''s here'/, 'paths are sh-quoted');
@@ -131,9 +131,9 @@ test('the Mac over SSH: found projects, autocomplete inside its home, and a clon
   mac.project('/Users/tester/Documents/GitHub/Hollow-Game/default.project.json', { name: 'Hollow Game' });
   mac.project('/Users/tester/Games/prairie-fort/default.project.json', { name: '[Game] Prairie Fort' });
   mac.project('/Users/tester/Documents/GitHub/Hollow-Game/Packages/_Index/x/default.project.json');
-  mac.repo('https://github.com/someone/Obby-Rush.git', { 'default.project.json': PROJECT, 'src/init.luau': '' });
-  mac.repo('git@github.com:someone/Two.git', { 'game.project.json': PROJECT, 'lobby.project.json': PROJECT });
-  const machine = /** @type {*} */ ({ id: 'agent', transport: { kind: 'ssh', command: 'ssh', args: ['macbook', 'studio-mcp'] } });
+  mac.repo('https://github.com/alex/Obby-Rush.git', { 'default.project.json': PROJECT, 'src/init.luau': '' });
+  mac.repo('git@github.com:alex/Two.git', { 'game.project.json': PROJECT, 'lobby.project.json': PROJECT });
+  const machine = /** @type {*} */ ({ id: 'agent', transport: { kind: 'ssh', command: 'ssh', args: ['alex-macbook', 'studio-mcp'] } });
   const activity = new Activity(rulesStub);
   const picker = createPicker({ hub: () => 'win', host: () => ({ kind: 'ssh', os: 'mac', via: sshVia(machine) }), projects: () => [], activity, run: mac.run, dataDir: tmpDir() });
 
@@ -151,15 +151,15 @@ test('the Mac over SSH: found projects, autocomplete inside its home, and a clon
   const etc = /** @type {*} */ (await picker.list('agent', '/etc'));
   assert.deepEqual([etc.refused, etc.reason], [true, 'rojo.ROJO_PICKER_HOME_ONLY'], 'the Mac checks its own $HOME');
 
-  const one = /** @type {*} */ (await picker.clone('agent', 'https://github.com/someone/Obby-Rush.git'));
+  const one = /** @type {*} */ (await picker.clone('agent', 'https://github.com/alex/Obby-Rush.git'));
   assert.deepEqual(one, { dir: '/Users/tester/Documents/GitHub/Obby-Rush', projects: ['/Users/tester/Documents/GitHub/Obby-Rush/default.project.json'] });
-  const again = /** @type {*} */ (await picker.clone('agent', 'https://github.com/someone/Obby-Rush.git'));
+  const again = /** @type {*} */ (await picker.clone('agent', 'https://github.com/alex/Obby-Rush.git'));
   assert.deepEqual([again.exists, again.dir], [true, '/Users/tester/Documents/GitHub/Obby-Rush'], 'never over an existing folder');
-  const two = /** @type {*} */ (await picker.clone('agent', 'git@github.com:someone/Two.git'));
+  const two = /** @type {*} */ (await picker.clone('agent', 'git@github.com:alex/Two.git'));
   assert.equal(two.projects.length, 2);
-  const missing = /** @type {*} */ (await picker.clone('agent', 'https://github.com/someone/Nope.git'));
+  const missing = /** @type {*} */ (await picker.clone('agent', 'https://github.com/alex/Nope.git'));
   assert.match(missing.error, /^The clone failed: fatal: repository/);
-  const token = /** @type {*} */ (await picker.clone('agent', 'https://alex:tok@github.com/someone/x.git'));
+  const token = /** @type {*} */ (await picker.clone('agent', 'https://alex:tok@github.com/alex/x.git'));
   assert.match(token.error, /no password or token/);
   assert.equal(mac.calls.filter((c) => c.op === 'clone').length, 4, 'a refused link never reaches the machine');
   mac.reachable = false;
@@ -176,21 +176,21 @@ test('the hub clones through the process runner (git), never a shell', async () 
     return { code: 0, stdout: '', stderr: '' };
   };
   const picker = createPicker({ hub: () => 'win', host: () => ({ kind: 'local', os: 'windows', home }), projects: () => [], activity: new Activity(rulesStub), run, dataDir: tmpDir() });
-  const out = /** @type {*} */ (await picker.clone('win', 'https://github.com/someone/Sprint-Game.git'));
+  const out = /** @type {*} */ (await picker.clone('win', 'https://github.com/alex/Sprint-Game.git'));
   const dest = path.join(home, 'Documents', 'GitHub', 'Sprint-Game');
-  assert.deepEqual(calls, [{ command: 'git', args: ['clone', '--quiet', '--', 'https://github.com/someone/Sprint-Game.git', dest] }]);
+  assert.deepEqual(calls, [{ command: 'git', args: ['clone', '--quiet', '--', 'https://github.com/alex/Sprint-Game.git', dest] }]);
   assert.deepEqual(out.projects, [path.join(dest, 'default.project.json'), path.join(dest, 'places', 'test.project.json')], 'the top one first');
   const failing = createPicker({ hub: () => 'win', host: () => ({ kind: 'local', os: 'windows', home }), projects: () => [], activity: new Activity(rulesStub), run: async () => ({ code: 128, stdout: '', stderr: "fatal: could not read Username for 'https://github.com'" }), dataDir: tmpDir() });
-  assert.match(String((/** @type {*} */ (await failing.clone('win', 'https://github.com/someone/Private.git'))).error), /could not read Username/);
+  assert.match(String((/** @type {*} */ (await failing.clone('win', 'https://github.com/alex/Private.git'))).error), /could not read Username/);
 });
 
 test('through the API: the hub reads its own disk; the Mac over SSH, a clone and observe mode go through full()', async (t) => {
   const home = hubHome();
   const mac = new FakeRemoteHost({ machine: 'agent' });
   mac.project('/Users/tester/Documents/GitHub/Hollow-Game/default.project.json', { name: 'hollow-game' });
-  mac.repo('https://github.com/someone/Obby-Rush.git', { 'default.project.json': JSON.stringify({ name: 'obby-rush', tree: { $className: 'DataModel' } }) });
+  mac.repo('https://github.com/alex/Obby-Rush.git', { 'default.project.json': JSON.stringify({ name: 'obby-rush', tree: { $className: 'DataModel' } }) });
   const ssh = (/** @type {string} */ id, /** @type {string} */ label) => ({ id, label, enabled: true, transport: { kind: 'ssh', command: process.execPath, args: [MOCK, `${id}.tail1234.ts.net`], env: { MOCK_NAME: id, MOCK_STUDIOS: '[]' } } });
-  const g = await startGateway([mockMachine('win', { MOCK_STUDIOS: '[]' }, { label: 'Windows PC' }), ssh('agent', "MacBook")], {
+  const g = await startGateway([mockMachine('win', { MOCK_STUDIOS: '[]' }, { label: 'Windows PC' }), ssh('agent', "Alex's MacBook")], {
     mode: 'full',
     values: [{ rule: 'rojo.mayHost', scope: 'machine', target: 'agent', value: 'yes' }, { rule: 'machines.os', scope: 'machine', target: 'agent', value: 'mac' }],
     deps: { features: { rojo: { run: mac.run, pickerHome: home, pickerOs: 'windows' } } },
@@ -211,11 +211,11 @@ test('through the API: the hub reads its own disk; the Mac over SSH, a clone and
   assert.deepEqual(agent.body.found.map((f) => f.name), ['hollow-game']);
   assert.equal((await g.api('GET', '/rojo/picker/nobody')).status, 404);
 
-  const cloned = await g.api('POST', '/rojo/picker/agent/clone', { url: 'https://github.com/someone/Obby-Rush.git' });
+  const cloned = await g.api('POST', '/rojo/picker/agent/clone', { url: 'https://github.com/alex/Obby-Rush.git' });
   assert.equal(cloned.status, 201, cloned.text);
   assert.deepEqual([cloned.body.cloned, cloned.body.project.name, cloned.body.project.machine], ['/Users/tester/Documents/GitHub/Obby-Rush', 'obby-rush', 'agent']);
   assert.deepEqual(mac.serving(), [cloned.body.project.port], 'started there at once');
-  assert.equal((await g.api('POST', '/rojo/picker/agent/clone', { url: 'https://alex:tok@github.com/someone/x.git' })).status, 400);
+  assert.equal((await g.api('POST', '/rojo/picker/agent/clone', { url: 'https://alex:tok@github.com/alex/x.git' })).status, 400);
 
   // Removed, it stays in Recent.
   assert.equal((await g.api('DELETE', `/rojo/projects/${encodeURIComponent(cloned.body.project.id)}`)).status, 200);
@@ -227,30 +227,30 @@ test('through the API: the hub reads its own disk; the Mac over SSH, a clone and
   const before = mac.calls.length;
   assert.equal((await g.api('GET', '/rojo/picker/agent')).status, 409);
   assert.equal((await g.api('GET', `/rojo/picker/agent/list?dir=${encodeURIComponent('/Users/tester')}`)).status, 409);
-  assert.equal((await g.api('POST', '/rojo/picker/win/clone', { url: 'https://github.com/someone/Obby-Rush.git' })).status, 409);
+  assert.equal((await g.api('POST', '/rojo/picker/win/clone', { url: 'https://github.com/alex/Obby-Rush.git' })).status, 409);
   assert.equal(mac.calls.length, before);
   assert.equal((await g.api('GET', '/rojo/picker/win')).status, 200);
   assert.equal((await g.api('GET', '/rojo/picker/win', undefined, { as: null })).status, 401, 'the hub admin token only');
 });
 
 test('the window: the box is a search, a path or a git link, and its list follows', () => {
-  assert.deepEqual(['harbor', '/Users/tester', '~/Doc', 'C:\\Users', 'C:', 'https://github.com/a/b', 'git@github.com:a/b.git'].map(H.queryKind), ['search', 'path', 'path', 'path', 'path', 'git', 'git']);
+  assert.deepEqual(['hollow', '/Users/tester', '~/Doc', 'C:\\Users', 'C:', 'https://github.com/a/b', 'git@github.com:a/b.git'].map(H.queryKind), ['search', 'path', 'path', 'path', 'path', 'git', 'git']);
   assert.deepEqual(H.splitPath('/Users/tester/Doc'), { dir: '/Users/tester/', leaf: 'Doc' });
   assert.deepEqual(H.splitPath('C:\\Users\\jo'), { dir: 'C:\\Users\\', leaf: 'jo' });
   assert.equal(H.expandHome('~/Documents/', '/Users/tester', '/'), '/Users/tester/Documents/');
-  assert.equal(H.tildify('C:\\Users\\the user\\Documents\\GitHub', 'C:\\Users\\alex', '\\'), '~\\Documents\\GitHub');
-  const entries = [{ name: 'Hollow-Game', kind: 'dir' }, { name: 'Prairie-Fort', kind: 'dir' }, { name: 'my-harbor', kind: 'dir' }, { name: '.git', kind: 'dir' }, { name: 'default.project.json', kind: 'project' }];
-  assert.deepEqual(H.filterEntries(/** @type {*} */ (entries), 'harbor').map((e) => e.name), ['Hollow-Game', 'my-harbor'], 'starting with it first; hidden ones hidden');
-  assert.deepEqual(H.tabComplete(/** @type {*} */ (entries), 'Pro'), { name: 'Prairie-Fort', kind: 'dir' });
+  assert.equal(H.tildify('C:\\Users\\Alex\\Documents\\GitHub', 'C:\\Users\\alex', '\\'), '~\\Documents\\GitHub');
+  const entries = [{ name: 'Hollow-Game', kind: 'dir' }, { name: 'Prairie-Fort', kind: 'dir' }, { name: 'my-hollow', kind: 'dir' }, { name: '.git', kind: 'dir' }, { name: 'default.project.json', kind: 'project' }];
+  assert.deepEqual(H.filterEntries(/** @type {*} */ (entries), 'hollow').map((e) => e.name), ['Hollow-Game', 'my-hollow'], 'starting with it first; hidden ones hidden');
+  assert.deepEqual(H.tabComplete(/** @type {*} */ (entries), 'Pra'), { name: 'Prairie-Fort', kind: 'dir' });
   assert.deepEqual(H.tabComplete(/** @type {*} */ ([{ name: 'Hollow-Game', kind: 'dir' }, { name: 'Hollow-Gang', kind: 'dir' }]), 'h'), { name: 'Hollow-Ga', kind: null });
 
   const picker = { home: '/Users/tester', sep: '/', cloneFolder: '/Users/tester/Documents/GitHub', recent: [{ name: 'Hollow Game', projectPath: '/Users/tester/Documents/GitHub/Hollow-Game/default.project.json', folder: '/Users/tester/Documents/GitHub/Hollow-Game' }], found: [{ name: 'Prairie-Fort', projectPath: '/Users/tester/Games/orchard/lobby.project.json', folder: '/Users/tester/Games/orchard' }] };
   const open = H.buildGroups({ query: '', picker, listing: null });
   assert.deepEqual(open.map((g) => [g.label, g.rows.map((r) => [r.title, r.sub])]), [['Recent', [['Hollow Game', '~/Documents/GitHub/Hollow-Game']]], ['Found', [['Prairie-Fort', '~/Games/orchard · lobby']]]]);
-  assert.deepEqual(H.buildGroups({ query: 'protect', picker, listing: null }).map((g) => g.label), ['Found']);
-  const git = H.buildGroups({ query: 'https://github.com/someone/Obby-Rush.git', picker, listing: null });
+  assert.deepEqual(H.buildGroups({ query: 'prairie', picker, listing: null }).map((g) => g.label), ['Found']);
+  const git = H.buildGroups({ query: 'https://github.com/alex/Obby-Rush.git', picker, listing: null });
   assert.deepEqual(git[0].rows.map((r) => [r.kind, r.title, r.sub]), [['clone', 'Clone Obby-Rush', '~/Documents/GitHub/Obby-Rush']]);
   const listing = { dir: '/Users/tester/Documents/GitHub', parent: '/Users/tester/Documents', entries: /** @type {*} */ (entries) };
-  assert.deepEqual(H.buildGroups({ query: '~/Documents/GitHub/', picker, listing })[0].rows.map((r) => `${r.kind}:${r.title}`), ['up:..', 'dir:Hollow-Game', 'dir:Prairie-Fort', 'dir:my-harbor', 'project:default.project.json']);
+  assert.deepEqual(H.buildGroups({ query: '~/Documents/GitHub/', picker, listing })[0].rows.map((r) => `${r.kind}:${r.title}`), ['up:..', 'dir:Hollow-Game', 'dir:Prairie-Fort', 'dir:my-hollow', 'project:default.project.json']);
   assert.deepEqual(H.buildGroups({ query: '/etc/', picker, listing: { dir: '/etc', parent: '/', entries: [], outside: true } })[0].rows.map((r) => r.title), ['Outside the home folder']);
 });

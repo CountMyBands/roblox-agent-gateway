@@ -1,4 +1,4 @@
-// POST /api/studios/close: Devices' Close button (the user, 2026-12-05), through close_studio's own checks.
+// POST /api/studios/close: Devices' Close button (Alex, 2026-12-05), through close_studio's own checks.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mockMachine, startGateway, textOf } from './helpers.mjs';

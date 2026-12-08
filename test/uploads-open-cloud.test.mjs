@@ -86,7 +86,7 @@ test('agents see Studio\'s own open_cloud_invoke with the gateway\'s note, route
   assert.deepEqual(Object.keys(listed.inputSchema.properties).sort(), ['endpoint', 'intent', 'method', 'target_studio_id']);
 });
 
-test("in the gateway: open_cloud_invoke always uses Studio's sign-in, whatever keys exist (no Generic slot, the user 2026-12-06)", async () => {
+test("in the gateway: open_cloud_invoke always uses Studio's sign-in, whatever keys exist (no Generic slot, Alex 2026-12-06)", async () => {
   const sent = [];
   const fetch = async (url, init) => {
     if (url === KEYS_INTROSPECT_URL) return new Response(JSON.stringify({ name: 'alt', enabled: true, expired: false, scopes: [{ name: 'universe', operations: ['read'] }] }), { status: 200, headers: { 'content-type': 'application/json' } });

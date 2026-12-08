@@ -78,7 +78,7 @@ before(async () => {
   };
   gw = await startGateway([
     { id: 'win', label: 'Windows PC (local)', enabled: true, transport: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'win', MOCK_STUDIOS: '[{"id":"jb","name":"Jungle Base (placeId: 100000000000002)"}]', MOCK_PLACES: JSON.stringify({ jb: { placeId: 100000000000002, universeId: 10000000013, creatorId: 900000001, creatorType: 'Group', name: 'Jungle Base', isEdit: true } }) } } },
-    { id: 'agent', label: "MacBook (SSH)", enabled: true, transport: { kind: 'ssh', command: process.execPath, args: [MOCK, 'mac.tail1234.ts.net'], env: { MOCK_NAME: 'agent', MOCK_STUDIOS: JSON.stringify(macStudios), MOCK_PLACES: JSON.stringify(macPlaces) } } },
+    { id: 'agent', label: "Alex's MacBook (SSH)", enabled: true, transport: { kind: 'ssh', command: process.execPath, args: [MOCK, 'mac.tail1234.ts.net'], env: { MOCK_NAME: 'agent', MOCK_STUDIOS: JSON.stringify(macStudios), MOCK_PLACES: JSON.stringify(macPlaces) } } },
   ], {
     dataDir, mode: 'full',
     values: [{ rule: 'playtests.allowed', scope: 'machine', target: 'agent', value: true }, { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 4 }],
@@ -120,15 +120,15 @@ test('Devices Mac card folds multi-client Server and player windows into their t
   assert.deepEqual(winGroup.rows.map((r) => [r.name, r.status]), [
     ["mainaccount's Place", null],
     ['Studio Start Page', null],
-  ], 'only the user\'s real place and the Start Page appear under Studio windows; never Server, Player 1/2, Place1, or raw agent:<uuid>');
+  ], 'only Alex\'s real place and the Start Page appear under Studio windows; never Server, Player 1/2, Place1, or raw agent:<uuid>');
   const cardText = await page.eval(`document.querySelector('[data-machine="agent"]').innerText`);
   assert.ok(!cardText.includes('agent:1aad7e16') && !cardText.includes('agent:416442ca') && !cardText.includes('agent:84261289') && !cardText.includes('agent:d0c5bdc2'), 'no raw studio ids anywhere in visible Mac card text');
   assert.equal(copyGroup.rows.length, 2);
-  assert.equal(copyGroup.count, '2 of 4', 'the Test copies box says how many of the limit are in use (the user 2026-12-06)');
+  assert.equal(copyGroup.count, '2 of 4', 'the Test copies box says how many of the limit are in use (Alex 2026-12-06)');
   const carPack = copyGroup.rows.find((r) => r.name === 'CarPackOnline 2-client feel');
   assert.match(carPack.from, /Jungle Base.*\+2 players/, 'multi-client playtest folds quietly into the copy row');
 
-  // Side panel on the 2-client test copy: Playtest summary at top, real PID on the line under the title (no Technical fold, the user 2026-12-06), never "Not found".
+  // Side panel on the 2-client test copy: Playtest summary at top, real PID on the line under the title (no Technical fold, Alex 2026-12-06), never "Not found".
   await page.eval(`document.querySelector('[data-row="studio:agent:dd34d7c7-b487-4575-aae5-f73825d58f65"]').click()`);
   await page.waitFor(`document.querySelector('.dv-panel')?.innerText.includes('Server, Player 1, Player 2')`, 10000, 'copy panel Playtest summary');
   await page.waitFor(`document.querySelector('.dv-panel .dv-facts')?.textContent.includes('34875')`, 10000, 'copy panel PID');
@@ -136,7 +136,7 @@ test('Devices Mac card folds multi-client Server and player windows into their t
   const copyPanel = await page.eval(`document.querySelector('.dv-panel').innerText`);
   assert.match(copyPanel, /Playtest\s+Server, Player 1, Player 2/);
   assert.match(copyPanel, /\b34875\b/);
-  assert.doesNotMatch(copyPanel, /PID/, 'an icon, not the word (the user 2026-12-06)');
+  assert.doesNotMatch(copyPanel, /PID/, 'an icon, not the word (Alex 2026-12-06)');
   assert.doesNotMatch(copyPanel, /Not found/);
 
   // Side panel on the Start Page: "No place open", exact PID 6553 under the title, never "Not found".
@@ -154,7 +154,7 @@ test('Devices Mac card folds multi-client Server and player windows into their t
   await page.eval(`location.hash = '#/devices'`);
   await page.waitFor(`!document.querySelector('.dv').classList.contains('panel-open')`, 5000, 'panel closes on #/devices');
 
-  // Devices is Map-only (List view removed per the user's final pick).
+  // Devices is Map-only (List view removed per Alex's final pick).
   const hasListToggle = await page.eval(`[...document.querySelectorAll('.seg button')].some((x) => x.textContent.trim() === 'List')`);
   assert.equal(hasListToggle, false, 'Devices has no List view toggle');
   assert.deepEqual(page.errors, [], 'no uncaught page errors');

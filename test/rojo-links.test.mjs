@@ -59,7 +59,7 @@ test('an SSH tunnel carries a hub project to a Mac Studio: made on connect, reus
   assert.equal(r.value.connected, true);
   // One ssh -N -R for the project's port, over the Mac's own ssh arguments minus its remote command.
   assert.deepEqual(w.ssh.live(), [guarded(w.feature.links, w.harbor)]);
-  assert.deepEqual(w.ssh.runs[0].args, ['-v', '-N', '-o', 'ExitOnForwardFailure=yes', '-R', guarded(w.feature.links, w.harbor), '-T', 'me@agent']);
+  assert.deepEqual(w.ssh.runs[0].args, ['-v', '-N', '-o', 'ExitOnForwardFailure=yes', '-R', guarded(w.feature.links, w.harbor), '-T', 'alex@agent']);
   assert.equal(w.ssh.runs[0].command, 'ssh');
   assert.equal(w.feature.leases.holderOf(w.harbor.id).link, 'sshTunnel');
   // The map says how the holder gets it, and that the tunnel is up.
@@ -362,7 +362,7 @@ test('the SSH tunnel wins when both it and Tailscale are allowed; the rule says 
   assert.deepEqual(pick({ ssh: false, tailscale: null }), { link: 'lan', address: LAN_IP });
   assert.equal(pick({ ssh: false, tailscale: null, lan: null }).refusal.constant, 'rojo.ROJO_LINKS_PREFERENCE');
   assert.deepEqual(chooseLink({ rules: r, host: 'win', machine: 'win', project: 'p', order: ROJO_LINKS_PREFERENCE, reach }), { link: 'thisPC' });
-  assert.deepEqual(createRegistry().get('rojo.links.allowed'), ['thisPC', 'sshTunnel'], 'the SSH tunnel is on by default (the user, 2026-12-04)');
+  assert.deepEqual(createRegistry().get('rojo.links.allowed'), ['thisPC', 'sshTunnel'], 'the SSH tunnel is on by default (Alex, 2026-12-04)');
   assert.match(createRegistry().def('rojo.links.allowed').why, /tailscale and lan offer it .* through the gateway's relay, which lets in only the machine in your gateway that holds the sync/);
   assert.match(createRegistry().def('rojo.links.allowed').why, /on the LAN the gateway app on a machine paired by code carries it encrypted/);
   assert.doesNotMatch(createRegistry().def('rojo.links.allowed').why, /not encrypted/);
@@ -417,7 +417,7 @@ test('the plugin installs on a Mac over its SSH link through the process runner;
   });
   assert.equal(runs.length, 1, 'one file, one command');
   assert.equal(runs[0].command, 'ssh');
-  assert.deepEqual(runs[0].args.slice(0, 2), ['-T', 'me@agent']);
+  assert.deepEqual(runs[0].args.slice(0, 2), ['-T', 'alex@agent']);
   assert.equal(runs[0].args[2], macPluginInstallScript(ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES));
   assert.match(runs[0].args[2], /^d="\$HOME"\/'Documents\/Roblox\/Plugins' && mkdir -p "\$d" && t="\$\(dirname "\$d"\)"\/'\.RobloxAgentGateway\.rbxmx\.part'\.\$\$ && \{ cat > "\$t" && mv -f "\$t" "\$d"\/'RobloxAgentGateway\.rbxmx' \|\| \{ rm -f "\$t"; false; \}; \} && rm -f "\$d"\/'RobloxAgentGateway\.rbxmx\.part'/,
     'staged beside the plugins folder, never inside it, removed if the write fails; an old .part inside is removed');
@@ -436,11 +436,11 @@ test('the plugin installs on a Mac over its SSH link through the process runner;
   assert.match((await norun.feature.api.installPlugin({ machine: 'agent' })).error, /no process runner/);
   // Windows over SSH: test/rojo-install-remote.test.mjs. An OS the gateway can't tell is refused before anything runs.
   const unknownOs = await createRojoWorld({ dataDir: w.dataDir, deps: { run } });
-  unknownOs.router.backends.get('agent').machine.transport.args = ['-T', 'me@agent', 'StudioMCP'];
+  unknownOs.router.backends.get('agent').machine.transport.args = ['-T', 'alex@agent', 'StudioMCP'];
   assert.match((await unknownOs.feature.api.installPlugin({ machine: 'agent' })).error, /needs its OS \(Mac or Windows\): set the machine's OS in Settings/);
   assert.equal(runs.length, 1);
 
-  assert.equal(pluginsFolder({}, { platform: 'darwin', home: '/Users/tester' }), path.join('/Users/tester', 'Documents', 'Roblox', 'Plugins'));
+  assert.equal(pluginsFolder({}, { platform: 'darwin', home: '/Users/alex' }), path.join('/Users/alex', 'Documents', 'Roblox', 'Plugins'));
 });
 
 test('this PC\'s tailnet and LAN addresses come from its network interfaces', () => {

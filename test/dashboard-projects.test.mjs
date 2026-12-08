@@ -1,4 +1,4 @@
-// The Projects page (dashboard/views/projects.js), re-laid out for the user on
+// The Projects page (dashboard/views/projects.js), re-laid out for Alex on
 // 2026-12-05 ("I need to be able to start/stop projects like before"; a click
 // opens a project in place, never Devices): its model from /api/rojo/projects
 // and /api/devices-map, the buttons each state has, and, in a real browser on
@@ -26,9 +26,9 @@ const proj = (id, machine, state, extra = {}) => ({
 const MAP = {
   hub: 'win',
   machines: [
-    { id: 'agent', label: "MacBook", state: 'connected', roles: ['playtests', 'rojoHost'], reach: { kind: 'ssh', via: 'tailscale' } },
+    { id: 'agent', label: "Alex's MacBook", state: 'connected', roles: ['playtests', 'rojoHost'], reach: { kind: 'ssh', via: 'tailscale' } },
     { id: 'win', label: 'Windows PC', state: 'connected', roles: ['hub', 'rojoHost'], reach: { kind: 'thisPC' } },
-    { id: 'igloo', label: "Second PC", state: 'connected', roles: [], reach: { kind: 'ssh' } },
+    { id: 'igloo', label: "Kim's PC", state: 'connected', roles: [], reach: { kind: 'ssh' } },
   ],
   studios: [
     { id: 'win:harbor', machine: 'win', name: 'Hollow Game', place: { name: 'Hollow Game' } },
@@ -47,7 +47,7 @@ test('the model: hub first; syncing, running, starting, failed, then stopped; th
     proj('mac-ui', 'agent', 'running'), proj('animal', 'agent', 'stopped'),
   ];
   const m = P.projectsModel({ list, map: MAP, hub: true });
-  assert.deepEqual(m.machines.map((x) => x.id), ['win', 'agent'], "the hub first; Second PC hosts none and may not host, so it is left off");
+  assert.deepEqual(m.machines.map((x) => x.id), ['win', 'agent'], "the hub first; Kim's PC hosts none and may not host, so it is left off");
   const win = m.machines[0];
   assert.deepEqual(win.projects.map((p) => [p.id, p.state]), [['hollow-game', 'syncing'], ['dig', 'running'], ['lobby', 'starting'], ['box-fight', 'error'], ['zed-stopped', 'stopped']]);
   assert.equal(win.projects[0].holder.name, 'Hollow Game');
@@ -80,7 +80,7 @@ test('each state\'s buttons: Start when stopped, Retry when failed, Stop while s
   assert.deepEqual(P.lifecycle({ state: 'missing' }), { main: [], stopAsks: false, sync: false }, 'a project whose folder is gone: only Remove');
   assert.deepEqual(P.logLine('[2026-12-05T03:10:04.511Z] [gateway] Started Rojo'), { time: '03:10:04', text: '[gateway] Started Rojo', bad: false });
   assert.equal(P.logLine('[2026-12-05T03:10:04.511Z] error: port in use').bad, true);
-  assert.equal(P.shortPath('/Users/tester/Games/x'), '~/Games/x');
+  assert.equal(P.shortPath('/Users/alex/Games/x'), '~/Games/x');
 });
 
 test('groupProjects: multi-place games group under one game heading alphabetically; single-place games stay plain rows', () => {
@@ -115,8 +115,8 @@ test('Split inspector words: how long a window has synced, a place of a game as 
   assert.deepEqual(P.placeTitle('Jungle Base'), { title: 'Jungle Base', place: null });
   assert.deepEqual(P.stateWord({ state: 'syncing' }), { word: 'Syncing', tone: '', level: 'fine', tip: null });
   assert.deepEqual(P.stateWord({ state: 'stopped' }), { word: 'Stopped', tone: '', level: 'fine', tip: null });
-  // The same four levels as Devices (the user 2026-12-07): amber Needs you, never red.
-  assert.deepEqual([P.stateWord({ state: 'error', detail: 'Port in use' }).level, P.stateWord({ state: 'error' }).tone], ['needs', 'warn'], 'a failed start needs the user, amber');
+  // The same four levels as Devices (Alex 2026-12-07): amber Needs you, never red.
+  assert.deepEqual([P.stateWord({ state: 'error', detail: 'Port in use' }).level, P.stateWord({ state: 'error' }).tone], ['needs', 'warn'], 'a failed start needs Alex, amber');
   assert.deepEqual([P.stateWord({ state: 'missing' }).word, P.stateWord({ state: 'missing' }).level], ['Folder missing', 'needs']);
   assert.equal(P.stateWord({ state: 'running', connecting: true }).word, 'Connecting…');
   assert.deepEqual([P.stateWord({ state: 'running', syncDown: { retrying: false, label: 'Hollow Game' } }).tone, P.stateWord({ state: 'running', syncDown: { retrying: false, label: 'Hollow Game' } }).level], ['', 'fine'], 'a dropped sync stays grey');
@@ -140,7 +140,7 @@ test('Split inspector layout: a table per machine (Project, Syncing to, Branch, 
   assert.match(css, /@container pj \(max-width: 1080px\)/, 'a narrow window: the inspector lies over the list');
 });
 
-test('one project inspector for Projects and Devices (the user 2026-12-07: "make it so the side bar is the same")', () => {
+test('one project inspector for Projects and Devices (Alex 2026-12-07: "make it so the side bar is the same")', () => {
   const js = fs.readFileSync(new URL('../dashboard/views/projects.js', import.meta.url), 'utf8');
   const dv = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf8');
   const css = fs.readFileSync(new URL('../dashboard/views/projects.css', import.meta.url), 'utf8');
@@ -174,7 +174,7 @@ after(async () => { await b?.close(); await srv?.close(); await g?.close(); });
 
 const stateOf = async () => (await g.api('GET', '/rojo/projects')).body.projects.find((p) => p.id === projectId)?.state;
 
-test('#/projects/<id> opens that project in the inspector (Split inspector, the user 2026-12-07); Stop, Start and Restart work from it; Remove asks first', { skip: NO_CHROME }, async () => {
+test('#/projects/<id> opens that project in the inspector (Split inspector, Alex 2026-12-07); Stop, Start and Restart work from it; Remove asks first', { skip: NO_CHROME }, async () => {
   await b.goto(`${srv.base}/?n=1#/projects/${encodeURIComponent(projectId)}&admin=test`);
   await b.waitFor(`${ROW(projectId)}?.classList.contains('open') && !!document.querySelector('.pj-ins[data-project="${projectId}"]')`, 15000, 'the project picked, with the inspector open');
   assert.equal(await b.eval('document.querySelector("#title").textContent'), 'Projects', 'never Devices');
@@ -188,7 +188,7 @@ test('#/projects/<id> opens that project in the inspector (Split inspector, the 
 
   assert.notEqual(await click('Start'), 'missing');
   await waitFor(async () => (await stateOf()) === 'running', 15000, 'Start to start it again');
-  await b.waitFor(`${ROW(projectId)}.querySelector('.pj-row .pj-row-st')?.textContent?.trim() === 'Running' && [...document.querySelectorAll('.pj-ins button')].some((y) => y.textContent.trim() === 'Restart')`, 10000, 'running idle turns Stopped into Running on the title bar (every row says its state, the user 2026-12-06)');
+  await b.waitFor(`${ROW(projectId)}.querySelector('.pj-row .pj-row-st')?.textContent?.trim() === 'Running' && [...document.querySelectorAll('.pj-ins button')].some((y) => y.textContent.trim() === 'Restart')`, 10000, 'running idle turns Stopped into Running on the title bar (every row says its state, Alex 2026-12-06)');
 
   assert.notEqual(await click('Restart'), 'missing');
   await waitFor(async () => (await stateOf()) === 'running', 15000, 'Restart to leave it running');
@@ -213,7 +213,7 @@ test('nothing is picked on #/projects: no inspector, no inline buttons, each row
   assert.equal(await b.eval(`${ROW(projectId)}.classList.contains('open')`), false, 'nothing picked');
   assert.equal(await b.eval(`!!document.querySelector('.pj-ins[data-project="${projectId}"]')`), false, 'no inspector while nothing is picked');
   assert.equal(await b.eval(`${ROW(projectId)}.querySelector('.pj-name').textContent.trim()`), 'Game', 'the row shows the project name');
-  await b.waitFor(`${ROW(projectId)}.querySelector('.pj-row-st')?.textContent.trim() === 'Running'`, 10000, 'and its state, even when it only runs (the user, 2026-12-06)');
+  await b.waitFor(`${ROW(projectId)}.querySelector('.pj-row-st')?.textContent.trim() === 'Running'`, 10000, 'and its state, even when it only runs (Alex, 2026-12-06)');
   await b.eval(`${ROW(projectId)}.querySelector('.pj-row').click()`);
   await b.waitFor(`${ROW(projectId)}.classList.contains('open') && !!document.querySelector('.pj-ins[data-project="${projectId}"]')`, 5000, 'a click opens the inspector');
   await b.eval(`[...document.querySelectorAll('.pj-ins button')].find((x) => x.textContent.trim() === 'Stop').click()`);

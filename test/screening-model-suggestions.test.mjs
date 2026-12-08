@@ -1,4 +1,4 @@
-// The model dropdowns in Settings (the user, 2026-12-04): each model setting offers
+// The model dropdowns in Settings (Alex, 2026-12-04): each model setting offers
 // the models of the engine it belongs to, from one documented constant, and
 // every offered name is one the gateway would accept on a command line.
 import test from 'node:test';
@@ -29,7 +29,7 @@ test("the dropdown shows a saved model the list doesn't carry as its own selecte
   assert.doesNotMatch(src, /custom = customOpen\.has\(rule\.id\) \|\|/, 'an unlisted saved name no longer forces the Other… box open');
 });
 
-test('an empty model judges with the named default: Haiku for Claude Code (the user, 2026-12-04), and each default is a listed, valid name', () => {
+test('an empty model judges with the named default: Haiku for Claude Code (Alex, 2026-12-04), and each default is a listed, valid name', () => {
   assert.equal(SCREENING_ENGINE_DEFAULT_MODEL.claude, 'claude-haiku-5-5');
   for (const [engine, model] of Object.entries(SCREENING_ENGINE_DEFAULT_MODEL)) {
     assert.ok(SCREENING_MODEL_SUGGESTIONS[engine].includes(model), `${model} is one of ${engine}'s listed models`);

@@ -17,7 +17,7 @@ const MULTI = path.join(here, 'fixtures', 'v2-multi');
 const CLI = path.join(here, '..', 'scripts', 'import-v2.mjs');
 
 const run = (dir) => importV2(dir, createRegistry());
-/** What the import carries for keys a v2 config leaves out (v2's built-in values, the user's setup). */
+/** What the import carries for keys a v2 config leaves out (v2's built-in values, Alex's setup). */
 const BUILT_IN_VALUES = { ...Object.fromEntries(Object.values(V2_BUILT_IN).map((b) => [b.rule, b.value])), 'screening.fallbackEngine': 'codex' }; // v2's built-in fallback model is a Codex one
 /** The report line for a rule id, or a constant ('area.NAME'). */
 const line = (r, rule, target) => r.report.find((x) => (x.rule === rule || x.constant === rule) && (target ? x.target === target : x.scope === 'global'));
@@ -116,7 +116,7 @@ test("v2's playtest machine becomes Allow playtests on that machine, and none al
 test('the committed example config imports cleanly', () => {
   const r = run(EXAMPLE);
   assert.deepEqual(r.machines.map((m) => [m.id, m.transport.kind, m.enabled]), [['win', 'local', true], ['mac', 'ssh', false]]);
-  assert.deepEqual(r.values.global, { ...BUILT_IN_VALUES, 'machines.hub': 'win' }, "v2's built-in the user values are carried for keys the config leaves out");
+  assert.deepEqual(r.values.global, { ...BUILT_IN_VALUES, 'machines.hub': 'win' }, "v2's built-in Alex values are carried for keys the config leaves out");
   assert.deepEqual(r.values.machines, {
     win: { 'machines.label': 'Windows PC (local)' },
     mac: { 'machines.label': 'Remote Mac (SSH) - example', 'machines.enabled': false, 'playtests.allowed': true },
@@ -311,7 +311,7 @@ test('a device paired before canApprove existed keeps approving', () => {
   assert.ok(!JSON.stringify(r).includes('FAKE-HASH-9999'));
 });
 
-test("the user's own values arrive through the import: his config's screening models, and v2's built-in folders and models where his config is silent", () => {
+test("Alex's own values arrive through the import: his config's screening models, and v2's built-in folders and models where his config is silent", () => {
   const reg = createRegistry();
   // A fresh install names no one's folders or models.
   for (const id of ['screening.model', 'screening.fallbackModel', 'playtests.scripted.reportDir']) assert.equal(reg.get(id), '', `${id} is empty by default`);

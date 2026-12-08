@@ -20,16 +20,16 @@ test('rojo_project add validates the file, gives each project its own port, and 
   const broken = w.project('broken', { raw: '{ not json' });
   assert.match((await w.call('rojo_project', { action: 'add', project_path: broken })).value.error, /not valid JSON/);
 
-  const harbor = w.project('harbor', { name: 'Hollow Game', servePlaceIds: [555] });
+  const hollow = w.project('hollow', { name: 'Hollow Game', servePlaceIds: [555] });
   const sim = w.project('sim', { file: 'game.project.jsonc', raw: '{\n // comments are fine\n "name": "Sim",\n "tree": {},\n}' });
-  const a = await w.call('rojo_project', { action: 'add', project_path: harbor });
+  const a = await w.call('rojo_project', { action: 'add', project_path: hollow });
   assert.equal(a.isError, false);
   assert.deepEqual({ name: a.value.project.name, port: a.value.project.port, state: a.value.project.state, host: a.value.project.host, machine: a.value.project.machine, placeIds: a.value.project.placeIds, label: a.value.project.label },
-    { name: 'Hollow Game', port: ROJO_PORTS_FIRST, state: 'stopped', host: 'localhost', machine: 'win', placeIds: [555], label: 'harbor/Hollow Game' });
+    { name: 'Hollow Game', port: ROJO_PORTS_FIRST, state: 'stopped', host: 'localhost', machine: 'win', placeIds: [555], label: 'hollow/Hollow Game' });
   assert.match(a.value.project.id, /^hollow-game-[0-9a-f]{7}$/);
   const b = await w.call('rojo_project', { action: 'add', project_path: sim });
   assert.equal(b.value.project.port, ROJO_PORTS_FIRST + 1);
-  const again = await w.call('rojo_project', { action: 'add', project_path: harbor });
+  const again = await w.call('rojo_project', { action: 'add', project_path: hollow });
   assert.equal(again.value.existing, true);
 
   const saved = JSON.parse(fs.readFileSync(path.join(w.dataDir, 'rojo-projects.json'), 'utf8'));
@@ -43,34 +43,34 @@ test('rojo_project add validates the file, gives each project its own port, and 
 
 test('projects are found by id, name, folder/name label, path or file stem, and ambiguity is named', async () => {
   const w = await createRojoWorld();
-  const one = w.project('harbor', { name: 'Hollow Game' });
-  const two = w.project('harbor-copy', { name: 'Hollow Game' });
+  const one = w.project('hollow', { name: 'Hollow Game' });
+  const two = w.project('hollow-copy', { name: 'Hollow Game' });
   w.feature.api.add({ projectPath: one });
   w.feature.api.add({ projectPath: two });
   const find = (q) => w.feature.projects.find(q);
-  assert.match(find('Hollow Game').error, /matches more than one project \(harbor\/Hollow Game, harbor-copy\/Hollow Game\)/);
-  assert.equal(find('harbor/hollow game').project.projectPath, one);
-  assert.equal(find('HARBOR-COPY / Hollow Game').project.projectPath, two);
+  assert.match(find('Hollow Game').error, /matches more than one project \(hollow\/Hollow Game, hollow-copy\/Hollow Game\)/);
+  assert.equal(find('hollow/hollow game').project.projectPath, one);
+  assert.equal(find('HOLLOW-COPY / Hollow Game').project.projectPath, two);
   assert.equal(find(one).project.projectPath, one);
-  assert.match(find('harbor-copy/default').project.projectPath, /harbor-copy/);
-  const id = find('harbor/Hollow Game').project.id;
+  assert.match(find('hollow-copy/default').project.projectPath, /hollow-copy/);
+  const id = find('hollow/Hollow Game').project.id;
   assert.deepEqual(Object.keys(find(id).project), ['id', 'name', 'projectPath']);
   assert.match(find('').error, /Name the project/);
-  assert.match(find('nothing').error, /No Rojo project matches 'nothing'\. Projects: harbor\/Hollow Game, harbor-copy\/Hollow Game/);
+  assert.match(find('nothing').error, /No Rojo project matches 'nothing'\. Projects: hollow\/Hollow Game, hollow-copy\/Hollow Game/);
   // Looser spellings (case, spaces, hyphens ignored), then the folder alone; ambiguity still named.
-  assert.equal(find('Hollow-Copy').project.projectPath, two, 'the folder alone');
+  assert.equal(find('Hollow-copy').project.projectPath, two, 'the folder alone');
   assert.match(find('HollowGame').error, /matches more than one project/);
   const w2 = await createRojoWorld();
   const solo = w2.project('Hollow-Game', { name: 'Hollow Game' });
   w2.feature.api.add({ projectPath: solo });
   assert.equal(w2.feature.projects.find('Hollow-Game').project.projectPath, solo);
-  assert.equal(w2.feature.projects.find('harbor_game').project.projectPath, solo);
+  assert.equal(w2.feature.projects.find('hollow_game').project.projectPath, solo);
   assert.match(w2.feature.projects.find('Hollow Gamez').error, /No Rojo project matches/);
 });
 
 test('start serves on loopback at its port from its folder, waits for an answer; stop kills only Rojo', async () => {
   const w = await createRojoWorld();
-  const file = w.project('harbor', { name: 'Hollow Game' });
+  const file = w.project('hollow', { name: 'Hollow Game' });
   const { project } = w.feature.api.add({ projectPath: file });
   const r = await w.call('rojo_project', { action: 'start', project: 'Hollow Game' });
   assert.equal(r.isError, false, r.text);
@@ -101,10 +101,10 @@ test('start serves on loopback at its port from its folder, waits for an answer;
 
 test('a server that never answers is reported, and start says why with its log', async () => {
   const w = await createRojoWorld({ serveOnSpawn: false });
-  w.feature.api.add({ projectPath: w.project('harbor') });
-  const r = await w.call('rojo_project', { action: 'start', project: 'harbor', wait_seconds: 1 });
+  w.feature.api.add({ projectPath: w.project('hollow') });
+  const r = await w.call('rojo_project', { action: 'start', project: 'hollow', wait_seconds: 1 });
   assert.equal(r.isError, true);
-  assert.match(r.value.error, /^harbor is starting: .*Recent log: .*\[gateway\] Starting: rojo-fake serve/);
+  assert.match(r.value.error, /^hollow is starting: .*Recent log: .*\[gateway\] Starting: rojo-fake serve/);
   w.clock.advance(ROJO_START_TIMEOUT_MS);
   await w.feature.servers.refresh();
   await w.feature.servers.refresh();
@@ -116,8 +116,8 @@ test('a server that never answers is reported, and start says why with its log',
 
 test('a crashed server is restarted with a doubling gap, each restart a Decision', async () => {
   const w = await createRojoWorld();
-  w.feature.api.add({ projectPath: w.project('harbor') });
-  await w.call('rojo_project', { action: 'start', project: 'harbor' });
+  w.feature.api.add({ projectPath: w.project('hollow') });
+  await w.call('rojo_project', { action: 'start', project: 'hollow' });
   w.procs.crash(w.procs.spawned[0].pid);
   await w.feature.servers.refresh();
   let p = w.feature.api.list()[0];
@@ -151,7 +151,7 @@ test('a crashed server is restarted with a doubling gap, each restart a Decision
   assert.ok(delays.every((ms) => ms <= ROJO_RESTART_MAX_MS));
 
   // Stopped on purpose: no restart.
-  await w.call('rojo_project', { action: 'stop', project: 'harbor' });
+  await w.call('rojo_project', { action: 'stop', project: 'hollow' });
   const before = w.procs.spawned.length;
   w.clock.advance(ROJO_RESTART_MAX_MS);
   await w.feature.servers.refresh();
@@ -163,9 +163,9 @@ test('a crashed server is restarted with a doubling gap, each restart a Decision
 test('a gateway restart adopts running servers; a reused pid is forgotten; quitting stops them', async () => {
   const procs = new FakeRojoProcesses();
   const w1 = await createRojoWorld({ procs });
-  w1.feature.api.add({ projectPath: w1.project('harbor') });
+  w1.feature.api.add({ projectPath: w1.project('hollow') });
   w1.feature.api.add({ projectPath: w1.project('sim') });
-  await w1.call('rojo_project', { action: 'start', project: 'harbor' });
+  await w1.call('rojo_project', { action: 'start', project: 'hollow' });
   await w1.call('rojo_project', { action: 'start', project: 'sim' });
   const [harborProc, simProc] = procs.spawned;
   await w1.feature.stop(); // a restart: servers keep running
@@ -179,9 +179,9 @@ test('a gateway restart adopts running servers; a reused pid is forgotten; quitt
   assert.deepEqual(adopted.map((d) => d.detail.pid), [harborProc.pid]);
   const forgot = w2.decisions().find((d) => d.constant === 'rojo.ROJO_KILL_ONLY_REAL_ROJO');
   assert.equal(forgot.detail.pid, simProc.pid);
-  const harbor = w2.feature.api.list().find((p) => p.name === 'harbor');
-  assert.equal(harbor.state, 'running');
-  assert.equal(harbor.pid, harborProc.pid);
+  const hollow = w2.feature.api.list().find((p) => p.name === 'hollow');
+  assert.equal(hollow.state, 'running');
+  assert.equal(hollow.pid, harborProc.pid);
   // sim wanted to run, so it is started again (its port still answers from the other program here only if serving).
   simProc.serving = false;
   await w2.feature.servers.refresh();
@@ -195,8 +195,8 @@ test('a gateway restart adopts running servers; a reused pid is forgotten; quitt
 
 test('a project is served only where rojo.mayHost allows: a refusal names the rule and nothing starts', async () => {
   const w = await createRojoWorld({ values: { machines: { win: { 'rojo.mayHost': 'no' } } } });
-  w.feature.api.add({ projectPath: w.project('harbor') });
-  const r = await w.call('rojo_project', { action: 'start', project: 'harbor' });
+  w.feature.api.add({ projectPath: w.project('hollow') });
+  const r = await w.call('rojo_project', { action: 'start', project: 'hollow' });
   assert.equal(r.isError, true);
   assert.match(r.text, /'win' does not host Rojo projects\. Projects are hosted on none\. \(rule: Machine may host Rojo projects\)/);
   const added = await w.call('rojo_project', { action: 'add', project_path: w.project('sim'), start: true });
@@ -211,9 +211,9 @@ test('a project is served only where rojo.mayHost allows: a refusal names the ru
 
 test('a server that cannot be launched says so', async () => {
   const w = await createRojoWorld();
-  w.feature.api.add({ projectPath: w.project('harbor') });
+  w.feature.api.add({ projectPath: w.project('hollow') });
   w.procs.failNext = new Error('spawn rojo-fake ENOENT');
-  w.feature.servers.setRunning(w.feature.servers.find('harbor').project, true);
+  w.feature.servers.setRunning(w.feature.servers.find('hollow').project, true);
   await new Promise((r) => setImmediate(r));
   const p = w.feature.api.list()[0];
   assert.equal(p.state, 'error');

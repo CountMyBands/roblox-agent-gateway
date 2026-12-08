@@ -60,7 +60,7 @@ test('what counts as a test copy', () => {
   assert.equal(isTestCopyFile('C:\\Users\\me\\Games\\Hollow.rbxl'), false);
   assert.equal(isTestCopyFile('/Users/me/.rag/places/harbor-20261204-120000.v3.rbxlx'), false, 'TEST_COPIES_RECOGNISE_RBXLX is off, as in v2');
   // v2's copies, in the same folders, are never v3's (TEST_COPIES_FILE_ENDING).
-  assert.equal(isTestCopyFile('/Users/tester/.rag/places/jungle-base-20261203-041302.rbxl'), false);
+  assert.equal(isTestCopyFile('/Users/alex/.rag/places/jungle-base-20261203-041302.rbxl'), false);
   assert.equal(isTestCopyFile('C:\\Users\\me\\AppData\\Local\\RAG\\places\\harbor-2-20261204-120000.rbxl'), false);
   assert.ok(sameFile('C:\\A\\b.rbxl', 'c:/a/B.rbxl'));
 });

@@ -1296,7 +1296,7 @@ export const PLAYTESTS_CONSOLE_MESSAGE_MAX_CHARS = 400;
 export const PLAYTESTS_CONSOLE_READ_ERROR_MAX_CHARS = 200;
 
 // ------------------------------------------- settings cut on 2026-12-04
-// the user: "If everyone would have it on, or everyone would have it off, it
+// The user: "If everyone would have it on, or everyone would have it off, it
 // isn't a setting." Each of these was an editable rule until then.
 
 /**
@@ -1391,7 +1391,7 @@ export const PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS = 600000;
  * Release-check folder in the gateway's data folder, used while playtests.scripted.reportDir is empty.
  *
  * Why: A release check's report (markdown and JSON) needs a home on every install; the data folder always exists. A person who wants it elsewhere sets playtests.scripted.reportDir.
- * v2: lib/scripted-playtests.js:34 (v2's default was the user's own T3 attachments folder; the import carries it onto his install)
+ * v2: lib/scripted-playtests.js:34 (v2's default was the user's own T3 attachments folder; the import carries it onto their install)
  * Applies to: run_playtest
  */
 export const PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR = 'release-checks';

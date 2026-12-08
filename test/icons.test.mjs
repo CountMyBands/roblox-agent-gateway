@@ -1,4 +1,4 @@
-// RAG has one logo, the green hub mark (the user, 2026-12-05): app/assets/icon.svg, and every icon is drawn from it
+// RAG has one logo, the green hub mark (Alex, 2026-12-05): app/assets/icon.svg, and every icon is drawn from it
 // by scripts/generate-icons.mjs (npm run icons).
 import test from 'node:test';
 import assert from 'node:assert/strict';

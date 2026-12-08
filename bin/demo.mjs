@@ -8,7 +8,7 @@
 // runner (deps.run) is given, and it never listens on the live gateway's
 // ports (4747/4748/4750/4760), v2's Rojo port 34871 or the v3 dev port.
 //
-// It is seeded to look like the user's real setup: the hub "Windows PC", "the user's
+// It is seeded to look like the user's real setup: the hub "Windows PC", "The user's
 // MacBook" (playtests) and "Second PC" (signed out), plus "Studio-iMac", a
 // machine paired by code whose app (the real device client, in-process, with
 // its own mock Studio MCP server) is connected over the device link on a free

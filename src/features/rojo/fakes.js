@@ -350,7 +350,7 @@ export class FakePluginStudios {
    */
   backend(id, { remote = false, enabled = true, device = false } = {}) {
     const transport = device ? { kind: 'device', command: '', args: [] }
-      : { kind: remote ? 'ssh' : 'local', command: remote ? 'ssh' : 'StudioMCP', args: remote ? ['-T', `me@${id}`, '/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP'] : [] };
+      : { kind: remote ? 'ssh' : 'local', command: remote ? 'ssh' : 'StudioMCP', args: remote ? ['-T', `alex@${id}`, '/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP'] : [] };
     return {
       id, label: `${id} label`, enabled, state: 'connected', remote: remote || device, generation: 1,
       machine: { id, transport },

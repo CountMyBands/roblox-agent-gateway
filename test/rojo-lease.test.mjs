@@ -107,7 +107,7 @@ test('a window granted a second project drops its first (one project per Studio)
   assert.deepEqual(leases.list(['hollow-game', 'sim']).map((e) => [e.project, e.holder?.studioId ?? null]), [['hollow-game', null], ['sim', 'agent:c3']]);
 });
 
-test('the defaults: the hub hosts, every machine may sync (the user 2026-12-07), nothing assumes which machine is the hub', () => {
+test('the defaults: the hub hosts, every machine may sync (Alex 2026-12-07), nothing assumes which machine is the hub', () => {
   const machines = ['win', 'agent', 'igloo'];
   const r = rules();
   assert.deepEqual(machines.filter((m) => mayHost(r, m, 'win')), ['win']);

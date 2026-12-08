@@ -12,6 +12,7 @@ import { mockMachine, startGateway, textOf, tmpDir } from './helpers.mjs';
 import { FakeClock, FakePlaceHost, FakeStudios } from '../src/machines/placeHostFake.js';
 import { fakeProvider, fakeRoblox, writePng } from './uploads-fakes.mjs';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
+import { createRegistry } from '../src/rules/catalog/index.js';
 
 const PLACE = { placeId: 555, universeId: 777, creatorId: 999, creatorType: 'Group', name: 'Hollow Game' };
 const MODEL = 'Claude Test 1';
@@ -112,7 +113,7 @@ test('settings: written through the API, read back with where each value comes f
   assert.deepEqual(w.body.effective, { value: 2, from: 'machine', changed: true });
   const read = await g.api('GET', '/settings');
   assert.equal(read.status, 200);
-  assert.equal(read.body.rules.length, 37, 'every rule, and only rules (Playtest order, 2026-12-07)');
+  assert.equal(read.body.rules.length, createRegistry().list().length, 'every rule, and only rules');
   const max = read.body.rules.find((r) => r.id === 'testCopies.maxPerMachine');
   assert.deepEqual(max.machines.agent, { value: 2, from: 'machine', changed: true });
   assert.equal(max.machines.win.from, 'default');
@@ -143,7 +144,7 @@ test('keys: saved by the hub through the API, never returning a secret; no accou
     assert.equal(refused.status, 403, `${method} ${route}`);
     assert.match(refused.body.error, /DEVICES_HUB_ONLY_ACTIONS/);
   }
-  // the user 2026-12-05: no accounts layer.
+  // Alex 2026-12-05: no accounts layer.
   assert.equal((await g.api('GET', '/accounts')).status, 404);
 });
 

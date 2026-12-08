@@ -1,7 +1,7 @@
 // Projects' Open in Studio: a Rojo project's places (its servePlaceIds) on
 // GET /api/rojo/projects, each with its name and the Studios that have it
 // open, and POST /api/rojo/projects/:id/open, which opens one on the hub
-// through open_place's launcher (gap, cooldown, never twice) as the user: the
+// through open_place's launcher (gap, cooldown, never twice) as Alex: the
 // window is his own Studio, so agents never take its sync, close or restart it.
 // Fakes only (createRojoWorld, the fake place hosts, mock machines): no Studio,
 // no Rojo, no network.
@@ -28,7 +28,7 @@ async function launchWorld(o = {}) {
   return { ...w, launch, open };
 }
 
-test('the launcher: a place the user opens is his own Studio (openedAs launched: false), with the same gap and never-twice', async () => {
+test('the launcher: a place Alex opens is his own Studio (openedAs launched: false), with the same gap and never-twice', async () => {
   const s = await launchWorld();
   const mine = await s.launch.launcher.open({ machine: 'win', place_id: 7 }, { byUser: true });
   assert.equal(mine.status, 'connected', mine.message);
@@ -45,7 +45,7 @@ test('the launcher: a place the user opens is his own Studio (openedAs launched:
   assert.equal(closed.reason, 'not_opened_by_gateway');
 });
 
-test('the launcher: a refusal the user gets carries its reason; agents\' open_place answer keeps v2\'s shape', async () => {
+test('the launcher: a refusal Alex gets carries its reason; agents\' open_place answer keeps v2\'s shape', async () => {
   const s = await launchWorld({ plan: { kind: 'none' } });
   const first = await s.launch.launcher.open({ machine: 'win', place_id: 9 }, { byUser: true });
   assert.equal(first.status, 'failed');
@@ -127,7 +127,7 @@ test('openPlace: already open on the hub answers that window; otherwise the laun
   assert.equal((await w.feature.api.openPlace('nope', { placeId: HARBOR })).notFound, true);
 });
 
-test('POST /api/rojo/projects/:id/open through the whole gateway: hub only, opens through open_place\'s launcher as the user, 403 with reason, 404, 400', async (t) => {
+test('POST /api/rojo/projects/:id/open through the whole gateway: hub only, opens through open_place\'s launcher as Alex, 403 with reason, 404, 400', async (t) => {
   const g = await startGateway([mockMachine('win', { MOCK_STUDIOS: JSON.stringify([{ id: 'alex', name: 'Game' }]), MOCK_ROJO: '1' })], { mode: 'full' });
   t.after(() => g.close());
   const root = fs.mkdtempSync(path.join(tmpDir(), 'game-'));

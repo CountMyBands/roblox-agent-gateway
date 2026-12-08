@@ -1,5 +1,5 @@
 // The gateway's one Studio plugin (src/features/rojo/plugin/: Rojo's client
-// from the user's Rojo Multiplex fork with the gateway built in) and its side of
+// from Alex's Rojo Multiplex fork with the gateway built in) and its side of
 // the plugin API (pluginApi.js, manager.js, pluginSecrets.js):
 //   - the checked-in build matches its sources and holds the expected scripts
 //     and the GatewayConfig module each install writes;
@@ -152,13 +152,13 @@ test('the build holds Rojo\'s client, its packages, the gateway\'s modules and t
     assert.equal(child(plugin, name).cls, 'ModuleScript', name);
   }
   for (const name of ['ProjectsPage', 'RojoCard', 'ChangeWindows', 'style']) child(plugin, 'App', 'Gateway', name);
-  // ProjectCard, ProjectRow and Button went with the stock-Rojo panel, ProjectButton with buttons inside the cards (the user 2026-12-07).
+  // ProjectCard, ProjectRow and Button went with the stock-Rojo panel, ProjectButton with buttons inside the cards (Alex 2026-12-07).
   for (const gone of ['ActiveCard', 'SyncPill', 'StatusLine', 'ProjectCard', 'ProjectRow', 'Button', 'ProjectButton']) {
-    assert.equal(child(plugin, 'App', 'Gateway').children.some((c) => c.props.Name === gone), false, `${gone} is gone (the user, 2026-12-06)`);
+    assert.equal(child(plugin, 'App', 'Gateway').children.some((c) => c.props.Name === gone), false, `${gone} is gone (Alex, 2026-12-06)`);
   }
   assert.equal(child(plugin, 'App', 'StatusPages').children.some((c) => c.props.Name === 'NotConnected'), false, "the gateway's list replaces it");
 
-  // The panel looks like Rojo's own connected page (the user, 2026-12-06): the "RAG + Rojo" header with
+  // The panel looks like Rojo's own connected page (Alex, 2026-12-06): the "RAG + Rojo" header with
   // the last sync on the right, one card naming the project and the machine, the buttons under it.
   const panel = (name) => child(plugin, 'App', 'Gateway', name).props.Source;
   const header = child(plugin, 'App', 'Components', 'Header').props.Source;
@@ -170,7 +170,7 @@ test('the build holds Rojo\'s client, its packages, the gateway\'s modules and t
   const mark = child(plugin, 'App', 'Components', 'RagMark').props.Source;
   assert.doesNotMatch(mark, /Image|rbxasset/, 'the mark loads nothing');
   assert.match(mark, /Color3\.fromHex\("34D399"\)/, 'the green gateway square');
-  // The toolbar shows RAG's open-use logo (the user 2026-12-06); an image that does not load falls back to Rojo's public R.
+  // The toolbar shows RAG's open-use logo (Alex 2026-12-06); an image that does not load falls back to Rojo's public R.
   const icons = child(plugin, 'Icons').props.Source;
   assert.match(icons, /then Assets\.Images\.GatewayButton else Assets\.Images\.PluginButton/);
   assert.match(icons, /then Assets\.Images\.GatewayButtonWarning else Assets\.Images\.PluginButtonWarning/);
@@ -186,9 +186,9 @@ test('the build holds Rojo\'s client, its packages, the gateway\'s modules and t
   assert.match(app, /Icons\.check\(function\(\)/);
   assert.match(app, /if Icons\.isWarning\(state\.toolbarIcon\) then Icons\.warning\(\) else Icons\.normal\(\)/,
     'a fallback keeps a warning icon a warning icon');
-  // The panel is stock Rojo 7.7.1's connected page adapted for projects (the user 2026-12-07: "i like the default rojo
+  // The panel is stock Rojo 7.7.1's connected page adapted for projects (Alex 2026-12-07: "i like the default rojo
   // layout and look"): Rojo's header with the last sync and its tick, Rojo connected cards with their buttons inside
-  // (the user: "maybe a connect button inside?"), and only Settings under them ("the only button on the bottom should be
+  // (Alex: "maybe a connect button inside?"), and only Settings under them ("the only button on the bottom should be
   // the settings button"). One view in every state: no second Details page.
   const page = panel('ProjectsPage');
   const card = panel('RojoCard');
@@ -215,14 +215,14 @@ test('the build holds Rojo\'s client, its packages, the gateway\'s modules and t
   assert.doesNotMatch(page, /button\("Details"|"Other projects"|"Projects"/, 'no Details button and no second list');
   assert.doesNotMatch(page + card, /enabled = true/, "Rojo's TextButton draws enabled = true greyed: never passed");
   for (const text of ['"Connecting…"', '"Not syncing"', `"Can't reach the gateway"`, '"No project for this place"', '"Syncs here are picked on the RAG dashboard"']) assert.ok(page.includes(text), text);
-  // Connected: only the connected project's card (the user: "you should only see the connected thing until you disconnect").
+  // Connected: only the connected project's card (Alex: "you should only see the connected thing until you disconnect").
   assert.match(page, /local list = \{\}\s+if mode == nil then/, 'the list only while nothing syncs, connects or failed');
   assert.match(page, /elseif mode == "syncing" then\s+-- Syncing: only this project's card, Disconnect inside it\./);
   // No paragraph while it syncs fine: a note shows as one short line, and not at all while the sync is healthy.
   assert.match(page, /elseif props\.note and props\.note\.text and not syncingFine and not refused then\s+noteText = short\(props\.note\.text\)/);
   assert.match(page, /TextTruncate = Enum\.TextTruncate\.AtEnd/, 'one line, never wrapped into a paragraph');
-  assert.match(page, /elseif props\.pickOnly and mode ~= "syncing" then/, "a machine that syncs only picks says so up front (Second PC)");
-  assert.match(page, /elseif props\.pickOnly then\s+dim = true/, "Second PC: no Connect buttons");
+  assert.match(page, /elseif props\.pickOnly and mode ~= "syncing" then/, "a machine that syncs only picks says so up front (Kim's PC)");
+  assert.match(page, /elseif props\.pickOnly then\s+dim = true/, "Kim's PC: no Connect buttons");
   assert.match(app, /gatewayPickOnly = answer\.pickOnly == true/);
   // The card: Rojo's ConnectionDetails (70 high, name bold Large, the address in Code) with its buttons inside.
   assert.match(card, /local CARD_HEIGHT = 70/);
@@ -234,7 +234,7 @@ test('the build holds Rojo\'s client, its packages, the gateway\'s modules and t
   assert.doesNotMatch(card, /ImageButton|Activated/, 'the card itself is not a button: only its buttons are');
   assert.match(page, /line = if active then addressOf\(active, props\.address\) else props\.address,\s+lineIsCode = true,/, 'the synced one shows its address');
   assert.match(page, /local line, tip, buttons, dim = style\.machine\(project\.hostLabel or project\.machine\), nil, nil, false/, 'the rest say their machine in plain words, no address');
-  assert.doesNotMatch(card, /Agent syncing|Served from|"Agent"|props\.agent/, 'who started the sync is not shown (the user: "I do not care if it\'s spawned by an agent")');
+  assert.doesNotMatch(card, /Agent syncing|Served from|"Agent"|props\.agent/, 'who started the sync is not shown (Alex: "I do not care if it\'s spawned by an agent")');
   // An automation caller's Disconnect frees the gateway's lease first (else ROJO_SYNC_REATTACH reconnects it);
   // the gateway's own rojo_connect says it frees it itself.
   const automationSource = child(plugin, 'App', 'AutomationApi').props.Source;
@@ -258,7 +258,7 @@ test('the build holds Rojo\'s client, its packages, the gateway\'s modules and t
   // can't sync here says why on its card.
   assert.match(page, /elseif project\.action == "sync" or project\.action == "here" then[\s\S]*props\.onSync\(project\)[\s\S]*elseif project\.action == "move" then[\s\S]*props\.onAskMove\(project\)[\s\S]*line, tip, dim = short\(project\.why\), project\.why, true/);
   assert.match(appSource, /self:syncProject\(project, project\.takeover == true\)/, 'Sync sends the takeover');
-  // The banner: a Rojo card, its first sentence the name, and its one button inside (the user: "I didn't even know ... I needed to install the plugin").
+  // The banner: a Rojo card, its first sentence the name, and its one button inside (Alex: "I didn't even know ... I needed to install the plugin").
   assert.match(page, /card\("Banner", \{\s+title = title,\s+line = line,\s+wrap = true,/);
   assert.match(page, /\{ key = "Fix", text = banner\.button, style = "Solid", onClick = banner\.onClick, tip = banner\.tip \}/);
   for (const text of ['"Plugin out of date. Restart Studio to update"', `"RAG can't use this plugin. Install it from the dashboard's Projects page, then restart Studio"`, 'button = "Restart"']) assert.ok(appSource.includes(text), text);
@@ -425,7 +425,7 @@ function post(port, route, body, secret) {
   });
 }
 
-const HARBOR_FILE = '/Users/tester/Games/Protect/default.project.json';
+const HARBOR_FILE = '/Users/alex/Games/Protect/default.project.json';
 
 /**
  * Hollow Game (place 555) on the hub, with the user's own Studios win:harbor and
@@ -499,7 +499,7 @@ test('the panel\'s list (in an unpublished place: every project on every machine
   assert.equal(byId(mac.body.projects, w.harbor.id), undefined, 'a published place lists only the projects naming it');
 });
 
-test("ROJO_GATEWAY_PLUGIN_ONLY_PLACE_PROJECTS: in a published place the panel lists only the projects naming it, and the one the window syncs (the user: other projects shouldn't be listed)", async (t) => {
+test("ROJO_GATEWAY_PLUGIN_ONLY_PLACE_PROJECTS: in a published place the panel lists only the projects naming it, and the one the window syncs (Alex: other projects shouldn't be listed)", async (t) => {
   const w = await world(t);
   const ids = (r) => r.body.projects.map((p) => p.id).sort();
   // Hollow Game's window (place 555): Hollow Game only, never the Mac's Prairie Fort (999).
@@ -721,7 +721,7 @@ test('Sync from the panel takes the lease and answers the address; a second wind
   assert.equal(w.feature.leases.holderOf(w.harbor.id), null);
 });
 
-test('never a dead end (the user 2026-12-06: "how tf do i use this it has no buttons"): a stale lease is Sync here; an old plugin, a refused one and Restart all say why', async (t) => {
+test('never a dead end (Alex 2026-12-06: "how tf do i use this it has no buttons"): a stale lease is Sync here; an old plugin, a refused one and Restart all say why', async (t) => {
   /** @type {string[]} */
   const restarted = [];
   const w = await world(t, { deps: { restartUserWindow: async (/** @type {string} */ id) => { restarted.push(id); return { ok: true, message: 'Restarting Hollow Game' }; } } });
@@ -805,7 +805,7 @@ test('a window the gateway can\'t name can\'t sync by hand (ROJO_GATEWAY_PLUGIN_
   const unknown = await w.post('report', w.plugin('s-x', { connected: w.harbor.id }));
   assert.equal(unknown.body.studioId, null);
   assert.equal(unknown.body.action, 'disconnect');
-  // One short line for the panel (the user 2026-12-07: never a paragraph); the reason is in the Decision.
+  // One short line for the panel (Alex 2026-12-07: never a paragraph); the reason is in the Decision.
   assert.equal(unknown.body.why, ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY_PANEL_TEXT);
   assert.match(w.decisions().find((d) => d.constant === 'rojo.ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY').summary, /can't name \(2 windows there have place 555 open\)/);
   assert.ok(unknown.body.projects.every((p) => p.action === 'none'), 'its panel offers nothing to sync');
@@ -826,7 +826,7 @@ test('a window the gateway can\'t name can\'t sync by hand (ROJO_GATEWAY_PLUGIN_
   assert.match(again.body.message, /^Restart Studio to finish the update$/);
 });
 
-test('ROJO_GATEWAY_PLUGIN_UNLISTED_GRACE_MS: right after a restart (the machine\'s list not loaded yet) a working sync is never cut: its stamp and lease name it; an unstamped one waits, then gets one short line (the user 2026-12-07 04:10Z: "what is this?")', async (t) => {
+test('ROJO_GATEWAY_PLUGIN_UNLISTED_GRACE_MS: right after a restart (the machine\'s list not loaded yet) a working sync is never cut: its stamp and lease name it; an unstamped one waits, then gets one short line (Alex 2026-12-07 04:10Z: "what is this?")', async (t) => {
   const w = await world(t);
   const synced = await w.call('rojo_connect', { target_studio_id: 'win:harbor', project: w.harbor.id });
   assert.equal(synced.isError, false, synced.text);

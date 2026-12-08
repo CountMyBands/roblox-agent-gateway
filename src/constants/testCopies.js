@@ -140,7 +140,7 @@ export const TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT = 'Which place? {project} ha
  * A test copy is built only from one of its project's own places (servePlaceIds), never another game's.
  *
  * Why: A copy is named and tested as its project, so one built from another place would test the wrong game under the
- * right name. On 2026-12-05 the user saw a copy he took for Jungle Base's showing "its too soon for that"; it was a Hollow
+ * right name. On 2026-12-05 the user saw a copy they took for Jungle Base's showing "its too soon for that"; it was a Hollow
  * Game copy, rightly built from Hollow Game's own place (whose title that is), but nothing stopped an
  * agent's place_id from naming another game. A project with no servePlaceIds can't be judged and is allowed. A
  * place_file is judged by its name (TEST_COPIES_PLACE_FILE_MATCHES_PROJECT), since a place file holds no place id.
@@ -175,7 +175,7 @@ export const TEST_COPIES_UNPLAYED_TEXT = 'Test copy {name} was used without a pl
  * load), and agents may Play in it like any copy.
  *
  * Why: On 2026-12-06 an agent opened "Pt 2 Build the Pyramid.rbxl" with open_test_copy under Chrono Game to take
- * captures in Play; Devices showed it as a Chrono Game test copy. the user: "that's just a place on my computer that you
+ * captures in Play; Devices showed it as a Chrono Game test copy. The user: "that's just a place on my computer that you
  * can just open. It's not technically a test copy, it's just a reference copy, so it could go into Studio Windows."
  * Learned from: the user, 2026-12-06 (via the orchestrator)
  * Applies to: open_test_copy, list_roblox_studios, the Devices map
@@ -616,7 +616,7 @@ export const TEST_COPIES_DOWNLOAD_URL_COOKIE = 'https://assetdelivery.roblox.com
 export const TEST_COPIES_DOWNLOAD_ERROR_CHARS = 200;
 
 // ------------------------------------------- settings cut on 2026-12-04
-// the user: "If everyone would have it on, or everyone would have it off, it
+// The user: "If everyone would have it on, or everyone would have it off, it
 // isn't a setting." Each of these was an editable rule until then.
 
 /**

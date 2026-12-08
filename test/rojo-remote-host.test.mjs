@@ -20,7 +20,7 @@ globalThis.sessionStorage = /** @type {*} */ ({ getItem: () => null, setItem: ()
 globalThis.history = /** @type {*} */ ({ replaceState: () => {} });
 const D = await import('../dashboard/views/devices.js');
 
-const HARBOR_FILE = "/Users/tester/Games/Hollow Game's/default.project.json";
+const HARBOR_FILE = "/Users/alex/Games/Hollow Game's/default.project.json";
 const MACHINES = [{ id: 'win' }, { id: 'agent', remote: true }, { id: 'igloo', remote: true }];
 const VALUES = {
   global: { 'rojo.links.allowed': ['thisPC', 'sshTunnel'] },
@@ -71,7 +71,7 @@ test('a project added on the Mac is read and served there, over its SSH link; a 
 
   // Adding it again is the same project; an added project with no file there says so.
   assert.equal((await w.feature.api.add({ projectPath: HARBOR_FILE, machine: 'agent' })).existing, true);
-  assert.match((await w.feature.api.add({ projectPath: '/Users/tester/none.project.json', machine: 'agent' })).error, /no project file at \/Users\/alex\/none\.project\.json on 'agent'/);
+  assert.match((await w.feature.api.add({ projectPath: '/Users/alex/none.project.json', machine: 'agent' })).error, /no project file at \/Users\/alex\/none\.project\.json on 'agent'/);
   assert.match((await w.feature.api.add({ projectPath: 'relative/x.project.json', machine: 'agent' })).error, /not an absolute path on the host/);
   assert.equal((await w.feature.api.add({ projectPath: HARBOR_FILE, machine: 'nope' })).notFound, true);
 
@@ -99,13 +99,13 @@ test('a Studio on the hub reaches it over an SSH forward from the Mac (ssh -L); 
   assert.equal(w.feature.leases.holderOf(p.id).link, 'sshTunnel');
   // A local forward over the Mac's own ssh arguments: this PC's port reaches the Mac's.
   assert.deepEqual(w.ssh.liveWithDirection(), [`L 127.0.0.1:${p.port}:127.0.0.1:${p.port}`]);
-  assert.deepEqual(w.ssh.runs[0].args, ['-v', '-N', '-o', 'ExitOnForwardFailure=yes', '-L', `127.0.0.1:${p.port}:127.0.0.1:${p.port}`, '-T', 'me@agent']);
+  assert.deepEqual(w.ssh.runs[0].args, ['-v', '-N', '-o', 'ExitOnForwardFailure=yes', '-L', `127.0.0.1:${p.port}:127.0.0.1:${p.port}`, '-T', 'alex@agent']);
   const entry = w.feature.api.map().find((e) => e.project === p.id);
   assert.deepEqual({ host: entry.host, link: entry.link, tunnel: entry.syncing.tunnel }, { host: 'agent', link: 'sshTunnel', tunnel: { state: 'up' } });
   await w.call('rojo_connect', { target_studio_id: 'win:harbor', action: 'disconnect' });
   assert.deepEqual(w.ssh.live(), [], 'the forward goes with the lease');
 
-  // Second PC: two SSH machines apart, refused with why.
+  // Kim's PC: two SSH machines apart, refused with why.
   const igloo = await w.call('rojo_connect', { target_studio_id: 'igloo:pc', project: 'Hollow Game' });
   assert.equal(igloo.isError, true);
   assert.match(igloo.text, /hosted on 'agent', and a project hosted there reaches only Studios on 'agent' itself or on the hub 'win'/);

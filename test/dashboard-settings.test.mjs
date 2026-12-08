@@ -56,7 +56,7 @@ test('the layout names only real rules, and each in a scope it has', () => {
   assert.equal(defs.length, 41, 'the window is built for the 41 editable settings (no Video: videos are uploaded by hand, 2026-12-06; one Test copies at once per machine, 2026-12-07; Playtest order, 2026-12-07; Publish on your tailnet and the two update settings, 2026-12-07; Folders with game repos, 2026-12-07)');
 });
 
-test('Playtest order (the user 2026-12-07): All machines > Playtests lists the saved order, then every other machine with Playtests here on; a machine turned off since stays, marked off; Recent changes say "spread evenly" for none', () => {
+test('Playtest order (Alex 2026-12-07): All machines > Playtests lists the saved order, then every other machine with Playtests here on; a machine turned off since stays, marked off; Recent changes say "spread evenly" for none', () => {
   const all = [{ id: 'win', enabled: true }, { id: 'agent', enabled: true }, { id: 'home', enabled: true }, { id: 'edu', enabled: true }, { id: 'old', enabled: false }];
   const on = new Set(['agent', 'home', 'edu']);
   const allowed = (id) => on.has(id);
@@ -71,9 +71,9 @@ test('Playtest order (the user 2026-12-07): All machines > Playtests lists the s
   assert.equal(S.PAGES.all.sections[0].rows[0], 'playtests.order');
 });
 
-test("the user's annotation (2026-12-04): All machines holds Tools and the timings, machine pages go Permissions, Playtests, Rojo, Tools, Studio timings; Screening above an Approval table by asset type", () => {
+test("Alex's annotation (2026-12-04): All machines holds Tools and the timings, machine pages go Permissions, Playtests, Rojo, Tools, Studio timings; Screening above an Approval table by asset type", () => {
   assert.deepEqual(Object.keys(S.PAGES), ['general', 'agents', 'uploads', 'rojo', 'network', 'storage', 'updates', 'all'], 'no Studio page: its timings are on All machines');
-  assert.deepEqual(S.PAGES.all.sections.map((s) => s.title), ['Playtests', 'Tools', 'Studio timings'], 'Agents may start Play is the start_stop_play switch under Tools (the user, Q1: remove it)');
+  assert.deepEqual(S.PAGES.all.sections.map((s) => s.title), ['Playtests', 'Tools', 'Studio timings'], 'Agents may start Play is the start_stop_play switch under Tools (Alex, Q1: remove it)');
   assert.ok(!S.PAGES.agents.sections.some((s) => s.rows.includes('@tools') || s.rows.includes('playtests.agentPlay')), 'Agents no longer holds Tools or Agents may start Play');
   assert.deepEqual(S.MACHINE_SECTIONS.map((s) => s.title), ['Connection', 'Permissions', 'Playtests', 'Rojo', 'Tools', 'Studio timings']);
   assert.deepEqual(S.PAGES.uploads.sections.map((s) => s.title), ['Screening', 'Approval']);
@@ -88,7 +88,7 @@ test("the user's annotation (2026-12-04): All machines holds Tools and the timin
   assert.equal(placed.global.get('tools.disabled'), 'all');
 });
 
-test("Approval's two lists (the user, 2026-12-05): where a type sits is its switch; flagged images pinned on Waits while any screened type goes up", () => {
+test("Approval's two lists (Alex, 2026-12-05): where a type sits is its switch; flagged images pinned on Waits while any screened type goes up", () => {
   const R = (values) => ({ get: (id) => (id in values ? { id, global: { value: values[id] } } : S.APPROVAL_TYPES.some((t) => t.rule === id) ? { id, global: { value: true } } : null) });
   const keys = (list) => [...list.screened, ...list.other].map((t) => t.key);
   const all = S.approvalLists(R({}));
@@ -122,7 +122,7 @@ test('Screening: engine and model for the screening and its fallback, all under 
   assert.deepEqual(S.MODEL_OF_ENGINE, { 'screening.model': 'screening.engine', 'screening.fallbackModel': 'screening.fallbackEngine' });
   assert.deepEqual(S.modelHint('claude'), { placeholder: 'Claude Code default', off: false });
   const defaults = { claude: 'claude-haiku-5-5', codex: 'gpt-6.2-sol' };
-  assert.deepEqual(S.modelHint('claude', defaults), { placeholder: 'claude-haiku-5-5 (default)', off: false, model: 'claude-haiku-5-5' }, 'the default is named (the user: not "Codex default"; Haiku for Claude Code)');
+  assert.deepEqual(S.modelHint('claude', defaults), { placeholder: 'claude-haiku-5-5 (default)', off: false, model: 'claude-haiku-5-5' }, 'the default is named (Alex: not "Codex default"; Haiku for Claude Code)');
   assert.deepEqual(S.modelHint('codex', defaults), { placeholder: 'gpt-6.2-sol (default)', off: false, model: 'gpt-6.2-sol' });
   assert.deepEqual(S.modelHint('codex'), { placeholder: 'Codex default', off: false });
   assert.deepEqual(S.modelHint('none'), { placeholder: 'No fallback', off: true });
@@ -143,14 +143,14 @@ test('durations in ms show as seconds and read back as ms; empty is "no limit" o
 });
 
 test('a global rule says where machines differ', () => {
-  const nameOf = (id) => ({ win: 'Windows PC', igloo: "Second PC", agent: "MacBook" })[id];
+  const nameOf = (id) => ({ win: 'Windows PC', igloo: "Kim's PC", agent: "Alex's MacBook" })[id];
   const rule = {
     type: { kind: 'switch' }, global: { value: true, from: 'default' },
     machines: { win: { value: false, from: 'machine' }, igloo: { value: false, from: 'machine' }, agent: { value: true, from: 'default' } },
   };
-  assert.equal(S.overrideLine(rule, nameOf), "Off on Windows PC and Second PC.");
+  assert.equal(S.overrideLine(rule, nameOf), "Off on Windows PC and Kim's PC.");
   const gap = { type: { kind: 'duration', unit: 'ms' }, global: { value: 15000, from: 'default' }, machines: { agent: { value: 30000, from: 'machine' }, win: { value: 15000, from: 'machine' } } };
-  assert.equal(S.overrideLine(gap, nameOf), "30 s on MacBook.");
+  assert.equal(S.overrideLine(gap, nameOf), "30 s on Alex's MacBook.");
   assert.equal(S.overrideLine({ ...gap, machines: {} }, nameOf), null);
   assert.equal(S.joinNames(['a', 'b', 'c']), 'a, b and c');
 });
@@ -168,7 +168,7 @@ test('tools group off ones first, then by purpose, with a filter', () => {
   assert.deepEqual(S.toolGroups(names, [], 'nothing'), []);
 });
 
-test('each tool reads as plain English with its id under it: one documented map (TOOLS_PLAIN_NAMES), and the filter finds either (the user, 2026-12-04)', () => {
+test('each tool reads as plain English with its id under it: one documented map (TOOLS_PLAIN_NAMES), and the filter finds either (Alex, 2026-12-04)', () => {
   assert.equal(S.toolName('start_stop_play', TOOLS_PLAIN_NAMES), 'Start or stop Play');
   assert.equal(S.toolName('open_place', TOOLS_PLAIN_NAMES), 'Open a place');
   assert.equal(S.toolName('open_test_copy', TOOLS_PLAIN_NAMES), 'Open a test copy');
@@ -196,7 +196,7 @@ test('the nav lists no machines and no "Add a machine" until the machine list lo
 test('search and routes', () => {
   assert.ok(S.matches('gap launch', 'Gap between Studio launches'));
   assert.ok(!S.matches('gap rojo', 'Gap between Studio launches'));
-  assert.deepEqual(S.parseRoute(['machine', 'the user%27s%20MacBook']), { page: null, machine: "MacBook" });
+  assert.deepEqual(S.parseRoute(['machine', 'Alex%27s%20MacBook']), { page: null, machine: "Alex's MacBook" });
   assert.deepEqual(S.parseRoute(['uploads']), { page: 'uploads', machine: null });
   assert.deepEqual(S.parseRoute(['nope']), { page: 'general', machine: null });
   assert.deepEqual(S.parseRoute([]), { page: 'general', machine: null });
@@ -314,7 +314,7 @@ test("Rojo links: This PC has no switch, because a sync on the project's own mac
 });
 
 test('insert_instance folders must be full paths: the box says so, and the API refuses a relative one (QA 2026-12-06: "relative/path" was saved)', async () => {
-  for (const ok of ['C:\\Users\\you\\Models', 'C:/Models', '/Users/tester/Models', '~/Models', '~', '\\\\server\\share']) assert.equal(S.isFullFolder(ok), true, ok);
+  for (const ok of ['C:\\Users\\you\\Models', 'C:/Models', '/Users/alex/Models', '~/Models', '~', '\\\\server\\share']) assert.equal(S.isFullFolder(ok), true, ok);
   for (const bad of ['relative/path', '.', '..\\up', 'Models', 'C:Models', '~x']) assert.equal(S.isFullFolder(bad), false, bad);
   const g = await startGateway([mockMachine('win')]);
   try {

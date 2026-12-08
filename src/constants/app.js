@@ -76,7 +76,7 @@ export const APP_UNCAUGHT_STACK_CHARS = 2000;
  * an uncaught error or unhandled rejection, a crashed window, an Electron helper process that died, and the text of any box the app opens.
  * A paired machine sends them over its device link, keeping the last APP_ERRORS_QUEUED_MAX while it is not connected.
  *
- * Why: the user: "Keep logs of the app, idk why you're not, I shouldn't have to do that." The Mac's 3.0.74 error box was only ever on his screen;
+ * Why: the user: "Keep logs of the app, idk why you're not, I shouldn't have to do that." The Mac's 3.0.74 error box was only ever on their screen;
  * desktop.log alone sits on each machine, where nobody looks until something is already broken.
  * Applies to: the app on the hub and on every device; the hub's Activity
  * Learned from: 2026-12-05, the Mac's frozen error box (pid 33725); the user's answer to Q1
@@ -363,7 +363,7 @@ export const APP_BADGE_PRIORITY = Object.freeze(['doorway', 'signIn', 'approvals
  * Why: The repository is private, so the hub uses its own GitHub CLI login and devices never talk to GitHub.
  * v2: lib/updates.js:1-9,42-53
  * Platform fact (Studio, Roblox or the OS).
- * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
+ * Setup-specific: this is one person's own setup; give it a neutral value before strangers install.
  * Was the fixed rule updates.source.
  */
 export const UPDATES_SOURCE = 'ghCli';
@@ -450,7 +450,7 @@ export const MAC_SIGNING_RETRY_MINUTES = 30;
 export const MAC_SIGNING_REOPEN_HIDDEN = true;
 
 // ------------------------------------------- settings cut on 2026-12-04
-// the user: "If everyone would have it on, or everyone would have it off, it
+// The user: "If everyone would have it on, or everyone would have it off, it
 // isn't a setting." Each of these was an editable rule until then.
 
 /**
@@ -541,7 +541,7 @@ export const UPDATES_REPO = 'CountMyBands/roblox-agent-gateway';
  * Why: The hub runs from a development checkout and is updated by hand (npm run update), never automatically.
  * Same for everyone: the hub runs from a checkout that is updated by hand.
  * v2: docs/DEVICES.md:118-122; scripts/update.mjs
- * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
+ * Setup-specific: this is one person's own setup; give it a neutral value before strangers install.
  * Was the rule updates.hub.selfUpdate (a setting until 2026-12-04).
  */
 export const UPDATES_HUB_SELF_UPDATE = false;

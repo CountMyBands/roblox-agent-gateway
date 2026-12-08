@@ -50,7 +50,7 @@ test('Windows over SSH: one powershell command, the script writes into that user
   assert.equal(fake.calls.length, 1, 'one file, one command');
   const [call] = fake.calls;
   assert.equal(call.command, 'ssh');
-  assert.deepEqual(call.args.slice(0, 2), ['-T', 'me@igloo'], "the machine's own ssh arguments, its StudioMCP command swapped out");
+  assert.deepEqual(call.args.slice(0, 2), ['-T', 'alex@igloo'], "the machine's own ssh arguments, its StudioMCP command swapped out");
   assert.equal(call.args.length, 3);
   // The remote command: plain words and one base64 script, nothing cmd or PowerShell would read differently.
   const remote = call.args[2];

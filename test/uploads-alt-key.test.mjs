@@ -1,4 +1,4 @@
-// Uploads signed by an alt account's key (orchestrator: "the user wants an alt account's key used ... e.g. asset uploads"):
+// Uploads signed by an alt account's key (orchestrator: "Alex wants an alt account's key used ... e.g. asset uploads"):
 //   - the key the Keys tab resolves for the use signs, read when the card is read and again at approval;
 //   - its owner (from the key's check with Open Cloud) is who an asset upload is created as when that is not the
 //     user who owns the place (UPLOADS_ALT_KEY_CREATES_AS_OWNER); kinds the game can't use from another owner get a
@@ -20,7 +20,7 @@ const PLACE = { placeId: 1, universeId: 2, creatorId: 111, creatorType: 'User', 
 const ASSETS = [{ name: 'asset', operations: ['read', 'write'] }];
 const GRANTS = { name: 'asset-permissions', operations: ['write'] };
 
-/** Open Cloud's introspection, by key value: main is the user's (111), alt is 333's. @param {{altScopes?: *[]}} [o] */
+/** Open Cloud's introspection, by key value: main is Alex's (111), alt is 333's. @param {{altScopes?: *[]}} [o] */
 function introspection({ altScopes = ASSETS } = {}) {
   const owners = { [MAIN]: { name: 'main', authorizedUserId: 111, scopes: [...ASSETS, { name: 'developer-product', operations: ['write'] }] }, [ALT]: { name: 'alt', authorizedUserId: 333, scopes: altScopes } };
   return async (/** @type {string} */ url, /** @type {*} */ init) => {
@@ -30,14 +30,14 @@ function introspection({ altScopes = ASSETS } = {}) {
   };
 }
 
-/** Uploads + Keys on fakes: the user's key in the video slot, the alt's key in the audio, image and product slots. @param {{altScopes?: *[], values?: *, deps?: *}} [o] */
+/** Uploads + Keys on fakes: Alex's key in the video slot, the alt's key in the audio, image and product slots. @param {{altScopes?: *[], values?: *, deps?: *}} [o] */
 async function setup(o = {}) {
   const u = await makeUploads({ place: PLACE, values: o.values ?? { global: { 'uploads.autoUpload.audio': false, 'uploads.autoUpload.images': false, 'uploads.autoUpload.passEdits': false } }, deps: o.deps ?? {} });
   // Roblox's user names, and its answer to a grant.
-  u.roblox.routes.users = (/** @type {*} */ c) => (c.host === 'users.roblox.com' ? new Response(JSON.stringify({ id: 0, name: c.path.endsWith('/333') ? 'altguy' : 'alex', displayName: c.path.endsWith('/333') ? 'Alt Guy' : 'the user' }), { headers: { 'content-type': 'application/json' } }) : null);
+  u.roblox.routes.users = (/** @type {*} */ c) => (c.host === 'users.roblox.com' ? new Response(JSON.stringify({ id: 0, name: c.path.endsWith('/333') ? 'altguy' : 'alex', displayName: c.path.endsWith('/333') ? 'Alt Guy' : 'Alex' }), { headers: { 'content-type': 'application/json' } }) : null);
   u.roblox.routes.grant = (/** @type {*} */ c) => (c.path === '/asset-permissions-api/v1/assets/permissions' ? new Response(JSON.stringify({ successAssetIds: [] }), { headers: { 'content-type': 'application/json' } }) : null);
   const keys = createKeys({ uploads: u.feature, secrets: u.secrets, dataDir: path.join(u.dataDir, 'uploads'), activity: u.activity, fetch: introspection(o) });
-  await keys.add({ label: 'the user main', value: MAIN, uses: ['model'] }, u.hub.caller);
+  await keys.add({ label: 'Alex main', value: MAIN, uses: ['model'] }, u.hub.caller);
   await keys.add({ label: 'Alt key', value: ALT, uses: ['audio', 'image', 'product'] }, u.hub.caller);
   const card = async (/** @type {number} */ id) => (await u.feature.api.listWithSigners()).pending.find((/** @type {*} */ r) => r.id === id);
   const assetCalls = () => u.roblox.calls.filter((c) => c.path === '/assets/v1/assets' && c.method === 'POST').map((c) => JSON.parse(c.field('request')));
@@ -96,17 +96,17 @@ test('a product signed by an alt warns on its card and still goes ahead (Q3 = A)
   await u.call('upload_products', { target_studio_id: TARGET, products: [{ name: 'P', price: 1 }], model: MODEL });
   const c = await card(1);
   assert.equal(c.creator.id, '111', 'made in the experience: its owner');
-  assert.equal(c.warning, "The key's owner, Alt Guy, is not the user, who owns Fake Game: Roblox refuses this unless Alt Guy has rights in that experience.");
-  // the user drags his own key into the product slot before approving: the card and the upload follow.
-  const main = (await keys.list()).keys.find((/** @type {*} */ k) => k.label === 'the user main');
+  assert.equal(c.warning, "The key's owner, Alt Guy, is not Alex, who owns Fake Game: Roblox refuses this unless Alt Guy has rights in that experience.");
+  // Alex drags his own key into the product slot before approving: the card and the upload follow.
+  const main = (await keys.list()).keys.find((/** @type {*} */ k) => k.label === 'Alex main');
   await keys.assign('product', main.id, u.hub.caller);
   const after = await card(1);
-  assert.equal(after.signer.label, 'the user main');
+  assert.equal(after.signer.label, 'Alex main');
   assert.equal(after.warning, null);
   await u.feature.api.approve(1, u.hub);
   const created = u.roblox.calls.find((x) => /developer-products/.test(x.path) && x.method === 'POST');
   assert.equal(created.headers['x-api-key'], MAIN);
-  assert.equal(u.feature.api.list().history[0].uploadedAs.keyLabel, 'the user main');
+  assert.equal(u.feature.api.list().history[0].uploadedAs.keyLabel, 'Alex main');
 });
 
 test('a use with no key is refused at approval with why, and the card says so; nothing falls through to another key', async () => {
@@ -143,7 +143,7 @@ test('KEYS_HOLD_MODERATED: a 403 "User is moderated" holds that key: the rest of
   assert.deepEqual(['image', 'audio', 'product'].map((use) => view.slots.find((s) => s.use === use).status), ['moderated', 'moderated', 'moderated']);
   assert.ok(u.decisions().some((d) => d.constant === 'accounts.KEYS_HOLD_MODERATED' && d.action === 'hold'));
 
-  // The next upload for those slots refuses, naming why; no other key (the user main) signs it instead.
+  // The next upload for those slots refuses, naming why; no other key (Alex main) signs it instead.
   u.roblox.routes.moderated = () => null;
   const before = sent();
   await u.call('upload_images', { target_studio_id: TARGET, images: [{ file: writePng(u.dataDir, 'd.png') }], model: MODEL });
@@ -176,16 +176,16 @@ test('a hold by hand refuses that key\'s uploads like a moderation hold, naming 
 
 test('KEYS_HOLD_MODERATED: noteError holds only on "User is moderated"', async () => {
   const { keys } = await setup();
-  const main = (await keys.list()).keys.find((k) => k.label === 'the user main');
+  const main = (await keys.list()).keys.find((k) => k.label === 'Alex main');
   assert.equal(keys.noteError(main.id, 'HTTP 403 from /cloud/v2/x: User is moderated'), true);
   assert.equal(keys.noteError(main.id, 'HTTP 500: boom'), false, 'other errors hold nothing');
-  assert.match((await keys.resolve('model')).held, /'the user main' is moderated/);
+  assert.match((await keys.resolve('model')).held, /'Alex main' is moderated/);
 });
 
 test('TEST_COPIES_DOWNLOAD_FALLBACK_KEYS: downloadKeys gives the keys whose check grants legacy-asset:manage, never the skipped or a held one', async () => {
   const { keys } = await setup({ altScopes: [...ASSETS, { name: 'legacy-asset', operations: ['manage'] }] });
   const view = await keys.list();
-  const main = view.keys.find((k) => k.label === 'the user main');
+  const main = view.keys.find((k) => k.label === 'Alex main');
   const alt = view.keys.find((k) => k.label === 'Alt key');
   assert.deepEqual((await keys.downloadKeys(main.id)).map((k) => [k.label, k.apiKey]), [['Alt key', ALT]], 'main lacks the scope; alt has it');
   assert.deepEqual(await keys.downloadKeys(alt.id), [], 'the skipped key (the Place downloads one) is never a fallback');

@@ -19,7 +19,7 @@
 //       (repeatable), through the app's own rules store, recorded in its history as "npm run update";
 //       e.g. --set app.launchAtLogin=true@win. A running app would overwrite an edit made under it.
 //   npm run update -- --set ... --by "<who and why>"   names the change in the settings history
-//       (e.g. --by "the user is back from the gym"); recorded as "<who and why> (npm run update)"
+//       (e.g. --by "The user is back from the gym"); recorded as "<who and why> (npm run update)"
 //
 // With uncommitted edits in the checkout (another session's work in progress),
 // the build is packed from a clean copy of HEAD (git archive, plus the ignored

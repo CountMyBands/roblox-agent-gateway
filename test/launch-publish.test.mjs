@@ -152,7 +152,7 @@ test("Roblox busy (409 \"Server is busy\", Jungle Base 2026-12-05): calm, nothin
   s.studios.add('win', { id: 'jb', name: 'Jungle Base (placeId: 5)', placeId: 5 });
   const r = await s.run('win:jb', 'publish');
   assert.deepEqual(r, { ok: false, error: STUDIO_USER_ACTION_TEXTS.publishBusy, busy: true, technical: `HTTP 409: ${BUSY}` });
-  assert.doesNotMatch(r.error, /HTTP|409/, 'no status code in the words the user reads');
+  assert.doesNotMatch(r.error, /HTTP|409/, 'no status code in the words Alex reads');
   assert.equal(s.posts().length, 1, 'tried once, never again by itself');
   const [e] = s.mine();
   assert.deepEqual([e.message, e.failed, e.detail.technical], [STUDIO_USER_ACTION_TEXTS.publishBusy, undefined, `HTTP 409: ${BUSY}`], 'Activity: calm, not a failure');

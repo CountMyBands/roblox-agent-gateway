@@ -142,7 +142,7 @@ test('schema 4: "Gateway may pick this machine" (autoPick) merges into "Playtest
   assert.equal(s.registry.def('playtests.allowed').title, 'Playtests here');
 });
 
-test('schema 8: "Scripted test copies at once" merges into "Test copies at once", each machine keeping the smaller of the two as they applied (the user, 2026-12-07)', () => {
+test('schema 8: "Scripted test copies at once" merges into "Test copies at once", each machine keeping the smaller of the two as they applied (Alex, 2026-12-07)', () => {
   const dir = tmp();
   fs.writeFileSync(path.join(dir, 'rules.json'), JSON.stringify({ schemaVersion: 7, migrations: [], values: {
     global: { 'playtests.scriptedCopies': 5 },
@@ -202,7 +202,7 @@ test('schema 5: the three approval switches split into one per asset type, so no
   assert.equal(s2.registry.get('uploads.autoUpload.animations'), true);
 });
 
-test('schema 6 (the user, 2026-12-06: "the relevant tools should just be off by default"): Studio\'s generate tools and subagent start off; a saved list gets them once; execute_luau stays on', () => {
+test('schema 6 (Alex, 2026-12-06: "the relevant tools should just be off by default"): Studio\'s generate tools and subagent start off; a saved list gets them once; execute_luau stays on', () => {
   const fresh = new RuleStore(tmp(), createRegistry());
   assert.deepEqual([...fresh.registry.get('tools.disabled')].sort(), [...TOOLS_OFF_BY_DEFAULT].sort(), 'no saved list: the default');
   assert.ok(TOOLS_OFF_BY_DEFAULT.includes('subagent') && TOOLS_OFF_BY_DEFAULT.includes('generate_mesh') && !TOOLS_OFF_BY_DEFAULT.includes('execute_luau'));
