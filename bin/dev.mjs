@@ -1,25 +1,22 @@
 #!/usr/bin/env node
 // Starts Agent Gateway v3 against a machines file and a data folder, for
-// manual development runs. Until the cut-over it runs beside the live
-// gateway: the dev ports (NETWORK_V3_DEV_PORT 5747 and the other *_V3_DEV_PORT
-// constants) in observe mode (GATEWAY_MODE), so it lists Studios and reads but
-// never launches, closes, plays, edits or uploads. From the cut-over
-// (GATEWAY_RELEASE) it runs as the product (4747, full mode) unless given
-// --beside, which keeps the dev ports and observe mode (src/core/beside.js
-// besideOptions): use it for any dev run next to a live gateway.
+// manual development runs. It runs as the product (4747, full mode) unless
+// given --beside (src/core/beside.js besideOptions): the dev gateway and relay
+// ports, free ports for the device port and the plugin API, no tailnet
+// publishing, in observe mode, so it lists Studios and reads but never
+// launches, closes, plays, edits or uploads. Use it for any dev run next to a
+// live gateway.
 //
 //   node bin/dev.mjs --machines <machines.json> --data <data folder> [--beside] [--port <n>] [--device-port <n>]
 //
-// machines.json is a list of {id, label?, enabled?, transport: {kind, command, args?, env?}}
-// (the shape `node scripts/import-v2.mjs --json` prints under "machines"); the
-// dashboard's Add a machine appends to it.
+// machines.json is a list of {id, label?, enabled?, transport: {kind, command, args?, env?}};
+// the dashboard's Add a machine appends to it.
 //
 // This is a real entry point, so it gives the gateway the real process runner
 // (deps.run): the place hosts list Studio processes and read sign-in logs on
-// each machine. Tests never do. Its Rojo plugin API listens on
-// ROJO_MANAGER_V3_DEV_PORT beside a live gateway, never its 34871. Machines paired by code connect
-// to the device port (DEVICES_V3_DEV_PORT, 5760, beside a live gateway; never
-// its 4760); the app there runs src/devices/client.js (bin/device.mjs in dev runs).
+// each machine. Tests never do. Machines paired by code connect to the device
+// port (printed below); the app there runs src/devices/client.js (bin/device.mjs
+// in dev runs).
 import fs from 'node:fs';
 import path from 'node:path';
 import { createGateway, loadMachines } from '../src/core/gateway.js';
@@ -67,7 +64,7 @@ const gateway = await createGateway({
   ...(portArg ? { port: Number(portArg) } : beside ? { port: beside.port } : {}),
   devicePort: devicePortArg ? Number(devicePortArg) : beside ? beside.devicePort : resolveDevicePort(registry),
   ...(beside ? { mode: beside.mode } : {}),
-  deps: { run: createProcessRunner(), ...(beside ? { features: beside.features } : {}) },
+  deps: { run: createProcessRunner(), ...(beside ? { features: beside.features, devices: beside.devices } : {}) },
 });
 console.log(`Agent Gateway v3 listening on ${gateway.url} (mode: ${gateway.router.mode}${beside ? ', beside a live gateway' : ''})`);
 console.log(`Machines: ${[...gateway.backends.keys()].join(', ') || 'none'}. Activity: ${gateway.url.replace(/\/mcp$/, '/api/activity')}`);

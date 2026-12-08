@@ -102,17 +102,6 @@ export const DEVICES_LINK_TLS = true;
 // ---------------------------------------------------------------- pairing and tokens
 
 /**
- * Refuse pairing with no way in.
- *
- * Why: Pairing is refused while Tailscale is not publishing and LAN is off, since the device could never connect.
- * v2: lib/devices.js:608
- * Applies to: Devices, list_devices
- * Was the fixed rule devices.pairNeedsRoute.
- * Doc-only: v3 pairs by code and issues a code even before the LAN or the tailnet is open; the Code window then shows no hub address (pairing.js issue(): hub null), so there is nothing to refuse.
- */
-export const DEVICES_PAIR_NEEDS_ROUTE = true;
-
-/**
  * Keep only hashes of device tokens.
  *
  * Why: Tokens are random 24-byte secrets; the hub stores SHA-256 hashes and compares them in constant time.
@@ -123,39 +112,6 @@ export const DEVICES_PAIR_NEEDS_ROUTE = true;
  * Doc-only: always: src/core/auth.js keeps and compares only SHA-256 hashes.
  */
 export const DEVICES_TOKENS_HASHED_ONLY = true;
-
-/**
- * Tokens kept per device.
- *
- * Why: Re-pairing adds a token; the oldest are dropped beyond this (one per label).
- * v2: lib/devices.js:38-39,162-172
- * Learned from: 3c6e053
- * Applies to: Devices, list_devices
- * Was the fixed rule devices.maxTokensPerDevice.
- */
-export const DEVICES_MAX_TOKENS_PER_DEVICE = 8;
-
-/**
- * Trust this PC's own client without pairing.
- *
- * Why: The hub starts its own client itself, so it is given a token directly.
- * v2: lib/devices.js:427-429
- * Applies to: Devices, list_devices
- * Was the fixed rule devices.localClient.autoTrusted.
- * Doc-only: v3 runs no client on the hub PC: the hub reaches its own Studio directly (list_devices shows it on route 'local').
- */
-export const DEVICES_LOCAL_CLIENT_AUTO_TRUSTED = true;
-
-/**
- * Unpairing never cuts this PC's own client.
- *
- * Why: Unpairing revokes network tokens only; the hub keeps its local client.
- * v2: lib/devices.js:613-621
- * Applies to: Devices, list_devices
- * Was the fixed rule devices.unpairKeepsLocal.
- * Doc-only: v3 runs no client on the hub PC (DEVICES_LOCAL_CLIENT_AUTO_TRUSTED), so unpairing has none to cut.
- */
-export const DEVICES_UNPAIR_KEEPS_LOCAL = true;
 
 // ---------------------------------------------------------------- pairing by code (Add a machine > Code)
 
@@ -429,17 +385,6 @@ export const DEVICES_REQUEST_TIMEOUT_MS = 30_000;
 export const DEVICES_INFO_TIMEOUT_MS = 10_000;
 
 /**
- * Dashboard device action time limit (ms).
- *
- * Why: Update, ping and info from the dashboard must answer or fail promptly.
- * v2: lib/devices.js:770-773
- * Applies to: Devices
- * Was the fixed rule devices.actionTimeoutMs.
- * Doc-only: v3's dashboard has no ping, info or update buttons for a device: system info comes with each connection (DEVICES_INFO_TIMEOUT_MS) and apps fetch updates from the hub themselves (DEVICES_UPDATES_CHECK_MINUTES).
- */
-export const DEVICES_ACTION_TIMEOUT_MS = 15_000;
-
-/**
  * Largest device message (MB).
  *
  * Why: Larger messages are dropped (a runaway local client is stopped), so one device cannot flood the hub.
@@ -463,15 +408,6 @@ export const DEVICES_MAX_MESSAGE_MB_TEXT = 'A {mb} MB message is too big for the
  * Applies to: Devices
  */
 export const DEVICES_LINK_PATH = '/devices';
-
-/**
- * The device port v3 listens on beside a live gateway (until the cut-over, or bin/dev.mjs --beside); otherwise the devices.port rule.
- *
- * Why: v2 holds the device port (4760) on this PC, so v3 takes its own port until the cut-over (GATEWAY_RELEASE), as NETWORK_V3_DEV_PORT does for the gateway port.
- * v2: none: new in v3 (dev runs only)
- * Applies to: Devices
- */
-export const DEVICES_V3_DEV_PORT = 5760;
 
 /**
  * The device link needs a device token of a machine paired by code.
@@ -510,7 +446,7 @@ export const DEVICES_LINK_APP_MACHINES_ONLY_TEXT = "The hub reaches '{machine}' 
 /**
  * The app on a machine reached over SSH connects for presence only.
  *
- * Why: The machines paired with v2 stay SSH machines in v3, and their app updates to v3's, holding the token its v2 app held (adopted from v2's device.json: DEVICES_V2_PAIRING_ADOPTED). Its link is listed (list_devices) and answers what it advertises (screenshots and permissions on a Mac, update), so machine_screenshot keeps working; it never carries the Studio (SSH does), the place host or its agents' calls (agents there use the hub's own address).
+ * Why: A machine the hub reaches over SSH may still run the app (with a device token of its own). Its link is listed (list_devices) and answers what it advertises (screenshots and permissions on a Mac, update), so machine_screenshot keeps working; it never carries the Studio (SSH does), the place host or its agents' calls (agents there use the hub's own address).
  * v2: lib/devices.js:483-508 (any machine's app connected; Studio stayed on SSH)
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: Devices, list_devices, machine_screenshot
@@ -523,23 +459,6 @@ export const DEVICES_LINK_SSH_PRESENCE_ONLY = true;
  * Why: One line that says where to connect instead.
  */
 export const DEVICES_LINK_SSH_PRESENCE_ONLY_TEXT = "The hub reaches '{machine}' over SSH, so agents there connect to the hub's own address, not this app's.";
-
-/**
- * Accept v2's device app on the link until it updates.
- *
- * Why: The machines paired with v2 run v2's app (until it updates to v3's: DEVICES_LINK_SSH_PRESENCE_ONLY), which sends no Authorization header and says hello with its machine name and token inside the message ({device, token}). After the cut-over they keep connecting with no update: a socket with no Authorization (and no admin) header opens and must say that hello within DEVICES_HELLO_TIMEOUT_MS, with a token whose hash the hub keeps (the v2 import carries v2's token hashes; both keep SHA-256). Such an app is listed by list_devices and answers only what its hello advertises (ping, info, update; screen.capture and permissions.* on a Mac); it never carries a Studio: its machine is reached over SSH, as in v2. A v2 hello for a machine paired by code is refused, since that machine runs the v3 app. A wrong or missing token is refused as DEVICES_LINK_NEEDS_TOKEN.
- * v2: client/rag-client.mjs:69-80 (the hello), 84-135 (what it answers); lib/devices.js:483-508 (the hello check), 355 (welcome), 361 (capabilities)
- * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
- * Applies to: Devices, list_devices, machine_screenshot
- * Agents are told: DEVICES_V2_CLIENTS_ACCEPTED_TEXT.
- */
-export const DEVICES_V2_CLIENTS_ACCEPTED = true;
-
-/**
- * What a v2 app is told when it says hello for a machine paired by code (DEVICES_V2_CLIENTS_ACCEPTED); {machine} is the machine's name.
- * Why: One short line that says what to do.
- */
-export const DEVICES_V2_CLIENTS_ACCEPTED_TEXT = "This app is older than the hub. Update the gateway app on '{machine}'.";
 
 /**
  * What a call to a machine's app fails with when the app did not offer that method in its hello; {machine}, {version} and {method} are filled in.
@@ -659,104 +578,6 @@ export const DEVICES_MAC_DATA_DIR = 'Library/Application Support/agent-gateway-v
  * Learned from: the user, 2026-12-05 ("the keychain prompt keeps coming back")
  */
 export const DEVICES_REPAIR_OVER_SSH = true;
-
-/**
- * Adopt v2's pairing on the app's first start on a paired machine.
- *
- * Why: v2's app on a paired machine kept its pairing in device.json in v2's data folder ({hubUrl, device, token, routes}). When it updates to v3's app, v3's own data folder holds no pairing, so it would start as a hub. Before choosing, the app copies that pairing into its secret store (DEVICES_CLIENT_PAIRING_SECRET_NAME) once: the same token the hub already knows (the hub's v2 import carries its hash), with the newest routes v2's client kept (DEVICES_V2_CLIENT_STATE_FILE) when they belong to that token. v2's files are only read.
- * v2: electron/main.cjs:54-66 (readDeviceConfig), 727-736 (client.json from device.json); scripts/install-device.mjs
- * Applies to: Devices
- */
-export const DEVICES_V2_PAIRING_ADOPTED = true;
-
-/**
- * v2's pairing file in v2's data folder.
- *
- * Why: Where v2's app read its pairing (DEVICES_V2_PAIRING_ADOPTED).
- * v2: electron/main.cjs:60
- * Platform fact (Studio, Roblox or the OS).
- * Applies to: Devices
- */
-export const DEVICES_V2_PAIRING_FILE = 'device.json';
-
-/**
- * v2's client state in v2's data folder: the routes the hub last sent it.
- *
- * Why: Newer than device.json's routes; used only when it holds the same token (DEVICES_V2_PAIRING_ADOPTED).
- * v2: electron/main.cjs:728-729; client/rag-client.mjs:22-36
- * Platform fact (Studio, Roblox or the OS).
- * Applies to: Devices
- */
-export const DEVICES_V2_CLIENT_STATE_FILE = 'client/client.json';
-
-// ---------------------------------------------------------------- this PC's own client
-
-/**
- * Restart this PC's client after (ms).
- *
- * Why: The hub's own client is restarted when it exits, with doubling gaps.
- * v2: lib/devices.js:29 (devices.restartMinMs)
- * Applies to: Devices, list_devices
- * Was the fixed rule devices.localClient.restartMinMs.
- * Doc-only: v3 runs no client on the hub PC (DEVICES_LOCAL_CLIENT_AUTO_TRUSTED), so there is none to restart.
- */
-export const DEVICES_LOCAL_CLIENT_RESTART_MIN_MS = 2000;
-
-/**
- * Longest gap between client restarts (ms).
- *
- * Why: A client that keeps failing is retried at most once a minute.
- * v2: lib/devices.js:30,475 (devices.restartMaxMs)
- * Applies to: Devices, list_devices
- * Was the fixed rule devices.localClient.restartMaxMs.
- * Doc-only: v3 runs no client on the hub PC (DEVICES_LOCAL_CLIENT_AUTO_TRUSTED), so there is none to restart.
- */
-export const DEVICES_LOCAL_CLIENT_RESTART_MAX_MS = 60_000;
-
-/**
- * Client counts as healthy after (ms).
- *
- * Why: A client that ran this long resets the restart gap to the shortest.
- * v2: lib/devices.js:444
- * Applies to: Devices, list_devices
- * Was the fixed rule devices.localClient.steadyMs.
- * Doc-only: v3 runs no client on the hub PC (DEVICES_LOCAL_CLIENT_AUTO_TRUSTED), so there is none to restart.
- */
-export const DEVICES_LOCAL_CLIENT_STEADY_MS = 60_000;
-
-/**
- * Let the client stop for (ms).
- *
- * Why: The client gets a moment to exit cleanly before it is killed.
- * v2: lib/devices.js:462
- * Applies to: Devices, list_devices
- * Was the fixed rule devices.localClient.stopGraceMs.
- * Doc-only: v3 runs no client on the hub PC (DEVICES_LOCAL_CLIENT_AUTO_TRUSTED), so there is none to restart.
- */
-export const DEVICES_LOCAL_CLIENT_STOP_GRACE_MS = 1500;
-
-/**
- * Device log lines kept.
- *
- * Why: Each device's newest log lines are kept in memory for the Devices page, and its log file is cut back to them past the size limit.
- * v2: lib/devices.js:31-32, 150, 155 (devices.maxLogLines; logs/devices/<name>.log)
- * Learned from: 3c6e053
- * Applies to: Devices
- * Was the fixed rule devices.maxLogLines.
- * Doc-only: v3 keeps no per-device log; what a device's link does goes to Activity (type 'device').
- */
-export const DEVICES_MAX_LOG_LINES = 300;
-
-/**
- * Device log file size (KB).
- *
- * Why: A bigger log file is rewritten to its newest lines.
- * v2: lib/devices.js:155
- * Applies to: Devices
- * Was the fixed rule devices.maxLogKB.
- * Doc-only: v3 keeps no per-device log; what a device's link does goes to Activity (type 'device').
- */
-export const DEVICES_MAX_LOG_KB = 512;
 
 // ---------------------------------------------------------------- the companion app's connection
 
@@ -958,16 +779,6 @@ export const DEVICES_UPDATES_FIRST_CHECK_MS = 60_000;
 export const DEVICES_UPDATES_CHECK_MINUTES = 15;
 
 /**
- * The oldest app version a machine may be offered, per OS ('windows', 'mac'); older releases are held back.
- *
- * Why: A self-signed Mac app has no Apple Team ID, so the keychain trusts each build, not the signer: every new build asked for keychain access again. Builds from DEVICES_MAC_PAIRING_IN_FILE on read the pairing from a file and never the keychain, so a Mac is never offered a build older than the first of them (3.0.74). Keyed by OS, never by a machine's name, so it holds every Mac the same way.
- * v2: none (v2 devices always took the newest release)
- * Applies to: Devices, Updates
- * Learned from: the Mac-permissions worker, 2026-12-05 (prompts at 3.0.47, 3.0.48, 3.0.50, 3.0.66); keyed by OS 2026-12-07 (no machine names in code).
- */
-export const DEVICES_UPDATES_HOLD_BELOW = Object.freeze(/** @type {Record<string, string>} */ ({ mac: '3.0.74' })); // the first build with its pairing file
-
-/**
  * Where devices get updates.
  *
  * Why: Devices fetch updates from the hub, which holds the release; they never need GitHub access.
@@ -1100,15 +911,6 @@ export const DEVICES_UPDATES_ASSET_NAME_PATTERN = '^[A-Za-z0-9._-]+$';
 export const DEVICES_SHARE_SYSTEM_INFO = true;
 
 // ---------------------------------------------------------------- agents on a paired device
-
-/**
- * The port a paired device's agent endpoint takes while v3 is built beside v2 (until the cut-over, or --beside); otherwise the hub's gateway port (the network.port rule, which the hub's welcome names as agentPort), so an agent's config reads the same on every machine.
- *
- * Why: v2 holds 4747 on the hub PC, and a dev hub (NETWORK_V3_DEV_PORT, 5747) and a dev device may run on one PC; 5761 sits beside DEVICES_V3_DEV_PORT and clashes with neither. From the cut-over (GATEWAY_RELEASE) besidePort() (src/core/beside.js) picks the hub's port instead (src/devices/agentMcp.js resolveAgentMcpPort). Until 2026-12-08 the release port was its own constant, DEVICES_AGENT_MCP_PORT (4747), a copy of network.port's default (the user, 2026-12-08).
- * v2: none: new in v3 (dev runs only)
- * Applies to: Devices, Connect
- */
-export const DEVICES_AGENT_MCP_V3_DEV_PORT = 5761;
 
 /**
  * An agent on a paired device reaches the hub only through its app's device link, as that device.

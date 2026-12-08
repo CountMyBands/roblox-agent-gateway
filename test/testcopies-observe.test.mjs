@@ -82,7 +82,7 @@ test('observe mode: the sweep timers are not started', async () => {
   assert.match(d[0].agentText, /observe mode/);
 });
 
-test('observe mode: open_place, close_studio, open_test_copy and close_test_copy launch, close and delete nothing', async () => {
+test('observe mode: open_place, close_studio and open_test_copy launch, close and delete nothing', async () => {
   const s = await setup();
   const copy = `${s.agent.placesDir}/harbor-20261204-100000.v3.rbxl`;
   s.agent.files.set(copy, Buffer.from('x'));
@@ -95,11 +95,9 @@ test('observe mode: open_place, close_studio, open_test_copy and close_test_copy
 
   s.studios.add('agent', { id: 'c1', name: 'harbor-20261204-100000.v3.rbxl' });
   const pid = s.agent.addProcess({ file: copy }, 600);
-  for (const name of ['close_studio', 'close_test_copy']) {
-    const closed = (await s.tool(name).handler({ target_studio_id: 'agent:c1', user_studio: true, discard_unsaved: true })).structuredContent;
-    assert.equal(closed.ok, false, name);
-    assert.equal(closed.reason, 'observe_mode');
-  }
+  const closed = (await s.tool('close_studio').handler({ target_studio_id: 'agent:c1', user_studio: true, discard_unsaved: true })).structuredContent;
+  assert.equal(closed.ok, false);
+  assert.equal(closed.reason, 'observe_mode');
   assert.equal((await s.tc.copies.closeCopy('agent:c1')).ok, false);
   const made = (await s.tc.tools[0].handler({ project: 'harbor', place_id: 1 })).structuredContent;
   assert.equal(made.ok, false);

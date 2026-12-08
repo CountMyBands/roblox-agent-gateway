@@ -59,7 +59,7 @@ export function osFromReport(os) {
  * @param {{auth: Auth, registry: MachineRegistry, activity: Activity, now?: () => number, randomCode?: () => string, hubAddress?: () => ({kind: string, url: string}|null), hubPin?: () => Promise<string|null>|string|null, machineOf?: (id: string) => (import('./backend.js').Machine|null), run?: import('./hosts/common.js').Run|null}} o
  *   randomCode: tests pass a known code; default DEVICES_PAIR_CODE_DIGITS random digits;
  *   hubAddress: the address a new device dials (the device link's hubUrl()); null while none is open beyond this PC;
- *   hubPin: the hub certificate's pin (tls/hubCert.js), given to the new device; null: none (its LAN sync waits for the link's welcome)
+ *   hubPin: the hub certificate's pin (tls/hubCert.js), given to the new device; null: none (no LAN sync until it pairs again)
  *   machineOf, run: a machine's config and the process runner, for repairOverSsh (DEVICES_REPAIR_OVER_SSH)
  */
 export function createPairing({ auth, registry, activity, now = Date.now, randomCode, hubAddress = () => null, hubPin = () => null, machineOf = () => null, run = null }) {
@@ -240,7 +240,7 @@ export function createPairing({ auth, registry, activity, now = Date.now, random
     /** @type {string|null} */
     let pin = null;
     try { pin = await hubPin(); } catch { pin = null; }
-    const token = await auth.issueDeviceToken(id);
+    const token = await auth.issueDeviceToken(id, { keepOthers: true });
     const pairing = { hubUrl: address.url, machine: id, token, routes: [], hubPin: pin, ...(pin && DEVICES_LINK_TLS ? { hubTls: true } : {}) };
     const file = { [DEVICES_CLIENT_PAIRING_SECRET_NAME]: { value: JSON.stringify(pairing), setAt: new Date(now()).toISOString() } };
     const dir = DEVICES_MAC_DATA_DIR.replace(/'/g, `'\\''`);

@@ -61,7 +61,6 @@ export function createFeature(ctx) {
           machine: { type: 'string', description: 'Machine to playtest on. Default: one the user allows playtests on (see the server instructions). Leave it out.' },
           place_id: { type: 'integer', minimum: 1, description: "Published place to snapshot. Default: the project's servePlaceIds, if it names one." },
           place_file: { type: 'string', description: "Instead of downloading: absolute .rbxl/.rbxlx path on the hub PC. A file that isn't one of the project's own places opens as a reference copy, named after the file." },
-          merge_repo: { type: 'boolean', description: 'Turned off: the gateway no longer runs Lune, and true is refused.' },
           open: { type: 'boolean', description: 'Open it in Studio. Default true.' },
           wait_seconds: { type: 'number', description: 'Seconds to wait for the window to connect, as open_place.' },
           harness: { type: 'boolean', description: "Also write the game's PlayTest harness (Server, Client, Runner) and its units and suites from the repo on disk into the copy, as run_playtest does, for a playtest you drive by hand. Default false." },

@@ -2,13 +2,13 @@
 // The Electron entry of the v3 desktop app (package.json "main"). It only
 // gathers the real pieces and hands them to the shell (shell.js): Electron
 // itself, the real process runner and spawn, the gateway, the device side,
-// the doorway, the release relay and updater, the OS keychain (Electron's
-// safeStorage) and the first-run v2 import. This is the one file that passes
+// the doorway, the release relay and updater and the OS keychain (Electron's
+// safeStorage). This is the one file that passes
 // real processes and real ports; the tests drive shell.js with fakes and
 // never load this file.
 //
 //   electron app/main.js [--hidden] [--restart|--stop|--quit] [--hub] [--pair <hub address> --code <code>]
-//   (--hub: a first start becomes the hub; without it, and with no v2 hub config to import, it shows the pairing window)
+//   (--hub: a first start becomes the hub; without it, it shows the pairing window)
 //
 // v2: electron/main.cjs (the same app; v3's shell starts v3's gateway in this process).
 import { spawn } from 'node:child_process';
@@ -27,13 +27,10 @@ import { createProcessRunner } from '../src/machines/hosts/run.js';
 import { resolveDevicePort } from '../src/machines/deviceLink.js';
 import { createPlaceHost } from '../src/machines/placeHost.js';
 import { startDevice } from '../src/devices/index.js';
-import { adoptV2Pairing } from '../src/devices/v2Pairing.js';
 import { createSecretStore } from '../src/secrets/index.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { RuleStore } from '../src/rules/store.js';
-import { migrateFromV2OnFirstRun, defaultV2Folder } from '../src/import/firstRun.js';
 import { renameMachinesAtStart } from '../src/machines/rename.js';
-import { safeStorageUnsealer, seedV2SafeStorageKey } from '../src/import/unseal.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const run = createProcessRunner();
@@ -54,21 +51,10 @@ const shell = createShell({
   deps: {
     createGateway, loadMachines, resolveDevicePort, createSecretStore, createRegistry, RuleStore,
     run, spawn, fetch,
-    // v2's doorway outlives v2's app and holds the same public ports at the cut-over; its token is in v2's folder.
-    doorwayControl: (/** @type {*} */ o) => createDoorwayControl({ ...o, spawn, otherStateFiles: [path.join(defaultV2Folder(), 'doorway', 'doorway.json')] }),
+    doorwayControl: (/** @type {*} */ o) => createDoorwayControl({ ...o, spawn }),
     createReleases, createUpdater, startDevice, createPlaceHost, mac,
-    // A machine paired with v2: its pairing (v2's device.json) is kept on the first start (src/devices/v2Pairing.js).
-    adoptV2Pairing,
-    // A first start is the hub only when v2's hub config is here to import, or with --hub; else it shows the pairing window.
-    v2Dir: defaultV2Folder(),
-    // Before ready, on a fresh data folder: v2's safeStorage key into v3's Local State (src/import/unseal.js),
-    // so this app's own safeStorage opens v2's sealed Open Cloud keys, in this process.
-    seedV2Key: ({ dataDir }) => seedV2SafeStorageKey({ dataDir, v2Dir: defaultV2Folder() }),
-    // The first-run v2 import (src/import/firstRun.js): carries v2's config over on a fresh data folder, and v2's
-    // sealed Open Cloud keys, opened with this app's safeStorage.
     // Renamed machines' new ids, moved through every data file before the gateway starts (src/machines/rename.js).
     renameMachines: renameMachinesAtStart,
-    firstRunImport: ({ dataDir, secrets }) => migrateFromV2OnFirstRun({ dataDir, secrets, v2Dir: defaultV2Folder(), unseal: safeStorageUnsealer(electron.safeStorage) }),
   },
 });
 

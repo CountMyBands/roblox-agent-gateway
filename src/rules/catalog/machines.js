@@ -3,7 +3,7 @@
 // hub (always behind Change hub…, MACHINES_HUB_LOCKED), and each machine's
 // name, OS and on/off. Whether agents may open places on a machine is its
 // tool switches (open_place, open_test_copy; machines.allowOpenPlace until
-// 2026-12-04, store.js RETIRED_TO_TOOL_SWITCH). Where playtests go is in playtests.js. Everything else about machines is fixed
+// 2026-12-04). Where playtests go is in playtests.js. Everything else about machines is fixed
 // in src/constants/machines.js.
 import { defineRule, t } from '../define.js';
 

@@ -20,7 +20,7 @@ import { trayStatus } from './tray.js';
 import { statusOf as rojoStatusOf } from '../features/rojo/manager.js';
 import { placeFromListedName, stripPlaceIdSuffix } from '../features/studios/identity.js';
 import { TOOLS_LEGACY_HIDDEN, TOOLS_MACHINE_ARGUMENT, TOOLS_PLAIN_NAMES, TOOLS_SHADOWED, GATEWAY_READ_ONLY_TOOLS } from '../constants/tools.js';
-import { DEVICES_UPDATES_CHECK_MINUTES, DEVICES_UPDATES_HOLD_BELOW } from '../constants/devices.js';
+import { DEVICES_UPDATES_CHECK_MINUTES } from '../constants/devices.js';
 import { SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO } from '../constants/signIn.js';
 import { HEALTH_MAP_WINDOWS_NEED_LINK } from '../constants/health.js';
 import { MACHINES_ID_TAKEN_TEXT } from '../constants/machines.js';
@@ -64,7 +64,7 @@ const FAILED = 500; // not-a-rule: HTTP status
 const BAD_REQUEST = 400; // not-a-rule: HTTP status
 
 // What the Playtests view's timeline gathers from Activity.
-const PLAYTEST_TOOLS = new Set(['open_test_copy', 'wait_for_playtest', 'start_stop_play', 'close_studio', 'close_test_copy', 'get_console_output', 'video_capture', 'run_playtest']);
+const PLAYTEST_TOOLS = new Set(['open_test_copy', 'wait_for_playtest', 'start_stop_play', 'close_studio', 'get_console_output', 'video_capture', 'run_playtest']);
 const PLAYTEST_EVENTS = new Set(['test-copy', 'playtest', 'recording', 'run-playtest']);
 const PLAYTEST_REASONS = /^(playtests|testCopies|signIn)\./;
 
@@ -165,18 +165,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   // The app's tray and badge (src/core/tray.js): the hub's app reads it in-process, a paired device's app asks here.
   api.get('/tray', need('any'), route(() => trayStatus({ router, signIn, uploads, desktop })));
   // App updates for paired devices (app/releases.js), when the app runs this gateway.
-  // DEVICES_UPDATES_HOLD_BELOW: a device is offered no release older than its OS's minimum.
-  /** The oldest version machine `id` may be offered, by its OS, or null. @param {string} id */
-  const holdBelowOf = (id) => {
-    const b = router.backends.get(id);
-    const os = b ? osOf(b.machine, rules, b.remote) : null;
-    return os && Object.hasOwn(DEVICES_UPDATES_HOLD_BELOW, os) ? DEVICES_UPDATES_HOLD_BELOW[os] : null;
-  };
-  const updatesHeld = (/** @type {import('express').Response} */ res) => {
-    const caller = callerOf(res);
-    return caller && !caller.hub && caller.device ? holdBelowOf(caller.device) : null;
-  };
-  if (releases) api.use('/updates', releases.router({ any: need('any'), hub: need('hub', 'check for app updates') }, updatesHeld));
+  if (releases) api.use('/updates', releases.router({ any: need('any'), hub: need('hub', 'check for app updates') }));
   // npm run update, after packing (APP_UPDATE_WAITS_FOR_PLAYTESTS): POST {by} turns new playtests away while the
   // running ones end (GET says which still run); DELETE lets them start again when the update gives up.
   api.get('/update-hold', need('hub', 'see a pending update'), (_req, res) => { res.json({ hold: router.updateHold() }); });
@@ -483,8 +472,6 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     if (!releases) throw refuse(`This gateway isn't running in the app, so it has no update relay for ${label}. ${byHand}`);
     const s = await releases.check();
     if (!s.latest) throw refuse(`The hub couldn't get version ${info().version} ready for devices${s.lastError ? `: ${s.lastError}` : ''}. ${byHand}`);
-    const min = holdBelowOf(id);
-    if (min && releases.heldBelow(min)) throw refuse(`${label} is held at version ${min} or newer (DEVICES_UPDATES_HOLD_BELOW), so it isn't offered ${s.latest.version}. ${byHand}`);
     const text = `Version ${s.latest.version} is ready for ${label}. Its app installs it by itself within ${DEVICES_UPDATES_CHECK_MINUTES} minutes and restarts.`;
     activity.event({ type: 'updates', machine: id, message: text, detail: { version: s.latest.version, theirs: refused.theirs } });
     return { ok: true, version: s.latest.version, withinMinutes: DEVICES_UPDATES_CHECK_MINUTES, text };

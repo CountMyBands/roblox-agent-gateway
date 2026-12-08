@@ -124,8 +124,8 @@ test('two processes showing the same place are never guessed between', async () 
 
 test('several processes on one gateway copy file are that copy: all of them close (agent:af92694c, 2026-12-05)', async () => {
   const s = await setup();
-  const file = '/Users/j/.rag/places/jungle-base-20261205-064810.rbxl';
-  s.studios.add('win', { id: 'stray', name: 'jungle-base-20261205-064810.rbxl', placeId: null });
+  const file = '/Users/j/.rag/places/jungle-base-20261205-064810.v3.rbxl';
+  s.studios.add('win', { id: 'stray', name: 'jungle-base-20261205-064810.v3.rbxl', placeId: null });
   const a = s.hosts.get('win').addProcess({ file }, 300);
   const b = s.hosts.get('win').addProcess({ file }, 200);
   const r = await s.close({ target_studio_id: 'win:stray', user_studio: true, discard_unsaved: true });
@@ -134,10 +134,21 @@ test('several processes on one gateway copy file are that copy: all of them clos
   assert.equal(s.hosts.get('win').stops.length, 2);
 });
 
+test('a copy-like file without the gateway\'s own ending (no .v3) is not a copy: two processes on it are refused (the user, 2026-12-08)', async () => {
+  const s = await setup();
+  const file = '/Users/j/.rag/places/jungle-base-20261205-064810.rbxl';
+  s.studios.add('win', { id: 'stray', name: 'jungle-base-20261205-064810.rbxl', placeId: null });
+  s.hosts.get('win').addProcess({ file }, 300);
+  s.hosts.get('win').addProcess({ file }, 200);
+  const r = await s.close({ target_studio_id: 'win:stray', user_studio: true, discard_unsaved: true });
+  assert.equal(r.status, 'failed');
+  assert.equal(s.hosts.get('win').stops.length, 0);
+});
+
 test("a Windows copy folder counts too; the user's own file with a copy-like name in another folder never does", async () => {
   const win = await setup();
-  const copy = 'C:\\Users\\j\\AppData\\Local\\RAG\\places\\hollow-game-20261205-063412.rbxl';
-  win.studios.add('win', { id: 'c', name: 'hollow-game-20261205-063412.rbxl', placeId: null });
+  const copy = 'C:\\Users\\j\\AppData\\Local\\RAG\\places\\hollow-game-20261205-063412.v3.rbxl';
+  win.studios.add('win', { id: 'c', name: 'hollow-game-20261205-063412.v3.rbxl', placeId: null });
   win.hosts.get('win').addProcess({ file: copy }, 300);
   win.hosts.get('win').addProcess({ file: copy }, 200);
   assert.equal((await win.close({ target_studio_id: 'win:c', user_studio: true, discard_unsaved: true })).ok, true);
@@ -151,13 +162,10 @@ test("a Windows copy folder counts too; the user's own file with a copy-like nam
   assert.equal(mine.hosts.get('win').stops.length, 0);
 });
 
-test('bad targets and close_test_copy on a non-copy are refused', async () => {
+test('bad targets are refused; close_test_copy, the old name, is gone (the user, 2026-12-08)', async () => {
   const s = await setup();
   assert.equal((await s.close({ target_studio_id: 'nocolon' })).reason, 'bad_target');
-  s.launch.attach({ testCopies: { testCopyOf: () => null, closeCopy: async () => ({ ok: true }) } });
-  const alias = (await s.tool('close_test_copy').handler({ target_studio_id: 'win:x' })).structuredContent;
-  assert.equal(alias.reason, 'not_a_test_copy');
-  assert.match(alias.error, /close_test_copy is now close_studio/);
+  assert.equal(s.launch.tools.some((t) => t.name === 'close_test_copy'), false);
 });
 
 test('a test copy is closed through the test-copies feature', async () => {

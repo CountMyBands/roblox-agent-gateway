@@ -11,8 +11,7 @@
 //             over SSH, a machine paired by code). At most once per machine and
 //             build, kept in ROJO_GATEWAY_PLUGIN_UPDATES_FILE across restarts,
 //             so an install Studio never loads can't loop. Not while the
-//             gateway only watches (router.mode), and only for the gateway's
-//             own plugin (ROJO_PLUGIN_MANAGED). Each install is a Decision.
+//             gateway only watches (router.mode). Each install is a Decision.
 //   swap      a plugin with the loader (it reports swap: <loader version>)
 //             is told swap: <build> and swaps the new code in by itself, no
 //             restart (ROJO_GATEWAY_PLUGIN_SWAP, plugin/src/Loader.lua); it is
@@ -38,7 +37,7 @@ import path from 'node:path';
 import {
   ROJO_GATEWAY_PLUGIN_AUTO_UPDATE, ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS, ROJO_GATEWAY_PLUGIN_RESTART_CHECK_SECONDS,
   ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS, ROJO_GATEWAY_PLUGIN_RESTART_QUIET_SECONDS, ROJO_GATEWAY_PLUGIN_RESTART_SKIPS_SYNCS, ROJO_GATEWAY_PLUGIN_RESTART_TEXT,
-  ROJO_GATEWAY_PLUGIN_SWAP, ROJO_GATEWAY_PLUGIN_UPDATES_FILE, ROJO_GATEWAY_PLUGIN_VERSION, ROJO_PLUGIN_MANAGED,
+  ROJO_GATEWAY_PLUGIN_SWAP, ROJO_GATEWAY_PLUGIN_UPDATES_FILE, ROJO_GATEWAY_PLUGIN_VERSION,
 } from '../../constants/rojo.js';
 
 const SECOND = 1000;
@@ -198,7 +197,7 @@ export function createPluginUpdates(o) {
         // start, and a swap keeps it (Loader.lua's MACHINE_KEYS), so swapping can never change it; telling it to swap
         // looped every report, each swap dropping the window's Rojo sync. Only the copy on disk carries the new id, for
         // Studio's next start; the secret already names the machine, so nothing else needs the new id now.
-        if (machine && ROJO_GATEWAY_PLUGIN_AUTO_UPDATE && ROJO_PLUGIN_MANAGED && full() && build() && router?.backends?.has?.(machine) && !current(machine)) {
+        if (machine && ROJO_GATEWAY_PLUGIN_AUTO_UPDATE && full() && build() && router?.backends?.has?.(machine) && !current(machine)) {
           autoInstall(machine, { version: Number(version) || 0, build: `old id ${oldId}` });
         }
         return { update: false };
@@ -208,7 +207,7 @@ export function createPluginUpdates(o) {
       return { update: false };
     }
     const from = { version: Number(version) || 0, build: typeof reported === 'string' ? reported : '' };
-    if (machine && ROJO_GATEWAY_PLUGIN_AUTO_UPDATE && ROJO_PLUGIN_MANAGED && full() && build() && router?.backends?.has?.(machine) && !current(machine)) {
+    if (machine && ROJO_GATEWAY_PLUGIN_AUTO_UPDATE && full() && build() && router?.backends?.has?.(machine) && !current(machine)) {
       autoInstall(machine, from);
     }
     // A plugin with the loader swaps the gateway's build in itself, whatever is installed on disk (that is for the next start).
@@ -291,7 +290,7 @@ export function createPluginUpdates(o) {
   }
 
   /** May the gateway install by itself now? */
-  const mayInstall = () => ROJO_GATEWAY_PLUGIN_AUTO_UPDATE && ROJO_PLUGIN_MANAGED && full() && Boolean(build());
+  const mayInstall = () => ROJO_GATEWAY_PLUGIN_AUTO_UPDATE && full() && Boolean(build());
 
   /**
    * Every enabled, connected machine with no install record for this

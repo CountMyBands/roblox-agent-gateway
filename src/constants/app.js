@@ -10,7 +10,7 @@
 /**
  * This build is the product: it replaces v2 on v2's ports and acts in full.
  *
- * Why: v3 is built beside the live gateway (the rebuild plan §6.1), so until the cut-over it takes its own dev ports and only watches. This is the one switch the cut-over commit flips (scripts/cutover.mjs; the cut-over notes). Every value that differs between "beside v2" and "the product" is built from it: NETWORK_V3_DEV_PORT (5747, then the network.port rule, 4747), TRANSFER_RELAY_V3_DEV_PORT (5750, then the transfer.relay.port rule, 4750), DEVICES_V3_DEV_PORT (5760, then the devices.port rule, 4760), DEVICES_AGENT_MCP_V3_DEV_PORT (5761, then the hub's network.port, 4747), ROJO_MANAGER_V3_DEV_PORT (5871, then ROJO_MANAGER_PORT, 34871) and GATEWAY_MODE (observe, then full). The data folder does not change (DATA_FOLDER_NAME): v2's stays untouched for the rollback.
+ * Why: v3 is built beside the live gateway (the rebuild plan §6.1), so until the cut-over it takes its own dev ports and only watches. This is the one switch the cut-over commit flips (scripts/cutover.mjs; the cut-over notes). Every value that differs between "beside v2" and "the product" is built from it: NETWORK_V3_DEV_PORT (5747, then the network.port rule, 4747), TRANSFER_RELAY_V3_DEV_PORT (5750, then the transfer.relay.port rule, 4750) and GATEWAY_MODE (observe, then full). The data folder does not change (DATA_FOLDER_NAME): v2's stays untouched for the rollback.
  * Same for everyone: a build phase, not a preference.
  * v2: none: new in v3
  * Learned from: the rebuild plan §6.1, §6.3

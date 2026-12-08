@@ -434,8 +434,8 @@ export async function createRojoWorld(o = {}) {
     rules, activity, router, dataDir, now: clock.now,
     deps: {
       processes: procs.adapter(), rojoCommand: 'rojo-fake', managerPort: o.managerPort === undefined ? null : o.managerPort,
-      // The checked-in built plugin (read only); legacyPluginFile: no Rojo Multiplex.
-      legacyPluginFile: null, pluginsDir: path.join(dataDir, 'plugins'), studios, secrets,
+      // The checked-in built plugin (read only).
+      pluginsDir: path.join(dataDir, 'plugins'), studios, secrets,
       isGatewayWindow: (/** @type {string} */ id) => gatewayWindows.has(id) || Boolean(studios.windows.get(id)?.testCopy),
       sleep: async (/** @type {number} */ ms) => { t += ms; },
       spawn: ssh.spawn, addresses: () => addresses, relay: relays.relay,

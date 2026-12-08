@@ -26,7 +26,7 @@ import { connectScript } from '../src/features/rojo/luau.js';
 import { mockMachine, startGateway, waitFor } from './helpers.mjs';
 import {
   ROJO_GATEWAY_PLUGIN_AUTOMATION_VERSION, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_FOLDER,
-  ROJO_GATEWAY_PLUGIN_NAME, ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES, ROJO_GATEWAY_PLUGIN_VERSION, ROJO_PLUGIN_LEGACY_FOLDER, ROJO_PLUGIN_MANAGED,
+  ROJO_GATEWAY_PLUGIN_NAME, ROJO_GATEWAY_PLUGIN_VERSION,
   ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY_PANEL_TEXT, ROJO_GATEWAY_PLUGIN_UNLISTED_GRACE_MS, ROJO_GATEWAY_PLUGIN_UNLISTED_PANEL_TEXT,
   ROJO_PLUGIN_SECRET_HEADER, ROJO_PLUGIN_SECRET_PREFIX, ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_TRIES, ROJO_GATEWAY_PLUGIN_RESTART_TEXT,
   ROJO_PLUGIN_COPY_SYNC_AUTOMATION_VERSION,
@@ -344,20 +344,19 @@ test('swapModel (ROJO_GATEWAY_PLUGIN_SWAP): the same build for one machine with 
 
 // ------------------------------------------------------------ the install
 
-test('the install writes one file for this PC with its own secret (kept only hashed) and removes the files the gateway installed before', async () => {
-  assert.equal(ROJO_PLUGIN_MANAGED, true);
+test('the install writes one file for this PC with its own secret (kept only hashed) and touches no other plugin, old-named ones too (the user, 2026-12-08)', async () => {
   const w = await createRojoWorld({ managerPort: 0 });
   await w.feature.start();
   try {
     const dir = path.join(w.dataDir, 'plugins');
     fs.mkdirSync(dir, { recursive: true });
-    for (const old of ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES) fs.writeFileSync(path.join(dir, old), 'OLD');
+    for (const old of ['RojoMultiplex.rbxm', 'AgentGatewayRojo.rbxmx']) fs.writeFileSync(path.join(dir, old), 'OLD');
     fs.writeFileSync(path.join(dir, 'Rojo.rbxm'), 'the user\'s own stock Rojo');
     fs.writeFileSync(path.join(dir, 'Other.rbxmx'), 'the user\'s own plugin');
 
     const out = await w.feature.api.installPlugin();
-    assert.deepEqual(out, { installed: path.join(dir, ROJO_GATEWAY_PLUGIN_FILE_NAME), removed: ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES.map((n) => path.join(dir, n)), machine: 'win' });
-    assert.deepEqual(fs.readdirSync(dir).sort(), ['Other.rbxmx', 'Rojo.rbxm', ROJO_GATEWAY_PLUGIN_FILE_NAME].sort(), 'one file, and the user\'s plugins untouched');
+    assert.deepEqual(out, { installed: path.join(dir, ROJO_GATEWAY_PLUGIN_FILE_NAME), machine: 'win' });
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['AgentGatewayRojo.rbxmx', 'Other.rbxmx', 'Rojo.rbxm', 'RojoMultiplex.rbxm', ROJO_GATEWAY_PLUGIN_FILE_NAME].sort(), 'one file, and every other plugin untouched');
     const config = configOf(fs.readFileSync(out.installed, 'utf8'));
     assert.match(config, new RegExp(`PORT = ${w.feature.manager.port()},\\n\\tMACHINE = "win",`), "this PC's copy asks this gateway's plugin API port");
     const secret = /SECRET = "([0-9a-f]{64})"/.exec(config)[1];
@@ -895,9 +894,10 @@ test('ROJO_GATEWAY_PLUGIN_UNLISTED_GRACE_MS: right after a restart (the machine\
   assert.match(decisions()[0].summary, /can't name \(no Studio window is listed there\)$/);
 });
 
-test('rojo_connect drives the gateway plugin\'s folder (stamping the window), passes the address, and still drives Rojo Multiplex\'s', () => {
+test('rojo_connect drives only the gateway plugin\'s folder (stamping the window) and passes the address', () => {
   const code = connectScript('connect', { project: 'harbor-1', timeoutSeconds: 45, studioId: 'win:copy', host: 'localhost', port: 34900 });
-  assert.match(code, new RegExp(`local folder = CoreGui:FindFirstChild\\("${ROJO_GATEWAY_PLUGIN_FOLDER}"\\)\\nif folder then\\n\\tfolder:SetAttribute\\("StudioId", "win:copy"\\)\\nelse\\n\\tfolder = CoreGui:FindFirstChild\\("${ROJO_PLUGIN_LEGACY_FOLDER}"\\)`));
+  assert.match(code, new RegExp(`local folder = CoreGui:FindFirstChild\\("${ROJO_GATEWAY_PLUGIN_FOLDER}"\\)\\nif not folder then\\n\\treturn "ROJO_ERROR: " \\.\\. .*\\nend\\nfolder:SetAttribute\\("StudioId", "win:copy"\\)`));
+  assert.doesNotMatch(code, /RojoMultiplex/, 'no Rojo Multiplex fallback (the user, 2026-12-08)');
   assert.match(code, /local copyOf = nil\n/);
   assert.match(code, /folder\.Connect:Invoke\("harbor-1", \{ start = true, accept = true, timeout = 45, host = "localhost", port = 34900, copyOf = copyOf \}\)/);
   assert.doesNotMatch(code, /__[A-Z_]+__/, 'every placeholder is filled');

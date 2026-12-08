@@ -233,7 +233,7 @@ rl.on('line', (line) => {
       features: {
         rojo: {
           processes: procs.adapter(), rojoCommand: 'rojo-fake', managerPort: 0,
-          legacyPluginFile: null, pluginsDir: path.join(dataDir, 'plugins'), installMissing: false,
+          pluginsDir: path.join(dataDir, 'plugins'), installMissing: false,
         },
       },
     },

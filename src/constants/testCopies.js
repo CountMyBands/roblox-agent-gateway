@@ -192,25 +192,6 @@ export const TEST_COPIES_ONLY_PROJECT_PLACES_TEXT = "Place {placeId} is not {pro
 export const TEST_COPIES_PLACE_FILE_HUB_ONLY = true;
 
 /**
- * Merge the repo into the copy.
- *
- * Why: Merging repo code into a copy needed Lune, which used about 15 GB and exhausted the hub; a copy is the saved place as is.
- * v2: lib/test-copies.js:16-18,288
- * Learned from: 2026-11-28, Lune removal (uncommitted)
- * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
- * Applies to: open_test_copy
- * Agents are told: TEST_COPIES_MERGE_REPO_ALLOWED_TEXT.
- * Was the fixed rule testCopies.mergeRepo.allowed.
- */
-export const TEST_COPIES_MERGE_REPO_ALLOWED = false;
-
-/**
- * What agents are told when TEST_COPIES_MERGE_REPO_ALLOWED acts; {placeholders} are filled in at runtime.
- * Was the agentText of the fixed rule testCopies.mergeRepo.allowed.
- */
-export const TEST_COPIES_MERGE_REPO_ALLOWED_TEXT = 'merge_repo is turned off: the gateway no longer runs Lune. A test copy is the saved place, holding the code Rojo has synced into the hub Studio. Put the code in the main repo checkout Rojo serves, let it sync, then open a copy.';
-
-/**
  * Built copies kept on the hub.
  *
  * Why: Older copy files on the hub are deleted so they do not pile up.
@@ -336,25 +317,15 @@ export const TEST_COPIES_FILE_ENDING = '.v3.rbxl';
 /**
  * What counts as a test copy.
  *
- * Why: Only windows whose file matches this may be closed by the sweeps and have their file deleted, never a place the user opened, and never v2's copies: the name must end in TEST_COPIES_FILE_ENDING, which v2 never writes.
+ * Why: Only windows whose file matches this may be closed by the sweeps and have their file deleted, never a place the user opened, and never v2's copies: the name must end in TEST_COPIES_FILE_ENDING, which v2 never writes. Copies of an XML place (.v3.rbxlx) count too, so the sweeps close and delete them like any other copy (they were left behind before, the user, 2026-12-08). close_studio closes every process showing one such file.
  * v2: lib/place-hosts.js:55 (isTestCopyFile; v2's pattern ends -<hhmmss>.rbxl, v3's -<hhmmss>.v3.rbxl)
- * Learned from: 8b1bb59; 2026-12-04 parity gate P2
+ * Learned from: 8b1bb59; 2026-12-04 parity gate P2; agent:af92694c, 2026-12-05 (one copy shown by several processes)
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Platform fact (Studio, Roblox or the OS).
- * Applies to: open_test_copy, run_playtest, close_studio
+ * Applies to: open_test_copy, run_playtest, close_studio, the dashboard's Close
  * Was the fixed rule testCopies.recognisePattern.
  */
-export const TEST_COPIES_RECOGNISE_PATTERN = '[\\\\/](?:RAG[\\\\/]places|\\.rag[\\\\/]places|places[\\\\/]copies)[\\\\/][a-z0-9-]+-\\d{8}-\\d{6}\\.v3\\.rbxl$';
-
-/**
- * Treat .rbxlx copies as test copies.
- *
- * Why: Copies of XML places keep the .rbxlx extension; today they are not recognised, so sweeps skip them (known gap).
- * v2: lib/test-copies.js:221 vs lib/place-hosts.js:55
- * Applies to: open_test_copy, run_playtest, close_studio
- * Was the fixed rule testCopies.recogniseRbxlx.
- */
-export const TEST_COPIES_RECOGNISE_RBXLX = false;
+export const TEST_COPIES_RECOGNISE_PATTERN = '[\\\\/](?:RAG[\\\\/]places|\\.rag[\\\\/]places|places[\\\\/]copies)[\\\\/][a-z0-9-]+-\\d{8}-\\d{6}\\.v3\\.rbxlx?$';
 
 /**
  * Next step given with a new copy.

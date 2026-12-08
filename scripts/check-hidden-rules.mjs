@@ -12,8 +12,7 @@
 // src/constants/: an unread constant is a rule that silently does nothing. Read
 // means its name appears in code (comments do not count) in src/ (outside
 // src/constants/), bin/, dashboard/, electron/ or scripts/, either imported or named as a
-// reason ('area.NAME' in a Decision); the v2 import's mapping to 'area.NAME'
-// does not count, since it only reports values. A constant another constant is
+// reason ('area.NAME' in a Decision). A constant another constant is
 // built from is read when that one is; a NAME_TEXT companion is read when its
 // NAME is named as a reason (constant() hands agents the text). A constant
 // that documents a fact no code acts on (a platform fact kept for people) says
@@ -128,12 +127,10 @@ export const docOnly = (doc) => /^\s*\*\s*Doc-only:\s*\S/m.test(doc);
 /**
  * The names code reads: every UPPER_SNAKE word outside comments, plus the
  * NAMEs it names as a reason ('area.NAME').
- * @param {string} text @param {{importMap?: boolean}} [o]
- *   importMap: the v2 import, whose 'area.NAME' mapping strings only report values and do not count
+ * @param {string} text
  */
-export function namesRead(text, { importMap = false } = {}) {
-  let code = stripComments(text);
-  if (importMap) code = code.replace(/(['"`])[a-z][a-zA-Z0-9]*\.[A-Z][A-Z0-9_]*\1/g, "''");
+export function namesRead(text) {
+  const code = stripComments(text);
   const words = new Set(code.match(/\b[A-Z][A-Z0-9_]*\b/g) ?? []);
   const reasons = new Set([...code.matchAll(/\b[a-z][a-zA-Z0-9]*\.([A-Z][A-Z0-9_]*)\b/g)].map((m) => m[1]));
   return { words, reasons };
@@ -152,7 +149,7 @@ export function unreadConstants() {
   const words = new Set();
   const reasons = new Set();
   for (const file of readers) {
-    const read = namesRead(fs.readFileSync(file, 'utf8'), { importMap: file.startsWith(path.join(root, 'import') + path.sep) });
+    const read = namesRead(fs.readFileSync(file, 'utf8'));
     for (const w of read.words) words.add(w);
     for (const r of read.reasons) reasons.add(r);
   }

@@ -1,6 +1,0 @@
-{
-  "machines": {
-    "agent": { "state": "signed_out", "at": "2026-12-01T10:00:00.000Z", "since": "2026-12-01T10:00:00.000Z", "log": "fake.log", "place": null, "label": "Test MacBook (SSH)" },
-    "win": { "state": "signed_in", "at": "2026-12-01T09:00:00.000Z", "since": "2026-11-30T09:00:00.000Z", "log": null, "place": null, "label": "Windows PC (local)" }
-  }
-}

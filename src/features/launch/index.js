@@ -1,6 +1,6 @@
 // @ts-check
 // Launching and closing Studio: open_place (launcher.js) and close_studio
-// (closer.js), plus the hidden close_test_copy alias. Other features use the
+// (closer.js). Other features use the
 // same launcher (open_test_copy opens its copies through it) and the undo
 // baselines (keepingUndoBaseline, for housekeeping that leaves undo steps).
 //
@@ -22,7 +22,7 @@ import { createBaselines } from './unsaved.js';
 import { createStudioAccess } from './studios.js';
 import { createModeGuard } from './observe.js';
 import { placeHostResolver } from '../../machines/placeHost.js';
-import { STUDIO_CLOSE_TEST_COPY_ALIAS, STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, STUDIO_LAUNCH_MAX_WAIT_MS, STUDIO_LAUNCH_WAIT_MS, STUDIO_UNDO_BASELINE_WAIT_MS } from '../../constants/launches.js';
+import { STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, STUDIO_LAUNCH_MAX_WAIT_MS, STUDIO_LAUNCH_WAIT_MS, STUDIO_UNDO_BASELINE_WAIT_MS } from '../../constants/launches.js';
 
 /**
  * @typedef {import('../../rules/registry.js').Registry} Registry
@@ -200,16 +200,6 @@ export function createFeature(ctx) {
       readOnly: false,
       async handler(args) { return reply(await closer.close(args ?? {})); },
     },
-    ...(STUDIO_CLOSE_TEST_COPY_ALIAS ? [{
-      // Called, never listed: agents that still know the old name.
-      name: 'close_test_copy',
-      description: 'Old name of close_studio, for test copies only.',
-      inputSchema: { type: 'object', properties: { target_studio_id: { type: 'string' } }, required: ['target_studio_id'] },
-      readOnly: false,
-      hidden: true,
-      /** @param {Record<string, *>} args */
-      async handler(args) { return reply(await closer.closeTestCopyAlias(args ?? {})); },
-    }] : []),
   ];
 
   return {

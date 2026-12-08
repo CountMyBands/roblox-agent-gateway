@@ -5,12 +5,12 @@
 // list_devices lists every machine (the target Studio ID prefixes) with its
 // app's link (machines/deviceLink.js): connected, the route it dialled, its
 // client and app version, platform, what it can do (capabilities) and its
-// last system info. A machine's app is v3's (paired by code) or v2's
-// (DEVICES_V2_CLIENTS_ACCEPTED: the machines paired with v2, reached over
-// SSH); this PC is the hub itself (route 'local'). Read-only.
+// last system info. A machine's app is one paired by code, or one on a
+// machine reached over SSH, listed only (DEVICES_LINK_SSH_PRESENCE_ONLY); this
+// PC is the hub itself (route 'local'). Read-only.
 //
 // machine_screenshot asks a machine's app for an OS screenshot
-// ('screen.capture', the same method on v2's and v3's Mac app): a Studio's
+// ('screen.capture' on the Mac app): a Studio's
 // whole window (its process found as v2 did: the file the gateway opened it
 // with, else its place, file or window title) or the main display. It runs
 // only inside the app there, under its own privacy permissions

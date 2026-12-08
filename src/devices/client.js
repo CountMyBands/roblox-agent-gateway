@@ -37,9 +37,9 @@
 //                               rojoForward.js): the projects' ports to carry from
 //                               this machine's loopback to the hub's LAN relay over
 //                               TLS pinned to the hub's certificate. The pin comes
-//                               with the pairing, or (a pairing made before pins)
-//                               from the hub's welcome once; a different one later
-//                               is never taken: pair again
+//                               with the pairing only: a pairing without one is
+//                               never given one later, and a different one is
+//                               never taken: pair again
 // The one thing it starts on the link: its agents' MCP calls
 // (DEVICES_AGENT_MCP_VIA_LINK). agent() passes one HTTP request from the
 // app's own agent endpoint (agentMcp.js) to the hub as {type:'agent'} and
@@ -435,8 +435,7 @@ export function createDeviceClient({
     // The gateway's Studio plugin, written here; only the gateway's own plugin file names (checkPluginName).
     'plugin.install': (p) => {
       const bytes = takeUpload(p, 'plugin');
-      const remove = Array.isArray(p.remove) ? p.remove.map(checkPluginName) : [];
-      const out = writePluginFiles({ dir: pluginsDir ?? pluginsFolder(), name: checkPluginName(p.name), bytes, remove });
+      const out = writePluginFiles({ dir: pluginsDir ?? pluginsFolder(), name: checkPluginName(p.name), bytes });
       log(`installed the gateway's Studio plugin at ${out.installed}`);
       return out;
     },
@@ -585,7 +584,7 @@ export function createDeviceClient({
             // undoes another), and after any routes message before it: the machine's id (renamed on the hub), the
             // routes, the ports (a device port that moves, the gateway port), the pin, then the word that the port
             // speaks TLS. A LAN link still in the clear then moves to TLS at once.
-            keeping = keeping.then(() => keepMachine(p, m.machine)).then(() => keepRoutes(p, m.routes)).then(() => keepPorts(p, m, route)).then(() => keepPin(p, m.hubCert)).then(() => keepTls(p, m.hubCert)).then(() => {
+            keeping = keeping.then(() => keepMachine(p, m.machine)).then(() => keepRoutes(p, m.routes)).then(() => keepPorts(p, m, route)).then(() => checkPin(p, m.hubCert)).then(() => keepTls(p, m.hubCert)).then(() => {
               if (secure || switched || ws.readyState !== ws.OPEN || !tlsFor(route.url, p)) return;
               switched = true;
               log(`the hub's device port speaks TLS; moving the ${route.kind} link to it`);
@@ -687,23 +686,17 @@ export function createDeviceClient({
   }
 
   /**
-   * The hub certificate's pin from its welcome: kept when this pairing has
-   * none yet (one made before pins); a different one is never taken (the
-   * hub's certificate is not the one this machine trusts): pair again.
+   * The hub certificate's pin from its welcome, checked against the pairing's. The pin comes only with pairing: a
+   * pairing without one (made before pins) is never given one by the link, and a different one is never taken (the
+   * hub's certificate is not the one this machine trusts). Either way LAN sync stays off: pair again.
    * @param {Pairing} p @param {*} given
    */
-  async function keepPin(p, given) {
+  async function checkPin(p, given) {
     const pin = normalPin(given?.sha256);
     const kept = normalPin(p.hubPin);
     if (!pin || pin === kept) return;
-    if (kept) { log("the hub's certificate is not the one this machine was paired with: LAN sync stays off until it is paired again"); return; }
-    hubPin = pin;
-    p.hubPin = pin;
-    try {
-      const current = await readPairing();
-      if (current && current.token === p.token && !normalPin(current.hubPin)) await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ ...current, hubPin: pin }));
-      log("kept the hub's certificate pin for encrypted LAN sync");
-    } catch (e) { log(`could not keep the hub's certificate pin: ${errorText(e)}`); }
+    log(kept ? "the hub's certificate is not the one this machine was paired with: LAN sync stays off until it is paired again"
+      : 'this pairing holds no pin for the hub\'s certificate: LAN sync stays off until it is paired again');
   }
 
   /**

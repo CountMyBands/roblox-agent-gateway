@@ -348,7 +348,6 @@ export const TOOLS_PLAIN_NAMES = Object.freeze({
   cancel_asset_request: 'Cancel an upload request',
   character_navigation: 'Walk the character',
   close_studio: 'Close a Studio window',
-  close_test_copy: 'Close a test copy',
   copy_instance: 'Copy objects',
   create_skill: 'Create a skill',
   edit_skill: 'Edit a skill',

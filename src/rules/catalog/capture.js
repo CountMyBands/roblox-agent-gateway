@@ -2,10 +2,10 @@
 // Seeing what Studio shows, and the Mac focus guard. Recording video on a
 // machine is the video_capture tool switch there (tools.disabled, per
 // machine). Its own rule, recordings.allowed, was retired 2026-12-04 (the
-// user: "remove settings that are already other settings"); store.js migrates
-// a stored "off" onto the switch. Where save_image may copy saved images to is
-// a setting below. That agents never use a machine's real mouse or keyboard,
-// screenshots, the rest of saved images and the permissions window are fixed
+// user: "remove settings that are already other settings"). Where save_image may
+// copy saved images to is a setting below. That agents never use a machine's real
+// mouse or keyboard, screenshots, the rest of saved images and the permissions
+// window are fixed
 // in src/constants/capture.js.
 import { defineRule, t } from '../define.js';
 

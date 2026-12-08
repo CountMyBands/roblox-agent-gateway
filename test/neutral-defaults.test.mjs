@@ -1,9 +1,7 @@
 // A stranger's install names no one's machines, people, folders, models or
-// games: the defaults are neutral and Alex's own values arrive through the v2
-// import (test/import-v2.test.mjs). This greps src/ for the Alex-specific
-// values v3 used to carry (code and text, not comments or learnedFrom history;
-// src/import/v2.js is skipped: it holds v2's own built-in values so the import
-// can carry them onto Alex's install). run_playtest finds a game's harness by
+// games: the defaults are neutral and Alex's own values are settings. This
+// greps src/ for the Alex-specific values v3 used to carry (code and text, not
+// comments or learnedFrom history). run_playtest finds a game's harness by
 // its PlayTest folder under src, whatever the layout. And no file anywhere in
 // the repo (code, tests, docs, comments) holds a real network address, login,
 // Roblox ID or account name: tests use fakes.
@@ -20,7 +18,6 @@ import { AGENT_TEXT_INSTRUCTION_SENTENCES } from '../src/constants/agentText.js'
 import { SCREENING_PROMPT } from '../src/constants/screening.js';
 
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
-const IMPORTER = path.join(SRC, 'import', 'v2.js');
 
 /** The Alex-specific values removed from src (each: what it was). */
 const REMOVED = [
@@ -52,7 +49,6 @@ const isCode = (line) => {
 test('a fresh install carries none of the Alex-specific values v3 used to have', () => {
   const hits = [];
   for (const file of files(SRC)) {
-    if (file === IMPORTER) continue;
     fs.readFileSync(file, 'utf8').split(/\r?\n/).forEach((line, i) => {
       if (!isCode(line)) return;
       const code = line.replace(/\s\/\/ .*$/, ''); // a trailing comment is not code

@@ -144,20 +144,11 @@ function fakeDoorway({ active = true } = {}) {
   return d;
 }
 
-/** A v2 data folder holding v2's hub config (config.json): a first start with it is the hub, to import it. */
-function v2HubFolder() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rag-v2-hub-'));
-  tempDirs.push(dir);
-  fs.writeFileSync(path.join(dir, 'config.json'), '{}');
-  return dir;
-}
-
-function hubDeps({ gw, doorway, firstRun = null, v2Dir = v2HubFolder() }) {
-  const seen = { gatewayOptions: null, firstRun: [], releases: [] };
+function hubDeps({ gw, doorway }) {
+  const seen = { gatewayOptions: null, releases: [] };
   return {
     seen,
     deps: {
-      v2Dir,
       createSecretStore: () => ({ get: async () => null }),
       createRegistry: () => ({ get: (id) => (id === 'network.port' ? 4747 : undefined) }),
       RuleStore: class {},
@@ -171,22 +162,21 @@ function hubDeps({ gw, doorway, firstRun = null, v2Dir = v2HubFolder() }) {
         gw.server.port = o.port;
         return gw;
       },
-      firstRunImport: async (o) => {
-        seen.firstRun.push(o);
-        return firstRun ?? { ran: false, why: 'test', announce: (activity) => activity.event({ type: 'import', message: 'announced' }) };
-      },
     },
   };
 }
 
-async function startHub({ active = true, platform = 'win32', isPackaged = false, launchAtLogin = false, values = {}, argv = [], proc = null, dialog = null, v2 = true } = {}) {
+/** A first start is the hub only with --hub (DEVICES_APP_FIRST_START_PAIRS). @param {string[]} argv */
+const asHub = (argv) => [...argv, '--hub'];
+
+async function startHub({ active = true, platform = 'win32', isPackaged = false, launchAtLogin = false, values = {}, argv = [], proc = null, dialog = null } = {}) {
   const e = fakeElectron({ isPackaged });
   if (dialog) e.electron.dialog = dialog;
   const gw = fakeGateway({ launchAtLogin, values });
   const doorway = fakeDoorway({ active });
-  const { deps, seen } = hubDeps({ gw, doorway, ...(v2 ? {} : { v2Dir: null }) });
+  const { deps, seen } = hubDeps({ gw, doorway });
   const timers = fakeTimers();
-  const shell = createShell({ electron: e.electron, deps, argv, platform, assetsDir: '/assets', version: '3.0.0-test', env: {}, timers, proc });
+  const shell = createShell({ electron: e.electron, deps, argv: asHub(argv), platform, assetsDir: '/assets', version: '3.0.0-test', env: {}, timers, proc });
   assert.equal(shell.prepare(), true);
   await shell.start();
   await tick();
@@ -225,19 +215,6 @@ test('--quit with no app running closes the doorway it left (the rollback finds 
     assert.ok(e.calls.some((c) => c[0] === 'quit'), 'and the copy quits');
     if (stops) assert.match(logOf(e), /closed the doorway it left/);
   }
-});
-
-test("prepare: before ready, v2's safeStorage key is offered to v3's own data folder; a failing seed is logged, never fatal (parity N1)", () => {
-  const e = fakeElectron();
-  const seeds = [];
-  const shell = createShell({ electron: e.electron, deps: { seedV2Key: (o) => { seeds.push(o); return { seeded: true, why: "v2's safeStorage key carried to v3" }; } }, argv: [], platform: 'win32', assetsDir: '/a', version: 'x', timers: fakeTimers() });
-  assert.equal(shell.prepare(), true);
-  assert.deepEqual(seeds, [{ dataDir: e.dataDir }]);
-  assert.match(logOf(e), /First start: v2's safeStorage key carried to v3/);
-  const broken = fakeElectron();
-  const again = createShell({ electron: broken.electron, deps: { seedV2Key: () => { throw new Error('unreadable'); } }, argv: [], platform: 'win32', assetsDir: '/a', version: 'x', timers: fakeTimers() });
-  assert.equal(again.prepare(), true);
-  assert.match(logOf(broken), /v2's safeStorage key not carried: unreadable/);
 });
 
 test('APP_UNCAUGHT_LOGGED: an error nothing caught goes to desktop.log with its stack, never to a blocking error box', () => {
@@ -290,18 +267,14 @@ test('desktop.log rolls over at APP_DESKTOP_LOG_MAX_MB, keeping APP_DESKTOP_LOG_
   assert.ok(!fs.existsSync(`${file}.${APP_DESKTOP_LOG_KEEP + 1}`), 'the oldest went');
 });
 
-test('hub start behind the doorway: first-run import, seeded machines file, gateway on the inner port, window on #admin', async () => {
-  const { e, gw, seen, shell, ports, timers } = await startHub();
-  assert.equal(seen.firstRun.length, 1, 'the first-run import hook ran once');
-  assert.equal(seen.firstRun[0].dataDir, e.dataDir);
-  assert.ok(seen.firstRun[0].secrets, 'and got the secret store');
+test('hub start behind the doorway: seeded machines file, gateway on the inner port, window on #admin', async () => {
+  const { e, seen, shell, ports, timers } = await startHub();
   const machines = JSON.parse(fs.readFileSync(path.join(e.dataDir, DATA_MACHINES_FILE), 'utf8')).machines;
   assert.deepEqual(machines.map((m) => m.id), [thisPc('win32').id], 'seeded with this PC');
   assert.equal(seen.gatewayOptions.port, ports.gateway);
   assert.equal(seen.gatewayOptions.deps.features.transfer.relayListenPort, ports.relayUpstream);
   assert.equal(seen.gatewayOptions.deps.safeStorage, e.electron.safeStorage, 'the OS keychain is Electron safeStorage');
   assert.equal(typeof seen.shell.desktop, 'function');
-  assert.ok(gw.activity.entries.some((x) => x.message === 'announced'), 'the import was announced in Activity');
   assert.equal(e.windows.length, 1);
   assert.equal(e.windows[0].urls[0], `http://127.0.0.1:${ports.public}/#admin=${encodeURIComponent(TOKEN)}`);
   assert.equal(shell.state.mode, 'hub');
@@ -323,7 +296,7 @@ test('hub start without a doorway: the gateway takes the public port, no relay o
 test('a window whose first show is swallowed by a hidden launcher is shown again, so the next update still notes it open', async () => {
   const e = fakeElectron({ launchedHidden: true });
   const { deps } = hubDeps({ gw: fakeGateway(), doorway: fakeDoorway() });
-  const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'win32', assetsDir: '/assets', version: '3.0.0-test', env: {}, timers: fakeTimers() });
+  const shell = createShell({ electron: e.electron, deps, argv: asHub([]), platform: 'win32', assetsDir: '/assets', version: '3.0.0-test', env: {}, timers: fakeTimers() });
   assert.equal(shell.prepare(), true);
   await shell.start();
   await tick();
@@ -353,7 +326,7 @@ test('an update stopping the app with its window open opens the window again in 
   fs.mkdirSync(next.dataDir, { recursive: true });
   fs.copyFileSync(note, path.join(next.dataDir, APP_REOPEN_WINDOW_FILE));
   const { deps } = hubDeps({ gw: fakeGateway(), doorway: fakeDoorway() });
-  const shell2 = createShell({ electron: next.electron, deps, argv: ['--hidden'], platform: 'win32', assetsDir: '/assets', version: '3.0.0-test', env: {}, timers: fakeTimers() });
+  const shell2 = createShell({ electron: next.electron, deps, argv: asHub(['--hidden']), platform: 'win32', assetsDir: '/assets', version: '3.0.0-test', env: {}, timers: fakeTimers() });
   assert.equal(shell2.prepare(), true);
   await shell2.start();
   await tick();
@@ -364,7 +337,7 @@ test('an update stopping the app with its window open opens the window again in 
   const old = fakeElectron();
   fs.mkdirSync(old.dataDir, { recursive: true });
   fs.writeFileSync(path.join(old.dataDir, APP_REOPEN_WINDOW_FILE), JSON.stringify({ at: Date.now() - APP_REOPEN_WINDOW_WITHIN_MS - 1 }));
-  const shell3 = createShell({ electron: old.electron, deps: hubDeps({ gw: fakeGateway(), doorway: fakeDoorway() }).deps, argv: ['--hidden'], platform: 'win32', assetsDir: '/assets', version: '3.0.0-test', env: {}, timers: fakeTimers() });
+  const shell3 = createShell({ electron: old.electron, deps: hubDeps({ gw: fakeGateway(), doorway: fakeDoorway() }).deps, argv: asHub(['--hidden']), platform: 'win32', assetsDir: '/assets', version: '3.0.0-test', env: {}, timers: fakeTimers() });
   assert.equal(shell3.prepare(), true);
   await shell3.start();
   await tick();
@@ -508,7 +481,7 @@ test('Start Menu shortcut: the installed Windows app keeps it on its own exe wit
     if (existing) { fs.mkdirSync(path.dirname(lnkOf(e)), { recursive: true }); fs.writeFileSync(lnkOf(e), 'lnk'); }
     const gw = fakeGateway();
     const { deps } = hubDeps({ gw, doorway: fakeDoorway({ active: true }) });
-    const shell = createShell({ electron: e.electron, deps, argv: [], platform, assetsDir: '/assets', version: '3.0.0-test', env: {}, timers: fakeTimers() });
+    const shell = createShell({ electron: e.electron, deps, argv: asHub([]), platform, assetsDir: '/assets', version: '3.0.0-test', env: {}, timers: fakeTimers() });
     assert.equal(shell.prepare(), true);
     await shell.start();
     await tick();
@@ -650,10 +623,9 @@ function lockedStore(pairing) {
   };
 }
 
-function deviceDeps({ secrets, started, adoptV2Pairing }) {
+function deviceDeps({ secrets, started }) {
   return {
     createSecretStore: () => secrets,
-    ...(adoptV2Pairing ? { adoptV2Pairing } : {}),
     run: async () => ({ code: 0 }),
     startDevice: async (o) => { started.push(o); return { client: { pair: async () => ({}) }, stop: async () => {} }; },
     createPlaceHost: () => ({}),
@@ -661,7 +633,6 @@ function deviceDeps({ secrets, started, adoptV2Pairing }) {
     fetch: async (url) => (url.endsWith('/api/connect') ? { ok: true } : { ok: false }),
     // Starting a hub here is the bug: these fail the test.
     createGateway: async () => { throw new Error('a paired machine started as a hub'); },
-    firstRunImport: async () => { throw new Error('a paired machine ran the hub first-run'); },
   };
 }
 
@@ -699,24 +670,6 @@ test('a paired machine whose keychain will not open never starts as a hub: it wa
   assert.equal(e.windows.length, 1, 'the same window moves to the hub dashboard');
   assert.equal(e.windows[0].urls.at(-1), `http://hub.test:4760/#device=${encodeURIComponent(pairing.token)}`);
   await shell.quit('quit');
-});
-
-test('a v2 pairing that cannot be carried over (no keychain) still makes a device, never a hub', async () => {
-  const e = fakeElectron();
-  const started = [];
-  const timers = steppedTimers();
-  const secrets = { has: async () => false, get: async () => { throw new Error('The OS keychain is not available to this process'); } };
-  const adoptV2Pairing = async () => { throw new Error('The OS keychain is not available to this process'); };
-  const shell = createShell({ electron: e.electron, deps: deviceDeps({ secrets, started, adoptV2Pairing }), argv: [], platform: 'darwin', assetsDir: '/a', version: '3.0.0-test', timers });
-  shell.prepare();
-  void shell.start();
-  await tick(); await tick(); await tick();
-  assert.equal(shell.state.mode, 'device');
-  assert.equal(started.length, 0);
-  assert.ok(!fs.existsSync(path.join(e.dataDir, DATA_MACHINES_FILE)), 'no hub config is seeded');
-  assert.match(logOf(e), /v2 pairing not adopted/);
-  await shell.quit('quit');
-  await timers.runAll();
 });
 
 test('device mode over the LAN to a hub that speaks TLS: https only, its requests and its window pinned to the hub certificate (DEVICES_LINK_TLS)', async () => {
@@ -903,15 +856,14 @@ test("DEVICES_UPDATES_CHECK_ON_RECONNECT: when the link comes back after a drop 
 // ---------------------------------------------------------------- a first start: the pairing window (DEVICES_APP_FIRST_START_PAIRS)
 
 /**
- * A freshly unzipped app: no machines file, no pairing, no v2. Its device client's pair() keeps the pairing in the
+ * A freshly unzipped app: no machines file, no pairing. Its device client's pair() keeps the pairing in the
  * store like the real one; pairResult makes it refuse instead. Starting a hub fails the test.
  */
-function freshDeps({ pairResult = null, firstRun = null } = {}) {
+function freshDeps({ pairResult = null } = {}) {
   const store = new Map();
   const started = [];
   const pairs = [];
   const deps = {
-    v2Dir: null,
     createSecretStore: () => ({
       has: async (name) => store.has(name),
       get: async (name) => store.get(name) ?? null,
@@ -936,7 +888,6 @@ function freshDeps({ pairResult = null, firstRun = null } = {}) {
     createUpdater: () => ({ start: () => started.push('updater'), stop: () => {}, check: async () => {} }),
     fetch: async (url) => ({ ok: url.endsWith('/api/connect') }),
     createGateway: async () => { throw new Error('a fresh machine started as a hub'); },
-    firstRunImport: firstRun ?? (async () => { throw new Error('a fresh machine ran the hub first-run'); }),
   };
   return { deps, store, started, pairs };
 }
@@ -1051,8 +1002,7 @@ test('a --pair start that fails opens the pairing window with the address and wh
 
 test('"Make this PC the hub" in the pairing window: the hub first run seeds this PC, then the app restarts as the hub', async () => {
   const e = fakeElectron();
-  const imports = [];
-  const { deps } = freshDeps({ firstRun: async (o) => { imports.push(o); return { ran: false, why: 'test' }; } });
+  const { deps } = freshDeps();
   const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'win32', assetsDir: '/a', version: '3.0.0-test', timers: fakeTimers() });
   shell.prepare();
   const running = shell.start();
@@ -1061,7 +1011,6 @@ test('"Make this PC the hub" in the pairing window: the hub first run seeds this
   assert.deepEqual(await ipcCall(e, 'rag-pairing:make-hub'), { ok: true });
   await running;
   await tick();
-  assert.equal(imports.length, 1, 'the v2 import hook ran');
   const machines = JSON.parse(fs.readFileSync(path.join(e.dataDir, DATA_MACHINES_FILE), 'utf8')).machines;
   assert.deepEqual(machines.map((m) => m.id), [thisPc('win32').id]);
   assert.ok(e.calls.some((c) => c[0] === 'relaunch'), 'restarted');
@@ -1069,14 +1018,9 @@ test('"Make this PC the hub" in the pairing window: the hub first run seeds this
   assert.match(logOf(e), /Make this PC the hub \(pairing window\): restarting as the hub/);
 });
 
-test('a first start becomes the hub with --hub, or with v2\'s hub config there to import', async () => {
-  const flagged = await startHub({ argv: ['app', '--hub'], v2: false });
+test('a first start becomes the hub with --hub', async () => {
+  const flagged = await startHub({ argv: ['app'] });
   assert.equal(flagged.shell.state.mode, 'hub');
   assert.ok(fs.existsSync(path.join(flagged.e.dataDir, DATA_MACHINES_FILE)), '--hub seeds this PC');
   assert.equal(flagged.e.windows[0].urls[0].includes('#admin='), true);
-
-  const imported = await startHub();
-  assert.equal(imported.shell.state.mode, 'hub');
-  assert.equal(imported.seen.firstRun.length, 1, 'the v2 import runs');
-  assert.match(logOf(imported.e), /v2's hub config is at .*config\.json, so this PC is the hub and imports it/);
 });

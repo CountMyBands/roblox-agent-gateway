@@ -23,7 +23,6 @@
 //                      string "<old>:<studio id>" (a target_studio_id)
 //                      anywhere. Never any other string: 'agent' is also who
 //                      asked for a Rojo sync or an upload.
-//   v2's client.json   its `device` (MACHINES_RENAME_CLIENT_FILES)
 //   the secret store   device tokens (DEVICES_TOKEN_SECRET_PREFIX) and Studio
 //                      plugin secrets (ROJO_PLUGIN_SECRET_PREFIX), whose names
 //                      carry the machine
@@ -36,13 +35,12 @@
 // step is safe to repeat). Undo by hand: quit the app, copy files/ back over
 // the data folder, start it again (docs/DEVICES.md, Renaming a machine).
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { idFromName, formerIdsOf } from './machineId.js';
 import { GROUPS } from '../rules/catalog/index.js';
 import {
   MACHINES_ID_TAKEN_TEXT, MACHINES_NAME_PATTERN, MACHINES_RENAME_AT_START, MACHINES_RENAME_BACKUP_FOLDER,
-  MACHINES_RENAME_CLIENT_FILES, MACHINES_RENAME_REINSTALLS_PLUGIN,
+  MACHINES_RENAME_REINSTALLS_PLUGIN,
 } from '../constants/machines.js';
 import { DATA_MACHINES_FILE } from '../constants/data.js';
 import { DEVICES_MAC_PAIRING_FILE, DEVICES_TOKEN_SECRET_PREFIX } from '../constants/devices.js';
@@ -330,11 +328,10 @@ async function moveSecrets(secrets, moves) {
 /**
  * The start's rename step (MACHINES_RENAME_AT_START): finishes a journal left by a start that stopped part-way, else
  * plans the renames and makes them. Never throws for one file: what failed is in the answer and the log.
- * @param {{dataDir: string, machinesFile?: string, secrets?: import('../secrets/index.js').SecretStore|null, now?: () => number, log?: (line: string) => void, home?: string}} o
- *   home: the home folder MACHINES_RENAME_CLIENT_FILES' '~' means (tests pass their own)
+ * @param {{dataDir: string, machinesFile?: string, secrets?: import('../secrets/index.js').SecretStore|null, now?: () => number, log?: (line: string) => void}} o
  * @returns {Promise<{moves: Move[], skipped: {from: string, to: string, why: string}[], failed: string[], backup: string|null}>}
  */
-export async function renameMachinesAtStart({ dataDir, machinesFile = path.join(dataDir, DATA_MACHINES_FILE), secrets = null, now = Date.now, log = () => {}, home = os.homedir() }) {
+export async function renameMachinesAtStart({ dataDir, machinesFile = path.join(dataDir, DATA_MACHINES_FILE), secrets = null, now = Date.now, log = () => {} }) {
   const none = { moves: [], skipped: [], failed: [], backup: null };
   if (!MACHINES_RENAME_AT_START || !fs.existsSync(machinesFile)) return none;
   const root = path.join(dataDir, MACHINES_RENAME_BACKUP_FOLDER);
@@ -395,20 +392,6 @@ export async function renameMachinesAtStart({ dataDir, machinesFile = path.join(
   for (const rel of [SECRETS_FILE, DEVICES_MAC_PAIRING_FILE]) keep(rel);
   for (const rel of dataFiles(dataDir)) rewrite(rel, (text) => movedText(rel, text, (v) => (rel === ROJO_GATEWAY_PLUGIN_UPDATES_FILE && MACHINES_RENAME_REINSTALLS_PLUGIN ? forgetInstalls(moveIds(v, map), map) : moveIds(v, map))));
   rewrite(RULES_HISTORY_FILE, (text) => movedText(RULES_HISTORY_FILE, text, (v) => moveHistoryIds(v, map)));
-  // v2's client.json outside the data folder: its `device`, backed up under files/~/.
-  for (const name of MACHINES_RENAME_CLIENT_FILES) {
-    const file = name.startsWith('~') ? path.join(home, name.slice(1)) : name;
-    try {
-      if (!fs.existsSync(file)) continue;
-      const before = fs.readFileSync(file, 'utf8');
-      const d = JSON.parse(before);
-      if (typeof d?.device !== 'string' || !map.has(d.device)) continue;
-      const copy = path.join(filesDir, '~', path.relative(home, file));
-      if (!fs.existsSync(copy)) { fs.mkdirSync(path.dirname(copy), { recursive: true }); fs.copyFileSync(file, copy); }
-      writeWhole(file, jsonText(before, { ...d, device: map.get(d.device) }));
-      changed.push(name);
-    } catch (e) { failed.push(name); log(`Machine rename: ${name} not changed (${e instanceof Error ? e.message : e})`); }
-  }
   rewrite(RULES_FILE, (text) => { const d = JSON.parse(text); const w = moveRuleIds(d, map); return JSON.stringify(w) === JSON.stringify(d) ? null : jsonText(text, w); });
   /** @type {{from: string, to: string}[]} */
   let secretMoves = [];
@@ -436,7 +419,7 @@ export async function renameMachinesAtStart({ dataDir, machinesFile = path.join(
     return { moves, skipped, failed, backup };
   }
   fs.mkdirSync(backup, { recursive: true });
-  writeWhole(path.join(backup, 'record.json'), `${JSON.stringify({ at: new Date(at).toISOString(), moves, changed, secrets: secretMoves.map((s) => s.from.replace(/\.[0-9a-f]+$/, '.…')), failed, undo: "Quit the app, copy files/ back over the data folder (files/~/ to the home folder), then start it." }, null, 2)}\n`);
+  writeWhole(path.join(backup, 'record.json'), `${JSON.stringify({ at: new Date(at).toISOString(), moves, changed, secrets: secretMoves.map((s) => s.from.replace(/\.[0-9a-f]+$/, '.…')), failed, undo: 'Quit the app, copy files/ back over the data folder, then start it.' }, null, 2)}\n`);
   fs.rmSync(journal, { force: true });
   log(`Renamed machine ids: ${moves.map((m) => `${m.from} → ${m.to}`).join(', ')}. The old ids no longer work. Backup: ${backup}`);
   return { moves, skipped, failed, backup };

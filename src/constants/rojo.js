@@ -8,9 +8,9 @@
 // ---------------------------------------------------------------- servers and ports
 
 /**
- * Rojo Multiplex plugin port.
+ * The gateway's plugin API port.
  *
- * Why: The Rojo Multiplex plugin in Studio looks for the project list on this port.
+ * Why: The gateway's plugin in Studio looks for the project list on this port.
  * v2: lib/rojo-projects.js:22 (rojo.managerPort); server.js:3286-3303
  * Learned from: 3c6e053
  * Platform fact (Studio, Roblox or the OS).
@@ -18,16 +18,6 @@
  * Was the fixed rule rojo.managerPort.
  */
 export const ROJO_MANAGER_PORT = 34_871;
-
-/**
- * Plugin API port while v3 runs beside a live gateway (until the cut-over, or bin/dev.mjs --beside); otherwise ROJO_MANAGER_PORT.
- *
- * Why: The live gateway (v2) serves the Rojo Multiplex plugin on ROJO_MANAGER_PORT; a v3 dev run must never take that port (it would grab it the moment v2 restarts, and the user's plugin would talk to the wrong gateway). Like NETWORK_V3_DEV_PORT (5747) it sits beside the dev gateway port; from the cut-over (GATEWAY_RELEASE) besidePort() (src/core/beside.js) picks ROJO_MANAGER_PORT instead.
- * v2: none: new in v3
- * Learned from: the rebuild plan §6.1
- * Applies to: rojo_projects, rojo_project, rojo_connect, Projects
- */
-export const ROJO_MANAGER_V3_DEV_PORT = 5871;
 
 /**
  * Retry a busy plugin port every (ms).
@@ -42,7 +32,9 @@ export const ROJO_MANAGER_RETRY_MS = 10_000;
 /**
  * Rojo program. null = none / off.
  *
- * Why: Empty uses RAG_ROJO, then the bundled Rojo 7.7 (with the Windows symlink fix), then rojo on PATH.
+ * Why: Empty uses RAG_ROJO, then the bundled Rojo 7.7 (with the Windows symlink fix), then rojo on PATH. Only a hub
+ * built with npm run prepare:rojo bundles Rojo, so PATH is how any other install finds it. v2's env name
+ * ROJO_MULTIPLEX_ROJO is no longer read (the user, 2026-12-08).
  * v2: server.js:2788-2819 (env RAG_ROJO / ROJO_MULTIPLEX_ROJO)
  * Learned from: 3c6e053
  * Platform fact (Studio, Roblox or the OS).
@@ -168,7 +160,7 @@ export const ROJO_MAX_LOG_BYTES = 1_000_000;
 /**
  * Studio plugins folder on Windows.
  *
- * Why: Where the Rojo Multiplex plugin is installed on a Windows machine (the hub today); a Mac uses ROJO_PLUGIN_INSTALL_FOLDER_MAC.
+ * Why: Where the gateway's plugin is installed on a Windows machine; a Mac uses ROJO_PLUGIN_INSTALL_FOLDER_MAC.
  * v2: lib/rojo-projects.js:495
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: Projects
@@ -404,7 +396,7 @@ export const ROJO_TUNNEL_SECRET_CHECK = true;
 /**
  * LAN sync is encrypted: TLS between the gateway's own apps, pinned to the hub's certificate.
  *
- * Why: the user (Q17): Rojo sync over the LAN must be encrypted, by default. Studio's Rojo client can't pin a certificate and refuses a self-signed one, so the encrypted hop is between the gateway's processes: the hub's LAN relay serves only TLS with the hub's certificate (src/tls/hubCert.js; no plain-HTTP listener on the LAN address), and on a machine paired by code the gateway app listens on that machine's loopback at the project's port and carries each connection to the relay over TLS pinned to the certificate's SHA-256 fingerprint (src/devices/rojoForward.js), so Studio is pointed at localhost there. The pin travels with pairing (machines/pairing.js); a pairing made before pins gets it once over the device link's welcome, and a different one is never taken afterwards. The plugin secret is checked by the relay as before, inside TLS. A machine reached over SSH syncs over its SSH tunnel (already encrypted), so a LAN sync to it is refused, naming this, rather than sent in the clear: allow sshTunnel for it. Tailscale stays as it was: WireGuard already encrypts it, and Studio connects to the tailnet relay directly.
+ * Why: the user (Q17): Rojo sync over the LAN must be encrypted, by default. Studio's Rojo client can't pin a certificate and refuses a self-signed one, so the encrypted hop is between the gateway's processes: the hub's LAN relay serves only TLS with the hub's certificate (src/tls/hubCert.js; no plain-HTTP listener on the LAN address), and on a machine paired by code the gateway app listens on that machine's loopback at the project's port and carries each connection to the relay over TLS pinned to the certificate's SHA-256 fingerprint (src/devices/rojoForward.js), so Studio is pointed at localhost there. The pin travels with pairing only (machines/pairing.js): a pairing made before pins is never given one later (it pairs again: the user, 2026-12-08), and a different one is never taken. The plugin secret is checked by the relay as before, inside TLS. A machine reached over SSH syncs over its SSH tunnel (already encrypted), so a LAN sync to it is refused, naming this, rather than sent in the clear: allow sshTunnel for it. Tailscale stays as it was: WireGuard already encrypts it, and Studio connects to the tailnet relay directly.
  * v2: none (v2 synced only on the hub)
  * Learned from: 2026-12-04 the user (Q17): LAN sync encrypted, by default
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
@@ -625,18 +617,6 @@ export const ROJO_SERVE_ADDRESS = '127.0.0.1';
 export const ROJO_STOP_ON_QUIT = true;
 
 /**
- * Gateway's own Rojo plugin in every Studio.
- *
- * Why: The gateway installs its own plugin (features/rojo/plugin/: Rojo's client with the gateway's project list, one plugin for both) in each Studio, so every sync, also one started by hand in Studio, goes through the gateway's leases: the gateway knows and decides which window syncs which project. On: the plugin install writes the gateway's plugin and removes the files the gateway installed before (ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES), and the plugin API keeps its project list reachable on every SSH machine whose Studios may sync. Off is the fallback (Rojo Multiplex alone, as v2): turn it off here if the gateway's plugin misbehaves, then reinstall the plugin.
- * Same for everyone: a release switch: on from the v3 release; off only as the fallback.
- * v2: new in v3 (v2 installs Rojo Multiplex on the hub from the Projects page)
- * Learned from: 2026-12-04 the user: the gateway manages its own Rojo plugin
- * Applies to: rojo_connect, Projects, Map
- * Was the rule rojo.plugin.managed (a setting until 2026-12-04).
- */
-export const ROJO_PLUGIN_MANAGED = true;
-
-/**
  * Accept the initial sync automatically.
  *
  * Why: Agents can't click Studio's confirm prompt; accepting replaces the project's managed folders in that Studio.
@@ -775,16 +755,6 @@ export const ROJO_LOGS_FOLDER = Object.freeze(['logs', 'rojo']);
 export const ROJO_BIN_FOLDER = 'rojo-bin';
 
 /**
- * Bundled plugin file name.
- *
- * Why: The Rojo Multiplex plugin the app ships, installed under this name in Studio's plugins folder.
- * v2: lib/rojo-projects.js:477; server.js:2825
- * Platform fact (Studio, Roblox or the OS).
- * Applies to: Projects
- */
-export const ROJO_PLUGIN_FILE_NAME = 'RojoMultiplex.rbxm';
-
-/**
  * Wait between checks while waiting for a server (ms).
  *
  * Why: rojo_project start and restart wait for the server to answer, checking twice a second.
@@ -896,16 +866,6 @@ export const ROJO_CONNECT_CALL_MARGIN_SECONDS = 20;
 export const ROJO_GATEWAY_PLUGIN_FILE_NAME = 'RobloxAgentGateway.rbxmx';
 
 /**
- * Plugin files the gateway installed before, removed by its install.
- *
- * Why: The gateway's one plugin replaces Rojo Multiplex and the small gateway plugin v3 installed beside it; leaving them would put two Rojo panels in every Studio. Only these exact names, which the gateway (and Rojo Multiplex's own installer) wrote, are removed; the user's other plugins are never touched.
- * v2: lib/rojo-projects.js:486 (RojoMultiplex.rbxm)
- * Platform fact (Studio, Roblox or the OS).
- * Applies to: Projects
- */
-export const ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES = Object.freeze(['RojoMultiplex.rbxm', 'AgentGatewayRojo.rbxmx']);
-
-/**
  * The gateway's plugin's name in Studio (dock tab and toolbar button).
  *
  * Why: The design council's pick (2026-12-04, Fable r18): "Gateway", what the user already calls it; the Rojo R beside "Projects" says the rest. Written into each copy at install, so renaming needs no rebuild.
@@ -932,16 +892,6 @@ export const ROJO_GATEWAY_PLUGIN_VERSION = 3;
  * Applies to: rojo_connect
  */
 export const ROJO_GATEWAY_PLUGIN_FOLDER = 'RobloxAgentGateway';
-
-/**
- * Rojo Multiplex's automation folder in Studio's CoreGui.
- *
- * Why: rojo_connect also drives Rojo Multiplex when that is what a Studio runs (the ROJO_PLUGIN_MANAGED fallback, or a Studio not yet restarted after the install).
- * v2: lib/rojo-tools.js:16 (CoreGui.RojoMultiplex)
- * Platform fact (Studio, Roblox or the OS).
- * Applies to: rojo_connect
- */
-export const ROJO_PLUGIN_LEGACY_FOLDER = 'RojoMultiplex';
 
 /**
  * The plugin's automation version (CoreGui folder attribute AutomationVersion).
@@ -1008,7 +958,7 @@ export const ROJO_PLUGIN_SECRETS_PER_MACHINE = 2;
 /**
  * The plugin API answers only requests carrying a valid machine secret.
  *
- * Why: The plugin API is forwarded over SSH to every machine whose Studios may sync, and it took any window id or machine a caller named (review findings G2/N1). With the secret it knows which machine asks, pins the request to that machine, and refuses everything else (one Decision per kind of request). Only while ROJO_PLUGIN_MANAGED: Rojo Multiplex (the fallback) sends no secret.
+ * Why: The plugin API is forwarded over SSH to every machine whose Studios may sync, and it took any window id or machine a caller named (review findings G2/N1). With the secret it knows which machine asks, pins the request to that machine, and refuses everything else (one Decision per kind of request).
  * v2: none (v2's plugin port had no token)
  * Learned from: 2026-12-04 the user: only machines added to RAG
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.

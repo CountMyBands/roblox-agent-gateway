@@ -16,14 +16,13 @@ import { createGateway } from '../src/core/gateway.js';
 import { createDeviceLink, defaultAgentAddress } from '../src/machines/deviceLink.js';
 import { startDevice } from '../src/devices/index.js';
 import { resolveAgentMcpPort } from '../src/devices/agentMcp.js';
-import { besidePort } from '../src/core/beside.js';
 import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { Activity } from '../src/core/activity.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import {
-  DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_AGENT_MCP_V3_DEV_PORT, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_HUB_ONLY_ACTIONS_TEXT,
+  DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_HUB_ONLY_ACTIONS_TEXT,
 } from '../src/constants/devices.js';
 import { MOCK, mockMachine, testDeps, tmpDir, waitFor } from './helpers.mjs';
 
@@ -273,15 +272,12 @@ test('the device endpoint answers only to a loopback Host and fails fast before 
   } finally { await d.app.stop(); }
 });
 
-test('agent ports: the dev port until the cut-over, then the hub\'s own agent port', () => {
-  // GATEWAY_RELEASE empties the dev port at the cut-over. Then the hub's gateway port (network.port), its default before the hub says.
+test("agent ports: the hub's own agent port, its default before the hub says", () => {
   const gatewayDefault = createRegistry().get('network.port');
-  assert.equal(resolveAgentMcpPort(), besidePort(DEVICES_AGENT_MCP_V3_DEV_PORT) ?? gatewayDefault);
-  assert.equal(resolveAgentMcpPort(null), gatewayDefault);
-  assert.equal(resolveAgentMcpPort(null, 5123), 5123, 'the port the hub said');
-  assert.equal(resolveAgentMcpPort(DEVICES_AGENT_MCP_V3_DEV_PORT, 5123), DEVICES_AGENT_MCP_V3_DEV_PORT, 'beside a live gateway the dev port wins');
-  assert.equal(defaultAgentAddress(), `http://127.0.0.1:${besidePort(DEVICES_AGENT_MCP_V3_DEV_PORT) ?? gatewayDefault}/mcp`);
-  assert.equal(defaultAgentAddress(5123), `http://127.0.0.1:${besidePort(DEVICES_AGENT_MCP_V3_DEV_PORT) ?? 5123}/mcp`);
+  assert.equal(resolveAgentMcpPort(), gatewayDefault);
+  assert.equal(resolveAgentMcpPort(5123), 5123, 'the port the hub said');
+  assert.equal(defaultAgentAddress(), `http://127.0.0.1:${gatewayDefault}/mcp`);
+  assert.equal(defaultAgentAddress(5123), 'http://127.0.0.1:5123/mcp');
 });
 
 // ------------------------------------------------------------------ 2. the hub's dashboard on the device port
@@ -395,16 +391,16 @@ test('no Tailscale, a failing serve, or a dev run beside v2: nothing published, 
     assert.equal(failing.issued.hub, null);
   } finally { await failing.gw.close({ quitting: true }); }
 
-  // A dev run: the link is told to skip, and says why in a Decision; the runner is never used.
+  // A dev run beside a live gateway: the link is told to skip, and says why in a Decision; the runner is never used.
   const rules = createRegistry();
   const activity = new Activity(rules);
   const ts = fakeTailscale();
-  const link = createDeviceLink({ machines: () => new Map(), activity, rules, authorize: async () => null, tailscale: { run: ts.run, skip: { constant: 'devices.DEVICES_V3_DEV_PORT', why: 'v3 runs beside the live gateway' } } });
+  const link = createDeviceLink({ machines: () => new Map(), activity, rules, authorize: async () => null, tailscale: { run: ts.run, skip: { constant: 'network.NETWORK_V3_DEV_PORT', why: 'a dev run beside a live gateway' } } });
   try {
     await link.listen({ port: 0 });
     assert.equal(link.tailnet.state, 'skipped');
     assert.equal(ts.calls.length, 0);
-    assert.ok(activity.list().some((e) => e.kind === 'decision' && e.constant === 'devices.DEVICES_V3_DEV_PORT' && e.action === 'skip'));
+    assert.ok(activity.list().some((e) => e.kind === 'decision' && e.constant === 'network.NETWORK_V3_DEV_PORT' && e.action === 'skip'));
   } finally { await link.close({ quitting: true }); }
 });
 

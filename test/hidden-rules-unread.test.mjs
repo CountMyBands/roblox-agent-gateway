@@ -17,15 +17,12 @@ test('comments are not code; strings stay whole', () => {
   assert.match(code, /B_NAME/);
 });
 
-test('reads: imported names and names given as a reason count; the v2 import map does not', () => {
+test('reads: imported names and names given as a reason count; comments do not', () => {
   const code = "import { X_ONE } from '../constants/a.js';\n// X_COMMENTED\nactivity.decide({ constant: 'health.X_REASON' });\n";
   const read = namesRead(code);
   assert.ok(read.words.has('X_ONE'));
   assert.ok(read.reasons.has('X_REASON'));
   assert.ok(!read.words.has('X_COMMENTED'));
-  const map = namesRead("const MAP = { waitMs: 'launches.X_MAPPED' };", { importMap: true });
-  assert.ok(!map.words.has('X_MAPPED'));
-  assert.ok(!map.reasons.has('X_MAPPED'));
 });
 
 test('constants: their doc, what they are built from, and the Doc-only mark', () => {

@@ -1,6 +1,7 @@
 // Beside a live gateway, or the product (src/core/beside.js): the dev ports
 // stay named constants whatever GATEWAY_RELEASE says, and bin/dev.mjs
-// --beside picks them (with observe mode) after the cut-over.
+// --beside picks them (with free device and plugin ports, no tailnet and
+// observe mode).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -13,12 +14,10 @@ import { createRegistry } from '../src/rules/catalog/index.js';
 import { GATEWAY_RELEASE } from '../src/constants/app.js';
 import { GATEWAY_MODE } from '../src/constants/tools.js';
 import { NETWORK_V3_DEV_PORT } from '../src/constants/network.js';
-import { DEVICES_AGENT_MCP_V3_DEV_PORT, DEVICES_V3_DEV_PORT } from '../src/constants/devices.js';
-import { ROJO_MANAGER_V3_DEV_PORT } from '../src/constants/rojo.js';
 import { TRANSFER_RELAY_PORT, TRANSFER_RELAY_V3_DEV_PORT } from '../src/constants/transfer.js';
 
 test('the dev ports are fixed values, whatever GATEWAY_RELEASE says', () => {
-  assert.deepEqual([NETWORK_V3_DEV_PORT, TRANSFER_RELAY_V3_DEV_PORT, DEVICES_V3_DEV_PORT, DEVICES_AGENT_MCP_V3_DEV_PORT, ROJO_MANAGER_V3_DEV_PORT], [5747, 5750, 5760, 5761, 5871]);
+  assert.deepEqual([NETWORK_V3_DEV_PORT, TRANSFER_RELAY_V3_DEV_PORT], [5747, 5750]);
 });
 
 test('beside by default until the cut-over; the switch picks the release ports and full mode after it', () => {
@@ -26,8 +25,8 @@ test('beside by default until the cut-over; the switch picks the release ports a
   assert.equal(GATEWAY_MODE, GATEWAY_RELEASE ? 'full' : 'observe');
   const r = createRegistry();
   assert.equal(resolvePort(r), GATEWAY_RELEASE ? r.get('network.port') : NETWORK_V3_DEV_PORT);
-  assert.equal(resolveDevicePort(r), GATEWAY_RELEASE ? r.get('devices.port') : DEVICES_V3_DEV_PORT);
-  assert.equal(resolveAgentMcpPort(), GATEWAY_RELEASE ? r.get('network.port') : DEVICES_AGENT_MCP_V3_DEV_PORT);
+  assert.equal(resolveDevicePort(r), r.get('devices.port'));
+  assert.equal(resolveAgentMcpPort(), r.get('network.port'));
   const door = doorwayPorts(r.get('network.port'));
   assert.equal(door.public, GATEWAY_RELEASE ? r.get('network.port') : NETWORK_V3_DEV_PORT);
 });
@@ -37,14 +36,16 @@ test('besidePort: the dev port beside a live gateway, else null so the release p
   assert.equal(besidePort(NETWORK_V3_DEV_PORT, true), 5747);
   assert.equal(besidePort(NETWORK_V3_DEV_PORT, false), null);
   assert.equal(resolvePort(r, besidePort(NETWORK_V3_DEV_PORT, false)), 4747, 'the product takes 4747');
-  assert.equal(resolveDevicePort(r, besidePort(DEVICES_V3_DEV_PORT, false)), 4760);
-  assert.equal(resolveAgentMcpPort(besidePort(DEVICES_AGENT_MCP_V3_DEV_PORT, false)), 4747);
   assert.equal(besidePort(TRANSFER_RELAY_V3_DEV_PORT, false) ?? TRANSFER_RELAY_PORT, 4750);
 });
 
-test('--beside: every dev port and observe mode, never a release port', () => {
+test('--beside: the dev ports, free device and plugin ports, no tailnet and observe mode, never a release port', () => {
   const o = besideOptions();
-  assert.deepEqual(o, { port: 5747, devicePort: 5760, mode: 'observe', features: { rojo: { managerPort: 5871 }, transfer: { relayPort: 5750 } } });
+  assert.deepEqual(o, {
+    port: 5747, devicePort: 0, mode: 'observe', features: { rojo: { managerPort: 0 }, transfer: { relayPort: 5750 } },
+    devices: { skipTailnet: { constant: 'network.NETWORK_V3_DEV_PORT', why: 'a dev run beside a live gateway' } },
+  });
   const dev = fs.readFileSync(new URL('../bin/dev.mjs', import.meta.url), 'utf8');
   assert.match(dev, /args\.includes\('--beside'\) \? besideOptions\(\)/, 'bin/dev.mjs takes --beside');
+  assert.match(dev, /devices: beside\.devices/, 'and passes its tailnet skip');
 });

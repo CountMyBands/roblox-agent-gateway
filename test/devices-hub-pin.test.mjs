@@ -1,7 +1,7 @@
 // The hub certificate's pin travels with pairing (src/tls/hubCert.js,
 // src/machines/pairing.js, src/machines/deviceLink.js, src/devices/client.js;
 // ROJO_LINKS_LAN_ENCRYPTED): a new pairing gets it in the code exchange's
-// answer, an old pairing (made before pins) gets it once from the hub's
+// answer; an old pairing (made before pins) is never given one by the hub's
 // welcome over the device link, and a different pin later is never taken. The
 // hub is the full gateway on loopback ports the OS picks; the device is the
 // real device client with the mock Studio MCP and a fake place host.
@@ -104,7 +104,7 @@ test('a new pairing gets the pin with its token; the device link answers rojo.fo
   }
 });
 
-test('an old pairing (no pin) gets the pin once from the welcome; a different pin later is never taken', async () => {
+test('an old pairing (no pin) is never given the pin by the welcome; a different pin later is never taken; pairing again takes it', async () => {
   const { gw, pin, code, deviceBase } = await hub();
   const d = device('imac');
   try {
@@ -114,9 +114,9 @@ test('an old pairing (no pin) gets the pin once from the welcome; a different pi
     delete old.hubPin;
     await d.secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify(old));
     d.client.start();
-    await waitFor(async () => (await d.stored()).hubPin === pin, 15000, 'the pin from the welcome');
-    assert.equal(d.client.pinned, true);
-    assert.ok(d.lines.some((l) => /kept the hub's certificate pin/.test(l)));
+    await waitFor(() => d.lines.some((l) => /holds no pin for the hub's certificate/.test(l)), 15000, 'the app to notice');
+    assert.equal((await d.stored()).hubPin, undefined, 'never given one by the link');
+    assert.equal(d.client.pinned, false);
 
     // The pairing now holds a pin the hub's welcome does not match: it stays, and the app says so.
     const other = makeSelfSignedCert().pin;

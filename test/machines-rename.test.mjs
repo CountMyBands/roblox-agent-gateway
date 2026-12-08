@@ -110,7 +110,6 @@ function liveLike(dir) {
   write(dir, 'history.jsonl', `${JSON.stringify({ machine: 'agent', studio: 'agent:9', tool: 'x' })}\nnot json\n${JSON.stringify({ tool: 'y' })}\n`);
   write(dir, 'logs/rojo-sync.jsonl', `${JSON.stringify({ machine: 'win', detail: { holderMachine: 'agent', window: 'win:1', previousBy: 'agent' }, summary: 'win:1 kept' })}\n`);
   write(dir, 'history.jsonl.old', `${JSON.stringify({ machine: 'agent' })}\n`);
-  write(dir, 'home/.rag/client.json', { token: 't', device: 'win', routes: [] });
 }
 
 test('the start moves everything keyed by an old id, keeps a backup, and does nothing the second time', async () => {
@@ -123,7 +122,7 @@ test('the start moves everything keyed by an old id, keeps a backup, and does no
   }
   await secrets.set('gateway.adminToken', 'keep');
   const log = [];
-  const out = await renameMachinesAtStart({ dataDir: dir, secrets, now: () => NOW, home: path.join(dir, 'home'), log: (l) => log.push(l) });
+  const out = await renameMachinesAtStart({ dataDir: dir, secrets, now: () => NOW, log: (l) => log.push(l) });
   assert.deepEqual(out.moves, [{ from: 'win', to: 'mia' }, { from: 'agent', to: 'mac_book' }, { from: 'home', to: 'de' }]);
   assert.deepEqual(out.failed, []);
   // The machines file: new ids, the old one kept (with the rename time) only to name the new id in refusals.
@@ -161,7 +160,6 @@ test('the start moves everything keyed by an old id, keeps a backup, and does no
   assert.deepEqual(JSON.parse(hist[0]), { machine: 'mac_book', studio: 'mac_book:9', tool: 'x' });
   assert.equal(hist[1], 'not json', 'a line that is not JSON stays');
   assert.match(fs.readFileSync(path.join(dir, 'history.jsonl.old'), 'utf8'), /"agent"/, 'old history files are left alone');
-  assert.equal(read(dir, 'home/.rag/client.json').device, 'mia');
   // Secrets: device tokens and plugin secrets under the new names, their values the new id.
   const names = (await secrets.names()).sort();
   assert.deepEqual(names, ['devices.token.de.aahome', 'devices.token.edu.aaedu', 'devices.token.kim.aakim', 'devices.token.mac_book.aaagent', 'devices.token.mia.aawin',
@@ -173,11 +171,10 @@ test('the start moves everything keyed by an old id, keeps a backup, and does no
   const backup = out.backup;
   assert.equal(read(backup, 'files/machines.json').machines[0].id, 'win');
   assert.equal(read(backup, 'files/rules.json').values.global['machines.hub'], 'win');
-  assert.equal(read(backup, 'files/~/.rag/client.json').device, 'win');
   assert.deepEqual(read(backup, 'record.json').moves, out.moves);
   assert.match(log.join('\n'), /win → mia, agent → mac_book, home → de/);
   // A second start: nothing to do.
-  const again = await renameMachinesAtStart({ dataDir: dir, secrets, now: () => NOW + 1, home: path.join(dir, 'home') });
+  const again = await renameMachinesAtStart({ dataDir: dir, secrets, now: () => NOW + 1 });
   assert.deepEqual(again.moves, []);
   assert.equal(fs.readdirSync(root).length, 1);
 });
@@ -191,7 +188,7 @@ test('a start that stopped part-way finishes the same renames from its journal',
   const secrets = new MemorySecretStore();
   await secrets.set('devices.token.mia.aa', 'mia');
   // Labels changed since: the journal's renames are finished, not new ones planned.
-  const out = await renameMachinesAtStart({ dataDir: dir, secrets, now: () => NOW + DAY, home: path.join(dir, 'home') });
+  const out = await renameMachinesAtStart({ dataDir: dir, secrets, now: () => NOW + DAY });
   assert.deepEqual(out.moves, [{ from: 'win', to: 'mia' }]);
   assert.deepEqual(read(dir, 'machines.json').machines.map((m) => m.id), ['mia', 'agent', 'kim', 'home', 'edu']);
   assert.equal(read(dir, 'machines.json').machines[0].formerIds[0].id, 'win');
@@ -200,7 +197,7 @@ test('a start that stopped part-way finishes the same renames from its journal',
   assert.deepEqual(await secrets.names('devices.token.'), ['devices.token.mia.aa']);
   assert.ok(!fs.existsSync(path.join(dir, 'machine-renames', 'pending.json')));
   // The next start plans the rest.
-  const next = await renameMachinesAtStart({ dataDir: dir, secrets, now: () => NOW + DAY, home: path.join(dir, 'home') });
+  const next = await renameMachinesAtStart({ dataDir: dir, secrets, now: () => NOW + DAY });
   assert.deepEqual(next.moves, [{ from: 'agent', to: 'mac_book' }, { from: 'home', to: 'de' }]);
 });
 

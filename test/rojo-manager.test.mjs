@@ -4,10 +4,12 @@
 // feature's start/stop. No Rojo is started and no Studio touched.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { createRojoWorld } from '../src/features/rojo/fakes.js';
-import { decodeMsgpack, pluginsFolder, probe } from '../src/features/rojo/adapters.js';
+import { decodeMsgpack, pluginsFolder, probe, resolveRojoCommand } from '../src/features/rojo/adapters.js';
 import { ROJO_MANAGER_PORT, ROJO_PLUGIN_SECRET_HEADER } from '../src/constants/rojo.js';
 
 /** The machine secret requests carry (a test issues one per world). */
@@ -91,6 +93,13 @@ test('a busy plugin port is retried, as a Decision, and closing stops the retry'
 
 test("Studio's plugins folder on Windows comes from LOCALAPPDATA", () => {
   assert.equal(pluginsFolder({ LOCALAPPDATA: 'C:\\Users\\x\\AppData\\Local' }), ['C:', 'Users', 'x', 'AppData', 'Local', 'Roblox', 'Plugins'].join(path.sep));
+});
+
+test("the Rojo program: RAG_ROJO first; v2's ROJO_MULTIPLEX_ROJO is not read (the user, 2026-12-08)", (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rojo-cmd-'));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  assert.equal(resolveRojoCommand({ dataDir, env: { RAG_ROJO: 'C:\\tools\\rojo.exe', ROJO_MULTIPLEX_ROJO: 'old-rojo' } }), 'C:\\tools\\rojo.exe');
+  assert.notEqual(resolveRojoCommand({ dataDir, env: { ROJO_MULTIPLEX_ROJO: 'old-rojo' } }), 'old-rojo');
 });
 
 test('the probe reads Rojo 7.7\'s MessagePack info and older JSON info; anything else is not Rojo', async (t) => {

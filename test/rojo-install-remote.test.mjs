@@ -4,7 +4,8 @@
 //     `powershell <args> -EncodedCommand <script>` (cmd or PowerShell as the
 //     default shell read it the same); the script writes into that user's
 //     %LOCALAPPDATA%\Roblox\Plugins; the bytes go on stdin as base64 lines;
-//     only the two old file names are removed; the secret never reaches the
+//     nothing else in the folder is touched (the user, 2026-12-08: installs
+//     no longer delete old-named plugins); the secret never reaches the
 //     command line or Activity;
 //   - a paired machine: the bytes cross the device link in pieces and the app
 //     writes the file in its own plugins folder (devices/client.js).
@@ -23,7 +24,7 @@ import { createDeviceClient } from '../src/devices/client.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { DEVICES_CLIENT_PAIRING_SECRET_NAME } from '../src/constants/devices.js';
 import { STUDIO_HOST_POWERSHELL_ARGS, STUDIO_HOST_RESULT_MARK } from '../src/constants/launches.js';
-import { ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES, ROJO_MANAGER_PORT, ROJO_PLUGIN_FILE_NAME } from '../src/constants/rojo.js';
+import { ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_MANAGER_PORT } from '../src/constants/rojo.js';
 import { tmpDir, waitFor } from './helpers.mjs';
 
 const MARK = STUDIO_HOST_RESULT_MARK;
@@ -32,8 +33,8 @@ const FOLDER = 'C:\\Users\\igloo\\AppData\\Local\\Roblox\\Plugins';
 const fromLines = (input) => Buffer.concat(String(input).split('\n').filter(Boolean).map((l) => Buffer.from(l, 'base64')));
 /** The secret written into a plugin's config. @param {string} text */
 const secretOf = (text) => /SECRET = "([0-9a-f]{64})"/.exec(text)?.[1] ?? null;
-/** What the install script answers there: the file's size, and the old files it found and removed. @param {*} call @param {string[]} [present] */
-const answer = (call, present = ['RojoMultiplex.rbxm']) => `${MARK}${JSON.stringify({ path: `${FOLDER}\\${ROJO_GATEWAY_PLUGIN_FILE_NAME}`, size: fromLines(call.input).length, removed: present.map((n) => `${FOLDER}\\${n}`) })}\n`;
+/** What the install script answers there: the file's path and size. @param {*} call */
+const answer = (call) => `${MARK}${JSON.stringify({ path: `${FOLDER}\\${ROJO_GATEWAY_PLUGIN_FILE_NAME}`, size: fromLines(call.input).length })}\n`;
 
 /** A world with 'igloo', a Windows machine over SSH. @param {*} run */
 async function windowsWorld(run) {
@@ -45,7 +46,7 @@ test('Windows over SSH: one powershell command, the script writes into that user
   const fake = createFakeRunner((call) => answer(call));
   const w = await windowsWorld(fake.run);
   const out = await w.feature.api.installPlugin({ machine: 'igloo' });
-  assert.deepEqual(out, { installed: `${FOLDER}\\${ROJO_GATEWAY_PLUGIN_FILE_NAME}`, removed: [`${FOLDER}\\RojoMultiplex.rbxm`], machine: 'igloo' });
+  assert.deepEqual(out, { installed: `${FOLDER}\\${ROJO_GATEWAY_PLUGIN_FILE_NAME}`, machine: 'igloo' });
 
   assert.equal(fake.calls.length, 1, 'one file, one command');
   const [call] = fake.calls;
@@ -55,13 +56,13 @@ test('Windows over SSH: one powershell command, the script writes into that user
   // The remote command: plain words and one base64 script, nothing cmd or PowerShell would read differently.
   const remote = call.args[2];
   assert.match(remote, new RegExp(`^powershell ${STUDIO_HOST_POWERSHELL_ARGS.join(' ')} [A-Za-z0-9+/=]+$`));
-  assert.equal(call.script, windowsPluginInstallScript(ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES));
+  assert.equal(call.script, windowsPluginInstallScript(ROJO_GATEWAY_PLUGIN_FILE_NAME));
   assert.equal(decodePowerShell(remote.split(' ').at(-1)), call.script);
   assert.match(call.script, /\$d=Join-Path \$env:LOCALAPPDATA 'Roblox\\Plugins'\n\$p=Join-Path \$d 'RobloxAgentGateway\.rbxmx'\n/);
   assert.match(call.script, /\$f=\[IO\.File\]::Create\(\$p\+'\.part'\)\ntry\{foreach\(\$l in \$input\)\{if\(\$l\)\{\$b=\[Convert\]::FromBase64String\(\$l\)/, 'it reads stdin through $input, line by line');
   assert.match(call.script, /Move-Item -Force -LiteralPath \(\$p\+'\.part'\) -Destination \$p/, 'through a .part file and a rename');
-  assert.match(call.script, /foreach\(\$n in @\('RojoMultiplex\.rbxm','AgentGatewayRojo\.rbxmx'\)\)\{\$o=Join-Path \$d \$n;if\(Test-Path -LiteralPath \$o -PathType Leaf\)\{Remove-Item -LiteralPath \$o -Force/, 'only the two old names, by exact name');
-  assert.equal((call.script.match(/Remove-Item/g) ?? []).length, 2, "one Remove-Item for the old names, one for a failed write's .part");
+  assert.doesNotMatch(call.script, /RojoMultiplex|AgentGatewayRojo/, 'old-named plugins are left alone');
+  assert.equal((call.script.match(/Remove-Item/g) ?? []).length, 1, "one Remove-Item, for a failed write's .part");
   assert.doesNotMatch(call.script, /Remove-Item[^\n]*\*|Get-ChildItem/, 'no wildcard, no folder listing');
   assert.equal(call.options.timeoutMs, 60_000);
 
@@ -79,19 +80,14 @@ test('Windows over SSH: one powershell command, the script writes into that user
     assert.ok(!text.includes(secret), 'the secret never reaches the command line or Activity');
   }
   const events = JSON.stringify(w.activity.list());
-  assert.match(events, /installed the gateway's Studio plugin on 'igloo' at C:\\\\Users\\\\igloo\\\\AppData\\\\Local\\\\Roblox\\\\Plugins\\\\RobloxAgentGateway\.rbxmx \(removed RojoMultiplex\.rbxm\)/);
-
-  // Nothing there to remove: removed is empty.
-  const none = createFakeRunner((c) => answer(c, []));
-  const w2 = await windowsWorld(none.run);
-  assert.deepEqual((await w2.feature.api.installPlugin({ machine: 'igloo' })).removed, []);
+  assert.match(events, /installed the gateway's Studio plugin on 'igloo' at C:\\\\Users\\\\igloo\\\\AppData\\\\Local\\\\Roblox\\\\Plugins\\\\RobloxAgentGateway\.rbxmx"/);
 });
 
 test('Windows over SSH: a failed, partial or unreachable install says why', async () => {
   const cases = [
     [() => ({ code: 255, stdout: '', stderr: 'ssh: connect to host igloo port 22: Connection timed out' }), /failed: ssh: connect to host igloo port 22: Connection timed out/],
     [() => `${MARK}${JSON.stringify({ error: "Access to the path 'C:\\Users\\igloo\\AppData\\Local\\Roblox\\Plugins\\RobloxAgentGateway.rbxmx.part' is denied." })}\n`, /failed: Access to the path .* is denied\./],
-    [(c) => `${MARK}${JSON.stringify({ path: `${FOLDER}\\x`, size: fromLines(c.input).length - 1, removed: [] })}\n`, /failed: the file at .* has \d+ bytes, not \d+/],
+    [(c) => `${MARK}${JSON.stringify({ path: `${FOLDER}\\x`, size: fromLines(c.input).length - 1 })}\n`, /failed: the file at .* has \d+ bytes, not \d+/],
     [() => ({ code: 1, stdout: '', stderr: '', problem: 'timed out after 60 s' }), /failed: timed out after 60 s/],
     [() => new Error('spawn ssh ENOENT'), /failed: spawn ssh ENOENT/],
   ];
@@ -107,31 +103,27 @@ test('Windows over SSH: a failed, partial or unreachable install says why', asyn
   assert.match((await norun.feature.api.installPlugin({ machine: 'igloo' })).error, /no process runner/);
 });
 
-test('only the gateway\'s own plugin file names are ever written or removed', () => {
-  assert.deepEqual([...PLUGIN_FILE_NAMES].sort(), [ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_PLUGIN_FILE_NAME, ...ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES].filter((n, i, a) => a.indexOf(n) === i).sort());
-  for (const bad of ['..\\x.rbxm', 'Other.rbxm', '*', 'RojoMultiplex.rbxm\'; rm -rf ~', '']) {
+test("only the gateway's own plugin file name is ever written; other plugins, old-named ones too, are left alone (the user, 2026-12-08)", () => {
+  assert.deepEqual([...PLUGIN_FILE_NAMES], [ROJO_GATEWAY_PLUGIN_FILE_NAME]);
+  for (const bad of ['..\\x.rbxm', 'Other.rbxm', '*', 'RojoMultiplex.rbxm', 'RojoMultiplex.rbxm\'; rm -rf ~', '']) {
     assert.throws(() => checkPluginName(bad), /not a plugin file the gateway installs/);
-    assert.throws(() => windowsPluginInstallScript(ROJO_GATEWAY_PLUGIN_FILE_NAME, [bad]), /not a plugin file/);
+    assert.throws(() => windowsPluginInstallScript(bad), /not a plugin file/);
   }
-  // The fallback (Rojo Multiplex) removes the gateway's plugin, and never the file it writes.
-  const fallback = windowsPluginInstallScript(ROJO_PLUGIN_FILE_NAME, [ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_PLUGIN_FILE_NAME]);
-  assert.match(fallback, /\$p=Join-Path \$d 'RojoMultiplex\.rbxm'/);
-  assert.match(fallback, /foreach\(\$n in @\('RobloxAgentGateway\.rbxmx'\)\)/);
   // writePluginFiles leaves every other plugin alone.
   // It is staged beside the plugins folder, never inside it, and a .part an older version left inside is removed.
   const parent = tmpDir();
   const dir = path.join(parent, 'Plugins');
   fs.mkdirSync(dir);
   for (const n of ['RojoMultiplex.rbxm', 'AgentGatewayRojo.rbxmx', 'Mine.rbxmx', `${ROJO_GATEWAY_PLUGIN_FILE_NAME}.part`]) fs.writeFileSync(path.join(dir, n), 'x');
-  const out = writePluginFiles({ dir, name: ROJO_GATEWAY_PLUGIN_FILE_NAME, bytes: Buffer.from('<roblox/>'), remove: ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES });
-  assert.deepEqual(fs.readdirSync(dir).sort(), ['Mine.rbxmx', ROJO_GATEWAY_PLUGIN_FILE_NAME]);
+  const out = writePluginFiles({ dir, name: ROJO_GATEWAY_PLUGIN_FILE_NAME, bytes: Buffer.from('<roblox/>') });
+  assert.deepEqual(out, { installed: path.join(dir, ROJO_GATEWAY_PLUGIN_FILE_NAME) });
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['AgentGatewayRojo.rbxmx', 'Mine.rbxmx', 'RojoMultiplex.rbxm', ROJO_GATEWAY_PLUGIN_FILE_NAME].sort());
   assert.deepEqual(fs.readdirSync(parent), ['Plugins'], 'nothing staged is left beside it');
-  assert.equal(out.removed.length, 2);
   // A write that fails leaves nothing behind, inside the folder or beside it.
   fs.rmSync(path.join(dir, ROJO_GATEWAY_PLUGIN_FILE_NAME));
   fs.mkdirSync(path.join(dir, ROJO_GATEWAY_PLUGIN_FILE_NAME, 'blocker'), { recursive: true });
   assert.throws(() => writePluginFiles({ dir, name: ROJO_GATEWAY_PLUGIN_FILE_NAME, bytes: Buffer.from('<roblox/>') }));
-  assert.deepEqual(fs.readdirSync(dir).sort(), ['Mine.rbxmx', ROJO_GATEWAY_PLUGIN_FILE_NAME]);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['AgentGatewayRojo.rbxmx', 'Mine.rbxmx', 'RojoMultiplex.rbxm', ROJO_GATEWAY_PLUGIN_FILE_NAME].sort());
   assert.deepEqual(fs.readdirSync(parent), ['Plugins']);
 });
 
@@ -190,22 +182,24 @@ test('a machine paired by code: the plugin crosses the device link in pieces and
   const w = await createRojoWorld({ machines: [{ id: 'win' }, { id: 'imac', remote: true }], deps: { devices } });
   w.router.backends.get('imac').machine.transport = { kind: 'device', command: '' };
   const out = await w.feature.api.installPlugin({ machine: 'imac' });
-  assert.deepEqual(out, { installed: path.join(pluginsDir, ROJO_GATEWAY_PLUGIN_FILE_NAME), removed: [path.join(pluginsDir, 'RojoMultiplex.rbxm')], machine: 'imac' });
-  assert.deepEqual(fs.readdirSync(pluginsDir).sort(), ['Mine.rbxmx', ROJO_GATEWAY_PLUGIN_FILE_NAME], 'the old plugin gone, the user\'s own kept');
+  assert.deepEqual(out, { installed: path.join(pluginsDir, ROJO_GATEWAY_PLUGIN_FILE_NAME), machine: 'imac' });
+  assert.deepEqual(fs.readdirSync(pluginsDir).sort(), ['Mine.rbxmx', 'RojoMultiplex.rbxm', ROJO_GATEWAY_PLUGIN_FILE_NAME].sort(), 'every other plugin kept');
   const text = fs.readFileSync(out.installed, 'utf8');
   assert.match(text, new RegExp(`PORT = ${ROJO_MANAGER_PORT},\n\tMACHINE = "imac",\n\tSECRET = "[0-9a-f]{64}",`));
   assert.equal(await w.feature.api.pluginSecrets.machineOf(secretOf(text)), 'imac');
   assert.deepEqual(socket.sent.map((s) => s.method), ['plugin.installChunk', 'plugin.install'], 'one piece for a file under DEVICES_LINK_CHUNK_BYTES, then the install');
-  assert.deepEqual(socket.sent[1].params.remove, [...ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES]);
+  assert.equal(socket.sent[1].params.remove, undefined, 'nothing to remove is sent');
   assert.ok(!JSON.stringify(w.activity.list()).includes(secretOf(text)), 'the secret is not in Activity');
   assert.ok(!lines.join('\n').includes(secretOf(text)), "nor in the app's log");
 
   // The app writes only the gateway's own plugin names, whatever it is asked.
   await socket.ask('plugin.installChunk', { upload: 'u', index: 0, data: Buffer.from('x').toString('base64') });
-  await assert.rejects(socket.ask('plugin.install', { upload: 'u', name: '..\\..\\evil.rbxm', remove: [], size: 1, pieces: 1 }), /not a plugin file the gateway installs/);
+  await assert.rejects(socket.ask('plugin.install', { upload: 'u', name: '..\\..\\evil.rbxm', size: 1, pieces: 1 }), /not a plugin file the gateway installs/);
+  // An older hub's remove list is ignored: no other file is ever deleted.
   await socket.ask('plugin.installChunk', { upload: 'v', index: 0, data: Buffer.from('x').toString('base64') });
-  await assert.rejects(socket.ask('plugin.install', { upload: 'v', name: ROJO_GATEWAY_PLUGIN_FILE_NAME, remove: ['Mine.rbxmx'], size: 1, pieces: 1 }), /not a plugin file/);
+  await socket.ask('plugin.install', { upload: 'v', name: ROJO_GATEWAY_PLUGIN_FILE_NAME, remove: ['Mine.rbxmx', 'RojoMultiplex.rbxm'], size: 1, pieces: 1 });
   assert.ok(fs.existsSync(path.join(pluginsDir, 'Mine.rbxmx')));
+  assert.ok(fs.existsSync(path.join(pluginsDir, 'RojoMultiplex.rbxm')));
 
   // An app link that fails says why; no device link at all is refused.
   const failing = await createRojoWorld({ machines: [{ id: 'win' }, { id: 'imac', remote: true }], deps: { devices: { call: async () => { throw new Error("this app has no 'plugin.installChunk'; update it"); } } } });

@@ -2,8 +2,7 @@
 // The agent endpoint on a paired device (DEVICES_AGENT_MCP_VIA_LINK): an
 // agent on this machine connects to http://127.0.0.1:<port>/mcp here (the
 // hub's gateway port, network.port, as its welcome says, so an agent's config
-// reads the same on every machine; DEVICES_AGENT_MCP_V3_DEV_PORT until the
-// cut-over), with no token in its config. Each request goes to the hub over this
+// reads the same on every machine), with no token in its config. Each request goes to the hub over this
 // machine's device link (client.js agent()), where the hub's own agent
 // endpoint runs it as this device: the same tools, rules, observe-mode
 // refusals and Activity, and the session listed under this machine only.
@@ -21,8 +20,6 @@ import { ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 import { LOOPBACK_NAMES, hostName } from '../core/server.js';
 import { AGENT_HEADERS } from '../core/agentEndpoint.js';
 import { errorText } from '../machines/backend.js';
-import { DEVICES_AGENT_MCP_V3_DEV_PORT } from '../constants/devices.js';
-import { besidePort } from '../core/beside.js';
 import { ruleDefault } from '../rules/defaults.js';
 import { NETWORK_GUARD_LOOPBACK_HOST, NETWORK_GUARD_LOOPBACK_HOST_TEXT, NETWORK_JSON_BODY_LIMIT_BYTES } from '../constants/network.js';
 
@@ -32,14 +29,13 @@ const UNAVAILABLE = 503; // not-a-rule: HTTP status
 const FAILED = 500; // not-a-rule: HTTP status
 
 /**
- * The port the agent endpoint takes: the dev port beside a live gateway, else the hub's gateway port (its welcome's
- * agentPort, kept with the pairing), else network.port's default before the hub has said.
- * @param {number|null} [devPort] default besidePort(DEVICES_AGENT_MCP_V3_DEV_PORT): the dev port until the cut-over, then null
+ * The port the agent endpoint takes: the hub's gateway port (its welcome's agentPort, kept with the pairing), else
+ * network.port's default before the hub has said.
  * @param {number|null} [hubPort] the hub's network.port, as it last said
  * @returns {number}
  */
-export function resolveAgentMcpPort(devPort = besidePort(DEVICES_AGENT_MCP_V3_DEV_PORT), hubPort = null) {
-  return devPort ?? hubPort ?? ruleDefault('network.port');
+export function resolveAgentMcpPort(hubPort = null) {
+  return hubPort ?? ruleDefault('network.port');
 }
 
 /** One JSON-RPC error as the whole answer. @param {import('express').Response} res @param {number} status @param {string} message @param {*} [id] */

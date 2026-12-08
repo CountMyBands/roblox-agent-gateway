@@ -14,10 +14,14 @@
 // (src/machines/hosts/run.js; main.js passes the real one).
 // v2: electron/mac-signing.cjs.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MAC_SIGNING_CODESIGN_TIMEOUT_MS, MAC_SIGNING_MODE, MAC_SIGNING_REOPEN_HIDDEN, MAC_SIGNING_RETRY_MINUTES } from '../src/constants/app.js';
-import { defaultV2Folder } from '../src/import/firstRun.js';
+import { DATA_V2_FOLDER_NAME } from '../src/constants/data.js';
+
+/** v2's data folder on this Mac, where a Mac that ran v2 keeps its signing identity (DATA_V2_FOLDER_NAME). @param {string} [home] */
+export const defaultV2Folder = (home = os.homedir()) => path.join(home, 'Library', 'Application Support', DATA_V2_FOLDER_NAME);
 
 /** The signing script in this package; a copy in the data folder is what runs (app.asar cannot be read by /bin/sh). */
 export const SIGN_SOURCE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'mac', 'sign-app.sh');

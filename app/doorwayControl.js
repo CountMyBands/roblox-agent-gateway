@@ -150,13 +150,11 @@ export function oneShotFetch(url, init = {}) {
  *   enabled?: boolean,
  *   timing?: {healthTimeoutMs?: number, startWaitMs?: number, stopWaitMs?: number, pollMs?: number},
  *   env?: NodeJS.ProcessEnv,
- *   otherStateFiles?: string[],
  * }} o
  *   spawn: node's child_process.spawn in the app (main.js), a fake in tests; source: the doorway file to copy (default DOORWAY_SOURCE);
- *   enabled: default NETWORK_DOORWAY_ENABLED; timing: tests pass shorter waits;
- *   otherStateFiles: another gateway's doorway.json whose doorway may hold these ports (main.js: v2's, for the cut-over)
+ *   enabled: default NETWORK_DOORWAY_ENABLED; timing: tests pass shorter waits
  */
-export function createDoorwayControl({ dataDir, ports, spawn, fetch: doFetch = /** @type {*} */ (oneShotFetch),findNode: whichNode = () => findNode(), source = DOORWAY_SOURCE, log = () => {}, enabled = NETWORK_DOORWAY_ENABLED, timing = {}, env = process.env, otherStateFiles = [], processName: nameOf = processName, kill: killPid = (/** @type {number} */ pid) => process.kill(pid), isAlive: alive = pidAlive }) {
+export function createDoorwayControl({ dataDir, ports, spawn, fetch: doFetch = /** @type {*} */ (oneShotFetch),findNode: whichNode = () => findNode(), source = DOORWAY_SOURCE, log = () => {}, enabled = NETWORK_DOORWAY_ENABLED, timing = {}, env = process.env, processName: nameOf = processName, kill: killPid = (/** @type {number} */ pid) => process.kill(pid), isAlive: alive = pidAlive }) {
   const healthTimeoutMs = timing.healthTimeoutMs ?? NETWORK_DOORWAY_HEALTH_TIMEOUT_MS;
   const startWaitMs = timing.startWaitMs ?? NETWORK_DOORWAY_START_WAIT_MS;
   const stopWaitMs = timing.stopWaitMs ?? NETWORK_DOORWAY_STOP_WAIT_MS;
@@ -219,18 +217,14 @@ export function createDoorwayControl({ dataDir, ports, spawn, fetch: doFetch = /
   const tokenIn = (file) => { try { return String(JSON.parse(fs.readFileSync(file, 'utf8')).token || '') || null; } catch { return null; } };
 
   /**
-   * Asks the doorway on the public port to stop; true once it has gone. Tries
-   * this app's own token, then another gateway's (otherStateFiles: v2's at the
-   * cut-over, whose doorway outlives v2's app and answers only its own token).
+   * Asks the doorway on the public port to stop with this app's own token; true once it has gone.
    * A token that is not the running doorway's is refused and changes nothing.
    */
   async function stop() {
-    const tokens = [...new Set([statePath, ...otherStateFiles].map(tokenIn).filter((t) => t !== null))];
-    for (const token of tokens) {
-      const asked = await fetchJson(`${base}${DOORWAY_PATH}/stop`, { method: 'POST', headers: { [TOKEN_HEADER]: token } });
-      if (asked?.ok) return Boolean(await until(async () => !(await health()), stopWaitMs));
-    }
-    return false;
+    const token = tokenIn(statePath);
+    if (token === null) return false;
+    const asked = await fetchJson(`${base}${DOORWAY_PATH}/stop`, { method: 'POST', headers: { [TOKEN_HEADER]: token } });
+    return asked?.ok ? Boolean(await until(async () => !(await health()), stopWaitMs)) : false;
   }
 
   /**

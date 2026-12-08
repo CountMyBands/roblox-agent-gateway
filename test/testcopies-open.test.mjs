@@ -346,7 +346,6 @@ test('a place file on the hub is copied without downloading; the place comes fro
   assert.match((await s.open({ project: 'harbor', place_file: 'C:\\nope\\x.rbxl' })).error, /There is no file at/);
   assert.match((await s.open({ project: 'harbor', place_file: src.replace('.rbxlx', '.txt') })).error, /must be a \.rbxl or \.rbxlx file/);
   assert.match((await s.open({ project: 'nope' })).error, /No Rojo project 'nope'/);
-  assert.match((await s.open({ project: 'harbor', merge_repo: true })).error, /merge_repo is turned off/);
   const id = await s.open({ project: 'harbor', place_id: 555, open: false });
   assert.equal(id.snapshot.place_id, 555);
   // TEST_COPIES_ONLY_PROJECT_PLACES: another game's place is never copied under this project's name, and nothing downloads.

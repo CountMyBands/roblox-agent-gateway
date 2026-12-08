@@ -6,8 +6,7 @@
 // serves TLS with this certificate, and the app on a machine paired by code
 // (devices/rojoForward.js) connects with pinnedConnect(), which accepts only
 // a certificate whose SHA-256 fingerprint is the pin it was given at pairing
-// (machines/pairing.js) or, for a pairing made before pins, at its next link
-// connect (machines/deviceLink.js welcome). No CA, no browser warnings.
+// (machines/pairing.js). No CA, no browser warnings.
 //
 // The certificate is made once, on first need, with Node's crypto alone (no
 // new dependency): an ECDSA key (NETWORK_HUB_CERT_CURVE), a minimal X.509 v3
