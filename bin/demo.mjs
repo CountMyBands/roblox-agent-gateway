@@ -36,7 +36,7 @@
 //                 socket), so the gateway reconnects it once the window is back in Edit; a run_playtest copy of it was
 //                 made since (ROJO_SYNC_REATTACH_WAIT_FOR_EDIT; grey "Resumes after Play").
 //   --stale-link  MacBook's Studio updated under its link ("Client proxy is out of date"), which waits for a
-//                 playtest there to end before it restarts by itself (MACHINES_STALE_LINK_RESTART).
+//                 playtest there to end before it restarts by itself (machines.staleLinkRestart).
 //   --url-file    also writes the URLs there as JSON (tokens only there, never printed):
 //                 {base, admin, device, devicePort, imac: {dashboard, connect, mcp}}
 //                 imac.dashboard: the hub's dashboard as Studio-iMac sees it (view-only), on the device port;
