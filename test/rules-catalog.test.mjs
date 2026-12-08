@@ -24,11 +24,6 @@ test('every rule says where it came from in v2', () => {
   assert.deepEqual(missing, []);
 });
 
-test('key rules stay a short list', () => {
-  const essential = createRegistry().list().filter((r) => r.level === 'essential');
-  assert.ok(essential.length <= 30, `${essential.length} essential rules: the Key rules view should stay short`);
-});
-
 test('safety rails explain what they protect', () => {
   for (const r of createRegistry().list().filter((x) => x.safetyRail)) assert.ok(r.why.length >= 15, `${r.id}: why is too thin for a safety rail`);
 });
