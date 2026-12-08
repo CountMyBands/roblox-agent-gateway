@@ -42,7 +42,7 @@ function keyHasScopes(key, slot) {
 /**
  * The scopes a slot needs, each marked when its key lacks it (slot.missing / slot.grantMissing):
  * the missing ones are the only amber words on the line, so the right side can just say "Missing scope".
- * @returns {{t: string, miss: boolean, tip?: string}[]}
+ * @returns {{t: string, w?: string, miss: boolean, tip?: string}[]}
  */
 export function scopeParts(slot, allSlots) {
   if (slot.studio || slot.studioOnly) return [{ t: 'no key needed', miss: false }];
@@ -52,7 +52,7 @@ export function scopeParts(slot, allSlots) {
   const lacksGrant = new Set(hasKey ? (slot.grantMissing ?? []).map((m) => `${m.name}:${m.operation}`) : []);
   const base = raw.filter((n) => n.for !== 'grant' && !n.grant).map((n) => {
     const t = `${n.name}:${n.operation}`;
-    return { t, miss: lacks.has(t), tip: lacks.has(t) ? `${slot.keyLabel || 'This key'} lacks ${t}` : undefined };
+    return { t, w: `${scopeWord(n.name)} ${n.operation}`, miss: lacks.has(t), tip: lacks.has(t) ? `${slot.keyLabel || 'This key'} lacks ${t}` : undefined };
   });
   const grantItems = [
     ...raw.filter((n) => n.for === 'grant' || n.grant),
@@ -65,7 +65,7 @@ export function scopeParts(slot, allSlots) {
     if (seen.has(label)) continue;
     seen.add(label);
     const miss = lacksGrant.has(label);
-    grant.push({ t: `${label} (to grant game use)`, miss, tip: miss ? `${slot.keyLabel || 'This key'} uploads, but can't give games use of them` : undefined });
+    grant.push({ t: `${label} (to grant game use)`, w: `${scopeWord(g.name)} ${g.operation} (to let games use them)`, miss, tip: miss ? `${slot.keyLabel || 'This key'} uploads, but can't give games use of them` : undefined });
   }
   const hasSeparatePublish = (allSlots ?? []).some((s) => s.use === 'publish');
   const prefix = slot.use === 'place' && !hasSeparatePublish ? [{ t: 'download + publish', miss: false }] : [];
@@ -492,7 +492,8 @@ export async function mount(ctx) {
     const parts = scopeParts(slot, allSlots);
     const slotQual = [
       placeFallback?.label ? h('span', null, `Test copies download with ${placeFallback.label} meanwhile`) : null,
-      ...parts.filter((x) => x.miss).map((x) => h('span', { class: 'miss', title: x.tip || null }, `Needs ${x.t}`)),
+      // In the words Roblox's key page uses (Asset permissions · write), never the raw scope code (no codes on screen).
+      ...parts.filter((x) => x.miss).map((x) => h('span', { class: 'miss' }, `Needs ${x.w ?? x.t}`)),
     ].filter(Boolean).flatMap((el, i) => (i ? [' · ', el] : [el]));
     // Why Studio's sign-in can't take this slot (studioWhy), or why it is Studio-only (why).
     const slotTip = isStudioOnly

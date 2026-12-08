@@ -60,3 +60,25 @@ test('poll reads at once when the tab shows again, and never runs two reads at o
   assert.match(ui, /addEventListener\('visibilitychange', onShow\)/);
   assert.match(ui, /if \(stopped \|\| running\) return;/);
 });
+
+test('Activity: a gateway decision reads without its raw launch key, and with machine names (no paths or ids)', async () => {
+  globalThis.location ??= /** @type {*} */ ({ hash: '', pathname: '/', search: '' });
+  globalThis.sessionStorage ??= /** @type {*} */ ({ getItem: () => null, setItem() {} });
+  const A = await import('../dashboard/views/activity.js');
+  const names = new Map([['mac_book', 'MacBook']]);
+  assert.equal(A.plainSummary("mac_book|file:/Users/tester/.rag/places/fort-20261208.v3.rbxl: waiting 4s after the previous launch on 'mac_book' (launches that close together sign Studio out)", names),
+    'waiting 4s after the previous launch on MacBook (launches that close together sign Studio out)');
+  assert.equal(A.plainSummary('pc|place:123: not launched - already open', names), 'not launched - already open');
+  assert.equal(A.plainSummary("Refused to open x on 'other'", names), "Refused to open x on 'other'", 'an unknown id stays');
+});
+
+test('Keys: a missing scope reads in words (no raw scope codes on screen)', async () => {
+  globalThis.location ??= /** @type {*} */ ({ hash: '', pathname: '/', search: '' });
+  globalThis.sessionStorage ??= /** @type {*} */ ({ getItem: () => null, setItem() {} });
+  const K = await import('../dashboard/views/keys.js');
+  const slot = { use: 'audio', keyId: 'k', keyLabel: 'main', needs: [{ name: 'asset', operation: 'write' }], missing: [{ name: 'asset', operation: 'write' }], grantNeeds: [{ name: 'asset-permissions', operation: 'write' }], grantMissing: [{ name: 'asset-permissions', operation: 'write' }] };
+  const words = K.scopeParts(slot, [slot]).filter((x) => x.miss).map((x) => x.w);
+  assert.ok(words.includes('Assets write'), words.join());
+  assert.ok(words.includes('Asset permissions write (to let games use them)'), words.join());
+  assert.match(read('../dashboard/views/keys.js'), /`Needs \$\{x\.w \?\? x\.t\}`/);
+});

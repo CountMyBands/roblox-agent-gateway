@@ -23,6 +23,17 @@ const PLACE_ID_SUFFIX = /\s*\(placeId:\s*\d+\)\s*$/i;
 const RAW_STUDIO_ID = /^[a-z0-9_.-]+:[0-9a-f]{6,}(?:-[0-9a-f]+)*$/i;
 
 /** Machine labels and each Studio's place name, from the Devices map (or /api/status). @param {*} map @param {*} [status] */
+/**
+ * A gateway decision's line as the user reads it: without the launch key it starts with ("<machine>|file:<path>: ",
+ * "<machine>|place:<id>: "; the Where column names the machine) and with a machine's name where it says '<id>'.
+ * @param {string} text @param {Map<string, string>} [machines] id → name
+ */
+export function plainSummary(text, machines = new Map()) {
+  return String(text ?? '')
+    .replace(/^[\w.-]+\|(?:file|place):.*?:\s+(?=\S)/, '')
+    .replace(/'([\w.-]+)'/g, (m, id) => (machines.has(id) ? String(machines.get(id)) : m));
+}
+
 export function labelsFrom(map, status) {
   const machines = new Map();
   for (const m of status?.machines ?? []) machines.set(m.name, machineName(m.label, m.name));
@@ -344,7 +355,7 @@ export async function mount(ctx) {
       if (S.agent && who.toLowerCase() !== S.agent.toLowerCase()) continue;
       const machineLabel = e.machine ? (L.machines.get(e.machine) ?? e.machine) : '';
       const place = e.studio ? (L.studios.get(e.studio) ?? '') : '';
-      const text = e.kind === 'decision' ? e.summary : call ? (e.intent || e.tool) : e.message;
+      const text = e.kind === 'decision' ? plainSummary(e.summary, L.machines) : call ? (e.intent || e.tool) : e.message;
       const chip = e.kind === 'decision' && e.rule ? (e.ruleTitle || e.rule) : null;
       if (q && !`${who} ${machineLabel} ${place} ${text} ${chip ?? ''}`.toLowerCase().includes(q)) continue;
       out.push({ key: `${i}:${e.at}`, who, machine: e.machine, machineLabel, studio: e.studio, place, text, chip, failed: Boolean(call && e.isError) || Boolean(e.kind === 'event' && e.failed) || isAppError(e), at: e.at, entry: e });
