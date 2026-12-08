@@ -145,6 +145,7 @@ test('a pinned app on the LAN dials TLS from the first try (the hub takes only T
     const info = await h.gw.devices.call('mac_tls', 'ping', {});
     assert.equal(info.pong, true);
     assert.equal(h.gw.devices.describe('mac_tls').tls, true, 'the hub sees the link as TLS');
+    assert.equal(h.gw.devices.describe('mac_tls').pinned, true, 'its hello says it holds the pin');
 
     // A reconnect goes straight to TLS: no plain dial to the LAN again.
     const before = d.dials.length;
@@ -284,6 +285,7 @@ test('a pairing with no pin skips its LAN routes (the hub takes only TLS there) 
     await waitFor(() => d.client.state.state === 'connected', 8000, 'connected on the next route');
     assert.ok(d.lines.some((l) => /lan ws:\/\/hub\.lan:\d+\/devices: skipped, the hub takes only TLS on the LAN and this pairing holds no pin/.test(l)), d.lines.join('\n'));
     assert.ok(!d.dials.some((x) => (x.url ?? '').includes(LAN) || x.tlsTo === LAN), `never dialled the LAN: ${JSON.stringify(d.dials)}`);
+    assert.equal(h.gw.devices.describe('mac_no_pin').pinned, false, 'its hello says it holds no pin (list_devices shows it)');
   } finally {
     await d.client.stop();
     await h.gw.close();

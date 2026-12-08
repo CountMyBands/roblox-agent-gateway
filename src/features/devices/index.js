@@ -90,6 +90,9 @@ export function createFeature(ctx) {
         route: app.connected ? app.route : local ? 'local' : null,
         // Whether its app's link to the hub is TLS (DEVICES_LINK_TLS); null with no app link (the hub itself, or none).
         tls: app.connected ? Boolean(app.tls) : null,
+        // Whether its app holds the hub's pin, as the app says: without one it skips the LAN (TLS only there) and uses
+        // Tailscale until it is paired again. null: no app link, or an app too old to say.
+        pinned: app.connected ? (app.pinned ?? null) : null,
         client: app.connected ? app.client : null,
         app: version,
         capabilities: app.connected ? app.capabilities : [],
@@ -189,7 +192,7 @@ export function createFeature(ctx) {
   const tools = [
     {
       name: 'list_devices',
-      description: "List the gateway's machines (the target Studio ID prefixes): studio is the machine's Studio link (what agents use; 'connected' means its Studios work), state is its Roblox Agent Gateway app's link ('connected', 'disconnected', 'not_paired': only machine_screenshot and app info need the app), with a note when they disagree, plus route, tls (whether its app's link is encrypted with TLS), client and app version, platform, capabilities and last system info. Read-only.",
+      description: "List the gateway's machines (the target Studio ID prefixes): studio is the machine's Studio link (what agents use; 'connected' means its Studios work), state is its Roblox Agent Gateway app's link ('connected', 'disconnected', 'not_paired': only machine_screenshot and app info need the app), with a note when they disagree, plus route, tls (whether its app's link is encrypted with TLS), pinned (whether its app holds the hub's certificate pin; without one it uses Tailscale, not the LAN), client and app version, platform, capabilities and last system info. Read-only.",
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       readOnly: true,
       handler: async () => json(await list()),

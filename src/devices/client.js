@@ -582,6 +582,8 @@ export function createDeviceClient({
           // formFactor: laptop or desktop from its battery (machines/formFactor.js), for Devices' icon; absent until probed.
           client: { version, platform, arch: process.arch, ...(localFormFactorNow() ? { formFactor: /** @type {string} */ (localFormFactorNow()) } : {}) }, capabilities: Object.keys(METHODS),
           ...(agentMcpUrl ? { agentMcp: agentMcpUrl } : {}),
+          // Whether this pairing holds the hub's pin (yes/no only): without one the LAN is skipped (DEVICES_LINK_TLS).
+          pinned: Boolean(normalPin(p.hubPin)),
         });
       });
       ws.on('message', (data) => {

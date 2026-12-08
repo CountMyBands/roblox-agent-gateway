@@ -33,7 +33,7 @@ Nothing is sent before the pin matches. A pairing made before pins is refused on
 LAN and moves to Tailscale until it is paired again. A LAN route that fails TLS (a wrong
 certificate, an older hub) is given up, never retried in the clear: the app moves to
 Tailscale, and a machine reached over SSH keeps its SSH link either way. Loopback and the
-tailnet stay as they are. `list_devices` shows `tls: true` for a link that came in over TLS.
+tailnet stay as they are. `list_devices` shows `tls: true` for a link that came in over TLS, and `pinned` (the app says it holds the pin; `false`: it uses Tailscale, not the LAN, until it is paired again; `null`: an app too old to say).
 
 The client tries them top to bottom and reconnects through the first that works; the
 one carrying it is marked **In use**. Opening a route gives up after 5 seconds, so a LAN

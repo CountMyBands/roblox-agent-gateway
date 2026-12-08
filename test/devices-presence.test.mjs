@@ -151,11 +151,12 @@ test("an app on an SSH machine connects for presence: welcomed, pinged, asked fo
     assert.deepEqual(Object.keys(body).sort(), ['allowLan', 'appsConnected', 'clientVersion', 'connected', 'devices', 'hubUrl', 'lanAddress', 'listening', 'port', 'tailscale', 'total'].sort());
     assert.equal(body.total, 3);
     const agent = body.devices.find((/** @type {*} */ d) => d.name === 'agent');
-    assert.deepEqual(Object.keys(agent).sort(), ['app', 'capabilities', 'client', 'info', 'label', 'lastError', 'lastSeen', 'name', 'route', 'state', 'studio', 'tls', 'updateAvailable'].sort());
+    assert.deepEqual(Object.keys(agent).sort(), ['app', 'capabilities', 'client', 'info', 'label', 'lastError', 'lastSeen', 'name', 'pinned', 'route', 'state', 'studio', 'tls', 'updateAvailable'].sort());
     assert.equal(agent.studio, 'connected');
     assert.equal(agent.state, 'connected');
     assert.equal(agent.route, 'tailscale');
     assert.equal(agent.tls, false, 'its link came in as plain HTTP');
+    assert.equal(agent.pinned, null, 'an app whose hello does not say whether it holds the pin');
     assert.equal(agent.client.version, APP_VERSION);
     assert.equal(agent.app, APP_VERSION);
     assert.deepEqual(agent.capabilities, ['ping', 'info']);

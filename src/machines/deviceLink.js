@@ -123,7 +123,7 @@ import {
  * @property {Socket} socket
  * @property {number} connectedAt
  * @property {number} lastHeard
- * @property {{hostname: string|null, os: string|null, version: string|null, capabilities: string[], agentMcp: string|null}} app  what its hello said (agentMcp: its agents' own endpoint there)
+ * @property {{hostname: string|null, os: string|null, version: string|null, capabilities: string[], agentMcp: string|null, pinned: boolean|null}} app  what its hello said (agentMcp: its agents' own endpoint there; pinned: it holds the hub's pin, null: an app that doesn't say)
  * @property {boolean} presence               an app on a machine the hub reaches over SSH (DEVICES_LINK_SSH_PRESENCE_ONLY):
  *   listed and asked only for what it advertised; never a Studio link, a place host or agent calls
  * @property {string|null} route              the route its hello says it dialled ('lan', 'tailscale', 'manual'), when it says
@@ -625,6 +625,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     return open(socket, machine, address, m, {
       hostname: text(m.hostname), os: text(m.os), version: text(client.version),
       capabilities: Array.isArray(m.capabilities) ? m.capabilities.map(String) : [], agentMcp: presence ? null : agentAddress(m.agentMcp),
+      pinned: typeof m.pinned === 'boolean' ? m.pinned : null,
     }, { presence });
   }
 
@@ -1151,7 +1152,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     if (!s) return { connected: false, lastGone: lastGone.get(machine) ?? null };
     return {
       connected: true, presence: s.presence, route: s.route, tls: s.tls, connectedAt: new Date(s.connectedAt).toISOString(), lastHeardAt: new Date(s.lastHeard).toISOString(),
-      client: { ...s.client }, app: s.app.version, hostname: s.app.hostname, os: s.app.os, capabilities: [...s.app.capabilities], info: s.info,
+      client: { ...s.client }, app: s.app.version, hostname: s.app.hostname, os: s.app.os, capabilities: [...s.app.capabilities], info: s.info, pinned: s.app.pinned,
     };
   }
 
