@@ -200,7 +200,7 @@ export function createFeature(ctx) {
     },
     {
       name: 'remove_machine',
-      description: "Remove a machine from the gateway (never the hub). Its link stops and a machine paired by code loses its pairing; nothing on the machine itself changes, and its settings come back if it is added again under the same name. Only when the user asked.",
+      description: "Remove a machine from the gateway (never the hub). Its link stops and a machine paired by code loses its pairing; its settings on the gateway are deleted; nothing on the machine itself changes. Only when the user asked.",
       inputSchema: {
         type: 'object',
         properties: { machine: { type: 'string', description: 'The machine name (list_devices).' } },
