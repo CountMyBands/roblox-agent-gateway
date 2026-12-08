@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Backend } from './backend.js';
 import { fill } from '../core/text.js';
-import { formerIdsOf, idFromName } from './machineId.js';
+import { idFromName } from './machineId.js';
 import { takenBy, wantedId } from './rename.js';
 import {
   MACHINES_ADD_NAME_MAX_CHARS, MACHINES_ADD_UNIQUE_NAMES_TEXT, MACHINES_ID_TAKEN_TEXT, MACHINES_ID_UNIQUE, MACHINES_NAME_PATTERN, MACHINES_REMOVE_BUSY_TEXT,
@@ -65,7 +65,7 @@ export function createMachineRegistry({ router, rules, activity, cacheDir, clien
   const named = (name) => [...router.backends.keys()].find((k) => k.toLowerCase() === String(name).toLowerCase()) ?? null;
 
   /** Every machine's id, the id it is to have after the next start, and its old ids (MACHINES_ID_UNIQUE). */
-  const idsNow = () => [...router.backends.values()].map((b) => ({ id: b.id, next: nextIdOf(b.id), formerIds: formerIdsOf(b.machine) }));
+  const idsNow = () => [...router.backends.values()].map((b) => ({ id: b.id, next: nextIdOf(b.id) }));
 
   /** The id a machine is to have from the next start: machines.id, else from its name (rename.js wantedId). @param {string} id */
   function nextIdOf(id) {
@@ -104,11 +104,11 @@ export function createMachineRegistry({ router, rules, activity, cacheDir, clien
 
   /**
    * Renames a machine: its name (machines.label) and/or its id (machines.id; '' = from the name again). The new id takes
-   * effect at the next gateway start (MACHINES_RENAME_AT_START), so nothing running is cut; the old one stays an alias.
+   * effect at the next gateway start (MACHINES_RENAME_AT_START), so nothing running is cut; then the old one stops working (MACHINES_OLD_ID_REFUSED).
    * Refuses an id another machine has, is getting, or had lately (MACHINES_ID_UNIQUE) and one that isn't a valid id.
-   * @param {string} machine its id, or an old id still in use
+   * @param {string} machine its id
    * @param {{label?: string, id?: string, by: string}} o
-   * @returns {{ok: true, id: string, label: string, nextId: string, pending: boolean, restart: boolean, aliases: {id: string, until: string}[]}}
+   * @returns {{ok: true, id: string, label: string, nextId: string, pending: boolean, restart: boolean}}
    */
   function rename(machine, { label, id, by }) {
     if (!store) throw plainError('This gateway was started without its settings store, so machines cannot be renamed here.', BAD_REQUEST);
@@ -121,8 +121,8 @@ export function createMachineRegistry({ router, rules, activity, cacheDir, clien
     if (typedId !== undefined) store.set({ rule: 'machines.id', scope: 'machine', target: p.id, value: typedId || undefined, by });
     const b = /** @type {Backend} */ (router.backends.get(p.id));
     const pending = p.nextId !== p.id;
-    if (pending) activity.event({ type: 'machine', machine: p.id, message: `id becomes '${p.nextId}' at the next gateway start (MACHINES_RENAME_AT_START); '${p.id}' keeps working for agents after it` });
-    return { ok: true, id: p.id, label: b.label, nextId: p.nextId, pending, restart: pending && MACHINES_RENAME_AT_START, aliases: formerIdsOf(b.machine) };
+    if (pending) activity.event({ type: 'machine', machine: p.id, message: `id becomes '${p.nextId}' at the next gateway start (MACHINES_RENAME_AT_START); '${p.id}' stops working then` });
+    return { ok: true, id: p.id, label: b.label, nextId: p.nextId, pending, restart: pending && MACHINES_RENAME_AT_START };
   }
 
   /** Adds the machine to the machines file, keeping its shape and everything else in it. @param {Machine} machine */

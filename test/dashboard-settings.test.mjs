@@ -344,13 +344,14 @@ test('machine ids (MACHINES_ID_FROM_NAME): the dashboard makes the same id as th
   for (const name of ['MIA', 'MacBook', 'DE', 'EDU', 'a second user', "Second PC (SSH)", "MacBook Pro", 'USBDrive', 'PC2', '10.0.0.7', 'Zoë’s Mac', 'home-pc', '!!!', 'x'.repeat(80), 'iMac', 'Studio-iMac']) {
     assert.equal(S.idFromName(name), idFromName(name), name);
   }
-  const ids = { win: { next: 'mia', formerIds: [] }, agent: { next: 'agent', formerIds: [{ id: 'old_mac', until: '2099-01-01T00:00:00Z' }] }, home: { next: 'home', formerIds: [] } };
+  const ids = { win: { next: 'mia' }, agent: { next: 'agent' }, home: { next: 'home' } };
   const m = { id: 'win', configLabel: 'Windows PC (local)' };
   assert.equal(S.idLine(S.machineIdState(m, ids, { savedLabel: 'MIA' })).text, 'Id win → mia after a restart');
   assert.equal(S.idLine(S.machineIdState(m, ids, { savedLabel: 'MIA', label: 'Home' }), (x) => (x === 'home' ? 'DE' : x)).text, "home is DE's id. Pick another name.");
-  assert.equal(S.idLine(S.machineIdState(m, ids, { savedLabel: 'MIA', label: 'Old Mac' })).bad, true, 'an old id still in use is taken');
+  assert.equal(S.idLine(S.machineIdState(m, ids, { savedLabel: 'MIA', label: 'Agent' })).bad, true, "another machine's id is taken");
+  assert.equal(S.idLine(S.machineIdState(m, ids, { savedLabel: 'MIA', label: 'Old Mac' })).bad, false, 'an old id is free: it stopped working at its rename (MACHINES_OLD_ID_REFUSED)');
   assert.equal(S.idLine(S.machineIdState(m, ids, { savedLabel: 'MIA', id: 'Den Box' })).text, 'Id win → den_box after a restart', 'a typed id wins over the name');
-  assert.deepEqual(S.idLine(S.machineIdState({ id: 'agent' }, ids, { savedLabel: 'agent' })).parts, ['Id ', { id: 'agent' }, ' · ', { id: 'old_mac' }, ' still works']);
+  assert.deepEqual(S.idLine(S.machineIdState({ id: 'agent' }, ids, { savedLabel: 'agent' })).parts, ['Id ', { id: 'agent' }], 'no old ids shown: they no longer work');
   assert.equal(S.idLine(S.machineIdState({ id: 'win', configLabel: 'Windows PC' }, ids, {})).text, 'Id win → windows_pc after a restart', 'no name of its own: the machines file label');
   const connection = S.MACHINE_SECTIONS.find((s) => s.title === 'Connection');
   assert.deepEqual(connection.rows.slice(0, 2), ['machines.label', 'machines.id'], 'Name, then Id, at the top of the machine page');

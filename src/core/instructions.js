@@ -10,8 +10,6 @@ import { fill, quoted } from './text.js';
 import { AGENT_TEXT_INSTRUCTION_SENTENCES as FIXED, AGENT_TEXT_INSTRUCTIONS_ORDER, AGENT_TEXT_INSTRUCTIONS_SAME_LINE } from '../constants/agentText.js';
 import { syncOrder } from './rojoAccess.js';
 
-const DATE_CHARS = 10; // not-a-rule: YYYY-MM-DD of an ISO time
-
 /** A machine label that says whose it is: "<name>'s PC". */
 const OWNED_LABEL = /^\s*(\S[^']*?)['’]s\s/;
 
@@ -49,11 +47,7 @@ export function instructions(rules, router) {
   // {occupied}: v2's "those machines have … working on them" when the other machines say whose they are.
   const owners = machineOwners(enabled, hub);
   const occupied = owners.length ? fill(say('occupiedByOwners'), { who: owners.length > 1 ? 'people' : 'someone' }) : say('occupiedSomeone');
-  // Old ids still in use after a rename (MACHINES_FORMER_ID_DAYS): said once, so agents switch to the new ones.
-  const aliases = typeof router.liveAliases === 'function' ? router.liveAliases() : [];
-  const renamed = aliases.map((a) => `${quoted(a.old)} is now ${quoted(a.id)}`).join(', ');
-  const until = aliases.map((a) => a.until).sort()[0]?.slice(0, DATE_CHARS) ?? '';
-  const vars = { machines, hubName: router.hubName(), playtestMachines: testers.map(quoted).join(', '), occupied, renamed, until };
+  const vars = { machines, hubName: router.hubName(), playtestMachines: testers.map(quoted).join(', '), occupied };
   const oneTester = testers.length === 1;
 
   /** @type {string[]} */
@@ -69,7 +63,6 @@ export function instructions(rules, router) {
     if (name === 'playtestsWhere' && (!testers.length || oneTester)) continue;
     if (name === 'playtestsWhereOne' && !oneTester) continue;
     if (name === 'playtestsNowhere' && testers.length) continue;
-    if (name === 'renamed' && !aliases.length) continue;
     const inRules = heading !== null;
     const hubText = hub ? quoted(hub) : say(inRules ? 'hubUnnamed' : 'hubUnnamedInIntro');
     // {syncFirst}: where edits go first, the first machine in rojo.syncOrder (the hub by default).

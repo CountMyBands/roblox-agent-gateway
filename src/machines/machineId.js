@@ -7,8 +7,9 @@
 // dashboard shows its answer beside the name field (dashboard/views/settings.js
 // keeps a copy: a test checks they agree).
 // Old ids a machine had are kept on its line in the machines file
-// (formerIds), each with the time it stops working for agents
-// (MACHINES_FORMER_ID_DAYS); formerId() finds the machine one belongs to.
+// (formerIds, with when it was renamed). Agents' calls naming one are refused
+// with the new id (MACHINES_OLD_ID_REFUSED); only a Studio plugin or paired app
+// its token proves still connects with one. formerId() finds the machine.
 import { MACHINES_ADD_NAME_MAX_CHARS } from '../constants/machines.js';
 
 /**
@@ -35,32 +36,32 @@ export function idFromName(name) {
 }
 
 /**
- * @typedef {{id: string, until: string}} FormerId  an id the machine had; agents' calls naming it reach the machine until `until` (ISO time)
+ * @typedef {{id: string, at: string}} FormerId  an id the machine had, and when it was renamed (ISO time)
  */
 
 /**
- * A machine line's former ids, cleaned: [{id, until}] with a string id and a readable time.
+ * A machine line's former ids, cleaned: [{id, at}] with a string id and a readable time.
  * @param {*} machine @returns {FormerId[]}
  */
 export function formerIdsOf(machine) {
   const list = Array.isArray(machine?.formerIds) ? machine.formerIds : [];
-  return list.filter((f) => f && typeof f.id === 'string' && f.id && typeof f.until === 'string' && Number.isFinite(Date.parse(f.until)))
-    .map((f) => ({ id: f.id, until: f.until }));
+  return list.filter((f) => f && typeof f.id === 'string' && f.id && typeof f.at === 'string' && Number.isFinite(Date.parse(f.at)))
+    .map((f) => ({ id: f.id, at: f.at }));
 }
 
 /**
- * Who an old id belongs to: the machine whose formerIds hold it, and whether it still works for agents (live). A current
- * id is never a former one (the machine that has it now wins).
+ * Who an old id belongs to: the machine whose formerIds hold it. A current id is never a former one (the machine that
+ * has it now wins).
  * @param {Iterable<{id: string, machine?: *}>} backends  router.backends' values (each has .machine, its machines-file line)
- * @param {string} name @param {number} now
- * @returns {{id: string, live: boolean, until: string}|null}
+ * @param {string} name
+ * @returns {{id: string, at: string}|null}
  */
-export function formerId(backends, name, now) {
+export function formerId(backends, name) {
   const list = [...backends];
   if (!name || list.some((b) => b.id === name)) return null;
   for (const b of list) {
     const f = formerIdsOf(b.machine).find((x) => x.id === name);
-    if (f) return { id: b.id, live: Date.parse(f.until) > now, until: f.until };
+    if (f) return { id: b.id, at: f.at };
   }
   return null;
 }

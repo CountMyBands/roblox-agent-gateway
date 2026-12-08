@@ -488,7 +488,7 @@ test('an app that still says its machine\'s old id (renamed on the hub) is let i
   try {
     const { token, machine } = await pairRaw(gw.devices.base);
     // As after a start that renamed 'oldbox' to this machine (machines/rename.js): its old id is kept, however old.
-    gw.backends.get(machine).machine.formerIds = [{ id: 'oldbox', until: new Date(Date.now() - 1000).toISOString() }];
+    gw.backends.get(machine).machine.formerIds = [{ id: 'oldbox', at: new Date(Date.now() - 1000).toISOString() }];
     const app = raw(gw.devices.url, token);
     await app.opened;
     app.hello({ machine: 'oldbox' });
@@ -513,7 +513,7 @@ test('the app keeps the id the hub welcomes it with: after a rename its next hel
     // The pairing says the old id; the hub knows the machine by its new one, with the old one kept.
     const kept = JSON.parse(String(await d.secrets.get(DEVICES_CLIENT_PAIRING_SECRET_NAME)));
     await d.secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ ...kept, machine: 'old_mac' }));
-    gw.backends.get(paired.machine).machine.formerIds = [{ id: 'old_mac', until: new Date(Date.now() + 60_000).toISOString() }];
+    gw.backends.get(paired.machine).machine.formerIds = [{ id: 'old_mac', at: new Date(Date.now() - 1000).toISOString() }];
     d.client.start();
     await waitFor(() => gw.backends.get(paired.machine)?.state === 'connected', 15000, 'the renamed machine to come up');
     await waitFor(async () => JSON.parse(String(await d.secrets.get(DEVICES_CLIENT_PAIRING_SECRET_NAME))).machine === paired.machine, 5000, 'the pairing to keep the new id');

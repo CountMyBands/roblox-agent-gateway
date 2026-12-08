@@ -1,6 +1,6 @@
-// Machine ids from names and renames (MACHINES_ID_FROM_NAME, MACHINES_RENAME_AT_START, MACHINES_FORMER_ID_DAYS,
+// Machine ids from names and renames (MACHINES_ID_FROM_NAME, MACHINES_RENAME_AT_START, MACHINES_OLD_ID_REFUSED,
 // MACHINES_ID_UNIQUE): the id rule, the start's migration of every file keyed by id (old data → new data), a start
-// that stopped part-way, old ids as aliases in agents' calls, and names whose id another machine has.
+// that stopped part-way, old ids refused in agents' calls (naming the new one), and names whose id another machine has.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,7 +9,6 @@ import { idFromName, formerId } from '../src/machines/machineId.js';
 import { plannedRenames, renameMachinesAtStart, moveIds } from '../src/machines/rename.js';
 import { nameFrom, nameFromHost } from '../src/machines/registry.js';
 import { MemorySecretStore } from '../src/secrets/memory.js';
-import { MACHINES_FORMER_ID_DAYS } from '../src/constants/machines.js';
 import { thisPc } from '../app/shell.js';
 import { mockMachine, startGateway, textOf, tmpDir } from './helpers.mjs';
 
@@ -38,21 +37,21 @@ test('an id is the name in lower snake_case: capitals split words, brackets are 
   assert.equal(thisPc('win32', '').id, 'pc');
 });
 
-test('the plan: each machine to its wanted id; a taken id, a shared wish or a live old id keeps it where it is', () => {
+test('the plan: each machine to its wanted id; a taken id or a shared wish keeps it where it is; an old id is free', () => {
   const machines = [
     { id: 'win', label: 'Windows PC (local)' }, { id: 'agent', label: 'x' }, { id: 'home', label: '' }, { id: 'edu', label: 'edu' },
-    { id: 'pc', label: '' }, { id: 'lap', label: '', formerIds: [{ id: 'old_lap', until: new Date(NOW + DAY).toISOString() }, { id: 'gone', until: new Date(NOW - DAY).toISOString() }] },
+    { id: 'pc', label: '' }, { id: 'lap', label: '', formerIds: [{ id: 'old_lap', at: new Date(NOW - DAY).toISOString() }, { id: 'gone', at: new Date(NOW - DAY).toISOString() }] },
   ];
   const values = { machines: {
     win: { 'machines.label': 'MIA' }, agent: { 'machines.label': 'MacBook' }, home: { 'machines.label': 'DE', 'machines.id': 'Den Box' },
     edu: { 'machines.label': 'EDU' }, pc: { 'machines.label': 'Old Lap' }, lap: { 'machines.label': 'Gone' },
   } };
   const plan = plannedRenames(machines, { values }, NOW);
-  assert.deepEqual(plan.moves, [{ from: 'win', to: 'mia' }, { from: 'agent', to: 'mac_book' }, { from: 'home', to: 'den_box' }, { from: 'lap', to: 'gone' }]);
-  // 'old_lap' is lap's old id, still in use; lap's 'gone' is past its time, so lap may take it back.
-  assert.equal(plan.skipped.length, 1);
-  assert.equal(plan.skipped[0].from, 'pc');
-  assert.match(plan.skipped[0].why, /would be id old_lap, which lap uses/);
+  // 'old_lap' is lap's old id: it stopped working at lap's rename, so pc may take it; lap may take 'gone' back.
+  assert.deepEqual(plan.moves, [{ from: 'win', to: 'mia' }, { from: 'agent', to: 'mac_book' }, { from: 'home', to: 'den_box' }, { from: 'pc', to: 'old_lap' }, { from: 'lap', to: 'gone' }]);
+  assert.deepEqual(plan.skipped, []);
+  const taken = plannedRenames([{ id: 'a', label: 'b' }, { id: 'b', label: 'b' }], {}, NOW);
+  assert.match(taken.skipped[0].why, /would be id b, which b uses/);
   // Two machines wanting one id: neither moves.
   const both = plannedRenames([{ id: 'a', label: 'Box' }, { id: 'b', label: 'box' }], {}, NOW);
   assert.deepEqual(both.moves, []);
@@ -127,10 +126,10 @@ test('the start moves everything keyed by an old id, keeps a backup, and does no
   const out = await renameMachinesAtStart({ dataDir: dir, secrets, now: () => NOW, home: path.join(dir, 'home'), log: (l) => log.push(l) });
   assert.deepEqual(out.moves, [{ from: 'win', to: 'mia' }, { from: 'agent', to: 'mac_book' }, { from: 'home', to: 'de' }]);
   assert.deepEqual(out.failed, []);
-  // The machines file: new ids, the old one kept for agents for MACHINES_FORMER_ID_DAYS.
+  // The machines file: new ids, the old one kept (with the rename time) only to name the new id in refusals.
   const ms = read(dir, 'machines.json').machines;
   assert.deepEqual(ms.map((m) => m.id), ['mia', 'mac_book', 'igloo', 'de', 'edu']);
-  assert.deepEqual(ms[0].formerIds, [{ id: 'win', until: new Date(NOW + MACHINES_FORMER_ID_DAYS * DAY).toISOString() }]);
+  assert.deepEqual(ms[0].formerIds, [{ id: 'win', at: new Date(NOW).toISOString() }]);
   assert.equal(ms[2].formerIds, undefined, 'a second user is named a second user: no rename, no alias');
   assert.equal(ms[0].label, 'Windows PC (local)', 'labels are left as typed');
   // rules.json: each machine's values, the hub and machine lists.
@@ -148,7 +147,8 @@ test('the start moves everything keyed by an old id, keeps a backup, and does no
   assert.deepEqual(Object.keys(read(dir, 'sign-in.json').machines), ['mac_book', 'de']);
   assert.equal(read(dir, 'sign-in.json').machines.de.label, 'home', 'a label stays as it was');
   assert.deepEqual(Object.keys(read(dir, 'studio-mcp.json').machines), ['mia', 'mac_book']);
-  assert.deepEqual(Object.keys(read(dir, 'rojo-plugin-updates.json').machines), ['mia', 'edu']);
+  // A renamed machine's plugin install is forgotten, so its plugin is installed again with the new id (MACHINES_RENAME_REINSTALLS_PLUGIN).
+  assert.deepEqual(Object.keys(read(dir, 'rojo-plugin-updates.json').machines), ['edu']);
   assert.deepEqual(read(dir, 'test-copies.json').copies[0], { machine: 'mac_book', target: 'mac_book:52851592-9ec5', kind: 'test' });
   assert.equal(fs.readFileSync(path.join(dir, 'launches.json'), 'utf8'), JSON.stringify({ records: [{ machine: 'de', targetStudioId: 'de:abc-1', message: 'opened on home' }] }), 'a compact file stays compact');
   const runs = read(dir, 'playtest-runs.json');
@@ -194,7 +194,7 @@ test('a start that stopped part-way finishes the same renames from its journal',
   const out = await renameMachinesAtStart({ dataDir: dir, secrets, now: () => NOW + DAY, home: path.join(dir, 'home') });
   assert.deepEqual(out.moves, [{ from: 'win', to: 'mia' }]);
   assert.deepEqual(read(dir, 'machines.json').machines.map((m) => m.id), ['mia', 'agent', 'igloo', 'home', 'edu']);
-  assert.equal(read(dir, 'machines.json').machines[0].formerIds[0].until, new Date(NOW + MACHINES_FORMER_ID_DAYS * DAY).toISOString(), 'the alias counts from the first try');
+  assert.equal(read(dir, 'machines.json').machines[0].formerIds[0].id, 'win');
   assert.deepEqual(read(dir, 'sign-in.json'), { machines: { mia: { state: 'signed_in' } } });
   assert.equal(read(dir, 'rules.json').values.global['machines.hub'], 'mia');
   assert.deepEqual(await secrets.names('devices.token.'), ['devices.token.mia.aa']);
@@ -204,51 +204,48 @@ test('a start that stopped part-way finishes the same renames from its journal',
   assert.deepEqual(next.moves, [{ from: 'agent', to: 'mac_book' }, { from: 'home', to: 'de' }]);
 });
 
-test('renaming back to an old id drops that alias; formerId finds who an old id belongs to', () => {
-  const until = new Date(NOW + DAY).toISOString();
-  const backends = [{ id: 'mia', machine: { formerIds: [{ id: 'win', until }] } }, { id: 'pc', machine: {} }];
-  assert.deepEqual(formerId(backends, 'win', NOW), { id: 'mia', live: true, until });
-  assert.deepEqual(formerId(backends, 'win', NOW + 2 * DAY), { id: 'mia', live: false, until });
-  assert.equal(formerId(backends, 'mia', NOW), null);
-  assert.equal(formerId(backends, 'nope', NOW), null);
+test('formerId finds who an old id belongs to; a current id is never a former one', () => {
+  const at = new Date(NOW).toISOString();
+  const backends = [{ id: 'mia', machine: { formerIds: [{ id: 'win', at }] } }, { id: 'pc', machine: {} }];
+  assert.deepEqual(formerId(backends, 'win'), { id: 'mia', at });
+  assert.equal(formerId(backends, 'mia'), null);
+  assert.equal(formerId(backends, 'nope'), null);
 });
 
-test('agents: an old id reaches the renamed machine and the answer says the new id; past its time it is refused, naming it', async (t) => {
-  const until = new Date(Date.now() + DAY).toISOString();
+test("agents: an old id is refused at once with the new id, never routed (the user 2026-12-08: 'if i change something i expect it to not work')", async (t) => {
+  const at = new Date(Date.now() - 1000).toISOString();
   const g = await startGateway([
-    mockMachine('mia', {}, { formerIds: [{ id: 'win', until }, { id: 'pc', until: new Date(Date.now() - DAY).toISOString() }] }),
-    mockMachine('mac_book', { MOCK_STUDIOS: '[{"id":"gamma","name":"Gamma"}]' }, { formerIds: [{ id: 'agent', until }] }),
+    mockMachine('mia', {}, { formerIds: [{ id: 'win', at }] }),
+    mockMachine('mac_book', { MOCK_STUDIOS: '[{"id":"gamma","name":"Gamma"}]' }, { formerIds: [{ id: 'agent', at }] }),
   ]);
   t.after(() => g.close());
   const a = await g.call('get_studio_state', { target_studio_id: 'win:alpha', intent: 'Check the mode' });
-  assert.equal(a.isError, false, textOf(a));
-  assert.match(textOf(a), /Machine: mia\n- Studio: alpha/);
-  assert.match(textOf(a), new RegExp(`Machine 'win' is now 'mia'\\. Use 'mia': the old id stops working on ${until.slice(0, 10)}\\.`));
+  assert.equal(a.isError, true, textOf(a));
+  assert.match(textOf(a), /Machine 'win' is now 'mia'\. The old id no longer works: use 'mia'/);
+  assert.doesNotMatch(textOf(a), /Studio: alpha/, 'never routed to the machine');
+  const m = await g.call('open_test_copy', { machine: 'agent', place: 'x', intent: 'Test' });
+  assert.equal(m.isError, true);
+  assert.match(textOf(m), /Machine 'agent' is now 'mac_book'/);
   const b = await g.call('get_studio_state', { target_studio_id: 'mia:alpha', intent: 'Check the mode' });
+  assert.equal(b.isError, false, textOf(b));
   assert.doesNotMatch(textOf(b), /is now/, 'the new id: no note');
-  const c = await g.call('get_studio_state', { target_studio_id: 'pc:alpha', intent: 'Check the mode' });
-  assert.equal(c.isError, true);
-  const refused = (await g.activity()).filter((e) => e.kind === 'decision' && /no machine is named 'pc'/.test(e.summary ?? ''));
-  assert.match(refused.at(-1).summary, /renamed to 'mia'/);
-  // The instructions say which machines were renamed.
-  assert.match(g.client.getInstructions(), /Renamed machines: 'win' is now 'mia', 'agent' is now 'mac_book'\. The old ids still work until/);
-  assert.equal(g.gw.router.resolveMachine('agent')?.id, 'mac_book');
-  assert.equal(g.gw.router.resolveMachine('pc'), null, 'past its time, for agents');
-  assert.equal(g.gw.router.resolveMachine('pc', { any: true })?.id, 'mia', 'a token-proven plugin or app: always');
+  assert.doesNotMatch(g.client.getInstructions(), /Renamed|still work/, 'the instructions say nothing about old ids');
+  assert.equal(g.gw.router.resolveMachine('agent'), null, 'not for agents');
+  assert.equal(g.gw.router.resolveMachine('agent', { any: true })?.id, 'mac_book', 'a token-proven plugin or app still connects and learns the new id');
 });
 
-test('renaming a machine: the id follows the name at the next start; a taken id or a live old id is refused', async (t) => {
-  const until = new Date(Date.now() + DAY).toISOString();
-  const g = await startGateway([mockMachine('mia', {}, { formerIds: [{ id: 'win', until }] }), mockMachine('agent')], { waitConnected: false });
+test('renaming a machine: the id follows the name at the next start; a taken id is refused, an old id is free', async (t) => {
+  const at = new Date(Date.now() - 1000).toISOString();
+  const g = await startGateway([mockMachine('mia', {}, { formerIds: [{ id: 'win', at }] }), mockMachine('agent')], { waitConnected: false });
   t.after(() => g.close());
   const reg = g.gw.adding.registry;
   assert.deepEqual(reg.previewId('agent', { label: 'MacBook' }), { id: 'agent', nextId: 'mac_book', taken: null });
   const r = reg.rename('agent', { label: 'MacBook', by: 'test' });
-  assert.deepEqual({ ...r, aliases: undefined }, { ok: true, id: 'agent', label: 'MacBook', nextId: 'mac_book', pending: true, restart: true, aliases: undefined });
+  assert.deepEqual(r, { ok: true, id: 'agent', label: 'MacBook', nextId: 'mac_book', pending: true, restart: true });
   assert.equal(g.gw.backends.has('agent'), true, 'nothing changes until the next start');
-  // Its own old id, another machine's id or old id in use: refused, with what to do.
+  // Another machine's id: refused, with what to do. Another machine's old id is free (it no longer works).
   assert.throws(() => reg.rename('agent', { label: 'MIA', by: 'test' }), (e) => e.status === 409 && e.reason === 'machines.MACHINES_ID_UNIQUE' && /'MIA' would be id mia, which mia uses/.test(e.message));
-  assert.throws(() => reg.rename('agent', { id: 'win', by: 'test' }), (e) => e.status === 409);
+  assert.equal(reg.previewId('agent', { id: 'win' }).taken, null);
   assert.throws(() => reg.rename('agent', { id: '!!', by: 'test' }), (e) => e.status === 400);
   // mia may take its own old id back.
   assert.equal(reg.rename('mia', { id: 'win', by: 'test' }).nextId, 'win');
@@ -263,10 +260,9 @@ test('renaming a machine: the id follows the name at the next start; a taken id 
   assert.equal(ok.status, 200, ok.text);
   assert.equal(ok.body.effective.value, 'big_box');
   const s = await g.api('GET', '/settings');
-  assert.deepEqual(s.body.ids.agent, { next: 'big_box', formerIds: [] });
-  assert.deepEqual(s.body.ids.mia.formerIds, [{ id: 'win', until }]);
+  assert.deepEqual(s.body.ids.agent, { next: 'big_box' });
   const pv = await g.api('GET', '/machines/agent/id?label=Mac%20Book');
   assert.equal(pv.body.nextId, 'big_box', 'a set id wins over the name');
-  // A new machine never takes a live old id.
+  // A new machine never takes an id another machine is getting at the next start (mia takes 'win' back above).
   assert.equal(reg.freeName('win'), 'win_2');
 });

@@ -23,7 +23,7 @@ import { DEVICES_UPDATES_CHECK_MINUTES, DEVICES_UPDATES_HOLD_BELOW } from '../co
 import { SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO } from '../constants/signIn.js';
 import { HEALTH_MAP_WINDOWS_NEED_LINK } from '../constants/health.js';
 import { MACHINES_ID_TAKEN_TEXT } from '../constants/machines.js';
-import { formerIdsOf, idFromName } from '../machines/machineId.js';
+import { idFromName } from '../machines/machineId.js';
 import { fill } from './text.js';
 
 /**
@@ -615,7 +615,7 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     }));
     // Each machine's id after the next start and its old ids still in use, for the name field's live id
     // (MACHINES_ID_FROM_NAME) and its clash check (MACHINES_ID_UNIQUE).
-    const ids = Object.fromEntries(machineIds.map((m) => [m, { next: adding?.registry?.nextIdOf?.(m) ?? m, formerIds: formerIdsOf(router.backends.get(m)?.machine) }]));
+    const ids = Object.fromEntries(machineIds.map((m) => [m, { next: adding?.registry?.nextIdOf?.(m) ?? m }]));
     return { machines: machineIds, rules: rulesOut, ids };
   };
   api.get('/settings', need('any'), route((req) => settingsList(typeof req.query.machine === 'string' && req.query.machine ? req.query.machine : null)));
