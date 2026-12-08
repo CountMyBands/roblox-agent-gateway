@@ -485,7 +485,9 @@ test('a held call whose gateway never comes back ends with the hold text as an e
     });
     const res = await post(`${origin}/mcp`, CALL, { accept: 'application/json, text/event-stream' });
     await sleep(200);
-    await gw.close();
+    // A graceful close, as a gateway that drains: an ask already on its way is answered, never cut mid-request
+    // (the doorway never replays a POST it lost, so a cut one would end with that text instead).
+    await new Promise((done) => gw.server.close(() => done()));
     const text = await res.text();
     assert.match(text, /event: message\ndata: \{"jsonrpc":"2.0","id":7,"error"/);
     assert.match(text, /did not come back within/);
@@ -495,7 +497,14 @@ test('a held call whose gateway never comes back ends with the hold text as an e
 test('APP_UPDATE_QUEUES_HELD_CALLS end to end: a playtest call during a pending update waits in the doorway and runs on the next gateway', { timeout: 60_000 }, async () => {
   const ports = await testPorts();
   for (const port of Object.values(ports)) assert.ok(!LIVE_PORTS.has(port));
-  const doorway = createDoorway({ ...doorwayConfig(ports), ...FAST, holdMs: 30_000, warmMs: 10_000, token: 't', version: 'test', log: () => {} });
+  // The gateway closes right after the doorway's first ask is answered, and the next ask comes updateRetryMs later, so
+  // no ask is ever on its way while the gateway closes (one cut mid-request is never replayed: NEVER_REPLAY_CHANGES).
+  let heldNow = () => {};
+  const firstHold = new Promise((resolve) => { heldNow = resolve; });
+  const doorway = createDoorway({
+    ...doorwayConfig(ports), ...FAST, holdMs: 30_000, warmMs: 10_000, updateRetryMs: 4000, token: 't', version: 'test',
+    log: (line) => { if (/^holding run_playtest/.test(line)) heldNow(); },
+  });
   await doorway.listen();
   const dataDir = tmpDir();
   const start = () => createGateway({ machines: [mockMachine('alpha')], dataDir, port: ports.gateway, deps: testDeps({ features: { transfer: { relayPort: undefined, relayListenPort: ports.relayUpstream } } }) });
@@ -505,10 +514,10 @@ test('APP_UPDATE_QUEUES_HELD_CALLS end to end: a playtest call during a pending 
     await waitFor(() => gw.backends.get('alpha')?.state === 'connected', 20_000, 'alpha');
     await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${ports.public}/mcp`)));
     gw.router.holdForUpdate('npm run update');
-    const during = client.callTool({ name: 'run_playtest', arguments: { intent: 'Queue during an update' } });
     // Other calls go on while the update waits.
     assert.match(JSON.stringify(await client.callTool({ name: 'list_roblox_studios', arguments: { intent: 'test' } })), /alpha/);
-    await sleep(300);
+    const during = client.callTool({ name: 'run_playtest', arguments: { intent: 'Queue during an update' } });
+    await firstHold;
     assert.equal(doorway.held, 1, 'the playtest call is held, not refused');
     await gw.close();
     gw = await start();
