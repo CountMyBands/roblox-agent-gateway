@@ -717,13 +717,14 @@ export function buildModel(map, now = Date.now()) {
     const projects = allRojo.filter(showRojo).sort((a, b) => rojoTier(a) - rojoTier(b) || a.name.localeCompare(b.name));
     const hiddenRows = allRojo.filter((r) => !showRojo(r)).sort((a, b) => a.name.localeCompare(b.name));
     const windows = [...allRows.filter((r) => r.kind === 'studio'), ...refRows];
-    // The user's restarts on this machine (STUDIO_USER_RESTART_ANSWER_MS): the closed window's row says "Restarting…"
-    // until the reopened window connects and takes its place, or "Didn't reopen" with why.
+    // The user's restarts on this machine (STUDIO_USER_RESTART_ANSWER_MS): one row each (restartPlacement), "Restarting…"
+    // until the reopened window connects, or "Didn't reopen" with why. Every one of them opens its panel on a click.
     for (const rs of map.restarting ?? []) {
       if (rs?.machine !== m.id) continue;
+      const place = restartPlacement(rs, windows);
+      if (place.done) continue;
       const row = restartingRow(rs);
-      const at = windows.findIndex((r) => r.id === rs.id);
-      if (at >= 0) windows[at] = { ...windows[at], ...row, studio: windows[at].studio };
+      if (place.at >= 0) windows[place.at] = { ...windows[place.at], ...row, id: windows[place.at].id, studio: windows[place.at].studio };
       else windows.push(row);
     }
     const lists = [
@@ -746,15 +747,47 @@ export function buildModel(map, now = Date.now()) {
 }
 
 /**
+ * Where a restart shows on its machine's window list (the user 2026-12-08: "i just restarted this place and i cant click on
+ * it", and two rows for one restart). A window of that place that opened after the restart began is the reopened one:
+ * the restart is done (done), whatever the gateway still lists. A window still unnamed ("Opening Studio") that opened
+ * since is the reopened one loading: the restart takes that row (at), so it is one row. The closed window's own row
+ * while it closes: that row (at). Else a row of its own (at -1).
+ * @param {{id: string, name?: string, since?: string, error?: string|null}} rs @param {*[]} rows the machine's window rows
+ * @returns {{done: boolean, at: number}}
+ */
+export function restartPlacement(rs, rows) {
+  const since = rs.since ? Date.parse(rs.since) : NaN;
+  const newer = (/** @type {*} */ r) => Number.isFinite(since) && Date.parse(r.studio?.openedAt ?? '') >= since && r.studio?.kind !== 'testCopy' && !r.restarting;
+  const low = (/** @type {*} */ t) => String(t ?? '').trim().toLowerCase();
+  const nameOf = (/** @type {*} */ r) => low(r.studio?.place?.name || r.name);
+  const names = (/** @type {*} */ r) => [r.studio?.place?.name, r.studio?.name, r.name].map(low).filter(Boolean);
+  const want = low(rs.name);
+  if (!rs.error && want && rows.some((r) => r.kind === 'studio' && newer(r) && names(r).includes(want))) return { done: true, at: -1 };
+  const loading = rows.findIndex((r) => r.kind === 'studio' && newer(r) && (!nameOf(r) || NO_GAME_NAME.test(nameOf(r))));
+  if (!rs.error && loading >= 0) return { done: false, at: loading };
+  return { done: false, at: rows.findIndex((r) => r.id === rs.id) };
+}
+
+/**
  * A Studio windows row for one of the user's restarts (GET /api/devices-map restarting): grey "Restarting…" while the
- * place reopens, red "Didn't reopen" with the one-line reason when it didn't. Nothing opens on a click (the window is closed).
+ * place reopens, red "Didn't reopen" with the one-line reason when it didn't. A click opens its panel (restartPanel).
  * @param {{id: string, machine: string, name: string, since?: string, error?: string|null}} rs
  */
 export function restartingRow(rs) {
   const status = rs.error
     ? { word: "Didn't reopen", key: 'didntReopen', tip: rs.error, tone: 'crit', flag: "Didn't reopen" }
-    : { word: 'Restarting…', tip: 'Studio is opening this place again; the new window shows here when it connects', tone: 'idle' };
-  return { kind: 'studio', id: rs.id, name: rs.name || rs.id, status, holds: [], syncDown: null, sessionNote: null, studio: null, reference: false, restarting: true };
+    : { word: 'Restarting…', key: 'restarting', tip: 'Studio is opening this place again; the new window shows here when it connects', tone: 'idle' };
+  return { kind: 'studio', id: rs.id, name: rs.name || rs.id, status, holds: [], syncDown: null, sessionNote: null, studio: null, reference: false, restarting: true, restart: rs };
+}
+
+/**
+ * A restart's banner for its panel: grey "Restarting" with how long, or red "Didn't reopen" with the gateway's reason.
+ * @param {{since?: string, error?: string|null}} rs @returns {{key: string, title: string, line: string, fix: null, since: string|null}}
+ */
+export function restartIssue(rs) {
+  return rs.error
+    ? { key: 'didntReopen', title: 'Didn’t reopen', line: rs.error, fix: null, since: null }
+    : { key: 'restarting', title: 'Restarting', line: '', fix: null, since: rs.since ?? null };
 }
 
 /**
@@ -763,7 +796,6 @@ export function restartingRow(rs) {
  * @param {*} r a model row @returns {{kind: 'project'|'studio', id: string}|null}
  */
 export function rowTarget(r) {
-  if (r?.restarting) return null;
   if (r?.kind === 'rojo') return { kind: 'project', id: r.id };
   if (r?.kind === 'studio' || r?.kind === 'copy') return { kind: 'studio', id: r.id };
   return null;
@@ -1381,7 +1413,8 @@ export async function mount(ctx) {
   }
 
   function selectThing(kind, id, { fromRoute = false, prev = null } = {}) {
-    if (!fromRoute && sel?.kind === kind && sel?.id === id) { dismissSel(); return; }
+    // A second click closes the panel, only when it shows: a click never ends up doing nothing (the user 2026-12-08).
+    if (!fromRoute && sel?.kind === kind && sel?.id === id && panelEl.childElementCount) { dismissSel(); return; }
     sel = { kind, id, picker: null, proc: null, publish: undefined, restart: null, ask: null, busy: null, said: null, prev, techOpen: false };
     if (!fromRoute) {
       const target = hashFor(sel);
@@ -1462,7 +1495,8 @@ export async function mount(ctx) {
             void loadProcess(sel.id);
           }
         }
-        const exists = (data.studios ?? []).some((s) => s.id === sel.id) || Boolean(findCopy(data, sel.id));
+        // A restart's closed window stays selectable while the gateway lists the restart (the user 2026-12-08).
+        const exists = (data.studios ?? []).some((s) => s.id === sel.id) || Boolean(findCopy(data, sel.id)) || (data.restarting ?? []).some((/** @type {*} */ r) => r.id === sel.id);
         if (!exists) { dismissSel(); return; }
       }
     } catch (e) {
@@ -1677,13 +1711,37 @@ export async function mount(ctx) {
     const btn = h('button', {
       class: `dv-row ${cls}${r.kind === 'copy' && !r.reference ? ' copy' : ''}${fromText ? ' from' : ''}${isSel ? ' sel' : ''}`,
       'data-row': rowTarget ? `studio:${rowTarget}` : `copy:${r.id}`,
-      onclick: (e) => { e.stopPropagation(); if (!r.restarting) selectThing(kindKey, r.id); },
+      // Never dead (the user 2026-12-08): a restarting row opens its panel too.
+      onclick: (e) => { e.stopPropagation(); selectThing(kindKey, r.id); },
     },
     r.kind === 'copy' && !r.reference ? h('span', { class: 'ic' }, icon('flask')) : icon('studio'),
     fromText ? h('span', { class: 'nm2' }, h('span', { class: 'nm' }, r.name), h('span', { class: 'from' }, fromText)) : h('span', { class: 'nm' }, r.name),
     rightIcon.length ? h('span', { class: 'r' }, rightIcon) : null);
 
     return h('div', { class: 'dv-row-wrap' }, btn);
+  }
+
+  /**
+   * The panel of a restart whose window is closed: its name and machine, one banner ("Restarting · 40 s", grey, or red
+   * "Didn't reopen" with why), and where to look (Activity). @param {*} row a restartingRow
+   */
+  function restartPanel(row) {
+    const rs = row.restart;
+    const issue = restartIssue(rs);
+    const lv = problemOf(issue.key).level;
+    const mLabel = machineName((data?.machines ?? []).find((/** @type {*} */ x) => x.id === rs.machine)?.label, rs.machine);
+    return [
+      h('div', { class: 'dv-phead' },
+        h('div', { class: 'pic' }, icon('studio')),
+        h('div', { class: 'pt' }, h('div', { class: 'ptitle' }, row.name), h('div', { class: 'psub' }, `on ${mLabel}`)),
+        h('button', { class: 'btn small dv-pclose', 'aria-label': 'Close', onclick: dismissSel }, icon('close'))),
+      h('div', { class: 'dv-pbody' },
+        h('div', { class: `dv-banner lv-${lv}`, 'data-issue': issue.key },
+          icon(problemOf(issue.key).icon, 'dv-bic'),
+          h('div', { class: 'dv-banner-t' }, h('b', null, issue.title, issue.since ? h('span', { class: 'dv-alert-since' }, ` · ${ago(issue.since)}`) : null),
+            issue.line ? h('div', { class: 'muted' }, issue.line) : null)),
+        h('button', { class: 'tcard-link', onclick: () => ctx.jumpTo(`#/activity?machine=${encodeURIComponent(rs.machine)}`, { fromLabel: `${row.name} · Devices`, fromHash: hashFor(sel) }) }, 'View in Activity ›')),
+    ];
   }
 
   function wire(model, gwNode, cols, wires, pills) {
@@ -1894,13 +1952,16 @@ export async function mount(ctx) {
     const studioId = modelRow?.kind === 'copy' ? (modelRow.target ?? null) : (sel.kind === 'studio' || !String(sel.id).startsWith('copy:') ? sel.id : null);
     const s = studioId ? (data?.studios ?? []).find((x) => x.id === studioId) ?? null : null;
     const c = modelRow?.copy ?? findCopy(data, sel.id);
+    // A restart whose window is closed (the user 2026-12-08: "i cant click on it"): its own short panel, never a dead row.
+    if (!s && !c && modelRow?.restart) { render(panelEl, restartPanel(modelRow)); return; }
     if (!s && !c) { dismissSel(); return; }
     const mId = c?.machine || s?.machine || (studioId ? String(studioId).slice(0, Math.max(0, String(studioId).indexOf(':'))) : '');
     const machine = (data?.machines ?? []).find((x) => x.id === mId);
     const machineLabel = machineName(machine?.label, mId);
     const machineSignedOut = machine?.signIn === 'signed_out';
     const status = windowStatus(s, { copy: c, now: Date.now() });
-    const displayName = c ? copyTitle(c, data, s) : readableStudioName(s, studioId || sel.id);
+    // A reopened window still loading is called by the place it restarts, as its row is.
+    const displayName = c ? copyTitle(c, data, s) : modelRow?.restart && modelRow.name ? modelRow.name : readableStudioName(s, studioId || sel.id);
     const gameName = (c ? copyGame(c, data, s) : null) || gameNameFrom(s?.place?.name) || '';
     const startPage = Boolean(s?.noPlaceOpen || s?.owner === 'startPage');
     const sessionNote = modelRow?.sessionNote ?? playSessionNote(c?.playSessions ?? s?.playSessions);
@@ -1918,6 +1979,8 @@ export async function mount(ctx) {
       ? { key: s.health.reason, title: HEALTH_WORDS[s.health.reason] ?? 'Needs attention', line: s.health.text || '', fix: s.health.fix ?? null, since: s.health.since ?? null }
       : s?.pluginProblem || s?.pluginRestart
         ? { key: 'pluginOld', title: 'Old plugin', line: s.pluginProblem?.text || 'This window runs an old plugin. Restart it to sync.', fix: 'restart', since: null }
+        // Restarting (its reopened window still loading) or didn't reopen: the same banner as its closed-window panel.
+        : modelRow?.restart ? restartIssue(modelRow.restart)
         // Not answering (red for a window of yours, grey for a copy the gateway closes): the same banner, no button.
         : status.key === 'notAnswering' || status.key === 'copyNotAnswering'
           ? { key: status.key, title: status.key === 'copyNotAnswering' ? 'Not answering · closes by itself' : 'Not answering', line: status.tip, fix: null, since: null }

@@ -121,6 +121,7 @@ export const PROBLEMS = {
   syncRetrying: { level: 'needs', icon: 'sync', label: 'Sync retrying' },
   copyNotAnswering: { level: 'fixing', icon: 'notAnswering', label: 'Not answering' },
   reconnecting: { level: 'fixing', icon: 'refresh', label: 'Reconnecting' },
+  restarting: { level: 'fixing', icon: 'refresh', label: 'Restarting' },
   resumesAfterPlay: { level: 'fixing', icon: 'pause', label: 'Resumes after Play' },
   connecting: { level: 'fixing', icon: 'refresh', label: 'Connecting' },
   linkRefresh: { level: 'fixing', icon: 'refresh', label: 'Restarts after runs' },
