@@ -18,7 +18,7 @@ export const PAGES = {
   general: { title: 'General', icon: 'sliders', sections: [{ title: 'Gateway', rows: ['@hub', '@setup'] }] },
   agents: {
     title: 'Agents', group: 'Rules', icon: 'chat', sections: [
-      { title: 'Release checks', rows: ['playtests.scripted.maxCopiesPerRun', 'playtests.scripted.maxClients', 'playtests.scripted.keepWarmMinutes', 'playtests.scripted.reportDir'] },
+      { title: 'Release checks', rows: ['playtests.scripted.maxCopiesPerRun', 'playtests.scripted.maxClients', 'playtests.scripted.keepWarmMinutes', 'playtests.scripted.collectWaitSeconds', 'playtests.scripted.reportDir'] },
       { title: 'Model files', rows: ['transfer.insert.allowedFolders'] },
       { title: 'Saved images', rows: ['capture.saveImage.allowedFolders'] },
     ],
@@ -175,6 +175,7 @@ const LINE = {
   'playtests.scripted.maxCopiesPerRun': 'Most test copies one run uses at once.',
   'playtests.scripted.maxClients': 'Most players in a multiplayer test. Each one uses a copy slot.',
   'playtests.scripted.reportDir': 'Where release-check reports go.',
+  'playtests.scripted.collectWaitSeconds': 'How long an agent waits for a run in one call. Messages to it wait that long.',
   'machines.staleLinkRestart': 'Once nothing runs there. Off: someone restarts it.',
   'app.notify.approval': 'An upload is waiting for you.',
   'app.notify.signIn': 'Studio on a machine signed out.',

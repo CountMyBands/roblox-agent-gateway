@@ -73,6 +73,13 @@ export default [
     appliesTo: ['run_playtest'], v2: 'lib/scripted-playtests.js:34 (scriptedPlaytests.reportDir)',
   }),
   defineRule({
+    id: 'playtests.scripted.collectWaitSeconds', title: 'Wait for a run’s answer', group,
+    type: t.duration('s', { min: 0, max: 900 }), default: 300, level: 'advanced',
+    why: "How long one run_playtest result_of call waits for a background run to end when the agent gives no wait_seconds; it answers the moment the run ends. Longer means fewer calls for a long run; shorter means a message sent to the agent meanwhile reaches it sooner, since it waits until the call answers. At most 900 (PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS).",
+    learnedFrom: { date: '2026-12-09', ref: 'the user via Daily Usage: a blocking wait over MCP, default about 5 min, because messages to the agent queue until the call returns' },
+    appliesTo: ['run_playtest'], v2: 'new in v3',
+  }),
+  defineRule({
     id: 'playtests.scripted.keepWarmMinutes', title: 'Keep a finished run’s copy open', group,
     type: t.duration('min', { min: 0, max: 60 }), default: 5, level: 'advanced',
     why: "After a run, its copy stays open this long for the next run of the same game, which then skips opening and loading a copy. It holds a slot of its machine's Test copies at once meanwhile, and closes at once when another run or copy is waiting. 0 closes it right away.",

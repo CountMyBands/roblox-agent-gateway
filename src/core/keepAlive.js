@@ -23,7 +23,7 @@ const LOGGER = 'agent-gateway'; // not-a-rule: the logger name on log notificati
  *   setInterval?: typeof globalThis.setInterval,
  *   clearInterval?: typeof globalThis.clearInterval,
  * }} o
- * @returns {{say: (text: string) => void, stop: () => void}}
+ * @returns {{say: (text: string) => void, push: (text: string) => void, stop: () => void}}
  */
 export function keepAlive({ tool, progressToken, send, everyMs = NETWORK_MCP_KEEPALIVE_MS, now = Date.now, setInterval: every = globalThis.setInterval, clearInterval: clear = globalThis.clearInterval }) {
   const started = now();
@@ -33,6 +33,11 @@ export function keepAlive({ tool, progressToken, send, everyMs = NETWORK_MCP_KEE
   let stopped = false;
   const hasToken = typeof progressToken === 'string' || typeof progressToken === 'number';
   const tick = () => {
+    if (stopped) return;
+    sendNow();
+  };
+  /** One notification now, with the latest text. */
+  const sendNow = () => {
     if (stopped) return;
     ticks += 1;
     const seconds = Math.round((now() - started) / SECOND);
@@ -53,6 +58,8 @@ export function keepAlive({ tool, progressToken, send, everyMs = NETWORK_MCP_KEE
   return {
     /** What the call is doing now, for the next notification. @param {string} text */
     say(text) { if (typeof text === 'string' && text) latest = text; },
+    /** What the call is doing now, sent at once (a tool reporting its own progress every few seconds). @param {string} text */
+    push(text) { if (typeof text === 'string' && text) latest = text; sendNow(); },
     stop,
   };
 }

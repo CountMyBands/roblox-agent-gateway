@@ -41,6 +41,41 @@ async function connect(router) {
   return { client, server };
 }
 
+test('push sends a progress notification at once; the router gets push and the request\'s abort signal, which a client cancel aborts', async () => {
+  let ctxSeen = null;
+  let abortedSeen = false;
+  const router = {
+    hub: () => 'win', hubName: () => 'win', playtestMachines: () => ['win'], enabled: () => [{ id: 'win', label: 'PC', state: 'connected' }],
+    tools: () => [{ name: 'wait', description: 'waits', inputSchema: { type: 'object', properties: {} } }],
+    async call(_name, _args, ctx) {
+      ctxSeen = ctx;
+      ctx.push('2 ahead in line, about 3 min');
+      await new Promise((resolve) => { ctx.signal.addEventListener('abort', () => { abortedSeen = true; resolve(undefined); }); });
+      return { content: [{ type: 'text', text: 'stopped' }] };
+    },
+  };
+  const endpoint = createAgentEndpoint({ rules: createRegistry(), router: /** @type {*} */ (router), version: 't', keepAliveMs: 60_000 });
+  const server = endpoint.makeMcpServer('session-1');
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await server.connect(a);
+  const client = new Client({ name: 'test', version: '1' });
+  await client.connect(b);
+  const seen = [];
+  const ac = new AbortController();
+  try {
+    const call = client.callTool({ name: 'wait', arguments: {} }, undefined, { onprogress: (p) => seen.push(p), signal: ac.signal }).catch((e) => e);
+    while (!seen.length) await sleep(5);
+    assert.match(seen[0].message, /^wait still running \(\d+ s\): 2 ahead in line, about 3 min$/, 'sent at once, not at the next keep-alive tick');
+    assert.equal(typeof ctxSeen.push, 'function');
+    ac.abort('the user has something new');
+    await call;
+    while (!abortedSeen) await sleep(5);
+    assert.equal(abortedSeen, true, "the client's notifications/cancelled aborted the tool's signal");
+  } finally {
+    await client.close(); await server.close();
+  }
+});
+
 test('with a progressToken: progress notifications name what the call does, and keep a client timeout from firing', async () => {
   const router = stubRouter(400);
   const { client, server } = await connect(router);

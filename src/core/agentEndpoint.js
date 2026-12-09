@@ -75,7 +75,8 @@ export function createAgentEndpoint({ rules, router, version, keepAliveMs }) {
       // NETWORK_MCP_KEEPALIVE_MS: a silent stream is dropped by the client after 300 s, so a long call keeps talking.
       const keep = keepAlive({ tool: params.name, progressToken: params._meta?.progressToken, send: (n) => extra.sendNotification(/** @type {*} */ (n)), ...(keepAliveMs ? { everyMs: keepAliveMs } : {}) });
       try {
-        return /** @type {*} */ (await router.call(params.name, params.arguments ?? {}, { session, progress: keep.say }));
+        // signal: aborted when the client sends notifications/cancelled for this request (a tool that waits stops waiting).
+        return /** @type {*} */ (await router.call(params.name, params.arguments ?? {}, { session, progress: keep.say, push: keep.push, signal: extra.signal }));
       } finally {
         keep.stop();
       }

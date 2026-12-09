@@ -1573,8 +1573,8 @@ export const PLAYTESTS_SCRIPTED_ESTIMATE_DEFAULT_SECONDS = 180;
 export const PLAYTESTS_SCRIPTED_ESTIMATE_SAMPLES = 20;
 
 /**
- * The longest result_of waits for a running run to end (seconds; wait_seconds, 0 to this), and its wait when wait_seconds
- * is left out. It answers the moment the run ends, else its state once the wait is up.
+ * The longest result_of may wait for a running run to end (seconds; wait_seconds, 0 to this). Left out, it waits
+ * playtests.scripted.collectWaitSeconds. It answers the moment the run ends, else its state once the wait is up.
  *
  * Why: a short wait (45 s until 2026-12-08) made background callers poll: on 2026-12-07 about 1,200 timer-started
  *   turns and 2,561 result_of calls, each re-reading the caller's whole context (background spend about $2,100 that
@@ -1585,8 +1585,19 @@ export const PLAYTESTS_SCRIPTED_ESTIMATE_SAMPLES = 20;
 export const PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS = 900;
 
 /**
+ * How often a waiting result_of call reports the run on its own stream (ms): notifications/progress against the call's
+ * progressToken with the run's state, its place in line and estimated wait, what each copy is doing (the suite and Play
+ * session), and the cases passed and failed so far.
+ *
+ * Why: a caller blocked on result_of should see the run move (the user 2026-12-09: progress every few seconds), not only the
+ *   20 s keep-alive (NETWORK_MCP_KEEPALIVE_MS). Notifications cost the caller no tokens.
+ * Applies to: run_playtest (result_of)
+ */
+export const PLAYTESTS_SCRIPTED_RESULT_OF_PROGRESS_MS = 5000;
+
+/**
  * What a background run's state answer tells its caller to do next; {project}, {run} and {seconds}
- * (PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS).
+ * (playtests.scripted.collectWaitSeconds).
  *
  * Why: the caller must know how to collect the answer without polling (Daily Usage 2026-12-08: sleep timers and
  *   result_of loops were the day's biggest background cost).

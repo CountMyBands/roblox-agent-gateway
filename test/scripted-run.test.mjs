@@ -526,7 +526,7 @@ test('run_playtest: result_of while the run is still going says so and names the
   while (!said.some((l) => /Play turn/.test(l))) await new Promise((r) => setTimeout(r, 5));
   const mid = await s.run({ project: 'Game', result_of: 'last' }, { session: 'sess-B' });
   assert.equal(mid.value.state, 'running');
-  assert.match(mid.value.next, /^Running in the background\. Do your other work first\. When you have nothing else to do, block on run_playtest \{project: 'Game', result_of: 'run_id\d+'\}: it waits up to 900 s and answers the moment the run ends\. Never poll it in a loop or set sleep timers\.$/);
+  assert.match(mid.value.next, /^Running in the background\. Do your other work first\. When you have nothing else to do, block on run_playtest \{project: 'Game', result_of: 'run_id\d+'\}: it waits up to 300 s and answers the moment the run ends\. Never poll it in a loop or set sleep timers\.$/);
   assert.match(mid.value.doing, /waiting for a Play turn on agent:copy1/);
   assert.equal(mid.result.isError, false);
   release();
@@ -765,7 +765,7 @@ test('run_playtest runs in the background by default: the call answers once a co
   assert.equal(started.isError, false);
   assert.match(first.run, /^run_id\d+$/);
   assert.equal(first.state, 'opening', 'answered as soon as the copy started opening');
-  assert.match(first.next, /^Running in the background\. Do your other work first\. When you have nothing else to do, block on run_playtest \{project: 'Game', result_of: 'run_id\d+'\}: it waits up to 900 s/);
+  assert.match(first.next, /^Running in the background\. Do your other work first\. When you have nothing else to do, block on run_playtest \{project: 'Game', result_of: 'run_id\d+'\}: it waits up to 300 s/);
   assert.deepEqual(s.feature.detached(), [`run_playtest Game (${first.run}, started ${s.feature.runs.list()[0].startedAt.slice(11, 16)}Z)`], 'a pending update waits for it by name');
 
   // The run went on without its caller: it reached the Play turn. Its progress no longer goes to the call that answered.
@@ -810,14 +810,14 @@ test('run_playtest async: a run that ends before any copy answers whole; async: 
   assert.equal(whole.suites.passed, 2);
   const schema = s.feature.tools[0].inputSchema.properties;
   assert.equal(schema.async.type, 'boolean');
-  assert.match(s.feature.tools[0].description, /Runs in the background: it answers at once with a run id\. Do your other work first, then block once on result_of \(it waits up to 900 s and answers the moment the run ends\)\. Never poll result_of in a loop or set sleep timers\. When every playtest machine is full it waits its turn in line, so never retry\./);
+  assert.match(s.feature.tools[0].description, /Runs in the background: it answers at once with a run id\. Do your other work first, then block on result_of: it answers the moment the run ends, or after 300 s with the state \(then call it again\)\. Never poll result_of in a loop or set sleep timers\. When every playtest machine is full it waits its turn in line, so never retry\./);
   assert.deepEqual([schema.wait_seconds.type, schema.wait_seconds.minimum, schema.wait_seconds.maximum], ['integer', 0, 900]);
   assert.equal(schema.notify_thread, undefined, 'notify_thread is gone: the gateway posts into no chat app');
 });
 
 // ------------------------------------------------------------ collecting without polling (wait_seconds)
 
-test('run_playtest result_of: one call blocks for the whole run (wait_seconds, default 900) and answers the moment it ends; wait_seconds 0 answers the state at once', async () => {
+test('run_playtest result_of: one call blocks for the whole run (wait_seconds; default playtests.scripted.collectWaitSeconds, 300) and answers the moment it ends; wait_seconds 0 answers the state at once', async () => {
   const { projects } = oneProject(tmp());
   let release;
   const gate = new Promise((r) => { release = r; });
@@ -835,7 +835,7 @@ test('run_playtest result_of: one call blocks for the whole run (wait_seconds, d
   const long = s.feature.tools[0].handler({ project: 'Game', result_of: first.run }, {});
   const capped = s.feature.tools[0].handler({ project: 'Game', result_of: first.run, wait_seconds: 5000 }, {});
   await until(() => asked.length === 2);
-  assert.deepEqual(asked, [900_000, 900_000], 'default 900 s; more is cut to 900 s');
+  assert.deepEqual(asked, [300_000, 900_000], 'default 300 s (the setting); more is cut to 900 s');
   release();
   const [a, b] = await Promise.all([long, capped].map(async (p) => JSON.parse(textOf(await p))));
   assert.equal(a.state, 'passed', 'answered as soon as the run ended');
@@ -844,6 +844,45 @@ test('run_playtest result_of: one call blocks for the whole run (wait_seconds, d
   const bad = await s.feature.tools[0].handler({ project: 'Game', result_of: first.run, wait_seconds: -1 }, {});
   assert.equal(bad.isError, true);
   assert.match(textOf(bad), /wait_seconds is 0 to 900/);
+});
+
+test('run_playtest result_of: while it waits, progress goes out on the call every PLAYTESTS_SCRIPTED_RESULT_OF_PROGRESS_MS (state, what it plays, cases so far); a cancelled call stops waiting at once and the run goes on', async () => {
+  const { projects } = oneProject(tmp());
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  // The suites' Play turn waits on the gate, after the units (2 passed) ran.
+  const s = setup({ projects, turn: async () => { await gate; return text({ ok: true, status: 'granted', ticket: 'pt_1' }); } });
+  /** @type {(() => void)[]} */
+  const ticks = [];
+  const every = [];
+  s.feature.setHooks({ sleep: () => new Promise(() => {}), every: (fn, ms) => { every.push(ms); ticks.push(fn); return { unref() {} }; } });
+  const first = JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game' }, { session: 'sess-P' })));
+  await until(() => s.calls.some((c) => c.tool === 'wait_for_playtest'));
+
+  const pushed = [];
+  const ac = new AbortController();
+  const waiting = s.feature.tools[0].handler({ project: 'Game', result_of: first.run }, { push: (t) => pushed.push(t), signal: ac.signal });
+  await until(() => pushed.length === 1);
+  assert.deepEqual(every, [5000], 'a progress line every 5 s');
+  assert.match(pushed[0], new RegExp(`^${first.run} running \\| waiting for a Play turn on agent:copy1 \\| so far 2 passed, 0 failed$`));
+  ticks[0]();
+  assert.equal(pushed.length, 2, 'each tick sends one');
+  // The caller cancels (notifications/cancelled): the wait ends now, with the state; the run is not touched.
+  ac.abort();
+  const answered = JSON.parse(textOf(await waiting));
+  assert.equal(answered.state, 'running');
+  assert.deepEqual(answered.soFar, { passed: 2, failed: 0 });
+  ticks[0]();
+  assert.equal(pushed.length, 2, 'no progress after the call ended');
+  assert.equal(s.feature.runs.list()[0].state, 'running', 'the run goes on');
+
+  // An already-cancelled call waits not at all; the run still finishes for the next collect.
+  const pre = new AbortController();
+  pre.abort();
+  assert.equal(JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', result_of: first.run }, { signal: pre.signal }))).state, 'running');
+  release();
+  await until(() => s.feature.runs.list()[0].state !== 'running');
+  assert.equal(JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', result_of: first.run }, {}))).state, 'passed');
 });
 
 // ------------------------------------------------------------ the line for a copy

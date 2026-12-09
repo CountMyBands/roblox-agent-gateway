@@ -43,7 +43,7 @@ import {
   PLAYTESTS_SCRIPTED_READY_CHECK_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR, PLAYTESTS_SCRIPTED_RUNS_FILE, PLAYTESTS_SCRIPTED_UPDATE_TEXT, PLAYTESTS_SCRIPTED_RUN_LABEL, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS,
   PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_NOT_RUN_TEXT, PLAYTESTS_SCRIPTED_CLIENTS_NEVER_CONNECTED_TEXT, PLAYTESTS_SCRIPTED_TURN_RETRIES, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY, PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY, PLAYTESTS_SCRIPTED_ASSET_AUDIO_PATTERN, PLAYTESTS_SCRIPTED_UNITS_WITH_ALL_SUITES,
-  PLAYTESTS_SCRIPTED_ASYNC_DEFAULT, PLAYTESTS_SCRIPTED_COLLECT_TEXT, PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS,
+  PLAYTESTS_SCRIPTED_ASYNC_DEFAULT, PLAYTESTS_SCRIPTED_COLLECT_TEXT, PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS, PLAYTESTS_SCRIPTED_RESULT_OF_PROGRESS_MS,
   PLAYTESTS_SCRIPTED_ESTIMATE_DEFAULT_SECONDS, PLAYTESTS_SCRIPTED_ESTIMATE_SAMPLES, PLAYTESTS_SCRIPTED_WAIT_FOR_ROOM,
   PLAYTESTS_SCRIPTED_WARM_MAX_RUNS, PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY,
   PLAYTESTS_SCRIPTED_WARM_HANDOFF, PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED, PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS,
@@ -90,6 +90,7 @@ import { sleep as realSleep } from '../../core/sleep.js';
  * @property {string} [reportDir]  release-check reports (default: playtests.scripted.reportDir; empty: PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR in the data folder)
  * @property {string} [homeDir]
  * @property {(ms: number) => Promise<void>} [sleep]
+ * @property {(fn: () => void, ms: number) => *} [every]  a repeating timer (tests' clock); default setInterval, unref'd
  * @property {() => string} [randomId]
  * @property {() => boolean} [updatePending]  an update waits to stop the app (the router's updateHold): runs still waiting for their first copy end (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE)
  * @property {() => boolean} [updateEndsQueued]  the update waiting ends queued runs (a normal hold, not a drain one: APP_UPDATE_DRAIN); unset: updatePending
@@ -127,6 +128,7 @@ import { sleep as realSleep } from '../../core/sleep.js';
  * @property {string|null} target
  * @property {string[]} suites
  * @property {number|null} room   its place in the test copies' line for room on its machine, while it waits there
+ * @property {{passed: number, failed: number}} [tally]  cases passed and failed so far (a waiting result_of's progress)
  *
  * @typedef {object} RunCallCtx  a run's context, handed down from the call that started it
  * @property {string} [intent]
@@ -134,6 +136,8 @@ import { sleep as realSleep } from '../../core/sleep.js';
  * @property {string} [session]
  * @property {string} [runId]  the run's id: the line's decisions name it, so their order can be followed run by run
  * @property {(text: string) => void} [progress]  the run's progress line (the caller's keep-alive while anyone waits on it)
+ * @property {(text: string) => void} [push]  a line sent on the caller's stream at once (result_of's progress, PLAYTESTS_SCRIPTED_RESULT_OF_PROGRESS_MS)
+ * @property {AbortSignal} [signal]  aborted when the caller cancels its call (notifications/cancelled): a waiting result_of stops waiting
  * @property {() => boolean} [started]  the run has a copy (it no longer ends for an update)
  * @property {() => void} [placed]      a copy's share is queued or opening: an async call may answer now
  * @property {Group[]} [groups]
@@ -329,10 +333,17 @@ export function createFeature(ctx) {
     }
   }
   /**
-   * Waits for promise, at most ms. deps.sleep (tests' clock) when given, else a timer that never holds the process open.
-   * @template T @param {Promise<T>} promise @param {number} ms @returns {Promise<T|undefined>}
+   * Waits for promise, at most ms, or until signal aborts. deps.sleep (tests' clock) when given, else a timer that never holds the process open.
+   * @template T @param {Promise<T>} promise @param {number} ms @param {AbortSignal} [signal] @returns {Promise<T|undefined>}
    */
-  const waitAtMost = async (promise, ms) => {
+  const waitAtMost = async (promise, ms, signal) => {
+    if (signal) {
+      if (signal.aborted) return undefined;
+      /** @type {() => void} */
+      let off = () => {};
+      const aborted = new Promise((resolve) => { const on = () => resolve(undefined); signal.addEventListener('abort', on, { once: true }); off = () => signal.removeEventListener('abort', on); });
+      try { return await Promise.race([waitAtMost(promise, ms), aborted]); } finally { off(); }
+    }
     if (deps.sleep) return Promise.race([promise, deps.sleep(ms).then(() => undefined)]);
     /** @type {NodeJS.Timeout|undefined} */
     let timer;
@@ -1244,10 +1255,11 @@ export function createFeature(ctx) {
    * A Play session's suites, one request each (PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS is each suite's own limit, so a
    * session of many suites never runs out of time as a whole; see that constant for the run that did). A suite that gives no answer in its time fails by name; the suites after it in that session
    * are reported as not run (it may still be running in the game), never sent beside it.
-   * @param {{target: string, session: string[], suiteTimeoutMs: number, label: string, of: string, say: (text: string) => void, callCtx: RunCallCtx}} o
+   * @param {{target: string, session: string[], suiteTimeoutMs: number, label: string, of: string, say: (text: string) => void, callCtx: RunCallCtx, onReport?: (report: *) => void}} o
+   *   onReport: each suite's report as it comes (the run's cases so far)
    * @returns {Promise<Record<string, *>>} one report for the session (mergeReports)
    */
-  async function playSuites({ target, session, suiteTimeoutMs, label, of, say, callCtx }) {
+  async function playSuites({ target, session, suiteTimeoutMs, label, of, say, callCtx, onReport = () => {} }) {
     /** @type {Record<string, *>[]} */
     const results = [];
     /** @type {string|null} the suite still running when its time ran out */
@@ -1255,6 +1267,7 @@ export function createFeature(ctx) {
     for (const [k, name] of session.entries()) {
       if (hung) {
         results.push({ Ok: false, Cases: [{ Suite: name, Case: '(not run)', Side: 'Server', Status: 'fail', Message: fill(PLAYTESTS_SCRIPTED_NOT_RUN_TEXT, { suite: hung, seconds: round(suiteTimeoutMs / SECOND) }) }] });
+        onReport(results.at(-1));
         continue;
       }
       if (cancelledWhy(callCtx)) break;
@@ -1296,6 +1309,7 @@ export function createFeature(ctx) {
       }
       results.push(response?.Ok ? response.Result
         : { Ok: false, Cases: [{ Suite: name, Case: '(run)', Side: 'Server', Status: 'fail', Message: response?.Error || (raw === 'PENDING' ? `no answer within ${round(suiteTimeoutMs / SECOND)}s` : raw.slice(0, PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS)) }] });
+      onReport(results.at(-1));
     }
     return mergeReports(results);
   }
@@ -1326,6 +1340,13 @@ export function createFeature(ctx) {
     const group = { phase: 'opening', doing: '', target: null, suites, room: null };
     callCtx.groups?.push(group);
     const say = (/** @type {string} */ text) => { group.doing = text; callCtx.progress?.(text); };
+    /** Counts a report's cases into the share's so far (result_of's progress). @param {*} report */
+    const tally = (report) => {
+      const cases = Array.isArray(report?.Cases) ? report.Cases : [];
+      const failed = cases.filter((/** @type {*} */ c) => c.Status !== 'pass').length;
+      const t = group.tally ?? { passed: 0, failed: 0 };
+      group.tally = { passed: t.passed + cases.length - failed + (Number(report?.PassedOmitted) || 0), failed: t.failed + failed };
+    };
     // Time spent in line is its own timing (queue), never part of open's.
     let inLineMs = 0;
     /** @type {number|null} */
@@ -1440,6 +1461,7 @@ export function createFeature(ctx) {
       if (unit) {
         say(`running the unit tests in ${target}`);
         out.unitReport = await runUnits(/** @type {string} */ (target), filter, label, callCtx);
+        tally(out.unitReport);
         lap('units');
       }
 
@@ -1465,6 +1487,7 @@ export function createFeature(ctx) {
             throw e;
           }
           reports.push(played.report);
+          tally(played.report);
           for (const name of session) answered.add(name);
           logged.push(...played.errors);
           playErrors = [...(playErrors ?? []), ...played.errors];
@@ -1515,6 +1538,7 @@ export function createFeature(ctx) {
               summary: `${label}: the test harness was not ready ${round(PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS / SECOND)} s after Play started; suites not run`, detail: { last: ready },
             });
             reports.push({ Ok: false, Cases: [{ Suite: '(harness)', Case: '(boot)', Side: 'Server', Status: 'fail', Message: `the PlayTest harness was not ready ${round(PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS / SECOND)}s after Play started: ${ready} (${d.constant})` }] });
+            tally(reports.at(-1));
             for (const name of session) answered.add(name);
           } else {
             if (clip && n === 0) {
@@ -1522,7 +1546,7 @@ export function createFeature(ctx) {
               if (recording.isError) out.clipError = recording.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS);
             }
             try {
-              reports.push(await playSuites({ target: /** @type {string} */ (target), session, suiteTimeoutMs, label, of, say, callCtx }));
+              reports.push(await playSuites({ target: /** @type {string} */ (target), session, suiteTimeoutMs, label, of, say, callCtx, onReport: tally }));
             } catch (e) {
               // What answered before the copy was lost keeps its results.
               const gone = /** @type {*} */ (e);
@@ -1939,19 +1963,40 @@ export function createFeature(ctx) {
     // The front-most of its copies still in line: its place and about how long until it gets a copy.
     const places = going.map(positionOf).filter((p) => p !== null);
     const position = places.length ? Math.min(...places) : null;
+    const soFar = (entry?.groups ?? []).reduce((t, g) => ({ passed: t.passed + (g.tally?.passed ?? 0), failed: t.failed + (g.tally?.failed ?? 0) }), { passed: 0, failed: 0 });
     return {
       ok: true, run: run.id, state, project: run.project, startedAt: run.startedAt,
       ...(doing ? { doing } : {}), ...(position !== null ? { queue: { position, estimatedWaitSeconds: estimateSeconds(position) } } : {}), copies: run.copies,
+      ...(soFar.passed + soFar.failed ? { soFar } : {}),
       ...(run.report ? { report: run.report } : {}),
-      next: fill(PLAYTESTS_SCRIPTED_COLLECT_TEXT, { project: run.project, run: run.id, seconds: PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS }),
+      next: fill(PLAYTESTS_SCRIPTED_COLLECT_TEXT, { project: run.project, run: run.id, seconds: collectWaitSeconds() }),
     };
+  }
+
+  /** result_of's wait when the agent gives no wait_seconds (playtests.scripted.collectWaitSeconds, at most PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS). */
+  const collectWaitSeconds = () => Math.min(PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS, Math.max(0, Number(ctx.rules.get('playtests.scripted.collectWaitSeconds') ?? PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS)));
+
+  /**
+   * One progress line for a waiting result_of (PLAYTESTS_SCRIPTED_RESULT_OF_PROGRESS_MS): state, place in line and wait,
+   * what each copy is doing (suite, Play session), cases so far.
+   * @param {TestRun} run
+   */
+  function progressLine(run) {
+    const a = stateAnswer(run);
+    const parts = [`${run.id} ${a.state}`];
+    if (a.queue) parts.push(`${a.queue.position === 1 ? 'next in line' : `${a.queue.position - 1} ahead in line`}, about ${Math.max(1, Math.round((a.queue.estimatedWaitSeconds * SECOND) / MINUTE))} min`);
+    if (a.doing) parts.push(a.doing);
+    if (a.soFar) parts.push(`so far ${a.soFar.passed} passed, ${a.soFar.failed} failed`);
+    return parts.join(' | ');
   }
 
   /**
    * result_of: an earlier run's answer, for a background run (async) or an agent whose call was cut off before it came back.
    * A run id, or 'last': the newest run of the project from this agent's session (else anyone's). A run still going is
-   * waited for up to waitSeconds (wait_seconds; default and most PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS; its progress
-   * goes to this call's keep-alive) and answered the moment it ends, else its state.
+   * waited for up to waitSeconds (wait_seconds, at most PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS; else
+   * playtests.scripted.collectWaitSeconds) and answered the moment it ends, else its state. While it waits, a progress
+   * line goes out on the call's stream every PLAYTESTS_SCRIPTED_RESULT_OF_PROGRESS_MS; the caller cancelling the call
+   * (notifications/cancelled) ends the wait at once, and the run goes on.
    * @param {string} which @param {string} query the project asked for @param {RunCallCtx} callCtx @param {number} waitSeconds
    * @returns {Promise<{value: Record<string, *>, isError: boolean}>}
    */
@@ -1974,7 +2019,13 @@ export function createFeature(ctx) {
     if (run.state === 'running' && entry && waitSeconds > 0) {
       const sink = callCtx.progress;
       if (sink) { entry.sinks.add(sink); sink(`${run.id}: ${entry.doing || 'running'}`); }
-      try { await waitAtMost(entry.done, waitSeconds * SECOND); } finally { if (sink) entry.sinks.delete(sink); }
+      const push = callCtx.push;
+      let waitingNow = true;
+      const report = () => { if (waitingNow && run.state === 'running') push?.(progressLine(run)); };
+      report();
+      const timer = push ? (deps.every ?? setInterval)(report, PLAYTESTS_SCRIPTED_RESULT_OF_PROGRESS_MS) : null;
+      timer?.unref?.();
+      try { await waitAtMost(entry.done, waitSeconds * SECOND, callCtx.signal); } finally { waitingNow = false; if (timer) clearInterval(timer); if (sink) entry.sinks.delete(sink); }
     }
     if (run.state === 'running') return { value: stateAnswer(run), isError: false };
     const value = answers.get(run.id) ?? { ok: run.state !== 'failed', games: run.games };
@@ -2053,7 +2104,7 @@ export function createFeature(ctx) {
     if (!query) return { value: { ok: false, error: "Name the project (see rojo_projects), or 'all'." }, isError: true };
     if (typeof args.cancel === 'string' && args.cancel.trim()) return cancelRun(args.cancel.trim(), callCtx);
     if (typeof args.result_of === 'string' && args.result_of.trim()) {
-      const asked = args.wait_seconds == null ? PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS : Number(args.wait_seconds);
+      const asked = args.wait_seconds == null ? collectWaitSeconds() : Number(args.wait_seconds);
       if (!Number.isFinite(asked) || asked < 0) return { value: { ok: false, error: `wait_seconds is 0 to ${PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS}.` }, isError: true };
       return resultOf(args.result_of.trim(), query, callCtx, Math.min(asked, PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS));
     }
@@ -2176,7 +2227,7 @@ export function createFeature(ctx) {
 
   const tool = {
     name: 'run_playtest',
-    description: `Run a game's scripted tests in your own test copy: PlayTest/${UNITS_FOLDER} in Edit mode, then PlayTest/${SUITES_FOLDER} in Play, then the copy closes. Runs in the background: it answers at once with a run id. Do your other work first, then block once on result_of (it waits up to ${PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS} s and answers the moment the run ends). Never poll result_of in a loop or set sleep timers. When every playtest machine is full it waits its turn in line, so never retry. ${PLAYTESTS_SCRIPTED_DESCRIPTION_HINT}.`,
+    description: `Run a game's scripted tests in your own test copy: PlayTest/${UNITS_FOLDER} in Edit mode, then PlayTest/${SUITES_FOLDER} in Play, then the copy closes. Runs in the background: it answers at once with a run id. Do your other work first, then block on result_of: it answers the moment the run ends, or after ${collectWaitSeconds()} s with the state (then call it again). Never poll result_of in a loop or set sleep timers. When every playtest machine is full it waits its turn in line, so never retry. ${PLAYTESTS_SCRIPTED_DESCRIPTION_HINT}.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -2192,8 +2243,8 @@ export function createFeature(ctx) {
         report: { type: 'boolean', description: 'Also write a release-check report (.md and .json).' },
         verbose: { type: 'boolean', description: 'Every case line, not only failures.' },
         cancel: { type: 'string', description: 'Instead of running: end one of your own runs by its run id (queued: leaves the line; running: Play stops and its copies close).' },
-        result_of: { type: 'string', description: `Instead of running: a run's answer by its run id, or 'last' for your newest run of project. Blocks until the run ends (up to wait_seconds), else answers its state.` },
-        wait_seconds: { type: 'integer', minimum: 0, maximum: PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS, description: `With result_of: how long to wait for the run to end, answering the moment it does. Default ${PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS}; 0 answers its state at once.` },
+        result_of: { type: 'string', description: `Instead of running: a run's answer by its run id, or 'last' for your newest run of project. Blocks until the run ends (up to wait_seconds), sending progress (place in line, the suite playing, passes and fails so far) every few seconds, else answers its state. Cancelling the call stops the wait; the run goes on.` },
+        wait_seconds: { type: 'integer', minimum: 0, maximum: PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS, description: `With result_of: how long to wait for the run to end, answering the moment it does. Default ${collectWaitSeconds()} (the gateway's setting); 0 answers its state at once.` },
         async: { type: 'boolean', description: 'Default true. false: wait for the whole run in this call.' },
         overrides: { type: 'object', description: 'This run only: settings to change in its own copies before Units and Play, as dotted keys into the table overrides_module returns, e.g. {"Body.Machine": true}. Values: JSON, no null. A key that does not resolve fails the run before Play. Nothing on disk or in other runs changes.', additionalProperties: true },
         overrides_module: { type: 'string', description: 'The settings ModuleScript overrides change, or a Folder of them (each key starting with its child module): a repo path (src/Common/Shared/Settings) or a DataModel path (ReplicatedStorage.Common.Shared.Settings).' },
