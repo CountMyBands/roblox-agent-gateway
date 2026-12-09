@@ -78,8 +78,8 @@ import { sleep as realSleep } from '../../core/sleep.js';
  * @typedef {object} Deps  everything Studio- or disk-bound (tests pass fakes); read at call time, so setHooks may fill them later
  * @property {{copies: {open: (args: Record<string, *>, callCtx?: {intent?: string, rawArgs?: Record<string, *>}) => Promise<*>, touch?: (target: string) => void, playChildren?: (target: string) => Promise<{ok: true, pids: number[]}|{ok: false, error: string}>, stopPlayChildren?: (target: string) => Promise<{ok: true, stopped: number[]}|{ok: false, error: string}>}}} [testCopies]
  *   the test-copies feature (required to run); playChildren/stopPlayChildren: a copy's multi-client test Studios
- * @property {{tools: {name: string, handler: (args: Record<string, *>, callCtx?: *) => Promise<ToolResult>}[], playtests?: {play?: {guardedStart?: <T>(fullId: string, start: () => Promise<T>) => Promise<{ok: true, value: T}|{ok: false, error: string}>}}}} [playtests]
- *   the playtests feature: its wait_for_playtest and start_stop_play (required to run), and the holds before a Play it does not start (guardedStart)
+ * @property {{tools: {name: string, handler: (args: Record<string, *>, callCtx?: *) => Promise<ToolResult>}[], playtests?: {play?: {guardedStart?: <T>(fullId: string, start: () => Promise<T>) => Promise<{ok: true, value: T}|{ok: false, error: string}>}, endTurnsOf?: (kind: 'run', id: string) => number}}} [playtests]
+ *   the playtests feature: its wait_for_playtest and start_stop_play (required to run), the holds before a Play it does not start (guardedStart), and ending the turns a finished run still holds (endTurnsOf)
  * @property {{list: () => Promise<{studios: {target_studio_id: string, playSessions?: {target_studio_id: string, role: string, playerNumber?: number|null}[]}[]}>}} [studios]
  *   the gateway's Studio list: a metered multi-client test's server and client Studios (the wire meter)
  * @property {(args: {target_studio_id: string}) => Promise<*>} [closeStudio]  close_studio's work (the launch feature's closer.close); answers v2's {ok, ...} or a tool result
@@ -195,11 +195,14 @@ export function createFeature(ctx) {
   };
   /** @type {Forward} */
   const forward = (name, args, o) => (deps.forward ? deps.forward(name, args, o) : router.forward(name, args, o));
-  /** A playtests-feature tool, run as the router runs it. @param {string} name @param {Record<string, *>} args */
-  const playtestTool = async (name, args) => {
+  /**
+   * A playtests-feature tool, run as the router runs it.
+   * @param {string} name @param {Record<string, *>} args @param {{turnOwner?: {kind: 'run', id: string}}} [extra] turnOwner: the run, so its turns end with it (PLAYTESTS_RUN_END_ENDS_TURN)
+   */
+  const playtestTool = async (name, args, extra = {}) => {
     const tool = need('playtests').tools.find((/** @type {{name: string}} */ t) => t.name === name);
     if (!tool) throw new Error(`run_playtest is not wired: the playtests feature has no ${name}`);
-    return /** @type {ToolResult} */ (await tool.handler(args, { forward: (/** @type {string} */ n, /** @type {Record<string, *>} */ a) => forward(n, a) }));
+    return /** @type {ToolResult} */ (await tool.handler(args, { ...extra, forward: (/** @type {string} */ n, /** @type {Record<string, *>} */ a) => forward(n, a) }));
   };
   /** @param {ToolResult} result */
   const answer = (result) => ({ result, text: textOf(result), isError: Boolean(result?.isError) });
@@ -218,8 +221,8 @@ export function createFeature(ctx) {
    * @param {string} message @param {Record<string, *>[]} results the answered suites' results @param {string[]} answered their names
    */
   const copyLostError = (message, results, answered) => Object.assign(new Error(message), { copyLost: true, partial: results.length ? mergeReports(results) : null, answered });
-  /** @param {string} name @param {Record<string, *>} args */
-  const callPlay = async (name, args) => answer(await playtestTool(name, args));
+  /** @param {string} name @param {Record<string, *>} args @param {{turnOwner?: {kind: 'run', id: string}}} [extra] */
+  const callPlay = async (name, args, extra) => answer(await playtestTool(name, args, extra));
   /** @param {string} name @param {Record<string, *>} args */
   const call = async (name, args) => answer(await forward(name, args));
   /** @param {string} target @param {string} code @param {'Edit'|'Server'|'Client'} datamodel @param {number} timeoutMs */
@@ -1497,11 +1500,12 @@ export function createFeature(ctx) {
           continue;
         }
         say(`waiting for a Play turn on ${target}${of}`);
-        let turn = await callPlay('wait_for_playtest', { target_studio_id: target, label, wait_seconds: PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS });
+        const owned = callCtx.runId ? { turnOwner: { kind: /** @type {const} */ ('run'), id: callCtx.runId } } : {};
+        let turn = await callPlay('wait_for_playtest', { target_studio_id: target, label, wait_seconds: PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS }, owned);
         const ticket = valueOf(turn.result)?.ticket;
         let granted = valueOf(turn.result)?.status === 'granted';
         for (let i = 0; !granted && i < PLAYTESTS_SCRIPTED_TURN_RETRIES && !turn.isError && ticket; i++) {
-          turn = await callPlay('wait_for_playtest', { target_studio_id: target, ticket, wait_seconds: PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS });
+          turn = await callPlay('wait_for_playtest', { target_studio_id: target, ticket, wait_seconds: PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS }, owned);
           granted = valueOf(turn.result)?.status === 'granted';
         }
         if (!granted) throw new Error(`the copy's playtest turn was not granted: ${turn.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
@@ -2217,6 +2221,8 @@ export function createFeature(ctx) {
       record.state = !value.ok ? 'failed' : results.length && results.every((r) => r.untested) ? 'untested' : 'passed';
       entry.finished = true;
       live.delete(record.id);
+      // A turn the run still holds (its copy lost, Play not stopped) has no one left to end it.
+      try { deps.playtests?.playtests?.endTurnsOf?.('run', record.id); } catch { /* the answer still goes back */ }
       saveRuns();
       activity.event({ type: 'run-playtest', message: `${record.label} ${record.state} in ${record.seconds} s` });
       return { value, isError: !value.ok };

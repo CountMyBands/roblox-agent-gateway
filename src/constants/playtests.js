@@ -294,6 +294,37 @@ export const PLAYTESTS_QUEUE_LABEL_MAX_CHARS = 120;
  */
 export const PLAYTESTS_STUDIO_GONE_ENDS_TURN = true;
 
+/**
+ * A playtest turn ends when its Studio's machine is down or not connected.
+ *
+ * Why: Nothing can stop or read Play there, so the turn would never see Edit come back; it held every update's drain
+ * (npm run update -- --drain waits on every held turn). Ending it frees no one to start over a running Play: the next
+ * ticket is granted only once the Studio is read settled in Edit.
+ * Learned from: 2026-12-09 21:00Z deploy, a drain waiting on a Play turn that was never going to end
+ * Applies to: wait_for_playtest, run_playtest
+ */
+export const PLAYTESTS_MACHINE_DOWN_ENDS_TURN = true;
+
+/**
+ * A playtest turn run_playtest took ends when its run ends.
+ *
+ * Why: A run that lost its copy, crashed or could not stop Play never ends its turn through Edit coming back, and the
+ * turn would hold every update's drain with no run left to end it.
+ * Learned from: 2026-12-09 21:00Z deploy, a drain waiting on a Play turn that was never going to end
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_RUN_END_ENDS_TURN = true;
+
+/**
+ * A playtest turn an agent took ends when the agent's MCP session ends (DELETE /mcp, or the session dropped after
+ * NETWORK_MCP_CLIENT_STALE_MINUTES of silence).
+ *
+ * Why: No call can come from that session again to stop Play or release the turn, so it would hold every update's drain.
+ * Learned from: 2026-12-09 21:00Z deploy, a drain waiting on a Play turn that was never going to end
+ * Applies to: wait_for_playtest
+ */
+export const PLAYTESTS_SESSION_END_ENDS_TURN = true;
+
 // ---------------------------------------------------------------- stopping Play
 
 /**

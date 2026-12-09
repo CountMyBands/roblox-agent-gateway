@@ -345,7 +345,12 @@ stops the release; it never falls back to building on the hub.
 
 ### Calls during an update
 
-`npm run update -- --drain` holds the gateway until the running playtests end. Meanwhile
+`npm run update -- --drain` holds the gateway until the running playtests end. A held
+Play turn counts as running until Play stops or its Studio closes, and also ends (a
+Decision says why) when its machine is down (`PLAYTESTS_MACHINE_DOWN_ENDS_TURN`), when the
+run_playtest run or agent MCP session that took it ends (`PLAYTESTS_RUN_END_ENDS_TURN`,
+`PLAYTESTS_SESSION_END_ENDS_TURN`), or, when set, after `playtests.queue.idleTurnMinutes`
+with no agent call into its Studio (off by default); Play itself keeps running. Meanwhile
 a new `run_playtest`, `open_test_copy` or `wait_for_playtest` does not start
 (`APP_UPDATE_QUEUES_HELD_CALLS`): the gateway answers it 503 with
 `x-gateway-draining: update` before any tool runs, and the doorway keeps the agent's call

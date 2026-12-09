@@ -1,8 +1,9 @@
 // @ts-check
 // Playtests: where agents' test copies go and who may play where, per
 // machine, the Play warm-up a slow PC needs, and run_playtest's copies per run
-// and players per multiplayer test. The queue, start_stop_play's time limit
-// and the hub fallbacks are fixed in src/constants/playtests.js.
+// and players per multiplayer test, and when an unused Play turn ends. The rest
+// of the queue, start_stop_play's time limit and the hub fallbacks are fixed in
+// src/constants/playtests.js.
 import { defineRule, t } from '../define.js';
 
 const group = 'playtests';
@@ -50,6 +51,15 @@ export default [
   // Whether the gateway may pick a machine's Studios for wait_for_playtest is
   // "Playtests here" too: playtests.autoPick was merged into playtests.allowed
   // 2026-12-04 (the user, Q2 B).
+
+  // ---------------------------------------------------------------- the playtest queue
+  defineRule({
+    id: 'playtests.queue.idleTurnMinutes', title: 'End an unused Play turn after', group,
+    type: t.duration('min', { min: 0 }), default: 0, level: 'advanced',
+    why: "An agent's Play turn whose Studio gets no call from any agent for this long ends, so an update waiting for running playtests (and the next agent in line) stops waiting on a Play the agent forgot to stop. Play itself keeps running until someone stops it; the next agent's turn starts once the Studio is back in Edit. run_playtest's turns end with their run instead. 0 never ends one this way, and such a turn lasts until Play stops, its Studio closes, its machine goes down or its agent's session ends.",
+    learnedFrom: { date: '2026-12-09', ref: "21:00Z deploy: an agent's Play turn on a test copy, its last call at 19:07Z, held the update's drain for two hours while the agent worked elsewhere and its machine stayed up" },
+    appliesTo: queue, v2: 'new in v3',
+  }),
 
   // ---------------------------------------------------------------- run_playtest's release checks
   defineRule({

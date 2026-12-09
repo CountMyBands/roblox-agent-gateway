@@ -486,6 +486,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     return syncNotes.list;
   };
   router.use({ hooks: { updateNotes } });
+  // PLAYTESTS_SESSION_END_ENDS_TURN: an agent's MCP session that ended can no longer stop Play or release its turn.
+  router.clients.onEnded((session) => { playtests.playtests.endTurnsOf('session', session); });
   router.use({ hooks: { playtestsRunning: () => [...Object.entries(playtests.playtests.summary() ?? {}).filter(([, q]) => q?.holder).map(([fullId, q]) => `${q.holder.label ?? 'a playtest'} in ${fullId}${q.holder.since ? ` (since ${String(q.holder.since).slice(11, 16)}Z)` : ''}`), ...scripted.detached()] } }); // not-a-rule: the time part of an ISO string
   playtests.playtests.setHooks({
     testCopyOf,
@@ -557,7 +559,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       // STUDIO_USER_RESTART_CLEARS_ON_LIST: a user restart is done once the list shows its window again.
       noteListed: (machine, list) => { S.noteListed(machine, list); L.userActions.listed(machine, list); },
       decorateResult: playtests.playtests.decorateResult,
-      touch: (id, tool, args) => testCopies.copies.touch(id, tool, args),
+      // An agent's call naming a Studio also keeps the Play turn held there in use (playtests.queue.idleTurnMinutes).
+      touch: (id, tool, args) => { playtests.playtests.touch(id); testCopies.copies.touch(id, tool, args); },
       saveImages: images.save,
       recordings: images.recordings,
       callFailed: (o) => { staleLinks.note(o); },
