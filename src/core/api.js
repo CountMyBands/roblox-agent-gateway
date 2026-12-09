@@ -362,7 +362,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
       }
       // An app paired by code: the route its hello says it dialled (Tailscale or LAN), while it is connected.
       const route = b.machine?.transport?.kind === 'device' ? devices?.describe?.(b.id)?.route : null;
-      const via = route === 'tailscale' || route === 'lan' ? route : b.remote ? reachVia(b) : null;
+      const via = route === 'tailscale' || route === 'lan' || route === 'manual' ? route : b.remote ? reachVia(b) : null;
       // Laptop or desktop: the machine's own report (its app's hello; the hub's own probe), the setting over it.
       const reportedForm = b.remote ? formFactorOf(devices?.describe?.(b.id)?.client?.formFactor) : localFormFactorNow();
       const setForm = rules.get('machines.formFactor', { machine: b.id });
@@ -378,7 +378,9 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
         reach: (() => {
           const kind = b.machine?.transport?.kind === 'device' ? 'device' : b.remote ? 'ssh' : 'thisPC';
           const port = kind === 'ssh' ? sshPort(b) : kind === 'device' ? info().devicePort ?? null : null;
-          return { kind, ...(via ? { via } : {}), ...(port ? { port } : {}) };
+          // A machine with an app: its route list (devices.routes), in its order, each with what it dials and how it went.
+          const list = kind === 'device' || devices?.describe?.(b.id)?.connected ? devices?.routeList?.(b.id) ?? null : null;
+          return { kind, ...(via ? { via } : {}), ...(port ? { port } : {}), ...(list ? { routes: list } : {}) };
         })(),
         downSince: b.state === 'connected' ? null : downAt.get(b.id) ?? null,
         // A few words on why the link is down ("SSH timed out"), or null (MACHINES_LINK_DOWN_WORDS).

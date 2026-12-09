@@ -71,6 +71,27 @@ export const DEVICES_LAN_PREFER_ADAPTERS = Object.freeze(['Ethernet', 'Wi-Fi', '
 export const DEVICES_ROUTE_ORDER = Object.freeze(['lan', 'tailscale', 'manual']);
 
 /**
+ * The routes the hub finds by itself for a paired machine's route list (devices.routes): its LAN address and its
+ * tailnet name. Anything else in the list is an address added by hand.
+ *
+ * Why: The user picks the order and adds addresses, as in T3's Environments settings (the user, 2026-12-09); these two
+ * are found automatically, so they are named, not typed.
+ * v2: none: new in v3
+ * Applies to: Devices, Settings
+ */
+export const DEVICES_ROUTE_FOUND = Object.freeze(['lan', 'tailscale']);
+
+/**
+ * A hub address added by hand to a route list: an optional ws(s)/http(s) scheme, a host name or IPv4 address, an
+ * optional port. With no port the app dials the hub's device port.
+ *
+ * Why: The app dials it as given, so it must be an address and nothing else (no path, no user, no spaces).
+ * v2: none: new in v3
+ * Applies to: Settings
+ */
+export const DEVICES_ROUTE_ADDRESS_PATTERN = '^(?:(?<scheme>wss?|https?):\\/\\/)?(?<host>[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::(?<port>\\d{1,5}))?\\/?$';
+
+/**
  * Hub address given to new devices.
  *
  * Why: The Tailscale address works from anywhere, so it is the fallback a device remembers.

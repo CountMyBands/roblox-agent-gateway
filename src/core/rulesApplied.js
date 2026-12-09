@@ -4,6 +4,7 @@
 //   playtests.*         the playtest queue re-reads its rules
 //   devices.allowLan    the device port opens or closes on the LAN (v2's toggle re-listened at once)
 //   devices.port        applies at the next start; connected apps are told the new port now (deviceLink portChanged)
+//   devices.routes      each connected app whose route list changed gets its new one (deviceLink routesChanged)
 //   machines.enabled    a machine turned off is disconnected; one turned on connects
 //   rojo.maySync, rojo.mayHost, rojo.links.allowed
 //                       a Rojo lease the rules now refuse is released, a Decision naming the rule
@@ -14,7 +15,7 @@ import { errorText } from '../machines/backend.js';
  * @param {{
  *   rules: import('../rules/registry.js').Registry, activity: import('./activity.js').Activity,
  *   backends: () => Iterable<{id: string, enabled: boolean, state: string, start: () => void, stop: (o?: {disabled?: boolean}) => Promise<void>}>,
- *   devices?: {setLan: (lan: boolean) => Promise<*>, portChanged?: () => void}|null,
+ *   devices?: {setLan: (lan: boolean) => Promise<*>, portChanged?: () => void, routesChanged?: () => void}|null,
  *   rojo?: {revalidateLeases: () => string[]}|null,
  *   playtests?: {rulesChanged: () => void}|null,
  * }} o
@@ -43,6 +44,7 @@ export function createRulesApplier({ rules, activity, backends, devices = null, 
       devicePort = want;
       devices?.portChanged?.();
     });
+    await step('the route lists', () => devices?.routesChanged?.());
     for (const b of [...backends()]) {
       await step(`machine '${b.id}'`, async () => {
         if (!b.enabled && b.state !== 'disabled') {

@@ -89,7 +89,7 @@ import { doubled } from '../core/backoff.js';
  * @typedef {import('../secrets/index.js').SecretStore} SecretStore
  * @typedef {import('../machines/placeHost.js').PlaceHost} PlaceHost
  * @typedef {import('../machines/backend.js').Transport} Transport
- * @typedef {{hubUrl: string, machine: string, token: string, routes?: {kind: string, url: string}[], hubPin?: string|null, nextPort?: number|null, agentPort?: number|null}} Pairing
+ * @typedef {{hubUrl: string, machine: string, token: string, routes?: {kind: string, url: string}[], routesOrdered?: boolean, hubPin?: string|null, nextPort?: number|null, agentPort?: number|null}} Pairing
  *   hubPin: the hub certificate's pin (tls/hubCert.js), for encrypted LAN sync;
  *   nextPort: the device port the hub said it takes at its next start (devices.port): hubUrl is tried on it too, and
  *     moves to it once the hub answers there;
@@ -530,6 +530,8 @@ export function createDeviceClient({
       let better = null;
       /** @type {{kind: string, url: string}[]} the routes the hub named on this connection */
       let named = p.routes ?? [];
+      /** Whether the hub orders them for this machine (devices.routes) */
+      let namedOrdered = p.routesOrdered === true;
       /** @type {string|null} */
       let rejected = null;
       /** @type {string|null} the hub's rule behind a reject ('devices.DEVICES_PROTOCOL_VERSION') */
@@ -561,7 +563,7 @@ export function createDeviceClient({
       ws.on('open', () => {
         openedAt = now();
         send({
-          type: 'hello', protocol: DEVICES_PROTOCOL_VERSION, machine: p.machine, route: route.kind, hostname, os: platform,
+          type: 'hello', protocol: DEVICES_PROTOCOL_VERSION, machine: p.machine, route: route.kind, routeUrl: route.url, hostname, os: platform,
           // formFactor: laptop or desktop from its hardware (machines/formFactor.js), for Devices' icon; absent when the probe couldn't tell.
           client: { version, platform, arch: process.arch, ...(myFormFactor ? { formFactor: myFormFactor } : {}) }, capabilities: Object.keys(METHODS),
           ...(agentMcpUrl ? { agentMcp: agentMcpUrl } : {}),
@@ -586,22 +588,30 @@ export function createDeviceClient({
             const beat = Number(m.heartbeatMs) || DEVICES_HEARTBEAT_MS;
             watchdog = setInterval(() => { if (now() - lastHeard > beat * missed) { log('the hub stopped answering'); ws.terminate(); } }, beat);
             watchdog.unref?.();
-            if (Array.isArray(m.routes)) named = m.routes;
+            if (Array.isArray(m.routes)) { named = m.routes; namedOrdered = m.ordered === true; }
+            // How this round's routes went (devices.routes): the ones that failed before this one, and this one.
+            tried.set(route.url, true);
+            send({ type: 'route-results', results: [...tried].map(([u, ok]) => ({ url: u, ok })) });
             // Each of these reads the pairing and writes it back, so one after another, never at once (else one write
             // undoes another), and after any routes message before it: the machine's id (renamed on the hub), the
             // routes, the ports (a device port that moves, the gateway port), then the pin check.
-            keeping = keeping.then(() => keepMachine(p, m.machine)).then(() => keepRoutes(p, m.routes)).then(() => keepPorts(p, m, route)).then(() => checkPin(p, m.hubCert))
+            keeping = keeping.then(() => keepMachine(p, m.machine)).then(() => keepRoutes(p, m.routes, m.ordered === true)).then(() => keepPorts(p, m, route)).then(() => checkPin(p, m.hubCert))
               .catch((e) => log(`could not keep what the hub said: ${errorText(e)}`));
             log(`connected to the hub via ${route.kind}${secure ? ' (TLS, pinned)' : ''} as '${m.machine ?? p.machine}'`);
             origin = routeOrigin(route.url, p);
             setState({ state: 'connected', route: route.kind, machine: String(m.machine ?? p.machine), origin });
-            // A better route (DEVICES_ROUTE_ORDER) that answers again takes over: back on the LAN at home.
+            // A route higher in the list (devices.routes; DEVICES_ROUTE_ORDER from an older hub) that answers again takes
+            // over: back on the LAN at home. Each try is reported, so Devices shows the routes standing by or offline.
             better = setInterval(() => {
               void (async () => {
-                const ahead = routesOf({ ...p, routes: named }).filter((r) => routeRank(r.kind) < routeRank(route.kind) && r.url !== route.url);
+                const list = routesOf({ ...p, routes: named, routesOrdered: namedOrdered });
+                const at = list.findIndex((r) => r.url === route.url);
+                const ahead = namedOrdered ? list.slice(0, at < 0 ? list.length : at) : list.filter((r) => routeRank(r.kind) < routeRank(route.kind) && r.url !== route.url);
                 for (const r of ahead) {
                   if (switched || ws.readyState !== ws.OPEN) return;
-                  if (await answers(r.url, p)) {
+                  const ok = await answers(r.url, p);
+                  send({ type: 'route-results', results: [{ url: r.url, ok }] });
+                  if (ok) {
                     switched = true;
                     log(`${r.kind} answers again; moving to it from ${route.kind}`);
                     ws.close();
@@ -616,7 +626,8 @@ export function createDeviceClient({
           case 'routes':
             if (Array.isArray(m.routes)) {
               named = m.routes;
-              keeping = keeping.then(() => keepRoutes(p, m.routes)).then(() => keepPorts(p, m, null)).catch((e) => log(`could not keep what the hub said: ${errorText(e)}`));
+              namedOrdered = m.ordered === true;
+              keeping = keeping.then(() => keepRoutes(p, m.routes, m.ordered === true)).then(() => keepPorts(p, m, null)).catch((e) => log(`could not keep what the hub said: ${errorText(e)}`));
             }
             return;
           case 'agent-reply': {
@@ -704,7 +715,6 @@ export function createDeviceClient({
       : 'this pairing holds no pin for the hub\'s certificate: LAN sync stays off until it is paired again');
   }
 
-  /** Keeps the routes the hub named for the next time. @param {Pairing} p @param {*} routes */
   /**
    * The hub's name for this machine, kept with the pairing when it changed (the machine was renamed on the hub,
    * MACHINES_RENAME_AT_START): the next hello says the new id. @param {Pairing} p @param {*} given
@@ -720,13 +730,17 @@ export function createDeviceClient({
     } catch (e) { log(`could not keep the hub's new name for this machine: ${errorText(e)}`); }
   }
 
-  async function keepRoutes(p, routes) {
+  /**
+   * Keeps the routes the hub named for the next time, and whether it ordered them for this machine (devices.routes).
+   * @param {Pairing} p @param {*} routes @param {boolean} [ordered]
+   */
+  async function keepRoutes(p, routes, ordered = false) {
     if (!Array.isArray(routes)) return;
     const clean = routes.filter((r) => r && typeof r.url === 'string' && /^wss?:\/\//.test(r.url)).map((r) => ({ kind: String(r.kind ?? 'manual'), url: r.url }));
-    if (JSON.stringify(clean) === JSON.stringify(p.routes ?? [])) return;
+    if (JSON.stringify(clean) === JSON.stringify(p.routes ?? []) && ordered === (p.routesOrdered === true)) return;
     try {
       const current = await readPairing();
-      if (current && current.token === p.token) await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ ...current, routes: clean }));
+      if (current && current.token === p.token) await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ ...current, routes: clean, routesOrdered: ordered }));
     } catch (e) { log(`could not keep the hub's routes: ${errorText(e)}`); }
   }
 
@@ -761,6 +775,9 @@ export function createDeviceClient({
 
   // ------------------------------------------------------------ staying connected
 
+  /** This round's tries of the routes (url → answered), reported to the hub once one is up (route-results). @type {Map<string, boolean>} */
+  const tried = new Map();
+
   /** A wait that stop() and pair() cut short. @param {number} ms */
   const pause = (ms) => new Promise((resolve) => {
     const timer = setTimeout(() => { wake = null; resolve(undefined); }, ms);
@@ -781,12 +798,14 @@ export function createDeviceClient({
       }
       /** @type {{welcomed: boolean, rejected: string|null, rejectedBy?: string|null, switched: boolean, reason: string, lasted: number}|null} */
       let outcome = null;
+      tried.clear();
       for (const route of routesOf(p)) {
         if (stopped) return;
         setState({ state: 'connecting', route: route.kind, machine: p.machine });
         hubPin = normalPin(p.hubPin);
         outcome = await dial(route, p);
         if (outcome.welcomed || outcome.rejected) break;
+        tried.set(route.url, false);
       }
       if (stopped) return;
       if (outcome?.rejected) {

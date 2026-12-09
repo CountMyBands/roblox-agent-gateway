@@ -18,7 +18,21 @@ name, the same prefix as its target Studio IDs. The Devices page shows each one'
 | **Local** | This PC: the hub runs `client/rag-client.mjs` itself (plain Node) over stdin/stdout. |
 | **LAN** | `wss://<hub LAN IP>:4760/devices` (TLS only, pinned), the shortest path at home. On by default; the **LAN** switch under Settings > Devices turns it off (`devices.allowLan` in `config.json` sets the default). |
 | **Tailscale** | The app dials `ws://<hub>.ts.net:4760/devices` from anywhere; the hub publishes its device port with `tailscale serve --http=4760` (tailnet only; WireGuard encrypts it). |
-| **Manual** | A `ws://` or `wss://` URL added in Settings > Devices. |
+| **Manual** | A hub address added by hand to the machine's route list (below). |
+
+**Each machine's route list** (`devices.routes`, Settings › the machine › Connection; the
+user, 2026-12-09, like T3's Environments) is the order its app tries the hub in: `lan`,
+`tailscale` (both found by the hub) and any address added by hand (`host`, `host:port`, or
+with a `ws`/`wss`/`http`/`https` scheme; the device port when no port is given). The
+default is the LAN, then Tailscale. The hub sends each app its own list in its welcome and
+again whenever the setting changes; the app dials exactly that list, in that order (a
+route left out is never dialled), uses the first one that answers, falls back down the
+list when it fails, and moves back up when a higher one answers again. When none answers,
+the machine is down. The app reports how each try went (`route-results`), so
+`/api/devices-map` shows each entry as `inUse`, `standby` (answers), `offline` (its last
+try failed) or `unknown`, with the URL it dials now and the route in use as `reach.via`.
+An app older than this, or a hub that sends no order, keeps the fixed order
+(`DEVICES_ROUTE_ORDER`) and the paired address.
 
 **The LAN is encrypted** (`DEVICES_LINK_TLS`, the user: right after the cut-over; TLS only
 since 2026-12-08). On the LAN the device port takes only TLS, with the hub's own

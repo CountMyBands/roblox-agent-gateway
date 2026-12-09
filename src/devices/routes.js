@@ -11,7 +11,7 @@ import { secureUrl, tlsFor } from './hubTls.js';
 
 /**
  * @typedef {{kind: string, url: string}} Route
- * @typedef {{hubUrl: string, routes?: Route[], hubPin?: string|null, nextPort?: number|null}} RoutePairing
+ * @typedef {{hubUrl: string, routes?: Route[], routesOrdered?: boolean, hubPin?: string|null, nextPort?: number|null}} RoutePairing
  *   the parts of a pairing (client.js Pairing) the routes come from
  */
 
@@ -44,11 +44,14 @@ export function portOf(url) {
 export const routeRank = (kind) => { const i = DEVICES_ROUTE_ORDER.indexOf(kind); return i < 0 ? DEVICES_ROUTE_ORDER.length : i; };
 
 /**
- * The routes to try, best first: the hub's (DEVICES_ROUTE_ORDER), then the paired address, and that address on the
- * port the hub said it moves to (nextPort). The same URL is listed once. @param {RoutePairing} p @returns {Route[]}
+ * The routes to try, best first. A hub that orders them for this machine (routesOrdered: the devices.routes setting)
+ * is followed exactly: its list, in its order, and nothing else, so a route the person left out is never dialled.
+ * Otherwise (an older hub, or no routes named yet): the hub's by DEVICES_ROUTE_ORDER, then the paired address, and
+ * that address on the port the hub said it moves to (nextPort). The same URL is listed once. @param {RoutePairing} p @returns {Route[]}
  */
 export function routesOf(p) {
   const given = (p.routes ?? []).filter((r) => r && /^wss?:\/\//.test(String(r.url)));
+  if (p.routesOrdered && given.length) return given.filter((r, i) => given.findIndex((x) => x.url === r.url) === i);
   const moved = validPort(p.nextPort) ? withPort(p.hubUrl, p.nextPort) : null;
   const manual = [{ kind: 'manual', url: linkUrl(p.hubUrl) }, ...(moved ? [{ kind: 'manual', url: linkUrl(moved) }] : [])];
   const all = [...given, ...manual].sort((a, b) => routeRank(a.kind) - routeRank(b.kind));

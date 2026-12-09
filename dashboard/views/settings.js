@@ -128,7 +128,7 @@ export function approvalLists(R) {
 
 /** A machine's page. '@reach' is the read-only "how it is reached" row. */
 export const MACHINE_SECTIONS = [
-  { title: 'Connection', rows: ['machines.label', 'machines.id', 'machines.formFactor', '@reach', 'machines.enabled', 'app.launchAtLogin'] },
+  { title: 'Connection', rows: ['machines.label', 'machines.id', 'machines.formFactor', '@reach', 'devices.routes', 'machines.enabled', 'app.launchAtLogin'] },
   { title: 'Permissions', rows: ['devices.canApprove'] },
   { title: 'Playtests', rows: ['playtests.allowed', 'testCopies.maxPerMachine', 'testCopies.idleCloseMinutes', 'capture.focusGuard'] },
   { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync', 'rojo.picker.folders'] },

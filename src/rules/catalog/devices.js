@@ -35,6 +35,14 @@ export default [
     appliesTo: [...views, 'dashboard', 'copy_instance', 'paste_instance', 'insert_instance'],
     v2: 'lib/devices.js:705-718, 749; server.js:757,1093-1096, 2938, 2944, 2953-2966 (devices.tailscale / transfer.tailscale)',
   }),
+  // Read by src/machines/deviceLink.js (routesFor): each app is sent its own list in this order, and dials down it.
+  defineRule({
+    id: 'devices.routes', title: 'Routes', group,
+    type: t.list('route'), default: ['lan', 'tailscale'], scopes: ['machine'], applies: 'immediately', level: 'essential',
+    why: "How this machine's app reaches the hub, in order: it uses the first route that answers and moves down the list when one fails; when none answers the machine is down. 'lan' and 'tailscale' are found by the hub; any other entry is an address the app dials as given (the user, 2026-12-09).",
+    appliesTo: [...views, 'dashboard'],
+    v2: 'lib/devices.js:214-219 (a fixed order: LAN, Tailscale, manual)',
+  }),
   defineRule({
     id: 'devices.canApprove', title: 'Can approve uploads', group,
     type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',

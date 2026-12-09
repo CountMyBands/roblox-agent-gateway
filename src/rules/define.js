@@ -4,6 +4,9 @@
 // rule with a default, a reason and a type, so the dashboard can show it and
 // the user can change it. Values nobody changes are documented constants in
 // src/constants/ instead. See the rebuild plan §3.1.
+import { DEVICES_ROUTE_ADDRESS_PATTERN, DEVICES_ROUTE_FOUND } from '../constants/devices.js';
+
+const MAX_TCP_PORT = 65535; // not-a-rule: the largest TCP port
 
 /**
  * @typedef {'global'|'machine'|'place'} Scope
@@ -74,9 +77,26 @@ export const t = {
    * @param {{suggest?: {by: string, values: Record<string, readonly string[]>}}} [o] @returns {RuleType}
    */
   text: (o = {}) => ({ kind: 'text', ...(o.suggest ? { suggest: o.suggest } : {}) }),
-  /** @param {'string'|'number'} [item] @returns {RuleType} */
+  /** @param {'string'|'number'|'folder'|'route'} [item] route: 'lan', 'tailscale' or a hub address (routeEntryOf) @returns {RuleType} */
   list: (item = 'string') => ({ kind: 'list', item }),
 };
+
+/**
+ * One entry of a paired machine's route list (devices.routes): a route the hub finds by itself ('lan', 'tailscale'),
+ * or a hub address added by hand (host, host:port, or ws(s)/http(s)://host[:port]), which the app dials as given.
+ * Null when it is neither. id: what names it in the list (the kind, or the address as typed, trimmed).
+ * @param {*} x @returns {{id: string, kind: string, host?: string, port?: number|null, secure?: boolean}|null}
+ */
+export function routeEntryOf(x) {
+  const s = typeof x === 'string' ? x.trim() : '';
+  if (!s) return null;
+  if (DEVICES_ROUTE_FOUND.includes(s)) return { id: s, kind: s };
+  const m = new RegExp(DEVICES_ROUTE_ADDRESS_PATTERN, 'i').exec(s);
+  if (!m?.groups) return null;
+  const port = m.groups.port ? Number(m.groups.port) : null;
+  if (port !== null && !(port > 0 && port <= MAX_TCP_PORT)) return null;
+  return { id: s, kind: 'manual', host: m.groups.host, port, secure: /^(wss|https)$/i.test(m.groups.scheme ?? '') };
+}
 
 /**
  * Checks a value against a rule type. Returns an error string, or null if valid.
@@ -101,6 +121,10 @@ export function checkValue(type, v) {
       return typeof v === 'string' ? null : 'must be text';
     case 'list':
       if (type.item === 'folder') return Array.isArray(v) && v.every(isFullPath) ? null : "must be full folder paths, from a drive, / or ~ (a relative one would follow the gateway's working folder)";
+      if (type.item === 'route') {
+        if (!Array.isArray(v) || !v.every((x) => typeof x === 'string' && routeEntryOf(x))) return "must be routes: 'lan', 'tailscale', or a hub address such as hub.example.com:4760";
+        return new Set(v.map((x) => routeEntryOf(x)?.id)).size === v.length ? null : 'must name each route once';
+      }
       return Array.isArray(v) && v.every((x) => typeof x === (type.item ?? 'string')) ? null : `must be a list of ${type.item ?? 'string'}s`;
     default:
       return 'unknown rule type';

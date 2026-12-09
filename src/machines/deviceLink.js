@@ -89,9 +89,10 @@ import { fill, redactTokens } from '../core/text.js';
 import { serveDashboard } from '../core/server.js';
 import { Decision } from '../rules/decision.js';
 import { ruleDefault } from '../rules/defaults.js';
+import { routeEntryOf } from '../rules/define.js';
 import { serverOptions } from '../tls/hubCert.js';
 import {
-  DEVICES_HUB_URL_PREFER, DEVICES_ROUTE_ORDER,
+  DEVICES_HUB_URL_PREFER, DEVICES_ROUTE_ORDER, DEVICES_ROUTE_FOUND,
   DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY, DEVICES_HEARTBEAT_MS, DEVICES_HELLO_TIMEOUT_MS, DEVICES_HUB_DRIVEN_ONLY_TEXT, DEVICES_INFO_TIMEOUT_MS, DEVICES_LAN_PREFER_ADAPTERS,
   DEVICES_LAN_PRIVATE_RANGES, DEVICES_LAN_SKIP_ADAPTERS, DEVICES_LINK_APP_MACHINES_ONLY_TEXT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_NEEDS_TOKEN_TEXT,
   DEVICES_LINK_PATH, DEVICES_LINK_TLS, DEVICES_LISTEN_RETRY_MS, DEVICES_MAX_MESSAGE_MB, DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS,
@@ -127,6 +128,9 @@ import {
  * @property {boolean} presence               an app on a machine the hub reaches over SSH (DEVICES_LINK_SSH_PRESENCE_ONLY):
  *   listed and asked only for what it advertised; never a Studio link, a place host or agent calls
  * @property {string|null} route              the route its hello says it dialled ('lan', 'tailscale', 'manual'), when it says
+ * @property {string|null} routeUrl           the ws(s) URL its hello says it dialled, when it says
+ * @property {Map<string, {ok: boolean, at: string}>} routeResults  the app's last try of each route it was sent (route-results)
+ * @property {string} routesSent             the route list last sent to it (JSON), so a settings change sends only what changed
  * @property {boolean} tls                    its link came in over TLS on the device port (DEVICES_LINK_TLS)
  * @property {Record<string, string>} client  its hello's client details (strings only), for list_devices
  * @property {Record<string, *>|null} info   its system info, when it answered
@@ -152,6 +156,7 @@ const CREATED = 201; // not-a-rule: HTTP status
 const BAD_REQUEST = 400; // not-a-rule: HTTP status
 const MINUTE_MS = 60_000; // not-a-rule: one minute, the unit of APP_ERRORS_TO_ACTIVITY_PER_MINUTE
 const ID_BYTES = 8; // not-a-rule: width of a transfer id
+const ROUTE_RESULTS_MAX = 16; // not-a-rule: a cap on one message's entries (a route list is a handful)
 const SHOWN_CHARS = 200; // not-a-rule: how much of a device's own text Activity shows
 const UNAVAILABLE = 503; // not-a-rule: HTTP status
 const FAILED = 500; // not-a-rule: HTTP status
@@ -552,6 +557,14 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
         session.channels.get(m.channel)?.gone(`the Studio MCP server on '${session.machine}' stopped${said}`);
         return;
       }
+      case 'route-results':
+        // How the app's last tries of its routes went (devices.routes): Devices marks each one in use, standing by or offline.
+        if (Array.isArray(m.results)) {
+          for (const r of m.results.slice(0, ROUTE_RESULTS_MAX)) {
+            if (r && typeof r.url === 'string' && /^wss?:\/\//.test(r.url)) session.routeResults.set(r.url.slice(0, SHOWN_CHARS), { ok: r.ok === true, at: new Date(now()).toISOString() });
+          }
+        }
+        return;
       case 'app-error':
         // APP_ERRORS_TO_ACTIVITY: the app on that machine hit an error; Activity shows it, at most APP_ERRORS_TO_ACTIVITY_PER_MINUTE a minute.
         appError(session.machine, m.text);
@@ -679,6 +692,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     const session = {
       machine, socket, connectedAt: now(), lastHeard: now(), address: from, info: null, pending: new Map(), channels: new Map(), closed: false, toldHubDriven: false,
       app, presence, client: details, route: ['lan', 'tailscale', 'manual'].includes(m.route) ? m.route : null, tls: overTls.has(socket),
+      routeUrl: typeof m.routeUrl === 'string' && /^wss?:\/\//.test(m.routeUrl) ? m.routeUrl.slice(0, SHOWN_CHARS) : null, routeResults: new Map(), routesSent: '',
     };
     if (session.app.agentMcp) agentAt.set(machine, session.app.agentMcp);
     if (from) lastFrom.set(machine, from);
@@ -719,13 +733,27 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   const welcome = (session) => {
     // A machine paired by code gets the hub certificate's pin (encrypted LAN sync, ROJO_LINKS_LAN_ENCRYPTED); presence links don't sync.
     const pin = session.presence ? null : hubPin();
-    return { type: 'welcome', protocol: DEVICES_PROTOCOL_VERSION, hub, machine: session.machine, heartbeatMs, routes: routes(), ...ports(), agents: !session.presence && Boolean(agents), ...(session.presence ? { presence: true } : {}), ...(pin ? { hubCert: { sha256: pin, ...(tlsServed ? { tls: true } : {}) } } : {}) };
+    const list = routesFor(session.machine);
+    session.routesSent = JSON.stringify(list);
+    return { type: 'welcome', protocol: DEVICES_PROTOCOL_VERSION, hub, machine: session.machine, heartbeatMs, routes: list, ordered: true, ...ports(), agents: !session.presence && Boolean(agents), ...(session.presence ? { presence: true } : {}), ...(pin ? { hubCert: { sha256: pin, ...(tlsServed ? { tls: true } : {}) } } : {}) };
   };
 
-  /** Tells every connected app the routes changed: {type:'routes'}. */
-  function pushRoutes() {
-    for (const session of sessions.values()) trySend(session, { type: 'routes', routes: routes(), ...ports() });
+  /**
+   * Tells each connected app its routes ({type:'routes'}, in its own order: devices.routes). force: also when its list
+   * is the same (a new device port goes with every message). @param {{force?: boolean}} [o]
+   */
+  function pushRoutes({ force = true } = {}) {
+    for (const session of sessions.values()) {
+      const list = routesFor(session.machine);
+      const json = JSON.stringify(list);
+      if (!force && json === session.routesSent) continue;
+      session.routesSent = json;
+      trySend(session, { type: 'routes', routes: list, ordered: true, ...ports() });
+    }
   }
+
+  /** A settings change: each app whose route list changed (devices.routes) gets its new one. */
+  function routesChanged() { pushRoutes({ force: false }); }
 
   /**
    * A socket past the upgrade: waits for its hello, then carries messages.
@@ -1124,6 +1152,56 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   }
 
   /**
+   * One machine's routes in its own order (devices.routes): the LAN and the tailnet as the hub finds them (routes()),
+   * and each address added by hand, on the device port unless it names one. A route the hub can't find now (no
+   * tailnet) is left out; an entry the setting can't read is skipped. @param {string} machine @returns {{kind: string, url: string}[]}
+   */
+  function routesFor(machine) {
+    const found = routes();
+    const out = entriesOf(machine).flatMap((e) => entryUrls(e, found));
+    return out.filter((r, i) => out.findIndex((x) => x.url === r.url) === i);
+  }
+
+  /** A machine's route list entries (devices.routes), the ones the setting can read. @param {string} machine */
+  function entriesOf(machine) {
+    const set = rules.get('devices.routes', { machine });
+    const list = Array.isArray(set) ? set : [...DEVICES_ROUTE_FOUND];
+    return list.map((item) => routeEntryOf(item)).filter((e) => e !== null).map((e) => /** @type {NonNullable<ReturnType<typeof routeEntryOf>>} */ (e));
+  }
+
+  /**
+   * What one entry dials now: the hub's own LAN or tailnet routes for 'lan' and 'tailscale' (none when it has no such
+   * route), or an address added by hand on the device port unless it names one (and on the next port too while it moves).
+   * @param {NonNullable<ReturnType<typeof routeEntryOf>>} e @param {{kind: string, url: string}[]} found routes()
+   */
+  function entryUrls(e, found) {
+    if (e.kind !== 'manual') return found.filter((r) => r.kind === e.kind);
+    const scheme = e.secure ? 'wss' : 'ws';
+    const port = e.port ?? listening.port;
+    if (!port) return [];
+    const next = movingTo();
+    return [{ kind: 'manual', url: `${scheme}://${e.host}:${port}${DEVICES_LINK_PATH}` }, ...(next && !e.port ? [{ kind: 'manual', url: `${scheme}://${e.host}:${next}${DEVICES_LINK_PATH}` }] : [])];
+  }
+
+  /**
+   * One machine's route list as Settings and Devices show it, in its order: each entry with the URL it dials now
+   * (null: the hub finds no such route now), whether the hub found it or it was added by hand, and its state from the
+   * app ('inUse': the link is on it; 'standby': it answered; 'offline': its last try failed; 'unknown': not tried, or
+   * the app is away). @param {string} machine
+   */
+  function routeList(machine) {
+    const s = sessions.get(machine);
+    const found = routes();
+    return entriesOf(machine).map((entry) => {
+      const urls = entryUrls(entry, found).map((r) => r.url);
+      const inUse = Boolean(s && !s.presence && s.routeUrl && urls.includes(s.routeUrl));
+      const tried = urls.map((u) => s?.routeResults.get(u)).filter(Boolean);
+      const state = inUse ? 'inUse' : tried.some((t) => t?.ok) ? 'standby' : tried.length ? 'offline' : 'unknown';
+      return { id: entry.id, kind: entry.kind, url: urls[0] ?? null, found: entry.kind === 'manual' ? 'hand' : 'auto', state };
+    });
+  }
+
+  /**
    * The devices.port rule changed: every connected app is told the port the hub takes at its next start (or that it
    * stays), so it finds the hub there after the restart.
    */
@@ -1179,7 +1257,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     const s = sessions.get(machine);
     if (!s) return { connected: false, lastGone: lastGone.get(machine) ?? null };
     return {
-      connected: true, presence: s.presence, route: s.route, tls: s.tls, connectedAt: new Date(s.connectedAt).toISOString(), lastHeardAt: new Date(s.lastHeard).toISOString(),
+      connected: true, presence: s.presence, route: s.route, routeUrl: s.routeUrl, tls: s.tls, connectedAt: new Date(s.connectedAt).toISOString(), lastHeardAt: new Date(s.lastHeard).toISOString(),
       client: { ...s.client }, app: s.app.version, hostname: s.app.hostname, os: s.app.os, capabilities: [...s.app.capabilities], info: s.info, pinned: s.app.pinned,
     };
   }
@@ -1207,7 +1285,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   }
 
   return {
-    listen, setLan, portChanged, close, transport, placeHost, call, drop, status, routes, hubUrl, describe, offers,
+    listen, setLan, portChanged, routesChanged, routeList, close, transport, placeHost, call, drop, status, routes, hubUrl, describe, offers,
     /** The hub's name and version, as its welcome gives them. */
     hub: { ...hub },
     /** This PC's LAN address for the device port (lanAt), for list_devices. */
