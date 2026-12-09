@@ -15,7 +15,7 @@ import { Router } from '../src/core/router.js';
 import { createFeature } from '../src/features/studios/index.js';
 import { windowProblems } from '../src/features/deviceHealth/index.js';
 import { HEALTH_QUARANTINE_RECHECK_MS, HEALTH_STUDIO_DISCONNECT_PATTERNS } from '../src/constants/health.js';
-import { MOCK, mockMachine, startGateway, textOf } from './helpers.mjs';
+import { appMachine, mockMachine, startGateway, textOf, waitFor } from './helpers.mjs';
 import { DEVICES_LIST_STATE_NOTES } from '../src/constants/devices.js';
 import { fill } from '../src/core/text.js';
 
@@ -172,24 +172,27 @@ test("HEALTH_STATUS_COPY_NOT_ANSWERING_QUIET: a test copy that stops answering i
   assert.deepEqual([own.word, own.tone], ['Not answering', 'crit']);
 });
 
-test("DEVICES_LIST_STATE_NOTES: list_devices never reads as a machine being down when only its app isn't paired (home, 2026-12-07)", async (t) => {
-  const ssh = (/** @type {string} */ id) => mockMachine(id, {}, { transport: { kind: 'ssh', command: process.execPath, args: [MOCK], env: { MOCK_NAME: id } } });
-  const m = await startGateway([mockMachine('win'), ssh('home'), ssh('edu')]);
+test("DEVICES_LIST_STATE_NOTES: list_devices notes a machine whose Studio link is not up, and a machine whose app was never paired reads not_paired (home, 2026-12-07)", async (t) => {
+  // 'lap' is listed but its app never paired, so nothing reaches its Studio.
+  const lap = { id: 'lap', label: 'lap', enabled: true, os: /** @type {const} */ ('windows'), transport: { kind: /** @type {const} */ ('device'), command: '', args: [], env: {} } };
+  const m = await startGateway([mockMachine('win'), appMachine('home'), appMachine('edu'), lap], { waitConnected: false });
   t.after(() => m.close());
+  await waitFor(() => ['win', 'home', 'edu'].every((id) => m.gw.backends.get(id)?.state === 'connected'), 20000, 'machines to connect');
   const edu = m.gw.backends.get('edu');
   await edu.stop();
   edu.halted = true;
   const body = JSON.parse(textOf(await m.call('list_devices', {})));
   const by = (/** @type {string} */ id) => body.devices.find((/** @type {*} */ d) => d.name === id);
-  assert.deepEqual([by('home').state, by('home').studio, by('home').note], ['not_paired', 'connected', DEVICES_LIST_STATE_NOTES.notPaired]);
-  assert.deepEqual([by('edu').studio, by('edu').note], ['down', fill(DEVICES_LIST_STATE_NOTES.studioDown, { studio: 'down' })]);
-  assert.deepEqual([by('win').state, by('win').studio, by('win').note], ['connected', 'connected', undefined]);
-  assert.deepEqual([body.connected, body.appsConnected, body.total], [2, 1, 3], 'connected: machines whose Studio works (win, home)');
+  const down = fill(DEVICES_LIST_STATE_NOTES.studioDown, { studio: 'down' });
+  assert.deepEqual(['win', 'home'].map((id) => [by(id).state, by(id).studio, by(id).note ?? null]), [['connected', 'connected', null], ['connected', 'connected', null]]);
+  assert.deepEqual([by('edu').state, by('edu').studio, by('edu').note], ['connected', 'down', down], 'its app is up, its Studio link is not');
+  assert.deepEqual([by('lap').state, by('lap').studio, by('lap').note], ['not_paired', 'down', down]);
+  assert.deepEqual([body.connected, body.appsConnected, body.total], [2, 3, 4], 'connected: machines whose Studio works (win, home)');
   assert.equal(JSON.stringify(body).includes('not_installed'), false);
-  // machine_screenshot names the app, not the machine, as what is missing.
-  const shot = await m.call('machine_screenshot', { machine: 'home' });
+  // machine_screenshot names the app as what is missing.
+  const shot = await m.call('machine_screenshot', { machine: 'lap' });
   assert.equal(shot.isError, true);
-  assert.match(textOf(shot), /'home' has no Roblox Agent Gateway app connected \(its Studio may still be reached over SSH/);
+  assert.match(textOf(shot), /'lap' has no Roblox Agent Gateway app connected \(list_devices says why\)/);
 });
 
 test("HEALTH_END_CALLS_ON_STUDIO_DISCONNECT: a call to a Studio that disconnects ends at once with \"disconnected\", not a 35 s timeout (edu:0c7d1c21, 2026-12-07)", async (t) => {

@@ -8,7 +8,7 @@ export const SETTINGS_JUMP = [
   { id: 'general', title: 'General', words: 'hub machine gateway change hub' },
   { id: 'agents', title: 'Agents', words: 'release check reports folder model files insert_instance' },
   { id: 'uploads', title: 'Uploads & screening', words: 'screening engine model fallback effort lock uploads approval goes up on its own waits for you' },
-  { id: 'rojo', title: 'Rojo', words: 'rojo links ssh tunnel tailscale lan this pc' },
+  { id: 'rojo', title: 'Rojo', words: 'rojo links app tunnel tailscale lan this pc' },
   { id: 'network', title: 'Network', words: 'port lan tailscale tailnet devices connect' },
   { id: 'storage', title: 'Storage', words: 'recordings videos images keep days' },
   { id: 'updates', title: 'Updates', words: 'app updates releases repository github' },

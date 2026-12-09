@@ -1,7 +1,8 @@
 // TEST_COPIES_ROJO_SYNC: a test copy's one-time Rojo sync as it opens (src/features/rojo/sync.js copySync). The copy is
 // a guest beside the project's holder (src/core/rojoLease.js addGuest): the lease is never taken, moved or freed, the
-// holder's window is never asked anything, the SSH tunnel and its secret check let the copy's machine in only while it
-// syncs, and the copy's plugin reports never claim the lease. ssh, Rojo, the plugin and Studio are fakes.
+// holder's window is never asked anything, the tunnel over the copy machine's app and its secret check let the copy's
+// machine in only while it syncs, and the copy's plugin reports never claim the lease. The device link's tunnels, Rojo,
+// the plugin and Studio are fakes.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRojoWorld } from '../src/features/rojo/fakes.js';
@@ -10,8 +11,8 @@ import { RojoLeases } from '../src/core/rojoLease.js';
 
 const PLACE = 555;
 
-/** Hollow Game on the hub, held by a Studio on 'agent'; a fresh test copy (PlaceId 0) on 'home'. Both reached over SSH. */
-async function world({ links = ['thisPC', 'sshTunnel'], holder = true } = {}) {
+/** Hollow Game on the hub, held by a Studio on 'agent'; a fresh test copy (PlaceId 0) on 'home'. Both reached through their app. */
+async function world({ links = ['thisPC', 'appTunnel'], holder = true } = {}) {
   const w = await createRojoWorld({
     machines: [{ id: 'win' }, { id: 'agent', remote: true }, { id: 'home', remote: true }],
     // Only 'agent' may sync on its own; 'home' (a playtest machine) is never asked: a copy's sync is the gateway's own.
@@ -33,7 +34,7 @@ async function world({ links = ['thisPC', 'sshTunnel'], holder = true } = {}) {
   return { ...w, harbor, copySync, scriptsOf, settle };
 }
 
-test('a copy syncs once over its own SSH tunnel beside the holder, with its source place; the lease and the holder are never touched', async () => {
+test("a copy syncs once over its own tunnel through its machine's app beside the holder, with its source place; the lease and the holder are never touched", async () => {
   const w = await world();
   const holderBefore = w.feature.leases.holderOf(w.harbor.id);
   const agentScripts = w.scriptsOf('agent:mac').length;
@@ -46,8 +47,9 @@ test('a copy syncs once over its own SSH tunnel beside the holder, with its sour
   // While it syncs: a guest beside the holder, its own tunnel to 'home', and the secret check lets 'home' in.
   const entry = w.feature.leases.list().find((e) => e.project === w.harbor.id);
   assert.equal(entry.holder.studioId, 'agent:mac');
-  assert.deepEqual(entry.also.map((g) => ({ studioId: g.studioId, guest: g.guest, link: g.link })), [{ studioId: 'home:copy', guest: true, link: 'sshTunnel' }]);
-  assert.ok(w.ssh.live().some((f) => f.startsWith(`127.0.0.1:${w.harbor.port}:`)) && w.ssh.runs.some((r) => r.args.includes('alex@home') && !r.killed), 'a tunnel to home for the project');
+  assert.deepEqual(entry.also.map((g) => ({ studioId: g.studioId, guest: g.guest, link: g.link })), [{ studioId: 'home:copy', guest: true, link: 'appTunnel' }]);
+  const homeTunnel = () => w.tunnels.made.find((t) => t.machine === 'home' && t.remotePort === w.harbor.port && !t.stopped);
+  assert.ok(homeTunnel(), 'a tunnel to home for the project');
   const check = w.relays.guards().find((g) => g.o.targetPort === w.harbor.port)?.o.check;
   const secrets = { home: await w.feature.pluginSecrets.issue('home'), win: await w.feature.pluginSecrets.issue('win') };
   assert.deepEqual(await check(secrets.home), { ok: true });
@@ -56,7 +58,7 @@ test('a copy syncs once over its own SSH tunnel beside the holder, with its sour
   release();
   const out = await running;
   assert.equal(out.ok, true, JSON.stringify(out));
-  assert.equal(out.link, 'sshTunnel');
+  assert.equal(out.link, 'appTunnel');
   const [connect, disconnect] = w.scriptsOf('home:copy');
   assert.equal(connect.action, 'connect');
   assert.match(connect.code, new RegExp(`local copyOf = ${PLACE}\\n`), 'the copy\'s source place, for Rojo\'s place check');
@@ -68,9 +70,9 @@ test('a copy syncs once over its own SSH tunnel beside the holder, with its sour
   assert.deepEqual(w.feature.leases.holderOf(w.harbor.id), holderBefore);
   assert.equal(w.scriptsOf('agent:mac').length, agentScripts);
   await w.settle();
-  assert.ok(!w.ssh.runs.some((r) => r.args.includes('alex@home') && r.args.some((a) => String(a).endsWith(`:${w.harbor.port}`) || String(a).startsWith(`127.0.0.1:${w.harbor.port}:`)) && !r.killed), 'the project tunnel to home stopped');
+  assert.equal(homeTunnel(), undefined, 'the project tunnel to home stopped');
   assert.equal((await check(secrets.home)).status, 403);
-  assert.ok(w.activity.list().some((e) => e.kind === 'event' && /Hollow Game copy got a one-time sync of Hollow Game \(test copy, \d+ s, over sshTunnel\)/.test(e.message)));
+  assert.ok(w.activity.list().some((e) => e.kind === 'event' && /Hollow Game copy got a one-time sync of Hollow Game \(test copy, \d+ s, over appTunnel\)/.test(e.message)));
   assert.ok(!w.feature.leases.save().some((l) => l.studioId === 'home:copy'), 'a guest is never saved');
 });
 
@@ -105,10 +107,10 @@ test('a copy sync that fails is disconnected anyway, leaves no guest, and says w
   assert.deepEqual(w.feature.leases.list().find((e) => e.project === w.harbor.id).also, []);
   assert.equal(w.feature.leases.holderOf(w.harbor.id).studioId, 'agent:mac');
   const d = w.decisions().find((x) => x.constant === 'testCopies.TEST_COPIES_ROJO_SYNC');
-  assert.match(d.summary, /one-time sync of Hollow Game into Hollow Game copy did not finish, over sshTunnel: .*Timed out connecting/);
+  assert.match(d.summary, /one-time sync of Hollow Game into Hollow Game copy did not finish, over appTunnel: .*Timed out connecting/);
 });
 
-test('TEST_COPIES_ROJO_SYNC_LINKS: a copy no SSH tunnel reaches is not synced (nothing asked, no guest)', async () => {
+test('TEST_COPIES_ROJO_SYNC_LINKS: a copy no app tunnel reaches is not synced (nothing asked, no guest)', async () => {
   const w = await world({ links: ['thisPC'], holder: false });
   const out = await w.copySync();
   assert.equal(out.ok, false);
@@ -133,7 +135,7 @@ test('the Rojo feature syncs a copy of a served project by id, and skips one not
 test('lease guests: beside the holder, never a holder, never saved, gone when removed', () => {
   const leases = new RojoLeases({ rules: createRegistry() });
   leases.acquire('p', { id: 'win:a', machine: 'win' }, { now: 1 });
-  const g = leases.addGuest('p', { id: 'home:c', machine: 'home', label: 'copy' }, { now: 2, link: 'sshTunnel' });
+  const g = leases.addGuest('p', { id: 'home:c', machine: 'home', label: 'copy' }, { now: 2, link: 'appTunnel' });
   assert.equal(g.guest, true);
   assert.equal(leases.holderOf('p').studioId, 'win:a');
   assert.deepEqual(leases.list().map((e) => [e.holder?.studioId, e.also.map((x) => x.studioId)]), [['win:a', ['home:c']]]);

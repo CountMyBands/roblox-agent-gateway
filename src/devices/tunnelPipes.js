@@ -1,7 +1,7 @@
 // @ts-check
 // The TCP connections a tunnel over the device link carries, on either end of the link: the hub's
-// (machines/linkTunnel.js) and the app's (devices/tunnels.js). It does for the device link what `ssh -R` and
-// `ssh -L` do for an SSH link (docs/DEVICES.md, "Tunnels").
+// (machines/linkTunnel.js) and the app's (devices/tunnels.js). It carries a port on one end's loopback to the
+// other's, either way (docs/DEVICES.md, "Tunnels").
 //
 // Each connection has an id (conn): the end that accepted it names it ('a<n>' on the app, 'h<n>' on the hub), so the
 // two never collide. Its bytes cross both ways as {type:'tunnel-data', conn, data: base64}, in pieces of at most

@@ -46,14 +46,14 @@ export function mount(ctx) {
 
   const open = (/** @type {string} */ id) => ctx.navigate(`#/settings/machine/${encodeURIComponent(id)}`);
 
-  // For: a new machine, or a machine already reached over SSH whose app joins it under its own name and settings
-  // (DEVICES_PAIR_ATTACH_TO_SSH). #/add-machine/code/<machine> picks one.
+  // For: a new machine, or a machine already listed whose app joins it under its own name and settings
+  // (DEVICES_PAIR_FOR_MACHINE): its app lost its pairing, or it was moved to its app's link. #/add-machine/code/<machine> picks one.
   let attach = ctx.rest?.[1] ? decodeURIComponent(ctx.rest[1]) : '';
   /** @type {{id: string, label: string}[]} */
-  let sshMachines = [];
+  let listedMachines = [];
   if (hub) {
     get('/devices-map').then((m) => {
-      sshMachines = (m?.machines ?? []).filter((x) => x?.reach?.kind === 'ssh').map((x) => ({ id: String(x.id), label: String(x.label || x.id) }));
+      listedMachines = (m?.machines ?? []).filter((x) => x?.reach?.kind === 'device').map((x) => ({ id: String(x.id), label: String(x.label || x.id) }));
       if (alive) draw();
     }, () => {});
   }
@@ -118,13 +118,13 @@ export function mount(ctx) {
     const half = digits ? Math.ceil(digits.length / 2) : 3;
     const cell = (/** @type {string} */ d) => h('span', { class: `digit${digits ? ' on' : ''}`, 'aria-hidden': 'true' }, d);
     const shown = digits ?? ['–', '–', '–', '–', '–', '–'];
-    // Shown only while there is an SSH machine to pick; the list keeps a picked name it doesn't know yet, so the code is never for a hidden choice.
-    const forIds = sshMachines.map((m) => m.id);
-    const forRow = sshMachines.length || attach
+    // Shown only while there is a listed machine to pick; the list keeps a picked name it doesn't know yet, so the code is never for a hidden choice.
+    const forIds = listedMachines.map((m) => m.id);
+    const forRow = listedMachines.length || attach
       ? h('label', { class: 'addm-for' }, 'For',
         h('select', { class: 'field', 'aria-label': 'Pair the app for', onchange: (/** @type {*} */ e) => pickFor(e.target.value) },
           h('option', { value: '', selected: !attach }, 'New machine'),
-          sshMachines.map((m) => h('option', { value: m.id, selected: m.id === attach }, m.label)),
+          listedMachines.map((m) => h('option', { value: m.id, selected: m.id === attach }, m.label)),
           attach && !forIds.includes(attach) ? h('option', { value: attach, selected: true }, attach) : null))
       : null;
     return [

@@ -7,8 +7,8 @@
 //             there; so does a connected machine that has no copy of this
 //             build at all (no install record, no report of it: after the
 //             cut-over every machine still has Rojo Multiplex, which never
-//             reports). Both go through installPlugin (this PC, a Mac or Windows machine
-//             over SSH, a machine paired by code). At most once per machine and
+//             reports). Both go through installPlugin (this PC, or a machine
+//             paired by code). At most once per machine and
 //             build, kept in ROJO_GATEWAY_PLUGIN_UPDATES_FILE across restarts,
 //             so an install Studio never loads can't loop. Not while the
 //             gateway only watches (router.mode). Each install is a Decision.

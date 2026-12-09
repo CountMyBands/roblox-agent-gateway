@@ -3,20 +3,16 @@
 // §5.5), and the machinery each link needs:
 //
 //   thisPC     a Studio on the host itself: nothing to do.
-//   sshTunnel  an `ssh -N -R` forward of the project's port over the
-//              machine's own SSH link (tunnel.js), so the plugin there
-//              connects to localhost:<port> as on the hub; the server stays
-//              on loopback. The forward reaches Rojo only through a relay on
-//              this PC's loopback that checks the holder's plugin secret
-//              (ROJO_TUNNEL_SECRET_CHECK), so no other program on that
-//              machine can read or change the project through it. For a project hosted on another machine the
-//              forward runs the other way (`ssh -N -L` over the host's link),
+//   appTunnel  a tunnel of the project's port through the machine's app
+//              (tunnel.js, machines/linkTunnel.js: its hello's tunnel.listen
+//              and tunnel.connect), on whichever route its device link is on,
+//              so the plugin there connects to localhost:<port> as on the hub;
+//              the server stays on loopback. The tunnel reaches Rojo only
+//              through a relay on this PC's loopback that checks the holder's
+//              plugin secret (ROJO_TUNNEL_SECRET_CHECK), so no other program on
+//              that machine can read or change the project through it. For a
+//              project hosted on another machine the tunnel runs the other way,
 //              to a Studio on the hub only (ROJO_REMOTE_HOST_LINKS).
-//              A machine paired by code whose app offers tunnels (its hello's
-//              tunnel.listen and tunnel.connect) gets the same tunnels over its
-//              app's device link instead of ssh (tunnel.js createAppTunnel,
-//              machines/linkTunnel.js), on whichever route that link is on; the
-//              link keeps its name, sshTunnel, in rojo.links.allowed.
 //   tailscale  Rojo stays on loopback; the gateway's relay (relay.js) listens
 //              on this PC's tailnet address, on the project's port, and the
 //              plugin is pointed at it (the project list's `host`). WireGuard
@@ -28,8 +24,7 @@
 //              project's port (devices/rojoForward.js, `rojo.forwards` over
 //              the device link) and carries each connection to the relay over
 //              TLS pinned to the certificate, so the plugin there is pointed at
-//              localhost. A machine reached over SSH is refused (its SSH tunnel
-//              is the encrypted way).
+//              localhost.
 //              Both relays let in only the plugin secret of the machine whose
 //              window holds the lease (ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY),
 //              so nobody else on the network can read the source tree.
@@ -38,14 +33,14 @@
 // ROJO_LINKS_PREFERENCE order). The gateway's plugin reads its project list
 // only at its own localhost:ROJO_MANAGER_PORT, so that port is forwarded to
 // this PC's plugin API (ROJO_LINKS_FORWARD_MANAGER_PORT) on every machine a
-// tunnel reaches (over SSH or its app's link) whose Studios may sync, on their
+// tunnel reaches (through its app) whose Studios may sync, on their
 // own or only as picked on the dashboard, so the plugin can always ask.
 //
 // The leases (core/rojoLease.js) say what is needed: reconcile() starts the
 // tunnels and relays and sets the addresses the current leases need, and
 // stops the rest, so a tunnel or relay goes when no lease needs it.
 import { chooseLink, mayPickSync } from '../../core/rojoAccess.js';
-import { createAppTunnel, createTunnel } from './tunnel.js';
+import { createAppTunnel } from './tunnel.js';
 import { createRelay } from './relay.js';
 import {
   ROJO_LINKS_FORWARD_MANAGER_PORT, ROJO_LINKS_LAN_ENCRYPTED, ROJO_LINKS_PREFERENCE, ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY, ROJO_MANAGER_PORT,
@@ -56,8 +51,6 @@ import { errorText } from '../../core/text.js';
 const UNAUTHORIZED = 401; // not-a-rule: HTTP status
 const FORBIDDEN = 403; // not-a-rule: HTTP status
 
-const SSH = /(^|[\\/])ssh(\.exe)?$/i;
-const MIN_SSH_ARGS = 2; // not-a-rule: a destination plus the remote command
 const SECOND = 1000;
 
 /**
@@ -69,7 +62,7 @@ const SECOND = 1000;
  * @typedef {import('./adapters.js').HubAddresses} HubAddresses
  * @typedef {{link: RojoLink, address?: string}} Choice
  * @typedef {object} TunnelSpec
- * @property {string} machine      whose SSH link (or app's device link) carries it (the Studio's machine for R, the project's host for L)
+ * @property {string} machine      whose app's device link carries it (the Studio's machine for R, the project's host for L)
  * @property {string} holder       the machine whose Studio needs it
  * @property {'R'|'L'} direction   R: the machine reaches this PC; L: this PC reaches the machine
  * @property {number} port         on this PC
@@ -83,7 +76,7 @@ const SECOND = 1000;
  * @param {{
  *   rules: import('../../rules/registry.js').Registry, activity: import('../../core/activity.js').Activity,
  *   router: {backends: Map<string, *>, hub?: () => string|null, enabled?: () => {id: string}[]}, projects: Projects, now: () => number, sleep: (ms: number) => Promise<void>,
- *   managerPort: number|null, spawn?: import('./tunnel.js').Spawn, addresses: () => HubAddresses,
+ *   managerPort: number|null, addresses: () => HubAddresses,
  *   machineOf?: (secret: unknown) => Promise<string|null>, holderOf?: (project: string) => string|null, guestsOf?: (project: string) => string[],
  *   relay?: (o: import('./relay.js').RelayOptions) => import('./relay.js').Relay,
  *   devices?: {call: (machine: string, method: string, params?: *) => Promise<*>, describe?: (machine: string) => {connected: boolean, connectedAt?: string},
@@ -96,14 +89,14 @@ const SECOND = 1000;
  *   machine paired by code which ports to carry (rojo.forwards), and its tunnels when its app offers them (canTunnel,
  *   tunnel); hubCert: the certificate the LAN relay serves
  */
-export function createLinks({ rules, activity, router, projects, now, sleep, managerPort, spawn, addresses, machineOf, holderOf, guestsOf = () => [], relay = createRelay, devices = null, hubCert = null }) {
+export function createLinks({ rules, activity, router, projects, now, sleep, managerPort, addresses, machineOf, holderOf, guestsOf = () => [], relay = createRelay, devices = null, hubCert = null }) {
   /** @type {Map<string, {key: string, tunnel: Tunnel, spec: TunnelSpec}>} machine|remotePort → the tunnel */
   const tunnels = new Map();
   /** @type {Map<string, {key: string, relay: import('./relay.js').Relay, ready: Promise<{error?: string}>, refused: Set<string>}>} project → its relay */
   const relays = new Map();
   /** @type {Map<string, {key: string, session: string, done: Promise<{error?: string}>}>} machine paired by code → the LAN forwards last sent to its app */
   const forwards = new Map();
-  /** @type {Map<string, {key: string, relay: import('./relay.js').Relay, ready: Promise<{error?: string}>, refused: Set<string>}>} project → the loopback relay its SSH tunnels point at (ROJO_TUNNEL_SECRET_CHECK) */
+  /** @type {Map<string, {key: string, relay: import('./relay.js').Relay, ready: Promise<{error?: string}>, refused: Set<string>}>} project → the loopback relay its tunnels point at (ROJO_TUNNEL_SECRET_CHECK) */
   const guards = new Map();
   /** The leases last reconciled: a guard that comes up starts its tunnel with them. @type {Entry[]} */
   let lastEntries = [];
@@ -125,7 +118,7 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
   };
 
   /**
-   * The relay for a project's Tailscale or LAN lease, or (link sshTunnel) the loopback one its SSH tunnels point at.
+   * The relay for a project's Tailscale or LAN lease, or (link appTunnel) the loopback one its tunnels point at.
    * @param {Project} p @param {string} address @param {string} link @param {number} [port] where it listens (0: any free port)
    */
   function startRelay(p, address, link, port = p.port) {
@@ -142,15 +135,15 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
         refused.add(kind);
         activity.decide({
           constant: 'rojo.ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY', action: 'refuse',
-          summary: `Refused a ${websocket ? 'WebSocket' : 'request'} to ${p.name} on ${link === 'sshTunnel' ? 'its SSH tunnel' : `${address}:${p.port}`} (${link}): ${why}`,
+          summary: `Refused a ${websocket ? 'WebSocket' : 'request'} to ${p.name} on ${link === 'appTunnel' ? 'its tunnel' : `${address}:${p.port}`} (${link}): ${why}`,
           detail: { project: p.id, link, status, request: `${method} ${path}` },
         });
       },
     });
     const ready = r.start();
     void ready.then((out) => {
-      if (link === 'sshTunnel') {
-        activity.event({ type: 'rojo', message: out.error ? `could not open ${p.name}'s secret check for its SSH tunnel: ${out.error}` : `${p.name}'s SSH tunnel reaches Rojo only through the gateway's secret check (127.0.0.1:${r.address()?.port}), for the machine syncing it only` });
+      if (link === 'appTunnel') {
+        activity.event({ type: 'rojo', message: out.error ? `could not open ${p.name}'s secret check for its tunnel: ${out.error}` : `${p.name}'s tunnel reaches Rojo only through the gateway's secret check (127.0.0.1:${r.address()?.port}), for the machine syncing it only` });
         return;
       }
       activity.event({ type: 'rojo', message: out.error ? `could not open ${p.name}'s ${link} relay: ${out.error}` : `${p.name} offered on ${address}:${p.port} (${link}${link === 'lan' && ROJO_LINKS_LAN_ENCRYPTED ? ', encrypted' : ''}) through the gateway's relay, to the machine syncing it only` });
@@ -158,26 +151,15 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
     return { relay: r, ready, refused };
   }
 
-  /** The machine's ssh transport, when it is reached over SSH. @param {string} machine */
-  function sshOf(machine) {
-    const b = router.backends.get(machine);
-    const transport = b?.machine?.transport;
-    const args = transport?.args ?? [];
-    return b?.remote && SSH.test(String(transport?.command ?? '')) && args.length >= MIN_SSH_ARGS ? transport : null;
-  }
-
-  /** Whether a machine is paired by code (its gateway app carries the encrypted LAN sync). @param {string} machine */
+  /** Whether a machine is paired by code (its gateway app carries tunnels and the encrypted LAN sync). @param {string} machine */
   const pairedByCode = (machine) => router.backends.get(machine)?.machine?.transport?.kind === 'device';
 
   /**
-   * Whether a tunnel to this machine rides its app's device link: a machine paired by code (never one reached over
-   * SSH, which keeps its ssh tunnel) whose app offers tunnels. An older app does not: no tunnel, as before.
+   * Whether a tunnel (link appTunnel) can reach this machine: it is paired by code and its app offers tunnels. An
+   * older app does not: no tunnel.
    * @param {string} machine
    */
-  const viaApp = (machine) => !sshOf(machine) && pairedByCode(machine) && typeof devices?.tunnel === 'function' && devices.canTunnel?.(machine) === true;
-
-  /** Whether a tunnel (link sshTunnel) can reach this machine: over its SSH link, or through its paired app. @param {string} machine */
-  const canTunnel = (machine) => Boolean(sshOf(machine)) || viaApp(machine);
+  const canTunnel = (machine) => pairedByCode(machine) && typeof devices?.tunnel === 'function' && devices.canTunnel?.(machine) === true;
 
   /** @returns {HubAddresses} */
   function hub() {
@@ -187,31 +169,31 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
   /**
    * The link a project hosted on `host` reaches a Studio on `machine` over,
    * or why none can. A project hosted on another machine reaches only the hub,
-   * over an SSH tunnel on the host's link (ROJO_REMOTE_HOST_LINKS).
+   * through a tunnel over the host's app (ROJO_REMOTE_HOST_LINKS).
    * @param {Project} project @param {string} host @param {string} machine
    * @returns {{link: import('../../core/rojoAccess.js').RojoLink, address?: string, refusal?: undefined}|{refusal: import('../../rules/decision.js').DecisionInit, link?: undefined}}
    */
   function choose(project, host, machine) {
     const hubId = router.hub?.() ?? null;
     if (host !== machine && hubId && host !== hubId) {
-      // From another host: only a tunnel (over SSH or the host's app), only to the hub.
-      const reach = { ssh: machine === hubId && canTunnel(host), tailscale: null, lan: null };
+      // From another host: only a tunnel through the host's app, only to the hub.
+      const reach = { tunnel: machine === hubId && canTunnel(host), tailscale: null, lan: null };
       const out = chooseLink({ rules, host, machine, project: project.name, reach, order: ROJO_LINKS_PREFERENCE.filter((l) => ROJO_REMOTE_HOST_LINKS.includes(l)) });
       if (!out.refusal || out.refusal.rule) return out;
-      const why = machine !== hubId ? `'${machine}' is not the hub '${hubId}'` : `'${host}' is not reached over SSH or through an app that carries tunnels`;
+      const why = machine !== hubId ? `'${machine}' is not the hub '${hubId}'` : `'${host}' runs no app that carries tunnels`;
       return {
         refusal: {
           constant: 'rojo.ROJO_REMOTE_HOST_LINKS', action: 'refuse', machine,
-          summary: `Refused Rojo sync of '${project.name}' from '${host}' to '${machine}': a project hosted on '${host}' reaches only '${host}' and the hub '${hubId}' over an SSH tunnel (${why})`,
+          summary: `Refused Rojo sync of '${project.name}' from '${host}' to '${machine}': a project hosted on '${host}' reaches only '${host}' and the hub '${hubId}' through a tunnel over the host's app (${why})`,
           detail: { machine, host, hub: hubId, project: project.name, why },
         },
       };
     }
     const a = hub();
-    const out = chooseLink({ rules, host, machine, project: project.name, reach: { ssh: canTunnel(machine), tailscale: a.tailscale, lan: a.lan }, order: ROJO_LINKS_PREFERENCE });
+    const out = chooseLink({ rules, host, machine, project: project.name, reach: { tunnel: canTunnel(machine), tailscale: a.tailscale, lan: a.lan }, order: ROJO_LINKS_PREFERENCE });
     // The LAN is encrypted by the gateway app on a machine paired by code; anything else would be plain HTTP, so it is refused.
     if (out.link === 'lan' && ROJO_LINKS_LAN_ENCRYPTED && !pairedByCode(machine)) {
-      const why = sshOf(machine) ? `'${machine}' is reached over SSH, whose tunnel is the encrypted way there` : `'${machine}' runs no gateway app to carry it`;
+      const why = `'${machine}' runs no gateway app to carry it`;
       return {
         refusal: {
           constant: 'rojo.ROJO_LINKS_LAN_ENCRYPTED', action: 'refuse', machine,
@@ -227,10 +209,10 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
   const keyOf = (machine, direction, remotePort) => `${machine}|${direction}|${remotePort}`;
 
   /**
-   * The tunnels the leases need: the project's port for each sshTunnel lease
+   * The tunnels the leases need: the project's port for each appTunnel lease
    * (from this PC to the Studio's machine, or from a remote host to this PC),
-   * and the plugin API's port for every sync on an SSH machine, also for
-   * every SSH machine that may sync while the gateway's plugin is on. A test
+   * and the plugin API's port for every sync on a machine a tunnel reaches, also for
+   * every such machine that may sync while the gateway's plugin is on. A test
    * copy's one-time sync (the entry's `also`, TEST_COPIES_ROJO_SYNC) needs the same.
    * @param {Entry[]} entries @returns {Map<string, TunnelSpec>}
    */
@@ -247,7 +229,7 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
       if (!holder) continue;
       const p = projects.find(id).project;
       const host = p ? projects.hostOf(p) : hubId;
-      if (holder.link === 'sshTunnel' && p) {
+      if (holder.link === 'appTunnel' && p) {
         const what = `${p.name}'s port ${p.port}`;
         if (host === hubId || !host) {
           // The forward points at the project's secret check (ROJO_TUNNEL_SECRET_CHECK), never at Rojo itself.
@@ -264,28 +246,23 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
 
   /** @param {TunnelSpec} spec */
   function startTunnel(spec) {
-    const transport = /** @type {*} */ (sshOf(spec.machine));
-    const common = {
-      name: spec.machine, what: spec.what, port: spec.port, remotePort: spec.remotePort, direction: spec.direction,
+    const tunnel = createAppTunnel({
+      devices: /** @type {*} */ (devices), name: spec.machine, what: spec.what, port: spec.port, remotePort: spec.remotePort, direction: spec.direction,
       log: (/** @type {string} */ message) => activity.event({ type: 'rojo', machine: spec.machine, message }),
       onRetry: (/** @type {{delayMs: number, error: string|null}} */ { delayMs, error }) => activity.decide({
         constant: 'rojo.ROJO_TUNNEL_RETRY_MIN_MS', action: 'retry', machine: spec.machine,
         summary: `Retrying the Rojo tunnel for ${spec.what} to '${spec.machine}' in ${Math.round(delayMs / SECOND)} s${error ? ` (${error})` : ''}`,
         detail: { delayMs, error, port: spec.port, remotePort: spec.remotePort },
       }),
-    };
-    // A machine paired by code: the same tunnel over its app's device link (no ssh).
-    const tunnel = transport ? createTunnel({ ...common, command: transport.command, args: transport.args ?? [], env: { ...process.env, ...(transport.env ?? {}) }, now, ...(spawn ? { spawn } : {}) })
-      : createAppTunnel({ ...common, devices: /** @type {*} */ (devices) });
+    });
     tunnel.start();
-    activity.event({ type: 'rojo', machine: spec.machine, message: `Rojo tunnel for ${spec.what} to '${spec.machine}' started${transport ? '' : " (over its app's link)"}` });
+    activity.event({ type: 'rojo', machine: spec.machine, message: `Rojo tunnel for ${spec.what} to '${spec.machine}' started (over its app's link)` });
     return tunnel;
   }
 
   /** What identifies a tunnel's carrier and ports: a change restarts it. @param {TunnelSpec} spec */
   function tunnelId(spec) {
-    const transport = sshOf(spec.machine);
-    return JSON.stringify([transport ? transport.command : 'app', transport ? transport.args : null, spec.direction, spec.port, spec.remotePort]);
+    return JSON.stringify(['app', spec.direction, spec.port, spec.remotePort]);
   }
 
   /**
@@ -393,7 +370,7 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
       g = undefined;
     }
     if (!g) {
-      g = { key, ...startRelay(found.project, ROJO_SERVE_ADDRESS, 'sshTunnel', 0) };
+      g = { key, ...startRelay(found.project, ROJO_SERVE_ADDRESS, 'appTunnel', 0) };
       guards.set(id, g);
       const mine = g;
       pending.push(mine.ready.then((out) => (!out.error && !stopped && guards.get(id) === mine ? reconcile(lastEntries) : undefined)));
@@ -462,7 +439,7 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
 
   /**
    * Readies a link for a connect that already holds its lease: the serve
-   * address (Tailscale, LAN, back to loopback) and, over SSH, the tunnels,
+   * address (Tailscale, LAN, back to loopback) and, through an app, the tunnels,
    * waiting up to ROJO_TUNNEL_UP_WAIT_MS for them to come up.
    * @param {{project: Project, machine: string, choice: Choice, entries: Entry[]}} o
    * @returns {Promise<{error?: string}>}
@@ -488,16 +465,15 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
     const guard = guards.get(project.id);
     if (guard) {
       const out = await guard.ready;
-      if (out.error) return { error: `The gateway could not open ${project.name}'s secret check for its SSH tunnel: ${out.error}.` };
+      if (out.error) return { error: `The gateway could not open ${project.name}'s secret check for its tunnel: ${out.error}.` };
     }
     const deadline = now() + ROJO_TUNNEL_UP_WAIT_MS;
     for (;;) {
       const down = need.filter(([key]) => tunnels.get(key)?.tunnel.state() !== 'up');
       if (!down.length) return {};
       if (now() >= deadline) {
-        const ssh = down.some(([, s]) => sshOf(s.machine));
-        const why = down.map(([key, s]) => `${s.what}: ${tunnels.get(key)?.tunnel.error() ?? (sshOf(s.machine) ? 'ssh has not said it is up' : "the app has not said it listens")}`).join('; ');
-        return { error: `The ${ssh ? 'SSH tunnel' : "tunnel over the app's link"} ${machine === router.hub?.() ? `from '${projects.hostOf(project)}'` : `to '${machine}'`} is not up after ${Math.round(ROJO_TUNNEL_UP_WAIT_MS / SECOND)} s (${why}). It keeps retrying; try rojo_connect again shortly.` };
+        const why = down.map(([key, s]) => `${s.what}: ${tunnels.get(key)?.tunnel.error() ?? 'the app has not said it listens'}`).join('; ');
+        return { error: `The tunnel over the app's link ${machine === router.hub?.() ? `from '${projects.hostOf(project)}'` : `to '${machine}'`} is not up after ${Math.round(ROJO_TUNNEL_UP_WAIT_MS / SECOND)} s (${why}). It keeps retrying; try rojo_connect again shortly.` };
       }
       await sleep(ROJO_WAIT_RUNNING_POLL_MS);
     }
@@ -519,7 +495,7 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
     list: () => [...tunnels.values()].map(({ tunnel, spec }) => ({ machine: spec.machine, what: spec.what, ...tunnel.summary() })),
     /** Every Tailscale/LAN relay: project, where it listens, its state. */
     relays: () => [...relays].map(([project, { key, relay: r }]) => ({ project, at: key.replace('|', ':'), state: r.state(), secure: r.secure?.() ?? false })),
-    /** Every SSH tunnel's secret check (ROJO_TUNNEL_SECRET_CHECK): project, its loopback port, its state. */
+    /** Every tunnel's secret check (ROJO_TUNNEL_SECRET_CHECK): project, its loopback port, its state. */
     guards: () => [...guards].map(([project, { relay: r }]) => ({ project, port: r.address()?.port ?? null, state: r.state() })),
     /** The LAN forwards last sent to each machine paired by code. */
     forwards: () => [...forwards].map(([machine, { key }]) => ({ machine, forwards: key ? JSON.parse(key) : null })),

@@ -16,7 +16,7 @@ import { createFeature as createStatus } from '../src/features/status/index.js';
 import { claimsProcess, cleanPlaceName, isGenericPlaceName, parseProcessRole, playSessionLabel, resolveStudios } from '../src/features/studios/identity.js';
 import { parseMacProcesses } from '../src/machines/hosts/mac.js';
 import { parseWindowsProcesses } from '../src/machines/hosts/windows.js';
-import { MOCK, startGateway, tmpDir } from './helpers.mjs';
+import { MOCK, appMachine, startGateway, tmpDir } from './helpers.mjs';
 
 globalThis.location = /** @type {*} */ ({ hash: '', pathname: '/', search: '', origin: 'http://127.0.0.1:1', port: '1' });
 globalThis.sessionStorage = /** @type {*} */ ({ getItem: () => null, setItem: () => {} });
@@ -223,7 +223,7 @@ test('end-to-end: list_roblox_studios, gateway_status, /api/devices-map and /api
   };
   const g = await startGateway([
     { id: 'win', label: 'Windows PC', enabled: true, transport: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'win', MOCK_STUDIOS: '[]' } } },
-    { id: 'agent', label: "Alex's MacBook", enabled: true, transport: { kind: 'ssh', command: process.execPath, args: [MOCK, 'mac.tail.ts.net'], env: { MOCK_NAME: 'agent', MOCK_STUDIOS: JSON.stringify(macStudios), MOCK_PLACES: JSON.stringify(macPlaces) } } },
+    appMachine('agent', { MOCK_STUDIOS: JSON.stringify(macStudios), MOCK_PLACES: JSON.stringify(macPlaces) }, { label: "Alex's MacBook", placeHost: macHost }),
   ], {
     dataDir, mode: 'full',
     values: [{ rule: 'playtests.allowed', scope: 'machine', target: 'agent', value: true }, { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 4 }],
@@ -344,13 +344,13 @@ test('processOf force-refreshes a stale process cache when a newly listed Studio
   assert.ok(statusFeat.status.forAgents().machines.length === 1);
 });
 
-test("STUDIO_CLOSE_MATCH_BY_LOG: the window panel finds a Windows PC's Studio over SSH (no titles, empty command lines) by its own log", async () => {
+test("STUDIO_CLOSE_MATCH_BY_LOG: the window panel finds a Windows PC's Studio through its app (no titles, empty command lines) by its own log", async () => {
   const PLACES = { late: 100000000000001, branch: 100000000000002 };
   const clock = { now: () => 1_700_000_000_000, setTimer: (fn) => fn, clearTimer: () => {} };
   const rules = createRegistry();
   const activity = new Activity(rules);
   const backend = {
-    id: 'igloo', label: "Kim's PC (SSH)", enabled: true, state: 'connected', remote: true, generation: 0,
+    id: 'igloo', label: "Kim's PC", enabled: true, state: 'connected', remote: true, generation: 0,
     tools: [{ name: 'list_roblox_studios', inputSchema: { type: 'object', properties: {} } }, { name: 'execute_luau', inputSchema: { type: 'object', properties: { studio_id: { type: 'string' } } } }],
     studios: [{ id: 'late', name: 'its too soon for that' }, { id: 'branch', name: 'Jungle Base' }],
     async call(tool, args) {

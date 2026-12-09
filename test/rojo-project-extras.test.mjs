@@ -7,8 +7,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { branchOf, gitBranch, readLocal, revealCommand, syncLogLines } from '../src/features/rojo/details.js';
-import { scripts, createRemoteProcesses } from '../src/features/rojo/remote.js';
-import { MARK } from '../src/machines/hosts/common.js';
 import { createRojoWorld } from '../src/features/rojo/fakes.js';
 import { DATA_LOGS_ROJO_SYNC_FILE } from '../src/constants/data.js';
 
@@ -69,20 +67,9 @@ test('syncLogLines: only its own entries (id or name), newest last, a cut first 
   assert.deepEqual(syncLogLines(null, jb, { limit: 10, bytes: 1024 }), []);
 });
 
-test('Open folder commands: Explorer on Windows, open on a Mac, a quoted Finder script over SSH', async () => {
+test('Open folder commands: Explorer on Windows, open on a Mac', () => {
   assert.deepEqual(revealCommand('windows', 'C:\\Games\\harbor'), ['explorer.exe', ['C:\\Games\\harbor']]);
   assert.deepEqual(revealCommand('mac', '/Users/alex/harbor'), ['open', ['/Users/alex/harbor']]);
-  const s = scripts.reveal("/Users/alex/it's here");
-  assert.match(s, /open "\$f"/);
-  assert.ok(s.includes(`'/Users/alex/it'\\''s here'`), s);
-  assert.throws(() => scripts.reveal('relative/path'), /absolute path/);
-
-  /** @type {string[]} */ const seen = [];
-  const answerWith = (ok) => async (/** @type {string} */ _c, /** @type {string[]} */ a) => { seen.push(String(a.at(-1))); return { code: 0, stdout: `${MARK}{"ok":${ok}}\n`, stderr: '' }; };
-  const machine = { id: 'agent', transport: { command: 'ssh', args: ['alex@mac.local', 'true'] } };
-  await createRemoteProcesses({ machine: /** @type {*} */ (machine), run: answerWith(true) }).reveal('/Users/alex/harbor');
-  await assert.rejects(createRemoteProcesses({ machine: /** @type {*} */ (machine), run: answerWith(false) }).reveal('/Users/alex/gone'), /not there/);
-  assert.ok(seen.some((x) => x.includes('rojo-reveal')), 'the script ran over SSH');
 });
 
 test('feature: info reads the branch and last sync; reveal opens the folder on the hub; logs carry its sync lines', async () => {

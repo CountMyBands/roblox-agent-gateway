@@ -1,9 +1,9 @@
 // @ts-check
-// `rojo serve` on a machine paired by code (the rebuild plan §5.5, RojoProject.hostMachineId): the same
-// RemoteProcesses remote.js gives for a Mac over SSH, done by that machine's gateway app over the device link
+// `rojo serve` on a machine paired by code (the rebuild plan §5.5, RojoProject.hostMachineId): the
+// RemoteProcesses remote.js describes, done by that machine's gateway app over the device link
 // (machines/deviceLink.js call). The app answers structured rojo.* methods (devices/rojoHost.js) on its own machine,
 // a Windows PC or a Mac, with the hub's own local code: it never runs a command the hub sends. The hub reaches the
-// served project through the link's L tunnel (links.js, tunnel.js createAppTunnel), as over SSH.
+// served project through the link's L tunnel (links.js, tunnel.js createAppTunnel).
 //
 //   rojo.read     a project file's text (to name the project), or a git HEAD (the Projects drawer's branch)
 //   rojo.start    `rojo serve` of an existing .project.json(c) there, on ROJO_SERVE_ADDRESS only, at the hub's port

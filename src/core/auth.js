@@ -84,15 +84,13 @@ export function createAuth({ secrets, adminToken, machines, renamed = () => null
    * newMachine: pairing issues the token just before it adds the machine, so
    * a secret store that fails leaves no machine behind (callerOf still
    * accepts the token only once the machine exists).
-   * keepOthers: the old tokens stay until the caller revokes them (re-pairing
-   * over SSH replaces them only once the new pairing is written there).
-   * @param {string} machine @param {{newMachine?: boolean, keepOthers?: boolean}} [o] @returns {Promise<string>}
+   * @param {string} machine @param {{newMachine?: boolean}} [o] @returns {Promise<string>}
    */
-  async function issueDeviceToken(machine, { newMachine = false, keepOthers = false } = {}) {
+  async function issueDeviceToken(machine, { newMachine = false } = {}) {
     if (!newMachine && !machines().includes(machine)) throw new Error(`No machine is named '${machine}'.`);
     const token = crypto.randomBytes(DEVICES_TOKEN_BYTES).toString('hex');
     await secrets.set(`${DEVICES_TOKEN_SECRET_PREFIX}${machine}.${sha256(token)}`, machine);
-    if (!keepOthers) await revokeDeviceTokens(machine, { keep: token });
+    await revokeDeviceTokens(machine, { keep: token });
     return token;
   }
 
@@ -107,15 +105,12 @@ export function createAuth({ secrets, adminToken, machines, renamed = () => null
     return n;
   }
 
-  /** Revokes one token of a machine. @param {string} machine @param {string} token @returns {Promise<boolean>} */
-  const revokeDeviceToken = (machine, token) => secrets.delete(`${DEVICES_TOKEN_SECRET_PREFIX}${machine}.${sha256(token)}`);
-
   /** Whether the hub keeps any token for a machine (only hashes are looked at; never a token). @param {string} machine @returns {Promise<boolean>} */
   async function hasDeviceToken(machine) {
     try { return (await secrets.names(`${DEVICES_TOKEN_SECRET_PREFIX}${machine}.`)).length > 0; } catch { return true; }
   }
 
-  return { callerOf, issueDeviceToken, revokeDeviceTokens, revokeDeviceToken, hasDeviceToken, header: NETWORK_ADMIN_TOKEN_HEADER };
+  return { callerOf, issueDeviceToken, revokeDeviceTokens, hasDeviceToken, header: NETWORK_ADMIN_TOKEN_HEADER };
 }
 
 /** @typedef {ReturnType<typeof createAuth>} Auth */

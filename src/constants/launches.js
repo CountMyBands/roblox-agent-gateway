@@ -133,7 +133,7 @@ export const STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID = true;
 /**
  * Look for the launch's own untitled window (STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID) at most every (ms).
  *
- * Why: each look may list the machine's Studio processes over SSH; the window polls every STUDIO_LAUNCH_POLL_MS.
+ * Why: each look may list the machine's Studio processes through its app; the window polls every STUDIO_LAUNCH_POLL_MS.
  * Applies to: open_place, open_test_copy
  */
 export const STUDIO_LAUNCH_MATCH_UNTITLED_EVERY_MS = 10_000;
@@ -274,18 +274,6 @@ export const STUDIO_LAUNCH_IN_BACKGROUND = true;
 export const STUDIO_LAUNCH_WINDOWS_VIA_WMI = true;
 
 /**
- * Launch on remote Windows through a scheduled task.
- *
- * Why: SSH sessions on Windows have no desktop, so Studio is started as the logged-on user through a one-off scheduled task, and only if someone is logged on.
- * v2: lib/place-hosts.js:157-176 (task StudioMCPGateway-Open-<guid>, Interactive principal; needs explorer.exe in a session > 0)
- * Learned from: 72de798
- * Platform fact (Studio, Roblox or the OS).
- * Was the fixed rule studio.launch.remoteWindowsViaTask.
- * Doc-only: the Windows place host over SSH always launches through a one-off scheduled task (src/machines/hosts/windows.js, Register-ScheduledTask).
- */
-export const STUDIO_LAUNCH_REMOTE_WINDOWS_VIA_TASK = true;
-
-/**
  * Published-place launch string.
  *
  * Why: Studio opens published places from this roblox-studio: link.
@@ -351,7 +339,7 @@ export const STUDIO_PROCESS_WINDOW_TITLE = '{name} - Roblox Studio';
  *
  * Why: Several features list a machine's Studio processes on their own timers (the launcher's watch, test copies' room
  * check and sweep, the sign-in watch, the window panel, screenshots), and each listing spawns tasklist/PowerShell or
- * ps, over SSH or the device link for another machine. Calls landing within this long share one listing (and calls
+ * ps, through the device link for another machine. Calls landing within this long share one listing (and calls
  * made while one is running wait for it). Kept short, so a list is never older than a couple of seconds, far under
  * STUDIO_LAUNCH_PID_REUSE_SLACK_MS (a process's age in it is judged against its launch). The gateway's own launches
  * and closes through a host forget its list at once, and callers that act on the list (close_studio, restart, the
@@ -455,7 +443,7 @@ export const STUDIO_CLOSE_EXACT_PROCESS_ONLY = true;
 /**
  * When a Windows Studio process shows neither its place on its command line nor a window title, its place is read from its own Studio log (the log started with it, STUDIO_HOST_LOG_PROCESS_SLACK_SECONDS; the last STUDIO_HOST_LOG_OPEN_PLACE_PATTERN line), so Close, Restart and the window panel can find it.
  *
- * Why: Over SSH a Windows PC's processes show no window titles (another session's desktop), and a place opened from Studio's Start Page leaves the command line empty; Second PC had two such Studios and Restart on "its too soon for that" failed "could not find the matching Studio process". The match still has to be unique (STUDIO_CLOSE_EXACT_PROCESS_ONLY).
+ * Why: A Windows PC's processes can show no window titles (a Studio started in another session's desktop), and a place opened from Studio's Start Page leaves the command line empty; Second PC had two such Studios and Restart on "its too soon for that" failed "could not find the matching Studio process". The match still has to be unique (STUDIO_CLOSE_EXACT_PROCESS_ONLY).
  * Learned from: 2026-12-06 (the user's Restart on an Second PC window)
  * Applies to: close_studio, Devices' Close and Restart, the window panel's process line
  */
@@ -625,18 +613,10 @@ export const STUDIO_HOST_RESULT_MARK = 'GATEWAY_JSON:';
 /**
  * How long one host command may run (ms).
  *
- * Why: Process lists, file checks, launches and closes finish in seconds; a command still running after a minute is stuck (an ssh that never connects).
+ * Why: Process lists, file checks, launches and closes finish in seconds; a command still running after a minute is stuck.
  * v2: lib/place-hosts.js:39 (RUN_TIMEOUT)
  */
 export const STUDIO_HOST_RUN_TIMEOUT_MS = 60_000;
-
-/**
- * How long reading one capture file from a machine may take (ms).
- *
- * Why: A video Studio's video_capture wrote can be large and comes over ssh as raw bytes.
- * v2: lib/place-hosts.js:40 (READ_TIMEOUT)
- */
-export const STUDIO_HOST_CAPTURE_READ_TIMEOUT_MS = 5 * 60_000;
 
 /**
  * Most text output kept from one host command (bytes).
@@ -649,7 +629,7 @@ export const STUDIO_HOST_OUTPUT_MAX_BYTES = 4 * 1024 * 1024;
 /**
  * Lines of a failed command's stderr quoted in its error.
  *
- * Why: The last few lines say what went wrong (ssh refused, PowerShell error) without a wall of text.
+ * Why: The last few lines say what went wrong (a PowerShell error, a missing file) without a wall of text.
  * v2: lib/place-hosts.js:185, 205, 250
  */
 export const STUDIO_HOST_ERROR_LINES = 3;
@@ -673,7 +653,7 @@ export const STUDIO_HOST_NO_RESULT_OUTPUT_CHARS = 300;
 /**
  * PowerShell's serialized-error noise left out of quoted stderr.
  *
- * Why: PowerShell over ssh writes progress and errors as CLIXML, which says nothing readable.
+ * Why: PowerShell run without a console writes progress and errors as CLIXML, which says nothing readable.
  * v2: lib/place-hosts.js:205, 250
  * Platform fact (Studio, Roblox or the OS).
  */
@@ -689,17 +669,6 @@ export const STUDIO_HOST_STDERR_NOISE_PATTERN = 'CLIXML|<Objs ';
 export const STUDIO_HOST_INPUT_CHUNK_BYTES = 256 * 1024;
 
 /**
- * Bytes per base64 line sent to Windows PowerShell over ssh (bytes).
- *
- * Why: PowerShell over SSH reads stdin only through $input, which hands over text lines, so bytes travel as base64, one line per chunk; a multiple of 3 means no padding mid-stream.
- * v2: lib/place-hosts.js:257-269 (BASE64_LINE_BYTES, base64Lines)
- * Learned from: 4ee1ceb
- * Platform fact (Studio, Roblox or the OS).
- * Applies to: open_test_copy, run_playtest
- */
-export const STUDIO_HOST_BASE64_LINE_BYTES = 48 * 1024;
-
-/**
  * PowerShell on this PC.
  *
  * Why: Local Windows reads and launches run through Windows PowerShell.
@@ -707,15 +676,6 @@ export const STUDIO_HOST_BASE64_LINE_BYTES = 48 * 1024;
  * Platform fact (Studio, Roblox or the OS).
  */
 export const STUDIO_HOST_POWERSHELL_LOCAL = 'powershell.exe';
-
-/**
- * PowerShell as the remote command over ssh.
- *
- * Why: The ssh server runs it in the remote user's shell, where powershell is on the PATH.
- * v2: lib/place-hosts.js:379, 390, 395
- * Platform fact (Studio, Roblox or the OS).
- */
-export const STUDIO_HOST_POWERSHELL_REMOTE = 'powershell';
 
 /**
  * PowerShell's arguments in front of the encoded script.
@@ -729,7 +689,7 @@ export const STUDIO_HOST_POWERSHELL_ARGS = Object.freeze(['-NoProfile', '-NonInt
 /**
  * The shell that runs a local Mac host script.
  *
- * Why: Mac reads and launches are sh one-liners, run locally exactly as they run over ssh.
+ * Why: Mac reads and launches are sh one-liners, the same on the hub and in the app on a Mac.
  * v2: lib/place-hosts.js:446
  * Platform fact (Studio, Roblox or the OS).
  */
@@ -792,25 +752,6 @@ export const STUDIO_HOST_WINDOWS_STOP_WAIT_MS = 5000;
  * Platform fact (Studio, Roblox or the OS).
  */
 export const STUDIO_HOST_STOP_SETTLE_MS = 500;
-
-/**
- * Name prefix of the one-shot scheduled task that opens Studio on Windows over ssh.
- *
- * Why: A recognisable name (plus a fresh GUID) for the task that runs Studio in the logged-on user's desktop session; it is removed straight after.
- * v2: lib/place-hosts.js:162 (StudioMCPGateway-Open-<guid>)
- * Platform fact (Studio, Roblox or the OS).
- * Applies to: open_place, open_test_copy
- */
-export const STUDIO_HOST_REMOTE_TASK_PREFIX = 'StudioMCPGateway-Open-';
-
-/**
- * How long the scheduled task is kept after starting it (seconds).
- *
- * Why: Task Scheduler needs a moment to start Studio; removing the task does not stop the process it started.
- * v2: lib/place-hosts.js:167
- * Platform fact (Studio, Roblox or the OS).
- */
-export const STUDIO_HOST_REMOTE_TASK_HOLD_SECONDS = 5;
 
 /**
  * Matching lines read from each Studio log for sign-in.
@@ -887,15 +828,6 @@ export const STUDIO_HOST_WINDOWS_LOCAL_APP_DATA = Object.freeze(['AppData', 'Loc
 export const STUDIO_HOST_WINDOWS_NOT_INSTALLED_MESSAGE = 'Roblox Studio is not installed for this user (no roblox-studio: protocol handler).';
 
 /**
- * Error when nobody is logged in to a remote Windows PC's desktop.
- *
- * Why: The scheduled task runs Studio in the logged-on user's session (explorer.exe in a session above 0); without one the window has nowhere to appear.
- * v2: lib/place-hosts.js:169, 174
- * Platform fact (Studio, Roblox or the OS).
- */
-export const STUDIO_HOST_NOBODY_LOGGED_IN_MESSAGE = "Nobody is logged in to this PC's desktop, so a Studio window would have nowhere to appear.";
-
-/**
  * Error when a Mac has no Studio binary where it should be; {studio} is the path.
  *
  * Why: Place files open through the binary itself (STUDIO_LAUNCH_MAC_FILE_VIA_BINARY), so it must exist.
@@ -903,14 +835,6 @@ export const STUDIO_HOST_NOBODY_LOGGED_IN_MESSAGE = "Nobody is logged in to this
  * Platform fact (Studio, Roblox or the OS).
  */
 export const STUDIO_HOST_MAC_NOT_INSTALLED_MESSAGE = 'Roblox Studio is not installed at {studio}.';
-
-/**
- * Error when a remote machine's ssh arguments can't be reused; {machine} is its id.
- *
- * Why: Host commands reuse the machine's own ssh arguments with the remote command swapped, so no extra credentials exist.
- * v2: lib/place-hosts.js:371
- */
-export const STUDIO_HOST_NO_SSH_ARGS_MESSAGE = "machine '{machine}' has no ssh arguments to reuse.";
 
 /**
  * Restart on a window whose place or file the gateway can't know closes it, as Close does, and opens Studio again on
@@ -955,7 +879,7 @@ export const STUDIO_USER_RESTART_SHOW_FAILED_MS = 600_000;
  * that window itself.
  *
  * Why: the row cleared only when the launch's own record connected (launcher.openedAs). A launch that could not tell
- *   the new window was its own (a Windows PC over SSH lists a window by its place's name alone, and the place read can
+ *   the new window was its own (a Windows PC can list a window by its place's name alone, and the place read can
  *   fail while the window loads) gave up after STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, and a failed row ignored the window
  *   connecting after that: up to about 13 minutes of "Restarting" for a window already open.
  * Learned from: 2026-12-08 (UX, a restart on a second PC)

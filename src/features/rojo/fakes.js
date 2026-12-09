@@ -2,13 +2,9 @@
 // Fakes for the Rojo feature's tests: Rojo processes that start, serve, crash
 // and get killed on command (no process is ever started, no port opened), and
 // Studio machines whose Rojo Multiplex plugin answers rojo_connect's script
-// (no Studio is ever touched), ssh for the SSH tunnels (FakeSsh: no ssh is
-// ever run), the Tailscale/LAN relays (FakeRelays: no socket opened), and a
-// Mac that hosts Rojo projects over SSH (FakeRemoteHost: its files and
-// processes are in memory). Used by test/rojo-*.test.mjs.
-import { EventEmitter } from 'node:events';
-import { STUDIO_HOST_RESULT_MARK } from '../../constants/launches.js';
-import { ROJO_PICKER_PROJECT_FOLDERS, ROJO_PICKER_SCAN_DEPTH, ROJO_PICKER_SCAN_MAX, ROJO_PICKER_SKIP_FOLDERS } from '../../constants/rojo.js';
+// (no Studio is ever touched), the device link's tunnels (FakeAppTunnels: no
+// app is reached) and the Tailscale/LAN relays (FakeRelays: no socket opened).
+// Used by test/rojo-*.test.mjs.
 
 /**
  * @typedef {import('./adapters.js').RojoProcesses} RojoProcesses
@@ -87,51 +83,63 @@ export class FakeRojoProcesses {
 }
 
 /**
- * ssh for the Rojo SSH tunnels (tunnel.js's spawn): records every start and
- * says the forward is up right away (autoUp), or when the test says so.
+ * The device link's tunnels (machines/linkTunnel.js is the real one), for every machine paired by code: tunnel()
+ * records each, and says it is up once started (autoUp), or when the test says so (up). drop() is the link going
+ * away: the tunnel is down and Rojo's retry is told, as linkTunnel's own retry does. carries: whether the apps carry
+ * tunnels at all (an older app does not); call and describe answer rojo.forwards (the encrypted LAN) as a connected app,
+ * and offers() says the app offers only that and the tunnels (it hosts no Rojo projects: deviceHost.js's tests do).
  */
-export class FakeSsh {
-  /** @param {{autoUp?: boolean}} [o] */
-  constructor({ autoUp = true } = {}) {
+export class FakeAppTunnels {
+  /** @param {{autoUp?: boolean, carries?: boolean | ((machine: string) => boolean)}} [o] */
+  constructor({ autoUp = true, carries = true } = {}) {
     this.autoUp = autoUp;
-    /** @type {{command: string, args: string[], proc: *, killed: boolean, exited: boolean}[]} */
-    this.runs = [];
-    /** @type {(command: string, args: string[]) => *} */
-    this.spawn = (command, args) => {
-      const proc = /** @type {*} */ (new EventEmitter());
-      proc.stderr = new EventEmitter();
-      proc.stderr.setEncoding = () => {};
-      const run = { command, args, proc, killed: false, exited: false };
-      proc.kill = () => { run.killed = true; if (!run.exited) { run.exited = true; proc.emit('exit', null); } };
-      this.runs.push(run);
-      if (this.autoUp) queueMicrotask(() => this.up(run));
-      return proc;
+    this.carries = carries;
+    /** @type {{machine: string, direction: 'R'|'L', port: number, remotePort: number, retryMinMs: number, onRetry: (o: {delayMs: number, error: string|null}) => void, started: boolean, stopped: boolean, up: boolean, error: string|null, attempts: number}[]} */
+    this.made = [];
+    /** @type {{machine: string, method: string, params: *}[]} */
+    this.calls = [];
+    this.connectedAt = '2026-12-09T10:00:00.000Z';
+    /** @param {string} machine */
+    this.canTunnel = (machine) => (typeof this.carries === 'function' ? this.carries(machine) : this.carries);
+    /** What the app offers, as deviceLink's offers(machine, method). @param {string} machine @param {string} method */
+    this.offers = (machine, method) => {
+      const ok = method === 'rojo.forwards' || (method.startsWith('tunnel.') && this.canTunnel(machine));
+      return { ok, connected: true, problem: ok ? '' : `the app does not offer ${method}` };
+    };
+    /** @param {string} machine @param {string} method @param {*} [params] */
+    this.call = async (machine, method, params) => {
+      this.calls.push({ machine, method, params });
+      return { forwards: (params?.forwards ?? []).map((/** @type {*} */ f) => ({ ...f, listening: f.port })) };
+    };
+    this.describe = () => ({ connected: true, connectedAt: this.connectedAt });
+    /** @param {string} machine @param {*} o */
+    this.tunnel = (machine, o) => {
+      const t = { machine, direction: o.direction, port: o.port, remotePort: o.remotePort, retryMinMs: o.retryMinMs, onRetry: o.onRetry ?? (() => {}), started: false, stopped: false, up: false, error: /** @type {string|null} */ (null), attempts: 0 };
+      this.made.push(t);
+      return {
+        start: () => { t.started = true; t.attempts++; if (this.autoUp) t.up = true; },
+        stop: () => { t.stopped = true; t.up = false; },
+        state: () => (t.stopped ? 'stopped' : t.up ? 'up' : t.started ? 'starting' : 'down'),
+        error: () => t.error,
+        attempts: () => t.attempts,
+        summary: () => ({ state: t.stopped ? 'stopped' : t.up ? 'up' : 'starting', port: t.port, remotePort: t.remotePort, direction: t.direction, via: 'app' }),
+      };
     };
   }
 
-  /** ssh says the forward is up (a local forward says it listens). @param {FakeSsh['runs'][number]} run */
-  up(run) {
-    if (run.exited) return;
-    if (run.args.includes('-L')) run.proc.stderr.emit('data', `debug1: Local forwarding listening on 127.0.0.1 port ${this.forward(run).split(':')[1]}.\n`);
-    else run.proc.stderr.emit('data', `debug1: remote forward success for: listen ${this.forward(run)}\n`);
+  /** The app says the tunnel listens (or connects). @param {FakeAppTunnels['made'][number]} t */
+  up(t) { if (!t.stopped) { t.up = true; t.error = null; } }
+
+  /** The link drops: the tunnel is down and Rojo's retry is told. @param {FakeAppTunnels['made'][number]} t @param {string} [why] */
+  drop(t, why = "the app's link closed") {
+    if (t.stopped) return;
+    t.up = false;
+    t.error = why;
+    t.onRetry({ delayMs: t.retryMinMs, error: why });
   }
 
-  /** The connection drops. @param {FakeSsh['runs'][number]} run @param {string} [why] */
-  drop(run, why = 'Connection reset by peer') {
-    if (run.exited) return;
-    run.proc.stderr.emit('data', `${why}\n`);
-    run.exited = true;
-    run.proc.emit('exit', 255); // not-a-rule: ssh's exit code for a lost connection
-  }
-
-  /** The -R (or -L) value of a run ('127.0.0.1:34900:127.0.0.1:34900'). @param {FakeSsh['runs'][number]} run */
-  forward(run) { const at = run.args.includes('-L') ? run.args.indexOf('-L') : run.args.indexOf('-R'); return run.args[at + 1]; }
-
-  /** The forwards of every ssh still running, with their direction ('R 127.0.0.1:...', 'L 127.0.0.1:...'). */
-  liveWithDirection() { return this.runs.filter((r) => !r.exited).map((r) => `${r.args.includes('-L') ? 'L' : 'R'} ${this.forward(r)}`); }
-
-  /** The forwards of every ssh still running. */
-  live() { return this.runs.filter((r) => !r.exited).map((r) => this.forward(r)); }
+  /** The tunnels started and not stopped, as '<direction> <port there>-><port here>' (sorted). */
+  live() { return this.made.filter((t) => t.started && !t.stopped).map((t) => `${t.direction} ${t.remotePort}->${t.port}`).sort(); }
 }
 
 /**
@@ -155,7 +163,7 @@ export class FakeRelays {
       this.made.push(entry);
       /** @type {string|null} */
       let error = null;
-      // Port 0 (an SSH tunnel's secret check): a free port, as the OS would pick.
+      // Port 0 (a tunnel's secret check): a free port, as the OS would pick.
       const port = o.port || FakeRelays.FREE_PORT_BASE + this.made.length;
       return {
         start: async () => { error = this.fail; entry.state = error ? 'failed' : 'listening'; return error ? { error } : {}; },
@@ -167,148 +175,11 @@ export class FakeRelays {
     };
   }
 
-  /** The open relays on a network address (Tailscale, LAN), as 'address:port'; the SSH tunnels' loopback secret checks are guards(). */
+  /** The open relays on a network address (Tailscale, LAN), as 'address:port'; the tunnels' loopback secret checks are guards(). */
   live() { return this.made.filter((r) => r.state === 'listening' && r.o.port).map((r) => `${r.o.address}:${r.o.port}`); }
 
-  /** The open secret checks in front of SSH tunnels (listening on a free loopback port), with the project port they reach. */
+  /** The open secret checks in front of tunnels (listening on a free loopback port), with the project port they reach. */
   guards() { return this.made.filter((r) => r.state === 'listening' && !r.o.port); }
-}
-
-/**
- * A Mac reached over SSH that hosts Rojo projects: a process runner (the
- * `run` place hosts and the Rojo feature get) that answers remote.js's sh
- * commands from memory. Its project files are `files`; its Rojo servers are a
- * FakeRojoProcesses of its own (`procs`). reachable = false answers like ssh
- * to a machine that is off.
- */
-export class FakeRemoteHost {
-  /** @param {{machine?: string}} [o] */
-  constructor({ machine = 'agent' } = {}) {
-    this.machine = machine;
-    this.reachable = true;
-    /** @type {string|null} the servers' log's last line (default: Rojo's "listening" line) */
-    this.lastLine = null;
-    /** @type {Map<string, string>} path → text */
-    this.files = new Map();
-    /** The home folder there (the picker's ls refuses outside it). */
-    this.home = '/Users/tester';
-    /** @type {Set<string>} empty folders there, beside the ones files imply */
-    this.folders = new Set();
-    /** @type {Map<string, Record<string, string>>} git link → the files a clone gets */
-    this.repos = new Map();
-    this.procs = new FakeRojoProcesses({ firstPid: 7000 }); // not-a-rule: fake pids
-    /** @type {{op: string, script: string, input: Buffer|null}[]} */
-    this.calls = [];
-    const p = this.procs.adapter();
-    const mark = (/** @type {*} */ value) => ({ code: 0, stdout: `${STUDIO_HOST_RESULT_MARK}${JSON.stringify(value)}\n`, stderr: '' });
-    /** @type {import('../../machines/hosts/common.js').Run} */
-    this.run = async (command, args, o = {}) => {
-      const script = String(args.at(-1) ?? '');
-      const op = /^: rojo-(\w+)/.exec(script)?.[1] ?? (script.includes('cat >') ? 'install' : 'other');
-      this.calls.push({ op, script, input: o.input ?? null });
-      if (!this.reachable) return { code: 255, stdout: '', stderr: `ssh: connect to host ${machine} port 22: Connection refused` }; // not-a-rule: ssh's exit code for a lost connection
-      const num = (/** @type {string} */ name) => Number(new RegExp(`${name}=(\\d+)`).exec(script)?.[1] ?? 0);
-      const quoted = (/** @type {RegExp} */ re) => { const m = re.exec(script); return m ? m[1].replace(/'\\''/g, "'") : null; };
-      if (op === 'read') {
-        const file = quoted(/f='((?:[^']|'\\'')*)'/);
-        const text = file ? this.files.get(file) : undefined;
-        return mark(text === undefined ? { missing: true } : { b64: Buffer.from(text).toString('base64') });
-      }
-      if (op === 'start') {
-        const file = quoted(/serve '((?:[^']|'\\'')*)'/);
-        if (!file || !this.files.has(file)) return mark({ error: 'the project file is gone' });
-        const port = num('port');
-        const child = this.procs.spawn({ command: 'rojo', args: ['serve', file, '--address', '127.0.0.1', '--port', String(port)], cwd: quoted(/cd '((?:[^']|'\\'')*)'/) ?? '', logPath: '' });
-        return mark({ pid: child.pid });
-      }
-      if (op === 'check') {
-        const pid = num('pid');
-        const proc = pid ? this.procs.procs.get(pid) : null;
-        const info = await this.procs.probe(num('port'));
-        const comm = proc?.alive ? (proc.rojo ? '/Users/tester/.rokit/bin/rojo' : 'node') : '';
-        const body = info ? Buffer.from(JSON.stringify(info)).toString('base64') : '';
-        const line = proc?.alive ? (this.lastLine ?? `Rojo server listening on port ${num('port')}`).slice(0, 300) : ''; // not-a-rule: the script's cut -c1-300
-        // As sh fills the script's printf: the values go in raw, so the script's own escaping is all there is.
-        const l = /l=\$\([^)]*\| base64/.test(script) ? (line ? Buffer.from(`${line}\n`).toString('base64') : '') : line.replace(/["\\]/g, '');
-        return { code: 0, stdout: `${STUDIO_HOST_RESULT_MARK}{"comm":"${comm}","body":"${body}","last":"${l}"}\n`, stderr: '' };
-      }
-      if (op === 'isrojo') {
-        const proc = this.procs.procs.get(num('pid'));
-        return mark({ comm: proc?.alive ? (proc.rojo ? 'rojo' : 'node') : '' });
-      }
-      if (op === 'kill') { await p.kill(num('pid')); return mark({ ok: true }); }
-      if (op === 'install') return { code: 0, stdout: `${STUDIO_HOST_RESULT_MARK}true\n`, stderr: '' };
-      // The picker (picker.js): find, ls and clone, answered from the files in memory.
-      const b64 = (/** @type {string} */ text) => Buffer.from(text).toString('base64');
-      if (op === 'find') {
-        const roots = ROJO_PICKER_PROJECT_FOLDERS.mac.map((f) => `${this.home}/${f.slice(2)}`);
-        const found = roots.flatMap((root) => this.projectsBelow(root, ROJO_PICKER_SCAN_DEPTH + 1)).slice(0, ROJO_PICKER_SCAN_MAX);
-        const withNames = found.map((f) => {
-          let name = '';
-          try { const j = JSON.parse(this.files.get(f) ?? '{}'); if (typeof j?.name === 'string') name = j.name.trim(); } catch { /* ignore */ }
-          return `${f}\t${name}`;
-        });
-        return mark({ home: b64(this.home), b64: b64(withNames.join('\n')) });
-      }
-      if (op === 'ls') {
-        const dir = quoted(/d='((?:[^']|'\\'')*)'/) ?? '';
-        const home = b64(this.home);
-        if (!/any=1/.test(script) && dir !== this.home && !dir.startsWith(`${this.home}/`)) return mark({ outside: true, home });
-        const children = this.childrenOf(dir);
-        if (!children) return mark({ missing: true, home });
-        return mark({ home, b64: b64(children.join('\n')) });
-      }
-      if (op === 'clone') {
-        const name = quoted(/name='((?:[^']|'\\'')*)'/) ?? '';
-        const url = quoted(/-- '((?:[^']|'\\'')*)'/) ?? '';
-        const dir = `${this.home}/${ROJO_PICKER_PROJECT_FOLDERS.mac[0].slice(2)}/${name}`;
-        if (this.childrenOf(dir)) return mark({ exists: true, dir: b64(dir) });
-        const repo = this.repos.get(url);
-        if (!repo) return mark({ error: b64(`fatal: repository '${url}' not found`) });
-        for (const [rel, text] of Object.entries(repo)) this.files.set(`${dir}/${rel}`, text);
-        return mark({ dir: b64(dir), b64: b64(this.projectsBelow(dir, ROJO_PICKER_SCAN_DEPTH).join('\n')) });
-      }
-      return { code: 1, stdout: '', stderr: `the fake host has no answer for: ${script.slice(0, 80)}` }; // not-a-rule: message width
-    };
-  }
-
-  /** A project file there; returns its path. @param {string} file @param {{name?: string, servePlaceIds?: number[]}} [p] */
-  project(file, p = {}) {
-    this.files.set(file, JSON.stringify({ name: p.name ?? 'project', ...(p.servePlaceIds ? { servePlaceIds: p.servePlaceIds } : {}), tree: { $className: 'DataModel' } }));
-    return file;
-  }
-
-  /** The live Rojo servers there, as their ports. */
-  serving() { return [...this.procs.procs.values()].filter((x) => x.alive).map((x) => x.port); }
-
-  /** A repo a clone of `url` gets: relative path → text. @param {string} url @param {Record<string, string>} files */
-  repo(url, files) { this.repos.set(url, files); return this; }
-
-  /**
-   * Project files below a folder, at most `levels` folders down (as the picker's find), skipping hidden and package folders.
-   * @param {string} root @param {number} levels
-   */
-  projectsBelow(root, levels) {
-    return [...this.files.keys()].filter((f) => {
-      if (!f.startsWith(`${root}/`) || !/\.project\.jsonc?$/.test(f)) return false;
-      const parts = f.slice(root.length + 1).split('/');
-      return parts.length <= levels && parts.slice(0, -1).every((d) => !d.startsWith('.') && !ROJO_PICKER_SKIP_FOLDERS.includes(d));
-    }).sort();
-  }
-
-  /** A folder's entries as the picker's ls answers them (d/<folder>, f/<project file>), or null when there is no such folder. @param {string} dir */
-  childrenOf(dir) {
-    const below = [...this.files.keys(), ...this.folders].filter((f) => f.startsWith(`${dir}/`));
-    if (!below.length && !this.folders.has(dir)) return null;
-    /** @type {Set<string>} */
-    const out = new Set();
-    for (const f of below) {
-      const parts = f.slice(dir.length + 1).split('/');
-      if (parts.length > 1 || this.folders.has(f)) out.add(`d/${parts[0]}`);
-      else if (/\.project\.jsonc?$/.test(parts[0])) out.add(`f/${parts[0]}`);
-    }
-    return [...out].sort();
-  }
 }
 
 /**
@@ -346,14 +217,15 @@ export class FakePluginStudios {
 
   /**
    * A backend-like machine for new Router({backends}).
-   * @param {string} id @param {{remote?: boolean, enabled?: boolean, device?: boolean}} [o]  device: paired by code (reached through its app, not SSH)
+   * @param {string} id @param {{remote?: boolean, enabled?: boolean, device?: boolean, os?: 'windows'|'mac'}} [o]
+   *   remote (or device): another machine, paired by code and reached through its app; os: what it said when it was paired
    */
-  backend(id, { remote = false, enabled = true, device = false } = {}) {
-    const transport = device ? { kind: 'device', command: '', args: [] }
-      : { kind: remote ? 'ssh' : 'local', command: remote ? 'ssh' : 'StudioMCP', args: remote ? ['-T', `alex@${id}`, '/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP'] : [] };
+  backend(id, { remote = false, enabled = true, device = false, os } = {}) {
+    const paired = remote || device;
+    const transport = paired ? { kind: 'device', command: '', args: [] } : { kind: 'local', command: 'StudioMCP', args: [] };
     return {
-      id, label: `${id} label`, enabled, state: 'connected', remote: remote || device, generation: 1,
-      machine: { id, transport },
+      id, label: `${id} label`, enabled, state: 'connected', remote: paired, generation: 1,
+      machine: { id, transport, ...(os ? { os } : paired ? { os: 'mac' } : {}) },
       tools: [{ name: 'execute_luau', inputSchema: { type: 'object', properties: { studio_id: { type: 'string' }, code: { type: 'string' }, datamodel_type: { type: 'string' } } } }],
       summary() { return { name: id }; },
       /** @param {string} name @param {Record<string, *>} args */
@@ -403,11 +275,11 @@ export class FakePluginStudios {
  * fake plugin Studios, a fake clock and a temp data folder. Nothing real is
  * started or touched; the plugin API is off unless managerPort is given (0).
  * @param {{
- *   machines?: {id: string, remote?: boolean, enabled?: boolean, device?: boolean}[], values?: *, mode?: 'observe'|'full',
+ *   machines?: {id: string, remote?: boolean, enabled?: boolean, device?: boolean, os?: 'windows'|'mac'}[], values?: *, mode?: 'observe'|'full',
  *   serveOnSpawn?: boolean, managerPort?: number|null, gatewayWindows?: string[], dataDir?: string,
- *   procs?: FakeRojoProcesses, studios?: FakePluginStudios, ssh?: FakeSsh, addresses?: {tailscale: string|null, lan: string|null}, deps?: Record<string, *>,
- *   remote?: FakeRemoteHost,
- * }} [o]  addresses: this PC's tailnet and LAN addresses (default none); remote: a Mac hosting projects (its run is the feature's process runner)
+ *   procs?: FakeRojoProcesses, studios?: FakePluginStudios, tunnels?: FakeAppTunnels, addresses?: {tailscale: string|null, lan: string|null}, deps?: Record<string, *>,
+ * }} [o]  addresses: this PC's tailnet and LAN addresses (default none); tunnels: the device link (default a FakeAppTunnels;
+ *   deps.devices replaces it)
  */
 export async function createRojoWorld(o = {}) {
   const [{ createRegistry }, { Activity }, { Router }, { createFeature }, { MemorySecretStore }, fs, os, path] = await Promise.all([
@@ -420,7 +292,7 @@ export async function createRojoWorld(o = {}) {
   const activity = new Activity(rules);
   const studios = o.studios ?? new FakePluginStudios();
   const procs = o.procs ?? new FakeRojoProcesses({ serveOnSpawn: o.serveOnSpawn ?? true });
-  const ssh = o.ssh ?? new FakeSsh();
+  const tunnels = o.tunnels ?? new FakeAppTunnels();
   const addresses = o.addresses ?? { tailscale: null, lan: null };
   const relays = new FakeRelays();
   const router = new Router({ rules, activity, backends: /** @type {*} */ (machines.map((m) => studios.backend(m.id, m))), mode: o.mode ?? 'full' });
@@ -438,17 +310,16 @@ export async function createRojoWorld(o = {}) {
       pluginsDir: path.join(dataDir, 'plugins'), studios, secrets,
       isGatewayWindow: (/** @type {string} */ id) => gatewayWindows.has(id) || Boolean(studios.windows.get(id)?.testCopy),
       sleep: async (/** @type {number} */ ms) => { t += ms; },
-      spawn: ssh.spawn, addresses: () => addresses, relay: relays.relay,
+      devices: tunnels, addresses: () => addresses, relay: relays.relay,
       // No install on every connected machine by itself unless a test asks (pluginUpdates.js): the plugin tests count installs and secrets.
       installMissing: false,
-      ...(o.remote ? { run: o.remote.run } : {}),
       ...o.deps,
     },
   });
   router.use({ tools: /** @type {*} */ (feature.tools) });
   const reposDir = path.join(dataDir, 'repos');
   return {
-    rules, activity, router, studios, procs, ssh, relays, dataDir, clock, feature, gatewayWindows, secrets, remote: o.remote ?? null,
+    rules, activity, router, studios, procs, tunnels, relays, dataDir, clock, feature, gatewayWindows, secrets,
     /** @param {string} name @param {Record<string, *>} [args] */
     call: async (name, args = {}) => {
       const r = await router.call(name, { intent: 'test', ...args });

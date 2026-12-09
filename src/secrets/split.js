@@ -9,8 +9,8 @@
 //
 // A pairing still sealed in the OS store (keychain.json) is never read: that
 // read is a keychain prompt, and the user's kept coming back. Such a Mac is
-// re-paired by the hub over SSH instead (DEVICES_REPAIR_OVER_SSH), which writes
-// the file; until then get() answers null and the app waits, locked, with no
+// paired again with a code made for it instead (DEVICES_PAIR_FOR_MACHINE), which
+// writes the file; until then get() answers null and the app waits, locked, with no
 // prompt. has() still counts the sealed copy, so the Mac stays a device and
 // never starts as a hub; has() and names() never open the keychain
 // (keychain.json lists names unsealed). Setting the pairing drops the sealed copy.

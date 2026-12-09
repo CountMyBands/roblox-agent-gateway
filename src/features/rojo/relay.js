@@ -11,8 +11,8 @@
 // those requests. One relay per project while a Tailscale or LAN lease holds
 // it (links.js starts and stops them); nothing polls.
 //
-// For an SSH tunnel (ROJO_TUNNEL_SECRET_CHECK) the same relay listens on the
-// hub's loopback at a free port (port 0) and the ssh -R forward targets it
+// For an app's tunnel (ROJO_TUNNEL_SECRET_CHECK) the same relay listens on the
+// hub's loopback at a free port (port 0) and the tunnel targets it
 // instead of Rojo, so a program on the far machine can't reach Rojo without
 // the lease holder's secret either.
 //
@@ -66,7 +66,7 @@ export function secretOf(req) {
  * Headers for Rojo: the secret stays with the relay, and Host names Rojo's
  * own address. Rojo answers Not Found to any Host but its own loopback name
  * and port (its DNS-rebinding guard), and a request through
- * the relay carries the relay's Host (a tailnet address, or the SSH tunnel's
+ * the relay carries the relay's Host (a tailnet address, or the tunnel's
  * remote port), so it is rewritten here.
  * @param {http.IncomingHttpHeaders} headers @param {string} host
  */

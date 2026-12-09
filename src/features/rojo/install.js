@@ -3,29 +3,18 @@
 // reached (installPlugin in index.js picks the way and makes the bytes):
 //   - this PC: the file written here (writePluginFiles), through a .part
 //     file and a rename;
-//   - a Mac over its SSH link: one sh command, the bytes raw on stdin
-//     (adapters.js macPluginInstallScript);
-//   - a Windows machine over its SSH link: one PowerShell script
-//     (-EncodedCommand, as every other Windows host script), the bytes on
-//     stdin as base64 lines it decodes: PowerShell over SSH reads stdin only
-//     through $input, line by line (machines/hosts/windows.js);
 //   - a machine paired by code: the bytes over the device link in pieces
 //     (DEVICES_LINK_CHUNK_BYTES), then the app there writes them with
 //     writePluginFiles (devices/client.js plugin.install).
 // The file's bytes carry the machine's secret (plugin/model.js), so they go
-// only on stdin or the link, never on a command line, and nothing logs them.
+// only over the link, never on a command line, and nothing logs them.
 // Only the gateway's own plugin file name is ever written (PLUGIN_FILE_NAMES),
 // by exact name in the plugins folder; no other file there is touched.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { MARK, base64Lines, below, extractResult, failure, saidTrue, sshVia } from '../../machines/hosts/common.js';
-import { powershellVia } from '../../machines/hosts/windows.js';
-import { macPluginInstallScript } from './adapters.js';
 import { DEVICES_LINK_CHUNK_BYTES } from '../../constants/devices.js';
-import {
-  ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_PLUGIN_INSTALL_FOLDER, ROJO_PLUGIN_INSTALL_FOLDER_MAC, ROJO_PLUGIN_INSTALL_TIMEOUT_MS,
-} from '../../constants/rojo.js';
+import { ROJO_GATEWAY_PLUGIN_FILE_NAME } from '../../constants/rojo.js';
 
 /** @typedef {{installed: string}} Installed  the file's path there */
 
@@ -62,58 +51,6 @@ export function writePluginFiles({ dir, name, bytes }) {
   }
   fs.rmSync(`${destination}.part`, { force: true }); // one left inside by an older version
   return { installed: destination };
-}
-
-const WINDOWS_FOLDER_BELOW = below(ROJO_PLUGIN_INSTALL_FOLDER, '%LOCALAPPDATA%\\');
-/** A PowerShell single-quoted literal. @param {string} text */
-const psText = (text) => `'${text.replace(/'/g, "''")}'`;
-
-/**
- * The PowerShell script that writes the plugin file into a Windows machine's
- * plugins folder (ROJO_PLUGIN_INSTALL_FOLDER, below that user's
- * %LOCALAPPDATA%), its bytes coming in on stdin as base64 lines
- * (base64Lines). It answers one JSON line after the marker: {path, size},
- * or {error}. No agent text reaches it: the name is the gateway's own constant.
- * @param {string} fileName
- */
-export function windowsPluginInstallScript(fileName) {
-  const name = checkPluginName(fileName);
-  return `$ErrorActionPreference='Stop'
-$ProgressPreference='SilentlyContinue'
-$d=Join-Path $env:LOCALAPPDATA ${psText(WINDOWS_FOLDER_BELOW)}
-$p=Join-Path $d ${psText(name)}
-try{
-New-Item -ItemType Directory -Force -Path $d|Out-Null
-$f=[IO.File]::Create($p+'.part')
-try{foreach($l in $input){if($l){$b=[Convert]::FromBase64String($l);$f.Write($b,0,$b.Length)}}}finally{$f.Close()}
-Move-Item -Force -LiteralPath ($p+'.part') -Destination $p
-'${MARK}'+(ConvertTo-Json -Compress -InputObject @{path=$p;size=(Get-Item -LiteralPath $p).Length})
-}catch{Remove-Item -LiteralPath ($p+'.part') -Force -ErrorAction SilentlyContinue;'${MARK}'+(ConvertTo-Json -Compress -InputObject @{error=$_.Exception.Message})}`;
-}
-
-/**
- * Installs over a machine's SSH link through the process runner: a Mac
- * (bytes raw on stdin) or a Windows machine (base64 lines on stdin). Throws
- * with why when it fails.
- * @param {{machine: import('../../machines/backend.js').Machine, os: 'mac'|'windows', run: import('../../machines/hosts/common.js').Run, name: string, bytes: Buffer}} o
- * @returns {Promise<Installed>}
- */
-export async function installOverSsh({ machine, os, run, name, bytes }) {
-  const file = checkPluginName(name);
-  if (os === 'mac') {
-    const [command, args] = sshVia(machine)(macPluginInstallScript(file));
-    const r = await run(command, args, { input: bytes, timeoutMs: ROJO_PLUGIN_INSTALL_TIMEOUT_MS });
-    if (!saidTrue(r.stdout)) throw new Error(r.problem ?? (String(r.stderr || '').trim() || `exit code ${r.code}`));
-    return { installed: `${ROJO_PLUGIN_INSTALL_FOLDER_MAC}/${file}` };
-  }
-  const [command, args] = powershellVia(machine)(windowsPluginInstallScript(file));
-  const r = await run(command, args, { input: base64Lines(bytes), timeoutMs: ROJO_PLUGIN_INSTALL_TIMEOUT_MS });
-  const stdout = Buffer.isBuffer(r.stdout) ? r.stdout.toString('utf8') : String(r.stdout ?? '');
-  if (!stdout.includes(MARK)) throw failure(r);
-  const result = extractResult(stdout);
-  if (result?.error) throw new Error(String(result.error));
-  if (Number(result?.size) !== bytes.length) throw new Error(`the file at ${result?.path} has ${result?.size} bytes, not ${bytes.length}`);
-  return { installed: String(result.path) };
 }
 
 /**

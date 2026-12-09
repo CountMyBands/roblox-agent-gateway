@@ -10,7 +10,7 @@
 // --hub   the hub's device port (bin/dev.mjs prints it)
 // --code  the code from the hub's Add a machine > Code window (pairs first)
 // --studio-mcp  this machine's StudioMCP; default: the one Studio installs
-//         (MACHINES_SSH_REMOTE_MAC on a Mac, %LOCALAPPDATA%\Roblox\mcp.bat on Windows)
+//         (MACHINES_MAC_STUDIO_MCP on a Mac, %LOCALAPPDATA%\Roblox\mcp.bat on Windows)
 // --agent-port  where agents on this machine connect (http://127.0.0.1:<n>/mcp);
 //         default: the hub's gateway port (network.port), as the hub says
 //
@@ -27,7 +27,7 @@ import { createProcessRunner } from '../src/machines/hosts/run.js';
 import { createSecretStore, MemorySecretStore } from '../src/secrets/index.js';
 import { SECRETS_STORE } from '../src/constants/accounts.js';
 import { DEVICES_CLIENT_PAIRING_SECRET_NAME } from '../src/constants/devices.js';
-import { MACHINES_SSH_REMOTE_MAC, MACHINES_SSH_WINDOWS_STUDIO_FILE } from '../src/constants/machines.js';
+import { MACHINES_MAC_STUDIO_MCP, MACHINES_WINDOWS_STUDIO_MCP_FILE } from '../src/constants/machines.js';
 import { VERSION } from '../src/core/gateway.js';
 
 const args = process.argv.slice(2);
@@ -38,7 +38,7 @@ const agentPort = opt('--agent-port');
 const dataDir = path.resolve(opt('--data') ?? path.join(os.homedir(), '.agent-gateway-v3-device'));
 const hostOs = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'mac' : null;
 const studioMcpPath = opt('--studio-mcp')
-  ?? (hostOs === 'mac' ? MACHINES_SSH_REMOTE_MAC : hostOs === 'windows' ? path.join(process.env.LOCALAPPDATA ?? '', MACHINES_SSH_WINDOWS_STUDIO_FILE.replace(/^Roblox\\/, 'Roblox/')) : null);
+  ?? (hostOs === 'mac' ? MACHINES_MAC_STUDIO_MCP : hostOs === 'windows' ? path.join(process.env.LOCALAPPDATA ?? '', MACHINES_WINDOWS_STUDIO_MCP_FILE.replace(/^Roblox\\/, 'Roblox/')) : null);
 if (!studioMcpPath) {
   console.error('This machine is not a Mac or a Windows PC; give --studio-mcp <command>.');
   process.exit(2);

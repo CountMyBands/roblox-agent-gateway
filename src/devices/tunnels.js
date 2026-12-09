@@ -1,6 +1,6 @@
 // @ts-check
-// Tunnels over the device link, the app's end (docs/DEVICES.md, "Tunnels"): what `ssh -R` and `ssh -L` do for a
-// machine the hub reaches over SSH, for a machine paired by code. The hub asks (DEVICES_HUB_DRIVEN_ONLY):
+// Tunnels over the device link, the app's end (docs/DEVICES.md, "Tunnels"): a port on the hub's loopback carried to
+// this machine's, or this machine's to the hub's. The hub asks (DEVICES_HUB_DRIVEN_ONLY):
 //   tunnel.listen {id, port}  listen on this machine's DEVICES_TUNNEL_ADDRESS:port (the R direction: a Rojo project's
 //                             port, the plugin's project list, the transfer relay). Each connection accepted there is
 //                             told to the hub as {type:'tunnel-open', tunnel: id, conn}, and the hub connects it to

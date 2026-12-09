@@ -13,7 +13,7 @@
 // applies. claim() is the lease half alone: the gateway's own plugin
 // (pluginApi.js) takes leases through it under the same rules. Which machines may sync and host comes from src/core/rojoAccess.js
 // (rojo.maySync, rojo.mayHost, rojo.links.allowed). A Studio on another
-// machine is reached over the link links.js picks (SSH tunnel first, then
+// machine is reached over the link links.js picks (the app's tunnel first, then
 // Tailscale or LAN when allowed); each lease records its link, and every
 // lease change is handed to onChange (the feature saves the leases and
 // brings the tunnels and serve addresses in line).
@@ -685,7 +685,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
       const ready = await deps.links.prepare({ project, machine: target.machine, choice: /** @type {*} */ (choice), entries: leases.list() });
       if (ready.error) return failed(ready.error);
     }
-    // The address this window connects to: localhost (this PC or an SSH tunnel), or the Tailscale/LAN address the links set.
+    // The address this window connects to: localhost (this PC or an app's tunnel), or the Tailscale/LAN address the links set.
     const pub = projects.publicProject(project);
     const run = await send(target.fullId, 'connect', { project: project.id, timeoutSeconds, forward, host: pub.host, port: pub.port });
     connecting.delete(target.fullId);
@@ -699,7 +699,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   /**
    * TEST_COPIES_ROJO_SYNC: a test copy's one-time sync of its project, right after it opens. The copy is a guest beside
    * the holder (core/rojoLease.js addGuest): no lease is taken, moved or freed, and the holder's window is never asked
-   * anything. Over this PC or an SSH tunnel only (TEST_COPIES_ROJO_SYNC_LINKS); the plugin gets the copy's source place
+   * anything. Over this PC or an app's tunnel only (TEST_COPIES_ROJO_SYNC_LINKS); the plugin gets the copy's source place
    * for Rojo's place check (copyOf; the copy keeps PlaceId 0, two-way off). Once Rojo says it synced, or the connect
    * fails, the copy is disconnected and the guest goes. Never throws.
    * @param {{target: Target, project: Project, placeId: number, timeoutSeconds: number, forward?: Forward}} o
@@ -711,7 +711,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     const choice = linkFor(project, target.machine);
     if (choice.refusal) return { ok: false, error: choice.refusal.summary };
     const link = /** @type {import('../../core/rojoAccess.js').RojoLink} */ (choice.link);
-    if (!TEST_COPIES_ROJO_SYNC_LINKS.includes(link)) return { ok: false, link, error: `'${target.machine}' would need ${link}, and a test copy syncs only on the project's own machine or over an SSH tunnel` };
+    if (!TEST_COPIES_ROJO_SYNC_LINKS.includes(link)) return { ok: false, link, error: `'${target.machine}' would need ${link}, and a test copy syncs only on the project's own machine or through its app's tunnel` };
     leases.addGuest(project.id, windowRef(target.fullId), { now: started, link });
     copySyncs.set(target.fullId, { project: project.id, done: false, at: started });
     /** @type {{ok: true, link: string, seconds: number}|{ok: false, error: string, link?: string}} */
@@ -721,7 +721,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
       if (ready.error) {
         out = { ok: false, link, error: ready.error };
       } else {
-        // localhost: the project on this machine, or the SSH tunnel's end there (never a Tailscale or LAN address).
+        // localhost: the project on this machine, or the tunnel's end there (never a Tailscale or LAN address).
         const run = await send(target.fullId, 'connect', { project: project.id, timeoutSeconds, forward, host: 'localhost', port: project.port, copyOf: placeId });
         out = run.error ? { ok: false, link, error: run.error }
           : syncs(run.report, project.id) ? { ok: true, link, seconds: Math.round((now() - started) / SECOND) }
@@ -944,7 +944,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
    * The Devices map's Rojo data: each project with its host machine, port,
    * state and its one holder window (or none). Keeps RojoLeases.list()'s
    * {project, holder, also} keys. link is how the holder gets it (RojoSync.link:
-   * thisPC, sshTunnel, tailscale or lan; thisPC while idle); an SSH tunnel's
+   * thisPC, appTunnel, tailscale or lan; thisPC while idle); a tunnel's
    * state rides along in syncing.tunnel.
    */
   function map() {
@@ -956,7 +956,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     const syncing = (l, port, projectId) => {
       const view = holderView(l);
       if (!view) return view;
-      const tunnel = l?.link === 'sshTunnel' && port !== null ? deps.links?.tunnelState(l.machine, port) ?? null : null;
+      const tunnel = l?.link === 'appTunnel' && port !== null ? deps.links?.tunnelState(l.machine, port) ?? null : null;
       return { ...view, connected: syncingNow(projectId, l.studioId), ...(tunnel ? { tunnel } : {}) };
     };
     const entries = known.map((p) => {

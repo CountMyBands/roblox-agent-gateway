@@ -1,5 +1,5 @@
 // The real process runner (src/machines/hosts/run.js), tried only on node
-// itself (never PowerShell, ssh, ps, open or kill), and how the real place
+// itself (never PowerShell, ps, open or kill), and how the real place
 // hosts are chosen and wired: realPlaceHosts, the resolver, the stubs when no
 // runner is passed, and the Studio process lister for the studios feature.
 import test from 'node:test';
@@ -63,29 +63,28 @@ test('runner: a detached start is its own process group, unref\'d, answering its
   assert.equal(spawned[0].child.unrefed, true);
 });
 
-test('the fake runner decodes PowerShell scripts, local and remote, and refuses calls it has no answer for', async () => {
+test('the fake runner decodes PowerShell scripts and refuses calls it has no answer for', async () => {
   const enc = encodePowerShell("'hi'");
   assert.equal(scriptOf(['-NoProfile', '-EncodedCommand', enc]), "'hi'");
-  assert.equal(scriptOf(['-T', 'igloo', `powershell -NoProfile -EncodedCommand ${enc}`]), "'hi'");
   assert.equal(scriptOf(['-c', 'ps']), 'ps');
   const fake = createFakeRunner([]);
-  await assert.rejects(fake.run('ssh', ['x']), /no answer/);
+  await assert.rejects(fake.run('/bin/sh', ['-c', 'x']), /no answer/);
 });
 
 test('no runner passed: the real hosts are stubs that name the v2 code, and never run anything', async () => {
-  const machine = { id: 'agent', transport: { kind: /** @type {const} */ ('ssh'), command: 'ssh', args: ['agent', '/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP'] } };
+  const machine = { id: 'agent', os: /** @type {const} */ ('mac'), transport: { kind: /** @type {const} */ ('device'), command: '' } };
   const host = createPlaceHost({ machine, os: 'mac', remote: true });
   await assert.rejects(host.listStudioProcesses(), (e) => e instanceof NotYetPorted && /no process runner/.test(e.message) && /lib\/place-hosts\.js:472/.test(e.message));
   await assert.rejects(/** @type {*} */ (host.readCapture)(['a']), NotYetPorted);
   assert.throws(() => realPlaceHosts({ rules: /** @type {*} */ ({}) }), /needs a process runner/);
 });
 
-test('realPlaceHosts picks each machine\'s adapter by its OS and reuses its ssh arguments', async () => {
+test('realPlaceHosts picks each machine\'s adapter by its OS', async () => {
   const w = await createFakeWorld({ machines: [{ id: 'win' }, { id: 'agent', os: 'mac', remote: true }, { id: 'odd', remote: true }] });
-  // The fake world's machines carry no ssh arguments; give agent real-looking ones.
-  w.router.backends.get('agent').machine.transport = { kind: 'ssh', command: 'ssh.exe', args: ['-T', 'agent', '/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP'] };
+  // The fake world's machines say no OS; agent says it is a Mac, as a machine paired by code does when it is added.
+  w.router.backends.get('agent').machine.os = 'mac';
   w.rules.useValues({ machines: { win: { 'machines.os': 'windows' } } });
-  const fake = createFakeRunner((call) => (call.command === 'ssh.exe' ? '88520 12:34 /Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio -placeId 9' : 'GATEWAY_JSON:[]'));
+  const fake = createFakeRunner((call) => (call.command === '/bin/sh' ? '88520 12:34 /Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio -placeId 9' : 'GATEWAY_JSON:[]'));
   const resolve = placeHostResolver({ router: w.router, rules: w.rules, make: realPlaceHosts({ rules: w.rules, run: fake.run }) });
 
   const win = resolve('win');
@@ -99,7 +98,7 @@ test('realPlaceHosts picks each machine\'s adapter by its OS and reuses its ssh 
   assert.ok('host' in agent);
   assert.equal(agent.host.os, 'mac');
   assert.deepEqual((await agent.host.listStudioProcesses()).map((p) => [p.pid, p.placeId]), [[88520, 9]]);
-  assert.deepEqual(fake.calls[1].args, ['-T', 'agent', 'ps -axww -o pid=,etime=,command=']);
+  assert.deepEqual([fake.calls[1].command, ...fake.calls[1].args], ['/bin/sh', '-c', 'ps -axww -o pid=,etime=,command=']);
 
   const odd = resolve('odd');
   assert.equal('problem' in odd && odd.problem.rule, 'machines.os', 'an OS it cannot tell is the machines.os problem, as before');

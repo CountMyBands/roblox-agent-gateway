@@ -6,10 +6,9 @@
 // chunks through execute_luau when a Studio can't use HTTP; they never enter
 // an agent's context.
 //
-// The relay listens on 127.0.0.1 (relay.js). A remote machine reached over
-// SSH gets it at its own 127.0.0.1 through an ssh -R forward (forward.js); a
-// machine paired by code whose app offers tunnels gets the same forward over
-// its app's device link (machines/linkTunnel.js), whichever route that is on.
+// The relay listens on 127.0.0.1 (relay.js). A remote machine whose app offers
+// tunnels gets it at its own 127.0.0.1 through a forward over its app's device
+// link (forward.js, machines/linkTunnel.js), whichever route that is on.
 // Tailscale is the fallback address (the only one for an older app). Each Studio's reach is checked by a
 // small Luau script (check.luau) whose answer is remembered per Studio and
 // per machine.
@@ -27,7 +26,7 @@ import { errorText } from '../../machines/backend.js';
 import { fill, textOf, textResult } from '../../core/text.js';
 import { TransferStore, isKey, newKey } from './store.js';
 import { relayRouter, startRelay } from './relay.js';
-import { createAppRelayForward, createRelayForward } from './forward.js';
+import { createAppRelayForward } from './forward.js';
 import { checkProblems, describeCheck, relayCause } from './check.js';
 import { insertFolders, readInsertFile } from './insert.js';
 import { SCRIPTS, fillLuau, luauString, luauStringList } from './luau.js';
@@ -51,7 +50,6 @@ import {
  * @typedef {import('../../core/text.js').ToolResult} ToolResult
  * @typedef {import('./check.js').CheckReport} CheckReport
  * @typedef {import('./forward.js').RelayForward} RelayForward
- * @typedef {import('./forward.js').Spawn} Spawn
  * @typedef {{error: string, report?: undefined} | {report: Record<string, *>, error?: undefined}} LuauReport
  * @typedef {{stdout: string, stderr: string, error: Error|null}} TailscaleResult
  * @typedef {{mode?: 'http'|'inline', reason?: string, cause?: string|null, fix?: string|null, url?: string|null, placeId?: number|null,
@@ -66,7 +64,6 @@ import {
  * @property {number} [relayPort]        listen and advertise this port instead of the rule (tests pass 0 for a free one)
  * @property {number} [relayListenPort]  listen here but advertise the rule's port (a doorway in front)
  * @property {(fullId: string, code: string) => Promise<ToolResult>} [runLuau] default: the router's execute_luau in Edit
- * @property {Spawn} [spawn]             starts the ssh forward process; tests pass a fake, never real ssh
  * @property {(args: string[], o?: {timeoutMs?: number}) => Promise<TailscaleResult>} [tailscale] runs the Tailscale CLI; tests pass a fake
  * @property {{baseline: (fullId: string) => number|null|undefined, read: (fullId: string) => Promise<number|null>, set: (fullId: string, step: number) => void}} [undo]
  *   the window's undo baseline (close_studio's "edited since it opened" mark); default none
@@ -77,8 +74,6 @@ import {
  *   the device link (machines/deviceLink.js): a machine paired by code whose app offers tunnels gets the relay forward over it
  */
 
-const SSH = /(^|[\\/])ssh(\.exe)?$/i;
-const MIN_SSH_ARGS = 2; // not-a-rule: a destination plus the remote command
 // Studio's own tool and datamodel names (protocol, not policy). Serializing
 // and pasting run against the Edit datamodel (TRANSFER_EDIT_MODE_ONLY).
 const EXECUTE_LUAU = 'execute_luau';
@@ -148,24 +143,20 @@ export function createFeature(ctx) {
   /** @param {string} machine */
   const isRemote = (machine) => Boolean(backendOf(machine)?.remote);
 
-  // ------------------------------------------------------------------ the SSH forward
+  // ------------------------------------------------------------------ the relay forward
 
-  /** Whether this backend is reached over ssh (its forward is an ssh -R). @param {import('../../machines/backend.js').Backend} b */
-  const overSsh = (b) => SSH.test(String(b.machine?.transport?.command ?? '')) && (b.machine?.transport?.args ?? []).length >= MIN_SSH_ARGS;
   /** Whether this backend is paired by code with an app that offers tunnels (its forward rides the device link). @param {import('../../machines/backend.js').Backend} b */
   const overApp = (b) => b.machine?.transport?.kind === 'device' && typeof deps.devices?.tunnel === 'function' && deps.devices.canTunnel(b.id) === true;
 
   /** @param {import('../../machines/backend.js').Backend} b @returns {string|null} what identifies the forward it wants, or null */
   function wantedForward(b) {
-    const transport = b.machine?.transport;
-    // Every remote ssh machine gets one (TRANSFER_FORWARD_ENABLED), and every machine paired by code whose app tunnels.
+    // Every machine paired by code whose app tunnels gets one (TRANSFER_FORWARD_ENABLED).
     if (!started || !b.enabled || !b.remote) return null;
-    if (overSsh(b)) return JSON.stringify([transport?.command, transport?.args ?? [], advertisedPort]);
     if (overApp(b)) return JSON.stringify(['app', advertisedPort]);
     return null;
   }
 
-  /** Starts, restarts (its ssh settings changed) or stops one machine's forward. @param {import('../../machines/backend.js').Backend} b */
+  /** Starts, restarts (its port changed) or stops one machine's forward. @param {import('../../machines/backend.js').Backend} b */
   function syncForward(b) {
     const key = wantedForward(b);
     const current = forwards.get(b.id);
@@ -179,15 +170,8 @@ export function createFeature(ctx) {
       summary: `Retrying the relay forward to '${b.id}' in ${Math.round(delayMs / 1000)} s${error ? ` (${error})` : ''}`,
       detail: { delayMs, error },
     });
-    const transport = /** @type {import('../../machines/backend.js').Transport} */ (b.machine.transport);
-    const forward = overSsh(b)
-      ? createRelayForward({
-        name: b.id, command: transport.command, args: transport.args ?? [], port: advertisedPort,
-        env: { ...process.env, ...(transport.env ?? {}) },
-        spawn: deps.spawn, now, log, onRetry,
-      })
-      // The same forward over the app's device link: its 127.0.0.1:<port> reaches this PC's relay.
-      : createAppRelayForward({ devices: /** @type {*} */ (deps.devices), name: b.id, port: advertisedPort, log, onRetry });
+    // The forward over the app's device link: its 127.0.0.1:<port> reaches this PC's relay.
+    const forward = createAppRelayForward({ devices: /** @type {*} */ (deps.devices), name: b.id, port: advertisedPort, log, onRetry });
     forwards.set(b.id, { key, forward });
     forward.start();
   }
@@ -208,7 +192,7 @@ export function createFeature(ctx) {
   /**
    * The addresses a Studio on this machine may reach the relay at, best
    * first: the hub's loopback address for a local machine; for a remote one
-   * its forwarded loopback address (once ssh says the forward is up), then
+   * its forwarded loopback address (once its app says the forward is up), then
    * the tailnet address (TRANSFER_URL_ORDER). No machine has an address set
    * by hand (TRANSFER_MACHINE_URL).
    * @param {string} machine @returns {string[]}
@@ -282,7 +266,7 @@ export function createFeature(ctx) {
     const urls = relayUrlsFor(machine);
     const known = studioRelay.get(fullId)?.url;
     const baseUrl = url || (known && urls.includes(known) ? known : urls[0]);
-    if (!baseUrl) return { error: `Machine '${machine}' is remote but the gateway has no address it can reach the relay at: its forward (over SSH or its app's link) is not up yet and no Tailscale address was found. Make sure Tailscale is running on this PC, or wait for the forward.` };
+    if (!baseUrl) return { error: `Machine '${machine}' is remote but the gateway has no address it can reach the relay at: its forward (over its app's link) is not up yet and no Tailscale address was found. Make sure Tailscale is running on this PC, or wait for the forward.` };
     return runReport(fullId, template, {
       BASE_URL: luauString(baseUrl), TOKEN: luauString(getToken()), REQUIRE_CLASS: luauString(''),
       ALLOW_TOGGLE: 'true', ...values, // TRANSFER_ALLOW_TOGGLE_HTTP_ENABLED
@@ -720,7 +704,7 @@ export function createFeature(ctx) {
         host = ip.stdout.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? null;
       }
       if (host) discoveredPublicUrl = `http://${host}:${advertisedPort}`;
-      else activity.event({ type: 'transfer', message: 'no Tailscale address found; remote machines reach the relay only through their SSH forward' });
+      else activity.event({ type: 'transfer', message: 'no Tailscale address found; remote machines reach the relay only through their app\'s forward' });
     }
     if (rules.get('devices.tailscalePublish') !== true) { tailscaleState = 'disabled'; return; }
     if (advertisedPort === TRANSFER_RELAY_V3_DEV_PORT) {

@@ -1,6 +1,6 @@
 // @ts-check
-// The one place the place hosts start processes: PowerShell, sh and ssh for
-// a machine's OS side. Everything else in src/machines/hosts/ takes this as
+// The one place the place hosts start processes: PowerShell and sh for this
+// PC's OS side. Everything else in src/machines/hosts/ takes this as
 // an injected `run`, so tests pass a fake and never start anything.
 //
 // run(command, args, {input, timeoutMs, stallMs, binary, detached}):

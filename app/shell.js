@@ -63,7 +63,7 @@ import {
   DEVICES_APP_PAIRING_WINDOW_HEIGHT, DEVICES_APP_PAIRING_WINDOW_WIDTH, DEVICES_PAIR_CODE_DIGITS, DEVICES_APP_RELOAD_AFTER_FAIL_MS, DEVICES_APP_REPICK_MS, DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED,
   DEVICES_APP_UNPAIR, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL, DEVICES_UPDATES_CHECK_ON_RECONNECT, DEVICES_UPDATES_CHECK_WHEN_HUB_ASKS_MS, DEVICES_UPDATES_PROTOCOL_REFUSAL_CHECK_GAP_MS,
 } from '../src/constants/devices.js';
-import { MACHINES_SSH_REMOTE_MAC } from '../src/constants/machines.js';
+import { MACHINES_MAC_STUDIO_MCP } from '../src/constants/machines.js';
 import { idFromName } from '../src/machines/machineId.js';
 import { ruleDefault } from '../src/rules/defaults.js';
 
@@ -87,28 +87,6 @@ export const refusedForProtocol = (link) => DEVICES_UPDATES_CHECK_ON_PROTOCOL_RE
  * @param {string[]} argv @returns {'hold'|'drain'|'release'|null}
  */
 export const updateHoldFlag = (argv) => (argv.includes('--hold-for-update-drain') ? 'drain' : argv.includes('--hold-for-update') ? 'hold' : argv.includes('--release-update-hold') ? 'release' : null);
-/**
- * `--repair-device=<machine>` or `--repair-device <machine>` (DEVICES_REPAIR_OVER_SSH): the machine to re-pair over SSH, or null.
- * Chromium moves a second start's plain arguments after the switches it adds, so the name is the first non-switch after the flag.
- * @param {string[]} argv
- */
-export const repairTarget = (argv) => {
-  const joined = argv.find((a) => a.startsWith('--repair-device='));
-  const at = argv.indexOf('--repair-device');
-  const name = joined ? joined.slice('--repair-device='.length) : at >= 0 ? String(argv.slice(at + 1).find((a) => !a.startsWith('-')) ?? '') : '';
-  return /^\w[\w-]*$/.test(name) ? name : null;
-};
-/**
- * `--pair-file=<file>` or `--pair-file <file>` (DEVICES_REPAIR_OVER_SSH on Windows): the hub's re-pair request, or null.
- * As with --repair-device, a second start reaches the running app with Chromium's switches between the flag and the file.
- * @param {string[]} argv
- */
-export const pairFileOf = (argv) => {
-  const joined = argv.find((a) => a.startsWith('--pair-file='));
-  const at = argv.indexOf('--pair-file');
-  const file = joined ? joined.slice('--pair-file='.length) : at >= 0 ? String(argv.slice(at + 1).find((a) => !a.startsWith('-')) ?? '') : '';
-  return file || null;
-};
 export { redactTokens }; // desktop.log and errors bound for Activity (src/core/text.js)
 /**
  * The desktop.log line for a window 'console-message' at error level, or null (APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE).
@@ -192,7 +170,7 @@ export function thisPc(platform = process.platform, host = os.hostname()) {
   const name = String(host ?? '').split('.')[0].trim() || (platform === 'darwin' ? 'Mac' : 'PC');
   const id = idFromName(name) || (platform === 'darwin' ? 'mac' : 'pc');
   if (platform === 'win32') return { id, label: name, enabled: true, transport: { kind: 'local', command: 'cmd.exe', args: ['/c', 'cd /d %LOCALAPPDATA%\\Roblox && .\\mcp.bat'], env: {} } };
-  if (platform === 'darwin') return { id, label: name, enabled: true, transport: { kind: 'local', command: MACHINES_SSH_REMOTE_MAC, args: [], env: {} } };
+  if (platform === 'darwin') return { id, label: name, enabled: true, transport: { kind: 'local', command: MACHINES_MAC_STUDIO_MCP, args: [], env: {} } };
   return null;
 }
 
@@ -382,7 +360,6 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     if (APP_SINGLE_INSTANCE && !app.requestSingleInstanceLock()) { shutdownComplete = true; app.quit(); return false; }
     app.on('second-instance', (/** @type {*} */ _event, /** @type {string[]} */ other) => {
       const flag = lifecycleFlag(other);
-      const repair = repairTarget(other);
       const hold = updateHoldFlag(other);
       if (hold) {
         if (!gw?.router) { log(`npm run update asked to ${hold} an update hold, but no gateway runs here`); return; }
@@ -391,8 +368,6 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
         log(hold === 'drain' ? 'an update is waiting: new playtests are held for the new gateway; queued ones still run'
           : hold === 'hold' ? 'an update is waiting: new playtests are held for the new gateway until it goes' : 'the update stopped waiting: playtests can start again');
       } else if (flag) void quitApp(/** @type {*} */ (flag.slice(2)));
-      else if (repair) void repairDevice(repair);
-      else if (pairFileOf(other)) void pairFromFile(String(pairFileOf(other)));
       else showWindow('a second start of the app');
     });
     app.on('activate', () => showWindow('the Dock icon'));
@@ -423,11 +398,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       }
       syncStartMenuShortcut();
       if (fs.existsSync(path.join(dataDir, 'config.json'))) throw new Error(`${dataDir} holds a config.json, so it looks like a v2 data folder; v3 keeps its own (${DATA_FOLDER_NAME}).`);
-      // A re-pair start (--pair-file) is the hub's, with no one at this PC asking for a window: it uses the note up and stays hidden.
-      if (hiddenAtLaunch && reopenNoted()) {
-        if (pairFileOf(argv)) log('the app before had its window open when it stopped; a re-pair start keeps it closed');
-        else { hiddenAtLaunch = false; log('the app before had its window open when it stopped; showing it'); }
-      }
+      if (hiddenAtLaunch && reopenNoted()) { hiddenAtLaunch = false; log('the app before had its window open when it stopped; showing it'); }
       secrets = deps.createSecretStore({ kind: SECRETS_STORE, dataDir, deps: { safeStorage: electron.safeStorage } });
       mode = await pickMode();
       log(`starting as ${mode === 'hub' ? 'the hub' : pairingWanted ? 'a device waiting to be paired' : 'a paired device'} (${APP_PRODUCT_NAME} ${version})`);
@@ -482,45 +453,6 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     } catch { return false; }
   }
 
-  /**
-   * The hub's re-pair request (DEVICES_REPAIR_OVER_SSH on Windows): {code, hubs} in a file the hub wrote over SSH,
-   * read and deleted at once; the code is tried at each hub address in turn (the LAN first, over TLS with the hub's
-   * pin) and replaces the pairing here. Never logs the code. @param {string} file
-   */
-  async function pairFromFile(file) {
-    /** @type {*} */
-    let request = null;
-    try { request = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { log(`--pair-file: could not read the request: ${/** @type {Error} */ (e).message}`); }
-    try { fs.rmSync(file, { force: true }); } catch (e) { log(`--pair-file: could not delete the request: ${/** @type {Error} */ (e).message}`); }
-    const hubs = Array.isArray(request?.hubs) ? request.hubs.filter((/** @type {*} */ h) => typeof h === 'string' && h) : [];
-    if (typeof request?.code !== 'string' || !hubs.length) { if (request) log('--pair-file: the request has no code or no hub address'); return; }
-    if (!device?.client) { log('--pair-file: this app is not running as a device, so it cannot pair'); return; }
-    for (const hub of hubs) {
-      try {
-        const paired = await device.client.pair({ hubUrl: hub, code: request.code });
-        log(`Paired again with ${hubBase(hub)} as '${paired.machine}' (the hub's re-pair request).`);
-        return;
-      } catch (e) {
-        log(`the hub's re-pair request: pairing at ${hubBase(hub)} failed: ${/** @type {Error} */ (e).message}`);
-      }
-    }
-  }
-
-  /**
-   * Another start asked the hub to re-pair a machine's app over SSH (DEVICES_REPAIR_OVER_SSH): only this
-   * process holds the token store, so the work happens here; the outcome goes to the log and Activity.
-   * @param {string} machine
-   */
-  async function repairDevice(machine) {
-    if (mode !== 'hub' || !gw) { log(`--repair-device ${machine}: only the running hub can re-pair a machine`); return; }
-    try {
-      const done = await gw.adding.pairing.repairOverSsh(machine);
-      log(done.message);
-    } catch (e) {
-      log(`--repair-device ${machine} failed: ${/** @type {Error} */ (e).message}`);
-    }
-  }
-
   /** @returns {Promise<{hubUrl: string, machine: string, token: string, routes?: {kind: string, url: string}[]}|null>} */
   async function readPairing() {
     try {
@@ -546,7 +478,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       return 'device';
     }
     if (fs.existsSync(machinesFile())) return 'hub';
-    if (await readPairing() || (argOf(argv, '--pair') && argOf(argv, '--code')) || pairFileOf(argv)) return 'device';
+    if (await readPairing() || (argOf(argv, '--pair') && argOf(argv, '--code'))) return 'device';
     if (!DEVICES_APP_FIRST_START_PAIRS || argv.includes('--hub') || !thisPc(platform)) return 'hub';
     log('First start with no pairing and no hub config: showing the pairing window (start with --hub to make this PC the hub).');
     pairingWanted = true;
@@ -777,8 +709,6 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       },
     });
     flushAppErrors();
-    const pairFile = pairFileOf(argv);
-    if (pairFile) await pairFromFile(pairFile);
     const pairHub = argOf(argv, '--pair');
     const pairCode = argOf(argv, '--code');
     if (pairHub && pairCode && !(await readPairing())) {

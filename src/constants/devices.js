@@ -122,7 +122,7 @@ export const DEVICES_LISTEN_RETRY_MS = 5000;
 /**
  * The device port speaks TLS with the hub's certificate, and on the LAN only TLS: plain HTTP only on loopback (this PC) and the tailnet (Tailscale's serve comes in on loopback).
  *
- * Why: the user (2026-12-04, a: right after the cut-over): the link between the hub and a paired machine carries that machine's token, its agents' calls and its files; on the LAN it went in the clear. Until 2026-12-08 the LAN took plain HTTP beside TLS for older apps; the user (2026-12-08, #11 A): the LAN refuses plain HTTP. An app that holds the hub's pin reaches the hub over the LAN only through TLS pinned to the hub's certificate (tls/hubCert.js: no CA, no warnings), its link, its requests and its window alike, and pairs over the LAN through TLS too, checking the certificate against the pin the hub answers with. A plain connection on the LAN is closed unanswered (an Activity line says so; an HTTP answer made apps from before this retry the LAN, or take it as back), and without a certificate the port stays off the LAN; an app with no pin skips its LAN routes. A LAN connection that fails TLS is never retried in the clear: the app moves to its next route (Tailscale, itself encrypted), and machines reached over SSH keep their SSH link whatever happens here.
+ * Why: the user (2026-12-04, a: right after the cut-over): the link between the hub and a paired machine carries that machine's token, its agents' calls and its files; on the LAN it went in the clear. Until 2026-12-08 the LAN took plain HTTP beside TLS for older apps; the user (2026-12-08, #11 A): the LAN refuses plain HTTP. An app that holds the hub's pin reaches the hub over the LAN only through TLS pinned to the hub's certificate (tls/hubCert.js: no CA, no warnings), its link, its requests and its window alike, and pairs over the LAN through TLS too, checking the certificate against the pin the hub answers with. A plain connection on the LAN is closed unanswered (an Activity line says so; an HTTP answer made apps from before this retry the LAN, or take it as back), and without a certificate the port stays off the LAN; an app with no pin skips its LAN routes. A LAN connection that fails TLS is never retried in the clear: the app moves to its next route (Tailscale, itself encrypted).
  * v2: none (v2's device link was plain ws:// on the LAN)
  * Applies to: Devices
  */
@@ -227,32 +227,32 @@ export const DEVICES_PAIR_CODES_HASHED_ONLY = true;
 export const DEVICES_PAIR_ONE_CODE_AT_A_TIME = true;
 
 /**
- * A pairing code can be made for a machine the hub already reaches over SSH (Add a machine > Code, For: that machine):
- * the app that uses it joins that machine, under its own name and settings, instead of adding a new one named after its
- * host. Its link is then presence only (DEVICES_LINK_SSH_PRESENCE_ONLY): Studio, launches and test copies stay on SSH,
- * and the app brings the dashboard window, its updates and the machine's CPU and memory to list_devices.
+ * A pairing code can be made for a machine already listed (Add a machine > Code, For: that machine): the app that uses
+ * it joins that machine, under its own name and settings, instead of adding a new one named after its host. Any older
+ * token of that machine is revoked, and the app gets the whole link (Studio, launches, test copies, tunnels). This is how
+ * an app whose pairing was lost pairs again, and how a machine moved to its app's link (MACHINES_APP_LINK_ONLY) gets its app.
  *
- * Why: SSH playtest PCs were wanted on the app the way a v2-paired SSH machine is (2026-12-07). Pairing by code always added a second
- * machine named after the host (a duplicate of the same PC, with none of its settings), and switching such a PC to the
- * app's own link would drop what playtests use over SSH (Studio's MCP switch, ending a playtest's child Studios).
- * v2: none: v2 paired an SSH machine's app with install:device over SSH (scripts/install-device.mjs)
- * Learned from: 2026-12-07, adding two Windows playtest PCs over SSH
+ * Why: Pairing by code always added a second machine named after the host (a duplicate of the same PC, with none of its
+ * settings). The user (2026-12-09): "you should have to install the app and then pair with the hub", so a listed
+ * machine is reached only once its app pairs, and it keeps its settings when it does.
+ * v2: none: v2 paired a machine's app with install:device (scripts/install-device.mjs)
+ * Learned from: 2026-12-07, pairing the apps of two listed Windows playtest PCs; 2026-12-09, the move to app links only
  * Applies to: Add a machine, Devices, POST /api/devices/pairing, POST /api/pair
- * Agents are told: DEVICES_PAIR_ATTACH_TO_SSH_TEXT.
+ * Agents are told: DEVICES_PAIR_FOR_MACHINE_TEXT.
  */
-export const DEVICES_PAIR_ATTACH_TO_SSH = true;
+export const DEVICES_PAIR_FOR_MACHINE = true;
 
 /**
- * What the hub's window is told when a code is asked for a machine it can't be made for (DEVICES_PAIR_ATTACH_TO_SSH); {machine} is its name.
+ * What the hub's window is told when a code is asked for a machine it can't be made for (DEVICES_PAIR_FOR_MACHINE); {machine} is its name.
  * Why: One line that says what to pick instead.
  */
-export const DEVICES_PAIR_ATTACH_TO_SSH_TEXT = "A code can be made only for a machine reached over SSH, and '{machine}' isn't one. Pick New machine.";
+export const DEVICES_PAIR_FOR_MACHINE_TEXT = "A code can be made only for a machine reached through its app, and '{machine}' isn't one. Pick New machine.";
 
 /**
- * What the joining app is told when it is not the kind of machine the code was made for (DEVICES_PAIR_ATTACH_TO_SSH); {machine}, {expected} and {actual} are filled in.
+ * What the joining app is told when it is not the kind of machine the code was made for (DEVICES_PAIR_FOR_MACHINE); {machine}, {expected} and {actual} are filled in.
  * Why: A Mac's app must never join a Windows PC's entry (or the other way round); one line says to make the code for the right machine.
  */
-export const DEVICES_PAIR_ATTACH_OS_TEXT = "This code is for '{machine}', a {expected}, and this is a {actual}. Make a new code for this machine.";
+export const DEVICES_PAIR_FOR_MACHINE_OS_TEXT = "This code is for '{machine}', a {expected}, and this is a {actual}. Make a new code for this machine.";
 
 /**
  * Unpairing revokes every token of the machine.
@@ -458,7 +458,7 @@ export const DEVICES_LINK_NEEDS_TOKEN_TEXT = 'This machine is not paired with th
 /**
  * Only a machine paired by code carries its Studio over the device link; this PC's own token opens no link at all.
  *
- * Why: This PC is the hub, so a dashboard token of it opens no link. A machine reached over SSH keeps its Studio on SSH; its app connects for presence only (DEVICES_LINK_SSH_PRESENCE_ONLY).
+ * Why: This PC is the hub, so a dashboard token of it opens no link. Every other machine is reached through its app (MACHINES_APP_LINK_ONLY).
  * v2: lib/devices.js:494 (no device named …)
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: Devices
@@ -473,23 +473,6 @@ export const DEVICES_LINK_APP_MACHINES_ONLY = true;
 export const DEVICES_LINK_APP_MACHINES_ONLY_TEXT = "The hub reaches '{machine}' another way, not through its app.";
 
 /**
- * The app on a machine reached over SSH connects for presence only.
- *
- * Why: A machine the hub reaches over SSH may still run the app (with a device token of its own). Its link is listed (list_devices) and answers what it advertises (screenshots and permissions on a Mac, update), so machine_screenshot keeps working; it never carries the Studio (SSH does), the place host or its agents' calls (agents there use the hub's own address).
- * v2: lib/devices.js:483-508 (any machine's app connected; Studio stayed on SSH)
- * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
- * Applies to: Devices, list_devices, machine_screenshot
- * Agents are told: DEVICES_LINK_SSH_PRESENCE_ONLY_TEXT.
- */
-export const DEVICES_LINK_SSH_PRESENCE_ONLY = true;
-
-/**
- * What an agent on such a machine is told when it calls through the app's endpoint (DEVICES_LINK_SSH_PRESENCE_ONLY); {machine} is its name.
- * Why: One line that says where to connect instead.
- */
-export const DEVICES_LINK_SSH_PRESENCE_ONLY_TEXT = "The hub reaches '{machine}' over SSH, so agents there connect to the hub's own address, not this app's.";
-
-/**
  * What a call to a machine's app fails with when the app did not offer that method in its hello; {machine}, {version} and {method} are filled in.
  *
  * Why: Each app lists what it can do in its hello; the hub asks an older app only for those, and anything else fails at once with a line that says to update, instead of waiting for a timeout.
@@ -501,29 +484,24 @@ export const DEVICES_APP_LACKS_METHOD_TEXT = "device '{machine}' runs app {versi
 /**
  * What a call to a machine with no app connected fails with; {machine} is its name.
  *
- * Why: v2's wording ("has no client connected") read as the machine being down, while its Studio was reached over
- * SSH and worked (home, 2026-12-07); it now names the app and says the machine itself may still be fine.
+ * Why: v2's wording ("has no client connected") did not say what to do; it now names the app and where to look.
  * v2: lib/devices.js:358-360
  * Learned from: the user, 2026-12-07 ("Can you find all these types of weird bugs please and figure it all out")
  * Applies to: list_devices, machine_screenshot
  */
-export const DEVICES_NO_APP_CONNECTED_TEXT = "'{machine}' has no Roblox Agent Gateway app connected (its Studio may still be reached over SSH; list_devices says).";
+export const DEVICES_NO_APP_CONNECTED_TEXT = "'{machine}' has no Roblox Agent Gateway app connected (list_devices says why).";
 
 /**
- * list_devices: one short `note` on a machine whose app and Studio link disagree, or whose Studio link is not up, so an
- * app that isn't paired or connected never reads as the machine being down. {studio} is its Studio link ('connecting',
- * 'down', 'off'). No note while both are up, or on the hub.
+ * list_devices: one short `note` on a machine whose Studio link is not up. {studio} is its Studio link ('connecting',
+ * 'down', 'off'). No note while it is up, or on the hub.
  *
- * Why: list_devices said home was "not_installed" (and "connected: 4" of 5) while gateway_status listed home connected
- * with 41 tools: its Studio is reached over SSH and only the app (screenshots, app info) was missing. Each machine now
+ * Why: list_devices once said a machine was "not_installed" while gateway_status listed it connected. Each machine
  * carries `studio` (its Studio link, what agents use) beside `state` (its app's link), the top-level `connected`
  * counts machines whose Studio is reachable, `appsConnected` counts apps, and `state` 'not_installed' is 'not_paired'.
  * Learned from: the user, 2026-12-07 ("Can you find all these types of weird bugs please and figure it all out")
  * Applies to: list_devices, GET /api/devices
  */
 export const DEVICES_LIST_STATE_NOTES = Object.freeze({
-  notPaired: 'Its Studio is reached over SSH and works. No Roblox Agent Gateway app is paired here; only machine_screenshot and app info need one.',
-  appDisconnected: 'Its Studio is reached over SSH and works. Its Roblox Agent Gateway app is not connected right now; only machine_screenshot and app info need it.',
   studioDown: "Its Studio link is {studio}: agents can't use its Studios until it is back (gateway_status says why).",
 });
 
@@ -617,7 +595,7 @@ export const DEVICES_CLIENT_PAIRING_SECRET_NAME = 'device.pairing';
 /**
  * On a Mac, the device pairing lives in an owner-only file, not the keychain.
  *
- * Why: A self-signed Mac app has no Apple Team ID, so the login keychain trusts each build rather than the signer, and every update asked for keychain access again (and the app waits on the dialog). The pairing only lets this Mac connect to the hub as itself; the hub's secrets (Open Cloud keys, the cookie) stay in the keychain. A pairing still sealed in the keychain is never read (no prompt): the hub re-pairs such a Mac over SSH (DEVICES_REPAIR_OVER_SSH).
+ * Why: A self-signed Mac app has no Apple Team ID, so the login keychain trusts each build rather than the signer, and every update asked for keychain access again (and the app waits on the dialog). The pairing only lets this Mac connect to the hub as itself; the hub's secrets (Open Cloud keys, the cookie) stay in the keychain. A pairing still sealed in the keychain is never read (no prompt): such a Mac pairs again with a code made for it (DEVICES_PAIR_FOR_MACHINE).
  * v2: client/rag-client.mjs:22-36 (~/.rag/client.json, mode 0600)
  * Applies to: Devices
  * Learned from: the user, 2026-12-05 (keychain prompts on every Mac update; the Mac-permissions worker's finding)
@@ -626,36 +604,6 @@ export const DEVICES_MAC_PAIRING_IN_FILE = true;
 
 /** The Mac's pairing file in the app's data folder (DEVICES_MAC_PAIRING_IN_FILE), mode 0600. */
 export const DEVICES_MAC_PAIRING_FILE = 'pairing.json';
-
-/**
- * The app's data folder on a Mac, below the home folder (where DEVICES_MAC_PAIRING_FILE goes).
- *
- * Why: The hub writes a re-paired Mac's pairing there over SSH (DEVICES_REPAIR_OVER_SSH); Electron keeps userData in Application Support under the data folder's name (DATA_FOLDER_NAME).
- * Applies to: Devices
- */
-export const DEVICES_MAC_DATA_DIR = 'Library/Application Support/agent-gateway-v3';
-
-/**
- * The hub may re-pair the app on a machine it reaches over SSH, with no one at that machine: a Mac gets a fresh pairing written straight into its pairing file; a Windows PC gets a one-time pairing code for that machine, which its app exchanges itself.
- *
- * Why: A Mac whose pairing is sealed in its keychain can only read it through a keychain prompt, which kept coming back for the user. The hub issues a new token, writes {hubUrl, machine, token, hubPin} into the Mac's DEVICES_MAC_PAIRING_FILE (0600) on stdin over the machine's own SSH link, and only then revokes the machine's other tokens, so the app never reads the keychain. A Windows app keeps its pairing sealed by its own process, so the hub makes a code for the machine (DEVICES_PAIR_ATTACH_TO_SSH), writes {code, hubs} on stdin into DEVICES_REPAIR_REQUEST_FILE in the app's data folder and starts the app with --pair-file in the logged-on user's session; the app pairs over the hub's routes (the LAN first, over TLS with the hub's pin) and deletes the file. That put a v2-paired app with no pin back on the hub after the LAN took only TLS (2026-12-08), when its tailnet route could not reach the hub. The code never leaves the hub's process but on that stdin. Run from the hub PC: the app's --repair-device <machine> (only the hub's own process holds the token store); an app older than the hub is refused, since it may not read the request.
- * v2: scripts/install-device.mjs (the token travelled in device.json over SSH)
- * Applies to: Devices
- * Learned from: the user, 2026-12-05 ("the keychain prompt keeps coming back"); 2026-12-08 (re-pair a Windows PC remotely, no one at it)
- */
-export const DEVICES_REPAIR_OVER_SSH = true;
-
-/** A Windows app's re-pair request from the hub (DEVICES_REPAIR_OVER_SSH), in its data folder until the app reads and deletes it. */
-export const DEVICES_REPAIR_REQUEST_FILE = 'pair-request.json';
-
-/**
- * The first app version that reads the hub's re-pair request (--pair-file, DEVICES_REPAIR_OVER_SSH on Windows); an older app is not asked.
- *
- * Why: An older app takes an unknown flag on a second start as "show the window", so the request would open a window on that PC and pair nothing. Comparing with the hub's own version instead refused a 3.0.204 app, which reads it, once the hub moved on to 3.0.205.
- * v2: none: new in v3
- * Applies to: Devices
- */
-export const DEVICES_REPAIR_MIN_APP_VERSION = '3.0.204';
 
 // ---------------------------------------------------------------- the companion app's connection
 

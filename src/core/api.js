@@ -51,7 +51,7 @@ import { machineBasics } from './router.js';
  * @property {ReturnType<typeof import('../features/devices/index.js').createFeature>} [devices]  list_devices' list, for GET /devices
  * @property {import('../features/deviceHealth/index.js').DeviceHealth} [deviceHealth]  each window's and machine's health on /devices-map
  *
- * @typedef {{registry: import('../machines/registry.js').MachineRegistry, ssh: import('../machines/sshAdd.js').SshAdd, pairing: import('../machines/pairing.js').Pairing}} AddMachines
+ * @typedef {{registry: import('../machines/registry.js').MachineRegistry, pairing: import('../machines/pairing.js').Pairing}} AddMachines
  */
 
 // HTTP status codes (protocol, not policy).
@@ -80,7 +80,7 @@ function statusOf(e) {
 
 /**
  * @param {{rules: Registry, store: RuleStore, settings?: import('./settings.js').Settings|null, activity: Activity, router: Router, auth: Auth, leases: RojoLeases, features: ApiFeatures, info: () => {version: string, port: number|null, devicePort?: number|null}, onRulesChanged?: () => void, adding?: AddMachines, devices?: {drop: (machine: string, reason: string) => boolean, tokenRefusedAt?: (machine: string) => string|null, protocolRefusedOf?: (machine: string) => {theirs: string, at: string}|null, describe?: (machine: string) => {route?: string|null}}}} o
- *   adding: Add a machine (src/machines/registry.js, sshAdd.js, pairing.js); without it the /pair and /machines routes are absent
+ *   adding: Add a machine (src/machines/registry.js, pairing.js); without it the /pair and /machines routes are absent
  *   devices: the device link (src/machines/deviceLink.js); unpairing drops the machine's app link at once
  *   desktop, releases (from the desktop app, app/shell.js; @type {(() => *)|null} and {import('../../app/releases.js').Releases|null}):
  *   desktop: its alert, shown in GET /status and /tray; releases: the release relay mounted at /updates (absent without the app)
@@ -187,32 +187,6 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   const projectKey = (row) => {
     const placeId = row.place?.placeId || placeFromListedName(row.name).placeId;
     return placeId ? String(placeId) : row.rojo?.[0] ?? null;
-  };
-
-  /**
-   * How an SSH machine is reached, for the map's link pill: 'tailscale', 'lan' or null.
-   * Only the kind of network, never the command, host or address.
-   * @param {*} b a Backend
-   */
-  const reachVia = (b) => {
-    const t = b.machine?.transport ?? {};
-    const text = [t.command, ...(t.args ?? [])].map(String).join(' ');
-    if (/tailscale|\.ts\.net\b|(^|[^\d.])100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+/i.test(text)) return 'tailscale'; // not-a-rule: Tailscale's CGNAT range 100.64/10
-    if (/(^|[^\d.])(10\.\d+|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d+\.\d+|\.local\b|\.lan\b/i.test(text)) return 'lan'; // not-a-rule: private address ranges
-    return null;
-  };
-
-  /**
-   * The port an SSH machine's link uses, for the map's link label: ssh's -p or -o Port=, else ssh's default.
-   * @param {*} b a Backend
-   */
-  const sshPort = (b) => {
-    const a = (b.machine?.transport?.args ?? []).map(String);
-    for (let i = 0; i < a.length; i += 1) {
-      const v = a[i] === '-p' ? a[i + 1] : a[i] === '-o' ? /^port[= ]\s*(\d+)$/i.exec(a[i + 1] ?? '')?.[1] : /^-p(\d+)$/.exec(a[i])?.[1] ?? /^-oport[= ]?\s*(\d+)$/i.exec(a[i])?.[1];
-      if (v && /^\d+$/.test(v)) return Number(v);
-    }
-    return 22; // not-a-rule: ssh's default port
   };
 
   /**
@@ -362,7 +336,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
       }
       // An app paired by code: the route its hello says it dialled (Tailscale or LAN), while it is connected.
       const route = b.machine?.transport?.kind === 'device' ? devices?.describe?.(b.id)?.route : null;
-      const via = route === 'tailscale' || route === 'lan' || route === 'manual' ? route : b.remote ? reachVia(b) : null;
+      const via = route === 'tailscale' || route === 'lan' || route === 'manual' ? route : null;
       // Laptop or desktop: the machine's own report (its app's hello; the hub's own probe), the setting over it.
       const reportedForm = b.remote ? formFactorOf(devices?.describe?.(b.id)?.client?.formFactor) : localFormFactorNow();
       const setForm = rules.get('machines.formFactor', { machine: b.id });
@@ -374,16 +348,16 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
         // it dropped), and 'notSignedIn' (quiet) for a sign-out read from a Studio that is no longer running.
         signIn: signInShown(b.state, signedIn[b.id]),
         signInSince: b.state === 'connected' ? signedIn[b.id]?.since ?? null : null,
-        // port: the link's port for the map line's tooltip (SSH's, or the hub's device port the app connects to).
+        // port: the link's port for the map line's tooltip (the hub's device port the app connects to).
         reach: (() => {
-          const kind = b.machine?.transport?.kind === 'device' ? 'device' : b.remote ? 'ssh' : 'thisPC';
-          const port = kind === 'ssh' ? sshPort(b) : kind === 'device' ? info().devicePort ?? null : null;
+          const kind = b.machine?.transport?.kind === 'device' ? 'device' : 'thisPC';
+          const port = kind === 'device' ? info().devicePort ?? null : null;
           // A machine with an app: its route list (devices.routes), in its order, each with what it dials and how it went.
           const list = kind === 'device' || devices?.describe?.(b.id)?.connected ? devices?.routeList?.(b.id) ?? null : null;
           return { kind, ...(via ? { via } : {}), ...(port ? { port } : {}), ...(list ? { routes: list } : {}) };
         })(),
         downSince: b.state === 'connected' ? null : downAt.get(b.id) ?? null,
-        // A few words on why the link is down ("SSH timed out"), or null (MACHINES_LINK_DOWN_WORDS).
+        // A few words on why the link is down ("Timed out"), or null (MACHINES_LINK_DOWN_WORDS).
         downReason: b.state === 'connected' ? null : b.downReason?.() ?? null,
         ...(pairing.get(b.id) ?? {}),
         // Its Studio list came back since the link came up (HEALTH_MAP_WINDOWS_NEED_LINK); false: "Looking for Studios…".
@@ -588,7 +562,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     api.get('/rojo/projects', need('any'), route(() => ({ projects: R.listWithPlaces(), summary: R.summary() })));
     /**
      * full() only when the action reaches beyond the gateway's own records:
-     * another machine (a project hosted there, Rojo run over its SSH link), or
+     * another machine (a project hosted there, Rojo run through its app), or
      * a Rojo server (starting one serves files; removing a running one stops
      * it, an adopted v2 server included). Adding or removing a stopped project
      * on this PC only edits the list, so it is not gated.
@@ -613,7 +587,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     api.post('/rojo/projects/:id/reveal', need('hub', 'open project folders'), rojoRoute((req) => R.reveal(req.params.id)));
     api.delete('/rojo/projects/:id/logs', need('hub', 'clear Rojo logs'), rojoRoute((req) => R.clearLogs(req.params.id)));
     api.post('/rojo/plugin/install', need('hub', 'install the Rojo plugin'), full('install the Rojo plugin'), route(async (req, res) => {
-      // body.machine: install on that machine (a Mac or Windows machine over its SSH link, or a paired one through its app); default this PC.
+      // body.machine: install on that machine (a paired one, through its app); default this PC.
       const out = await R.installPlugin({ machine: req.body?.machine });
       res.status(out.error ? FAILED : OK).json(out);
     }));
@@ -622,7 +596,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     api.post('/rojo/projects/:id/open', need('hub', 'open places in Studio'), full('open places in Studio'), rojoRoute((req) => R.openPlace(req.params.id, { placeId: req.body?.placeId })));
     api.post('/rojo/projects/:id/sync', need('hub', 'move Rojo syncs'), full('move Rojo syncs'), rojoRoute((req) => R.pick(req.params.id, { action: req.body?.action, target_studio_id: req.body?.target_studio_id })));
     // "Host a Rojo project here" (features/rojo/picker.js): read-only on the hub's own disk; another machine is
-    // reached over its SSH link, so that is behind full(). A clone is a real action wherever it runs.
+    // reached through its app, so that is behind full(). A clone is a real action wherever it runs.
     const pickerReaches = (/** @type {import('express').Request} */ req) => otherMachine(req.params.machine);
     api.get('/rojo/picker/:machine', need('hub', 'look for Rojo projects on machines'), fullWhen('look for Rojo projects on another machine', pickerReaches), rojoRoute((req) => R.pickerDetect(req.params.machine)));
     api.get('/rojo/picker/:machine/list', need('hub', 'browse folders on machines'), fullWhen('browse folders on another machine', pickerReaches), rojoRoute((req) => R.pickerList(req.params.machine, req.query.dir)));
@@ -721,7 +695,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     return { machine, revoked };
   }));
 
-  // ------------------------------------------------------------ Add a machine: by code, and over SSH
+  // ------------------------------------------------------------ Add a machine: by code
 
   if (adding) {
     /**
@@ -736,17 +710,14 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
         res.status(statusOf(e)).json({ error: errorText(e), ...(e.reason ? { reason: e.reason } : {}), ...(e.field ? { field: e.field } : {}), ...(e.step ? { step: e.step } : {}) });
       });
     };
-    const { pairing, ssh } = adding;
+    const { pairing } = adding;
     // The hub's window makes a code (shown once), watches what became of it, or drops it. {attach: '<machine>'}
-    // makes it for a machine reached over SSH, whose app then joins that machine (DEVICES_PAIR_ATTACH_TO_SSH).
+    // makes it for a listed machine, whose app then joins that machine (DEVICES_PAIR_FOR_MACHINE).
     api.get('/devices/pairing', need('hub', 'pair devices'), addRoute(() => pairing.status()));
     api.post('/devices/pairing', need('hub', 'pair devices'), addRoute((req) => pairing.issue({ attach: req.body?.attach ?? null }), CREATED));
     api.delete('/devices/pairing', need('hub', 'pair devices'), addRoute(() => pairing.cancel()));
     // The joining device: no token, only a valid code (DEVICES_PAIR_CODE_*).
     api.post('/pair', addRoute((req) => pairing.exchange(req.body), CREATED));
-    // SSH: a dry check of the input, and the test-and-add, which reaches the machine.
-    api.post('/machines/ssh/check', need('hub', 'add machines'), addRoute((req) => ssh.check(req.body)));
-    api.post('/machines/ssh', need('hub', 'add machines'), full('reach another machine over SSH'), addRoute((req) => ssh.add(req.body), CREATED));
     // Renaming a machine (MACHINES_RENAME_AT_START): the id it would get (no change), and the rename itself.
     api.get('/machines/:machine/id', need('any'), addRoute((req) => adding.registry.previewId(req.params.machine, {
       ...(typeof req.query.label === 'string' ? { label: req.query.label } : {}), ...(typeof req.query.id === 'string' ? { id: idFromName(req.query.id) } : {}),

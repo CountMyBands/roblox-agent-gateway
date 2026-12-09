@@ -1,8 +1,8 @@
 // @ts-check
-// One connection per machine to its Studio MCP server, over stdio: a local
-// StudioMCP command, or ssh to another machine that runs it; a machine paired
-// by code is reached over its gateway app's device link instead (deviceLink.js
-// tunnels the same MCP messages to the StudioMCP the app runs). The connection
+// One connection per machine to its Studio MCP server: over stdio to the hub's
+// own StudioMCP command, or, for any other machine (paired by code), over its
+// gateway app's device link (deviceLink.js tunnels the same MCP messages to the
+// StudioMCP the app runs). The connection
 // reconnects forever with a doubling backoff, lists the machine's tools
 // leniently (Studio builds have shipped malformed schemas), caches that list
 // on disk so a down machine's tools stay listed, and can be pinged without
@@ -28,7 +28,7 @@ import { doubled } from '../core/backoff.js';
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
  * @typedef {import('../core/activity.js').Activity} Activity
- * @typedef {{kind: 'local'|'ssh'|'device', command: string, args?: string[], env?: Record<string, string>}} Transport
+ * @typedef {{kind: 'local'|'device', command: string, args?: string[], env?: Record<string, string>}} Transport
  *   device: a machine paired by code, reached through its gateway app (machines/pairing.js)
  * @typedef {{id: string, label?: string, enabled?: boolean, os?: 'windows'|'mac', formerIds?: {id: string, until: string}[], transport: Transport}} Machine
  * @typedef {import('@modelcontextprotocol/sdk/shared/transport.js').Transport & {pid?: number|null, closeReason?: string}} Link
@@ -62,16 +62,15 @@ export class StudioDisconnected extends Error {
 const SECOND_MS = 1000; // not-a-rule: milliseconds in a second
 
 /**
- * The stdio link to a Studio MCP command (a local StudioMCP, or ssh running
- * one elsewhere). The device's app (src/devices/client.js) starts its own
- * StudioMCP with this too.
+ * The stdio link to a local Studio MCP command (the hub's own StudioMCP). The
+ * device's app (src/devices/client.js) starts its own StudioMCP with this too.
  * @param {Transport} t
  */
 export function studioMcpTransport(t) {
   return new StdioClientTransport({
     command: t.command,
     args: t.args ?? [],
-    // Windows OpenSSH needs more than the SDK's reduced default environment.
+    // StudioMCP (mcp.bat on Windows) needs more than the SDK's reduced default environment.
     env: /** @type {Record<string, string>} */ ({ ...process.env, ...(t.env ?? {}) }),
     stderr: 'pipe',
   });
@@ -146,7 +145,7 @@ export class Backend {
     this.connectedAt = null;
     /** @type {string|null} */
     this.lastError = null;
-    /** @type {string|null} the link process's last stderr line (ssh's own "Connection timed out"), for downReason() */
+    /** @type {string|null} the link process's last stderr line, for downReason() */
     this.lastStderr = null;
     /** @type {Map<string, Set<{abort: AbortController, tool: string, startedAt: number}>>} Studio id → its calls in flight (HEALTH_END_CALLS_ON_STUDIO_DISCONNECT) */
     this.pendingByStudio = new Map();
@@ -177,9 +176,9 @@ export class Backend {
     return this.machine.enabled !== false && this.rules.get('machines.enabled', this.ctx) !== false;
   }
 
-  /** Remote exactly when it is reached over SSH or through its app (MACHINES_REMOTE: 'auto', fixed in code). */
+  /** Remote exactly when it is reached through its app (MACHINES_REMOTE: 'auto', fixed in code). */
   get remote() {
-    return this.machine.transport?.kind === 'ssh' || this.machine.transport?.kind === 'device' || /(^|[\\/])ssh(\.exe)?$/i.test(String(this.machine.transport?.command ?? ''));
+    return this.machine.transport?.kind === 'device';
   }
 
   get label() {
@@ -509,7 +508,7 @@ export class Backend {
 
   /** For status views: never the command, arguments or environment. */
   /**
-   * A few words on why the link is down, for Devices (MACHINES_LINK_DOWN_WORDS): "SSH timed out", or null when the
+   * A few words on why the link is down, for Devices (MACHINES_LINK_DOWN_WORDS): "Timed out", or null when the
    * error says nothing known (the full text stays in lastError and Activity).
    * @returns {string|null}
    */
@@ -518,7 +517,7 @@ export class Backend {
     const text = `${this.lastError ?? ''} ${this.lastStderr ?? ''}`;
     const hit = MACHINES_LINK_DOWN_WORDS.find(([pattern]) => new RegExp(pattern, 'i').test(text));
     if (!hit) return null;
-    return this.remote && this.machine?.transport?.kind !== 'device' ? `SSH ${hit[1]}` : hit[1].charAt(0).toUpperCase() + hit[1].slice(1);
+    return hit[1].charAt(0).toUpperCase() + hit[1].slice(1);
   }
 
   summary() {

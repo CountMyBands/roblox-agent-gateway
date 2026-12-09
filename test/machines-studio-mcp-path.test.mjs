@@ -7,7 +7,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
-import { Backend } from '../src/machines/backend.js';
+import { Backend, studioMcpTransport } from '../src/machines/backend.js';
 import { createFakeRunner } from '../src/machines/hosts/fakeRun.js';
 import { createStudioMcpResolver, isVersionedStudioMcp, newestStudioMcp, registeredStudioExe } from '../src/machines/studioMcpPath.js';
 import { MACHINES_STUDIO_PROTOCOL_REGISTRY_KEY, MACHINES_STUDIO_REGISTRY_TIMEOUT_MS } from '../src/constants/machines.js';
@@ -131,13 +131,14 @@ test('a local machine runs the current Studio at every connect; Activity records
   assert.equal(followed()[1].detail.command, current);
 });
 
-test('remote and paired machines never ask the resolver', async (t) => {
+test('a machine paired by code never asks the resolver', async (t) => {
   const rules = createRegistry();
   const activity = new Activity(rules);
   let asked = 0;
   const studioMcp = async (/** @type {string} */ command) => { asked++; return { command, changed: false }; };
-  // An ssh machine (kind ssh, so remote): the mock stands in for ssh.
-  const b = new Backend({ id: 'mac', transport: { kind: 'ssh', command: process.execPath, args: [MOCK], env: {} } }, { rules, activity, studioMcp });
+  // Its app's link is the mock Studio MCP server's pipes (deviceLink.js gives the real one).
+  const deviceLink = /** @type {*} */ ({ transport: () => studioMcpTransport({ kind: 'local', command: process.execPath, args: [MOCK], env: {} }) });
+  const b = new Backend({ id: 'mac', transport: { kind: 'device', command: '', args: [], env: {} } }, { rules, activity, studioMcp, deviceLink });
   t.after(() => b.stop({ disabled: true }));
   assert.equal(await b.connect(), true, b.lastError ?? '');
   assert.equal(asked, 0);

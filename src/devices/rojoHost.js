@@ -1,6 +1,6 @@
 // @ts-check
 // Rojo projects hosted on this machine, the app's end of the device link (docs/DEVICES.md, "Rojo hosting"): what the
-// hub did over SSH with sh scripts on a Mac (features/rojo/remote.js, picker.js), done here in node with the hub's own
+// hub once did over SSH with sh scripts on a Mac, done here in node with the hub's own
 // local code, on a Windows PC or a Mac. The hub's side is features/rojo/deviceHost.js. Structured methods only: the
 // hub names a file, a port, a pid or a link, never a command, and each is checked here first.
 //

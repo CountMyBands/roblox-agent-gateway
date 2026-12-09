@@ -9,7 +9,7 @@ import { createRojoWorld } from '../src/features/rojo/fakes.js';
 
 const HOLLOW = 555;
 
-/** Hollow Game hosted on the hub, 'win'; a second PC over SSH. @param {[string, *][]} windows @param {*} [values] */
+/** Hollow Game hosted on the hub, 'win'; a second PC through its app. @param {[string, *][]} windows @param {*} [values] */
 async function world(windows, values) {
   const w = await createRojoWorld({ machines: [{ id: 'win' }, { id: 'den', remote: true }], ...(values ? { values } : {}) });
   for (const [id, o] of windows) w.studios.add(id, o);
@@ -39,7 +39,7 @@ test("the hub doesn't have the game open: another machine's Studio that does syn
   const r = await w.call('rojo_connect', { project: 'Hollow Game' });
   assert.equal(r.isError, false, r.text);
   assert.equal(r.value.target_studio_id, 'den:pc');
-  assert.equal(w.feature.leases.holderOf(w.id).link, 'sshTunnel');
+  assert.equal(w.feature.leases.holderOf(w.id).link, 'appTunnel');
 });
 
 test('rojo.syncOrder: a listed machine comes before the hub; the tool text and the none-open answer follow it', async () => {

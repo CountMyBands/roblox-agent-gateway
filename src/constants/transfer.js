@@ -90,20 +90,9 @@ export const TRANSFER_RELAY_CONSUME_ON_GET = true;
 // ---------------------------------------------------------------- reaching it from other machines
 
 /**
- * SSH forward options.
- *
- * Why: The machine's own SSH login is reused with a reverse forward; -v lets the gateway read whether the forward is up.
- * v2: lib/relay-forward.js:21-24,53-57
- * Platform fact (Studio, Roblox or the OS).
- * Applies to: copy_instance, paste_instance, insert_instance
- * Was the fixed rule transfer.forward.sshArgs.
- */
-export const TRANSFER_FORWARD_SSH_ARGS = '-v -N -o ExitOnForwardFailure=yes -R 127.0.0.1:{port}:127.0.0.1:{port}';
-
-/**
  * First retry of a dropped forward after (ms).
  *
- * Why: A dropped SSH forward is retried quickly, then with growing gaps.
+ * Why: A dropped relay forward is retried quickly, then with growing gaps.
  * v2: lib/relay-forward.js:16
  * Applies to: copy_instance, paste_instance, insert_instance
  * Was the fixed rule transfer.forward.retryMinMs.
@@ -119,16 +108,6 @@ export const TRANSFER_FORWARD_RETRY_MIN_MS = 2000;
  * Was the fixed rule transfer.forward.retryMaxMs.
  */
 export const TRANSFER_FORWARD_RETRY_MAX_MS = 60_000;
-
-/**
- * Forward counts as healthy after (ms).
- *
- * Why: A forward that stayed up this long resets the retry gap to the shortest.
- * v2: lib/relay-forward.js:19
- * Applies to: copy_instance, paste_instance, insert_instance
- * Was the fixed rule transfer.forward.steadyMs.
- */
-export const TRANSFER_FORWARD_STEADY_MS = 60_000;
 
 /**
  * Which relay address to try first.
@@ -197,7 +176,7 @@ export const TRANSFER_CHECK_KEEP_WORKING = true;
 /**
  * Wait for a forward that is still starting.
  *
- * Why: Checking while the SSH forward comes up would settle every Studio there on the slower address.
+ * Why: Checking while the relay forward comes up would settle every Studio there on the slower address.
  * v2: server.js:1231-1233
  * Learned from: 42c7542
  * Applies to: copy_instance, paste_instance, insert_instance
@@ -452,26 +431,6 @@ export const TRANSFER_RELAY_KEY_BYTES = 8;
 export const TRANSFER_RELAY_TOKEN_HEADER = 'x-transfer-token';
 
 /**
- * What ssh prints once a reverse forward is up (case-insensitive pattern).
- *
- * Why: ssh -v prints this line when the remote end accepted the forward, so the gateway knows the 127.0.0.1 address works there.
- * v2: lib/relay-forward.js:53
- * Platform fact (Studio, Roblox or the OS).
- * Applies to: copy_instance, paste_instance, insert_instance
- */
-export const TRANSFER_FORWARD_UP_PATTERN = 'remote forward success';
-
-/**
- * ssh lines that explain a failed forward (case-insensitive pattern).
- *
- * Why: The last such line is kept as the forward's error, so the dashboard can say why it is down.
- * v2: lib/relay-forward.js:57
- * Platform fact (Studio, Roblox or the OS).
- * Applies to: copy_instance, paste_instance, insert_instance
- */
-export const TRANSFER_FORWARD_FAILURE_PATTERN = 'remote port forwarding failed|forwarding failed|permission denied|could not resolve|connection (refused|timed out)|connect to host';
-
-/**
  * Where the Tailscale command is looked for on Windows, before PATH.
  *
  * Why: Tailscale's installer puts it here and does not always add it to PATH; %ProgramFiles% is filled in at runtime.
@@ -601,27 +560,27 @@ export const TRANSFER_RELAY_TOKEN_SECRET_NAME = 'transfer:relayToken';
 export const TRANSFER_RELAY_PORT = 4750;
 
 /**
- * Forward the relay over SSH.
+ * Forward the relay through each machine's app.
  *
- * Why: A remote machine reached over SSH gets the relay at its own 127.0.0.1, so one Studio HTTP permission works everywhere.
- * Same for everyone: every remote machine is reached over SSH, and the SSH forward is how its Studios reach the relay.
+ * Why: A remote machine gets the relay at its own 127.0.0.1, so one Studio HTTP permission works everywhere.
+ * Same for everyone: every remote machine is reached through its app, and its forward is how its Studios reach the relay.
  * v2: server.js:1040-1060 (backend relayForward); lib/relay-forward.js
  * Learned from: 42c7542
  * Applies to: copy_instance, paste_instance, insert_instance
  * Was the rule transfer.forward.enabled (a setting until 2026-12-04).
- * Doc-only: always on: src/features/transfer/index.js forwards the relay to every remote ssh machine.
+ * Doc-only: always on: src/features/transfer/index.js forwards the relay to every remote machine whose app tunnels.
  */
 export const TRANSFER_FORWARD_ENABLED = true;
 
 /**
  * Relay address for this machine.
  *
- * Why: Overrides how this machine reaches the relay; empty means the SSH forward, then Tailscale.
- * Same for everyone: the SSH forward, then Tailscale, always find the relay; nobody set an address by hand.
+ * Why: Overrides how this machine reaches the relay; empty means the app's forward, then Tailscale.
+ * Same for everyone: the app's forward, then Tailscale, always find the relay; nobody set an address by hand.
  * v2: server.js:1064 (backend transferUrl)
  * Applies to: copy_instance, paste_instance, insert_instance
  * Was the rule transfer.machineUrl (a setting until 2026-12-04).
- * Doc-only: null is the only value: src/features/transfer/index.js uses the SSH forward, then Tailscale.
+ * Doc-only: null is the only value: src/features/transfer/index.js uses the app's forward, then Tailscale.
  */
 export const TRANSFER_MACHINE_URL = null;
 

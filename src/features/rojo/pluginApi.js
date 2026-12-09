@@ -22,7 +22,7 @@
 //               Studio for an agent: ROJO_CONNECT_KEEP_USER_STUDIO; the user
 //               may move it from their own window with an explicit confirm,
 //               recorded by: 'user'), the links readied, then the address the
-//               plugin connects to (this PC, SSH tunnel, Tailscale or LAN).
+//               plugin connects to (this PC, the app's tunnel, Tailscale or LAN).
 //   disconnect  the panel's Disconnect: the window's leases go.
 //
 // The machine comes from the plugin's secret (manager.js pins it; the body's
