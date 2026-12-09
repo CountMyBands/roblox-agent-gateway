@@ -1755,16 +1755,19 @@ export const PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES = 1;
  * Error texts meaning "the copy stopped answering, or its machine dropped" (a regular expression, case-insensitive): a
  * call that got no answer in time (agentText.AGENT_TEXT_REFUSALS_CALL_TIMED_OUT), a Studio the gateway marked
  * unresponsive and now answers for (health.HEALTH_QUARANTINE_AFTER_TEXT), a Studio that dropped its connection
- * mid-call (health.HEALTH_END_CALLS_ON_STUDIO_DISCONNECT_TEXT), and a machine that is not connected (machines/backend.js).
+ * mid-call (health.HEALTH_END_CALLS_ON_STUDIO_DISCONNECT_TEXT), a machine that is not connected (machines/backend.js),
+ * and a machine whose link closed under the call (the MCP client's "Connection closed", error -32000).
  * When one ends a run_playtest copy's call after its tests were written in, the suites that had not answered yet are
  * not reported as failures: they go back in line for a copy on another machine (PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES).
  *
  * Why: a playtest machine blue-screened at 03:53Z on 2026-12-09 and restarted twice by 04:10Z; run_5374b721 had a suite
  *   on it, which came back as "FAIL <suite> > (run): Tool 'execute_luau' got no answer from <copy> within 40s", a test
- *   failure no test caused, and the agent had to see that and send the suite again (run_998f9854).
+ *   failure no test caused, and the agent had to see that and send the suite again (run_998f9854). The same machine
+ *   blue-screened again at 11:10Z; run_44929c9d and run_1d4cb67f had copies there, and their suites came back as
+ *   "could not run 'execute_luau': MCP error -32000: Connection closed", which the first pattern did not cover.
  * Applies to: run_playtest
  */
-export const PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN = "got no answer from .+ within|is not responding|disconnected from .+ Studio MCP while '|is not connected";
+export const PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN = "got no answer from .+ within|is not responding|disconnected from .+ Studio MCP while '|is not connected|could not run '[a-z_]+': MCP error -32000: Connection closed";
 
 /**
  * How many times one run_playtest copy's unanswered suites go back in line after the copy stopped answering or its

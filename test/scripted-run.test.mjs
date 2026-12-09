@@ -381,23 +381,28 @@ test('run_playtest: a copy its run could not stop and close (the machine link dr
   const dropped = text("Target 'agent:copy1' on machine 'agent' could not run 'start_stop_play': MCP error -32000: Connection closed", true);
   const s = setup({
     projects,
-    studio: (kind) => (kind === 'poll' ? text("could not run 'execute_luau': MCP error -32000: Connection closed", true) : undefined),
-    stopPlay: () => (linkUp ? undefined : dropped),
-    close: () => {
+    machines: () => ['agent', 'spare'],
+    // Only the first copy's machine drops; its suite runs again in a copy on the other (PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES).
+    studio: (kind, target) => (kind === 'poll' && target === 'agent:copy1' ? text("could not run 'execute_luau': MCP error -32000: Connection closed", true) : undefined),
+    stopPlay: (target) => (linkUp || target !== 'agent:copy1' ? undefined : dropped),
+    close: (target) => {
+      if (target !== 'agent:copy1') return undefined;
       closeTries += 1;
       if (closeTries >= 3) linkUp = true; // the machine reconnects while the run keeps trying
       return linkUp ? undefined : { ok: false, status: 'refused', reason: 'playtest_running', error: 'An agent (run_playtest Game) holds a playtest turn there' };
     },
   });
   const { value } = await s.run({ project: 'Game', unit: false });
-  assert.equal(value.ok, false);
-  assert.deepEqual(s.closed, [], 'not closed while the link is down');
+  assert.equal(value.ok, true, 'the suite ran again on the other machine');
+  assert.ok((value.notes ?? []).some((n) => /ran again on 'spare' after the copy on 'agent' stopped answering .*Connection closed/.test(n)), JSON.stringify(value.notes));
+  // The close fake refuses until the link is back, so a close of agent:copy1 can only land once it is.
   assert.ok(s.activity.list().some((e) => e.type === 'run-playtest' && /agent:copy1 .*could not be stopped and closed.*trying again every 30 s/.test(e.message)));
 
   assert.ok(await settled(() => s.closed.includes('agent:copy1')), 'closed once the link was back');
-  // Every retry stops Play first, then closes: the copy can't close while a playtest turn is held there.
-  const tail = s.calls.filter((c) => c.tool === 'start_stop_play' || c.tool === 'close_studio').map((c) => (c.tool === 'close_studio' ? 'close' : c.args.is_start ? 'start' : 'stop'));
-  assert.deepEqual(tail, ['start', 'stop', 'close', 'stop', 'close', 'stop', 'close']);
+  // No Play stop as the copy is lost (it can't answer one); every retry after stops Play first, then closes: the copy
+  // can't close while a playtest turn is held there.
+  const tail = s.calls.filter((c) => (c.tool === 'start_stop_play' || c.tool === 'close_studio') && c.args.target_studio_id === 'agent:copy1').map((c) => (c.tool === 'close_studio' ? 'close' : c.args.is_start ? 'start' : 'stop'));
+  assert.deepEqual(tail, ['start', 'close', 'stop', 'close', 'stop', 'close']);
   assert.ok(s.sleeps.filter((ms) => ms === PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS).length >= 2);
   const done = s.activity.list().find((e) => e.kind === 'decision' && e.constant === 'playtests.PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS');
   assert.ok(done, 'the late close is recorded');
