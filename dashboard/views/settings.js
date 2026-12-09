@@ -874,7 +874,7 @@ export async function mount(ctx) {
       row?.classList.add('drop');
     };
     const grip = () => svg('svg', { viewBox: '0 0 16 16', class: 'grip', 'aria-hidden': 'true' },
-      [[6, 3.5], [10, 3.5], [6, 8], [10, 8], [6, 12.5], [10, 12.5]].map(([cx, cy]) => svg('circle', { cx, cy, r: 1.25, fill: 'currentColor' })));
+      ...[[6, 3.5], [10, 3.5], [6, 8], [10, 8], [6, 12.5], [10, 12.5]].map(([cx, cy]) => svg('circle', { cx, cy, r: 1.25, fill: 'currentColor' })));
     return [
       rows.map((r, i) => {
         const name = routeName(r);
