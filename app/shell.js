@@ -384,8 +384,8 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
         if (!gw?.router) { log(`npm run update asked to ${hold} an update hold, but no gateway runs here`); return; }
         if (hold === 'release') gw.router.releaseUpdateHold();
         else gw.router.holdForUpdate('npm run update', { drain: hold === 'drain' });
-        log(hold === 'drain' ? 'an update is waiting: new playtests are turned away; queued ones still run'
-          : hold === 'hold' ? 'an update is waiting: new playtests are turned away until it goes' : 'the update stopped waiting: playtests can start again');
+        log(hold === 'drain' ? 'an update is waiting: new playtests are held for the new gateway; queued ones still run'
+          : hold === 'hold' ? 'an update is waiting: new playtests are held for the new gateway until it goes' : 'the update stopped waiting: playtests can start again');
       } else if (flag) void quitApp(/** @type {*} */ (flag.slice(2)));
       else if (repair) void repairDevice(repair);
       else if (pairFileOf(other)) void pairFromFile(String(pairFileOf(other)));

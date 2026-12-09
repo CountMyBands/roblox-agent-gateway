@@ -13,7 +13,7 @@
 //                                          playtests are still going after APP_UPDATE_WAIT_MAX_MS
 //   npm run update -- --with-uncommitted   ship the working tree, uncommitted edits included
 //   npm run update -- --drain              while it waits, runs already queued for a copy still run (only new ones are
-//                                          turned away); after APP_UPDATE_DRAIN_WAIT_MAX_MS, or --drain-minutes <n>, the
+//                                          held for the new gateway); after APP_UPDATE_DRAIN_WAIT_MAX_MS, or --drain-minutes <n>, the
 //                                          runs still queued end and it waits for the running ones as usual
 //   npm run update -- --set <rule>=<json>[@machine]   change a setting while the app is stopped
 //       (repeatable), through the app's own rules store, recorded in its history as "npm run update";
@@ -164,7 +164,7 @@ async function waitForPlaytests(exe) {
   const drainUntil = Date.now() + DRAIN_MS;
   const holdFlag = () => (draining ? "--hold-for-update-drain" : "--hold-for-update");
   tell(holdFlag());
-  if (draining) say(`--drain: new playtests are turned away; runs already queued still run, for up to ${Math.round(DRAIN_MS / 60_000)} min`); // not-a-rule: ms to minutes
+  if (draining) say(`--drain: new playtests are held for the new gateway; runs already queued still run, for up to ${Math.round(DRAIN_MS / 60_000)} min`); // not-a-rule: ms to minutes
   const giveUp = () => tell("--release-update-hold");
   process.once("SIGINT", () => { giveUp(); process.exit(1); });
   let until = Date.now() + (draining ? DRAIN_MS : APP_UPDATE_WAIT_MAX_MS);
@@ -194,7 +194,7 @@ async function waitForPlaytests(exe) {
     if (!hold.waitingFor.length) { quiet += 1; if (quiet >= 2) return; continue; } // twice in a row, so a run starting between two checks is seen
     quiet = 0;
     const now = hold.waitingFor.join(", ");
-    if (now !== said) { say(`waiting for ${hold.waitingFor.length} playtest(s) to end; new ones are turned away meanwhile: ${now}`); said = now; }
+    if (now !== said) { say(`waiting for ${hold.waitingFor.length} playtest(s) to end; new ones are held for the new gateway meanwhile: ${now}`); said = now; }
   }
   if (FORCE) { say("playtests are still going; --force: stopping the app anyway (its drain lets other calls finish)"); return; }
   giveUp();

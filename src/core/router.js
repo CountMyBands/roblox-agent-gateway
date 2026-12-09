@@ -256,8 +256,8 @@ export class Router {
   holdForUpdate(by, { drain = false } = {}) {
     this.pendingUpdate = { by: String(by || 'npm run update'), since: this.now(), drain: APP_UPDATE_DRAIN && drain === true };
     this.activity.event({ type: 'update', message: this.pendingUpdate.drain
-      ? `An update is waiting for playtests to end; new ones are turned away and the ones already queued still run (${this.pendingUpdate.by})`
-      : `An update is waiting for playtests to end; new ones are turned away until it goes (${this.pendingUpdate.by})` });
+      ? `An update is waiting for playtests to end; new ones are held for the new gateway and the ones already queued still run (${this.pendingUpdate.by})`
+      : `An update is waiting for playtests to end; new ones are held for the new gateway until it goes (${this.pendingUpdate.by})` });
     this.hooks.updateHeld?.();
     return this.updateHold();
   }

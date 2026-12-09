@@ -212,7 +212,7 @@ export const APP_REOPEN_WINDOW_FILE = 'reopen-window.json';
  *
  * Why: Agents kept starting playtests back to back, so a deploy waited over an hour for a quiet moment, and a deploy
  * that stopped the app anyway would have cut runs off. With an update pending, the runs already going finish, new
- * ones are turned away for a couple of minutes, and the update goes as soon as the last one ends. Other calls are
+ * ones wait for the new gateway (APP_UPDATE_QUEUES_HELD_CALLS), and the update goes as soon as the last one ends. Other calls are
  * short: the stop's own drain (NETWORK_GATEWAY_DRAIN_MS) lets them finish and the doorway holds new ones.
  * Applies to: npm run update, run_playtest, open_test_copy, wait_for_playtest
  * Learned from: 2026-12-05, a deploy held from 10:27 past 11:40 by back-to-back Jungle Base runs (orchestrator: "a deploy drain")
@@ -276,11 +276,11 @@ export const APP_UPDATE_HOLDS_LIST_MAX = 3;
 /** How much of a waited-for call's intent the refusal quotes (characters). */
 export const APP_UPDATE_HOLDS_INTENT_CHARS = 60;
 
-/** How long npm run update waits for the running playtests to end before it gives up (ms); without --force it then leaves the app running, and lets playtests start again. 10 min: new runs are turned away meanwhile, so a long wait blocks every game's playtests (2026-12-06; was 45 min). */
+/** How long npm run update waits for the running playtests to end before it gives up (ms); without --force it then leaves the app running, and lets playtests start again. 10 min: new runs are held meanwhile, so a long wait blocks every game's playtests (2026-12-06; was 45 min). */
 export const APP_UPDATE_WAIT_MAX_MS = 600_000;
 
 /**
- * npm run update --drain: while the update waits, new playtests are turned away but runs already queued for a copy
+ * npm run update --drain: while the update waits, new playtests are held for the new gateway but runs already queued for a copy
  * still run, and the update waits for them too; after APP_UPDATE_DRAIN_WAIT_MAX_MS (or --drain-minutes) the hold
  * becomes the normal one, which ends the runs still queued (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE).
  *
@@ -316,7 +316,7 @@ export const APP_UPDATE_SYNCS_IN_PLAY_EVERY_MS = 15_000;
 /** How often npm run update asks whether playtests are still running (ms). */
 export const APP_UPDATE_WAIT_POLL_MS = 5000;
 
-/** A pending update the gateway forgets on its own after this long (ms), so an update that died while waiting never keeps playtests turned away. */
+/** A pending update the gateway forgets on its own after this long (ms), so an update that died while waiting never keeps playtests held. */
 export const APP_UPDATE_PENDING_TTL_MS = 3_000_000;
 
 /**
