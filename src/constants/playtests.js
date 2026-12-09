@@ -1752,6 +1752,41 @@ export const PLAYTESTS_SCRIPTED_PLAY_CRASH_PATTERN = "disconnected from .+ Studi
 export const PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES = 1;
 
 /**
+ * Error texts meaning "the copy stopped answering, or its machine dropped" (a regular expression, case-insensitive): a
+ * call that got no answer in time (agentText.AGENT_TEXT_REFUSALS_CALL_TIMED_OUT), a Studio the gateway marked
+ * unresponsive and now answers for (health.HEALTH_QUARANTINE_AFTER_TEXT), a Studio that dropped its connection
+ * mid-call (health.HEALTH_END_CALLS_ON_STUDIO_DISCONNECT_TEXT), and a machine that is not connected (machines/backend.js).
+ * When one ends a run_playtest copy's call after its tests were written in, the suites that had not answered yet are
+ * not reported as failures: they go back in line for a copy on another machine (PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES).
+ *
+ * Why: a playtest machine blue-screened at 03:53Z on 2026-12-09 and restarted twice by 04:10Z; run_5374b721 had a suite
+ *   on it, which came back as "FAIL <suite> > (run): Tool 'execute_luau' got no answer from <copy> within 40s", a test
+ *   failure no test caused, and the agent had to see that and send the suite again (run_998f9854).
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN = "got no answer from .+ within|is not responding|disconnected from .+ Studio MCP while '|is not connected";
+
+/**
+ * How many times one run_playtest copy's unanswered suites go back in line after the copy stopped answering or its
+ * machine dropped mid-run (PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN), each a Decision. They go to the front of the line,
+ * never to the machine that lost them while another can take playtests; the suites that answered keep their results.
+ * The run says where they ran again (PLAYTESTS_SCRIPTED_COPY_LOST_TEXT). A second loss is reported: each suite left
+ * fails with PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT.
+ *
+ * Why: the user, 2026-12-09, after that machine's crash: a run whose copy's machine goes down should run those suites again,
+ *   not hand the agent a failure to rerun by hand. Once: a suite that hangs its Studio every time is reported after
+ *   one more try, not moved from machine to machine.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES = 1;
+
+/** The run's note when lost suites ran again (PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES); {suites}, {to}, {from} and {why} are filled in. */
+export const PLAYTESTS_SCRIPTED_COPY_LOST_TEXT = "{suites} ran again on '{to}' after the copy on '{from}' stopped answering mid-run ({why}).";
+
+/** A suite's failure when its copy stopped answering and it was not run again (PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES); {machine} and {why} are filled in. */
+export const PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT = "not run: the copy on '{machine}' stopped answering ({why})";
+
+/**
  * Error lines a copy logs when Studio there could not load one of the game's assets (a regular expression,
  * case-insensitive): an animation, sound, mesh or image Roblox refused to that Studio's account.
  * PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS different ones in one copy give its run an asset_warning (sounds: an

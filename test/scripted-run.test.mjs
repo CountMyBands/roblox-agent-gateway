@@ -37,9 +37,10 @@ import {
   PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS,
   PLAYTESTS_SCRIPTED_QUOTE_CHARS, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS,
   PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN,
-  PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES,
+  PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES, PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES, PLAYTESTS_SCRIPTED_COPY_LOST_TEXT, PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT,
 } from '../src/constants/playtests.js';
-import { HEALTH_END_CALLS_ON_STUDIO_DISCONNECT_TEXT } from '../src/constants/health.js';
+import { HEALTH_END_CALLS_ON_STUDIO_DISCONNECT_TEXT, HEALTH_MARKED_UNRESPONSIVE_TEXT } from '../src/constants/health.js';
+import { AGENT_TEXT_REFUSALS_CALL_TIMED_OUT } from '../src/constants/agentText.js';
 import { fill } from '../src/core/text.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-scripted-'));
@@ -2596,6 +2597,84 @@ test('PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES: a Studio that goes away during the
   assert.equal(once.ok, false);
   assert.equal(opens(refused).length, 1);
   assert.equal(refused.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES').length, 0);
+});
+
+/** The router's answer when a call to a copy got no answer in time (its machine went down mid-run), as an error result. */
+const timedOut = (target) => text(fill(AGENT_TEXT_REFUSALS_CALL_TIMED_OUT, { tool: 'execute_luau', target, seconds: 40, marked: HEALTH_MARKED_UNRESPONSIVE_TEXT }), true);
+
+test("PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES: a copy whose machine stops answering mid-run (a machine's crash, run_5374b721, 2026-12-09) keeps what answered; the suites left run again on another machine, with a note, not as failures", async () => {
+  const { projects } = oneProject(tmp());
+  /** @type {*} */
+  let s;
+  let lostOn = null;
+  s = setup({
+    projects,
+    machines: () => ['de', 'agent'],
+    // The first copy answers Round, then its machine goes down while Hud runs.
+    studio: (kind, target) => {
+      if (kind !== 'poll') return undefined;
+      lostOn ??= target;
+      return target === lostOn && s.sent.get(target)?.names?.includes('Hud') ? timedOut(target) : undefined;
+    },
+  });
+  const { value } = await s.run({ project: 'Game', suites: ['Round', 'Hud'], unit: true, copies: 1 });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.equal(value.error, undefined);
+  assert.deepEqual([value.suites.passed, value.suites.failed], [2, 0], 'Round from the lost copy, Hud from the new one');
+  assert.equal(value.units.passed, 2, 'the units that ran in the lost copy keep their results');
+  const [first, second] = opens(s);
+  assert.equal(opens(s).length, 2);
+  const from = lostOn.split(':')[0];
+  const to = second.args.machine ?? 'agent';
+  assert.notEqual(to, from, 'never back to the machine that lost it while another can take playtests');
+  // Only what was left runs again: no units, only Hud.
+  const again = second.args.machine ? `${second.args.machine}:copy2` : 'agent:copy2';
+  assert.equal(s.calls.filter((c) => c.tool === 'units' && c.target === again).length, 0);
+  assert.deepEqual(s.calls.filter((c) => c.tool === 'request' && c.target === again).map((c) => JSON.parse(/\[(=*)\[\n([\s\S]*?)\]\1\]/.exec(c.args.code)[2])), [['Hud']]);
+  // No Play stop sent to a copy that stopped answering.
+  assert.equal(s.calls.filter((c) => c.tool === 'start_stop_play' && !c.args.is_start && c.args.target_studio_id === lostOn).length, 0);
+  assert.ok(first);
+  const note = (value.notes ?? []).find((n) => /ran again on/.test(n));
+  assert.ok(note, JSON.stringify(value.notes));
+  assert.ok(note.startsWith(fill(PLAYTESTS_SCRIPTED_COPY_LOST_TEXT, { suites: 'Hud', to, from, why: 'X' }).split(' (X)')[0]), note);
+  assert.match(note, /got no answer from/);
+  const back = s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES');
+  assert.equal(back.length, 1);
+  assert.equal(back[0].machine, from);
+  assert.match(back[0].summary, new RegExp(`the copy on '${from}' stopped answering mid-run .*Hud go back to the front of the line for another machine \\(1 of at most ${PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES}\\)`));
+  assert.equal(s.feature.summary().running, 0);
+  assert.ok(s.feature.summary().machines.every((m) => m.running === 0), 'every slot is given back');
+});
+
+test('PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES: lost again on the second machine, the suites left fail as not run (said why); a suite that fails in a copy that still answers is never run again', async () => {
+  const { projects } = oneProject(tmp());
+  /** @type {*} */
+  let s;
+  s = setup({
+    projects,
+    machines: () => ['de', 'agent'],
+    studio: (kind, target) => (kind === 'poll' && s.sent.get(target)?.names?.includes('Hud') ? timedOut(target) : undefined),
+  });
+  const { value } = await s.run({ project: 'Game', suites: ['Round', 'Hud'], unit: false, copies: 1 });
+  assert.equal(value.ok, false);
+  assert.equal(opens(s).length, 1 + PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES);
+  assert.equal(s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES').length, PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES);
+  assert.deepEqual([value.suites.passed, value.suites.failed], [1, 1], 'Round kept from the first copy; Hud failed once, as not run');
+  const prefix = fill(PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT, { machine: 'M', why: 'W' }).split("'M'")[0];
+  assert.ok(value.suites.lines.some((l) => l.includes('Hud') && l.includes(prefix)), JSON.stringify(value.suites.lines));
+  assert.ok(!(value.notes ?? []).some((n) => /ran again on/.test(n)), 'no "ran again" note when it did not');
+  assert.equal(s.feature.summary().running, 0);
+
+  // A suite that fails in a copy that still answers is the test's answer: one copy, no requeue.
+  const failing = setup({
+    projects,
+    machines: () => ['de', 'agent'],
+    studio: (kind) => (kind === 'poll' ? text(JSON.stringify({ Id: 'x', Ok: true, Result: { Ok: false, Seconds: 1, Cases: [{ Suite: 'Round', Case: 'works', Status: 'fail', Message: 'expected 1, got 2', Side: 'Server' }] } })) : undefined),
+  });
+  const failed = (await failing.run({ project: 'Game', suites: ['Round'], unit: false })).value;
+  assert.equal(failed.ok, false);
+  assert.equal(opens(failing).length, 1);
+  assert.equal(failing.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES').length, 0);
 });
 
 // Alex 2026-12-07: "Remove A game's assets won't load there." Asset load failures never stop a machine taking copies

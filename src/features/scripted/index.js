@@ -38,6 +38,7 @@ import {
   PLAYTESTS_SCRIPTED_MAX_ERRORS, PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUOTE_CHARS,
   PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS, PLAYTESTS_TRANSIENT_ERROR_PATTERN,
   PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN, PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES, PLAYTESTS_SCRIPTED_PLAY_CRASH_PATTERN, PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES,
+  PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN, PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES, PLAYTESTS_SCRIPTED_COPY_LOST_TEXT, PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT,
   PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN, PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS,
   PLAYTESTS_SCRIPTED_READY_CHECK_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR, PLAYTESTS_SCRIPTED_RUNS_FILE, PLAYTESTS_SCRIPTED_UPDATE_TEXT, PLAYTESTS_SCRIPTED_RUN_LABEL, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS,
   PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_NOT_RUN_TEXT, PLAYTESTS_SCRIPTED_CLIENTS_NEVER_CONNECTED_TEXT, PLAYTESTS_SCRIPTED_TURN_RETRIES, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS,
@@ -213,6 +214,13 @@ export function createFeature(ctx) {
   const PLAY_CRASH = new RegExp(PLAYTESTS_SCRIPTED_PLAY_CRASH_PATTERN, 'i');
   /** An error that says the copy's Studio went away in Play (runInCopy marks the share for PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES). @param {string} message */
   const playCrashError = (message) => Object.assign(new Error(message), { playCrash: true });
+  /** The copy stopped answering or its machine dropped (PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN): its unanswered suites go back in line (runShare). */
+  const COPY_LOST = new RegExp(PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN, 'i');
+  /**
+   * An error that says the copy stopped answering mid-session, with what the session's suites answered before it.
+   * @param {string} message @param {Record<string, *>[]} results the answered suites' results @param {string[]} answered their names
+   */
+  const copyLostError = (message, results, answered) => Object.assign(new Error(message), { copyLost: true, partial: results.length ? mergeReports(results) : null, answered });
   /** @param {string} name @param {Record<string, *>} args */
   const callPlay = async (name, args) => answer(await playtestTool(name, args));
   /** @param {string} name @param {Record<string, *>} args */
@@ -1260,6 +1268,7 @@ export function createFeature(ctx) {
       if (session.length > 1) say(`playing suite ${name} (${k + 1} of ${session.length}) in ${target}${of}`);
       const id = `rp_${randomId()}`;
       const sent = await luau(target, requestLuau(id, [name]), 'Server', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS);
+      if (sent.isError && COPY_LOST.test(sent.text)) throw copyLostError(`sending ${name} failed: ${sent.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`, results, session.slice(0, k));
       if (sent.text !== 'SENT') throw new Error(`sending the suite request failed: ${sent.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
       let raw = 'PENDING';
       const deadline = now() + suiteTimeoutMs;
@@ -1269,6 +1278,8 @@ export function createFeature(ctx) {
         const polled = await luau(target, pollLuau(id), 'Server', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS);
         raw = polled.text;
         if (raw === 'PENDING') { hiccups = 0; continue; }
+        // The copy stopped answering, or its machine dropped (PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN): no answer can come from it.
+        if (polled.isError && COPY_LOST.test(raw)) throw copyLostError(`${name} got no answer: ${raw.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`, results, session.slice(0, k));
         if (!polled.isError || !TRANSIENT_ERROR.test(raw) || hiccups >= PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES || now() >= deadline) break;
         hiccups++;
         activity.decide({
@@ -1359,6 +1370,12 @@ export function createFeature(ctx) {
     let testsBegan = false;
     // Studio went away as Play started, before any suite was sent: the share goes back in line for a fresh copy (runShare).
     let playCrashed = false;
+    // The copy stopped answering mid-run (PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN): no Play stop is sent to it.
+    let lost = false;
+    /** @type {Record<string, *>[]} each Play session's report, as it answers */
+    const reports = [];
+    /** @type {Set<string>} the suites that answered (passed, failed or reported not run), in this copy */
+    const answered = new Set();
     /** A fresh copy: open it, mark it the run's. */
     const openFresh = async () => {
       say(`opening a test copy of ${project.name}`);
@@ -1433,8 +1450,6 @@ export function createFeature(ctx) {
         lap('units');
       }
 
-      /** @type {Record<string, *>[]} */
-      const reports = [];
       /** @type {string[]} */
       const logged = [];
       /** @type {string[]|null} errors logged in Play (null: the copy never played), for the game's asset loads there */
@@ -1457,6 +1472,7 @@ export function createFeature(ctx) {
             throw e;
           }
           reports.push(played.report);
+          for (const name of session) answered.add(name);
           logged.push(...played.errors);
           playErrors = [...(playErrors ?? []), ...played.errors];
           wireLines.push(...played.wire);
@@ -1496,6 +1512,7 @@ export function createFeature(ctx) {
               playCrashed = reports.length === 0;
               throw new Error(`the copy's Studio went away as Play started: ${ready.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
             }
+            if (checked.isError && COPY_LOST.test(ready)) { lost = true; throw copyLostError(`the copy stopped answering as Play started: ${ready.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`, [], []); }
           }
           lap('boot');
           halt(callCtx);
@@ -1505,12 +1522,25 @@ export function createFeature(ctx) {
               summary: `${label}: the test harness was not ready ${round(PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS / SECOND)} s after Play started; suites not run`, detail: { last: ready },
             });
             reports.push({ Ok: false, Cases: [{ Suite: '(harness)', Case: '(boot)', Side: 'Server', Status: 'fail', Message: `the PlayTest harness was not ready ${round(PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS / SECOND)}s after Play started: ${ready} (${d.constant})` }] });
+            for (const name of session) answered.add(name);
           } else {
             if (clip && n === 0) {
               const recording = await call('video_capture', { target_studio_id: target, is_start: true, datamodel_type: 'Client' });
               if (recording.isError) out.clipError = recording.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS);
             }
-            reports.push(await playSuites({ target: /** @type {string} */ (target), session, suiteTimeoutMs, label, of, say, callCtx }));
+            try {
+              reports.push(await playSuites({ target: /** @type {string} */ (target), session, suiteTimeoutMs, label, of, say, callCtx }));
+            } catch (e) {
+              // What answered before the copy was lost keeps its results.
+              const gone = /** @type {*} */ (e);
+              if (gone?.copyLost) {
+                lost = true;
+                if (gone.partial) reports.push(gone.partial);
+                for (const name of gone.answered ?? []) answered.add(name);
+              }
+              throw e;
+            }
+            for (const name of session) answered.add(name);
             if (clip && n === 0 && !out.clipError) {
               // Through the router, so the recordings hook copies the clip to <data>/recordings/<id>/ on the hub as it does for video_capture.
               const stopped = await call('video_capture', { target_studio_id: target, is_start: false, datamodel_type: 'Client' });
@@ -1533,7 +1563,7 @@ export function createFeature(ctx) {
           playErrors = [...(playErrors ?? []), ...errors];
         } finally {
           // A Studio that went away has no Play to stop.
-          const stopped = playCrashed ? null : await callPlay('start_stop_play', { target_studio_id: target, is_start: false }).catch(() => null);
+          const stopped = playCrashed || lost ? null : await callPlay('start_stop_play', { target_studio_id: target, is_start: false }).catch(() => null);
           // Still in Play (the machine's link dropped): never kept warm; closing it retries the stop (strand).
           if (!playCrashed && (!stopped || stopped.isError)) out.playNotStopped = true;
           lap('stop');
@@ -1555,6 +1585,17 @@ export function createFeature(ctx) {
       out.timing = timing;
       if (!testsBegan && !cancelledWhy(callCtx) && MACHINE_FAULT.test(out.error)) out.machineFault = (target ? machineOf(target) : slot.machine) || '?';
       if (playCrashed && !cancelledWhy(callCtx)) out.playCrash = (target ? machineOf(target) : slot.machine) || '?';
+      // The copy stopped answering or its machine dropped after the tests were written in (PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN):
+      // what answered keeps its results; the rest go back in line (runShare), or fail as not run if they don't.
+      if (testsBegan && !playCrashed && !cancelledWhy(callCtx) && (/** @type {*} */ (e)?.copyLost || COPY_LOST.test(out.error))) {
+        const machine = (target ? machineOf(target) : slot.machine) || '?';
+        const why = out.error.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS);
+        const left = suites.filter((name) => !answered.has(name));
+        out.copyLost = { machine, why, suites: left, units: Boolean(unit && !out.unitReport) };
+        out.partial = reports.length ? mergeReports(reports) : null;
+        const notRun = left.length ? [{ Ok: false, Cases: left.map((name) => ({ Suite: name, Case: '(not run)', Side: 'Server', Status: 'fail', Message: fill(PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT, { machine, why }) })) }] : [];
+        if (reports.length || notRun.length) out.suiteReport = mergeReports([...reports, ...notRun]);
+      }
       return out;
     } finally {
       // How long a copy holds its slot, for the wait estimate (only copies that opened: a failed open says nothing about it).
@@ -1602,9 +1643,51 @@ export function createFeature(ctx) {
     /** @type {Set<string>} machines that could not run this share */
     const avoid = new Set();
     let crashes = 0;
+    let losses = 0;
+    /** @type {{from: string, why: string, suites: string[], units: boolean, partial: Record<string, *>|null, r: Record<string, *>}|null} the copy lost mid-run (PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES) */
+    let carried = null;
+    let share = opts;
+    const who = callCtx.runId ? `${label} (${callCtx.runId})` : label;
+    /** The answer: with a lost copy's results ahead of the copy that ran its suites again. @param {Record<string, *>} r @param {boolean} again */
+    const answer = (r, again) => {
+      if (!carried) return r;
+      const c = carried;
+      const errors = [...(c.r.errors ?? []), ...(r.errors ?? [])];
+      const what = [...(c.units ? ['the unit tests'] : []), ...c.suites].join(', ');
+      return {
+        ...r,
+        ...(c.r.unitReport ? { unitReport: c.r.unitReport } : {}),
+        ...(c.partial || r.suiteReport ? { suiteReport: mergeReports([c.partial, r.suiteReport].filter(Boolean)) } : {}),
+        ...(errors.length ? { errors: errors.slice(-PLAYTESTS_SCRIPTED_MAX_ERRORS) } : {}),
+        notes: [...(c.r.notes ?? []), ...(r.notes ?? []), ...(again ? [fill(PLAYTESTS_SCRIPTED_COPY_LOST_TEXT, { suites: what, to: r.target_studio_id ? machineOf(r.target_studio_id) : '?', from: c.from, why: c.why })] : [])],
+      };
+    };
     for (let tries = 0; ; ) {
-      const { machineFault, playCrash, ...r } = await runInCopy(project, tests, label, callCtx, { ...opts, front: tries + crashes > 0, avoid });
-      if (cancelledWhy(callCtx) || stopping) return r;
+      const { machineFault, playCrash, copyLost, partial, ...r } = await runInCopy(project, tests, label, callCtx, { ...share, front: tries + crashes + losses > 0, avoid });
+      if (cancelledWhy(callCtx) || stopping) return answer(r, false);
+      if (copyLost && !copyLost.suites.length && !copyLost.units) {
+        // Lost after every suite had answered (reading its logs, stopping Play): the results stand.
+        activity.decide({
+          constant: 'playtests.PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES', action: 'skip', machine: copyLost.machine, ...(r.target_studio_id ? { studio: r.target_studio_id } : {}),
+          summary: `${who}: the copy on '${copyLost.machine}' stopped answering after every suite had answered (${copyLost.why}); their results stand, nothing runs again`,
+          detail: { label, run: callCtx.runId ?? null, machine: copyLost.machine, error: r.error },
+        });
+        const kept = { ...r };
+        delete kept.error;
+        return answer(kept, false);
+      }
+      if (copyLost && losses < PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES) {
+        losses++;
+        avoid.add(copyLost.machine);
+        carried = { from: copyLost.machine, why: copyLost.why, suites: copyLost.suites, units: copyLost.units, partial: carried ? mergeReports([carried.partial, partial].filter(Boolean)) : partial, r: carried ? answer(r, false) : r };
+        activity.decide({
+          constant: 'playtests.PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES', action: 'other', machine: copyLost.machine, ...(r.target_studio_id ? { studio: r.target_studio_id } : {}),
+          summary: `${who}: the copy on '${copyLost.machine}' stopped answering mid-run (${copyLost.why}); ${[...(copyLost.units ? ['the unit tests'] : []), ...copyLost.suites].join(', ')} go back to the front of the line for another machine (${losses} of at most ${PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES}); what answered keeps its results`,
+          detail: { label, run: callCtx.runId ?? null, machine: copyLost.machine, studio: r.target_studio_id ?? null, suites: copyLost.suites, units: copyLost.units, error: r.error },
+        });
+        share = { ...share, unit: copyLost.units, suites: copyLost.suites, sessions: share.sessions.map((/** @type {string[]} */ x) => x.filter((name) => copyLost.suites.includes(name))).filter((/** @type {string[]} */ x) => x.length), clip: false };
+        continue;
+      }
       if (playCrash && crashes < PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES) {
         crashes++;
         activity.decide({
@@ -1614,7 +1697,7 @@ export function createFeature(ctx) {
         });
         continue;
       }
-      if (!machineFault || tries >= PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES) return r;
+      if (!machineFault || tries >= PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES) return answer(r, !r.error);
       tries++;
       avoid.add(machineFault);
       activity.decide({
