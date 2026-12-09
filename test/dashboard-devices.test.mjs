@@ -1228,3 +1228,14 @@ test('plugin stopped (the user 2026-12-08 "this doesnt work": Move here said "Pl
   assert.notEqual(err.action, 'install');
   assert.doesNotMatch(err.text, /not installed/i);
 });
+
+test('route names (devices.routes): a hand-added route by its own name, else its address; entries as strings or objects', async () => {
+  const U = await import('../dashboard/ui.js');
+  assert.equal(U.routeName({ kind: 'manual', id: '10.8.0.4:4760', name: 'Office VPN' }), 'Office VPN');
+  assert.equal(U.routeName({ kind: 'manual', id: '10.8.0.4:4760' }), '10.8.0.4:4760');
+  assert.deepEqual(U.routeEntry('lan'), { id: 'lan', kind: 'lan' });
+  assert.deepEqual(U.routeEntry('10.8.0.4:4760'), { id: '10.8.0.4:4760', kind: 'manual', address: '10.8.0.4:4760' });
+  assert.deepEqual(U.routeEntry({ kind: 'tailscale' }), { id: 'tailscale', kind: 'tailscale' });
+  assert.deepEqual(U.routeEntry({ kind: 'manual', name: 'Office VPN', address: '10.8.0.4:4760' }), { id: '10.8.0.4:4760', kind: 'manual', address: '10.8.0.4:4760', name: 'Office VPN' });
+  assert.equal(D.linkText({ kind: 'device', via: 'manual', routes: [{ id: '10.8.0.4:4760', kind: 'manual', name: 'Office VPN', state: 'inUse' }] }), 'Office VPN');
+});

@@ -8,7 +8,7 @@
 // failed write shows its error under the row. "Recent changes" at the foot of
 // the System pages (#/settings/changes) lists each change with Undo. A rule not placed below
 // still shows, under "Other", so a new rule is never hidden.
-import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName, problemIcon, agoText, routeName, ROUTE_WORDS } from '../ui.js';
+import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName, problemIcon, agoText, routeName, routeEntry } from '../ui.js';
 import { get, post, del, isHub } from '../api.js';
 
 // ------------------------------------------------------------------ layout
@@ -855,9 +855,10 @@ export async function mount(ctx) {
    * and press the up/down arrows. Every move saves the whole order. Routes added by hand have a remove button.
    */
   function routeRows(rule, eff, set, reset, fk, m) {
-    const order = /** @type {string[]} */ (Array.isArray(eff.value) ? eff.value : []);
+    // The saved entries as they are (strings or {kind, name, address}): a move or a remove writes them back unchanged.
+    const order = /** @type {*[]} */ (Array.isArray(eff.value) ? eff.value : []);
     const live = new Map((m?.routes ?? []).map((/** @type {*} */ r) => [String(r.id), r]));
-    const rows = order.map((id) => ({ id, kind: Object.hasOwn(ROUTE_WORDS, id) ? id : 'manual', ...(live.get(id) ?? {}) }));
+    const rows = order.map((e) => { const own = routeEntry(e); return { ...own, ...(live.get(own.id) ?? {}), ...(own.name ? { name: own.name } : {}) }; });
     const move = (/** @type {number} */ from, /** @type {number} */ to) => {
       if (to < 0 || to >= order.length || from === to) return;
       const next = [...order];
@@ -878,7 +879,7 @@ export async function mount(ctx) {
     return [
       rows.map((r, i) => {
         const name = routeName(r);
-        const where = r.kind === 'manual' ? null : r.url ? String(r.url).replace(/^[a-z]+:\/\//i, '').replace(/\/.*$/, '') : 'not found on this hub';
+        const where = r.kind === 'manual' ? (r.name ? r.address ?? r.id : null) : r.url ? String(r.url).replace(/^[a-z]+:\/\//i, '').replace(/\/.*$/, '') : 'not found on this hub';
         const desc = [where, r.kind === 'manual' ? 'added by hand' : 'found automatically', r.state === 'offline' ? 'not answering' : null].filter(Boolean).join(' · ');
         return h('div', {
           class: 'set-item set-route', draggable: ro || order.length < 2 ? null : 'true', 'data-fk': `${fk}:item:${r.id}`,
@@ -890,7 +891,7 @@ export async function mount(ctx) {
           h('div', { class: 'set-txt' },
             h('div', { class: 'set-name' }, name, r.state === 'inUse' ? h('span', { class: 'tag use' }, 'In use') : null),
             h('div', { class: 'set-desc' }, desc)),
-          r.kind === 'manual' ? h('button', { type: 'button', class: 'set-x', 'aria-label': `Remove ${name}`, disabled: ro || order.length < 2, 'data-fk': `${fk}:rm:${r.id}`, onclick: () => set(order.filter((x) => x !== r.id)) }, sicon('x')) : null,
+          r.kind === 'manual' ? h('button', { type: 'button', class: 'set-x', 'aria-label': `Remove ${name}`, disabled: ro || order.length < 2, 'data-fk': `${fk}:rm:${r.id}`, onclick: () => set(order.filter((_, j) => j !== i)) }, sicon('x')) : null,
           h('button', {
             type: 'button', class: 'set-grip', 'aria-label': `Move ${name}: up and down arrows`, disabled: ro || order.length < 2, 'data-fk': `${fk}:move:${r.id}`,
             onkeydown: (/** @type {KeyboardEvent} */ e) => {

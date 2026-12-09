@@ -423,11 +423,24 @@ export function localizeTimes(text, at = null) {
 export const ROUTE_WORDS = Object.freeze({ lan: 'LAN', tailscale: 'Tailscale' });
 
 /**
- * A route's name, as the map line and Settings show it: "LAN", "Tailscale", or the address added by hand.
- * @param {{kind?: string, id?: string}|null|undefined} r
+ * A route's name, as the map line and Settings show it: "LAN", "Tailscale", or a route added by hand by its own name,
+ * else its address. @param {{kind?: string, id?: string, name?: string}|null|undefined} r
  */
 export function routeName(r) {
-  return ROUTE_WORDS[/** @type {'lan'|'tailscale'} */ (r?.kind ?? '')] ?? String(r?.id ?? '');
+  return ROUTE_WORDS[/** @type {'lan'|'tailscale'} */ (r?.kind ?? '')] ?? (r?.name || String(r?.id ?? ''));
+}
+
+/**
+ * One entry of a devices.routes value as {id, kind, name?, address?}: the setting takes 'lan', 'tailscale', an address,
+ * or {kind, name?, address?}. id names it the way the map's reach.routes does (the kind, or the address).
+ * @param {*} e
+ */
+export function routeEntry(e) {
+  if (typeof e === 'string') return Object.hasOwn(ROUTE_WORDS, e) ? { id: e, kind: e } : { id: e, kind: 'manual', address: e };
+  const kind = String(e?.kind ?? 'manual');
+  if (kind !== 'manual') return { id: kind, kind };
+  const address = String(e?.address ?? '');
+  return { id: address, kind, address, ...(e?.name ? { name: String(e.name) } : {}) };
 }
 
 export function machineName(label, id = '') {
