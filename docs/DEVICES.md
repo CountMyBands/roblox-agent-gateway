@@ -52,8 +52,7 @@ too: the app keeps the pin only when the hub's answer names the certificate it s
 Nothing is sent before the pin matches. A pairing made before pins is refused on the
 LAN and moves to Tailscale until it is paired again. A LAN route that fails TLS (a wrong
 certificate, an older hub) is given up, never retried in the clear: the app moves to
-Tailscale, and a machine reached over SSH keeps its SSH link either way. Loopback and the
-tailnet stay as they are. `list_devices` shows `tls: true` for a link that came in over TLS, and `pinned` (the app says it holds the pin; `false`: it uses Tailscale, not the LAN, until it is paired again; `null`: an app too old to say).
+Tailscale. Loopback and the tailnet stay as they are. `list_devices` shows `tls: true` for a link that came in over TLS, and `pinned` (the app says it holds the pin; `false`: it uses Tailscale, not the LAN, until it is paired again; `null`: an app too old to say).
 
 The client tries them top to bottom and reconnects through the first that works; the
 one carrying it is marked **In use**. Opening a route gives up after 5 seconds, so a LAN
@@ -102,14 +101,24 @@ added by hand, dialled in that order (drag to reorder). The Devices map labels e
 line with the route in use, and nothing else.
 
 
-A token is handed out only to the hub's own window: **Pair** on the Devices page
-(`POST /api/devices/<name>/pair`, refused to every other program and to the device port)
-saves `device.json` with the token and the hub's address. `npm run install:device --
-<machine> --pairing <device.json>` installs it on the device and deletes the file.
-The hub keeps only token hashes,
-in `devices.json` in its data folder (never committed); a device may hold several
-(the app, the local client), each label keeping its newest. **Unpair** on the Devices
-page revokes them all.
+There is no other way to add a machine: every machine but the hub is reached only
+through its app (`MACHINES_APP_LINK_ONLY`). An app gets its token for a code: Add a
+machine in the hub's own window (`POST /api/devices/pairing`, refused to every other
+program and to the device port) shows the code once, and the app on the other machine
+sends it with its host name and OS to `POST /api/pair`, which adds the machine and
+answers its device token (`src/machines/pairing.js`). **Pair again** on a listed machine
+(its Settings page or its Devices row) makes a code for that machine
+(`{attach: '<machine id>'}`, `DEVICES_PAIR_FOR_MACHINE`): the app that uses it joins it,
+keeping its id, name and settings, only when its OS matches. Each new token revokes the
+machine's other tokens. The hub keeps only token hashes, in its secret store (never
+committed). **Unpair** revokes them all.
+
+A machines file from before, with machines reached over SSH, is moved at the gateway's
+start (`machines/registry.js migrateToAppLink`): the file is backed up first
+(`machines.json.bak-<time>`), each such machine becomes one reached through its app
+(`transport.kind: 'device'`) with its id, label, OS (guessed from its old command when
+unset) and settings kept, and one Decision (`machines.MACHINES_APP_LINK_ONLY`) names
+them. Each shows as not paired until its app is paired with **Pair again**.
 
 ## Protocol (version 1)
 
@@ -136,22 +145,22 @@ working. New tools add a handler to the client's `METHODS` and call
 
 ### Tunnels
 
-The device link carries TCP connections the way `ssh -N -R` and `ssh -N -L` do over an
-SSH link, whichever route the link is on (LAN over TLS, Tailscale, an address added by
+The device link carries TCP connections both ways (R: the app listens; L: the hub
+listens), whichever route the link is on (LAN over TLS, Tailscale, an address added by
 hand). The hub uses them only when the app's hello offers `tunnel.listen`,
-`tunnel.connect` and `tunnel.close` (`devices.canTunnel(machine)`); an older app keeps
-what it had. Hub side: `src/machines/linkTunnel.js` (one tunnel, the same face as an SSH
-forward: `start`, `stop`, `state`, `error`, `summary`); app side: `src/devices/tunnels.js`;
-the bytes: `src/devices/tunnelPipes.js`.
+`tunnel.connect` and `tunnel.close` (`devices.canTunnel(machine)`); an older app gets
+none. Hub side: `src/machines/linkTunnel.js` (one tunnel: `start`, `stop`, `state`,
+`error`, `summary`); app side: `src/devices/tunnels.js`; the bytes:
+`src/devices/tunnelPipes.js`.
 
 ```
-R (the app listens; ssh -R)
+R (the app listens)
 hub -> app     request tunnel.listen {"id":"<hex>","port":34900}   the app listens on its 127.0.0.1:34900
 app -> hub     {"type":"tunnel-open","tunnel":"<hex>","conn":"a1"}  per accepted connection;
                                                                     the hub connects it to its own 127.0.0.1:<port>
 app -> hub     {"type":"tunnel-closed","tunnel":"<hex>","reason"}   its listener died; the hub asks again
 hub -> app     request tunnel.close {"id":"<hex>"}                  stop listening; its connections close
-L (the hub listens; ssh -L)
+L (the hub listens)
                the hub listens on its own 127.0.0.1:<port>; per connection ("h1"):
 hub -> app     request tunnel.connect {"conn":"h1","port":34900}    the app connects to its 127.0.0.1:34900
 both
@@ -170,21 +179,20 @@ either         {"type":"tunnel-pause"|"tunnel-resume","conn":"a1"}  the far sock
   closes its listeners, and each tunnel goes `down`; when the app is back the hub sets
   each up again on the new connection. A failed `tunnel.listen` (the port taken there) is
   retried with the caller's doubling wait.
-- **Who uses them.** Rojo sync to a Studio on a machine paired by code (the project's
-  port behind its secret check, the plugin's project list at `ROJO_MANAGER_PORT`, and L
-  for a project hosted there: `features/rojo/links.js`, link `sshTunnel`) and the transfer
+- **Who uses them.** Rojo sync to a Studio on another machine (the project's port
+  behind its secret check, the plugin's project list at `ROJO_MANAGER_PORT`, and L for a
+  project hosted there: `features/rojo/links.js`, link `appTunnel`) and the transfer
   relay for `copy_instance` / `paste_instance` / `insert_instance`
-  (`features/transfer/index.js`), exactly as an SSH machine gets them. A machine reached
-  over SSH keeps its ssh tunnels.
+  (`features/transfer/forward.js createAppRelayForward`). These tunnels are the only way
+  the hub reaches those ports on another machine.
 
 ### Rojo hosting
 
-A Rojo project can be hosted on a machine paired by code, a Windows PC or a Mac, and
-its "Host a Rojo project here" picker reads that machine's disk, through its app: what
-the hub does over SSH on a Mac with sh scripts (`features/rojo/remote.js`, `picker.js`),
-as structured methods. The hub names a file, a port, a pid or a link, never a command,
-and the app checks each before it acts. Hub side: `src/features/rojo/deviceHost.js`
-(`createDeviceRojoProcesses`, the same face as `remote.js`); app side:
+A Rojo project can be hosted on another machine, a Windows PC or a Mac, and its "Host a
+Rojo project here" picker reads that machine's disk, only through its app, as structured
+methods. The hub names a file, a port, a pid or a link, never a command, and the app
+checks each before it acts. Hub side: `src/features/rojo/deviceHost.js`
+(`createDeviceRojoProcesses`, the `RemoteProcesses` face in `remote.js`); app side:
 `src/devices/rojoHost.js`, with the hub's own local code (`adapters.js` processes and
 probe, `resolveRojoCommand` for the app's bundled Rojo, `picker.js` `findHere` /
 `listHere` / `cloneHere`). The hub uses them only when the app's hello offers every
@@ -222,7 +230,8 @@ hub -> app  rojo.picker.clone {"url","folder"}       {"dir","files"} | {"error",
   its home is answered `outside` unless the hub says the folder is a known project's
   (`ROJO_PICKER_HOME_ONLY`). A clone takes only a link `isGitUrl` passes, names the folder
   `repoName` itself, never clones over an existing folder, and runs git with no prompts
-  (`credential.interactive=never`, `ssh -o BatchMode=yes`).
+  (`credential.interactive=never`; for a git `ssh://` or `git@` link, git's own
+  `core.sshCommand=ssh -o BatchMode=yes`).
 
 ## The app in device mode
 
@@ -239,22 +248,14 @@ hub -> app  rojo.picker.clone {"url","folder"}       {"dir","files"} | {"error",
 
 ## Installing on a machine
 
-`npm run install:device -- <machine> --pairing <device.json>` from the hub PC (the file
-from **Pair** on the Devices page), over the machine's SSH settings in `config.json`:
-
-- **Mac:** copies the source to `~/.rag/build`, builds the app there (`npm ci`, the Mac tools
-  from `lib/recorder/build-mac-tools.sh`, and `electron-builder --mac --dir --arm64`; a
-  Mac app cannot be built on Windows), signs it with the Mac's own identity (see below), installs it to `/Applications`, adds a login item
-  (`~/Library/LaunchAgents/com.robloxagentgateway.app.plist`) and opens it.
-  `--no-build` reuses the last build.
-- **Windows:** copies `dist\win-unpacked` (from `npm run update`) to
-  `%LOCALAPPDATA%\Programs\Roblox Agent Gateway`, adds Start menu and Startup shortcuts,
-  and starts it in the signed-in user's session.
-- `--no-pair` keeps the device's current token.
-
-To install by hand instead: unzip the app from the latest GitHub release (or a build),
-then put the `device.json` that **Pair** on the hub's Devices page saves into the data
-folder above (`{ "hubUrl", "device", "token", "routes" }`).
+A person sets each machine up at that machine; the hub never installs or pairs anything
+on it by itself. Install the app there (Windows: the installer; macOS: the app, opened
+once with right-click › Open), pick **Join a network**, and enter the hub's address and
+the code from Add a machine on the hub (the code shows only there). The app keeps the
+pairing it gets back. To pair it again, use **Pair again** on that machine's Settings
+page on the hub and enter that code in the app's pairing window: an app with no pairing
+shows it at start; one still paired is unpaired first from its tray (**Unpair from
+hub**), which restarts it into that window.
 
 ## Machine ids and renaming a machine
 
@@ -291,8 +292,9 @@ unless it is all there is. `Office PC` → `office_pc`, `HomeServer` → `home_s
 
 `npm run release` on the hub (`scripts/release.mjs`, run before `npm run update`) builds
 a release with no GitHub Actions: the Windows app on a Windows builder (smoke-started like a deploy)
-and the macOS (Apple silicon) app on a Mac, each over the gateway's SSH link
-(`scripts/release-build-win.mjs`, `scripts/release-build-mac.sh`), both as zips with `latest.json` (each file's platform,
+and the macOS (Apple silicon) app on a Mac, each driven over SSH by the release script
+itself (release tooling on the hub, not the product's link to machines:
+`scripts/release-build-win.mjs`, `scripts/release-build-mac.sh`), both as zips with `latest.json` (each file's platform,
 size and SHA-256). It tags the commit `v<major>.<minor>.<n>` (one past the newest tag),
 moves the files into the hub's `<data>/updates/<version>/` and copies them to a GitHub
 release as an archive. It builds nothing when no app file changed since the last release,
@@ -315,23 +317,9 @@ On a Mac the app keeps its pairing (hub address, machine name, token) in `pairin
 2026-12-05): a self-signed app has no Apple Team ID, so the keychain would ask again after
 every update. The token only lets that Mac reach the hub as itself; the hub's own secrets
 stay in the keychain. A pairing still sealed in the keychain is never read (that would be a
-prompt): the hub re-pairs such a Mac over SSH (`DEVICES_REPAIR_OVER_SSH`), run on the hub PC
-as `"Roblox Agent Gateway.exe" --repair-device <machine>`. It issues a new token, writes the
-pairing into the Mac's `pairing.json` on stdin over the machine's own SSH link, then revokes
-the machine's other tokens; the token never leaves the hub's process but on that stdin.
-
-The same flag re-pairs a Windows PC the hub reaches over SSH, with no one at it: its app
-keeps its pairing sealed by its own process, so the hub makes a one-time code for that
-machine (as Add a machine › For does) and writes `{code, hubs}` on stdin
-into `pair-request.json` in the app's data folder (`DEVICES_REPAIR_REQUEST_FILE`). It then
-starts the app as `--hidden --pair-file <that file>` in the logged-on user's desktop session
-(a one-shot scheduled task, as for Studio; a running app takes it from that second start).
-The app reads and deletes the file, tries the code at each address, the LAN first (TLS, with
-the hub's pin checked), and the pairing shows in Activity like any other. It never opens a
-window, not even when the app before had one open; a running app reads the flag past the
-switches Chromium adds to a second start. Each window the app opens logs why in desktop.log
-(`window: opened (...)`), so one nobody expected can be traced. An app older than `DEVICES_REPAIR_MIN_APP_VERSION` (the first that reads the request)
-is refused before any code is made; so are a PC with no one logged on and a PC without the app.
+prompt): such a Mac is paired again by a person, with **Pair again** and the code entered
+in its app (Installing on a machine, above). Each window the app opens logs why in
+desktop.log (`window: opened (...)`), so one nobody expected can be traced.
 
 The hub itself is not updated from releases: it is where the code is changed, and it
 deploys itself with `npm run update`. That stamps the commit it was built from (and
@@ -405,8 +393,8 @@ On a Mac the app adds methods that macOS guards with privacy permissions
 The tools ship in the bundle (`Contents/MacOS`) and run as the app's children,
 so macOS holds the app responsible: System Settings lists only **Roblox Agent
 Gateway**, and its two switches (Screen & System Audio Recording, Accessibility)
-cover everything. Nothing of the kind is ever run over SSH, where sshd would be
-the responsible process. Agents reach them through `machine_screenshot`. The app also runs `rag-mac-control keep-back` for as long as it is open: when a test copy (a Studio on a place in `~/.rag/places`) takes the front by itself, it hands the front back to the app the user was in. It offers no mouse or keyboard input.
+cover everything. Nothing of the kind runs outside the app: run from any other
+process (an SSH session, say), macOS would hold that process responsible instead. Agents reach them through `machine_screenshot`. The app also runs `rag-mac-control keep-back` for as long as it is open: when a test copy (a Studio on a place in `~/.rag/places`) takes the front by itself, it hands the front back to the app the user was in. It offers no mouse or keyboard input.
 
 The permissions last across updates because each Mac signs the app with its
 own self-signed identity (`electron/mac/sign-app.sh`, keychain and password in
