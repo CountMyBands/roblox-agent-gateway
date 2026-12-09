@@ -12,10 +12,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { constant } from '../constants/index.js';
+import { ROJO_LINKS_RENAMED } from '../constants/rojo.js';
 import { writeFileAtomic } from '../core/files.js';
 import { createLineLog } from '../core/lineLog.js';
 
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 /**
  * @typedef {import('./registry.js').Values} Values
@@ -55,9 +56,28 @@ export class RuleLocked extends Error {
 /** The oldest schema this app migrates; an older rules.json starts fresh (backed up first). */
 export const OLDEST_MIGRATED_SCHEMA = 8;
 
-/** Ordered migrations: index n upgrades schemaVersion OLDEST_MIGRATED_SCHEMA + n by one. None yet. */
+/**
+ * Every saved rojo.links.allowed list (in every scope) with its renamed links under their new names
+ * (ROJO_LINKS_RENAMED: 'sshTunnel' is 'appTunnel'), each once.
+ * @param {any} f @returns {any}
+ */
+function renameRojoLinks(f) {
+  const rename = (/** @type {*} */ list) => (Array.isArray(list)
+    ? [...new Set(list.map((l) => (typeof l === 'string' && Object.hasOwn(ROJO_LINKS_RENAMED, l) ? ROJO_LINKS_RENAMED[/** @type {keyof typeof ROJO_LINKS_RENAMED} */ (l)] : l)))]
+    : list);
+  const values = f.values ?? {};
+  const global = values.global && 'rojo.links.allowed' in values.global ? { ...values.global, 'rojo.links.allowed': rename(values.global['rojo.links.allowed']) } : values.global;
+  /** @param {Record<string, Record<string, *>>|undefined} scoped */
+  const each = (scoped) => (scoped ? Object.fromEntries(Object.entries(scoped).map(([id, v]) => [id, v && 'rojo.links.allowed' in v ? { ...v, 'rojo.links.allowed': rename(v['rojo.links.allowed']) } : v])) : scoped);
+  return { ...f, values: { ...values, ...(global ? { global } : {}), ...(values.machines ? { machines: each(values.machines) } : {}), ...(values.places ? { places: each(values.places) } : {}) } };
+}
+
+/** Ordered migrations: index n upgrades schemaVersion OLDEST_MIGRATED_SCHEMA + n by one. */
 /** @type {((f: any) => any)[]} */
-const MIGRATIONS = [];
+const MIGRATIONS = [
+  // 8 → 9: rojo.links.allowed's 'sshTunnel' is 'appTunnel' (every machine is reached through its app: MACHINES_APP_LINK_ONLY).
+  renameRojoLinks,
+];
 
 export class RuleStore {
   /** rules-history.jsonl's writer @type {ReturnType<typeof createLineLog>} */
@@ -92,7 +112,8 @@ export class RuleStore {
       fs.copyFileSync(this.file, backup);
       for (let v = start; v < SCHEMA_VERSION; v++) {
         f = MIGRATIONS[v - OLDEST_MIGRATED_SCHEMA](f);
-        f.migrations.push({ from: v, to: v + 1, at: new Date().toISOString(), backup });
+        f.schemaVersion = v + 1;
+        f.migrations = [...(Array.isArray(f.migrations) ? f.migrations : []), { from: v, to: v + 1, at: new Date().toISOString(), backup }];
       }
       this.#write(f);
     }

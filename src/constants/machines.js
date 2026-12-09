@@ -32,10 +32,9 @@ export const MACHINES_EMPTY_TOOLS_RELIST_MS = 15_000;
 
 /**
  * A down link's error (and its link process's last stderr line) → the few words Devices shows after "Not connected",
- * first match wins, case-insensitive; "SSH " goes first on an SSH machine. No match: no reason shown (the full error
- * stays in Activity).
+ * first match wins, case-insensitive. No match: no reason shown (the full error stays in Activity).
  *
- * Why: Devices showed a stale "Studio signed out" on a machine whose SSH link had timed out while it rebooted; the user
+ * Why: Devices showed a stale "Studio signed out" on a machine whose link had timed out while it rebooted; the user
  * wants the link's own state with a short reason, not the error text.
  * Same for everyone: what Devices says.
  * v2: none
@@ -82,7 +81,7 @@ export const MACHINES_LENIENT_TOOL_SCHEMAS_STRIP_KEYS = Object.freeze(['__hidden
  * v2: server.js:1520-1530; lib/studio-mcp-path.js:14-51 (Windows: registry roblox-studio command, else newest Versions folder by StudioMCP.exe mtime)
  * Learned from: 4d204a8
  * Platform fact (Studio, Roblox or the OS).
- * Applies to: a local Windows machine whose command names a Roblox\Versions\version-*\StudioMCP.exe, at every (re)connect (src/machines/studioMcpPath.js); Activity records each change of path once. SSH machines (Mac: MACHINES_SSH_REMOTE_MAC, Windows: MACHINES_SSH_REMOTE_WINDOWS's mcp.bat) and paired devices already start the current Studio's server, as in v2.
+ * Applies to: a local Windows machine whose command names a Roblox\Versions\version-*\StudioMCP.exe, at every (re)connect (src/machines/studioMcpPath.js); Activity records each change of path once. Machines reached through their app (Mac: MACHINES_MAC_STUDIO_MCP, Windows: MACHINES_WINDOWS_STUDIO_MCP_FILE's mcp.bat) already start the current Studio's server, as in v2.
  * Was the fixed rule machines.followStudioUpdates.
  */
 export const MACHINES_FOLLOW_STUDIO_UPDATES = true;
@@ -151,16 +150,33 @@ export const MACHINES_HUB_CHANGE_LABEL = 'Change hub…';
 /**
  * Machine is remote.
  *
- * Why: Remote machines get the relay forward, no Rojo and never become the hub; auto means "its command is ssh".
- * Same for everyone: a machine is remote exactly when it is reached over SSH; a fact of its connection, not a choice.
+ * Why: Remote machines get the relay forward, no Rojo and never become the hub; auto means "it is reached through its app".
+ * Same for everyone: a machine is remote exactly when it is reached through its gateway app; a fact of its connection, not a choice.
  * v2: server.js:1029 (remote: true, or command basename ssh/ssh.exe)
  * Platform fact (Studio, Roblox or the OS).
  * Was the rule machines.remote (a setting until 2026-12-04).
- * Doc-only: 'auto' is the only mode: Backend.remote (src/machines/backend.js) is true exactly for ssh and paired machines.
+ * Doc-only: 'auto' is the only mode: Backend.remote (src/machines/backend.js) is true exactly for machines paired with their app.
  */
 export const MACHINES_REMOTE = 'auto';
 
-// ------------------------------------------- adding a machine (Add a machine > SSH and > Code)
+/**
+ * Every machine but the hub is reached through its gateway app (the device link), never over SSH. A machines file
+ * from before, with a machine whose transport is 'ssh', is moved at the gateway's start: that machine keeps its id,
+ * name, OS and settings and becomes a machine reached through its app ({kind: 'device'}, as pairing adds one); the
+ * file is copied to machines.json.bak-<time> first, and one Decision names the machines moved. An app already paired
+ * with that id gets the whole link at once; a machine whose app is not paired is down until it is paired, from its
+ * Settings page (a pairing code for that machine).
+ *
+ * Why: the user, 2026-12-09: "you should have to install the app and then pair with the hub and then the apps talk to
+ * each other maybe not over ssh". Setup is: install the app, pair it with a code, and everything runs over the app's
+ * link; there is no SSH fallback and no "connected but no app" state.
+ * v2: none: v2 reached most machines over SSH
+ * Learned from: the user, 2026-12-09
+ * Applies to: the machines file, Devices, Settings, Add a machine
+ */
+export const MACHINES_APP_LINK_ONLY = true;
+
+// ------------------------------------------- adding a machine (Add a machine: a code for its app)
 
 /**
  * Longest machine name made for a new machine (characters).
@@ -315,184 +331,24 @@ export const MACHINES_REMOVE_NOT_HUB_TEXT = "The hub can't be removed. Change th
 export const MACHINES_REMOVE_BUSY_TEXT = '{name} is busy with an agent call. Try again in a moment.';
 
 /**
- * One machine per SSH address.
- *
- * Why: The same user@host added twice would run two Studio MCP links to one machine.
- * v2: none: new in v3
- * Applies to: Add a machine
- * Agents are told: MACHINES_ADD_ONE_PER_ADDRESS_TEXT.
- */
-export const MACHINES_ADD_ONE_PER_ADDRESS = true;
-
-/**
- * What the person is told when MACHINES_ADD_ONE_PER_ADDRESS acts; {address} and {name}.
- * Why: One short line that names the machine it already is.
- */
-export const MACHINES_ADD_ONE_PER_ADDRESS_TEXT = '{address} is already added as {name}.';
-
-/**
- * The ssh program when no machine is reached over SSH yet.
- *
- * Why: Windows 10 and later and macOS ship OpenSSH on the PATH; once an SSH machine exists, the newest one's own ssh program is used instead (MACHINES_SSH_REUSE_KEY).
- * v2: dashboard Add device (C:\Program Files\OpenSSH\OpenSSH-Win64\ssh.exe prefilled; the v2 screen inventory A8.1)
- * Platform fact (Studio, Roblox or the OS).
- * Applies to: Add a machine
- */
-export const MACHINES_SSH_COMMAND = 'ssh';
-
-/**
- * ssh options every SSH machine gets.
- *
- * Why: No terminal, never a password prompt (BatchMode), a 10 s connect limit and keepalives, so a dead link is noticed; the same options v2's machines use. Plus a strict host-key check, whatever ~/.ssh/config says: once a machine is added (its key recorded on first contact, MACHINES_SSH_TRUST_ON_FIRST_USE), an unknown or changed key is refused on every connection it makes (Studio link, place host, tunnels).
- * v2: config.json backends[].args; dashboard Add device arguments (the v2 screen inventory B4) (v2 left StrictHostKeyChecking to ssh's default, which BatchMode makes strict)
- * Platform fact (Studio, Roblox or the OS).
- * Applies to: Add a machine
- */
-export const MACHINES_SSH_OPTIONS = Object.freeze(['-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3']);
-
-/**
- * Trust a new machine's host key on first use, never always: the ssh options the first contact of Add a machine > SSH uses in place of StrictHostKeyChecking=yes.
- *
- * Why: the user (2026-12-04): "trust on first use, not trust always". OpenSSH's accept-new records an unknown host's key in known_hosts and refuses a changed one (MACHINES_SSH_HOST_KEY_CHANGED); a changed key is never replaced for the person. -v makes ssh print the key it checked ("Server host key: <type> SHA256:…"), which the add answers and records in Activity; FingerprintHash pins SHA256. Only the first connection test uses these; the Windows check after it and the added machine use MACHINES_SSH_OPTIONS (strict).
- * Same for everyone: nobody wants to type ssh once by hand before adding a machine, and nobody wants a changed key accepted.
- * v2: none: v2 kept ssh's strict default, and the person ran ssh user@host once to trust a new host
- * Learned from: 2026-12-04 the user: trust on first use
- * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
- * Applies to: Add a machine
- */
-export const MACHINES_SSH_TRUST_ON_FIRST_USE = Object.freeze(['-o', 'StrictHostKeyChecking=accept-new', '-o', 'FingerprintHash=sha256', '-v']);
-
-/**
- * A known host whose key changed: what ssh prints then (a regular expression, case-insensitive).
- *
- * Why: With MACHINES_SSH_TRUST_ON_FIRST_USE a key mismatch is the only way host-key verification fails on first contact; the add is refused with MACHINES_SSH_HOST_KEY_CHANGED_TEXT and the key in known_hosts stays as it was.
- * v2: none: new in v3 (v2 showed ssh's own warning as the machine's last error)
- * Platform fact (Studio, Roblox or the OS).
- * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
- * Applies to: Add a machine
- * Agents are told: MACHINES_SSH_HOST_KEY_CHANGED_TEXT.
- */
-export const MACHINES_SSH_HOST_KEY_CHANGED = 'REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed|host key for .* has changed';
-
-/**
- * What the person is told when MACHINES_SSH_HOST_KEY_CHANGED acts; {host} and {user}.
- * Why: One line: the machine was not added, and the only way on is the person's own check (ssh-keygen -R removes the old key once they know why it changed).
- */
-export const MACHINES_SSH_HOST_KEY_CHANGED_TEXT = "{host}'s SSH key changed, so it wasn't added. If you know why, run ssh-keygen -R {host} here.";
-
-/**
- * Reuse the hub's SSH key setup.
- *
- * Why: Keys are never pasted into the dashboard: a new SSH machine takes the newest SSH machine's ssh program and its -i, -F and IdentitiesOnly options; with none, ssh's own agent and ~/.ssh/config decide.
- * v2: dashboard Add device (the SSH key was prefilled from the newest SSH device; the v2 screen inventory A8.1)
- * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
- * Applies to: Add a machine
- */
-export const MACHINES_SSH_REUSE_KEY = true;
-
-/**
- * Allowed SSH host names (a regular expression).
- *
- * Why: A host name, a MagicDNS name or an IPv4 address; never starting with '-', so it can never be read as an ssh option.
- * v2: none: new in v3 (v2 took the user@host text as typed)
- * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
- * Applies to: Add a machine
- */
-export const MACHINES_SSH_HOST_PATTERN = '^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$';
-
-/**
- * Allowed SSH user names (a regular expression).
- *
- * Why: Mac and Windows account names; never starting with '-', and nothing a shell or ssh would read as syntax.
- * v2: none: new in v3
- * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
- * Applies to: Add a machine
- */
-export const MACHINES_SSH_USER_PATTERN = '^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$';
-
-/**
- * How long each connection test may take (ms).
- *
- * Why: ssh gives up connecting after 10 s (MACHINES_SSH_OPTIONS); the rest is the check itself.
- * v2: none: new in v3
- * Applies to: Add a machine
- */
-export const MACHINES_SSH_TEST_TIMEOUT_MS = 30_000;
-
-/**
- * The Studio MCP command a new Mac runs over SSH.
+ * The Studio MCP command on a Mac: what the app on a Mac (and a Mac hub) runs.
  *
  * Why: Studio's MCP server lives inside the app bundle; its path also tells the place hosts the machine is a Mac.
- * v2: dashboard Add device, Mac (SSH) kind (the v2 screen inventory A8.1)
+ * v2: dashboard Add device, Mac kind (the v2 screen inventory A8.1)
  * Platform fact (Studio, Roblox or the OS).
- * Applies to: Add a machine
+ * Applies to: the hub's first machine on a Mac (app/shell.js thisPc), bin/device.mjs
  */
-export const MACHINES_SSH_REMOTE_MAC = '/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP';
+export const MACHINES_MAC_STUDIO_MCP = '/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP';
 
 /**
- * The Studio MCP command a new Windows PC runs over SSH: cmd /d /c around the cd and mcp.bat, so it runs whichever
- * default shell OpenSSH has there (cmd, or Windows PowerShell 5.1, which refuses cd /d and &&). PowerShell leaves
- * the quoted %LOCALAPPDATA% to cmd, and stdin and stdout pass through to StudioMCP either way.
+ * The file below %LOCALAPPDATA% that starts Studio's MCP server on a Windows PC.
  *
- * Why: Studio writes mcp.bat into %LOCALAPPDATA%\Roblox, which always starts its current StudioMCP.exe. A Windows PC
- * with PowerShell as OpenSSH's DefaultShell never connected with the bare cmd line.
- * v2: dashboard Add device, Windows PC (SSH) kind (the v2 screen inventory A8.1)
- * Learned from: 2026-12-07, a Windows PC whose DefaultShell is powershell.exe (PowerShell 5.1 refuses cd /d and &&)
+ * Why: Studio writes mcp.bat into %LOCALAPPDATA%\Roblox, which always starts its current StudioMCP.exe.
+ * v2: dashboard Add device, Windows PC kind
  * Platform fact (Studio, Roblox or the OS).
- * Applies to: Add a machine
+ * Applies to: bin/device.mjs
  */
-export const MACHINES_SSH_REMOTE_WINDOWS = 'cmd /d /c "cd /d %LOCALAPPDATA%\\Roblox && mcp.bat"';
-
-/**
- * The file below %LOCALAPPDATA% that shows Studio is on a Windows PC.
- *
- * Why: MACHINES_SSH_REMOTE_WINDOWS runs it, so the machine connects once it is there; without it the machine is added with a warning (MACHINES_ADD_WITHOUT_STUDIO).
- * v2: dashboard Add device, Windows PC (SSH) kind
- * Platform fact (Studio, Roblox or the OS).
- * Applies to: Add a machine
- */
-export const MACHINES_SSH_WINDOWS_STUDIO_FILE = 'Roblox\\mcp.bat';
-
-/**
- * A machine where Roblox Studio isn't found is added anyway, with a warning.
- *
- * Why: the user (2026-12-04): "add it anyway with a warning". Studio is often installed after the machine is added; the machine's Studio link keeps retrying like any down machine's, so it connects on its own once Studio is there (on a Mac MACHINES_SSH_REMOTE_MAC, on Windows MACHINES_SSH_WINDOWS_STUDIO_FILE). The add answers the warning, the window shows it in amber, and Activity records it.
- * Same for everyone: refusing only made the person add the machine again later.
- * v2: none: v2 added any machine as typed and showed it down
- * Learned from: 2026-12-04 the user: add it anyway with a warning
- * Applies to: Add a machine
- * Agents are told: MACHINES_ADD_WITHOUT_STUDIO_TEXT.
- */
-export const MACHINES_ADD_WITHOUT_STUDIO = true;
-
-/**
- * What the person is told when MACHINES_ADD_WITHOUT_STUDIO acts; {host} is the address.
- * Why: One short line that says what to do; the window's check row already says "Roblox Studio not found".
- */
-export const MACHINES_ADD_WITHOUT_STUDIO_TEXT = "Install Studio on {host} and open it once; it's picked up on its own.";
-
-/**
- * Why an SSH connection test failed, from what ssh printed: [pattern (case-insensitive), what to fix].
- *
- * Why: The person gets one plain line that says what to fix, never ssh's own output; {user} and {host} are filled in.
- * v2: none: new in v3 (v2 showed the machine as down with ssh's last stderr lines)
- * Platform fact (Studio, Roblox or the OS).
- * Applies to: Add a machine
- * Agents are told: MACHINES_SSH_FAILURES_TEXT when no pattern matches.
- */
-export const MACHINES_SSH_FAILURES = Object.freeze([
-  Object.freeze(['ENOENT|is not recognized|command not found|cannot find the file', "This PC has no ssh program. Install the OpenSSH client."]),
-  Object.freeze(['Permission denied|Too many authentication failures', "{host} refused this PC's key. Add it to authorized_keys there."]),
-  Object.freeze(['Could not resolve hostname|Name or service not known|nodename nor servname|No such host', "Can't find {host}. Check the address."]),
-  Object.freeze(['Connection refused', "SSH is off on {host}. Turn on Remote Login or OpenSSH Server."]),
-  Object.freeze(['timed out|No route to host|Network is unreachable|Connection reset|Connection closed', "Can't reach {host}. Is it on?"]),
-]);
-
-/**
- * What the person is told when no MACHINES_SSH_FAILURES pattern matches.
- * Why: One short line that says how to see the reason.
- */
-export const MACHINES_SSH_FAILURES_TEXT = 'SSH failed. Run ssh {user}@{host} here to see why.';
+export const MACHINES_WINDOWS_STUDIO_MCP_FILE = 'Roblox\\mcp.bat';
 
 /**
  * Why a machine paired by code has no Studio link yet; {machine} is its name.

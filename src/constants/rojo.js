@@ -171,21 +171,12 @@ export const ROJO_PLUGIN_INSTALL_FOLDER = '%LOCALAPPDATA%\\Roblox\\Plugins';
 /**
  * Studio plugins folder on a Mac.
  *
- * Why: Studio on a Mac loads plugins from here; the plugin install writes the file there, over the machine's SSH link when the Mac is not this PC.
+ * Why: Studio on a Mac loads plugins from here; the plugin install writes the file there, through the Mac's app when the Mac is not this PC.
  * v2: none (v2 installs on the hub only)
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: Projects
  */
 export const ROJO_PLUGIN_INSTALL_FOLDER_MAC = '~/Documents/Roblox/Plugins';
-
-/**
- * Plugin install over SSH time limit (ms).
- *
- * Why: Copying the plugin file (well under a megabyte) to another machine takes seconds; a stuck SSH link must not hang the dashboard.
- * v2: none (v2 installs on the hub only)
- * Applies to: Projects
- */
-export const ROJO_PLUGIN_INSTALL_TIMEOUT_MS = 60_000;
 
 /**
  * Plugin version rojo_connect needs.
@@ -348,7 +339,7 @@ export const ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT = 'stop and remove dis
 /**
  * Tunnel the plugin port too.
  *
- * Why: The gateway's plugin reads its project list only at its own localhost:ROJO_MANAGER_PORT, so a Studio on another machine needs that port forwarded back to this PC over its SSH link, whichever link then carries the project itself (also thisPC, for a project hosted on that machine). It is kept to every SSH machine whose Studios may sync, on their own or only as picked on the dashboard (rojo.maySync dashboard, or auto off the host: the panel there lists the projects and says so); every request through it must carry that machine's plugin secret (ROJO_PLUGIN_API_REQUIRES_SECRET).
+ * Why: The gateway's plugin reads its project list only at its own localhost:ROJO_MANAGER_PORT, so a Studio on another machine needs that port forwarded back to this PC through its app, whichever link then carries the project itself (also thisPC, for a project hosted on that machine). It is kept to every such machine whose Studios may sync, on their own or only as picked on the dashboard (rojo.maySync dashboard, or auto off the host: the panel there lists the projects and says so); every request through it must carry that machine's plugin secret (ROJO_PLUGIN_API_REQUIRES_SECRET).
  * v2: new in v3
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: rojo_connect
@@ -359,12 +350,22 @@ export const ROJO_LINKS_FORWARD_MANAGER_PORT = true;
 /**
  * Which allowed link a cross-machine sync uses, best first.
  *
- * Why: The SSH tunnel keeps everything on loopback, encrypted, and spares Studio its per-host HTTP prompt, so it wins whenever rojo.links.allowed lets it and the machine is reached over SSH; Tailscale and LAN reach Rojo through the gateway's relay on that network's address (ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY), the LAN encrypted between the gateway's apps (ROJO_LINKS_LAN_ENCRYPTED), so they come after.
+ * Why: The app's tunnel keeps everything on loopback, carried inside the device link, and spares Studio its per-host HTTP prompt, so it wins whenever rojo.links.allowed lets it and the machine's app carries tunnels; Tailscale and LAN reach Rojo through the gateway's relay on that network's address (ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY), the LAN encrypted between the gateway's apps (ROJO_LINKS_LAN_ENCRYPTED), so they come after.
  * v2: new in v3
  * Applies to: rojo_connect, Map
  * Agents are told: ROJO_LINKS_PREFERENCE_TEXT.
  */
-export const ROJO_LINKS_PREFERENCE = Object.freeze(['sshTunnel', 'tailscale', 'lan']);
+export const ROJO_LINKS_PREFERENCE = Object.freeze(['appTunnel', 'tailscale', 'lan']);
+
+/**
+ * Links renamed in saved settings and leases: an old name read back is taken as its new one.
+ *
+ * Why: The link through a machine's SSH connection became the link through its app when every machine moved to its app's link (MACHINES_APP_LINK_ONLY); rojo.links.allowed values saved as 'sshTunnel' are rewritten by the settings migration (rules/store.js) and a lease saved with it is restored as 'appTunnel'.
+ * v2: none
+ * Learned from: the user, 2026-12-09 ("you should have to install the app and then pair with the hub")
+ * Applies to: rojo_connect, Settings, Rojo
+ */
+export const ROJO_LINKS_RENAMED = Object.freeze({ sshTunnel: 'appTunnel' });
 
 /**
  * What agents are told when no allowed link can reach the machine; {placeholders} are filled in at runtime.
@@ -383,9 +384,9 @@ export const ROJO_LINKS_PREFERENCE_TEXT = "Rojo project '{project}' is hosted on
 export const ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY = true;
 
 /**
- * An SSH tunnel to another machine reaches Rojo only through a secret-checking relay on this PC's loopback.
+ * A tunnel to another machine reaches Rojo only through a secret-checking relay on this PC's loopback.
  *
- * Why: the user (2026-12-06, B): while the hub's Rojo is forwarded to another machine (Second PC, the Mac), any program there could read the project or change its scripts through Rojo's API at its own 127.0.0.1:<port>, so the link needs a secret first. Rojo itself has no authentication, so the check sits in front of it: for each project an SSH tunnel carries, the gateway runs the same relay as Tailscale and LAN (features/rojo/relay.js, ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY) on 127.0.0.1 at a free port, and the ssh -R forward on that machine points at the relay, never at Rojo. Only a request carrying the plugin secret of the machine whose window holds the project's lease gets through (else 401/403, one Decision per kind); the secret is not passed on. The gateway's plugin already sends its machine's secret on every HTTP request and on the WebSocket (plugin/src/GatewayAuth.lua), so nothing changes for the user. A program on that machine that reads the plugin file in that user's Roblox plugins folder can still find the secret; a new install writes a new one.
+ * Why: the user (2026-12-06, B): while the hub's Rojo is forwarded to another machine (Second PC, the Mac), any program there could read the project or change its scripts through Rojo's API at its own 127.0.0.1:<port>, so the link needs a secret first. Rojo itself has no authentication, so the check sits in front of it: for each project a tunnel carries, the gateway runs the same relay as Tailscale and LAN (features/rojo/relay.js, ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY) on 127.0.0.1 at a free port, and the tunnel on that machine points at the relay, never at Rojo. Only a request carrying the plugin secret of the machine whose window holds the project's lease gets through (else 401/403, one Decision per kind); the secret is not passed on. The gateway's plugin already sends its machine's secret on every HTTP request and on the WebSocket (plugin/src/GatewayAuth.lua), so nothing changes for the user. A program on that machine that reads the plugin file in that user's Roblox plugins folder can still find the secret; a new install writes a new one.
  * v2: none (v2 synced only on the hub)
  * Learned from: 2026-12-06 the user: "add a secret check to that link first" (the Second PC sync risk)
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
@@ -396,7 +397,7 @@ export const ROJO_TUNNEL_SECRET_CHECK = true;
 /**
  * LAN sync is encrypted: TLS between the gateway's own apps, pinned to the hub's certificate.
  *
- * Why: the user (Q17): Rojo sync over the LAN must be encrypted, by default. Studio's Rojo client can't pin a certificate and refuses a self-signed one, so the encrypted hop is between the gateway's processes: the hub's LAN relay serves only TLS with the hub's certificate (src/tls/hubCert.js; no plain-HTTP listener on the LAN address), and on a machine paired by code the gateway app listens on that machine's loopback at the project's port and carries each connection to the relay over TLS pinned to the certificate's SHA-256 fingerprint (src/devices/rojoForward.js), so Studio is pointed at localhost there. The pin travels with pairing only (machines/pairing.js): a pairing made before pins is never given one later (it pairs again: the user, 2026-12-08), and a different one is never taken. The plugin secret is checked by the relay as before, inside TLS. A machine reached over SSH syncs over its SSH tunnel (already encrypted), so a LAN sync to it is refused, naming this, rather than sent in the clear: allow sshTunnel for it. Tailscale stays as it was: WireGuard already encrypts it, and Studio connects to the tailnet relay directly.
+ * Why: the user (Q17): Rojo sync over the LAN must be encrypted, by default. Studio's Rojo client can't pin a certificate and refuses a self-signed one, so the encrypted hop is between the gateway's processes: the hub's LAN relay serves only TLS with the hub's certificate (src/tls/hubCert.js; no plain-HTTP listener on the LAN address), and on a machine paired by code the gateway app listens on that machine's loopback at the project's port and carries each connection to the relay over TLS pinned to the certificate's SHA-256 fingerprint (src/devices/rojoForward.js), so Studio is pointed at localhost there. The pin travels with pairing only (machines/pairing.js): a pairing made before pins is never given one later (it pairs again: the user, 2026-12-08), and a different one is never taken. The plugin secret is checked by the relay as before, inside TLS. A machine with no gateway app is refused a LAN sync, naming this, rather than sent in the clear. Tailscale stays as it was: WireGuard already encrypts it, and Studio connects to the tailnet relay directly.
  * v2: none (v2 synced only on the hub)
  * Learned from: 2026-12-04 the user (Q17): LAN sync encrypted, by default
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
@@ -406,31 +407,21 @@ export const ROJO_TUNNEL_SECRET_CHECK = true;
 export const ROJO_LINKS_LAN_ENCRYPTED = true;
 
 /**
- * What agents are told when ROJO_LINKS_LAN_ENCRYPTED refuses a LAN sync to a machine reached over SSH; {placeholders} are filled in at runtime.
+ * What agents are told when ROJO_LINKS_LAN_ENCRYPTED refuses a LAN sync to a machine with no gateway app; {placeholders} are filled in at runtime.
  */
-export const ROJO_LINKS_LAN_ENCRYPTED_TEXT = "Rojo project '{project}' reaches '{machine}' over the LAN only encrypted, through the gateway app on a machine paired by code; '{machine}' is reached over SSH, so it syncs over its SSH tunnel. Ask the user to allow the SSH tunnel (Settings, Rojo), or use a Studio on '{host}'.";
+export const ROJO_LINKS_LAN_ENCRYPTED_TEXT = "Rojo project '{project}' reaches '{machine}' over the LAN only encrypted, through the gateway app on a machine paired by code, and '{machine}' has none. Ask the user to pair it (Add a machine), or use a Studio on '{host}'.";
 
 /**
- * The SSH tunnel's ssh arguments, before the machine's own.
+ * First wait before retrying a dropped or failed tunnel (ms).
  *
- * Why: A reverse forward of one port, alone in its own ssh process (no remote command, -N), apart from the MCP connection, so a failed forward retries without touching MCP; -v prints the line that says the forward is up, and ExitOnForwardFailure ends a forward that could not bind. The remote side may listen on another port than this PC (the plugin's fixed manager port).
- * v2: none (same shape as transfer.TRANSFER_FORWARD_SSH_ARGS)
- * Platform fact (Studio, Roblox or the OS).
- * Applies to: rojo_connect, Map
- */
-export const ROJO_TUNNEL_SSH_ARGS = '-v -N -o ExitOnForwardFailure=yes -R 127.0.0.1:{remotePort}:127.0.0.1:{port}';
-
-/**
- * First wait before retrying a dropped or failed SSH tunnel (ms).
- *
- * Why: A tunnel that fails (the remote port still held by an ssh that has not quite exited, say) is retried on its own, doubling the gap each time; the same timing as the transfer relay's forward.
+ * Why: A tunnel that fails (the remote port still held by a listener that has not quite closed, say) is retried on its own, doubling the gap each time; the same timing as the transfer relay's forward.
  * v2: none (as transfer.TRANSFER_FORWARD_RETRY_MIN_MS)
  * Applies to: rojo_connect, Map
  */
 export const ROJO_TUNNEL_RETRY_MIN_MS = 2000;
 
 /**
- * Longest wait between SSH tunnel retries (ms).
+ * Longest wait between tunnel retries (ms).
  *
  * Why: A machine that stays unreachable is tried once a minute, not hammered.
  * v2: none (as transfer.TRANSFER_FORWARD_RETRY_MAX_MS)
@@ -439,18 +430,9 @@ export const ROJO_TUNNEL_RETRY_MIN_MS = 2000;
 export const ROJO_TUNNEL_RETRY_MAX_MS = 60_000;
 
 /**
- * An SSH tunnel up this long resets its retry gap (ms).
+ * How long rojo_connect waits for a new tunnel to come up (ms).
  *
- * Why: After a long healthy run, a drop is retried quickly again instead of at the last long gap.
- * v2: none (as transfer.TRANSFER_FORWARD_STEADY_MS)
- * Applies to: rojo_connect
- */
-export const ROJO_TUNNEL_STEADY_MS = 60_000;
-
-/**
- * How long rojo_connect waits for a new SSH tunnel to come up (ms).
- *
- * Why: The plugin on the other machine asks for the project list the moment it is told to connect, so the tunnel must be up first; ssh normally reports it within a few seconds.
+ * Why: The plugin on the other machine asks for the project list the moment it is told to connect, so the tunnel must be up first; the app normally reports it within a few seconds.
  * v2: none
  * Applies to: rojo_connect
  */
@@ -596,7 +578,7 @@ export const ROJO_PORTS_FIRST = 34900;
 /**
  * Rojo servers listen on.
  *
- * Why: A Rojo server hands out your source tree; loopback keeps it on the machine that hosts the project, always. A sync to another machine over a Tailscale or LAN link (rojo.links.allowed, both off by default) reaches it through the gateway's relay on that network's address, which lets in only the machine holding the sync (ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY); an SSH tunnel reaches it on loopback at the other end.
+ * Why: A Rojo server hands out your source tree; loopback keeps it on the machine that hosts the project, always. A sync to another machine over a Tailscale or LAN link (rojo.links.allowed, both off by default) reaches it through the gateway's relay on that network's address, which lets in only the machine holding the sync (ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY); a tunnel through a machine's app reaches it on loopback at the other end.
  * Same for everyone: a Rojo server hands out your source tree, so it listens on loopback only.
  * v2: lib/rojo-projects.js:270
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
@@ -965,7 +947,7 @@ export const ROJO_PLUGIN_SECRETS_PER_MACHINE = 2;
 /**
  * The plugin API answers only requests carrying a valid machine secret.
  *
- * Why: The plugin API is forwarded over SSH to every machine whose Studios may sync, and it took any window id or machine a caller named (review findings G2/N1). With the secret it knows which machine asks, pins the request to that machine, and refuses everything else (one Decision per kind of request).
+ * Why: The plugin API is forwarded to every machine whose Studios may sync, and it took any window id or machine a caller named (review findings G2/N1). With the secret it knows which machine asks, pins the request to that machine, and refuses everything else (one Decision per kind of request).
  * v2: none (v2's plugin port had no token)
  * Learned from: 2026-12-04 the user: only machines added to RAG
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
@@ -1013,7 +995,7 @@ export const ROJO_PLUGIN_NOT_LOADED_TEXT = 'The plugin stopped in this window. R
 /**
  * Another machine's plugin gets only the panel's routes on the plugin API.
  *
- * Why: The plugin API's port is forwarded over SSH to every machine whose Studios may sync, so anything on that machine with its plugin's secret reaches it (review finding G2). It gets what the panel needs: the project list, report, Sync, Disconnect, and starting a project its own window holds (rojo_connect's start). Adding, stopping and removing projects and installing plugins stay with the hub (its own plugin, or the dashboard behind the admin token); anything else is refused (403, one Decision per machine and kind of request).
+ * Why: The plugin API's port is forwarded to every machine whose Studios may sync, so anything on that machine with its plugin's secret reaches it (review finding G2). It gets what the panel needs: the project list, report, Sync, Disconnect, and starting a project its own window holds (rojo_connect's start). Adding, stopping and removing projects and installing plugins stay with the hub (its own plugin, or the dashboard behind the admin token); anything else is refused (403, one Decision per machine and kind of request).
  * v2: none (v2 forwarded no plugin port)
  * Learned from: 2026-12-04 review G2: the tunnel exposed the whole plugin API
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
@@ -1117,7 +1099,7 @@ export const ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY_TEXT = "The gateway can't te
 /**
  * An out-of-date plugin is reinstalled on its machine by itself.
  *
- * Why: the user (2026-12-04, Q14 b): when a machine's Studio plugin is out of date, the gateway reinstalls it. A plugin is out of date when it reports an older ROJO_GATEWAY_PLUGIN_VERSION, or a build id other than the build this gateway installs (each copy carries its build's id in GatewayConfig). The first report from that machine starts the install, through the same paths as Install Studio plugin (this PC, a Mac or Windows machine over SSH, a machine paired by code); at most once per machine and build (ROJO_GATEWAY_PLUGIN_UPDATES_FILE), so a failed or unloaded install never loops. Each install writes a new machine secret and ROJO_PLUGIN_SECRETS_PER_MACHINE keeps the one before, which is why there is no automatic retry: a second would lock out the Studios still running the old copy.
+ * Why: the user (2026-12-04, Q14 b): when a machine's Studio plugin is out of date, the gateway reinstalls it. A plugin is out of date when it reports an older ROJO_GATEWAY_PLUGIN_VERSION, or a build id other than the build this gateway installs (each copy carries its build's id in GatewayConfig). The first report from that machine starts the install, through the same paths as Install Studio plugin (this PC, or a machine paired by code); at most once per machine and build (ROJO_GATEWAY_PLUGIN_UPDATES_FILE), so a failed or unloaded install never loops. Each install writes a new machine secret and ROJO_PLUGIN_SECRETS_PER_MACHINE keeps the one before, which is why there is no automatic retry: a second would lock out the Studios still running the old copy.
  * v2: none (v2 installs Rojo Multiplex by hand only)
  * Learned from: 2026-12-04 the user (Q14 b): the gateway reinstalls an out-of-date plugin itself
  * Applies to: Projects, Devices
@@ -1166,16 +1148,6 @@ export const ROJO_GATEWAY_PLUGIN_RESTART_TEXT = 'Restart Studio to finish the up
 // ------------------------------------------- projects hosted on another machine (features/rojo/remote.js)
 
 /**
- * Operating systems a project may be hosted on over SSH.
- *
- * Why: A remote host's `rojo serve` is started, checked and stopped with sh commands over the machine's own SSH link; Macs are the SSH machines today, and a remote Windows host would need PowerShell scripts that are not written.
- * v2: none (v2 hosts on the hub only)
- * Platform fact (Studio, Roblox or the OS).
- * Applies to: rojo_project, Projects
- */
-export const ROJO_REMOTE_HOST_OS = Object.freeze(['mac']);
-
-/**
  * The Rojo program on a remote host.
  *
  * Why: Run from the project's folder so a Rokit, Aftman or Foreman shim picks the Rojo that project pins, as on the hub.
@@ -1186,49 +1158,9 @@ export const ROJO_REMOTE_HOST_OS = Object.freeze(['mac']);
 export const ROJO_REMOTE_COMMAND = 'rojo';
 
 /**
- * Where a remote host's gateway app may be, when no ROJO_REMOTE_COMMAND is on its PATH: these folders, then wherever Spotlight finds the app (APP_ID).
+ * Time limit of one call to a remote host's app (ms).
  *
- * Why: The Mac app carries Rojo (ROJO_REMOTE_BUNDLED_ROJO), so a Mac that hosts projects needs nothing installed; a Rojo on PATH still wins so a project's Rokit, Aftman or Foreman pin is kept.
- * v2: none
- * Platform fact (Studio, Roblox or the OS).
- * Applies to: rojo_project, rojo_connect
- */
-export const ROJO_REMOTE_APP_FOLDERS = Object.freeze(['/Applications', '~/Applications']);
-
-/**
- * The bundled Rojo's path inside the Mac app (package.json build.mac.extraResources: bin/rojo → Contents/Resources/rojo).
- *
- * Why: The fallback ROJO_REMOTE_APP_FOLDERS runs.
- * v2: none
- * Platform fact (Studio, Roblox or the OS).
- * Applies to: rojo_project, rojo_connect
- */
-export const ROJO_REMOTE_BUNDLED_ROJO = 'Contents/Resources/rojo/rojo';
-
-/**
- * Folders put before PATH on a remote host.
- *
- * Why: A command over SSH runs without the login shell's PATH, so the usual homes of Rojo and its toolchain managers are added.
- * v2: none
- * Platform fact (Studio, Roblox or the OS).
- * Applies to: rojo_project, rojo_connect
- */
-export const ROJO_REMOTE_PATH = '$HOME/.rokit/bin:$HOME/.aftman/bin:$HOME/.foreman/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin';
-
-/**
- * Server logs folder on a remote host.
- *
- * Why: A remote server's output stays on its host, one log per project; the gateway copies its last line into the project's log on the hub at each check.
- * v2: none
- * Platform fact (Studio, Roblox or the OS).
- * Applies to: rojo_project, Projects
- */
-export const ROJO_REMOTE_LOGS_FOLDER = '~/Library/Logs/AgentGateway/rojo';
-
-/**
- * Time limit of one SSH command to a remote host (ms).
- *
- * Why: Starting, checking or stopping a server is one short command; a stuck SSH link must not hold the polling pass or the dashboard.
+ * Why: Starting, checking or stopping a server is one short command; a stuck link must not hold the polling pass or the dashboard.
  * v2: none
  * Applies to: rojo_project, rojo_connect, Projects
  */
@@ -1237,7 +1169,7 @@ export const ROJO_REMOTE_CALL_TIMEOUT_MS = 20_000;
 /**
  * Check a running remote server every (ms).
  *
- * Why: Each check is an SSH command; a running server is checked at this pace instead of every polling pass, to keep the gateway light (a starting or failing one is checked every pass).
+ * Why: Each check is a call to the host's app; a running server is checked at this pace instead of every polling pass, to keep the gateway light (a starting or failing one is checked every pass).
  * v2: none
  * Learned from: 2026-11-18, lightweight resources
  * Applies to: rojo_projects, rojo_connect
@@ -1247,37 +1179,17 @@ export const ROJO_REMOTE_CHECK_MS = 30_000;
 /**
  * Links a project hosted on another machine can use.
  *
- * Why: From a remote host the gateway can carry a project only to the hub, over an SSH forward on the host's own link (ssh -L, the reverse of the hub's tunnels). It does not know the host's tailnet or LAN address, and does not chain tunnels to a third machine, so those syncs are refused.
+ * Why: From a remote host the gateway can carry a project only to the hub, over a tunnel through the host's app (the reverse of the hub's tunnels). It does not know the host's tailnet or LAN address, and does not chain tunnels to a third machine, so those syncs are refused.
  * v2: none
  * Applies to: rojo_connect, Map
  * Agents are told: ROJO_REMOTE_HOST_LINKS_TEXT.
  */
-export const ROJO_REMOTE_HOST_LINKS = Object.freeze(['sshTunnel']);
+export const ROJO_REMOTE_HOST_LINKS = Object.freeze(['appTunnel']);
 
 /**
  * What agents are told when ROJO_REMOTE_HOST_LINKS acts; {placeholders} are filled in at runtime.
  */
-export const ROJO_REMOTE_HOST_LINKS_TEXT = "Rojo project '{project}' is hosted on '{host}', and a project hosted there reaches only Studios on '{host}' itself or on the hub '{hub}' (over an SSH tunnel). Use a Studio on '{host}' or '{hub}'.";
-
-/**
- * The SSH tunnel's ssh arguments when the project's host is the remote machine.
- *
- * Why: The reverse of ROJO_TUNNEL_SSH_ARGS: a local forward over the host's SSH link, so a Studio on the hub connects to localhost:<port> and the server stays on loopback on its host.
- * v2: none
- * Platform fact (Studio, Roblox or the OS).
- * Applies to: rojo_connect, Map
- */
-export const ROJO_TUNNEL_SSH_ARGS_LOCAL = '-v -N -o ExitOnForwardFailure=yes -L 127.0.0.1:{port}:127.0.0.1:{remotePort}';
-
-/**
- * What ssh -v prints once a local forward listens.
- *
- * Why: The local forward is up once ssh says it listens; the remote forward's line (TRANSFER_FORWARD_UP_PATTERN) never comes for it.
- * v2: none
- * Platform fact (Studio, Roblox or the OS).
- * Applies to: rojo_connect
- */
-export const ROJO_TUNNEL_LOCAL_UP_PATTERN = 'local forwarding listening on';
+export const ROJO_REMOTE_HOST_LINKS_TEXT = "Rojo project '{project}' is hosted on '{host}', and a project hosted there reaches only Studios on '{host}' itself or on the hub '{hub}' (through a tunnel over its app). Use a Studio on '{host}' or '{hub}'.";
 
 // ------------------------------------------- the "Host a Rojo project here" picker (features/rojo/picker.js)
 
@@ -1305,7 +1217,7 @@ export const ROJO_PICKER_SCAN_DEPTH = 2;
 /**
  * Most project files the picker lists as found on one machine.
  *
- * Why: Keeps the list readable and the SSH answer small; recent projects are listed before found ones anyway.
+ * Why: Keeps the list readable and the app's answer small; recent projects are listed before found ones anyway.
  * v2: none
  * Applies to: Devices (Host a Rojo project here)
  */

@@ -99,6 +99,25 @@ test('a rules.json at the current schema loads as it is: no backup, no record', 
   assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith('.bak')), []);
 });
 
+test("8 → 9: rojo.links.allowed's 'sshTunnel' is saved as 'appTunnel', each link once, backed up first (MACHINES_APP_LINK_ONLY)", async () => {
+  const { createRegistry } = await import('../src/rules/catalog/index.js');
+  const dir = tmp();
+  const raw = JSON.stringify({ schemaVersion: 8, migrations: [], values: {
+    global: { 'rojo.links.allowed': ['thisPC', 'sshTunnel', 'appTunnel', 'tailscale'], 'studio.launch.gapMs': 1000 },
+    machines: { pc: { 'studio.launch.gapMs': 2000 } },
+  } });
+  fs.writeFileSync(path.join(dir, 'rules.json'), raw);
+  const s = new RuleStore(dir, createRegistry(), { log: () => assert.fail('a migration is no fresh start') });
+  assert.deepEqual(s.registry.get('rojo.links.allowed'), ['thisPC', 'appTunnel', 'tailscale'], 'each link once');
+  assert.equal(s.registry.get('studio.launch.gapMs', { machine: 'pc' }), 2000, 'everything else carried as it was');
+  const backup = path.join(dir, 'rules.json.v8.bak');
+  assert.equal(fs.readFileSync(backup, 'utf8'), raw);
+  const file = JSON.parse(fs.readFileSync(path.join(dir, 'rules.json'), 'utf8'));
+  assert.equal(file.schemaVersion, SCHEMA_VERSION);
+  assert.deepEqual(file.migrations.map((m) => [m.from, m.to, m.backup]), [[8, 9, backup]]);
+  assert.ok(!JSON.stringify(file.values).includes('sshTunnel'));
+});
+
 test('decisions name their rule and fill the agent text', () => {
   const r = new Registry([gap]);
   const d = new Decision(r, { rule: 'studio.launch.gapMs', action: 'hold', summary: 'Held launch 12 s', machine: 'mac', detail: { remaining: 12 } });
