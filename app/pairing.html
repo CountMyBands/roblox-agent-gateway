@@ -4,8 +4,10 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
 <title>Roblox Agent Gateway</title>
-<!-- The pairing window (app/shell.js, DEVICES_APP_FIRST_START_PAIRS): a first start with no pairing.
-     The hub address and the code from the hub's Add a machine > Code, Pair; or Make this PC the hub. -->
+<!-- The set-up window (app/shell.js, DEVICES_APP_FIRST_START_PAIRS): a first start with no pairing. Two tabs (the user
+     2026-12-09: "Create a network ... and then another tab pair with a network"):
+       Create a network  this PC runs the network; after a restart the dashboard shows the code others join with
+       Join a network    the address and code shown on the PC that created it -->
 <style>
   :root {
     color-scheme: dark;
@@ -41,10 +43,19 @@
   .app-icon { width: 36px; height: 36px; flex: none; display: block; }
   .app-icon[hidden] { display: none; }
   .head h1 { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.25; color: var(--ink); letter-spacing: -0.01em; }
-  .head p { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+
+  .tabs { flex: none; display: flex; gap: 2px; margin: 16px 24px 0; padding: 2px; border-radius: var(--radius-sm); background: var(--panel); border: 1px solid var(--line-2); }
+  .tab {
+    flex: 1; height: 30px; border: 0; border-radius: 5px; background: transparent; color: var(--muted);
+    font-size: 13px; font-weight: 500; cursor: pointer;
+  }
+  .tab:hover:not([aria-selected="true"]):not(:disabled) { color: var(--ink); }
+  .tab[aria-selected="true"] { background: var(--raised); color: var(--ink); }
+  .tab:disabled { cursor: default; }
 
   form { flex: 1; min-height: 0; display: flex; flex-direction: column; margin: 0; }
-  .body { flex: 1; padding: 18px 24px 8px; display: flex; flex-direction: column; gap: 14px; }
+  .body { flex: 1; padding: 16px 24px 8px; display: flex; flex-direction: column; gap: 14px; }
+  .say { margin: 0; font-size: 13px; color: var(--muted); }
   label { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--muted); }
   input {
     height: 36px; padding: 0 12px;
@@ -67,21 +78,17 @@
   .line .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .foot {
-    flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 12px;
     padding: 13px 24px; border-top: 1px solid var(--line);
   }
-  .left { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; color: var(--ink-2); }
   .btn {
     display: inline-flex; align-items: center; justify-content: center;
     height: 30px; padding: 0 12px; border-radius: var(--radius-sm);
     border: 1px solid var(--line-2); background: var(--raised); color: var(--ink);
     font-size: 13px; font-weight: 500; white-space: nowrap; cursor: pointer;
   }
-  .btn:hover:not(:disabled) { background: var(--surface-3); }
   .btn.primary { background: var(--ink); color: var(--page); border-color: var(--ink); font-weight: 600; min-width: 88px; }
   .btn.primary:hover:not(:disabled) { background: #ffffff; }
-  .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); padding: 0 6px; }
-  .btn.ghost:hover:not(:disabled) { background: var(--raised); color: var(--ink); }
   .btn:disabled { opacity: 0.45; cursor: default; }
   [hidden] { display: none !important; }
 </style>
@@ -89,34 +96,31 @@
 <body>
   <header class="head">
     <img class="app-icon" id="app-icon" alt="" hidden>
-    <div>
-      <h1>Pair with your hub</h1>
-      <p>On the hub: Add a machine › Code</p>
-    </div>
+    <h1>Roblox Agent Gateway</h1>
   </header>
+
+  <div class="tabs" role="tablist" aria-label="Set up">
+    <button class="tab" type="button" role="tab" id="tab-create" aria-controls="form" aria-selected="true">Create a network</button>
+    <button class="tab" type="button" role="tab" id="tab-join" aria-controls="form" aria-selected="false">Join a network</button>
+  </div>
 
   <form id="form" autocomplete="off" novalidate>
     <main class="body">
-      <label>Hub address
-        <input id="hub" class="mono" type="text" spellcheck="false" placeholder="hub-pc.your-tailnet.ts.net:4760">
+      <!-- Create: this PC runs the network. -->
+      <p class="say" id="create-say">Use this PC as the main one. Other machines join it with a code.</p>
+      <!-- Join: the address and code from the PC that created the network. -->
+      <p class="say" id="join-say" hidden>Both are on the main PC, under Add a machine.</p>
+      <label id="hub-field" hidden>Address
+        <input id="hub" class="mono" type="text" spellcheck="false" placeholder="main-pc.your-tailnet.ts.net:4760">
       </label>
-      <label>Code
+      <label id="code-field" hidden>Code
         <input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="––––––">
       </label>
       <div class="line" id="line" role="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span class="t" id="line-text"></span></div>
     </main>
 
     <footer class="foot">
-      <div class="left" id="hub-ask">
-        <span class="first">First machine?</span>
-        <button class="btn ghost" type="button" id="make-hub" title="This PC runs the gateway; other machines pair with it">Make this PC the hub</button>
-      </div>
-      <div class="left" id="hub-sure" hidden>
-        <span>Make this PC the hub?</span>
-        <button class="btn" type="button" id="hub-yes">Yes</button>
-        <button class="btn ghost" type="button" id="hub-no">No</button>
-      </div>
-      <button class="btn primary" type="submit" id="pair">Pair</button>
+      <button class="btn primary" type="submit" id="go">Create network</button>
     </footer>
   </form>
 
@@ -125,14 +129,14 @@
   const $ = (id) => document.getElementById(id);
   const hubIn = $("hub");
   const codeIn = $("code");
-  const pairBtn = $("pair");
-  const line = $("line");
+  const goBtn = $("go");
   const lineText = $("line-text");
   let digits = 6;
   let busy = false;
+  let tab = "create";
 
   function say(text, kind = "") {
-    line.className = `line${kind ? ` ${kind}` : ""}`;
+    $("line").className = `line${kind ? ` ${kind}` : ""}`;
     lineText.textContent = text || "";
     lineText.title = text || "";
   }
@@ -142,10 +146,25 @@
   }
   function setBusy(on) {
     busy = on;
-    for (const el of [hubIn, codeIn, pairBtn, $("make-hub"), $("hub-yes"), $("hub-no")]) el.disabled = on;
+    for (const el of [hubIn, codeIn, goBtn, $("tab-create"), $("tab-join")]) el.disabled = on;
+  }
+  /** One tab or the other: its words, its fields and its button. */
+  function show(which, { focus = true } = {}) {
+    tab = which;
+    const join = which === "join";
+    $("tab-create").setAttribute("aria-selected", String(!join));
+    $("tab-join").setAttribute("aria-selected", String(join));
+    $("create-say").hidden = join;
+    for (const id of ["join-say", "hub-field", "code-field"]) $(id).hidden = !join;
+    goBtn.textContent = join ? "Join" : "Create network";
+    say("");
+    mark(null);
+    if (focus) (join ? (hubIn.value ? codeIn : hubIn) : goBtn).focus();
   }
   const codeDigits = () => codeIn.value.replace(/\D/g, "");
 
+  $("tab-create").addEventListener("click", () => show("create"));
+  $("tab-join").addEventListener("click", () => show("join"));
   codeIn.addEventListener("input", () => {
     const d = codeDigits().slice(0, digits);
     if (codeIn.value !== d) codeIn.value = d;
@@ -153,34 +172,37 @@
   });
   hubIn.addEventListener("input", () => { if (hubIn.classList.contains("bad")) mark(null); });
 
-  $("form").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    if (busy || !api?.pair) return;
-    if (!hubIn.value.trim()) { mark("hub"); say("Enter the hub address.", "bad"); hubIn.focus(); return; }
+  async function create() {
+    if (!api?.makeHub) return;
+    setBusy(true);
+    say("Creating the network…");
+    let r;
+    try { r = await api.makeHub(); } catch { r = { ok: false, error: "Something went wrong; the app's log has it." }; }
+    if (r?.ok) { say("Restarting… the code shows next.", "ok"); return; }
+    setBusy(false);
+    say(r?.error || "Couldn't create the network.", "bad");
+  }
+
+  async function join() {
+    if (!api?.pair) return;
+    if (!hubIn.value.trim()) { mark("hub"); say("Enter the address.", "bad"); hubIn.focus(); return; }
     if (codeDigits().length !== digits) { mark("code"); say(`Enter the ${digits}-digit code.`, "bad"); codeIn.focus(); return; }
     mark(null);
     setBusy(true);
-    say("Pairing…");
+    say("Joining…");
     let r;
     try { r = await api.pair(hubIn.value, codeDigits()); } catch { r = { ok: false, error: "Something went wrong; the app's log has it." }; }
-    if (r?.ok) { say(`Paired as ${r.machine}. Opening the dashboard…`, "ok"); return; }
+    if (r?.ok) { say(`Joined as ${r.machine}. Opening the dashboard…`, "ok"); return; }
     setBusy(false);
     mark(r?.field ?? null);
-    say(r?.error || "Pairing failed.", "bad");
+    say(r?.error || "Couldn't join.", "bad");
     if (r?.field === "hub") hubIn.focus(); else { codeIn.select(); codeIn.focus(); }
-  });
+  }
 
-  $("make-hub").addEventListener("click", () => { $("hub-ask").hidden = true; $("hub-sure").hidden = false; $("hub-no").focus(); });
-  $("hub-no").addEventListener("click", () => { $("hub-sure").hidden = true; $("hub-ask").hidden = false; });
-  $("hub-yes").addEventListener("click", async () => {
-    if (busy || !api?.makeHub) return;
-    setBusy(true);
-    say("Setting up this PC as the hub…");
-    let r;
-    try { r = await api.makeHub(); } catch { r = { ok: false, error: "Something went wrong; the app's log has it." }; }
-    if (r?.ok) { say("Restarting as the hub…", "ok"); return; }
-    setBusy(false);
-    say(r?.error || "Couldn't set up the hub.", "bad");
+  $("form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (busy) return;
+    void (tab === "join" ? join() : create());
   });
 
   (async () => {
@@ -189,8 +211,9 @@
     if (info?.digits) { digits = Number(info.digits); codeIn.placeholder = "–".repeat(digits); }
     if (info?.icon) { const img = $("app-icon"); img.src = info.icon; img.hidden = false; }
     if (info?.hub) hubIn.value = info.hub;
+    // An address to join was given (a --pair start, or a join that failed before): open on Join.
+    show(info?.hub || info?.error ? "join" : "create");
     if (info?.error) { say(info.error, "bad"); mark("code"); }
-    (hubIn.value ? codeIn : hubIn).focus();
   })();
 </script>
 </body>

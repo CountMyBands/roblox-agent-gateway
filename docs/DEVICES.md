@@ -94,6 +94,14 @@ tailnet's access rules give the share; 4760 has to be among them.
 
 ## Pairing
 
+Setting up is in the app. Its first start shows two tabs: **Create a network** makes this PC
+the hub, and the restarted app opens the dashboard on Add a machine, which shows the code;
+**Join a network** takes that address and code on every other machine. Each paired machine's
+Settings page has a **Routes** list (`devices.routes`): LAN, then Tailscale, plus any address
+added by hand, dialled in that order (drag to reorder). The Devices map labels each machine's
+line with the route in use, and nothing else.
+
+
 A token is handed out only to the hub's own window: **Pair** on the Devices page
 (`POST /api/devices/<name>/pair`, refused to every other program and to the device port)
 saves `device.json` with the token and the hub's address. `npm run install:device --
@@ -267,7 +275,7 @@ the machine's other tokens; the token never leaves the hub's process but on that
 
 The same flag re-pairs a Windows PC the hub reaches over SSH, with no one at it: its app
 keeps its pairing sealed by its own process, so the hub makes a one-time code for that
-machine (as Add a machine › Code › Pair the app for does) and writes `{code, hubs}` on stdin
+machine (as Add a machine › For does) and writes `{code, hubs}` on stdin
 into `pair-request.json` in the app's data folder (`DEVICES_REPAIR_REQUEST_FILE`). It then
 starts the app as `--hidden --pair-file <that file>` in the logged-on user's desktop session
 (a one-shot scheduled task, as for Studio; a running app takes it from that second start).

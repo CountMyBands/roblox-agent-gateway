@@ -1237,8 +1237,8 @@ test('pairing helpers: a bare host gets the device port, the code is digits only
   assert.equal(pairingCode('12345'), null);
   assert.equal(pairingCode('12345a'), null);
   assert.equal(pairingFailure(Object.assign(new Error('That code has expired. Make a new one on the hub.'), { status: 403 }), 'http://hub.test:4760'), 'That code has expired. Make a new one on the hub.');
-  assert.equal(pairingFailure(Object.assign(new Error('pairing failed (HTTP 404)'), { status: 404 }), 'http://hub.test:4760'), 'No hub answered at hub.test:4760.');
-  assert.equal(pairingFailure(new TypeError('fetch failed'), 'http://hub.test:4760'), "Can't reach the hub at hub.test:4760.");
+  assert.equal(pairingFailure(Object.assign(new Error('pairing failed (HTTP 404)'), { status: 404 }), 'http://hub.test:4760'), 'No network answered at hub.test:4760.');
+  assert.equal(pairingFailure(new TypeError('fetch failed'), 'http://hub.test:4760'), "Can't reach hub.test:4760.");
 });
 
 test('a first start with no pairing and no v2 hub config shows the pairing window, never a second hub; pairing there opens the dashboard at #device=', async () => {
@@ -1324,12 +1324,12 @@ test('a --pair start that fails opens the pairing window with the address and wh
   assert.equal(shell.state.pairingWanted, true);
   const info = await ipcCall(e, 'rag-pairing:info');
   assert.equal(info.hub, 'work-pc');
-  assert.equal(info.error, "Can't reach the hub at work-pc:4760.");
+  assert.equal(info.error, "Can't reach work-pc:4760.");
   assert.ok(!logOf(e).includes('111222'), 'the code is never logged');
   await shell.quit('quit');
 });
 
-test('"Make this PC the hub" in the pairing window: the hub first run seeds this PC, then the app restarts as the hub', async () => {
+test('"Create a network" in the pairing window: the hub first run seeds this PC, then the app restarts as the hub on Add a machine', async () => {
   const e = fakeElectron();
   const { deps } = freshDeps();
   const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'win32', assetsDir: '/a', version: '3.0.0-test', timers: fakeTimers() });
@@ -1343,8 +1343,23 @@ test('"Make this PC the hub" in the pairing window: the hub first run seeds this
   const machines = JSON.parse(fs.readFileSync(path.join(e.dataDir, DATA_MACHINES_FILE), 'utf8')).machines;
   assert.deepEqual(machines.map((m) => m.id), [thisPc('win32').id]);
   assert.ok(e.calls.some((c) => c[0] === 'relaunch'), 'restarted');
-  assert.ok(fs.existsSync(path.join(e.dataDir, APP_REOPEN_WINDOW_FILE)), 'the hub opens its window after the restart');
-  assert.match(logOf(e), /Make this PC the hub \(pairing window\): restarting as the hub/);
+  const note = JSON.parse(fs.readFileSync(path.join(e.dataDir, APP_REOPEN_WINDOW_FILE), 'utf8'));
+  assert.equal(note.route, '/add-machine/code', 'the hub opens its window after the restart, on Add a machine (the code)');
+  assert.match(logOf(e), /Create a network \(pairing window\): restarting as the hub/);
+});
+
+test('the new hub after "Create a network" opens its window once on Add a machine, where the code is', async () => {
+  const e = fakeElectron();
+  fs.mkdirSync(e.dataDir, { recursive: true });
+  fs.writeFileSync(path.join(e.dataDir, APP_REOPEN_WINDOW_FILE), JSON.stringify({ at: Date.now(), route: '/add-machine/code' }));
+  const { deps } = hubDeps({ gw: fakeGateway(), doorway: fakeDoorway() });
+  const shell = createShell({ electron: e.electron, deps, argv: asHub(['--hidden']), platform: 'win32', assetsDir: '/assets', version: '3.0.0-test', env: {}, timers: fakeTimers() });
+  assert.equal(shell.prepare(), true);
+  await shell.start();
+  await tick(); await tick();
+  assert.equal(e.windows.length, 1, 'shown');
+  assert.match(String(e.windows[0].urls.at(-1)), /#admin=[^&]+&\/add-machine\/code$/);
+  await shell.quit('quit');
 });
 
 test('a first start becomes the hub with --hub', async () => {

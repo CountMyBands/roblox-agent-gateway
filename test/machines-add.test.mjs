@@ -504,7 +504,7 @@ test('a machine paired by code never starts a process: it waits for its app on t
   } finally { await b.stop({ disabled: true }); }
 });
 
-test('the window\'s helpers: minutes left and the SSH check marks', async () => {
+test('the window\'s helpers: minutes left', async () => {
   globalThis.location = /** @type {*} */ ({ hash: '', pathname: '/', search: '' });
   globalThis.sessionStorage = /** @type {*} */ ({ getItem: () => null, setItem: () => {} });
   globalThis.history = /** @type {*} */ ({ replaceState: () => {} });
@@ -512,13 +512,6 @@ test('the window\'s helpers: minutes left and the SSH check marks', async () => 
   const now = Date.parse('2026-12-04T10:00:00Z');
   assert.equal(A.minutesLeft('2026-12-04T10:09:30Z', now), '10 min left');
   assert.equal(A.minutesLeft('2026-12-04T10:00:05Z', now), '1 min left');
-  assert.deepEqual(A.sshMarks({}), { reach: 'wait', os: 'wait', studio: 'wait' });
-  assert.deepEqual(A.sshMarks({ step: 'reach' }), { reach: 'bad', os: 'wait', studio: 'wait' });
-  assert.deepEqual(A.sshMarks({ step: 'studio' }), { reach: 'ok', os: 'ok', studio: 'bad' });
-  assert.deepEqual(A.sshMarks({ added: { id: 'x' } }), { reach: 'ok', os: 'ok', studio: 'ok' });
-  assert.deepEqual(A.sshMarks({ added: { id: 'x' }, warnings: [{ step: 'studio' }] }), { reach: 'ok', os: 'ok', studio: 'warn' });
-  assert.equal(A.shortKey(FINGERPRINT), 'SHA256:Zx3f9Qm2…');
-  assert.equal(A.shortKey(null), '');
 });
 
 test('Add a machine › Cancel drops a code still waiting, so it pairs nothing (QA 2026-12-06: it stayed valid 10 min)', async () => {

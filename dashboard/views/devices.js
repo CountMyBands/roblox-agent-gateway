@@ -9,7 +9,7 @@
 // basics (PID, uptime, place, state, file).
 // Data: GET /api/devices-map every 3 s (paused while the page is hidden); a
 // window's panel asks GET /api/studio-process once when it opens (PID, age).
-import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK, panelRoute, agoWords, techFold } from '../ui.js';
+import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, routeName, ROUTE_WORDS, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK, panelRoute, agoWords, techFold } from '../ui.js';
 import { get, getShared, post, isHub } from '../api.js';
 import { projectPanel } from './projectPanel.js';
 import { RAW_TARGET_ID, PLACE_ID_SUFFIX, AGENT_COPY_NAME, NO_GAME_NAME, gameNameFrom, copyGame, copyTitle, readableStudioName, isReferenceCopy, referenceName, studioName } from '../names.js';
@@ -27,16 +27,17 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 
 /**
- * How a machine is reached, the map line's label and its panel's fact: "This PC", "SSH · Tailscale", "SSH · LAN",
- * "App · Tailscale" or "App · LAN" (paired by code, the route its app dialled), or plain "SSH" / "App". Never the port
- * (the user 2026-12-07: "why does it say the port").
- * @param {{kind: string, via?: string}} reach
+ * How a machine is reached, the map line's label and its panel's fact: only the route, "This PC", "LAN", "Tailscale"
+ * or an address added by hand (the user 2026-12-09: every machine is on the app link, so no "App"/"SSH" word). The
+ * route is the one the link says it is on (reach.routes, state 'inUse'), else the one its app last dialled
+ * (reach.via); '' when the link says neither, never a guess. Never the port (the user 2026-12-07).
+ * @param {{kind: string, via?: string, routes?: {id: string, kind: string, state?: string}[]}} reach
  */
 export function linkText(reach) {
   if (reach?.kind === 'thisPC' || !reach?.kind) return 'This PC';
-  const kind = reach.kind === 'device' ? 'App' : 'SSH';
-  const via = { tailscale: 'Tailscale', lan: 'LAN' }[reach?.via ?? ''];
-  return via ? `${kind} · ${via}` : kind;
+  const used = (reach.routes ?? []).find((r) => r?.state === 'inUse');
+  if (used) return routeName(used);
+  return ROUTE_WORDS[/** @type {'lan'|'tailscale'} */ (reach.via ?? '')] ?? '';
 }
 
 /** Minutes until a copy closes by itself, at least 1. @param {string|null|undefined} closesAt @param {number} now */
@@ -1579,7 +1580,8 @@ export async function mount(ctx) {
       wires.append(svg('path', { class: c.link.state === 'inUse' ? 'ah-u' : 'ah-s', d: `M ${ex} ${ey} l -4.2 -7.2 h 8.4 z` }));
       // How it is reached, grey on the line's middle (brighter while in use); the port in its tooltip.
       const my = (sy + 3 * (sy + dy) + 3 * (ey - dy) + ey) / 8;
-      pills.append(h('span', { class: `dv-lk${c.link.state === 'inUse' ? ' use' : ''}`, style: { left: `${(sx + ex) / 2}px`, top: `${my}px` } }, linkText(c.machine.reach)));
+      const word = linkText(c.machine.reach);
+      if (word) pills.append(h('span', { class: `dv-lk${c.link.state === 'inUse' ? ' use' : ''}`, style: { left: `${(sx + ex) / 2}px`, top: `${my}px` } }, word));
     });
     // Each Rojo sync in one machine card gets its own lane right of the rows (the user 2026-12-06: "space them out so
     // they're not overlapping"): the shortest span innermost, so nested arrows never cross; a chip on every arrow.

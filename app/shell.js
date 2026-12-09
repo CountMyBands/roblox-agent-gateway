@@ -19,8 +19,9 @@
 //   the device tray, the self-updater (updater.js) and, on a Mac, signing and permissions (macSigning.js,
 //   macAccess.js).
 // On a first start with nothing to go on (DEVICES_APP_FIRST_START_PAIRS): a device with no pairing yet, which shows the
-//   pairing window (pairing.html, pairingPreload.cjs): the hub address and the code from Add a machine > Code, Pair, or
-//   "Make this PC the hub" (the first run below, then a restart). --hub makes it the hub.
+//   pairing window (pairing.html, pairingPreload.cjs) with two tabs: "Join a network" (the hub address and the code
+//   from Add a machine) or "Create a network" (the first run below, then a restart that opens Add a machine, where the
+//   code is). --hub makes it the hub.
 // The hub's first run seeds the machines file with this PC when there is still none (APP_FIRST_RUN_SEED_CONFIG).
 //
 // Quitting (quitApp): "quit" stops the Rojo servers (features.rojo.shutdown({quit: true}),
@@ -152,15 +153,18 @@ export function pairingCode(input) {
   return new RegExp(`^\\d{${DEVICES_PAIR_CODE_DIGITS}}$`).test(code) ? code : null;
 }
 
+/** The dashboard page a new hub's window opens on after "Create a network": Add a machine, with the code. */
+const CREATED_NETWORK_ROUTE = '/add-machine/code';
+
 /**
- * The pairing window's one line for a failed pair(): the hub's own sentence when it answered, else that no hub answered.
+ * The pairing window's one line for a failed join: the hub's own sentence when it answered, else that nothing answered.
  * @param {*} e @param {string} hub
  */
 export function pairingFailure(e, hub) {
   let host = hub;
   try { host = new URL(hub).host; } catch { /* as typed */ }
-  if (Number.isInteger(e?.status) && e.status > 0) return /^pairing failed \(HTTP/.test(String(e.message)) ? `No hub answered at ${host}.` : String(e.message);
-  return `Can't reach the hub at ${host}.`;
+  if (Number.isInteger(e?.status) && e.status > 0) return /^pairing failed \(HTTP/.test(String(e.message)) ? `No network answered at ${host}.` : String(e.message);
+  return `Can't reach ${host}.`;
 }
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -462,13 +466,19 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     }
   }
 
-  /** Whether the app before left a fresh note that its window was open (APP_REOPEN_WINDOW_FILE); the note is used up. */
+  /**
+   * Whether the app before left a fresh note that its window was open (APP_REOPEN_WINDOW_FILE); the note is used up.
+   * A note from "Create a network" also names the dashboard page to open on (Add a machine, where the code is).
+   */
   function reopenNoted() {
     const file = path.join(dataDir, APP_REOPEN_WINDOW_FILE);
     try {
-      const at = Number(JSON.parse(fs.readFileSync(file, 'utf8'))?.at);
+      const note = JSON.parse(fs.readFileSync(file, 'utf8'));
       fs.rmSync(file, { force: true });
-      return Number.isFinite(at) && Date.now() - at < APP_REOPEN_WINDOW_WITHIN_MS;
+      const at = Number(note?.at);
+      const fresh = Number.isFinite(at) && Date.now() - at < APP_REOPEN_WINDOW_WITHIN_MS;
+      if (fresh && note?.route === CREATED_NETWORK_ROUTE) landingRoute = CREATED_NETWORK_ROUTE;
+      return fresh;
     } catch { return false; }
   }
 
@@ -921,7 +931,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
 
   /**
    * Shows the pairing window and waits: true once this machine is paired (the device goes on to the hub's dashboard),
-   * false when the app quits first (Make this PC the hub restarts it). The tray stays, so a closed window comes back.
+   * false when the app quits first (Create a network restarts it). The tray stays, so a closed window comes back.
    * @returns {Promise<boolean>}
    */
   function askForPairing() {
@@ -970,7 +980,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       return { hub: pairingPrefill.hub, error: pairingPrefill.error, digits: DEVICES_PAIR_CODE_DIGITS, version, host: os.hostname(), icon: iconDataUrl() };
     });
     ipc.handle('rag-pairing:pair', (/** @type {*} */ event, /** @type {*} */ o) => (mine(event) ? pairWith(o?.hub, o?.code) : { ok: false, error: 'Not this window.' }));
-    ipc.handle('rag-pairing:make-hub', (/** @type {*} */ event) => (mine(event) ? makeThisPcTheHub() : { ok: false, error: 'Not this window.' }));
+    ipc.handle('rag-pairing:make-hub', (/** @type {*} */ event) => (mine(event) ? createNetwork() : { ok: false, error: 'Not this window.' }));
     return true;
   }
 
@@ -1006,8 +1016,11 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     } finally { pairingBusy = false; }
   }
 
-  /** "Make this PC the hub": the hub's first run (this PC in the machines file), then a restart as the hub. */
-  async function makeThisPcTheHub() {
+  /**
+   * "Create a network": the hub's first run (this PC in the machines file), then a restart as the hub whose window
+   * opens on Add a machine, which shows the code the other machines join with.
+   */
+  async function createNetwork() {
     if (!pairingWanted || isQuitting || pairingBusy) return { ok: false, error: 'Busy.' };
     if (await holdsPairing()) return { ok: false, error: 'This machine is paired already.' };
     pairingBusy = true;
@@ -1015,11 +1028,11 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       firstRun();
     } catch (e) {
       pairingBusy = false;
-      logError(`Make this PC the hub failed: ${/** @type {Error} */ (e).message}`);
-      return { ok: false, error: `Couldn't set up the hub: ${/** @type {Error} */ (e).message}` };
+      logError(`Create a network failed: ${/** @type {Error} */ (e).message}`);
+      return { ok: false, error: `Couldn't create the network: ${/** @type {Error} */ (e).message}` };
     }
-    log('Make this PC the hub (pairing window): restarting as the hub.');
-    void quitApp('restart');
+    log('Create a network (pairing window): restarting as the hub, on Add a machine.');
+    void quitApp('restart', { route: CREATED_NETWORK_ROUTE });
     return { ok: true };
   }
 
@@ -1032,6 +1045,8 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   }
   let deviceToken = /** @type {string|null} */ (null);
   const dashboardUrl = () => dashboardUrlWith(mode === 'hub' ? gw?.adminToken() ?? null : deviceToken);
+  // The dashboard page the hub's first window opens on (reopenNoted), used once.
+  let landingRoute = /** @type {string|null} */ (null);
 
   /** @param {string} name */
   const assetPath = (name) => path.join(assetsDir, name);
@@ -1167,7 +1182,11 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     if (mode === 'device' && pairingLocked) return lockedPage();
     if (mode === 'device' && !windowOrigin) return linkPage();
     if (mode === 'device') deviceToken = (await readPairing())?.token ?? null;
-    return dashboardUrl();
+    const url = dashboardUrl();
+    if (mode !== 'hub' || !landingRoute || !url.includes('#')) return url;
+    const route = landingRoute;
+    landingRoute = null;
+    return `${url}&${route}`;
   }
 
   /** A request that now waits on the person (the uploads feature's 'request' event). @param {{request: *, notify?: {sound?: boolean, bringToFront?: boolean}}} e */
@@ -1436,15 +1455,16 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
    * "quit" closes everything, the doorway and the Rojo servers included; "restart" and "stop" leave the doorway
    * holding requests (and Rojo running) for the next process, which "restart" also starts.
    * @param {'quit'|'restart'|'stop'} [how]
+   * @param {{route?: string}} [opts] the dashboard page the next app's window opens on
    */
-  async function quitApp(how = 'quit') {
+  async function quitApp(how = 'quit', { route } = {}) {
     if (isQuitting) return;
     isQuitting = true;
     log(`${how} requested`);
     // Stopping for an update or restart with the window open: the next app shows it again (APP_REOPEN_WINDOW_WITHIN_MS).
     const open = (/** @type {*} */ w) => Boolean(w && !w.isDestroyed() && w.isVisible?.() && !w.isMinimized?.());
     if (how !== 'quit' && (open(mainWindow) || open(pairWindow))) {
-      try { fs.writeFileSync(path.join(dataDir, APP_REOPEN_WINDOW_FILE), JSON.stringify({ at: Date.now() })); } catch (e) { log(`could not note the open window: ${/** @type {Error} */ (e).message}`); }
+      try { fs.writeFileSync(path.join(dataDir, APP_REOPEN_WINDOW_FILE), JSON.stringify({ at: Date.now(), ...(route ? { route } : {}) })); } catch (e) { log(`could not note the open window: ${/** @type {Error} */ (e).message}`); }
     }
     for (const t of intervals) timers.clearInterval(t);
     pairingDone?.(false);

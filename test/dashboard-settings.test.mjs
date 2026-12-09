@@ -87,7 +87,7 @@ test("Alex's annotation (2026-12-04): All machines holds Tools and the timings, 
   assert.deepEqual(Object.keys(S.PAGES), ['general', 'agents', 'uploads', 'rojo', 'network', 'storage', 'updates', 'all'], 'no Studio page: its timings are on All machines');
   assert.deepEqual(S.PAGES.all.sections.map((s) => s.title), ['Playtests', 'Tools', 'Studio timings', 'Studio windows', 'Studio updates', 'Notifications', 'App'], 'Agents may start Play is the start_stop_play switch under Tools (Alex, Q1: remove it)');
   assert.ok(!S.PAGES.agents.sections.some((s) => s.rows.includes('@tools') || s.rows.includes('playtests.agentPlay')), 'Agents no longer holds Tools or Agents may start Play');
-  assert.deepEqual(S.MACHINE_SECTIONS.map((s) => s.title), ['Connection', 'Permissions', 'Playtests', 'Rojo', 'Tools', 'Studio timings', 'Studio updates', 'Notifications', 'App']);
+  assert.deepEqual(S.MACHINE_SECTIONS.map((s) => s.title), ['Connection', 'Routes', 'Permissions', 'Playtests', 'Rojo', 'Tools', 'Studio timings', 'Studio updates', 'Notifications', 'App']);
   assert.deepEqual(S.PAGES.uploads.sections.map((s) => s.title), ['Screening', 'Approval', 'New on Roblox']);
   assert.deepEqual(S.PAGES.uploads.sections[1].rows, ['uploads.locked', '@approval', 'uploads.approvalExpiryHours']);
   assert.deepEqual(S.APPROVAL_TYPES.map((t) => [t.title, t.screened]), [
@@ -230,14 +230,13 @@ test('search and routes', () => {
   assert.deepEqual(S.parseRoute([]), { page: 'general', machine: null });
 });
 
-test('Connect copies the real MCP URL for every agent; Add a machine has Code and SSH', () => {
+test('Connect copies the real MCP URL for every agent', () => {
   const url = C.mcpUrl({ origin: 'http://127.0.0.1:4747' });
   assert.equal(url, 'http://127.0.0.1:4747/mcp');
   assert.deepEqual(C.CLIENTS.map((c) => c.label), ['Claude Code', 'Codex', 'Cursor', 'VS Code', 'Gemini CLI', 'Other']);
   for (const c of C.CLIENTS) assert.ok(c.line(url).includes(url), `${c.label} names the URL`);
   assert.equal(C.CLIENTS[0].line(url), 'claude mcp add --transport http --scope user agent-gateway http://127.0.0.1:4747/mcp');
   assert.deepEqual(JSON.parse(C.CLIENTS.find((c) => c.id === 'cursor').line(url)), { mcpServers: { 'agent-gateway': { url } } });
-  assert.deepEqual(A.TABS.map((t) => t.label), ['Code', 'SSH']);
 });
 
 test('Jump to finds Settings pages by name or by a setting on them ("port" finds Network; QA 2026-12-06: it found none)', async () => {
