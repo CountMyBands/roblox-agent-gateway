@@ -1594,53 +1594,6 @@ export const PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS = 900;
 export const PLAYTESTS_SCRIPTED_COLLECT_TEXT = "Running in the background. Do your other work first. When you have nothing else to do, block on run_playtest {project: '{project}', result_of: '{run}'}: it waits up to {seconds} s and answers the moment the run ends. Never poll it in a loop or set sleep timers.";
 
 /**
- * The next-step text instead of PLAYTESTS_SCRIPTED_COLLECT_TEXT when the run will message the caller's thread
- * (notify_thread); {project}, {run}, {thread}.
- *
- * Why: a caller told it will be messaged can end its turn: no wait and no poll at all.
- */
-export const PLAYTESTS_SCRIPTED_COLLECT_NOTIFY_TEXT = "Running in the background. Your thread {thread} gets one message when it ends, so do other work or end your turn; then collect the answer with run_playtest {project: '{project}', result_of: '{run}'}. Never poll it or set sleep timers.";
-
-/**
- * The one message a finished run sends to the thread its caller named (notify_thread); {run}, {project}, {verdict}
- * (passed, failed, untested or cancelled, with pass counts when there are any).
- *
- * Why: background runs had no completion notice, so callers polled (PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS).
- * Applies to: run_playtest (notify_thread)
- */
-export const PLAYTESTS_SCRIPTED_NOTIFY_TEXT = "run_playtest {run} ({project}) finished: {verdict}. Collect the answer with run_playtest {project: '{project}', result_of: '{run}'}.";
-
-/**
- * Which thread ids notify_thread takes (a regular expression): letters, digits and : . _ - only, as T3 thread ids
- * are (mcp:<uuid>, or a uuid).
- *
- * Why: the id goes on the T3 CLI's command line; nothing that could change the command gets there.
- * Applies to: run_playtest (notify_thread)
- */
-export const PLAYTESTS_SCRIPTED_NOTIFY_THREAD_PATTERN = '^[A-Za-z0-9][A-Za-z0-9:._-]{0,199}$';
-
-/**
- * Where T3 Code installs its t3 command, under the home folder, while playtests.scripted.notifyCli is empty: win32 on
- * Windows, other elsewhere.
- *
- * Why: run_playtest messages a thread with `t3 thread send <thread> -` (the message on stdin), the route T3 itself
- *   offers ("Send a message to a thread. A busy thread gets it as its next turn; nothing is interrupted"). T3 writes
- *   the command to this place for every user (its launcher says "Written by T3 Code").
- * Platform fact (T3 Code).
- * Applies to: run_playtest (notify_thread)
- */
-export const PLAYTESTS_SCRIPTED_NOTIFY_CLI_HOME = Object.freeze({ win32: '.t3/bin/t3.cmd', other: '.t3/bin/t3' });
-
-/**
- * How long one thread message may take through the T3 command before it is given up (ms).
- *
- * Why: the command starts T3's bundled runtime and talks to its local server (about 2 s seen 2026-12-08); a stuck
- *   one must not stay behind.
- * Applies to: run_playtest (notify_thread)
- */
-export const PLAYTESTS_SCRIPTED_NOTIFY_TIMEOUT_MS = 60_000;
-
-/**
  * File in the data folder that keeps the recent runs (PLAYTESTS_SCRIPTED_RECENT_RUNS) and their answers.
  *
  * Why: result_of must still find a run after the gateway restarts (an update): an agent whose call was cut off asks for its answer later.

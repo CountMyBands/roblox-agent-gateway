@@ -810,25 +810,12 @@ test('run_playtest async: a run that ends before any copy answers whole; async: 
   assert.equal(whole.suites.passed, 2);
   const schema = s.feature.tools[0].inputSchema.properties;
   assert.equal(schema.async.type, 'boolean');
-  assert.match(s.feature.tools[0].description, /Runs in the background: it answers at once with a run id\. Pass notify_thread \(\$T3CODE_THREAD_ID\) and your thread gets one message when it ends; or do your other work first, then block once on result_of \(it waits up to 900 s and answers the moment the run ends\)\. Never poll result_of in a loop or set sleep timers\. When every playtest machine is full it waits its turn in line, so never retry\./);
+  assert.match(s.feature.tools[0].description, /Runs in the background: it answers at once with a run id\. Do your other work first, then block once on result_of \(it waits up to 900 s and answers the moment the run ends\)\. Never poll result_of in a loop or set sleep timers\. When every playtest machine is full it waits its turn in line, so never retry\./);
   assert.deepEqual([schema.wait_seconds.type, schema.wait_seconds.minimum, schema.wait_seconds.maximum], ['integer', 0, 900]);
-  assert.equal(schema.notify_thread.type, 'string');
+  assert.equal(schema.notify_thread, undefined, 'notify_thread is gone: the gateway posts into no chat app');
 });
 
-// ------------------------------------------------------------ collecting without polling (wait_seconds, notify_thread)
-
-/** A fake notifier: what would go to T3's `thread send`, and the command's state. */
-function fakeNotifier({ cli = { ok: true, cli: 'C:/t3.cmd' }, result = { ok: true } } = {}) {
-  const sent = [];
-  let delivered;
-  const arrived = new Promise((r) => { delivered = r; });
-  return {
-    sent, arrived,
-    cli: () => cli,
-    validThread: (t) => typeof t === 'string' && /^[A-Za-z0-9][A-Za-z0-9:._-]*$/.test(t),
-    send: async (thread, text) => { sent.push({ thread, text }); delivered(); return result; },
-  };
-}
+// ------------------------------------------------------------ collecting without polling (wait_seconds)
 
 test('run_playtest result_of: one call blocks for the whole run (wait_seconds, default 900) and answers the moment it ends; wait_seconds 0 answers the state at once', async () => {
   const { projects } = oneProject(tmp());
@@ -857,63 +844,6 @@ test('run_playtest result_of: one call blocks for the whole run (wait_seconds, d
   const bad = await s.feature.tools[0].handler({ project: 'Game', result_of: first.run, wait_seconds: -1 }, {});
   assert.equal(bad.isError, true);
   assert.match(textOf(bad), /wait_seconds is 0 to 900/);
-});
-
-test('run_playtest notify_thread: a background run messages its caller\'s thread once when it ends (run id + verdict); the state answer says so; Activity logs it', async () => {
-  const { projects } = oneProject(tmp());
-  let release;
-  const gate = new Promise((r) => { release = r; });
-  const s = setup({ projects, turn: async () => { await gate; return text({ ok: true, status: 'granted', ticket: 'pt_1' }); } });
-  const notifier = fakeNotifier();
-  s.feature.setHooks({ notifier });
-  const first = JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', notify_thread: 'mcp:abc-123' }, { session: 'sess-N' })));
-  assert.equal(first.notify, undefined, 'no problem to report');
-  assert.match(first.next, /^Running in the background\. Your thread mcp:abc-123 gets one message when it ends, so do other work or end your turn; then collect the answer with run_playtest \{project: 'Game', result_of: 'run_id\d+'\}\. Never poll it or set sleep timers\.$/);
-  release();
-  await notifier.arrived;
-  assert.equal(notifier.sent.length, 1);
-  assert.equal(notifier.sent[0].thread, 'mcp:abc-123');
-  assert.equal(notifier.sent[0].text, `run_playtest ${first.run} (Game) finished: passed (units 2/2, suites 2/2). Collect the answer with run_playtest {project: 'Game', result_of: '${first.run}'}.`);
-  await until(() => s.activity.list().some((e) => e.message === `run_playtest Game (${first.run}): told thread mcp:abc-123 it passed (units 2/2, suites 2/2)`));
-  const answer = JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', result_of: first.run }, {})));
-  assert.equal(answer.state, 'passed');
-  assert.equal(notifier.sent.length, 1, 'one message only');
-});
-
-test('run_playtest notify_thread: no message while a result_of call is waiting (it gets the answer), nor for a run answered whole; a bad id is refused before anything opens; a missing t3 command still runs and says why', async () => {
-  const { projects } = oneProject(tmp());
-  let release;
-  const gate = new Promise((r) => { release = r; });
-  const s = setup({ projects, turn: async () => { await gate; return text({ ok: true, status: 'granted', ticket: 'pt_1' }); } });
-  const notifier = fakeNotifier();
-  s.feature.setHooks({ notifier, sleep: () => new Promise(() => {}) });
-  const first = JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', notify_thread: 'mcp:abc-123' }, { session: 'sess-M' })));
-  await until(() => s.calls.some((c) => c.tool === 'wait_for_playtest'));
-  const waiting = s.feature.tools[0].handler({ project: 'Game', result_of: first.run }, {});
-  await new Promise((r) => setTimeout(r, 20));
-  release();
-  assert.equal(JSON.parse(textOf(await waiting)).state, 'passed');
-  await new Promise((r) => setTimeout(r, 20));
-  assert.deepEqual(notifier.sent, [], 'the waiting call had the answer');
-
-  const whole = await s.feature.tools[0].handler({ project: 'Game', async: false, notify_thread: 'mcp:abc-123' }, {});
-  assert.equal(JSON.parse(textOf(whole)).ok, true);
-  await new Promise((r) => setTimeout(r, 20));
-  assert.deepEqual(notifier.sent, [], 'async: false: the call itself had the answer');
-
-  const opened = s.calls.filter((c) => c.tool === 'open_test_copy').length;
-  const bad = await s.feature.tools[0].handler({ project: 'Game', notify_thread: 'abc & del x' }, {});
-  assert.equal(bad.isError, true);
-  assert.match(textOf(bad), /is not a T3 thread id/);
-  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, opened, 'nothing opened');
-
-  const none = fakeNotifier({ cli: { ok: false, why: "T3 Code's t3 command is not at X" } });
-  s.feature.setHooks({ notifier: none });
-  const r = JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', notify_thread: 'mcp:abc-123' }, {})));
-  assert.deepEqual(r.notify, { ok: false, why: "T3 Code's t3 command is not at X" });
-  assert.match(r.next, /block on run_playtest/, 'told to block instead');
-  await until(() => s.feature.detached().length === 0);
-  assert.deepEqual(none.sent, []);
 });
 
 // ------------------------------------------------------------ the line for a copy

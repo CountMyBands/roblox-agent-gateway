@@ -43,7 +43,7 @@ import {
   PLAYTESTS_SCRIPTED_READY_CHECK_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR, PLAYTESTS_SCRIPTED_RUNS_FILE, PLAYTESTS_SCRIPTED_UPDATE_TEXT, PLAYTESTS_SCRIPTED_RUN_LABEL, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS,
   PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_NOT_RUN_TEXT, PLAYTESTS_SCRIPTED_CLIENTS_NEVER_CONNECTED_TEXT, PLAYTESTS_SCRIPTED_TURN_RETRIES, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY, PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY, PLAYTESTS_SCRIPTED_ASSET_AUDIO_PATTERN, PLAYTESTS_SCRIPTED_UNITS_WITH_ALL_SUITES,
-  PLAYTESTS_SCRIPTED_ASYNC_DEFAULT, PLAYTESTS_SCRIPTED_COLLECT_TEXT, PLAYTESTS_SCRIPTED_COLLECT_NOTIFY_TEXT, PLAYTESTS_SCRIPTED_NOTIFY_TEXT, PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS,
+  PLAYTESTS_SCRIPTED_ASYNC_DEFAULT, PLAYTESTS_SCRIPTED_COLLECT_TEXT, PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_ESTIMATE_DEFAULT_SECONDS, PLAYTESTS_SCRIPTED_ESTIMATE_SAMPLES, PLAYTESTS_SCRIPTED_WAIT_FOR_ROOM,
   PLAYTESTS_SCRIPTED_WARM_MAX_RUNS, PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY,
   PLAYTESTS_SCRIPTED_WARM_HANDOFF, PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED, PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS,
@@ -59,7 +59,6 @@ import {
   manualSkippedText, suiteManual, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from './harness.js';
 import { parseOverrides, resolveModule } from './overrides.js';
-import { createNotifier } from './notify.js';
 import { pickedText, playtestOrder } from '../../core/playtestPick.js';
 import { purposeFrom } from '../../core/testCopy.js';
 import playtestRules from '../../rules/catalog/playtests.js';
@@ -88,7 +87,6 @@ import { sleep as realSleep } from '../../core/sleep.js';
  * @property {Forward} [forward]   execute_luau and video_capture as the router forwards Studio tools; o.timeoutMs is the call's own limit. Default: ctx.router.forward
  * @property {Files} [files]       the hub's disk (default: node fs)
  * @property {Git} [git]           read-only git for the report (default: execFile git)
- * @property {import('./notify.js').Notifier} [notifier]  messages a caller's T3 thread when its run ends (notify_thread). Default: the t3 command (playtests.scripted.notifyCli)
  * @property {string} [reportDir]  release-check reports (default: playtests.scripted.reportDir; empty: PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR in the data folder)
  * @property {string} [homeDir]
  * @property {(ms: number) => Promise<void>} [sleep]
@@ -147,8 +145,6 @@ import { sleep as realSleep } from '../../core/sleep.js';
  * @property {Set<(text: string) => void>} sinks  the keep-alives of calls waiting on it
  * @property {Group[]} groups
  * @property {string} doing
- * @property {string} [notify]           the T3 thread to message when it ends (notify_thread)
- * @property {number} [waiting]          result_of calls waiting on it now: they get the answer, so no message is sent
  */
 
 const SECOND = 1000;
@@ -178,9 +174,6 @@ export function createFeature(ctx) {
   const files = deps.files ?? nodeFiles;
   const git = deps.git ?? nodeGit;
   const randomId = deps.randomId ?? (() => crypto.randomBytes(REQUEST_ID_BYTES).toString('hex'));
-  /** notify_thread: one message to the caller's T3 thread when its background run ends (deps.notifier read at call time). */
-  const t3Notifier = createNotifier({ setting: () => String(ctx.rules.get('playtests.scripted.notifyCli') ?? '') });
-  const notifier = () => deps.notifier ?? t3Notifier;
 
   // Release-check reports: playtests.scripted.reportDir (~ = the home folder), else release-checks in the data folder.
   const reportDir = () => {
@@ -1935,17 +1928,6 @@ export function createFeature(ctx) {
   }
 
   /**
-   * Messages the thread a finished background run's caller named (PLAYTESTS_SCRIPTED_NOTIFY_TEXT); the outcome goes to Activity.
-   * @param {TestRun} record @param {Record<string, *>} value @param {string} thread
-   */
-  async function notifyThread(record, value, thread) {
-    const counts = [value.units ? `units ${value.units.passed}/${value.units.passed + value.units.failed}` : '', value.suites ? `suites ${value.suites.passed}/${value.suites.passed + value.suites.failed}` : ''].filter(Boolean);
-    const verdict = `${value.cancelled ? 'cancelled' : record.state}${counts.length ? ` (${counts.join(', ')})` : ''}`;
-    const sent = await notifier().send(thread, fill(PLAYTESTS_SCRIPTED_NOTIFY_TEXT, { run: record.id, project: record.project, verdict }));
-    activity.event({ type: 'run-playtest', message: sent.ok ? `${record.label} (${record.id}): told thread ${thread} it ${verdict}` : `${record.label} (${record.id}): could not message thread ${thread}: ${sent.error}` });
-  }
-
-  /**
    * A running run's state for its caller: queued, opening or running, what each copy is doing, and how to collect it.
    * @param {TestRun} run @returns {Record<string, *>}
    */
@@ -1961,9 +1943,7 @@ export function createFeature(ctx) {
       ok: true, run: run.id, state, project: run.project, startedAt: run.startedAt,
       ...(doing ? { doing } : {}), ...(position !== null ? { queue: { position, estimatedWaitSeconds: estimateSeconds(position) } } : {}), copies: run.copies,
       ...(run.report ? { report: run.report } : {}),
-      next: entry?.notify
-        ? fill(PLAYTESTS_SCRIPTED_COLLECT_NOTIFY_TEXT, { project: run.project, run: run.id, thread: entry.notify })
-        : fill(PLAYTESTS_SCRIPTED_COLLECT_TEXT, { project: run.project, run: run.id, seconds: PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS }),
+      next: fill(PLAYTESTS_SCRIPTED_COLLECT_TEXT, { project: run.project, run: run.id, seconds: PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS }),
     };
   }
 
@@ -1994,8 +1974,7 @@ export function createFeature(ctx) {
     if (run.state === 'running' && entry && waitSeconds > 0) {
       const sink = callCtx.progress;
       if (sink) { entry.sinks.add(sink); sink(`${run.id}: ${entry.doing || 'running'}`); }
-      entry.waiting = (entry.waiting ?? 0) + 1;
-      try { await waitAtMost(entry.done, waitSeconds * SECOND); } finally { entry.waiting -= 1; if (sink) entry.sinks.delete(sink); }
+      try { await waitAtMost(entry.done, waitSeconds * SECOND); } finally { if (sink) entry.sinks.delete(sink); }
     }
     if (run.state === 'running') return { value: stateAnswer(run), isError: false };
     const value = answers.get(run.id) ?? { ok: run.state !== 'failed', games: run.games };
@@ -2078,10 +2057,6 @@ export function createFeature(ctx) {
       if (!Number.isFinite(asked) || asked < 0) return { value: { ok: false, error: `wait_seconds is 0 to ${PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS}.` }, isError: true };
       return resultOf(args.result_of.trim(), query, callCtx, Math.min(asked, PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS));
     }
-    // notify_thread: checked now, so a bad id answers before any copy opens; no t3 command only says so (the run goes on).
-    const thread = typeof args.notify_thread === 'string' ? args.notify_thread.trim() : '';
-    if (thread && !notifier().validThread(thread)) return { value: { ok: false, error: `notify_thread '${thread.slice(0, 80)}' is not a T3 thread id (letters, digits and : . _ - only): pass your $T3CODE_THREAD_ID.` }, isError: true };
-    const notifyCli = thread ? notifier().cli() : null;
     /** @type {Project[]} */
     let projects;
     if (query.toLowerCase() === 'all') projects = allProjects();
@@ -2104,14 +2079,13 @@ export function createFeature(ctx) {
     let placed = () => {};
     const isPlaced = new Promise((resolve) => { placed = () => resolve(undefined); });
     const { record, entry } = startRun(projects, args, callCtx, placed);
-    if (thread && notifyCli?.ok) entry.notify = thread;
     if (!background) return entry.done;
     // In the background: answer once a copy is queued or opening (a run that ends before, such as one with no tests, answers whole).
     await Promise.race([entry.done, isPlaced]);
     if (entry.finished) return entry.done;
     entry.detached = true;
     if (callCtx.progress) entry.sinks.delete(callCtx.progress);
-    return { value: { ...stateAnswer(record), ...(notifyCli && !notifyCli.ok ? { notify: { ok: false, why: notifyCli.why } } : {}) }, isError: false };
+    return { value: stateAnswer(record), isError: false };
   }
 
   /**
@@ -2194,8 +2168,6 @@ export function createFeature(ctx) {
       live.delete(record.id);
       saveRuns();
       activity.event({ type: 'run-playtest', message: `${record.label} ${record.state} in ${record.seconds} s` });
-      // notify_thread: one message, for a run its caller left running (a result_of call waiting now gets the answer itself).
-      if (entry.notify && entry.detached && !entry.waiting) void notifyThread(record, value, entry.notify);
       return { value, isError: !value.ok };
     };
     entry.done = go();
@@ -2204,7 +2176,7 @@ export function createFeature(ctx) {
 
   const tool = {
     name: 'run_playtest',
-    description: `Run a game's scripted tests in your own test copy: PlayTest/${UNITS_FOLDER} in Edit mode, then PlayTest/${SUITES_FOLDER} in Play, then the copy closes. Runs in the background: it answers at once with a run id. Pass notify_thread ($T3CODE_THREAD_ID) and your thread gets one message when it ends; or do your other work first, then block once on result_of (it waits up to ${PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS} s and answers the moment the run ends). Never poll result_of in a loop or set sleep timers. When every playtest machine is full it waits its turn in line, so never retry. ${PLAYTESTS_SCRIPTED_DESCRIPTION_HINT}.`,
+    description: `Run a game's scripted tests in your own test copy: PlayTest/${UNITS_FOLDER} in Edit mode, then PlayTest/${SUITES_FOLDER} in Play, then the copy closes. Runs in the background: it answers at once with a run id. Do your other work first, then block once on result_of (it waits up to ${PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS} s and answers the moment the run ends). Never poll result_of in a loop or set sleep timers. When every playtest machine is full it waits its turn in line, so never retry. ${PLAYTESTS_SCRIPTED_DESCRIPTION_HINT}.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -2222,7 +2194,6 @@ export function createFeature(ctx) {
         cancel: { type: 'string', description: 'Instead of running: end one of your own runs by its run id (queued: leaves the line; running: Play stops and its copies close).' },
         result_of: { type: 'string', description: `Instead of running: a run's answer by its run id, or 'last' for your newest run of project. Blocks until the run ends (up to wait_seconds), else answers its state.` },
         wait_seconds: { type: 'integer', minimum: 0, maximum: PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS, description: `With result_of: how long to wait for the run to end, answering the moment it does. Default ${PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS}; 0 answers its state at once.` },
-        notify_thread: { type: 'string', description: 'Your T3 thread id ($T3CODE_THREAD_ID): when the background run ends, that thread gets one short message (run id, pass/fail), so you can end your turn instead of waiting.' },
         async: { type: 'boolean', description: 'Default true. false: wait for the whole run in this call.' },
         overrides: { type: 'object', description: 'This run only: settings to change in its own copies before Units and Play, as dotted keys into the table overrides_module returns, e.g. {"Body.Machine": true}. Values: JSON, no null. A key that does not resolve fails the run before Play. Nothing on disk or in other runs changes.', additionalProperties: true },
         overrides_module: { type: 'string', description: 'The settings ModuleScript overrides change, or a Folder of them (each key starting with its child module): a repo path (src/Common/Shared/Settings) or a DataModel path (ReplicatedStorage.Common.Shared.Settings).' },

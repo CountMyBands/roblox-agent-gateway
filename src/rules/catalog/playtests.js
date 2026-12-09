@@ -73,13 +73,6 @@ export default [
     appliesTo: ['run_playtest'], v2: 'lib/scripted-playtests.js:34 (scriptedPlaytests.reportDir)',
   }),
   defineRule({
-    id: 'playtests.scripted.notifyCli', title: 'T3 command for run messages', group,
-    type: t.text(), default: '', level: 'advanced',
-    why: "The t3 command run_playtest uses to message a caller's T3 thread when a background run ends (notify_thread): `t3 thread send <thread> -`. Empty uses T3 Code's own command where T3 installs it (.t3/bin in the home folder). ~ is the home folder.",
-    learnedFrom: { date: '2026-12-08', ref: 'Daily Usage 2026-12-07: polling for background runs cost about $2,100 in a day' },
-    appliesTo: ['run_playtest'], v2: 'new in v3',
-  }),
-  defineRule({
     id: 'playtests.scripted.keepWarmMinutes', title: 'Keep a finished run’s copy open', group,
     type: t.duration('min', { min: 0, max: 60 }), default: 5, level: 'advanced',
     why: "After a run, its copy stays open this long for the next run of the same game, which then skips opening and loading a copy. It holds a slot of its machine's Test copies at once meanwhile, and closes at once when another run or copy is waiting. 0 closes it right away.",
