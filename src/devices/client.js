@@ -409,6 +409,15 @@ export function createDeviceClient({
   }
 
   /** @type {Record<string, (params: *) => Promise<*>|*>} */
+  /**
+   * A place-host method this machine's host has, bound to it; else an error naming what this app can't do here.
+   * @template {(...args: any[]) => any} F @param {F|undefined} fn @param {string} what @returns {F}
+   */
+  const need = (fn, what) => {
+    if (typeof fn !== 'function') throw new Error(`this app can't ${what} on this machine`);
+    return /** @type {F} */ (fn.bind(host()));
+  };
+
   const METHODS = {
     ping: () => ({ pong: true, at: now() }),
     info: () => systemInfo(),
@@ -419,6 +428,28 @@ export function createDeviceClient({
     'host.launch': (p) => host().launch(p.spec ?? {}, { background: p.background === true }),
     'host.stopStudio': async (p) => { await host().stopStudio(p.pid, { file: p.file ?? null }); return {}; },
     'host.scanSignIn': () => host().scanSignIn(),
+    // What the hub did over SSH before machines were reached only through their app (the user, 2026-12-09).
+    'host.studioLogPlaces': () => need(host().studioLogPlaces, 'read Studio\'s logs')(),
+    'host.playChildren': (p) => need(host().playChildren, 'list a Studio\'s play processes')(int(p.pid)),
+    // Only the play processes of a Studio running here: never any other process the hub names.
+    'host.stopProcesses': async (p) => {
+      const asked = (Array.isArray(p.pids) ? p.pids : []).map(int);
+      const children = need(host().playChildren, 'list a Studio\'s play processes');
+      const ours = new Set();
+      for (const s of await host().listStudioProcesses()) for (const c of await children(int(s.pid)).catch(() => [])) ours.add(Number(c));
+      const stray = asked.filter((pid) => !ours.has(pid));
+      if (stray.length) throw new Error(`not a Studio's play process here: ${stray.join(', ')}`);
+      await need(host().stopProcesses, 'stop processes')(asked);
+      return {};
+    },
+    'host.readStudioAccount': () => need(host().readStudioAccount, 'read Studio\'s account')(),
+    // Studio's own Assistant settings for one Roblox account (STUDIO_MCP_SETTING per account): a numeric user id only.
+    'host.writeAssistantSettings': async (p) => {
+      const userId = String(p.userId ?? '');
+      if (!/^\d+$/.test(userId)) throw new Error('a Roblox user id is digits only');
+      await need(host().writeAssistantSettings, 'write Studio\'s Assistant settings')(userId, String(p.text ?? ''));
+      return {};
+    },
     'host.writePlaceChunk': (p) => takePiece(p, 'place'),
     'host.writePlace': async (p) => {
       const bytes = takeUpload(p, 'place');

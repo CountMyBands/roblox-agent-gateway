@@ -108,3 +108,43 @@ test("the hub sends each app its own route list: a route added by hand is dialle
     await gw.close();
   }
 });
+
+test("the device link carries what SSH did: a Studio's play processes, its log places, the account and Studio's Assistant settings; it stops only a Studio's play processes", async () => {
+  const gw = await createGateway({
+    machines: [mockMachine('win')], dataDir: tmpDir(), port: 0, devicePort: 0, mode: 'full',
+    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 500, requestTimeoutMs: 3000 } } }),
+  });
+  const base = gw.url.replace(/\/mcp$/, '');
+  const fake = /** @type {*} */ (new FakePlaceHost({ machine: 'laptop', os: 'windows', remote: false, clock: new FakeClock() }));
+  const studio = fake.addProcess({ placeId: 77, commandLine: 'RobloxStudio -placeId 77' });
+  const [server, ...players] = fake.addPlayTest(studio, 2);
+  const other = fake.addProcess({ commandLine: 'notepad.exe' });
+  fake.logPlaces = [{ pid: studio, placeId: 77, file: null }];
+  fake.account = { userId: '123', settings: { 123: '{"a":1}' } };
+  const client = createDeviceClient({
+    secrets: new MemorySecretStore(), placeHost: fake, version: '3.0.0-test', hostname: 'laptop', platform: 'win32', log: () => {},
+    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 400, missedHeartbeats: 8 },
+    studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'laptop-studio' } },
+  });
+  try {
+    const res = await fetch(`${base}/api/devices/pairing`, { method: 'POST', headers: { [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() } });
+    assert.equal(res.status, 201);
+    await client.pair({ hubUrl: `http://127.0.0.1:${gw.devices.listening.port}`, code: CODE });
+    client.start();
+    await waitFor(() => gw.devices.describe('laptop').connected, 15000, 'the app to connect');
+    const host = /** @type {*} */ (gw.devices.placeHost(gw.backends.get('laptop')));
+    assert.deepEqual((await host.playChildren(studio)).sort(), [server, ...players].sort());
+    assert.deepEqual((await host.studioLogPlaces()).map((l) => l.pid), [studio]);
+    assert.deepEqual(await host.readStudioAccount(), { userId: '123', log: (await fake.readStudioAccount()).log, settings: '{"a":1}' });
+    await host.writeAssistantSettings('123', '{"b":2}');
+    assert.deepEqual(fake.settingsWrites.at(-1), { userId: '123', text: '{"b":2}' });
+    await assert.rejects(host.writeAssistantSettings('../x', '{}'), /digits only/);
+    await assert.rejects(host.stopProcesses([players[0], other]), new RegExp(`not a Studio's play process here: ${other}`), 'never a process outside a play test');
+    assert.ok(fake.processes.has(players[0]), 'nothing stopped when one is refused');
+    await host.stopProcesses([server, ...players]);
+    assert.deepEqual(await host.playChildren(studio), []);
+  } finally {
+    await client.stop();
+    await gw.close();
+  }
+});

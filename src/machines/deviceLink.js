@@ -502,6 +502,13 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
         if (bytes.length !== Number(head?.size)) throw new Error(`the capture from '${machine}' has ${bytes.length} bytes, not ${head?.size}`);
         return bytes;
       },
+      // What an SSH link did and an app offers from 3.0.207: present only while the app connected offers it, so a
+      // feature sees the same "this machine can't" as before for an older app (offers()).
+      get studioLogPlaces() { return offers(machine, 'host.studioLogPlaces').ok ? async () => /** @type {*} */ (await ask('studioLogPlaces')) ?? [] : undefined; },
+      get playChildren() { return offers(machine, 'host.playChildren').ok ? async (/** @type {number} */ pid) => (/** @type {*} */ (await ask('playChildren', { pid })) ?? []).map(Number) : undefined; },
+      get stopProcesses() { return offers(machine, 'host.stopProcesses').ok ? async (/** @type {number[]} */ pids) => { await ask('stopProcesses', { pids }); } : undefined; },
+      get readStudioAccount() { return offers(machine, 'host.readStudioAccount').ok ? async () => /** @type {*} */ (await ask('readStudioAccount')) ?? null : undefined; },
+      get writeAssistantSettings() { return offers(machine, 'host.writeAssistantSettings').ok ? async (/** @type {string} */ userId, /** @type {string} */ text) => { await ask('writeAssistantSettings', { userId, text }); } : undefined; },
     };
   }
 
