@@ -65,6 +65,23 @@
 //   both       {type:'ping', t} | {type:'pong', t}
 //   both       {type:'mcp', channel, message}           app → hub {type:'mcp-closed', channel, reason}
 //
+// Tunnels (linkTunnel.js, devices/tunnels.js, devices/tunnelPipes.js): what `ssh -R` and `ssh -L` do over an SSH
+// link, over this one, whichever route it is on. Used only when the app's hello offers tunnel.listen and
+// tunnel.connect (canTunnel()); an older app keeps what it had (no tunnel).
+//   R (the app listens)  hub → app request tunnel.listen {id, port}: the app listens on its DEVICES_TUNNEL_ADDRESS:port
+//                        (loopback only); tunnel.close {id} stops it.
+//                        app → hub {type:'tunnel-open', tunnel, conn} for each connection it accepts there ('a<n>');
+//                        the hub connects it to its own 127.0.0.1:<port>.
+//                        app → hub {type:'tunnel-closed', tunnel, reason}: its listener died; the hub asks again.
+//   L (the hub listens)  the hub listens on its 127.0.0.1:<port>; for each connection ('h<n>') hub → app request
+//                        tunnel.connect {conn, port}: the app connects to its DEVICES_TUNNEL_ADDRESS:port.
+//   both                 {type:'tunnel-data', conn, data: base64} (at most DEVICES_TUNNEL_CHUNK_BYTES a piece),
+//                        {type:'tunnel-end', conn}, and {type:'tunnel-pause'|'tunnel-resume', conn} when the far
+//                        socket's buffer is full. A connection stops reading while the link's send buffer holds over
+//                        DEVICES_TUNNEL_HIGH_WATER_BYTES. Every connection closes when the link drops; each tunnel is
+//                        set up again when the app is back. The app takes no other address, never 0.0.0.0, and
+//                        only the ports the hub names.
+//
 // A machine reached over SSH (DEVICES_LINK_SSH_PRESENCE_ONLY): its app
 // connects to be listed only: a presence session gets no Studio link, place
 // host or agent calls, and is asked only for what its hello advertised
@@ -91,6 +108,8 @@ import { Decision } from '../rules/decision.js';
 import { ruleDefault } from '../rules/defaults.js';
 import { routeEntryOf } from '../rules/define.js';
 import { serverOptions } from '../tls/hubCert.js';
+import { connOf, createPipes } from '../devices/tunnelPipes.js';
+import { createLinkTunnel } from './linkTunnel.js';
 import {
   DEVICES_HUB_URL_PREFER, DEVICES_ROUTE_ORDER, DEVICES_ROUTE_FOUND,
   DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY, DEVICES_HEARTBEAT_MS, DEVICES_HELLO_TIMEOUT_MS, DEVICES_HUB_DRIVEN_ONLY_TEXT, DEVICES_INFO_TIMEOUT_MS, DEVICES_LAN_PREFER_ADAPTERS,
@@ -137,6 +156,7 @@ import {
  * @property {string|null} address           where it connected from
  * @property {Map<number, {resolve: (v: *) => void, reject: (e: Error) => void, timer: NodeJS.Timeout}>} pending
  * @property {Map<number, *>} channels       open Studio MCP sessions (LinkTransport)
+ * @property {import('../devices/tunnelPipes.js').Pipes} pipes  the TCP connections its tunnels carry (linkTunnel.js)
  * @property {boolean} closed
  * @property {boolean} toldHubDriven         a refused request is recorded once per connection
  *
@@ -302,6 +322,11 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   const protocolRefused = new Map();
   /** @type {Map<string, {start: number, count: number}>} each machine's app errors this minute (APP_ERRORS_TO_ACTIVITY_PER_MINUTE) */
   const appErrorsThisMinute = new Map();
+  /** @type {Map<string, string[]>} what each machine's app offered in its last hello, kept while it is away (canTunnel) */
+  const lastCapabilities = new Map();
+  /** @type {Set<import('./linkTunnel.js').LinkTunnel>} the tunnels over the link (tunnel()), until stopped */
+  const linkTunnels = new Set();
+  let nextConn = 1;
 
   /** An error a machine's app reported, into Activity (APP_ERRORS_TO_ACTIVITY). @param {string} machine @param {*} text */
   function appError(machine, text) {
@@ -385,6 +410,55 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     if (!session) return { ok: false, connected: false, problem: '' };
     return session.app.capabilities.includes(method) ? { ok: true, connected: true, problem: '' } : { ok: false, connected: true, problem: lacks(session, method) };
   }
+
+  // ------------------------------------------------------------ tunnels over the link (linkTunnel.js)
+
+  /** The methods an app must offer for tunnels (both directions). */
+  const TUNNEL_METHODS = ['tunnel.listen', 'tunnel.connect', 'tunnel.close'];
+
+  /**
+   * Whether tunnels to this machine can ride its app's link: it is paired by code and its app offered tunnels in its
+   * hello (the last one, while it is away, so a short drop does not make a feature drop its tunnels). An app on a machine
+   * reached over SSH never carries one (its SSH link does). @param {string} machine
+   */
+  function canTunnel(machine) {
+    if (machines().get(machine)?.machine?.transport?.kind !== 'device') return false;
+    const session = sessions.get(machine);
+    if (session?.presence) return false;
+    const caps = session ? session.app.capabilities : lastCapabilities.get(machine) ?? [];
+    return TUNNEL_METHODS.every((m) => caps.includes(m));
+  }
+
+  /** @type {import('./linkTunnel.js').TunnelLink} */
+  const tunnelLink = {
+    lacks: (machine, method) => {
+      const session = sessions.get(machine);
+      if (!session || session.closed) return `'${machine}''s app is not connected`;
+      if (session.presence) return fill(DEVICES_LINK_SSH_PRESENCE_ONLY_TEXT, { machine });
+      return session.app.capabilities.includes(method) ? null : lacks(session, method);
+    },
+    call: (machine, method, params) => call(machine, method, params),
+    pipes: (machine) => { const s = sessions.get(machine); return s && !s.presence && !s.closed ? s.pipes : null; },
+    newConn: () => `h${nextConn++}`,
+  };
+
+  /**
+   * A tunnel over a machine's app link, started by the caller (start()) and kept up until stop(): R, the app listens
+   * on its loopback at remotePort and each connection reaches this PC's loopback at port; L, this PC listens on
+   * its loopback at port and each connection reaches the app's loopback at remotePort.
+   * @param {string} machine
+   * @param {{direction: 'R'|'L', port: number, remotePort?: number, said: import('./linkTunnel.js').Said, retryMinMs: number, retryMaxMs: number,
+   *   log?: (message: string) => void, onRetry?: (o: {delayMs: number, error: string|null}) => void}} o
+   */
+  function tunnel(machine, o) {
+    /** @type {import('./linkTunnel.js').LinkTunnel} */
+    const t = createLinkTunnel({ ...o, link: tunnelLink, machine, onStop: () => { linkTunnels.delete(t); } });
+    linkTunnels.add(t);
+    return t;
+  }
+
+  /** The R tunnel a tunnel-open names, when it is this machine's. @param {Session} session @param {*} id */
+  const listenerOf = (session, id) => [...linkTunnels].find((t) => t.id === id && t.machine === session.machine && t.direction === 'R') ?? null;
 
   // ------------------------------------------------------------ a Studio MCP session over the link
 
@@ -522,12 +596,16 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   function closeSession(session, reason, { code = CLOSE_NORMAL, terminate = false } = {}) {
     if (session.closed) return;
     session.closed = true;
-    if (sessions.get(session.machine) === session) sessions.delete(session.machine);
+    const current = sessions.get(session.machine) === session;
+    if (current) sessions.delete(session.machine);
     const why = `the device link to '${session.machine}' closed (${reason})`;
     for (const p of session.pending.values()) { clearTimeout(p.timer); p.reject(new NotConnected(why)); }
     session.pending.clear();
     for (const t of [...session.channels.values()]) t.gone(why);
     session.channels.clear();
+    // Its tunnels' connections close with it; the tunnels wait for the app (a newer connection already took them over).
+    session.pipes.closeAll();
+    if (current && !session.presence) for (const t of [...linkTunnels]) if (t.machine === session.machine) t.linkDown(why);
     try {
       if (terminate) session.socket.terminate();
       else session.socket.close(code, Buffer.from(reason).subarray(0, CLOSE_REASON_BYTES).toString());
@@ -579,6 +657,25 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       case 'agent':
         // DEVICES_AGENT_MCP_VIA_LINK: an agent on that machine, run as that device.
         void agentCall(session, m);
+        return;
+      case 'tunnel-open': {
+        // A connection the app accepted on an R tunnel's port there: connected to this PC's port, or closed at once.
+        const conn = connOf(m.conn);
+        if (!conn || !conn.startsWith('a')) return;
+        const t = session.presence ? null : listenerOf(session, m.tunnel);
+        if (!t || session.pipes.has(conn) || !t.accept(conn, session.pipes)) trySend(session, { type: 'tunnel-end', conn });
+        return;
+      }
+      case 'tunnel-closed': {
+        const t = session.presence ? null : listenerOf(session, m.tunnel);
+        t?.listenerClosed(`the app on '${session.machine}' stopped listening${m.reason ? ` (${String(m.reason).slice(0, SHOWN_CHARS)})` : ''}`);
+        return;
+      }
+      case 'tunnel-data':
+      case 'tunnel-end':
+      case 'tunnel-pause':
+      case 'tunnel-resume':
+        session.pipes.message(m);
         return;
       case 'request': {
         // DEVICES_HUB_DRIVEN_ONLY: the app answers; it never asks.
@@ -700,7 +797,9 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       machine, socket, connectedAt: now(), lastHeard: now(), address: from, info: null, pending: new Map(), channels: new Map(), closed: false, toldHubDriven: false,
       app, presence, client: details, route: ['lan', 'tailscale', 'manual'].includes(m.route) ? m.route : null, tls: overTls.has(socket),
       routeUrl: typeof m.routeUrl === 'string' && /^wss?:\/\//.test(m.routeUrl) ? m.routeUrl.slice(0, SHOWN_CHARS) : null, routeResults: new Map(), routesSent: '',
+      pipes: createPipes({ send: (message) => sendTo(session, message), buffered: () => socket.bufferedAmount }),
     };
+    if (!presence) lastCapabilities.set(machine, [...app.capabilities]);
     if (session.app.agentMcp) agentAt.set(machine, session.app.agentMcp);
     if (from) lastFrom.set(machine, from);
     tokenRefused.delete(machine);
@@ -726,6 +825,8 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       backend.backoff = null;
       void backend.connect();
     }
+    // Its tunnels are set up again on this connection (the app's listeners went with the last one).
+    if (!presence) for (const t of [...linkTunnels]) if (t.machine === machine) t.linkUp();
     return session;
   }
 
@@ -1292,7 +1393,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   }
 
   return {
-    listen, setLan, portChanged, routesChanged, routeList, close, transport, placeHost, call, drop, status, routes, hubUrl, describe, offers,
+    listen, setLan, portChanged, routesChanged, routeList, close, transport, placeHost, call, drop, status, routes, hubUrl, describe, offers, canTunnel, tunnel,
     /** The hub's name and version, as its welcome gives them. */
     hub: { ...hub },
     /** This PC's LAN address for the device port (lanAt), for list_devices. */

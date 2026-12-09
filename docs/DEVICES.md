@@ -126,6 +126,49 @@ Over WebSocket the token is required. A client advertises the methods it handles
 working. New tools add a handler to the client's `METHODS` and call
 `devices.call(name, method, params)` on the hub.
 
+### Tunnels
+
+The device link carries TCP connections the way `ssh -N -R` and `ssh -N -L` do over an
+SSH link, whichever route the link is on (LAN over TLS, Tailscale, an address added by
+hand). The hub uses them only when the app's hello offers `tunnel.listen`,
+`tunnel.connect` and `tunnel.close` (`devices.canTunnel(machine)`); an older app keeps
+what it had. Hub side: `src/machines/linkTunnel.js` (one tunnel, the same face as an SSH
+forward: `start`, `stop`, `state`, `error`, `summary`); app side: `src/devices/tunnels.js`;
+the bytes: `src/devices/tunnelPipes.js`.
+
+```
+R (the app listens; ssh -R)
+hub -> app     request tunnel.listen {"id":"<hex>","port":34900}   the app listens on its 127.0.0.1:34900
+app -> hub     {"type":"tunnel-open","tunnel":"<hex>","conn":"a1"}  per accepted connection;
+                                                                    the hub connects it to its own 127.0.0.1:<port>
+app -> hub     {"type":"tunnel-closed","tunnel":"<hex>","reason"}   its listener died; the hub asks again
+hub -> app     request tunnel.close {"id":"<hex>"}                  stop listening; its connections close
+L (the hub listens; ssh -L)
+               the hub listens on its own 127.0.0.1:<port>; per connection ("h1"):
+hub -> app     request tunnel.connect {"conn":"h1","port":34900}    the app connects to its 127.0.0.1:34900
+both
+either         {"type":"tunnel-data","conn":"a1","data":"<base64>"} at most DEVICES_TUNNEL_CHUNK_BYTES a piece
+either         {"type":"tunnel-end","conn":"a1"}                    the connection is over
+either         {"type":"tunnel-pause"|"tunnel-resume","conn":"a1"}  the far socket's buffer is full / drained
+```
+
+- **Loopback only.** The app listens on and connects to `DEVICES_TUNNEL_ADDRESS`
+  (127.0.0.1) only, at the ports the hub names; a `host` the hub names other than it is
+  refused, and so is a malformed id or port.
+- **Backpressure.** A connection stops reading while the link's send buffer
+  (`ws.bufferedAmount`) is over `DEVICES_TUNNEL_HIGH_WATER_BYTES`, looking again every
+  `DEVICES_TUNNEL_DRAIN_CHECK_MS`, and while the far end says `tunnel-pause`.
+- **The link drops.** Every connection of that link closes at once on both ends, the app
+  closes its listeners, and each tunnel goes `down`; when the app is back the hub sets
+  each up again on the new connection. A failed `tunnel.listen` (the port taken there) is
+  retried with the caller's doubling wait.
+- **Who uses them.** Rojo sync to a Studio on a machine paired by code (the project's
+  port behind its secret check, the plugin's project list at `ROJO_MANAGER_PORT`, and L
+  for a project hosted there: `features/rojo/links.js`, link `sshTunnel`) and the transfer
+  relay for `copy_instance` / `paste_instance` / `insert_instance`
+  (`features/transfer/index.js`), exactly as an SSH machine gets them. A machine reached
+  over SSH keeps its ssh tunnels.
+
 ## The app in device mode
 
 - `electron/main.cjs` switches to device mode when the data folder holds

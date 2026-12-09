@@ -40,6 +40,13 @@
 //                               with the pairing only: a pairing without one is
 //                               never given one later, and a different one is
 //                               never taken: pair again
+//   tunnel.listen / tunnel.close / tunnel.connect
+//                               tunnels over the link (tunnels.js): what `ssh -R`
+//                               and `ssh -L` do for a machine reached over SSH.
+//                               Listen on, or connect to, this machine's loopback
+//                               (DEVICES_TUNNEL_ADDRESS) only, at the ports the hub
+//                               names; the bytes cross as tunnel-* messages
+//                               (tunnelPipes.js), and everything closes with the link
 // The one thing it starts on the link: its agents' MCP calls
 // (DEVICES_AGENT_MCP_VIA_LINK). agent() passes one HTTP request from the
 // app's own agent endpoint (agentMcp.js) to the hub as {type:'agent'} and
@@ -73,6 +80,7 @@ import { fill } from '../core/text.js';
 import { pluginsFolder } from '../features/rojo/adapters.js';
 import { checkPluginName, writePluginFiles } from '../features/rojo/install.js';
 import { createRojoForwards } from './rojoForward.js';
+import { createAppTunnels } from './tunnels.js';
 import { localFormFactor } from '../machines/formFactor.js';
 import { PinMismatch, normalPin, pinnedConnect } from '../tls/hubCert.js';
 import { firstFetch, hostPort, onLan, secureUrl, tlsFor } from './hubTls.js';
@@ -140,6 +148,7 @@ export { hubBase };
  *   fetch?: typeof fetch,
  *   connect?: (url: string, options: WebSocket.ClientOptions) => WebSocket,
  *   rojoForward?: {connect?: (o: import('node:tls').ConnectionOptions) => import('node:tls').TLSSocket, localPort?: (port: number) => number},
+ *   tunnels?: {localPort?: (port: number) => number},
  *   tlsConnect?: (o: import('node:tls').ConnectionOptions) => import('node:tls').TLSSocket,
  *   now?: () => number,
  *   formFactor?: () => Promise<string|null>,
@@ -151,12 +160,13 @@ export { hubBase };
  *   onAgentPort: the hub's gateway port (its welcome's agentPort), each time it says one: index.js moves this machine's agents' endpoint to it
  *   fetch, connect: how it reaches the hub (pairing and route probes; the link): tests and the demo map made-up addresses to loopback
  *   rojoForward: tests: how the LAN forwards reach the relay (tls.connect) and where they listen (rojoForward.js)
+ *   tunnels: tests: where a tunnel's port really is on this machine (tunnels.js), as the hub and app share one there
  *   formFactor: this machine's laptop-or-desktop probe (machines/formFactor.js localFormFactor; tests: a fake)
  */
 export function createDeviceClient({
   secrets, studioMcp, placeHost = null, mac = null, pluginsDir = null, version = '', hostname = os.hostname(), platform = process.platform,
   timing = {}, log = () => {}, onState = () => {}, onAgentPort = () => {}, fetch: doFetch = fetch, connect = (url, options) => new WebSocket(url, options), now = Date.now, rojoForward = {}, tlsConnect = undefined,
-  formFactor = localFormFactor,
+  formFactor = localFormFactor, tunnels: tunnelOptions = {},
 }) {
   const reconnectMinMs = timing.reconnectMinMs ?? DEVICES_CLIENT_RECONNECT_MIN_MS;
   const reconnectMaxMs = timing.reconnectMaxMs ?? DEVICES_CLIENT_RECONNECT_MAX_MS;
@@ -277,6 +287,8 @@ export function createDeviceClient({
   /** @type {string|null} the hub certificate's pin this machine keeps (tls/hubCert.js), for encrypted LAN sync */
   let hubPin = null;
   const forwards = createRojoForwards({ pin: () => hubPin, log, ...(rojoForward.connect ? { connect: rojoForward.connect } : {}), ...(rojoForward.localPort ? { localPort: rojoForward.localPort } : {}) });
+  /** Tunnels over the link (tunnels.js): what ssh -R / -L did, on this machine's loopback only. */
+  const tunnels = createAppTunnels({ log, ...(tunnelOptions.localPort ? { localPort: tunnelOptions.localPort } : {}) });
   /** Whether the hub's welcome said this machine is reached over SSH, its app listed only (DEVICES_LINK_SSH_PRESENCE_ONLY). */
   let presence = false;
   /** @type {Map<number, {resolve: (r: AgentReply) => void, reject: (e: Error) => void}>} agent calls waiting for the hub */
@@ -458,6 +470,8 @@ export function createDeviceClient({
     'plugin.installChunk': (p) => takePiece(p, 'plugin'),
     // Encrypted LAN sync: the hub's whole list of ports to carry to its relay (rojoForward.js).
     'rojo.forwards': (p) => forwards.set(p.forwards),
+    // Tunnels: ssh -R / -L over the link, this machine's loopback only (tunnels.js).
+    ...tunnels.methods,
     // The gateway's Studio plugin, written here; only the gateway's own plugin file names (checkPluginName).
     'plugin.install': (p) => {
       const bytes = takeUpload(p, 'plugin');
@@ -613,6 +627,8 @@ export function createDeviceClient({
             welcomed = true;
             clearTimeout(helloTimer);
             sendNow = send;
+            // Tunnels ride this connection now (the hub asks for each again on it).
+            tunnels.attach(send, () => ws.bufferedAmount);
             flushAppErrors();
             hubTakesAgents = m.agents === true;
             presence = m.presence === true;
@@ -681,6 +697,12 @@ export function createDeviceClient({
           case 'mcp':
             if (mcp && mcp.channel === Number(m.channel)) void mcp.transport.send(m.message).catch((e) => log(`Studio MCP: ${errorText(e)}`));
             return;
+          case 'tunnel-data':
+          case 'tunnel-end':
+          case 'tunnel-pause':
+          case 'tunnel-resume':
+            if (welcomed && sendNow === send) tunnels.message(m);
+            return;
           default:
         }
       });
@@ -689,7 +711,11 @@ export function createDeviceClient({
         clearTimeout(helloTimer);
         if (watchdog) clearInterval(watchdog);
         if (better) clearInterval(better);
-        if (sendNow === send) { sendNow = null; hubTakesAgents = false; presence = false; failAgentCalls(switched ? 'it is moving to a better route' : 'it closed during the call'); }
+        if (sendNow === send) {
+          sendNow = null; hubTakesAgents = false; presence = false; failAgentCalls(switched ? 'it is moving to a better route' : 'it closed during the call');
+          // Every tunnel listener and connection goes with the link.
+          tunnels.detach();
+        }
         if (socket === ws) { socket = null; origin = null; }
         // The hub's sessions die with the link: stop this StudioMCP, drop pieces in flight.
         void closeMcp();
@@ -859,6 +885,8 @@ export function createDeviceClient({
     pair, forget, agent,
     /** The encrypted LAN sync forwards open here (rojoForward.js), for the app's status and tests. */
     rojoForwards: () => forwards.list(),
+    /** The tunnels over the link here (tunnels.js): the ports listened on and the connections open, for status and tests. */
+    tunnels: () => ({ listening: tunnels.listening(), connections: tunnels.connections }),
     /** Whether this machine keeps the hub certificate's pin (never needed by a view beyond yes/no). */
     get pinned() { return Boolean(hubPin); },
     /** The agent endpoint's address on this machine (agentMcp.js), told to the hub from the next hello on. @param {string|null} url */
@@ -877,6 +905,7 @@ export function createDeviceClient({
       wake?.();
       try { socket?.terminate(); } catch { /* gone */ }
       failAgentCalls('the app stopped its link');
+      tunnels.detach();
       await closeMcp();
       await forwards.close();
       await running;

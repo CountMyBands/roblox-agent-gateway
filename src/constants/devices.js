@@ -568,6 +568,43 @@ export const DEVICES_LINK_CHUNK_BYTES = 4 * 1024 * 1024;
 export const DEVICES_LINK_PIECES_ABANDONED_MS = 60_000;
 
 /**
+ * The only address a tunnel over the device link listens on or connects to on the app's machine (tunnel.listen, tunnel.connect).
+ *
+ * Why: A tunnel stands in for `ssh -R` and `ssh -L` to that machine's loopback: a Rojo project's port, the plugin's project list, the transfer relay. Listening on loopback keeps another machine on that network from reaching the hub through it, and connecting only to loopback keeps the hub from using the app to reach anything else on that network. The app refuses any other address the hub names.
+ * v2: none: new in v3 (v2 forwarded these ports over SSH only)
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: rojo_connect, copy_instance, paste_instance, insert_instance, Devices
+ */
+export const DEVICES_TUNNEL_ADDRESS = '127.0.0.1';
+
+/**
+ * The largest piece of a tunnelled TCP connection's bytes one tunnel-data message carries.
+ *
+ * Why: Small pieces keep one busy connection (a big paste through the transfer relay) from holding up the link's other messages (heartbeats, Studio MCP, other connections) behind a multi-megabyte frame; 64 KB is what a TCP read gives at once anyway, so most reads cross as one message.
+ * v2: none: new in v3 (v2 forwarded these ports over SSH only)
+ * Applies to: rojo_connect, copy_instance, paste_instance, insert_instance
+ */
+export const DEVICES_TUNNEL_CHUNK_BYTES = 64 * 1024;
+
+/**
+ * How many bytes may wait in the link's send buffer before the tunnelled connections stop reading (ws.bufferedAmount).
+ *
+ * Why: A fast local sender (Rojo serving a whole project, a big paste) would otherwise pile its bytes into the WebSocket's memory faster than the route carries them; the connections pause until the buffer is under this again, as TCP itself does.
+ * v2: none: new in v3 (v2 forwarded these ports over SSH only)
+ * Applies to: rojo_connect, copy_instance, paste_instance, insert_instance
+ */
+export const DEVICES_TUNNEL_HIGH_WATER_BYTES = 4 * 1024 * 1024;
+
+/**
+ * How often (ms) a tunnelled connection paused for DEVICES_TUNNEL_HIGH_WATER_BYTES looks again whether the link's send buffer drained.
+ *
+ * Why: The ws library has no drain event for its send buffer, so a paused connection checks; short enough that a drained link loses no noticeable time, long enough to cost nothing while it waits.
+ * v2: none: new in v3
+ * Applies to: rojo_connect, copy_instance, paste_instance, insert_instance
+ */
+export const DEVICES_TUNNEL_DRAIN_CHECK_MS = 20;
+
+/**
  * Where the device's app keeps its pairing (hub address, machine name, token) in its secret store.
  *
  * Why: The token signs the device in, so it lives in the secret store (SECRETS_STORE), not in a file any program reads as v2's ~/.rag/client.json did; on a Mac the store keeps it in an owner-only file (DEVICES_MAC_PAIRING_IN_FILE).
