@@ -88,6 +88,23 @@
 .set-item .mono { flex: 1; font-size: 13px; }
 .set-item .set-add { flex: 1; height: 30px; }
 .set-none { color: var(--muted); font-size: 13px; }
+/* A machine's routes (routeRows): a row per route with its handle always shown on the right; the row under a drag
+   gets a line on top; "In use" is outlined in the accent (an outline, never a fill). */
+.set-route { cursor: grab; }
+.set-route .set-txt { flex: 1; min-width: 0; }
+.set-route .set-name { display: flex; align-items: center; gap: 8px; }
+.set-route.drop { box-shadow: inset 0 2px 0 var(--accent); }
+.tag.use { background: transparent; border-color: var(--accent); color: var(--ink); }
+.set-grip { width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); cursor: grab; flex: none; }
+.set-grip:hover:not(:disabled) { color: var(--ink); background: var(--raised); }
+.set-grip:disabled { opacity: .35; cursor: default; }
+.set-grip .grip { width: 16px; height: 16px; }
+.set-route-foot { min-height: 40px; }
+.set-route-err { flex: 1; min-width: 0; }
+.set-add-route { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 4px; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
+.set-add-route:hover:not(:disabled) { color: var(--ink); }
+.set-add-route:disabled { opacity: .45; cursor: default; }
+.set-add-route svg { width: 12px; height: 12px; }
 .set-x { width: 28px; height: 28px; display: grid; place-items: center; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: var(--raised); color: var(--muted); cursor: pointer; }
 .set-x:hover { color: var(--ink); background: var(--surface-3); }
 .set-x svg { width: 12px; height: 12px; }

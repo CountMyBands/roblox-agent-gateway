@@ -64,20 +64,22 @@ function sampleMap() {
   };
 }
 
-test('link pills: This PC, SSH · Tailscale, SSH · LAN, or plain SSH', () => {
+test('link pills (the user 2026-12-09): only the route, This PC, LAN, Tailscale or an address, never App or SSH', () => {
   assert.equal(D.linkText({ kind: 'thisPC' }), 'This PC');
-  assert.equal(D.linkText({ kind: 'ssh', via: 'tailscale' }), 'SSH · Tailscale');
-  assert.equal(D.linkText({ kind: 'ssh', via: 'lan' }), 'SSH · LAN');
-  assert.equal(D.linkText({ kind: 'ssh' }), 'SSH');
+  assert.equal(D.linkText({ kind: 'device', via: 'tailscale' }), 'Tailscale');
+  assert.equal(D.linkText({ kind: 'device', via: 'lan' }), 'LAN');
+  assert.equal(D.linkText({ kind: 'device' }), '', 'no word when the link says no route, never a guess');
+  // The route list's 'inUse' entry wins over the route the app last dialled.
+  const routes = [{ id: 'lan', kind: 'lan', state: 'offline' }, { id: 'tailscale', kind: 'tailscale', state: 'inUse' }];
+  assert.equal(D.linkText({ kind: 'device', via: 'lan', routes }), 'Tailscale');
+  assert.equal(D.linkText({ kind: 'device', routes: [{ id: 'hub.example.com:4760', kind: 'manual', state: 'inUse' }] }), 'hub.example.com:4760');
+  assert.equal(D.linkText({ kind: 'device', routes: [{ id: 'lan', kind: 'lan', state: 'standby' }] }), '');
 });
 
 test('line labels (Alex 2026-12-07): how each machine is reached on its Gateway → machine line, never the port (it is in the tooltip); the gateway\'s address under its name', () => {
-  assert.equal(D.linkText({ kind: 'ssh', via: 'tailscale', port: 22 }), 'SSH · Tailscale');
-  assert.equal(D.linkText({ kind: 'device', via: 'tailscale', port: 4760 }), 'App · Tailscale');
-  assert.equal(D.linkText({ kind: 'device', via: 'lan' }), 'App · LAN');
-  assert.equal(D.linkText({ kind: 'device' }), 'App');
+  assert.equal(D.linkText({ kind: 'device', via: 'tailscale', port: 4760 }), 'Tailscale');
   const js = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf8');
-  assert.match(js, /top: `\$\{my\}px` \} \}, linkText\(c\.machine\.reach\)\)\);/, 'the label sits on the line');
+  assert.match(js, /top: `\$\{my\}px` \} \}, word\)\);/, 'the label sits on the line');
   assert.match(js, /h\('span', \{ class: 'addr' \}, `localhost:\$\{gwPort\}`\)/, 'localhost:<port> under Gateway');
 });
 

@@ -2,7 +2,7 @@
 // Setting up an install: the same checklist for a person (Devices' "Get
 // started" card, GET /api/setup) and for an agent doing the setup
 // (gateway_setup), plus the MCP tools for the steps an agent may take itself:
-// add_machine (over SSH, the same checks as Add a machine › SSH) and set_key
+// add_machine (over SSH: the address, the OS and Studio checked first) and set_key
 // (KEYS_AGENTS_MAY_ADD: the key goes in, never comes back out). Steps only a
 // person can do say so: a pairing code shows only on the hub's own screen, and
 // removing a machine is the person's (MACHINES_REMOVE: Settings › the machine ›
@@ -120,8 +120,8 @@ export function createFeature(ctx) {
     });
     steps.push({
       id: 'machines', title: 'Add another machine', done: router.backends.size > 1, optional: true,
-      line: router.backends.size > 1 ? `${router.backends.size} machines.` : 'Pair its app with a code, or add it over SSH.',
-      where: '#/add-machine', agent: "add_machine with an SSH address (user@host). Pairing by code needs a person: the code shows only in Add a machine › Code.",
+      line: router.backends.size > 1 ? `${router.backends.size} machines.` : 'Install the app there and pick Join a network.',
+      where: '#/add-machine', agent: "A person joins it: install the app there, pick Join a network, and enter the address and the code from Add a machine (the code shows only there).",
     });
     const done = steps.filter((x) => x.done).length;
     return { hub, steps, done, total: steps.length, hidden: Boolean(s.hidden), complete: done === steps.length };
@@ -204,7 +204,7 @@ export function createFeature(ctx) {
     },
     {
       name: 'add_machine',
-      description: "Add a Mac or Windows PC with Roblox Studio over SSH (user@host; the hub must already reach it with an SSH key). Checks the address, the OS and Studio first, like Add a machine › SSH. A machine without SSH is paired by a person instead (Add a machine › Code).",
+      description: "Add a Mac or Windows PC with Roblox Studio over SSH (user@host; the hub must already reach it with an SSH key). Checks the address, the OS and Studio first. Any other machine is joined by a person: install the app there, pick Join a network, and enter the code from Add a machine.",
       inputSchema: {
         type: 'object',
         properties: {

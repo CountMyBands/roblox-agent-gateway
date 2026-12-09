@@ -419,6 +419,17 @@ export function localizeTimes(text, at = null) {
  * (2026-12-07: labels are what the user typed; nothing is added or cut).
  * @param {string|null|undefined} label @param {string} [id]
  */
+/** The words for the routes a hub finds by itself (devices.routes); an address added by hand is named by itself. */
+export const ROUTE_WORDS = Object.freeze({ lan: 'LAN', tailscale: 'Tailscale' });
+
+/**
+ * A route's name, as the map line and Settings show it: "LAN", "Tailscale", or the address added by hand.
+ * @param {{kind?: string, id?: string}|null|undefined} r
+ */
+export function routeName(r) {
+  return ROUTE_WORDS[/** @type {'lan'|'tailscale'} */ (r?.kind ?? '')] ?? String(r?.id ?? '');
+}
+
 export function machineName(label, id = '') {
   return String(label ?? '').trim() || String(id ?? '');
 }

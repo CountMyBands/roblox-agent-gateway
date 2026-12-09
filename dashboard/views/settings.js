@@ -8,7 +8,7 @@
 // failed write shows its error under the row. "Recent changes" at the foot of
 // the System pages (#/settings/changes) lists each change with Undo. A rule not placed below
 // still shows, under "Other", so a new rule is never hidden.
-import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName, problemIcon, agoText } from '../ui.js';
+import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName, problemIcon, agoText, routeName, ROUTE_WORDS } from '../ui.js';
 import { get, post, del, isHub } from '../api.js';
 
 // ------------------------------------------------------------------ layout
@@ -126,9 +126,13 @@ export function approvalLists(R) {
   return { up, wait, flagged: up.screened.length > 0, all: ups === known.length ? 'up' : ups === 0 ? 'wait' : null };
 }
 
-/** A machine's page. '@reach' is the read-only "how it is reached" row. */
+/**
+ * A machine's page. '@reach' is the read-only "how it is reached" row. Routes: how its app reaches the hub, in the
+ * order it tries them (devices.routes, routeRows), only on a machine paired by code.
+ */
 export const MACHINE_SECTIONS = [
-  { title: 'Connection', rows: ['machines.label', 'machines.id', 'machines.formFactor', '@reach', 'devices.routes', 'machines.enabled', 'app.launchAtLogin'] },
+  { title: 'Connection', rows: ['machines.label', 'machines.id', 'machines.formFactor', '@reach', 'machines.enabled', 'app.launchAtLogin'] },
+  { title: 'Routes', note: 'Tried in this order', rows: ['devices.routes'] },
   { title: 'Permissions', rows: ['devices.canApprove'] },
   { title: 'Playtests', rows: ['playtests.allowed', 'testCopies.maxPerMachine', 'testCopies.idleCloseMinutes', 'capture.focusGuard'] },
   { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync', 'rojo.picker.folders'] },
@@ -149,7 +153,7 @@ export const NOT_SHOWN_YET = new Map([
 ]);
 
 /** Rows the hub's own page leaves out: the hub is always on and always approves, and is updated by hand (UPDATES_HUB_SELF_UPDATE). */
-const NOT_ON_HUB = new Set(['machines.enabled', 'devices.canApprove', 'devices.updates.autoInstall']);
+const NOT_ON_HUB = new Set(['machines.enabled', 'devices.canApprove', 'devices.updates.autoInstall', 'devices.routes']);
 
 /** Rows only a machine of this OS shows (its OS as the hub knows it; unknown shows them). */
 const ONLY_ON_OS = new Map([['capture.focusGuard', 'mac']]);
@@ -597,6 +601,8 @@ export async function mount(ctx) {
       const os = R.get('machines.os')?.machines?.[id]?.value ?? 'auto';
       return {
         id, name: machineName(label || s?.label || mm?.label, id), hub: id === hubId(), os, reach: mm?.reach?.kind ?? (s?.remote ? 'ssh' : 'thisPC'),
+        // Its route list as the link reports it (devices.routes): each route's address and state, for routeRows.
+        routes: mm?.reach?.routes ?? null,
         configLabel: s?.label || mm?.label || '', state: s?.state ?? mm?.state ?? 'unknown',
         // The Devices map's word wins (SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO: nothing while the link is down, quiet with no Studio open).
         signedOut: mm ? mm.signIn === 'signed_out' : s?.signIn === 'signed_out' || s?.robloxAuth === 'signed_out' || Boolean(s?.signedOut),
@@ -760,6 +766,7 @@ export async function mount(ctx) {
     const reset = () => write(rule.id, { scope, target, reset: true });
 
     if (rule.id === 'rojo.links.allowed') return linkRows(rule, eff, set, canReset ? reset : null);
+    if (rule.id === 'devices.routes') return routeRows(rule, eff, set, canReset ? reset : null, fk, m);
     if (ORDERS[rule.id]) return orderRows(rule, eff, set, fk);
     if (rule.type.kind === 'list') return listRows(rule, eff, set, canReset ? reset : null, fk, m);
 
@@ -838,6 +845,75 @@ export async function mount(ctx) {
         x.on ? null : h('span', { class: 'muted set-ord-note' }, cfg.off),
         h('button', { type: 'button', class: 'set-x', 'aria-label': `Move ${nameOf(x.id)} up`, disabled: ro || i === 0, 'data-fk': `${fk}:up:${x.id}`, onclick: () => move(i, -1) }, sicon('up')),
         h('button', { type: 'button', class: 'set-x', 'aria-label': `Move ${nameOf(x.id)} down`, disabled: ro || i === list.length - 1, 'data-fk': `${fk}:down:${x.id}`, onclick: () => move(i, 1) }, sicon('down')))) : null,
+    ];
+  }
+
+  /**
+   * A machine's routes (devices.routes), like T3's Environments list (the user 2026-12-09): one row per route in the
+   * order its app tries them, its name with "In use" on the one the link is on, and its address and where it came
+   * from in grey. The handle on the right is always there (no hover-only controls): drag a row, or focus the handle
+   * and press the up/down arrows. Every move saves the whole order. Routes added by hand have a remove button.
+   */
+  function routeRows(rule, eff, set, reset, fk, m) {
+    const order = /** @type {string[]} */ (Array.isArray(eff.value) ? eff.value : []);
+    const live = new Map((m?.routes ?? []).map((/** @type {*} */ r) => [String(r.id), r]));
+    const rows = order.map((id) => ({ id, kind: Object.hasOwn(ROUTE_WORDS, id) ? id : 'manual', ...(live.get(id) ?? {}) }));
+    const move = (/** @type {number} */ from, /** @type {number} */ to) => {
+      if (to < 0 || to >= order.length || from === to) return;
+      const next = [...order];
+      const [x] = next.splice(from, 1);
+      next.splice(to, 0, x);
+      set(next);
+    };
+    const adding = st.adding === rule.id;
+    const stopAdding = () => { st.adding = false; draw(); };
+    // Dragging marks the row under the pointer without a redraw (a redraw would drop the dragged row mid-drag).
+    let from = /** @type {number|null} */ (null);
+    const mark = (/** @type {Element|null} */ row) => {
+      for (const el of document.querySelectorAll('.set-route.drop')) if (el !== row) el.classList.remove('drop');
+      row?.classList.add('drop');
+    };
+    const grip = () => svg('svg', { viewBox: '0 0 16 16', class: 'grip', 'aria-hidden': 'true' },
+      [[6, 3.5], [10, 3.5], [6, 8], [10, 8], [6, 12.5], [10, 12.5]].map(([cx, cy]) => svg('circle', { cx, cy, r: 1.25, fill: 'currentColor' })));
+    return [
+      rows.map((r, i) => {
+        const name = routeName(r);
+        const where = r.url ? String(r.url).replace(/^[a-z]+:\/\//i, '').replace(/\/.*$/, '') : r.kind === 'manual' ? null : 'not found now';
+        const desc = [where, r.kind === 'manual' ? 'added by hand' : 'found automatically', r.state === 'offline' ? 'not answering' : null].filter(Boolean).join(' · ');
+        return h('div', {
+          class: 'set-item set-route', draggable: ro || order.length < 2 ? null : 'true', 'data-fk': `${fk}:item:${r.id}`,
+          ondragstart: (/** @type {DragEvent} */ e) => { from = i; if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', r.id); } },
+          ondragover: (/** @type {DragEvent} */ e) => { if (from === null) return; e.preventDefault(); mark(/** @type {Element} */ (e.currentTarget)); },
+          ondrop: (/** @type {DragEvent} */ e) => { e.preventDefault(); const f = from; from = null; mark(null); if (f !== null) move(f, i); },
+          ondragend: () => { from = null; mark(null); },
+        },
+          h('div', { class: 'set-txt' },
+            h('div', { class: 'set-name' }, name, r.state === 'inUse' ? h('span', { class: 'tag use' }, 'In use') : null),
+            h('div', { class: 'set-desc' }, desc)),
+          r.kind === 'manual' ? h('button', { type: 'button', class: 'set-x', 'aria-label': `Remove ${name}`, disabled: ro || order.length < 2, 'data-fk': `${fk}:rm:${r.id}`, onclick: () => set(order.filter((x) => x !== r.id)) }, sicon('x')) : null,
+          h('button', {
+            type: 'button', class: 'set-grip', 'aria-label': `Move ${name}: up and down arrows`, disabled: ro || order.length < 2, 'data-fk': `${fk}:move:${r.id}`,
+            onkeydown: (/** @type {KeyboardEvent} */ e) => {
+              const by = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
+              if (!by) return;
+              e.preventDefault();
+              move(i, i + by);
+            },
+          }, grip()));
+      }),
+      adding ? h('div', { class: 'set-item' },
+        h('input', {
+          class: 'field mono set-add', type: 'text', placeholder: 'main-pc.example.com:4760', 'aria-label': 'Route address', 'data-fk': `${fk}:new`,
+          onkeydown: (/** @type {*} */ e) => {
+            if (e.key === 'Escape') { e.stopPropagation(); stopAdding(); }
+            if (e.key === 'Enter' && e.target.value.trim()) { st.errors.delete(fk); st.adding = false; set([...order, e.target.value.trim()]); }
+          },
+        }),
+        h('button', { type: 'button', class: 'set-x', 'aria-label': 'Cancel', onclick: stopAdding }, sicon('x'))) : null,
+      h('div', { class: 'set-item set-route-foot' },
+        h('button', { type: 'button', class: 'set-add-route', disabled: ro || adding, 'data-fk': `${fk}:add`, onclick: () => { st.adding = rule.id; st.focusAdd = true; draw(); } }, sicon('plus'), 'Add route'),
+        h('div', { class: 'set-route-err' }, errLine(fk)),
+        reset ? resetBtn(reset, `${fk}:reset`) : null),
     ];
   }
 
@@ -1009,10 +1085,10 @@ export async function mount(ctx) {
       const desc = m.reason === 'pairingRejected'
         ? 'Pairing refused — pair it again with a code'
         : gone ? 'Not paired — pair it again with a code'
-          : ['Paired by code', since].filter(Boolean).join(' · ');
+          : ['Paired', since].filter(Boolean).join(' · ');
       return h('div', { class: 'set-row' },
         h('div', { class: 'set-txt' },
-          h('div', { class: 'set-name' }, 'App'),
+          h('div', { class: 'set-name' }, 'Link'),
           h('div', { class: 'set-desc' }, desc),
           err ? h('div', { class: 'set-err', role: 'alert' }, problemIcon('actionFailed'), err) : null),
         h('div', { class: 'set-ctl' }, gone
@@ -1021,7 +1097,7 @@ export async function mount(ctx) {
     }
     return h('div', { class: 'set-row' },
       h('div', { class: 'set-txt' },
-        h('div', { class: 'set-name' }, m.reach === 'ssh' ? 'SSH' : 'This PC'),
+        h('div', { class: 'set-name' }, m.reach === 'thisPC' ? 'This PC' : 'Link'),
         since ? h('div', { class: 'set-desc' }, since.charAt(0).toUpperCase() + since.slice(1)) : null));
   }
 
@@ -1062,7 +1138,7 @@ export async function mount(ctx) {
     }
     for (const s of MACHINE_SECTIONS) {
       if (s.rows[0] === '@tools') { out.push(toolsSection('machine', m)); continue; }
-      const rows = s.rows.filter((id) => !(m.hub && NOT_ON_HUB.has(id)) && !wrongOs(m, id)).map((id) => (id === '@reach' ? reachRow(m) : R.get(id) ? ruleRow(R.get(id), 'machine', m) : null));
+      const rows = s.rows.filter((id) => !(m.hub && NOT_ON_HUB.has(id)) && !wrongOs(m, id) && !(id === 'devices.routes' && m.reach !== 'device')).map((id) => (id === '@reach' ? reachRow(m) : R.get(id) ? ruleRow(R.get(id), 'machine', m) : null));
       out.push(section(s.title, s.note, rows, s.title === 'Connection' ? { right: h('div', { class: 'set-sec-r' }, state) } : {}));
     }
     if (placed.otherMachine.length) out.push(section('Other', null, placed.otherMachine.map((id) => ruleRow(R.get(id), 'machine', m))));

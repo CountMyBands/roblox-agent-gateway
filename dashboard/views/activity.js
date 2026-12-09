@@ -207,9 +207,6 @@ export function took(s) {
   return rest ? `${m} min ${rest} s` : `${m} min`;
 }
 
-/** A playtest machine's link tag, as the Devices map words it: SSH, App (paired by code) or This PC. @param {{kind?: string}|undefined} reach */
-export const reachTag = (reach) => (reach?.kind === 'ssh' ? 'SSH' : reach?.kind === 'device' ? 'App' : 'This PC');
-
 // ------------------------------------------------------------------ the view
 
 const SYSTEM_TYPES = new Set(['device', 'pairing', 'connect', 'disconnect', 'app-error']);
