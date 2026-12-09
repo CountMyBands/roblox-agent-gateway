@@ -14,8 +14,8 @@ export default [
   // machine page's Connection section (dashboard/views/settings.js, bug hunt G13).
   defineRule({
     id: 'app.launchAtLogin', title: 'Start at login', group,
-    type: t.switch(), default: false, scopes: ['machine'],
-    why: 'The gateway only works while the app runs; off until the user ticks it (the Mac installer adds a login item).',
+    type: t.switch(), default: true, scopes: ['machine'],
+    why: "The gateway only works while the app runs, and a machine is reached only through its app, so it starts at login on every machine (the hub and each paired one) until it is turned off here (the user, 2026-12-09).",
     appliesTo: ['Tray'],
     v2: 'electron/main.cjs:450-463,509-511; scripts/install-device.mjs:139-147',
   }),
