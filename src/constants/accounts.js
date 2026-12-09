@@ -290,6 +290,25 @@ export const KEYS_MANUAL_HOLD_TEXT = "the key '{label}' is on hold (put on hold 
 export const KEYS_MODERATED_TEXT = "the Roblox account behind the key '{label}' is moderated, so nothing signs with it until its owner says the moderation is over and the hold is cleared on the key in Keys (Clear hold)";
 
 /**
+ * A held key (KEYS_HOLD_MODERATED, or held by hand) holds the Roblox account behind it (its owner in the key's last check), not only
+ * the key: nothing goes up as that account by any route. Another key of the same account signs nothing (its slots refuse), Studio's
+ * sign-in uploads (Animations, and Images on Studio's sign-in) are refused when the Studio is signed in as it, inside the Studio's own
+ * upload script too, and badge icons are refused when the cookie is its. Place downloads never borrow its keys. Lifted with the key's
+ * hold (Clear hold), never otherwise. {who} is KEYS_HELD_ACCOUNT_WHO's, {userId} the account's, {label} the held key's.
+ *
+ * Why: the key hold covered only that one key; the account behind it could still be used through Studio's sign-in (an Animations slot
+ * on Studio's sign-in uploads as whoever that Studio is signed in as) or the badge-icon cookie (the Jungle Base orchestrator,
+ * 2026-12-09: an account one strike from a permanent ban, signed in to Studio, must get nothing).
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Learned from: 2026-12-09, the orchestrator (upload routing check)
+ * Applies to: every upload tool, Publish, place downloads, Keys, asset_context
+ */
+export const KEYS_HELD_ACCOUNT_TEXT = "{who} is Roblox user {userId}, the account behind the held key '{label}', so nothing goes up as it (by any key, Studio's sign-in or the cookie) until that key's hold is cleared in Keys (Clear hold)";
+
+/** Who KEYS_HELD_ACCOUNT_TEXT names: another key of the held account ({label} is that key's), the Studio's signed-in account, or the cookie's. */
+export const KEYS_HELD_ACCOUNT_WHO = Object.freeze({ key: "the key '{label}''s account", studio: "this Studio's signed-in account", cookie: "the .ROBLOSECURITY cookie's account" });
+
+/**
  * Whether a key check that succeeds (Refresh) lifts a KEYS_HOLD_MODERATED hold. Off: Roblox still accepts a moderated account's key in a
  * check, so a check says nothing about the ban; only a person clears it.
  *

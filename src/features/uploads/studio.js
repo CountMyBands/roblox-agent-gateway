@@ -5,7 +5,7 @@
 // inserted, inserting it, and uploading KeyframeSequences.
 // v2: server.js probePlace(), requirePlace(), validatePlaceReport(),
 // resolveInsertParent(), insertAsset(), runLuauReport().
-import { LUAU_CHECK_ANIMATION, LUAU_CREATE_ANIMATION, LUAU_EXPORT_ANIMATION, LUAU_INSERT_ASSET, LUAU_PLACE_INFO, fillLuau, luauString, luauStringList } from './luau.js';
+import { LUAU_CHECK_ANIMATION, LUAU_CREATE_ANIMATION, LUAU_EXPORT_ANIMATION, LUAU_INSERT_ASSET, LUAU_PLACE_INFO, LUAU_SIGNED_IN_USER, fillLuau, luauHeld, luauString, luauStringList } from './luau.js';
 import { textOf } from '../../core/text.js';
 import { HEALTH_PLACES_MAX_AGE_FOR_UPLOADS_MS } from '../../constants/health.js';
 import { sleep as realSleep } from '../../core/sleep.js';
@@ -146,11 +146,23 @@ export function createStudioAccess({ router, now = Date.now, sleep = realSleep, 
 
     /**
      * upload_animations' check and dry run: resolves the KeyframeSequences and reads the Studio's signed-in account
-     * and, with a group, its role and rank there (a non-member is refused). Uploads nothing.
-     * @param {Target} target @param {{paths: string[], groupId: string|null}} o
+     * and, with a group, its role and rank there (a non-member is refused), refusing a held account (held: KEYS_HELD_ACCOUNT_TEXT by
+     * user id). Uploads nothing.
+     * @param {Target} target @param {{paths: string[], groupId: string|null, held?: Record<string, string>}} o
      */
-    checkAnimations(target, { paths, groupId }) {
-      return runLuauReport(target, LUAU_CHECK_ANIMATION, { PATHS: luauStringList(paths), GROUP_ID: groupId ?? 'nil' }, UPLOADS_LUAU_ERROR_PREFIXES.animation);
+    checkAnimations(target, { paths, groupId, held }) {
+      return runLuauReport(target, LUAU_CHECK_ANIMATION, { PATHS: luauStringList(paths), GROUP_ID: groupId ?? 'nil', HELD: luauHeld(held) }, UPLOADS_LUAU_ERROR_PREFIXES.animation);
+    },
+
+    /**
+     * The Studio's signed-in Roblox user id, or null when it can't be read. Uploads nothing.
+     * @param {Target} target @returns {Promise<{error: string}|{userId: string|null}>}
+     */
+    async signedInUser(target) {
+      const run = await runLuauReport(target, LUAU_SIGNED_IN_USER, {}, UPLOADS_LUAU_ERROR_PREFIXES.animation);
+      if (run.error) return { error: run.error };
+      const id = /** @type {*} */ (run).report?.userId;
+      return { userId: id ? String(id) : null };
     },
 
     /**
@@ -168,11 +180,11 @@ export function createStudioAccess({ router, now = Date.now, sleep = realSleep, 
 
     /**
      * Uploads KeyframeSequences as Animation assets inside the Studio, under
-     * its signed-in user or a group. Only ids and names come back.
-     * @param {Target} target @param {{paths: string[], description: string, groupId: string|null}} o
+     * its signed-in user or a group, never a held account (held). Only ids and names come back.
+     * @param {Target} target @param {{paths: string[], description: string, groupId: string|null, held?: Record<string, string>}} o
      */
-    createAnimations(target, { paths, description, groupId }) {
-      return runLuauReport(target, LUAU_CREATE_ANIMATION, { PATHS: luauStringList(paths), DESCRIPTION: luauString(description), GROUP_ID: groupId ?? 'nil' }, UPLOADS_LUAU_ERROR_PREFIXES.animation);
+    createAnimations(target, { paths, description, groupId, held }) {
+      return runLuauReport(target, LUAU_CREATE_ANIMATION, { PATHS: luauStringList(paths), DESCRIPTION: luauString(description), GROUP_ID: groupId ?? 'nil', HELD: luauHeld(held) }, UPLOADS_LUAU_ERROR_PREFIXES.animation);
     },
 
     /**

@@ -57,6 +57,7 @@ import { SCREENING_PROMPT } from '../../constants/screening.js';
 import {
   ACCOUNTS_CHANGE_ONLY_FROM_HUB, ACCOUNTS_COOKIE_ALLOWED, ACCOUNTS_COOKIE_VERIFY_ON_SAVE, SECRETS_STORE, ACCOUNTS_KEY_USE_LABELS, ACCOUNTS_KEYS_USES,
   ACCOUNTS_USE_FOR_TYPE, KEYS_SCOPES_FOR_USE,
+  KEYS_HELD_ACCOUNT_WHO,
 } from '../../constants/accounts.js';
 
 /** The uses whose requests create assets (Open Cloud's Assets API, scope asset:write), as against things made inside an experience. */
@@ -79,6 +80,8 @@ const ASSET_USES = new Set(Object.entries(KEYS_SCOPES_FOR_USE).filter(([, scopes
  *   check?: (keyId: string) => Promise<*>,
  *   viaStudio?: (use: string) => boolean,
  *   noteError?: (keyId: string, error: string) => boolean,
+ *   heldUsers?: () => {userId: string, label: string}[],
+ *   heldUser?: (userId: *, who: string) => string|null,
  * }} KeysHook  the Keys tab (features/keys), bound by the integrator: service.useKeys(hook)
  */
 
@@ -320,6 +323,14 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
   const hubName = () => (typeof router?.hubName === 'function' ? router.hubName() : null);
 
   /**
+   * Why nothing may go up as this Roblox user (KEYS_HELD_ACCOUNT_TEXT: the account behind a held key), or null.
+   * @param {*} userId @param {'studio'|'cookie'} who
+   */
+  const heldAs = (userId, who) => keysHook?.heldUser?.(userId, KEYS_HELD_ACCOUNT_WHO[who]) ?? null;
+  /** Every held account's refusal by user id, for the Studio's own upload scripts (Luau HELD). @returns {Record<string, string>} */
+  const heldForStudio = () => Object.fromEntries((keysHook?.heldUsers?.() ?? []).map((h) => [h.userId, heldAs(h.userId, 'studio') ?? '']));
+
+  /**
    * Who SIGNS the upload is the key the Keys tab resolves for its use (signerFor), or Studio's sign-in where its slot is set to it
    * (KEYS_STUDIO_SIGN_IN_OPTIONAL: Images through Studio's upload_image, only from a hub Studio); who OWNS it is the place's creator,
    * or the key's owner for an alt's asset upload (ownership).
@@ -378,6 +389,12 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
   async function requireCredentials(place, kind, needs = {}, record = null) {
     const credentials = await credentialsNow(place, kind, record?.project?.game?.name, record?.project?.machine ?? null);
     const problems = credentialProblems(credentials, needs);
+    // KEYS_HELD_ACCOUNT_TEXT: badge icons go up as the cookie's account, so never a held one's.
+    if (needs.cookie && credentials.cookie && keysHook?.heldUsers?.().length) {
+      const identity = await roblox.whoAmI(credentials.cookie).catch(() => null);
+      const held = heldAs(identity?.id, 'cookie');
+      if (held) problems.push(held);
+    }
     if (UPLOADS_CREDENTIALS_CHECK_AT_APPROVAL && problems.length) throw new Error(fill(UPLOADS_TEXT_CREDENTIAL_FIX, { problems: problems.join('; ') }));
     if (record && credentials.signer) record.uploadedAs = { userId: credentials.userId, name: credentials.signer.owner?.name ?? null, keyLabel: credentials.signer.label, ...(credentials.studio ? { studio: true } : {}) };
     // The Keys tab's "last used": the key that signs this kind of upload, now that it is about to leave.
@@ -622,6 +639,14 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     if (!base) throw new Error(UPLOADS_STUDIO_IMAGE_TEXT.noPort);
     const hub = hubName();
     if (hub && target.machine !== hub) throw new Error(fill(UPLOADS_STUDIO_IMAGE_TEXT.notHub, { hub, machine: target.machine }));
+    // KEYS_HELD_ACCOUNT_TEXT: upload_image goes up as the Studio's signed-in user, so never a held account (one that can't be read is refused while any is held).
+    if (keysHook?.heldUsers?.().length) {
+      const who = await studio.signedInUser(target);
+      if ('error' in who) throw new Error(`could not read ${KEYS_HELD_ACCOUNT_WHO.studio} while a Roblox account is on hold in Keys, so nothing went up: ${who.error}`);
+      const held = heldAs(who.userId, 'studio');
+      if (held) throw new Error(held);
+      if (!who.userId) throw new Error(`${KEYS_HELD_ACCOUNT_WHO.studio} can't be read while a Roblox account is on hold in Keys, so nothing went up; sign in to Studio there`);
+    }
     sweepOnce();
     const token = crypto.randomBytes(UPLOADS_STUDIO_IMAGE_TOKEN_BYTES).toString('hex');
     const bytes = Buffer.isBuffer(content) ? content : fs.readFileSync(file);
@@ -1182,10 +1207,14 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     // The paths and the account first (uploads nothing): a group needs the Studio's account to be a member of it.
     /** @type {{userId?: number|null, group?: {id: number, name?: string, role?: string, rank?: number}|null}|null} */
     let account = null;
-    if (groupId || dryRun) {
-      const checked = await studio.checkAnimations(target, { paths, groupId });
+    // KEYS_HELD_ACCOUNT_TEXT: while any account is held, the Studio's is checked first (and again inside the upload script).
+    const held = heldForStudio();
+    if (groupId || dryRun || Object.keys(held).length) {
+      const checked = await studio.checkAnimations(target, { paths, groupId, held });
       if (checked.error) return fail(`upload_animations: ${checked.error}`);
       account = checked.report?.account ?? null;
+      const heldWhy = heldAs(account?.userId, 'studio');
+      if (heldWhy) return fail(`upload_animations: ${heldWhy}; nothing was uploaded.`);
       if (dryRun) {
         return result({
           ok: true, dry_run: true, uploaded: 0, creatorType: checked.report.creatorType, creatorId: checked.report.creatorId ?? null,
@@ -1196,7 +1225,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     }
     const asWho = groupId ? `group ${groupId}${account?.group ? ` (as user ${account.userId}, ${account.group.role ?? 'member'}, rank ${account.group.rank ?? '?'})` : ''}` : "the Studio's signed-in user";
     const run = async () => {
-      const outcome = await studio.createAnimations(target, { paths, description, groupId });
+      const outcome = await studio.createAnimations(target, { paths, description, groupId, held: heldForStudio() });
       if (outcome.error) return { error: outcome.error };
       const report = outcome.report;
       activity.event({ type: 'upload', machine: target.machine, studio: target.fullId, message: `upload_animations: ${report.uploaded}/${report.total} uploaded as ${report.creatorType}${groupId ? ` ${groupId}` : ''}${report.failed === 0 ? '' : ` (${report.failed} failed)`}` });
@@ -1647,15 +1676,31 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     const [game, creatorLabel, quota] = await Promise.all([roblox.gameInfo(place.universeId), roblox.creatorLabel(creator), roblox.badgeQuota(place.universeId).catch(() => null)]);
     /** @type {Record<string, boolean>} */
     const keys = {};
-    for (const use of ACCOUNTS_KEYS_USES) keys[use] = Boolean(await accounts.keyFor(account, use));
+    /** Per kind: the key and its Roblox account, Studio's sign-in, or why nothing goes up (the Keys tab's slots, held accounts refused). @type {Record<string, string>} */
+    const uploadsAs = {};
+    const who = keysHook?.heldUsers ? await studio.signedInUser(target).catch(() => ({ error: 'unreadable' })) : { error: 'unknown' };
+    const studioUser = 'userId' in who ? who.userId : null;
+    for (const use of ACCOUNTS_KEYS_USES) {
+      if (keysHook?.viaStudio?.(use)) {
+        const held = heldAs(studioUser, 'studio');
+        keys[use] = false;
+        uploadsAs[use] = held ? `refused: ${held}` : `Studio's sign-in: the Studio's own account${studioUser ? ` (this Studio: Roblox user ${studioUser})` : ''}`;
+        continue;
+      }
+      const signer = keysHook ? await signerFor(use) : null;
+      if (!keysHook) { keys[use] = Boolean(await accounts.keyFor(account, use)); uploadsAs[use] = keys[use] ? `a key on ${described?.label || 'the account'}` : 'nothing: no key'; continue; }
+      keys[use] = Boolean(signer && !signer.held);
+      uploadsAs[use] = !signer ? 'nothing: no key in this slot' : signer.held ? `refused: ${signer.held}`
+        : `key '${signer.label}' (Roblox user ${signer.owner?.userId ?? 'unknown'}${signer.owner?.name ? `, ${signer.owner.name}` : ''})`;
+    }
     const warnings = credentialProblems({ ...(await credentialsNow(place, null)), apiKey: 'x' }, {});
     const cookieAllowed = ACCOUNTS_COOKIE_ALLOWED;
     return result({
       ok: true,
       place: { placeId: place.placeId, universeId: place.universeId, game: game?.name || null },
       creator: { type: creator.type, id: creator.id, label: creatorLabel || `${creator.type} ${creator.id}` },
-      uploadsAs: described?.label || 'no upload account set up yet',
-      accountUserId: described?.userId || null,
+      uploadsAs,
+      ...(studioUser ? { studioSignedInAs: studioUser } : {}),
       openCloudKeys: keys,
       robloSecurityCookie: !cookieAllowed ? 'not allowed in Settings (badge icons will not work)' : described?.hasCookie ? 'present (needed only for badge icons)' : 'missing (badge icons will not work)',
       freeBadgeQuotaToday: quota,

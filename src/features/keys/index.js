@@ -20,7 +20,7 @@ import path from 'node:path';
 import { describeSecret } from '../../secrets/index.js';
 import { secretName } from '../uploads/accounts.js';
 import { errorText } from '../../machines/backend.js';
-import { ACCOUNTS_KEYS_USES, ACCOUNTS_KEY_USE_LABELS, KEYS_CHECK_TIMEOUT_MS, KEYS_GATEWAY_SECRETS, KEYS_GRANT_USES, KEYS_INTROSPECT_URL, KEYS_SCOPES_FOR_USE, KEYS_STUDIO_SIGN_IN, KEYS_STUDIO_SIGN_IN_LABEL, KEYS_STUDIO_SIGN_IN_OPTIONAL, KEYS_STUDIO_SIGN_IN_TEXT, KEYS_STUDIO_SIGN_IN_USES, KEYS_STUDIO_SIGN_IN_DEFAULT_USES, KEYS_HOLD_MODERATED, KEYS_MANUAL_HOLD_TEXT, KEYS_MODERATED_MATCH, KEYS_MODERATED_TEXT, KEYS_HOLD_CLEARS_ON_CHECK } from '../../constants/accounts.js';
+import { ACCOUNTS_KEYS_USES, ACCOUNTS_KEY_USE_LABELS, KEYS_CHECK_TIMEOUT_MS, KEYS_GATEWAY_SECRETS, KEYS_GRANT_USES, KEYS_INTROSPECT_URL, KEYS_SCOPES_FOR_USE, KEYS_STUDIO_SIGN_IN, KEYS_STUDIO_SIGN_IN_LABEL, KEYS_STUDIO_SIGN_IN_OPTIONAL, KEYS_STUDIO_SIGN_IN_TEXT, KEYS_STUDIO_SIGN_IN_USES, KEYS_STUDIO_SIGN_IN_DEFAULT_USES, KEYS_HOLD_MODERATED, KEYS_HELD_ACCOUNT_TEXT, KEYS_HELD_ACCOUNT_WHO, KEYS_MANUAL_HOLD_TEXT, KEYS_MODERATED_MATCH, KEYS_MODERATED_TEXT, KEYS_HOLD_CLEARS_ON_CHECK } from '../../constants/accounts.js';
 import { TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_SCOPE } from '../../constants/testCopies.js';
 import { UPLOADS_ALT_KEY_GRANT_SCOPE } from '../../constants/uploads.js';
 import { fill } from '../../core/text.js';
@@ -330,13 +330,43 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
     for (const account of store().accounts) {
       const key = (account.keys ?? []).find((/** @type {*} */ k) => (k.uses ?? []).includes(use));
       if (!key) continue;
+      const label = key.label || (checks[key.id]?.ok && /** @type {*} */ (checks[key.id]).name) || 'Unnamed key';
+      const owner = ownerOf(account, key);
+      // KEYS_HELD_ACCOUNT_TEXT: another key of a held key's account is held with it.
+      const byAccount = holds[key.id] ? null : heldUser(owner?.userId, fill(KEYS_HELD_ACCOUNT_WHO.key, { label }));
       return {
-        keyId: key.id, label: key.label || (checks[key.id]?.ok && /** @type {*} */ (checks[key.id]).name) || 'Unnamed key', owner: ownerOf(account, key), source: 'slot',
+        keyId: key.id, label, owner, source: 'slot',
         // KEYS_HOLD_MODERATED: still this key (never another), refused with why.
-        ...(holds[key.id] ? { held: heldText(key), heldBy: holdSource(key.id) } : {}),
+        ...(holds[key.id] ? { held: heldText(key), heldBy: holdSource(key.id) } : byAccount ? { held: byAccount, heldBy: 'account' } : {}),
       };
     }
     return null;
+  }
+
+  /**
+   * The Roblox accounts on hold (KEYS_HELD_ACCOUNT_TEXT): the owner of each held key, from its last check, with that key's label.
+   * @returns {{userId: string, label: string}[]}
+   */
+  function heldUsers() {
+    /** @type {Map<string, string>} */
+    const out = new Map();
+    for (const account of store().accounts) {
+      for (const key of account.keys ?? []) {
+        const c = checks[key.id];
+        if (holds[key.id] && c?.ok && c.userId && !out.has(String(c.userId))) out.set(String(c.userId), key.label || c.name || key.id);
+      }
+    }
+    return [...out].map(([userId, label]) => ({ userId, label }));
+  }
+
+  /**
+   * Why nothing may go up as this Roblox user (KEYS_HELD_ACCOUNT_TEXT), or null when its account holds nothing.
+   * @param {*} userId @param {string} who KEYS_HELD_ACCOUNT_WHO's, filled
+   */
+  function heldUser(userId, who) {
+    if (userId === null || userId === undefined || String(userId) === '') return null;
+    const hit = heldUsers().find((h) => h.userId === String(userId));
+    return hit ? fill(KEYS_HELD_ACCOUNT_TEXT, { who, userId: hit.userId, label: hit.label }) : null;
   }
 
   /** The gateway's own secrets: what and when, never a value (paired devices by machine). */
@@ -499,7 +529,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
     for (const account of store().accounts) {
       for (const key of account.keys ?? []) {
         const c = checks[key.id];
-        if (key.id === skipKeyId || holds[key.id] || !c?.ok || !c.enabled || c.expired) continue;
+        if (key.id === skipKeyId || holds[key.id] || !c?.ok || !c.enabled || c.expired || heldUser(c.userId, '')) continue;
         if (!(c.scopes ?? []).some((/** @type {*} */ s) => s.name === scope && (s.operations ?? []).includes(op))) continue;
         if (!values) { if (await secrets.has(secretName.key(account.id, key.id))) out.push({ keyId: key.id, label: key.label || c.name || key.id, apiKey: '' }); continue; }
         const apiKey = await secrets.get(secretName.key(account.id, key.id));
@@ -509,7 +539,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
     return out;
   }
 
-  uploads.service.useKeys?.({ resolve, viaStudio, checkOf, check: (/** @type {string} */ id) => check(id), noteError });
+  uploads.service.useKeys?.({ resolve, viaStudio, checkOf, check: (/** @type {string} */ id) => check(id), noteError, heldUsers, heldUser });
 
   return {
     list,
@@ -520,6 +550,8 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
     resolve,
     viaStudio,
     noteError,
+    heldUsers,
+    heldUser,
     hold,
     clearHold,
     downloadKeys,

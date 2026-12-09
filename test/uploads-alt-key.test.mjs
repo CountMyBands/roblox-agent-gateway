@@ -16,13 +16,14 @@ import { MODEL, TARGET, makeUploads, writePng, writeWav } from './uploads-fakes.
 
 const MAIN = 'MAIN-KEY-VALUE';
 const ALT = 'ALT-KEY-VALUE';
+const SECOND = 'SECOND-KEY-VALUE';
 const PLACE = { placeId: 1, universeId: 2, creatorId: 111, creatorType: 'User', name: 'Alexs Game' };
 const ASSETS = [{ name: 'asset', operations: ['read', 'write'] }];
 const GRANTS = { name: 'asset-permissions', operations: ['write'] };
 
 /** Open Cloud's introspection, by key value: main is Alex's (111), alt is 333's. @param {{altScopes?: *[]}} [o] */
 function introspection({ altScopes = ASSETS } = {}) {
-  const owners = { [MAIN]: { name: 'main', authorizedUserId: 111, scopes: [...ASSETS, { name: 'developer-product', operations: ['write'] }] }, [ALT]: { name: 'alt', authorizedUserId: 333, scopes: altScopes } };
+  const owners = { [MAIN]: { name: 'main', authorizedUserId: 111, scopes: [...ASSETS, { name: 'developer-product', operations: ['write'] }] }, [ALT]: { name: 'alt', authorizedUserId: 333, scopes: altScopes }, [SECOND]: { name: 'second', authorizedUserId: 111, scopes: [...ASSETS, { name: 'legacy-asset', operations: ['manage'] }] } };
   return async (/** @type {string} */ url, /** @type {*} */ init) => {
     assert.equal(url, KEYS_INTROSPECT_URL);
     const body = owners[JSON.parse(init.body).apiKey];
@@ -243,6 +244,102 @@ test("Images on Studio's sign-in: still screened and approval-gated; at approval
   assert.match((await card(u, 2)).warning, /only a Studio on the hub PC \(agent\)/);
   const refused = await u.feature.api.approve(2, u.hub);
   assert.equal(refused.state, 'failed');
+});
+
+// ------------------------------------------------------------ a held key holds its account (KEYS_HELD_ACCOUNT_TEXT)
+
+test('KEYS_HELD_ACCOUNT_TEXT: a held key holds the account behind it: another key of that account refuses, Place downloads never borrow it; other accounts go on; Clear hold lifts both', async () => {
+  const { u, keys, assetCalls } = await setup();
+  await keys.add({ label: 'Alex second', value: SECOND, uses: ['badge'] }, u.hub.caller);
+  const main = (await keys.list()).keys.find((k) => k.label === 'Alex main');
+  const second = (await keys.list()).keys.find((k) => k.label === 'Alex second');
+  assert.deepEqual(await keys.heldUsers(), []);
+  assert.equal((await keys.resolve('badge')).held, undefined);
+  keys.noteError(main.id, 'HTTP 403: User is moderated');
+  assert.deepEqual(keys.heldUsers(), [{ userId: '111', label: 'Alex main' }]);
+  const r = await keys.resolve('badge');
+  assert.equal(r.held, "the key 'Alex second''s account is Roblox user 111, the account behind the held key 'Alex main', so nothing goes up as it (by any key, Studio's sign-in or the cookie) until that key's hold is cleared in Keys (Clear hold)");
+  assert.equal(r.heldBy, 'account');
+  assert.deepEqual(await keys.downloadKeys(null), [], "the held account's other key is never a download fallback");
+  assert.equal((await keys.resolve('image')).held, undefined, "the alt's own account is not held");
+  await u.call('upload_images', { target_studio_id: TARGET, images: [{ file: writePng(u.dataDir, 'a.png') }], model: MODEL });
+  assert.equal((await u.feature.api.approve(1, u.hub)).state, 'completed', 'another account still uploads');
+  assert.equal(assetCalls().length, 1);
+  await keys.clearHold(main.id, u.hub.caller);
+  assert.equal((await keys.resolve('badge')).held, undefined);
+  assert.deepEqual((await keys.downloadKeys(null)).map((k) => k.label), ['Alex second']);
+  assert.ok(second);
+});
+
+test("KEYS_HELD_ACCOUNT_TEXT: Studio's sign-in never uploads as a held account: Animations refused before the upload (and inside the Studio's script), Images before upload_image; asset_context says which account each kind goes on", async () => {
+  const { u, keys } = await setup({ deps: { hubUrl: () => 'http://127.0.0.1:4999' } });
+  const PATHS = ['game.Workspace.Rig.AnimSaves.Walk'];
+  const scripts = (tag) => u.studio.log.filter((c) => String(c.args.code).includes(tag));
+  const alt = (await keys.list()).keys.find((k) => k.label === 'Alt key');
+  u.studio.userId = 333;
+  keys.noteError(alt.id, 'HTTP 403: User is moderated');
+
+  // Animations (on Studio's sign-in by default): the check finds the held account; nothing is created.
+  const refused = await u.call('upload_animations', { target_studio_id: TARGET, instance_paths: PATHS });
+  assert.equal(refused.data.ok, false);
+  assert.match(refused.data.error, /this Studio's signed-in account is Roblox user 333, the account behind the held key 'Alt key'.*nothing was uploaded/);
+  assert.match(scripts('gateway:animation-check').at(-1).args.code, /local HELD = \{\["333"\] = "this Studio's signed-in account is Roblox user 333/);
+  assert.equal(scripts('gateway:upload-animation').length, 0, 'no CreateAssetAsync ran');
+
+  // asset_context: per kind, the key and its account, or the refusal; this Studio's account.
+  const ctx = await u.call('asset_context', { target_studio_id: TARGET });
+  assert.match(ctx.data.uploadsAs.animation, /^refused: this Studio's signed-in account is Roblox user 333/);
+  assert.match(ctx.data.uploadsAs.audio, /^refused: the Roblox account behind the key 'Alt key' is moderated/);
+  assert.match(ctx.data.uploadsAs.model, /^key 'Alex main' \(Roblox user 111/);
+  assert.equal(ctx.data.uploadsAs.publish, 'nothing: no key in this slot');
+  assert.deepEqual([ctx.data.openCloudKeys.model, ctx.data.openCloudKeys.audio], [true, false]);
+  assert.equal(ctx.data.studioSignedInAs, '333');
+
+  // Images on Studio's sign-in: refused at approval, before upload_image.
+  await keys.assign('image', KEYS_STUDIO_SIGN_IN, u.hub.caller);
+  let forwarded = 0;
+  u.router.forward = async () => { forwarded += 1; return { content: [{ type: 'text', text: '{}' }] }; };
+  u.router.hubName = () => 'win';
+  await u.call('upload_images', { target_studio_id: TARGET, images: [{ file: writePng(u.dataDir, 'a.png') }], model: MODEL });
+  const img = await u.feature.api.approve(1, u.hub);
+  assert.equal(img.result.items[0].ok, false, JSON.stringify(img));
+  assert.match(img.result.items[0].error, /this Studio's signed-in account is Roblox user 333/);
+  assert.equal(forwarded, 0, 'upload_image never sent');
+
+  // Signed in as another account: both go ahead, the upload script still carrying the held list.
+  u.studio.userId = 2001;
+  const ok = await u.call('upload_animations', { target_studio_id: TARGET, instance_paths: PATHS });
+  assert.equal(ok.data.ok, true, JSON.stringify(ok.data));
+  assert.match(scripts('gateway:upload-animation').at(-1).args.code, /local HELD = \{\["333"\]/);
+  // The Studio switching to the held account between the check and the upload: its own script refuses.
+  u.studio.userId = 333;
+  const sneaky = await u.call('upload_animations', { target_studio_id: TARGET, instance_paths: PATHS, group_id: '42' });
+  assert.equal(sneaky.data.ok, false);
+
+  // Cleared: no holds, no extra check, as before.
+  await keys.clearHold(alt.id, u.hub.caller);
+  const before = scripts('gateway:animation-check').length;
+  const after = await u.call('upload_animations', { target_studio_id: TARGET, instance_paths: PATHS });
+  assert.equal(after.data.ok, true);
+  assert.equal(scripts('gateway:animation-check').length, before, 'no hold: no check before a plain upload');
+  assert.match(scripts('gateway:upload-animation').at(-1).args.code, /local HELD = \{\}/);
+});
+
+test("KEYS_HELD_ACCOUNT_TEXT: badge icons never go up with a held account's cookie", async () => {
+  const { u, keys } = await setup({ values: { global: { 'uploads.autoUpload.icons': true } } });
+  await keys.add({ label: 'Alex second', value: SECOND, uses: [] }, u.hub.caller);
+  await keys.assign('badge', (await keys.list()).keys.find((k) => k.label === 'Alt key').id, u.hub.caller);
+  const account = u.feature.service.accounts.active();
+  await u.feature.api.accounts.save({ id: account.id, cookie: 'GOOD-COOKIE' }, u.hub);
+  // The cookie is user 111's (the fake's own answer), whose key 'Alex main' is held.
+  const names = u.roblox.routes.users;
+  u.roblox.routes.users = (/** @type {*} */ c) => (c.path === '/v1/users/authenticated' ? null : names(c));
+  keys.noteError((await keys.list()).keys.find((k) => k.label === 'Alex main').id, 'HTTP 403: User is moderated');
+  const r = await u.call('upload_badges', { target_studio_id: TARGET, badges: [{ name: 'One', icon: writePng(u.dataDir, 'one.png') }], model: MODEL });
+  const done = r.data.state === 'pending' ? await u.feature.api.approve(r.data.request_id ?? 1, u.hub) : r.data;
+  assert.equal(done.state === 'failed' || done.ok === false, true, JSON.stringify(done));
+  assert.match(JSON.stringify(done), /the \.ROBLOSECURITY cookie's account is Roblox user 111, the account behind the held key 'Alex main'/);
+  assert.equal(u.roblox.calls.filter((c) => c.host === 'publish.roblox.com').length, 0, 'no icon sent');
 });
 
 /** @param {*} u @param {number} id */

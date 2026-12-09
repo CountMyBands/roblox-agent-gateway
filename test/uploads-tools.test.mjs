@@ -486,7 +486,8 @@ test('asset_context says what an upload from this Studio would use, without any 
   assert.equal(r.data.ok, true);
   assert.deepEqual(r.data.place, { placeId: 123, universeId: 456, game: 'Fake Game' });
   assert.equal(r.data.creator.label, 'Fake Group (group 999)');
-  assert.equal(r.data.uploadsAs, 'Main');
+  assert.equal(r.data.uploadsAs.image, 'a key on Main');
+  assert.equal(r.data.accountUserId, undefined, "no one account's id: each kind says its own");
   assert.equal(r.data.openCloudKeys.image, true);
   assert.equal(r.data.freeBadgeQuotaToday, 3);
   assert.match(r.data.robloSecurityCookie, /^missing/);

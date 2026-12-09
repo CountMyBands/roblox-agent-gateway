@@ -44,6 +44,18 @@ export const luauStringList = (values) => `{${values.map(luauString).join(', ')}
  */
 export const fillLuau = (template, values) => template.replace(/__([A-Z_]+)__/g, (match, name) => (Object.hasOwn(values, name) ? values[name] : match));
 
+/**
+ * A Luau table of held accounts' refusals by user id (KEYS_HELD_ACCOUNT_TEXT), for the HELD placeholder.
+ * @param {Record<string, string>|null|undefined} held
+ */
+export const luauHeld = (held) => `{${Object.entries(held ?? {}).map(([id, why]) => `[${luauString(id)}] = ${luauString(why)}`).join(', ')}}`;
+
+// The Studio's signed-in user, for the hold check before Studio's own upload_image (KEYS_HELD_ACCOUNT_TEXT). Uploads nothing.
+export const LUAU_SIGNED_IN_USER = String.raw`--[[gateway:signed-in-user]]
+local ok, userId = pcall(function() return game:GetService("StudioService"):GetUserId() end)
+return game:GetService("HttpService"):JSONEncode({ userId = (ok and tonumber(userId) and tonumber(userId) > 0) and tonumber(userId) or nil })
+`;
+
 // Which place a Studio has open: place id, universe (GameId) and creator.
 // An unpublished place reports 0 for all of them.
 export const LUAU_PLACE_INFO = String.raw`--[[gateway:place-info]]
@@ -71,6 +83,10 @@ local ACCOUNT = { userId = nil, group = nil }
 do
 	local okUser, userId = pcall(function() return game:GetService("StudioService"):GetUserId() end)
 	if okUser and tonumber(userId) and tonumber(userId) > 0 then ACCOUNT.userId = tonumber(userId) end
+	-- KEYS_HELD_ACCOUNT_TEXT: never as a held account, checked here too since time passes between the check and the upload.
+	if ACCOUNT.userId and HELD[tostring(ACCOUNT.userId)] then
+		return "UPLOAD_ERROR: " .. HELD[tostring(ACCOUNT.userId)] .. "; nothing was uploaded."
+	end
 	if GROUP_ID then
 		if not ACCOUNT.userId then
 			return "UPLOAD_ERROR: Studio's signed-in account can't be read, so its membership of group " .. GROUP_ID .. " can't be checked; nothing was uploaded. Sign in to Studio there and try again."
@@ -113,6 +129,7 @@ if #SEQUENCES == 0 then return "UPLOAD_ERROR: no instance paths were given." end
 export const LUAU_CHECK_ANIMATION = String.raw`--[[gateway:animation-check]]
 local PATHS = __PATHS__
 local GROUP_ID = __GROUP_ID__
+local HELD = __HELD__
 local HttpService = game:GetService("HttpService")
 ` + LUAU_RESOLVE_PATH + LUAU_ANIMATION_ACCOUNT + LUAU_ANIMATION_SEQUENCES + String.raw`
 local items = {}
@@ -163,6 +180,7 @@ export const LUAU_CREATE_ANIMATION = String.raw`--[[gateway:upload-animation]]
 local PATHS = __PATHS__
 local DESCRIPTION = __DESCRIPTION__
 local GROUP_ID = __GROUP_ID__
+local HELD = __HELD__
 local HttpService = game:GetService("HttpService")
 local AssetService = game:GetService("AssetService")
 ` + LUAU_RESOLVE_PATH + String.raw`

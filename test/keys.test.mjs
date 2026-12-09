@@ -374,7 +374,7 @@ test('resolve (Alex: "Keys are set on the hub and can be changed out at any give
 
 test('downloadKeys and the Place downloads slot: the fallback key is named whenever the slot can\'t download, never a held one', async () => {
   const READ = { ...GOOD, name: 'reader', scopes: [{ name: 'legacy-asset', operations: ['manage'] }] };
-  const { u, keys } = await setup({ A: { body: READ }, B: { body: READ } });
+  const { u, keys } = await setup({ A: { body: READ }, B: { body: { ...READ, authorizedUserId: 222 } } }); // B: another account's key (a held key holds its whole account)
   let view = await keys.add({ label: 'one', value: 'A', uses: [] }, u.hub.caller);
   view = await keys.add({ label: 'two', value: 'B', uses: [] }, u.hub.caller);
   const place = (v) => v.slots.find((s) => s.use === 'place');
@@ -389,7 +389,7 @@ test('downloadKeys and the Place downloads slot: the fallback key is named whene
 
 test('a hold by hand (Alex: "let me add holds myself") works exactly like the moderation hold, is marked manual, survives a restart, and only Clear hold lifts it', async () => {
   const READ = { ...GOOD, name: 'reader', scopes: [{ name: 'legacy-asset', operations: ['manage'] }, { name: 'asset', operations: ['read', 'write'] }] };
-  const { u, keys } = await setup({ A: { body: READ }, B: { body: READ } });
+  const { u, keys } = await setup({ A: { body: READ }, B: { body: { ...READ, authorizedUserId: 222 } } }); // B: another account's key (a held key holds its whole account)
   let view = await keys.add({ label: 'one', value: 'A', uses: ['place', 'image'] }, u.hub.caller);
   view = await keys.add({ label: 'two', value: 'B', uses: [] }, u.hub.caller);
   const one = view.keys[0].id;

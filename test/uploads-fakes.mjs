@@ -192,7 +192,11 @@ export function fakeStudio({ id = 'win', place = { placeId: 123, universeId: 456
         const bytes = Buffer.from(`<roblox!${name}`, 'latin1');
         return text({ asset: assetPath, name, bytes: bytes.length, base64: bytes.toString('base64') });
       }
+      // The Studio's signed-in user (the hold check before Studio's own upload_image).
+      if (code.includes('gateway:signed-in-user')) return text({ userId: studio.userId });
       if (code.includes('gateway:upload-animation')) {
+        // As the real script: a held account (HELD, by user id) is refused before CreateAssetAsync.
+        if ((/local HELD = (\{.*\})/.exec(code)?.[1] ?? '').includes(`["${studio.userId}"]`)) return text(`UPLOAD_ERROR: held ${studio.userId}; nothing was uploaded.`);
         const paths = JSON.parse(`[${/local PATHS = \{(.*)\}/.exec(code)[1]}]`);
         return text(studio.animation(paths));
       }
