@@ -4,7 +4,7 @@
 // rule with a default, a reason and a type, so the dashboard can show it and
 // the user can change it. Values nobody changes are documented constants in
 // src/constants/ instead. See the rebuild plan §3.1.
-import { DEVICES_ROUTE_ADDRESS_PATTERN, DEVICES_ROUTE_FOUND } from '../constants/devices.js';
+import { DEVICES_ROUTE_ADDRESS_PATTERN, DEVICES_ROUTE_FOUND, DEVICES_ROUTE_NAME_PATTERN } from '../constants/devices.js';
 
 const MAX_TCP_PORT = 65535; // not-a-rule: the largest TCP port
 
@@ -84,10 +84,20 @@ export const t = {
 /**
  * One entry of a paired machine's route list (devices.routes): a route the hub finds by itself ('lan', 'tailscale'),
  * or a hub address added by hand (host, host:port, or ws(s)/http(s)://host[:port]), which the app dials as given.
- * Null when it is neither. id: what names it in the list (the kind, or the address as typed, trimmed).
- * @param {*} x @returns {{id: string, kind: string, host?: string, port?: number|null, secure?: boolean}|null}
+ * Written as a string ('lan', or the address) or as the Settings list writes it: {kind: 'lan'|'tailscale'} or
+ * {kind: 'manual', name?, address}. Null when it is neither. id: what names it in the list (the kind, or the address,
+ * trimmed); name: a hand-added route's own name, when it has one.
+ * @param {*} x @returns {{id: string, kind: string, name?: string, host?: string, port?: number|null, secure?: boolean}|null}
  */
 export function routeEntryOf(x) {
+  if (x && typeof x === 'object' && !Array.isArray(x)) {
+    if (DEVICES_ROUTE_FOUND.includes(x.kind)) return Object.keys(x).every((k) => k === 'kind') ? { id: x.kind, kind: x.kind } : null;
+    if (x.kind !== 'manual' || Object.keys(x).some((k) => !['kind', 'name', 'address'].includes(k))) return null;
+    const name = typeof x.name === 'string' ? x.name.trim() : '';
+    if (x.name !== undefined && (typeof x.name !== 'string' || !new RegExp(DEVICES_ROUTE_NAME_PATTERN).test(name))) return null;
+    const e = routeEntryOf(x.address);
+    return e && e.kind === 'manual' ? { ...e, ...(name ? { name } : {}) } : null;
+  }
   const s = typeof x === 'string' ? x.trim() : '';
   if (!s) return null;
   if (DEVICES_ROUTE_FOUND.includes(s)) return { id: s, kind: s };
@@ -122,7 +132,7 @@ export function checkValue(type, v) {
     case 'list':
       if (type.item === 'folder') return Array.isArray(v) && v.every(isFullPath) ? null : "must be full folder paths, from a drive, / or ~ (a relative one would follow the gateway's working folder)";
       if (type.item === 'route') {
-        if (!Array.isArray(v) || !v.every((x) => typeof x === 'string' && routeEntryOf(x))) return "must be routes: 'lan', 'tailscale', or a hub address such as hub.example.com:4760";
+        if (!Array.isArray(v) || !v.every((x) => routeEntryOf(x))) return "must be routes: 'lan', 'tailscale', or a hub address such as hub.example.com:4760 (with a short name, if any)";
         return new Set(v.map((x) => routeEntryOf(x)?.id)).size === v.length ? null : 'must name each route once';
       }
       return Array.isArray(v) && v.every((x) => typeof x === (type.item ?? 'string')) ? null : `must be a list of ${type.item ?? 'string'}s`;

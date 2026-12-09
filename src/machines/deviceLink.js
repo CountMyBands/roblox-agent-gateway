@@ -1204,7 +1204,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       const inUse = Boolean(s && !s.presence && s.routeUrl && urls.includes(s.routeUrl));
       const tried = urls.map((u) => s?.routeResults.get(u)).filter(Boolean);
       const state = inUse ? 'inUse' : tried.some((t) => t?.ok) ? 'standby' : tried.length ? 'offline' : 'unknown';
-      return { id: entry.id, kind: entry.kind, url: urls[0] ?? null, found: entry.kind === 'manual' ? 'hand' : 'auto', state };
+      return { id: entry.id, kind: entry.kind, ...(entry.name ? { name: entry.name } : {}), url: urls[0] ?? null, found: entry.kind === 'manual' ? 'hand' : 'auto', state };
     });
   }
 

@@ -82,6 +82,14 @@ export const DEVICES_ROUTE_ORDER = Object.freeze(['lan', 'tailscale', 'manual'])
 export const DEVICES_ROUTE_FOUND = Object.freeze(['lan', 'tailscale']);
 
 /**
+ * A hand-added route's own name in a route list (devices.routes), e.g. "Office VPN": one short line.
+ *
+ * Why: Settings shows it in place of the address; a line break or a long name would break the row.
+ * v2: none: new in v3
+ * Applies to: Settings
+ */
+export const DEVICES_ROUTE_NAME_PATTERN = '^[^\\n\\r]{1,40}$';
+/**
  * A hub address added by hand to a route list: an optional ws(s)/http(s) scheme, a host name or IPv4 address, an
  * optional port. With no port the app dials the hub's device port.
  *

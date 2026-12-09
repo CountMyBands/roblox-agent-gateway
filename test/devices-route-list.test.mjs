@@ -16,6 +16,8 @@ import { FakePlaceHost, FakeClock } from '../src/machines/placeHostFake.js';
 import { mockMachine, testDeps, tmpDir, waitFor, MOCK } from './helpers.mjs';
 
 const CODE = '424242';
+// One frozen clock for the hub's link and the app's (as devices-link.test.mjs): a busy test run never misses heartbeats.
+const LINK_CLOCK = new FakeClock();
 const link = (host, port, scheme = 'ws') => `${scheme}://${host}:${port}${DEVICES_LINK_PATH}`;
 
 test('devices.routes entries: lan, tailscale, or an address added by hand; anything else is refused with a plain line', () => {
@@ -24,6 +26,12 @@ test('devices.routes entries: lan, tailscale, or an address added by hand; anyth
   assert.deepEqual(routeEntryOf('hub.example.com:4760'), { id: 'hub.example.com:4760', kind: 'manual', host: 'hub.example.com', port: 4760, secure: false });
   assert.deepEqual(routeEntryOf('https://10.0.0.5'), { id: 'https://10.0.0.5', kind: 'manual', host: '10.0.0.5', port: null, secure: true });
   for (const bad of ['', 'lan tailscale', 'user@host', 'host/path', 'host:99999', 'ftp://host', 42]) assert.equal(routeEntryOf(bad), null, String(bad));
+  // As the Settings list writes them: objects, a hand-added route with its own name.
+  assert.deepEqual(routeEntryOf({ kind: 'lan' }), { id: 'lan', kind: 'lan' });
+  assert.deepEqual(routeEntryOf({ kind: 'manual', name: 'Office VPN', address: '10.8.0.4:4760' }), { id: '10.8.0.4:4760', kind: 'manual', name: 'Office VPN', host: '10.8.0.4', port: 4760, secure: false });
+  for (const bad of [{ kind: 'lan', address: 'x' }, { kind: 'manual' }, { kind: 'manual', address: 'lan' }, { kind: 'manual', name: 'x\ny', address: 'h' }, { kind: 'manual', address: 'h', extra: 1 }]) assert.equal(routeEntryOf(bad), null, JSON.stringify(bad));
+  assert.equal(checkValue(t.list('route'), [{ kind: 'lan' }, { kind: 'tailscale' }, { kind: 'manual', name: 'Office', address: '10.8.0.4' }]), null);
+  assert.match(String(checkValue(t.list('route'), ['lan', { kind: 'lan' }])), /each route once/);
   const type = t.list('route');
   assert.equal(checkValue(type, ['lan', 'tailscale']), null);
   assert.equal(checkValue(type, ['tailscale', 'lan', '192.168.1.9:4760']), null, 'any order, an address added');
@@ -62,7 +70,7 @@ async function proxy(target) {
 test("the hub sends each app its own route list: a route added by hand is dialled, the link falls back down the list when one fails, and Devices says which one is in use", async () => {
   const gw = await createGateway({
     machines: [mockMachine('win')], dataDir: tmpDir(), port: 0, devicePort: 0, mode: 'full',
-    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 500, requestTimeoutMs: 3000 } } }),
+    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 500, requestTimeoutMs: 3000 }, now: LINK_CLOCK.now } }),
   });
   const base = gw.url.replace(/\/mcp$/, '');
   /** @param {string} method @param {string} route @param {*} [body] */
@@ -77,7 +85,7 @@ test("the hub sends each app its own route list: a route added by hand is dialle
   const client = createDeviceClient({
     secrets, placeHost: /** @type {*} */ (new FakePlaceHost({ machine: 'laptop', os: 'mac', remote: false, clock: new FakeClock() })),
     version: '3.0.0-test', hostname: 'laptop', platform: 'darwin', log: (l) => lines.push(l),
-    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 400, missedHeartbeats: 8 },
+    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 400, missedHeartbeats: 8 }, now: LINK_CLOCK.now,
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'laptop-studio' } },
   });
   try {
@@ -112,7 +120,7 @@ test("the hub sends each app its own route list: a route added by hand is dialle
 test("the device link carries what SSH did: a Studio's play processes, its log places, the account and Studio's Assistant settings; it stops only a Studio's play processes", async () => {
   const gw = await createGateway({
     machines: [mockMachine('win')], dataDir: tmpDir(), port: 0, devicePort: 0, mode: 'full',
-    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 500, requestTimeoutMs: 3000 } } }),
+    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 500, requestTimeoutMs: 3000 }, now: LINK_CLOCK.now } }),
   });
   const base = gw.url.replace(/\/mcp$/, '');
   const fake = /** @type {*} */ (new FakePlaceHost({ machine: 'laptop', os: 'windows', remote: false, clock: new FakeClock() }));
@@ -123,7 +131,7 @@ test("the device link carries what SSH did: a Studio's play processes, its log p
   fake.account = { userId: '123', settings: { 123: '{"a":1}' } };
   const client = createDeviceClient({
     secrets: new MemorySecretStore(), placeHost: fake, version: '3.0.0-test', hostname: 'laptop', platform: 'win32', log: () => {},
-    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 400, missedHeartbeats: 8 },
+    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 400, missedHeartbeats: 8 }, now: LINK_CLOCK.now,
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'laptop-studio' } },
   });
   try {
