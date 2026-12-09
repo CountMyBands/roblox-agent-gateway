@@ -178,6 +178,16 @@ test('a project is hosted on the Mac only while rojo.mayHost allows it, and only
   assert.match((await win.feature.api.add({ projectPath: HARBOR_FILE, machine: 'agent' })).error, /built for Macs only/);
   const norun = await world({ deps: { run: undefined } });
   assert.match((await norun.feature.api.add({ projectPath: HARBOR_FILE, machine: 'agent' })).error, /no process runner/);
+  // A machine paired by code is reached through its app instead (devices-rojo-host.test.mjs), on Windows too: never
+  // over SSH, so with no device link it says that, and an app that lacks rojo.* is told to update.
+  const paired = await world({ values: { ...VALUES, machines: { agent: { 'rojo.mayHost': 'yes', 'machines.os': 'windows' } } } });
+  paired.router.backends.get('agent').machine.transport = { kind: 'device', command: '' };
+  assert.match((await paired.feature.api.add({ projectPath: 'C:\\Games\\Hollow\\default.project.json', machine: 'agent' })).error, /no device link, so it cannot reach 'agent' to run Rojo there/);
+  const old = await world({ deps: { devices: { call: async () => ({}), offers: () => ({ ok: false, connected: true }) } } });
+  old.router.backends.get('agent').machine.transport = { kind: 'device', command: '' };
+  assert.equal((await old.feature.api.add({ projectPath: HARBOR_FILE, machine: 'agent' })).error, "The app on 'agent' is too old to host Rojo projects: update it there.");
+  assert.equal((await old.feature.api.pickerDetect('agent')).error, "The app on 'agent' is too old to host Rojo projects: update it there.");
+  assert.deepEqual([...paired.remote.calls, ...old.remote.calls], [], 'nothing goes over SSH to a machine paired by code');
   // Only numbers and sh-quoted absolute paths ever reach a command there.
   assert.throws(() => scripts.kill(/** @type {*} */ ('1; rm -rf ~')), /not a number/);
   assert.throws(() => checkRemotePath('/a\nb.project.json'), /not an absolute path/);

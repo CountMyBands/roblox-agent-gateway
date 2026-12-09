@@ -55,10 +55,13 @@ async function secretStore() {
 
 const secrets = await secretStore();
 const studioMcp = /** @type {const} */ ({ kind: 'local', command: studioMcpPath, args: [], env: {} });
-const placeHost = hostOs ? createPlaceHost({ machine: { id: os.hostname(), transport: studioMcp }, os: hostOs, remote: false, run: createProcessRunner() }) : null;
+const run = createProcessRunner();
+const placeHost = hostOs ? createPlaceHost({ machine: { id: os.hostname(), transport: studioMcp }, os: hostOs, remote: false, run }) : null;
 if (code && !hubUrl) { console.error('Give the hub with --hub <http://hub:port>.'); process.exit(2); }
 const device = await startDevice({
   secrets, studioMcp, placeHost, version: VERSION,
+  // Rojo projects the hub hosts here (src/devices/rojoHost.js), their logs in <data>/logs/rojo.
+  dataDir, run,
   ...(agentPort ? { agentMcpPort: Number(agentPort) } : {}),
   log: (line) => console.log(line),
   onState: (s) => console.log(`link: ${s.state}${s.route ? ` via ${s.route}` : ''}${s.reason ? ` (${s.reason})` : ''}`),

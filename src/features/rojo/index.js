@@ -12,6 +12,7 @@
 //   pluginApi.js the gateway's own plugin's side of it (plugin/: the vendored plugin, model.js)
 //   pluginSecrets.js each machine's plugin secret (kept hashed in the secret store)
 //   remote.js    `rojo serve` on a machine other than the hub, over its SSH link
+//   deviceHost.js the same on a machine paired by code, through its app's rojo.* methods (devices/rojoHost.js)
 //   pluginUpdates.js an out-of-date plugin reinstalled on its machine, its window restarted or told to
 // The leases are kept in ROJO_LEASES_FILE across restarts (ROJO_LEASES_KEEP_ACROSS_RESTARTS).
 //   adapters.js  processes, probes, the Rojo program and plugin files (fakes.js in tests)
@@ -28,7 +29,9 @@ import { createProjects } from './projects.js';
 import { createSync } from './sync.js';
 import { createManager } from './manager.js';
 import { createLinks } from './links.js';
-import { createRemoteProcesses } from './remote.js';
+import { createRemoteProcesses, hostPaths } from './remote.js';
+import { ROJO_HOST_METHODS, ROJO_PICKER_METHODS, appTooOld, createDeviceRojoProcesses } from './deviceHost.js';
+import { osFromReport } from '../../machines/pairing.js';
 import { createPicker, hubHome, hubOs } from './picker.js';
 import { sshVia } from '../../machines/hosts/common.js';
 import { createPluginApi } from './pluginApi.js';
@@ -61,7 +64,10 @@ import { sleep as realSleep } from '../../core/sleep.js';
  * @property {import('../../secrets/index.js').SecretStore} [secrets]  where the machines' plugin secrets are kept (hashed); default one in memory (this run only)
  * @property {string} [pluginsDir]              this PC's Studio plugins folder; default ROJO_PLUGIN_INSTALL_FOLDER (Windows) or ROJO_PLUGIN_INSTALL_FOLDER_MAC
  * @property {import('../../machines/hosts/common.js').Run} [run]  the process runner, for installing the plugin on another machine and running Rojo there over SSH (tests: a fake); unset: neither
- * @property {{call: (machine: string, method: string, params?: *) => Promise<*>, describe?: (machine: string) => {connected: boolean, connectedAt?: string}}} [devices]  the device link (machines/deviceLink.js), for installing the plugin on a machine paired by code through its app, and its encrypted LAN sync (rojo.forwards); unset: not there
+ * @property {{call: (machine: string, method: string, params?: *, o?: {timeoutMs?: number}) => Promise<*>, describe?: (machine: string) => {connected: boolean, connectedAt?: string, os?: string|null},
+ *   offers?: (machine: string, method: string) => {ok: boolean, connected?: boolean}}} [devices]  the device link (machines/deviceLink.js), for
+ *   installing the plugin on a machine paired by code through its app, its encrypted LAN sync (rojo.forwards), and
+ *   Rojo projects hosted there and its picker (rojo.*, deviceHost.js: only what its app offers); unset: not there
  * @property {import('../../tls/hubCert.js').HubCertSource} [hubCert]  the hub's certificate the LAN relay serves (tls/hubCert.js); unset: no LAN sync (never unencrypted)
  * @property {import('./tunnel.js').Spawn} [spawn]  starts the SSH tunnels' ssh processes; tests pass a fake, never real ssh
  * @property {() => import('./adapters.js').HubAddresses} [addresses]  this PC's tailnet and LAN addresses; default from its network interfaces
@@ -101,17 +107,48 @@ export function createFeature(ctx) {
   const leases = deps.leases ?? new RojoLeases({ rules });
   const sleep = deps.sleep ?? realSleep;
 
-  /** One remote host's processes per SSH transport, made on first use. @type {Map<string, {key: string, procs: import('./remote.js').RemoteProcesses}>} */
+  /** One remote host's processes per SSH transport (or app link), made on first use. @type {Map<string, {key: string, procs: import('./remote.js').RemoteProcesses}>} */
   const remoteHosts = new Map();
+
   /**
-   * A machine's Rojo processes over its SSH link (remote.js), or why it has
-   * none: unknown, not reached over SSH, not a Mac (ROJO_REMOTE_HOST_OS), or
-   * no process runner.
+   * Why a machine paired by code can't do these through its app, or null when it can: the gateway has no device link,
+   * or its app (connected now) does not offer them. An app that is away now is not refused: its calls fail with why,
+   * and a server it runs keeps its pid until the app is back.
+   * @param {string} machine @param {readonly string[]} methods
+   */
+  function appLacks(machine, methods) {
+    const devices = deps.devices;
+    if (!devices?.call) return `The gateway has no device link, so it cannot reach '${machine}' to run Rojo there.`;
+    if (typeof devices.offers !== 'function') return appTooOld(machine);
+    const offers = devices.offers;
+    return methods.some((m) => { const o = offers(machine, m); return !o.ok && o.connected !== false; }) ? appTooOld(machine) : null;
+  }
+
+  /** A machine paired by code's OS: machines.os, else what it said when paired, else what its app says now. @param {*} backend */
+  const deviceOs = (backend) => osOf(backend.machine, rules, true) ?? osFromReport(deps.devices?.describe?.(backend.id)?.os);
+
+  /**
+   * A machine's Rojo processes over its SSH link (remote.js) or its app's device link (deviceHost.js), or why it has
+   * none: unknown, the hub itself, an app too old to host projects; over SSH: not a Mac (ROJO_REMOTE_HOST_OS), or no
+   * process runner.
    * @param {string} machine @returns {import('./remote.js').RemoteProcesses|{error: string}}
    */
   function remoteFor(machine) {
     const backend = router.backends?.get(machine);
     if (!backend) return { error: `Unknown machine '${machine}'.` };
+    if (backend.remote && backend.machine?.transport?.kind === 'device') {
+      // A machine paired by code: its app runs Rojo there, a Windows PC or a Mac.
+      const lacks = appLacks(machine, ROJO_HOST_METHODS);
+      if (lacks) return { error: lacks };
+      const os = deviceOs(backend);
+      const key = JSON.stringify(['device', os]);
+      const cached = remoteHosts.get(machine);
+      if (cached?.key === key) return cached.procs;
+      const devices = /** @type {NonNullable<RojoDeps['devices']>} */ (deps.devices);
+      const procs = createDeviceRojoProcesses({ machine: backend.machine, os, call: (method, params, o) => devices.call(machine, method, params, o) });
+      remoteHosts.set(machine, { key, procs });
+      return procs;
+    }
     if (!backend.remote) return { error: `'${machine}' is not reached over SSH, so the gateway can't run Rojo there.` };
     const os = osOf(backend.machine, rules, true);
     if (!os || !ROJO_REMOTE_HOST_OS.includes(os)) {
@@ -358,11 +395,21 @@ export function createFeature(ctx) {
   }
 
   // The "Host a Rojo project here" picker (picker.js): the hub reads its own
-  // disk; another machine is reached as its Rojo is (remoteFor: a Mac over SSH).
+  // disk; a machine paired by code has its app read its own (rojo.picker.*);
+  // another machine is reached as its Rojo is (remoteFor: a Mac over SSH).
   const picker = createPicker({
     hub: () => router.hub?.() ?? null,
     host: (machine) => {
       if (machine && machine === router.hub?.()) return { kind: 'local', os: deps.pickerOs ?? hubOs(), home: deps.pickerHome ?? hubHome() };
+      const backend = router.backends?.get(machine);
+      if (backend?.remote && backend.machine?.transport?.kind === 'device') {
+        const lacks = appLacks(machine, [...ROJO_HOST_METHODS, ...ROJO_PICKER_METHODS]);
+        if (lacks) return { error: lacks };
+        const os = deviceOs(backend);
+        if (!os) return { error: `The OS of '${machine}' is unknown: set the machine's OS in Settings.` };
+        const devices = /** @type {NonNullable<RojoDeps['devices']>} */ (deps.devices);
+        return { kind: 'device', os, call: (method, params, o) => devices.call(machine, method, params, o) };
+      }
       const procs = remoteFor(machine);
       if ('error' in procs) return { error: procs.error, ...(router.backends?.get(machine) ? {} : { notFound: true }) };
       return { kind: 'ssh', os: 'mac', via: sshVia(router.backends.get(machine).machine) };
@@ -564,7 +611,7 @@ export function createFeature(ctx) {
       try {
         if (projects.isRemote(project)) {
           const procs = remoteFor(/** @type {string} */ (project.host));
-          if (!('error' in procs)) branch = await gitBranch(project.folderPath, (f) => procs.read(f).catch(() => null), path.posix);
+          if (!('error' in procs)) branch = await gitBranch(project.folderPath, (f) => procs.read(f).catch(() => null), hostPaths(project.folderPath));
         } else {
           branch = await gitBranch(project.folderPath, readLocal, path);
         }
@@ -573,7 +620,7 @@ export function createFeature(ctx) {
     },
     /**
      * Opens a project's folder in the file browser of the machine that hosts it: Explorer or Finder on the hub, Finder
-     * over SSH on a Mac host.
+     * over SSH on a Mac host, Explorer or Finder through the app on a machine paired by code.
      * @param {string} id
      */
     async reveal(id) {

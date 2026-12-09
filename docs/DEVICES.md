@@ -177,6 +177,53 @@ either         {"type":"tunnel-pause"|"tunnel-resume","conn":"a1"}  the far sock
   (`features/transfer/index.js`), exactly as an SSH machine gets them. A machine reached
   over SSH keeps its ssh tunnels.
 
+### Rojo hosting
+
+A Rojo project can be hosted on a machine paired by code, a Windows PC or a Mac, and
+its "Host a Rojo project here" picker reads that machine's disk, through its app: what
+the hub does over SSH on a Mac with sh scripts (`features/rojo/remote.js`, `picker.js`),
+as structured methods. The hub names a file, a port, a pid or a link, never a command,
+and the app checks each before it acts. Hub side: `src/features/rojo/deviceHost.js`
+(`createDeviceRojoProcesses`, the same face as `remote.js`); app side:
+`src/devices/rojoHost.js`, with the hub's own local code (`adapters.js` processes and
+probe, `resolveRojoCommand` for the app's bundled Rojo, `picker.js` `findHere` /
+`listHere` / `cloneHere`). The hub uses them only when the app's hello offers every
+`rojo.*` method below (`devices.offers`); an app that lacks them is told
+"The app on '<machine>' is too old to host Rojo projects: update it there." An app that
+is away keeps its server's pid; its calls fail with why until it is back.
+
+```
+hub -> app  rojo.read {"file"}                       {"text"} | {"missing":true}; only a .project.json(c),
+                                                     git's HEAD or a worktree's .git pointer (the branch)
+hub -> app  rojo.start {"file","address","port","log"}  {"pid","logDir"} | {"error":"the project file is gone"}
+hub -> app  rojo.check {"pid"|null,"port","log"|null}   {"alive","server","last","logDir"}
+hub -> app  rojo.isRojo {"pid"}                      {"rojo","alive"}
+hub -> app  rojo.kill {"pid"}                        {"ok":true}; refused unless the pid is Rojo
+hub -> app  rojo.reveal {"folder"}                   {"ok"}: Explorer or Finder there
+hub -> app  rojo.picker.detect {"folders":["~/…"]}   {"os","home","files":[{"file","name"}]}
+hub -> app  rojo.picker.list {"dir","anywhere"}      {"home","entries":["d/x","f/y.project.json"]}
+                                                     | {"home","outside":true} | {"home","unreadable":true,"missing"}
+hub -> app  rojo.picker.clone {"url","folder"}       {"dir","files"} | {"error","exists"?,"dir"?}
+```
+
+- **Paths.** Absolute in the machine's own style (a Mac's `/…`; a Windows PC's
+  drive-letter path, never a `\\server` share), no control characters
+  (`remote.js checkHostPath`); the hub checks too, before a path crosses.
+- **Serving.** `rojo serve <file> --address 127.0.0.1 --port <the hub's port>` from the
+  file's folder, only for a `.project.json` / `.project.jsonc` that exists there, only on
+  `ROJO_SERVE_ADDRESS` (any other address is refused), with the app's own Rojo
+  (`resolveRojoCommand`), its output in the app's own logs folder
+  (`<data>/logs/rojo/<project id>.log`, `ROJO_LOGS_FOLDER`; the log name the hub gives is
+  only `<name>.log`). A Studio on the hub reaches it through the link's L tunnel (above).
+- **Stopping.** Only a pid that is Rojo there (`ROJO_KILL_ONLY_REAL_ROJO`); a reused pid
+  is refused, never killed.
+- **The picker.** The hub sends the machine's picker folders (`rojo.picker.folders`, else
+  `ROJO_PICKER_PROJECT_FOLDERS` for its OS); `~` is that machine's home. A listing outside
+  its home is answered `outside` unless the hub says the folder is a known project's
+  (`ROJO_PICKER_HOME_ONLY`). A clone takes only a link `isGitUrl` passes, names the folder
+  `repoName` itself, never clones over an existing folder, and runs git with no prompts
+  (`credential.interactive=never`, `ssh -o BatchMode=yes`).
+
 ## The app in device mode
 
 - `electron/main.cjs` switches to device mode when the data folder holds

@@ -14,16 +14,19 @@
 //           the machine's first project folder/<repo> (rojo.picker.folders),
 //           then the project files in it
 //
-// The hub reads its own disk (fs); another machine (a Mac over its SSH link,
-// as remote.js) answers short sh commands through the injected process runner.
-// A clone always goes through the runner (git), on the hub too. Every command
-// starts with `: rojo-<what>` like remote.js's; only sh-quoted paths and a
-// link that matched the pattern reach a command.
+// The hub reads its own disk (fs); a machine paired by code has its app do the
+// same on its own disk (Host kind 'device': rojo.picker.detect/list/clone,
+// devices/rojoHost.js, with findHere/listHere/cloneHere below, a Windows PC or
+// a Mac); another machine (a Mac over its SSH link, as remote.js) answers short
+// sh commands through the injected process runner. A clone always goes through
+// a process runner (git), the hub's or the app's. Every sh command starts with
+// `: rojo-<what>` like remote.js's; only sh-quoted paths and a link that
+// matched the pattern reach a command.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { MARK, extractResult, shQuote, sshVia } from '../../machines/hosts/common.js';
-import { checkRemotePath } from './remote.js';
+import { checkHostPath, checkRemotePath } from './remote.js';
 import { projectNameFromFile } from './projects.js';
 import {
   ROJO_PICKER_CLONE_TIMEOUT_MS, ROJO_PICKER_GIT_URL_PATTERN, ROJO_PICKER_HOME_ONLY, ROJO_PICKER_LIST_MAX,
@@ -39,7 +42,9 @@ const GIT_URL = new RegExp(ROJO_PICKER_GIT_URL_PATTERN);
 const REPO_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/; // not-a-rule: character classes
 
 /**
- * @typedef {{kind: 'local', os: 'windows'|'mac', home: string}|{kind: 'ssh', os: 'mac', via: (script: string) => [string, string[]]}} Host
+ * @typedef {{kind: 'local', os: 'windows'|'mac', home: string}|{kind: 'ssh', os: 'mac', via: (script: string) => [string, string[]]}
+ *   |{kind: 'device', os: 'windows'|'mac', call: import('./deviceHost.js').AppCall}} Host
+ *   device: a machine paired by code, whose app answers rojo.picker.* on its own disk
  * @typedef {{name: string, projectPath: string, folder: string, id?: string, state?: string, known?: boolean}} Offered
  * @typedef {{name: string, kind: 'dir'|'project'}} Entry
  */
@@ -58,13 +63,13 @@ export function repoName(url) {
 }
 
 /** '~/x' below home, in that machine's path style. @param {string} folder @param {string} home @param {'windows'|'mac'} osName */
-function expand(folder, home, osName) {
+export function expand(folder, home, osName) {
   const p = osName === 'windows' ? path.win32 : path.posix;
   return folder === '~' ? home : folder.startsWith('~/') ? p.join(home, ...folder.slice(2).split('/')) : folder;
 }
 
 /** Whether `child` is `parent` or inside it (case-insensitive on Windows). @param {string} child @param {string} parent @param {'windows'|'mac'} osName */
-function inside(child, parent, osName) {
+export function inside(child, parent, osName) {
   const p = osName === 'windows' ? path.win32 : path.posix;
   const fold = (/** @type {string} */ s) => (osName === 'windows' ? s.toLowerCase() : s);
   const rel = p.relative(fold(parent), fold(child));
@@ -162,6 +167,59 @@ async function walk(roots, levels, { max, maxFolders, top = false }) {
   return found;
 }
 
+// ------------------------------------------------------------ on this machine's own disk (the hub, or a paired app)
+
+/**
+ * The project files under a machine's folders on this machine's disk (each with its file's "name"), bounded as walk.
+ * @param {readonly string[]} folders '~', '~/x' or absolute @param {string} home @param {'windows'|'mac'} osName
+ * @returns {Promise<{file: string, name: string|null}[]>}
+ */
+export async function findHere(folders, home, osName) {
+  const found = await walk(folders.map((f) => expand(f, home, osName)), ROJO_PICKER_SCAN_DEPTH, { max: ROJO_PICKER_SCAN_MAX, maxFolders: ROJO_PICKER_SCAN_MAX_FOLDERS, top: true });
+  return found.map((file) => ({ file, name: projectNameFromFile(file) }));
+}
+
+/**
+ * One folder's entries on this machine's disk: d/<name> for a folder, f/<name> for a project file. Outside the home
+ * folder only with anywhere (a known project's folder), while ROJO_PICKER_HOME_ONLY holds.
+ * @param {string} dir absolute, resolved @param {{home: string, osName: 'windows'|'mac', anywhere: boolean}} o
+ * @returns {Promise<{outside: true}|{unreadable: true, missing: boolean}|{entries: string[]}>}
+ */
+export async function listHere(dir, { home, osName, anywhere }) {
+  if (ROJO_PICKER_HOME_ONLY && !anywhere && !inside(dir, home, osName)) return { outside: true };
+  /** @type {fs.Dirent[]} */
+  let entries;
+  try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch (e) {
+    const code = /** @type {*} */ (e)?.code;
+    return { unreadable: true, missing: code === 'ENOENT' || code === 'ENOTDIR' };
+  }
+  return { entries: entries.flatMap((e) => (e.isDirectory() ? [`d/${e.name}`] : e.isFile() && PROJECT_FILE_NAME.test(e.name) ? [`f/${e.name}`] : [])) };
+}
+
+/**
+ * git clone of a checked link into folder/<repo> on this machine's disk, through the process runner, then the project
+ * files in it. Never over an existing folder. Never throws.
+ * @param {{url: string, name: string, folder: string, run: import('../../machines/hosts/common.js').Run, on?: string, git?: string[]}} o
+ *   url: isGitUrl already; name: repoName(url); on: the machine, for the words; git: options before `clone` (the app's
+ *   no-prompt settings)
+ * @returns {Promise<{dir: string, files: string[]}|{error: string, exists?: boolean, dir?: string}>}
+ */
+export async function cloneHere({ url, name, folder, run, on = '', git = [] }) {
+  const dir = path.join(folder, name);
+  if (fs.existsSync(dir)) return { error: `${name} is already in ${folder}.`, exists: true, dir };
+  try { fs.mkdirSync(folder, { recursive: true }); } catch (e) { return { error: `Could not make ${folder}: ${e instanceof Error ? e.message : e}` }; }
+  /** @type {import('../../machines/hosts/common.js').RunResult} */
+  let r;
+  try { r = await run('git', [...git, 'clone', '--quiet', '--', url, dir], { timeoutMs: ROJO_PICKER_CLONE_TIMEOUT_MS }); } catch (e) {
+    return { error: `Could not run git${on ? ` on '${on}'` : ''}: ${e instanceof Error ? e.message : e}` };
+  }
+  if (r.code !== 0 || r.problem) {
+    const why = [r.problem, String(r.stderr ?? '').trim().split(/\r?\n/).slice(-3).join(' ')].filter(Boolean).join('; '); // not-a-rule: git's last lines
+    return { error: `The clone failed: ${why || `git exited with code ${r.code}`}` };
+  }
+  return { dir, files: await walk([dir], ROJO_PICKER_SCAN_DEPTH - 1, { max: ROJO_PICKER_SCAN_MAX, maxFolders: ROJO_PICKER_SCAN_MAX_FOLDERS, top: true }) };
+}
+
 /**
  * @param {object} o
  * @param {() => string|null} o.hub                          the hub's machine id
@@ -240,8 +298,13 @@ export function createPicker({ hub, host, projects, activity, run, dataDir, fold
     try {
       if (h.kind === 'local') {
         home = h.home;
-        const foundPaths = await walk(foldersOf(machine, h.os).map((f) => expand(f, home, h.os)), ROJO_PICKER_SCAN_DEPTH, { max: ROJO_PICKER_SCAN_MAX, maxFolders: ROJO_PICKER_SCAN_MAX_FOLDERS, top: true });
-        files = foundPaths.map((file) => ({ file, name: projectNameFromFile(file) }));
+        files = await findHere(foldersOf(machine, h.os), home, h.os);
+      } else if (h.kind === 'device') {
+        // Its app walks its own disk (devices/rojoHost.js), with this machine's folders.
+        const out = await h.call('rojo.picker.detect', { folders: [...foldersOf(machine, h.os)] }, { timeoutMs: ROJO_REMOTE_CALL_TIMEOUT_MS });
+        home = String(out?.home ?? '');
+        files = (Array.isArray(out?.files) ? out.files : []).filter((/** @type {*} */ f) => typeof f?.file === 'string')
+          .map((/** @type {*} */ f) => ({ file: f.file, name: typeof f.name === 'string' && f.name.trim() ? f.name.trim() : null }));
       } else {
         const out = await call(h, scripts.find([...foldersOf(machine, h.os)]));
         home = unb64(out.home);
@@ -289,6 +352,9 @@ export function createPicker({ hub, host, projects, activity, run, dataDir, fold
     if (h.kind === 'local') {
       if (!p.isAbsolute(dir)) return { error: `Not a full path on '${machine}'.` };
       dir = p.resolve(dir);
+    } else if (h.kind === 'device') {
+      // Its own style there (a drive-letter path on Windows); a typed trailing separator lists the same folder.
+      try { dir = checkHostPath(dir, h.os).replace(h.os === 'windows' ? /([^:\\/])[\\/]+$/ : /(.)\/+$/, '$1'); } catch { return { error: `Not a full path on '${machine}'.` }; }
     } else {
       // The window expands ~ with the home detect() answered.
       try { dir = checkRemotePath(dir).replace(/(.)\/+$/, '$1'); } catch { return { error: `Not a full path on '${machine}'.` }; }
@@ -307,14 +373,22 @@ export function createPicker({ hub, host, projects, activity, run, dataDir, fold
     let raw;
     let home = homeLocal ?? '';
     if (h.kind === 'local') {
-      if (ROJO_PICKER_HOME_ONLY && !atKnown && !inside(dir, h.home, h.os)) return refuse(h.home);
-      /** @type {fs.Dirent[]} */
-      let entries;
-      try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch (e) {
-        const code = /** @type {*} */ (e)?.code;
-        return { dir, parent: parentOf(dir, h.os), entries: [], missing: code === 'ENOENT' || code === 'ENOTDIR', home };
+      const out = await listHere(dir, { home: h.home, osName: h.os, anywhere: atKnown });
+      if ('outside' in out) return refuse(h.home);
+      if ('unreadable' in out) return { dir, parent: parentOf(dir, h.os), entries: [], missing: out.missing, home };
+      raw = out.entries;
+    } else if (h.kind === 'device') {
+      /** @type {*} */
+      let out;
+      try {
+        out = await h.call('rojo.picker.list', { dir, anywhere: !ROJO_PICKER_HOME_ONLY || atKnown }, { timeoutMs: ROJO_REMOTE_CALL_TIMEOUT_MS });
+      } catch (e) {
+        return { error: `Could not list ${dir} on '${machine}': ${e instanceof Error ? e.message : e}` };
       }
-      raw = entries.flatMap((e) => (e.isDirectory() ? [`d/${e.name}`] : e.isFile() && PROJECT_FILE_NAME.test(e.name) ? [`f/${e.name}`] : []));
+      home = typeof out?.home === 'string' && out.home ? out.home : home;
+      if (out?.outside) return refuse(home);
+      if (out?.unreadable) return { dir, parent: parentOf(dir, h.os), entries: [], missing: Boolean(out.missing), home };
+      raw = (Array.isArray(out?.entries) ? out.entries : []).map(String).filter((/** @type {string} */ l) => /^[df]\//.test(l));
     } else {
       /** @type {*} */
       let out;
@@ -347,26 +421,26 @@ export function createPicker({ hub, host, projects, activity, run, dataDir, fold
     if (!name) return { error: `Can't tell the repo's name from ${url}.` };
     const h = host(machine);
     if ('error' in h) return h;
-    if (!run) return { error: `The gateway has no process runner, so it cannot clone on '${machine}'.` };
+    // A machine paired by code clones with its app's own git; the hub and an SSH machine through this runner.
+    if (!run && h.kind !== 'device') return { error: `The gateway has no process runner, so it cannot clone on '${machine}'.` };
     /** @type {string} */
     let dir;
     /** @type {string[]} */
     let files;
     if (h.kind === 'local') {
-      const folder = expand(foldersOf(machine, h.os)[0], h.home, h.os);
-      dir = path.join(folder, name);
-      if (fs.existsSync(dir)) return { error: `${name} is already in ${folder}.`, exists: true, dir };
-      try { fs.mkdirSync(folder, { recursive: true }); } catch (e) { return { error: `Could not make ${folder}: ${e instanceof Error ? e.message : e}` }; }
-      /** @type {import('../../machines/hosts/common.js').RunResult} */
-      let r;
-      try { r = await run('git', ['clone', '--quiet', '--', url, dir], { timeoutMs: ROJO_PICKER_CLONE_TIMEOUT_MS }); } catch (e) {
-        return { error: `Could not run git on '${machine}': ${e instanceof Error ? e.message : e}` };
+      const out = await cloneHere({ url, name, folder: expand(foldersOf(machine, h.os)[0], h.home, h.os), run: /** @type {*} */ (run), on: machine });
+      if ('error' in out) return out;
+      ({ dir, files } = out);
+    } else if (h.kind === 'device') {
+      /** @type {*} */
+      let out;
+      try { out = await h.call('rojo.picker.clone', { url, folder: foldersOf(machine, h.os)[0] }, { timeoutMs: ROJO_PICKER_CLONE_TIMEOUT_MS }); } catch (e) {
+        return { error: `Could not clone on '${machine}': ${e instanceof Error ? e.message : e}` };
       }
-      if (r.code !== 0 || r.problem) {
-        const why = [r.problem, String(r.stderr ?? '').trim().split(/\r?\n/).slice(-3).join(' ')].filter(Boolean).join('; '); // not-a-rule: git's last lines
-        return { error: `The clone failed: ${why || `git exited with code ${r.code}`}` };
-      }
-      files = await walk([dir], ROJO_PICKER_SCAN_DEPTH - 1, { max: ROJO_PICKER_SCAN_MAX, maxFolders: ROJO_PICKER_SCAN_MAX_FOLDERS, top: true });
+      if (out?.exists) return { error: `${name} is already there.`, exists: true, dir: String(out.dir ?? '') };
+      if (out?.error) return { error: String(out.error) };
+      dir = String(out?.dir ?? '');
+      files = (Array.isArray(out?.files) ? out.files : []).map(String);
     } else {
       /** @type {*} */
       let out;

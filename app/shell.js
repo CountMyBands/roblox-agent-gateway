@@ -753,6 +753,8 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     if (!pc || !hostOs) throw new Error(`a paired device must be a Windows PC or a Mac (this is ${platform})`);
     device = await deps.startDevice({
       secrets, studioMcp: pc.transport, version, log: (/** @type {string} */ line) => log(`[device] ${line}`),
+      // Rojo projects the hub hosts here, with this app's own Rojo, their logs in this app's data folder (devices/rojoHost.js).
+      dataDir, run: deps.run,
       // On a Mac: screenshots and permissions for the hub (screen.capture, permissions.*: machine_screenshot).
       mac: macAccess,
       placeHost: deps.createPlaceHost({ machine: { id: os.hostname(), transport: pc.transport }, os: hostOs, remote: false, run: deps.run }),

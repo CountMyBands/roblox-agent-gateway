@@ -19,22 +19,27 @@
 // plain file.
 import { createDeviceClient } from './client.js';
 import { startAgentMcp, resolveAgentMcpPort } from './agentMcp.js';
+import { createRojoHost } from './rojoHost.js';
 import { errorText } from '../machines/backend.js';
 import { DEVICES_LISTEN_RETRY_MS } from '../constants/devices.js';
 
 /**
- * @param {Parameters<typeof createDeviceClient>[0] & {agentMcpPort?: number}} o
+ * @param {Parameters<typeof createDeviceClient>[0] & {agentMcpPort?: number, dataDir?: string, run?: import('../machines/hosts/common.js').Run}} o
  *   the device client's options (client.js), and agentMcpPort: a fixed port (tests and the demo pass 0); default
- *   resolveAgentMcpPort() with the hub's gateway port, following the hub when it says another
+ *   resolveAgentMcpPort() with the hub's gateway port, following the hub when it says another. dataDir: the app's
+ *   data folder: with it this machine hosts Rojo projects for the hub (rojoHost.js; its server logs in
+ *   <dataDir>/logs/rojo), cloning with run (the app's process runner)
  */
 export async function startDevice(o) {
   const log = o.log ?? (() => {});
+  const rojoHost = o.rojoHost ?? (o.dataDir ? createRojoHost({ dataDir: o.dataDir, run: o.run ?? null, log: (line) => log(`Rojo: ${line}`) }) : null);
   /** The hub's gateway port as it last said (null: not yet). @type {number|null} */
   let hubPort = null;
   /** Moves of the endpoint, one at a time. */
   let moving = Promise.resolve();
   const client = createDeviceClient({
     ...o,
+    rojoHost,
     onAgentPort: (port) => {
       o.onAgentPort?.(port);
       hubPort = port;

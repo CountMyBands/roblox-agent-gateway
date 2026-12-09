@@ -14,7 +14,8 @@
 // v3: each project has a host machine (RojoProject.hostMachineId, §5.5), and
 // is served only while rojo.mayHost lets that machine host. A project added
 // from this PC's disk is hosted on the hub (host null); one added on another
-// machine (addRemote) is served there, over its SSH link (remote.js): started,
+// machine (addRemote) is served there, over its SSH link (remote.js) or
+// through its app on a machine paired by code (deviceHost.js): started,
 // checked (every ROJO_REMOTE_CHECK_MS once running), adopted and stopped the
 // same way. Every process call goes through `processes` (this PC; adapters.js)
 // or the host's remote processes (tests: fakes.js).
@@ -24,7 +25,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { mayHost } from '../../core/rojoAccess.js';
 import { quoted } from '../../core/text.js';
-import { checkRemotePath } from './remote.js';
+import { checkRemotePath, hostPaths } from './remote.js';
 import {
   ROJO_ADOPT_ACROSS_RESTARTS, ROJO_ERROR_LOG_LINES, ROJO_IDLE_POLL_MS, ROJO_KILL_ONLY_REAL_ROJO, ROJO_LAST_OUTPUT_LINES, ROJO_LOGS_FOLDER, ROJO_MANAGER_PORT,
   ROJO_MAX_LOG_BYTES, ROJO_MAX_LOG_LINES, ROJO_POLL_MS, ROJO_PORTS_FIRST, ROJO_PROJECTS_FILE, ROJO_REMOTE_CHECK_MS, ROJO_REMOTE_COMMAND, ROJO_RESTART_CRASHED,
@@ -171,8 +172,10 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
   let loaded = false;
 
   const hostOf = (/** @type {Project} */ p) => p.host ?? router.hub();
-  /** Whether a project is served on another machine (over its SSH link). @param {Project} p */
+  /** Whether a project is served on another machine (over its SSH link, or through its app). @param {Project} p */
   const isRemote = (p) => Boolean(p.host) && p.host !== router.hub();
+  /** The path functions of a project's paths: this PC's, or its host's (a Mac's POSIX, a Windows PC's drive letters). @param {Project} p */
+  const pathsOf = (p) => (p.host ? hostPaths(p.projectPath) : path);
 
   /**
    * The processes a project's server runs among: this PC's, or its host's
@@ -232,11 +235,11 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
       used.add(port);
       const id = entry.id || stableId(projectPath);
       const fileOwnedName = host ? null : projectNameFromFile(projectPath);
-      const name = fileOwnedName || entry.name || (host ? path.posix.basename(projectPath).replace(PROJECT_FILE, '') : projectName(projectPath));
+      const name = fileOwnedName || entry.name || (host ? hostPaths(projectPath).basename(projectPath).replace(PROJECT_FILE, '') : projectName(projectPath));
       if (fileOwnedName && entry.name && fileOwnedName !== entry.name) renamed = true;
       projects.set(id, {
         id, name, projectPath,
-        folderPath: host ? path.posix.dirname(projectPath) : path.dirname(projectPath), port, host,
+        folderPath: host ? hostPaths(projectPath).dirname(projectPath) : path.dirname(projectPath), port, host,
         placeIds: Array.isArray(entry.placeIds) ? entry.placeIds.map(Number).filter((/** @type {number} */ n) => Number.isSafeInteger(n) && n > 0) : null,
         address: typeof entry.address === 'string' && entry.address ? entry.address : null,
         desiredRunning: entry.desiredRunning === true, pid: Number(entry.pid) || null,
@@ -493,7 +496,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     return {
       id: p.id,
       name: p.name,
-      label: `${path.basename(p.folderPath)}/${p.name}`,
+      label: `${pathsOf(p).basename(p.folderPath)}/${p.name}`,
       folderPath: p.folderPath,
       projectPath: p.projectPath,
       host: p.address ?? 'localhost', // what the plugin connects to: loopback, or the Tailscale/LAN address a sync over that link uses
@@ -533,8 +536,8 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     let matches = [...projects.values()].filter((p) => normalize(p.name) === wanted || normalize(publicProject(p).label) === wanted || normalize(p.projectPath) === wanted);
     // Else the project file's own name: 'game' for game.project.json.
     if (!matches.length) {
-      const stem = (/** @type {Project} */ p) => normalize(path.basename(p.projectPath).replace(PROJECT_FILE, ''));
-      matches = [...projects.values()].filter((p) => stem(p) === wanted || `${normalize(path.basename(path.dirname(p.projectPath)))}/${stem(p)}` === wanted);
+      const stem = (/** @type {Project} */ p) => normalize(pathsOf(p).basename(p.projectPath).replace(PROJECT_FILE, ''));
+      matches = [...projects.values()].filter((p) => stem(p) === wanted || `${normalize(pathsOf(p).basename(pathsOf(p).dirname(p.projectPath)))}/${stem(p)}` === wanted);
       // Else a looser spelling (case, spaces, hyphens and punctuation ignored:
       // 'Hollow-Game' for 'Hollow Game'), then the project's folder alone. Agents
       // guess repo-folder spellings; 50 test copies failed on this in one day (v2, 2026-12-04).
@@ -542,7 +545,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
       const want = loose(wanted);
       if (!matches.length && want) {
         matches = [...projects.values()].filter((p) => [p.name, publicProject(p).label, stem(p)].some((t) => loose(t) === want));
-        if (!matches.length) matches = [...projects.values()].filter((p) => loose(path.basename(p.folderPath)) === want);
+        if (!matches.length) matches = [...projects.values()].filter((p) => loose(pathsOf(p).basename(p.folderPath)) === want);
       }
     }
     if (matches.length === 1) return { project: matches[0] };
@@ -588,18 +591,23 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
   }
 
   /**
-   * Adds a project whose folder is on another machine (an SSH machine that
-   * may host, rojo.mayHost): its file is read there to name it, and its server
-   * runs there. The caller has checked the machine (index.js).
+   * Adds a project whose folder is on another machine (an SSH machine or one
+   * paired by code that may host, rojo.mayHost): its file is read there to name
+   * it, and its server runs there. The caller has checked the machine (index.js).
+   * Its path is in that machine's own style (a Windows PC's drive letters).
    * @param {string} machine @param {*} rawPath @param {{start?: boolean}} [o]
    * @returns {Promise<{project: ReturnType<typeof publicProject>, existing?: boolean, error?: undefined, refusal?: undefined}|{error: string, refusal?: import('../../rules/decision.js').Decision}>}
    */
   async function addRemote(machine, rawPath, { start = false } = {}) {
+    const procs = remote(machine);
+    if ('error' in procs) return { error: procs.error };
     /** @type {string} */
     let projectPath;
-    try { projectPath = checkRemotePath(rawPath); } catch (e) { return { error: `${e instanceof Error ? e.message : e}. Give the absolute path of a .project.json on '${machine}'.` }; }
+    try { projectPath = (procs.checkPath ?? checkRemotePath)(rawPath); } catch (e) { return { error: `${e instanceof Error ? e.message : e}. Give the absolute path of a .project.json on '${machine}'.` }; }
     if (!PROJECT_FILE.test(projectPath)) return { error: 'Choose a .project.json or .project.jsonc file.' };
-    const existing = [...projects.values()].find((p) => p.host === machine && p.projectPath === projectPath);
+    const hp = hostPaths(projectPath);
+    const fold = (/** @type {string} */ s) => (hp === path.win32 ? s.toLowerCase() : s);
+    const existing = [...projects.values()].find((p) => p.host === machine && fold(p.projectPath) === fold(projectPath));
     if (existing) {
       if (start) {
         const refused = setRunning(existing, true);
@@ -607,11 +615,9 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
       }
       return { project: publicProject(existing), existing: true };
     }
-    const fileName = path.posix.basename(projectPath).replace(PROJECT_FILE, '');
+    const fileName = hp.basename(projectPath).replace(PROJECT_FILE, '');
     const refusal = hostRefusal(/** @type {Project} */ ({ name: fileName, host: machine }));
     if (refusal) { const d = activity.decide(refusal); return { error: d.forAgent(), refusal: d }; }
-    const procs = remote(machine);
-    if ('error' in procs) return { error: procs.error };
     /** @type {string|null} */
     let text;
     try { text = await procs.read(projectPath); } catch (e) { return { error: `Could not read ${projectPath} on '${machine}': ${e instanceof Error ? e.message : e}` }; }
@@ -624,7 +630,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     const id = stableId(projectPath, { name, machine });
     /** @type {Project} */
     const project = {
-      id, name, projectPath, folderPath: path.posix.dirname(projectPath), port: nextPort(), host: machine, placeIds, address: null,
+      id, name, projectPath, folderPath: hp.dirname(projectPath), port: nextPort(), host: machine, placeIds, address: null,
       desiredRunning: false, pid: null, state: 'stopped', detail: null, server: null, startedAt: null, lastSyncedAt: null, failures: 0, retryAt: 0,
       logPath: path.join(logsDir, `${id}.log`),
     };
