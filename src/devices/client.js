@@ -8,9 +8,6 @@
 // (DEVICES_PROTOCOL_VERSION, host name, OS, app version) and then answers what
 // the hub asks (DEVICES_HUB_DRIVEN_ONLY):
 //   ping, info                  is it there; system info (DEVICES_SHARE_SYSTEM_INFO)
-// On a machine the hub reaches over SSH the hub asks only those and the Mac
-// ones below (its welcome says presence: DEVICES_LINK_SSH_PRESENCE_ONLY), and
-// agents' calls here are refused with a line that names the hub's address.
 //   mcp.open / mcp.close        start or stop this machine's StudioMCP (the same
 //                               stdio link the hub uses for its own machines:
 //                               backend.js studioMcpTransport) and pass its
@@ -41,8 +38,8 @@
 //                               never given one later, and a different one is
 //                               never taken: pair again
 //   tunnel.listen / tunnel.close / tunnel.connect
-//                               tunnels over the link (tunnels.js): what `ssh -R`
-//                               and `ssh -L` do for a machine reached over SSH.
+//                               tunnels over the link (tunnels.js): remote and
+//                               local port forwards.
 //                               Listen on, or connect to, this machine's loopback
 //                               (DEVICES_TUNNEL_ADDRESS) only, at the ports the hub
 //                               names; the bytes cross as tunnel-* messages
@@ -93,7 +90,7 @@ import { PinMismatch, normalPin, pinnedConnect } from '../tls/hubCert.js';
 import { firstFetch, hostPort, onLan, secureUrl, tlsFor } from './hubTls.js';
 import { hubBase, portOf, routeOrigin, routeRank, routesOf, validPort, withPort } from './routes.js';
 import {
-  DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_LINK_SSH_PRESENCE_ONLY_TEXT, DEVICES_CLIENT_BETTER_ROUTE_CHECK_MS, DEVICES_CLIENT_BETTER_ROUTE_PROBE_MS, DEVICES_CLIENT_CONNECT_TIMEOUT_MS, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_CLIENT_RECONNECT_MAX_MS, DEVICES_CLIENT_RECONNECT_MIN_MS,
+  DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_CLIENT_BETTER_ROUTE_CHECK_MS, DEVICES_CLIENT_BETTER_ROUTE_PROBE_MS, DEVICES_CLIENT_CONNECT_TIMEOUT_MS, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_CLIENT_RECONNECT_MAX_MS, DEVICES_CLIENT_RECONNECT_MIN_MS,
   DEVICES_CLIENT_REFUSED_PAUSE_MS, DEVICES_HEARTBEAT_MS, DEVICES_HELLO_TIMEOUT_MS, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_PIECES_ABANDONED_MS, DEVICES_LINK_TLS, DEVICES_MAX_MESSAGE_MB,
   DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS, DEVICES_PROTOCOL_VERSION, DEVICES_SHARE_SYSTEM_INFO,
 } from '../constants/devices.js';
@@ -297,10 +294,8 @@ export function createDeviceClient({
   /** @type {string|null} the hub certificate's pin this machine keeps (tls/hubCert.js), for encrypted LAN sync */
   let hubPin = null;
   const forwards = createRojoForwards({ pin: () => hubPin, log, ...(rojoForward.connect ? { connect: rojoForward.connect } : {}), ...(rojoForward.localPort ? { localPort: rojoForward.localPort } : {}) });
-  /** Tunnels over the link (tunnels.js): what ssh -R / -L did, on this machine's loopback only. */
+  /** Tunnels over the link (tunnels.js): port forwards on this machine's loopback only. */
   const tunnels = createAppTunnels({ log, ...(tunnelOptions.localPort ? { localPort: tunnelOptions.localPort } : {}) });
-  /** Whether the hub's welcome said this machine is reached over SSH, its app listed only (DEVICES_LINK_SSH_PRESENCE_ONLY). */
-  let presence = false;
   /** @type {Map<number, {resolve: (r: AgentReply) => void, reject: (e: Error) => void}>} agent calls waiting for the hub */
   const agentCalls = new Map();
   let nextAgentId = 1;
@@ -330,8 +325,6 @@ export function createDeviceClient({
    */
   function agent(req) {
     const send = sendNow;
-    // Agents on a machine the hub reaches over SSH use the hub's own address.
-    if (send && presence) return Promise.reject(Object.assign(new Error(fill(DEVICES_LINK_SSH_PRESENCE_ONLY_TEXT, { machine: state.machine ?? '' })), { name: 'LinkDown' }));
     if (!send || !hubTakesAgents) return Promise.reject(new LinkDown(downReason()));
     const id = nextAgentId++;
     return new Promise((resolve, reject) => {
@@ -450,7 +443,7 @@ export function createDeviceClient({
     'host.launch': (p) => host().launch(p.spec ?? {}, { background: p.background === true }),
     'host.stopStudio': async (p) => { await host().stopStudio(p.pid, { file: p.file ?? null }); return {}; },
     'host.scanSignIn': () => host().scanSignIn(),
-    // What the hub did over SSH before machines were reached only through their app (the user, 2026-12-09).
+    // The hub's view of this machine's Studios, asked through the app (MACHINES_APP_LINK_ONLY).
     'host.studioLogPlaces': () => need(host().studioLogPlaces, 'read Studio\'s logs')(),
     'host.playChildren': (p) => need(host().playChildren, 'list a Studio\'s play processes')(int(p.pid)),
     // Only the play processes of a Studio running here: never any other process the hub names.
@@ -480,9 +473,9 @@ export function createDeviceClient({
     'plugin.installChunk': (p) => takePiece(p, 'plugin'),
     // Encrypted LAN sync: the hub's whole list of ports to carry to its relay (rojoForward.js).
     'rojo.forwards': (p) => forwards.set(p.forwards),
-    // Tunnels: ssh -R / -L over the link, this machine's loopback only (tunnels.js).
+    // Tunnels: port forwards over the link, this machine's loopback only (tunnels.js).
     ...tunnels.methods,
-    // Rojo projects hosted here and the picker's disk (rojoHost.js): what the hub did over SSH, as checked methods.
+    // Rojo projects hosted here and the picker's disk (rojoHost.js), as checked methods.
     ...(rojoHost ? rojoHost.methods : {}),
     // The gateway's Studio plugin, written here; only the gateway's own plugin file names (checkPluginName).
     'plugin.install': (p) => {
@@ -643,7 +636,6 @@ export function createDeviceClient({
             tunnels.attach(send, () => ws.bufferedAmount);
             flushAppErrors();
             hubTakesAgents = m.agents === true;
-            presence = m.presence === true;
             const beat = Number(m.heartbeatMs) || DEVICES_HEARTBEAT_MS;
             watchdog = setInterval(() => { if (now() - lastHeard > beat * missed) { log('the hub stopped answering'); ws.terminate(); } }, beat);
             watchdog.unref?.();
@@ -724,7 +716,7 @@ export function createDeviceClient({
         if (watchdog) clearInterval(watchdog);
         if (better) clearInterval(better);
         if (sendNow === send) {
-          sendNow = null; hubTakesAgents = false; presence = false; failAgentCalls(switched ? 'it is moving to a better route' : 'it closed during the call');
+          sendNow = null; hubTakesAgents = false; failAgentCalls(switched ? 'it is moving to a better route' : 'it closed during the call');
           // Every tunnel listener and connection goes with the link.
           tunnels.detach();
         }

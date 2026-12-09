@@ -147,7 +147,7 @@ test('a project on a machine paired by code: read, started, checked and stopped 
   }
 });
 
-test("a Studio on the hub reaches a project served there through the app link's L tunnel (as ssh -L), never another machine", async () => {
+test("a Studio on the hub reaches a project served there through the app link's L tunnel, never another machine", async () => {
   // Rojo on the app's machine: a server on loopback the app's end of the tunnel is pointed at (the hub's end listens at
   // the project's port on this same machine in the test).
   const rojoThere = http.createServer((req, res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ projectName: 'Hollow Game', path: req.url })); });
@@ -166,9 +166,9 @@ test("a Studio on the hub reaches a project served there through the app link's 
     hubProject.port = await freePort();
     projectPort = hubProject.port;
     const p = { id: added.id, port: hubProject.port };
-    assert.deepEqual(w.rojo.links.choose(hubProject, 'laptop', 'win'), { link: 'sshTunnel' }, 'to the hub: the tunnel over the app link');
+    assert.deepEqual(w.rojo.links.choose(hubProject, 'laptop', 'win'), { link: 'appTunnel' }, 'to the hub: the tunnel over the app link');
     assert.ok(w.rojo.links.choose(hubProject, 'laptop', 'elsewhere').refusal, 'never to a third machine');
-    await w.rojo.links.reconcile([{ project: p.id, holder: { machine: 'win', link: 'sshTunnel', studioId: 'win:harbor' } }]);
+    await w.rojo.links.reconcile([{ project: p.id, holder: { machine: 'win', link: 'appTunnel', studioId: 'win:harbor' } }]);
     const tunnel = w.rojo.links.list().find((t) => t.machine === 'laptop');
     assert.ok(tunnel, JSON.stringify(w.rojo.links.list()));
     await waitFor(() => w.rojo.links.tunnelState('win', p.port)?.state === 'up', 5000, 'the L tunnel over the app link');

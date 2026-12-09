@@ -3,7 +3,7 @@
 // cannot do: list the Studio processes, check a place file exists, launch
 // Studio on a place, end a Studio process, write a place file there and read
 // Studio's sign-in log lines and capture files. One adapter per kind of
-// machine (Windows or Mac, local or over SSH), all with the same PlaceHost
+// machine (Windows or Mac, this PC or through its app), all with the same PlaceHost
 // interface, so open_place, test copies, close_studio and the sign-in watch
 // never care which.
 //
@@ -11,9 +11,10 @@
 // processes only through an injected runner, `run` (hosts/run.js is the real
 // one): without one, every method throws NotYetPorted, so nothing that forgot
 // to wire a runner (tests above all) can reach a real machine. Tests use the
-// in-memory fake in placeHostFake.js or a fake runner. Nothing an agent typed
-// may ever reach a shell as code: ids are integers and paths travel as base64
-// (PowerShell) or single-quoted literals (sh), as in v2. The gateway shares
+// in-memory fake in placeHostFake.js or a fake runner. A machine paired by
+// code gets its host from its app instead (machines/deviceLink.js placeHost()).
+// Nothing an agent typed may ever reach a shell as code: ids are integers and
+// paths travel as base64 (PowerShell) or single-quoted literals (sh), as in v2. The gateway shares
 // one short-lived Studio process list per machine across all its hosts
 // (createProcessListCache, STUDIO_PROCESS_LIST_CACHE_MS).
 // v2: lib/place-hosts.js (createPlaceHost, backendOs, isTestCopyFile).
@@ -123,7 +124,7 @@ export const isPlaceFile = (file) => STUDIO_LAUNCH_PLACE_FILE_RULES.some((ext) =
 /**
  * The OS a machine runs: the machines.os rule, else what it said when it was
  * added (a machine paired by code), else (auto) this PC's for a local
- * machine, else what its remote Studio MCP command gives away.
+ * machine; a remote machine that never said is unknown (null).
  * @param {Machine} machine @param {Registry} rules @param {boolean} remote
  * @returns {'windows'|'mac'|null}
  */
@@ -131,11 +132,8 @@ export function osOf(machine, rules, remote) {
   const set = rules.get('machines.os', { machine: machine.id });
   if (set === 'windows' || set === 'mac') return set;
   if (machine.os === 'windows' || machine.os === 'mac') return machine.os; // what it said when it was added (machines/pairing.js)
-  if (!remote) return process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'mac' : null;
-  const command = String(machine.transport?.args?.at(-1) ?? '');
-  if (/\.app\/|\/Applications\//.test(command)) return 'mac';
-  if (/mcp\.bat|%LOCALAPPDATA%|\\Roblox/i.test(command)) return 'windows';
-  return null;
+  if (remote) return null;
+  return process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'mac' : null;
 }
 
 // ------------------------------------------------------------ the real adapters
@@ -145,9 +143,9 @@ const V2 = {
   windows: {
     listStudioProcesses: 'lib/place-hosts.js:411 (PS_LIST :126-130, parseWindowsProcesses :136-147, placeFromCommandLine :82-97)',
     fileExists: 'lib/place-hosts.js:413 (psFileExists :149-150)',
-    launch: 'lib/place-hosts.js:414-442 (local: WMI Win32_Process Create :426-432, detached spawn :435-441; remote: psInteractiveLaunch scheduled task :157-176)',
+    launch: 'lib/place-hosts.js:414-442 (local: WMI Win32_Process Create :426-432, detached spawn :435-441)',
     stopStudio: 'lib/place-hosts.js:399-410 (Stop-Process -Force, then delete a test copy and its .lock)',
-    writePlace: 'lib/place-hosts.js:392-396 (local writeLocalPlace :299-305; remote psPlaceWrite :327-336 fed base64Lines :264-269 through execWithInput :216-255)',
+    writePlace: 'lib/place-hosts.js:392-396 (local writeLocalPlace :299-305)',
     scanSignIn: 'lib/place-hosts.js:412 (psSignInScan :279-284)',
     readCapture: 'lib/place-hosts.js:388-391 (psCaptureRead :318-323)',
   },
@@ -156,9 +154,9 @@ const V2 = {
     fileExists: 'lib/place-hosts.js:474',
     launch: 'lib/place-hosts.js:475-479 (macLaunchScript :112-116 open -g [-n -a <bundle> --args -task EditFile -localPlaceFile]; macStudioBinary :100-104)',
     stopStudio: 'lib/place-hosts.js:465-471 (SIGTERM, 12 x 0.25 s, then SIGKILL; delete a test copy and its .lock)',
-    writePlace: 'lib/place-hosts.js:455-461 (local writeLocalPlace :299-305; remote cat > .part over ssh stdin, purge files older than 3 days)',
+    writePlace: 'lib/place-hosts.js:455-461 (local writeLocalPlace :299-305)',
     scanSignIn: 'lib/place-hosts.js:473 (macSignInScan :277-278)',
-    readCapture: 'lib/place-hosts.js:451-454 (cat over ssh)',
+    readCapture: 'lib/place-hosts.js:451-454',
   },
 };
 
@@ -173,10 +171,10 @@ export function createPlaceHost({ machine, os, remote, run, env, home, files }) 
   if (run) {
     const local = { ...(home ? { home } : {}), ...(files ? { files } : {}) };
     return os === 'windows'
-      ? createWindowsHost({ machine, remote, run, ...(env ? { env } : {}), ...local })
-      : createMacHost({ machine, remote, run, ...local });
+      ? createWindowsHost({ machine, run, ...(env ? { env } : {}), ...local })
+      : createMacHost({ machine, run, ...local });
   }
-  const where = `${os} ${remote ? 'over SSH' : 'local'} place host for '${machine.id}'`;
+  const where = `${os} ${remote ? 'remote' : 'local'} place host for '${machine.id}'`;
   const stub = (/** @type {keyof typeof V2.windows} */ name) => async () => { throw new NotYetPorted(`${where}: ${name}`, V2[os][name]); };
   return {
     os, remote,
@@ -207,7 +205,7 @@ export function realPlaceHosts({ rules, run, ...rest }) {
 }
 
 /**
- * STUDIO_CLOSE_MATCH_BY_LOG: processes that show neither a place nor a window title (a Windows PC over SSH, a place
+ * STUDIO_CLOSE_MATCH_BY_LOG: processes that show neither a place nor a window title (a Studio started without a window, a place
  * opened from the Start Page) get the place their own Studio log last opened (placeFrom: 'log'). The rest, and hosts
  * that can't read logs, are left as they are; a failed read is answered in logProblem so the caller can say why.
  * @param {PlaceHost} host @param {PlaceProcess[]} procs

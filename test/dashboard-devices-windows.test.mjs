@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { openBrowser, chromePath } from './browser.mjs';
 import { startDashboardServer } from './dashboard-server.mjs';
-import { MOCK, startGateway, tmpDir } from './helpers.mjs';
+import { MOCK, appMachine, startGateway, tmpDir } from './helpers.mjs';
 import { parseMacProcesses } from '../src/machines/hosts/mac.js';
 
 const NO_CHROME = chromePath() ? false : 'Chrome is not installed (set RAG_TEST_CHROME)';
@@ -78,7 +78,7 @@ before(async () => {
   };
   gw = await startGateway([
     { id: 'win', label: 'Windows PC (local)', enabled: true, transport: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'win', MOCK_STUDIOS: '[{"id":"jb","name":"Jungle Base (placeId: 100000000000002)"}]', MOCK_PLACES: JSON.stringify({ jb: { placeId: 100000000000002, universeId: 10000000013, creatorId: 900000001, creatorType: 'Group', name: 'Jungle Base', isEdit: true } }) } } },
-    { id: 'agent', label: "Alex's MacBook (SSH)", enabled: true, transport: { kind: 'ssh', command: process.execPath, args: [MOCK, 'mac.tail1234.ts.net'], env: { MOCK_NAME: 'agent', MOCK_STUDIOS: JSON.stringify(macStudios), MOCK_PLACES: JSON.stringify(macPlaces) } } },
+    appMachine('agent', { MOCK_STUDIOS: JSON.stringify(macStudios), MOCK_PLACES: JSON.stringify(macPlaces) }, { label: "Alex's MacBook", placeHost: macHost }),
   ], {
     dataDir, mode: 'full',
     values: [{ rule: 'playtests.allowed', scope: 'machine', target: 'agent', value: true }, { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 4 }],

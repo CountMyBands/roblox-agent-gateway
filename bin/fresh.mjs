@@ -6,8 +6,8 @@
 // machines or history. This PC's Studio MCP server is the mock
 // (test/mock-studio-backend.mjs) with no Studio open, unless --studio.
 // Nothing reaches a real machine, Studio, Roblox, Rojo or the network, the
-// same fakes as bin/demo.mjs (Add a machine > SSH answers from a fake ssh:
-// see demo.mjs). For the onboarding audit and first-run screens.
+// same fakes as bin/demo.mjs (Add a machine shows a code for an app to join
+// with; no app joins here). For the onboarding audit and first-run screens.
 //
 //   node bin/fresh.mjs [--port <n>] [--studio] [--url-file <file.json>]
 //
@@ -51,16 +51,6 @@ const gw = await createGateway({
   deps: testDeps({
     devices: { run: async () => ({ code: 1, stdout: '', stderr: 'no tailscale here' }) },
     placeHost: (/** @type {string} */ m) => (m === machines[0].id ? host : null),
-    // Add a machine > SSH: the same fake ssh as the demo (an address with "pc" or "win" is a Windows PC, else a Mac).
-    addMachines: {
-      start: () => {},
-      run: async (/** @type {string} */ _command, /** @type {string[]} */ a) => {
-        const target = String(a.at(-2) ?? '');
-        if (/far/i.test(target)) return { code: 255, stdout: '', stderr: `ssh: connect to host ${target} port 22: Connection timed out` };
-        if (/pc|win/i.test(target)) return String(a.at(-1)).startsWith('uname') ? { code: 1, stdout: '', stderr: "'uname' is not recognized" } : { code: 0, stdout: 'GATEWAY_JSON:{"os":"windows","studio":true}\n', stderr: '' };
-        return { code: 0, stdout: 'Darwin\nGATEWAY_JSON:{"studio":true}\n', stderr: '' };
-      },
-    },
     features: { rojo: { pickerHome: path.join(dataDir, 'home'), reveal: async () => {} } },
   }),
 });

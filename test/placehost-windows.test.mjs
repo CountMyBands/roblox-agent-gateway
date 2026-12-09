@@ -1,19 +1,18 @@
-// The real Windows place host (src/machines/hosts/windows.js), local and over
-// ssh, against a fake runner: every command and PowerShell script must be
-// exactly what v2's lib/place-hosts.js ran. Nothing here starts a process.
+// The real Windows place host (src/machines/hosts/windows.js), on this PC,
+// against a fake runner: every command and PowerShell script must be exactly
+// what v2's lib/place-hosts.js ran locally. Nothing here starts a process.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  createWindowsHost, psInteractiveLaunch, parseLogPlaces, parseWindowsProcesses, psPlaceWrite, psStudioLogPlaces, eitherPattern,
-  parseWindowsPlayChildren, psAssistantSettingsWrite, psProcessTree, psStopAll, psStudioAccount,
+  createWindowsHost, parseLogPlaces, parseWindowsProcesses, psStudioLogPlaces, eitherPattern,
+  parseWindowsPlayChildren, psProcessTree, psStopAll,
 } from '../src/machines/hosts/windows.js';
 import { processesShown, withLogPlaces } from '../src/machines/placeHost.js';
 import { STUDIO_HOST_LOG_OPEN_PLACE_PATTERN, STUDIO_HOST_LOG_PROCESS_SLACK_SECONDS } from '../src/constants/launches.js';
-import { base64Lines, protocolLaunch } from '../src/machines/hosts/common.js';
+import { protocolLaunch } from '../src/machines/hosts/common.js';
 import { createFakeRunner } from '../src/machines/hosts/fakeRun.js';
 import { parseSignInScan } from '../src/features/signIn/scan.js';
 
@@ -138,67 +137,18 @@ const V2 = {
       "script": "$ErrorActionPreference='SilentlyContinue'\n$d=Join-Path $env:LOCALAPPDATA 'Roblox\\logs'\nGet-ChildItem -LiteralPath $d -File|?{$_.Name -match '_Studio_[A-Za-z0-9]+_last\\.log$'}|Sort-Object LastWriteTime -Descending|Select-Object -First 8|%{\n'LOG '+$_.Name\nSelect-String -LiteralPath $_.FullName -Pattern 'StudioKeyEvents\\] (show login dialog \\[start\\]|login \\[end\\]\\[success\\])'|Select-Object -Last 6|%{$l=$_.Line;$l.Substring(0,[Math]::Min(200,$l.Length))}}\n'GATEWAY_JSON:true'"
     }
   ],
-  "winSsh.list": [
-    {
-      "command": "C:\\Windows\\System32\\OpenSSH\\ssh.exe",
-      "args": [
-        "-T",
-        "igloo",
-        "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand <script>"
-      ],
-      "script": "$ErrorActionPreference='SilentlyContinue'\n$t=@{};foreach($p in (Get-Process RobloxStudioBeta)){$t[$p.Id]=$p.MainWindowTitle}\n$n=Get-Date\n$r=@(Get-CimInstance Win32_Process -Filter \"Name='RobloxStudioBeta.exe'\"|%{@{pid=[int]$_.ProcessId;session=[int]$_.SessionId;age=[int]($n-$_.CreationDate).TotalSeconds;commandLine=$_.CommandLine;title=$t[[int]$_.ProcessId]}})\n'GATEWAY_JSON:'+(ConvertTo-Json -Compress -InputObject $r)"
-    }
-  ],
-  "winSsh.launch": [
-    {
-      "command": "C:\\Windows\\System32\\OpenSSH\\ssh.exe",
-      "args": [
-        "-T",
-        "igloo",
-        "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand <script>"
-      ],
-      "script": "$ErrorActionPreference='Stop'\n$c=(Get-ItemProperty 'HKCU:\\Software\\Classes\\roblox-studio\\shell\\open\\command' -ErrorAction SilentlyContinue).'(default)'\n$e=if($c -match '^\"([^\"]+)\"'){$Matches[1]}else{''}\nif(-not $e -or -not (Test-Path -LiteralPath $e)){'GATEWAY_JSON:{\"error\":\"Roblox Studio is not installed for this user (no roblox-studio: protocol handler).\"}';exit}\nif(-not (Get-Process explorer -ErrorAction SilentlyContinue|?{$_.SessionId -gt 0})){'GATEWAY_JSON:{\"error\":\"Nobody is logged in to this PC''s desktop, so a Studio window would have nowhere to appear.\"}';exit}\n$n='StudioMCPGateway-Open-'+[guid]::NewGuid().ToString('N')\n$a=New-ScheduledTaskAction -Execute $e -Argument ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('cm9ibG94LXN0dWRpbzoxK2xhdW5jaG1vZGU6ZWRpdCt0YXNrOkVkaXRQbGFjZStwbGFjZUlkOjU=')))\n$u=New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive\n$s=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)\nRegister-ScheduledTask -TaskName $n -Action $a -Principal $u -Settings $s -Force|Out-Null\ntry{Start-ScheduledTask -TaskName $n;Start-Sleep -Seconds 5}finally{Unregister-ScheduledTask -TaskName $n -Confirm:$false}\n'GATEWAY_JSON:{\"ok\":true}'"
-    }
-  ],
-  "winSsh.write": [
-    {
-      "command": "C:\\Windows\\System32\\OpenSSH\\ssh.exe",
-      "args": [
-        "-T",
-        "igloo",
-        "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand <script>"
-      ],
-      "script": "$ErrorActionPreference='Stop'\n$ProgressPreference='SilentlyContinue'\n$d=Join-Path $env:LOCALAPPDATA 'RAG\\places'\nNew-Item -ItemType Directory -Force -Path $d|Out-Null\nGet-ChildItem -LiteralPath $d -File -ErrorAction SilentlyContinue|?{$_.LastWriteTime -lt (Get-Date).AddDays(-3)}|Remove-Item -Force -ErrorAction SilentlyContinue\n$p=Join-Path $d ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('aGFyYm9yLTIwMjYxMjA0LTEyMDAwMC5yYnhs')))\n$f=[IO.File]::Create($p+'.part')\ntry{foreach($l in $input){if($l){$b=[Convert]::FromBase64String($l);$f.Write($b,0,$b.Length)}}}finally{$f.Close()}\nMove-Item -Force -LiteralPath ($p+'.part') -Destination $p\n'GATEWAY_JSON:'+(ConvertTo-Json -Compress -InputObject @{path=$p;size=(Get-Item -LiteralPath $p).Length})",
-      "input": "YWJjZGVm\n"
-    }
-  ],
-  "winSsh.capture": [
-    {
-      "command": "C:\\Windows\\System32\\OpenSSH\\ssh.exe",
-      "args": [
-        "-T",
-        "igloo",
-        "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand <script>"
-      ],
-      "script": "$ErrorActionPreference='Stop'\n$p=Join-Path (Join-Path $env:LOCALAPPDATA 'Roblox\\tmp-capture-storage') ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('bWNwXHUtMVx3b2ItMS5tcDQ=')))\n$b=[IO.File]::ReadAllBytes($p)\n$s=[Console]::OpenStandardOutput()\n$s.Write($b,0,$b.Length)\n$s.Flush()"
-    }
-  ]
 };
 
-const SSH = 'C:\\Windows\\System32\\OpenSSH\\ssh.exe';
-const local = { id: 'win', transport: { kind: /** @type {const} */ ('local'), command: 'C:\\x\\StudioMCP.exe', args: [] } };
-const igloo = { id: 'igloo', transport: { kind: /** @type {const} */ ('ssh'), command: SSH, args: ['-T', 'igloo', '%LOCALAPPDATA%\\Roblox\\mcp.bat'] } };
-
-/** A host over a fake runner. @param {*} answers @param {{remote?: boolean, env?: *, home?: string}} [o] */
-function host(answers, { remote = false, env = { LOCALAPPDATA: 'C:\\nowhere' }, home } = {}) {
+/** A host over a fake runner. @param {*} answers @param {{env?: *, home?: string}} [o] */
+function host(answers, { env = { LOCALAPPDATA: 'C:\\nowhere' }, home } = {}) {
   const fake = createFakeRunner(answers);
-  return { fake, host: createWindowsHost({ machine: remote ? igloo : local, remote, run: fake.run, env, ...(home ? { home } : {}) }) };
+  return { fake, host: createWindowsHost({ run: fake.run, env, ...(home ? { home } : {}) }) };
 }
 
 /** The call, with its encoded script swapped for "<script>" as in V2. @param {import('../src/machines/hosts/fakeRun.js').FakeCall} call */
 function shape(call) {
-  const args = call.args.map((a, i, all) => (all[i - 1] === '-EncodedCommand' ? '<script>' : a.replace(/-EncodedCommand \S+$/, '-EncodedCommand <script>')));
-  return { command: call.command, args, ...(call.script !== null && /-EncodedCommand/.test(call.args.join(' ')) ? { script: call.script } : {}) };
+  const args = call.args.map((a, i, all) => (all[i - 1] === '-EncodedCommand' ? '<script>' : a));
+  return { command: call.command, args, ...(call.args.includes('-EncodedCommand') ? { script: call.script } : {}) };
 }
 
 /** @param {*} fake @param {string} key */
@@ -215,7 +165,7 @@ const ROWS = [
   { pid: 39340, session: 1, age: 3, title: null, commandLine: 'C:\\Users\\me\\AppData\\Local\\Roblox\\Versions\\v\\RobloxStudioBeta.exe C:\\Users\\me\\AppData\\Local\\Temp\\close-test.rbxlx' },
 ];
 
-test('Windows: the process list runs v2\'s PowerShell, locally and over ssh, and parses real Studio command lines', async () => {
+test('Windows: the process list runs v2\'s PowerShell and parses real Studio command lines', async () => {
   const a = host([`noise\r\nGATEWAY_JSON:${JSON.stringify(ROWS)}\r\n`]);
   const procs = await a.host.listStudioProcesses();
   assertV2(a.fake, 'winLocal.list');
@@ -230,18 +180,17 @@ test('Windows: the process list runs v2\'s PowerShell, locally and over ssh, and
   assert.equal(procs[1].title, null);
   assert.equal(a.fake.calls[0].options.timeoutMs, undefined, 'the runner\'s own time limit (STUDIO_HOST_RUN_TIMEOUT_MS) applies');
 
-  const b = host(['GATEWAY_JSON:[]'], { remote: true });
+  const b = host(['GATEWAY_JSON:[]']);
   assert.deepEqual(await b.host.listStudioProcesses(), []);
-  assertV2(b.fake, 'winSsh.list');
   // Windows PowerShell collapses a one-element array to an object.
   assert.equal(parseWindowsProcesses(`GATEWAY_JSON:${JSON.stringify(ROWS[0])}`).length, 1);
   assert.throws(() => parseWindowsProcesses('Access denied'), /no result/);
 });
 
-test("STUDIO_CLOSE_MATCH_BY_LOG: each Studio's own log names its place (Kim's PC over SSH shows no titles and empty command lines)", async () => {
+test("STUDIO_CLOSE_MATCH_BY_LOG: each Studio's own log names its place (a PC that shows no titles and empty command lines)", async () => {
   // What Kim's PC answered on 2026-12-06 (read-only): two Studios opened from the Start Page.
   const answer = [{ pid: 18420, log: '0.749.0.7491426_20261204T115110Z_Studio_3165C_last.log', place: '100000000000001' }, { pid: 40212, log: '0.749.0.7491426_20261204T234419Z_Studio_E613E_last.log', place: '100000000000002' }, { pid: 9, log: null, place: null }, { pid: 10, log: 'x', place: 'C:/Users/me/Documents/Games/Ragdoll Physics.rbxlx' }];
-  const a = host([`GATEWAY_JSON:${JSON.stringify(answer)}`], { remote: true });
+  const a = host([`GATEWAY_JSON:${JSON.stringify(answer)}`]);
   const logs = await a.host.studioLogPlaces();
   assert.deepEqual(logs, [
     { pid: 18420, log: '0.749.0.7491426_20261204T115110Z_Studio_3165C_last.log', placeId: 100000000000001, file: null },
@@ -249,7 +198,7 @@ test("STUDIO_CLOSE_MATCH_BY_LOG: each Studio's own log names its place (Kim's PC
     { pid: 9, log: null, placeId: null, file: null },
     { pid: 10, log: 'x', placeId: null, file: 'C:/Users/me/Documents/Games/Ragdoll Physics.rbxlx' },
   ]);
-  assert.match(a.fake.calls[0].args.join(' '), /ssh|-T/, 'over ssh');
+  assert.equal(a.fake.calls[0].command, 'powershell.exe');
   const script = psStudioLogPlaces();
   assert.equal(a.fake.calls[0].script, script);
   assert.ok(script.includes(STUDIO_HOST_LOG_OPEN_PLACE_PATTERN), "Studio's own open-place line");
@@ -273,8 +222,8 @@ test("STUDIO_CLOSE_MATCH_BY_LOG: each Studio's own log names its place (Kim's PC
   assert.equal((await withLogPlaces(fakeHost, [procs[2]])).procs[0], procs[2]);
   assert.equal(asked, 1, 'no log read when every process already shows its place');
   assert.deepEqual(await withLogPlaces(/** @type {*} */ ({}), procs), { procs, logProblem: null }, 'a host that cannot read logs (the Mac) is left as it was');
-  const failing = await withLogPlaces(/** @type {*} */ ({ studioLogPlaces: async () => { throw new Error('ssh: timed out'); } }), procs);
-  assert.equal(failing.logProblem, 'its Studio logs could not be read (ssh: timed out)');
+  const failing = await withLogPlaces(/** @type {*} */ ({ studioLogPlaces: async () => { throw new Error('timed out after 60s'); } }), procs);
+  assert.equal(failing.logProblem, 'its Studio logs could not be read (timed out after 60s)');
 });
 
 test('Windows: fileExists sends the path as base64, never as code', async () => {
@@ -302,15 +251,6 @@ test('Windows local launch: WMI Win32_Process Create, then a detached start when
 
   const missing = host(['GATEWAY_JSON:{"exe":""}']);
   await assert.rejects(missing.host.launch({ placeId: 5 }, { background: true }), /Roblox Studio is not installed for this user \(no roblox-studio: protocol handler\)\./);
-});
-
-test('Windows over ssh: a launch is a one-shot Interactive scheduled task in the desktop session', async () => {
-  const a = host(['GATEWAY_JSON:{"ok":true}'], { remote: true });
-  assert.deepEqual(await a.host.launch({ placeId: 5 }, { background: true }), { pid: null });
-  assertV2(a.fake, 'winSsh.launch');
-  const nobody = host([`GATEWAY_JSON:${JSON.stringify({ error: "Nobody is logged in to this PC's desktop, so a Studio window would have nowhere to appear." })}`], { remote: true });
-  await assert.rejects(nobody.host.launch({ file: 'C:\\Games\\A.rbxl' }, { background: true }), /Nobody is logged in/);
-  assert.match(String(nobody.fake.calls[0].script), /New-ScheduledTaskAction -Execute \$e -Argument \(\[Text\.Encoding\]::UTF8\.GetString\(\[Convert\]::FromBase64String\('IkM6XEdhbWVzXEEucmJ4bCI='\)\)\)/, 'the quoted file, as base64');
 });
 
 test('Windows: nothing an agent typed reaches PowerShell as code', async () => {
@@ -370,10 +310,10 @@ test('Windows: playChildren walks ParentProcessId to every Studio the copy start
   assert.deepEqual(parseWindowsPlayChildren(treeAnswer(TREE), 700), []);
   // Windows PowerShell collapses a one-element array to an object.
   assert.deepEqual(parseWindowsPlayChildren(treeAnswer(TREE[0]), 4), []);
-  const a = host([treeAnswer(TREE)], { remote: true });
+  const a = host([treeAnswer(TREE)]);
   assert.deepEqual(await a.host.playChildren(500), [620, 630, 610]);
   assert.match(String(a.fake.calls[0].script), /Get-CimInstance Win32_Process/);
-  assert.equal(a.fake.calls[0].command, SSH, 'over ssh on a remote PC');
+  assert.equal(a.fake.calls[0].command, 'powershell.exe');
   assert.match(psProcessTree(), /ParentProcessId/);
   assert.match(psProcessTree(), /RobloxStudioBeta\.exe/);
 });
@@ -386,7 +326,7 @@ test('Windows: stopProcesses forces every pid and waits until all are gone; stop
   const none = host([]);
   await none.host.stopProcesses([]);
   assert.equal(none.fake.calls.length, 0);
-  const a = host([treeAnswer(TREE), 'GATEWAY_JSON:{"ok":true}', 'GATEWAY_JSON:{"ok":true}'], { remote: true });
+  const a = host([treeAnswer(TREE), 'GATEWAY_JSON:{"ok":true}', 'GATEWAY_JSON:{"ok":true}']);
   await a.host.stopStudio(500);
   const scripts = a.fake.calls.map((/** @type {*} */ c) => String(c.script));
   assert.match(scripts[0], /ParentProcessId/);
@@ -394,32 +334,29 @@ test('Windows: stopProcesses forces every pid and waits until all are gone; stop
   assert.match(scripts[2], /Stop-Process -Id 500 -Force/, 'then the copy');
 });
 
-test('Windows over ssh: the Studio account and its MCP settings are read and written there (per-account MCP switch, 64a004e)', async () => {
-  const settings = '{"mcp-server":{"enabled":false},"naïve":"ü"}';
-  const read = host([
-    'GATEWAY_JSON:{"userId":"user profile ID: 1234567","log":"0.749.0_20261207T100000Z_Studio_abc_last.log","settings64":null}',
-    `GATEWAY_JSON:{"settings64":"${Buffer.from(settings, 'utf8').toString('base64')}"}`,
-  ], { remote: true });
-  assert.deepEqual(await read.host.readStudioAccount(), { userId: '1234567', log: '0.749.0_20261207T100000Z_Studio_abc_last.log', settings });
-  assert.match(String(read.fake.calls[0].script), /\[IO\.File\]::Open\(\$f\.FullName,'Open','Read','ReadWrite,Delete'\)/, 'the log is read shared: Studio holds it open');
-  assert.match(String(read.fake.calls[1].script), /1234567\.json/);
-  const nobody = host(['GATEWAY_JSON:{"userId":null,"log":null,"settings64":null}'], { remote: true });
-  assert.deepEqual(await nobody.host.readStudioAccount(), { userId: null, log: null, settings: null });
-  assert.equal(nobody.fake.calls.length, 1);
-  await assert.rejects(host(['oops'], { remote: true }).host.readStudioAccount(), /no result in output: oops/);
-  await assert.rejects(host(['GATEWAY_JSON:true'], { remote: true }).host.readStudioAccount(), /the account check did not finish/);
+test("Windows on this PC: the Studio account and its MCP settings are this PC's files (per-account MCP switch, 64a004e)", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'placehost-win-account-'));
+  try {
+    const a = host([], { env: { LOCALAPPDATA: dir } });
+    assert.deepEqual(await a.host.readStudioAccount(), { userId: null, log: null, settings: null }, 'no logs yet');
+    const log = '0.749.0_20261207T100000Z_Studio_abc_last.log';
+    fs.mkdirSync(path.join(dir, 'Roblox', 'logs'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'Roblox', 'logs', log), 'Info user profile ID: 1234567\n');
+    const settings = '{"mcp-server":{"enabled":false},"naïve":"ü"}';
+    const folder = path.join(dir, 'Roblox', 'AssistantSettings');
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, '1234567.json'), settings, 'utf8');
+    assert.deepEqual(await a.host.readStudioAccount(), { userId: '1234567', log, settings });
 
-  const write = host(['GATEWAY_JSON:true'], { remote: true });
-  await write.host.writeAssistantSettings('1234567', settings);
-  const call = write.fake.calls[0];
-  assert.equal(Buffer.from(String(call.input).trim(), 'base64').toString('utf8'), settings, 'the file goes as base64 lines on stdin, never on the command line');
-  assert.doesNotMatch(call.args.join(' '), /mcp-server/);
-  const script = psAssistantSettingsWrite('1234567');
-  assert.match(script, /foreach\(\$l in \$input\)/);
-  assert.match(script, /Copy-Item -LiteralPath \$p -Destination \(\$p\+'\.gateway-backup'\)/, 'the old file kept beside it');
-  assert.throws(() => psAssistantSettingsWrite("1'; Remove-Item C:\\"), /not a Roblox user id/);
-  await assert.rejects(host(['GATEWAY_JSON:false'], { remote: true }).host.writeAssistantSettings('1234567', settings), /could not write .*1234567\.json on 'igloo'/);
-  assert.match(psStudioAccount(), /Select-Object -First \d+/);
+    const on = '{"mcp-server":{"enabled":true}}';
+    await a.host.writeAssistantSettings('1234567', on);
+    assert.equal(fs.readFileSync(path.join(folder, '1234567.json'), 'utf8'), on);
+    assert.equal(fs.readFileSync(path.join(folder, '1234567.json.gateway-backup'), 'utf8'), settings, 'the old file kept beside it');
+    await assert.rejects(a.host.writeAssistantSettings("1'; Remove-Item C:\\", on), /not a Roblox user id/);
+    assert.equal(a.fake.calls.length, 0, 'no process for local files');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('Windows: the sign-in scan reads the newest Studio logs and answers the raw lines', async () => {
@@ -430,46 +367,6 @@ test('Windows: the sign-in scan reads the newest Studio logs and answers the raw
   assert.equal(out, lines);
   assert.deepEqual(parseSignInScan(out)[0].events, [{ at: Date.parse('2026-12-03T04:13:07.867Z'), kind: 'dialog' }]);
   assert.equal(eitherPattern('ab x', 'ab y'), 'ab (x|y)');
-});
-
-test('Windows over ssh: a test copy goes as base64 lines read through $input, size-checked', async () => {
-  const answer = 'GATEWAY_JSON:{"path":"C:\\\\Users\\\\i\\\\AppData\\\\Local\\\\RAG\\\\places\\\\harbor-20261204-120000.rbxl","size":6}';
-  const a = host([answer], { remote: true });
-  assert.deepEqual(await a.host.writePlace('harbor-20261204-120000.rbxl', Buffer.from('abcdef')), { path: 'C:\\Users\\i\\AppData\\Local\\RAG\\places\\harbor-20261204-120000.rbxl' });
-  assertV2(a.fake, 'winSsh.write');
-  const call = a.fake.calls[0];
-  assert.equal(String(call.input), 'YWJjZGVm\n');
-  assert.equal(call.options.timeoutMs, 150_000, 'TEST_COPIES_DELIVER_TIMEOUT_MS');
-  assert.equal(call.options.stallMs, 30_000, 'TEST_COPIES_DELIVER_STALL_MS');
-  const script = psPlaceWrite('g.rbxl');
-  assert.match(script, /foreach\(\$l in \$input\)/);
-  assert.doesNotMatch(script, /OpenStandardInput|\[Console\]::In\b/);
-
-  const short = host([answer.replace('"size":6', '"size":5')], { remote: true });
-  await assert.rejects(short.host.writePlace('harbor-20261204-120000.rbxl', Buffer.from('abcdef')), /has 5 bytes, not 6/);
-  const stalled = host([{ code: null, problem: 'the transfer stalled: 262144 of 9000000 bytes sent, nothing more taken for 30s', stderr: '#< CLIXML\r\n<Objs Version="1.1.0.1">' }], { remote: true });
-  await assert.rejects(stalled.host.writePlace('harbor-20261204-120000.rbxl', Buffer.alloc(6)), (e) => e instanceof Error && e.message === 'the transfer stalled: 262144 of 9000000 bytes sent, nothing more taken for 30s');
-});
-
-test('Windows bytes travel as base64 lines that each decode on their own', () => {
-  for (const size of [0, 1, 3, 48 * 1024 - 1, 48 * 1024, 48 * 1024 + 1, 1_000_003]) {
-    const bytes = crypto.randomBytes(size);
-    const lines = base64Lines(bytes).toString('ascii').split('\n').filter(Boolean);
-    const back = Buffer.concat(lines.map((line) => Buffer.from(line, 'base64')));
-    assert.ok(back.equals(bytes), `round trip of ${size} bytes`);
-    for (const line of lines.slice(0, -1)) assert.ok(!line.includes('='), 'no padding before the last line');
-  }
-});
-
-test('Windows over ssh: a capture file comes back as raw bytes', async () => {
-  const a = host([{ stdout: Buffer.from([0, 1, 2, 255]) }], { remote: true });
-  const bytes = await a.host.readCapture('mcp/u-1/wob-1.mp4');
-  assertV2(a.fake, 'winSsh.capture');
-  assert.deepEqual([...bytes], [0, 1, 2, 255]);
-  assert.equal(a.fake.calls[0].options.binary, true);
-  assert.equal(a.fake.calls[0].options.timeoutMs, 300_000, 'STUDIO_HOST_CAPTURE_READ_TIMEOUT_MS');
-  const failed = host([{ code: 1, stdout: Buffer.alloc(0), stderr: 'Exception calling "ReadAllBytes": Could not find file\r\nline two\r\nline three\r\nline four' }], { remote: true });
-  await assert.rejects(failed.host.readCapture(['mcp', 'x.mp4']), /^Error: line two line three line four$/);
 });
 
 test('Windows on this PC: test copies and captures are plain file reads and writes under %LOCALAPPDATA%', async () => {
@@ -492,22 +389,21 @@ test('Windows on this PC: test copies and captures are plain file reads and writ
   }
 });
 
-test('Windows: failures say what the command said, a remote machine needs ssh arguments to reuse', async () => {
-  const a = host([{ code: 255, stderr: 'ssh: connect to host igloo port 22: Connection timed out' }], { remote: true });
-  await assert.rejects(a.host.listStudioProcesses(), /ssh: connect to host igloo port 22: Connection timed out/);
+test('Windows: failures say what the command said', async () => {
+  const a = host([{ code: 1, stderr: 'Get-CimInstance : Access denied\r\nline two\r\nline three\r\nline four' }]);
+  await assert.rejects(a.host.listStudioProcesses(), /^Error: line two line three line four$/, 'its last few stderr lines');
   const b = host([{ code: null, problem: 'timed out after 60s' }]);
   await assert.rejects(b.host.fileExists('C:\\a.rbxl'), /^Error: timed out after 60s$/);
   const c = host([{ code: 1, stdout: 'GATEWAY_JSON:{"exists":true}', stderr: 'warning' }]);
   assert.equal(await c.host.fileExists('C:\\a.rbxl'), true, 'a script that answered and then exited non-zero still answered');
   const d = host([{ code: 1 }]);
   await assert.rejects(d.host.listStudioProcesses(), /exited with code 1/);
-  const fake = createFakeRunner([]);
-  const noArgs = createWindowsHost({ machine: { id: 'igloo', transport: { kind: 'ssh', command: SSH, args: ['igloo'] } }, remote: true, run: fake.run });
-  await assert.rejects(noArgs.listStudioProcesses(), /machine 'igloo' has no ssh arguments to reuse\./);
-  assert.equal(fake.calls.length, 0);
 });
 
-test('Windows: Studio on its Start Page (STUDIO_USER_RESTART_START_PAGE) is started with no argument, never an empty one', () => {
-  assert.doesNotMatch(psInteractiveLaunch(''), /-Argument/);
-  assert.match(psInteractiveLaunch('"C:/a.rbxl"'), /New-ScheduledTaskAction -Execute \$e -Argument \(/);
+test('Windows: Studio on its Start Page (STUDIO_USER_RESTART_START_PAGE) is started with no argument, never an empty one', async () => {
+  const a = host(['GATEWAY_JSON:{"exe":"C:\\\\R\\\\RobloxStudioBeta.exe","code":-1,"pid":0}', { pid: 4242 }]);
+  assert.deepEqual(await a.host.launch({ startPage: true }, { background: true }), { pid: 4242 });
+  assert.equal(a.fake.calls[1].command, 'C:\\R\\RobloxStudioBeta.exe');
+  assert.deepEqual(a.fake.calls[1].args, [], 'no argument at all');
+  assert.doesNotMatch(String(a.fake.calls[0].script), /roblox-studio:|\.rbxl/);
 });

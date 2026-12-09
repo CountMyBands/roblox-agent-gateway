@@ -1,8 +1,7 @@
 // @ts-check
-// One tunnel over a machine's device link, the hub's end (docs/DEVICES.md, "Tunnels"): what an `ssh -N -R` or
-// `ssh -N -L` forward (sshForward.js) does for a machine reached over SSH, for a machine paired by code. It has the
-// same face as an SSH forward (start, stop, state, error, attempts, summary), so Rojo's links (features/rojo/links.js)
-// and the transfer relay (features/transfer/index.js) use either alike.
+// One tunnel over a machine's device link, the hub's end (docs/DEVICES.md, "Tunnels"): a port on the machine's
+// loopback carried to this PC's, or this PC's to the machine's. Its face (start, stop, state, error, attempts,
+// summary) is what Rojo's links (features/rojo/links.js) and the transfer relay (features/transfer/index.js) use.
 //
 //   R  the app listens on its machine's loopback at remotePort (tunnel.listen); each connection it accepts there
 //      (tunnel-open) is connected to this PC's 127.0.0.1:port.
@@ -11,7 +10,7 @@
 //
 // state(): "starting" while the app is asked, "up" once it listens (R) or this PC listens and the app is connected
 // (L); "down" while the link is away or between attempts; "stopped" after stop(). A failed attempt is retried with a
-// doubling wait (retryMinMs to retryMaxMs, as the SSH forwards); a link that drops is tried again the moment the app
+// doubling wait (retryMinMs to retryMaxMs); a link that drops is tried again the moment the app
 // is back (linkUp), and every connection of the tunnel closes with the link (deviceLink.js closeSession).
 import crypto from 'node:crypto';
 import net from 'node:net';
@@ -38,7 +37,7 @@ const ID_BYTES = 8; // not-a-rule: width of a tunnel id
  * @param {{link: TunnelLink, machine: string, direction: 'R'|'L', port: number, remotePort?: number, said: Said,
  *   retryMinMs: number, retryMaxMs: number, log?: (message: string) => void, onRetry?: (o: {delayMs: number, error: string|null}) => void,
  *   onStop?: () => void}} o
- *   port: on this PC; remotePort: on the machine; said: the Activity lines (the SSH forward's words); onStop: the link forgets it
+ *   port: on this PC; remotePort: on the machine; said: the Activity lines; onStop: the link forgets it
  */
 export function createLinkTunnel({ link, machine, direction, port, remotePort = port, said, retryMinMs, retryMaxMs, log = () => {}, onRetry = () => {}, onStop = () => {} }) {
   const id = crypto.randomBytes(ID_BYTES).toString('hex');

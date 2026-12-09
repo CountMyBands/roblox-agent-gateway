@@ -1,22 +1,72 @@
 // @ts-check
-// Adding a machine while the gateway runs (Add a machine: SSH, or a device
-// paired by code). A new machine gets a Backend in the router at once, so the
-// Devices map, Settings and agents see it without a restart, and it is
-// written to the machines file the gateway was started from, so it is still
-// there next time. Nothing here reaches a machine: the SSH test is
-// sshAdd.js's, and connecting is the Backend's.
+// Adding a machine while the gateway runs (Add a machine: a device paired by
+// code). A new machine gets a Backend in the router at once, so the Devices
+// map, Settings and agents see it without a restart, and it is written to the
+// machines file the gateway was started from, so it is still there next time.
+// Nothing here reaches a machine: connecting is the Backend's.
+//
+// The machines file from before the app link (MACHINES_APP_LINK_ONLY): a
+// machine whose transport is 'ssh' is moved to its app's link at start
+// (migrateToAppLink), with a backup of the file first.
 // v2: server.js:3236-3252 (POST /api/backends: name rule, 409 on a taken name, addRuntime, save).
 import fs from 'node:fs';
-import path from 'node:path';
 import { Backend } from './backend.js';
 import { fill } from '../core/text.js';
 import { idFromName } from './machineId.js';
 import { takenBy, wantedId } from './rename.js';
 import {
-  MACHINES_ADD_NAME_MAX_CHARS, MACHINES_ADD_UNIQUE_NAMES_TEXT, MACHINES_ID_TAKEN_TEXT, MACHINES_ID_UNIQUE, MACHINES_NAME_PATTERN, MACHINES_REMOVE_BUSY_TEXT,
+  MACHINES_ADD_NAME_MAX_CHARS, MACHINES_ADD_UNIQUE_NAMES_TEXT, MACHINES_APP_LINK_ONLY, MACHINES_ID_TAKEN_TEXT, MACHINES_ID_UNIQUE, MACHINES_NAME_PATTERN, MACHINES_REMOVE_BUSY_TEXT,
   MACHINES_REMOVE_NOT_HUB_TEXT, MACHINES_RENAME_AT_START,
 } from '../constants/machines.js';
 import { writeFileAtomic } from '../core/files.js';
+
+/** How a machine reached through its gateway app is written: what pairing adds, and what a machine reached over SSH becomes. */
+export const deviceTransport = () => ({ kind: /** @type {const} */ ('device'), command: '', args: /** @type {string[]} */ ([]), env: /** @type {Record<string, string>} */ ({}) });
+
+/**
+ * The OS an SSH machine's old Studio MCP command gave away (the Mac app bundle, or mcp.bat under %LOCALAPPDATA%), or
+ * null. Only for moving it: a machine reached through its app keeps its OS on its own line.
+ * @param {*} transport
+ * @returns {'windows'|'mac'|null}
+ */
+export function osFromSshCommand(transport) {
+  const command = String(Array.isArray(transport?.args) ? transport.args.at(-1) ?? '' : '');
+  if (/\.app\/|\/Applications\//.test(command)) return 'mac';
+  if (/mcp\.bat|%LOCALAPPDATA%|\\Roblox/i.test(command)) return 'windows';
+  return null;
+}
+
+/**
+ * A machine as it is now: one reached over SSH becomes one reached through its app (MACHINES_APP_LINK_ONLY), with its
+ * id, name, settings and OS (from its old command when its line had none); any other is left as it is.
+ * @template {{transport?: *, os?: *}} M @param {M} m @returns {M}
+ */
+export function toAppLink(m) {
+  if (!MACHINES_APP_LINK_ONLY || m?.transport?.kind !== 'ssh') return m;
+  const os = m.os === 'windows' || m.os === 'mac' ? m.os : osFromSshCommand(m.transport);
+  return { ...m, ...(os ? { os } : {}), transport: deviceTransport() };
+}
+
+/**
+ * Moves every machine reached over SSH in the machines file to its app's link (MACHINES_APP_LINK_ONLY): the file is
+ * copied to <file>.bak-<time> first, then rewritten with those machines as {kind: 'device'}, everything else as it was.
+ * Nothing to move: nothing written. Throws when the file can't be read or written (the backup is made before the write).
+ * @param {string} file @param {{now?: () => number}} [o]
+ * @returns {{moved: string[], backup: string|null}}
+ */
+export function migrateToAppLink(file, { now = Date.now } = {}) {
+  if (!MACHINES_APP_LINK_ONLY || !fs.existsSync(file)) return { moved: [], backup: null };
+  const text = fs.readFileSync(file, 'utf8');
+  const data = JSON.parse(text);
+  const list = Array.isArray(data) ? data : Array.isArray(data?.machines) ? data.machines : [];
+  const moved = list.filter((/** @type {*} */ m) => m?.transport?.kind === 'ssh').map((/** @type {*} */ m) => String(m.id));
+  if (!moved.length) return { moved: [], backup: null };
+  const backup = `${file}.bak-${new Date(now()).toISOString().replace(/[:.]/g, '-')}`;
+  fs.copyFileSync(file, backup);
+  const lines = list.map((/** @type {*} */ m) => toAppLink(m));
+  writeFileAtomic(file, `${JSON.stringify(Array.isArray(data) ? lines : { ...data, machines: lines }, null, 2)}\n`);
+  return { moved, backup };
+}
 
 /**
  * @typedef {import('./backend.js').Machine} Machine
@@ -141,7 +191,7 @@ export function createMachineRegistry({ router, rules, activity, cacheDir, clien
   /**
    * Adds a machine: a Backend in the router now, a line in the machines file
    * for next time. Refuses a name that breaks the pattern or is taken.
-   * @param {Machine} machine @param {{how: string}} o  how: for Activity ('over SSH', 'by code')
+   * @param {Machine} machine @param {{how: string}} o  how: for Activity ('by code (Mac)')
    * @returns {Backend}
    */
   function add(machine, { how }) {

@@ -450,7 +450,7 @@ export const HEALTH_STUDIO_DISCONNECT_PATTERNS = Object.freeze([
  * The Devices map shows a machine's Studio windows only while its link is up.
  *
  * Why: A machine's Studio list is what its Studio MCP said before the link dropped. After a reboot (edu, 2026-12-07) or a
- * dropped SSH link the map kept those windows, "idle" or "Yours", as if they were still open, and a test copy there
+ * dropped link the map kept those windows, "idle" or "Yours", as if they were still open, and a test copy there
  * kept "Closes in N min". While the link is down the card says "Can't see its Studios"; the windows come back from the
  * first list once it reconnects (the gateway still remembers them, with their age, for that list).
  * Learned from: the user, 2026-12-07 ("Can you find all these types of weird bugs please and figure it all out")
@@ -549,7 +549,7 @@ export const HEALTH_STATUS_WINDOW_NOT_ANSWERING_TEXT = "Studio's MCP isn't answe
 export const HEALTH_STATUS_COPY_NOT_ANSWERING_QUIET = true;
 
 /**
- * A machine the gateway can't reach: its StudioMCP, its SSH link or its app is down.
+ * A machine the gateway can't reach: its StudioMCP or its app is down.
  *
  * Why: Nothing on that machine can be used until it is back; Devices says so with Reconnect.
  * Learned from: orchestrator, 2026-12-06 (Devices health: "mcp disconnected")

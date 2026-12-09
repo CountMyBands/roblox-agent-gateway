@@ -747,7 +747,7 @@ export function createFeature(ctx) {
       if (logged && (logged.placeId || logged.file)) return found(logged);
     }
     if (res?.process) return found(res.process);
-    // STUDIO_CLOSE_MATCH_BY_LOG: a Windows PC over SSH shows no titles, and a place opened from the Start Page no command line.
+    // STUDIO_CLOSE_MATCH_BY_LOG: a Studio in another session's desktop shows no titles, and a place opened from the Start Page no command line.
     if (deps.withLogPlaces) {
       const read = await deps.withLogPlaces(machine, procs).catch(() => null);
       if (read && read.procs !== procs) {
@@ -767,7 +767,7 @@ export function createFeature(ctx) {
 
   /** A call is running on it, or an agent holds its playtest turn. @param {string} fullId */
   // In use: an agent's call or a playtest turn there. The gateway's own place and state reads keep it busy() (so other
-  // probes wait) but never make it "in use": Devices showed a second user's own windows as an agent working while they were read over SSH (2026-12-06).
+  // probes wait) but never make it "in use": Devices showed a second user's own windows as an agent working while they were read from another machine (2026-12-06).
   const inUse = (fullId) => busy(fullId) - (ownInFlight.get(fullId) || 0) > 0 || Boolean(hooks.playtestHolder?.(fullId));
 
   /** @param {string} fullId */

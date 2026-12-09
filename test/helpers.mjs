@@ -1,5 +1,7 @@
-// Test helpers: a gateway on a free port with mock machines, an MCP client
-// for it, and polling. Everything runs against test/mock-studio-backend.mjs.
+// Test helpers: a gateway on a free port with mock machines (the hub's own, and
+// machines reached through their app, whose app runs here in-process), an MCP
+// client for it, and polling. Everything runs against
+// test/mock-studio-backend.mjs.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,6 +12,7 @@ import { createGateway } from '../src/core/gateway.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import { FakeRojoProcesses } from '../src/features/rojo/fakes.js';
+import { createDeviceClient } from '../src/devices/client.js';
 
 export const MOCK = path.join(path.dirname(fileURLToPath(import.meta.url)), 'mock-studio-backend.mjs');
 
@@ -26,6 +29,22 @@ export const mockMachine = (id, env = {}, extra = {}) => ({
   ...extra,
 });
 
+/** The app each appMachine() runs (its Studio, place host and Rojo host), by the machine entry. @type {WeakMap<object, {studioMcp: *, placeHost: *, rojoHost: *}>} */
+const APPS = new WeakMap();
+
+/**
+ * A machine reached through its gateway app ({kind: 'device'}), as every machine but the hub is. startGateway starts
+ * its app here (the real device client, with the mock as its Studio and placeHost as its place host) and pairs it with
+ * a code made for that machine (Pair again), so it connects as a paired machine does.
+ * @param {string} id @param {Record<string, string>} [env] MOCK_* settings of its Studio
+ * @param {{os?: 'windows'|'mac', placeHost?: *, rojoHost?: *} & Record<string, *>} [o]  rojoHost: the app's Rojo host (devices/rojoHost.js), for projects hosted there
+ */
+export const appMachine = (id, env = {}, { os: osName = 'mac', placeHost = null, rojoHost = null, ...extra } = {}) => {
+  const m = { id, label: `${id} label`, enabled: true, os: osName, transport: { kind: 'device', command: '', args: [], env: {} }, ...extra };
+  APPS.set(m, { studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: id, ...env } }, placeHost, rojoHost });
+  return m;
+};
+
 /** @param {() => any} check @param {number} [ms] @param {string} [what] */
 export async function waitFor(check, ms = 15000, what = 'condition') {
   const end = Date.now() + ms;
@@ -40,7 +59,7 @@ export async function waitFor(check, ms = 15000, what = 'condition') {
 /**
  * Gateway deps that keep a test off the network, the OS keychain, real
  * machines and real programs: a fake keychain, a fetch that refuses, the
- * relay on a free port with no Tailscale or ssh, no screening program, no
+ * relay on a free port with no Tailscale, no screening program, no
  * capture folders, and Rojo with fake processes, no plugin API (it would bind
  * ROJO_MANAGER_PORT, 34871) and no plugin file. No process runner (deps.run)
  * is ever given, so the real place hosts never start anything. A test's own
@@ -55,12 +74,11 @@ export function testDeps(own = {}) {
     features: {
       rojo: {
         managerPort: null, processes: new FakeRojoProcesses().adapter(), rojoCommand: 'rojo-fake', pluginFile: null,
-        spawn: () => { throw new Error('tests start no ssh'); }, addresses: () => ({ tailscale: null, lan: null }),
+        addresses: () => ({ tailscale: null, lan: null }),
       },
       transfer: {
         relayPort: 0,
         tailscale: async () => ({ stdout: '', stderr: 'no tailscale in tests', error: new Error('no tailscale in tests') }),
-        spawn: () => { throw new Error('tests start no ssh'); },
       },
       uploads: {
         screeningProvider: { name: 'none', async judge() { throw new Error('no screening in tests'); } },
@@ -79,10 +97,24 @@ export function testDeps(own = {}) {
  * ({rule, value, scope?, target?}) and mode (GATEWAY_MODE unless given),
  * waits for the enabled ones to connect,
  * and opens an MCP client to it. deps: see testDeps. machinesFile: where Add a machine writes.
+ * Machines made by appMachine() get the device port (a free one) and their apps, paired and started here.
  */
 export async function startGateway(machines, { values = [], waitConnected = true, dataDir = tmpDir(), mode, deps, machinesFile } = {}) {
-  const gw = await createGateway({ machines, dataDir, port: 0, ...(mode ? { mode } : {}), ...(machinesFile ? { machinesFile } : {}), deps: testDeps(deps) });
+  const withApps = machines.filter((m) => APPS.has(m) && m.enabled !== false);
+  const gw = await createGateway({ machines, dataDir, port: 0, ...(withApps.length ? { devicePort: 0 } : {}), ...(mode ? { mode } : {}), ...(machinesFile ? { machinesFile } : {}), deps: testDeps(deps) });
+  /** @type {ReturnType<typeof createDeviceClient>[]} */
+  const apps = [];
   try {
+    for (const m of withApps) {
+      const { studioMcp, placeHost, rojoHost } = /** @type {{studioMcp: *, placeHost: *, rojoHost: *}} */ (APPS.get(m));
+      const app = createDeviceClient({ secrets: new MemorySecretStore(), version: '3.0.0-test', hostname: m.label, platform: m.os === 'windows' ? 'win32' : 'darwin', studioMcp, placeHost, rojoHost });
+      apps.push(app);
+      const res = await fetch(`${gw.url.replace(/\/mcp$/, '')}/api/devices/pairing`, { method: 'POST', headers: { 'content-type': 'application/json', [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() }, body: JSON.stringify({ attach: m.id }) });
+      const made = await res.json();
+      if (!made?.code) throw new Error(`no pairing code for '${m.id}': ${JSON.stringify(made)}`);
+      await app.pair({ hubUrl: /** @type {string} */ (gw.devices.base), code: made.code });
+      app.start();
+    }
     for (const v of values) gw.store.set({ by: 'test', ...v });
     if (waitConnected) {
       const expected = machines.filter((m) => m.enabled !== false && !String(m.transport.command).includes('missing'));
@@ -90,6 +122,7 @@ export async function startGateway(machines, { values = [], waitConnected = true
     }
   } catch (e) {
     // A bad rule value or a machine that never connects must not leave the gateway (and its timers) running.
+    await Promise.all(apps.map((a) => a.stop().catch(() => {})));
     await gw.close().catch(() => {});
     throw e;
   }
@@ -97,7 +130,7 @@ export async function startGateway(machines, { values = [], waitConnected = true
   await client.connect(new StreamableHTTPClientTransport(new URL(gw.url)));
   const base = gw.url.replace(/\/mcp$/, '');
   return {
-    gw, client, dataDir, base,
+    gw, client, dataDir, base, apps,
     /**
      * A dashboard API call. as: 'hub' (the admin token, default), a device token string, or null (no token).
      * @param {string} method @param {string} route @param {object} [body] @param {{as?: string|null}} [o]
@@ -115,7 +148,7 @@ export async function startGateway(machines, { values = [], waitConnected = true
     /** @param {string} name @param {object} [args] */
     call: (name, args = {}) => client.callTool({ name, arguments: args }),
     activity: async () => (await (await fetch(gw.url.replace(/\/mcp$/, '/api/activity'))).json()).entries,
-    async close() { await client.close().catch(() => {}); await gw.close(); },
+    async close() { await client.close().catch(() => {}); await Promise.all(apps.map((a) => a.stop().catch(() => {}))); await gw.close(); },
   };
 }
 

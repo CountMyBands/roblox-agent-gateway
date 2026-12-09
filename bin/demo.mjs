@@ -9,28 +9,28 @@
 // ports (4747/4748/4750/4760), v2's Rojo port 34871 or the v3 dev port.
 //
 // It is seeded to look like the user's real setup: the hub "Windows PC", "The user's
-// MacBook" (playtests) and "Second PC" (signed out), plus "Studio-iMac", a
-// machine paired by code whose app (the real device client, in-process, with
-// its own mock Studio MCP server) is connected over the device link on a free
-// loopback port, with its own agent endpoint (an agent there has listed the
-// Studios through it) and the hub's dashboard served to it on the device
-// port. A fake Tailscale CLI says the hub is "windows-pc.your-tailnet.ts.net", so
+// MacBook" (playtests) and "Second PC" (signed out), each reached through its
+// gateway app (the real device client, in-process, with its own mock Studio
+// MCP server and fake place host), paired by a code made for that machine
+// (Settings' Pair again), plus "Studio-iMac", a machine paired by code from
+// Add a machine, connected over the device link on a free loopback port, with
+// its own agent endpoint (an agent there has listed the Studios through it)
+// and the hub's dashboard served to it on the device port. A fake Tailscale CLI says the hub is "windows-pc.your-tailnet.ts.net", so
 // Add a machine > Code offers that address; the iMac's app reaches the made-up
 // name on 127.0.0.1 (its fetch and connect map it), nothing resolves it.
 // Studios, two test
-// copies with purposes, three Rojo projects (two syncing; one hosted on the
-// MacBook, served by a fake Mac over a fake SSH link), uploads waiting,
-// Activity with gateway decisions and a couple of test runs.
+// copies with purposes, three Rojo projects on the hub (one syncing), uploads
+// waiting, Activity with gateway decisions and a couple of test runs.
 //
 //   node bin/demo.mjs [--machines 3|6] [--port <n>] [--observe] [--url-file <file.json>]
 //
-//   --machines 6  adds "Mac mini" (unreachable), "Build PC" and "Laptop".
+//   --machines 6  adds "Mac mini" (its app never connects), "Build PC" and "Laptop".
 //   --observe     switches to observe mode once seeded (dev only; the dashboard never shows it).
 //   --stale-sign-in  with --machines 6: the Mac mini was signed out before its link dropped (its sign-in file says
 //                 so), the Laptop's last Studio closed on the login dialog (no Studio open there now), and the
 //                 Build PC's Studio account (read from an old log) has Studio's MCP server off in its settings file
 //                 while its Studios are listed through MCP.
-//   --stale-state  the "Wave 3 check" copy stops answering; with --machines 6, Build PC's link drops after its
+//   --stale-state  the "Wave 3 check" copy stops answering; with --machines 6, Build PC's app quits after its
 //                 windows were listed (what Devices may still claim once a machine went away).
 //   --sync-paused  hollow-game's sync into the hub's Hollow Game dropped while that window is in Play (a deploy cut its
 //                 socket), so the gateway reconnects it once the window is back in Edit; a run_playtest copy of it was
@@ -54,7 +54,6 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { startDevice } from '../src/devices/index.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
-import { FakeRemoteHost } from '../src/features/rojo/fakes.js';
 import { FakeClock, FakePlaceHost, FakeStudios } from '../src/machines/placeHostFake.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import { DEVICES_CLIENT_PAIRING_SECRET_NAME } from '../src/constants/devices.js';
@@ -97,36 +96,40 @@ fs.mkdirSync(files, { recursive: true });
 // ------------------------------------------------------------ machines (mock Studio MCP servers)
 
 /**
- * A machine whose Studio MCP server is the mock. ssh machines run the mock
- * too (no real ssh); the extra argument only tells the map how it is reached.
- * @param {string} id @param {string} label @param {{kind?: 'local'|'ssh', host?: string, studios?: {id: string, name: string, place?: keyof typeof PLACES}[], env?: Record<string, string>, command?: string}} o
+ * A machine and its mock Studio MCP server. The hub ('local') runs the mock itself; every other machine is reached
+ * through its gateway app ({kind: 'device'}), and the app (started below, in this process) runs the mock as its
+ * Studio. app: false, a machine whose app never connects.
+ * @param {string} id @param {string} label
+ * @param {{kind?: 'local'|'device', os?: 'windows'|'mac', studios?: {id: string, name: string, place?: keyof typeof PLACES}[], env?: Record<string, string>, app?: boolean}} o
  */
-function machine(id, label, { kind = 'ssh', host, studios = [], env = {}, command } = {}) {
+function machine(id, label, { kind = 'device', os = 'windows', studios = [], env = {}, app = true } = {}) {
   const places = Object.fromEntries(studios.filter((s) => s.place).map((s) => [s.id, PLACES[/** @type {keyof typeof PLACES} */ (s.place)]]));
+  const studioMcp = {
+    kind: 'local', command: process.execPath, args: [MOCK],
+    env: { MOCK_NAME: id, MOCK_SAVE: '1', MOCK_STUDIOS: JSON.stringify(studios.map(({ id: sid, name }) => ({ id: sid, name }))), MOCK_PLACES: JSON.stringify(places), ...env },
+  };
   return {
-    id, label, enabled: true,
-    transport: {
-      kind, command: command ?? process.execPath, args: command ? [host ?? ''] : [MOCK, ...(host ? [host] : [])],
-      env: { MOCK_NAME: id, MOCK_SAVE: '1', MOCK_STUDIOS: JSON.stringify(studios.map(({ id: sid, name }) => ({ id: sid, name }))), MOCK_PLACES: JSON.stringify(places), ...env },
-    },
+    entry: { id, label, enabled: true, os, transport: kind === 'local' ? studioMcp : { kind: 'device', command: '', args: [], env: {} } },
+    studioMcp: kind === 'local' || !app ? null : studioMcp,
   };
 }
 
-const machines = [
+const seeded = [
   machine('win', 'Windows PC', { kind: 'local', studios: [{ id: 'harbor', name: 'Hollow Game', place: 'harbor' }, { id: 'dig', name: 'Diamond Dig', place: 'dig' }], env: { MOCK_ROJO: '1' } }),
   machine('agent', "MacBook", {
-    host: 'macbook.your-tailnet.ts.net',
+    os: 'mac',
     studios: [{ id: 'harbor', name: 'Hollow Game', place: 'harbor' }, { id: 'alley', name: 'hollow-game-copy.rbxl', place: 'harbor' }, { id: 'wave3', name: 'prairie-fort-copy.rbxl', place: 'orchard' }],
     env: { MOCK_HARNESS: '1', MOCK_ROJO: '1' },
   }),
-  machine('igloo', "Second PC", { host: 'pc-two.your-tailnet.ts.net', studios: [{ id: 'orchard', name: 'Prairie Fort', place: 'orchard' }] }),
+  machine('igloo', "Second PC", { studios: [{ id: 'orchard', name: 'Prairie Fort', place: 'orchard' }] }),
   ...(SIX ? [
-    // Unreachable: its Studio MCP command does not exist, so it never connects (nothing is started).
-    machine('mini', 'Mac mini', { host: 'mac-mini.your-tailnet.ts.net', command: path.join(dataDir, 'missing-studio-mcp') }),
-    machine('build', 'Build PC', { host: '192.168.1.40', studios: [{ id: 'arena', name: 'Arena Test', place: 'arena' }, { id: 'shop', name: 'Shop Systems', place: 'shop' }, { id: 'perf', name: 'Perf Bench', place: 'perf' }] }),
-    machine('laptop', 'Laptop', { host: 'laptop.your-tailnet.ts.net', studios: STALE ? [] : [{ id: 'obby', name: 'Obby Rush', place: 'obby' }] }),
+    // Its app never connects: listed, and down until it is paired.
+    machine('mini', 'Mac mini', { os: 'mac', app: false }),
+    machine('build', 'Build PC', { studios: [{ id: 'arena', name: 'Arena Test', place: 'arena' }, { id: 'shop', name: 'Shop Systems', place: 'shop' }, { id: 'perf', name: 'Perf Bench', place: 'perf' }] }),
+    machine('laptop', 'Laptop', { studios: STALE ? [] : [{ id: 'obby', name: 'Obby Rush', place: 'obby' }] }),
   ] : []),
 ];
+const machines = seeded.map((m) => m.entry);
 
 // ------------------------------------------------------------ Rojo projects (fake processes; ports are only numbers here)
 
@@ -154,23 +157,12 @@ fs.writeFileSync(path.join(dataDir, 'rojo-projects.json'), JSON.stringify({
   projects: [
     { id: 'hollow-game', name: 'hollow-game', projectPath: repo('hollow-game', PLACES.harbor.placeId, true), port: 34872, desiredRunning: true },
     { id: 'diamond-dig', name: 'diamond-dig', projectPath: repo('diamond-dig', PLACES.dig.placeId, false), port: 34873, desiredRunning: true },
+    { id: 'prairie-fort', name: 'prairie-fort', projectPath: repo('prairie-fort', PLACES.orchard.placeId, false), port: 34874, desiredRunning: true },
   ],
 }, null, 2));
 
-// A Rojo project whose folder is on MacBook: a fake Mac answers the
-// gateway's SSH commands for it (reads the file, serves it), from memory.
-const MAC_PROJECT = '/Users/tester/Games/prairie-fort/default.project.json';
-const macRojo = new FakeRemoteHost({ machine: 'agent' });
-macRojo.project(MAC_PROJECT, { name: 'prairie-fort', servePlaceIds: [PLACES.orchard.placeId] });
-
-// "Host a Rojo project here" (picker.js): game repos the picker finds on the MacBook (in memory)
-// and on the hub (a made-up home folder in the temp data folder, never the real one), a few
-// plain folders for typing a path, and one repo a pasted link clones on the MacBook.
-for (const [repo, stems] of /** @type {[string, string[]][]} */ ([['Hollow-Game', ['default']], ['Diamond-Dig', ['default']], ["Dart Fishin'", ['game', 'lobby']], ['Box-Fight-Game', ['default']], ['Obby-Rush', ['default']]])) {
-  for (const stem of stems) macRojo.project(`/Users/tester/Documents/GitHub/${repo}/${stem}.project.json`, { name: repo.toLowerCase() });
-}
-for (const folder of ['Assets', 'Framework', 'Market Research']) macRojo.folders.add(`/Users/tester/Documents/GitHub/${folder}`);
-macRojo.repo('https://github.com/someone/Lights-Out.git', { 'default.project.json': JSON.stringify({ name: 'lights-out', tree: { $className: 'DataModel' } }) });
+// "Host a Rojo project here" (picker.js): game repos the picker finds on the hub (a made-up home folder in the
+// temp data folder, never the real one).
 const pickerHome = files; // the hub's made-up home: the demo's own repos (repos/) show under ~ too
 for (const [repo, stems] of /** @type {[string, string[]][]} */ ([['Prairie-Fort', ['game', 'lobby']], ['Sprint-Game', ['default']], ['Hobby-Game', ['default']], ['Squash Stack', ['default']], ['Chrono-Game', ['default']]])) {
   fs.mkdirSync(path.join(pickerHome, 'Documents', 'GitHub', repo), { recursive: true });
@@ -230,7 +222,7 @@ const provider = fakeProvider((call) => {
 // Launches land in pretend Studio windows (the copies), on pretend machines.
 const clock = new FakeClock(Date.now());
 const windows = new FakeStudios();
-const hosts = new Map(machines.map((m) => [m.id, new FakePlaceHost({ machine: m.id, os: m.id === 'agent' || m.id === 'mini' ? 'mac' : 'windows', remote: m.id !== 'win', clock, studios: windows, disk: m.id === 'win' })]));
+const hosts = new Map(machines.map((m) => [m.id, new FakePlaceHost({ machine: m.id, os: m.os === 'mac' ? 'mac' : 'windows', remote: m.id !== 'win', clock, studios: windows, disk: m.id === 'win' })]));
 // The user's own windows are running Studio processes (a PID and uptime in their Devices panel); test copies get theirs when launched.
 for (const [m, place, pid, minutes] of /** @type {[string, keyof typeof PLACES, number, number][]} */ ([['win', 'harbor', 18244, 143], ['win', 'dig', 22916, 51], ['agent', 'harbor', 4183, 212], ['igloo', 'orchard', 9730, 38], ['build', 'arena', 6120, 95], ['build', 'shop', 6388, 94], ['build', 'perf', 11204, 12], ...(STALE ? [] : [['laptop', 'obby', 3356, 27]])])) {
   hosts.get(m)?.addProcess({ pid, placeId: PLACES[place].placeId, title: `${PLACES[place].name} - Roblox Studio` }, minutes * 60);
@@ -266,30 +258,12 @@ const gw = await createGateway({
     now,
     devices: { run: fakeTailscale },
     placeHost: (/** @type {string} */ m) => hosts.get(m) ?? null,
-    // Add a machine > SSH answers from a fake ssh: an address with "far" in it is unreachable,
-    // "moved" has a changed host key, "nostudio" is a Mac without Studio (added with a warning),
-    // one with "pc" or "win" a Windows PC, anything else a Mac. Every first contact (ssh -v)
-    // prints a host key, recorded as new, so the window shows its "Key SHA256:…" line.
-    // New machines never connect.
-    addMachines: {
-      start: () => {},
-      run: async (/** @type {string} */ _command, /** @type {string[]} */ a) => {
-        const target = String(a.at(-2) ?? '');
-        const host = target.split('@').pop();
-        const key = a.includes('-v') ? `debug1: Server host key: ssh-ed25519 SHA256:q7Lm2XbR9sTnV4cW8yZ1aE5fH3jK6pN0uD2gB7iO4rY\nWarning: Permanently added '${host}' (ED25519) to the list of known hosts.\n` : '';
-        if (/far/i.test(target)) return { code: 255, stdout: '', stderr: `ssh: connect to host ${host} port 22: Connection timed out` };
-        if (/moved/i.test(target)) return { code: 255, stdout: '', stderr: '@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\nHost key verification failed.' };
-        if (/nostudio/i.test(target)) return { code: 0, stdout: 'Darwin\nGATEWAY_JSON:{"studio":false}\n', stderr: key };
-        if (/pc|win/i.test(target)) return String(a.at(-1)).startsWith('uname') ? { code: 1, stdout: '', stderr: `${key}'uname' is not recognized` } : { code: 0, stdout: 'GATEWAY_JSON:{"os":"windows","studio":true}\n', stderr: '' };
-        return { code: 0, stdout: 'Darwin\nGATEWAY_JSON:{"studio":true}\n', stderr: key };
-      },
-    },
     features: {
       launch: { studios: windows, sleep: clock.sleep, findUniverse: async (/** @type {*} */ id) => id },
       testCopies: { gitState: async () => ({ commit: '9f3c2ab', branch: 'main', uncommittedFiles: 0 }) },
       uploads: { screeningProvider: provider, sleep: async () => {} },
       playtests: { sleep: async () => {} },
-      rojo: { run: macRojo.run, pickerHome, reveal: async () => {} }, // Open folder: never opens Explorer from the demo
+      rojo: { pickerHome, reveal: async () => {} }, // Open folder: never opens Explorer from the demo
       scripted: { testCopies: scriptedCopies, closeStudio: async () => ({ ok: true, closed: false }), git: async () => null, sleep: async () => {} },
     },
   }),
@@ -316,12 +290,27 @@ const deviceApp = device.client;
 /** @type {Client|null} the iMac's agent, on its own endpoint */
 let imacAgent = null;
 
+// The listed machines' apps (as the iMac's, in this process): each with its mock Studio and its fake place host, paired
+// below by a code made for that machine.
+/** @type {Map<string, Awaited<ReturnType<typeof startDevice>>>} */
+const apps = new Map();
+for (const m of seeded) {
+  if (!m.studioMcp) continue;
+  apps.set(m.entry.id, await startDevice({
+    secrets: new MemorySecretStore(), placeHost: hosts.get(m.entry.id) ?? null, version: '3.0.0-demo', hostname: m.entry.label,
+    platform: m.entry.os === 'mac' ? 'darwin' : 'win32', agentMcpPort: 0, studioMcp: m.studioMcp,
+    fetch: (url, o) => fetch(onThisPc(String(url)), o),
+    connect: (url, o) => new WebSocket(onThisPc(url), o),
+  }));
+}
+
 let stopped = false;
 async function stop(code = 0) {
   if (stopped) return;
   stopped = true;
   await imacAgent?.close().catch(() => {});
   await device.stop().catch(() => {});
+  await Promise.all([...apps.values()].map((a) => a.stop().catch(() => {})));
   await Promise.race([gw.close().catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
   try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch { /* best effort */ }
   process.exit(code);
@@ -349,7 +338,12 @@ async function call(/** @type {string} */ name, /** @type {Record<string, *>} */
 }
 
 try {
-  const connected = machines.filter((m) => m.id !== 'mini').map((m) => m.id);
+  // Each listed machine's app pairs with a code made for it (Settings' Pair again), one code at a time.
+  for (const [id, app] of apps) {
+    const made = await api('POST', '/devices/pairing', { attach: id });
+    await app.client.pair({ hubUrl: /** @type {string} */ (gw.devices.base), code: made?.code });
+  }
+  const connected = [...apps.keys()];
   await waitFor(() => connected.every((id) => gw.backends.get(id)?.state === 'connected'), 30000, 'the mock machines to connect');
   gw.store.set({ by: 'demo', rule: 'playtests.allowed', scope: 'machine', target: 'agent', value: true });
   // The hub plays by default (hubDefault); this demo's hub is someone's PC with it turned off.
@@ -457,20 +451,13 @@ try {
     await call('execute_luau', { target_studio_id: 'laptop:obby', datamodel_type: 'Edit', code: 'return 1', intent: 'Read the obby checkpoints' });
   }
 
-  // Rojo on the MacBook: it may host (its OS said, as Settings would), prairie-fort
-  // is added there through Devices' "Host a Rojo project here" call and syncs into the Wave 3 copy.
-  gw.store.set({ by: 'demo', rule: 'machines.os', scope: 'machine', target: 'agent', value: 'mac' });
-  gw.store.set({ by: 'demo', rule: 'rojo.mayHost', scope: 'machine', target: 'agent', value: 'yes' });
-  const macProject = (await api('POST', '/rojo/projects', { machine: 'agent', projectPath: MAC_PROJECT, start: true }))?.project;
   // A copy is made only from its project's places (TEST_COPIES_ONLY_PROJECT_PLACES): Wave 3 copies prairie-fort's.
   hosts.get('agent').plan.windowId = 'wave3';
   shift = -(idleCloseMinutes() - 6) * MINUTE;
-  await call('open_test_copy', { project: macProject?.id ?? 'prairie-fort', place_id: PLACES.orchard.placeId, purpose: 'Wave 3 check', intent: 'Check wave 3 spawns in Prairie Fort' });
+  await call('open_test_copy', { project: 'prairie-fort', place_id: PLACES.orchard.placeId, purpose: 'Wave 3 check', intent: 'Check wave 3 spawns in Prairie Fort' });
   shift = 0;
   // Later launches (Restart, a copy opened from the dashboard) get windows of their own, not Wave 3's id.
   delete hosts.get('agent').plan.windowId;
-  await waitFor(async () => { await gw.features.rojo.servers?.refresh?.(); return gw.features.rojo.api.list().find((p) => p.id === macProject?.id)?.state === 'running'; }, 10000, "the MacBook's Rojo project to run").catch(() => {});
-  if (macProject) await api('POST', `/rojo/projects/${encodeURIComponent(macProject.id)}/sync`, { action: 'move', target_studio_id: 'agent:wave3' });
 
   // "Agent working": an agent's call is running in the hub's Hollow Game and in the alley copy (until the demo stops).
   const forever = () => new Promise(() => {});
@@ -500,14 +487,13 @@ try {
 }
 
 // --stale-state (2026-12-07 sweep): the "Wave 3 check" copy stops answering (an execute_luau that ran long), and, with
-// --machines 6, Build PC's link drops after its windows were listed (edu's reboot). Devices shows the copy grey and Build PC
+// --machines 6, Build PC's app quits after its windows were listed (edu's reboot). Devices shows the copy grey and Build PC
 // with "Can't see its Studios" (HEALTH_STATUS_COPY_NOT_ANSWERING_QUIET, HEALTH_MAP_WINDOWS_NEED_LINK).
 if (STALE_STATE) {
   const stuck = () => gw.features.studios.studios.healthMonitor.timedOut('agent:wave3', { error: 'MCP error -32001: Request timed out', tool: 'execute_luau', severe: true });
   stuck();
   setInterval(stuck, 3000).unref?.();
-  const build = gw.backends.get('build');
-  if (build) { await build.stop(); build.halted = true; } // stays down: nothing reconnects it
+  await apps.get('build')?.stop(); // its link drops and stays down: nothing restarts the app
 }
 
 // Keep the "Wave 3 check" copy about 6 minutes from closing, and the Studio list fresh.
@@ -533,7 +519,7 @@ const urls = {
   devicePort: gw.devices.listening.port,
   imac: imacToken ? { dashboard: `${deviceBase}/#device=${imacToken}`, connect: `${deviceBase}/#/connect&device=${imacToken}`, mcp: device.agentMcp?.url ?? null } : null,
 };
-console.log(`Demo gateway (${gw.router.mode} mode, ${gw.backends.size} machines, '${PAIRED}' paired by code) on ${base}`);
+console.log(`Demo gateway (${gw.router.mode} mode, ${gw.backends.size} machines, each through its app; '${PAIRED}' joined from Add a machine) on ${base}`);
 if (URL_FILE) {
   fs.writeFileSync(path.resolve(URL_FILE), `${JSON.stringify(urls, null, 2)}\n`);
   console.log(`Dashboard:       ${base}/ (tokens in ${path.resolve(URL_FILE)})`);

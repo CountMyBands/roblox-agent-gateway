@@ -48,7 +48,7 @@ export const NETWORK_INTERNAL_PORT_OFFSET = 1;
 /**
  * Gateway, relay and doorway listen on this PC only.
  *
- * Why: The agent endpoint, dashboard and relay bind to 127.0.0.1, so nothing else on the network reaches them except through Tailscale serve; remote Studios reach the relay through an SSH forward or Tailscale, never the open LAN.
+ * Why: The agent endpoint, dashboard and relay bind to 127.0.0.1, so nothing else on the network reaches them except through Tailscale serve; remote Studios reach the relay through their app's link or Tailscale, never the open LAN.
  * v2: server.js:3116, 3119 (relay), 3272; lib/doorway.mjs:28
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: mcp, dashboard, copy_instance, paste_instance, insert_instance

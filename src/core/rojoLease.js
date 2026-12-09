@@ -19,7 +19,7 @@
 // the holder, is never saved, and goes when the sync is done. list() shows the
 // guests as `also`, so the links (tunnels, secret checks) carry them too.
 import { Decision } from '../rules/decision.js';
-import { ROJO_CONNECT_ONE_PER_STUDIO, ROJO_CONNECT_RELEASE_AFTER_GONE_MS, ROJO_CONNECT_TAKEOVER_NOTICE } from '../constants/rojo.js';
+import { ROJO_CONNECT_ONE_PER_STUDIO, ROJO_CONNECT_RELEASE_AFTER_GONE_MS, ROJO_CONNECT_TAKEOVER_NOTICE, ROJO_LINKS_RENAMED } from '../constants/rojo.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -64,7 +64,9 @@ import { ROJO_CONNECT_ONE_PER_STUDIO, ROJO_CONNECT_RELEASE_AFTER_GONE_MS, ROJO_C
  */
 
 /** The links a lease may record (rojo.links.allowed's items). */
-const LINKS = new Set(['thisPC', 'sshTunnel', 'tailscale', 'lan']);
+const LINKS = new Set(['thisPC', 'appTunnel', 'tailscale', 'lan']);
+/** A link a saved lease may still name by its old name (ROJO_LINKS_RENAMED), as its new name. @param {*} link */
+const linkNow = (link) => (typeof link === 'string' && Object.hasOwn(ROJO_LINKS_RENAMED, link) ? ROJO_LINKS_RENAMED[/** @type {keyof typeof ROJO_LINKS_RENAMED} */ (link)] : link);
 
 /** 'Hollow Game (win:1a2b)', or the id alone. @param {{studioId: string, label?: string}} l */
 const windowName = (l) => (l.label ? `${l.label} (${l.studioId})` : l.studioId);
@@ -265,7 +267,7 @@ export class RojoLeases {
       /** @type {Lease} */
       const lease = {
         project: e.project, studioId: e.studioId, machine: e.machine, ...(typeof e.label === 'string' && e.label ? { label: e.label } : {}),
-        since: e.since, by: typeof e.by === 'string' ? e.by : 'agent', link: LINKS.has(e.link) ? e.link : 'thisPC',
+        since: e.since, by: typeof e.by === 'string' ? e.by : 'agent', link: LINKS.has(linkNow(e.link)) ? linkNow(e.link) : 'thisPC',
         goneAt: isListed(e.studioId) ? null : now,
       };
       this.leases.set(e.project, [lease]);

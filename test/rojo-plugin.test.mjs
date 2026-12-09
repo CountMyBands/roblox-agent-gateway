@@ -11,19 +11,22 @@
 //     own window and its confirm (by: 'user'); every request needs a machine
 //     secret and is pinned to that machine.
 // Luau can't run here, so the contract around it is tested. Studios, Rojo and
-// ssh are fakes (fakes.js); the build is read, never rebuilt.
+// the device link are fakes (fakes.js; the Mac's app hosts its project with
+// the real devices/rojoHost.js on fake processes); the build is read, never
+// rebuilt.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { createRojoWorld, FakeRemoteHost } from '../src/features/rojo/fakes.js';
+import { createRojoWorld, FakeAppTunnels, FakeRojoProcesses } from '../src/features/rojo/fakes.js';
+import { createRojoHost } from '../src/devices/rojoHost.js';
 import {
   CONFIG_MODULE, PLUGIN_BUILD, PLUGIN_BUILD_INFO, PLUGIN_DIR, buildId, configSource, configSpan, modelHash, pluginModel, readBuild, sourceHash, swapModel,
 } from '../src/features/rojo/plugin/model.js';
 import { connectScript } from '../src/features/rojo/luau.js';
-import { mockMachine, startGateway, waitFor } from './helpers.mjs';
+import { mockMachine, startGateway, tmpDir, waitFor } from './helpers.mjs';
 import {
   ROJO_GATEWAY_PLUGIN_AUTOMATION_VERSION, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_FOLDER,
   ROJO_GATEWAY_PLUGIN_NAME, ROJO_GATEWAY_PLUGIN_VERSION,
@@ -433,21 +436,40 @@ function post(port, route, body, secret) {
   });
 }
 
-const HARBOR_FILE = '/Users/alex/Games/Protect/default.project.json';
+/**
+ * The device link of a world whose machines' apps host Rojo projects: each call to a rojo.* method is answered here by
+ * a real app Rojo host (devices/rojoHost.js, with fake processes and a temp home), the rest (rojo.forwards, the
+ * tunnels) by the world's FakeAppTunnels; every app offers every method.
+ * @param {FakeAppTunnels} tunnels @param {import('../src/devices/rojoHost.js').RojoHost} host
+ */
+const appsHostingRojo = (tunnels, host) => ({
+  canTunnel: tunnels.canTunnel, tunnel: tunnels.tunnel, describe: tunnels.describe,
+  offers: () => ({ ok: true, connected: true, problem: '' }),
+  call: async (/** @type {string} */ machine, /** @type {string} */ method, /** @type {*} */ params) => (Object.hasOwn(host.methods, method) ? /** @type {*} */ (host.methods)[method](params) : tunnels.call(machine, method, params)),
+});
 
 /**
  * Hollow Game (place 555) on the hub, with the user's own Studios win:harbor and
  * win:harbor2, a test copy win:copy and win:other (place 777); Protect Your
- * Family hosted on the Mac ('agent', place 999) with a Studio there; the
- * plugin API on a free port. Every request carries its machine's secret.
+ * Family hosted on the Mac ('agent', paired by code, place 999) by its app with
+ * a Studio there; the plugin API on a free port. Every request carries its
+ * machine's secret. The Mac's app runs here, so its OS is this PC's and its
+ * project file is in a temp folder.
  */
 async function world(t, o = {}) {
-  const remote = new FakeRemoteHost();
-  remote.project(HARBOR_FILE, { name: 'Prairie Fort', servePlaceIds: [999] });
+  const appHome = tmpDir();
+  const protectFile = path.join(appHome, 'Games', 'Protect', 'default.project.json');
+  fs.mkdirSync(path.dirname(protectFile), { recursive: true });
+  fs.writeFileSync(protectFile, JSON.stringify({ name: 'Prairie Fort', servePlaceIds: [999], tree: { $className: 'DataModel' } }));
+  const appProcs = new FakeRojoProcesses({ firstPid: 8100 }); // not-a-rule: fake pids
+  const host = createRojoHost({ dataDir: tmpDir(), processes: appProcs.adapter(), rojoCommand: 'rojo-fake', home: appHome, reveal: async () => {} });
+  const tunnels = new FakeAppTunnels();
   const w = await createRojoWorld({
-    managerPort: 0, remote,
-    values: { global: { 'rojo.links.allowed': ['thisPC', 'sshTunnel'] }, machines: { agent: { 'rojo.mayHost': 'yes', 'rojo.maySync': 'yes' } } },
+    machines: [{ id: 'win' }, { id: 'agent', remote: true, os: process.platform === 'win32' ? 'windows' : 'mac' }],
+    managerPort: 0, tunnels,
+    values: { global: { 'rojo.links.allowed': ['thisPC', 'appTunnel'] }, machines: { agent: { 'rojo.mayHost': 'yes', 'rojo.maySync': 'yes' } } },
     ...o,
+    deps: { devices: appsHostingRojo(tunnels, host), ...o.deps },
   });
   w.studios.add('win:harbor', { name: 'Hollow Game', placeId: 555 })
     .add('win:harbor2', { name: 'Hollow Game (2)', placeId: 556 })
@@ -455,7 +477,7 @@ async function world(t, o = {}) {
     .add('win:other', { name: 'Other', placeId: 777 })
     .add('agent:mac', { name: 'Prairie Fort', placeId: 999 });
   const harbor = w.feature.api.add({ projectPath: w.project('harbor', { name: 'Hollow Game', servePlaceIds: [555] }) }).project;
-  const protect = (await w.feature.api.add({ projectPath: HARBOR_FILE, machine: 'agent' })).project;
+  const protect = (await w.feature.api.add({ projectPath: protectFile, machine: 'agent' })).project;
   await w.feature.start();
   t.after(() => w.feature.stop());
   const port = w.feature.manager.port();

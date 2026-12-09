@@ -5,9 +5,9 @@
 // list_devices lists every machine (the target Studio ID prefixes) with its
 // app's link (machines/deviceLink.js): connected, the route it dialled, its
 // client and app version, platform, what it can do (capabilities) and its
-// last system info. A machine's app is one paired by code, or one on a
-// machine reached over SSH, listed only (DEVICES_LINK_SSH_PRESENCE_ONLY); this
-// PC is the hub itself (route 'local'). Read-only.
+// last system info. Every machine but the hub is reached through its app,
+// paired by code (MACHINES_APP_LINK_ONLY); this PC is the hub itself (route
+// 'local'). Read-only.
 //
 // machine_screenshot asks a machine's app for an OS screenshot
 // ('screen.capture' on the Mac app): a Studio's
@@ -15,7 +15,7 @@
 // as while that is still its process, the file it opened it with, else its
 // place, file or window title: launch/processMatch.js) or the main display. It runs
 // only inside the app there, under its own privacy permissions
-// (SCREENSHOTS_VIA_APP_ONLY): never over ssh, never anything else. The image
+// (SCREENSHOTS_VIA_APP_ONLY), never anything else. The image
 // is saved in the data folder's IMAGES_FOLDER as v2 did, and the result gives
 // that path (the images feature leaves an image that names its own path alone).
 // There is no OS input on purpose (OS_INPUT_BLOCKED).
@@ -37,7 +37,7 @@ import { DEVICES_LIST_STATE_NOTES, DEVICES_NO_APP_CONNECTED_TEXT, DEVICES_NO_SUC
  *
  * @typedef {object} Deps  read at call time
  * @property {DeviceLink} devices                          the device link
- * @property {{names: (prefix: string) => Promise<string[]>}} [secrets]  whether an SSH machine's app was ever paired (its token hashes)
+ * @property {{names: (prefix: string) => Promise<string[]>}} [secrets]  whether a machine's app was ever paired (its token hashes)
  * @property {(machine: string) => *} [hostFor]           the launch feature's hostFor: a machine's place host, to find a Studio's process
  * @property {(fullId: string) => *} [openedAs]           the launcher's record of a window it opened (its pid and file)
  * @property {{placeEntry: (fullId: string) => *, snapshot: () => {target_studio_id: string, name: string|null}[]}} [studios]  the studios feature's interface
@@ -62,9 +62,13 @@ export function createFeature(ctx) {
   const now = ctx.now ?? Date.now;
   const dir = path.join(dataDir, IMAGES_FOLDER);
 
-  /** Whether a machine was ever given a device token (v2's app holds one). @param {string} machine */
+  /**
+   * Whether a machine was ever given a device token (a machine moved to its app's link may not have one yet);
+   * null when the token store can't say. @param {string} machine @returns {Promise<boolean|null>}
+   */
   async function paired(machine) {
-    try { return Boolean((await deps.secrets?.names(`${DEVICES_TOKEN_SECRET_PREFIX}${machine}.`))?.length); } catch { return false; }
+    if (!deps.secrets) return null;
+    try { return Boolean((await deps.secrets.names(`${DEVICES_TOKEN_SECRET_PREFIX}${machine}.`))?.length); } catch { return null; }
   }
 
   /** Every machine as a device, as v2's list_devices showed it. */
@@ -79,13 +83,11 @@ export function createFeature(ctx) {
       let state;
       if (!b.enabled) state = 'off';
       else if (app.connected || local) state = 'connected';
-      else state = b.machine?.transport?.kind === 'device' || (await paired(b.id)) ? 'disconnected' : 'not_paired';
-      // DEVICES_LIST_STATE_NOTES: its Studio link (what agents use) beside its app's, and a note when they disagree.
+      else state = (await paired(b.id)) === false ? 'not_paired' : 'disconnected';
+      // DEVICES_LIST_STATE_NOTES: its Studio link (what agents use) beside its app's, and a note while it is not up.
       const studio = !b.enabled ? 'off' : b.state === 'disabled' ? 'off' : b.state === 'connected' || b.state === 'connecting' ? b.state : 'down';
       const note = state === 'off' ? null
-        : studio !== 'connected' ? fill(DEVICES_LIST_STATE_NOTES.studioDown, { studio })
-          : state === 'not_paired' ? DEVICES_LIST_STATE_NOTES.notPaired
-            : state === 'disconnected' ? DEVICES_LIST_STATE_NOTES.appDisconnected : null;
+        : studio !== 'connected' ? fill(DEVICES_LIST_STATE_NOTES.studioDown, { studio }) : null;
       const version = app.connected ? app.app : local ? hubVersion : null;
       devices.push({
         name: b.id, label: b.label || b.id, state, studio, ...(note ? { note } : {}),

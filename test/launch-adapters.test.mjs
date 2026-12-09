@@ -32,13 +32,14 @@ test('the default StudioAccess lists, reads modes and passes studio_id through t
 });
 
 test("without a process runner the real place hosts refuse (NotYetPorted, naming the v2 code); osOf tells each machine's OS", async () => {
-  const machine = { id: 'agent', transport: { kind: /** @type {const} */ ('ssh'), command: 'ssh', args: ['agent', '/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP'] } };
-  const host = createPlaceHost({ machine, os: 'mac', remote: true });
+  const machine = { id: 'agent', os: 'mac', transport: { kind: /** @type {const} */ ('device'), command: '', args: [] } };
+  const host = createPlaceHost({ machine, os: 'mac' });
   await assert.rejects(host.listStudioProcesses(), (e) => e instanceof NotYetPorted && /lib\/place-hosts\.js:472/.test(e.message));
   await assert.rejects(host.launch({ file: '/x.rbxl' }, { background: true }), /macLaunchScript/);
   const rules = createRegistry();
   assert.equal(osOf(machine, rules, true), 'mac');
-  assert.equal(osOf({ id: 'igloo', transport: { kind: 'ssh', command: 'ssh', args: ['igloo', '%LOCALAPPDATA%\\Roblox\\mcp.bat'] } }, rules, true), 'windows');
+  assert.equal(osOf({ id: 'igloo', os: 'windows', transport: { kind: 'device', command: '', args: [] } }, rules, true), 'windows');
+  assert.equal(osOf({ id: 'odd', transport: { kind: 'device', command: '', args: [] } }, rules, true), null, 'a paired machine that never said its OS');
   rules.useValues({ machines: { agent: { 'machines.os': 'windows' } } });
   assert.equal(osOf(machine, rules, true), 'windows');
 });

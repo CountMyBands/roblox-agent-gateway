@@ -72,29 +72,13 @@
 .steps .btn { margin-left: auto; }
 .steps .addr { margin-left: auto; color: var(--muted); }
 
-/* Add a machine: SSH */
-.form-row { display: grid; grid-template-columns: 1fr 160px; gap: 12px; }
-.form-row label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
-.form-row .field { height: 34px; }
-.form-row .field[disabled] { opacity: .6; }
-.keyline { display: flex; align-items: center; margin-top: 12px; font-size: 13px; color: var(--muted); }
-.keyline b { color: var(--ink-2); font-weight: 600; margin-left: 4px; }
-.checks { margin-top: 12px; padding: 10px 14px; border: 1px solid var(--line-2); border-radius: var(--radius); background: var(--page); display: flex; flex-direction: column; gap: 8px; }
-.checks div { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
-
-/* Add a machine: the code once made, the one result line, and the SSH checks. Grey when fine; red only for what to fix. */
+/* Add a machine: the code once made, and the one result line. Grey when fine; red only for what to fix. */
 .code-box .digit.on { color: var(--ink); }
 .addm-line { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--muted); font-size: 13px; white-space: nowrap; }
 .addm-line .t { overflow: hidden; text-overflow: ellipsis; }
 .addm-line b { color: var(--ink); font-weight: 600; }
 .addm-line[role="alert"] { color: var(--ink-2); }
 .dot.done { background: var(--muted); }
-.checks div.ok { color: var(--ink-2); }
-.checks div.bad { color: var(--ink); }
-/* Added without Studio: the row in the theme's "needs you" amber; the quiet lines under a row (host key, what to do) stay grey. */
-.checks div.warn { color: var(--warning); }
-.checks .sub { margin: -4px 0 0 18px; font-size: 12px; color: var(--muted); align-self: flex-start; }
-.form-row .field.bad { border-color: var(--critical); }
 
 /* ---------- Add project (hostRojo.js): restored, the 2026-12-05 UX merge (2b4ce45) dropped these with devices.css's old block */
 .wdlg.hr { width: 600px; }

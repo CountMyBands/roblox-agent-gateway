@@ -10,8 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createFakeWorld } from '../src/machines/placeHostFake.js';
 import { StudioMcpWatch, accountIsLive, logStartedAt, mcpServerOn, withMcpServerOn } from '../src/features/signIn/studioMcp.js';
-import { parseAccountScan, readLocalAccount, writeLocalSettings } from '../src/machines/hosts/common.js';
-import { macAssistantSettingsWrite, macStudioAccount } from '../src/machines/hosts/mac.js';
+import { readLocalAccount, writeLocalSettings } from '../src/machines/hosts/common.js';
 import { SIGN_IN_ACCOUNT_LOG_SLACK_MS, SIGN_IN_ASSISTANT_SETTINGS_BACKUP_SUFFIX, SIGN_IN_STUDIO_MCP_ALERT_RECHECK_MS, SIGN_IN_STUDIO_MCP_TURN_ON_PER_HOUR } from '../src/constants/signIn.js';
 import { createRojoWorld } from '../src/features/rojo/fakes.js';
 import { ROJO_PLUGIN_OLD_WINDOW_SEEN_MS, ROJO_PLUGIN_SECRET_HEADER } from '../src/constants/rojo.js';
@@ -260,12 +259,7 @@ test('a machine whose account cannot be read (a remote Windows PC, a paired devi
   assert.equal(await bare.check('x'), null);
 });
 
-test("the hosts' account read and settings write: parsed scan, local files with a backup, and the Mac scripts read only and write through stdin", async () => {
-  assert.deepEqual(parseAccountScan(`LOG a_Studio_x_last.log\nUSER 123\nFILE yes\n${ON}\n\nGATEWAY_JSON:true\n`), { userId: '123', log: 'a_Studio_x_last.log', settings: `${ON}\n\n` });
-  assert.deepEqual(parseAccountScan('USER 5\nFILE no\nGATEWAY_JSON:true\n'), { userId: '5', log: null, settings: null });
-  assert.deepEqual(parseAccountScan('GATEWAY_JSON:true\n'), { userId: null, log: null, settings: null });
-  assert.throws(() => parseAccountScan('ssh: connect timed out'), /did not finish/);
-
+test("the hosts' account read and settings write: local files, with a backup", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rag-account-'));
   const logs = path.join(dir, 'logs');
   const settings = path.join(dir, 'AssistantSettings');
@@ -287,14 +281,6 @@ test("the hosts' account read and settings write: parsed scan, local files with 
   assert.equal(fs.existsSync(path.join(settings, '333.json.part')), false);
   await assert.rejects(writeLocalSettings({ files: fs.promises, folder: settings, userId: '../x', text: '{}' }), /not a Roblox user id/);
   fs.rmSync(dir, { recursive: true, force: true });
-
-  const read = macStudioAccount();
-  assert.doesNotMatch(read, /(^|[;&|]\s*)(rm|mv|cp|>)\s/, 'the account read changes nothing');
-  assert.match(read, /head -c \d+/, 'only the start of each log');
-  const write = macAssistantSettingsWrite('10000000002');
-  assert.match(write, /cp -p "\$p" "\$p"'\.gateway-backup'/);
-  assert.match(write, /cat > "\$p\.part" && mv -f "\$p\.part" "\$p"/);
-  assert.throws(() => macAssistantSettingsWrite("1; rm -rf ~"), /not a Roblox user id/);
 });
 
 /** @param {number} port @param {string} route @param {*} body @param {Record<string, string>} headers */

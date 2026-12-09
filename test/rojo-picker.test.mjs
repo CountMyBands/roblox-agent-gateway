@@ -2,18 +2,20 @@
 // /api/rojo/picker routes, dashboard/views/hostRojo.js): the recent and found
 // projects on a machine, one folder at a time for autocomplete (inside the
 // home folder unless it is a known project's), and a pasted git link cloned
-// there and hosted. The hub's disk is a temp folder; the Mac, its files, git
-// and Rojo are fakes (fakes.js FakeRemoteHost, a fake runner for the hub's
-// git): nothing real is reached.
+// there and hosted. The hub's disk is a temp folder; a machine paired by code
+// is a real app in-process (helpers.mjs appMachine) whose Rojo host
+// (devices/rojoHost.js) reads another temp folder, with fake Rojo processes
+// (fakes.js FakeRojoProcesses) and fake runners for git: nothing real is
+// reached. The app's own end (rojo.picker.*) is test/devices-rojo-host.test.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { FakeRemoteHost } from '../src/features/rojo/fakes.js';
-import { createPicker, isGitUrl, repoName, scripts } from '../src/features/rojo/picker.js';
-import { sshVia } from '../src/machines/hosts/common.js';
+import { FakeRojoProcesses } from '../src/features/rojo/fakes.js';
+import { createPicker, isGitUrl, repoName } from '../src/features/rojo/picker.js';
+import { createRojoHost } from '../src/devices/rojoHost.js';
 import { Activity } from '../src/core/activity.js';
-import { MOCK, mockMachine, startGateway, tmpDir } from './helpers.mjs';
+import { appMachine, mockMachine, startGateway, tmpDir, waitFor } from './helpers.mjs';
 import { ROJO_PICKER_LIST_MAX, ROJO_PICKER_RECENT_FILE } from '../src/constants/rojo.js';
 
 globalThis.location = /** @type {*} */ ({ hash: '', pathname: '/', search: '', origin: 'http://127.0.0.1:1', port: '1' });
@@ -21,7 +23,6 @@ globalThis.sessionStorage = /** @type {*} */ ({ getItem: () => null, setItem: ()
 globalThis.history = /** @type {*} */ ({ replaceState: () => {} });
 const H = await import('../dashboard/views/hostRojo.js');
 
-const PROJECT = JSON.stringify({ name: 'x', tree: { $className: 'DataModel' } });
 /** Writes files below a root. @param {string} root @param {(string|[string, string])[]} rels */
 function files(root, rels) {
   for (const entry of rels) {
@@ -84,9 +85,6 @@ test("a machine's own folders (rojo.picker.folders) replace the usual ones, and 
   const out = /** @type {*} */ (await picker.detect('win'));
   assert.deepEqual(out.found.map((f) => f.name), ['Obby'], 'only the folders set for this machine are searched');
   assert.equal(out.cloneFolder, path.join(home, 'Code'));
-  const find = scripts.find(['~/Code', '/Volumes/Work']);
-  assert.match(find, /for f in "\$HOME"\/'Code' '\/Volumes\/Work'; do/, 'over SSH too, ~ is that machine\'s home');
-  assert.match(scripts.clone('https://github.com/someone/Obby.git', 'Obby', '~/Code'), /d="\$HOME"\/'Code'\/'Obby'/);
 });
 
 test('the hub: one folder at a time for autocomplete, inside the home folder or a known project only (one Decision per folder)', async () => {
@@ -119,51 +117,6 @@ test('git links: https, ssh and git@ only, never one carrying a password or toke
   assert.equal(repoName('https://github.com/alex/Hollow-Game.git'), 'Hollow-Game');
   assert.equal(repoName('git@github.com:alex/protect.git/'), 'protect');
   assert.equal(H.repoNameOf('git@github.com:alex/Hollow-Game.git'), 'Hollow-Game', 'the window shows the same name');
-  const script = scripts.clone('https://github.com/alex/Hollow-Game.git', 'Hollow-Game');
-  assert.match(script, /git clone --quiet -- 'https:\/\/github\.com\/alex\/Hollow-Game\.git' "\$d"/, 'the link after --, quoted');
-  assert.match(script, /GIT_TERMINAL_PROMPT=0/, 'never waits on a prompt');
-  assert.match(scripts.list("/Users/tester/it's here", false), /d='\/Users\/tester\/it'\\''s here'/, 'paths are sh-quoted');
-  assert.throws(() => scripts.list('relative', false), /absolute/);
-});
-
-test('the Mac over SSH: found projects, autocomplete inside its home, and a clone that lands beside the other repos', async () => {
-  const mac = new FakeRemoteHost({ machine: 'agent' });
-  mac.project('/Users/tester/Documents/GitHub/Hollow-Game/default.project.json', { name: 'Hollow Game' });
-  mac.project('/Users/tester/Games/prairie-fort/default.project.json', { name: '[Game] Prairie Fort' });
-  mac.project('/Users/tester/Documents/GitHub/Hollow-Game/Packages/_Index/x/default.project.json');
-  mac.repo('https://github.com/alex/Obby-Rush.git', { 'default.project.json': PROJECT, 'src/init.luau': '' });
-  mac.repo('git@github.com:alex/Two.git', { 'game.project.json': PROJECT, 'lobby.project.json': PROJECT });
-  const machine = /** @type {*} */ ({ id: 'agent', transport: { kind: 'ssh', command: 'ssh', args: ['alex-macbook', 'studio-mcp'] } });
-  const activity = new Activity(rulesStub);
-  const picker = createPicker({ hub: () => 'win', host: () => ({ kind: 'ssh', os: 'mac', via: sshVia(machine) }), projects: () => [], activity, run: mac.run, dataDir: tmpDir() });
-
-  const out = /** @type {*} */ (await picker.detect('agent'));
-  assert.deepEqual(out.found.map((f) => [f.name, f.projectPath]), [
-    ['Hollow Game', '/Users/tester/Documents/GitHub/Hollow-Game/default.project.json'],
-    ['[Game] Prairie Fort', '/Users/tester/Games/prairie-fort/default.project.json'],
-  ], 'named from each project file on the Mac, not its folder, and not inside Packages');
-  assert.deepEqual([out.home, out.sep, out.cloneFolder], ['/Users/tester', '/', '/Users/tester/Documents/GitHub']);
-  assert.ok(mac.calls.every((c) => c.script.startsWith(': rojo-')), 'every command says what it is');
-
-  const gh = /** @type {*} */ (await picker.list('agent', '/Users/tester/Documents/GitHub'));
-  assert.deepEqual(gh.entries, [{ kind: 'dir', name: 'Hollow-Game' }]);
-  assert.deepEqual((/** @type {*} */ (await picker.list('agent', '/Users/tester/Documents/GitHub/'))).entries, gh.entries, 'a typed trailing slash lists the same folder');
-  const etc = /** @type {*} */ (await picker.list('agent', '/etc'));
-  assert.deepEqual([etc.refused, etc.reason], [true, 'rojo.ROJO_PICKER_HOME_ONLY'], 'the Mac checks its own $HOME');
-
-  const one = /** @type {*} */ (await picker.clone('agent', 'https://github.com/alex/Obby-Rush.git'));
-  assert.deepEqual(one, { dir: '/Users/tester/Documents/GitHub/Obby-Rush', projects: ['/Users/tester/Documents/GitHub/Obby-Rush/default.project.json'] });
-  const again = /** @type {*} */ (await picker.clone('agent', 'https://github.com/alex/Obby-Rush.git'));
-  assert.deepEqual([again.exists, again.dir], [true, '/Users/tester/Documents/GitHub/Obby-Rush'], 'never over an existing folder');
-  const two = /** @type {*} */ (await picker.clone('agent', 'git@github.com:alex/Two.git'));
-  assert.equal(two.projects.length, 2);
-  const missing = /** @type {*} */ (await picker.clone('agent', 'https://github.com/alex/Nope.git'));
-  assert.match(missing.error, /^The clone failed: fatal: repository/);
-  const token = /** @type {*} */ (await picker.clone('agent', 'https://alex:tok@github.com/alex/x.git'));
-  assert.match(token.error, /no password or token/);
-  assert.equal(mac.calls.filter((c) => c.op === 'clone').length, 4, 'a refused link never reaches the machine');
-  mac.reachable = false;
-  assert.match(String((/** @type {*} */ (await picker.list('agent', '/Users/tester'))).error), /Could not list .* on 'agent': ssh: connect/);
 });
 
 test('the hub clones through the process runner (git), never a shell', async () => {
@@ -184,16 +137,83 @@ test('the hub clones through the process runner (git), never a shell', async () 
   assert.match(String((/** @type {*} */ (await failing.clone('win', 'https://github.com/alex/Private.git'))).error), /could not read Username/);
 });
 
-test('through the API: the hub reads its own disk; the Mac over SSH, a clone and observe mode go through full()', async (t) => {
+test('a machine paired by code: its app reads its own disk in its own path style (a Mac from a Windows hub), and an unreachable app says why', async () => {
+  /** @type {{method: string, params: *}[]} */
+  const calls = [];
+  let reachable = true;
+  const answers = /** @type {Record<string, (p: *) => *>} */ ({
+    'rojo.picker.detect': () => ({ os: 'mac', home: '/Users/tester', files: [
+      { file: '/Users/tester/Documents/GitHub/Hollow-Game/default.project.json', name: 'Hollow Game' },
+      { file: '/Users/tester/Games/prairie-fort/default.project.json', name: '[Game] Prairie Fort' },
+      { file: '/Users/tester/Games/unnamed/default.project.json', name: ' ' },
+    ] }),
+    'rojo.picker.list': (p) => (p.dir.startsWith('/Users/tester') ? { home: '/Users/tester', entries: ['d/Hollow-Game', 'x/junk', 'f/default.project.json'] } : { home: '/Users/tester', outside: true }),
+    'rojo.picker.clone': (p) => (p.url.endsWith('Two.git')
+      ? { dir: '/Users/tester/Documents/GitHub/Two', files: ['/Users/tester/Documents/GitHub/Two/places/lobby.project.json', '/Users/tester/Documents/GitHub/Two/game.project.json'] }
+      : { exists: true, dir: '/Users/tester/Documents/GitHub/Obby-Rush' }),
+  });
+  const call = async (/** @type {string} */ method, /** @type {*} */ params) => {
+    calls.push({ method, params });
+    if (!reachable) throw new Error("the app's link closed");
+    return answers[method](params);
+  };
+  const activity = new Activity(rulesStub);
+  const picker = createPicker({ hub: () => 'win', host: () => ({ kind: 'device', os: 'mac', call: /** @type {*} */ (call) }), projects: () => [], activity, dataDir: tmpDir() });
+
+  const out = /** @type {*} */ (await picker.detect('agent'));
+  assert.deepEqual(out.found.map((f) => [f.name, f.projectPath]), [
+    ['Hollow Game', '/Users/tester/Documents/GitHub/Hollow-Game/default.project.json'],
+    ['[Game] Prairie Fort', '/Users/tester/Games/prairie-fort/default.project.json'],
+    ['unnamed', '/Users/tester/Games/unnamed/default.project.json'],
+  ], 'named from each project file there, else its folder');
+  assert.deepEqual([out.home, out.sep, out.cloneFolder], ['/Users/tester', '/', '/Users/tester/Documents/GitHub']);
+  assert.deepEqual(calls[0], { method: 'rojo.picker.detect', params: { folders: ['~/Documents/GitHub', '~/Documents/Games', '~/Games', '~/Developer', '~/Projects'] } }, "the Mac's usual folders, expanded there");
+
+  const gh = /** @type {*} */ (await picker.list('agent', '/Users/tester/Documents/GitHub/'));
+  assert.deepEqual(gh.entries, [{ kind: 'dir', name: 'Hollow-Game' }, { kind: 'project', name: 'default.project.json' }], 'only folders and project files, folders first');
+  assert.equal(calls.at(-1)?.params.dir, '/Users/tester/Documents/GitHub', 'a typed trailing slash lists the same folder');
+  const etc = /** @type {*} */ (await picker.list('agent', '/etc'));
+  assert.deepEqual([etc.refused, etc.reason], [true, 'rojo.ROJO_PICKER_HOME_ONLY'], 'the Mac checks its own home folder');
+  const asked = calls.length;
+  assert.match(String((/** @type {*} */ (await picker.list('agent', 'C:\\Users'))).error), /Not a full path on 'agent'/, "a Windows path is not one on the Mac");
+  assert.equal(calls.length, asked, 'a bad path never reaches the app');
+
+  const two = /** @type {*} */ (await picker.clone('agent', 'git@github.com:alex/Two.git'));
+  assert.deepEqual(two, { dir: '/Users/tester/Documents/GitHub/Two', projects: ['/Users/tester/Documents/GitHub/Two/game.project.json', '/Users/tester/Documents/GitHub/Two/places/lobby.project.json'] }, 'the top one first');
+  const again = /** @type {*} */ (await picker.clone('agent', 'https://github.com/alex/Obby-Rush.git'));
+  assert.deepEqual([again.exists, again.dir], [true, '/Users/tester/Documents/GitHub/Obby-Rush'], 'never over an existing folder');
+  const token = /** @type {*} */ (await picker.clone('agent', 'https://alex:tok@github.com/alex/x.git'));
+  assert.match(token.error, /no password or token/);
+  assert.equal(calls.filter((c) => c.method === 'rojo.picker.clone').length, 2, 'a refused link never reaches the machine');
+  reachable = false;
+  assert.match(String((/** @type {*} */ (await picker.list('agent', '/Users/tester'))).error), /Could not list \/Users\/tester on 'agent': the app's link closed/);
+});
+
+test('through the API: the hub reads its own disk; a machine paired by code through its app; a clone and observe mode go through full()', async (t) => {
   const home = hubHome();
-  const mac = new FakeRemoteHost({ machine: 'agent' });
-  mac.project('/Users/tester/Documents/GitHub/Hollow-Game/default.project.json', { name: 'hollow-game' });
-  mac.repo('https://github.com/alex/Obby-Rush.git', { 'default.project.json': JSON.stringify({ name: 'obby-rush', tree: { $className: 'DataModel' } }) });
-  const ssh = (/** @type {string} */ id, /** @type {string} */ label) => ({ id, label, enabled: true, transport: { kind: 'ssh', command: process.execPath, args: [MOCK, `${id}.tail1234.ts.net`], env: { MOCK_NAME: id, MOCK_STUDIOS: '[]' } } });
-  const g = await startGateway([mockMachine('win', { MOCK_STUDIOS: '[]' }, { label: 'Windows PC' }), ssh('agent', "Alex's MacBook")], {
+  // The app runs here, so its machine is this PC's OS and its disk a temp folder.
+  const hereOs = process.platform === 'win32' ? 'windows' : 'mac';
+  const appHome = tmpDir();
+  const gh = path.join(appHome, 'Documents', 'GitHub');
+  files(gh, [['Hollow-Game/default.project.json', 'hollow-game']]);
+  /** @type {string[][]} */
+  const gitRuns = [];
+  /** @type {import('../src/machines/hosts/common.js').Run} */
+  const appGit = async (_command, args) => {
+    gitRuns.push(args);
+    if (args.at(-2) !== 'https://github.com/alex/Obby-Rush.git') return { code: 128, stdout: '', stderr: 'fatal: repository not found' }; // not-a-rule: git's exit code
+    files(args.at(-1), [['default.project.json', 'obby-rush']]);
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  const served = new FakeRojoProcesses({ firstPid: 7100 }); // not-a-rule: fake pids
+  const real = createRojoHost({ dataDir: tmpDir(), processes: served.adapter(), rojoCommand: 'rojo-fake', run: appGit, home: appHome, reveal: async () => {} });
+  /** @type {string[]} every rojo.* the app was asked */
+  const asked = [];
+  const rojoHost = { ...real, methods: Object.fromEntries(Object.entries(real.methods).map(([name, fn]) => [name, (/** @type {*[]} */ ...a) => { asked.push(name); return /** @type {*} */ (fn)(...a); }])) };
+  const g = await startGateway([mockMachine('win', { MOCK_STUDIOS: '[]' }, { label: 'Windows PC' }), appMachine('agent', { MOCK_STUDIOS: '[]' }, { label: "Alex's MacBook", os: hereOs, rojoHost })], {
     mode: 'full',
-    values: [{ rule: 'rojo.mayHost', scope: 'machine', target: 'agent', value: 'yes' }, { rule: 'machines.os', scope: 'machine', target: 'agent', value: 'mac' }],
-    deps: { features: { rojo: { run: mac.run, pickerHome: home, pickerOs: 'windows' } } },
+    values: [{ rule: 'rojo.mayHost', scope: 'machine', target: 'agent', value: 'yes' }],
+    deps: { features: { rojo: { pickerHome: home, pickerOs: 'windows' } } },
   });
   t.after(() => g.close());
 
@@ -213,22 +233,23 @@ test('through the API: the hub reads its own disk; the Mac over SSH, a clone and
 
   const cloned = await g.api('POST', '/rojo/picker/agent/clone', { url: 'https://github.com/alex/Obby-Rush.git' });
   assert.equal(cloned.status, 201, cloned.text);
-  assert.deepEqual([cloned.body.cloned, cloned.body.project.name, cloned.body.project.machine], ['/Users/tester/Documents/GitHub/Obby-Rush', 'obby-rush', 'agent']);
-  assert.deepEqual(mac.serving(), [cloned.body.project.port], 'started there at once');
+  assert.deepEqual([cloned.body.cloned, cloned.body.project.name, cloned.body.project.machine], [path.join(gh, 'Obby-Rush'), 'obby-rush', 'agent']);
+  await waitFor(() => served.onPort(cloned.body.project.port), 10000, 'the clone to be served there at once');
   assert.equal((await g.api('POST', '/rojo/picker/agent/clone', { url: 'https://alex:tok@github.com/alex/x.git' })).status, 400);
+  assert.equal(gitRuns.length, 1, 'a refused link never reaches git there');
 
   // Removed, it stays in Recent.
   assert.equal((await g.api('DELETE', `/rojo/projects/${encodeURIComponent(cloned.body.project.id)}`)).status, 200);
   const after = (await g.api('GET', '/rojo/picker/agent')).body;
   assert.deepEqual(after.recent.map((r) => [r.name, Boolean(r.known)]), [['obby-rush', false]]);
 
-  // Observe mode: nothing reaches the Mac and nothing is cloned; the hub's own disk is still read.
+  // Observe mode: nothing reaches the app and nothing is cloned; the hub's own disk is still read.
   g.gw.router.mode = 'observe';
-  const before = mac.calls.length;
+  const before = asked.length;
   assert.equal((await g.api('GET', '/rojo/picker/agent')).status, 409);
-  assert.equal((await g.api('GET', `/rojo/picker/agent/list?dir=${encodeURIComponent('/Users/tester')}`)).status, 409);
+  assert.equal((await g.api('GET', `/rojo/picker/agent/list?dir=${encodeURIComponent(appHome)}`)).status, 409);
   assert.equal((await g.api('POST', '/rojo/picker/win/clone', { url: 'https://github.com/alex/Obby-Rush.git' })).status, 409);
-  assert.equal(mac.calls.length, before);
+  assert.deepEqual(asked.slice(before), []);
   assert.equal((await g.api('GET', '/rojo/picker/win')).status, 200);
   assert.equal((await g.api('GET', '/rojo/picker/win', undefined, { as: null })).status, 401, 'the hub admin token only');
 });

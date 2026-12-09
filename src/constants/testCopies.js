@@ -214,17 +214,6 @@ export const TEST_COPIES_GIT_STATE_TIMEOUT_MS = 15_000;
 // ---------------------------------------------------------------- delivering it
 
 /**
- * Copy delivery time limit (ms).
- *
- * Why: A copy (~15 MB) must reach its machine well inside an agent client's usual 300 s call limit, which also covers the download and launch.
- * v2: lib/place-hosts.js:57-59
- * Learned from: 4ee1ceb
- * Applies to: open_test_copy, run_playtest
- * Was the fixed rule testCopies.deliver.timeoutMs.
- */
-export const TEST_COPIES_DELIVER_TIMEOUT_MS = 150_000;
-
-/**
  * Give up on a stalled delivery after (ms).
  *
  * Why: A delivery that makes no progress fails fast instead of hanging the call.
@@ -631,20 +620,20 @@ export const TEST_COPIES_ROJO_SYNC_EVERY_COPY = true;
 /**
  * How long (s) a copy's one-time sync may take: the plugin's wait for Rojo to say it synced (TEST_COPIES_ROJO_SYNC).
  *
- * Why: a big project's first sync into a fresh window takes some seconds over an SSH tunnel; a minute covers it while
+ * Why: a big project's first sync into a fresh window takes some seconds over a tunnel; a minute covers it while
  *   a run waiting on the copy is not held long.
  * Applies to: TEST_COPIES_ROJO_SYNC
  */
 export const TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS = 60;
 
 /**
- * The links a copy's one-time sync may use (TEST_COPIES_ROJO_SYNC): the copy on the project's host, or an SSH tunnel to
- * it. A copy another link would need (Tailscale, the LAN) is not synced and says so.
+ * The links a copy's one-time sync may use (TEST_COPIES_ROJO_SYNC): the copy on the project's host, or a tunnel through
+ * its machine's app. A copy another link would need (Tailscale, the LAN) is not synced and says so.
  *
- * Why: those links move the project's advertised address for its holder too; the SSH tunnel does not.
+ * Why: those links move the project's advertised address for its holder too; the app's tunnel does not.
  * Applies to: TEST_COPIES_ROJO_SYNC
  */
-export const TEST_COPIES_ROJO_SYNC_LINKS = Object.freeze(['thisPC', 'sshTunnel']);
+export const TEST_COPIES_ROJO_SYNC_LINKS = Object.freeze(['thisPC', 'appTunnel']);
 
 /**
  * What a copy's answer says when its one-time sync failed (TEST_COPIES_ROJO_SYNC); {project}, {why}. It goes before
@@ -703,7 +692,7 @@ export const TEST_COPIES_ROOM_POLL_MS = 5_000;
 /**
  * How long picking a machine for a test copy waits for each machine's sign-in check (ms).
  *
- * Why: Picks run one at a time and check every enabled machine's sign-in. A machine whose sign-in is not known to be fine is read over SSH, and one slow machine (a swap-saturated Mac) held every agent's open_test_copy for as long as its read took: 10 s per pick, measured with fakes (bug hunt N2). Past this wait the pick uses what is known so far (unknown) and the check finishes in the background; the launch still checks sign-in before it opens anything (SIGN_IN_CHECK_BEFORE_LAUNCH).
+ * Why: Picks run one at a time and check every enabled machine's sign-in. A machine whose sign-in is not known to be fine is read through its app, and one slow machine (a swap-saturated Mac) held every agent's open_test_copy for as long as its read took: 10 s per pick, measured with fakes (bug hunt N2). Past this wait the pick uses what is known so far (unknown) and the check finishes in the background; the launch still checks sign-in before it opens anything (SIGN_IN_CHECK_BEFORE_LAUNCH).
  * Learned from: 2026-12-04 bug hunt N2
  * Applies to: open_test_copy, run_playtest
  */

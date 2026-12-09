@@ -170,7 +170,7 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
     // A window the gateway didn't launch is matched by its listed name, known only once this machine was listed here
     // (a launch lists it); on a machine the gateway never launches on (the hub) that never happened, so list it now.
     if (!ours) await studios.listOn(machine).catch(() => null);
-    // STUDIO_CLOSE_MATCH_BY_LOG: processes that show no place or title (a Windows PC over SSH) are matched by their own log.
+    // STUDIO_CLOSE_MATCH_BY_LOG: processes that show no place or title (a Studio in another session's desktop) are matched by their own log.
     const read = await withLogPlaces(reach.host, procs);
     procs = read.procs;
     let identity = studios.identityOf(id);

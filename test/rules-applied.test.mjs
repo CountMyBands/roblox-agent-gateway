@@ -109,14 +109,13 @@ test('G15: an error on the device port after it listens is logged, never thrown 
 });
 
 test('G4: a Rojo lease the rules now refuse is released with a Decision naming the rule; its relay or tunnel goes with it', async () => {
-  // 'imac' is paired by code: the LAN (encrypted) reaches only such a machine; its app's forwards are a stand-in.
+  // Every remote machine is paired by code; its app's tunnels and forwards are the fake device link (w.tunnels).
   const cert = makeSelfSignedCert();
   const w = await createRojoWorld({
-    values: { global: { 'rojo.links.allowed': ['thisPC', 'sshTunnel', 'lan'] }, machines: { agent: { 'rojo.maySync': 'yes' }, igloo: { 'rojo.maySync': 'yes' }, imac: { 'rojo.maySync': 'yes' } } },
+    values: { global: { 'rojo.links.allowed': ['thisPC', 'appTunnel', 'lan'] }, machines: { agent: { 'rojo.maySync': 'yes' }, igloo: { 'rojo.maySync': 'yes' }, imac: { 'rojo.maySync': 'yes' } } },
     machines: [{ id: 'win' }, { id: 'agent', remote: true }, { id: 'igloo', remote: true }, { id: 'imac', device: true }],
     gatewayWindows: ['agent:mac', 'igloo:pc', 'imac:one'], addresses: { tailscale: null, lan: '192.168.1.20' },
     deps: {
-      devices: { call: async (_m, _method, p) => ({ forwards: p.forwards }), describe: () => ({ connected: true, connectedAt: 'once' }) },
       hubCert: { ensure: async () => cert, pin: () => cert.pin },
     },
   });
@@ -128,19 +127,19 @@ test('G4: a Rojo lease the rules now refuse is released with a Decision naming t
   assert.equal((await w.call('rojo_connect', { target_studio_id: 'agent:mac', project: 'Hollow Game' })).isError, false);
   assert.equal((await w.call('rojo_connect', { target_studio_id: 'igloo:pc', project: 'Sim' })).isError, false);
   assert.equal((await w.call('rojo_connect', { target_studio_id: 'win:copy', project: 'Copy' })).isError, false);
-  assert.equal(w.feature.leases.holderOf(harbor.id).link, 'sshTunnel');
-  // Hollow Game moves to the LAN: SSH tunnels turned off, a new connect from the machine paired by code picks LAN.
+  assert.equal(w.feature.leases.holderOf(harbor.id).link, 'appTunnel');
+  // Hollow Game moves to the LAN: tunnels through the app turned off, a new connect from 'imac' picks LAN.
   w.rules.useValues({ global: { 'rojo.links.allowed': ['thisPC', 'lan'] }, machines: { agent: { 'rojo.maySync': 'yes' }, igloo: { 'rojo.maySync': 'yes' }, imac: { 'rojo.maySync': 'yes' } } });
-  assert.deepEqual(w.feature.revalidateLeases().sort(), [harbor.id, sim.id].sort(), 'the SSH-tunnel leases go');
+  assert.deepEqual(w.feature.revalidateLeases().sort(), [harbor.id, sim.id].sort(), 'the app-tunnel leases go');
   assert.equal((await w.call('rojo_connect', { target_studio_id: 'imac:one', project: 'Hollow Game' })).isError, false);
   assert.equal(w.feature.leases.holderOf(harbor.id).link, 'lan');
   assert.deepEqual(w.relays.live(), [`192.168.1.20:${harbor.port}`]);
   const first = w.decisions().filter((d) => d.rule === 'rojo.links.allowed' && /after a settings change/.test(d.summary));
   assert.equal(first.length, 2);
-  assert.match(first[0].summary, /its link 'sshTunnel' is no longer allowed/);
+  assert.match(first[0].summary, /its link 'appTunnel' is no longer allowed/);
 
   // LAN turned off: Hollow Game's LAN lease goes, and its relay closes; the hub's own window keeps its sync.
-  w.rules.useValues({ global: { 'rojo.links.allowed': ['thisPC', 'sshTunnel'] }, machines: { agent: { 'rojo.maySync': 'yes' }, imac: { 'rojo.maySync': 'yes' } } });
+  w.rules.useValues({ global: { 'rojo.links.allowed': ['thisPC', 'appTunnel'] }, machines: { agent: { 'rojo.maySync': 'yes' }, imac: { 'rojo.maySync': 'yes' } } });
   assert.deepEqual(w.feature.revalidateLeases(), [harbor.id]);
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(w.relays.live(), [], 'the relay closes with the lease');
@@ -151,11 +150,11 @@ test('G4: a Rojo lease the rules now refuse is released with a Decision naming t
 
   // A machine's Studios may no longer sync: its lease goes, naming rojo.maySync, and its tunnel with it.
   assert.equal((await w.call('rojo_connect', { target_studio_id: 'agent:mac', project: 'Hollow Game' })).isError, false);
-  assert.ok(w.ssh.live().length >= 1);
-  w.rules.useValues({ global: { 'rojo.links.allowed': ['thisPC', 'sshTunnel'] }, machines: { agent: { 'rojo.maySync': 'no' } } });
+  assert.ok(w.tunnels.live().length >= 1);
+  w.rules.useValues({ global: { 'rojo.links.allowed': ['thisPC', 'appTunnel'] }, machines: { agent: { 'rojo.maySync': 'no' } } });
   assert.deepEqual(w.feature.revalidateLeases(), [harbor.id]);
   assert.equal(w.decisions().at(-1).rule, 'rojo.maySync');
-  assert.deepEqual(w.ssh.live(), [], 'no tunnel left to the Mac');
+  assert.deepEqual(w.tunnels.live(), [], 'no tunnel left to the Mac');
   // The Mac's plugin, still syncing, is told to disconnect at its next report.
   const r = w.feature.api.plugin.report({ machine: 'agent', studioId: 'agent:mac', pluginVersion: 99, connected: harbor.id });
   assert.equal(r.action, 'disconnect');

@@ -295,7 +295,7 @@ export function agentWindowsOn(map, machine) {
  */
 export const LINK_KINDS = [
   { id: 'thisPC', title: 'This PC', line: 'Studios on the machine that holds the project. Always on.', fixed: true },
-  { id: 'sshTunnel', title: 'SSH tunnel', line: 'Through the gateway\'s own connection to a machine.' },
+  { id: 'appTunnel', title: 'Through the app', line: 'Inside the gateway app\'s own link to a machine.' },
   { id: 'tailscale', title: 'Tailscale', line: 'To machines in your gateway, over your tailnet.' },
   { id: 'lan', title: 'LAN', line: 'To machines in your gateway, encrypted over your local network.' },
 ];
@@ -600,7 +600,7 @@ export async function mount(ctx) {
       const label = R.get('machines.label')?.machines?.[id]?.value;
       const os = R.get('machines.os')?.machines?.[id]?.value ?? 'auto';
       return {
-        id, name: machineName(label || s?.label || mm?.label, id), hub: id === hubId(), os, reach: mm?.reach?.kind ?? (s?.remote ? 'ssh' : 'thisPC'),
+        id, name: machineName(label || s?.label || mm?.label, id), hub: id === hubId(), os, reach: mm?.reach?.kind ?? (s?.remote ? 'device' : 'thisPC'),
         // Its route list as the link reports it (devices.routes): each route's address and state, for routeRows.
         routes: mm?.reach?.routes ?? null,
         configLabel: s?.label || mm?.label || '', state: s?.state ?? mm?.state ?? 'unknown',
@@ -1093,7 +1093,7 @@ export async function mount(ctx) {
           h('div', { class: 'set-desc' }, desc),
           err ? h('div', { class: 'set-err', role: 'alert' }, problemIcon('actionFailed'), err) : null),
         h('div', { class: 'set-ctl' }, gone
-          ? (hub ? h('button', { type: 'button', class: 'btn primary', onclick: () => ctx.navigate('#/add-machine/code') }, 'Pair again') : null)
+          ? (hub ? h('button', { type: 'button', class: 'btn primary', onclick: () => ctx.navigate(`#/add-machine/code/${encodeURIComponent(m.id)}`) }, 'Pair again') : null)
           : h('button', { type: 'button', class: 'btn', disabled: ro, 'data-fk': `unpair-${m.id}`, onclick: unpair }, 'Unpair')));
     }
     return h('div', { class: 'set-row' },

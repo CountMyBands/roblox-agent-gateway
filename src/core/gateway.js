@@ -37,9 +37,8 @@ import { startServer } from './server.js';
 import { stopStep } from './stopStep.js';
 import { apiRouter, signInShown } from './api.js';
 import { createAuth, loadAdminToken } from './auth.js';
-import { createMachineRegistry } from '../machines/registry.js';
+import { createMachineRegistry, deviceTransport, migrateToAppLink, toAppLink } from '../machines/registry.js';
 import { formerIdsOf } from '../machines/machineId.js';
-import { createSshAdd } from '../machines/sshAdd.js';
 import { createPairing } from '../machines/pairing.js';
 import { createDeviceLink } from '../machines/deviceLink.js';
 import { StaleLinks } from '../machines/staleLinks.js';
@@ -89,9 +88,9 @@ import { APP_UPDATE_NAMES_SYNCS_IN_PLAY, APP_UPDATE_SYNCS_IN_PLAY_EVERY_MS } fro
  * @property {{find: (project: string) => {project: {id: string, name: string, projectPath: string}}|{error: string}, list?: () => {id: string}[]}} [projects]
  *   the projects open_test_copy and run_playtest find; default: the Rojo feature's (rojo.projects)
  * @property {Partial<Record<'studios'|'playtests'|'signIn'|'launch'|'rojo'|'testCopies'|'uploads'|'transfer'|'images'|'devices'|'scripted'|'status', Record<string, *>>>} [features]  per-feature deps, merged last
- * @property {{run?: import('../machines/hosts/common.js').Run, start?: (b: Backend) => void, randomCode?: () => string, now?: () => number}} [addMachines]
- *   Add a machine (machines/registry.js, sshAdd.js, pairing.js): run tests an SSH address (default: deps.run; tests pass a fake runner here,
- *   never deps.run); start connects a new machine (default Backend.start; tests pass a no-op); randomCode, now: tests' known pairing code and clock
+ * @property {{start?: (b: Backend) => void, randomCode?: () => string, now?: () => number}} [addMachines]
+ *   Add a machine (machines/registry.js, pairing.js): start connects a new machine (default Backend.start; tests pass a no-op);
+ *   randomCode, now: tests' known pairing code and clock
  * @property {{timing?: import('../machines/deviceLink.js').Timing, run?: import('../machines/hosts/common.js').Run, skipTailnet?: {constant: string, why: string}}} [devices]  the device link (machines/deviceLink.js): tests pass shorter heartbeats;
  *   run: the process runner for the Tailscale CLI (tests and the demo pass a fake; default deps.run);
  *   skipTailnet: never publish the device port on the tailnet, and why (a dev run beside a live gateway: besideOptions())
@@ -103,14 +102,16 @@ export const VERSION = (() => { try { return String(JSON.parse(fs.readFileSync(P
 /**
  * Reads a machines file: a JSON list of machines (or {machines: [...]}) in
  * the shape the v2 import produces: {id, label?, enabled?, os?, formerIds?, transport: {kind, command, args?, env?}}.
- * A machine paired by code has transport.kind 'device' and no command (machines/pairing.js).
+ * A machine paired by code has transport.kind 'device' and no command (machines/pairing.js). A machine still written
+ * as reached over SSH is read as one reached through its app (MACHINES_APP_LINK_ONLY; createGateway rewrites the file).
  * @param {string} file @returns {Machine[]}
  */
 export function loadMachines(file) {
   const data = JSON.parse(fs.readFileSync(file, 'utf8'));
   const list = Array.isArray(data) ? data : data?.machines;
   if (!Array.isArray(list)) throw new Error(`${file}: expected a list of machines, or {"machines": [...]}`);
-  return list.map((m, i) => {
+  return list.map((raw, i) => {
+    const m = toAppLink(raw);
     const device = m?.transport?.kind === 'device';
     if (!m || typeof m.id !== 'string' || (!device && typeof m.transport?.command !== 'string')) throw new Error(`${file}: machine ${i + 1} needs an id and transport.command`);
     return {
@@ -118,7 +119,7 @@ export function loadMachines(file) {
       ...(m.os === 'windows' || m.os === 'mac' ? { os: m.os } : {}),
       // Ids it had before a rename (machines/rename.js): agents' calls naming one are refused with the new id (MACHINES_OLD_ID_REFUSED).
       ...(formerIdsOf(m).length ? { formerIds: formerIdsOf(m) } : {}),
-      transport: { kind: device ? 'device' : m.transport.kind === 'ssh' ? 'ssh' : 'local', command: String(m.transport.command ?? ''), args: Array.isArray(m.transport.args) ? m.transport.args.map(String) : [], env: m.transport.env && typeof m.transport.env === 'object' ? m.transport.env : {} },
+      transport: device ? deviceTransport() : { kind: 'local', command: String(m.transport.command ?? ''), args: Array.isArray(m.transport.args) ? m.transport.args.map(String) : [], env: m.transport.env && typeof m.transport.env === 'object' ? m.transport.env : {} },
     };
   });
 }
@@ -141,6 +142,26 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const deviceLog = createActivityLog({ dataDir, file: DATA_LOGS_DEVICES_FILE, match: isDeviceEntry, maxBytes: DATA_LOGS_DEVICES_MAX_BYTES });
   const activity = new Activity(rules, { history: createCallHistory({ dataDir }), logs: [rojoSyncLog, deviceLog] });
   const cacheDir = path.join(dataDir, 'cache');
+
+  // MACHINES_APP_LINK_ONLY: a machine still reached over SSH moves to its app's link, in the machines file (backed up
+  // first) and here; one Decision names them.
+  /** @type {{moved: string[], backup: string|null}} */
+  let fromFile = { moved: [], backup: null };
+  if (machinesFile) {
+    try { fromFile = migrateToAppLink(machinesFile, { ...(deps.now ? { now: deps.now } : {}) }); } catch (e) {
+      activity.event({ type: 'machine', message: `could not move the machines reached over SSH to their app's link in ${machinesFile} (${e instanceof Error ? e.message : e}); they are reached through their app for this run` });
+    }
+  }
+  const movedHere = machines.filter((m) => /** @type {*} */ (m.transport)?.kind === 'ssh').map((m) => m.id);
+  machines = machines.map(toAppLink);
+  const moved = [...new Set([...fromFile.moved, ...movedHere])];
+  if (moved.length) {
+    activity.decide({
+      constant: 'machines.MACHINES_APP_LINK_ONLY', action: 'other',
+      summary: `Moved ${moved.map((id) => `'${id}'`).join(', ')} from SSH to their app's link: each is reached through its gateway app now, and one whose app is not paired is down until it is paired from its Settings page${fromFile.backup ? ` (the machines file was backed up to ${fromFile.backup})` : ''}`,
+      detail: { machines: moved.join(', '), backup: fromFile.backup },
+    });
+  }
 
   // The device link: a machine paired by code is reached through its app
   // (machines/deviceLink.js). Its token check and the code exchange are read
@@ -322,9 +343,9 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       openPlace: (/** @type {*} */ args) => L.launcher.open(args, { byUser: true, userClick: true }),
       isOpening: (/** @type {string} */ machine, /** @type {number} */ placeId) => L.launcher.isOpening(machine, placeId),
       ...(deps.sleep ? { sleep: deps.sleep } : {}),
-      // The process runner installs the Rojo plugin on a Mac or Windows machine over its SSH link (only real entry points pass one).
+      // The process runner clones a repo on the hub for the project picker (only real entry points pass one).
       ...(deps.run ? { run: deps.run } : {}),
-      // A machine paired by code gets the plugin through its app, over the device link.
+      // A machine paired by code gets the plugin, its Rojo projects and its tunnels through its app, over the device link.
       devices, hubCert,
       ...fd.rojo,
     },
@@ -408,7 +429,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       isBusy: (fullId) => S.inUse(fullId),
       isBlocked: (fullId) => S.isQuarantined(fullId),
       isTestCopy: (fullId) => Boolean(testCopies.copies.testCopyOf(fullId)),
-      // A machine paired by code whose app offers tunnels gets the relay forward over its device link (no ssh).
+      // A machine paired by code whose app offers tunnels gets the relay forward over its device link.
       devices,
       ...fd.transfer,
     },
@@ -568,18 +589,17 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   // The dashboard API, and who may call it.
   const adminToken = await loadAdminToken(secrets, activity);
   const auth = createAuth({ secrets, adminToken, machines: () => [...router.backends.keys()], renamed: (n) => router.resolveMachine(n, { any: true })?.id ?? null });
-  // Add a machine: over SSH (tested through the runner) or a device paired by code.
+  // Add a machine: a device paired by code (a new machine, or the app of one already listed).
   const am = deps.addMachines ?? {};
   machineRegistryRef = createMachineRegistry({ router, rules, activity, cacheDir, clientVersion: VERSION, file: machinesFile, deviceLink: devices, store, ...(am.start ? { start: am.start } : {}) });
   const machineRegistry = machineRegistryRef;
   const adding = {
     registry: machineRegistry,
-    ssh: createSshAdd({ registry: machineRegistry, router, activity, run: am.run ?? deps.run ?? null }),
-    pairing: createPairing({ auth, registry: machineRegistry, activity, hubAddress: () => devices.hubUrl(), hubRoutes: () => devices.routes(), hubPin: async () => (await hubCert.ensure())?.pin ?? null, machineOf: (id) => { const m = router.backends.get(id)?.machine; return m ? { ...m, os: osOf(m, rules, m.transport?.kind === 'ssh') ?? undefined } : null; }, run: am.run ?? deps.run ?? null, ...(am.now ?? deps.now ? { now: am.now ?? deps.now } : {}), ...(am.randomCode ? { randomCode: am.randomCode } : {}) }),
+    pairing: createPairing({ auth, registry: machineRegistry, activity, hubAddress: () => devices.hubUrl(), hubPin: async () => (await hubCert.ensure())?.pin ?? null, machineOf: (id) => { const m = router.backends.get(id)?.machine; return m ? { ...m, os: osOf(m, rules, m.transport?.kind === 'device') ?? undefined } : null; }, ...(am.now ?? deps.now ? { now: am.now ?? deps.now } : {}), ...(am.randomCode ? { randomCode: am.randomCode } : {}) }),
   };
   authRef = auth;
   pairingRef = adding.pairing;
-  // Setting up the install: Devices' Get started card, gateway_setup, add_machine and set_key; Remove a machine is the person's.
+  // Setting up the install: Devices' Get started card, gateway_setup and set_key; Remove a machine is the person's.
   const setup = createSetup({
     ...ctx,
     deps: {

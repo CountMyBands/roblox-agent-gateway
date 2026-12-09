@@ -168,7 +168,7 @@ export const TOOLS_GATEWAY_RESTART_EXAMPLE = "Machine name, e.g. '{hubName}'.";
 /**
  * gateway_status hides how machines are reached.
  *
- * Why: Agents never see machine commands, ssh arguments, environment or process ids.
+ * Why: Agents never see machine commands, arguments, environment or process ids.
  * v2: server.js:3052
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: gateway_status

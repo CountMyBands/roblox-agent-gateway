@@ -8,8 +8,9 @@ import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { MOCK, mockMachine, startGateway, tmpDir } from './helpers.mjs';
-import { FakeRemoteHost } from '../src/features/rojo/fakes.js';
+import { appMachine, mockMachine, startGateway, tmpDir, waitFor } from './helpers.mjs';
+import { FakeRojoProcesses } from '../src/features/rojo/fakes.js';
+import { createRojoHost } from '../src/devices/rojoHost.js';
 import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
 
 // The dashboard modules read location/sessionStorage when imported (api.js takes the token from the fragment).
@@ -30,7 +31,7 @@ function sampleMap() {
     gateway: { host: '127.0.0.1', port: 5999, version: 'x', mode: 'full' },
     hub: 'win',
     machines: [
-      { id: 'agent', label: "Alex's MacBook", formFactor: 'laptop', enabled: true, state: 'connected', remote: true, roles: ['playtests'], signIn: 'signed_in', reach: { kind: 'ssh', via: 'tailscale' }, downSince: null, testCopiesMax: 3,
+      { id: 'agent', label: "Alex's MacBook", formFactor: 'laptop', enabled: true, state: 'connected', remote: true, roles: ['playtests'], signIn: 'signed_in', reach: { kind: 'device', via: 'tailscale' }, downSince: null, testCopiesMax: 3,
         projects: [
           { key: '4417301', name: 'Hollow Game', rojo: [], studios: ['agent:harbor'], testCopies: [{ target: 'agent:alley', purpose: 'Alley combat loop', state: 'open' }] },
           { key: '6630003', name: null, rojo: [], studios: [], testCopies: [{ target: 'agent:wave3', purpose: 'Wave 3 check', state: 'open' }] },
@@ -40,11 +41,11 @@ function sampleMap() {
           { key: '4417301', name: 'Hollow Game', rojo: ['hollow-game'], studios: ['win:harbor'], testCopies: [] },
           { key: '5523002', name: 'Diamond Dig', rojo: [], studios: ['win:dig'], testCopies: [] },
         ] },
-      { id: 'igloo', label: "Kim's PC", enabled: true, state: 'connected', remote: true, roles: [], signIn: 'signed_out', problems: [{ key: 'signedOut', since: null, text: 'Studio there is signed out.', cause: null, fix: 'recheckSignIn' }], reach: { kind: 'ssh', via: 'tailscale' }, downSince: null, testCopiesMax: null,
+      { id: 'igloo', label: "Kim's PC", enabled: true, state: 'connected', remote: true, roles: [], signIn: 'signed_out', problems: [{ key: 'signedOut', since: null, text: 'Studio there is signed out.', cause: null, fix: 'recheckSignIn' }], reach: { kind: 'device', via: 'tailscale' }, downSince: null, testCopiesMax: null,
         projects: [{ key: '6630003', name: 'Prairie Fort', rojo: [], studios: ['igloo:orchard'], testCopies: [] }] },
-      { id: 'mini', label: 'Mac mini', enabled: true, state: 'down', remote: true, roles: [], signIn: 'unknown', reach: { kind: 'ssh' }, downSince: new Date(NOW - 4 * 60000).toISOString(), testCopiesMax: null, projects: [] },
+      { id: 'mini', label: 'Mac mini', enabled: true, state: 'down', remote: true, roles: [], signIn: 'unknown', reach: { kind: 'device' }, downSince: new Date(NOW - 4 * 60000).toISOString(), testCopiesMax: null, projects: [] },
     ],
-    links: [{ machineId: 'win', transport: 'thisPC', state: 'inUse' }, { machineId: 'agent', transport: 'ssh', state: 'inUse' }, { machineId: 'igloo', transport: 'ssh', state: 'standby' }, { machineId: 'mini', transport: 'ssh', state: 'offline' }],
+    links: [{ machineId: 'win', transport: 'thisPC', state: 'inUse' }, { machineId: 'agent', transport: 'device', state: 'inUse' }, { machineId: 'igloo', transport: 'device', state: 'standby' }, { machineId: 'mini', transport: 'device', state: 'offline' }],
     studios: [
       studio('win:harbor', 'win', HARBOR, { inUse: true, status: 'busy', rojo: ['hollow-game'] }),
       studio('win:dig', 'win', { id: 5523002, universeId: 3, name: 'Diamond Dig' }),
@@ -121,8 +122,8 @@ test('machine levels (Alex 2026-12-07: "many of them overlap"; "for signed out t
   const down = D.machineState({ ...base, state: 'down', downSince: new Date(Date.now() - 4 * 60000).toISOString() }, c0);
   assert.equal(down.level, 'offline');
   assert.equal(down.error.word, 'Not connected · 4 min');
-  const timedOut = D.machineState({ ...base, state: 'down', downReason: 'SSH timed out', downSince: new Date(Date.now() - 4 * 60000).toISOString() }, c0);
-  assert.deepEqual(timedOut.problems.map((p) => [p.level, p.line, p.tech]), [['offline', 'Offline', ['SSH timed out · retrying']]], 'one problem while down; its short reason under Technical (MACHINES_LINK_DOWN_WORDS)');
+  const timedOut = D.machineState({ ...base, state: 'down', downReason: 'Timed out', downSince: new Date(Date.now() - 4 * 60000).toISOString() }, c0);
+  assert.deepEqual(timedOut.problems.map((p) => [p.level, p.line, p.tech]), [['offline', 'Offline', ['Timed out · retrying']]], 'one problem while down; its short reason under Technical (MACHINES_LINK_DOWN_WORDS)');
   // SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO: a sign-out read from a Studio that has closed is a panel fact, never a level.
   const quiet = D.machineState({ ...base, signIn: 'notSignedIn' }, c0);
   assert.deepEqual([quiet.level, quiet.error, quiet.problems.length], ['fine', null, 0]);
@@ -357,8 +358,8 @@ before(async () => {
   const place = { placeId: HARBOR.id, universeId: 7, creatorId: 9, creatorType: 'Group', name: 'Hollow Game' };
   g = await startGateway([
     mockMachine('win', { MOCK_STUDIOS: '[{"id":"harbor","name":"Hollow Game"}]', MOCK_PLACES: JSON.stringify({ harbor: place }), MOCK_ROJO: '1' }, { label: 'Windows PC' }),
-    { id: 'agent', label: "Alex's MacBook", enabled: true, transport: { kind: 'ssh', command: process.execPath, args: [MOCK, 'alex-macbook.tail1234.ts.net'], env: { MOCK_NAME: 'agent', MOCK_STUDIOS: '[{"id":"harbor","name":"Hollow Game"}]', MOCK_PLACES: JSON.stringify({ harbor: place }) } } },
-    { id: 'build', label: 'Build PC', enabled: true, transport: { kind: 'ssh', command: process.execPath, args: [MOCK, '-o', 'Port=2222', '192.168.1.40'], env: { MOCK_NAME: 'build', MOCK_STUDIOS: '[]' } } },
+    appMachine('agent', { MOCK_STUDIOS: '[{"id":"harbor","name":"Hollow Game"}]', MOCK_PLACES: JSON.stringify({ harbor: place }) }, { label: "Alex's MacBook" }),
+    appMachine('build', { MOCK_STUDIOS: '[]' }, { label: 'Build PC', os: 'windows' }),
   ], {
     mode: 'full',
     values: [{ rule: 'playtests.allowed', scope: 'machine', target: 'agent', value: true }, { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 3 }],
@@ -369,15 +370,17 @@ before(async () => {
 });
 after(async () => { await g?.close(); });
 
-test('/api/devices-map gives the Devices view what it reads: how SSH machines are reached, copy limits, agent calls and the projects\' places', async () => {
+test('/api/devices-map gives the Devices view what it reads: how machines are reached (through their app), copy limits, agent calls and the projects\' places', async () => {
   await g.call('execute_luau', { target_studio_id: 'win:harbor', datamodel_type: 'Edit', code: 'return 1', intent: 'Check the spawn' });
   const { status, body } = await g.api('GET', '/devices-map');
   assert.equal(status, 200);
   const by = Object.fromEntries(body.machines.map((m) => [m.id, m]));
   assert.deepEqual(by.win.reach, { kind: 'thisPC' });
-  assert.deepEqual(by.agent.reach, { kind: 'ssh', via: 'tailscale', port: 22 }, "the line label's port: ssh's default");
-  assert.deepEqual(by.build.reach, { kind: 'ssh', via: 'lan', port: 2222 }, 'or the -o Port= its ssh command gives');
-  assert.ok(!JSON.stringify(body).includes('tail1234') && !JSON.stringify(body).includes('192.168'), 'never the host or address');
+  for (const id of ['agent', 'build']) {
+    assert.equal(by[id].reach.kind, 'device', `${id} is reached through its app`);
+    assert.equal(by[id].reach.port, g.gw.devices.listening.port, "the line label's port: the hub's device port its app connects to");
+  }
+  assert.ok(!JSON.stringify(body).includes(g.gw.adminToken()), 'never a token');
   assert.equal(by.agent.testCopiesMax, 3);
   assert.equal(by.build.testCopiesMax, 3, 'every machine has a limit: Test copies at once, 3 unless set (one cap since 2026-12-07)');
   assert.equal('scriptedCopies' in by.agent, false, 'no second cap');
@@ -405,7 +408,8 @@ test('the project picker: a move through the API puts the one wire on the new wi
   assert.equal(row.holder, 'win:harbor');
 
   const refused = await g.api('POST', `/rojo/projects/${id}/sync`, { action: 'move', target_studio_id: 'agent:harbor' });
-  assert.equal(refused.status, 403);
+  // The tunnel through its app reaches it, but its mock Studio has no gateway plugin: the move fails with a line.
+  assert.equal(refused.status, 400, refused.text);
   assert.ok(typeof refused.body.error === 'string' && refused.body.error.length > 0, 'the message the panel shows');
   const none = await g.api('POST', `/rojo/projects/${id}/sync`, { action: 'none' });
   assert.equal(none.status, 200, none.text);
@@ -431,20 +435,23 @@ test('watching only (observe mode): the dashboard may not move a Rojo sync or se
   }
 });
 
-test('a project hosted on the Mac, end to end: added through the API, served there, drawn in the Mac\'s column, its picker lists every machine\'s windows; observe mode refuses the add (409) and the dialog says only Not available', async (t) => {
-  const HARBOR_FILE = '/Users/alex/Games/hollow-game/default.project.json';
-  const mac = new FakeRemoteHost({ machine: 'agent' });
-  mac.project(HARBOR_FILE, { name: 'hollow-game', servePlaceIds: [HARBOR.id] });
+test('a project hosted on another machine, end to end: added through the API, served there by its app, drawn in its column, its picker lists every machine\'s windows; observe mode refuses the add (409) and the dialog says only Not available', async (t) => {
+  // The app hosting it runs here, so its machine is this PC's OS and its project file a real one in a temp folder.
+  const hereOs = process.platform === 'win32' ? 'windows' : 'mac';
+  const appDir = tmpDir();
+  const HARBOR_FILE = path.join(appDir, 'Games', 'hollow-game', 'default.project.json');
+  fs.mkdirSync(path.dirname(HARBOR_FILE), { recursive: true });
+  fs.writeFileSync(HARBOR_FILE, JSON.stringify({ name: 'hollow-game', servePlaceIds: [HARBOR.id], tree: { $className: 'DataModel' } }));
+  const served = new FakeRojoProcesses({ firstPid: 7000 });
+  const rojoHost = createRojoHost({ dataDir: appDir, processes: served.adapter(), rojoCommand: 'rojo-fake', home: appDir, reveal: async () => {} });
   const place = { placeId: HARBOR.id, universeId: 7, creatorId: 9, creatorType: 'Group', name: 'Hollow Game' };
-  const ssh = (/** @type {string} */ id, /** @type {string} */ label, /** @type {Record<string, string>} */ env) => ({ id, label, enabled: true, transport: { kind: 'ssh', command: process.execPath, args: [MOCK, `${id}.tail1234.ts.net`], env: { MOCK_NAME: id, ...env } } });
   const m = await startGateway([
     mockMachine('win', { MOCK_STUDIOS: '[{"id":"harbor","name":"Hollow Game"}]', MOCK_PLACES: JSON.stringify({ harbor: place }), MOCK_ROJO: '1' }, { label: 'Windows PC' }),
-    ssh('agent', "Alex's MacBook", { MOCK_STUDIOS: '[{"id":"harbor","name":"Hollow Game"}]', MOCK_PLACES: JSON.stringify({ harbor: place }), MOCK_ROJO: '1' }),
-    ssh('igloo', "Kim's PC", { MOCK_STUDIOS: '[{"id":"pc","name":"Hollow Game"}]', MOCK_PLACES: JSON.stringify({ pc: place }) }),
+    appMachine('agent', { MOCK_STUDIOS: '[{"id":"harbor","name":"Hollow Game"}]', MOCK_PLACES: JSON.stringify({ harbor: place }), MOCK_ROJO: '1' }, { label: "Alex's MacBook", os: hereOs, rojoHost }),
+    appMachine('igloo', { MOCK_STUDIOS: '[{"id":"pc","name":"Hollow Game"}]', MOCK_PLACES: JSON.stringify({ pc: place }) }, { label: "Kim's PC", os: 'windows' }),
   ], {
     mode: 'full',
-    values: [{ rule: 'rojo.mayHost', scope: 'machine', target: 'agent', value: 'yes' }, { rule: 'machines.os', scope: 'machine', target: 'agent', value: 'mac' }],
-    deps: { features: { rojo: { run: mac.run } } },
+    values: [{ rule: 'rojo.mayHost', scope: 'machine', target: 'agent', value: 'yes' }],
   });
   t.after(() => m.close());
   await m.call('list_roblox_studios', {});
@@ -453,7 +460,7 @@ test('a project hosted on the Mac, end to end: added through the API, served the
   assert.equal(added.status, 201, added.text);
   const id = added.body.project.id;
   assert.equal(added.body.project.machine, 'agent');
-  assert.deepEqual(mac.serving(), [added.body.project.port], 'served on the Mac, nothing on this PC');
+  await waitFor(() => [...served.procs.values()].some((p) => p.alive && p.port === added.body.project.port), 10000, 'its app to serve it');
 
   const moved = await m.api('POST', `/rojo/projects/${id}/sync`, { action: 'move', target_studio_id: 'agent:harbor' });
   assert.equal(moved.status, 200, moved.text);
@@ -462,7 +469,7 @@ test('a project hosted on the Mac, end to end: added through the API, served the
   assert.ok(roles.agent.includes('rojoHost') && roles.win.includes('rojoHost') && !roles.igloo.includes('rojoHost'));
   const model = D.buildModel(map);
   const row = model.columns.find((c) => c.id === 'agent').groups.flatMap((g) => g.rows).find((r) => r.kind === 'rojo');
-  assert.equal(row?.id, id, "the Mac's project in the Mac's column");
+  assert.equal(row?.id, id, "the project in its host's column");
   assert.deepEqual(D.rowTarget(row), { kind: 'project', id });
   assert.deepEqual(model.syncs.map((s) => [s.host, s.to]), [['agent', 'agent:harbor']]);
   assert.equal(D.hostAction(model.columns.find((c) => c.id === 'agent'), { hub: true })?.enabled, true);
@@ -483,7 +490,7 @@ test('a project hosted on the Mac, end to end: added through the API, served the
     if (r.status >= 400) throw Object.assign(new Error(r.body?.error ?? r.text), { status: r.status, body: r.body });
     return r.body;
   };
-  const out = await H.addProject({ machine: 'agent', projectPath: '/Users/alex/Games/other/default.project.json', post: viaApi });
+  const out = await H.addProject({ machine: 'agent', projectPath: path.join(appDir, 'Games', 'other', 'default.project.json'), post: viaApi });
   assert.deepEqual([out.ok, /** @type {*} */ (out).status], [false, 409]);
   assert.equal(H.resultLine(out).text, 'Not available');
   const hub = await m.api('POST', '/rojo/projects', H.hostBody('win', 'C:/nowhere/default.project.json'));
@@ -682,7 +689,7 @@ test('two copies of the same game (open or still opening with empty target) each
     machines: [
       {
         id: 'agent', label: "Alex's MacBook", enabled: true, state: 'connected', remote: true, roles: ['playtests'],
-        reach: { kind: 'ssh', via: 'tailscale' }, testCopiesMax: 4,
+        reach: { kind: 'device', via: 'tailscale' }, testCopiesMax: 4,
         projects: [
           {
             key: '1001', name: 'Jungle Base', rojo: [], studios: [],
@@ -702,7 +709,7 @@ test('two copies of the same game (open or still opening with empty target) each
         ],
       },
     ],
-    links: [{ machineId: 'agent', transport: 'ssh', state: 'standby' }],
+    links: [{ machineId: 'agent', transport: 'device', state: 'standby' }],
     studios: [
       { id: 'agent:jb-open-1', machine: 'agent', kind: 'testCopy', project: '1001', name: 'jb-1.rbxl', status: 'idle', inUse: false },
       { id: 'agent:jb-open-2', machine: 'agent', kind: 'testCopy', project: '1001', name: 'jb-2.rbxl', status: 'idle', inUse: false },
@@ -742,14 +749,14 @@ test("two copies of different games starting on one machine at once never borrow
     machines: [
       {
         id: 'agent', label: "Alex's MacBook", enabled: true, state: 'connected', remote: true, roles: ['playtests'],
-        reach: { kind: 'ssh', via: 'tailscale' }, testCopiesMax: 4,
+        reach: { kind: 'device', via: 'tailscale' }, testCopiesMax: 4,
         projects: [
           { key: '1001', name: null, rojo: [], studios: [], testCopies: [{ target: '', purpose: 'Retry GunStore on iPhone 13', state: 'starting', file: '/tmp/jb-gun.rbxl', placeId: '1001', project: 'Jungle Base' }] },
           { key: '2002', name: null, rojo: [], studios: [], testCopies: [{ target: '', purpose: 'Retry GunStore on iPhone 13', state: 'starting', file: '/tmp/late.rbxl', placeId: '2002', project: 'its too soon for that' }] },
         ],
       },
     ],
-    links: [{ machineId: 'agent', transport: 'ssh', state: 'standby' }],
+    links: [{ machineId: 'agent', transport: 'device', state: 'standby' }],
     studios: [],
     testCopies: [
       { target: '', machine: 'agent', file: '/tmp/late.rbxl', placeId: '2002', project: 'its too soon for that', purpose: 'Retry GunStore on iPhone 13', state: 'starting', openedAt: '2026-12-05T18:08:00Z' },
@@ -771,14 +778,14 @@ test("two copies of different games starting on one machine at once never borrow
     machines: [
       {
         id: 'agent', label: "Alex's MacBook", enabled: true, state: 'connected', remote: true, roles: ['playtests'],
-        reach: { kind: 'ssh', via: 'tailscale' }, testCopiesMax: 4,
+        reach: { kind: 'device', via: 'tailscale' }, testCopiesMax: 4,
         projects: [
           { key: '1001', name: 'Jungle Base', rojo: [], studios: [], testCopies: [{ target: '', purpose: 'Retry GunStore', state: 'starting' }] },
           { key: '2002', name: 'Hollow Game', rojo: [], studios: [], testCopies: [{ target: '', purpose: 'Alley check', state: 'starting' }] },
         ],
       },
     ],
-    links: [{ machineId: 'agent', transport: 'ssh', state: 'standby' }],
+    links: [{ machineId: 'agent', transport: 'device', state: 'standby' }],
     studios: [],
     // Only Hollow Game's full record is present (simulating a transient mismatch); Jungle Base must NOT borrow Hollow's record!
     testCopies: [
@@ -916,7 +923,7 @@ test('QA 2026-12-06: a Rojo sync change asks first when it pulls the sync from a
 
 test('no redundant words: machine names exactly as typed (2026-12-07); the picker never says who opened a window; a missing plugin is one line plus Install', async () => {
   const { machineName, describeError } = await import('../dashboard/ui.js');
-  assert.equal(machineName('Desk PC (SSH)', 'desk'), 'Desk PC (SSH)', 'nothing cut from what the user typed');
+  assert.equal(machineName('Desk PC (old)', 'desk'), 'Desk PC (old)', 'nothing cut from what the user typed');
   assert.equal(machineName('  Studio (Office) ', 'x'), 'Studio (Office)');
   assert.equal(machineName('', 'desk'), 'desk');
 
@@ -989,11 +996,11 @@ test('a refused Move here reads as one short line naming machines as Alex knows 
   const err = (body) => Object.assign(new Error(body.error), { status: 409, body });
   const names = { win: 'Windows PC', agent: "Alex's MacBook" };
   const nameOf = (id) => names[id] ?? null;
-  const host = D.syncRefusal(err({ ok: false, refused: true, reason: 'rojo.ROJO_REMOTE_HOST_LINKS', error: "Rojo project 'hollow-game' is hosted on 'agent', and a project hosted there reaches only Studios on 'agent' itself or on the hub 'win' (over an SSH tunnel). Use a Studio on 'agent' or 'win'. (fixed in code: rojo.ROJO_REMOTE_HOST_LINKS)" }), nameOf);
+  const host = D.syncRefusal(err({ ok: false, refused: true, reason: 'rojo.ROJO_REMOTE_HOST_LINKS', error: "Rojo project 'hollow-game' is hosted on 'agent', and a project hosted there reaches only Studios on 'agent' itself or on the hub 'win' (through a tunnel over its app). Use a Studio on 'agent' or 'win'. (fixed in code: rojo.ROJO_REMOTE_HOST_LINKS)" }), nameOf);
   assert.equal(host.text, "Syncs only into Alex's MacBook or Windows PC");
   assert.match(host.technical, /hosted on 'agent'/);
-  const lan = D.syncRefusal(err({ ok: false, refused: true, reason: 'rojo.ROJO_LINKS_LAN_ENCRYPTED', error: "Rojo project 'hollow-game' reaches 'agent' over the LAN only encrypted, through the gateway app on a machine paired by code; 'agent' is reached over SSH, so it syncs over its SSH tunnel. Ask the user to allow the SSH tunnel (Settings, Rojo), or use a Studio on 'win'. (fixed in code: rojo.ROJO_LINKS_LAN_ENCRYPTED)" }), nameOf);
-  assert.equal(lan.text, "Alex's MacBook needs its SSH tunnel · allow it in Settings");
+  const lan = D.syncRefusal(err({ ok: false, refused: true, reason: 'rojo.ROJO_LINKS_LAN_ENCRYPTED', error: "Rojo project 'hollow-game' reaches 'agent' over the LAN only encrypted, through the gateway app on a machine paired by code, and 'agent' has none. Ask the user to pair it (Add a machine), or use a Studio on 'win'. (fixed in code: rojo.ROJO_LINKS_LAN_ENCRYPTED)" }), nameOf);
+  assert.equal(lan.text, "Alex's MacBook needs its app paired");
   const other = D.syncRefusal(err({ ok: false, error: "Studios on 'agent' may not sync. Ask the user to change it in Settings." }), nameOf);
   assert.equal(other.text, "Studios on Alex's MacBook may not sync");
   assert.ok(!/'(agent|win)'/.test([host.text, lan.text, other.text].join(' ')), 'no raw machine ids in the line');

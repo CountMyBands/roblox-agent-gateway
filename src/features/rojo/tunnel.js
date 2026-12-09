@@ -1,56 +1,26 @@
 // @ts-check
-// One SSH forward for Rojo. Reverse ('R', the usual): a remote machine's
-// 127.0.0.1:<remotePort> reaches this PC's 127.0.0.1:<port>, so a Studio there
-// connects to a project's server (or the plugin's project list) at its own
-// localhost, as a Studio on the hub does. Local ('L'): this PC's
-// 127.0.0.1:<port> reaches the remote machine's 127.0.0.1:<remotePort>, for a
-// project hosted there that a Studio on the hub syncs. The server itself
-// stays on loopback either way.
+// One tunnel for Rojo, through a machine's app (machines/linkTunnel.js), whichever route its device link is on.
+// Reverse ('R', the usual): the machine's 127.0.0.1:<remotePort> reaches this PC's 127.0.0.1:<port>, so a Studio
+// there connects to a project's server (or the plugin's project list) at its own localhost, as a Studio on the hub
+// does. Local ('L'): this PC's 127.0.0.1:<port> reaches the machine's 127.0.0.1:<remotePort>, for a project hosted
+// there that a Studio on the hub syncs. The server itself stays on loopback either way.
 //
-// Modelled on the transfer relay's forward (features/transfer/forward.js):
-// its own `ssh -N -R` process, using the machine's ssh arguments minus the
-// remote command, apart from the connection that carries the machine's MCP,
-// so a forward that fails is retried on its own with a doubling gap
-// (ROJO_TUNNEL_RETRY_*). The process is started through an injectable spawn,
-// so tests never run ssh. links.js decides which tunnels should exist.
+// A tunnel that fails is retried on its own with a doubling gap (ROJO_TUNNEL_RETRY_*). links.js decides which
+// tunnels should exist.
 //
-// state(): "starting" until ssh reports the forward (the same "remote forward
-// success" line the relay's forward waits for, printed at -v), then "up";
-// "down" between attempts; "stopped" after stop(). error(): ssh's last word.
-//
-// A machine paired by code gets the same tunnel through its app (createAppTunnel): it rides the device link
-// (machines/linkTunnel.js), whichever route that is on, with the same face, retry waits and Activity lines.
-import { createSshForward } from '../../machines/sshForward.js';
-import { spawn as spawnProcess } from 'node:child_process';
-import { fill } from '../../core/text.js';
-import { TRANSFER_FORWARD_FAILURE_PATTERN, TRANSFER_FORWARD_UP_PATTERN } from '../../constants/transfer.js';
-import { ROJO_TUNNEL_LOCAL_UP_PATTERN, ROJO_TUNNEL_RETRY_MAX_MS, ROJO_TUNNEL_RETRY_MIN_MS, ROJO_TUNNEL_SSH_ARGS, ROJO_TUNNEL_SSH_ARGS_LOCAL, ROJO_TUNNEL_STEADY_MS } from '../../constants/rojo.js';
-
-// ssh's own output (the same program and lines as the relay's forward; a local forward says it listens).
-const UP = { R: new RegExp(TRANSFER_FORWARD_UP_PATTERN, 'i'), L: new RegExp(ROJO_TUNNEL_LOCAL_UP_PATTERN, 'i') };
-const FAILED = new RegExp(TRANSFER_FORWARD_FAILURE_PATTERN, 'i');
+// state(): "starting" until the app says it listens (or connects), then "up"; "down" between attempts; "stopped"
+// after stop(). error(): the last reason it gave.
 
 /**
  * @typedef {'starting'|'up'|'down'|'stopped'} TunnelState
  * @typedef {'R'|'L'} Direction  R: the remote machine reaches this PC; L: this PC reaches the remote machine
- * @typedef {import('../transfer/forward.js').ChildLike} ChildLike
- * @typedef {import('../transfer/forward.js').Spawn} Spawn
- * @typedef {ReturnType<typeof createTunnel>} Tunnel
+ * @typedef {ReturnType<typeof createAppTunnel>} Tunnel
  */
 
-/**
- * The ssh arguments: ROJO_TUNNEL_SSH_ARGS (ROJO_TUNNEL_SSH_ARGS_LOCAL for a
- * local forward), then the machine's own ssh arguments without the remote
- * command (the last one).
- * @param {string[]} sshArgs @param {{port: number, remotePort: number, direction?: Direction}} ports
- */
-export function tunnelArgs(sshArgs, { port, remotePort, direction = 'R' }) {
-  const template = direction === 'L' ? ROJO_TUNNEL_SSH_ARGS_LOCAL : ROJO_TUNNEL_SSH_ARGS;
-  return [...fill(template, { port, remotePort }).split(/\s+/).filter(Boolean), ...sshArgs.slice(0, -1)];
-}
+import { ROJO_TUNNEL_RETRY_MAX_MS, ROJO_TUNNEL_RETRY_MIN_MS } from '../../constants/rojo.js';
 
 /**
- * A tunnel's Activity lines, the same over SSH and over an app's link.
+ * A tunnel's Activity lines.
  * @param {{name: string, what: string, port: number, remotePort: number, direction: Direction}} o
  */
 function said({ name, what, port, remotePort, direction }) {
@@ -62,10 +32,10 @@ function said({ name, what, port, remotePort, direction }) {
 }
 
 /**
- * The same tunnel over a machine paired by code: it rides its app's device link (machines/linkTunnel.js) instead of an
- * ssh process, with the same face, retry waits and Activity lines.
+ * A tunnel over a machine's app's device link (machines/linkTunnel.js).
  * @param {{devices: {tunnel: (machine: string, o: *) => import('../../machines/linkTunnel.js').LinkTunnel}, name: string, what: string, port: number,
  *   remotePort?: number, direction?: Direction, log?: (message: string) => void, onRetry?: (o: {delayMs: number, error: string|null}) => void}} o
+ *   name: the machine; what: what it carries, for people ("Hollow Game's port 34900")
  */
 export function createAppTunnel({ devices, name, what, port, remotePort = port, direction = 'R', log = () => {}, onRetry = () => {} }) {
   const t = devices.tunnel(name, {
@@ -80,28 +50,5 @@ export function createAppTunnel({ devices, name, what, port, remotePort = port, 
     error: () => t.error(),
     attempts: () => t.attempts(),
     summary: () => t.summary(),
-  };
-}
-
-/**
- * @param {{name: string, what: string, command: string, args: string[], port: number, remotePort?: number, direction?: Direction, env?: NodeJS.ProcessEnv,
- *   log?: (message: string) => void, onRetry?: (o: {delayMs: number, error: string|null}) => void,
- *   spawn?: Spawn, now?: () => number}} o
- *   name: the machine; what: what it carries, for people ("Hollow Game's port 34900")
- */
-export function createTunnel({ name, what, command, args, port, remotePort = port, direction = 'R', env = process.env, log = () => {}, onRetry = () => {}, spawn = /** @type {Spawn} */ (/** @type {*} */ (spawnProcess)), now = Date.now }) {
-  const fwd = createSshForward({
-    command, args: tunnelArgs(args, { port, remotePort, direction }), env, up: UP[direction], failed: FAILED, log, onRetry, spawn, now,
-    retryMinMs: ROJO_TUNNEL_RETRY_MIN_MS, retryMaxMs: ROJO_TUNNEL_RETRY_MAX_MS, steadyMs: ROJO_TUNNEL_STEADY_MS,
-    said: said({ name, what, port, remotePort, direction }),
-  });
-  return {
-    start: fwd.start,
-    stop: fwd.stop,
-    /** @returns {TunnelState} */
-    state: () => fwd.state(),
-    error: () => fwd.error(),
-    attempts: () => fwd.attempts(),
-    summary: () => ({ state: fwd.state(), port, remotePort, direction, ...(fwd.error() && fwd.state() !== 'up' ? { error: fwd.error() } : {}) }),
   };
 }

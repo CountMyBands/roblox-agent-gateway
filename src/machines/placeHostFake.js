@@ -121,7 +121,7 @@ export class FakeStudios {
   identityOf(fullId) {
     const w = this.get(fullId);
     const file = w && /\.rbxlx?$/i.test(w.name) ? baseName(w.name) : null;
-    // listedWithoutPlaceId: listed by its place's name alone, as Studio on a Windows PC over SSH is; only placeIdOf (the place it reported) knows it.
+    // listedWithoutPlaceId: listed by its place's name alone, as a Studio in another session's desktop is; only placeIdOf (the place it reported) knows it.
     return { placeId: w?.listedWithoutPlaceId ? null : w?.placeId ?? null, file, names: w && !file ? [w.name.replace(/\s*\(placeId:\s*\d+\)\s*$/i, '')] : [] };
   }
 
@@ -326,7 +326,7 @@ export class FakePlaceHost {
     this.processes.delete(pid);
     // Its window drops out of the Studio list with it.
     if (this.studios && proc) {
-      // A process that shows nothing (a Windows PC over SSH) is known by its own log (logPlaces).
+      // A process that shows nothing (a Studio in another session's desktop) is known by its own log (logPlaces).
       const logged = (this.logPlaces ?? []).find((l) => l.pid === pid);
       const placeId = proc.placeId || logged?.placeId;
       const file = proc.file || logged?.file;
@@ -392,7 +392,7 @@ export async function createFakeWorld({ machines = [{ id: 'win' }, { id: 'agent'
   const studios = new FakeStudios();
   const backends = machines.map((m) => ({
     id: m.id, label: `${m.id} label`, enabled: m.enabled !== false, state: m.state ?? 'connected', remote: Boolean(m.remote), tools: m.tools ?? [{ name: 'execute_luau' }],
-    machine: { id: m.id, transport: { kind: m.remote ? 'ssh' : 'local', command: m.remote ? 'ssh' : 'StudioMCP', args: [] } },
+    machine: { id: m.id, transport: { kind: m.remote ? 'device' : 'local', command: m.remote ? '' : 'StudioMCP', args: [] } },
     summary() { return { name: m.id }; },
   }));
   const router = new Router({ rules, activity, backends: /** @type {*} */ (backends) });

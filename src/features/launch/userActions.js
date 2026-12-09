@@ -113,7 +113,7 @@ export function createUserActions({ activity, studios, launcher, closer, restart
 
   /**
    * The place or file a window shows, to open it again: how the gateway opened it, its listed name, else the place
-   * the window reported (studios.placeIdOf: the place Devices shows). A Studio on a Windows PC over SSH is listed by
+   * the window reported (studios.placeIdOf: the place Devices shows). A Studio on a Windows PC can be listed by
    * its place's name alone ("its too soon for that", no "(placeId: N)"), so only the last one knows it there.
    * @param {string} id @returns {Promise<{place_id: number}|{file: string}|null>}
    */

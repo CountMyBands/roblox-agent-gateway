@@ -48,10 +48,10 @@ export default [
   // ---------------------------------------------------------------- cross-machine sync (§5.5, features/rojo/links.js)
   defineRule({
     id: 'rojo.links.allowed', title: 'Ways a project may reach another machine', group,
-    type: t.list(), default: ['thisPC', 'sshTunnel'], safetyRail: true, level: 'essential',
-    why: "Choose from thisPC, sshTunnel, tailscale and lan. sshTunnel forwards the project's port over the machine's own SSH link (on a machine paired by code, over its gateway app's link), so the server stays on loopback; tailscale and lan offer it on this PC's tailnet or local network address through the gateway's relay, which lets in only the machine in your gateway that holds the sync (Rojo itself stays on loopback; on the LAN the gateway app on a machine paired by code carries it encrypted, pinned to this PC's certificate, and a machine reached over SSH uses its tunnel). thisPC and sshTunnel are on by default (a machine's Studios still sync only where rojo.maySync allows); the first allowed one that reaches the machine is used, in that order.",
+    type: t.list(), default: ['thisPC', 'appTunnel'], safetyRail: true, level: 'essential',
+    why: "Choose from thisPC, appTunnel, tailscale and lan. appTunnel carries the project's port through the machine's gateway app, inside its link to this PC, so the server stays on loopback; tailscale and lan offer it on this PC's tailnet or local network address through the gateway's relay, which lets in only the machine in your gateway that holds the sync (Rojo itself stays on loopback; on the LAN the gateway app carries it encrypted, pinned to this PC's certificate). thisPC and appTunnel are on by default (a machine's Studios still sync only where rojo.maySync allows); the first allowed one that reaches the machine is used, in that order.",
     agentText: "Rojo project '{project}' is hosted on '{host}', and a Studio on '{machine}' can reach it only through a link that is turned on (allowed: {links}). Use a Studio on '{host}'.",
-    learnedFrom: { date: '2026-12-04', ref: 'The user: the SSH tunnel is on by default for everyone' },
+    learnedFrom: { date: '2026-12-04', ref: 'The user: the tunnel to each machine is on by default for everyone (through its app since 2026-12-09)' },
     appliesTo: ['rojo_connect', 'Projects', 'Map'], v2: 'new in v3',
   }),
 ];

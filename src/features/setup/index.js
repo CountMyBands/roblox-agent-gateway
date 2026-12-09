@@ -1,10 +1,10 @@
 // @ts-check
 // Setting up an install: the same checklist for a person (Devices' "Get
 // started" card, GET /api/setup) and for an agent doing the setup
-// (gateway_setup), plus the MCP tools for the steps an agent may take itself:
-// add_machine (over SSH, the same checks as Add a machine › SSH) and set_key
-// (KEYS_AGENTS_MAY_ADD: the key goes in, never comes back out). Steps only a
-// person can do say so: a pairing code shows only on the hub's own screen, and
+// (gateway_setup), plus the MCP tool for the step an agent may take itself:
+// set_key (KEYS_AGENTS_MAY_ADD: the key goes in, never comes back out). Steps
+// only a person can do say so: a machine joins by installing the app there and
+// entering a pairing code that shows only on the hub's own screen, and
 // removing a machine is the person's (MACHINES_REMOVE: Settings › the machine ›
 // Remove, DELETE /api/machines/:id), never an agent tool.
 //
@@ -120,8 +120,8 @@ export function createFeature(ctx) {
     });
     steps.push({
       id: 'machines', title: 'Add another machine', done: router.backends.size > 1, optional: true,
-      line: router.backends.size > 1 ? `${router.backends.size} machines.` : 'Pair its app with a code, or add it over SSH.',
-      where: '#/add-machine', agent: "add_machine with an SSH address (user@host). Pairing by code needs a person: the code shows only in Add a machine › Code.",
+      line: router.backends.size > 1 ? `${router.backends.size} machines.` : 'Install the app there and pick Join a network.',
+      where: '#/add-machine', agent: 'A person joins it: install the app there, pick Join a network, and enter the address and the code from Add a machine (the code shows only there).',
     });
     const done = steps.filter((x) => x.done).length;
     return { hub, steps, done, total: steps.length, hidden: Boolean(s.hidden), complete: done === steps.length };
@@ -200,29 +200,6 @@ export function createFeature(ctx) {
           hub: c.hub, done: `${c.done} of ${c.total}`,
           steps: c.steps.map(({ id, title, done, optional, line, agent }) => ({ id, title, done, ...(optional ? { optional } : {}), next: done ? undefined : line, agent: done ? undefined : agent })),
         }));
-      },
-    },
-    {
-      name: 'add_machine',
-      description: "Add a Mac or Windows PC with Roblox Studio over SSH (user@host; the hub must already reach it with an SSH key). Checks the address, the OS and Studio first, like Add a machine › SSH. A machine without SSH is paired by a person instead (Add a machine › Code).",
-      inputSchema: {
-        type: 'object',
-        properties: {
-          address: { type: 'string', description: 'user@host, e.g. you@macbook.tailnet.ts.net or you@192.168.1.20.' },
-          name: { type: 'string', description: 'Optional display name; the machine name is made from it (else from the host).' },
-        },
-        required: ['address'],
-        additionalProperties: false,
-      },
-      readOnly: false,
-      /** @param {Record<string, *>} args */
-      async handler(args) {
-        const a = deps.adding?.();
-        if (!a) return textResult('This gateway cannot add machines.', true);
-        try {
-          const out = await a.ssh.add({ address: args?.address, name: args?.name });
-          return textResult(JSON.stringify(out));
-        } catch (e) { return textResult(errorText(e), true); }
       },
     },
     {

@@ -1,6 +1,7 @@
 // @ts-check
-// A Mac's OS side, on this Mac or over ssh: sh one-liners, the same either
-// way. Every agent-given value is a single-quoted literal, every id an integer.
+// A Mac's OS side, on this Mac (another Mac runs the same code in its own
+// gateway app): sh one-liners. Every agent-given value is a single-quoted
+// literal, every id an integer.
 //
 //   - A published place opens with `open -g roblox-studio:...`.
 //   - A file cannot go through `open`: that hands it to Studio's
@@ -8,7 +9,7 @@
 //     `-protocolString file://...` - launch intent None, a start page, and an
 //     exit after 120 s (seen on Studio 0.741). So the Studio app is opened
 //     with `-task EditFile -localPlaceFile`, which shows its window in the
-//     logged-in session even when started over SSH.
+//     logged-in session.
 //   - `open -g` leaves whatever the Mac's user is doing in front (the app's
 //     focus guard sends the front back if Studio takes it later); -n starts a
 //     new Studio even when one is open, which otherwise only comes forward and
@@ -21,19 +22,16 @@ import path from 'node:path';
 import { fill } from '../../core/text.js';
 import { RECORDINGS_CAPTURE_FOLDER_MAC } from '../../constants/capture.js';
 import {
-  STUDIO_CLOSE_ENDS_PLAY_CHILDREN, STUDIO_CLOSE_MAC_KILL_GRACE_MS, STUDIO_HOST_CAPTURE_READ_TIMEOUT_MS, STUDIO_HOST_MAC_NOT_INSTALLED_MESSAGE,
+  STUDIO_CLOSE_ENDS_PLAY_CHILDREN, STUDIO_CLOSE_MAC_KILL_GRACE_MS, STUDIO_HOST_MAC_NOT_INSTALLED_MESSAGE,
   STUDIO_HOST_MAC_PROCESS_LIST, STUDIO_HOST_MAC_PROCESS_TREE,
   STUDIO_HOST_MAC_STUDIO_MCP, STUDIO_HOST_SH, STUDIO_HOST_SIGN_IN_LINE_CHARS, STUDIO_HOST_SIGN_IN_LINES, STUDIO_HOST_SIGN_IN_LOG_NAME,
   STUDIO_HOST_SIGN_IN_PLACE_GREP, STUDIO_HOST_STOP_POLL_MS, STUDIO_HOST_STOP_SETTLE_MS, STUDIO_PATHS_MAC_STUDIO, STUDIO_PROCESS_NAMES,
 } from '../../constants/launches.js';
+import { SIGN_IN_ASSISTANT_SETTINGS_FOLDERS, SIGN_IN_LOG_FOLDERS, SIGN_IN_LOGS_TO_SCAN } from '../../constants/signIn.js';
+import { TEST_COPIES_MACHINE_FOLDER_MAC } from '../../constants/testCopies.js';
 import {
-  SIGN_IN_ACCOUNT_LOG_HEAD_BYTES, SIGN_IN_ACCOUNT_PATTERN, SIGN_IN_ASSISTANT_SETTINGS_BACKUP_SUFFIX, SIGN_IN_ASSISTANT_SETTINGS_FOLDERS, SIGN_IN_LOG_FOLDERS,
-  SIGN_IN_LOGS_TO_SCAN,
-} from '../../constants/signIn.js';
-import { TEST_COPIES_DELIVER_STALL_MS, TEST_COPIES_DELIVER_TIMEOUT_MS, TEST_COPIES_MACHINE_FOLDER_MAC, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS } from '../../constants/testCopies.js';
-import {
-  MARK, below, captureSegments, checkLaunchFile, checkPid, checkPlaceName, checkUserId, commands, parseAccountScan, parseElapsed, placeFromCommandLine,
-  protocolLaunch, readLocalAccount, saidTrue, shQuote, sshVia, writeLocalSettings, writtenPlace,
+  MARK, below, captureSegments, checkLaunchFile, checkPid, checkPlaceName, commands, parseElapsed, placeFromCommandLine,
+  protocolLaunch, readLocalAccount, saidTrue, shQuote, writeLocalSettings,
 } from './common.js';
 import { SIGN_IN_EVENTS } from './windows.js';
 import { isTestCopyFile } from '../placeHost.js';
@@ -64,10 +62,10 @@ const BUNDLE_BINARY = new RegExp(`${escapeRegExp(MAC_PROCESS.replace(/^\/[^/]+\.
 
 /**
  * The Studio binary next to the StudioMCP the machine runs, or the default install.
- * @param {import('../backend.js').Machine} machine @param {boolean} remote
+ * @param {import('../backend.js').Machine} machine
  */
-export function macStudioBinary(machine, remote) {
-  const command = remote ? String(machine.transport?.args?.at(-1) ?? '') : String(machine.transport?.command ?? '');
+export function macStudioBinary(machine) {
+  const command = String(machine.transport?.command ?? '');
   const dir = STUDIO_MCP.exec(command.trim())?.[1];
   return dir ? `${dir}/${path.posix.basename(STUDIO_PATHS_MAC_STUDIO)}` : STUDIO_PATHS_MAC_STUDIO;
 }
@@ -105,8 +103,8 @@ export function macStop(pid, file = null) {
  * @param {number[]} pids
  */
 export function macStopAll(pids) {
-  // The pids are written into the script, never kept in a variable: SSH runs it in the Mac's login shell, zsh, which
-  // does not split an unquoted $var into words, so `kill $pp` with two pids killed nothing and the check said all gone.
+  // The pids are written into the script, never kept in a variable: a Mac's login shell, zsh, does not split an
+  // unquoted $var into words, so `kill $pp` with two pids killed nothing and the check said all gone.
   const list = pids.map(checkPid).join(' ');
   const anyAlive = `a=0; for p in ${list}; do kill -0 $p 2>/dev/null && a=1; done`;
   return `kill ${list} 2>/dev/null; i=0; while [ $i -lt ${POLLS} ]; do ${anyAlive}; [ $a = 0 ] && break; sleep ${STUDIO_HOST_STOP_POLL_MS / 1000}; i=$((i+1)); done; `
@@ -116,33 +114,6 @@ export function macStopAll(pids) {
 /** Studio's newest logs' login lines, as `LOG <name>`, `PLACE <path>` and the matching lines, newest log first. */
 export const macSignInScan = () => `d="$HOME"/${LOGS_BELOW}; cd "$d" 2>/dev/null && ls -t | grep -E ${shQuote(STUDIO_HOST_SIGN_IN_LOG_NAME)} | head -${SIGN_IN_LOGS_TO_SCAN} | while IFS= read -r f; do `
   + `echo "LOG $f"; grep -m1 -o -E -- ${shQuote(STUDIO_HOST_SIGN_IN_PLACE_GREP)} "$f" | head -1 | sed 's/^/PLACE /'; grep -E ${shQuote(SIGN_IN_EVENTS)} "$f" | tail -${STUDIO_HOST_SIGN_IN_LINES} | cut -c1-${STUDIO_HOST_SIGN_IN_LINE_CHARS}; done; echo ${MARK}true`;
-
-/**
- * The account Studio's newest logs name (the newest log with a match), and
- * that account's Assistant settings file: `LOG`, `USER`, then `FILE yes` and
- * the file, or `FILE no`. Reads only, and only the start of each log.
- */
-export const macStudioAccount = () => `cd "$HOME"/${LOGS_BELOW} 2>/dev/null && for f in $(ls -t | grep -E ${shQuote(STUDIO_HOST_SIGN_IN_LOG_NAME)} | head -${SIGN_IN_LOGS_TO_SCAN}); do `
-  + `u=$(head -c ${SIGN_IN_ACCOUNT_LOG_HEAD_BYTES} "$f" | grep -o -E ${shQuote(SIGN_IN_ACCOUNT_PATTERN)} | tail -1 | grep -o -E '[0-9]+' | tail -1); if [ -n "$u" ]; then echo "LOG $f"; echo "USER $u"; `
-  + `p="$HOME"/${shQuote(SETTINGS_BELOW)}/"$u".json; if [ -f "$p" ]; then echo "FILE yes"; cat "$p"; echo; else echo "FILE no"; fi; break; fi; done; echo ${MARK}true`;
-
-/**
- * An account's Assistant settings come in raw on stdin: the old file is
- * copied beside it first, then the new one replaces it in one move.
- * @param {string} userId
- */
-export const macAssistantSettingsWrite = (userId) => `d="$HOME"/${shQuote(SETTINGS_BELOW)} && mkdir -p "$d" && p="$d"/${checkUserId(userId)}.json && `
-  + `{ [ ! -f "$p" ] || cp -p "$p" "$p"${shQuote(SIGN_IN_ASSISTANT_SETTINGS_BACKUP_SUFFIX)}; } && cat > "$p.part" && mv -f "$p.part" "$p" && echo ${MARK}true`;
-
-/**
- * A test copy's bytes come in raw on stdin; copies older than a few days go first.
- * @param {string} name
- */
-export const macPlaceWrite = (name) => `d="$HOME"/${shQuote(PLACES_BELOW)} && mkdir -p "$d" && find "$d" -type f -mtime +${TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS} -delete 2>/dev/null; `
-  + `p="$d"/${shQuote(checkPlaceName(name))} && cat > "$p.part" && mv -f "$p.part" "$p" && printf '%s{"path":"%s","size":%s}\\n' ${shQuote(MARK)} "$p" "$(wc -c < "$p" | tr -d ' ')"`;
-
-/** @param {string[]} segments */
-export const macCaptureRead = (segments) => `cat "$HOME"/${shQuote(CAPTURE_BELOW)}/${shQuote(segments.join('/'))}`;
 
 // ------------------------------------------------------------ parsing
 
@@ -200,31 +171,28 @@ export function macPlayChildren(stdout, pid) {
 // ------------------------------------------------------------ the host
 
 /**
- * @param {{machine: import('../backend.js').Machine, remote: boolean, run: Run, home?: string, files?: typeof fs.promises}} o
- *   home, files: this Mac's home folder and file system (local machines; tests pass temp ones)
+ * @param {{machine: import('../backend.js').Machine, run: Run, home?: string, files?: typeof fs.promises}} o
+ *   home, files: this Mac's home folder and file system (tests pass temp ones)
  * @returns {PlaceHost & {readCapture: (relative: string|string[]) => Promise<Buffer>}}
  */
-export function createMacHost({ machine, remote, run, home = os.homedir(), files = fs.promises }) {
+export function createMacHost({ machine, run, home = os.homedir(), files = fs.promises }) {
   const cmd = commands(run);
-  const ssh = remote ? sshVia(machine) : null;
   const [shell, shellFlag] = STUDIO_HOST_SH;
-  /** @param {string} script @returns {[string, string[]]} */
-  const shCall = (script) => (ssh ? ssh(script) : [shell, [shellFlag, script]]);
   /** @param {string} script */
-  const sh = (script) => cmd.text(...shCall(script));
+  const sh = (script) => cmd.text(shell, [shellFlag, script]);
   /** @param {string} below */
   const local = (below) => path.join(home, ...below.split('/'));
 
   return {
     os: 'mac',
-    remote,
+    remote: false,
 
     async listStudioProcesses() { return parseMacProcesses(await sh(STUDIO_HOST_MAC_PROCESS_LIST)); },
 
     async fileExists(file) { return saidTrue(await sh(macFileExists(file))); },
 
     async launch(spec, { background = true } = { background: true }) {
-      const studio = macStudioBinary(machine, remote);
+      const studio = macStudioBinary(machine);
       const out = await sh(macLaunchScript(studio, spec, background));
       if ((spec.file || spec.startPage) && !saidTrue(out)) throw new Error(fill(STUDIO_HOST_MAC_NOT_INSTALLED_MESSAGE, { studio }));
       return { pid: null };
@@ -252,36 +220,26 @@ export function createMacHost({ machine, remote, run, home = os.homedir(), files
 
     async writePlace(name, bytes) {
       checkPlaceName(name);
-      if (!ssh) {
-        const dir = local(PLACES_BELOW);
-        await files.mkdir(dir, { recursive: true });
-        const file = path.join(dir, name);
-        await files.writeFile(`${file}.part`, bytes);
-        await files.rename(`${file}.part`, file);
-        return { path: file };
-      }
-      const [command, args] = ssh(macPlaceWrite(name));
-      return writtenPlace(await cmd.text(command, args, { input: bytes, timeoutMs: TEST_COPIES_DELIVER_TIMEOUT_MS, stallMs: TEST_COPIES_DELIVER_STALL_MS }), bytes);
+      const dir = local(PLACES_BELOW);
+      await files.mkdir(dir, { recursive: true });
+      const file = path.join(dir, name);
+      await files.writeFile(`${file}.part`, bytes);
+      await files.rename(`${file}.part`, file);
+      return { path: file };
     },
 
     async scanSignIn() { return sh(macSignInScan()); },
 
     async readStudioAccount() {
-      if (ssh) return parseAccountScan(await sh(macStudioAccount()));
       return readLocalAccount({ files, logs: local(LOGS_BELOW), settings: local(SETTINGS_BELOW), logName: new RegExp(STUDIO_HOST_SIGN_IN_LOG_NAME) });
     },
 
     async writeAssistantSettings(userId, text) {
-      if (!ssh) return writeLocalSettings({ files, folder: local(SETTINGS_BELOW), userId, text });
-      const [command, args] = ssh(macAssistantSettingsWrite(userId));
-      if (!saidTrue(await cmd.text(command, args, { input: Buffer.from(text, 'utf8') }))) throw new Error(`could not write ${SETTINGS_FOLDER_MAC}/${userId}.json on '${machine.id}'`);
+      return writeLocalSettings({ files, folder: local(SETTINGS_BELOW), userId, text });
     },
 
     async readCapture(relative) {
-      const segments = captureSegments(relative);
-      if (!ssh) return files.readFile(path.join(local(CAPTURE_BELOW), ...segments));
-      const [command, args] = ssh(macCaptureRead(segments));
-      return cmd.bytes(command, args, { timeoutMs: STUDIO_HOST_CAPTURE_READ_TIMEOUT_MS });
+      return files.readFile(path.join(local(CAPTURE_BELOW), ...captureSegments(relative)));
     },
   };
 }

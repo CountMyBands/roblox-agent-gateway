@@ -14,8 +14,8 @@
 // v3: each project has a host machine (RojoProject.hostMachineId, §5.5), and
 // is served only while rojo.mayHost lets that machine host. A project added
 // from this PC's disk is hosted on the hub (host null); one added on another
-// machine (addRemote) is served there, over its SSH link (remote.js) or
-// through its app on a machine paired by code (deviceHost.js): started,
+// machine (addRemote) is served there, through its app on a machine paired
+// by code (deviceHost.js): started,
 // checked (every ROJO_REMOTE_CHECK_MS once running), adopted and stopped the
 // same way. Every process call goes through `processes` (this PC; adapters.js)
 // or the host's remote processes (tests: fakes.js).
@@ -50,7 +50,7 @@ import { backoffFor } from '../../core/backoff.js';
  * @property {number} port
  * @property {string|null} host       machine that serves it; null = the hub (a project added from this PC's disk)
  * @property {number[]|null} [placeIds]  a remote project's servePlaceIds, read when it was added (a hub project's are read from its file)
- * @property {Promise<void>|null} [launching]  a remote start under way (its pid comes back over SSH)
+ * @property {Promise<void>|null} [launching]  a remote start under way (its pid comes back through its app)
  * @property {number} [checkedAt]     when a remote server was last checked
  * @property {boolean} [unreachable]  the last remote check could not reach its host
  * @property {string|null} [remoteLast]  the last log line read from a remote server's log
@@ -156,7 +156,7 @@ const cleanLine = (value) => String(value).replace(/\u001b\[[0-?]*[ -/]*[@-~]/g,
  *   sleep?: (ms: number) => Promise<void>, managerPort?: number, onTick?: () => void,
  *   remote?: (machine: string) => RemoteProcesses|{error: string},
  * }} o  onTick: called after every polling pass (the feature sweeps its leases there);
- *   remote: a machine's processes over its SSH link (remote.js), or why it has none
+ *   remote: a machine's processes through its app (deviceHost.js), or why it has none
  */
 export function createProjects({ rules, activity, router, dataDir, processes, rojoCommand, now = Date.now, sleep = realSleep, managerPort = ROJO_MANAGER_PORT, onTick = () => {}, remote = () => ({ error: 'this gateway serves Rojo projects on this PC only' }) }) {
   const configPath = path.join(dataDir, ROJO_PROJECTS_FILE);
@@ -172,14 +172,14 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
   let loaded = false;
 
   const hostOf = (/** @type {Project} */ p) => p.host ?? router.hub();
-  /** Whether a project is served on another machine (over its SSH link, or through its app). @param {Project} p */
+  /** Whether a project is served on another machine (through its app). @param {Project} p */
   const isRemote = (p) => Boolean(p.host) && p.host !== router.hub();
   /** The path functions of a project's paths: this PC's, or its host's (a Mac's POSIX, a Windows PC's drive letters). @param {Project} p */
   const pathsOf = (p) => (p.host ? hostPaths(p.projectPath) : path);
 
   /**
    * The processes a project's server runs among: this PC's, or its host's
-   * over SSH. A host the gateway can't reach that way answers an adapter
+   * through its app. A host the gateway can't reach that way answers an adapter
    * whose every call fails with why, so the project shows the error.
    * @param {Project} p @returns {RojoProcesses & Partial<import('./remote.js').RemoteExtras>}
    */
@@ -345,7 +345,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
       project.detail = procs.remote ? `Could not start Rojo on '${project.host}': ${e.message}` : `Could not launch Rojo (${program}): ${e.message}`;
       note(project, 'gateway', project.detail);
       if (procs.remote) {
-        // Each try is an SSH command: the next waits with the crash backoff instead of every polling pass.
+        // Each try is a call to the host's app: the next waits with the crash backoff instead of every polling pass.
         project.failures += 1;
         project.retryAt = now() + backoffFor(project.failures, ROJO_RESTART_MIN_MS, ROJO_RESTART_MAX_MS);
       }
@@ -355,7 +355,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     project.timedOutNoted = false;
     project.state = 'starting';
     project.detail = 'Starting Rojo...';
-    // A remote start answers its pid over SSH.
+    // A remote start answers its pid through its app.
     const started = /** @type {{started?: Promise<number>}} */ (child).started;
     if (started) {
       /** @type {Promise<void>} */
@@ -373,7 +373,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
 
   /**
    * A server's state in one go: this PC's probe and pid, or a remote host's
-   * check over SSH (every ROJO_REMOTE_CHECK_MS once running). null: nothing
+   * check through its app (every ROJO_REMOTE_CHECK_MS once running). null: nothing
    * to read now (a remote start under way, a running remote server checked
    * recently, or its host can't be reached: the detail says so).
    * @param {Project} project @returns {Promise<{server: ServerInfo|null, alive: boolean}|null>}
@@ -591,8 +591,8 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
   }
 
   /**
-   * Adds a project whose folder is on another machine (an SSH machine or one
-   * paired by code that may host, rojo.mayHost): its file is read there to name
+   * Adds a project whose folder is on another machine (one paired by code
+   * that may host, rojo.mayHost): its file is read there to name
    * it, and its server runs there. The caller has checked the machine (index.js).
    * Its path is in that machine's own style (a Windows PC's drive letters).
    * @param {string} machine @param {*} rawPath @param {{start?: boolean}} [o]

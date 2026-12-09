@@ -15,9 +15,8 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MARK, shQuote } from '../../machines/hosts/common.js';
 import {
-  ROJO_BIN_FOLDER, ROJO_COMMAND, ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_PLUGIN_INSTALL_FOLDER, ROJO_PLUGIN_INSTALL_FOLDER_MAC, ROJO_PROBE_MAX_BYTES, ROJO_PROBE_TIMEOUT_MS,
+  ROJO_BIN_FOLDER, ROJO_COMMAND, ROJO_PLUGIN_INSTALL_FOLDER, ROJO_PLUGIN_INSTALL_FOLDER_MAC, ROJO_PROBE_MAX_BYTES, ROJO_PROBE_TIMEOUT_MS,
 } from '../../constants/rojo.js';
 
 /**
@@ -242,19 +241,4 @@ const belowHome = (folder) => folder.replace(/^~\//, '');
 export function pluginsFolder(env = process.env, { platform = process.platform, home = os.homedir() } = {}) {
   if (platform === 'darwin') return path.join(home, ...belowHome(ROJO_PLUGIN_INSTALL_FOLDER_MAC).split('/'));
   return ROJO_PLUGIN_INSTALL_FOLDER.replace(/%(\w+)%/g, (_m, name) => env[name] ?? '').replace(/\\/g, path.sep);
-}
-
-/**
- * The sh script that writes the gateway's plugin file into a Mac's plugins
- * folder (ROJO_PLUGIN_INSTALL_FOLDER_MAC), its bytes coming in raw on stdin,
- * and answers `<MARK>true` once the file is in place. No agent text reaches it.
- * @param {string} [fileName]
- */
-export function macPluginInstallScript(fileName = ROJO_GATEWAY_PLUGIN_FILE_NAME) {
-  const dir = shQuote(belowHome(ROJO_PLUGIN_INSTALL_FOLDER_MAC));
-  const part = shQuote(`${fileName}.part`);
-  // Staged beside the plugins folder (same disk, so mv is a rename), never inside it, and removed if the write fails:
-  // a write cut short leaves nothing Studio would see. An older version's .part inside the folder is removed too.
-  const staged = shQuote(`.${fileName}.part`);
-  return `d="$HOME"/${dir} && mkdir -p "$d" && t="$(dirname "$d")"/${staged}.$$ && { cat > "$t" && mv -f "$t" "$d"/${shQuote(fileName)} || { rm -f "$t"; false; }; } && rm -f "$d"/${part} && echo ${MARK}true`;
 }

@@ -13,17 +13,14 @@ import { decodePowerShell } from './common.js';
  */
 
 /**
- * The script a call runs: the -EncodedCommand argument (local) or the end of
- * the remote command (over ssh), decoded; else the last argument.
+ * The script a call runs: the -EncodedCommand argument, decoded; else the
+ * last argument.
  * @param {string[]} args @returns {string|null}
  */
 export function scriptOf(args) {
   const at = args.indexOf('-EncodedCommand');
   if (at >= 0) return decodePowerShell(String(args[at + 1]));
-  const last = String(args.at(-1) ?? '');
-  const remote = /-EncodedCommand (\S+)$/.exec(last);
-  if (remote) return decodePowerShell(remote[1]);
-  return args.length ? last : null;
+  return args.length ? String(args.at(-1) ?? '') : null;
 }
 
 /**

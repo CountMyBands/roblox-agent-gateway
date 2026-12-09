@@ -59,12 +59,11 @@ test('fetch-rojo: a download that does not match its sha256 is refused and nothi
   fs.rmSync(out, { recursive: true, force: true });
 });
 
-test('fetch-rojo: the Mac app carries Rojo where a remote host looks for it', async () => {
+test('fetch-rojo: the Mac app carries Rojo in its resources', async () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', 'package.json'), 'utf8'));
-  const { ROJO_REMOTE_BUNDLED_ROJO } = await import('../src/constants/rojo.js');
   const mac = pkg.build.mac.extraResources.find((/** @type {*} */ r) => r.from === 'bin/rojo');
   assert.ok(mac?.filter.includes('rojo'));
-  assert.equal(ROJO_REMOTE_BUNDLED_ROJO, `Contents/Resources/${mac.to}/rojo`);
+  assert.equal(mac.to, 'rojo');
   const sh = fs.readFileSync(path.join(import.meta.dirname, '..', 'scripts', 'release-build-mac.sh'), 'utf8');
   assert.match(sh, /node scripts\/fetch-rojo\.mjs macos-aarch64 bin\/rojo/);
   assert.match(sh, /Contents\/Resources\/rojo\/rojo" \] \|\| \{ echo "\[mac\] the app has no bundled Rojo"/);

@@ -9,7 +9,7 @@
 // ROJO_PLUGIN_SECRET_HEADER (ROJO_PLUGIN_API_REQUIRES_SECRET): the secret
 // names the machine, and the plugin's
 // requests are pinned to it, whatever machine or window they name. Another
-// machine (its plugin reaches this port through its SSH tunnel) gets only the
+// machine (its plugin reaches this port through its app's tunnel) gets only the
 // panel's routes: the list, report, Sync, Disconnect, and starting a project
 // its own window holds (ROJO_PLUGIN_API_OTHER_MACHINES_PANEL_ONLY); adding,
 // stopping and removing projects and installing plugins stay with the hub.
@@ -165,7 +165,7 @@ export function pluginRouter({ api, activity }) {
       ...(req.body?.banner === true ? {} : { projects: [REFUSED_PLUGIN_ROW] }),
     });
   });
-  // Another machine's plugin reaches this port only through its SSH tunnel: it gets the panel's routes, nothing that
+  // Another machine's plugin reaches this port only through its app's tunnel: it gets the panel's routes, nothing that
   // adds, stops or removes projects or installs plugins (ROJO_PLUGIN_API_OTHER_MACHINES_PANEL_ONLY).
   router.use((req, res, next) => {
     const machine = /** @type {*} */ (req).pluginMachine;

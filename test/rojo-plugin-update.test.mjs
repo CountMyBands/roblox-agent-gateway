@@ -12,43 +12,58 @@
 //     ROJO_GATEWAY_PLUGIN_RESTART_TEXT (plugin answer, Devices);
 //   - restart.js never restarts the user's own window, one in Play or one
 //     with unsaved changes.
-// Fakes only: fake Studios, the fake runner, fake place hosts. No real machine.
+// Fakes only: fake Studios, a fake device link, fake place hosts. No real machine.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createRojoWorld } from '../src/features/rojo/fakes.js';
-import { createFakeRunner } from '../src/machines/hosts/fakeRun.js';
+import { createRojoWorld, FakeAppTunnels } from '../src/features/rojo/fakes.js';
 import { createFakeWorld } from '../src/machines/placeHostFake.js';
 import { createFeature as createLaunch } from '../src/features/launch/index.js';
 import { PLUGIN_BUILD, buildId, readBuild } from '../src/features/rojo/plugin/model.js';
-import { STUDIO_HOST_RESULT_MARK } from '../src/constants/launches.js';
 import {
   ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS, ROJO_GATEWAY_PLUGIN_RESTART_TEXT, ROJO_GATEWAY_PLUGIN_UPDATES_FILE, ROJO_GATEWAY_PLUGIN_VERSION,
 } from '../src/constants/rojo.js';
 
 const BUILD = buildId(readBuild(PLUGIN_BUILD));
-const MARK = STUDIO_HOST_RESULT_MARK;
-const fromLines = (input) => Buffer.concat(String(input).split('\n').filter(Boolean).map((l) => Buffer.from(l, 'base64')));
+/** Where each app says it wrote the plugin. */
+const INSTALLED = { agent: `/Users/alex/Documents/Roblox/Plugins/${ROJO_GATEWAY_PLUGIN_FILE_NAME}`, igloo: `C:\\Users\\igloo\\AppData\\Local\\Roblox\\Plugins\\${ROJO_GATEWAY_PLUGIN_FILE_NAME}` };
 
-/** A fake runner that answers a Mac's and a Windows machine's plugin install. */
-function installRunner() {
-  return createFakeRunner((call) => {
-    if (call.args.includes('alex@igloo')) return `${MARK}${JSON.stringify({ path: `C:\\Users\\igloo\\AppData\\Local\\Roblox\\Plugins\\${ROJO_GATEWAY_PLUGIN_FILE_NAME}`, size: fromLines(call.input).length, removed: [] })}\n`;
-    return `${MARK}true\n`; // the Mac's sh script
-  });
+/**
+ * The device link to the Mac's and the Windows PC's apps: each plugin install through an app is recorded in attempts
+ * (its machine, at its first piece) and answered with where that app wrote it, or fails with fail(machine) when that
+ * gives a reason; the rest is a FakeAppTunnels.
+ * @param {{fail?: (machine: string) => string|null}} [o]
+ */
+function appLink({ fail = () => null } = {}) {
+  const tunnels = new FakeAppTunnels();
+  /** @type {string[]} */
+  const attempts = [];
+  const devices = {
+    canTunnel: tunnels.canTunnel, tunnel: tunnels.tunnel, describe: tunnels.describe,
+    call: async (/** @type {string} */ machine, /** @type {string} */ method, /** @type {*} */ params) => {
+      if (method === 'plugin.installChunk') {
+        if (params.index === 0) attempts.push(machine);
+        const why = fail(machine);
+        if (why) throw new Error(why);
+        return {};
+      }
+      if (method === 'plugin.install') return { installed: INSTALLED[machine] };
+      return tunnels.call(machine, method, params);
+    },
+  };
+  return { devices, attempts };
 }
 
-/** Three machines: the hub (this PC), a Mac and a Windows PC over SSH. @param {*} o */
+/** Three machines: the hub (this PC), a Mac and a Windows PC paired by code. @param {*} o */
 async function threeMachines(o = {}) {
-  const fake = o.fake ?? installRunner();
+  const link = o.link ?? appLink();
   const w = await createRojoWorld({
-    machines: [{ id: 'win' }, { id: 'agent', remote: true }, { id: 'igloo', remote: true }],
-    values: { machines: { agent: { 'machines.os': 'mac' }, igloo: { 'machines.os': 'windows' } } },
+    machines: [{ id: 'win' }, { id: 'agent', remote: true, os: 'mac' }, { id: 'igloo', remote: true, os: 'windows' }],
     dataDir: o.dataDir, mode: o.mode,
-    deps: { run: fake.run, installMissing: true, ...o.deps },
+    deps: { devices: link.devices, installMissing: true, ...o.deps },
   });
-  return { ...w, fake };
+  return { ...w, link };
 }
 
 const decisionsOf = (w, constant) => w.decisions().filter((d) => d.constant === `rojo.${constant}`);
@@ -59,7 +74,7 @@ test('three machines with no plugin get exactly one install each; a second start
   await w.feature.updates.tick();
   await w.feature.updates.settle();
   assert.ok(fs.existsSync(path.join(w.dataDir, 'plugins', ROJO_GATEWAY_PLUGIN_FILE_NAME)), "the hub's copy is written");
-  assert.equal(w.fake.calls.length, 2, 'one ssh install for the Mac, one for the Windows PC');
+  assert.deepEqual(w.link.attempts.sort(), ['agent', 'igloo'], "one install through the Mac's app, one through the Windows PC's");
   const installs = decisionsOf(w, 'ROJO_GATEWAY_PLUGIN_AUTO_UPDATE');
   assert.deepEqual(installs.map((d) => d.machine).sort(), ['agent', 'igloo', 'win']);
   assert.ok(installs.every((d) => /Installed the gateway's Studio plugin/.test(d.summary)));
@@ -70,13 +85,13 @@ test('three machines with no plugin get exactly one install each; a second start
   // More passes install nothing more.
   await w.feature.updates.tick();
   await w.feature.updates.settle();
-  assert.equal(w.fake.calls.length, 2);
+  assert.equal(w.link.attempts.length, 2);
 
   // A second start (the same data folder) installs nothing.
   const again = await threeMachines({ dataDir: w.dataDir });
   await again.feature.updates.tick();
   await again.feature.updates.settle();
-  assert.equal(again.fake.calls.length, 0);
+  assert.equal(again.link.attempts.length, 0);
   assert.equal(decisionsOf(again, 'ROJO_GATEWAY_PLUGIN_AUTO_UPDATE').length, 0);
 });
 
@@ -92,7 +107,7 @@ test("a new build after a restart updates each machine once, naming the build on
   const again = await threeMachines({ dataDir: w.dataDir });
   await again.feature.updates.tick();
   await again.feature.updates.settle();
-  assert.equal(again.fake.calls.length, 2, 'the Mac and the Windows PC get the new build once');
+  assert.deepEqual(again.link.attempts.sort(), ['agent', 'igloo'], 'the Mac and the Windows PC get the new build once');
   const updated = decisionsOf(again, 'ROJO_GATEWAY_PLUGIN_AUTO_UPDATE');
   assert.deepEqual(updated.map((d) => d.machine).sort(), ['agent', 'igloo', 'win']);
   for (const d of updated) {
@@ -104,21 +119,21 @@ test("a new build after a restart updates each machine once, naming the build on
   const third = await threeMachines({ dataDir: w.dataDir });
   await third.feature.updates.tick();
   await third.feature.updates.settle();
-  assert.equal(third.fake.calls.length, 0);
+  assert.equal(third.link.attempts.length, 0);
 });
 
 test('a failed install is recorded and not tried again for that build (no loop)', async () => {
-  const fake = createFakeRunner((call) => (call.args.includes('alex@agent') ? { code: 255, stderr: 'ssh: connect to host agent: Connection refused' } : `${MARK}true\n`));
-  const w = await threeMachines({ fake, deps: { run: fake.run, installMissing: true } });
+  const link = appLink({ fail: (machine) => (machine === 'agent' ? "the app on 'agent' could not write the plugin: permission denied" : null) });
+  const w = await threeMachines({ link });
   await w.feature.updates.tick();
   await w.feature.updates.settle();
   const failed = decisionsOf(w, 'ROJO_GATEWAY_PLUGIN_AUTO_UPDATE').find((d) => d.machine === 'agent');
   assert.equal(failed.action, 'skip');
-  assert.match(failed.summary, /Could not update the Studio plugin on 'agent'.*Install it from the Projects page/);
-  const calls = fake.calls.length;
+  assert.match(failed.summary, /Could not update the Studio plugin on 'agent'.*permission denied.*Install it from the Projects page/);
+  const attempts = link.attempts.length;
   await w.feature.updates.tick();
   await w.feature.updates.settle();
-  assert.equal(fake.calls.length, calls, 'not retried');
+  assert.equal(link.attempts.length, attempts, 'not retried');
 });
 
 test('observe mode: nothing is installed', async () => {
@@ -129,7 +144,7 @@ test('observe mode: nothing is installed', async () => {
   await w.feature.updates.settle();
   assert.equal(answer.update, true);
   assert.equal(answer.restart, undefined, 'no restart line: nothing new is on the machine');
-  assert.equal(w.fake.calls.length, 0);
+  assert.equal(w.link.attempts.length, 0);
   assert.equal(fs.existsSync(path.join(w.dataDir, 'plugins', ROJO_GATEWAY_PLUGIN_FILE_NAME)), false);
   assert.equal(decisionsOf(w, 'ROJO_GATEWAY_PLUGIN_AUTO_UPDATE').length, 0);
 });
@@ -224,7 +239,7 @@ test('ROJO_GATEWAY_PLUGIN_SWAP: observe mode never asks a plugin to swap', async
 });
 
 test('after a first install, windows open since before it that never report the new build are old too', async () => {
-  const w = await threeMachines({ deps: { run: installRunner().run, installMissing: true, isGatewayWindow: (id) => id === 'agent:copy' } });
+  const w = await threeMachines({ deps: { isGatewayWindow: (id) => id === 'agent:copy' } });
   w.studios.add('agent:copy', { name: 'Copy', placeId: 1, testCopy: true }).add('agent:alexs', { name: 'Hollow', placeId: 2 });
   await w.feature.updates.tick();
   await w.feature.updates.settle();

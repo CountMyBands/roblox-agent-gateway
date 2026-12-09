@@ -31,7 +31,7 @@ export default [
   defineRule({
     id: 'devices.tailscalePublish', title: 'Publish on your tailnet', group,
     type: t.switch(), default: true, applies: 'app-restart', level: 'essential',
-    why: "At start the hub runs 'tailscale serve' for its device port and copy relay, so devices away from home and Studios on other machines reach it over your tailnet. It changes this PC's Tailscale settings; off keeps the hub on the LAN and SSH.",
+    why: "At start the hub runs 'tailscale serve' for its device port and copy relay, so devices away from home and Studios on other machines reach it over your tailnet. It changes this PC's Tailscale settings; off keeps the hub on the LAN.",
     appliesTo: [...views, 'dashboard', 'copy_instance', 'paste_instance', 'insert_instance'],
     v2: 'lib/devices.js:705-718, 749; server.js:757,1093-1096, 2938, 2944, 2953-2966 (devices.tailscale / transfer.tailscale)',
   }),

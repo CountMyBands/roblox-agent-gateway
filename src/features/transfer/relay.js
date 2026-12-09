@@ -1,7 +1,7 @@
 // @ts-check
 // The transfer relay: the HTTP endpoint Studios POST serialized copies to and
 // GET them back from. It listens on 127.0.0.1 only (NETWORK_LOOPBACK_ONLY);
-// remote machines reach it through their SSH reverse forward or Tailscale
+// remote machines reach it through their app's forward or Tailscale
 // serve, never the open LAN. Every route needs the token the gateway writes
 // into the Luau it runs, sent in a header and compared in constant time.
 // The same routes can be mounted on another app (v2 also mounted them on the
@@ -87,7 +87,7 @@ export async function startRelay({ store, activity, getToken, port }) {
   app.use((_req, res) => { res.status(NOT_FOUND).json({ error: 'agent gateway transfer relay' }); });
   // The relay never binds beyond this PC, whatever the constant says about the rest.
   const host = '127.0.0.1';
-  if (!NETWORK_LOOPBACK_ONLY) activity.event({ type: 'transfer', message: 'the relay listens on 127.0.0.1 only; remote machines reach it through their SSH forward or Tailscale serve' });
+  if (!NETWORK_LOOPBACK_ONLY) activity.event({ type: 'transfer', message: 'the relay listens on 127.0.0.1 only; remote machines reach it through their app\'s forward or Tailscale serve' });
   /** @type {import('node:http').Server} */
   const http = await new Promise((resolve, reject) => {
     const s = app.listen(port, host, () => resolve(s));

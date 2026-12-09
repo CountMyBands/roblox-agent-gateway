@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fill } from '../../core/text.js';
 import { SIGN_IN_ACCOUNT_LOG_HEAD_BYTES, SIGN_IN_ACCOUNT_PATTERN, SIGN_IN_ASSISTANT_SETTINGS_BACKUP_SUFFIX, SIGN_IN_LOGS_TO_SCAN } from '../../constants/signIn.js';
 import {
-  STUDIO_HOST_BASE64_LINE_BYTES, STUDIO_HOST_ERROR_LINES, STUDIO_HOST_NO_RESULT_OUTPUT_CHARS, STUDIO_HOST_NO_SSH_ARGS_MESSAGE,
+  STUDIO_HOST_ERROR_LINES, STUDIO_HOST_NO_RESULT_OUTPUT_CHARS,
   STUDIO_HOST_PLACE_FILE_NAME, STUDIO_HOST_RESULT_MARK, STUDIO_HOST_STDERR_NOISE_PATTERN, STUDIO_LAUNCH_PROTOCOL_TEMPLATE,
 } from '../../constants/launches.js';
 import { RECORDINGS_SEGMENT_PATTERN } from '../../constants/capture.js';
@@ -68,23 +68,6 @@ export function checkUserId(userId) {
 
 /** The user id at the end of an account-pattern match. @param {string|null|undefined} match */
 export const userIdIn = (match) => /([0-9]+)(?:\.ini)?$/.exec(String(match ?? ''))?.[1] ?? null; // not-a-rule: a regex digit class
-
-/**
- * A host's account scan: `LOG <name>`, `USER <id>`, `FILE yes` then the
- * file's text, or `FILE no`, then the result mark.
- * @param {string} stdout @returns {StudioAccount}
- */
-export function parseAccountScan(stdout) {
-  const text = String(stdout ?? '');
-  const end = text.lastIndexOf(`${MARK}true`);
-  if (end < 0) throw new Error(`the account check did not finish: ${text.slice(0, 200)}`); // not-a-rule: characters quoted
-  const body = text.slice(0, end);
-  const log = /^LOG (.+)$/m.exec(body)?.[1]?.trim() ?? null;
-  const userId = /^USER ([0-9]+)\s*$/m.exec(body)?.[1] ?? null; // not-a-rule: a regex digit class
-  const fileAt = body.search(/^FILE yes\r?\n/m);
-  const settings = fileAt >= 0 ? body.slice(body.indexOf('\n', fileAt) + 1) : null;
-  return { userId, log, settings };
-}
 
 // ------------------------------------------------------------ Studio command lines
 
@@ -173,29 +156,6 @@ export function captureSegments(relative) {
   return parts;
 }
 
-/**
- * Bytes as base64 lines, each decodable by itself: what PowerShell over ssh
- * can read, since it reads stdin only through $input, line by line.
- * @param {Buffer} bytes
- */
-export function base64Lines(bytes) {
-  /** @type {string[]} */
-  const lines = [];
-  for (let i = 0; i < bytes.length; i += STUDIO_HOST_BASE64_LINE_BYTES) lines.push(bytes.subarray(i, i + STUDIO_HOST_BASE64_LINE_BYTES).toString('base64'));
-  return Buffer.from(lines.join('\n') + '\n', 'ascii');
-}
-
-/**
- * What writePlace answers: the file's path there, checked against its size.
- * @param {string} stdout @param {Buffer} bytes @returns {{path: string}}
- */
-export function writtenPlace(stdout, bytes) {
-  const result = extractResult(stdout);
-  if (result.error) throw new Error(result.error);
-  if (Number(result.size) !== bytes.length) throw new Error(`the copy at ${result.path} has ${result.size} bytes, not ${bytes.length}.`);
-  return { path: String(result.path) };
-}
-
 // ------------------------------------------------------------ running commands
 
 const NOISE = new RegExp(STUDIO_HOST_STDERR_NOISE_PATTERN);
@@ -231,22 +191,6 @@ export function commands(run) {
       return checkPid(r.pid);
     },
   };
-}
-
-/**
- * How a remote machine's commands go over ssh: its own ssh command and
- * arguments with the remote command (the last argument) swapped, so no extra
- * credentials exist.
- * @param {import('../backend.js').Machine} machine
- * @returns {(remoteCommand: string) => [string, string[]]}
- */
-export function sshVia(machine) {
-  const args = machine.transport?.args ?? [];
-  if (!machine.transport?.command || args.length < 2) {
-    const message = fill(STUDIO_HOST_NO_SSH_ARGS_MESSAGE, { machine: machine.id });
-    return () => { throw new Error(message); };
-  }
-  return (remoteCommand) => [machine.transport.command, [...args.slice(0, -1), remoteCommand]];
 }
 
 /**

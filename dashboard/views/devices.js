@@ -792,7 +792,7 @@ export function syncRefusal(e, nameOf) {
     if (m) text = `Syncs only into ${name(m[1])} or ${name(m[2])}`;
   } else if (/ROJO_LINKS_LAN_ENCRYPTED/.test(why)) {
     const m = raw.match(/reaches '([^']+)'/);
-    if (m) text = `${name(m[1])} needs its SSH tunnel · allow it in Settings`;
+    if (m) text = `${name(m[1])} needs its app paired`;
   }
   if (!text && !err.action) {
     // Any other refusal: its first sentence, machine ids in names.
@@ -1700,7 +1700,7 @@ export async function mount(ctx) {
         const said = fixSaid.get(`${c.id}:${it.key}`) ?? null;
         if (it.button === 'activity') return h('button', { class: 'btn small', onclick: () => ctx.jumpTo(`#/activity?machine=${encodeURIComponent(c.id)}`, { fromLabel: `${c.label} · Devices`, fromHash: hashFor(sel) }) }, 'See what failed');
         if (!hub) return null;
-        if (it.button === 'pair') return h('button', { class: 'btn small', onclick: () => ctx.navigate('#/add-machine/code') }, 'Pair again');
+        if (it.button === 'pair') return h('button', { class: 'btn small', onclick: () => ctx.navigate(`#/add-machine/code/${encodeURIComponent(c.id)}`) }, 'Pair again');
         if (it.button === 'recheckSignIn') return h('button', { class: 'btn small', disabled: sel?.busy === 'sign-in', onclick: () => void recheckSignIn(c.id) }, sel?.busy === 'sign-in' ? 'Checking…' : 'Re-check');
         const label = it.button === 'turnOnMcp' ? 'Turn on MCP' : it.button === 'updateApp' ? 'Update app' : null;
         if (!label || (said && !said.busy)) return null;

@@ -2,9 +2,9 @@
 // rules, activity feed, router and relay, with fake machines whose Studios
 // act out the gateway's Luau the way v2's mock did (talking to the relay over
 // real loopback HTTP, or staging base64 chunks for the inline path). No
-// process, Studio, ssh or network beyond 127.0.0.1 is touched.
+// process, Studio, app or network beyond 127.0.0.1 is touched.
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
+import { FakeAppTunnels } from '../src/features/rojo/fakes.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -326,17 +326,16 @@ test('the HttpEnabled flip moves the window\'s undo baseline, but only when noth
   } finally { await f.close(); }
 });
 
-test('a remote machine tries its forwarded address first and falls back to the tailnet one past an allow-list block', async () => {
-  const runs = [];
-  const spawn = () => { const p = new EventEmitter(); p.stderr = new EventEmitter(); p.kill = () => {}; runs.push(p); return p; };
+test('a machine paired by code tries its forwarded address (through its app) first and falls back to the tailnet one past an allow-list block', async () => {
+  const tunnels = new FakeAppTunnels();
   const f = await fixture({
     studio: { denied: ['alpha@127.0.0.1', 'beta'] },
-    machines: [{ id: 'mac', remote: true, transport: { kind: 'ssh', command: 'ssh', args: ['user@mac', 'StudioMCP'] } }],
+    machines: [{ id: 'mac', remote: true, transport: { kind: 'device', command: '', args: [] } }],
     // The tailnet stand-in: the same relay, under a host name the allow list treats differently.
-    deps: { spawn, tailscale: async (args) => ({ error: null, stdout: args[0] === 'status' ? JSON.stringify({ Self: { DNSName: 'localhost.' } }) : '', stderr: '' }) },
+    deps: { devices: tunnels, tailscale: async (args) => ({ error: null, stdout: args[0] === 'status' ? JSON.stringify({ Self: { DNSName: 'localhost.' } }) : '', stderr: '' }) },
   });
   try {
-    runs[0].stderr.emit('data', 'debug1: remote forward success for: listen 127.0.0.1\n');
+    assert.deepEqual(tunnels.live(), [`R ${f.feature.port}->${f.feature.port}`], 'the relay is forwarded to the Mac through its app');
     assert.deepEqual(f.feature.relayUrlsFor('mac'), [`http://127.0.0.1:${f.feature.port}`, `http://localhost:${f.feature.port}`]);
     const check = jsonText(await f.call('copy_instance', { target_studio_id: 'mac:alpha', check_only: true }));
     assert.equal(check.mode, 'http', JSON.stringify(check));

@@ -37,7 +37,7 @@ export function checkProblems(check) {
 /**
  * Why a Studio falls back to inline, as a cause and the fix a person can
  * make; null when HTTP works.
- * @param {CheckReport} check @param {{remote?: boolean}} [o] remote: the Studio's machine is reached over SSH
+ * @param {CheckReport} check @param {{remote?: boolean}} [o] remote: the Studio's machine is another machine, reached through its app
  * @returns {Cause|null}
  */
 export function relayCause(check, { remote = false } = {}) {
