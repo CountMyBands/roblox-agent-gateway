@@ -402,6 +402,102 @@ test('the manager port rides along for the plugin\'s project list, once per mach
   links.stop();
 });
 
+/**
+ * A fake device link for 'imac' (paired by code): canTunnel says whether its app offers tunnels; each tunnel() is
+ * recorded, says it is up once started, and can be stopped (machines/linkTunnel.js is the real one).
+ */
+function appTunnels({ offers = true } = {}) {
+  const made = [];
+  return {
+    made,
+    live: () => made.filter((t) => t.started && !t.stopped).map((t) => `${t.direction} ${t.remotePort}->${t.port}`).sort(),
+    call: async (_machine, _method, params) => ({ forwards: (params?.forwards ?? []).map((f) => ({ ...f, listening: f.port })) }),
+    describe: () => ({ connected: true, connectedAt: '2026-12-09T10:00:00.000Z' }),
+    canTunnel: (machine) => offers && machine === 'imac',
+    tunnel: (machine, o) => {
+      const t = {
+        machine, ...o, started: false, stopped: false,
+        start() { t.started = true; }, stop() { t.stopped = true; },
+        state: () => (t.stopped ? 'stopped' : t.started ? 'up' : 'down'), error: () => null, attempts: () => (t.started ? 1 : 0),
+        summary: () => ({ state: t.state(), port: o.port, remotePort: o.remotePort, direction: o.direction, via: 'app' }),
+      };
+      made.push(t);
+      return t;
+    },
+  };
+}
+
+/** Hollow Game on the hub, and 'imac' paired by code with the app tunnels fake; the SSH tunnel link allowed (the default). */
+async function appWorld({ offers = true, links = ['thisPC', 'sshTunnel'] } = {}) {
+  const devices = appTunnels({ offers });
+  const w = await createRojoWorld({
+    machines: [{ id: 'win' }, { id: 'agent', remote: true }, { id: 'imac', device: true }],
+    values: { global: { 'rojo.links.allowed': links }, machines: { agent: MAC_SYNCS, imac: MAC_SYNCS } },
+    gatewayWindows: ['imac:one'], addresses: { tailscale: null, lan: null }, deps: { devices },
+  });
+  w.studios.add('imac:one', { name: 'Hollow Game', placeId: 555 });
+  const harbor = w.feature.api.add({ projectPath: w.project('harbor', { name: 'Hollow Game', servePlaceIds: [555] }) }).project;
+  return { ...w, harbor, devices };
+}
+
+test("a machine paired by code whose app offers tunnels syncs over the tunnel link through its app: the project's port behind the secret check, no ssh", async () => {
+  const w = await appWorld();
+  const r = await w.call('rojo_connect', { target_studio_id: 'imac:one', project: 'Hollow Game' });
+  assert.equal(r.isError, false, r.text);
+  assert.equal(w.feature.leases.holderOf(w.harbor.id).link, 'sshTunnel', 'the link keeps its name in rojo.links.allowed');
+  const g = w.feature.links.guards().find((x) => x.project === w.harbor.id);
+  assert.ok(g?.port, 'the secret check listens');
+  // R: the app's loopback at the project's port reaches the secret check on this PC, never Rojo itself.
+  assert.deepEqual(w.devices.live(), [`R ${w.harbor.port}->${g.port}`]);
+  assert.equal(w.devices.made[0].machine, 'imac');
+  assert.equal(w.devices.made[0].retryMinMs, ROJO_TUNNEL_RETRY_MIN_MS);
+  assert.equal(w.ssh.runs.length, 0, 'no ssh is started for it');
+  assert.equal(w.studios.scripts.at(-1).host, 'localhost', 'Studio there connects to its own loopback');
+  assert.deepEqual(w.feature.api.map().find((e) => e.project === w.harbor.id).syncing.tunnel, { state: 'up' });
+  assert.ok(w.activity.list().some((e) => e.kind === 'event' && /Rojo tunnel for Hollow Game's port \d+ to 'imac' started \(over its app's link\)/.test(e.message)));
+  await w.call('rojo_connect', { target_studio_id: 'imac:one', action: 'disconnect' });
+  assert.deepEqual(w.devices.live(), [], 'the tunnel goes with the last lease');
+  assert.equal(w.devices.made[0].stopped, true);
+});
+
+test("an older app that offers no tunnels gets none: the tunnel link can't reach it and the connect says why", async () => {
+  const w = await appWorld({ offers: false });
+  const r = await w.call('rojo_connect', { target_studio_id: 'imac:one', project: 'Hollow Game' });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /sshTunnel: 'imac' is not reached over SSH or through an app that carries tunnels/);
+  assert.deepEqual(w.devices.made, []);
+  assert.equal(w.feature.leases.holderOf(w.harbor.id), null);
+});
+
+test("wanted(): the project's port, the project list's port and nothing for an app without tunnels", async () => {
+  const { createLinks } = await import('../src/features/rojo/links.js');
+  for (const offers of [true, false]) {
+    const w = await appWorld({ offers });
+    const links = createLinks({
+      rules: w.rules, activity: w.activity, router: w.router, projects: w.feature.servers, now: w.clock.now, sleep: async () => {},
+      managerPort: 5871, spawn: w.ssh.spawn, addresses: () => ({ tailscale: null, lan: null }), devices: w.devices,
+    });
+    const leases = new RojoLeases({ rules: w.rules });
+    leases.acquire(w.harbor.id, { id: 'imac:one', machine: 'imac' }, { link: 'sshTunnel', now: w.clock.now() });
+    await links.reconcile(leases.list());
+    await links.reconcile(leases.list());
+    if (offers) {
+      const g = links.guards().find((x) => x.project === w.harbor.id);
+      assert.deepEqual(w.devices.live(), [`R ${ROJO_MANAGER_PORT}->5871`, `R ${w.harbor.port}->${g.port}`].sort(), 'the plugin there can read its project list too');
+      leases.release(w.harbor.id, 'imac:one');
+      await links.reconcile(leases.list());
+      assert.deepEqual(w.devices.live(), [`R ${ROJO_MANAGER_PORT}->5871`], 'the project list stays while its Studios may sync');
+    } else {
+      assert.deepEqual(w.devices.made, [], 'none for an app without tunnels');
+    }
+    // ssh carries only the Mac's own project list (it is reached over SSH), never anything for 'imac'.
+    assert.deepEqual(w.ssh.live(), [forwardOf(5871, ROJO_MANAGER_PORT)]);
+    assert.equal(w.ssh.runs.length, 1);
+    links.stop();
+    assert.deepEqual(w.devices.live(), []);
+  }
+});
+
 // ------------------------------------------------------------ the plugin on the target machine
 
 test('the plugin installs on a Mac over its SSH link through the process runner; a remote machine whose OS is unknown is refused', async () => {

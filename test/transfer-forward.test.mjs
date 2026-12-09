@@ -143,6 +143,48 @@ test('the feature forwards every remote ssh machine (TRANSFER_FORWARD_ENABLED), 
   assert.equal(feature.summary().machines.find((m) => m.name === 'mac').forward, undefined, 'stopped forwards are dropped');
 });
 
+test("a machine paired by code whose app offers tunnels gets the forward over its app's link; an older app keeps the tailnet only", async () => {
+  const rules = createRegistry();
+  const activity = new Activity(rules);
+  const device = { kind: 'device', command: '', args: [] };
+  const router = new Router({ rules, activity, backends: [backend('win'), backend('pc', { remote: true, transport: device }), backend('old', { remote: true, transport: device })] });
+  const made = [];
+  const devices = {
+    canTunnel: (machine) => machine === 'pc',
+    tunnel: (machine, o) => {
+      const t = { machine, o, state: 'starting', started: 0, stopped: false };
+      made.push(t);
+      return { start() { t.started += 1; }, stop() { t.stopped = true; t.state = 'stopped'; }, state: () => t.state, error: () => null, attempts: () => t.started, summary: () => ({ state: t.state }) };
+    },
+  };
+  const { spawn, runs } = fakeSpawn();
+  const tailscale = async (args) => (args[0] === 'status' ? { error: null, stdout: JSON.stringify({ Self: { DNSName: 'hub.tail1234.ts.net.' } }), stderr: '' } : { error: new Error('not here'), stdout: '', stderr: 'not here' });
+  const feature = createFeature({ rules, activity, router, dataDir: tmpDir(), deps: { relayPort: 0, spawn, tailscale, devices } });
+  await feature.start();
+  const tailnet = `http://hub.tail1234.ts.net:${feature.port}`;
+  try {
+    assert.equal(runs.length, 0, 'no ssh for either');
+    assert.deepEqual(made.map((t) => [t.machine, t.o.direction, t.o.port, t.o.remotePort, t.started]), [['pc', 'R', feature.port, feature.port, 1]]);
+    assert.equal(made[0].o.retryMinMs, TRANSFER_FORWARD_RETRY_MIN_MS);
+    // Until the app listens, the tailnet only; then its own 127.0.0.1 first (TRANSFER_URL_ORDER), as for an ssh forward.
+    assert.deepEqual(feature.relayUrlsFor('pc'), [tailnet]);
+    made[0].state = 'up';
+    assert.deepEqual(feature.relayUrlsFor('pc'), [`http://127.0.0.1:${feature.port}`, tailnet]);
+    assert.deepEqual(feature.relayUrlsFor('old'), [tailnet], 'an app without tunnels keeps the tailnet (and the inline fallback)');
+    assert.equal(feature.summary().machines.find((m) => m.name === 'old').forward, undefined);
+    assert.equal(feature.summary().machines.find((m) => m.name === 'pc').forward.state, 'up');
+    // Its retries are the same Decision as the ssh forward's.
+    made[0].o.onRetry({ delayMs: TRANSFER_FORWARD_RETRY_MIN_MS, error: "'pc''s app is not connected" });
+    const retry = activity.list().find((e) => e.kind === 'decision' && e.constant === 'transfer.TRANSFER_FORWARD_RETRY_MIN_MS');
+    assert.equal(retry.machine, 'pc');
+    assert.match(retry.summary, /Retrying the relay forward to 'pc' in 2 s \('pc''s app is not connected\)/);
+    assert.equal(made[0].o.said.up(), `relay forward up: pc's 127.0.0.1:${feature.port} reaches this PC's relay`);
+  } finally {
+    await feature.stop();
+  }
+  assert.equal(made[0].stopped, true, 'stopped with the feature');
+});
+
 test('Tailscale: the tailnet name becomes the fallback address; publishing is skipped beside the live gateway and undone only on quit', async () => {
   const rules = createRegistry();
   const activity = new Activity(rules);

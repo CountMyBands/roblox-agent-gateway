@@ -40,6 +40,32 @@ export function relayForwardArgs(sshArgs, port) {
   return [...fill(TRANSFER_FORWARD_SSH_ARGS, { port }).split(/\s+/).filter(Boolean), ...sshArgs.slice(0, -1)];
 }
 
+/** The forward's Activity lines, the same over SSH and over an app's link. @param {string} name @param {number} port */
+const said = (name, port) => ({
+  up: () => `relay forward up: ${name}'s 127.0.0.1:${port} reaches this PC's relay`,
+  dropped: (/** @type {string} */ error) => `relay forward to ${name} dropped (${error}); reconnecting`,
+  failed: (/** @type {string} */ error) => `relay forward to ${name} failed: ${error}`,
+});
+
+/**
+ * The same forward for a machine paired by code: its app listens on its loopback at the port and each connection reaches
+ * this PC's relay over the device link (machines/linkTunnel.js), whichever route that is on. Same face, retry waits and
+ * Activity lines as the ssh one.
+ * @param {{devices: {tunnel: (machine: string, o: *) => import('../../machines/linkTunnel.js').LinkTunnel}, name: string, port: number,
+ *   log?: (message: string) => void, onRetry?: (o: {delayMs: number, error: string|null}) => void}} o
+ */
+export function createAppRelayForward({ devices, name, port, log = () => {}, onRetry = () => {} }) {
+  const t = devices.tunnel(name, { direction: 'R', port, remotePort: port, log, onRetry, retryMinMs: TRANSFER_FORWARD_RETRY_MIN_MS, retryMaxMs: TRANSFER_FORWARD_RETRY_MAX_MS, said: said(name, port) });
+  return {
+    start: () => t.start(),
+    stop: () => t.stop(),
+    /** @returns {ForwardState} */
+    state: () => t.state(),
+    error: () => t.error(),
+    summary: () => ({ state: t.state(), port, via: 'app', ...(t.error() && t.state() !== 'up' ? { error: t.error() } : {}) }),
+  };
+}
+
 /**
  * @param {{name: string, command: string, args: string[], port: number, env?: NodeJS.ProcessEnv,
  *   log?: (message: string) => void, onRetry?: (o: {delayMs: number, error: string|null}) => void,
@@ -49,11 +75,7 @@ export function createRelayForward({ name, command, args, port, env = process.en
   const fwd = createSshForward({
     command, args: relayForwardArgs(args, port), env, up: UP, failed: FAILED, log, onRetry, spawn, now,
     retryMinMs: TRANSFER_FORWARD_RETRY_MIN_MS, retryMaxMs: TRANSFER_FORWARD_RETRY_MAX_MS, steadyMs: TRANSFER_FORWARD_STEADY_MS,
-    said: {
-      up: () => `relay forward up: ${name}'s 127.0.0.1:${port} reaches this PC's relay`,
-      dropped: (error) => `relay forward to ${name} dropped (${error}); reconnecting`,
-      failed: (error) => `relay forward to ${name} failed: ${error}`,
-    },
+    said: said(name, port),
   });
   return {
     start: fwd.start,

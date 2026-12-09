@@ -408,6 +408,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       isBusy: (fullId) => S.inUse(fullId),
       isBlocked: (fullId) => S.isQuarantined(fullId),
       isTestCopy: (fullId) => Boolean(testCopies.copies.testCopyOf(fullId)),
+      // A machine paired by code whose app offers tunnels gets the relay forward over its device link (no ssh).
+      devices,
       ...fd.transfer,
     },
   });

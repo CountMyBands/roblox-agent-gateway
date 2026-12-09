@@ -17,6 +17,9 @@
 // state(): "starting" until ssh reports the forward (the same "remote forward
 // success" line the relay's forward waits for, printed at -v), then "up";
 // "down" between attempts; "stopped" after stop(). error(): ssh's last word.
+//
+// A machine paired by code gets the same tunnel through its app (createAppTunnel): it rides the device link
+// (machines/linkTunnel.js), whichever route that is on, with the same face, retry waits and Activity lines.
 import { createSshForward } from '../../machines/sshForward.js';
 import { spawn as spawnProcess } from 'node:child_process';
 import { fill } from '../../core/text.js';
@@ -47,6 +50,40 @@ export function tunnelArgs(sshArgs, { port, remotePort, direction = 'R' }) {
 }
 
 /**
+ * A tunnel's Activity lines, the same over SSH and over an app's link.
+ * @param {{name: string, what: string, port: number, remotePort: number, direction: Direction}} o
+ */
+function said({ name, what, port, remotePort, direction }) {
+  return {
+    up: () => (direction === 'L' ? `Rojo tunnel up: ${what} on '${name}' reaches this PC's 127.0.0.1:${port}` : `Rojo tunnel up: ${what} reaches '${name}' at its 127.0.0.1:${remotePort}`),
+    dropped: (/** @type {string} */ error) => `Rojo tunnel for ${what} to '${name}' dropped (${error}); reconnecting`,
+    failed: (/** @type {string} */ error) => `Rojo tunnel for ${what} to '${name}' failed: ${error}`,
+  };
+}
+
+/**
+ * The same tunnel over a machine paired by code: it rides its app's device link (machines/linkTunnel.js) instead of an
+ * ssh process, with the same face, retry waits and Activity lines.
+ * @param {{devices: {tunnel: (machine: string, o: *) => import('../../machines/linkTunnel.js').LinkTunnel}, name: string, what: string, port: number,
+ *   remotePort?: number, direction?: Direction, log?: (message: string) => void, onRetry?: (o: {delayMs: number, error: string|null}) => void}} o
+ */
+export function createAppTunnel({ devices, name, what, port, remotePort = port, direction = 'R', log = () => {}, onRetry = () => {} }) {
+  const t = devices.tunnel(name, {
+    direction, port, remotePort, log, onRetry, retryMinMs: ROJO_TUNNEL_RETRY_MIN_MS, retryMaxMs: ROJO_TUNNEL_RETRY_MAX_MS,
+    said: said({ name, what, port, remotePort, direction }),
+  });
+  return {
+    start: () => t.start(),
+    stop: () => t.stop(),
+    /** @returns {TunnelState} */
+    state: () => t.state(),
+    error: () => t.error(),
+    attempts: () => t.attempts(),
+    summary: () => t.summary(),
+  };
+}
+
+/**
  * @param {{name: string, what: string, command: string, args: string[], port: number, remotePort?: number, direction?: Direction, env?: NodeJS.ProcessEnv,
  *   log?: (message: string) => void, onRetry?: (o: {delayMs: number, error: string|null}) => void,
  *   spawn?: Spawn, now?: () => number}} o
@@ -56,11 +93,7 @@ export function createTunnel({ name, what, command, args, port, remotePort = por
   const fwd = createSshForward({
     command, args: tunnelArgs(args, { port, remotePort, direction }), env, up: UP[direction], failed: FAILED, log, onRetry, spawn, now,
     retryMinMs: ROJO_TUNNEL_RETRY_MIN_MS, retryMaxMs: ROJO_TUNNEL_RETRY_MAX_MS, steadyMs: ROJO_TUNNEL_STEADY_MS,
-    said: {
-      up: () => (direction === 'L' ? `Rojo tunnel up: ${what} on '${name}' reaches this PC's 127.0.0.1:${port}` : `Rojo tunnel up: ${what} reaches '${name}' at its 127.0.0.1:${remotePort}`),
-      dropped: (error) => `Rojo tunnel for ${what} to '${name}' dropped (${error}); reconnecting`,
-      failed: (error) => `Rojo tunnel for ${what} to '${name}' failed: ${error}`,
-    },
+    said: said({ name, what, port, remotePort, direction }),
   });
   return {
     start: fwd.start,

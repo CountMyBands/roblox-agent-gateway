@@ -100,7 +100,7 @@ export function syncRefusal({ rules, machines, hub, machine, host, project, pick
 /**
  * @typedef {'thisPC'|'sshTunnel'|'tailscale'|'lan'} RojoLink
  * @typedef {object} Reach  what can carry a project from the host to a machine now
- * @property {boolean} ssh            the machine is reached over SSH (a tunnel can ride on it)
+ * @property {boolean} ssh            a tunnel reaches the machine: over SSH, or through its paired app (link sshTunnel)
  * @property {string|null} tailscale  the host's tailnet address, if it has one
  * @property {string|null} lan        the host's local network address, if it has one
  */
@@ -132,7 +132,7 @@ export function chooseLink({ rules, host, machine, project, reach, order }) {
   for (const link of candidates) {
     if (link === 'sshTunnel') {
       if (reach.ssh) return { link };
-      why.push(`sshTunnel: '${machine}' is not reached over SSH`);
+      why.push(`sshTunnel: '${machine}' is not reached over SSH or through an app that carries tunnels`);
     } else if (link === 'tailscale' || link === 'lan') {
       const address = reach[link];
       if (address) return { link, address };
