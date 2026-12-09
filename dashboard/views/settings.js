@@ -878,7 +878,7 @@ export async function mount(ctx) {
     return [
       rows.map((r, i) => {
         const name = routeName(r);
-        const where = r.kind === 'manual' ? null : r.url ? String(r.url).replace(/^[a-z]+:\/\//i, '').replace(/\/.*$/, '') : 'not found now';
+        const where = r.kind === 'manual' ? null : r.url ? String(r.url).replace(/^[a-z]+:\/\//i, '').replace(/\/.*$/, '') : 'not found on this hub';
         const desc = [where, r.kind === 'manual' ? 'added by hand' : 'found automatically', r.state === 'offline' ? 'not answering' : null].filter(Boolean).join(' · ');
         return h('div', {
           class: 'set-item set-route', draggable: ro || order.length < 2 ? null : 'true', 'data-fk': `${fk}:item:${r.id}`,
