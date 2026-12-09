@@ -19,6 +19,8 @@ import { DEVICES_CLIENT_PAIRING_SECRET_NAME } from '../src/constants/devices.js'
 import { MOCK, mockMachine, testDeps, tmpDir, waitFor } from './helpers.mjs';
 
 const CODE = '424242';
+// One frozen clock for the hub's link and the app: heartbeats never miss while the full suite loads the CPU.
+const LINK_CLOCK = new FakeClock();
 // 30 missed beats (3 s): with 3 the hub dropped the link while the full suite loaded the CPU.
 const HEARTBEAT = { heartbeatMs: 100, missedHeartbeats: 30, helloTimeoutMs: 500, requestTimeoutMs: 3000, infoTimeoutMs: 1000 };
 const CLIENT_TIMING = { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 400, missedHeartbeats: 8 };
@@ -27,7 +29,7 @@ async function hub() {
   const dataDir = tmpDir();
   const gw = await createGateway({
     machines: [mockMachine('win')], dataDir, port: 0, devicePort: 0, mode: 'full',
-    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: HEARTBEAT } }),
+    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: HEARTBEAT, now: LINK_CLOCK.now } }),
   });
   const base = gw.url.replace(/\/mcp$/, '');
   const code = async () => {
@@ -44,7 +46,7 @@ function device(name) {
   const host = /** @type {*} */ (new FakePlaceHost({ machine: name, os: 'mac', remote: false, clock: new FakeClock() }));
   const lines = [];
   const client = createDeviceClient({
-    secrets, placeHost: host, version: '3.0.0-test', hostname: name, platform: 'darwin', timing: CLIENT_TIMING, log: (l) => lines.push(l),
+    secrets, placeHost: host, version: '3.0.0-test', hostname: name, platform: 'darwin', timing: CLIENT_TIMING, now: LINK_CLOCK.now, log: (l) => lines.push(l),
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: `${name}-studio`, MOCK_STUDIOS: JSON.stringify([]) } },
   });
   const stored = async () => JSON.parse(await secrets.get(DEVICES_CLIENT_PAIRING_SECRET_NAME));
