@@ -1,0 +1,219 @@
+// run_playtest's network option (src/features/scripted/network.js) and the hosts' access to Studio's settings file
+// (IncomingReplicationLag in GlobalSettings_13.xml), against fakes: a machine's settings file is a value in memory,
+// a copy's Studio is a fake luau. Covers the argument check, the windows (no multi-client start inside another run's
+// window), putting the file back when the copy's Studio fails, the post-run check and repair, and a stopped gateway's
+// leftover put back from disk. Nothing touches a real machine or file outside a temp dir.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRegistry } from '../src/rules/catalog/index.js';
+import { Activity } from '../src/core/activity.js';
+import { createNetwork, parseNetwork } from '../src/features/scripted/network.js';
+import { lagLiteral, parseLagSwap, replicationLagIn, swapLocalReplicationLag, withReplicationLag } from '../src/machines/hosts/common.js';
+import { psReplicationLag } from '../src/machines/hosts/windows.js';
+import { macReplicationLag } from '../src/machines/hosts/mac.js';
+import { PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN, PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS, PLAYTESTS_SCRIPTED_NETWORK_RESTORE_FILE } from '../src/constants/playtests.js';
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-network-'));
+const MACHINE_FAULT_PATTERN = new RegExp(PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN);
+const SETTINGS = '<roblox>\n<Item class="NetworkSettings">\n<Properties>\n<double name="IncomingReplicationLag">0</double>\n<bool name="PrintJoinSizeBreakdown">false</bool>\n</Properties>\n</Item>\n</roblox>\n';
+
+/** A machine's settings file (value) and a copy's Studio that writes it when set, as Studio does. */
+function fakes({ fileValue = 0, hasSetting = true, luauFails = false } = {}) {
+  const machine = { value: fileValue, writes: /** @type {number[]} */ ([]) };
+  const host = {
+    async replicationLag(/** @type {number|null} */ value = null) {
+      if (!hasSetting) return { found: false, value: null };
+      const before = machine.value;
+      if (value !== null) { machine.value = value; machine.writes.push(value); }
+      return { found: true, value: before };
+    },
+  };
+  const copies = new Map();
+  const luau = async (/** @type {string} */ target, /** @type {string} */ code) => {
+    if (luauFails) return { text: 'the copy stopped answering', isError: true };
+    const v = Number(/= ([0-9.]+)/.exec(code)?.[1]);
+    copies.set(target, v);
+    machine.value = v;
+    return { text: String(v), isError: false };
+  };
+  return { machine, host, copies, luau };
+}
+
+function make(o = {}, { dataDir, hostFor } = {}) {
+  const f = fakes(o);
+  const activity = new Activity(createRegistry());
+  const windows = [];
+  const network = createNetwork({
+    activity,
+    hostFor: hostFor ?? (() => ({ host: f.host })),
+    quietWindow: async (machine, task, label) => { windows.push({ machine, label }); return task(); },
+    luau: f.luau,
+    ...(dataDir ? { dataDir } : {}),
+  });
+  return { ...f, activity, network, windows };
+}
+
+test('parseNetwork: {incomingReplicationLag} from 0 to the most Studio takes; anything else answers how to call it', () => {
+  assert.deepEqual(parseNetwork({ incomingReplicationLag: 0.1 }), { lag: 0.1 });
+  assert.deepEqual(parseNetwork({ incomingReplicationLag: 0 }), { lag: 0 });
+  assert.deepEqual(parseNetwork({ incomingReplicationLag: PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS }), { lag: PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS });
+  for (const bad of [null, 0.1, [], {}, { incomingReplicationLag: -0.1 }, { incomingReplicationLag: PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS + 1 }, { incomingReplicationLag: '0.1' }, { incomingReplicationLag: Number.NaN }, { incomingReplicationLag: 0.1, packetLoss: 0.05 }]) {
+    const r = parseNetwork(bad);
+    assert.ok('error' in r, JSON.stringify(bad));
+    assert.match(r.error, /network takes \{"incomingReplicationLag": seconds\}/);
+  }
+  assert.match(/** @type {*} */ (parseNetwork({ incomingReplicationLag: 0.1, packetLoss: 0.05 })).error, /not packetLoss/);
+});
+
+test('applySolo: the copy plays with the delay, the machine\'s file is back to its value before the window ends', async () => {
+  const s = make({ fileValue: 0.05 });
+  const r = await s.network.applySolo({ target: 'edu:c1', machine: 'edu', lag: 0.25, label: 'run_playtest Game' });
+  assert.deepEqual(r, { machineValue: 0.05 });
+  assert.equal(s.copies.get('edu:c1'), 0.25);
+  assert.equal(s.machine.value, 0.05, 'the file holds what it held');
+  assert.deepEqual(s.windows, [{ machine: 'edu', label: 'run_playtest Game' }], 'inside the launcher\'s quiet window');
+  assert.deepEqual(s.network.pending(), {});
+  assert.ok(s.activity.list().some((e) => /edu:c1 plays with 0\.25 s of incoming replication lag; Studio's settings on 'edu' stay at 0\.05 s/.test(e.message ?? '')));
+});
+
+test('applySolo: a copy that cannot take it fails the run, and the file is still put back', async () => {
+  const s = make({ luauFails: true });
+  s.machine.value = 0;
+  await assert.rejects(s.network.applySolo({ target: 'edu:c1', machine: 'edu', lag: 0.25, label: 'x' }), /could not set IncomingReplicationLag in edu:c1/);
+  assert.equal(s.machine.value, 0);
+  assert.deepEqual(s.network.pending(), {});
+});
+
+test('a machine that cannot change Studio\'s settings file is a machine fault (the share goes elsewhere)', async () => {
+  const none = make({}, { hostFor: () => ({ problem: { summary: 'machine is down' } }) });
+  await assert.rejects(none.network.ready('de'), (e) => /'de' cannot emulate network delay: machine is down/.test(e.message) && MACHINE_FAULT_PATTERN.test(e.message));
+  const old = make({}, { hostFor: () => ({ host: {} }) });
+  await assert.rejects(old.network.ready('de'), (e) => /update the app there/.test(e.message) && MACHINE_FAULT_PATTERN.test(e.message));
+  const unset = make({ hasSetting: false });
+  await assert.rejects(unset.network.ready('de'), (e) => /has no IncomingReplicationLag \(open Studio there once\)/.test(e.message) && MACHINE_FAULT_PATTERN.test(e.message));
+});
+
+test('withSpawn: the file holds the delay only while the multi-client test starts; a test without delay never starts inside that window', async () => {
+  const s = make({ fileValue: 0 });
+  let release = () => {};
+  const gate = new Promise((r) => { release = () => r(undefined); });
+  const seen = [];
+  const lagged = s.network.withSpawn({ machine: 'edu', lag: 0.5, label: 'a' }, async () => { seen.push(['lagged starts', s.machine.value]); await gate; return 'joined'; });
+  await new Promise((r) => setTimeout(r, 5));
+  const plain = s.network.starting('edu', async () => { seen.push(['plain starts', s.machine.value]); return 'ok'; });
+  const elsewhere = s.network.starting('mac', async () => { seen.push(['other machine starts', null]); });
+  await elsewhere;
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(seen, [['lagged starts', 0.5], ['other machine starts', null]], 'the plain start waits for the window');
+  release();
+  assert.deepEqual(await lagged, { value: 'joined', machineValue: 0 });
+  assert.equal(await plain, 'ok');
+  assert.deepEqual(seen[2], ['plain starts', 0], 'it starts with the file back');
+  assert.equal(s.machine.value, 0);
+});
+
+test('windows on one machine take turns; a spawn that throws still puts the file back', async () => {
+  const s = make({ fileValue: 0 });
+  await assert.rejects(s.network.withSpawn({ machine: 'edu', lag: 1, label: 'a' }, async () => { throw new Error('the test did not start'); }), /did not start/);
+  assert.equal(s.machine.value, 0);
+  const order = [];
+  await Promise.all([
+    s.network.withSpawn({ machine: 'edu', lag: 1, label: 'a' }, async () => { order.push(['a', s.machine.value]); await new Promise((r) => setTimeout(r, 10)); order.push(['a end', s.machine.value]); }),
+    s.network.applySolo({ target: 'edu:c2', machine: 'edu', lag: 2, label: 'b' }).then(() => order.push(['b', s.machine.value])),
+  ]);
+  assert.deepEqual(order, [['a', 1], ['a end', 1], ['b', 0]]);
+  assert.equal(s.copies.get('edu:c2'), 2);
+});
+
+test('restore: the copy\'s own value back and the file checked; a file something wrote since is put back as a Decision', async () => {
+  const s = make({ fileValue: 0 });
+  await s.network.applySolo({ target: 'edu:c1', machine: 'edu', lag: 0.25, label: 'run_playtest Game' });
+  assert.deepEqual(await s.network.restore({ target: 'edu:c1', machine: 'edu', value: 0, label: 'run_playtest Game', solo: true }), { copy: 0, file: 0, repaired: false });
+  assert.equal(s.copies.get('edu:c1'), 0, 'a copy kept open would play without delay');
+  // Something (the copy's Studio saving its settings) wrote the delay to the file mid-run.
+  s.machine.value = 0.25;
+  const r = await s.network.restore({ target: null, machine: 'edu', value: 0, label: 'run_playtest Game', solo: false });
+  assert.deepEqual(r, { copy: null, file: 0, repaired: true, held: 0.25 });
+  assert.equal(s.machine.value, 0);
+  const d = s.activity.list().find((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE');
+  assert.match(d.summary, /run_playtest Game: Studio's settings on 'edu' held IncomingReplicationLag 0\.25 s after the run; put back to 0 s/);
+});
+
+test('a gateway stopped inside a window: the value it was to put back is on disk and goes back when the machine is there again', async () => {
+  const dataDir = tmp();
+  const s = make({ fileValue: 0 }, { dataDir });
+  // The copy's Studio never answers: the gateway stops while the window waits on it, the file holding the delay.
+  const stuck = make({ fileValue: 0 }, { dataDir });
+  stuck.machine.value = 0;
+  let saw;
+  const hang = createNetwork({
+    activity: stuck.activity,
+    hostFor: () => ({ host: stuck.host }),
+    quietWindow: async (_m, task) => task(),
+    luau: async () => { stuck.machine.value = 0.5; saw = JSON.parse(fs.readFileSync(path.join(dataDir, PLAYTESTS_SCRIPTED_NETWORK_RESTORE_FILE), 'utf8')); return new Promise(() => {}); },
+    dataDir,
+  });
+  void hang.applySolo({ target: 'edu:c1', machine: 'edu', lag: 0.5, label: 'x' });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(saw, { edu: 0 }, 'on disk before the copy took the delay');
+  // The next gateway starts with the machine's file at 0.5 and puts it back.
+  const next = make({ fileValue: 0.5 }, { dataDir });
+  assert.deepEqual(next.network.pending(), { edu: 0 });
+  assert.deepEqual(await next.network.recover(), []);
+  assert.equal(next.machine.value, 0);
+  assert.equal(fs.existsSync(path.join(dataDir, PLAYTESTS_SCRIPTED_NETWORK_RESTORE_FILE)), false);
+  assert.ok(next.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE' && /back to 0 s: the gateway stopped before/.test(e.summary)));
+  assert.deepEqual(s.network.pending(), {});
+});
+
+test('recover: a machine that is not there keeps its value waiting', async () => {
+  const dataDir = tmp();
+  fs.writeFileSync(path.join(dataDir, PLAYTESTS_SCRIPTED_NETWORK_RESTORE_FILE), JSON.stringify({ mac_book: 0.1 }));
+  const s = make({}, { dataDir, hostFor: () => ({ problem: 'down' }) });
+  assert.deepEqual(await s.network.recover(), ['mac_book']);
+  assert.ok(fs.existsSync(path.join(dataDir, PLAYTESTS_SCRIPTED_NETWORK_RESTORE_FILE)));
+});
+
+test('settings file helpers: read the delay, change only its value, write in one move', async () => {
+  assert.equal(replicationLagIn(SETTINGS), 0);
+  assert.equal(replicationLagIn(SETTINGS.replace('>0<', '>0.12299999999999999822<')), 0.123);
+  assert.equal(replicationLagIn('<roblox/>'), null);
+  const changed = /** @type {string} */ (withReplicationLag(SETTINGS, 0.25));
+  assert.equal(changed, SETTINGS.replace('<double name="IncomingReplicationLag">0</double>', '<double name="IncomingReplicationLag">0.25</double>'));
+  assert.equal(withReplicationLag('<roblox/>', 1), null);
+  for (const bad of [-1, Number.NaN, '', null, true, 'x']) assert.throws(() => lagLiteral(bad), /not a number of seconds/);
+  assert.equal(lagLiteral(0.1), '0.1');
+
+  const dir = tmp();
+  const file = path.join(dir, 'GlobalSettings_13.xml');
+  fs.writeFileSync(file, SETTINGS);
+  const files = fs.promises;
+  assert.deepEqual(await swapLocalReplicationLag({ files, file, value: null }), { found: true, value: 0 });
+  assert.equal(fs.readFileSync(file, 'utf8'), SETTINGS, 'a read leaves it as it was');
+  assert.deepEqual(await swapLocalReplicationLag({ files, file, value: 0.5 }), { found: true, value: 0 });
+  assert.equal(fs.readFileSync(file, 'utf8'), changed.replace('0.25', '0.5'));
+  assert.equal(fs.existsSync(`${file}.part`), false);
+  assert.deepEqual(await swapLocalReplicationLag({ files, file: path.join(dir, 'none.xml'), value: 1 }), { found: false, value: null });
+
+  assert.deepEqual(parseLagSwap('noise\nGATEWAY_JSON:{"found":true,"value":"0.5"}\n'), { found: true, value: 0.5 });
+  assert.deepEqual(parseLagSwap('GATEWAY_JSON:{"found":false}'), { found: false, value: null });
+});
+
+test('host scripts: Windows and Mac read the delay and, given a value, replace only it through a .part file', () => {
+  const ps = psReplicationLag(0.25);
+  assert.match(ps, /Join-Path \$env:LOCALAPPDATA 'Roblox\\GlobalSettings_13\.xml'/);
+  assert.match(ps, /\$r\.Replace\(\$t,'\$\{1\}0\.25\$\{3\}',1\)/);
+  assert.match(ps, /New-Object Text\.UTF8Encoding \$false/, 'no BOM, as Studio writes it');
+  assert.match(ps, /Move-Item -Force -LiteralPath \(\$p\+'\.part'\) -Destination \$p/);
+  assert.doesNotMatch(psReplicationLag(null), /Replace|Move-Item/, 'a read writes nothing');
+  assert.throws(() => psReplicationLag(-1), /not a number of seconds/);
+
+  const sh = macReplicationLag(0.25);
+  assert.match(sh, /p="\$HOME"\/'Library\/Roblox\/GlobalSettings_13\.xml'/);
+  assert.match(sh, /\\10\.25\\2\|' "\$p" > "\$p\.part" && mv -f "\$p\.part" "\$p"/);
+  assert.doesNotMatch(macReplicationLag(null), /mv -f/, 'a read writes nothing');
+  assert.throws(() => macReplicationLag(Number.NaN), /not a number of seconds/);
+});

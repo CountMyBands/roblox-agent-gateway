@@ -1,0 +1,247 @@
+// @ts-check
+// run_playtest's network option: {incomingReplicationLag: seconds}, Studio's one network emulation setting
+// (launches.STUDIO_HOST_REPLICATION_LAG_SETTING), set in the run's own copies and nowhere else
+// (PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE).
+//
+// Studio writes the setting to the machine's settings file the moment a Studio sets it, and every Studio started on
+// that machine reads the file as it starts; a running Studio keeps its own value. So each change happens in a window
+// per machine in which no Studio starts there (no launch: the launcher's quietWindow; no multi-client test's Studios:
+// this module's own lock), and the file's value is put back before the window ends:
+//   - solo Play: the copy's own Studio takes the delay, the file is put back at once;
+//   - a multi-client test: its server and players read the delay from the file as they start, so the file holds it
+//     until they have joined, then is put back.
+// After the run the copy's own value goes back and the file is checked, before the copy closes. What a window would
+// put back is kept on disk until it is back, so a gateway stopped mid-window puts it back when it starts.
+import fs from 'node:fs';
+import path from 'node:path';
+import { STUDIO_HOST_REPLICATION_LAG_SETTING } from '../../constants/launches.js';
+import { PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS, PLAYTESTS_SCRIPTED_NETWORK_NO_HOST_TEXT, PLAYTESTS_SCRIPTED_NETWORK_RESTORE_FILE, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS } from '../../constants/playtests.js';
+import { fill } from '../../core/text.js';
+import { lagLiteral } from '../../machines/hosts/common.js';
+
+const CONSTANT = 'playtests.PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE';
+/** Two delays read back as the same (the file keeps a double's full digits, not the value as typed). */
+const SAME = 1e-9; // not-a-rule: float comparison tolerance
+/** @param {number|null} a @param {number|null} b */
+const same = (a, b) => a !== null && b !== null && Math.abs(a - b) < SAME;
+/** @param {*} e */
+const errorText = (e) => (e instanceof Error ? e.message : String(e));
+
+/**
+ * @typedef {{found: boolean, value: number|null}} LagSwap
+ * @typedef {{replicationLag?: (value?: number|null) => Promise<LagSwap>}} LagHost
+ * @typedef {(target: string, code: string, dm: 'Edit'|'Server'|'Client', timeoutMs: number) => Promise<{text: string, isError: boolean}>} Luau
+ */
+
+/**
+ * run_playtest's network argument, checked before any copy opens: {incomingReplicationLag: seconds}, 0 to
+ * PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS (0: no delay, today's behaviour).
+ * @param {*} value @returns {{lag: number}|{error: string}}
+ */
+export function parseNetwork(value) {
+  const usage = `network takes {"incomingReplicationLag": seconds}, 0 to ${PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS} (Studio has no other network emulation setting)`;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return { error: usage };
+  const other = Object.keys(value).filter((k) => k !== 'incomingReplicationLag');
+  if (other.length) return { error: `${usage}; not ${other.join(', ')}` };
+  const lag = value.incomingReplicationLag;
+  if (typeof lag !== 'number' || !Number.isFinite(lag) || lag < 0 || lag > PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS) return { error: `${usage}; not ${JSON.stringify(lag)}` };
+  return { lag };
+}
+
+/**
+ * @param {{
+ *   activity: import('../../core/activity.js').Activity,
+ *   hostFor: (machine: string) => {host?: LagHost, problem?: *},
+ *   quietWindow: <T>(machine: string, task: () => Promise<T>, label?: string) => Promise<T>,
+ *   luau: Luau,
+ *   dataDir?: string,
+ * }} o
+ */
+export function createNetwork({ activity, hostFor, quietWindow, luau, dataDir }) {
+  // ------------------------------------------------------------ what windows would put back, on disk
+  const file = dataDir ? path.join(dataDir, PLAYTESTS_SCRIPTED_NETWORK_RESTORE_FILE) : null;
+  /** @type {Map<string, number>} machine -> the value its settings file is to get back */
+  const pending = new Map();
+  if (file) {
+    try {
+      const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+      for (const [machine, value] of Object.entries(saved ?? {})) if (Number.isFinite(Number(value))) pending.set(machine, Number(value));
+    } catch { /* none yet, or unreadable: nothing to put back */ }
+  }
+  const save = () => {
+    if (!file) return;
+    try {
+      if (!pending.size) { fs.rmSync(file, { force: true }); return; }
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(`${file}.part`, `${JSON.stringify(Object.fromEntries(pending), null, 2)}\n`);
+      fs.renameSync(`${file}.part`, file);
+    } catch (e) {
+      activity.event({ type: 'run-playtest', message: `could not keep ${PLAYTESTS_SCRIPTED_NETWORK_RESTORE_FILE}: ${errorText(e)}` });
+    }
+  };
+
+  // ------------------------------------------------------------ one window per machine; multi-client tests' starts share
+  /** @type {Map<string, {spawning: number, window: boolean, waiters: (() => void)[]}>} */
+  const locks = new Map();
+  const lockOf = (/** @type {string} */ machine) => {
+    let l = locks.get(machine);
+    if (!l) { l = { spawning: 0, window: false, waiters: [] }; locks.set(machine, l); }
+    return l;
+  };
+  const wake = (/** @type {string} */ machine) => { const l = lockOf(machine); for (const w of l.waiters.splice(0)) w(); };
+  /** Until the next wake on machine. @param {string} machine */
+  const turn = (machine) => new Promise((resolve) => lockOf(machine).waiters.push(() => resolve(undefined)));
+  /** A window: alone on the machine (no other window, no multi-client test starting). @template T @param {string} machine @param {() => Promise<T>} task @param {string} label */
+  async function window(machine, task, label) {
+    const l = lockOf(machine);
+    // Checked and taken with no await between, so two windows never both see the machine free.
+    while (l.window || l.spawning > 0) await turn(machine);
+    l.window = true;
+    try { return await quietWindow(machine, task, label); } finally { l.window = false; wake(machine); }
+  }
+  /**
+   * A multi-client test without network delay starting its Studios: never while a window is open on the machine (its
+   * Studios would start with another run's delay). @template T @param {string} machine @param {() => Promise<T>} task
+   */
+  async function starting(machine, task) {
+    const l = lockOf(machine);
+    while (l.window) await turn(machine);
+    l.spawning++;
+    try { return await task(); } finally { l.spawning--; wake(machine); }
+  }
+
+  // ------------------------------------------------------------ the machine's settings file
+  /** @param {string} machine @returns {Required<LagHost>} */
+  function hostOf(machine) {
+    const reach = hostFor(machine);
+    if (!reach.host) throw new Error(fill(PLAYTESTS_SCRIPTED_NETWORK_NO_HOST_TEXT, { machine, why: String(reach.problem?.summary ?? reach.problem ?? 'it cannot be reached') }));
+    if (typeof reach.host.replicationLag !== 'function') throw new Error(fill(PLAYTESTS_SCRIPTED_NETWORK_NO_HOST_TEXT, { machine, why: "its link cannot change Studio's settings file (update the app there)" }));
+    return /** @type {Required<LagHost>} */ (reach.host);
+  }
+  /** What the file holds; throws when it has no such setting. @param {Required<LagHost>} host @param {string} machine */
+  async function read(host, machine) {
+    const got = await host.replicationLag(null);
+    if (!got.found || got.value === null) throw new Error(fill(PLAYTESTS_SCRIPTED_NETWORK_NO_HOST_TEXT, { machine, why: `Studio's settings file there has no ${STUDIO_HOST_REPLICATION_LAG_SETTING} (open Studio there once)` }));
+    return got.value;
+  }
+  /** Puts the file back to value and checks it took. @param {Required<LagHost>} host @param {string} machine @param {number} value */
+  async function putBack(host, machine, value) {
+    await host.replicationLag(value);
+    const now = await read(host, machine);
+    if (!same(now, value)) throw new Error(`Studio's settings file on '${machine}' still holds ${STUDIO_HOST_REPLICATION_LAG_SETTING} ${now}, not ${value}`);
+    pending.delete(machine);
+    save();
+  }
+  /** The copy's own Studio's delay, read back. @param {string} target @param {number} value */
+  async function setInCopy(target, value) {
+    const set = await luau(target, `settings().Network.${STUDIO_HOST_REPLICATION_LAG_SETTING} = ${lagLiteral(value)}\nreturn tostring(settings().Network.${STUDIO_HOST_REPLICATION_LAG_SETTING})`, 'Edit', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS);
+    const got = Number(set.text);
+    if (set.isError || !Number.isFinite(got)) throw new Error(`could not set ${STUDIO_HOST_REPLICATION_LAG_SETTING} in ${target}: ${set.text.slice(0, 200)}`); // not-a-rule: characters quoted
+    return got;
+  }
+
+  return {
+    /**
+     * Whether a copy on this machine can play with network delay: its link changes Studio's settings file there, and the
+     * file has the setting. Throws PLAYTESTS_SCRIPTED_NETWORK_NO_HOST_TEXT (a machine fault: the share goes elsewhere).
+     * @param {string} machine @returns {Promise<number>} what the file holds now
+     */
+    async ready(machine) { return read(hostOf(machine), machine); },
+
+    /**
+     * Solo Play: the copy's Studio takes the delay; the machine's file keeps its value. Answers that value.
+     * @param {{target: string, machine: string, lag: number, label: string}} o @returns {Promise<{machineValue: number}>}
+     */
+    async applySolo({ target, machine, lag, label }) {
+      const host = hostOf(machine);
+      return window(machine, async () => {
+        const machineValue = await read(host, machine);
+        pending.set(machine, machineValue);
+        save();
+        let inCopy;
+        try { inCopy = await setInCopy(target, lag); } finally { await putBack(host, machine, machineValue); }
+        if (!same(inCopy, lag)) throw new Error(`${target} took ${STUDIO_HOST_REPLICATION_LAG_SETTING} ${inCopy}, not ${lag}`);
+        activity.event({ type: 'run-playtest', machine, studio: target, message: `${label}: ${target} plays with ${lag} s of incoming replication lag; Studio's settings on '${machine}' stay at ${machineValue} s` });
+        return { machineValue };
+      }, label);
+    },
+
+    /**
+     * A multi-client test's start with the delay: the machine's file holds it while the test's Studios start (spawn),
+     * then gets its value back. Answers spawn's answer and the file's value.
+     * @template T @param {{machine: string, lag: number, label: string}} o @param {() => Promise<T>} spawn
+     * @returns {Promise<{value: T, machineValue: number}>}
+     */
+    async withSpawn({ machine, lag, label }, spawn) {
+      const host = hostOf(machine);
+      return window(machine, async () => {
+        const machineValue = await read(host, machine);
+        pending.set(machine, machineValue);
+        save();
+        try {
+          await host.replicationLag(lag);
+          activity.event({ type: 'run-playtest', machine, message: `${label}: the multi-client test's Studios on '${machine}' start with ${lag} s of incoming replication lag; Studio's settings there go back to ${machineValue} s once they have joined` });
+          return { value: await spawn(), machineValue };
+        } finally { await putBack(host, machine, machineValue); }
+      }, label);
+    },
+
+    /** A multi-client test without the delay starting its Studios (never inside another run's window). */
+    starting,
+
+    /**
+     * After the run, before the copy closes: the copy's own value back (solo), then the machine's file checked and put
+     * back if anything wrote it since. Answers what the check saw.
+     * @param {{target: string|null, machine: string, value: number, label: string, solo: boolean}} o
+     * @returns {Promise<{copy: number|null, file: number, repaired: boolean, held?: number}>} file: what it holds now;
+     *   held: what it held after the run, when that was not its value
+     */
+    async restore({ target, machine, value, label, solo }) {
+      const host = hostOf(machine);
+      // Inside a window: setting the copy's value writes the machine's file too, which must not land while another run's
+      // multi-client test starts its Studios from it.
+      const seen = await window(machine, async () => {
+        // What the file held through the run, read before the copy's own value goes back (that write lands there too).
+        const found = await read(host, machine);
+        /** @type {number|null} */
+        let copy = null;
+        if (solo && target) copy = await setInCopy(target, value).catch(() => null);
+        const after = solo && target ? await read(host, machine) : found;
+        if (!same(after, value)) {
+          pending.set(machine, value);
+          save();
+          await putBack(host, machine, value);
+        }
+        return { copy, found };
+      }, label);
+      const { copy, found: file } = seen;
+      if (same(file, value)) return { copy, file, repaired: false };
+      activity.decide({
+        constant: CONSTANT, action: 'other', machine, ...(target ? { studio: target } : {}),
+        summary: `${label}: Studio's settings on '${machine}' held ${STUDIO_HOST_REPLICATION_LAG_SETTING} ${file} s after the run; put back to ${value} s`,
+        detail: { machine, found: file, putBack: value },
+      });
+      return { copy, file: value, repaired: true, held: file };
+    },
+
+    /** Puts back what a stopped gateway left (on start, and when machines change). Answers the machines still waiting. */
+    async recover() {
+      for (const [machine, value] of [...pending]) {
+        let host;
+        try { host = hostOf(machine); } catch { continue; }
+        try {
+          await window(machine, () => putBack(host, machine, value), 'run_playtest');
+          activity.decide({
+            constant: CONSTANT, action: 'other', machine,
+            summary: `Put Studio's ${STUDIO_HOST_REPLICATION_LAG_SETTING} on '${machine}' back to ${value} s: the gateway stopped before a run_playtest network window put it back`,
+            detail: { machine, putBack: value },
+          });
+        } catch { /* the machine is down or the file unreadable: tried again later */ }
+      }
+      return [...pending.keys()];
+    },
+
+    /** Machines whose settings file is still to be put back. */
+    pending: () => Object.fromEntries(pending),
+  };
+}

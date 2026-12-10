@@ -1067,3 +1067,31 @@ export const STUDIO_PUBLISH_ERROR_CHARS = 200;
  * Applies to: POST /api/studio-action (publish), the window panel
  */
 export const STUDIO_PUBLISH_BUSY_STATUSES = Object.freeze([409, 429, 503]);
+
+/**
+ * Studio's machine-wide settings file, on Windows and on a Mac. Every Studio on the machine reads it as it starts and
+ * keeps what it read; a Studio writes it at once when one of its settings changes, settings().Network's among them.
+ *
+ * Why: run_playtest's network emulation sets IncomingReplicationLag in one copy, which writes it here: a Studio started
+ *   meanwhile (another copy, a multi-client test's server and players, the user's own) would start with it. The
+ *   gateway puts the file's value back itself (measured on a PC 2026-12-10: the file changed the moment the copy set it;
+ *   a copy launched then started with it; a running Studio kept its own value when another changed it).
+ * Learned from: 2026-12-10
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: run_playtest's network option
+ */
+export const STUDIO_HOST_GLOBAL_SETTINGS_FILES = Object.freeze(['%LOCALAPPDATA%\\Roblox\\GlobalSettings_13.xml', '~/Library/Roblox/GlobalSettings_13.xml']);
+
+/**
+ * The one network emulation setting Studio has: settings().Network.IncomingReplicationLag, seconds of delay added to
+ * everything a Studio receives, from 0 to 10 (Studio clamps anything else). Its line in the settings file is
+ * <double name="IncomingReplicationLag">seconds</double>.
+ *
+ * Why: NetworkSettings has no packet loss, jitter or bandwidth setting, and no other settings branch has one
+ *   (ReflectionService scan, 2026-12-10). In Play it applies at once and all the time: 0.3 s measured 0.31-0.36 s and
+ *   1 s measured 1.03-1.04 s from a server change to the client; set back to 0 mid-Play, 0.01-0.05 s.
+ * Learned from: 2026-12-10
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: run_playtest's network option
+ */
+export const STUDIO_HOST_REPLICATION_LAG_SETTING = 'IncomingReplicationLag';
