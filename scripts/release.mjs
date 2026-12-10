@@ -5,11 +5,19 @@
 //   1. a version: the commit's release tag, or one past the highest v<major.minor>.N tag;
 //   2. the Windows zip (scripts/release-build-win.mjs: a clean copy of the commit, its own node_modules
 //      kept between runs, smoke-started like npm run update does), built on the Windows machine
-//      <data>/release-builders.json names, over the gateway's SSH link, or here when it names none;
+//      <data>/release-builders.json names, or here when it names none or names this PC;
 //      and at the same time the Mac zip, built on the Mac the same way (scripts/release-build-mac.sh).
-//      Both builds run in the background at low priority. A named builder that fails stops the release;
-//      nothing falls back to building here. release-builders.json: {"win32-x64": "<machine id>",
-//      "darwin-arm64": "<machine id>"} (ids from machines.json; either may be left out);
+//      How a builder is reached comes from its machines.json line (buildRoute): a machine reached through
+//      its paired app (transport 'device') builds over the device link, which lives in the running hub:
+//      this script leaves a request in <data>/release-builds/ and starts the hub's exe with
+//      --release-build <request> (as npm run update signals it); the hub sends the commit to the app in
+//      pieces, the app runs the build script itself, and the hub copies the zip back, writing the build's
+//      log and a result next to the request, which this script follows (src/machines/releaseBuild.js,
+//      src/devices/releaseHost.js). A machine reached over SSH gets the commit on ssh's stdin and the zip
+//      back with a second ssh. Both builds run in the background at low priority. A named builder that
+//      fails stops the release; nothing falls back to building here. release-builders.json:
+//      {"win32-x64": "<machine id>", "darwin-arm64": "<machine id>"} (ids from machines.json; either may
+//      be left out);
 //   3. latest.json (scripts/release-manifest.mjs), the tag v<version> pushed to GitHub, the folder
 //      moved into the hub's updates folder (staged), the oldest beyond UPDATES_KEEP_VERSIONS removed;
 //   4. a copy on GitHub Releases (gh release create; no Actions minutes), only an archive and a
@@ -26,7 +34,7 @@
 //                                      no tag, no staging, no upload
 //   npm run release -- --no-upload     no GitHub copy
 //   npm run release -- --no-mac        Windows only (the Mac is down); a later run adds the Mac
-//   npm run release -- --mac <id>      the Mac to build on (machines.json id; default release-builders.json's, else the first Mac reached over SSH)
+//   npm run release -- --mac <id>      the Mac to build on (machines.json id; default release-builders.json's, else the first Mac reached over SSH or through its app)
 //   npm run release -- --win <id>      the Windows machine to build on (default release-builders.json's, else this PC)
 //   npm run release -- --win-here      build Windows on this PC this run only (release-builders.json left as it is)
 //   npm run release -- --force         a new version even when nothing shippable changed
@@ -40,8 +48,9 @@ import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { DATA_FOLDER_NAME } from "../src/constants/data.js";
 import { UPDATES_KEEP_VERSIONS, UPDATES_REPO } from "../src/constants/app.js";
-import { BUILDERS_FILE, PLATFORMS, SHIPPABLE_PATHS, highestTagVersion, isThisPC, macBuilder, missingPlatforms, nextVersion, planRelease, pruneList, releaseBuilders, sshFor, summaryLine, tagVersion, winBuildCommand, winZipCommand, zipName } from "./release-lib.mjs";
+import { BUILDERS_FILE, PLATFORMS, SHIPPABLE_PATHS, buildRoute, highestTagVersion, isDevice, macBuilder, missingPlatforms, nextVersion, planRelease, prefixLine, pruneList, releaseBuilders, sshFor, summaryLine, tagVersion, winBuildCommand, winZipCommand, zipName } from "./release-lib.mjs";
 import { sha256File, writeManifest } from "./release-manifest.mjs";
+import { releaseRequestsFolder, releaseWorkFolder } from "../src/machines/releaseBuild.js";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const argv = process.argv.slice(2);
@@ -54,7 +63,8 @@ const FORCE = flag("--force");
 const EXE_NAME = "Roblox Agent Gateway.exe";
 const DATA_DIR = path.join(process.env.APPDATA || os.homedir(), DATA_FOLDER_NAME);
 const UPDATES_DIR = path.join(DATA_DIR, "updates");
-const WORK = path.join(process.env.LOCALAPPDATA || os.tmpdir(), "rag-release");
+const WORK = releaseWorkFolder(); // %LOCALAPPDATA%\rag-release: the hub takes build requests only for files in it
+const REQUESTS = releaseRequestsFolder(DATA_DIR);
 const MAC_CACHE = "$HOME/Library/Caches/rag-release";
 const TAR = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe"); // bsdtar: Git Bash's GNU tar reads "C:" as a host
 /** machines.json's machines (how to reach each builder). */
@@ -71,7 +81,7 @@ const BUILDERS = (() => {
 })();
 if (flag("--win-here")) say(`--win-here: Windows builds on this PC for this run only; ${BUILDERS_FILE} is left as it is`);
 
-if (process.platform !== "win32") die("npm run release runs on the hub (Windows): it tags, stages and archives there, and builds over SSH.");
+if (process.platform !== "win32") die("npm run release runs on the hub (Windows): it tags, stages and archives there, and builds through the hub's device link or over SSH.");
 
 /** A shell spawned by an agent host carries ELECTRON_RUN_AS_NODE=1, which breaks electron-builder's Electron. */
 function cleanEnv(extra = {}) {
@@ -185,10 +195,87 @@ function builtZip(out) {
   return { file, hash };
 }
 
+/** The running hub app's exe, as npm run update finds it (wherever it was built), or null when the hub is not running. */
+function hubExe() {
+  if (!hubRunning()) return null;
+  const out = spawnSync("powershell.exe", ["-NoProfile", "-Command", `(Get-Process -Name '${path.parse(EXE_NAME).name}' -ErrorAction SilentlyContinue | Where-Object Path | Select-Object -First 1).Path`], { encoding: "utf8", windowsHide: true }).stdout?.trim();
+  if (out && fs.existsSync(out)) return out;
+  const live = path.join(ROOT, "dist", "win-unpacked", EXE_NAME);
+  return fs.existsSync(live) ? live : null;
+}
+function hubRunning() {
+  try {
+    const out = execFileSync("tasklist", ["/FI", `IMAGENAME eq ${EXE_NAME}`, "/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true });
+    return out.split(/\r?\n/).some((line) => line.includes(EXE_NAME));
+  } catch { return false; }
+}
+
+/** Whether the hub at `exe` takes --release-build (its app.asar has src/machines/releaseBuild.js); an older one would only open its window. */
+async function hubTakesReleaseBuilds(exe) {
+  try {
+    const asar = await import("@electron/asar");
+    const list = (asar.listPackage ?? asar.default.listPackage)(path.join(path.dirname(exe), "resources", "app.asar"), { isPack: false });
+    return list.some((f) => f.replace(/\\/g, "/") === "/src/machines/releaseBuild.js");
+  } catch { return true; } // no app.asar to read (a dev run): it is this checkout's own code
+}
+
 /**
- * Windows: scripts/release-build-win.mjs on the machine release-builders.json (or --win) names, over SSH like the Mac,
- * or here when none is named or the named one is this PC (isThisPC). A named builder that cannot build stops the
- * release: it never falls back to this PC.
+ * A build on a machine reached through its paired app: the running hub holds the device link, so this leaves it a request
+ * in <data>/release-builds/ and starts its exe with --release-build (src/machines/releaseBuild.js does the build), then
+ * prints the build's log as the hub writes it until the result is there, and checks the zip's SHA-256 like any build.
+ * A hub that is not running, or too old to take the request, counts like an unreachable builder (unreachable: a Mac then
+ * waits for the next run, as one asleep does).
+ * @param {string} platform @param {{id: string}} machine @param {string} tar @param {string} zip @param {string} p
+ */
+async function buildThroughHub(platform, machine, tar, zip, p) {
+  const exe = hubExe();
+  if (!exe) throw Object.assign(new Error(`the hub app is not running on this PC, and '${machine.id}' builds through it (its app's device link). Start the hub, then run npm run release again`), { unreachable: true });
+  if (!(await hubTakesReleaseBuilds(exe))) throw Object.assign(new Error(`the running hub (${exe}) is too old to build through a machine's app. Run npm run update, then npm run release again`), { unreachable: true });
+  fs.mkdirSync(REQUESTS, { recursive: true });
+  const name = `${V}-${platform}`;
+  const result = path.join(REQUESTS, `${name}.json`);
+  const log = path.join(REQUESTS, `${name}.log`);
+  const request = path.join(REQUESTS, `${name}.request.json`);
+  for (const f of [result, log]) fs.rmSync(f, { force: true });
+  fs.writeFileSync(request, JSON.stringify({ version: V, sha, platform, machine: machine.id, tar, zip, result }));
+  console.log(`${p} building on '${machine.id}' through its app (the hub's device link)`);
+  spawn(exe, ["--release-build", request], { detached: true, stdio: "ignore", windowsHide: true, env: cleanEnv() }).unref();
+  // The hub appends the build's log as it comes; it writes the result (whole, by a rename) once it is over.
+  let offset = 0;
+  let rest = "";
+  const drain = (last = false) => {
+    let fd;
+    try { fd = fs.openSync(log, "r"); } catch { return; }
+    try {
+      const size = fs.fstatSync(fd).size;
+      if (size > offset) {
+        const buf = Buffer.alloc(size - offset);
+        fs.readSync(fd, buf, 0, buf.length, offset);
+        offset = size;
+        const lines = (rest + buf.toString("utf8")).split(/\r?\n/);
+        rest = lines.pop() ?? "";
+        for (const line of lines) if (line.trim()) console.log(prefixLine(p, line));
+      }
+      if (last && rest.trim()) { console.log(prefixLine(p, rest)); rest = ""; }
+    } finally { fs.closeSync(fd); }
+  };
+  for (let polls = 1; ; polls++) {
+    drain();
+    if (fs.existsSync(result)) break;
+    // Every 5 s: a hub that stopped meanwhile writes no result.
+    if (polls % 10 === 0 && !hubRunning() && !fs.existsSync(result)) { drain(true); throw new Error(`the hub app stopped during the build on '${machine.id}'; nothing came back`); }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  drain(true);
+  const r = readJson(result);
+  if (!r?.ok) throw Object.assign(new Error(r?.error ?? "the hub wrote no result"), { unreachable: r?.unreachable === true });
+  if ((await sha256File(zip)) !== r.sha256) throw new Error(`the zip from '${machine.id}' changed on the way here (SHA-256 differs)`);
+}
+
+/**
+ * Windows: scripts/release-build-win.mjs on the machine release-builders.json (or --win) names, through its app or over
+ * SSH (buildRoute), or here when none is named or the named one is this PC (isThisPC). A named builder that cannot build
+ * stops the release: it never falls back to this PC.
  */
 async function buildWindows() {
   const p = "[win]";
@@ -198,8 +285,10 @@ async function buildWindows() {
   const id = BUILDERS["win32-x64"];
   const machine = id ? machines().find((m) => m.id === id) : null;
   if (id && !machine) throw new Error(`the Windows builder '${id}' is not in machines.json (${BUILDERS_FILE} or --win names it)`);
-  if (id && isThisPC(machine)) console.log(`${p} '${id}' is this PC: building here`);
-  if (id && !isThisPC(machine)) {
+  const route = buildRoute(machine);
+  if (id && route === "here") console.log(`${p} '${id}' is this PC: building here`);
+  if (route === "link") await buildThroughHub("win32-x64", machine, tar, zip, p);
+  else if (route === "ssh") {
     const ssh = sshFor(machine);
     console.log(`${p} building on '${id}' over SSH`);
     const out = await run(ssh.command, [...ssh.args, winBuildCommand(V, sha)], { prefix: "", input: (stdin) => fs.createReadStream(tar).pipe(stdin) })
@@ -226,13 +315,22 @@ async function buildWindows() {
   console.log(`${p} ${path.basename(zip)} ${Math.round(fs.statSync(zip).size / 1e6)} MB in ${Math.round((Date.now() - t0) / 1000)} s`);
 }
 
-/** The Mac, over the gateway's own SSH link: the commit streamed in, built there, the zip streamed back. */
+/**
+ * The Mac: through its app (the hub's device link, buildThroughHub) or over the gateway's own SSH link (the commit streamed
+ * in, built there, the zip streamed back), by its machines.json line.
+ */
 async function buildMac() {
   const p = "[mac]";
   const t0 = Date.now();
   const MAC_ID = BUILDERS["darwin-arm64"];
   const mac = macBuilder(machines(), MAC_ID);
-  if (!mac) throw new Error(MAC_ID ? `no machine '${MAC_ID}' in machines.json` : `no Mac reached over SSH in machines.json (name one with --mac <id> or in ${BUILDERS_FILE}, or use --no-mac)`);
+  if (!mac) throw new Error(MAC_ID ? `no machine '${MAC_ID}' in machines.json` : `no Mac reached over SSH or through its app in machines.json (name one with --mac <id> or in ${BUILDERS_FILE}, or use --no-mac)`);
+  const zip = path.join(OUT, zipName(V, "darwin-arm64"));
+  if (isDevice(mac)) {
+    await buildThroughHub("darwin-arm64", mac, archive(), zip, p);
+    console.log(`${p} ${path.basename(zip)} ${Math.round(fs.statSync(zip).size / 1e6)} MB in ${Math.round((Date.now() - t0) / 1000)} s`);
+    return;
+  }
   const ssh = sshFor(mac);
   const remote = [
     "set -e",
@@ -250,7 +348,6 @@ async function buildMac() {
   const remoteZip = /RELEASE_ZIP:(.+)/.exec(out)?.[1]?.trim();
   const remoteHash = /RELEASE_SHA256:([0-9a-f]{64})/.exec(out)?.[1];
   if (!remoteZip || !remoteHash) throw new Error("the Mac build printed no zip");
-  const zip = path.join(OUT, zipName(V, "darwin-arm64"));
   const copy = spawn(ssh.command, [...ssh.args, `cat '${remoteZip.replace(/'/g, "")}'`], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
   copy.stderr.on("data", (c) => console.log(`${p} ${String(c).trim()}`));
   const exited = new Promise((resolve, reject) => { copy.on("error", reject); copy.on("close", resolve); });
@@ -263,6 +360,8 @@ async function buildMac() {
 
 let manifest = stagedManifest;
 if (todo.length) {
+  // Last run's requests, logs and results (src/machines/releaseBuild.js) go before this run's builds write theirs.
+  fs.rmSync(REQUESTS, { recursive: true, force: true });
   const builds = { "win32-x64": buildWindows, "darwin-arm64": buildMac };
   const results = await Promise.allSettled(todo.map((platform) => builds[platform]()));
   let failed = results.map((r, i) => [todo[i], r]).filter(([, r]) => r.status === "rejected");
