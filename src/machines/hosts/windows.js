@@ -20,7 +20,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { RECORDINGS_CAPTURE_FOLDER_WINDOWS } from '../../constants/capture.js';
 import {
-  STUDIO_CLOSE_ENDS_PLAY_CHILDREN, STUDIO_HOST_POWERSHELL_ARGS, STUDIO_HOST_POWERSHELL_LOCAL,
+  STUDIO_CLOSE_ENDS_PLAY_CHILDREN, STUDIO_HOST_GLOBAL_SETTINGS_FILES, STUDIO_HOST_POWERSHELL_ARGS, STUDIO_HOST_POWERSHELL_LOCAL,
   STUDIO_HOST_LOG_OPEN_PLACE_PATTERN, STUDIO_HOST_LOG_PROCESS_SLACK_SECONDS, STUDIO_HOST_SIGN_IN_LINE_CHARS,
   STUDIO_HOST_SIGN_IN_LINES, STUDIO_HOST_SIGN_IN_LOG_NAME, STUDIO_HOST_STOP_POLL_MS, STUDIO_HOST_STOP_SETTLE_MS, STUDIO_HOST_WINDOWS_LOCAL_APP_DATA,
   STUDIO_HOST_WINDOWS_NOT_INSTALLED_MESSAGE, STUDIO_HOST_WINDOWS_STOP_WAIT_MS, STUDIO_LAUNCH_WINDOWS_VIA_WMI, STUDIO_PATHS_WINDOWS_STUDIO_REGISTRY_KEY,
@@ -30,7 +30,7 @@ import { SIGN_IN_ASSISTANT_SETTINGS_FOLDERS, SIGN_IN_LOG_FOLDERS, SIGN_IN_LOGS_T
 import { TEST_COPIES_MACHINE_FOLDER_WINDOWS } from '../../constants/testCopies.js';
 import {
   MARK, below, captureSegments, checkLaunchFile, checkPid, checkPlaceName, commands, encodePowerShell, extractResult,
-  placeFromCommandLine, protocolLaunch, psDecode, readLocalAccount, writeLocalSettings,
+  placeFromCommandLine, protocolLaunch, psDecode, readLocalAccount, swapLocalReplicationLag, writeLocalSettings,
 } from './common.js';
 import { isTestCopyFile } from '../placeHost.js';
 
@@ -49,6 +49,8 @@ const CAPTURE_BELOW = below(RECORDINGS_CAPTURE_FOLDER_WINDOWS, LOCAL_APP_DATA);
 const LOGS_BELOW = below(LOG_FOLDER_WINDOWS, LOCAL_APP_DATA);
 const [SETTINGS_FOLDER_WINDOWS] = SIGN_IN_ASSISTANT_SETTINGS_FOLDERS;
 const SETTINGS_BELOW = below(SETTINGS_FOLDER_WINDOWS, LOCAL_APP_DATA);
+const [GLOBAL_SETTINGS_WINDOWS] = STUDIO_HOST_GLOBAL_SETTINGS_FILES;
+const GLOBAL_SETTINGS_BELOW = below(GLOBAL_SETTINGS_WINDOWS, LOCAL_APP_DATA);
 const POLLS = Math.round(STUDIO_HOST_WINDOWS_STOP_WAIT_MS / STUDIO_HOST_STOP_POLL_MS);
 const LOG_NAME_TIME = String.raw`\d{8}T\d{6}`; // not-a-rule: the time in Studio's log names, yyyyMMddTHHmmss
 /** Text for a PowerShell single-quoted literal. @param {string} text */
@@ -311,6 +313,11 @@ export function createWindowsHost({ run, env = process.env, home = os.homedir(),
 
     async writeAssistantSettings(userId, text) {
       await writeLocalSettings({ files, folder: path.join(localAppData(), ...SETTINGS_BELOW.split('\\')), userId, text });
+    },
+
+    // run_playtest's network option (PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE).
+    async replicationLag(value = null) {
+      return swapLocalReplicationLag({ files, file: path.join(localAppData(), ...GLOBAL_SETTINGS_BELOW.split('\\')), value });
     },
 
     async readCapture(relative) {

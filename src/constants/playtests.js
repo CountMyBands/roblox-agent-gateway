@@ -1733,7 +1733,7 @@ export const PLAYTESTS_SCRIPTED_RUN_LABEL = 'run_playtest {project}';
  *   link, and the run was reported as a test failure.
  * Applies to: run_playtest
  */
-export const PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN = "is not provided by machine '|lists no execute_luau yet|Playtests are not allowed on '|Client proxy is out of date|has no room left for this copy";
+export const PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN = "is not provided by machine '|lists no execute_luau yet|Playtests are not allowed on '|Client proxy is out of date|has no room left for this copy|cannot emulate network delay";
 
 /**
  * How many times one run_playtest copy goes back in line after its machine could not run it
@@ -1855,3 +1855,53 @@ export const PLAYTESTS_SCRIPTED_ASSET_AUDIO_PATTERN = 'Failed to load sound|\\ba
  * Applies to: run_playtest
  */
 export const PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS = 3;
+
+/**
+ * run_playtest network: {incomingReplicationLag: seconds} plays its suites under that much delay on everything each
+ * Studio of the test receives (Studio's only network emulation setting, launches.STUDIO_HOST_REPLICATION_LAG_SETTING):
+ * one value for the run, so a multi-client test's server and every player get the same. 0 or no network is today's
+ * behaviour. This is the most Studio takes.
+ *
+ * Why: a ragdoll's stutter showed in live play and never in Studio suites at 0 ms (2026-12-10); Studio clamps the
+ *   setting to 0-10 s.
+ * Learned from: 2026-12-10
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS = 10;
+
+/**
+ * A copy emulating network delay keeps it to itself: Studio writes the setting to the machine's settings file
+ * (launches.STUDIO_HOST_GLOBAL_SETTINGS_FILES), which every Studio started there reads, so the gateway sets it inside one
+ * window per machine and puts the file's value back before the window ends. In the window no Studio starts there: no
+ * launch (the launcher's machine lock, after studio.launch.gapMs from the machine's last launch, so a Studio still
+ * starting has read the file) and no multi-client test's Studios. A solo copy sets the delay in its own Studio and the
+ * file is put back at once; a multi-client test's server and players read it from the file as they start, so the file
+ * holds it until they have joined. After the run the copy's own value goes back too, and the file is checked (and put
+ * back if anything wrote it since), before the copy closes. What a window would put back is kept on disk
+ * (PLAYTESTS_SCRIPTED_NETWORK_RESTORE_FILE) until it is back, so a gateway that stops mid-window puts it back when it
+ * starts. Such a copy is never reused: it takes no warm copy, is never handed on or kept warm, and closes after the
+ * run. Copies on one machine with different delays run at once: each Studio keeps the value it set.
+ *
+ * Why: the user 2026-12-10: no leaks into the next copy or into the user's own Studio on that machine.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE = true;
+
+/**
+ * Where the machine settings network windows would put back are kept until they are back, in the data folder:
+ * {"<machine>": seconds}.
+ *
+ * Why: a gateway that stops between setting a delay and putting the file back must still put it back.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_NETWORK_RESTORE_FILE = 'network-restore.json';
+
+/**
+ * Why a machine cannot run a copy with network delay: its link offers no way to read and write Studio's settings file.
+ * It matches PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN, so the share goes to another machine.
+ *
+ * Why: the delay is set only where the file can be put back (PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE).
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_NETWORK_NO_HOST_TEXT = "'{machine}' cannot emulate network delay: {why}";

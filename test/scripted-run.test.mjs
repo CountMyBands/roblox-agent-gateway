@@ -69,7 +69,7 @@ function makeRepo(root, { units = ['Alpha', 'Beta'], serverSuites = ['Round'], c
  * Fakes for every dep. studio(target, code, datamodel) may override an
  * execute_luau answer (return undefined for the default).
  */
-function setup({ projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, startPlay, machines, values, allowed, others, clients } = {}) {
+function setup({ projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, startPlay, machines, values, allowed, others, clients, hostFor, quietWindow } = {}) {
   const rules = createRegistry();
   // machines(): the machines a copy may go to now (testCopies' playtestMachines); values: rule values (testCopies.maxPerMachine).
   if (values) rules.useValues(values);
@@ -119,6 +119,7 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
   const forward = async (name, args, o) => {
     const { target_studio_id: target, code = '', datamodel_type: dm } = args;
     const kind = name !== 'execute_luau' ? name
+      : code.includes('settings().Network.IncomingReplicationLag') ? 'lag'
       : code.includes('PLAYERS_CONNECTED') ? 'players'
       : code.includes('OVERRIDES_ERROR') ? 'overrides'
       : code.includes('ExecuteMultiplayerTestAsync') ? 'multiStart'
@@ -185,6 +186,8 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
       }
       // The test's server: every player connected (any number at least the test's).
       case 'players': return text(String(MAX_CLIENTS));
+      // run_playtest network: the copy's Studio reads back what it was set to.
+      case 'lag': return text(String(Number(/IncomingReplicationLag = ([0-9.]+)/.exec(code)[1])));
       case 'multiClean': return text('CLEAN 2');
       case 'video_capture': return text(args.is_start ? 'recording' : 'stopped {"artifacts":{"video":"C:/clips/a.mp4"}}');
       default: return text(`unexpected ${kind}`, true);
@@ -205,6 +208,7 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
     rules, activity, router: { forward: () => { throw new Error('the fake forward should be used'); }, ...(allowed ? { playtestMachines: () => allowed() } : {}), ...(clients ? { clients } : {}) }, ...(now ? { now } : {}), ...(dataDir ? { dataDir } : {}),
     deps: {
       testCopies, playtests, forward, closeStudio, projects, reportDir,
+      ...(hostFor ? { hostFor } : {}), ...(quietWindow ? { quietWindow } : {}),
       // sessions(target): the play sessions the Studio list shows beside a copy (the wire meter finds its test's Studios there).
       ...(sessions ? { studios: { list: async () => ({ studios: ['agent:copy1', 'agent:copy2', 'agent:copy3'].map((id) => ({ target_studio_id: id, playSessions: sessions(id) })) }) } } : {}),
       sleep: async (ms) => { sleeps.push(ms); },
@@ -2960,4 +2964,96 @@ test('PLAYTESTS_SCRIPTED_CANCEL_WHEN_OWNER_GONE: once the session that started a
   assert.ok(s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY' && /cancelled by another session \(the one that started it has ended\)/.test(e.summary)));
   for (const g of gates.splice(0)) g();
   await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
+});
+
+/** run_playtest network: the machine 'agent' (the fake copies' machine) with Studio's settings file as a value in memory. */
+function lagMachine(fileValue = 0) {
+  const machine = { value: fileValue, windows: 0 };
+  const host = {
+    async replicationLag(value = null) {
+      const before = machine.value;
+      if (value !== null) machine.value = value;
+      return { found: true, value: before };
+    },
+  };
+  return {
+    machine,
+    hostFor: () => ({ host }),
+    quietWindow: async (_m, task) => { machine.windows++; return task(); },
+  };
+}
+
+test('network: solo Play and a multi-client test play under the delay; the machine\'s Studio settings keep their value; echoed in the answer, each copy and the run record; copies never kept warm', async () => {
+  const { projects } = duelProject(tmp());
+  const net = lagMachine(0);
+  /** @type {[string, number][]} */
+  const seen = [];
+  const s = setup({
+    projects, place: () => ({ sha256: 'aaa' }), hostFor: net.hostFor, quietWindow: net.quietWindow,
+    studio: (kind, target, code) => {
+      // Studio writes the setting to the machine's file the moment a Studio sets it.
+      if (kind === 'lag') net.machine.value = Number(/IncomingReplicationLag = ([0-9.]+)/.exec(code)[1]);
+      if (['lag', 'multiStart', 'multiPoll', 'start_stop_play', 'inject', 'close_studio'].includes(kind)) seen.push([`${kind} ${target}`, net.machine.value]);
+      return undefined;
+    },
+  });
+  const { value } = await s.run({ project: 'Game', unit: false, network: { incomingReplicationLag: 0.25 } });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.deepEqual(value.network, { incomingReplicationLag: 0.25 });
+  const [solo, multi] = value.copies;
+  assert.deepEqual(solo.network, { incomingReplicationLag: 0.25, machine: 'agent', machine_value: 0, check: { copy: 0, file: 0, repaired: false } });
+  assert.deepEqual(multi.network, { incomingReplicationLag: 0.25, machine: 'agent', machine_value: 0, check: { copy: null, file: 0, repaired: false } });
+  assert.equal(net.machine.value, 0, 'the machine\'s Studio settings are back to their value');
+  // Solo: the copy takes the delay before the harness and gets its own value back after the run.
+  const soloLag = s.calls.filter((c) => c.tool === 'lag' && c.target === solo.target_studio_id);
+  assert.deepEqual(soloLag.map((c) => [c.datamodel, /= ([0-9.]+)/.exec(c.args.code)[1]]), [['Edit', '0.25'], ['Edit', '0']]);
+  const mine = s.calls.filter((c) => c.target === solo.target_studio_id).map((c) => c.tool);
+  assert.ok(mine.indexOf('lag') < mine.indexOf('inject'), 'before the harness');
+  // Multi: the file holds the delay only while its Studios start.
+  assert.deepEqual(seen.find(([k]) => k === `multiStart ${multi.target_studio_id}`), [`multiStart ${multi.target_studio_id}`, 0.25]);
+  assert.deepEqual(seen.find(([k]) => k === `multiPoll ${multi.target_studio_id}`), [`multiPoll ${multi.target_studio_id}`, 0]);
+  assert.equal(s.calls.filter((c) => c.tool === 'lag' && c.target === multi.target_studio_id).length, 0, 'the multi copy itself never plays');
+  assert.ok(net.machine.windows >= 3, 'each change inside the launcher\'s quiet window');
+  assert.equal(value.kept_warm, undefined, 'never kept warm');
+  assert.ok(s.activity.list().some((e) => e.kind === 'decision' && /not kept warm: it played with network delay/.test(e.summary)));
+  assert.deepEqual(s.feature.runs.list()[0].network, { incomingReplicationLag: 0.25 });
+  assert.ok(s.activity.list().some((e) => /started.*with 0\.25 s of incoming replication lag/.test(e.message ?? '')));
+});
+
+test('network: a run without it touches neither the copy\'s nor the machine\'s setting; a bad value answers before any copy opens', async () => {
+  const { projects } = oneProject(tmp());
+  const net = lagMachine(0);
+  const s = setup({ projects, hostFor: net.hostFor, quietWindow: net.quietWindow });
+  const { value } = await s.run({ project: 'Game', network: { incomingReplicationLag: 0 } });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.equal(value.network, undefined);
+  assert.equal(s.calls.filter((c) => c.tool === 'lag').length, 0);
+  assert.equal(net.machine.windows, 0);
+  for (const network of [{ incomingReplicationLag: 11 }, { packetLoss: 0.1 }, 'fast']) {
+    const bad = await s.run({ project: 'Game', network });
+    assert.equal(bad.result.isError, true);
+    assert.match(bad.value.error, /network takes \{"incomingReplicationLag": seconds\}/);
+  }
+  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, 1, 'no copy for the bad ones');
+});
+
+test('network: the machine\'s file written mid-run (the copy\'s Studio saving its settings) is put back before the copy closes, as a Decision', async () => {
+  const { projects } = oneProject(tmp());
+  const net = lagMachine(0);
+  const atClose = [];
+  const s = setup({
+    projects, hostFor: net.hostFor, quietWindow: net.quietWindow,
+    studio: (kind, _target, code) => {
+      if (kind === 'lag') net.machine.value = Number(/IncomingReplicationLag = ([0-9.]+)/.exec(code)[1]);
+      if (kind === 'poll') net.machine.value = 0.25;
+      return undefined;
+    },
+    close: () => { atClose.push(net.machine.value); return undefined; },
+  });
+  const { value } = await s.run({ project: 'Game', network: { incomingReplicationLag: 0.25 } });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.deepEqual(value.copies[0].network.check, { copy: 0, file: 0, repaired: true, held: 0.25 });
+  assert.deepEqual(atClose, [0], 'back before the copy closed');
+  assert.equal(net.machine.value, 0);
+  assert.ok(s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE' && /held IncomingReplicationLag 0\.25 s after the run; put back to 0 s/.test(e.summary)));
 });

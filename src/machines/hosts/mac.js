@@ -22,7 +22,7 @@ import path from 'node:path';
 import { fill } from '../../core/text.js';
 import { RECORDINGS_CAPTURE_FOLDER_MAC } from '../../constants/capture.js';
 import {
-  STUDIO_CLOSE_ENDS_PLAY_CHILDREN, STUDIO_CLOSE_MAC_KILL_GRACE_MS, STUDIO_HOST_MAC_NOT_INSTALLED_MESSAGE,
+  STUDIO_CLOSE_ENDS_PLAY_CHILDREN, STUDIO_CLOSE_MAC_KILL_GRACE_MS, STUDIO_HOST_GLOBAL_SETTINGS_FILES, STUDIO_HOST_MAC_NOT_INSTALLED_MESSAGE,
   STUDIO_HOST_MAC_PROCESS_LIST, STUDIO_HOST_MAC_PROCESS_TREE,
   STUDIO_HOST_MAC_STUDIO_MCP, STUDIO_HOST_SH, STUDIO_HOST_SIGN_IN_LINE_CHARS, STUDIO_HOST_SIGN_IN_LINES, STUDIO_HOST_SIGN_IN_LOG_NAME,
   STUDIO_HOST_SIGN_IN_PLACE_GREP, STUDIO_HOST_STOP_POLL_MS, STUDIO_HOST_STOP_SETTLE_MS, STUDIO_PATHS_MAC_STUDIO, STUDIO_PROCESS_NAMES,
@@ -31,7 +31,7 @@ import { SIGN_IN_ASSISTANT_SETTINGS_FOLDERS, SIGN_IN_LOG_FOLDERS, SIGN_IN_LOGS_T
 import { TEST_COPIES_MACHINE_FOLDER_MAC } from '../../constants/testCopies.js';
 import {
   MARK, below, captureSegments, checkLaunchFile, checkPid, checkPlaceName, commands, parseElapsed, placeFromCommandLine,
-  protocolLaunch, readLocalAccount, saidTrue, shQuote, writeLocalSettings,
+  protocolLaunch, readLocalAccount, saidTrue, shQuote, swapLocalReplicationLag, writeLocalSettings,
 } from './common.js';
 import { SIGN_IN_EVENTS } from './windows.js';
 import { isTestCopyFile } from '../placeHost.js';
@@ -51,6 +51,8 @@ const CAPTURE_BELOW = below(RECORDINGS_CAPTURE_FOLDER_MAC, HOME);
 const LOGS_BELOW = below(LOG_FOLDER_MAC, HOME);
 const [, SETTINGS_FOLDER_MAC] = SIGN_IN_ASSISTANT_SETTINGS_FOLDERS;
 const SETTINGS_BELOW = below(SETTINGS_FOLDER_MAC, HOME);
+const [, GLOBAL_SETTINGS_MAC] = STUDIO_HOST_GLOBAL_SETTINGS_FILES;
+const GLOBAL_SETTINGS_BELOW = below(GLOBAL_SETTINGS_MAC, HOME);
 const POLLS = Math.round(STUDIO_CLOSE_MAC_KILL_GRACE_MS / STUDIO_HOST_STOP_POLL_MS);
 const escapeRegExp = (/** @type {string} */ s) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 const STUDIO_BINARY = new RegExp(`${escapeRegExp(MAC_PROCESS)}(?=\\s|$)`);
@@ -236,6 +238,11 @@ export function createMacHost({ machine, run, home = os.homedir(), files = fs.pr
 
     async writeAssistantSettings(userId, text) {
       return writeLocalSettings({ files, folder: local(SETTINGS_BELOW), userId, text });
+    },
+
+    // run_playtest's network option (PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE).
+    async replicationLag(value = null) {
+      return swapLocalReplicationLag({ files, file: local(GLOBAL_SETTINGS_BELOW), value });
     },
 
     async readCapture(relative) {

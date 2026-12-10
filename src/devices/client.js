@@ -473,6 +473,8 @@ export function createDeviceClient({
       await need(host().writeAssistantSettings, 'write Studio\'s Assistant settings')(userId, String(p.text ?? ''));
       return {};
     },
+    // Studio's network delay in its settings file (run_playtest network): a number of seconds, or null to only read it.
+    'host.replicationLag': (p) => need(host().replicationLag, 'change Studio\'s network settings')(p.value === null || p.value === undefined ? null : Number(p.value)),
     'host.writePlaceChunk': (p) => takePiece(p, 'place'),
     'host.writePlace': async (p) => {
       const bytes = takeUpload(p, 'place');

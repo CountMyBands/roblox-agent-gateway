@@ -68,6 +68,8 @@ import { createMacHost } from './hosts/mac.js';
  *   one file below Studio's tmp-capture-storage folder there, by its plain path segments (recordings)
  * @property {() => Promise<LogPlace[]>} [studioLogPlaces]
  *   per Studio process, the place its own log last opened (STUDIO_CLOSE_MATCH_BY_LOG; Windows)
+ * @property {(value?: number|null) => Promise<import('./hosts/common.js').LagSwap>} [replicationLag]
+ *   Studio's network delay in the machine's settings file: what it holds, and with value set to it (run_playtest network)
  *
  * @typedef {{pid: number, log: string|null, placeId: number|null, file: string|null}} LogPlace
  *
