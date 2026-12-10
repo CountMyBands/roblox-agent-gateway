@@ -341,7 +341,9 @@ whether it had uncommitted changes) into the packed app. `config.json` can set
 Which machines build a release comes from `<data>/release-builders.json`
 (`{"win32-x64": "<machine>", "darwin-arm64": "<machine>"}`, or `--win`/`--mac`); a
 Windows builder gets `scripts/release-build-win.mjs` over SSH. A named builder that fails
-stops the release; it never falls back to building on the hub.
+stops the release; it never falls back to building on the hub. `--win-here` builds
+Windows on the hub for that one run (the Windows builder is down and you chose the hub);
+`release-builders.json` stays as it is, so the next release uses its builder again.
 
 ### Calls during an update
 

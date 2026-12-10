@@ -28,6 +28,7 @@
 //   npm run release -- --no-mac        Windows only (the Mac is down); a later run adds the Mac
 //   npm run release -- --mac <id>      the Mac to build on (machines.json id; default release-builders.json's, else the first Mac reached over SSH)
 //   npm run release -- --win <id>      the Windows machine to build on (default release-builders.json's, else this PC)
+//   npm run release -- --win-here      build Windows on this PC this run only (release-builders.json left as it is)
 //   npm run release -- --force         a new version even when nothing shippable changed
 //   npm run release -- --ref <commit>  another commit than HEAD
 //   npm run release -- --plan          only say what it would do (version, what it would build), then stop
@@ -59,12 +60,16 @@ const TAR = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.
 /** machines.json's machines (how to reach each builder). */
 const machines = () => JSON.parse(fs.readFileSync(path.join(DATA_DIR, "machines.json"), "utf8")).machines ?? [];
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };
-/** Which machine builds each platform: --win / --mac, else <data>/release-builders.json, else this PC / the first Mac. */
-const BUILDERS = releaseBuilders({ win: option("--win", null), mac: option("--mac", null) }, readJson(path.join(DATA_DIR, BUILDERS_FILE)));
 const started = Date.now();
 const since =() => `${Math.round((Date.now() - started) / 1000)} s`;
 const say = (m) => console.log(`[release] ${m}`);
 const die = (m) => { console.error(`[release] ${m}`); process.exit(1); };
+/** Which machine builds each platform: --win / --mac (or --win-here), else <data>/release-builders.json, else this PC / the first Mac. */
+const BUILDERS = (() => {
+  try { return releaseBuilders({ win: option("--win", null), mac: option("--mac", null), winHere: flag("--win-here") }, readJson(path.join(DATA_DIR, BUILDERS_FILE))); }
+  catch (error) { return die(error.message); }
+})();
+if (flag("--win-here")) say(`--win-here: Windows builds on this PC for this run only; ${BUILDERS_FILE} is left as it is`);
 
 if (process.platform !== "win32") die("npm run release runs on the hub (Windows): it tags, stages and archives there, and builds over SSH.");
 
