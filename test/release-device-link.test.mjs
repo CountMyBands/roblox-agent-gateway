@@ -286,7 +286,7 @@ test('readReleaseRequest: only a request in the requests folder, a result there,
   assert.equal(fs.readdirSync(folder).filter((f) => f.startsWith('q')).length, 0, 'every request read is deleted, refused or not');
 });
 
-test('release-lib: how a builder is reached comes from its machines.json line; the first Mac over SSH or through its app builds the Mac app', () => {
+test('release-lib: how a builder is reached comes from its machines.json line; the first Mac through its app builds the Mac app; nothing else builds', () => {
   const hub = { id: 'hubpc', transport: { kind: 'local', command: 'StudioMCP.exe', args: [] } };
   const winApp = { id: 'box', os: 'windows', transport: { kind: 'device', command: '', args: [] } };
   const macApp = { id: 'book', os: 'mac', transport: { kind: 'device', command: '', args: [] } };
@@ -296,13 +296,13 @@ test('release-lib: how a builder is reached comes from its machines.json line; t
   assert.equal(buildRoute(hub), 'here');
   assert.equal(buildRoute(winApp), 'link');
   assert.equal(buildRoute(macApp), 'link');
-  assert.equal(buildRoute(macSsh), 'ssh');
-  assert.throws(() => buildRoute({ id: 'odd', transport: { kind: 'carrier-pigeon' } }), /'odd' is reached neither through its app nor over SSH/);
+  assert.throws(() => buildRoute(macSsh), /'laptop' is not reached through its app/);
+  assert.throws(() => buildRoute({ id: 'odd', transport: { kind: 'carrier-pigeon' } }), /'odd' is not reached through its app/);
   assert.equal(isDevice(macApp), true);
   assert.equal(isDevice(macSsh), false);
   assert.equal(isDevice(undefined), false);
   assert.equal(macBuilder([hub, winApp, macApp, macSsh])?.id, 'book', 'a Mac paired by code counts');
-  assert.equal(macBuilder([hub, macSsh, macApp])?.id, 'laptop', 'the first Mac, whichever way it is reached');
+  assert.equal(macBuilder([hub, macSsh, macApp])?.id, 'book', 'a machine not reached through its app never builds');
   assert.equal(macBuilder([hub, winApp]), undefined, 'a Windows PC through its app is no Mac');
   assert.equal(macBuilder([hub, macApp], 'gone'), undefined, 'a named machine that is not there');
   assert.equal(prefixLine('[mac]', 'npm ci'), '[mac] npm ci');

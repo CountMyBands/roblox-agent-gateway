@@ -332,15 +332,13 @@ Which machines build a release comes from `<data>/release-builders.json`
 (`{"win32-x64": "<machine>", "darwin-arm64": "<machine>"}`, or `--win`/`--mac`). Windows
 builds on the hub when the file names the hub's own machine (its machines.json line is
 `local`) or names none, in the background with every step hidden; another Windows machine
-builds through its app when its machines.json line is `device`, else gets
-`scripts/release-build-win.mjs` over SSH. With no Mac named, the first Mac in machines.json
-builds, reached either way. A named builder that fails stops the
+builds through its app. With no Mac named, the first Mac in machines.json builds. A named builder that fails stops the
 release; it never falls back to another machine. `--win-here` builds Windows on the hub
 for one run whatever the file names; `release-builders.json` stays as it is.
 
 ### Release builds through the app
 
-A builder reached through its app gets the same build as over SSH, as data only: the hub
+A builder reached through its app gets its build as data only: the hub
 sends the commit's `git archive` (on Windows with the hub's `bin/rojo/rojo.exe` and
 `.release/rules.json` inside), a version and a commit; the app decides what runs
 (`src/devices/releaseHost.js`). On a Mac, `sh scripts/release-build-mac.sh <version>
@@ -373,7 +371,7 @@ requests folder, for a machine reached through its app, and deletes it once read
 the build's log to `<result>.log` and writes `<result>` (`{ok, sha256, size, error,
 unreachable}`); `npm run release` prints the log as it grows (`[mac]`, `[win]`) and checks
 the zip's sha256. A hub that is not running, or too old to know the flag, is said plainly; a
-Mac whose app is not connected counts like one asleep over SSH (Windows ships without it).
+Mac whose app is not connected counts as asleep (Windows ships without it; a later run adds the Mac).
 No token is read and no HTTP route is added.
 
 ### Calls during an update

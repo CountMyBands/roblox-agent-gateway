@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { BUILDERS_FILE, highestTagVersion, isThisPC, macBuilder, missingPlatforms, nextVersion, planRelease, pruneList, releaseBuilders, sshFor, summaryLine, tagVersion, winBuildCommand, winZipCommand, zipName } from '../scripts/release-lib.mjs';
+import { BUILDERS_FILE, highestTagVersion, isThisPC, macBuilder, missingPlatforms, nextVersion, planRelease, pruneList, releaseBuilders, summaryLine, tagVersion, zipName } from '../scripts/release-lib.mjs';
 import { writeManifest } from '../scripts/release-manifest.mjs';
 
 test('nextVersion: one past the highest tag of this major.minor, local or on GitHub; numbers, not text', () => {
@@ -52,22 +52,15 @@ test('pruneList: keeps the newest UPDATES_KEEP_VERSIONS and the one just staged,
   assert.deepEqual(pruneList(['3.0.184', '3.0.185', '3.0.186'], 2, ['3.0.186', null]), ['3.0.184']);
 });
 
-test("sshFor: machines.json's SSH command for the Mac without its remote StudioMCP command", () => {
-  const mac = { id: 'agent', transport: { kind: 'ssh', command: 'ssh.exe', args: ['-T', '-i', 'key', '-o', 'BatchMode=yes', 'me@mac', '/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP'] } };
-  assert.deepEqual(sshFor(mac), { command: 'ssh.exe', args: ['-T', '-i', 'key', '-o', 'BatchMode=yes', 'me@mac'] });
-  assert.throws(() => sshFor({ id: 'win', transport: { kind: 'local', command: 'StudioMCP.exe', args: [] } }), /not reached over SSH/);
-  assert.throws(() => sshFor(undefined), /not reached over SSH/);
-});
-
-test('macBuilder: the named machine, else the first Mac reached over SSH (no machine name in code)', () => {
+test('macBuilder: the named machine, else the first Mac reached through its app (no machine name in code)', () => {
   const win = { id: 'pc', transport: { kind: 'local', command: 'StudioMCP.exe', args: [] } };
-  const winSsh = { id: 'other-pc', transport: { kind: 'ssh', command: 'ssh.exe', args: ['me@pc', 'C:\\Roblox\\mcp.bat'] } };
-  const mac = { id: 'laptop', transport: { kind: 'ssh', command: 'ssh.exe', args: ['me@mac', '/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP'] } };
-  const paired = { id: 'mini', os: 'mac', transport: { kind: 'ssh', command: 'ssh', args: ['me@mini', 'StudioMCP'] } };
-  assert.equal(macBuilder([win, winSsh, mac])?.id, 'laptop');
-  assert.equal(macBuilder([win, paired, mac])?.id, 'mini');
-  assert.equal(macBuilder([win, mac], 'pc')?.id, 'pc', 'a named machine is taken as given; sshFor says if it cannot build');
-  assert.equal(macBuilder([win, winSsh]), undefined);
+  const winApp = { id: 'other-pc', os: 'windows', transport: { kind: 'device', command: '', args: [] } };
+  const mac = { id: 'laptop', os: 'mac', transport: { kind: 'device', command: '', args: [] } };
+  const mini = { id: 'mini', os: 'mac', transport: { kind: 'device', command: '', args: [] } };
+  assert.equal(macBuilder([win, winApp, mac])?.id, 'laptop');
+  assert.equal(macBuilder([win, mini, mac])?.id, 'mini');
+  assert.equal(macBuilder([win, mac], 'pc')?.id, 'pc', 'a named machine is taken as given; release.mjs says if it cannot build');
+  assert.equal(macBuilder([win, winApp]), undefined);
 });
 
 test('releaseBuilders: the command line first, else release-builders.json, else none (this PC / the first Mac); ids only', () => {
@@ -94,16 +87,6 @@ test('releaseBuilders: --win-here builds Windows on this PC for one run, whateve
   assert.throws(() => releaseBuilders({ winHere: true, win: 'other' }, file), /--win-here and --win/);
 });
 
-test('winBuildCommand / winZipCommand: one cmd line with no inner quotes (cmd or PowerShell SSH shells), version and commit checked', () => {
-  const build = winBuildCommand('3.0.201', 'abcdef1234567');
-  assert.match(build, /^cmd \/d \/c "[^"]*"$/, 'only the outer quotes');
-  assert.match(build, /tar -xf - && node scripts\\release-build-win\.mjs 3\.0\.201 abcdef1234567"$/);
-  assert.match(build, /rag-release\\incoming/);
-  assert.match(winZipCommand('3.0.201'), /^cmd \/d \/c "cd \/d %LOCALAPPDATA%\\rag-release\\src && node scripts\\release-build-win\.mjs --cat 3\.0\.201"$/);
-  assert.throws(() => winBuildCommand('3.0.201 & del x', 'abc1234'), /not a version/);
-  assert.throws(() => winBuildCommand('3.0.201', 'zz'), /not a version/);
-  assert.throws(() => winZipCommand('x'), /not a version/);
-});
 
 test('summaryLine says what happened in one line', () => {
   assert.match(summaryLine({ action: 'new', version: '3.0.185', staged: 'D:/u/3.0.185', uploaded: true, seconds: 95 }), /^released 3\.0\.185; staged for devices in D:\/u\/3\.0\.185; archived on GitHub; 95 s$/);

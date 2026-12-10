@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds the Mac app zip for a release, on a Mac, over SSH from the hub (scripts/release.mjs).
-# The hub streams `git archive <commit>` into this folder's src/ and runs this from there:
+# Builds the Mac app zip for a release, on a Mac, run by its app for the hub (scripts/release.mjs,
+# src/devices/releaseHost.js). The app unpacks the commit the hub sends into this folder's src/ and runs this from there:
 #
 #   sh scripts/release-build-mac.sh <version> <commit> <cache folder>
 #

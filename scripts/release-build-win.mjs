@@ -1,12 +1,12 @@
 // Builds the Windows app zip for a release (scripts/release.mjs), on the machine release-builders.json names for
-// Windows (over SSH, like the Mac) or on the hub itself when none is named. The hub streams `git archive <commit>`
+// Windows (through its app, like the Mac) or on the hub itself when none is named. The hub streams `git archive <commit>`
 // (plus the hub's own rojo.exe and rules.json, see release.mjs winArchive) into <cache>/incoming/ and runs this from
 // there:
 //
 //   node scripts/release-build-win.mjs <version> <commit>        build; <cache> is the folder above incoming/
 //   node scripts/release-build-win.mjs --cat <version>           write that version's zip to stdout (the hub copies it)
 //
-// Background only: no window (every child has windowsHide; over SSH there is no desktop anyway), below-normal CPU
+// Background only: no window (every child has windowsHide), below-normal CPU
 // priority for this process and all it starts, so whoever works on the builder keeps a responsive machine. It needs
 // only Node (any version that runs this file), git's tar.exe or Windows' own, and the network: it fetches the pinned
 // Node the app is built with into <cache>/node once, and keeps node_modules in <cache>/src between builds (npm ci only
