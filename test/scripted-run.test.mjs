@@ -709,6 +709,33 @@ test('run_playtest: clip and device go through forward; the clip path comes back
   assert.deepEqual(s.calls.filter((c) => c.tool === 'video_capture').map((c) => c.args.is_start), [true, false]);
 });
 
+test("run_playtest: a clip of a multi-client test records its first player's own Studio until its report is in (run_a7f24904 got none)", async () => {
+  const { projects } = duelProject(tmp());
+  const s = setup({
+    projects,
+    sessions: (id) => (id === 'agent:copy1' ? [{ target_studio_id: 'agent:srv1', role: 'server' }, { target_studio_id: 'agent:cl2', role: 'client', playerNumber: 2 }, { target_studio_id: 'agent:cl1', role: 'client', playerNumber: 1 }] : []),
+  });
+  const { value } = await s.run({ project: 'Game', suites: ['Duel'], unit: false, clip: true });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.equal(value.clip, 'C:/clips/a.mp4');
+  const filmed = s.calls.filter((c) => c.tool === 'video_capture');
+  assert.deepEqual(filmed.map((c) => [c.args.target_studio_id, c.args.is_start, c.args.datamodel_type]), [['agent:cl1', true, 'Client'], ['agent:cl1', false, 'Client']]);
+  const order = s.calls.map((c) => c.tool);
+  assert.ok(order.indexOf('multiStart') < order.indexOf('video_capture'), 'after the test started');
+  assert.ok(order.lastIndexOf('video_capture') < order.indexOf('multiClean'), 'stopped before its Studios close');
+});
+
+test('run_playtest: a multi-client clip whose first player never shows in the list says so (clip_error), and the suites stand', async () => {
+  const { projects } = duelProject(tmp());
+  let t = Date.parse('2026-12-10T11:30:00Z');
+  const s = setup({ projects, now: () => t, sessions: () => { t += PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS; return []; } });
+  const { value } = await s.run({ project: 'Game', suites: ['Duel'], unit: false, clip: true });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.equal(value.clip, undefined);
+  assert.match(value.copies[0].clip_error, /first player was not in the gateway's list in time/);
+  assert.equal(s.calls.filter((c) => c.tool === 'video_capture').length, 0);
+});
+
 test("run_playtest: a clip is copied to the hub as video_capture's are (recordings/<id>/), and the answer and report give the hub path", async () => {
   const { projects } = oneProject(tmp());
   const dataDir = tmp();

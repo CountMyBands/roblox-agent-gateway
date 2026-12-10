@@ -1197,14 +1197,48 @@ export function createFeature(ctx) {
   }
 
   /**
-   * One multi-client Play session in a copy: start the test from Edit (through the playtests feature's holds), wait for
-   * its report (metering its clients' wire alongside when asked), then make sure its Studios are gone and the gateway's
-   * scripts are out of the copy.
-   * @param {{target: string, session: string[], clients: number, suiteTimeoutMs: number, label: string, of: string, say: (text: string) => void, lap: (key: string) => void, wire?: boolean, lag?: number}} o
-   *   lag: run_playtest network's delay: the test's server and players start with it (network.withSpawn)
-   * @returns {Promise<{report: Record<string, *>, errors: string[], wire: string[], notes: string[]}>}
+   * Stops the clip a Studio is recording in its Play client and reads where it went. Through the router, so the
+   * recordings hook copies the clip to <data>/recordings/<id>/ on the hub as it does for video_capture.
+   * @param {string} studio @returns {Promise<{clip: string, clipWarning?: string}>}
    */
-  async function multiSession({ target, session, clients, suiteTimeoutMs, label, of, say, lap, wire = false, lag = 0 }) {
+  async function stopClip(studio) {
+    const stopped = await call('video_capture', { target_studio_id: studio, is_start: false, datamodel_type: 'Client' });
+    const parsed = stopped.isError ? null : parseStopResult(stopped.result);
+    const video = typeof parsed?.artifacts?.video === 'string' ? parsed.artifacts.video : null;
+    const clip = video || stopped.text.slice(0, PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS);
+    if (video && !parsed?.machine_artifacts) return { clip, clipWarning: `the clip was not copied to the hub; it is on '${machineOf(studio)}' at ${video}, and Studio clears that folder later` };
+    if (video && parsed?.machine_artifacts?.video === video) return { clip, clipWarning: `the clip stayed on '${machineOf(studio)}': ${(parsed.gateway_warnings ?? []).join(' ').slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}` };
+    return { clip };
+  }
+
+  /**
+   * A multi-client test's first player's Studio (the play session beside the copy in the gateway's list), once it is
+   * there: what a clip of the test records. Null when the list never shows it before the test ends.
+   * @param {string} target @param {() => boolean} ended @returns {Promise<string|null>}
+   */
+  async function firstPlayer(target, ended) {
+    const list = deps.studios?.list;
+    if (!list) return null;
+    const by = now() + PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS;
+    while (!ended() && now() < by) {
+      const copy = (await list().catch(() => ({ studios: [] }))).studios.find((/** @type {*} */ s) => s.target_studio_id === target);
+      const players = (copy?.playSessions ?? []).filter((/** @type {*} */ k) => k.role === 'client');
+      const first = players.find((/** @type {*} */ k) => k.playerNumber === 1) ?? players[0];
+      if (first) return first.target_studio_id;
+      await sleep(PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS);
+    }
+    return null;
+  }
+
+  /**
+   * One multi-client Play session in a copy: start the test from Edit (through the playtests feature's holds), wait for
+   * its report (metering its clients' wire alongside when asked, recording its first player when clip), then make sure
+   * its Studios are gone and the gateway's scripts are out of the copy.
+   * @param {{target: string, session: string[], clients: number, suiteTimeoutMs: number, label: string, of: string, say: (text: string) => void, lap: (key: string) => void, wire?: boolean, lag?: number, clip?: boolean}} o
+   *   lag: run_playtest network's delay: the test's server and players start with it (network.withSpawn)
+   * @returns {Promise<{report: Record<string, *>, errors: string[], wire: string[], notes: string[], clip?: string, clipError?: string, clipWarning?: string}>}
+   */
+  async function multiSession({ target, session, clients, suiteTimeoutMs, label, of, say, lap, wire = false, lag = 0, clip = false }) {
     say(`playing suites ${session.join(', ')} in ${target} with a server and ${clients} clients${wire ? ', metering their wire' : ''}${of}`);
     const suite = session.join(', ');
     // The test's server waits for the clients (boot), for the wire samplers (metered), runs the suites, waits for the
@@ -1217,6 +1251,8 @@ export function createFeature(ctx) {
     let metering = null;
     /** @type {string|null} why the test's players never joined (PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS), on its last try */
     let neverJoined = null;
+    /** @type {{studio: string|null, error?: string, clip?: string, clipWarning?: string}|null} the clip of the test's first player */
+    let filming = null;
     try {
       const guard = deps.playtests?.playtests?.play?.guardedStart;
       for (let attempt = 1; ; attempt++) {
@@ -1267,6 +1303,15 @@ export function createFeature(ctx) {
           break;
         }
         if (wire) metering = wireMeter({ target, id, clients, suite, suiteTimeoutMs, label, ended: () => ended }).catch((e) => ({ lines: [], note: errorText(e) }));
+        // A clip: the test's first player, its own Studio, recorded from now until its report is in.
+        if (clip) {
+          const studio = await firstPlayer(target, () => ended);
+          if (!studio) filming = { studio: null, error: "the test's first player was not in the gateway's list in time" };
+          else {
+            const recording = await call('video_capture', { target_studio_id: studio, is_start: true, datamodel_type: 'Client' });
+            filming = recording.isError ? { studio: null, error: `${studio}: ${recording.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}` } : { studio };
+          }
+        }
         const deadline = now() + waitMs;
         while (raw === 'WAITING' && now() < deadline) {
           const polled = await luau(target, multiPollLuau(id), 'Edit', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS);
@@ -1279,14 +1324,21 @@ export function createFeature(ctx) {
       lap('suites');
     } finally {
       ended = true;
+      // Before its Studios close: a player's Studio that is gone has no clip to give.
+      if (filming?.studio) {
+        const studio = filming.studio;
+        filming = await stopClip(studio).then((c) => ({ studio, ...c })).catch((e) => ({ studio, error: errorText(e) }));
+      }
       say(`closing the multi-client test's Studios beside ${target}${of}`);
       await endPlayChildren(target, label).catch(() => {});
       await luau(target, multiCleanLuau(), 'Edit', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS).catch(() => null);
       lap('stop');
     }
     const metered = metering ? await metering : null;
+    /** What the clip of the test's first player gave (a clip asked for that never started says why). */
+    const film = !clip ? {} : filming?.clip ? { clip: filming.clip, ...(filming.clipWarning ? { clipWarning: filming.clipWarning } : {}) } : { clipError: filming?.error ?? 'the test ended before its first player could be recorded' };
     const wireLines = metered ? [...metered.lines, ...(metered.note ? [`${session.join(', ')}: ${metered.note}`] : [])] : [];
-    if (neverJoined) return { report: { Ok: false, Cases: [{ Suite: '(harness)', Case: '(join)', Side: 'Server', Clients: clients, Status: 'fail', Message: neverJoined }] }, errors: [], wire: wireLines, notes: [] };
+    if (neverJoined) return { report: { Ok: false, Cases: [{ Suite: '(harness)', Case: '(join)', Side: 'Server', Clients: clients, Status: 'fail', Message: neverJoined }] }, errors: [], wire: wireLines, notes: [], ...film };
     /** @type {Record<string, *>|null} */
     let report = null;
     try { report = JSON.parse(raw); } catch { /* not JSON */ }
@@ -1303,10 +1355,10 @@ export function createFeature(ctx) {
       // A harness without client pairing (Framework v1) ran with the gateway's own context: the answer says so.
       const notes = typeof report.Note === 'string' ? [`${session.join(', ')}: ${report.Note}`] : [];
       delete report.Note;
-      return { report, errors, wire: wireLines, notes };
+      return { report, errors, wire: wireLines, notes, ...film };
     }
     const message = raw === 'WAITING' ? `no report from the multi-client test within ${round(waitMs / SECOND)}s` : String(report?.Error ?? raw).slice(0, PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS);
-    return { report: { Ok: false, Cases: [{ Suite: '(harness)', Case: '(run)', Side: 'Server', Clients: clients, Status: 'fail', Message: message }] }, errors, wire: wireLines, notes: [] };
+    return { report: { Ok: false, Cases: [{ Suite: '(harness)', Case: '(run)', Side: 'Server', Clients: clients, Status: 'fail', Message: message }] }, errors, wire: wireLines, notes: [], ...film };
   }
 
   // ------------------------------------------------------------ one Play session's suites
@@ -1568,7 +1620,7 @@ export function createFeature(ctx) {
           const wire = session.some((name) => wired.includes(name));
           let played;
           try {
-            played = await multiSession({ target: /** @type {string} */ (target), session, clients, suiteTimeoutMs, label, of, say, lap, wire, lag: lagged ? lag : 0 });
+            played = await multiSession({ target: /** @type {string} */ (target), session, clients, suiteTimeoutMs, label, of, say, lap, wire, lag: lagged ? lag : 0, clip: clip && n === 0 });
           } catch (e) {
             // The copy went away before any suite answered: the share goes back in line (runShare).
             if (/** @type {*} */ (e)?.playCrash) playCrashed = reports.length === 0;
@@ -1582,6 +1634,8 @@ export function createFeature(ctx) {
           wireLines.push(...played.wire);
           if (wireLines.length) out.wire = wireLines;
           if (played.notes.length) out.notes = [...(out.notes ?? []), ...played.notes];
+          if (played.clip) { out.clip = played.clip; if (played.clipWarning) out.clipWarning = played.clipWarning; }
+          if (played.clipError) out.clipError = played.clipError;
           continue;
         }
         say(`waiting for a Play turn on ${target}${of}`);
@@ -1647,15 +1701,7 @@ export function createFeature(ctx) {
               throw e;
             }
             for (const name of session) answered.add(name);
-            if (clip && n === 0 && !out.clipError) {
-              // Through the router, so the recordings hook copies the clip to <data>/recordings/<id>/ on the hub as it does for video_capture.
-              const stopped = await call('video_capture', { target_studio_id: target, is_start: false, datamodel_type: 'Client' });
-              const parsed = stopped.isError ? null : parseStopResult(stopped.result);
-              const video = typeof parsed?.artifacts?.video === 'string' ? parsed.artifacts.video : null;
-              out.clip = video || stopped.text.slice(0, PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS);
-              if (video && !parsed?.machine_artifacts) out.clipWarning = `the clip was not copied to the hub; it is on '${machineOf(target)}' at ${video}, and Studio clears that folder later`;
-              else if (video && parsed?.machine_artifacts?.video === video) out.clipWarning = `the clip stayed on '${machineOf(target)}': ${(parsed.gateway_warnings ?? []).join(' ').slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`;
-            }
+            if (clip && n === 0 && !out.clipError) Object.assign(out, await stopClip(/** @type {string} */ (target)));
             lap('suites');
           }
           // Errors either side logged since Play started.
@@ -1886,9 +1932,10 @@ export function createFeature(ctx) {
     const first = (/** @type {number} */ i) => i === 0 || !PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY;
     const runs = await Promise.all(shares.map((share, i) => runShare(project, tests, label, callCtx, {
       unit: wantUnits && first(i), filter: args.filter, overrides: args.overridePlan ?? null, lag: Number(args.networkLag) || 0, suites: share.sessions.flat(), sessions: share.sessions, suiteTimeoutMs: PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS,
-      // Emulated devices and clips are the copy's own Play client's; a multi-client test's clients are Studios of their own.
+      // Emulated devices are the copy's own Play client's; a multi-client test's clients are Studios of their own (its clip
+      // records its first player's Studio).
       // `-- wire = true` meters a multi-client suite's clients (PLAYTESTS_SCRIPTED_WIRE_LINE); a suite without clients has no meter.
-      ...(share.clients > 1 ? { clients: share.clients, clip: false, wired: share.sessions.flat().filter((name) => suiteWire(tests, name)) } : { device: args.device, orientation: args.orientation, clip: args.clip === true && first(i) }), onOpened,
+      ...(share.clients > 1 ? { clients: share.clients, clip: args.clip === true && first(i), wired: share.sessions.flat().filter((name) => suiteWire(tests, name)) } : { device: args.device, orientation: args.orientation, clip: args.clip === true && first(i) }), onOpened,
     }).then((r) => (share.clients > 1 ? { ...r, clients: share.clients } : r))));
     const unitReports = runs.map((r) => r.unitReport).filter(Boolean);
     const suiteReports = runs.map((r) => r.suiteReport).filter(Boolean);
