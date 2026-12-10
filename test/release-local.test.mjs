@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { BUILDERS_FILE, highestTagVersion, macBuilder, missingPlatforms, nextVersion, planRelease, pruneList, releaseBuilders, sshFor, summaryLine, tagVersion, winBuildCommand, winZipCommand, zipName } from '../scripts/release-lib.mjs';
+import { BUILDERS_FILE, highestTagVersion, isThisPC, macBuilder, missingPlatforms, nextVersion, planRelease, pruneList, releaseBuilders, sshFor, summaryLine, tagVersion, winBuildCommand, winZipCommand, zipName } from '../scripts/release-lib.mjs';
 import { writeManifest } from '../scripts/release-manifest.mjs';
 
 test('nextVersion: one past the highest tag of this major.minor, local or on GitHub; numbers, not text', () => {
@@ -76,6 +76,14 @@ test('releaseBuilders: the command line first, else release-builders.json, else 
   assert.deepEqual(releaseBuilders({ win: 'other', mac: null }, { 'win32-x64': 'box', 'darwin-arm64': 'laptop' }), { 'win32-x64': 'other', 'darwin-arm64': 'laptop' });
   assert.deepEqual(releaseBuilders({ win: '  ' }, { 'win32-x64': ' ', 'darwin-arm64': 7 }), { 'win32-x64': null, 'darwin-arm64': null }, 'blank or odd values name no builder');
   assert.equal(BUILDERS_FILE, 'release-builders.json');
+});
+
+test('isThisPC: a builder whose machines.json line is the local one (the hub) builds here, by its line, never its name', () => {
+  assert.equal(isThisPC({ id: 'hubpc', transport: { kind: 'local' } }), true);
+  assert.equal(isThisPC({ id: 'box', transport: { kind: 'ssh', command: 'ssh', args: ['box', 'x'] } }), false);
+  assert.equal(isThisPC({ id: 'box', transport: { kind: 'device' } }), false);
+  assert.equal(isThisPC({ id: 'box' }), false);
+  assert.equal(isThisPC(undefined), false);
 });
 
 test('releaseBuilders: --win-here builds Windows on this PC for one run, whatever release-builders.json names; the Mac keeps its builder', () => {

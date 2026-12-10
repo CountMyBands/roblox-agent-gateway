@@ -1,7 +1,7 @@
 --[[
 	Talking to the Roblox Agent Gateway (RAG): its plugin API on
-	localhost:GatewayConfig.PORT (this PC's gateway, or the hub's, forwarded
-	over SSH to another machine). The gateway is the one record of which
+	localhost:GatewayConfig.PORT (this PC's gateway, or the hub's, carried to
+	another machine by its app's link). The gateway is the one record of which
 	window syncs which project, so this plugin asks it before every sync:
 
 	  projects    every project the gateway knows, on any machine, with its
@@ -9,7 +9,7 @@
 	  report      every REPORT_SECONDS: what this window syncs now; the answer
 	              may say to disconnect (the project moved elsewhere) and why
 	  connect     a Sync or Move here: the lease first, then the address to
-	              connect to (the gateway picks it: this PC, an SSH tunnel,
+	              connect to (the gateway picks it: this PC, the app's tunnel,
 	              Tailscale or LAN)
 	  disconnect  this window stops syncing
 	  code        the gateway's build, for the loader to swap in (Loader.lua)

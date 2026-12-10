@@ -109051,7 +109051,7 @@ function AutomationApi:connect(query, options)
 			project = self:__startProject(project, label, deadline)
 		end
 
-		-- The gateway picked the address for this window (SSH tunnel, Tailscale, LAN or this PC).
+		-- The gateway picked the address for this window (the app's tunnel, Tailscale, LAN or this PC).
 		if type(options.host) == "string" and options.host ~= "" and tonumber(options.port) then
 			project = table.clone(project)
 			project.host = options.host
@@ -117895,8 +117895,8 @@ return {
           <string name="Name">Gateway</string>
           <string name="Source"><![CDATA[--[[
 	Talking to the Roblox Agent Gateway (RAG): its plugin API on
-	localhost:GatewayConfig.PORT (this PC's gateway, or the hub's, forwarded
-	over SSH to another machine). The gateway is the one record of which
+	localhost:GatewayConfig.PORT (this PC's gateway, or the hub's, carried to
+	another machine by its app's link). The gateway is the one record of which
 	window syncs which project, so this plugin asks it before every sync:
 
 	  projects    every project the gateway knows, on any machine, with its
@@ -117904,7 +117904,7 @@ return {
 	  report      every REPORT_SECONDS: what this window syncs now; the answer
 	              may say to disconnect (the project moved elsewhere) and why
 	  connect     a Sync or Move here: the lease first, then the address to
-	              connect to (the gateway picks it: this PC, an SSH tunnel,
+	              connect to (the gateway picks it: this PC, the app's tunnel,
 	              Tailscale or LAN)
 	  disconnect  this window stops syncing
 	  code        the gateway's build, for the loader to swap in (Loader.lua)

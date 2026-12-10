@@ -235,16 +235,19 @@ hub -> app  rojo.picker.clone {"url","folder"}       {"dir","files"} | {"error",
 
 ## The app in device mode
 
-- `electron/main.cjs` switches to device mode when the data folder holds
-  `device.json` (`{ hubUrl, device, token, routes }`). It then runs no gateway and no
-  doorway: the window loads the hub's dashboard with the token on every request, the
-  tray shows whether the hub answers and how the device is connected, and new
-  approval requests raise a notification (and a dock badge on the Mac).
-- The client runs inside the app (`startDevice` from `client/rag-client.mjs`), keeping
-  its state in `<data>/client/client.json`.
-- Data folder: `%APPDATA%\roblox-agent-gateway` on Windows,
-  `~/Library/Application Support/roblox-agent-gateway` on the Mac. Its log is
-  `desktop.log` there.
+- The hub and every other machine run the same app (`app/main.js`, `app/shell.js`). It starts as a paired
+  device when its secret store holds a pairing (`DEVICES_CLIENT_PAIRING_SECRET_NAME`: the hub's address, the
+  machine id, its device token, its routes and the hub certificate's pin), and as the hub when this PC holds the
+  network. With neither, its first window offers **Create a network** and **Join a network**.
+- As a device it runs no gateway and no doorway. The device client (`src/devices/client.js`, started by
+  `startDevice`) keeps the link to the hub on the machine's route list (see Routes) and answers the hub's
+  methods (Protocol). The window shows the hub's dashboard, the tray says whether the hub answers, and new
+  approval requests raise a notification (and a Dock badge on a Mac).
+- Data folder: `%APPDATA%\agent-gateway-v3` on Windows, `~/Library/Application Support/agent-gateway-v3`
+  on a Mac (`DATA_FOLDER_NAME`, `DEVICES_MAC_DATA_DIR`). Its log is `desktop.log` there; the device link's
+  own lines also reach the hub's Activity and `<data>/logs/devices.jsonl` on the hub.
+- Start at login (`app.launchAtLogin`, on by default) keeps the machine reachable after a restart: the hub
+  reaches a machine only while its app runs.
 
 ## Installing on a machine
 
@@ -292,8 +295,7 @@ unless it is all there is. `Office PC` → `office_pc`, `HomeServer` → `home_s
 
 `npm run release` on the hub (`scripts/release.mjs`, run before `npm run update`) builds
 a release with no GitHub Actions: the Windows app on a Windows builder (smoke-started like a deploy)
-and the macOS (Apple silicon) app on a Mac, each driven over SSH by the release script
-itself (release tooling on the hub, not the product's link to machines:
+and the macOS (Apple silicon) app on a Mac, each through that machine's app (the device link;
 `scripts/release-build-win.mjs`, `scripts/release-build-mac.sh`), both as zips with `latest.json` (each file's platform,
 size and SHA-256). It tags the commit `v<major>.<minor>.<n>` (one past the newest tag),
 moves the files into the hub's `<data>/updates/<version>/` and copies them to a GitHub
@@ -327,11 +329,52 @@ whether it had uncommitted changes) into the packed app. `config.json` can set
 `updates.repo`, `updates.checkMinutes`, or `updates.enabled: false`.
 
 Which machines build a release comes from `<data>/release-builders.json`
-(`{"win32-x64": "<machine>", "darwin-arm64": "<machine>"}`, or `--win`/`--mac`); a
-Windows builder gets `scripts/release-build-win.mjs` over SSH. A named builder that fails
-stops the release; it never falls back to building on the hub. `--win-here` builds
-Windows on the hub for that one run (the Windows builder is down and you chose the hub);
-`release-builders.json` stays as it is, so the next release uses its builder again.
+(`{"win32-x64": "<machine>", "darwin-arm64": "<machine>"}`, or `--win`/`--mac`). Windows
+builds on the hub when the file names the hub's own machine (its machines.json line is
+`local`) or names none, in the background with every step hidden; another Windows machine
+builds through its app when its machines.json line is `device`, else gets
+`scripts/release-build-win.mjs` over SSH. With no Mac named, the first Mac in machines.json
+builds, reached either way. A named builder that fails stops the
+release; it never falls back to another machine. `--win-here` builds Windows on the hub
+for one run whatever the file names; `release-builders.json` stays as it is.
+
+### Release builds through the app
+
+A builder reached through its app gets the same build as over SSH, as data only: the hub
+sends the commit's `git archive` (on Windows with the hub's `bin/rojo/rojo.exe` and
+`.release/rules.json` inside), a version and a commit; the app decides what runs
+(`src/devices/releaseHost.js`). On a Mac, `sh scripts/release-build-mac.sh <version>
+<commit> <cache>` in `~/Library/Caches/rag-release/src` (its `node_modules` kept); on
+Windows, `release-build-win.mjs <version> <commit>` from `%LOCALAPPDATA%\rag-release\incoming`,
+run by the app's own runtime (`ELECTRON_RUN_AS_NODE`). Every process starts hidden; the Mac
+script stays `nice`d. One build at a time per app: a second is refused while one runs. The
+app's `desktop.log` says each build's start, end and failure, and its output stays in
+`logs/release/build.log` in its data folder (the one before as `build.log.1`).
+The hub refuses a builder whose app does not offer all four methods
+(`DEVICES_RELEASE_METHODS`, shown in list_devices): update the app there.
+
+```
+hub -> app     request release.put {"upload":"<hex>","index":0,"data":"<base64>"}   the tar, DEVICES_LINK_CHUNK_BYTES a piece
+hub -> app     request release.build {"upload","size","sha256","version":"3.0.9","commit":"<sha>","platform":"darwin-arm64"}
+app -> hub     {"job":"<hex>"}                       the tar checked and unpacked; the build runs on its own
+hub -> app     request release.status {"job","from":0}   every DEVICES_RELEASE_STATUS_POLL_MS
+app -> hub     {"state":"running"|"done"|"failed","lines":[…],"next":12,"more":false,"error"?,"size"?,"sha256"?,"name"?}
+hub -> app     request release.read {"job","offset":0}   until size; the hub checks the zip's sha256
+app -> hub     {"data":"<base64>"}
+```
+
+`npm run release` is a separate process, and the link lives in the hub's own, so it does
+what `npm run update` does: it writes a request into `<data>/release-builds/`
+(`DEVICES_RELEASE_REQUESTS_FOLDER`; `{version, sha, platform, machine, tar, zip, result}`)
+and starts the running hub's exe hidden with `--release-build <request>`
+(`src/machines/releaseBuild.js`). The hub takes a request only from that folder, with the
+tar and zip in the release work folder (`%LOCALAPPDATA%\rag-release`) and the result in the
+requests folder, for a machine reached through its app, and deletes it once read. It appends
+the build's log to `<result>.log` and writes `<result>` (`{ok, sha256, size, error,
+unreachable}`); `npm run release` prints the log as it grows (`[mac]`, `[win]`) and checks
+the zip's sha256. A hub that is not running, or too old to know the flag, is said plainly; a
+Mac whose app is not connected counts like one asleep over SSH (Windows ships without it).
+No token is read and no HTTP route is added.
 
 ### Calls during an update
 

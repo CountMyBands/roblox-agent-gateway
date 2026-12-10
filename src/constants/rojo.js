@@ -1158,6 +1158,16 @@ export const ROJO_GATEWAY_PLUGIN_RESTART_TEXT = 'Restart Studio to finish the up
 export const ROJO_REMOTE_COMMAND = 'rojo';
 
 /**
+ * Folders where a paired machine's app looks for ROJO_REMOTE_COMMAND before its bundled Rojo (src/devices/rojoHost.js findRojo; on Windows only the $HOME ones).
+ *
+ * Why: An app started at login runs without the login shell's PATH, so the usual homes of Rojo and its toolchain managers are named; a Rojo found there wins over the bundled one so a project's Rokit, Aftman or Foreman pin is kept.
+ * v2: none
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: rojo_project, rojo_connect
+ */
+export const ROJO_REMOTE_PATH = '$HOME/.rokit/bin:$HOME/.aftman/bin:$HOME/.foreman/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin';
+
+/**
  * Time limit of one call to a remote host's app (ms).
  *
  * Why: Starting, checking or stopping a server is one short command; a stuck link must not hold the polling pass or the dashboard.

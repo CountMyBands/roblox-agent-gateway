@@ -11,7 +11,8 @@ import os from 'node:os';
 import https from 'node:https';
 import path from 'node:path';
 import tls from 'node:tls';
-import { createShell, thisPc, lifecycleFlag, refusedForProtocol, pairingHubUrl, pairingCode, pairingFailure } from '../app/shell.js';
+import { createShell, thisPc, lifecycleFlag, refusedForProtocol, pairingHubUrl, pairingCode, pairingFailure, releaseBuildFileOf } from '../app/shell.js';
+import { releaseRequestsFolder } from '../src/machines/releaseBuild.js';
 import { doorwayPorts } from '../app/doorwayControl.js';
 import { DATA_FOLDER_NAME, DATA_MACHINES_FILE } from '../src/constants/data.js';
 import { APP_ID, APP_MAIN_STALL_CHECK_MS, APP_MAIN_STALL_LOG_MS } from '../src/constants/app.js';
@@ -1306,3 +1307,63 @@ test('a first start becomes the hub with --hub', async () => {
   assert.ok(fs.existsSync(path.join(flagged.e.dataDir, DATA_MACHINES_FILE)), '--hub seeds this PC');
   assert.equal(flagged.e.windows[0].urls[0].includes('#admin='), true);
 });
+
+// ---------------------------------------------------------------- npm run release's --release-build (src/machines/releaseBuild.js)
+
+test('releaseBuildFileOf: the request file after --release-build, past the switches Chromium adds to a second start', () => {
+  const FILE = 'C:\\data\\release-builds\\3.0.9-darwin-arm64.request.json';
+  assert.equal(releaseBuildFileOf(['app.exe', '--release-build', FILE]), FILE);
+  assert.equal(releaseBuildFileOf(['app.exe', '--release-build', '--allow-file-access-from-files', '--original-process-start-time=1', FILE]), FILE);
+  assert.equal(releaseBuildFileOf(['app.exe', `--release-build=${FILE}`]), FILE);
+  assert.equal(releaseBuildFileOf(['app.exe', '--release-build', '--hidden']), null);
+  assert.equal(releaseBuildFileOf(['app.exe', '--hidden']), null);
+});
+
+test('a second start with --release-build: the running hub takes the request (no window) and writes its result; with no hub running, the result says so', async () => {
+  const { e, gw, shell } = await startHub();
+  // env {} (startHub): the release work folder is the temp folder's rag-release, never this PC's real one.
+  fs.mkdirSync(path.join(os.tmpdir(), 'rag-release'), { recursive: true });
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'rag-release', 'shell-'));
+  tempDirs.push(work);
+  const tar = path.join(work, 'src.tar');
+  fs.writeFileSync(tar, 'x');
+  gw.backends = new Map([['book', { machine: { id: 'book', os: 'mac', transport: { kind: 'device', command: '', args: [] } } }]]);
+  gw.devices = { offers: () => ({ ok: false, connected: false, problem: '' }), call: async () => { throw new Error('not asked'); } };
+  const folder = releaseRequestsFolder(e.dataDir);
+  fs.mkdirSync(folder, { recursive: true });
+  const ask = (/** @type {string} */ name) => {
+    const file = path.join(folder, `${name}.request.json`);
+    fs.writeFileSync(file, JSON.stringify({ version: '3.0.9', sha: 'abcdef1', platform: 'darwin-arm64', machine: 'book', tar, zip: path.join(work, 'z.zip'), result: path.join(folder, `${name}.json`) }));
+    return file;
+  };
+  const windowsBefore = e.windows.length;
+  const file = ask('one');
+  e.appEvents.emit('second-instance', {}, ['app', '--release-build', '--allow-file-access-from-files', file]);
+  await waitForFile(path.join(folder, 'one.json'));
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(folder, 'one.json'), 'utf8')), { ok: false, error: "the app on 'book' is not connected to the hub", unreachable: true });
+  assert.equal(fs.existsSync(file), false, 'the request is used up');
+  assert.equal(e.windows.length, windowsBefore, 'no window');
+  assert.match(logOf(e), /release build 3\.0\.9 \(darwin-arm64\) on 'book' failed: the app on 'book' is not connected/);
+  await shell.quit('quit');
+
+  // No hub running: the start that carried the request writes why and quits; it starts nothing.
+  const e2 = fakeElectron();
+  const folder2 = releaseRequestsFolder(e2.dataDir);
+  fs.mkdirSync(folder2, { recursive: true });
+  const file2 = path.join(folder2, 'two.request.json');
+  fs.writeFileSync(file2, JSON.stringify({ version: '3.0.9', sha: 'abcdef1', platform: 'darwin-arm64', machine: 'book', tar, zip: path.join(work, 'z.zip'), result: path.join(folder2, 'two.json') }));
+  const created = [];
+  const lone = createShell({ electron: e2.electron, deps: { createGateway: async () => { created.push('gateway'); } }, argv: ['--release-build', file2], platform: 'win32', assetsDir: '/a', version: '3.0.0-test', env: {}, timers: fakeTimers() });
+  lone.prepare();
+  await lone.start();
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(folder2, 'two.json'), 'utf8')), { ok: false, error: "the hub cannot build on 'book': the hub app was not running" });
+  assert.deepEqual(created, [], 'no gateway started');
+  assert.equal(e2.windows.length, 0);
+  assert.ok(e2.calls.some((c) => c[0] === 'quit'));
+});
+
+/** Waits (real time, a few seconds at most) for a file to appear. @param {string} file */
+async function waitForFile(file) {
+  for (let i = 0; i < 200 && !fs.existsSync(file); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(fs.existsSync(file), `${file} appeared`);
+}

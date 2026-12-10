@@ -922,6 +922,92 @@ export const DEVICES_UPDATES_GH_PATH = null;
  */
 export const DEVICES_UPDATES_ASSET_NAME_PATTERN = '^[A-Za-z0-9._-]+$';
 
+// ---------------------------------------------------------------- release builds through a device's app
+
+/**
+ * The device-link methods `npm run release` needs from a builder's app (src/devices/releaseHost.js): the pinned source in
+ * pieces, the build started, its progress, the zip in pieces.
+ *
+ * Why: A builder machine reached through its app (transport 'device') has no SSH to stream the commit in and the zip back, so
+ * the same work crosses the link as data only: the app decides what runs (release-build-mac.sh or release-build-win.mjs), the
+ * hub never sends a command. The hub refuses a builder whose app's hello does not offer all four (update the app there).
+ * v2: none: new in v3 (v2 built releases on GitHub Actions; v3 first over SSH)
+ * Applies to: npm run release, list_devices
+ */
+export const DEVICES_RELEASE_METHODS = Object.freeze(['release.put', 'release.build', 'release.status', 'release.read']);
+
+/**
+ * How often (ms) the hub asks a builder's app how its release build is going (release.status).
+ *
+ * Why: A build takes minutes and a device call must answer within DEVICES_REQUEST_TIMEOUT_MS, so the build runs on its own in
+ * the app and the hub asks for its new log lines; once a second shows the log about as live as SSH streamed it, at one small
+ * message a second. It is how often the hub looks, not a limit: nothing ends or retries on it.
+ * v2: none: new in v3 (an SSH build streamed its output)
+ * Applies to: npm run release
+ */
+export const DEVICES_RELEASE_STATUS_POLL_MS = 1000;
+
+/**
+ * The release build cache folder's name: on a Mac under ~/Library/Caches, on Windows under %LOCALAPPDATA% (the builder app
+ * builds there; the hub's own work folder for npm run release has the same name).
+ *
+ * Why: The SSH builds used these folders, so a builder that moves to its app keeps its node_modules and Electron between
+ * builds (npm ci only when package-lock.json changed), and the hub checks every path a build request names is inside its own.
+ * v2: none: new in v3
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: npm run release
+ */
+export const DEVICES_RELEASE_CACHE_FOLDER = 'rag-release';
+
+/**
+ * Where a builder app keeps its release build's output, under its data folder (build.log, the one before as build.log.1).
+ *
+ * Why: The build's own lines go to the hub as they come, and stay on the builder too, so a failed build can be read there;
+ * the app's desktop.log says each build's start, end or failure.
+ * v2: none: new in v3
+ * Applies to: npm run release
+ */
+export const DEVICES_RELEASE_LOGS_FOLDER = Object.freeze(['logs', 'release']);
+
+/**
+ * The folder in the hub's data folder where `npm run release` leaves a build request for the running hub (--release-build),
+ * and the hub writes the build's log and result.
+ *
+ * Why: npm run release is a separate process and the device link lives in the hub's own process, which holds the tokens. It
+ * reaches it the way npm run update does, by starting the hub's exe with a flag (a second start), never through the admin
+ * token or an HTTP route. The hub takes a request only from this folder, and only paths in it and in the release work folder.
+ * v2: none: new in v3
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: npm run release
+ */
+export const DEVICES_RELEASE_REQUESTS_FOLDER = 'release-builds';
+
+/**
+ * A release version a build request names (a regular expression's source): major.minor.patch, digits only.
+ *
+ * Why: The version goes on a build script's command line in the app, so it must be plain digits and dots.
+ * v2: none: new in v3
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: npm run release
+ */
+export const DEVICES_RELEASE_VERSION_PATTERN = '^\\d+\\.\\d+\\.\\d+$';
+
+/**
+ * A commit a build request names (a regular expression's source): 7 to 40 lowercase hex digits.
+ *
+ * Why: The commit goes on a build script's command line in the app, so it must be a plain git hash.
+ * v2: none: new in v3
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: npm run release
+ */
+export const DEVICES_RELEASE_COMMIT_PATTERN = '^[0-9a-f]{7,40}$';
+
+/**
+ * What the app answers when the hub sends a release build while one runs there; {version} is the running one.
+ * Why: One build at a time per builder (they share one cache folder); the hub's run says so instead of waiting.
+ */
+export const DEVICES_RELEASE_BUSY_TEXT = 'a release build ({version}) is still running on this machine; run npm run release again once it ends';
+
 // ------------------------------------------- settings cut on 2026-12-04
 // The user: "If everyone would have it on, or everyone would have it off, it
 // isn't a setting." Each of these was an editable rule until then.

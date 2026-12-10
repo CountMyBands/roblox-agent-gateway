@@ -45,6 +45,7 @@ import { trayStatus } from '../src/core/tray.js';
 import { redactTokens } from '../src/core/text.js';
 import { pinnedFetch } from '../src/devices/hubTls.js';
 import { hubBase } from '../src/devices/routes.js';
+import { releaseWorkFolder, serveReleaseRequest } from '../src/machines/releaseBuild.js';
 import { normalPin } from '../src/tls/hubCert.js';
 import {
   APP_DESKTOP_LOG_FILE, APP_DESKTOP_LOG_KEEP, APP_DESKTOP_LOG_MAX_MB, APP_ERROR_ACTIVITY_CHARS, APP_ERRORS_QUEUED_MAX, APP_ERRORS_TO_ACTIVITY, APP_ERRORS_TO_ACTIVITY_PER_MINUTE, APP_FIRST_RUN_SEED_CONFIG, APP_GPU, APP_ID, APP_LAUNCH_AT_LOGIN_HIDDEN, APP_LAUNCH_AT_LOGIN_PACKAGED_ONLY,
@@ -87,6 +88,17 @@ export const refusedForProtocol = (link) => DEVICES_UPDATES_CHECK_ON_PROTOCOL_RE
  * @param {string[]} argv @returns {'hold'|'drain'|'release'|null}
  */
 export const updateHoldFlag = (argv) => (argv.includes('--hold-for-update-drain') ? 'drain' : argv.includes('--hold-for-update') ? 'hold' : argv.includes('--release-update-hold') ? 'release' : null);
+/**
+ * `--release-build=<file>` or `--release-build <file>`: npm run release's build request for the running hub (a builder reached
+ * through its app; src/machines/releaseBuild.js), or null. Read past the switches Chromium adds to a second start (they come between the flag and the file).
+ * @param {string[]} argv
+ */
+export const releaseBuildFileOf = (argv) => {
+  const joined = argv.find((a) => a.startsWith('--release-build='));
+  const at = argv.indexOf('--release-build');
+  const file = joined ? joined.slice('--release-build='.length) : at >= 0 ? String(argv.slice(at + 1).find((a) => !a.startsWith('-')) ?? '') : '';
+  return file || null;
+};
 export { redactTokens }; // desktop.log and errors bound for Activity (src/core/text.js)
 /**
  * The desktop.log line for a window 'console-message' at error level, or null (APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE).
@@ -368,6 +380,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
         log(hold === 'drain' ? 'an update is waiting: new playtests are held for the new gateway; queued ones still run'
           : hold === 'hold' ? 'an update is waiting: new playtests are held for the new gateway until it goes' : 'the update stopped waiting: playtests can start again');
       } else if (flag) void quitApp(/** @type {*} */ (flag.slice(2)));
+      else if (releaseBuildFileOf(other)) void releaseBuild(String(releaseBuildFileOf(other)));
       else showWindow('a second start of the app');
     });
     app.on('activate', () => showWindow('the Dock icon'));
@@ -392,6 +405,11 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       // left on the public ports (it outlives the app, after a crash too), so a rollback to v2 finds them free.
       const flag = lifecycleFlag(argv);
       if (updateHoldFlag(argv) && !flag) { log('npm run update asked for an update hold, but the app was not running'); shutdownComplete = true; app.quit(); return; }
+      // npm run release's build request reached no running hub (it stopped in between): say so in the result, start nothing.
+      if (releaseBuildFileOf(argv) && !flag) {
+        await serveReleaseRequest({ file: String(releaseBuildFileOf(argv)), dataDir, workDir: releaseWorkFolder(env), devices: null, unavailable: 'the hub app was not running', machineConfig: () => null, log });
+        shutdownComplete = true; app.quit(); return;
+      }
       if (flag === '--stop' || flag === '--quit') {
         if (flag === '--quit' && deps.doorwayControl) await closeLeftDoorway();
         shutdownComplete = true; app.quit(); return;
@@ -451,6 +469,17 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       if (fresh && note?.route === CREATED_NETWORK_ROUTE) landingRoute = CREATED_NETWORK_ROUTE;
       return fresh;
     } catch { return false; }
+  }
+
+  /**
+   * npm run release asked the hub to build on a machine reached through its app (src/machines/releaseBuild.js): only this
+   * process holds the device link, so the build runs here; its log and result go next to the request, the outcome to
+   * desktop.log. @param {string} file
+   */
+  async function releaseBuild(file) {
+    const devices = mode === 'hub' && gw ? gw.devices : null;
+    const unavailable = mode === 'hub' ? 'the gateway is not running in the hub app' : 'this app is a device, not the hub';
+    await serveReleaseRequest({ file, dataDir, workDir: releaseWorkFolder(env), devices, unavailable, machineConfig: (/** @type {string} */ id) => gw?.backends?.get(id)?.machine ?? null, log });
   }
 
   /** @returns {Promise<{hubUrl: string, machine: string, token: string, routes?: {kind: string, url: string}[]}|null>} */

@@ -51,6 +51,11 @@
 //                               passes its rojo host: structured methods only (a file,
 //                               a port, a pid, a link, each checked here), never a
 //                               command; Rojo on 127.0.0.1 only, only real Rojo stopped
+//   release.put / release.build / release.status / release.read
+//                               a release build of the app here for the hub's npm run release
+//                               (releaseHost.js), when the app passes its release host: the
+//                               pinned source in pieces, a version and a commit, never a
+//                               command; the build runs on its own and the hub asks how it goes
 // The one thing it starts on the link: its agents' MCP calls
 // (DEVICES_AGENT_MCP_VIA_LINK). agent() passes one HTTP request from the
 // app's own agent endpoint (agentMcp.js) to the hub as {type:'agent'} and
@@ -143,6 +148,7 @@ export { hubBase };
  *   mac?: MacAccess|null,
  *   pluginsDir?: string|null,
  *   rojoHost?: import('./rojoHost.js').RojoHost|null,
+ *   releaseHost?: import('./releaseHost.js').ReleaseHost|null,
  *   version?: string,
  *   hostname?: string,
  *   platform?: string,
@@ -164,6 +170,8 @@ export { hubBase };
  *   pluginsDir: this machine's Studio plugins folder; default ROJO_PLUGIN_INSTALL_FOLDER(_MAC) (tests: a temp folder)
  *   rojoHost: Rojo projects hosted here and the picker's disk (rojoHost.js createRojoHost); null: not offered (the hub
  *   then says this app is too old to host them)
+ *   releaseHost: release builds here for the hub's npm run release (releaseHost.js createReleaseHost); null: not offered
+ *   (the hub then says to update the app)
  *   onAgentPort: the hub's gateway port (its welcome's agentPort), each time it says one: index.js moves this machine's agents' endpoint to it
  *   fetch, connect: how it reaches the hub (pairing and route probes; the link): tests and the demo map made-up addresses to loopback
  *   rojoForward: tests: how the LAN forwards reach the relay (tls.connect) and where they listen (rojoForward.js)
@@ -171,7 +179,7 @@ export { hubBase };
  *   formFactor: this machine's laptop-or-desktop probe (machines/formFactor.js localFormFactor; tests: a fake)
  */
 export function createDeviceClient({
-  secrets, studioMcp, placeHost = null, mac = null, pluginsDir = null, rojoHost = null, version = '', hostname = os.hostname(), platform = process.platform,
+  secrets, studioMcp, placeHost = null, mac = null, pluginsDir = null, rojoHost = null, releaseHost = null, version = '', hostname = os.hostname(), platform = process.platform,
   timing = {}, log = () => {}, onState = () => {}, onAgentPort = () => {}, fetch: doFetch = fetch, connect = (url, options) => new WebSocket(url, options), now = Date.now, rojoForward = {}, tlsConnect = undefined,
   formFactor = localFormFactor, tunnels: tunnelOptions = {},
 }) {
@@ -477,6 +485,8 @@ export function createDeviceClient({
     ...tunnels.methods,
     // Rojo projects hosted here and the picker's disk (rojoHost.js), as checked methods.
     ...(rojoHost ? rojoHost.methods : {}),
+    // Release builds here for the hub's npm run release (releaseHost.js): data only, the app decides what runs.
+    ...(releaseHost ? releaseHost.methods : {}),
     // The gateway's Studio plugin, written here; only the gateway's own plugin file names (checkPluginName).
     'plugin.install': (p) => {
       const bytes = takeUpload(p, 'plugin');

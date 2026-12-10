@@ -1,5 +1,5 @@
-// The decisions behind `npm run release` (scripts/release.mjs), kept apart from its git, SSH and
-// electron-builder calls so they can be tested (test/release-local.test.mjs).
+// The decisions behind `npm run release` (scripts/release.mjs), kept apart from its git, SSH, device-link and
+// electron-builder calls so they can be tested (test/release-local.test.mjs, test/release-device-link.test.mjs).
 
 /** What goes into the app (package.json build.files): a commit that changes none of these ships the same app. */
 export const SHIPPABLE_PATHS = Object.freeze(["app", "src", "dashboard", "reference", "package.json", "package-lock.json", "LICENSE"]);
@@ -94,15 +94,44 @@ export function sshFor(machine) {
 }
 
 /**
- * The Mac to build on: the machine named `wanted`, else the first machine in machines.json reached over
- * SSH whose Studio MCP command is a Mac app (or that says it is a Mac). Undefined when there is none.
+ * Whether a builder named in release-builders.json (or --win) is this PC: its machines.json line is the local one
+ * (transport kind 'local', the hub), so it builds here instead of over SSH. By the machine's line, never its name.
+ * @param {{id: string, transport?: {kind?: string}}|undefined} machine
+ */
+export const isThisPC = (machine) => machine?.transport?.kind === "local";
+
+/**
+ * Whether a builder is reached through its paired app (machines.json transport kind 'device'): it builds over the device link,
+ * through the running hub (`--release-build`, src/machines/releaseBuild.js), never over SSH.
+ * @param {{id: string, transport?: {kind?: string}}|undefined} machine
+ */
+export const isDevice = (machine) => machine?.transport?.kind === "device";
+
+/**
+ * How a platform's builder is reached, by its machines.json line (never its name): 'here' with no builder named or the hub's
+ * own line (isThisPC), 'link' for a machine reached through its app (isDevice), 'ssh' for one reached over SSH. Throws for a
+ * line that is none of these.
+ * @param {{id: string, transport?: {kind?: string}}|null|undefined} machine
+ * @returns {'here'|'link'|'ssh'}
+ */
+export function buildRoute(machine) {
+  if (!machine || isThisPC(machine)) return "here";
+  if (isDevice(machine)) return "link";
+  if (machine.transport?.kind === "ssh") return "ssh";
+  throw new Error(`machine '${machine.id}' is reached neither through its app nor over SSH (transport ${machine.transport?.kind ?? "none"}), so it cannot build`);
+}
+
+/**
+ * The Mac to build on: the machine named `wanted`, else the first machine in machines.json reached over SSH or through its
+ * app whose Studio MCP command is a Mac app or that says it is a Mac (a machine paired by code says os 'mac'). Undefined when
+ * there is none.
  * @param {{id: string, os?: string, transport?: {kind?: string, command?: string, args?: string[]}}[]} machines
  * @param {string|null} [wanted]
  */
 export function macBuilder(machines, wanted = null) {
   if (wanted) return machines.find((m) => m.id === wanted);
   const isMac = (/** @type {*} */ m) => m.os === "mac" || /\.app\/|\/Applications\//.test(String(m.transport?.args?.at(-1) ?? ""));
-  return machines.find((m) => m.transport?.kind === "ssh" && isMac(m));
+  return machines.find((m) => (m.transport?.kind === "ssh" || isDevice(m)) && isMac(m));
 }
 
 /** The file in the hub's data folder that names the machine each platform builds on: {"win32-x64": "<id>", "darwin-arm64": "<id>"}. */
@@ -110,7 +139,7 @@ export const BUILDERS_FILE = "release-builders.json";
 
 /**
  * The machine id each platform builds on: the command line's (--win/--mac) first, else release-builders.json's, else
- * null (Windows: this PC; the Mac: the first Mac reached over SSH, macBuilder). Ids only, never a name in code.
+ * null (Windows: this PC; the Mac: the first Mac reached over SSH or through its app, macBuilder). Ids only, never a name in code.
  * cli.winHere (--win-here) builds Windows on this PC for this run only, whatever release-builders.json names; the file
  * is left as it is, so the next release goes back to its builder.
  * @param {{win?: string|null, mac?: string|null, winHere?: boolean}} cli @param {*} file  release-builders.json's contents, or null
@@ -138,6 +167,12 @@ export function winZipCommand(version) {
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`not a version: ${version}`);
   return `cmd /d /c "cd /d %LOCALAPPDATA%\\rag-release\\src && node scripts\\release-build-win.mjs --cat ${version}"`;
 }
+
+/**
+ * A build log line as `npm run release` prints it: with the platform's prefix ("[mac]", "[win]"), unless the build script
+ * already gave it one. @param {string} prefix @param {string} line
+ */
+export const prefixLine = (prefix, line) => (line.startsWith(`${prefix} `) || line === prefix ? line : `${prefix} ${line}`);
 
 /**
  * The line `npm run release` prints when it is done, for the deploy and its log.
