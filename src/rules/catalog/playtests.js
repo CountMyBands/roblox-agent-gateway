@@ -53,13 +53,8 @@ export default [
   // 2026-12-04 (the user, Q2 B).
 
   // ---------------------------------------------------------------- the playtest queue
-  defineRule({
-    id: 'playtests.queue.idleTurnMinutes', title: 'End an unused Play turn after', group,
-    type: t.duration('min', { min: 0 }), default: 0, level: 'advanced',
-    why: "An agent's Play turn whose Studio gets no call from any agent for this long ends, so an update waiting for running playtests (and the next agent in line) stops waiting on a Play the agent forgot to stop. Play itself keeps running until someone stops it; the next agent's turn starts once the Studio is back in Edit. run_playtest's turns end with their run instead. 0 never ends one this way, and such a turn lasts until Play stops, its Studio closes, its machine goes down or its agent's session ends.",
-    learnedFrom: { date: '2026-12-09', ref: "21:00Z deploy: an agent's Play turn on a test copy, its last call at 19:07Z, held the update's drain for two hours while the agent worked elsewhere and its machine stayed up" },
-    appliesTo: queue, v2: 'new in v3',
-  }),
+  // An unused Play turn ends after testCopies.idleCloseMinutes, the one idle time for copies and turns
+  // (the user 2026-12-10: "B, share the setting"; playtests.queue.idleTurnMinutes is gone, rules schema 9).
 
   // ---------------------------------------------------------------- run_playtest's release checks
   defineRule({

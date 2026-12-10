@@ -15,7 +15,7 @@ import { constant } from '../constants/index.js';
 import { writeFileAtomic } from '../core/files.js';
 import { createLineLog } from '../core/lineLog.js';
 
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 /**
  * @typedef {import('./registry.js').Values} Values
@@ -55,9 +55,21 @@ export class RuleLocked extends Error {
 /** The oldest schema this app migrates; an older rules.json starts fresh (backed up first). */
 export const OLDEST_MIGRATED_SCHEMA = 8;
 
-/** Ordered migrations: index n upgrades schemaVersion OLDEST_MIGRATED_SCHEMA + n by one. None yet. */
+/** Every stored value of one rule removed, at every scope. @param {any} f @param {string} id */
+function dropRule(f, id) {
+  const values = structuredClone(f.values ?? {});
+  if (values.global) delete values.global[id];
+  for (const map of [values.machines, values.places]) for (const own of Object.values(map ?? {})) delete own[id];
+  return { ...f, values };
+}
+
+/** Ordered migrations: index n upgrades schemaVersion OLDEST_MIGRATED_SCHEMA + n by one. */
 /** @type {((f: any) => any)[]} */
-const MIGRATIONS = [];
+const MIGRATIONS = [
+  // 8 -> 9: playtests.queue.idleTurnMinutes is gone; an unused Play turn ends after testCopies.idleCloseMinutes
+  // (the user 2026-12-10). Its old value is dropped, not carried over: no alias.
+  (f) => ({ ...dropRule(f, 'playtests.queue.idleTurnMinutes'), schemaVersion: 9 }),
+];
 
 export class RuleStore {
   /** rules-history.jsonl's writer @type {ReturnType<typeof createLineLog>} */

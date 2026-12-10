@@ -49,7 +49,7 @@ export const PAGES = {
       // Agents starting Play and recording video are the start_stop_play and video_capture switches under Tools
       // (their own settings were retired 2026-12-04, the user: "remove settings that are already other settings").
       // Which machine fills first (the user 2026-12-07: "like i can pick where playtests go?"): orderRows.
-      { title: 'Playtests', rows: ['playtests.order', 'testCopies.saveSyncHolder', 'testCopies.idleCloseMinutes', 'playtests.queue.idleTurnMinutes'] },
+      { title: 'Playtests', rows: ['playtests.order', 'testCopies.saveSyncHolder', 'testCopies.idleCloseMinutes'] },
       { title: 'Tools', rows: ['@tools'] },
       { title: 'Studio timings', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs', 'studio.launch.relaunchCooldownMinutes'] },
       { title: 'Studio windows', rows: ['studio.launch.closeStartPage'] },
@@ -181,8 +181,7 @@ const LINE = {
   'app.notify.signIn': 'Studio on a machine signed out.',
   'app.notify.updating': 'The app restarts to install.',
   'capture.focusGuard': 'Hands the front window back to you.',
-  'testCopies.idleCloseMinutes': 'A copy no agent has used this long closes. 0 never.',
-  'playtests.queue.idleTurnMinutes': 'A Play turn no agent has used this long ends. Play keeps running. 0 never.',
+  'testCopies.idleCloseMinutes': 'Copies close and Play turns end when no agent uses them this long. 0 never.',
   'playtests.scripted.keepWarmMinutes': 'The next run of the same game reuses it. 0 closes it at once.',
   'uploads.approvalExpiryHours': 'An upload nobody decides on is dropped after this.',
   'uploads.monetization.createOnSale': 'Off: they start off sale.',

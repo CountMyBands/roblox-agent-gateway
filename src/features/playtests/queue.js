@@ -16,8 +16,8 @@
 // A turn in Play also ends when nothing could ever end it through Edit: its
 // machine is down (PLAYTESTS_MACHINE_DOWN_ENDS_TURN), the run_playtest run or
 // the agent's MCP session that took it has ended (PLAYTESTS_RUN_END_ENDS_TURN,
-// PLAYTESTS_SESSION_END_ENDS_TURN), or, when set, no agent has called into its
-// Studio for playtests.queue.idleTurnMinutes. Every held turn holds an update's
+// PLAYTESTS_SESSION_END_ENDS_TURN), or no agent has called into its Studio for
+// testCopies.idleCloseMinutes (0: never). Every held turn holds an update's
 // drain, so each such end is a Decision saying why. Play is left running; the
 // next turn starts only once the Studio is back in Edit.
 //
@@ -279,7 +279,8 @@ export function createPlaytestQueue({ rules, activity, studio, clock = realClock
           queue.lastState = state;
           if (!state) await endIfClosed(fullId, queue);
           if (queue.holder !== holder || holder.starting) continue;
-          const idleMs = Number(rules.get('playtests.queue.idleTurnMinutes')) * MINUTE_MS;
+          // The one idle time for copies and turns, its machine's value (the user 2026-12-10).
+          const idleMs = Number(rules.get('testCopies.idleCloseMinutes', { machine: fullId.slice(0, fullId.indexOf(':')) })) * MINUTE_MS;
           const unused = clock.now() - holder.usedAt;
           if (holder.state === 'granted' && isPlaySettled(state)) {
             // Play came up without a start_stop_play we saw finish; the turn is in use either way.
@@ -290,7 +291,7 @@ export function createPlaytestQueue({ rules, activity, studio, clock = realClock
             end(holder, 'the playtest ended (Studio is back in Edit mode)');
           } else if (holder.state === 'playing' && holder.owner?.kind !== 'run' && idleMs > 0 && unused >= idleMs && !studio.callRunning?.(fullId)) {
             // run_playtest's turns end with their run (PLAYTESTS_RUN_END_ENDS_TURN): its own calls never touch.
-            end(holder, `no agent called into its Studio for ${Math.round(unused / MINUTE_MS)} min (Play is still running there)`, { decision: { rule: 'playtests.queue.idleTurnMinutes', detail: { minutes: Math.round(unused / MINUTE_MS) } } });
+            end(holder, `no agent called into its Studio for ${Math.round(unused / MINUTE_MS)} min (Play is still running there)`, { decision: { rule: 'testCopies.idleCloseMinutes', detail: { minutes: Math.round(unused / MINUTE_MS) } } });
           }
         }
         if (!queue.holder && queue.waiting.length) await pump(fullId);
@@ -320,7 +321,7 @@ export function createPlaytestQueue({ rules, activity, studio, clock = realClock
     return mine.length;
   }
 
-  /** An agent's call named a Studio: the turn held there is in use (playtests.queue.idleTurnMinutes). @param {string} fullId */
+  /** An agent's call named a Studio: the turn held there is in use (testCopies.idleCloseMinutes). @param {string} fullId */
   function touch(fullId) {
     const holder = queues.get(fullId)?.holder;
     if (holder) holder.usedAt = clock.now();

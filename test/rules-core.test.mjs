@@ -90,6 +90,25 @@ test('a rules.json older than the oldest migrated schema starts fresh: backed up
   }
 });
 
+test('schema 8 -> 9: playtests.queue.idleTurnMinutes values are dropped at every scope (no alias: testCopies.idleCloseMinutes keeps its own), backed up and recorded (the user, 2026-12-10)', () => {
+  const dir = tmp();
+  const old = { schemaVersion: 8, migrations: [], values: {
+    global: { 'playtests.queue.idleTurnMinutes': 30, 'testCopies.idleCloseMinutes': 15 },
+    machines: { mac: { 'playtests.queue.idleTurnMinutes': 5, 'testCopies.idleCloseMinutes': 20 } },
+  } };
+  fs.writeFileSync(path.join(dir, 'rules.json'), JSON.stringify(old));
+  const s = new RuleStore(dir, createRegistry());
+  assert.equal(s.registry.get('testCopies.idleCloseMinutes'), 15);
+  assert.equal(s.registry.get('testCopies.idleCloseMinutes', { machine: 'mac' }), 20);
+  assert.throws(() => s.registry.get('playtests.queue.idleTurnMinutes'), /unknown rule/);
+  const file = JSON.parse(fs.readFileSync(path.join(dir, 'rules.json'), 'utf8'));
+  assert.equal(file.schemaVersion, SCHEMA_VERSION);
+  assert.deepEqual(file.values, { global: { 'testCopies.idleCloseMinutes': 15 }, machines: { mac: { 'testCopies.idleCloseMinutes': 20 } } });
+  const backup = path.join(dir, 'rules.json.v8.bak');
+  assert.deepEqual(JSON.parse(fs.readFileSync(backup, 'utf8')), old);
+  assert.deepEqual(file.migrations.map((m) => [m.from, m.to, m.backup]), [[8, 9, backup]]);
+});
+
 test('a rules.json at the current schema loads as it is: no backup, no record', () => {
   const dir = tmp();
   fs.writeFileSync(path.join(dir, 'rules.json'), JSON.stringify({ schemaVersion: SCHEMA_VERSION, migrations: [], values: { global: { 'studio.launch.gapMs': 1000 } } }));

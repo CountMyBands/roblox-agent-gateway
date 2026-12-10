@@ -559,7 +559,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       // STUDIO_USER_RESTART_CLEARS_ON_LIST: a user restart is done once the list shows its window again.
       noteListed: (machine, list) => { S.noteListed(machine, list); L.userActions.listed(machine, list); },
       decorateResult: playtests.playtests.decorateResult,
-      // An agent's call naming a Studio also keeps the Play turn held there in use (playtests.queue.idleTurnMinutes).
+      // An agent's call naming a Studio also keeps the Play turn held there in use (testCopies.idleCloseMinutes).
       touch: (id, tool, args) => { playtests.playtests.touch(id); testCopies.copies.touch(id, tool, args); },
       saveImages: images.save,
       recordings: images.recordings,
