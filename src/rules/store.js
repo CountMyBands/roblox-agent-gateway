@@ -16,7 +16,7 @@ import { ROJO_LINKS_RENAMED } from '../constants/rojo.js';
 import { writeFileAtomic } from '../core/files.js';
 import { createLineLog } from '../core/lineLog.js';
 
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 
 /**
  * @typedef {import('./registry.js').Values} Values
@@ -72,10 +72,21 @@ function renameRojoLinks(f) {
   return { ...f, values: { ...values, ...(global ? { global } : {}), ...(values.machines ? { machines: each(values.machines) } : {}), ...(values.places ? { places: each(values.places) } : {}) } };
 }
 
+/** Every stored value of one rule removed, at every scope. @param {any} f @param {string} id */
+function dropRule(f, id) {
+  const values = structuredClone(f.values ?? {});
+  if (values.global) delete values.global[id];
+  for (const map of [values.machines, values.places]) for (const own of Object.values(map ?? {})) delete own[id];
+  return { ...f, values };
+}
+
 /** Ordered migrations: index n upgrades schemaVersion OLDEST_MIGRATED_SCHEMA + n by one. */
 /** @type {((f: any) => any)[]} */
 const MIGRATIONS = [
-  // 8 → 9: rojo.links.allowed's 'sshTunnel' is 'appTunnel' (every machine is reached through its app: MACHINES_APP_LINK_ONLY).
+  // 8 -> 9: playtests.queue.idleTurnMinutes is gone; an unused Play turn ends after testCopies.idleCloseMinutes
+  // (the user 2026-12-10). Its old value is dropped, not carried over: no alias.
+  (f) => ({ ...dropRule(f, 'playtests.queue.idleTurnMinutes'), schemaVersion: 9 }),
+  // 9 → 10: rojo.links.allowed's 'sshTunnel' is 'appTunnel' (every machine is reached through its app: MACHINES_APP_LINK_ONLY).
   renameRojoLinks,
 ];
 

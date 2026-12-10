@@ -36,6 +36,10 @@ test('a client is shown by its title, its known display name, or the name it sen
 test('Clients: open, calls in flight, close, and silence drops a session', () => {
   let now = Date.parse('2026-12-04T10:00:00Z');
   const c = new Clients({ now: () => now });
+  // PLAYTESTS_SESSION_END_ENDS_TURN listens: each session that ends, by DELETE or silence, is told once.
+  const endedIds = [];
+  c.onEnded((id) => endedIds.push(id));
+  c.onEnded(() => { throw new Error('a listener that fails'); });
   c.open('s1', { name: 'claude-code', version: '2.0' });
   assert.deepEqual(c.list().map((x) => [x.name, x.version, x.lastCallAt]), [['Claude Code', '2.0', null]]);
   now += 1000;
@@ -59,6 +63,7 @@ test('Clients: open, calls in flight, close, and silence drops a session', () =>
   assert.equal(c.close('s2'), false);
   assert.equal(c.close(undefined), false);
   assert.deepEqual(c.list(), []);
+  assert.deepEqual(endedIds, ['s1', 's2']);
 });
 
 test('the router lists a call as in flight while it runs and names its client in Activity', async () => {

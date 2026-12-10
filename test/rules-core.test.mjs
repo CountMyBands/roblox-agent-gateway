@@ -90,6 +90,25 @@ test('a rules.json older than the oldest migrated schema starts fresh: backed up
   }
 });
 
+test('schema 8 -> 9: playtests.queue.idleTurnMinutes values are dropped at every scope (no alias: testCopies.idleCloseMinutes keeps its own), backed up and recorded (the user, 2026-12-10)', () => {
+  const dir = tmp();
+  const old = { schemaVersion: 8, migrations: [], values: {
+    global: { 'playtests.queue.idleTurnMinutes': 30, 'testCopies.idleCloseMinutes': 15 },
+    machines: { mac: { 'playtests.queue.idleTurnMinutes': 5, 'testCopies.idleCloseMinutes': 20 } },
+  } };
+  fs.writeFileSync(path.join(dir, 'rules.json'), JSON.stringify(old));
+  const s = new RuleStore(dir, createRegistry());
+  assert.equal(s.registry.get('testCopies.idleCloseMinutes'), 15);
+  assert.equal(s.registry.get('testCopies.idleCloseMinutes', { machine: 'mac' }), 20);
+  assert.throws(() => s.registry.get('playtests.queue.idleTurnMinutes'), /unknown rule/);
+  const file = JSON.parse(fs.readFileSync(path.join(dir, 'rules.json'), 'utf8'));
+  assert.equal(file.schemaVersion, SCHEMA_VERSION);
+  assert.deepEqual(file.values, { global: { 'testCopies.idleCloseMinutes': 15 }, machines: { mac: { 'testCopies.idleCloseMinutes': 20 } } });
+  const backup = path.join(dir, 'rules.json.v8.bak');
+  assert.deepEqual(JSON.parse(fs.readFileSync(backup, 'utf8')), old);
+  assert.deepEqual(file.migrations.map((m) => [m.from, m.to, m.backup]), [[8, 9, backup], [9, 10, backup]], 'a schema 8 file takes every later step in one load, one backup');
+});
+
 test('a rules.json at the current schema loads as it is: no backup, no record', () => {
   const dir = tmp();
   fs.writeFileSync(path.join(dir, 'rules.json'), JSON.stringify({ schemaVersion: SCHEMA_VERSION, migrations: [], values: { global: { 'studio.launch.gapMs': 1000 } } }));
@@ -99,10 +118,13 @@ test('a rules.json at the current schema loads as it is: no backup, no record', 
   assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith('.bak')), []);
 });
 
-test("8 → 9: rojo.links.allowed's 'sshTunnel' is saved as 'appTunnel', each link once, backed up first (MACHINES_APP_LINK_ONLY)", async () => {
+test("9 → 10: rojo.links.allowed's 'sshTunnel' is saved as 'appTunnel', each link once, backed up first as its own rules.json.v9.bak; the 8 → 9 backup is left alone (MACHINES_APP_LINK_ONLY)", async () => {
   const { createRegistry } = await import('../src/rules/catalog/index.js');
   const dir = tmp();
-  const raw = JSON.stringify({ schemaVersion: 8, migrations: [], values: {
+  const earlier = path.join(dir, 'rules.json.v8.bak');
+  fs.writeFileSync(earlier, '{"schemaVersion":8}');
+  const done89 = { from: 8, to: 9, at: '2026-12-10T06:00:00.000Z', backup: earlier };
+  const raw = JSON.stringify({ schemaVersion: 9, migrations: [done89], values: {
     global: { 'rojo.links.allowed': ['thisPC', 'sshTunnel', 'appTunnel', 'tailscale'], 'studio.launch.gapMs': 1000 },
     machines: { pc: { 'studio.launch.gapMs': 2000 } },
   } });
@@ -110,11 +132,12 @@ test("8 → 9: rojo.links.allowed's 'sshTunnel' is saved as 'appTunnel', each li
   const s = new RuleStore(dir, createRegistry(), { log: () => assert.fail('a migration is no fresh start') });
   assert.deepEqual(s.registry.get('rojo.links.allowed'), ['thisPC', 'appTunnel', 'tailscale'], 'each link once');
   assert.equal(s.registry.get('studio.launch.gapMs', { machine: 'pc' }), 2000, 'everything else carried as it was');
-  const backup = path.join(dir, 'rules.json.v8.bak');
+  const backup = path.join(dir, 'rules.json.v9.bak');
   assert.equal(fs.readFileSync(backup, 'utf8'), raw);
+  assert.equal(fs.readFileSync(earlier, 'utf8'), '{"schemaVersion":8}', 'the 8 → 9 backup is not overwritten');
   const file = JSON.parse(fs.readFileSync(path.join(dir, 'rules.json'), 'utf8'));
   assert.equal(file.schemaVersion, SCHEMA_VERSION);
-  assert.deepEqual(file.migrations.map((m) => [m.from, m.to, m.backup]), [[8, 9, backup]]);
+  assert.deepEqual(file.migrations.map((m) => [m.from, m.to, m.backup]), [[8, 9, earlier], [9, 10, backup]]);
   assert.ok(!JSON.stringify(file.values).includes('sshTunnel'));
 });
 

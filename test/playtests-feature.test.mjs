@@ -353,6 +353,98 @@ test('a Studio that leaves the list ends its playtest turn', async (t) => {
   assert.match(after.note, /Nothing to release: 'mac:a' is no longer open/);
 });
 
+test('PLAYTESTS_MACHINE_DOWN_ENDS_TURN: a turn in Play ends when its machine goes down, with a Decision saying why; nobody is granted over the running Play', async (t) => {
+  const mac = fakeBackend('mac', [{ id: 'a', name: 'A' }]);
+  const s = setup([mac]);
+  t.after(s.stop);
+  const first = await s.json('wait_for_playtest', { target_studio_id: 'mac:a', label: 'gun clips', wait_seconds: 0 });
+  await s.call('start_stop_play', { target_studio_id: 'mac:a', is_start: true });
+  const second = await s.json('wait_for_playtest', { target_studio_id: 'mac:a', label: 'next agent', wait_seconds: 0 });
+  assert.equal(second.status, 'waiting');
+  await s.feature.playtests.queue.sweep();
+  assert.equal(s.feature.playtests.holderOf('mac:a').ticket, first.ticket, 'a connected machine keeps the turn');
+  mac.state = 'down';
+  await s.feature.playtests.queue.sweep();
+  assert.equal(s.feature.playtests.holderOf('mac:a'), null);
+  const [d] = s.decisions('playtests.PLAYTESTS_MACHINE_DOWN_ENDS_TURN');
+  assert.equal(d.action, 'close');
+  assert.match(d.summary, /\(gun clips\) on mac:a ended: its machine 'mac' \(mac label\) is down, so nothing can stop or read Play there/);
+  // Back up and still in Play: the next agent waits for Edit, as it would behind any Play.
+  mac.state = 'connected';
+  await s.feature.playtests.queue.sweep();
+  assert.equal(s.feature.playtests.holderOf('mac:a'), null, 'not granted while the Studio is in Play');
+  mac.studios[0].mode = 'Edit';
+  await s.feature.playtests.queue.sweep();
+  assert.equal(s.feature.playtests.holderOf('mac:a').ticket, second.ticket);
+});
+
+test("PLAYTESTS_SESSION_END_ENDS_TURN / PLAYTESTS_RUN_END_ENDS_TURN: the turns a session or a run took end when it does, and no one else's", async (t) => {
+  const mac = fakeBackend('mac', [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }]);
+  const s = setup([mac]);
+  t.after(s.stop);
+  const wait = async (args, callCtx) => JSON.parse(textOf(await s.tool('wait_for_playtest').handler(args, callCtx)));
+  const mine = await wait({ target_studio_id: 'mac:a', label: 'agent one', wait_seconds: 0 }, { session: 's1' });
+  const run = await wait({ target_studio_id: 'mac:b', label: 'Game release check', wait_seconds: 0 }, { session: 's2', turnOwner: { kind: 'run', id: 'run_1' } });
+  assert.equal(mine.status, 'granted');
+  assert.equal(run.status, 'granted');
+  await s.call('start_stop_play', { target_studio_id: 'mac:a', is_start: true });
+  assert.equal(s.feature.playtests.endTurnsOf('session', 's2'), 0, 'the run owns its turn, not the session that started the run');
+  assert.equal(s.feature.playtests.endTurnsOf('session', 's1'), 1);
+  assert.equal(s.feature.playtests.holderOf('mac:a'), null);
+  assert.match(s.decisions('playtests.PLAYTESTS_SESSION_END_ENDS_TURN')[0].summary, /\(agent one\) on mac:a ended: its agent's MCP session ended \(Play is still running there\)/);
+  assert.equal(s.feature.playtests.holderOf('mac:b').label, 'Game release check');
+  assert.equal(s.feature.playtests.endTurnsOf('run', 'run_1'), 1);
+  assert.equal(s.feature.playtests.holderOf('mac:b'), null);
+  const [d] = s.decisions('playtests.PLAYTESTS_RUN_END_ENDS_TURN');
+  assert.match(d.summary, /its run_playtest run run_1 ended while still holding it/);
+  assert.equal(d.detail.takenBy, 'run_1');
+});
+
+test('testCopies.idleCloseMinutes ends an unused Play turn too (the user 2026-12-10: one idle time): 10 min by default, the machine\'s own value where set, 0 never; run_playtest turns end with their run', async (t) => {
+  let now = Date.parse('2026-12-09T19:03:00Z');
+  const mac = fakeBackend('mac', [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }]);
+  const d = setup([mac], { now: () => now });
+  t.after(d.stop);
+  const wait = async (args, callCtx) => JSON.parse(textOf(await d.tool('wait_for_playtest').handler(args, callCtx)));
+  await wait({ target_studio_id: 'mac:a', label: 'gun clips', wait_seconds: 0 }, { session: 's1' });
+  await wait({ target_studio_id: 'mac:b', label: 'Game release check', wait_seconds: 0 }, { turnOwner: { kind: 'run', id: 'run_1' } });
+  await d.call('start_stop_play', { target_studio_id: 'mac:a', is_start: true });
+  await d.call('start_stop_play', { target_studio_id: 'mac:b', is_start: true });
+  now += 5 * 60 * 1000;
+  d.feature.playtests.touch('mac:a');
+  now += 9 * 60 * 1000;
+  await d.feature.playtests.queue.sweep();
+  assert.equal(d.feature.playtests.holderOf('mac:a').state, 'playing', 'a call 9 min ago keeps it');
+  now += 60 * 1000;
+  await d.feature.playtests.queue.sweep();
+  assert.equal(d.feature.playtests.holderOf('mac:a'), null);
+  const [ended] = d.decisions('testCopies.idleCloseMinutes');
+  assert.match(ended.summary, /\(gun clips\) on mac:a ended: no agent called into its Studio for 10 min \(Play is still running there\)/);
+  assert.equal(ended.detail.minutes, 10);
+  assert.equal(d.feature.playtests.holderOf('mac:b').state, 'playing', "run_playtest's turn ends with its run instead");
+  d.stop();
+
+  // The machine's own value wins; 0 on another machine never ends one.
+  now = Date.parse('2026-12-09T19:03:00Z');
+  const mac2 = fakeBackend('mac', [{ id: 'a', name: 'A' }]);
+  const pc = fakeBackend('pc', [{ id: 'a', name: 'A' }]);
+  const s = setup([mac2, pc], { now: () => now, values: { machines: { mac: { 'testCopies.idleCloseMinutes': 30 }, pc: { 'testCopies.idleCloseMinutes': 0 } } } });
+  t.after(s.stop);
+  for (const id of ['mac:a', 'pc:a']) {
+    await s.json('wait_for_playtest', { target_studio_id: id, label: 'clips', wait_seconds: 0 });
+    await s.call('start_stop_play', { target_studio_id: id, is_start: true });
+  }
+  now += 29 * 60 * 1000;
+  await s.feature.playtests.queue.sweep();
+  assert.equal(s.feature.playtests.holderOf('mac:a').state, 'playing', '30 min on the mac');
+  now += 60 * 1000;
+  await s.feature.playtests.queue.sweep();
+  assert.equal(s.feature.playtests.holderOf('mac:a'), null);
+  now += 2 * 60 * 60 * 1000;
+  await s.feature.playtests.queue.sweep();
+  assert.equal(s.feature.playtests.holderOf('pc:a').state, 'playing', '0: held until Play stops');
+});
+
 test("PLAYTESTS_ONLY_GATEWAY_WINDOWS: no turn, no Play and no automatic pick in the user's own Studio or a Start Page window", async (t) => {
   const mac = fakeBackend('mac', [{ id: 'mine', name: 'Guns', place: place(1, 'Guns') }, { id: 'copy', name: 'Guns copy', place: place(1, 'Guns') }]);
   const s = setup([mac], { values: { machines: { mac: { 'playtests.allowed': true } } }, hooks: { openedAs: (id) => (id === 'mac:copy' ? { launched: true } : null) } });

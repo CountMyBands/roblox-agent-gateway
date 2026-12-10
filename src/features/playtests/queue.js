@@ -13,6 +13,14 @@
 // dropped (PLAYTESTS_QUEUE_WAITING_TTL_MS), and a turn that is never started
 // expires (PLAYTESTS_QUEUE_GRANT_TTL_MS).
 //
+// A turn in Play also ends when nothing could ever end it through Edit: its
+// machine is down (PLAYTESTS_MACHINE_DOWN_ENDS_TURN), the run_playtest run or
+// the agent's MCP session that took it has ended (PLAYTESTS_RUN_END_ENDS_TURN,
+// PLAYTESTS_SESSION_END_ENDS_TURN), or no agent has called into its Studio for
+// testCopies.idleCloseMinutes (0: never). Every held turn holds an update's
+// drain, so each such end is a Decision saying why. Play is left running; the
+// next turn starts only once the Studio is back in Edit.
+//
 // A Studio whose Play is off for agents (start_stop_play turned off, tools.disabled) has no queue:
 // wait_for_playtest refuses at once, and tickets already queued there are
 // ended and told on their next poll.
@@ -31,7 +39,7 @@ import {
   PLAYTESTS_QUEUE_PLAYING_NEXT_TEXT, PLAYTESTS_QUEUE_POLL_MS, PLAYTESTS_QUEUE_STOP_TEXT, PLAYTESTS_QUEUE_TOO_MANY_MOVES_TEXT,
   PLAYTESTS_QUEUE_UNREADABLE_NOTE_TEXT, PLAYTESTS_QUEUE_WAITING_NEXT_TEXT, PLAYTESTS_QUEUE_WAITING_PICKED_NEXT_TEXT, PLAYTESTS_QUEUE_WAITING_TTL_MS,
   PLAYTESTS_QUEUE_WAIT_MS, PLAYTESTS_QUEUE_WAIT_SECONDS_DESCRIPTION_TEXT, PLAYTESTS_SETTLED_DATAMODELS, PLAYTESTS_STUDIO_GONE_ENDS_TURN,
-  PLAYTESTS_TOOLS_CHANGE_REFUSES_QUEUED,
+  PLAYTESTS_TOOLS_CHANGE_REFUSES_QUEUED, PLAYTESTS_MACHINE_DOWN_ENDS_TURN, PLAYTESTS_RUN_END_ENDS_TURN, PLAYTESTS_SESSION_END_ENDS_TURN,
 } from '../../constants/playtests.js';
 
 /**
@@ -51,6 +59,10 @@ import {
  * @property {(fullId: string) => ({refusal: *, decision: DecisionInit}|null)} [windowRefusal]  PLAYTESTS_ONLY_GATEWAY_WINDOWS: a Start Page or user's own window
  * @property {() => Promise<Candidate[]>} playtestCandidates
  * @property {(fullId: string) => Promise<boolean>} studioClosed
+ * @property {(fullId: string) => string|null} [machineDown]  why the Studio's machine cannot be reached now ("'X' is down"), or null while it is connected
+ * @property {(fullId: string) => boolean} [callRunning]  a call is running in the Studio now
+ *
+ * @typedef {{kind: 'run'|'session', id: string}} TurnOwner  who took a ticket: a run_playtest run or an agent's MCP session
  *
  * @typedef {object} Pick
  * @property {number|null} placeId
@@ -71,6 +83,8 @@ import {
  * @property {number} polling
  * @property {boolean} starting
  * @property {Pick} [pick]
+ * @property {TurnOwner|null} owner
+ * @property {number} usedAt  its agent's last call naming its Studio (touch), or its last poll
  *
  * @typedef {{holder: Ticket|null, waiting: Ticket[], lastState: StudioState|null, pumping: Promise<void>|null}} Queue
  * @typedef {{reason: string, refusal: PlayRefusal|null, closed: boolean, studio: string, label: string, pick: Pick|null}} Ended
@@ -78,6 +92,7 @@ import {
 
 const seconds = (/** @type {number} */ ms) => Math.max(0, Math.round(ms / 1000));
 const TICKET_BYTES = 6; // not-a-rule: ticket id length in random bytes
+const MINUTE_MS = 60 * 1000; // not-a-rule: unit conversion
 /** @param {StudioState|null|undefined} state */
 export const isEditSettled = (state) => state?.mode === 'Edit' && PLAYTESTS_SETTLED_DATAMODELS.Edit.every((dm) => state.available.includes(dm));
 /** @param {StudioState|null|undefined} state */
@@ -142,7 +157,7 @@ export function createPlaytestQueue({ rules, activity, studio, clock = realClock
     ended.set(ticket.id, { reason, refusal, closed, studio: ticket.studio, label: ticket.label, pick: ticket.pick || null });
     if (ended.size > PLAYTESTS_QUEUE_ENDED_MEMORY) ended.delete(/** @type {string} */ (ended.keys().next().value));
     const summary = `Playtest ${named(ticket)} on ${ticket.studio} ended: ${reason}`;
-    if (decision) decide({ action: 'close', ...decision, machine: machineOf(ticket.studio), studio: ticket.studio, summary, agentText: summary, detail: { ticket: ticket.id, label: ticket.label || null, reason } });
+    if (decision) decide({ action: 'close', ...decision, machine: machineOf(ticket.studio), studio: ticket.studio, summary, agentText: summary, detail: { ...(decision.detail ?? {}), ticket: ticket.id, label: ticket.label || null, reason, ...(ticket.owner ? { takenBy: ticket.owner.kind === 'run' ? ticket.owner.id : 'an agent session' } : {}) } });
     else activity.event({ type: 'playtest', machine: machineOf(ticket.studio), studio: ticket.studio, message: `${named(ticket)} ended: ${reason}` });
     wakeAll();
   }
@@ -152,6 +167,7 @@ export function createPlaytestQueue({ rules, activity, studio, clock = realClock
     queue.holder = ticket;
     ticket.state = 'granted';
     ticket.grantedAt = clock.now();
+    ticket.usedAt = ticket.grantedAt;
     activity.event({ type: 'playtest', machine: machineOf(ticket.studio), studio: ticket.studio, message: `granted to ${named(ticket)}; ${queue.waiting.length} still waiting` });
     wakeAll();
   }
@@ -233,6 +249,7 @@ export function createPlaytestQueue({ rules, activity, studio, clock = realClock
   function startPlaying(ticket) {
     ticket.state = 'playing';
     ticket.playingAt = clock.now();
+    ticket.usedAt = ticket.playingAt;
   }
 
   // The watcher: expiries, turns that started or ended out of our sight, and
@@ -252,10 +269,19 @@ export function createPlaytestQueue({ rules, activity, studio, clock = realClock
         refuseIfPlayDisabled(fullId);
         const holder = queue.holder;
         if (holder && !holder.starting) {
+          // No Play there can be stopped or read: the turn could never see Edit come back.
+          const down = PLAYTESTS_MACHINE_DOWN_ENDS_TURN ? studio.machineDown?.(fullId) ?? null : null;
+          if (down) {
+            end(holder, `${down}, so nothing can stop or read Play there`, { decision: { constant: 'playtests.PLAYTESTS_MACHINE_DOWN_ENDS_TURN' } });
+            continue;
+          }
           const state = await studio.studioState(fullId).catch(() => null);
           queue.lastState = state;
           if (!state) await endIfClosed(fullId, queue);
           if (queue.holder !== holder || holder.starting) continue;
+          // The one idle time for copies and turns, its machine's value (the user 2026-12-10).
+          const idleMs = Number(rules.get('testCopies.idleCloseMinutes', { machine: fullId.slice(0, fullId.indexOf(':')) })) * MINUTE_MS;
+          const unused = clock.now() - holder.usedAt;
           if (holder.state === 'granted' && isPlaySettled(state)) {
             // Play came up without a start_stop_play we saw finish; the turn is in use either way.
             startPlaying(holder);
@@ -263,6 +289,9 @@ export function createPlaytestQueue({ rules, activity, studio, clock = realClock
             end(holder, `turn expired: play was not started within ${seconds(PLAYTESTS_QUEUE_GRANT_TTL_MS)}s`, { decision: { constant: 'playtests.PLAYTESTS_QUEUE_GRANT_TTL_MS', action: 'skip' } });
           } else if (holder.state === 'playing' && isEditSettled(state)) {
             end(holder, 'the playtest ended (Studio is back in Edit mode)');
+          } else if (holder.state === 'playing' && holder.owner?.kind !== 'run' && idleMs > 0 && unused >= idleMs && !studio.callRunning?.(fullId)) {
+            // run_playtest's turns end with their run (PLAYTESTS_RUN_END_ENDS_TURN): its own calls never touch.
+            end(holder, `no agent called into its Studio for ${Math.round(unused / MINUTE_MS)} min (Play is still running there)`, { decision: { rule: 'testCopies.idleCloseMinutes', detail: { minutes: Math.round(unused / MINUTE_MS) } } });
           }
         }
         if (!queue.holder && queue.waiting.length) await pump(fullId);
@@ -273,11 +302,36 @@ export function createPlaytestQueue({ rules, activity, studio, clock = realClock
     }
   }
 
-  /** @param {string} fullId @param {string} label */
-  function enqueue(fullId, label) {
+  /**
+   * The run or MCP session that took these turns has ended: none of its turns can be stopped or released by it now.
+   * @param {TurnOwner['kind']} kind @param {string} id
+   * @returns {number} how many tickets ended
+   */
+  function endTurnsOf(kind, id) {
+    const enabled = kind === 'run' ? PLAYTESTS_RUN_END_ENDS_TURN : PLAYTESTS_SESSION_END_ENDS_TURN;
+    if (!enabled || !id) return 0;
+    const mine = [...tickets.values()].filter((ticket) => ticket.owner?.kind === kind && ticket.owner.id === id);
+    for (const ticket of mine) {
+      const reason = kind === 'run'
+        ? `its run_playtest run ${id} ended while still holding it${ticket.state === 'playing' ? ' (Play was not stopped there)' : ''}`
+        : `its agent's MCP session ended${ticket.state === 'playing' ? ' (Play is still running there)' : ''}`;
+      end(ticket, reason, { decision: { constant: kind === 'run' ? 'playtests.PLAYTESTS_RUN_END_ENDS_TURN' : 'playtests.PLAYTESTS_SESSION_END_ENDS_TURN', ...(ticket.state === 'waiting' ? { action: 'skip' } : {}) } });
+      pump(ticket.studio).catch(() => {});
+    }
+    return mine.length;
+  }
+
+  /** An agent's call named a Studio: the turn held there is in use (testCopies.idleCloseMinutes). @param {string} fullId */
+  function touch(fullId) {
+    const holder = queues.get(fullId)?.holder;
+    if (holder) holder.usedAt = clock.now();
+  }
+
+  /** @param {string} fullId @param {string} label @param {TurnOwner|null} [owner] */
+  function enqueue(fullId, label, owner = null) {
     const now = clock.now();
     /** @type {Ticket} */
-    const ticket = { id: `pt_${crypto.randomBytes(TICKET_BYTES).toString('hex')}`, studio: fullId, label, state: 'waiting', createdAt: now, seenAt: now, grantedAt: null, playingAt: null, polling: 0, starting: false };
+    const ticket = { id: `pt_${crypto.randomBytes(TICKET_BYTES).toString('hex')}`, studio: fullId, label, state: 'waiting', createdAt: now, seenAt: now, grantedAt: null, playingAt: null, polling: 0, starting: false, owner, usedAt: now };
     tickets.set(ticket.id, ticket);
     queueFor(fullId).waiting.push(ticket);
     activity.event({ type: 'playtest', machine: machineOf(fullId), studio: fullId, message: `${named(ticket)} queued at position ${queueFor(fullId).waiting.length}` });
@@ -433,8 +487,9 @@ export function createPlaytestQueue({ rules, activity, studio, clock = realClock
    * wait_for_playtest without a Studio: the gateway picks one, and moves the
    * agent to another if its Studio closes or loses Play while it waits.
    * @param {Record<string, *>} args @param {string} ticketId @param {Ticket|null|undefined} known @param {Ended|Ticket|null|undefined} record
+   * @param {TurnOwner|null} owner
    */
-  async function waitAnywhere(args, ticketId, known, record) {
+  async function waitAnywhere(args, ticketId, known, record, owner) {
     const criteria = pickCriteria(args, record?.pick);
     if ('problem' in criteria) return json({ ok: false, error: criteria.problem }, true);
     const deadline = waitDeadline(args);
@@ -461,7 +516,7 @@ export function createPlaytestQueue({ rules, activity, studio, clock = realClock
           choice = { refusal: { ok: false, status: 'refused', reason: 'no_studio', error: d.forAgent() } };
         }
         if ('refusal' in choice) return json({ ...choice.refusal, ...(notes.length ? { notes } : {}) }, true);
-        ticket = enqueue(choice.fullId, label);
+        ticket = enqueue(choice.fullId, label, owner);
         ticket.pick = choice.pick;
       }
       await awaitTurn(ticket, deadline);
@@ -471,10 +526,17 @@ export function createPlaytestQueue({ rules, activity, studio, clock = realClock
     }
   }
 
-  /** wait_for_playtest. @param {Record<string, *>} [args] */
-  async function toolWait(args = {}) {
+  /**
+   * wait_for_playtest. owner: the run or MCP session asking, so its turns end when it does.
+   * @param {Record<string, *>} [args] @param {{owner?: TurnOwner|null}} [o]
+   */
+  async function toolWait(args = {}, { owner = null } = {}) {
     const ticketId = String(args.ticket ?? '').trim();
     const known = ticketId ? tickets.get(ticketId) : null;
+    if (known) {
+      known.usedAt = clock.now();
+      if (owner && !known.owner) known.owner = owner;
+    }
     const record = known || (ticketId ? ended.get(ticketId) : null);
     const namedStudio = String(args.target_studio_id ?? '').trim();
     if (args.release === true && !namedStudio && !known) {
@@ -484,7 +546,7 @@ export function createPlaytestQueue({ rules, activity, studio, clock = realClock
     // No Studio named and no ticket: the gateway picks one. A ticket it picked
     // for stays in its hands whether or not the agent repeats the Studio.
     const picked = Boolean(record?.pick) && (!namedStudio || namedStudio === record?.studio);
-    if (args.release !== true && (picked || (!namedStudio && !record))) return waitAnywhere(args, ticketId, known, record);
+    if (args.release !== true && (picked || (!namedStudio && !record))) return waitAnywhere(args, ticketId, known, record, owner);
     const target = studio.parse(namedStudio || record?.studio);
     if ('problem' in target) {
       decide({ constant: 'tools.TOOLS_REQUIRE_TARGET_STUDIO_ID', action: 'refuse', summary: `Refused wait_for_playtest: no usable target_studio_id ('${namedStudio || '(missing)'}')`, agentText: target.problem, detail: { given: namedStudio } });
@@ -524,7 +586,7 @@ export function createPlaytestQueue({ rules, activity, studio, clock = realClock
       notes.push(`Ticket ${ticketId} ${why ? `had ended (${why})` : 'is not known to this gateway'}; you were queued again at the back with a new ticket.`);
     }
     const label = String(args.label ?? ticket?.label ?? '').trim().slice(0, PLAYTESTS_QUEUE_LABEL_MAX_CHARS);
-    if (!ticket) ticket = enqueue(target.fullId, label);
+    if (!ticket) ticket = enqueue(target.fullId, label, owner);
     else if (label) ticket.label = label;
 
     await awaitTurn(ticket, waitDeadline(args));
@@ -593,7 +655,7 @@ export function createPlaytestQueue({ rules, activity, studio, clock = realClock
   };
 
   return {
-    tool, toolWait, beforePlay, afterPlay, summary, holderOf, sweep, refusePlayDisabled, studioGone,
+    tool, toolWait, beforePlay, afterPlay, summary, holderOf, sweep, refusePlayDisabled, studioGone, endTurnsOf, touch,
     /** Starts the watcher (every PLAYTESTS_QUEUE_POLL_MS). */
     start() {
       if (timer) return;

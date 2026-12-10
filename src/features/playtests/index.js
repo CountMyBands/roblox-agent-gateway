@@ -35,7 +35,8 @@ import { AGENT_TEXT_REFUSALS_CALL_FAILED, AGENT_TEXT_REFUSALS_CALL_TIMED_OUT, AG
  * @property {(ms: number) => Promise<void>} [sleep]
  * @property {PlayHooks} [hooks]
  *
- * @typedef {{forward?: Forward}} CallCtx
+ * @typedef {import('./queue.js').TurnOwner} TurnOwner
+ * @typedef {{forward?: Forward, session?: string, turnOwner?: TurnOwner}} CallCtx  turnOwner: run_playtest's run, else the agent's MCP session owns the turn
  */
 
 /**
@@ -53,6 +54,19 @@ export function createFeature(ctx) {
 
   /** @param {string} fullId */
   const labelOf = (fullId) => studios.machine(fullId)?.label;
+
+  /**
+   * Why a Studio's machine cannot be reached now, or null while it is connected
+   * (PLAYTESTS_MACHINE_DOWN_ENDS_TURN).
+   * @param {string} fullId @returns {string|null}
+   */
+  function machineDown(fullId) {
+    const backend = studios.machine(fullId);
+    const machine = fullId.slice(0, fullId.indexOf(':'));
+    if (!backend) return `its machine '${machine}' is no longer one of this gateway's machines`;
+    if (backend.state === 'connected') return null;
+    return `its machine '${machine}' (${backend.label}) is ${backend.state === 'down' ? 'down' : 'not connected'}`;
+  }
 
   /**
    * Every open Studio, for wait_for_playtest to pick from when an agent names
@@ -81,6 +95,8 @@ export function createFeature(ctx) {
       windowRefusal: (fullId) => windowRefusal({ fullId, owner: studios.ownerOf?.(fullId) }),
       playtestCandidates,
       studioClosed: (fullId) => studios.studioClosed(fullId),
+      machineDown,
+      callRunning: (fullId) => studios.busy(fullId) > 0,
     },
   });
   const unsubscribe = studios.onGone((fullId) => queue.studioGone(fullId));
@@ -158,8 +174,8 @@ export function createFeature(ctx) {
   const waitForPlaytest = {
     ...queue.tool,
     readOnly: false,
-    /** @param {Record<string, *>} args */
-    handler: (args) => queue.toolWait(args ?? {}),
+    /** @param {Record<string, *>} args @param {CallCtx} [callCtx] */
+    handler: (args, callCtx) => queue.toolWait(args ?? {}, { owner: callCtx?.turnOwner ?? (callCtx?.session ? { kind: 'session', id: callCtx.session } : null) }),
   };
 
   const setEmulatedDevice = {
@@ -178,6 +194,10 @@ export function createFeature(ctx) {
       summary: () => queue.summary(),
       /** @param {string} fullId */
       holderOf: (fullId) => queue.holderOf(fullId),
+      /** A run_playtest run or an agent's MCP session ended: the turns it took end (PLAYTESTS_RUN_END_ENDS_TURN, PLAYTESTS_SESSION_END_ENDS_TURN). @param {TurnOwner['kind']} kind @param {string} id */
+      endTurnsOf: (kind, id) => queue.endTurnsOf(kind, id),
+      /** An agent's call named this Studio (testCopies.idleCloseMinutes ends a turn unused that long). @param {string} fullId */
+      touch: (fullId) => queue.touch(fullId),
       /** Call after any rule change: tickets on Studios that lost agent Play end now. */
       rulesChanged: () => queue.refusePlayDisabled(),
       /** Before a restart: every long-poll answers now. */

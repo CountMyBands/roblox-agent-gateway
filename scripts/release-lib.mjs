@@ -111,12 +111,15 @@ export const BUILDERS_FILE = "release-builders.json";
 /**
  * The machine id each platform builds on: the command line's (--win/--mac) first, else release-builders.json's, else
  * null (Windows: this PC; the Mac: the first Mac reached over SSH, macBuilder). Ids only, never a name in code.
- * @param {{win?: string|null, mac?: string|null}} cli @param {*} file  release-builders.json's contents, or null
+ * cli.winHere (--win-here) builds Windows on this PC for this run only, whatever release-builders.json names; the file
+ * is left as it is, so the next release goes back to its builder.
+ * @param {{win?: string|null, mac?: string|null, winHere?: boolean}} cli @param {*} file  release-builders.json's contents, or null
  * @returns {{"win32-x64": string|null, "darwin-arm64": string|null}}
  */
 export function releaseBuilders(cli, file) {
   const pick = (/** @type {string|null|undefined} */ a, /** @type {*} */ b) => (typeof a === "string" && a.trim()) || (typeof b === "string" && b.trim()) || null;
-  return { "win32-x64": pick(cli.win, file?.["win32-x64"]), "darwin-arm64": pick(cli.mac, file?.["darwin-arm64"]) };
+  if (cli.winHere && pick(cli.win, null)) throw new Error("--win-here and --win <id> name two Windows builders; give one");
+  return { "win32-x64": cli.winHere ? null : pick(cli.win, file?.["win32-x64"]), "darwin-arm64": pick(cli.mac, file?.["darwin-arm64"]) };
 }
 
 /**

@@ -69,7 +69,7 @@ function makeRepo(root, { units = ['Alpha', 'Beta'], serverSuites = ['Round'], c
  * Fakes for every dep. studio(target, code, datamodel) may override an
  * execute_luau answer (return undefined for the default).
  */
-function setup({ projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, startPlay, machines, values, allowed, others } = {}) {
+function setup({ projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, startPlay, machines, values, allowed, others, clients } = {}) {
   const rules = createRegistry();
   // machines(): the machines a copy may go to now (testCopies' playtestMachines); values: rule values (testCopies.maxPerMachine).
   if (values) rules.useValues(values);
@@ -202,7 +202,7 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
   const sleeps = [];
   const reportDir = tmp();
   const feature = createFeature({
-    rules, activity, router: { forward: () => { throw new Error('the fake forward should be used'); }, ...(allowed ? { playtestMachines: () => allowed() } : {}) }, ...(now ? { now } : {}), ...(dataDir ? { dataDir } : {}),
+    rules, activity, router: { forward: () => { throw new Error('the fake forward should be used'); }, ...(allowed ? { playtestMachines: () => allowed() } : {}), ...(clients ? { clients } : {}) }, ...(now ? { now } : {}), ...(dataDir ? { dataDir } : {}),
     deps: {
       testCopies, playtests, forward, closeStudio, projects, reportDir,
       // sessions(target): the play sessions the Studio list shows beside a copy (the wire meter finds its test's Studios there).
@@ -381,23 +381,28 @@ test('run_playtest: a copy its run could not stop and close (the machine link dr
   const dropped = text("Target 'agent:copy1' on machine 'agent' could not run 'start_stop_play': MCP error -32000: Connection closed", true);
   const s = setup({
     projects,
-    studio: (kind) => (kind === 'poll' ? text("could not run 'execute_luau': MCP error -32000: Connection closed", true) : undefined),
-    stopPlay: () => (linkUp ? undefined : dropped),
-    close: () => {
+    machines: () => ['agent', 'spare'],
+    // Only the first copy's machine drops; its suite runs again in a copy on the other (PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES).
+    studio: (kind, target) => (kind === 'poll' && target === 'agent:copy1' ? text("could not run 'execute_luau': MCP error -32000: Connection closed", true) : undefined),
+    stopPlay: (target) => (linkUp || target !== 'agent:copy1' ? undefined : dropped),
+    close: (target) => {
+      if (target !== 'agent:copy1') return undefined;
       closeTries += 1;
       if (closeTries >= 3) linkUp = true; // the machine reconnects while the run keeps trying
       return linkUp ? undefined : { ok: false, status: 'refused', reason: 'playtest_running', error: 'An agent (run_playtest Game) holds a playtest turn there' };
     },
   });
   const { value } = await s.run({ project: 'Game', unit: false });
-  assert.equal(value.ok, false);
-  assert.deepEqual(s.closed, [], 'not closed while the link is down');
+  assert.equal(value.ok, true, 'the suite ran again on the other machine');
+  assert.ok((value.notes ?? []).some((n) => /ran again on 'spare' after the copy on 'agent' stopped answering .*Connection closed/.test(n)), JSON.stringify(value.notes));
+  // The close fake refuses until the link is back, so a close of agent:copy1 can only land once it is.
   assert.ok(s.activity.list().some((e) => e.type === 'run-playtest' && /agent:copy1 .*could not be stopped and closed.*trying again every 30 s/.test(e.message)));
 
   assert.ok(await settled(() => s.closed.includes('agent:copy1')), 'closed once the link was back');
-  // Every retry stops Play first, then closes: the copy can't close while a playtest turn is held there.
-  const tail = s.calls.filter((c) => c.tool === 'start_stop_play' || c.tool === 'close_studio').map((c) => (c.tool === 'close_studio' ? 'close' : c.args.is_start ? 'start' : 'stop'));
-  assert.deepEqual(tail, ['start', 'stop', 'close', 'stop', 'close', 'stop', 'close']);
+  // No Play stop as the copy is lost (it can't answer one); every retry after stops Play first, then closes: the copy
+  // can't close while a playtest turn is held there.
+  const tail = s.calls.filter((c) => (c.tool === 'start_stop_play' || c.tool === 'close_studio') && c.args.target_studio_id === 'agent:copy1').map((c) => (c.tool === 'close_studio' ? 'close' : c.args.is_start ? 'start' : 'stop'));
+  assert.deepEqual(tail, ['start', 'close', 'stop', 'close', 'stop', 'close']);
   assert.ok(s.sleeps.filter((ms) => ms === PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS).length >= 2);
   const done = s.activity.list().find((e) => e.kind === 'decision' && e.constant === 'playtests.PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS');
   assert.ok(done, 'the late close is recorded');
@@ -521,7 +526,7 @@ test('run_playtest: result_of while the run is still going says so and names the
   while (!said.some((l) => /Play turn/.test(l))) await new Promise((r) => setTimeout(r, 5));
   const mid = await s.run({ project: 'Game', result_of: 'last' }, { session: 'sess-B' });
   assert.equal(mid.value.state, 'running');
-  assert.match(mid.value.next, /^Running in the background\. Do your other work first\. When you have nothing else to do, block on run_playtest \{project: 'Game', result_of: 'run_id\d+'\}: it waits up to 900 s and answers the moment the run ends\. Never poll it in a loop or set sleep timers\.$/);
+  assert.match(mid.value.next, /^Running in the background\. Do your other work first\. When you have nothing else to do, block on run_playtest \{project: 'Game', result_of: 'run_id\d+'\}: it waits up to 300 s and answers the moment the run ends\. Never poll it in a loop or set sleep timers\.$/);
   assert.match(mid.value.doing, /waiting for a Play turn on agent:copy1/);
   assert.equal(mid.result.isError, false);
   release();
@@ -760,7 +765,7 @@ test('run_playtest runs in the background by default: the call answers once a co
   assert.equal(started.isError, false);
   assert.match(first.run, /^run_id\d+$/);
   assert.equal(first.state, 'opening', 'answered as soon as the copy started opening');
-  assert.match(first.next, /^Running in the background\. Do your other work first\. When you have nothing else to do, block on run_playtest \{project: 'Game', result_of: 'run_id\d+'\}: it waits up to 900 s/);
+  assert.match(first.next, /^Running in the background\. Do your other work first\. When you have nothing else to do, block on run_playtest \{project: 'Game', result_of: 'run_id\d+'\}: it waits up to 300 s/);
   assert.deepEqual(s.feature.detached(), [`run_playtest Game (${first.run}, started ${s.feature.runs.list()[0].startedAt.slice(11, 16)}Z)`], 'a pending update waits for it by name');
 
   // The run went on without its caller: it reached the Play turn. Its progress no longer goes to the call that answered.
@@ -805,27 +810,14 @@ test('run_playtest async: a run that ends before any copy answers whole; async: 
   assert.equal(whole.suites.passed, 2);
   const schema = s.feature.tools[0].inputSchema.properties;
   assert.equal(schema.async.type, 'boolean');
-  assert.match(s.feature.tools[0].description, /Runs in the background: it answers at once with a run id\. Pass notify_thread \(\$T3CODE_THREAD_ID\) and your thread gets one message when it ends; or do your other work first, then block once on result_of \(it waits up to 900 s and answers the moment the run ends\)\. Never poll result_of in a loop or set sleep timers\. When every playtest machine is full it waits its turn in line, so never retry\./);
+  assert.match(s.feature.tools[0].description, /Runs in the background: it answers at once with a run id\. Do your other work first, then block on result_of: it answers the moment the run ends, or after 300 s with the state \(then call it again\)\. Never poll result_of in a loop or set sleep timers\. When every playtest machine is full it waits its turn in line, so never retry\./);
   assert.deepEqual([schema.wait_seconds.type, schema.wait_seconds.minimum, schema.wait_seconds.maximum], ['integer', 0, 900]);
-  assert.equal(schema.notify_thread.type, 'string');
+  assert.equal(schema.notify_thread, undefined, 'notify_thread is gone: the gateway posts into no chat app');
 });
 
-// ------------------------------------------------------------ collecting without polling (wait_seconds, notify_thread)
+// ------------------------------------------------------------ collecting without polling (wait_seconds)
 
-/** A fake notifier: what would go to T3's `thread send`, and the command's state. */
-function fakeNotifier({ cli = { ok: true, cli: 'C:/t3.cmd' }, result = { ok: true } } = {}) {
-  const sent = [];
-  let delivered;
-  const arrived = new Promise((r) => { delivered = r; });
-  return {
-    sent, arrived,
-    cli: () => cli,
-    validThread: (t) => typeof t === 'string' && /^[A-Za-z0-9][A-Za-z0-9:._-]*$/.test(t),
-    send: async (thread, text) => { sent.push({ thread, text }); delivered(); return result; },
-  };
-}
-
-test('run_playtest result_of: one call blocks for the whole run (wait_seconds, default 900) and answers the moment it ends; wait_seconds 0 answers the state at once', async () => {
+test('run_playtest result_of: one call blocks for the whole run (wait_seconds; default playtests.scripted.collectWaitSeconds, 300) and answers the moment it ends; wait_seconds 0 answers the state at once', async () => {
   const { projects } = oneProject(tmp());
   let release;
   const gate = new Promise((r) => { release = r; });
@@ -843,7 +835,7 @@ test('run_playtest result_of: one call blocks for the whole run (wait_seconds, d
   const long = s.feature.tools[0].handler({ project: 'Game', result_of: first.run }, {});
   const capped = s.feature.tools[0].handler({ project: 'Game', result_of: first.run, wait_seconds: 5000 }, {});
   await until(() => asked.length === 2);
-  assert.deepEqual(asked, [900_000, 900_000], 'default 900 s; more is cut to 900 s');
+  assert.deepEqual(asked, [300_000, 900_000], 'default 300 s (the setting); more is cut to 900 s');
   release();
   const [a, b] = await Promise.all([long, capped].map(async (p) => JSON.parse(textOf(await p))));
   assert.equal(a.state, 'passed', 'answered as soon as the run ended');
@@ -854,61 +846,43 @@ test('run_playtest result_of: one call blocks for the whole run (wait_seconds, d
   assert.match(textOf(bad), /wait_seconds is 0 to 900/);
 });
 
-test('run_playtest notify_thread: a background run messages its caller\'s thread once when it ends (run id + verdict); the state answer says so; Activity logs it', async () => {
+test('run_playtest result_of: while it waits, progress goes out on the call every PLAYTESTS_SCRIPTED_RESULT_OF_PROGRESS_MS (state, what it plays, cases so far); a cancelled call stops waiting at once and the run goes on', async () => {
   const { projects } = oneProject(tmp());
   let release;
   const gate = new Promise((r) => { release = r; });
+  // The suites' Play turn waits on the gate, after the units (2 passed) ran.
   const s = setup({ projects, turn: async () => { await gate; return text({ ok: true, status: 'granted', ticket: 'pt_1' }); } });
-  const notifier = fakeNotifier();
-  s.feature.setHooks({ notifier });
-  const first = JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', notify_thread: 'mcp:abc-123' }, { session: 'sess-N' })));
-  assert.equal(first.notify, undefined, 'no problem to report');
-  assert.match(first.next, /^Running in the background\. Your thread mcp:abc-123 gets one message when it ends, so do other work or end your turn; then collect the answer with run_playtest \{project: 'Game', result_of: 'run_id\d+'\}\. Never poll it or set sleep timers\.$/);
-  release();
-  await notifier.arrived;
-  assert.equal(notifier.sent.length, 1);
-  assert.equal(notifier.sent[0].thread, 'mcp:abc-123');
-  assert.equal(notifier.sent[0].text, `run_playtest ${first.run} (Game) finished: passed (units 2/2, suites 2/2). Collect the answer with run_playtest {project: 'Game', result_of: '${first.run}'}.`);
-  await until(() => s.activity.list().some((e) => e.message === `run_playtest Game (${first.run}): told thread mcp:abc-123 it passed (units 2/2, suites 2/2)`));
-  const answer = JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', result_of: first.run }, {})));
-  assert.equal(answer.state, 'passed');
-  assert.equal(notifier.sent.length, 1, 'one message only');
-});
-
-test('run_playtest notify_thread: no message while a result_of call is waiting (it gets the answer), nor for a run answered whole; a bad id is refused before anything opens; a missing t3 command still runs and says why', async () => {
-  const { projects } = oneProject(tmp());
-  let release;
-  const gate = new Promise((r) => { release = r; });
-  const s = setup({ projects, turn: async () => { await gate; return text({ ok: true, status: 'granted', ticket: 'pt_1' }); } });
-  const notifier = fakeNotifier();
-  s.feature.setHooks({ notifier, sleep: () => new Promise(() => {}) });
-  const first = JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', notify_thread: 'mcp:abc-123' }, { session: 'sess-M' })));
+  /** @type {(() => void)[]} */
+  const ticks = [];
+  const every = [];
+  s.feature.setHooks({ sleep: () => new Promise(() => {}), every: (fn, ms) => { every.push(ms); ticks.push(fn); return { unref() {} }; } });
+  const first = JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game' }, { session: 'sess-P' })));
   await until(() => s.calls.some((c) => c.tool === 'wait_for_playtest'));
-  const waiting = s.feature.tools[0].handler({ project: 'Game', result_of: first.run }, {});
-  await new Promise((r) => setTimeout(r, 20));
+
+  const pushed = [];
+  const ac = new AbortController();
+  const waiting = s.feature.tools[0].handler({ project: 'Game', result_of: first.run }, { push: (t) => pushed.push(t), signal: ac.signal });
+  await until(() => pushed.length === 1);
+  assert.deepEqual(every, [5000], 'a progress line every 5 s');
+  assert.match(pushed[0], new RegExp(`^${first.run} running \\| waiting for a Play turn on agent:copy1 \\| so far 2 passed, 0 failed$`));
+  ticks[0]();
+  assert.equal(pushed.length, 2, 'each tick sends one');
+  // The caller cancels (notifications/cancelled): the wait ends now, with the state; the run is not touched.
+  ac.abort();
+  const answered = JSON.parse(textOf(await waiting));
+  assert.equal(answered.state, 'running');
+  assert.deepEqual(answered.soFar, { passed: 2, failed: 0 });
+  ticks[0]();
+  assert.equal(pushed.length, 2, 'no progress after the call ended');
+  assert.equal(s.feature.runs.list()[0].state, 'running', 'the run goes on');
+
+  // An already-cancelled call waits not at all; the run still finishes for the next collect.
+  const pre = new AbortController();
+  pre.abort();
+  assert.equal(JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', result_of: first.run }, { signal: pre.signal }))).state, 'running');
   release();
-  assert.equal(JSON.parse(textOf(await waiting)).state, 'passed');
-  await new Promise((r) => setTimeout(r, 20));
-  assert.deepEqual(notifier.sent, [], 'the waiting call had the answer');
-
-  const whole = await s.feature.tools[0].handler({ project: 'Game', async: false, notify_thread: 'mcp:abc-123' }, {});
-  assert.equal(JSON.parse(textOf(whole)).ok, true);
-  await new Promise((r) => setTimeout(r, 20));
-  assert.deepEqual(notifier.sent, [], 'async: false: the call itself had the answer');
-
-  const opened = s.calls.filter((c) => c.tool === 'open_test_copy').length;
-  const bad = await s.feature.tools[0].handler({ project: 'Game', notify_thread: 'abc & del x' }, {});
-  assert.equal(bad.isError, true);
-  assert.match(textOf(bad), /is not a T3 thread id/);
-  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, opened, 'nothing opened');
-
-  const none = fakeNotifier({ cli: { ok: false, why: "T3 Code's t3 command is not at X" } });
-  s.feature.setHooks({ notifier: none });
-  const r = JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', notify_thread: 'mcp:abc-123' }, {})));
-  assert.deepEqual(r.notify, { ok: false, why: "T3 Code's t3 command is not at X" });
-  assert.match(r.next, /block on run_playtest/, 'told to block instead');
-  await until(() => s.feature.detached().length === 0);
-  assert.deepEqual(none.sent, []);
+  await until(() => s.feature.runs.list()[0].state !== 'running');
+  assert.equal(JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', result_of: first.run }, {}))).state, 'passed');
 });
 
 // ------------------------------------------------------------ the line for a copy
@@ -2882,4 +2856,108 @@ test('Copies per run and Players in a multiplayer test are settings: a run follo
   s = setup({ projects, values: { global: { 'playtests.scripted.maxCopiesPerRun': 2 } } });
   ({ value } = await s.run({ project: 'Game', copies: 4, unit: false }));
   assert.equal(value.copies.length, 2, 'at most the Copies per run setting');
+});
+
+test('2026-12-10 wedge: a copy waiting for room on a full machine frees the launch turn (copies behind it open on other machines), and once copies that would not close take that machine, it stops waiting and goes elsewhere', async () => {
+  const { projects } = oneProject(tmp());
+  let stuck = 0; // test-copy Studios on edu that would not close, as the test copies count them (openCount others)
+  const waitedOnEdu = [];
+  const open = async (args, _n, callCtx) => {
+    if (args.machine !== 'edu') return undefined;
+    // The test copies' claim on a full edu: waits for room (no end: waitMs Infinity) until giveUp says why.
+    const room = callCtx.room;
+    room.onWait({ position: 1, machine: 'edu', open: 2, limit: 2 });
+    waitedOnEdu.push(room.waitMs);
+    stuck = 2;
+    for (;;) {
+      const why = room.giveUp();
+      if (why) return { ok: false, error: why, ended: true };
+      await new Promise((r) => setTimeout(r, 5));
+    }
+  };
+  const s = setup({ projects, open, machines: () => ['edu', 'agent'], values: perMachine({ edu: 2, agent: 2 }), others: (m) => (m === 'edu' ? stuck : 0) });
+  const first = await startRun(s, { suites: ['Round'] }, 'first');
+  await until(() => waitedOnEdu.length === 1);
+  const second = await startRun(s, { suites: ['Round'] }, 'second');
+  const a = await s.feature.tools[0].handler({ project: 'Game', result_of: second.run, wait_seconds: 30 }, {}).then((r) => JSON.parse(textOf(r)));
+  assert.equal(a.ok, true, 'the second run opened and ran on agent while the first waited for room on edu');
+  assert.equal(opens(s).find((c) => c.callCtx.intent === 'second').args.machine, 'agent');
+  const b = await s.feature.tools[0].handler({ project: 'Game', result_of: first.run, wait_seconds: 30 }, {}).then((r) => JSON.parse(textOf(r)));
+  assert.equal(b.ok, true, b.error);
+  assert.deepEqual(opens(s).filter((c) => c.callCtx.intent === 'first').map((c) => c.args.machine), ['edu', 'agent'], 'it left edu for agent');
+  assert.equal(waitedOnEdu[0], Infinity);
+  const gone = s.activity.list().find((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_ROOM_GONE_TEXT');
+  assert.match(gone.summary, /stopped waiting for room on 'edu': 'edu' has no room left for this copy: 0 of its test copies at once are left for run_playtest/);
+  assert.ok(s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES' && e.machine === 'edu'), 'back to the front of the line for another machine');
+  // Each copy gives its slot back once it has closed, just after its run answers.
+  await until(() => s.feature.summary().running === 0);
+  assert.deepEqual(s.feature.summary().machines.map((m) => [m.machine, m.running, m.slots]), [['edu', 0, 0], ['agent', 0, 2]]);
+});
+
+test('2026-12-10 regression: with every machine\'s slots taken by Studios run_playtest does not hold, runs wait in line (never fail); a copy waiting for room moves only once another machine has room', async () => {
+  const { projects } = oneProject(tmp());
+  let here = ['edu']; // the Mac signed out: only edu, whose 2 slots copies that would not close take
+  let stuck = 2;
+  const waits = [];
+  const open = async (args, _n, callCtx) => {
+    if (args.machine !== 'edu') return undefined;
+    const room = callCtx.room;
+    room.onWait({ position: 1, machine: 'edu', open: 2, limit: 2 });
+    waits.push('edu');
+    for (;;) {
+      const why = room.giveUp();
+      if (why) return { ok: false, error: why, ended: true };
+      await new Promise((r) => setTimeout(r, 5));
+    }
+  };
+  const s = setup({ projects, open, machines: () => here, values: perMachine({ edu: 2, mac: 2 }), others: (m) => (m === 'edu' ? stuck : 0) });
+  const queued = await startRun(s, { suites: ['Round'] }, 'no room anywhere');
+  await until(() => s.activity.list().some((e) => e.action === 'hold'));
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(opens(s).length, 0, 'nobody is let in with no slot to hold');
+  assert.equal(s.feature.runs.list().find((r) => r.id === queued.run).state, 'running', 'it waits in line');
+  // The Mac signs back in: the line looks again and the run opens there.
+  here = ['edu', 'mac'];
+  s.feature.machinesChanged();
+  await until(() => s.feature.runs.list().find((r) => r.id === queued.run).state !== 'running');
+  assert.equal((await answerOf(s, queued)).ok, true);
+  assert.deepEqual(opens(s).map((c) => c.args.machine), ['mac']);
+
+  // A copy let onto edu while it had room, whose room copies that would not close then take, with no room elsewhere
+  // (the Mac gone again): it keeps waiting on edu; once the Mac is back it goes there.
+  stuck = 0;
+  here = ['edu'];
+  s.feature.machinesChanged();
+  const moving = await startRun(s, { suites: ['Round'] }, 'edu then mac');
+  await until(() => waits.length === 1);
+  stuck = 2;
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(s.feature.runs.list().find((r) => r.id === moving.run).state, 'running', 'still waiting on edu, not failed');
+  assert.ok(!s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_ROOM_GONE_TEXT'));
+  here = ['edu', 'mac'];
+  s.feature.machinesChanged();
+  await until(() => s.feature.runs.list().find((r) => r.id === moving.run).state !== 'running');
+  assert.equal((await answerOf(s, moving)).ok, true);
+  // It left edu (the first run's copy, kept warm on the Mac, may take it there).
+  assert.match(s.activity.list().find((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_ROOM_GONE_TEXT').summary, /stopped waiting for room on 'edu'/);
+  assert.equal(waits.length, 1, 'it never went back to edu');
+  await until(() => s.feature.summary().running === 0);
+});
+
+test('PLAYTESTS_SCRIPTED_CANCEL_WHEN_OWNER_GONE: once the session that started a run has ended, another session may cancel it; while it is live, only it may', async () => {
+  const { projects } = oneProject(tmp());
+  const gates = [];
+  const live = new Set(['owner', 'helper']);
+  const clients = { sessions: { has: (id) => live.has(id) }, list: () => [] };
+  const s = setup({ projects, clients, turn: async () => { await new Promise((r) => gates.push(r)); return text({ ok: true, status: 'granted', ticket: 'pt_1' }); } });
+  const call = async (args, callCtx) => { const r = await s.feature.tools[0].handler(args, callCtx); return { isError: r.isError, value: JSON.parse(textOf(r)) }; };
+  const started = (await call({ project: 'Game' }, { intent: 'a run whose agent goes away', session: 'owner' })).value;
+  const refused = await call({ project: 'Game', cancel: started.run }, { session: 'helper' });
+  assert.equal(refused.value.error, `Only the session that started ${started.run} may cancel it.`);
+  live.delete('owner');
+  const done = await call({ project: 'Game', cancel: started.run }, { session: 'helper' });
+  assert.equal(done.isError, false, JSON.stringify(done.value));
+  assert.ok(s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY' && /cancelled by another session \(the one that started it has ended\)/.test(e.summary)));
+  for (const g of gates.splice(0)) g();
+  await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
 });

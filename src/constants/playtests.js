@@ -294,6 +294,37 @@ export const PLAYTESTS_QUEUE_LABEL_MAX_CHARS = 120;
  */
 export const PLAYTESTS_STUDIO_GONE_ENDS_TURN = true;
 
+/**
+ * A playtest turn ends when its Studio's machine is down or not connected.
+ *
+ * Why: Nothing can stop or read Play there, so the turn would never see Edit come back; it held every update's drain
+ * (npm run update -- --drain waits on every held turn). Ending it frees no one to start over a running Play: the next
+ * ticket is granted only once the Studio is read settled in Edit.
+ * Learned from: 2026-12-09 21:00Z deploy, a drain waiting on a Play turn that was never going to end
+ * Applies to: wait_for_playtest, run_playtest
+ */
+export const PLAYTESTS_MACHINE_DOWN_ENDS_TURN = true;
+
+/**
+ * A playtest turn run_playtest took ends when its run ends.
+ *
+ * Why: A run that lost its copy, crashed or could not stop Play never ends its turn through Edit coming back, and the
+ * turn would hold every update's drain with no run left to end it.
+ * Learned from: 2026-12-09 21:00Z deploy, a drain waiting on a Play turn that was never going to end
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_RUN_END_ENDS_TURN = true;
+
+/**
+ * A playtest turn an agent took ends when the agent's MCP session ends (DELETE /mcp, or the session dropped after
+ * NETWORK_MCP_CLIENT_STALE_MINUTES of silence).
+ *
+ * Why: No call can come from that session again to stop Play or release the turn, so it would hold every update's drain.
+ * Learned from: 2026-12-09 21:00Z deploy, a drain waiting on a Play turn that was never going to end
+ * Applies to: wait_for_playtest
+ */
+export const PLAYTESTS_SESSION_END_ENDS_TURN = true;
+
 // ---------------------------------------------------------------- stopping Play
 
 /**
@@ -602,6 +633,29 @@ export const PLAYTESTS_SCRIPTED_OPEN_GAP_MS = 12_000;
  * Applies to: run_playtest
  */
 export const PLAYTESTS_SCRIPTED_OPEN_CHAIN_UNTIL_LAUNCHED = true;
+
+/**
+ * A scripted copy waiting for room on its machine (PLAYTESTS_SCRIPTED_WAIT_FOR_ROOM) gives up its launch turn while it
+ * waits: the copies behind it open meanwhile, on any machine with room. The launcher still spaces launches on one
+ * machine (studio.launch.gapMs).
+ *
+ * Why: launches go one at a time, so one copy waiting for room on a full EDU held every launch on every machine for
+ * 2.5 h (2026-12-10 00:05Z-02:50Z) while the Mac had free slots.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_ROOM_WAIT_FREES_LAUNCH_TURN = true;
+
+/**
+ * A scripted copy waiting for room on a machine that can no longer hold it (its "Test copies at once" all taken by
+ * Studios outside run_playtest's slots, such as copies that would not close: TEST_COPIES_COUNT_UNTRACKED_PROCESSES)
+ * stops waiting there once another machine has room for it; the share goes back to the front of the line for that
+ * machine (it matches PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN). With room on no other machine it keeps waiting there,
+ * and with no slot left for run_playtest on any machine, runs wait in line (none is let in to a machine with no slot).
+ *
+ * Why: such room may never free (the 2026-12-10 EDU copies survived Stop-Process), and the run would wait with no end.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_ROOM_GONE_TEXT = "'{machine}' has no room left for this copy: {why}";
 
 /**
  * Wait for a scripted copy to open (s).
@@ -1573,8 +1627,8 @@ export const PLAYTESTS_SCRIPTED_ESTIMATE_DEFAULT_SECONDS = 180;
 export const PLAYTESTS_SCRIPTED_ESTIMATE_SAMPLES = 20;
 
 /**
- * The longest result_of waits for a running run to end (seconds; wait_seconds, 0 to this), and its wait when wait_seconds
- * is left out. It answers the moment the run ends, else its state once the wait is up.
+ * The longest result_of may wait for a running run to end (seconds; wait_seconds, 0 to this). Left out, it waits
+ * playtests.scripted.collectWaitSeconds. It answers the moment the run ends, else its state once the wait is up.
  *
  * Why: a short wait (45 s until 2026-12-08) made background callers poll: on 2026-12-07 about 1,200 timer-started
  *   turns and 2,561 result_of calls, each re-reading the caller's whole context (background spend about $2,100 that
@@ -1585,60 +1639,24 @@ export const PLAYTESTS_SCRIPTED_ESTIMATE_SAMPLES = 20;
 export const PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS = 900;
 
 /**
+ * How often a waiting result_of call reports the run on its own stream (ms): notifications/progress against the call's
+ * progressToken with the run's state, its place in line and estimated wait, what each copy is doing (the suite and Play
+ * session), and the cases passed and failed so far.
+ *
+ * Why: a caller blocked on result_of should see the run move (the user 2026-12-09: progress every few seconds), not only the
+ *   20 s keep-alive (NETWORK_MCP_KEEPALIVE_MS). Notifications cost the caller no tokens.
+ * Applies to: run_playtest (result_of)
+ */
+export const PLAYTESTS_SCRIPTED_RESULT_OF_PROGRESS_MS = 5000;
+
+/**
  * What a background run's state answer tells its caller to do next; {project}, {run} and {seconds}
- * (PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS).
+ * (playtests.scripted.collectWaitSeconds).
  *
  * Why: the caller must know how to collect the answer without polling (Daily Usage 2026-12-08: sleep timers and
  *   result_of loops were the day's biggest background cost).
  */
 export const PLAYTESTS_SCRIPTED_COLLECT_TEXT = "Running in the background. Do your other work first. When you have nothing else to do, block on run_playtest {project: '{project}', result_of: '{run}'}: it waits up to {seconds} s and answers the moment the run ends. Never poll it in a loop or set sleep timers.";
-
-/**
- * The next-step text instead of PLAYTESTS_SCRIPTED_COLLECT_TEXT when the run will message the caller's thread
- * (notify_thread); {project}, {run}, {thread}.
- *
- * Why: a caller told it will be messaged can end its turn: no wait and no poll at all.
- */
-export const PLAYTESTS_SCRIPTED_COLLECT_NOTIFY_TEXT = "Running in the background. Your thread {thread} gets one message when it ends, so do other work or end your turn; then collect the answer with run_playtest {project: '{project}', result_of: '{run}'}. Never poll it or set sleep timers.";
-
-/**
- * The one message a finished run sends to the thread its caller named (notify_thread); {run}, {project}, {verdict}
- * (passed, failed, untested or cancelled, with pass counts when there are any).
- *
- * Why: background runs had no completion notice, so callers polled (PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS).
- * Applies to: run_playtest (notify_thread)
- */
-export const PLAYTESTS_SCRIPTED_NOTIFY_TEXT = "run_playtest {run} ({project}) finished: {verdict}. Collect the answer with run_playtest {project: '{project}', result_of: '{run}'}.";
-
-/**
- * Which thread ids notify_thread takes (a regular expression): letters, digits and : . _ - only, as T3 thread ids
- * are (mcp:<uuid>, or a uuid).
- *
- * Why: the id goes on the T3 CLI's command line; nothing that could change the command gets there.
- * Applies to: run_playtest (notify_thread)
- */
-export const PLAYTESTS_SCRIPTED_NOTIFY_THREAD_PATTERN = '^[A-Za-z0-9][A-Za-z0-9:._-]{0,199}$';
-
-/**
- * Where T3 Code installs its t3 command, under the home folder, while playtests.scripted.notifyCli is empty: win32 on
- * Windows, other elsewhere.
- *
- * Why: run_playtest messages a thread with `t3 thread send <thread> -` (the message on stdin), the route T3 itself
- *   offers ("Send a message to a thread. A busy thread gets it as its next turn; nothing is interrupted"). T3 writes
- *   the command to this place for every user (its launcher says "Written by T3 Code").
- * Platform fact (T3 Code).
- * Applies to: run_playtest (notify_thread)
- */
-export const PLAYTESTS_SCRIPTED_NOTIFY_CLI_HOME = Object.freeze({ win32: '.t3/bin/t3.cmd', other: '.t3/bin/t3' });
-
-/**
- * How long one thread message may take through the T3 command before it is given up (ms).
- *
- * Why: the command starts T3's bundled runtime and talks to its local server (about 2 s seen 2026-12-08); a stuck
- *   one must not stay behind.
- * Applies to: run_playtest (notify_thread)
- */
-export const PLAYTESTS_SCRIPTED_NOTIFY_TIMEOUT_MS = 60_000;
 
 /**
  * File in the data folder that keeps the recent runs (PLAYTESTS_SCRIPTED_RECENT_RUNS) and their answers.
@@ -1678,6 +1696,16 @@ export const PLAYTESTS_SCRIPTED_UPDATE_TEXT = 'The gateway is updating; nothing 
  */
 export const PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY = true;
 
+/**
+ * Once the agent session that started a run has ended (DELETE /mcp, or dropped after NETWORK_MCP_CLIENT_STALE_MINUTES of
+ * silence), any agent session may cancel the run (PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY still holds while it is live).
+ *
+ * Why: four runs whose sessions were gone held the line on 2026-12-10 and nobody could cancel them ("Only the session
+ * that started run_0a696de7 may cancel it").
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_CANCEL_WHEN_OWNER_GONE = true;
+
 /** What a run ended by run_playtest's cancel answers to anyone collecting it (PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY). */
 export const PLAYTESTS_SCRIPTED_CANCEL_TEXT = 'Cancelled by the session that started it (run_playtest cancel).';
 
@@ -1705,7 +1733,7 @@ export const PLAYTESTS_SCRIPTED_RUN_LABEL = 'run_playtest {project}';
  *   link, and the run was reported as a test failure.
  * Applies to: run_playtest
  */
-export const PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN = "is not provided by machine '|lists no execute_luau yet|Playtests are not allowed on '|Client proxy is out of date";
+export const PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN = "is not provided by machine '|lists no execute_luau yet|Playtests are not allowed on '|Client proxy is out of date|has no room left for this copy";
 
 /**
  * How many times one run_playtest copy goes back in line after its machine could not run it
@@ -1755,16 +1783,19 @@ export const PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES = 1;
  * Error texts meaning "the copy stopped answering, or its machine dropped" (a regular expression, case-insensitive): a
  * call that got no answer in time (agentText.AGENT_TEXT_REFUSALS_CALL_TIMED_OUT), a Studio the gateway marked
  * unresponsive and now answers for (health.HEALTH_QUARANTINE_AFTER_TEXT), a Studio that dropped its connection
- * mid-call (health.HEALTH_END_CALLS_ON_STUDIO_DISCONNECT_TEXT), and a machine that is not connected (machines/backend.js).
+ * mid-call (health.HEALTH_END_CALLS_ON_STUDIO_DISCONNECT_TEXT), a machine that is not connected (machines/backend.js),
+ * and a machine whose link closed under the call (the MCP client's "Connection closed", error -32000).
  * When one ends a run_playtest copy's call after its tests were written in, the suites that had not answered yet are
  * not reported as failures: they go back in line for a copy on another machine (PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES).
  *
  * Why: a playtest machine blue-screened at 03:53Z on 2026-12-09 and restarted twice by 04:10Z; run_5374b721 had a suite
  *   on it, which came back as "FAIL <suite> > (run): Tool 'execute_luau' got no answer from <copy> within 40s", a test
- *   failure no test caused, and the agent had to see that and send the suite again (run_998f9854).
+ *   failure no test caused, and the agent had to see that and send the suite again (run_998f9854). The same machine
+ *   blue-screened again at 11:10Z; run_44929c9d and run_1d4cb67f had copies there, and their suites came back as
+ *   "could not run 'execute_luau': MCP error -32000: Connection closed", which the first pattern did not cover.
  * Applies to: run_playtest
  */
-export const PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN = "got no answer from .+ within|is not responding|disconnected from .+ Studio MCP while '|is not connected";
+export const PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN = "got no answer from .+ within|is not responding|disconnected from .+ Studio MCP while '|is not connected|could not run '[a-z_]+': MCP error -32000: Connection closed";
 
 /**
  * How many times one run_playtest copy's unanswered suites go back in line after the copy stopped answering or its

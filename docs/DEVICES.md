@@ -329,11 +329,19 @@ whether it had uncommitted changes) into the packed app. `config.json` can set
 Which machines build a release comes from `<data>/release-builders.json`
 (`{"win32-x64": "<machine>", "darwin-arm64": "<machine>"}`, or `--win`/`--mac`); a
 Windows builder gets `scripts/release-build-win.mjs` over SSH. A named builder that fails
-stops the release; it never falls back to building on the hub.
+stops the release; it never falls back to building on the hub. `--win-here` builds
+Windows on the hub for that one run (the Windows builder is down and you chose the hub);
+`release-builders.json` stays as it is, so the next release uses its builder again.
 
 ### Calls during an update
 
-`npm run update -- --drain` holds the gateway until the running playtests end. Meanwhile
+`npm run update -- --drain` holds the gateway until the running playtests end. A held
+Play turn counts as running until Play stops or its Studio closes, and also ends (a
+Decision says why) when its machine is down (`PLAYTESTS_MACHINE_DOWN_ENDS_TURN`), when the
+run_playtest run or agent MCP session that took it ends (`PLAYTESTS_RUN_END_ENDS_TURN`,
+`PLAYTESTS_SESSION_END_ENDS_TURN`), or after `testCopies.idleCloseMinutes` (End unused
+playtests after, 10 min by default, 0 never) with no agent call into its Studio; Play itself
+keeps running. Meanwhile
 a new `run_playtest`, `open_test_copy` or `wait_for_playtest` does not start
 (`APP_UPDATE_QUEUES_HELD_CALLS`): the gateway answers it 503 with
 `x-gateway-draining: update` before any tool runs, and the doorway keeps the agent's call

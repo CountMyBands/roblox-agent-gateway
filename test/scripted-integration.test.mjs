@@ -146,3 +146,17 @@ test('run_playtest: stop() closes the copies runs still have open', async (t) =>
   await run;
   assert.deepEqual(s.closed, ['mac:copy'], 'not closed twice');
 });
+
+test('PLAYTESTS_RUN_END_ENDS_TURN: a run that could not stop Play ends its turn when it ends, so an update drain stops waiting on it', async (t) => {
+  const s = setup();
+  t.after(s.stop);
+  const call = s.mac.call.bind(s.mac);
+  // Studio takes the start but never the stop: the copy stays in Play.
+  s.mac.call = async (tool, args) => (tool === 'start_stop_play' && args.is_start === false ? text('Studio did not answer the stop', true) : call(tool, args));
+  const r = await s.router.call('run_playtest', { project: 'Game', async: false, intent: 'Release check for Game' });
+  const value = JSON.parse(textOf(r));
+  assert.equal(s.playtests.playtests.holderOf('mac:copy'), null, 'the turn ended with the run');
+  const ended = s.activity.list().filter((e) => e.kind === 'decision' && e.constant === 'playtests.PLAYTESTS_RUN_END_ENDS_TURN');
+  assert.equal(ended.length, 1);
+  assert.match(ended[0].summary, new RegExp(`on mac:copy ended: its run_playtest run ${value.run} ended while still holding it \\(Play was not stopped there\\)`));
+});

@@ -81,6 +81,19 @@ export class Clients {
     this.callSeq = 0;
     /** @type {Map<string, {name: string, version: string|null, at: string}>} owner → the latest named client heard from, kept after its session ends */
     this.last = new Map();
+    /** @type {Set<(id: string) => void>} told when a session ends (closed or dropped as stale) */
+    this.endedListeners = new Set();
+  }
+
+  /** Calls fn with a session's id when it ends (DELETE /mcp, or dropped as stale). @param {(id: string) => void} fn @returns {() => void} unsubscribe */
+  onEnded(fn) {
+    this.endedListeners.add(fn);
+    return () => { this.endedListeners.delete(fn); };
+  }
+
+  /** @param {string} id */
+  #ended(id) {
+    for (const fn of [...this.endedListeners]) { try { fn(id); } catch { /* a listener's failure never fails the session's end */ } }
   }
 
   #iso() { return new Date(this.now()).toISOString(); }
@@ -150,7 +163,9 @@ export class Clients {
 
   /** The client ended its session (DELETE /mcp). @param {string|undefined} id @returns {boolean} whether it was known */
   close(id) {
-    return Boolean(id) && this.sessions.delete(/** @type {string} */ (id));
+    const known = Boolean(id) && this.sessions.delete(/** @type {string} */ (id));
+    if (known) this.#ended(/** @type {string} */ (id));
+    return known;
   }
 
   /**
@@ -193,6 +208,6 @@ export class Clients {
   #prune() {
     const cutoff = this.now() - NETWORK_MCP_CLIENT_STALE_MINUTES * MINUTE_MS;
     const busy = new Set([...this.calls.values()].map((c) => c.session).filter(Boolean));
-    for (const [id, s] of this.sessions) if (s.seenAt < cutoff && !busy.has(id)) this.sessions.delete(id);
+    for (const [id, s] of this.sessions) if (s.seenAt < cutoff && !busy.has(id)) { this.sessions.delete(id); this.#ended(id); }
   }
 }

@@ -78,6 +78,14 @@ test('releaseBuilders: the command line first, else release-builders.json, else 
   assert.equal(BUILDERS_FILE, 'release-builders.json');
 });
 
+test('releaseBuilders: --win-here builds Windows on this PC for one run, whatever release-builders.json names; the Mac keeps its builder', () => {
+  const file = { 'win32-x64': 'box', 'darwin-arm64': 'laptop' };
+  assert.deepEqual(releaseBuilders({ winHere: true }, file), { 'win32-x64': null, 'darwin-arm64': 'laptop' });
+  assert.deepEqual(file, { 'win32-x64': 'box', 'darwin-arm64': 'laptop' }, 'the file contents are not changed');
+  assert.deepEqual(releaseBuilders({ winHere: false }, file), { 'win32-x64': 'box', 'darwin-arm64': 'laptop' });
+  assert.throws(() => releaseBuilders({ winHere: true, win: 'other' }, file), /--win-here and --win/);
+});
+
 test('winBuildCommand / winZipCommand: one cmd line with no inner quotes (cmd or PowerShell SSH shells), version and commit checked', () => {
   const build = winBuildCommand('3.0.201', 'abcdef1234567');
   assert.match(build, /^cmd \/d \/c "[^"]*"$/, 'only the outer quotes');

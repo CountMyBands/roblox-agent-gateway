@@ -1,8 +1,9 @@
 // @ts-check
 // Playtests: where agents' test copies go and who may play where, per
 // machine, the Play warm-up a slow PC needs, and run_playtest's copies per run
-// and players per multiplayer test. The queue, start_stop_play's time limit
-// and the hub fallbacks are fixed in src/constants/playtests.js.
+// and players per multiplayer test, and when an unused Play turn ends. The rest
+// of the queue, start_stop_play's time limit and the hub fallbacks are fixed in
+// src/constants/playtests.js.
 import { defineRule, t } from '../define.js';
 
 const group = 'playtests';
@@ -51,6 +52,10 @@ export default [
   // "Playtests here" too: playtests.autoPick was merged into playtests.allowed
   // 2026-12-04 (the user, Q2 B).
 
+  // ---------------------------------------------------------------- the playtest queue
+  // An unused Play turn ends after testCopies.idleCloseMinutes, the one idle time for copies and turns
+  // (the user 2026-12-10: "B, share the setting"; playtests.queue.idleTurnMinutes is gone, rules schema 9).
+
   // ---------------------------------------------------------------- run_playtest's release checks
   defineRule({
     id: 'playtests.scripted.maxCopiesPerRun', title: 'Copies per run', group,
@@ -73,10 +78,10 @@ export default [
     appliesTo: ['run_playtest'], v2: 'lib/scripted-playtests.js:34 (scriptedPlaytests.reportDir)',
   }),
   defineRule({
-    id: 'playtests.scripted.notifyCli', title: 'T3 command for run messages', group,
-    type: t.text(), default: '', level: 'advanced',
-    why: "The t3 command run_playtest uses to message a caller's T3 thread when a background run ends (notify_thread): `t3 thread send <thread> -`. Empty uses T3 Code's own command where T3 installs it (.t3/bin in the home folder). ~ is the home folder.",
-    learnedFrom: { date: '2026-12-08', ref: 'Daily Usage 2026-12-07: polling for background runs cost about $2,100 in a day' },
+    id: 'playtests.scripted.collectWaitSeconds', title: 'Wait for a run’s answer', group,
+    type: t.duration('s', { min: 0, max: 900 }), default: 300, level: 'advanced',
+    why: "How long one run_playtest result_of call waits for a background run to end when the agent gives no wait_seconds; it answers the moment the run ends. Longer means fewer calls for a long run; shorter means a message sent to the agent meanwhile reaches it sooner, since it waits until the call answers. At most 900 (PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS).",
+    learnedFrom: { date: '2026-12-09', ref: 'the user via Daily Usage: a blocking wait over MCP, default about 5 min, because messages to the agent queue until the call returns' },
     appliesTo: ['run_playtest'], v2: 'new in v3',
   }),
   defineRule({

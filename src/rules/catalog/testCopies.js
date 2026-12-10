@@ -6,6 +6,8 @@ import { defineRule, t } from '../define.js';
 
 const group = 'testCopies';
 const tools = ['open_test_copy', 'run_playtest'];
+/** The playtest queue's tools: an unused Play turn ends after testCopies.idleCloseMinutes too. */
+const queueTools = ['wait_for_playtest', 'start_stop_play'];
 
 export default [
   defineRule({
@@ -24,10 +26,10 @@ export default [
     appliesTo: tools, v2: 'new in v3',
   }),
   defineRule({
-    id: 'testCopies.idleCloseMinutes', title: 'Close unused test copies after', group,
+    id: 'testCopies.idleCloseMinutes', title: 'End unused playtests after', group,
     type: t.duration('min', { min: 0 }), default: 10, scopes: ['global', 'machine'], safetyRail: false, level: 'advanced',
-    why: 'Agents forget to close copies. A copy no tool has touched for this long is closed and its file deleted, unless a playtest or a call is running in it. 0 never closes one this way.',
-    learnedFrom: { date: '2026-12-08', ref: 'e95f30d; was the constant TEST_COPIES_IDLE_CLOSE_MINUTES; the user 2026-12-08: a setting' },
-    appliesTo: tools, v2: 'lib/test-copies.js:38,441-449 (testCopies.idleCloseMinutes)',
+    why: "Agents forget to close copies and to stop Play. A copy no tool has touched for this long is closed and its file deleted, unless a playtest or a call is running in it. An agent's Play turn whose Studio gets no agent call for this long ends, so the next agent in line and an update waiting for running playtests stop waiting on it; Play itself keeps running until someone stops it, and run_playtest's turns end with their run instead. 0 never closes a copy or ends a turn this way.",
+    learnedFrom: { date: '2026-12-08', ref: 'e95f30d; was the constant TEST_COPIES_IDLE_CLOSE_MINUTES; the user 2026-12-08: a setting; 2026-12-10 the user: Play turns share it ("B, share the setting"; replaces playtests.queue.idleTurnMinutes, added after the 2026-12-09 21:00Z drain waited two hours on a forgotten Play turn)' },
+    appliesTo: [...tools, ...queueTools], v2: 'lib/test-copies.js:38,441-449 (testCopies.idleCloseMinutes)',
   }),
 ];
