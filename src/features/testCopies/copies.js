@@ -34,7 +34,7 @@ import {
   TEST_COPIES_ROJO_SYNC, TEST_COPIES_ROJO_SYNC_EVERY_COPY, TEST_COPIES_ROJO_SYNC_FAILED_TEXT, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS,
   TEST_COPIES_KEEP_ON_HUB, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS,
   TEST_COPIES_NAME_RESERVE_MS, TEST_COPIES_NEVER_CLOSE_ACTIVE, TEST_COPIES_NEXT_STEP_TEXT, TEST_COPIES_OPEN_FAILED_PLAIN, TEST_COPIES_OPEN_FAILED_TEXT, TEST_COPIES_PLACE_FILE_HUB_ONLY,
-  TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, TEST_COPIES_SPARE_STARTING_WINDOWS, TEST_COPIES_STRAY_CLOSE_MINUTES,
+  TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, TEST_COPIES_SPARE_STARTING_WINDOWS, TEST_COPIES_STRAY_CLOSE_MINUTES, TEST_COPIES_COUNT_UNTRACKED_PROCESSES,
   TEST_COPIES_STRAY_MIN_AGE_MINUTES, TEST_COPIES_STRAY_SWEEP_EVERY, TEST_COPIES_SWEEP_ONLY_LISTED_MACHINES, TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES,
   TEST_COPIES_ROOM_POLL_MS, TEST_COPIES_ROOM_WAIT_MS, TEST_COPIES_ROOM_WAIT_TEXT, TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED, TEST_COPIES_ROOM_QUEUE_TEXT, TEST_COPIES_PICK_SIGN_IN_WAIT_MS,
   TEST_COPIES_SAVE_ONLY_STATUSES, TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_MODERATED_TEXT, TEST_COPIES_DOWNLOAD_HELD_TEXT, TEST_COPIES_DOWNLOAD_NOTHING_TEXT,
@@ -489,6 +489,26 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   /** @param {string} machine */
   const startingOn = (machine) => [...starting].filter((s) => s.machine === machine);
 
+  /** @type {Map<string, number>} machine -> test-copy Studio processes with no copy of the gateway's, as last listed (TEST_COPIES_COUNT_UNTRACKED_PROCESSES) */
+  const untracked = new Map();
+  /**
+   * Notes the test-copy processes on a machine that no copy accounts for: not a copy in the registry, not one being made
+   * or launched. A copy that was closed but would not exit stays here until its process is gone.
+   * @param {string} machine @param {{file?: string|null, pid?: number}[]} procs
+   */
+  function noteUntracked(machine, procs) {
+    const mine = list().filter((c) => c.machine === machine && c.file);
+    const making = startingOn(machine).filter((s) => s.file);
+    const stray = procs.filter((p) => isTestCopyFile(p.file) && !mine.some((c) => sameFile(c.file, /** @type {string} */ (p.file))) && !making.some((s) => sameFile(/** @type {string} */ (s.file), /** @type {string} */ (p.file))) && !launcher.isStarting?.(machine, /** @type {string} */ (p.file)));
+    const before = untracked.get(machine) ?? 0;
+    if (stray.length) untracked.set(machine, stray.length); else untracked.delete(machine);
+    if (stray.length !== before) {
+      activity.event({ type: 'test-copy', machine, message: stray.length
+        ? `${stray.length} test-copy Studio ${stray.length === 1 ? 'process' : 'processes'} on '${machine}' with no copy of the gateway's (pid ${stray.map((p) => p.pid).join(', ')}): ${stray.length === 1 ? 'it takes' : 'they take'} room under testCopies.maxPerMachine until ${stray.length === 1 ? 'it exits' : 'they exit'}`
+        : `no test-copy Studio processes without a copy left on '${machine}'` });
+    }
+  }
+
   /** Open copies per machine: the registry's live ones plus those still being made. @param {string} machine */
   const openOn = (machine) => list().filter((c) => c.machine === machine && c.state !== 'built').length + startingOn(machine).filter((s) => !s.file).length;
 
@@ -549,6 +569,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       let open;
       try {
         const procs = await reach.host.listStudioProcesses();
+        if (TEST_COPIES_COUNT_UNTRACKED_PROCESSES) noteUntracked(machine, procs);
         open = procs.filter((p) => isTestCopyFile(p.file) && !mine.some((s) => s.file && sameFile(s.file, /** @type {string} */ (p.file)))).length + mine.length;
         // TEST_COPIES_COUNT_PLAY_PROCESSES: a multi-client test's server and clients take room as copies do, from the
         // moment its copy is picked (held room), not only once they run.
@@ -1105,6 +1126,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       /** @type {import('../../machines/placeHost.js').PlaceProcess[]} */
       let procs;
       try { procs = await reach.host.listStudioProcesses(); } catch { continue; }
+      if (TEST_COPIES_COUNT_UNTRACKED_PROCESSES) noteUntracked(machine, procs);
       const seen = new Set();
       for (const proc of procs) {
         if (!isTestCopyFile(proc.file) || listedFiles.some((f) => sameFile(f, proc.file))) continue;
@@ -1216,7 +1238,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   const openCount = (machine, { kind, others = false } = {}) => {
     if (others) {
       const theirs = list().filter((c) => c.machine === machine && c.state !== 'built' && !registry.get(keyOf(c.machine, c.file))?.scripted);
-      return theirs.length + theirs.reduce((a, c) => a + (reserved.get(c.target)?.extra ?? 0), 0) + startingOn(machine).filter((x) => !x.file && !x.scripted).reduce((a, x) => a + 1 + (x.extra ?? 0), 0);
+      // TEST_COPIES_COUNT_UNTRACKED_PROCESSES: copies that would not close take room as agents' copies do.
+      return theirs.length + theirs.reduce((a, c) => a + (reserved.get(c.target)?.extra ?? 0), 0) + startingOn(machine).filter((x) => !x.file && !x.scripted).reduce((a, x) => a + 1 + (x.extra ?? 0), 0) + (untracked.get(machine) ?? 0);
     }
     if (!kind) return openOn(machine);
     const listed = list().filter((c) => c.machine === machine && c.state !== 'built' && c.kind === kind).length;

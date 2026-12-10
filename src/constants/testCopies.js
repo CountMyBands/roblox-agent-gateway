@@ -386,6 +386,18 @@ export const TEST_COPIES_TOUCH_ON_EVERY_CALL = true;
 export const TEST_COPIES_STRAY_CLOSE_MINUTES = 2;
 
 /**
+ * A test-copy Studio process the gateway has no copy for (one it closed that would not exit, or a stray it could not
+ * close) takes a place under testCopies.maxPerMachine in run_playtest's slots too, as last listed (a pick or the stray
+ * sweep), not only when a copy is picked.
+ *
+ * Why: two EDU copies quarantined at 00:11Z on 2026-12-10 survived Stop-Process; the test copies counted EDU 2 of 2
+ * full while run_playtest still gave it its 2 slots, so a run waited for room there with no end and every launch on
+ * every machine waited behind it for 2.5 h.
+ * Applies to: run_playtest, open_test_copy
+ */
+export const TEST_COPIES_COUNT_UNTRACKED_PROCESSES = true;
+
+/**
  * Never take a window younger than (min).
  *
  * Why: A window still starting up is never mistaken for a lost one.

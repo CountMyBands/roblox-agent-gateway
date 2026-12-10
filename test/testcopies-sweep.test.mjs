@@ -148,3 +148,19 @@ test('P23: once the feature is stopped (the gateway shutting down), a sweep that
   assert.equal(swept, 0, 'no machine is asked while stopping');
   assert.ok(s.hosts.get('agent').files.has(r.file), 'the copy is left for the next start');
 });
+
+test('TEST_COPIES_COUNT_UNTRACKED_PROCESSES: a test-copy process with no copy (one that would not close) takes room in run_playtest slots (openCount others) until it is gone', async () => {
+  const s = await setup();
+  const agent = s.hosts.get('agent');
+  const file = `${agent.placesDir}/harbor-20261210-000437.v3.rbxl`;
+  agent.files.set(file, Buffer.from('x'));
+  assert.equal(s.tc.copies.openCount('agent', { others: true }), 0);
+  const pid = agent.addProcess({ file }, 3600);
+  await s.sweep(); // a sweep that judges strays lists the machine's Studio processes
+  assert.equal(s.tc.copies.openCount('agent', { others: true }), 1);
+  assert.ok(s.activity.list().some((e) => e.type === 'test-copy' && /1 test-copy Studio process on 'agent' with no copy of the gateway's \(pid \d+\)/.test(e.message)));
+  agent.processes.delete(pid);
+  await s.sweep();
+  await s.sweep();
+  assert.equal(s.tc.copies.openCount('agent', { others: true }), 0, 'gone: the room is free again');
+});

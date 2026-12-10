@@ -47,7 +47,8 @@ import {
   PLAYTESTS_SCRIPTED_ESTIMATE_DEFAULT_SECONDS, PLAYTESTS_SCRIPTED_ESTIMATE_SAMPLES, PLAYTESTS_SCRIPTED_WAIT_FOR_ROOM,
   PLAYTESTS_SCRIPTED_WARM_MAX_RUNS, PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY,
   PLAYTESTS_SCRIPTED_WARM_HANDOFF, PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED, PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS,
-  PLAYTESTS_SCRIPTED_OPEN_CHAIN_UNTIL_LAUNCHED, PLAYTESTS_SCRIPTED_PACKED_TEXT,
+  PLAYTESTS_SCRIPTED_OPEN_CHAIN_UNTIL_LAUNCHED, PLAYTESTS_SCRIPTED_PACKED_TEXT, PLAYTESTS_SCRIPTED_ROOM_WAIT_FREES_LAUNCH_TURN, PLAYTESTS_SCRIPTED_ROOM_GONE_TEXT,
+  PLAYTESTS_SCRIPTED_CANCEL_WHEN_OWNER_GONE,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS, PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES,
@@ -794,11 +795,22 @@ export function createFeature(ctx) {
       // text the agent set the name of the playtest to"), as open_test_copy's copies are; the run's label without one.
       lastOpenAt = now();
       const purpose = purposeFrom({ intent: callCtx.intent }) ?? label;
+      /** Why its machine can no longer hold it (PLAYTESTS_SCRIPTED_ROOM_GONE_TEXT), once seen while it waits for room. @type {string|null} */
+      let roomGone = null;
+      /** Its machine's slots all taken by Studios outside run_playtest's (copies that would not close, agents' copies). */
+      const noRoomLeft = () => {
+        if (!machine) return null;
+        const here = machinesNow().find((m) => m.id === machine);
+        if (!here || here.slots >= Math.min(weight, Math.max(1, ...machinesNow().map((m) => m.slots)))) return null;
+        return fill(PLAYTESTS_SCRIPTED_ROOM_GONE_TEXT, { machine, why: `${here.slots} of its test copies at once are left for run_playtest (Studios it does not hold take the rest)` });
+      };
       /** @type {import('../testCopies/copies.js').Room} */
       const room = {
         ...(PLAYTESTS_SCRIPTED_WAIT_FOR_ROOM ? { waitMs: Infinity } : {}),
-        giveUp: () => cancelledWhy(callCtx) ?? (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE && !callCtx.started?.() && endsQueued() ? PLAYTESTS_SCRIPTED_UPDATE_TEXT : null),
+        giveUp: () => cancelledWhy(callCtx) ?? (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE && !callCtx.started?.() && endsQueued() ? PLAYTESTS_SCRIPTED_UPDATE_TEXT : null) ?? (roomGone = noRoomLeft()),
         onWait: (at) => {
+          // PLAYTESTS_SCRIPTED_ROOM_WAIT_FREES_LAUNCH_TURN: the copies behind it open meanwhile.
+          if (PLAYTESTS_SCRIPTED_ROOM_WAIT_FREES_LAUNCH_TURN) launched();
           const was = group.room;
           group.room = at.position;
           if (group.phase !== 'queued') phase('queued');
@@ -818,7 +830,15 @@ export function createFeature(ctx) {
       );
       group.room = null;
       const value = valueOf(reply);
-      if (value?.ended) { halt(callCtx); endForUpdate(label); }
+      if (value?.ended) {
+        halt(callCtx);
+        if (!roomGone) endForUpdate(label);
+        activity.decide({
+          constant: 'playtests.PLAYTESTS_SCRIPTED_ROOM_GONE_TEXT', action: 'skip', ...(machine ? { machine } : {}),
+          summary: `${label}: stopped waiting for room on '${machine}': ${roomGone}`, detail: { label, run: callCtx.runId ?? null },
+        });
+        throw new Error(`could not open a test copy: ${roomGone}`);
+      }
       const target = value?.opened?.target_studio_id;
       // A run_playtest copy is a playtest by making (TEST_COPIES_FLAG_UNPLAYED).
       if (target) need('testCopies').copies.notePlaytest?.(String(target));
@@ -2044,7 +2064,13 @@ export function createFeature(ctx) {
   function cancelRun(id, callCtx) {
     const run = recent.find((r) => r.id === id);
     if (!run) return { value: { ok: false, error: `No run_playtest ${id} is kept: it ran before the gateway restarted at ${bootAt}, or it is older than the last ${PLAYTESTS_SCRIPTED_RECENT_RUNS} runs.` }, isError: true };
-    if (PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY && (!callCtx.session || sessions.get(id) !== callCtx.session)) {
+    // PLAYTESTS_SCRIPTED_CANCEL_WHEN_OWNER_GONE: a run whose session has ended may be cancelled by any session.
+    const owner = sessions.get(id);
+    const clients = /** @type {*} */ (router)?.clients;
+    clients?.list?.(); // drops sessions silent past NETWORK_MCP_CLIENT_STALE_MINUTES first
+    const ownerGone = PLAYTESTS_SCRIPTED_CANCEL_WHEN_OWNER_GONE && Boolean(owner) && Boolean(clients?.sessions) && !clients.sessions.has(owner);
+    const byOwner = Boolean(callCtx.session) && owner === callCtx.session;
+    if (PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY && (!callCtx.session || (!byOwner && !ownerGone))) {
       activity.decide({
         constant: 'playtests.PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY', action: 'refuse',
         summary: `Refused to cancel ${run.label} (${id}): only the agent session that started it may cancel it`, detail: { run: id, project: run.project },
@@ -2066,12 +2092,12 @@ export function createFeature(ctx) {
     // The copies it is using: taken from the run now (it closes none of them again), Play stopped, then closed.
     const targets = run.copies.filter((t) => openCopies.has(t));
     for (const t of targets) openCopies.delete(t);
-    const why = 'its run was cancelled by the session that started it';
+    const why = byOwner ? 'its run was cancelled by the session that started it' : 'its run was cancelled by another session: the one that started it has ended';
     activity.decide({
       constant: 'playtests.PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY', action: targets.length ? 'close' : 'other',
       summary: targets.length
-        ? `${run.label} (${id}) cancelled by the session that started it: Play stops and ${targets.join(', ')} ${targets.length === 1 ? 'closes' : 'close'}${dropped ? `; ${dropped} of its copies still in line left it` : ''}`
-        : `${run.label} (${id}) cancelled by the session that started it: it left the line before it had a copy`,
+        ? `${run.label} (${id}) cancelled by ${byOwner ? 'the session that started it' : 'another session (the one that started it has ended)'}: Play stops and ${targets.join(', ')} ${targets.length === 1 ? 'closes' : 'close'}${dropped ? `; ${dropped} of its copies still in line left it` : ''}`
+        : `${run.label} (${id}) cancelled by ${byOwner ? 'the session that started it' : 'another session (the one that started it has ended)'}: it left the line before it had a copy`,
       detail: { run: id, project: run.project, copies: targets.join(', '), dropped },
     });
     for (const t of targets) {
@@ -2248,7 +2274,7 @@ export function createFeature(ctx) {
         clip: { type: 'boolean', description: 'Record one clip of the suite run.' },
         report: { type: 'boolean', description: 'Also write a release-check report (.md and .json).' },
         verbose: { type: 'boolean', description: 'Every case line, not only failures.' },
-        cancel: { type: 'string', description: 'Instead of running: end one of your own runs by its run id (queued: leaves the line; running: Play stops and its copies close).' },
+        cancel: { type: 'string', description: 'Instead of running: end one of your own runs by its run id, or a run whose agent session has ended (queued: leaves the line; running: Play stops and its copies close).' },
         result_of: { type: 'string', description: `Instead of running: a run's answer by its run id, or 'last' for your newest run of project. Blocks until the run ends (up to wait_seconds), sending progress (place in line, the suite playing, passes and fails so far) every few seconds, else answers its state. Cancelling the call stops the wait; the run goes on.` },
         wait_seconds: { type: 'integer', minimum: 0, maximum: PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS, description: `With result_of: how long to wait for the run to end, answering the moment it does. Default ${collectWaitSeconds()} (the gateway's setting); 0 answers its state at once.` },
         async: { type: 'boolean', description: 'Default true. false: wait for the whole run in this call.' },

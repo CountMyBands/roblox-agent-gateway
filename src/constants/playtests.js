@@ -635,6 +635,28 @@ export const PLAYTESTS_SCRIPTED_OPEN_GAP_MS = 12_000;
 export const PLAYTESTS_SCRIPTED_OPEN_CHAIN_UNTIL_LAUNCHED = true;
 
 /**
+ * A scripted copy waiting for room on its machine (PLAYTESTS_SCRIPTED_WAIT_FOR_ROOM) gives up its launch turn while it
+ * waits: the copies behind it open meanwhile, on any machine with room. The launcher still spaces launches on one
+ * machine (studio.launch.gapMs).
+ *
+ * Why: launches go one at a time, so one copy waiting for room on a full EDU held every launch on every machine for
+ * 2.5 h (2026-12-10 00:05Z-02:50Z) while the Mac had free slots.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_ROOM_WAIT_FREES_LAUNCH_TURN = true;
+
+/**
+ * A scripted copy waiting for room on a machine that can no longer hold it (its "Test copies at once" all taken by
+ * Studios outside run_playtest's slots, such as copies that would not close: TEST_COPIES_COUNT_UNTRACKED_PROCESSES)
+ * stops waiting there; the share goes back to the front of the line for another machine (it matches
+ * PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN).
+ *
+ * Why: such room may never free (the 2026-12-10 EDU copies survived Stop-Process), and the run would wait with no end.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_ROOM_GONE_TEXT = "'{machine}' has no room left for this copy: {why}";
+
+/**
  * Wait for a scripted copy to open (s).
  *
  * Why: Downloading, delivering and opening a copy takes a couple of minutes on a busy machine.
@@ -1673,6 +1695,16 @@ export const PLAYTESTS_SCRIPTED_UPDATE_TEXT = 'The gateway is updating; nothing 
  */
 export const PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY = true;
 
+/**
+ * Once the agent session that started a run has ended (DELETE /mcp, or dropped after NETWORK_MCP_CLIENT_STALE_MINUTES of
+ * silence), any agent session may cancel the run (PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY still holds while it is live).
+ *
+ * Why: four runs whose sessions were gone held the line on 2026-12-10 and nobody could cancel them ("Only the session
+ * that started run_0a696de7 may cancel it").
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_CANCEL_WHEN_OWNER_GONE = true;
+
 /** What a run ended by run_playtest's cancel answers to anyone collecting it (PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY). */
 export const PLAYTESTS_SCRIPTED_CANCEL_TEXT = 'Cancelled by the session that started it (run_playtest cancel).';
 
@@ -1700,7 +1732,7 @@ export const PLAYTESTS_SCRIPTED_RUN_LABEL = 'run_playtest {project}';
  *   link, and the run was reported as a test failure.
  * Applies to: run_playtest
  */
-export const PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN = "is not provided by machine '|lists no execute_luau yet|Playtests are not allowed on '|Client proxy is out of date";
+export const PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN = "is not provided by machine '|lists no execute_luau yet|Playtests are not allowed on '|Client proxy is out of date|has no room left for this copy";
 
 /**
  * How many times one run_playtest copy goes back in line after its machine could not run it

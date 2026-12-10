@@ -69,7 +69,7 @@ function makeRepo(root, { units = ['Alpha', 'Beta'], serverSuites = ['Round'], c
  * Fakes for every dep. studio(target, code, datamodel) may override an
  * execute_luau answer (return undefined for the default).
  */
-function setup({ projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, startPlay, machines, values, allowed, others } = {}) {
+function setup({ projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, startPlay, machines, values, allowed, others, clients } = {}) {
   const rules = createRegistry();
   // machines(): the machines a copy may go to now (testCopies' playtestMachines); values: rule values (testCopies.maxPerMachine).
   if (values) rules.useValues(values);
@@ -202,7 +202,7 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
   const sleeps = [];
   const reportDir = tmp();
   const feature = createFeature({
-    rules, activity, router: { forward: () => { throw new Error('the fake forward should be used'); }, ...(allowed ? { playtestMachines: () => allowed() } : {}) }, ...(now ? { now } : {}), ...(dataDir ? { dataDir } : {}),
+    rules, activity, router: { forward: () => { throw new Error('the fake forward should be used'); }, ...(allowed ? { playtestMachines: () => allowed() } : {}), ...(clients ? { clients } : {}) }, ...(now ? { now } : {}), ...(dataDir ? { dataDir } : {}),
     deps: {
       testCopies, playtests, forward, closeStudio, projects, reportDir,
       // sessions(target): the play sessions the Studio list shows beside a copy (the wire meter finds its test's Studios there).
@@ -2856,4 +2856,58 @@ test('Copies per run and Players in a multiplayer test are settings: a run follo
   s = setup({ projects, values: { global: { 'playtests.scripted.maxCopiesPerRun': 2 } } });
   ({ value } = await s.run({ project: 'Game', copies: 4, unit: false }));
   assert.equal(value.copies.length, 2, 'at most the Copies per run setting');
+});
+
+test('2026-12-10 wedge: a copy waiting for room on a full machine frees the launch turn (copies behind it open on other machines), and once copies that would not close take that machine, it stops waiting and goes elsewhere', async () => {
+  const { projects } = oneProject(tmp());
+  let stuck = 0; // test-copy Studios on edu that would not close, as the test copies count them (openCount others)
+  const waitedOnEdu = [];
+  const open = async (args, _n, callCtx) => {
+    if (args.machine !== 'edu') return undefined;
+    // The test copies' claim on a full edu: waits for room (no end: waitMs Infinity) until giveUp says why.
+    const room = callCtx.room;
+    room.onWait({ position: 1, machine: 'edu', open: 2, limit: 2 });
+    waitedOnEdu.push(room.waitMs);
+    stuck = 2;
+    for (;;) {
+      const why = room.giveUp();
+      if (why) return { ok: false, error: why, ended: true };
+      await new Promise((r) => setTimeout(r, 5));
+    }
+  };
+  const s = setup({ projects, open, machines: () => ['edu', 'agent'], values: perMachine({ edu: 2, agent: 2 }), others: (m) => (m === 'edu' ? stuck : 0) });
+  const first = await startRun(s, { suites: ['Round'] }, 'first');
+  await until(() => waitedOnEdu.length === 1);
+  const second = await startRun(s, { suites: ['Round'] }, 'second');
+  const a = await s.feature.tools[0].handler({ project: 'Game', result_of: second.run, wait_seconds: 30 }, {}).then((r) => JSON.parse(textOf(r)));
+  assert.equal(a.ok, true, 'the second run opened and ran on agent while the first waited for room on edu');
+  assert.equal(opens(s).find((c) => c.callCtx.intent === 'second').args.machine, 'agent');
+  const b = await s.feature.tools[0].handler({ project: 'Game', result_of: first.run, wait_seconds: 30 }, {}).then((r) => JSON.parse(textOf(r)));
+  assert.equal(b.ok, true, b.error);
+  assert.deepEqual(opens(s).filter((c) => c.callCtx.intent === 'first').map((c) => c.args.machine), ['edu', 'agent'], 'it left edu for agent');
+  assert.equal(waitedOnEdu[0], Infinity);
+  const gone = s.activity.list().find((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_ROOM_GONE_TEXT');
+  assert.match(gone.summary, /stopped waiting for room on 'edu': 'edu' has no room left for this copy: 0 of its test copies at once are left for run_playtest/);
+  assert.ok(s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES' && e.machine === 'edu'), 'back to the front of the line for another machine');
+  // Each copy gives its slot back once it has closed, just after its run answers.
+  await until(() => s.feature.summary().running === 0);
+  assert.deepEqual(s.feature.summary().machines.map((m) => [m.machine, m.running, m.slots]), [['edu', 0, 0], ['agent', 0, 2]]);
+});
+
+test('PLAYTESTS_SCRIPTED_CANCEL_WHEN_OWNER_GONE: once the session that started a run has ended, another session may cancel it; while it is live, only it may', async () => {
+  const { projects } = oneProject(tmp());
+  const gates = [];
+  const live = new Set(['owner', 'helper']);
+  const clients = { sessions: { has: (id) => live.has(id) }, list: () => [] };
+  const s = setup({ projects, clients, turn: async () => { await new Promise((r) => gates.push(r)); return text({ ok: true, status: 'granted', ticket: 'pt_1' }); } });
+  const call = async (args, callCtx) => { const r = await s.feature.tools[0].handler(args, callCtx); return { isError: r.isError, value: JSON.parse(textOf(r)) }; };
+  const started = (await call({ project: 'Game' }, { intent: 'a run whose agent goes away', session: 'owner' })).value;
+  const refused = await call({ project: 'Game', cancel: started.run }, { session: 'helper' });
+  assert.equal(refused.value.error, `Only the session that started ${started.run} may cancel it.`);
+  live.delete('owner');
+  const done = await call({ project: 'Game', cancel: started.run }, { session: 'helper' });
+  assert.equal(done.isError, false, JSON.stringify(done.value));
+  assert.ok(s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY' && /cancelled by another session \(the one that started it has ended\)/.test(e.summary)));
+  for (const g of gates.splice(0)) g();
+  await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
 });
