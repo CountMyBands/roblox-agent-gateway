@@ -289,7 +289,7 @@ function AutomationApi:connect(query, options)
 			project = self:__startProject(project, label, deadline)
 		end
 
-		-- The gateway picked the address for this window (SSH tunnel, Tailscale, LAN or this PC).
+		-- The gateway picked the address for this window (the app's tunnel, Tailscale, LAN or this PC).
 		if type(options.host) == "string" and options.host ~= "" and tonumber(options.port) then
 			project = table.clone(project)
 			project.host = options.host
