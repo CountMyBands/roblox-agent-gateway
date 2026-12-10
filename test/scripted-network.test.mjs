@@ -82,7 +82,58 @@ test('applySolo: the copy plays with the delay, the machine\'s file is back to i
 test('applySolo: a copy that cannot take it fails the run, and the file is still put back', async () => {
   const s = make({ luauFails: true });
   s.machine.value = 0;
-  await assert.rejects(s.network.applySolo({ target: 'edu:c1', machine: 'edu', lag: 0.25, label: 'x' }), /could not set IncomingReplicationLag in edu:c1/);
+  await assert.rejects(s.network.applySolo({ target: 'edu:c1', machine: 'edu', lag: 0.25, label: 'x' }), (e) => /could not set IncomingReplicationLag in edu:c1/.test(e.message) && e.machineValue === 0);
+  assert.equal(s.machine.value, 0);
+  assert.deepEqual(s.network.pending(), {});
+  assert.deepEqual(s.network.active(), { edu: 0 }, 'the copy may hold the delay: tracked until restore');
+  await s.network.restore({ target: 'edu:c1', copy: 'edu:c1', machine: 'edu', value: 0, label: 'x', solo: true });
+  assert.deepEqual(s.network.active(), {});
+});
+
+test("applySolo: Studio writing the delay to the file again just after it is put back (mac_book 2026-12-10, run_f095fadb) doesn't fail the run or leave the machine lagged", async () => {
+  const s = make();
+  // The copy's Studio writes its settings a moment late: the first put-back after it took the delay is overwritten.
+  const write = s.host.replicationLag.bind(s.host);
+  let late = true;
+  s.host.replicationLag = async (value = null) => {
+    const r = await write(value);
+    if (value !== null && late && s.copies.get('mac_book:c1') > 0) { late = false; s.machine.value = s.copies.get('mac_book:c1'); }
+    return r;
+  };
+  const r = await s.network.applySolo({ target: 'mac_book:c1', machine: 'mac_book', lag: 0.2, label: 'run_playtest Game' });
+  assert.deepEqual(r, { machineValue: 0 });
+  assert.equal(s.copies.get('mac_book:c1'), 0.2, 'the copy plays with the delay');
+  assert.equal(s.machine.value, 0.2, 'Studio wrote it again');
+  assert.deepEqual(s.network.pending(), { mac_book: 0 }, 'the put-back is still owed');
+  assert.ok(s.activity.list().some((e) => /still holds IncomingReplicationLag 0\.2, not 0 \(Studio wrote it again after it was put back\)/.test(e.message ?? '')));
+  // A Studio starting there meanwhile finds the file put back.
+  await s.network.beforeStart('mac_book');
+  assert.equal(s.machine.value, 0);
+  assert.deepEqual(s.network.pending(), {});
+  // A second run on the machine takes 0 as its value, not a delay the first copy's Studio wrote.
+  s.machine.value = 0.2;
+  const second = await s.network.applySolo({ target: 'mac_book:c2', machine: 'mac_book', lag: 0.15, label: 'run_playtest Other' });
+  assert.deepEqual(second, { machineValue: 0 });
+  assert.equal(s.machine.value, 0);
+  // After the runs the copies go back and the file is checked.
+  await s.network.restore({ target: 'mac_book:c1', copy: 'mac_book:c1', machine: 'mac_book', value: 0, label: 'run_playtest Game', solo: true });
+  await s.network.restore({ target: 'mac_book:c2', copy: 'mac_book:c2', machine: 'mac_book', value: 0, label: 'run_playtest Other', solo: true });
+  assert.equal(s.machine.value, 0);
+  assert.deepEqual([s.copies.get('mac_book:c1'), s.copies.get('mac_book:c2')], [0, 0]);
+  assert.deepEqual(s.network.active(), {});
+});
+
+test('beforeStart: a put-back still owed (a failed check after a run) is done before the next Studio starts there', async () => {
+  const s = make();
+  // The post-run put-back could not be confirmed: the file says 0.2, 0 is owed.
+  const write = s.host.replicationLag.bind(s.host);
+  let stuck = true;
+  s.host.replicationLag = async (value = null) => { const r = await write(value); if (value !== null && stuck) { stuck = false; s.machine.value = 0.2; } return r; };
+  s.machine.value = 0.2;
+  await assert.rejects(s.network.restore({ target: null, copy: 'mac_book:c1', machine: 'mac_book', value: 0, label: 'x', solo: true }), /still holds IncomingReplicationLag 0\.2, not 0/);
+  assert.deepEqual(s.network.pending(), { mac_book: 0 });
+  assert.deepEqual(s.network.active(), {});
+  await s.network.beforeStart('mac_book');
   assert.equal(s.machine.value, 0);
   assert.deepEqual(s.network.pending(), {});
 });

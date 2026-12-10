@@ -3057,3 +3057,51 @@ test('network: the machine\'s file written mid-run (the copy\'s Studio saving it
   assert.equal(net.machine.value, 0);
   assert.ok(s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE' && /held IncomingReplicationLag 0\.25 s after the run; put back to 0 s/.test(e.summary)));
 });
+
+test("network: Studio writing the delay to the machine's file again just after it was put back (mac_book 2026-12-10, run_f095fadb) doesn't fail the copy; the run puts the file and the copy back before it closes", async () => {
+  const { projects } = oneProject(tmp());
+  const net = lagMachine(0);
+  // The copy's Studio writes its settings a moment late: the window's first put-back is overwritten with the delay.
+  const host = net.hostFor().host;
+  const write = host.replicationLag.bind(host);
+  let copyLag = 0;
+  let late = true;
+  host.replicationLag = async (value = null) => { const r = await write(value); if (value !== null && late && copyLag > 0) { late = false; net.machine.value = copyLag; } return r; };
+  const atClose = [];
+  const s = setup({
+    projects, hostFor: () => ({ host }), quietWindow: net.quietWindow,
+    studio: (kind, _target, code) => {
+      if (kind === 'lag') { copyLag = Number(/IncomingReplicationLag = ([0-9.]+)/.exec(code)[1]); net.machine.value = copyLag; }
+      return undefined;
+    },
+    close: () => { atClose.push(net.machine.value); return undefined; },
+  });
+  const { value } = await s.run({ project: 'Game', network: { incomingReplicationLag: 0.2 } });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.equal(value.error, undefined);
+  assert.deepEqual(value.copies[0].network, { incomingReplicationLag: 0.2, machine: 'agent', machine_value: 0, check: { copy: 0, file: 0, repaired: true, held: 0.2 } });
+  assert.deepEqual(atClose, [0], 'back before the copy closed');
+  assert.equal(copyLag, 0, 'the copy itself is back to 0');
+  assert.ok(s.activity.list().some((e) => /still holds IncomingReplicationLag 0\.2, not 0 \(Studio wrote it again after it was put back\)/.test(e.message ?? '')));
+});
+
+test('network: a copy that cannot take the delay still gets its own value back and the file checked before it closes', async () => {
+  const { projects } = oneProject(tmp());
+  const net = lagMachine(0);
+  let tries = 0;
+  const s = setup({
+    projects, hostFor: net.hostFor, quietWindow: net.quietWindow,
+    // The first set reaches Studio (it writes the file) but its answer is lost.
+    studio: (kind, _target, code) => {
+      if (kind !== 'lag') return undefined;
+      net.machine.value = Number(/IncomingReplicationLag = ([0-9.]+)/.exec(code)[1]);
+      return ++tries === 1 ? text('MCP error -32001: Request timed out', true) : undefined;
+    },
+  });
+  const { value } = await s.run({ project: 'Game', network: { incomingReplicationLag: 0.2 } });
+  assert.equal(value.ok, false);
+  assert.match(value.error, /could not set IncomingReplicationLag/);
+  assert.deepEqual(value.copies[0].network.check, { copy: 0, file: 0, repaired: false });
+  assert.deepEqual(s.calls.filter((c) => c.tool === 'lag').map((c) => /= ([0-9.]+)/.exec(c.args.code)[1]), ['0.2', '0'], 'the copy set back to 0');
+  assert.equal(net.machine.value, 0);
+});

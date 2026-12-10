@@ -144,24 +144,34 @@ export function createNetwork({ activity, hostFor, quietWindow, luau, dataDir })
     save();
   }
   /**
-   * Before a Studio starts on machine (no window open there): while a run plays with the delay on it, the file is checked
-   * and put back if a copy's Studio wrote it since; a Decision. Never throws: the start goes on.
+   * The machine's own value: what a run playing with the delay there took as it (a copy's Studio may have written the
+   * delay to the file since), else what a window still owes the file, else what the file holds.
+   * @param {Required<LagHost>} host @param {string} machine
+   */
+  async function baseline(host, machine) {
+    return active.get(machine)?.value ?? pending.get(machine) ?? read(host, machine);
+  }
+
+  /**
+   * Before a Studio starts on machine (no window open there): while a run plays with the delay on it, or a put-back is
+   * still owed there, the file is checked and put back if a copy's Studio wrote it since; a Decision. Never throws: the
+   * start goes on.
    * @param {string} machine
    */
   async function beforeStart(machine) {
-    const a = active.get(machine);
-    if (!a) return;
+    const want = active.get(machine)?.value ?? pending.get(machine);
+    if (want === undefined) return;
     try {
       const host = hostOf(machine);
       const found = await read(host, machine);
-      if (same(found, a.value)) return;
-      pending.set(machine, a.value);
+      if (same(found, want)) { if (pending.delete(machine)) save(); return; }
+      pending.set(machine, want);
       save();
-      await putBack(host, machine, a.value);
+      await putBack(host, machine, want);
       activity.decide({
         constant: CONSTANT, action: 'other', machine,
-        summary: `Studio's settings on '${machine}' held ${STUDIO_HOST_REPLICATION_LAG_SETTING} ${found} s (a copy playing with network delay wrote them); put back to ${a.value} s before a Studio starts there`,
-        detail: { machine, found, putBack: a.value },
+        summary: `Studio's settings on '${machine}' held ${STUDIO_HOST_REPLICATION_LAG_SETTING} ${found} s (a copy playing with network delay wrote them); put back to ${want} s before a Studio starts there`,
+        detail: { machine, found, putBack: want },
       });
     } catch (e) {
       activity.event({ type: 'run-playtest', machine, message: `could not check Studio's settings on '${machine}' before a Studio starts: ${errorText(e)}` });
@@ -182,22 +192,33 @@ export function createNetwork({ activity, hostFor, quietWindow, luau, dataDir })
      * file has the setting. Throws PLAYTESTS_SCRIPTED_NETWORK_NO_HOST_TEXT (a machine fault: the share goes elsewhere).
      * @param {string} machine @returns {Promise<number>} what the file holds now
      */
-    async ready(machine) { return read(hostOf(machine), machine); },
+    async ready(machine) { const host = hostOf(machine); await read(host, machine); return baseline(host, machine); },
 
     /**
-     * Solo Play: the copy's Studio takes the delay; the machine's file keeps its value. Answers that value.
+     * Solo Play: the copy's Studio takes the delay; the machine's file keeps its value. Answers that value. Once the copy
+     * may hold the delay it is tracked (beforeStart checks the file before every Studio start there) until restore, and an
+     * error thrown after that carries machineValue, so the caller still restores it.
      * @param {{target: string, machine: string, lag: number, label: string}} o @returns {Promise<{machineValue: number}>}
      */
     async applySolo({ target, machine, lag, label }) {
       const host = hostOf(machine);
       return window(machine, async () => {
-        const machineValue = await read(host, machine);
+        const machineValue = await baseline(host, machine);
         pending.set(machine, machineValue);
         save();
-        let inCopy;
-        try { inCopy = await setInCopy(target, lag); } finally { await putBack(host, machine, machineValue); }
-        if (!same(inCopy, lag)) throw new Error(`${target} took ${STUDIO_HOST_REPLICATION_LAG_SETTING} ${inCopy}, not ${lag}`);
         activate(machine, machineValue, target);
+        try {
+          const inCopy = await setInCopy(target, lag);
+          // Studio may write the delay to the file a moment after it is put back (run_f095fadb): the copy still plays
+          // with it, and the file is checked before every Studio start there and after the run.
+          await putBack(host, machine, machineValue).catch((e) => {
+            activity.event({ type: 'run-playtest', machine, studio: target, message: `${label}: ${errorText(e)} (Studio wrote it again after it was put back); it is checked before every Studio start on '${machine}' and put back after the run` });
+          });
+          if (!same(inCopy, lag)) throw new Error(`${target} took ${STUDIO_HOST_REPLICATION_LAG_SETTING} ${inCopy}, not ${lag}`);
+        } catch (e) {
+          await putBack(host, machine, machineValue).catch(() => {});
+          throw Object.assign(e instanceof Error ? e : new Error(String(e)), { machineValue });
+        }
         activity.event({ type: 'run-playtest', machine, studio: target, message: `${label}: ${target} plays with ${lag} s of incoming replication lag; Studio's settings on '${machine}' stay at ${machineValue} s` });
         return { machineValue };
       }, label);
@@ -213,7 +234,7 @@ export function createNetwork({ activity, hostFor, quietWindow, luau, dataDir })
     async withSpawn({ machine, lag, label, copy }, spawn) {
       const host = hostOf(machine);
       return window(machine, async () => {
-        const machineValue = await read(host, machine);
+        const machineValue = await baseline(host, machine);
         pending.set(machine, machineValue);
         save();
         try {
@@ -221,7 +242,13 @@ export function createNetwork({ activity, hostFor, quietWindow, luau, dataDir })
           activate(machine, machineValue, copy);
           activity.event({ type: 'run-playtest', machine, message: `${label}: the multi-client test's Studios on '${machine}' start with ${lag} s of incoming replication lag; Studio's settings there go back to ${machineValue} s once they have joined` });
           return { value: await spawn(), machineValue };
-        } finally { await putBack(host, machine, machineValue); }
+        } finally {
+          // The test's Studios hold the delay and may write it again after it is put back: checked before every Studio
+          // start there and put back after the run (restore), as for solo Play.
+          await putBack(host, machine, machineValue).catch((e) => {
+            activity.event({ type: 'run-playtest', machine, message: `${label}: ${errorText(e)} (a Studio wrote it again after it was put back); it is checked before every Studio start on '${machine}' and put back after the run` });
+          });
+        }
       }, label);
     },
 

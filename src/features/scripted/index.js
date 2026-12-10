@@ -1515,7 +1515,14 @@ export function createFeature(ctx) {
           lagged = { machine: at, value: await network.ready(at), solo: false };
         } else {
           say(`setting ${lag} s of incoming replication lag in ${target}`);
-          lagged = { machine: at, value: (await network.applySolo({ target: /** @type {string} */ (target), machine: at, lag, label })).machineValue, solo: true };
+          try {
+            lagged = { machine: at, value: (await network.applySolo({ target: /** @type {string} */ (target), machine: at, lag, label })).machineValue, solo: true };
+          } catch (e) {
+            // The copy may hold the delay already: restored after the run all the same (its machineValue says so).
+            const value = /** @type {*} */ (e)?.machineValue;
+            if (typeof value === 'number') lagged = { machine: at, value, solo: true };
+            throw e;
+          }
         }
         out.network.machine_value = lagged.value;
         lap('network');
