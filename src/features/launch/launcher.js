@@ -504,6 +504,14 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     try { return await task(); } finally { release(); if (machineLocks.get(machine) === tail) machineLocks.delete(machine); }
   }
 
+  /** Runs under the machine lock right before each Studio launch there (run_playtest network: Studio's settings file checked). */
+  /** @type {(machine: string) => Promise<void>} */
+  let beforeLaunch = async () => {};
+  /** @param {string} machine */
+  const prepareLaunch = (machine) => beforeLaunch(machine).catch((e) => {
+    activity.event({ type: 'open-place', machine, message: `before launching on '${machine}': ${e instanceof Error ? e.message : e}` });
+  });
+
   /**
    * Runs task while no Studio starts on machine (run_playtest network, PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE):
    * under the machine lock, so no launch begins meanwhile, once studio.launch.gapMs has passed since the machine's last
@@ -614,6 +622,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     activity.event({ type: 'open-place', machine: spec.machine, message: `${key}: launching` });
     /** @type {{pid: number|null}|undefined} */
     let launched;
+    await prepareLaunch(spec.machine);
     try {
       launched = await host.launch({ ...(spec.file ? { file: spec.file } : { placeId: spec.placeId, universeId: spec.universeId ?? null }) }, { background: STUDIO_LAUNCH_IN_BACKGROUND });
     } catch (e) {
@@ -752,6 +761,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
       }
       const record = addRecord({ key, machine, place: {}, launched: true, pid: null, launchedAt: now(), outcome: 'launching', ...(byUser ? { byUser: true } : {}) });
       activity.event({ type: 'open-place', machine, message: `${key}: launching` });
+      await prepareLaunch(machine);
       try {
         await host.launch({ startPage: true }, { background: STUDIO_LAUNCH_IN_BACKGROUND });
       } catch (e) {
@@ -902,6 +912,8 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
 
   return {
     open, openStartPage, openedAs, stateOf, setUndoBaseline, markClosed, isClosed, isStarting, isOpening, resumeLeftover, summary, quietWindow,
+    /** @param {(machine: string) => Promise<void>} fn  runs under the machine lock right before each launch there */
+    setBeforeLaunch(fn) { beforeLaunch = fn; },
     /** Before a restart: waiting calls answer 'starting' now; the record on disk lets the next process pick the window up. */
     drain() { draining.abort(); saveNow(); },
     shutdown() { stopping.abort(); saveNow(); },

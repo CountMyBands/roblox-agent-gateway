@@ -394,3 +394,28 @@ test('STUDIO_LAUNCH_START_PAGE_FAIL_MS: a copy whose Studio came up on the Start
   assert.equal(ok.status, 'connected', ok.message);
   assert.equal(s.launch.copyStreaks.alertOf('agent'), null);
 });
+
+test('setBeforeLaunch runs under the machine lock right before each launch there, after the gap (run_playtest network); one that fails never stops the launch', async () => {
+  const s = await setup();
+  const seen = [];
+  s.launch.launcher.setBeforeLaunch(async (machine) => { seen.push([machine, s.hosts.get(machine).launches.length]); });
+  await s.open({ machine: 'win', place_id: 1 });
+  await s.launch.launcher.quietWindow('win', async () => { seen.push(['window', s.hosts.get('win').launches.length]); });
+  await s.open({ machine: 'win', place_id: 2 });
+  assert.deepEqual(seen, [['win', 0], ['window', 1], ['win', 1]], 'before each launch; the window waits its turn like a launch');
+  s.launch.launcher.setBeforeLaunch(async () => { throw new Error('file unreadable'); });
+  const third = await s.open({ machine: 'win', place_id: 3 });
+  assert.equal(third.status, 'connected', third.message);
+  assert.ok(s.activity.list().some((e) => /before launching on 'win': file unreadable/.test(e.message ?? '')));
+});
+
+test('quietWindow waits studio.launch.gapMs after the machine\'s last launch, as a hold Decision', async () => {
+  const s = await setup();
+  await s.open({ machine: 'win', place_id: 1 });
+  const t0 = s.clock.now();
+  const launchedAt = s.hosts.get('win').launches[0].at;
+  let ranAt = 0;
+  await s.launch.launcher.quietWindow('win', async () => { ranAt = s.clock.now(); }, 'run_playtest Game');
+  assert.ok(ranAt - launchedAt >= GAP, `ran ${ranAt - launchedAt} ms after the launch`);
+  if (ranAt > t0) assert.ok(s.decisions().some((d) => d.rule === 'studio.launch.gapMs' && /run_playtest Game: waiting .* before changing Studio's settings there/.test(d.summary)));
+});

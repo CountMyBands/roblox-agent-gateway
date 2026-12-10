@@ -709,6 +709,33 @@ test('run_playtest: clip and device go through forward; the clip path comes back
   assert.deepEqual(s.calls.filter((c) => c.tool === 'video_capture').map((c) => c.args.is_start), [true, false]);
 });
 
+test("run_playtest: a clip of a multi-client test records its first player's own Studio until its report is in (run_a7f24904 got none)", async () => {
+  const { projects } = duelProject(tmp());
+  const s = setup({
+    projects,
+    sessions: (id) => (id === 'agent:copy1' ? [{ target_studio_id: 'agent:srv1', role: 'server' }, { target_studio_id: 'agent:cl2', role: 'client', playerNumber: 2 }, { target_studio_id: 'agent:cl1', role: 'client', playerNumber: 1 }] : []),
+  });
+  const { value } = await s.run({ project: 'Game', suites: ['Duel'], unit: false, clip: true });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.equal(value.clip, 'C:/clips/a.mp4');
+  const filmed = s.calls.filter((c) => c.tool === 'video_capture');
+  assert.deepEqual(filmed.map((c) => [c.args.target_studio_id, c.args.is_start, c.args.datamodel_type]), [['agent:cl1', true, 'Client'], ['agent:cl1', false, 'Client']]);
+  const order = s.calls.map((c) => c.tool);
+  assert.ok(order.indexOf('multiStart') < order.indexOf('video_capture'), 'after the test started');
+  assert.ok(order.lastIndexOf('video_capture') < order.indexOf('multiClean'), 'stopped before its Studios close');
+});
+
+test('run_playtest: a multi-client clip whose first player never shows in the list says so (clip_error), and the suites stand', async () => {
+  const { projects } = duelProject(tmp());
+  let t = Date.parse('2026-12-10T11:30:00Z');
+  const s = setup({ projects, now: () => t, sessions: () => { t += PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS; return []; } });
+  const { value } = await s.run({ project: 'Game', suites: ['Duel'], unit: false, clip: true });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.equal(value.clip, undefined);
+  assert.match(value.copies[0].clip_error, /first player was not in the gateway's list in time/);
+  assert.equal(s.calls.filter((c) => c.tool === 'video_capture').length, 0);
+});
+
 test("run_playtest: a clip is copied to the hub as video_capture's are (recordings/<id>/), and the answer and report give the hub path", async () => {
   const { projects } = oneProject(tmp());
   const dataDir = tmp();
@@ -3056,4 +3083,52 @@ test('network: the machine\'s file written mid-run (the copy\'s Studio saving it
   assert.deepEqual(atClose, [0], 'back before the copy closed');
   assert.equal(net.machine.value, 0);
   assert.ok(s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE' && /held IncomingReplicationLag 0\.25 s after the run; put back to 0 s/.test(e.summary)));
+});
+
+test("network: Studio writing the delay to the machine's file again just after it was put back (mac_book 2026-12-10, run_f095fadb) doesn't fail the copy; the run puts the file and the copy back before it closes", async () => {
+  const { projects } = oneProject(tmp());
+  const net = lagMachine(0);
+  // The copy's Studio writes its settings a moment late: the window's first put-back is overwritten with the delay.
+  const host = net.hostFor().host;
+  const write = host.replicationLag.bind(host);
+  let copyLag = 0;
+  let late = true;
+  host.replicationLag = async (value = null) => { const r = await write(value); if (value !== null && late && copyLag > 0) { late = false; net.machine.value = copyLag; } return r; };
+  const atClose = [];
+  const s = setup({
+    projects, hostFor: () => ({ host }), quietWindow: net.quietWindow,
+    studio: (kind, _target, code) => {
+      if (kind === 'lag') { copyLag = Number(/IncomingReplicationLag = ([0-9.]+)/.exec(code)[1]); net.machine.value = copyLag; }
+      return undefined;
+    },
+    close: () => { atClose.push(net.machine.value); return undefined; },
+  });
+  const { value } = await s.run({ project: 'Game', network: { incomingReplicationLag: 0.2 } });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.equal(value.error, undefined);
+  assert.deepEqual(value.copies[0].network, { incomingReplicationLag: 0.2, machine: 'agent', machine_value: 0, check: { copy: 0, file: 0, repaired: true, held: 0.2 } });
+  assert.deepEqual(atClose, [0], 'back before the copy closed');
+  assert.equal(copyLag, 0, 'the copy itself is back to 0');
+  assert.ok(s.activity.list().some((e) => /still holds IncomingReplicationLag 0\.2, not 0 \(Studio wrote it again after it was put back\)/.test(e.message ?? '')));
+});
+
+test('network: a copy that cannot take the delay still gets its own value back and the file checked before it closes', async () => {
+  const { projects } = oneProject(tmp());
+  const net = lagMachine(0);
+  let tries = 0;
+  const s = setup({
+    projects, hostFor: net.hostFor, quietWindow: net.quietWindow,
+    // The first set reaches Studio (it writes the file) but its answer is lost.
+    studio: (kind, _target, code) => {
+      if (kind !== 'lag') return undefined;
+      net.machine.value = Number(/IncomingReplicationLag = ([0-9.]+)/.exec(code)[1]);
+      return ++tries === 1 ? text('MCP error -32001: Request timed out', true) : undefined;
+    },
+  });
+  const { value } = await s.run({ project: 'Game', network: { incomingReplicationLag: 0.2 } });
+  assert.equal(value.ok, false);
+  assert.match(value.error, /could not set IncomingReplicationLag/);
+  assert.deepEqual(value.copies[0].network.check, { copy: 0, file: 0, repaired: false });
+  assert.deepEqual(s.calls.filter((c) => c.tool === 'lag').map((c) => /= ([0-9.]+)/.exec(c.args.code)[1]), ['0.2', '0'], 'the copy set back to 0');
+  assert.equal(net.machine.value, 0);
 });

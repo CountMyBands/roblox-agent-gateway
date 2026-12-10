@@ -1878,12 +1878,21 @@ export const PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS = 10;
  * starting has read the file) and no multi-client test's Studios. A solo copy sets the delay in its own Studio and the
  * file is put back at once; a multi-client test's server and players read it from the file as they start, so the file
  * holds it until they have joined. After the run the copy's own value goes back too, and the file is checked (and put
- * back if anything wrote it since), before the copy closes. What a window would put back is kept on disk
- * (PLAYTESTS_SCRIPTED_NETWORK_RESTORE_FILE) until it is back, so a gateway that stops mid-window puts it back when it
- * starts. Such a copy is never reused: it takes no warm copy, is never handed on or kept warm, and closes after the
- * run. Copies on one machine with different delays run at once: each Studio keeps the value it set.
+ * back if anything wrote it since), before the copy closes. A copy's Studio may write its settings again mid-run, so
+ * while a run plays with the delay on a machine every Studio start there (each launch: the launcher's beforeLaunch; each
+ * multi-client test's start) is preceded by a check of the file. Studio may also write the delay a moment after a
+ * window put the file back: that check, and the one after the run, put it back, and the copy plays on. A copy that may
+ * hold the delay (its set failed after reaching Studio) still gets its own value back after the run. While a run plays
+ * with the delay on a machine, a window takes the machine's value from that run (or from a put-back still owed), never
+ * from a file a copy's Studio wrote. What a window would put back is kept on disk
+ * (PLAYTESTS_SCRIPTED_NETWORK_RESTORE_FILE) until it is back: a gateway that stops mid-window puts it back when it
+ * starts, and a put-back that did not take is done before the next Studio starts there. Such a copy is never reused: it
+ * takes no warm copy, is never handed on or kept warm, and closes after the run. Copies on one machine with different
+ * delays run at once: each Studio keeps the value it set.
  *
- * Why: the user 2026-12-10: no leaks into the next copy or into the user's own Studio on that machine.
+ * Why: the user 2026-12-10: no leaks into the next copy or into the user's own Studio on that machine. run_f095fadb
+ *   (2026-12-10): a Mac's copy wrote the delay to the file just after the window put it back; the copy failed with
+ *   "still holds IncomingReplicationLag 0.2, not 0", and nothing set it back or checked the file again.
  * Applies to: run_playtest
  */
 export const PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE = true;
