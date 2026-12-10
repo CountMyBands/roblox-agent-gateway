@@ -448,6 +448,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     },
   });
   router.use({ hooks: { updateHeld: () => scripted.updateHeld() } });
+  // run_playtest network: Studio's settings file checked before each launch on a machine where a run plays with delay.
+  L.launcher.setBeforeLaunch((m) => scripted.network.beforeStart(m));
 
   // 12. gateway_status and gateway_restart, last: they read every other feature.
   const status = createStatus({

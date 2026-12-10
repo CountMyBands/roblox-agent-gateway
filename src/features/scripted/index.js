@@ -1234,7 +1234,7 @@ export function createFeature(ctx) {
         };
         const at = machineOf(target);
         const { began, join: joined } = lag > 0
-          ? (await network.withSpawn({ machine: at, lag, label }, spawn)).value
+          ? (await network.withSpawn({ machine: at, lag, label, copy: target }, spawn)).value
           : PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE && at ? await network.starting(at, spawn) : await spawn();
         if (!began.ok) throw new Error(`the multi-client test was not started: ${began.error}`);
         if (began.value.isError && PLAY_CRASH.test(began.value.text)) throw playCrashError(`the multi-client test did not start: ${began.value.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
@@ -1701,7 +1701,7 @@ export function createFeature(ctx) {
       // wrote it since), before the copy closes; a copy that went away is only checked from its machine.
       if (lagged && out.network) {
         try {
-          out.network.check = await network.restore({ target: lost || playCrashed ? null : target, machine: lagged.machine, value: lagged.value, label, solo: lagged.solo });
+          out.network.check = await network.restore({ target: lost || playCrashed ? null : target, copy: /** @type {string} */ (target), machine: lagged.machine, value: lagged.value, label, solo: lagged.solo });
         } catch (e) { out.network.restore_error = e instanceof Error ? e.message : String(e); }
       }
       // How long a copy holds its slot, for the wait estimate (only copies that opened: a failed open says nothing about it).
@@ -2385,6 +2385,8 @@ export function createFeature(ctx) {
       list: () => structuredClone(recent),
     },
     injectHarness,
+    /** run_playtest network: beforeStart for the launcher (each launch on a machine where a run plays with delay). */
+    network: { beforeStart: (/** @type {string} */ machine) => network.beforeStart(machine), active: () => network.active(), pending: () => network.pending() },
     /** For gateway_status (runPlaytest): copies in use or opening, and the cap. */
     summary: () => ({
       running: runningNow(), maxCopies: slotsNow(), runs: recent.filter((r) => r.state === 'running').length, inLine: slotQueue.length + openQueue.length + roomWaiting(), warm: warm.length,

@@ -1878,7 +1878,9 @@ export const PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS = 10;
  * starting has read the file) and no multi-client test's Studios. A solo copy sets the delay in its own Studio and the
  * file is put back at once; a multi-client test's server and players read it from the file as they start, so the file
  * holds it until they have joined. After the run the copy's own value goes back too, and the file is checked (and put
- * back if anything wrote it since), before the copy closes. What a window would put back is kept on disk
+ * back if anything wrote it since), before the copy closes. A copy's Studio may write its settings again mid-run, so
+ * while a run plays with the delay on a machine every Studio start there (each launch: the launcher's beforeLaunch; each
+ * multi-client test's start) is preceded by a check of the file. What a window would put back is kept on disk
  * (PLAYTESTS_SCRIPTED_NETWORK_RESTORE_FILE) until it is back, so a gateway that stops mid-window puts it back when it
  * starts. Such a copy is never reused: it takes no warm copy, is never handed on or kept warm, and closes after the
  * run. Copies on one machine with different delays run at once: each Studio keeps the value it set.

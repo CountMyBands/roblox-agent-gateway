@@ -101,7 +101,7 @@ test('withSpawn: the file holds the delay only while the multi-client test start
   let release = () => {};
   const gate = new Promise((r) => { release = () => r(undefined); });
   const seen = [];
-  const lagged = s.network.withSpawn({ machine: 'edu', lag: 0.5, label: 'a' }, async () => { seen.push(['lagged starts', s.machine.value]); await gate; return 'joined'; });
+  const lagged = s.network.withSpawn({ machine: 'edu', lag: 0.5, label: 'a', copy: 'edu:m' }, async () => { seen.push(['lagged starts', s.machine.value]); await gate; return 'joined'; });
   await new Promise((r) => setTimeout(r, 5));
   const plain = s.network.starting('edu', async () => { seen.push(['plain starts', s.machine.value]); return 'ok'; });
   const elsewhere = s.network.starting('mac', async () => { seen.push(['other machine starts', null]); });
@@ -117,11 +117,11 @@ test('withSpawn: the file holds the delay only while the multi-client test start
 
 test('windows on one machine take turns; a spawn that throws still puts the file back', async () => {
   const s = make({ fileValue: 0 });
-  await assert.rejects(s.network.withSpawn({ machine: 'edu', lag: 1, label: 'a' }, async () => { throw new Error('the test did not start'); }), /did not start/);
+  await assert.rejects(s.network.withSpawn({ machine: 'edu', lag: 1, label: 'a', copy: 'edu:m' }, async () => { throw new Error('the test did not start'); }), /did not start/);
   assert.equal(s.machine.value, 0);
   const order = [];
   await Promise.all([
-    s.network.withSpawn({ machine: 'edu', lag: 1, label: 'a' }, async () => { order.push(['a', s.machine.value]); await new Promise((r) => setTimeout(r, 10)); order.push(['a end', s.machine.value]); }),
+    s.network.withSpawn({ machine: 'edu', lag: 1, label: 'a', copy: 'edu:m' }, async () => { order.push(['a', s.machine.value]); await new Promise((r) => setTimeout(r, 10)); order.push(['a end', s.machine.value]); }),
     s.network.applySolo({ target: 'edu:c2', machine: 'edu', lag: 2, label: 'b' }).then(() => order.push(['b', s.machine.value])),
   ]);
   assert.deepEqual(order, [['a', 1], ['a end', 1], ['b', 0]]);
@@ -131,11 +131,11 @@ test('windows on one machine take turns; a spawn that throws still puts the file
 test('restore: the copy\'s own value back and the file checked; a file something wrote since is put back as a Decision', async () => {
   const s = make({ fileValue: 0 });
   await s.network.applySolo({ target: 'edu:c1', machine: 'edu', lag: 0.25, label: 'run_playtest Game' });
-  assert.deepEqual(await s.network.restore({ target: 'edu:c1', machine: 'edu', value: 0, label: 'run_playtest Game', solo: true }), { copy: 0, file: 0, repaired: false });
+  assert.deepEqual(await s.network.restore({ target: 'edu:c1', copy: 'edu:c1', machine: 'edu', value: 0, label: 'run_playtest Game', solo: true }), { copy: 0, file: 0, repaired: false });
   assert.equal(s.copies.get('edu:c1'), 0, 'a copy kept open would play without delay');
   // Something (the copy's Studio saving its settings) wrote the delay to the file mid-run.
   s.machine.value = 0.25;
-  const r = await s.network.restore({ target: null, machine: 'edu', value: 0, label: 'run_playtest Game', solo: false });
+  const r = await s.network.restore({ target: null, copy: 'edu:c1', machine: 'edu', value: 0, label: 'run_playtest Game', solo: false });
   assert.deepEqual(r, { copy: null, file: 0, repaired: true, held: 0.25 });
   assert.equal(s.machine.value, 0);
   const d = s.activity.list().find((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE');
@@ -216,4 +216,45 @@ test('host scripts: Windows and Mac read the delay and, given a value, replace o
   assert.match(sh, /\\10\.25\\2\|' "\$p" > "\$p\.part" && mv -f "\$p\.part" "\$p"/);
   assert.doesNotMatch(macReplicationLag(null), /mv -f/, 'a read writes nothing');
   assert.throws(() => macReplicationLag(Number.NaN), /not a number of seconds/);
+});
+
+test('beforeStart: while a copy plays with the delay on a machine, a Studio start there finds the file put back (a Decision); otherwise it reads nothing', async () => {
+  const s = make({ fileValue: 0 });
+  let reads = 0;
+  const host = s.host;
+  const counting = { async replicationLag(v = null) { reads++; return host.replicationLag(v); } };
+  const n = createNetwork({ activity: s.activity, hostFor: () => ({ host: counting }), quietWindow: async (_m, t) => t(), luau: s.luau });
+  await n.beforeStart('edu');
+  assert.equal(reads, 0, 'no run plays with delay: nothing read');
+  await n.applySolo({ target: 'edu:c1', machine: 'edu', lag: 0.2, label: 'a' });
+  await n.applySolo({ target: 'edu:c2', machine: 'edu', lag: 0.4, label: 'b' });
+  assert.deepEqual(n.active(), { edu: 0 });
+  // The copy's Studio saves its settings mid-Play (EDU 2026-12-10).
+  s.machine.value = 0.2;
+  await n.beforeStart('edu');
+  assert.equal(s.machine.value, 0);
+  assert.ok(s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE' && /held IncomingReplicationLag 0\.2 s \(a copy playing with network delay wrote them\); put back to 0 s before a Studio starts there/.test(e.summary)));
+  // A multi-client test without delay starting there checks it too.
+  s.machine.value = 0.4;
+  await n.starting('edu', async () => { assert.equal(s.machine.value, 0, 'put back before its Studios start'); });
+  // One copy's run ends: the other still plays with the delay. A restore for a copy that never took it changes nothing.
+  await n.restore({ target: 'edu:c1', copy: 'edu:c1', machine: 'edu', value: 0, label: 'a', solo: true });
+  await n.restore({ target: null, copy: 'edu:never', machine: 'edu', value: 0, label: 'x', solo: false });
+  assert.deepEqual(n.active(), { edu: 0 });
+  await n.restore({ target: 'edu:c2', copy: 'edu:c2', machine: 'edu', value: 0, label: 'b', solo: true });
+  assert.deepEqual(n.active(), {});
+  const before = reads;
+  await n.beforeStart('edu');
+  assert.equal(reads, before, 'no run left: nothing read');
+});
+
+test('beforeStart never stops a start: a file it cannot read is an Activity line', async () => {
+  const s = make({ fileValue: 0 });
+  await s.network.applySolo({ target: 'edu:c1', machine: 'edu', lag: 0.2, label: 'a' });
+  const broken = createNetwork({ activity: s.activity, hostFor: () => ({ problem: 'link down' }), quietWindow: async (_m, t) => t(), luau: s.luau });
+  await broken.beforeStart('edu');
+  await s.network.beforeStart('mac_book');
+  s.host.replicationLag = async () => { throw new Error('link down'); };
+  await s.network.beforeStart('edu');
+  assert.ok(s.activity.list().some((e) => /could not check Studio's settings on 'edu' before a Studio starts: link down/.test(e.message ?? '')));
 });
