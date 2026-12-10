@@ -226,35 +226,31 @@ hub -> app  rojo.picker.clone {"url","folder"}       {"dir","files"} | {"error",
 
 ## The app in device mode
 
-- `electron/main.cjs` switches to device mode when the data folder holds
-  `device.json` (`{ hubUrl, device, token, routes }`). It then runs no gateway and no
-  doorway: the window loads the hub's dashboard with the token on every request, the
-  tray shows whether the hub answers and how the device is connected, and new
-  approval requests raise a notification (and a dock badge on the Mac).
-- The client runs inside the app (`startDevice` from `client/rag-client.mjs`), keeping
-  its state in `<data>/client/client.json`.
-- Data folder: `%APPDATA%\roblox-agent-gateway` on Windows,
-  `~/Library/Application Support/roblox-agent-gateway` on the Mac. Its log is
-  `desktop.log` there.
+- The hub and every other machine run the same app (`app/main.js`, `app/shell.js`). It starts as a paired
+  device when its secret store holds a pairing (`DEVICES_CLIENT_PAIRING_SECRET_NAME`: the hub's address, the
+  machine id, its device token, its routes and the hub certificate's pin), and as the hub when this PC holds the
+  network. With neither, its first window offers **Create a network** and **Join a network**.
+- As a device it runs no gateway and no doorway. The device client (`src/devices/client.js`, started by
+  `startDevice`) keeps the link to the hub on the machine's route list (see Routes) and answers the hub's
+  methods (Protocol). The window shows the hub's dashboard, the tray says whether the hub answers, and new
+  approval requests raise a notification (and a Dock badge on a Mac).
+- Data folder: `%APPDATA%\agent-gateway-v3` on Windows, `~/Library/Application Support/agent-gateway-v3`
+  on a Mac (`DATA_FOLDER_NAME`, `DEVICES_MAC_DATA_DIR`). Its log is `desktop.log` there; the device link's
+  own lines also reach the hub's Activity and `<data>/logs/devices.jsonl` on the hub.
+- Start at login (`app.launchAtLogin`, on by default) keeps the machine reachable after a restart: the hub
+  reaches a machine only while its app runs.
 
 ## Installing on a machine
 
-`npm run install:device -- <machine> --pairing <device.json>` from the hub PC (the file
-from **Pair** on the Devices page), over the machine's SSH settings in `config.json`:
+1. Install the app there: the Windows installer, or the Mac zip unpacked into `/Applications` (both from a
+   release). Updates after that come from the hub (Updates below); nothing is installed by hand again.
+2. On the hub, open **Add a machine**: it shows a one-time code and the address to dial.
+3. Open the app on the new machine, pick **Join a network**, and enter that address and the code. The hub
+   adds the machine under its host name, or pairs the app to a machine already on the list when **For**
+   names it, and the app keeps its pairing in its secret store.
 
-- **Mac:** copies the source to `~/.rag/build`, builds the app there (`npm ci`, the Mac tools
-  from `lib/recorder/build-mac-tools.sh`, and `electron-builder --mac --dir --arm64`; a
-  Mac app cannot be built on Windows), signs it with the Mac's own identity (see below), installs it to `/Applications`, adds a login item
-  (`~/Library/LaunchAgents/com.robloxagentgateway.app.plist`) and opens it.
-  `--no-build` reuses the last build.
-- **Windows:** copies `dist\win-unpacked` (from `npm run update`) to
-  `%LOCALAPPDATA%\Programs\Roblox Agent Gateway`, adds Start menu and Startup shortcuts,
-  and starts it in the signed-in user's session.
-- `--no-pair` keeps the device's current token.
-
-To install by hand instead: unzip the app from the latest GitHub release (or a build),
-then put the `device.json` that **Pair** on the hub's Devices page saves into the data
-folder above (`{ "hubUrl", "device", "token", "routes" }`).
+A machine whose pairing is lost or refused shows as not paired on the Devices map; a code made for it
+(**For** in Add a machine) pairs its app again the same way.
 
 ## Machine ids and renaming a machine
 
