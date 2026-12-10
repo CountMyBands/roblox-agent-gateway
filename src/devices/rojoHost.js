@@ -9,7 +9,8 @@
 //   rojo.start {file, address, port, log}
 //                                 `rojo serve` of a .project.json(c) that exists here, from its folder, on
 //                                 ROJO_SERVE_ADDRESS only (any other address is refused), at the hub's port, with
-//                                 this app's Rojo (resolveRojoCommand: the bundled one), its output in this app's own
+//                                 the Rojo findRojo picks (ROJO_REMOTE_COMMAND on PATH and ROJO_REMOTE_PATH's folders
+//                                 first, so a project's Rokit pin wins; else the app's bundled one), its output in this app's own
 //                                 logs folder (<data>/logs/rojo, ROJO_LOGS_FOLDER): {pid, logDir} | {error}
 //   rojo.check {pid, port, log}   {alive, server, last, logDir}: the pid alive, the port's /api/rojo (probe), the
 //                                 log's last line
@@ -31,7 +32,7 @@ import { revealOnThisPc } from '../features/rojo/details.js';
 import { PROJECT_FILE_NAME, cloneHere, expand, findHere, isGitUrl, listHere, repoName } from '../features/rojo/picker.js';
 import { checkHostPath } from '../features/rojo/remote.js';
 import { validPort } from './routes.js';
-import { ROJO_KILL_ONLY_REAL_ROJO, ROJO_LOGS_FOLDER, ROJO_SERVE_ADDRESS } from '../constants/rojo.js';
+import { ROJO_KILL_ONLY_REAL_ROJO, ROJO_LOGS_FOLDER, ROJO_REMOTE_COMMAND, ROJO_REMOTE_PATH, ROJO_SERVE_ADDRESS } from '../constants/rojo.js';
 
 /** A server log's file name the hub names: its project's id and .log, no folder. */
 const LOG_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}\.log$/; // not-a-rule: the shape of the names the hub gives (<project id>.log)
@@ -42,13 +43,52 @@ const LINE_CHARS = 300; // not-a-rule: a log line's width, as remote.js
 const NO_PROMPTS = Object.freeze(['-c', 'credential.interactive=never', '-c', 'core.sshCommand=ssh -o BatchMode=yes']);
 
 /**
+ * The folders this machine looks in for ROJO_REMOTE_COMMAND, in order: ROJO_REMOTE_PATH's (Rokit, Aftman, Foreman,
+ * Cargo, then Homebrew's on a Mac), then the app's own PATH. An app started at login has no shell's PATH, which is why
+ * those folders are named. On Windows only ROJO_REMOTE_PATH's home folders apply (Homebrew's are a Mac's).
+ * @param {{platform?: string, home?: string, env?: NodeJS.ProcessEnv}} [o]
+ * @returns {string[]}
+ */
+export function rojoSearchFolders({ platform = process.platform, home = os.homedir(), env = process.env } = {}) {
+  const windows = platform === 'win32';
+  const p = windows ? path.win32 : path.posix;
+  const named = ROJO_REMOTE_PATH.split(':').flatMap((entry) => {
+    if (entry.startsWith('$HOME/')) return [p.join(home, ...entry.slice('$HOME/'.length).split('/'))];
+    return windows ? [] : [entry];
+  });
+  const own = String((windows ? env.Path ?? env.PATH : env.PATH) ?? '').split(windows ? ';' : ':').filter(Boolean);
+  return [...new Set([...named, ...own])];
+}
+
+/**
+ * The Rojo this machine runs for a project, as the hub's old SSH script chose it: ROJO_REMOTE_COMMAND in
+ * rojoSearchFolders (a project's Rokit, Aftman or Foreman shim wins, run from the project's folder), else the app's own
+ * (resolveRojoCommand: the bundled Rojo, else ROJO_REMOTE_COMMAND by name, so the log says it was not found).
+ * @param {{dataDir: string, platform?: string, home?: string, env?: NodeJS.ProcessEnv, isFile?: (file: string) => boolean, bundled?: () => string}} o
+ */
+export function findRojo({ dataDir, platform = process.platform, home = os.homedir(), env = process.env, isFile = isRunnable, bundled }) {
+  const p = platform === 'win32' ? path.win32 : path.posix;
+  const name = platform === 'win32' ? `${ROJO_REMOTE_COMMAND}.exe` : ROJO_REMOTE_COMMAND;
+  for (const folder of rojoSearchFolders({ platform, home, env })) {
+    const file = p.join(folder, name);
+    if (isFile(file)) return file;
+  }
+  return bundled ? bundled() : resolveRojoCommand({ dataDir, env });
+}
+
+/** A file that exists and is not a folder. @param {string} file */
+function isRunnable(file) {
+  try { return fs.statSync(file).isFile(); } catch { return false; }
+}
+
+/**
  * @param {{
  *   dataDir: string, processes?: import('../features/rojo/adapters.js').RojoProcesses, rojoCommand?: string|(() => string),
  *   run?: import('../machines/hosts/common.js').Run|null, platform?: string, home?: string,
  *   reveal?: (osName: 'windows'|'mac', folder: string) => Promise<void>, log?: (line: string) => void,
  * }} o
  *   dataDir: the app's data folder (its logs/rojo, and the copy of its Rojo); processes: tests pass fakes (fakes.js);
- *   rojoCommand: default resolveRojoCommand (the app's bundled Rojo); run: the app's process runner, for git clones
+ *   rojoCommand: default findRojo (a Rojo on PATH or in ROJO_REMOTE_PATH's folders, else the app's bundled one); run: the app's process runner, for git clones
  *   (none: clones are refused); reveal: default Explorer or Finder (details.js)
  */
 export function createRojoHost({ dataDir, processes = realProcesses, rojoCommand, run = null, platform = process.platform, home = os.homedir(), reveal = revealOnThisPc, log = () => {} }) {
@@ -58,7 +98,7 @@ export function createRojoHost({ dataDir, processes = realProcesses, rojoCommand
   const logDir = path.join(dataDir, ...ROJO_LOGS_FOLDER);
   /** @type {string|null} */
   let resolved = null;
-  const command = () => (resolved ??= typeof rojoCommand === 'function' ? rojoCommand() : rojoCommand ?? resolveRojoCommand({ dataDir }));
+  const command = () => (resolved ??= typeof rojoCommand === 'function' ? rojoCommand() : rojoCommand ?? findRojo({ dataDir, platform, home }));
   /** The servers this app started (this run): a kill names them in the app's log. @type {Set<number>} */
   const started = new Set();
 

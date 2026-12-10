@@ -1206,9 +1206,9 @@ export const ROJO_REMOTE_APP_FOLDERS = Object.freeze(['/Applications', '~/Applic
 export const ROJO_REMOTE_BUNDLED_ROJO = 'Contents/Resources/rojo/rojo';
 
 /**
- * Folders put before PATH on a remote host.
+ * Folders put before PATH on a remote host, and where a paired machine's app looks for ROJO_REMOTE_COMMAND before its bundled Rojo (src/devices/rojoHost.js findRojo; on Windows only the $HOME ones).
  *
- * Why: A command over SSH runs without the login shell's PATH, so the usual homes of Rojo and its toolchain managers are added.
+ * Why: A command over SSH, like an app started at login, runs without the login shell's PATH, so the usual homes of Rojo and its toolchain managers are added.
  * v2: none
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: rojo_project, rojo_connect
