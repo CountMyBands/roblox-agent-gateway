@@ -40,7 +40,7 @@ import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { DATA_FOLDER_NAME } from "../src/constants/data.js";
 import { UPDATES_KEEP_VERSIONS, UPDATES_REPO } from "../src/constants/app.js";
-import { BUILDERS_FILE, PLATFORMS, SHIPPABLE_PATHS, highestTagVersion, macBuilder, missingPlatforms, nextVersion, planRelease, pruneList, releaseBuilders, sshFor, summaryLine, tagVersion, winBuildCommand, winZipCommand, zipName } from "./release-lib.mjs";
+import { BUILDERS_FILE, PLATFORMS, SHIPPABLE_PATHS, highestTagVersion, isThisPC, macBuilder, missingPlatforms, nextVersion, planRelease, pruneList, releaseBuilders, sshFor, summaryLine, tagVersion, winBuildCommand, winZipCommand, zipName } from "./release-lib.mjs";
 import { sha256File, writeManifest } from "./release-manifest.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -187,17 +187,19 @@ function builtZip(out) {
 
 /**
  * Windows: scripts/release-build-win.mjs on the machine release-builders.json (or --win) names, over SSH like the Mac,
- * or here when none is named. A named builder that cannot build stops the release: it never falls back to this PC.
+ * or here when none is named or the named one is this PC (isThisPC). A named builder that cannot build stops the
+ * release: it never falls back to this PC.
  */
 async function buildWindows() {
   const p = "[win]";
   const t0 = Date.now();
   const zip = path.join(OUT, zipName(V, "win32-x64"));
   const tar = winArchive();
-  if (BUILDERS["win32-x64"]) {
-    const id = BUILDERS["win32-x64"];
-    const machine = machines().find((m) => m.id === id);
-    if (!machine) throw new Error(`the Windows builder '${id}' is not in machines.json (${BUILDERS_FILE} or --win names it)`);
+  const id = BUILDERS["win32-x64"];
+  const machine = id ? machines().find((m) => m.id === id) : null;
+  if (id && !machine) throw new Error(`the Windows builder '${id}' is not in machines.json (${BUILDERS_FILE} or --win names it)`);
+  if (id && isThisPC(machine)) console.log(`${p} '${id}' is this PC: building here`);
+  if (id && !isThisPC(machine)) {
     const ssh = sshFor(machine);
     console.log(`${p} building on '${id}' over SSH`);
     const out = await run(ssh.command, [...ssh.args, winBuildCommand(V, sha)], { prefix: "", input: (stdin) => fs.createReadStream(tar).pipe(stdin) })

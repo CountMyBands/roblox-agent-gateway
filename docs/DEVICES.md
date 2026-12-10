@@ -339,11 +339,12 @@ whether it had uncommitted changes) into the packed app. `config.json` can set
 `updates.repo`, `updates.checkMinutes`, or `updates.enabled: false`.
 
 Which machines build a release comes from `<data>/release-builders.json`
-(`{"win32-x64": "<machine>", "darwin-arm64": "<machine>"}`, or `--win`/`--mac`); a
-Windows builder gets `scripts/release-build-win.mjs` over SSH. A named builder that fails
-stops the release; it never falls back to building on the hub. `--win-here` builds
-Windows on the hub for that one run (the Windows builder is down and you chose the hub);
-`release-builders.json` stays as it is, so the next release uses its builder again.
+(`{"win32-x64": "<machine>", "darwin-arm64": "<machine>"}`, or `--win`/`--mac`). Windows
+builds on the hub when the file names the hub's own machine (its machines.json line is
+`local`) or names none, in the background with every step hidden; another Windows machine
+gets `scripts/release-build-win.mjs` over SSH. A named builder that fails stops the
+release; it never falls back to another machine. `--win-here` builds Windows on the hub
+for one run whatever the file names; `release-builders.json` stays as it is.
 
 ### Calls during an update
 

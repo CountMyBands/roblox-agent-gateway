@@ -94,6 +94,13 @@ export function sshFor(machine) {
 }
 
 /**
+ * Whether a builder named in release-builders.json (or --win) is this PC: its machines.json line is the local one
+ * (transport kind 'local', the hub), so it builds here instead of over SSH. By the machine's line, never its name.
+ * @param {{id: string, transport?: {kind?: string}}|undefined} machine
+ */
+export const isThisPC = (machine) => machine?.transport?.kind === "local";
+
+/**
  * The Mac to build on: the machine named `wanted`, else the first machine in machines.json reached over
  * SSH whose Studio MCP command is a Mac app (or that says it is a Mac). Undefined when there is none.
  * @param {{id: string, os?: string, transport?: {kind?: string, command?: string, args?: string[]}}[]} machines
