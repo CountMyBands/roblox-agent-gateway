@@ -11,7 +11,7 @@ import { fill } from '../../core/text.js';
 import { SIGN_IN_ACCOUNT_LOG_HEAD_BYTES, SIGN_IN_ACCOUNT_PATTERN, SIGN_IN_ASSISTANT_SETTINGS_BACKUP_SUFFIX, SIGN_IN_LOGS_TO_SCAN } from '../../constants/signIn.js';
 import {
   STUDIO_HOST_BASE64_LINE_BYTES, STUDIO_HOST_ERROR_LINES, STUDIO_HOST_NO_RESULT_OUTPUT_CHARS, STUDIO_HOST_NO_SSH_ARGS_MESSAGE,
-  STUDIO_HOST_PLACE_FILE_NAME, STUDIO_HOST_RESULT_MARK, STUDIO_HOST_STDERR_NOISE_PATTERN, STUDIO_LAUNCH_PROTOCOL_TEMPLATE,
+  STUDIO_HOST_PLACE_FILE_NAME, STUDIO_HOST_REPLICATION_LAG_SETTING, STUDIO_HOST_RESULT_MARK, STUDIO_HOST_STDERR_NOISE_PATTERN, STUDIO_LAUNCH_PROTOCOL_TEMPLATE,
 } from '../../constants/launches.js';
 import { RECORDINGS_SEGMENT_PATTERN } from '../../constants/capture.js';
 
@@ -304,4 +304,70 @@ export async function writeLocalSettings({ files, folder, userId, text }) {
   await files.copyFile(file, `${file}${SIGN_IN_ASSISTANT_SETTINGS_BACKUP_SUFFIX}`).catch((e) => { if (e?.code !== 'ENOENT') throw e; });
   await files.writeFile(`${file}.part`, text, 'utf8');
   await files.rename(`${file}.part`, file);
+}
+
+// ------------------------------------------------------------ Studio's network emulation setting (Mac or Windows)
+
+/**
+ * @typedef {{found: boolean, value: number|null}} LagSwap  what the machine's Studio settings file held
+ *   (launches.STUDIO_HOST_GLOBAL_SETTINGS_FILES) before a replicationLag call: found false when it has no such file or line
+ */
+
+/** The setting's line in Studio's settings file: its opening tag, its value, its closing tag. */
+export const LAG_LINE_PATTERN = `(<double name="${STUDIO_HOST_REPLICATION_LAG_SETTING}">)([^<]*)(</double>)`;
+const LAG_LINE = new RegExp(LAG_LINE_PATTERN);
+
+/** A delay in seconds as the file and Luau take it; throws on anything but a number of seconds. @param {*} value */
+export function lagLiteral(value) {
+  const n = Number(value);
+  if (typeof value === 'boolean' || value === null || value === '' || !Number.isFinite(n) || n < 0) throw new Error(`not a number of seconds: ${String(value).slice(0, 40)}`); // not-a-rule: characters quoted
+  return String(n);
+}
+
+/** The delay a settings file's text holds, or null when it has none. @param {*} text */
+export function replicationLagIn(text) {
+  const m = LAG_LINE.exec(String(text ?? ''));
+  if (!m) return null;
+  const n = Number(m[2]);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** The text with the delay set to value (null: the text has no such line). @param {string} text @param {number} value */
+export function withReplicationLag(text, value) {
+  if (!LAG_LINE.test(text)) return null;
+  const literal = lagLiteral(value);
+  return text.replace(LAG_LINE, (_, open, _old, close) => `${open}${literal}${close}`);
+}
+
+/**
+ * A host's answer to a replicationLag script: {found, value} after the result mark (value as the file wrote it).
+ * @param {string} stdout @returns {LagSwap}
+ */
+export function parseLagSwap(stdout) {
+  const raw = extractResult(stdout);
+  if (raw?.error) throw new Error(String(raw.error));
+  if (!raw?.found) return { found: false, value: null };
+  const n = Number(raw.value);
+  return Number.isFinite(n) ? { found: true, value: n } : { found: false, value: null };
+}
+
+/**
+ * On this computer: what Studio's settings file holds, and with value (not null) the delay set to it, the file
+ * replaced in one move.
+ * @param {{files: typeof fs.promises, file: string, value: number|null}} o @returns {Promise<LagSwap>}
+ */
+export async function swapLocalReplicationLag({ files, file, value }) {
+  /** @type {string} */
+  let text;
+  try { text = await files.readFile(file, 'utf8'); } catch (e) {
+    if (/** @type {*} */ (e)?.code === 'ENOENT') return { found: false, value: null };
+    throw e;
+  }
+  const before = replicationLagIn(text);
+  if (before === null) return { found: false, value: null };
+  if (value !== null) {
+    await files.writeFile(`${file}.part`, /** @type {string} */ (withReplicationLag(text, value)), 'utf8');
+    await files.rename(`${file}.part`, file);
+  }
+  return { found: true, value: before };
 }

@@ -53,6 +53,7 @@ import {
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS, PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS, PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS, PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS,
+  PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE, PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS,
 } from '../../constants/playtests.js';
 import {
   codeInfo, discoverTests, hasHarness, injectLuau, logLuau, mergeReports, playersLuau, multiCleanLuau, multiPollLuau, multiStartLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau,
@@ -60,6 +61,7 @@ import {
   manualSkippedText, suiteManual, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from './harness.js';
 import { parseOverrides, resolveModule } from './overrides.js';
+import { createNetwork, parseNetwork } from './network.js';
 import { pickedText, playtestOrder } from '../../core/playtestPick.js';
 import { purposeFrom } from '../../core/testCopy.js';
 import playtestRules from '../../rules/catalog/playtests.js';
@@ -95,6 +97,9 @@ import { sleep as realSleep } from '../../core/sleep.js';
  * @property {() => string} [randomId]
  * @property {() => boolean} [updatePending]  an update waits to stop the app (the router's updateHold): runs still waiting for their first copy end (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE)
  * @property {() => boolean} [updateEndsQueued]  the update waiting ends queued runs (a normal hold, not a drain one: APP_UPDATE_DRAIN); unset: updatePending
+ * @property {(machine: string) => {host?: *, problem?: *}} [hostFor]  a machine's OS side (its Studio settings file: network)
+ * @property {<T>(machine: string, task: () => Promise<T>, label?: string) => Promise<T>} [quietWindow]  runs task while no
+ *   Studio launches on machine (the launcher's; network)
  *
  * @typedef {object} RunGame  one game of a run, as the dashboard lists it
  * @property {string} project
@@ -122,6 +127,7 @@ import { sleep as realSleep } from '../../core/sleep.js';
  * @property {RunGame[]} games
  * @property {{markdown: string, json: string}|null} report
  * @property {{key: string, old?: *, new: *}[]} [overrides]  run_playtest overrides, set in its copies only (old once a copy applied them)
+ * @property {{incomingReplicationLag: number}} [network]  run_playtest network: the delay its copies played under
  *
  * @typedef {object} Group  one copy's share of a running run, as result_of shows it
  * @property {'queued'|'opening'|'running'|'done'} phase
@@ -234,6 +240,15 @@ export function createFeature(ctx) {
     touch();
     try { return answer(await forward('execute_luau', { target_studio_id: target, code, datamodel_type: datamodel }, { timeoutMs })); } finally { touch(); }
   };
+  // run_playtest network (PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE): the delay in the run's copies, never in the
+  // machine's Studio settings; what a stopped gateway left is put back as machines connect (machinesChanged).
+  const network = createNetwork({
+    activity,
+    hostFor: (machine) => (deps.hostFor ? deps.hostFor(machine) : { problem: 'this gateway gives run_playtest no access to its machines' }),
+    quietWindow: (machine, task, label) => (deps.quietWindow ? deps.quietWindow(machine, task, label) : task()),
+    luau: (target, code, datamodel, timeoutMs) => luau(target, code, datamodel, timeoutMs),
+    ...(ctx.dataDir ? { dataDir: ctx.dataDir } : {}),
+  });
   /**
    * A unit run's answer that is not a whole report: its failing cases when they can still be read (an answer cut at
    * execute_luau's limit), each named, plus one (run) case saying why the report could not be read and how long it was.
@@ -1005,6 +1020,7 @@ export function createFeature(ctx) {
     if (out.error) return 'the run broke';
     if (out.playNotStopped) return 'Play could not be stopped in it';
     if (out.overrides && PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY) return 'its settings carry the overrides of the run that used it';
+    if (out.network && PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE) return 'it played with network delay';
     if (out.suiteReport?.Cases?.some((/** @type {{Suite?: string}} */ c) => c.Suite === '(harness)')) return 'its harness did not answer';
     if (!sha256) return 'what it was made from is unknown';
     if (runs >= PLAYTESTS_SCRIPTED_WARM_MAX_RUNS) return `it served ${runs} runs, the most`;
@@ -1184,10 +1200,11 @@ export function createFeature(ctx) {
    * One multi-client Play session in a copy: start the test from Edit (through the playtests feature's holds), wait for
    * its report (metering its clients' wire alongside when asked), then make sure its Studios are gone and the gateway's
    * scripts are out of the copy.
-   * @param {{target: string, session: string[], clients: number, suiteTimeoutMs: number, label: string, of: string, say: (text: string) => void, lap: (key: string) => void, wire?: boolean}} o
+   * @param {{target: string, session: string[], clients: number, suiteTimeoutMs: number, label: string, of: string, say: (text: string) => void, lap: (key: string) => void, wire?: boolean, lag?: number}} o
+   *   lag: run_playtest network's delay: the test's server and players start with it (network.withSpawn)
    * @returns {Promise<{report: Record<string, *>, errors: string[], wire: string[], notes: string[]}>}
    */
-  async function multiSession({ target, session, clients, suiteTimeoutMs, label, of, say, lap, wire = false }) {
+  async function multiSession({ target, session, clients, suiteTimeoutMs, label, of, say, lap, wire = false, lag = 0 }) {
     say(`playing suites ${session.join(', ')} in ${target} with a server and ${clients} clients${wire ? ', metering their wire' : ''}${of}`);
     const suite = session.join(', ');
     // The test's server waits for the clients (boot), for the wire samplers (metered), runs the suites, waits for the
@@ -1206,13 +1223,23 @@ export function createFeature(ctx) {
         const id = `mc_${randomId()}`;
         const code = multiStartLuau({ id, names: session, clients, bootSeconds: round(PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS / SECOND), suiteSeconds: round(suiteTimeoutMs / SECOND), wire });
         const start = () => luau(target, code, 'Edit', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS);
-        const began = guard ? await guard(target, start) : { ok: /** @type {const} */ (true), value: await start() };
+        // The test's Studios start and join (they read Studio's settings file as they start): with network delay, inside
+        // its window, the file holding the delay; without, never inside another run's window (PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE).
+        const spawn = async () => {
+          const began = guard ? await guard(target, start) : { ok: /** @type {const} */ (true), value: await start() };
+          // PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS: a server that stalls opening the place starts no players and
+          // never runs the gateway's script that would give up on them; the copy would hold the Mac's slots for nothing.
+          const join = began.ok && !began.value.isError && began.value.text === 'STARTED' ? await joinCheck(target, clients) : null;
+          return { began, join };
+        };
+        const at = machineOf(target);
+        const { began, join: joined } = lag > 0
+          ? (await network.withSpawn({ machine: at, lag, label }, spawn)).value
+          : PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE && at ? await network.starting(at, spawn) : await spawn();
         if (!began.ok) throw new Error(`the multi-client test was not started: ${began.error}`);
         if (began.value.isError && PLAY_CRASH.test(began.value.text)) throw playCrashError(`the multi-client test did not start: ${began.value.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
         if (began.value.text !== 'STARTED') throw new Error(`the multi-client test did not start: ${began.value.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
-        // PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS: a server that stalls opening the place starts no players and
-        // never runs the gateway's script that would give up on them; the copy would hold the Mac's slots for nothing.
-        const join = await joinCheck(target, clients);
+        const join = /** @type {Awaited<ReturnType<typeof joinCheck>>} */ (joined);
         if (join.joined === false) {
           const why = join.unconnected
             ? fill(PLAYTESTS_SCRIPTED_CLIENTS_NEVER_CONNECTED_TEXT, { connected: join.connected ?? 0, clients, seconds: PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS })
@@ -1352,13 +1379,14 @@ export function createFeature(ctx) {
   /**
    * A copy (warm, or fresh), inject, units (when asked), suites (when any), clip, then close or keep warm.
    * @param {Project} project @param {Tests} tests @param {string} label @param {RunCallCtx} callCtx
-   * @param {{unit: boolean, filter?: string, suites: string[], sessions: string[][], suiteTimeoutMs: number, device?: string, orientation?: string, clip: boolean, onOpened: (target: string) => void, clients?: number, wired?: string[], front?: boolean, avoid?: Set<string>, overrides?: OverridePlan|null}} o
+   * @param {{unit: boolean, filter?: string, suites: string[], sessions: string[][], suiteTimeoutMs: number, device?: string, orientation?: string, clip: boolean, onOpened: (target: string) => void, clients?: number, wired?: string[], front?: boolean, avoid?: Set<string>, overrides?: OverridePlan|null, lag?: number}} o
    *   sessions: the suites in Play sessions of their own, one after another (a packed copy has one per copy it stands for)
    *   clients: more than 1: each session is a Studio multiplayer test with a server and this many clients (multiSession)
    *   wired: suites whose multi-client test is metered (`-- wire = true`)
    *   overrides: set in the copy's settings before the harness, Units and Play (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY)
+   *   lag: run_playtest network's delay (seconds; 0: none), in this copy's Play only (PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE)
    */
-  async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, sessions, suiteTimeoutMs, device, orientation, clip, onOpened, clients = 1, wired = [], front = false, avoid = undefined, overrides = null }) {
+  async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, sessions, suiteTimeoutMs, device, orientation, clip, onOpened, clients = 1, wired = [], front = false, avoid = undefined, overrides = null, lag = 0 }) {
     // A copy whose sessions start a server and clients holds a slot for each of them (clients + 1) while they run.
     // All of them on one machine, at most as many as the machine with the most slots has (takeSlot).
     const weight = clients > 1 ? clients + 1 : 1;
@@ -1395,7 +1423,9 @@ export function createFeature(ctx) {
     const onMove = () => { if (group.phase === 'queued') say(lineText(group)); };
     // A copy with overrides is this run's only (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY): its own setup, which no warm
     // copy has and none is ever kept with, so it takes no warm copy and none is handed to it.
-    const setup = `${setupOf(device, orientation)}${overrides ? '|overrides' : ''}`;
+    // A copy with network delay likewise (PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE).
+    const playsLagged = lag > 0 && sessions.some((x) => x.length);
+    const setup = `${setupOf(device, orientation)}${overrides ? '|overrides' : ''}${playsLagged ? '|network' : ''}`;
     // A warm copy of this game brings its slot along; otherwise the run waits in line for one.
     // A run of the same game may hand its copy over while this one waits (PLAYTESTS_SCRIPTED_WARM_HANDOFF).
     // A multi-client copy needs all its slots at once, more than a warm copy brings: it takes a fresh one.
@@ -1419,6 +1449,8 @@ export function createFeature(ctx) {
     let playCrashed = false;
     // The copy stopped answering mid-run (PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN): no Play stop is sent to it.
     let lost = false;
+    /** @type {{machine: string, value: number, solo: boolean}|null} what network.restore puts back after the run */
+    let lagged = null;
     /** @type {Record<string, *>[]} each Play session's report, as it answers */
     const reports = [];
     /** @type {Set<string>} the suites that answered (passed, failed or reported not run), in this copy */
@@ -1473,6 +1505,22 @@ export function createFeature(ctx) {
         lap('overrides');
       }
 
+      // run_playtest network: before the harness, so a machine that cannot emulate it (a machine fault) sends the share
+      // elsewhere before any test ran. Solo Play: the copy's Studio takes the delay now; a multi-client test's Studios
+      // take it as they start (multiSession).
+      if (playsLagged) {
+        const at = machineOf(/** @type {string} */ (target));
+        out.network = { incomingReplicationLag: lag, machine: at };
+        if (clients > 1) {
+          lagged = { machine: at, value: await network.ready(at), solo: false };
+        } else {
+          say(`setting ${lag} s of incoming replication lag in ${target}`);
+          lagged = { machine: at, value: (await network.applySolo({ target: /** @type {string} */ (target), machine: at, lag, label })).machineValue, solo: true };
+        }
+        out.network.machine_value = lagged.value;
+        lap('network');
+      }
+
       say(`writing the tests into ${target}`);
       let injected = await luau(/** @type {string} */ (target), injectLuau(tests), 'Edit', PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS);
       if (out.warm && (injected.isError || !/^OK /.test(injected.text))) {
@@ -1513,7 +1561,7 @@ export function createFeature(ctx) {
           const wire = session.some((name) => wired.includes(name));
           let played;
           try {
-            played = await multiSession({ target: /** @type {string} */ (target), session, clients, suiteTimeoutMs, label, of, say, lap, wire });
+            played = await multiSession({ target: /** @type {string} */ (target), session, clients, suiteTimeoutMs, label, of, say, lap, wire, lag: lagged ? lag : 0 });
           } catch (e) {
             // The copy went away before any suite answered: the share goes back in line (runShare).
             if (/** @type {*} */ (e)?.playCrash) playCrashed = reports.length === 0;
@@ -1649,6 +1697,13 @@ export function createFeature(ctx) {
       }
       return out;
     } finally {
+      // run_playtest network: the copy's own value back and the machine's settings file checked (put back if anything
+      // wrote it since), before the copy closes; a copy that went away is only checked from its machine.
+      if (lagged && out.network) {
+        try {
+          out.network.check = await network.restore({ target: lost || playCrashed ? null : target, machine: lagged.machine, value: lagged.value, label, solo: lagged.solo });
+        } catch (e) { out.network.restore_error = e instanceof Error ? e.message : String(e); }
+      }
       // How long a copy holds its slot, for the wait estimate (only copies that opened: a failed open says nothing about it).
       if (target) { holds.push(now() - slotAt); holds.splice(0, Math.max(0, holds.length - PLAYTESTS_SCRIPTED_ESTIMATE_SAMPLES)); }
       // A multi-client copy's test Studios are gone (multiSession): it goes on as any copy, with one slot, and gives back
@@ -1823,7 +1878,7 @@ export function createFeature(ctx) {
     const shares = [...buckets.map((sessions) => ({ sessions, clients: 1 })), ...[...multi].map(([clients, names]) => ({ sessions: names.map((name) => [name]), clients }))];
     const first = (/** @type {number} */ i) => i === 0 || !PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY;
     const runs = await Promise.all(shares.map((share, i) => runShare(project, tests, label, callCtx, {
-      unit: wantUnits && first(i), filter: args.filter, overrides: args.overridePlan ?? null, suites: share.sessions.flat(), sessions: share.sessions, suiteTimeoutMs: PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS,
+      unit: wantUnits && first(i), filter: args.filter, overrides: args.overridePlan ?? null, lag: Number(args.networkLag) || 0, suites: share.sessions.flat(), sessions: share.sessions, suiteTimeoutMs: PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS,
       // Emulated devices and clips are the copy's own Play client's; a multi-client test's clients are Studios of their own.
       // `-- wire = true` meters a multi-client suite's clients (PLAYTESTS_SCRIPTED_WIRE_LINE); a suite without clients has no meter.
       ...(share.clients > 1 ? { clients: share.clients, clip: false, wired: share.sessions.flat().filter((name) => suiteWire(tests, name)) } : { device: args.device, orientation: args.orientation, clip: args.clip === true && first(i) }), onOpened,
@@ -1847,10 +1902,12 @@ export function createFeature(ctx) {
       // TEST_COPIES_STALE_SOURCE_TEXT: a copy built while the project's sync was down: its results may test old code.
       ...(runs.some((r) => r.stale_source) ? { stale_source: true } : {}),
       ...(runs.some((r) => r.overrides) ? { overrides: /** @type {*} */ (runs.find((r) => r.overrides)).overrides } : {}),
+      // run_playtest network: the delay, and per copy where it played and what its machine's Studio settings held after.
+      ...(args.networkLag ? { network: { incomingReplicationLag: args.networkLag } } : {}),
       ...(runs.some((r) => r.audio_warning) ? { audio_warning: /** @type {*} */ (runs.find((r) => r.audio_warning)).audio_warning } : {}),
       ...(runs.some((r) => r.kept_warm) ? { kept_warm: runs.filter((r) => r.kept_warm).map((r) => r.target_studio_id) } : {}),
       ...(runs.some((r) => r.handed_on) ? { handed_on: runs.filter((r) => r.handed_on).map((r) => r.target_studio_id) } : {}),
-      copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, ...(r.clients ? { clients: r.clients } : {}), ...(r.warm ? { warm: 'reused' } : {}), timing: r.timing, ...(r.warning ? { warning: r.warning } : {}), ...(r.stale_source ? { stale_source: true } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}), ...(r.asset_warning ? { asset_warning: r.asset_warning } : {}), ...(r.audio_warning ? { audio_warning: r.audio_warning } : {}) })),
+      copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, ...(r.clients ? { clients: r.clients } : {}), ...(r.warm ? { warm: 'reused' } : {}), timing: r.timing, ...(r.warning ? { warning: r.warning } : {}), ...(r.stale_source ? { stale_source: true } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}), ...(r.asset_warning ? { asset_warning: r.asset_warning } : {}), ...(r.audio_warning ? { audio_warning: r.audio_warning } : {}), ...(r.network ? { network: r.network } : {}) })),
       ...(runs.find((r) => r.clip) ? { clip: runs.find((r) => r.clip)?.clip } : {}),
       ...(packed ? { packed: true, packed_note: packed } : {}),
       seconds: round((now() - started) / SECOND),
@@ -2165,6 +2222,12 @@ export function createFeature(ctx) {
       if ('error' in where) return { value: { ok: false, error: where.error }, isError: true };
       args = { ...args, overridePlan: { module: String(args.overrides_module).trim(), path: where.path, overrides: asked.overrides } };
     }
+    // network (PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE): checked now, so a bad value answers before any copy opens.
+    if (args.network !== undefined && args.network !== null) {
+      const lagAsked = parseNetwork(args.network);
+      if ('error' in lagAsked) return { value: { ok: false, error: lagAsked.error }, isError: true };
+      args = { ...args, networkLag: lagAsked.lag };
+    }
     const background = typeof args.async === 'boolean' ? args.async : PLAYTESTS_SCRIPTED_ASYNC_DEFAULT;
     /** @type {() => void} */
     let placed = () => {};
@@ -2192,6 +2255,7 @@ export function createFeature(ctx) {
       project: projects.length === 1 ? projects[0].name : 'all', state: 'running', startedAt: new Date(startedAt).toISOString(), finishedAt: null, seconds: null,
       intent: callCtx.intent ?? null, copies: [], games: [], report: null,
       ...(args.overridePlan ? { overrides: args.overridePlan.overrides.map((/** @type {*} */ o) => ({ key: o.key, new: o.value })) } : {}),
+      ...(args.networkLag ? { network: { incomingReplicationLag: args.networkLag } } : {}),
     };
     // The report's name is fixed now, so the run can say where it will be while it runs.
     const base = args.report === true ? reportBase(record.project, startedAt, record.id) : null;
@@ -2214,7 +2278,7 @@ export function createFeature(ctx) {
     };
     progress('starting');
     const runCtx = { ...callCtx, runId: record.id, progress, started: () => record.copies.length > 0, placed, groups: entry.groups };
-    activity.event({ type: 'run-playtest', message: `${record.label} started${record.intent ? ` (${record.intent})` : ''}` });
+    activity.event({ type: 'run-playtest', message: `${record.label} started${record.intent ? ` (${record.intent})` : ''}${record.network ? `, with ${record.network.incomingReplicationLag} s of incoming replication lag` : ''}` });
     const onOpened = (/** @type {string} */ target) => { record.copies.push(target); };
     const go = async () => {
       /** @type {Record<string, *>[]} */
@@ -2290,6 +2354,12 @@ export function createFeature(ctx) {
         async: { type: 'boolean', description: 'Default true. false: wait for the whole run in this call.' },
         overrides: { type: 'object', description: 'This run only: settings to change in its own copies before Units and Play, as dotted keys into the table overrides_module returns, e.g. {"Body.Machine": true}. Values: JSON, no null. A key that does not resolve fails the run before Play. Nothing on disk or in other runs changes.', additionalProperties: true },
         overrides_module: { type: 'string', description: 'The settings ModuleScript overrides change, or a Folder of them (each key starting with its child module): a repo path (src/Common/Shared/Settings) or a DataModel path (ReplicatedStorage.Common.Shared.Settings).' },
+        network: {
+          type: 'object',
+          description: `This run only: play its suites under network delay. incomingReplicationLag: seconds (0-${PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS}) Studio adds to everything each Studio of the test receives: the server and every player alike (Studio has no per-player, packet loss, jitter or bandwidth setting). Default 0: none. Set in the run's own copies only; the machine's Studio settings keep their value.`,
+          properties: { incomingReplicationLag: { type: 'number', minimum: 0, maximum: PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS } },
+          additionalProperties: false,
+        },
       },
       required: ['project'],
       additionalProperties: false,
@@ -2322,7 +2392,7 @@ export function createFeature(ctx) {
       machines: [...new Set([...machinesNow().map((m) => m.id), ...busy.keys()])].map((id) => ({ machine: id, running: busyOn(id), slots: machinesNow().find((m) => m.id === id)?.slots ?? 0 })),
     }),
     /** A machine joined, left, or had Playtests here or its slots changed: the line looks again now, not at its next recheck (PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS). */
-    machinesChanged: () => { if (admit()) moved(); },
+    machinesChanged: () => { if (admit()) moved(); void network.recover().catch(() => {}); },
     /** Room on a full machine for someone waiting (test copies' claim, for open_test_copy too): the oldest warm copy there closes. @param {string|null} machine */
     makeRoom: (machine) => makeRoom(machine),
     /** Warm copies now, oldest first: {project, target, runs, since}. */

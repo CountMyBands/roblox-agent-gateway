@@ -21,10 +21,10 @@ import path from 'node:path';
 import { fill } from '../../core/text.js';
 import { RECORDINGS_CAPTURE_FOLDER_MAC } from '../../constants/capture.js';
 import {
-  STUDIO_CLOSE_ENDS_PLAY_CHILDREN, STUDIO_CLOSE_MAC_KILL_GRACE_MS, STUDIO_HOST_CAPTURE_READ_TIMEOUT_MS, STUDIO_HOST_MAC_NOT_INSTALLED_MESSAGE,
+  STUDIO_CLOSE_ENDS_PLAY_CHILDREN, STUDIO_CLOSE_MAC_KILL_GRACE_MS, STUDIO_HOST_CAPTURE_READ_TIMEOUT_MS, STUDIO_HOST_GLOBAL_SETTINGS_FILES, STUDIO_HOST_MAC_NOT_INSTALLED_MESSAGE,
   STUDIO_HOST_MAC_PROCESS_LIST, STUDIO_HOST_MAC_PROCESS_TREE,
   STUDIO_HOST_MAC_STUDIO_MCP, STUDIO_HOST_SH, STUDIO_HOST_SIGN_IN_LINE_CHARS, STUDIO_HOST_SIGN_IN_LINES, STUDIO_HOST_SIGN_IN_LOG_NAME,
-  STUDIO_HOST_SIGN_IN_PLACE_GREP, STUDIO_HOST_STOP_POLL_MS, STUDIO_HOST_STOP_SETTLE_MS, STUDIO_PATHS_MAC_STUDIO, STUDIO_PROCESS_NAMES,
+  STUDIO_HOST_REPLICATION_LAG_SETTING, STUDIO_HOST_SIGN_IN_PLACE_GREP, STUDIO_HOST_STOP_POLL_MS, STUDIO_HOST_STOP_SETTLE_MS, STUDIO_PATHS_MAC_STUDIO, STUDIO_PROCESS_NAMES,
 } from '../../constants/launches.js';
 import {
   SIGN_IN_ACCOUNT_LOG_HEAD_BYTES, SIGN_IN_ACCOUNT_PATTERN, SIGN_IN_ASSISTANT_SETTINGS_BACKUP_SUFFIX, SIGN_IN_ASSISTANT_SETTINGS_FOLDERS, SIGN_IN_LOG_FOLDERS,
@@ -32,8 +32,8 @@ import {
 } from '../../constants/signIn.js';
 import { TEST_COPIES_DELIVER_STALL_MS, TEST_COPIES_DELIVER_TIMEOUT_MS, TEST_COPIES_MACHINE_FOLDER_MAC, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS } from '../../constants/testCopies.js';
 import {
-  MARK, below, captureSegments, checkLaunchFile, checkPid, checkPlaceName, checkUserId, commands, parseAccountScan, parseElapsed, placeFromCommandLine,
-  protocolLaunch, readLocalAccount, saidTrue, shQuote, sshVia, writeLocalSettings, writtenPlace,
+  MARK, below, captureSegments, checkLaunchFile, checkPid, checkPlaceName, checkUserId, commands, lagLiteral, parseAccountScan, parseElapsed, parseLagSwap,
+  placeFromCommandLine, protocolLaunch, readLocalAccount, saidTrue, shQuote, sshVia, swapLocalReplicationLag, writeLocalSettings, writtenPlace,
 } from './common.js';
 import { SIGN_IN_EVENTS } from './windows.js';
 import { isTestCopyFile } from '../placeHost.js';
@@ -53,6 +53,8 @@ const CAPTURE_BELOW = below(RECORDINGS_CAPTURE_FOLDER_MAC, HOME);
 const LOGS_BELOW = below(LOG_FOLDER_MAC, HOME);
 const [, SETTINGS_FOLDER_MAC] = SIGN_IN_ASSISTANT_SETTINGS_FOLDERS;
 const SETTINGS_BELOW = below(SETTINGS_FOLDER_MAC, HOME);
+const [, GLOBAL_SETTINGS_MAC] = STUDIO_HOST_GLOBAL_SETTINGS_FILES;
+const GLOBAL_SETTINGS_BELOW = below(GLOBAL_SETTINGS_MAC, HOME);
 const POLLS = Math.round(STUDIO_CLOSE_MAC_KILL_GRACE_MS / STUDIO_HOST_STOP_POLL_MS);
 const escapeRegExp = (/** @type {string} */ s) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 const STUDIO_BINARY = new RegExp(`${escapeRegExp(MAC_PROCESS)}(?=\\s|$)`);
@@ -131,6 +133,20 @@ export const macStudioAccount = () => `cd "$HOME"/${LOGS_BELOW} 2>/dev/null && f
  * copied beside it first, then the new one replaces it in one move.
  * @param {string} userId
  */
+/**
+ * Studio's network delay in its settings file (launches.STUDIO_HOST_GLOBAL_SETTINGS_FILES): what it holds, and with
+ * value (not null) set to it, the file replaced in one move. Answers {found, value}.
+ * @param {number|null} value
+ */
+export const macReplicationLag = (value) => {
+  const tag = `<double name="${STUDIO_HOST_REPLICATION_LAG_SETTING}">`;
+  const notFound = `echo '${MARK}{"found":false}'; exit 0`;
+  const write = value === null ? '' : `sed ${shQuote(`s|\\(${tag}\\)[^<]*\\(</double>\\)|\\1${lagLiteral(value)}\\2|`)} "$p" > "$p.part" && mv -f "$p.part" "$p" || exit 1; `;
+  return `p="$HOME"/${shQuote(GLOBAL_SETTINGS_BELOW)}; [ -f "$p" ] || { ${notFound}; }; `
+    + `v=$(sed -n ${shQuote(`s|.*${tag}\\([^<]*\\)</double>.*|\\1|p`)} "$p" | head -n 1); [ -n "$v" ] || { ${notFound}; }; `
+    + `${write}printf '%s{"found":true,"value":"%s"}\\n' '${MARK}' "$v"`;
+};
+
 export const macAssistantSettingsWrite = (userId) => `d="$HOME"/${shQuote(SETTINGS_BELOW)} && mkdir -p "$d" && p="$d"/${checkUserId(userId)}.json && `
   + `{ [ ! -f "$p" ] || cp -p "$p" "$p"${shQuote(SIGN_IN_ASSISTANT_SETTINGS_BACKUP_SUFFIX)}; } && cat > "$p.part" && mv -f "$p.part" "$p" && echo ${MARK}true`;
 
@@ -275,6 +291,12 @@ export function createMacHost({ machine, remote, run, home = os.homedir(), files
       if (!ssh) return writeLocalSettings({ files, folder: local(SETTINGS_BELOW), userId, text });
       const [command, args] = ssh(macAssistantSettingsWrite(userId));
       if (!saidTrue(await cmd.text(command, args, { input: Buffer.from(text, 'utf8') }))) throw new Error(`could not write ${SETTINGS_FOLDER_MAC}/${userId}.json on '${machine.id}'`);
+    },
+
+    // run_playtest's network option (PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE).
+    async replicationLag(value = null) {
+      if (!ssh) return swapLocalReplicationLag({ files, file: local(GLOBAL_SETTINGS_BELOW), value });
+      return parseLagSwap(await sh(macReplicationLag(value)));
     },
 
     async readCapture(relative) {

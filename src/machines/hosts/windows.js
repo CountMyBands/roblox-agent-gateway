@@ -27,7 +27,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { RECORDINGS_CAPTURE_FOLDER_WINDOWS } from '../../constants/capture.js';
 import {
-  STUDIO_CLOSE_ENDS_PLAY_CHILDREN, STUDIO_HOST_CAPTURE_READ_TIMEOUT_MS, STUDIO_HOST_POWERSHELL_ARGS, STUDIO_HOST_POWERSHELL_LOCAL, STUDIO_HOST_POWERSHELL_REMOTE,
+  STUDIO_CLOSE_ENDS_PLAY_CHILDREN, STUDIO_HOST_CAPTURE_READ_TIMEOUT_MS, STUDIO_HOST_GLOBAL_SETTINGS_FILES, STUDIO_HOST_POWERSHELL_ARGS, STUDIO_HOST_POWERSHELL_LOCAL, STUDIO_HOST_POWERSHELL_REMOTE,
   STUDIO_HOST_LOG_OPEN_PLACE_PATTERN, STUDIO_HOST_LOG_PROCESS_SLACK_SECONDS, STUDIO_HOST_NOBODY_LOGGED_IN_MESSAGE, STUDIO_HOST_REMOTE_TASK_HOLD_SECONDS, STUDIO_HOST_REMOTE_TASK_PREFIX, STUDIO_HOST_SIGN_IN_LINE_CHARS,
   STUDIO_HOST_SIGN_IN_LINES, STUDIO_HOST_SIGN_IN_LOG_NAME, STUDIO_HOST_STOP_POLL_MS, STUDIO_HOST_STOP_SETTLE_MS, STUDIO_HOST_WINDOWS_LOCAL_APP_DATA,
   STUDIO_HOST_WINDOWS_NOT_INSTALLED_MESSAGE, STUDIO_HOST_WINDOWS_STOP_WAIT_MS, STUDIO_LAUNCH_WINDOWS_VIA_WMI, STUDIO_PATHS_WINDOWS_STUDIO_REGISTRY_KEY,
@@ -39,8 +39,9 @@ import {
 } from '../../constants/signIn.js';
 import { TEST_COPIES_DELIVER_STALL_MS, TEST_COPIES_DELIVER_TIMEOUT_MS, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS, TEST_COPIES_MACHINE_FOLDER_WINDOWS } from '../../constants/testCopies.js';
 import {
-  MARK, base64Lines, below, captureSegments, checkLaunchFile, checkPid, checkPlaceName, checkUserId, commands, encodePowerShell, extractResult,
-  placeFromCommandLine, protocolLaunch, psDecode, readLocalAccount, saidTrue, sshVia, userIdIn, writeLocalSettings, writtenPlace,
+  LAG_LINE_PATTERN, MARK, base64Lines, below, captureSegments, checkLaunchFile, checkPid, checkPlaceName, checkUserId, commands, encodePowerShell, extractResult,
+  lagLiteral, parseLagSwap, placeFromCommandLine, protocolLaunch, psDecode, readLocalAccount, saidTrue, sshVia, swapLocalReplicationLag, userIdIn,
+  writeLocalSettings, writtenPlace,
 } from './common.js';
 import { isTestCopyFile } from '../placeHost.js';
 
@@ -59,6 +60,8 @@ const CAPTURE_BELOW = below(RECORDINGS_CAPTURE_FOLDER_WINDOWS, LOCAL_APP_DATA);
 const LOGS_BELOW = below(LOG_FOLDER_WINDOWS, LOCAL_APP_DATA);
 const [SETTINGS_FOLDER_WINDOWS] = SIGN_IN_ASSISTANT_SETTINGS_FOLDERS;
 const SETTINGS_BELOW = below(SETTINGS_FOLDER_WINDOWS, LOCAL_APP_DATA);
+const [GLOBAL_SETTINGS_WINDOWS] = STUDIO_HOST_GLOBAL_SETTINGS_FILES;
+const GLOBAL_SETTINGS_BELOW = below(GLOBAL_SETTINGS_WINDOWS, LOCAL_APP_DATA);
 const POLLS = Math.round(STUDIO_HOST_WINDOWS_STOP_WAIT_MS / STUDIO_HOST_STOP_POLL_MS);
 const LOG_NAME_TIME = String.raw`\d{8}T\d{6}`; // not-a-rule: the time in Studio's log names, yyyyMMddTHHmmss
 /** Text for a PowerShell single-quoted literal. @param {string} text */
@@ -279,6 +282,29 @@ $f=[IO.File]::Create($p+'.part')
 try{foreach($l in $input){if($l){$b=[Convert]::FromBase64String($l);$f.Write($b,0,$b.Length)}}}finally{$f.Close()}
 Move-Item -Force -LiteralPath ($p+'.part') -Destination $p
 '${MARK}true'`;
+
+/**
+ * Studio's network delay in its settings file (launches.STUDIO_HOST_GLOBAL_SETTINGS_FILES): what it holds, and with
+ * value (not null) set to it, the file replaced in one move as Studio writes it (Unicode text, no BOM). Answers {found, value}.
+ * @param {number|null} value
+ */
+/** The regex replacement keeping the text around the value. @param {number} value */
+const lagReplacement = (value) => `${'$'}{1}${lagLiteral(value)}${'$'}{3}`; // not-a-rule: regex group numbers
+export const psReplicationLag = (value) => {
+  const notFound = `'${MARK}'+(ConvertTo-Json -Compress -InputObject @{found=$false});exit`;
+  const write = value === null ? '' : `$n=$r.Replace($t,'${psLiteral(lagReplacement(value))}',1)
+[IO.File]::WriteAllText($p+'.part',$n,(New-Object Text.UTF8Encoding $false))
+Move-Item -Force -LiteralPath ($p+'.part') -Destination $p
+`;
+  return `$ErrorActionPreference='Stop'
+$p=Join-Path $env:LOCALAPPDATA '${psLiteral(GLOBAL_SETTINGS_BELOW)}'
+if(-not (Test-Path -LiteralPath $p -PathType Leaf)){${notFound}}
+$t=[IO.File]::ReadAllText($p)
+$r=[regex]'${psLiteral(LAG_LINE_PATTERN)}'
+$m=$r.Match($t)
+if(-not $m.Success){${notFound}}
+${write}'${MARK}'+(ConvertTo-Json -Compress -InputObject @{found=$true;value=$m.Groups[2].Value})`;
+};
 
 /**
  * psStudioAccount's answer, then the settings file's: the account, the log that named it, and its settings text.
@@ -508,6 +534,12 @@ export function createWindowsHost({ machine, remote, run, env = process.env, hom
         return;
       }
       await writeLocalSettings({ files, folder: path.join(localAppData(), ...SETTINGS_BELOW.split('\\')), userId, text });
+    },
+
+    // run_playtest's network option (PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE).
+    async replicationLag(value = null) {
+      if (!remote) return swapLocalReplicationLag({ files, file: path.join(localAppData(), ...GLOBAL_SETTINGS_BELOW.split('\\')), value });
+      return parseLagSwap(await powershell(psReplicationLag(value)));
     },
 
     async readCapture(relative) {

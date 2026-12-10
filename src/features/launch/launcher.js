@@ -504,6 +504,25 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     try { return await task(); } finally { release(); if (machineLocks.get(machine) === tail) machineLocks.delete(machine); }
   }
 
+  /**
+   * Runs task while no Studio starts on machine (run_playtest network, PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE):
+   * under the machine lock, so no launch begins meanwhile, once studio.launch.gapMs has passed since the machine's last
+   * launch (a Studio still starting reads its settings file by then).
+   * @template T @param {string} machine @param {() => Promise<T>} task @param {string} [label] who waits, for the hold's Decision
+   * @returns {Promise<T>}
+   */
+  function quietWindow(machine, task, label = 'run_playtest') {
+    return withMachineLock(machine, async () => {
+      const gapMs = /** @type {number} */ (rules.get('studio.launch.gapMs', { machine }));
+      const gap = lastLaunchOn(machine) + gapMs - now();
+      if (gap > 0) {
+        activity.decide({ rule: 'studio.launch.gapMs', action: 'hold', machine, summary: `${label}: waiting ${seconds(gap)}s after the previous launch on '${machine}' before changing Studio's settings there (a Studio still starting reads them)`, detail: { remaining: seconds(gap) } });
+        await sleep(gap, stopping.signal);
+      }
+      return task();
+    });
+  }
+
   // ------------------------------------------------------------ deciding
 
   /** @param {string} key @param {Spec} spec @param {PlaceHost} host @param {string} label @returns {Promise<Outcome>} */
@@ -882,7 +901,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   }
 
   return {
-    open, openStartPage, openedAs, stateOf, setUndoBaseline, markClosed, isClosed, isStarting, isOpening, resumeLeftover, summary,
+    open, openStartPage, openedAs, stateOf, setUndoBaseline, markClosed, isClosed, isStarting, isOpening, resumeLeftover, summary, quietWindow,
     /** Before a restart: waiting calls answer 'starting' now; the record on disk lets the next process pick the window up. */
     drain() { draining.abort(); saveNow(); },
     shutdown() { stopping.abort(); saveNow(); },
