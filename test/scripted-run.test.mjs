@@ -2894,6 +2894,56 @@ test('2026-12-10 wedge: a copy waiting for room on a full machine frees the laun
   assert.deepEqual(s.feature.summary().machines.map((m) => [m.machine, m.running, m.slots]), [['edu', 0, 0], ['agent', 0, 2]]);
 });
 
+test('2026-12-10 regression: with every machine\'s slots taken by Studios run_playtest does not hold, runs wait in line (never fail); a copy waiting for room moves only once another machine has room', async () => {
+  const { projects } = oneProject(tmp());
+  let here = ['edu']; // the Mac signed out: only edu, whose 2 slots copies that would not close take
+  let stuck = 2;
+  const waits = [];
+  const open = async (args, _n, callCtx) => {
+    if (args.machine !== 'edu') return undefined;
+    const room = callCtx.room;
+    room.onWait({ position: 1, machine: 'edu', open: 2, limit: 2 });
+    waits.push('edu');
+    for (;;) {
+      const why = room.giveUp();
+      if (why) return { ok: false, error: why, ended: true };
+      await new Promise((r) => setTimeout(r, 5));
+    }
+  };
+  const s = setup({ projects, open, machines: () => here, values: perMachine({ edu: 2, mac: 2 }), others: (m) => (m === 'edu' ? stuck : 0) });
+  const queued = await startRun(s, { suites: ['Round'] }, 'no room anywhere');
+  await until(() => s.activity.list().some((e) => e.action === 'hold'));
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(opens(s).length, 0, 'nobody is let in with no slot to hold');
+  assert.equal(s.feature.runs.list().find((r) => r.id === queued.run).state, 'running', 'it waits in line');
+  // The Mac signs back in: the line looks again and the run opens there.
+  here = ['edu', 'mac'];
+  s.feature.machinesChanged();
+  await until(() => s.feature.runs.list().find((r) => r.id === queued.run).state !== 'running');
+  assert.equal((await answerOf(s, queued)).ok, true);
+  assert.deepEqual(opens(s).map((c) => c.args.machine), ['mac']);
+
+  // A copy let onto edu while it had room, whose room copies that would not close then take, with no room elsewhere
+  // (the Mac gone again): it keeps waiting on edu; once the Mac is back it goes there.
+  stuck = 0;
+  here = ['edu'];
+  s.feature.machinesChanged();
+  const moving = await startRun(s, { suites: ['Round'] }, 'edu then mac');
+  await until(() => waits.length === 1);
+  stuck = 2;
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(s.feature.runs.list().find((r) => r.id === moving.run).state, 'running', 'still waiting on edu, not failed');
+  assert.ok(!s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_ROOM_GONE_TEXT'));
+  here = ['edu', 'mac'];
+  s.feature.machinesChanged();
+  await until(() => s.feature.runs.list().find((r) => r.id === moving.run).state !== 'running');
+  assert.equal((await answerOf(s, moving)).ok, true);
+  // It left edu (the first run's copy, kept warm on the Mac, may take it there).
+  assert.match(s.activity.list().find((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_ROOM_GONE_TEXT').summary, /stopped waiting for room on 'edu'/);
+  assert.equal(waits.length, 1, 'it never went back to edu');
+  await until(() => s.feature.summary().running === 0);
+});
+
 test('PLAYTESTS_SCRIPTED_CANCEL_WHEN_OWNER_GONE: once the session that started a run has ended, another session may cancel it; while it is live, only it may', async () => {
   const { projects } = oneProject(tmp());
   const gates = [];

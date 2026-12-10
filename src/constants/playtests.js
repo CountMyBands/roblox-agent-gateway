@@ -648,8 +648,9 @@ export const PLAYTESTS_SCRIPTED_ROOM_WAIT_FREES_LAUNCH_TURN = true;
 /**
  * A scripted copy waiting for room on a machine that can no longer hold it (its "Test copies at once" all taken by
  * Studios outside run_playtest's slots, such as copies that would not close: TEST_COPIES_COUNT_UNTRACKED_PROCESSES)
- * stops waiting there; the share goes back to the front of the line for another machine (it matches
- * PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN).
+ * stops waiting there once another machine has room for it; the share goes back to the front of the line for that
+ * machine (it matches PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN). With room on no other machine it keeps waiting there,
+ * and with no slot left for run_playtest on any machine, runs wait in line (none is let in to a machine with no slot).
  *
  * Why: such room may never free (the 2026-12-10 EDU copies survived Stop-Process), and the run would wait with no end.
  * Applies to: run_playtest

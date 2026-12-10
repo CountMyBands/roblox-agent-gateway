@@ -578,7 +578,8 @@ export function createFeature(ctx) {
       // Playtests here off everywhere: straight on to open(), which refuses and says so.
       if (!machines.length && !anyAllowed()) return { machine: null, warm: null, weight: 0 };
       const w = Math.min(weight, Math.max(0, ...machines.map((m) => m.slots)));
-      const m = machines.length ? pickFor(w, usableFor(avoid, machines)) : null;
+      // Every machine's slots taken by Studios run_playtest does not hold: it waits in line (w 0 would take none).
+      const m = machines.length && w > 0 ? pickFor(w, usableFor(avoid, machines)) : null;
       if (m !== null) { pickedDecision(label, m, machines); take(m, w); return { machine: m, warm: null, weight: w }; }
     }
     if (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE && queued() && endsQueued()) endForUpdate(label);
@@ -637,6 +638,9 @@ export function createFeature(ctx) {
     }
     noMachineSince = null;
     const most = Math.max(...machines.map((m) => m.slots));
+    // No machine has a slot left for run_playtest (Studios it does not hold take them all): everyone waits in line,
+    // looked at again while they wait, as with a machine down. Nobody is let in with no slot to hold.
+    if (most <= 0) { armRecheck(); return false; }
     while (slotQueue.length) {
       const w = Math.min(slotQueue[0].weight, most);
       const m = pickFor(w, usableFor(slotQueue[0].avoid, machines));
@@ -797,11 +801,17 @@ export function createFeature(ctx) {
       const purpose = purposeFrom({ intent: callCtx.intent }) ?? label;
       /** Why its machine can no longer hold it (PLAYTESTS_SCRIPTED_ROOM_GONE_TEXT), once seen while it waits for room. @type {string|null} */
       let roomGone = null;
-      /** Its machine's slots all taken by Studios outside run_playtest's (copies that would not close, agents' copies). */
+      /**
+       * Its machine's slots all taken by Studios outside run_playtest's (copies that would not close, agents' copies)
+       * while another machine has room for it now: it goes there. With room nowhere else it keeps waiting here.
+       */
       const noRoomLeft = () => {
         if (!machine) return null;
-        const here = machinesNow().find((m) => m.id === machine);
-        if (!here || here.slots >= Math.min(weight, Math.max(1, ...machinesNow().map((m) => m.slots)))) return null;
+        const machines = machinesNow();
+        const here = machines.find((m) => m.id === machine);
+        if (!here || here.slots >= Math.min(weight, Math.max(1, ...machines.map((m) => m.slots)))) return null;
+        const elsewhere = machines.some((m) => m.id !== machine && m.slots > 0 && m.slots - busyOn(m.id) >= Math.min(weight, m.slots));
+        if (!elsewhere) return null;
         return fill(PLAYTESTS_SCRIPTED_ROOM_GONE_TEXT, { machine, why: `${here.slots} of its test copies at once are left for run_playtest (Studios it does not hold take the rest)` });
       };
       /** @type {import('../testCopies/copies.js').Room} */
