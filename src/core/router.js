@@ -30,7 +30,7 @@ import {
 } from '../constants/tools.js';
 import {
   HEALTH_FORWARD_TIMEOUT_MAX_MS, HEALTH_LIST_TIMEOUT_MS, HEALTH_LONG_CALL_TIMEOUT_MS, HEALTH_LONG_RUNNING_TOOLS, HEALTH_NEVER_RETRY_TIMED_OUT_CALLS,
-  HEALTH_PING_TIMEOUT_MS, HEALTH_PROBE_TOOLS,
+  HEALTH_PROBE_TOOLS,
   HEALTH_RETRY_AFTER_TRANSPORT_FAILURE,
 } from '../constants/health.js';
 import { MACHINES_OLD_ID_REFUSED } from '../constants/machines.js';
@@ -822,22 +822,15 @@ export class Router {
 
   /**
    * After a timeout: ping the machine's MCP server, and restart it only if
-   * the server itself no longer answers. One slow Studio never restarts it.
+   * the server itself no longer answers (and, for a machine paired by code,
+   * its app still does): Backend.restartIfSilent. One slow Studio never restarts it.
    * @param {Backend} backend @param {string} fullId @param {string} tool
    */
   async #checkAfterTimeout(backend, fullId, tool) {
     if (this.checking.has(backend.id)) return;
     this.checking.add(backend.id);
     try {
-      if (await backend.answersPing()) return;
-      if (backend.state !== 'connected') return; // already down and reconnecting
-      const ms = HEALTH_PING_TIMEOUT_MS;
-      this.activity.decide({
-        constant: 'health.HEALTH_PING_TIMEOUT_MS', action: 'restart', machine: backend.id, studio: fullId,
-        summary: `Restarting '${backend.id}': its MCP server did not answer a ping within ${ms / 1000} s after '${tool}' on ${fullId} timed out`,
-        detail: { tool, target: fullId },
-      });
-      await backend.restart(`no ping answer after '${tool}' on ${fullId} timed out`).catch(() => {});
+      await backend.restartIfSilent(fullId, tool);
     } finally {
       this.checking.delete(backend.id);
     }

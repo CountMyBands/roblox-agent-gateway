@@ -164,6 +164,7 @@ export function fakeStudio({ id = 'win', place = { placeId: 123, universeId: 456
     tools: [{ name: 'execute_luau', description: 'run', inputSchema: { type: 'object', properties: { code: { type: 'string' }, datamodel_type: { type: 'string' }, studio_id: { type: 'string' } } } }],
     summary() { return { name: id }; },
     async answersPing() { return true; },
+    async restartIfSilent() { return 'answers'; },
     async call(name, args) {
       log.push({ name, args });
       const code = String(args.code || '');

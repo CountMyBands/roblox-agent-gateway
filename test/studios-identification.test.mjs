@@ -312,6 +312,7 @@ test('processOf force-refreshes a stale process cache when a newly listed Studio
       return { content: [{ type: 'text', text: 'not available' }], isError: true };
     },
     async answersPing() { return true; },
+    async restartIfSilent() { return 'answers'; },
     async restart() { return true; },
     summary() { return { name: 'agent' }; },
   };
@@ -360,6 +361,7 @@ test("STUDIO_CLOSE_MATCH_BY_LOG: the window panel finds a Windows PC's Studio th
       return { content: [{ type: 'text', text: 'not available' }], isError: true };
     },
     async answersPing() { return true; },
+    async restartIfSilent() { return 'answers'; },
     async restart() { return true; },
     summary() { return { name: 'igloo' }; },
   };

@@ -240,6 +240,7 @@ export class FakePluginStudios {
       /** @param {string} name @param {Record<string, *>} args */
       call: async (name, args) => this.#call(`${id}:${args.studio_id}`, name, args),
       answersPing: async () => true,
+      restartIfSilent: async () => 'answers',
     };
   }
 

@@ -51,6 +51,7 @@ function fakeBackend(id, studios, { remote = false } = {}) {
       }
     },
     async answersPing() { return true; },
+    async restartIfSilent() { return 'answers'; },
     async restart() { return true; },
     async connect() { return true; },
     summary() { return { name: id }; },

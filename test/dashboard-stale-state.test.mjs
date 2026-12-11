@@ -45,6 +45,7 @@ function fakeBackend(id, studios) {
       return text('- Current Studio Mode: Edit\n- Available DataModels: Edit');
     },
     async answersPing() { return true; },
+    async restartIfSilent() { return 'answers'; },
     async restart() { return true; },
     async connect() { return true; },
     summary() { return { name: id }; },

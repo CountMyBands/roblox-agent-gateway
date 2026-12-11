@@ -41,6 +41,7 @@ function fakeBackend(id, studios, { remote = false } = {}) {
       return text({ ran: tool, studio: s.id });
     },
     async answersPing() { return true; },
+    async restartIfSilent() { return 'answers'; },
     async restart(reason) { b.restarts.push(reason); return true; },
     async connect() { return true; },
     summary() { return { name: id }; },

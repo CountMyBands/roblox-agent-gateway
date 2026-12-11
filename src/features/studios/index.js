@@ -28,7 +28,7 @@ import { launchedProcess } from '../launch/processMatch.js';
 import { agentPlay, agentPlayNote } from '../playtests/agentPlay.js';
 import {
   HEALTH_CLOSED_WINDOW_HIDE_MS, HEALTH_FORGET_UNLISTED, HEALTH_IGNORE_TIMEOUT_WHILE_BUSY, HEALTH_NO_PLACE_PROBLEM_FOR_COPIES, HEALTH_LIST_TIMEOUT_MS, HEALTH_MAP_LIST_REFRESH_MS, HEALTH_MAP_PLAY_MODE_EVERY_MS, HEALTH_MARKED_QUARANTINED_TEXT,
-  HEALTH_MARKED_UNRESPONSIVE_TEXT, HEALTH_PING_TIMEOUT_MS, HEALTH_PLACES_FIRST_LIST_WAIT_MS, HEALTH_PLACES_REFRESH_MS,
+  HEALTH_MARKED_UNRESPONSIVE_TEXT, HEALTH_PLACES_FIRST_LIST_WAIT_MS, HEALTH_PLACES_REFRESH_MS,
   HEALTH_PLACES_SKIP_BUSY_STUDIOS, HEALTH_PROCESS_LIST_CACHE_MS, HEALTH_PROCESS_LIST_RETRY_MS, HEALTH_QUARANTINE_UNTIL_TEXT, HEALTH_UNRESPONSIVE_LISTED_TEXT,
   HEALTH_UNRESPONSIVE_NOT_LISTED_TEXT, HEALTH_UNRESPONSIVE_RECHECKING_TEXT, HEALTH_UNRESPONSIVE_UNTIL_TEXT,
 } from '../../constants/health.js';
@@ -201,22 +201,15 @@ export function createFeature(ctx) {
 
   /**
    * After a timeout on one of the gateway's own calls: restart the machine's
-   * MCP server only if it no longer answers a ping (the router does the same
-   * for agent calls).
+   * MCP server only if it no longer answers a ping and its app still does
+   * (Backend.restartIfSilent; the router does the same for agent calls).
    * @param {Backend} backend @param {string} fullId @param {string} tool
    */
   async function checkBackendAfterTimeout(backend, fullId, tool) {
     if (pinging.has(backend.id)) return;
     pinging.add(backend.id);
     try {
-      if (await backend.answersPing()) return;
-      if (backend.state !== 'connected') return;
-      activity.decide({
-        constant: 'health.HEALTH_PING_TIMEOUT_MS', action: 'restart', machine: backend.id, studio: fullId,
-        summary: `Restarting '${backend.id}': its MCP server did not answer a ping within ${HEALTH_PING_TIMEOUT_MS / 1000} s after '${tool}' on ${fullId} timed out`,
-        detail: { tool, target: fullId },
-      });
-      await backend.restart(`no ping answer after '${tool}' on ${fullId} timed out`).catch(() => {});
+      await backend.restartIfSilent(fullId, tool);
     } finally {
       pinging.delete(backend.id);
     }

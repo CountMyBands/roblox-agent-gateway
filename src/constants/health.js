@@ -54,6 +54,22 @@ export const HEALTH_TOOLS_LIST_TIMEOUT_MS = 30_000;
 export const HEALTH_PING_TIMEOUT_MS = 5000;
 
 /**
+ * A machine reached through its gateway app is not restarted while the app itself does not answer (on).
+ *
+ * Why: the ping after a timed-out call travels over the app's link, so a link that went silent (the hub's network
+ *   adapter reset itself for 15 s, 2026-12-11 15:23:08Z) failed it just as a hung StudioMCP would. The gateway then
+ *   restarted that machine's StudioMCP for nothing, and the restart's first Studio list missed a running test copy. So
+ *   the app is pinged too (HEALTH_PING_TIMEOUT_MS): no answer means the link or the network is down, not the StudioMCP,
+ *   and the link's own heartbeat (DEVICES_MISSED_HEARTBEATS) or the app's reconnect brings it back. An app that answers
+ *   while its StudioMCP does not still gets that StudioMCP restarted, as before.
+ * Applies to: every call to a machine paired by code (its Backend's restartIfSilent)
+ */
+export const HEALTH_NO_RESTART_WHILE_APP_SILENT = true;
+
+/** The Decision when HEALTH_NO_RESTART_WHILE_APP_SILENT skips a restart. Placeholders: {machine}, {tool}, {target}, {seconds}. */
+export const HEALTH_NO_RESTART_WHILE_APP_SILENT_TEXT = "Did not restart '{machine}' after '{tool}' on {target} timed out: its app did not answer a ping within {seconds} s either, so its link or the network is down, not its Studio MCP server. The link comes back by itself.";
+
+/**
  * Longest wait for a machine's link to close when it is stopped (ms).
  *
  * Why: Closing a stdio link ends the Studio MCP process politely (stdin closed, then SIGTERM, about 4 s in the MCP SDK),

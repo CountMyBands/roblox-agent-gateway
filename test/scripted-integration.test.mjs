@@ -59,6 +59,7 @@ function harnessBackend(id) {
       return text('unexpected code', true);
     },
     async answersPing() { return true; },
+    async restartIfSilent() { return 'answers'; },
     async restart() { return true; },
     async connect() { return true; },
     summary() { return { name: id }; },
