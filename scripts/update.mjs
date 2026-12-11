@@ -35,7 +35,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { heldMessage, heldNote, installBuild, removeOldBuilds, removeSideBuilds } from "./dist-swap.mjs";
 import { DATA_FOLDER_NAME } from "../src/constants/data.js";
-import { APP_UPDATE_DRAIN, APP_UPDATE_DRAIN_WAIT_MAX_MS, APP_UPDATE_WAIT_MAX_MS, APP_UPDATE_WAIT_POLL_MS, APP_UPDATE_WAITS_FOR_PLAYTESTS } from "../src/constants/app.js";
+import { APP_UPDATE_DRAIN, APP_UPDATE_DRAIN_WAIT_MAX_MS, APP_UPDATE_PENDING_TTL_MS, APP_UPDATE_WAIT_MAX_MS, APP_UPDATE_WAIT_POLL_MS, APP_UPDATE_WAITS_FOR_PLAYTESTS } from "../src/constants/app.js";
 import { createRegistry } from "../src/rules/catalog/index.js";
 import { RuleStore } from "../src/rules/store.js";
 
@@ -190,6 +190,9 @@ async function waitForPlaytests(exe) {
     const hold = (await json(`${origin}/api/status`))?.updatePending;
     if (hold === undefined) continue; // no answer this time
     if (hold === null) { tell(holdFlag()); continue; } // the app forgot it (APP_UPDATE_PENDING_TTL_MS, or it restarted)
+    // Told again well before the app would forget it: a hold that lapsed let new runs in until the next poll re-told it
+    // (2026-12-11 05:25Z, a drain past APP_UPDATE_PENDING_TTL_MS: run_7a957165 started in the gap and the drain waited on it).
+    if (Date.now() - Date.parse(hold.since) > APP_UPDATE_PENDING_TTL_MS / 2) tell(holdFlag()); // not-a-rule: half the time the app keeps it
     note(hold);
     if (!hold.waitingFor.length) { quiet += 1; if (quiet >= 2) return; continue; } // twice in a row, so a run starting between two checks is seen
     quiet = 0;
