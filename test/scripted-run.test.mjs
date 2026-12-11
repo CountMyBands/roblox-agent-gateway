@@ -1032,6 +1032,7 @@ test('a warm copy is synced from disk before it is reused (the agent\'s current 
   assert.equal(second.ok, true);
   assert.equal(second.copies[0].warm, 'reused');
   assert.deepEqual(second.copies[0].resynced, answer.rojo_sync, 'the answer shows the sync and its counts');
+  assert.match(second.code.note, /^Game code is the project's files on disk, synced into each copy before it ran/);
   assert.deepEqual(s.syncs.map((x) => x.target), ['agent:copy1']);
   assert.equal(s.calls.findIndex((c, i) => i >= s.syncs[0].at && c.tool === 'inject') >= 0, true, 'synced before the tests are written');
   assert.equal(s.calls.filter((c) => c.tool === 'inject').length > injectsBefore, true);

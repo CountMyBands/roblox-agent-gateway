@@ -1986,7 +1986,10 @@ export function createFeature(ctx) {
     /** @type {Record<string, *>} */
     const out = {
       ...base,
-      code: { commit: code.commit, uncommitted_files: code.uncommitted, note: "Game code is the copy's (the saved place); the harness and tests were written in from disk." },
+      // TEST_COPIES_ROJO_SYNC: a copy synced as it opened (or re-synced when reused warm) holds the project's files on disk.
+      code: { commit: code.commit, uncommitted_files: code.uncommitted, note: runs.length && runs.every((r) => r.rojo_sync?.synced || r.resynced?.synced)
+        ? "Game code is the project's files on disk, synced into each copy before it ran; the harness and tests were written in from disk."
+        : "Game code is the copy's (the saved place); the harness and tests were written in from disk." },
       ...(unitReports.length ? { units: summarize(unitReports) } : {}),
       ...(unitReports[0]?.BootProblems ? { boot_problems: unitReports[0].BootProblems.slice(0, PLAYTESTS_SCRIPTED_BOOT_PROBLEMS_SHOWN) } : {}),
       ...(suiteReports.length ? { suites: summarize(suiteReports) } : {}),
