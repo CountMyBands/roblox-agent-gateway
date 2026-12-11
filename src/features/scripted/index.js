@@ -56,7 +56,7 @@ import {
   PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE, PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS,
 } from '../../constants/playtests.js';
 import {
-  codeInfo, discoverTests, hasHarness, injectLuau, logLuau, mergeReports, playersLuau, multiCleanLuau, multiPollLuau, multiStartLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau,
+  codeInfo, discoverTests, hasHarness, injectSteps, logLuau, mergeReports, playersLuau, multiCleanLuau, multiPollLuau, multiStartLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau,
   reportMarkdown, requestLuau, round, salvageCases, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, overridesLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, SUITES_FOLDER,
   manualSkippedText, suiteManual, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from './harness.js';
@@ -240,6 +240,30 @@ export function createFeature(ctx) {
     touch();
     try { return answer(await forward('execute_luau', { target_studio_id: target, code, datamodel_type: datamodel }, { timeoutMs })); } finally { touch(); }
   };
+  /**
+   * Writes the harness and tests into a copy, in as many parts as the device link needs (injectSteps,
+   * PLAYTESTS_SCRIPTED_INJECT_STAGING_SERVICE). Answers the last part's answer (OK ...), or the first that failed, its
+   * text saying which part; tooBig: a module bigger than a part (never sent; another copy would fail the same).
+   * @param {string} target @param {Tests} tests @param {(text: string) => void} [say]
+   * @returns {Promise<{text: string, isError: boolean, tooBig?: boolean}>}
+   */
+  async function writeTests(target, tests, say = () => {}) {
+    /** @type {string[]} */
+    let parts;
+    try { parts = injectSteps(tests); } catch (e) { return { text: e instanceof Error ? e.message : String(e), isError: true, tooBig: true }; }
+    if (parts.length > 1) say(`writing the tests into ${target} in ${parts.length} parts`);
+    /** @type {{text: string, isError: boolean}} */
+    let answer = { text: '', isError: true };
+    for (const [i, code] of parts.entries()) {
+      answer = await luau(target, code, 'Edit', PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS);
+      const last = i === parts.length - 1;
+      if (answer.isError || !(last ? /^OK / : /^STAGED /).test(answer.text)) {
+        return parts.length > 1 ? { ...answer, isError: true, text: `part ${i + 1} of ${parts.length}: ${answer.text}` } : answer;
+      }
+    }
+    return answer;
+  }
+
   // run_playtest network (PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE): the delay in the run's copies, never in the
   // machine's Studio settings; what a stopped gateway left is put back as machines connect (machinesChanged).
   const network = createNetwork({
@@ -1581,8 +1605,8 @@ export function createFeature(ctx) {
       }
 
       say(`writing the tests into ${target}`);
-      let injected = await luau(/** @type {string} */ (target), injectLuau(tests), 'Edit', PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS);
-      if (out.warm && (injected.isError || !/^OK /.test(injected.text))) {
+      let injected = await writeTests(/** @type {string} */ (target), tests, say);
+      if (out.warm && !injected.tooBig && (injected.isError || !/^OK /.test(injected.text))) {
         // The warm copy stopped answering (closed by hand, crashed): a fresh one instead, in the same slot.
         await closeCopy(/** @type {string} */ (target), label, `not reused: writing the tests into the warm copy failed (${injected.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)})`).catch(() => {});
         delete out.warm;
@@ -1591,7 +1615,7 @@ export function createFeature(ctx) {
         group.target = target;
         phase('running');
         out.target_studio_id = target;
-        injected = await luau(/** @type {string} */ (target), injectLuau(tests), 'Edit', PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS);
+        injected = await writeTests(/** @type {string} */ (target), tests, say);
       }
       if (injected.isError || !/^OK /.test(injected.text)) throw new Error(`writing the tests into the copy failed: ${injected.text.slice(0, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS)}`);
       lap('inject');
@@ -2087,7 +2111,7 @@ export function createFeature(ctx) {
     const tests = discoverTests(repoDir, files);
     if (!hasHarness(tests)) return { ok: false, error: `${project.name} has no PlayTest harness with a ${RUNNER_MODULE} (looked for PlayTest/${SERVER_MODULE}.lua, ${CLIENT_MODULE}.lua and ${RUNNER_MODULE}.lua under ${repoDir}/src).` };
     try {
-      const injected = await luau(target, injectLuau(tests), 'Edit', PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS);
+      const injected = await writeTests(target, tests);
       if (injected.isError || !/^OK /.test(injected.text)) return { ok: false, error: `writing the harness into the copy failed: ${injected.text.slice(0, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS)}` };
     } catch (e) {
       return { ok: false, error: `writing the harness into the copy failed: ${e instanceof Error ? e.message : e}` };

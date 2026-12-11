@@ -62,6 +62,8 @@ Every hold, skip and close is a Decision naming its setting or constant:
 
 **Manual suites.** A suite with a `-- manual` line (`PLAYTESTS_SCRIPTED_MANUAL_LINE`) runs only when the run's `suites` names it; a suites 'all' pass (and project 'all') leaves it out, and the answer says `manual_skipped: [...]` with `manual_note` ("1 manual suite skipped: NetTest (it runs only when named in suites)"), as does the release-check report.
 
+**Writing the tests in parts.** A game's harness and tests can be bigger than one device-link message (`DEVICES_MAX_MESSAGE_MB`; Jungle Base 8.1 MB, 2026-12-11), so they are written in parts (`injectSteps`), each at most `DEVICES_LINK_CHUNK_BYTES` as sent (the execute_luau code, JSON-escaped), split at module boundaries; a small game still goes in one message. Each part writes into a staging folder (`PLAYTESTS_SCRIPTED_INJECT_STAGING_SERVICE`.`PLAYTESTS_SCRIPTED_INJECT_STAGING_NAME`) and answers `STAGED <n>`; the last swaps everything into the harness at once and answers `OK <modules> ...`. A part that fails fails the run before Units and Play, saying which part, with the copy's harness as it was; the next write clears what it staged. One module bigger than a part is never sent: the run names it (`PLAYTESTS_SCRIPTED_INJECT_MODULE_TOO_BIG_TEXT`).
+
 `injectHarness(project, target)` writes the same harness and tests into a copy that is already open, for open_test_copy's `harness: true`; it never throws (`{ok, units, suites, note}` or `{ok: false, error}`).
 
 ## Wiring (for `src/core/gateway.js`)

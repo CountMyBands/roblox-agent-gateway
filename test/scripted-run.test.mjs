@@ -23,7 +23,7 @@ import { Activity } from '../src/core/activity.js';
 import { createFeature } from '../src/features/scripted/index.js';
 import { createRecordings } from '../src/features/images/recordings.js';
 import {
-  caseLine, discoverTests, injectLuau, logLuau, luauLongString, mergeReports, multiCleanLuau, multiPollLuau, multiStartLuau, partition, pollLuau, readyLuau, requestLuau,
+  caseLine, discoverTests, injectLuau, injectSteps, logLuau, luauLongString, mergeReports, multiCleanLuau, multiPollLuau, multiStartLuau, partition, pollLuau, readyLuau, requestLuau,
   omittedLine, salvageCases, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, overridesLuau, OVERRIDES_HEAD, suiteManual, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from '../src/features/scripted/harness.js';
 import { parseOverrides, resolveModule } from '../src/features/scripted/overrides.js';
@@ -160,7 +160,8 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
     switch (kind) {
       // Each key was false before (the wrapped module's Edit require answers the old values).
       case 'overrides': return text(`OVERRIDES ${JSON.stringify([...code.matchAll(/"Key":"([^"]+)"/g)].map((m) => ({ Key: m[1], Old: false })))}`);
-      case 'inject': return text(`OK ${(code.match(/ModuleScript/g) || []).length} Game.PlayTest Game.PlayTest`);
+      // A part before the last stages its modules; the last swaps them in (injectSteps).
+      case 'inject': return code.includes('local LAST = false') ? text(`STAGED ${(code.match(/\},\n\{/g) || []).length + 1}`) : text(`OK ${(code.match(/ModuleScript/g) || []).length} Game.PlayTest Game.PlayTest`);
       case 'ready': return text('READY');
       case 'request': {
         const id = /Id = "([^"]+)"/.exec(code)?.[1];
@@ -3131,4 +3132,55 @@ test('network: a copy that cannot take the delay still gets its own value back a
   assert.deepEqual(value.copies[0].network.check, { copy: 0, file: 0, repaired: false });
   assert.deepEqual(s.calls.filter((c) => c.tool === 'lag').map((c) => /= ([0-9.]+)/.exec(c.args.code)[1]), ['0.2', '0'], 'the copy set back to 0');
   assert.equal(net.machine.value, 0);
+});
+
+
+test('injectSteps: a write too big for one device-link message goes in parts at module boundaries, each at most the part size as sent; one module bigger than a part is named', () => {
+  const { repo } = oneProject(tmp(), { units: ['Alpha', 'Beta', 'Gamma'], serverSuites: ['Round', 'Kit'] });
+  for (const u of ['Alpha', 'Beta', 'Gamma']) fs.writeFileSync(path.join(repo.server, 'Units', `${u}.lua`), `-- ${'pad '.repeat(100)}\nreturn "${u}"`);
+  const tests = discoverTests(path.dirname(repo.projectPath));
+  const sent = (code) => Buffer.byteLength(JSON.stringify(code));
+  const whole = injectLuau(tests);
+  assert.match(whole, /local FIRST = true\nlocal LAST = true/, 'one part: first and last');
+  assert.deepEqual(injectSteps(tests), [whole], 'small games still go in one message');
+  const max = sent(injectLuau({ ...tests, units: [], serverSuites: [], clientSuites: [], inner: [] })) + 500;
+  const parts = injectSteps(tests, max);
+  assert.ok(parts.length >= 3, `${parts.length} parts`);
+  for (const p of parts) assert.ok(sent(p) <= max, `${sent(p)} > ${max}`);
+  assert.match(parts[0], /local FIRST = true\nlocal LAST = false/);
+  for (const p of parts.slice(1, -1)) assert.match(p, /local FIRST = false\nlocal LAST = false/);
+  assert.match(parts.at(-1), /local FIRST = false\nlocal LAST = true/);
+  const entriesOf = (code) => /local entries = \{([\s\S]*?)\}\nlocal roots/.exec(code)[1].split(',\n').filter(Boolean);
+  assert.deepEqual(parts.flatMap(entriesOf), entriesOf(whole), 'the same modules, in the same order');
+  for (const p of parts) assert.doesNotMatch(p, /__[A-Z_]+__/);
+  assert.throws(() => injectSteps({ ...tests, units: [{ name: 'Huge', source: 'x'.repeat(max) }] }, max), /the test module Server\/Units\/Huge is [0-9.]+ MB as sent, more than one part of the write/);
+});
+
+/** A game whose tests are bigger than one part of the write (DEVICES_LINK_CHUNK_BYTES, 4 MB): three 1.5 MB suites. */
+function bigProject(root) {
+  const made = oneProject(root, { serverSuites: ['Round', 'Kit', 'Gear'] });
+  for (const s of ['Round', 'Kit', 'Gear']) fs.writeFileSync(path.join(made.repo.server, 'Suites', `${s}.lua`), `-- ${'pad '.repeat(400_000)}\nreturn "${s}"`);
+  return made;
+}
+
+test('a game whose tests are bigger than one device-link message is written in parts, then plays (Jungle Base 8.1 MB, 2026-12-11)', async () => {
+  const { projects } = bigProject(tmp());
+  const s = setup({ projects });
+  const { value } = await s.run({ project: 'Game', unit: false });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  const parts = s.calls.filter((c) => c.tool === 'inject');
+  assert.equal(parts.length, 2);
+  for (const p of parts) assert.ok(Buffer.byteLength(JSON.stringify(p.args.code)) <= 4 * 1024 * 1024, 'each part at most the link\'s piece size');
+  assert.deepEqual(parts.map((p) => p.datamodel), ['Edit', 'Edit']);
+  assert.equal(value.suites.passed, 4);
+});
+
+test('a part of the write that fails fails the run before Units and Play, saying which part (the copy\'s harness is left as it was)', async () => {
+  const { projects } = bigProject(tmp());
+  let n = 0;
+  const s = setup({ projects, studio: (kind) => (kind === 'inject' && ++n === 2 ? text('the copy stopped answering', true) : undefined) });
+  const { value } = await s.run({ project: 'Game' });
+  assert.equal(value.ok, false);
+  assert.match(JSON.stringify(value), /writing the tests into the copy failed: part 2 of 2: the copy stopped answering/);
+  assert.equal(s.calls.filter((c) => c.tool === 'units' || c.tool === 'start_stop_play').length, 0, 'no Units, no Play');
 });

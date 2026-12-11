@@ -25,7 +25,10 @@ import {
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS, PLAYTESTS_SCRIPTED_PROTOCOL_CLIENT_API, PLAYTESTS_SCRIPTED_MANUAL_LINE, PLAYTESTS_SCRIPTED_WIRE_LINE,
   PLAYTESTS_SCRIPTED_WIRE_PHASE_ATTRIBUTE, PLAYTESTS_SCRIPTED_WIRE_MOVED_ATTRIBUTE, PLAYTESTS_SCRIPTED_WIRE_BURST_SECONDS, PLAYTESTS_SCRIPTED_WIRE_SAMPLE_SECONDS,
   PLAYTESTS_SCRIPTED_WIRE_STATE_ATTRIBUTE, PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS, PLAYTESTS_SCRIPTED_LAYOUT_MODULE_DEPTH,
+  PLAYTESTS_SCRIPTED_INJECT_STAGING_SERVICE, PLAYTESTS_SCRIPTED_INJECT_STAGING_NAME, PLAYTESTS_SCRIPTED_INJECT_MODULE_TOO_BIG_TEXT,
 } from '../../constants/playtests.js';
+import { DEVICES_LINK_CHUNK_BYTES } from '../../constants/devices.js';
+import { fill } from '../../core/text.js';
 
 /**
  * @typedef {object} Files  the hub's disk, as run_playtest reads it (tests pass a temp dir or a fake)
@@ -233,6 +236,7 @@ const str = (v) => JSON.stringify(String(v ?? ''));
 const fillLuau = (template, values) => template.replace(/__([A-Z_]+)__/g, (m, name) => (Object.hasOwn(values, name) ? String(values[name]) : m));
 const LAYOUT = { HARNESS_FOLDER: str(PROTOCOL_FOLDER), SERVER_MODULE: str(SERVER_MODULE), CLIENT_MODULE: str(CLIENT_MODULE), RUNNER_MODULE: str(RUNNER_MODULE) };
 const PROTOCOL = { PROTOCOL_SERVICE: str(PROTOCOL_SERVICE), PROTOCOL_FOLDER: str(PROTOCOL_FOLDER) };
+const STAGING = { STAGING_SERVICE: str(PLAYTESTS_SCRIPTED_INJECT_STAGING_SERVICE), STAGING_NAME: str(PLAYTESTS_SCRIPTED_INJECT_STAGING_NAME) };
 
 /**
  * A Luau long string that the text inside cannot close early.
@@ -248,12 +252,26 @@ export function luauLongString(text) {
   return `[${eq}[\n${text}]${eq}]`;
 }
 
-/** Edit-mode Luau that writes the harness and test modules into the copy. @param {Tests} tests */
-export function injectLuau(tests) {
-  /** @type {string[]} */
+/** Bytes a piece of Luau takes in the execute_luau message (JSON-escaped, as it crosses the device link). @param {string} text */
+const sentBytes = (text) => Buffer.byteLength(JSON.stringify(text));
+const MB = 1024 * 1024; // not-a-rule: bytes in a megabyte
+
+/**
+ * Edit-mode Luau that writes the harness and test modules into the copy: one or more parts, sent in order, each at most
+ * maxBytes as sent (default devices.DEVICES_LINK_CHUNK_BYTES, the link's piece size). Every part but the last answers
+ * STAGED <n>; the last swaps everything in and answers OK <modules> <server folder> <client folder>
+ * (PLAYTESTS_SCRIPTED_INJECT_STAGING_SERVICE). A module is never split: one bigger than a part throws
+ * PLAYTESTS_SCRIPTED_INJECT_MODULE_TOO_BIG_TEXT.
+ * @param {Tests} tests @param {number} [maxBytes] @returns {string[]}
+ */
+export function injectSteps(tests, maxBytes = DEVICES_LINK_CHUNK_BYTES) {
+  /** @type {{text: string, label: string}[]} */
   const entries = [];
   // {side, folder, name, source (nil: a Folder), {path...}}: a module below the top goes inside what is above it.
-  const add = (/** @type {string} */ side, /** @type {string} */ folder, /** @type {string} */ name, /** @type {string|null} */ source, /** @type {string[]} */ where = []) => entries.push(`{${str(side)},${str(folder)},${str(name)},${source == null ? 'nil' : luauLongString(source)},{${where.map(str).join(',')}}}`);
+  const add = (/** @type {string} */ side, /** @type {string} */ folder, /** @type {string} */ name, /** @type {string|null} */ source, /** @type {string[]} */ where = []) => entries.push({
+    text: `{${str(side)},${str(folder)},${str(name)},${source == null ? 'nil' : luauLongString(source)},{${where.map(str).join(',')}}}`,
+    label: [side, folder, ...where, name].filter(Boolean).join('/'),
+  });
   const { harness } = tests;
   if (harness[SERVER_MODULE]) add('Server', '', SERVER_MODULE, /** @type {string} */ (harness[SERVER_MODULE]));
   if (harness[CLIENT_MODULE]) add('Client', '', CLIENT_MODULE, /** @type {string} */ (harness[CLIENT_MODULE]));
@@ -263,8 +281,26 @@ export function injectLuau(tests) {
   for (const suite of tests.clientSuites) add('Client', SUITES_FOLDER, suite.name, suite.source);
   // Below the top, each after what holds it (shallowest first; walk order keeps a folder before its contents).
   for (const m of [...(tests.inner ?? [])].sort((a, b) => a.path.length - b.path.length)) add(m.side, m.folder, m.name, m.source, m.path);
-  return fillLuau(SCRIPTS.inject, { ...LAYOUT, ENTRIES: `{${entries.join(',\n')}}`, TEST_FOLDERS: `{${PLAYTESTS_SCRIPTED_LAYOUT_TEST_FOLDERS.map(str).join(', ')}}` });
+  const part = (/** @type {string[]} */ texts, /** @type {boolean} */ first, /** @type {boolean} */ last) => fillLuau(SCRIPTS.inject, {
+    ...LAYOUT, ...STAGING, FIRST: String(first), LAST: String(last), ENTRIES: `{${texts.join(',\n')}}`, TEST_FOLDERS: `{${PLAYTESTS_SCRIPTED_LAYOUT_TEST_FOLDERS.map(str).join(', ')}}`,
+  });
+  // What a part costs besides its entries (the script, as sent), and each entry with the separator before it.
+  const room = maxBytes - sentBytes(part([], true, true));
+  /** @type {string[][]} */
+  const groups = [[]];
+  let used = 0;
+  for (const entry of entries) {
+    const cost = sentBytes(`${entry.text},\n`);
+    if (cost > room) throw new Error(fill(PLAYTESTS_SCRIPTED_INJECT_MODULE_TOO_BIG_TEXT, { module: entry.label, mb: (cost / MB).toFixed(1), max: (maxBytes / MB).toFixed(1) }));
+    if (used + cost > room && groups[groups.length - 1].length) { groups.push([]); used = 0; }
+    groups[groups.length - 1].push(entry.text);
+    used += cost;
+  }
+  return groups.map((texts, i) => part(texts, i === 0, i === groups.length - 1));
 }
+
+/** The whole write as one part, whatever its size (injectSteps). @param {Tests} tests */
+export const injectLuau = (tests) => injectSteps(tests, Number.POSITIVE_INFINITY)[0];
 
 const UNITS_BOX = { BOX_SERVICE: str(PLAYTESTS_SCRIPTED_UNITS_BOX_SERVICE), BOX_PREFIX: str(PLAYTESTS_SCRIPTED_UNITS_BOX_PREFIX) };
 /**

@@ -752,6 +752,39 @@ export const PLAYTESTS_SCRIPTED_UNIT_REPORT_MESSAGE_CHARS = 2_000;
 export const PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS = 60_000;
 
 /**
+ * Where the tests being written into a copy wait until the last part swaps them into the harness: a folder of this name
+ * in this service of the copy's Edit DataModel.
+ *
+ * Why: a game's tests can be bigger than one device-link message (DEVICES_MAX_MESSAGE_MB; Jungle Base 8.4 MB,
+ * 2026-12-11), so they are written in parts of at most devices.DEVICES_LINK_CHUNK_BYTES each (their execute_luau code,
+ * JSON-escaped as it crosses the link). Each part writes into this folder, away from the harness (findFolders never
+ * finds it: it holds no PlayTest folder); the last swaps it in at once, so a part that fails leaves the copy's harness as
+ * it was and the run fails with nothing half-written. The next write clears what a failed one left here.
+ * v2: none: new in v3 (v2 wrote everything in one message)
+ * Applies to: run_playtest, open_test_copy harness
+ */
+export const PLAYTESTS_SCRIPTED_INJECT_STAGING_SERVICE = 'ServerStorage';
+
+/**
+ * The staging folder's name (PLAYTESTS_SCRIPTED_INJECT_STAGING_SERVICE).
+ *
+ * Why: a name no game uses, so the write never takes or clears a game's own folder.
+ * v2: none: new in v3
+ * Applies to: run_playtest, open_test_copy harness
+ */
+export const PLAYTESTS_SCRIPTED_INJECT_STAGING_NAME = 'RAG_TestsBeingWritten';
+
+/**
+ * What a run says when one test module alone is bigger than a part (PLAYTESTS_SCRIPTED_INJECT_STAGING_SERVICE); {module}
+ * names it, {mb} its size and {max} a part's.
+ *
+ * Why: a module is never split, so the run names the one to make smaller instead of failing on the link.
+ * v2: none: new in v3
+ * Applies to: run_playtest, open_test_copy harness
+ */
+export const PLAYTESTS_SCRIPTED_INJECT_MODULE_TOO_BIG_TEXT = 'the test module {module} is {mb} MB as sent, more than one part of the write ({max} MB): make it smaller or split it';
+
+/**
  * One harness-ready check, time limit (ms).
  *
  * Why: Bounds each execute_luau call that asks whether the harness is ready.
