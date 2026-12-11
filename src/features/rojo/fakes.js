@@ -5,6 +5,7 @@
 // (no Studio is ever touched), the device link's tunnels (FakeAppTunnels: no
 // app is reached) and the Tailscale/LAN relays (FakeRelays: no socket opened).
 // Used by test/rojo-*.test.mjs.
+import { SYNC_ONCE_OLD_PLUGIN } from './luau.js';
 
 /**
  * @typedef {import('./adapters.js').RojoProcesses} RojoProcesses
@@ -190,7 +191,11 @@ export class FakeRelays {
  */
 export class FakePluginStudios {
   constructor() {
-    /** @type {Map<string, {connected: string|null, plugin: 'ok'|'missing'|'old', fail?: string, name: string|null, placeId: number|null, testCopy: boolean, unpublished?: boolean, connectError?: string, mode?: 'Edit'|'Play'}>} fullId → window (mode: Edit unless set) */
+    /**
+     * fullId → window (mode: Edit unless set). syncOnce: false for a plugin older than SyncOnce;
+     * changes: what its SyncOnce answers it changed; synced: the projects SyncOnce synced into it.
+     * @type {Map<string, {connected: string|null, plugin: 'ok'|'missing'|'old', fail?: string, name: string|null, placeId: number|null, testCopy: boolean, unpublished?: boolean, connectError?: string, mode?: 'Edit'|'Play', hold?: Promise<void>, syncOnce?: boolean, changes?: Record<string, *>, synced?: string[]}>}
+     */
     this.windows = new Map();
     /** @type {{fullId: string, action: string, project: string, accept: string|null, host: string|null, port: number|null, code: string}[]} */
     this.scripts = [];
@@ -250,7 +255,7 @@ export class FakePluginStudios {
     if (!w) return text(`No Studio with id ${fullId}`, true);
     const code = String(args.code);
     const action = /local action = "(\w+)"/.exec(code)?.[1] ?? '?';
-    const project = /Connect:Invoke\(("(?:\\.|[^"\\])*")/.exec(code)?.[1];
+    const project = /(?:Connect|SyncOnce):Invoke\(("(?:\\.|[^"\\])*")/.exec(code)?.[1];
     const accept = /accept = (\w+)/.exec(code)?.[1] ?? null;
     const host = /host = ("(?:\\.|[^"\\])*")/.exec(code)?.[1];
     const port = /port = (\d+)/.exec(code)?.[1];
@@ -264,6 +269,14 @@ export class FakePluginStudios {
       if (w.plugin === 'old') return text(`ROJO_ERROR: ${JSON.parse(/error\(("(?:\\.|[^"\\])*"), 0\)/.exec(code)?.[1] ?? '""')}`);
       w.connected = project ? JSON.parse(project) : null;
       return text(JSON.stringify({ connected: true, projectId: w.connected, pluginVersion: version }));
+    }
+    if (action === 'syncOnce') {
+      if (w.plugin === 'old' || w.syncOnce === false) return text(`ROJO_ERROR: ${SYNC_ONCE_OLD_PLUGIN}`);
+      if (w.hold) await w.hold;
+      if (w.connectError) return text(`ROJO_ERROR: ${w.connectError}`);
+      const name = project ? JSON.parse(project) : '';
+      (w.synced ??= []).push(name);
+      return text(JSON.stringify({ projectName: name, added: 0, updated: 0, removed: 0, unapplied: 0, ...w.changes, pluginVersion: version }));
     }
     if (action === 'disconnect') {
       const was = { connected: Boolean(w.connected), projectId: w.connected };
@@ -313,6 +326,7 @@ export async function createRojoWorld(o = {}) {
       // The checked-in built plugin (read only).
       pluginsDir: path.join(dataDir, 'plugins'), studios, secrets,
       isGatewayWindow: (/** @type {string} */ id) => gatewayWindows.has(id) || Boolean(studios.windows.get(id)?.testCopy),
+      testCopyOf: (/** @type {string} */ id) => (studios.windows.get(id)?.testCopy ? { kind: 'test', project: null } : null),
       sleep: async (/** @type {number} */ ms) => { t += ms; },
       devices: tunnels, addresses: () => addresses, relay: relays.relay,
       // No install on every connected machine by itself unless a test asks (pluginUpdates.js): the plugin tests count installs and secrets.

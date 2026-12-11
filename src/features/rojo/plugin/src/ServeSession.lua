@@ -231,6 +231,46 @@ function ServeSession:stop()
 	self:__stopInternal()
 end
 
+--[[
+	A gateway test copy's sync with no live connection (AutomationApi SyncOnce): Rojo's own first sync (read the
+	project's tree, match it to the place, apply every difference: adds, changes and removals, replacing what will
+	not change in place) and nothing after it: no WebSocket, no Connected status, nothing written back. The session
+	is stopped whatever happens (also when the caller's timeout cancels it). Resolves with what changed.
+]]
+function ServeSession:syncOnce()
+	local summary = { added = 0, updated = 0, removed = 0 }
+	local cleanup = self:hookPrecommit(function(patch)
+		local added = 0
+		for _ in patch.added do
+			added += 1
+		end
+		summary = { added = added, updated = #patch.updated, removed = #patch.removed }
+	end)
+	-- Always replaces what will not change in place, whatever this Studio's Rojo settings say.
+	self.__forceSyncFallback = true
+	self.__lastUnapplied = nil
+	self:__setStatus(Status.Connecting)
+
+	return self.__apiContext
+		:connect()
+		:andThen(function(serverInfo)
+			return self:__initialSync(serverInfo):andThen(function()
+				local unapplied = self.__lastUnapplied
+				local result = table.clone(summary)
+				result.projectName = serverInfo.projectName
+				result.unapplied = if unapplied then PatchSet.countInstances(unapplied) else 0
+				if unapplied and not PatchSet.isEmpty(unapplied) then
+					result.unappliedSummary = PatchSet.humanSummary(self.__instanceMap, unapplied)
+				end
+				return result
+			end)
+		end)
+		:finally(function()
+			cleanup()
+			self:__stopInternal()
+		end)
+end
+
 function ServeSession:__applyGameAndPlaceId(serverInfo)
 	-- A gateway test copy keeps PlaceId 0, so its playtests never reach the real game's DataStores.
 	if self.__copySync then
@@ -440,7 +480,7 @@ function ServeSession:__applyPatch(patch)
 		error(unappliedPatch)
 	end
 
-	if Settings:get("enableSyncFallback") and not PatchSet.isEmpty(unappliedPatch) then
+	if (self.__forceSyncFallback or Settings:get("enableSyncFallback")) and not PatchSet.isEmpty(unappliedPatch) then
 		-- Some changes did not apply, let's try replacing them instead
 		local addedIdList = PatchSet.addedIdList(unappliedPatch)
 		local updatedIdList = PatchSet.updatedIdList(unappliedPatch)
@@ -465,6 +505,9 @@ function ServeSession:__applyPatch(patch)
 			PatchSet.assign(unappliedPatch, unappliedUpdateRefs)
 		end
 	end
+
+	-- What still did not apply, for syncOnce's answer.
+	self.__lastUnapplied = unappliedPatch
 
 	if not PatchSet.isEmpty(unappliedPatch) then
 		Log.debug(

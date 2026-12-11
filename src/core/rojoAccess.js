@@ -7,7 +7,8 @@
 // explicit 'dashboard' keeps a machine to windows picked on the dashboard.
 // chooseLink picks how a project reaches a Studio on another machine
 // (rojo.links.allowed).
-import { quoted } from './text.js';
+import { fill, quoted } from './text.js';
+import { ROJO_SYNC_OWN_PLACES_ONLY_TEXT } from '../constants/rojo.js';
 
 /** @typedef {import('../rules/registry.js').Registry} Registry */
 /** @typedef {import('../rules/decision.js').DecisionInit} DecisionInit */
@@ -145,4 +146,25 @@ export function chooseLink({ rules, host, machine, project, reach, order }) {
       detail: { machine, host, project, links: candidates.join(', '), why: why.join('; ') },
     },
   };
+}
+
+/**
+ * Whether a project may sync into a copy of a place: only one of the project's own places, its servePlaceIds (the
+ * project's allowed-places setting, projects.publicProject(project).placeIds). A project with none, and a place that
+ * is not one of them (0, a local file or unknown included), are refused. One check for every copy sync
+ * (sync_test_copy, TEST_COPIES_ROJO_SYNC).
+ * @param {{name: string, placeIds?: (number|string)[]|null}} project
+ * @param {number|string|null|undefined} placeId the copy's source place
+ * @param {string} [game] the copy's game, as the user knows it (default: "place <placeId>")
+ * @returns {string|null} why not, or null
+ */
+export function placeRefusal(project, placeId, game) {
+  const serves = (project.placeIds ?? []).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0);
+  const id = Number(placeId);
+  if (Number.isSafeInteger(id) && id > 0 && serves.includes(id)) return null;
+  return fill(ROJO_SYNC_OWN_PLACES_ONLY_TEXT, {
+    project: project.name,
+    places: serves.length ? serves.join(', ') : 'no places',
+    game: game || (placeId ? `place ${placeId}` : 'no published place'),
+  });
 }

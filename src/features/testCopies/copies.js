@@ -46,6 +46,7 @@ import { STUDIO_LAUNCH_WAIT_MS } from '../../constants/launches.js';
 import { realSleep } from '../launch/launcher.js';
 import { ACCOUNTS_COOKIE_USER_AGENT } from '../../constants/accounts.js';
 import { AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../../constants/agentText.js';
+import { ROJO_SYNC_TEST_COPIES_ONLY_TEXT } from '../../constants/rojo.js';
 
 /**
  * @typedef {import('../../rules/registry.js').Registry} Registry
@@ -81,7 +82,11 @@ import { AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../../constants/ag
  * @property {(projectId: string, target: string) => Promise<{ok: boolean, error?: string}>} [injectHarness]  open_test_copy harness: true (the scripted feature's injectHarness)
  * @property {(projectId: string) => string|null} [syncHolder]  the Studio syncing the project now (its Rojo lease), on any machine: saved before a copy too (testCopies.saveSyncHolder)
  * @property {(projectId: string, windows: string[]) => Promise<string|null>} [syncCheck]  why a copy of the project may have old code (the Rojo feature's sync.codeWarning; TEST_COPIES_WARN_STALE_CODE), or null
- * @property {(projectId: string, target: string, placeId: number, timeoutSeconds: number) => Promise<{ok: boolean, skipped?: boolean, error?: string, link?: string, seconds?: number}>} [copySync]  the copy's one-time Rojo sync as it opens (the Rojo feature's copySync; TEST_COPIES_ROJO_SYNC)
+ * @property {(projectId: string, target: string, placeId: number, timeoutSeconds: number) => Promise<CopySync>} [copySync]  a copy's sync: as it opens
+ *   (TEST_COPIES_ROJO_SYNC) and sync_test_copy (the Rojo feature's copySync: only a gateway test copy of one of the project's places)
+ *
+ * @typedef {{ok: boolean, skipped?: boolean, refused?: boolean, error?: string, link?: string, seconds?: number, method?: 'once'|'connect',
+ *   changes?: {added: number, updated: number, removed: number, unapplied: number}, unappliedSummary?: string}} CopySync
  * @property {(ms: number, signal?: AbortSignal) => Promise<void>} [sleep]  waiting for room (tests: the fake clock)
  * @property {(machine: string) => Promise<unknown>|void} [makeRoom]  close a copy nobody is using on a full machine while someone waits (run_playtest's warm copies)
  *
@@ -112,7 +117,7 @@ const stamp = (/** @type {number} */ t) => new Date(t).toISOString().replace(/[-
 /** Registry key: the machine and the file, compared as sameFile compares them. @param {string} machine @param {string} file */
 const keyOf = (machine, file) => `${machine}|${String(file).replace(/\\/g, '/').toLowerCase()}`;
 /** Calls that neither use a copy nor playtest in it (TEST_COPIES_FLAG_UNPLAYED). */
-const PLAYTEST_NEUTRAL_TOOLS = new Set(['open_test_copy', 'close_studio']);
+const PLAYTEST_NEUTRAL_TOOLS = new Set(['open_test_copy', 'sync_test_copy', 'close_studio']);
 
 /** Asset delivery answers where the file is: {location} (Open Cloud) or {locations: [{location}]} (cookie). @param {*} json */
 export const deliveryLocation = (json) => json?.location || json?.locations?.find((/** @type {*} */ e) => e?.location)?.location || null;
@@ -863,7 +868,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
           const synced = await deps.copySync(project.id, opened.target_studio_id, placeId, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS)
             .catch((/** @type {*} */ e) => ({ ok: false, error: errorText(e) }));
           if (synced.ok) {
-            value.rojo_sync = { synced: true, ...(synced.link ? { link: synced.link } : {}), ...(synced.seconds != null ? { seconds: synced.seconds } : {}) };
+            value.rojo_sync = syncedView(synced);
             value.code = `the project's files as Rojo served them at ${clockTime(now())}${git ? ` (${git.commit})` : ''}, synced once into the saved place as the copy opened`;
             // The files are in it now: the stale-code warning no longer applies.
             const rest = warnings.filter((w) => w !== staleWarning);
@@ -901,6 +906,50 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   }
 
   // ------------------------------------------------------------ the copies
+
+  /**
+   * A copy's sync as its answer shows it (open_test_copy's rojo_sync, sync_test_copy): how (once: SyncOnce with no live
+   * connection; connect: an older plugin's one-time Connect), the link, the seconds and SyncOnce's instance counts.
+   * @param {CopySync} synced
+   */
+  function syncedView(synced) {
+    return {
+      synced: true, ...(synced.method ? { method: synced.method } : {}), ...(synced.link ? { link: synced.link } : {}), ...(synced.seconds != null ? { seconds: synced.seconds } : {}),
+      ...(synced.changes ? { changes: synced.changes } : {}), ...(synced.unappliedSummary ? { not_applied: synced.unappliedSummary } : {}),
+    };
+  }
+
+  /**
+   * sync_test_copy: the copy's project synced into it again from the files on disk now, as its first sync was
+   * (deps.copySync). Only a gateway test copy (open_test_copy or run_playtest; not a reference copy, never any other
+   * window), of its own project and place; the Rojo feature checks the place against the project's servePlaceIds.
+   * Answers the repo's commit and uncommitted-file count (read as the sync starts) and the seconds taken.
+   * @param {{target_studio_id?: string}} args
+   */
+  async function syncCopy(args) {
+    const started = now();
+    const target = String(args?.target_studio_id ?? '');
+    const copy = testCopyOf(target);
+    // Its record (made by open_test_copy or run_playtest, kept across restarts) names its project and source place: a
+    // window on a copy file with no record (closed, or never made here) is no copy.
+    const record = copy ? registry.get(keyOf(copy.machine, copy.file)) : null;
+    if (!copy || copy.kind !== 'test' || !record) return { ok: false, target_studio_id: target, error: fill(ROJO_SYNC_TEST_COPIES_ONLY_TEXT, { window: target || 'That window' }) };
+    if (!deps.copySync) return { ok: false, target_studio_id: target, error: 'This gateway has no Rojo feature to sync with.' };
+    const found = copy.project ? deps.projects?.find?.(copy.project) : null;
+    const project = found && 'project' in found ? /** @type {{id: string, name: string, projectPath?: string}} */ (found.project) : null;
+    if (!project) return { ok: false, target_studio_id: target, error: `This copy's project (${copy.project ?? 'unknown'}) is not a Rojo project on this gateway.` };
+    const [git, synced] = await Promise.all([
+      project.projectPath ? gitState(path.dirname(project.projectPath)) : Promise.resolve(null),
+      deps.copySync(project.id, target, Number(copy.placeId), TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS).catch((/** @type {*} */ e) => /** @type {CopySync} */ ({ ok: false, error: errorText(e) })),
+    ]);
+    lastUsed.set(target, now());
+    return {
+      ok: synced.ok, target_studio_id: target, project: project.name,
+      commit: git?.commit ?? null, uncommitted_files: git?.uncommittedFiles ?? null,
+      seconds: Math.round((now() - started) / SECOND * TENTHS) / TENTHS,
+      ...(synced.ok ? { rojo_sync: syncedView(synced) } : { error: synced.error ?? 'unknown', ...(synced.skipped ? { skipped: true } : {}), ...(synced.refused ? { refused: true } : {}) }),
+    };
+  }
 
   /**
    * The test copy a listed Studio has open: {machine, file, pid, purpose}, or null.
@@ -1305,7 +1354,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   }
 
   return {
-    open, build, saveLatest, placeState, testCopyOf, closeCopy, windowGone, touch, notePlaytest, closeIdle, sweep, list, beingMade, byTarget, openCount,downloadPlace: download,
+    open, build, saveLatest, placeState, testCopyOf, syncCopy, closeCopy, windowGone, touch, notePlaytest, closeIdle, sweep, list, beingMade, byTarget, openCount,downloadPlace: download,
     playChildren, stopPlayChildren, playtestMachines, reserve,
     /** Everyone waiting for room looks again now (an update started: run_playtest's waits may end). */
     wakeWaiters: wake,

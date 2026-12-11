@@ -605,8 +605,9 @@ export const AGENT_TEXT_INSTRUCTIONS_EDIT_WHERE_OPEN = "Make in-Studio edits (bu
  * Only told to agents; the gateway does not enforce it.
  * Applies to: MCP instructions
  * Was the rule agentText.instructions.playtestInCopy (a setting until 2026-12-04).
+ * Since 2026-12-11 it names sync_test_copy, so playtest agents know their copy can take changed code (the user).
  */
-export const AGENT_TEXT_INSTRUCTIONS_PLAYTEST_IN_COPY = "Playtest in your own test copy (open_test_copy), not in the user's Studio, and close it with close_studio when done. Test copies are for playtests and for a reference place file that needs Play; to view, read, capture or export a place without Play, use open_place and close it afterwards.";
+export const AGENT_TEXT_INSTRUCTIONS_PLAYTEST_IN_COPY = "Playtest in your own test copy (open_test_copy), not in the user's Studio, and close it with close_studio when done. Test copies are for playtests and for a reference place file that needs Play; to view, read, capture or export a place without Play, use open_place and close it afterwards. After you change code, sync it into your copy with sync_test_copy (it works on test copies only).";
 
 // ------------------------------------------------- every sentence by name
 

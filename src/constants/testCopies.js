@@ -648,6 +648,20 @@ export const TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS = 60;
 export const TEST_COPIES_ROJO_SYNC_LINKS = Object.freeze(['thisPC', 'appTunnel']);
 
 /**
+ * A copy's sync (TEST_COPIES_ROJO_SYNC, and sync_test_copy) runs with no live Rojo connection: the plugin reads the
+ * project's tree from its Rojo server once and applies Rojo's own first sync (every instance the project maps, changes
+ * and removals, replacing what will not change in place), then stops: no session, no WebSocket, no Connected status
+ * for the report loop to end. A copy whose plugin is older than ROJO_PLUGIN_SYNC_ONCE_AUTOMATION_VERSION gets the
+ * one-time Connect as before. false: always the one-time Connect.
+ *
+ * Why: the one-time Connect dropped ("disconnected before it connected") when the plugin's report loop ended the
+ *   session before Rojo said it synced; a sync that needs no live connection has nothing to drop.
+ * Applies to: open_test_copy, run_playtest, sync_test_copy
+ * Learned from: the user, 2026-12-11 ("a reliable sync into a test copy that needs no live Rojo connection")
+ */
+export const TEST_COPIES_ROJO_SYNC_ONCE = true;
+
+/**
  * What a copy's answer says when its one-time sync failed (TEST_COPIES_ROJO_SYNC); {project}, {why}. It goes before
  * TEST_COPIES_WARN_STALE_CODE's warning.
  * Applies to: TEST_COPIES_ROJO_SYNC

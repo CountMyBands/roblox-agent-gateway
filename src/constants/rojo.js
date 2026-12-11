@@ -199,6 +199,32 @@ export const ROJO_PLUGIN_MIN_AUTOMATION_VERSION = 2;
 export const ROJO_PLUGIN_COPY_SYNC_AUTOMATION_VERSION = 4;
 
 /**
+ * Plugin version a test copy's sync with no live connection needs (TEST_COPIES_ROJO_SYNC_ONCE): its automation folder
+ * has SyncOnce. A copy whose plugin is older gets the one-time Connect instead (ROJO_PLUGIN_COPY_SYNC_AUTOMATION_VERSION).
+ *
+ * Why: SyncOnce came with plugin automation version 5.
+ * Applies to: TEST_COPIES_ROJO_SYNC_ONCE, sync_test_copy
+ */
+export const ROJO_PLUGIN_SYNC_ONCE_AUTOMATION_VERSION = 5;
+
+/**
+ * Why a project's sync is refused for a copy of a place the project does not list in its servePlaceIds (the project's
+ * own allowed places, core/rojoAccess.js placeRefusal); {project}, {places} (its places, or "no places") and {game}
+ * (the copy's game) are filled in at runtime.
+ * Applies to: sync_test_copy, TEST_COPIES_ROJO_SYNC
+ * Learned from: the user, 2026-12-11 ("make it only allowed for playtests of games that are allowed for that project")
+ */
+export const ROJO_SYNC_OWN_PLACES_ONLY_TEXT = '{project} syncs only into copies of its own places ({places}); this copy is of {game}.';
+
+/**
+ * Why a test copy's sync is refused for any window that is not a gateway test copy (open_test_copy or run_playtest),
+ * the user's own Studios included, even one with the project's place open; {window} is filled in at runtime.
+ * Applies to: sync_test_copy, TEST_COPIES_ROJO_SYNC
+ * Learned from: the user, 2026-12-11 ("make sure the sync tool only works for test copies for right now, i dont want agents manually syncing")
+ */
+export const ROJO_SYNC_TEST_COPIES_ONLY_TEXT = '{window} is not a gateway test copy: sync_test_copy only syncs test copies opened by open_test_copy or run_playtest.';
+
+/**
  * What agents are told when ROJO_PLUGIN_MIN_AUTOMATION_VERSION acts; {placeholders} are filled in at runtime.
  * Was the agentText of the fixed rule rojo.plugin.minAutomationVersion.
  */
@@ -928,7 +954,7 @@ export const ROJO_GATEWAY_PLUGIN_FOLDER = 'RobloxAgentGateway';
 /**
  * The plugin's automation version (CoreGui folder attribute AutomationVersion).
  *
- * Why: 4: Connect takes copyOf (a test copy's one-time sync, ROJO_PLUGIN_COPY_SYNC_AUTOMATION_VERSION). 3: Connect takes
+ * Why: 5: SyncOnce, a test copy's sync with no live connection (ROJO_PLUGIN_SYNC_ONCE_AUTOMATION_VERSION). 4: Connect takes copyOf (a test copy's one-time sync, ROJO_PLUGIN_COPY_SYNC_AUTOMATION_VERSION). 3: Connect takes
  * the address the gateway picked (host, port). Rojo Multiplex is 2 (Connect takes accept); rojo_connect needs
  * ROJO_PLUGIN_MIN_AUTOMATION_VERSION. The installed plugin reports this value (model.js writes it into GatewayConfig),
  * not src/GatewayConfig.lua's: 3.0.197 left it at 3, so every copy's sync was refused as an old plugin.
@@ -936,7 +962,7 @@ export const ROJO_GATEWAY_PLUGIN_FOLDER = 'RobloxAgentGateway';
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: rojo_connect, TEST_COPIES_ROJO_SYNC
  */
-export const ROJO_GATEWAY_PLUGIN_AUTOMATION_VERSION = 4;
+export const ROJO_GATEWAY_PLUGIN_AUTOMATION_VERSION = 5;
 
 /**
  * The header every request from the gateway's plugin carries its machine secret in.

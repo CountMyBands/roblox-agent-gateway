@@ -333,6 +333,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       secrets,
       // Agents may take a project over only from a window the gateway opened: a test copy or an open_place launch.
       isGatewayWindow: (/** @type {string} */ id) => Boolean(copiesFeature?.copies.testCopyOf(id)) || L.launcher.openedAs(id)?.launched === true,
+      // A copy's sync (TEST_COPIES_ROJO_SYNC, sync_test_copy) goes only into the gateway's own test copies.
+      testCopyOf: (/** @type {string} */ id) => copiesFeature?.copies.testCopyOf(id) ?? null,
       // The plugin banner's Restart: the person's own click in that window, so the dashboard's Save, then its Restart.
       restartUserWindow: async (/** @type {string} */ id) => {
         const saved = await L.userActions.run(id, 'save');

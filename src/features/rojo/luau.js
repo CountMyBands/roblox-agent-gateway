@@ -10,7 +10,7 @@
 // trusted numbers and booleans, never raw agent text.
 // v2: lib/rojo-tools.js LUAU_CONNECT.
 import {
-  ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC, ROJO_GATEWAY_PLUGIN_FOLDER, ROJO_PLUGIN_COPY_SYNC_AUTOMATION_VERSION, ROJO_PLUGIN_MIN_AUTOMATION_VERSION, ROJO_PLUGIN_MIN_AUTOMATION_VERSION_TEXT,
+  ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC, ROJO_GATEWAY_PLUGIN_FOLDER, ROJO_PLUGIN_COPY_SYNC_AUTOMATION_VERSION, ROJO_PLUGIN_MIN_AUTOMATION_VERSION, ROJO_PLUGIN_SYNC_ONCE_AUTOMATION_VERSION, ROJO_PLUGIN_MIN_AUTOMATION_VERSION_TEXT,
   ROJO_PLUGIN_MISSING_TEXT,
 } from '../../constants/rojo.js';
 
@@ -19,6 +19,9 @@ export const ROJO_ERROR = 'ROJO_ERROR:';
 
 /** A test copy's sync (copyOf) in a window whose plugin is too old for it (ROJO_PLUGIN_COPY_SYNC_AUTOMATION_VERSION). */
 export const COPY_SYNC_OLD_PLUGIN = "this machine's gateway plugin is too old for a test copy's sync (it updates by itself)";
+
+/** A test copy's sync with no live connection (SyncOnce) in a window whose plugin is older (ROJO_PLUGIN_SYNC_ONCE_AUTOMATION_VERSION). */
+export const SYNC_ONCE_OLD_PLUGIN = "this window's gateway plugin has no SyncOnce yet (it updates by itself)";
 
 export const LUAU_CONNECT = String.raw`
 local HttpService = game:GetService("HttpService")
@@ -40,6 +43,15 @@ local ok, result = pcall(function()
 			error(__COPY_OLD__, 0)
 		end
 		return folder.Connect:Invoke(__PROJECT__, { start = true, accept = __ACCEPT__, timeout = __TIMEOUT__, host = __HOST__, port = __PORT__, copyOf = copyOf })
+	elseif action == "syncOnce" then
+		local copyOf = __COPY_OF__
+		if copyOf == nil then
+			error("syncOnce needs the copy's source place", 0)
+		end
+		if version < __ONCE_NEEDED__ or not folder:FindFirstChild("SyncOnce") then
+			error(__ONCE_OLD__, 0)
+		end
+		return folder.SyncOnce:Invoke(__PROJECT__, { start = false, timeout = __TIMEOUT__, host = __HOST__, port = __PORT__, copyOf = copyOf })
 	elseif action == "disconnect" then
 		local was = folder.GetStatus:Invoke()
 		local disconnected = folder.Disconnect:Invoke({ gateway = true })
@@ -63,10 +75,10 @@ export const fillLuau = (template, values) => template.replace(/__([A-Z_]+)__/g,
 
 /**
  * The script for one action.
- * @param {'connect'|'disconnect'|'status'} action @param {{project?: string, timeoutSeconds: number, studioId?: string, host?: string|null, port?: number|null, copyOf?: number|null}} o
+ * @param {'connect'|'syncOnce'|'disconnect'|'status'} action @param {{project?: string, timeoutSeconds: number, studioId?: string, host?: string|null, port?: number|null, copyOf?: number|null}} o
  *   studioId: the window's target_studio_id, stamped into the gateway's plugin folder;
  *   host, port: the address the gateway picked for this window (nil: the project list's);
- *   copyOf: a test copy's source place, for its one-time sync (TEST_COPIES_ROJO_SYNC)
+ *   copyOf: a test copy's source place, for its one-time sync (TEST_COPIES_ROJO_SYNC; syncOnce needs it)
  */
 export function connectScript(action, { project = '', timeoutSeconds, studioId = '', host = null, port = null, copyOf = null }) {
   const p = Number(port);
@@ -86,6 +98,8 @@ export function connectScript(action, { project = '', timeoutSeconds, studioId =
     COPY_OF: copyOf != null && Number.isSafeInteger(c) && c > 0 ? String(c) : 'nil',
     COPY_NEEDED: String(ROJO_PLUGIN_COPY_SYNC_AUTOMATION_VERSION),
     COPY_OLD: luauString(COPY_SYNC_OLD_PLUGIN),
+    ONCE_NEEDED: String(ROJO_PLUGIN_SYNC_ONCE_AUTOMATION_VERSION),
+    ONCE_OLD: luauString(SYNC_ONCE_OLD_PLUGIN),
   });
 }
 

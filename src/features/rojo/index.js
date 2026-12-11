@@ -20,7 +20,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { RuleRefusal } from '../../rules/decision.js';
-import { maySync } from '../../core/rojoAccess.js';
+import { maySync, placeRefusal } from '../../core/rojoAccess.js';
 import { osOf } from '../../machines/placeHost.js';
 import { RojoLeases } from '../../core/rojoLease.js';
 import { fill, quoted, errorText } from '../../core/text.js';
@@ -44,7 +44,7 @@ import {
   ROJO_CONNECT_START_WAIT_SECONDS, ROJO_CONNECT_TAKEOVER, ROJO_CONNECT_TIMEOUT_MAX_SECONDS, ROJO_CONNECT_TIMEOUT_MIN_SECONDS, ROJO_CONNECT_TIMEOUT_SECONDS,
   ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_SWAP, ROJO_LEASES_FILE, ROJO_LEASES_KEEP_ACROSS_RESTARTS, ROJO_LEASES_SCHEMA_VERSION, ROJO_MANAGER_PORT,
   ROJO_PLUGIN_NOT_LOADED, ROJO_PLUGIN_NOT_LOADED_TEXT, ROJO_PLUGIN_OLD_WINDOW_SEEN_MS, ROJO_PLUGIN_OLD_WINDOW_SEEN_MS_TEXT, ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT,
-  ROJO_PLUGIN_MISSING_TEXT, ROJO_SYNC_PREFER_HUB_WINDOW, ROJO_SYNC_PREFER_HUB_WINDOW_NONE_TEXT, ROJO_SYNC_PREFER_HUB_WINDOW_TEXT, ROJO_START_WAIT_MAX_SECONDS, ROJO_LOG_SYNC_LINES, ROJO_LOG_SYNC_READ_BYTES,
+  ROJO_PLUGIN_MISSING_TEXT, ROJO_SYNC_TEST_COPIES_ONLY_TEXT, ROJO_SYNC_PREFER_HUB_WINDOW, ROJO_SYNC_PREFER_HUB_WINDOW_NONE_TEXT, ROJO_SYNC_PREFER_HUB_WINDOW_TEXT, ROJO_START_WAIT_MAX_SECONDS, ROJO_LOG_SYNC_LINES, ROJO_LOG_SYNC_READ_BYTES,
 } from '../../constants/rojo.js';
 import { DATA_LOGS_ROJO_SYNC_FILE } from '../../constants/data.js';
 import { gitBranch, readLocal, revealOnThisPc, syncLogLines } from './details.js';
@@ -74,6 +74,8 @@ import { sleep as realSleep } from '../../core/sleep.js';
  * @property {RojoLeases} [leases]              share the gateway's leases (so the studios feature's rojoProjectsOf sees them)
  * @property {import('./sync.js').SyncDeps['studios']} [studios]  the studios feature's state (studios.studios)
  * @property {(fullId: string) => boolean} [isGatewayWindow]       the gateway opened this window (test copy or open_place launch)
+ * @property {(fullId: string) => {kind: string, project?: string|null}|null} [testCopyOf]  the window's test-copy record (testCopies
+ *   copies.testCopyOf: kind 'test' for open_test_copy and run_playtest copies), for a copy's sync; unset: no window is one
  * @property {(fullId: string) => Promise<{ok: boolean, message?: string, error?: string}>} [restartUserWindow]
  *   the dashboard's Save then Restart for one window (launch/userActions.js), for the plugin banner's Restart button
  * @property {boolean} [installMissing]        install the plugin on every connected machine with no copy of this build (default true; createRojoWorld turns it off unless a test asks)
@@ -975,15 +977,22 @@ export function createFeature(ctx) {
     },
     servers: projects,
     /**
-     * TEST_COPIES_ROJO_SYNC: a test copy's one-time sync of a project (sync.copySync), by project id. A project whose
-     * Rojo server is not running is skipped ({ok: false, skipped: true}): nothing is started for a copy.
+     * TEST_COPIES_ROJO_SYNC and sync_test_copy: a test copy's sync of a project (sync.copySync), by project id. Only a
+     * gateway test copy (deps.testCopyOf kind 'test') of that project, of one of the project's own places (placeRefusal):
+     * anything else is refused ({ok: false, refused: true}) before the window is asked anything. A project whose Rojo
+     * server is not running is skipped ({ok: false, skipped: true}): nothing is started for a copy.
      * @param {string} projectId @param {string} targetStudioId @param {number} placeId the copy's source place @param {number} timeoutSeconds
-     * @returns {Promise<{ok: boolean, skipped?: boolean, error?: string, link?: string, seconds?: number}>}
+     * @returns {Promise<import('./sync.js').CopySyncResult|{ok: false, skipped: true, error: string}>}
      */
     async copySync(projectId, targetStudioId, placeId, timeoutSeconds) {
       const found = projects.find(projectId);
       const p = 'project' in found ? found.project : null;
       if (!p || p.id !== projectId) return { ok: false, error: found.error ?? `no Rojo project '${projectId}'` };
+      const copy = deps.testCopyOf?.(targetStudioId) ?? null;
+      if (copy?.kind !== 'test') return { ok: false, refused: true, error: fill(ROJO_SYNC_TEST_COPIES_ONLY_TEXT, { window: targetStudioId }) };
+      if (copy.project && copy.project !== p.name) return { ok: false, refused: true, error: `${targetStudioId} is a test copy of ${copy.project}, not ${p.name}` };
+      const wrongPlace = placeRefusal({ name: p.name, placeIds: projects.publicProject(p).placeIds }, placeId);
+      if (wrongPlace) return { ok: false, refused: true, error: wrongPlace };
       const state = projects.publicProject(p).state;
       if (state !== 'running') return { ok: false, skipped: true, error: `${p.name}'s Rojo server is ${state ?? 'not running'}` };
       const machine = targetStudioId.slice(0, Math.max(0, targetStudioId.indexOf(':')));

@@ -13,6 +13,11 @@
 	  project serves that place; Rojo checks the place against it, the copy
 	  keeps PlaceId 0 (Rojo never sets its place or game) and two-way sync
 	  stays off.
+	- SyncOnce (BindableFunction, version 5): (project: string, options: { copyOf: number, host: string?, port: number?, start: boolean?, timeout: number? }) -> result
+	  A gateway test copy's sync with no live connection: Rojo's own first sync of the project (adds, changes,
+	  removals) applied once, then nothing: no session, no WebSocket, nothing written back. Only in a test copy
+	  (a local file, PlaceId 0) of a place the project serves (copyOf), and only while no session runs here.
+	  result: { projectName, added, updated, removed, unapplied, unappliedSummary? } (instance counts).
 	- Disconnect (BindableFunction): () -> boolean
 	- GetStatus (BindableFunction): () -> status
 	- StatusChanged (BindableEvent): fired with the new status
@@ -25,7 +30,8 @@
 	Failures are raised as errors so callers can tell them apart with pcall.
 
 	The folder's AutomationVersion attribute is 2 since Connect takes accept,
-	and 3 since it takes host and port (GatewayConfig.AUTOMATION_VERSION).
+	3 since it takes host and port, 4 since it takes copyOf and 5 since
+	SyncOnce (GatewayConfig.AUTOMATION_VERSION).
 
 	The gateway's agents (rojo_connect) drive this: the gateway takes the
 	project's lease first, then runs Connect here. The folder also holds this
@@ -44,6 +50,7 @@ local Http = require(Packages.Http)
 
 local Config = require(Plugin.Config)
 local ServeSession = require(Plugin.ServeSession)
+local ApiContext = require(Plugin.ApiContext)
 local Gateway = require(Plugin.Gateway)
 local GatewayConfig = require(Plugin.GatewayConfig)
 
@@ -185,6 +192,9 @@ function AutomationApi.new(app, handoff)
 	bindFunction("Connect", function(query, options)
 		return self:connect(query, options)
 	end)
+	bindFunction("SyncOnce", function(query, options)
+		return self:syncOnce(query, options)
+	end)
 	bindFunction("Disconnect", function(options)
 		-- A caller's Disconnect frees the gateway's lease first, as the panel's does:
 		-- otherwise the gateway reconnects the sync it still holds (ROJO_SYNC_REATTACH).
@@ -249,6 +259,10 @@ function AutomationApi:connect(query, options)
 		error(findError, 0)
 	end
 	local label = AutomationApi.projectLabel(project)
+
+	if self.__syncingOnce then
+		error("This window is running a test copy's one-time sync; connect after it ends", 0)
+	end
 
 	if app.serveSession ~= nil then
 		-- Asking for the project that is already syncing (or still connecting)
@@ -317,6 +331,70 @@ function AutomationApi:connect(query, options)
 
 		task.wait(SESSION_POLL_INTERVAL)
 	end
+end
+
+-- A test copy's sync with no live connection (SyncOnce in the header). Errors as Connect's do.
+function AutomationApi:syncOnce(query, options)
+	if type(query) ~= "string" then
+		error("SyncOnce expects a project id, name, or folder/name label", 0)
+	end
+	options = if type(options) == "table" then options else {}
+
+	local app = self.__app
+	local deadline = now() + (tonumber(options.timeout) or DEFAULT_TIMEOUT)
+	local copyOf = tonumber(options.copyOf)
+	if copyOf == nil then
+		error("SyncOnce is only for a gateway test copy: copyOf (the place it was made from) is required", 0)
+	end
+	if game.PlaceId ~= 0 then
+		error(`SyncOnce is only for a test copy (a local file); this window is place {game.PlaceId}`, 0)
+	end
+	if self.__syncingOnce then
+		error("A test copy's sync is already running in this window", 0)
+	end
+	if app.serveSession ~= nil then
+		error("This window has a Rojo session; a test copy's sync runs only without one", 0)
+	end
+
+	local project, findError = AutomationApi.findProject(awaitManager(app:fetchManagedProjects()), query)
+	if project == nil then
+		error(findError, 0)
+	end
+	local label = AutomationApi.projectLabel(project)
+	if type(project.placeIds) ~= "table" or not table.find(project.placeIds, copyOf) then
+		error(`{project.name or label} does not serve place {copyOf}`, 0)
+	end
+	if project.state ~= "running" then
+		if not options.start then
+			error(`Project '{label}' is {project.state or "not running"}; start it in the gateway or pass \{ start = true }`, 0)
+		end
+		project = self:__startProject(project, label, deadline)
+	end
+
+	local host = project.host or "localhost"
+	local port = project.port
+	if type(options.host) == "string" and options.host ~= "" and tonumber(options.port) then
+		host = options.host
+		port = tonumber(options.port)
+	end
+	local baseUrl = if string.find(host, "^https?://")
+		then string.format("%s:%s", host, tostring(port))
+		else string.format("http://%s:%s", host, tostring(port))
+
+	-- Rojo checks the source place (the copy keeps PlaceId 0); two-way sync is off.
+	local session = ServeSession.new({
+		apiContext = ApiContext.new(baseUrl, { placeId = copyOf }),
+		twoWaySync = false,
+		copySync = true,
+	})
+	self.__syncingOnce = true
+	local seconds = math.max(deadline - now(), 0)
+	local ok, result = session:syncOnce():timeout(seconds, `Timed out syncing '{label}' into this test copy`):await()
+	self.__syncingOnce = false
+	if not ok then
+		error(sessionError(tostring(result), label, project), 0)
+	end
+	return result
 end
 
 function AutomationApi:__startProject(project, label: string, deadline: number)

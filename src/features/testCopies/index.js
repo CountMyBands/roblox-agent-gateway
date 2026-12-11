@@ -52,7 +52,7 @@ export function createFeature(ctx) {
     name: 'testCopies',
     tools: [{
       name: 'open_test_copy',
-      description: "For playtests (Play, run_playtest), and for a reference place file you need in Play (place_file; it opens as a reference copy): to view, read, capture or export a place without Play, use open_place. Opens your own Studio copy of the game to playtest in: the place's latest saved version, opened on machine via open_place. The gateway first saves the hub Studios that have the place open, so the copy holds the code Rojo has synced into the place. Keep your code in the main repo checkout that Rojo serves, and let the sync reach Studio before you open a copy. Playtest it as usual with opened.target_studio_id. To test changed code, close the copy and open a new one. It is a local file (PlaceId 0): edits reach neither the place nor the repo, and DataStores, teleports and asset uploads fail. Close it with close_studio as soon as you are done; machines may cap open copies, and on a full machine this waits up to a minute for one to close.",
+      description: "For playtests (Play, run_playtest), and for a reference place file you need in Play (place_file; it opens as a reference copy): to view, read, capture or export a place without Play, use open_place. Opens your own Studio copy of the game to playtest in: the place's latest saved version, opened on machine via open_place. The gateway first saves the hub Studios that have the place open, so the copy holds the code Rojo has synced into the place. Keep your code in the main repo checkout that Rojo serves, and let the sync reach Studio before you open a copy. Playtest it as usual with opened.target_studio_id. To test changed code, sync it into the copy with sync_test_copy (or close it and open a new one). It is a local file (PlaceId 0): edits reach neither the place nor the repo, and DataStores, teleports and asset uploads fail. Close it with close_studio as soon as you are done; machines may cap open copies, and on a full machine this waits up to a minute for one to close.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -71,6 +71,20 @@ export function createFeature(ctx) {
       readOnly: false,
       /** @param {Record<string, *>} args @param {{intent?: string, rawArgs?: Record<string, *>}} [callCtx] */
       async handler(args, callCtx) { return reply(await copies.open(args ?? {}, callCtx ?? {})); },
+    }, {
+      name: 'sync_test_copy',
+      description: "Only for your own test copy (from open_test_copy or run_playtest): syncs its game's Rojo project into it again from the repo files on disk now, the same as a Rojo sync (every instance the project maps, changes and removals), with no live Rojo connection and no lease. Use it after you change code, instead of opening a new copy. It refuses every other Studio, the user's own included even with the same place open, and a copy of a place its project does not serve. Answers the repo's commit, its uncommitted-file count and the seconds taken. Like a Rojo sync it removes what the project's folders no longer have, so a harness written by hand may need writing again.",
+      inputSchema: {
+        type: 'object',
+        properties: {
+          target_studio_id: { type: 'string', description: 'Your test copy: opened.target_studio_id from open_test_copy, or a run_playtest copy.' },
+        },
+        required: ['target_studio_id'],
+        additionalProperties: false,
+      },
+      readOnly: false,
+      /** @param {Record<string, *>} args */
+      async handler(args) { return reply(await copies.syncCopy(args ?? {})); },
     }],
     copies,
     /** One sweep now (the timer's work). */

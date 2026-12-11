@@ -18,6 +18,6 @@ return {
 	FOLDER = "RobloxAgentGateway",
 	NAME = "Gateway",
 	REPORT_SECONDS = 3,
-	AUTOMATION_VERSION = 4,
+	AUTOMATION_VERSION = 5,
 	AUTO_ACCEPT_PLACE_PROJECT = true,
 }

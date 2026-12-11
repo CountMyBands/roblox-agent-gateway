@@ -66,7 +66,7 @@ const FAILED = 500; // not-a-rule: HTTP status
 const BAD_REQUEST = 400; // not-a-rule: HTTP status
 
 // What the Playtests view's timeline gathers from Activity.
-const PLAYTEST_TOOLS = new Set(['open_test_copy', 'wait_for_playtest', 'start_stop_play', 'close_studio', 'get_console_output', 'video_capture', 'run_playtest']);
+const PLAYTEST_TOOLS = new Set(['open_test_copy', 'sync_test_copy', 'wait_for_playtest', 'start_stop_play', 'close_studio', 'get_console_output', 'video_capture', 'run_playtest']);
 const PLAYTEST_EVENTS = new Set(['test-copy', 'playtest', 'recording', 'run-playtest']);
 const PLAYTEST_REASONS = /^(playtests|testCopies|signIn)\./;
 

@@ -1,7 +1,9 @@
 // TEST_COPIES_ROJO_SYNC: a test copy's one-time Rojo sync as it opens (src/features/rojo/sync.js copySync). The copy is
 // a guest beside the project's holder (src/core/rojoLease.js addGuest): the lease is never taken, moved or freed, the
 // holder's window is never asked anything, the tunnel over the copy machine's app and its secret check let the copy's
-// machine in only while it syncs, and the copy's plugin reports never claim the lease. The device link's tunnels, Rojo,
+// machine in only while it syncs, and the copy's plugin reports never claim the lease. TEST_COPIES_ROJO_SYNC_ONCE: the
+// plugin's SyncOnce (no session, nothing to disconnect); a plugin without it gets the one-time Connect. Only a gateway
+// test copy of one of the project's own places is synced (sync_test_copy's checks). The device link's tunnels, Rojo,
 // the plugin and Studio are fakes.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,7 +20,9 @@ async function world({ links = ['thisPC', 'appTunnel'], holder = true } = {}) {
     // Only 'agent' may sync on its own; 'home' (a playtest machine) is never asked: a copy's sync is the gateway's own.
     values: { global: { 'rojo.links.allowed': links }, machines: { agent: { 'rojo.maySync': 'yes' } } },
   });
-  w.studios.add('agent:mac', { name: 'Hollow Game', placeId: PLACE }).add('home:copy', { name: 'Hollow Game copy', placeId: 0, testCopy: true });
+  w.studios.add('agent:mac', { name: 'Hollow Game', placeId: PLACE }).add('home:copy', { name: 'Hollow Game copy', placeId: 0, testCopy: true })
+    // The user's own Studio on a playtest machine with the same place open: never a copy.
+    .add('home:user', { name: 'Hollow Game', placeId: PLACE });
   const harbor = w.feature.api.add({ projectPath: w.project('harbor', { name: 'Hollow Game', servePlaceIds: [PLACE] }) }).project;
   // Served, as a project whose copies get a sync is.
   await w.call('rojo_project', { action: 'start', project: 'Hollow Game' });
@@ -55,16 +59,21 @@ test("a copy syncs once over its own tunnel through its machine's app beside the
   assert.deepEqual(await check(secrets.home), { ok: true });
   assert.equal((await check(secrets.win)).status, 403);
 
+  w.studios.windows.get('home:copy').changes = { added: 3, updated: 2, removed: 1 };
   release();
   const out = await running;
   assert.equal(out.ok, true, JSON.stringify(out));
   assert.equal(out.link, 'appTunnel');
-  const [connect, disconnect] = w.scriptsOf('home:copy');
-  assert.equal(connect.action, 'connect');
-  assert.match(connect.code, new RegExp(`local copyOf = ${PLACE}\\n`), 'the copy\'s source place, for Rojo\'s place check');
-  assert.equal(connect.host, 'localhost');
-  assert.equal(connect.port, w.harbor.port);
-  assert.equal(disconnect.action, 'disconnect', 'disconnected once it synced');
+  assert.equal(out.method, 'once');
+  assert.deepEqual(out.changes, { added: 3, updated: 2, removed: 1, unapplied: 0 });
+  const scripts = w.scriptsOf('home:copy');
+  assert.deepEqual(scripts.map((s) => s.action), ['syncOnce'], 'one SyncOnce: no session, so nothing to disconnect');
+  const [once] = scripts;
+  assert.match(once.code, new RegExp(`local copyOf = ${PLACE}\\n`), 'the copy\'s source place, for Rojo\'s place check');
+  assert.match(once.code, /SyncOnce:Invoke\(/);
+  assert.equal(once.host, 'localhost');
+  assert.equal(once.port, w.harbor.port);
+  assert.deepEqual(w.studios.windows.get('home:copy').synced, [w.harbor.id]);
   // After: no guest, the holder as it was, the holder's window never asked, the home tunnel gone, 'home' let in no more.
   assert.deepEqual(w.feature.leases.list().find((e) => e.project === w.harbor.id).also, []);
   assert.deepEqual(w.feature.leases.holderOf(w.harbor.id), holderBefore);
@@ -72,7 +81,7 @@ test("a copy syncs once over its own tunnel through its machine's app beside the
   await w.settle();
   assert.equal(homeTunnel(), undefined, 'the project tunnel to home stopped');
   assert.equal((await check(secrets.home)).status, 403);
-  assert.ok(w.activity.list().some((e) => e.kind === 'event' && /Hollow Game copy got a one-time sync of Hollow Game \(test copy, \d+ s, over appTunnel\)/.test(e.message)));
+  assert.ok(w.activity.list().some((e) => e.kind === 'event' && /Hollow Game copy got a one-time sync of Hollow Game \(test copy, \d+ s, 3 added, 2 changed, 1 removed, over appTunnel\)/.test(e.message)));
   assert.ok(!w.feature.leases.save().some((l) => l.studioId === 'home:copy'), 'a guest is never saved');
 });
 
@@ -97,13 +106,37 @@ test("a copy's plugin reports never claim the lease: kept while it syncs, told t
   assert.equal(w.feature.leases.holderOf(w.harbor.id), null);
 });
 
-test('a copy sync that fails is disconnected anyway, leaves no guest, and says why as a Decision', async () => {
+test('a SyncOnce that fails leaves no guest and says why as a Decision; nothing to disconnect', async () => {
   const w = await world();
+  w.studios.windows.get('home:copy').connectError = 'Timed out syncing \'Hollow Game\' into this test copy';
+  const out = await w.copySync();
+  assert.equal(out.ok, false);
+  assert.equal(out.method, 'once');
+  assert.match(out.error, /Timed out syncing/);
+  assert.deepEqual(w.scriptsOf('home:copy').map((s) => s.action), ['syncOnce'], 'no retry, no Connect after a SyncOnce that failed');
+  assert.deepEqual(w.feature.leases.list().find((e) => e.project === w.harbor.id).also, []);
+  const d = w.decisions().find((x) => x.constant === 'testCopies.TEST_COPIES_ROJO_SYNC');
+  assert.match(d.summary, /one-time sync of Hollow Game into Hollow Game copy did not finish, over appTunnel: .*Timed out syncing/);
+});
+
+test('a plugin without SyncOnce gets the one-time Connect, disconnected after', async () => {
+  const w = await world();
+  w.studios.windows.get('home:copy').syncOnce = false;
+  const out = await w.copySync();
+  assert.equal(out.ok, true, JSON.stringify(out));
+  assert.equal(out.method, 'connect');
+  assert.deepEqual(w.scriptsOf('home:copy').map((s) => s.action), ['syncOnce', 'connect', 'disconnect']);
+  assert.match(w.scriptsOf('home:copy')[1].code, new RegExp(`local copyOf = ${PLACE}\\n`));
+});
+
+test('a one-time Connect that fails (older plugin) is disconnected anyway, leaves no guest, and says why as a Decision', async () => {
+  const w = await world();
+  w.studios.windows.get('home:copy').syncOnce = false;
   w.studios.windows.get('home:copy').connectError = 'Timed out connecting to \'Hollow Game\' (status: Connecting)';
   const out = await w.copySync();
   assert.equal(out.ok, false);
   assert.match(out.error, /Timed out connecting/);
-  assert.deepEqual(w.scriptsOf('home:copy').map((s) => s.action), ['connect', 'disconnect'], 'a timed-out session is not left running');
+  assert.deepEqual(w.scriptsOf('home:copy').map((s) => s.action), ['syncOnce', 'connect', 'disconnect'], 'a timed-out session is not left running');
   assert.deepEqual(w.feature.leases.list().find((e) => e.project === w.harbor.id).also, []);
   assert.equal(w.feature.leases.holderOf(w.harbor.id).studioId, 'agent:mac');
   const d = w.decisions().find((x) => x.constant === 'testCopies.TEST_COPIES_ROJO_SYNC');
@@ -130,6 +163,25 @@ test('the Rojo feature syncs a copy of a served project by id, and skips one not
   assert.deepEqual({ ok: stopped.ok, skipped: stopped.skipped }, { ok: false, skipped: true });
   assert.match(stopped.error, /Rojo server is stopped/);
   assert.equal(w.scriptsOf('home:copy').length, before, 'nothing asked of the copy');
+});
+
+test('sync_test_copy only syncs test copies: the user\'s own Studio is refused even with the project\'s place open, and nothing is asked of it', async () => {
+  const w = await world();
+  const out = await w.feature.copySync(w.harbor.id, 'home:user', PLACE, 30);
+  assert.deepEqual({ ok: out.ok, refused: out.refused }, { ok: false, refused: true });
+  assert.match(out.error, /home:user is not a gateway test copy/);
+  assert.equal(w.scriptsOf('home:user').length, 0);
+  assert.equal(w.feature.leases.guestOf('home:user'), null);
+  // Nor any window the gateway does not know as a copy.
+  assert.equal((await w.feature.copySync(w.harbor.id, 'home:nobody', PLACE, 30)).refused, true);
+});
+
+test("a copy is synced only for one of the project's own places (its servePlaceIds), naming the project and the copy's game", async () => {
+  const w = await world();
+  const out = await w.feature.copySync(w.harbor.id, 'home:copy', 777, 30);
+  assert.deepEqual({ ok: out.ok, refused: out.refused }, { ok: false, refused: true });
+  assert.equal(out.error, `Hollow Game syncs only into copies of its own places (${PLACE}); this copy is of place 777.`);
+  assert.equal(w.scriptsOf('home:copy').length, 0);
 });
 
 test('lease guests: beside the holder, never a holder, never saved, gone when removed', () => {

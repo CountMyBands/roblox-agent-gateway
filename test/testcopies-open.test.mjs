@@ -209,6 +209,46 @@ test('TEST_COPIES_ROJO_SYNC: each opened copy gets one Rojo sync before the answ
   assert.equal(asked.length, before);
 });
 
+test("sync_test_copy (the user 2026-12-11): syncs only a gateway test copy, of its own project and place, and answers the commit, uncommitted files and seconds; any other Studio is refused with nothing asked", async () => {
+  /** @type {*[]} */
+  const asked = [];
+  const answer = { ok: true, method: 'once', link: 'appTunnel', seconds: 3, changes: { added: 1, updated: 4, removed: 2, unapplied: 0 } };
+  const harbor = { id: 'harbor', name: 'Hollow Game', projectPath: path.join('repo', 'default.project.jsonc') };
+  const projects = {
+    find: (/** @type {string} */ p) => (p === 'harbor' || p === 'Hollow Game' ? { project: harbor } : { error: `No Rojo project '${p}'.` }),
+    list: () => [{ id: 'harbor', name: 'Hollow Game' }],
+  };
+  const s = await setup({ deps: { projects, copySync: async (/** @type {*[]} */ ...a) => { asked.push(a); return answer; }, gitState: async () => ({ commit: 'def456', branch: 'main', uncommittedFiles: 2 }) } });
+  const tool = s.tc.tools.find((t) => t.name === 'sync_test_copy');
+  assert.match(tool.description, /^Only for your own test copy/);
+  assert.match(tool.description, /refuses every other Studio, the user's own included/);
+  const sync = async (/** @type {string} */ id) => (await tool.handler({ target_studio_id: id })).structuredContent;
+  // The user's own Studio with the project's place open.
+  s.studios.add('win', { id: 'main', name: 'Hollow Game (placeId: 555)', placeId: PLACE });
+  const copy = await s.open({ project: 'harbor', place_id: PLACE });
+  assert.equal(copy.ok, true, JSON.stringify(copy));
+  assert.equal(asked.length, 1, 'its first sync as it opened');
+  assert.deepEqual(copy.rojo_sync, { synced: true, method: 'once', link: 'appTunnel', seconds: 3, changes: answer.changes });
+
+  const out = await sync(copy.opened.target_studio_id);
+  assert.equal(out.ok, true, JSON.stringify(out));
+  assert.deepEqual(asked[1], ['harbor', copy.opened.target_studio_id, PLACE, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS], 'its own project and source place');
+  assert.deepEqual({ project: out.project, commit: out.commit, uncommitted: out.uncommitted_files, sync: out.rojo_sync },
+    { project: 'Hollow Game', commit: 'def456', uncommitted: 2, sync: { synced: true, method: 'once', link: 'appTunnel', seconds: 3, changes: answer.changes } });
+  assert.equal(typeof out.seconds, 'number');
+
+  // Not a test copy: refused before anything is asked, the user's own Studio included, and a window nobody knows.
+  for (const id of ['win:main', 'win:nobody', '']) {
+    const no = await sync(id);
+    assert.equal(no.ok, false);
+    assert.match(no.error, /is not a gateway test copy: sync_test_copy only syncs test copies opened by open_test_copy or run_playtest/);
+  }
+  assert.equal(asked.length, 2, 'nothing asked for a window that is not a copy');
+  await s.close(copy.opened.target_studio_id);
+  assert.equal((await sync(copy.opened.target_studio_id)).ok, false, 'a closed copy is no copy');
+  assert.equal(asked.length, 2);
+});
+
 test('P22: only hub Studios the status reports idle or busy are saved first (TEST_COPIES_SAVE_ONLY_STATUSES); one not seen yet counts as idle', async () => {
   const statuses = { 'win:idle': 'idle', 'win:busy': 'busy', 'win:sick': 'unresponsive', 'win:jail': 'quarantined', 'win:new': 'gone' };
   const s = await setup({ deps: { studioStatus: (id) => statuses[id] } });
