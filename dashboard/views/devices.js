@@ -1177,8 +1177,11 @@ export async function mount(ctx) {
   const onUp = () => { drag = null; canvas.classList.remove('dragging'); };
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', onUp);
+  // Capture: the click that ends a drag stops here, before a card under the pointer takes it as "open this machine".
   canvas.addEventListener('click', (e) => {
-    if (dragMoved) { e.stopPropagation(); e.preventDefault(); dragMoved = false; return; }
+    if (dragMoved) { e.stopPropagation(); e.preventDefault(); dragMoved = false; }
+  }, true);
+  canvas.addEventListener('click', (e) => {
     if (!/** @type {HTMLElement} */ (e.target).closest('.dv-col, .dv-lk, .dv-gw') && sel) dismissSel();
   });
   canvas.addEventListener('wheel', (e) => {
@@ -1474,12 +1477,15 @@ export async function mount(ctx) {
   function mapColumn(c) {
     const st = c.state;
     const isSel = Boolean(sel && sel.id && c.id && sel.kind === 'machine' && sel.id === c.id);
-    return h('div', { class: `dv-col lv-${st.level}${st.offline ? ' off' : ''}${isSel ? ' sel' : ''}`, 'data-machine': c.id },
+    // The whole card opens the machine (the user: "make the whole thing the button, not just the top"): a click anywhere on
+    // it that no row takes opens its side panel; each row's own click stops there. The header stays the card's one
+    // keyboard stop (a real button, so no button sits inside another); its click bubbles up to the card's.
+    return h('div', {
+      class: `dv-col lv-${st.level}${st.offline ? ' off' : ''}${isSel ? ' sel' : ''}`, 'data-machine': c.id,
+      onclick: () => selectThing('machine', c.id),
+    },
       h('div', { class: `dv-mhead-wrap${st.pairAgain ? ' pair-again' : ''}` },
-        h('button', {
-          class: 'dv-mhead', 'aria-label': `${c.label}: details`,
-          onclick: () => selectThing('machine', c.id),
-        },
+        h('button', { class: 'dv-mhead', 'aria-label': `${c.label}: details` },
         h('div', { class: 'r1' },
           icon(c.laptop ? 'laptop' : 'monitor'),
           h('span', { class: 'nm' }, c.label),
