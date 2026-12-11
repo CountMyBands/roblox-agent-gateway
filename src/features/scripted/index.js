@@ -67,6 +67,7 @@ import { purposeFrom } from '../../core/testCopy.js';
 import playtestRules from '../../rules/catalog/playtests.js';
 import { parseStopResult } from '../images/recordings.js';
 import { sleep as realSleep } from '../../core/sleep.js';
+import { TEST_COPIES_ROJO_SYNC } from '../../constants/testCopies.js';
 
 /**
  * @typedef {import('../../rules/registry.js').Registry} Registry
@@ -904,6 +905,19 @@ export function createFeature(ctx) {
   }
 
   /** @param {string} target @param {string} label @param {string} [why] why it closes (default: the run is done with it and does not keep it) */
+  /**
+   * TEST_COPIES_ROJO_SYNC on a warm copy before it is reused: the project's files on disk now, synced in the same way as
+   * a copy's first sync (testCopies syncCopy, the plugin's SyncOnce), so a reused copy runs the agent's current code.
+   * {ok: false} when it cannot be synced: the caller closes it and opens a fresh copy (never old code, no other retry).
+   * @param {string} target @returns {Promise<{ok: boolean, rojo_sync?: Record<string, *>, error?: string}>}
+   */
+  async function resyncWarm(target) {
+    if (!TEST_COPIES_ROJO_SYNC) return { ok: true };
+    const sync = deps.testCopies?.copies?.syncCopy;
+    if (!sync) return { ok: false, error: 'this gateway cannot sync a warm copy' };
+    return sync({ target_studio_id: target }).catch((/** @type {unknown} */ e) => ({ ok: false, error: errorText(e) }));
+  }
+
   async function closeCopy(target, label, why) {
     activity.decide({
       rule: 'playtests.scripted.keepWarmMinutes', action: 'close', machine: machineOf(target), studio: target,
@@ -1556,16 +1570,20 @@ export function createFeature(ctx) {
         phase('opening');
         say(`checking that the warm copy ${reuse.target} still holds ${project.name}'s latest place`);
         const stale = await staleWhy(project, reuse);
-        if (stale) {
-          await closeCopy(reuse.target, label, `not reused: ${stale}`).catch(() => {});
+        // TEST_COPIES_ROJO_SYNC: the files on disk now, synced into it before it is reused.
+        const resync = stale ? null : (say(`syncing ${project.name}'s files on disk into the warm copy ${reuse.target}`), await resyncWarm(reuse.target));
+        const why = stale ?? (resync && !resync.ok ? `its sync from disk failed (${resync.error ?? 'unknown'})` : null);
+        if (why) {
+          await closeCopy(reuse.target, label, `not reused: ${why}`).catch(() => {});
           reuse = null;
         } else {
+          if (resync?.rojo_sync) out.resynced = resync.rojo_sync;
           target = reuse.target;
           sha256 = reuse.sha256;
           runs = reuse.runs + 1;
           out.warm = true;
           onOpened(target);
-          activity.event({ type: 'run-playtest', machine: machineOf(target), studio: target, message: `${label} reuses the warm copy ${target} (run ${runs}): the place is unchanged` });
+          activity.event({ type: 'run-playtest', machine: machineOf(target), studio: target, message: `${label} reuses the warm copy ${target} (run ${runs}): the place is unchanged${out.resynced ? ', its code synced from disk' : ''}` });
         }
       }
       if (!target) await openFresh();
@@ -1987,7 +2005,7 @@ export function createFeature(ctx) {
       ...(runs.some((r) => r.audio_warning) ? { audio_warning: /** @type {*} */ (runs.find((r) => r.audio_warning)).audio_warning } : {}),
       ...(runs.some((r) => r.kept_warm) ? { kept_warm: runs.filter((r) => r.kept_warm).map((r) => r.target_studio_id) } : {}),
       ...(runs.some((r) => r.handed_on) ? { handed_on: runs.filter((r) => r.handed_on).map((r) => r.target_studio_id) } : {}),
-      copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, ...(r.clients ? { clients: r.clients } : {}), ...(r.warm ? { warm: 'reused' } : {}), timing: r.timing, ...(r.warning ? { warning: r.warning } : {}), ...(r.stale_source ? { stale_source: true } : {}), ...(r.rojo_sync ? { rojo_sync: r.rojo_sync } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}), ...(r.asset_warning ? { asset_warning: r.asset_warning } : {}), ...(r.audio_warning ? { audio_warning: r.audio_warning } : {}), ...(r.network ? { network: r.network } : {}) })),
+      copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, ...(r.clients ? { clients: r.clients } : {}), ...(r.warm ? { warm: 'reused' } : {}), ...(r.resynced ? { resynced: r.resynced } : {}), timing: r.timing, ...(r.warning ? { warning: r.warning } : {}), ...(r.stale_source ? { stale_source: true } : {}), ...(r.rojo_sync ? { rojo_sync: r.rojo_sync } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}), ...(r.asset_warning ? { asset_warning: r.asset_warning } : {}), ...(r.audio_warning ? { audio_warning: r.audio_warning } : {}), ...(r.network ? { network: r.network } : {}) })),
       ...(runs.find((r) => r.clip) ? { clip: runs.find((r) => r.clip)?.clip } : {}),
       ...(packed ? { packed: true, packed_note: packed } : {}),
       seconds: round((now() - started) / SECOND),

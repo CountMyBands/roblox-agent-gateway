@@ -69,13 +69,14 @@ function makeRepo(root, { units = ['Alpha', 'Beta'], serverSuites = ['Round'], c
  * Fakes for every dep. studio(target, code, datamodel) may override an
  * execute_luau answer (return undefined for the default).
  */
-function setup({ projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, startPlay, machines, values, allowed, others, clients, hostFor, quietWindow } = {}) {
+function setup({ projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, startPlay, machines, values, allowed, others, clients, hostFor, quietWindow, resync } = {}) {
   const rules = createRegistry();
   // machines(): the machines a copy may go to now (testCopies' playtestMachines); values: rule values (testCopies.maxPerMachine).
   if (values) rules.useValues(values);
   const activity = new Activity(rules);
   const calls = [];
   const touches = [];
+  const syncs = []; // warm copies synced from disk before reuse (testCopies syncCopy), kept apart from calls
   const playing = new Map(); // target -> pids of its multi-client test's server and players, while the test runs
   let copyN = 0;
   const sent = new Map(); // target -> {id, names}
@@ -91,6 +92,11 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
         return { ok: true, purpose: args.purpose, ...(place ? { snapshot: { place_id: 555, sha256: place().sha256 } } : {}), opened: { ok: true, status: 'connected', target_studio_id: target } };
       },
       ...(place ? { placeState: async (projectId) => { calls.push({ tool: 'placeState', projectId }); return { ok: true, ...place() }; } } : {}),
+      // resync(target): what a warm copy's sync from disk answers (default: synced, nothing changed).
+      syncCopy: async (args) => {
+        syncs.push({ target: args.target_studio_id, at: calls.length });
+        return resync ? resync(args.target_studio_id) : { ok: true, rojo_sync: { synced: true, method: 'once', changes: { added: 0, updated: 0, removed: 0, unapplied: 0 } } };
+      },
       // touches: kept apart from calls (whose order tests compare), each with how many calls came before it.
       touch: (target) => { touches.push({ target, at: calls.length }); },
       // children(target): the multi-client test Studios beside a copy. Default: a started test's server and players
@@ -222,7 +228,7 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
     const r = await feature.tools[0].handler(args.result_of || 'async' in args ? args : { ...args, async: false }, callCtx);
     return { result: r, value: JSON.parse(textOf(r)) };
   };
-  return { feature, activity, rules, calls, touches, closed, sleeps, reportDir, run, sent, multi };
+  return { feature, activity, rules, calls, touches, syncs, closed, sleeps, reportDir, run, sent, multi };
 }
 
 function oneProject(root, opts) {
@@ -1011,6 +1017,35 @@ test('time in line is timing.queue, never part of timing.open (live check 2026-1
 });
 
 // ------------------------------------------------------------ warm copies
+
+test('a warm copy is synced from disk before it is reused (the agent\'s current code); one that cannot be synced is closed and a fresh copy opened, with no other retry (orchestrator 2026-12-11)', async () => {
+  const { projects } = oneProject(tmp());
+  /** @type {*} */
+  let answer = { ok: true, rojo_sync: { synced: true, method: 'once', seconds: 2, changes: { added: 0, updated: 1, removed: 0, unapplied: 0 } } };
+  const s = setup({ projects, place: () => ({ sha256: 'aaa' }), resync: () => answer });
+  const first = (await s.run({ project: 'Game' })).value;
+  assert.deepEqual(first.kept_warm, ['agent:copy1']);
+  assert.equal(s.syncs.length, 0, 'a fresh copy has its first sync as it opens, not this one');
+  const injectsBefore = s.calls.filter((c) => c.tool === 'inject').length;
+
+  const second = (await s.run({ project: 'Game' })).value;
+  assert.equal(second.ok, true);
+  assert.equal(second.copies[0].warm, 'reused');
+  assert.deepEqual(second.copies[0].resynced, answer.rojo_sync, 'the answer shows the sync and its counts');
+  assert.deepEqual(s.syncs.map((x) => x.target), ['agent:copy1']);
+  assert.equal(s.calls.findIndex((c, i) => i >= s.syncs[0].at && c.tool === 'inject') >= 0, true, 'synced before the tests are written');
+  assert.equal(s.calls.filter((c) => c.tool === 'inject').length > injectsBefore, true);
+
+  answer = { ok: false, error: 'Timed out syncing \'Game\' into this test copy' };
+  const third = (await s.run({ project: 'Game' })).value;
+  assert.equal(third.ok, true);
+  assert.equal(third.copies[0].warm, undefined, 'not reused');
+  assert.equal(third.copies[0].resynced, undefined);
+  assert.notEqual(third.copies[0].target_studio_id, 'agent:copy1');
+  assert.ok(s.closed.includes('agent:copy1'), 'the copy that could not be synced is closed');
+  assert.equal(s.syncs.length, 2, 'one sync try, no retry');
+  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, 2, 'a fresh copy in its place');
+});
 
 test('a run\'s copy is kept warm and reused by the next run of the game while the place is unchanged; a changed place gets a fresh copy', async () => {
   const { projects } = oneProject(tmp());
