@@ -3,7 +3,7 @@
 // on loopback ports the OS picks; the device is the real device client. TLS is
 // for the LAN only (never loopback or the tailnet), so the device reaches the
 // hub as "hub.lan", which the test's connect functions map to 127.0.0.1.
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -22,18 +22,27 @@ import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { NETWORK_ADMIN_TOKEN_HEADER, NETWORK_HUB_CERT_FILE } from '../src/constants/network.js';
 import { DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_LINK_PATH } from '../src/constants/devices.js';
-import { MOCK, mockMachine, testDeps, tmpDir, waitFor } from './helpers.mjs';
+import { MOCK, endLeftoverChildren, mockMachine, testDeps, tmpDir, waitFor } from './helpers.mjs';
+
+after(() => { endLeftoverChildren('devices-link-tls.test.mjs'); });
 
 const CODE = '515151';
-const HEARTBEAT = { heartbeatMs: 100, missedHeartbeats: 30, helloTimeoutMs: 500, requestTimeoutMs: 3000, infoTimeoutMs: 1000 };
+// Requests get 20 s, not 3, as in devices-tunnel.test.mjs: a stalled run timed out the hub's mcp.open, and the app ran
+// its retry after it stopped (a mock left running, the file never ended).
+const HEARTBEAT = { heartbeatMs: 100, missedHeartbeats: 30, helloTimeoutMs: 500, requestTimeoutMs: 20_000, infoTimeoutMs: 1000 };
 const CLIENT_TIMING = { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 600, missedHeartbeats: 8 };
 const LAN = 'hub.lan';
+// One frozen clock for the hub's and the app's link (as devices-tunnel.test.mjs): both run in this one process, so an
+// event-loop stall past the app's watchdog (missedHeartbeats x heartbeatMs, 800 ms) fired it before the hub's queued ping
+// was read, and it cut a healthy link ("the hub stopped answering", then the ping below failed: about 1 run in 7 on a
+// busy machine). What these tests check is TLS, never the heartbeat.
+const LINK_CLOCK = new FakeClock();
 
 async function hub() {
   const dataDir = tmpDir();
   const gw = await createGateway({
     machines: [mockMachine('win')], dataDir, port: 0, devicePort: 0, mode: 'full',
-    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: HEARTBEAT } }),
+    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: HEARTBEAT, now: LINK_CLOCK.now } }),
   });
   const base = gw.url.replace(/\/mcp$/, '');
   const res = await fetch(`${base}/api/devices/pairing`, { method: 'POST', headers: { [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() } });
@@ -50,7 +59,7 @@ function device(name) {
   const lines = [];
   const dials = [];
   const client = createDeviceClient({
-    secrets, placeHost: host, version: '3.0.0-test', hostname: name, platform: 'darwin', timing: CLIENT_TIMING, log: (l) => lines.push(l),
+    secrets, placeHost: host, version: '3.0.0-test', hostname: name, platform: 'darwin', timing: CLIENT_TIMING, log: (l) => lines.push(l), now: LINK_CLOCK.now,
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: `${name}-studio`, MOCK_STUDIOS: JSON.stringify([]) } },
     connect: (url, options) => {
       dials.push({ url, tls: Boolean(options.createConnection) });

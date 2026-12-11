@@ -2,7 +2,7 @@
 // ssh -L did for a machine reached over SSH, for a machine paired by code. A real hub (createGateway) and a real app
 // (createDeviceClient) on one machine, paired by code; one frozen clock for both (as devices-route-list.test.mjs), so a
 // busy test run never misses a heartbeat.
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import net from 'node:net';
@@ -13,9 +13,16 @@ import { FakePlaceHost, FakeClock } from '../src/machines/placeHostFake.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import { DEVICES_TUNNEL_CHUNK_BYTES } from '../src/constants/devices.js';
 import { TRANSFER_RELAY_TOKEN_HEADER, TRANSFER_RELAY_TOKEN_SECRET_NAME } from '../src/constants/transfer.js';
-import { mockMachine, testDeps, tmpDir, waitFor, MOCK } from './helpers.mjs';
+import { endLeftoverChildren, mockMachine, testDeps, tmpDir, waitFor, MOCK } from './helpers.mjs';
+
+// A failed test once left the app's mock Studio MCP running and the check hung on it (2026-12-11): end any left.
+after(() => { endLeftoverChildren('devices-tunnel.test.mjs'); });
 
 const CODE = '424242';
+// Requests get 20 s, not 3: the hub and the app share this process, and a test run busy enough to stall it 3 s (two mock
+// Studio MCPs spawning as the app connects) timed out the first tunnel.listen ("did not answer tunnel.listen within
+// 3 s", then 'up' on the retry) and the hub's mcp.open, whose retry the app ran after its stop: the leftover above.
+const REQUEST_TIMEOUT_MS = 20_000;
 const LINK_CLOCK = new FakeClock();
 const SAID = { up: () => 'up', dropped: (e) => `dropped (${e})`, failed: (e) => `failed: ${e}` };
 /** Bigger than several pieces, so the bytes cross in more than one tunnel-data each way. */
@@ -64,7 +71,7 @@ async function roundTrip(port, bytes) {
 async function linked({ tunnels } = {}) {
   const gw = await createGateway({
     machines: [mockMachine('win')], dataDir: tmpDir(), port: 0, devicePort: 0, mode: 'full',
-    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 500, requestTimeoutMs: 3000 }, now: LINK_CLOCK.now } }),
+    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 500, requestTimeoutMs: REQUEST_TIMEOUT_MS }, now: LINK_CLOCK.now } }),
   });
   const base = gw.url.replace(/\/mcp$/, '');
   const lines = [];

@@ -45,6 +45,22 @@ export const appMachine = (id, env = {}, { os: osName = 'mac', placeHost = null,
   return m;
 };
 
+/**
+ * Ends every child process this test file still holds, and says which: for an after() hook, so a mock Studio MCP that
+ * outlived its gateway or app (an mcp.open the app had queued ran after its stop) never keeps the file, and the whole
+ * check, from ending. A child left here is a leak to look at; the hook only stops it holding the run.
+ * @param {string} file the test file, for the line it prints
+ * @returns {string[]} the command lines of the children it ended
+ */
+export function endLeftoverChildren(file) {
+  const left = /** @type {*[]} */ (/** @type {*} */ (process)._getActiveHandles())
+    .filter((h) => h?.constructor?.name === 'ChildProcess' && h.exitCode === null && h.signalCode === null && !h.killed);
+  for (const child of left) { try { child.kill(); } catch { /* gone */ } }
+  const said = left.map((child) => (child.spawnargs ?? []).join(' '));
+  if (said.length) console.warn(`${file}: ended ${said.length} child process(es) still running after its tests: ${said.join('; ')}`);
+  return said;
+}
+
 /** @param {() => any} check @param {number} [ms] @param {string} [what] */
 export async function waitFor(check, ms = 15000, what = 'condition') {
   const end = Date.now() + ms;
