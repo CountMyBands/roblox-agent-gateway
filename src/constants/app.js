@@ -320,6 +320,28 @@ export const APP_UPDATE_WAIT_POLL_MS = 5000;
 export const APP_UPDATE_PENDING_TTL_MS = 3_000_000;
 
 /**
+ * gateway_status's activeCalls (and /api/status) lists every call a pending update holds (APP_UPDATE_QUEUES_HELD_CALLS):
+ * its tool, intent, client and since when, with state APP_UPDATE_HELD_CALL_STATE_TEXT. The doorway, or a paired
+ * machine's app, asks the gateway again every NETWORK_DOORWAY_UPDATE_RETRY_MS while it holds a call, so a call not
+ * asked again within APP_UPDATE_HELD_CALL_SEEN_MS has left (its client gave up) and is no longer listed. The time is
+ * the latest the update can still be waiting: since the hold began, APP_UPDATE_DRAIN_WAIT_MAX_MS of drain (--drain)
+ * and then APP_UPDATE_WAIT_MAX_MS; it is sooner when the runs it waits for end (a --drain-minutes update is not known here).
+ *
+ * Why: held calls run nowhere yet, so activeCalls left them out, and an orchestrator took six workers' calls held
+ * 20-35 min by a --drain update for hung calls and restarted their turns, which were held again.
+ * v2: none: new in v3
+ * Applies to: gateway_status, npm run update
+ * Learned from: Jungle Base's orchestrator, 2026-12-11 07:38Z (calls since 07:02Z held by the 06:41Z --drain update)
+ */
+export const APP_UPDATE_LISTS_HELD_CALLS = true;
+
+/** How long (ms) a held call stays listed after it was last asked again (APP_UPDATE_LISTS_HELD_CALLS): a few of the doorway's retries. */
+export const APP_UPDATE_HELD_CALL_SEEN_MS = 10_000;
+
+/** A held call's state in activeCalls (APP_UPDATE_LISTS_HELD_CALLS); {until} is a UTC clock time filled in at runtime. */
+export const APP_UPDATE_HELD_CALL_STATE_TEXT = 'held for update until {until} at the latest';
+
+/**
  * Open web links in the browser.
  *
  * Why: The app window never opens other sites; http(s) links go to the default browser.

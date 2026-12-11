@@ -47,4 +47,4 @@ const status = createStatus({
 
 Then add `status` to the `features` list (it has no `start`/`stop`) and to `features: {...}`. Sources can also be filled in later with `status.status.setHooks({...})`; they are read at call time. `status.status.forAgents()` gives the same object without a tool call, for the dashboard if it wants it.
 
-The gateway passes `activeCalls: () => router.activeCalls()` (every agent call in flight, gateway tools included, as v2's `status().activeCalls`); without it the per-Studio counts are the fallback.
+The gateway passes `activeCalls: () => [...router.activeCalls(), ...router.heldCalls()]` (every agent call in flight, gateway tools included, as v2's `status().activeCalls`, and every call a pending update holds: `held: true`, `state` "held for update until HH:MMZ at the latest", `APP_UPDATE_LISTS_HELD_CALLS`; the doorway or a paired machine's app asks again every few seconds while it holds one, and a call no longer asked drops off); without it the per-Studio counts are the fallback.

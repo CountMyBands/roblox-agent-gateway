@@ -125,7 +125,7 @@ export function createAgentEndpoint({ rules, router, version, keepAliveMs }) {
     }
     if (method !== 'POST') return { status: NOT_ALLOWED, headers: { 'content-type': 'text/plain' }, body: 'Stateless MCP endpoint; use POST.' };
     // APP_UPDATE_QUEUES_HELD_CALLS: the device's app holds this call and sends it to the next gateway.
-    const held = router.heldByUpdate(req.body);
+    const held = router.heldByUpdate(req.body, { session: sent });
     if (held) return heldReply(req.body, held);
     const { session, opened } = sessionFor(req.body, sent, owner, { strict: true });
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined });

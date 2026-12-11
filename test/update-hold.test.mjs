@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
 import { Router } from '../src/core/router.js';
-import { APP_UPDATE_HOLDS_INTENT_CHARS, APP_UPDATE_PENDING_TTL_MS, APP_UPDATE_WAIT_MAX_MS, APP_UPDATE_QUEUES_HELD_CALLS } from '../src/constants/app.js';
+import { APP_UPDATE_DRAIN_WAIT_MAX_MS, APP_UPDATE_HELD_CALL_SEEN_MS, APP_UPDATE_HOLDS_INTENT_CHARS, APP_UPDATE_PENDING_TTL_MS, APP_UPDATE_WAIT_MAX_MS, APP_UPDATE_QUEUES_HELD_CALLS } from '../src/constants/app.js';
 import { NETWORK_DRAINING_HEADER, NETWORK_DRAINING_UPDATE } from '../src/constants/network.js';
 import { heldReply } from '../src/core/agentEndpoint.js';
 import { updateHoldFlag } from '../app/shell.js';
@@ -46,6 +46,12 @@ test('an update hold answers new playtests with the update header (nothing runs)
     assert.equal(other.isError, false, textOf(other));
     const status = await (await fetch(`${g.base}/api/status`)).json();
     assert.equal(status.updatePending.by, 'npm run update');
+    // gateway_status lists the held calls (APP_UPDATE_LISTS_HELD_CALLS), so nobody takes them for hung ones.
+    const listed = JSON.parse(textOf(await g.call('gateway_status', { intent: 'See what the update holds' })));
+    const held = listed.activeCalls.filter((c) => c.held === true);
+    // Each tool was sent twice above (raw, and through a client): two calls each.
+    assert.deepEqual(held.map((c) => c.tool).sort(), ['open_test_copy', 'open_test_copy', 'run_playtest', 'run_playtest', 'wait_for_playtest', 'wait_for_playtest']);
+    assert.ok(held.every((c) => /^held for update until \d\d:\d\dZ at the latest$/.test(c.state) && c.intent === 'Try a playtest during an update'), JSON.stringify(held));
     r = await g.api('DELETE', '/update-hold');
     assert.equal(r.body.hold, null);
     const after = await g.call('run_playtest', { intent: 'Try again after the hold' });
@@ -201,4 +207,36 @@ test('router.heldByUpdate: only a pending update holds, only the playtest tools,
   assert.equal(JSON.parse(reply.body).id, 9);
   router.releaseUpdateHold();
   assert.equal(router.heldByUpdate(call('run_playtest')), null);
+});
+
+test('APP_UPDATE_LISTS_HELD_CALLS: activeCalls lists each call a pending update holds, "held for update until <time> at the latest", while it is asked again; never something the update waits for', () => {
+  const rules = createRegistry();
+  let t = Date.parse('2026-12-11T06:41:00Z');
+  const router = new Router({ rules, activity: new Activity(rules), backends: [], now: () => t });
+  const call = (id, name, args = {}) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
+  router.holdForUpdate('npm run update --drain', { drain: true });
+  assert.deepEqual(router.heldCalls(), []);
+  t += 21 * 60_000; // 07:02Z
+  router.heldByUpdate(call(4, 'run_playtest', { intent: 'Probe the phase' }), { session: 's-1' });
+  t += 3 * 60_000; // 07:05Z
+  router.heldByUpdate(call(7, 'open_test_copy', { intent: 'Open a copy' }));
+  // The doorway asks again every few seconds: the first call keeps its own start.
+  for (let i = 0; i < 3; i += 1) { t += 2000; router.heldByUpdate(call(4, 'run_playtest', { intent: 'Probe the phase' }), { session: 's-1' }); router.heldByUpdate(call(7, 'open_test_copy', { intent: 'Open a copy' })); }
+  // 90 min of drain and the normal wait after it, from when the hold began.
+  const until = new Date(Date.parse('2026-12-11T06:41:00Z') + APP_UPDATE_DRAIN_WAIT_MAX_MS + APP_UPDATE_WAIT_MAX_MS).toISOString().slice(11, 16);
+  const held = router.heldCalls();
+  assert.deepEqual(held.map((c) => [c.tool, c.intent, c.startedAt, c.state, c.held]), [
+    ['run_playtest', 'Probe the phase', '2026-12-11T07:02:00.000Z', `held for update until ${until}Z at the latest`, true],
+    ['open_test_copy', 'Open a copy', '2026-12-11T07:05:00.000Z', `held for update until ${until}Z at the latest`, true],
+  ]);
+  assert.deepEqual(router.updateHold()?.waitingFor, [], 'a held call never ran: the update does not wait for it');
+  // Told again (a long hold re-told, or the drain ran out): the same latest time.
+  router.holdForUpdate('npm run update --drain');
+  assert.equal(router.heldCalls()[0].state, `held for update until ${until}Z at the latest`);
+  // A call its client gave up on is no longer asked again: it leaves the list.
+  t += APP_UPDATE_HELD_CALL_SEEN_MS + 1000;
+  router.heldByUpdate(call(7, 'open_test_copy', { intent: 'Open a copy' }));
+  assert.deepEqual(router.heldCalls().map((c) => c.tool), ['open_test_copy']);
+  router.releaseUpdateHold();
+  assert.deepEqual(router.heldCalls(), []);
 });

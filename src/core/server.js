@@ -113,7 +113,7 @@ export async function startServer({ rules, router, activity, version, port, api,
 
   app.post('/mcp', async (req, res) => {
     // APP_UPDATE_QUEUES_HELD_CALLS: nothing runs; the doorway holds the call and sends it to the next gateway.
-    const held = router.heldByUpdate(req.body);
+    const held = router.heldByUpdate(req.body, { session: sessionOf(req) });
     if (held) {
       const r = heldReply(req.body, held);
       res.status(r.status).set(r.headers).send(r.body);

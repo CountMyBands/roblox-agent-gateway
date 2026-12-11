@@ -487,8 +487,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       uploadAccount: () => U.service.accounts.active()?.label ?? null,
       transfer,
       scripted,
-      // Every agent call in flight, not only Studio calls (v2: status().activeCalls).
-      activeCalls: () => router.activeCalls(),
+      // Every agent call in flight, not only Studio calls (v2: status().activeCalls), and every call an update holds (APP_UPDATE_LISTS_HELD_CALLS).
+      activeCalls: () => [...router.activeCalls(), ...router.heldCalls()],
       ...fd.status,
     },
   });

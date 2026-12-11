@@ -37,6 +37,7 @@ import { MACHINES_OLD_ID_REFUSED } from '../constants/machines.js';
 import { PLAYTESTS_MACHINE_NEEDS_TOOL, PLAYTESTS_TRANSITION_SPARES_BACKEND, PLAYTESTS_TRANSITION_TIMEOUT_MS, PLAYTESTS_TRANSITION_TOOLS } from '../constants/playtests.js';
 import {
   APP_UPDATE_HOLDS_INTENT_CHARS, APP_UPDATE_HOLDS_LIST_MAX, APP_UPDATE_LETS_COLLECTS_THROUGH, APP_UPDATE_LETS_CANCELS_THROUGH, APP_UPDATE_HOLDS_TOOLS, APP_UPDATE_HOLDS_TOOLS_TEXT, APP_UPDATE_DRAIN, APP_UPDATE_PENDING_TTL_MS, APP_UPDATE_WAITS_FOR_PLAYTESTS, APP_UPDATE_QUEUES_HELD_CALLS,
+  APP_UPDATE_DRAIN_WAIT_MAX_MS, APP_UPDATE_HELD_CALL_SEEN_MS, APP_UPDATE_HELD_CALL_STATE_TEXT, APP_UPDATE_LISTS_HELD_CALLS, APP_UPDATE_WAIT_MAX_MS,
 } from '../constants/app.js';
 
 /** HH:MMZ of a time (ISO string or ms), as the update refusal names it. @param {string|number} t */
@@ -141,8 +142,10 @@ export class Router {
    */
   constructor({ rules, activity, backends, mode = GATEWAY_MODE, clients = new Clients(), now = Date.now }) {
     this.now = now;
-    /** @type {{by: string, since: number, drain?: boolean}|null} an update waiting for playtests to end (APP_UPDATE_WAITS_FOR_PLAYTESTS; drain: APP_UPDATE_DRAIN) */
+    /** @type {{by: string, since: number, drain?: boolean, latest: number}|null} an update waiting for playtests to end (APP_UPDATE_WAITS_FOR_PLAYTESTS; drain: APP_UPDATE_DRAIN; latest: the latest it may still be waiting) */
     this.pendingUpdate = null;
+    /** @type {Map<string, {tool: string, intent?: string, session?: string, since: number, seenAt: number}>} calls a pending update holds, by session, request id and tool (APP_UPDATE_LISTS_HELD_CALLS) */
+    this.heldCallsSeen = new Map();
     this.rules = rules;
     this.activity = activity;
     /** @type {Clients} who is connected, and every call in flight (activeCalls) */
@@ -256,7 +259,12 @@ export class Router {
    * @param {string} by @param {{drain?: boolean}} [o]
    */
   holdForUpdate(by, { drain = false } = {}) {
-    this.pendingUpdate = { by: String(by || 'npm run update'), since: this.now(), drain: APP_UPDATE_DRAIN && drain === true };
+    // Told again (npm run update re-tells a long hold, and a drain that ran out turns into the normal hold): the same
+    // update, so its latest end stays.
+    const was = this.updateHold() ? this.pendingUpdate : null;
+    const held = APP_UPDATE_DRAIN && drain === true;
+    const latest = was?.latest ?? this.now() + (held ? APP_UPDATE_DRAIN_WAIT_MAX_MS : 0) + APP_UPDATE_WAIT_MAX_MS;
+    this.pendingUpdate = { by: String(by || 'npm run update'), since: this.now(), drain: held, latest };
     this.activity.event({ type: 'update', message: this.pendingUpdate.drain
       ? `An update is waiting for playtests to end; new ones are held for the new gateway and the ones already queued still run (${this.pendingUpdate.by})`
       : `An update is waiting for playtests to end; new ones are held for the new gateway until it goes (${this.pendingUpdate.by})` });
@@ -268,6 +276,7 @@ export class Router {
   releaseUpdateHold() {
     const was = this.updateHold();
     this.pendingUpdate = null;
+    this.heldCallsSeen.clear();
     if (was) this.activity.event({ type: 'update', message: `The update stopped waiting; playtests can start again (${was.by})` });
     return null;
   }
@@ -303,7 +312,7 @@ export class Router {
    * @param {*} body a JSON-RPC message or batch
    * @returns {{tool: string, since: string}|null}
    */
-  heldByUpdate(body) {
+  heldByUpdate(body, { session } = /** @type {{session?: string}} */ ({})) {
     if (!APP_UPDATE_QUEUES_HELD_CALLS || !this.pendingUpdate) return null;
     for (const m of Array.isArray(body) ? body : [body]) {
       if (!m || typeof m !== 'object' || m.method !== 'tools/call') continue;
@@ -311,9 +320,43 @@ export class Router {
       const args = m.params?.arguments && typeof m.params.arguments === 'object' ? m.params.arguments : {};
       if (!APP_UPDATE_HOLDS_TOOLS.includes(name) || collects(name, args)) continue;
       const hold = this.updateHold();
-      if (hold) return { tool: name, since: clock(hold.since) };
+      if (hold) { this.#noteHeld(session, m.id, name, args); return { tool: name, since: clock(hold.since) }; }
     }
     return null;
+  }
+
+  /**
+   * A held call was asked again (APP_UPDATE_LISTS_HELD_CALLS): it is listed until it stops being asked.
+   * @param {string|undefined} session @param {*} id the request's JSON-RPC id @param {string} tool @param {Record<string, *>} args
+   */
+  #noteHeld(session, id, tool, args) {
+    if (!APP_UPDATE_LISTS_HELD_CALLS) return;
+    const key = `${session ?? ''}|${JSON.stringify(id ?? null)}|${tool}`;
+    const at = this.now();
+    const was = this.heldCallsSeen.get(key);
+    this.heldCallsSeen.set(key, { tool, ...(typeof args.intent === 'string' ? { intent: args.intent } : {}), ...(session ? { session } : {}), since: was?.since ?? at, seenAt: at });
+  }
+
+  /**
+   * Every call a pending update holds now (APP_UPDATE_LISTS_HELD_CALLS), as activeCalls lists calls: tool, intent,
+   * client, since when (startedAt), and its state ("held for update until <time> at the latest"). Never counted as
+   * something the update waits for (they have not run).
+   * @returns {{tool: string, intent?: string, client: string|null, startedAt: string, durationMs: number, held: true, state: string}[]}
+   */
+  heldCalls() {
+    const hold = APP_UPDATE_LISTS_HELD_CALLS ? this.updateHold() : null;
+    if (!hold) { this.heldCallsSeen.clear(); return []; }
+    const at = this.now();
+    const until = clock(/** @type {{latest: number}} */ (this.pendingUpdate).latest);
+    const out = [];
+    for (const [key, c] of this.heldCallsSeen) {
+      if (at - c.seenAt > APP_UPDATE_HELD_CALL_SEEN_MS) { this.heldCallsSeen.delete(key); continue; }
+      out.push({
+        tool: c.tool, ...(c.intent ? { intent: c.intent } : {}), client: this.clients.nameOf(c.session), startedAt: new Date(c.since).toISOString(),
+        durationMs: at - c.since, held: /** @type {const} */ (true), state: fill(APP_UPDATE_HELD_CALL_STATE_TEXT, { until }),
+      });
+    }
+    return out;
   }
 
   /** What a call turned away by a pending update is told: since when, and what it waits for. @param {string} tool @param {{since: string, waitingFor: string[]}} hold */
