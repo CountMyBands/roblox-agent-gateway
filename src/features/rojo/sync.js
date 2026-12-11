@@ -25,8 +25,8 @@ import { cleanPlaceName, placeFromListedName, stripPlaceIdSuffix } from '../stud
 import { connectScript, readReport } from './luau.js';
 import { TEST_COPIES_ROJO_SYNC_LINKS } from '../../constants/testCopies.js';
 import {
-  ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_FREE_GONE_HOLDER, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_SAME_GAME_ONLY, ROJO_CONNECT_SAME_GAME_ONLY_TEXT, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_LEASES_DROP_PLACE_MISMATCH,
-  ROJO_SYNC_CHECK_SECONDS, ROJO_SYNC_CONNECTED_REPORT_MS, ROJO_SYNC_FOLLOWS_REOPENED_WINDOW, ROJO_SYNC_PREFER_HUB_WINDOW, ROJO_SYNC_DOWN_ALERT_MS, ROJO_SYNC_REATTACH, ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_PLAY_CHECK_MS, ROJO_SYNC_REATTACH_TRIES, ROJO_SYNC_REATTACH_USER_PICKS, ROJO_SYNC_REATTACH_WAIT_FOR_EDIT, ROJO_SYNC_STALE_COPY_TEXT,
+  ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_FREE_GONE_HOLDER, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_SAME_GAME_ONLY, ROJO_CONNECT_SAME_GAME_ONLY_LOCAL_FILE_TEXT, ROJO_CONNECT_SAME_GAME_ONLY_TEXT, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_LEASES_DROP_PLACE_MISMATCH,
+  ROJO_SYNC_CHECK_SECONDS, ROJO_SYNC_CONNECTED_REPORT_MS, ROJO_SYNC_FOLLOWS_REOPENED_WINDOW, ROJO_SYNC_PREFER_HUB_WINDOW, ROJO_SYNC_DOWN_ALERT_MS, ROJO_SYNC_REATTACH, ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_PLAY_CHECK_MS, ROJO_SYNC_REATTACH_REFUSED, ROJO_SYNC_REATTACH_REFUSED_PATTERN, ROJO_SYNC_REATTACH_TRIES, ROJO_SYNC_REATTACH_USER_PICKS, ROJO_SYNC_REATTACH_WAIT_FOR_EDIT, ROJO_SYNC_STALE_COPY_TEXT,
 } from '../../constants/rojo.js';
 
 const SECOND = 1000;
@@ -54,6 +54,7 @@ const syncs = (report, projectId) => Boolean(report) && (report.status === 'Conn
  * @property {{placeId?: number, name?: string|null}|null} [place]
  * @property {string} [owner]
  * @property {boolean} [noPlaceOpen]
+ * @property {boolean} [unpublished] its place answered PlaceId 0 (known, not just unread)
  * @property {boolean} [testCopy]
  *
  * @typedef {object} SyncDeps
@@ -258,8 +259,9 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   }
 
   /**
-   * ROJO_CONNECT_SAME_GAME_ONLY: why this window is another game than the project's, as a DecisionInit, or null. A
-   * window with no published place (PlaceId 0) and a project with no servePlaceIds pass.
+   * ROJO_CONNECT_SAME_GAME_ONLY: why this window is another game than the project's, or holds no published place
+   * though the project serves some, as a DecisionInit, or null. A window whose place was not read yet and a project
+   * with no servePlaceIds pass.
    * @param {Project} project @param {Target} target @param {StudioRow[]} [rows] the Studio list (default: now)
    * @returns {DecisionInit|null}
    */
@@ -267,11 +269,12 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     if (!ROJO_CONNECT_SAME_GAME_ONLY) return null;
     const row = rows.find((r) => r.target_studio_id === target.fullId) ?? null;
     const placeId = windowPlaceId(row);
-    if (!placeId) return null;
+    const localFile = !placeId && row?.unpublished === true && row?.testCopy !== true;
+    if (!placeId && !localFile) return null;
     const serves = projects.publicProject(project).placeIds ?? [];
     if (!serves.length || serves.includes(placeId)) return null;
     const window = windowName(row) ?? target.fullId;
-    const text = fill(ROJO_CONNECT_SAME_GAME_ONLY_TEXT, { window, project: project.name, place: servedPlaces(serves, rows) });
+    const text = fill(localFile ? ROJO_CONNECT_SAME_GAME_ONLY_LOCAL_FILE_TEXT : ROJO_CONNECT_SAME_GAME_ONLY_TEXT, { window, project: project.name, place: servedPlaces(serves, rows) });
     return {
       constant: 'rojo.ROJO_CONNECT_SAME_GAME_ONLY', action: 'refuse', machine: target.machine, studio: target.fullId,
       summary: `Refused Rojo sync of '${project.name}' into ${target.fullId}: ${text}`, agentText: text,
@@ -496,7 +499,8 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
       const no = accessRefusal(project, target, { picked: d.userPick === true });
       if (no && settled()) return;
       if (no) {
-        activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `reconnecting ${project.name} in ${d.label ?? target.fullId} failed (try ${d.tries} of ${ROJO_SYNC_REATTACH_TRIES}): ${no.agentText ?? no.summary}` });
+        if (ROJO_SYNC_REATTACH_REFUSED) refusedTry(target, project, d, no.agentText ?? no.summary);
+        else activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `reconnecting ${project.name} in ${d.label ?? target.fullId} failed (try ${d.tries} of ${ROJO_SYNC_REATTACH_TRIES}): ${no.agentText ?? no.summary}` });
         return;
       }
       const choice = linkFor(project, target.machine);
@@ -512,6 +516,10 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
       const run = await send(target.fullId, 'connect', { project: project.id, timeoutSeconds: ROJO_CONNECT_TIMEOUT_SECONDS, host: pub.host, port: pub.port });
       const ok = !run.error && syncs(run.report, project.id);
       if (!ok && settled()) return;
+      if (run.error && ROJO_SYNC_REATTACH_REFUSED && new RegExp(ROJO_SYNC_REATTACH_REFUSED_PATTERN, 'i').test(run.error)) {
+        refusedTry(target, project, d, run.error);
+        return;
+      }
       activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: ok ? `reconnected ${project.name} in ${d.label ?? target.fullId} (try ${d.tries})` : `reconnecting ${project.name} in ${d.label ?? target.fullId} failed (try ${d.tries} of ${ROJO_SYNC_REATTACH_TRIES}): ${run.error ?? run.report?.status ?? 'no answer'}` });
       // Not back() yet: the plugin's next report saying it syncs is what counts (a "connected" it never confirms
       // must not reset the tries).
@@ -522,6 +530,20 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
       reattaching.delete(target.fullId);
       connecting.delete(target.fullId);
     }
+  }
+
+  /**
+   * ROJO_SYNC_REATTACH_REFUSED: a reconnect try that was refused ends the lease now, with one Decision; the sync stays
+   * down (gaveUp) until someone connects it again. @param {Target} target @param {Project} project @param {*} d @param {string} why
+   */
+  function refusedTry(target, project, d, why) {
+    d.gaveUp = true;
+    activity.decide({
+      constant: 'rojo.ROJO_SYNC_REATTACH_REFUSED', action: 'other', machine: target.machine, studio: target.fullId,
+      summary: `Stopped reconnecting ${project.name} in ${d.label ?? target.fullId}: it was refused (${why}); its lease goes and the sync stays down until someone connects it again`,
+      detail: { project: project.id, studio: target.fullId, tries: d.tries, why },
+    });
+    if (leases.release(project.id, target.fullId)) changed();
   }
 
   /**

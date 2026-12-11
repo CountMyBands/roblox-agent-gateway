@@ -106,18 +106,25 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
       if (session) sessions.set(session, id);
       return { fullId: id, machine: machineOf(id) };
     };
+    /** The window is known to hold another published place than the plugin's. @param {StudioRow} row */
+    const otherPlace = (row) => placeId > 0 && rowPlaceId(row) > 0 && rowPlaceId(row) !== placeId;
+    // A published place's plugin is never in a window whose place answered PlaceId 0 (a local file): such a window
+    // only counted as "not read yet", and two of a second user's syncs were bound to their local file
+    // (ROJO_CONNECT_SAME_GAME_ONLY says when).
+    /** @param {StudioRow} row */
+    const contradicts = (row) => otherPlace(row) || (placeId > 0 && !rowPlaceId(row) && row.unpublished === true);
     const stamped = typeof body?.studioId === 'string' ? body.studioId : '';
     const stampedRow = stamped ? rowById(stamped) : null;
-    if (stampedRow && (!machine || machineOf(stamped) === machine)) return found(stamped);
+    if (stampedRow && (!machine || machineOf(stamped) === machine) && !otherPlace(stampedRow)) return found(stamped);
     // The stamp names a window that holds a lease here though the list doesn't show it (yet): right after a gateway
     // restart the machine's Studio list is still loading, and the lease kept across it says which window this is.
     if (stamped && !stampedRow && machine && machineOf(stamped) === machine && sync.projectsOf(stamped).length) return found(stamped);
-    // A session matched before counts only on the same machine and only when its placeId still agrees.
+    // A session matched before counts only on the same machine and only when its place still agrees: never a window
+    // known to hold another place, or none while the plugin says it has one.
     const before = session ? sessions.get(session) : undefined;
     const beforeRow = before ? rowById(before) : null;
     if (beforeRow && (!machine || machineOf(before) === machine)) {
-      const beforePlace = rowPlaceId(beforeRow);
-      if (placeId > 0 && beforePlace > 0 && beforePlace !== placeId) sessions.delete(session);
+      if (contradicts(beforeRow)) sessions.delete(session);
       else return found(before);
     }
     if (!machine) return { why: 'the plugin did not say which machine it is on' };
@@ -132,8 +139,8 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
       const same = mine.filter((r) => rowPlaceId(r) === placeId);
       if (same.length > 1) return { why: `${same.length} windows there have place ${placeId} open` };
       if (same.length === 1) return found(same[0].target_studio_id);
-      // Never bind a published place to a window proven to hold a different placeId.
-      const unprobed = mine.filter((r) => rowPlaceId(r) === 0);
+      // Never bind a published place to a window proven to hold a different placeId, or none (a local file).
+      const unprobed = mine.filter((r) => rowPlaceId(r) === 0 && r.unpublished !== true);
       if (!unprobed.length) return { why: `no listed window there has place ${placeId} open yet`, unlisted: true };
       const byName = place ? one(unprobed.filter((r) => matchesPlaceName(r, place))) : null;
       if (byName) return found(byName);

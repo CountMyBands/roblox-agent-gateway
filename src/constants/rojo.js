@@ -269,10 +269,16 @@ export const ROJO_CONNECT_TAKEOVER_NOTICE = "Took Rojo project '{project}' over 
  *
  * Why: Rojo replaces the folders it manages, so a sync into another game's window would overwrite that game's code.
  * On 2026-12-05 the Devices panel offered "Move here" for a window it labelled "different game". Every way in is
- * refused (the dashboard's move, rojo_connect, the plugin's own Connect), with no agent override. A window with no
- * published place (PlaceId 0: a test copy or a local file) and a project with no servePlaceIds are allowed. The
- * Devices map marks each window compatible: true/false so the panel can hide the others.
- * Learned from: orchestrator, 2026-12-05 (Devices health: "Never sync a project into a different game")
+ * refused (the dashboard's move, rojo_connect, the plugin's own Connect and a plugin report claiming a lease), with no
+ * agent override. A window known to hold no published place (its place answered PlaceId 0: a local file) is refused
+ * too for a project with servePlaceIds (ROJO_CONNECT_SAME_GAME_ONLY_LOCAL_FILE_TEXT): Rojo and the plugin refuse to
+ * sync it there anyway, so a lease there could only come from a plugin matched to the wrong window. A test copy is
+ * judged as before (its code comes from its one-time copy sync, which takes no lease). A window whose place was not
+ * read yet, and a project with no servePlaceIds, are allowed. The Devices map marks each window compatible: true/false so the panel offers
+ * Move here only where the project may sync.
+ * Learned from: orchestrator, 2026-12-05 (Devices health: "Never sync a project into a different game"); orchestrator,
+ * 2026-12-11 (two projects were granted into a second user's unpublished local file while they synced into the user's
+ * own places; the gateway then reconnected into the local file for twenty minutes)
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: rojo_connect, Map, Projects, the Studio plugin
  * Agents are told: ROJO_CONNECT_SAME_GAME_ONLY_TEXT.
@@ -283,6 +289,11 @@ export const ROJO_CONNECT_SAME_GAME_ONLY = true;
  * The plain reason ROJO_CONNECT_SAME_GAME_ONLY gives, on the dashboard and to agents; {window}, {project} and {place} are filled in at runtime.
  */
 export const ROJO_CONNECT_SAME_GAME_ONLY_TEXT = '{window} is a different game; {project} only syncs into {place}';
+
+/**
+ * The plain reason ROJO_CONNECT_SAME_GAME_ONLY gives for a window with no published place; {window}, {project} and {place} are filled in at runtime.
+ */
+export const ROJO_CONNECT_SAME_GAME_ONLY_LOCAL_FILE_TEXT = '{window} is not a published place (a local file); {project} only syncs into {place}';
 
 /**
  * Where a project syncs when no window is named (rojo_connect without target_studio_id): a Studio of the game on the
@@ -496,6 +507,27 @@ export const ROJO_SYNC_REATTACH = true;
 
 /** How many times the gateway reconnects a dropped sync before it lets the lease go (ROJO_SYNC_REATTACH). */
 export const ROJO_SYNC_REATTACH_TRIES = 4;
+
+/**
+ * A reconnect try that is refused, not failed, ends the lease at once with one Decision instead of being tried again:
+ * the gateway's own rules refuse the window (ROJO_CONNECT_SAME_GAME_ONLY, who may sync, the link), or the window's
+ * plugin answers with one of its refusals (ROJO_SYNC_REATTACH_REFUSED_PATTERN). The sync stays marked down until
+ * someone connects it again, as after the last try.
+ *
+ * Why: a refusal says the same thing every time, so trying again only repeats it. A lease the gateway had wrongly
+ * placed in a second user's unpublished local file was reconnected about every 3 s for twenty minutes, each answer
+ * "<project> only syncs into its own place", and every line said "try 1 of 4" (each report that seemed to bring it
+ * back started a new count).
+ * Applies to: the Studio plugin, rojo_connect, Map
+ * Learned from: orchestrator, 2026-12-11 (Jungle Base's and Hollow Game's syncs into the local file 05:23-05:44Z)
+ */
+export const ROJO_SYNC_REATTACH_REFUSED = true;
+
+/**
+ * The plugin's answers to a connect that are refusals (its place check, AutomationApi.lua): a reconnect that gets one
+ * ends the lease (ROJO_SYNC_REATTACH_REFUSED). A regular expression source, matched case-insensitively.
+ */
+export const ROJO_SYNC_REATTACH_REFUSED_PATTERN = 'only syncs into its own place|does not serve place|copyOf is only for a test copy';
 
 /**
  * A dropped sync whose window is in Play is not reconnected until the window is back in Edit, and waiting spends no

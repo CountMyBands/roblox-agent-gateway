@@ -976,6 +976,8 @@ export function createFeature(ctx) {
           pid: res?.pid ?? null,
           playSession: res?.playSession ?? null,
           noPlaceOpen: Boolean(entry?.noPlaceOpen),
+          // Its place answered PlaceId 0 (a local file or a test copy): known, not just not read yet.
+          unpublished: Boolean(entry?.unpublished),
           status: status(fullId), health: health.state(fullId), busy: busy(fullId), inUse: inUse(fullId),
           lastCallAt: lastCall.has(fullId) ? new Date(/** @type {number} */ (lastCall.get(fullId))).toISOString() : null,
           listedSince: new Date(s.firstSeenAt).toISOString(), openedAt: opened.at ? new Date(opened.at).toISOString() : null,

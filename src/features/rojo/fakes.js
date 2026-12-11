@@ -190,15 +190,18 @@ export class FakeRelays {
  */
 export class FakePluginStudios {
   constructor() {
-    /** @type {Map<string, {connected: string|null, plugin: 'ok'|'missing'|'old', fail?: string, name: string|null, placeId: number|null, testCopy: boolean, mode?: 'Edit'|'Play'}>} fullId → window (mode: Edit unless set) */
+    /** @type {Map<string, {connected: string|null, plugin: 'ok'|'missing'|'old', fail?: string, name: string|null, placeId: number|null, testCopy: boolean, unpublished?: boolean, connectError?: string, mode?: 'Edit'|'Play'}>} fullId → window (mode: Edit unless set) */
     this.windows = new Map();
     /** @type {{fullId: string, action: string, project: string, accept: string|null, host: string|null, port: number|null, code: string}[]} */
     this.scripts = [];
   }
 
-  /** @param {string} fullId @param {{plugin?: 'ok'|'missing'|'old', connected?: string|null, name?: string|null, placeId?: number|null, testCopy?: boolean}} [o] */
-  add(fullId, { plugin = 'ok', connected = null, name = null, placeId = null, testCopy = false } = {}) {
-    this.windows.set(fullId, { connected, plugin, name, placeId, testCopy });
+  /**
+   * @param {string} fullId @param {{plugin?: 'ok'|'missing'|'old', connected?: string|null, name?: string|null, placeId?: number|null, testCopy?: boolean, unpublished?: boolean}} [o]
+   *   unpublished: its place answered PlaceId 0 (a local file)
+   */
+  add(fullId, { plugin = 'ok', connected = null, name = null, placeId = null, testCopy = false, unpublished = false } = {}) {
+    this.windows.set(fullId, { connected, plugin, name, placeId, testCopy, unpublished });
     return this;
   }
 
@@ -212,6 +215,7 @@ export class FakePluginStudios {
   snapshot() {
     return [...this.windows].map(([fullId, w]) => ({
       target_studio_id: fullId, machine: fullId.slice(0, fullId.indexOf(':')), name: w.name, place: w.placeId ? { placeId: w.placeId } : null, testCopy: w.testCopy,
+      ...(w.unpublished ? { unpublished: true } : {}),
     }));
   }
 

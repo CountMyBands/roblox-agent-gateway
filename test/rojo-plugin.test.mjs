@@ -946,3 +946,76 @@ test('ROJO_GATEWAY_PLUGIN_AUTOMATION_VERSION: the installed plugin reports what 
   const built = readBuild();
   assert.notEqual(buildId(built), modelHash(built).slice(0, buildId(built).length), 'the build id covers the constants, not the model alone');
 });
+
+test("a published place's plugin is never matched to a window whose place answered PlaceId 0 (a local file), first connect or a session matched before (orchestrator 2026-12-11: a second user's syncs were granted into their local file)", async (t) => {
+  const w = await world(t);
+  // Their local file is listed; the game's own window, just opened, is not yet.
+  for (const id of ['win:harbor', 'win:harbor2', 'win:copy']) w.studios.windows.delete(id);
+  w.studios.add('win:local', { name: 'Dune City.rbxlx', unpublished: true });
+  const first = await w.post('connect', w.plugin('s-new', { project: w.harbor.id }));
+  assert.equal(first.body.ok, false);
+  assert.equal(first.body.reason, 'rojo.ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY', 'the window is not named at all: never the local file');
+  assert.equal(w.feature.leases.holderOf(w.harbor.id), null);
+  // Its window is listed: the same session's Sync goes there.
+  w.studios.add('win:harbor', { name: 'Hollow Game', placeId: 555 });
+  const again = await w.post('connect', w.plugin('s-new', { project: w.harbor.id }));
+  assert.equal(again.body.ok, true, JSON.stringify(again.body));
+  assert.equal(again.body.studioId, 'win:harbor');
+  // A session matched to the local file while it said PlaceId 0 is not kept once it says a published place.
+  const local = await w.post('report', w.plugin('s-file', { placeId: 0, place: 'Dune City.rbxlx' }));
+  assert.equal(local.body.studioId, 'win:local');
+  const moved = await w.post('report', w.plugin('s-file', { placeId: 777, place: 'Other' }));
+  assert.equal(moved.body.studioId, 'win:other');
+  // A stamp naming a window with another place is not trusted either.
+  const stamped = await w.post('report', w.plugin('s-stamp', { studioId: 'win:other', placeId: 555 }));
+  assert.equal(stamped.body.studioId, 'win:harbor');
+});
+
+test('ROJO_CONNECT_SAME_GAME_ONLY: a known local file is refused for a project with servePlaceIds on every path (rojo_connect, Move here, a plugin report) and never offered to move into', async (t) => {
+  const w = await world(t);
+  w.studios.add('win:local', { name: 'Dune City.rbxlx', unpublished: true })
+    .add('win:copy0', { name: 'Hollow Game (test copy)', testCopy: true, unpublished: true });
+  const agent = await w.call('rojo_connect', { target_studio_id: 'win:local', project: w.harbor.id });
+  assert.equal(agent.isError, true);
+  assert.match(agent.text, /Dune City\.rbxlx is not a published place \(a local file\); Hollow Game only syncs into Hollow Game/);
+  const picked = await w.feature.sync.pick(w.harbor.id, { action: 'move', target_studio_id: 'win:local', timeoutSeconds: 5 });
+  assert.equal(picked.ok, false);
+  assert.equal(picked.differentGame, true);
+  const report = await w.post('report', w.plugin('s-file', { studioId: 'win:local', placeId: 0, place: 'Dune City.rbxlx', connected: w.harbor.id, status: 'Connected' }));
+  assert.equal(report.body.studioId, 'win:local');
+  assert.equal(report.body.action, 'disconnect');
+  assert.equal(w.feature.leases.holderOf(w.harbor.id), null, 'no path left a lease in the local file');
+  assert.equal(w.studios.scripts.filter((s) => s.fullId === 'win:local').length, 0, 'nothing was sent to it');
+  // The picker and the Devices map: not offered; a test copy is judged as before (it gets its code from its copy sync).
+  const row = w.feature.sync.candidates(w.harbor.id).windows.find((x) => x.target_studio_id === 'win:local');
+  assert.equal(row.compatible, false);
+  assert.equal(row.allowed, false);
+  const compat = Object.fromEntries(w.feature.sync.compatibility(w.harbor.id).map((x) => [x.target_studio_id, x.compatible]));
+  assert.equal(compat['win:local'], false);
+  assert.equal(compat['win:copy0'], true);
+  // A project with no servePlaceIds may sync there.
+  const loose = w.feature.api.add({ projectPath: w.project('loose', { name: 'Loose' }) }).project;
+  assert.equal(w.feature.sync.compatibility(loose.id).find((x) => x.target_studio_id === 'win:local').compatible, true);
+});
+
+test('ROJO_SYNC_REATTACH_REFUSED: a reconnect the window refuses ends the lease at once with one Decision, and is not tried again', async (t) => {
+  const w = await world(t);
+  assert.equal((await w.call('rojo_connect', { target_studio_id: 'win:harbor', project: w.harbor.id })).isError, false);
+  // The sync drops, and the plugin there now answers its place check's refusal.
+  const win = /** @type {*} */ (w.studios.windows.get('win:harbor'));
+  win.connected = null;
+  win.connectError = 'ROJO_ERROR: Hollow Game only syncs into its own place';
+  const connects = () => w.studios.scripts.filter((s) => s.fullId === 'win:harbor' && s.action === 'connect').length;
+  const before = connects();
+  const drop = async () => { await w.post('report', w.plugin('s-harbor', { studioId: 'win:harbor', connected: null })); await new Promise((r) => setTimeout(r, 20)); };
+  await drop();
+  assert.equal(connects(), before + 1, 'one reconnect try');
+  assert.equal(w.feature.leases.holderOf(w.harbor.id), null, 'the refusal ends the lease at once');
+  const refused = w.decisions().filter((d) => d.constant === 'rojo.ROJO_SYNC_REATTACH_REFUSED');
+  assert.equal(refused.length, 1);
+  assert.match(refused[0].summary, /^Stopped reconnecting Hollow Game in Hollow Game: it was refused \(.*only syncs into its own place\); its lease goes/);
+  for (let i = 0; i < 3; i += 1) { w.clock.advance(ROJO_SYNC_REATTACH_EVERY_MS); await drop(); }
+  assert.equal(connects(), before + 1, 'never tried again');
+  assert.equal(w.decisions().filter((d) => d.constant === 'rojo.ROJO_SYNC_REATTACH_REFUSED').length, 1);
+  assert.equal(w.decisions().filter((d) => d.constant === 'rojo.ROJO_SYNC_REATTACH').length, 0, 'no "after N tries" either');
+});
