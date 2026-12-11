@@ -375,6 +375,21 @@ export const TEST_COPIES_TOUCH_ON_EVERY_CALL = true;
 export const TEST_COPIES_STRAY_CLOSE_MINUTES = 2;
 
 /**
+ * A test copy whose window leaves its machine's Studio list is let go only once its Studio process is gone: the
+ * machine's process list is read first. One still running stays the gateway's copy (listed, counted, closed like any
+ * copy) until its window lists again, or the stray sweep closes it (TEST_COPIES_STRAY_CLOSE_MINUTES) if it never does;
+ * one whose machine cannot list its processes now is kept and asked again at the next sweep. false: let go at once,
+ * as before.
+ *
+ * Why: on 2026-12-11 at 15:23Z a playtest machine's Studio link restarted mid-run; the copy's window was missing from
+ *   the first list after it, so the gateway let it go while its Studio ran on and the run kept using it. Untracked, it
+ *   showed as no copy, was counted only as an unknown process, and nothing but the run's own warm timer closed it.
+ * Applies to: open_test_copy, run_playtest
+ * Learned from: the user, 2026-12-11 ("why theres a test copy open on edu and its not showing the gateway")
+ */
+export const TEST_COPIES_KEEP_RUNNING_UNLISTED = true;
+
+/**
  * A test-copy Studio process the gateway has no copy for (one it closed that would not exit, or a stray it could not
  * close) takes a place under testCopies.maxPerMachine in run_playtest's slots too, as last listed (a pick or the stray
  * sweep), not only when a copy is picked.

@@ -34,7 +34,7 @@ import {
   TEST_COPIES_ROJO_SYNC, TEST_COPIES_ROJO_SYNC_EVERY_COPY, TEST_COPIES_ROJO_SYNC_FAILED_TEXT, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS,
   TEST_COPIES_KEEP_ON_HUB, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS,
   TEST_COPIES_NAME_RESERVE_MS, TEST_COPIES_NEVER_CLOSE_ACTIVE, TEST_COPIES_NEXT_STEP_TEXT, TEST_COPIES_OPEN_FAILED_PLAIN, TEST_COPIES_OPEN_FAILED_TEXT, TEST_COPIES_PLACE_FILE_HUB_ONLY,
-  TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, TEST_COPIES_SPARE_STARTING_WINDOWS, TEST_COPIES_STRAY_CLOSE_MINUTES, TEST_COPIES_COUNT_UNTRACKED_PROCESSES,
+  TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, TEST_COPIES_SPARE_STARTING_WINDOWS, TEST_COPIES_STRAY_CLOSE_MINUTES, TEST_COPIES_KEEP_RUNNING_UNLISTED, TEST_COPIES_COUNT_UNTRACKED_PROCESSES,
   TEST_COPIES_STRAY_MIN_AGE_MINUTES, TEST_COPIES_STRAY_SWEEP_EVERY, TEST_COPIES_SWEEP_ONLY_LISTED_MACHINES, TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES,
   TEST_COPIES_ROOM_POLL_MS, TEST_COPIES_ROOM_WAIT_MS, TEST_COPIES_ROOM_WAIT_TEXT, TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED, TEST_COPIES_ROOM_QUEUE_TEXT, TEST_COPIES_PICK_SIGN_IN_WAIT_MS,
   TEST_COPIES_SAVE_ONLY_STATUSES, TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_MODERATED_TEXT, TEST_COPIES_DOWNLOAD_HELD_TEXT, TEST_COPIES_DOWNLOAD_NOTHING_TEXT,
@@ -980,6 +980,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     return found[0]?.name ?? null;
   }
 
+  /** Copies whose window left the list while their Studio still runs (TEST_COPIES_KEEP_RUNNING_UNLISTED), said once. @type {Set<string>} */
+  const away = new Set();
+
   /** @param {string} machine @param {string} file @returns {boolean} it was listed */
   const forget = (machine, file) => {
     if (!registry.delete(keyOf(machine, file))) return false;
@@ -988,26 +991,62 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   };
 
   /**
-   * A test copy's window left its machine's Studio list (it crashed, or
-   * someone closed it by hand): its launch settles 'closed', it leaves the
-   * list and its slot under testCopies.maxPerMachine frees at once. The
-   * integrator calls this from the studios feature's onGone. A process still
-   * running behind it is still counted by the live check in pickMachine, and
-   * the stray sweep closes it.
+   * Whether a copy's Studio still runs on its machine (a process on its file, or its pid), from the machine's own
+   * process list; null when that list cannot be read.
+   * @param {{machine: string, file: string, pid?: number|null}} copy @returns {Promise<boolean|null>}
+   */
+  async function stillRuns(copy) {
+    const reach = hostFor(copy.machine);
+    if ('problem' in reach) return null;
+    try {
+      const procs = await reach.host.listStudioProcesses({ fresh: true });
+      return procs.some((p) => (p.file && sameFile(p.file, copy.file)) || (copy.pid != null && p.pid === copy.pid));
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * A test copy's window left its machine's Studio list. The integrator calls this from the studios feature's onGone.
+   * TEST_COPIES_KEEP_RUNNING_UNLISTED: its machine's process list is read first. A copy whose Studio still runs (its
+   * window lost its link, as when the machine's Studio link restarts) stays the gateway's copy, so it is the same copy
+   * when its window lists again; one that never lists again is closed by the stray sweep (TEST_COPIES_STRAY_CLOSE_MINUTES).
+   * One whose machine cannot say now is kept too, and asked again at the next sweep (closeIdle calls this for every
+   * copy missing from the list). A copy whose Studio is gone (it crashed, or someone closed it by hand) settles
+   * 'closed', leaves the list and frees its slot under testCopies.maxPerMachine.
    * @param {string} targetStudioId
-   * @returns {boolean} it was a test copy
+   * @returns {boolean} it was a test copy (what happens to it is settled after the process check)
    */
   function windowGone(targetStudioId) {
     const id = String(targetStudioId || '');
     const copy = testCopyOf(id);
     if (!copy) return false;
-    launcher.markClosed(id, 'test copy window gone');
-    lastUsed.delete(id);
-    spared.delete(id);
-    if (forget(copy.machine, copy.file)) {
-      activity.event({ type: 'test-copy', machine: copy.machine, studio: id, message: `${baseName(copy.file)}${copy.purpose ? ` ("${copy.purpose}")` : ''} left the Studio list (crashed or closed by hand); its slot is free` });
-    }
-    wake();
+    const label = `${baseName(copy.file)}${copy.purpose ? ` ("${copy.purpose}")` : ''}`;
+    const settle = () => {
+      launcher.markClosed(id, 'test copy window gone');
+      lastUsed.delete(id);
+      spared.delete(id);
+      if (forget(copy.machine, copy.file)) {
+        activity.event({ type: 'test-copy', machine: copy.machine, studio: id, message: `${label} left the Studio list (crashed or closed by hand); its slot is free` });
+      }
+      wake();
+    };
+    if (!TEST_COPIES_KEEP_RUNNING_UNLISTED) { settle(); return true; }
+    void stillRuns(copy).then((runs) => {
+      if (runs === false) { away.delete(id); return settle(); }
+      // Said once per absence: the sweep asks again while the window stays away.
+      if (away.has(id)) return;
+      away.add(id);
+      if (runs === null) {
+        activity.event({ type: 'test-copy', machine: copy.machine, studio: id, message: `${label} left the Studio list and '${copy.machine}' cannot list its Studio processes now: kept as the gateway's copy, asked again at the next sweep` });
+        return;
+      }
+      activity.decide({
+        constant: 'testCopies.TEST_COPIES_KEEP_RUNNING_UNLISTED', action: 'other', machine: copy.machine, studio: id,
+        summary: `${label} left the Studio list, but its Studio still runs on '${copy.machine}'${copy.pid ? ` (pid ${copy.pid})` : ''}: kept as the gateway's copy until its window lists again, or closed as a stray if it never does`,
+        detail: { file: copy.file, pid: copy.pid ?? null },
+      });
+    });
     return true;
   }
 
@@ -1128,6 +1167,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     for (const s of listedStudios || []) {
       const copy = testCopyOf(s.target_studio_id);
       if (!copy) continue;
+      away.delete(s.target_studio_id);
       listed.add(s.target_studio_id);
       listedFiles.push(copy.file);
     }
@@ -1188,6 +1228,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         if (proc.age != null && proc.age * SECOND < orphanAgeMs) continue;
         try {
           await reach.host.stopStudio(proc.pid, { file: TEST_COPIES_DELETE_ON_CLOSE ? proc.file : null });
+          // A copy kept while its window was away (TEST_COPIES_KEEP_RUNNING_UNLISTED) settles closed with it.
+          const kept = registry.get(keyOf(machine, /** @type {string} */ (proc.file)));
+          if (kept?.target) { launcher.markClosed(kept.target, 'test copy closed as a stray'); lastUsed.delete(kept.target); away.delete(kept.target); }
           forget(machine, /** @type {string} */ (proc.file));
           wake();
           activity.decide({ constant: 'testCopies.TEST_COPIES_STRAY_CLOSE_MINUTES', action: 'close', machine, summary: `closed ${baseName(proc.file)} (pid ${proc.pid}): open with no Studio connected for ${Math.round((t - first) / MINUTE)} min (running ${proc.age != null ? `${Math.round(proc.age / 60)} min` : 'an unknown time'})`, detail: { pid: proc.pid, file: proc.file } });

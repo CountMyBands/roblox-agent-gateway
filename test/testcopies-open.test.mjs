@@ -768,15 +768,46 @@ test('G3: a copy that ended while nothing watched (gone from its machine\'s list
   assert.ok(!s.decisions().some((d) => d.rule === 'testCopies.maxPerMachine'), 'no wait for room');
 });
 
-test('G3: windowGone on a copy still open in Studio only frees the registry slot; the live process check still counts it', async () => {
+test('TEST_COPIES_KEEP_RUNNING_UNLISTED (EDU 2026-12-11): a copy whose window leaves the list while its Studio runs stays the gateway\'s copy; once its Studio is gone it is let go', async () => {
   const s = await setup(CAP(1));
   const a = await s.open({ project: 'harbor' });
-  assert.equal(s.tc.copies.windowGone(a.opened.target_studio_id), true);
+  const id = a.opened.target_studio_id;
+  const settle = async () => { for (let i = 0; i < 5; i += 1) await new Promise((r) => setImmediate(r)); };
+  assert.equal(s.tc.copies.windowGone(id), true);
   assert.equal(s.tc.copies.windowGone('agent:not-a-copy'), false);
-  assert.deepEqual(s.tc.copies.list(), []);
+  await settle();
+  // Its Studio still runs (its link dropped): still the gateway's copy, listed and closable, and its launch not settled.
+  assert.deepEqual(s.tc.copies.list().map((c) => c.target), [id]);
+  assert.ok(s.tc.copies.testCopyOf(id));
+  assert.notEqual(s.launch.launcher.openedAs(id).outcome, 'closed');
+  assert.ok(s.decisions().some((d) => d.constant === 'testCopies.TEST_COPIES_KEEP_RUNNING_UNLISTED' && /still runs on 'agent'/.test(d.summary)));
+  // Said once per absence.
+  s.tc.copies.windowGone(id);
+  await settle();
+  assert.equal(s.decisions().filter((d) => d.constant === 'testCopies.TEST_COPIES_KEEP_RUNNING_UNLISTED').length, 1);
   const b = await s.open({ project: 'harbor' });
-  assert.equal(b.ok, false, 'its process still holds the slot');
+  assert.equal(b.ok, false, 'it still holds the slot');
   assert.match(b.error, /'agent' already has 1 test copies open/);
+
+  // Its Studio is gone (crashed): let go, its slot free.
+  const host = s.hosts.get('agent');
+  for (const pid of [...host.processes.keys()]) host.processes.delete(pid);
+  assert.equal(s.tc.copies.windowGone(id), true);
+  await settle();
+  assert.deepEqual(s.tc.copies.list(), []);
+  assert.equal(s.launch.launcher.openedAs(id).outcome, 'closed');
+});
+
+test('TEST_COPIES_KEEP_RUNNING_UNLISTED: a machine that cannot list its processes keeps the copy, to be asked again', async () => {
+  const s = await setup(CAP(1));
+  const a = await s.open({ project: 'harbor' });
+  const id = a.opened.target_studio_id;
+  const host = s.hosts.get('agent');
+  host.listStudioProcesses = async () => { throw new Error('the app is reconnecting'); };
+  s.tc.copies.windowGone(id);
+  for (let i = 0; i < 5; i += 1) await new Promise((r) => setImmediate(r));
+  assert.deepEqual(s.tc.copies.list().map((c) => c.target), [id]);
+  assert.ok(s.activity.list().some((e) => e.kind === 'event' && /cannot list its Studio processes now: kept as the gateway's copy/.test(e.message)));
 });
 
 test('G11: a copy of an old place_file is not pruned at once, and a hub copy still open keeps its file', async () => {
