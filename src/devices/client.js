@@ -361,9 +361,19 @@ export function createDeviceClient({
     await m.transport.close().catch(() => {});
   }
 
-  /** Starts this machine's StudioMCP for the hub's session `channel`. @param {number} channel */
-  async function openMcp(channel) {
+  /**
+   * Starts this machine's StudioMCP for the hub's session `channel`, asked on the link whose send is `asker`. Opens
+   * wait their turn, so one can come up after the app stopped or after the link that asked for it closed: it starts
+   * nothing then (nobody would close that StudioMCP), says why in the log, and the hub asks again on its next link.
+   * @param {number} channel @param {((message: *) => void)|undefined} [asker]
+   */
+  async function openMcp(channel, asker) {
     await closeMcp();
+    const gone = stopped ? 'the app stopped its link' : asker && sendNow !== asker ? 'the link that asked for it closed' : null;
+    if (gone) {
+      log(`Studio MCP: not started, ${gone}`);
+      throw new Error(`Studio MCP not started: ${gone}`);
+    }
     const transport = studioMcpTransport(studioMcp);
     const entry = { channel, transport, closing: false };
     mcp = entry;
@@ -444,7 +454,7 @@ export function createDeviceClient({
   const METHODS = {
     ping: () => ({ pong: true, at: now() }),
     info: () => systemInfo(),
-    'mcp.open': (p) => { const channel = int(p.channel); return inTurn(() => openMcp(channel)); },
+    'mcp.open': (p, asker) => { const channel = int(p.channel); return inTurn(() => openMcp(channel, asker)); },
     'mcp.close': (p) => { const channel = int(p.channel); return inTurn(async () => { if (mcp && mcp.channel === channel) await closeMcp(); return {}; }); },
     'host.listStudioProcesses': () => host().listStudioProcesses(),
     'host.fileExists': (p) => host().fileExists(String(p.file ?? '')),
@@ -767,7 +777,8 @@ export function createDeviceClient({
     const handler = Object.hasOwn(METHODS, m.method) ? METHODS[m.method] : null;
     if (!handler) { send({ type: 'response', id: m.id, error: { message: `this app has no '${String(m.method)}'; update it` } }); return; }
     try {
-      const result = await handler(m.params && typeof m.params === 'object' ? m.params : {});
+      // The link it came on (its send) goes along: a StudioMCP open checks that link is still the current one.
+      const result = await handler(m.params && typeof m.params === 'object' ? m.params : {}, send);
       send({ type: 'response', id: m.id, result: result ?? null });
     } catch (e) {
       send({ type: 'response', id: m.id, error: { message: errorText(e) } });

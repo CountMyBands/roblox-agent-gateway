@@ -54,8 +54,9 @@ async function app(t) {
   const clock = { at: Date.now() };
   /** @type {FakeHubSocket|null} */
   let hub = null;
+  const lines = [];
   const client = createDeviceClient({
-    secrets, placeHost: host, version: '3.0.0-test', hostname: 'mac', platform: 'darwin', now: () => clock.at,
+    secrets, placeHost: host, version: '3.0.0-test', hostname: 'mac', platform: 'darwin', now: () => clock.at, log: (l) => lines.push(l),
     studioMcp: { kind: 'local', command: process.execPath, args: [script, pids] },
     connect: () => { hub = new FakeHubSocket(); return /** @type {*} */ (hub); },
   });
@@ -67,8 +68,38 @@ async function app(t) {
     await client.stop();
     for (const pid of alive()) { try { process.kill(pid); } catch { /* gone */ } }
   });
-  return { client, host, clock, hub: /** @type {FakeHubSocket} */ (/** @type {*} */ (hub)), alive, pids };
+  const started = () => (fs.existsSync(pids) ? fs.readFileSync(pids, 'utf8').split('\n').filter(Boolean).length : 0);
+  return { client, host, clock, hub: /** @type {FakeHubSocket} */ (/** @type {*} */ (hub)), currentHub: () => /** @type {FakeHubSocket} */ (/** @type {*} */ (hub)), alive, pids, lines, started };
 }
+
+test('a StudioMCP open that waited its turn starts nothing once the app has stopped: no process outlives the app', async (t) => {
+  const a = await app(t);
+  await a.hub.ask('mcp.open', { channel: 1 });
+  await waitFor(() => a.started() === 1, 10000, 'the first StudioMCP to note its pid');
+  // The hub asks again (its first open timed out), and the app stops before that open's turn comes.
+  void a.hub.ask('mcp.open', { channel: 2 }).catch(() => {});
+  await a.client.stop();
+  await waitFor(() => a.lines.some((l) => l === 'Studio MCP: not started, the app stopped its link'), 10000, 'the queued open to give up');
+  assert.equal(a.started(), 1, 'no second StudioMCP was started after the stop');
+  await waitFor(() => a.alive().length === 0, 5000, 'the first StudioMCP to end with the app');
+});
+
+test('a StudioMCP open asked on a link that has since closed starts nothing; the next link opens as before', async (t) => {
+  const a = await app(t);
+  const first = a.hub;
+  await first.ask('mcp.open', { channel: 1 });
+  await waitFor(() => a.started() === 1, 10000, 'the first StudioMCP to note its pid');
+  // A second open is queued behind the first's close, then its link drops (the app dials again on its own).
+  void first.ask('mcp.open', { channel: 2 }).catch(() => {});
+  first.terminate();
+  await waitFor(() => a.lines.some((l) => l === 'Studio MCP: not started, the link that asked for it closed'), 10000, 'the queued open to give up');
+  assert.equal(a.started(), 1, 'no StudioMCP for a link that is gone');
+  await waitFor(() => a.alive().length === 0, 5000, "the first StudioMCP to end with its link");
+  // On the new link the hub's open starts one, as always.
+  await waitFor(() => a.client.state.state === 'connected' && a.currentHub() !== first, 10000, 'the app to connect again');
+  await a.currentHub().ask('mcp.open', { channel: 3 });
+  await waitFor(() => a.started() === 2 && a.alive().length === 1, 10000, 'the new link\'s StudioMCP');
+});
 
 test('G15: two StudioMCP opens at once leave one process running, not two', async (t) => {
   const a = await app(t);
