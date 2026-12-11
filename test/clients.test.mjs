@@ -188,3 +188,15 @@ test('Clients: owners keep separate lists and latest clients', () => {
   assert.equal(c.seenBy({ device: 'mac1' }).latest?.name, 'Codex');
   assert.equal(c.list().length, 2, 'the gateway itself still sees every session');
 });
+
+test('the Connect dialog names each kind of connected client once, with no count (the user 2026-12-11: "just remove that")', () => {
+  const at = '2026-12-11T09:00:00.000Z';
+  const clients = [
+    ...Array.from({ length: 4 }, () => ({ name: 'claude-code', connectedAt: at })),
+    { name: 'codex-mcp-client', connectedAt: at }, { name: 'codex-mcp-client', connectedAt: at },
+  ];
+  const s = C.liveSessions({ clients });
+  assert.equal(s.summary, 'Claude Code, Codex');
+  assert.doesNotMatch(s.summary, /\d/);
+  assert.equal(C.liveSessions({ clients: [] }).summary, '');
+});

@@ -40,15 +40,13 @@ function prettyClientName(raw) {
   return s;
 }
 
-/** Summarizes all live connected sessions cleanly: { total, summary, list }. */
+/**
+ * Summarizes all live connected sessions cleanly: { total, summary, list }. summary names each kind of client once, with
+ * no count: the count took in every session heard from in hours, and the user asked to "just remove that" (2026-12-11).
+ */
 export function liveSessions(answer) {
   const list = (answer?.clients ?? []).filter((c) => c && (c.name || c.connectedAt));
-  const counts = new Map();
-  for (const c of list) {
-    const label = prettyClientName(c.name);
-    counts.set(label, (counts.get(label) ?? 0) + 1);
-  }
-  const summary = [...counts.entries()].map(([k, n]) => (n > 1 ? `${k} (${n})` : k)).join(', ');
+  const summary = [...new Set(list.map((c) => prettyClientName(c.name)))].join(', ');
   return { total: list.length, summary, list };
 }
 
