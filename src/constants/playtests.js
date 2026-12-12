@@ -29,6 +29,17 @@ export const PLAYTESTS_WARMUP_STARTUP_GRACE_MS = 60_000;
 export const PLAYTESTS_READY_POLL_MS = 4000;
 
 /**
+ * First look for Play ready (or back in Edit) after Studio takes a start or stop (ms); each look after waits twice as
+ * long, up to PLAYTESTS_READY_POLL_MS.
+ *
+ * Why: a stop usually settles within a second or two, but the first look came only after PLAYTESTS_READY_POLL_MS, so every
+ *   stop took at least 4 s (Gateway 10x plan E2, 2026-12-12: stop p50 under 2.5 s).
+ * v2: none: new in v3
+ * Applies to: start_stop_play, run_playtest
+ */
+export const PLAYTESTS_READY_FIRST_POLL_MS = 500;
+
+/**
  * Wait for Play ready at most (ms).
  *
  * Why: Mode changes are slow on a loaded machine, but the call must answer before the agent client gives up.
@@ -668,48 +679,25 @@ export const PLAYTESTS_SCRIPTED_ROOM_GONE_TEXT = "'{machine}' has no room left f
 export const PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS = 150;
 
 /**
- * A warm copy is reused only when a fresh copy would be made from the very same place file: before each reuse, the
- * hub's Studios of the place are saved and its latest saved version fetched, as open_test_copy does, and the file's
- * SHA-256 must match the one the warm copy was made from. Otherwise, or when a hub Studio could not be saved, or the
- * check fails, the warm copy is closed and a fresh one opened.
+ * How long the gateway waits for a copy to drop its unit report once it has read it (ms; units-ack.luau). Best effort:
+ * a lost ack leaves the report in the copy until it closes.
  *
- * Why: a copy is a save of the user's place, which changes in Studio (Rojo syncs, edits) without the repo knowing, so
- *   repo state could never tell a stale copy (9effae8). The bytes a fresh copy would hold can (2026-12-06).
+ * Why: units-poll.luau destroyed the report before answering, so an answer lost on the way read as UNITS_NOT_STARTED
+ *   and the units ran a second time; the report now stays until the gateway says it has it (Gateway 10x plan F1, 2026-12-12).
+ * v2: none: new in v3
  * Applies to: run_playtest
  */
-export const PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY = true;
+export const PLAYTESTS_SCRIPTED_UNITS_ACK_TIMEOUT_MS = 15_000;
 
 /**
- * Most runs one warm copy serves before it is closed.
+ * What run_playtest says (units_skipped) when named suites ran without the game's unit tests.
  *
- * Why: a run's unit tests execute in the copy's Edit data model and may leave things behind; a bound keeps any such
- *   drift short while still saving most opens (2026-12-06).
+ * Why: units run only when asked (unit: true) or with every suite (a release check); a run of named suites that left
+ *   them out said nothing, so agents could not tell skipped from passed (Gateway 10x plan C1, 2026-12-12).
+ * v2: none: new in v3
  * Applies to: run_playtest
  */
-export const PLAYTESTS_SCRIPTED_WARM_MAX_RUNS = 5;
-
-/**
- * When a run is done with its copy and runs wait in line for a copy slot, the copy (and its slot) goes straight to
- * the first of them that runs the same game on the same emulated device, instead of closing. That run still checks
- * the copy holds the place a fresh copy would (PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY), and a copy still serves
- * at most PLAYTESTS_SCRIPTED_WARM_MAX_RUNS runs. false: the copy closes whenever anyone waits.
- *
- * Why: with a line, warm copies were never kept, so every run paid about 95 s to open, warm up and close a copy
- *   (playtest-runs.json, 2026-12-06: about 280 s per copy, Jungle Base 80% of runs); handing it on cuts a 19-deep
- *   line from about 30 min to about 22 min with no more copies on the Mac.
- * Applies to: run_playtest
- */
-export const PLAYTESTS_SCRIPTED_WARM_HANDOFF = true;
-
-/**
- * How many hand-offs (PLAYTESTS_SCRIPTED_WARM_HANDOFF) may skip over one run waiting in line for another game.
- * After that, copies close and their slots go to the front of the line again.
- *
- * Why: a hand-off jumps the line for the same game; the bound keeps a run of a less-tested game from waiting behind
- *   a busy one indefinitely (2026-12-06).
- * Applies to: run_playtest
- */
-export const PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED = 2;
+export const PLAYTESTS_SCRIPTED_UNITS_ONLY_WHEN_ASKED_TEXT = 'The unit tests did not run: named suites run without them. Add unit: true to run them too.';
 
 /**
  * Unit test run time limit (ms): from the start of the units (PLAYTESTS_SCRIPTED_UNITS_BOX_PREFIX) until a poll reads

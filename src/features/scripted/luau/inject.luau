@@ -87,4 +87,5 @@ for _, side in { "Server", "Client" } do
 	end
 end
 staging:Destroy()
-return "OK " .. count .. " " .. roots.Server:GetFullName() .. " " .. roots.Client:GetFullName()
+-- The last word: ContentProvider's request queue in Edit now (a place still loading its assets), for the gateway's Play-crash log.
+return "OK " .. count .. " " .. roots.Server:GetFullName() .. " " .. roots.Client:GetFullName() .. " LOADQ " .. game:GetService("ContentProvider").RequestQueueSize

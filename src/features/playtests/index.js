@@ -196,6 +196,8 @@ export function createFeature(ctx) {
       holderOf: (fullId) => queue.holderOf(fullId),
       /** A run_playtest run or an agent's MCP session ended: the turns it took end (PLAYTESTS_RUN_END_ENDS_TURN, PLAYTESTS_SESSION_END_ENDS_TURN). @param {TurnOwner['kind']} kind @param {string} id */
       endTurnsOf: (kind, id) => queue.endTurnsOf(kind, id),
+      /** A run_playtest run's turn on its own copy, at once when nobody else queues there (else null: wait_for_playtest). @param {string} fullId @param {string} label @param {TurnOwner} owner */
+      grantOwn: (fullId, label, owner) => queue.grantOwn(fullId, label, owner),
       /** An agent's call named this Studio (testCopies.idleCloseMinutes ends a turn unused that long). @param {string} fullId */
       touch: (fullId) => queue.touch(fullId),
       /** Call after any rule change: tickets on Studios that lost agent Play end now. */

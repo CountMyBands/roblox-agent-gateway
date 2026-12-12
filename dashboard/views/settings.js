@@ -18,7 +18,7 @@ export const PAGES = {
   general: { title: 'General', icon: 'sliders', sections: [{ title: 'Gateway', rows: ['@hub', '@setup'] }] },
   agents: {
     title: 'Agents', group: 'Rules', icon: 'chat', sections: [
-      { title: 'Release checks', rows: ['playtests.scripted.maxCopiesPerRun', 'playtests.scripted.maxClients', 'playtests.scripted.keepWarmMinutes', 'playtests.scripted.collectWaitSeconds', 'playtests.scripted.reportDir'] },
+      { title: 'Release checks', rows: ['playtests.scripted.maxCopiesPerRun', 'playtests.scripted.maxClients', 'playtests.scripted.collectWaitSeconds', 'playtests.scripted.reportDir'] },
       { title: 'Model files', rows: ['transfer.insert.allowedFolders'] },
       { title: 'Saved images', rows: ['capture.saveImage.allowedFolders'] },
     ],
@@ -182,7 +182,6 @@ const LINE = {
   'app.notify.updating': 'The app restarts to install.',
   'capture.focusGuard': 'Hands the front window back to you.',
   'testCopies.idleCloseMinutes': 'Copies close and Play turns end when no agent uses them this long. 0 never.',
-  'playtests.scripted.keepWarmMinutes': 'The next run of the same game reuses it. 0 closes it at once.',
   'uploads.approvalExpiryHours': 'An upload nobody decides on is dropped after this.',
   'uploads.monetization.createOnSale': 'Off: they start off sale.',
   'uploads.badges.createActive': 'Off: they start inactive.',

@@ -225,7 +225,7 @@ const INCLUDE = /^--@include ([\w-]+)[ \t]*$/gm;
 const load = (name) => fs.readFileSync(path.join(LUAU_DIR, `${name}.luau`), 'utf8').replace(/\r\n/g, '\n')
   .replace(INCLUDE, (_m, inner) => load(inner).replace(/\n$/, ''));
 const SCRIPTS = Object.freeze({
-  inject: load('inject'), overrides: load('overrides'), overridesTail: load('overrides-tail'), units: load('units'), unitsPoll: load('units-poll'), ready: load('ready'), request: load('request'), poll: load('poll'), log: load('log'),
+  inject: load('inject'), overrides: load('overrides'), overridesTail: load('overrides-tail'), units: load('units'), unitsPoll: load('units-poll'), unitsAck: load('units-ack'), ready: load('ready'), request: load('request'), poll: load('poll'), log: load('log'),
   multiServer: load('multi-server'), multiClient: load('multi-client'), multiStart: load('multi-start'), multiPoll: load('multi-poll'), multiClean: load('multi-clean'),
   wireSample: load('wire-sample'), wireRead: load('wire-read'), wireState: load('wire-state'), players: load('players'),
 });
@@ -314,6 +314,8 @@ export const unitLuau = (id, filter) => fillLuau(SCRIPTS.units, {
 });
 /** Edit-mode Luau answering the unit run's report, UNITS_ERROR <message>, UNITS_NOT_STARTED or UNITS_PENDING. @param {string} id */
 export const unitPollLuau = (id) => fillLuau(SCRIPTS.unitsPoll, { ...UNITS_BOX, ID: str(id), WAIT_SECONDS: PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS, POLL_SECONDS: PLAYTESTS_SCRIPTED_RESULT_POLL_SECONDS });
+/** Edit-mode Luau that drops the unit run's report once the gateway has read it: ACKED, or GONE. @param {string} id */
+export const unitAckLuau = (id) => fillLuau(SCRIPTS.unitsAck, { ...UNITS_BOX, ID: str(id) });
 
 const OVERRIDE_ATTRIBUTES = {
   MARK_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_OVERRIDES_MARK_ATTRIBUTE), APPLIED_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_OVERRIDES_APPLIED_ATTRIBUTE), ERROR_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_OVERRIDES_ERROR_ATTRIBUTE),

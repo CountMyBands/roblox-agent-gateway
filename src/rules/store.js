@@ -16,7 +16,7 @@ import { ROJO_LINKS_RENAMED } from '../constants/rojo.js';
 import { writeFileAtomic } from '../core/files.js';
 import { createLineLog } from '../core/lineLog.js';
 
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;
 
 /**
  * @typedef {import('./registry.js').Values} Values
@@ -88,6 +88,9 @@ const MIGRATIONS = [
   (f) => ({ ...dropRule(f, 'playtests.queue.idleTurnMinutes'), schemaVersion: 9 }),
   // 9 → 10: rojo.links.allowed's 'sshTunnel' is 'appTunnel' (every machine is reached through its app: MACHINES_APP_LINK_ONLY).
   renameRojoLinks,
+  // 10 -> 11: playtests.scripted.keepWarmMinutes is gone: every run gets a fresh copy, used once, and no copy is kept
+  // or handed on (the user, 2026-12-11). Its old value is dropped, not carried over.
+  (f) => ({ ...dropRule(f, 'playtests.scripted.keepWarmMinutes'), schemaVersion: 11 }),
 ];
 
 export class RuleStore {

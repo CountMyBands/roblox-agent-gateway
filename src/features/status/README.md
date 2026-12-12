@@ -13,7 +13,7 @@
 | `launches` | launcher `summary()` | |
 | `signIn` | the sign-in watch's `summary()` | new |
 | `testCopies` | test copies `list()` | new |
-| `runPlaytest` | scripted `summary()`: `{running, maxCopies, runs, inLine, warm}` (inLine: copies waiting in line; warm: copies kept warm; scripted/README.md) | new (v2 had it in /api/status only) |
+| `runPlaytest` | scripted `summary()`: `{running, maxCopies, runs, inLine, machines}` (inLine: copies waiting in line; scripted/README.md) | new (v2 had it in /api/status only) |
 
 A part whose source is not wired, or throws, is left out (`assets` is `null`), so the tool never fails over one feature.
 

@@ -599,6 +599,23 @@ export function createPlaytestQueue({ rules, activity, studio, clock = realClock
   }
 
   /**
+   * The Play turn on a run_playtest run's own copy, granted at once with no Studio state check (E4: the run just put it
+   * in Edit itself): only when nobody holds or waits for a turn there, and Play is allowed there for agents. The turn is
+   * the run's (owner), ends with it (endTurnsOf), and others queue behind it as usual. Null: ask wait_for_playtest.
+   * @param {string} fullId @param {string} label @param {TurnOwner} owner @returns {{ticket: string}|null}
+   */
+  function grantOwn(fullId, label, owner) {
+    const queue = queues.get(fullId);
+    if (queue && (queue.holder || queue.waiting.length)) return null;
+    if (playRefusal(fullId) || studio.windowRefusal?.(fullId)) return null;
+    const ticket = enqueue(fullId, String(label ?? '').slice(0, PLAYTESTS_QUEUE_LABEL_MAX_CHARS), owner);
+    const q = queueFor(fullId);
+    q.waiting.splice(q.waiting.indexOf(ticket), 1);
+    grant(q, ticket);
+    return { ticket: ticket.id };
+  }
+
+  /**
    * start_stop_play is observed around every call so a turn advances as soon
    * as Studio takes the transition, not on the watcher's next look.
    * @param {string} fullId @param {boolean} isStart
@@ -655,7 +672,7 @@ export function createPlaytestQueue({ rules, activity, studio, clock = realClock
   };
 
   return {
-    tool, toolWait, beforePlay, afterPlay, summary, holderOf, sweep, refusePlayDisabled, studioGone, endTurnsOf, touch,
+    tool, toolWait, grantOwn, beforePlay, afterPlay, summary, holderOf, sweep, refusePlayDisabled, studioGone, endTurnsOf, touch,
     /** Starts the watcher (every PLAYTESTS_QUEUE_POLL_MS). */
     start() {
       if (timer) return;

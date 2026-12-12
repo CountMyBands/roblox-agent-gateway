@@ -12,7 +12,7 @@ import { parseStudioState } from '../studios/index.js';
 import { playRefusal, windowRefusal } from './agentPlay.js';
 import {
   PLAYTESTS_ASYNC_START_ACCEPTED_TEXT, PLAYTESTS_ASYNC_START_PATTERN, PLAYTESTS_READY_EDIT_TEXT,
-  PLAYTESTS_READY_LATEST_MAX_CHARS, PLAYTESTS_READY_MAX_MS, PLAYTESTS_READY_PATTERNS, PLAYTESTS_READY_PLAY_TEXT, PLAYTESTS_READY_POLL_MS,
+  PLAYTESTS_READY_LATEST_MAX_CHARS, PLAYTESTS_READY_MAX_MS, PLAYTESTS_READY_PATTERNS, PLAYTESTS_READY_PLAY_TEXT, PLAYTESTS_READY_POLL_MS, PLAYTESTS_READY_FIRST_POLL_MS,
   PLAYTESTS_READY_REPORT_MAX_CHARS, PLAYTESTS_READY_STATE_TIMEOUT_MS, PLAYTESTS_SETTLED_DATAMODELS, PLAYTESTS_STILL_SETTLING_LATEST_TEXT,
   PLAYTESTS_STOP_PLAY_STOPS_RECORDING_FIRST, PLAYTESTS_TRANSIENT_ERROR_HINTS, PLAYTESTS_TRANSIENT_ERROR_PATTERN,
 } from '../../constants/playtests.js';
@@ -85,9 +85,12 @@ export function createPlay({ rules, activity, studios, queue, clock, sleep, hook
     if (!backend?.tools.some((tool) => tool.name === STATE_TOOL)) return null;
     const deadline = clock.now() + PLAYTESTS_READY_MAX_MS;
     let lastText = '';
+    // The first look comes soon (most transitions settle in a second or two), then each wait doubles up to the poll interval.
+    let waitMs = PLAYTESTS_READY_FIRST_POLL_MS;
     return studios.busyWhile(fullId, async () => {
       while (clock.now() < deadline) {
-        await sleep(PLAYTESTS_READY_POLL_MS);
+        await sleep(waitMs);
+        waitMs = Math.min(PLAYTESTS_READY_POLL_MS, waitMs * 2);
         try {
           const state = await studios.rawCall(fullId, STATE_TOOL, {}, PLAYTESTS_READY_STATE_TIMEOUT_MS);
           studios.healthMonitor.succeeded(fullId);

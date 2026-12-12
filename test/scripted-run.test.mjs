@@ -29,8 +29,8 @@ import {
 import { parseOverrides, resolveModule } from '../src/features/scripted/overrides.js';
 import {
   PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_NOT_RUN_TEXT, PLAYTESTS_SCRIPTED_CLIENTS_NEVER_CONNECTED_TEXT,
-  PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_WARM_MAX_RUNS,
-  PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, 
+  PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS,
+  PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, 
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES, PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS,
   PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS, PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MESSAGE_CHARS,
@@ -88,6 +88,9 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
       async open(args, callCtx) {
         calls.push({ tool: 'open_test_copy', args, callCtx });
         if (open) { const r = await open(args, copyN, callCtx); if (r) return r; }
+        // After its room and download, the launch waits its turn in run_playtest's launch chain (Room.beforeLaunch), as copies.open does.
+        await callCtx?.room?.beforeLaunch?.();
+        callCtx?.room?.onLaunched?.();
         const target = `${args.machine ?? 'agent'}:copy${++copyN}`;
         return { ok: true, purpose: args.purpose, ...(place ? { snapshot: { place_id: 555, sha256: place().sha256 } } : {}), opened: { ok: true, status: 'connected', target_studio_id: target } };
       },
@@ -135,6 +138,7 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
       : code.includes('"WAITING"') ? 'multiPoll'
       : code.includes('"CLEAN "') ? 'multiClean'
       : code.includes('Instance.new("ModuleScript")') ? 'inject'
+      : code.includes('"ACKED"') ? 'unitsAck'
       : code.includes('UNITS_NOT_STARTED') ? 'unitsPoll'
       : code.includes('RunUnits') ? 'units'
       : code.includes('"READY"') ? 'ready'
@@ -153,10 +157,11 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
       unitRuns.set(unitId, own ?? text(JSON.stringify({ Ok: true, Seconds: 0.4, Cases: [{ Suite: 'Alpha', Case: 'adds', Status: 'pass', Seconds: 0.01, Side: 'Edit' }, { Suite: 'Beta', Case: 'subtracts', Status: 'pass', Seconds: 0.02, Side: 'Edit' }] })));
       return text('STARTED');
     }
+    // The report stays until the gateway acks it (units-poll.luau, units-ack.luau).
+    if (kind === 'unitsAck') { if (own === undefined) return text(unitRuns.delete(unitId) ? 'ACKED' : 'GONE'); }
     if (kind === 'unitsPoll' && own === undefined) {
       if (!unitRuns.has(unitId)) return text('UNITS_NOT_STARTED');
       const kept = unitRuns.get(unitId);
-      unitRuns.delete(unitId);
       if (typeof kept === 'string') return text(kept);
       return kept.isError ? text(`UNITS_ERROR ${textOf(kept)}`) : kept;
     }
@@ -226,6 +231,8 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
   const run = async (args, callCtx = { intent: 'Check the round flow' }) => {
     // Existing cases wait for the whole run in the call (async: false); the background cases pass async themselves.
     const r = await feature.tools[0].handler(args.result_of || 'async' in args ? args : { ...args, async: false }, callCtx);
+    // The run answers before its copies' Play stops and closes (E1): the cases look at the state after them.
+    if (!args.async) await feature.idle();
     return { result: r, value: JSON.parse(textOf(r)) };
   };
   return { feature, activity, rules, calls, touches, syncs, closed, sleeps, reportDir, run, sent, multi };
@@ -252,10 +259,11 @@ test('run_playtest: units in Edit, then suites in Play, in a fresh copy that is 
   assert.deepEqual(value.code, { commit: 'abcdef1', uncommitted_files: 1, note: "Game code is the copy's (the saved place); the harness and tests were written in from disk." });
   assert.equal(value.copies.length, 1);
   assert.equal(value.copies[0].target_studio_id, 'agent:copy1');
-  for (const k of ['open', 'inject', 'units', 'boot', 'suites', 'stop']) assert.equal(typeof value.copies[0].timing[k], 'number', k);
+  for (const k of ['open', 'inject', 'units', 'boot', 'suites']) assert.equal(typeof value.copies[0].timing[k], 'number', k);
+  assert.equal(value.copies[0].timing.stop, undefined, 'the last Play stop runs after the answer (E1)');
 
   const order = s.calls.map((c) => c.tool);
-  assert.deepEqual(order, ['open_test_copy', 'inject', 'units', 'unitsPoll', 'wait_for_playtest', 'start_stop_play', 'ready', 'request', 'poll', 'request', 'poll', 'log', 'log', 'start_stop_play', 'close_studio']);
+  assert.deepEqual(order, ['open_test_copy', 'inject', 'units', 'unitsPoll', 'unitsAck', 'wait_for_playtest', 'start_stop_play', 'ready', 'request', 'poll', 'request', 'poll', 'log', 'log', 'start_stop_play', 'close_studio']);
   // One request per suite in the Play session (PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS is each suite's own).
   assert.deepEqual(s.calls.filter((c) => c.tool === 'request').map((c) => JSON.parse(/\[(=*)\[\n([\s\S]*?)\]\1\]/.exec(c.args.code)[2])), [['Hud'], ['Round']]);
   const open = s.calls[0];
@@ -272,10 +280,11 @@ test('run_playtest: units in Edit, then suites in Play, in a fresh copy that is 
   assert.deepEqual(s.closed, ['agent:copy1']);
   assert.ok(s.calls.find((c) => c.tool === 'inject').timeoutMs > 0, 'each luau call carries its own limit');
 
-  // The close is a Decision naming its rule.
-  const close = s.activity.list().find((e) => e.kind === 'decision' && e.action === 'close');
-  assert.equal(close.rule, 'playtests.scripted.keepWarmMinutes');
+  // The close is an Activity line; no copy is ever kept or handed on.
+  const close = s.activity.list().find((e) => e.kind === 'event' && /^Closing agent:copy1/.test(e.message ?? ''));
   assert.equal(close.studio, 'agent:copy1');
+  assert.equal(value.kept_warm, undefined);
+  assert.equal(s.feature.summary().running, 0, 'its slot is free once the close is confirmed');
 });
 
 test('run_playtest: suites [] runs units only; unit: false with suites skips units', async () => {
@@ -438,15 +447,16 @@ test('run_playtest: a stranded copy nobody can reach is given up on after PLAYTE
   assert.equal(s.calls.filter((c) => c.tool === 'close_studio').length, closes, 'no more tries after giving up');
 });
 
-test('run_playtest: a copy still in Play after its run (the stop failed) is never kept warm', async () => {
+test('run_playtest: a copy whose Play stop fails after the run answered is still closed, and its slot freed only then', async () => {
   const { projects } = oneProject(tmp());
   let stops = 0;
-  // The first stop fails (link blip), the retry's stop works: a passing run whose copy could not leave Play.
-  const s = setup({ projects, place: () => ({ sha256: 'aa' }), stopPlay: () => (++stops === 1 ? text('MCP error -32001: Request timed out', true) : undefined) });
+  // The stop after the answer fails (link blip): a passing run whose copy could not leave Play.
+  const s = setup({ projects, stopPlay: () => (++stops === 1 ? text('MCP error -32001: Request timed out', true) : undefined) });
   const { value } = await s.run({ project: 'Game', unit: false });
-  assert.equal(value.kept_warm, undefined);
+  assert.equal(value.ok, true, 'the answer went before the stop');
   assert.deepEqual(s.closed, ['agent:copy1']);
-  assert.ok(s.activity.list().some((e) => e.kind === 'decision' && /not kept warm: Play could not be stopped in it/.test(e.summary)));
+  assert.ok(s.activity.list().some((e) => e.kind === 'event' && /Play could not be stopped in agent:copy1 after the run answered/.test(e.message ?? '')));
+  assert.equal(s.feature.summary().running, 0);
 });
 
 test('run_playtest: a copy that does not open is reported and nothing is closed', async () => {
@@ -1018,258 +1028,6 @@ test('time in line is timing.queue, never part of timing.open (live check 2026-1
 
 // ------------------------------------------------------------ warm copies
 
-test('a warm copy is synced from disk before it is reused (the agent\'s current code); one that cannot be synced is closed and a fresh copy opened, with no other retry (orchestrator 2026-12-11)', async () => {
-  const { projects } = oneProject(tmp());
-  /** @type {*} */
-  let answer = { ok: true, rojo_sync: { synced: true, method: 'once', seconds: 2, changes: { added: 0, updated: 1, removed: 0, unapplied: 0 } } };
-  const s = setup({ projects, place: () => ({ sha256: 'aaa' }), resync: () => answer });
-  const first = (await s.run({ project: 'Game' })).value;
-  assert.deepEqual(first.kept_warm, ['agent:copy1']);
-  assert.equal(s.syncs.length, 0, 'a fresh copy has its first sync as it opens, not this one');
-  const injectsBefore = s.calls.filter((c) => c.tool === 'inject').length;
-
-  const second = (await s.run({ project: 'Game' })).value;
-  assert.equal(second.ok, true);
-  assert.equal(second.copies[0].warm, 'reused');
-  assert.deepEqual(second.copies[0].resynced, answer.rojo_sync, 'the answer shows the sync and its counts');
-  assert.match(second.code.note, /^Game code is the project's files on disk, synced into each copy before it ran/);
-  assert.deepEqual(s.syncs.map((x) => x.target), ['agent:copy1']);
-  assert.equal(s.calls.findIndex((c, i) => i >= s.syncs[0].at && c.tool === 'inject') >= 0, true, 'synced before the tests are written');
-  assert.equal(s.calls.filter((c) => c.tool === 'inject').length > injectsBefore, true);
-
-  answer = { ok: false, error: 'Timed out syncing \'Game\' into this test copy' };
-  const third = (await s.run({ project: 'Game' })).value;
-  assert.equal(third.ok, true);
-  assert.equal(third.copies[0].warm, undefined, 'not reused');
-  assert.equal(third.copies[0].resynced, undefined);
-  assert.notEqual(third.copies[0].target_studio_id, 'agent:copy1');
-  assert.ok(s.closed.includes('agent:copy1'), 'the copy that could not be synced is closed');
-  assert.equal(s.syncs.length, 2, 'one sync try, no retry');
-  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, 2, 'a fresh copy in its place');
-});
-
-test('a run\'s copy is kept warm and reused by the next run of the game while the place is unchanged; a changed place gets a fresh copy', async () => {
-  const { projects } = oneProject(tmp());
-  let current = { sha256: 'aaa' };
-  const s = setup({ projects, place: () => current });
-  const first = (await s.run({ project: 'Game' })).value;
-  assert.equal(first.ok, true);
-  assert.deepEqual(first.kept_warm, ['agent:copy1']);
-  assert.deepEqual(s.closed, [], 'not closed: kept warm');
-  assert.equal(s.feature.summary().running, 1, 'the warm copy keeps its slot, and its place under the Mac cap');
-  assert.deepEqual(s.feature.warm().map((w) => [w.project, w.target, w.runs]), [['Game', 'agent:copy1', 1]]);
-  const stopped = s.calls.map((c) => c.tool).lastIndexOf('start_stop_play') + 1;
-  assert.ok(s.touches.some((x) => x.target === 'agent:copy1' && x.at >= stopped), 'its idle clock restarts once the run is done, so the sweep leaves it to the warm timer');
-
-  // Same place: no copy opened, the warm one is checked and used.
-  const second = (await s.run({ project: 'Game' })).value;
-  assert.equal(second.ok, true);
-  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, 1, 'no new copy');
-  assert.equal(second.copies[0].warm, 'reused');
-  assert.equal(second.copies[0].target_studio_id, 'agent:copy1');
-  assert.equal(s.calls.filter((c) => c.tool === 'placeState').length, 1, 'checked against what a fresh copy would hold');
-  assert.equal(s.calls.filter((c) => c.tool === 'inject' && c.target === 'agent:copy1').length, 2, 'the tests are written in from disk every run');
-  assert.equal(s.feature.runs.list()[0].copies[0], 'agent:copy1');
-
-  // The place changed (a save after a Rojo sync): the warm copy closes, a fresh one is opened in its slot.
-  current = { sha256: 'bbb' };
-  const third = (await s.run({ project: 'Game' })).value;
-  assert.equal(third.ok, true);
-  assert.equal(third.copies[0].warm, undefined);
-  assert.equal(third.copies[0].target_studio_id, 'agent:copy2');
-  assert.deepEqual(s.closed, ['agent:copy1']);
-  const stale = s.activity.list().find((e) => e.kind === 'decision' && e.action === 'close' && e.studio === 'agent:copy1');
-  assert.equal(stale.rule, 'playtests.scripted.keepWarmMinutes');
-  assert.match(stale.summary, /not reused: Game's place changed since the copy was made/);
-  assert.deepEqual(s.feature.warm().map((w) => w.target), ['agent:copy2']);
-  assert.equal(s.feature.summary().running, 1);
-
-  // A hub Studio that could not be saved: the place may lag Rojo, so no reuse.
-  current = { sha256: 'bbb', unsure: 'win:main could not be saved first (Failed)' };
-  const fourth = (await s.run({ project: 'Game' })).value;
-  assert.equal(fourth.copies[0].target_studio_id, 'agent:copy3');
-  assert.ok(s.activity.list().some((e) => e.action === 'close' && /the place may lag Rojo: win:main could not be saved first/.test(e.summary)));
-  await s.feature.stop();
-});
-
-test('playtests.scripted.keepWarmMinutes is read on each run: 1 min keeps the copy 60 s; 0 closes it right away (the user, 2026-12-08)', async () => {
-  const { projects } = oneProject(tmp());
-  const s = setup({ projects, place: () => ({ sha256: 'aaa' }), values: { global: { 'playtests.scripted.keepWarmMinutes': 1 } } });
-  const first = (await s.run({ project: 'Game' })).value;
-  assert.deepEqual(first.kept_warm, ['agent:copy1']);
-  const kept = s.activity.list().find((e) => e.kind === 'decision' && e.rule === 'playtests.scripted.keepWarmMinutes' && e.action === 'other');
-  assert.match(kept.summary, /up to 60 s/);
-  assert.equal(kept.value, 1);
-  // Turned off between runs: the next run reuses nothing and closes its copy at once.
-  s.rules.useValues({ global: { 'playtests.scripted.keepWarmMinutes': 0 } });
-  await s.feature.makeRoom('agent');
-  const second = (await s.run({ project: 'Game' })).value;
-  assert.equal(second.ok, true);
-  assert.equal(second.kept_warm, undefined);
-  assert.equal(second.copies[0].warm, undefined);
-  assert.deepEqual(s.feature.warm(), []);
-  assert.ok(s.closed.includes(second.copies[0].target_studio_id), 'closed after the run');
-  assert.ok(s.activity.list().some((e) => e.action === 'close' && e.studio === second.copies[0].target_studio_id && /warm copies are off/.test(e.summary)), 'it says why');
-  await s.feature.stop();
-});
-
-test('warm copies give way: to anyone waiting in line, to an update, after the most runs, on another device, or when the warm copy stopped answering', async () => {
-  const { projects } = oneProject(tmp());
-  const s = setup({ projects, place: () => ({ sha256: 'aaa' }) });
-  await s.run({ project: 'Game' });
-  assert.equal(s.feature.warm().length, 1);
-  // Someone waits for room on the Mac (open_test_copy or a run): the oldest warm copy there closes and frees its slot.
-  await s.feature.makeRoom('agent');
-  assert.deepEqual(s.closed, ['agent:copy1']);
-  assert.equal(s.feature.summary().running, 0);
-  assert.ok(s.activity.list().some((e) => e.action === 'close' && /waiting in line, so the warm copy gives up its place/.test(e.summary)));
-
-  // An update starting closes warm copies, so it waits for nothing they hold.
-  await s.run({ project: 'Game' });
-  let pending = true;
-  s.feature.setHooks({ updatePending: () => pending });
-  s.feature.updateHeld();
-  await until(() => s.closed.includes('agent:copy2') && s.feature.summary().running === 0);
-  assert.equal(s.feature.summary().running, 0);
-  // While an update waits, a run's copy is not kept.
-  const during = (await s.run({ project: 'Game' })).value;
-  assert.equal(during.kept_warm, undefined);
-  assert.ok(s.closed.includes('agent:copy3'));
-  pending = false;
-
-  // Another emulated device: the warm copy is not that run's (it stays for its own setup).
-  await s.run({ project: 'Game' });
-  const phone = (await s.run({ project: 'Game', suites: ['Round'], device: 'iPhone 14' })).value;
-  assert.notEqual(phone.copies[0].target_studio_id, 'agent:copy4');
-  assert.deepEqual(s.feature.warm().map((w) => w.target).sort(), ['agent:copy4', 'agent:copy5']);
-
-  // A warm copy that no longer answers is closed and a fresh copy takes its slot.
-  const t = setup({ projects, place: () => ({ sha256: 'aaa' }), studio: (kind, target) => (kind === 'inject' && target === 'agent:copy1' && t.dead ? 'Studio is not connected' : undefined) });
-  await t.run({ project: 'Game' });
-  t.dead = true;
-  const fresh = (await t.run({ project: 'Game' })).value;
-  assert.equal(fresh.ok, true, JSON.stringify(fresh));
-  assert.equal(fresh.copies[0].target_studio_id, 'agent:copy2');
-  assert.ok(t.activity.list().some((e) => e.action === 'close' && e.studio === 'agent:copy1' && /writing the tests into the warm copy failed/.test(e.summary)));
-  assert.equal(t.feature.summary().running, 1, 'one slot all along');
-
-  // At most PLAYTESTS_SCRIPTED_WARM_MAX_RUNS runs per warm copy.
-  const u = setup({ projects, place: () => ({ sha256: 'aaa' }) });
-  for (let i = 0; i < PLAYTESTS_SCRIPTED_WARM_MAX_RUNS; i++) await u.run({ project: 'Game', suites: [] });
-  assert.deepEqual(u.closed, ['agent:copy1'], `closed after ${PLAYTESTS_SCRIPTED_WARM_MAX_RUNS} runs`);
-  assert.ok(u.activity.list().some((e) => e.action === 'close' && new RegExp(`it served ${PLAYTESTS_SCRIPTED_WARM_MAX_RUNS} runs, the most`).test(e.summary)));
-  for (const f of [s, t, u]) await f.feature.stop();
-});
-
-test('a run waiting in line for a slot closes a warm copy of another game to get one', async () => {
-  const one = oneProject(tmp());
-  const other = { id: 'p2', name: 'Other', projectPath: makeRepo(tmp()).projectPath };
-  const projects = { find: (q) => (q === 'Other' || q === 'p2' ? { project: other } : one.projects.find(q)), list: () => [{ id: 'p1' }, { id: 'p2' }] };
-  const s = setup({ projects, place: () => ({ sha256: 'aaa' }) });
-  for (let i = 0; i < MAX_COPIES; i++) await s.run({ project: 'Game', copies: 1 }, { intent: `warm ${i}` });
-  // Sequential runs reuse one warm copy; fill every slot with warm copies of Game at once instead.
-  const all = await Promise.all([0, 1, 2].map(() => s.run({ project: 'Game', copies: 1 })));
-  for (const r of all) assert.equal(r.value.ok, true);
-  assert.equal(s.feature.warm().length, MAX_COPIES);
-  assert.equal(s.feature.summary().running, MAX_COPIES);
-  const r = await s.run({ project: 'Other' });
-  assert.equal(r.value.ok, true);
-  assert.equal(s.closed.length, 1, 'the oldest warm copy gave up its slot');
-  assert.equal(s.feature.summary().running, MAX_COPIES);
-  await s.feature.stop();
-});
-
-test('with a line, a finished copy goes straight to the next run of the same game, slot and all; a run of another game is passed over at most PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED times', async () => {
-  assert.equal(PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED, 2, 'the steps below pass Other over twice');
-  const one = oneProject(tmp());
-  const other = { id: 'p2', name: 'Other', projectPath: makeRepo(tmp()).projectPath };
-  const projects = { find: (q) => (q === 'Other' || q === 'p2' ? { project: other } : one.projects.find(q)), list: () => [{ id: 'p1' }, { id: 'p2' }] };
-  const gates = new Map(); // target -> lets its Play turn through
-  let free = false;
-  const s = setup({
-    projects, place: () => ({ sha256: 'aaa' }),
-    turn: async (args) => { if (!free) await new Promise((r) => gates.set(args.target_studio_id, r)); return text({ ok: true, status: 'granted', ticket: 'pt_1' }); },
-  });
-  const start = async (project, intent) => JSON.parse(textOf(await s.feature.tools[0].handler({ project, suites: ['Round'], unit: false }, { intent })));
-  const opened = () => s.calls.filter((c) => c.tool === 'open_test_copy').length;
-  const g = [];
-  for (let i = 0; i < MAX_COPIES; i++) g.push(await start('Game', `G${i}`));
-  await until(() => gates.size === 3);
-  const o = await start('Other', 'O');
-  g.push(await start('Game', 'G3'));
-  assert.equal(o.queue.position, 1);
-  assert.equal(g[3].queue.position, 2);
-
-  // G0 is done with copy1: G3, the first run of Game in line, gets it; Other, ahead of it, is passed over once.
-  gates.get('agent:copy1')(); gates.delete('agent:copy1');
-  await until(() => gates.has('agent:copy1'));
-  assert.deepEqual(s.closed, [], 'no close and reopen');
-  assert.equal(opened(), 3, 'no copy opened');
-  assert.equal(s.feature.summary().running, 3, 'the slot went with the copy');
-  const handed = s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_WARM_HANDOFF');
-  assert.equal(handed.length, 1);
-  assert.match(handed[0].summary, /^Handed agent:copy1 straight to run_playtest .*Game.*\(1 run of other games ahead of it wait on\)/);
-  assert.equal(s.calls.filter((c) => c.tool === 'placeState').length, 1, 'the taker still checks the place is unchanged');
-
-  // Once more: G4 takes copy2, and Other has been passed over twice.
-  g.push(await start('Game', 'G4'));
-  gates.get('agent:copy2')(); gates.delete('agent:copy2');
-  await until(() => gates.has('agent:copy2'));
-  assert.equal(opened(), 3);
-  // A third time it may not: copy3 closes and its slot goes to Other, at the front.
-  g.push(await start('Game', 'G5'));
-  gates.get('agent:copy3')(); gates.delete('agent:copy3');
-  await until(() => opened() === 4);
-  assert.deepEqual(s.closed, ['agent:copy3']);
-  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy')[3].args.purpose, 'O');
-  assert.ok(s.activity.list().some((e) => e.action === 'close' && e.studio === 'agent:copy3' && /someone is waiting in line for a copy/.test(e.summary)));
-
-  free = true;
-  for (const go of gates.values()) go();
-  await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
-  const answer = async (run) => JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', result_of: run.run }, {})));
-  const g0 = await answer(g[0]);
-  assert.deepEqual(g0.handed_on, ['agent:copy1']);
-  const g3 = await answer(g[3]);
-  assert.equal(g3.ok, true, JSON.stringify(g3));
-  assert.deepEqual(g3.copies.map((c) => [c.target_studio_id, c.warm]), [['agent:copy1', 'reused']]);
-  assert.equal((await answer(g[4])).copies[0].target_studio_id, 'agent:copy2');
-  for (const r of g) assert.equal((await answer(r)).ok, true);
-  await s.feature.stop();
-});
-
-test('PLAYTESTS_SCRIPTED_WARM_HANDOFF goes only to the same game on the same device, never while an update waits', async () => {
-  const { projects } = oneProject(tmp());
-  const gates = new Map();
-  let free = false;
-  let pending = false;
-  const s = setup({
-    projects, place: () => ({ sha256: 'aaa' }),
-    turn: async (args) => { if (!free) await new Promise((r) => gates.set(args.target_studio_id, r)); return text({ ok: true, status: 'granted', ticket: 'pt_1' }); },
-  });
-  s.feature.setHooks({ updatePending: () => pending });
-  const start = async (args, intent) => JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', suites: ['Round'], unit: false, ...args }, { intent })));
-  for (let i = 0; i < MAX_COPIES; i++) await start({}, `G${i}`);
-  await until(() => gates.size === 3);
-  await start({ device: 'iPhone 14' }, 'phone');
-  gates.get('agent:copy1')(); gates.delete('agent:copy1');
-  await until(() => s.closed.includes('agent:copy1'));
-  assert.equal(s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_WARM_HANDOFF').length, 0, 'another device: closed, not handed on');
-  await until(() => gates.has('agent:copy4'));
-
-  // A run waits, an update is waiting too (one that has its copy goes on): the copy closes.
-  await start({}, 'G4');
-  pending = true;
-  gates.get('agent:copy2')(); gates.delete('agent:copy2');
-  await until(() => s.closed.includes('agent:copy2'));
-  assert.equal(s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_WARM_HANDOFF').length, 0);
-  pending = false;
-  free = true;
-  for (const go of gates.values()) go();
-  await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
-  await s.feature.stop();
-});
-
 test('copies: n spreads suites only over slots free now; while anyone waits in line a game\'s suites share one copy, with a longer suite limit (PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS)', async () => {
   const { projects } = oneProject(tmp(), { serverSuites: ['A', 'B', 'C'], clientSuites: ['D'] });
   const gates = new Map();
@@ -1414,6 +1172,7 @@ test('the next scripted copy opens once the previous one is launched, not connec
     projects,
     open: async (_args, _n, callCtx) => {
       callCtx.room.onClaimed();
+      await callCtx.room.beforeLaunch();
       callCtx.room.onLaunched();
       await new Promise((r) => connect.push(r)); // the copy connects about a minute later
       return undefined;
@@ -1429,13 +1188,13 @@ test('the next scripted copy opens once the previous one is launched, not connec
   assert.equal(value.ok, true, JSON.stringify(value));
   assert.equal(value.copies.length, 3);
 
-  // A copies feature that never says it launched: the chain waits for each open, as before.
+  // A copies feature that never says it launched: the launch turn is held until that open ends.
   const held = [];
-  const t = setup({ projects, open: async () => { await new Promise((r) => held.push(r)); return undefined; } });
+  const t = setup({ projects, open: async (_args, _n, callCtx) => { await callCtx.room.beforeLaunch(); await new Promise((r) => held.push(r)); return undefined; } });
   const slow = t.run({ project: 'Game', copies: 3, unit: false });
   await until(() => held.length === 1);
   await new Promise((r) => setTimeout(r, 20));
-  assert.equal(held.length, 1, 'the second waits for the first to open');
+  assert.equal(held.length, 1, 'the second launch waits for the first open to end');
   const opens = () => t.calls.filter((c) => c.tool === 'open_test_copy').length;
   while (opens() < 3 || held.length) {
     if (held.length) held.shift()();
@@ -2122,7 +1881,6 @@ test('run_playtest cancel: a running run has Play stopped and its copy closed on
   const decision = s.activity.list().find((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY' && e.action === 'close');
   assert.match(decision.summary, /cancelled by the session that started it: Play stops and agent:copy1 closes$/);
   assert.equal(s.feature.summary().running, 0, 'its slot is free');
-  assert.equal(s.feature.warm().length, 0, 'never kept warm');
 });
 
 // ------------------------------------------------------------ several playtest machines
@@ -2267,31 +2025,11 @@ test('several machines: with no machine of 3 slots, a two-player test takes ever
   assert.equal(s.feature.summary().running, 0);
 });
 
-test('several machines: a warm copy is reused only on its own machine, never once that machine stops taking playtests', async () => {
-  const { projects } = oneProject(tmp());
-  let here = ['agent', 'home'];
-  const s = setup({ projects, machines: () => here, place: () => ({ sha256: 'aaa' }) });
-  const first = (await s.run({ project: 'Game' })).value;
-  assert.deepEqual(first.kept_warm, ['agent:copy1']);
-  assert.deepEqual(s.feature.warm().map((w) => [w.target, w.machine]), [['agent:copy1', 'agent']]);
-  const second = (await s.run({ project: 'Game' })).value;
-  assert.equal(second.copies[0].warm, 'reused');
-  assert.deepEqual(s.feature.summary().machines.map((m) => [m.machine, m.running]), [['agent', 1], ['home', 0]], 'the warm copy keeps its slot on agent');
-  // agent drops (or Playtests here goes off there): its warm copy is not reused; the next run gets a fresh copy on home.
-  here = ['home'];
-  const third = (await s.run({ project: 'Game' })).value;
-  assert.equal(third.ok, true);
-  assert.equal(third.copies[0].warm, undefined);
-  assert.equal(third.copies[0].target_studio_id, 'home:copy2');
-  assert.equal(opens(s)[1].args.machine, 'home');
-  await s.feature.stop();
-});
-
-test('several machines: a machine that leaves mid-run keeps no warm copy and takes no one from the line; the runs waiting go to the machines left', async () => {
+test('several machines: a machine that leaves mid-run takes no one from the line; the runs waiting go to the machines left, each in a fresh copy', async () => {
   const { projects } = oneProject(tmp());
   const g = gated();
   let here = ['agent', 'home'];
-  const s = setup({ projects, machines: () => here, values: perMachine({ agent: 1, home: 1 }), place: () => ({ sha256: 'aaa' }), studio: g.studio });
+  const s = setup({ projects, machines: () => here, values: perMachine({ agent: 1, home: 1 }), studio: g.studio });
   const a = await startRun(s, { suites: ['Round'] }, 'a');
   const b = await startRun(s, { suites: ['Round'] }, 'b');
   await until(() => s.calls.filter((c) => c.tool === 'poll').length === 2);
@@ -2300,16 +2038,18 @@ test('several machines: a machine that leaves mid-run keeps no warm copy and tak
   here = ['agent'];
   g.release('home:copy2');
   await until(() => s.closed.includes('home:copy2'));
-  const closing = s.activity.list().find((e) => e.action === 'close' && e.studio === 'home:copy2');
-  assert.match(closing.summary, /not kept warm: 'home' no longer takes playtests/);
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(opens(s).length, 2, "the run waiting did not go to home's freed slot");
-  // agent's copy goes on to the run waiting (same game): no close and reopen.
+  // agent's copy closes; the run waiting gets a fresh copy there (no copy is ever handed on).
   g.release('agent:copy1');
+  await until(() => opens(s).length === 3);
+  g.release('agent:copy3');
   await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
+  await s.feature.idle();
   for (const run of [a, b, c]) assert.equal((await answerOf(s, run)).ok, true);
-  assert.equal((await answerOf(s, c)).copies[0].target_studio_id, 'agent:copy1');
-  assert.equal(opens(s).length, 2);
+  assert.equal((await answerOf(s, c)).copies[0].target_studio_id, 'agent:copy3');
+  assert.equal(opens(s).length, 3);
+  assert.deepEqual(s.closed.sort(), ['agent:copy1', 'agent:copy3', 'home:copy2']);
   await s.feature.stop();
 });
 
@@ -2848,17 +2588,14 @@ test('overrides: the Luau wraps the module once and leaves nothing unfilled', ()
   assert.match(code, /does not resolve/);
 });
 
-test('overrides: set in the copy before the harness, echoed (key, old, new) in the answer, the run record and a Decision; the copy is never kept warm', async () => {
+test('overrides: set in the copy before the harness, echoed (key, old, new) in the answer, the run record and a Decision', async () => {
   const { projects } = oneProject(tmp());
-  const s = setup({ projects, place: () => ({ sha256: 'aaa' }) });
-  // A plain run first leaves a warm copy: the overrides run must not take it.
-  assert.deepEqual((await s.run({ project: 'Game', suites: [] })).value.kept_warm, ['agent:copy1']);
+  const s = setup({ projects });
+  assert.equal((await s.run({ project: 'Game', suites: [] })).value.ok, true);
   const { value } = await s.run({ project: 'Game', overrides: { 'Body.Machine': true, Speed: 12 }, overrides_module: 'ReplicatedStorage.Common.Shared.Settings' });
   assert.equal(value.ok, true, JSON.stringify(value));
   assert.deepEqual(value.overrides, [{ key: 'Body.Machine', old: false, new: true }, { key: 'Speed', old: false, new: 12 }]);
-  assert.equal(value.copies[0].target_studio_id, 'agent:copy2', 'a fresh copy, not the warm one');
-  assert.equal(value.copies[0].warm, undefined);
-  assert.equal(value.kept_warm, undefined);
+  assert.equal(value.copies[0].target_studio_id, 'agent:copy2', 'a fresh copy');
   assert.ok(s.closed.includes('agent:copy2'), 'closed after the run');
   const mine = s.calls.filter((c) => c.target === 'agent:copy2').map((c) => c.tool);
   assert.deepEqual(mine.slice(0, 3), ['overrides', 'inject', 'units'], 'before the harness and Units');
@@ -2866,13 +2603,8 @@ test('overrides: set in the copy before the harness, echoed (key, old, new) in t
   assert.match(s.calls.find((c) => c.tool === 'overrides').args.code, /local path = \{"ReplicatedStorage", "Common", "Shared", "Settings"\}/);
   const d = s.activity.list().find((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY');
   assert.match(d.summary, /ReplicatedStorage\.Common\.Shared\.Settings set in agent:copy2 for this run only: Body\.Machine false -> true, Speed false -> 12$/);
-  assert.ok(s.activity.list().some((e) => e.kind === 'decision' && /not kept warm: its settings carry the overrides/.test(e.summary)));
   const record = s.feature.runs.list()[0];
   assert.deepEqual(record.overrides, value.overrides);
-  // The next plain run still has the first warm copy, never the overridden one.
-  const next = (await s.run({ project: 'Game', suites: [] })).value;
-  assert.equal(next.copies[0].target_studio_id, 'agent:copy1');
-  assert.equal(next.copies[0].warm, 'reused');
 });
 
 test('overrides: a key that does not resolve fails the run before Units and Play; a bad request answers before any copy opens', async () => {
@@ -3053,7 +2785,7 @@ test('network: solo Play and a multi-client test play under the delay; the machi
   /** @type {[string, number][]} */
   const seen = [];
   const s = setup({
-    projects, place: () => ({ sha256: 'aaa' }), hostFor: net.hostFor, quietWindow: net.quietWindow,
+    projects, hostFor: net.hostFor, quietWindow: net.quietWindow,
     studio: (kind, target, code) => {
       // Studio writes the setting to the machine's file the moment a Studio sets it.
       if (kind === 'lag') net.machine.value = Number(/IncomingReplicationLag = ([0-9.]+)/.exec(code)[1]);
@@ -3065,8 +2797,10 @@ test('network: solo Play and a multi-client test play under the delay; the machi
   assert.equal(value.ok, true, JSON.stringify(value));
   assert.deepEqual(value.network, { incomingReplicationLag: 0.25 });
   const [solo, multi] = value.copies;
-  assert.deepEqual(solo.network, { incomingReplicationLag: 0.25, machine: 'agent', machine_value: 0, check: { copy: 0, file: 0, repaired: false } });
-  assert.deepEqual(multi.network, { incomingReplicationLag: 0.25, machine: 'agent', machine_value: 0, check: { copy: null, file: 0, repaired: false } });
+  // The restore runs after the answer (E1): its check is an Activity line, not part of the answer.
+  assert.deepEqual(solo.network, { incomingReplicationLag: 0.25, machine: 'agent', machine_value: 0 });
+  assert.deepEqual(multi.network, { incomingReplicationLag: 0.25, machine: 'agent', machine_value: 0 });
+  assert.equal(s.activity.list().filter((e) => /network settings restored after the run/.test(e.message ?? '')).length, 2);
   assert.equal(net.machine.value, 0, 'the machine\'s Studio settings are back to their value');
   // Solo: the copy takes the delay before the harness and gets its own value back after the run.
   const soloLag = s.calls.filter((c) => c.tool === 'lag' && c.target === solo.target_studio_id);
@@ -3078,8 +2812,6 @@ test('network: solo Play and a multi-client test play under the delay; the machi
   assert.deepEqual(seen.find(([k]) => k === `multiPoll ${multi.target_studio_id}`), [`multiPoll ${multi.target_studio_id}`, 0]);
   assert.equal(s.calls.filter((c) => c.tool === 'lag' && c.target === multi.target_studio_id).length, 0, 'the multi copy itself never plays');
   assert.ok(net.machine.windows >= 3, 'each change inside the launcher\'s quiet window');
-  assert.equal(value.kept_warm, undefined, 'never kept warm');
-  assert.ok(s.activity.list().some((e) => e.kind === 'decision' && /not kept warm: it played with network delay/.test(e.summary)));
   assert.deepEqual(s.feature.runs.list()[0].network, { incomingReplicationLag: 0.25 });
   assert.ok(s.activity.list().some((e) => /started.*with 0\.25 s of incoming replication lag/.test(e.message ?? '')));
 });
@@ -3116,7 +2848,7 @@ test('network: the machine\'s file written mid-run (the copy\'s Studio saving it
   });
   const { value } = await s.run({ project: 'Game', network: { incomingReplicationLag: 0.25 } });
   assert.equal(value.ok, true, JSON.stringify(value));
-  assert.deepEqual(value.copies[0].network.check, { copy: 0, file: 0, repaired: true, held: 0.25 });
+  assert.ok(s.activity.list().some((e) => /network settings restored after the run \(\{"copy":0,"file":0,"repaired":true,"held":0\.25\}\)/.test(e.message ?? '')));
   assert.deepEqual(atClose, [0], 'back before the copy closed');
   assert.equal(net.machine.value, 0);
   assert.ok(s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE' && /held IncomingReplicationLag 0\.25 s after the run; put back to 0 s/.test(e.summary)));
@@ -3143,7 +2875,8 @@ test("network: Studio writing the delay to the machine's file again just after i
   const { value } = await s.run({ project: 'Game', network: { incomingReplicationLag: 0.2 } });
   assert.equal(value.ok, true, JSON.stringify(value));
   assert.equal(value.error, undefined);
-  assert.deepEqual(value.copies[0].network, { incomingReplicationLag: 0.2, machine: 'agent', machine_value: 0, check: { copy: 0, file: 0, repaired: true, held: 0.2 } });
+  assert.deepEqual(value.copies[0].network, { incomingReplicationLag: 0.2, machine: 'agent', machine_value: 0, });
+  assert.ok(s.activity.list().some((e) => /network settings restored after the run \(\{"copy":0,"file":0,"repaired":true,"held":0\.2\}\)/.test(e.message ?? '')));
   assert.deepEqual(atClose, [0], 'back before the copy closed');
   assert.equal(copyLag, 0, 'the copy itself is back to 0');
   assert.ok(s.activity.list().some((e) => /still holds IncomingReplicationLag 0\.2, not 0 \(Studio wrote it again after it was put back\)/.test(e.message ?? '')));
@@ -3165,7 +2898,7 @@ test('network: a copy that cannot take the delay still gets its own value back a
   const { value } = await s.run({ project: 'Game', network: { incomingReplicationLag: 0.2 } });
   assert.equal(value.ok, false);
   assert.match(value.error, /could not set IncomingReplicationLag/);
-  assert.deepEqual(value.copies[0].network.check, { copy: 0, file: 0, repaired: false });
+  assert.ok(s.activity.list().some((e) => /network settings restored after the run \(\{"copy":0,"file":0,"repaired":false\}\)/.test(e.message ?? '')));
   assert.deepEqual(s.calls.filter((c) => c.tool === 'lag').map((c) => /= ([0-9.]+)/.exec(c.args.code)[1]), ['0.2', '0'], 'the copy set back to 0');
   assert.equal(net.machine.value, 0);
 });

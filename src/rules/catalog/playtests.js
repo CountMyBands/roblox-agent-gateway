@@ -84,11 +84,4 @@ export default [
     learnedFrom: { date: '2026-12-09', ref: 'the user via Daily Usage: a blocking wait over MCP, default about 5 min, because messages to the agent queue until the call returns' },
     appliesTo: ['run_playtest'], v2: 'new in v3',
   }),
-  defineRule({
-    id: 'playtests.scripted.keepWarmMinutes', title: 'Keep a finished run’s copy open', group,
-    type: t.duration('min', { min: 0, max: 60 }), default: 5, level: 'advanced',
-    why: "After a run, its copy stays open this long for the next run of the same game, which then skips opening and loading a copy. It holds a slot of its machine's Test copies at once meanwhile, and closes at once when another run or copy is waiting. 0 closes it right away.",
-    learnedFrom: { date: '2026-12-08', ref: 'Daily Usage 2026-12-06 (75% of run time went to opening and closing copies); was the constant PLAYTESTS_SCRIPTED_KEEP_WARM_MS; the user 2026-12-08: a setting' },
-    appliesTo: ['run_playtest'], v2: 'lib/scripted-playtests.js kept warm copies until 9effae8 (2026-12-03)',
-  }),
 ];
