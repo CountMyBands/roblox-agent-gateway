@@ -15,7 +15,7 @@ import { createShell, thisPc, lifecycleFlag, refusedForProtocol, pairingHubUrl, 
 import { releaseRequestsFolder } from '../src/machines/releaseBuild.js';
 import { doorwayPorts } from '../app/doorwayControl.js';
 import { DATA_FOLDER_NAME, DATA_MACHINES_FILE } from '../src/constants/data.js';
-import { APP_ID, APP_MAIN_STALL_CHECK_MS, APP_MAIN_STALL_LOG_MS } from '../src/constants/app.js';
+import { APP_ID, APP_MAIN_STALL_CHECK_MS, APP_MAIN_STALL_LOG_MS, APP_RUN_RECORD_ALIVE_MS, APP_RUN_RECORD_FILE } from '../src/constants/app.js';
 import { createStallWatch } from '../app/stallWatch.js';
 import { APP_DESKTOP_LOG_FILE, APP_DESKTOP_LOG_KEEP, APP_DESKTOP_LOG_MAX_MB, APP_ERRORS_TO_ACTIVITY_PER_MINUTE, APP_REOPEN_WINDOW_FILE, APP_REOPEN_WINDOW_WITHIN_MS, APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE } from '../src/constants/app.js';
 import { NETWORK_GATEWAY_DRAIN_MS } from '../src/constants/network.js';
@@ -362,6 +362,55 @@ test('an update stopping the app with its window open opens the window again in 
   await shell3.start();
   await tick();
   assert.equal(old.windows.length, 0);
+});
+
+test('APP_RUN_RECORD: a run killed from outside is named at the next start (desktop.log and Activity); a stop says who asked; an exit keeps its code', async () => {
+  const e = fakeElectron();
+  /** A start in the same data folder as `e`. @param {EventEmitter|null} [proc] */
+  const startIn = async (proc = null) => {
+    const gw = fakeGateway();
+    const timers = fakeTimers();
+    const shell = createShell({ electron: e.electron, deps: hubDeps({ gw, doorway: fakeDoorway() }).deps, argv: asHub(['--hidden']), platform: 'win32', assetsDir: '/assets', version: '3.0.0-test', env: {}, timers, proc });
+    assert.equal(shell.prepare(), true);
+    await shell.start();
+    await tick();
+    return { gw, timers, shell };
+  };
+  const record = () => JSON.parse(fs.readFileSync(path.join(e.dataDir, APP_RUN_RECORD_FILE), 'utf8'));
+  const appErrors = (gw) => gw.activity.entries.filter((x) => x.type === 'app-error').map((x) => x.message);
+
+  const first = await startIn();
+  assert.equal(record().pid, process.pid);
+  assert.equal(record().mode, 'hub');
+  assert.ok(!record().stopped);
+  assert.doesNotMatch(logOf(e), /ended without stopping/, 'a first start has nothing to say');
+  const alive = first.timers.intervals.find((t) => t.ms === APP_RUN_RECORD_ALIVE_MS);
+  assert.ok(alive, 'the sign of life runs every APP_RUN_RECORD_ALIVE_MS');
+  const startedAt = record().startedAt;
+  alive.fn();
+  assert.equal(record().startedAt, startedAt);
+  assert.equal(typeof record().memory.rssMb, 'number', 'the memory goes with each sign of life');
+
+  // The first app is killed (nothing runs in it again): the next start says so, here and in Activity.
+  const second = await startIn();
+  assert.match(logOf(e), new RegExp(`The app before this one \\(pid ${process.pid}, 3\\.0\\.0-test, started ${startedAt.replace(/\./g, '\\.')}\\) ended without stopping\\. Its last sign of life was at `));
+  assert.match(logOf(e), /something outside it ended the process/);
+  assert.ok(appErrors(second.gw).some((m) => /ended without stopping/.test(m)), appErrors(second.gw).join(' | '));
+
+  // A stop npm run update asks for: who asked is in desktop.log and the record, and the next start says nothing.
+  await second.shell.quit('stop', { by: 'a second start of the app (--stop)' });
+  assert.match(logOf(e), /stop requested by a second start of the app \(--stop\)/);
+  assert.deepEqual({ how: record().stopped.how, by: record().stopped.by }, { how: 'stop', by: 'a second start of the app (--stop)' });
+  const proc = new EventEmitter();
+  const third = await startIn(proc);
+  assert.deepEqual(appErrors(third.gw).filter((m) => /app before this one/.test(m)), [], 'a stopped run is not reported');
+
+  // The process exits by itself (no quitApp): its code is kept, and the next start names it.
+  proc.emit('exit', 3);
+  assert.equal(record().exited.code, 3);
+  assert.match(logOf(e), /the app's process is exiting \(code 3\)/);
+  const fourth = await startIn();
+  assert.ok(appErrors(fourth.gw).some((m) => /exited by itself with code 3/.test(m)), appErrors(fourth.gw).join(' | '));
 });
 
 test("the window's console errors and a crashed renderer go to desktop.log, tokens cut out and capped a minute (APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE)", async () => {
