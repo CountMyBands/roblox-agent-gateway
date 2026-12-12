@@ -1796,6 +1796,17 @@ export const PLAYTESTS_SCRIPTED_CANCEL_WHEN_OWNER_GONE = true;
 export const PLAYTESTS_SCRIPTED_CANCEL_TEXT = 'Cancelled by the session that started it (run_playtest cancel).';
 
 /**
+ * What a copy's share of a cancelled run answers, whatever error the cancel itself caused there; {step} is what the share
+ * was doing (its progress line, e.g. "playing suites Intro in edu:…").
+ *
+ * Why: on 2026-12-12 seven EDU runs cancelled by their own sessions just before Play reported "Play did not start: No
+ * Roblox Studio instances are connected" or "The requested `studio_id` is not connected" (the cancel had closed the
+ * copy), and EDU was suspected of breaking Play with its lid closed.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_CANCEL_AT_TEXT = 'Cancelled by the session that started it (run_playtest cancel), while {step}.';
+
+/**
  * Label of a scripted run: its playtest-queue label and its test copies' purpose; {project} is the game's name.
  *
  * Why: Agents behind a run in the queue and the Devices map both see what the copy is for.

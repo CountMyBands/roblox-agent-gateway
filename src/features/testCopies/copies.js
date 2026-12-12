@@ -1245,6 +1245,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
 
   /** Copies whose window left the list while their Studio still runs (TEST_COPIES_KEEP_RUNNING_UNLISTED), said once. @type {Set<string>} */
   const away = new Set();
+  /** Copies closeCopy is ending now: their window leaving the list is that close, which settles them itself. @type {Set<string>} */
+  const closingNow = new Set();
 
   /** @param {string} machine @param {string} file @returns {boolean} it was listed */
   const forget = (machine, file) => {
@@ -1284,6 +1286,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     const id = String(targetStudioId || '');
     const copy = testCopyOf(id);
     if (!copy) return false;
+    // Being closed (close_studio, a run ending or cancelled): closeCopy records it as closed, with its reason.
+    if (closingNow.has(id)) return true;
     const label = `${baseName(copy.file)}${copy.purpose ? ` ("${copy.purpose}")` : ''}`;
     const settle = () => {
       slotEnded(id);
@@ -1297,6 +1301,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     };
     if (!TEST_COPIES_KEEP_RUNNING_UNLISTED) { settle(); return true; }
     void stillRuns(copy).then((runs) => {
+      if (closingNow.has(id)) return;
       if (runs === false) { away.delete(id); return settle(); }
       // Said once per absence: the sweep asks again while the window stays away.
       if (away.has(id)) return;
@@ -1327,6 +1332,21 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     const id = String(targetStudioId || '').trim();
     const copy = testCopyOf(id);
     if (!copy) return { ok: false, error: `'${id}' is not a test copy the gateway opened.` };
+    // Its window leaving the list meanwhile is this close (windowGone leaves it to us).
+    closingNow.add(id);
+    try {
+      return await closeCopyNow(id, copy, why, reason);
+    } finally {
+      closingNow.delete(id);
+    }
+  }
+
+  /**
+   * closeCopy's work, while the copy is marked closingNow.
+   * @param {string} id @param {*} copy @param {string} why @param {Omit<DecisionInit, 'action'|'summary'>} [reason]
+   * @returns {Promise<Record<string, *>>}
+   */
+  async function closeCopyNow(id, copy, why, reason) {
     const observing = guard.blocked('close', { machine: copy.machine, studio: id, summary: `Did not close test copy ${id}: observe mode`, detail: { file: copy.file } });
     if (observing) return { ok: false, target_studio_id: id, closed: false, error: observing.forAgent() };
     const reach = hostFor(copy.machine);

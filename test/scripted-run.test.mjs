@@ -1901,6 +1901,32 @@ test('run_playtest cancel: a running run has Play stopped and its copy closed on
   assert.equal(s.feature.summary().running, 0, 'its slot is free');
 });
 
+test('run_playtest cancel during Play start: the run answers cancelled with the step it was at, never the not-connected error the closed copy gave (PLAYTESTS_SCRIPTED_CANCEL_AT_TEXT, EDU 2026-12-12)', async () => {
+  const { projects } = oneProject(tmp(), { serverSuites: ['Round'], clientSuites: [] });
+  /** @type {() => void} */
+  let release = () => {};
+  let starting = false;
+  // Play start hangs until the cancel lands, then answers as StudioMCP did once the cancel had closed the copy.
+  const s = setup({
+    projects,
+    startPlay: () => { starting = true; return new Promise((r) => { release = () => r(text('No Roblox Studio instances are connected. Ask the user to confirm that Studio is running.', true)); }); },
+  });
+  const call = async (args, callCtx) => { const r = await s.feature.tools[0].handler(args, callCtx); return { isError: r.isError, value: JSON.parse(textOf(r)) }; };
+  const started = (await call({ project: 'Game', suites: ['Round'] }, { intent: 'one suite', session: 'owner' })).value;
+  await until(() => starting);
+  const out = await call({ project: 'Game', cancel: started.run }, { session: 'owner' });
+  assert.equal(out.value.cancelled, 'running');
+  release();
+
+  await until(() => s.feature.runs.list()[0].state !== 'running');
+  const answer = await call({ project: 'Game', result_of: started.run }, { session: 'owner' });
+  assert.equal(answer.value.cancelled, true);
+  const said = JSON.stringify(answer.value);
+  assert.doesNotMatch(said, /No Roblox Studio instances are connected|Play did not start/);
+  const record = s.feature.runs.list()[0];
+  assert.equal(record.games[0].error, 'Cancelled by the session that started it (run_playtest cancel), while playing suites Round in agent:copy1.');
+});
+
 // ------------------------------------------------------------ several playtest machines
 // Alex 2026-12-07: "im gonna use the home pc for playtests too i got another windows laptop coming. make sure theres no
 // bugs with assigning playtests across multiple machines". Each machine with Playtests here on has its own scripted

@@ -31,7 +31,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fill, textOf, errorText } from '../../core/text.js';
 import {
-  PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY, PLAYTESTS_SCRIPTED_CANCEL_TEXT,
+  PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY, PLAYTESTS_SCRIPTED_CANCEL_TEXT, PLAYTESTS_SCRIPTED_CANCEL_AT_TEXT,
   PLAYTESTS_SCRIPTED_ALL_MEANS_ONE_PER_REPO, PLAYTESTS_SCRIPTED_BOOT_PROBLEMS_SHOWN, PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_CLOSE_FAILURE_CHARS, PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS, PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS,
   PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_DEFAULT_COPIES, PLAYTESTS_SCRIPTED_DESCRIPTION_HINT, PLAYTESTS_SCRIPTED_ERRORS_FROM_BEFORE_PLAY_SECONDS,
   PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS, PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_LOGS_TIMEOUT_MS,
@@ -1731,7 +1731,9 @@ export function createFeature(ctx) {
       out.timing = timing;
       return out;
     } catch (e) {
-      out.error = errorText(e);
+      // A share of a cancelled run says so, at the step it was at, whatever the cancel broke there (a closed copy's
+      // "not connected" is the cancel's doing, not the machine's): PLAYTESTS_SCRIPTED_CANCEL_AT_TEXT.
+      out.error = cancelledWhy(callCtx) ? fill(PLAYTESTS_SCRIPTED_CANCEL_AT_TEXT, { step: group.doing || group.phase }) : errorText(e);
       out.timing = timing;
       if (!testsBegan && !cancelledWhy(callCtx) && MACHINE_FAULT.test(out.error)) out.machineFault = (target ? machineOf(target) : slot.machine) || '?';
       if (playCrashed && !cancelledWhy(callCtx)) out.playCrash = (target ? machineOf(target) : slot.machine) || '?';

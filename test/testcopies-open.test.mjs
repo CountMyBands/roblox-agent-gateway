@@ -840,6 +840,44 @@ test('TEST_COPIES_KEEP_RUNNING_UNLISTED (EDU 2026-12-11): a copy whose window le
   assert.equal(s.launch.launcher.openedAs(id).outcome, 'closed');
 });
 
+test('a copy whose window leaves the list while the gateway is closing it is recorded as closed with its reason, never "test copy window gone" (EDU 2026-12-12: cancelled runs\' copies)', async () => {
+  const s = await setup(CAP(1));
+  const a = await s.open({ project: 'harbor' });
+  const id = a.opened.target_studio_id;
+  const settle = async () => { for (let i = 0; i < 5; i += 1) await new Promise((r) => setImmediate(r)); };
+  const host = s.hosts.get('agent');
+  const stop = host.stopStudio.bind(host);
+  /** @type {() => void} */
+  let finish = () => {};
+  const finished = new Promise((r) => { finish = () => r(undefined); });
+  let gone = false;
+  // Studio ends, and its window leaves the list, before the close call has answered.
+  host.stopStudio = async (pid, o) => {
+    const proc = host.processes.get(pid);
+    host.processes.delete(pid);
+    s.tc.copies.windowGone(id);
+    await settle();
+    gone = true;
+    await finished;
+    if (proc) host.processes.set(pid, proc);
+    return stop(pid, o);
+  };
+  const closing = s.tc.copies.closeCopy(id, 'its run was cancelled by the session that started it');
+  for (let i = 0; i < 50 && !gone; i += 1) await settle();
+  assert.equal(gone, true, 'the window went away mid-close');
+  assert.notEqual(s.launch.launcher.openedAs(id).outcome, 'closed', 'the window going away is the close, still under way');
+  finish();
+  const out = await closing;
+  assert.equal(out.ok, true, JSON.stringify(out));
+  assert.equal(s.launch.launcher.openedAs(id).outcome, 'closed');
+  await s.launch.launcher.flush();
+  const kept = JSON.parse(fs.readFileSync(path.join(s.dataDir, 'launches.json'), 'utf8'));
+  const record = (Array.isArray(kept) ? kept : kept.records ?? kept.launches ?? Object.values(kept).flat()).find((r) => r?.targetStudioId === id);
+  assert.equal(record.message, 'test copy closed: its run was cancelled by the session that started it');
+  assert.ok(!s.activity.list().some((e) => e.kind === 'event' && /left the Studio list \(crashed or closed by hand\)/.test(e.message ?? '')), 'not logged as crashed or closed by hand');
+  assert.deepEqual(s.tc.copies.list(), []);
+});
+
 test('TEST_COPIES_KEEP_RUNNING_UNLISTED: a machine that cannot list its processes keeps the copy, to be asked again', async () => {
   const s = await setup(CAP(1));
   const a = await s.open({ project: 'harbor' });
