@@ -229,3 +229,20 @@ test("a machine's tool switches stop open_place and open_test_copy there through
   const elsewhere = await g.call('open_place', { machine: 'main-pc', place_id: 1, intent: 'try' });
   assert.doesNotMatch(textOf(elsewhere), /is disabled on machine/, 'another machine is not stopped by it');
 });
+
+test("every call's History record names whose fault a failure was and the start of its text (TOOLS_FAULTS, DATA_HISTORY_ERROR_CHARS)", async () => {
+  const calls = async () => (await g.activity()).filter((e) => e.kind === 'event' && e.type === 'call');
+  await g.call('get_studio_state', { target_studio_id: 'main-pc:alpha', intent: 'Fault: fine' });
+  await g.call('get_studio_state', { target_studio_id: 'alpha', intent: 'Fault: no prefix' });
+  await g.call('get_studio_state', { target_studio_id: 'nowhere:alpha', intent: 'Fault: no such machine' });
+  await g.call('get_studio_state', { target_studio_id: 'spare:alpha', intent: 'Fault: machine turned off' });
+  const byIntent = new Map((await calls()).map((c) => [c.intent, c]));
+  const fine = byIntent.get('Fault: fine');
+  assert.equal(fine.fault, 'none');
+  assert.equal(fine.error, undefined);
+  assert.equal(byIntent.get('Fault: no prefix').fault, 'yours');
+  assert.match(byIntent.get('Fault: no prefix').error, /Invalid target_studio_id 'alpha'/);
+  assert.equal(byIntent.get('Fault: no such machine').fault, 'yours');
+  assert.equal(byIntent.get('Fault: machine turned off').fault, 'user');
+  assert.ok(byIntent.get('Fault: machine turned off').error.length <= 300);
+});

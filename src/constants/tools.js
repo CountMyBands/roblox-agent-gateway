@@ -417,6 +417,85 @@ export const TOOLS_PLAIN_NAMES = Object.freeze({
   wait_job_finished: 'Wait for a generation',
 });
 
+// ------------------------------------------------------------ whose fault a failed call was (src/core/fault.js)
+
+/**
+ * The faults a History record can name: none (the call did not fail), yours (the calling agent's input or its own
+ * code), user (a setting or choice of the user's), gateway (the gateway, its links or its capacity), roblox (Studio,
+ * StudioMCP or Roblox's services).
+ *
+ * Why: isError alone counted a run_playtest that found a failing test, an agent's bad argument and a crashed Studio
+ * the same; the failure gate counts gateway + roblox per tool, so each History record says whose it was.
+ * Same for everyone: the classes of the failure gate.
+ * v2: none (v2 kept isError only)
+ * Learned from: the 10x plan D2, 2026-12-11 (diagnosis: 1,314 "errors" were run_playtest reads of runs whose tests failed)
+ * Applies to: History (history.jsonl), every tool
+ */
+export const TOOLS_FAULTS = Object.freeze(['none', 'yours', 'user', 'gateway', 'roblox']);
+
+/**
+ * A failed call's fault when nothing marked it and no TOOLS_FAULT_PATTERNS matches.
+ *
+ * Why: the router marks Studio's own error answers (yours, unless a pattern says roblox), its refusals, timeouts and
+ * broken links where they start; what is left is a gateway feature's own failure, counted against the gateway until
+ * its text shows it is someone else's (History keeps the first DATA_HISTORY_ERROR_CHARS of it to tell).
+ * Same for everyone: a classification, not a preference.
+ * v2: none
+ * Learned from: the 10x plan D2, 2026-12-11
+ * Applies to: History
+ */
+export const TOOLS_FAULT_DEFAULT = 'gateway';
+
+/**
+ * A refusal by a setting (a Decision naming a rule) is the user's: they set it.
+ *
+ * Why: tools.disabled, machines.enabled and the like are the user's own choices; TOOLS_FAULT_BY_REASON names the
+ * exceptions.
+ * Same for everyone: a classification, not a preference.
+ * v2: none
+ * Learned from: the 10x plan D2, 2026-12-11
+ * Applies to: History
+ */
+export const TOOLS_FAULT_RULE_REFUSAL = 'user';
+
+/**
+ * A refusal's fault by the reason it names (a constant's 'area.NAME' or a rule id), where TOOLS_FAULT_RULE_REFUSAL or
+ * the text would say otherwise.
+ *
+ * Why: a missing target or a tool the machine lacks is the caller's mistake; an update holding calls is the gateway's;
+ * observe mode is the user's choice of build.
+ * Same for everyone: a classification, not a preference.
+ * v2: none
+ * Learned from: the 10x plan D2, 2026-12-11
+ * Applies to: History
+ */
+export const TOOLS_FAULT_BY_REASON = Object.freeze({
+  'tools.TOOLS_REQUIRE_TARGET_STUDIO_ID': 'yours',
+  'tools.TOOLS_SHADOWED': 'yours',
+  'agentText.AGENT_TEXT_REFUSALS_TOOL_NOT_ON_MACHINE': 'yours',
+  'app.APP_UPDATE_WAITS_FOR_PLAYTESTS': 'gateway',
+  'tools.GATEWAY_MODE': 'user',
+  'health.HEALTH_QUARANTINE_AFTER': 'roblox',
+});
+
+/**
+ * A failed call's fault by its text, first match wins, when nothing marked it: [fault, pattern (case-insensitive)].
+ *
+ * Why: most feature answers are not marked where they start yet; their wording says whose they are (a timed-out or
+ * crashed Studio is Roblox's, a dropped link or a full machine the gateway's, a bad argument or a Luau error the
+ * caller's). A Studio error answer no pattern matches is the caller's (the router marks it so).
+ * Same for everyone: a classification, not a preference.
+ * v2: none
+ * Learned from: the 10x plan D2, 2026-12-11 (thread errors in diagnosis.md)
+ * Applies to: History
+ */
+export const TOOLS_FAULT_PATTERNS = Object.freeze([
+  ['roblox', String.raw`got no answer from|did not respond within|no answer within|not responding|quarantined|Studio disconnected|quit unexpectedly|crashed|hasn't finished yet|Place is not open|HTTP 5\d\d|Roblox (?:is down|returned an error|service)`],
+  ['gateway', String.raw`^Gateway could not run|is not connected|link (?:broke|is down)|waits for its link|limit reached|waiting ahead|gateway restarted|update is waiting|could not save`],
+  ['user', String.raw`turned off|declined|rejected by the user|agentPlay: false|Playtests here is off`],
+  ['yours', String.raw`\bInvalid |needs an? |^Name the|No run_playtest|No Rojo project|no machine is named|is not enabled in the gateway|Only the session|already ended|must be|is \d+ to \d+|not a valid|unknown (?:argument|tool|property|field)|attempt to (?:index|call|perform|compare|concatenate)|:\d+: |SyntaxError|Expected .+ got`],
+]);
+
 // ------------------------------------------------------------ settings over MCP (src/core/settings.js)
 
 /** What an agent is told when it tries to change a safety rail (a rule marked safetyRail in src/rules/catalog/). */

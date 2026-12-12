@@ -38,6 +38,19 @@ export const DATA_HISTORY_MAX_TEXT_CHARS = 400;
  */
 export const DATA_HISTORY_AGENT_CALLS_ONLY = true;
 
+/**
+ * The first this many characters of a failed call's error text are kept on its History record (`error`), beside its
+ * `fault` (TOOLS_FAULTS).
+ *
+ * Why: a record that said only isError could not tell a red test from a dead Studio; 300 characters name the cause
+ * without keeping whole payloads (the plan's number).
+ * Same for everyone: what History keeps.
+ * v2: lib/call-history.js kept an error preview of 1,500 characters
+ * Learned from: the 10x plan D2, 2026-12-11
+ * Applies to: History (history.jsonl)
+ */
+export const DATA_HISTORY_ERROR_CHARS = 300;
+
 // ------------------------------------------------------------ logs
 
 

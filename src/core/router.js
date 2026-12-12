@@ -23,6 +23,8 @@ import { fill, textOf, textResult } from './text.js';
 import { pickPlaytestMachines } from './playtestPick.js';
 import { formerId } from '../machines/machineId.js';
 import { Clients } from './clients.js';
+import { faultFromText, faultOf, markFault, refusalFault } from './fault.js';
+import { DATA_HISTORY_ERROR_CHARS } from '../constants/data.js';
 import {
   GATEWAY_MODE, GATEWAY_READ_ONLY_TOOLS, TOOLS_HIDE_ONLY_WHEN_OFF_EVERYWHERE, TOOLS_INTENT_REQUIRED_TEXT, TOOLS_SHADOWED, TOOLS_INTENT_OPTIONAL_FOR, TOOLS_LEGACY_HIDDEN, TOOLS_LIST_OFFLINE_MACHINES,
   TOOLS_LIST_STUDIOS_REPLACE_SCHEMA, TOOLS_LIST_STUDIOS_REPLACE_SCHEMA_TEXT, TOOLS_MACHINE_ARGUMENT, TOOLS_REQUIRE_TARGET_STUDIO_ID, TOOLS_REQUIRE_TARGET_STUDIO_ID_TEXT,
@@ -614,8 +616,12 @@ export class Router {
     try {
       result = await this.#call(name, args, { ...(typeof intent === 'string' ? { intent } : {}), rawArgs: raw, ...(session ? { session } : {}), ...(progress ? { progress } : {}), ...(push ? { push } : {}), ...(signal ? { signal } : {}) });
     } catch (e) {
-      result = e instanceof RuleRefusal ? textResult(e.message, true) : textResult(`Gateway could not run '${name}': ${errorText(e)}`, true);
+      result = e instanceof RuleRefusal
+        ? markFault(textResult(e.message, true), refusalFault(e.decision, e.message))
+        : markFault(textResult(`Gateway could not run '${name}': ${errorText(e)}`, true), 'gateway');
     }
+    // TOOLS_FAULTS: whose fault a failure was, read before saveImages may hand back a new result object.
+    const fault = faultOf(result);
     if (target) this.#hook(() => this.hooks.touch?.(target, name, args));
     // Every image a tool returns is saved on the hub and the result says where (IMAGES_SAVE_ALL).
     if (this.hooks.saveImages) {
@@ -628,7 +634,10 @@ export class Router {
     const via = this.clients.deviceOf(session);
     this.activity.event({
       type: 'call', tool: name, ...(client ? { client } : {}), ...(via ? { via } : {}), ...(machine ? { machine, studio: target } : {}), ...(typeof intent === 'string' && intent ? { intent } : {}),
-      ms: Date.now() - startedAt, isError: Boolean(result?.isError),
+      ms: Date.now() - startedAt, isError: Boolean(result?.isError), fault,
+      // DATA_HISTORY_ERROR_CHARS: the start of a failure's text; run_playtest's verdict (passed, failed, untested, refused).
+      ...(result?.isError ? { error: textOf(result).slice(0, DATA_HISTORY_ERROR_CHARS) } : {}),
+      ...(typeof result?.structuredContent?.verdict === 'string' ? { verdict: result.structuredContent.verdict } : {}),
       message: `${name}${target ? ` on ${target}` : ''}${result?.isError ? ' (error)' : ''}`,
     });
     return result;
@@ -652,8 +661,8 @@ export class Router {
     try {
       return await this.#forward(name, args, { capture, internal, ...(timeoutMs !== undefined ? { timeoutMs } : {}), ...(timeoutRule ? { timeoutRule } : {}) });
     } catch (e) {
-      if (e instanceof RuleRefusal) return textResult(e.message, true);
-      return textResult(`Gateway could not run '${name}': ${errorText(e)}`, true);
+      if (e instanceof RuleRefusal) return markFault(textResult(e.message, true), refusalFault(e.decision, e.message));
+      return markFault(textResult(`Gateway could not run '${name}': ${errorText(e)}`, true), 'gateway');
     }
   }
 
@@ -776,7 +785,12 @@ export class Router {
       // The studios feature's breaker: a quarantined Studio is answered without a send.
       const guard = this.hooks.guardCall;
       let result = /** @type {ToolResult} */ (guard ? await guard({ fullId, machine }, name, limit.ms, send) : await send());
-      if (result?.isError) this.#noteFailed(machine, fullId, name, textOf(result));
+      if (result?.isError) {
+        this.#noteFailed(machine, fullId, name, textOf(result));
+        // TOOLS_FAULT_PATTERNS: Studio's own error answer is the caller's (its code, its arguments) unless it says Studio's.
+        const said = faultFromText(textOf(result));
+        markFault(result, said === 'roblox' || said === 'user' ? said : 'yours');
+      }
       if (this.hooks.decorateResult) result = await this.hooks.decorateResult({ fullId, args, result });
       return result;
     } catch (e) {
@@ -786,13 +800,14 @@ export class Router {
           summary: `Ended '${name}' on ${fullId} at once: Studio MCP on '${machine}' said the Studio disconnected; not resent`,
           agentText: e.message, detail: { tool: name, target: fullId, studioId: e.studioId },
         });
-        return textResult(d.forAgent(), true);
+        return markFault(textResult(d.forAgent(), true), 'roblox');
       }
       if (e instanceof NotConnected || !isTimeout(e)) {
         this.#noteFailed(machine, fullId, name, errorText(e));
         const text = fill(AGENT_TEXT_REFUSALS_CALL_FAILED, { target: fullId, machine, label: backend.label, tool: name, error: errorText(e) });
         this.activity.event({ type: 'call-failed', machine, studio: fullId, tool: name, message: text });
-        return textResult(text, true);
+        // A machine the gateway cannot reach is the gateway's; an error from its Studio MCP server is Roblox's.
+        return markFault(textResult(text, true), e instanceof NotConnected ? 'gateway' : 'roblox');
       }
       // Only a machine whose MCP server stopped answering is restarted.
       void this.#checkAfterTimeout(backend, fullId, name);
@@ -811,7 +826,8 @@ export class Router {
         detail: { tool: name, target: fullId, seconds: Math.round(limit.ms / 1000), minutes: Math.round(limit.ms / 1000 / 60), marked: this.hooks.markedText?.(fullId) ?? '', timeoutMs: limit.ms, timeoutRule: limit.rule, resent },
       });
       // get_studio_state answers with what the gateway knows about the Studio (the Decision above still records the skip).
-      return this.hooks.timeoutAnswer?.(fullId, name) ?? textResult(d.forAgent(), true);
+      const instead = this.hooks.timeoutAnswer?.(fullId, name);
+      return instead ? markFault(instead, instead.isError ? 'roblox' : 'none') : markFault(textResult(d.forAgent(), true), 'roblox');
     }
   }
 
