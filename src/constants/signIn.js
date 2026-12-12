@@ -346,7 +346,8 @@ export const SIGN_IN_STUDIO_MCP_TURN_ON_PER_HOUR = 3;
  * Log when a machine's Studio signs into a different Roblox account.
  *
  * Why: The setting and the playtest saves are per account, so a new account explains copies that stop connecting.
- *   Devices shows it too, under the machine's Studio account ("was <previous> until <time>"), as information only
+ *   Devices shows when, under the machine's Studio account ("<account> since <time>"), as information only; the account
+ *   before it is in Activity only (the user 2026-12-12: the panel's "was …" was not needed)
  *   (the user 2026-12-12: a wrong account is a warning, never a hold).
  * Learned from: 2026-12-05
  * Applies to: the activity feed
