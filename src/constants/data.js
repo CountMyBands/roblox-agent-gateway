@@ -111,6 +111,27 @@ export const DATA_LOGS_DEVICES_FILE = 'devices.jsonl';
  */
 export const DATA_LOGS_DEVICES_MAX_BYTES = 2_097_152;
 
+/**
+ * The playtest pipeline log, under the data folder's logs: one JSON object per measured step of a test copy's life
+ * (kind: hub-save, download, slot, play-start, units-answer), kept across restarts.
+ *
+ * Why: The hub save's failure reason, the download location and bytes, how long each holder kept a copy slot, and Play
+ * crashes against window age lived nowhere on disk, so the speed plan could not tell what a fix bought or which cache would pay.
+ * v2: none: new in v3
+ * Learned from: Gateway 10x plan batch 1 (B2 hub save logging, B4 download location and sha256, C2 slot-holder accounting, E6 warm-up measurement)
+ * Applies to: test copies, run_playtest
+ */
+export const DATA_LOGS_PLAYTEST_PIPELINE_FILE = 'playtest-pipeline.jsonl';
+
+/**
+ * Move the playtest pipeline log to one .old copy past (bytes).
+ *
+ * Why: Checked when the log opens and on every append, so the log never grows without bound and the newest lines stay in the live file.
+ * v2: none: new in v3
+ * Applies to: test copies, run_playtest
+ */
+export const DATA_LOGS_PLAYTEST_PIPELINE_MAX_BYTES = 8_388_608;
+
 // ------------------------------------------------------------ recordings and images
 
 /**

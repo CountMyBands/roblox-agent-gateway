@@ -29,6 +29,7 @@ import { RuleStore } from '../rules/store.js';
 import { Activity } from './activity.js';
 import { createCallHistory } from './history.js';
 import { createActivityLog, isDeviceEntry, isRojoEntry } from './activityLog.js';
+import { createPipelineLog } from './pipelineLog.js';
 import { DATA_LOGS_DEVICES_FILE, DATA_LOGS_DEVICES_MAX_BYTES, DATA_LOGS_ROJO_SYNC_FILE, DATA_LOGS_ROJO_SYNC_MAX_BYTES } from '../constants/data.js';
 import { Backend } from '../machines/backend.js';
 import { createStudioMcpResolver } from '../machines/studioMcpPath.js';
@@ -142,6 +143,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const deviceLog = createActivityLog({ dataDir, file: DATA_LOGS_DEVICES_FILE, match: isDeviceEntry, maxBytes: DATA_LOGS_DEVICES_MAX_BYTES });
   const activity = new Activity(rules, { history: createCallHistory({ dataDir }), logs: [rojoSyncLog, deviceLog] });
   const cacheDir = path.join(dataDir, 'cache');
+  // Test copies' and run_playtest's measured steps (hub saves, downloads, slot holders, Play starts): <data>/logs/playtest-pipeline.jsonl (DATA_LOGS_PLAYTEST_PIPELINE_FILE).
+  const pipelineLog = createPipelineLog({ dataDir, ...(deps.now ? { now: deps.now } : {}) });
 
   // MACHINES_APP_LINK_ONLY: a machine still reached over SSH moves to its app's link, in the machines file (backed up
   // first) and here; one Decision names them.
@@ -362,7 +365,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const testCopies = createTestCopies({
     ...ctx,
     deps: {
-      ...shared, launch: L, signIn: signIn.watch, projects,
+      ...shared, launch: L, signIn: signIn.watch, projects, pipelineLog,
       // The Place downloads slot's key and the active account's cookie (TEST_COPIES_DOWNLOAD_ACCOUNT); a held key (KEYS_HOLD_MODERATED)
       // is named, not used. Whenever those can't download (empty, held, refused), the download-only keys from Keys get a turn
       // (TEST_COPIES_DOWNLOAD_FALLBACK_KEYS), so an empty slot no longer stops every test copy.
@@ -456,6 +459,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     deps: {
       testCopies,
       playtests,
+      pipelineLog,
       closeStudio: (args) => L.closer.close(args),
       projects,
       studios: S,
