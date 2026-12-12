@@ -176,6 +176,15 @@ test('pair, connect, list its Studios, forward a call, use its place host, lose 
     const { host } = /** @type {*} */ (reach);
     assert.equal(host.os, 'mac');
     assert.deepEqual((await host.listStudioProcesses()).map((p) => p.placeId), [77]);
+    // DEVICES_UNANSWERED_SKIPS_PLAYTESTS: a request it lets time out is remembered until it answers one again.
+    assert.equal(gw.devices.unanswered('macbook'), null);
+    const list0 = d.host.listStudioProcesses.bind(d.host);
+    d.host.listStudioProcesses = () => new Promise(() => {});
+    await assert.rejects(gw.devices.call('macbook', 'host.listStudioProcesses', {}, { timeoutMs: 200 }), /'macbook' did not answer host.listStudioProcesses within 0 s/);
+    assert.equal(gw.devices.unanswered('macbook')?.method, 'host.listStudioProcesses');
+    d.host.listStudioProcesses = list0;
+    await gw.devices.call('macbook', 'host.listStudioProcesses', {});
+    assert.equal(gw.devices.unanswered('macbook'), null, 'it answered again');
     const place = Buffer.alloc(DEVICES_LINK_CHUNK_BYTES * 2 + 5, 7);
     const written = await host.writePlace('hollow-game-20261204-120000.rbxl', place);
     assert.equal(written.path, '/Users/tester/.rag/places/hollow-game-20261204-120000.rbxl');

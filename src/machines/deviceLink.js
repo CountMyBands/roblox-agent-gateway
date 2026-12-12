@@ -114,7 +114,7 @@ import {
   DEVICES_LAN_PRIVATE_RANGES, DEVICES_LAN_SKIP_ADAPTERS, DEVICES_LINK_APP_MACHINES_ONLY_TEXT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_NEEDS_TOKEN_TEXT,
   DEVICES_LINK_PATH, DEVICES_LINK_TLS, DEVICES_LISTEN_RETRY_MS, DEVICES_MAX_MESSAGE_MB, DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS,
   DEVICES_PROTOCOL_VERSION, DEVICES_PROTOCOL_VERSION_TEXT, DEVICES_REQUEST_TIMEOUT_MS, DEVICES_SHARE_SYSTEM_INFO,
-  DEVICES_APP_LACKS_METHOD_TEXT,
+  DEVICES_APP_LACKS_METHOD_TEXT, DEVICES_UNANSWERED_SKIPS_PLAYTESTS,
 } from '../constants/devices.js';
 import { MACHINES_DEVICE_LINK_WAITING_MESSAGE } from '../constants/machines.js';
 import { APP_ERROR_ACTIVITY_CHARS, APP_ERRORS_TO_ACTIVITY, APP_ERRORS_TO_ACTIVITY_PER_MINUTE } from '../constants/app.js';
@@ -151,6 +151,7 @@ import {
  * @property {Record<string, *>|null} info   its system info, when it answered
  * @property {string|null} address           where it connected from
  * @property {Map<number, {resolve: (v: *) => void, reject: (e: Error) => void, timer: NodeJS.Timeout}>} pending
+ * @property {{method: string, at: number}|null} [unanswered]  its last request that timed out, until it answers one again (DEVICES_UNANSWERED_SKIPS_PLAYTESTS)
  * @property {Map<number, *>} channels       open Studio MCP sessions (LinkTransport)
  * @property {import('../devices/tunnelPipes.js').Pipes} pipes  the TCP connections its tunnels carry (linkTunnel.js)
  * @property {boolean} closed
@@ -368,6 +369,8 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       const id = nextId++;
       const timer = setTimeout(() => {
         session.pending.delete(id);
+        // DEVICES_UNANSWERED_SKIPS_PLAYTESTS: test copies go elsewhere until it answers a request again.
+        session.unanswered = { method, at: now() };
         reject(new Error(`'${session.machine}' did not answer ${method} within ${Math.round(timeoutMs / 1000)} s`));
       }, timeoutMs);
       timer.unref?.();
@@ -617,6 +620,8 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
         if (!p) return;
         session.pending.delete(m.id);
         clearTimeout(p.timer);
+        // It answers again (an error is an answer too): DEVICES_UNANSWERED_SKIPS_PLAYTESTS lets it take copies again.
+        session.unanswered = null;
         if (m.error) p.reject(new Error(String(m.error?.message ?? 'the device reported an error')));
         else p.resolve(m.result);
         return;
@@ -811,7 +816,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     for (const [k, v] of Object.entries(client)) if (typeof v === 'string') details[k] = v.slice(0, SHOWN_CHARS);
     /** @type {Session} */
     const session = {
-      machine, socket, connectedAt: now(), lastHeard: now(), address: from, info: null, pending: new Map(), channels: new Map(), closed: false, toldHubDriven: false,
+      machine, socket, connectedAt: now(), lastHeard: now(), address: from, info: null, pending: new Map(), unanswered: null, channels: new Map(), closed: false, toldHubDriven: false,
       app, client: details, route: ['lan', 'tailscale', 'manual'].includes(m.route) ? m.route : null, tls: overTls.has(socket),
       routeUrl: typeof m.routeUrl === 'string' && /^wss?:\/\//.test(m.routeUrl) ? m.routeUrl.slice(0, SHOWN_CHARS) : null, routeResults: new Map(), routesSent: '',
       pipes: createPipes({ send: (message) => sendTo(session, message), buffered: () => socket.bufferedAmount }),
@@ -1476,6 +1481,14 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
 
   return {
     listen, setLan, portChanged, routesChanged, routeList, close, transport, placeHost, call, drop, status, routes, hubUrl, hubUrls, describe, offers, canTunnel, tunnel,
+    /**
+     * The request a connected machine's app last let time out, until it answers one again (DEVICES_UNANSWERED_SKIPS_PLAYTESTS), else null.
+     * @param {string} machine @returns {{method: string, at: string}|null}
+     */
+    unanswered: (machine) => {
+      const u = DEVICES_UNANSWERED_SKIPS_PLAYTESTS ? sessions.get(machine)?.unanswered ?? null : null;
+      return u ? { method: u.method, at: new Date(u.at).toISOString() } : null;
+    },
     /** The hub's name and version, as its welcome gives them. */
     hub: { ...hub },
     /** This PC's LAN address for the device port (lanAt), for list_devices. */

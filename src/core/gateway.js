@@ -608,6 +608,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       recordings: images.recordings,
       callFailed: (o) => { staleLinks.note(o); },
       linkStale: (machine) => staleLinks.isStale(machine),
+      // DEVICES_UNANSWERED_SKIPS_PLAYTESTS: its app let a request time out and has not answered one since.
+      hostUnanswered: (machine) => devices.unanswered(machine),
     },
   });
 

@@ -40,6 +40,7 @@ const COPY_TOOL = 'open_test_copy';
  * @property {number} [queue]   agents waiting in its playtest queues
  * @property {boolean} [studioTools]  it lists PLAYTESTS_MACHINE_NEEDS_TOOL (false: connected, but its Studio tools are not listed)
  * @property {boolean} [linkStale]  its Studio link is older than its Studio and restarts once its runs end (machines.staleLinkRestart)
+ * @property {{method: string, at: string}|null} [unanswered]  its app let a request time out and has not answered one since (DEVICES_UNANSWERED_SKIPS_PLAYTESTS)
  *
  * @typedef {object} Skipped
  * @property {string} machine
@@ -118,6 +119,8 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
     if (m.studioTools === false) return skip({ constant: 'playtests.PLAYTESTS_MACHINE_NEEDS_TOOL' }, `'${m.id}' lists no ${PLAYTESTS_MACHINE_NEEDS_TOOL} yet (its Studio tools are not listed)`, { tool: PLAYTESTS_MACHINE_NEEDS_TOOL });
     // machines.staleLinkRestart: every call there answers "Client proxy is out of date" until its link restarts.
     if (m.linkStale) return skip({ rule: 'machines.staleLinkRestart' }, `'${m.id}' waits for its Studio link to restart (its Studio updated)`, {});
+    // DEVICES_UNANSWERED_SKIPS_PLAYTESTS: until it answers again, the other machines take the copies.
+    if (m.unanswered) return skip({ constant: 'devices.DEVICES_UNANSWERED_SKIPS_PLAYTESTS' }, `'${m.id}' did not answer ${m.unanswered.method} the last time the gateway asked`, { method: m.unanswered.method, at: m.unanswered.at });
     if (m.signIn === 'signed_out') return skip({ constant: 'signIn.SIGN_IN_REFUSE_LAUNCHES' }, `'${m.id}' is signed out of Studio`, { signedOut: fill(SIGN_IN_ONLY_USER_CLEARS_TEXT, { machine: m.id }) });
     const limit = rules.get('testCopies.maxPerMachine', ctx);
     const open = m.copies ?? 0;

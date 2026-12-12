@@ -163,3 +163,17 @@ test("a machine whose tool switches turn open_test_copy off never takes a copy, 
   assert.deepEqual(pick(everywhere).skipped.map((x) => x.decision.rule), ['tools.disabled', 'tools.disabled'], 'off everywhere: no machine takes one');
   assert.equal(pick(everywhere).refusal.rule, 'playtests.allowed');
 });
+
+test('DEVICES_UNANSWERED_SKIPS_PLAYTESTS (DE, 2026-12-12): a machine whose app let a request time out is passed over and the copy goes to another; asked for by name, the refusal names the call it did not answer', () => {
+  const r = rules({ machines: allow('agent', 'mac2') });
+  const machines = [up('agent', { unanswered: { method: 'host.listStudioProcesses', at: '2026-12-12T18:14:55.000Z' } }), up('mac2')];
+  const p = pick(r, { machines });
+  assert.deepEqual(p.candidates, ['mac2']);
+  const skip = p.skipped.find((x) => x.machine === 'agent');
+  assert.equal(skip.decision.constant, 'devices.DEVICES_UNANSWERED_SKIPS_PLAYTESTS');
+  assert.equal(said(r, { ...skip.decision }), "'agent' did not answer host.listStudioProcesses the last time the gateway asked: test copies go to other machines until it answers again (fixed in code: devices.DEVICES_UNANSWERED_SKIPS_PLAYTESTS)");
+  const asked = pick(r, { machines, asked: 'agent' });
+  assert.deepEqual(asked.candidates, []);
+  assert.equal(asked.refusal.constant, 'devices.DEVICES_UNANSWERED_SKIPS_PLAYTESTS');
+  assert.deepEqual(pick(r, { machines: [up('agent', { unanswered: null }), up('mac2')] }).candidates, ['agent', 'mac2'], 'answering again, it takes copies again');
+});
