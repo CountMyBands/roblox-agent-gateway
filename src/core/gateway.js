@@ -512,6 +512,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const testCopyOf = (/** @type {string} */ fullId) => testCopies.copies.testCopyOf(fullId);
   S.setHooks({
     testCopyOf,
+    // A copy launched whose window lists before its launch connects: that window is the copy (never a plain Studio).
+    copyLaunching: (machine, file) => testCopies.copies.launchingFor(machine, file),
     openedAs: (fullId) => L.launcher.openedAs(fullId),
     rojoProjectsOf: (fullId) => rojo.rojoProjectsOf(fullId),
   });

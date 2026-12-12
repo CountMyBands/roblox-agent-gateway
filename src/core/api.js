@@ -228,6 +228,11 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     // Each copy's idle-close time (testCopies.idleCloseMinutes, its machine's value, after its last call), for "Closes in N min".
     // With those still being made (no file yet), as testCopiesOpen counts them, so a machine's "N of M" matches its rows.
     const listedCopies = [...testCopies.copies.list(), ...(testCopies.copies.beingMade?.() ?? [])];
+    // A copy whose window listed before its launch connected (studios copyLaunching): that window is the copy's, one row.
+    for (const s of listed) {
+      const c = s.launchingCopy ? listedCopies.find((x) => !x.target && x.machine === s.machine && x.file === s.launchingCopy?.file) : null;
+      if (c) c.target = s.target_studio_id;
+    }
     // run_playtest's copy shares (scripted holds): one still starting before the list has it, and the room a multi-client
     // copy keeps for its server and players, as rows: the "N of M" and its rows count what agents are told is in use.
     const held = heldRows(features.scripted?.holds?.() ?? [], listedCopies);
@@ -274,7 +279,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
       });
     }
     const rows = listed.map((s) => {
-      const copy = testCopies.copies.testCopyOf(s.target_studio_id);
+      const copy = testCopies.copies.testCopyOf(s.target_studio_id) ?? (s.launchingCopy ? { ...s.launchingCopy, kind: 'test' } : null);
       const listedCopy = copy ? copies.find((c) => c.target === s.target_studio_id) : null;
       const owner = copy ? 'testCopy' : (s.owner ?? 'user');
       // TEST_COPIES_REFERENCE_COPIES: a copy of a reference place file is a Studio window named after its file, with no project.

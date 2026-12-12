@@ -437,6 +437,8 @@ export function createFeature(ctx) {
    * @property {string} project   its game's name
    * @property {string} purpose   what the copy is for (its agent's intent, else the run's label)
    * @property {string|null} target  its copy's window once it has one (null: still starting)
+   * @property {boolean} [claimed]  the test copies' room took it (Room.onClaimed); before that it waits there for room and
+   *   is no Studio: Devices and the "full" texts count it apart (waiting), never as a copy starting
    * @property {number} weight    slots it holds there (a multi-client copy's server and players count: clients + 1)
    */
   /** @type {Set<Hold>} every copy share holding slots now (busy counts the same slots, with warm copies') */
@@ -574,18 +576,20 @@ export function createFeature(ctx) {
   /**
    * What holds a machine's slots: open copies (run_playtest's and others'), copies still starting,
    * and the room a multi-client test keeps for its server and players. @param {string} machine @param {number} [others]
-   * @returns {{open: number, starting: number, players: number}}
+   * @returns {{open: number, starting: number, players: number, waiting: number}}
    */
   function heldOn(machine, others = 0) {
     let open = others;
     let starting = 0;
     let players = 0;
+    let waiting = 0;
     for (const h of holdsNow) {
       if (h.machine !== machine) continue;
-      if (h.target) open += 1; else starting += 1;
+      // A share the test copies' room has not taken yet waits there: no Studio, never "starting" (Hold.claimed).
+      if (h.target) open += 1; else if (h.claimed) starting += 1; else waiting += 1;
       players += Math.max(0, h.weight - 1);
     }
-    return { open, starting, players };
+    return { open, starting, players, waiting };
   }
   /** @type {number|null} since when no machine could take a scripted copy (PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS) */
   let noMachineSince = null;
@@ -854,9 +858,10 @@ export function createFeature(ctx) {
    * @param {string|null} machine where its slot is ('' or null: open() picks)
    * @param {number} weight Studios it runs at once there (a multi-client copy's server and players: the room holds them too)
    * @param {*} saved the run's hub save (copies.saveFirst), settled: open() uses it and saves nothing again
+   * @param {() => void} [claimed] the test copies' room took it (Room.onClaimed): its copy starts now
    * @returns {Promise<{target: string, copy: Record<string, *>}>}
    */
-  async function openCopy(project, label, callCtx, group, phase, onMove, machine, weight, saved) {
+  async function openCopy(project, label, callCtx, group, phase, onMove, machine, weight, saved, claimed) {
     // Cancelled while it waited in line: it never opens a copy.
     halt(callCtx);
     phase('opening');
@@ -915,7 +920,7 @@ export function createFeature(ctx) {
         if (group.phase !== 'queued') phase('queued');
         if (was !== at.position) onMove();
       },
-      onClaimed: () => { group.room = null; phase('opening'); },
+      onClaimed: () => { group.room = null; phase('opening'); claimed?.(); },
       beforeLaunch,
       ...(PLAYTESTS_SCRIPTED_OPEN_CHAIN_UNTIL_LAUNCHED ? { onLaunched: launched } : {}),
       ...(weight > 1 ? { weight } : {}),
@@ -1536,7 +1541,7 @@ export function createFeature(ctx) {
       phase('opening');
       let opened;
       try {
-        opened = await openCopy(project, label, callCtx, group, phase, onMove, slot.machine, weight, saving ? await saving : null);
+        opened = await openCopy(project, label, callCtx, group, phase, onMove, slot.machine, weight, saving ? await saving : null, () => { hold.claimed = true; });
       } catch (e) {
         openClosing = /** @type {*} */ (e)?.closing ?? null;
         throw e;

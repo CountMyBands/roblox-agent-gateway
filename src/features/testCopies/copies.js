@@ -1594,6 +1594,13 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     return { target: '', machine: s.machine, file: '', placeId: s.placeId, project: s.project, purpose: s.purpose ?? null, kind: /** @type {const} */ ('test'), openedAt: at, lastUsedAt: at, state: /** @type {const} */ ('starting'), ...(s.run ? { run: s.run } : {}) };
   });
 
+  /**
+   * A copy launched on a machine whose launch has not connected yet, by the file its Studio opened: Studio lists its
+   * window before the launch matches it, and that window is this copy, never a plain Studio (Devices, list_roblox_studios).
+   * @param {string} machine @param {string} file @returns {ListedCopy|null}
+   */
+  const launchingFor = (machine, file) => (machine && file ? list().find((c) => c.machine === machine && !c.target && c.state === 'starting' && c.file && sameFile(c.file, file)) ?? null : null);
+
   /** One copy by its window, or null. @param {string} targetStudioId */
   const byTarget = (targetStudioId) => list().find((c) => c.target === targetStudioId) ?? null;
 
@@ -1674,7 +1681,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   }
 
   return {
-    open, openForAgent, saveFirst, build, testCopyOf, syncCopy, closeCopy, windowGone, touch, notePlaytest, closeIdle, sweep, list, beingMade, byTarget, openCount,downloadPlace: download,
+    open, openForAgent, saveFirst, build, testCopyOf, syncCopy, closeCopy, windowGone, touch, notePlaytest, closeIdle, sweep, list, beingMade, launchingFor, byTarget, openCount,downloadPlace: download,
     playChildren, stopPlayChildren, playtestMachines, reserve,
     /** Everyone waiting for room looks again now (an update started: run_playtest's waits may end). */
     wakeWaiters: wake,

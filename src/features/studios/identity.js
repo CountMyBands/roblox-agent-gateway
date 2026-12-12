@@ -512,7 +512,9 @@ export function resolveStudios(studios, processes, { listedAt = null } = {}) {
       if (isPublished) {
         displayName = cleanPlace || procTitle || cleanReported || 'Unidentified Studio';
       } else {
-        displayName = cleanPlace || (fileName ? baseName(fileName) : null) || (procFile ? baseName(procFile) : null) || (proc ? processPlaceName(proc) : null) || stripPlaceIdSuffix(s.reportedName) || 'Unidentified Studio';
+        // Studio's default place name ("Game", read while a file loads) never wins over the file it opened.
+        const named = cleanPlace && !isGenericPlaceName(cleanPlace) ? cleanPlace : null;
+        displayName = named || (fileName ? baseName(fileName) : null) || (procFile ? baseName(procFile) : null) || (proc ? processPlaceName(proc) : null) || cleanPlace || stripPlaceIdSuffix(s.reportedName) || 'Unidentified Studio';
         if (fileName) agentName = fileName;
       }
     } else {
