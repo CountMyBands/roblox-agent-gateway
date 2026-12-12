@@ -1,7 +1,7 @@
 // @ts-check
 // A machine's id from its name (MACHINES_ID_FROM_NAME): lower snake_case, the
 // name's bracketed parts left out. "MIA" → mia, "MacBook" → mac_book,
-// "DE" → de, "MacBook Pro" → alexs_mac_book_pro.
+// "DE" → de, "Alex's MacBook Pro" → alexs_mac_book_pro.
 // The same function names new machines (Add a machine), renamed ones
 // (src/machines/rename.js) and an id typed by hand (machines.id), and the
 // dashboard shows its answer beside the name field (dashboard/views/settings.js

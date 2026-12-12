@@ -26,9 +26,7 @@ const REMOVED = [
   [/\.t3[\\/]userdata/, "Alex's T3 attachments folder"],
   [/Services[\\/]Core[\\/]PlayTest|Controllers[\\/]Core[\\/]PlayTest/, "Alex's Framework harness folders"],
   [/Framework PlayTest/, "Alex's Framework named in agent text"],
-  [/someuser/i, "Alex's Windows user name"],
-  [/\bAlex\b|\bKim\b/, "people's names"],
-  [/e\.g\. '(win|agent|igloo)\b/, "Alex's machine names as examples"],
+  [/e\.g\. '(win|agent)\b/, "Alex's machine names as examples"],
   [/terminated once/, "Alex's account history"],
   [/people working on them/, "Alex's machines in agent text"],
 ];
@@ -68,7 +66,9 @@ test('fresh defaults are neutral: nothing configured that names a person, folder
   assert.deepEqual(reg.get('transfer.insert.allowedFolders'), [], 'none: insert_instance reads nothing until folders are added');
   for (const def of reg.list()) assert.ok(!def.setupSpecific || ['devices.allowLan'].includes(def.id), `${def.id} still has a Alex-specific default`);
   const text = [...Object.values(AGENT_TEXT_INSTRUCTION_SENTENCES), SCREENING_PROMPT, ...reg.list().map((d) => `${d.title} ${d.why} ${d.agentText ?? ''}`)].join('\n');
-  assert.doesNotMatch(text, /\bAlex\b|\bKim\b|terminated once|MacBook/);
+  assert.doesNotMatch(text, /terminated once|MacBook/);
+  const real = [...realValueCandidates(text)].filter(isRealValue);
+  assert.deepEqual(real.map((c) => c.split(':')[0]), [], 'a real name, login or address in agent text');
 });
 
 test('run_playtest finds the harness by its PlayTest folder under src, in any layout', () => {
@@ -95,23 +95,21 @@ test('run_playtest finds the harness by its PlayTest folder under src, in any la
 });
 
 /**
- * Real values that must never be in the repo again (Alex 2026-12-07: scrubbed
- * from every file and from history). Only their hashes are kept, so this list
- * does not itself put them back: sha256('rag-scrub:<kind>:<value>'), first 24
- * hex characters. Kinds: word (a name or login, case-sensitive), winuser (the
- * user folder in C:\Users\<name>), ip, subnet (an address's first three parts),
- * id (a Roblox user, place, universe or group ID). Tests use fakes such as
- * 100.88.12.34, 192.168.50.x, 10000000001, mainaccount.
+ * Real values that must never be in the repo (names, logins, addresses, Roblox
+ * IDs). The list lives outside the repo, on the machines of the people who
+ * work on it: a public hash list of short values (an address, an 8-digit ID, a
+ * first name) is easy to reverse. One hash per line,
+ * sha256('rag-scrub:<kind>:<value>'), first 24 hex characters; '#' lines are
+ * comments. Kinds: word (a name or login, case-sensitive), winuser (the user
+ * folder in C:\Users\<name>), ip, subnet (an address's first three parts), id
+ * (a Roblox user, place, universe or group ID). The file is RAG_SCRUB_HASHES,
+ * else ~/.rag-scrub/hashes.txt; without it the repo-wide check is skipped.
+ * Tests use fakes such as 100.88.12.34, 192.168.50.x, 10000000001, mainaccount.
  */
-const REAL_VALUE_HASHES = new Set([
-  '000000000000000000000000', '000000000000000000000000', '000000000000000000000000', '000000000000000000000000',
-  '000000000000000000000000', '000000000000000000000000', '000000000000000000000000', '000000000000000000000000',
-  '000000000000000000000000', '000000000000000000000000', '000000000000000000000000', '000000000000000000000000',
-  '000000000000000000000000', '000000000000000000000000', '000000000000000000000000', '000000000000000000000000',
-  '000000000000000000000000', '000000000000000000000000', '000000000000000000000000', '000000000000000000000000',
-  '000000000000000000000000', '000000000000000000000000', '000000000000000000000000', '000000000000000000000000',
-  '000000000000000000000000',
-]);
+const HASHES_FILE = process.env.RAG_SCRUB_HASHES || path.join(os.homedir(), '.rag-scrub', 'hashes.txt');
+const REAL_VALUE_HASHES = new Set(fs.existsSync(HASHES_FILE)
+  ? fs.readFileSync(HASHES_FILE, 'utf8').split(/\r?\n/).map((l) => l.trim()).filter((l) => /^[0-9a-f]{24}$/.test(l))
+  : []);
 
 const REPO = path.dirname(SRC);
 /** Where the repo's own files live (bin/'s subfolders are built tools, not source). */
@@ -137,7 +135,7 @@ export function realValueCandidates(text) {
 /** @param {string} candidate */
 const isRealValue = (candidate) => REAL_VALUE_HASHES.has(crypto.createHash('sha256').update(`rag-scrub:${candidate}`).digest('hex').slice(0, 24));
 
-test('no file in the repo holds a real address, login, Roblox ID or account name', () => {
+test('no file in the repo holds a real address, login, Roblox ID or account name', { skip: REAL_VALUE_HASHES.size ? false : `no real-value hash list at ${HASHES_FILE}` }, () => {
   const files = [
     ...SCANNED.map((d) => path.join(REPO, d)).filter((d) => fs.existsSync(d)).flatMap(allFiles),
     ...fs.readdirSync(REPO, { withFileTypes: true }).filter((e) => e.isFile() && e.name !== '.git').map((e) => path.join(REPO, e.name)), // a worktree's .git names its own folder

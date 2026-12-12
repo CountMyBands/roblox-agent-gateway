@@ -44,7 +44,7 @@ test('the model: hub first; syncing, running, starting, failed, then stopped; th
   const list = [
     proj('zed-stopped', 'win', 'stopped'), proj('box-fight', 'win', 'error', { detail: 'Port 34909 is already in use' }),
     proj('dig', 'win', 'running'), proj('hollow-game', 'win', 'running'), proj('lobby', 'win', 'starting'),
-    proj('mac-ui', 'agent', 'running'), proj('animal', 'agent', 'stopped'),
+    proj('mac-ui', 'agent', 'running'), proj('anvil', 'agent', 'stopped'),
   ];
   const m = P.projectsModel({ list, map: MAP, hub: true });
   assert.deepEqual(m.machines.map((x) => x.id), ['win', 'agent'], "the hub first; Kim's PC hosts none and may not host, so it is left off");
@@ -89,10 +89,10 @@ test('groupProjects: multi-place games group under one game heading alphabetical
   const rows = [
     proj('dart-game', 'win', 'stopped', { name: "[Game] Dart Fishin'", folderPath: "C:\\Users\\user\\GitHub\\Dart Fishin'", file: 'game.project.json' }),
     proj('orchard-lobby', 'win', 'running', { name: '[Lobby] Prairie Fort', folderPath: 'C:\\Users\\user\\GitHub\\Prairie-Fort', file: 'lobby.project.json' }),
-    proj('animal', 'win', 'running', { name: 'Anvil Game' }),
+    proj('anvil', 'win', 'running', { name: 'Anvil Game' }),
     proj('dart-lobby', 'win', 'stopped', { name: "[Lobby] Dart Fishin'", folderPath: "C:\\Users\\user\\GitHub\\Dart Fishin'", file: 'lobby.project.json' }),
     proj('orchard-game', 'win', 'running', { name: '[Game] Prairie Fort', folderPath: 'C:\\Users\\user\\GitHub\\Prairie-Fort', file: 'game.project.json' }),
-    proj('hockey', 'win', 'running', { name: 'Hobby Game' }),
+    proj('hobby', 'win', 'running', { name: 'Hobby Game' }),
   ];
   const grouped = P.groupProjects(rows);
   assert.deepEqual(grouped.map((g) => (g.kind === 'group' ? [g.game, g.items.map((x) => x.label)] : g.label)), [

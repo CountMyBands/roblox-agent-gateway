@@ -1663,7 +1663,7 @@ export const PLAYTESTS_SCRIPTED_ESTIMATE_SAMPLES = 20;
  * Why: a short wait (45 s until 2026-12-08) made background callers poll: on 2026-12-07 about 1,200 timer-started
  *   turns and 2,561 result_of calls, each re-reading the caller's whole context (background spend about $2,100 that
  *   day, against $200-700 before). One long blocking call replaces them, as the 20+ min async: false calls did; the
- *   call's keep-alive (NETWORK_MCP_KEEPALIVE_MS) holds it open. the user 2026-12-08: up to 900.
+ *   call's keep-alive (NETWORK_MCP_KEEPALIVE_MS) holds it open. The user 2026-12-08: up to 900.
  * Applies to: run_playtest (result_of, wait_seconds)
  */
 export const PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS = 900;
