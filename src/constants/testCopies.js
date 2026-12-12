@@ -8,15 +8,28 @@
 // ---------------------------------------------------------------- making the copy
 
 /**
- * Hub save time limit (ms).
+ * Save time limit (ms) for a save the window panel asks for (Save, and the save before Publish), and the pre-copy save's
+ * limit when its setting testCopies.hubSaveTimeoutSeconds can't be read.
  *
  * Why: A big Team Create save can take minutes; cutting it off marks the Studio as unresponsive mid-save.
  * v2: server.js:74
- * Learned from: server.js HUB_SAVE_TIMEOUT (uncommitted)
- * Applies to: open_test_copy, run_playtest
+ * Learned from: server.js HUB_SAVE_TIMEOUT (uncommitted); the pre-copy save's limit became the setting testCopies.hubSaveTimeoutSeconds (Gateway 10x plan B2, 2026-12-12)
+ * Applies to: the window panel's Save and Publish; open_test_copy, run_playtest (fallback only)
  * Was the fixed rule testCopies.hubSaveTimeoutMs.
  */
 export const TEST_COPIES_HUB_SAVE_TIMEOUT_MS = 300_000;
+
+/**
+ * Before the pre-copy save asks a Studio to save (TEST_COPIES_SAVE_HUB_STUDIOS_FIRST), it asks it for its state
+ * (get_studio_state, within the quick check timeout health.probeTimeoutMs). A Studio that gives no answer is not saved
+ * (its window reads 'NotAnswering', with the reason): the copy goes on as after a failed save, and its answer warns.
+ *
+ * Why: 44 of 226 fresh copy opens had a failed hub save, each taking about 2 minutes to fail (138 s median open vs 28 s):
+ *   the saved Studio was not answering (its execute_luau failed too), and its save waited out the save timeout every time.
+ * Learned from: Gateway 10x plan B2 (astra-facts.md, playtest-runs.json 2026-12-11)
+ * Applies to: open_test_copy, run_playtest
+ */
+export const TEST_COPIES_HUB_SAVE_PROBE_FIRST = true;
 
 /**
  * Download route.
@@ -720,6 +733,37 @@ export const TEST_COPIES_DOWNLOAD_ACCOUNT = 'activeUploadAccount';
  * Agents are told: TEST_COPIES_ROOM_WAIT_TEXT.
  */
 export const TEST_COPIES_ROOM_WAIT_MS = 60_000;
+
+/**
+ * An open_test_copy still waiting for room after TEST_COPIES_ROOM_WAIT_MS answers a ticket ({ok: true, status: 'queued',
+ * ticket, position}) instead of a refusal, and keeps its place in line: the copy is made when room frees. open_test_copy
+ * { ticket } waits up to wait_seconds (default TEST_COPIES_ROOM_WAIT_MS) and answers the copy, or the ticket's progress;
+ * { ticket, release: true } leaves the line. Tickets live in memory (a restart ends them). false: the old refusal.
+ *
+ * Why: 37 of 41 recent open_test_copy errors were this wait running out; calling again put the agent at the back of the line.
+ * Learned from: Gateway 10x plan C3 (2026-12-12)
+ * Applies to: open_test_copy
+ * Agents are told: TEST_COPIES_TICKET_NEXT_TEXT.
+ */
+export const TEST_COPIES_TICKET_AFTER_ROOM_WAIT = true;
+
+/**
+ * What a ticket's answer tells the agent to do next (TEST_COPIES_TICKET_AFTER_ROOM_WAIT); {ticket}.
+ */
+export const TEST_COPIES_TICKET_NEXT_TEXT = 'Every playtest machine is full, so your copy waits its turn and keeps its place in line. Call open_test_copy { ticket: "{ticket}" } to wait for it (it answers the copy once it opens); { ticket, release: true } gives up the place.';
+
+/**
+ * How many uncollected tickets are kept (TEST_COPIES_TICKET_AFTER_ROOM_WAIT): past it, the oldest whose copy is made
+ * are forgotten (their copies stay open until closed or swept as unused).
+ *
+ * Why: an agent that never comes back for its ticket must not grow the gateway's memory without bound.
+ * Learned from: Gateway 10x plan C3 (2026-12-12)
+ * Applies to: open_test_copy
+ */
+export const TEST_COPIES_TICKETS_KEPT = 50;
+
+/** Random bytes in an open_test_copy ticket id (TEST_COPIES_TICKET_AFTER_ROOM_WAIT): an id, not a secret. */
+export const TEST_COPIES_TICKET_ID_BYTES = 4;
 
 /**
  * Re-check a full machine's open Studios every (ms) while waiting for room.

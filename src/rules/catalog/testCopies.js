@@ -26,6 +26,13 @@ export default [
     appliesTo: tools, v2: 'new in v3',
   }),
   defineRule({
+    id: 'testCopies.hubSaveTimeoutSeconds', title: 'Wait for the save before a copy', group,
+    type: t.duration('s', { min: 1, max: 900 }), default: 300, safetyRail: false, level: 'advanced',
+    why: "Before a copy, each Studio of the game is saved so the copy has its latest code. This is how long one Studio's save may take before the copy goes on without it (its answer then warns that it may hold older code). The save runs before the copy takes room on a machine, so a slow save holds no machine. A Studio that does not answer a quick check first is skipped at once.",
+    learnedFrom: { date: '2026-12-12', ref: 'Gateway 10x plan B2: was the constant TEST_COPIES_HUB_SAVE_TIMEOUT_MS (300 s); 44 of 226 opens had a failed save, about 2 minutes each (astra-facts.md)' },
+    appliesTo: tools, v2: 'server.js:74 (HUB_SAVE_TIMEOUT)',
+  }),
+  defineRule({
     id: 'testCopies.idleCloseMinutes', title: 'End unused playtests after', group,
     type: t.duration('min', { min: 0 }), default: 10, scopes: ['global', 'machine'], safetyRail: false, level: 'advanced',
     why: "Agents forget to close copies and to stop Play. A copy no tool has touched for this long is closed and its file deleted, unless a playtest or a call is running in it. An agent's Play turn whose Studio gets no agent call for this long ends, so the next agent in line and an update waiting for running playtests stop waiting on it; Play itself keeps running until someone stops it, and run_playtest's turns end with their run instead. 0 never closes a copy or ends a turn this way.",

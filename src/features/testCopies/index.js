@@ -10,7 +10,9 @@
 import { createTestCopies } from './copies.js';
 import { reply } from '../launch/index.js';
 import { createModeGuard } from '../launch/observe.js';
-import { TEST_COPIES_FIRST_SWEEP_MS, TEST_COPIES_SWEEP_MS } from '../../constants/testCopies.js';
+import { TEST_COPIES_FIRST_SWEEP_MS, TEST_COPIES_ROOM_WAIT_MS, TEST_COPIES_SWEEP_MS } from '../../constants/testCopies.js';
+
+const SECOND = 1000; // not-a-rule: unit
 
 /**
  * @typedef {import('./copies.js').TestCopiesDeps & {
@@ -52,7 +54,7 @@ export function createFeature(ctx) {
     name: 'testCopies',
     tools: [{
       name: 'open_test_copy',
-      description: "For playtests (Play, run_playtest), and for a reference place file you need in Play (place_file; it opens as a reference copy): to view, read, capture or export a place without Play, use open_place. Opens your own Studio copy of the game to playtest in: the place's latest saved version, opened on machine via open_place. The gateway first saves the hub Studios that have the place open, so the copy holds the code Rojo has synced into the place. Keep your code in the main repo checkout that Rojo serves, and let the sync reach Studio before you open a copy. Playtest it as usual with opened.target_studio_id. To test changed code, sync it into the copy with sync_test_copy (or close it and open a new one). It is a local file (PlaceId 0): edits reach neither the place nor the repo, and DataStores, teleports and asset uploads fail. Close it with close_studio as soon as you are done; machines may cap open copies, and on a full machine this waits up to a minute for one to close.",
+      description: "For playtests (Play, run_playtest), and for a reference place file you need in Play (place_file; it opens as a reference copy): to view, read, capture or export a place without Play, use open_place. Opens your own Studio copy of the game to playtest in: the place's latest saved version, opened on machine via open_place. The gateway first saves the hub Studios that have the place open, so the copy holds the code Rojo has synced into the place. Keep your code in the main repo checkout that Rojo serves, and let the sync reach Studio before you open a copy. Playtest it as usual with opened.target_studio_id. To test changed code, sync it into the copy with sync_test_copy (or close it and open a new one). It is a local file (PlaceId 0): edits reach neither the place nor the repo, and DataStores, teleports and asset uploads fail. Close it with close_studio as soon as you are done. Machines cap open copies: on a full machine it waits up to a minute, then answers a ticket that keeps your place in line; collect it with open_test_copy { ticket }.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -62,7 +64,9 @@ export function createFeature(ctx) {
           place_id: { type: 'integer', minimum: 1, description: "Published place to snapshot. Default: the project's servePlaceIds, if it names one." },
           place_file: { type: 'string', description: "Instead of downloading: absolute .rbxl/.rbxlx path on the hub PC. A file that isn't one of the project's own places opens as a reference copy, named after the file." },
           open: { type: 'boolean', description: 'Open it in Studio. Default true.' },
-          wait_seconds: { type: 'number', description: 'Seconds to wait for the window to connect, as open_place.' },
+          wait_seconds: { type: 'number', description: `Seconds to wait for the window to connect, as open_place. With ticket: seconds to wait for that copy (default ${TEST_COPIES_ROOM_WAIT_MS / SECOND}).` },
+          ticket: { type: 'string', description: 'Instead of a new copy: the ticket an earlier call answered while every machine was full. Waits for that copy and answers it, or its place in line.' },
+          release: { type: 'boolean', description: 'With ticket: give up its place in line.' },
           harness: { type: 'boolean', description: "Also write the game's PlayTest harness (Server, Client, Runner) and its units and suites from the repo on disk into the copy, as run_playtest does, for a playtest you drive by hand. Default false." },
         },
         required: ['project'],
@@ -70,7 +74,7 @@ export function createFeature(ctx) {
       },
       readOnly: false,
       /** @param {Record<string, *>} args @param {{intent?: string, rawArgs?: Record<string, *>}} [callCtx] */
-      async handler(args, callCtx) { return reply(await copies.open(args ?? {}, callCtx ?? {})); },
+      async handler(args, callCtx) { return reply(await copies.openForAgent(args ?? {}, callCtx ?? {})); },
     }, {
       name: 'sync_test_copy',
       description: "Only for your own test copy (from open_test_copy or run_playtest): syncs its game's Rojo project into it again from the repo files on disk now, the same as a Rojo sync (every instance the project maps, changes and removals), with no live Rojo connection and no lease. Use it after you change code, instead of opening a new copy. It refuses every other Studio, the user's own included even with the same place open, and a copy of a place its project does not serve. Answers the repo's commit, its uncommitted-file count and the seconds taken. Like a Rojo sync it removes what the project's folders no longer have, so a harness written by hand may need writing again.",

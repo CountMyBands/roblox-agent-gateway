@@ -60,7 +60,8 @@ test('a copy is saved, downloaded, delivered to the playtest machine, opened the
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.machine, 'agent');
   assert.deepEqual(s.studios.saved, ['win:main'], 'the hub Studio of that place was saved first');
-  assert.deepEqual(r.saved, [{ target_studio_id: 'win:main', status: 'Saved' }]);
+  assert.equal(r.hub_save.status, 'saved');
+  assert.deepEqual(r.hub_save.windows.map((w) => [w.target_studio_id, w.status]), [['win:main', 'Saved']]);
   assert.equal(r.snapshot.place_id, PLACE);
   assert.equal(r.snapshot.downloaded, true);
   assert.equal(r.snapshot.via, 'Open Cloud key');
@@ -255,7 +256,7 @@ test('P22: only hub Studios the status reports idle or busy are saved first (TES
   for (const id of Object.keys(statuses)) s.studios.add('win', { id: id.slice(4), name: 'Hollow Game (placeId: 555)', placeId: PLACE });
   const r = await s.open({ project: 'harbor', open: false });
   assert.deepEqual([...s.studios.saved].sort(), ['win:busy', 'win:idle', 'win:new']);
-  assert.deepEqual(r.saved.map((x) => x.target_studio_id).sort(), ['win:busy', 'win:idle', 'win:new']);
+  assert.deepEqual(r.hub_save.windows.map((x) => x.target_studio_id).sort(), ['win:busy', 'win:idle', 'win:new']);
 });
 
 test('the download falls back to the cookie when the key is refused (ACCOUNTS_COOKIE_ALLOWED)', async () => {
@@ -463,11 +464,17 @@ test('a signed-out playtest machine and a full one are refused before anything i
   full.hosts.get('agent').addProcess({ file: '/Users/tester/.rag/places/other-20261204-110000.v3.rbxl' }, 60);
   const t0 = full.clock.now();
   const r = await full.open({ project: 'harbor' });
-  assert.equal(r.ok, false);
-  assert.match(r.error, /'agent' already has 1 test copies open, its limit, and none closed in the 60s this call waited\. .*call open_test_copy again/);
+  // TEST_COPIES_TICKET_AFTER_ROOM_WAIT: past the wait, a ticket that keeps its place, not a refusal.
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.status, 'queued');
+  assert.match(r.ticket, /^tc_[0-9a-f]+$/);
+  assert.equal(r.position, 1);
+  assert.match(r.next, /open_test_copy \{ ticket: "tc_/);
   assert.equal(full.clock.now() - t0, 60_000, 'waited TEST_COPIES_ROOM_WAIT_MS for room first');
   assert.equal(full.roblox.calls.length, 0, 'nothing downloaded');
   assert.equal(full.hosts.get('agent').launches.length, 0);
+  assert.deepEqual(await full.open({ project: 'harbor', ticket: r.ticket, release: true }), { ok: true, status: 'released', ticket: r.ticket });
+  assert.equal(full.tc.copies.waitingForRoom(), 0);
 });
 
 const CAP = (n) => ({ values: { machines: { agent: { 'playtests.allowed': true, 'testCopies.maxPerMachine': n } } } });
@@ -484,16 +491,16 @@ test('a full machine holds the copy until one closes, then opens it, with the wa
   assert.equal(host.launches[0].at - t0, 15_000, 'opened at the first poll after the other copy closed');
   const holds = s.activity.list().filter((e) => e.kind === 'decision' && e.rule === 'testCopies.maxPerMachine' && e.action === 'hold');
   assert.equal(holds.length, 1, 'one hold Decision, not one per poll');
-  assert.match(holds[0].summary, /Holding a test copy up to 60s: 'agent' already has 1 test copies open/);
+  assert.match(holds[0].summary, /Holding a test copy until room frees: 'agent' already has 1 test copies open/);
   assert.ok(s.activity.list().some((e) => e.type === 'test-copy' && /room for a test copy on 'agent' after waiting 15s/.test(e.message)));
 });
 
 test('copies being built or launched count against the limit, so agents asking together never overshoot it', async () => {
   const s = await setup(CAP(2));
   const results = await Promise.all([1, 2, 3].map((n) => s.open({ project: 'harbor', purpose: `run ${n}` })));
-  assert.deepEqual(results.map((r) => r.ok), [true, true, false], JSON.stringify(results.map((r) => r.error ?? r.opened?.status)));
-  assert.match(results[2].error, /'agent' already has 2 test copies open, its limit/);
+  assert.deepEqual(results.map((r) => r.opened?.status ?? r.status), ['connected', 'connected', 'queued'], JSON.stringify(results.map((r) => r.error ?? r.opened?.status)));
   assert.equal(s.hosts.get('agent').launches.length, 2, 'only two Studios were launched');
+  assert.equal((await s.open({ project: 'harbor', ticket: results[2].ticket, release: true })).status, 'released');
 });
 
 test('a copy still being made (no file yet) is listed by beingMade with its purpose, so Devices shows every copy "N of M" counts (the user 2026-12-08)', async () => {
@@ -540,8 +547,8 @@ test("a multi-client test's server and clients take room as copies (TEST_COPIES_
   assert.deepEqual(await s.tc.copies.playChildren(id), { ok: true, pids: [...players, server] });
   // The copy, its server and two clients: four of four.
   const b = await s.open({ project: 'harbor', purpose: 'next' });
-  assert.equal(b.ok, false);
-  assert.match(b.error, /'agent' already has 4 test copies open, its limit/);
+  assert.equal(b.status, 'queued', 'four of four: it waits its turn');
+  assert.equal((await s.open({ project: 'harbor', ticket: b.ticket, release: true })).status, 'released');
   // Ended on their own, the copy stays open.
   assert.deepEqual(await s.tc.copies.stopPlayChildren(id), { ok: true, stopped: [...players, server] });
   assert.deepEqual(await s.tc.copies.playChildren(id), { ok: true, pids: [] });
@@ -635,53 +642,72 @@ test('several machines: a copy asked for one machine waits only behind copies th
   assert.equal((await anywhere).ok, true);
 });
 
-test('an open_test_copy behind others in line is told so when its wait runs out', async () => {
+/**
+ * Collects a ticket's copy: asks with no wait until it is made. (A long wait_seconds would let the fake clock run ahead
+ * of the copy's real file work, as nothing else waits on it.) @param {*} s @param {string} ticket
+ */
+async function collect(s, ticket) {
+  let got = null;
+  for (let i = 0; i < 400; i++) {
+    got = await s.open({ project: 'harbor', ticket, wait_seconds: 0 });
+    if (got.status !== 'queued' && got.status !== 'opening') return got;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  return got;
+}
+
+test('TEST_COPIES_TICKET_AFTER_ROOM_WAIT: an open_test_copy behind others answers a ticket with its place; it keeps that place, and collecting it answers the copy once room frees', async () => {
   const s = await setup(CAP(1));
   const host = s.hosts.get('agent');
-  host.addProcess({ file: '/Users/tester/.rag/places/other-20261204-110000.v3.rbxl' }, 60);
+  const holder = host.addProcess({ file: '/Users/tester/.rag/places/other-20261204-110000.v3.rbxl' }, 60);
   const ahead = s.tc.copies.open({ project: 'harbor', purpose: 'ahead' }, { room: { waitMs: 120_000 } });
   const behind = await s.clock.sleep(1_000).then(() => s.open({ project: 'harbor', purpose: 'behind' }));
-  assert.equal(behind.ok, false);
-  assert.match(behind.error, /^1 other test copies were waiting for room ahead of this call, and room did not reach it in the 60s it waited\. Call open_test_copy again/);
-  assert.equal((await ahead).ok, false, 'the one ahead ran out of its own wait later');
+  assert.equal(behind.ok, true, JSON.stringify(behind));
+  assert.equal(behind.status, 'queued');
+  assert.equal(behind.position, 2, 'second in line');
+  assert.equal(behind.waited_seconds, 60);
+  // Not done yet: the ticket answers its progress after the wait asked for.
+  const progress = await s.open({ project: 'harbor', ticket: behind.ticket, wait_seconds: 10 });
+  assert.equal(progress.status, 'queued');
+  assert.equal(progress.ticket, behind.ticket);
+  assert.equal((await ahead).ok, false, 'the one ahead ran out of its own wait');
+  // Room frees: the ticket's copy opens, and collecting it answers the copy.
+  void s.clock.sleep(5_000).then(() => host.stopStudio(holder));
+  const got = await collect(s, behind.ticket);
+  assert.equal(got.ok, true, JSON.stringify(got));
+  assert.equal(got.ticket, behind.ticket);
+  assert.equal(got.opened.status, 'connected');
+  assert.equal(got.purpose, 'behind');
+  // Collected: the ticket is gone.
+  const again = await s.open({ project: 'harbor', ticket: behind.ticket });
+  assert.equal(again.ok, false);
+  assert.match(again.error, /is not known/);
 });
 
-test('an open_test_copy waiting on a full machine asks run_playtest to close a warm copy there (deps.makeRoom)', async () => {
-  const asked = [];
-  let warmCopy = null;
-  const s = await setup({ ...CAP(1), deps: { makeRoom: async (machine) => { asked.push(machine); if (warmCopy) { s.hosts.get('agent').stopStudio(warmCopy); warmCopy = null; } } } });
-  warmCopy = s.hosts.get('agent').addProcess({ file: '/Users/tester/.rag/places/hollow-game-20261206-100000.v3.rbxl' }, 60);
-  const t0 = s.clock.now();
-  const r = await s.open({ project: 'harbor' });
-  assert.equal(r.ok, true, JSON.stringify(r));
-  assert.deepEqual(asked, ['agent']);
-  assert.ok(s.hosts.get('agent').launches[0].at - t0 <= 5_000, 'opened at the next look, not after a minute');
+test('a ticket whose copy already has room is not released: it is collected and closed', async () => {
+  const s = await setup(CAP(1));
+  const host = s.hosts.get('agent');
+  const holder = host.addProcess({ file: '/Users/tester/.rag/places/other-20261204-110000.v3.rbxl' }, 60);
+  const t = await s.open({ project: 'harbor' });
+  assert.equal(t.status, 'queued');
+  host.stopStudio(holder);
+  const got = await collect(s, t.ticket);
+  assert.equal(got.opened.status, 'connected', JSON.stringify(got));
+  assert.equal((await s.close(got.opened.target_studio_id)).closed, true);
 });
 
-test('placeState: what a fresh copy would be made from now (save first, then download), the same hash as the copy made from it', async () => {
+test('the snapshot hash is the bytes\' own sha256, streamed; each copy downloads the place again', async () => {
   let version = 1;
   const roblox = fakeRoblox();
   // The place's latest saved version: its bytes change when version does.
   const fetch = async (url, init) => (String(url).startsWith('https://cdn.test/place/') ? new Response(Buffer.from(`<roblox place v${version}>`)) : roblox.fetch(url, init));
   const s = await setup({ deps: { fetch } });
-  s.studios.add('win', { id: 'main', name: 'Hollow Game (placeId: 555)', placeId: PLACE });
   const r = await s.open({ project: 'harbor' });
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.match(r.snapshot.sha256, /^[0-9a-f]{64}$/);
-  // Hashed as a stream (never the whole place read at once on the gateway's thread): the bytes' own sha256.
   assert.equal(r.snapshot.sha256, createHash('sha256').update('<roblox place v1>').digest('hex'));
-  const same = await s.tc.copies.placeState('harbor');
-  assert.deepEqual(same, { ok: true, sha256: r.snapshot.sha256 }, 'unchanged place: the same bytes');
-  assert.equal(s.studios.saved.length, 2, 'the hub Studio is saved first, as for a copy');
-
-  // Changed on Roblox moments later, with nothing saved here: the place is downloaded again, never an earlier download.
   version = 2;
-  const changed = await s.tc.copies.placeState('harbor');
-  assert.equal(changed.ok, true);
-  assert.notEqual(changed.sha256, r.snapshot.sha256, 'the place downloaded again: new bytes mean a changed place');
   const next = await s.open({ project: 'harbor' });
-  assert.equal(next.snapshot.sha256, changed.sha256, 'and a fresh copy now is made from those bytes');
-  assert.deepEqual(await s.tc.copies.placeState('nope'), { ok: false, error: "No Rojo project 'nope'." });
+  assert.equal(next.snapshot.sha256, createHash('sha256').update('<roblox place v2>').digest('hex'));
 });
 
 test('with two machines allowed, the one with fewer copies takes it', async () => {
@@ -785,7 +811,8 @@ test('TEST_COPIES_KEEP_RUNNING_UNLISTED (EDU 2026-12-11): a copy whose window le
   s.tc.copies.windowGone(id);
   await settle();
   assert.equal(s.decisions().filter((d) => d.constant === 'testCopies.TEST_COPIES_KEEP_RUNNING_UNLISTED').length, 1);
-  const b = await s.open({ project: 'harbor' });
+  // copies.open with no ticket: the plain wait for room, refused after TEST_COPIES_ROOM_WAIT_MS.
+  const b = await s.tc.copies.open({ project: 'harbor' });
   assert.equal(b.ok, false, 'it still holds the slot');
   assert.match(b.error, /'agent' already has 1 test copies open/);
 
@@ -1018,7 +1045,7 @@ test("one cap for every copy (Test copies at once, Alex 2026-12-07): a 2-player 
   const target = duel.opened.target_studio_id;
   assert.equal(s.tc.copies.openCount('agent'), 1);
   assert.equal(s.tc.copies.openCount('agent', { others: true }), 0, "run_playtest's own copy is counted in its slots, not here");
-  const late = await s.open({ project: 'harbor', purpose: 'agent copy 2' });
+  const late = await s.tc.copies.open({ project: 'harbor', purpose: 'agent copy 2' });
   assert.equal(late.ok, false);
   assert.match(late.error, /'agent' already has 3 test copies open, its limit/);
   // The test is done: the copy goes on with one Studio, and an agent's copy fits.
@@ -1039,4 +1066,136 @@ test('testCopies.saveSyncHolder (2026-12-07: no special rules for one machine): 
   off.studios.add('agent', { id: 'own', name: 'Hollow Game (placeId: 555)', placeId: PLACE });
   assert.equal((await off.open({ project: 'harbor' }, { intent: 'Check the synced code on the Mac' })).ok, true);
   assert.deepEqual(off.studios.saved, [], 'off: left alone');
+});
+
+// ------------------------------------------------------------ the pre-copy save (Gateway 10x plan B2)
+
+/** A pipeline log that keeps its lines. */
+const keptLog = () => { const lines = []; return { lines, file: null, flush: async () => {}, record: (kind, fields) => lines.push({ kind, ...fields }) }; };
+
+test('hub_save tells "no hub Studio of this place is open" from "the save failed"; only a failed save warns, and the copy is made either way', async () => {
+  const s = await setup();
+  const none = await s.open({ project: 'harbor', open: false });
+  assert.equal(none.hub_save.status, 'none_open');
+  assert.deepEqual(none.hub_save.windows, []);
+  assert.equal(none.warning, undefined, 'nothing to save is no warning');
+  s.studios.add('win', { id: 'main', name: 'Hollow Game (placeId: 555)', placeId: PLACE, saveStatus: 'Failed' });
+  const failed = await s.open({ project: 'harbor' });
+  assert.equal(failed.ok, true, 'the copy still runs');
+  assert.equal(failed.opened.status, 'connected');
+  assert.equal(failed.hub_save.status, 'failed');
+  assert.deepEqual(failed.hub_save.windows.map((w) => [w.target_studio_id, w.status, w.reason]), [['win:main', 'Failed', 'save failed']]);
+  assert.match(failed.warning, /could not be saved first/);
+  assert.ok(s.decisions().some((d) => d.constant === 'testCopies.TEST_COPIES_SAVE_HUB_STUDIOS_FIRST' && /win:main Failed \(save failed\)/.test(d.summary)), 'the Decision names the window and the reason');
+});
+
+test('TEST_COPIES_HUB_SAVE_PROBE_FIRST: a hub Studio that does not answer a quick check is skipped at once, never waited on; the copy warns', async () => {
+  const s = await setup();
+  s.studios.add('win', { id: 'dead', name: 'Hollow Game (placeId: 555)', placeId: PLACE, answers: false });
+  s.studios.add('win', { id: 'live', name: 'Hollow Game (placeId: 555)', placeId: PLACE });
+  const t0 = s.clock.now();
+  const r = await s.tc.copies.saveFirst('harbor');
+  assert.equal(s.clock.now() - t0, 0, 'no wait for the save timeout');
+  assert.equal(r.status, 'failed');
+  const dead = r.windows.find((w) => w.target_studio_id === 'win:dead');
+  assert.equal(dead.status, 'NotAnswering');
+  assert.match(dead.reason, /did not answer a quick check/);
+  assert.deepEqual(s.studios.saved, ['win:live'], 'no save was sent to the one that did not answer');
+});
+
+test('saves to one Studio run in order (a queued one is shared), different Studios save at once; testCopies.hubSaveTimeoutSeconds is each save\'s limit', async () => {
+  const s = await setup({ values: { ...AGENT_ALLOWED, global: { 'testCopies.hubSaveTimeoutSeconds': 7 } } });
+  s.studios.add('win', { id: 'a', name: 'Hollow Game (placeId: 555)', placeId: PLACE });
+  s.studios.add('win', { id: 'b', name: 'Hollow Game (placeId: 555)', placeId: PLACE });
+  /** @type {{id: string, timeoutMs: number, done: () => void}[]} */
+  const running = [];
+  const log = [];
+  s.studios.save = (id, o) => new Promise((resolve) => {
+    log.push(`start ${id}`);
+    running.push({ id, timeoutMs: o?.timeoutMs, done: () => { log.push(`end ${id}`); resolve({ status: 'Saved' }); } });
+  });
+  const tick = async () => { for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r)); };
+  const first = s.tc.copies.saveFirst('harbor');
+  await tick();
+  assert.deepEqual(log.sort(), ['start win:a', 'start win:b'], 'both Studios save at once');
+  assert.deepEqual(running.map((r) => r.timeoutMs), [7000, 7000]);
+  // Two more saves asked while the first ones run: they queue behind them, and share one save per Studio.
+  const second = s.tc.copies.saveFirst('harbor');
+  const third = s.tc.copies.saveFirst('harbor');
+  await tick();
+  assert.equal(log.length, 2, 'nothing starts on a Studio while its save runs');
+  for (const r of running.splice(0)) r.done();
+  const one = await first;
+  assert.equal(one.status, 'saved');
+  await tick();
+  assert.deepEqual(log.slice(2).sort(), ['end win:a', 'end win:b', 'start win:a', 'start win:b'].slice(0, 4).sort(), 'the queued saves start once the first ones end');
+  assert.equal(running.length, 2, 'the second and third requests share one save per Studio');
+  for (const r of running.splice(0)) r.done();
+  const [two, three] = await Promise.all([second, third]);
+  assert.equal(two.status, 'saved');
+  assert.deepEqual(two.windows, three.windows, 'the same saves');
+});
+
+test('callCtx.saved: a save made earlier (run_playtest, while its run waited in line) is used as is, never repeated', async () => {
+  const s = await setup();
+  s.studios.add('win', { id: 'main', name: 'Hollow Game (placeId: 555)', placeId: PLACE });
+  const early = await s.tc.copies.saveFirst('harbor');
+  assert.deepEqual(s.studios.saved, ['win:main']);
+  const r = await s.tc.copies.open({ project: 'harbor' }, { saved: Promise.resolve(early), room: {} });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(s.studios.saved, ['win:main'], 'not saved again');
+  assert.equal(r.hub_save.status, 'saved');
+});
+
+test('open_test_copy saves before it waits for room: a full machine holds no save, and the save holds no room', async () => {
+  const s = await setup(CAP(1));
+  s.studios.add('win', { id: 'main', name: 'Hollow Game (placeId: 555)', placeId: PLACE });
+  const holder = s.hosts.get('agent').addProcess({ file: '/Users/tester/.rag/places/other-20261204-110000.v3.rbxl' }, 60);
+  const t = await s.open({ project: 'harbor' });
+  assert.equal(t.status, 'queued');
+  assert.deepEqual(s.studios.saved, ['win:main'], 'saved while it waited for room');
+  const list = s.activity.list();
+  const savedAt = list.findIndex((e) => e.type === 'test-copy' && /saved place 555 before a test copy/.test(e.message));
+  const heldAt = list.findIndex((e) => e.kind === 'decision' && e.rule === 'testCopies.maxPerMachine' && e.action === 'hold');
+  assert.ok(savedAt >= 0 && savedAt < heldAt, 'the save came before the wait for room');
+  s.hosts.get('agent').stopStudio(holder);
+  const got = await collect(s, t.ticket);
+  assert.equal(got.opened.status, 'connected', JSON.stringify(got));
+  assert.deepEqual(s.studios.saved, ['win:main'], 'not saved again once room came');
+});
+
+test('the pipeline log: each window\'s save and a summary, the download\'s location and sha256, the slot\'s opening time, and a hand-opened copy\'s hold when it closes', async () => {
+  const pipelineLog = keptLog();
+  const s = await setup({ deps: { pipelineLog } });
+  s.studios.add('win', { id: 'main', name: 'Hollow Game (placeId: 555)', placeId: PLACE, saveStatus: 'Failed' });
+  const r = await s.open({ project: 'harbor' });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const saves = pipelineLog.lines.filter((l) => l.kind === 'hub-save');
+  assert.deepEqual(saves.map((l) => [l.target_studio_id ?? 'summary', l.status, l.reason ?? null]), [['win:main', 'Failed', 'save failed'], ['summary', 'failed', null]]);
+  const [dl] = pipelineLog.lines.filter((l) => l.kind === 'download');
+  assert.equal(dl.placeId, PLACE);
+  assert.equal(dl.location_key, 'cdn.test/place/555');
+  assert.equal(dl.sha256, createHash('sha256').update('<roblox place 555 bytes>').digest('hex'));
+  assert.equal(dl.sha256, r.snapshot.sha256, 'the same bytes as the copy');
+  assert.match(dl.location_sha, /^[0-9a-f]{64}$/);
+  const opening = pipelineLog.lines.find((l) => l.kind === 'slot' && l.holder === 'opening');
+  assert.deepEqual([opening.machine, opening.scripted, opening.status], ['agent', false, 'connected']);
+  s.clock.advance(90_000);
+  await s.close(r.opened.target_studio_id);
+  const hand = pipelineLog.lines.find((l) => l.kind === 'slot' && l.holder === 'hand');
+  assert.equal(hand.target_studio_id, r.opened.target_studio_id);
+  assert.equal(hand.open_seconds, 90);
+});
+
+test('Room.beforeLaunch is awaited after the copy is built and delivered, right before its launch; a copy that fails before its launch never calls it', async () => {
+  const s = await setup();
+  const seen = [];
+  const r = await s.tc.copies.open({ project: 'harbor' }, { room: { beforeLaunch: async () => { seen.push({ launches: s.hosts.get('agent').launches.length, files: s.hosts.get('agent').files.size }); }, onLaunched: () => seen.push('launched') } });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(seen, [{ launches: 0, files: 1 }, 'launched'], 'delivered, not launched yet; then launched');
+  const broken = await setup({ roblox: { keyWorks: false, cookieWorks: false } });
+  let called = false;
+  const failed = await broken.tc.copies.open({ project: 'harbor' }, { room: { beforeLaunch: async () => { called = true; } } });
+  assert.equal(failed.ok, false);
+  assert.equal(called, false);
 });

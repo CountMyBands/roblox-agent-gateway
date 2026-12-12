@@ -49,7 +49,7 @@ export const PAGES = {
       // Agents starting Play and recording video are the start_stop_play and video_capture switches under Tools
       // (their own settings were retired 2026-12-04, the user: "remove settings that are already other settings").
       // Which machine fills first (the user 2026-12-07: "like i can pick where playtests go?"): orderRows.
-      { title: 'Playtests', rows: ['playtests.order', 'testCopies.saveSyncHolder', 'testCopies.idleCloseMinutes'] },
+      { title: 'Playtests', rows: ['playtests.order', 'testCopies.saveSyncHolder', 'testCopies.hubSaveTimeoutSeconds', 'testCopies.idleCloseMinutes'] },
       { title: 'Tools', rows: ['@tools'] },
       { title: 'Studio timings', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs', 'studio.launch.relaunchCooldownMinutes'] },
       { title: 'Studio windows', rows: ['studio.launch.closeStartPage'] },
@@ -168,6 +168,7 @@ const LINE = {
   'playtests.allowed': "Agents' test copies and playtests go here.",
   'testCopies.maxPerMachine': "Every agent's and run_playtest's copy here. A 2-player test counts as 3.",
   'testCopies.saveSyncHolder': 'Before a copy, save the Studio syncing the game, on any machine.',
+  'testCopies.hubSaveTimeoutSeconds': 'How long one save before a copy may take. Past it, the copy goes on.',
   'uploads.locked': 'Nothing is sent to Roblox while this is on.',
   'screening.enabled': 'A second opinion on every image before it goes up.',
   'screening.engine': 'The AI that judges each image, on your own login.',

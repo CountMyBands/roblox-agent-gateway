@@ -3,7 +3,8 @@
 // playtest the same game at once. A copy is the place at one moment:
 //   1. save      the hub's open Studios of that place are saved first
 //                (TEST_COPIES_SAVE_HUB_STUDIOS_FIRST), so the download has the
-//                code Rojo synced into them;
+//                code Rojo synced into them: before the copy takes room on a
+//                machine (saveFirst), one save at a time per Studio;
 //   2. snapshot  the place's latest saved version, downloaded from Roblox
 //                with the active account (TEST_COPIES_DOWNLOAD_ACCOUNT), or a
 //                .rbxl on the hub;
@@ -39,8 +40,10 @@ import {
   TEST_COPIES_ROOM_POLL_MS, TEST_COPIES_ROOM_WAIT_MS, TEST_COPIES_ROOM_WAIT_TEXT, TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED, TEST_COPIES_ROOM_QUEUE_TEXT, TEST_COPIES_PICK_SIGN_IN_WAIT_MS,
   TEST_COPIES_SAVE_ONLY_STATUSES, TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_MODERATED_TEXT, TEST_COPIES_DOWNLOAD_HELD_TEXT, TEST_COPIES_DOWNLOAD_NOTHING_TEXT,
   TEST_COPIES_FLAG_UNPLAYED, TEST_COPIES_ONLY_PROJECT_PLACES, TEST_COPIES_ONLY_PROJECT_PLACES_TEXT, TEST_COPIES_PLACE_FILE_MATCHES_PROJECT, TEST_COPIES_PLACE_FILE_MATCHES_PROJECT_TEXT,
-  TEST_COPIES_UNPLAYED_TEXT, TEST_COPIES_REFERENCE_COPIES, TEST_COPIES_COUNT_PLAY_PROCESSES,
+  TEST_COPIES_UNPLAYED_TEXT, TEST_COPIES_REFERENCE_COPIES, TEST_COPIES_COUNT_PLAY_PROCESSES, TEST_COPIES_HUB_SAVE_PROBE_FIRST,
+  TEST_COPIES_TICKET_AFTER_ROOM_WAIT, TEST_COPIES_TICKETS_KEPT, TEST_COPIES_TICKET_NEXT_TEXT, TEST_COPIES_TICKET_ID_BYTES,
 } from '../../constants/testCopies.js';
+import { noPipelineLog } from '../../core/pipelineLog.js';
 import { launchedProcess, parseProcessRole } from '../launch/processMatch.js';
 import { STUDIO_LAUNCH_WAIT_MS } from '../../constants/launches.js';
 import { realSleep } from '../launch/launcher.js';
@@ -84,11 +87,17 @@ import { ROJO_SYNC_TEST_COPIES_ONLY_TEXT } from '../../constants/rojo.js';
  * @property {(projectId: string, windows: string[]) => Promise<string|null>} [syncCheck]  why a copy of the project may have old code (the Rojo feature's sync.codeWarning; TEST_COPIES_WARN_STALE_CODE), or null
  * @property {(projectId: string, target: string, placeId: number, timeoutSeconds: number) => Promise<CopySync>} [copySync]  a copy's sync: as it opens
  *   (TEST_COPIES_ROJO_SYNC) and sync_test_copy (the Rojo feature's copySync: only a gateway test copy of one of the project's places)
+ * @property {import('../../core/pipelineLog.js').PipelineLog} [pipelineLog]  the playtest pipeline log (hub saves, downloads, slot holders)
  *
  * @typedef {{ok: boolean, skipped?: boolean, refused?: boolean, error?: string, link?: string, seconds?: number, method?: 'once'|'connect',
  *   changes?: {added: number, updated: number, removed: number, unapplied: number}, unappliedSummary?: string}} CopySync
  * @property {(ms: number, signal?: AbortSignal) => Promise<void>} [sleep]  waiting for room (tests: the fake clock)
- * @property {(machine: string) => Promise<unknown>|void} [makeRoom]  close a copy nobody is using on a full machine while someone waits (run_playtest's warm copies)
+ *
+ * @typedef {{target_studio_id: string, status: string, seconds: number, reason?: string}} WindowSave  one Studio's pre-copy save
+ *   (status: save_place's, 'Failed', or 'NotAnswering' when its quick check got no answer and no save was tried)
+ * @typedef {{status: 'saved'|'none_open'|'failed'|'no_place', seconds: number, windows: WindowSave[], reason?: string}} HubSave
+ *   the pre-copy save (saveFirst): saved (every window Saved or NotNeeded), none_open (no Studio of the place to save), failed
+ *   (a window not saved, or the Studios could not be listed: the copy is the place as Roblox last saved it), no_place (nothing to save for)
  *
  * @typedef {import('../../core/testCopy.js').TestCopy & {state: 'built'|'starting'|'open'}} ListedCopy
  * @typedef {{machine: string, file: string, target: string|null, pid: number|null, placeId: string|null, project: string|null, purpose: string|null, openedAt: string, opened: boolean, kind?: 'test'|'reference', reference?: string|null, scripted?: boolean, run?: string}} CopyRecord
@@ -99,7 +108,12 @@ import { ROJO_SYNC_TEST_COPIES_ONLY_TEXT } from '../../constants/rojo.js';
  * @property {(at: {position: number, machine: string, open: number|null, limit: number|null}) => void} [onWait]  its place in line, after each look
  * @property {() => void} [onClaimed]  room was found: the copy is being made
  * @property {() => void} [onLaunched]  the copy's Studio was launched (or nothing was): what is left is the wait for its connection
- * @property {(machine: string) => Promise<unknown>|void} [makeRoom]  close a copy nobody is using on that full machine (run_playtest's warm copies)
+ * @property {() => void} [onTicket]  the wait for room passed TEST_COPIES_ROOM_WAIT_MS (once): open_test_copy answers a ticket now and keeps waiting
+ * @property {() => boolean} [detached]  its caller answered already (a ticket): the wait for room does not come off the connect wait
+ * @property {() => Promise<void>} [beforeLaunch]  awaited right before the launch (launcher.open), after the copy is built,
+ *   checked for stale code, delivered and recorded: run_playtest takes its turn in its launch chain here, so the download and
+ *   delivery run outside it. Never called when the copy fails or is refused before its launch (onLaunched then is not either);
+ *   a throw ends the open with that error, the copy unlaunched
  * @property {string} [run]  the run_playtest run it is for (its id), so the copies one run spreads over read as parts of it
  * @property {number} [weight]  Studios the copy runs at once on its machine (a multi-client test's copy, server and players:
  *   clients + 1); it waits until that many fit, and holds them until reserve(target, 0) or it closes
@@ -160,12 +174,26 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   const fetchImpl = deps.fetch ?? fetch;
   const gitState = deps.gitState ?? defaultGitState;
   const sleep = deps.sleep ?? realSleep;
+  const pipelineLog = deps.pipelineLog ?? noPipelineLog;
   /** @type {Map<number, Promise<{file: string, via?: string}>>} one download per place at a time */
   const downloads = new Map();
   /** @type {Map<string, number>} copy file names handed out recently → when */
   const naming = new Map();
   /** @type {Map<string, number>} when a tool last ran on each open copy */
   const lastUsed = new Map();
+  /** @type {Map<string, {machine: string, at: number, openingMs: number, scripted: boolean}>} copies this process opened, by window: when each connected (the pipeline log's slot lines) */
+  const holding = new Map();
+  /**
+   * A copy's window closed or went away: an open_test_copy copy's time holding its slot goes to the pipeline log
+   * (run_playtest logs its own copies' holds). @param {string} id
+   */
+  const slotEnded = (id) => {
+    const held = holding.get(id);
+    if (!held) return;
+    holding.delete(id);
+    if (held.scripted) return;
+    pipelineLog.record('slot', { holder: 'hand', machine: held.machine, target_studio_id: id, opening_seconds: Math.round(held.openingMs / SECOND * TENTHS) / TENTHS, open_seconds: Math.round((now() - held.at) / SECOND * TENTHS) / TENTHS });
+  };
   /** @type {Map<string, number>} test-copy processes no listed Studio accounts for, machine:pid → first seen */
   const strays = new Map();
   /** @type {Set<string>} copies past their idle time but spared as active, so the Decision is recorded once */
@@ -226,6 +254,24 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     };
   }
 
+  /**
+   * The pipeline log's download line (passive): where Roblox said the place is (its host and path, and a hash of the
+   * whole address, which may carry a signature) and the bytes' sha256, so the same address can be checked against the same bytes.
+   * @param {number} placeId @param {string} via @param {string} location @param {Buffer} bytes @param {number} ms
+   */
+  function logDownload(placeId, via, location, bytes, ms) {
+    try {
+      let key = location;
+      try { const u = new URL(location); key = `${u.host}${u.pathname}`; } catch { /* not a URL: kept whole */ }
+      pipelineLog.record('download', {
+        placeId, via, location_key: key,
+        location_sha: crypto.createHash('sha256').update(location).digest('hex'),
+        sha256: crypto.createHash('sha256').update(bytes).digest('hex'),
+        bytes: bytes.length, seconds: Math.round(ms / SECOND * TENTHS) / TENTHS,
+      });
+    } catch { /* a log line is never worth a failure */ }
+  }
+
   // The place's latest saved version. A Team Create place saves itself every
   // few minutes, so this is close to what its editors see.
   // Tried in turn: the Place downloads slot's key (unless held), the cookie (TEST_COPIES_DOWNLOAD_VIA's order), then, whenever
@@ -255,11 +301,13 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         if (i >= routes.length) break;
       }
       const route = routes[i];
+      const started = now();
       try {
         const location = deliveryLocation(JSON.parse((await fetchBytes(route.url, { ...route.headers, Accept: 'application/json' })).toString('utf8')));
         if (!location) throw new Error('Roblox gave no download location');
         const bytes = await fetchBytes(location, {});
         if (bytes.length < TEST_COPIES_DOWNLOAD_MIN_BYTES) throw new Error(`the download has only ${bytes.length} bytes`);
+        logDownload(placeId, route.via, location, bytes, now() - started);
         return { bytes, via: route.via };
       } catch (e) {
         failures.push(`${route.via}: ${errorText(e)}`);
@@ -367,16 +415,80 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     return { file: out, name, source };
   }
 
+  // ------------------------------------------------------------ the pre-copy save
+  // TEST_COPIES_SAVE_HUB_STUDIOS_FIRST: the hub's Studios of the place (and the sync holder, testCopies.saveSyncHolder) are
+  // saved before a copy downloads the place. The save runs before the copy takes room on a machine (saveFirst, called
+  // by open() before claim(), or by run_playtest while its run waits in line), so a slow save holds no room and no
+  // launch. Saves to one Studio run one after another; different Studios save at once. Each window's save is logged
+  // (the pipeline log's hub-save lines) with its status, seconds and reason.
+
+  /** @type {Map<string, {tail: Promise<unknown>, queued: Promise<WindowSave>|null}>} each Studio's saves, in order */
+  const saveLines = new Map();
+  /** The save timeout for one window (testCopies.hubSaveTimeoutSeconds), read on each save. */
+  const saveTimeoutMs = () => {
+    const seconds = Number(rules.get('testCopies.hubSaveTimeoutSeconds'));
+    return (Number.isFinite(seconds) && seconds > 0 ? seconds : TEST_COPIES_HUB_SAVE_TIMEOUT_MS / SECOND) * SECOND;
+  };
+
   /**
-   * Saves the hub's open Studios of a place (never a test copy), and, with testCopies.saveSyncHolder on, the Studio
-   * holding the project's Rojo sync on whichever machine it is, so the download holds what Rojo synced into them.
-   * @param {number} placeId @param {string|null} [projectId]
+   * One Studio's save: a quick check first (TEST_COPIES_HUB_SAVE_PROBE_FIRST: no answer, no save), then save_place
+   * within testCopies.hubSaveTimeoutSeconds. Never throws. @param {string} id @param {{placeId: number, project: string}} about
+   * @returns {Promise<WindowSave>}
    */
-  async function saveLatest(placeId, projectId = null) {
+  async function saveOne(id, about) {
+    const started = now();
+    const took = () => Math.round((now() - started) / SECOND * TENTHS) / TENTHS;
+    /** @type {WindowSave} */
+    let out;
+    try {
+      const answers = TEST_COPIES_HUB_SAVE_PROBE_FIRST ? await studios.mode(id).catch(() => null) : true;
+      if (!answers) {
+        out = { target_studio_id: id, status: 'NotAnswering', seconds: took(), reason: 'it did not answer a quick check (get_studio_state within health.probeTimeoutMs), so it was not saved' };
+      } else {
+        const r = await studios.save(id, { timeoutMs: saveTimeoutMs() });
+        out = { target_studio_id: id, status: r.status, seconds: took(), ...(r.error ? { reason: String(r.error) } : {}) };
+      }
+    } catch (e) {
+      out = { target_studio_id: id, status: 'Failed', seconds: took(), reason: errorText(e) };
+    }
+    pipelineLog.record('hub-save', { placeId: about.placeId, project: about.project, target_studio_id: id, status: out.status, seconds: out.seconds, ...(out.reason ? { reason: out.reason } : {}) });
+    return out;
+  }
+
+  /**
+   * Queues one Studio's save behind the saves already asked of it. A save asked for while one there is queued but not
+   * yet started joins that one: it starts after this request, so it covers it.
+   * @param {string} id @param {{placeId: number, project: string}} about @returns {Promise<WindowSave>}
+   */
+  function saveWindow(id, about) {
+    let line = saveLines.get(id);
+    if (!line) { line = { tail: Promise.resolve(), queued: null }; saveLines.set(id, line); }
+    if (line.queued) return line.queued;
+    const l = line;
+    /** @type {Promise<WindowSave>} */
+    const mine = l.tail.then(() => {
+      // Started: a later request queues a save of its own.
+      if (l.queued === mine) l.queued = null;
+      return saveOne(id, about);
+    });
+    l.queued = mine;
+    const tail = mine.then(() => {}, () => {});
+    l.tail = tail;
+    void tail.then(() => { if (l.tail === tail && !l.queued && saveLines.get(id) === l) saveLines.delete(id); });
+    return mine;
+  }
+
+  /**
+   * The Studios to save before a copy of the place: the hub's open Studios of it (never a test copy; only those
+   * TEST_COPIES_SAVE_ONLY_STATUSES allows), and, with testCopies.saveSyncHolder on, the Studio holding the project's
+   * Rojo sync on whichever machine it is. Throws when the hub's Studios cannot be listed.
+   * @param {number} placeId @param {string|null} projectId @returns {Promise<string[]>}
+   */
+  async function windowsToSave(placeId, projectId) {
     const hub = router.hub();
     /** @type {string[]} */
-    let ids = [];
-    if (hub) try {
+    const ids = [];
+    if (hub) {
       const listed = await studios.listOn(hub);
       for (const s of listed) {
         if (testCopyOf(s.target_studio_id)) continue;
@@ -386,19 +498,53 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         if (!TEST_COPIES_SAVE_ONLY_STATUSES.includes(status === 'gone' ? 'idle' : status)) continue;
         if ((await studios.placeIdOf(s.target_studio_id, s.name)) === placeId) ids.push(s.target_studio_id);
       }
-    } catch { ids = []; }
+    }
     const holder = projectId && rules.get('testCopies.saveSyncHolder') !== false ? deps.syncHolder?.(projectId) ?? null : null;
     if (holder && !ids.includes(holder) && !testCopyOf(holder)) {
       const status = deps.studioStatus?.(holder) ?? 'idle';
       if (TEST_COPIES_SAVE_ONLY_STATUSES.includes(status)) ids.push(holder);
     }
-    const results = [];
-    for (const id of ids) results.push({ target_studio_id: id, ...(await studios.save(id)) });
-    if (results.length) activity.event({ type: 'test-copy', machine: hub ?? undefined, message: `saved place ${placeId} before a test copy: ${results.map((r) => `${r.target_studio_id} ${r.status}`).join(', ')}` });
-    return results;
+    return ids;
   }
 
-  // ------------------------------------------------------------ what a fresh copy would hold
+  /**
+   * The pre-copy save of a project's place (TEST_COPIES_SAVE_HUB_STUDIOS_FIRST), started now: every Studio to save
+   * (windowsToSave) at once, each in its own line (saveWindow). Never throws. placeId: the place the copy is made from
+   * (default: the project's own).
+   * @param {string} projectRef @param {{placeId?: number|null}} [o] @returns {Promise<HubSave>}
+   */
+  async function saveFirst(projectRef, o = {}) {
+    const started = now();
+    const took = () => Math.round((now() - started) / SECOND * TENTHS) / TENTHS;
+    /** @type {number|null} */
+    let placeId = null;
+    let project = '';
+    /** @returns {Promise<HubSave>} */
+    const run = async () => {
+      const found = deps.projects.find(projectRef);
+      if ('error' in found) return { status: 'no_place', seconds: 0, windows: [], reason: found.error };
+      project = found.project.name;
+      placeId = o.placeId ?? projectPlaceId(found.project);
+      if (!Number.isSafeInteger(placeId) || /** @type {number} */ (placeId) <= 0) return { status: 'no_place', seconds: 0, windows: [], reason: fill(TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, { project }) };
+      const about = { placeId: /** @type {number} */ (placeId), project };
+      /** @type {string[]} */
+      let ids;
+      try { ids = await windowsToSave(about.placeId, found.project.id); } catch (e) {
+        return { status: 'failed', seconds: took(), windows: [], reason: `the hub's Studios could not be listed: ${errorText(e)}` };
+      }
+      const windows = ids.length ? await Promise.all(ids.map((id) => saveWindow(id, about))) : [];
+      const failed = windows.filter((w) => !['Saved', 'NotNeeded'].includes(w.status));
+      if (windows.length) activity.event({ type: 'test-copy', machine: router.hub() ?? undefined, message: `saved place ${placeId} before a test copy: ${windows.map((w) => `${w.target_studio_id} ${w.status} (${w.seconds} s)`).join(', ')}` });
+      return { status: !windows.length ? 'none_open' : failed.length ? 'failed' : 'saved', seconds: took(), windows };
+    };
+    /** @type {HubSave} */
+    let out;
+    try { out = await run(); } catch (e) { out = { status: 'failed', seconds: took(), windows: [], reason: errorText(e) }; }
+    pipelineLog.record('hub-save', { summary: true, placeId, project, status: out.status, seconds: out.seconds, windows: out.windows.length, ...(out.reason ? { reason: out.reason } : {}) });
+    return out;
+  }
+
+  // ------------------------------------------------------------ the snapshot's hash
 
   /** @type {Map<string, {mtimeMs: number, size: number, sha256: Promise<string>}>} */
   const hashes = new Map();
@@ -418,31 +564,6 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     hashes.set(file, { mtimeMs: st.mtimeMs, size: st.size, sha256 });
     sha256.catch(() => { if (hashes.get(file)?.sha256 === sha256) hashes.delete(file); });
     return sha256;
-  }
-
-  /**
-   * What a fresh copy of the project would be made from right now, by the same steps open() takes (the hub's Studios of
-   * the place saved first, then the place's latest saved version, downloaded now): its sha256 hash. A copy
-   * made from the same bytes holds the same place (run_playtest's warm copies, PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY).
-   * unsure: a hub Studio could not be saved, so the place may lag what Rojo synced.
-   * @param {string} projectRef
-   * @returns {Promise<{ok: true, sha256: string, unsure?: string}|{ok: false, error: string}>}
-   */
-  async function placeState(projectRef) {
-    try {
-      const found = deps.projects.find(projectRef);
-      if ('error' in found) return { ok: false, error: found.error };
-      const placeId = projectPlaceId(found.project);
-      if (!Number.isSafeInteger(placeId) || /** @type {number} */ (placeId) <= 0) return { ok: false, error: fill(TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, { project: found.project.name }) };
-      /** @type {{target_studio_id?: string, status: string, error?: string}[]} */
-      let saved;
-      try { saved = await saveLatest(/** @type {number} */ (placeId), found.project.id); } catch (e) { saved = [{ status: 'Failed', error: errorText(e) }]; }
-      const notSaved = saved.find((s) => !['Saved', 'NotNeeded'].includes(s.status));
-      const snap = await snapshot(/** @type {number} */ (placeId));
-      return { ok: true, sha256: await hashOf(snap.file), ...(notSaved ? { unsure: `${notSaved.target_studio_id ?? 'a hub Studio'} could not be saved first (${notSaved.status}${notSaved.error ? `: ${notSaved.error}` : ''})` } : {}) };
-    } catch (e) {
-      return { ok: false, error: errorText(e) };
-    }
   }
 
   // ------------------------------------------------------------ where it goes
@@ -642,6 +763,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     const waitMs = room.waitMs ?? TEST_COPIES_ROOM_WAIT_MS;
     /** @type {{asked: string|null}|null} this call's place in roomQueue once it waits */
     let ticket = null;
+    let ticketed = false;
     try {
       for (let attempt = 0; ; attempt++) {
         // Someone came first: room that frees is theirs, so a newcomer does not even look.
@@ -671,15 +793,15 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
           activity.decide({ rule: 'testCopies.maxPerMachine', action: 'hold', machine: detail.machine || undefined, summary: `Holding a test copy ${detail.seconds === null ? 'until room frees' : `up to ${detail.seconds}s`}: ${fullText}${got ? ', its limit' : ''}`, detail });
         }
         room.onWait?.({ position: ahead + 1, machine: detail.machine, open: detail.open, limit: detail.limit });
+        // TEST_COPIES_TICKET_AFTER_ROOM_WAIT: past TEST_COPIES_ROOM_WAIT_MS open_test_copy answers a ticket, and this wait goes on.
+        if (room.onTicket && !ticketed && waited >= TEST_COPIES_ROOM_WAIT_MS) { ticketed = true; room.onTicket(); }
         const why = room.giveUp?.();
         if (why) return { refusal: { ok: false, error: why, ended: true } };
         if (waited >= waitMs) {
           const agentText = fill(got ? TEST_COPIES_ROOM_WAIT_TEXT : TEST_COPIES_ROOM_QUEUE_TEXT, { full: fullText, ahead, seconds: Math.round(waited / SECOND) });
           return { refusal: refuse({ rule: 'testCopies.maxPerMachine', machine: detail.machine || undefined, summary: `Refused a test copy: ${fullText}${got ? ', its limit,' : ','} after waiting ${Math.round(waited / SECOND)}s`, agentText, detail }) };
         }
-        // Room may be freed by closing a copy nobody is using (run_playtest's warm copies).
-        if (got && first) await (room.makeRoom ?? deps.makeRoom)?.(first.machine);
-        await nap(Math.min(TEST_COPIES_ROOM_POLL_MS, waitMs - waited));
+        await nap(Math.min(TEST_COPIES_ROOM_POLL_MS, waitMs - waited, room.onTicket && !ticketed ? Math.max(0, TEST_COPIES_ROOM_WAIT_MS - waited) : Infinity));
       }
     } finally {
       // Leaving the line (room taken, refused or given up) lets the next one look at once.
@@ -693,9 +815,54 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   // ------------------------------------------------------------ open_test_copy
 
   /**
-   * Makes, delivers and opens a copy. Answers v2's shape plus `purpose`.
+   * The place a copy is made from: a place_file on the hub (a reference copy when it is not one of the project's own
+   * places), else a published place id (the project's own by default). A refusal when it can't be.
+   * @param {Project} project @param {Record<string, *>} args
+   * @returns {{placeId: number|null, placeFile: string|null, reference: string|null}|{refusal: Record<string, *>}}
+   */
+  function placeOf(project, args) {
+    if (args.place_file != null && String(args.place_file).trim()) {
+      const placeFile = path.resolve(String(args.place_file).trim());
+      if (TEST_COPIES_PLACE_FILE_HUB_ONLY && !isPlaceFile(placeFile)) return { refusal: refuse({ constant: 'testCopies.TEST_COPIES_PLACE_FILE_HUB_ONLY', summary: 'Refused a test copy: place_file is not a place file', agentText: 'place_file must be a .rbxl or .rbxlx file on the hub PC.' }) };
+      if (!fs.existsSync(placeFile)) return { refusal: refuse({ constant: 'testCopies.TEST_COPIES_PLACE_FILE_HUB_ONLY', summary: `Refused a test copy: no file at '${placeFile}' on the hub`, agentText: `There is no file at '${placeFile}' on the hub PC.` }) };
+      // TEST_COPIES_PLACE_FILE_MATCHES_PROJECT: a file named for another place or project is not this project's.
+      const wrong = TEST_COPIES_PLACE_FILE_MATCHES_PROJECT ? placeFileMismatch(project, placeFile, servedPlaceIds(project), deps.projects.list?.() ?? []) : null;
+      if (wrong) {
+        const other = wrong.placeId ? `place ${wrong.placeId}` : /** @type {string} */ (wrong.other);
+        return { refusal: refuse({
+          constant: 'testCopies.TEST_COPIES_PLACE_FILE_MATCHES_PROJECT', summary: `Refused a test copy of ${project.name} from ${baseName(placeFile)}: it looks like ${other}`,
+          agentText: fill(TEST_COPIES_PLACE_FILE_MATCHES_PROJECT_TEXT, { file: baseName(placeFile), other, project: project.name }),
+          detail: { project: project.id, placeFile },
+        }) };
+      }
+      // TEST_COPIES_REFERENCE_COPIES: a place that isn't one of the project's own is a reference copy, named after its file.
+      const reference = TEST_COPIES_REFERENCE_COPIES && !isOwnPlaceFile(project, placeFile, servedPlaceIds(project)) ? placeFileName(placeFile) || baseName(placeFile) : null;
+      return { placeId: null, placeFile, reference };
+    }
+    const placeId = args.place_id != null ? Number(args.place_id) : projectPlaceId(project);
+    if (!Number.isSafeInteger(placeId) || /** @type {number} */ (placeId) <= 0) {
+      return { refusal: refuse({ constant: 'testCopies.TEST_COPIES_PLACE_ID_FROM_PROJECT', summary: `Refused a test copy of ${project.name}: no place to copy`, agentText: fill(TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, { project: project.name }) }) };
+    }
+    // TEST_COPIES_ONLY_PROJECT_PLACES: never another game's place under this project's name.
+    const served = servedPlaceIds(project);
+    if (TEST_COPIES_ONLY_PROJECT_PLACES && served.length && !served.includes(/** @type {number} */ (placeId))) {
+      return { refusal: refuse({
+        constant: 'testCopies.TEST_COPIES_ONLY_PROJECT_PLACES', summary: `Refused a test copy of ${project.name} from place ${placeId}: ${project.name} serves only ${served.join(', ')}`,
+        agentText: fill(TEST_COPIES_ONLY_PROJECT_PLACES_TEXT, { placeId, project: project.name, served: served.map((id) => `place ${id}`).join(' or ') }),
+        detail: { project: project.id, placeId, servePlaceIds: served.join(', ') },
+      }) };
+    }
+    return { placeId: /** @type {number} */ (placeId), placeFile: null, reference: null };
+  }
+
+  /**
+   * Makes, delivers and opens a copy. Answers v2's shape plus `purpose`. The hub's Studios of the place are saved first
+   * (saveFirst), before the copy waits for room or takes it, unless callCtx.saved brings that save (run_playtest starts
+   * it when its run joins its line).
    * @param {Record<string, *>} args the call's arguments (intent may already be stripped)
-   * @param {{intent?: string, rawArgs?: Record<string, *>, room?: Room}} [callCtx] the raw call, so the purpose can fall back to its intent; room: how a caller inside the gateway waits for room
+   * @param {{intent?: string, rawArgs?: Record<string, *>, room?: Room, saved?: HubSave|Promise<HubSave>, agentRoom?: Room}} [callCtx] the raw call, so the
+   *   purpose can fall back to its intent; room: how a caller inside the gateway waits for room (run_playtest); saved: the
+   *   pre-copy save already made for this copy; agentRoom: open_test_copy's own wait (its ticket, openForAgent)
    */
   async function open(args = {}, callCtx = {}) {
     const purpose = purposeFrom({ ...args, intent: callCtx.intent ?? callCtx.rawArgs?.intent ?? args.intent });
@@ -707,98 +874,63 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     const found = deps.projects.find(args.project);
     if ('error' in found) return { ok: false, error: found.error };
     const project = found.project;
+    const place = placeOf(project, args);
+    if ('refusal' in place) return place.refusal;
+    // TEST_COPIES_SAVE_HUB_STUDIOS_FIRST: before any room is taken or waited for, so a slow save holds none.
+    const saved = place.placeId ? await (callCtx.saved ?? saveFirst(project.id, { placeId: place.placeId })) : null;
+    const scripted = Boolean(callCtx.room);
+    const room = callCtx.room ?? callCtx.agentRoom;
 
     // Where it goes. open: false only builds and delivers it, as v2.
     const asked = String(args.machine ?? '').trim() || null;
-    /** @type {string} */
-    let machine;
-    /** @type {Reach} */
-    let reach;
     if (args.open === false) {
       // TOOLS_MACHINE_ARGUMENT: not to a machine whose tool switches turn open_test_copy off (a named one the router refused already).
-      machine = asked || router.playtestMachines().find((/** @type {string} */ id) => !router.toolsOff(id).here.includes('open_test_copy')) || hub;
+      const machine = asked || router.playtestMachines().find((/** @type {string} */ id) => !router.toolsOff(id).here.includes('open_test_copy')) || hub;
       const r = hostFor(machine);
       if ('problem' in r) return refuse(r.problem);
-      reach = r;
-    } else {
-      const picked = await claim(asked, callCtx.room, Boolean(callCtx.room));
-      if ('refusal' in picked) return picked.refusal;
-      callCtx.room?.onClaimed?.();
-      const { slot } = picked;
-      // What it is for, so Devices lists it while it is still being made (beingMade): "N of M" counts it from here.
-      Object.assign(slot, { purpose, project: project.name, openedAt: new Date(now()).toISOString(), ...(callCtx.room?.run ? { run: callCtx.room.run } : {}) });
-      try {
-        const made = await make({ args, purpose, hub, project, machine: picked.machine, reach: picked.reach, slot, waited: picked.waited, onLaunched: callCtx.room?.onLaunched, scripted: Boolean(callCtx.room), run: callCtx.room?.run });
-        // Its server and players keep their room once the copy is open (reserve), with no moment between where a pick could take it.
-        const target = made?.opened?.target_studio_id;
-        if (slot.extra && typeof target === 'string' && target) reserve(target, slot.extra);
-        return made;
-      } finally {
-        starting.delete(slot);
-        wake();
-      }
+      return make({ args, purpose, hub, project, place, saved, machine, reach: r, slot: null, waited: 0 });
     }
-    return make({ args, purpose, hub, project, machine, reach, slot: null, waited: 0 });
+    const picked = await claim(asked, room, scripted);
+    if ('refusal' in picked) return picked.refusal;
+    room?.onClaimed?.();
+    const { slot } = picked;
+    // What it is for, so Devices lists it while it is still being made (beingMade): "N of M" counts it from here.
+    Object.assign(slot, { purpose, project: project.name, openedAt: new Date(now()).toISOString(), ...(callCtx.room?.run ? { run: callCtx.room.run } : {}) });
+    try {
+      const made = await make({
+        args, purpose, hub, project, place, saved, machine: picked.machine, reach: picked.reach, slot, waited: picked.waited,
+        // A ticketed open_test_copy (its caller answered already) waits the whole connect time.
+        detached: Boolean(callCtx.agentRoom?.detached?.()),
+        onLaunched: room?.onLaunched, beforeLaunch: room?.beforeLaunch, scripted, run: callCtx.room?.run,
+      });
+      // Its server and players keep their room once the copy is open (reserve), with no moment between where a pick could take it.
+      const target = made?.opened?.target_studio_id;
+      if (slot.extra && typeof target === 'string' && target) reserve(target, slot.extra);
+      return made;
+    } finally {
+      starting.delete(slot);
+      wake();
+    }
   }
 
   /**
    * Builds, delivers and (unless open: false) opens the copy on the chosen machine.
-   * @param {{args: Record<string, *>, purpose: string|null, hub: string, project: Project, machine: string, reach: Reach, slot: {machine: string, file: string|null}|null, waited: number, onLaunched?: () => void, scripted?: boolean, run?: string}} o
-   *   scripted: run_playtest's copy (it came with a room), which run_playtest counts in its own slots (openCount others)
+   * @param {{args: Record<string, *>, purpose: string|null, hub: string, project: Project, place: {placeId: number|null, placeFile: string|null, reference: string|null}, saved: HubSave|null,
+   *   machine: string, reach: Reach, slot: {machine: string, file: string|null}|null, waited: number, detached?: boolean, onLaunched?: () => void, beforeLaunch?: () => Promise<void>, scripted?: boolean, run?: string}} o
+   *   saved: the pre-copy save (saveFirst); waited: ms it waited for room; detached: its caller answered already (a ticket), so
+   *   the wait for room does not come off the connect wait; scripted: run_playtest's copy (it came with a room), which
+   *   run_playtest counts in its own slots (openCount others)
    */
-  async function make({ args, purpose, hub, project, machine, reach, slot, waited, onLaunched, scripted = false, run }) {
-
-    /** @type {string|null} */
-    let placeFile = null;
-    /** @type {number|null} */
-    let placeId = null;
-    /** @type {string|null} the reference place's name when this is a reference copy (TEST_COPIES_REFERENCE_COPIES) */
-    let reference = null;
-    if (args.place_file != null && String(args.place_file).trim()) {
-      placeFile = path.resolve(String(args.place_file).trim());
-      if (TEST_COPIES_PLACE_FILE_HUB_ONLY && !isPlaceFile(placeFile)) return refuse({ constant: 'testCopies.TEST_COPIES_PLACE_FILE_HUB_ONLY', summary: 'Refused a test copy: place_file is not a place file', agentText: 'place_file must be a .rbxl or .rbxlx file on the hub PC.' });
-      if (!fs.existsSync(placeFile)) return refuse({ constant: 'testCopies.TEST_COPIES_PLACE_FILE_HUB_ONLY', summary: `Refused a test copy: no file at '${placeFile}' on the hub`, agentText: `There is no file at '${placeFile}' on the hub PC.` });
-      // TEST_COPIES_PLACE_FILE_MATCHES_PROJECT: a file named for another place or project is not this project's.
-      const wrong = TEST_COPIES_PLACE_FILE_MATCHES_PROJECT ? placeFileMismatch(project, placeFile, servedPlaceIds(project), deps.projects.list?.() ?? []) : null;
-      if (wrong) {
-        const other = wrong.placeId ? `place ${wrong.placeId}` : /** @type {string} */ (wrong.other);
-        return refuse({
-          constant: 'testCopies.TEST_COPIES_PLACE_FILE_MATCHES_PROJECT', summary: `Refused a test copy of ${project.name} from ${baseName(placeFile)}: it looks like ${other}`,
-          agentText: fill(TEST_COPIES_PLACE_FILE_MATCHES_PROJECT_TEXT, { file: baseName(placeFile), other, project: project.name }),
-          detail: { project: project.id, placeFile },
-        });
-      }
-      // TEST_COPIES_REFERENCE_COPIES: a place that isn't one of the project's own is a reference copy, named after its file.
-      if (TEST_COPIES_REFERENCE_COPIES && !isOwnPlaceFile(project, placeFile, servedPlaceIds(project))) reference = placeFileName(placeFile) || baseName(placeFile);
-    } else {
-      placeId = args.place_id != null ? Number(args.place_id) : projectPlaceId(project);
-      if (!Number.isSafeInteger(placeId) || /** @type {number} */ (placeId) <= 0) {
-        return refuse({ constant: 'testCopies.TEST_COPIES_PLACE_ID_FROM_PROJECT', summary: `Refused a test copy of ${project.name}: no place to copy`, agentText: fill(TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, { project: project.name }) });
-      }
-      // TEST_COPIES_ONLY_PROJECT_PLACES: never another game's place under this project's name.
-      const served = servedPlaceIds(project);
-      if (TEST_COPIES_ONLY_PROJECT_PLACES && served.length && !served.includes(/** @type {number} */ (placeId))) {
-        return refuse({
-          constant: 'testCopies.TEST_COPIES_ONLY_PROJECT_PLACES', summary: `Refused a test copy of ${project.name} from place ${placeId}: ${project.name} serves only ${served.join(', ')}`,
-          agentText: fill(TEST_COPIES_ONLY_PROJECT_PLACES_TEXT, { placeId, project: project.name, served: served.map((id) => `place ${id}`).join(' or ') }),
-          detail: { project: project.id, placeId, servePlaceIds: served.join(', ') },
-        });
-      }
-    }
-
+  async function make({ args, purpose, hub, project, place, saved, machine, reach, slot, waited, detached = false, onLaunched, beforeLaunch, scripted = false, run }) {
+    const { placeId, placeFile, reference } = place;
     if (slot && placeId) Object.assign(slot, { placeId: String(placeId) });
     const started = now();
-    /** @type {{target_studio_id?: string, status: string, error?: string}[]|null} */
-    let saved = null;
-    if (placeId) { // TEST_COPIES_SAVE_HUB_STUDIOS_FIRST
-      try { saved = await saveLatest(placeId, project.id); } catch (e) { saved = [{ status: 'Failed', error: errorText(e) }]; }
-    }
     // TEST_COPIES_WARN_STALE_CODE: is the project's Rojo sync live in a hub Studio of the place just saved?
     /** @type {string|null} */
     let staleCode = null;
     if (placeId && saved && TEST_COPIES_WARN_STALE_CODE && deps.syncCheck) {
-      const windows = saved.map((s) => s.target_studio_id).filter((id) => typeof id === 'string');
-      try { staleCode = await deps.syncCheck(project.id, /** @type {string[]} */ (windows)); } catch { staleCode = null; }
+      const windows = saved.windows.map((s) => s.target_studio_id);
+      try { staleCode = await deps.syncCheck(project.id, windows); } catch { staleCode = null; }
     }
     /** @type {Awaited<ReturnType<typeof build>>} */
     let copy;
@@ -826,13 +958,14 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     registry.set(keyOf(machine, file), record);
     saveRegistry();
 
-    const saveWarning = saved?.some((s) => !['Saved', 'NotNeeded'].includes(s.status));
+    const saveWarning = saved?.status === 'failed';
+    const notSaved = saved ? [...saved.windows.filter((w) => !['Saved', 'NotNeeded'].includes(w.status)).map((w) => `${w.target_studio_id} ${w.status}${w.reason ? ` (${w.reason})` : ''}`), ...(saved.reason ? [saved.reason] : [])].join('; ') : '';
     const staleWarning = staleCode
       ? activity.decide({ constant: 'testCopies.TEST_COPIES_WARN_STALE_CODE', action: 'other', machine: hub, summary: `A test copy of ${project.name} may have old code: ${staleCode}`, agentText: staleCode, detail: { project: project.id, placeId } }).forAgent()
       : null;
     const warnings = [
       ...(staleWarning ? [staleWarning] : []),
-      ...(saveWarning ? [activity.decide({ constant: 'testCopies.TEST_COPIES_SAVE_HUB_STUDIOS_FIRST', action: 'other', machine: hub, summary: `The hub Studio could not be saved before a copy of place ${placeId}`, detail: { placeId } }).forAgent()] : []),
+      ...(saveWarning ? [activity.decide({ constant: 'testCopies.TEST_COPIES_SAVE_HUB_STUDIOS_FIRST', action: 'other', machine: hub, summary: `The hub Studio could not be saved before a copy of place ${placeId}${notSaved ? `: ${notSaved}` : ''}`, detail: { placeId, notSaved } }).forAgent()] : []),
     ];
     /** @type {Record<string, *>} */
     const value = {
@@ -846,7 +979,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       snapshot: { ...(placeFile ? { file: placeFile } : { place_id: placeId, downloaded: true, ...(copy.source.via ? { via: copy.source.via } : {}) }), sha256: await hashOf(copy.file) },
       ...(git ? { repo: git } : {}),
       code: 'the saved place as is: the code Rojo had synced into it when it was saved',
-      ...(saved ? { saved } : {}),
+      ...(saved ? { hub_save: { status: saved.status, seconds: saved.seconds, windows: saved.windows, ...(saved.reason ? { reason: saved.reason } : {}) } } : {}),
       ...(warnings.length ? { warning: warnings.join(' ') } : {}),
       ...(staleCode ? { stale_source: true } : {}),
       seconds: Math.round((now() - started) / SECOND * TENTHS) / TENTHS,
@@ -854,10 +987,16 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     if (args.open !== false) {
       // Time spent waiting for room comes off the default connect wait, so
       // the call still answers before the agent's client gives up.
-      const waitSeconds = args.wait_seconds != null ? args.wait_seconds : waited > 0 ? Math.max(0, Math.round((STUDIO_LAUNCH_WAIT_MS - waited) / SECOND)) : null;
+      const waitSeconds = args.wait_seconds != null ? args.wait_seconds : waited > 0 && !detached ? Math.max(0, Math.round((STUDIO_LAUNCH_WAIT_MS - waited) / SECOND)) : null;
+      // Room.beforeLaunch: run_playtest takes its launch turn only now; building, delivering and the save ran outside it.
+      if (beforeLaunch) await beforeLaunch();
       const opened = await launcher.open({ machine, file, ...(waitSeconds != null ? { wait_seconds: waitSeconds } : {}) }, { testCopy: true, ...(onLaunched ? { onLaunched } : {}) });
       value.opened = opened;
       if (!opened.ok) value.ok = false;
+      // The slot's opening time (the pipeline log's slot lines): from making it to its window connecting (or not).
+      const openingMs = now() - started;
+      pipelineLog.record('slot', { holder: 'opening', machine, scripted, seconds: Math.round(openingMs / SECOND * TENTHS) / TENTHS, waited_for_room_seconds: Math.round(waited / SECOND * TENTHS) / TENTHS, status: opened.status ?? null, ...(opened.target_studio_id ? { target_studio_id: opened.target_studio_id } : {}) });
+      if (opened.target_studio_id) holding.set(opened.target_studio_id, { machine, at: now(), openingMs, scripted });
       if (opened.target_studio_id) {
         record.target = opened.target_studio_id;
         record.pid = launcher.openedAs(opened.target_studio_id)?.pid ?? null;
@@ -903,6 +1042,102 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         ? `Open it with open_place { machine: '${machine}', file } when you want it.`
         : 'The window is not connected yet; follow opened.status (call open_place with the same machine and file to keep waiting).';
     return value;
+  }
+
+  // ------------------------------------------------------------ open_test_copy's ticket
+  // TEST_COPIES_TICKET_AFTER_ROOM_WAIT: an open_test_copy still waiting for room after TEST_COPIES_ROOM_WAIT_MS answers a
+  // ticket and keeps its place in line; open_test_copy {ticket} collects it (or its progress), {ticket, release: true} leaves the line.
+
+  /**
+   * @typedef {object} OpenTicket
+   * @property {string} id
+   * @property {'waiting'|'opening'|'done'} state
+   * @property {number|null} position  its place in the line for room while it waits
+   * @property {number} since
+   * @property {boolean} released
+   * @property {boolean} detached  its call answered with the ticket
+   * @property {Promise<Record<string, *>>} done  the open's answer
+   * @property {Record<string, *>|null} answer
+   */
+  /** @type {Map<string, OpenTicket>} tickets handed out and not collected yet, oldest first */
+  const tickets = new Map();
+  const waitedSeconds = (/** @type {OpenTicket} */ t) => Math.round((now() - t.since) / SECOND);
+
+  /** A ticket's state for its agent. @param {OpenTicket} t */
+  function ticketState(t) {
+    return {
+      ok: true, status: t.state === 'waiting' ? 'queued' : 'opening', ticket: t.id,
+      ...(t.state === 'waiting' && t.position !== null ? { position: t.position } : {}),
+      waited_seconds: waitedSeconds(t), next: fill(TEST_COPIES_TICKET_NEXT_TEXT, { ticket: t.id }),
+    };
+  }
+
+  /**
+   * open_test_copy: opens a copy as open() does; while it still waits for room after TEST_COPIES_ROOM_WAIT_MS, answers a
+   * ticket instead and goes on in the background (TEST_COPIES_TICKET_AFTER_ROOM_WAIT). With args.ticket: that ticket.
+   * @param {Record<string, *>} args @param {{intent?: string, rawArgs?: Record<string, *>}} [callCtx]
+   */
+  async function openForAgent(args = {}, callCtx = {}) {
+    if (args.ticket != null && String(args.ticket).trim()) return ticketCall(args);
+    if (!TEST_COPIES_TICKET_AFTER_ROOM_WAIT || args.open === false) return open(args, callCtx);
+    /** @type {OpenTicket} */
+    const t = { id: `tc_${crypto.randomBytes(TEST_COPIES_TICKET_ID_BYTES).toString('hex')}`, state: 'waiting', position: null, since: now(), released: false, detached: false, done: /** @type {*} */ (null), answer: null };
+    /** @type {() => void} */
+    let answerTicket = () => {};
+    const ticketed = new Promise((resolve) => { answerTicket = () => resolve(null); });
+    /** @type {Room} */
+    const agentRoom = {
+      waitMs: Infinity,
+      onWait: (at) => { t.position = at.position; },
+      onTicket: () => { t.detached = true; answerTicket(); },
+      detached: () => t.detached,
+      giveUp: () => (t.released ? 'released' : null),
+      onClaimed: () => { t.state = 'opening'; t.position = null; },
+    };
+    t.done = open(args, { ...callCtx, agentRoom })
+      .catch((/** @type {unknown} */ e) => ({ ok: false, error: errorText(e) }))
+      .then((answer) => { t.state = 'done'; t.answer = t.released ? { ok: true, status: 'released', ticket: t.id } : answer; return t.answer; });
+    const first = await Promise.race([t.done, ticketed]);
+    if (first) return first;
+    tickets.set(t.id, t);
+    // TEST_COPIES_TICKETS_KEPT: the oldest finished tickets nobody collected go first.
+    for (const [id, old] of tickets) {
+      if (tickets.size <= TEST_COPIES_TICKETS_KEPT) break;
+      if (old.state === 'done') tickets.delete(id);
+    }
+    activity.event({ type: 'test-copy', message: `open_test_copy still waiting for room after ${waitedSeconds(t)}s: answered ticket ${t.id} (place ${t.position ?? '?'} in line); it keeps its place` });
+    return ticketState(t);
+  }
+
+  /**
+   * open_test_copy {ticket}: waits up to wait_seconds (default TEST_COPIES_ROOM_WAIT_MS) for the ticket's copy and
+   * answers it, else its progress; release: true leaves the line while it still waits for room.
+   * @param {Record<string, *>} args
+   */
+  async function ticketCall(args) {
+    const id = String(args.ticket).trim();
+    const t = tickets.get(id);
+    if (!t) return { ok: false, ticket: id, error: `Ticket ${id} is not known: it was collected already, the gateway restarted, or it is not from open_test_copy. Call open_test_copy without a ticket for a new copy.` };
+    if (args.release === true) {
+      if (t.state === 'waiting') {
+        t.released = true;
+        wake();
+        await t.done;
+        tickets.delete(id);
+        return { ok: true, status: 'released', ticket: id };
+      }
+      if (t.state === 'opening') return { ...ticketState(t), note: 'It already has room and is being opened: collect it with open_test_copy { ticket }, then close it with close_studio.' };
+    }
+    if (t.state !== 'done') {
+      const asked = Number(args.wait_seconds);
+      const waitMs = args.wait_seconds != null && Number.isFinite(asked) && asked >= 0 ? asked * SECOND : TEST_COPIES_ROOM_WAIT_MS;
+      const ac = new AbortController();
+      await Promise.race([t.done, sleep(waitMs, ac.signal)]);
+      ac.abort();
+    }
+    if (t.state !== 'done' || !t.answer) return ticketState(t);
+    tickets.delete(id);
+    return { ...t.answer, ticket: id, ...(args.release === true && t.answer.opened?.target_studio_id ? { note: `It had opened already: close it with close_studio { target_studio_id: '${t.answer.opened.target_studio_id}' }.` } : {}) };
   }
 
   // ------------------------------------------------------------ the copies
@@ -1023,6 +1258,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     if (!copy) return false;
     const label = `${baseName(copy.file)}${copy.purpose ? ` ("${copy.purpose}")` : ''}`;
     const settle = () => {
+      slotEnded(id);
       launcher.markClosed(id, 'test copy window gone');
       lastUsed.delete(id);
       spared.delete(id);
@@ -1077,6 +1313,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     // A copy Studio reopened by itself (STUDIO_LAUNCH_ADOPT_REOPENED_COPIES) may name no file on its command line: its Studio log does.
     if (!proc && copy.reopened) proc = (await withLogPlaces(reach.host, procs)).procs.find((p) => sameFile(p.file, copy.file));
     if (!proc) {
+      slotEnded(id);
       launcher.markClosed(id, 'test copy found already closed');
       lastUsed.delete(id);
       forget(copy.machine, copy.file);
@@ -1090,6 +1327,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     lastUsed.delete(id);
     spared.delete(id);
     unplayed(id, copy);
+    slotEnded(id);
     launcher.markClosed(id, `test copy closed${why ? `: ${why}` : ''}`);
     forget(copy.machine, copy.file);
     gone(id);
@@ -1230,7 +1468,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
           await reach.host.stopStudio(proc.pid, { file: TEST_COPIES_DELETE_ON_CLOSE ? proc.file : null });
           // A copy kept while its window was away (TEST_COPIES_KEEP_RUNNING_UNLISTED) settles closed with it.
           const kept = registry.get(keyOf(machine, /** @type {string} */ (proc.file)));
-          if (kept?.target) { launcher.markClosed(kept.target, 'test copy closed as a stray'); lastUsed.delete(kept.target); away.delete(kept.target); }
+          if (kept?.target) { slotEnded(kept.target); launcher.markClosed(kept.target, 'test copy closed as a stray'); lastUsed.delete(kept.target); away.delete(kept.target); }
           forget(machine, /** @type {string} */ (proc.file));
           wake();
           activity.decide({ constant: 'testCopies.TEST_COPIES_STRAY_CLOSE_MINUTES', action: 'close', machine, summary: `closed ${baseName(proc.file)} (pid ${proc.pid}): open with no Studio connected for ${Math.round((t - first) / MINUTE)} min (running ${proc.age != null ? `${Math.round(proc.age / 60)} min` : 'an unknown time'})`, detail: { pid: proc.pid, file: proc.file } });
@@ -1397,7 +1635,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   }
 
   return {
-    open, build, saveLatest, placeState, testCopyOf, syncCopy, closeCopy, windowGone, touch, notePlaytest, closeIdle, sweep, list, beingMade, byTarget, openCount,downloadPlace: download,
+    open, openForAgent, saveFirst, build, testCopyOf, syncCopy, closeCopy, windowGone, touch, notePlaytest, closeIdle, sweep, list, beingMade, byTarget, openCount,downloadPlace: download,
     playChildren, stopPlayChildren, playtestMachines, reserve,
     /** Everyone waiting for room looks again now (an update started: run_playtest's waits may end). */
     wakeWaiters: wake,

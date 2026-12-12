@@ -26,7 +26,7 @@ import { TEST_COPIES_HUB_SAVE_TIMEOUT_MS } from '../../constants/testCopies.js';
  * @property {(fullId: string) => Identity} identityOf                  what is known without asking it, for matching processes
  * @property {(fullId: string) => Promise<StudioMode|null>} mode         null when it can't be read now
  * @property {(fullId: string) => Promise<EditRead>} editState           undo history and Team Create editors (LUAU_EDIT_STATE)
- * @property {(fullId: string) => Promise<SaveResult>} save              save_place
+ * @property {(fullId: string, o?: {timeoutMs?: number}) => Promise<SaveResult>} save  save_place, within timeoutMs (default TEST_COPIES_HUB_SAVE_TIMEOUT_MS)
  * @property {(machines: string[]) => Promise<{studios: Listed[], problems: string[], listedMachines: Set<string>}>} listAll
  */
 
@@ -133,9 +133,9 @@ export function createStudioAccess({ router, rules, placeOf }) {
         return { error: errorText(e) };
       }
     },
-    async save(fullId) {
+    async save(fullId, { timeoutMs = TEST_COPIES_HUB_SAVE_TIMEOUT_MS } = {}) {
       try {
-        const result = await callStudio(fullId, 'save_place', {}, TEST_COPIES_HUB_SAVE_TIMEOUT_MS);
+        const result = await callStudio(fullId, 'save_place', {}, timeoutMs);
         const text = textOf(result);
         /** @type {*} */
         let value = result.structuredContent;
