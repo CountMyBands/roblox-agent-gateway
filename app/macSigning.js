@@ -8,7 +8,9 @@
 // updater signs each new version before opening it, so normally this happens
 // once. A build that could not be signed gets one try per
 // MAC_SIGNING_RETRY_MINUTES, so a Mac that cannot sign keeps running instead
-// of restarting for ever.
+// of restarting for ever. A release its builder Mac signed with a Developer ID
+// (and Apple notarized) is stable as it is, on every Mac, and never re-signed
+// (isDeveloperId; sign-app.sh leaves it alone too).
 //
 // codesign and the scripts start through the injected runner
 // (src/machines/hosts/run.js; main.js passes the real one).
@@ -63,8 +65,19 @@ export function installSignScript(dataDir, { v2Dir = defaultV2Folder() } = {}) {
   return target;
 }
 
-/** Whether a designated requirement is this Mac's identity's. @param {string|null} requirement @param {string|null} identity */
+/**
+ * Whether a designated requirement is a Developer ID's (scripts/release-build-mac.sh signs a release with one when its
+ * builder Mac holds one): Apple's anchor and the team (certificate leaf[subject.OU]), the same for every version, so
+ * macOS keeps the grants across updates and the app is left as Apple notarized it (re-signing would undo that).
+ * @param {string|null} requirement
+ */
+export function isDeveloperId(requirement) {
+  return Boolean(requirement && /anchor apple generic/.test(requirement) && /certificate leaf\[subject\.OU\]/.test(requirement));
+}
+
+/** Whether a designated requirement is this Mac's identity's, or a Developer ID's. @param {string|null} requirement @param {string|null} identity */
 export function isStable(requirement, identity) {
+  if (isDeveloperId(requirement)) return true;
   if (!requirement || !identity) return false;
   const hash = identity.trim().toLowerCase();
   return /certificate (leaf|root) = H"([0-9a-f]+)"/i.test(requirement) && requirement.toLowerCase().includes(`h"${hash}"`);
@@ -92,7 +105,9 @@ export async function signatureStatus({ dataDir, run, bundle = bundleOf(), v2Dir
   const stable = isStable(requirement, identity);
   return {
     stable, bundle, identity, requirement,
-    detail: stable
+    detail: isDeveloperId(requirement)
+      ? 'Signed by its developer and notarized by Apple: permissions stay granted across updates.'
+      : stable
       ? "Signed with this Mac's own identity: permissions stay granted across updates."
       : /cdhash/.test(requirement || '') ? 'Ad-hoc signed: macOS would forget its permissions at the next update.' : "Not signed with this Mac's identity yet.",
   };
