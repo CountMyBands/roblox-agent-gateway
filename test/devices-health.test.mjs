@@ -102,7 +102,7 @@ test('SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO: an old log\'s account is never show
   s.mac.account = { ...s.mac.account, userId: '10000000008', log: logAt(s.clock.now()) };
   await s.watch.check('agent', { maxAgeMs: 0 });
   assert.equal(s.watch.summaryOf('agent')?.account, 'Owner (@owner_acct)');
-  assert.equal(s.events().filter((e) => e.message === 'Studio on agent label is now signed in as Owner (@owner_acct)').length, 1);
+  assert.deepEqual(s.events().filter((e) => /now signed in as Owner/.test(e.message ?? '')).map((e) => e.message), ['Studio on agent label is now signed in as Owner (@owner_acct) (was @copy_acct)']);
   assert.deepEqual(s.mac.settingsWrites.map((w) => w.userId), ['10000000008']);
 });
 
@@ -135,10 +135,13 @@ test("SIGN_IN_STUDIO_MCP_TURN_ON: a playtest machine's new account with MCP off 
   assert.equal(s.mac.settingsWrites.length, 1);
   assert.equal(s.mac.settingsWrites[0].userId, '10000000002');
   assert.equal(mcpServerOn(s.mac.settingsWrites[0].text), true);
-  assert.ok(s.events().some((e) => e.message === 'Studio on agent label is now signed in as Tester (@qa_tester)'));
+  assert.deepEqual(s.events().filter((e) => /now signed in as Tester/.test(e.message ?? '')).map((e) => e.message), ['Studio on agent label is now signed in as Tester (@qa_tester) (was @alex)']);
+  // Devices shows the account before and since when, as information only.
+  assert.equal(s.watch.summaryOf('agent')?.previous, '@alex');
+  assert.equal(s.watch.summaryOf('agent')?.changedAt, new Date(s.clock.now()).toISOString());
   const turned = s.decisions().find((d) => d.constant === 'signIn.SIGN_IN_STUDIO_MCP_TURN_ON');
   assert.equal(turned.summary, "Turned on Studio's MCP server for Tester (@qa_tester) on agent label");
-  assert.deepEqual(s.watch.summaryOf('agent'), { userId: '10000000002', account: 'Tester (@qa_tester)', mcpServer: 'on', checkedAt: new Date(s.clock.now()).toISOString() });
+  assert.deepEqual(s.watch.summaryOf('agent'), { userId: '10000000002', account: 'Tester (@qa_tester)', previous: '@alex', changedAt: new Date(s.clock.now()).toISOString(), mcpServer: 'on', checkedAt: new Date(s.clock.now()).toISOString() });
   // A restart remembers the last account, so it does not announce it again.
   const again = new StudioMcpWatch({ hostFor: () => ({ host: /** @type {*} */ (s.mac), label: 'agent label' }), machines: () => ['agent'], playtestMachine: () => true, activity: s.activity, file: path.join(s.dataDir, 'studio-mcp.json'), now: s.clock.now });
   const before = s.events().length;

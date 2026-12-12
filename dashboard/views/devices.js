@@ -256,6 +256,8 @@ function machineStateWords(m, { studios, copies, rojo, hidden = 0, hub, now }) {
   void studios; void copies;
   // machines.staleLinkRestart: Studio updated under the link, which restarts by itself; nothing is waiting on the user.
   if (m.linkRefresh) return { error: null, sub: `${m.linkRefresh.card || 'Restarts after runs'}${more}`, offline: false };
+  // PLAYTESTS_SCRIPTED_ASSET_WARNING_TEXT: a grey line only; the machine still takes copies (the user 2026-12-12).
+  if (m.assetWarning) return { error: null, sub: `Assets aren’t loading${more}`, offline: false };
   // SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO: the last Studio there closed on its login dialog; nothing is waiting on the user.
   // SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO with no Studio open: nothing to do, so the card stays plain (its panel lists it as a fact).
   if (m.signIn === 'notSignedIn') return { error: null, sub: more.replace(/^ · /, ''), offline: false };
@@ -1721,13 +1723,16 @@ export async function mount(ctx) {
       const machineTechCauses = [...new Set([
         ...problems.slice(1).map((it) => `Also: ${it.line}`),
         ...problems.flatMap((it) => it.tech),
+        ...(m.assetWarning?.text ? [m.assetWarning.text] : []),
       ])];
       const acct = m.studioAccount ?? null;
       // The user 2026-12-06: short facts, one per quiet line under the title, not in a Technical fold; the fold is only for raw error text.
       // Each with its icon (the user 2026-12-08), the same block as every panel's (ui.js metaRows).
       const machineMeta = [
         c.hub ? { kind: 'hub', text: 'Hub' } : linkText(m.reach) ? { kind: 'reach', text: linkText(m.reach), label: 'Reached by' } : null,
-        acct?.account ? { kind: 'account', text: String(acct.account), label: 'Studio account' } : null,
+        // SIGN_IN_ACCOUNT_CHANGED: since when, and the account before (information only).
+        acct?.account ? { kind: 'account', text: acct.previous && acct.changedAt ? `${acct.account} since ${localTime(acct.changedAt)} · was ${acct.previous}` : String(acct.account), label: 'Studio account' } : null,
+        m.assetWarning ? { kind: 'game', text: `Assets aren’t loading for ${m.assetWarning.game}`, label: 'Assets' } : null,
         m.signIn === 'notSignedIn' ? { ic: 'signedOut', text: 'Not signed in' } : null,
       ];
       /** The banner's one button. @param {Problem} it */

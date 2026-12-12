@@ -70,7 +70,7 @@ function makeRepo(root, { units = ['Alpha', 'Beta'], serverSuites = ['Round'], c
  * Fakes for every dep. studio(target, code, datamodel) may override an
  * execute_luau answer (return undefined for the default).
  */
-function setup({ projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, startPlay, machines, values, allowed, others, clients, hostFor, quietWindow, resync, saveFirst, pipeline } = {}) {
+function setup({ projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, startPlay, machines, values, allowed, others, clients, hostFor, quietWindow, resync, saveFirst, pipeline, studioAccount } = {}) {
   const rules = createRegistry();
   // machines(): the machines a copy may go to now (testCopies' playtestMachines); values: rule values (testCopies.maxPerMachine).
   if (values) rules.useValues(values);
@@ -225,7 +225,7 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
       testCopies, playtests, forward, closeStudio, projects, reportDir,
       // pipeline: the lines the run writes to logs/playtest-pipeline.jsonl ([kind, fields]).
       ...(pipeline ? { pipelineLog: { record: (kind, fields) => { pipeline.push([kind, fields]); }, file: '', flush: async () => {} } } : {}),
-      ...(hostFor ? { hostFor } : {}), ...(quietWindow ? { quietWindow } : {}),
+      ...(hostFor ? { hostFor } : {}), ...(quietWindow ? { quietWindow } : {}), ...(studioAccount ? { studioAccount } : {}),
       // sessions(target): the play sessions the Studio list shows beside a copy (the wire meter finds its test's Studios there).
       ...(sessions ? { studios: { list: async () => ({ studios: ['agent:copy1', 'agent:copy2', 'agent:copy3'].map((id) => ({ target_studio_id: id, playSessions: sessions(id) })) }) } } : {}),
       sleep: async (ms) => { sleeps.push(ms); },
@@ -2525,20 +2525,24 @@ test('PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN: assets a copy failed to load are r
   const ANIM = (id) => ({ t: 1, k: 'E', m: `Failed to load animation with sanitized ID rbxassetid://${id}: Animation failed to load` });
   const SOUND = (id) => ({ t: 1, k: 'E', m: `Failed to load sound rbxassetid://${id}: User is not authorized to access Asset.` });
   let here = ['agent'];
+  let eduFails = true;
   // edu fails four animations (one twice, both sides) and three sounds; agent loads everything.
   const s = setup({
     projects, machines: () => here,
-    studio: (kind, target, code, dm) => (kind !== 'log' ? undefined : JSON.stringify(target.startsWith('edu:') ? (dm === 'Client' ? [101, 102, 103, 104, 101].map(ANIM).concat([1, 2, 3].map(SOUND)) : [ANIM(104)]) : [])),
+    studio: (kind, target, code, dm) => (kind !== 'log' ? undefined : JSON.stringify(target.startsWith('edu:') && eduFails ? (dm === 'Client' ? [101, 102, 103, 104, 101].map(ANIM).concat([1, 2, 3].map(SOUND)) : [ANIM(104)]) : [])),
+    studioAccount: (m) => (m === 'edu' ? '@other_acct' : null),
   });
   await s.run({ project: 'Game', suites: ['Round'], unit: false });
   here = ['edu', 'agent'];
   const r = (await s.run({ project: 'Game', suites: ['Round'], unit: false })).value;
   assert.equal(r.copies[0].target_studio_id.split(':')[0], 'edu', 'edu (listed first, as much room) still takes it');
-  assert.match(r.asset_warning, /^4 of Game's assets did not load in this copy on 'edu' \(.*rbxassetid:\/\/10[1-4].*\): checks that need them may be off/);
+  assert.match(r.asset_warning, /^Assets aren't loading on edu \(Studio signed in as @other_acct\): 4 of Game's assets did not load in this copy \(.*rbxassetid:\/\/10[1-4].*\); checks that need them may be off/);
+  // Devices shows it for that machine (information only), the account it was read under with it.
+  assert.deepEqual(s.feature.assetWarnings().map((w) => [w.machine, w.game, w.account, w.text]), [['edu', 'Game', '@other_acct', r.asset_warning]]);
   assert.match(r.audio_warning, /^3 of Game's sounds did not load in this copy on 'edu' \(.*Failed to load sound rbxassetid:\/\/1/);
   assert.equal(r.copies[0].asset_warning, r.asset_warning);
   assert.equal(r.copies[0].audio_warning, r.audio_warning);
-  assert.match(s.feature.runs.list().find((x) => x.id === r.run).games[0].asset_warning, /^4 of Game's assets/);
+  assert.match(s.feature.runs.list().find((x) => x.id === r.run).games[0].asset_warning, /^Assets aren't loading on edu/);
   // It failed them, and the next runs still go there: no fault, no block, no skip Decision.
   const next = (await s.run({ project: 'Game', suites: ['Round'], unit: false })).value;
   assert.equal(next.copies[0].target_studio_id.split(':')[0], 'edu');
@@ -2546,6 +2550,10 @@ test('PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN: assets a copy failed to load are r
   assert.equal(s.activity.list().filter((e) => /ASSET/.test(e.constant ?? '')).length, 0);
   // The agent run before reads clean, and its answer was never stamped.
   assert.equal(s.feature.runs.list().find((x) => x.copies.some((c) => c.startsWith('agent:'))).games[0].asset_warning, undefined);
+  // A later copy of the game there that loads them clears the Devices line.
+  eduFails = false;
+  await s.run({ project: 'Game', suites: ['Round'], unit: false });
+  assert.deepEqual(s.feature.assetWarnings(), []);
 });
 
 test('PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS: fewer different assets than the minimum give no warning', async () => {

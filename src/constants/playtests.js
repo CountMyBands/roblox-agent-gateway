@@ -1954,6 +1954,17 @@ export const PLAYTESTS_SCRIPTED_ASSET_AUDIO_PATTERN = 'Failed to load sound|\\ba
 export const PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS = 3;
 
 /**
+ * A run's asset_warning (PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS assets failed in one copy), the same words Devices shows
+ * for that machine until its account changes or a later copy of the game there loads them; {account} is
+ * " (Studio signed in as <name>)" when the gateway has read it, else empty. A warning only: nothing holds the machine.
+ *
+ * Why: the user 2026-12-12, after MacBook's Studio ran a wrong account's copies for 44 minutes: "it should just be like a
+ *   warning saying assets arent loading" (instead of a setting that holds the machine).
+ * Applies to: run_playtest, Devices
+ */
+export const PLAYTESTS_SCRIPTED_ASSET_WARNING_TEXT = "Assets aren't loading on {machine}{account}: {count} of {game}'s assets did not load in this copy ({line}); checks that need them may be off";
+
+/**
  * run_playtest network: {incomingReplicationLag: seconds} plays its suites under that much delay on everything each
  * Studio of the test receives (Studio's only network emulation setting, launches.STUDIO_HOST_REPLICATION_LAG_SETTING):
  * one value for the run, so a multi-client test's server and every player get the same. 0 or no network is today's

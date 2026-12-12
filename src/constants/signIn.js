@@ -346,6 +346,8 @@ export const SIGN_IN_STUDIO_MCP_TURN_ON_PER_HOUR = 3;
  * Log when a machine's Studio signs into a different Roblox account.
  *
  * Why: The setting and the playtest saves are per account, so a new account explains copies that stop connecting.
+ *   Devices shows it too, under the machine's Studio account ("was <previous> until <time>"), as information only
+ *   (the user 2026-12-12: a wrong account is a warning, never a hold).
  * Learned from: 2026-12-05
  * Applies to: the activity feed
  * Agents are told: SIGN_IN_ACCOUNT_CHANGED_TEXT.
@@ -355,7 +357,7 @@ export const SIGN_IN_ACCOUNT_CHANGED = true;
 /**
  * The activity line when SIGN_IN_ACCOUNT_CHANGED acts; {placeholders} are filled in at runtime.
  */
-export const SIGN_IN_ACCOUNT_CHANGED_TEXT = 'Studio on {machine} is now signed in as {account}';
+export const SIGN_IN_ACCOUNT_CHANGED_TEXT = 'Studio on {machine} is now signed in as {account} (was {previous})';
 
 /**
  * A machine's Studio account counts only when it comes from a Studio running there now: the log that names it started

@@ -191,6 +191,15 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   };
 
   /**
+   * A machine's newest asset warning from run_playtest (PLAYTESTS_SCRIPTED_ASSET_WARNING_TEXT), dropped once Studio there
+   * runs as another account than the one it was read under. @param {string} machine @param {string|null} account
+   */
+  function assetWarningOf(machine, account) {
+    const w = (scripted?.assetWarnings?.() ?? []).find((x) => x.machine === machine && (!x.account || !account || x.account === account));
+    return w ? { game: w.game, text: w.text, account: w.account, at: new Date(w.at).toISOString() } : null;
+  }
+
+  /**
    * A machine's red alerts: [{id, sev, text, cause, since}]. studioMcpOff: Studio's MCP server is off for the signed-in
    * account and was not turned on (SIGN_IN_STUDIO_MCP_OFF); copiesNotConnecting: test copies failed one after another
    * (TEST_COPIES_NOT_CONNECTING_AFTER).
@@ -379,6 +388,9 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
         referenceCopiesOpen: testCopies.copies.openCount?.(b.id, { kind: 'reference' }) ?? null,
         // The Roblox account Studio there runs as and its MCP server switch (SIGN_IN_STUDIO_MCP_TURN_ON), when it can be read.
         studioAccount: signIn.studioMcp?.summaryOf(b.id) ?? null,
+        // run_playtest's newest asset warning there (PLAYTESTS_SCRIPTED_ASSET_WARNING_TEXT), while Studio there still runs as
+        // the account it was read under: a grey line, never a hold. {game, text, account, at} or null.
+        assetWarning: assetWarningOf(b.id, signIn.studioMcp?.summaryOf(b.id)?.account ?? null),
         // Red alerts for this machine (Devices and the topbar): Studio's MCP server off, copies not connecting.
         alerts: machineAlerts(b.id),
         // machines.staleLinkRestart: its Studio updated under its link, which restarts by itself when its runs end

@@ -1293,3 +1293,12 @@ test("run_playtest's held room shows on Devices (the user 2026-12-12: an agent h
   assert.ok(names.some(([n, w]) => n === 'purpose b' && w === 'Starting'), JSON.stringify(names));
   assert.equal(new Set(box.rows.map((r) => r.id)).size, box.rows.length, 'every row its own id');
 });
+
+test("an asset warning (the user 2026-12-12: \"just a warning saying assets arent loading\") is a grey line on the card, never a problem or a colour", () => {
+  const m = { enabled: true, state: 'connected', signIn: 'signed_in', roles: [], assetWarning: { game: 'Hollow Game', text: "Assets aren't loading on Mac (Studio signed in as @other): …", account: '@other', at: new Date(NOW).toISOString() } };
+  const out = D.machineState(m, { studios: 1, copies: 0, rojo: 0, hub: false, now: NOW });
+  assert.equal(out.level, 'fine');
+  assert.equal(out.error, null);
+  assert.deepEqual(out.problems, []);
+  assert.equal(out.sub, 'Assets aren’t loading');
+});

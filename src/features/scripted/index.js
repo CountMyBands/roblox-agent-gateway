@@ -39,7 +39,7 @@ import {
   PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS, PLAYTESTS_TRANSIENT_ERROR_PATTERN,
   PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN, PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES, PLAYTESTS_SCRIPTED_PLAY_CRASH_PATTERN, PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES,
   PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN, PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES, PLAYTESTS_SCRIPTED_COPY_LOST_TEXT, PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT,
-  PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN, PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS,
+  PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN, PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS, PLAYTESTS_SCRIPTED_ASSET_WARNING_TEXT,
   PLAYTESTS_SCRIPTED_READY_CHECK_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR, PLAYTESTS_SCRIPTED_RUNS_FILE, PLAYTESTS_SCRIPTED_UPDATE_TEXT, PLAYTESTS_SCRIPTED_RUN_LABEL, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS,
   PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_NOT_RUN_TEXT, PLAYTESTS_SCRIPTED_CLIENTS_NEVER_CONNECTED_TEXT, PLAYTESTS_SCRIPTED_TURN_RETRIES, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY, PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY, PLAYTESTS_SCRIPTED_ASSET_AUDIO_PATTERN, PLAYTESTS_SCRIPTED_UNITS_WITH_ALL_SUITES,
@@ -94,6 +94,7 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @property {import('../../core/pipelineLog.js').PipelineLog} [pipelineLog]  measured steps (slot holders, Play starts, units answers): <data>/logs/playtest-pipeline.jsonl
  * @property {(args: {target_studio_id: string}) => Promise<*>} [closeStudio]  close_studio's work (the launch feature's closer.close); answers v2's {ok, ...} or a tool result
  * @property {{find: (q: string) => {project: Project}|{error: string}, list?: () => {id: string}[]}} [projects]  the Rojo projects (required to run)
+ * @property {(machine: string) => string|null} [studioAccount]  the Roblox account Studio there runs as, when read (signIn.studioMcp): named in asset warnings
  * @property {Forward} [forward]   execute_luau and video_capture as the router forwards Studio tools; o.timeoutMs is the call's own limit. Default: ctx.router.forward
  * @property {Files} [files]       the hub's disk (default: node fs)
  * @property {Git} [git]           read-only git for the report (default: execFile git)
@@ -538,16 +539,29 @@ export function createFeature(ctx) {
   function reportAssetLoads(project, machine, errors) {
     const matched = errors.filter((e) => ASSET_FAULT.test(e));
     const where = machine ? ` on '${machine}'` : '';
-    /** @param {string[]} lines @param {string} what @param {string} tail */
-    const say = (lines, what, tail) => {
-      const n = new Set(lines.map(assetKey)).size;
-      return n >= PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS ? `${n} of ${project.name}'s ${what} did not load in this copy${where} (${lines[0].slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}): ${tail}` : null;
-    };
+    const count = (/** @type {string[]} */ lines) => new Set(lines.map(assetKey)).size;
+    const assets = matched.filter((e) => !ASSET_AUDIO.test(e));
+    const sounds = matched.filter((e) => ASSET_AUDIO.test(e));
+    const account = machine ? studioAccountOf(machine) : null;
     return {
-      asset: say(matched.filter((e) => !ASSET_AUDIO.test(e)), 'assets', 'checks that need them may be off (Studio there may be signed in as an account without access to them)'),
-      audio: say(matched.filter((e) => ASSET_AUDIO.test(e)), 'sounds', 'checks that need them may be off; private audio fails in an unpublished copy on every machine'),
+      asset: count(assets) >= PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS ? fill(PLAYTESTS_SCRIPTED_ASSET_WARNING_TEXT, {
+        machine: machine ? machineLabel(machine) : 'this machine', account: account ? ` (Studio signed in as ${account})` : '',
+        count: count(assets), game: project.name, line: assets[0].slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS),
+      }) : null,
+      account,
+      audio: count(sounds) >= PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS ? `${count(sounds)} of ${project.name}'s sounds did not load in this copy${where} (${sounds[0].slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}): checks that need them may be off; private audio fails in an unpublished copy on every machine` : null,
     };
   }
+  /** @param {string} machine */
+  const studioAccountOf = (machine) => { try { return deps.studioAccount?.(machine) ?? null; } catch { return null; } };
+  /** @param {string} machine */
+  const machineLabel = (machine) => String(router?.backends?.get?.(machine)?.label || machine);
+  /**
+   * The last asset_warning per machine and game, for Devices: replaced by the next copy of that game there that played,
+   * gone once it loads them. Information only: no pick reads it (PLAYTESTS_SCRIPTED_ASSET_WARNING_TEXT).
+   * @type {Map<string, {machine: string, game: string, text: string, account: string|null, at: number}>}
+   */
+  const assetWarnings = new Map();
   /**
    * Each machine's slots in use, for texts, out of its "Test copies at once" with what holds them:
    * "<machine> N of M in use (N open, N starting, N for a multiplayer test's server and players), …".
@@ -1724,8 +1738,11 @@ export function createFeature(ctx) {
       if (logged.length) out.errors = logged.slice(-PLAYTESTS_SCRIPTED_MAX_ERRORS);
       // PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN: what this game's assets did in Play on this machine (reported only).
       if (playErrors) {
-        const noted = reportAssetLoads(project, target ? machineOf(target) : slot.machine, playErrors);
+        const machine = target ? machineOf(target) : slot.machine;
+        const noted = reportAssetLoads(project, machine, playErrors);
         if (noted.asset) out.asset_warning = noted.asset;
+        if (machine && noted.asset) assetWarnings.set(`${machine}|${project.name}`, { machine, game: project.name, text: noted.asset, account: noted.account, at: now() });
+        else if (machine) assetWarnings.delete(`${machine}|${project.name}`);
         if (noted.audio) out.audio_warning = noted.audio;
       }
       out.timing = timing;
@@ -2707,6 +2724,8 @@ export function createFeature(ctx) {
      * @returns {Hold[]}
      */
     holds: () => [...holdsNow].filter((h) => h.machine).map((h) => ({ ...h })),
+    /** Asset warnings per machine and game, newest first (Devices; information only). */
+    assetWarnings: () => [...assetWarnings.values()].sort((a, b) => b.at - a.at).map((w) => ({ ...w })),
     /** A machine joined, left, or had Playtests here or its slots changed: the line looks again now, not at its next recheck (PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS). */
     machinesChanged: () => { if (admit()) moved(); void network.recover().catch(() => {}); },
     /**
