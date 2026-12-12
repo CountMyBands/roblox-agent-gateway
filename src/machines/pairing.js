@@ -53,13 +53,14 @@ export function osFromReport(os) {
 }
 
 /**
- * @param {{auth: Auth, registry: MachineRegistry, activity: Activity, now?: () => number, randomCode?: () => string, hubAddress?: () => ({kind: string, url: string}|null), hubPin?: () => Promise<string|null>|string|null, machineOf?: (id: string) => (import('./backend.js').Machine|null)}} o
+ * @param {{auth: Auth, registry: MachineRegistry, activity: Activity, now?: () => number, randomCode?: () => string, hubAddress?: () => ({kind: string, url: string}|null), hubAddresses?: () => {kind: string, url: string}[], hubPin?: () => Promise<string|null>|string|null, machineOf?: (id: string) => (import('./backend.js').Machine|null)}} o
  *   randomCode: tests pass a known code; default DEVICES_PAIR_CODE_DIGITS random digits;
  *   hubAddress: the address a new device dials (the device link's hubUrl()); null while none is open beyond this PC;
+ *   hubAddresses: every address it may dial (the device link's hubUrls(): the tailnet, the LAN), for the window to list (hubs);
  *   hubPin: the hub certificate's pin (tls/hubCert.js), given to the new device; null: none (no LAN sync until it pairs again)
  *   machineOf: a machine's config (with its OS), for a code made for a machine already listed (DEVICES_PAIR_FOR_MACHINE)
  */
-export function createPairing({ auth, registry, activity, now = Date.now, randomCode, hubAddress = () => null, hubPin = () => null, machineOf = () => null }) {
+export function createPairing({ auth, registry, activity, now = Date.now, randomCode, hubAddress = () => null, hubAddresses = () => { const one = hubAddress(); return one ? [one] : []; }, hubPin = () => null, machineOf = () => null }) {
   const key = crypto.randomBytes(KEY_BYTES);
   /** @param {string} code */
   const hashOf = (code) => crypto.createHmac('sha256', key).update(code).digest();
@@ -94,7 +95,7 @@ export function createPairing({ auth, registry, activity, now = Date.now, random
    * (DEVICES_PAIR_ONE_CODE_AT_A_TIME). attach: a listed machine's name, for a
    * code whose app joins that machine (DEVICES_PAIR_FOR_MACHINE); empty: a new machine.
    * @param {{attach?: string|null}} [o]
-   * @returns {{code: string, expiresAt: string, ttlMs: number, hub: {kind: string, url: string}|null, attach: string|null}}
+   * @returns {{code: string, expiresAt: string, ttlMs: number, hub: {kind: string, url: string}|null, hubs: {kind: string, url: string}[], attach: string|null}}
    */
   function issue({ attach = null } = {}) {
     const target = typeof attach === 'string' && attach.trim() ? attach.trim() : null;
@@ -105,7 +106,7 @@ export function createPairing({ auth, registry, activity, now = Date.now, random
     last = { state: 'waiting', issuedAt, expiresAt: pending.expiresAt, machine: null, at: null, attach: target };
     const minutes = Math.round(DEVICES_PAIR_CODE_TTL_MS / 60_000); // not-a-rule: ms per minute
     activity.event({ type: 'device', ...(target ? { machine: target } : {}), message: `New pairing code${target ? ` for '${target}'` : ''} (works once, for ${minutes} min)` });
-    return { code, expiresAt: new Date(pending.expiresAt).toISOString(), ttlMs: DEVICES_PAIR_CODE_TTL_MS, hub: hubAddress(), attach: target };
+    return { code, expiresAt: new Date(pending.expiresAt).toISOString(), ttlMs: DEVICES_PAIR_CODE_TTL_MS, hub: hubAddress(), hubs: hubAddresses(), attach: target };
   }
 
   /** What became of the newest code, for the hub's window (never the code). */
@@ -114,7 +115,7 @@ export function createPairing({ auth, registry, activity, now = Date.now, random
     return {
       state: last.state,
       expiresAt: last.expiresAt ? new Date(last.expiresAt).toISOString() : null,
-      machine: last.machine, pairedAt: last.at, hub: hubAddress(), attach: last.attach,
+      machine: last.machine, pairedAt: last.at, hub: hubAddress(), hubs: hubAddresses(), attach: last.attach,
     };
   }
 

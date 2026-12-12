@@ -144,7 +144,7 @@ import {
  * @property {{hostname: string|null, os: string|null, version: string|null, capabilities: string[], agentMcp: string|null, pinned: boolean|null}} app  what its hello said (agentMcp: its agents' own endpoint there; pinned: it holds the hub's pin, null: an app that doesn't say)
  * @property {string|null} route              the route its hello says it dialled ('lan', 'tailscale', 'manual'), when it says
  * @property {string|null} routeUrl           the ws(s) URL its hello says it dialled, when it says
- * @property {Map<string, {ok: boolean, at: string}>} routeResults  the app's last try of each route it was sent (route-results)
+ * @property {Map<string, {ok: boolean, at: string, reason?: string}>} routeResults  the app's last try of each route it was sent (route-results); reason: why it failed, as the app said
  * @property {string} routesSent             the route list last sent to it (JSON), so a settings change sends only what changed
  * @property {boolean} tls                    its link came in over TLS on the device port (DEVICES_LINK_TLS)
  * @property {Record<string, string>} client  its hello's client details (strings only), for list_devices
@@ -640,8 +640,13 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
           for (const r of m.results.slice(0, ROUTE_RESULTS_MAX)) {
             if (!r || typeof r.url !== 'string' || !/^wss?:\/\//.test(r.url)) continue;
             const url = r.url.slice(0, SHOWN_CHARS);
-            session.routeResults.set(url, { ok: r.ok === true, at: new Date(now()).toISOString() });
-            noteRouteResult(session, url, r.ok === true, typeof r.reason === 'string' ? r.reason.slice(0, SHOWN_CHARS) : null);
+            const ok = r.ok === true;
+            const said = typeof r.reason === 'string' && r.reason ? r.reason.slice(0, SHOWN_CHARS) : null;
+            // A try that gives no cause (the app's better-route check) keeps the cause the last failure gave.
+            const before = session.routeResults.get(url);
+            const reason = ok ? null : said ?? (before && !before.ok ? before.reason ?? null : null);
+            session.routeResults.set(url, { ok, at: new Date(now()).toISOString(), ...(reason ? { reason } : {}) });
+            noteRouteResult(session, url, ok, said);
           }
         }
         return;
@@ -1369,7 +1374,9 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       const inUse = Boolean(s && s.routeUrl && urls.includes(s.routeUrl));
       const tried = urls.map((u) => s?.routeResults.get(u)).filter(Boolean);
       const state = inUse ? 'inUse' : tried.some((t) => t?.ok) ? 'standby' : tried.length ? 'offline' : 'unknown';
-      return { id: entry.id, kind: entry.kind, ...(entry.name ? { name: entry.name } : {}), url: urls[0] ?? null, found: entry.kind === 'manual' ? 'hand' : 'auto', state };
+      // Why an offline route failed, as the app said (route-results), for Devices' grey line.
+      const reason = state === 'offline' ? tried.find((t) => t?.reason)?.reason ?? null : null;
+      return { id: entry.id, kind: entry.kind, ...(entry.name ? { name: entry.name } : {}), url: urls[0] ?? null, found: entry.kind === 'manual' ? 'hand' : 'auto', state, ...(reason ? { reason } : {}) };
     });
   }
 
@@ -1390,12 +1397,24 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
    * @returns {{kind: string, url: string}|null}
    */
   function hubUrl() {
-    if (!listening.port) return null;
+    return hubUrls()[0] ?? null;
+  }
+
+  /**
+   * Every hub address a new device may be given, in DEVICES_HUB_URL_PREFER order, from what is open now (the tailnet
+   * name, this PC's LAN address as the LAN listener follows it): the pairing Code window lists them all and the
+   * person picks the one that machine reaches. Empty while the device port is open on this PC only.
+   * @returns {{kind: string, url: string}[]}
+   */
+  function hubUrls() {
+    if (!listening.port) return [];
+    /** @type {{kind: string, url: string}[]} */
+    const out = [];
     for (const kind of DEVICES_HUB_URL_PREFER) {
-      if (kind === 'tailscale' && tailnet.state === 'published' && tailnet.host) return { kind, url: `http://${tailnet.host}:${listening.port}` };
-      if (kind === 'lan' && listening.lan) return { kind, url: `http://${listening.lan}:${listening.port}` };
+      if (kind === 'tailscale' && tailnet.state === 'published' && tailnet.host) out.push({ kind, url: `http://${tailnet.host}:${listening.port}` });
+      if (kind === 'lan' && listening.lan) out.push({ kind, url: `http://${listening.lan}:${listening.port}` });
     }
-    return null;
+    return out;
   }
 
   /**
@@ -1456,7 +1475,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   }
 
   return {
-    listen, setLan, portChanged, routesChanged, routeList, close, transport, placeHost, call, drop, status, routes, hubUrl, describe, offers, canTunnel, tunnel,
+    listen, setLan, portChanged, routesChanged, routeList, close, transport, placeHost, call, drop, status, routes, hubUrl, hubUrls, describe, offers, canTunnel, tunnel,
     /** The hub's name and version, as its welcome gives them. */
     hub: { ...hub },
     /** This PC's LAN address for the device port (lanAt), for list_devices. */

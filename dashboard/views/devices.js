@@ -9,7 +9,7 @@
 // basics (PID, uptime, place, state, file).
 // Data: GET /api/devices-map every 3 s (paused while the page is hidden); a
 // window's panel asks GET /api/studio-process once when it opens (PID, age).
-import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, routeName, ROUTE_WORDS, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK, panelRoute, agoWords, techFold } from '../ui.js';
+import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, routeName, routeFailLine, ROUTE_WORDS, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK, panelRoute, agoWords, techFold } from '../ui.js';
 import { get, getShared, post, isHub } from '../api.js';
 import { projectPanel } from './projectPanel.js';
 import { RAW_TARGET_ID, PLACE_ID_SUFFIX, AGENT_COPY_NAME, NO_GAME_NAME, gameNameFrom, copyGame, copyTitle, readableStudioName, isReferenceCopy, referenceName, studioName } from '../names.js';
@@ -258,6 +258,9 @@ function machineStateWords(m, { studios, copies, rojo, hidden = 0, hub, now }) {
   if (m.linkRefresh) return { error: null, sub: `${m.linkRefresh.card || 'Restarts after runs'}${more}`, offline: false };
   // PLAYTESTS_SCRIPTED_ASSET_WARNING_TEXT: a grey line only; the machine still takes copies (the user 2026-12-12).
   if (m.assetWarning) return { error: null, sub: `Assets aren’t loading${more}`, offline: false };
+  // One route of its list failing while another carries the link: a grey line only (the user 2026-12-12 "1. A").
+  const routeLine = routeFailLine(m.reach);
+  if (routeLine) return { error: null, sub: `${routeLine}${more}`, offline: false };
   // SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO: the last Studio there closed on its login dialog; nothing is waiting on the user.
   // SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO with no Studio open: nothing to do, so the card stays plain (its panel lists it as a fact).
   if (m.signIn === 'notSignedIn') return { error: null, sub: more.replace(/^ · /, ''), offline: false };
@@ -1736,6 +1739,8 @@ export async function mount(ctx) {
         ...problems.slice(1).map((it) => `Also: ${it.line}`),
         ...problems.flatMap((it) => it.tech),
         ...(m.assetWarning?.text ? [m.assetWarning.text] : []),
+        // What the app said when a route failed (route-results), raw, beside the plain line above.
+        ...(routeFailLine(m.reach) ? (m.reach?.routes ?? []).filter((r) => r?.state === 'offline' && r.reason).map((r) => `${r.url ?? r.id}: ${r.reason}`) : []),
       ])];
       const acct = m.studioAccount ?? null;
       // The user 2026-12-06: short facts, one per quiet line under the title, not in a Technical fold; the fold is only for raw error text.
@@ -1745,6 +1750,7 @@ export async function mount(ctx) {
         // SIGN_IN_ACCOUNT_CHANGED: since when, and the account before (information only).
         acct?.account ? { kind: 'account', text: acct.previous && acct.changedAt ? `${acct.account} since ${localTime(acct.changedAt)} · was ${acct.previous}` : String(acct.account), label: 'Studio account' } : null,
         m.assetWarning ? { kind: 'game', text: `Assets aren’t loading for ${m.assetWarning.game}`, label: 'Assets' } : null,
+        routeFailLine(m.reach) ? { kind: 'reach', text: /** @type {string} */ (routeFailLine(m.reach)), label: 'Route' } : null,
         m.signIn === 'notSignedIn' ? { ic: 'signedOut', text: 'Not signed in' } : null,
       ];
       /** The banner's one button. @param {Problem} it */

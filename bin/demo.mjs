@@ -43,6 +43,9 @@
 //   --sync-down   prairie-fort syncs into Second PC's Prairie Fort (which also has a window Studio lists with no name), then
 //                 Second PC's app quits: its windows stay remembered but are never offered (HEALTH_MAP_WINDOWS_NEED_LINK), and
 //                 prairie-fort's panel says its window is on a machine that is offline.
+//   --route-fail  the device port also listens on a LAN address (127.0.0.2, a free port) and every app reaches the hub
+//                 there; the MacBook's Tailscale route is refused (its app can't reach the tailnet name), so Devices shows
+//                 its grey "Tailscale route fails" line, and Add a machine > Code lists both addresses.
 //   --url-file    also writes the URLs there as JSON (tokens only there, never printed):
 //                 {base, admin, device, devicePort, imac: {dashboard, connect, mcp}}
 //                 imac.dashboard: the hub's dashboard as Studio-iMac sees it (view-only), on the device port;
@@ -53,6 +56,7 @@
 // tokens are. Ctrl+C stops it and deletes its temp folder.
 import { idFromName } from '../src/machines/machineId.js';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { createGateway } from '../src/core/gateway.js';
 import WebSocket from 'ws';
@@ -76,6 +80,7 @@ const STALE_LINK = args.includes('--stale-link');
 const RELAY_SLOW = args.includes('--relay-slow');
 const SYNC_DOWN = args.includes('--sync-down');
 const SYNC_PAUSED = args.includes('--sync-paused');
+const ROUTE_FAIL = args.includes('--route-fail');
 const URL_FILE = opt('--url-file');
 const PORT = opt('--port') ? Number(opt('--port')) : 0;
 /** Ports the demo must never take: the live gateway's, v2's Rojo manager and the v3 dev ports. */
@@ -251,8 +256,20 @@ const TAILNET = 'windows-pc.your-tailnet.ts.net';
 const fakeTailscale = async (/** @type {string} */ _command, /** @type {string[]} */ a) => (a[0] === 'status'
   ? { code: 0, stdout: JSON.stringify({ Self: { DNSName: `${TAILNET}.` } }), stderr: '' }
   : { code: 0, stdout: '', stderr: '' });
+const LAN_AT = '127.0.0.2';
 /** The iMac's app reaches the made-up name on this PC. @param {string} url */
-const onThisPc = (url) => String(url).replace(TAILNET, '127.0.0.1');
+const onThisPc = (url) => String(url).replace(TAILNET, '127.0.0.1').replace(`//${LAN_AT}:`, '//127.0.0.1:');
+/** --route-fail: the made-up LAN address (a second loopback address: the apps, as loopback, reach it on 127.0.0.1) and the device port on it (a free one). */
+const lanPort = ROUTE_FAIL ? await new Promise((resolve) => {
+  const probe = net.createServer();
+  probe.listen(0, '127.0.0.1', () => { const p = /** @type {*} */ (probe.address()).port; probe.close(() => resolve(p)); });
+}) : 0;
+/** --route-fail: the MacBook's app can't reach the tailnet name (its dial is refused, as a closed port refuses it). */
+const refusesTailnet = (/** @type {string} */ id) => ROUTE_FAIL && id === 'agent';
+const deadPort = ROUTE_FAIL ? await new Promise((resolve) => {
+  const probe = net.createServer();
+  probe.listen(0, '127.0.0.1', () => { const p = /** @type {*} */ (probe.address()).port; probe.close(() => resolve(p)); });
+}) : 0;
 
 // --stale-sign-in: the Mac mini's sign-in, saved while its link was still up (it is down now).
 if (STALE) {
@@ -262,12 +279,12 @@ if (STALE) {
 
 const gw = await createGateway({
   machines, dataDir, port: PORT, mode: 'full',
-  // The device port on a free loopback port, for the paired "Studio-iMac".
-  devicePort: 0,
+  // The device port on a free loopback port, for the paired "Studio-iMac" (--route-fail: one known free port, also on LAN_AT).
+  devicePort: lanPort,
   deps: testDeps({
     fetch: roblox.fetch,
     now,
-    devices: { run: fakeTailscale },
+    devices: { run: fakeTailscale, ...(ROUTE_FAIL ? { lanAt: () => LAN_AT } : {}) },
     placeHost: (/** @type {string} */ m) => hosts.get(m) ?? null,
     features: {
       launch: { studios: windows, sleep: clock.sleep, findUniverse: async (/** @type {*} */ id) => id },
@@ -310,8 +327,8 @@ for (const m of seeded) {
   apps.set(m.entry.id, await startDevice({
     secrets: new MemorySecretStore(), placeHost: hosts.get(m.entry.id) ?? null, version: '3.0.0-demo', hostname: m.entry.label,
     platform: m.entry.os === 'mac' ? 'darwin' : 'win32', agentMcpPort: 0, studioMcp: m.studioMcp,
-    fetch: (url, o) => fetch(onThisPc(String(url)), o),
-    connect: (url, o) => new WebSocket(onThisPc(url), o),
+    fetch: (url, o) => (refusesTailnet(m.entry.id) && String(url).includes(TAILNET) ? Promise.reject(new Error(`connect ECONNREFUSED ${TAILNET}`)) : fetch(onThisPc(String(url)), o)),
+    connect: (url, o) => new WebSocket(refusesTailnet(m.entry.id) && url.includes(TAILNET) ? url.replace(/\/\/[^/]+/, `//127.0.0.1:${deadPort}`) : onThisPc(url), o),
   }));
 }
 
@@ -512,6 +529,20 @@ if (RELAY_SLOW) {
   const check = await gw.features.transfer.transferCheck('win:dig');
   if (check.mode !== 'inline') console.error(`demo: --relay-slow: the relay check answered ${JSON.stringify(check)}`);
   gw.features.deviceHealth.refresh();
+}
+
+// --route-fail: the MacBook's route list puts Tailscale first (Settings › the machine › Connection), and its app dials
+// them again from the top (the tailnet it can't reach, then the LAN), so its next welcome carries the failed Tailscale
+// try with its cause (route-results).
+if (ROUTE_FAIL) {
+  const mac = apps.get('agent');
+  await waitFor(() => gw.devices.connected('agent'), 30000, 'the MacBook connected');
+  gw.store.set({ by: 'demo', rule: 'devices.routes', scope: 'machine', target: 'agent', value: ['tailscale', 'lan'] });
+  gw.devices.routesChanged();
+  await new Promise((r) => setTimeout(r, 500));
+  mac?.client.reconnect();
+  await waitFor(() => (gw.devices.routeList('agent') ?? []).some((r) => r.kind === 'tailscale' && r.state === 'offline'), 30000, "the MacBook's failed Tailscale try")
+    .catch((e) => { console.error(JSON.stringify({ list: gw.devices.routeList('agent'), d: gw.devices.describe('agent'), l: gw.devices.listening, r: gw.devices.routes(), t: gw.devices.tailnet })); throw e; });
 }
 
 // --sync-down: prairie-fort syncs into Second PC's window, picked on the dashboard, then Second PC's app quits.

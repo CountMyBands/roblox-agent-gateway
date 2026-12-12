@@ -195,3 +195,82 @@ test('the app reports each route that failed with its cause, and the hub logs it
     await gw.close();
   }
 });
+
+test("the route list carries why an offline route failed (Devices' grey line), kept through a later try that gives no cause; and every address a new device may be given", async () => {
+  const h = await linkWithApp();
+  try {
+    // The welcome named LAN (127.0.0.2) and nothing else here (no tailnet); a route added by hand to this machine's list.
+    h.link.routesChanged();
+    const lanUrl = `ws://127.0.0.2:${h.port}${DEVICES_LINK_PATH}`;
+    h.ws.send(JSON.stringify({ type: 'route-results', results: [{ url: lanUrl, ok: false, reason: 'connect ETIMEDOUT 127.0.0.2:1' }] }));
+    await waitFor(() => (h.link.routeList('laptop') ?? []).some((r) => r.kind === 'lan' && r.state === 'offline'), 3000, 'the LAN route offline');
+    assert.equal(h.link.routeList('laptop').find((r) => r.kind === 'lan').reason, 'connect ETIMEDOUT 127.0.0.2:1');
+    // The app's better-route check gives no cause: the last one stays.
+    h.ws.send(JSON.stringify({ type: 'route-results', results: [{ url: lanUrl, ok: false }] }));
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(h.link.routeList('laptop').find((r) => r.kind === 'lan').reason, 'connect ETIMEDOUT 127.0.0.2:1');
+    // It answers: no cause any more.
+    h.ws.send(JSON.stringify({ type: 'route-results', results: [{ url: lanUrl, ok: true }] }));
+    await waitFor(() => h.link.routeList('laptop').find((r) => r.kind === 'lan').state === 'standby', 3000, 'standby');
+    assert.equal(h.link.routeList('laptop').find((r) => r.kind === 'lan').reason, undefined);
+
+    // The addresses a new device may be given: what is open now, following the LAN address.
+    assert.deepEqual(h.link.hubUrls(), [{ kind: 'lan', url: `http://127.0.0.2:${h.port}` }]);
+    h.box.lan = '127.0.0.3';
+    await waitFor(() => h.link.hubUrls()[0]?.url === `http://127.0.0.3:${h.port}`, 3000, 'the new LAN address offered');
+    assert.deepEqual(h.link.hubUrl(), { kind: 'lan', url: `http://127.0.0.3:${h.port}` });
+  } finally { await h.close(); }
+});
+
+test('the app tries the routes below the one in use too, only to report them with their cause (never moves there); the pairing window gets every address', async () => {
+  const dataDir = tmpDir();
+  const code = '626262';
+  const gw = await createGateway({
+    machines: [mockMachine('win')], dataDir, port: 0, devicePort: 0, mode: 'full',
+    deps: testDeps({ addMachines: { randomCode: () => code }, devices: { timing: { heartbeatMs: 100, missedHeartbeats: 30, helloTimeoutMs: 500, requestTimeoutMs: 20_000, infoTimeoutMs: 1000 } } }),
+  });
+  const base = gw.url.replace(/\/mcp$/, '');
+  const made = await fetch(`${base}/api/devices/pairing`, { method: 'POST', headers: { [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() } });
+  assert.equal(made.status, 201);
+  const body = await made.json();
+  assert.ok(Array.isArray(body.hubs), 'the window gets the list (empty here: the device port is on this PC only)');
+  const port = gw.devices.listening.port;
+  const closed = net.createServer();
+  await new Promise((r) => closed.listen(0, '127.0.0.1', r));
+  const deadPort = /** @type {*} */ (closed.address()).port;
+  await new Promise((r) => closed.close(r));
+
+  const secrets = new MemorySecretStore();
+  const lines = [];
+  const client = createDeviceClient({
+    secrets, placeHost: /** @type {*} */ (new FakePlaceHost({ machine: 'laptop-b', os: 'mac', remote: false, clock: new FakeClock() })),
+    version: '3.0.0-test', hostname: 'laptop-b', platform: 'darwin', log: (l) => lines.push(l),
+    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 600, missedHeartbeats: 30, betterRouteCheckMs: 150, betterRouteProbeMs: 400 },
+    studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'laptop-b-studio', MOCK_STUDIOS: JSON.stringify([]) } },
+  });
+  try {
+    await client.pair({ hubUrl: `http://127.0.0.1:${port}`, code });
+    const p = JSON.parse(String(await secrets.get(DEVICES_CLIENT_PAIRING_SECRET_NAME)));
+    const good = `ws://127.0.0.1:${port}${DEVICES_LINK_PATH}`;
+    const dead = `ws://127.0.0.1:${deadPort}${DEVICES_LINK_PATH}`;
+    // The one in use first, a dead one below it: the app never dials the dead one to connect.
+    await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ ...p, routes: [{ kind: 'manual', url: good }, { kind: 'manual', url: dead }], routesOrdered: true }));
+    client.start();
+    await waitFor(() => client.state.state === 'connected', 8000, 'connected on the first route');
+    // The hub's own welcome lists none of these (devices.routes names lan and tailscale; neither is open in a test), so the
+    // app keeps that list: put ours back as the hub's, through a routes message, for the check to walk.
+    const hubLines = () => gw.activity.list().filter((e) => e.kind === 'event' && e.machine === 'laptop_b').map((e) => String(e.message));
+    gw.store.set({ by: 'test', rule: 'devices.routes', scope: 'machine', target: 'laptop_b', value: [`127.0.0.1:${port}`, `127.0.0.1:${deadPort}`] });
+    gw.devices.routesChanged();
+    await waitFor(() => hubLines().some((l) => l.includes(`could not reach the hub via ${dead} (`)), 8000, `the lower route's try reported: ${hubLines().join(' | ')}`);
+    assert.match(hubLines().find((l) => l.includes(dead)), /\(connect ECONNREFUSED 127\.0\.0\.1:\d+\)/);
+    const list = gw.devices.routeList('laptop_b');
+    assert.equal(list.find((r) => r.url === dead)?.state, 'offline');
+    assert.match(String(list.find((r) => r.url === dead)?.reason), /ECONNREFUSED/);
+    assert.equal(list.find((r) => r.url === good)?.state, 'inUse', 'it stays on the route in use');
+    assert.equal(client.state.state, 'connected');
+  } finally {
+    await client.stop();
+    await gw.close();
+  }
+});

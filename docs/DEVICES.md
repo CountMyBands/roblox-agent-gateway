@@ -46,6 +46,19 @@ with its cause in `route-results` once a route answers, and the hub writes one A
 line per machine, route and cause ("could not reach the hub via …"). A TLS handshake that
 fails on the device port is one Activity line per address and cause in a row.
 
+**Devices says when a route fails** (the user 2026-12-12, "1. A"). Besides moving up to a
+better route, the app's route check (every 2 minutes) also tries the routes below the one
+in use, only to report them: it never moves down to one that works. Each try goes to the
+hub with its cause, and the machine's card on Devices shows one grey line while a route
+fails and another carries the link, e.g. "Tailscale route fails: timed out" (plain words
+for the app's error; the raw one is under Technical in its panel). Nothing when every
+route works; a machine no route reaches shows only its offline state.
+
+**Add a machine › Code lists every address** (the user 2026-12-12, "2. A"): the Tailscale
+name and the home-network (LAN) address, each as the hub has it open now (so the LAN one
+follows the hub's address), and the person enters the one that machine reaches. A
+machine whose tailnet can't reach the device port pairs on the home-network address.
+
 **The LAN is encrypted** (`DEVICES_LINK_TLS`, the user: right after the cut-over; TLS only
 since 2026-12-08). On the LAN the device port takes only TLS, with the hub's own
 certificate: a plain connection there is closed unanswered, and without a certificate the

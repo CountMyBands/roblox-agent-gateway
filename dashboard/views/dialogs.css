@@ -71,6 +71,13 @@
 .steps .num { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--raised); border: 1px solid var(--line-2); font-size: 12px; color: var(--muted); flex: none; }
 .steps .btn { margin-left: auto; }
 .steps .addr { margin-left: auto; color: var(--muted); }
+/* Step 2's addresses, one per row under its words: the name grey, the address to type beside it. */
+.steps li:has(.addrs) { flex-wrap: wrap; }
+.steps .step-t { flex: 1; min-width: 0; }
+.steps .addrs { flex-basis: 100%; margin-left: 34px; display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; font-size: 13px; }
+.steps .addr-row { display: contents; }
+.steps .addr-k { color: var(--muted); }
+.steps .addrs .addr { margin-left: 0; color: var(--ink-2); user-select: all; overflow-wrap: anywhere; }
 
 /* Add a machine: the code once made, and the one result line. Grey when fine; red only for what to fix. */
 .code-box .digit.on { color: var(--ink); }

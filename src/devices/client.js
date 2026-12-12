@@ -677,7 +677,10 @@ export function createDeviceClient({
             origin = routeOrigin(route.url, p);
             setState({ state: 'connected', route: route.kind, machine: String(m.machine ?? p.machine), origin });
             // A route higher in the list (devices.routes; DEVICES_ROUTE_ORDER from an older hub) that answers again takes
-            // over: back on the LAN at home. Each try is reported, so Devices shows the routes standing by or offline.
+            // over: back on the LAN at home. The routes below the one in use are tried too, only to report them (never
+            // moved to): Devices says when a fallback would fail (the user 2026-12-12, "1. A": a blocked Tailscale route
+            // went unseen while the LAN worked). Each try is reported with its cause, so Devices shows the routes
+            // standing by or offline.
             better = setInterval(() => {
               void (async () => {
                 const list = routesOf({ ...p, routes: named, routesOrdered: namedOrdered });
@@ -685,14 +688,19 @@ export function createDeviceClient({
                 const ahead = namedOrdered ? list.slice(0, at < 0 ? list.length : at) : list.filter((r) => routeRank(r.kind) < routeRank(route.kind) && r.url !== route.url);
                 for (const r of ahead) {
                   if (switched || ws.readyState !== ws.OPEN) return;
-                  const ok = await answers(r.url, p);
-                  send({ type: 'route-results', results: [{ url: r.url, ok }] });
-                  if (ok) {
+                  const t = await probeRoute(r.url, p);
+                  send({ type: 'route-results', results: [{ url: r.url, ok: t.ok, ...(t.reason ? { reason: t.reason } : {}) }] });
+                  if (t.ok) {
                     switched = true;
                     log(`${r.kind} answers again; moving to it from ${route.kind}`);
                     ws.close();
                     return;
                   }
+                }
+                for (const r of list.filter((x) => x.url !== route.url && !ahead.includes(x))) {
+                  if (switched || ws.readyState !== ws.OPEN) return;
+                  const t = await probeRoute(r.url, p);
+                  send({ type: 'route-results', results: [{ url: r.url, ok: t.ok, ...(t.reason ? { reason: t.reason } : {}) }] });
                 }
               })();
             }, betterEveryMs);
@@ -760,23 +768,27 @@ export function createDeviceClient({
   }
 
   /**
-   * Whether a route's hub answers at all (any HTTP status will do); a route that goes over TLS answers when its
-   * certificate is the pinned one. @param {string} url @param {Pairing} p
+   * Whether a route's hub answers at all (any HTTP status will do), and why not; a route that goes over TLS answers
+   * when its certificate is the pinned one. @param {string} url @param {Pairing} p @returns {Promise<{ok: boolean, reason: string|null}>}
    */
-  async function answers(url, p) {
+  async function probeRoute(url, p) {
     if (tlsFor(url, p)) {
       try {
         const s = await pinnedConnect({ ...hostPort(secureUrl(url)), pin: p.hubPin ?? null, timeoutMs: probeMs, ...(tlsConnect ? { connect: tlsConnect } : {}) });
         s.destroy();
-        return true;
-      } catch { return false; }
+        return { ok: true, reason: null };
+      } catch (e) { return { ok: false, reason: errorText(e) }; }
     }
     // The LAN without a pin is never used (dial), so it never counts as a better route.
-    if (DEVICES_LINK_TLS && onLan(url)) return false;
+    if (DEVICES_LINK_TLS && onLan(url)) return { ok: false, reason: 'skipped: this pairing holds no pin for TLS on the LAN' };
     try {
       await doFetch(url.replace(/^ws/, 'http'), { signal: AbortSignal.timeout(probeMs) });
-      return true;
-    } catch { return false; }
+      return { ok: true, reason: null };
+    } catch (e) {
+      // fetch says "fetch failed" and puts the socket's error in its cause.
+      const cause = /** @type {*} */ (e)?.cause;
+      return { ok: false, reason: errorText(cause instanceof Error ? cause : e) };
+    }
   }
 
   /** One request from the hub, answered. @param {*} m @param {(message: *) => void} send */

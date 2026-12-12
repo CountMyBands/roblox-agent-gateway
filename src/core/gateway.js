@@ -208,6 +208,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     ...(deps.devices?.timing ? { timing: deps.devices.timing } : {}),
     // Tests: the heartbeat check's clock, so a busy test machine never misses a beat that never went missing.
     ...(deps.devices?.now ? { now: deps.devices.now } : {}),
+    // Tests and the demo: the LAN address the device port listens on (default: this PC's, from the OS).
+    ...(deps.devices?.lanAt ? { lanAt: deps.devices.lanAt } : {}),
   });
 
   const pattern = new RegExp(MACHINES_NAME_PATTERN);
@@ -618,7 +620,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const machineRegistry = machineRegistryRef;
   const adding = {
     registry: machineRegistry,
-    pairing: createPairing({ auth, registry: machineRegistry, activity, hubAddress: () => devices.hubUrl(), hubPin: async () => (await hubCert.ensure())?.pin ?? null, machineOf: (id) => { const m = router.backends.get(id)?.machine; return m ? { ...m, os: osOf(m, rules, m.transport?.kind === 'device') ?? undefined } : null; }, ...(am.now ?? deps.now ? { now: am.now ?? deps.now } : {}), ...(am.randomCode ? { randomCode: am.randomCode } : {}) }),
+    pairing: createPairing({ auth, registry: machineRegistry, activity, hubAddress: () => devices.hubUrl(), hubAddresses: () => devices.hubUrls(), hubPin: async () => (await hubCert.ensure())?.pin ?? null, machineOf: (id) => { const m = router.backends.get(id)?.machine; return m ? { ...m, os: osOf(m, rules, m.transport?.kind === 'device') ?? undefined } : null; }, ...(am.now ?? deps.now ? { now: am.now ?? deps.now } : {}), ...(am.randomCode ? { randomCode: am.randomCode } : {}) }),
   };
   authRef = auth;
   pairingRef = adding.pairing;

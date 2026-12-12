@@ -432,6 +432,39 @@ export function routeName(r) {
 }
 
 /**
+ * Why a route failed, in plain words, from what the machine's app said (route-results: a socket error, a TLS failure,
+ * the hub's answer): '' when it said nothing or nothing plain fits (the line then says only that it fails).
+ * @param {string|null|undefined} reason
+ */
+export function routeFailWords(reason) {
+  const s = String(reason ?? '');
+  if (!s) return '';
+  if (/ETIMEDOUT|timed? ?out|timeout/i.test(s)) return 'timed out';
+  if (/ECONNREFUSED/.test(s)) return 'refused';
+  if (/ENOTFOUND|EAI_AGAIN|EAI_NONAME/.test(s)) return 'name not found';
+  if (/EHOSTUNREACH|ENETUNREACH|EADDRNOTAVAIL|EHOSTDOWN|ENETDOWN/.test(s)) return 'no network path';
+  if (/ECONNRESET|ECONNABORTED|EPIPE|socket hang up|closed/i.test(s)) return 'connection dropped';
+  if (/no pin/i.test(s)) return 'pair again to use it';
+  if (/certificate|pin/i.test(s)) return 'wrong certificate';
+  if (/Unexpected server response|HTTP \d/i.test(s)) return 'not the hub';
+  return '';
+}
+
+/**
+ * The machine card's grey route line (the user 2026-12-12 "1. A"): one route of its list failing while another carries
+ * the link, e.g. "Tailscale route fails: timed out". null when every route it tried works, or when none carries the
+ * link (the card's offline state says that). @param {{routes?: {kind?: string, id?: string, name?: string, state?: string, reason?: string}[]}|null|undefined} reach
+ */
+export function routeFailLine(reach) {
+  const routes = Array.isArray(reach?.routes) ? reach.routes : [];
+  if (!routes.some((r) => r?.state === 'inUse')) return null;
+  const failing = routes.find((r) => r?.state === 'offline');
+  if (!failing) return null;
+  const why = routeFailWords(failing.reason);
+  return `${routeName(failing)} route fails${why ? `: ${why}` : ''}`;
+}
+
+/**
  * One entry of a devices.routes value as {id, kind, name?, address?}: the setting takes 'lan', 'tailscale', an address,
  * or {kind, name?, address?}. id names it the way the map's reach.routes does (the kind, or the address).
  * @param {*} e
