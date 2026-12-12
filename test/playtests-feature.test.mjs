@@ -13,7 +13,7 @@ import { createFeature as createStudios } from '../src/features/studios/index.js
 import { createFeature as createPlaytests } from '../src/features/playtests/index.js';
 import { windowRefusal } from '../src/features/playtests/agentPlay.js';
 import { realClock } from '../src/features/studios/health.js';
-import { PLAYTESTS_READY_MAX_MS, PLAYTESTS_WARMUP_STARTUP_GRACE_MS } from '../src/constants/playtests.js';
+import { PLAYTESTS_READY_FIRST_POLL_MS, PLAYTESTS_READY_MAX_MS, PLAYTESTS_READY_POLL_MS, PLAYTESTS_WARMUP_STARTUP_GRACE_MS } from '../src/constants/playtests.js';
 
 const text = (value, isError = false) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }], isError });
 const textOf = (r) => (r?.content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
@@ -105,6 +105,24 @@ test('wait_for_playtest: the first agent gets the turn, the next waits behind it
   const released = await s.json('wait_for_playtest', { target_studio_id: 'mac:a', ticket: second.ticket, release: true });
   assert.equal(released.status, 'released');
   assert.equal(s.feature.playtests.holderOf('mac:a'), null);
+});
+
+test("grantOwn: a run's own copy gets its Play turn at once when nobody holds or waits for one there, else null (wait_for_playtest as before; 10x plan E4)", async (t) => {
+  const mac = fakeBackend('mac', [{ id: 'a', name: 'A', place: place(1) }, { id: 'b', name: 'B', place: place(2) }]);
+  const s = setup([mac]);
+  t.after(s.stop);
+  const owner = { kind: 'run', id: 'run_1' };
+  const own = s.feature.playtests.grantOwn('mac:a', 'run_playtest Game', owner);
+  assert.match(own.ticket, /^pt_/);
+  assert.equal(s.feature.playtests.holderOf('mac:a').state, 'granted');
+  assert.equal(s.feature.playtests.grantOwn('mac:a', 'again', owner), null, 'held: no second turn');
+  assert.equal(s.feature.playtests.endTurnsOf('run', 'run_1'), 1, "the run's turn ends with the run");
+  assert.equal(s.feature.playtests.holderOf('mac:a'), null);
+
+  // Someone waiting there: no jumping the line.
+  const first = await s.json('wait_for_playtest', { target_studio_id: 'mac:b', label: 'agent one', wait_seconds: 0 });
+  assert.equal(first.status, 'granted');
+  assert.equal(s.feature.playtests.grantOwn('mac:b', 'run_playtest Game', owner), null);
 });
 
 test('agent Play off (start_stop_play turned off): wait_for_playtest and start_stop_play refuse at once with play_disabled, naming the switch', async (t) => {
@@ -202,7 +220,7 @@ test('start_stop_play: an async start is answered as accepted once Play is READY
   const result = await s.call('start_stop_play', { target_studio_id: 'mac:a', is_start: true });
   assert.equal(result.isError, false);
   assert.match(textOf(result), /^start_stop_play accepted; Studio reported the transition as in progress and the gateway waited for it\. Play mode is READY/);
-  assert.equal(s.slept[0], 4000, 'polled every PLAYTESTS_READY_POLL_MS');
+  assert.equal(s.slept[0], PLAYTESTS_READY_FIRST_POLL_MS, 'the first look comes at PLAYTESTS_READY_FIRST_POLL_MS (10x plan E2)');
 
   // Never ready: the answer says so after PLAYTESTS_READY_MAX_MS of polling.
   let now = 1_700_000_000_000;
@@ -216,14 +234,18 @@ test('start_stop_play: an async start is answered as accepted once Play is READY
     const router = new Router({ rules, activity, backends: [slow], mode: 'full' });
     const clock = { ...realClock, now: () => now };
     const st = createStudios({ rules, activity, router, deps: { clock } });
-    const pt = createPlaytests({ rules, activity, router, deps: { studios: st.studios, clock, sleep: async (ms) => { now += ms; } } });
-    return { pt, st, activity };
+    const waits = [];
+    const pt = createPlaytests({ rules, activity, router, deps: { studios: st.studios, clock, sleep: async (ms) => { waits.push(ms); now += ms; } } });
+    return { pt, st, activity, waits };
   })();
   t.after(() => { s3.pt.stop(); s3.st.stop(); });
   const settling = await s3.pt.tools.find((x) => x.name === 'start_stop_play').handler({ target_studio_id: 'pc:b', is_start: true }, {});
   assert.match(textOf(settling), /Note: the transition is still settling after ~100s \(latest get_studio_state: - Current Studio Mode: Edit/);
   assert.ok(s3.activity.list().some((e) => e.kind === 'decision' && e.constant === 'playtests.PLAYTESTS_READY_MAX_MS'));
   assert.ok(PLAYTESTS_READY_MAX_MS >= 4000);
+  // Each wait doubles from the first look up to the poll interval, then stays there.
+  const ready = s3.waits.filter((ms) => ms <= PLAYTESTS_READY_POLL_MS);
+  assert.deepEqual(ready.slice(0, 5), [PLAYTESTS_READY_FIRST_POLL_MS, PLAYTESTS_READY_FIRST_POLL_MS * 2, PLAYTESTS_READY_FIRST_POLL_MS * 4, PLAYTESTS_READY_POLL_MS, PLAYTESTS_READY_POLL_MS]);
 });
 
 test('stopping Play in a test copy reminds the agent to close it; a start without a turn is not refused (PLAYTESTS_QUEUE_ENFORCED)', async (t) => {

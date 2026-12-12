@@ -364,7 +364,7 @@ export const PLAYTESTS_SCRIPTED_DEFAULT_COPIES = 1;
 /**
  * A run asking for several copies (copies: n) spreads its suites only over copies that can start now: while anyone
  * waits in line for a copy, all of a game's suites go into one copy; otherwise into no more copies than the scripted
- * slots free (warm copies of other games count as free: they give way). A copy standing in for several runs the
+ * slots free. A copy standing in for several runs the
  * suites each of them would have run in a fresh Play session of its own (started, then stopped, one after another,
  * each suite with its own PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS), so suites kept apart by copies stay apart; the answer says
  * packed: true and PLAYTESTS_SCRIPTED_PACKED_TEXT. false: always the copies asked for.
@@ -849,7 +849,7 @@ export const PLAYTESTS_SCRIPTED_UNITS_BOX_PREFIX = '__RAGUnits_';
  * in each copy, in Edit, before the harness, Units and Play, the settings ModuleScript's source is wrapped so its own
  * code runs unchanged and the keys are then set on the table it returns (frozen tables along a key's path are copied
  * and frozen again). A Folder of settings modules works too: a key's first name is the child module. A key that does not resolve fails the run before Units and Play. Nothing on disk changes, and
- * such a copy is never reused: it takes no warm copy, is never handed on or kept warm, and closes after the run.
+ * such a copy closes after the run, like every copy.
  *
  * Why: Jungle Base runs "dry flips", a full pass with one unfinished switch on (2026-12-07). Staging the switch on disk
  *   tainted every other run in that window three times that day; setting it from a test is too late for bodies built
@@ -1907,8 +1907,8 @@ export const PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS = 10;
  * with the delay on a machine, a window takes the machine's value from that run (or from a put-back still owed), never
  * from a file a copy's Studio wrote. What a window would put back is kept on disk
  * (PLAYTESTS_SCRIPTED_NETWORK_RESTORE_FILE) until it is back: a gateway that stops mid-window puts it back when it
- * starts, and a put-back that did not take is done before the next Studio starts there. Such a copy is never reused: it
- * takes no warm copy, is never handed on or kept warm, and closes after the run. Copies on one machine with different
+ * starts, and a put-back that did not take is done before the next Studio starts there. Such a copy closes after the
+ * run, like every copy. Copies on one machine with different
  * delays run at once: each Studio keeps the value it set.
  *
  * Why: the user 2026-12-10: no leaks into the next copy or into the user's own Studio on that machine. run_f095fadb

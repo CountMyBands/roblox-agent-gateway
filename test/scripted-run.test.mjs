@@ -38,6 +38,7 @@ import {
   PLAYTESTS_SCRIPTED_QUOTE_CHARS, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS,
   PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN,
   PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES, PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES, PLAYTESTS_SCRIPTED_COPY_LOST_TEXT, PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT,
+  PLAYTESTS_SCRIPTED_UNITS_ONLY_WHEN_ASKED_TEXT,
 } from '../src/constants/playtests.js';
 import { HEALTH_END_CALLS_ON_STUDIO_DISCONNECT_TEXT, HEALTH_MARKED_UNRESPONSIVE_TEXT } from '../src/constants/health.js';
 import { AGENT_TEXT_REFUSALS_CALL_TIMED_OUT } from '../src/constants/agentText.js';
@@ -69,7 +70,7 @@ function makeRepo(root, { units = ['Alpha', 'Beta'], serverSuites = ['Round'], c
  * Fakes for every dep. studio(target, code, datamodel) may override an
  * execute_luau answer (return undefined for the default).
  */
-function setup({ projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, startPlay, machines, values, allowed, others, clients, hostFor, quietWindow, resync } = {}) {
+function setup({ projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, startPlay, machines, values, allowed, others, clients, hostFor, quietWindow, resync, saveFirst, pipeline } = {}) {
   const rules = createRegistry();
   // machines(): the machines a copy may go to now (testCopies' playtestMachines); values: rule values (testCopies.maxPerMachine).
   if (values) rules.useValues(values);
@@ -109,6 +110,8 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
       ...(machines ? { playtestMachines: () => machines() } : {}),
       // others(machine): copies agents opened there (openCount others), which run_playtest's slots leave room for.
       ...(others ? { openCount: (m, o) => (o?.others ? others(m) : 0) } : {}),
+      // saveFirst(project): the hub save a run starts as it joins the line (copies.saveFirst).
+      ...(saveFirst ? { saveFirst: (project) => { calls.push({ tool: 'saveFirst', project }); return saveFirst(project); } } : {}),
     },
   };
   const playtests = {
@@ -220,6 +223,8 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
     rules, activity, router: { forward: () => { throw new Error('the fake forward should be used'); }, ...(allowed ? { playtestMachines: () => allowed() } : {}), ...(clients ? { clients } : {}) }, ...(now ? { now } : {}), ...(dataDir ? { dataDir } : {}),
     deps: {
       testCopies, playtests, forward, closeStudio, projects, reportDir,
+      // pipeline: the lines the run writes to logs/playtest-pipeline.jsonl ([kind, fields]).
+      ...(pipeline ? { pipelineLog: { record: (kind, fields) => { pipeline.push([kind, fields]); }, file: '', flush: async () => {} } } : {}),
       ...(hostFor ? { hostFor } : {}), ...(quietWindow ? { quietWindow } : {}),
       // sessions(target): the play sessions the Studio list shows beside a copy (the wire meter finds its test's Studios there).
       ...(sessions ? { studios: { list: async () => ({ studios: ['agent:copy1', 'agent:copy2', 'agent:copy3'].map((id) => ({ target_studio_id: id, playSessions: sessions(id) })) }) } } : {}),
@@ -303,11 +308,14 @@ test('run_playtest: suites [] runs units only; unit: false with suites skips uni
   assert.ok(!t.calls.some((c) => c.tool === 'units'));
   assert.deepEqual(t.sent.get('agent:copy1').names, ['Round']);
 
-  // Naming suites without unit: true leaves the units out (v2).
+  // Naming suites without unit: true leaves the units out (v2), and the answer says so (10x plan C1).
   const u = setup({ projects });
-  await u.run({ project: 'Game', suites: 'Hud' });
+  const named = await u.run({ project: 'Game', suites: 'Hud' });
   assert.ok(!u.calls.some((c) => c.tool === 'units'));
   assert.deepEqual(u.sent.get('agent:copy1').names, ['Hud']);
+  assert.equal(named.value.units_skipped, PLAYTESTS_SCRIPTED_UNITS_ONLY_WHEN_ASKED_TEXT);
+  assert.equal(r.value.units_skipped, undefined, 'unit: false asked for no units: nothing to say');
+  assert.equal((await setup({ projects }).run({ project: 'Game' })).value.units_skipped, undefined, "suites 'all' runs them");
 });
 
 test('run_playtest: copies spreads suites, units on the first copy only, launches spaced by the open gap', async () => {
@@ -2952,4 +2960,91 @@ test('a part of the write that fails fails the run before Units and Play, saying
   assert.equal(value.ok, false);
   assert.match(JSON.stringify(value), /writing the tests into the copy failed: part 2 of 2: the copy stopped answering/);
   assert.equal(s.calls.filter((c) => c.tool === 'units' || c.tool === 'start_stop_play').length, 0, 'no Units, no Play');
+});
+
+// ------------------------------------------------------------ 10x plan batch 1: the pipeline
+// B2: the hub save runs while a run waits in line, holding no slot. E1/E5: the answer comes at results; Play stops and
+// the copy closes after it, and the slot is given back only once the close is confirmed. F1: a units report stays in
+// its box until the gateway acks it, so a lost poll answer never runs the units again.
+
+test('hub save while in line: a run whose save has not settled keeps its place while a ready run behind it takes the slot; one save per game per run, handed to open()', async () => {
+  const { projects } = oneProject(tmp());
+  let saveA;
+  const saves = [new Promise((r) => { saveA = r; }), Promise.resolve({ status: 'saved', seconds: 1, windows: [] })];
+  const g = gated();
+  const s = setup({ projects, machines: () => ['agent'], values: perMachine({ agent: 1 }), studio: g.studio, saveFirst: () => saves.shift() });
+  const a = await startRun(s, { suites: ['Round'] }, 'A');
+  const b = await startRun(s, { suites: ['Round'] }, 'B');
+  await until(() => opens(s).length === 1);
+  assert.equal(opens(s)[0].callCtx.intent, 'B', 'B, ready, went first');
+  assert.equal((await answerOf(s, { run: a.run })).state, 'queued', 'A keeps its place');
+  assert.deepEqual(await opens(s)[0].callCtx.saved, { status: 'saved', seconds: 1, windows: [] }, "open() gets the run's save and saves nothing again");
+  saveA({ status: 'failed', seconds: 2, windows: [], error: 'Studio busy' });
+  g.release();
+  await until(() => opens(s).length === 2);
+  assert.equal(opens(s)[1].callCtx.intent, 'A');
+  await until(() => s.feature.runs.list().every((r) => r.state !== 'running' && r.state !== 'queued'));
+  assert.equal(s.calls.filter((c) => c.tool === 'saveFirst').length, 2, 'one save per run');
+  const answerA = await answerOf(s, { run: a.run });
+  assert.equal(answerA.ok, true, 'a failed hub save still runs the copy');
+  assert.deepEqual(answerA.copies[0].hub_save, { status: 'failed', seconds: 2 });
+  assert.equal((await answerOf(s, { run: b.run })).ok, true);
+});
+
+test('answer at results: Play stops and the copy closes after the answer; a slow close holds the slot until it is confirmed (E1, E5)', async () => {
+  const { projects } = oneProject(tmp());
+  let closeNow;
+  const closeGate = new Promise((r) => { closeNow = r; });
+  const pipeline = [];
+  const s = setup({ projects, pipeline, close: () => closeGate.then(() => ({ ok: true, closed: true })) });
+  const value = JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', async: false }, { intent: 'slow close' })));
+  assert.equal(value.ok, true);
+  assert.equal(s.feature.summary().running, 1, 'the slot is held while the copy closes');
+  await until(() => s.calls.some((c) => c.tool === 'close_studio'));
+  assert.equal(s.calls.filter((c) => c.tool === 'start_stop_play').length, 2, 'Play stopped after the answer');
+  assert.ok(s.feature.detached().length > 0, 'an update waits for the wrap-up');
+  closeNow();
+  await s.feature.idle();
+  assert.equal(s.feature.summary().running, 0, 'given back once the close is confirmed');
+  const slot = pipeline.find(([k]) => k === 'slot')?.[1];
+  assert.equal(slot.holder, 'run');
+  assert.equal(slot.closed, true);
+  assert.equal(slot.target, 'agent:copy1');
+  for (const k of ['queue_seconds', 'opening_seconds', 'running_seconds', 'stop_seconds', 'closing_seconds', 'held_seconds']) assert.equal(typeof slot[k], 'number', k);
+});
+
+test('a failed close strands the copy: its slot is held until a retry closes it, never given back unconfirmed while it may still run (E5)', async () => {
+  const { projects } = oneProject(tmp());
+  let tries = 0;
+  const pipeline = [];
+  let freeAt = null;
+  const s = setup({ projects, pipeline, close: () => (++tries === 1 ? { ok: false, error: 'the link dropped' } : undefined) });
+  const { value } = await s.run({ project: 'Game', suites: ['Round'], unit: false });
+  assert.equal(value.ok, true);
+  await until(() => pipeline.some(([k]) => k === 'slot'));
+  freeAt = tries;
+  assert.equal(freeAt, 2, 'the slot came back only after the retry closed it');
+  assert.equal(s.feature.summary().running, 0);
+  assert.equal(pipeline.find(([k]) => k === 'slot')[1].closed, false, 'the first close was not confirmed');
+  assert.ok(s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS' && e.action === 'close'));
+  assert.deepEqual(s.closed, ['agent:copy1']);
+});
+
+test('units: a poll whose answer was lost after it read the report reads it again; the units never run twice and the report is acked once (F1)', async () => {
+  const { projects } = oneProject(tmp());
+  let polls = 0;
+  const pipeline = [];
+  const s = setup({ projects, pipeline, studio: (kind) => (kind === 'unitsPoll' && ++polls === 1 ? text(EDIT_UNREACHABLE, true) : undefined) });
+  const { value } = await s.run({ project: 'Game', suites: [] });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.equal(value.units.passed, 2);
+  assert.deepEqual(s.calls.filter((c) => /^units/.test(c.tool)).map((c) => c.tool), ['units', 'unitsPoll', 'unitsPoll', 'unitsAck']);
+  const answer = pipeline.find(([k]) => k === 'units-answer')?.[1];
+  assert.deepEqual({ starts: answer.starts, lost: answer.lost_answers, outcome: answer.outcome }, { starts: 1, lost: 1, outcome: answer.outcome });
+
+  // An ack that fails is only logged: the run goes on (the copy closes anyway).
+  const t = setup({ projects, studio: (kind) => (kind === 'unitsAck' ? text(EDIT_UNREACHABLE, true) : undefined) });
+  const r = await t.run({ project: 'Game', suites: [] });
+  assert.equal(r.value.ok, true);
+  assert.equal(t.calls.filter((c) => c.tool === 'units').length, 1);
 });

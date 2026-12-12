@@ -1431,9 +1431,11 @@ export function createFeature(ctx) {
     const saveFirst = deps.testCopies?.copies?.saveFirst;
     const saving = saved ?? (saveFirst ? saveFirst(project.id).catch((/** @type {unknown} */ e) => ({ status: 'failed', windows: [], error: errorText(e) })) : null);
     let saveSettled = !saving;
+    /** @type {{status?: string, seconds?: number}|null} the settled save, for the answer when open() does not echo it */
+    let saveResult = null;
     if (saving) {
       say(`saving ${project.name}'s hub Studios before its copy`);
-      void saving.finally(() => { saveSettled = true; if (admit()) moved(); });
+      void saving.then((r) => { saveResult = r ?? null; }, () => {}).finally(() => { saveSettled = true; if (admit()) moved(); });
     }
     // In line, the run is named with its id: many runs of one game wait at once, and the line's decisions (holds,
     // runs let ahead) must say which one moved.
@@ -1488,7 +1490,8 @@ export function createFeature(ctx) {
       // TEST_COPIES_ROJO_SYNC: how its first sync went (SyncOnce or an older plugin's Connect, its changes), as open_test_copy answers it.
       if (opened.copy.rojo_sync) out.rojo_sync = opened.copy.rojo_sync;
       // TEST_COPIES_SAVE_HUB_STUDIOS_FIRST: how the hub save before it went (its windows are in the pipeline log).
-      if (opened.copy.hub_save) out.hub_save = { status: opened.copy.hub_save.status, seconds: opened.copy.hub_save.seconds };
+      const hubSave = opened.copy.hub_save ?? saveResult;
+      if (hubSave?.status) out.hub_save = { status: hubSave.status, seconds: hubSave.seconds ?? null };
       group.target = target;
       phase('running');
       out.target_studio_id = target;
@@ -2398,7 +2401,7 @@ export function createFeature(ctx) {
       properties: {
         project: { type: 'string', description: "Rojo project (rojo_projects), or 'all'." },
         suites: { description: "Suite names, or 'all' (default; leaves out suites with a '-- manual' line, which run only when named). [] runs units only.", anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'string' }] },
-        unit: { type: 'boolean', description: `Run PlayTest/${UNITS_FOLDER} first. Default: when suites is 'all'.` },
+        unit: { type: 'boolean', description: `Run PlayTest/${UNITS_FOLDER} first. Default: only when suites is 'all' (a release check); named suites run without them.` },
         filter: { type: 'string', description: 'Only unit modules whose name contains this.' },
         copies: { type: 'integer', minimum: 1, description: `Copies to spread suites over at once, at most the Copies per run setting; fewer while others wait in line, each share still in its own Play session. Default ${PLAYTESTS_SCRIPTED_DEFAULT_COPIES}.` },
         clients: { type: 'integer', minimum: 1, description: `Play every suite asked with a server and this many clients (at most the Players in a multiplayer test setting), each suite in its own test. A suite can ask itself with a '-- clients = N' line, and for its clients' network KB/s per phase with '-- wire = true'.` },

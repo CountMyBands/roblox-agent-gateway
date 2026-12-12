@@ -188,6 +188,7 @@ test('run_playtest: units in Edit with their own 120 s limit, suites in Play, an
   assert.equal(r.isError, false, textOf(r));
   assert.equal(value.ok, true);
   assert.deepEqual([value.units.passed, value.suites.passed], [1, 1]);
+  await g.gw.features.scripted.idle(); // Play stops and the copy closes after the answer (10x plan E1)
   assert.deepEqual(closed, ['agent:copy']);
   const units = sent.agent.find((c) => c.tool === 'execute_luau' && c.code.includes('RunUnits'));
   const unitPoll = sent.agent.find((c) => c.tool === 'execute_luau' && c.code.includes('UNITS_NOT_STARTED'));
@@ -216,7 +217,7 @@ test('gateway_status runs in observe mode (read-only), shows every part and neve
   assert.deepEqual(status.machines.map((m) => m.name), ['win', 'agent']);
   for (const m of status.machines) for (const key of ['command', 'args', 'env', 'pid']) assert.equal(m[key], undefined, `${m.name} hides ${key}`);
   for (const m of status.machines) assert.equal(typeof m.restarts, 'number', `${m.name} says how often it was restarted (v2's restarts, P28)`);
-  assert.deepEqual({ ...status.runPlaytest, machines: undefined }, { running: 0, maxCopies: status.runPlaytest.machines.reduce((a, m) => a + m.slots, 0), runs: 0, inLine: 0, warm: 0, machines: undefined });
+  assert.deepEqual({ ...status.runPlaytest, machines: undefined }, { running: 0, maxCopies: status.runPlaytest.machines.reduce((a, m) => a + m.slots, 0), runs: 0, inLine: 0, machines: undefined });
   for (const m of status.runPlaytest.machines) assert.deepEqual(m, { machine: m.machine, running: 0, slots: Number(createRegistry().get('testCopies.maxPerMachine', { machine: m.machine })) });
   assert.ok(Array.isArray(status.testCopies));
   assert.ok(status.signIn && typeof status.signIn === 'object');

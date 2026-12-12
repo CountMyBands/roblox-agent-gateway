@@ -397,8 +397,6 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       copySync: (/** @type {string} */ projectId, /** @type {string} */ target, /** @type {number} */ placeId, /** @type {number} */ timeoutSeconds) => rojo.copySync(projectId, target, placeId, timeoutSeconds),
       // open_test_copy harness: true: run_playtest's harness injection (scripted is made below; read at call time).
       injectHarness: (/** @type {string} */ projectId, /** @type {string} */ target) => scripted.injectHarness(projectId, target),
-      // A full machine with someone waiting: run_playtest's warm copies give up their places (playtests.scripted.keepWarmMinutes).
-      makeRoom: (/** @type {string} */ machine) => scripted.makeRoom(machine),
       unresponsive: () => S.healthSummary().filter((h) => h.quarantined).map((h) => ({ targetStudioId: h.targetStudioId, since: h.since, quarantined: true })),
       ...fd.testCopies,
     },
@@ -462,7 +460,14 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       pipelineLog,
       closeStudio: (args) => L.closer.close(args),
       projects,
-      studios: S,
+      studios: {
+        list: () => S.list(),
+        // A copy's age at Play, the same opening time the Play warm-up reads (the pipeline log's E6 measure).
+        windowAgeMs: (/** @type {string} */ id) => {
+          const { at } = S.windowOpenedAt(id);
+          return at ? Math.max(0, (deps.now ?? Date.now)() - at) : null;
+        },
+      },
       forward: (name, args, o) => router.forward(name, args, o),
       updatePending: () => router.updateHold() !== null,
       // A drain hold (APP_UPDATE_DRAIN) lets queued runs run: only a normal hold ends them.

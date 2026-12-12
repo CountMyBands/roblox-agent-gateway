@@ -105,7 +105,7 @@ test('the settings made visible 2026-12-08 sit where a user would look: uploads 
   const section = (/** @type {*[]} */ sections, /** @type {string} */ id) => sections.find((s) => s.rows.includes(id))?.title;
   assert.deepEqual(['uploads.approvalExpiryHours', 'uploads.monetization.createOnSale', 'uploads.badges.createActive', 'uploads.attribution', 'uploads.altKey.grantUse'].map((id) => [placed.global.get(id), section(S.PAGES.uploads.sections, id)]),
     [['uploads', 'Approval'], ['uploads', 'New on Roblox'], ['uploads', 'New on Roblox'], ['uploads', 'New on Roblox'], ['uploads', 'New on Roblox']]);
-  assert.deepEqual([placed.global.get('playtests.scripted.keepWarmMinutes'), section(S.PAGES.agents.sections, 'playtests.scripted.keepWarmMinutes')], ['agents', 'Release checks']);
+  assert.deepEqual([placed.global.get('playtests.scripted.collectWaitSeconds'), section(S.PAGES.agents.sections, 'playtests.scripted.collectWaitSeconds')], ['agents', 'Release checks']);
   for (const [id, title] of [['testCopies.idleCloseMinutes', 'Playtests'], ['studio.launch.relaunchCooldownMinutes', 'Studio timings'], ['app.window.quitWhenClosed', 'App'], ['devices.updates.autoInstall', 'App']]) {
     assert.equal(placed.global.get(id), 'all', `${id} under All machines`);
     assert.equal(section(S.PAGES.all.sections, id), title);
