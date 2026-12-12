@@ -769,8 +769,8 @@ test("two copies of different games starting on one machine at once never borrow
   const jb1 = rows1.find((r) => r.copy.file === '/tmp/jb-gun.rbxl');
   const late1 = rows1.find((r) => r.copy.file === '/tmp/late.rbxl');
   assert.equal(jb1?.game, 'Jungle Base');
-  assert.equal(jb1?.from, 'Jungle Base', 'the Jungle Base copy is not labelled with the other game');
-  assert.equal(late1?.from, 'its too soon for that');
+  assert.equal(jb1?.from, 'Starting · Jungle Base', 'the Jungle Base copy is not labelled with the other game');
+  assert.equal(late1?.from, 'Starting · its too soon for that');
 
   // Case 2: old API shape without entry.file, AND one copy has no matching full record while another game is starting
   const mapOldShape = {
@@ -797,9 +797,9 @@ test("two copies of different games starting on one machine at once never borrow
   assert.equal(rows2.length, 2);
   const jb2 = rows2.find((r) => r.name === 'Retry GunStore');
   const harbor2 = rows2.find((r) => r.name === 'Alley check');
-  assert.equal(jb2?.from, 'Jungle Base');
+  assert.equal(jb2?.from, 'Starting · Jungle Base');
   assert.equal(jb2?.copy.file, undefined, 'never borrows another game\'s targetless record');
-  assert.equal(harbor2?.from, 'Hollow Game');
+  assert.equal(harbor2?.from, 'Starting · Hollow Game');
   assert.equal(harbor2?.copy.file, '/tmp/harbor.rbxl');
 });
 
@@ -1245,4 +1245,41 @@ test('route names (devices.routes): a hand-added route by its own name, else its
   assert.deepEqual(U.routeEntry({ kind: 'tailscale' }), { id: 'tailscale', kind: 'tailscale' });
   assert.deepEqual(U.routeEntry({ kind: 'manual', name: 'Office VPN', address: '10.8.0.4:4760' }), { id: '10.8.0.4:4760', kind: 'manual', address: '10.8.0.4:4760', name: 'Office VPN' });
   assert.equal(D.linkText({ kind: 'device', via: 'manual', routes: [{ id: '10.8.0.4:4760', kind: 'manual', name: 'Office VPN', state: 'inUse' }] }), 'Office VPN');
+});
+
+test("run_playtest's held room shows on Devices (the user 2026-12-12: an agent heard MacBook was full while its card said 2 of 4): a share still starting and a multiplayer test's server and players are rows, counted in N of M", async () => {
+  const { heldRows } = await import('../src/core/testCopy.js');
+  const since = '2026-12-04T11:58:00Z';
+  const hold = (id, extra) => ({ id, since, machine: 'agent', run: `run_${id}`, project: 'Hollow Game', purpose: `purpose ${id}`, target: null, weight: 1, ...extra });
+  const listed = [{ target: 'agent:alley', machine: 'agent', run: 'run_a', kind: 'test' }, { target: '', machine: 'agent', run: 'run_c', kind: 'test', state: 'starting' }];
+  const rows = heldRows([
+    hold('a', { target: 'agent:alley', weight: 3 }), // open, with its server and 2 players
+    hold('b'), // took its slot, still waiting to open: no copy listed yet
+    hold('c'), // being made: the test copies already list it
+    hold('d', { machine: null }), // no machine yet: nothing to show
+  ], listed);
+  assert.deepEqual(rows.map((r) => [r.heldId, r.state, r.slots, r.players ?? null, r.copyOf ?? null]), [
+    ['a:players', 'players', 2, 2, 'agent:alley'],
+    ['b:copy', 'starting', 1, null, null],
+  ]);
+  assert.equal(rows[1].purpose, 'purpose b');
+  assert.equal(rows[1].run, 'run_b', 'a starting share is part of its run');
+  assert.equal(rows[0].run, undefined, 'room for players is no part of a run (Part N of M)');
+
+  // On the card: 2 open + 1 starting + 2 reserved = 5 of 5, the reserved row right below its copy.
+  const map = sampleMap();
+  const agent = map.machines.find((m) => m.id === 'agent');
+  Object.assign(agent, { testCopiesMax: 5, testCopiesOpen: 5 });
+  agent.projects.push({ key: 'Hollow Game', name: null, rojo: [], studios: [], testCopies: rows.map((r) => ({ target: '', purpose: r.purpose, state: r.state, file: null, placeId: null, project: r.project })) });
+  map.testCopies.push(...rows);
+  const col = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent');
+  const box = col.groups.find((g) => g.name === 'Test copies');
+  assert.equal(box.count, '5 of 5');
+  assert.equal(box.full, true);
+  const names = box.rows.map((r) => [r.name, r.status.word]);
+  const at = names.findIndex(([n]) => n === 'Alley combat loop');
+  assert.deepEqual(names[at + 1], ['Server and 2 players', 'Reserved']);
+  assert.equal(box.rows[at + 1].from, 'For: purpose a');
+  assert.ok(names.some(([n, w]) => n === 'purpose b' && w === 'Starting'), JSON.stringify(names));
+  assert.equal(new Set(box.rows.map((r) => r.id)).size, box.rows.length, 'every row its own id');
 });

@@ -805,7 +805,7 @@ export const TEST_COPIES_ROOM_QUEUE_TEXT = '{ahead} other test copies were waiti
 /**
  * What agents are told when TEST_COPIES_ROOM_WAIT_MS runs out; {placeholders} are filled in at runtime.
  */
-export const TEST_COPIES_ROOM_WAIT_TEXT = '{full}, its limit, and none closed in the {seconds}s this call waited. Copies close as other agents finish: call open_test_copy again to keep waiting, or close yours first if you are done with it (close_studio).';
+export const TEST_COPIES_ROOM_WAIT_TEXT = '{full}, and none closed in the {seconds}s this call waited. Copies close as other agents finish: call open_test_copy again to keep waiting, or close yours first if you are done with it (close_studio).';
 
 /**
  * A place_file whose name says it is another game is refused: a file named after a place id the project doesn't serve

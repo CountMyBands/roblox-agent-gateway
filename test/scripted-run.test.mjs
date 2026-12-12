@@ -967,7 +967,7 @@ test('run_playtest waits its turn: a freed slot passes to the first run in line,
   assert.equal(a.state, 'queued');
   assert.deepEqual(a.queue, { position: 1, estimatedWaitSeconds: 180 }, 'next in line: one round of copies, 180 s before any copy finished');
   assert.deepEqual(b.queue, { position: 2, estimatedWaitSeconds: 180 });
-  assert.match(b.doing, /^waiting in line for a test copy: 1 ahead, about 3 min$/);
+  assert.match(b.doing, /^waiting in line for a test copy: 1 ahead, about 3 min; 3 of 3 in use \(3 open\)$/);
   assert.equal(s.feature.summary().inLine, 2);
 
   // Run 0 ends: its slot goes to A, the first in line, never to a run arriving later.
@@ -1932,7 +1932,7 @@ test('several machines: each copy goes to the machine with the most scripted slo
   assert.deepEqual(s.feature.summary().machines, [{ machine: 'agent', running: 3, slots: 3 }, { machine: 'home', running: 2, slots: 2 }, { machine: 'edu', running: 2, slots: 2 }]);
   assert.equal(s.feature.summary().maxCopies, 7);
   const hold = s.activity.list().find((e) => e.rule === 'testCopies.maxPerMachine' && e.action === 'hold');
-  assert.equal(hold.summary, `run_playtest Game (${runs[7].run}) waits in line for a copy slot: agent 3 of 3, home 2 of 2, edu 2 of 2 scripted copy slots are taken, and 0 runs wait ahead`);
+  assert.equal(hold.summary, `run_playtest Game (${runs[7].run}) waits in line for a copy slot: agent 3 of 3 in use (3 open), home 2 of 2 in use (2 open), edu 2 of 2 in use (2 open), and 0 runs wait ahead`);
   // home's first copy finishes: the run waiting takes that slot, on home.
   g.release('home:copy3');
   await until(() => opens(s).length === 8);
@@ -2009,7 +2009,7 @@ test('several machines: a multi-client copy takes all its slots on one machine, 
   const atStart = [];
   s = setup({
     projects, machines: () => ['agent', 'home'],
-    studio: (kind, target) => { if (kind === 'multiStart') atStart.push([target, s.feature.summary().machines]); return g.studio(kind, target); },
+    studio: (kind, target) => { if (kind === 'multiStart') atStart.push([target, s.feature.summary().machines, s.feature.holds()]); return g.studio(kind, target); },
   });
   const a = await startRun(s, { suites: ['Round'] }, 'solo on agent');
   const b = await startRun(s, { suites: ['Round'] }, 'solo on home');
@@ -2018,17 +2018,21 @@ test('several machines: a multi-client copy takes all its slots on one machine, 
   // 4 slots are free across the two, but neither has 3: the two-player run waits.
   const duel = await startRun(s, { suites: ['Duel'] }, 'duel');
   await until(() => s.activity.list().some((e) => e.rule === 'playtests.scripted.maxClients' && e.action === 'hold' && e.action === 'hold'));
-  assert.match(s.activity.list().find((e) => e.rule === 'playtests.scripted.maxClients' && e.action === 'hold').summary, /waits in line for 3 copy slots on one machine .*: agent 1 of 3, home 1 of 3 scripted copy slots are taken/);
+  assert.match(s.activity.list().find((e) => e.rule === 'playtests.scripted.maxClients' && e.action === 'hold').summary, /waits in line for 3 copy slots on one machine .*: agent 1 of 3 in use \(1 open\), home 1 of 3 in use \(1 open\), and/);
   assert.equal(opens(s).length, 2);
   g.release('home:copy2');
   await until(() => s.calls.some((c) => c.tool === 'multiStart'));
   // home emptied first: the whole test goes there, its 3 slots on home.
   assert.equal(atStart[0][0], 'home:copy3');
   assert.deepEqual(atStart[0][1], [{ machine: 'agent', running: 1, slots: 3 }, { machine: 'home', running: 3, slots: 3 }]);
+  // What holds them, as Devices lists it (holds): the solo copy on agent, and on home the duel's copy with room for its server and players.
+  assert.deepEqual(atStart[0][2].map((h) => [h.machine, h.target, h.weight]).sort(), [['agent', 'agent:copy1', 1], ['home', 'home:copy3', 3]]);
+  assert.ok(atStart[0][2].every((h) => h.id && h.since && h.project && h.purpose && h.run), JSON.stringify(atStart[0][2]));
   g.release();
   await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
   for (const run of [a, b, duel]) assert.equal((await answerOf(s, run)).ok, true);
   assert.equal(s.feature.summary().running, 0);
+  assert.deepEqual(s.feature.holds(), [], 'every share let its slots go as it ended');
 });
 
 test('several machines: with no machine of 3 slots, a two-player test takes every slot of one machine (the most any has)', async () => {

@@ -66,7 +66,7 @@ import {
 } from '../../constants/playtests.js';
 import { createNetwork, parseNetwork } from './network.js';
 import { pickedText, playtestOrder } from '../../core/playtestPick.js';
-import { purposeFrom } from '../../core/testCopy.js';
+import { inUseText, purposeFrom } from '../../core/testCopy.js';
 import playtestRules from '../../rules/catalog/playtests.js';
 import { parseStopResult } from '../images/recordings.js';
 import { sleep as realSleep } from '../../core/sleep.js';
@@ -427,6 +427,20 @@ export function createFeature(ctx) {
   // less the copies others opened there): a copy's slot, and every slot of a multi-client copy, is on the machine its copy opens on.
   /** @type {Map<string, number>} scripted copy slots in use per machine (copies opening, running, or closing until their close is confirmed) */
   const busy = new Map();
+  /**
+   * @typedef {object} Hold  one copy share's slots, as Devices and the "full" texts show them (holds)
+   * @property {string} id        unique while the gateway runs (Devices' row ids)
+   * @property {string} since     when it took its slots (ISO)
+   * @property {string|null} machine  where its slots are ('' in one pool; null until a machine takes it)
+   * @property {string} run       its run id ('' without one)
+   * @property {string} project   its game's name
+   * @property {string} purpose   what the copy is for (its agent's intent, else the run's label)
+   * @property {string|null} target  its copy's window once it has one (null: still starting)
+   * @property {number} weight    slots it holds there (a multi-client copy's server and players count: clients + 1)
+   */
+  /** @type {Set<Hold>} every copy share holding slots now (busy counts the same slots, with warm copies') */
+  const holdsNow = new Set();
+  let holdCount = 0;
   /** The most copies one run spreads over ("Copies per run", playtests.scripted.maxCopiesPerRun). */
   const maxCopies = () => wholeRule('playtests.scripted.maxCopiesPerRun');
   /** The most players in a multiplayer test ("Players in a multiplayer test", playtests.scripted.maxClients). */
@@ -448,7 +462,7 @@ export function createFeature(ctx) {
    * (testCopies.maxPerMachine, the one cap for every copy there) less the copies agents opened there with open_test_copy
    * (with their server and players), so the two never add up past it. Without that list (a gateway without the test
    * copies feature's machine list), one pool of maxCopies() slots, machine ''.
-   * @returns {{id: string, slots: number}[]}
+   * @returns {{id: string, slots: number, cap?: number, others?: number}[]}
    */
   function machinesNow() {
     const copies = deps.testCopies?.copies;
@@ -458,7 +472,7 @@ export function createFeature(ctx) {
       const set = Number(ctx.rules.get('testCopies.maxPerMachine', { machine: id }));
       const cap = Number.isInteger(set) && set > 0 ? set : maxCopies();
       const others = Number(copies?.openCount?.(id, { others: true }) ?? 0) || 0;
-      return { id, slots: Math.max(0, cap - others) };
+      return { id, slots: Math.max(0, cap - others), cap, others };
     });
   }
   /** Slots on every machine there is now. */
@@ -534,8 +548,31 @@ export function createFeature(ctx) {
       audio: say(matched.filter((e) => ASSET_AUDIO.test(e)), 'sounds', 'checks that need them may be off; private audio fails in an unpublished copy on every machine'),
     };
   }
-  /** Each machine's slots in use, for texts: "agent 3 of 3, home-pc 1 of 2". */
-  const slotsText = () => machinesNow().map((m) => `${m.id ? `${m.id} ` : ''}${busyOn(m.id)} of ${m.slots}`).join(', ');
+  /**
+   * Each machine's slots in use, for texts, out of its "Test copies at once" with what holds them:
+   * "<machine> N of M in use (N open, N starting, N for a multiplayer test's server and players), …".
+   */
+  const slotsText = () => machinesNow().map((m) => {
+    const of = m.cap ?? m.slots;
+    const used = busyOn(m.id) + (m.others ?? 0);
+    return `${m.id ? `${m.id} ` : ''}${used} of ${of} in use${used ? ` (${inUseText(heldOn(m.id, m.others ?? 0))})` : ''}`;
+  }).join(', ');
+  /**
+   * What holds a machine's slots: open copies (run_playtest's and others'), copies still starting,
+   * and the room a multi-client test keeps for its server and players. @param {string} machine @param {number} [others]
+   * @returns {{open: number, starting: number, players: number}}
+   */
+  function heldOn(machine, others = 0) {
+    let open = others;
+    let starting = 0;
+    let players = 0;
+    for (const h of holdsNow) {
+      if (h.machine !== machine) continue;
+      if (h.target) open += 1; else starting += 1;
+      players += Math.max(0, h.weight - 1);
+    }
+    return { open, starting, players };
+  }
   /** @type {number|null} since when no machine could take a scripted copy (PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS) */
   let noMachineSince = null;
   /** @type {NodeJS.Timeout|null} looks again while runs wait: a machine may join, come back or have its setting changed */
@@ -609,7 +646,9 @@ export function createFeature(ctx) {
     const position = positionOf(group);
     if (position === null) return 'waiting for a copy';
     const minutes = Math.max(1, Math.round(estimateSeconds(position) / 60)); // not-a-rule: seconds to minutes
-    return `waiting in line for a test copy: ${position === 1 ? 'next' : `${position - 1} ahead`}, about ${minutes} min`;
+    // Why it waits, as Devices counts it (the user saw an agent told "full" while Devices counted fewer).
+    const taken = slotsText();
+    return `waiting in line for a test copy: ${position === 1 ? 'next' : `${position - 1} ahead`}, about ${minutes} min${taken ? `; ${taken}` : ''}`;
   }
   /** Everyone still in line hears their new place. */
   const moved = () => { for (const w of slotQueue) w.moved(); };
@@ -649,7 +688,7 @@ export function createFeature(ctx) {
       const taken = slotsText();
       activity.decide({
         rule: weight > 1 ? 'playtests.scripted.maxClients' : 'testCopies.maxPerMachine', action: 'hold',
-        summary: `${label} waits in line for ${needs}: ${taken ? `${taken} scripted copy slots are taken` : 'no machine with Playtests here on can take a copy now'}, and ${front ? 0 : slotQueue.length} ${!front && slotQueue.length === 1 ? 'run waits' : 'runs wait'} ahead${front ? ' (it goes first: its last copy was on a machine that could not run it)' : ''}`,
+        summary: `${label} waits in line for ${needs}: ${taken || 'no machine with Playtests here on can take a copy now'}, and ${front ? 0 : slotQueue.length} ${!front && slotQueue.length === 1 ? 'run waits' : 'runs wait'} ahead${front ? ' (it goes first: its last copy was on a machine that could not run it)' : ''}`,
         detail: { running: runningNow(), slots: Object.fromEntries(busy), label, ahead: front ? 0 : slotQueue.length, weight },
       });
     }
@@ -1450,6 +1489,10 @@ export function createFeature(ctx) {
     /** @type {Slot} */
     const slot = await takeSlot(who, () => !callCtx.started?.(), group, inLine, weight, front, avoid, () => saveSettled);
     const slotAt = now();
+    // What its slots are for, as Devices lists them and the "full" texts count them (holdsNow): starting until its copy opens.
+    /** @type {Hold} */
+    const hold = { id: `hold${++holdCount}`, since: new Date(slotAt).toISOString(), machine: slot.machine, run: callCtx.runId ?? '', project: project.name, purpose: purposeFrom({ intent: callCtx.intent }) ?? label, target: null, weight: slot.weight };
+    holdsNow.add(hold);
     /** @type {string|null} */
     let target = null;
     /** @type {number|null} when the copy was open and connected */
@@ -1488,6 +1531,7 @@ export function createFeature(ctx) {
       openedAt = now();
       // No machine could take it when it left the line, and one came since: its slots are counted there now.
       if (slot.machine === null) { slot.machine = machineOf(target); slot.weight = weight; take(slot.machine, weight); }
+      Object.assign(hold, { machine: slot.machine, weight: slot.weight, target });
       openCopies.add(target);
       onOpened(target);
       if (opened.copy.warning) out.warning = opened.copy.warning;
@@ -1707,6 +1751,7 @@ export function createFeature(ctx) {
       // A multi-client copy's test Studios are gone (multiSession): it goes on as any copy, with one slot, and gives back
       // the room it held for them under its machine's test copies.
       if (weight > 1 && target) need('testCopies').copies.reserve?.(target, 0);
+      hold.weight = Math.min(1, slot.weight);
       if (slot.weight > 1) giveSlot(slot.machine, slot.weight - 1);
       group.phase = 'done';
       // The answer goes now; Play stops, the network settings come back and the copy closes after, its slot freed once
@@ -1749,6 +1794,7 @@ export function createFeature(ctx) {
             running_seconds: openedAt ? round((results.at - openedAt) / SECOND) : 0, stop_seconds: stopSeconds,
             closing_seconds: round((now() - results.at) / SECOND) - stopSeconds, close_seconds: closeSeconds, closed: closing.closed, held_seconds: round(held / SECOND),
           });
+          holdsNow.delete(hold);
           giveSlot(slot.machine, Math.min(1, slot.weight));
         };
         if (closing.closed) release();
@@ -1756,6 +1802,7 @@ export function createFeature(ctx) {
       };
       const tail = wrapUp().catch((e) => {
         activity.event({ type: 'run-playtest', message: `${label}: wrapping up ${copy ?? 'its share'} failed: ${errorText(e)}` });
+        holdsNow.delete(hold);
         giveSlot(slot.machine, Math.min(1, slot.weight));
       });
       if (copy) {
@@ -2652,6 +2699,12 @@ export function createFeature(ctx) {
       // Each machine's scripted slots (testCopies.maxPerMachine, less others' copies), with copies still holding slots on one that left.
       machines: [...new Set([...machinesNow().map((m) => m.id), ...busy.keys()])].map((id) => ({ machine: id, running: busyOn(id), slots: machinesNow().find((m) => m.id === id)?.slots ?? 0 })),
     }),
+    /**
+     * Each copy share's slots now, on a machine: Devices lists one still starting (no target yet) and the room a
+     * multi-client copy keeps for its server and players (weight - 1), so its "N of M" says what agents are told.
+     * @returns {Hold[]}
+     */
+    holds: () => [...holdsNow].filter((h) => h.machine).map((h) => ({ ...h })),
     /** A machine joined, left, or had Playtests here or its slots changed: the line looks again now, not at its next recheck (PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS). */
     machinesChanged: () => { if (admit()) moved(); void network.recover().catch(() => {}); },
     /**

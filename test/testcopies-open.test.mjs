@@ -467,6 +467,7 @@ test('a signed-out playtest machine and a full one are refused before anything i
   // TEST_COPIES_TICKET_AFTER_ROOM_WAIT: past the wait, a ticket that keeps its place, not a refusal.
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.status, 'queued');
+  assert.equal(r.waiting_for, "'agent': 1 of 1 in use (1 left open with no copy of the gateway's)", 'it says what fills the machine');
   assert.match(r.ticket, /^tc_[0-9a-f]+$/);
   assert.equal(r.position, 1);
   assert.match(r.next, /open_test_copy \{ ticket: "tc_/);
@@ -491,7 +492,7 @@ test('a full machine holds the copy until one closes, then opens it, with the wa
   assert.equal(host.launches[0].at - t0, 15_000, 'opened at the first poll after the other copy closed');
   const holds = s.activity.list().filter((e) => e.kind === 'decision' && e.rule === 'testCopies.maxPerMachine' && e.action === 'hold');
   assert.equal(holds.length, 1, 'one hold Decision, not one per poll');
-  assert.match(holds[0].summary, /Holding a test copy until room frees: 'agent' already has 1 test copies open/);
+  assert.match(holds[0].summary, /Holding a test copy until room frees: 'agent': 1 of 1 in use \(1 left open with no copy of the gateway's\)/);
   assert.ok(s.activity.list().some((e) => e.type === 'test-copy' && /room for a test copy on 'agent' after waiting 15s/.test(e.message)));
 });
 
@@ -548,6 +549,7 @@ test("a multi-client test's server and clients take room as copies (TEST_COPIES_
   // The copy, its server and two clients: four of four.
   const b = await s.open({ project: 'harbor', purpose: 'next' });
   assert.equal(b.status, 'queued', 'four of four: it waits its turn');
+  assert.equal(b.waiting_for, "'agent': 4 of 4 in use (1 open, 3 for a multiplayer test's server and players)");
   assert.equal((await s.open({ project: 'harbor', ticket: b.ticket, release: true })).status, 'released');
   // Ended on their own, the copy stays open.
   assert.deepEqual(await s.tc.copies.stopPlayChildren(id), { ok: true, stopped: [...players, server] });
@@ -814,7 +816,7 @@ test('TEST_COPIES_KEEP_RUNNING_UNLISTED (EDU 2026-12-11): a copy whose window le
   // copies.open with no ticket: the plain wait for room, refused after TEST_COPIES_ROOM_WAIT_MS.
   const b = await s.tc.copies.open({ project: 'harbor' });
   assert.equal(b.ok, false, 'it still holds the slot');
-  assert.match(b.error, /'agent' already has 1 test copies open/);
+  assert.match(b.error, /'agent': 1 of 1 in use \(1 open\)/);
 
   // Its Studio is gone (crashed): let go, its slot free.
   const host = s.hosts.get('agent');
@@ -1036,7 +1038,7 @@ test("one cap for every copy (Test copies at once, Alex 2026-12-07): a 2-player 
   assert.equal(s.tc.copies.openCount('agent', { others: true }), 1);
   const squeezed = await s.tc.copies.open({ project: 'harbor', purpose: 'duel' }, { room: { weight: 3, waitMs: 1000 } });
   assert.equal(squeezed.ok, false);
-  assert.match(squeezed.error, /'agent' already has 1 test copies open/);
+  assert.match(squeezed.error, /'agent': 1 of 3 in use \(1 open\)/);
   assert.equal(s.hosts.get('agent').launches.length, 1, 'never launched');
   await s.close(mine.opened.target_studio_id);
   // Alone, it fits; its server and player keep their room before they start.
@@ -1047,7 +1049,7 @@ test("one cap for every copy (Test copies at once, Alex 2026-12-07): a 2-player 
   assert.equal(s.tc.copies.openCount('agent', { others: true }), 0, "run_playtest's own copy is counted in its slots, not here");
   const late = await s.tc.copies.open({ project: 'harbor', purpose: 'agent copy 2' });
   assert.equal(late.ok, false);
-  assert.match(late.error, /'agent' already has 3 test copies open, its limit/);
+  assert.match(late.error, /'agent': 3 of 3 in use \(1 open, 2 for a multiplayer test's server and players\)/);
   // The test is done: the copy goes on with one Studio, and an agent's copy fits.
   s.tc.copies.reserve(target, 0);
   const fits = await s.open({ project: 'harbor', purpose: 'agent copy 3' });

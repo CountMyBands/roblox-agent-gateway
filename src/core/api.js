@@ -18,6 +18,7 @@ import { formFactorOf, localFormFactorNow } from '../machines/formFactor.js';
 import { osOf } from '../machines/placeHost.js';
 import { mayHost } from './rojoAccess.js';
 import { trayStatus } from './tray.js';
+import { heldRows } from './testCopy.js';
 import { statusOf as rojoStatusOf } from '../features/rojo/manager.js';
 import { placeFromListedName, stripPlaceIdSuffix } from '../features/studios/identity.js';
 import { TOOLS_LEGACY_HIDDEN, TOOLS_MACHINE_ARGUMENT, TOOLS_PLAIN_NAMES, TOOLS_SHADOWED, GATEWAY_READ_ONLY_TOOLS } from '../constants/tools.js';
@@ -218,7 +219,13 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     const listed = studios.studios.snapshot().filter((s) => linkUp(s.machine));
     // Each copy's idle-close time (testCopies.idleCloseMinutes, its machine's value, after its last call), for "Closes in N min".
     // With those still being made (no file yet), as testCopiesOpen counts them, so a machine's "N of M" matches its rows.
-    const copies = [...testCopies.copies.list(), ...(testCopies.copies.beingMade?.() ?? [])].filter((c) => linkUp(c.machine)).map((c) => {
+    const listedCopies = [...testCopies.copies.list(), ...(testCopies.copies.beingMade?.() ?? [])];
+    // run_playtest's copy shares (scripted holds): one still starting before the list has it, and the room a multi-client
+    // copy keeps for its server and players, as rows: the "N of M" and its rows count what agents are told is in use.
+    const held = heldRows(features.scripted?.holds?.() ?? [], listedCopies);
+    /** Room the held rows take on a machine (testCopiesOpen). @param {string} machine */
+    const heldOn = (machine) => held.filter((c) => c.machine === machine).reduce((a, c) => a + (Number(c.slots) || 0), 0);
+    const copies = [...listedCopies, ...held].filter((c) => linkUp(c.machine)).map((c) => {
       const idleMin = Number(rules.get('testCopies.idleCloseMinutes', { machine: c.machine }));
       return { ...c, closesAt: c.state === 'open' && idleMin > 0 ? new Date(Date.parse(c.lastUsedAt) + idleMin * 60 * 1000).toISOString() : null };
     });
@@ -364,7 +371,8 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
         windowsListed: b.state === 'connected' ? studios.studios.windowsListed?.(b.id) ?? true : false,
         testCopiesMax: rules.get('testCopies.maxPerMachine', { machine: b.id }),
         // Test copies open or being made there (never a copy built with open: false, nor a reference copy).
-        testCopiesOpen: testCopies.copies.openCount?.(b.id, { kind: 'test' }) ?? null,
+        // With run_playtest's shares still starting and the room its multi-client copies keep for their server and players.
+        testCopiesOpen: testCopies.copies.openCount ? testCopies.copies.openCount(b.id, { kind: 'test' }) + heldOn(b.id) : null,
         // Reference copies open there: not in the "N of M" above, but they take room under testCopiesMax.
         referenceCopiesOpen: testCopies.copies.openCount?.(b.id, { kind: 'reference' }) ?? null,
         // The Roblox account Studio there runs as and its MCP server switch (SIGN_IN_STUDIO_MCP_TURN_ON), when it can be read.

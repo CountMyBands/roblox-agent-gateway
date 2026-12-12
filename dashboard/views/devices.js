@@ -100,7 +100,10 @@ export function windowStatus(studio, { copy = null, now }) {
   }
   if (studio?.inUse) return { ...STATUS.inUse, tone: 'use' };
   if (copy) {
-    if (copy.state === 'starting') return { word: 'Opening…', state: 'opening', tip: 'Studio is opening this playtest copy', tone: 'idle' };
+    // A copy picked a machine and takes room there, but has no window yet (being made, or a run's copy waiting its turn to open).
+    if (copy.state === 'starting') return { word: 'Starting', state: 'starting', tip: 'This playtest copy takes room here and is getting ready', tone: 'idle' };
+    // Room a multiplayer test keeps for its server and players while its copy runs (the API's held rows).
+    if (copy.state === 'players') return { word: 'Reserved', state: 'reserved', tip: "Kept for this copy's multiplayer test: its server and players", tone: 'idle' };
     if (copy.state === 'built') return { word: 'Not opened', state: 'notOpened', tip: 'The copy is made but not opened yet', tone: 'idle' };
     const min = minutesLeft(copy.closesAt, now);
     return min !== null ? { ...STATUS.closesIn(min), tone: 'idle' } : { ...STATUS.idle, tone: 'idle' };
@@ -257,6 +260,8 @@ function machineStateWords(m, { studios, copies, rojo, hidden = 0, hub, now }) {
  */
 export function copyId(c, machine = '', idx = 0) {
   if (c?.target) return String(c.target);
+  // A row for room a run holds (the API's held rows): its own id, never its copy's.
+  if (c?.heldId) return `held:${c.heldId}`;
   const m = c?.machine || machine || '';
   if (c?.file) return `copy:${m}:${c.file}`;
   if (c?.openedAt) return `copy:${m}:${c.openedAt}:${c.purpose ?? ''}`;
@@ -477,6 +482,11 @@ export function buildModel(map, now = Date.now()) {
         const reference = typeof entry.kind === 'string' ? entry.kind === 'reference' : full ? isReferenceCopy(full, map) : false;
         if (!reference) realCopies += 1;
         const copyName = reference ? referenceName(c, s) : purpose ?? (AGENT_COPY_NAME.exec(String(s?.name ?? ''))?.[2]?.trim() || 'Test copy');
+        // Room kept for a multiplayer test: "Server and 2 players", its copy's purpose below.
+        if (c.state === 'players') {
+          const n = Number(c.players) || 0;
+          return { kind: 'copy', id, target: null, copy: c, name: `Server and ${n} ${n === 1 ? 'player' : 'players'}`, game: null, players: purpose, status, syncDown: null, sessionNote: null, studio: null, reference: false };
+        }
         return { kind: 'copy', id, target, copy: c, name: copyName, game, status, syncDown: sd, sessionNote: playSessionNote(sessions), studio: s ?? null, reference };
       });
       for (const id of g.source.studios ?? []) if (!placed.has(id) && !folded.has(id) && !startingIds.has(id)) g.rows.push(studioRow(id));
@@ -496,7 +506,8 @@ export function buildModel(map, now = Date.now()) {
           // label (a copy of another file can carry it): no game line rather than a wrong one.
           const game = c.game ?? (/^\d+$/.test(String(g.key ?? '')) ? gameNameFrom(g.name) : null);
           // A run's part follows the game ("Hollow Game · Part 1 of 2").
-          const from = [game, runPartText(c.copy)].filter(Boolean).join(' · ') || null;
+          // A copy with no window yet says so in words: "Starting · Hollow Game" (it takes room in the count already).
+          const from = c.players ? `For: ${c.players}` : [c.copy?.state === 'starting' && !c.target ? 'Starting' : null, game, runPartText(c.copy)].filter(Boolean).join(' · ') || null;
           testCopies.rows.push({ ...c, nested: false, solo: false, from, fromWhere: game ? `${game}${where}` : null });
         }
         testCopies.active ||= copies.some((x) => x.status?.tone === 'use');
@@ -523,6 +534,14 @@ export function buildModel(map, now = Date.now()) {
       // Every machine has a limit ("Test copies at once", one cap for agents' and run_playtest's copies since
       // 2026-12-07); a hub that sends none: how many are open, grey, never amber.
       Object.assign(testCopies, { count: `${usedCopies} open`, full: false, countTip: null });
+    }
+    // Room kept for a multiplayer test's server and players sits right below its copy (open, or still starting).
+    for (const r of testCopies.rows.filter((x) => x.copy?.state === 'players')) {
+      const at = testCopies.rows.indexOf(r);
+      testCopies.rows.splice(at, 1);
+      const heldBy = String(r.copy.heldId ?? '').replace(/:players$/, ':copy');
+      const parent = testCopies.rows.findIndex((x) => (r.copy.copyOf && x.target === r.copy.copyOf) || (!r.copy.copyOf && x.copy?.heldId === heldBy));
+      testCopies.rows.splice(parent >= 0 ? parent + 1 : at, 0, r);
     }
     if (testCopies.rows.length) groups.push(testCopies); // always last, in one place
     // Every project running Rojo (serving now), syncing, or broken shows on the
