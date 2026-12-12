@@ -92,6 +92,12 @@ function setup() {
   return { router, mac, playtests, scripted, opened, closed, activity, stop: () => { playtests.stop(); studios.stop(); } };
 }
 
+/** The run's wrap-up after its answer: Play stopped, the copy closed, then its turns ended. */
+async function settled(s) {
+  await s.scripted.idle();
+  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+}
+
 test('run_playtest through the router: real queue and Play, units in Edit, suites on the Server in Play', async (t) => {
   const s = setup();
   t.after(s.stop);
@@ -104,6 +110,7 @@ test('run_playtest through the router: real queue and Play, units in Edit, suite
   assert.equal(value.code.commit, 'no-git');
   assert.equal(s.opened[0].args.purpose, 'Release check for Game', 'the copy is named with the intent');
   assert.equal(s.opened[0].callCtx.intent, 'Release check for Game', 'the router hands the intent on');
+  await settled(s); // Play stops and the copy closes after the answer (10x plan E1)
   assert.deepEqual(s.closed, ['mac:copy']);
 
   const luau = s.mac.calls.filter((c) => c.tool === 'execute_luau');
@@ -156,6 +163,7 @@ test('PLAYTESTS_RUN_END_ENDS_TURN: a run that could not stop Play ends its turn 
   s.mac.call = async (tool, args) => (tool === 'start_stop_play' && args.is_start === false ? text('Studio did not answer the stop', true) : call(tool, args));
   const r = await s.router.call('run_playtest', { project: 'Game', async: false, intent: 'Release check for Game' });
   const value = JSON.parse(textOf(r));
+  await settled(s); // the run ends its turns once its copies are wrapped up, after the answer (10x plan E1)
   assert.equal(s.playtests.playtests.holderOf('mac:copy'), null, 'the turn ended with the run');
   const ended = s.activity.list().filter((e) => e.kind === 'decision' && e.constant === 'playtests.PLAYTESTS_RUN_END_ENDS_TURN');
   assert.equal(ended.length, 1);
