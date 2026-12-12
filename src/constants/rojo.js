@@ -1005,9 +1005,13 @@ export const ROJO_PLUGIN_SECRETS_PER_MACHINE = 2;
 /**
  * The plugin API answers only requests carrying a valid machine secret.
  *
- * Why: The plugin API is forwarded to every machine whose Studios may sync, and it took any window id or machine a caller named (review findings G2/N1). With the secret it knows which machine asks, pins the request to that machine, and refuses everything else (one Decision per kind of request).
+ * Why: The plugin API is forwarded to every machine whose Studios may sync, and it took any window id or machine a caller named (review findings G2/N1). With the secret it knows which machine asks, pins the request to that machine, and refuses everything else (one Decision per kind of request and window, naming the window, else its place).
+ * The secret store is the record: a secret the gateway's memory doesn't know is looked up there before it is refused. Two installs
+ * started in one tick right after a restart each read the store into a map of their own, the later replaced the earlier, and the
+ * hub's new secret was lost from memory: every hub Studio opened after it was refused on every poll for four hours, until the next
+ * restart, and Activity had one line for it, naming no window.
  * v2: none (v2's plugin port had no token)
- * Learned from: 2026-12-04 the user: only machines added to RAG
+ * Learned from: 2026-12-04 the user: only machines added to RAG; orchestrator, 2026-12-11 (the hub's plugin refused 16:52-21:00Z)
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: rojo_connect, Projects
  */
@@ -1106,10 +1110,17 @@ export const ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS = ROJO_CONNECT_TIMEOUT_MA
  * Only a window the gateway can name may sync through its plugin.
  *
  * Why: A lease names its window; a sync in a window the gateway cannot tell apart (two unpublished places on one machine, say) could not be recorded, so it is refused and disconnected instead of syncing unseen.
+ * A published place's plugin is matched by guess (no window there has its place read yet) only to the one window whose
+ * place is not read, and never to one whose name names another place: a second user's window of another game, whose
+ * every execute_luau failed so its place was never read, was the one such window on their PC, and Hollow Game's plugin
+ * from a window not listed yet was bound to it. Two plugins then reported for one window, one syncing and one not:
+ * each report that seemed to bring it back started a new count (ROJO_SYNC_REATTACH), and the gateway reconnected it about
+ * every 3 s for three hours, while every Hollow Game test copy tried to save that window first.
  * v2: none (v2 never saw hand-made syncs)
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: rojo_connect, Map
  * Agents are told: ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY_TEXT.
+ * Learned from: orchestrator, 2026-12-11 (a sync into the wrong window, 12:09-15:19Z)
  */
 export const ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY = true;
 

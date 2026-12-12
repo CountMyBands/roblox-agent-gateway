@@ -1019,3 +1019,54 @@ test('ROJO_SYNC_REATTACH_REFUSED: a reconnect the window refuses ends the lease 
   assert.equal(w.decisions().filter((d) => d.constant === 'rojo.ROJO_SYNC_REATTACH_REFUSED').length, 1);
   assert.equal(w.decisions().filter((d) => d.constant === 'rojo.ROJO_SYNC_REATTACH').length, 0, 'no "after N tries" either');
 });
+
+test("a published place's plugin is never matched to the one unread window there when that window's name names another place (orchestrator 2026-12-11: a second user's game sync bound to their window of another game, reconnected every 3 s for three hours)", async (t) => {
+  const w = await world(t);
+  // The game's own window is not listed yet; the only unread window there (its every execute_luau fails, so its place
+  // is never read) is named for another game.
+  for (const id of ['win:harbor', 'win:harbor2', 'win:copy', 'win:other']) w.studios.windows.delete(id);
+  w.studios.add('win:jb', { name: 'Diamond Dig' });
+  const harbor = await w.post('report', w.plugin('s-harbor', { connected: w.harbor.id, status: 'Connected' }));
+  assert.equal(harbor.body.studioId, null, 'not the Diamond Dig window');
+  assert.equal(harbor.body.action, 'keep', 'the list may lag: its sync is left alone meanwhile');
+  assert.equal(w.feature.leases.holderOf(w.harbor.id), null, 'no lease in the Diamond Dig window');
+  // The Diamond Dig window's own plugin is still named by its place's name.
+  const jb = await w.post('report', w.plugin('s-jb', { placeId: 888, place: 'Diamond Dig' }));
+  assert.equal(jb.body.studioId, 'win:jb');
+  // A window with no name, or the plugin's own place's name, is still the one guess there.
+  w.studios.windows.delete('win:jb');
+  w.studios.add('win:unnamed', {});
+  assert.equal((await w.post('report', w.plugin('s-harbor'))).body.studioId, 'win:unnamed');
+  // Once its own window is listed with its place, the same plugin is there, and claims the lease there.
+  w.studios.windows.delete('win:unnamed');
+  w.studios.add('win:harbor', { name: 'Hollow Game', placeId: 555 });
+  const listed = await w.post('report', w.plugin('s-harbor', { connected: w.harbor.id, status: 'Connected' }));
+  assert.equal(listed.body.studioId, 'win:harbor');
+  assert.equal(w.feature.leases.holderOf(w.harbor.id)?.studioId, 'win:harbor');
+});
+
+test('a session matched to an unread window is let go once that window is named for another place than the plugin says', async (t) => {
+  const w = await world(t);
+  for (const id of ['win:harbor', 'win:harbor2', 'win:copy', 'win:other']) w.studios.windows.delete(id);
+  // Not named yet: the one guess there.
+  w.studios.add('win:new', {});
+  assert.equal((await w.post('report', w.plugin('s-harbor'))).body.studioId, 'win:new');
+  // Its name arrives, and it is another game's: the earlier match no longer counts.
+  /** @type {*} */ (w.studios.windows.get('win:new')).name = 'Diamond Dig';
+  assert.equal((await w.post('report', w.plugin('s-harbor'))).body.studioId, null);
+});
+
+test('ROJO_PLUGIN_API_REQUIRES_SECRET: each refused window gets its own Decision naming it and whether a secret was sent, not one line per run', async (t) => {
+  const w = await world(t);
+  const refusals = () => w.decisions().filter((d) => d.constant === 'rojo.ROJO_PLUGIN_API_REQUIRES_SECRET');
+  const wrong = 'ab'.repeat(32);
+  for (let i = 0; i < 3; i += 1) assert.equal((await post(w.port, 'report', w.plugin('s-a', { studioId: 'win:harbor' }), wrong)).status, 401);
+  assert.equal(refusals().length, 1, 'once per window, not once per poll');
+  assert.equal(refusals()[0].studio, 'win:harbor');
+  assert.match(refusals()[0].summary, /^Refused POST \/plugin\/report on the Rojo plugin port from win:harbor: its machine secret is not one the gateway issued/);
+  // Another window refused later is recorded too, by its place when the gateway can't name it.
+  assert.equal((await post(w.port, 'report', w.plugin('s-b', { placeId: 4242, place: 'Jungle Base' }), null)).status, 401);
+  assert.equal(refusals().length, 2);
+  assert.match(refusals()[1].summary, /from Jungle Base, says 'win': it sent no machine secret/);
+  assert.doesNotMatch(JSON.stringify(w.activity.list()), new RegExp(wrong));
+});

@@ -108,11 +108,20 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     };
     /** The window is known to hold another published place than the plugin's. @param {StudioRow} row */
     const otherPlace = (row) => placeId > 0 && rowPlaceId(row) > 0 && rowPlaceId(row) !== placeId;
+    const place = typeof body?.place === 'string' ? body.place : '';
+    // A window whose place was never read (its probe fails or hasn't run) but whose name names another place than the
+    // plugin's (ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY says when it mattered).
+    /** @param {StudioRow} row */
+    const otherName = (row) => {
+      const mine = stripPlaceIdSuffix(place);
+      const theirs = rowCleanName(row);
+      return Boolean(mine && theirs) && !isGenericPlaceName(mine) && !isGenericPlaceName(/** @type {string} */ (theirs)) && !matchesPlaceName(row, place);
+    };
     // A published place's plugin is never in a window whose place answered PlaceId 0 (a local file): such a window
     // only counted as "not read yet", and two of a second user's syncs were bound to their local file
-    // (ROJO_CONNECT_SAME_GAME_ONLY says when).
+    // (ROJO_CONNECT_SAME_GAME_ONLY says when). Nor in an unread window named for another place (otherName).
     /** @param {StudioRow} row */
-    const contradicts = (row) => otherPlace(row) || (placeId > 0 && !rowPlaceId(row) && row.unpublished === true);
+    const contradicts = (row) => otherPlace(row) || (placeId > 0 && !rowPlaceId(row) && (row.unpublished === true || otherName(row)));
     const stamped = typeof body?.studioId === 'string' ? body.studioId : '';
     const stampedRow = stamped ? rowById(stamped) : null;
     if (stampedRow && (!machine || machineOf(stamped) === machine) && !otherPlace(stampedRow)) return found(stamped);
@@ -134,7 +143,6 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     if (!mine.length) return { why: 'no open place window is listed there', unlisted: true };
     /** @param {StudioRow[]} list */
     const one = (list) => (list.length === 1 ? list[0].target_studio_id : null);
-    const place = typeof body?.place === 'string' ? body.place : '';
     if (placeId > 0) {
       const same = mine.filter((r) => rowPlaceId(r) === placeId);
       if (same.length > 1) return { why: `${same.length} windows there have place ${placeId} open` };
@@ -144,8 +152,9 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
       if (!unprobed.length) return { why: `no listed window there has place ${placeId} open yet`, unlisted: true };
       const byName = place ? one(unprobed.filter((r) => matchesPlaceName(r, place))) : null;
       if (byName) return found(byName);
+      // The one window there whose place isn't read yet, unless its name says it holds another place.
       const onlyUnprobed = one(unprobed.filter((r) => !r.testCopy));
-      if (onlyUnprobed) return found(onlyUnprobed);
+      if (onlyUnprobed && !otherName(/** @type {StudioRow} */ (rowById(onlyUnprobed)))) return found(onlyUnprobed);
       return { why: `no listed window there has place ${placeId} open yet`, unlisted: true };
     }
     if (hasPlaceId) {

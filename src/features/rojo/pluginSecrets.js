@@ -42,7 +42,12 @@ function same(a, b) {
 export function createPluginSecrets({ secrets, activity, machines, windows = () => [], renamed = () => null }) {
   /** @type {import('../../secrets/index.js').SecretStore} */
   let store = secrets ?? new MemorySecretStore();
-  /** hash → machine, read from the store once, then kept in step. @type {Map<string, string>|null} */
+  /**
+   * hash → machine, read from the store once (one read, however many callers wait for it), then kept in step. Two
+   * first reads at once used to each make their own map, and the later one replaced the earlier: an install's secret
+   * written into the earlier map was lost until a restart (ROJO_PLUGIN_API_REQUIRES_SECRET says when).
+   * @type {Promise<Map<string, string>>|null}
+   */
   let known = null;
   /** window (full id) → the hash of the secret it last proved, this run. @type {Map<string, string>} */
   const usedBy = new Map();
@@ -58,17 +63,49 @@ export function createPluginSecrets({ secrets, activity, machines, windows = () 
     store = new MemorySecretStore();
   }
 
-  async function load() {
-    if (known) return known;
+  /** Every kept hash and its machine, as the store has them now. @returns {Promise<Map<string, string>>} */
+  async function read() {
     /** @type {string[]} */
     let names = [];
     try { names = await store.names(ROJO_PLUGIN_SECRET_PREFIX); } catch (e) { fallBack(e); }
-    known = new Map();
+    const map = new Map();
     for (const name of names) {
       const dot = name.lastIndexOf('.');
-      if (dot > ROJO_PLUGIN_SECRET_PREFIX.length) known.set(name.slice(dot + 1), name.slice(ROJO_PLUGIN_SECRET_PREFIX.length, dot));
+      if (dot > ROJO_PLUGIN_SECRET_PREFIX.length) map.set(name.slice(dot + 1), name.slice(ROJO_PLUGIN_SECRET_PREFIX.length, dot));
     }
-    return known;
+    return map;
+  }
+
+  function load() {
+    if (known) return known;
+    const reading = read();
+    known = reading;
+    // A read that failed is tried again by the next caller, as before.
+    reading.catch(() => { if (known === reading) known = null; });
+    return reading;
+  }
+
+  /**
+   * A secret the map doesn't know is looked up in the store before it is refused: the store is the record, and the
+   * map must never refuse what the store has. A hash found there joins the map. @param {string} hash
+   * @returns {Promise<string|null>} its machine
+   */
+  async function fromStore(hash) {
+    const map = await load();
+    /** @type {string[]} */
+    let names = [];
+    // A store that can't be read now refuses this request only; the map and the store stay as they are.
+    try { names = await store.names(ROJO_PLUGIN_SECRET_PREFIX); } catch { return null; }
+    let match = null;
+    for (const name of names) {
+      const dot = name.lastIndexOf('.');
+      if (dot > ROJO_PLUGIN_SECRET_PREFIX.length && same(name.slice(dot + 1), hash)) match = name.slice(ROJO_PLUGIN_SECRET_PREFIX.length, dot);
+    }
+    if (match && !map.has(hash)) {
+      map.set(hash, match);
+      activity.event({ type: 'rojo', machine: match, message: `a plugin secret of '${match}' was in the secret store but not in the gateway's memory; it is accepted now` });
+    }
+    return match;
   }
 
   /**
@@ -142,6 +179,7 @@ export function createPluginSecrets({ secrets, activity, machines, windows = () 
     const hash = sha256(secret);
     let match = null;
     for (const [kept, machine] of map) if (same(kept, hash)) match = machine;
+    if (!match) match = await fromStore(hash);
     if (!match) return null;
     const current = machines().includes(match) ? match : renamed(match);
     if (!current || !machines().includes(current)) return null;

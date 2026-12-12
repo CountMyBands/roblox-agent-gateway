@@ -41,6 +41,7 @@ const FORBIDDEN = 403; // not-a-rule: HTTP status
 const NOT_FOUND = 404; // not-a-rule: HTTP status
 const CONFLICT = 409; // not-a-rule: HTTP status
 const FAILED = 500; // not-a-rule: HTTP status
+const ASKER_CHARS = 100; // not-a-rule: how much of a refused request's own place or machine name its log line quotes
 const LOOPBACK_NAMES = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 
 /** @param {string|undefined} value */
@@ -149,12 +150,26 @@ export function pluginRouter({ api, activity }) {
       api.pluginAccepted?.(req.body?.studioId);
       return next();
     }
-    const window = api.pluginRefused?.({ ...(req.query ?? {}), ...(req.body && typeof req.body === 'object' ? req.body : {}) }) ?? null;
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const window = api.pluginRefused?.({ ...(req.query ?? {}), ...body }) ?? null;
     const kind = `${req.method} ${req.path.split('/').slice(0, 3).join('/')}`;
-    const summary = `Refused ${kind} on the Rojo plugin port: no valid machine secret (a plugin the gateway did not install, or one from before it was reinstalled)`;
-    if (!refusedKinds.has(kind)) {
-      refusedKinds.add(kind);
-      activity.decide({ constant: 'rojo.ROJO_PLUGIN_API_REQUIRES_SECRET', action: 'refuse', summary, detail: { request: kind } });
+    // Who asked, as the request says (unproven: the secret is what failed): its window, else its place and the machine
+    // it names. One Decision per window (else place) and kind, so each window refused is in Activity, not only the
+    // run's first (ROJO_PLUGIN_API_REQUIRES_SECRET says when).
+    const place = typeof body.place === 'string' && body.place ? body.place.slice(0, ASKER_CHARS) : null;
+    const claimed = typeof body.machine === 'string' && body.machine ? body.machine.slice(0, ASKER_CHARS) : null;
+    const placeId = Number(body.placeId) || 0;
+    const asker = window ?? [place ?? (placeId ? `place ${placeId}` : null), claimed ? `says '${claimed}'` : null].filter(Boolean).join(', ');
+    const secretSent = typeof req.headers[ROJO_PLUGIN_SECRET_HEADER] === 'string' && req.headers[ROJO_PLUGIN_SECRET_HEADER] !== '';
+    const summary = `Refused ${kind} on the Rojo plugin port${asker ? ` from ${asker}` : ''}: ${secretSent ? 'its machine secret is not one the gateway issued' : 'it sent no machine secret'} (a plugin the gateway did not install, or one from before it was reinstalled)`;
+    const refusedKey = `${kind}|${window ?? placeId}`;
+    if (!refusedKinds.has(refusedKey)) {
+      refusedKinds.add(refusedKey);
+      activity.decide({
+        constant: 'rojo.ROJO_PLUGIN_API_REQUIRES_SECRET', action: 'refuse', summary,
+        ...(window ? { studio: window, machine: window.slice(0, Math.max(0, window.indexOf(':'))) } : {}),
+        detail: { request: kind, secretSent, ...(window ? { studio: window } : {}), ...(place ? { place } : {}), ...(placeId ? { placeId } : {}), ...(claimed ? { claimedMachine: claimed } : {}) },
+      });
     }
     // ROJO_PLUGIN_OLD_WINDOW_SEEN_MS: a reason the plugin and the dashboard can act on (Restart), with the plain sentence.
     res.status(UNAUTHORIZED).json({
