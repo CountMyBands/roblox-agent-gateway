@@ -12,6 +12,20 @@ import { SignInWatch, watchedMachines } from './watch.js';
 import { StudioMcpWatch } from './studioMcp.js';
 import { StudioLogReader } from './logReader.js';
 import { placeHostResolver } from '../../machines/placeHost.js';
+import { SIGN_IN_REUSE_MS } from '../../constants/signIn.js';
+
+/**
+ * Whether Studio's account is the one set for a machine's playtests (playtests.robloxAccount): a user id, or a name
+ * with or without its @, any case. @param {string} expected @param {string} userId @param {string|null} account its
+ * name as studioMcp.js words it ("@name", "Display (@name)", or "user <id>")
+ */
+export function sameAccount(expected, userId, account) {
+  const want = expected.trim().replace(/^@/, '').toLowerCase();
+  if (!want) return true;
+  if (/^\d+$/.test(want)) return want === String(userId);
+  const name = /@(\w+)/.exec(String(account ?? ''))?.[1]?.toLowerCase() ?? null;
+  return name === want;
+}
 
 /**
  * @typedef {object} SignInDeps
@@ -42,6 +56,30 @@ export function createFeature(ctx) {
       return Boolean(b && b.state === 'connected' && b.toolsFrom === 'live' && b.tools.length > 0);
     },
   });
+  /**
+   * playtests.robloxAccount: the account Studio runs as on a machine, against the one set for its playtests. wrong()
+   * answers from the last read (sign-in rounds, SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS); wrongNow() reads it first when that
+   * read is older than SIGN_IN_REUSE_MS. Both answer null with no account set or none read yet.
+   */
+  const account = {
+    /** @param {string} machine */
+    expected: (machine) => String(rules.get('playtests.robloxAccount', { machine }) ?? '').trim(),
+    /** @param {string} machine @returns {{account: string, expected: string, userId: string}|null} */
+    wrong(machine) {
+      const expected = account.expected(machine);
+      const s = expected ? studioMcp.states.get(machine) : null;
+      if (!s?.userId || sameAccount(expected, s.userId, s.account)) return null;
+      return { account: s.account || `user ${s.userId}`, expected, userId: s.userId };
+    },
+    /** @param {string} machine @param {{fresh?: boolean}} [o] fresh: read now (a copy that just opened: its own log) */
+    async wrongNow(machine, { fresh = false } = {}) {
+      if (!account.expected(machine)) return null;
+      await studioMcp.check(machine, { maxAgeMs: fresh ? 0 : SIGN_IN_REUSE_MS }).catch(() => null);
+      return account.wrong(machine);
+    },
+  };
+  // Before each launch (problemNow): the account read fresh, so a pick never trusts a read minutes old.
+  watch.wrongAccountNow = (machine, o) => account.wrongNow(machine, o);
   // One timer and one read of each machine per round, for both watches.
   const reader = new StudioLogReader({ hostFor, watches: [watch, studioMcp] });
   return {
@@ -49,6 +87,7 @@ export function createFeature(ctx) {
     tools: [],
     watch,
     studioMcp,
+    account,
     reader,
     start() { reader.start(); },
     stop() { reader.stop(); watch.stop(); studioMcp.stop(); },

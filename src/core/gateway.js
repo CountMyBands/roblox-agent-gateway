@@ -558,7 +558,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
         // The same sign-in Devices shows (api.js signInShown): 'signed_out' only while the link is up with a Studio open there.
         const signedOut = signInShown(b.state, signedIn[b.id]) === 'signed_out' ? { since: signedIn[b.id]?.since ?? null } : null;
         return {
-          ...machineBasics(b), connected: b.state === 'connected', signedOut,
+          ...machineBasics(b), connected: b.state === 'connected', signedOut, wrongAccount: signIn.account.wrong(b.id),
           mcpOff: off ? { text: off.text, cause: off.why ?? null, since: off.since ?? null } : null, copies: L.copyStreaks?.alertOf(b.id) ?? null, protocol: devices.protocolRefusedOf?.(b.id) ?? null,
         };
       });
@@ -602,6 +602,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       recordings: images.recordings,
       callFailed: (o) => { staleLinks.note(o); },
       linkStale: (machine) => staleLinks.isStale(machine),
+      // playtests.robloxAccount: Studio there runs as another account than the one set for its playtests.
+      wrongAccount: (machine) => signIn.account.wrong(machine),
     },
   });
 

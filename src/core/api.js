@@ -495,6 +495,9 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     const { id, label } = knownMachine(req);
     const s = await signIn.watch.check(id, { maxAgeMs: 0 });
     if (!s) throw refuse(`Could not read Studio's sign-in on ${label} right now. Try again in a moment.`);
+    // playtests.robloxAccount: signed in, but as another account than the one set for its playtests.
+    const wrong = s.state === 'signed_in' ? await signIn.account?.wrongNow?.(id, { fresh: true }) : null;
+    if (wrong) return { ok: true, state: s.state, since: s.since ? new Date(s.since).toISOString() : null, text: `${label} is signed into ${wrong.account}, not ${wrong.expected}.` };
     const text = s.state === 'signed_in' ? `${label} is signed in.` : s.state === 'signed_out' ? (s.studioOpen === false ? `${label} isn't signed in. Open Studio there and sign in.` : `${label} is still signed out. Sign in to Studio there.`) : `Could not tell whether Studio on ${label} is signed in.`;
     return { ok: true, state: s.state, since: s.since ? new Date(s.since).toISOString() : null, text };
   }));

@@ -123,6 +123,22 @@ test('there is always a watch (SIGN_IN_ENABLED), and the feature adds no agent t
   assert.deepEqual(s.feature.tools, []);
 });
 
+test('playtests.robloxAccount: wrong() compares the account Studio last ran as with the one set; empty or not read yet is no problem; wrongNow reads first', async () => {
+  const s = await setup({ values: { machines: { agent: { 'playtests.robloxAccount': 'right' } } } });
+  const { account, studioMcp } = s.feature;
+  assert.equal(account.wrong('agent'), null, 'nothing read yet');
+  studioMcp.states.set('agent', { userId: '42', account: 'Other (@other)' });
+  assert.deepEqual(account.wrong('agent'), { account: 'Other (@other)', expected: 'right', userId: '42' });
+  assert.equal(account.wrong('win'), null, 'no account set there');
+  let reads = 0;
+  studioMcp.check = async () => { reads += 1; studioMcp.states.set('agent', { userId: '7', account: '@Right' }); return null; };
+  assert.equal(await account.wrongNow('agent', { fresh: true }), null, 'read again: now the right account');
+  assert.equal(reads, 1);
+  assert.equal(await account.wrongNow('win'), null);
+  assert.equal(reads, 1, 'no account set: nothing read');
+  assert.equal(s.watch.wrongAccountNow !== null, true, 'launches read it first (problemNow)');
+});
+
 // ---------------------------------------------------------------- one Studio-log reader (logReader.js)
 
 /** Counts each machine's host reads. */

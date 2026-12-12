@@ -921,6 +921,15 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       });
       // Its server and players keep their room once the copy is open (reserve), with no moment between where a pick could take it.
       const target = made?.opened?.target_studio_id;
+      // playtests.robloxAccount: the copy's own Studio log says which account it runs as. On another one than the account
+      // set for the machine its tests are worthless (another account's assets and saves): it closes now and is refused.
+      if (typeof target === 'string' && target) {
+        const wrong = /** @type {{account: string, expected: string}|null} */ (await signIn?.wrongAccountNow?.(picked.machine, { fresh: true }) ?? null);
+        if (wrong) {
+          await closeCopy(target, `Studio there runs as ${wrong.account}, not ${wrong.expected}`, { rule: 'playtests.robloxAccount', detail: { account: wrong.account, expected: wrong.expected } }).catch(() => null);
+          return refuse({ rule: 'playtests.robloxAccount', machine: picked.machine, summary: `Closed ${target} as it opened: Studio on '${picked.machine}' runs as ${wrong.account}, not ${wrong.expected}`, detail: { machine: picked.machine, account: wrong.account, expected: wrong.expected, closed: target } });
+        }
+      }
       if (slot.extra && typeof target === 'string' && target) reserve(target, slot.extra);
       return made;
     } finally {
