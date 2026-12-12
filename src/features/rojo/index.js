@@ -412,7 +412,8 @@ export function createFeature(ctx) {
     const ids = (pub.placeIds ?? []).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0);
     if (!ids.length) return [];
     const hub = router.hub?.() ?? null;
-    const rows = sync.snapshot().filter((s) => !s.testCopy && s.owner !== 'playSession' && s.owner !== 'startPage' && s.noPlaceOpen !== true);
+    // Only machines whose link is up (HEALTH_MAP_WINDOWS_NEED_LINK): a window remembered from before a drop opens nothing.
+    const rows = sync.reachable().filter((s) => !s.testCopy && s.owner !== 'playSession' && s.owner !== 'startPage' && s.noPlaceOpen !== true);
     return ids.map((placeId) => {
       const windows = rows.filter((s) => sync.windowPlaceId(s) === placeId).map((s) => ({
         target_studio_id: s.target_studio_id, machine: s.machine, machineLabel: router.backends?.get(s.machine)?.label ?? s.machine, name: sync.windowName(s),

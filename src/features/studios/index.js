@@ -27,7 +27,7 @@ import { cleanPlaceName, describeUnknownStudio, resolveStudios, stripPlaceIdSuff
 import { launchedProcess } from '../launch/processMatch.js';
 import { agentPlay, agentPlayNote } from '../playtests/agentPlay.js';
 import {
-  HEALTH_CLOSED_WINDOW_HIDE_MS, HEALTH_FORGET_UNLISTED, HEALTH_LIST_FROM_MAP, HEALTH_IGNORE_TIMEOUT_WHILE_BUSY, HEALTH_NO_PLACE_PROBLEM_FOR_COPIES, HEALTH_LIST_TIMEOUT_MS, HEALTH_MAP_LIST_REFRESH_MS, HEALTH_MAP_PLAY_MODE_EVERY_MS, HEALTH_MARKED_QUARANTINED_TEXT,
+  HEALTH_CLOSED_WINDOW_HIDE_MS, HEALTH_FORGET_UNLISTED, HEALTH_LIST_FROM_MAP, HEALTH_IGNORE_TIMEOUT_WHILE_BUSY, HEALTH_MAP_WINDOWS_NEED_LINK, HEALTH_NO_PLACE_PROBLEM_FOR_COPIES, HEALTH_LIST_TIMEOUT_MS, HEALTH_MAP_LIST_REFRESH_MS, HEALTH_MAP_PLAY_MODE_EVERY_MS, HEALTH_MARKED_QUARANTINED_TEXT,
   HEALTH_MARKED_UNRESPONSIVE_TEXT, HEALTH_PLACES_FIRST_LIST_WAIT_MS, HEALTH_PLACES_REFRESH_MS,
   HEALTH_PLACES_SKIP_BUSY_STUDIOS, HEALTH_PROCESS_LIST_CACHE_MS, HEALTH_PROCESS_LIST_RETRY_MS, HEALTH_QUARANTINE_UNTIL_TEXT, HEALTH_UNRESPONSIVE_LISTED_TEXT,
   HEALTH_UNRESPONSIVE_NOT_LISTED_TEXT, HEALTH_UNRESPONSIVE_RECHECKING_TEXT, HEALTH_UNRESPONSIVE_UNTIL_TEXT,
@@ -1111,6 +1111,14 @@ export function createFeature(ctx) {
     return resolveMachine(machine, rows, processCache.get(machine)?.list ?? null).get(fullId)?.owner ?? 'unknown';
   }
 
+  /**
+   * Whether a machine's windows may be shown to people (HEALTH_MAP_WINDOWS_NEED_LINK): only while its link is up. What it
+   * listed before the link dropped stays remembered (snapshot keeps it, for leases and the first list after a reconnect)
+   * but may be long gone, so Devices, the Rojo picker and a project's places leave it out.
+   * @param {string} machine
+   */
+  const linkUp = (machine) => !HEALTH_MAP_WINDOWS_NEED_LINK || backendOf(machine)?.state === 'connected';
+
   /** The dashboard's view: every listed Studio from what is already known (no Studio is asked). */
   function snapshot() {
     return [...listed].flatMap(([machine, seen]) => {
@@ -1143,7 +1151,7 @@ export function createFeature(ctx) {
   }
 
   const studios = {
-    parse, withStudioId, machineOf, isListed, status, busy, inUse, studioState, studioClosed, list, snapshot, targetGone, noteListed, forget, closed, startPageWindow, startPageWindowOfProcess, processOf, refreshInBackground, refreshListsInBackground, refreshPlayModesInBackground, playModeOf, refreshMachine,
+    parse, withStudioId, machineOf, linkUp, isListed, status, busy, inUse, studioState, studioClosed, list, snapshot, targetGone, noteListed, forget, closed, startPageWindow, startPageWindowOfProcess, processOf, refreshInBackground, refreshListsInBackground, refreshPlayModesInBackground, playModeOf, refreshMachine,
     ownerOf, guardCall, blockedResult, timeoutAnswer, transitionWhile, transitionBarrier, markedText, unresponsiveText, callStudio, rawCall, busyWhile, windowOpenedAt,
     /** @param {string} fullId */
     machine: (fullId) => { const m = machineOf(fullId); return m ? backendOf(m) ?? null : null; },

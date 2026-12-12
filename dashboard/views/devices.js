@@ -986,6 +986,18 @@ export function syncChoices(picker, map, labelOf) {
 }
 
 /**
+ * The Synced window section's grey line when the window it syncs into is on a machine that is offline (the picker
+ * never lists that machine's windows, HEALTH_MAP_WINDOWS_NEED_LINK); null otherwise.
+ * @param {*} holder GET /api/rojo/projects/:id/windows holder @param {(machine: string) => string} labelOf @returns {string|null}
+ */
+export function holderDownLine(holder, labelOf) {
+  if (!holder?.down) return null;
+  const where = labelOf(holder.machine);
+  const name = typeof holder.name === 'string' && holder.name.trim() ? holder.name.trim() : null;
+  return name ? `Synced to ${name} on ${where}, which is offline.` : `Synced to a window on ${where}, which is offline.`;
+}
+
+/**
  * A picker row's one quiet line: only what changes the pick (a test copy, an
  * unpublished copy, one in use). Nothing for the window it syncs now: its
  * radio and Disconnect say so.
@@ -1133,7 +1145,7 @@ export async function mount(ctx) {
   const projPanel = projectPanel({
     ctx, hub: isHub(),
     // Loaded, not imported: Projects imports this page, and Retry must be able to load a fresh copy of either.
-    lib: import('./projects.js').then((P) => ({ ...P, syncChoices, choiceSub, syncAsk, syncRefusal })),
+    lib: import('./projects.js').then((P) => ({ ...P, syncChoices, choiceSub, syncAsk, syncRefusal, holderDownLine })),
     onChange: () => { if (alive) { lastSig = ''; draw(); } },
     onClose: () => dismissSel(),
     onMutate: () => refresh(),

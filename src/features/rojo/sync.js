@@ -61,8 +61,9 @@ const syncs = (report, projectId) => Boolean(report) && (report.status === 'Conn
  * @property {boolean} [testCopy]
  *
  * @typedef {object} SyncDeps
- * @property {{snapshot: () => StudioRow[], refreshMachine?: (machine: string) => Promise<boolean>, studioState?: (fullId: string) => Promise<{mode: string}|null>}} [studios]
- *   the studios feature's state (window names, the picker's windows); studioState: a window's mode now (ROJO_SYNC_REATTACH_WAIT_FOR_EDIT)
+ * @property {{snapshot: () => StudioRow[], linkUp?: (machine: string) => boolean, refreshMachine?: (machine: string) => Promise<boolean>, studioState?: (fullId: string) => Promise<{mode: string}|null>}} [studios]
+ *   the studios feature's state (window names, the picker's windows); linkUp: whether a machine's windows may be shown
+ *   to people (HEALTH_MAP_WINDOWS_NEED_LINK; unset: every machine's); studioState: a window's mode now (ROJO_SYNC_REATTACH_WAIT_FOR_EDIT)
  * @property {(fullId: string) => boolean} [isGatewayWindow] the gateway opened this window (test copy or open_place launch); unset: only test copies in the snapshot count
  * @property {ReturnType<typeof import('./links.js').createLinks>} [links]  the links between machines; unset: only Studios on the host sync
  * @property {() => void} [onChange]  a lease was granted, moved or freed
@@ -77,6 +78,10 @@ const syncs = (report, projectId) => Boolean(report) && (report.status === 'Conn
  */
 export function createSync({ rules, activity, router, projects, leases, now = Date.now, deps = {} }) {
   const snapshot = () => { try { return deps.studios?.snapshot() ?? []; } catch { return []; } };
+  /** A machine whose link is up (HEALTH_MAP_WINDOWS_NEED_LINK): only its windows are offered to people. @param {string} machine */
+  const machineUp = (machine) => { try { return deps.studios?.linkUp?.(machine) ?? true; } catch { return true; } };
+  /** The windows people may pick: snapshot without those of a machine whose link is down (they may be long gone). */
+  const reachable = () => snapshot().filter((s) => machineUp(s.machine));
   /** Windows whose sync is being set up, until when: their plugin's "not connected" does not free the lease yet. @type {Map<string, number>} */
   const connecting = new Map();
   /** Test copies' one-time syncs (copySync): the project, and whether it is over. @type {Map<string, {project: string, done: boolean, at: number}>} */
@@ -902,7 +907,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     if (!l) return null;
     const live = rowOf(l.studioId);
     const name = windowName(live) ?? stripPlaceIdSuffix(l.label) ?? null;
-    return { target_studio_id: l.studioId, machine: l.machine, name, since: new Date(l.since).toISOString(), by: l.by, gone: l.goneAt !== null, userStudio: !gatewayWindow(l.studioId), link: l.link ?? 'thisPC' };
+    return { target_studio_id: l.studioId, machine: l.machine, name, since: new Date(l.since).toISOString(), by: l.by, gone: l.goneAt !== null, userStudio: !gatewayWindow(l.studioId), link: l.link ?? 'thisPC', ...(machineUp(l.machine) ? {} : { down: true }) };
   }
 
   // ------------------------------------------------------------ the project picker (dashboard)
@@ -920,7 +925,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     sweep();
     const holder = leases.holderOf(project.id);
     const placeIds = projects.publicProject(project).placeIds ?? [];
-    const rows = snapshot();
+    const rows = reachable();
     const windows = rows
       .filter((s) => holder?.studioId === s.target_studio_id || (s.owner !== 'playSession' && s.owner !== 'startPage' && s.noPlaceOpen !== true))
       .map((s) => {
@@ -978,8 +983,9 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
       if (!holder) return action === 'none' ? { ok: true, action, holder: null } : { ok: false, error: `No window syncs ${project.name}.` };
       const out = await disconnect({ target: { fullId: holder.studioId, machine: holder.machine }, timeoutSeconds });
       if (out.error) {
-        // A window that is gone syncs nothing: the user's choice still frees it.
-        if (holder.goneAt === null) return { ok: false, error: out.error };
+        // A window that is gone, or on a machine whose link is down (HEALTH_MAP_WINDOWS_NEED_LINK: never offered), syncs
+        // nothing reachable: the user's choice still frees it.
+        if (holder.goneAt === null && machineUp(holder.machine)) return { ok: false, error: out.error };
         if (leases.release(project.id, holder.studioId)) changed();
       }
       return { ok: true, action, released: holder.studioId, holder: null };
@@ -1032,6 +1038,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     lastReportAt: (fullId) => lastSyncing.get(fullId)?.at ?? null,
     /** The Studio list now (the studios feature's snapshot), for naming a plugin's window. */
     snapshot,
+    reachable,
     /** Refreshes one machine's Studio list when a plugin reports a window not yet in snapshot(). @param {string} machine */
     refreshMachine: (machine) => deps.studios?.refreshMachine?.(machine) ?? Promise.resolve(false),
     /** The window reported its sync (or let it go): its grace ends. @param {string} fullId */

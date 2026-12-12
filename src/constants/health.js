@@ -485,8 +485,15 @@ export const HEALTH_STUDIO_DISCONNECT_PATTERNS = Object.freeze([
  * dropped link the map kept those windows, "idle" or "Yours", as if they were still open, and a test copy there
  * kept "Closes in N min". While the link is down the card says "Can't see its Studios"; the windows come back from the
  * first list once it reconnects (the gateway still remembers them, with their age, for that list).
- * Learned from: the user, 2026-12-07 ("Can you find all these types of weird bugs please and figure it all out")
- * Applies to: Devices (GET /api/devices-map studios, testCopies, machines[].projects)
+ * The same check (the studios feature's linkUp) keeps those windows out of a Rojo project's Synced window picker and
+ * its places: on 2026-12-12 the hub's Hollow Game picker offered "Move here" into four "Unidentified Studio" windows of a
+ * machine whose link had been down for hours (no name: Studio MCP listed them nameless and the map, which names them
+ * from their place, had left them out). A project synced into a window there says so in one grey line, and choosing
+ * None frees it (its window can't be reached to stop).
+ * Learned from: the user, 2026-12-07 ("Can you find all these types of weird bugs please and figure it all out");
+ * the user, 2026-12-12 ("can you fix this showing [another machine's] old studio windows")
+ * Applies to: Devices (GET /api/devices-map studios, testCopies, machines[].projects), GET /api/rojo/projects/:id/windows
+ * (windows, holder.down), the Projects list's places
  */
 export const HEALTH_MAP_WINDOWS_NEED_LINK = true;
 

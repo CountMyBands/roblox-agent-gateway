@@ -269,6 +269,8 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
     const labelOf = (/** @type {string} */ mid) => nameOfMachine(mid) ?? mid;
     const { choices } = lib.syncChoices(picker, map, labelOf);
     const holderId = picker?.holder?.target_studio_id ?? null;
+    // Its window is on a machine that is offline (HEALTH_MAP_WINDOWS_NEED_LINK): one grey line, never a row to move into.
+    const downLine = lib.holderDownLine?.(picker?.holder, labelOf) ?? null;
     const holder = choices.find((ch) => ch.holds) ?? null;
     const disabled = Boolean(busy) || !hub;
     /** Ask first when it lands on or pulls the sync from a window an agent works in (syncAsk). */
@@ -287,6 +289,7 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
         h('div', { class: 'inline-ask-b' },
           h('button', { class: 'btn small warn', onclick: () => void runSync(p, /** @type {*} */ (ask).body) }, ask.kind === 'move' ? 'Move sync' : 'Stop sync'),
           h('button', { class: 'btn small', onclick: () => { ask = null; onChange(); } }, 'Cancel'))) : null,
+      downLine ? h('p', { class: 'dv-note', 'data-note': 'holderDown' }, downLine) : null,
       !picker ? h('p', { class: 'pj-loading' }, 'Loading windows…')
         : h('div', { class: 'dv-choices' },
           // Studio windows, then Test copies, each under the Devices cards' heading; None last.

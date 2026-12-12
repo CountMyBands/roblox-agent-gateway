@@ -37,7 +37,7 @@ v2: `lib/rojo-projects.js`, `lib/rojo-tools.js`, `server.js:2789-2829, 3024, 329
 import { createFeature as createRojo } from './features/rojo/index.js';
 const rojo = createRojo({ rules, activity, router, dataDir, now, deps: {
   leases,                    // the gateway's RojoLeases (already made in gateway.js), so studios/api see the same holders
-  studios: S,                // studios.studios: snapshot() names windows and lists the picker's candidates
+  studios: S,                // studios.studios: snapshot() names windows and lists the picker's candidates; linkUp(machine) leaves out a machine whose link is down (HEALTH_MAP_WINDOWS_NEED_LINK)
   isGatewayWindow: (id) => Boolean(testCopies.copies.testCopyOf(id)) || L.launcher.openedAs(id)?.launched === true,
   secrets,                   // the gateway's secret store (secrets/*): the plugin secrets' hashes
   ...fd.rojo,                // tests: processes, rojoCommand, managerPort, pluginFile, pluginsDir

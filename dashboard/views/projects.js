@@ -4,7 +4,7 @@
 // for the project picked in it, the same inspector Devices opens (projectPanel.js). Grey when fine; red only when it failed, amber only where the user must act. Follow docs/DESIGN.md.
 import { h, render, icon, rojoMark, poll, describeError, machineName, machineIconName, segmented, syncDownLoud, syncDownStatus, ago, problemIcon, problemOf, panelRoute, localClock, localizeTimes } from '../ui.js';
 import { get, getShared, isHub } from '../api.js';
-import { hostAction, linkText, studioName, syncLink, syncChoices, choiceSub, syncAsk, syncRefusal } from './devices.js';
+import { hostAction, linkText, studioName, syncLink, syncChoices, choiceSub, syncAsk, syncRefusal, holderDownLine } from './devices.js';
 import { projectPanel, projectInfo, onProjectInfo } from './projectPanel.js';
 
 const POLL_MS = 3000;
@@ -293,7 +293,7 @@ export async function mount(ctx) {
   // The inspector, shared with Devices (projectPanel.js): #/projects/<id> opens it; none on plain #/projects.
   const panel = projectPanel({
     ctx, hub,
-    lib: { projectsModel, lifecycle, infoLine, logLine, syncedFor, placeTitle, stateWord, rowError, syncChoices, choiceSub, syncAsk, syncRefusal },
+    lib: { projectsModel, lifecycle, infoLine, logLine, syncedFor, placeTitle, stateWord, rowError, syncChoices, choiceSub, syncAsk, syncRefusal, holderDownLine },
     onChange: () => { if (alive) redraw(); },
     onClose: () => select(null),
     onMutate: () => refresh(),

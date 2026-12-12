@@ -24,7 +24,6 @@ import { placeFromListedName, stripPlaceIdSuffix } from '../features/studios/ide
 import { TOOLS_LEGACY_HIDDEN, TOOLS_MACHINE_ARGUMENT, TOOLS_PLAIN_NAMES, TOOLS_SHADOWED, GATEWAY_READ_ONLY_TOOLS } from '../constants/tools.js';
 import { DEVICES_UPDATES_CHECK_MINUTES } from '../constants/devices.js';
 import { SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO } from '../constants/signIn.js';
-import { HEALTH_MAP_WINDOWS_NEED_LINK } from '../constants/health.js';
 import { MACHINES_ID_TAKEN_TEXT } from '../constants/machines.js';
 import { idFromName } from '../machines/machineId.js';
 import { fill } from './text.js';
@@ -224,7 +223,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     const hub = router.hub();
     // HEALTH_MAP_WINDOWS_NEED_LINK: a machine's windows and copies show only while its link is up (what it listed before
     // the link dropped may be long gone: a reboot); its card says "Can't see its Studios" meanwhile.
-    const linkUp = (/** @type {string} */ machine) => !HEALTH_MAP_WINDOWS_NEED_LINK || router.backends.get(machine)?.state === 'connected';
+    const linkUp = (/** @type {string} */ machine) => studios.studios.linkUp?.(machine) ?? router.backends.get(machine)?.state === 'connected';
     const listed = studios.studios.snapshot().filter((s) => linkUp(s.machine));
     // Each copy's idle-close time (testCopies.idleCloseMinutes, its machine's value, after its last call), for "Closes in N min".
     // With those still being made (no file yet), as testCopiesOpen counts them, so a machine's "N of M" matches its rows.

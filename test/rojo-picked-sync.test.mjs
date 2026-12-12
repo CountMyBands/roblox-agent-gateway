@@ -144,3 +144,25 @@ test('rojo.maySync no on Kim\'s PC: the picker refuses his windows too', async (
   assert.deepEqual([refused.ok, refused.reason], [false, 'rojo.maySync']);
   assert.deepEqual(w.tunnels.made, []);
 });
+
+test('a machine whose link is down (the user 2026-12-12: four "Unidentified Studio" rows of an offline machine with Move here): its windows leave the picker and the places, the sync there says so, and None frees it', async () => {
+  const w = await world();
+  const moved = await w.feature.api.pick(w.harbor.id, { action: 'move', target_studio_id: 'igloo:pc' });
+  assert.equal(moved.ok, true, moved.error);
+  w.studios.add('igloo:old', { name: null });
+  w.studios.down.add('igloo');
+  const picker = w.feature.api.windows(w.harbor.id);
+  assert.deepEqual(picker.windows.map((x) => x.target_studio_id).filter((id) => id.startsWith('igloo:')), [], 'nothing on the offline machine is offered, its sync window included');
+  assert.deepEqual(picker.windows.map((x) => x.target_studio_id).sort(), ['agent:mac', 'win:alex']);
+  assert.deepEqual([picker.holder.target_studio_id, picker.holder.down], ['igloo:pc', true], 'the holder says its machine is down');
+  const places = w.feature.api.listWithPlaces().find((p) => p.id === w.harbor.id).places[0];
+  assert.deepEqual(places.windows.map((x) => x.target_studio_id).sort(), ['agent:mac', 'win:alex'], 'a place is not open on an offline machine');
+  // Its window can't be reached to stop: None still frees the project.
+  w.studios.windows.get('igloo:pc').fail = 'not reachable';
+  const none = await w.feature.api.pick(w.harbor.id, { action: 'none' });
+  assert.equal(none.ok, true, none.error);
+  assert.equal(w.feature.leases.holderOf(w.harbor.id), null);
+  // Back up: its windows are offered again, and the holder no longer says down.
+  w.studios.down.delete('igloo');
+  assert.ok(w.feature.api.windows(w.harbor.id).windows.some((x) => x.target_studio_id === 'igloo:pc'));
+});

@@ -40,6 +40,9 @@
 //   --relay-slow  the hub's Diamond Dig can't reach the copy relay over HTTP (its Assistant HTTP allow list lacks the
 //                 relay's address), so copies there go the slower inline way: a grey note in its panel, never a problem
 //                 (HEALTH_STATUS_RELAY_INLINE_IS_NOTE).
+//   --sync-down   prairie-fort syncs into Second PC's Prairie Fort (which also has a window Studio lists with no name), then
+//                 Second PC's app quits: its windows stay remembered but are never offered (HEALTH_MAP_WINDOWS_NEED_LINK), and
+//                 prairie-fort's panel says its window is on a machine that is offline.
 //   --url-file    also writes the URLs there as JSON (tokens only there, never printed):
 //                 {base, admin, device, devicePort, imac: {dashboard, connect, mcp}}
 //                 imac.dashboard: the hub's dashboard as Studio-iMac sees it (view-only), on the device port;
@@ -71,6 +74,7 @@ const STALE_STATE = args.includes('--stale-state');
 const STALE = SIX && args.includes('--stale-sign-in');
 const STALE_LINK = args.includes('--stale-link');
 const RELAY_SLOW = args.includes('--relay-slow');
+const SYNC_DOWN = args.includes('--sync-down');
 const SYNC_PAUSED = args.includes('--sync-paused');
 const URL_FILE = opt('--url-file');
 const PORT = opt('--port') ? Number(opt('--port')) : 0;
@@ -125,7 +129,10 @@ const seeded = [
     studios: [{ id: 'harbor', name: 'Hollow Game', place: 'harbor' }, { id: 'alley', name: 'hollow-game-copy.rbxl', place: 'harbor' }, { id: 'wave3', name: 'prairie-fort-copy.rbxl', place: 'orchard' }],
     env: { MOCK_HARNESS: '1', MOCK_ROJO: '1' },
   }),
-  machine('igloo', "Second PC", { studios: [{ id: 'orchard', name: 'Prairie Fort', place: 'orchard' }] }),
+  machine('igloo', "Second PC", {
+    studios: [{ id: 'orchard', name: 'Prairie Fort', place: 'orchard' }, ...(SYNC_DOWN ? [{ id: 'blank', name: '' }] : [])],
+    env: SYNC_DOWN ? { MOCK_ROJO: '1' } : {},
+  }),
   ...(SIX ? [
     // Its app never connects: listed, and down until it is paired.
     machine('mini', 'Mac mini', { os: 'mac', app: false }),
@@ -505,6 +512,13 @@ if (RELAY_SLOW) {
   const check = await gw.features.transfer.transferCheck('win:dig');
   if (check.mode !== 'inline') console.error(`demo: --relay-slow: the relay check answered ${JSON.stringify(check)}`);
   gw.features.deviceHealth.refresh();
+}
+
+// --sync-down: prairie-fort syncs into Second PC's window, picked on the dashboard, then Second PC's app quits.
+if (SYNC_DOWN) {
+  const out = await gw.features.rojo.api.pick('prairie-fort', { action: 'move', target_studio_id: 'igloo:orchard' });
+  if (!out?.ok) console.error(`demo: --sync-down: the move answered ${JSON.stringify(out)}`);
+  await apps.get('igloo')?.stop();
 }
 
 // Keep the "Wave 3 check" copy about 6 minutes from closing, and the Studio list fresh.

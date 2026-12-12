@@ -1302,3 +1302,11 @@ test("an asset warning (the user 2026-12-12: \"just a warning saying assets aren
   assert.deepEqual(out.problems, []);
   assert.equal(out.sub, 'Assets aren’t loading');
 });
+
+test('a project synced into a window on a machine that is offline (the user 2026-12-12): one grey line naming it, no row to move into', () => {
+  const labelOf = (/** @type {string} */ m) => (m === 'igloo' ? 'Second PC' : m);
+  assert.equal(D.holderDownLine({ target_studio_id: 'igloo:pc', machine: 'igloo', name: 'Hollow Game', down: true }, labelOf), 'Synced to Hollow Game on Second PC, which is offline.');
+  assert.equal(D.holderDownLine({ target_studio_id: 'igloo:pc', machine: 'igloo', name: null, down: true }, labelOf), 'Synced to a window on Second PC, which is offline.');
+  assert.equal(D.holderDownLine({ target_studio_id: 'igloo:pc', machine: 'igloo', name: 'Hollow Game' }, labelOf), null, 'a reachable holder is its ticked row');
+  assert.equal(D.holderDownLine(null, labelOf), null);
+});

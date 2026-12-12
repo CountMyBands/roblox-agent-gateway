@@ -199,6 +199,13 @@ export class FakePluginStudios {
     this.windows = new Map();
     /** @type {{fullId: string, action: string, project: string, accept: string|null, host: string|null, port: number|null, code: string}[]} */
     this.scripts = [];
+    /** Machines whose link is down (the studios feature's linkUp answers false for them). @type {Set<string>} */
+    this.down = new Set();
+  }
+
+  /** The studios feature's linkUp(machine) (HEALTH_MAP_WINDOWS_NEED_LINK). @param {string} machine */
+  linkUp(machine) {
+    return !this.down.has(machine);
   }
 
   /**
