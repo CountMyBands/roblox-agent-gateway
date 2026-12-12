@@ -18,6 +18,29 @@
 export const DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY = true;
 
 /**
+ * While the hub's start publishes the device port on the tailnet (`tailscale serve`, a second or more), its route
+ * lists name the Tailscale address it published last (kept in DEVICES_TAILNET_HOST_FILE), not none: a restart leaves
+ * the tailnet published (DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY), so that address works meanwhile. Once the publish
+ * ends the lists carry what it found (or no address, DEVICES_ROUTES_HOLD_UNFOUND).
+ *
+ * Why: apps welcomed in that second kept a list without the tailnet, and apps made before mergeRoutes skipped the
+ * corrected one; a machine off the home network then could not reach the hub after its next start. Apps updating
+ * at a deploy are welcomed by the new hub before they install the new app, so only the hub can spare them.
+ * Learned from: 2026-12-12 21:24Z deploy, DE offline from 21:32Z
+ * Applies to: Devices
+ */
+export const DEVICES_TAILNET_LAST_HOST_WHILE_PUBLISHING = true;
+
+/**
+ * The file in the hub's data folder that keeps the Tailscale name the device port was last published as.
+ *
+ * Why: DEVICES_TAILNET_LAST_HOST_WHILE_PUBLISHING needs it at the next start, before `tailscale serve` returns.
+ * v2: none: new in v3
+ * Applies to: Devices
+ */
+export const DEVICES_TAILNET_HOST_FILE = 'tailnet-host.json';
+
+/**
  * Addresses that count as LAN.
  *
  * Why: The hub's LAN address must be a private IPv4, never a public or Tailscale one.

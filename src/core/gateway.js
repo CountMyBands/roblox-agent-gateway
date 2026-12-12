@@ -69,6 +69,7 @@ import { createFeature as createSettingsTools } from '../features/settings/index
 import { createSettings } from './settings.js';
 import { createProcessListCache, osOf, realPlaceHosts, studioLogPlaceReader, studioProcessLister } from '../machines/placeHost.js';
 import { MACHINES_NAME_PATTERN } from '../constants/machines.js';
+import { DEVICES_TAILNET_HOST_FILE } from '../constants/devices.js';
 import { SECRETS_STORE } from '../constants/accounts.js';
 import { APP_UPDATE_NAMES_SYNCS_IN_PLAY, APP_UPDATE_SYNCS_IN_PLAY_EVERY_MS } from '../constants/app.js';
 
@@ -196,6 +197,11 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     // The dashboard on the device port, for paired machines' tokens.
     dashboard: () => apiRef,
     tailscale: { run: tailscaleRun, skip: deps.devices?.skipTailnet ?? null },
+    // The Tailscale name published last, named while this start publishes again (DEVICES_TAILNET_LAST_HOST_WHILE_PUBLISHING).
+    tailnetHost: {
+      read: () => { try { const host = JSON.parse(fs.readFileSync(path.join(dataDir, DEVICES_TAILNET_HOST_FILE), 'utf8'))?.host; return typeof host === 'string' && host ? host : null; } catch { return null; } },
+      write: (host) => fs.writeFileSync(path.join(dataDir, DEVICES_TAILNET_HOST_FILE), JSON.stringify({ host, at: new Date().toISOString() })),
+    },
     hub: { name: 'agent-gateway', version: VERSION },
     // Each welcome carries the hub certificate's pin, so the app can check it against its pairing's (ROJO_LINKS_LAN_ENCRYPTED).
     hubPin: () => hubCertRef?.pin() ?? null,

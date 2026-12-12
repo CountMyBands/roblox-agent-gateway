@@ -45,12 +45,17 @@ test('closeCause says why a link closed: the app\'s words, a cut, or the code', 
   assert.equal(closeCause(4000, ''), 'connection closed (code 4000)');
 });
 
-/** A device link whose Tailscale CLI answers only when release() is called (a slow `tailscale serve`). */
-function slowTailscaleLink() {
+/**
+ * A device link whose Tailscale CLI answers only when release() is called (a slow `tailscale serve`).
+ * @param {string|null} [kept] the tailnet name kept from the last start (DEVICES_TAILNET_HOST_FILE)
+ */
+function slowTailscaleLink(kept = null) {
   const rules = createRegistry();
   const activity = new Activity(rules);
   /** @type {() => void} */
   let release = () => {};
+  /** @type {string[]} */
+  const written = [];
   const gate = new Promise((resolve) => { release = () => resolve(undefined); });
   const run = async (/** @type {string} */ _command, /** @type {string[]} */ args) => {
     await gate;
@@ -60,8 +65,9 @@ function slowTailscaleLink() {
   const link = createDeviceLink({
     machines: () => new Map([['mac', { id: 'mac', enabled: false, state: 'down', machine: { transport: { kind: 'device' } } }]]),
     activity, rules, authorize: async () => ({ device: 'mac' }), tailscale: { run },
+    tailnetHost: { read: () => kept, write: (host) => { written.push(host); } },
   });
-  return { link, activity, release };
+  return { link, activity, release, written };
 }
 
 /** An app's raw link with a token, and every message it got. @param {string} url */
@@ -94,6 +100,29 @@ test('a welcome before the tailnet is published names its entry without an addre
     assert.ok(told.routes.some((r) => r.url === `ws://hub.tail1234.ts.net:${link.listening.port}${DEVICES_LINK_PATH}`));
     app.ws.close();
   } finally { release(); await listening.catch(() => {}); await link.close({ quitting: true }); }
+});
+
+test('while this start publishes, the welcome names the tailnet name published last (the tailnet stays published across a restart)', async () => {
+  // An app made before mergeRoutes drops an entry without an address and skips the corrected list, so at a deploy
+  // only the hub can keep the tailnet in its list (DEVICES_TAILNET_LAST_HOST_WHILE_PUBLISHING).
+  const { link, release, written } = slowTailscaleLink('hub.tail1234.ts.net');
+  const listening = link.listen({ port: 0 });
+  try {
+    await waitFor(() => Boolean(link.url), 5000, 'the device port');
+    const app = await rawApp(/** @type {string} */ (link.url));
+    const port = link.listening.port;
+    assert.deepEqual(app.welcome().routes.filter((r) => r.kind === 'tailscale'), [{ kind: 'tailscale', url: `ws://hub.tail1234.ts.net:${port}${DEVICES_LINK_PATH}` }]);
+    release();
+    await listening;
+    assert.deepEqual(written, [], 'the same name: nothing written');
+    app.ws.close();
+  } finally { release(); await listening.catch(() => {}); await link.close({ quitting: true }); }
+  // A first start with nothing kept writes the name it published.
+  const first = slowTailscaleLink(null);
+  first.release();
+  await first.link.listen({ port: 0 });
+  assert.deepEqual(first.written, ['hub.tail1234.ts.net']);
+  await first.link.close({ quitting: true });
 });
 
 /**

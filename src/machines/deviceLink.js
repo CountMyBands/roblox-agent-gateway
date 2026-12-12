@@ -109,7 +109,7 @@ import { serverOptions } from '../tls/hubCert.js';
 import { connOf, createPipes } from '../devices/tunnelPipes.js';
 import { createLinkTunnel } from './linkTunnel.js';
 import {
-  DEVICES_HUB_URL_PREFER, DEVICES_ROUTE_ORDER, DEVICES_ROUTE_FOUND, DEVICES_ROUTES_HOLD_UNFOUND,
+  DEVICES_HUB_URL_PREFER, DEVICES_ROUTE_ORDER, DEVICES_ROUTE_FOUND, DEVICES_ROUTES_HOLD_UNFOUND, DEVICES_TAILNET_LAST_HOST_WHILE_PUBLISHING,
   DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY, DEVICES_HEARTBEAT_MS, DEVICES_HELLO_TIMEOUT_MS, DEVICES_HUB_DRIVEN_ONLY_TEXT, DEVICES_INFO_TIMEOUT_MS, DEVICES_LAN_PREFER_ADAPTERS,
   DEVICES_LAN_PRIVATE_RANGES, DEVICES_LAN_SKIP_ADAPTERS, DEVICES_LINK_APP_MACHINES_ONLY_TEXT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_NEEDS_TOKEN_TEXT,
   DEVICES_LINK_PATH, DEVICES_LINK_TLS, DEVICES_LISTEN_RETRY_MS, DEVICES_MAX_MESSAGE_MB, DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS,
@@ -288,6 +288,7 @@ export function lanAddress(interfaces = os.networkInterfaces()) {
  *   agents?: ((machine: string, req: LinkRequest) => Promise<LinkReply>)|null,
  *   dashboard?: () => (import('express').Router|null),
  *   tailscale?: {run?: Run|null, skip?: {constant: string, why: string}|null},
+ *   tailnetHost?: {read: () => string|null, write: (host: string) => void}|null,
  *   hub?: {name: string, version: string},
  *   timing?: Timing,
  *   now?: () => number,
@@ -312,7 +313,7 @@ export function lanAddress(interfaces = os.networkInterfaces()) {
  *   tailscale: run: the process runner for the Tailscale CLI (only real entry points pass one; tests a fake);
  *   skip: why not to publish this run (a dev run beside v2), named in a Decision
  */
-export function createDeviceLink({ machines, activity, rules, authorize, pairing = () => null, agents = null, dashboard = () => null, tailscale = {}, hub = { name: 'agent-gateway', version: '' }, timing = {}, now = Date.now, lanAt = () => lanAddress(), hubPin = () => null, hubTls = async () => null, nextPort = () => null, agentPort = () => null }) {
+export function createDeviceLink({ machines, activity, rules, authorize, pairing = () => null, agents = null, dashboard = () => null, tailscale = {}, tailnetHost = null, hub = { name: 'agent-gateway', version: '' }, timing = {}, now = Date.now, lanAt = () => lanAddress(), hubPin = () => null, hubTls = async () => null, nextPort = () => null, agentPort = () => null }) {
   const heartbeatMs = timing.heartbeatMs ?? DEVICES_HEARTBEAT_MS;
   const missed = timing.missedHeartbeats ?? DEVICES_MISSED_HEARTBEATS;
   const helloTimeoutMs = timing.helloTimeoutMs ?? DEVICES_HELLO_TIMEOUT_MS;
@@ -351,6 +352,9 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   }
   /** @type {{state: string, host: string|null}} the device port on the tailnet: 'pending'|'disabled'|'skipped'|'unavailable'|'published'|'failed: ...' */
   const tailnet = { state: 'pending', host: null };
+  /** The Tailscale name the device port was published as last (DEVICES_TAILNET_LAST_HOST_WHILE_PUBLISHING), until this start's publish ends. @type {string|null} */
+  let lastHost = null;
+  try { lastHost = tailnetHost?.read() ?? null; } catch { /* none kept */ }
   /** The last refusal recorded: an app that keeps trying is recorded once, not every DEVICES_CLIENT_REFUSED_PAUSE_MS, until one connects. */
   let lastRefusal = '';
   let nextId = 1;
@@ -1312,6 +1316,8 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     if (r.code === 0 && !r.problem) {
       tailnet.state = 'published';
       tailnet.host = host;
+      if (host !== lastHost) { try { tailnetHost?.write(host); } catch (e) { activity.event({ type: 'device', message: `could not keep the tailnet name for the next start: ${errorText(e)}` }); } }
+      lastHost = host;
       activity.event({ type: 'device', message: `device port published on the tailnet as ${host}:${port}` });
       pushRoutes();
     } else {
@@ -1351,7 +1357,9 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       if (next) out.push({ kind, url: `ws://${host}:${next}${DEVICES_LINK_PATH}` });
     };
     if (listening.lan && listening.port) add('lan', listening.lan);
-    if (tailnet.state === 'published' && tailnet.host && listening.port) add('tailscale', tailnet.host);
+    // While this start publishes (pending), the name published last: the tailnet stays published across a restart.
+    const host = tailnet.state === 'published' ? tailnet.host : tailnet.state === 'pending' && DEVICES_TAILNET_LAST_HOST_WHILE_PUBLISHING ? lastHost : null;
+    if (host && listening.port) add('tailscale', host);
     return out.sort((a, b) => routeRank(a.kind) - routeRank(b.kind));
   }
 
