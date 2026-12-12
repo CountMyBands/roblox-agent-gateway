@@ -419,3 +419,55 @@ test('quietWindow waits studio.launch.gapMs after the machine\'s last launch, as
   assert.ok(ranAt - launchedAt >= GAP, `ran ${ranAt - launchedAt} ms after the launch`);
   if (ranAt > t0) assert.ok(s.decisions().some((d) => d.rule === 'studio.launch.gapMs' && /run_playtest Game: waiting .* before changing Studio's settings there/.test(d.summary)));
 });
+
+test("STUDIO_LAUNCH_START_PAGE_HOLDS_NO_PLACE: a place that closed in the window the gateway launched for it opens again in a new window, and that Start Page window is closed (hub 2026-12-12 10:01Z: the user was asked to close it)", async () => {
+  /** @type {number|null} */
+  let onStartPage = null;
+  const s = await setup({ deps: { startPageWindowOf: async (machine, pid) => (pid === onStartPage ? `${machine}:startpage` : null) } });
+  const host = s.hosts.get('agent');
+  const first = await s.open({ machine: 'agent', place_id: 7 });
+  assert.equal(first.status, 'connected', first.message);
+  const [proc] = await host.listStudioProcesses();
+  // The place closes in that window: it falls back to its Start Page; its process still names the place.
+  s.studios.remove(first.target_studio_id);
+  s.studios.add('agent', { id: 'startpage', name: 'Studio Start Page', noPlace: true });
+  onStartPage = proc.pid;
+  s.clock.advance(STUDIO_LAUNCH_CONNECT_TIMEOUT_MS * 2);
+
+  const again = await s.open({ machine: 'agent', place_id: 7 });
+  assert.equal(again.status, 'connected', again.message);
+  assert.notEqual(again.target_studio_id, first.target_studio_id);
+  assert.equal(host.launches.length, 2, 'opened in a new window');
+  assert.equal((await host.listStudioProcesses()).some((p) => p.pid === proc.pid), false, 'the Start Page window the gateway launched is closed');
+  const d = s.decisions().find((x) => x.constant === 'launches.STUDIO_LAUNCH_REOPEN_CLOSES_OWN_START_PAGE');
+  assert.equal(d.action, 'close');
+  assert.match(d.summary, /its place had closed and it sat on its Start Page/);
+  assert.ok(!s.decisions().some((x) => x.constant === 'launches.STUDIO_LAUNCH_NEVER_OPEN_TWICE'), 'never counted as the place\'s window');
+});
+
+test('STUDIO_LAUNCH_START_PAGE_HOLDS_NO_PLACE: a Start Page window the user opened, or with studio.launch.closeStartPage off, stays open beside the place\'s new window', async () => {
+  for (const variant of ['byUser', 'settingOff']) {
+    /** @type {number|null} */
+    let onStartPage = null;
+    const s = await setup({
+      ...(variant === 'settingOff' ? { values: { global: { 'studio.launch.closeStartPage': false } } } : {}),
+      deps: { startPageWindowOf: async (machine, pid) => (pid === onStartPage ? `${machine}:startpage` : null) },
+    });
+    const host = s.hosts.get('agent');
+    const first = variant === 'byUser' ? await s.launch.launcher.open({ machine: 'agent', place_id: 7 }, { byUser: true }) : await s.open({ machine: 'agent', place_id: 7 });
+    assert.equal(first.status, 'connected', first.message);
+    const [proc] = await host.listStudioProcesses();
+    s.studios.remove(first.target_studio_id);
+    s.studios.add('agent', { id: 'startpage', name: 'Studio Start Page', noPlace: true });
+    onStartPage = proc.pid;
+    s.clock.advance(STUDIO_LAUNCH_CONNECT_TIMEOUT_MS * 2);
+
+    const again = await s.open({ machine: 'agent', place_id: 7 });
+    assert.equal(again.status, 'connected', `${variant}: ${again.message}`);
+    assert.equal(host.launches.length, 2, `${variant}: opened in a new window`);
+    assert.equal((await host.listStudioProcesses()).some((p) => p.pid === proc.pid), true, `${variant}: left open`);
+    const d = s.decisions().find((x) => x.constant === 'launches.STUDIO_LAUNCH_START_PAGE_HOLDS_NO_PLACE');
+    assert.match(d.summary, /sits on its Start Page \(Place is not open\); opening place 7 in a new window and leaving that one open/, variant);
+    assert.ok(!s.decisions().some((x) => x.constant === 'launches.STUDIO_LAUNCH_REOPEN_CLOSES_OWN_START_PAGE'), variant);
+  }
+});

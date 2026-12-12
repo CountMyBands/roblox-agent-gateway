@@ -178,6 +178,34 @@ export const STUDIO_LAUNCH_START_PAGE_CHECK_EVERY_MS = 10_000;
 export const STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS = 60_000;
 
 /**
+ * A Studio process whose window answers "Place is not open" when asked now has no place open, whatever its command line
+ * or its own log last named: open_place never counts it as the place's window (STUDIO_LAUNCH_NEVER_OPEN_TWICE) and opens
+ * the place in a new window. Studio has no way to open a place inside a running Studio, so it is never "that same
+ * window". A window the user opened is left as it is.
+ *
+ * Why: at 10:01Z on 2026-12-12 the map place closed in the window the gateway had launched for it on the hub, which fell
+ *   back to its Start Page. Its process still named the place on its command line, so two open_place calls answered
+ *   "open in Roblox Studio but not connected to Studio MCP. Only the user can fix this", and an agent asked the user to
+ *   close that window. The place opened at 10:31Z only after the user had closed it.
+ * Learned from: 2026-12-12 (pid 63372 on the hub, place 100000000000021)
+ * Applies to: open_place, open_test_copy
+ */
+export const STUDIO_LAUNCH_START_PAGE_HOLDS_NO_PLACE = true;
+
+/**
+ * When open_place reopens a place and finds the window the gateway launched for it sitting on its Start Page
+ * (STUDIO_LAUNCH_START_PAGE_HOLDS_NO_PLACE), it closes that window first: no place is open there, so nothing in it can
+ * be lost, and Studio cannot load the place into it. Only while the process is still that launch's (processMatch.js),
+ * never a window the user opened (byUser) or a test copy, and not with studio.launch.closeStartPage off.
+ *
+ * Why: the same 2026-12-12 hub window would otherwise stay open beside the place's new window, holding memory, and the
+ *   user was asked to close it by hand.
+ * Learned from: 2026-12-12 (pid 63372 on the hub)
+ * Applies to: open_place
+ */
+export const STUDIO_LAUNCH_REOPEN_CLOSES_OWN_START_PAGE = true;
+
+/**
  * A Studio window the gateway did not launch itself but that shows a test-copy file the gateway launched on that
  * machine (its window names that file: Studio reopened the copy by itself, after a hung relaunch or a crash recovery)
  * is that test copy: launcher.openedAs answers the copy's launch for it (with no pid of its own), so close_studio,

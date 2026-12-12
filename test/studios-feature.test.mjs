@@ -346,6 +346,25 @@ test('HEALTH_MAP_PLAY_MODE_EVERY_MS: while the map is read, each idle window\'s 
   assert.equal(s.studios.playModeOf('pc:b'), null);
 });
 
+test('STUDIO_LAUNCH_START_PAGE_HOLDS_NO_PLACE: startPageWindowOfProcess names a process\'s window only while it answers "Place is not open"', async () => {
+  const pc = fakeBackend('pc', [{ id: 'sp', name: 'map place (placeId: 111)', place: place(111, 'map place') }]);
+  const launchedAt = Date.UTC(2026, 11, 12, 9, 57);
+  const s = setup([pc], {
+    deps: {
+      // The window the gateway launched for place 111: its process still names the place on its command line.
+      listStudioProcesses: async () => [{ pid: 63, placeId: 111, commandLine: 'RobloxStudioBeta.exe -task EditPlace -placeId 111', title: 'Roblox Studio', age: 600 }],
+      hooks: { openedAs: (id) => (id === 'pc:sp' ? { launched: true, pid: 63, launchedAt, place: { place_id: 111 } } : null) },
+    },
+  });
+  s.clock.set(launchedAt + 600_000);
+  await s.list();
+  assert.equal(await s.studios.startPageWindowOfProcess('pc', 63), null, 'its place is open');
+  pc.studios.find((x) => x.id === 'sp').noPlaceOpen = true;
+  assert.equal(await s.studios.startPageWindowOfProcess('pc', 63), 'pc:sp', 'the place closed: on its Start Page');
+  assert.equal(await s.studios.startPageWindowOfProcess('pc', 64), null, 'another process');
+  assert.equal(await s.studios.startPageWindowOfProcess('mac', 63), null, 'another machine');
+});
+
 test('STUDIO_LAUNCH_START_PAGE_SETTLE_MS: startPageWindow finds a window listed since a launch that keeps answering "Place is not open"', async () => {
   const pc = fakeBackend('pc', [{ id: 'old', noPlaceOpen: true }, { id: 'harbor', name: 'Hollow Game', place: place(111, 'Hollow Game') }]);
   const s = setup([pc]);

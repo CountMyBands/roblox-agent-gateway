@@ -33,7 +33,7 @@ import {
   STUDIO_LAUNCH_POLL_MS, STUDIO_LAUNCH_RECORD_LIMIT, STUDIO_LAUNCH_RECORD_TTL_MS, STUDIO_LAUNCH_REFUSE_UNKNOWN_UNIVERSE,
   STUDIO_LAUNCH_UNIVERSE_LOOKUP_TIMEOUT_MS, STUDIO_LAUNCH_UNIVERSE_LOOKUP_URL, STUDIO_LAUNCH_WAIT_MS, STUDIO_LAUNCH_YOUNGEST_PROCESS_GUESS,
   STUDIO_LAUNCH_NEVER_OPEN_TWICE_TEXT, STUDIO_LAUNCH_RESUME_AFTER_RESTART,
-  STUDIO_LAUNCH_START_PAGE_CHECK_EVERY_MS, STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS, STUDIO_LAUNCH_START_PAGE_FAIL_MS, STUDIO_LAUNCH_ADOPT_REOPENED_COPIES, STUDIO_LAUNCH_START_PAGE_FAIL_MS_TEXT,
+  STUDIO_LAUNCH_START_PAGE_CHECK_EVERY_MS, STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS, STUDIO_LAUNCH_START_PAGE_HOLDS_NO_PLACE, STUDIO_LAUNCH_REOPEN_CLOSES_OWN_START_PAGE, STUDIO_LAUNCH_START_PAGE_FAIL_MS, STUDIO_LAUNCH_ADOPT_REOPENED_COPIES, STUDIO_LAUNCH_START_PAGE_FAIL_MS_TEXT,
   STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID, STUDIO_LAUNCH_MATCH_UNTITLED_EVERY_MS,
 } from '../../constants/launches.js';
 import { TEST_COPIES_CLOSE_ABANDONED } from '../../constants/testCopies.js';
@@ -122,12 +122,14 @@ export const realSleep = (ms, signal) => new Promise((resolve) => {
  * @param {(placeId: number) => Promise<number|null>} [o.findUniverse]
  * @param {(targetStudioId: string) => void} [o.onConnected]  a window the gateway launched (not a test copy) connected for the first time
  * @param {(machine: string, since: number) => Promise<string|null>} [o.startPageOf]  a window on that machine, first listed after `since`, sitting on Studio's Start Page (its id), else null
+ * @param {(machine: string, pid: number) => Promise<string|null>} [o.startPageWindowOf]  that Studio process's listed window when it
+ *   answers "Place is not open" now (its id), else null: STUDIO_LAUNCH_START_PAGE_HOLDS_NO_PLACE
  * @param {(record: LaunchRecord) => void} [o.onSettled]  every launch that settled (the copies-not-connecting alert, the MCP-setting check)
  * @param {import('./observe.js').ModeGuard} o.guard  GATEWAY_MODE: nothing is launched or closed unless the gateway is in full mode
  * @param {((fullId: string) => Promise<{pid: number}|{problem: string}>)|null} [o.processOf]  the Studio process behind a listed
  *   window (the studios feature's): finds a launch's untitled window (STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID)
  */
-export function createLauncher({ rules, activity, hostFor, studios, guard, signIn = null, dataDir, now = Date.now, sleep = realSleep, findUniverse = universeLookup(fetch), onConnected = () => {}, startPageOf = async () => null, onSettled = () => {}, exampleMachine = () => 'machine', processOf = null }) {
+export function createLauncher({ rules, activity, hostFor, studios, guard, signIn = null, dataDir, now = Date.now, sleep = realSleep, findUniverse = universeLookup(fetch), onConnected = () => {}, startPageOf = async () => null, startPageWindowOf = async () => null, onSettled = () => {}, exampleMachine = () => 'machine', processOf = null }) {
   const file = path.join(dataDir, 'launches.json');
   /** @type {LaunchRecord[]} */
   let records = [];
@@ -400,6 +402,39 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     }
   }
 
+  /**
+   * A Studio process that still names this place but whose window sits on its Start Page (STUDIO_LAUNCH_START_PAGE_HOLDS_NO_PLACE):
+   * the place gets a new window. The window the gateway launched there is closed first
+   * (STUDIO_LAUNCH_REOPEN_CLOSES_OWN_START_PAGE, studio.launch.closeStartPage); any other (the user's) is left open.
+   * @param {PlaceProcess} proc @param {string} window @param {Spec} spec @param {PlaceHost} host @param {string} key
+   */
+  async function leftOnStartPage(proc, window, spec, host, key) {
+    const own = [...records].reverse().find((r) => r.machine === spec.machine && r.pid === proc.pid && r.launched && launchedProcess([proc], r, now()));
+    const mayClose = STUDIO_LAUNCH_REOPEN_CLOSES_OWN_START_PAGE && own && !own.byUser && !own.testCopy && rules.get('studio.launch.closeStartPage', { machine: spec.machine }) !== false
+      && !guard.blocked('closeAbandoned', { machine: spec.machine, summary: `${key}: did not close the Studio it launched, now on its Start Page: observe mode`, detail: { pid: proc.pid } });
+    if (own && mayClose) {
+      try {
+        await host.stopStudio(proc.pid);
+        Object.assign(own, { closedByGateway: true });
+        if (own.outcome !== 'closed') settle(own, 'closed', `closed by open_place: the window sat on its Start Page (Place is not open) when ${describePlace(spec)} was opened again`);
+        else save();
+        activity.decide({
+          constant: 'launches.STUDIO_LAUNCH_REOPEN_CLOSES_OWN_START_PAGE', action: 'close', machine: spec.machine, studio: window,
+          summary: `${key}: closed ${window} (pid ${proc.pid}), the Studio the gateway launched for it: its place had closed and it sat on its Start Page; opening ${describePlace(spec)} in a new window`,
+          detail: { pid: proc.pid, window },
+        });
+        return;
+      } catch (e) {
+        activity.event({ type: 'open-place', machine: spec.machine, studio: window, message: `${key}: could not close ${window} (pid ${proc.pid}) on its Start Page: ${errorText(e)}; opening the place in a new window anyway` });
+      }
+    }
+    activity.decide({
+      constant: 'launches.STUDIO_LAUNCH_START_PAGE_HOLDS_NO_PLACE', action: 'other', machine: spec.machine, studio: window,
+      summary: `${key}: Studio process ${proc.pid} still names it, but its window ${window} sits on its Start Page (Place is not open); opening ${describePlace(spec)} in a new window and leaving that one open`,
+      detail: { pid: proc.pid, window, gatewayLaunched: Boolean(own && !own.byUser) },
+    });
+  }
+
   /** The machine's sign-in state when it is signed out (since a time), else null. @param {string} machine @param {{since?: number, maxAgeMs?: number}} [o] */
   async function signedOutNow(machine, { since = 0, maxAgeMs } = {}) {
     if (!signIn) return null;
@@ -551,7 +586,17 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     {
       // A recorded pid only counts while that process is still the launch's (processMatch.js): a younger one is the
       // OS reusing the number for another window. Otherwise any process showing the place: never open it twice.
-      const running = launchedProcess(procs, record, now()) || procs.find((p) => processMatches(p, spec));
+      const shows = [launchedProcess(procs, record, now()), ...procs.filter((p) => processMatches(p, spec))].filter((p) => p !== null);
+      /** @type {PlaceProcess|null} */
+      let running = null;
+      for (const p of shows) {
+        if (running?.pid === p.pid) continue;
+        // STUDIO_LAUNCH_START_PAGE_HOLDS_NO_PLACE: its window answers "Place is not open", whatever its command line names.
+        const startPage = STUDIO_LAUNCH_START_PAGE_HOLDS_NO_PLACE ? await startPageWindowOf(spec.machine, p.pid).catch(() => null) : null;
+        if (startPage) { await leftOnStartPage(p, startPage, spec, host, key); continue; }
+        running = p;
+        break;
+      }
       if (running) {
         const ours = Boolean(record && record.pid === running.pid);
         const startedAt = ours && record ? (record.startedAt || record.launchedAt) : running.age !== null ? now() - running.age * SECOND : 0;

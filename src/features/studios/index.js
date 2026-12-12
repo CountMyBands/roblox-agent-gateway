@@ -1083,6 +1083,22 @@ export function createFeature(ctx) {
   }
 
   /**
+   * The listed window of this Studio process when it sits on its Start Page: asked now, it answers "Place is not open"
+   * (STUDIO_LAUNCH_START_PAGE_HOLDS_NO_PLACE). Its id, else null (not listed, not that process, or a place is open).
+   * @param {string} machine @param {number} pid @returns {Promise<string|null>}
+   */
+  async function startPageWindowOfProcess(machine, pid) {
+    for (const [fullId] of listed.get(machine) ?? []) {
+      if (recentlyClosed(fullId) || hooks.testCopyOf?.(fullId)) continue;
+      const found = await processOf(fullId).catch(() => null);
+      if (!found || !('pid' in found) || Number(found.pid) !== Number(pid)) continue;
+      const entry = await places.probe(fullId).catch(() => null);
+      return entry?.noPlaceOpen ? fullId : null;
+    }
+    return null;
+  }
+
+  /**
    * Who a listed window belongs to, from what is already known (no Studio is asked): testCopy, agent (open_place),
    * playSession, startPage, user, or unknown. @param {string} fullId @returns {import('./identity.js').StudioOwner}
    */
@@ -1127,7 +1143,7 @@ export function createFeature(ctx) {
   }
 
   const studios = {
-    parse, withStudioId, machineOf, isListed, status, busy, inUse, studioState, studioClosed, list, snapshot, targetGone, noteListed, forget, closed, startPageWindow, processOf, refreshInBackground, refreshListsInBackground, refreshPlayModesInBackground, playModeOf, refreshMachine,
+    parse, withStudioId, machineOf, isListed, status, busy, inUse, studioState, studioClosed, list, snapshot, targetGone, noteListed, forget, closed, startPageWindow, startPageWindowOfProcess, processOf, refreshInBackground, refreshListsInBackground, refreshPlayModesInBackground, playModeOf, refreshMachine,
     ownerOf, guardCall, blockedResult, timeoutAnswer, transitionWhile, transitionBarrier, markedText, unresponsiveText, callStudio, rawCall, busyWhile, windowOpenedAt,
     /** @param {string} fullId */
     machine: (fullId) => { const m = machineOf(fullId); return m ? backendOf(m) ?? null : null; },

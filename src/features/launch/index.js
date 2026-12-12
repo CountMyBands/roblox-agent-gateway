@@ -44,6 +44,7 @@ import { STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, STUDIO_LAUNCH_MAX_WAIT_MS, STUDIO_LAU
  * @property {(ms: number, signal?: AbortSignal) => Promise<void>} [sleep]
  * @property {(fullId: string) => {state: string, label?: string}|null} [playtestHolder]  the playtests feature
  * @property {(machine: string, since: number) => Promise<string|null>} [startPageOf]  the studios feature: a window first listed after `since` that sits on the Start Page
+ * @property {(machine: string, pid: number) => Promise<string|null>} [startPageWindowOf]  the studios feature: that Studio process's window when it sits on its Start Page
  * @property {(machine: string) => string|null} [mcpProblem]  the MCP-setting watch's sentence while Studio's MCP server is off there
  * @property {(record: import('./launcher.js').LaunchRecord) => void} [onLaunchSettled]  every launch that settled (copies-not-connecting alert, MCP-setting check)
  * @property {(fullId: string) => string|null} [windowName]  the studios feature's place name for a window (the window buttons' answers)
@@ -120,6 +121,7 @@ export function createFeature(ctx) {
       if (opened) userActions.reopened(opened.machine, opened.place);
     },
     startPageOf: (machine, since) => deps.startPageOf?.(machine, since) ?? Promise.resolve(null),
+    startPageWindowOf: (machine, pid) => deps.startPageWindowOf?.(machine, pid) ?? Promise.resolve(null),
     onSettled: (record) => { copyStreaks.settled(record); userActions.launchEnded(record); deps.onLaunchSettled?.(record); },
     exampleMachine,
     processOf: deps.processOf ?? null,
