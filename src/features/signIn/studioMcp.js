@@ -145,7 +145,7 @@ export class StudioMcpWatch {
     this.turnedOn = new Map();
     /** @type {Map<string, string>} userId → name */
     this.names = new Map();
-    /** @type {Record<string, {userId: string, account: string|null, previous?: string|null, changedAt?: number}>} */
+    /** @type {Record<string, {userId: string, account: string|null, changedAt?: number}>} */
     this.saved = {};
     /** How often its rounds come (logReader.js). */
     this.everyMs = SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS;
@@ -219,7 +219,7 @@ export class StudioMcpWatch {
       if (before && SIGN_IN_ACCOUNT_CHANGED) {
         this.activity.event({ type: 'sign-in', machine, userId, previousUserId: before, message: fill(SIGN_IN_ACCOUNT_CHANGED_TEXT, { machine: label, account, previous: was }) });
       }
-      this.saved[machine] = { userId, account, ...(was ? { previous: was, changedAt: this.now() } : {}) };
+      this.saved[machine] = { userId, account, ...(was ? { changedAt: this.now() } : {}) };
       this.#save();
     }
 
@@ -361,9 +361,9 @@ export class StudioMcpWatch {
     const s = this.states.get(machine);
     if (!s || s.live === false || !s.userId) return null;
     const on = s.enabled === true || this.#working(machine);
-    // SIGN_IN_ACCOUNT_CHANGED: the account it ran as before and when that changed, for Devices (information only).
+    // SIGN_IN_ACCOUNT_CHANGED: when it changed from another account, for Devices (information only; the account before is in Activity).
     const saved = this.saved[machine];
-    const changed = saved?.userId === s.userId && saved.previous && saved.changedAt ? { previous: saved.previous, changedAt: new Date(saved.changedAt).toISOString() } : {};
+    const changed = saved?.userId === s.userId && saved.changedAt ? { changedAt: new Date(saved.changedAt).toISOString() } : {};
     return { userId: s.userId, account: s.account, ...changed, mcpServer: on ? 'on' : s.enabled === false ? 'off' : 'unknown', checkedAt: new Date(s.checkedAt).toISOString(), ...(s.why ? { why: s.why } : {}), ...(s.error ? { error: s.error } : {}) };
   }
 

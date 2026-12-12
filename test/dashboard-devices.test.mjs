@@ -1312,3 +1312,9 @@ test('a project synced into a window on a machine that is offline (the user 2026
   assert.equal(D.holderDownLine({ target_studio_id: 'igloo:pc', machine: 'igloo', name: 'Hollow Game' }, labelOf), null, 'a reachable holder is its ticked row');
   assert.equal(D.holderDownLine(null, labelOf), null);
 });
+
+test('a machine\'s Studio account reads "<account> since <time>", never the account before it (the user 2026-12-12: "remove was not needed"; Activity keeps it)', () => {
+  const js = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf8');
+  assert.match(js, /`\$\{acct\.account\} since \$\{localTime\(acct\.changedAt\)\}`/);
+  assert.doesNotMatch(js, /acct\.previous|· was /);
+});

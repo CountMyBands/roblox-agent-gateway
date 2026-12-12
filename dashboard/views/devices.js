@@ -1748,7 +1748,7 @@ export async function mount(ctx) {
       const machineMeta = [
         c.hub ? { kind: 'hub', text: 'Hub' } : linkText(m.reach) ? { kind: 'reach', text: linkText(m.reach), label: 'Reached by' } : null,
         // SIGN_IN_ACCOUNT_CHANGED: since when, and the account before (information only).
-        acct?.account ? { kind: 'account', text: acct.previous && acct.changedAt ? `${acct.account} since ${localTime(acct.changedAt)} · was ${acct.previous}` : String(acct.account), label: 'Studio account' } : null,
+        acct?.account ? { kind: 'account', text: acct.changedAt ? `${acct.account} since ${localTime(acct.changedAt)}` : String(acct.account), label: 'Studio account' } : null,
         m.assetWarning ? { kind: 'game', text: `Assets aren’t loading for ${m.assetWarning.game}`, label: 'Assets' } : null,
         routeFailLine(m.reach) ? { kind: 'reach', text: /** @type {string} */ (routeFailLine(m.reach)), label: 'Route' } : null,
         m.signIn === 'notSignedIn' ? { ic: 'signedOut', text: 'Not signed in' } : null,
