@@ -18,7 +18,7 @@ export const PAGES = {
   general: { title: 'General', icon: 'sliders', sections: [{ title: 'Gateway', rows: ['@hub', '@setup'] }] },
   agents: {
     title: 'Agents', group: 'Rules', icon: 'chat', sections: [
-      { title: 'Release checks', rows: ['playtests.scripted.maxCopiesPerRun', 'playtests.scripted.maxClients', 'playtests.scripted.collectWaitSeconds', 'playtests.scripted.reportDir'] },
+      { title: 'Release checks', rows: ['playtests.scripted.maxCopiesPerRun', 'playtests.scripted.maxClients', 'playtests.scripted.collectWaitSeconds', 'playtests.scripted.answerChars', 'playtests.scripted.reportDir'] },
       { title: 'Model files', rows: ['transfer.insert.allowedFolders'] },
       { title: 'Saved images', rows: ['capture.saveImage.allowedFolders'] },
     ],
@@ -51,7 +51,7 @@ export const PAGES = {
       // Which machine fills first (the user 2026-12-07: "like i can pick where playtests go?"): orderRows.
       { title: 'Playtests', rows: ['playtests.order', 'testCopies.saveSyncHolder', 'testCopies.hubSaveTimeoutSeconds', 'testCopies.idleCloseMinutes'] },
       { title: 'Tools', rows: ['@tools'] },
-      { title: 'Studio timings', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs', 'studio.launch.relaunchCooldownMinutes'] },
+      { title: 'Studio timings', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'playtests.transitionWaitSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs', 'studio.launch.relaunchCooldownMinutes'] },
       { title: 'Studio windows', rows: ['studio.launch.closeStartPage'] },
       { title: 'Studio updates', rows: ['machines.staleLinkRestart'] },
       { title: 'Notifications', rows: ['app.notify.approval', 'app.notify.signIn', 'app.notify.updating'] },
@@ -137,7 +137,7 @@ export const MACHINE_SECTIONS = [
   { title: 'Playtests', rows: ['playtests.allowed', 'testCopies.maxPerMachine', 'testCopies.idleCloseMinutes', 'capture.focusGuard'] },
   { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync', 'rojo.picker.folders'] },
   { title: 'Tools', rows: ['@tools'] },
-  { title: 'Studio timings', note: 'Grey = same as All machines', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs', 'studio.launch.relaunchCooldownMinutes'] },
+  { title: 'Studio timings', note: 'Grey = same as All machines', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'playtests.transitionWaitSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs', 'studio.launch.relaunchCooldownMinutes'] },
   { title: 'Studio updates', note: 'Grey = same as All machines', rows: ['machines.staleLinkRestart'] },
   { title: 'Notifications', note: 'Grey = same as All machines', rows: ['app.notify.approval', 'app.notify.signIn', 'app.notify.updating'] },
   { title: 'App', note: 'Grey = same as All machines', rows: ['app.window.quitWhenClosed', 'devices.updates.autoInstall'] },
@@ -177,6 +177,7 @@ const LINE = {
   'playtests.scripted.maxClients': 'Most players in a multiplayer test. Each one uses a copy slot.',
   'playtests.scripted.reportDir': 'Where release-check reports go.',
   'playtests.scripted.collectWaitSeconds': 'How long an agent waits for a run in one call. Messages to it wait that long.',
+  'playtests.scripted.answerChars': 'Longest test answer an agent reads at once. Failures come first.',
   'machines.staleLinkRestart': 'Once nothing runs there. Off: someone restarts it.',
   'app.notify.approval': 'An upload is waiting for you.',
   'app.notify.signIn': 'Studio on a machine signed out.',
@@ -195,6 +196,7 @@ const LINE = {
   'screening.effort': 'Higher is slower and more thorough.',
   'studio.launch.gapMs': 'Two starting together can sign Roblox out.',
   'playtests.warmupSeconds': 'Lets a new window finish loading before Play.',
+  'playtests.transitionWaitSeconds': 'Agent calls wait this long while Play starts or stops. 0 sends at once.',
   'health.callTimeoutMs': 'How long one call to Studio may take.',
   'health.probeTimeoutMs': 'A slow answer to a short check means Studio is stuck.',
   'devices.allowLan': 'Fastest at home. Off keeps devices on your tailnet.',

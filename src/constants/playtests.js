@@ -72,6 +72,15 @@ export const PLAYTESTS_TRANSITION_TOOLS = Object.freeze(['start_stop_play']);
 export const PLAYTESTS_TRANSITION_SPARES_BACKEND = true;
 
 /**
+ * Agent calls that wait while start_stop_play is starting or stopping Play in the same Studio.
+ *
+ * Why: Sent mid-transition they fail on a missing datamodel or time out, and the agent then retries or re-sends Play. Held until Play is ready (or Edit is back), they run once and answer. playtests.transitionWaitSeconds sets how long they wait (0 off).
+ * Applies to: execute_luau, search_game_tree, script_read
+ * Learned from: 10x plan F3 (2026-12-11)
+ */
+export const PLAYTESTS_TRANSITION_BARRIER_TOOLS = Object.freeze(['execute_luau', 'search_game_tree', 'script_read']);
+
+/**
  * Studio text meaning "Play is starting".
  *
  * Why: Studio answers an accepted start with this error text; it means Play is starting, not a failure.

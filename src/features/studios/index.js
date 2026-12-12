@@ -32,11 +32,11 @@ import {
   HEALTH_PLACES_SKIP_BUSY_STUDIOS, HEALTH_PROCESS_LIST_CACHE_MS, HEALTH_PROCESS_LIST_RETRY_MS, HEALTH_QUARANTINE_UNTIL_TEXT, HEALTH_UNRESPONSIVE_LISTED_TEXT,
   HEALTH_UNRESPONSIVE_NOT_LISTED_TEXT, HEALTH_UNRESPONSIVE_RECHECKING_TEXT, HEALTH_UNRESPONSIVE_UNTIL_TEXT,
 } from '../../constants/health.js';
-import { PLAYTESTS_TRANSITION_TOOLS, PLAYTESTS_WARMUP_STARTUP_GRACE_MS } from '../../constants/playtests.js';
+import { PLAYTESTS_TRANSITION_BARRIER_TOOLS, PLAYTESTS_TRANSITION_TOOLS, PLAYTESTS_WARMUP_STARTUP_GRACE_MS } from '../../constants/playtests.js';
 import { TOOLS_LIST_STUDIOS_REPLACE_SCHEMA_TEXT } from '../../constants/tools.js';
 import { STUDIO_LAUNCH_START_PAGE_SETTLE_MS } from '../../constants/launches.js';
 import {
-  AGENT_TEXT_INSTRUCTIONS_NO_MACHINES, AGENT_TEXT_NOTES_AUTO_PICK_OFF, AGENT_TEXT_NOTES_TARGET_GONE, AGENT_TEXT_NOTES_TARGET_REPLACED, AGENT_TEXT_NOTES_START_PAGE, AGENT_TEXT_NOTES_TEST_COPY, AGENT_TEXT_NOTES_USER_STUDIO, AGENT_TEXT_NOTES_UNRESPONSIVE_STATE,
+  AGENT_TEXT_INSTRUCTIONS_NO_MACHINES, AGENT_TEXT_NOTES_AUTO_PICK_OFF, AGENT_TEXT_NOTES_BUSY_CALL, AGENT_TEXT_NOTES_BUSY_STATE, AGENT_TEXT_NOTES_BUSY_TRANSITIONING, AGENT_TEXT_NOTES_TARGET_GONE, AGENT_TEXT_NOTES_TARGET_REPLACED, AGENT_TEXT_NOTES_START_PAGE, AGENT_TEXT_NOTES_TEST_COPY, AGENT_TEXT_NOTES_USER_STUDIO, AGENT_TEXT_NOTES_UNRESPONSIVE_STATE,
   AGENT_TEXT_NOTES_UNRESPONSIVE_STUDIO,
 } from '../../constants/agentText.js';
 
@@ -312,10 +312,65 @@ export function createFeature(ctx) {
 
   /**
    * What a timed-out call answers instead of the router's own text, or null:
-   * get_studio_state answers with the Studio's known state, as in v2.
-   * @param {string} fullId @param {string} tool @returns {ToolResult|null}
+   * get_studio_state answers with the Studio's known state, as in v2. A Studio
+   * starting or stopping Play, or running another call, is in that state, not
+   * broken: said as a state, not an error (10x plan F3).
+   * @param {string} fullId @param {string} tool @param {number} [timeoutMs] @returns {ToolResult|null}
    */
-  const timeoutAnswer = (fullId, tool) => (tool === STATE_TOOL ? textResult(unresponsiveText(fullId), true) : null);
+  const timeoutAnswer = (fullId, tool, timeoutMs) => {
+    if (tool !== STATE_TOOL) return null;
+    const state = transitions.has(fullId) ? 'transitioning' : busy(fullId) ? 'busy' : null;
+    if (!state) return textResult(unresponsiveText(fullId), true);
+    const text = fill(AGENT_TEXT_NOTES_BUSY_STATE, {
+      target: fullId, state, mode: playModeOf(fullId) ?? 'Unknown', seconds: timeoutMs ? Math.round(timeoutMs / 1000) : '?',
+      why: state === 'transitioning' ? AGENT_TEXT_NOTES_BUSY_TRANSITIONING : AGENT_TEXT_NOTES_BUSY_CALL,
+    });
+    return { content: [{ type: 'text', text }], structuredContent: { state, target: fullId }, isError: false };
+  };
+
+  /** fullId → settles when the start or stop of Play running there is done (start_stop_play). @type {Map<string, Promise<void>>} */
+  const transitions = new Map();
+
+  /**
+   * Runs a start or stop of Play (its send and its wait for READY): the Studio is busy meanwhile, and agent calls in
+   * PLAYTESTS_TRANSITION_BARRIER_TOOLS wait for it (transitionBarrier).
+   * @template T @param {string} fullId @param {() => Promise<T>} fn @returns {Promise<T>}
+   */
+  async function transitionWhile(fullId, fn) {
+    const run = busyWhile(fullId, fn);
+    const settled = run.then(() => {}, () => {});
+    transitions.set(fullId, settled);
+    try { return await run; } finally { if (transitions.get(fullId) === settled) transitions.delete(fullId); }
+  }
+
+  /**
+   * playtests.transitionWaitSeconds: an agent's call in PLAYTESTS_TRANSITION_BARRIER_TOOLS to a Studio starting or
+   * stopping Play waits for that to end, up to the rule's seconds, then is sent. Returns the hold's Decision, or null.
+   * @param {string} fullId @param {string} tool
+   */
+  async function transitionBarrier(fullId, tool) {
+    const pending = transitions.get(fullId);
+    if (!pending || !PLAYTESTS_TRANSITION_BARRIER_TOOLS.includes(tool)) return null;
+    const machine = machineOf(fullId) ?? undefined;
+    const seconds = Number(rules.get('playtests.transitionWaitSeconds', { machine }));
+    if (!(seconds > 0)) return null;
+    const started = clock.now();
+    /** @type {*} */
+    let timer = null;
+    const ended = await Promise.race([
+      pending.then(() => true),
+      new Promise((resolve) => { timer = clock.setTimer(() => resolve(false), seconds * 1000); }),
+    ]);
+    clock.clearTimer(timer);
+    const waited = Math.round((clock.now() - started) / 1000);
+    return activity.decide({
+      rule: 'playtests.transitionWaitSeconds', action: 'hold', machine, studio: fullId,
+      summary: ended
+        ? `Held '${tool}' on ${fullId} for ${waited} s until Play finished starting or stopping`
+        : `Sent '${tool}' to ${fullId} after ${seconds} s: Play was still starting or stopping`,
+      detail: { tool, seconds: waited, ended },
+    });
+  }
 
   /**
    * Every Studio-bound call goes through here: a quarantined Studio is not
@@ -1073,7 +1128,7 @@ export function createFeature(ctx) {
 
   const studios = {
     parse, withStudioId, machineOf, isListed, status, busy, inUse, studioState, studioClosed, list, snapshot, targetGone, noteListed, forget, closed, startPageWindow, processOf, refreshInBackground, refreshListsInBackground, refreshPlayModesInBackground, playModeOf, refreshMachine,
-    ownerOf, guardCall, blockedResult, timeoutAnswer, markedText, unresponsiveText, callStudio, rawCall, busyWhile, windowOpenedAt,
+    ownerOf, guardCall, blockedResult, timeoutAnswer, transitionWhile, transitionBarrier, markedText, unresponsiveText, callStudio, rawCall, busyWhile, windowOpenedAt,
     /** @param {string} fullId */
     machine: (fullId) => { const m = machineOf(fullId); return m ? backendOf(m) ?? null : null; },
     windowsListed,

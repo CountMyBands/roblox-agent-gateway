@@ -457,6 +457,30 @@ export const AGENT_TEXT_REFUSALS_TRANSITION_TIMED_OUT = "'{tool}' did not respon
 // --------------------------------------------------------------- notes
 
 /**
+ * State of a Studio that did not answer get_studio_state while Play is starting or stopping there, or another call runs.
+ *
+ * Why: A Studio busy with a transition or a long call is not broken; get_studio_state says so as a state (not an error), so agents wait instead of retrying or switching Studios. {state} is transitioning or busy.
+ * Applies to: get_studio_state
+ * Learned from: 10x plan F3 (2026-12-11)
+ */
+export const AGENT_TEXT_NOTES_BUSY_STATE = `- Current Studio Mode: {mode}
+- Available DataModels: unknown while it is {state}
+- State: {state}
+Studio {target} did not answer get_studio_state within {seconds} s because {why}. Ask again once that ends; start_stop_play answers when Play is ready.`;
+
+/**
+ * Why a busy Studio did not answer: Play is starting or stopping there.
+ * Applies to: get_studio_state
+ */
+export const AGENT_TEXT_NOTES_BUSY_TRANSITIONING = 'Play is starting or stopping there';
+
+/**
+ * Why a busy Studio did not answer: another call to it is still running.
+ * Applies to: get_studio_state
+ */
+export const AGENT_TEXT_NOTES_BUSY_CALL = 'another call to it is still running';
+
+/**
  * State of a Studio that is not answering.
  *
  * Why: get_studio_state answers at once from what the gateway knows instead of timing out.

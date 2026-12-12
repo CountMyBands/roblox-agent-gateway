@@ -451,3 +451,68 @@ test('HEALTH_LIST_FROM_MAP: a failed call on a window that left the list names i
   const call = s.activity.list().filter((e) => e.kind === 'event' && e.type === 'call').at(-1);
   assert.equal(call?.fault, 'yours');
 });
+
+test('playtests.transitionWaitSeconds: execute_luau, search_game_tree and script_read wait while Play starts or stops in that Studio; 0 sends at once', async () => {
+  const pc = fakeBackend('pc', [{ id: 'a', name: 'Hollow Game' }]);
+  const s = setup([pc], { values: { global: { 'playtests.transitionWaitSeconds': 2 } } });
+  s.router.use({ hooks: { transitionBarrier: s.studios.transitionBarrier } });
+  await s.list();
+  const sent = (code) => pc.calls.some((c) => c.tool === 'execute_luau' && c.args.code === code);
+  const tick = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+  /** @type {() => void} */
+  let release = () => {};
+  const transition = s.studios.transitionWhile('pc:a', () => new Promise((r) => { release = () => r(undefined); }));
+  const held = s.router.call('execute_luau', { target_studio_id: 'pc:a', code: 'held', intent: 'Read a value after Play starts' });
+  const state = s.router.call('get_studio_state', { target_studio_id: 'pc:a', intent: 'Check the mode while Play starts' });
+  await tick();
+  assert.equal(sent('held'), false, 'held while Play starts');
+  assert.equal((await state).isError, false, 'get_studio_state is not held');
+  release();
+  await transition;
+  assert.equal((await held).isError, false);
+  assert.ok(sent('held'));
+  assert.match(s.decisions('playtests.transitionWaitSeconds').at(-1)?.summary ?? '', /Held 'execute_luau' on pc:a for 0 s until Play finished starting or stopping/);
+
+  // A transition longer than the rule: sent after it, and the Decision says so.
+  const long = s.studios.transitionWhile('pc:a', () => new Promise((r) => { release = () => r(undefined); }));
+  const late = s.router.call('execute_luau', { target_studio_id: 'pc:a', code: 'late', intent: 'Read a value after Play starts' });
+  await tick();
+  assert.equal(sent('late'), false);
+  await s.clock.advance(2000);
+  await late;
+  assert.ok(sent('late'));
+  assert.match(s.decisions('playtests.transitionWaitSeconds').at(-1)?.summary ?? '', /Sent 'execute_luau' to pc:a after 2 s: Play was still starting or stopping/);
+  // Off: sent at once.
+  s.rules.useValues({ global: { 'playtests.transitionWaitSeconds': 0 }, machines: {} });
+  await s.router.call('execute_luau', { target_studio_id: 'pc:a', code: 'off', intent: 'Read a value now' });
+  assert.ok(sent('off'));
+  release();
+  await long;
+});
+
+test('get_studio_state that times out while Play starts or stops, or another call runs, answers that state (not an error); otherwise the unresponsive state', async () => {
+  const pc = fakeBackend('pc', [{ id: 'a', name: 'Hollow Game' }]);
+  const s = setup([pc]);
+  s.router.use({ hooks: { guardCall: s.studios.guardCall, timeoutAnswer: s.studios.timeoutAnswer } });
+  await s.list();
+  pc.studios[0].stuck = true;
+  /** @type {() => void} */
+  let release = () => {};
+  const transition = s.studios.transitionWhile('pc:a', () => new Promise((r) => { release = () => r(undefined); }));
+  const during = await s.router.call('get_studio_state', { target_studio_id: 'pc:a', intent: 'Check the mode while Play starts' });
+  assert.equal(during.isError, false);
+  assert.equal(during.structuredContent?.state, 'transitioning');
+  assert.match(textOf(during), /- State: transitioning\nStudio pc:a did not answer get_studio_state within \d+ s because Play is starting or stopping there/);
+  const call = s.activity.list().filter((e) => e.kind === 'event' && e.type === 'call').at(-1);
+  assert.equal(call?.fault, 'none');
+  release();
+  await transition;
+  const busy = s.studios.busyWhile('pc:a', () => new Promise((r) => { release = () => r(undefined); }));
+  const whileBusy = s.studios.timeoutAnswer('pc:a', 'get_studio_state', 15000);
+  assert.equal(whileBusy?.isError, false);
+  assert.match(textOf(whileBusy), /within 15 s because another call to it is still running/);
+  release();
+  await busy;
+  assert.equal(s.studios.timeoutAnswer('pc:a', 'get_studio_state', 15000)?.isError, true);
+  assert.equal(s.studios.timeoutAnswer('pc:a', 'execute_luau', 15000), null);
+});

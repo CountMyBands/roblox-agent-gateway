@@ -85,6 +85,7 @@ Lookups below ask no Studio unless marked *(asks)*.
 | `agentPlay(machine)`, `autoPick(machine)` | per machine: the start_stop_play switch, and "Playtests here" (`router.playtestsHere`, which playtests.autoPick merged into) |
 | `callStudio(fullId, tool, args, ms)` *(asks)* | the gateway's own guarded call, never throws: `{text}` or `{error}` |
 | `rawCall`, `busyWhile` | unguarded call / mark busy around work (Play readiness polls) |
+| `transitionWhile(fullId, fn)`, `transitionBarrier(fullId, tool)` | start_stop_play runs its send and its wait for READY in `transitionWhile`; the router awaits `transitionBarrier` before an agent's `execute_luau`, `search_game_tree` or `script_read` there (`PLAYTESTS_TRANSITION_BARRIER_TOOLS`), up to `playtests.transitionWaitSeconds` (0 off). A get_studio_state that times out meanwhile, or while another call runs, answers `State: transitioning` or `busy` (not an error) |
 | `onGone(fn)` | `fn(fullId)` when a Studio leaves its machine's list; returns unsubscribe |
 
 `playtests.playtests` gives: `summary()` (queues per Studio), `holderOf(fullId)`, `playRefusal(fullId)`, `playtestCandidates()`, `decorateResult()`, `rulesChanged()`, `drain()`.

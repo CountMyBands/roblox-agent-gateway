@@ -183,12 +183,20 @@ export function createPlay({ rules, activity, studios, queue, clock, sleep, hook
     try {
       // A video_capture running when Play stops would be lost: stop it first.
       if (!isStart && PLAYTESTS_STOP_PLAY_STOPS_RECORDING_FIRST && hooks.beforePlayStop) await hooks.beforePlayStop(fullId).catch(() => {});
-      let result = await forward('start_stop_play', args);
-      // Studio answers an accepted start with "Start play hasn't finished yet": initiation, not failure.
-      const asyncStart = Boolean(result.isError) && ASYNC_START.test(textOf(result));
-      accepted = !result.isError || asyncStart;
+      // playtests.transitionWaitSeconds: from the send to READY, agent calls to this Studio wait (studios.transitionBarrier).
+      /** @type {<T>(fn: () => Promise<T>) => Promise<T>} */
+      const during = (fn) => (studios.transitionWhile ? studios.transitionWhile(fullId, fn) : fn());
+      const sent = await during(async () => {
+        const answer = await forward('start_stop_play', args);
+        // Studio answers an accepted start with "Start play hasn't finished yet": initiation, not failure.
+        const started = Boolean(answer.isError) && ASYNC_START.test(textOf(answer));
+        accepted = !answer.isError || started;
+        return { answer, started, readiness: accepted ? await waitForTransition(fullId, isStart) : null };
+      });
+      let result = sent.answer;
+      const asyncStart = sent.started;
       if (accepted) {
-        const readiness = await waitForTransition(fullId, isStart);
+        const readiness = sent.readiness;
         if (readiness && asyncStart && /READY/.test(readiness)) result = textResult(fill(PLAYTESTS_ASYNC_START_ACCEPTED_TEXT, { readiness }));
         else if (readiness) append(result, readiness);
         if (held) append(result, held.forAgent());

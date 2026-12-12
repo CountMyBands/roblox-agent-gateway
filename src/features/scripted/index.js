@@ -2086,13 +2086,19 @@ export function createFeature(ctx) {
    * Writes a run's whole answer (done before the run answers, so the file it names is there), then removes in the
    * background those of runs no longer recent; never throws. @param {string} id @param {Record<string, *>} value
    */
+  /** run id → its whole answer's write still in progress; an answer naming full_answer waits for it. @type {Map<string, Promise<void>>} */
+  const answerWrites = new Map();
+  /** @param {string} id */
+  const answerWritten = (id) => answerWrites.get(id) ?? Promise.resolve();
   const writeFullAnswer = async (id, value) => {
     const file = fullAnswerPath(id);
     const dir = answersDir;
     if (!file || !dir) return;
     try {
       await fs.promises.mkdir(dir, { recursive: true });
-      await fs.promises.writeFile(file, `${JSON.stringify(value, null, 1)}\n`, 'utf8');
+      // Written beside it, then renamed: whoever reads full_answer finds the whole file or none.
+      await fs.promises.writeFile(`${file}.part`, `${JSON.stringify(value, null, 1)}\n`, 'utf8');
+      await fs.promises.rename(`${file}.part`, file);
     } catch (e) {
       activity.event({ type: 'run-playtest', message: `could not save ${id}'s whole answer in ${PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR}: ${errorText(e)}` });
       return;
@@ -2249,6 +2255,7 @@ export function createFeature(ctx) {
       try { await waitAtMost(entry.done, waitSeconds * SECOND, callCtx.signal); } finally { waitingNow = false; if (timer) clearInterval(timer); if (sink) entry.sinks.delete(sink); }
     }
     if (run.state === 'running') return { value: stateAnswer(run), isError: false };
+    await answerWritten(run.id);
     // D1: a run whose tests failed is an answer, not an error; only an untested one is.
     return finishedAnswer(run, wholeAnswer(run));
   }
@@ -2386,6 +2393,7 @@ export function createFeature(ctx) {
         if (!background) { const out = await going.done; return { ...out, value: { ...out.value, resent: true } }; }
         return { value: { ...stateAnswer(same), resent: true }, isError: false };
       }
+      await answerWritten(same.id);
       const out = finishedAnswer(same, wholeAnswer(same));
       return { ...out, value: { ...out.value, resent: true } };
     }
@@ -2506,6 +2514,8 @@ export function createFeature(ctx) {
       Object.assign(value, { verdict: judged.verdict, ...(judged.reason ? { reason: judged.reason } : {}), ...(judged.fault !== 'none' ? { fault: judged.fault } : {}) });
       answers.set(record.id, value);
       const written = writeFullAnswer(record.id, value);
+      answerWrites.set(record.id, written);
+      void written.finally(() => { if (answerWrites.get(record.id) === written) answerWrites.delete(record.id); });
       record.games = results.map(gameOf);
       record.finishedAt = new Date(now()).toISOString();
       record.seconds = round((now() - startedAt) / SECOND);

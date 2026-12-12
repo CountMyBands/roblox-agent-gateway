@@ -92,7 +92,8 @@ import {
  * @typedef {{fullId: string, machine: string}} StudioRef
  * @typedef {object} RouterHooks  what features add to every Studio-bound call (all optional)
  * @property {(target: StudioRef, tool: string, timeoutMs: number, send: () => Promise<*>) => Promise<*>} [guardCall]  the studios feature's per-Studio breaker
- * @property {(fullId: string, tool: string) => ToolResult|null} [timeoutAnswer]  what a timed-out call answers instead
+ * @property {(fullId: string, tool: string, timeoutMs?: number) => ToolResult|null} [timeoutAnswer]  what a timed-out call answers instead
+ * @property {(fullId: string, tool: string) => Promise<unknown>} [transitionBarrier]  waits while Play starts or stops in that Studio (playtests.transitionWaitSeconds)
  * @property {(fullId: string) => string} [markedText]  the {marked} part of a timeout answer
  * @property {(o: {fullId: string, args: Record<string, *>, result: ToolResult}) => Promise<ToolResult>} [decorateResult]  playtest hints
  * @property {(machine: string, studios: {id: string, name: string|null}[]) => void} [noteListed]  every Studio list, to the studios feature
@@ -786,6 +787,8 @@ export class Router {
     const limit = this.timeoutFor(name, machine, own);
     const send = () => this.#send(backend, name, args, limit.ms, fullId);
     try {
+      // playtests.transitionWaitSeconds: a call sent while Play starts or stops in this Studio waits for READY first.
+      if (this.hooks.transitionBarrier) await this.hooks.transitionBarrier(fullId, name).catch(() => null);
       // The studios feature's breaker: a quarantined Studio is answered without a send.
       const guard = this.hooks.guardCall;
       let result = /** @type {ToolResult} */ (guard ? await guard({ fullId, machine }, name, limit.ms, send) : await send());
@@ -837,7 +840,7 @@ export class Router {
         detail: { tool: name, target: fullId, seconds: Math.round(limit.ms / 1000), minutes: Math.round(limit.ms / 1000 / 60), marked: this.hooks.markedText?.(fullId) ?? '', timeoutMs: limit.ms, timeoutRule: limit.rule, resent },
       });
       // get_studio_state answers with what the gateway knows about the Studio (the Decision above still records the skip).
-      const instead = this.hooks.timeoutAnswer?.(fullId, name);
+      const instead = this.hooks.timeoutAnswer?.(fullId, name, limit.ms);
       return instead ? markFault(instead, instead.isError ? 'roblox' : 'none') : markFault(textResult(d.forAgent(), true), 'roblox');
     }
   }

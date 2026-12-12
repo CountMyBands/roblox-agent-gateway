@@ -122,7 +122,7 @@ export function createFeature(ctx) {
       return /** @type {ToolResult} */ (await studios.guardCall(t, name, limit.ms, () => backend.call(name, studios.withStudioId(backend, name, rest, t.studioId), limit.ms)));
     } catch (e) {
       if (e instanceof NotConnected || !isTimeout(e)) return textResult(fill(AGENT_TEXT_REFUSALS_CALL_FAILED, { target: fullId, machine, label: backend.label, tool: name, error: errorText(e) }), true);
-      const instead = studios.timeoutAnswer(fullId, name);
+      const instead = studios.timeoutAnswer(fullId, name, limit.ms);
       if (instead) return instead;
       const transition = PLAYTESTS_TRANSITION_TOOLS.includes(name);
       const d = activity.decide({

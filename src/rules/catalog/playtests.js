@@ -78,6 +78,13 @@ export default [
     appliesTo: ['run_playtest'], v2: 'lib/scripted-playtests.js:34 (scriptedPlaytests.reportDir)',
   }),
   defineRule({
+    id: 'playtests.transitionWaitSeconds', title: 'Wait for Play to start or stop', group,
+    type: t.duration('s', { min: 0, max: 100 }), default: 30, scopes: ['global', 'machine'], level: 'advanced',
+    why: 'While start_stop_play is starting or stopping Play in a Studio, an agent’s execute_luau, search_game_tree or script_read there waits up to this long for Play to be ready (or Edit to be back), then runs (0 off: sent at once). Sent mid-transition they fail on a missing datamodel or time out.',
+    learnedFrom: { date: '2026-12-11', ref: '10x plan F3: calls sent while Play started failed or timed out and were retried' },
+    appliesTo: ['execute_luau', 'search_game_tree', 'script_read'], v2: 'new in v3',
+  }),
+  defineRule({
     id: 'playtests.scripted.answerChars', title: 'Length of a test run’s answer', group,
     type: t.number({ min: 500, max: 60000 }), default: 3000, level: 'advanced',
     why: "A finished run_playtest answers its verdict and counts, then its failing case lines first, console errors next and passing lines only with verbose, up to about this many characters; playtest_result {run, from} pages the rest and full_answer names the whole answer's file on the hub. Longer answers cost the agent more context on every read; agents cut long ones off and asked again.",
