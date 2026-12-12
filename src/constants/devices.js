@@ -82,6 +82,33 @@ export const DEVICES_ROUTE_ORDER = Object.freeze(['lan', 'tailscale', 'manual'])
 export const DEVICES_ROUTE_FOUND = Object.freeze(['lan', 'tailscale']);
 
 /**
+ * A machine's route list (welcome and routes messages) names every entry of its devices.routes, and a LAN or Tailscale
+ * entry the hub can't find right now (the tailnet not published yet, the LAN listener moving) comes without an address
+ * ({kind, url: null}, routesComplete: true): the app keeps the address it had for it (routes.js mergeRoutes), never
+ * drops it. Only an entry taken off the list makes an app forget a route.
+ *
+ * Why: 2026-12-12 21:24Z the hub welcomed every app ~1 s before `tailscale serve` returned, so each was told the LAN
+ * was its only route and kept that; DE, off the home network, then could not reach the hub after its next start
+ * until it was paired again.
+ * Learned from: 2026-12-12 21:32Z, DE offline after its 3.0.214 update
+ * Applies to: Devices
+ */
+export const DEVICES_ROUTES_HOLD_UNFOUND = true;
+
+/**
+ * The link says why it closed, from both sides: an app closing it on purpose sends a bye with its reason (quitting,
+ * restarting, installing an update) and closes with a reason when it moves routes; its next hello tells the hub why
+ * its last link ended from its side (the hub went silent, the hub closed it, a cut); the hub's disconnect line gives
+ * that reason, or what the connection did (a cut with no goodbye, a close code), never only "connection closed".
+ *
+ * Why: GUALA's link dropped every 61 s with only "connection closed" in the hub's log; the cause (its self-updater
+ * quitting the app a minute after each start) could only be worked out from timings.
+ * Learned from: 2026-12-12 21:24-21:50Z, GUALA
+ * Applies to: Devices, Activity
+ */
+export const DEVICES_LINK_SAYS_WHY_CLOSED = true;
+
+/**
  * A hand-added route's own name in a route list (devices.routes), e.g. "Office VPN": one short line.
  *
  * Why: Settings shows it in place of the address; a line break or a long name would break the row.
@@ -877,6 +904,19 @@ export const DEVICES_UPDATES_PACKAGED_ONLY = true;
  * Was the fixed rule devices.updates.macRollback.
  */
 export const DEVICES_UPDATES_MAC_ROLLBACK = true;
+
+/**
+ * An update is not installed where the app can't be replaced: a Mac app macOS runs from a read-only copy (App
+ * Translocation: opened where it was unzipped, still quarantined), or a folder this user can't write. The app says so
+ * once (its log and the hub's Activity, app-error), and a swap that failed since the last start is told once too.
+ *
+ * Why: GUALA ran the app from where its zip was unzipped; a minute after each start (DEVICES_UPDATES_FIRST_CHECK_MS)
+ * the updater quit the app to install, the swap failed, the old app opened again, and its link to the hub dropped
+ * every 61 s, with nothing about it on the hub.
+ * Learned from: 2026-12-12 21:24-21:50Z, GUALA
+ * Applies to: Updates, Devices
+ */
+export const DEVICES_UPDATES_SKIP_UNREPLACEABLE = true;
 
 /**
  * Roll back a failed Windows update.

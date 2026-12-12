@@ -86,6 +86,11 @@ async function designatedRequirement(run, bundle) {
  */
 export async function signatureStatus({ dataDir, run, bundle = bundleOf(), v2Dir = defaultV2Folder() }) {
   if (!bundle) return { stable: false, bundle: null, requirement: null, detail: 'not running from an app bundle' };
+  // Opened where it was unzipped, macOS runs a read-only copy (App Translocation): signing can never write it, so
+  // "restart to fix" would never fix it (GUALA 2026-12-12). The app has to be moved first.
+  if (/\/AppTranslocation\//.test(bundle)) {
+    return { stable: false, translocated: true, bundle, requirement: null, detail: `macOS runs this app from a read-only copy (App Translocation) because it was opened where it was unzipped; move ${path.basename(bundle)} into Applications and open it from there.` };
+  }
   let identity = null;
   try { identity = fs.readFileSync(path.join(signingDir(dataDir, { v2Dir }), 'identity.sha1'), 'utf8').trim(); } catch { /* not made yet */ }
   const requirement = await designatedRequirement(run, bundle);
@@ -125,6 +130,8 @@ export async function ensureStableSignature({ app, dataDir, run, log = () => {},
   try { signScript = installSignScript(dataDir, { v2Dir }); } catch (e) { log(`could not install sign-app.sh: ${/** @type {Error} */ (e).message}`); return { stable: false, error: /** @type {Error} */ (e).message }; }
   const status = await signatureStatus({ dataDir, run, bundle, v2Dir });
   if (status.stable || !status.bundle) return status;
+  // A read-only copy can't be signed: no quit-and-sign that can only fail; the window says to move the app.
+  if (status.translocated) { log(`not signing: ${status.detail}`); return status; }
 
   const dir = signingDir(dataDir, { v2Dir });
   const attemptFile = path.join(dir, 'attempt.json');

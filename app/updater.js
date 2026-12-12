@@ -21,7 +21,7 @@ import { pipeline } from 'node:stream/promises';
 import {
   DEVICES_UPDATES_CHECK_MINUTES, DEVICES_UPDATES_DOWNLOAD_TIMEOUT_MS, DEVICES_UPDATES_FIRST_CHECK_MS, DEVICES_UPDATES_MAC_ROLLBACK,
   DEVICES_UPDATES_META_TIMEOUT_MS, DEVICES_UPDATES_PACKAGED_ONLY, DEVICES_UPDATES_SOURCE, DEVICES_UPDATES_UNPACK_TIMEOUT_MS, DEVICES_UPDATES_VERIFY_SHA256,
-  DEVICES_UPDATES_WINDOWS_ROLLBACK,
+  DEVICES_UPDATES_SKIP_UNREPLACEABLE, DEVICES_UPDATES_WINDOWS_ROLLBACK,
 } from '../src/constants/devices.js';
 import { UPDATES_DEVICES_MATCH_HUB } from '../src/constants/app.js';
 
@@ -62,6 +62,50 @@ export function installTarget(execPath = process.execPath, platform = process.pl
   }
   return path.dirname(execPath);
 }
+
+/** Errors that mean a path can't be written (not that it is missing). */
+const NOT_WRITABLE = new Set(['EACCES', 'EPERM', 'EROFS']);
+
+/**
+ * Why the installed app at target can't be replaced in place, or null. On a Mac: a bundle macOS runs from a read-only
+ * copy (App Translocation: the app was opened where it was unzipped, still quarantined), where the swap can never
+ * work, so the updater does not start one; or a folder this user can't write. Before this a Mac app run from its
+ * Downloads folder quit to install a minute after each start, its swap failed and the old app opened again
+ * (DEVICES_UPDATES_SKIP_UNREPLACEABLE).
+ * @param {string} target installTarget() @param {string} [platform] @param {(file: string, mode: number) => void} [access]
+ * @returns {string|null}
+ */
+export function cannotReplace(target, platform = process.platform, access = fs.accessSync) {
+  if (platform === 'darwin' && /\/AppTranslocation\//.test(target)) {
+    return `macOS runs this app from a read-only copy (App Translocation) because it was opened where it was unzipped; move ${path.basename(target)} into Applications and open it from there`;
+  }
+  for (const where of [path.dirname(target), target]) {
+    try { access(where, fs.constants.W_OK); } catch (e) {
+      const code = /** @type {*} */ (e)?.code;
+      if (NOT_WRITABLE.has(code)) return `this user can't write ${where} (${code}), so an update can't replace the app there; move the app somewhere this user can write, such as Applications`;
+    }
+  }
+  return null;
+}
+
+/**
+ * How the last swap went, from the swap script's log (update.log): the lines of its last run when that run failed
+ * and nobody was told yet, else null. Told once: the line REPORTED_MARK is added after it is read.
+ * @param {string} logFile @returns {string|null}
+ */
+export function failedSwap(logFile) {
+  let text = '';
+  try { text = fs.readFileSync(logFile, 'utf8'); } catch { return null; }
+  const runs = text.split(/^(?=\[[^\]]*\] waiting for pid )/m);
+  const last = runs[runs.length - 1] ?? '';
+  if (!SWAP_FAILED.test(last) || last.includes(REPORTED_MARK)) return null;
+  try { fs.appendFileSync(logFile, `${REPORTED_MARK}\n`); } catch { /* told again next start */ }
+  return last.trim().split(/\r?\n/).slice(-SWAP_LOG_LINES).join(' | ');
+}
+const REPORTED_MARK = '[told the hub]';
+// The swap scripts' own failure lines (swapScript): the Mac's, and robocopy's exit codes from 8 up.
+const SWAP_FAILED = /update failed|putting the old app back|robocopy exit code (?:[8-9]|[1-9]\d)\b/; // not-a-rule: robocopy's failure codes
+const SWAP_LOG_LINES = 6; // not-a-rule: how many of the swap log's last lines the hub is told
 
 /**
  * The unpacked new app inside staging: the .app bundle, or the folder that holds the exe.
@@ -168,6 +212,7 @@ export async function startSwap(run, script, platform = process.platform) {
  *   log?: (line: string) => void,
  *   onUpdate?: (o: {version: string}) => void,
  *   onAvailable?: (o: {version: string}) => void,
+ *   onBlocked?: (text: string) => void,
  *   autoInstall?: () => boolean|Promise<boolean>,
  *   signApp?: {script: string, dir: string}|null,
  *   fetch?: typeof fetch,
@@ -176,9 +221,10 @@ export async function startSwap(run, script, platform = process.platform) {
  *   token: the device's own token (from the pairing in the secret store); hubOrigin: the hub address in use;
  *   quit: quits the app cleanly (the swap script waits for it); onUpdate: tells the person why the app vanishes (app.notify.updating);
  *   autoInstall: whether an update installs by itself (devices.updates.autoInstall for this machine), asked at each check;
- *   onAvailable: with it off, a newer version is ready (the tray offers it; check({install: true}) installs it)
+ *   onAvailable: with it off, a newer version is ready (the tray offers it; check({install: true}) installs it);
+ *   onBlocked: an update that can't install here (cannotReplace) or a swap that failed (failedSwap), for the hub's Activity
  */
-export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, run, quit, log = () => {}, onUpdate = () => {}, onAvailable = () => {}, autoInstall = () => true, signApp = null, fetch: doFetch = fetch, execPath = process.execPath, platform = process.platform, arch = process.arch, pid = process.pid }) {
+export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, run, quit, log = () => {}, onUpdate = () => {}, onAvailable = () => {}, onBlocked = () => {}, autoInstall = () => true, signApp = null, fetch: doFetch = fetch, execPath = process.execPath, platform = process.platform, arch = process.arch, pid = process.pid }) {
   if (DEVICES_UPDATES_SOURCE !== 'hub') throw new Error(`devices update from '${DEVICES_UPDATES_SOURCE}', which this app does not know`);
   const dir = path.join(dataDir, 'updates');
   let busy = false;
@@ -186,6 +232,8 @@ export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, 
   let timers = [];
   const origin = () => (typeof hubOrigin === 'function' ? hubOrigin() : hubOrigin);
   const headers = async () => { const t = await token(); return t ? { authorization: `Bearer ${t}` } : {}; };
+  /** The last cannotReplace() told, so a check that finds the same block again stays quiet. @type {string|null} */
+  let lastBlocked = null;
 
   /**
    * One check; the new version once it is being installed, else null. install: the person picked it (the tray), so it
@@ -207,6 +255,16 @@ export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, 
       if (!asset) return null;
       const target = installTarget(execPath, platform);
       if (!target) { log(`update ${latest.version}: cannot tell where this app is installed (${execPath})`); return null; }
+      const blocked = DEVICES_UPDATES_SKIP_UNREPLACEABLE ? cannotReplace(target, platform) : null;
+      if (blocked) {
+        if (blocked !== lastBlocked) {
+          lastBlocked = blocked;
+          log(`update ${latest.version} can't install: ${blocked}`);
+          onBlocked(`Update ${latest.version} can't install (this is ${version}): ${blocked}`);
+        }
+        return null;
+      }
+      lastBlocked = null;
       if (!install && !(await autoInstall())) { log(`update ${latest.version} is ready (this is ${version}); it installs when picked in the tray (devices.updates.autoInstall is off)`); onAvailable({ version: latest.version }); return null; }
       log(`update ${latest.version} available (this is ${version}); downloading ${asset.name}`);
 
@@ -250,6 +308,9 @@ export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, 
     check,
     /** First check DEVICES_UPDATES_FIRST_CHECK_MS after start, then every DEVICES_UPDATES_CHECK_MINUTES. */
     start() {
+      // A swap that failed since the last start (the old app opened again) is told to the hub once.
+      const failed = failedSwap(path.join(dir, 'update.log'));
+      if (failed) { log(`the last update did not install: ${failed}`); onBlocked(`The last update did not install; the old app opened again: ${failed}`); }
       timers.push(setTimeout(() => void check(), DEVICES_UPDATES_FIRST_CHECK_MS));
       timers.push(setInterval(() => void check(), DEVICES_UPDATES_CHECK_MINUTES * MINUTE));
       for (const t of timers) t.unref?.();

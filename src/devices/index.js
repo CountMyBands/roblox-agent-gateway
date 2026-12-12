@@ -91,13 +91,14 @@ export async function startDevice(o) {
     client,
     /** This machine's agent endpoint ({url, port}), or null while its port is busy. */
     get agentMcp() { return agentMcp ? { url: agentMcp.url, port: agentMcp.port } : null; },
-    async stop() {
+    /** @param {string} [why] what stops it, told to the hub (client.stop) */
+    async stop(why) {
       stopped = true;
       if (retry) clearTimeout(retry);
       await moving;
       await agentMcp?.close();
       releaseHost?.close();
-      await client.stop();
+      await client.stop(why);
     },
   };
 }

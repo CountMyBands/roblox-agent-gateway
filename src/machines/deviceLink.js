@@ -109,7 +109,7 @@ import { serverOptions } from '../tls/hubCert.js';
 import { connOf, createPipes } from '../devices/tunnelPipes.js';
 import { createLinkTunnel } from './linkTunnel.js';
 import {
-  DEVICES_HUB_URL_PREFER, DEVICES_ROUTE_ORDER, DEVICES_ROUTE_FOUND,
+  DEVICES_HUB_URL_PREFER, DEVICES_ROUTE_ORDER, DEVICES_ROUTE_FOUND, DEVICES_ROUTES_HOLD_UNFOUND,
   DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY, DEVICES_HEARTBEAT_MS, DEVICES_HELLO_TIMEOUT_MS, DEVICES_HUB_DRIVEN_ONLY_TEXT, DEVICES_INFO_TIMEOUT_MS, DEVICES_LAN_PREFER_ADAPTERS,
   DEVICES_LAN_PRIVATE_RANGES, DEVICES_LAN_SKIP_ADAPTERS, DEVICES_LINK_APP_MACHINES_ONLY_TEXT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_NEEDS_TOKEN_TEXT,
   DEVICES_LINK_PATH, DEVICES_LINK_TLS, DEVICES_LISTEN_RETRY_MS, DEVICES_MAX_MESSAGE_MB, DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS,
@@ -156,6 +156,7 @@ import {
  * @property {import('../devices/tunnelPipes.js').Pipes} pipes  the TCP connections its tunnels carry (linkTunnel.js)
  * @property {boolean} closed
  * @property {boolean} toldHubDriven         a refused request is recorded once per connection
+ * @property {string|null} [bye]             why its app said it is closing the link (a bye message), for the disconnect line
  *
  * @typedef {{heartbeatMs?: number, missedHeartbeats?: number, helloTimeoutMs?: number, requestTimeoutMs?: number, infoTimeoutMs?: number}} Timing
  *   tests pass shorter times; the gateway uses the constants
@@ -166,6 +167,20 @@ const CLOSE_NORMAL = 1000; // not-a-rule: WebSocket close code
 const TLS_HANDSHAKE = 0x16; // not-a-rule: the first byte of a TLS connection (a handshake record)
 const CLOSE_POLICY = 1008; // not-a-rule: WebSocket close code (policy violation)
 const CLOSE_REASON_BYTES = 120; // not-a-rule: a WebSocket close reason holds at most 123 bytes
+const CLOSE_NO_STATUS = 1005; // not-a-rule: WebSocket close code (a close frame with no code)
+const CLOSE_ABNORMAL = 1006; // not-a-rule: WebSocket close code (the connection ended with no close frame)
+
+/**
+ * Why an app's link closed, as the hub heard it: the app's own words (its close reason), or what the connection
+ * did, so Activity never says only "connection closed" (DEVICES_LINK_SAYS_WHY_CLOSED). @param {number} code @param {Buffer|string} [reason] @returns {string}
+ */
+export function closeCause(code, reason) {
+  const said = String(reason ?? '').trim();
+  if (said) return `the app closed it: ${said}`;
+  if (code === CLOSE_ABNORMAL) return 'connection cut with no goodbye: the app quit or crashed, its network dropped, or it gave up on the hub';
+  if (code === CLOSE_NO_STATUS) return 'the app closed it without a reason';
+  return `connection closed (code ${code})`;
+}
 const UNAUTHORIZED = 401; // not-a-rule: HTTP status
 const FORBIDDEN = 403; // not-a-rule: HTTP status
 const NOT_FOUND = 404; // not-a-rule: HTTP status
@@ -615,6 +630,10 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     const m = parse(data);
     if (!m || typeof m !== 'object') return;
     switch (m.type) {
+      case 'bye':
+        // The app is closing the link and says why (quitting, an update): the disconnect line says it.
+        if (typeof m.reason === 'string' && m.reason.trim()) session.bye = m.reason.trim().slice(0, SHOWN_CHARS);
+        return;
       case 'response': {
         const p = session.pending.get(m.id);
         if (!p) return;
@@ -835,7 +854,10 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       activity.decide({ constant: 'devices.DEVICES_ONE_CONNECTION_PER_DEVICE', action: 'close', machine, summary: `Closed '${machine}''s older device link: its app connected again`, detail: { machine } });
     }
     trySend(session, welcome(session));
-    activity.event({ type: 'device', machine, message: `app connected (${[session.app.hostname, session.app.os, session.app.version && `app ${session.app.version}`].filter(Boolean).join(', ') || 'no details'})` });
+    // The app's own account of why its last link ended (its hello's lastClose): the hub may have heard only a cut.
+    const before = m.lastClose && typeof m.lastClose === 'object' && typeof m.lastClose.reason === 'string' ? m.lastClose : null;
+    const ended = before ? `; its last link ended ${typeof before.at === 'string' ? `at ${before.at.slice(0, SHOWN_CHARS)} ` : ''}because ${before.reason.slice(0, SHOWN_CHARS)}` : '';
+    activity.event({ type: 'device', machine, message: `app connected (${[session.app.hostname, session.app.os, session.app.version && `app ${session.app.version}`].filter(Boolean).join(', ') || 'no details'})${ended}` });
     // System info for list_devices; a slow answer is simply skipped.
     if (DEVICES_SHARE_SYSTEM_INFO) {
       request(session, 'info', {}, infoTimeoutMs).then((info) => { session.info = { ...(info && typeof info === 'object' ? info : {}), at: new Date(now()).toISOString() }; }, () => {});
@@ -862,9 +884,9 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   const welcome = (session) => {
     // A machine paired by code gets the hub certificate's pin (encrypted LAN sync, ROJO_LINKS_LAN_ENCRYPTED).
     const pin = hubPin();
-    const list = routesFor(session.machine);
-    session.routesSent = JSON.stringify(list);
-    return { type: 'welcome', protocol: DEVICES_PROTOCOL_VERSION, hub, machine: session.machine, heartbeatMs, routes: list, ordered: true, ...ports(), agents: Boolean(agents), ...(pin ? { hubCert: { sha256: pin, ...(tlsServed ? { tls: true } : {}) } } : {}) };
+    const fields = routeFields(session.machine);
+    session.routesSent = JSON.stringify(fields.routes);
+    return { type: 'welcome', protocol: DEVICES_PROTOCOL_VERSION, hub, machine: session.machine, heartbeatMs, ...fields, ...ports(), agents: Boolean(agents), ...(pin ? { hubCert: { sha256: pin, ...(tlsServed ? { tls: true } : {}) } } : {}) };
   };
 
   /**
@@ -873,11 +895,11 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
    */
   function pushRoutes({ force = true } = {}) {
     for (const session of sessions.values()) {
-      const list = routesFor(session.machine);
-      const json = JSON.stringify(list);
+      const fields = routeFields(session.machine);
+      const json = JSON.stringify(fields.routes);
       if (!force && json === session.routesSent) continue;
       session.routesSent = json;
-      trySend(session, { type: 'routes', routes: list, ordered: true, ...ports() });
+      trySend(session, { type: 'routes', ...fields, ...ports() });
     }
   }
 
@@ -914,13 +936,13 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     socket.on('error', (e) => {
       if (/** @type {*} */ (e)?.code === TOO_BIG) tooBig = maxBytes;
     });
-    socket.on('close', () => {
+    socket.on('close', (code, reason) => {
       clearTimeout(helloTimer);
       const m = who();
       if (tooBig !== null) {
         activity.decide({ constant: 'devices.DEVICES_MAX_MESSAGE_MB', action: 'close', ...(m ? { machine: m } : {}), summary: `Closed the device link to ${m ? `'${m}'` : 'an app'}: its app sent a message over ${DEVICES_MAX_MESSAGE_MB} MB`, detail: { machine: m, maxMB: DEVICES_MAX_MESSAGE_MB } });
       }
-      if (session) closeSession(session, tooBig !== null ? `a message over ${DEVICES_MAX_MESSAGE_MB} MB` : 'connection closed');
+      if (session) closeSession(session, tooBig !== null ? `a message over ${DEVICES_MAX_MESSAGE_MB} MB` : closeCause(code, session.bye ?? reason));
     });
   }
 
@@ -1336,13 +1358,22 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   /**
    * One machine's routes in its own order (devices.routes): the LAN and the tailnet as the hub finds them (routes()),
    * and each address added by hand, on the device port unless it names one. A route the hub can't find now (no
-   * tailnet) is left out; an entry the setting can't read is skipped. @param {string} machine @returns {{kind: string, url: string}[]}
+   * tailnet) comes without an address (DEVICES_ROUTES_HOLD_UNFOUND); an entry the setting can't read is skipped. @param {string} machine @returns {{kind: string, url: string|null}[]}
    */
   function routesFor(machine) {
     const found = routes();
-    const out = entriesOf(machine).flatMap((e) => entryUrls(e, found));
-    return out.filter((r, i) => out.findIndex((x) => x.url === r.url) === i);
+    /** @type {{kind: string, url: string|null}[]} */
+    const out = entriesOf(machine).flatMap((e) => {
+      const urls = entryUrls(e, found);
+      // DEVICES_ROUTES_HOLD_UNFOUND: a LAN or Tailscale entry the hub can't find right now is named without an
+      // address, so the app keeps the one it had (an app before this drops such an entry, as it did before).
+      return urls.length || e.kind === 'manual' || !DEVICES_ROUTES_HOLD_UNFOUND ? urls : [{ kind: e.kind, url: null }];
+    });
+    return out.filter((r, i) => r.url === null ? out.findIndex((x) => x.url === null && x.kind === r.kind) === i : out.findIndex((x) => x.url === r.url) === i);
   }
+
+  /** A route list message's fields: the machine's list (routesFor) and that it names every entry (DEVICES_ROUTES_HOLD_UNFOUND). @param {string} machine */
+  const routeFields = (machine) => ({ routes: routesFor(machine), ordered: true, ...(DEVICES_ROUTES_HOLD_UNFOUND ? { routesComplete: true } : {}) });
 
   /** A machine's route list entries (devices.routes), the ones the setting can read. @param {string} machine */
   function entriesOf(machine) {

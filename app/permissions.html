@@ -369,7 +369,7 @@
 
     sigEl.classList.toggle("show", sigUnstable);
     sigEl.title = sigUnstable && s.signature?.detail ? s.signature.detail : "";
-    if (sigUnstable) sigText.textContent = "Signature changed — restart to fix.";
+    if (sigUnstable) sigText.textContent = s.signature?.translocated ? "Move the app to Applications, then open it there." : "Signature changed — restart to fix.";
 
     closeBtn.classList.toggle("primary", allGranted && !sigUnstable);
     relaunchBtn.classList.toggle("primary", allGranted && sigUnstable);

@@ -95,7 +95,8 @@ test('a new device port is told to connected apps at once (routes and nextPort),
     const app = await rawApp(/** @type {string} */ (link.url));
     assert.equal(app.welcome().nextPort, undefined);
     assert.equal(app.welcome().agentPort, 4747, "the hub's gateway port, for the agents' endpoint");
-    assert.deepEqual(app.welcome().routes, [{ kind: 'lan', url: `ws://127.0.0.2:${at.port}${DEVICES_LINK_PATH}` }]);
+    // The tailnet is not published here: its entry comes without an address (DEVICES_ROUTES_HOLD_UNFOUND).
+    assert.deepEqual(app.welcome().routes, [{ kind: 'lan', url: `ws://127.0.0.2:${at.port}${DEVICES_LINK_PATH}` }, { kind: 'tailscale', url: null }]);
 
     // The setting changes: the connected app is told at once, with the LAN route on both ports, the open one first.
     next = await freePort();
@@ -104,7 +105,7 @@ test('a new device port is told to connected apps at once (routes and nextPort),
     const told = app.got.find((m) => m.type === 'routes');
     assert.equal(told.nextPort, next);
     assert.equal(told.agentPort, 4747);
-    assert.deepEqual(told.routes.map((r) => r.url), [`ws://127.0.0.2:${at.port}${DEVICES_LINK_PATH}`, `ws://127.0.0.2:${next}${DEVICES_LINK_PATH}`]);
+    assert.deepEqual(told.routes.map((r) => r.url), [`ws://127.0.0.2:${at.port}${DEVICES_LINK_PATH}`, `ws://127.0.0.2:${next}${DEVICES_LINK_PATH}`, null]);
     assert.ok(activity.list().some((e) => e.kind === 'event' && e.message.includes(`device port moves to ${next} at the next start`)));
     // An app that connects before the restart hears it in its welcome.
     const later = await rawApp(/** @type {string} */ (link.url));

@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import express from 'express';
-import { compareVersions, findUnpacked, installTarget, swapScript, createUpdater, platformKey } from '../app/updater.js';
+import { cannotReplace, compareVersions, failedSwap, findUnpacked, installTarget, swapScript, createUpdater, platformKey } from '../app/updater.js';
 import { createReleases, assetFor } from '../app/releases.js';
 import { createGateway } from '../src/core/gateway.js';
 import { startServer } from '../src/core/server.js';
@@ -238,6 +238,49 @@ test('updater: with devices.updates.autoInstall off a newer version is only anno
   assert.equal(await updater.check(), version);
   assert.equal(quit, 2);
   assert.deepEqual(ready, [version]);
+});
+
+test('updater: an app macOS runs from a read-only copy (App Translocation) is never swapped; the hub is told once (GUALA 2026-12-12)', async () => {
+  // GUALA ran the app where its zip was unzipped: each start the update quit the app, the swap failed and the old app
+  // opened again, so its link dropped every 61 s.
+  const dataDir = temp();
+  const bundle = '/private/var/folders/xy/T/AppTranslocation/3F2A/d/Roblox Agent Gateway.app';
+  const fetched = [];
+  const blocked = [];
+  const updater = createUpdater({
+    isPackaged: true, version: '3.0.213', hubOrigin: 'http://hub.test', token: () => 't', dataDir, run: async () => assert.fail('nothing runs'), quit: () => assert.fail('must not quit'),
+    onBlocked: (text) => blocked.push(text),
+    fetch: async (url) => { fetched.push(url); return { ok: true, json: async () => ({ latest: { version: '3.0.214', assets: [{ platform: 'darwin-arm64', name: 'a.zip', sha256: 'x' }] } }) }; },
+    execPath: `${bundle}/Contents/MacOS/Roblox Agent Gateway`, platform: 'darwin', arch: 'arm64',
+  });
+  assert.equal(await updater.check(), null);
+  assert.equal(await updater.check(), null);
+  assert.equal(blocked.length, 1, 'told once, not at every check');
+  assert.match(blocked[0], /^Update 3\.0\.214 can't install \(this is 3\.0\.213\): macOS runs this app from a read-only copy \(App Translocation\).*move Roblox Agent Gateway\.app into Applications/);
+  assert.ok(!fetched.some((u) => u.includes('/download/')), 'nothing downloaded');
+});
+
+test('cannotReplace: a folder this user can\'t write blocks the swap; a missing one does not', () => {
+  const denied = (/** @type {string} */ code) => () => { throw Object.assign(new Error(code), { code }); };
+  assert.match(String(cannotReplace('/Applications/RAG.app', 'darwin', denied('EACCES'))), /^this user can't write \/Applications \(EACCES\)/);
+  assert.equal(cannotReplace('/Applications/RAG.app', 'darwin', denied('ENOENT')), null);
+  assert.equal(cannotReplace('/Applications/RAG.app', 'darwin', () => {}), null);
+  assert.match(String(cannotReplace('/private/var/folders/a/T/AppTranslocation/1/d/RAG.app', 'darwin', () => {})), /App Translocation/);
+});
+
+test('failedSwap: the last swap\'s failure is read from update.log once; a good swap is not reported', () => {
+  const dir = temp();
+  const log = path.join(dir, 'update.log');
+  fs.writeFileSync(log, [
+    '[Sat Dec 12 21:20:00 2026] waiting for pid 10 to exit', '[Sat Dec 12 21:20:01 2026] updated /Applications/RAG.app',
+    '[Sat Dec 12 21:25:40 2026] waiting for pid 11 to exit', 'mv: rename /x/RAG.app to /x/RAG.app.old: Read-only file system',
+    '[Sat Dec 12 21:25:41 2026] update failed; putting the old app back', '',
+  ].join('\n'));
+  assert.match(String(failedSwap(log)), /waiting for pid 11 .*Read-only file system .*update failed; putting the old app back/);
+  assert.equal(failedSwap(log), null, 'told once');
+  fs.appendFileSync(log, '[Sat Dec 12 21:30:00 2026] waiting for pid 12 to exit\n[Sat Dec 12 21:30:01 2026] updated /Applications/RAG.app\n');
+  assert.equal(failedSwap(log), null, 'the last swap worked');
+  assert.equal(failedSwap(path.join(dir, 'none.log')), null);
 });
 
 test('updater: a download that does not match its hash is thrown away and nothing is swapped', async () => {
