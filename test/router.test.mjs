@@ -72,7 +72,7 @@ test('tool catalog: the first machine\'s schema wins, target_studio_id replaces 
   assert.equal(luau.__hidden_json_table, undefined);
   assert.deepEqual([...luau.required].sort(), ['code', 'datamodel_type', 'intent', 'target_studio_id']);
   assert.equal(by.set_active_studio, undefined, 'legacy pointer tool never listed');
-  assert.deepEqual(Object.keys(by.list_roblox_studios.inputSchema.properties), ['compact', 'intent']);
+  assert.deepEqual(Object.keys(by.list_roblox_studios.inputSchema.properties), ['compact', 'fresh', 'intent']);
   assert.match(by.list_roblox_studios.description, /\(main-pc, test-mac\)/);
   assert.ok(!by.list_roblox_studios.inputSchema.required?.includes('intent'), 'reads need no intent');
   assert.equal(by.list_roblox_skills._meta, undefined, 'always-loaded flag stripped');

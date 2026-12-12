@@ -79,7 +79,8 @@ Lookups below ask no Studio unless marked *(asks)*.
 | `probePlace(fullId)` *(asks)* | re-reads the place |
 | `studioState(fullId)` *(asks)* | `{mode, available}` or null |
 | `studioClosed(fullId)` *(asks the machine)* | true once its machine no longer lists it |
-| `list()` *(asks)* | the full rows behind `list_roblox_studios`, plus `testCopy`, `autoPick`, `inUse`, `rojo` |
+| `list({fromMap, fresh})` *(asks)* | the full rows behind `list_roblox_studios`, plus `testCopy`, `autoPick`, `inUse`, `rojo`. `fromMap` (`HEALTH_LIST_FROM_MAP`, what the tool uses) answers from what each machine listed last and asks only a connected machine not listed since its link came up (or every one with `fresh`); the background refresh (`HEALTH_MAP_LIST_REFRESH_MS`) keeps the map current, and the tool's `as_of` says when each machine's list came back |
+| `targetGone(fullId)` *(asks the machine)* | a Studio call failed: if the window is no longer listed, the text the router adds: the window that replaced it under the same name (`replaced_by`) or the Studios open there now; null while it is listed |
 | `snapshot()` | the dashboard's rows from caches only |
 | `agentPlay(machine)`, `autoPick(machine)` | per machine: the start_stop_play switch, and "Playtests here" (`router.playtestsHere`, which playtests.autoPick merged into) |
 | `callStudio(fullId, tool, args, ms)` *(asks)* | the gateway's own guarded call, never throws: `{text}` or `{error}` |

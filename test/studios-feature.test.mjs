@@ -82,7 +82,8 @@ function setup(backends, { values = {}, deps = {}, mode = 'full' } = {}) {
   const router = new Router({ rules, activity, backends, mode });
   const clock = deps.clock ?? fakeClock();
   const feature = createFeature({ rules, activity, router, machines: router.backends, deps: { clock, ...deps } });
-  const list = async (args = {}) => JSON.parse(textOf(await feature.tools[0].handler(args)));
+  // fresh: each list asks the machines now, as these cases change them between lists (HEALTH_LIST_FROM_MAP cases pass fresh: false).
+  const list = async (args = {}) => JSON.parse(textOf(await feature.tools[0].handler({ fresh: true, ...args })));
   const decisions = (reason) => activity.list().filter((e) => e.kind === 'decision' && (e.rule === reason || e.constant === reason));
   return { rules, activity, router, clock, feature, studios: feature.studios, list, decisions };
 }
@@ -274,8 +275,10 @@ test('a machine that fails to list keeps its Studios; parse refuses unknown mach
   await s.list();
   const original = pc.call;
   pc.call = async (tool, args) => (tool === 'list_roblox_studios' ? text('boom', true) : original(tool, args));
-  const out = await s.list();
+  // HEALTH_LIST_FROM_MAP: fresh asks the machine now; its last Studios stay, with why its list failed.
+  const out = await s.list({ fresh: true });
   assert.deepEqual(out.problems, ['pc: boom']);
+  assert.deepEqual(out.studios.map((x) => x.target_studio_id), ['pc:a']);
   assert.equal(s.studios.isListed('pc:a'), true);
   assert.match(s.studios.parse('nope:a').problem, /Machine 'nope' from target_studio_id 'nope:a' is not enabled in the gateway\./);
   assert.match(s.studios.parse('a').problem, /Invalid target_studio_id 'a'\. Call list_roblox_studios and use the full machine-prefixed id, for example 'pc:<id>'\./);
@@ -403,4 +406,48 @@ test("the gateway's own reads keep a Studio busy but never in use: Devices showe
   agentRelease();
   await agentCall;
   assert.equal(s.studios.inUse('igloo:late'), false);
+});
+
+test('HEALTH_LIST_FROM_MAP: list_roblox_studios answers from what each machine listed last, with as_of; fresh asks again', async () => {
+  const pc = fakeBackend('pc', [{ id: 'a', name: 'Hollow Game', place: place(111, 'Hollow Game') }]);
+  const s = setup([pc]);
+  const listCalls = () => pc.calls.filter((c) => c.tool === 'list_roblox_studios').length;
+  const first = await s.list({ fresh: false });
+  assert.equal(listCalls(), 1, 'a machine not listed since its link came up is asked first');
+  assert.match(first.as_of, /^\d{4}-\d\d-\d\dT/);
+  assert.equal(first.machines[0].as_of, first.as_of);
+  assert.deepEqual(first.studios.map((x) => x.target_studio_id), ['pc:a']);
+  pc.studios = [{ id: 'a', name: 'Hollow Game', place: place(111, 'Hollow Game') }, { id: 'b', name: 'Obby', place: place(222, 'Obby') }];
+  const second = await s.list({ fresh: false });
+  assert.equal(listCalls(), 1, 'the second list answers from the map without asking');
+  assert.deepEqual(second.studios.map((x) => x.target_studio_id), ['pc:a']);
+  const compact = await s.list({ fresh: false, compact: true });
+  assert.equal(compact.as_of, first.as_of);
+  const fresh = await s.list({ fresh: true });
+  assert.equal(listCalls(), 2);
+  assert.deepEqual(fresh.studios.map((x) => x.target_studio_id), ['pc:a', 'pc:b']);
+});
+
+test('HEALTH_LIST_FROM_MAP: a failed call on a window that left the list names its replacement (replaced_by) or the Studios open now', async () => {
+  const pc = fakeBackend('pc', [{ id: 'a', name: 'Hollow Game' }, { id: 'b', name: 'Obby' }]);
+  const s = setup([pc]);
+  s.router.use({ hooks: { targetGone: s.studios.targetGone } });
+  await s.list({ fresh: false });
+  assert.equal(await s.studios.targetGone('pc:a'), null, 'a listed window is not gone');
+  // 'a' reconnected under a new id with the same name: replaced_by.
+  pc.studios = [{ id: 'a2', name: 'Hollow Game' }, { id: 'b', name: 'Obby' }];
+  const replaced = await s.studios.targetGone('pc:a');
+  assert.equal(replaced?.replacedBy, 'pc:a2');
+  assert.match(replaced?.text ?? '', /'pc:a' is no longer open on pc: the same window is listed as 'pc:a2' now \(replaced_by\)/);
+  // 'b' closed: the Studios open now, with when the list came back.
+  pc.studios = [{ id: 'a2', name: 'Hollow Game' }];
+  const gone = await s.studios.targetGone('pc:b');
+  assert.equal(gone?.replacedBy, null);
+  assert.match(gone?.text ?? '', /'pc:b' is not open on pc \(its Studio list as of \d{4}-.+\)\. Open there now: 'pc:a2' \(Hollow Game\)/);
+  // Through the router: the Studio's own error, then what the gateway knows, and the fault is the caller's.
+  const r = await s.router.call('get_studio_state', { target_studio_id: 'pc:b', intent: 'Check a closed window answers with the open ones' });
+  assert.equal(r.isError, true);
+  assert.match(textOf(r), /Studio b not found[\s\S]*'pc:b' is not open on pc/);
+  const call = s.activity.list().filter((e) => e.kind === 'event' && e.type === 'call').at(-1);
+  assert.equal(call?.fault, 'yours');
 });

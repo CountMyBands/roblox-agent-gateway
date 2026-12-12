@@ -96,6 +96,7 @@ import {
  * @property {(fullId: string) => string} [markedText]  the {marked} part of a timeout answer
  * @property {(o: {fullId: string, args: Record<string, *>, result: ToolResult}) => Promise<ToolResult>} [decorateResult]  playtest hints
  * @property {(machine: string, studios: {id: string, name: string|null}[]) => void} [noteListed]  every Studio list, to the studios feature
+ * @property {(fullId: string) => Promise<{text: string, replacedBy: string|null}|null>} [targetGone]  a failed call's Studio is no longer open: what to tell the agent (HEALTH_LIST_FROM_MAP)
  * @property {(o: {machine: string, studio: string, tool: string, error: string}) => void} [callFailed]  a Studio call's error (machines.staleLinkRestart)
  * @property {(machine: string) => boolean} [linkStale]  the machine waits for its link to restart: test copies pass it over (machines.staleLinkRestart)
  * @property {(targetStudioId: string, tool?: string, args?: Record<string, *>) => void} [touch]  test copies' idle clock; after the call, the tool and its arguments (TEST_COPIES_FLAG_UNPLAYED)
@@ -790,9 +791,12 @@ export class Router {
       let result = /** @type {ToolResult} */ (guard ? await guard({ fullId, machine }, name, limit.ms, send) : await send());
       if (result?.isError) {
         this.#noteFailed(machine, fullId, name, textOf(result));
+        // HEALTH_LIST_FROM_MAP: a call to a window no longer open says which one replaced it, or what is open there now.
+        const gone = await this.#targetGone(fullId);
+        if (gone) result.content = [...(result.content ?? []), { type: 'text', text: gone.text }];
         // TOOLS_FAULT_PATTERNS: Studio's own error answer is the caller's (its code, its arguments) unless it says Studio's.
         const said = faultFromText(textOf(result));
-        markFault(result, said === 'roblox' || said === 'user' ? said : 'yours');
+        markFault(result, gone ? 'yours' : said === 'roblox' || said === 'user' ? said : 'yours');
       }
       if (this.hooks.decorateResult) result = await this.hooks.decorateResult({ fullId, args, result });
       return result;
@@ -803,12 +807,16 @@ export class Router {
           summary: `Ended '${name}' on ${fullId} at once: Studio MCP on '${machine}' said the Studio disconnected; not resent`,
           agentText: e.message, detail: { tool: name, target: fullId, studioId: e.studioId },
         });
-        return markFault(textResult(d.forAgent(), true), 'roblox');
+        const gone = await this.#targetGone(fullId);
+        return markFault(textResult(gone ? `${d.forAgent()} ${gone.text}` : d.forAgent(), true), 'roblox');
       }
       if (e instanceof NotConnected || !isTimeout(e)) {
         this.#noteFailed(machine, fullId, name, errorText(e));
         const text = fill(AGENT_TEXT_REFUSALS_CALL_FAILED, { target: fullId, machine, label: backend.label, tool: name, error: errorText(e) });
         this.activity.event({ type: 'call-failed', machine, studio: fullId, tool: name, message: text });
+        // A window its machine no longer lists was the caller's to stop using (HEALTH_LIST_FROM_MAP).
+        const gone = e instanceof NotConnected ? null : await this.#targetGone(fullId);
+        if (gone) return markFault(textResult(`${text} ${gone.text}`, true), 'yours');
         // A machine the gateway cannot reach is the gateway's; an error from its Studio MCP server is Roblox's.
         return markFault(textResult(text, true), e instanceof NotConnected ? 'gateway' : 'roblox');
       }
@@ -832,6 +840,11 @@ export class Router {
       const instead = this.hooks.timeoutAnswer?.(fullId, name);
       return instead ? markFault(instead, instead.isError ? 'roblox' : 'none') : markFault(textResult(d.forAgent(), true), 'roblox');
     }
+  }
+
+  /** The studios feature's targetGone, never throwing. @param {string} fullId */
+  async #targetGone(fullId) {
+    try { return (await this.hooks.targetGone?.(fullId)) ?? null; } catch { return null; }
   }
 
   /** A Studio call's error, to the callFailed hook (machines.staleLinkRestart); never throws. @param {string} machine @param {string} studio @param {string} tool @param {string} error */
@@ -902,12 +915,17 @@ export class Router {
         return { problem: isTimeout(e) && !(e instanceof NotConnected) ?`${b.id}: no answer within ${limit.ms / 1000} s (${limit.rule})` : `${b.id}: ${errorText(e)}` };
       }
     }));
-    const hub = this.hub();
     return {
-      machines: backends.map((b) => ({ name: b.id, label: b.label, state: b.state, autoPick: this.playtestsHere(b.id), ...(b.id === hub ? { hub: /** @type {const} */ (true) } : {}) })),
+      machines: this.machineRows(),
       studios: per.flatMap((p) => p.studios ?? []),
       problems: per.flatMap((p) => (p.problem ? [p.problem] : [])),
     };
+  }
+
+  /** Every enabled machine as the Studio list names it, without asking any. @returns {MachineRow[]} */
+  machineRows() {
+    const hub = this.hub();
+    return this.enabled().map((b) => ({ name: b.id, label: b.label, state: b.state, autoPick: this.playtestsHere(b.id), ...(b.id === hub ? { hub: /** @type {const} */ (true) } : {}) }));
   }
 
   /** list_roblox_studios as agents get it. @param {{compact?: boolean}} args @returns {Promise<ToolResult>} */

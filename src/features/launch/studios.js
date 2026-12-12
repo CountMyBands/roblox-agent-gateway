@@ -97,6 +97,15 @@ export function createStudioAccess({ router, rules, placeOf }) {
       if (result.isError) throw new Error(textOf(result));
       const parsed = Router.parseStudios(result);
       if (!parsed) throw new Error(`could not parse the Studio list from '${machine}'`);
+      // HEALTH_LIST_FROM_MAP: a launch's list feeds the gateway's live map too, as router.listStudios() does, so a window
+      // that just opened is in list_roblox_studios at once.
+      try {
+        router.hooks?.noteListed?.(machine, parsed.map((s) => {
+          const id = String(s.id);
+          const name = typeof s.name === 'string' && s.name.trim() && s.name.trim() !== id ? s.name.trim() : null;
+          return { id, name };
+        }));
+      } catch { /* the map's problem never fails the launch */ }
       return parsed.map((s) => {
         const id = `${machine}:${s.id}`;
         const name = String(s.name ?? s.id);

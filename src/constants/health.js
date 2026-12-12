@@ -388,6 +388,22 @@ export const HEALTH_CLOSED_WINDOW_HIDE_MS = 30_000;
 export const HEALTH_MAP_LIST_REFRESH_MS = 4000;
 
 /**
+ * list_roblox_studios answers from the gateway's live map of every machine's Studios (the windows each machine listed
+ * last, kept current by every list the gateway makes, each Studio disconnect, launches and closes), with `as_of` per
+ * machine and overall. Only a connected machine not listed since its link came up, or `fresh: true`, is asked before
+ * answering; after answering, machines listed longer ago than HEALTH_MAP_LIST_REFRESH_MS are asked again in the
+ * background for the next call. A call whose Studio is no longer open is answered with the window that replaced it
+ * (`replaced_by`, the same name in the same list) or the Studios open on its machine now (AGENT_TEXT_NOTES_TARGET_GONE).
+ *
+ * Why: list_roblox_studios asked every machine and waited for the slowest (p50 0.55 s, p90 10.8 s over 352 calls in 4
+ *   days); every Studio call starts from it. The map already holds the answer (10x plan D6).
+ * Same for everyone: where the answer comes from, not a preference.
+ * Learned from: the 10x plan D6, 2026-12-11
+ * Applies to: list_roblox_studios, every Studio tool
+ */
+export const HEALTH_LIST_FROM_MAP = true;
+
+/**
  * While the Devices map is being read, each idle Studio window's mode (Edit, Play, Run) is read in the background at most
  * this often (ms); /api/devices-map gives it as playMode, and Devices shows a grey play mark on that window's row.
  *

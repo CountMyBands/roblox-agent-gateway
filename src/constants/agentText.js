@@ -469,6 +469,20 @@ export const AGENT_TEXT_NOTES_UNRESPONSIVE_STATE = `- Current Studio Mode: Unkno
 Studio {target} is {connection} but not responding{since}: likely loading, a modal dialog, or a busy main thread. Last error: {lastError}.{until} Pick another Studio or ask the user to check that window.`;
 
 /**
+ * What a Studio call to a window no longer open is told (HEALTH_LIST_FROM_MAP): {target}, {machine}, {asOf} (when its
+ * machine's list was read) and {studios} (the Studios open there now, or 'none').
+ * Applies to: every Studio tool
+ */
+export const AGENT_TEXT_NOTES_TARGET_GONE = "'{target}' is not open on {machine} (its Studio list as of {asOf}). Open there now: {studios}. list_roblox_studios lists every machine.";
+
+/**
+ * What a Studio call to a window that reconnected under a new id is told (HEALTH_LIST_FROM_MAP): {target}, {machine},
+ * {replacedBy}.
+ * Applies to: every Studio tool
+ */
+export const AGENT_TEXT_NOTES_TARGET_REPLACED = "'{target}' is no longer open on {machine}: the same window is listed as '{replacedBy}' now (replaced_by). Use that id.";
+
+/**
  * List note: Studio not answering.
  *
  * Why: Explains why calls to that Studio fail fast.

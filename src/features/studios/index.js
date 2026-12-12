@@ -27,7 +27,7 @@ import { cleanPlaceName, describeUnknownStudio, resolveStudios, stripPlaceIdSuff
 import { launchedProcess } from '../launch/processMatch.js';
 import { agentPlay, agentPlayNote } from '../playtests/agentPlay.js';
 import {
-  HEALTH_CLOSED_WINDOW_HIDE_MS, HEALTH_FORGET_UNLISTED, HEALTH_IGNORE_TIMEOUT_WHILE_BUSY, HEALTH_NO_PLACE_PROBLEM_FOR_COPIES, HEALTH_LIST_TIMEOUT_MS, HEALTH_MAP_LIST_REFRESH_MS, HEALTH_MAP_PLAY_MODE_EVERY_MS, HEALTH_MARKED_QUARANTINED_TEXT,
+  HEALTH_CLOSED_WINDOW_HIDE_MS, HEALTH_FORGET_UNLISTED, HEALTH_LIST_FROM_MAP, HEALTH_IGNORE_TIMEOUT_WHILE_BUSY, HEALTH_NO_PLACE_PROBLEM_FOR_COPIES, HEALTH_LIST_TIMEOUT_MS, HEALTH_MAP_LIST_REFRESH_MS, HEALTH_MAP_PLAY_MODE_EVERY_MS, HEALTH_MARKED_QUARANTINED_TEXT,
   HEALTH_MARKED_UNRESPONSIVE_TEXT, HEALTH_PLACES_FIRST_LIST_WAIT_MS, HEALTH_PLACES_REFRESH_MS,
   HEALTH_PLACES_SKIP_BUSY_STUDIOS, HEALTH_PROCESS_LIST_CACHE_MS, HEALTH_PROCESS_LIST_RETRY_MS, HEALTH_QUARANTINE_UNTIL_TEXT, HEALTH_UNRESPONSIVE_LISTED_TEXT,
   HEALTH_UNRESPONSIVE_NOT_LISTED_TEXT, HEALTH_UNRESPONSIVE_RECHECKING_TEXT, HEALTH_UNRESPONSIVE_UNTIL_TEXT,
@@ -36,7 +36,7 @@ import { PLAYTESTS_TRANSITION_TOOLS, PLAYTESTS_WARMUP_STARTUP_GRACE_MS } from '.
 import { TOOLS_LIST_STUDIOS_REPLACE_SCHEMA_TEXT } from '../../constants/tools.js';
 import { STUDIO_LAUNCH_START_PAGE_SETTLE_MS } from '../../constants/launches.js';
 import {
-  AGENT_TEXT_INSTRUCTIONS_NO_MACHINES, AGENT_TEXT_NOTES_AUTO_PICK_OFF, AGENT_TEXT_NOTES_START_PAGE, AGENT_TEXT_NOTES_TEST_COPY, AGENT_TEXT_NOTES_USER_STUDIO, AGENT_TEXT_NOTES_UNRESPONSIVE_STATE,
+  AGENT_TEXT_INSTRUCTIONS_NO_MACHINES, AGENT_TEXT_NOTES_AUTO_PICK_OFF, AGENT_TEXT_NOTES_TARGET_GONE, AGENT_TEXT_NOTES_TARGET_REPLACED, AGENT_TEXT_NOTES_START_PAGE, AGENT_TEXT_NOTES_TEST_COPY, AGENT_TEXT_NOTES_USER_STUDIO, AGENT_TEXT_NOTES_UNRESPONSIVE_STATE,
   AGENT_TEXT_NOTES_UNRESPONSIVE_STUDIO,
 } from '../../constants/agentText.js';
 
@@ -136,6 +136,24 @@ export function createFeature(ctx) {
   const listedAt = new Map();
   /** @type {Map<string, number>} machine → when a Studio list from it last came back (never set just for asking) */
   const answeredAt = new Map();
+  /** @type {Map<string, string>} a window that left its machine's list → the one that came in under its name in the same list (replaced_by) */
+  const replacedBy = new Map();
+  /** @type {Map<string, string>} machine → why its last Studio list asked by refreshMachine failed, until one comes back */
+  const listError = new Map();
+  /** Has the machine listed its Studios since its link last came up (its map rows are current)? @param {string} machine */
+  const mapListed = (machine) => {
+    const at = answeredAt.get(machine);
+    return at !== undefined && at >= (backendOf(machine)?.connectedAt ?? 0);
+  };
+  /**
+   * Has the machine's Studio list come back since its link last came up? false right after a deploy or a reconnect,
+   * until the first list (Devices: "Looking for Studios…" rather than "No Studio open"; list_roblox_studios asks it then).
+   * @param {string} machine
+   */
+  const windowsListed = (machine) => {
+    const b = backendOf(machine);
+    return Boolean(b?.connectedAt && (answeredAt.get(machine) ?? 0) >= b.connectedAt);
+  };
 
   /** A window the gateway closed a moment ago: its machine's list is not believed about it yet. @param {string} fullId */
   const recentlyClosed = (fullId) => {
@@ -404,12 +422,22 @@ export function createFeature(ctx) {
     const current = new Map();
     listedAt.set(machine, clock.now());
     answeredAt.set(machine, Date.now()); // wall time, as its link's connectedAt
+    listError.delete(machine);
     for (const s of studios) {
       const fullId = `${machine}:${s.id}`;
       if (recentlyClosed(fullId)) continue;
       current.set(fullId, { firstSeenAt: previous.get(fullId)?.firstSeenAt ?? clock.now(), name: s.name ?? null });
     }
     listed.set(machine, current);
+    // replaced_by (HEALTH_LIST_FROM_MAP): a window that left the list while exactly one new one came in under its name
+    // reconnected under a new id. A replacement no longer listed is forgotten.
+    const added = [...current.keys()].filter((id) => !previous.has(id));
+    for (const [old, s] of previous) {
+      if (current.has(old) || !s.name) continue;
+      const same = added.filter((id) => current.get(id)?.name === s.name);
+      if (same.length === 1) replacedBy.set(old, same[0]);
+    }
+    for (const [old, now] of replacedBy) if (machineOf(now) === machine && !current.has(now)) replacedBy.delete(old);
     for (const fullId of previous.keys()) if (!current.has(fullId)) forget(fullId);
     for (const fullId of places.ids()) if (fullId.startsWith(`${machine}:`) && !current.has(fullId)) places.forget(fullId);
     // HEALTH_FORGET_UNLISTED: a call that timed out after its window left the list (closed while the call ran) marked a
@@ -518,9 +546,9 @@ export function createFeature(ctx) {
    * Studios, so one stuck window costs the listing at most one probe, once.
    * @returns {Promise<{machines: import('../../core/router.js').MachineRow[], studios: StudioRow[], problems: string[]}>}
    */
-  async function list() {
+  async function list({ fromMap = false, fresh = false } = {}) {
     watchDisconnects();
-    const { machines, studios: rows, problems } = await router.listStudios();
+    const { machines, studios: rows, problems } = fromMap ? await mapRows(fresh) : await router.listStudios();
     const failed = new Set(problems.map((p) => String(p).split(':')[0]));
     /** @type {Map<string, {id: string, name: string|null}[]>} */
     const byMachine = new Map(machines.filter((m) => !failed.has(m.name)).map((m) => [m.name, []]));
@@ -536,7 +564,8 @@ export function createFeature(ctx) {
       byMachine.get(machine)?.push({ id, name: listedName });
       studios.push({ target_studio_id: row.target_studio_id, machine, name: listedName ?? '', listedName, state: 'ok' });
     }
-    for (const [machine, seen] of byMachine) noteListed(machine, seen);
+    // The map's rows are what the machines listed last: noted then, so their list times stay true (as_of).
+    if (!fromMap) for (const [machine, seen] of byMachine) noteListed(machine, seen);
 
     // Refresh stale places in the background; a Studio nobody has asked yet
     // is worth a short wait, so the first listing already carries its place.
@@ -638,9 +667,63 @@ export function createFeature(ctx) {
     return { machines, studios, problems };
   }
 
-  /** list_roblox_studios as agents get it (v2's shape). @param {{compact?: boolean}} args @returns {Promise<ToolResult>} */
+  /**
+   * HEALTH_LIST_FROM_MAP: every enabled machine's Studios as it listed them last. A connected machine not listed since
+   * its link came up (or every one, fresh) is asked first; one that is not connected, or whose list does not come back,
+   * is a problem line, as router.listStudios() says it.
+   * @param {boolean} fresh @returns {Promise<{machines: import('../../core/router.js').MachineRow[], studios: {target_studio_id: string, name: string, state: 'ok'}[], problems: string[]}>}
+   */
+  async function mapRows(fresh) {
+    const backends = router.enabled();
+    const due = backends.filter((b) => b.state === 'connected' && (fresh || !mapListed(b.id)));
+    // Its place reads start in list(), which waits a moment for a window nobody has read yet.
+    if (due.length) await Promise.all(due.map((b) => refreshMachine(b.id, { probe: false })));
+    /** @type {{target_studio_id: string, name: string, state: 'ok'}[]} */
+    const studios = [];
+    /** @type {string[]} */
+    const problems = [];
+    for (const b of backends) {
+      if (b.state !== 'connected') { problems.push(`${b.id}: not connected (${b.state})`); continue; }
+      const seen = listed.get(b.id);
+      // A list that failed since: its last Studios stay, with why (as router.listStudios() names it).
+      const error = listError.get(b.id);
+      if (error) problems.push(`${b.id}: ${error}`);
+      if (!seen || !mapListed(b.id)) { if (!error) problems.push(`${b.id}: its Studio list did not come back`); continue; }
+      for (const [fullId, s] of seen) studios.push({ target_studio_id: fullId, name: s.name ?? fullId.slice(b.id.length + 1), state: 'ok' });
+    }
+    return { machines: router.machineRows(), studios, problems };
+  }
+
+  /** When a machine's Studio list last came back, ISO, or null. @param {string} machine */
+  const listedAsOf = (machine) => { const at = answeredAt.get(machine); return at ? new Date(at).toISOString() : null; };
+
+  /**
+   * A Studio call failed on a window: if its machine no longer lists it (asked again now, the map may be behind), what
+   * the agent is told: the window that replaced it, or the Studios open there now (HEALTH_LIST_FROM_MAP). null when it
+   * is listed, its machine is not connected, or its list cannot be read.
+   * @param {string} fullId @returns {Promise<{text: string, replacedBy: string|null}|null>}
+   */
+  async function targetGone(fullId) {
+    const machine = machineOf(fullId);
+    const b = machine ? backendOf(machine) : undefined;
+    if (!machine || !b?.enabled || b.state !== 'connected') return null;
+    // The map may still list a window that just closed or reconnected: its machine is asked (one list call, shared).
+    await refreshMachine(machine, { probe: false });
+    if (isListed(fullId) || !mapListed(machine) || listError.has(machine)) return null;
+    const now = replacedBy.get(fullId);
+    if (now && isListed(now)) return { text: fill(AGENT_TEXT_NOTES_TARGET_REPLACED, { target: fullId, machine, replacedBy: now }), replacedBy: now };
+    const open = [...(listed.get(machine) ?? new Map())].map(([id, s]) => (s.name ? `'${id}' (${s.name})` : `'${id}'`));
+    return { text: fill(AGENT_TEXT_NOTES_TARGET_GONE, { target: fullId, machine, asOf: listedAsOf(machine) ?? '?', studios: open.length ? open.join(', ') : 'none' }), replacedBy: null };
+  }
+
+  /** list_roblox_studios as agents get it (v2's shape). @param {{compact?: boolean, fresh?: boolean}} args @returns {Promise<ToolResult>} */
   async function listTool(args = {}) {
-    const payload = await list();
+    const payload = await list({ fromMap: HEALTH_LIST_FROM_MAP, fresh: args.fresh === true });
+    // Machines listed a while ago are asked again in the background, for the next call (HEALTH_MAP_LIST_REFRESH_MS).
+    if (HEALTH_LIST_FROM_MAP) refreshListsInBackground();
+    const listedTimes = payload.machines.map((m) => answeredAt.get(m.name)).filter((t) => typeof t === 'number');
+    const asOf = listedTimes.length ? new Date(Math.min(...listedTimes)).toISOString() : null;
+    const machineRows = payload.machines.map((m) => ({ ...m, as_of: listedAsOf(m.name) }));
     const studios = payload.studios.map((s) => {
       const { target_studio_id, name, state, agentPlay: play, place, placeStale, placeProblem, since, lastError, quarantinedUntil, identity, listedSince, testCopy, machine, owner, playSession, playSessions, rojo } = s;
       const compactSession = playSession ? {
@@ -682,9 +765,9 @@ export function createFeature(ctx) {
       const rows = /** @type {Record<string, *>[]} */ (studios).map((s) => [s.target_studio_id, s.name, s.place?.placeId ?? null,
         [s.state !== 'ok' && s.state, s.agentPlay === false && 'noPlay', s.autoPick === false && 'noAutoPick', s.testCopy && 'testCopy', s.playSession && 'playSession', s.startPage && 'startPage', s.userStudio && 'userStudio'].filter(Boolean).join(',')]);
       const machines = payload.machines.map((m) => `${m.name}:${m.state}${m.hub ? ',hub' : ''}${m.autoPick === false ? ',noAutoPick' : ''}`);
-      return textResult(JSON.stringify({ machines, columns: ['target_studio_id', 'name', 'placeId', 'flags'], studios: rows, ...problems }));
+      return textResult(JSON.stringify({ as_of: asOf, machines, columns: ['target_studio_id', 'name', 'placeId', 'flags'], studios: rows, ...problems }));
     }
-    return textResult(JSON.stringify({ machines: payload.machines, studios, ...problems, ...(Object.keys(notes).length ? { notes } : {}) }));
+    return textResult(JSON.stringify({ as_of: asOf, machines: machineRows, studios, ...problems, ...(Object.keys(notes).length ? { notes } : {}) }));
   }
 
   // ------------------------------------------------------------------ lookups for other features
@@ -814,9 +897,10 @@ export function createFeature(ctx) {
    * Refreshes one machine's Studio list from its MCP server (deduped while in
    * flight), updating listed windows and kicking off background probes. Used
    * when a Studio plugin connects for a window not yet in snapshot().
-   * @param {string} machine @returns {Promise<boolean>}
+   * @param {string} machine @param {{probe?: boolean}} [o] probe: false leaves the new windows' place reads to the caller
+   * @returns {Promise<boolean>}
    */
-  async function refreshMachine(machine) {
+  async function refreshMachine(machine, { probe = true } = {}) {
     const existing = refreshingMachine.get(machine);
     if (existing) return existing;
     const backend = backendOf(machine);
@@ -825,11 +909,16 @@ export function createFeature(ctx) {
       try {
         const result = await backend.call(LIST_TOOL, {}, HEALTH_LIST_TIMEOUT_MS);
         const rows = result.isError ? null : parseListed(result);
+        if (!rows) listError.set(machine, result.isError ? textOf(result) : 'could not parse its Studio list');
         if (!rows || stopped) return false;
+        listError.delete(machine);
         noteListed(machine, rows);
-        refreshInBackground();
+        if (probe) refreshInBackground();
         return true;
-      } catch { return false; }
+      } catch (e) {
+        listError.set(machine, isTimeout(e) && !(e instanceof NotConnected) ? `no answer within ${HEALTH_LIST_TIMEOUT_MS / 1000} s (health.HEALTH_LIST_TIMEOUT_MS)` : errorText(e));
+        return false;
+      }
     })().finally(() => { refreshingMachine.delete(machine); });
     refreshingMachine.set(machine, p);
     return p;
@@ -983,19 +1072,11 @@ export function createFeature(ctx) {
   }
 
   const studios = {
-    parse, withStudioId, machineOf, isListed, status, busy, inUse, studioState, studioClosed, list, snapshot, noteListed, forget, closed, startPageWindow, processOf, refreshInBackground, refreshListsInBackground, refreshPlayModesInBackground, playModeOf, refreshMachine,
+    parse, withStudioId, machineOf, isListed, status, busy, inUse, studioState, studioClosed, list, snapshot, targetGone, noteListed, forget, closed, startPageWindow, processOf, refreshInBackground, refreshListsInBackground, refreshPlayModesInBackground, playModeOf, refreshMachine,
     ownerOf, guardCall, blockedResult, timeoutAnswer, markedText, unresponsiveText, callStudio, rawCall, busyWhile, windowOpenedAt,
     /** @param {string} fullId */
     machine: (fullId) => { const m = machineOf(fullId); return m ? backendOf(m) ?? null : null; },
-    /**
-     * Has the machine's Studio list come back since its link last came up? false right after a deploy or a reconnect,
-     * until the first list (Devices: "Looking for Studios…" rather than "No Studio open").
-     * @param {string} machine
-     */
-    windowsListed: (machine) => {
-      const b = backendOf(machine);
-      return Boolean(b?.connectedAt && (answeredAt.get(machine) ?? 0) >= b.connectedAt);
-    },
+    windowsListed,
     /** @param {string} fullId @returns {number|null} */
     listedSince: (fullId) => { const m = machineOf(fullId); return (m && listed.get(m)?.get(fullId)?.firstSeenAt) || null; },
     /** @param {string} fullId @returns {number|null} */
@@ -1035,7 +1116,7 @@ export function createFeature(ctx) {
     get description() {
       return fill(TOOLS_LIST_STUDIOS_REPLACE_SCHEMA_TEXT, { machines: router.enabled().map((b) => b.id).join(', ') || AGENT_TEXT_INSTRUCTIONS_NO_MACHINES });
     },
-    inputSchema: { type: 'object', properties: { compact: { type: 'boolean', description: 'One row per Studio.' } }, additionalProperties: false },
+    inputSchema: { type: 'object', properties: { compact: { type: 'boolean', description: 'One row per Studio.' }, fresh: { type: 'boolean', description: 'Ask every machine now instead of answering from what each listed last (as_of).' } }, additionalProperties: false },
     readOnly: true,
     /** @param {Record<string, *>} args */
     handler: (args) => listTool(args ?? {}),
