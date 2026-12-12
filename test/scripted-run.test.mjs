@@ -236,9 +236,12 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
   const run = async (args, callCtx = { intent: 'Check the round flow' }) => {
     // Existing cases wait for the whole run in the call (async: false); the background cases pass async themselves.
     const r = await feature.tools[0].handler(args.result_of || 'async' in args ? args : { ...args, async: false }, callCtx);
+    const shown = JSON.parse(textOf(r));
     // The run answers before its copies' Play stops and closes (E1): the cases look at the state after them.
     if (!args.async) await feature.idle();
-    return { result: r, value: JSON.parse(textOf(r)) };
+    // The agent reads a compact answer (shown, answer.js); these cases check the whole answer the run keeps.
+    const whole = shown.verdict && shown.verdict !== 'refused' && shown.run ? feature.runs.answer(shown.run) : null;
+    return { result: r, value: whole ? { ...whole, state: shown.state } : shown, shown };
   };
   return { feature, activity, rules, calls, touches, syncs, closed, sleeps, reportDir, run, sent, multi };
 }
@@ -350,8 +353,11 @@ test('run_playtest: failing cases make ok false and keep their lines; console er
         : { Ok: false, Seconds: 1, Cases: [{ Suite: 'Hud', Case: 'shows timer', Status: 'fail', Seconds: 0.5, Side: 'Client', Message: 'expected 10\nstack line', Metrics: { Phase: 'Intermission' } }] } });
     },
   });
-  const { result, value } = await s.run({ project: 'Game' });
-  assert.equal(result.isError, true);
+  const { result, value, shown } = await s.run({ project: 'Game' });
+  // D1: a run whose tests failed is the tests' answer, not an error; the agent reads the failing line first.
+  assert.equal(result.isError, false);
+  assert.equal(shown.verdict, 'failed');
+  assert.match(shown.lines[0], /^FAIL Hud > shows timer \[Client\] \(0\.5s\) Phase=Intermission: expected 10\nexpected 10\nstack line$/);
   assert.equal(value.ok, false);
   assert.equal(value.suites.failed, 1);
   assert.equal(value.suites.failures[0].line, 'FAIL Hud > shows timer [Client] (0.5s) Phase=Intermission: expected 10');
@@ -537,7 +543,8 @@ test('run_playtest: result_of finds a run after a gateway restart (PLAYTESTS_SCR
   assert.equal(byId.value.suites.passed, 2, 'the whole answer survives the restart');
   const cut = await after.run({ project: 'Game', result_of: 'run_cut' }, {});
   assert.equal(cut.result.isError, true);
-  assert.equal(cut.value.state, 'failed');
+  assert.equal(cut.value.state, 'untested', 'cut off: it could not test');
+  assert.equal(cut.shown.fault, 'gateway');
   assert.match(cut.value.error, /cut off: the gateway restarted at .* while it ran\. Re-run it\./);
   const missing = await after.run({ project: 'Game', result_of: 'run_gone' }, {});
   assert.equal(missing.result.isError, true);
@@ -555,7 +562,7 @@ test('run_playtest: result_of while the run is still going says so and names the
   while (!said.some((l) => /Play turn/.test(l))) await new Promise((r) => setTimeout(r, 5));
   const mid = await s.run({ project: 'Game', result_of: 'last' }, { session: 'sess-B' });
   assert.equal(mid.value.state, 'running');
-  assert.match(mid.value.next, /^Running in the background\. Do your other work first\. When you have nothing else to do, block on run_playtest \{project: 'Game', result_of: 'run_id\d+'\}: it waits up to 300 s and answers the moment the run ends\. Never poll it in a loop or set sleep timers\.$/);
+  assert.match(mid.value.next, /^Running in the background\. Do your other work first\. When you have nothing else to do, block on playtest_result \{run: 'run_id\d+'\}: it waits up to 300 s and answers the moment the run ends\. Never poll it in a loop or set sleep timers\.$/);
   assert.match(mid.value.doing, /waiting for a Play turn on agent:copy1/);
   assert.equal(mid.result.isError, false);
   release();
@@ -821,7 +828,7 @@ test('run_playtest runs in the background by default: the call answers once a co
   assert.equal(started.isError, false);
   assert.match(first.run, /^run_id\d+$/);
   assert.equal(first.state, 'opening', 'answered as soon as the copy started opening');
-  assert.match(first.next, /^Running in the background\. Do your other work first\. When you have nothing else to do, block on run_playtest \{project: 'Game', result_of: 'run_id\d+'\}: it waits up to 300 s/);
+  assert.match(first.next, /^Running in the background\. Do your other work first\. When you have nothing else to do, block on playtest_result \{run: 'run_id\d+'\}: it waits up to 300 s/);
   assert.deepEqual(s.feature.detached(), [`run_playtest Game (${first.run}, started ${s.feature.runs.list()[0].startedAt.slice(11, 16)}Z)`], 'a pending update waits for it by name');
 
   // The run went on without its caller: it reached the Play turn. Its progress no longer goes to the call that answered.
@@ -855,9 +862,11 @@ test('run_playtest async: a run that ends before any copy answers whole; async: 
   const a = setup({ projects: none.projects });
   const r = await a.feature.tools[0].handler({ project: 'Game' }, {});
   const v = JSON.parse(textOf(r));
-  assert.equal(v.ok, true);
-  assert.match(v.untested, /no PlayTest\/Units or PlayTest\/Suites modules/);
-  assert.equal(v.state, undefined, 'the answer itself, not a state');
+  // D1: nothing to test is untested (an error), with the reason; the answer itself, not a running state.
+  assert.equal(r.isError, true);
+  assert.equal(v.verdict, 'untested');
+  assert.match(v.reason, /no PlayTest\/Units or PlayTest\/Suites modules/);
+  assert.equal(v.state, 'untested');
 
   const { projects } = oneProject(tmp());
   const s = setup({ projects });
@@ -866,7 +875,7 @@ test('run_playtest async: a run that ends before any copy answers whole; async: 
   assert.equal(whole.suites.passed, 2);
   const schema = s.feature.tools[0].inputSchema.properties;
   assert.equal(schema.async.type, 'boolean');
-  assert.match(s.feature.tools[0].description, /Runs in the background: it answers at once with a run id\. Do your other work first, then block on result_of: it answers the moment the run ends, or after 300 s with the state \(then call it again\)\. Never poll result_of in a loop or set sleep timers\. When every playtest machine is full it waits its turn in line, so never retry\./);
+  assert.match(s.feature.tools[0].description, /Runs in the background: it answers at once with a run id\. Do your other work first, then block on playtest_result \{run\}: it answers the moment the run ends, or after 300 s with the state \(then call it again\)\. Never poll it in a loop or set sleep timers\./);
   assert.deepEqual([schema.wait_seconds.type, schema.wait_seconds.minimum, schema.wait_seconds.maximum], ['integer', 0, 900]);
   assert.equal(schema.notify_thread, undefined, 'notify_thread is gone: the gateway posts into no chat app');
 });
@@ -1101,7 +1110,8 @@ test('a packed copy waits for its suites as long as the copies it stands for wou
   free = true;
   for (const go of gates.values()) go();
   await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
-  const a = JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', result_of: packed.run }, {})));
+  // Its whole answer (the compact one leaves out each copy's timing).
+  const a = s.feature.runs.answer(packed.run);
   assert.deepEqual(a.copies.map((c) => c.target_studio_id), ['agent:copy4']);
   // Three Play sessions, each with the limit of the copy it stands for.
   const timeouts = s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS');
@@ -1853,9 +1863,9 @@ test('run_playtest cancel: only the session that started a run may cancel it; a 
   const decision = s.activity.list().find((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY' && e.action === 'other');
   assert.equal(decision.summary, `run_playtest Game (${queued.run}) cancelled by the session that started it: it left the line before it had a copy`);
   const answer = await call({ project: 'Game', result_of: queued.run }, { session: 'owner' });
-  assert.deepEqual([answer.isError, answer.value.state, answer.value.cancelled, answer.value.error], [true, 'failed', true, 'Cancelled by the session that started it (run_playtest cancel).']);
+  assert.deepEqual([answer.isError, answer.value.state, answer.value.cancelled, answer.value.error], [true, 'untested', true, 'Cancelled by the session that started it (run_playtest cancel).']);
   const again = await call({ project: 'Game', cancel: queued.run }, { session: 'owner' });
-  assert.equal(again.value.error, `${queued.run} already ended (failed).`);
+  assert.equal(again.value.error, `${queued.run} already ended (untested).`);
 
   free = true;
   for (const g of gates.splice(0)) g();
@@ -1878,7 +1888,7 @@ test('run_playtest cancel: a running run has Play stopped and its copy closed on
   await until(() => s.feature.runs.list()[0].state !== 'running');
   const answer = await call({ project: 'Game', result_of: started.run }, { session: 'owner' });
   assert.equal(answer.value.cancelled, true);
-  assert.equal(answer.value.state, 'failed');
+  assert.equal(answer.value.state, 'untested');
   assert.match(answer.value.error, /Cancelled by the session that started it/);
   await until(() => s.closed.includes('agent:copy1'));
   await new Promise((r) => setTimeout(r, 20)); // not-a-rule: anything still closing has its chance
@@ -3047,4 +3057,71 @@ test('units: a poll whose answer was lost after it read the report reads it agai
   const r = await t.run({ project: 'Game', suites: [] });
   assert.equal(r.value.ok, true);
   assert.equal(t.calls.filter((c) => c.tool === 'units').length, 1);
+});
+
+// ------------------------------------------------------------ answers (10x plan D1, D3, D4)
+
+test('playtest_result: {run} collects the compact answer, {run, from} pages its lines, the whole answer is on disk (full_answer)', async () => {
+  const { projects } = oneProject(tmp(), { serverSuites: ['Round'], clientSuites: [] });
+  const dataDir = tmp();
+  const s = setup({
+    projects, dataDir,
+    studio: (kind, target) => {
+      if (kind !== 'poll') return undefined;
+      const { id } = s.sent.get(target);
+      const Cases = Array.from({ length: 120 }, (_, i) => ({ Suite: 'Round', Case: `case ${i}`, Status: 'fail', Seconds: 1, Message: `expected ${i} but the round never reached that phase` }));
+      return JSON.stringify({ Id: id, Ok: true, Result: { Ok: false, Seconds: 1, Cases } });
+    },
+  });
+  const result = s.feature.tools.find((t) => t.name === 'playtest_result');
+  assert.ok(result, 'playtest_result is a tool');
+  const started = JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', unit: false }, { intent: 'x', session: 'sess-R' })));
+  await until(() => s.feature.runs.list().every((x) => x.state !== 'running'));
+  const r = await result.handler({ run: started.run }, { session: 'sess-R' });
+  const a = JSON.parse(textOf(r));
+  assert.equal(r.isError, false, 'failing tests are an answer, not an error');
+  assert.equal(a.verdict, 'failed');
+  assert.ok(textOf(r).length < 4000, `compact: ${textOf(r).length} characters`);
+  assert.ok(a.more.from > 0 && a.more.from < 120);
+  assert.ok(fs.existsSync(a.full_answer), 'the whole answer is written on the hub');
+  assert.equal(JSON.parse(fs.readFileSync(a.full_answer, 'utf8')).suites.failed, 120);
+  const page = JSON.parse(textOf(await result.handler({ run: started.run, from: a.more.from }, {})));
+  assert.equal(page.from, a.more.from);
+  assert.match(page.lines[0], new RegExp(`^FAIL Round > case ${a.more.from} `));
+  // 'last' needs the game; the old names still work.
+  assert.equal((await result.handler({ run: 'last' }, {})).isError, true);
+  assert.equal(JSON.parse(textOf(await result.handler({ run: 'last', project: 'Game' }, { session: 'sess-R' }))).run, started.run);
+  assert.equal(JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', result_of: started.run }, {}))).verdict, 'failed');
+  await s.feature.stop();
+});
+
+test('idempotency_key: a resent call gets the run it started, never a second one; other arguments under the key are refused; the key is saved before the run joins the line', async () => {
+  const { projects } = oneProject(tmp());
+  const dataDir = tmp();
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const s = setup({ projects, dataDir, turn: async () => { await gate; return text({ ok: true, status: 'granted', ticket: 'pt_1' }); } });
+  const call = async (args) => { const r = await s.feature.tools[0].handler(args, { intent: 'x' }); return { isError: r.isError, value: JSON.parse(textOf(r)) }; };
+  const first = await call({ project: 'Game', idempotency_key: 'k-1' });
+  const saved = JSON.parse(fs.readFileSync(path.join(dataDir, 'playtest-runs.json'), 'utf8'));
+  assert.equal(saved.runs[0].idempotencyKey, 'k-1', 'on disk before it opened a copy');
+  const again = await call({ project: 'Game', idempotency_key: 'k-1', async: true });
+  assert.deepEqual([again.isError, again.value.run, again.value.resent], [false, first.value.run, true]);
+  const other = await call({ project: 'Game', suites: ['Round'], idempotency_key: 'k-1' });
+  assert.deepEqual([other.isError, other.value.verdict, other.value.run], [true, 'refused', first.value.run]);
+  assert.match(other.value.error, /already names run_id\d+, started with other arguments/);
+  release();
+  await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
+  const after = await call({ project: 'Game', idempotency_key: 'k-1' });
+  assert.deepEqual([after.isError, after.value.run, after.value.verdict, after.value.resent], [false, first.value.run, 'passed', true]);
+  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, 1, 'one run, one copy');
+  await s.feature.stop();
+});
+
+test('refused: a call that starts nothing answers verdict refused, the caller\'s to fix', async () => {
+  const { projects } = oneProject(tmp());
+  const s = setup({ projects });
+  const r = await s.feature.tools[0].handler({ project: 'Nope' }, { intent: 'x' });
+  const v = JSON.parse(textOf(r));
+  assert.deepEqual([r.isError, v.verdict, v.fault], [true, 'refused', 'yours']);
 });

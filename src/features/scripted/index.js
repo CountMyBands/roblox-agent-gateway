@@ -60,6 +60,10 @@ import {
   manualSkippedText, suiteManual, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from './harness.js';
 import { parseOverrides, resolveModule } from './overrides.js';
+import { compactAnswer, pageAnswer, verdictIsError, verdictOf } from './answer.js';
+import {
+  PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT,
+} from '../../constants/playtests.js';
 import { createNetwork, parseNetwork } from './network.js';
 import { pickedText, playtestOrder } from '../../core/playtestPick.js';
 import { purposeFrom } from '../../core/testCopy.js';
@@ -121,7 +125,9 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @property {string} id
  * @property {string} label            the run's label (its copies' purpose)
  * @property {string} project          the project asked for, or 'all'
- * @property {'running'|'passed'|'failed'|'untested'} state
+ * @property {'running'|'passed'|'failed'|'untested'} state  its verdict once it ended (answer.js verdictOf)
+ * @property {string} [idempotencyKey]  run_playtest idempotency_key (PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS)
+ * @property {string} [argsDigest]      what it was asked to run, to tell a resent call from another run under the same key
  * @property {string} startedAt        ISO
  * @property {string|null} finishedAt  ISO
  * @property {number|null} seconds
@@ -1798,12 +1804,19 @@ export function createFeature(ctx) {
     const avoid = new Set();
     let crashes = 0;
     let losses = 0;
+    let machineTries = 0;
     /** @type {{from: string, why: string, suites: string[], units: boolean, partial: Record<string, *>|null, r: Record<string, *>}|null} the copy lost mid-run (PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES) */
     let carried = null;
     let share = opts;
     const who = callCtx.runId ? `${label} (${callCtx.runId})` : label;
-    /** The answer: with a lost copy's results ahead of the copy that ran its suites again. @param {Record<string, *>} r @param {boolean} again */
+    /** The answer, saying how often it went back in line (the verdict's requeued). @param {Record<string, *>} r @param {boolean} again */
     const answer = (r, again) => {
+      const out = merged(r, again);
+      const requeued = crashes + losses + machineTries;
+      return requeued ? { ...out, requeued } : out;
+    };
+    /** With a lost copy's results ahead of the copy that ran its suites again. @param {Record<string, *>} r @param {boolean} again */
+    const merged = (r, again) => {
       if (!carried) return r;
       const c = carried;
       const errors = [...(c.r.errors ?? []), ...(r.errors ?? [])];
@@ -1835,7 +1848,7 @@ export function createFeature(ctx) {
       if (copyLost && losses < PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES) {
         losses++;
         avoid.add(copyLost.machine);
-        carried = { from: copyLost.machine, why: copyLost.why, suites: copyLost.suites, units: copyLost.units, partial: carried ? mergeReports([carried.partial, partial].filter(Boolean)) : partial, r: carried ? answer(r, false) : r };
+        carried = { from: copyLost.machine, why: copyLost.why, suites: copyLost.suites, units: copyLost.units, partial: carried ? mergeReports([carried.partial, partial].filter(Boolean)) : partial, r: carried ? merged(r, false) : r };
         activity.decide({
           constant: 'playtests.PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES', action: 'other', machine: copyLost.machine, ...(r.target_studio_id ? { studio: r.target_studio_id } : {}),
           summary: `${who}: the copy on '${copyLost.machine}' stopped answering mid-run (${copyLost.why}); ${[...(copyLost.units ? ['the unit tests'] : []), ...copyLost.suites].join(', ')} go back to the front of the line for another machine (${losses} of at most ${PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES}); what answered keeps its results`,
@@ -1855,6 +1868,7 @@ export function createFeature(ctx) {
       }
       if (!machineFault || tries >= PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES) return answer(r, !r.error);
       tries++;
+      machineTries = tries;
       avoid.add(machineFault);
       activity.decide({
         constant: 'playtests.PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES', action: 'other', machine: machineFault,
@@ -1969,6 +1983,8 @@ export function createFeature(ctx) {
       copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, ...(r.clients ? { clients: r.clients } : {}), timing: r.timing, ...(r.hub_save ? { hub_save: r.hub_save } : {}), ...(r.warning ? { warning: r.warning } : {}), ...(r.stale_source ? { stale_source: true } : {}), ...(r.rojo_sync ? { rojo_sync: r.rojo_sync } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}), ...(r.asset_warning ? { asset_warning: r.asset_warning } : {}), ...(r.audio_warning ? { audio_warning: r.audio_warning } : {}), ...(r.network ? { network: r.network } : {}) })),
       ...(runs.find((r) => r.clip) ? { clip: runs.find((r) => r.clip)?.clip } : {}),
       ...(packed ? { packed: true, packed_note: packed } : {}),
+      // How often its copies went back in line (a crashed or lost copy, a machine that could not run it): the verdict's requeued.
+      ...(runs.some((r) => r.requeued) ? { requeued: runs.reduce((n, r) => n + (Number(r.requeued) || 0), 0) } : {}),
       seconds: round((now() - started) / SECOND),
     };
     out.ok = !out.error && !(out.units?.failed) && !(out.suites?.failed);
@@ -2061,6 +2077,44 @@ export function createFeature(ctx) {
   };
   /** The write in flight, if any (stop() waits for it: the last state reaches the file). */
   const flushRuns = () => saving ?? Promise.resolve();
+
+  // Each recent run's whole answer, one file per run (PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR): the compact answer names it.
+  const answersDir = ctx.dataDir ? path.join(ctx.dataDir, PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR) : null;
+  /** @param {string} id */
+  const fullAnswerPath = (id) => (answersDir ? path.join(answersDir, `${id.replace(/[^A-Za-z0-9_-]+/g, '')}.json`) : null); // not-a-rule: file-name pattern
+  /**
+   * Writes a run's whole answer (done before the run answers, so the file it names is there), then removes in the
+   * background those of runs no longer recent; never throws. @param {string} id @param {Record<string, *>} value
+   */
+  const writeFullAnswer = async (id, value) => {
+    const file = fullAnswerPath(id);
+    const dir = answersDir;
+    if (!file || !dir) return;
+    try {
+      await fs.promises.mkdir(dir, { recursive: true });
+      await fs.promises.writeFile(file, `${JSON.stringify(value, null, 1)}\n`, 'utf8');
+    } catch (e) {
+      activity.event({ type: 'run-playtest', message: `could not save ${id}'s whole answer in ${PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR}: ${errorText(e)}` });
+      return;
+    }
+    const keep = new Set(recent.map((r) => path.basename(/** @type {string} */ (fullAnswerPath(r.id)))));
+    void (async () => {
+      for (const name of await fs.promises.readdir(dir)) {
+        if (name.endsWith('.json') && !keep.has(name)) await fs.promises.rm(path.join(dir, name), { force: true });
+      }
+    })().catch(() => { /* removed at the next run's end */ });
+  };
+  /** playtests.scripted.answerChars: about how long a compact answer may be. */
+  const answerChars = () => Math.max(1, Number(ctx.rules.get('playtests.scripted.answerChars')) || 1);
+  /**
+   * A finished run's answer as the agent reads it: compact, with its verdict (answer.js), isError only when untested.
+   * @param {TestRun} run @param {Record<string, *>} value its whole answer
+   * @returns {{value: Record<string, *>, isError: boolean}}
+   */
+  const finishedAnswer = (run, value) => {
+    const compact = compactAnswer(value, { run: run.id, budget: answerChars(), verbose: value.verbose === true, fullAnswer: fullAnswerPath(run.id) });
+    return { value: compact, isError: verdictIsError(compact.verdict) };
+  };
   if (runsFile) {
     try {
       const saved = JSON.parse(fs.readFileSync(runsFile, 'utf8'));
@@ -2140,6 +2194,35 @@ export function createFeature(ctx) {
     return parts.join(' | ');
   }
 
+  /** Runs are kept under the project's name (or 'all'); the agent may have named it by id or label. @param {string} query */
+  const ofProjectNamed = (query) => {
+    const found = !query || query.toLowerCase() === 'all' ? null : deps.projects?.find(query);
+    const name = (found && 'project' in found ? found.project.name : query).toLowerCase();
+    return (/** @type {TestRun} */ r) => r.project.toLowerCase() === name;
+  };
+
+  /**
+   * A kept run by id, or 'last': the newest run of the project from this agent's session (else anyone's).
+   * @param {string} which @param {string} query @param {RunCallCtx} callCtx @returns {TestRun|undefined}
+   */
+  function findRun(which, query, callCtx) {
+    if (which !== 'last') return recent.find((r) => r.id === which);
+    const mine = recent.filter(ofProjectNamed(query));
+    return mine.find((r) => callCtx.session && sessions.get(r.id) === callCtx.session) ?? mine[0];
+  }
+
+  /** The answer for a run that is not kept (refused: nothing to read). @param {string} which @param {string} query */
+  function notKept(which, query) {
+    const known = query ? recent.filter(ofProjectNamed(query)).map((r) => `${r.id} (${r.state}, started ${r.startedAt})`) : [];
+    const error = which === 'last' && !query
+      ? "run 'last' needs project: the game whose newest run you want."
+      : `No run_playtest ${which === 'last' ? `of ${query}` : which} is kept: it ran before the gateway restarted at ${bootAt}, or it is older than the last ${PLAYTESTS_SCRIPTED_RECENT_RUNS} runs. Re-run it.${known.length ? ` Recent runs: ${known.join('; ')}.` : ''}`;
+    return refusedAnswer(error);
+  }
+
+  /** D1: a call that started nothing (a bad argument, an unknown run): verdict refused, the caller's to fix. @param {string} error @param {Record<string, *>} [extra] */
+  const refusedAnswer = (error, extra = {}) => ({ value: { ok: false, verdict: 'refused', fault: 'yours', ...extra, error }, isError: true });
+
   /**
    * result_of: an earlier run's answer, for a background run (async) or an agent whose call was cut off before it came back.
    * A run id, or 'last': the newest run of the project from this agent's session (else anyone's). A run still going is
@@ -2151,20 +2234,8 @@ export function createFeature(ctx) {
    * @returns {Promise<{value: Record<string, *>, isError: boolean}>}
    */
   async function resultOf(which, query, callCtx, waitSeconds) {
-    // Runs are kept under the project's name (or 'all'); the agent may have named it by id or label.
-    const found = query.toLowerCase() === 'all' ? null : deps.projects?.find(query);
-    const name = (found && 'project' in found ? found.project.name : query).toLowerCase();
-    const ofProject = (/** @type {TestRun} */ r) => r.project.toLowerCase() === name;
-    /** @type {TestRun|undefined} */
-    let run;
-    if (which === 'last') {
-      const mine = recent.filter((r) => ofProject(r));
-      run = mine.find((r) => callCtx.session && sessions.get(r.id) === callCtx.session) ?? mine[0];
-    } else run = recent.find((r) => r.id === which);
-    if (!run) {
-      const known = recent.filter((r) => ofProject(r)).map((r) => `${r.id} (${r.state}, started ${r.startedAt})`);
-      return { value: { ok: false, error: `No run_playtest ${which === 'last' ? `of ${query}` : which} is kept: it ran before the gateway restarted at ${bootAt}, or it is older than the last ${PLAYTESTS_SCRIPTED_RECENT_RUNS} runs. Re-run it.${known.length ? ` Recent runs: ${known.join('; ')}.` : ''}` }, isError: true };
-    }
+    const run = findRun(which, query, callCtx);
+    if (!run) return notKept(which, query);
     const entry = live.get(run.id);
     if (run.state === 'running' && entry && waitSeconds > 0) {
       const sink = callCtx.progress;
@@ -2178,8 +2249,37 @@ export function createFeature(ctx) {
       try { await waitAtMost(entry.done, waitSeconds * SECOND, callCtx.signal); } finally { waitingNow = false; if (timer) clearInterval(timer); if (sink) entry.sinks.delete(sink); }
     }
     if (run.state === 'running') return { value: stateAnswer(run), isError: false };
-    const value = answers.get(run.id) ?? { ok: run.state !== 'failed', games: run.games };
-    return { value: { ...value, run: run.id, state: run.state }, isError: !value.ok };
+    // D1: a run whose tests failed is an answer, not an error; only an untested one is.
+    return finishedAnswer(run, wholeAnswer(run));
+  }
+
+  /** A finished run's whole answer (kept, else what its record says). @param {TestRun} run @returns {Record<string, *>} */
+  const wholeAnswer = (run) => {
+    const kept = answers.get(run.id);
+    if (kept) return kept;
+    const failures = run.games.flatMap((g) => g.failures ?? []);
+    const passed = run.games.reduce((n, g) => n + (g.units?.passed ?? 0) + (g.suites?.passed ?? 0), 0);
+    const error = run.games.map((g) => g.error ?? g.untested).filter(Boolean).join('; ');
+    return {
+      ok: run.state === 'passed', games: run.games,
+      ...(passed + failures.length ? { suites: { passed, failed: failures.length, ...(failures.length ? { failures: failures.map((line) => ({ line })) } : {}) } } : {}),
+      ...(error || (run.state !== 'passed' && !failures.length) ? { error: error || run.state } : {}),
+    };
+  };
+
+  /**
+   * playtest_result {run, from}: the lines of a finished run's answer from `from` on (the compact answer's more.from),
+   * as many as fit playtests.scripted.answerChars. A run still going answers its state.
+   * @param {string} which a run id, or 'last' @param {string} query its project (for 'last') @param {number} from @param {RunCallCtx} callCtx
+   * @returns {{value: Record<string, *>, isError: boolean}}
+   */
+  function pageOf(which, query, from, callCtx) {
+    const run = findRun(which, query, callCtx);
+    if (!run) return notKept(which, query);
+    if (run.state === 'running') return { value: stateAnswer(run), isError: false };
+    const value = wholeAnswer(run);
+    const page = pageAnswer(value, { run: run.id, from, budget: answerChars(), verbose: value.verbose === true });
+    return { value: page, isError: verdictIsError(page.verdict) };
   }
   /**
    * cancel: ends a run for the agent session that started it (PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY). Its shares still in
@@ -2189,7 +2289,7 @@ export function createFeature(ctx) {
    */
   function cancelRun(id, callCtx) {
     const run = recent.find((r) => r.id === id);
-    if (!run) return { value: { ok: false, error: `No run_playtest ${id} is kept: it ran before the gateway restarted at ${bootAt}, or it is older than the last ${PLAYTESTS_SCRIPTED_RECENT_RUNS} runs.` }, isError: true };
+    if (!run) return refusedAnswer(`No run_playtest ${id} is kept: it ran before the gateway restarted at ${bootAt}, or it is older than the last ${PLAYTESTS_SCRIPTED_RECENT_RUNS} runs.`);
     // PLAYTESTS_SCRIPTED_CANCEL_WHEN_OWNER_GONE: a run whose session has ended may be cancelled by any session.
     const owner = sessions.get(id);
     const clients = /** @type {*} */ (router)?.clients;
@@ -2201,10 +2301,10 @@ export function createFeature(ctx) {
         constant: 'playtests.PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY', action: 'refuse',
         summary: `Refused to cancel ${run.label} (${id}): only the agent session that started it may cancel it`, detail: { run: id, project: run.project },
       });
-      return { value: { ok: false, run: id, error: `Only the session that started ${id} may cancel it.` }, isError: true };
+      return refusedAnswer(`Only the session that started ${id} may cancel it.`, { run: id });
     }
     const entry = live.get(id);
-    if (run.state !== 'running' || !entry) return { value: { ok: false, run: id, state: run.state, error: `${id} already ended (${run.state}).` }, isError: true };
+    if (run.state !== 'running' || !entry) return refusedAnswer(`${id} already ended (${run.state}).`, { run: id, state: run.state });
     cancelled.add(id);
     // Its shares still waiting for a slot leave the line; those waiting for room or their launch turn end at their next look.
     let dropped = 0;
@@ -2235,7 +2335,7 @@ export function createFeature(ctx) {
     }
     admit();
     moved();
-    return { value: { ok: true, run: id, cancelled: targets.length ? 'running' : 'queued', ...(targets.length ? { closing: targets } : {}), next: `It ends at its next step; result_of: '${id}' gives its answer.` }, isError: false };
+    return { value: { ok: true, run: id, cancelled: targets.length ? 'running' : 'queued', ...(targets.length ? { closing: targets } : {}), next: `It ends at its next step; playtest_result {run: '${id}'} gives its answer.` }, isError: false };
   }
 
   /** @param {Record<string, *>} r @returns {RunGame} */
@@ -2251,47 +2351,71 @@ export function createFeature(ctx) {
   /** @type {Map<string, Live>} runs still going, by id */
   const live = new Map();
 
+  /** The arguments that pick what a run does, as one digest (PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS); how it is waited for is left out. @param {Record<string, *>} args */
+  const argsDigest = (args) => {
+    const skip = new Set(['intent', 'async', 'wait_seconds', 'idempotency_key', 'result_of', 'cancel']);
+    /** @param {*} v @returns {*} */
+    const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
+    const picked = Object.fromEntries(Object.entries(args).filter(([k, v]) => !skip.has(k) && v !== undefined));
+    return crypto.createHash('sha256').update(JSON.stringify(sorted(picked))).digest('hex');
+  };
+
   /**
    * @param {Record<string, *>} args @param {RunCallCtx} callCtx
    * @returns {Promise<{value: Record<string, *>, isError: boolean}>}
    */
   async function toolRun(args, callCtx) {
     const query = String(args.project ?? '').trim();
-    if (!query) return { value: { ok: false, error: "Name the project (see rojo_projects), or 'all'." }, isError: true };
+    if (!query) return refusedAnswer("Name the project (see rojo_projects), or 'all'.");
     if (typeof args.cancel === 'string' && args.cancel.trim()) return cancelRun(args.cancel.trim(), callCtx);
     if (typeof args.result_of === 'string' && args.result_of.trim()) {
       const asked = args.wait_seconds == null ? collectWaitSeconds() : Number(args.wait_seconds);
-      if (!Number.isFinite(asked) || asked < 0) return { value: { ok: false, error: `wait_seconds is 0 to ${PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS}.` }, isError: true };
+      if (!Number.isFinite(asked) || asked < 0) return refusedAnswer(`wait_seconds is 0 to ${PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS}.`);
       return resultOf(args.result_of.trim(), query, callCtx, Math.min(asked, PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS));
+    }
+    const background = typeof args.async === 'boolean' ? args.async : PLAYTESTS_SCRIPTED_ASYNC_DEFAULT;
+    // PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS: a call sent again with its key gets the run it started, never a second one.
+    // Nothing below waits until startRun has recorded the key, so two calls with one key cannot both start a run.
+    const key = PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS && typeof args.idempotency_key === 'string' ? args.idempotency_key.trim() : '';
+    const digest = key ? argsDigest(args) : '';
+    const same = key ? recent.find((r) => r.idempotencyKey === key) : undefined;
+    if (same) {
+      if (same.argsDigest !== digest) return refusedAnswer(fill(PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, { key, run: same.id }), { run: same.id });
+      const going = live.get(same.id);
+      if (same.state === 'running' && going) {
+        if (!background) { const out = await going.done; return { ...out, value: { ...out.value, resent: true } }; }
+        return { value: { ...stateAnswer(same), resent: true }, isError: false };
+      }
+      const out = finishedAnswer(same, wholeAnswer(same));
+      return { ...out, value: { ...out.value, resent: true } };
     }
     /** @type {Project[]} */
     let projects;
     if (query.toLowerCase() === 'all') projects = allProjects();
     else {
       const found = need('projects').find(query);
-      if ('error' in found) return { value: { ok: false, error: found.error }, isError: true };
+      if ('error' in found) return refusedAnswer(found.error);
       projects = [found.project];
     }
     // overrides (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY): checked and found now, so a bad one answers before any copy opens.
     const asked = parseOverrides(args.overrides, args.overrides_module);
-    if (asked && 'error' in asked) return { value: { ok: false, error: asked.error }, isError: true };
+    if (asked && 'error' in asked) return refusedAnswer(asked.error);
     if (asked) {
-      if (query.toLowerCase() === 'all' || projects.length !== 1) return { value: { ok: false, error: "overrides name one game's settings: run one project, not 'all'." }, isError: true };
+      if (query.toLowerCase() === 'all' || projects.length !== 1) return refusedAnswer("overrides name one game's settings: run one project, not 'all'.");
       const where = resolveModule(projects[0].projectPath, String(args.overrides_module), files);
-      if ('error' in where) return { value: { ok: false, error: where.error }, isError: true };
+      if ('error' in where) return refusedAnswer(where.error);
       args = { ...args, overridePlan: { module: String(args.overrides_module).trim(), path: where.path, overrides: asked.overrides } };
     }
     // network (PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE): checked now, so a bad value answers before any copy opens.
     if (args.network !== undefined && args.network !== null) {
       const lagAsked = parseNetwork(args.network);
-      if ('error' in lagAsked) return { value: { ok: false, error: lagAsked.error }, isError: true };
+      if ('error' in lagAsked) return refusedAnswer(lagAsked.error);
       args = { ...args, networkLag: lagAsked.lag };
     }
-    const background = typeof args.async === 'boolean' ? args.async : PLAYTESTS_SCRIPTED_ASYNC_DEFAULT;
     /** @type {() => void} */
     let placed = () => {};
     const isPlaced = new Promise((resolve) => { placed = () => resolve(undefined); });
-    const { record, entry } = startRun(projects, args, callCtx, placed);
+    const { record, entry } = startRun(projects, args, callCtx, placed, key ? { key, digest } : null);
     if (!background) return entry.done;
     // In the background: answer once a copy is queued or opening (a run that ends before, such as one with no tests, answers whole).
     await Promise.race([entry.done, isPlaced]);
@@ -2304,9 +2428,10 @@ export function createFeature(ctx) {
   /**
    * Starts a run; it goes on to the end whoever waits for it.
    * @param {Project[]} projects @param {Record<string, *>} args @param {RunCallCtx} callCtx @param {() => void} placed
+   * @param {{key: string, digest: string}|null} [idem]  its idempotency_key: saved before the run joins the line (PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS)
    * @returns {{record: TestRun, entry: Live}}
    */
-  function startRun(projects, args, callCtx, placed) {
+  function startRun(projects, args, callCtx, placed, idem = null) {
     const startedAt = now();
     /** @type {TestRun} */
     const record = {
@@ -2315,6 +2440,7 @@ export function createFeature(ctx) {
       intent: callCtx.intent ?? null, copies: [], games: [], report: null,
       ...(args.overridePlan ? { overrides: args.overridePlan.overrides.map((/** @type {*} */ o) => ({ key: o.key, new: o.value })) } : {}),
       ...(args.networkLag ? { network: { incomingReplicationLag: args.networkLag } } : {}),
+      ...(idem ? { idempotencyKey: idem.key, argsDigest: idem.digest } : {}),
     };
     // The report's name is fixed now, so the run can say where it will be while it runs.
     const base = args.report === true ? reportBase(record.project, startedAt, record.id) : null;
@@ -2323,7 +2449,7 @@ export function createFeature(ctx) {
     recent.splice(PLAYTESTS_SCRIPTED_RECENT_RUNS);
     if (callCtx.session) sessions.set(record.id, callCtx.session);
     prune();
-    saveRuns();
+    const persisted = saveRuns();
     // Every keep-alive names the run, so an agent whose call is cut off can ask for it (result_of). The lines go to
     // whoever waits on the run now: the call that started it until it answers, then each result_of call while it waits.
     const tail = base ? ` (report: ${base}.md)` : '';
@@ -2373,29 +2499,38 @@ export function createFeature(ctx) {
       }
       value.run = record.id;
       if (cancelled.delete(record.id)) { value.ok = false; value.cancelled = true; value.error = value.error ?? PLAYTESTS_SCRIPTED_CANCEL_TEXT; }
+      if (projects.length !== 1 && results.some((r) => r.requeued)) value.requeued = results.reduce((n, r) => n + (Number(r.requeued) || 0), 0);
+      if (args.verbose === true) value.verbose = true;
+      // D1: passed and failed are the tests' answer; untested (it could not test) says why, whose fault and if it went back in line.
+      const judged = verdictOf(value);
+      Object.assign(value, { verdict: judged.verdict, ...(judged.reason ? { reason: judged.reason } : {}), ...(judged.fault !== 'none' ? { fault: judged.fault } : {}) });
       answers.set(record.id, value);
+      const written = writeFullAnswer(record.id, value);
       record.games = results.map(gameOf);
       record.finishedAt = new Date(now()).toISOString();
       record.seconds = round((now() - startedAt) / SECOND);
       record.report = value.report ?? null;
       if (value.overrides) record.overrides = value.overrides;
-      record.state = !value.ok ? 'failed' : results.length && results.every((r) => r.untested) ? 'untested' : 'passed';
+      record.state = judged.verdict === 'refused' ? 'untested' : judged.verdict;
       entry.finished = true;
       live.delete(record.id);
       // A turn the run still holds (its copy lost, Play not stopped) has no one left to end it, once its copies' Play
       // stops and closes (they run after the answer) are done.
       void Promise.allSettled(wrapUps).then(() => { try { deps.playtests?.playtests?.endTurnsOf?.('run', record.id); } catch { /* nothing left to end */ } });
       saveRuns();
-      activity.event({ type: 'run-playtest', message: `${record.label} ${record.state} in ${record.seconds} s` });
-      return { value, isError: !value.ok };
+      activity.event({ type: 'run-playtest', message: `${record.label} ${record.state} in ${record.seconds} s${judged.reason ? ` (${judged.reason.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)})` : ''}` });
+      // The whole answer's file is there before the answer that names it goes out.
+      await written;
+      return finishedAnswer(record, value);
     };
-    entry.done = go();
+    // PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS: a keyed run is on disk before it joins the line, so a resend after a restart finds it.
+    entry.done = idem ? persisted.then(go) : go();
     return { record, entry };
   }
 
   const tool = {
     name: 'run_playtest',
-    description: `Run a game's scripted tests in your own test copy: PlayTest/${UNITS_FOLDER} in Edit mode, then PlayTest/${SUITES_FOLDER} in Play, then the copy closes. Runs in the background: it answers at once with a run id. Do your other work first, then block on result_of: it answers the moment the run ends, or after ${collectWaitSeconds()} s with the state (then call it again). Never poll result_of in a loop or set sleep timers. When every playtest machine is full it waits its turn in line, so never retry. ${PLAYTESTS_SCRIPTED_DESCRIPTION_HINT}.`,
+    description: `Run a game's scripted tests in your own test copy: PlayTest/${UNITS_FOLDER} in Edit mode, then PlayTest/${SUITES_FOLDER} in Play, then the copy closes. Runs in the background: it answers at once with a run id. Do your other work first, then block on playtest_result {run}: it answers the moment the run ends, or after ${collectWaitSeconds()} s with the state (then call it again). Never poll it in a loop or set sleep timers. The answer's verdict: passed or failed (your tests' answer; failing lines first), untested (an error: it could not test, with reason and fault) or refused. When every playtest machine is full it waits its turn in line, so never retry; give idempotency_key to make a resend safe. ${PLAYTESTS_SCRIPTED_DESCRIPTION_HINT}.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -2409,10 +2544,11 @@ export function createFeature(ctx) {
         orientation: { type: 'string', enum: ['portrait', 'landscape'] },
         clip: { type: 'boolean', description: 'Record one clip of the suite run.' },
         report: { type: 'boolean', description: 'Also write a release-check report (.md and .json).' },
-        verbose: { type: 'boolean', description: 'Every case line, not only failures.' },
-        cancel: { type: 'string', description: 'Instead of running: end one of your own runs by its run id, or a run whose agent session has ended (queued: leaves the line; running: Play stops and its copies close).' },
-        result_of: { type: 'string', description: `Instead of running: a run's answer by its run id, or 'last' for your newest run of project. Blocks until the run ends (up to wait_seconds), sending progress (place in line, the suite playing, passes and fails so far) every few seconds, else answers its state. Cancelling the call stops the wait; the run goes on.` },
-        wait_seconds: { type: 'integer', minimum: 0, maximum: PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS, description: `With result_of: how long to wait for the run to end, answering the moment it does. Default ${collectWaitSeconds()} (the gateway's setting); 0 answers its state at once.` },
+        verbose: { type: 'boolean', description: 'Passing case lines too, after the failures.' },
+        idempotency_key: { type: 'string', description: 'Any unique string for this run: sending the same call again (after a timeout or a dropped link) returns the run it started instead of starting another.' },
+        cancel: { type: 'string', description: 'Old name, kept for one release: use playtest_result {run, cancel: true}.' },
+        result_of: { type: 'string', description: 'Old name, kept for one release: use playtest_result {run}.' },
+        wait_seconds: { type: 'integer', minimum: 0, maximum: PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS, description: 'With result_of (old name): as playtest_result wait_seconds.' },
         async: { type: 'boolean', description: 'Default true. false: wait for the whole run in this call.' },
         overrides: { type: 'object', description: 'This run only: settings to change in its own copies before Units and Play, as dotted keys into the table overrides_module returns, e.g. {"Body.Machine": true}. Values: JSON, no null. A key that does not resolve fails the run before Play. Nothing on disk or in other runs changes.', additionalProperties: true },
         overrides_module: { type: 'string', description: 'The settings ModuleScript overrides change, or a Folder of them (each key starting with its child module): a repo path (src/Common/Shared/Settings) or a DataModel path (ReplicatedStorage.Common.Shared.Settings).' },
@@ -2439,12 +2575,63 @@ export function createFeature(ctx) {
     },
   };
 
+  // playtest_result: a run's answer, its next lines, or its end (the 10x plan D3; result_of and cancel are its old names).
+  const resultTool = {
+    name: 'playtest_result',
+    description: `A run_playtest run's answer. {run}: blocks until the run ends (up to wait_seconds), sending progress, and answers its verdict and failing lines first, or its state. {run, from}: the answer's lines from from on (its more.from). {run, cancel: true}: ends your run (queued: leaves the line; running: Play stops and its copies close). Never poll it in a loop or set sleep timers.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        run: { type: 'string', description: "The run id run_playtest answered, or 'last' (with project) for your newest run of a game." },
+        project: { type: 'string', description: "With run 'last': the Rojo project." },
+        from: { type: 'integer', minimum: 0, description: "The first line to give (an answer's more.from); answers at once." },
+        wait_seconds: { type: 'integer', minimum: 0, maximum: PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS, description: `How long to wait for the run to end, answering the moment it does. Default ${collectWaitSeconds()} (the gateway's setting); 0 answers its state at once.` },
+        cancel: { type: 'boolean', description: 'End the run instead: your own, or one whose agent session has ended.' },
+      },
+      required: ['run'],
+      additionalProperties: false,
+    },
+    readOnly: false,
+    /** @param {Record<string, *>} args @param {RunCallCtx} [callCtx] @returns {Promise<ToolResult>} */
+    async handler(args, callCtx) {
+      /** @type {{value: Record<string, *>, isError: boolean}} */
+      let out;
+      try { out = await toolResult(args ?? {}, callCtx ?? {}); } catch (e) { out = { value: { ok: false, error: errorText(e) }, isError: true }; }
+      const { value, isError } = out;
+      return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value, isError };
+    },
+  };
+
+  /**
+   * playtest_result's work: cancel, a page from `from`, or result_of's wait.
+   * @param {Record<string, *>} args @param {RunCallCtx} callCtx @returns {Promise<{value: Record<string, *>, isError: boolean}>}
+   */
+  async function toolResult(args, callCtx) {
+    const which = String(args.run ?? '').trim();
+    const query = String(args.project ?? '').trim();
+    if (!which) return refusedAnswer("Name the run: the run id run_playtest answered, or 'last' with project.");
+    if (args.cancel === true) {
+      const run = findRun(which, query, callCtx);
+      return run ? cancelRun(run.id, callCtx) : notKept(which, query);
+    }
+    if (args.from != null) {
+      const from = Number(args.from);
+      if (!Number.isFinite(from) || from < 0) return refusedAnswer('from is a line number, 0 or more.');
+      return pageOf(which, query, from, callCtx);
+    }
+    const asked = args.wait_seconds == null ? collectWaitSeconds() : Number(args.wait_seconds);
+    if (!Number.isFinite(asked) || asked < 0) return refusedAnswer(`wait_seconds is 0 to ${PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS}.`);
+    return resultOf(which, query, callCtx, Math.min(asked, PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS));
+  }
+
   return {
     name: 'scripted',
-    tools: [tool],
+    tools: [tool, resultTool],
     runs: {
       /** GET /api/playtests testRuns: running and finished runs, newest first (TestRun, README.md). @returns {TestRun[]} */
       list: () => structuredClone(recent),
+      /** A finished run's whole answer (the compact one leaves out timings and lines past the budget), or null. @param {string} id */
+      answer: (id) => (answers.has(id) ? structuredClone(answers.get(id)) : null),
     },
     injectHarness,
     /** run_playtest network: beforeStart for the launcher (each launch on a machine where a run plays with delay). */

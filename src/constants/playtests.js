@@ -1677,7 +1677,63 @@ export const PLAYTESTS_SCRIPTED_RESULT_OF_PROGRESS_MS = 5000;
  * Why: the caller must know how to collect the answer without polling (Daily Usage 2026-12-08: sleep timers and
  *   result_of loops were the day's biggest background cost).
  */
-export const PLAYTESTS_SCRIPTED_COLLECT_TEXT = "Running in the background. Do your other work first. When you have nothing else to do, block on run_playtest {project: '{project}', result_of: '{run}'}: it waits up to {seconds} s and answers the moment the run ends. Never poll it in a loop or set sleep timers.";
+export const PLAYTESTS_SCRIPTED_COLLECT_TEXT = "Running in the background. Do your other work first. When you have nothing else to do, block on playtest_result {run: '{run}'}: it waits up to {seconds} s and answers the moment the run ends. Never poll it in a loop or set sleep timers.";
+
+/**
+ * What a compact run_playtest answer says when lines are left over (playtests.scripted.answerChars); {run} and {from}.
+ *
+ * Why: result_of answers ran p50 6 K, p90 29 K, max 61 K characters and were cut on the agent's side, so agents asked
+ *   again "to read the full failure lines" (about 1,047 near-instant calls in 4 days). The rest pages instead.
+ * Applies to: run_playtest, playtest_result
+ * Learned from: the 10x plan D3, 2026-12-11
+ */
+export const PLAYTESTS_SCRIPTED_PAGE_TEXT = "playtest_result {run: '{run}', from: {from}} gives the next lines.";
+
+/**
+ * The shortest a single line is cut to when it alone is longer than playtests.scripted.answerChars (characters).
+ *
+ * Why: a stack trace longer than the whole budget still shows its start, so the answer always names the first failure.
+ * Applies to: run_playtest, playtest_result
+ * Learned from: the 10x plan D3, 2026-12-11
+ */
+export const PLAYTESTS_SCRIPTED_ANSWER_MIN_CHARS = 200;
+
+/**
+ * Whose fault an untested run is when its reason's text names none (TOOLS_FAULT_PATTERNS): the gateway's.
+ *
+ * Why: a run that could not test is the gateway's to explain until its reason shows otherwise (a dead Studio is
+ *   Roblox's, a missing harness the caller's); History's fault table keeps the reason to tell (10x plan D1, D2).
+ * Same for everyone: a classification, not a preference.
+ * Applies to: run_playtest (verdict untested), History
+ * Learned from: the 10x plan D1, 2026-12-11
+ */
+export const PLAYTESTS_SCRIPTED_UNTESTED_FAULT = 'gateway';
+
+/**
+ * Folder in the data folder where each recent run's whole answer is written as <run id>.json (full_answer), removed
+ * when the run leaves the recent runs (PLAYTESTS_SCRIPTED_RECENT_RUNS).
+ *
+ * Why: the compact answer (playtests.scripted.answerChars) leaves out each copy's timing, sync and the lines past the
+ *   budget; one file per run keeps all of it readable on the hub without asking the gateway again.
+ * Applies to: run_playtest, playtest_result
+ * Learned from: the 10x plan D3, 2026-12-11
+ */
+export const PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR = 'playtest-answers';
+
+/**
+ * run_playtest idempotency_key: the same key returns the run it started (state or answer), never a second run. The key
+ * and a digest of the run's arguments are saved with the run (PLAYTESTS_SCRIPTED_RUNS_FILE) before it joins the line,
+ * so a call cut off by a timeout, a dropped link or a restart, sent again, gets the same run id. Kept as long as the
+ * run is among the recent runs (PLAYTESTS_SCRIPTED_RECENT_RUNS).
+ *
+ * Why: an agent whose call timed out could not tell whether its run started, and a resubmit launched it twice.
+ * Applies to: run_playtest
+ * Learned from: the 10x plan D4, 2026-12-11
+ */
+export const PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS = true;
+
+/** What a run_playtest whose idempotency_key names a run with other arguments answers; {key} and {run}. */
+export const PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT = "idempotency_key '{key}' already names {run}, started with other arguments. Use a new key for a new run, or playtest_result {run: '{run}'} for that one.";
 
 /**
  * File in the data folder that keeps the recent runs (PLAYTESTS_SCRIPTED_RECENT_RUNS) and their answers.

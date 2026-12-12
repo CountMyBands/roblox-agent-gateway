@@ -121,7 +121,10 @@ const only = (name, args, key) => name === 'run_playtest' && typeof args?.[key] 
  * runs (APP_UPDATE_LETS_CANCELS_THROUGH): a pending update neither turns it away nor waits for it.
  * @param {string} name @param {Record<string, *>} args
  */
-const collects = (name, args) => (APP_UPDATE_LETS_COLLECTS_THROUGH && only(name, args, 'result_of')) || (APP_UPDATE_LETS_CANCELS_THROUGH && only(name, args, 'cancel'));
+// playtest_result reads (or, with cancel, ends) a run as run_playtest's result_of and cancel do (their old names).
+const reads = (name, args) => name === 'playtest_result' && args?.cancel !== true;
+const ends = (name, args) => name === 'playtest_result' && args?.cancel === true;
+const collects = (name, args) => (APP_UPDATE_LETS_COLLECTS_THROUGH && (only(name, args, 'result_of') || reads(name, args))) || (APP_UPDATE_LETS_CANCELS_THROUGH && (only(name, args, 'cancel') || ends(name, args)));
 
 /**
  * The fields a per-machine row starts with, in this order (the test-copy pick, /api/devices-map, device health):

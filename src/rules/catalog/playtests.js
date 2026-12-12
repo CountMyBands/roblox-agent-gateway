@@ -78,6 +78,13 @@ export default [
     appliesTo: ['run_playtest'], v2: 'lib/scripted-playtests.js:34 (scriptedPlaytests.reportDir)',
   }),
   defineRule({
+    id: 'playtests.scripted.answerChars', title: 'Length of a test run’s answer', group,
+    type: t.number({ min: 500, max: 60000 }), default: 3000, level: 'advanced',
+    why: "A finished run_playtest answers its verdict and counts, then its failing case lines first, console errors next and passing lines only with verbose, up to about this many characters; playtest_result {run, from} pages the rest and full_answer names the whole answer's file on the hub. Longer answers cost the agent more context on every read; agents cut long ones off and asked again.",
+    learnedFrom: { date: '2026-12-11', ref: '10x plan D3: result_of answers ran p50 6 K, p90 29 K, max 61 K characters; about 1,047 near-instant re-reads to see failure lines' },
+    appliesTo: ['run_playtest', 'playtest_result'], v2: 'new in v3',
+  }),
+  defineRule({
     id: 'playtests.scripted.collectWaitSeconds', title: 'Wait for a run’s answer', group,
     type: t.duration('s', { min: 0, max: 900 }), default: 300, level: 'advanced',
     why: "How long one run_playtest result_of call waits for a background run to end when the agent gives no wait_seconds; it answers the moment the run ends. Longer means fewer calls for a long run; shorter means a message sent to the agent meanwhile reaches it sooner, since it waits until the call answers. At most 900 (PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS).",
