@@ -1,4 +1,6 @@
 # Shell scripts run on Macs (some are copied straight from a Windows checkout).
 *.sh text eol=lf
+# Mac property lists go to the Mac build as they are; codesign's entitlements parser refuses CRLF ("AMFIUnserializeXML: syntax error near line 1").
+*.plist text eol=lf
 # The built Studio plugin is kept byte for byte as `npm run build:plugin` wrote it (its hash is in build.json).
 src/features/rojo/plugin/build/** -text

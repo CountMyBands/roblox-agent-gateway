@@ -7,9 +7,10 @@
 # Background only: no window, no keyboard or mouse, and `nice` so the person working on the Mac
 # keeps a responsive machine. node_modules stays in src/ between builds (npm ci only when
 # package-lock.json changed) and the Swift helper is rebuilt only when its source changed, so a
-# usual build is electron-builder, an ad-hoc signature and a zip. The release stays ad-hoc signed:
-# each Mac re-signs it with its own identity when it installs it (app/mac/sign-app.sh), so its
-# privacy permissions last.
+# usual build is electron-builder, a signature and a zip. A Mac with a Developer ID Application identity
+# (and a notarization key) signs, notarizes and staples the release (see "Developer ID" below); else it
+# stays ad-hoc signed and each Mac re-signs it with its own identity when it installs it
+# (app/mac/sign-app.sh), so its privacy permissions last.
 #
 # Prints RELEASE_SHA256:<hex> and RELEASE_ZIP:<path> on success.
 set -eu
@@ -52,11 +53,43 @@ cp -R "$CACHE/mac-tools/$tools" bin/mac-tools
 rm -rf bin/rojo
 node scripts/fetch-rojo.mjs macos-aarch64 bin/rojo "$CACHE/rojo"
 
+# Developer ID: when this Mac's keychains hold a "Developer ID Application" identity, the app is
+# signed with it (hardened runtime) and, with an App Store Connect API key in $CACHE/signing (notary.json
+# {"keyId", "issuer"} beside AuthKey_<keyId>.p8, readable by this user only), notarized by Apple and stapled: a download
+# opens with no Gatekeeper prompt, and macOS keeps its privacy grants across updates by the team, so the Macs that
+# install it leave it as it is (app/macSigning.js). Without one it stays ad-hoc, as before, and each Mac re-signs it.
+SIGNING="$CACHE/signing"
+DEVID=$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"Developer ID Application: \(.*\)"$/\1/p' | head -1)
+NOTARIZE=false
+if [ -n "$DEVID" ]; then
+  if [ -f "$SIGNING/notary.json" ]; then
+    APPLE_API_KEY_ID=$(node -p "require(process.argv[1]).keyId" "$SIGNING/notary.json")
+    APPLE_API_ISSUER=$(node -p "require(process.argv[1]).issuer" "$SIGNING/notary.json")
+    APPLE_API_KEY="$SIGNING/AuthKey_$APPLE_API_KEY_ID.p8"
+    [ -f "$APPLE_API_KEY" ] || { echo "[mac] $SIGNING/notary.json names key $APPLE_API_KEY_ID, but $APPLE_API_KEY is missing" >&2; exit 1; }
+    export APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER
+    NOTARIZE=true
+    echo "[mac] signing with Developer ID Application: $DEVID; Apple notarizes it (key $APPLE_API_KEY_ID)"
+  else
+    echo "[mac] signing with Developer ID Application: $DEVID, NOT notarized: no $SIGNING/notary.json (Gatekeeper will still ask on a downloaded copy)"
+  fi
+else
+  echo "[mac] no Developer ID Application identity on this Mac: ad-hoc signed; each Mac signs it with its own identity"
+fi
+
 rm -rf dist
 build() {
-  $NICE npx electron-builder --mac dir --arm64 --publish never \
+  set -- --mac dir --arm64 --publish never \
     "-c.extraMetadata.version=$V" "-c.extraMetadata.buildCommit=$SHA" "-c.extraMetadata.buildDirty=false" \
     "-c.electronDist=node_modules/electron/dist"
+  # app/mac/entitlements.plist: the hardened runtime's exceptions for the app and every helper: V8 compiles JavaScript
+  # at run time (allow-jit, allow-unsigned-executable-memory), and the app loads the bundled Rojo and native Node
+  # modules (disable-library-validation). No comments in that file: codesign's parser (AMFIUnserializeXML) refuses them.
+  if [ -n "$DEVID" ]; then
+    set -- "$@" "-c.mac.identity=$DEVID" -c.mac.hardenedRuntime=true "-c.mac.notarize=$NOTARIZE" \
+      -c.mac.entitlements=app/mac/entitlements.plist -c.mac.entitlementsInherit=app/mac/entitlements.plist
+  fi
+  $NICE npx electron-builder "$@"
 }
 build || ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/ build
 APP="dist/mac-arm64/Roblox Agent Gateway.app"
@@ -65,8 +98,16 @@ APP="dist/mac-arm64/Roblox Agent Gateway.app"
 got=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist")
 [ "$got" = "$V" ] || { echo "[mac] the app says it is $got, not $V" >&2; exit 1; }
 [ -x "$APP/Contents/Resources/rojo/rojo" ] || { echo "[mac] the app has no bundled Rojo" >&2; exit 1; }
-# Ad-hoc, as CI did: a valid bundle on Apple silicon until the Mac that installs it re-signs it.
-codesign --force --deep --sign - "$APP"
+if [ -n "$DEVID" ]; then
+  codesign --verify --deep --strict "$APP" || { echo "[mac] the Developer ID signature does not verify" >&2; exit 1; }
+  if [ "$NOTARIZE" = true ]; then
+    xcrun stapler validate "$APP" || { echo "[mac] the app has no notarization ticket stapled" >&2; exit 1; }
+    spctl --assess --type execute --verbose=2 "$APP" 2>&1 | sed 's/^/[mac] gatekeeper: /'
+  fi
+else
+  # Ad-hoc, as CI did: a valid bundle on Apple silicon until the Mac that installs it re-signs it.
+  codesign --force --deep --sign - "$APP"
+fi
 ZIP="$CACHE/out/RAG-$V-darwin-arm64.zip"
 rm -f "$CACHE/out"/RAG-*-darwin-arm64.zip
 $NICE ditto -c -k --keepParent "$APP" "$ZIP"

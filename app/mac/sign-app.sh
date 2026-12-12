@@ -31,6 +31,13 @@ mkdir -p "$D"
 esc() { printf '%s' "$1" | tr '"\\\n' "'' "; }
 fail() { printf 'GATEWAY_JSON:{"ok":false,"error":"%s"}\n' "$(esc "$1")"; exit 1; }
 [ -d "$B/Contents" ] || fail "not an app bundle: $B"
+# A release signed with a Developer ID (scripts/release-build-mac.sh) keeps its grants across updates as it is, and
+# re-signing it would drop Apple's notarization: it is left alone.
+dr=$(codesign -d -r- "$B" 2>&1 | sed -n 's/^designated => //p')
+case "$dr" in
+  *"anchor apple generic"*"certificate leaf[subject.OU]"*)
+    printf 'GATEWAY_JSON:{"ok":true,"developerId":true,"requirement":"%s"}\n' "$(esc "$dr")"; exit 0 ;;
+esac
 
 if [ ! -s "$IDF" ] || [ ! -f "$KC" ] || [ ! -s "$PWF" ]; then
   rm -f "$KC" "$IDF"
