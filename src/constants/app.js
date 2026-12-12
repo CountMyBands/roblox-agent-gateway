@@ -200,6 +200,46 @@ export const APP_MAIN_STALL_CHECK_MS = 500;
 /** How many Activity lines logged during a busy stretch the stall line names (APP_MAIN_STALL_LOG_MS), newest last. */
 export const APP_MAIN_STALL_ACTIVITY_LINES = 3;
 
+/**
+ * The app keeps a record of its own run in the data folder (APP_RUN_RECORD_FILE): its pid, version and start, its last
+ * sign of life with its memory (every APP_RUN_RECORD_ALIVE_MS), and how it ended: a stop with who asked for it, or the
+ * process's own exit code. The next start reads it, and a run that ended with neither gets one line in desktop.log and
+ * Activity (app/runRecord.js lastRunLine): when it was last alive, its memory, and that something outside the app ended it.
+ *
+ * Why: the hub was gone from 2026-12-12 17:25Z with nothing in desktop.log after 16:40Z. A process another program ends
+ * (taskkill, Task Manager, a job object closing, a crash Windows does not report) can write nothing as it goes, so the
+ * only place to say it is the next start.
+ * Applies to: the desktop app (hub and device), desktop.log, Activity
+ * Learned from: 2026-12-12, the hub killed at ~17:24:46Z when T3 released the idle session whose npm run update had started it
+ */
+export const APP_RUN_RECORD = true;
+
+/** The run record's file in the data folder (APP_RUN_RECORD). */
+export const APP_RUN_RECORD_FILE = 'app-run.json';
+
+/** How often the run record notes the app is alive, with its memory (APP_RUN_RECORD), in ms: a run that is killed ends at most this long after its last note. */
+export const APP_RUN_RECORD_ALIVE_MS = 60_000;
+
+/**
+ * The share of the JS heap limit in use at a killed run's last sign of life from which the next start's line says it
+ * most likely ran out of memory (APP_RUN_RECORD).
+ */
+export const APP_RUN_RECORD_HEAP_NEAR_LIMIT = 0.9;
+
+/**
+ * npm run update (and node scripts/start-app.mjs) start the packaged Windows app through WMI (Win32_Process Create),
+ * like Studio launches (STUDIO_LAUNCH_WINDOWS_VIA_WMI), so the app is not the starting shell's child and is in no job
+ * object of the program that ran it. Without WMI it is started detached, and the script says the app ends when the
+ * program that ran it closes.
+ *
+ * Why: Node's detached spawn keeps the child in the caller's job object (libuv never asks to break away), and an agent
+ * host runs each agent session's shell in a job that kills everything in it when the session closes. The hub started by
+ * the 16:06Z deploy was killed at ~17:24:46Z, when T3 released that worker's idle session, and was down 10 minutes.
+ * Applies to: npm run update, node scripts/start-app.mjs
+ * Learned from: 2026-12-12, hub gone 17:25-17:35Z with nothing in its logs
+ */
+export const APP_START_WINDOWS_VIA_WMI = true;
+
 /** The longest console error kept in desktop.log (characters); longer ones are cut, with an ellipsis. */
 export const APP_WINDOW_CONSOLE_ERROR_MAX_CHARS = 2000;
 

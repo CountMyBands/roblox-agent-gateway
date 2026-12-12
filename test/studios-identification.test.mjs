@@ -177,6 +177,16 @@ test('resolveStudios distinguishes open_place agent windows, orphaned copy files
   assert.equal(res.get('mac:mystery').displayName, 'Unidentified Studio');
 });
 
+test('a copy window read while its file loads is named after its file, never Studio\'s default place name "Game" (EDU, the user 2026-12-12: "wtf is game")', () => {
+  const res = resolveStudios([
+    { target_studio_id: 'edu:9b552ede', listedName: 'Game', placeName: 'Game', unpublished: true },
+  ], [
+    { pid: 700, file: 'C:/Users/t/.rag/places/hollow-game-20261212-180613.v3.rbxl', age: 30 },
+  ]);
+  assert.equal(res.get('edu:9b552ede').owner, 'agent');
+  assert.equal(res.get('edu:9b552ede').displayName, 'hollow-game-20261212-180613.v3.rbxl');
+});
+
 test('end-to-end: list_roblox_studios, gateway_status, /api/devices-map and /api/studio-process identify every window and keep play-session IDs targetable', async (t) => {
   const macProcs = parseMacProcesses(MAC_PS);
   const macHost = {
@@ -402,4 +412,43 @@ test('TEST_COPIES_AGENT_NAME: list_roblox_studios calls a test copy "<game> (tes
   assert.equal(res.get('agent:c').agentName, 'Unidentified Studio (test copy)', 'a bare place id is no game name');
   for (const r of res.values()) assert.doesNotMatch(r.agentName, /\.rbxl/);
   assert.equal(res.get('agent:a').displayName, 'Get-in camera, third pass', 'Devices still names a copy by its purpose');
+});
+
+test('a test copy whose window lists before its launch connects is that copy, by its file: flagged testCopy, named after its game and purpose, never a plain Studio (EDU "Game", the user 2026-12-12)', async () => {
+  const clock = { now: () => 1_700_000_000_000, setTimer: (fn) => fn, clearTimer: () => {} };
+  const rules = createRegistry();
+  const activity = new Activity(rules);
+  const backend = {
+    id: 'agent', label: "Alex's MacBook", enabled: true, state: 'connected', remote: true, generation: 0,
+    tools: [{ name: 'list_roblox_studios', inputSchema: { type: 'object', properties: {} } }, { name: 'execute_luau', inputSchema: { type: 'object', properties: { studio_id: { type: 'string' } } } }],
+    studios: [{ id: 'w1', name: 'Game' }],
+    async call(tool) {
+      if (tool === 'list_roblox_studios') return { content: [{ type: 'text', text: JSON.stringify({ studios: backend.studios }) }] };
+      // Its place reads PlaceId 0 under Studio's default name while the file loads.
+      return { content: [{ type: 'text', text: JSON.stringify({ placeId: 0, universeId: 0, creatorId: 0, creatorType: 'User', name: 'Game' }) }] };
+    },
+    async answersPing() { return true; },
+    async restartIfSilent() { return 'answers'; },
+    async restart() { return true; },
+    summary() { return { name: 'agent' }; },
+  };
+  const router = new Router({ rules, activity, backends: /** @type {*} */ ([backend]), mode: 'full' });
+  const asked = [];
+  const feat = createStudios({
+    rules, activity, router, machines: router.backends,
+    deps: {
+      clock,
+      listStudioProcesses: async () => [{ pid: 100, file: COPY2, age: 20 }],
+      hooks: { testCopyOf: () => null, copyLaunching: (machine, file) => { asked.push([machine, file]); return machine === 'agent' && file === COPY2 ? { file: COPY2, purpose: 'Flick Up volume click test', project: 'Jungle Base' } : null; } },
+    },
+  });
+  await feat.studios.list();
+  await feat.studios.processOf('agent:w1');
+  const [row] = feat.studios.snapshot();
+  assert.equal(row.testCopy, true);
+  assert.equal(row.owner, 'testCopy');
+  assert.equal(row.displayName, 'Jungle Base', 'its game, as an open copy\'s window reads; the copy row carries its purpose');
+  assert.equal(row.name, 'Jungle Base (test copy)');
+  assert.deepEqual(row.launchingCopy, { file: COPY2, purpose: 'Flick Up volume click test', project: 'Jungle Base' });
+  assert.ok(asked.some(([m, f]) => m === 'agent' && f === COPY2));
 });

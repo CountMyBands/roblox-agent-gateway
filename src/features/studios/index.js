@@ -34,6 +34,8 @@ import {
 } from '../../constants/health.js';
 import { PLAYTESTS_TRANSITION_BARRIER_TOOLS, PLAYTESTS_TRANSITION_TOOLS, PLAYTESTS_WARMUP_STARTUP_GRACE_MS } from '../../constants/playtests.js';
 import { TOOLS_LIST_STUDIOS_REPLACE_SCHEMA_TEXT } from '../../constants/tools.js';
+import { TEST_COPIES_AGENT_NAME } from '../../constants/testCopies.js';
+import { baseName } from '../../machines/placeHost.js';
 import { STUDIO_LAUNCH_START_PAGE_SETTLE_MS } from '../../constants/launches.js';
 import {
   AGENT_TEXT_INSTRUCTIONS_NO_MACHINES, AGENT_TEXT_NOTES_AUTO_PICK_OFF, AGENT_TEXT_NOTES_BUSY_CALL, AGENT_TEXT_NOTES_BUSY_STATE, AGENT_TEXT_NOTES_BUSY_TRANSITIONING, AGENT_TEXT_NOTES_TARGET_GONE, AGENT_TEXT_NOTES_TARGET_REPLACED, AGENT_TEXT_NOTES_START_PAGE, AGENT_TEXT_NOTES_TEST_COPY, AGENT_TEXT_NOTES_USER_STUDIO, AGENT_TEXT_NOTES_UNRESPONSIVE_STATE,
@@ -54,6 +56,8 @@ import {
  *
  * @typedef {object} Hooks  filled in by other features (see README.md); every one is optional
  * @property {(fullId: string) => *} [testCopyOf]          the test copy record when this Studio is one, else null
+ * @property {(machine: string, file: string) => ({file: string, purpose: string|null, project?: string}|null)} [copyLaunching]  a test copy launched on that machine
+ *   from that file whose launch has not connected yet (its window can list first), else null
  * @property {(fullId: string) => ({launched?: boolean, connectedAt?: number|null, pid?: number|null, launchedAt?: number|null, place?: {place_id?: number|null, file?: string|null}|null}|null|undefined)} [openedAs]  open_place's launch record
  * @property {(fullId: string) => string[]} [rojoProjectsOf] Rojo projects this window syncs (RojoLeases holders)
  * @property {(fullId: string) => ({state: string, label?: string|null}|null)} [playtestHolder] who holds its playtest turn
@@ -1129,11 +1133,17 @@ export function createFeature(ctx) {
         const res = resolved.get(fullId);
         const opened = windowOpenedAt(fullId);
         const placeSummary = placeSummaryOf(fullId, s.name);
+        // The file its Studio opened; a test copy still connecting is known by it (copyLaunching), so its window is the copy.
+        const file = res?.process?.file || res?.fileName || null;
+        const copy = hooks.testCopyOf?.(fullId) ?? null;
+        const launching = !copy && file ? hooks.copyLaunching?.(machine, file) ?? null : null;
         return {
           target_studio_id: fullId, machine,
-          name: res?.agentName || s.name || res?.displayName || placeSummary.place?.name || entry?.reportedName || null,
-          displayName: res?.displayName || null,
-          owner: res?.owner ?? 'unknown',
+          name: (launching ? TEST_COPIES_AGENT_NAME.replace('{game}', launching.project || baseName(file)) : null) || res?.agentName || s.name || res?.displayName || placeSummary.place?.name || entry?.reportedName || null,
+          displayName: (launching ? launching.project || baseName(file) : null) || res?.displayName || null,
+          owner: launching ? 'testCopy' : res?.owner ?? 'unknown',
+          ...(file ? { file } : {}),
+          ...(launching ? { launchingCopy: { file: launching.file, purpose: launching.purpose ?? null, project: launching.project ?? null } } : {}),
           pid: res?.pid ?? null,
           playSession: res?.playSession ?? null,
           noPlaceOpen: Boolean(entry?.noPlaceOpen),
@@ -1143,7 +1153,7 @@ export function createFeature(ctx) {
           lastCallAt: lastCall.has(fullId) ? new Date(/** @type {number} */ (lastCall.get(fullId))).toISOString() : null,
           listedSince: new Date(s.firstSeenAt).toISOString(), openedAt: opened.at ? new Date(opened.at).toISOString() : null,
           ...placeSummary, agentPlay: agentPlay(rules, machine), autoPick: autoPick(machine),
-          testCopy: Boolean(hooks.testCopyOf?.(fullId)), rojo: hooks.rojoProjectsOf?.(fullId) ?? [],
+          testCopy: Boolean(copy || launching), rojo: hooks.rojoProjectsOf?.(fullId) ?? [],
           playtestHolder: hooks.playtestHolder?.(fullId) ?? null,
         };
       });

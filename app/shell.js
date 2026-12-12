@@ -37,9 +37,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import v8 from 'node:v8';
 import { pickBadge, plural, tooltip, trayState } from './badge.js';
 import { doorwayPorts } from './doorwayControl.js';
 import { createDoorwayWatchdog } from './doorwayWatchdog.js';
+import { createRunRecord, lastRunLine, memoryNow } from './runRecord.js';
 import { createStallWatch } from './stallWatch.js';
 import { trayStatus } from '../src/core/tray.js';
 import { redactTokens } from '../src/core/text.js';
@@ -51,7 +53,7 @@ import {
   APP_DESKTOP_LOG_FILE, APP_DESKTOP_LOG_KEEP, APP_DESKTOP_LOG_MAX_MB, APP_ERROR_ACTIVITY_CHARS, APP_ERRORS_QUEUED_MAX, APP_ERRORS_TO_ACTIVITY, APP_ERRORS_TO_ACTIVITY_PER_MINUTE, APP_FIRST_RUN_SEED_CONFIG, APP_GPU, APP_ID, APP_LAUNCH_AT_LOGIN_HIDDEN, APP_LAUNCH_AT_LOGIN_PACKAGED_ONLY,
   APP_PRODUCT_NAME, APP_QUIT_DRAIN_FIRST, APP_QUIT_FORCE_EXIT_MS, APP_REOPEN_WINDOW_FILE, APP_REOPEN_WINDOW_WITHIN_MS, APP_SINGLE_INSTANCE,
   APP_START_MENU_DIR, APP_START_MENU_SHORTCUT, APP_STARTUP_GATEWAY_WAIT_MS, APP_STARTUP_ON_FAILURE, APP_TRAY_CLICK_OPENS_WINDOW, APP_UNCAUGHT_LOGGED, APP_UNCAUGHT_STACK_CHARS, APP_TRAY_ICON_PX, APP_TRAY_MENU, APP_TRAY_POLL_MS,
-  APP_MAIN_STALL_ACTIVITY_LINES, APP_MAIN_STALL_CHECK_MS, APP_MAIN_STALL_LOG_MS,
+  APP_MAIN_STALL_ACTIVITY_LINES, APP_MAIN_STALL_CHECK_MS, APP_MAIN_STALL_LOG_MS, APP_RUN_RECORD, APP_RUN_RECORD_ALIVE_MS, APP_RUN_RECORD_FILE,
   APP_WINDOW_CLOSE_ACTION, APP_WINDOW_CONSOLE_ERROR_MAX_CHARS, APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE, APP_WINDOW_EXTERNAL_LINKS_IN_BROWSER, APP_WINDOW_HEIGHT, APP_WINDOW_LOCK_TO_DASHBOARD, APP_WINDOW_MIN_HEIGHT,
   APP_WINDOW_MIN_WIDTH, APP_WINDOW_RELOAD_AFTER_FAIL_MS, APP_WINDOW_WIDTH, MAC_SIGNING_MODE, UPDATES_HUB_SELF_UPDATE,
 } from '../src/constants/app.js';
@@ -213,6 +215,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   /** @type {*} */ let tray = null;
   /** @type {NodeJS.Timeout[]} */ const intervals = [];
   /** @type {*} */ let secrets = null;
+  /** This run's record (APP_RUN_RECORD), from start(). @type {ReturnType<typeof createRunRecord>|null} */ let runRecord = null;
   // The hub
   /** @type {*} */ let gw = null;
   /** @type {*} */ let releases = null;
@@ -350,6 +353,14 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       proc.on('uncaughtException', logUncaught('Uncaught error'));
       proc.on('unhandledRejection', logUncaught('Unhandled rejection'));
     }
+    // APP_RUN_RECORD: the process's own exit, with its code (a quit asked through quitApp is recorded there first).
+    if (APP_RUN_RECORD && proc) {
+      proc.on('exit', (/** @type {*} */ code) => {
+        if (!runRecord) return;
+        log(`the app's process is exiting (code ${code})`);
+        runRecord.exit(Number(code) || 0);
+      });
+    }
     // APP_ERRORS_TO_ACTIVITY: an Electron helper (GPU, network, utility, a window's renderer) that died, and the text of any box the app opens.
     app.on?.('child-process-gone', (/** @type {*} */ _event, /** @type {{type?: string, reason?: string, exitCode?: number, name?: string, serviceName?: string}} */ d) => {
       if (!d || d.reason === 'clean-exit') return;
@@ -379,17 +390,17 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
         else gw.router.holdForUpdate('npm run update', { drain: hold === 'drain' });
         log(hold === 'drain' ? 'an update is waiting: new playtests are held for the new gateway; queued ones still run'
           : hold === 'hold' ? 'an update is waiting: new playtests are held for the new gateway until it goes' : 'the update stopped waiting: playtests can start again');
-      } else if (flag) void quitApp(/** @type {*} */ (flag.slice(2)));
+      } else if (flag) void quitApp(/** @type {*} */ (flag.slice(2)), { by: `a second start of the app (${flag})` });
       else if (releaseBuildFileOf(other)) void releaseBuild(String(releaseBuildFileOf(other)));
       else showWindow('a second start of the app');
     });
     app.on('activate', () => showWindow('the Dock icon'));
-    app.on('window-all-closed', () => { if (ownSwitch('app.window.quitWhenClosed', false)) void quitApp('quit'); });
+    app.on('window-all-closed', () => { if (ownSwitch('app.window.quitWhenClosed', false)) void quitApp('quit', { by: 'closing the window (app.window.quitWhenClosed)' }); });
     app.on('before-quit', (/** @type {*} */ event) => {
       if (shutdownComplete || isQuitting || !APP_QUIT_DRAIN_FIRST) return;
       // A quit from outside the app (the OS, an installer): finish the calls in progress first.
       event.preventDefault();
-      void quitApp('quit');
+      void quitApp('quit', { by: 'Windows or another program (a quit from outside the app)' });
     });
     return true;
   }
@@ -420,6 +431,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       secrets = deps.createSecretStore({ kind: SECRETS_STORE, dataDir, deps: { safeStorage: electron.safeStorage } });
       mode = await pickMode();
       log(`starting as ${mode === 'hub' ? 'the hub' : pairingWanted ? 'a device waiting to be paired' : 'a paired device'} (${APP_PRODUCT_NAME} ${version})`);
+      if (APP_RUN_RECORD) beginRunRecord(String(mode));
       if (mode === 'hub') await startHub();
       else await startDevice();
     } catch (e) {
@@ -427,6 +439,19 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       log(`Desktop startup failed: ${error.stack || error.message}`);
       if (APP_STARTUP_ON_FAILURE === 'quitAndLog') { shutdownComplete = true; app.quit(); }
     }
+  }
+
+  /**
+   * APP_RUN_RECORD: says how the run before ended when it was not stopped as asked (desktop.log and Activity), then
+   * starts this run's record and its sign of life every APP_RUN_RECORD_ALIVE_MS.
+   * @param {string} runMode
+   */
+  function beginRunRecord(runMode) {
+    runRecord = createRunRecord({ file: path.join(dataDir, APP_RUN_RECORD_FILE), pid: process.pid, version, memory: () => memoryNow(process, v8.getHeapStatistics) });
+    const line = lastRunLine(runRecord.previous());
+    if (line) logError(line);
+    runRecord.begin(runMode);
+    intervals.push(timers.setInterval(() => runRecord?.alive(), APP_RUN_RECORD_ALIVE_MS));
   }
 
   const machinesFile = () => path.join(dataDir, DATA_MACHINES_FILE);
@@ -701,7 +726,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       macAccess = mac.access.createMacAccess({
         electron, dataDir, run: deps.run, spawn: deps.spawn, icon: assetPath('icon.png'),
         log: (/** @type {string} */ line) => log(`[mac] ${line}`),
-        restart: () => quitApp('restart'),
+        restart: () => quitApp('restart', { by: 'the Mac permissions window' }),
       });
       /** @type {boolean|null} */
       let granted = null;
@@ -778,7 +803,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       fetch: hubFetch,
       token: async () => (await readPairing())?.token ?? null,
       log: (/** @type {string} */ line) => log(`[update] ${line}`),
-      quit: () => quitApp('quit'),
+      quit: () => quitApp('quit', { by: 'the self-updater' }),
       signApp: mac && app.isPackaged ? { script: mac.signing.installSignScript(dataDir), dir: mac.signing.signingDir(dataDir) } : null,
       onUpdate: (/** @type {{version: string}} */ { version: next }) => { if (notifyOn('app.notify.updating')) notify(`${APP_PRODUCT_NAME} is updating`, `Installing ${next}; it restarts by itself.`); },
       // devices.updates.autoInstall for this machine, read fresh at each check (the last known value while the hub is away).
@@ -993,7 +1018,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       return { ok: false, error: `Couldn't create the network: ${/** @type {Error} */ (e).message}` };
     }
     log('Create a network (pairing window): restarting as the hub, on Add a machine.');
-    void quitApp('restart', { route: CREATED_NETWORK_ROUTE });
+    void quitApp('restart', { route: CREATED_NETWORK_ROUTE, by: 'Create a network' });
     return { ok: true };
   }
 
@@ -1290,7 +1315,7 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
         ...(DEVICES_APP_UNPAIR && device && !pairingWanted ? (unpairArmed
           ? [{ label: 'Unpair now: this app forgets the hub', click: () => void unpairFromHub() }, { label: 'Keep paired', click: () => { unpairArmed = false; buildTrayMenu(); } }, { type: 'separator' }]
           : [{ label: 'Unpair from hub…', click: () => { unpairArmed = true; buildTrayMenu(); } }, { type: 'separator' }]) : []),
-        { label: 'Quit', click: () => void quitApp('quit') },
+        { label: 'Quit', click: () => void quitApp('quit', { by: 'the tray menu' }) },
       ]));
       return;
     }
@@ -1299,13 +1324,13 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
       signInAlerts: signInItems,
       approvalsWaiting: [approvalsItem, { type: 'separator' }],
       openWindow: [{ label: `Open ${APP_PRODUCT_NAME}`, click: () => showWindow('the tray menu') }],
-      restartGateway: [{ label: doorwayActive ? 'Restart Gateway (agents wait)' : 'Restart Gateway', click: () => void quitApp('restart') }],
+      restartGateway: [{ label: doorwayActive ? 'Restart Gateway (agents wait)' : 'Restart Gateway', click: () => void quitApp('restart', { by: 'the tray menu' }) }],
       restartAllBackends: [{ label: 'Restart All Backends', click: () => void restartAllBackends() }, { type: 'separator' }],
       // A dev run would register node_modules\electron\dist\electron.exe, which the OS lists as "Electron".
       launchAtLogin: [loginAllowed()
         ? { label: 'Start at Login', type: 'checkbox', checked: wantLogin === true, click: (/** @type {*} */ item) => setLaunchAtLogin(Boolean(item.checked)) }
         : { label: 'Start at Login (installed app only)', enabled: false }, { type: 'separator' }],
-      quit: [{ label: 'Quit', click: () => void quitApp('quit') }],
+      quit: [{ label: 'Quit', click: () => void quitApp('quit', { by: 'the tray menu' }) }],
     };
     tray.setContextMenu(Menu.buildFromTemplate(APP_TRAY_MENU.flatMap((key) => items[key] ?? [])));
   }
@@ -1317,7 +1342,7 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
       await device?.client?.forget();
       log('Unpaired from the hub (tray). Remove this machine on the hub too: Settings › the machine › Remove.');
     } catch (e) { logError(`Unpair from hub failed: ${/** @type {Error} */ (e).message}`); buildTrayMenu(); return; }
-    await quitApp('restart');
+    await quitApp('restart', { by: 'Unpair from hub' });
   }
 
   async function restartAllBackends() {
@@ -1416,12 +1441,14 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
    * "quit" closes everything, the doorway and the Rojo servers included; "restart" and "stop" leave the doorway
    * holding requests (and Rojo running) for the next process, which "restart" also starts.
    * @param {'quit'|'restart'|'stop'} [how]
-   * @param {{route?: string}} [opts] the dashboard page the next app's window opens on
+   * @param {{route?: string, by?: string}} [opts] route: the dashboard page the next app's window opens on; by: who asked
+   *   (desktop.log and the run record, APP_RUN_RECORD)
    */
-  async function quitApp(how = 'quit', { route } = {}) {
+  async function quitApp(how = 'quit', { route, by = 'the app' } = {}) {
     if (isQuitting) return;
     isQuitting = true;
-    log(`${how} requested`);
+    log(`${how} requested by ${by}`);
+    runRecord?.end(how, by);
     // Stopping for an update or restart with the window open: the next app shows it again (APP_REOPEN_WINDOW_WITHIN_MS).
     const open = (/** @type {*} */ w) => Boolean(w && !w.isDestroyed() && w.isVisible?.() && !w.isMinimized?.());
     if (how !== 'quit' && (open(mainWindow) || open(pairWindow))) {

@@ -47,12 +47,14 @@ export function purposeFrom(args, max = TEST_COPIES_PURPOSE_MAX_CHARS) {
  * multiplayer test's server and players". Copies still starting and a multi-client test's server and players take room
  * under testCopies.maxPerMachine as open copies do, so a "full" answer names them (the user saw Devices count fewer than
  * agents were told were in use).
- * @param {{open: number, starting: number, players: number, other?: number}} held other: test-copy Studios with no copy of the gateway's
+ * @param {{open: number, starting: number, players: number, other?: number, waiting?: number}} held other: test-copy Studios with no copy of the gateway's;
+ *   waiting: run_playtest shares the test copies' room has not taken yet (no Studio)
  */
-export function inUseText({ open, starting, players, other = 0 }) {
+export function inUseText({ open, starting, players, other = 0, waiting = 0 }) {
   return [
     open > 0 && `${open} open`,
     starting > 0 && `${starting} starting`,
+    waiting > 0 && `${waiting} waiting for room`,
     players > 0 && `${players} for a multiplayer test's server and players`,
     other > 0 && `${other} left open with no copy of the gateway's`,
   ].filter(Boolean).join(', ');
@@ -62,8 +64,9 @@ export function inUseText({ open, starting, players, other = 0 }) {
  * Devices rows for run_playtest's copy shares (its holds): a share still starting before the test copies list it
  * ("Starting", one slot), and the room a multi-client copy keeps for its server and players ("players", weight - 1
  * slots), so a machine's "N of M" and its rows count what agents are told is in use. A share's copy already listed
- * (being made or open, with the share's run on its machine) is not listed again.
- * @param {{id: string, machine: string|null, run: string, project: string, purpose: string, target: string|null, weight: number, since: string}[]} holds
+ * (being made or open, with the share's run on its machine) is not listed again. A share still waiting for the test copies'
+ * room (not claimed) holds no Studio and no room there yet: it is in the queue, never a row or in the count.
+ * @param {{id: string, machine: string|null, run: string, project: string, purpose: string, target: string|null, weight: number, since: string, claimed?: boolean}[]} holds
  * @param {{target?: string, machine: string, run?: string, kind?: string}[]} copies the test copies listed now (open and being made)
  * @returns {Record<string, *>[]} rows shaped as test copies, each with slots: the room it takes
  */
@@ -79,7 +82,7 @@ export function heldRows(holds, copies) {
   /** @type {Record<string, *>[]} */
   const out = [];
   for (const h of holds) {
-    if (!h.machine) continue;
+    if (!h.machine || (!h.target && !h.claimed)) continue;
     const base = { target: '', machine: h.machine, file: '', project: h.project, purpose: h.purpose, kind: 'test', openedAt: h.since, lastUsedAt: h.since };
     if (!h.target) {
       const key = `${h.machine}|${h.run}`;

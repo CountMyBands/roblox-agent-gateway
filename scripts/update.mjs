@@ -34,6 +34,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { heldMessage, heldNote, installBuild, removeOldBuilds, removeSideBuilds } from "./dist-swap.mjs";
+import { startApp as startOutsideJob, startedText } from "./start-app.mjs";
 import { DATA_FOLDER_NAME } from "../src/constants/data.js";
 import { APP_UPDATE_DRAIN, APP_UPDATE_DRAIN_WAIT_MAX_MS, APP_UPDATE_PENDING_TTL_MS, APP_UPDATE_WAIT_MAX_MS, APP_UPDATE_WAIT_POLL_MS, APP_UPDATE_WAITS_FOR_PLAYTESTS } from "../src/constants/app.js";
 import { createRegistry } from "../src/rules/catalog/index.js";
@@ -319,10 +320,9 @@ for (const set of SETS) {
   say(`set ${change.rule}${change.target ? ` for ${change.target}` : ""}: ${JSON.stringify(change.from)} -> ${JSON.stringify(change.to)}`);
 }
 
-// No windowsHide: it sets the new process's startup show state to "hidden", and Windows applies that to the app's
-// first window show, so a window reopened after the update (APP_REOPEN_WINDOW_FILE) stayed invisible and the
-// next update no longer noted it as open (2026-12-07). The app is a GUI exe: there is no console window to hide.
-const startApp = (exe) => spawn(exe, ["--hidden"], { cwd: ROOT, detached: true, stdio: "ignore", windowsHide: false, env: cleanEnv() }).unref();
+// Through WMI (APP_START_WINDOWS_VIA_WMI, scripts/start-app.mjs): a detached child would stay in this shell's job
+// object and die when the agent session that ran the update closes (2026-12-12 17:24Z).
+const startApp = (exe) => say(startedText(startOutsideJob({ exe, args: ["--hidden"], cwd: ROOT })));
 let placed;
 try { placed = await installBuild(LIVE, NEXT, commit ? commit.slice(0, 7) : "uncommitted"); }
 catch (error) {

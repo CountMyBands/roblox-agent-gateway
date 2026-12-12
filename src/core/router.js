@@ -100,6 +100,7 @@ import {
  * @property {(fullId: string) => Promise<{text: string, replacedBy: string|null}|null>} [targetGone]  a failed call's Studio is no longer open: what to tell the agent (HEALTH_LIST_FROM_MAP)
  * @property {(o: {machine: string, studio: string, tool: string, error: string}) => void} [callFailed]  a Studio call's error (machines.staleLinkRestart)
  * @property {(machine: string) => boolean} [linkStale]  the machine waits for its link to restart: test copies pass it over (machines.staleLinkRestart)
+ * @property {(machine: string) => {method: string, at: string}|null} [hostUnanswered]  its app let a request time out and has not answered one since: test copies pass it over (DEVICES_UNANSWERED_SKIPS_PLAYTESTS)
  * @property {(targetStudioId: string, tool?: string, args?: Record<string, *>) => void} [touch]  test copies' idle clock; after the call, the tool and its arguments (TEST_COPIES_FLAG_UNPLAYED)
  * @property {(tool: string, result: ToolResult, args: Record<string, *>) => ToolResult} [saveImages]  saves every returned image on the hub
  * @property {{started: (t: StudioRef) => void, collect: (t: StudioRef, r: ToolResult) => Promise<ToolResult>, takeStoppedByPlay: (fullId: string) => ToolResult|null, beforeStart?: (t: StudioRef) => Promise<void>, startFailed?: (t: StudioRef) => void}} [recordings]
@@ -252,7 +253,7 @@ export class Router {
    * @param {{asked?: string|null, state?: Record<string, Partial<Pick<PickMachine, 'copies'|'queue'|'signIn'>>>}} [o]
    */
   pickPlaytestMachines({ asked, state = {} } = {}) {
-    const machines = [...this.backends.values()].map((b) => ({ ...machineBasics(b), studioTools: (b.tools ?? []).some((/** @type {{name: string}} */ t) => t.name === PLAYTESTS_MACHINE_NEEDS_TOOL), linkStale: this.hooks.linkStale?.(b.id) === true, ...state[b.id] }));
+    const machines = [...this.backends.values()].map((b) => ({ ...machineBasics(b), studioTools: (b.tools ?? []).some((/** @type {{name: string}} */ t) => t.name === PLAYTESTS_MACHINE_NEEDS_TOOL), linkStale: this.hooks.linkStale?.(b.id) === true, unanswered: this.hooks.hostUnanswered?.(b.id) ?? null, ...state[b.id] }));
     return pickPlaytestMachines({ rules: this.rules, machines, hub: this.hub(), asked });
   }
 

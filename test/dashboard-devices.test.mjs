@@ -1264,7 +1264,9 @@ test("run_playtest's held room shows on Devices (the user 2026-12-12: an agent h
   const listed = [{ target: 'agent:alley', machine: 'agent', run: 'run_a', kind: 'test' }, { target: '', machine: 'agent', run: 'run_c', kind: 'test', state: 'starting' }];
   const rows = heldRows([
     hold('a', { target: 'agent:alley', weight: 3 }), // open, with its server and 2 players
-    hold('b'), // took its slot, still waiting to open: no copy listed yet
+    hold('b', { claimed: true }), // the test copies' room took it, not listed yet
+    hold('w'), // took a run_playtest slot but still waits for the test copies' room (EDU "3 of 2", the user 2026-12-12): no Studio, no row
+    hold('w2', { weight: 3 }), // a waiting multiplayer share holds no room for its players either
     hold('c'), // being made: the test copies already list it
     hold('d', { machine: null }), // no machine yet: nothing to show
   ], listed);

@@ -2342,6 +2342,19 @@ test('PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES: Playtests here turned off betwe
   assert.equal(stuck.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES').length, 2);
   assert.equal(stuck.feature.summary().running, 0);
 
+  // DEVICES_UNANSWERED_SKIPS_PLAYTESTS (DE, 2026-12-12: run_4502bc14, run_9d1a55c1): a paired machine that did not answer
+  // a host call while its copy was made sends the run to another machine, not reported untested.
+  for (const error of [
+    "Could not check the Studios open on 'home': 'home' did not answer host.listStudioProcesses within 30 s (rule: Test copies at once)",
+    "Could not deliver the copy to 'home': 'home' did not answer host.writePlaceChunk within 30 s",
+  ]) {
+    let homeUp = true;
+    const flaky = setup({ projects, machines: () => (homeUp ? ['home', 'agent'] : ['agent']), open: async (args) => { if (args.machine === 'home') { homeUp = false; return { ok: false, error }; } return undefined; } });
+    const went = (await flaky.run({ project: 'Game', suites: ['Round'] })).value;
+    assert.equal(went.ok, true, JSON.stringify(went));
+    assert.deepEqual(opens(flaky).map((c) => c.args.machine), ['home', 'agent'], error);
+  }
+
   // Any other failure, or one after the tests were written in, is the run's answer at once.
   const broken = setup({ projects, machines: () => ['home', 'agent'], studio: (kind) => (kind === 'inject' ? { content: [{ type: 'text', text: 'Edit datamodel crashed' }], isError: true } : undefined) });
   const once = (await broken.run({ project: 'Game', suites: ['Round'] })).value;

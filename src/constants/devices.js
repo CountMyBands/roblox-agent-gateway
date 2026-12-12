@@ -1051,3 +1051,21 @@ export const DEVICES_AGENT_MCP_LINK_DOWN_TEXT = "This machine's link to the hub 
  * Applies to: Devices
  */
 export const DEVICES_CLIENT_BETTER_ROUTE_PROBE_MS = 3000;
+
+/**
+ * A paired machine that let a request time out (deviceLink's own timeout) is passed over for test copies until it answers
+ * a request again: every pick (open_test_copy and run_playtest's turn) goes to the other machines meanwhile, with no
+ * timer of its own. A run already given that machine goes back in line for another one
+ * (PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN matches the timeout).
+ *
+ * Why: 2026-12-12 ~18:20Z: DE (connected, flaky) did not answer host.listStudioProcesses within 30 s and run_4502bc14
+ *   failed untested; run_9d1a55c1 was picked onto it and failed in host.writePlaceChunk.
+ * Applies to: open_test_copy, run_playtest
+ * Agents are told: DEVICES_UNANSWERED_SKIPS_PLAYTESTS_TEXT.
+ */
+export const DEVICES_UNANSWERED_SKIPS_PLAYTESTS = true;
+
+/**
+ * What DEVICES_UNANSWERED_SKIPS_PLAYTESTS tells agents; {placeholders} are filled in at runtime.
+ */
+export const DEVICES_UNANSWERED_SKIPS_PLAYTESTS_TEXT = "'{machine}' did not answer {method} the last time the gateway asked: test copies go to other machines until it answers again";
