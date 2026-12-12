@@ -96,8 +96,6 @@ const ICONS = {
   // One per problem (the user 2026-12-07: "the error icons on everything should describe the error a bit and be unique to
   // each error"): see PROBLEMS.
   signedOut: 'M8 2.8a2.3 2.3 0 1 1 0 4.6 2.3 2.3 0 0 1 0-4.6zM3.5 13.5c.5-2.4 2.3-3.8 4.5-3.8s4 1.4 4.5 3.8M2.5 2.5l11 11',
-  // A person with swap arrows: signed into another account.
-  wrongAccount: 'M6.5 2.8a2.1 2.1 0 1 1 0 4.2 2.1 2.1 0 0 1 0-4.2zM2.5 13.5c.4-2.3 2-3.6 4-3.6 1.3 0 2.3.5 3 1.4M10.5 9.5H14l-1.3-1.3M14 12h-3.5l1.3 1.3',
   pluginOld: 'M2.5 7h2.1a1.3 1.3 0 1 1 2.6 0h2.1v6.5H2.5zM12.5 13.5V3M10.5 5l2-2 2 2',
   pluginStopped: 'M2.5 7h2.1a1.3 1.3 0 1 1 2.6 0h2.1v6.5H2.5zM11.5 4v6M14 4v6',
   mcpOff: 'M6 2.5v3M10 2.5v3M4.5 5.5h7v2.5a3.5 3.5 0 0 1-7 0zM8 11.5v2.5M2.5 2.5l11 11',
@@ -137,7 +135,6 @@ const ICONS = {
  */
 export const PROBLEMS = {
   signedOut: { level: 'critical', icon: 'signedOut', label: 'Signed out', todo: 'Sign in to Studio there' },
-  wrongAccount: { level: 'critical', icon: 'wrongAccount', label: 'Wrong account', todo: 'Sign Studio there into the right account' },
   pair: { level: 'critical', icon: 'key', label: 'Not paired', todo: 'Pair it again' },
   relayMisconfigured: { level: 'critical', icon: 'updateApp', label: 'App too old', word: 'Relay misconfigured', todo: 'Update the app' },
   mcpOff: { level: 'critical', icon: 'mcpOff', label: 'Studio MCP off', word: 'MCP off', title: 'Studio MCP is off', todo: 'Turn on Studio MCP' },

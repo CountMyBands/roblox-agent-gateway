@@ -35,15 +35,6 @@ export default [
     v2: 'server.js:1023-1027 (config.playtestMachine, one machine; unset, unknown or disabled = the hub); lib/test-copies.js:256-262 (the last sentence: lib/test-copies.js:260, parity P26); server.js:2383-2385,2393 (backend autoPick)',
   }),
   defineRule({
-    id: 'playtests.robloxAccount', title: 'Roblox account for playtests', group,
-    type: t.text(), default: '', scopes: ['global', 'machine'], safetyRail: true, level: 'essential',
-    why: "The Roblox account Studio must be signed into on a machine for its test copies: its user id or its name. Read from Studio's logs before every launch; a machine on another account takes no test copies (open_test_copy and run_playtest pass it over), a copy that opens there on another account is closed at once, and Devices shows it red. Empty: any signed-in account plays.",
-    learnedFrom: { date: '2026-12-12', ref: 'The MacBook Studio signed into another account for 44 minutes and 28 copies (21 runs) ran on it unnoticed; the user: "its logged into the wrong account, invalidate all the tests"' },
-    agentText: "Studio on '{machine}' is signed into {account}, not {expected} (the Roblox account set for its playtests): it takes no test copies until Studio there is signed into {expected}.",
-    appliesTo: [...copies, 'Devices'],
-    v2: 'none',
-  }),
-  defineRule({
     id: 'playtests.order', title: 'Playtest order', group,
     type: t.machines(), default: [], safetyRail: false, level: 'essential',
     why: "Which machine new test copies fill first. Empty: they spread evenly, each to the machine with the most room. A list: the first machine with Playtests here on and room under its Test copies at once takes the copy, and only a full one sends it to the next (a 2-player test the same way). Machines left off the list come after it. Keeps a machine someone is using free until the others are full.",

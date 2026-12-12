@@ -635,18 +635,3 @@ export const HEALTH_STATUS_SIGNED_OUT_TEXT = 'Studio on {machine} is signed out:
  * Applies to: GET /api/devices-map machines[].problems
  */
 export const HEALTH_STATUS_DOWN_SHOWS_ONLY_LINK = true;
-
-/**
- * A machine whose Studio runs as another account than its playtests.robloxAccount is one of its problems on Devices
- * (red: it takes no test copies until someone signs Studio there into the right account).
- *
- * Why: the 2026-12-12 wrong-account window was silent: Devices said signed in.
- * Learned from: 2026-12-12 (MacBook signed into another account for 44 minutes)
- * Applies to: GET /api/devices-map machines[].problems (key wrongAccount)
- */
-export const HEALTH_STATUS_WRONG_ACCOUNT = true;
-
-/**
- * What Devices says for HEALTH_STATUS_WRONG_ACCOUNT; {placeholders} are filled in at runtime.
- */
-export const HEALTH_STATUS_WRONG_ACCOUNT_TEXT = 'Studio on {machine} is signed into {account}, not {expected}: it takes no test copies until it is signed into {expected}.';

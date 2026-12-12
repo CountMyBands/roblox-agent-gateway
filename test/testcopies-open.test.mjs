@@ -50,7 +50,7 @@ async function setup(o = {}) {
   });
   const open = async (args, callCtx) => (await tc.tools[0].handler(args, callCtx)).structuredContent;
   const close = async (id) => (await launch.tools.find((t) => t.name === 'close_studio').handler({ target_studio_id: id })).structuredContent;
-  return { ...w, launch, tc, open, close, roblox, signIn };
+  return { ...w, launch, tc, open, close, roblox };
 }
 
 test('a copy is saved, downloaded, delivered to the playtest machine, opened there, and named by its purpose', async () => {
@@ -83,19 +83,6 @@ test('a copy is saved, downloaded, delivered to the playtest machine, opened the
   assert.equal(listed.placeId, String(PLACE));
   assert.equal(s.tc.copies.byTarget(r.opened.target_studio_id).purpose, 'Verify the edge cleanup fix');
   assert.equal(s.tc.copies.testCopyOf(r.opened.target_studio_id).purpose, 'Verify the edge cleanup fix');
-});
-
-test('playtests.robloxAccount: a copy whose Studio runs as another account than the one set closes as it opens and is refused, naming both', async () => {
-  const s = await setup();
-  const asked = [];
-  s.signIn.watch.wrongAccountNow = async (machine, o) => { asked.push([machine, Boolean(o?.fresh)]); return o?.fresh ? { account: '@Other', expected: 'right' } : null; };
-  const r = await s.open({ project: 'harbor' });
-  assert.equal(r.ok, false);
-  assert.match(r.error, /Studio on 'agent' is signed into @Other, not right/);
-  assert.ok(asked.some(([m, fresh]) => m === 'agent' && fresh), 'read fresh after the copy opened');
-  assert.deepEqual(s.tc.copies.list().filter((c) => c.state === 'open'), [], 'the copy was closed');
-  s.signIn.watch.wrongAccountNow = async () => null;
-  assert.equal((await s.open({ project: 'harbor' })).ok, true, 'the right account plays');
 });
 
 test('harness: true writes the PlayTest harness into the opened copy (scripted injectHarness); a failure is a warning, the copy stays open', async () => {

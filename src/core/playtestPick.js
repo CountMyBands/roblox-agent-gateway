@@ -40,7 +40,6 @@ const COPY_TOOL = 'open_test_copy';
  * @property {number} [queue]   agents waiting in its playtest queues
  * @property {boolean} [studioTools]  it lists PLAYTESTS_MACHINE_NEEDS_TOOL (false: connected, but its Studio tools are not listed)
  * @property {boolean} [linkStale]  its Studio link is older than its Studio and restarts once its runs end (machines.staleLinkRestart)
- * @property {{account: string, expected: string}|null} [wrongAccount]  Studio there runs as another account than playtests.robloxAccount
  *
  * @typedef {object} Skipped
  * @property {string} machine
@@ -120,8 +119,6 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
     // machines.staleLinkRestart: every call there answers "Client proxy is out of date" until its link restarts.
     if (m.linkStale) return skip({ rule: 'machines.staleLinkRestart' }, `'${m.id}' waits for its Studio link to restart (its Studio updated)`, {});
     if (m.signIn === 'signed_out') return skip({ constant: 'signIn.SIGN_IN_REFUSE_LAUNCHES' }, `'${m.id}' is signed out of Studio`, { signedOut: fill(SIGN_IN_ONLY_USER_CLEARS_TEXT, { machine: m.id }) });
-    // playtests.robloxAccount: its tests would run as another account (its asset access and saves).
-    if (m.wrongAccount) return skip({ rule: 'playtests.robloxAccount' }, `'${m.id}' runs Studio as ${m.wrongAccount.account}, not ${m.wrongAccount.expected}`, { account: m.wrongAccount.account, expected: m.wrongAccount.expected });
     const limit = rules.get('testCopies.maxPerMachine', ctx);
     const open = m.copies ?? 0;
     if (limit !== null && open >= limit) return skip({ rule: 'testCopies.maxPerMachine' }, `'${m.id}' has ${open} of ${limit} test copies open`, { open, limit });

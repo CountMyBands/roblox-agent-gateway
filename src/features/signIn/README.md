@@ -4,7 +4,7 @@ Watches two things on every connected, enabled machine, from Roblox Studio's own
 
 | File | What it does |
 |---|---|
-| `index.js` | `createFeature`: the two watches, the one log reader that feeds them, `start()` / `stop()`; `account`: the account Studio runs as against the setting `playtests.robloxAccount` (user id or name; empty: any). A machine on another account is passed over by every test-copy pick, read again before each launch, a copy that opens there on it is closed and refused, and Devices shows "Wrong account" |
+| `index.js` | `createFeature`: the two watches, the one log reader that feeds them, `start()` / `stop()` |
 | `logReader.js` | The one Studio-log reader: one timer, one read of each machine per round, handed to both watches |
 | `watch.js` | `SignInWatch`: is Studio signed in there? Launches into a signed-out machine are refused (`problemNow`), the app raises "Sign in needed"; states persist in `<data>/sign-in.json` |
 | `scan.js` | Parses the place host's sign-in scan (`LOG` / `PLACE` / matching lines) and picks the newest event |

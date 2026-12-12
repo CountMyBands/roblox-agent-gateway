@@ -11,7 +11,6 @@
 import {
   HEALTH_STATUS_CHECK_EVERY_MS, HEALTH_STATUS_COPY_NOT_ANSWERING_QUIET, HEALTH_STATUS_DOWN_SHOWS_ONLY_LINK, HEALTH_STATUS_MACHINE_DOWN,
   HEALTH_STATUS_MACHINE_DOWN_TEXT, HEALTH_STATUS_RELAY, HEALTH_STATUS_SIGNED_OUT, HEALTH_STATUS_SIGNED_OUT_TEXT,
-  HEALTH_STATUS_WRONG_ACCOUNT, HEALTH_STATUS_WRONG_ACCOUNT_TEXT,
   HEALTH_STATUS_WINDOW_NOT_ANSWERING, HEALTH_STATUS_WINDOW_NOT_ANSWERING_TEXT,
 } from '../../constants/health.js';
 import { DEVICES_PROTOCOL_VERSION, DEVICES_PROTOCOL_VERSION_TEXT } from '../../constants/devices.js';
@@ -19,7 +18,7 @@ import { fill } from '../../core/text.js';
 
 /**
  * @typedef {import('../../core/activity.js').Activity} Activity
- * @typedef {'pluginOld'|'pluginNotLoaded'|'mcpDisconnected'|'mcpOff'|'copiesNotConnecting'|'relayMisconfigured'|'signedOut'|'wrongAccount'} Reason
+ * @typedef {'pluginOld'|'pluginNotLoaded'|'mcpDisconnected'|'mcpOff'|'copiesNotConnecting'|'relayMisconfigured'|'signedOut'} Reason
  * @typedef {'restart'|'updateApp'|'turnOnMcp'|'recheckSignIn'|'activity'|null} Fix  restart: POST /api/studio-action {action: 'restart'};
  *   updateApp: POST /api/machines/:id/app-update; turnOnMcp: POST /api/machines/:id/studio-mcp {on: true};
  *   recheckSignIn: POST /api/machines/:id/sign-in/check; activity: Activity for that machine (see what failed there)
@@ -45,14 +44,13 @@ import { fill } from '../../core/text.js';
  * @property {Alert|null} [mcpOff]                   signIn.studioMcp's alert (SIGN_IN_STUDIO_MCP_OFF; cause: why it was not turned on)
  * @property {Alert|null} [copies]                   launch.copyStreaks' alert (cause: the likely one)
  * @property {{since?: number|string|null}|null} [signedOut]  Studio there is signed out with a Studio open (signInShown 'signed_out')
- * @property {{account: string, expected: string}|null} [wrongAccount]  Studio there runs as another account than playtests.robloxAccount
  * @property {{theirs: string}|null} [protocol]      the device link refused its app's protocol (DEVICES_PROTOCOL_VERSION)
  */
 
 /** Short names for Activity's "cleared" lines. @type {Record<Reason, string>} */
 const LABEL = {
   pluginOld: 'old plugin', pluginNotLoaded: 'plugin not loaded', mcpDisconnected: 'MCP disconnected', mcpOff: "Studio's MCP server off",
-  copiesNotConnecting: "test copies not connecting", relayMisconfigured: 'relay misconfigured', signedOut: 'signed out', wrongAccount: 'wrong Roblox account',
+  copiesNotConnecting: "test copies not connecting", relayMisconfigured: 'relay misconfigured', signedOut: 'signed out',
 };
 
 /** Reasons another feature already writes to Activity itself (HEALTH_STATUS_SIGNED_OUT: the sign-in watch). @type {ReadonlySet<Reason>} */
@@ -95,7 +93,6 @@ export function machineProblems(m) {
   if (HEALTH_STATUS_RELAY && m.protocol) out.push({ reason: 'relayMisconfigured', text: fill(DEVICES_PROTOCOL_VERSION_TEXT, { theirs: m.protocol.theirs, ours: DEVICES_PROTOCOL_VERSION }), fix: 'updateApp' });
   if (HEALTH_STATUS_MACHINE_DOWN && !m.connected) out.push({ reason: 'mcpDisconnected', text: fill(HEALTH_STATUS_MACHINE_DOWN_TEXT, { machine: name }), fix: null });
   if (HEALTH_STATUS_SIGNED_OUT && m.connected && m.signedOut) out.push({ reason: 'signedOut', text: fill(HEALTH_STATUS_SIGNED_OUT_TEXT, { machine: name }), fix: 'recheckSignIn', since: ms(m.signedOut.since) });
-  if (HEALTH_STATUS_WRONG_ACCOUNT && m.connected && m.wrongAccount) out.push({ reason: 'wrongAccount', text: fill(HEALTH_STATUS_WRONG_ACCOUNT_TEXT, { machine: name, account: m.wrongAccount.account, expected: m.wrongAccount.expected }), fix: 'recheckSignIn' });
   if (m.mcpOff) out.push({ reason: 'mcpOff', text: m.mcpOff.text, cause: m.mcpOff.cause ?? null, fix: 'turnOnMcp', since: ms(m.mcpOff.since) });
   if (m.copies) out.push({ reason: 'copiesNotConnecting', text: m.copies.text, cause: m.copies.cause ?? null, fix: 'activity', since: ms(m.copies.since) });
   return out;

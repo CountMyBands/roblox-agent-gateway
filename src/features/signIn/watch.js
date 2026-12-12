@@ -71,8 +71,6 @@ export class SignInWatch {
     this.states = new Map();
     /** @type {Map<string, Promise<MachineState|null>>} */
     this.running = new Map();
-    /** Reads the account Studio runs as (playtests.robloxAccount; set by the feature): before a launch, and fresh after a copy opens. @type {((machine: string, o?: {fresh?: boolean}) => Promise<{account: string, expected: string}|null>)|null} */
-    this.wrongAccountNow = null;
     /** How often its rounds come (logReader.js): each machine is then checked when due by its state. */
     this.everyMs = Math.min(SIGN_IN_SIGNED_OUT_CHECK_EVERY_MS, SIGN_IN_CHECK_EVERY_MS);
     this.stopped = false;
@@ -180,7 +178,6 @@ export class SignInWatch {
    * @param {string} machine @returns {Promise<string|null>}
    */
   async problemNow(machine) {
-    await this.wrongAccountNow?.(machine);
     if (!SIGN_IN_CHECK_BEFORE_LAUNCH) return this.problem(machine);
     const known = this.states.get(machine);
     if (known?.state === 'signed_in' && known.checkedAt > 0) return null;
