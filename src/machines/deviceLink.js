@@ -638,7 +638,10 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
         // How the app's last tries of its routes went (devices.routes): Devices marks each one in use, standing by or offline.
         if (Array.isArray(m.results)) {
           for (const r of m.results.slice(0, ROUTE_RESULTS_MAX)) {
-            if (r && typeof r.url === 'string' && /^wss?:\/\//.test(r.url)) session.routeResults.set(r.url.slice(0, SHOWN_CHARS), { ok: r.ok === true, at: new Date(now()).toISOString() });
+            if (!r || typeof r.url !== 'string' || !/^wss?:\/\//.test(r.url)) continue;
+            const url = r.url.slice(0, SHOWN_CHARS);
+            session.routeResults.set(url, { ok: r.ok === true, at: new Date(now()).toISOString() });
+            noteRouteResult(session, url, r.ok === true, typeof r.reason === 'string' ? r.reason.slice(0, SHOWN_CHARS) : null);
           }
         }
         return;
@@ -680,6 +683,25 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       }
       default:
     }
+  }
+
+  /** @type {Map<string, string>} machine + route URL → the failure last written to Activity for it (cleared when it answers) */
+  const routeFailed = new Map();
+
+  /**
+   * One route try the app reported (route-results). A dial that failed never reached the hub, so this is the only
+   * place the hub hears of it: an Activity line once per machine, route and cause (the app's reason; an app from
+   * before reasons gives none), again only after that route answered or the cause changed.
+   * @param {Session} session @param {string} url @param {boolean} ok @param {string|null} reason
+   */
+  function noteRouteResult(session, url, ok, reason) {
+    const key = `${session.machine}\n${url}`;
+    if (ok) { routeFailed.delete(key); return; }
+    const before = routeFailed.get(key);
+    if (before !== undefined && (reason === null || reason === before)) return;
+    routeFailed.set(key, reason ?? '');
+    const on = session.routeUrl && session.routeUrl !== url ? `; it is connected via ${session.route ?? 'another route'} (${session.routeUrl})` : '';
+    activity.event({ type: 'device', machine: session.machine, message: `the app on '${session.machine}' could not reach the hub via ${url}${reason ? ` (${reason})` : ''}${on}` });
   }
 
   /**
@@ -935,7 +957,9 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   }
 
   // Heartbeats: a ping each beat; an app silent for DEVICES_MISSED_HEARTBEATS beats is cut off.
+  // Each beat also reads this PC's LAN address again: the device port follows it (followLan).
   const beat = setInterval(() => {
+    void followLan();
     const t = now();
     for (const session of [...sessions.values()]) {
       if (t - session.lastHeard > heartbeatMs * missed) {
@@ -957,6 +981,11 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   /** @type {NodeJS.Timeout|null} */
   let retry = null;
   let wantLan = false;
+  /** @type {string|null|undefined} the LAN address the last listenAll() read (lanAt); undefined: none read yet */
+  let lanSeen;
+  let following = false;
+  /** The last failed TLS handshake written to Activity (its address and cause), so a run of them is one line. */
+  let lastTlsFailure = '';
 
   const app = express();
   app.disable('x-powered-by');
@@ -1051,8 +1080,17 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       const server = http.createServer(app);
       server.on('upgrade', (req, socket, head) => { void handleUpgrade(req, socket, head); });
       const secure = cert ? tls.createServer(serverOptions(cert), (socket) => { server.emit('connection', socket); }) : null;
-      // A failed handshake (a scanner, a wrong client) ends that connection only.
-      secure?.on('tlsClientError', (_e, socket) => { socket.destroy(); });
+      // A failed handshake (a scanner, a wrong client) ends that connection only; Activity gets one line per address
+      // and cause in a row, so an app that keeps failing TLS here shows up in the log.
+      secure?.on('tlsClientError', (e, socket) => {
+        const from = socket.remoteAddress ?? 'an unknown address';
+        const cause = /** @type {*} */ (e)?.code ?? errorText(e);
+        socket.destroy();
+        const key = `${host} ${from} ${cause}`;
+        if (key === lastTlsFailure) return;
+        lastTlsFailure = key;
+        activity.event({ type: 'device', from, message: `a TLS connection to the device port on ${host}:${port} from ${from} failed before the link opened (${String(cause).slice(0, SHOWN_CHARS)})` });
+      });
       /** @type {Set<net.Socket>} */
       const open = new Set();
       const front = /** @type {DevicePortServer} */ (net.createServer((socket) => {
@@ -1089,7 +1127,16 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     });
   }
 
-  async function listenAll() {
+  /** @type {Promise<void>} listenAll() runs one at a time (a retry, a settings change and followLan may meet) */
+  let listenChain = Promise.resolve();
+  /** Opens what is missing and moves the LAN listener to this PC's LAN address; one run at a time. */
+  function listenAll() {
+    const run = listenChain.then(listenAllNow, listenAllNow);
+    listenChain = run.catch(() => {});
+    return run;
+  }
+
+  async function listenAllNow() {
     if (retry) { clearTimeout(retry); retry = null; }
     if (closing || listening.port === null) return;
     let again = false;
@@ -1106,7 +1153,8 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
         activity.event({ type: 'device', message: `device port ${listening.port} is busy (${error?.code ?? errorText(error)}); trying again` });
       }
     }
-    const lan = wantLan && servers.local ? lanAt() : null;
+    const lan = wantLan && servers.local ? lanNow() : null;
+    lanSeen = lan;
     if (servers.lan && listening.lan !== lan) {
       servers.lan.close();
       servers.lan.closeAllConnections?.();
@@ -1129,6 +1177,39 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       retry = setTimeout(() => { void listenAll(); }, DEVICES_LISTEN_RETRY_MS);
       retry.unref?.();
     }
+  }
+
+  /** This PC's LAN address now (lanAt); the OS failing to list its adapters reads as none. */
+  function lanNow() {
+    try { const lan = lanAt(); lanReadError = ''; return lan; } catch (e) {
+      const line = `could not read this PC's network addresses: ${errorText(e)}`;
+      if (line !== lanReadError) activity.event({ type: 'device', message: line });
+      lanReadError = line;
+      return null;
+    }
+  }
+  /** The last failure to read the addresses written to Activity (one line while it keeps failing the same way). */
+  let lanReadError = '';
+
+  /**
+   * The LAN listener follows this PC's LAN address (each heartbeat): the OS has no change event Node can hear, so each
+   * beat reads the address again (lanAt), and when it is not the one the listener was opened for (Wi-Fi gone, a new
+   * network, another DHCP server) the listener moves to it at once and connected apps get their new routes. Before
+   * this the hub kept listening on an address it no longer had, and named it in every welcome, until its next start.
+   */
+  async function followLan() {
+    if (closing || following || !wantLan || !servers.local || listening.port === null) return;
+    const lan = lanNow();
+    if (lan === lanSeen) return;
+    following = true;
+    try {
+      activity.event({ type: 'device', message: `this PC's LAN address changed (${lanSeen ?? 'none'} → ${lan ?? 'none'}): the device port follows it` });
+      const before = JSON.stringify(routes());
+      await listenAll();
+      if (JSON.stringify(routes()) !== before) pushRoutes({ force: false });
+    } catch (e) {
+      activity.event({ type: 'device', message: `the device port could not follow the LAN address: ${errorText(e)}` });
+    } finally { following = false; }
   }
 
   /**

@@ -34,6 +34,18 @@ try failed) or `unknown`, with the URL it dials now and the route in use as `rea
 An app older than this, or a hub that sends no order, keeps the fixed order
 (`DEVICES_ROUTE_ORDER`) and the paired address.
 
+**The LAN route follows the hub's address** (2026-12-12: the hub's Wi-Fi address went
+away and it kept listening on it, naming it in every welcome, until its next start; a
+paired machine whose Tailscale route was blocked stayed down). Each heartbeat the hub
+reads this PC's LAN address again; when it changed it logs the change, moves the LAN
+listener to the new address (or closes it when there is none) and sends connected apps
+their new routes at once. An app that is down when the address changes still only knows
+the old one: it reconnects through its next route (Tailscale) and gets the new address in
+that welcome. A failed dial never reaches the hub, so the app reports each failed route
+with its cause in `route-results` once a route answers, and the hub writes one Activity
+line per machine, route and cause ("could not reach the hub via …"). A TLS handshake that
+fails on the device port is one Activity line per address and cause in a row.
+
 **The LAN is encrypted** (`DEVICES_LINK_TLS`, the user: right after the cut-over; TLS only
 since 2026-12-08). On the LAN the device port takes only TLS, with the hub's own
 certificate: a plain connection there is closed unanswered, and without a certificate the

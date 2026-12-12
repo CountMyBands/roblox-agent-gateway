@@ -564,7 +564,7 @@ export function createDeviceClient({
    * is given up (the loop tries the next one, Tailscale), never dialled in the clear. A pairing with no pin (made before
    * pins) is refused on the LAN by the hub, so it moves to its next route too, until it is paired again.
    * @param {{kind: string, url: string}} route @param {Pairing} p
-   * @returns {Promise<{welcomed: boolean, rejected: string|null, rejectedBy?: string|null, switched: boolean, reason: string, lasted: number}>}
+   * @returns {Promise<{welcomed: boolean, rejected: string|null, rejectedBy?: string|null, switched: boolean, reason: string, error?: string|null, lasted: number}>}
    */
   async function dial(route, p) {
     await formFactorProbed;
@@ -572,7 +572,7 @@ export function createDeviceClient({
       // The hub takes only TLS on the LAN, and TLS needs the pin: with none, this route is skipped, never dialled plain.
       if (DEVICES_LINK_TLS && onLan(route.url)) {
         log(`${route.kind} ${route.url}: skipped, the hub takes only TLS on the LAN and this pairing holds no pin for it; pair again to use the LAN`);
-        return { welcomed: false, rejected: null, switched: false, reason: 'no pin for TLS on the LAN', lasted: 0 };
+        return { welcomed: false, rejected: null, switched: false, reason: 'no pin for TLS on the LAN', error: 'skipped: this pairing holds no pin for TLS on the LAN', lasted: 0 };
       }
       return dialOn(route, p, route.url, {});
     }
@@ -583,7 +583,7 @@ export function createDeviceClient({
     } catch (e) {
       const why = errorText(e);
       log(`${route.kind} ${route.url}: no TLS (${why}); trying the next route, never the LAN in the clear`);
-      return { welcomed: false, rejected: null, switched: false, reason: e instanceof PinMismatch ? why : 'could not connect over TLS', lasted: 0 };
+      return { welcomed: false, rejected: null, switched: false, reason: e instanceof PinMismatch ? why : 'could not connect over TLS', error: why, lasted: 0 };
     }
     return dialOn(route, p, secureUrl(route.url), { createConnection: () => secured });
   }
@@ -591,7 +591,7 @@ export function createDeviceClient({
   /**
    * dial() on one address: the link until it closes.
    * @param {{kind: string, url: string}} route @param {Pairing} p @param {string} url @param {Partial<WebSocket.ClientOptions>} extra
-   * @returns {Promise<{welcomed: boolean, rejected: string|null, rejectedBy?: string|null, switched: boolean, reason: string, lasted: number}>}
+   * @returns {Promise<{welcomed: boolean, rejected: string|null, rejectedBy?: string|null, switched: boolean, reason: string, error?: string|null, lasted: number}>}
    */
   function dialOn(route, p, url, extra) {
     const secure = url !== route.url;
@@ -609,6 +609,8 @@ export function createDeviceClient({
       /** @type {string|null} the hub's rule behind a reject ('devices.DEVICES_PROTOCOL_VERSION') */
       let rejectedBy = null;
       let openedAt = 0;
+      /** @type {string|null} why the dial failed (the socket's error, or the hub's answer), for route-results */
+      let failure = null;
       let lastHeard = now();
       /** @type {NodeJS.Timeout|null} */
       let watchdog = null;
@@ -628,7 +630,7 @@ export function createDeviceClient({
           try { said = JSON.parse(body); } catch { /* not JSON */ }
           const line = String(said?.error ?? `HTTP ${res.statusCode}`);
           if (res.statusCode === UNAUTHORIZED || res.statusCode === FORBIDDEN) rejected = line;
-          else log(`${route.kind} ${route.url}: ${line}`);
+          else { failure = line; log(`${route.kind} ${route.url}: ${line}`); }
           ws.terminate();
         });
       });
@@ -663,8 +665,9 @@ export function createDeviceClient({
             watchdog.unref?.();
             if (Array.isArray(m.routes)) { named = m.routes; namedOrdered = m.ordered === true; }
             // How this round's routes went (devices.routes): the ones that failed before this one, and this one.
-            tried.set(route.url, true);
-            send({ type: 'route-results', results: [...tried].map(([u, ok]) => ({ url: u, ok })) });
+            tried.set(route.url, { ok: true, reason: null });
+            // Each failed route goes with its cause: the hub never saw that dial, so this is how its log learns of it.
+            send({ type: 'route-results', results: [...tried].map(([u, t]) => ({ url: u, ok: t.ok, ...(t.reason ? { reason: t.reason } : {}) })) });
             // Each of these reads the pairing and writes it back, so one after another, never at once (else one write
             // undoes another), and after any routes message before it: the machine's id (renamed on the hub), the
             // routes, the ports (a device port that moves, the gateway port), then the pin check.
@@ -732,7 +735,11 @@ export function createDeviceClient({
           default:
         }
       });
-      ws.on('error', (e) => { if (!welcomed && !rejected) log(`${route.kind} ${route.url}: ${errorText(e)}`); });
+      ws.on('error', (e) => {
+        if (welcomed || rejected) return;
+        failure = errorText(e);
+        log(`${route.kind} ${route.url}: ${failure}`);
+      });
       ws.on('close', () => {
         clearTimeout(helloTimer);
         if (watchdog) clearInterval(watchdog);
@@ -747,7 +754,7 @@ export function createDeviceClient({
         void closeMcp();
         uploads.clear();
         reads.clear();
-        resolve({ welcomed, rejected, rejectedBy, switched, reason: rejected ?? (welcomed ? 'connection closed' : 'could not connect'), lasted: openedAt ? now() - openedAt : 0 });
+        resolve({ welcomed, rejected, rejectedBy, switched, reason: rejected ?? (welcomed ? 'connection closed' : 'could not connect'), error: welcomed ? null : failure ?? (openedAt ? 'no welcome from the hub in time' : null), lasted: openedAt ? now() - openedAt : 0 });
       });
     });
   }
@@ -859,7 +866,7 @@ export function createDeviceClient({
 
   // ------------------------------------------------------------ staying connected
 
-  /** This round's tries of the routes (url → answered), reported to the hub once one is up (route-results). @type {Map<string, boolean>} */
+  /** This round's tries of the routes (url → answered, and why not), reported to the hub once one is up (route-results). @type {Map<string, {ok: boolean, reason: string|null}>} */
   const tried = new Map();
 
   /** A wait that stop() and pair() cut short. @param {number} ms */
@@ -880,7 +887,7 @@ export function createDeviceClient({
         await pause(refusedPauseMs);
         continue;
       }
-      /** @type {{welcomed: boolean, rejected: string|null, rejectedBy?: string|null, switched: boolean, reason: string, lasted: number}|null} */
+      /** @type {{welcomed: boolean, rejected: string|null, rejectedBy?: string|null, switched: boolean, reason: string, error?: string|null, lasted: number}|null} */
       let outcome = null;
       tried.clear();
       for (const route of routesOf(p)) {
@@ -889,7 +896,7 @@ export function createDeviceClient({
         hubPin = normalPin(p.hubPin);
         outcome = await dial(route, p);
         if (outcome.welcomed || outcome.rejected) break;
-        tried.set(route.url, false);
+        tried.set(route.url, { ok: false, reason: outcome.error ?? null });
       }
       if (stopped) return;
       if (outcome?.rejected) {
