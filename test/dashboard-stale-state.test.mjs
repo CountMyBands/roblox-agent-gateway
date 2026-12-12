@@ -83,7 +83,8 @@ function studiosOn(/** @type {*[]} */ backends, /** @type {*} */ hooks = {}) {
   const router = new Router({ rules, activity, backends, mode: 'full' });
   const clock = fakeClock();
   const feature = createFeature({ rules, activity, router, machines: router.backends, deps: { clock, hooks } });
-  const list = async () => JSON.parse((await feature.tools[0].handler({})).content[0].text);
+  // fresh: each list asks the machine now (HEALTH_LIST_FROM_MAP answers from the map otherwise), as these cases sweep by listing.
+  const list = async () => JSON.parse((await feature.tools[0].handler({ fresh: true })).content[0].text);
   return { activity, clock, studios: feature.studios, list };
 }
 

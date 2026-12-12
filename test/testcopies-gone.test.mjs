@@ -77,7 +77,7 @@ test('G3: a test copy that crashes (or is closed by hand) frees its slot at once
   const host = hosts.get('agent');
   for (const [pid, p] of host.processes) if (p.file === first.file) host.processes.delete(pid);
   windows.remove(target);
-  await g.call('list_roblox_studios', {}); // the mock lists nothing on 'agent': the studios feature sees the window go
+  await g.call('list_roblox_studios', { fresh: true }); // the mock lists nothing on 'agent': the studios feature sees the window go
 
   assert.deepEqual((await g.api('GET', '/devices-map')).body.testCopies, [], 'not left as starting or open');
   assert.equal(g.gw.features.launch.launcher.openedAs(target).outcome, 'closed');
