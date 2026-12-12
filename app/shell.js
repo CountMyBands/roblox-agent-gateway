@@ -797,15 +797,19 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     intervals.push(timers.setInterval(() => void repickHub(), DEVICES_APP_REPICK_MS));
     watchStalls();
     // New releases come through the hub (releases.js → updater.js).
+    /** @type {string|null} the version the self-updater is installing, for the quit's reason */
+    let installing = null;
     updater = deps.createUpdater({
       isPackaged: app.isPackaged, version, dataDir, run: deps.run,
       hubOrigin: hubNow,
       fetch: hubFetch,
       token: async () => (await readPairing())?.token ?? null,
       log: (/** @type {string} */ line) => log(`[update] ${line}`),
-      quit: () => quitApp('quit', { by: 'the self-updater' }),
+      quit: () => quitApp('quit', { by: installing ? `the self-updater, to install ${installing}` : 'the self-updater' }),
+      // An update that can't install here, or a swap that failed: the hub's Activity says why (app-logs-everything).
+      onBlocked: (/** @type {string} */ text) => appError(text),
       signApp: mac && app.isPackaged ? { script: mac.signing.installSignScript(dataDir), dir: mac.signing.signingDir(dataDir) } : null,
-      onUpdate: (/** @type {{version: string}} */ { version: next }) => { if (notifyOn('app.notify.updating')) notify(`${APP_PRODUCT_NAME} is updating`, `Installing ${next}; it restarts by itself.`); },
+      onUpdate: (/** @type {{version: string}} */ { version: next }) => { installing = next; if (notifyOn('app.notify.updating')) notify(`${APP_PRODUCT_NAME} is updating`, `Installing ${next}; it restarts by itself.`); },
       // devices.updates.autoInstall for this machine, read fresh at each check (the last known value while the hub is away).
       autoInstall: async () => {
         const read = await readOwnSwitches();
@@ -1459,7 +1463,7 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
     tray?.setToolTip(`${APP_PRODUCT_NAME} - ${how === 'quit' ? 'quitting' : 'restarting'}, finishing calls in progress...`);
     updater?.stop();
     releases?.stop();
-    try { await device?.stop(); } catch (e) { log(`Device link stop failed: ${/** @type {Error} */ (e).message}`); }
+    try { await device?.stop(`the app is ${how === 'quit' ? 'quitting' : 'restarting'} (${by})`); } catch (e) { log(`Device link stop failed: ${/** @type {Error} */ (e).message}`); }
     if (gw) {
       const quitting = how === 'quit' || !doorwayActive;
       try {

@@ -58,6 +58,34 @@ export function routesOf(p) {
   return all.filter((r, i) => all.findIndex((x) => x.url === r.url) === i);
 }
 
+/** A usable route ({kind, url} with a ws(s) URL), cleaned to those two fields; else null. @param {*} r @returns {Route|null} */
+const usable = (r) => (r && typeof r.url === 'string' && /^wss?:\/\//.test(r.url) ? { kind: String(r.kind ?? 'manual'), url: r.url } : null);
+
+/**
+ * The route list a device keeps after the hub names its routes (a welcome or a routes message), from the list it kept
+ * before (saved) and the hub's (given). A route the device dialled before is never lost because one message left it
+ * out (DEVICES_ROUTES_HOLD_UNFOUND: apps welcomed before the hub had published its Tailscale address kept a LAN-only
+ * list, and a machine off the home network could not reach the hub after its next start):
+ * - complete (a hub that marks its lists, DEVICES_ROUTES_HOLD_UNFOUND): the hub's list is the machine's whole list,
+ *   in its order. An entry it can't find right now comes with no URL ({kind, url: null}), and the saved routes of that
+ *   kind stand in its place. A route the hub leaves out entirely (the person took it off devices.routes) goes.
+ * - not complete (an older hub, which leaves out a route it can't find right now): the hub's routes, then every saved
+ *   route it did not name, in their saved order.
+ * The same URL is listed once. @param {Route[]|null|undefined} saved @param {*} given @param {boolean} complete @returns {Route[]}
+ */
+export function mergeRoutes(saved, given, complete) {
+  const kept = (saved ?? []).map(usable).filter((r) => r !== null);
+  /** @type {Route[]} */
+  const out = [];
+  for (const r of Array.isArray(given) ? given : []) {
+    const route = usable(r);
+    if (route) out.push(route);
+    else if (complete && r && typeof r.kind === 'string' && (r.url === null || r.url === undefined)) out.push(...kept.filter((k) => k.kind === r.kind));
+  }
+  if (!complete) out.push(...kept);
+  return out.filter((r, i) => out.findIndex((x) => x.url === r.url) === i);
+}
+
 /**
  * The http(s) origin of a route (or any hub address) for the app's window and requests: https on the LAN when the
  * pairing keeps the hub's pin (DEVICES_LINK_TLS: the hub takes only TLS there), else as the address says.

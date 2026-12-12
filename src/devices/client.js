@@ -93,11 +93,11 @@ import { createAppTunnels } from './tunnels.js';
 import { localFormFactor } from '../machines/formFactor.js';
 import { PinMismatch, normalPin, pinnedConnect } from '../tls/hubCert.js';
 import { firstFetch, hostPort, onLan, secureUrl, tlsFor } from './hubTls.js';
-import { hubBase, portOf, routeOrigin, routeRank, routesOf, validPort, withPort } from './routes.js';
+import { hubBase, mergeRoutes, portOf, routeOrigin, routeRank, routesOf, validPort, withPort } from './routes.js';
 import {
   DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_CLIENT_BETTER_ROUTE_CHECK_MS, DEVICES_CLIENT_BETTER_ROUTE_PROBE_MS, DEVICES_CLIENT_CONNECT_TIMEOUT_MS, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_CLIENT_RECONNECT_MAX_MS, DEVICES_CLIENT_RECONNECT_MIN_MS,
   DEVICES_CLIENT_REFUSED_PAUSE_MS, DEVICES_HEARTBEAT_MS, DEVICES_HELLO_TIMEOUT_MS, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_PIECES_ABANDONED_MS, DEVICES_LINK_TLS, DEVICES_MAX_MESSAGE_MB,
-  DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS, DEVICES_PROTOCOL_VERSION, DEVICES_SHARE_SYSTEM_INFO,
+  DEVICES_LINK_SAYS_WHY_CLOSED, DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS, DEVICES_PROTOCOL_VERSION, DEVICES_SHARE_SYSTEM_INFO,
 } from '../constants/devices.js';
 import { APP_ERROR_ACTIVITY_CHARS, APP_ERRORS_QUEUED_MAX } from '../constants/app.js';
 import { doubled } from '../core/backoff.js';
@@ -136,6 +136,12 @@ const MB = 1024 * 1024; // not-a-rule: bytes per MB
 const UNAUTHORIZED = 401; // not-a-rule: HTTP status
 const FORBIDDEN = 403; // not-a-rule: HTTP status
 const ID_BYTES = 8; // not-a-rule: width of a transfer id
+const SECOND_MS = 1000; // not-a-rule: ms per second
+const CLOSE_NORMAL = 1000; // not-a-rule: WebSocket close code
+const CLOSE_REASON_BYTES = 120; // not-a-rule: a WebSocket close reason holds at most 123 bytes
+const LINK_REASON_CHARS = 240; // not-a-rule: how long a reason this app sends the hub (bye, lastClose) may be
+/** A close frame's reason: at most CLOSE_REASON_BYTES bytes. @param {string} text */
+const closeReason = (text) => Buffer.from(text).subarray(0, CLOSE_REASON_BYTES).toString();
 
 /** The hub's http(s) base (routes.js), here too for callers that had it from the link. */
 export { hubBase };
@@ -205,6 +211,13 @@ export function createDeviceClient({
   let running = null;
   /** @type {string|null} the http(s) origin of the route the link is on now (routes.js routeOrigin), null while it is down */
   let origin = null;
+  /**
+   * Why this app's last link ended, in its own words (the hub may have heard only a cut), told in the next hello and
+   * then forgotten. @type {{reason: string, at: string, route: string}|null}
+   */
+  let lastClose = null;
+  /** @type {string|null} why this app is closing the link it is on now (moving routes, the hub went silent, stop()) */
+  let closingBecause = null;
 
   /** @param {LinkState} s */
   function setState(s) {
@@ -643,6 +656,7 @@ export function createDeviceClient({
           ...(agentMcpUrl ? { agentMcp: agentMcpUrl } : {}),
           // Whether this pairing holds the hub's pin (yes/no only): without one the LAN is skipped (DEVICES_LINK_TLS).
           pinned: Boolean(normalPin(p.hubPin)),
+          ...(DEVICES_LINK_SAYS_WHY_CLOSED && lastClose ? { lastClose } : {}),
         });
       });
       ws.on('message', (data) => {
@@ -661,9 +675,15 @@ export function createDeviceClient({
             flushAppErrors();
             hubTakesAgents = m.agents === true;
             const beat = Number(m.heartbeatMs) || DEVICES_HEARTBEAT_MS;
-            watchdog = setInterval(() => { if (now() - lastHeard > beat * missed) { log('the hub stopped answering'); ws.terminate(); } }, beat);
+            watchdog = setInterval(() => {
+              if (now() - lastHeard <= beat * missed) return;
+              closingBecause = `the hub sent nothing for ${Math.round((now() - lastHeard) / SECOND_MS)} s (${missed} heartbeats missed)`;
+              log(closingBecause);
+              ws.terminate();
+            }, beat);
             watchdog.unref?.();
-            if (Array.isArray(m.routes)) { named = m.routes; namedOrdered = m.ordered === true; }
+            lastClose = null;
+            if (Array.isArray(m.routes)) { named = adoptRoutes(p, m); namedOrdered = m.ordered === true; }
             // How this round's routes went (devices.routes): the ones that failed before this one, and this one.
             tried.set(route.url, { ok: true, reason: null });
             // Each failed route goes with its cause: the hub never saw that dial, so this is how its log learns of it.
@@ -671,7 +691,7 @@ export function createDeviceClient({
             // Each of these reads the pairing and writes it back, so one after another, never at once (else one write
             // undoes another), and after any routes message before it: the machine's id (renamed on the hub), the
             // routes, the ports (a device port that moves, the gateway port), then the pin check.
-            keeping = keeping.then(() => keepMachine(p, m.machine)).then(() => keepRoutes(p, m.routes, m.ordered === true)).then(() => keepPorts(p, m, route)).then(() => checkPin(p, m.hubCert))
+            keeping = keeping.then(() => keepMachine(p, m.machine)).then(() => keepRoutes(p)).then(() => keepPorts(p, m, route)).then(() => checkPin(p, m.hubCert))
               .catch((e) => log(`could not keep what the hub said: ${errorText(e)}`));
             log(`connected to the hub via ${route.kind}${secure ? ' (TLS, pinned)' : ''} as '${m.machine ?? p.machine}'`);
             origin = routeOrigin(route.url, p);
@@ -692,8 +712,9 @@ export function createDeviceClient({
                   send({ type: 'route-results', results: [{ url: r.url, ok: t.ok, ...(t.reason ? { reason: t.reason } : {}) }] });
                   if (t.ok) {
                     switched = true;
+                    closingBecause = `moving to ${r.kind}, which answers again, from ${route.kind}`;
                     log(`${r.kind} answers again; moving to it from ${route.kind}`);
-                    ws.close();
+                    ws.close(CLOSE_NORMAL, closeReason(closingBecause));
                     return;
                   }
                 }
@@ -709,9 +730,9 @@ export function createDeviceClient({
           }
           case 'routes':
             if (Array.isArray(m.routes)) {
-              named = m.routes;
+              named = adoptRoutes(p, m);
               namedOrdered = m.ordered === true;
-              keeping = keeping.then(() => keepRoutes(p, m.routes, m.ordered === true)).then(() => keepPorts(p, m, null)).catch((e) => log(`could not keep what the hub said: ${errorText(e)}`));
+              keeping = keeping.then(() => keepRoutes(p)).then(() => keepPorts(p, m, null)).catch((e) => log(`could not keep what the hub said: ${errorText(e)}`));
             }
             return;
           case 'agent-reply': {
@@ -748,8 +769,16 @@ export function createDeviceClient({
         failure = errorText(e);
         log(`${route.kind} ${route.url}: ${failure}`);
       });
-      ws.on('close', () => {
+      ws.on('close', (code, why) => {
         clearTimeout(helloTimer);
+        // Why it ended, from this side, for the next hello (lastClose) and this app's log.
+        if (welcomed) {
+          const heard = String(why ?? '').trim();
+          const reason = closingBecause ?? (heard ? `the hub closed it: ${heard}` : `the connection was cut (code ${code})`);
+          lastClose = { reason: reason.slice(0, LINK_REASON_CHARS), at: new Date(now()).toISOString(), route: route.kind };
+          log(`the link via ${route.kind} ended: ${reason}`);
+        }
+        closingBecause = null;
         if (watchdog) clearInterval(watchdog);
         if (better) clearInterval(better);
         if (sendNow === send) {
@@ -834,16 +863,29 @@ export function createDeviceClient({
   }
 
   /**
-   * Keeps the routes the hub named for the next time, and whether it ordered them for this machine (devices.routes).
-   * @param {Pairing} p @param {*} routes @param {boolean} [ordered]
+   * The routes this app keeps after the hub named them (a welcome or a routes message): mergeRoutes from what it had,
+   * so a route it dialled before is never lost because one message left it out (DEVICES_ROUTES_HOLD_UNFOUND). The
+   * pairing in hand takes them at once, so the next message is compared with them, not with the routes this
+   * connection started with (before, a routes message that put the tailnet back was skipped as "no change").
+   * @param {Pairing} p @param {*} m @returns {{kind: string, url: string}[]}
    */
-  async function keepRoutes(p, routes, ordered = false) {
-    if (!Array.isArray(routes)) return;
-    const clean = routes.filter((r) => r && typeof r.url === 'string' && /^wss?:\/\//.test(r.url)).map((r) => ({ kind: String(r.kind ?? 'manual'), url: r.url }));
-    if (JSON.stringify(clean) === JSON.stringify(p.routes ?? []) && ordered === (p.routesOrdered === true)) return;
+  function adoptRoutes(p, m) {
+    const merged = mergeRoutes(p.routes, m.routes, m.routesComplete === true);
+    p.routes = merged;
+    p.routesOrdered = m.ordered === true;
+    return merged;
+  }
+
+  /** Keeps the routes the pairing in hand holds (adoptRoutes) for the next start, when the stored pairing differs. @param {Pairing} p */
+  async function keepRoutes(p) {
+    const routes = p.routes ?? [];
+    const ordered = p.routesOrdered === true;
     try {
       const current = await readPairing();
-      if (current && current.token === p.token) await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ ...current, routes: clean, routesOrdered: ordered }));
+      if (!current || current.token !== p.token) return;
+      if (JSON.stringify(current.routes ?? []) === JSON.stringify(routes) && (current.routesOrdered === true) === ordered) return;
+      await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ ...current, routes, routesOrdered: ordered }));
+      log(`kept the hub's routes: ${routes.map((r) => r.kind).join(', ') || 'none'}`);
     } catch (e) { log(`could not keep the hub's routes: ${errorText(e)}`); }
   }
 
@@ -945,11 +987,25 @@ export function createDeviceClient({
       stopped = false;
       running = loop().catch((e) => { log(`the device link stopped: ${errorText(e)}`); });
     },
-    /** Disconnects and stops trying. */
-    async stop() {
+    /**
+     * Disconnects and stops trying. why: what stops it ('the app is quitting (by the tray menu)'), told to the hub
+     * first (a bye message, sent only when nothing is waiting to go out, so a stuck link never holds the quit up),
+     * so its log says why this app left. @param {string} [why]
+     */
+    async stop(why) {
       stopped = true;
       wake?.();
-      try { socket?.terminate(); } catch { /* gone */ }
+      const ws = socket;
+      if (ws && why && DEVICES_LINK_SAYS_WHY_CLOSED) {
+        closingBecause = why;
+        if (ws.readyState === ws.OPEN && ws.bufferedAmount === 0) {
+          await new Promise((resolve) => {
+            ws.once('close', resolve);
+            try { ws.send(JSON.stringify({ type: 'bye', reason: String(why).slice(0, LINK_REASON_CHARS) }), resolve); } catch { resolve(undefined); }
+          });
+        }
+      }
+      try { ws?.terminate(); } catch { /* gone */ }
       failAgentCalls('the app stopped its link');
       tunnels.detach();
       await closeMcp();

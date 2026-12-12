@@ -87,7 +87,8 @@ test('the LAN listener follows this PC\'s LAN address: it moves at the next beat
     await waitFor(() => h.link.listening.lan === null, 3000, 'the LAN listener closed');
     assert.equal(await opens('127.0.0.3', h.port), false);
     assert.deepEqual(h.link.routes().filter((r) => r.kind === 'lan'), []);
-    await waitFor(() => h.got.some((m) => m.type === 'routes' && !m.routes.some((r) => r.kind === 'lan')), 3000, 'the app told the LAN route is gone');
+    // DEVICES_ROUTES_HOLD_UNFOUND: the app is told the LAN entry has no address now, so it keeps the one it had.
+    await waitFor(() => h.got.some((m) => m.type === 'routes' && m.routesComplete === true && m.routes.some((r) => r.kind === 'lan' && r.url === null)), 3000, 'the app told the LAN route has no address now');
 
     // Back: it opens again.
     h.box.lan = '127.0.0.2';
