@@ -346,13 +346,13 @@ test('an app on another protocol is refused with a line that says to update', as
     assert.equal(old.got[0].type, 'reject');
     assert.equal(old.got[0].reason, `This app speaks device protocol ${DEVICES_PROTOCOL_VERSION + 1}; the hub speaks ${DEVICES_PROTOCOL_VERSION}. Update the app.`);
     assert.equal(decisions(gw, 'devices.DEVICES_PROTOCOL_VERSION').length, 1);
-    // Devices health status: the machine shows relayMisconfigured with "Update the app" until its app connects.
+    // Devices health status: the machine shows appTooOld with "Update the app" until its app connects.
     assert.equal(gw.devices.protocolRefusedOf('rawbox').theirs, String(DEVICES_PROTOCOL_VERSION + 1));
     gw.features.deviceHealth.refresh();
     const health = gw.features.deviceHealth.machineOf('rawbox');
-    assert.equal(health?.reason, 'relayMisconfigured', 'the refused app leads: it is why the link is down, and Update app fixes it');
+    assert.equal(health?.reason, 'appTooOld', 'the refused app leads: it is why the link is down, and Update app fixes it');
     assert.deepEqual(health?.also, ['mcpDisconnected']);
-    assert.deepEqual(gw.features.deviceHealth.problemsOf('rawbox').map((p) => [p.key, p.fix]), [['relayMisconfigured', 'updateApp'], ['mcpDisconnected', null]]);
+    assert.deepEqual(gw.features.deviceHealth.problemsOf('rawbox').map((p) => [p.key, p.fix]), [['appTooOld', 'updateApp'], ['mcpDisconnected', null]]);
     // Update app without the desktop app's update relay: a plain 409 that says to install it by hand.
     const noRelay = await api('POST', '/machines/rawbox/app-update');
     assert.equal(noRelay.status, 409);

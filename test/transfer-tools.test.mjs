@@ -350,7 +350,7 @@ test('a machine paired by code tries its forwarded address (through its app) fir
     assert.equal(blocked.mode, 'inline');
     assert.equal(blocked.check.triedUrls.length, 2);
     assert.equal(blocked.check.cause, 'allowlist');
-    assert.ok(blocked.check.fix.startsWith(`Add 127.0.0.1:${f.feature.port} to this place's HTTP domain allow list`), blocked.check.fix);
+    assert.ok(blocked.check.fix.startsWith(`In this Studio, add 127.0.0.1:${f.feature.port} under`), blocked.check.fix);
     assert.deepEqual(f.feature.relaySummary('mac').blocked, ['mac:beta']);
   } finally { await f.close(); }
 });

@@ -290,6 +290,8 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
         ...(rojo?.api.pluginProblem?.(s.target_studio_id) ? { pluginProblem: rojo.api.pluginProblem(s.target_studio_id) } : {}),
         // Its worst problem and the fix (features/deviceHealth): {reason, text, fix, since, also}, or null.
         health: health?.windowOf(s.target_studio_id) ?? null,
+        // A grey note, never a problem (HEALTH_STATUS_RELAY_INLINE_IS_NOTE): {key: 'relaySlow', text, cause}.
+        ...(health?.noteOf?.(s.target_studio_id) ? { note: health.noteOf(s.target_studio_id) } : {}),
       };
     });
     // One run_playtest run spread over several copies (Copies per run): each says which part it is, in the order they
@@ -473,7 +475,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     if (!out.ok) throw refuse(out.error);
     return out;
   }));
-  // relayMisconfigured (protocol) → Update app: the hub can't reach an app it refused (no link to send "update now"
+  // appTooOld (protocol) → Update app: the hub can't reach an app it refused (no link to send "update now"
   // down), so it makes its own exact version ready on the update relay (releases.js, UPDATES_DEVICES_MATCH_HUB) and
   // that app installs it at its next poll of /api/updates, every DEVICES_UPDATES_CHECK_MINUTES (an app with
   // DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL polls the moment it is refused). {ok, version, withinMinutes, text}.

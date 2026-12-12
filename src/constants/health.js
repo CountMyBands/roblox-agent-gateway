@@ -545,7 +545,7 @@ export const HEALTH_FORWARD_TIMEOUT_MAX_MS = HEALTH_LONG_CALL_TIMEOUT_MS;
 
 /**
  * Each Studio window and machine on Devices carries one health status, its worst problem with a fix action:
- * pluginOld, mcpDisconnected, mcpOff, copiesNotConnecting or relayMisconfigured; each logged to Activity once when
+ * pluginOld, mcpDisconnected, mcpOff, copiesNotConnecting or appTooOld; each logged to Activity once when
  * it starts and once when it clears.
  *
  * Why: the user: "Add status in device for not having the right plugin / mcp disconnected / relay protocol
@@ -595,15 +595,30 @@ export const HEALTH_STATUS_MACHINE_DOWN = true;
 export const HEALTH_STATUS_MACHINE_DOWN_TEXT = "{machine} isn't connected to the gateway.";
 
 /**
- * A Studio whose copy relay check fell back to the slow inline path (the transfer feature's relayCause), or a
- * machine whose app the hub refused for speaking another device protocol (DEVICES_PROTOCOL_VERSION).
+ * A machine whose app the hub refused for speaking another device protocol (DEVICES_PROTOCOL_VERSION) is one of its
+ * problems on Devices (reason appTooOld, fix updateApp: "Update the app").
  *
- * Why: the user's "relay protocol misconfigured": the relay a Studio reaches the gateway over (HTTP to the copy relay)
- * or the protocol a machine's app speaks to the hub does not match, and only a setting or an app update fixes it.
- * Learned from: orchestrator, 2026-12-06 (Devices health)
- * Applies to: the dashboard's Devices (studios[].health and machines[].health reason relayMisconfigured)
+ * Why: the user's "relay protocol misconfigured": the protocol a machine's app speaks to the hub does not match, and only
+ * an app update fixes it. It was called relayMisconfigured, a name it shared with a Studio's copy relay falling back
+ * to the inline path, so that window said "Update the app" too (HEALTH_STATUS_RELAY_INLINE_IS_NOTE).
+ * Learned from: orchestrator, 2026-12-06 (Devices health); the reason renamed 2026-12-12 (HEALTH_STATUS_RELAY_INLINE_IS_NOTE)
+ * Applies to: the dashboard's Devices (machines[].health and machines[].problems reason appTooOld)
  */
 export const HEALTH_STATUS_RELAY = true;
+
+/**
+ * A Studio whose copy relay check fell back to the slower inline path (the transfer feature's relayCause) is not a
+ * problem: copy_instance, paste_instance and insert_instance still work there (TRANSFER_INLINE_ALLOWED), only slower. It
+ * has no health reason, no Activity line from the health status and no "needs you" count; Devices shows it as one grey
+ * note in the window's panel (studios[].note, key relaySlow) whose text is the setting that would make it fast.
+ *
+ * Why: the user (2026-12-12 ~12:05Z, "wtf is this error mean?"): a map place window on another person's machine showed a red
+ * "Update the app · 41 min" for 41 minutes. Its real cause was Studio's Assistant HTTP allow list missing the relay's
+ * address (127.0.0.1:4750), which no app update fixes, and copies there still worked over the inline path.
+ * Learned from: orchestrator, 2026-12-12 (relayCause 'allowlist' read from the live gateway)
+ * Applies to: GET /api/devices-map studios[].note, the dashboard's Devices window panel
+ */
+export const HEALTH_STATUS_RELAY_INLINE_IS_NOTE = true;
 
 /**
  * A machine whose Studio is signed out (with a Studio open there: SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO) is one of its
@@ -625,7 +640,7 @@ export const HEALTH_STATUS_SIGNED_OUT_TEXT = 'Studio on {machine} is signed out:
 
 /**
  * While a machine's link is down, its problems list holds only the link's own (mcpDisconnected) and an app the hub
- * refused for its device protocol (relayMisconfigured, first: it is why the link is down, and Update app fixes it).
+ * refused for its device protocol (appTooOld, first: it is why the link is down, and Update app fixes it).
  * Studio's MCP switch and test-copy streaks read before the drop stay out of the list until the link is back; they still
  * count for health's Activity lines, so a drop never logs them as cleared.
  *

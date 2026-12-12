@@ -870,10 +870,9 @@ test('device health (Alex: "status for not having the right plugin / mcp disconn
   const base = { id: 'agent', label: "Alex's MacBook", enabled: true, state: 'connected', roles: ['playtests'], testCopiesMax: 3, alerts: [] };
   const since = new Date(NOW - 5 * 60000).toISOString();
   // Windows: health beats the older pluginProblem, one word each, red.
-  const words = Object.fromEntries(['mcpDisconnected', 'pluginOld', 'relayMisconfigured'].map((reason) => [reason, D.windowStatus({ id: 'agent:a', status: 'idle', inUse: true, health: { reason, text: 'x', fix: null, since, also: [] } }, { now: NOW })]));
+  const words = Object.fromEntries(['mcpDisconnected', 'pluginOld'].map((reason) => [reason, D.windowStatus({ id: 'agent:a', status: 'idle', inUse: true, health: { reason, text: 'x', fix: null, since, also: [] } }, { now: NOW })]));
   assert.equal(words.mcpDisconnected.word, 'MCP disconnected');
   assert.equal(words.pluginOld.word, 'Old plugin');
-  assert.equal(words.relayMisconfigured.word, 'Relay misconfigured');
   for (const w of Object.values(words)) assert.equal(w.tone, 'crit', 'red even while an agent works there');
   // Machines: the gateway's one list (/devices-map machines[].problems, worst first); the card says the first, "+N" for the rest.
   const mcp = { ...base, problems: [
@@ -891,9 +890,20 @@ test('device health (Alex: "status for not having the right plugin / mcp disconn
   // A down machine shows none of what it said before the link dropped (Alex 2026-12-07, edu).
   assert.deepEqual(D.machineIssues({ ...mcp, state: 'down' }), []);
   // A machine whose app speaks another protocol: "Update app", not "Unreachable".
-  const old = { ...base, state: 'disconnected', problems: [{ key: 'relayMisconfigured', text: 'This app speaks device protocol 2; the hub speaks 3. Update the app.', fix: 'updateApp', since }, { key: 'mcpDisconnected', text: 'x', fix: null }] };
+  const old = { ...base, state: 'disconnected', problems: [{ key: 'appTooOld', text: 'This app speaks device protocol 2; the hub speaks 3. Update the app.', fix: 'updateApp', since }, { key: 'mcpDisconnected', text: 'x', fix: null }] };
   assert.equal(D.machineState(old, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW }).error?.word, 'Update app');
-  assert.deepEqual(D.machineProblems(old).map((p) => [p.key, p.button]), [['relayMisconfigured', 'updateApp']]);
+  assert.deepEqual(D.machineProblems(old).map((p) => [p.key, p.button]), [['appTooOld', 'updateApp']]);
+});
+
+test('a window whose copy relay fell back (the user 2026-12-12: "wtf is this error mean?" on "Update the app · 41 min"): one grey note with the setting, no red, no needs-you, no button', async () => {
+  const { windowProblemKey, problemTodo } = await import('../dashboard/ui.js');
+  const fix = 'In this Studio, add 127.0.0.1:4750 under Assistant Settings > MCP Permissions > Connect to the internet.';
+  const s = { id: 'igloo:a', machine: 'igloo', status: 'idle', inUse: false, health: null, note: { key: 'relaySlow', text: fix, cause: 'allowlist' } };
+  assert.notEqual(D.windowStatus(s, { now: NOW }).tone, 'crit');
+  assert.equal(windowProblemKey(s), null, 'no icon on the map and nothing in "needs you"');
+  assert.equal(D.windowNoteLine(s), `Copies are slower here. ${fix}`);
+  assert.equal(D.windowNoteLine({ ...s, note: undefined }), null);
+  assert.equal(problemTodo('appTooOld'), 'Update the app', 'only an app the hub refused says Update the app');
 });
 
 test('QA 2026-12-06: Alex\'s own window asks before Restart and Close (also while an agent works there, never calling it a test copy); a copy restarts and closes at once', () => {

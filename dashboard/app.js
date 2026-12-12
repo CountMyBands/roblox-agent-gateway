@@ -143,7 +143,7 @@ function needsYouItems() {
     const top = Array.isArray(m.problems) ? m.problems[0] : null;
     if (m.state !== 'connected') {
       if (m.reason === 'pairingRejected' || m.reason === 'pairingMissing') { what = problemTodo('pair', IN); key = 'pair'; }
-      else if (m.problems?.some((/** @type {*} */ p) => p?.key === 'relayMisconfigured')) { what = problemTodo('relayMisconfigured', IN); key = 'relayMisconfigured'; }
+      else if (m.problems?.some((/** @type {*} */ p) => p?.key === 'appTooOld')) { what = problemTodo('appTooOld', IN); key = 'appTooOld'; }
     } else if (top?.key) { what = problemTodo(top.key, IN) ?? 'needs you'; key = top.key; }
     if (what) { items.push({ ...of(key), label: `${name}: ${what}`, sub: 'Devices', hash: at }); }
   }

@@ -37,6 +37,9 @@
 //                 made since (ROJO_SYNC_REATTACH_WAIT_FOR_EDIT; grey "Resumes after Play").
 //   --stale-link  MacBook's Studio updated under its link ("Client proxy is out of date"), which waits for a
 //                 playtest there to end before it restarts by itself (machines.staleLinkRestart).
+//   --relay-slow  the hub's Diamond Dig can't reach the copy relay over HTTP (its Assistant HTTP allow list lacks the
+//                 relay's address), so copies there go the slower inline way: a grey note in its panel, never a problem
+//                 (HEALTH_STATUS_RELAY_INLINE_IS_NOTE).
 //   --url-file    also writes the URLs there as JSON (tokens only there, never printed):
 //                 {base, admin, device, devicePort, imac: {dashboard, connect, mcp}}
 //                 imac.dashboard: the hub's dashboard as Studio-iMac sees it (view-only), on the device port;
@@ -67,6 +70,7 @@ const OBSERVE = args.includes('--observe');
 const STALE_STATE = args.includes('--stale-state');
 const STALE = SIX && args.includes('--stale-sign-in');
 const STALE_LINK = args.includes('--stale-link');
+const RELAY_SLOW = args.includes('--relay-slow');
 const SYNC_PAUSED = args.includes('--sync-paused');
 const URL_FILE = opt('--url-file');
 const PORT = opt('--port') ? Number(opt('--port')) : 0;
@@ -115,7 +119,7 @@ function machine(id, label, { kind = 'device', os = 'windows', studios = [], env
 }
 
 const seeded = [
-  machine('win', 'Windows PC', { kind: 'local', studios: [{ id: 'harbor', name: 'Hollow Game', place: 'harbor' }, { id: 'dig', name: 'Diamond Dig', place: 'dig' }], env: { MOCK_ROJO: '1' } }),
+  machine('win', 'Windows PC', { kind: 'local', studios: [{ id: 'harbor', name: 'Hollow Game', place: 'harbor' }, { id: 'dig', name: 'Diamond Dig', place: 'dig' }], env: { MOCK_ROJO: '1', ...(RELAY_SLOW ? { MOCK_RELAY_ALLOWLIST: '1' } : {}) } }),
   machine('agent', "MacBook", {
     os: 'mac',
     studios: [{ id: 'harbor', name: 'Hollow Game', place: 'harbor' }, { id: 'alley', name: 'hollow-game-copy.rbxl', place: 'harbor' }, { id: 'wave3', name: 'prairie-fort-copy.rbxl', place: 'orchard' }],
@@ -494,6 +498,13 @@ if (STALE_STATE) {
   stuck();
   setInterval(stuck, 3000).unref?.();
   await apps.get('build')?.stop(); // its link drops and stays down: nothing restarts the app
+}
+
+// --relay-slow: Diamond Dig's relay check, as the background one would run it.
+if (RELAY_SLOW) {
+  const check = await gw.features.transfer.transferCheck('win:dig');
+  if (check.mode !== 'inline') console.error(`demo: --relay-slow: the relay check answered ${JSON.stringify(check)}`);
+  gw.features.deviceHealth.refresh();
 }
 
 // Keep the "Wave 3 check" copy about 6 minutes from closing, and the Studio list fresh.

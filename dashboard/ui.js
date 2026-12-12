@@ -136,7 +136,8 @@ const ICONS = {
 export const PROBLEMS = {
   signedOut: { level: 'critical', icon: 'signedOut', label: 'Signed out', todo: 'Sign in to Studio there' },
   pair: { level: 'critical', icon: 'key', label: 'Not paired', todo: 'Pair it again' },
-  relayMisconfigured: { level: 'critical', icon: 'updateApp', label: 'App too old', word: 'Relay misconfigured', todo: 'Update the app' },
+  // Only a machine whose app the hub refused (HEALTH_STATUS_RELAY). A window's slower copy relay is a grey note, not a problem (windowNoteLine).
+  appTooOld: { level: 'critical', icon: 'updateApp', label: 'App too old', todo: 'Update the app' },
   mcpOff: { level: 'critical', icon: 'mcpOff', label: 'Studio MCP off', word: 'MCP off', title: 'Studio MCP is off', todo: 'Turn on Studio MCP' },
   studioMcpOff: { level: 'critical', icon: 'mcpOff', label: 'Studio MCP off', word: 'MCP off', title: 'Studio MCP is off', todo: 'Turn on Studio MCP' },
   copiesNotConnecting: { level: 'critical', icon: 'copiesOff', label: 'Test copies not connecting', word: 'Copies not connecting', title: 'Test copies aren’t connecting', todo: 'Test copies don’t connect' },

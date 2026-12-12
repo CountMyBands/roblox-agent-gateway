@@ -4,13 +4,14 @@
 // with the fix the dashboard offers, and one Activity line when a problem starts and one when it clears. It only reads
 // what other features already know (no Studio is asked):
 //   window:  mcpDisconnected (Studio's MCP stopped answering it), pluginNotLoaded (a connect found no plugin running
-//            there, ROJO_PLUGIN_NOT_LOADED), pluginOld (its plugin was refused for an old secret), relayMisconfigured (its copy relay check fell back to the inline path)
-//   machine: relayMisconfigured (the hub refused its app's device protocol), mcpDisconnected (the gateway can't reach
+//            there, ROJO_PLUGIN_NOT_LOADED), pluginOld (its plugin was refused for an old secret); a copy relay that fell back to the inline path is a
+//            note, not a problem (HEALTH_STATUS_RELAY_INLINE_IS_NOTE: noteOf)
+//   machine: appTooOld (the hub refused its app's device protocol), mcpDisconnected (the gateway can't reach
 //            it), signedOut (HEALTH_STATUS_SIGNED_OUT), mcpOff (Studio's MCP server off for the signed-in account),
 //            copiesNotConnecting
 import {
   HEALTH_STATUS_CHECK_EVERY_MS, HEALTH_STATUS_COPY_NOT_ANSWERING_QUIET, HEALTH_STATUS_DOWN_SHOWS_ONLY_LINK, HEALTH_STATUS_MACHINE_DOWN,
-  HEALTH_STATUS_MACHINE_DOWN_TEXT, HEALTH_STATUS_RELAY, HEALTH_STATUS_SIGNED_OUT, HEALTH_STATUS_SIGNED_OUT_TEXT,
+  HEALTH_STATUS_MACHINE_DOWN_TEXT, HEALTH_STATUS_RELAY, HEALTH_STATUS_RELAY_INLINE_IS_NOTE, HEALTH_STATUS_SIGNED_OUT, HEALTH_STATUS_SIGNED_OUT_TEXT,
   HEALTH_STATUS_WINDOW_NOT_ANSWERING, HEALTH_STATUS_WINDOW_NOT_ANSWERING_TEXT,
 } from '../../constants/health.js';
 import { DEVICES_PROTOCOL_VERSION, DEVICES_PROTOCOL_VERSION_TEXT } from '../../constants/devices.js';
@@ -18,7 +19,7 @@ import { fill } from '../../core/text.js';
 
 /**
  * @typedef {import('../../core/activity.js').Activity} Activity
- * @typedef {'pluginOld'|'pluginNotLoaded'|'mcpDisconnected'|'mcpOff'|'copiesNotConnecting'|'relayMisconfigured'|'signedOut'} Reason
+ * @typedef {'pluginOld'|'pluginNotLoaded'|'mcpDisconnected'|'mcpOff'|'copiesNotConnecting'|'appTooOld'|'signedOut'} Reason
  * @typedef {'restart'|'updateApp'|'turnOnMcp'|'recheckSignIn'|'activity'|null} Fix  restart: POST /api/studio-action {action: 'restart'};
  *   updateApp: POST /api/machines/:id/app-update; turnOnMcp: POST /api/machines/:id/studio-mcp {on: true};
  *   recheckSignIn: POST /api/machines/:id/sign-in/check; activity: Activity for that machine (see what failed there)
@@ -50,14 +51,14 @@ import { fill } from '../../core/text.js';
 /** Short names for Activity's "cleared" lines. @type {Record<Reason, string>} */
 const LABEL = {
   pluginOld: 'old plugin', pluginNotLoaded: 'plugin not loaded', mcpDisconnected: 'MCP disconnected', mcpOff: "Studio's MCP server off",
-  copiesNotConnecting: "test copies not connecting", relayMisconfigured: 'relay misconfigured', signedOut: 'signed out',
+  copiesNotConnecting: "test copies not connecting", appTooOld: 'app too old', signedOut: 'signed out',
 };
 
 /** Reasons another feature already writes to Activity itself (HEALTH_STATUS_SIGNED_OUT: the sign-in watch). @type {ReadonlySet<Reason>} */
 const LOGGED_ELSEWHERE = new Set(/** @type {Reason[]} */ (['signedOut']));
 
 /** Reasons a machine's problems list keeps while its link is down (HEALTH_STATUS_DOWN_SHOWS_ONLY_LINK). @type {ReadonlySet<Reason>} */
-const SHOWN_WHILE_DOWN = new Set(/** @type {Reason[]} */ (['relayMisconfigured', 'mcpDisconnected']));
+const SHOWN_WHILE_DOWN = new Set(/** @type {Reason[]} */ (['appTooOld', 'mcpDisconnected']));
 
 /** A time from a feature (ms or ISO) as ms, or null. @param {number|string|null|undefined} t */
 function ms(t) {
@@ -76,8 +77,17 @@ export function windowProblems(w) {
   // HEALTH_STATUS_COPY_NOT_ANSWERING_QUIET: a test copy that stops answering is closed by the gateway itself, not the user.
   if (HEALTH_STATUS_WINDOW_NOT_ANSWERING && w.notAnswering && !(HEALTH_STATUS_COPY_NOT_ANSWERING_QUIET && w.testCopy)) out.push({ reason: 'mcpDisconnected', text: HEALTH_STATUS_WINDOW_NOT_ANSWERING_TEXT, fix: 'restart' });
   if (w.pluginProblem) out.push({ reason: w.pluginProblem.reason === 'pluginNotLoaded' ? 'pluginNotLoaded' : 'pluginOld', text: w.pluginProblem.text, fix: 'restart' });
-  if (HEALTH_STATUS_RELAY && w.relay?.mode === 'inline') out.push({ reason: 'relayMisconfigured', text: String(w.relay.fix || w.relay.reason || "This Studio can't reach the copy relay over HTTP."), fix: null });
   return out;
+}
+
+/**
+ * A window's grey note, or null: its copy relay fell back to the slower inline path (HEALTH_STATUS_RELAY_INLINE_IS_NOTE).
+ * Copies still work there, so it is never a problem; text is the setting that would make them fast.
+ * @param {WindowFacts} w @returns {{key: 'relaySlow', text: string, cause: string|null}|null}
+ */
+export function windowNote(w) {
+  if (!HEALTH_STATUS_RELAY_INLINE_IS_NOTE || w.relay?.mode !== 'inline') return null;
+  return { key: 'relaySlow', text: String(w.relay.fix || w.relay.reason || ''), cause: w.relay.cause ?? null };
 }
 
 /**
@@ -90,7 +100,7 @@ export function machineProblems(m) {
   const out = [];
   if (!m.enabled) return out;
   const name = m.label || m.id;
-  if (HEALTH_STATUS_RELAY && m.protocol) out.push({ reason: 'relayMisconfigured', text: fill(DEVICES_PROTOCOL_VERSION_TEXT, { theirs: m.protocol.theirs, ours: DEVICES_PROTOCOL_VERSION }), fix: 'updateApp' });
+  if (HEALTH_STATUS_RELAY && m.protocol) out.push({ reason: 'appTooOld', text: fill(DEVICES_PROTOCOL_VERSION_TEXT, { theirs: m.protocol.theirs, ours: DEVICES_PROTOCOL_VERSION }), fix: 'updateApp' });
   if (HEALTH_STATUS_MACHINE_DOWN && !m.connected) out.push({ reason: 'mcpDisconnected', text: fill(HEALTH_STATUS_MACHINE_DOWN_TEXT, { machine: name }), fix: null });
   if (HEALTH_STATUS_SIGNED_OUT && m.connected && m.signedOut) out.push({ reason: 'signedOut', text: fill(HEALTH_STATUS_SIGNED_OUT_TEXT, { machine: name }), fix: 'recheckSignIn', since: ms(m.signedOut.since) });
   if (m.mcpOff) out.push({ reason: 'mcpOff', text: m.mcpOff.text, cause: m.mcpOff.cause ?? null, fix: 'turnOnMcp', since: ms(m.mcpOff.since) });
@@ -116,6 +126,8 @@ export function createDeviceHealth({ activity, now = Date.now, windows, machines
   const current = new Map();
   /** @type {Map<string, Shown[]>} "machine:<id>" → machines[].problems */
   const shown = new Map();
+  /** @type {Map<string, NonNullable<ReturnType<typeof windowNote>>>} window id → its grey note */
+  const notes = new Map();
   /** @type {*} */
   let timer = null;
   /** When refresh() last ran (ms), or null before the first. */
@@ -167,7 +179,10 @@ export function createDeviceHealth({ activity, now = Date.now, windows, machines
       const key = `window:${w.id}`;
       seen.add(key);
       settle(key, windowProblems(w), { machine: w.machine, studio: w.id, where: w.id });
+      const note = windowNote(w);
+      if (note) notes.set(w.id, note); else notes.delete(w.id);
     }
+    for (const id of [...notes.keys()]) if (!seen.has(`window:${id}`)) notes.delete(id);
     for (const key of [...current.keys()]) if (!seen.has(key)) { current.delete(key); open.delete(key); shown.delete(key); }
   }
 
@@ -189,6 +204,8 @@ export function createDeviceHealth({ activity, now = Date.now, windows, machines
     markStale() { refreshedAt = null; },
     /** @param {string} id @returns {Health|null} */
     windowOf: (id) => current.get(`window:${id}`) ?? null,
+    /** A window's grey note (windowNote), or null. @param {string} id */
+    noteOf: (id) => notes.get(id) ?? null,
     /** @param {string} id @returns {Health|null} */
     machineOf: (id) => current.get(`machine:${id}`) ?? null,
     /** Everything Devices shows for a machine, worst first ([] when fine). @param {string} id @returns {Shown[]} */

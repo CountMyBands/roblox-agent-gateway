@@ -80,7 +80,7 @@ export function windowStatus(studio, { copy = null, now }) {
   // A test copy that stops answering is the gateway's to close, not the user's (HEALTH_STATUS_COPY_NOT_ANSWERING_QUIET): grey.
   if (notAnswering && (copy || studio.testCopy || studio.kind === 'testCopy')) return { word: 'Not answering', key: 'copyNotAnswering', tip: 'This copy stopped answering. The gateway closes it if it stays that way.', tone: 'idle' };
   if (notAnswering) return { word: 'Not answering', key: 'notAnswering', tip: 'This Studio stopped answering: the gateway holds calls to it for now', tone: 'crit' };
-  // health (Devices-health back end): the worst of MCP disconnected / old plugin / relay misconfigured, one plain sentence.
+  // health (Devices-health back end): the worst of MCP disconnected / old plugin, one plain sentence.
   if (studio?.health?.reason) {
     const word = problemWord(studio.health.reason);
     return { word, key: studio.health.reason, flag: word, tip: studio.health.text || word, tone: 'crit' };
@@ -145,6 +145,16 @@ function pairingCopy(m) {
   };
 }
 
+/**
+ * A window's grey note in its panel, or null (HEALTH_STATUS_RELAY_INLINE_IS_NOTE): its copies go the slower inline way,
+ * which still works, so no colour, no count and no button; the gateway's sentence says the setting that makes them fast.
+ * @param {*} s a /devices-map studios row @returns {string|null}
+ */
+export function windowNoteLine(s) {
+  if (s?.note?.key !== 'relaySlow') return null;
+  return ['Copies are slower here.', s.note.text].filter(Boolean).join(' ');
+}
+
 /** Studio MCP off: the panel's one line (the Turn on MCP button sits beside it; the gateway's sentence is under Technical). */
 export const MCP_OFF_LINE = 'Agents can’t use Studio there until it’s on.';
 /**
@@ -158,7 +168,7 @@ export function machineIssues(m) {
   // dropped is stale (the user 2026-12-07, edu): only an app that needs updating still says so (QA 2026-12-06, the iMac).
   const down = m && m.enabled !== false && m.state && m.state !== 'connected';
   return (Array.isArray(m?.problems) ? m.problems : [])
-    .filter((/** @type {*} */ p) => p?.key && !(down && p.key !== 'relayMisconfigured'))
+    .filter((/** @type {*} */ p) => p?.key && !(down && p.key !== 'appTooOld'))
     .map((/** @type {*} */ p) => {
       // Studio MCP off: one short line here (its button beside it); the gateway's sentence under Technical.
       const short = p.key === 'mcpOff' ? MCP_OFF_LINE : null;
@@ -187,8 +197,8 @@ export function machineProblems(m, now = Date.now()) {
   /** @type {Problem[]} */
   const out = [];
   if (m.state && m.state !== 'connected') {
-    const relay = machineIssues(m).find((it) => it.key === 'relayMisconfigured');
-    if (relay) return [{ key: 'relayMisconfigured', level: problemOf('relayMisconfigured').level, line: problemTodo('relayMisconfigured'), button: 'updateApp', since: relay.since, tech: [relay.line].filter(Boolean) }];
+    const relay = machineIssues(m).find((it) => it.key === 'appTooOld');
+    if (relay) return [{ key: 'appTooOld', level: problemOf('appTooOld').level, line: problemTodo('appTooOld'), button: 'updateApp', since: relay.since, tech: [relay.line].filter(Boolean) }];
     if (isPairingReason(m.reason)) return [{ key: 'pair', level: problemOf('pair').level, line: problemTodo('pair'), button: 'pair', since: m.reasonSince ?? null, tech: [pairingCopy(m).body] }];
     if (m.state === 'connecting' && !m.downSince) return [{ key: 'connecting', level: problemOf('connecting').level, line: 'Connecting', button: null, since: null, tech: [] }];
     void now;
@@ -225,7 +235,7 @@ function machineStateWords(m, { studios, copies, rojo, hidden = 0, hub, now }) {
   if (!m.enabled) return { error: null, sub: 'Off', offline: true };
   if (m.state !== 'connected') {
     // The hub refused its app for another protocol version: say so instead of "Unreachable".
-    const relay = machineIssues(m).find((it) => it.key === 'relayMisconfigured');
+    const relay = machineIssues(m).find((it) => it.key === 'appTooOld');
     if (relay) return { error: { word: 'Update app', tip: relay.line || 'Update the app on this machine' }, sub: '', offline: true };
     if (isPairingReason(m.reason)) {
       const since = m.reasonSince ? ago(m.reasonSince) : null;
@@ -1828,7 +1838,7 @@ export async function mount(ctx) {
     const wa = windowActions(data ?? {}, sel.id, { hub, now: Date.now(), publish: sel.publish, restart: sel.restart });
     // The gateway can't tell which place to reopen (e6c694b): no Restart anywhere, its one line instead.
     const restartOff = sel.restart?.off ?? null;
-    // health (MCP disconnected / old plugin / relay misconfigured), else the older pluginProblem: one plain line + its fix.
+    // health (MCP disconnected / old plugin), else the older pluginProblem: one plain line + its fix.
     const winIssue = s?.health?.reason
       ? { key: s.health.reason, title: problemWord(s.health.reason), line: s.health.text || '', fix: s.health.fix ?? null, since: s.health.since ?? null }
       : pluginStopped(s)
@@ -1945,6 +1955,7 @@ export async function mount(ctx) {
             // The user's own window confirms first, as the header's Restart does (unsaved edits are thrown away).
             onclick: () => { if (wa && !wa.copy && studioId === sel.id) { sel.ask = { kind: 'restart' }; sel.said = null; lastSig = ''; draw(); } else void runStudioAction(studioId, 'restart', { displayName }); },
           }, sel.busy === 'restart' ? 'Restarting…' : 'Restart') : null) : null,
+        windowNoteLine(s) ? h('p', { class: 'dv-note', 'data-note': s.note.key }, windowNoteLine(s)) : null,
         droppedRojo ? (() => {
           const sd = droppedRojo.syncDown;
           const proj = droppedRojo.name || droppedRojo.project;

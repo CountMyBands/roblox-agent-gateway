@@ -45,7 +45,7 @@ export function relayCause(check, { remote = false } = {}) {
   const where = TRANSFER_FIX_TEXT;
   if (check.networkCapability === false) return { cause: 'network', fix: `Turn on Network for this place under ${where}.` };
   const denied = String(check.gatewayError ?? '').match(/domain\s+(\S+)\s+is not in the Assistant HTTP allow ?list/i);
-  if (denied) return { cause: 'allowlist', domain: denied[1], fix: `Add ${denied[1]} to this place's HTTP domain allow list under ${where}.` };
+  if (denied) return { cause: 'allowlist', domain: denied[1], fix: `In this Studio, add ${denied[1]} under ${where}.` };
   if (!check.httpEnabled && !check.canToggleHttp) return { cause: 'http-off', fix: 'Turn on Game Settings > Security > Allow HTTP Requests for this place.' };
   return { cause: 'unreachable', fix: `This Studio could not reach the relay at ${check.gatewayUrl || 'the gateway'}${remote ? '; check Tailscale is running on both machines' : ''}.` };
 }

@@ -243,6 +243,7 @@
 /* Roblox was busy (a publish): grey, Try again, Roblox's words folded under Technical. */
 .dv-said-calm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
 /* A dropped sync nobody needs: one grey line, Reconnect at its end (the user 2026-12-06: no warning). */
+.dv-note { margin: 2px 0; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
 .dv-sync-off { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 28px; font-size: 12.5px; color: var(--muted); }
 .dv-sync-off > span { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
 .dv-said-calm .dv-said { flex: 1 1 220px; color: var(--ink-2); }

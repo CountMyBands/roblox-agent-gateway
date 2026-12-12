@@ -26,6 +26,8 @@
 //   MOCK_LIST_CHANGED_SILENT=1 with MOCK_TOOLS_AFTER_MS: never says so (the gateway must ask again by itself)
 //   MOCK_ROJO=1        execute_luau answers rojo_connect's plugin script as the Rojo Multiplex
 //                      plugin (automation version 2) would, keeping each Studio's connected project
+//   MOCK_RELAY_ALLOWLIST=1 execute_luau answers the gateway's copy relay check as a Studio whose Assistant
+//                      HTTP allow list lacks the relay's address would: HTTP refused, so copies go the inline way
 //   MOCK_STALE_PROXY_FILE a path: once a file there is newer than this process (Studio updated under
 //                      this link), every Studio call fails with Studio MCP's "Client proxy is out of
 //                      date" error; a link started after it (a restart) answers again
@@ -150,6 +152,11 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
           return text(`Target is not reachable (the ${args.datamodel_type} datamodel is not available)`, true);
         }
         if (PLACES[args.studio_id]) return text(PLACES[args.studio_id]);
+      }
+      if (process.env.MOCK_RELAY_ALLOWLIST === '1' && String(args.code).includes('gateway:transfer-check')) {
+        const url = /local BASE_URL = "([^"]*)"/.exec(String(args.code))?.[1] ?? '';
+        const place = PLACES[args.studio_id] ?? {};
+        return text({ place: place.name ?? 'Place', placeId: place.placeId ?? 0, serializationService: true, gatewayUrl: url, networkCapability: true, httpEnabled: true, canToggleHttp: true, gatewayReachable: false, gatewayError: `HttpService request denied: domain ${url.replace(/^https?:\/\//, '')} is not in the Assistant HTTP allowlist`, httpUsable: false, mode: 'inline', ok: true });
       }
       if (process.env.MOCK_HARNESS === '1') { const answer = harness(args); if (answer) return answer; }
       if (process.env.MOCK_ROJO === '1') { const answer = rojoPlugin(args); if (answer) return answer; }
