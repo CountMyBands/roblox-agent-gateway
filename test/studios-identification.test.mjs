@@ -181,10 +181,10 @@ test('a copy window read while its file loads is named after its file, never Stu
   const res = resolveStudios([
     { target_studio_id: 'edu:9b552ede', listedName: 'Game', placeName: 'Game', unpublished: true },
   ], [
-    { pid: 700, file: 'C:/Users/t/.rag/places/hollow-game-20261212-180613.v3.rbxl', age: 30 },
+    { pid: 700, file: 'C:/Users/t/.rag/places/harbor-game-20261212-180613.v3.rbxl', age: 30 },
   ]);
   assert.equal(res.get('edu:9b552ede').owner, 'agent');
-  assert.equal(res.get('edu:9b552ede').displayName, 'hollow-game-20261212-180613.v3.rbxl');
+  assert.equal(res.get('edu:9b552ede').displayName, 'harbor-game-20261212-180613.v3.rbxl');
 });
 
 test('end-to-end: list_roblox_studios, gateway_status, /api/devices-map and /api/studio-process identify every window and keep play-session IDs targetable', async (t) => {
