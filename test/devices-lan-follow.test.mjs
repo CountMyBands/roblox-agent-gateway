@@ -174,7 +174,8 @@ test('the app reports each route that failed with its cause, and the hub logs it
   const made = await fetch(`${base}/api/devices/pairing`, { method: 'POST', headers: { [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() } });
   assert.equal(made.status, 201);
   const port = gw.devices.listening.port;
-  // A port nothing listens on: the dial fails before it reaches any hub.
+  // A port nothing listens on: the dial fails before it reaches any hub (Windows takes up to ~2 s to refuse a closed
+  // loopback port, so the dial's limit is above that, or a busy run reads a time-out instead).
   const closed = net.createServer();
   await new Promise((r) => closed.listen(0, '127.0.0.1', r));
   const deadPort = /** @type {*} */ (closed.address()).port;
@@ -185,7 +186,7 @@ test('the app reports each route that failed with its cause, and the hub logs it
   const client = createDeviceClient({
     secrets, placeHost: /** @type {*} */ (new FakePlaceHost({ machine: 'laptop-r', os: 'mac', remote: false, clock: new FakeClock() })),
     version: '3.0.0-test', hostname: 'laptop-r', platform: 'darwin', log: (l) => lines.push(l),
-    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 600, missedHeartbeats: 30 },
+    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 3000, missedHeartbeats: 30 },
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'laptop-r-studio', MOCK_STUDIOS: JSON.stringify([]) } },
   });
   try {
@@ -253,7 +254,7 @@ test('the app tries the routes below the one in use too, only to report them wit
   const client = createDeviceClient({
     secrets, placeHost: /** @type {*} */ (new FakePlaceHost({ machine: 'laptop-b', os: 'mac', remote: false, clock: new FakeClock() })),
     version: '3.0.0-test', hostname: 'laptop-b', platform: 'darwin', log: (l) => lines.push(l),
-    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 600, missedHeartbeats: 30, betterRouteCheckMs: 150, betterRouteProbeMs: 400 },
+    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 600, missedHeartbeats: 30, betterRouteCheckMs: 150, betterRouteProbeMs: 3000 }, // probe above Windows' ~2 s refusal
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'laptop-b-studio', MOCK_STUDIOS: JSON.stringify([]) } },
   });
   try {
