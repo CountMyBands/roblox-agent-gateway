@@ -481,10 +481,21 @@ test('a call the gateway holds for an update is held past holdMs while the gatew
 
 test('a held call whose client takes a stream gets one at once that keeps talking, then the answer on it; the unreachable deadline starts at the last update answer', { timeout: 20_000 }, async () => {
   let phase = 'update';
+  /** @type {() => void} */
+  let portClosed = () => {};
+  const closedPort = new Promise((done) => { portClosed = () => done(undefined); });
   await withDoorway({ holdMs: 2000 }, async ({ origin, upstreamPort }) => {
     let gw = await fakeGateway(upstreamPort, {
       // As server.js: held for the update, then (closing) the draining '1' on what still arrives, then the port closes.
-      handle: (_req, res) => { res.writeHead(503, { 'content-type': 'application/json', [DRAINING_HEADER]: phase === 'update' ? UPDATE_HOLD : '1' }); res.end('{}'); },
+      // The port closes once that draining answer is out, while the doorway waits retryMs before its next try: closed
+      // at any other moment, a try already connected but not yet taken is reset, which the doorway rightly reports as
+      // a call that may have run (2026-12-13: this test failed about one run in three that way).
+      handle: (_req, res) => {
+        const closing = phase === 'closing';
+        res.writeHead(503, { 'content-type': 'application/json', [DRAINING_HEADER]: closing ? '1' : UPDATE_HOLD });
+        if (closing) { phase = 'closed'; res.once('finish', () => gw.server.close(() => portClosed())); }
+        res.end('{}');
+      },
     });
     const body = { ...CALL, params: { ...CALL.params, _meta: { progressToken: 'p1' } } };
     const res = await post(`${origin}/mcp`, body, { accept: 'application/json, text/event-stream' });
@@ -499,8 +510,7 @@ test('a held call whose client takes a stream gets one at once that keeps talkin
     assert.match(text, /run_playtest is held until the gateway update is done/);
     // The update goes: the old gateway drains and stops, a new one comes up a moment later and runs the call.
     phase = 'closing';
-    await sleep(200);
-    await new Promise((done) => gw.server.close(() => done()));
+    await closedPort;
     phase = 'restart';
     await sleep(500);
     gw = await fakeGateway(upstreamPort, {
