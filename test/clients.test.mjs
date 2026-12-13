@@ -85,9 +85,17 @@ test('the router lists a call as in flight while it runs and names its client in
   assert.deepEqual(router.activeCalls(), [], 'done: no longer in flight');
   const call = activity.list().find((e) => e.type === 'call');
   assert.equal(call.client, 'Claude Code');
+  // Caller identity in History: the session id the call carried and its initialize's clientInfo as sent.
+  assert.deepEqual([call.session, call.clientName, call.clientVersion], ['sess', 'claude-code', '9']);
   // Activity's Who column shows it; a call with no client stays "Agent"; decisions stay "Gateway".
   const rows = A.feedRows([...activity.list(), { kind: 'event', type: 'call', tool: 'x', at: new Date().toISOString() }, { kind: 'decision', rule: 'tools.disabled', action: 'refuse', summary: 's', at: new Date().toISOString() }], { filter: 'all' });
   assert.deepEqual(rows.map((r) => r.who), ['Gateway', 'Unnamed client', 'Claude Code']);
+  // A call in an unknown session keeps its id and nothing else; one without a session has neither.
+  release();
+  await router.call('slow_read', { intent: 'x' }, { session: 'gone' });
+  await router.call('slow_read', { intent: 'y' });
+  const later = activity.list().filter((e) => e.type === 'call').slice(-2);
+  assert.deepEqual(later.map((e) => [e.session, e.clientName, e.clientVersion]), [['gone', undefined, undefined], [undefined, undefined, undefined]]);
 });
 
 test('over MCP: initialize records the name, a call moves lastCallAt, DELETE ends the session, /api/clients leaks no id, header or token', async (t) => {
@@ -112,6 +120,10 @@ test('over MCP: initialize records the name, a call moves lastCallAt, DELETE end
   // Activity's call row carries the client's name.
   const calls = (await g.activity()).filter((e) => e.type === 'call' && e.tool === 'list_roblox_studios');
   assert.equal(calls.at(-1).client, 'Claude Code');
+  // ...and who called it, as the MCP connection says (History: g.api /history has the same row).
+  assert.deepEqual([calls.at(-1).session, calls.at(-1).clientName, calls.at(-1).clientVersion], [transport.sessionId, 'claude-code', '2.0.0']);
+  const hist = (await g.api('GET', '/history')).body.calls.filter((e) => e.tool === 'list_roblox_studios');
+  assert.equal(hist.at(-1).session, transport.sessionId);
 
   // Names only: no session id, header or token anywhere in the answer.
   const text = JSON.stringify(body);

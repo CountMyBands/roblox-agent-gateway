@@ -638,8 +638,11 @@ export class Router {
     const client = this.clients.nameOf(session);
     // A call from an agent on a paired device names that device (Activity's Who: "<client> · <device label>").
     const via = this.clients.deviceOf(session);
+    // Who called, as the MCP connection says: the session id the call carried and its initialize's clientInfo name and version.
+    const who = this.clients.identityOf(session);
     this.activity.event({
-      type: 'call', tool: name, ...(client ? { client } : {}), ...(via ? { via } : {}), ...(machine ? { machine, studio: target } : {}), ...(typeof intent === 'string' && intent ? { intent } : {}),
+      type: 'call', tool: name, ...(client ? { client } : {}), ...(via ? { via } : {}),
+      ...(session ? { session } : {}), ...(who?.name ? { clientName: who.name } : {}), ...(who?.version ? { clientVersion: who.version } : {}), ...(machine ? { machine, studio: target } : {}), ...(typeof intent === 'string' && intent ? { intent } : {}),
       ms: Date.now() - startedAt, isError: Boolean(result?.isError), fault,
       // DATA_HISTORY_ERROR_CHARS: the start of a failure's text; run_playtest's verdict (passed, failed, untested, refused).
       ...(result?.isError ? { error: textOf(result).slice(0, DATA_HISTORY_ERROR_CHARS) } : {}),

@@ -133,7 +133,7 @@ export function approvalLists(R) {
 export const MACHINE_SECTIONS = [
   { title: 'Connection', rows: ['machines.label', 'machines.id', 'machines.formFactor', '@reach', 'machines.enabled', 'app.launchAtLogin'] },
   { title: 'Routes', note: 'Tried in this order', rows: ['devices.routes'] },
-  { title: 'Permissions', rows: ['devices.canApprove'] },
+  { title: 'Permissions', rows: ['devices.canApprove', 'studio.launch.placesAgentsCantOpen'] },
   { title: 'Playtests', rows: ['playtests.allowed', 'testCopies.maxPerMachine', 'testCopies.idleCloseMinutes', 'capture.focusGuard'] },
   { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync', 'rojo.picker.folders'] },
   { title: 'Tools', rows: ['@tools'] },
@@ -165,6 +165,7 @@ const LINE = {
   'machines.hub': 'Where the gateway runs, and where edits and Rojo happen.',
   'app.launchAtLogin': 'Agents reach it only while the app is running.',
   'devices.canApprove': 'Off: its window can only watch.',
+  'studio.launch.placesAgentsCantOpen': "Agents' open_place refuses these here. Your clicks and test copies still open.",
   'playtests.allowed': "Agents' test copies and playtests go here.",
   'testCopies.maxPerMachine': "Every agent's and run_playtest's copy here. A 2-player test counts as 3.",
   'testCopies.saveSyncHolder': 'Before a copy, save the Studio syncing the game, on any machine.',
@@ -223,9 +224,20 @@ const LIST_EMPTY = {
   'transfer.insert.allowedFolders': 'None yet: insert_instance reads nothing.',
   'capture.saveImage.allowedFolders': 'None: any folder.',
   'rojo.picker.folders': 'None: the usual ones, ~/Documents/GitHub first.',
+  'studio.launch.placesAgentsCantOpen': 'None: agents may open any place here.',
 };
 /** The greyed example in a list row's new-item box. */
-const LIST_HINT = { 'transfer.insert.allowedFolders': '~/Documents/MyModels', 'capture.saveImage.allowedFolders': '~/Pictures/Screenshots', 'rojo.picker.folders': '~/Code' };
+const LIST_HINT = { 'transfer.insert.allowedFolders': '~/Documents/MyModels', 'capture.saveImage.allowedFolders': '~/Pictures/Screenshots', 'rojo.picker.folders': '~/Code', 'studio.launch.placesAgentsCantOpen': 'Place id or its roblox.com/games link' };
+
+/**
+ * A typed place id as the list keeps it: the digits alone, also from a pasted roblox.com/games/<id> link.
+ * @param {string} text @returns {string}
+ */
+export function placeIdOf(text) {
+  const t = String(text).trim();
+  const link = /\/games\/(\d+)/.exec(t);
+  return link ? link[1] : t;
+}
 // ------------------------------------------------------------------ machine ids
 
 /**
@@ -1012,7 +1024,8 @@ export async function mount(ctx) {
             if (e.key === 'Escape') { e.stopPropagation(); st.adding = false; draw(); }
             if (e.key === 'Enter' && e.target.value.trim()) {
               if (isFolders && !isFullFolder(e.target.value)) { st.errors.set(fk, FOLDER_NOT_FULL); draw(); return; }
-              st.errors.delete(fk); st.adding = false; set([...items, e.target.value.trim()]);
+              const item = rule.type.item === 'placeId' ? placeIdOf(e.target.value) : e.target.value.trim();
+              st.errors.delete(fk); st.adding = false; set([...items, item]);
             }
           },
         }),

@@ -7,8 +7,10 @@
 // flight. A session drops out when the client ends it (DELETE /mcp) or after
 // NETWORK_MCP_CLIENT_STALE_MINUTES of silence. Calls without a known session
 // still show in activeCalls(), as an unnamed agent.
-// What leaves this module (list(), activeCalls(), latest()) holds names, times
-// and tool names only: never the session id, a header or a token.
+// What leaves this module (list(), activeCalls(), latest(), identityOf()) holds
+// names, versions, times and tool names only: never the session id, a header
+// or a token. The router writes the session id a call carried into its own
+// History entry (orchestrator 2026-12-13: which agent session made a call).
 // Each session belongs to one machine (the user, 2026-12-04: "Each device sees
 // only the connections on its own device"): its owner is 'hub' for a session
 // on the hub's own endpoint, or 'device:<machine>' when its initialize carried
@@ -28,6 +30,7 @@ const MINUTE_MS = 60 * 1000;
  * @property {number} n              a plain number for lists (the session id itself never leaves)
  * @property {string|null} name      as shown: the client's title, its known display name, or its name
  * @property {string|null} version
+ * @property {string|null} clientName  the initialize's clientInfo.name as sent (trimmed and cut), before any display name
  * @property {string} connectedAt
  * @property {string|null} lastCallAt  its last tool call
  * @property {number} seenAt         ms of its last request of any kind
@@ -112,7 +115,7 @@ export class Clients {
     const at = this.#iso();
     this.seq += 1;
     /** @type {Session} */
-    const s = { n: this.seq, name: displayName(clientInfo), version: clean(clientInfo?.version), connectedAt: at, lastCallAt: null, seenAt: this.now(), owner };
+    const s = { n: this.seq, name: displayName(clientInfo), clientName: clean(clientInfo?.name), version: clean(clientInfo?.version), connectedAt: at, lastCallAt: null, seenAt: this.now(), owner };
     this.sessions.set(id, s);
     this.#heard(s, at);
     this.#prune();
@@ -127,6 +130,16 @@ export class Clients {
   /** The shown name of a session's client, or null. @param {string|undefined} id */
   nameOf(id) {
     return (id && this.sessions.get(id)?.name) || null;
+  }
+
+  /**
+   * What a session's initialize said about its client, for a call's History
+   * entry: clientInfo.name and .version as sent, or null for an unknown session.
+   * @param {string|undefined} id @returns {{name: string|null, version: string|null}|null}
+   */
+  identityOf(id) {
+    const s = id ? this.sessions.get(id) : undefined;
+    return s ? { name: s.clientName, version: s.version } : null;
   }
 
   /**

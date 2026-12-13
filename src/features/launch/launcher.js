@@ -733,6 +733,14 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     if (testCopy || (spec.file && isTestCopyFile(spec.file))) spec.testCopy = true;
     const reach = hostFor(spec.machine);
     if ('problem' in reach) return refuse(spec, reach.problem);
+    // A place on the machine's Places agents can't open list: agents' open_place is refused, even when the place is open
+    // there already. The user's own clicks and test copies (open_test_copy, run_playtest, sync_test_copy) are not held.
+    if (spec.placeId && !spec.testCopy && !byUser && !userClick) {
+      const listed = rules.get('studio.launch.placesAgentsCantOpen', { machine: spec.machine });
+      if (Array.isArray(listed) && listed.includes(String(spec.placeId))) {
+        return refuse(spec, { rule: 'studio.launch.placesAgentsCantOpen', summary: `Refused to open place ${spec.placeId} on '${spec.machine}': it is on that machine's Places agents can't open list`, detail: { place: spec.placeId, machine: spec.machine, label: reach.label || spec.machine } });
+      }
+    }
     const requested = Number(args.wait_seconds);
     const waitMs = given(args.wait_seconds) && Number.isFinite(requested) ? Math.min(Math.max(0, requested * SECOND), STUDIO_LAUNCH_MAX_WAIT_MS) : STUDIO_LAUNCH_WAIT_MS;
     const deadline = now() + waitMs;

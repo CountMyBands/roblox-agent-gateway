@@ -423,6 +423,8 @@ export async function mount(ctx) {
           }, 'Open setting ›'))) : null,
         techFold(h('dl', { class: 'tech-kv' },
             e.tool ? [h('dt', null, 'Tool'), h('dd', { class: 'mono' }, e.tool)] : null,
+            e.clientName || e.clientVersion ? [h('dt', null, 'Client'), h('dd', { class: 'mono' }, [e.clientName, e.clientVersion].filter(Boolean).join(' '))] : null,
+            e.session ? [h('dt', null, 'Session'), h('dd', { class: 'mono' }, e.session)] : null,
             typeof e.ms === 'number' ? [h('dt', null, 'Duration'), h('dd', null, `${e.ms} ms`)] : null,
             e.constant ? [h('dt', null, 'Constant'), h('dd', { class: 'mono' }, e.constant)] : null), { style: { marginTop: 0, paddingTop: 0, borderTop: 0 } }))];
     }) : h('div', { class: 'empty' }, S.error || 'No matching activity.');

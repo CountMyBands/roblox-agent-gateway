@@ -145,6 +145,31 @@ test('studio.launch.relaunchCooldownMinutes is read on each launch, per machine:
   assert.equal((await s.open({ machine: 'win', place_id: 6 })).status, 'refused');
 });
 
+test("studio.launch.placesAgentsCantOpen: agents' open_place refuses a listed place on that machine only, even when it is open there; the user's clicks and test copies still open it (the user, 2026-12-13)", async () => {
+  const s = await setup({ values: { machines: { agent: { 'studio.launch.placesAgentsCantOpen': ['7'] } } } });
+  const held = await s.open({ machine: 'agent', place_id: 7 });
+  assert.equal(held.status, 'refused');
+  assert.equal(held.ok, false);
+  assert.match(held.message, /^Place 7 is on .+'s Places agents can't open list in Settings, so open_place does not open it there\. \(rule: Places agents can't open\)$/);
+  assert.doesNotMatch(held.message, /\{|\}/, 'every placeholder filled');
+  assert.equal(s.decisions().at(-1).rule, 'studio.launch.placesAgentsCantOpen');
+  assert.equal(s.hosts.get('agent').launches.length, 0, 'nothing launched');
+  // Another place there, and the same place on another machine, open as before.
+  assert.equal((await s.open({ machine: 'agent', place_id: 8 })).status, 'connected');
+  assert.equal((await s.open({ machine: 'win', place_id: 7 })).status, 'connected');
+  // The user's own Open click opens it; once open, an agent's open_place is still refused (no target_studio_id handed out).
+  const mine = await s.launch.launcher.open({ machine: 'agent', place_id: 7 }, { byUser: true, userClick: true });
+  assert.equal(mine.status, 'connected', mine.message);
+  const again = await s.open({ machine: 'agent', place_id: 7 });
+  assert.equal(again.status, 'refused');
+  assert.equal(again.target_studio_id, undefined);
+  // A test copy is never held by it.
+  assert.equal((await s.launch.launcher.open({ machine: 'agent', place_id: 7 }, { testCopy: true })).status, 'connected');
+  // Read on each call: emptied, the place opens for agents again.
+  s.rules.useValues({ machines: { agent: { 'studio.launch.placesAgentsCantOpen': [] } } });
+  assert.equal((await s.open({ machine: 'agent', place_id: 7 })).status, 'connected');
+});
+
 test('STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID: a file launch whose window Studio MCP lists by its id alone connects by its process; an untitled window of another process is never taken (home, 2026-12-07)', async () => {
   /** @type {*} */
   let world = null;

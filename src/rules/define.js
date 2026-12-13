@@ -77,7 +77,7 @@ export const t = {
    * @param {{suggest?: {by: string, values: Record<string, readonly string[]>}}} [o] @returns {RuleType}
    */
   text: (o = {}) => ({ kind: 'text', ...(o.suggest ? { suggest: o.suggest } : {}) }),
-  /** @param {'string'|'number'|'folder'|'route'} [item] route: 'lan', 'tailscale' or a hub address (routeEntryOf) @returns {RuleType} */
+  /** @param {'string'|'number'|'folder'|'route'|'placeId'} [item] route: 'lan', 'tailscale' or a hub address (routeEntryOf); placeId: a published place's id, digits only, as text @returns {RuleType} */
   list: (item = 'string') => ({ kind: 'list', item }),
 };
 
@@ -131,6 +131,7 @@ export function checkValue(type, v) {
       return typeof v === 'string' ? null : 'must be text';
     case 'list':
       if (type.item === 'folder') return Array.isArray(v) && v.every(isFullPath) ? null : "must be full folder paths, from a drive, / or ~ (a relative one would follow the gateway's working folder)";
+      if (type.item === 'placeId') return Array.isArray(v) && v.every((x) => typeof x === 'string' && /^[1-9]\d*$/.test(x)) ? null : "must be place ids: the digits in a place's roblox.com/games/<id> link";
       if (type.item === 'route') {
         if (!Array.isArray(v) || !v.every((x) => routeEntryOf(x))) return "must be routes: 'lan', 'tailscale', or a hub address such as hub.example.com:4760 (with a short name, if any)";
         return new Set(v.map((x) => routeEntryOf(x)?.id)).size === v.length ? null : 'must name each route once';

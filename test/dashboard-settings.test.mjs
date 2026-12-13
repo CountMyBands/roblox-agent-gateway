@@ -370,3 +370,20 @@ test('machine ids (MACHINES_ID_FROM_NAME): the dashboard makes the same id as th
   const connection = S.MACHINE_SECTIONS.find((s) => s.title === 'Connection');
   assert.deepEqual(connection.rows.slice(0, 2), ['machines.label', 'machines.id'], 'Name, then Id, at the top of the machine page');
 });
+
+test("Places agents can't open: a pasted roblox.com/games link keeps its place id; the dashboard saves it per machine and the API refuses anything but place ids", async () => {
+  assert.equal(S.placeIdOf(' https://www.roblox.com/games/1234/Some-Game '), '1234');
+  assert.equal(S.placeIdOf(' 5678 '), '5678');
+  assert.deepEqual(S.MACHINE_SECTIONS.find((x) => x.title === 'Permissions').rows.includes('studio.launch.placesAgentsCantOpen'), true);
+  const g = await startGateway([mockMachine('win')]);
+  try {
+    for (const value of [['place'], [1234], ['0'], ['12a']]) {
+      const bad = await g.api('POST', '/settings', { rule: 'studio.launch.placesAgentsCantOpen', scope: 'machine', target: 'win', value });
+      assert.equal(bad.status, 400, JSON.stringify(value));
+      assert.match(bad.text, /must be place ids/);
+    }
+    assert.match((await g.api('POST', '/settings', { rule: 'studio.launch.placesAgentsCantOpen', scope: 'global', value: ['1234'] })).text, /can't be set per global/, 'per machine only');
+    const good = await g.api('POST', '/settings', { rule: 'studio.launch.placesAgentsCantOpen', scope: 'machine', target: 'win', value: ['1234'] });
+    assert.equal(good.status, 200, good.text);
+  } finally { await g.close(); }
+});

@@ -1,7 +1,8 @@
 // @ts-check
 // Opening Studio: the gap between launches on one machine, longer on a slow
 // PC, how long agents wait to reopen a place that never connected, and whether
-// a Studio stuck on its Start Page is closed. Never opening a place twice and
+// a Studio stuck on its Start Page is closed, and which places agents may not
+// open on a machine. Never opening a place twice and
 // the unsaved-edits check on close_studio are fixed in src/constants/launches.js.
 import { defineRule, t } from '../define.js';
 
@@ -34,6 +35,16 @@ export default [
     why: 'A Studio an agent opened that comes up on its Start Page within a minute of launching, with no place loaded, is closed, so it does not sit holding memory. Off: it stays open until someone closes it. Test copies and windows the user opened are not affected.',
     learnedFrom: { date: '2026-12-08', ref: "2026-12-06 (pid 57698 on a playtest Mac stayed open two hours); the user 2026-12-08: a setting" },
     appliesTo: ['open_place', 'close_studio'],
+    v2: 'new in v3',
+  }),
+  defineRule({
+    id: 'studio.launch.placesAgentsCantOpen', title: "Places agents can't open", group,
+    type: t.list('placeId'), default: [], scopes: ['machine'], safetyRail: true, level: 'essential',
+    why: "Published places agents' open_place never opens on this machine, by place id: a live game someone works in there, say. Your own Open and Restart clicks, test copies and playtests are not affected. Only you change this list, here.",
+    learnedFrom: { date: '2026-12-13', ref: "the user 2026-12-13: an agent opened a live game's place with open_place on a machine where only people work in it" },
+    applies: 'immediately',
+    agentText: "Place {place} is on {label}'s Places agents can't open list in Settings, so open_place does not open it there.",
+    appliesTo: ['open_place'],
     v2: 'new in v3',
   }),
 ];
