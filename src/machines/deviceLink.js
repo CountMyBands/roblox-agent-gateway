@@ -110,7 +110,7 @@ import { serverOptions } from '../tls/hubCert.js';
 import { connOf, createPipes } from '../devices/tunnelPipes.js';
 import { createLinkTunnel } from './linkTunnel.js';
 import {
-  DEVICES_HUB_URL_PREFER, DEVICES_ROUTE_ORDER, DEVICES_ROUTE_FOUND, DEVICES_ROUTES_HOLD_UNFOUND, DEVICES_TAILNET_LAST_HOST_WHILE_PUBLISHING,
+  DEVICES_HUB_URL_PREFER, DEVICES_ROUTE_ORDER, DEVICES_ROUTE_FOUND, DEVICES_ROUTES_HOLD_UNFOUND, DEVICES_TAILNET_LAST_HOST_WHILE_PUBLISHING, DEVICES_TAILNET_PUBLISH_IN_BACKGROUND,
   DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY, DEVICES_HEARTBEAT_MS, DEVICES_HELLO_TIMEOUT_MS, DEVICES_HUB_DRIVEN_ONLY_TEXT, DEVICES_INFO_TIMEOUT_MS, DEVICES_LAN_PREFER_ADAPTERS,
   DEVICES_LAN_PRIVATE_RANGES, DEVICES_LAN_SKIP_ADAPTERS, DEVICES_LINK_APP_MACHINES_ONLY_TEXT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_NEEDS_TOKEN_TEXT,
   DEVICES_LINK_PATH, DEVICES_LINK_TLS, DEVICES_LISTEN_RETRY_MS, DEVICES_MAX_MESSAGE_MB, DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS,
@@ -355,6 +355,8 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   }
   /** @type {{state: string, host: string|null}} the device port on the tailnet: 'pending'|'disabled'|'skipped'|'unavailable'|'published'|'failed: ...' */
   const tailnet = { state: 'pending', host: null };
+  /** The last listen()'s tailnet publish, which the start does not wait for (DEVICES_TAILNET_PUBLISH_IN_BACKGROUND). @type {Promise<void>|null} */
+  let publishing = null;
   /** The Tailscale name the device port was published as last (DEVICES_TAILNET_LAST_HOST_WHILE_PUBLISHING), until this start's publish ends. @type {string|null} */
   let lastHost = null;
   try { lastHost = tailnetHost?.read() ?? null; } catch { /* none kept */ }
@@ -1265,7 +1267,11 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     listening.port = port;
     wantLan = lan && port > 0;
     await listenAll();
-    if (servers.local) await publish().catch((e) => { tailnet.state = `failed: ${errorText(e)}`; });
+    if (servers.local) {
+      publishing = publish().catch((e) => { tailnet.state = `failed: ${errorText(e)}`; });
+      // DEVICES_TAILNET_PUBLISH_IN_BACKGROUND: the start goes on; apps get the tailnet route when the publish ends.
+      if (!DEVICES_TAILNET_PUBLISH_IN_BACKGROUND) await publishing;
+    }
     return { ...listening };
   }
 
@@ -1542,6 +1548,8 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
    */
   async function close({ quitting = false } = {}) {
     closing = true;
+    // A quit takes the port off the tailnet: a publish still going would put it back after, so it ends first (its own time limit).
+    if (quitting && publishing) await publishing;
     await unpublish(quitting).catch(() => {});
     clearInterval(beat);
     if (retry) clearTimeout(retry);
@@ -1572,6 +1580,8 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     lanAddress: () => lanAt(),
     /** The device port on the tailnet: {state, host}. */
     get tailnet() { return { ...tailnet }; },
+    /** Settles when the last listen()'s tailnet publish has ended, whatever it found (DEVICES_TAILNET_PUBLISH_IN_BACKGROUND). */
+    tailnetSettled: () => publishing ?? Promise.resolve(),
     /** Whether a machine's app is connected now. @param {string} machine */
     connected: (machine) => sessions.has(machine),
     /** When the hub last refused this machine's app's token, while it is not connected; else null. @param {string} machine */

@@ -10,12 +10,15 @@
 //                                           doorway holds new ones), then start it again this way
 //   node scripts/start-app.mjs --exe <path> another build's exe
 //
-// npm run update starts the new build through startApp() below.
+// npm run update starts the new build through startApp() below, and both then wait for the app to say its start
+// finished (waitForStart, APP_START_READY_WAIT_MS): readyAt in its run record (APP_RUN_RECORD) with its process still
+// running. An app that exits or is gone while starting is said with desktop.log's last lines; nothing restarts it.
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { APP_START_WINDOWS_VIA_WMI } from "../src/constants/app.js";
+import { APP_DESKTOP_LOG_FILE, APP_RUN_RECORD_FILE, APP_START_FAILED_LOG_LINES, APP_START_READY_WAIT_MS, APP_START_WINDOWS_VIA_WMI } from "../src/constants/app.js";
+import { DATA_FOLDER_NAME } from "../src/constants/data.js";
 import { STUDIO_HOST_POWERSHELL_ARGS } from "../src/constants/launches.js";
 import { encodePowerShell, psDecode } from "../src/machines/hosts/common.js";
 
@@ -76,14 +79,73 @@ export const startedText = (started) => (started.how === "wmi"
   ? `started the app through WMI (pid ${started.pid}); it is in no job of this shell, so it keeps running when this shell closes`
   : `started the app as this shell's child (pid ${started.pid}; ${started.why}): it ends when the program that ran this closes, so start it again from the Start Menu or with node scripts/start-app.mjs --replace from a shell that stays`);
 
+// ------------------------------------------------------------ did it come up
+
+/** The app's data folder on this PC (%APPDATA%\<DATA_FOLDER_NAME>). @param {NodeJS.ProcessEnv} [env] */
+export const dataFolder = (env = process.env) => path.join(env.APPDATA || "", DATA_FOLDER_NAME);
+
+/**
+ * Where the app started at `since` (with pid, when known) is in its start, from its run record and whether its process runs:
+ * 'starting' (keep waiting), 'ready', or 'failed' with the sentence that says why.
+ * @param {*} record the run record (app-run.json), or null
+ * @param {{pid: number, since: string, alive: boolean}} o
+ * @returns {{state: 'starting'|'ready'|'failed', text: string}}
+ */
+export function startVerdict(record, { pid, since, alive }) {
+  const who = `the new app${pid ? ` (pid ${pid})` : ""}`;
+  const ours = record && typeof record.startedAt === "string" && record.startedAt >= since && (!pid || record.pid === pid);
+  if (!ours) {
+    return alive ? { state: "starting", text: `${who} has not begun its start yet` }
+      : { state: "failed", text: `${who} ended before it began its start (nothing in its run record)` };
+  }
+  if (record.exited) return { state: "failed", text: `${who} exited with code ${record.exited.code} at ${record.exited.at}, while starting` };
+  if (record.stopped) return { state: "failed", text: `${who} stopped at ${record.stopped.at} (${record.stopped.how}, asked by ${record.stopped.by})` };
+  if (!alive) return { state: "failed", text: `${who}'s process is gone with no exit in its run record: it was killed or crashed (last sign of life ${record.aliveAt})` };
+  if (record.readyAt) return { state: "ready", text: `${who} finished its start at ${record.readyAt}` };
+  return { state: "starting", text: `${who} is starting (since ${record.startedAt})` };
+}
+
+/** Whether a process with this pid runs this exe. @param {number} pid */
+export function exeRuns(pid) {
+  if (!pid) return running();
+  try {
+    const out = spawnSync("tasklist", ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true }).stdout ?? "";
+    return out.split(/\r?\n/).some((line) => line.includes(EXE_NAME) && line.includes(`"${pid}"`));
+  } catch { return false; }
+}
+
+/** The run record in the data folder, or null. @param {string} dir */
+export const readRunRecord = (dir) => { try { return JSON.parse(fs.readFileSync(path.join(dir, APP_RUN_RECORD_FILE), "utf8")); } catch { return null; } };
+
+/** desktop.log's last lines (APP_START_FAILED_LOG_LINES), for a start that failed. @param {string} dir */
+export function lastLogLines(dir) {
+  try { return fs.readFileSync(path.join(dir, APP_DESKTOP_LOG_FILE), "utf8").trimEnd().split(/\r?\n/).slice(-APP_START_FAILED_LOG_LINES).join("\n"); } catch { return "(no desktop.log)"; }
+}
+
+/**
+ * Waits until the app started at `since` finished its start or failed (APP_START_READY_WAIT_MS at most).
+ * @param {{pid: number, since: string, dir?: string, waitMs?: number, pollMs?: number,
+ *   read?: (dir: string) => *, alive?: (pid: number) => boolean, now?: () => number, sleep?: (ms: number) => Promise<void>}} o
+ * @returns {Promise<{state: 'ready'|'failed', text: string}>}
+ */
+export async function waitForStart({ pid, since, dir = dataFolder(), waitMs = APP_START_READY_WAIT_MS, pollMs = 500, read = readRunRecord, alive = exeRuns, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+  const until = now() + waitMs;
+  for (;;) {
+    const v = startVerdict(read(dir), { pid, since, alive: alive(pid) });
+    if (v.state !== "starting") return /** @type {*} */ (v);
+    if (now() >= until) return { state: "failed", text: `${v.text}, and did not finish it within ${Math.round(waitMs / 1000)} s` };
+    await sleep(pollMs);
+  }
+}
+
 // ------------------------------------------------------------ the command
 
-const running = () => {
+function running() {
   try {
     const out = spawnSync("tasklist", ["/FI", `IMAGENAME eq ${EXE_NAME}`, "/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true }).stdout ?? "";
     return out.split(/\r?\n/).some((line) => line.includes(EXE_NAME));
   } catch { return false; }
-};
+}
 
 async function main() {
   if (process.platform !== "win32") { console.error("[start-app] starts the packaged Windows app; on this platform start it yourself."); process.exit(1); }
@@ -100,7 +162,13 @@ async function main() {
     if (running()) { console.error("[start-app] the app did not stop within 150s; nothing was started"); process.exit(1); }
     say("stopped");
   }
-  say(startedText(startApp({ exe })));
+  const since = new Date(Date.now() - 1000).toISOString();
+  const started = startApp({ exe });
+  say(startedText(started));
+  const start = await waitForStart({ pid: started.pid, since });
+  if (start.state === "ready") { say(`up: ${start.text}`); return; }
+  console.error(`[start-app] NOT up: ${start.text}. desktop.log ends:\n${lastLogLines(dataFolder())}`);
+  process.exit(1);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) await main();

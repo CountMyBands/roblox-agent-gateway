@@ -240,6 +240,23 @@ export const APP_RUN_RECORD_HEAP_NEAR_LIMIT = 0.9;
  */
 export const APP_START_WINDOWS_VIA_WMI = true;
 
+/**
+ * How long npm run update (and node scripts/start-app.mjs) wait for the app they started to say its start finished
+ * (readyAt in its run record, APP_RUN_RECORD) with its process still running, in ms. Only then do they say "up"; an app
+ * that exits, or whose process is gone, is said at once, with desktop.log's last lines, and the script exits non-zero.
+ * Nothing restarts it.
+ *
+ * Why: at the 2026-12-13 16:00Z deploy the new app quit at 17:02:41Z ("the gateway did not start within 15000 ms") after
+ * its gateway had briefly answered /api/status, and npm run update printed "up. mia: connected …" from that answer and
+ * exited 0; agents' calls then waited behind the doorway until 17:06:25Z.
+ * Applies to: npm run update, node scripts/start-app.mjs
+ * Learned from: 2026-12-13 17:02Z deploy (3.0.217)
+ */
+export const APP_START_READY_WAIT_MS = 90_000;
+
+/** How many of desktop.log's last lines npm run update and start-app.mjs print when the app they started did not come up (APP_START_READY_WAIT_MS). */
+export const APP_START_FAILED_LOG_LINES = 12;
+
 /** The longest console error kept in desktop.log (characters); longer ones are cut, with an ellipsis. */
 export const APP_WINDOW_CONSOLE_ERROR_MAX_CHARS = 2000;
 

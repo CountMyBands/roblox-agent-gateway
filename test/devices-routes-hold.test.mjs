@@ -57,7 +57,10 @@ function slowTailscaleLink(kept = null) {
   /** @type {string[]} */
   const written = [];
   const gate = new Promise((resolve) => { release = () => resolve(undefined); });
+  /** @type {string[][]} every Tailscale command, in order */
+  const calls = [];
   const run = async (/** @type {string} */ _command, /** @type {string[]} */ args) => {
+    calls.push(args);
     await gate;
     if (args[0] === 'status') return { code: 0, stdout: JSON.stringify({ Self: { DNSName: 'hub.tail1234.ts.net.' } }), stderr: '' };
     return { code: 0, stdout: '', stderr: '' };
@@ -67,7 +70,7 @@ function slowTailscaleLink(kept = null) {
     activity, rules, authorize: async () => ({ device: 'mac' }), tailscale: { run },
     tailnetHost: { read: () => kept, write: (host) => { written.push(host); } },
   });
-  return { link, activity, release, written };
+  return { link, activity, release, written, calls };
 }
 
 /** An app's raw link with a token, and every message it got. @param {string} url */
@@ -102,6 +105,21 @@ test('a welcome before the tailnet is published names its entry without an addre
   } finally { release(); await listening.catch(() => {}); await link.close({ quitting: true }); }
 });
 
+test('DEVICES_TAILNET_PUBLISH_IN_BACKGROUND: listen() returns while tailscale serve hangs; a quit lets the publish end, then unpublishes', async () => {
+  // 2026-12-13 17:02Z: the new hub listened and took the held calls, but tailscale serve outlasted the app's start limit and the app quit.
+  const { link, release, calls } = slowTailscaleLink();
+  const at = await link.listen({ port: 0 });
+  assert.ok(at.port > 0, 'the device port is open');
+  assert.equal(link.tailnet.state, 'pending', 'the publish is still going');
+  const closing = link.close({ quitting: true });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.ok(!calls.some((a) => a.includes('off')), 'nothing unpublished while the publish is still going');
+  release();
+  await closing;
+  assert.deepEqual(calls.map((a) => a[0]), ['status', 'serve', 'serve']);
+  assert.deepEqual(calls.at(-1).slice(-1), ['off'], 'unpublished after the publish ended');
+});
+
 test('while this start publishes, the welcome names the tailnet name published last (the tailnet stays published across a restart)', async () => {
   // An app made before mergeRoutes drops an entry without an address and skips the corrected list, so at a deploy
   // only the hub can keep the tailnet in its list (DEVICES_TAILNET_LAST_HOST_WHILE_PUBLISHING).
@@ -121,6 +139,7 @@ test('while this start publishes, the welcome names the tailnet name published l
   const first = slowTailscaleLink(null);
   first.release();
   await first.link.listen({ port: 0 });
+  await first.link.tailnetSettled();
   assert.deepEqual(first.written, ['hub.tail1234.ts.net']);
   await first.link.close({ quitting: true });
 });

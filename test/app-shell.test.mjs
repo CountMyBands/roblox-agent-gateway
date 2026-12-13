@@ -413,6 +413,22 @@ test('APP_RUN_RECORD: a run killed from outside is named at the next start (desk
   assert.ok(appErrors(fourth.gw).some((m) => /exited by itself with code 3/.test(m)), appErrors(fourth.gw).join(' | '));
 });
 
+test('APP_RUN_RECORD ready: a hub start that finished marks readyAt (npm run update waits for it); one that failed never does', async () => {
+  const { e } = await startHub();
+  const record = () => JSON.parse(fs.readFileSync(path.join(e.dataDir, APP_RUN_RECORD_FILE), 'utf8'));
+  assert.equal(typeof record().readyAt, 'string');
+
+  const failed = fakeElectron();
+  const { deps } = hubDeps({ gw: fakeGateway(), doorway: fakeDoorway() });
+  deps.createGateway = async () => { throw new Error('the gateway did not start within 15000 ms'); };
+  const shell = createShell({ electron: failed.electron, deps, argv: asHub(['--hidden']), platform: 'win32', assetsDir: '/assets', version: '3.0.0-test', env: {}, timers: fakeTimers() });
+  assert.equal(shell.prepare(), true);
+  await shell.start();
+  const rec = JSON.parse(fs.readFileSync(path.join(failed.dataDir, APP_RUN_RECORD_FILE), 'utf8'));
+  assert.equal(rec.readyAt, undefined, 'a failed start is never marked ready');
+  assert.match(logOf(failed), /Desktop startup failed: Error: the gateway did not start within 15000 ms/);
+});
+
 test("the window's console errors and a crashed renderer go to desktop.log, tokens cut out and capped a minute (APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE)", async () => {
   const { e } = await startHub();
   const wc = e.windows[0].webContents;

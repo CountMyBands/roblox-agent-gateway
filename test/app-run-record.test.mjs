@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createRunRecord, lastRunLine, memoryNow } from '../app/runRecord.js';
 import { APP_RUN_RECORD_HEAP_NEAR_LIMIT } from '../src/constants/app.js';
 import { decodePowerShell } from '../src/machines/hosts/common.js';
-import { START_MARK, cleanEnv, commandLine, psStartApp, startApp, startResult, startedText } from '../scripts/start-app.mjs';
+import { START_MARK, cleanEnv, commandLine, psStartApp, startApp, startResult, startVerdict, startedText, waitForStart } from '../scripts/start-app.mjs';
 
 /** An in-memory file for the record. */
 function memFile() {
@@ -24,6 +24,8 @@ test('run record: begin, alive, end; an ended run is not reported; begin after e
   const run = JSON.parse(files.text);
   assert.equal(run.startedAt, '2026-12-12T17:00:00.000Z');
   assert.equal(run.aliveAt, '2026-12-12T17:01:00.000Z');
+  r.ready();
+  assert.equal(JSON.parse(files.text).readyAt, '2026-12-12T17:01:00.000Z', 'the start finished');
   r.end('stop', 'npm run update');
   r.exit(0);
   const ended = JSON.parse(files.text);
@@ -99,4 +101,36 @@ test('start-app: a failed WMI start falls back to a detached start, without ELEC
   assert.equal(off.how, 'child');
   assert.equal(startResult('nothing'), null);
   assert.deepEqual(cleanEnv({ ELECTRON_NO_ATTACH_CONSOLE: '1', A: 'b' }), { A: 'b' });
+});
+
+test('startVerdict: up only when the app that was started says its start finished and still runs (2026-12-13 17:02Z)', () => {
+  const since = '2026-12-13T17:02:24.000Z';
+  const rec = { pid: 50456, version: '3.0.217', mode: 'hub', startedAt: '2026-12-13T17:02:25.782Z', aliveAt: '2026-12-13T17:02:25.782Z' };
+  const v = (record, alive = true, pid = 50456) => startVerdict(record, { pid, since, alive });
+  assert.equal(v(rec).state, 'starting', 'begun, not finished');
+  assert.deepEqual(v({ ...rec, exited: { at: '2026-12-13T17:02:41.397Z', code: 0 } }, false), { state: 'failed', text: 'the new app (pid 50456) exited with code 0 at 2026-12-13T17:02:41.397Z, while starting' });
+  assert.equal(v({ ...rec, readyAt: '2026-12-13T17:02:31.000Z' }).state, 'ready');
+  assert.match(v({ ...rec, readyAt: '2026-12-13T17:02:31.000Z' }, false).text, /process is gone with no exit in its run record: it was killed or crashed/);
+  assert.match(v({ ...rec, stopped: { at: 'x', how: 'stop', by: 'the tray menu' } }).text, /stopped at x \(stop, asked by the tray menu\)/);
+  assert.equal(v({ ...rec, startedAt: '2026-12-13T16:06:00.000Z', readyAt: '2026-12-13T16:06:05.000Z' }).state, 'starting', 'the run before is not this start');
+  assert.equal(v({ ...rec, readyAt: 'x' }, true, 777).state, 'starting', 'another pid is not this start');
+  assert.match(v(null, false).text, /ended before it began its start/);
+  assert.equal(v({ ...rec, readyAt: 'x' }, true, 0).state, 'ready', 'no pid known: the record alone');
+});
+
+test('waitForStart: polls until ready or failed, and gives up at the wait limit', async () => {
+  let t = 0;
+  const clock = { now: () => t, sleep: async (ms) => { t += ms; } };
+  const since = '2026-12-13T17:00:00.000Z';
+  const base = { pid: 9, startedAt: '2026-12-13T17:00:01.000Z', aliveAt: '2026-12-13T17:00:01.000Z' };
+  let reads = 0;
+  const ready = await waitForStart({ pid: 9, since, dir: 'd', ...clock, alive: () => true, read: () => (++reads < 4 ? base : { ...base, readyAt: '2026-12-13T17:00:05.000Z' }) });
+  assert.equal(ready.state, 'ready');
+  assert.equal(reads, 4);
+  const died = await waitForStart({ pid: 9, since, dir: 'd', ...clock, alive: () => false, read: () => ({ ...base, exited: { at: 'y', code: 0 } }) });
+  assert.equal(died.state, 'failed');
+  t = 0;
+  const slow = await waitForStart({ pid: 9, since, dir: 'd', waitMs: 3000, pollMs: 500, ...clock, alive: () => true, read: () => base });
+  assert.equal(slow.state, 'failed');
+  assert.match(slow.text, /is starting .* and did not finish it within 3 s$/);
 });

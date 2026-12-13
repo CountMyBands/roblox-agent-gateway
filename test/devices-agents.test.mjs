@@ -89,6 +89,7 @@ async function hub({ mode = 'full', tailscale } = {}) {
     deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: HEARTBEAT, now: LINK_CLOCK.now, ...(tailscale ? { run: tailscale.run } : {}) } }),
   });
   await waitFor(() => gw.backends.get('win')?.state === 'connected', 20000, 'the hub machine');
+  await gw.devices.tailnetSettled(); // the start does not wait for it (DEVICES_TAILNET_PUBLISH_IN_BACKGROUND)
   const base = gw.url.replace(/\/mcp$/, '');
   /** @param {string} method @param {string} route @param {*} [body] */
   const api = async (method, route, body) => {

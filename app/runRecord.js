@@ -2,6 +2,7 @@
 // The app's record of its own run (APP_RUN_RECORD): one small JSON file in the data folder.
 //
 //   begin()  at start: pid, version, mode, start time, the first sign of life
+//   ready()  the start finished (the hub's gateway is up): npm run update and start-app.mjs wait for it
 //   alive()  every APP_RUN_RECORD_ALIVE_MS: the last sign of life, with the memory then
 //   end()    a stop the app was asked for (quitApp): how, and who asked
 //   exit()   the process's own exit (process 'exit'), with its code, when no stop came first
@@ -16,7 +17,7 @@ const MB = 1024 * 1024; // not-a-rule: bytes per MB
 
 /**
  * @typedef {{rssMb: number, heapUsedMb: number, heapLimitMb: number}} Memory
- * @typedef {{pid: number, version: string, mode: string, startedAt: string, aliveAt: string, memory?: Memory|null,
+ * @typedef {{pid: number, version: string, mode: string, startedAt: string, aliveAt: string, readyAt?: string, memory?: Memory|null,
  *   stopped?: {at: string, how: string, by: string}, exited?: {at: string, code: number}}} Run
  */
 
@@ -47,6 +48,11 @@ export function createRunRecord({ file, pid, version, now = Date.now, memory = (
     begin(mode) {
       const at = iso();
       run = { pid, version, mode, startedAt: at, aliveAt: at, memory: safeMemory() };
+      write();
+    },
+    ready() {
+      if (!run || run.stopped || run.exited || run.readyAt) return;
+      run.readyAt = iso();
       write();
     },
     alive() {

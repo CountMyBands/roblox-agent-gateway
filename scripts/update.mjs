@@ -34,7 +34,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { heldMessage, heldNote, installBuild, removeOldBuilds, removeSideBuilds } from "./dist-swap.mjs";
-import { startApp as startOutsideJob, startedText } from "./start-app.mjs";
+import { exeRuns, lastLogLines, readRunRecord, startApp as startOutsideJob, startedText, startVerdict, waitForStart } from "./start-app.mjs";
 import { DATA_FOLDER_NAME } from "../src/constants/data.js";
 import { APP_UPDATE_DRAIN, APP_UPDATE_DRAIN_WAIT_MAX_MS, APP_UPDATE_PENDING_TTL_MS, APP_UPDATE_WAIT_MAX_MS, APP_UPDATE_WAIT_POLL_MS, APP_UPDATE_WAITS_FOR_PLAYTESTS } from "../src/constants/app.js";
 import { createRegistry } from "../src/rules/catalog/index.js";
@@ -322,7 +322,12 @@ for (const set of SETS) {
 
 // Through WMI (APP_START_WINDOWS_VIA_WMI, scripts/start-app.mjs): a detached child would stay in this shell's job
 // object and die when the agent session that ran the update closes (2026-12-12 17:24Z).
-const startApp = (exe) => say(startedText(startOutsideJob({ exe, args: ["--hidden"], cwd: ROOT })));
+const startApp = (exe) => { const started = startOutsideJob({ exe, args: ["--hidden"], cwd: ROOT }); say(startedText(started)); return started; };
+/** The new app did not come up: said plainly, with desktop.log's last lines; nothing restarts it. @param {string} text */
+const notUp = (text) => {
+  console.error(`[update] NOT up: ${text}. The doorway holds agents' calls until an app answers; start it with node scripts/start-app.mjs once you know why. desktop.log ends:\n${lastLogLines(DATA_DIR)}`);
+  process.exit(1);
+};
 let placed;
 try { placed = await installBuild(LIVE, NEXT, commit ? commit.slice(0, 7) : "uncommitted"); }
 catch (error) {
@@ -335,18 +340,23 @@ if (placed.aside) for (const folder of removeOldBuilds(LIVE)) say(`the old build
 for (const folder of removeSideBuilds(LIVE, [placed.dir, ...(stopper ? [path.dirname(stopper)] : [])])) say(`an earlier build is still held open, left at ${folder}`);
 
 say(`starting the new app${placed.dir === LIVE ? "" : ` from ${path.relative(ROOT, placed.dir)}`}...`);
-startApp(path.join(placed.dir, EXE_NAME));
+const since = new Date(Date.now() - 1000).toISOString();
+const started = startApp(path.join(placed.dir, EXE_NAME));
 
-// Through the doorway, /api/status answers once the new gateway is up.
-const deadline = Date.now() + 90_000;
-let status = null;
-while (!status && Date.now() < deadline) { status = await json(`${origin}/api/status`); if (!status) await sleep(500); }
-if (!status) { console.error("[update] the new app did not answer within 90s; see desktop.log and logs/doorway.log in the data folder."); process.exit(1); }
+// APP_START_READY_WAIT_MS: up means the app said its start finished and its process still runs, never only an answer
+// on /api/status: a gateway still starting answers it, and its app may yet give up (2026-12-13 17:02Z).
+const start = await waitForStart({ pid: started.pid, since, dir: DATA_DIR });
+if (start.state !== "ready") notUp(start.text);
+let status = await json(`${origin}/api/status`);
+if (!status) notUp(`${start.text}, but /api/status did not answer through the doorway`);
 // Machines take a few seconds to reconnect; the doorway already holds tool
 // calls until they do, so this wait is only for an accurate report.
 const settled = (value) => !(value?.machines || value?.backends || []).some((backend) => backend.enabled !== false && backend.state === "connecting");
 const settleBy = Date.now() + 30_000;
 while (!settled(status) && Date.now() < settleBy) { await sleep(500); status = (await json(`${origin}/api/status`)) || status; }
+// Still the app that came up, still running, after the machines settled.
+const still = startVerdict(readRunRecord(DATA_DIR), { pid: started.pid, since, alive: exeRuns(started.pid) });
+if (still.state !== "ready") notUp(still.text);
 const machines = (status.machines || status.backends || []).filter((backend) => backend.enabled !== false).map((backend) => `${backend.name}: ${backend.state}`).join(", ");
 const after = await json(`${origin}/__doorway`);
 say(`up. ${machines || "no machines"}${after ? ` · doorway ${after.version}` : ""}`);

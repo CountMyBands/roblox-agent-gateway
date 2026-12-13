@@ -32,6 +32,19 @@ export const DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY = true;
 export const DEVICES_TAILNET_LAST_HOST_WHILE_PUBLISHING = true;
 
 /**
+ * The hub's start does not wait for the device port's tailnet publish (`tailscale status`, then `tailscale serve`, each
+ * up to TRANSFER_TAILSCALE_TIMEOUT_MS): the gateway is up once the device port listens, the publish goes on beside it, and
+ * connected apps get the tailnet route when it ends (DEVICES_TAILNET_LAST_HOST_WHILE_PUBLISHING meanwhile).
+ *
+ * Why: the app gives the gateway APP_STARTUP_GATEWAY_WAIT_MS to start, less than one Tailscale call's own limit. At the
+ * 2026-12-13 16:00Z deploy the new gateway listened at 17:02:32Z and took the 19 calls the doorway held, but `tailscale
+ * serve` had not answered when that limit ran out at 17:02:41Z, so the app quit and the hub was down until 17:06:25Z.
+ * Learned from: 2026-12-13 17:02Z deploy (3.0.217)
+ * Applies to: the hub's start, Devices
+ */
+export const DEVICES_TAILNET_PUBLISH_IN_BACKGROUND = true;
+
+/**
  * The file in the hub's data folder that keeps the Tailscale name the device port was last published as.
  *
  * Why: DEVICES_TAILNET_LAST_HOST_WHILE_PUBLISHING needs it at the next start, before `tailscale serve` returns.

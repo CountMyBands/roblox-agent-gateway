@@ -434,6 +434,8 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       if (APP_RUN_RECORD) beginRunRecord(String(mode));
       if (mode === 'hub') await startHub();
       else await startDevice();
+      // The start finished (not a start that quits to sign itself or to pair): npm run update waits for this mark.
+      if (!shutdownComplete && !isQuitting) runRecord?.ready();
     } catch (e) {
       const error = /** @type {Error} */ (e);
       log(`Desktop startup failed: ${error.stack || error.message}`);
