@@ -1327,3 +1327,27 @@ test('a copy on another account than the one before it (PLAYTESTS_SCRIPTED_ACCOU
   assert.deepEqual(out.problems, []);
   assert.equal(out.sub, 'Signed in as @other');
 });
+
+test('a picked row on the map shows picked whatever its look (the user 2026-12-13: "when i click the project it doesnt highlight")', () => {
+  // The cascade for plain class selectors in devices.css: the most classes wins, then the later rule.
+  const css = fs.readFileSync(new URL('../dashboard/views/devices.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  /** @type {{classes: string[], order: number, border: string}[]} */
+  const rules = [];
+  let order = 0;
+  for (const m of css.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+    const decl = m[2];
+    const border = /(?:^|;)\s*border-color\s*:\s*([^;]+)/.exec(decl)?.[1] ?? /(?:^|;)\s*border\s*:\s*([^;]+)/.exec(decl)?.[1];
+    order += 1;
+    if (!border) continue;
+    for (const sel of m[1].split(',').map((x) => x.trim())) {
+      if (/^(\.[\w-]+)+$/.test(sel)) rules.push({ classes: sel.slice(1).split('.'), order, border: border.trim() });
+    }
+  }
+  const winner = (/** @type {string[]} */ has) => rules.filter((r) => r.classes.every((c) => has.includes(c)))
+    .sort((a, b) => b.classes.length - a.classes.length || b.order - a.order)[0];
+  const looks = [['pj', 'idle'], ['pj', 'use'], ['pj', 'needs'], ['pj', 'critical'], ['idle'], ['use'], ['sync'], ['copy', 'use'], ['copy'], ['needs'], ['critical'], ['from']];
+  for (const look of looks) {
+    const w = winner(['dv-row', ...look, 'sel']);
+    assert.ok(w && w.border.includes('var(--accent)'), `a picked .dv-row.${look.join('.')} has the accent border (got ${w?.border} from .${w?.classes.join('.')})`);
+  }
+});

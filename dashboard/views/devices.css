@@ -126,6 +126,9 @@
 .dv-row.pj.use > svg { color: var(--ink); }
 .dv-row.pj.idle { background: var(--panel); border-color: var(--line); color: var(--muted); }
 .dv-row.pj.idle:hover { background: var(--raised); }
+/* A picked project row: the picked look wins over its in-use or idle colours (those rules above are more specific than
+   .dv-row.sel, so the picked project kept a grey border; the user 2026-12-13: "when i click the project it doesnt highlight"). */
+.dv-row.pj.sel, .dv-row.pj.sel:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--raised)); color: var(--ink); }
 .dv-row.copy > .ic svg { color: var(--muted); }
 .dv-row.copy.use > .ic svg { color: var(--ink-2); }
 .dv-row.from { height: auto; padding-top: 6px; padding-bottom: 6px; }
