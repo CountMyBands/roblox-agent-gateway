@@ -511,14 +511,17 @@ export function routeFailWords(reason) {
 }
 
 /**
- * The machine card's grey route line (the user 2026-12-12 "1. A"): one route of its list failing while another carries
- * the link, e.g. "Tailscale route fails: timed out". null when every route it tried works, or when none carries the
- * link (the card's offline state says that). @param {{routes?: {kind?: string, id?: string, name?: string, state?: string, reason?: string}[]}|null|undefined} reach
+ * The machine card's grey route line (the user 2026-12-12 "1. A"): a route of its list that has worked from that
+ * machine before (worked, DATA_DEVICE_ROUTES_FILE) failing now while another carries the link, e.g. "Tailscale route
+ * fails: timed out". null when every route it tried works, when the failing one never worked from there (the user
+ * 2026-12-13: a machine in another place reading "LAN route fails" while on Tailscale is noise; its panel's Technical
+ * still has it), or when none carries the link (the card's offline state says that).
+ * @param {{routes?: {kind?: string, id?: string, name?: string, state?: string, reason?: string, worked?: boolean}[]}|null|undefined} reach
  */
 export function routeFailLine(reach) {
   const routes = Array.isArray(reach?.routes) ? reach.routes : [];
   if (!routes.some((r) => r?.state === 'inUse')) return null;
-  const failing = routes.find((r) => r?.state === 'offline');
+  const failing = routes.find((r) => r?.state === 'offline' && r.worked === true);
   if (!failing) return null;
   const why = routeFailWords(failing.reason);
   return `${routeName(failing)} route fails${why ? `: ${why}` : ''}`;

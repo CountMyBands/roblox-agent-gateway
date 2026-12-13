@@ -93,7 +93,7 @@ import { createAppTunnels } from './tunnels.js';
 import { localFormFactor } from '../machines/formFactor.js';
 import { PinMismatch, normalPin, pinnedConnect } from '../tls/hubCert.js';
 import { firstFetch, hostPort, onLan, secureUrl, tlsFor } from './hubTls.js';
-import { hubBase, mergeRoutes, portOf, routeOrigin, routeRank, routesOf, validPort, withPort } from './routes.js';
+import { hubBase, lastFirst, mergeRoutes, portOf, routeOrigin, routeRank, routesOf, validPort, withPort } from './routes.js';
 import {
   DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_CLIENT_BETTER_ROUTE_CHECK_MS, DEVICES_CLIENT_BETTER_ROUTE_PROBE_MS, DEVICES_CLIENT_CONNECT_TIMEOUT_MS, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_CLIENT_RECONNECT_MAX_MS, DEVICES_CLIENT_RECONNECT_MIN_MS,
   DEVICES_CLIENT_REFUSED_PAUSE_MS, DEVICES_HEARTBEAT_MS, DEVICES_HELLO_TIMEOUT_MS, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_PIECES_ABANDONED_MS, DEVICES_LINK_TLS, DEVICES_MAX_MESSAGE_MB,
@@ -106,7 +106,8 @@ import { doubled } from '../core/backoff.js';
  * @typedef {import('../secrets/index.js').SecretStore} SecretStore
  * @typedef {import('../machines/placeHost.js').PlaceHost} PlaceHost
  * @typedef {import('../machines/backend.js').Transport} Transport
- * @typedef {{hubUrl: string, machine: string, token: string, routes?: {kind: string, url: string}[], routesOrdered?: boolean, hubPin?: string|null, nextPort?: number|null, agentPort?: number|null}} Pairing
+ * @typedef {{hubUrl: string, machine: string, token: string, routes?: {kind: string, url: string}[], routesOrdered?: boolean, hubPin?: string|null, nextPort?: number|null, agentPort?: number|null, lastRoute?: string|null}} Pairing
+ *   lastRoute: the route URL that last carried the link, dialled first at the next (re)connect (routes.js lastFirst)
  *   hubPin: the hub certificate's pin (tls/hubCert.js), for encrypted LAN sync;
  *   nextPort: the device port the hub said it takes at its next start (devices.port): hubUrl is tried on it too, and
  *     moves to it once the hub answers there;
@@ -207,6 +208,8 @@ export function createDeviceClient({
   let socket = null;
   /** @type {(() => void)|null} */
   let wake = null;
+  /** @type {string|null} a better route the link is moving to: dialled first at the next round, before the last one that worked */
+  let movingTo = null;
   /** @type {Promise<void>|null} */
   let running = null;
   /** @type {string|null} the http(s) origin of the route the link is on now (routes.js routeOrigin), null while it is down */
@@ -693,7 +696,7 @@ export function createDeviceClient({
             // Each of these reads the pairing and writes it back, so one after another, never at once (else one write
             // undoes another), and after any routes message before it: the machine's id (renamed on the hub), the
             // routes, the ports (a device port that moves, the gateway port), then the pin check.
-            keeping = keeping.then(() => keepMachine(p, m.machine)).then(() => keepRoutes(p)).then(() => keepPorts(p, m, route)).then(() => checkPin(p, m.hubCert))
+            keeping = keeping.then(() => keepMachine(p, m.machine)).then(() => keepRoutes(p)).then(() => keepPorts(p, m, route)).then(() => keepLastRoute(p, route.url)).then(() => checkPin(p, m.hubCert))
               .catch((e) => log(`could not keep what the hub said: ${errorText(e)}`));
             log(`connected to the hub via ${route.kind}${secure ? ' (TLS, pinned)' : ''} as '${m.machine ?? p.machine}'`);
             origin = routeOrigin(route.url, p);
@@ -714,6 +717,7 @@ export function createDeviceClient({
                   send({ type: 'route-results', results: [{ url: r.url, ok: t.ok, ...(t.reason ? { reason: t.reason } : {}) }] });
                   if (t.ok) {
                     switched = true;
+                    movingTo = r.url;
                     closingBecause = `moving to ${r.kind}, which answers again, from ${route.kind}`;
                     log(`${r.kind} answers again; moving to it from ${route.kind}`);
                     ws.close(CLOSE_NORMAL, closeReason(closingBecause));
@@ -878,6 +882,19 @@ export function createDeviceClient({
     return merged;
   }
 
+  /**
+   * Keeps the route that carried the link (lastRoute), so the next start dials it first (routes.js lastFirst), when the
+   * stored pairing names another. @param {Pairing} p @param {string} url
+   */
+  async function keepLastRoute(p, url) {
+    p.lastRoute = url;
+    try {
+      const current = await readPairing();
+      if (!current || current.token !== p.token || current.lastRoute === url) return;
+      await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ ...current, lastRoute: url }));
+    } catch (e) { log(`could not keep the route in use: ${errorText(e)}`); }
+  }
+
   /** Keeps the routes the pairing in hand holds (adoptRoutes) for the next start, when the stored pairing differs. @param {Pairing} p */
   async function keepRoutes(p) {
     const routes = p.routes ?? [];
@@ -946,7 +963,10 @@ export function createDeviceClient({
       /** @type {{welcomed: boolean, rejected: string|null, rejectedBy?: string|null, switched: boolean, reason: string, error?: string|null, lasted: number}|null} */
       let outcome = null;
       tried.clear();
-      for (const route of routesOf(p)) {
+      // The route that last carried the link first (a better one the link is moving to before it), then the rest in order.
+      const first = movingTo ?? p.lastRoute ?? null;
+      movingTo = null;
+      for (const route of lastFirst(routesOf(p), first)) {
         if (stopped) return;
         setState({ state: 'connecting', route: route.kind, machine: p.machine });
         hubPin = normalPin(p.hubPin);

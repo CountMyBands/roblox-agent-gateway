@@ -103,6 +103,20 @@ export const DATA_LOGS_ROJO_SYNC_MAX_BYTES = 2_097_152;
 export const DATA_LOGS_DEVICES_FILE = 'devices.jsonl';
 
 /**
+ * The routes each paired machine has reached the hub on, in the data folder: per machine, each entry of its route list
+ * (devices.routes: 'lan', 'tailscale' or an address added by hand) that has carried its link or answered its app's
+ * check, with when it first did. Kept across restarts.
+ *
+ * Why: Devices says "<route> route fails" only for a route that has worked from that machine before: a route that never
+ * could (the LAN of a machine in another place) is no news, and the line was noise ("no shit its connected over
+ * tailscale").
+ * v2: none: new in v3
+ * Learned from: the user, 2026-12-13 (a machine away from home read "LAN route fails" while it was on Tailscale)
+ * Applies to: Devices
+ */
+export const DATA_DEVICE_ROUTES_FILE = 'device-routes.json';
+
+/**
  * Move the device log to one .old copy past (bytes).
  *
  * Why: Checked when the log opens and on every append, so the log never grows without bound and the newest lines stay in the live file.

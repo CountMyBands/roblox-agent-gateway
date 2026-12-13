@@ -13,8 +13,9 @@ const D = await import('../dashboard/views/devices.js');
 const A = await import('../dashboard/views/addMachine.js');
 
 const counts = { studios: 0, copies: 0, rojo: 0, hub: false, now: Date.parse('2026-12-12T18:00:00Z') };
-const lan = (state, reason) => ({ id: 'lan', kind: 'lan', url: 'ws://192.0.2.10:4760/devices', found: 'auto', state, ...(reason ? { reason } : {}) });
-const ts = (state, reason) => ({ id: 'tailscale', kind: 'tailscale', url: 'ws://hub.example.ts.net:4760/devices', found: 'auto', state, ...(reason ? { reason } : {}) });
+// worked: the route has carried the link or answered from this machine before (the hub keeps it, deviceLink.js noteWorked).
+const lan = (state, reason, worked = true) => ({ id: 'lan', kind: 'lan', url: 'ws://192.0.2.10:4760/devices', found: 'auto', state, worked, ...(reason ? { reason } : {}) });
+const ts = (state, reason, worked = true) => ({ id: 'tailscale', kind: 'tailscale', url: 'ws://hub.example.ts.net:4760/devices', found: 'auto', state, worked, ...(reason ? { reason } : {}) });
 const machine = (routes, extra = {}) => ({ id: 'm1', enabled: true, state: 'connected', reach: { kind: 'device', routes }, ...extra });
 
 test('the plain words for why a route failed', () => {
@@ -36,13 +37,23 @@ test('the card line: one route failing while another carries the link, in plain 
   assert.equal(U.routeFailLine({ routes: [lan('inUse'), ts('offline', 'Opening handshake has timed out')] }), 'Tailscale route fails: timed out');
   assert.equal(U.routeFailLine({ routes: [lan('offline', 'connect EHOSTUNREACH 192.0.2.10:4760'), ts('inUse')] }), 'LAN route fails: no network path');
   assert.equal(U.routeFailLine({ routes: [lan('inUse'), ts('offline')] }), 'Tailscale route fails', 'an app from before causes: no cause');
-  const office = { id: 'office.example', kind: 'manual', name: 'Office VPN', url: 'ws://office.example:4760/devices', state: 'offline', reason: 'getaddrinfo ENOTFOUND office.example' };
+  const office = { id: 'office.example', kind: 'manual', name: 'Office VPN', url: 'ws://office.example:4760/devices', state: 'offline', worked: true, reason: 'getaddrinfo ENOTFOUND office.example' };
   assert.equal(U.routeFailLine({ routes: [lan('inUse'), office] }), 'Office VPN route fails: name not found', 'a route added by hand goes by its own name');
   assert.equal(U.routeFailLine({ routes: [lan('inUse'), ts('standby')] }), null, 'every route works: nothing');
   assert.equal(U.routeFailLine({ routes: [lan('inUse'), ts('unknown')] }), null, 'not tried yet: nothing');
   assert.equal(U.routeFailLine({ routes: [lan('offline', 'x'), ts('offline', 'y')] }), null, 'none carries the link: the offline state says it');
   assert.equal(U.routeFailLine({}), null);
   assert.equal(U.routeFailLine(null), null);
+});
+
+test('the card line only for a route that has worked from that machine before (the user 2026-12-13: a card said "LAN route fails" while that machine had never used its LAN route); one that never did stays under Technical', () => {
+  assert.equal(U.routeFailLine({ routes: [lan('offline', 'Opening handshake has timed out', false), ts('inUse')] }), null, 'never worked from here: nothing on the card');
+  assert.equal(U.routeFailLine({ routes: [lan('offline', 'x'), ts('inUse')].map((r) => { const { worked, ...rest } = r; return rest; }) }), null, 'a hub from before worked: nothing');
+  assert.equal(U.routeFailLine({ routes: [lan('offline', 'Opening handshake has timed out'), ts('inUse')] }), 'LAN route fails: timed out', 'it worked before and fails now: the line');
+  assert.equal(U.routeFailLine({ routes: [lan('inUse'), ts('offline', 'x', false), { id: 'vpn', kind: 'manual', name: 'Office VPN', state: 'offline', worked: true, reason: 'connect ECONNREFUSED 1' }] }), 'Office VPN route fails: refused', 'the one that worked, past one that never did');
+  const st = D.machineState(machine([lan('offline', 'connect ETIMEDOUT 192.0.2.10:4760', false), ts('inUse')]), counts);
+  assert.equal(st.sub, '', 'no card line');
+  assert.equal(st.level, 'fine');
 });
 
 test("the machine card: the route line is its grey subtitle, never an error or a problem; a machine that is down shows only that it's down", () => {

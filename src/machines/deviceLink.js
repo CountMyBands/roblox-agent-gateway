@@ -99,6 +99,7 @@ import express from 'express';
 import { WebSocketServer } from 'ws';
 import { JSONRPCMessageSchema } from '@modelcontextprotocol/sdk/types.js';
 import { NotConnected, errorText } from './backend.js';
+import { writeFileAtomic } from '../core/files.js';
 import { osOf } from './placeHost.js';
 import { fill, redactTokens } from '../core/text.js';
 import { serveDashboard } from '../core/server.js';
@@ -293,6 +294,7 @@ export function lanAddress(interfaces = os.networkInterfaces()) {
  *   timing?: Timing,
  *   now?: () => number,
  *   lanAt?: () => string|null,
+ *   routesWorkedFile?: string|null,
  *   hubPin?: () => string|null,
  *   hubTls?: () => Promise<import('../tls/hubCert.js').HubCert|null>,
  *   nextPort?: () => number|null,
@@ -304,6 +306,7 @@ export function lanAddress(interfaces = os.networkInterfaces()) {
  *   agentPort: the hub's gateway port (the network.port rule): each welcome names it (agentPort), and an app opens its
  *     agents' endpoint on it, so an agent's config reads the same on every machine; null: not said
  *   lanAt: this PC's LAN address for the LAN listener (default lanAddress(); tests pass a second loopback address)
+ *   routesWorkedFile: where the routes each machine has reached the hub on are kept (DATA_DEVICE_ROUTES_FILE); null: in memory only
  *   hubPin: the hub certificate's pin (tls/hubCert.js), sent in each welcome to a machine paired by code; null: none
  *   hubTls: the hub's certificate (tls/hubCert.js), served on the device port (DEVICES_LINK_TLS): on the LAN only TLS; null: the port stays off the LAN
  *   machines: the router's backends (read at call time); authorize: auth.callerOf (a device's Bearer token);
@@ -313,7 +316,7 @@ export function lanAddress(interfaces = os.networkInterfaces()) {
  *   tailscale: run: the process runner for the Tailscale CLI (only real entry points pass one; tests a fake);
  *   skip: why not to publish this run (a dev run beside v2), named in a Decision
  */
-export function createDeviceLink({ machines, activity, rules, authorize, pairing = () => null, agents = null, dashboard = () => null, tailscale = {}, tailnetHost = null, hub = { name: 'agent-gateway', version: '' }, timing = {}, now = Date.now, lanAt = () => lanAddress(), hubPin = () => null, hubTls = async () => null, nextPort = () => null, agentPort = () => null }) {
+export function createDeviceLink({ machines, activity, rules, authorize, pairing = () => null, agents = null, dashboard = () => null, tailscale = {}, tailnetHost = null, hub = { name: 'agent-gateway', version: '' }, timing = {}, now = Date.now, lanAt = () => lanAddress(), hubPin = () => null, hubTls = async () => null, nextPort = () => null, agentPort = () => null, routesWorkedFile = null }) {
   const heartbeatMs = timing.heartbeatMs ?? DEVICES_HEARTBEAT_MS;
   const missed = timing.missedHeartbeats ?? DEVICES_MISSED_HEARTBEATS;
   const helloTimeoutMs = timing.helloTimeoutMs ?? DEVICES_HELLO_TIMEOUT_MS;
@@ -675,6 +678,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
             const before = session.routeResults.get(url);
             const reason = ok ? null : said ?? (before && !before.ok ? before.reason ?? null : null);
             session.routeResults.set(url, { ok, at: new Date(now()).toISOString(), ...(reason ? { reason } : {}) });
+            if (ok) noteWorked(session.machine, url);
             noteRouteResult(session, url, ok, said);
           }
         }
@@ -846,6 +850,8 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       pipes: createPipes({ send: (message) => sendTo(session, message), buffered: () => socket.bufferedAmount }),
     };
     lastCapabilities.set(machine, [...app.capabilities]);
+    // The route it came in on has worked from this machine (Devices' route line).
+    if (session.routeUrl) noteWorked(machine, session.routeUrl);
     if (session.app.agentMcp) agentAt.set(machine, session.app.agentMcp);
     if (from) lastFrom.set(machine, from);
     tokenRefused.delete(machine);
@@ -1421,8 +1427,39 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       const state = inUse ? 'inUse' : tried.some((t) => t?.ok) ? 'standby' : tried.length ? 'offline' : 'unknown';
       // Why an offline route failed, as the app said (route-results), for Devices' grey line.
       const reason = state === 'offline' ? tried.find((t) => t?.reason)?.reason ?? null : null;
-      return { id: entry.id, kind: entry.kind, ...(entry.name ? { name: entry.name } : {}), url: urls[0] ?? null, found: entry.kind === 'manual' ? 'hand' : 'auto', state, ...(reason ? { reason } : {}) };
+      // worked: this route has carried the link or answered from this machine before (DATA_DEVICE_ROUTES_FILE): only then
+      // is its failing news on Devices.
+      const worked = inUse || tried.some((t) => t?.ok) || Boolean(routesWorked[machine]?.[entry.id]);
+      return { id: entry.id, kind: entry.kind, ...(entry.name ? { name: entry.name } : {}), url: urls[0] ?? null, found: entry.kind === 'manual' ? 'hand' : 'auto', state, worked, ...(reason ? { reason } : {}) };
     });
+  }
+
+  /** @type {Record<string, Record<string, {since: string}>>} per machine, each route entry (its id) that has worked from it */
+  const routesWorked = (() => {
+    if (!routesWorkedFile) return {};
+    try {
+      const read = JSON.parse(fs.readFileSync(routesWorkedFile, 'utf8'));
+      return read && typeof read.machines === 'object' && read.machines ? read.machines : {};
+    } catch (e) {
+      if (/** @type {*} */ (e)?.code !== 'ENOENT') activity.event({ type: 'device', message: `could not read the routes machines have used (${errorText(e)}); starting with none` });
+      return {};
+    }
+  })();
+
+  /**
+   * A route URL has worked from a machine (its link came in on it, or the app's check found it answering): the entry
+   * of its route list that dials it is kept as one that has worked, on disk the first time only.
+   * @param {string} machine @param {string} url
+   */
+  function noteWorked(machine, url) {
+    const found = routes();
+    const entry = entriesOf(machine).find((e) => entryUrls(e, found).some((r) => r.url === url));
+    if (!entry || routesWorked[machine]?.[entry.id]) return;
+    routesWorked[machine] = { ...(routesWorked[machine] ?? {}), [entry.id]: { since: new Date(now()).toISOString() } };
+    if (!routesWorkedFile) return;
+    try { writeFileAtomic(routesWorkedFile, `${JSON.stringify({ machines: routesWorked }, null, 2)}\n`); } catch (e) {
+      activity.event({ type: 'device', machine, message: `could not keep that '${machine}' reached the hub on ${entry.id}: ${errorText(e)}` });
+    }
   }
 
   /**

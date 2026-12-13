@@ -45,7 +45,8 @@
 //                 prairie-fort's panel says its window is on a machine that is offline.
 //   --route-fail  the device port also listens on a LAN address (127.0.0.2, a free port) and every app reaches the hub
 //                 there; the MacBook's Tailscale route is refused (its app can't reach the tailnet name), so Devices shows
-//                 its grey "Tailscale route fails" line, and Add a machine > Code lists both addresses.
+//                 its grey "Tailscale route fails" line only with --route-worked (that route carried its link before;
+//                 without it, the failure is under Technical in its panel only), and Add a machine > Code lists both addresses.
 //   --url-file    also writes the URLs there as JSON (tokens only there, never printed):
 //                 {base, admin, device, devicePort, imac: {dashboard, connect, mcp}}
 //                 imac.dashboard: the hub's dashboard as Studio-iMac sees it (view-only), on the device port;
@@ -67,6 +68,7 @@ import { MemorySecretStore } from '../src/secrets/index.js';
 import { FakeClock, FakePlaceHost, FakeStudios } from '../src/machines/placeHostFake.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import { DEVICES_CLIENT_PAIRING_SECRET_NAME } from '../src/constants/devices.js';
+import { DATA_DEVICE_ROUTES_FILE } from '../src/constants/data.js';
 import { MOCK, testDeps, tmpDir, waitFor } from '../test/helpers.mjs';
 import { fakeProvider, fakeRoblox, writePng } from '../test/uploads-fakes.mjs';
 
@@ -81,6 +83,7 @@ const RELAY_SLOW = args.includes('--relay-slow');
 const SYNC_DOWN = args.includes('--sync-down');
 const SYNC_PAUSED = args.includes('--sync-paused');
 const ROUTE_FAIL = args.includes('--route-fail');
+const ROUTE_WORKED = ROUTE_FAIL && args.includes('--route-worked');
 const URL_FILE = opt('--url-file');
 const PORT = opt('--port') ? Number(opt('--port')) : 0;
 /** Ports the demo must never take: the live gateway's, v2's Rojo manager and the v3 dev ports. */
@@ -275,6 +278,11 @@ const deadPort = ROUTE_FAIL ? await new Promise((resolve) => {
 if (STALE) {
   const at = Date.now() - 2 * 60 * MINUTE;
   fs.writeFileSync(path.join(dataDir, 'sign-in.json'), JSON.stringify({ machines: { mini: { state: 'signed_out', at, since: at, log: 'Studio_old_last.log', place: null, label: 'Mac mini' } } }));
+}
+
+// --route-worked: the MacBook's Tailscale route has carried its link before (so its failing now is on its card).
+if (ROUTE_WORKED) {
+  fs.writeFileSync(path.join(dataDir, DATA_DEVICE_ROUTES_FILE), JSON.stringify({ machines: { agent: { tailscale: { since: new Date(Date.now() - 2 * 60 * MINUTE).toISOString() } } } }));
 }
 
 const gw = await createGateway({

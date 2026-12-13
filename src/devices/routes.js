@@ -11,7 +11,7 @@ import { secureUrl, tlsFor } from './hubTls.js';
 
 /**
  * @typedef {{kind: string, url: string}} Route
- * @typedef {{hubUrl: string, routes?: Route[], routesOrdered?: boolean, hubPin?: string|null, nextPort?: number|null}} RoutePairing
+ * @typedef {{hubUrl: string, routes?: Route[], routesOrdered?: boolean, hubPin?: string|null, nextPort?: number|null, lastRoute?: string|null}} RoutePairing
  *   the parts of a pairing (client.js Pairing) the routes come from
  */
 
@@ -56,6 +56,17 @@ export function routesOf(p) {
   const manual = [{ kind: 'manual', url: linkUrl(p.hubUrl) }, ...(moved ? [{ kind: 'manual', url: linkUrl(moved) }] : [])];
   const all = [...given, ...manual].sort((a, b) => routeRank(a.kind) - routeRank(b.kind));
   return all.filter((r, i) => all.findIndex((x) => x.url === r.url) === i);
+}
+
+/**
+ * The order the app dials its routes in when it (re)connects: the route that last carried its link first, when it is
+ * still on the list, then the rest in the list's order (the user: a machine in another place waited on its home
+ * network's dead address at every start before Tailscale; docs/DEVICES.md). The list's own order still decides which route is
+ * better: the link moves up to a higher one that answers (client.js). @param {Route[]} list @param {string|null|undefined} last
+ */
+export function lastFirst(list, last) {
+  const i = last ? list.findIndex((r) => r.url === last) : -1;
+  return i > 0 ? [list[i], ...list.slice(0, i), ...list.slice(i + 1)] : list;
 }
 
 /** A usable route ({kind, url} with a ws(s) URL), cleaned to those two fields; else null. @param {*} r @returns {Route|null} */

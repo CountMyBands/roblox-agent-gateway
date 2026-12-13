@@ -54,6 +54,21 @@ fails and another carries the link, e.g. "Tailscale route fails: timed out" (pla
 for the app's error; the raw one is under Technical in its panel). Nothing when every
 route works; a machine no route reaches shows only its offline state.
 
+The line is only for a route that has worked from that machine before (the user
+2026-12-13: a card said "LAN route fails" while that machine had only ever connected over
+Tailscale). A route has worked once the link came in on it or the app's check found it
+answering; the hub keeps that per machine and route in `<data>/device-routes.json`
+(`DATA_DEVICE_ROUTES_FILE`, written the first time only, read at every start; each route's
+`worked` in `/api/devices-map`). A route that never worked from a machine gets no card
+line: its failure is under Technical in the panel only, marked "it has never worked from
+this machine".
+
+**The app dials its last route first** (the user 2026-12-13: an app spent 5 s on a dead
+LAN route at every start). The pairing keeps the route that last carried the link
+(`lastRoute`); each connect tries it first, then the rest in list order. The list's order
+still decides which route is better: the route check moves up to a higher one that
+answers, and that one is dialled first next time.
+
 **Add a machine › Code lists every address** (the user 2026-12-12, "2. A"): the Tailscale
 name and the home-network (LAN) address, each as the hub has it open now (so the LAN one
 follows the hub's address), and the person enters the one that machine reaches. A

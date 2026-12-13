@@ -30,7 +30,7 @@ import { Activity } from './activity.js';
 import { createCallHistory } from './history.js';
 import { createActivityLog, isDeviceEntry, isRojoEntry } from './activityLog.js';
 import { createPipelineLog } from './pipelineLog.js';
-import { DATA_LOGS_DEVICES_FILE, DATA_LOGS_DEVICES_MAX_BYTES, DATA_LOGS_ROJO_SYNC_FILE, DATA_LOGS_ROJO_SYNC_MAX_BYTES } from '../constants/data.js';
+import { DATA_DEVICE_ROUTES_FILE, DATA_LOGS_DEVICES_FILE, DATA_LOGS_DEVICES_MAX_BYTES, DATA_LOGS_ROJO_SYNC_FILE, DATA_LOGS_ROJO_SYNC_MAX_BYTES } from '../constants/data.js';
 import { Backend } from '../machines/backend.js';
 import { createStudioMcpResolver } from '../machines/studioMcpPath.js';
 import { Router, machineBasics } from './router.js';
@@ -216,6 +216,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     ...(deps.devices?.now ? { now: deps.devices.now } : {}),
     // Tests and the demo: the LAN address the device port listens on (default: this PC's, from the OS).
     ...(deps.devices?.lanAt ? { lanAt: deps.devices.lanAt } : {}),
+    // The routes each machine has reached the hub on, kept across restarts (Devices' route line).
+    routesWorkedFile: path.join(dataDir, DATA_DEVICE_ROUTES_FILE),
   });
 
   const pattern = new RegExp(MACHINES_NAME_PATTERN);

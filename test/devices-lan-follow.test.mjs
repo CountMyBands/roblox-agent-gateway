@@ -4,12 +4,15 @@
 // whose Tailscale route was blocked looped with nothing in the hub's log.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import net from 'node:net';
+import path from 'node:path';
 import tls from 'node:tls';
 import WebSocket from 'ws';
 import { createGateway } from '../src/core/gateway.js';
 import { createDeviceClient } from '../src/devices/client.js';
 import { createDeviceLink } from '../src/machines/deviceLink.js';
+import { lastFirst } from '../src/devices/routes.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
 import { makeSelfSignedCert } from '../src/tls/hubCert.js';
@@ -33,8 +36,11 @@ const shakes = (host, port) => new Promise((resolve) => {
   s.on('error', () => resolve(false));
 });
 
-/** One hub device link on a LAN address the test moves, with one connected app ('laptop') on loopback. */
-async function linkWithApp() {
+/**
+ * One hub device link on a LAN address the test moves, with one connected app ('laptop') on loopback.
+ * @param {{routesWorkedFile?: string, said?: (port: number) => string}} [o] said: the route URL the app's hello names (default its loopback one)
+ */
+async function linkWithApp(o = {}) {
   const rules = createRegistry();
   const activity = new Activity(rules);
   const box = { lan: /** @type {string|null} */ ('127.0.0.2') };
@@ -43,6 +49,7 @@ async function linkWithApp() {
     machines: () => machines, activity, rules, lanAt: () => box.lan, hubTls: async () => makeSelfSignedCert(),
     authorize: async (req) => (req.headers.authorization === 'Bearer laptop-token' ? { device: 'laptop' } : null),
     timing: { heartbeatMs: 40, missedHeartbeats: 1000, helloTimeoutMs: 2000, requestTimeoutMs: 2000, infoTimeoutMs: 200 },
+    routesWorkedFile: o.routesWorkedFile ?? null,
   });
   const at = await link.listen({ port: 0, lan: false });
   await link.setLan(true);
@@ -51,7 +58,7 @@ async function linkWithApp() {
   const got = [];
   ws.on('message', (d) => { const m = JSON.parse(String(d)); if (m.type === 'ping') ws.send(JSON.stringify({ type: 'pong', t: m.t })); got.push(m); });
   await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
-  const routeUrl = `ws://127.0.0.1:${at.port}${DEVICES_LINK_PATH}`;
+  const routeUrl = o.said ? o.said(at.port) : `ws://127.0.0.1:${at.port}${DEVICES_LINK_PATH}`;
   ws.send(JSON.stringify({ type: 'hello', protocol: DEVICES_PROTOCOL_VERSION, machine: 'laptop', route: 'manual', routeUrl, hostname: 'laptop', os: 'win32', client: { version: '3.0.0-test' }, capabilities: [] }));
   await waitFor(() => got.some((m) => m.type === 'welcome'), 3000, 'the welcome');
   const lines = () => activity.list().filter((e) => e.kind === 'event').map((e) => String(e.message));
@@ -272,6 +279,122 @@ test('the app tries the routes below the one in use too, only to report them wit
     assert.equal(client.state.state, 'connected');
   } finally {
     await client.stop();
+    await gw.close();
+  }
+});
+
+test("a route counts as one that has worked from a machine once it carried the link or answered there, kept on disk across the hub's restarts (only then is its failing on Devices' card)", async () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'device-routes.json');
+  const h = await linkWithApp({ routesWorkedFile: file });
+  try {
+    h.link.routesChanged();
+    const lanUrl = `ws://127.0.0.2:${h.port}${DEVICES_LINK_PATH}`;
+    const lanOf = () => h.link.routeList('laptop').find((r) => r.kind === 'lan');
+    // The app came in on another address: the LAN route has never worked from it, and failing it stays so.
+    assert.equal(lanOf().worked, false);
+    h.ws.send(JSON.stringify({ type: 'route-results', results: [{ url: lanUrl, ok: false, reason: 'connect ETIMEDOUT 127.0.0.2:1' }] }));
+    await waitFor(() => lanOf().state === 'offline', 3000, 'the LAN route offline');
+    assert.equal(lanOf().worked, false, 'never worked from here: no card line');
+    assert.equal(fs.existsSync(file), false, 'nothing kept yet');
+    // It answers once: kept; failing later is news.
+    h.ws.send(JSON.stringify({ type: 'route-results', results: [{ url: lanUrl, ok: true }] }));
+    await waitFor(() => lanOf().state === 'standby', 3000, 'standby');
+    assert.equal(lanOf().worked, true);
+    const kept = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.ok(kept.machines.laptop.lan.since, 'kept per machine and route');
+    assert.equal(kept.machines.laptop.tailscale, undefined);
+    h.ws.send(JSON.stringify({ type: 'route-results', results: [{ url: lanUrl, ok: false, reason: 'connect ETIMEDOUT 127.0.0.2:1' }] }));
+    await waitFor(() => lanOf().state === 'offline', 3000, 'offline again');
+    assert.equal(lanOf().worked, true, 'it worked before: its failing is on the card');
+  } finally { await h.close(); }
+
+  // The hub's next start reads it back, before the app says anything.
+  const again = createDeviceLink({ machines: () => new Map(), activity: new Activity(createRegistry()), rules: createRegistry(), authorize: async () => null, routesWorkedFile: file });
+  try {
+    assert.equal(again.routeList('laptop').find((r) => r.id === 'lan')?.worked, true);
+    assert.equal(again.routeList('laptop').find((r) => r.id === 'tailscale')?.worked, false);
+    assert.equal(again.routeList('other').find((r) => r.id === 'lan')?.worked, false, 'per machine');
+  } finally { await again.close({ quitting: true }); }
+});
+
+test('the route an app came in on has worked from it (its hello names it); a file the hub cannot read is one Activity line and none worked', async () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'device-routes.json');
+  const h = await linkWithApp({ routesWorkedFile: file, said: (port) => `ws://127.0.0.2:${port}${DEVICES_LINK_PATH}` });
+  try {
+    await waitFor(() => fs.existsSync(file), 3000, 'kept at the hello');
+    assert.ok(JSON.parse(fs.readFileSync(file, 'utf8')).machines.laptop.lan);
+    assert.equal(h.link.routeList('laptop').find((r) => r.kind === 'lan').worked, true);
+  } finally { await h.close(); }
+
+  fs.writeFileSync(file, '{ not json');
+  const activity = new Activity(createRegistry());
+  const bad = createDeviceLink({ machines: () => new Map(), activity, rules: createRegistry(), authorize: async () => null, routesWorkedFile: file });
+  try {
+    assert.equal(bad.routeList('laptop').find((r) => r.id === 'lan')?.worked, false);
+    assert.ok(activity.list().some((e) => String(e.message).includes('could not read the routes machines have used')));
+  } finally { await bad.close({ quitting: true }); }
+});
+
+test('the app dials the route that last carried its link first, then the rest in list order', () => {
+  const list = [{ kind: 'lan', url: 'ws://a' }, { kind: 'tailscale', url: 'ws://b' }, { kind: 'manual', url: 'ws://c' }];
+  assert.deepEqual(lastFirst(list, 'ws://b').map((r) => r.url), ['ws://b', 'ws://a', 'ws://c']);
+  assert.deepEqual(lastFirst(list, 'ws://c').map((r) => r.url), ['ws://c', 'ws://a', 'ws://b']);
+  assert.equal(lastFirst(list, 'ws://a'), list, 'already first');
+  assert.equal(lastFirst(list, 'ws://gone'), list, 'no longer listed: list order');
+  assert.equal(lastFirst(list, null), list);
+});
+
+test('an app restarted dials its last route first: a dead route above it is not waited on at the start (the user 2026-12-13: 5 s on a dead LAN at every start)', async () => {
+  const dataDir = tmpDir();
+  const code = '636363';
+  const gw = await createGateway({
+    machines: [mockMachine('win')], dataDir, port: 0, devicePort: 0, mode: 'full',
+    deps: testDeps({ addMachines: { randomCode: () => code }, devices: { timing: { heartbeatMs: 100, missedHeartbeats: 30, helloTimeoutMs: 500, requestTimeoutMs: 20_000, infoTimeoutMs: 1000 } } }),
+  });
+  const base = gw.url.replace(/\/mcp$/, '');
+  const made = await fetch(`${base}/api/devices/pairing`, { method: 'POST', headers: { [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() } });
+  assert.equal(made.status, 201);
+  const port = gw.devices.listening.port;
+  // A route above the good one that takes each connection and drops it: counts every dial.
+  let dials = 0;
+  const dead = net.createServer((s) => { dials += 1; s.destroy(); });
+  await new Promise((r) => dead.listen(0, '127.0.0.1', r));
+  const deadUrl = `ws://127.0.0.1:${/** @type {*} */ (dead.address()).port}${DEVICES_LINK_PATH}`;
+  const good = `ws://127.0.0.1:${port}${DEVICES_LINK_PATH}`;
+
+  const secrets = new MemorySecretStore();
+  const make = () => createDeviceClient({
+    secrets, placeHost: /** @type {*} */ (new FakePlaceHost({ machine: 'laptop-l', os: 'mac', remote: false, clock: new FakeClock() })),
+    version: '3.0.0-test', hostname: 'laptop-l', platform: 'darwin', log: () => {},
+    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 600, missedHeartbeats: 30 },
+    studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'laptop-l-studio', MOCK_STUDIOS: JSON.stringify([]) } },
+  });
+  let client = make();
+  try {
+    await client.pair({ hubUrl: `http://127.0.0.1:${port}`, code });
+    const p = JSON.parse(String(await secrets.get(DEVICES_CLIENT_PAIRING_SECRET_NAME)));
+    await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ ...p, routes: [{ kind: 'manual', url: deadUrl }, { kind: 'manual', url: good }], routesOrdered: true }));
+    // The hub's list for this machine names the same two, in that order (each welcome sends it and the app keeps it).
+    gw.store.set({ by: 'test', rule: 'devices.routes', scope: 'machine', target: 'laptop_l', value: [deadUrl.replace(/^ws:\/\/|\/devices$/g, ''), `127.0.0.1:${port}`] });
+    client.start();
+    await waitFor(() => client.state.state === 'connected', 8000, 'connected on the second route');
+    assert.ok(dials >= 1, 'the first start walks the list in order');
+    await waitFor(async () => JSON.parse(String(await secrets.get(DEVICES_CLIENT_PAIRING_SECRET_NAME))).lastRoute === good, 3000, 'the route in use kept');
+    await client.stop();
+
+    dials = 0;
+    client = make();
+    client.start();
+    await waitFor(() => client.state.state === 'connected', 8000, 'connected again');
+    assert.equal(dials, 0, 'the dead route above was not dialled before the last one');
+    const kept = JSON.parse(String(await secrets.get(DEVICES_CLIENT_PAIRING_SECRET_NAME)));
+    assert.deepEqual(kept.routes.map((/** @type {*} */ r) => r.url), [deadUrl, good], 'the list order itself is unchanged');
+    assert.equal(gw.devices.routeList('laptop_l').find((r) => r.url === good)?.state, 'inUse');
+  } finally {
+    await client.stop();
+    await new Promise((r) => dead.close(r));
     await gw.close();
   }
 });

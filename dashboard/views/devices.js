@@ -1906,7 +1906,8 @@ export async function mount(ctx) {
         ...(m.assetWarning?.text ? [m.assetWarning.text] : []),
         ...(m.accountWarning?.text ? [m.accountWarning.text] : []),
         // What the app said when a route failed (route-results), raw, beside the plain line above.
-        ...(routeFailLine(m.reach) ? (m.reach?.routes ?? []).filter((r) => r?.state === 'offline' && r.reason).map((r) => `${r.url ?? r.id}: ${r.reason}`) : []),
+        // Every failing route, the ones that never worked from there too (they get no line on the card).
+        ...(m.state === 'connected' ? (m.reach?.routes ?? []).filter((r) => r?.state === 'offline').map((r) => `${routeName(r)} route fails${r.worked ? '' : ' (it has never worked from this machine)'}: ${r.reason ?? 'no cause given'} (${r.url ?? r.id})`) : []),
       ])];
       const acct = m.studioAccount ?? null;
       // The user 2026-12-06: short facts, one per quiet line under the title, not in a Technical fold; the fold is only for raw error text.
