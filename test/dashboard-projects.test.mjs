@@ -136,7 +136,7 @@ test('Split inspector layout: a table per machine (Project, Syncing to, Branch, 
   const css = fs.readFileSync(new URL('../dashboard/views/projects.css', import.meta.url), 'utf8');
   for (const col of ['Project', 'Syncing to', 'Branch', 'State']) assert.ok(js.includes(`'${col}')`), col);
   assert.match(panel, /h\('div', \{ class: 'pj-ins', 'data-project': p\.id, role: 'complementary'/, 'the inspector');
-  for (const word of ["'Window ›'", "'Open folder'", "'Log'", "'Remove'", "'Synced window'", "'Move here'", "'Disconnect'", "'Places'", "'Recent log'", "'Full log ›'", 'techFold(', "'Open in Studio'"]) assert.ok(panel.includes(word), word);
+  for (const word of ["'Open folder'", "'Log'", "'Remove'", "'Synced window'", "'Move here'", "'Disconnect'", "'Places'", "'Recent log'", "'Full log ›'", 'techFold(', "'Open')"]) assert.ok(panel.includes(word), word);
   // Alex 2026-12-07: "remove th embed thing at the top and make remove a button".
   assert.doesNotMatch(panel, /class: 'pj-sb'|pj-sb-top|'Server stopped'|'No window yet'/, 'no card at the top of the panel; only a problem banner');
   assert.match(panel, /class: 'btn small danger pj-rm'/, 'Remove is a red button in the row');

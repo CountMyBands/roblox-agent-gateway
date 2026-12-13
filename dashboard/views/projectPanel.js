@@ -3,18 +3,41 @@
 // click on a project from the devices menu and when you click it in the projects menu"). Its sections, top to bottom:
 // the name and "Windows PC · Syncing"; the sync box (the window with Rojo's R and Window ›, or why not, and the grey
 // "branch · synced N min ago" line); Start/Restart/Stop, Open folder, Log and Remove; Synced window (the windows it may
-// sync into, Move here / Disconnect / None); Places (Open in Studio); Recent log (Full log ›); Technical.
+// sync into, Move here / Disconnect / None); Places (one Open each, which lists the machines to open it on: placeMachines);
+// Recent log (Full log ›); Technical.
 // The host page gives it the devices map (and the project list when it has one), shows view() where its panel goes,
 // and puts sig() in its own redraw signature. Follow docs/DESIGN.md.
 //
 // lib (or a promise of it): projects.js's projectsModel, lifecycle, infoLine, logLine, syncedFor, placeTitle, stateWord,
 // rowError and devices.js's syncChoices, choiceSub, syncAsk, syncRefusal.
-import { h, icon, rojoMark, describeError, showToast, notifyShell, machineName, panelHead, syncedWindowMeta, STATE_ICONS, syncDownLoud, syncDownStatus, problemOf, techFold } from '../ui.js';
+import { h, icon, rojoMark, describeError, showToast, notifyShell, machineName, machineIconName, panelHead, syncedWindowMeta, STATE_ICONS, syncDownLoud, syncDownStatus, problemOf, techFold } from '../ui.js';
 import { get, post, del } from '../api.js';
 // No page module is imported here: a page whose own file failed loads again by a new URL on Retry, and a static import
 // of it by its plain URL would keep the broken copy (test/dashboard-resilience.test.mjs). The host hands its helpers in.
 
 const WORD = { start: 'Start', retry: 'Retry', restart: 'Restart', stop: 'Stop' };
+
+/**
+ * The machines a place's Open lists (the user 2026-12-13: "an open button that lets you pick which device you wanna open
+ * it on", "sorted by recently opened"): the machine where this place was opened last first, then the others by their
+ * last open of any place, then the never-used ones in the machines' own order. Each with its name, whether the place is
+ * open there now (its window) and whether it can open there (its link is up).
+ * @param {{machines?: *[]}|null} map the devices map @param {{placeId: *, windows?: *[]}} place
+ * @returns {{id: string, label: string, icon: string, window: string|null, up: boolean}[]}
+ */
+export function placeMachines(map, place) {
+  const pid = String(place.placeId);
+  const t = (/** @type {*} */ iso) => (iso ? Date.parse(iso) || 0 : 0);
+  return (map?.machines ?? []).map((/** @type {*} */ m, /** @type {number} */ i) => ({
+    m, i, here: t(m.placesOpenedAt?.[pid]), any: t(m.lastOpenAt),
+  })).sort((a, b) => b.here - a.here || b.any - a.any || a.i - b.i).map(({ m }) => ({
+    id: String(m.id),
+    label: machineName(m.label, m.id),
+    icon: machineIconName(m) === 'laptop' ? 'laptop' : 'monitor',
+    window: (place.windows ?? []).find((/** @type {*} */ w) => w.machine === m.id)?.target_studio_id ?? null,
+    up: m.state === 'connected',
+  }));
+}
 const routeOf = (/** @type {string} */ a) => (a === 'retry' ? 'start' : a);
 
 /** The inspector's Recent log: this many newest lines; the rest in Log. */
@@ -136,7 +159,7 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
       showToast(action === 'stop' ? `Stopped ${p.name}` : action === 'restart' ? `Restarted ${p.name}` : `Started ${p.name}`);
       notifyShell();
     } catch (e) {
-      said = { where: 'server', ...rowError(e) };
+      said = { where: 'server', ...lib.rowError(e) };
     }
     busy = null;
     await after();
@@ -202,7 +225,7 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
       busy = null;
       onClose();
     } catch (e) {
-      said = { where: 'server', ...rowError(e) };
+      said = { where: 'server', ...lib.rowError(e) };
     }
     busy = null;
     await after();
@@ -215,19 +238,20 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
       const res = await post(`/rojo/projects/${encodeURIComponent(p.id)}/reveal`, {});
       showToast(res?.machine && res.machine !== map?.hub ? `Opened on ${machineName(nameOfMachine(res.machine) ?? res.machine)}` : 'Opened the folder');
     } catch (e) {
-      said = { where: 'server', ...rowError(e, 'Could not open the folder.') };
+      said = { where: 'server', ...lib.rowError(e, 'Could not open the folder.') };
     }
     busy = null; onChange();
   }
 
   /** @type {Set<string>} */ const openingPlaces = new Set();
-  /** @param {*} p @param {*} pl */
-  async function openPlace(p, pl) {
+  /** The place whose Open list shows ("<project>:<placeId>"), or null. @type {string|null} */ let picking = null;
+  /** @param {*} p @param {*} pl @param {string} [machine] the machine picked in its Open list (the hub when none) */
+  async function openPlace(p, pl, machine) {
     const key = `${p.id}:${pl.placeId}`;
     if (openingPlaces.has(key)) return;
-    openingPlaces.add(key); said = null; onChange();
+    openingPlaces.add(key); said = null; picking = null; onChange();
     try {
-      const res = await post(`/rojo/projects/${encodeURIComponent(p.id)}/open`, { placeId: pl.placeId });
+      const res = await post(`/rojo/projects/${encodeURIComponent(p.id)}/open`, { placeId: pl.placeId, ...(machine ? { machine } : {}) });
       const plName = res?.name || pl.name || `Place ${pl.placeId}`;
       if (res?.outcome === 'already_open' && res.target_studio_id) {
         showToast(`${plName} is already open`);
@@ -237,7 +261,7 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
       }
       notifyShell();
     } catch (e) {
-      said = { where: 'server', ...rowError(e, 'Could not open in Studio.') };
+      said = { where: 'server', ...lib.rowError(e, 'Could not open in Studio.') };
     }
     openingPlaces.delete(key);
     await after();
@@ -401,30 +425,36 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
     const places = lc.sync && p.places.length ? h('section', { class: 'pj-sec' },
       h('h3', { class: 'pj-sec-t' }, 'Places'),
       h('ul', { class: 'pj-places' }, p.places.map((/** @type {*} */ pl) => {
-        const win = pl.windows?.[0] ?? null;
-        const isOpenPlace = Boolean(pl.openOnHub || (pl.open && win?.target_studio_id));
-        const isStarting = Boolean(pl.starting) || openingPlaces.has(`${p.id}:${pl.placeId}`);
+        const key = `${p.id}:${pl.placeId}`;
+        const isStarting = Boolean(pl.starting) || openingPlaces.has(key);
         const plName = pl.name || `Place ${pl.placeId}`;
-        return h('li', { class: 'pj-place-row', 'data-place': String(pl.placeId) },
-          icon('studio'),
-          h('span', { class: 'pj-pl-nm' }, plName),
-          h('span', { class: 'pj-pl-r' },
-            isOpenPlace && win?.target_studio_id
-              ? [
-                win.target_studio_id === p.holder?.id
-                  ? h('span', { class: 'pj-pl-st' }, rojoMark(11), ' Syncing')
-                  : h('span', { class: 'pj-pl-st' }, !pl.openOnHub && win.machineLabel ? `Open · ${machineName(win.machineLabel)}` : 'Open'),
-                h('button', {
-                  class: 'btn small', type: 'button',
-                  onclick: () => ctx.jumpTo(`#/devices/window/${encodeURIComponent(win.target_studio_id)}`, to),
-                }, 'Window ›'),
-              ]
-              : isStarting
+        const open = picking === key && !isStarting;
+        // One Open (the user 2026-12-13: "remove open · <machine> and that window button and replace it with a open button that
+        // lets you pick which device"): it lists the machines in place under the row; a machine where the place is open
+        // says so in grey and goes to that window; one whose link is down is greyed out and can't be picked.
+        const list = open ? h('div', { class: 'pj-pl-pick', role: 'listbox', 'aria-label': `Open ${plName} on` },
+          placeMachines(map, pl).map((m) => h('button', {
+            class: `pj-pl-m${m.window ? ' is-open' : ''}`, type: 'button', role: 'option', disabled: !m.window && !m.up,
+            'data-machine': m.id,
+            onclick: () => {
+              picking = null;
+              if (m.window) ctx.jumpTo(`#/devices/window/${encodeURIComponent(m.window)}`, to);
+              else void openPlace(p, pl, m.id);
+            },
+          }, icon(/** @type {*} */ (m.icon)), h('span', { class: 'pj-pl-mn' }, m.label),
+          m.window ? h('span', { class: 'pj-pl-ms' }, 'Open') : !m.up ? h('span', { class: 'pj-pl-ms' }, 'Offline') : null))) : null;
+        return h('li', { class: `pj-place-row${open ? ' picking' : ''}`, 'data-place': String(pl.placeId) },
+          h('div', { class: 'pj-pl-line' },
+            icon('studio'),
+            h('span', { class: 'pj-pl-nm' }, plName),
+            h('span', { class: 'pj-pl-r' },
+              isStarting
                 ? h('button', { class: 'btn small', type: 'button', disabled: true }, 'Opening…')
                 : h('button', {
-                  class: 'btn small', type: 'button', disabled: !hub,
-                  onclick: () => void openPlace(p, pl),
-                }, 'Open in Studio')));
+                  class: `btn small${open ? ' on' : ''}`, type: 'button', disabled: !hub, 'aria-expanded': String(open),
+                  onclick: () => { picking = open ? null : key; onChange(); },
+                }, 'Open'))),
+          list);
       }))) : null;
 
     const logLines = (logs.get(p.id)?.lines ?? []).slice(-LOG_LINES).map(lib.logLine);
@@ -489,7 +519,8 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
       const list = hostList ?? ownList;
       const p = (list ?? []).find((x) => x.id === id);
       return [id, busy, ask, said, p?.state ?? null, picker?.holder?.target_studio_id ?? null, (picker?.windows ?? []).map((/** @type {*} */ w) => [w.target_studio_id, w.holds, w.allowed]),
-        logs.get(id)?.lines ?? null, infoCache.get(id)?.info ?? null, [...openingPlaces], ownList ? ownList.map((x) => [x.id, x.state, x.places?.length]) : null];
+        logs.get(id)?.lines ?? null, infoCache.get(id)?.info ?? null, [...openingPlaces], ownList ? ownList.map((x) => [x.id, x.state, x.places?.length]) : null,
+        picking, picking ? (map?.machines ?? []).map((/** @type {*} */ m) => [m.id, m.label, m.state, m.lastOpenAt, m.placesOpenedAt]) : null];
     },
     destroy() { offInfo(); },
   };

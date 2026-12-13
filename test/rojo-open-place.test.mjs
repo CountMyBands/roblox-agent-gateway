@@ -168,3 +168,30 @@ test('POST /api/rojo/projects/:id/open through the whole gateway: hub only, open
   assert.equal((await g.api('POST', `/rojo/projects/${id}/open`, { placeId: HARBOR })).status, 409, 'watching only');
   assert.equal(asked.length, 1);
 });
+
+test('openPlace on a picked machine (the place row\'s Open list): opens there, answers its window when open there, refuses a machine it does not know', async () => {
+  const calls = [];
+  const w = await createRojoWorld({ deps: { openPlace: async (/** @type {*} */ a) => { calls.push(a); return { ok: true, status: 'starting', message: 'Studio is starting' }; } } });
+  const { project } = w.feature.api.add({ projectPath: w.project('harbor', { name: 'Hollow Game', servePlaceIds: [HARBOR] }) });
+  w.studios.add('agent:mine', { name: 'Hollow Game', placeId: HARBOR });
+
+  const there = await w.feature.api.openPlace(project.id, { placeId: HARBOR, machine: 'agent' });
+  assert.deepEqual([there.outcome, there.machine, there.target_studio_id], ['already_open', 'agent', 'agent:mine'], 'open there: its window');
+  assert.equal(calls.length, 0);
+  w.studios.windows.delete('agent:mine');
+  const opened = await w.feature.api.openPlace(project.id, { placeId: HARBOR, machine: 'agent' });
+  assert.deepEqual([opened.outcome, opened.machine], ['starting', 'agent']);
+  assert.deepEqual(calls, [{ machine: 'agent', place_id: HARBOR, wait_seconds: 0 }]);
+  assert.equal((await w.feature.api.openPlace(project.id, { placeId: HARBOR, machine: '' })).machine, 'win', 'none picked: the hub');
+  assert.match((await w.feature.api.openPlace(project.id, { placeId: HARBOR, machine: 'nope' })).error, /No machine 'nope'/);
+  assert.equal(calls.length, 2);
+});
+
+test('the launcher\'s recentOpens: per machine its last open of any place and of each place, from places opened (not test copies)', async () => {
+  const s = await launchWorld();
+  assert.equal(s.launch.launcher.recentOpens().size, 0);
+  await s.launch.launcher.open({ machine: 'win', place_id: 7 }, { byUser: true });
+  const first = s.launch.launcher.recentOpens().get('win');
+  assert.ok(first && first.at > 0 && first.places.get(7) === first.at, 'the place and the machine');
+  assert.equal(s.launch.launcher.recentOpens().has('agent'), false, 'a machine never used has no entry');
+});

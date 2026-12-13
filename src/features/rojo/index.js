@@ -432,11 +432,12 @@ export function createFeature(ctx) {
   }
 
   /**
-   * Projects' Open in Studio: opens one of a project's places in Studio on the
-   * hub, through open_place's launcher (its launch gap, cooldown, sign-in
-   * check and never-open-twice), as the user: the window is their own Studio. A
-   * place already open on the hub is answered with that window instead.
-   * @param {string} id @param {{placeId?: *}} body
+   * Projects' Open: opens one of a project's places in Studio on the machine the
+   * user picked (the hub when none), through open_place's launcher (its launch
+   * gap, sign-in check and never-open-twice), as the user: the window is their
+   * own Studio, so agent-only rails (studio.launch.placesAgentsCantOpen) never
+   * hold it. A place already open there is answered with that window instead.
+   * @param {string} id @param {{placeId?: *, machine?: *}} body
    */
   async function openPlace(id, body = {}) {
     const project = byId(id);
@@ -449,16 +450,19 @@ export function createFeature(ctx) {
     const place = places.find((p) => p.placeId === placeId);
     if (!place) return { error: `Place ${placeId} is not one of ${pub.name}'s places.` };
     const hub = router.hub?.() ?? null;
-    if (!hub) return { error: 'The gateway has no hub machine to open it on.' };
-    const base = { placeId, name: place.name, machine: hub };
-    const there = place.windows.find((w) => w.machine === hub);
+    const asked = body.machine == null || body.machine === '' ? null : String(body.machine);
+    if (asked && !router.backends?.has?.(asked)) return { error: `No machine '${asked}'.` };
+    const machine = asked ?? hub;
+    if (!machine) return { error: 'The gateway has no hub machine to open it on.' };
+    const base = { placeId, name: place.name, machine };
+    const there = place.windows.find((w) => w.machine === machine);
     if (there) return { ok: true, outcome: 'already_open', alreadyOpen: true, ...base, target_studio_id: there.target_studio_id };
     if (!deps.openPlace) return { error: 'Opening places is not available here.' };
     // wait_seconds 0: answer once the launch is decided; the dashboard sees it connect in the project list.
-    const out = await deps.openPlace({ machine: hub, place_id: placeId, wait_seconds: 0 });
+    const out = await deps.openPlace({ machine, place_id: placeId, wait_seconds: 0 });
     if (out?.status === 'connected') return { ok: true, outcome: 'already_open', alreadyOpen: true, ...base, target_studio_id: out.target_studio_id };
     if (out?.status === 'starting') {
-      activity.event({ type: 'open-place', by: 'you', machine: hub, message: `opened ${place.name} (place ${placeId}) of ${pub.name} from Projects` });
+      activity.event({ type: 'open-place', by: 'you', machine, message: `opened ${place.name} (place ${placeId}) of ${pub.name} from the dashboard` });
       return { ok: true, outcome: 'starting', alreadyOpen: false, ...base, message: out.message ?? '' };
     }
     const outcome = out?.status === 'refused' ? 'refused' : out?.status === 'open_without_mcp' ? 'open_without_mcp' : 'failed';

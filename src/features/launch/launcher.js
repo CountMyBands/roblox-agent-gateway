@@ -952,6 +952,26 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     return [...watches.values()].some(({ record }) => record.machine === machine && Number(record.place?.place_id) === placeId);
   }
 
+  /**
+   * When each machine last opened a place, from the launches kept (STUDIO_LAUNCH_RECORD_TTL_MS), test copies left out:
+   * machine -> {at, places: placeId -> at} (ms). The dashboard's Open picker lists machines by it.
+   * @returns {Map<string, {at: number, places: Map<number, number>}>}
+   */
+  function recentOpens() {
+    /** @type {Map<string, {at: number, places: Map<number, number>}>} */
+    const out = new Map();
+    for (const r of records) {
+      const placeId = Number(r.place?.place_id);
+      if (!r.launched || r.testCopy || !Number.isSafeInteger(placeId) || placeId <= 0) continue;
+      const at = r.launchedAt || 0;
+      let m = out.get(r.machine);
+      if (!m) { m = { at: 0, places: new Map() }; out.set(r.machine, m); }
+      m.at = Math.max(m.at, at);
+      m.places.set(placeId, Math.max(m.places.get(placeId) ?? 0, at));
+    }
+    return out;
+  }
+
   /** For gateway_status. */
   function summary() {
     return {
@@ -964,7 +984,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   }
 
   return {
-    open, openStartPage, openedAs, stateOf, setUndoBaseline, markClosed, isClosed, isStarting, isOpening, resumeLeftover, summary, quietWindow,
+    open, openStartPage, openedAs, stateOf, setUndoBaseline, markClosed, isClosed, isStarting, isOpening, resumeLeftover, summary, quietWindow, recentOpens,
     /** @param {(machine: string) => Promise<void>} fn  runs under the machine lock right before each launch there */
     setBeforeLaunch(fn) { beforeLaunch = fn; },
     /** Before a restart: waiting calls answer 'starting' now; the record on disk lets the next process pick the window up. */

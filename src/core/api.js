@@ -409,6 +409,24 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
       if (!list) { list = []; copiesByMachine.set(c.machine, list); }
       list.push(c);
     }
+    const opens = features.launch?.launcher?.recentOpens?.() ?? new Map();
+    /** @param {string} id @param {{place?: {id?: *}|null, openedAt?: string|null, kind?: string}[]} windows */
+    const openedOn = (id, windows) => {
+      const m = opens.get(id);
+      /** @type {Record<string, number>} */
+      const places = {};
+      let at = m?.at ?? 0;
+      for (const [pid, t] of m?.places ?? []) places[String(pid)] = t;
+      for (const w of windows) {
+        const pid = Number(w.place?.id);
+        const t = w.openedAt ? Date.parse(w.openedAt) : NaN;
+        if (w.kind === 'reference' || !Number.isSafeInteger(pid) || pid <= 0 || !Number.isFinite(t)) continue;
+        places[String(pid)] = Math.max(places[String(pid)] ?? 0, t);
+        at = Math.max(at, t);
+      }
+      const iso = (/** @type {number} */ t) => new Date(t).toISOString();
+      return { lastOpenAt: at ? iso(at) : null, placesOpenedAt: Object.fromEntries(Object.entries(places).map(([k, t]) => [k, iso(t)])) };
+    };
     const machines = [...router.backends.values()].map((b) => {
       const mine = rowsByMachine.get(b.id) ?? [];
       /** @type {Map<string, {key: string|null, name: string|null, rojo: string[], studios: string[], testCopies: {target: string, purpose: string|null, state: string, file: string|null, placeId: string|null, project: string|null}[]}>} */
@@ -454,6 +472,9 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
           const list = kind === 'device' || desc?.connected ? devices?.routeList?.(b.id) ?? null : null;
           return { kind, ...(via ? { via } : {}), ...(port ? { port } : {}), ...(list ? { routes: list } : {}) };
         })(),
+        // When it last opened a place, and each place's last open there (a launch kept, or a window open now): the
+        // dashboard's Open picker lists machines by it (the user 2026-12-13: "sorted by recently opened").
+        ...openedOn(b.id, mine),
         downSince: b.state === 'connected' ? null : downAt.get(b.id) ?? null,
         // A few words on why the link is down ("Timed out"), or null (MACHINES_LINK_DOWN_WORDS).
         downReason: b.state === 'connected' ? null : b.downReason?.() ?? null,
@@ -700,8 +721,9 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
       res.status(out.error ? FAILED : OK).json(out);
     }));
     api.get('/rojo/projects/:id/windows', need('any'), rojoRoute((req) => R.windows(req.params.id)));
-    // Projects' Open in Studio: one of the project's places, opened on the hub through open_place's launcher, as the user.
-    api.post('/rojo/projects/:id/open', need('hub', 'open places in Studio'), full('open places in Studio'), rojoRoute((req) => R.openPlace(req.params.id, { placeId: req.body?.placeId })));
+    // Projects' Open: one of the project's places, opened on the machine the user picked (the hub when none) through
+    // open_place's launcher, as the user.
+    api.post('/rojo/projects/:id/open', need('hub', 'open places in Studio'), full('open places in Studio'), rojoRoute((req) => R.openPlace(req.params.id, { placeId: req.body?.placeId, machine: req.body?.machine })));
     api.post('/rojo/projects/:id/sync', need('hub', 'move Rojo syncs'), full('move Rojo syncs'), rojoRoute((req) => R.pick(req.params.id, { action: req.body?.action, target_studio_id: req.body?.target_studio_id })));
     // "Host a Rojo project here" (features/rojo/picker.js): read-only on the hub's own disk; another machine is
     // reached through its app, so that is behind full(). A clone is a real action wherever it runs.
