@@ -18,10 +18,10 @@
 // Observe mode (GATEWAY_MODE): no copy is made, closed or deleted, and the
 // sweeps do nothing (the launch feature's guard, observe.js).
 // v2: lib/test-copies.js; server.js:2830-2878 (wiring, saveLatest), 2896-2933 (sweep).
-import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileOffThread } from '../../core/offThreadExec.js';
 import { pickedText } from '../../core/playtestPick.js';
 import { inUseText, purposeFrom } from '../../core/testCopy.js';
 import { fill, errorText } from '../../core/text.js';
@@ -136,10 +136,10 @@ const PLAYTEST_NEUTRAL_TOOLS = new Set(['open_test_copy', 'sync_test_copy', 'clo
 /** Asset delivery answers where the file is: {location} (Open Cloud) or {locations: [{location}]} (cookie). @param {*} json */
 export const deliveryLocation = (json) => json?.location || json?.locations?.find((/** @type {*} */ e) => e?.location)?.location || null;
 
-/** The repo state a copy was made next to (read-only git). @param {string} folder */
+/** The repo state a copy was made next to (read-only git, started off the main thread: APP_EXEC_OFF_MAIN_THREAD). @param {string} folder */
 async function defaultGitState(folder) {
   const git = (/** @type {string[]} */ ...args) => new Promise((resolve, reject) => {
-    execFile('git', ['-C', folder, ...args], { windowsHide: true, timeout: TEST_COPIES_GIT_STATE_TIMEOUT_MS }, (error, stdout) => (error ? reject(error) : resolve(String(stdout).trim())));
+    execFileOffThread('git', ['-C', folder, ...args], { windowsHide: true, timeout: TEST_COPIES_GIT_STATE_TIMEOUT_MS }, (error, stdout) => (error ? reject(error) : resolve(String(stdout).trim())));
   });
   try {
     const [commit, branch, status] = /** @type {string[]} */ (await Promise.all([git('rev-parse', '--short', 'HEAD'), git('rev-parse', '--abbrev-ref', 'HEAD'), git('status', '--porcelain')]));

@@ -450,7 +450,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
    */
   function beginRunRecord(runMode) {
     runRecord = createRunRecord({ file: path.join(dataDir, APP_RUN_RECORD_FILE), pid: process.pid, version, memory: () => memoryNow(process, v8.getHeapStatistics) });
-    const line = lastRunLine(runRecord.previous());
+    const line = lastRunLine(runRecord.previous(), { bootedAt: new Date(Date.now() - os.uptime() * 1000) }); // not-a-rule: seconds to ms
     if (line) logError(line);
     runRecord.begin(runMode);
     intervals.push(timers.setInterval(() => runRecord?.alive(), APP_RUN_RECORD_ALIVE_MS));

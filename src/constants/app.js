@@ -254,6 +254,19 @@ export const APP_START_WINDOWS_VIA_WMI = true;
  */
 export const APP_START_READY_WAIT_MS = 90_000;
 
+/**
+ * The gateway's git reads (the repo state a test copy was made next to, a playtest run's code info) start their git
+ * process on a worker thread (src/core/offThreadExec.js), never on the main thread.
+ *
+ * Why: on Windows starting a process blocks the thread that starts it, and on the hub that took 0.5-2.6 s a time. A CPU
+ * profile of 2026-12-13 17:45-17:52Z: 45 process starts held the main thread 23 s (5.5% of the time), 40 of them git
+ * from these two reads, and each long one was a "main process was busy" line (17:46:23Z 3.1 s, 17:48:03Z 2.2 s): the
+ * window froze and every agent's call waited.
+ * Applies to: run_playtest, open_test_copy, the desktop app's main process
+ * Learned from: 2026-12-13 main-process stalls of 2-20 s on the hub
+ */
+export const APP_EXEC_OFF_MAIN_THREAD = true;
+
 /** How many of desktop.log's last lines npm run update and start-app.mjs print when the app they started did not come up (APP_START_READY_WAIT_MS). */
 export const APP_START_FAILED_LOG_LINES = 12;
 

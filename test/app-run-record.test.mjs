@@ -53,6 +53,9 @@ test('lastRunLine: killed from outside, out of memory, exited by itself', () => 
   const full = lastRunLine({ ...base, memory: { rssMb: 4800, heapUsedMb: Math.ceil(limit * APP_RUN_RECORD_HEAP_NEAR_LIMIT), heapLimitMb: limit } });
   assert.match(full, /nearly full, so it most likely ran out of memory/);
   assert.match(lastRunLine({ ...base }), /memory not read/);
+  const rebooted = lastRunLine({ ...base }, { bootedAt: new Date(Date.parse(base.aliveAt) + 37_000) });
+  assert.match(rebooted ?? '', /ended when Windows restarted/);
+  assert.doesNotMatch(lastRunLine({ ...base }, { bootedAt: new Date(Date.parse(base.aliveAt) - 37_000) }) ?? '', /Windows restarted/, 'booted before the run: not the cause');
   assert.match(lastRunLine({ ...base, exited: { at: '2026-12-12T17:00:00.000Z', code: 3 } }), /exited by itself with code 3 at 2026-12-12T17:00:00\.000Z/);
   assert.equal(lastRunLine(null), null);
 });

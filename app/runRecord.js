@@ -81,16 +81,20 @@ const memoryText = (m) => (m ? `${m.rssMb} MB in use, JS heap ${m.heapUsedMb} of
 
 /**
  * The line the next start logs about the run before (APP_RUN_RECORD), or null when that run was stopped as asked
- * (its own desktop.log line says who asked) or there is none.
- * @param {Run|null} prev
+ * (its own desktop.log line says who asked) or there is none. bootedAt: when Windows last started; a run whose last sign
+ * of life was before it ended with the restart.
+ * @param {Run|null} prev @param {{bootedAt?: Date}} [now]
  */
-export function lastRunLine(prev) {
+export function lastRunLine(prev, { bootedAt } = {}) {
   if (!prev || prev.stopped) return null;
   const which = `The app before this one (pid ${prev.pid}, ${prev.version}, started ${prev.startedAt})`;
   if (prev.exited) {
     return `${which} exited by itself with code ${prev.exited.code} at ${prev.exited.at}, without being asked to stop; desktop.log before then says what it was doing`;
   }
   const m = prev.memory;
+  if (bootedAt && Date.parse(prev.aliveAt) < bootedAt.getTime()) {
+    return `${which} ended when Windows restarted: its last sign of life was at ${prev.aliveAt} (${memoryText(m)}) and Windows started again at ${bootedAt.toISOString()}`;
+  }
   const full = m && m.heapLimitMb > 0 && m.heapUsedMb / m.heapLimitMb >= APP_RUN_RECORD_HEAP_NEAR_LIMIT;
   const cause = full
     ? 'its JS heap was nearly full, so it most likely ran out of memory'

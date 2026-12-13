@@ -12,7 +12,6 @@
 // reportMarkdown, codeInfo).
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   PLAYTESTS_SCRIPTED_ERROR_MAX_CHARS, PLAYTESTS_SCRIPTED_GIT_MAX_BUFFER_BYTES, PLAYTESTS_SCRIPTED_GIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_LAYOUT_HARNESS_FOLDER,
@@ -28,6 +27,7 @@ import {
   PLAYTESTS_SCRIPTED_INJECT_STAGING_SERVICE, PLAYTESTS_SCRIPTED_INJECT_STAGING_NAME, PLAYTESTS_SCRIPTED_INJECT_MODULE_TOO_BIG_TEXT,
 } from '../../constants/playtests.js';
 import { DEVICES_LINK_CHUNK_BYTES } from '../../constants/devices.js';
+import { execFileOffThread } from '../../core/offThreadExec.js';
 import { fill } from '../../core/text.js';
 
 /**
@@ -85,9 +85,9 @@ export const nodeFiles = {
   writeFile: (p, text) => { fs.writeFileSync(p, text, 'utf8'); },
 };
 
-/** @type {Git} */
+/** @type {Git} The git process starts off the main thread (APP_EXEC_OFF_MAIN_THREAD). */
 export const nodeGit = (cwd, args) => new Promise((resolve) => {
-  execFile('git', ['-C', cwd, ...args], { timeout: PLAYTESTS_SCRIPTED_GIT_TIMEOUT_MS, windowsHide: true, maxBuffer: PLAYTESTS_SCRIPTED_GIT_MAX_BUFFER_BYTES }, (error, stdout) => resolve(error ? null : String(stdout)));
+  execFileOffThread('git', ['-C', cwd, ...args], { timeout: PLAYTESTS_SCRIPTED_GIT_TIMEOUT_MS, windowsHide: true, maxBuffer: PLAYTESTS_SCRIPTED_GIT_MAX_BUFFER_BYTES }, (error, stdout) => resolve(error ? null : String(stdout)));
 });
 
 // ------------------------------------------------------------ the layout
