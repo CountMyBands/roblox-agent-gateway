@@ -12,81 +12,38 @@
 //     of waiting out the whole time limit.
 //   - binary: stdout as raw bytes (a capture file); otherwise text, capped.
 //   - detached: started in its own process group, not waited for: {pid}.
+// The work itself is src/core/childRun.js, run on the process worker thread
+// (src/core/offThreadExec.js, APP_EXEC_OFF_MAIN_THREAD) so a slow process
+// start never holds the app's main thread; a test's own spawn runs in-thread.
 // v2: lib/place-hosts.js:181-255 (execCapture, execBinary, execWithInput), 433-441 (detached spawn).
 import { spawn } from 'node:child_process';
+import { APP_EXEC_OFF_MAIN_THREAD } from '../../constants/app.js';
 import {
   STUDIO_HOST_INPUT_CHUNK_BYTES, STUDIO_HOST_OUTPUT_MAX_BYTES, STUDIO_HOST_RUN_TIMEOUT_MS, STUDIO_HOST_STDERR_KEEP_CHARS,
 } from '../../constants/launches.js';
 import { TEST_COPIES_DELIVER_STALL_MS } from '../../constants/testCopies.js';
+import { runChild } from '../../core/childRun.js';
+import { runOffThread } from '../../core/offThreadExec.js';
 
 /** @typedef {import('./common.js').Run} Run */
 
+/** @type {import('../../core/childRun.js').ChildLimits} */
+const LIMITS = {
+  timeoutMs: STUDIO_HOST_RUN_TIMEOUT_MS,
+  stallMs: TEST_COPIES_DELIVER_STALL_MS,
+  outputMaxBytes: STUDIO_HOST_OUTPUT_MAX_BYTES,
+  stderrKeepChars: STUDIO_HOST_STDERR_KEEP_CHARS,
+  inputChunkBytes: STUDIO_HOST_INPUT_CHUNK_BYTES,
+};
+
 /**
  * The real runner.
- * @param {{spawnImpl?: typeof spawn}} [o]  spawnImpl: for the runner's own tests only
+ * @param {{spawnImpl?: typeof spawn}} [o]  spawnImpl: for the runner's own tests only (runs in-thread)
  * @returns {Run}
  */
-export function createProcessRunner({ spawnImpl = spawn } = {}) {
-  return (command, args, { input, timeoutMs = STUDIO_HOST_RUN_TIMEOUT_MS, stallMs = TEST_COPIES_DELIVER_STALL_MS, binary = false, detached = false } = {}) => {
-    if (detached) {
-      return new Promise((resolve, reject) => {
-        // Its own process group, outside the gateway's job object: a gateway
-        // restart or update cannot take it down.
-        const child = spawnImpl(command, args, { detached: true, stdio: 'ignore', windowsHide: false });
-        child.once('error', reject);
-        child.once('spawn', () => { child.unref(); resolve({ code: null, stdout: '', stderr: '', pid: child.pid }); });
-      });
-    }
-    return new Promise((resolve, reject) => {
-      const child = spawnImpl(command, args, { windowsHide: true, stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
-      /** @type {Buffer[]} */
-      const chunks = [];
-      let size = 0;
-      let stderr = '';
-      /** @type {string|null} */
-      let problem = null;
-      let sent = 0;
-      let lastProgress = Date.now();
-      const total = input ? input.length : 0;
-      const progress = () => (input ? ` (${sent} of ${total} bytes sent)` : '');
-      /** @param {string} message */
-      const stop = (message) => { if (!problem) { problem = message; child.kill(); } };
-      const timer = setTimeout(() => stop(`timed out after ${Math.round(timeoutMs / 1000)}s${progress()}`), timeoutMs);
-      const watchdog = input ? setInterval(() => {
-        if (sent < total && Date.now() - lastProgress > stallMs) stop(`the transfer stalled: ${sent} of ${total} bytes sent, nothing more taken for ${Math.round(stallMs / 1000)}s`);
-      }, Math.min(1000, stallMs)) : null;
-      const done = () => { clearTimeout(timer); if (watchdog) clearInterval(watchdog); };
-
-      child.stdout?.on('data', (/** @type {Buffer} */ chunk) => {
-        if (!binary && size + chunk.length > STUDIO_HOST_OUTPUT_MAX_BYTES) { stop(`printed more than ${STUDIO_HOST_OUTPUT_MAX_BYTES} bytes`); return; }
-        chunks.push(chunk);
-        size += chunk.length;
-      });
-      child.stderr?.on('data', (/** @type {Buffer} */ chunk) => { stderr = (stderr + chunk).slice(-STUDIO_HOST_STDERR_KEEP_CHARS); });
-      child.once('error', (error) => { done(); reject(error); });
-      child.once('close', (code) => {
-        done();
-        const out = Buffer.concat(chunks);
-        resolve({ code, stdout: binary ? out : out.toString('utf8'), stderr, ...(problem ? { problem } : {}) });
-      });
-
-      if (input && child.stdin) {
-        const stdin = child.stdin;
-        stdin.on('error', () => {}); // the close handler reports why
-        const pump = () => {
-          while (sent < total) {
-            const chunk = input.subarray(sent, sent + STUDIO_HOST_INPUT_CHUNK_BYTES);
-            sent += chunk.length;
-            if (!stdin.write(chunk)) {
-              stdin.once('drain', () => { lastProgress = Date.now(); pump(); });
-              return;
-            }
-            lastProgress = Date.now();
-          }
-          stdin.end();
-        };
-        pump();
-      }
-    });
-  };
+export function createProcessRunner({ spawnImpl } = {}) {
+  const offThread = !spawnImpl && APP_EXEC_OFF_MAIN_THREAD;
+  return (command, args, options = {}) => (offThread
+    ? runOffThread(LIMITS, command, args, options)
+    : runChild(spawnImpl ?? spawn, LIMITS, command, args, options));
 }
