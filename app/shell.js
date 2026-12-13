@@ -52,7 +52,7 @@ import { normalPin } from '../src/tls/hubCert.js';
 import {
   APP_DESKTOP_LOG_FILE, APP_DESKTOP_LOG_KEEP, APP_DESKTOP_LOG_MAX_MB, APP_ERROR_ACTIVITY_CHARS, APP_ERRORS_QUEUED_MAX, APP_ERRORS_TO_ACTIVITY, APP_ERRORS_TO_ACTIVITY_PER_MINUTE, APP_FIRST_RUN_SEED_CONFIG, APP_GPU, APP_ID, APP_LAUNCH_AT_LOGIN_HIDDEN, APP_LAUNCH_AT_LOGIN_PACKAGED_ONLY,
   APP_PRODUCT_NAME, APP_QUIT_DRAIN_FIRST, APP_QUIT_FORCE_EXIT_MS, APP_REOPEN_WINDOW_FILE, APP_REOPEN_WINDOW_WITHIN_MS, APP_SINGLE_INSTANCE,
-  APP_START_MENU_DIR, APP_START_MENU_SHORTCUT, APP_STARTUP_GATEWAY_WAIT_MS, APP_STARTUP_ON_FAILURE, APP_TRAY_CLICK_OPENS_WINDOW, APP_UNCAUGHT_LOGGED, APP_UNCAUGHT_STACK_CHARS, APP_TRAY_ICON_PX, APP_TRAY_MENU, APP_TRAY_POLL_MS,
+  APP_START_MENU_DIR, APP_START_MENU_SHORTCUT, APP_STARTUP_GATEWAY_WAIT_MS, APP_STARTUP_LIMIT_TO_LISTENING, APP_STARTUP_ON_FAILURE, APP_TRAY_CLICK_OPENS_WINDOW, APP_UNCAUGHT_LOGGED, APP_UNCAUGHT_STACK_CHARS, APP_TRAY_ICON_PX, APP_TRAY_MENU, APP_TRAY_POLL_MS,
   APP_MAIN_STALL_ACTIVITY_LINES, APP_MAIN_STALL_CHECK_MS, APP_MAIN_STALL_LOG_MS, APP_RUN_RECORD, APP_RUN_RECORD_ALIVE_MS, APP_RUN_RECORD_FILE,
   APP_WINDOW_CLOSE_ACTION, APP_WINDOW_CONSOLE_ERROR_MAX_CHARS, APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE, APP_WINDOW_EXTERNAL_LINKS_IN_BROWSER, APP_WINDOW_HEIGHT, APP_WINDOW_LOCK_TO_DASHBOARD, APP_WINDOW_MIN_HEIGHT,
   APP_WINDOW_MIN_WIDTH, APP_WINDOW_RELOAD_AFTER_FAIL_MS, APP_WINDOW_WIDTH, MAC_SIGNING_MODE, UPDATES_HUB_SELF_UPDATE,
@@ -197,10 +197,10 @@ export function thisPc(platform = process.platform, host = os.hostname()) {
  *   renameMachines?({dataDir, machinesFile, secrets, log}): src/machines/rename.js renameMachinesAtStart (renamed machines' new ids, before the gateway),
  *   mac?: {signing: macSigning.js, access: macAccess.js} on a Mac
  * @param {{electron: *, deps: *, argv?: string[], platform?: string, assetsDir: string, version: string, env?: NodeJS.ProcessEnv,
- *   timers?: {setInterval: typeof setInterval, clearInterval: typeof clearInterval, setTimeout: typeof setTimeout},
+ *   timers?: {setInterval: typeof setInterval, clearInterval: typeof clearInterval, setTimeout: typeof setTimeout, clearTimeout?: typeof clearTimeout},
  *   proc?: {on: (event: string, listener: (e: *) => void) => *}|null}} o  proc: where uncaught errors are heard (APP_UNCAUGHT_LOGGED); main.js passes process, tests a fake or none
  */
-export function createShell({ electron, deps, argv = process.argv, platform = process.platform, assetsDir, version, env = process.env, timers = { setInterval, clearInterval, setTimeout }, proc = null }) {
+export function createShell({ electron, deps, argv = process.argv, platform = process.platform, assetsDir, version, env = process.env, timers = { setInterval, clearInterval, setTimeout, clearTimeout }, proc = null }) {
   const { app, BrowserWindow, Menu, Notification, Tray, nativeImage } = electron;
   // --hidden (start at login, npm run update) keeps the window closed, unless the app before had it open (APP_REOPEN_WINDOW_WITHIN_MS).
   let hiddenAtLaunch = argv.includes('--hidden');
@@ -636,6 +636,17 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     doorway = deps.doorwayControl({ dataDir, ports, log });
     doorwayActive = await doorway.ensure();
     releases = deps.createReleases({ dataDir, run: deps.run, hubVersion: version, enabled: registry.get('updates.enabled') === true, repo: String(registry.get('updates.repo') ?? ''), log: (/** @type {*} */ entry) => { if (gw) gw.activity.event(entry); else log(entry.message); } });
+    // APP_STARTUP_LIMIT_TO_LISTENING: the limit counts to the moment the gateway takes calls. After that the doorway
+    // hands it the calls it held, so quitting then would cut them; the rest of the start is awaited as it goes.
+    /** @type {() => void} */
+    let onListening = () => {};
+    const listening = new Promise((resolve) => { onListening = () => resolve(undefined); });
+    /** @type {*} */
+    let limitTimer = null;
+    const limit = new Promise((_resolve, reject) => {
+      limitTimer = timers.setTimeout(() => reject(new Error(`the gateway did not start within ${APP_STARTUP_GATEWAY_WAIT_MS} ms`)), APP_STARTUP_GATEWAY_WAIT_MS);
+      limitTimer?.unref?.();
+    });
     const started = deps.createGateway({
       machines: deps.loadMachines(machinesFile()),
       machinesFile: machinesFile(),
@@ -648,8 +659,16 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
         // Behind the doorway the relay listens one above its public port, which Studios are still given.
         ...(doorwayActive ? { features: { transfer: { relayListenPort: ports.relayUpstream } } } : {}),
       },
-    }, { desktop: desktopAlert, releases });
-    gw = await Promise.race([started, new Promise((_resolve, reject) => { timers.setTimeout(() => reject(new Error(`the gateway did not start within ${APP_STARTUP_GATEWAY_WAIT_MS} ms`)), APP_STARTUP_GATEWAY_WAIT_MS).unref?.(); })]);
+    }, { desktop: desktopAlert, releases, onListening });
+    try {
+      if (APP_STARTUP_LIMIT_TO_LISTENING) {
+        await Promise.race([started, listening, limit]);
+        timers.clearTimeout?.(limitTimer);
+        gw = await started;
+      } else {
+        gw = await Promise.race([started, limit]);
+      }
+    } finally { timers.clearTimeout?.(limitTimer); }
     flushAppErrors();
     // A new approval request is the one thing worth interrupting for: a notification (with sound unless
     // UPLOADS_NOTIFY_SOUND is off) and the taskbar button flashing, or the window brought forward (UPLOADS_NOTIFY_BRING_TO_FRONT).

@@ -50,6 +50,18 @@ export const APP_SINGLE_INSTANCE = true;
 export const APP_STARTUP_GATEWAY_WAIT_MS = 15_000;
 
 /**
+ * APP_STARTUP_GATEWAY_WAIT_MS counts only until the gateway takes calls; the rest of its start (the hub certificate, the
+ * device port) is awaited as it goes, and a step that fails still fails the start.
+ *
+ * Why: the doorway hands the new gateway the calls it held for an update as soon as it listens, so a limit that fired
+ * later quit the app under those calls. 2026-12-13 17:02Z: 22 held calls were delivered at 17:02:32-35Z, the limit fired
+ * at 17:02:41Z and the app quit with all of them running.
+ * Applies to: the desktop app's start (hub)
+ * Learned from: 2026-12-13 16:00Z deploy outage
+ */
+export const APP_STARTUP_LIMIT_TO_LISTENING = true;
+
+/**
  * When the app fails to start.
  *
  * Why: v2 writes the error to desktop.log and quits, with no dialog.
@@ -255,14 +267,17 @@ export const APP_START_WINDOWS_VIA_WMI = true;
 export const APP_START_READY_WAIT_MS = 90_000;
 
 /**
- * The gateway's git reads (the repo state a test copy was made next to, a playtest run's code info) start their git
- * process on a worker thread (src/core/offThreadExec.js), never on the main thread.
+ * The gateway's git reads (the repo state a test copy was made next to, a playtest run's code info) and every process
+ * the app's runner starts (src/machines/hosts/run.js: PowerShell, sh, gh and the rest) start on a worker thread
+ * (src/core/offThreadExec.js), never on the main thread. A test that passes its own spawn runs in-thread.
  *
  * Why: on Windows starting a process blocks the thread that starts it, and on the hub that took 0.5-2.6 s a time. A CPU
  * profile of 2026-12-13 17:45-17:52Z: 45 process starts held the main thread 23 s (5.5% of the time), 40 of them git
  * from these two reads, and each long one was a "main process was busy" line (17:46:23Z 3.1 s, 17:48:03Z 2.2 s): the
- * window froze and every agent's call waited.
- * Applies to: run_playtest, open_test_copy, the desktop app's main process
+ * window froze and every agent's call waited. The other 5 were the runner's PowerShell (up to 2.2 s each). Timed on a
+ * clean export (90 starts of git, cmd and node): the main loop's worst delay was 26-41 ms in-thread and 16 ms (the
+ * timer's own step) off it.
+ * Applies to: run_playtest, open_test_copy, every place host and app tool run, the desktop app's main process
  * Learned from: 2026-12-13 main-process stalls of 2-20 s on the hub
  */
 export const APP_EXEC_OFF_MAIN_THREAD = true;

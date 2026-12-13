@@ -15,7 +15,7 @@ import { createShell, thisPc, lifecycleFlag, refusedForProtocol, pairingHubUrl, 
 import { releaseRequestsFolder } from '../src/machines/releaseBuild.js';
 import { doorwayPorts } from '../app/doorwayControl.js';
 import { DATA_FOLDER_NAME, DATA_MACHINES_FILE } from '../src/constants/data.js';
-import { APP_ID, APP_MAIN_STALL_CHECK_MS, APP_MAIN_STALL_LOG_MS, APP_RUN_RECORD_ALIVE_MS, APP_RUN_RECORD_FILE } from '../src/constants/app.js';
+import { APP_ID, APP_STARTUP_GATEWAY_WAIT_MS, APP_MAIN_STALL_CHECK_MS, APP_MAIN_STALL_LOG_MS, APP_RUN_RECORD_ALIVE_MS, APP_RUN_RECORD_FILE } from '../src/constants/app.js';
 import { createStallWatch } from '../app/stallWatch.js';
 import { APP_DESKTOP_LOG_FILE, APP_DESKTOP_LOG_KEEP, APP_DESKTOP_LOG_MAX_MB, APP_ERRORS_TO_ACTIVITY_PER_MINUTE, APP_REOPEN_WINDOW_FILE, APP_REOPEN_WINDOW_WITHIN_MS, APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE } from '../src/constants/app.js';
 import { NETWORK_GATEWAY_DRAIN_MS } from '../src/constants/network.js';
@@ -427,6 +427,51 @@ test('APP_RUN_RECORD ready: a hub start that finished marks readyAt (npm run upd
   const rec = JSON.parse(fs.readFileSync(path.join(failed.dataDir, APP_RUN_RECORD_FILE), 'utf8'));
   assert.equal(rec.readyAt, undefined, 'a failed start is never marked ready');
   assert.match(logOf(failed), /Desktop startup failed: Error: the gateway did not start within 15000 ms/);
+});
+
+test('APP_STARTUP_LIMIT_TO_LISTENING: the start limit counts until the gateway takes calls; after that the start finishes as it goes, and before it the limit still fails the start', async () => {
+  /** A start whose limit timer the test fires, with a gateway that listens (or not) and finishes when told. */
+  const begin = ({ listens }) => {
+    const e = fakeElectron();
+    const gw = fakeGateway();
+    const { deps } = hubDeps({ gw, doorway: fakeDoorway() });
+    /** @type {() => void} */
+    let finish = () => {};
+    deps.createGateway = async (o, shell) => {
+      gw.server.port = o.port;
+      if (listens) shell.onListening?.(o.port);
+      await new Promise((resolve) => { finish = () => resolve(undefined); });
+      return gw;
+    };
+    /** @type {{fn: () => void, ms: number, cleared?: boolean}[]} */
+    const timeouts = [];
+    const timers = { ...fakeTimers(), setTimeout: (fn, ms) => { const t = { fn, ms, cleared: false, unref() {} }; timeouts.push(t); return t; }, clearTimeout: (t) => { if (t) t.cleared = true; } };
+    const shell = createShell({ electron: e.electron, deps, argv: asHub(['--hidden']), platform: 'win32', assetsDir: '/assets', version: '3.0.0-test', env: {}, timers });
+    assert.equal(shell.prepare(), true);
+    const starting = shell.start();
+    const record = () => JSON.parse(fs.readFileSync(path.join(e.dataDir, APP_RUN_RECORD_FILE), 'utf8'));
+    return { e, starting, timeouts, finish: () => finish(), record };
+  };
+  const limitOf = (/** @type {*[]} */ timeouts) => timeouts.find((t) => t.ms === APP_STARTUP_GATEWAY_WAIT_MS);
+
+  // Listening, then the limit falls due while the device port opens: the app stays and finishes its start.
+  const late = begin({ listens: true });
+  await tick(); await tick();
+  const timer = limitOf(late.timeouts);
+  assert.ok(timer, 'the start limit was set');
+  assert.equal(timer.cleared, true, 'cleared once the gateway took calls');
+  late.finish();
+  await late.starting;
+  assert.doesNotMatch(logOf(late.e), /Desktop startup failed/);
+  assert.equal(typeof late.record().readyAt, 'string', 'the start finished');
+
+  // Never listening: the limit fails the start as before.
+  const stuck = begin({ listens: false });
+  await tick(); await tick();
+  limitOf(stuck.timeouts).fn();
+  await stuck.starting;
+  assert.match(logOf(stuck.e), /Desktop startup failed: Error: the gateway did not start within 15000 ms/);
+  assert.equal(stuck.record().readyAt, undefined);
 });
 
 test("the window's console errors and a crashed renderer go to desktop.log, tokens cut out and capped a minute (APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE)", async () => {

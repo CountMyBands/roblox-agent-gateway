@@ -131,8 +131,9 @@ export function loadMachines(file) {
  *   port overrides the port rules (tests pass 0); mode overrides GATEWAY_MODE (tests pass 'full'); deps: see GatewayDeps
  *   machinesFile: where Add a machine writes new machines (the file `machines` came from); without it they last for this run
  *   devicePort: where machines paired by code connect (deviceLink.js resolveDevicePort(); tests 0); null (default) = no device port
- * @param {{desktop?: () => *, releases?: import('../../app/releases.js').Releases|null}} [shell]  what the app shell (app/shell.js) adds:
- *   desktop: its own alert for GET /api/status and /api/tray (the doorway down); releases: the hub's release relay for devices (/api/updates)
+ * @param {{desktop?: () => *, releases?: import('../../app/releases.js').Releases|null, onListening?: (port: number) => void}} [shell]  what the app shell (app/shell.js) adds:
+ *   desktop: its own alert for GET /api/status and /api/tray (the doorway down); releases: the hub's release relay for devices (/api/updates);
+ *   onListening: told once the gateway takes calls, before the rest of its start (APP_STARTUP_LIMIT_TO_LISTENING)
  */
 export async function createGateway({ machines, machinesFile = null, dataDir, port, devicePort = null, registry, mode, deps = {} }, shell = {}) {
   const rules = registry ?? createRegistry();
@@ -684,6 +685,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     throw e;
   }
   listening = server.port;
+  shell.onListening?.(server.port);
   // The device port, where machines paired by code connect (and pair): this PC, and the LAN when devices.allowLan.
   // The certificate first, so every welcome carries its pin.
   if (devicePort !== null) await hubCert.ensure();
