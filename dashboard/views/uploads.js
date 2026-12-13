@@ -8,7 +8,7 @@
 // screened-out image leaves the grid, so a request half decided shows only
 // what still waits ("partial").
 import { h, render, icon, ago, poll, svg, copyText, humanError, notifyShell, machineName, metaRows, segmented, problemIcon, agoText, closeButton, localDateTime } from '../ui.js';
-import { get, post, blobUrl, isHub } from '../api.js';
+import { get, getShared, peekShared, post, blobUrl, isHub } from '../api.js';
 
 const POLL_MS = 3000;
 const FILE_PREFIX = '/api'; // batch[].url is '/api/uploads/...'; blobUrl() adds /api itself
@@ -298,41 +298,114 @@ export async function mount(ctx) {
   };
   /** @type {Map<string, Promise<string>>} */
   const blobs = new Map();
+  /** Synchronously readable resolved blob URLs so redraws set img.src immediately without blinking. @type {Map<string, string>} */
+  const blobUrls = new Map();
   /** @type {Map<string, string>} machine id → its label, for the detail panel */
   const machineLabels = new Map();
   let lastJson = '';
   let alive = true;
+  /** Memoized historyItems() per S.list reference. */
+  let memoHistListRef = null;
+  /** @type {ReturnType<typeof historyItems>} */
+  let memoHistAll = [];
+  /** Persistent history split references for instant tile selection without rebuilding the grid. */
+  /** @type {HTMLElement|null} */ let histSplitEl = null;
+  /** @type {HTMLElement|null} */ let histInspSlotEl = null;
+  /** @type {string|null} */ let lastHistSelKey = null;
+  /** O(1) lookup of History tile buttons by key so selection skips querySelector. @type {Map<string, HTMLElement>} */
+  const histTileByKey = new Map();
+  /** Lazy thumbnail loader so off-screen History tiles defer blobUrl() fetches until near the viewport. */
+  /** @type {WeakMap<HTMLImageElement, {path: string, kind: string, cls: string}>} */
+  const lazyImgMeta = new WeakMap();
+  const imgObserver = typeof IntersectionObserver !== 'undefined'
+    ? new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const img = /** @type {HTMLImageElement} */ (entry.target);
+        imgObserver.unobserve(img);
+        const meta = lazyImgMeta.get(img);
+        if (meta) { lazyImgMeta.delete(img); loadThumbInto(img, meta.path, meta.kind, meta.cls); }
+      }
+    }, { rootMargin: '200px' })
+    : null;
 
   ctx.setTitle('Uploads');
   const stagedOf = (id) => { const k = String(id); if (!S.staged.has(k)) S.staged.set(k, new Map()); return /** @type {Map<number, any>} */ (S.staged.get(k)); };
   const pending = () => (S.list?.pending ?? []);
   const current = () => pending().find((r) => String(r.id) === String(S.sel?.id)) ?? null;
 
+  function loadThumbInto(img, path, kind, cls) {
+    const ready = blobUrls.get(path);
+    if (ready) { img.src = ready; return; }
+    let p = blobs.get(path);
+    if (!p) {
+      p = blobUrl(path).then((u) => { blobUrls.set(path, u); return u; });
+      p.catch(() => { if (blobs.get(path) === p) blobs.delete(path); });
+      blobs.set(path, p);
+    }
+    p.then((u) => { if (alive) img.src = u; }, () => { if (alive && img.isConnected) img.replaceWith(glyph(kind, cls)); });
+  }
+
   /** An <img> whose src arrives through blobUrl (the file needs the auth header). @param {string|null} url @param {string} kind @param {string} [cls] */
   function thumb(url, kind, cls = 'up-art') {
     if (!url || kind !== 'image') return glyph(kind, cls);
-    const img = /** @type {HTMLImageElement} */ (h('img', { class: cls, alt: '', draggable: 'false' }));
     const path = url.startsWith(FILE_PREFIX) ? url.slice(FILE_PREFIX.length) : url;
-    if (!blobs.has(path)) blobs.set(path, blobUrl(path));
-    blobs.get(path)?.then((u) => { img.src = u; }, () => { img.replaceWith(glyph(kind, cls)); });
+    const ready = blobUrls.get(path);
+    const lazy = cls === 'up-art' || cls === 'up-q-img';
+    const img = /** @type {HTMLImageElement} */ (h('img', {
+      class: cls, alt: '', draggable: 'false', decoding: 'async',
+      src: ready || null,
+    }));
+    if (ready) return img;
+    if (lazy && imgObserver) {
+      lazyImgMeta.set(img, { path, kind, cls });
+      imgObserver.observe(img);
+    } else {
+      loadThumbInto(img, path, kind, cls);
+    }
     return img;
   }
 
   // ------------------------------------------------------------ data
 
+  /** Lightweight structural signature for /api/uploads so 3s polls avoid JSON.stringify on 100KB+ history arrays. */
+  function uploadsSig(list) {
+    if (!list) return '';
+    const p = list.pending ?? [];
+    const hList = list.history ?? [];
+    let s = `${list.needsYou ?? 0}|${list.locked ? 1 : 0}|${list.you?.canApprove ?? ''}|${p.length}|${hList.length}`;
+    for (let i = 0; i < p.length; i++) {
+      const r = p[i];
+      s += `|${r.id}:${r.state}:${r.review?.state ?? ''}:${r.review?.verdict ?? ''}:${r.blocked ? 1 : 0}:${Object.keys(r.partial?.byIndex ?? {}).length}:${r.signer?.label ?? ''}`;
+    }
+    if (hList.length) {
+      const first = hList[0]; const last = hList[hList.length - 1];
+      s += `|h:${first?.id}:${first?.state}:${first?.decidedAt ?? ''}:${first?.ownerReviewable ? 1 : 0}:${last?.id}:${last?.state}`;
+    }
+    return s;
+  }
+
+  function applyList(list, { fromCache = false } = {}) {
+    S.error = '';
+    if (list?.you && list.you.canApprove === false) S.viewOnly = true;
+    if (list?.you?.canApprove === true && !isHub()) S.viewOnly = false;
+    const sig = uploadsSig(list);
+    if (sig === lastJson && fromCache === false && S.tabPicked) return false;
+    lastJson = sig;
+    S.list = list;
+    if (!S.tabPicked) {
+      S.tab = pending().length ? 'waiting' : 'history';
+      if (!fromCache) S.tabPicked = true;
+    }
+    // Staged choices for requests that are gone, or images no longer on them, are dropped.
+    for (const k of [...S.staged.keys()]) if (!pending().some((r) => String(r.id) === k)) S.staged.delete(k);
+    return true;
+  }
+
   async function load() {
     try {
-      const list = await get('/uploads');
-      S.error = '';
-      if (list?.you && list.you.canApprove === false) S.viewOnly = true;
-      if (list?.you?.canApprove === true && !isHub()) S.viewOnly = false;
-      const json = JSON.stringify(list);
-      if (json === lastJson) return;
-      lastJson = json;
-      S.list = list;
-      if (!S.tabPicked) { S.tabPicked = true; if (!pending().length) S.tab = 'history'; }
-      // Staged choices for requests that are gone, or images no longer on them, are dropped.
-      for (const k of [...S.staged.keys()]) if (!pending().some((r) => String(r.id) === k)) S.staged.delete(k);
+      const list = await getShared('/uploads');
+      if (!applyList(list)) return;
     } catch (e) {
       S.error = e?.status === 401 ? 'This page has no valid token. Open it from the app or a paired device.' : 'Could not read the upload queue.';
       lastJson = '';
@@ -342,7 +415,7 @@ export async function mount(ctx) {
 
   async function whereLabel() {
     try {
-      const st = await get('/status');
+      const st = await getShared('/status');
       const hub = (st?.machines ?? []).find((m) => m.name === st.hub);
       S.where = machineName(hub?.label, st?.hub || '');
       for (const m of st?.machines ?? []) machineLabels.set(m.name, machineName(m.label, m.name));
@@ -781,7 +854,7 @@ export async function mount(ctx) {
 
   /** The keys on the panel's controls: ←/→, A, D, F, Space, Esc (and ←/→/Space/Esc on History). @param {KeyboardEvent} e */
   function onKey(e) {
-    if (!alive || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+    if (!alive || !root.isConnected || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
     const target = /** @type {*} */ (e.target);
     if (target?.closest?.('input, textarea, select, [contenteditable="true"]') || document.querySelector('.up-lightbox')) return;
     if (S.tab === 'history') {
@@ -793,12 +866,12 @@ export async function mount(ctx) {
         e.preventDefault();
         const by = e.key === 'ArrowRight' ? 1 : -1;
         S.histSel = shown[at < 0 ? (by > 0 ? 0 : shown.length - 1) : (at + by + shown.length) % shown.length].key;
-        drawBody();
+        updateHistorySelection(shown, { scroll: true });
         return;
       }
       if (!sel) return;
       if (e.key === ' ') { e.preventDefault(); lightbox(sel); }
-      else if (e.key === 'Escape') { e.preventDefault(); S.histSel = null; drawBody(); }
+      else if (e.key === 'Escape') { e.preventDefault(); S.histSel = null; updateHistorySelection(shown); }
       return;
     }
     if (S.tab !== 'waiting') return;
@@ -843,34 +916,67 @@ export async function mount(ctx) {
     root.querySelector(`.up-tile[data-i="${i}"]`)?.scrollIntoView({ block: 'nearest' });
   }
 
+  function allHistoryItems() {
+    if (S.list === memoHistListRef) return memoHistAll;
+    memoHistListRef = S.list;
+    memoHistAll = historyItems(S.list?.history ?? [], pending());
+    return memoHistAll;
+  }
+
   function historyFiltered() {
-    const all = historyItems(S.list?.history ?? [], pending());
+    const all = allHistoryItems();
     const q = S.search.trim().toLowerCase();
     return all.filter((x) => (S.histFilter === 'all' || (S.histFilter === 'uploaded' ? x.decision === 'Uploaded' : x.decision === 'Declined'))
       && (!q || `${x.name} ${x.game} ${x.assetId ?? ''} ${x.asked}`.toLowerCase().includes(q)));
   }
 
+  /** Updates only previous/current tile .sel and the History inspector in O(1) — zero grid rebuilds or querySelector scans. */
+  function updateHistorySelection(shown = historyFiltered(), { scroll = false } = {}) {
+    if (!histSplitEl?.isConnected || !histInspSlotEl?.isConnected) { drawBody(); return; }
+    const sel = shown.find((x) => x.key === S.histSel) ?? null;
+    histSplitEl.classList.toggle('has-insp', Boolean(sel));
+    if (lastHistSelKey && lastHistSelKey !== sel?.key) {
+      const prevEl = histTileByKey.get(lastHistSelKey);
+      if (prevEl) { prevEl.classList.remove('sel'); prevEl.setAttribute('aria-pressed', 'false'); }
+    }
+    lastHistSelKey = sel?.key ?? null;
+    if (sel) {
+      const curEl = histTileByKey.get(sel.key);
+      if (curEl) {
+        curEl.classList.add('sel');
+        curEl.setAttribute('aria-pressed', 'true');
+        if (scroll) curEl.scrollIntoView?.({ block: 'nearest' });
+      }
+    }
+    render(histInspSlotEl, sel ? histInspector(shown, sel) : null);
+  }
+
   /** History: everything decided, as tiles; opening one uses the exact same 384px right side panel as Waiting. */
   function historyView() {
-    const all = historyItems(S.list?.history ?? [], pending());
+    const all = allHistoryItems();
     const shown = historyFiltered();
     const sel = shown.find((x) => x.key === S.histSel) ?? null;
-    return h('div', { class: 'up up-hist' },
-      h('section', { class: 'up-ws' },
-        h('div', { class: `up-split${sel ? ' has-insp' : ''}` },
-          h('div', { class: 'up-grid-pane' },
-            h('div', { class: 'up-grid-wrap' },
-              shown.length ? h('div', { class: 'up-grid big' }, shown.map((x) => {
-                // Every tile names its outcome (the user); grey unless it did not go up for a reason (muted red).
-                const tag = h('span', { class: `up-vtag ${x.bad ? 'bad' : 'quiet'}` }, x.decision);
-                return h('button', {
-                  class: `up-tile${sel?.key === x.key ? ' sel' : ''}`, 'aria-pressed': String(sel?.key === x.key), onclick: () => { S.histSel = x.key; drawBody(); },
-                },
-                h('span', { class: 'up-tile-box has-tag' }, thumb(x.url, x.kind), tag),
-                h('span', { class: 'up-tile-name' }, stripExt(x.name)),
-                h('span', { class: 'up-tile-sub' }, [x.how, x.at ? ago(x.at) : ''].filter(Boolean).join(' · ')));
-              })) : h('div', { class: 'empty' }, all.length ? 'Nothing matches.' : 'Nothing yet. Agents’ uploads wait here for you to approve.'))),
-          sel ? histInspector(shown, sel) : null)));
+    lastHistSelKey = sel?.key ?? null;
+    histTileByKey.clear();
+    histInspSlotEl = h('div', { style: { display: 'contents' } }, sel ? histInspector(shown, sel) : null);
+    histSplitEl = h('div', { class: `up-split${sel ? ' has-insp' : ''}` },
+      h('div', { class: 'up-grid-pane' },
+        h('div', { class: 'up-grid-wrap' },
+          shown.length ? h('div', { class: 'up-grid big' }, shown.map((x) => {
+            // Every tile names its outcome (the user); grey unless it did not go up for a reason (muted red).
+            const tag = h('span', { class: `up-vtag ${x.bad ? 'bad' : 'quiet'}` }, x.decision);
+            const tileBtn = h('button', {
+              class: `up-tile${sel?.key === x.key ? ' sel' : ''}`, 'data-hkey': x.key, 'aria-pressed': String(sel?.key === x.key),
+              onclick: () => { S.histSel = x.key; updateHistorySelection(); },
+            },
+            h('span', { class: 'up-tile-box has-tag' }, thumb(x.url, x.kind), tag),
+            h('span', { class: 'up-tile-name' }, stripExt(x.name)),
+            h('span', { class: 'up-tile-sub' }, [x.how, x.at ? ago(x.at) : ''].filter(Boolean).join(' · ')));
+            histTileByKey.set(x.key, tileBtn);
+            return tileBtn;
+          })) : h('div', { class: 'empty' }, all.length ? 'Nothing matches.' : 'Nothing yet. Agents’ uploads wait here for you to approve.'))),
+      histInspSlotEl);
+    return h('div', { class: 'up up-hist' }, h('section', { class: 'up-ws' }, histSplitEl));
   }
 
   /** Same 384px right side panel as Waiting: stepper, Space lightbox, outcome card, details, Copy Asset ID / Review it myself. */
@@ -879,9 +985,9 @@ export async function mount(ctx) {
     const step = (by) => {
       if (!list.length) return;
       S.histSel = list[(Math.max(pos, 0) + by + list.length) % list.length].key;
-      drawBody();
+      updateHistorySelection(list, { scroll: true });
     };
-    const close = () => { S.histSel = null; drawBody(); };
+    const close = () => { S.histSel = null; updateHistorySelection(list); };
     return h('aside', { class: 'up-insp', role: 'region', 'aria-label': 'Selected item' },
       h('div', { class: 'up-insp-bar' },
         h('div', { class: 'up-stepper' },
@@ -939,9 +1045,10 @@ export async function mount(ctx) {
 
   // ------------------------------------------------------------ start
 
-  await whereLabel();
-  await load();
-  const stop = poll(load, POLL_MS);
+  const cachedUploads = peekShared('/uploads');
+  if (cachedUploads) { applyList(cachedUploads, { fromCache: true }); draw(); }
+  await Promise.all([whereLabel(), cachedUploads ? Promise.resolve() : load()]);
+  const stop = poll(load, POLL_MS, { active: () => root.isConnected });
   document.addEventListener('keydown', onKey);
   // A link to another tab while Uploads is open (#/uploads/history → All).
   const onSubroute = (/** @type {*} */ e) => {
@@ -953,6 +1060,7 @@ export async function mount(ctx) {
   return () => {
     alive = false;
     stop();
+    imgObserver?.disconnect();
     document.removeEventListener('keydown', onKey);
     window.removeEventListener('rag:subroute', onSubroute);
     for (const p of blobs.values()) p.then((u) => URL.revokeObjectURL(u), () => {});

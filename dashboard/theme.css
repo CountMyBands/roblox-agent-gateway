@@ -69,7 +69,7 @@ button, input, select { font: inherit; color: inherit; }
 .ink { color: var(--ink); }
 
 /* Sidebar */
-.side { width: 216px; flex: none; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 14px 10px; }
+.side { width: 216px; flex: none; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 14px 10px; contain: layout style; }
 /* The brand block, top left (the user, 2026-12-05): the app's logo, "RAG" in bold, the full name under it in grey. */
 .brand { display: flex; align-items: center; gap: 10px; padding: 2px 6px 16px; white-space: nowrap; }
 .brand img { width: 34px; height: 34px; flex: none; }
@@ -107,6 +107,7 @@ button, input, select { font: inherit; color: inherit; }
 .topbar-r { margin-left: auto; display: flex; align-items: center; gap: 10px; min-width: 0; }
 .topbar .right { display: flex; gap: 8px; align-items: center; }
 .view { flex: 1; min-height: 0; overflow: auto; position: relative; }
+.tab-pane, .tab-actions { display: contents; }
 
 /* Return chip for cross-tab jumps */
 .return-chip {

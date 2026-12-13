@@ -8,13 +8,14 @@
 
 /* ---------- canvas */
 .dv-canvas {
-  position: absolute; inset: 0; overflow: hidden; cursor: grab; touch-action: none;
+  position: absolute; inset: 0; overflow: hidden; cursor: grab; touch-action: none; contain: strict;
   background-color: var(--page);
   background-image: radial-gradient(var(--dots) 1.15px, transparent 1.15px);
   background-size: 20px 20px; background-position: 10px 6px;
 }
 .dv-canvas.dragging { cursor: grabbing; }
 .dv-canvas.dragging * { cursor: grabbing !important; }
+.dv-canvas.dragging .dv-scene { will-change: transform; }
 .dv-scene { position: absolute; left: 0; top: 0; transform-origin: 0 0; display: flex; flex-direction: column; align-items: center; width: max-content; padding: 8px 8px 40px; }
 
 /* gateway card */

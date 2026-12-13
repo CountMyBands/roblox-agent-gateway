@@ -208,9 +208,9 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
       }
     }
     const active = A.active();
-    const described = active ? await A.describe(active) : null;
-    const cookie = described?.cookie?.set
-      ? { set: true, setAt: described.cookie.setAt ?? null, valid: described.cookieValid ?? null, checkedAt: described.cookieCheckedAt ?? null, who: described.identity ? (described.identity.displayName || described.identity.name || `User ${described.identity.id}`) : null }
+    const cookieSecret = active ? describeSecret(await secrets.meta(secretName.cookie(active.id)), now()) : null;
+    const cookie = cookieSecret?.set
+      ? { set: true, setAt: cookieSecret.setAt ?? null, valid: active.cookieValid ?? null, checkedAt: active.cookieCheckedAt || null, who: active.identity ? (active.identity.displayName || active.identity.name || `User ${active.identity.id}`) : null }
       : { set: false };
     // What a key can be used for, with the words Uploads uses (ACCOUNTS_KEY_USE_LABELS), for the Add and Replace pills.
     const uses = SLOT_USES.map((id) => ({ id, label: useLabel(id) }));

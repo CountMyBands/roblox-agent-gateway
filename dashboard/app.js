@@ -40,6 +40,22 @@ const OVERLAYS = {
 
 const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
 let cleanupView = null; let cleanupOverlay = null; let currentTab = null; let currentSig = '';
+let currentOverlay = null; let currentOverlaySig = ''; let overlayMounted = false;
+let overlaySeq = 0;
+/** Loaded view/overlay modules keyed by `${key}@${attempts}` so revisits skip import() + Loading flash while Retry still refetches fresh. @type {Map<string, *>} */
+const moduleCache = new Map();
+/** Keep-alive detached tab panes so tab switches swap live DOM in <0.2ms with zero rebuilds or fetches. @type {Map<string, {pane: HTMLElement, actions: HTMLElement, cleanup: (() => void)|null, attempt: number, scrollTop: number, sig: string}>} */
+const tabPanes = new Map();
+
+function evictTab(tabId) {
+  const entry = tabPanes.get(tabId);
+  if (!entry) return;
+  tabPanes.delete(tabId);
+  try { entry.cleanup?.(); } catch (e) { console.error('[dashboard] a page failed to clean up', e); }
+}
+function evictAllTabs() {
+  for (const id of [...tabPanes.keys()]) evictTab(id);
+}
 let uploadsWaiting = 0;
 let keysAlerts = 0; let keysCritical = false;
 let devicesBroken = 0;
@@ -91,13 +107,17 @@ function clearReturn() {
   drawReturn();
 }
 
+let lastReturnSig = null;
 function drawReturn() {
   const slot = $('return-slot');
   if (!slot) return;
+  const sig = returnTrail ? `${returnTrail.label}|${returnTrail.hash}` : '';
+  if (sig === lastReturnSig) return;
+  lastReturnSig = sig;
   if (!returnTrail) { render(slot); return; }
   const { label, hash } = returnTrail;
   render(slot, h('button', {
-    class: 'return-chip', type: 'button', 
+    class: 'return-chip', type: 'button',
     onclick: () => { returnTrail = null; location.hash = hash; },
   }, `← ${label}`));
 }
@@ -105,20 +125,41 @@ function drawReturn() {
 const SEEN_HOLDS_KEY = 'rag.seenHeldKeys';
 const holdToken = (k) => `${k.id}:${k.held?.at ?? 'held'}`;
 const isModeratedHold = (k) => Boolean(k && (k.status === 'moderated' || k.held) && k.held?.source !== 'manual' && k.status !== 'held');
+let seenHoldsRaw = undefined;
+/** @type {Set<string>} */
+let seenHoldsCache = new Set();
 function readSeenHolds() {
-  try { return new Set(JSON.parse(localStorage.getItem(SEEN_HOLDS_KEY) || '[]')); } catch { return new Set(); }
+  try {
+    const raw = localStorage.getItem(SEEN_HOLDS_KEY) || '[]';
+    if (raw === seenHoldsRaw) return seenHoldsCache;
+    seenHoldsRaw = raw;
+    seenHoldsCache = new Set(JSON.parse(raw));
+    return seenHoldsCache;
+  } catch { return new Set(); }
 }
 function markHoldsSeen(keys) {
   const held = (keys ?? []).filter(isModeratedHold);
   if (!held.length) return false;
-  const seen = readSeenHolds();
-  let changed = false;
+  const current = readSeenHolds();
+  /** @type {Set<string>|null} */
+  let next = null;
   for (const k of held) {
     const tok = holdToken(k);
-    if (!seen.has(tok)) { seen.add(tok); changed = true; }
+    if (!current.has(tok)) {
+      if (!next) next = new Set(current);
+      next.add(tok);
+    }
   }
-  if (changed) { try { localStorage.setItem(SEEN_HOLDS_KEY, JSON.stringify([...seen])); } catch { /* ignore */ } }
-  return changed;
+  if (next) {
+    try {
+      const raw = JSON.stringify([...next]);
+      localStorage.setItem(SEEN_HOLDS_KEY, raw);
+      seenHoldsRaw = raw;
+      seenHoldsCache = next;
+      return true;
+    } catch { return false; }
+  }
+  return false;
 }
 
 /**
@@ -133,7 +174,10 @@ function needsYouItems() {
   // A problem's own icon and level (ui.js PROBLEMS), the same as on Devices and Projects: red when it stops working.
   const of = (/** @type {string} */ key) => { const p = problemOf(key); return { sev: /** @type {'crit'|'warn'} */ (p.level === 'critical' ? 'crit' : 'warn'), icon: p.icon }; };
   const machines = shellData.map?.machines ?? [];
+  /** @type {Map<string, *>} */
+  const machineById = new Map();
   for (const m of machines) {
+    machineById.set(m.id, m);
     if (m.enabled === false) continue;
     const name = machineName(m.label, m.id);
     const at = `#/devices/machine/${encodeURIComponent(m.id)}`;
@@ -151,7 +195,7 @@ function needsYouItems() {
   // 2 errors"): someone counting icons sees the same number. The same order as Devices' windowStatus: a window of
   // yours not answering, its health, an old plugin. A test copy not answering is grey (the gateway closes it): not here.
   for (const s of shellData.map?.studios ?? []) {
-    const m = machines.find((x) => x.id === s.machine);
+    const m = machineById.get(s.machine);
     if (!m || m.enabled === false || m.state !== 'connected') continue;
     const reason = windowProblemKey(s);
     if (!reason || problemOf(reason).level === 'fixing') continue;
@@ -161,7 +205,7 @@ function needsYouItems() {
   // A restart of yours that didn't reopen: its red row on the map.
   for (const rs of shellData.map?.restarting ?? []) {
     if (!rs?.error) continue;
-    items.push({ ...of('didntReopen'), label: `${rs.name || rs.id}: ${problemTodo('didntReopen', IN)}`, sub: machineName(machines.find((x) => x.id === rs.machine)?.label, rs.machine), hash: `#/devices/machine/${encodeURIComponent(rs.machine)}` });
+    items.push({ ...of('didntReopen'), label: `${rs.name || rs.id}: ${problemTodo('didntReopen', IN)}`, sub: machineName(machineById.get(rs.machine)?.label, rs.machine), hash: `#/devices/machine/${encodeURIComponent(rs.machine)}` });
   }
   for (const r of shellData.map?.rojo ?? []) {
     if (r.missing && r.state !== 'running' && r.state !== 'starting') {
@@ -235,10 +279,10 @@ function openTriage() {
 }
 document.addEventListener('mousedown', (e) => { if (triageMenu && !$('triage-slot')?.contains(/** @type {Node} */ (e.target))) closeTriage(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && triageMenu) { closeTriage(); triageBtn?.focus(); } });
-function drawTriage() {
+function drawTriage(precomputed = null) {
   const slot = $('triage-slot');
   if (!slot) return;
-  const items = needsYouItems();
+  const items = precomputed ?? needsYouItems();
   if (!items.length) { closeTriage(); triageSig = ''; triageBtn = null; render(slot); return; }
   if (!triageBtn || !triageBtn.isConnected || triageBtn.parentElement !== slot) {
     triageBtn = /** @type {HTMLButtonElement} */ (h('button', {
@@ -329,45 +373,64 @@ function drawJump() {
   const host = $('jump');
   if (!host) return;
   if (!jumpOpen) { render(host); return; }
-  const groups = buildJumpRows(jumpQuery);
-  const flat = groups.flatMap((g) => g.rows);
-  if (jumpIdx >= flat.length) jumpIdx = Math.max(0, flat.length - 1);
   const go = (row) => {
     const curLabel = TABS.find((t) => t.id === currentTab)?.label ?? 'Devices';
     closeJump();
     jumpTo(row.hash, { fromLabel: curLabel, fromHash: location.hash });
+  };
+  /** @type {*[]} */
+  let flatRows = [];
+  /** @type {HTMLButtonElement[]} */
+  let rowEls = [];
+  const setJumpIdx = (nextIdx, { scroll = false } = {}) => {
+    const clamped = flatRows.length ? Math.max(0, Math.min(flatRows.length - 1, nextIdx)) : 0;
+    if (clamped === jumpIdx && rowEls[clamped]?.classList.contains('on')) return;
+    rowEls[jumpIdx]?.classList.remove('on');
+    jumpIdx = clamped;
+    const cur = rowEls[jumpIdx];
+    if (cur) {
+      cur.classList.add('on');
+      if (scroll) cur.scrollIntoView?.({ block: 'nearest' });
+    }
   };
   const inputEl = h('input', {
     type: 'text', value: jumpQuery, placeholder: 'Jump to machine, window, copy, project, key, or setting…',
     'aria-label': 'Jump to anything',
     oninput: (e) => { jumpQuery = e.target.value; jumpIdx = 0; drawJumpList(); },
     onkeydown: (e) => {
-      const f = buildJumpRows(jumpQuery).flatMap((g) => g.rows);
-      if (e.key === 'ArrowDown') { e.preventDefault(); jumpIdx = Math.min(f.length - 1, jumpIdx + 1); drawJumpList(); }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); jumpIdx = Math.max(0, jumpIdx - 1); drawJumpList(); }
-      else if (e.key === 'Enter' && f[jumpIdx]) { e.preventDefault(); go(f[jumpIdx]); }
+      if (e.key === 'ArrowDown') { e.preventDefault(); setJumpIdx(jumpIdx + 1, { scroll: true }); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); setJumpIdx(jumpIdx - 1, { scroll: true }); }
+      else if (e.key === 'Enter' && flatRows[jumpIdx]) { e.preventDefault(); go(flatRows[jumpIdx]); }
       else if (e.key === 'Escape') { e.preventDefault(); closeJump(); }
     },
   });
   const listEl = h('div', { class: 'jump-list', role: 'listbox' });
   const drawJumpList = () => {
     const gs = buildJumpRows(jumpQuery);
+    flatRows = [];
+    rowEls = [];
     let idx = 0;
-    render(listEl, gs.length ? gs.map((g) => [
+    const nodes = gs.length ? gs.map((g) => [
       h('div', { class: 'jump-grp' }, g.group),
       g.rows.map((r) => {
         const myIdx = idx++;
-        return h('button', {
+        flatRows.push(r);
+        const btn = /** @type {HTMLButtonElement} */ (h('button', {
           class: `jump-row${myIdx === jumpIdx ? ' on' : ''}`, type: 'button', role: 'option',
-          onmouseenter: () => { jumpIdx = myIdx; },
+          onmouseenter: () => { setJumpIdx(myIdx); },
           onclick: () => go(r),
         },
         r.sev ? h('span', { class: `dot ${r.sev === 'crit' ? 'bad' : 'warn'}` }) : icon(/** @type {*} */ (r.ic)),
         h('span', { class: 'j-nm' }, r.label),
         r.sub ? h('span', { class: 'j-sub' }, r.sub) : null,
-        h('span', { class: 'j-r' }, '↵'));
+        h('span', { class: 'j-r' }, '↵')));
+        rowEls.push(btn);
+        return btn;
       }),
-    ]) : h('div', { class: 'empty', style: { padding: '24px' } }, 'Nothing matches.'));
+    ]) : h('div', { class: 'empty', style: { padding: '24px' } }, 'Nothing matches.');
+    if (jumpIdx >= flatRows.length) jumpIdx = Math.max(0, flatRows.length - 1);
+    render(listEl, nodes);
+    if (rowEls[jumpIdx] && !rowEls[jumpIdx].classList.contains('on')) rowEls[jumpIdx].classList.add('on');
   };
   drawJumpList();
   render(host, h('div', { class: 'jump-scrim', onclick: (e) => { if (e.target === e.currentTarget) closeJump(); } },
@@ -380,27 +443,82 @@ function drawJump() {
         h('span', null, h('kbd', { class: 'kbd' }, 'Esc'), ' close')))));
 }
 
-function drawSidebar() {
-  const route = parse();
+/** Persistent sidebar DOM references — built once and patched in place so 4s polls and clicks never rebuild Lucide SVGs. */
+let sideBuilt = false;
+/** @type {Map<string, HTMLAnchorElement>} */ const navLinks = new Map();
+/** @type {HTMLSpanElement|null} */ let devDotEl = null;
+/** @type {HTMLSpanElement|null} */ let upCountEl = null;
+/** @type {HTMLSpanElement|null} */ let keyCountEl = null;
+/** @type {HTMLAnchorElement|null} */ let settingsLinkEl = null;
+/** @type {HTMLAnchorElement|null} */ let connectLinkEl = null;
+/** @type {HTMLElement|null} */ let versionEl = null;
+let lastSideSig = '';
+
+function ensureSidebar() {
+  if (sideBuilt) return;
+  sideBuilt = true;
   const jumpSlot = $('side-jump');
   if (jumpSlot) {
     render(jumpSlot, h('button', {
-      class: 'side-jump', type: 'button', 
+      class: 'side-jump', type: 'button',
       onclick: () => openJump(),
     }, icon('search'), h('span', null, 'Jump to…'), h('kbd', { class: 'kbd' }, 'Ctrl+K')));
   }
-  render($('nav'), TABS.map((t) => h('a', {
-    href: `#/${t.id}`, class: route.tab === t.id ? 'on' : null, 'aria-current': route.tab === t.id ? 'page' : null,
-    onclick: () => clearReturn(),
-  },
-  navIcon(t.icon), t.label,
-  t.id === 'devices' && devicesBroken ? h('span', { class: 'nav-dot' }) : null,
-  t.id === 'uploads' && uploadsWaiting ? h('span', { class: 'count' }, String(uploadsWaiting)) : null,
-  t.id === 'keys' && keysAlerts ? h('span', { class: `count${keysCritical ? ' bad' : ''}` }, String(keysAlerts)) : null)));
-  render($('side-foot'),
-    h('a', { href: '#/settings', class: route.overlay === 'settings' ? 'on' : null }, navIcon('settings'), 'Settings'),
-    h('a', { href: '#/connect', class: route.overlay === 'connect' ? 'on' : null }, navIcon('connect'), 'Connect'),
-    h('div', { class: 'version' }, gatewayVersion ? `v${gatewayVersion}` : ''));
+  const navNodes = TABS.map((t) => {
+    const a = /** @type {HTMLAnchorElement} */ (h('a', {
+      href: `#/${t.id}`,
+      onclick: () => clearReturn(),
+    }, navIcon(t.icon), t.label));
+    navLinks.set(t.id, a);
+    return a;
+  });
+  render($('nav'), navNodes);
+  settingsLinkEl = /** @type {HTMLAnchorElement} */ (h('a', { href: '#/settings' }, navIcon('settings'), 'Settings'));
+  connectLinkEl = /** @type {HTMLAnchorElement} */ (h('a', { href: '#/connect' }, navIcon('connect'), 'Connect'));
+  versionEl = h('div', { class: 'version' });
+  render($('side-foot'), settingsLinkEl, connectLinkEl, versionEl);
+}
+
+function drawSidebar() {
+  ensureSidebar();
+  const route = parse();
+  const sig = `${route.tab}|${route.overlay ?? ''}|${devicesBroken ? 1 : 0}|${uploadsWaiting}|${keysAlerts}|${keysCritical ? 1 : 0}|${gatewayVersion ?? ''}`;
+  if (sig === lastSideSig) return;
+  lastSideSig = sig;
+  for (const t of TABS) {
+    const a = navLinks.get(t.id);
+    if (!a) continue;
+    const on = route.tab === t.id;
+    a.classList.toggle('on', on);
+    if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  }
+  const devA = navLinks.get('devices');
+  if (devA) {
+    if (devicesBroken) {
+      if (!devDotEl) devDotEl = /** @type {HTMLSpanElement} */ (h('span', { class: 'nav-dot' }));
+      if (!devDotEl.isConnected) devA.appendChild(devDotEl);
+    } else if (devDotEl?.isConnected) devDotEl.remove();
+  }
+  const upA = navLinks.get('uploads');
+  if (upA) {
+    if (uploadsWaiting) {
+      if (!upCountEl) upCountEl = /** @type {HTMLSpanElement} */ (h('span', { class: 'count' }));
+      upCountEl.textContent = String(uploadsWaiting);
+      if (!upCountEl.isConnected) upA.appendChild(upCountEl);
+    } else if (upCountEl?.isConnected) upCountEl.remove();
+  }
+  const keyA = navLinks.get('keys');
+  if (keyA) {
+    if (keysAlerts) {
+      if (!keyCountEl) keyCountEl = /** @type {HTMLSpanElement} */ (h('span', { class: 'count' }));
+      keyCountEl.className = `count${keysCritical ? ' bad' : ''}`;
+      keyCountEl.textContent = String(keysAlerts);
+      if (!keyCountEl.isConnected) keyA.appendChild(keyCountEl);
+    } else if (keyCountEl?.isConnected) keyCountEl.remove();
+  }
+  settingsLinkEl?.classList.toggle('on', route.overlay === 'settings');
+  connectLinkEl?.classList.toggle('on', route.overlay === 'connect');
+  if (versionEl) versionEl.textContent = gatewayVersion ? `v${gatewayVersion}` : '';
 }
 
 const ctxBase = {
@@ -426,26 +544,40 @@ async function gatewayGone(e) {
   return !(await reachable());
 }
 
-/** Loads a view module: a time limit, and on failure a fresh fetch next time. */
-async function loadModule(load) {
+/** Loads a view module: cached once loaded for instant revisits, with a time limit and fresh fetch on retry. */
+async function loadModule(key, load) {
+  const cacheKey = `${key}@${attempts}`;
+  const cached = moduleCache.get(cacheKey);
+  if (cached) return cached;
   let timer = 0;
   try {
-    return await Promise.race([
+    const mod = await Promise.race([
       load(attempts),
       new Promise((_, reject) => { timer = window.setTimeout(() => reject(Object.assign(new Error('The page did not arrive in time'), { timeout: true })), VIEW_LOAD_TIMEOUT_MS); }),
     ]);
+    moduleCache.set(cacheKey, mod);
+    return mod;
   } catch (e) {
     attempts += 1;
     throw e;
   } finally { clearTimeout(timer); }
 }
 
-/** Mounts the current tab; any failure leaves a quiet state in its place, never an empty page. */
-async function mountTab(r) {
+/** Mounts or resumes the current tab; any failure leaves a quiet state in its place, never an empty page. */
+async function mountTab(r, { force = false } = {}) {
   const seq = ++mountSeq;
   clearToast({ keepUndo: true });
-  try { cleanupView?.(); } catch (e) { console.error('[dashboard] a page failed to clean up', e); }
+  const viewEl = $('view');
+  const actionsEl = $('actions');
+  // Preserve the outgoing tab's scroll position when keeping it alive off-DOM.
+  if (currentTab && tabPanes.has(currentTab)) {
+    const prev = tabPanes.get(currentTab);
+    if (prev) prev.scrollTop = viewEl.scrollTop;
+  } else {
+    try { cleanupView?.(); } catch (e) { console.error('[dashboard] a page failed to clean up', e); }
+  }
   cleanupView = null; viewProblem = null;
+  if (force) evictTab(r.tab);
   currentTab = r.tab;
   if (currentTab === 'keys') {
     markHoldsSeen(shellData.keys?.keys);
@@ -457,61 +589,117 @@ async function mountTab(r) {
     keysCritical = badCookie || unseenHeld.length > 0 || badSlots.some((s) => s.status === 'failed');
     drawTriage();
   }
-  currentSig = `${r.tab}|${r.rest.join('/')}|${r.query.toString()}`;
+  const nextSig = `${r.tab}|${r.rest.join('/')}|${r.query.toString()}`;
+  currentSig = nextSig;
   const tab = TABS.find((t) => t.id === r.tab) ?? TABS[0];
   ctxBase.setTitle(tab.label); drawSidebar(); drawReturn(); drawBanner();
-  render($('actions'));
+
+  // Instant keep-alive resume: re-attach existing live DOM without rebuilding or refetching.
+  const kept = tabPanes.get(r.tab);
+  if (kept && kept.attempt === attempts) {
+    viewEl.replaceChildren(kept.pane);
+    actionsEl.replaceChildren(kept.actions);
+    viewEl.scrollTop = kept.scrollTop;
+    cleanupView = kept.cleanup;
+    viewState = 'ok';
+    if (kept.sig !== nextSig) {
+      kept.sig = nextSig;
+      window.dispatchEvent(new CustomEvent('rag:subroute', { detail: r }));
+    }
+    window.dispatchEvent(new CustomEvent('rag:tab-resume', { detail: { tab: r.tab, route: r } }));
+    return;
+  }
+  if (kept) evictTab(r.tab);
+
+  render(actionsEl);
   viewState = 'loading';
-  render($('view'), quiet('loading', 'Loading…'));
+  viewEl.scrollTop = 0;
+  const cacheKey = `tab:${tab.id}@${attempts}`;
+  const cachedMod = moduleCache.get(cacheKey);
+  if (cachedMod) render(viewEl);
+  else render(viewEl, quiet('loading', 'Loading…'));
+  const pane = h('div', { class: 'tab-pane', 'data-tab': tab.id });
+  const actPane = h('div', { class: 'tab-actions' });
   try {
-    const mod = await loadModule(tab.load);
+    const mod = cachedMod ?? await loadModule(`tab:${tab.id}`, tab.load);
     if (seq !== mountSeq) return;
-    render($('view'));
-    const cleanup = (await mod.mount({ ...ctxBase, rest: r.rest, query: r.query })) ?? null;
+    viewEl.replaceChildren(pane);
+    actionsEl.replaceChildren(actPane);
+    const cleanup = (await mod.mount({ ...ctxBase, view: () => pane, actions: () => actPane, rest: r.rest, query: r.query })) ?? null;
     if (seq !== mountSeq) { try { cleanup?.(); } catch { /* left already */ } return; }
     cleanupView = cleanup;
     viewState = 'ok';
+    tabPanes.set(tab.id, { pane, actions: actPane, cleanup, attempt: attempts, scrollTop: 0, sig: nextSig });
   } catch (e) {
     if (seq !== mountSeq) return;
     attempts += 1;
+    evictTab(tab.id);
     try { cleanupView?.(); } catch { /* it failed anyway */ }
     cleanupView = null;
-    render($('actions'));
+    render(actionsEl);
     if (await gatewayGone(e)) {
       if (seq !== mountSeq) return;
       viewState = 'offline';
       if (downSince === null) downSince = Date.now();
-      render($('view'), quiet('offline', 'Gateway restarting… reconnecting'));
+      render(viewEl, quiet('offline', 'Gateway restarting… reconnecting'));
       drawBanner();
       reconnect();
     } else {
       if (seq !== mountSeq) return;
       console.error(`[dashboard] the ${tab.label} page hit an error`, e);
       viewState = 'error';
-      render($('view'), quiet('error', 'This page hit an error.', h('button', { class: 'btn small', onclick: () => remount() }, 'Retry')));
+      render(viewEl, quiet('error', 'This page hit an error.', h('button', { class: 'btn small', onclick: () => remount() }, 'Retry')));
     }
   }
 }
 
-function remount() { attempts += 1; void mountTab(parse()); }
+function remount() { attempts += 1; void mountTab(parse(), { force: true }); }
 
-async function mountOverlay(r) {
+async function mountOverlay(r, { force = false } = {}) {
+  if (!r.overlay) {
+    if (!currentOverlay && !cleanupOverlay && !$('overlay').childElementCount) return;
+    ++overlaySeq;
+    try { cleanupOverlay?.(); } catch (e) { console.error('[dashboard] a window failed to clean up', e); }
+    cleanupOverlay = null; currentOverlay = null; currentOverlaySig = ''; overlayMounted = false;
+    render($('overlay'));
+    return;
+  }
+  const ovSig = `${r.overlay}|${r.rest.join('/')}|${r.query.toString()}`;
+  // Settings handles sub-page navigation (#/settings/agents, etc.) in place without destroying the modal or refetching.
+  if (!force && overlayMounted && currentOverlay === r.overlay && r.overlay === 'settings') {
+    if (ovSig !== currentOverlaySig) {
+      currentOverlaySig = ovSig;
+      window.dispatchEvent(new CustomEvent('rag:overlay-subroute', { detail: r }));
+    }
+    return;
+  }
+  const seq = ++overlaySeq;
   try { cleanupOverlay?.(); } catch (e) { console.error('[dashboard] a window failed to clean up', e); }
-  cleanupOverlay = null; render($('overlay'));
-  if (!r.overlay) return;
+  cleanupOverlay = null; overlayMounted = false;
+  currentOverlay = r.overlay;
+  currentOverlaySig = ovSig;
+  render($('overlay'));
   const which = r.overlay;
   try {
-    const mod = await loadModule(OVERLAYS[which]);
-    if (parse().overlay !== which) return;
-    cleanupOverlay = (await mod.mount({ ...ctxBase, rest: r.rest, query: r.query })) ?? null;
+    const mod = await loadModule(`ov:${which}`, OVERLAYS[which]);
+    if (seq !== overlaySeq || parse().overlay !== which) return;
+    const cleanup = (await mod.mount({ ...ctxBase, rest: r.rest, query: r.query })) ?? null;
+    if (seq !== overlaySeq || parse().overlay !== which) {
+      try { cleanup?.(); } catch { /* left already */ }
+      return;
+    }
+    cleanupOverlay = cleanup;
+    overlayMounted = true;
   } catch (e) {
-    if (parse().overlay !== which) return;
+    if (seq !== overlaySeq || parse().overlay !== which) return;
     attempts += 1;
+    overlayMounted = false;
     const gone = await gatewayGone(e);
+    if (seq !== overlaySeq || parse().overlay !== which) return;
     if (!gone) console.error(`[dashboard] the ${which} window hit an error`, e);
     render($('overlay'), h('div', { class: 'scrim', onclick: (ev) => { if (ev.target === ev.currentTarget) ctxBase.closeOverlay(); } },
       h('div', { class: 'window view-state-window' },
-        gone ? quiet('offline', 'Gateway restarting… reconnecting') : quiet('error', 'This window hit an error.', h('button', { class: 'btn small', onclick: () => { void mountOverlay(parse()); } }, 'Retry')),
+        gone ? quiet('offline', 'Gateway restarting… reconnecting') : quiet('error', 'This window hit an error.', h('button', { class: 'btn small', onclick: () => { void mountOverlay(parse(), { force: true }); } }, 'Retry')),
         h('button', { class: 'btn small', onclick: () => ctxBase.closeOverlay() }, 'Close'))));
     if (gone) { if (downSince === null) downSince = Date.now(); drawBanner(); reconnect(); }
   }
@@ -528,15 +716,21 @@ async function route() {
   if (r.tab !== currentTab) void mountTab(r);
   else if (!r.overlay && sig !== currentSig) {
     currentSig = sig;
+    const kept = tabPanes.get(r.tab);
+    if (kept) kept.sig = sig;
     window.dispatchEvent(new CustomEvent('rag:subroute', { detail: r }));
   }
   void mountOverlay(r);
   drawSidebar(); drawReturn();
 }
 
+let lastBannerSig = null;
 function drawBanner() {
   const down = downSince !== null;
   const long = down && Date.now() - /** @type {number} */ (downSince) > DOWN_ALERT_AFTER_MS;
+  const sig = `${down ? 1 : 0}|${long ? 1 : 0}|${viewState}|${doorwayDown?.port ?? ''}|${viewProblem ?? ''}`;
+  if (sig === lastBannerSig) return;
+  lastBannerSig = sig;
   render($('banner'),
     down && long ? h('div', { class: 'banner-down', role: 'alert' }, 'The gateway is not answering. Agents cannot reach Studio until it is back.') : null,
     down && !long && viewState === 'ok' ? h('div', { class: 'banner-quiet', role: 'status' }, h('span', { class: 'view-state-dot' }), 'Gateway restarting… reconnecting') : null,
@@ -548,8 +742,9 @@ function back() {
   const wasDown = downSince !== null;
   downSince = null;
   if (wasDown || viewState === 'offline') {
+    evictAllTabs();
     remount();
-    if (parse().overlay) void mountOverlay(parse());
+    if (parse().overlay) void mountOverlay(parse(), { force: true });
   }
   drawBanner();
 }
@@ -568,8 +763,9 @@ async function reconnect() {
 }
 
 async function refreshShell() {
+  let triageItems = null;
   try {
-    const status = await get('/status');
+    const status = await getShared('/status');
     doorwayDown = status?.desktop?.doorway ?? null;
     gatewayVersion = typeof status?.version === 'string' ? status.version : gatewayVersion;
     if (downSince !== null || viewState === 'offline') back();
@@ -583,8 +779,6 @@ async function refreshShell() {
       ]);
       shellData = { map, keys };
       uploadsWaiting = Number(tray?.approvals ?? 0) || 0;
-      // The Devices dot counts what the pill lists for Devices: only what needs the user (never an offline machine).
-      devicesBroken = needsYouItems().filter((it) => it.hash.startsWith('#/devices')).length;
       if (currentTab === 'keys') markHoldsSeen(keys?.keys);
       const seen = readSeenHolds();
       const unseenHeld = (keys?.keys ?? []).filter((k) => isModeratedHold(k) && !seen.has(holdToken(k)));
@@ -593,12 +787,15 @@ async function refreshShell() {
       const badCookie = Boolean(keys?.cookie?.set && keys.cookie.valid === false);
       keysAlerts = unseenHeld.length + badSlots.length + (badCookie ? 1 : 0);
       keysCritical = badCookie || unseenHeld.length > 0 || badSlots.some((s) => s.status === 'failed');
+      // The Devices dot counts what the pill lists for Devices: only what needs the user (never an offline machine).
+      triageItems = needsYouItems();
+      devicesBroken = triageItems.filter((it) => it.hash.startsWith('#/devices')).length;
     }
   } catch {
     if (downSince === null) downSince = Date.now();
     reconnect();
   }
-  drawBanner(); drawSidebar(); drawTriage();
+  drawBanner(); drawSidebar(); drawTriage(triageItems);
 }
 
 function pageThrew(e) {
@@ -607,7 +804,11 @@ function pageThrew(e) {
   void gatewayGone(e).then((gone) => {
     if (gone) { if (downSince === null) downSince = Date.now(); reconnect(); } else viewProblem = humanError(e, 'Something went wrong.');
     drawBanner();
-    if (!gone && !$('view').childElementCount) {
+    const activePane = currentTab ? tabPanes.get(currentTab)?.pane : null;
+    const empty = activePane ? !activePane.childElementCount : !$('view').childElementCount;
+    if (!gone && empty) {
+      if (currentTab) evictTab(currentTab);
+      cleanupView = null;
       viewState = 'error';
       render($('view'), quiet('error', 'This page hit an error.', h('button', { class: 'btn small', onclick: () => remount() }, 'Retry')));
     }

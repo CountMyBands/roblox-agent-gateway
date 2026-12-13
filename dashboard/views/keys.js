@@ -2,7 +2,7 @@
 // not in a sidebar). Calm grey when healthy, amber only on missing scope / no key,
 // red only on failed. Follow docs/DESIGN.md.
 import { h, render, icon, ago, poll, humanError, showToast, notifyShell, problemIcon, agoText, closeButton } from '../ui.js';
-import { get, getShared, post, del, isHub } from '../api.js';
+import { get, getShared, peekShared, post, del, isHub } from '../api.js';
 
 const POLL_MS = 5000;
 const SEEN_HOLDS_KEY = 'rag.seenHeldKeys';
@@ -385,7 +385,10 @@ export async function mount(ctx) {
       ? h('div', { class: 'ky-key-sub ky-held-line' }, h('span', { class: 'ky-held-txt' }, heldLine), heldWhen ? h('span', { class: 'ky-held-when' }, `· ${heldWhen}`) : null)
       : summaryText ? h('div', { class: 'ky-key-sub' }, summaryText) : null,
     // Its scopes, one quiet line each, only what it has.
-    keyScopes(k).length ? h('ul', { class: 'ky-scopes' }, keyScopes(k).map((s) => h('li', null, h('span', { class: 'k' }, s.label), h('span', { class: 'v' }, s.ops)))) : null,
+    (() => {
+      const scopes = keyScopes(k);
+      return scopes.length ? h('ul', { class: 'ky-scopes' }, scopes.map((s) => h('li', null, h('span', { class: 'k' }, s.label), h('span', { class: 'v' }, s.ops)))) : null;
+    })(),
     removingKeyId === k.id
       ? h('div', { class: 'inline-ask bad' },
         h('p', null, h('b', null, `Remove ${k.label}?`), pinned.length ? ` ${pinned.length} pinned ${pinned.length === 1 ? 'slot' : 'slots'} will have no key.` : ' No slots pinned.'),
@@ -589,9 +592,16 @@ export async function mount(ctx) {
   }
 
   const onDocClick = () => {
+    if (!root.isConnected) return;
     if (openMenuSlot) { openMenuSlot = null; draw(); }
   };
   document.addEventListener('click', onDocClick);
-  const stop = poll(refresh, POLL_MS);
+  const cachedKeys = peekShared('/keys');
+  if (cachedKeys) {
+    data = cachedKeys;
+    refreshSig = JSON.stringify([data, error, Math.floor(Date.now() / 60000)]);
+    draw();
+  }
+  const stop = poll(refresh, POLL_MS, { active: () => root.isConnected });
   return () => { alive = false; stop(); document.removeEventListener('click', onDocClick); render(ctx.actions()); };
 }

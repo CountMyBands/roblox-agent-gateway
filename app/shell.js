@@ -1115,9 +1115,15 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     window.webContents.on('responsive', () => log('window responsive again'));
     // Closing the window destroys it (APP_WINDOW_CLOSE_ACTION), so a dashboard nobody looks at holds no memory and polls nothing.
     window.on('close', (/** @type {*} */ event) => { if (APP_WINDOW_CLOSE_ACTION === 'hide' && !isQuitting) { event.preventDefault(); window.hide(); } });
-    window.on('closed', () => { if (mainWindow === window) mainWindow = null; });
+    // On Windows, hiding a window removes its taskbar button and overlay icon; re-apply on show.
+    window.on('show', () => { if (mainWindow === window && platform === 'win32') { lastOverlayKey = ''; showBadge(badge); } });
+    window.on('closed', () => { if (mainWindow === window) { mainWindow = null; lastOverlayWin = null; lastOverlayKey = ''; } });
     window.once('ready-to-show', () => { if (mainWindow === window) showWindow(why); });
-    if (platform === 'win32' && badge) window.setOverlayIcon(overlayIcon(badge.art), badge.text);
+    if (platform === 'win32' && badge) {
+      lastOverlayWin = window;
+      lastOverlayKey = `${badge.art}|${badge.text}`;
+      window.setOverlayIcon(overlayIcon(badge.art), badge.text);
+    }
     showPage(window, freshUrl());
   }
 
@@ -1201,28 +1207,70 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
 
   // ------------------------------------------------------------ the tray
 
+  /** Cached tray/overlay nativeImages so 5s tray refreshes skip PNG disk reads and Lanczos resizes. @type {Map<string, *>} */
+  const trayIconCache = new Map();
+  /** @type {Map<string, *>} */
+  const overlayIconCache = new Map();
+  let lastTrayImgKey = '';
+  let lastTrayTip = '';
+  /** @type {*} */
+  let lastOverlayWin = null;
+  let lastOverlayKey = '';
+  /** @type {string|null} */
+  let lastDockBadge = null;
+
   /** @param {string} state @param {string|null} [art] */
   function trayIcon(state, art = null) {
+    const key = `${state}|${art ?? ''}`;
+    const hit = trayIconCache.get(key);
+    if (hit) return hit;
+    let img = null;
     if (art) {
       const badged = nativeImage.createFromPath(assetPath(`status-${state}-${art}.png`));
-      if (!badged.isEmpty()) return badged;
+      if (!badged.isEmpty()) img = badged;
     }
-    const icon = nativeImage.createFromPath(assetPath(`status-${state}.png`));
-    if (!icon.isEmpty()) return icon.resize({ width: APP_TRAY_ICON_PX, height: APP_TRAY_ICON_PX, quality: 'best' });
-    const colour = STATE_COLOURS[/** @type {keyof typeof STATE_COLOURS} */ (state)] ?? STATE_COLOURS.off;
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><circle cx="16" cy="16" r="11" fill="${colour}"/></svg>`;
-    return nativeImage.createFromDataURL(`data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`).resize({ width: APP_TRAY_ICON_PX, height: APP_TRAY_ICON_PX });
+    if (!img) {
+      const icon = nativeImage.createFromPath(assetPath(`status-${state}.png`));
+      if (!icon.isEmpty()) img = icon.resize({ width: APP_TRAY_ICON_PX, height: APP_TRAY_ICON_PX, quality: 'best' });
+    }
+    if (!img) {
+      const colour = STATE_COLOURS[/** @type {keyof typeof STATE_COLOURS} */ (state)] ?? STATE_COLOURS.off;
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><circle cx="16" cy="16" r="11" fill="${colour}"/></svg>`;
+      img = nativeImage.createFromDataURL(`data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`).resize({ width: APP_TRAY_ICON_PX, height: APP_TRAY_ICON_PX });
+    }
+    trayIconCache.set(key, img);
+    return img;
   }
 
   /** @param {string} art */
   function overlayIcon(art) {
+    const hit = overlayIconCache.get(art);
+    if (hit) return hit;
     const icon = nativeImage.createFromPath(assetPath(`badge-${art}.png`));
-    return icon.isEmpty() ? trayIcon('critical') : icon;
+    const img = icon.isEmpty() ? trayIcon('critical') : icon;
+    overlayIconCache.set(art, img);
+    return img;
+  }
+
+  /** Updates the tray icon and tooltip only when they actually changed. @param {string} state @param {string|null} art @param {string} tip */
+  function applyTrayDisplay(state, art, tip) {
+    if (!tray) return;
+    const imgKey = `${state}|${art ?? ''}`;
+    if (imgKey !== lastTrayImgKey) {
+      lastTrayImgKey = imgKey;
+      tray.setImage(trayIcon(state, art));
+    }
+    if (tip !== lastTrayTip) {
+      lastTrayTip = tip;
+      tray.setToolTip(tip);
+    }
   }
 
   function createTray() {
+    lastTrayImgKey = 'off|';
+    lastTrayTip = `${APP_PRODUCT_NAME} - starting...`;
     tray = new Tray(trayIcon('off'));
-    tray.setToolTip(`${APP_PRODUCT_NAME} - starting...`);
+    tray.setToolTip(lastTrayTip);
     if (APP_TRAY_CLICK_OPENS_WINDOW) { tray.on('click', () => showWindow('the tray icon was clicked')); tray.on('double-click', () => showWindow('the tray icon was clicked')); }
     buildTrayMenu();
     void refreshTray();
@@ -1243,20 +1291,17 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
   async function refreshTray() {
     if (!tray || isQuitting) return;
     if (mode === 'device' && pairingWanted) {
-      tray.setImage(trayIcon('off'));
-      tray.setToolTip(tooltip({ badge: null, machines: [], extra: 'not paired with a hub yet' }));
+      applyTrayDisplay('off', null, tooltip({ badge: null, machines: [], extra: 'not paired with a hub yet' }));
       return;
     }
     if (mode === 'device' && pairingLocked) {
-      tray.setImage(trayIcon('critical'));
-      tray.setToolTip(tooltip({ badge: null, machines: [], extra: DEVICES_APP_PAIRING_LOCKED_TEXT }));
-      if (platform === 'darwin') app.dock?.setBadge('!');
+      applyTrayDisplay('critical', null, tooltip({ badge: null, machines: [], extra: DEVICES_APP_PAIRING_LOCKED_TEXT }));
+      if (platform === 'darwin' && lastDockBadge !== '!') { lastDockBadge = '!'; app.dock?.setBadge('!'); }
       return;
     }
     const status = await readTray();
     if (!status) {
-      tray.setImage(trayIcon(mode === 'device' ? 'critical' : 'off'));
-      tray.setToolTip(tooltip({ badge: null, machines: [], extra: mode === 'device' ? (hubNow() ? `cannot reach the hub at ${hubNow()}` : deviceLine()) : 'starting...' }));
+      applyTrayDisplay(mode === 'device' ? 'critical' : 'off', null, tooltip({ badge: null, machines: [], extra: mode === 'device' ? (hubNow() ? `cannot reach the hub at ${hubNow()}` : deviceLine()) : 'starting...' }));
       return;
     }
     const previous = approvalsWaiting;
@@ -1277,8 +1322,7 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
     }
     showBadge(pickBadge({ approvals: approvalsWaiting, signIn: signedOut, doorwayPort: status.desktop?.doorway?.port ?? null }));
     const machines = Array.isArray(status.machines) ? status.machines : [];
-    tray.setImage(trayIcon(trayState(machines), badge?.art ?? null));
-    tray.setToolTip(tooltip({ badge, machines }));
+    applyTrayDisplay(trayState(machines), badge?.art ?? null, tooltip({ badge, machines }));
     if (previous !== approvalsWaiting || signedOut.map((m) => m.machine).join() !== was.map((m) => m.machine).join()) buildTrayMenu();
     if (mode === 'hub') void syncLaunchAtLogin();
   }
@@ -1286,8 +1330,21 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
   /** @param {import('./badge.js').Badge|null} next */
   function showBadge(next) {
     badge = next;
-    if (platform === 'win32' && mainWindow && !mainWindow.isDestroyed()) mainWindow.setOverlayIcon(badge ? overlayIcon(badge.art) : null, badge ? badge.text : '');
-    if (platform === 'darwin') app.dock?.setBadge(badge ? (badge.count ? String(badge.count) : '!') : '');
+    if (platform === 'win32' && mainWindow && !mainWindow.isDestroyed()) {
+      const overlayKey = badge ? `${badge.art}|${badge.text}` : '';
+      if (mainWindow !== lastOverlayWin || overlayKey !== lastOverlayKey) {
+        lastOverlayWin = mainWindow;
+        lastOverlayKey = overlayKey;
+        mainWindow.setOverlayIcon(badge ? overlayIcon(badge.art) : null, badge ? badge.text : '');
+      }
+    }
+    if (platform === 'darwin') {
+      const dockText = badge ? (badge.count ? String(badge.count) : '!') : '';
+      if (dockText !== lastDockBadge) {
+        lastDockBadge = dockText;
+        app.dock?.setBadge(dockText);
+      }
+    }
   }
 
   function deviceLine() {

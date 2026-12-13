@@ -85,26 +85,46 @@ function parseJsonc(text) {
 /** @param {string} file */
 const readJson = (file) => parseJsonc(fs.readFileSync(file, 'utf8'));
 
-/** @type {Map<string, {mtime: number, name: string|null}>} */
-const nameCache = new Map();
+/** @type {Map<string, {mtimeMs: number, ctimeMs: number, size: number, ino: number, name: string|null, ids: number[]|null}>} */
+const fileMetaCache = new Map();
+/**
+ * Reads a local .project.json's "name" and "servePlaceIds" in one stat + parse (cached by file stat identity).
+ * Malformed/unreadable files are not cached so transient mid-write reads recover on the next poll.
+ * @param {string} file @returns {{exists: boolean, name: string|null, ids: number[]|null}}
+ */
+function projectFileMeta(file) {
+  let st;
+  try { st = fs.statSync(file); } catch {
+    fileMetaCache.delete(file);
+    return { exists: false, name: null, ids: null };
+  }
+  const cached = fileMetaCache.get(file);
+  if (cached && cached.mtimeMs === st.mtimeMs && cached.ctimeMs === st.ctimeMs && cached.size === st.size && cached.ino === st.ino) {
+    return { exists: true, name: cached.name, ids: cached.ids };
+  }
+  /** @type {string|null} */
+  let name = null;
+  /** @type {number[]|null} */
+  let ids = null;
+  try {
+    const value = readJson(file);
+    if (typeof value?.name === 'string' && value.name.trim()) name = value.name.trim();
+    if (Array.isArray(value?.servePlaceIds)) ids = value.servePlaceIds.map(Number).filter((/** @type {number} */ id) => Number.isSafeInteger(id) && id > 0);
+    fileMetaCache.set(file, { mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, size: st.size, ino: st.ino, name, ids });
+  } catch {
+    fileMetaCache.delete(file);
+    /* malformed or mid-write: Rojo reports it when it starts; retry next read */
+  }
+  return { exists: true, name, ids };
+}
+
 /**
  * The "name" field in a local .project.json file (cached by mtime), or null
  * when the file is missing, malformed, or omits "name".
  * @param {string} file @returns {string|null}
  */
 export function projectNameFromFile(file) {
-  let mtime;
-  try { mtime = fs.statSync(file).mtimeMs; } catch { return null; }
-  const cached = nameCache.get(file);
-  if (cached?.mtime === mtime) return cached.name;
-  /** @type {string|null} */
-  let name = null;
-  try {
-    const value = readJson(file);
-    if (typeof value?.name === 'string' && value.name.trim()) name = value.name.trim();
-  } catch { /* malformed: Rojo reports it when it starts */ }
-  nameCache.set(file, { mtime, name });
-  return name;
+  return projectFileMeta(file).name;
 }
 
 /** The project's own name, else its file's. @param {string} file */
@@ -112,26 +132,13 @@ export function projectName(file) {
   return projectNameFromFile(file) ?? path.basename(file).replace(PROJECT_FILE, '');
 }
 
-/** @type {Map<string, {mtime: number, ids: number[]|null}>} */
-const placeIdCache = new Map();
 /**
  * The place ids a project serves (its servePlaceIds), so the plugin can list
  * only the projects for the open place, even stopped ones. Cached by mtime.
  * @param {string} file @returns {number[]|null}
  */
 export function projectPlaceIds(file) {
-  let mtime;
-  try { mtime = fs.statSync(file).mtimeMs; } catch { return null; }
-  const cached = placeIdCache.get(file);
-  if (cached?.mtime === mtime) return cached.ids;
-  /** @type {number[]|null} */
-  let ids = null;
-  try {
-    const value = readJson(file);
-    if (Array.isArray(value.servePlaceIds)) ids = value.servePlaceIds.map(Number).filter((/** @type {number} */ id) => Number.isSafeInteger(id) && id > 0);
-  } catch { /* malformed: Rojo reports it when it starts */ }
-  placeIdCache.set(file, { mtime, ids });
-  return ids;
+  return projectFileMeta(file).ids;
 }
 
 /**
@@ -488,11 +495,10 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
 
   /** @param {Project} p */
   function publicProject(p) {
-    // Always reflect the "name" in a local project file (never a stale folder name).
-    if (!isRemote(p)) {
-      const liveName = projectNameFromFile(p.projectPath);
-      if (liveName && liveName !== p.name) p.name = liveName;
-    }
+    // Always reflect the "name" in a local project file (never a stale folder name), in one stat/parse.
+    const remoteHost = isRemote(p);
+    const meta = remoteHost ? null : projectFileMeta(p.projectPath);
+    if (meta?.name && meta.name !== p.name) p.name = meta.name;
     return {
       id: p.id,
       name: p.name,
@@ -507,12 +513,12 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
       pid: p.pid,
       desiredRunning: p.desiredRunning,
       lastSyncedAt: p.lastSyncedAt ? new Date(p.lastSyncedAt).toISOString() : null,
-      placeIds: (isRemote(p) ? p.placeIds : projectPlaceIds(p.projectPath)) ?? p.server?.expectedPlaceIds ?? null,
-      ...(isRemote(p) ? { hostLog: procsFor(p).logOf?.(p) || null } : {}),
+      placeIds: (remoteHost ? p.placeIds : meta?.ids ?? null) ?? p.server?.expectedPlaceIds ?? null,
+      ...(remoteHost ? { hostLog: procsFor(p).logOf?.(p) || null } : {}),
       ...(p.server ? { server: p.server } : {}),
       // Its project file on this PC is gone (the folder was deleted or moved): nothing offers Sync or Start for it,
       // only Remove (QA 2026-12-06: ui-lab-sync kept a Sync button). A remote host checks its own file when it starts.
-      ...(!isRemote(p) && !fs.existsSync(p.projectPath) ? { missing: true } : {}),
+      ...(meta && !meta.exists ? { missing: true } : {}),
     };
   }
 

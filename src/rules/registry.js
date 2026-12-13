@@ -89,7 +89,8 @@ export class Registry {
     let from = onHub ? 'hub default' : 'default';
     let value = base;
     if (Object.hasOwn(this.preset, id)) { value = this.preset[id]; from = 'preset'; }
-    if (Object.hasOwn(this.values.global ?? {}, id)) { value = this.values.global?.[id]; from = 'user'; }
+    const g = this.values.global;
+    if (g && Object.hasOwn(g, id)) { value = g[id]; from = 'user'; }
     if (ctx.machine && r.scopes.includes('machine')) {
       const m = this.values.machines?.[ctx.machine];
       if (m && Object.hasOwn(m, id)) { value = m[id]; from = 'machine'; }
@@ -103,7 +104,25 @@ export class Registry {
 
   /** Shorthand for effective(id, ctx).value. @param {string} id @param {Context} [ctx] */
   get(id, ctx) {
-    return this.effective(id, ctx).value;
+    const r = this.def(id);
+    this.reads.add(id);
+    if (ctx?.place && r.scopes.includes('place')) {
+      const p = this.values.places?.[ctx.place];
+      if (p && Object.hasOwn(p, id)) return p[id];
+    }
+    if (ctx?.machine && r.scopes.includes('machine')) {
+      const m = this.values.machines?.[ctx.machine];
+      if (m && Object.hasOwn(m, id)) return m[id];
+    }
+    const g = this.values.global;
+    if (g && Object.hasOwn(g, id)) return g[id];
+    if (Object.hasOwn(this.preset, id)) return this.preset[id];
+    if (ctx?.machine && Object.hasOwn(r, 'hubDefault')) {
+      let hub = null;
+      try { hub = this.hubId(); } catch { hub = null; }
+      if (hub && ctx.machine === hub) return r.hubDefault;
+    }
+    return r.default;
   }
 
   /** Every rule, in declaration order. */
@@ -122,5 +141,7 @@ export class Registry {
 
 /** @param {*} a @param {*} b */
 function sameValue(a, b) {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
   return JSON.stringify(a) === JSON.stringify(b);
 }

@@ -10,40 +10,54 @@
  */
 export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs ?? {})) {
-    if (v === undefined || v === null || v === false) continue;
-    // No hover tooltips anywhere (the user 2026-12-07): a browser title or a data-tip never reaches the page. What a
-    // control is for stays in its words, its aria-label (screen readers) or its side panel.
-    if (k === 'title' || k === 'data-tip') continue;
-    if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
-    else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
-    else el.setAttribute(k, v === true ? '' : String(v));
+  if (attrs) {
+    for (const k in attrs) {
+      const v = attrs[k];
+      if (v === undefined || v === null || v === false) continue;
+      // No hover tooltips anywhere (the user 2026-12-07): a browser title or a data-tip never reaches the page. What a
+      // control is for stays in its words, its aria-label (screen readers) or its side panel.
+      if (k === 'title' || k === 'data-tip') continue;
+      if (k === 'class') el.className = String(v);
+      else if (k.charCodeAt(0) === 111 && k.charCodeAt(1) === 110 && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
+      else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+      else el.setAttribute(k, v === true ? '' : String(v));
+    }
   }
-  append(el, kids);
+  if (kids.length) appendList(el, kids);
   return el;
 }
 
 /**
  * Every text the dashboard draws goes through here, so a UTC time in the gateway's own words ("since 01:36Z") is shown
  * in the viewer's local time wherever it appears (localizeTimes).
- * @param {Node} el @param {*} kids
+ * @param {Node} el @param {*[]} list
  */
-function append(el, kids) {
-  for (const k of kids.flat(Infinity)) {
+function appendList(el, list) {
+  for (let i = 0; i < list.length; i++) {
+    const k = list[i];
     if (k === null || k === undefined || k === false) continue;
+    if (Array.isArray(k)) { appendList(el, k); continue; }
     el.appendChild(k instanceof Node ? k : document.createTextNode(localizeTimes(String(k))));
   }
 }
 
-/** Replaces an element's children. @param {Element} el @param {...*} kids */
-export function render(el, ...kids) { el.replaceChildren(); append(el, kids); }
+/** Replaces an element's children in one atomic DOM swap. @param {Element} el @param {...*} kids */
+export function render(el, ...kids) {
+  if (!kids.length) { el.replaceChildren(); return; }
+  const frag = document.createDocumentFragment();
+  appendList(frag, kids);
+  el.replaceChildren(frag);
+}
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 /** @param {string} tag @param {Record<string, *>} [attrs] @param {...Node} kids */
 export function svg(tag, attrs = {}, ...kids) {
   const el = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) if (v !== undefined && v !== null) el.setAttribute(k, String(v));
-  for (const k of kids) if (k) el.appendChild(k);
+  for (const k in attrs) {
+    const v = attrs[k];
+    if (v !== undefined && v !== null) el.setAttribute(k, String(v));
+  }
+  for (let i = 0; i < kids.length; i++) if (kids[i]) el.appendChild(kids[i]);
   return el;
 }
 
@@ -225,9 +239,20 @@ export function problemIcon(key, level) {
   return h('span', { class: `st ic lv ${lv}`, 'data-problem': key, 'aria-label': p.label }, icon(p.icon, 'dv-stic'));
 }
 
+/** Cached template SVG nodes cloned on demand (avoids recreating/setting 10 SVG attributes per icon). @type {Map<string, SVGElement>} */
+const iconTemplates = new Map();
+
 /** @param {keyof typeof ICONS} name @param {string} [cls] */
 export function icon(name, cls) {
-  return svg('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', class: cls, 'aria-hidden': 'true' }, svg('path', { d: ICONS[name] ?? ICONS.folder }));
+  const key = Object.hasOwn(ICONS, name) ? name : 'folder';
+  let tpl = iconTemplates.get(key);
+  if (!tpl) {
+    tpl = svg('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, svg('path', { d: ICONS[key] }));
+    iconTemplates.set(key, tpl);
+  }
+  const el = /** @type {SVGElement} */ (tpl.cloneNode(true));
+  if (cls) el.setAttribute('class', cls);
+  return el;
 }
 
 /** Rojo's real R mark (from Rojo's own brand image), as an <img>. */
@@ -364,30 +389,65 @@ const HOUR_MINUTE = /** @type {const} */ ({ hour: 'numeric', minute: '2-digit' }
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 
+/** Cached Intl.DateTimeFormat instances (rebuilt only if TZ changes in tests). */
+let fmtTz = null;
+/** @type {Intl.DateTimeFormat|null} */ let fmtTime = null;
+/** @type {Intl.DateTimeFormat|null} */ let fmtClock = null;
+/** @type {Intl.DateTimeFormat|null} */ let fmtMonthDay = null;
+let dayTodayStart = 0;
+let dayYesterdayStart = 0;
+let dayTomorrowStart = 0;
+
+function ensureFormatters() {
+  const tz = `${typeof process !== 'undefined' ? (process.env?.TZ ?? '') : ''}|${new Date().getTimezoneOffset()}`;
+  if (fmtTime && tz === fmtTz) return;
+  fmtTz = tz;
+  fmtTime = new Intl.DateTimeFormat(undefined, HOUR_MINUTE);
+  fmtClock = new Intl.DateTimeFormat(undefined, { ...HOUR_MINUTE, second: '2-digit' });
+  fmtMonthDay = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+  dayTomorrowStart = 0;
+}
+
+function ensureDayBounds() {
+  const now = Date.now();
+  if (now >= dayTodayStart && now < dayTomorrowStart) return;
+  const t = new Date(now);
+  const start = new Date(t.getFullYear(), t.getMonth(), t.getDate());
+  dayTodayStart = start.getTime();
+  dayYesterdayStart = new Date(t.getFullYear(), t.getMonth(), t.getDate() - 1).getTime();
+  dayTomorrowStart = new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1).getTime();
+}
+
 /** @param {string|number|Date|null|undefined} t @returns {Date|null} */
-const dateOf = (t) => { if (t == null || t === '') return null; const d = new Date(t); return Number.isFinite(d.getTime()) ? d : null; };
+const dateOf = (t) => { if (t == null || t === '') return null; const d = t instanceof Date ? t : new Date(t); return Number.isFinite(d.getTime()) ? d : null; };
 
 /** Local clock time, "2:14 PM" (or "14:14" where the OS uses 24 hours); '' for no time. @param {string|number|Date|null|undefined} t */
 export function localTime(t) {
   const d = dateOf(t);
-  return d ? d.toLocaleTimeString([], HOUR_MINUTE) : '';
+  if (!d) return '';
+  ensureFormatters();
+  return /** @type {Intl.DateTimeFormat} */ (fmtTime).format(d);
 }
 
 /** Local clock time with seconds, for log lines: "2:14:05 PM". @param {string|number|Date|null|undefined} t */
 export function localClock(t) {
   const d = dateOf(t);
-  return d ? d.toLocaleTimeString([], { ...HOUR_MINUTE, second: '2-digit' }) : '';
+  if (!d) return '';
+  ensureFormatters();
+  return /** @type {Intl.DateTimeFormat} */ (fmtClock).format(d);
 }
 
 /** Local date and time: "Today, 2:14 PM", "Yesterday, 2:14 PM" or "Dec 5, 2:14 PM". @param {string|number|Date|null|undefined} t */
 export function localDateTime(t) {
   const d = dateOf(t);
   if (!d) return '';
-  const time = localTime(d);
-  const today = new Date();
-  if (d.toDateString() === today.toDateString()) return `Today, ${time}`;
-  if (d.toDateString() === new Date(today.getTime() - DAY_MS).toDateString()) return `Yesterday, ${time}`;
-  return `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`;
+  ensureFormatters();
+  ensureDayBounds();
+  const time = /** @type {Intl.DateTimeFormat} */ (fmtTime).format(d);
+  const ms = d.getTime();
+  if (ms >= dayTodayStart && ms < dayTomorrowStart) return `Today, ${time}`;
+  if (ms >= dayYesterdayStart && ms < dayTodayStart) return `Yesterday, ${time}`;
+  return `${/** @type {Intl.DateTimeFormat} */ (fmtMonthDay).format(d)}, ${time}`;
 }
 
 /** A full ISO time in a text ("2026-12-08T01:36:28.511Z"). */
@@ -402,7 +462,7 @@ const UTC_CLOCK_IN_TEXT = /\b(\d\d):(\d\d)(?::(\d\d))?Z\b/g;
  * @param {*} text @param {string|number|Date|null} [at]
  */
 export function localizeTimes(text, at = null) {
-  if (typeof text !== 'string' || !/\dZ\b/.test(text)) return text;
+  if (typeof text !== 'string' || text.indexOf('Z') === -1 || !/\dZ\b/.test(text)) return text;
   const ref = dateOf(at)?.getTime() ?? Date.now();
   return text
     .replace(ISO_IN_TEXT, (iso) => localDateTime(iso))
@@ -707,26 +767,45 @@ let pollError = (e) => console.error('[dashboard] a poll hit an error', e);
 export function onPollError(fn) { pollError = fn; }
 
 /**
- * Polls `fn` every `ms` while the page is visible; returns a stop function. A
- * throw never stops the polling (the next tick may work) and is reported to the
- * shell, which logs it and shows a quiet Retry instead of a silent stale page.
- * @param {() => Promise<void>} fn @param {number} ms
+ * Polls `fn` every `ms` while the page is visible (and `active()` is true, for keep-alive tabs); returns a stop function.
+ * A throw never stops the polling (the next tick may work) and is reported to the shell, which logs it and shows a quiet
+ * Retry instead of a silent stale page.
+ * @param {() => Promise<void>} fn @param {number} ms @param {{active?: (() => boolean)|null}} [opts]
  */
-export function poll(fn, ms) {
-  let timer = 0; let stopped = false; let running = false;
+export function poll(fn, ms, { active = null } = {}) {
+  let timer = 0; let stopped = false; let running = false; let lastRunAt = 0; let dirty = false;
   const tick = async () => {
     if (stopped || running) return;
     clearTimeout(timer);
     running = true;
-    if (!document.hidden) { try { await fn(); } catch (e) { if (!stopped) pollError(e); } }
+    if (!document.hidden && (!active || active())) {
+      lastRunAt = Date.now();
+      dirty = false;
+      try { await fn(); } catch (e) { if (!stopped) pollError(e); }
+    }
     running = false;
     if (!stopped) timer = window.setTimeout(tick, ms);
   };
   // Back to the tab: read at once, not up to a poll later (a hidden tab reads nothing).
-  const onShow = () => { if (!document.hidden) void tick(); };
+  const onShow = () => { if (!document.hidden && (!active || active())) void tick(); };
+  const onResume = () => { if (!document.hidden && active?.() && (dirty || Date.now() - lastRunAt >= ms)) void tick(); };
+  const onMutate = () => { if (active && !active()) dirty = true; };
   document.addEventListener('visibilitychange', onShow);
+  if (active) {
+    window.addEventListener('rag:tab-resume', onResume);
+    window.addEventListener('rag:refresh-shell', onMutate);
+    window.addEventListener('rag:data-changed', onMutate);
+  }
   tick();
-  return () => { stopped = true; clearTimeout(timer); document.removeEventListener('visibilitychange', onShow); };
+  return () => {
+    stopped = true; clearTimeout(timer);
+    document.removeEventListener('visibilitychange', onShow);
+    if (active) {
+      window.removeEventListener('rag:tab-resume', onResume);
+      window.removeEventListener('rag:refresh-shell', onMutate);
+      window.removeEventListener('rag:data-changed', onMutate);
+    }
+  };
 }
 
 /**
@@ -759,9 +838,17 @@ const NAV_ICONS = {
   eye: '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
 };
 
+/** @type {Map<string, SVGElement>} */
+const navIconTemplates = new Map();
+
 /** @param {keyof typeof NAV_ICONS} name */
 export function navIcon(name) {
-  const el = svg('svg', { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
-  el.innerHTML = NAV_ICONS[name] ?? NAV_ICONS.devices;
-  return el;
+  const key = Object.hasOwn(NAV_ICONS, name) ? name : 'devices';
+  let tpl = navIconTemplates.get(key);
+  if (!tpl) {
+    tpl = svg('svg', { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
+    tpl.innerHTML = NAV_ICONS[key];
+    navIconTemplates.set(key, tpl);
+  }
+  return /** @type {SVGElement} */ (tpl.cloneNode(true));
 }

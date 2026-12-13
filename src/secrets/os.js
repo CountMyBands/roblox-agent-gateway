@@ -38,6 +38,9 @@ import { writeFileAtomic } from '../core/files.js';
 const OWNER_ONLY = 0o600; // not-a-rule: POSIX file mode (owner read/write)
 
 export class OsKeychainStore {
+  /** @type {{mtimeMs: number, ctimeMs: number, size: number, ino: number, data: Saved}|null} */
+  #cache = null;
+
   /** @param {string} dataDir @param {{safeStorage?: SafeStorageLike, now?: () => number}} [o] */
   constructor(dataDir, { safeStorage, now = Date.now } = {}) {
     this.kind = 'osKeychain';
@@ -58,15 +61,24 @@ export class OsKeychainStore {
   /** @returns {Saved} */
   #read() {
     try {
-      const data = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      return data && typeof data === 'object' ? data : {};
+      const st = fs.statSync(this.file);
+      const c = this.#cache;
+      if (c && c.mtimeMs === st.mtimeMs && c.ctimeMs === st.ctimeMs && c.size === st.size && c.ino === st.ino) {
+        return c.data;
+      }
+      const parsed = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+      const data = parsed && typeof parsed === 'object' ? parsed : {};
+      this.#cache = { mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, size: st.size, ino: st.ino, data };
+      return data;
     } catch {
+      this.#cache = null;
       return {};
     }
   }
 
   /** @param {Saved} data */
   #write(data) {
+    this.#cache = null;
     writeFileAtomic(this.file, `${JSON.stringify(data, null, 2)}\n`, { mode: OWNER_ONLY });
   }
 
@@ -83,15 +95,16 @@ export class OsKeychainStore {
     const os = this.#os();
     const sealed = os.encryptString(value);
     if (os.decryptString(sealed) !== value) throw new SecretsUnavailable('the OS keychain did not give the secret back');
-    const data = this.#read();
+    const data = { ...this.#read() };
     data[name] = { sealed: sealed.toString('base64'), setAt: new Date(this.now()).toISOString(), length: value.length };
     this.#write(data);
   }
 
   /** @param {string} name */
   async delete(name) {
-    const data = this.#read();
-    if (!Object.hasOwn(data, name)) return false;
+    const existing = this.#read();
+    if (!Object.hasOwn(existing, name)) return false;
+    const data = { ...existing };
     delete data[name];
     this.#write(data);
     return true;

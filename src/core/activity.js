@@ -27,6 +27,8 @@ export class Activity {
     this.logs = logs;
     /** @type {(EventEntry|DecisionEntry)[]} */
     this.entries = history ? /** @type {EventEntry[]} */ (history.list().slice(-DATA_LOGS_ACTIVITY_ENTRIES)) : [];
+    /** Monotonic revision incremented on every recorded entry, so readers can skip unchanged rebuilds. */
+    this.version = 0;
   }
 
   /**
@@ -58,6 +60,7 @@ export class Activity {
   /** @param {EventEntry|DecisionEntry} entry */
   #push(entry) {
     this.entries.push(entry);
+    this.version++;
     this.history?.record(entry);
     for (const log of this.logs) log.record(entry);
     const keep = DATA_LOGS_ACTIVITY_ENTRIES;

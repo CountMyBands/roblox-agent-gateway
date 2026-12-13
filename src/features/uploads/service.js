@@ -1840,17 +1840,20 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
 
   const api = {
     events,
+    needsYouCount,
     /**
      * Pending requests (oldest first), history (newest first) and the badge count. History is every kept request
      * (UPLOADS_HISTORY_MAX_ITEMS) unless o.history limits it to that many newest rows (0: none, for callers that only
      * count). @param {{history?: number}} [o]
      */
     list({ history } = {}) {
-      const kept = queue.history();
+      const wantHistory = Number.isInteger(history) && /** @type {number} */ (history) >= 0 ? /** @type {number} */ (history) : null;
+      const kept = wantHistory === 0 ? [] : queue.history();
+      const slice = wantHistory === null ? kept : kept.slice(0, wantHistory);
       return {
         pending: structuredClone(queue.pending()),
         // ownerReviewable: History offers "Review it myself" on it (UPLOADS_OWNER_REVIEW).
-        history: structuredClone(Number.isInteger(history) && /** @type {number} */ (history) >= 0 ? kept.slice(0, history) : kept).map((/** @type {*} */ r) => (ownerReviewProblem(r) ? r : { ...r, ownerReviewable: true })),
+        history: slice.length ? structuredClone(slice).map((/** @type {*} */ r) => (ownerReviewProblem(r) ? r : { ...r, ownerReviewable: true })) : [],
         needsYou: needsYouCount(),
         locked: Boolean(rules.get('uploads.locked')) || forcedLock,
         forcedLock,
@@ -1861,14 +1864,25 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     get: (id) => { const r = queue.get(id); return r ? structuredClone(r) : null; },
     /**
      * list(), with each pending request's signer lines filled in now (signerCard: signer, creator, grant, warning),
-     * since keys can be swapped while a request waits. For GET /api/uploads. @param {{history?: number}} [o]
+     * since keys can be swapped while a request waits. For GET /api/uploads (read-only JSON serialization: skips
+     * deep-cloning the entire history array). @param {{history?: number}} [o]
      */
     async listWithSigners(o = {}) {
-      const out = api.list(o);
-      await Promise.all(out.pending.map(async (/** @type {*} */ r) => {
+      const wantHistory = Number.isInteger(o?.history) && /** @type {number} */ (o.history) >= 0 ? /** @type {number} */ (o.history) : null;
+      const kept = wantHistory === 0 ? [] : queue.history();
+      const slice = wantHistory === null ? kept : kept.slice(0, wantHistory);
+      const pending = queue.pending().map((/** @type {*} */ r) => ({ ...r }));
+      await Promise.all(pending.map(async (/** @type {*} */ r) => {
         try { Object.assign(r, await signerCard(r)); } catch { Object.assign(r, { signer: null, creator: null, grant: null, warning: null }); }
       }));
-      return out;
+      return {
+        pending,
+        history: slice.length ? slice.map((/** @type {*} */ r) => (ownerReviewProblem(r) ? r : { ...r, ownerReviewable: true })) : [],
+        needsYou: needsYouCount(),
+        locked: Boolean(rules.get('uploads.locked')) || forcedLock,
+        forcedLock,
+        screening: screeningStatus(),
+      };
     },
     /** get(id) with its signer lines filled in when it is still pending. @param {*} id */
     async getWithSigner(id) {

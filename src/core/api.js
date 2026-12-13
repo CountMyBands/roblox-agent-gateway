@@ -159,13 +159,53 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
 
   // ------------------------------------------------------------ open reads (as before)
 
+  const READ_ONLY_TOOLS = new Set(GATEWAY_READ_ONLY_TOOLS);
   /** A tool call marked readOnly when the tool only reads (Activity's "Changes" filter hides those). @param {*} e */
   const withReadOnly = (e) => (e.kind === 'event' && e.type === 'call'
-    ? { ...e, readOnly: router.features.get(e.tool)?.readOnly === true || GATEWAY_READ_ONLY_TOOLS.includes(e.tool) }
+    ? { ...e, readOnly: router.features.get(e.tool)?.readOnly === true || READ_ONLY_TOOLS.has(e.tool) }
     : e);
+
+  /** Supported /api/activity ?kind= filter keys cached per activity.version. */
+  const ACTIVITY_CACHE_KINDS = new Set(['', 'call', 'event', 'decision']);
+  /** Cached pre-serialized /api/activity JSON payloads keyed by kind, invalidated whenever activity.version advances. @type {{version: number, byKind: Map<string, string>}|null} */
+  let activityCache = null;
+  /** Cached agentCalls + downAt indexes from Activity, invalidated whenever activity.version advances. @type {{version: number, agentCalls: Map<string, string>, downAt: Map<string, string>}|null} */
+  let activityIndexCache = null;
+
+  function activityIndex() {
+    const ver = typeof activity.version === 'number' ? activity.version : null;
+    if (ver !== null && activityIndexCache?.version === ver) return activityIndexCache;
+    /** @type {Map<string, string>} window → when an agent's tool call last ran in it (the gateway's own probes don't count) */
+    const agentCalls = new Map();
+    /** @type {Map<string, string>} machine → when it was last reported down */
+    const downAt = new Map();
+    const list = Array.isArray(activity.entries) && ver !== null ? activity.entries : activity.list();
+    for (const e of list) {
+      if (e.kind === 'event' && e.type === 'call' && e.studio) agentCalls.set(e.studio, e.at);
+      if (e.kind === 'decision' && e.constant === 'health.HEALTH_RECONNECT_INITIAL_MS' && e.machine) downAt.set(e.machine, e.at);
+    }
+    const out = { version: ver ?? -1, agentCalls, downAt };
+    if (ver !== null) activityIndexCache = out;
+    return out;
+  }
 
   api.get('/activity', (req, res) => {
     const kind = String(req.query.kind ?? '');
+    const ver = typeof activity.version === 'number' ? activity.version : null;
+    if (ver !== null && ACTIVITY_CACHE_KINDS.has(kind)) {
+      if (!activityCache || activityCache.version !== ver) activityCache = { version: ver, byKind: new Map() };
+      let json = activityCache.byKind.get(kind);
+      if (json === undefined) {
+        const raw = Array.isArray(activity.entries) ? activity.entries : activity.list();
+        const entries = (kind
+          ? raw.filter((e) => (kind === 'call' ? e.kind === 'event' && e.type === 'call' : e.kind === kind))
+          : raw).map(withReadOnly);
+        json = JSON.stringify({ entries });
+        activityCache.byKind.set(kind, json);
+      }
+      res.type('application/json').send(json);
+      return;
+    }
     const entries = activity.list().filter((e) => !kind || (kind === 'call' ? e.kind === 'event' && e.type === 'call' : e.kind === kind)).map(withReadOnly);
     res.json({ entries });
   });
@@ -236,8 +276,11 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     // run_playtest's copy shares (scripted holds): one still starting before the list has it, and the room a multi-client
     // copy keeps for its server and players, as rows: the "N of M" and its rows count what agents are told is in use.
     const held = heldRows(features.scripted?.holds?.() ?? [], listedCopies);
+    /** @type {Map<string, number>} */
+    const heldByMachine = new Map();
+    for (const c of held) heldByMachine.set(c.machine, (heldByMachine.get(c.machine) ?? 0) + (Number(c.slots) || 0));
     /** Room the held rows take on a machine (testCopiesOpen). @param {string} machine */
-    const heldOn = (machine) => held.filter((c) => c.machine === machine).reduce((a, c) => a + (Number(c.slots) || 0), 0);
+    const heldOn = (machine) => heldByMachine.get(machine) ?? 0;
     const copies = [...listedCopies, ...held].filter((c) => linkUp(c.machine)).map((c) => {
       const idleMin = Number(rules.get('testCopies.idleCloseMinutes', { machine: c.machine }));
       return { ...c, closesAt: c.state === 'open' && idleMin > 0 ? new Date(Date.parse(c.lastUsedAt) + idleMin * 60 * 1000).toISOString() : null };
@@ -247,17 +290,11 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     // here only when that is missing or older than the timer's interval, never on every read).
     const health = features.deviceHealth ?? null;
     try { health?.ensureFresh(); } catch { /* the map still answers */ }
-    const entries = activity.list();
-    /** @type {Map<string, string>} window → when an agent's tool call last ran in it (the gateway's own probes don't count) */
-    const agentCalls = new Map();
-    /** @type {Map<string, string>} machine → when it was last reported down */
-    const downAt = new Map();
-    for (const e of entries) {
-      if (e.kind === 'event' && e.type === 'call' && e.studio) agentCalls.set(e.studio, e.at);
-      if (e.kind === 'decision' && e.constant === 'health.HEALTH_RECONNECT_INITIAL_MS' && e.machine) downAt.set(e.machine, e.at);
-    }
+    const { agentCalls, downAt } = activityIndex();
     const listedIds = new Set(listed.map((s) => s.target_studio_id));
-    const copyTargets = new Set(copies.map((c) => c.target).filter(Boolean));
+    /** @type {Map<string, (typeof copies)[number]>} */
+    const copyByTarget = new Map();
+    for (const c of copies) if (c.target && !copyByTarget.has(c.target)) copyByTarget.set(c.target, c);
     /** @type {Map<string, {id: string, role: string, playerNumber: number|null, name: string, pid: number|null, status: string, inUse: boolean}[]>} */
     const sessionsByParent = new Map();
     /** @type {Set<string>} play-session windows folded into their parent copy or Studio */
@@ -265,10 +302,11 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     for (const s of listed) {
       const ps = s.playSession;
       const parentId = ps?.parentTestCopy || ps?.parentStudioId || null;
-      if (!ps || !parentId || (!listedIds.has(parentId) && !copyTargets.has(parentId))) continue;
+      if (!ps || !parentId || (!listedIds.has(parentId) && !copyByTarget.has(parentId))) continue;
       foldedIds.add(s.target_studio_id);
-      if (!sessionsByParent.has(parentId)) sessionsByParent.set(parentId, []);
-      sessionsByParent.get(parentId)?.push({
+      let list = sessionsByParent.get(parentId);
+      if (!list) { list = []; sessionsByParent.set(parentId, list); }
+      list.push({
         id: s.target_studio_id,
         role: ps.role,
         playerNumber: ps.playerNumber ?? null,
@@ -280,11 +318,14 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     }
     const rows = listed.map((s) => {
       const copy = testCopies.copies.testCopyOf(s.target_studio_id) ?? (s.launchingCopy ? { ...s.launchingCopy, kind: 'test' } : null);
-      const listedCopy = copy ? copies.find((c) => c.target === s.target_studio_id) : null;
+      const listedCopy = copy ? copyByTarget.get(s.target_studio_id) ?? null : null;
       const owner = copy ? 'testCopy' : (s.owner ?? 'user');
       // TEST_COPIES_REFERENCE_COPIES: a copy of a reference place file is a Studio window named after its file, with no project.
       const reference = copy?.kind === 'reference' ? copy.reference || 'Reference copy' : null;
       const playSessions = sessionsByParent.get(s.target_studio_id) ?? [];
+      const playMode = studios.studios.playModeOf?.(s.target_studio_id);
+      const pluginProblem = rojo?.api.pluginProblem?.(s.target_studio_id);
+      const note = health?.noteOf?.(s.target_studio_id);
       return {
         id: s.target_studio_id, machine: s.machine, name: reference ?? (s.displayName || stripPlaceIdSuffix(s.name) || s.name),
         place: s.place ? { id: s.place.placeId, universeId: s.place.universeId, name: s.place.name } : null,
@@ -294,38 +335,47 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
         ...(s.noPlaceOpen ? { noPlaceOpen: true } : {}),
         ...(s.playSession ? { playSession: s.playSession } : {}),
         ...(playSessions.length ? { playSessions } : {}),
-        ...(studios.studios.playModeOf?.(s.target_studio_id) ? { playMode: studios.studios.playModeOf(s.target_studio_id) } : {}),
+        ...(playMode ? { playMode } : {}),
         status: s.status, inUse: s.inUse || playSessions.some((p) => p.inUse), heldBy: s.playtestHolder, rojo: s.rojo, openedAt: s.openedAt, lastCallAt: s.lastCallAt,
         lastAgentCallAt: agentCalls.get(s.target_studio_id) ?? null,
         // Still on an older Studio plugin than the one on its machine: Devices shows "Restart Studio to finish the update".
         ...(rojo?.api.pluginRestart?.(s.target_studio_id) ? { pluginRestart: true } : {}),
         // Its plugin was refused lately for no valid machine secret (ROJO_PLUGIN_OLD_WINDOW_SEEN_MS): {reason: 'oldPlugin', text}.
-        ...(rojo?.api.pluginProblem?.(s.target_studio_id) ? { pluginProblem: rojo.api.pluginProblem(s.target_studio_id) } : {}),
+        ...(pluginProblem ? { pluginProblem } : {}),
         // Its worst problem and the fix (features/deviceHealth): {reason, text, fix, since, also}, or null.
         health: health?.windowOf(s.target_studio_id) ?? null,
         // A grey note, never a problem (HEALTH_STATUS_RELAY_INLINE_IS_NOTE): {key: 'relaySlow', text, cause}.
-        ...(health?.noteOf?.(s.target_studio_id) ? { note: health.noteOf(s.target_studio_id) } : {}),
+        ...(note ? { note } : {}),
       };
     });
     // One run_playtest run spread over several copies (Copies per run): each says which part it is, in the order they
     // opened ("Part 1 of 2"), so two copies with one title on two machines read as one run, not as a duplicate.
     /** @type {Map<string, typeof copies>} */
     const runs = new Map();
-    for (const c of copies) if (c.run && c.kind !== 'reference') runs.set(c.run, [...(runs.get(c.run) ?? []), c]);
-    const runPartOf = (/** @type {(typeof copies)[number]} */ c) => {
-      const parts = c.run ? runs.get(c.run) : null;
-      if (!parts || parts.length < 2) return null;
-      const ordered = [...parts].sort((a, b) => a.openedAt.localeCompare(b.openedAt));
-      return { index: ordered.indexOf(c) + 1, of: ordered.length };
-    };
-    const allCopies = copies.map((c) => {
+    for (const c of copies) {
+      if (!c.run || c.kind === 'reference') continue;
+      let list = runs.get(c.run);
+      if (!list) { list = []; runs.set(c.run, list); }
+      list.push(c);
+    }
+    /** @type {Map<(typeof copies)[number], {index: number, of: number}>} */
+    const runPartMap = new Map();
+    for (const parts of runs.values()) {
+      if (parts.length < 2) continue;
+      parts.sort((a, b) => a.openedAt.localeCompare(b.openedAt));
+      for (let i = 0; i < parts.length; i++) runPartMap.set(parts[i], { index: i + 1, of: parts.length });
+    }
+    /** @type {typeof copies} */
+    const enrichedCopies = [];
+    /** @type {typeof copies} */
+    const referenceCopies = [];
+    for (const c of copies) {
       const playSessions = c.target ? sessionsByParent.get(c.target) : null;
-      const runPart = runPartOf(c);
-      return { ...c, ...(playSessions?.length ? { playSessions } : {}), ...(runPart ? { runPart } : {}) };
-    });
-    // Reference copies (TEST_COPIES_REFERENCE_COPIES) are Studio windows on the map, never test copies.
-    const enrichedCopies = allCopies.filter((c) => c.kind !== 'reference');
-    const referenceCopies = allCopies.filter((c) => c.kind === 'reference');
+      const runPart = runPartMap.get(c) ?? null;
+      const enriched = { ...c, ...(playSessions?.length ? { playSessions } : {}), ...(runPart ? { runPart } : {}) };
+      if (c.kind === 'reference') referenceCopies.push(enriched);
+      else enrichedCopies.push(enriched);
+    }
     // Why a machine paired by code is down, when it is its pairing (Devices: "Pair again"):
     // pairingRejected = the hub refused its app's token; pairingMissing = the hub keeps no token for it.
     /** @type {Map<string, {reason: 'pairingRejected'|'pairingMissing', reasonSince: string|null}>} */
@@ -336,32 +386,49 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
       if (refusedAt) pairing.set(b.id, { reason: 'pairingRejected', reasonSince: refusedAt });
       else if (!(await auth.hasDeviceToken(b.id))) pairing.set(b.id, { reason: 'pairingMissing', reasonSince: null });
     }
+    /** @type {Map<string, typeof rows>} */
+    const rowsByMachine = new Map();
+    for (const r of rows) {
+      let list = rowsByMachine.get(r.machine);
+      if (!list) { list = []; rowsByMachine.set(r.machine, list); }
+      list.push(r);
+    }
+    /** @type {Map<string, typeof enrichedCopies>} */
+    const copiesByMachine = new Map();
+    for (const c of enrichedCopies) {
+      let list = copiesByMachine.get(c.machine);
+      if (!list) { list = []; copiesByMachine.set(c.machine, list); }
+      list.push(c);
+    }
     const machines = [...router.backends.values()].map((b) => {
-      const mine = rows.filter((s) => s.machine === b.id);
+      const mine = rowsByMachine.get(b.id) ?? [];
       /** @type {Map<string, {key: string|null, name: string|null, rojo: string[], studios: string[], testCopies: {target: string, purpose: string|null, state: string, file: string|null, placeId: string|null, project: string|null}[]}>} */
       const groups = new Map();
       const group = (/** @type {string|null} */ key, /** @type {string|null} */ name) => {
         const k = key ?? '';
-        if (!groups.has(k)) groups.set(k, { key, name, rojo: [], studios: [], testCopies: [] });
-        const g = /** @type {*} */ (groups.get(k));
+        let g = groups.get(k);
+        if (!g) { g = { key, name, rojo: [], studios: [], testCopies: [] }; groups.set(k, g); }
         g.name ||= name;
         return g;
       };
-      for (const s of mine.filter((x) => x.kind !== 'testCopy' && !foldedIds.has(x.id))) {
+      for (const s of mine) {
+        if (s.kind === 'testCopy' || foldedIds.has(s.id)) continue;
         const g = group(s.project, s.place?.name ?? null);
         g.studios.push(s.id);
         for (const p of s.rojo ?? []) if (!g.rojo.includes(p)) g.rojo.push(p);
       }
-      for (const c of enrichedCopies.filter((x) => x.machine === b.id)) {
+      for (const c of copiesByMachine.get(b.id) ?? []) {
         // file names the copy exactly, so a copy with no window yet never borrows another copy's game on Devices.
         group(c.placeId || c.project || null, null).testCopies.push({ target: c.target, purpose: c.purpose, state: c.state, file: c.file ?? null, placeId: c.placeId ?? null, project: c.project ?? null });
       }
+      const desc = devices?.describe?.(b.id) ?? null;
       // An app paired by code: the route its hello says it dialled (Tailscale or LAN), while it is connected.
-      const route = b.machine?.transport?.kind === 'device' ? devices?.describe?.(b.id)?.route : null;
+      const route = b.machine?.transport?.kind === 'device' ? desc?.route : null;
       const via = route === 'tailscale' || route === 'lan' || route === 'manual' ? route : null;
       // Laptop or desktop: the machine's own report (its app's hello; the hub's own probe), the setting over it.
-      const reportedForm = b.remote ? formFactorOf(devices?.describe?.(b.id)?.client?.formFactor) : localFormFactorNow();
+      const reportedForm = b.remote ? formFactorOf(desc?.client?.formFactor) : localFormFactorNow();
       const setForm = rules.get('machines.formFactor', { machine: b.id });
+      const studioAccount = signIn.studioMcp?.summaryOf(b.id) ?? null;
       return {
         ...machineBasics(b), remote: Boolean(b.remote),
         formFactor: formFactorOf(setForm) ?? reportedForm, formFactorReported: reportedForm,
@@ -375,7 +442,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
           const kind = b.machine?.transport?.kind === 'device' ? 'device' : 'thisPC';
           const port = kind === 'device' ? info().devicePort ?? null : null;
           // A machine with an app: its route list (devices.routes), in its order, each with what it dials and how it went.
-          const list = kind === 'device' || devices?.describe?.(b.id)?.connected ? devices?.routeList?.(b.id) ?? null : null;
+          const list = kind === 'device' || desc?.connected ? devices?.routeList?.(b.id) ?? null : null;
           return { kind, ...(via ? { via } : {}), ...(port ? { port } : {}), ...(list ? { routes: list } : {}) };
         })(),
         downSince: b.state === 'connected' ? null : downAt.get(b.id) ?? null,
@@ -391,10 +458,10 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
         // Reference copies open there: not in the "N of M" above, but they take room under testCopiesMax.
         referenceCopiesOpen: testCopies.copies.openCount?.(b.id, { kind: 'reference' }) ?? null,
         // The Roblox account Studio there runs as and its MCP server switch (SIGN_IN_STUDIO_MCP_TURN_ON), when it can be read.
-        studioAccount: signIn.studioMcp?.summaryOf(b.id) ?? null,
+        studioAccount,
         // run_playtest's newest asset warning there (PLAYTESTS_SCRIPTED_ASSET_WARNING_TEXT), while Studio there still runs as
         // the account it was read under: a grey line, never a hold. {game, text, account, at} or null.
-        assetWarning: assetWarningOf(b.id, signIn.studioMcp?.summaryOf(b.id)?.account ?? null),
+        assetWarning: assetWarningOf(b.id, studioAccount?.account ?? null),
         // Red alerts for this machine (Devices and the topbar): Studio's MCP server off, copies not connecting.
         alerts: machineAlerts(b.id),
         // machines.staleLinkRestart: its Studio updated under its link, which restarts by itself when its runs end
@@ -421,9 +488,12 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
       // placeIds: the project's servePlaceIds, so the map can group a project with its place's windows.
       // missing: its project file on this PC is gone (the map leaves an idle one out).
       rojo: rojo ? (() => {
-        const list = rojo.api.list();
-        return rojo.api.map().map((e) => {
-          const p = list.find((x) => x.id === e.project);
+        const mapped = rojo.api.map();
+        if (!mapped.length || Object.hasOwn(mapped[0], 'placeIds')) return mapped;
+        // Fallback for test doubles whose map() omits placeIds/missing.
+        const byId = new Map(rojo.api.list().map((x) => [x.id, x]));
+        return mapped.map((e) => {
+          const p = byId.get(e.project);
           return { ...e, placeIds: p?.placeIds ?? null, ...(p?.missing ? { missing: true } : {}) };
         });
       })() : leases.list(),

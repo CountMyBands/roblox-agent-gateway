@@ -9,7 +9,7 @@
 // the System pages (#/settings/changes) lists each change with Undo. A rule not placed below
 // still shows, under "Other", so a new rule is never hidden.
 import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName, problemIcon, agoText, routeName, routeEntry } from '../ui.js';
-import { get, post, del, isHub } from '../api.js';
+import { get, getShared, post, del, isHub } from '../api.js';
 
 // ------------------------------------------------------------------ layout
 
@@ -539,13 +539,23 @@ const PATHS = {
   wait: 'M8 2a6 6 0 1 1 0 12A6 6 0 0 1 8 2zM6.7 6v4M9.3 6v4',
   x: 'M4.5 4.5l7 7M11.5 4.5l-7 7',
 };
+/** @type {Map<string, SVGElement>} */
+const siconTemplates = new Map();
+
 /** @param {string} name @param {string} [cls] */
 export function sicon(name, cls) {
   // Rojo is always Rojo's own R mark (the user), never a drawn letter.
   // Rojo's real R mark, drawn in the text colour like the other icons (the user: not red here; red is only Devices' Syncing pill).
   if (name === 'rojo') return h('span', { class: `set-rojo${cls ? ` ${cls}` : ''}`, 'aria-hidden': 'true' });
   if (!PATHS[name]) return icon(/** @type {*} */ (name), cls);
-  return svg('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', class: cls, 'aria-hidden': 'true' }, svg('path', { d: PATHS[name] }));
+  let tpl = siconTemplates.get(name);
+  if (!tpl) {
+    tpl = svg('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, svg('path', { d: PATHS[name] }));
+    siconTemplates.set(name, tpl);
+  }
+  const el = /** @type {SVGElement} */ (tpl.cloneNode(true));
+  if (cls) el.setAttribute('class', cls);
+  return el;
 }
 
 // ------------------------------------------------------------------ the window
@@ -574,16 +584,32 @@ export async function mount(ctx) {
   const st = { waiting: firstOpen, focusSearch: firstOpen, route: parseRoute(ctx.rest), highlight: ctx.query?.get('highlight') || '', didScrollHl: false, query: '', toolFilter: '', errors: new Map(), loadError: null, hubDialog: null, lockDialog: null, offDialog: null, adding: false, focusAdd: false };
   const hub = isHub();
   let alive = true;
+  let lastLoadedAt = 0;
+  let searchRaf = 0;
+  let dataRev = 0;
+  const pageCache = new Map();
+  let memoPlacedRef = null;
+  let memoPlacedVal = null;
+  const placedRules = () => {
+    const list = cache.settings?.rules;
+    if (list === memoPlacedRef && memoPlacedVal) return memoPlacedVal;
+    memoPlacedRef = list;
+    memoPlacedVal = placeRules(list ?? []);
+    return memoPlacedVal;
+  };
+  const bumpDataRev = () => { dataRev++; pageCache.clear(); };
 
   async function load() {
     try {
-      const [settings, status, map, tools, history] = await Promise.all([
-        get('/settings'), get('/status').catch(() => null), get('/devices-map').catch(() => null), get('/tools').catch(() => null),
+      const [settings, status, map, tools, history, setup] = await Promise.all([
+        get('/settings'), getShared('/status').catch(() => null), getShared('/devices-map').catch(() => null), get('/tools').catch(() => null),
         get('/settings/history').then((x) => x?.changes ?? [], () => null),
+        // Get started (GET /api/setup): the hub only, for General's Show row.
+        isHub() ? get('/setup').catch(() => null) : Promise.resolve(null),
       ]);
-      // Get started (GET /api/setup): the hub only, for General's Show row.
-      const setup = isHub() ? await get('/setup').catch(() => null) : null;
       Object.assign(cache, { settings, status, map, tools, history, setup });
+      bumpDataRev();
+      lastLoadedAt = Date.now();
       st.loadError = null;
     } catch (e) { st.loadError = humanError(e, 'Could not load settings.'); }
     if (alive) draw();
@@ -591,53 +617,97 @@ export async function mount(ctx) {
 
   // -------------------------------------------------------------- data views
 
-  const rules = () => new Map((cache.settings?.rules ?? []).map((r) => [r.id, r]));
+  let memoSettingsRef = null;
+  /** @type {Map<string, *>} */
+  let memoRules = new Map();
+  const rules = () => {
+    if (cache.settings === memoSettingsRef) return memoRules;
+    memoSettingsRef = cache.settings;
+    memoRules = new Map((cache.settings?.rules ?? []).map((r) => [r.id, r]));
+    return memoRules;
+  };
   const hubId = () => cache.status?.hub ?? cache.map?.hub ?? null;
-  /** @returns {{id: string, name: string, hub: boolean, os: string, osDetected: string|null, reach: string, state: string, enabled: boolean, connectedAt: string|null}[]} */
+
+  let memoMachinesKey = /** @type {[*, *, *]} */ ([null, null, null]);
+  /** @type {{id: string, name: string, hub: boolean, os: string, osDetected: string|null, reach: string, state: string, enabled: boolean, connectedAt: string|null, routes: *|null, configLabel: string, signedOut: boolean, reason: string|null, reasonSince: string|null, formFactor: string|null, formFactorReported: string|null}[]} */
+  let memoMachines = [];
+  /** @type {Map<string, (typeof memoMachines)[number]>} */
+  let memoMachineById = new Map();
+  /** @returns {typeof memoMachines} */
   function machines() {
+    if (memoMachinesKey[0] === cache.settings && memoMachinesKey[1] === cache.status && memoMachinesKey[2] === cache.map) {
+      return memoMachines;
+    }
+    memoMachinesKey = [cache.settings, cache.status, cache.map];
     const R = rules();
-    return (cache.settings?.machines ?? []).map((id) => {
-      const s = cache.status?.machines?.find((m) => m.name === id);
-      const mm = cache.map?.machines?.find((m) => m.id === id);
-      const label = R.get('machines.label')?.machines?.[id]?.value;
-      const os = R.get('machines.os')?.machines?.[id]?.value ?? 'auto';
-      return {
-        id, name: machineName(label || s?.label || mm?.label, id), hub: id === hubId(), os, reach: mm?.reach?.kind ?? (s?.remote ? 'device' : 'thisPC'),
+    const statusByName = new Map((cache.status?.machines ?? []).map((m) => [m.name, m]));
+    const mapById = new Map((cache.map?.machines ?? []).map((m) => [m.id, m]));
+    const hubNow = hubId();
+    const labelMap = R.get('machines.label')?.machines;
+    const osMap = R.get('machines.os')?.machines;
+    const enabledMap = R.get('machines.enabled')?.machines;
+    memoMachineById = new Map();
+    memoMachines = (cache.settings?.machines ?? []).map((id) => {
+      const s = statusByName.get(id);
+      const mm = mapById.get(id);
+      const label = labelMap?.[id]?.value;
+      const os = osMap?.[id]?.value ?? 'auto';
+      const entry = {
+        id, name: machineName(label || s?.label || mm?.label, id), hub: id === hubNow, os, reach: mm?.reach?.kind ?? (s?.remote ? 'device' : 'thisPC'),
         // Its route list as the link reports it (devices.routes): each route's address and state, for routeRows.
         routes: mm?.reach?.routes ?? null,
         configLabel: s?.label || mm?.label || '', state: s?.state ?? mm?.state ?? 'unknown',
         // The Devices map's word wins (SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO: nothing while the link is down, quiet with no Studio open).
         signedOut: mm ? mm.signIn === 'signed_out' : s?.signIn === 'signed_out' || s?.robloxAuth === 'signed_out' || Boolean(s?.signedOut),
         reason: mm?.reason ?? null, reasonSince: mm?.reasonSince ?? null,
-        enabled: R.get('machines.enabled')?.machines?.[id]?.value !== false, connectedAt: s?.connectedAt ?? null,
+        enabled: enabledMap?.[id]?.value !== false, connectedAt: s?.connectedAt ?? null,
         osDetected: cache.settings?.os?.[id] ?? null,
         formFactor: mm?.formFactor ?? null, formFactorReported: mm?.formFactorReported ?? null,
       };
+      memoMachineById.set(id, entry);
+      return entry;
     });
+    return memoMachines;
   }
-  const nameOf = (id) => machines().find((m) => m.id === id)?.name ?? id;
+  const nameOf = (id) => { machines(); return memoMachineById.get(id)?.name ?? id; };
   const machineIcon = (m) => machineIconName(m);
   /** The machine a route names, by id or by name. */
   const routeMachine = () => {
     const want = st.route.machine;
-    return want ? machines().find((m) => m.id === want) ?? machines().find((m) => m.name.toLowerCase() === want.toLowerCase()) ?? null : null;
+    if (!want) return null;
+    const list = machines();
+    const byId = memoMachineById.get(want);
+    if (byId) return byId;
+    const lower = want.toLowerCase();
+    return list.find((m) => m.name.toLowerCase() === lower) ?? null;
   };
 
   // -------------------------------------------------------------- writes
 
   /** Settings and history after a change. @param {string} rule */
   async function reloadAfter(rule) {
-    cache.settings = await get('/settings');
-    cache.history = await get('/settings/history').then((x) => x?.changes ?? [], () => cache.history);
-    if (rule === 'machines.hub' || rule === 'machines.label') cache.status = await get('/status').catch(() => cache.status);
-    if (rule === 'tools.disabled') cache.tools = await get('/tools').catch(() => cache.tools);
+    const [settings, history, status, tools] = await Promise.all([
+      get('/settings'),
+      get('/settings/history').then((x) => x?.changes ?? [], () => cache.history),
+      rule === 'machines.hub' || rule === 'machines.label' ? get('/status').catch(() => cache.status) : Promise.resolve(cache.status),
+      rule === 'tools.disabled' ? get('/tools').catch(() => cache.tools) : Promise.resolve(cache.tools),
+    ]);
+    cache.settings = settings;
+    cache.history = history;
+    cache.status = status;
+    cache.tools = tools;
+    bumpDataRev();
   }
 
   /** A new value, or with reset: back to the layer below (POST /settings/revert, a gateway decision). @param {string} rule @param {{scope?: string, target?: string, value?: *, reset?: boolean, unlock?: boolean, confirmed?: boolean}} body */
   async function write(rule, body) {
+    pageCache.clear();
     const key = `${rule}|${body.target ?? ''}`;
     // Turning a machine off while an agent works there asks first (offDialog); its button writes with confirmed.
     if (rule === 'machines.enabled' && body.value === false && body.target && !body.confirmed) {
+      // Always fetch a fresh map before disabling so newly started agent work is never missed.
+      const freshMap = await get('/devices-map').catch(() => null);
+      if (freshMap) cache.map = freshMap;
       const working = agentWindowsOn(cache.map, body.target);
       if (working.length) { st.offDialog = { body, working, busy: false }; draw(); return; }
     }
@@ -1116,7 +1186,7 @@ export async function mount(ctx) {
   // -------------------------------------------------------------- pages
 
   function globalPage(pageId) {
-    const R = rules(); const p = PAGES[pageId]; const placed = placeRules(cache.settings.rules);
+    const R = rules(); const p = PAGES[pageId]; const placed = placedRules();
     const out = p.sections.map((s) => {
       if (s.rows[0] === '@tools') return toolsSection('global');
       return section(s.title, s.note, s.rows.map((id) => (id === '@hub' ? hubRow() : id === '@setup' ? setupRow() : id === '@approval' ? approvalTable() : R.get(id) ? ruleRow(R.get(id), 'global') : null)));
@@ -1126,7 +1196,7 @@ export async function mount(ctx) {
   }
 
   function machinePage(m) {
-    const R = rules(); const placed = placeRules(cache.settings.rules);
+    const R = rules(); const placed = placedRules();
     const pairBroken = m.state !== 'connected' && (m.reason === 'pairingRejected' || m.reason === 'pairingMissing');
     // Signed out has its own banner above; the Connection header says only how the link is.
     const state = !m.enabled ? h('span', { class: 'muted' }, 'Turned off') : m.hub ? h('span', { class: 'muted' }, 'This PC')
@@ -1154,7 +1224,12 @@ export async function mount(ctx) {
     const su = cache.setup;
     if (!su) return null;
     const show = async () => {
-      try { cache.setup = await post('/setup/hidden', { hidden: !su.hidden }); st.errors.delete('setup|'); } catch (e) { st.errors.set('setup|', humanError(e, 'Could not change it.')); }
+      try {
+        cache.setup = await post('/setup/hidden', { hidden: !su.hidden });
+        bumpDataRev();
+        st.errors.delete('setup|');
+        window.dispatchEvent(new CustomEvent('rag:setup-changed', { detail: cache.setup }));
+      } catch (e) { st.errors.set('setup|', humanError(e, 'Could not change it.')); }
       if (alive) draw();
     };
     return h('div', { class: 'set-row' },
@@ -1325,21 +1400,40 @@ export async function mount(ctx) {
 
   // -------------------------------------------------------------- frame
 
+  /** @type {Map<string, HTMLElement>} */
+  const navLinksByKey = new Map();
+  /** @type {HTMLElement|null} */
+  let activeNavEl = null;
+
   function nav() {
-    const ms = machines(); const r = st.route; const q = st.query.trim();
+    navLinksByKey.clear();
+    activeNavEl = null;
+    const ms = machines();
     const shows = machineNavShows({ loaded: Boolean(cache.settings), hub: isHub() });
-    const item = (href, ic, label, on, extra) => h('a', { href, class: `set-nav-i${on ? ' on' : ''}`, 'aria-current': on ? 'page' : null }, ic, h('span', { class: 'lbl' }, label), extra);
-    const page = (id) => item(`#/settings/${id}`, sicon(PAGES[id].icon), PAGES[id].title, !q && r.page === id);
+    const item = (href, ic, label, on, extra, key = null) => {
+      const a = h('a', { href, class: `set-nav-i${on ? ' on' : ''}`, 'aria-current': on ? 'page' : null }, ic, h('span', { class: 'lbl' }, label), extra);
+      if (key) navLinksByKey.set(key, a);
+      return a;
+    };
+    const page = (id) => item(`#/settings/${id}`, sicon(PAGES[id].icon), PAGES[id].title, false, null, id);
     return h('nav', { class: 'set-nav', 'aria-label': 'Settings pages' },
       page('general'),
       h('div', { class: 'set-nav-h' }, 'Rules'), page('agents'), page('uploads'), page('rojo'),
       h('div', { class: 'set-nav-h' }, 'Machines'), page('all'),
-      !shows.machines ? null : ms.map((m) => item(`#/settings/machine/${encodeURIComponent(m.id)}`, icon(machineIcon(m)), m.name, !q && routeMachine()?.id === m.id,
-        m.signedOut ? problemIcon('signedOut') : m.hub ? h('span', { class: 'tag set-hub' }, 'Hub') : !m.enabled ? h('span', { class: 'set-off' }, 'off') : null)),
+      !shows.machines ? null : ms.map((m) => item(`#/settings/machine/${encodeURIComponent(m.id)}`, icon(machineIcon(m)), m.name, false,
+        m.signedOut ? problemIcon('signedOut') : m.hub ? h('span', { class: 'tag set-hub' }, 'Hub') : !m.enabled ? h('span', { class: 'set-off' }, 'off') : null, `machine:${m.id}`)),
       shows.add ? item('#/add-machine', icon('plus'), 'Add a machine', false, null) : null,
       h('div', { class: 'set-nav-h' }, 'System'), page('network'), page('storage'), page('updates'),
       // Recent changes (with Undo) lives here; the user removed the "N changed from default" footer (2026-12-04).
-      item('#/settings/changes', icon('activity'), 'Recent changes', !q && r.page === 'changes', null));
+      item('#/settings/changes', icon('activity'), 'Recent changes', false, null, 'changes'));
+  }
+
+  function syncActiveNav(key) {
+    const next = key ? navLinksByKey.get(key) ?? null : null;
+    if (activeNavEl === next) return;
+    if (activeNavEl) { activeNavEl.classList.remove('on'); activeNavEl.removeAttribute('aria-current'); }
+    activeNavEl = next;
+    if (activeNavEl) { activeNavEl.classList.add('on'); activeNavEl.setAttribute('aria-current', 'page'); }
   }
 
   function crumbs() {
@@ -1371,57 +1465,166 @@ export async function mount(ctx) {
     return per ? h('span', { class: 'set-note' }, icon('monitor'), 'A machine can set its own') : null;
   }
 
+  /** Persistent Settings modal shell so typing in Search or switching sub-pages never tears down the window/sidebar. */
+  let shellBuilt = false;
+  /** @type {HTMLInputElement|null} */ let searchInputEl = null;
+  /** @type {HTMLElement|null} */ let navSlotEl = null;
+  /** @type {HTMLElement|null} */ let crumbsSlotEl = null;
+  /** @type {HTMLElement|null} */ let headNoteSlotEl = null;
+  /** @type {HTMLElement|null} */ let bodyEl = null;
+  /** @type {HTMLElement|null} */ let colEl = null;
+  /** @type {HTMLElement|null} */ let dialogHostEl = null;
+  let lastNavDataSig = '';
+  let lastCrumbsSig = '';
+  let lastNoteSig = '';
+  let lastDlgOpen = false;
+
+  const scheduleSearchDraw = () => {
+    if (searchRaf) return;
+    searchRaf = requestAnimationFrame(() => { searchRaf = 0; if (alive) draw(); });
+  };
+
+  function ensureShell() {
+    if (shellBuilt) return;
+    shellBuilt = true;
+    searchInputEl = /** @type {HTMLInputElement} */ (h('input', {
+      type: 'search', placeholder: 'Search settings', value: st.query, 'aria-label': 'Search settings', 'data-fk': 'search',
+      oninput: (e) => { st.query = e.target.value; scheduleSearchDraw(); },
+      onkeydown: (e) => { if (e.key === 'Escape' && st.query) { e.stopPropagation(); st.query = ''; searchInputEl.value = ''; draw(); } },
+    }));
+    navSlotEl = h('div', { style: { display: 'contents' } });
+    crumbsSlotEl = h('div', { style: { display: 'contents' } });
+    headNoteSlotEl = h('div', { style: { display: 'contents' } });
+    colEl = h('div', { class: 'set-col' });
+    bodyEl = h('div', { class: 'set-body' }, colEl);
+    dialogHostEl = h('div', { style: { display: 'contents' } });
+    render(root,
+      h('div', { class: 'scrim set-scrim', onclick: (e) => { if (e.target === e.currentTarget) ctx.closeOverlay(); } },
+        h('div', { class: 'window set-win', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Settings' },
+          h('aside', { class: 'set-side' },
+            h('label', { class: 'set-search' }, icon('search'), searchInputEl, h('kbd', null, '/')),
+            navSlotEl),
+          h('section', { class: 'set-main' },
+            h('header', { class: 'set-head' }, crumbsSlotEl, h('div', { class: 'set-head-r' }, headNoteSlotEl,
+              h('button', { type: 'button', class: 'set-close', 'aria-label': 'Close settings', onclick: () => ctx.closeOverlay() }, icon('close')))),
+            bodyEl))),
+      dialogHostEl);
+  }
+
   function draw() {
     // Nothing until the first answer (or SETTINGS_FIRST_PAINT_WAIT_MS on a slow hub, then Loading…).
     if (st.waiting && !cache.settings && !st.loadError) { render(root); return; }
     st.waiting = false;
-    // Keep focus, caret and scroll across a redraw.
+    ensureShell();
+
+    // Keep focus, caret and scroll across redraws inside the body/dialogs (search input stays persistent in DOM).
     const active = /** @type {HTMLElement|null} */ (document.activeElement);
-    const fk = active?.getAttribute?.('data-fk');
-    const caret = active && 'selectionStart' in active ? [active.selectionStart, active.selectionEnd] : null;
-    const scroll = root.querySelector('.set-body')?.scrollTop ?? 0;
-    const hadDialog = Boolean(root.querySelector('.hub-dlg'));
+    const keepInBody = active && active !== searchInputEl && root.contains(active);
+    const fk = keepInBody ? active.getAttribute?.('data-fk') : null;
+    const caret = keepInBody && 'selectionStart' in active ? [active.selectionStart, active.selectionEnd] : null;
+    const scroll = bodyEl?.scrollTop ?? 0;
+    const hadDialog = Boolean(dialogHostEl?.querySelector('.hub-dlg'));
 
-    render(root, h('div', { class: 'scrim set-scrim', onclick: (e) => { if (e.target === e.currentTarget) ctx.closeOverlay(); } },
-      h('div', { class: 'window set-win', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Settings' },
-        h('aside', { class: 'set-side' },
-          h('label', { class: 'set-search' }, icon('search'),
-            h('input', {
-              type: 'search', placeholder: 'Search settings', value: st.query, 'aria-label': 'Search settings', 'data-fk': 'search',
-              oninput: (e) => { st.query = e.target.value; draw(); },
-              onkeydown: (e) => { if (e.key === 'Escape' && st.query) { e.stopPropagation(); st.query = ''; draw(); } },
-            }),
-            h('kbd', null, '/')),
-          nav()),
-        h('section', { class: 'set-main' },
-          h('header', { class: 'set-head' }, crumbs(), h('div', { class: 'set-head-r' }, headNote(),
-            h('button', { type: 'button', class: 'set-close', 'aria-label': 'Close settings', onclick: () => ctx.closeOverlay() }, icon('close')))),
-          h('div', { class: 'set-body' }, h('div', { class: 'set-col' }, body()))))),
-    hubDialog(), lockDialog(), offDialog());
+    if (searchInputEl && searchInputEl.value !== st.query) searchInputEl.value = st.query;
 
-    root.querySelector('.set-body').scrollTop = scroll;
+    const ms = machines();
+    const q = st.query.trim();
+    const searching = Boolean(q);
+    const rm = routeMachine();
+    // Rebuild the Settings sidebar ONLY when the machine list/badges change — page switches just toggle .on in O(1).
+    const navDataSig = `${Boolean(cache.settings)}|${ms.map((m) => `${m.id}:${m.name}:${m.hub ? 1 : 0}:${m.enabled ? 1 : 0}:${m.signedOut ? 1 : 0}:${m.formFactor ?? ''}`).join(',')}`;
+    if (navDataSig !== lastNavDataSig && navSlotEl) {
+      lastNavDataSig = navDataSig;
+      render(navSlotEl, nav());
+    }
+    syncActiveNav(searching ? '' : rm ? `machine:${rm.id}` : st.route.page);
+
+    const crumbsSig = `${searching ? 'search' : st.route.machine ? `m:${rm?.name ?? st.route.machine}` : st.route.page}`;
+    if (crumbsSig !== lastCrumbsSig && crumbsSlotEl) {
+      lastCrumbsSig = crumbsSig;
+      render(crumbsSlotEl, crumbs());
+    }
+
+    const noteEl = headNote();
+    const noteSig = `${ro ? 1 : 0}|${searching ? 1 : 0}|${st.route.machine ?? ''}|${st.route.page}|${Boolean(cache.settings)}|${Boolean(noteEl)}`;
+    if (noteSig !== lastNoteSig && headNoteSlotEl) {
+      lastNoteSig = noteSig;
+      render(headNoteSlotEl, noteEl);
+    }
+
+    const hasDlg = Boolean(st.hubDialog || st.lockDialog || st.offDialog);
+    if (hadDialog && !hasDlg) pageCache.clear();
+    // Keep-alive page cache: clean non-search pages swap pre-rendered DOM subtrees in <0.1ms with zero element creation.
+    const cacheable = Boolean(cache.settings) && !searching && !hasDlg && !st.errors.size && !st.adding && !st.removeAsk && !st.removeBusy && !st.toolFilter && !st.highlight && !st.unpaired?.size;
+    const pageKey = cacheable ? `${rm ? `m:${rm.id}` : st.route.page}|${dataRev}` : '';
+    if (bodyEl) {
+      if (cacheable) {
+        let cachedCol = pageCache.get(pageKey);
+        if (!cachedCol) {
+          cachedCol = h('div', { class: 'set-col' }, body());
+          pageCache.set(pageKey, cachedCol);
+        }
+        colEl = cachedCol;
+        if (bodyEl.firstChild !== cachedCol) bodyEl.replaceChildren(cachedCol);
+      } else {
+        const freshCol = h('div', { class: 'set-col' }, body());
+        colEl = freshCol;
+        bodyEl.replaceChildren(freshCol);
+      }
+    }
+
+    if ((hasDlg || lastDlgOpen) && dialogHostEl) {
+      lastDlgOpen = hasDlg;
+      render(dialogHostEl, hubDialog(), lockDialog(), offDialog());
+    }
+
+    if (bodyEl) bodyEl.scrollTop = scroll;
     if (st.highlight && !st.didScrollHl) {
-      const hlEl = root.querySelector(`[data-rule="${CSS.escape(st.highlight)}"]`);
+      const hlEl = colEl?.querySelector(`[data-rule="${CSS.escape(st.highlight)}"]`);
       if (hlEl) { st.didScrollHl = true; hlEl.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
     }
-    if (st.focusSearch) { st.focusSearch = false; /** @type {HTMLElement|null} */ (root.querySelector('.set-search input'))?.focus(); return; }
-    const dlg = root.querySelector('.hub-dlg');
+    if (st.focusSearch) { st.focusSearch = false; searchInputEl?.focus(); return; }
+    const dlg = dialogHostEl?.querySelector('.hub-dlg');
     if (dlg && !hadDialog) { /** @type {HTMLElement} */ (dlg.querySelector('[data-autofocus]'))?.focus(); return; }
-    if (st.focusAdd) { st.focusAdd = false; /** @type {HTMLElement|null} */ (root.querySelector('.set-add'))?.focus(); return; }
+    if (st.focusAdd) { st.focusAdd = false; /** @type {HTMLElement|null} */ (colEl?.querySelector('.set-add'))?.focus(); return; }
     if (fk) {
       const el = /** @type {HTMLElement|null} */ (root.querySelector(`[data-fk="${CSS.escape(fk)}"]`));
-      if (el) { el.focus({ preventScroll: true }); if (caret && 'setSelectionRange' in el) try { /** @type {*} */ (el).setSelectionRange(caret[0], caret[1]); } catch { /* not a text input */ } }
+      if (el && el !== document.activeElement) {
+        el.focus({ preventScroll: true });
+        if (caret && 'setSelectionRange' in el) try { /** @type {*} */ (el).setSelectionRange(caret[0], caret[1]); } catch { /* not a text input */ }
+      }
     }
   }
 
+  const onSubroute = (e) => {
+    if (!alive) return;
+    const detail = e.detail;
+    if (!detail || detail.overlay !== 'settings') return;
+    st.route = parseRoute(detail.rest);
+    st.highlight = detail.query?.get('highlight') || '';
+    st.didScrollHl = false;
+    st.query = '';
+    st.adding = false;
+    st.hubDialog = null;
+    st.lockDialog = null;
+    st.offDialog = null;
+    st.removeAsk = null;
+    st.toolFilter = '';
+    st.errors.clear();
+    if (bodyEl) bodyEl.scrollTop = 0;
+    draw();
+    if (Date.now() - lastLoadedAt > 10000) void load();
+  };
+  window.addEventListener('rag:overlay-subroute', onSubroute);
+
   const onKey = (e) => {
     const tag = /** @type {HTMLElement} */ (e.target)?.tagName;
-    if (e.key === '/' && tag !== 'INPUT' && tag !== 'SELECT' && tag !== 'TEXTAREA' && !st.hubDialog && !st.lockDialog) { e.preventDefault(); /** @type {HTMLElement} */ (root.querySelector('.set-search input'))?.focus(); }
+    if (e.key === '/' && tag !== 'INPUT' && tag !== 'SELECT' && tag !== 'TEXTAREA' && !st.hubDialog && !st.lockDialog) { e.preventDefault(); searchInputEl?.focus(); }
   };
   document.addEventListener('keydown', onKey);
 
   draw();
   if (firstOpen) setTimeout(() => { if (alive && st.waiting) { st.waiting = false; draw(); } }, SETTINGS_FIRST_PAINT_WAIT_MS);
   load();
-  return () => { alive = false; document.removeEventListener('keydown', onKey); };
+  return () => { alive = false; if (searchRaf) { cancelAnimationFrame(searchRaf); searchRaf = 0; } document.removeEventListener('keydown', onKey); window.removeEventListener('rag:overlay-subroute', onSubroute); };
 }

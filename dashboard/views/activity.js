@@ -7,7 +7,7 @@
 // Data: GET /api/activity, /api/playtests, /api/devices-map, /api/settings.
 import { h, render, icon, ago, localTime, localizeTimes, poll, svg, machineName, machineIconName, metaRows, listSig, segmented, techFold } from '../ui.js';
 // standalone view (no cross-view import from devices.js so a broken view never breaks Activity)
-import { get, getShared, isHub } from '../api.js';
+import { get, getShared, peekShared, isHub } from '../api.js';
 import { studioName, copyTitle, copyGame } from '../names.js';
 
 const POLL_MS = 3000;
@@ -254,14 +254,39 @@ export async function mount(ctx) {
       h('div', { class: 'act-tools' }, chipsEl, h('div', { class: 'act-tools-r' }, machineEl, h('label', { class: 'act-search-wrap' }, icon('search'), searchEl))),
       activeFiltersEl, feedEl, playtestsEl)));
 
-  function labels() { return labelsFrom(S.map); }
+  let memoLabelsMap = undefined;
+  /** @type {ReturnType<typeof labelsFrom>} */
+  let memoLabels = { machines: new Map(), studios: new Map() };
+  function labels() {
+    if (S.map === memoLabelsMap) return memoLabels;
+    memoLabelsMap = S.map;
+    memoLabels = labelsFrom(S.map);
+    return memoLabels;
+  }
+
+  let memoRowsKey = '';
+  let memoRowsEntries = null;
+  let memoRowsMap = undefined;
+  /** @type {*[]} */
+  let memoRowsVal = [];
+
+  let memoNeedsEntries = null;
+  let memoNeedsCount = 0;
+  function needsCount() {
+    if (S.entries === memoNeedsEntries) return memoNeedsCount;
+    memoNeedsEntries = S.entries;
+    let n = 0;
+    for (let i = 0; i < S.entries.length; i++) if (isNeedsYou(S.entries[i])) n++;
+    memoNeedsCount = n;
+    return n;
+  }
 
   /** The hub's machine id, for the empty Playtests line's button (the hub's dashboard only). */
   const hubId = () => (isHub() ? (S.map?.machines ?? []).find((/** @type {*} */ m) => m.hub || m.roles?.includes('hub'))?.id ?? null : null);
 
   async function load() {
     const [act, pt, map, settings] = await Promise.all([
-      get('/activity').catch(() => null),
+      getShared('/activity').catch(() => null),
       get('/playtests?only=copies').catch(() => null),
       getShared('/devices-map').catch(() => null),
       S.settings ? Promise.resolve(S.settings) : get('/settings').catch(() => null),
@@ -285,8 +310,14 @@ export async function mount(ctx) {
   }
 
   function rows() {
+    const key = `${S.filter}|${S.machine}|${S.studio}|${S.agent}|${S.search}`;
+    if (S.entries === memoRowsEntries && S.map === memoRowsMap && key === memoRowsKey) return memoRowsVal;
+    memoRowsEntries = S.entries;
+    memoRowsMap = S.map;
+    memoRowsKey = key;
     const L = labels();
     const q = S.search.trim().toLowerCase();
+    const agentLower = S.agent ? S.agent.toLowerCase() : '';
     const out = [];
     for (let i = S.entries.length - 1; i >= 0; i -= 1) {
       const e = S.entries[i];
@@ -305,7 +336,7 @@ export async function mount(ctx) {
       if (S.machine && e.machine !== S.machine) continue;
       if (S.studio && e.studio !== S.studio) continue;
       const who = e.by === 'you' ? 'Dashboard' : call ? (e.agent || e.client || 'Unnamed client') : isAppError(e) ? 'App' : 'Gateway';
-      if (S.agent && who.toLowerCase() !== S.agent.toLowerCase()) continue;
+      if (agentLower && who.toLowerCase() !== agentLower) continue;
       const machineLabel = e.machine ? (L.machines.get(e.machine) ?? e.machine) : '';
       const place = e.studio ? (L.studios.get(e.studio) ?? '') : '';
       const text = localizeTimes(e.kind === 'decision' ? plainSummary(e.summary, L.machines) : call ? (e.intent || e.tool) : e.message, e.at);
@@ -313,13 +344,14 @@ export async function mount(ctx) {
       if (q && !`${who} ${machineLabel} ${place} ${text} ${chip ?? ''}`.toLowerCase().includes(q)) continue;
       out.push({ key: `${i}:${e.at}`, who, machine: e.machine, machineLabel, studio: e.studio, place, text, chip, failed: Boolean(call && e.isError) || Boolean(e.kind === 'event' && e.failed) || isAppError(e), at: e.at, entry: e });
     }
+    memoRowsVal = out;
     return out;
   }
 
   function draw() { drawTools(); drawActiveFilters(); drawFeed(); drawPlaytests(); }
 
   function drawTools() {
-    const needsN = S.entries.filter(isNeedsYou).length;
+    const needsN = needsCount();
     // The same filter control as every page (ui.js segmented), not pills of its own.
     const pick = (/** @type {string} */ id) => {
       S.filter = id; S.rows = PAGE_ROWS;
@@ -351,10 +383,10 @@ export async function mount(ctx) {
   function drawFeed() {
     const all = rows();
     const shown = all.slice(0, S.rows);
+    const copyIds = new Set((S.map?.testCopies ?? []).map((c) => c.target));
     const head = h('div', { class: 'act-row act-head' }, h('span', null, 'Who'), h('span', null, 'Where'), h('span', null, 'Action or decision'), h('span', { class: 'act-ago' }, 'Time'));
     const body = shown.length ? shown.map((r) => {
       const on = S.selKey === r.key;
-      const copyIds = new Set((S.map?.testCopies ?? []).map((c) => c.target));
       const whereEl = r.studio
         ? h('button', {
           class: 'tcard-link', style: { fontSize: '12.5px' },
@@ -402,6 +434,7 @@ export async function mount(ctx) {
 
   function drawPlaytests() {
     const pt = S.playtests;
+    if (!pt) { render(playtestsEl); return; }
     const L = labels();
     const copies = pt?.copies ?? [];
     const studiosById = new Map((S.map?.studios ?? []).map((s) => [s.id, s]));
@@ -456,7 +489,29 @@ export async function mount(ctx) {
         hubId() ? h('button', { class: 'btn small', onclick: () => ctx.navigate(settingRouteFor('playtests.allowed', hubId())) }, 'Turn on Playtests here') : null));
   }
 
-  await load();
-  const stop = poll(load, POLL_MS);
-  return () => { alive = false; stop(); };
+  const onSubroute = (/** @type {*} */ e) => {
+    const r = e.detail;
+    if (r?.tab !== 'activity') return;
+    const q = r.query;
+    S.filter = ['agents', 'needs', 'all', 'system'].includes(q?.get('filter')) ? q.get('filter') : 'agents';
+    S.machine = q?.get('machine') || '';
+    S.studio = q?.get('studio') || '';
+    S.studioLabel = q?.get('label') || '';
+    S.agent = q?.get('agent') || '';
+    S.rows = PAGE_ROWS;
+    S.selKey = null;
+    draw();
+  };
+  window.addEventListener('rag:subroute', onSubroute);
+
+  const cachedAct = peekShared('/activity');
+  const cachedMap = peekShared('/devices-map');
+  if (cachedAct) {
+    S.entries = cachedAct.entries ?? [];
+    if (cachedMap) S.map = cachedMap;
+    lastSig = JSON.stringify([listSig(S.entries), S.playtests?.copies?.length, S.map?.studios?.map((s) => [s.id, s.inUse])]);
+    draw();
+  }
+  const stop = poll(load, POLL_MS, { active: () => root.isConnected });
+  return () => { alive = false; stop(); window.removeEventListener('rag:subroute', onSubroute); };
 }

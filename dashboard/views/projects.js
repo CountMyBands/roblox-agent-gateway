@@ -3,7 +3,7 @@
 // State), grouped by game when a game has multiple places (single-place games stay plain rows), and a docked inspector
 // for the project picked in it, the same inspector Devices opens (projectPanel.js). Grey when fine; red only when it failed, amber only where the user must act. Follow docs/DESIGN.md.
 import { h, render, icon, rojoMark, poll, describeError, machineName, machineIconName, segmented, syncDownLoud, syncDownStatus, ago, problemIcon, problemOf, panelRoute, localClock, localizeTimes } from '../ui.js';
-import { get, getShared, isHub } from '../api.js';
+import { get, getShared, peekShared, isHub } from '../api.js';
 import { hostAction, linkText, studioName, syncLink, syncChoices, choiceSub, syncAsk, syncRefusal, holderDownLine } from './devices.js';
 import { projectPanel, projectInfo, onProjectInfo } from './projectPanel.js';
 
@@ -286,10 +286,19 @@ export async function mount(ctx) {
   /** @type {*} */ let map = null;
   /** @type {string|null} */ let error = null;
   let filter = 'all';
-  let lastSig = '';
   let alive = true;
+  let lastListSig = '';
+  let lastPanelSig = '';
+  let infoRaf = 0;
+  /** @type {HTMLElement|null} */ let splitEl = null;
+  /** @type {HTMLElement|null} */ let listInEl = null;
+  /** @type {HTMLElement|null} */ let insSlotEl = null;
+  /** O(1) row index so opening/closing a project inspector never scans all .pj-item nodes. @type {Map<string, {li: HTMLElement, btn: HTMLElement}>} */
+  const rowElById = new Map();
+  /** @type {string|null} */ let activeOpenId = null;
 
-  const redraw = () => { lastSig = ''; draw(); };
+  const redraw = () => { lastPanelSig = ''; draw(); };
+  const redrawAll = () => { lastListSig = ''; lastPanelSig = ''; draw(); };
   // The inspector, shared with Devices (projectPanel.js): #/projects/<id> opens it; none on plain #/projects.
   const panel = projectPanel({
     ctx, hub,
@@ -300,17 +309,20 @@ export async function mount(ctx) {
     back: (p) => ({ fromLabel: `${p.name} · Projects`, fromHash: `#/projects/${encodeURIComponent(p.id)}` }),
   });
   if (ctx.rest?.[0]) panel.open(decodeURIComponent(ctx.rest[0]));
-  const offInfo = onProjectInfo(() => { if (alive) redraw(); });
+  const offInfo = onProjectInfo(() => {
+    if (!alive || infoRaf) return;
+    infoRaf = requestAnimationFrame(() => { infoRaf = 0; if (alive) draw(); });
+  });
 
   function drawActions() {
     render(ctx.actions(),
-      segmented([{ id: 'all', label: 'All' }, { id: 'active', label: 'Active' }], filter, (id) => { filter = /** @type {*} */ (id); drawActions(); redraw(); }, { label: 'Filter projects' }));
+      segmented([{ id: 'all', label: 'All' }, { id: 'active', label: 'Active' }], filter, (id) => { filter = /** @type {*} */ (id); drawActions(); redrawAll(); }, { label: 'Filter projects' }));
   }
   drawActions();
 
   async function refresh() {
     try {
-      const [l, m] = await Promise.all([get('/rojo/projects'), getShared('/devices-map').catch(() => null)]);
+      const [l, m] = await Promise.all([getShared('/rojo/projects'), getShared('/devices-map').catch(() => null)]);
       list = l?.projects ?? []; map = m; error = null;
     } catch (e) {
       error = e?.status === 401 ? 'Open the dashboard from the app to see projects.' : 'Could not read projects.';
@@ -328,62 +340,96 @@ export async function mount(ctx) {
     redraw();
   }
 
+  function syncOpenRows() {
+    const nextId = panel.id ?? null;
+    if (activeOpenId === nextId) return;
+    if (activeOpenId) {
+      const prev = rowElById.get(activeOpenId);
+      if (prev) { prev.li.classList.remove('open'); prev.btn.setAttribute('aria-pressed', 'false'); }
+    }
+    activeOpenId = nextId;
+    if (nextId) {
+      const cur = rowElById.get(nextId);
+      if (cur) { cur.li.classList.add('open'); cur.btn.setAttribute('aria-pressed', 'true'); }
+    }
+  }
+
   function draw() {
-    if (!list) { render(root, h('div', { class: 'empty' }, error ?? 'Loading…')); return; }
+    if (!list) { splitEl = null; listInEl = null; insSlotEl = null; render(root, h('div', { class: 'empty' }, error ?? 'Loading…')); return; }
     panel.setData({ list, map });
     const model = projectsModel({ list, map, hub });
     const now = Date.now();
     const branches = model.machines.flatMap((m) => m.projects).map((p) => [p.id, p.state === 'missing' ? null : projectInfo(p.id, now)?.branch ?? null]);
-    const sig = JSON.stringify([
+    const listSig = JSON.stringify([
       filter, model.stats,
-      model.machines.map((m) => [m.id, m.projects.map((p) => [p.id, p.state, p.holder?.id, p.connecting, p.syncDown?.retrying, p.syncDown?.tries, p.syncDown?.needed])]),
-      branches, panel.sig(),
+      model.machines.map((m) => [
+        m.id, m.label, m.hub, m.laptop, Boolean(m.host?.enabled),
+        m.projects.map((p) => [p.id, p.name, p.state, p.holder?.id, p.holder?.name, p.since, p.connecting, p.syncDown?.retrying, p.syncDown?.tries, p.syncDown?.needed, p.syncDown?.label]),
+      ]),
+      branches,
       Math.floor(now / 60000), // "1 h 35 min" and "synced N min ago" move once a minute
     ]);
-    if (sig === lastSig) return;
-    lastSig = sig;
+    const panelSig = JSON.stringify([listSig, panel.sig()]);
+    if (listSig === lastListSig && panelSig === lastPanelSig) return;
+    const listChanged = listSig !== lastListSig || !splitEl?.isConnected;
+    lastListSig = listSig;
+    lastPanelSig = panelSig;
 
     if (!model.machines.length) {
+      splitEl = null; listInEl = null; insSlotEl = null;
       render(root, h('div', { class: 'empty' }, 'No Rojo projects yet.'));
       return;
     }
 
-    const cards = model.machines.map((m) => {
-      let rows = [...m.projects];
-      if (filter === 'active') rows = rows.filter((p) => p.state !== 'stopped' && p.state !== 'missing');
-      const entries = groupProjects(rows);
-      const addBtn = m.host?.enabled
-        // "Add project" with a plus (the user 2026-12-06: "make this button add project"), the same words everywhere it shows.
-        ? h('button', { class: `btn small${m.projects.length ? ' primary' : ''}`, onclick: () => ctx.navigate(m.host.href) }, icon('plus'), 'Add project')
-        : null;
-      if (!entries.length) {
-        // A machine with none: one slim card.
-        return h('section', { class: 'card pj-machine pj-empty', 'aria-label': m.label },
-          icon(m.laptop ? 'laptop' : 'monitor'),
-          h('h2', null, m.label),
-          h('span', { class: 'muted' }, filter === 'active' && m.projects.length ? 'No active projects here.' : 'No projects hosted here yet.'),
-          h('div', { class: 'm-acts' }, addBtn));
-      }
-      return h('section', { class: 'card pj-machine', 'aria-label': m.label },
-        h('div', { class: 'pj-mhead' },
-          icon(m.laptop ? 'laptop' : 'monitor'),
-          h('h2', null, m.label),
-          m.hub ? h('span', { class: 'tag' }, 'Hub') : null,
-          h('div', { class: 'm-acts' }, addBtn)),
-        h('div', { class: 'pj-cols', 'aria-hidden': 'true' },
-          h('span', null, 'Project'), h('span', { class: 'pj-c-sync' }, 'Syncing to'), h('span', { class: 'pj-c-branch' }, 'Branch'), h('span', { class: 'pj-c-state' }, 'State')),
-        h('ul', { class: 'pj-list' }, entries.map((entry) => (entry.kind === 'group'
-          ? h('li', { class: 'pj-group', 'data-game': entry.game },
-            // The game title has no icon; each place inside keeps the folder icon like any project row (the user 2026-12-06).
-            h('div', { class: 'pj-ghead' }, h('span', null, entry.game)),
-            h('ul', { class: 'pj-glist' }, entry.items.map((it) => listRow(it.project, it.label, now))))
-          : listRow(entry.project, entry.label, now)))));
-    });
+    if (!splitEl?.isConnected) {
+      listInEl = h('div', { class: 'pj-in' });
+      insSlotEl = h('div', { style: { display: 'contents' } });
+      splitEl = h('div', { class: 'pj-split' }, h('div', { class: 'pj-listcol' }, listInEl), insSlotEl);
+      render(root, splitEl);
+    }
+
+    if (listChanged && listInEl) {
+      rowElById.clear();
+      activeOpenId = panel.id ?? null;
+      const cards = model.machines.map((m) => {
+        let rows = [...m.projects];
+        if (filter === 'active') rows = rows.filter((p) => p.state !== 'stopped' && p.state !== 'missing');
+        const entries = groupProjects(rows);
+        const addBtn = m.host?.enabled
+          // "Add project" with a plus (the user 2026-12-06: "make this button add project"), the same words everywhere it shows.
+          ? h('button', { class: `btn small${m.projects.length ? ' primary' : ''}`, onclick: () => ctx.navigate(m.host.href) }, icon('plus'), 'Add project')
+          : null;
+        if (!entries.length) {
+          // A machine with none: one slim card.
+          return h('section', { class: 'card pj-machine pj-empty', 'aria-label': m.label },
+            icon(m.laptop ? 'laptop' : 'monitor'),
+            h('h2', null, m.label),
+            h('span', { class: 'muted' }, filter === 'active' && m.projects.length ? 'No active projects here.' : 'No projects hosted here yet.'),
+            h('div', { class: 'm-acts' }, addBtn));
+        }
+        return h('section', { class: 'card pj-machine', 'aria-label': m.label },
+          h('div', { class: 'pj-mhead' },
+            icon(m.laptop ? 'laptop' : 'monitor'),
+            h('h2', null, m.label),
+            m.hub ? h('span', { class: 'tag' }, 'Hub') : null,
+            h('div', { class: 'm-acts' }, addBtn)),
+          h('div', { class: 'pj-cols', 'aria-hidden': 'true' },
+            h('span', null, 'Project'), h('span', { class: 'pj-c-sync' }, 'Syncing to'), h('span', { class: 'pj-c-branch' }, 'Branch'), h('span', { class: 'pj-c-state' }, 'State')),
+          h('ul', { class: 'pj-list' }, entries.map((entry) => (entry.kind === 'group'
+            ? h('li', { class: 'pj-group', 'data-game': entry.game },
+              // The game title has no icon; each place inside keeps the folder icon like any project row (the user 2026-12-06).
+              h('div', { class: 'pj-ghead' }, h('span', null, entry.game)),
+              h('ul', { class: 'pj-glist' }, entry.items.map((it) => listRow(it.project, it.label, now))))
+            : listRow(entry.project, entry.label, now)))));
+      });
+      render(listInEl, ...cards);
+    } else {
+      syncOpenRows();
+    }
 
     const ins = panel.view(now);
-    render(root, h('div', { class: `pj-split${ins ? ' has-ins' : ''}` },
-      h('div', { class: 'pj-listcol' }, h('div', { class: 'pj-in' }, ...cards)),
-      ins));
+    splitEl.classList.toggle('has-ins', Boolean(ins));
+    if (insSlotEl) render(insSlotEl, ins);
   }
 
   /** One row of the table: name, the window it syncs to, its branch, its state. A click shows it in the inspector. */
@@ -397,20 +443,22 @@ export async function mount(ctx) {
         : sd && p.state !== 'missing' ? [h('span', { class: 'pj-none' }, `Last in ${sd.label || sd.studioId || 'its window'}`)]
           : [h('span', { class: 'pj-none' }, '—')];
     const isOpen = panel.id === p.id;
-    return h('li', {
-      class: `pj-item${p.state === 'stopped' || p.state === 'missing' ? ' stopped' : ''}${p.holder ? ' live' : ''}${isOpen ? ' open' : ''}${st.level === 'needs' || st.level === 'critical' ? ` ${st.level}` : ''}`,
-      'data-project': p.id,
-    },
-    h('button', {
+    const btn = h('button', {
       class: 'pj-row', type: 'button', 'aria-pressed': String(isOpen),
-      onclick: () => select(isOpen ? null : p.id),
+      onclick: () => select(panel.id === p.id ? null : p.id),
     },
     h('span', { class: 'pj-c-name' }, icon('folder'), h('span', { class: 'pj-name' }, label)),
     h('span', { class: 'pj-c-sync' }, ...syncCell),
     h('span', { class: 'pj-c-branch' }, branch ?? '—'),
     // Its problem's own icon (red when it doesn't work, amber when the user acts) before a plain word; the why is in the
     // side panel, not on hover.
-    h('span', { class: `pj-c-state pj-row-st lv-${st.level}` }, st.key ? problemIcon(st.key, st.level) : null, st.word)));
+    h('span', { class: `pj-c-state pj-row-st lv-${st.level}` }, st.key ? problemIcon(st.key, st.level) : null, st.word));
+    const li = h('li', {
+      class: `pj-item${p.state === 'stopped' || p.state === 'missing' ? ' stopped' : ''}${p.holder ? ' live' : ''}${isOpen ? ' open' : ''}${st.level === 'needs' || st.level === 'critical' ? ` ${st.level}` : ''}`,
+      'data-project': p.id,
+    }, btn);
+    rowElById.set(p.id, { li, btn });
+    return li;
   }
 
   const onSubroute = (/** @type {*} */ e) => {
@@ -421,12 +469,20 @@ export async function mount(ctx) {
     }
   };
   window.addEventListener('rag:subroute', onSubroute);
-  const onKey = (/** @type {KeyboardEvent} */ e) => { if (e.key === 'Escape' && panel.id && !document.querySelector('.wdlg')) select(null); };
+  const onKey = (/** @type {KeyboardEvent} */ e) => { if (root.isConnected && e.key === 'Escape' && panel.id && !document.querySelector('.wdlg')) select(null); };
   window.addEventListener('keydown', onKey);
 
-  const stop = poll(refresh, POLL_MS);
+  const cachedList = peekShared('/rojo/projects');
+  const cachedMap = peekShared('/devices-map');
+  if (cachedList) {
+    list = cachedList.projects ?? [];
+    map = cachedMap;
+    panel.setData({ list, map });
+    draw();
+  }
+  const stop = poll(refresh, POLL_MS, { active: () => root.isConnected });
   return () => {
-    alive = false; stop(); offInfo(); panel.destroy();
+    alive = false; if (infoRaf) { cancelAnimationFrame(infoRaf); infoRaf = 0; } stop(); offInfo(); panel.destroy();
     window.removeEventListener('rag:subroute', onSubroute); window.removeEventListener('keydown', onKey); render(ctx.actions());
   };
 }

@@ -16,9 +16,24 @@ const ADMIN_HEADER = 'x-gateway-admin'; // NETWORK_ADMIN_TOKEN_HEADER
   history.replaceState(null, '', location.pathname + location.search + (rest ? `#${rest.replace(/^#/, '')}` : ''));
 })();
 
+/** Cached parsed auth session keyed by the raw sessionStorage string. */
+let cachedSessionRaw = undefined;
+/** @type {{kind: 'admin'|'device', token: string}|null} */
+let cachedSessionVal = null;
+
 /** @returns {{kind: 'admin'|'device', token: string}|null} */
 function session() {
-  try { return JSON.parse(sessionStorage.getItem(KEY) ?? 'null'); } catch { return null; }
+  try {
+    const raw = sessionStorage.getItem(KEY) ?? null;
+    if (raw === cachedSessionRaw) return cachedSessionVal;
+    cachedSessionRaw = raw;
+    cachedSessionVal = raw ? JSON.parse(raw) : null;
+    return cachedSessionVal;
+  } catch {
+    cachedSessionRaw = undefined;
+    cachedSessionVal = null;
+    return null;
+  }
 }
 
 /** @returns {Record<string, string>} */
@@ -55,26 +70,51 @@ export async function api(path, o = {}) {
   return body;
 }
 
+/** Bumped before and after every write so an in-flight read started pre-commit never repopulates the cache. */
+let sharedEpoch = 0;
+const invalidateShared = () => {
+  sharedEpoch++; lastShared.clear(); shared.clear();
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('rag:data-changed'));
+};
 export const get = (p) => api(p);
-export const post = (p, body = {}) => { shared.clear(); return api(p, { method: 'POST', body }); };
-export const del = (p) => { shared.clear(); return api(p, { method: 'DELETE' }); };
+export const post = (p, body = {}) => { sharedEpoch++; lastShared.clear(); shared.clear(); return api(p, { method: 'POST', body }).finally(invalidateShared); };
+export const del = (p) => { sharedEpoch++; lastShared.clear(); shared.clear(); return api(p, { method: 'DELETE' }).finally(invalidateShared); };
 
 /**
  * How old a shared read may be. The shell (every 4 s) and the open page (every 3 s) poll the same endpoints; within this
  * window one answer, or one request still on its way, serves both. Any write (post, del) starts fresh.
  */
 const SHARED_FRESH_MS = 2500;
+/** How long a previously resolved shared payload can paint an instant frame while fresh data loads. */
+const SHARED_STALE_MS = 30000;
 /** @type {Map<string, {at: number, p: Promise<*>}>} */
 const shared = new Map();
+/** @type {Map<string, {at: number, value: *}>} */
+const lastShared = new Map();
 
 /** A poll's read of `p`, shared with the shell's and other views' polls of the same path (SHARED_FRESH_MS). @param {string} p */
 export function getShared(p) {
   const hit = shared.get(p);
   if (hit && Date.now() - hit.at < SHARED_FRESH_MS) return hit.p;
+  const epoch = sharedEpoch;
   const entry = { at: Date.now(), p: get(p) };
   shared.set(p, entry);
-  entry.p.catch(() => { if (shared.get(p) === entry) shared.delete(p); });
+  entry.p.then((value) => {
+    if (sharedEpoch === epoch && shared.get(p) === entry) lastShared.set(p, { at: Date.now(), value });
+  }, () => {
+    if (shared.get(p) === entry) shared.delete(p);
+  });
   return entry.p;
+}
+
+/**
+ * Synchronously returns the last resolved shared payload for `p` if it is within `maxAgeMs`,
+ * so tab switches paint immediately without flashing "Loading…" while fresh data loads.
+ * @param {string} p @param {number} [maxAgeMs]
+ */
+export function peekShared(p, maxAgeMs = SHARED_STALE_MS) {
+  const hit = lastShared.get(p);
+  return hit && Date.now() - hit.at < maxAgeMs ? hit.value : null;
 }
 
 /** True when the gateway answers at all (any HTTP answer, even an error page): false while it restarts. */

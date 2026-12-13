@@ -10,7 +10,7 @@
 // Data: GET /api/devices-map every 3 s (paused while the page is hidden); a
 // window's panel asks GET /api/studio-process once when it opens (PID, age).
 import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, routeName, routeFailLine, ROUTE_WORDS, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK, panelRoute, agoWords, techFold } from '../ui.js';
-import { get, getShared, post, isHub } from '../api.js';
+import { get, getShared, peekShared, post, isHub } from '../api.js';
 import { projectPanel } from './projectPanel.js';
 import { RAW_TARGET_ID, PLACE_ID_SUFFIX, AGENT_COPY_NAME, NO_GAME_NAME, gameNameFrom, copyGame, copyTitle, readableStudioName, isReferenceCopy, referenceName, studioName } from '../names.js';
 export { copyGame, copyTitle, readableStudioName, isReferenceCopy, referenceName, studioName };
@@ -889,7 +889,7 @@ export function syncRoute(a, b, cards, lane = 0) {
 export function placeSyncChips(chips) {
   const GAP = 4;
   const boxes = chips.map((c) => {
-    const w = c.el.offsetWidth || 24; const hgt = c.el.offsetHeight || 24;
+    const w = c.w ?? (c.el.offsetWidth || 24); const hgt = c.h ?? (c.el.offsetHeight || 24);
     const left = c.x - w / 2;
     return { c, left, right: left + w, h: hgt };
   }).sort((p, q) => p.c.y - q.c.y);
@@ -1124,7 +1124,26 @@ export async function mount(ctx) {
   /** @type {string|null} */ let error = null;
   /** @type {null|{kind: 'machine'|'rojo'|'studio'|'copy', id: string, picker?: *, proc?: *, publish?: *, ask?: *, busy?: string|null, said?: *, prev?: *}} */
   let sel = null;
-  let zoom = 1; let px = 0; let py = 0; let fittedOnce = false; let lastSig = '';
+  let zoom = 1; let px = 0; let py = 0; let fittedOnce = false; let lastMapSig = ''; let lastPanelSig = '';
+  let lastZoomText = '100%';
+  let applyRaf = 0;
+  /** @type {{rect: DOMRect, at: number}|null} */ let canvasRectCache = null;
+  let setupDone = false;
+  let hasFreshData = false;
+  /** Cached buildModel() and mapSig keyed by (data, error, minuteBucket) so clicks skip rebuilding both. */
+  let memoModelData = null;
+  let memoModelError = null;
+  let memoModelMin = -1;
+  /** @type {ReturnType<typeof buildModel>|null} */ let memoModelVal = null;
+  let memoMapSigVal = '';
+  /** O(1) element indexes populated by drawMap() / wire() so selection changes never call querySelectorAll. */
+  /** @type {Map<string, HTMLElement>} */ const colElsById = new Map();
+  /** @type {Map<string, HTMLElement>} */ const rowElsByKey = new Map();
+  /** @type {Map<string, Element[]>} */ const syncElsByFrom = new Map();
+  /** @type {Map<string, Element[]>} */ const syncElsByTo = new Map();
+  /** @type {HTMLElement|null} */ let activeSelEl = null;
+  /** @type {Element[]} */ let activeHiEls = [];
+  let lastCanvasSize = '';
   let alive = true;
 
   const root = h('div', { class: 'dv' });
@@ -1149,7 +1168,7 @@ export async function mount(ctx) {
     ctx, hub: isHub(),
     // Loaded, not imported: Projects imports this page, and Retry must be able to load a fresh copy of either.
     lib: import('./projects.js').then((P) => ({ ...P, syncChoices, choiceSub, syncAsk, syncRefusal, holderDownLine })),
-    onChange: () => { if (alive) { lastSig = ''; draw(); } },
+    onChange: () => { if (alive) { lastPanelSig = ''; draw(); } },
     onClose: () => dismissSel(),
     onMutate: () => refresh(),
     back: (p) => ({ fromLabel: `${p.name} · Devices`, fromHash: `#/devices/rojo/${encodeURIComponent(p.id)}` }),
@@ -1170,8 +1189,18 @@ export async function mount(ctx) {
 
   // Pan & zoom (NEVER shrinks when selecting a node!)
   const apply = () => {
-    scene.style.transform = `translate(${Math.round(px)}px, ${Math.round(py)}px) scale(${zoom})`;
-    pct.textContent = `${Math.round(zoom * 100)}%`;
+    scene.style.transform = `translate3d(${Math.round(px)}px, ${Math.round(py)}px, 0) scale(${zoom})`;
+    const zText = `${Math.round(zoom * 100)}%`;
+    if (zText !== lastZoomText) { lastZoomText = zText; pct.textContent = zText; }
+  };
+  const scheduleApply = () => {
+    if (applyRaf) return;
+    applyRaf = requestAnimationFrame(() => { applyRaf = 0; apply(); });
+  };
+  const getCanvasRect = () => {
+    const now = performance.now();
+    if (!canvasRectCache || now - canvasRectCache.at > 250) canvasRectCache = { rect: canvas.getBoundingClientRect(), at: now };
+    return canvasRectCache.rect;
   };
   function zoomAt(factor, cx = canvas.clientWidth / 2, cy = canvas.clientHeight / 2) {
     const z = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, zoom * factor));
@@ -1182,6 +1211,7 @@ export async function mount(ctx) {
   function panIntoClearArea(el) {
     if (!el || !el.isConnected) return;
     const cr = canvas.getBoundingClientRect();
+    canvasRectCache = { rect: cr, at: performance.now() };
     const er = el.getBoundingClientRect();
     if (!er.width && !er.height) return;
     const safeRight = cr.right - PANEL_W - 16;
@@ -1194,6 +1224,7 @@ export async function mount(ctx) {
     }
   }
   function fit() {
+    canvasRectCache = null;
     const cw = canvas.clientWidth; const ch = canvas.clientHeight - 52;
     const sw = scene.offsetWidth; const sh = scene.offsetHeight;
     if (!cw || !sw) return;
@@ -1214,13 +1245,13 @@ export async function mount(ctx) {
     drag = { x: e.clientX, y: e.clientY, px, py }; dragMoved = false;
   });
   const onMove = (e) => {
-    if (!drag) return;
+    if (!drag || !root.isConnected) return;
     const dx = e.clientX - drag.x; const dy = e.clientY - drag.y;
     if (!dragMoved && Math.hypot(dx, dy) < 4) return;
     dragMoved = true; canvas.classList.add('dragging');
-    px = drag.px + dx; py = drag.py + dy; apply();
+    px = drag.px + dx; py = drag.py + dy; scheduleApply();
   };
-  const onUp = () => { drag = null; canvas.classList.remove('dragging'); };
+  const onUp = () => { if (!drag) return; drag = null; canvas.classList.remove('dragging'); };
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', onUp);
   // Capture: the click that ends a drag stops here, before a card under the pointer takes it as "open this machine".
@@ -1232,11 +1263,12 @@ export async function mount(ctx) {
   });
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
-    const r = canvas.getBoundingClientRect();
-    if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top);
-    else { px -= e.deltaX; py -= e.deltaY; apply(); }
+    if (e.ctrlKey || e.metaKey) {
+      const r = getCanvasRect();
+      zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top);
+    } else { px -= e.deltaX; py -= e.deltaY; scheduleApply(); }
   }, { passive: false });
-  const onResize = () => { fit(); };
+  const onResize = () => { if (!root.isConnected) return; canvasRectCache = null; fit(); };
   window.addEventListener('resize', onResize);
 
   function hashFor(s) {
@@ -1275,7 +1307,7 @@ export async function mount(ctx) {
       panelRoute(target, { open: true });
     }
     if (kind === 'rojo') projPanel.open(id); else projPanel.close();
-    lastSig = '';
+    lastPanelSig = '';
     draw();
     if (wantsActivity()) void loadActivity();
     requestAnimationFrame(() => {
@@ -1292,14 +1324,14 @@ export async function mount(ctx) {
     sel = null;
     projPanel.close();
     panelRoute('#/devices', { open: false });
-    lastSig = '';
+    lastPanelSig = '';
     draw();
   }
 
   const onSubroute = (e) => {
     const r = e.detail;
     if (r?.tab === 'devices') {
-      if (!r.rest?.length) { sel = null; lastSig = ''; draw(); }
+      if (!r.rest?.length) { sel = null; lastPanelSig = ''; draw(); }
       else applyRoute(r.rest);
     }
   };
@@ -1307,15 +1339,16 @@ export async function mount(ctx) {
   // Opening a panel pushes its hash without a hashchange, so the shell's last route can still read "#/devices" and a
   // jump to plain #/devices (the sidebar) sends no subroute: close the panel here so the URL and the panel agree (QA 2026-12-06).
   const onHash = () => {
-    if (!sel) return;
+    if (!sel || !root.isConnected) return;
     const path = location.hash.replace(/^#/, '').split('&').find((p) => p.startsWith('/devices'));
-    if (path !== undefined && path.split('?')[0].replace(/\/+$/, '') === '/devices') { sel = null; lastSig = ''; draw(); }
+    if (path !== undefined && path.split('?')[0].replace(/\/+$/, '') === '/devices') { sel = null; lastPanelSig = ''; draw(); }
   };
   window.addEventListener('hashchange', onHash);
 
   const onKey = (e) => {
+    if (!root.isConnected) return;
     if (e.key === 'Escape' && sel && !document.querySelector('#overlay .scrim') && !document.querySelector('#jump .jump-scrim')) {
-      if (sel.ask) { sel.ask = null; lastSig = ''; draw(); }
+      if (sel.ask) { sel.ask = null; lastPanelSig = ''; draw(); }
       else if (sel.prev) { const p = sel.prev; selectThing(p.kind, p.id); }
       else dismissSel();
     }
@@ -1326,13 +1359,13 @@ export async function mount(ctx) {
   async function loadProcess(id) {
     try {
       const proc = await get(`/studio-process?id=${encodeURIComponent(id)}`);
-      if ((sel?.kind === 'studio' || sel?.kind === 'copy') && sel.id === id) { sel.proc = { ...proc, at: Date.now() }; lastSig = ''; draw(); }
+      if ((sel?.kind === 'studio' || sel?.kind === 'copy') && sel.id === id) { sel.proc = { ...proc, at: Date.now() }; lastPanelSig = ''; draw(); }
     } catch { /* fallback to map pid */ }
   }
   async function loadPublish(id) {
     try {
       const out = await get(`/studio-action/check?id=${encodeURIComponent(id)}`);
-      if (sel?.kind === 'studio' && sel.id === id) { sel.publish = out?.publish ?? { off: null }; sel.restart = out?.restart ?? null; lastSig = ''; draw(); }
+      if (sel?.kind === 'studio' && sel.id === id) { sel.publish = out?.publish ?? { off: null }; sel.restart = out?.restart ?? null; lastPanelSig = ''; draw(); }
     } catch { /* ignore */ }
   }
 
@@ -1340,8 +1373,16 @@ export async function mount(ctx) {
     try {
       // The activity log only while a panel shows its Last action (a machine, a window or a copy), and only its calls:
       // the whole log every 3 s for one line was most of this page's traffic.
-      const [m, act, su] = await Promise.all([getShared('/devices-map'), wantsActivity() ? get('/activity?kind=call').catch(() => null) : null, isHub() ? get('/setup').catch(() => null) : null]);
-      data = m; error = null; setup = su;
+      const [m, act, su] = await Promise.all([
+        getShared('/devices-map'),
+        wantsActivity() ? get('/activity?kind=call').catch(() => null) : null,
+        isHub() && !setupDone ? get('/setup').catch(() => null) : null,
+      ]);
+      data = m; error = null; hasFreshData = true;
+      if (su !== null) {
+        setup = su;
+        if (su.hidden || su.complete) setupDone = true;
+      }
       drawSetup();
       activityEntries = wantsActivity() ? act?.entries ?? activityEntries : [];
       if (sel && (sel.kind === 'copy' || sel.kind === 'studio')) {
@@ -1370,7 +1411,7 @@ export async function mount(ctx) {
     sel.ask = null; sel.said = null;
     const steps = saveFirst ? ['save', action] : [action];
     for (const step of steps) {
-      sel.busy = step; lastSig = ''; draw();
+      sel.busy = step; lastPanelSig = ''; draw();
       try {
         const out = step === 'stop'
           ? await post('/studios/close', { target_studio_id: id, ...(confirmed ? { confirm: true } : {}) })
@@ -1399,21 +1440,21 @@ export async function mount(ctx) {
         break;
       }
     }
-    if (sel) { sel.busy = null; lastSig = ''; draw(); }
+    if (sel) { sel.busy = null; lastPanelSig = ''; draw(); }
     void refresh();
   }
 
   /** Re-check sign-in: asks the machine now (POST /machines/:id/sign-in/check) and says what it found. */
   async function recheckSignIn(machineId) {
     if (!sel || sel.kind !== 'machine' || sel.id !== machineId) return;
-    sel.busy = 'sign-in'; lastSig = ''; draw();
+    sel.busy = 'sign-in'; lastPanelSig = ''; draw();
     try {
       const out = await post(`/machines/${encodeURIComponent(machineId)}/sign-in/check`, {});
       showToast(out?.text || 'Checked');
     } catch (e) {
       showToast(humanError(e, 'Could not check the sign-in.'));
     }
-    if (sel && sel.id === machineId) { sel.busy = null; lastSig = ''; draw(); }
+    if (sel && sel.id === machineId) { sel.busy = null; lastPanelSig = ''; draw(); }
     await refresh();
   }
 
@@ -1428,7 +1469,7 @@ export async function mount(ctx) {
   async function runMachineFix(machineId, it) {
     const k = `${machineId}:${it.key}`;
     if (fixSaid.get(k)?.busy) return;
-    fixSaid.set(k, { busy: true }); lastSig = ''; draw();
+    fixSaid.set(k, { busy: true }); lastPanelSig = ''; draw();
     try {
       const res = it.fix === 'turnOnMcp'
         ? await post(`/machines/${encodeURIComponent(machineId)}/studio-mcp`, { on: true })
@@ -1438,14 +1479,14 @@ export async function mount(ctx) {
     } catch (e) {
       fixSaid.set(k, { text: humanError(e, it.fix === 'turnOnMcp' ? 'Could not turn on Studio MCP.' : 'Could not ready the update.'), bad: true });
     }
-    lastSig = ''; draw();
+    lastPanelSig = ''; draw();
     void refresh();
   }
 
   /** Reconnect a dropped sync from its window's panel: one click, where the user looks (2026-12-06). @param {string} projectId @param {string} studioId */
   async function reconnectSync(projectId, studioId) {
     if (!sel) return;
-    sel.busy = 'reconnect'; sel.said = null; lastSig = ''; draw();
+    sel.busy = 'reconnect'; sel.said = null; lastPanelSig = ''; draw();
     try {
       await post(`/rojo/projects/${encodeURIComponent(projectId)}/sync`, { action: 'move', target_studio_id: studioId });
       showToast('Syncing');
@@ -1453,7 +1494,7 @@ export async function mount(ctx) {
     } catch (e) {
       if (sel) sel.said = { ok: false, calm: true, text: humanError(e, 'Could not reconnect the sync.') };
     }
-    if (sel) { sel.busy = null; lastSig = ''; draw(); }
+    if (sel) { sel.busy = null; lastPanelSig = ''; draw(); }
     await refresh();
   }
 
@@ -1467,7 +1508,7 @@ export async function mount(ctx) {
     if (!show) { render(setupEl, null); return; }
     const hide = async () => {
       setupBusy = true; drawSetup();
-      try { setup = await post('/setup/hidden', { hidden: true }); } catch (e) { showToast(humanError(e, 'Could not hide it.')); }
+      try { setup = await post('/setup/hidden', { hidden: true }); setupDone = Boolean(setup?.hidden || setup?.complete); } catch (e) { showToast(humanError(e, 'Could not hide it.')); }
       setupBusy = false; drawSetup();
     };
     const turnOn = async (/** @type {*} */ a) => {
@@ -1490,23 +1531,92 @@ export async function mount(ctx) {
     ]);
   }
 
+  /** Toggles .sel and .hi in O(1) using direct element indexes — zero querySelectorAll scans on click. */
+  function syncSelectionClasses() {
+    const nextSelEl = sel
+      ? (sel.kind === 'machine' ? colElsById.get(sel.id) : rowElsByKey.get(`${sel.kind}:${sel.id}`)) ?? null
+      : null;
+    if (activeSelEl !== nextSelEl) {
+      activeSelEl?.classList.remove('sel');
+      nextSelEl?.classList.add('sel');
+      activeSelEl = nextSelEl;
+    }
+    const nextHiEls = sel
+      ? (sel.kind === 'rojo' ? syncElsByFrom.get(sel.id) : (sel.kind === 'studio' || sel.kind === 'copy') ? syncElsByTo.get(sel.id) : null) ?? []
+      : [];
+    if (activeHiEls !== nextHiEls) {
+      for (let i = 0; i < activeHiEls.length; i++) activeHiEls[i].classList.remove('hi');
+      for (let i = 0; i < nextHiEls.length; i++) nextHiEls[i].classList.add('hi');
+      activeHiEls = nextHiEls;
+    }
+  }
+
   function draw() {
     const now = Date.now();
-    const model = data ? buildModel(data, now) : null;
-    const sig = JSON.stringify([error, model?.columns.map((c) => [c.id, c.state, c.groups.map((g) => [g.key, g.rows.map((r) => [r.id, r.name, r.status?.word, r.holder, r.from, r.sessionNote?.text])])]), sel?.kind, sel?.id, sel?.busy, sel?.ask, sel?.said, sel?.proc?.pid, sel?.publish, sel?.picker?.holder?.target_studio_id, sel?.picker?.windows?.length, listSig(activityEntries), projPanel.sig()]);
-    if (sig === lastSig) return;
-    lastSig = sig;
+    const minuteBucket = Math.floor(now / 60000);
+    let model = null;
+    let mapSig = '';
+    if (data === memoModelData && error === memoModelError && minuteBucket === memoModelMin) {
+      model = memoModelVal;
+      mapSig = memoMapSigVal;
+    } else {
+      model = data ? buildModel(data, now) : null;
+      mapSig = JSON.stringify([
+        error,
+        model?.gateway?.port,
+        model?.columns.map((c) => [
+          c.id, c.label, c.hub, c.laptop, c.state, c.link?.state,
+          linkText(c.machine.reach),
+          c.groups.map((g) => [
+            g.key, g.name, g.count,
+            g.rows.map((r) => [
+              r.kind, r.id, r.name, r.status?.word, r.status?.tone, r.status?.key, r.status?.state,
+              r.holder, r.holds?.length ?? 0, Boolean(r.syncDown), Boolean(r.reference),
+              r.from, r.sessionNote?.text, r.studio?.playMode, r.studio?.heldBy?.state,
+            ]),
+          ]),
+        ]),
+        model?.syncs,
+      ]);
+      memoModelData = data;
+      memoModelError = error;
+      memoModelMin = minuteBucket;
+      memoModelVal = model;
+      memoMapSigVal = mapSig;
+    }
+    const selMachine = sel?.kind === 'machine' ? (data?.machines ?? []).find((x) => x.id === sel.id) : null;
+    const panelExtra = sel?.kind === 'machine'
+      ? [
+        selMachine?.studioAccount, selMachine?.assetWarning, selMachine?.reach, selMachine?.signIn,
+        [...fixSaid.entries()].filter(([k]) => k.startsWith(`${sel.id}:`)),
+      ]
+      : sel?.kind === 'studio' || sel?.kind === 'copy'
+        ? [(data?.studios ?? []).find((x) => x.id === sel.id)?.place, (data?.rojo ?? []).map((r) => [r.project, r.syncDown?.tries, r.syncDown?.retrying, r.syncing?.target_studio_id])]
+        : null;
+    const panelSig = JSON.stringify([mapSig, hasFreshData, sel?.kind, sel?.id, sel?.busy, sel?.ask, sel?.said, sel?.techOpen, sel?.proc?.pid, sel?.publish, sel?.restart, sel?.picker?.holder?.target_studio_id, sel?.picker?.windows?.length, panelExtra, listSig(activityEntries), projPanel.sig()]);
+    if (mapSig === lastMapSig && panelSig === lastPanelSig) return;
+    const mapChanged = mapSig !== lastMapSig;
+    lastMapSig = mapSig;
+    lastPanelSig = panelSig;
     if (!model) {
+      colElsById.clear(); rowElsByKey.clear(); syncElsByFrom.clear(); syncElsByTo.clear();
+      activeSelEl = null; activeHiEls = [];
       render(scene, h('div', { class: 'empty' }, error ?? 'Loading…'));
       root.classList.remove('panel-open');
       return;
     }
-    drawMap(model);
-    if (!fittedOnce) requestAnimationFrame(fit);
+    if (mapChanged) {
+      drawMap(model);
+      if (!fittedOnce) requestAnimationFrame(fit);
+    } else {
+      syncSelectionClasses();
+    }
     drawOverlayPanel(model);
   }
 
   function drawMap(model) {
+    colElsById.clear(); rowElsByKey.clear(); syncElsByFrom.clear(); syncElsByTo.clear();
+    activeSelEl = null; activeHiEls = [];
     // Where the gateway listens, grey under its name (the user 2026-12-07: "the gateway showed localhost:port underneath").
     const gwPort = model.gateway?.port;
     const gwNode = h('div', { class: `dv-gw${gwPort ? ' two' : ''}` }, icon('hub'),
@@ -1517,7 +1627,10 @@ export async function mount(ctx) {
     render(scene, gwNode, cols, wires, pills);
     const drawWires = () => wire(model, gwNode, cols, wires, pills);
     drawWires();
-    document.fonts?.ready.then(() => { if (scene.contains(gwNode)) drawWires(); });
+    syncSelectionClasses();
+    if (document.fonts && document.fonts.status !== 'loaded') {
+      document.fonts.ready.then(() => { if (scene.contains(gwNode)) drawWires(); });
+    }
   }
 
   function mapColumn(c) {
@@ -1526,7 +1639,7 @@ export async function mount(ctx) {
     // The whole card opens the machine (the user: "make the whole thing the button, not just the top"): a click anywhere on
     // it that no row takes opens its side panel; each row's own click stops there. The header stays the card's one
     // keyboard stop (a real button, so no button sits inside another); its click bubbles up to the card's.
-    return h('div', {
+    const colEl = h('div', {
       class: `dv-col lv-${st.level}${st.offline ? ' off' : ''}${isSel ? ' sel' : ''}`, 'data-machine': c.id,
       onclick: () => selectThing('machine', c.id),
     },
@@ -1545,6 +1658,9 @@ export async function mount(ctx) {
           h('div', { class: 'dv-ghead' }, h('span', null, g.name), g.count ? h('span', { class: 'dv-gcount' }, g.count) : null),
           g.rows.map((r) => mapRow(r))))
           : st.level === 'fine' ? h('div', { class: 'dv-none' }, emptyCardText(c.machine, st)) : null));
+    colElsById.set(c.id, colEl);
+    if (isSel) activeSelEl = colEl;
+    return colEl;
   }
 
   function mapRow(r) {
@@ -1557,8 +1673,12 @@ export async function mount(ctx) {
       const btn = h('button', {
         class: `dv-row pj ${level === 'needs' || level === 'critical' ? level : r.holder && !r.syncDown ? 'use' : 'idle'}${isSel ? ' sel' : ''}`,
         'data-row': `rojo:${r.id}`,
+        'data-sel-kind': 'rojo',
+        'data-sel-id': r.id,
         onclick: (e) => { e.stopPropagation(); selectThing('rojo', r.id); },
       }, icon('folder'), h('span', { class: 'nm' }, r.name), badge ? h('span', { class: 'r' }, badge) : null);
+      rowElsByKey.set(`rojo:${r.id}`, btn);
+      if (isSel) activeSelEl = btn;
       // No hover buttons (the user 2026-12-07: "remove all buttons on hover"): a click opens the side panel, where the actions are.
       return h('div', { class: 'dv-row-wrap' }, btn);
     }
@@ -1573,12 +1693,16 @@ export async function mount(ctx) {
     const btn = h('button', {
       class: `dv-row ${cls}${r.kind === 'copy' && !r.reference ? ' copy' : ''}${fromText ? ' from' : ''}${isSel ? ' sel' : ''}`,
       'data-row': rowTarget ? `studio:${rowTarget}` : `copy:${r.id}`,
+      'data-sel-kind': kindKey,
+      'data-sel-id': r.id,
       // Never dead (the user 2026-12-08): a restarting row opens its panel too.
       onclick: (e) => { e.stopPropagation(); selectThing(kindKey, r.id); },
     },
     r.kind === 'copy' && !r.reference ? h('span', { class: 'ic' }, icon('flask')) : icon('studio'),
     fromText ? h('span', { class: 'nm2' }, h('span', { class: 'nm' }, r.name), h('span', { class: 'from' }, fromText)) : h('span', { class: 'nm' }, r.name),
     rightIcon.length ? h('span', { class: 'r' }, rightIcon) : null);
+    rowElsByKey.set(`${kindKey}:${r.id}`, btn);
+    if (isSel) activeSelEl = btn;
 
     return h('div', { class: 'dv-row-wrap' }, btn);
   }
@@ -1614,42 +1738,40 @@ export async function mount(ctx) {
       while (n && n !== scene) { x += n.offsetLeft; y += n.offsetTop; n = n.offsetParent; }
       return { x, y, w: el.offsetWidth, h: el.offsetHeight };
     };
-    wires.replaceChildren(); pills.replaceChildren();
-    wires.setAttribute('width', String(scene.offsetWidth)); wires.setAttribute('height', String(scene.offsetHeight));
+    // Phase 1: Batch ALL layout reads before ANY DOM writes to avoid forced synchronous reflow thrashing.
+    const sceneW = scene.offsetWidth;
+    const sceneH = scene.offsetHeight;
     const g = off(gwNode);
     const colEls = [...cols.children];
+    const cards = colEls.map(off);
     const n = colEls.length;
     const step = n > 1 ? Math.min(52, (g.w - 40) / (n - 1)) : 0;
-    colEls.forEach((el, i) => {
-      const c = model.columns[i];
-      if (!c.link) return;
-      const b = off(el);
-      const sx = g.x + g.w / 2 + (i - (n - 1) / 2) * step; const sy = g.y + g.h;
-      const ex = b.x + b.w / 2; const ey = b.y;
-      const dy = Math.max(30, (ey - sy) / 2);
-      const kind = c.link.state === 'inUse' ? 'u' : c.link.state === 'offline' ? 's off' : 's';
-      wires.append(svg('path', { class: kind, d: `M ${sx} ${sy} C ${sx} ${sy + dy}, ${ex} ${ey - dy}, ${ex} ${ey - 7}` }));
-      wires.append(svg('path', { class: c.link.state === 'inUse' ? 'ah-u' : 'ah-s', d: `M ${ex} ${ey} l -4.2 -7.2 h 8.4 z` }));
-      // How it is reached, grey on the line's middle (brighter while in use); the port in its tooltip.
-      const my = (sy + 3 * (sy + dy) + 3 * (ey - dy) + ey) / 8;
-      const word = linkText(c.machine.reach);
-      if (word) pills.append(h('span', { class: `dv-lk${c.link.state === 'inUse' ? ' use' : ''}`, style: { left: `${(sx + ex) / 2}px`, top: `${my}px` } }, word));
-    });
-    // Each Rojo sync in one machine card gets its own lane right of the rows (the user 2026-12-06: "space them out so
-    // they're not overlapping"): the shortest span innermost, so nested arrows never cross; a chip on every arrow.
+
+    // Index data-row elements once instead of calling scene.querySelector twice per sync.
+    /** @type {Map<string, HTMLElement>} */
+    const rowByAttr = new Map();
+    if (model.syncs.length) {
+      for (const el of scene.querySelectorAll('[data-row]')) {
+        const k = el.getAttribute('data-row');
+        if (k) rowByAttr.set(k, /** @type {HTMLElement} */ (el));
+      }
+    }
     const items = [];
     for (const s of model.syncs) {
-      const from = scene.querySelector(`[data-row="rojo:${CSS.escape(s.from)}"]`);
-      const to = scene.querySelector(`[data-row="studio:${CSS.escape(s.to)}"]`);
+      const from = rowByAttr.get(`rojo:${s.from}`);
+      const to = rowByAttr.get(`studio:${s.to}`);
       if (!from || !to) continue;
       const a = off(from); const b = off(to);
       items.push({ s, a, b, same: Math.abs(a.x - b.x) < 8, lane: 0, gap: 0, span: Math.abs((b.y + b.h / 2) - (a.y + a.h / 2)) });
     }
+
     const cardLanes = new Map();
-    for (const it of items.filter((x) => x.same)) {
+    for (const it of items) {
+      if (!it.same) continue;
       const key = Math.round(it.a.x + it.a.w);
-      if (!cardLanes.has(key)) cardLanes.set(key, []);
-      cardLanes.get(key).push(it);
+      let list = cardLanes.get(key);
+      if (!list) { list = []; cardLanes.set(key, list); }
+      list.push(it);
     }
     for (const list of cardLanes.values()) {
       const gap = list.length > 1 ? Math.min(SYNC_LANE_GAP, SYNC_LANE_ROOM / (list.length - 1)) : 0;
@@ -1657,45 +1779,86 @@ export async function mount(ctx) {
     }
     // Arrows between cards: those that would cross a card detour under the cards, one lane each, the shortest run
     // innermost (so nested detours never cross); the scene grows at the bottom to hold their lanes.
-    const cards = colEls.map(off);
     const detours = items.filter((x) => !x.same && syncRoute(x.a, x.b, cards).detour)
       .sort((p, q) => Math.abs(p.b.x - p.a.x) - Math.abs(q.b.x - q.a.x));
     detours.forEach((it, i) => { it.lane = i; });
-    scene.style.paddingBottom = detours.length ? `${40 + SYNC_DETOUR_BELOW + detours.length * SYNC_LANE_GAP}px` : '';
-    /** @type {{el: HTMLElement, x: number, y: number, lo: number, hi: number}[]} */
+
+    // Phase 2: Build fragments off-DOM and apply all writes together.
+    const wireFrag = document.createDocumentFragment();
+    const pillFrag = document.createDocumentFragment();
+    for (let i = 0; i < n; i++) {
+      const c = model.columns[i];
+      if (!c.link) continue;
+      const b = cards[i];
+      const sx = g.x + g.w / 2 + (i - (n - 1) / 2) * step; const sy = g.y + g.h;
+      const ex = b.x + b.w / 2; const ey = b.y;
+      const dy = Math.max(30, (ey - sy) / 2);
+      const kind = c.link.state === 'inUse' ? 'u' : c.link.state === 'offline' ? 's off' : 's';
+      wireFrag.append(svg('path', { class: kind, d: `M ${sx} ${sy} C ${sx} ${sy + dy}, ${ex} ${ey - dy}, ${ex} ${ey - 7}` }));
+      wireFrag.append(svg('path', { class: c.link.state === 'inUse' ? 'ah-u' : 'ah-s', d: `M ${ex} ${ey} l -4.2 -7.2 h 8.4 z` }));
+      // How it is reached, grey on the line's middle (brighter while in use); the port in its tooltip.
+      const my = (sy + 3 * (sy + dy) + 3 * (ey - dy) + ey) / 8;
+      const word = linkText(c.machine.reach);
+      if (word) pillFrag.append(h('span', { class: `dv-lk${c.link.state === 'inUse' ? ' use' : ''}`, style: { left: `${(sx + ex) / 2}px`, top: `${my}px` } }, word));
+    }
+    syncElsByFrom.clear();
+    syncElsByTo.clear();
+    activeHiEls = [];
+    const registerSyncEl = (s, node) => {
+      let a = syncElsByFrom.get(s.from); if (!a) { a = []; syncElsByFrom.set(s.from, a); } a.push(node);
+      let b = syncElsByTo.get(s.to); if (!b) { b = []; syncElsByTo.set(s.to, b); } b.push(node);
+    };
+    /** @type {{el: HTMLElement, x: number, y: number, lo: number, hi: number, w: number, h: number}[]} */
     const chips = [];
     for (const { s, a, b, same, lane, gap } of items) {
       const hi = (sel?.kind === 'rojo' && sel.id === s.from) || ((sel?.kind === 'studio' || sel?.kind === 'copy') && sel.id === s.to);
+      const syncAttrs = { 'data-sync-from': s.from, 'data-sync-to': s.to };
       let d; let mx; let my; let lo; let hiY;
       if (same) {
         const x = a.x + a.w; const y1 = a.y + a.h / 2; const y2 = b.y + b.h / 2;
         const X = x + SYNC_LANE_FIRST + lane * gap; const sg = y2 > y1 ? 1 : -1; const r = Math.min(8, Math.abs(y2 - y1) / 2);
         d = `M ${x + 3} ${y1} H ${X - r} Q ${X} ${y1} ${X} ${y1 + sg * r} V ${y2 - sg * r} Q ${X} ${y2} ${X - r} ${y2} H ${x + 7}`;
         mx = X; my = (y1 + y2) / 2; lo = Math.min(y1, y2) + r; hiY = Math.max(y1, y2) - r;
-        wires.append(svg('circle', { cx: x, cy: y1, r: 3.2, class: `rojo-f${hi ? ' hi' : ''}` }));
-        wires.append(svg('path', { class: `rojo-f${hi ? ' hi' : ''}`, d: `M ${x} ${y2} l 7.2 -4.2 v 8.4 z` }));
+        const dot = svg('circle', { ...syncAttrs, cx: x, cy: y1, r: 3.2, class: `rojo-f${hi ? ' hi' : ''}` });
+        const head = svg('path', { ...syncAttrs, class: `rojo-f${hi ? ' hi' : ''}`, d: `M ${x} ${y2} l 7.2 -4.2 v 8.4 z` });
+        registerSyncEl(s, dot); registerSyncEl(s, head);
+        wireFrag.append(dot, head);
       } else {
         const route = syncRoute(a, b, cards, lane);
         const { right, x1, y1, x2, y2 } = route;
         d = route.d; mx = route.chip.x; my = route.chip.y;
         // A detour's chip stays on its bottom run; a short curve's may slide along it.
         lo = route.detour ? my : Math.min(y1, y2); hiY = route.detour ? my : Math.max(y1, y2);
-        wires.append(svg('circle', { cx: x1, cy: y1, r: 3.2, class: `rojo-f${hi ? ' hi' : ''}` }));
-        wires.append(svg('path', { class: `rojo-f${hi ? ' hi' : ''}`, d: right ? `M ${x2} ${y2} l -7.2 -4.2 v 8.4 z` : `M ${x2} ${y2} l 7.2 -4.2 v 8.4 z` }));
+        const dot = svg('circle', { ...syncAttrs, cx: x1, cy: y1, r: 3.2, class: `rojo-f${hi ? ' hi' : ''}` });
+        const head = svg('path', { ...syncAttrs, class: `rojo-f${hi ? ' hi' : ''}`, d: right ? `M ${x2} ${y2} l -7.2 -4.2 v 8.4 z` : `M ${x2} ${y2} l 7.2 -4.2 v 8.4 z` });
+        registerSyncEl(s, dot); registerSyncEl(s, head);
+        wireFrag.append(dot, head);
       }
       // A lease its window isn't confirming draws dashed (syncLink): pointed there, not syncing.
       const live = !s.link || s.link === 'connected';
-      wires.append(svg('path', { class: `rojo${hi ? ' hi' : ''}${live ? '' : ' pend'}`, d }));
+      const line = svg('path', { ...syncAttrs, class: `rojo${hi ? ' hi' : ''}${live ? '' : ' pend'}`, d });
+      registerSyncEl(s, line);
+      wireFrag.append(line);
       // Its chip: a round grey R on its own arrow ("Syncing" in its tooltip), small enough for the gap between cards.
       const el = h('button', {
+        ...syncAttrs,
         class: `dv-lk rojo dot${hi ? ' hi' : ''}`, style: { left: `${mx}px`, top: `${my}px` },
         'aria-label': live ? 'Syncing' : s.link === 'paused' ? 'Paused for Play' : 'Not syncing',
         onclick: (e) => { e.stopPropagation(); selectThing('rojo', s.project); },
       }, rojoMark(12));
-      pills.append(el);
-      chips.push({ el, x: mx, y: my, lo, hi: hiY });
+      registerSyncEl(s, el);
+      pillFrag.append(el);
+      chips.push({ el, x: mx, y: my, lo, hi: hiY, w: 24, h: 24 });
     }
     placeSyncChips(chips);
+    const padBottom = detours.length ? `${40 + SYNC_DETOUR_BELOW + detours.length * SYNC_LANE_GAP}px` : '';
+    if (scene.style.paddingBottom !== padBottom) scene.style.paddingBottom = padBottom;
+    const contentH = cards.reduce((m, c) => Math.max(m, c.y + c.h), g.y + g.h);
+    const wireH = detours.length ? Math.max(sceneH, contentH + 40 + SYNC_DETOUR_BELOW + detours.length * SYNC_LANE_GAP) : sceneH;
+    wires.setAttribute('width', String(sceneW));
+    wires.setAttribute('height', String(wireH));
+    wires.replaceChildren(wireFrag);
+    pills.replaceChildren(pillFrag);
   }
 
   function drawOverlayPanel(model) {
@@ -1706,7 +1869,7 @@ export async function mount(ctx) {
     // ---- 1. Machine panel
     if (sel.kind === 'machine') {
       const c = model.columns.find((x) => x.id === sel.id);
-      if (!c) { dismissSel(); return; }
+      if (!c) { if (hasFreshData) dismissSel(); else render(panelEl); return; }
       const m = c.machine;
       const rows = c.groups.flatMap((g) => g.rows);
       const host = hostAction(c, { hub });
@@ -1831,7 +1994,7 @@ export async function mount(ctx) {
     const c = modelRow?.copy ?? findCopy(data, sel.id);
     // A restart whose window is closed (the user 2026-12-08: "i cant click on it"): its own short panel, never a dead row.
     if (!s && !c && modelRow?.restart) { render(panelEl, restartPanel(modelRow)); return; }
-    if (!s && !c) { dismissSel(); return; }
+    if (!s && !c) { if (hasFreshData) dismissSel(); else render(panelEl); return; }
     const mId = c?.machine || s?.machine || (studioId ? String(studioId).slice(0, Math.max(0, String(studioId).indexOf(':'))) : '');
     const machine = (data?.machines ?? []).find((x) => x.id === mId);
     const machineLabel = machineName(machine?.label, mId);
@@ -1880,7 +2043,7 @@ export async function mount(ctx) {
 
     const onActionClick = (act) => {
       const ask = actionAsk(act, { agentWorking, copy: Boolean(wa?.copy) });
-      if (ask) { sel.ask = ask; sel.said = null; lastSig = ''; draw(); return; }
+      if (ask) { sel.ask = ask; sel.said = null; lastPanelSig = ''; draw(); return; }
       void runStudioAction(sel.id, act.key, { displayName });
     };
 
@@ -1892,14 +2055,14 @@ export async function mount(ctx) {
           h('div', { class: 'inline-ask-b' },
             h('button', { class: 'btn small', onclick: () => void runStudioAction(sel.id, 'restart', { saveFirst: true, displayName }) }, 'Save first'),
             h('button', { class: 'btn small danger', onclick: () => void runStudioAction(sel.id, 'restart', { displayName }) }, 'Restart'),
-            h('button', { class: 'btn small', onclick: () => { sel.ask = null; lastSig = ''; draw(); } }, 'Cancel')));
+            h('button', { class: 'btn small', onclick: () => { sel.ask = null; lastPanelSig = ''; draw(); } }, 'Cancel')));
       }
       if (sel.ask?.kind === 'close-active') {
         return h('div', { class: 'inline-ask' },
           h('p', null, h('b', null, 'In use right now.'), ' Close this test copy anyway?'),
           h('div', { class: 'inline-ask-b' },
             h('button', { class: 'btn small warn', onclick: () => void runStudioAction(sel.id, 'stop', { confirmed: true, displayName }) }, 'Close copy'),
-            h('button', { class: 'btn small', onclick: () => { sel.ask = null; lastSig = ''; draw(); } }, 'Keep')));
+            h('button', { class: 'btn small', onclick: () => { sel.ask = null; lastPanelSig = ''; draw(); } }, 'Keep')));
       }
       if (sel.ask?.kind === 'stop') {
         return h('div', { class: 'inline-ask bad' },
@@ -1908,14 +2071,14 @@ export async function mount(ctx) {
           h('div', { class: 'inline-ask-b' },
             !startPage ? h('button', { class: 'btn small', onclick: () => void runStudioAction(sel.id, 'stop', { saveFirst: true, confirmed: true, displayName }) }, 'Save first') : null,
             h('button', { class: 'btn small danger', onclick: () => void runStudioAction(sel.id, 'stop', { confirmed: true, displayName }) }, 'Close window'),
-            h('button', { class: 'btn small', onclick: () => { sel.ask = null; lastSig = ''; draw(); } }, 'Cancel')));
+            h('button', { class: 'btn small', onclick: () => { sel.ask = null; lastPanelSig = ''; draw(); } }, 'Cancel')));
       }
       if (sel.ask?.kind === 'publish') {
         return h('div', { class: 'inline-ask' },
           h('p', null, h('b', null, `Publish ${displayName}?`), ' This updates the live Roblox game.'),
           h('div', { class: 'inline-ask-b' },
             h('button', { class: 'btn small primary', onclick: () => void runStudioAction(sel.id, 'publish', { displayName }) }, 'Publish'),
-            h('button', { class: 'btn small', onclick: () => { sel.ask = null; lastSig = ''; draw(); } }, 'Cancel')));
+            h('button', { class: 'btn small', onclick: () => { sel.ask = null; lastPanelSig = ''; draw(); } }, 'Cancel')));
       }
       return null;
     };
@@ -2029,16 +2192,44 @@ export async function mount(ctx) {
         sel.said?.tech ? techFold(h('p', { class: 'mono dv-said-tech' }, sel.said.tech), { open: sel.techOpen || null, ontoggle: (e) => { if (sel) sel.techOpen = e.currentTarget.open; } }) : null));
   }
 
+  const onSetupChanged = (/** @type {*} */ e) => {
+    setupDone = false;
+    if (e.detail) { setup = e.detail; if (setup.hidden || setup.complete) setupDone = true; drawSetup(); }
+  };
+  const onShellRefresh = () => { setupDone = false; };
+  const onTabResume = (/** @type {*} */ e) => {
+    if (e.detail?.tab !== 'devices' || !root.isConnected) return;
+    canvasRectCache = null;
+    const sz = `${canvas.clientWidth}x${canvas.clientHeight}`;
+    if (fittedOnce && lastCanvasSize && sz !== lastCanvasSize) fit();
+    lastCanvasSize = sz;
+  };
+  window.addEventListener('rag:setup-changed', onSetupChanged);
+  window.addEventListener('rag:refresh-shell', onShellRefresh);
+  window.addEventListener('rag:tab-resume', onTabResume);
+
   applyRoute(ctx.rest);
-  const stop = poll(refresh, POLL_MS);
+  // Paint immediately from the shell's shared cache when switching back to Devices, while fresh data loads.
+  const cachedMap = peekShared('/devices-map');
+  if (cachedMap) {
+    data = cachedMap;
+    if (sel?.kind === 'rojo') projPanel.setData({ map: data });
+    draw();
+  }
+  lastCanvasSize = `${canvas.clientWidth}x${canvas.clientHeight}`;
+  const stop = poll(refresh, POLL_MS, { active: () => root.isConnected });
   return () => {
     alive = false;
+    if (applyRaf) { cancelAnimationFrame(applyRaf); applyRaf = 0; }
     stop();
     projPanel.destroy();
     window.removeEventListener('pointermove', onMove);
     window.removeEventListener('pointerup', onUp);
     window.removeEventListener('resize', onResize);
     window.removeEventListener('rag:subroute', onSubroute);
+    window.removeEventListener('rag:setup-changed', onSetupChanged);
+    window.removeEventListener('rag:refresh-shell', onShellRefresh);
+    window.removeEventListener('rag:tab-resume', onTabResume);
     window.removeEventListener('hashchange', onHash);
     document.removeEventListener('keydown', onKey);
   };

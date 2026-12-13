@@ -54,7 +54,14 @@ export const DASHBOARD_CSP = "default-src 'self'; img-src 'self' data: blob: htt
  */
 export function serveDashboard(app) {
   app.use((_req, res, next) => { res.setHeader('Content-Security-Policy', DASHBOARD_CSP); res.setHeader('X-Content-Type-Options', 'nosniff'); next(); });
-  app.use(express.static(DASHBOARD_DIR, { index: 'index.html', fallthrough: true }));
+  app.use(express.static(DASHBOARD_DIR, {
+    index: 'index.html',
+    fallthrough: true,
+    setHeaders(res, filePath) {
+      // Cache immutable font binaries; images/icons stay ETag-revalidated so updates never serve stale art.
+      if (/\.(?:woff2?|ttf|otf)$/i.test(filePath)) res.setHeader('Cache-Control', 'public, max-age=3600');
+    },
+  }));
 }
 
 /** @param {string|undefined} hostHeader */

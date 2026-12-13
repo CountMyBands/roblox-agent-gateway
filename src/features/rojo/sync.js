@@ -273,13 +273,13 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
    * @param {Project} project @param {Target} target @param {StudioRow[]} [rows] the Studio list (default: now)
    * @returns {DecisionInit|null}
    */
-  function gameRefusal(project, target, rows = snapshot()) {
+  function gameRefusal(project, target, rows = snapshot(), servesOverride = null) {
     if (!ROJO_CONNECT_SAME_GAME_ONLY) return null;
     const row = rows.find((r) => r.target_studio_id === target.fullId) ?? null;
     const placeId = windowPlaceId(row);
     const localFile = !placeId && row?.unpublished === true && row?.testCopy !== true;
     if (!placeId && !localFile) return null;
-    const serves = projects.publicProject(project).placeIds ?? [];
+    const serves = servesOverride ?? (projects.publicProject(project).placeIds ?? []);
     if (!serves.length || serves.includes(placeId)) return null;
     const window = windowName(row) ?? target.fullId;
     const text = fill(localFile ? ROJO_CONNECT_SAME_GAME_ONLY_LOCAL_FILE_TEXT : ROJO_CONNECT_SAME_GAME_ONLY_TEXT, { window, project: project.name, place: servedPlaces(serves, rows) });
@@ -293,15 +293,21 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   /**
    * Whether a project may sync into each listed window as far as its game goes (ROJO_CONNECT_SAME_GAME_ONLY), for the
    * Devices map: one row per window that could hold a sync (not a play session or a Start Page). No Studio is asked.
-   * @param {string} projectId @returns {{target_studio_id: string, compatible: boolean, why?: string}[]}
+   * @param {string} projectId @param {{rows?: StudioRow[], eligible?: StudioRow[], project?: Project|null, serves?: number[]|null}} [pre]
+   * @returns {{target_studio_id: string, compatible: boolean, why?: string}[]}
    */
-  function compatibility(projectId) {
-    const found = projects.find(projectId);
-    const project = 'project' in found ? found.project : null;
-    if (!project || project.id !== projectId) return [];
-    const rows = snapshot();
-    return rows.filter((s) => s.owner !== 'playSession' && s.owner !== 'startPage' && s.noPlaceOpen !== true).map((s) => {
-      const no = gameRefusal(project, { fullId: s.target_studio_id, machine: s.machine }, rows);
+  function compatibility(projectId, pre = undefined) {
+    let project = pre?.project ?? null;
+    if (!project) {
+      const found = projects.find(projectId);
+      project = 'project' in found ? found.project : null;
+      if (!project || project.id !== projectId) return [];
+    }
+    const rows = pre?.rows ?? snapshot();
+    const eligible = pre?.eligible ?? rows.filter((s) => s.owner !== 'playSession' && s.owner !== 'startPage' && s.noPlaceOpen !== true);
+    const serves = pre?.serves !== undefined ? (pre.serves ?? []) : (projects.publicProject(project).placeIds ?? []);
+    return eligible.map((s) => {
+      const no = gameRefusal(project, { fullId: s.target_studio_id, machine: s.machine }, rows, serves);
       return { target_studio_id: s.target_studio_id, compatible: !no, ...(no ? { why: /** @type {string} */ (no.agentText) } : {}) };
     });
   }
@@ -1003,6 +1009,9 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   function map() {
     const known = projects.list();
     const ids = new Set(known.map((p) => p.id));
+    // Snapshot Studio windows once for the entire map pass (instead of per project × studio).
+    const rows = snapshot();
+    const eligible = rows.filter((s) => s.owner !== 'playSession' && s.owner !== 'startPage' && s.noPlaceOpen !== true);
     /** @param {Lease|null} l @param {number|null} port */
     // connected: the holder's plugin said lately it syncs this project (ROJO_SYNC_CONNECTED_REPORT_MS); a lease whose
     // window never confirmed it (a restart cut it, its plugin stopped reporting) is held but not syncing.
@@ -1018,14 +1027,16 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
         project: p.id, name: p.name, label: p.label, host: p.machine, port: p.port, state: p.state, link: l?.link ?? 'thisPC',
         holder: l ? { ...l } : null, also: [], syncing: syncing(l, p.port, p.id), syncDown: downOf(p.id),
         // ROJO_CONNECT_SAME_GAME_ONLY: every window it could sync into, compatible false for another game's.
-        candidates: compatibility(p.id),
+        candidates: compatibility(p.id, { rows, eligible, project: /** @type {*} */ (p), serves: p.placeIds ?? [] }),
         // The last time a window held its sync (projects.js; the feature's map() reads now while one does).
         lastSyncedAt: p.lastSyncedAt ?? null,
+        placeIds: p.placeIds ?? null,
+        ...(p.missing ? { missing: true } : {}),
       };
     });
     // Leases on projects no longer configured (removed while synced).
     for (const e of leases.list()) {
-      if (!ids.has(e.project)) entries.push({ project: e.project, name: e.project, label: e.project, host: null, port: null, state: 'removed', link: e.holder?.link ?? 'thisPC', holder: e.holder, also: e.also, syncing: syncing(e.holder, null, e.project) });
+      if (!ids.has(e.project)) entries.push({ project: e.project, name: e.project, label: e.project, host: null, port: null, state: 'removed', link: e.holder?.link ?? 'thisPC', holder: e.holder, also: e.also, syncing: syncing(e.holder, null, e.project), placeIds: null });
     }
     return entries;
   }
