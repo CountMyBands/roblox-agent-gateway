@@ -239,6 +239,15 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   }
 
   /**
+   * A machine's newest account warning from run_playtest (PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT: a copy ran on another
+   * account than the copy before it there), while Studio there still runs as that account. @param {string} machine @param {string|null} account
+   */
+  function accountWarningOf(machine, account) {
+    const w = (scripted?.accountWarnings?.() ?? []).find((x) => x.machine === machine && (!account || x.account === account));
+    return w ? { account: w.account, previous: w.previous, text: w.text, at: new Date(w.at).toISOString() } : null;
+  }
+
+  /**
    * A machine's red alerts: [{id, sev, text, cause, since}]. studioMcpOff: Studio's MCP server is off for the signed-in
    * account and was not turned on (SIGN_IN_STUDIO_MCP_OFF); copiesNotConnecting: test copies failed one after another
    * (TEST_COPIES_NOT_CONNECTING_AFTER).
@@ -462,6 +471,9 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
         // run_playtest's newest asset warning there (PLAYTESTS_SCRIPTED_ASSET_WARNING_TEXT), while Studio there still runs as
         // the account it was read under: a grey line, never a hold. {game, text, account, at} or null.
         assetWarning: assetWarningOf(b.id, studioAccount?.account ?? null),
+        // run_playtest's warning that a copy there ran on another account than the copy before it
+        // (PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT), while Studio there still runs as it: a grey line, never a hold.
+        accountWarning: accountWarningOf(b.id, studioAccount?.account ?? null),
         // Red alerts for this machine (Devices and the topbar): Studio's MCP server off, copies not connecting.
         alerts: machineAlerts(b.id),
         // machines.staleLinkRestart: its Studio updated under its link, which restarts by itself when its runs end

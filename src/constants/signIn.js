@@ -476,3 +476,44 @@ export const SIGN_IN_REFUSE_LAUNCHES = true;
  * Was the agentText of the rule signIn.refuseLaunches.
  */
 export const SIGN_IN_REFUSE_LAUNCHES_TEXT = '{signedOut}. Nothing was launched: Studio there would open on its login dialog and never connect. Tell the user to open Roblox Studio on {label} and sign in, then try again.';
+
+/**
+ * The words of the line Studio logs as it starts when it renews its sign-in token (the old one had run out); the line
+ * starts with its time. host.tokenRenewedAt reads the newest such line on a machine for
+ * playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN.
+ *
+ * Why: Studio renews the token only as a Studio starts, once the token is about 14 minutes old, and each renewal makes
+ *   the token before it useless; a Studio that started before another's renewal reached the machine's store and then
+ *   renewed with the old token was refused and logged the account out.
+ * Learned from: 2026-12-13 (MacBook Studio logs: "AuthTokenRefresh, Retrieved new access token for stage:
+ *   'AuthenticateOnStartup'", one about every 14 minutes, each within a Studio's first seconds)
+ * Applies to: run_playtest (multi-client tests)
+ */
+export const SIGN_IN_TOKEN_RENEWED_LINE = 'Retrieved new access token';
+
+/**
+ * Which Studio logs host.tokenRenewedAt reads: those whose name says they started at most this long ago (ms), newest
+ * first, until one holds SIGN_IN_TOKEN_RENEWED_LINE.
+ *
+ * Why: a renewal older than the token's life (playtests.PLAYTESTS_SCRIPTED_TOKEN_RENEW_LATEST_MS) says nothing about
+ *   the next one; skipping older logs keeps the read to a few files on a busy machine.
+ * Applies to: run_playtest (multi-client tests)
+ */
+export const SIGN_IN_TOKEN_RENEWAL_LOOKBACK_MS = 20 * 60_000;
+
+/**
+ * How much of each Studio log host.tokenRenewedAt reads (bytes from the start).
+ *
+ * Why: Studio renews the token in its first seconds as it starts; the line sat 29-47 KB into each log read.
+ * Learned from: 2026-12-13 (eight MacBook logs)
+ * Applies to: run_playtest (multi-client tests)
+ */
+export const SIGN_IN_TOKEN_RENEWAL_LOG_HEAD_BYTES = 256_000;
+
+/**
+ * When a Studio log's name says it started: the UTC date and time in it (year, month, day, hour, minute, second).
+ *
+ * Why: Studio names each log after its start ("..._20261213T140800Z_Studio_..._last.log", Mac and Windows alike).
+ * Applies to: run_playtest (multi-client tests)
+ */
+export const SIGN_IN_LOG_START_PATTERN = '_(\\d{4})(\\d{2})(\\d{2})T(\\d{2})(\\d{2})(\\d{2})Z_';

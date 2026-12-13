@@ -1318,3 +1318,12 @@ test('a machine\'s Studio account reads "<account> since <time>", never the acco
   assert.match(js, /`\$\{acct\.account\} since \$\{localTime\(acct\.changedAt\)\}`/);
   assert.doesNotMatch(js, /acct\.previous|· was /);
 });
+
+test('a copy on another account than the one before it (PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT, orchestrator 2026-12-13 "warn only") is a grey card line naming the account, never a problem or a colour', () => {
+  const m = { enabled: true, state: 'connected', signIn: 'signed_in', roles: [], accountWarning: { account: '@other', previous: '@usual', text: 'Studio on Mac ran this copy signed in as @other, not @usual as for its copies before: …', at: new Date(NOW).toISOString() } };
+  const out = D.machineState(m, { studios: 1, copies: 0, rojo: 0, hub: false, now: NOW });
+  assert.equal(out.level, 'fine');
+  assert.equal(out.error, null);
+  assert.deepEqual(out.problems, []);
+  assert.equal(out.sub, 'Signed in as @other');
+});

@@ -496,6 +496,8 @@ export function createDeviceClient({
       await need(host().writeAssistantSettings, 'write Studio\'s Assistant settings')(userId, String(p.text ?? ''));
       return {};
     },
+    // When Studio here last renewed its sign-in token, from its logs (PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN).
+    'host.tokenRenewedAt': () => need(host().tokenRenewedAt, 'read Studio\'s logs')(),
     // Studio's network delay in its settings file (run_playtest network): a number of seconds, or null to only read it.
     'host.replicationLag': (p) => need(host().replicationLag, 'change Studio\'s network settings')(p.value === null || p.value === undefined ? null : Number(p.value)),
     'host.writePlaceChunk': (p) => takePiece(p, 'place'),

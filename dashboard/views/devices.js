@@ -258,6 +258,8 @@ function machineStateWords(m, { studios, copies, rojo, hidden = 0, hub, now }) {
   if (m.linkRefresh) return { error: null, sub: `${m.linkRefresh.card || 'Restarts after runs'}${more}`, offline: false };
   // PLAYTESTS_SCRIPTED_ASSET_WARNING_TEXT: a grey line only; the machine still takes copies (the user 2026-12-12).
   if (m.assetWarning) return { error: null, sub: `Assets aren’t loading${more}`, offline: false };
+  // PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT: a copy there ran on another account than the one before it; a grey line only.
+  if (m.accountWarning?.account) return { error: null, sub: `Signed in as ${m.accountWarning.account}${more}`, offline: false };
   // One route of its list failing while another carries the link: a grey line only (the user 2026-12-12 "1. A").
   const routeLine = routeFailLine(m.reach);
   if (routeLine) return { error: null, sub: `${routeLine}${more}`, offline: false };
@@ -1587,7 +1589,7 @@ export async function mount(ctx) {
     const selMachine = sel?.kind === 'machine' ? (data?.machines ?? []).find((x) => x.id === sel.id) : null;
     const panelExtra = sel?.kind === 'machine'
       ? [
-        selMachine?.studioAccount, selMachine?.assetWarning, selMachine?.reach, selMachine?.signIn,
+        selMachine?.studioAccount, selMachine?.assetWarning, selMachine?.accountWarning, selMachine?.reach, selMachine?.signIn,
         [...fixSaid.entries()].filter(([k]) => k.startsWith(`${sel.id}:`)),
       ]
       : sel?.kind === 'studio' || sel?.kind === 'copy'
@@ -1902,6 +1904,7 @@ export async function mount(ctx) {
         ...problems.slice(1).map((it) => `Also: ${it.line}`),
         ...problems.flatMap((it) => it.tech),
         ...(m.assetWarning?.text ? [m.assetWarning.text] : []),
+        ...(m.accountWarning?.text ? [m.accountWarning.text] : []),
         // What the app said when a route failed (route-results), raw, beside the plain line above.
         ...(routeFailLine(m.reach) ? (m.reach?.routes ?? []).filter((r) => r?.state === 'offline' && r.reason).map((r) => `${r.url ?? r.id}: ${r.reason}`) : []),
       ])];

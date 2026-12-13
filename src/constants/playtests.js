@@ -2023,3 +2023,76 @@ export const PLAYTESTS_SCRIPTED_NETWORK_RESTORE_FILE = 'network-restore.json';
  * Applies to: run_playtest
  */
 export const PLAYTESTS_SCRIPTED_NETWORK_NO_HOST_TEXT = "'{machine}' cannot emulate network delay: {why}";
+
+/**
+ * Before a multi-client test starts its server and players on a machine, the gateway reads when Studio there last
+ * renewed its sign-in token (host.tokenRenewedAt, signIn.SIGN_IN_TOKEN_RENEWED_LINE). When the token may run out while
+ * the test's Studios start (from PLAYTESTS_SCRIPTED_TOKEN_RENEW_EARLIEST_MS after that renewal, within
+ * PLAYTESTS_SCRIPTED_TOKEN_START_SPREAD_MS from now), it starts the test once the token has surely run out
+ * (PLAYTESTS_SCRIPTED_TOKEN_RENEW_LATEST_MS after the renewal): the test's server, which Studio starts seconds before
+ * the players, then renews it alone and the players start with the new one. A Decision says when it waits. A machine
+ * whose app cannot tell (an older app, no log) starts at once.
+ *
+ * Why: Studio starts a test's players a second apart. When the token ran out between them, the first player renewed it
+ *   and the next one, holding the old token from its start, was refused ("Token has been revoked"); that player's
+ *   Studio then logged the account out ("Deleting and logging out security cookies") and saved the next account in
+ *   Studio's own account list as the one every later Studio there signs in as. The MacBook ran test copies on another,
+ *   banned account 2026-12-12 08:35-09:18Z and from 14:09Z 2026-12-13 (the user: "it just logs into <that account> and
+ *   freezes the ban message on my screen"). Every Mac sign-out since 2026-12-09 was a test player refused this way.
+ * Learned from: 2026-12-13 (MacBook logs ..._20261212T083349Z_Studio_c6df6 and ..._20261213T140800Z_Studio_e9979)
+ * Applies to: run_playtest (multi-client tests)
+ */
+export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN = true;
+
+/**
+ * The earliest a Studio starting renews the sign-in token after its last renewal (ms), for
+ * PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN.
+ *
+ * Why: on a machine starting Studios every minute, renewals came 13 min 58.8 s to 13 min 59.8 s apart at the closest
+ *   (the token lives 15 minutes; Studio renews it in its last minute), so the turn allows for a renewal from a little
+ *   before that.
+ * Learned from: 2026-12-13 (MacBook renewals 12:25:30, 12:39:29, 13:40:03, 13:54:02, 14:08:01Z)
+ * Applies to: run_playtest (multi-client tests)
+ */
+export const PLAYTESTS_SCRIPTED_TOKEN_RENEW_EARLIEST_MS = 13 * 60_000 + 45_000;
+
+/**
+ * By when after its last renewal any Studio starting surely renews the sign-in token (ms), for
+ * PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN: a test that would start too close to the renewal starts then.
+ *
+ * Why: the closest renewals came within 14 minutes of each other (PLAYTESTS_SCRIPTED_TOKEN_RENEW_EARLIEST_MS), so a few
+ *   seconds past that the token has run out for every Studio that starts.
+ * Learned from: 2026-12-13 (MacBook renewals)
+ * Applies to: run_playtest (multi-client tests)
+ */
+export const PLAYTESTS_SCRIPTED_TOKEN_RENEW_LATEST_MS = 14 * 60_000 + 5_000;
+
+/**
+ * How long a multi-client test's Studios take to start and sign in, from the gateway's start (ms): the window in which
+ * the sign-in token must not run out (PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN).
+ *
+ * Why: the server signed in about 2 s after the start and its two players about 6 and 7 s after; the window allows for
+ *   more players and a slow machine.
+ * Learned from: 2026-12-13 (MacBook test 14:07:54Z: server signed in 14:07:55.9, players 14:08:00.9 and 14:08:02.1)
+ * Applies to: run_playtest (multi-client tests)
+ */
+export const PLAYTESTS_SCRIPTED_TOKEN_START_SPREAD_MS = 30_000;
+
+/**
+ * The Decision when PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN waits.
+ * Applies to: run_playtest, Activity
+ */
+export const PLAYTESTS_SCRIPTED_TOKEN_TURN_TEXT = "{label}: waiting {seconds}s to start the multi-client test on '{machine}': Studio's sign-in token there runs out about now (renewed {renewed}), and players starting together as it runs out sign the account out; after it, the test's server renews it alone";
+
+/**
+ * A run's account_warning, and the grey line Devices shows for that machine while Studio there still runs as that
+ * account: a copy ran on another Roblox account than the machine's copy before it. {account} and {previous} are the
+ * accounts. A warning only: nothing holds the machine (only "Playtests here" and the copy limit do).
+ *
+ * Why: when a test player's sign-in fails, Studio logs the account out and switches the machine to the next account in
+ *   its own account list (PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN): the MacBook ran copies on a banned account and
+ *   nothing in the runs' answers said so. Orchestrator 2026-12-13: "Warn only. When a copy starts on a different
+ *   account than the machine's last one, the test result and the Devices card say which account it is."
+ * Applies to: run_playtest, Devices
+ */
+export const PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT = 'Studio on {machine} ran this copy signed in as {account}, not {previous} as for its copies before: checks that need that account (its assets, its permissions) may be off';

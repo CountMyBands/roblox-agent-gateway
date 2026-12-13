@@ -40,6 +40,8 @@ import {
   PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN, PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES, PLAYTESTS_SCRIPTED_PLAY_CRASH_PATTERN, PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES,
   PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN, PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES, PLAYTESTS_SCRIPTED_COPY_LOST_TEXT, PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT,
   PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN, PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS, PLAYTESTS_SCRIPTED_ASSET_WARNING_TEXT,
+  PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT, PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN, PLAYTESTS_SCRIPTED_TOKEN_RENEW_EARLIEST_MS, PLAYTESTS_SCRIPTED_TOKEN_RENEW_LATEST_MS,
+  PLAYTESTS_SCRIPTED_TOKEN_START_SPREAD_MS, PLAYTESTS_SCRIPTED_TOKEN_TURN_TEXT,
   PLAYTESTS_SCRIPTED_READY_CHECK_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR, PLAYTESTS_SCRIPTED_RUNS_FILE, PLAYTESTS_SCRIPTED_UPDATE_TEXT, PLAYTESTS_SCRIPTED_RUN_LABEL, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS,
   PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_NOT_RUN_TEXT, PLAYTESTS_SCRIPTED_CLIENTS_NEVER_CONNECTED_TEXT, PLAYTESTS_SCRIPTED_TURN_RETRIES, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY, PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY, PLAYTESTS_SCRIPTED_ASSET_AUDIO_PATTERN, PLAYTESTS_SCRIPTED_UNITS_WITH_ALL_SUITES,
@@ -118,6 +120,7 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @property {string[]} failures   failing case lines
  * @property {string} [error]
  * @property {string} [asset_warning]  its copy failed to load some of the game's assets (PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN)
+ * @property {string} [account_warning]  a copy ran on another Roblox account than its machine's copy before it (PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT)
  *
  * @typedef {{module: string, path: string[], overrides: import('./overrides.js').Override[]}} OverridePlan  run_playtest overrides: the
  *   overrides_module as given, its path from game, and the keys to set (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY)
@@ -564,6 +567,29 @@ export function createFeature(ctx) {
    * @type {Map<string, {machine: string, game: string, text: string, account: string|null, at: number}>}
    */
   const assetWarnings = new Map();
+  /**
+   * PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT: per machine, the Roblox account its last copy ran on, and the newest warning
+   * that a copy there ran on another account than the copy before it (for Devices, while Studio there runs as that
+   * account). Information only: no pick reads either.
+   * @type {Map<string, string>}
+   */
+  const lastCopyAccount = new Map();
+  /** @type {Map<string, {machine: string, account: string, previous: string, text: string, at: number}>} */
+  const accountWarnings = new Map();
+  /**
+   * A copy that ran on machine: its account_warning when Studio there runs as another account than for the copy before.
+   * @param {string|null} machine @returns {string|null}
+   */
+  function noteCopyAccount(machine) {
+    const account = machine ? studioAccountOf(machine) : null;
+    if (!machine || !account) return null;
+    const previous = lastCopyAccount.get(machine);
+    lastCopyAccount.set(machine, account);
+    if (!previous || previous === account) return null;
+    const text = fill(PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT, { machine: machineLabel(machine), account, previous });
+    accountWarnings.set(machine, { machine, account, previous, text, at: now() });
+    return text;
+  }
   /**
    * Each machine's slots in use, for texts, out of its "Test copies at once" with what holds them:
    * "<machine> N of M in use (N open, N starting, N for a multiplayer test's server and players), …".
@@ -1245,6 +1271,36 @@ export function createFeature(ctx) {
   }
 
   /**
+   * PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN: right before a multi-client test starts its server and players on
+   * machine, waits while Studio's sign-in token there may run out as they start (then the test's server renews it
+   * alone). Never throws: a machine that cannot tell (an older app, no recent log) starts at once.
+   * @param {string|null} machine @param {string} label
+   */
+  async function tokenTurn(machine, label) {
+    if (!PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN || !machine) return;
+    /** @type {number} */
+    let renewed;
+    try {
+      const host = deps.hostFor?.(machine)?.host;
+      if (typeof host?.tokenRenewedAt !== 'function') return;
+      const at = await host.tokenRenewedAt();
+      renewed = at ? Date.parse(at) : NaN;
+    } catch { return; }
+    if (!Number.isFinite(renewed)) return;
+    const t = now();
+    const latest = renewed + PLAYTESTS_SCRIPTED_TOKEN_RENEW_LATEST_MS;
+    if (t >= latest || t + PLAYTESTS_SCRIPTED_TOKEN_START_SPREAD_MS < renewed + PLAYTESTS_SCRIPTED_TOKEN_RENEW_EARLIEST_MS) return;
+    const wait = latest - t;
+    const iso = new Date(renewed).toISOString();
+    activity.decide({
+      constant: 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN', action: 'hold', machine,
+      summary: fill(PLAYTESTS_SCRIPTED_TOKEN_TURN_TEXT, { label, seconds: Math.ceil(wait / SECOND), machine, renewed: `${iso.slice(iso.indexOf('T') + 1, iso.indexOf('.'))}Z` }),
+      detail: { machine, renewedAt: iso, waitSeconds: Math.ceil(wait / SECOND) },
+    });
+    await sleep(wait);
+  }
+
+  /**
    * One multi-client Play session in a copy: start the test from Edit (through the playtests feature's holds), wait for
    * its report (metering its clients' wire alongside when asked, recording its first player when clip), then make sure
    * its Studios are gone and the gateway's scripts are out of the copy.
@@ -1272,7 +1328,8 @@ export function createFeature(ctx) {
       for (let attempt = 1; ; attempt++) {
         const id = `mc_${randomId()}`;
         const code = multiStartLuau({ id, names: session, clients, bootSeconds: round(PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS / SECOND), suiteSeconds: round(suiteTimeoutMs / SECOND), wire });
-        const start = () => luau(target, code, 'Edit', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS);
+        // PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN: never as Studio's sign-in token there runs out.
+        const start = async () => { await tokenTurn(machineOf(target), label); return luau(target, code, 'Edit', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS); };
         // The test's Studios start and join (they read Studio's settings file as they start): with network delay, inside
         // its window, the file holding the delay; without, never inside another run's window (PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE).
         const spawn = async () => {
@@ -1750,6 +1807,11 @@ export function createFeature(ctx) {
         else if (machine) assetWarnings.delete(`${machine}|${project.name}`);
         if (noted.audio) out.audio_warning = noted.audio;
       }
+      // PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT: a copy that played on another account than its machine's copy before it.
+      if (testsBegan) {
+        const accountWarning = noteCopyAccount(target ? machineOf(target) : slot.machine);
+        if (accountWarning) out.account_warning = accountWarning;
+      }
       out.timing = timing;
       return out;
     } catch (e) {
@@ -2043,6 +2105,8 @@ export function createFeature(ctx) {
       ...(runs.some((r) => r.error) ? { error: runs.filter((r) => r.error).map((r) => r.error).join('; ') } : {}),
       // PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN: assets a copy failed to load (checks that need them may be off).
       ...(runs.some((r) => r.asset_warning) ? { asset_warning: runs.filter((r) => r.asset_warning).map((r) => r.asset_warning).join('; ') } : {}),
+      // PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT: a copy ran on another account than its machine's copy before it.
+      ...(runs.some((r) => r.account_warning) ? { account_warning: runs.filter((r) => r.account_warning).map((r) => r.account_warning).join('; ') } : {}),
       // TEST_COPIES_STALE_SOURCE_TEXT: a copy built while the project's sync was down: its results may test old code.
       ...(runs.some((r) => r.stale_source) ? { stale_source: true } : {}),
       ...(runs.some((r) => r.overrides) ? { overrides: /** @type {*} */ (runs.find((r) => r.overrides)).overrides } : {}),
@@ -2051,7 +2115,7 @@ export function createFeature(ctx) {
       ...(runs.some((r) => r.audio_warning) ? { audio_warning: /** @type {*} */ (runs.find((r) => r.audio_warning)).audio_warning } : {}),
       // PLAYTESTS_SCRIPTED_UNITS_ONLY_WHEN_ASKED_TEXT: named suites ran without the game's unit tests.
       ...(unitsSkipped ? { units_skipped: PLAYTESTS_SCRIPTED_UNITS_ONLY_WHEN_ASKED_TEXT } : {}),
-      copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, ...(r.clients ? { clients: r.clients } : {}), timing: r.timing, ...(r.hub_save ? { hub_save: r.hub_save } : {}), ...(r.warning ? { warning: r.warning } : {}), ...(r.stale_source ? { stale_source: true } : {}), ...(r.rojo_sync ? { rojo_sync: r.rojo_sync } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}), ...(r.asset_warning ? { asset_warning: r.asset_warning } : {}), ...(r.audio_warning ? { audio_warning: r.audio_warning } : {}), ...(r.network ? { network: r.network } : {}) })),
+      copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, ...(r.clients ? { clients: r.clients } : {}), timing: r.timing, ...(r.hub_save ? { hub_save: r.hub_save } : {}), ...(r.warning ? { warning: r.warning } : {}), ...(r.stale_source ? { stale_source: true } : {}), ...(r.rojo_sync ? { rojo_sync: r.rojo_sync } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}), ...(r.asset_warning ? { asset_warning: r.asset_warning } : {}), ...(r.account_warning ? { account_warning: r.account_warning } : {}), ...(r.audio_warning ? { audio_warning: r.audio_warning } : {}), ...(r.network ? { network: r.network } : {}) })),
       ...(runs.find((r) => r.clip) ? { clip: runs.find((r) => r.clip)?.clip } : {}),
       ...(packed ? { packed: true, packed_note: packed } : {}),
       // How often its copies went back in line (a crashed or lost copy, a machine that could not run it): the verdict's requeued.
@@ -2424,6 +2488,7 @@ export function createFeature(ctx) {
     failures: [...(r.units?.failures ?? []), ...(r.suites?.failures ?? [])].map((f) => f.line),
     ...(r.error ? { error: String(r.error) } : {}),
     ...(r.asset_warning ? { asset_warning: String(r.asset_warning) } : {}),
+    ...(r.account_warning ? { account_warning: String(r.account_warning) } : {}),
   });
 
   /** @type {Map<string, Live>} runs still going, by id */
@@ -2731,6 +2796,8 @@ export function createFeature(ctx) {
     holds: () => [...holdsNow].filter((h) => h.machine).map((h) => ({ ...h })),
     /** Asset warnings per machine and game, newest first (Devices; information only). */
     assetWarnings: () => [...assetWarnings.values()].sort((a, b) => b.at - a.at).map((w) => ({ ...w })),
+    /** PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT per machine, for Devices. */
+    accountWarnings: () => [...accountWarnings.values()].map((w) => ({ ...w })),
     /** A machine joined, left, or had Playtests here or its slots changed: the line looks again now, not at its next recheck (PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS). */
     machinesChanged: () => { if (admit()) moved(); void network.recover().catch(() => {}); },
     /**

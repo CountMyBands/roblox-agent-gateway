@@ -597,6 +597,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       get readStudioAccount() { return offers(machine, 'host.readStudioAccount').ok ? async () => /** @type {*} */ (await ask('readStudioAccount')) ?? null : undefined; },
       get writeAssistantSettings() { return offers(machine, 'host.writeAssistantSettings').ok ? async (/** @type {string} */ userId, /** @type {string} */ text) => { await ask('writeAssistantSettings', { userId, text }); } : undefined; },
       get replicationLag() { return offers(machine, 'host.replicationLag').ok ? async (/** @type {number|null} */ value = null) => /** @type {*} */ (await ask('replicationLag', { value })) : undefined; },
+      get tokenRenewedAt() { return offers(machine, 'host.tokenRenewedAt').ok ? async () => { const at = await ask('tokenRenewedAt'); return typeof at === 'string' && at ? at : null; } : undefined; },
     };
   }
 

@@ -30,7 +30,7 @@ import { SIGN_IN_ASSISTANT_SETTINGS_FOLDERS, SIGN_IN_LOG_FOLDERS, SIGN_IN_LOGS_T
 import { TEST_COPIES_MACHINE_FOLDER_WINDOWS } from '../../constants/testCopies.js';
 import {
   MARK, below, captureSegments, checkLaunchFile, checkPid, checkPlaceName, commands, encodePowerShell, extractResult,
-  placeFromCommandLine, protocolLaunch, psDecode, readLocalAccount, swapLocalReplicationLag, writeLocalSettings,
+  placeFromCommandLine, protocolLaunch, psDecode, readLocalAccount, readLocalTokenRenewal, swapLocalReplicationLag, writeLocalSettings,
 } from './common.js';
 import { isTestCopyFile } from '../placeHost.js';
 
@@ -309,6 +309,11 @@ export function createWindowsHost({ run, env = process.env, home = os.homedir(),
     async readStudioAccount() {
       const under = (/** @type {string} */ below) => path.join(localAppData(), ...below.split('\\'));
       return readLocalAccount({ files, logs: under(LOGS_BELOW), settings: under(SETTINGS_BELOW), logName: new RegExp(STUDIO_HOST_SIGN_IN_LOG_NAME) });
+    },
+
+    // playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN: when Studio here last renewed its sign-in token.
+    async tokenRenewedAt() {
+      return readLocalTokenRenewal({ files, logs: path.join(localAppData(), ...LOGS_BELOW.split('\\')), logName: new RegExp(STUDIO_HOST_SIGN_IN_LOG_NAME) });
     },
 
     async writeAssistantSettings(userId, text) {

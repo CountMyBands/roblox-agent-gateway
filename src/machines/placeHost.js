@@ -70,6 +70,9 @@ import { createMacHost } from './hosts/mac.js';
  *   per Studio process, the place its own log last opened (STUDIO_CLOSE_MATCH_BY_LOG; Windows)
  * @property {(value?: number|null) => Promise<import('./hosts/common.js').LagSwap>} [replicationLag]
  *   Studio's network delay in the machine's settings file: what it holds, and with value set to it (run_playtest network)
+ * @property {() => Promise<string|null>} [tokenRenewedAt]
+ *   when Studio there last renewed its sign-in token, from its logs (ISO time, null: none lately;
+ *   playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN)
  *
  * @typedef {{pid: number, log: string|null, placeId: number|null, file: string|null}} LogPlace
  *

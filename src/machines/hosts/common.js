@@ -8,7 +8,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fill } from '../../core/text.js';
-import { SIGN_IN_ACCOUNT_LOG_HEAD_BYTES, SIGN_IN_ACCOUNT_PATTERN, SIGN_IN_ASSISTANT_SETTINGS_BACKUP_SUFFIX, SIGN_IN_LOGS_TO_SCAN } from '../../constants/signIn.js';
+import {
+  SIGN_IN_ACCOUNT_LOG_HEAD_BYTES, SIGN_IN_ACCOUNT_PATTERN, SIGN_IN_ASSISTANT_SETTINGS_BACKUP_SUFFIX, SIGN_IN_LOG_START_PATTERN, SIGN_IN_LOGS_TO_SCAN,
+  SIGN_IN_TOKEN_RENEWAL_LOG_HEAD_BYTES, SIGN_IN_TOKEN_RENEWAL_LOOKBACK_MS, SIGN_IN_TOKEN_RENEWED_LINE,
+} from '../../constants/signIn.js';
 import {
   STUDIO_HOST_ERROR_LINES, STUDIO_HOST_NO_RESULT_OUTPUT_CHARS,
   STUDIO_HOST_PLACE_FILE_NAME, STUDIO_HOST_REPLICATION_LAG_SETTING, STUDIO_HOST_RESULT_MARK, STUDIO_HOST_STDERR_NOISE_PATTERN, STUDIO_LAUNCH_PROTOCOL_TEMPLATE,
@@ -235,6 +238,44 @@ export async function readLocalAccount({ files, logs, settings, logName }) {
     return { userId, log: name, settings: file };
   }
   return { userId: null, log: null, settings: null };
+}
+
+/**
+ * When Studio on this computer last renewed its sign-in token (playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN), as
+ * an ISO time, or null when no log started in the last SIGN_IN_TOKEN_RENEWAL_LOOKBACK_MS says so. Studio renews it only
+ * as a Studio starts, so the logs are read newest start first (the start is in each log's name,
+ * SIGN_IN_LOG_START_PATTERN), only their first SIGN_IN_TOKEN_RENEWAL_LOG_HEAD_BYTES, until one holds
+ * SIGN_IN_TOKEN_RENEWED_LINE.
+ * @param {{files: typeof fs.promises, logs: string, logName: RegExp, now?: number}} o
+ * @returns {Promise<string|null>}
+ */
+export async function readLocalTokenRenewal({ files, logs, logName, now = Date.now() }) {
+  const startOf = new RegExp(SIGN_IN_LOG_START_PATTERN);
+  /** @type {{name: string, at: number}[]} */
+  const found = [];
+  for (const name of await files.readdir(logs).catch(() => /** @type {string[]} */ ([]))) {
+    if (!logName.test(name)) continue;
+    const m = startOf.exec(name);
+    if (!m) continue;
+    const [year, month, day, hour, minute, second] = m.slice(1).map(Number);
+    const at = Date.UTC(year, month - 1, day, hour, minute, second);
+    if (Number.isFinite(at) && at >= now - SIGN_IN_TOKEN_RENEWAL_LOOKBACK_MS) found.push({ name, at });
+  }
+  found.sort((a, b) => b.at - a.at);
+  for (const { name } of found) {
+    const handle = await files.open(path.join(logs, name), 'r').catch(() => null);
+    if (!handle) continue;
+    let text = '';
+    try {
+      const buffer = Buffer.alloc(SIGN_IN_TOKEN_RENEWAL_LOG_HEAD_BYTES);
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+      text = buffer.subarray(0, bytesRead).toString('utf8');
+    } finally { await handle.close(); }
+    const line = text.split(/\r?\n/).find((l) => l.includes(SIGN_IN_TOKEN_RENEWED_LINE));
+    const at = line ? Date.parse(line.split(',')[0]) : NaN;
+    if (Number.isFinite(at)) return new Date(at).toISOString();
+  }
+  return null;
 }
 
 /**

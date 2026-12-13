@@ -221,6 +221,8 @@ export class FakePlaceHost {
     this.account = null;
     /** @type {{userId: string, text: string}[]} */
     this.settingsWrites = [];
+    /** @type {string|null} when Studio here last renewed its sign-in token (tokenRenewedAt; null: none lately) */
+    this.tokenRenewed = null;
     /** @type {import('./placeHost.js').LogPlace[]} per pid, the place its own Studio log last opened (studioLogPlaces) */
     this.logPlaces = [];
     this.nextPid = 1000;
@@ -367,6 +369,11 @@ export class FakePlaceHost {
     this.#maybeFail('writeAssistantSettings');
     this.settingsWrites.push({ userId, text });
     if (this.account) this.account.settings[userId] = text;
+  }
+
+  async tokenRenewedAt() {
+    this.#maybeFail('tokenRenewedAt');
+    return this.tokenRenewed;
   }
 
   async scanSignIn() {

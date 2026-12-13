@@ -31,7 +31,7 @@ import { SIGN_IN_ASSISTANT_SETTINGS_FOLDERS, SIGN_IN_LOG_FOLDERS, SIGN_IN_LOGS_T
 import { TEST_COPIES_MACHINE_FOLDER_MAC } from '../../constants/testCopies.js';
 import {
   MARK, below, captureSegments, checkLaunchFile, checkPid, checkPlaceName, commands, parseElapsed, placeFromCommandLine,
-  protocolLaunch, readLocalAccount, saidTrue, shQuote, swapLocalReplicationLag, writeLocalSettings,
+  protocolLaunch, readLocalAccount, readLocalTokenRenewal, saidTrue, shQuote, swapLocalReplicationLag, writeLocalSettings,
 } from './common.js';
 import { SIGN_IN_EVENTS } from './windows.js';
 import { isTestCopyFile } from '../placeHost.js';
@@ -234,6 +234,11 @@ export function createMacHost({ machine, run, home = os.homedir(), files = fs.pr
 
     async readStudioAccount() {
       return readLocalAccount({ files, logs: local(LOGS_BELOW), settings: local(SETTINGS_BELOW), logName: new RegExp(STUDIO_HOST_SIGN_IN_LOG_NAME) });
+    },
+
+    // playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN: when Studio here last renewed its sign-in token.
+    async tokenRenewedAt() {
+      return readLocalTokenRenewal({ files, logs: local(LOGS_BELOW), logName: new RegExp(STUDIO_HOST_SIGN_IN_LOG_NAME) });
     },
 
     async writeAssistantSettings(userId, text) {

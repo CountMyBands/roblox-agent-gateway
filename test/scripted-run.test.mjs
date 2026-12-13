@@ -3176,3 +3176,66 @@ test('refused: a call that starts nothing answers verdict refused, the caller\'s
   const v = JSON.parse(textOf(r));
   assert.deepEqual([r.isError, v.verdict, v.fault], [true, 'refused', 'yours']);
 });
+
+// 2026-12-12 and 2026-12-13 on the MacBook: Studio started a multi-client test's two players a second apart as its
+// sign-in token ran out; the second, holding the old token, was refused and logged the account out, and Studio switched
+// the machine to the next account in its own list (PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN).
+test('PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN: a multi-client test that would start as the sign-in token runs out waits until it has, with a Decision', async () => {
+  const P = await import('../src/constants/playtests.js');
+  const { projects } = duelProject(tmp());
+  const t = Date.parse('2026-12-13T14:07:50Z');
+  const renewed = t - (P.PLAYTESTS_SCRIPTED_TOKEN_RENEW_EARLIEST_MS - 10_000);
+  const asked = [];
+  const host = { async tokenRenewedAt() { asked.push('agent'); return new Date(renewed).toISOString(); } };
+  const s = setup({ projects, now: () => t, hostFor: (m) => (m === 'agent' ? { host } : { problem: 'no' }) });
+  const { value } = await s.run({ project: 'Game', suites: ['Duel'], unit: false });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.equal(s.calls.filter((c) => c.tool === 'multiStart').length, 1);
+  assert.deepEqual(asked, ['agent'], 'read once, right before the start');
+  const turn = s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN');
+  assert.equal(turn.length, 1);
+  assert.equal(turn[0].action, 'hold');
+  assert.equal(turn[0].machine, 'agent');
+  const wait = renewed + P.PLAYTESTS_SCRIPTED_TOKEN_RENEW_LATEST_MS - t;
+  assert.ok(s.sleeps.includes(wait), `slept ${wait} ms: ${JSON.stringify(s.sleeps)}`);
+  assert.match(turn[0].summary, new RegExp(`waiting ${Math.ceil(wait / 1000)}s to start the multi-client test on 'agent': Studio's sign-in token there runs out about now \\(renewed 13:54:\\d\\dZ\\)`));
+});
+
+test('PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN: a fresh token, a token long run out, an app that cannot tell or a failed read start at once', async () => {
+  const P = await import('../src/constants/playtests.js');
+  const t = Date.parse('2026-12-13T14:07:50Z');
+  const cases = [
+    ['fresh', { async tokenRenewedAt() { return new Date(t - 60_000).toISOString(); } }],
+    ['run out', { async tokenRenewedAt() { return new Date(t - P.PLAYTESTS_SCRIPTED_TOKEN_RENEW_LATEST_MS - 1).toISOString(); } }],
+    ['none lately', { async tokenRenewedAt() { return null; } }],
+    ['older app', {}],
+    ['read fails', { async tokenRenewedAt() { throw new Error('link down'); } }],
+  ];
+  for (const [name, host] of cases) {
+    const { projects } = duelProject(tmp());
+    const s = setup({ projects, now: () => t, hostFor: () => ({ host }) });
+    const { value } = await s.run({ project: 'Game', suites: ['Duel'], unit: false });
+    assert.equal(value.ok, true, `${name}: ${JSON.stringify(value)}`);
+    assert.equal(s.calls.filter((c) => c.tool === 'multiStart').length, 1, name);
+    assert.ok(!s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN'), name);
+  }
+});
+
+test('PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT: a copy on another account than its machine\'s copy before it is an account_warning on the run and for Devices, never a hold', async () => {
+  const { projects } = oneProject(tmp());
+  let account = '@usual';
+  const s = setup({ projects, studioAccount: (m) => (m === 'agent' ? account : null) });
+  const first = (await s.run({ project: 'Game', suites: ['Round'], unit: false })).value;
+  assert.equal(first.account_warning, undefined, 'the first copy there: nothing to compare');
+  account = '@other';
+  const r = (await s.run({ project: 'Game', suites: ['Round'], unit: false })).value;
+  assert.equal(r.ok, true);
+  assert.match(r.account_warning, /^Studio on agent ran this copy signed in as @other, not @usual as for its copies before: checks that need that account/);
+  assert.equal(r.copies[0].account_warning, r.account_warning);
+  assert.equal(s.feature.runs.list().find((x) => x.id === r.run).games[0].account_warning, r.account_warning);
+  assert.deepEqual(s.feature.accountWarnings().map((w) => [w.machine, w.account, w.previous]), [['agent', '@other', '@usual']]);
+  const next = (await s.run({ project: 'Game', suites: ['Round'], unit: false })).value;
+  assert.equal(next.copies[0].target_studio_id.split(':')[0], 'agent', 'the machine still takes copies');
+  assert.equal(next.account_warning, undefined, 'the same account as the copy before');
+  assert.equal(s.feature.accountWarnings().length, 1, 'Devices keeps it while Studio there runs as that account');
+});
