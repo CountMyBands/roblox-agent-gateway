@@ -45,6 +45,7 @@ import { createDeviceLink } from '../machines/deviceLink.js';
 import { StaleLinks } from '../machines/staleLinks.js';
 import { createAgentEndpoint } from './agentEndpoint.js';
 import { ownerOf } from './clients.js';
+import { createToolListWatch } from './toolListChanged.js';
 import { createRulesApplier } from './rulesApplied.js';
 import { RojoLeases } from './rojoLease.js';
 import { createSecretStore } from '../secrets/index.js';
@@ -237,6 +238,9 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   }
   const router = new Router({ rules, activity, backends, ...(mode ? { mode } : {}) });
   routerRef = router;
+  // TOOLS_LIST_CHANGED_NOTIFY: each session's last-fetched tool list; a settings change tells the sessions it changed.
+  const toolList = createToolListWatch({ tools: () => router.tools(), dataDir });
+  const unsubscribeToolList = rules.onValues?.(() => toolList.poke()) ?? (() => {});
   // A rule's hubDefault applies on the hub machine (src/rules/registry.js).
   rules.setHub?.(() => router.hub());
   const fd = deps.features ?? {};
@@ -558,7 +562,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const unsubscribeGone = S.onGone((fullId) => { rojo.onStudioGone(fullId); testCopies.copies.windowGone(fullId); });
   // A window the gateway closed leaves the list at once, and with it the map (HEALTH_CLOSED_WINDOW_HIDE_MS).
   const unsubscribeClosed = L.onWindowClosed((fullId) => S.closed(fullId));
-  const unsubscribe = () => { unsubscribeGone(); unsubscribeClosed(); };
+  const unsubscribe = () => { unsubscribeGone(); unsubscribeClosed(); unsubscribeToolList(); };
 
   // Devices health status (HEALTH_STATUS_CHECK_EVERY_MS): each window's and machine's worst problem, from what the
   // features already know, logged to Activity when it starts and when it clears.
@@ -669,7 +673,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     desktop: shell.desktop ?? null, releases: shell.releases ?? null,
   });
   apiRef = api;
-  endpointRef = createAgentEndpoint({ rules, router, version: VERSION });
+  endpointRef = createAgentEndpoint({ rules, router, version: VERSION, toolList });
 
   for (const b of backends) b.start();
   /** @param {{name: string}} f @param {unknown} e */
@@ -679,7 +683,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   }
   let server;
   try {
-    server = await startServer({ rules, router, activity, version: VERSION, port, api, auth });
+    server = await startServer({ rules, router, activity, version: VERSION, port, api, auth, toolList });
   } catch (e) {
     await stopAll();
     throw e;

@@ -505,3 +505,33 @@ export const SETTINGS_AGENTS_SAFETY_RAIL_TEXT = "'{title}' ({rule}) is a safety 
 
 /** What an agent is told when it tries to change a locked rule (lockedBy). */
 export const SETTINGS_AGENTS_LOCKED_TEXT = "'{title}' ({rule}) is locked: only the user changes it, in the dashboard's Settings, after its warning. Tell the user what to change and why.";
+
+/**
+ * Agents' MCP clients hear when the gateway's tool list changed: the gateway declares tools.listChanged and sends
+ * notifications/tools/list_changed to a session whose list now differs from the one it last fetched, once per new
+ * list, on its GET /mcp stream (as that stream opens, so after an update or a hub restart, and when the settings
+ * change the list) and on the answer stream of its next tool call (src/core/toolListChanged.js). false: never told.
+ *
+ * Why: a client lists tools once, at the start of its session. On 2026-12-14 a worker's session started before
+ *   publish_place shipped found no such tool ("No matching deferred tools found"), so every running worker needed a
+ *   fresh session to use a new tool.
+ * Learned from: orchestrator, 2026-12-14
+ * Applies to: every agent session (POST and GET /mcp, and agents on paired devices)
+ */
+export const TOOLS_LIST_CHANGED_NOTIFY = true;
+
+/**
+ * The file in the gateway's data folder that keeps each session's last-fetched tool list (a signature, not the list),
+ * so a gateway started by an update or a hub restart knows what each running session saw.
+ * Applies to: TOOLS_LIST_CHANGED_NOTIFY
+ */
+export const TOOLS_LIST_CHANGED_FILE = 'mcp-tool-lists.json';
+
+/**
+ * A session whose list nobody fetched for this long is dropped from TOOLS_LIST_CHANGED_FILE when the gateway starts.
+ *
+ * Why: a session that ended without saying so (its client quit) would stay in the file for ever; an agent session
+ *   lasting longer than this lists again when its client restarts it.
+ * Applies to: TOOLS_LIST_CHANGED_NOTIFY
+ */
+export const TOOLS_LIST_CHANGED_KEEP_MS = 7 * 24 * 60 * 60 * 1000;

@@ -20,7 +20,7 @@ import { errorText } from '../machines/backend.js';
 import { createAgentEndpoint, SESSION_HEADER, sessionIdOf, heldReply } from './agentEndpoint.js';
 import { ownerOf } from './clients.js';
 import { besidePort } from './beside.js';
-import { NETWORK_GUARD_LOOPBACK_HOST, NETWORK_JSON_BODY_LIMIT_BYTES, NETWORK_LOOPBACK_ONLY, NETWORK_V3_DEV_PORT, NETWORK_DRAINING_HEADER, NETWORK_GATEWAY_DRAIN_POLL_MS } from '../constants/network.js';
+import { NETWORK_GUARD_LOOPBACK_HOST, NETWORK_JSON_BODY_LIMIT_BYTES, NETWORK_LOOPBACK_ONLY, NETWORK_V3_DEV_PORT, NETWORK_DRAINING_HEADER, NETWORK_GATEWAY_DRAIN_POLL_MS, NETWORK_MCP_KEEPALIVE_MS } from '../constants/network.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -81,12 +81,14 @@ export function resolvePort(rules, devPort = besidePort(NETWORK_V3_DEV_PORT)) {
 }
 
 /**
- * @param {{rules: Registry, router: Router, activity: Activity, version: string, port?: number, api?: import('express').Router, auth?: {callerOf: (req: *) => Promise<*>}|null}} o
+ * @param {{rules: Registry, router: Router, activity: Activity, version: string, port?: number, api?: import('express').Router, auth?: {callerOf: (req: *) => Promise<*>}|null,
+ *   toolList?: import('./toolListChanged.js').ToolListWatch|null, streamKeepAliveMs?: number}} o
  *   port overrides the rule (tests pass 0 for any free port); api: the dashboard API (api.js), mounted at /api;
- *   auth (auth.js): tells a device's session from the hub's at initialize; without it every session is the hub's
+ *   auth (auth.js): tells a device's session from the hub's at initialize; without it every session is the hub's;
+ *   toolList: TOOLS_LIST_CHANGED_NOTIFY (without it GET /mcp opens no stream); streamKeepAliveMs: tests only
  * @returns {Promise<RunningServer>}
  */
-export async function startServer({ rules, router, activity, version, port, api, auth = null }) {
+export async function startServer({ rules, router, activity, version, port, api, auth = null, toolList = null, streamKeepAliveMs = NETWORK_MCP_KEEPALIVE_MS }) {
   const app = express();
   app.disable('x-powered-by');
 
@@ -105,6 +107,8 @@ export async function startServer({ rules, router, activity, version, port, api,
     const done = () => { if (counted) { counted = false; inflight--; } };
     res.on('finish', done);
     res.on('close', done);
+    // A GET /mcp stream stays open for the session's life: it is not a request a drain waits for.
+    res.locals.uncount = done;
     next();
   });
 
@@ -116,7 +120,7 @@ export async function startServer({ rules, router, activity, version, port, api,
   });
   app.use(express.json({ limit: NETWORK_JSON_BODY_LIMIT_BYTES }));
 
-  const endpoint = createAgentEndpoint({ rules, router, version });
+  const endpoint = createAgentEndpoint({ rules, router, version, toolList });
 
   app.post('/mcp', async (req, res) => {
     // APP_UPDATE_QUEUES_HELD_CALLS: nothing runs; the doorway holds the call and sends it to the next gateway.
@@ -145,10 +149,28 @@ export async function startServer({ rules, router, activity, version, port, api,
       if (!res.headersSent) res.status(FAILED).json({ error: errorText(e) });
     }
   });
-  app.get('/mcp', (_req, res) => { res.status(NOT_ALLOWED).send('Stateless MCP endpoint; use POST.'); });
+  // A session's stream for what the server says on its own (MCP Streamable HTTP): only notifications/tools/list_changed
+  // (TOOLS_LIST_CHANGED_NOTIFY), at once when the list changed since the session fetched it, and when settings change it.
+  // A comment line every streamKeepAliveMs keeps the client from dropping a silent stream (NETWORK_MCP_KEEPALIVE_MS).
+  app.get('/mcp', (req, res) => {
+    const session = sessionOf(req);
+    if (!toolList || !session || !String(req.headers.accept ?? '').includes('text/event-stream')) {
+      res.status(NOT_ALLOWED).send('Stateless MCP endpoint; use POST.');
+      return;
+    }
+    res.locals.uncount?.();
+    router.clients.seen(session);
+    res.writeHead(OK, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive', [SESSION_HEADER]: session });
+    res.flushHeaders?.();
+    const detach = toolList.attach(session, res);
+    const beat = setInterval(() => { res.write(': keep-alive\n\n'); }, streamKeepAliveMs);
+    beat.unref?.();
+    res.on('close', () => { clearInterval(beat); detach(); });
+  });
   // A client ending its session drops out of the connected list; without a known session there is nothing to end.
   app.delete('/mcp', (req, res) => {
-    if (router.clients.close(sessionOf(req))) { res.status(OK).end(); return; }
+    // A session that ended is forgotten by the tool-list watch too (an idle one is kept: its client may come back).
+    if (router.clients.close(sessionOf(req))) { toolList?.forget(/** @type {string} */ (sessionOf(req))); res.status(OK).end(); return; }
     res.status(NOT_ALLOWED).send('Stateless MCP endpoint.');
   });
 

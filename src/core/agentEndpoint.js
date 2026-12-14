@@ -23,6 +23,7 @@ import { errorText } from '../machines/backend.js';
 import { fill } from './text.js';
 import { APP_UPDATE_QUEUES_HELD_CALLS_TEXT } from '../constants/app.js';
 import { NETWORK_DRAINING_HEADER, NETWORK_DRAINING_UPDATE } from '../constants/network.js';
+import { LIST_CHANGED } from './toolListChanged.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -63,15 +64,24 @@ export function heldReply(body, held) {
 }
 
 /**
- * @param {{rules: Registry, router: Router, version: string, keepAliveMs?: number}} o  keepAliveMs: tests only (default NETWORK_MCP_KEEPALIVE_MS)
+ * @param {{rules: Registry, router: Router, version: string, keepAliveMs?: number, toolList?: import('./toolListChanged.js').ToolListWatch|null}} o
+ *   keepAliveMs: tests only (default NETWORK_MCP_KEEPALIVE_MS); toolList: each session's last-fetched tool list, for
+ *   notifications/tools/list_changed (TOOLS_LIST_CHANGED_NOTIFY)
  */
-export function createAgentEndpoint({ rules, router, version, keepAliveMs }) {
+export function createAgentEndpoint({ rules, router, version, keepAliveMs, toolList = null }) {
   /** A fresh MCP server for one request. @param {string|undefined} session the request's MCP session, naming its client */
   const makeMcpServer = (session) => {
     // logging: the keep-alive's fallback (keepAlive.js) is a debug log message when the client sent no progressToken.
-    const server = new Server({ name: 'agent-gateway', version }, { capabilities: { tools: {}, logging: {} }, instructions: instructions(rules, router) });
-    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: /** @type {*} */ (router.tools()) }));
+    // tools.listChanged (TOOLS_LIST_CHANGED_NOTIFY): the client relists when told the list changed.
+    const server = new Server({ name: 'agent-gateway', version }, { capabilities: { tools: { listChanged: Boolean(toolList) }, logging: {} }, instructions: instructions(rules, router) });
+    server.setRequestHandler(ListToolsRequestSchema, async () => {
+      const tools = router.tools();
+      toolList?.noteListed(session, tools);
+      return { tools: /** @type {*} */ (tools) };
+    });
     server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) => {
+      // A session whose list changed since it fetched it (an update, a restart, a setting) hears so first, on this call's stream.
+      if (toolList?.due(session)) await extra.sendNotification(/** @type {*} */ ({ method: LIST_CHANGED.method })).catch(() => {});
       // NETWORK_MCP_KEEPALIVE_MS: a silent stream is dropped by the client after 300 s, so a long call keeps talking.
       const keep = keepAlive({ tool: params.name, progressToken: params._meta?.progressToken, send: (n) => extra.sendNotification(/** @type {*} */ (n)), ...(keepAliveMs ? { everyMs: keepAliveMs } : {}) });
       try {
@@ -121,6 +131,7 @@ export function createAgentEndpoint({ rules, router, version, keepAliveMs }) {
     const sent = sessionIdOf(headers[SESSION_HEADER]);
     if (method === 'DELETE') {
       const ended = Boolean(sent) && router.clients.owns(/** @type {string} */ (sent), owner) && router.clients.close(sent);
+      if (ended) toolList?.forget(/** @type {string} */ (sent));
       return ended ? { status: OK, headers: {}, body: '' } : { status: NOT_ALLOWED, headers: { 'content-type': 'text/plain' }, body: 'Stateless MCP endpoint.' };
     }
     if (method !== 'POST') return { status: NOT_ALLOWED, headers: { 'content-type': 'text/plain' }, body: 'Stateless MCP endpoint; use POST.' };

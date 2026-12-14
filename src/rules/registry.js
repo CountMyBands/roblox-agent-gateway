@@ -38,7 +38,15 @@ export class Registry {
     this.reads = new Set();
     /** @type {() => string|null} the hub machine's id, for hubDefault (setHub) */
     this.hubId = () => null;
+    /** @type {Set<() => void>} told after the values change (useValues): what reads them may now differ */
+    this.valueListeners = new Set();
     for (const r of rules) this.add(r);
+  }
+
+  /** Calls fn after each change of the values (useValues). @param {() => void} fn @returns {() => void} unsubscribe */
+  onValues(fn) {
+    this.valueListeners.add(fn);
+    return () => { this.valueListeners.delete(fn); };
   }
 
   /** @param {Readonly<RuleDef>} rule */
@@ -72,6 +80,7 @@ export class Registry {
     for (const map of Object.values(values.machines ?? {})) for (const [id, v] of Object.entries(map)) this.#check(id, v, 'machine');
     for (const map of Object.values(values.places ?? {})) for (const [id, v] of Object.entries(map)) this.#check(id, v, 'place');
     this.values = structuredClone(values);
+    for (const fn of [...this.valueListeners]) { try { fn(); } catch { /* a listener's failure never fails the change */ } }
   }
 
   /**
