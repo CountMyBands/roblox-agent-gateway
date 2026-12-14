@@ -1686,8 +1686,26 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     } catch (e) { return { ok: false, error: errorText(e) }; }
   }
 
+  /**
+   * publish_place: a copy's file as its Studio saved it. A copy on the hub opens from the hub's own copies folder (make:
+   * it is never delivered), so it is read there; on any other machine, through that machine's host (host.readPlace, by
+   * name, from its places folder only).
+   * @param {string} machine @param {string} file the copy's file (its record's) @returns {Promise<Buffer>}
+   */
+  async function readSaved(machine, file) {
+    if (machine === router.hub()) {
+      const local = path.resolve(file);
+      if (path.dirname(local) !== path.resolve(copyDir)) throw new Error(`${baseName(file)} is not in this gateway's copies folder`);
+      return fs.promises.readFile(local);
+    }
+    const reach = hostFor(machine);
+    if ('problem' in reach) throw new Error(reach.problem.summary);
+    if (typeof reach.host.readPlace !== 'function') throw new Error(`the app on '${machine}' cannot hand a place file back`);
+    return reach.host.readPlace(baseName(file));
+  }
+
   return {
-    open, openForAgent, saveFirst, build, testCopyOf, syncCopy, closeCopy, windowGone, touch, notePlaytest, closeIdle, sweep, list, beingMade, launchingFor, byTarget, openCount,downloadPlace: download,
+    open, openForAgent, saveFirst, build, testCopyOf, syncCopy, closeCopy, windowGone, touch, notePlaytest, closeIdle, sweep, list, beingMade, launchingFor, byTarget, openCount, downloadPlace: download, readSaved,
     playChildren, stopPlayChildren, playtestMachines, reserve,
     /** Everyone waiting for room looks again now (an update started: run_playtest's waits may end). */
     wakeWaiters: wake,

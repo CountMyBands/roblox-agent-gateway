@@ -44,7 +44,6 @@ export function createFeature(ctx) {
     // The Rojo feature's project store (rojo.servers): deps.projects is only its find/list view, with no build servers.
     servers: () => deps.rojoServers ?? null,
     save: (fullId) => launch.studios.save(fullId),
-    hostFor: (machine) => launch.hostFor(machine),
     publisher: () => launch.publisher ?? null,
     universeOf: async (placeId) => (launch.findUniverse ? launch.findUniverse(placeId) : null),
     ...(deps.exportBuild ? { exportBuild: deps.exportBuild } : {}),

@@ -197,6 +197,7 @@ function flow({ listed = ['7001'], key = null, exportBuild: exp, copyMachineCanR
       return { ok: true, machine: 'm1', file: `/places/copy-${opened}.rbxl`, opened: { ok: true, target_studio_id: `m1:c${opened}` }, rojo_sync: { synced: true } };
     },
     closeCopy: async (/** @type {string} */ id) => { log.push(`close ${id}`); return { ok: true }; },
+    readSaved: async (/** @type {string} */ _machine, /** @type {string} */ file) => { log.push(`read ${path.basename(file)}`); return bytes; },
   };
   const posts = /** @type {*[]} */ ([]);
   const publisher = {
@@ -211,7 +212,6 @@ function flow({ listed = ['7001'], key = null, exportBuild: exp, copyMachineCanR
   const p = createPublishBuild({
     rules, activity, dataDir, copies: /** @type {*} */ (copies), servers: () => servers,
     save: async (id) => { log.push(`save ${id}`); return { status: 'Saved' }; },
-    hostFor: () => ({ host: { readPlace: async (/** @type {string} */ name) => { log.push(`read ${name}`); return bytes; } } }),
     publisher: () => /** @type {*} */ (publisher), universeOf: async () => 9001, exportBuild: fakeExport,
   });
   return { p, rules, activity, log, posts, dataDir, project: /** @type {*} */ (project), done: () => fs.rmSync(dataDir, { recursive: true, force: true }) };

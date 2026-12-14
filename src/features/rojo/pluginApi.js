@@ -285,11 +285,30 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     return present.filter((p) => p.placeMatches || p.action === 'here');
   }
 
+  /**
+   * publish_place's build server (projects.addBuild), listed only to the test copy syncing from it now: the plugin's
+   * SyncOnce finds its project by id in this list (AutomationApi.findProject), and the shared list leaves build servers
+   * out. Every other window, and this one once its sync is over, never sees it. The window is the one the plugin was
+   * matched to, or the one its stamp names on its own machine: the gateway stamps the copy (StudioId) right before
+   * SyncOnce, while the Studio list may not show a copy that just opened yet (the first live dry run).
+   * @param {Who} who @param {*} body @returns {*[]}
+   */
+  function copyBuild(who, body) {
+    const stamp = typeof body?.studioId === 'string' && body.studioId && machineOf(body.studioId) === body?.machine ? body.studioId : null;
+    for (const fullId of new Set([who.fullId, stamp])) {
+      const copy = fullId ? sync.copySyncOf?.(fullId) ?? null : null;
+      if (copy?.state !== 'now') continue;
+      const build = projects.find(copy.project).project;
+      if (build?.build) return [projects.publicProject(build)];
+    }
+    return [];
+  }
+
   /** What every answer to a window carries: its name, what it syncs, and the list. @param {Who} who @param {*} body */
   function view(who, body) {
     const target = who.fullId ? { fullId: who.fullId, machine: who.machine } : null;
     const held = target ? sync.projectsOf(target.fullId)[0] ?? null : null;
-    const all = projects.list();
+    const all = [...projects.list(), ...copyBuild(who, body)];
     const p = held ? all.find((/** @type {*} */ x) => x.id === held) : null;
     const lease = held ? leases.holderOf(held) : null;
     return {

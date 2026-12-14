@@ -23,7 +23,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { errorText } from '../../core/text.js';
-import { baseName } from '../../machines/placeHost.js';
 import { servedPlaceIds } from './project.js';
 import { exportBuild as defaultExportBuild } from './buildSource.js';
 import {
@@ -46,7 +45,6 @@ const ID_BYTES = 4; // not-a-rule: a folder name's random part
  * @property {TestCopies} copies
  * @property {() => BuildServers|null} servers     the Rojo feature's project store (find, addBuild, removeBuild, waitRunning)
  * @property {(fullId: string) => Promise<{status: string, error?: string}>} save   save_place on the copy
- * @property {(machine: string) => *} hostFor        the launch feature's place host of a machine
  * @property {() => Publisher|null} publisher       the Publish key's Open Cloud publisher
  * @property {(placeId: number) => Promise<number|null>} universeOf
  * @property {typeof defaultExportBuild} [exportBuild]
@@ -147,11 +145,10 @@ export function createPublishBuild(d) {
       const saved = await d.save(target);
       if (!TEST_COPIES_PUBLISH_SAVED_STATUSES.includes(saved.status)) return failed(`Did not publish: the build copy did not save (${saved.status}${saved.error ? `: ${saved.error}` : ''}).`);
       const machine = String(made.machine);
-      const reach = d.hostFor(machine);
-      if (!reach?.host?.readPlace) return failed(`Did not publish: ${TEST_COPIES_PUBLISH_NO_MACHINE_TEXT}`);
       /** @type {Buffer} */
       let bytes;
-      try { bytes = await reach.host.readPlace(baseName(String(made.file))); } catch (e) { return failed(`Did not publish: the saved build could not be read back from '${machine}': ${errorText(e)}`); }
+      // The hub's own copies folder for a copy on the hub, else that machine's app (copies.readSaved).
+      try { bytes = await copies.readSaved(machine, String(made.file)); } catch (e) { return failed(`Did not publish: the saved build could not be read back from '${machine}': ${errorText(e)}`); }
       await copies.closeCopy(target, 'publish_place: the build is read back');
       target = null;
 
