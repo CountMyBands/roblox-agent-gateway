@@ -959,24 +959,18 @@ export const TEST_COPIES_PUBLISH_MERGE_SAVED_NAMES = Object.freeze({
 });
 
 /**
- * publish_place refuses a merge whose file would lose anything of the downloaded place that Lune can't write: a
- * property (with a value) it drops, a string or binary value it changes, a custom physical property's
- * AcousticAbsorption, or an instance. The answer names each (TEST_COPIES_PUBLISH_LOSS_TEXT). Checked by writing the
- * downloaded place through Lune unmerged and comparing both files part by part.
+ * What publish_place says when the merged file lacks part of the downloaded place that Lune can't write: a property
+ * (with a value) it drops, a string or binary value it changes, a custom physical property's AcousticAbsorption, or an
+ * instance; {list}, each with the instances it was lost on. It publishes anyway (no refusal, no flag): the answer's
+ * lost lists each, a dry run lists the same ahead of time, and History's place-published event names them. Found by
+ * writing the downloaded place through Lune unmerged and comparing both files part by part (placeFile.js).
  *
- * Why: the user (2026-12-14): the Lune merge must keep everything Rojo doesn't manage. Lune 0.11.x drops
+ * Why: the user (2026-12-14, answer B): publish anyway and say exactly what was lost. Lune 0.11.x drops
  *   Terrain.VoxelGridAssetContentMap and the 6th field (AcousticAbsorption) of a custom PhysicalProperties; a real
  *   place had both only at their empty or default values, so nothing was lost there, but another place could.
- * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: publish_place
  */
-export const TEST_COPIES_PUBLISH_MERGE_REFUSES_LOSS = true;
-
-/**
- * What publish_place answers when the merged file would lose part of the place (TEST_COPIES_PUBLISH_MERGE_REFUSES_LOSS);
- * {list}.
- */
-export const TEST_COPIES_PUBLISH_LOSS_TEXT = 'Did not publish: Lune cannot write part of this place, so the merged file would lose it: {list}. Publish this place from Studio.';
+export const TEST_COPIES_PUBLISH_LOST_TEXT = 'Lune cannot write part of this place, so the merged file lacks it: {list}.';
 
 /**
  * publish_place refuses when the downloaded place's code differs from the code of the commit publish_place last

@@ -9,8 +9,8 @@
 //      the commit publish_place last published to the place (the record), for the drift and removal checks;
 //   4. merges the build into the download with Lune (placeMerge.js): the Rojo-managed trees are synced as the Rojo
 //      plugin would sync them, everything else stays as it was;
-//   5. refuses when Lune can't carry part of the place (TEST_COPIES_PUBLISH_MERGE_REFUSES_LOSS), when a snapshot
-//      property could not be set, when the place's code drifted from the last published commit
+//   5. lists what Lune can't write of the place, on which instances (TEST_COPIES_PUBLISH_LOST_TEXT; it publishes
+//      anyway); refuses when a snapshot property could not be set, when the place's code drifted from the last published commit
 //      (TEST_COPIES_PUBLISH_DRIFT_REFUSES), or when the merge removes more than the commit does
 //      (TEST_COPIES_PUBLISH_REMOVALS_REFUSE); a dry run stops here and answers the change list;
 //   6. posts the merged file to Open Cloud Place Publishing with the Publish key (launch/publish.js), records the
@@ -26,10 +26,11 @@ import { errorText, fill } from '../../core/text.js';
 import { servedPlaceIds } from './project.js';
 import { exportBuild as defaultExportBuild } from './buildSource.js';
 import { readTree as defaultReadTree } from './placeMerge.js';
+import { lossText } from './placeFile.js';
 import {
   TEST_COPIES_PUBLISH_BUILDS_FOLDER, TEST_COPIES_PUBLISH_SERVE_WAIT_MS, TEST_COPIES_PUBLISH_COMMIT_PATTERN,
   TEST_COPIES_PUBLISH_NO_KEY_TEXT, TEST_COPIES_PUBLISH_LABEL_MAX_CHARS, TEST_COPIES_PUBLISH_RECORD_FILE,
-  TEST_COPIES_PUBLISH_MERGE_REFUSES_LOSS, TEST_COPIES_PUBLISH_LOSS_TEXT, TEST_COPIES_PUBLISH_DRIFT_REFUSES,
+  TEST_COPIES_PUBLISH_LOST_TEXT, TEST_COPIES_PUBLISH_DRIFT_REFUSES,
   TEST_COPIES_PUBLISH_DRIFT_TEXT, TEST_COPIES_PUBLISH_REMOVALS_REFUSE, TEST_COPIES_PUBLISH_REMOVES_TEXT, TEST_COPIES_PUBLISH_ACCEPT_REMOVALS_TEXT,
   TEST_COPIES_PUBLISH_LIVE_CHECK_TEXT,
 } from '../../constants/testCopies.js';
@@ -237,13 +238,14 @@ export function createPublishBuild(d) {
         drift: previous
           ? { against: previous.commit, scripts_checked: r.drift?.checked ?? 0, changed: list(r.drift?.changed), missing: list(r.drift?.missing) }
           : 'not checked: publish_place has no earlier publish of this place on record',
+        lost: merged.losses,
+        ...(merged.losses.length ? { lost_note: fill(TEST_COPIES_PUBLISH_LOST_TEXT, { list: merged.losses.map(lossText).join('; ') }) } : {}),
         bytes: merged.bytes?.length ?? null,
         version_before: previous?.version ?? null,
         timings,
       };
       const problems = list(r.problems);
       if (problems.length || !merged.bytes) return failed(`Did not publish: the merge failed: ${problems.join('; ') || 'no merged file'}`, answer);
-      if (TEST_COPIES_PUBLISH_MERGE_REFUSES_LOSS && merged.losses.length) return failed(fill(TEST_COPIES_PUBLISH_LOSS_TEXT, { list: merged.losses.join('; ') }), answer);
       const notSet = list(r.notSet);
       if (notSet.length) return failed(`Did not publish: Lune could not set part of the build: ${notSet.map((x) => `${x.path}.${x.property} (${x.error})`).join('; ')}`, answer);
       const drifted = [...list(r.drift?.changed).map((p) => `${p} (changed)`), ...list(r.drift?.missing).map((p) => `${p} (missing)`)];
@@ -278,8 +280,10 @@ export function createPublishBuild(d) {
       const facts = {
         project: project.name, place_id: placeId, universe_id: universeId, commit: sha, branch: source.branch, build: title, linked: source.linked, from_folder: source.fromFolder, bytes: bytes.length,
         ...(answer.accepted_removals ? { accepted_removals: answer.accepted_removals } : {}),
+        ...(merged.losses.length ? { lost: merged.losses } : {}),
       };
-      const acceptedText = answer.accepted_removals ? `, deleting ${answer.accepted_removals.length} instance(s) the user accepted: ${answer.accepted_removals.join(', ')}` : '';
+      const acceptedText = (answer.accepted_removals ? `, deleting ${answer.accepted_removals.length} instance(s) the user accepted: ${answer.accepted_removals.join(', ')}` : '')
+        + (answer.lost_note ? `. ${answer.lost_note}` : '');
       if (!posted.ok) {
         activity.event({ type: 'place-publish-failed', message: `Publish of ${project.name} ${title} to place ${placeId} failed: ${posted.error}`, ...facts, ...who, error: posted.error });
         return failed(`Did not publish: Roblox refused it: ${posted.error}`, { ...answer, ...(posted.busy ? { busy: true } : {}) });

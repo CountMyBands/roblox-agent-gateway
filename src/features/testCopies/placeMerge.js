@@ -103,7 +103,7 @@ export function createPlaceMerge({ rojo, lune = () => resolveLuneCommand(), run 
    * The merge, in dir: the downloaded place (bytes), the build of this commit (file) and its tree, and the previous
    * publish's build (file) or null.
    * @param {{dir: string, download: Buffer, build: string, tree: Tree, prevBuild: string|null}} o
-   * @returns {Promise<{bytes: Buffer|null, report: MergeReport, losses: string[]}>}
+   * @returns {Promise<{bytes: Buffer|null, report: MergeReport, losses: import('./placeFile.js').Loss[]}>}
    */
   async function merge({ dir, download, build: built, tree, prevBuild }) {
     const job = {

@@ -171,7 +171,7 @@ test('a named path or a symlink target that is nowhere fails the export with the
 
 /**
  * A publish_place with fakes around it: the download, the Rojo build servers and builds, the Lune merge, the key.
- * @param {{listed?: string[], key?: string|null, exportBuild?: *, post?: (o: *) => Promise<*>, report?: (o: *) => *, losses?: string[], download?: () => Promise<*>}} [o]
+ * @param {{listed?: string[], key?: string|null, exportBuild?: *, post?: (o: *) => Promise<*>, report?: (o: *) => *, losses?: {lost: string, instances: string[]}[], download?: () => Promise<*>}} [o]
  */
 function flow({ listed = ['7001'], key = null, exportBuild: exp, post, report, losses = [], download } = {}) {
   const rules = createRegistry();
@@ -298,7 +298,7 @@ test('publish_place refuses on drift, naming each script, with no override; noth
   } finally { f.done(); }
 });
 
-test('publish_place refuses removals the commit does not make, and one Lune cannot carry; a dry run refuses the same', async () => {
+test('publish_place refuses removals the commit does not make, and a property Lune could not set; a dry run refuses the same', async () => {
   const removes = flow({ report: (r) => ({ ...r, removed: [{ path: 'Workspace/Map/Tree', class: 'Model', explained: false }, { path: 'ReplicatedStorage/Shared/Old', class: 'ModuleScript', explained: true }] }) });
   try {
     const out = /** @type {*} */ (await removes.p.publish({ project: 'Hollow Game', commit: 'abc1234', dry_run: true }));
@@ -307,12 +307,6 @@ test('publish_place refuses removals the commit does not make, and one Lune cann
     assert.deepEqual(out.changes.removed, ['Workspace/Map/Tree (Model)', 'ReplicatedStorage/Shared/Old (ModuleScript)']);
     assert.equal(removes.posts.length, 0);
   } finally { removes.done(); }
-  const loses = flow({ losses: ['Terrain.VoxelGridAssetContentMap (dropped)'] });
-  try {
-    const out = /** @type {*} */ (await loses.p.publish({ project: 'Hollow Game', commit: 'abc1234' }));
-    assert.match(out.error, /Lune cannot write part of this place, so the merged file would lose it: Terrain\.VoxelGridAssetContentMap \(dropped\)\. Publish this place from Studio\./);
-    assert.equal(loses.posts.length, 0);
-  } finally { loses.done(); }
   const unset = flow({ report: (r) => ({ ...r, notSet: [{ path: 'Lighting/Sky', property: 'SkyboxBk', error: 'bad value' }] }) });
   try {
     assert.match(/** @type {*} */ (await unset.p.publish({ project: 'Hollow Game', commit: 'abc1234' })).error, /Lune could not set part of the build: Lighting\/Sky\.SkyboxBk \(bad value\)/);
@@ -470,4 +464,36 @@ test('publish_place accept_removals: an empty list is no list; a list when nothi
     assert.deepEqual(out.accept_removals, { missing: [], extra: [A] });
     assert.equal(clean.posts.length, 0);
   } finally { clean.done(); }
+});
+
+test('publish_place publishes what Lune cannot write anyway, naming exactly what and on which instances: the dry run ahead of time, the answer and History', async () => {
+  const LOST = [
+    { lost: 'Terrain.VoxelGridAssetContentMap (not written)', instances: ['Workspace/Terrain'] },
+    { lost: 'Part.CustomPhysicalProperties: custom AcousticAbsorption (reset to the default)', instances: ['Workspace/Map/Wall', 'Workspace/Map/Door'] },
+  ];
+  const f = flow({ losses: LOST });
+  try {
+    const dry = /** @type {*} */ (await f.p.publish({ project: 'Hollow Game', commit: 'abc1234', dry_run: true }));
+    assert.equal(dry.ok, true, dry.error);
+    assert.equal(dry.would_publish, true, 'no refusal');
+    assert.deepEqual(dry.lost, LOST);
+    assert.equal(dry.lost_note, 'Lune cannot write part of this place, so the merged file lacks it: Terrain.VoxelGridAssetContentMap (not written) on Workspace/Terrain; Part.CustomPhysicalProperties: custom AcousticAbsorption (reset to the default) on Workspace/Map/Wall, Workspace/Map/Door.');
+    const out = /** @type {*} */ (await f.p.publish({ project: 'Hollow Game', commit: 'abc1234' }));
+    assert.equal(out.ok, true, out.error);
+    assert.deepEqual(out.lost, LOST);
+    assert.equal(out.lost_note, dry.lost_note);
+    assert.equal(f.posts.length, 1);
+    const entry = /** @type {*} */ (f.activity.list().find((e) => e.kind === 'event' && e.type === 'place-published'));
+    assert.deepEqual(entry.lost, LOST);
+    assert.ok(entry.message.endsWith(`as version 12. ${dry.lost_note}`), entry.message);
+  } finally { f.done(); }
+  const whole = flow();
+  try {
+    const out = /** @type {*} */ (await whole.p.publish({ project: 'Hollow Game', commit: 'abc1234' }));
+    assert.deepEqual(out.lost, []);
+    assert.equal(out.lost_note, undefined);
+    const entry = /** @type {*} */ (whole.activity.list().find((e) => e.kind === 'event' && e.type === 'place-published'));
+    assert.equal(entry.lost, undefined);
+    assert.match(entry.message, /as version 12$/);
+  } finally { whole.done(); }
 });
