@@ -383,6 +383,9 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     ...ctx,
     deps: {
       ...shared, launch: L, signIn: signIn.watch, projects, pipelineLog,
+      // publish_place's build servers: the Rojo feature's own project store (addBuild, removeBuild, waitRunning), not the
+      // find/list view open_test_copy reads (projects above).
+      rojoServers: rojo.servers,
       // The Place downloads slot's key and the active account's cookie (TEST_COPIES_DOWNLOAD_ACCOUNT); a held key (KEYS_HOLD_MODERATED)
       // is named, not used. Whenever those can't download (empty, held, refused), the download-only keys from Keys get a turn
       // (TEST_COPIES_DOWNLOAD_FALLBACK_KEYS), so an empty slot no longer stops every test copy.

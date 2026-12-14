@@ -20,6 +20,7 @@ const SECOND = 1000; // not-a-rule: unit
  *   launch: {launcher: import('../launch/launcher.js').Launcher, hostFor: *, studios: import('../launch/studios.js').StudioAccess, attach: (o: {testCopies: *}) => void, guard?: import('../launch/observe.js').ModeGuard, windowClosed?: (targetStudioId: string) => void,
  *     publisher?: import('../launch/publish.js').Publisher|null, findUniverse?: (placeId: number) => Promise<number|null>},
  *   exportBuild?: typeof import('./buildSource.js').exportBuild,
+ *   rojoServers?: import('./publishBuild.js').BuildServers|null,
  *   signIn?: import('../signIn/watch.js').SignInWatch|null,
  * }} Deps
  */
@@ -40,7 +41,8 @@ export function createFeature(ctx) {
   // publish_place: a pushed commit built in a fresh copy and published to a place on Places agents can publish.
   const publishing = createPublishBuild({
     rules, activity, dataDir, copies,
-    servers: () => /** @type {*} */ (deps.projects ?? null),
+    // The Rojo feature's project store (rojo.servers): deps.projects is only its find/list view, with no build servers.
+    servers: () => deps.rojoServers ?? null,
     save: (fullId) => launch.studios.save(fullId),
     hostFor: (machine) => launch.hostFor(machine),
     publisher: () => launch.publisher ?? null,
