@@ -356,6 +356,15 @@ export class FakePlaceHost {
     return { path: p };
   }
 
+  /** publish_place: a copy's file by name, from the copies folder only. @param {string} name */
+  async readPlace(name) {
+    this.#maybeFail('readPlace');
+    if (!/^[A-Za-z0-9._-]+\.rbxlx?$/.test(name)) throw new Error(`not a place file name: ${name}`); // not-a-rule: regex character class
+    const bytes = this.files.get(`${this.placesDir}${this.os === 'windows' ? '\\' : '/'}${name}`);
+    if (!bytes) throw new Error(`ENOENT: no such file ${name}`);
+    return bytes;
+  }
+
   async readStudioAccount() {
     this.#maybeFail('readStudioAccount');
     if (!this.account) return null;

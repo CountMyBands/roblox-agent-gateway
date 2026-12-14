@@ -190,6 +190,10 @@ test('pair, connect, list its Studios, forward a call, use its place host, lose 
     assert.equal(written.path, '/Users/tester/.rag/places/hollow-game-20261204-120000.rbxl');
     assert.equal(d.host.files.get(written.path).length, place.length);
     assert.equal(await host.fileExists(written.path), true);
+    // publish_place: the saved file comes back whole, in pieces, by name only.
+    assert.equal(typeof host.readPlace, 'function', 'an app with host.readPlace offers it');
+    assert.deepEqual(await host.readPlace('hollow-game-20261204-120000.rbxl'), place);
+    await assert.rejects(host.readPlace('../escape.rbxl'), /place/i);
     d.host.captures.set('mcp/a/b.mp4', Buffer.alloc(DEVICES_LINK_CHUNK_BYTES + 3, 9));
     assert.equal((await host.readCapture('mcp/a/b.mp4')).length, DEVICES_LINK_CHUNK_BYTES + 3);
     const launched = await host.launch({ placeId: 88 }, { background: true });

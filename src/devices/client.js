@@ -535,6 +535,17 @@ export function createDeviceClient({
       if (pieces > 0) reads.set(id, { bytes, at: now() });
       return { id, size: bytes.length, pieces };
     },
+    // publish_place: a test copy's saved file, by name, read in pieces like a capture (host.readChunk).
+    'host.readPlace': async (p) => {
+      const placeHost = host();
+      if (!placeHost.readPlace) throw new Error('this place host cannot read place files');
+      dropAbandoned();
+      const bytes = await placeHost.readPlace(String(p.name ?? ''));
+      const id = crypto.randomBytes(ID_BYTES).toString('hex');
+      const pieces = Math.ceil(bytes.length / DEVICES_LINK_CHUNK_BYTES);
+      if (pieces > 0) reads.set(id, { bytes, at: now() });
+      return { id, size: bytes.length, pieces };
+    },
     'host.readChunk': (p) => {
       dropAbandoned();
       const id = String(p.id ?? '');

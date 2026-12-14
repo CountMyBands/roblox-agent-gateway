@@ -328,5 +328,10 @@ export function createWindowsHost({ run, env = process.env, home = os.homedir(),
     async readCapture(relative) {
       return files.readFile(path.join(localAppData(), CAPTURE_BELOW, ...captureSegments(relative)));
     },
+
+    // publish_place: a test copy's file as Studio saved it, by name, from the copies folder only (never another path).
+    async readPlace(name) {
+      return files.readFile(path.join(localAppData(), PLACES_BELOW, checkPlaceName(name)));
+    },
   };
 }

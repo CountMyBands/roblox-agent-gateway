@@ -211,6 +211,10 @@ export function createFeature(ctx) {
     copyStreaks,
     closer,
     userActions,
+    /** Publish's Open Cloud publisher (publish.js), null without a Publish key source; publish_place posts its builds through it. */
+    publisher,
+    /** A published place's universe (Roblox's lookup, cached by the launcher's caller); publish_place's target. */
+    findUniverse,
     baselines,
     studios,
     hostFor,

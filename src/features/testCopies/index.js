@@ -8,6 +8,7 @@
 // it attaches itself to the launch feature.
 // v2: lib/test-copies.js; server.js:2830-2878, 2896-2933, 3037-3047.
 import { createTestCopies } from './copies.js';
+import { createPublishBuild } from './publishBuild.js';
 import { reply } from '../launch/index.js';
 import { createModeGuard } from '../launch/observe.js';
 import { TEST_COPIES_FIRST_SWEEP_MS, TEST_COPIES_ROOM_WAIT_MS, TEST_COPIES_SWEEP_MS } from '../../constants/testCopies.js';
@@ -16,7 +17,9 @@ const SECOND = 1000; // not-a-rule: unit
 
 /**
  * @typedef {import('./copies.js').TestCopiesDeps & {
- *   launch: {launcher: import('../launch/launcher.js').Launcher, hostFor: *, studios: import('../launch/studios.js').StudioAccess, attach: (o: {testCopies: *}) => void, guard?: import('../launch/observe.js').ModeGuard, windowClosed?: (targetStudioId: string) => void},
+ *   launch: {launcher: import('../launch/launcher.js').Launcher, hostFor: *, studios: import('../launch/studios.js').StudioAccess, attach: (o: {testCopies: *}) => void, guard?: import('../launch/observe.js').ModeGuard, windowClosed?: (targetStudioId: string) => void,
+ *     publisher?: import('../launch/publish.js').Publisher|null, findUniverse?: (placeId: number) => Promise<number|null>},
+ *   exportBuild?: typeof import('./buildSource.js').exportBuild,
  *   signIn?: import('../signIn/watch.js').SignInWatch|null,
  * }} Deps
  */
@@ -34,6 +37,16 @@ export function createFeature(ctx) {
     signIn: deps.signIn ?? null, now: ctx.now, deps, onClosed: (id) => launch.windowClosed?.(id),
   });
   launch.attach({ testCopies: copies });
+  // publish_place: a pushed commit built in a fresh copy and published to a place on Places agents can publish.
+  const publishing = createPublishBuild({
+    rules, activity, dataDir, copies,
+    servers: () => /** @type {*} */ (deps.projects ?? null),
+    save: (fullId) => launch.studios.save(fullId),
+    hostFor: (machine) => launch.hostFor(machine),
+    publisher: () => launch.publisher ?? null,
+    universeOf: async (placeId) => (launch.findUniverse ? launch.findUniverse(placeId) : null),
+    ...(deps.exportBuild ? { exportBuild: deps.exportBuild } : {}),
+  });
 
   /** @type {NodeJS.Timeout|null} */
   let timer = null;
@@ -89,8 +102,28 @@ export function createFeature(ctx) {
       readOnly: false,
       /** @param {Record<string, *>} args */
       async handler(args) { return reply(await copies.syncCopy(args ?? {})); },
+    }, {
+      name: 'publish_place',
+      description: "Publishes one pushed commit of a game as its place's live version, so people can play that build on Roblox. Only for a place the user listed in Settings › Uploads & screening › Places agents can publish (no approval card: the list is the approval); any other place is refused. It builds exactly that commit, never the folder on disk: the commit must be on the repo's default branch (pushed), symlinks into other repos come from the pushed tip of the branch each of those repos has checked out (or linked_commits), and git-ignored folders the project names (Packages) come from the project's folder and are listed. The build is synced into a fresh test copy on a playtest machine, saved, closed and posted with the Publish key. Answers the place version, place id, commit and linked repos' commits. Roblox takes no version notes, so build_label and the commits go in History. Publishes to one place run one at a time; a failure is reported, never retried. dry_run: true builds everything and stops right before the post.",
+      inputSchema: {
+        type: 'object',
+        properties: {
+          project: { type: 'string', description: 'Rojo project id, name or folder/name label, from rojo_projects.' },
+          commit: { type: 'string', description: "The pushed commit's sha to publish." },
+          build_label: { type: 'string', description: 'A short name for the build, such as its build number; shown in History and the answer.' },
+          place_id: { type: 'integer', minimum: 1, description: "The place to publish to. Default: the project's servePlaceIds, if it names one." },
+          linked_commits: { type: 'object', additionalProperties: { type: 'string' }, description: "Pin a linked repo (one the game's symlinks lead into) to a commit, by its path beside the game's repo or its folder name, e.g. { \"SharedLib\": \"<sha>\" }. Default: the pushed tip of the branch that repo has checked out." },
+          dry_run: { type: 'boolean', description: 'Build, sync, save and read back the file, then stop before publishing: answers the file size, commit and target. Default false.' },
+        },
+        required: ['project', 'commit'],
+        additionalProperties: false,
+      },
+      readOnly: false,
+      /** @param {Record<string, *>} args @param {{session?: string}} [callCtx] */
+      async handler(args, callCtx) { return reply(await publishing.publish(args ?? {}, { session: callCtx?.session })); },
     }],
     copies,
+    publishing,
     /** One sweep now (the timer's work). */
     sweep,
     start() {

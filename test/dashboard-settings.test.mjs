@@ -88,7 +88,7 @@ test("Alex's annotation (2026-12-04): All machines holds Tools and the timings, 
   assert.deepEqual(S.PAGES.all.sections.map((s) => s.title), ['Playtests', 'Tools', 'Studio timings', 'Studio windows', 'Studio updates', 'Notifications', 'App'], 'Agents may start Play is the start_stop_play switch under Tools (Alex, Q1: remove it)');
   assert.ok(!S.PAGES.agents.sections.some((s) => s.rows.includes('@tools') || s.rows.includes('playtests.agentPlay')), 'Agents no longer holds Tools or Agents may start Play');
   assert.deepEqual(S.MACHINE_SECTIONS.map((s) => s.title), ['Connection', 'Routes', 'Permissions', 'Playtests', 'Rojo', 'Tools', 'Studio timings', 'Studio updates', 'Notifications', 'App']);
-  assert.deepEqual(S.PAGES.uploads.sections.map((s) => s.title), ['Screening', 'Approval', 'New on Roblox']);
+  assert.deepEqual(S.PAGES.uploads.sections.map((s) => s.title), ['Screening', 'Approval', 'Publish', 'New on Roblox']);
   assert.deepEqual(S.PAGES.uploads.sections[1].rows, ['uploads.locked', '@approval', 'uploads.approvalExpiryHours']);
   assert.deepEqual(S.APPROVAL_TYPES.map((t) => [t.title, t.screened]), [
     ['Images', true], ['Badge, pass & product icons', true], ['Audio', false],
@@ -384,6 +384,20 @@ test("Places agents can't open: a pasted roblox.com/games link keeps its place i
     }
     assert.match((await g.api('POST', '/settings', { rule: 'studio.launch.placesAgentsCantOpen', scope: 'global', value: ['1234'] })).text, /can't be set per global/, 'per machine only');
     const good = await g.api('POST', '/settings', { rule: 'studio.launch.placesAgentsCantOpen', scope: 'machine', target: 'win', value: ['1234'] });
+    assert.equal(good.status, 200, good.text);
+  } finally { await g.close(); }
+});
+
+test('Places agents can publish: one list for every machine, on the Uploads page under Publish; the dashboard saves place ids only', async () => {
+  const uploads = Object.values(S.PAGES).find((/** @type {*} */ p) => p.sections?.some((/** @type {*} */ s) => s.title === 'Publish'));
+  assert.ok(uploads, 'a Publish section');
+  assert.deepEqual(uploads.sections.find((/** @type {*} */ s) => s.title === 'Publish').rows, ['uploads.publish.placesAgentsCanPublish']);
+  const g = await startGateway([mockMachine('win')]);
+  try {
+    const bad = await g.api('POST', '/settings', { rule: 'uploads.publish.placesAgentsCanPublish', scope: 'global', value: ['dev place'] });
+    assert.equal(bad.status, 400);
+    assert.match(bad.text, /must be place ids/);
+    const good = await g.api('POST', '/settings', { rule: 'uploads.publish.placesAgentsCanPublish', scope: 'global', value: ['1234'] });
     assert.equal(good.status, 200, good.text);
   } finally { await g.close(); }
 });

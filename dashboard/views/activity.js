@@ -80,7 +80,7 @@ export function whoCalled(e, labels) {
   const name = e.agent || e.client || 'Unnamed client';
   return e.via ? `${name} · ${labels.machines.get(e.via) ?? e.via}` : name;
 }
-const CHANGE_EVENTS = new Set(['setting', 'upload-approved', 'upload-declined', 'upload-images-declined', 'device', 'run-playtest', 'studio-action']);
+const CHANGE_EVENTS = new Set(['setting', 'upload-approved', 'upload-declined', 'upload-images-declined', 'device', 'run-playtest', 'studio-action', 'place-published', 'place-publish-failed']);
 
 /** Counts for the filter chips. @param {*[]} entries */
 export function feedCounts(entries) {

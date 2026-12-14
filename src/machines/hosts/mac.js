@@ -253,6 +253,11 @@ export function createMacHost({ machine, run, home = os.homedir(), files = fs.pr
     async readCapture(relative) {
       return files.readFile(path.join(local(CAPTURE_BELOW), ...captureSegments(relative)));
     },
+
+    // publish_place: a test copy's file as Studio saved it, by name, from the copies folder only (never another path).
+    async readPlace(name) {
+      return files.readFile(path.join(local(PLACES_BELOW), checkPlaceName(name)));
+    },
   };
 }
 

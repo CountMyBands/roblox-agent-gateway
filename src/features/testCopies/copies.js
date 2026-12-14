@@ -654,9 +654,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    * testCopies.maxPerMachine (the caller waits for room); or the refusal.
    * With record, records a Decision for every machine passed over.
    * @param {string|null} asked @param {boolean} record @param {number} [weight] Studios the copy will run there at once (Room.weight)
+   * @param {(machine: string, reach: Reach) => boolean} [accepts] only machines it accepts (publish_place: an app that can hand the file back)
    * @returns {Promise<{machine: string, reach: Reach}|{refusal: Record<string, *>}|{full: Full[]}>}
    */
-  async function pickMachine(asked, record, weight = 1) {
+  async function pickMachine(asked, record, weight = 1, accepts = undefined) {
     const ids = router.enabled().map((/** @type {*} */ b) => b.id);
     /** @type {Record<string, {copies: number, queue: number, signIn?: 'signed_in'|'signed_out'|'unknown'}>} */
     const state = {};
@@ -697,6 +698,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     for (const machine of pick.candidates) {
       const reach = hostFor(machine);
       if ('problem' in reach) { last = reach.problem; reasons.push(reach.problem.summary); continue; }
+      // publish_place: only a machine whose app can hand the saved file back (accepts).
+      if (accepts && !accepts(machine, reach)) { reasons.push(`'${machine}' can't hand a place file back to the hub`); continue; }
       const limit = rules.get('testCopies.maxPerMachine', { machine });
       if (limit === null) return { machine, reach };
       // Running copies, plus the ones still being made (a launched one is
@@ -772,9 +775,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    * (an update); room.onWait hears the place in line after each look.
    * The caller must release the slot (starting.delete) when done.
    * @param {string|null} asked @param {Room} [room] @param {boolean} [scripted] run_playtest's copy (it came with a room)
+   * @param {(machine: string, reach: Reach) => boolean} [accepts] pickMachine's machine filter
    * @returns {Promise<{machine: string, reach: Reach, slot: {machine: string, file: string|null}, waited: number}|{refusal: Record<string, *>}>}
    */
-  async function claim(asked, room = {}, scripted = false) {
+  async function claim(asked, room = {}, scripted = false, accepts = undefined) {
     const started = now();
     const waitMs = room.waitMs ?? TEST_COPIES_ROOM_WAIT_MS;
     /** @type {{asked: string|null}|null} this call's place in roomQueue once it waits */
@@ -785,7 +789,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         // Someone came first: room that frees is theirs, so a newcomer does not even look.
         const behind = TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED && behindSomeone(asked, ticket);
         const got = behind ? null : await oneAtATime(async () => {
-          const picked = await pickMachine(asked, attempt === 0, Math.max(1, room.weight ?? 1));
+          const picked = await pickMachine(asked, attempt === 0, Math.max(1, room.weight ?? 1), accepts);
           if (!('machine' in picked)) return picked;
           const slot = { machine: picked.machine, file: null, extra: Math.max(0, (room.weight ?? 1) - 1), scripted };
           starting.add(slot);
@@ -876,9 +880,11 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    * (saveFirst), before the copy waits for room or takes it, unless callCtx.saved brings that save (run_playtest starts
    * it when its run joins its line).
    * @param {Record<string, *>} args the call's arguments (intent may already be stripped)
-   * @param {{intent?: string, rawArgs?: Record<string, *>, room?: Room, saved?: HubSave|Promise<HubSave>, agentRoom?: Room}} [callCtx] the raw call, so the
+   * @param {{intent?: string, rawArgs?: Record<string, *>, room?: Room, saved?: HubSave|Promise<HubSave>, agentRoom?: Room, noHubSave?: boolean, syncFrom?: string, accepts?: (machine: string, reach: Reach) => boolean}} [callCtx] the raw call, so the
    *   purpose can fall back to its intent; room: how a caller inside the gateway waits for room (run_playtest); saved: the
-   *   pre-copy save already made for this copy; agentRoom: open_test_copy's own wait (its ticket, openForAgent)
+   *   pre-copy save already made for this copy; agentRoom: open_test_copy's own wait (its ticket, openForAgent);
+   *   publish_place's build: noHubSave skips the hub save (no other Studio is touched), syncFrom names the Rojo server
+   *   synced into the copy instead of the project's own (always synced), accepts limits the machines it may go to
    */
   async function open(args = {}, callCtx = {}) {
     const purpose = purposeFrom({ ...args, intent: callCtx.intent ?? callCtx.rawArgs?.intent ?? args.intent });
@@ -893,7 +899,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     const place = placeOf(project, args);
     if ('refusal' in place) return place.refusal;
     // TEST_COPIES_SAVE_HUB_STUDIOS_FIRST: before any room is taken or waited for, so a slow save holds none.
-    const saved = place.placeId ? await (callCtx.saved ?? saveFirst(project.id, { placeId: place.placeId })) : null;
+    const saved = place.placeId && !callCtx.noHubSave ? await (callCtx.saved ?? saveFirst(project.id, { placeId: place.placeId })) : null;
     const scripted = Boolean(callCtx.room);
     const room = callCtx.room ?? callCtx.agentRoom;
 
@@ -906,7 +912,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       if ('problem' in r) return refuse(r.problem);
       return make({ args, purpose, hub, project, place, saved, machine, reach: r, slot: null, waited: 0 });
     }
-    const picked = await claim(asked, room, scripted);
+    const picked = await claim(asked, room, scripted, callCtx.accepts);
     if ('refusal' in picked) return picked.refusal;
     room?.onClaimed?.();
     const { slot } = picked;
@@ -917,7 +923,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         args, purpose, hub, project, place, saved, machine: picked.machine, reach: picked.reach, slot, waited: picked.waited,
         // A ticketed open_test_copy (its caller answered already) waits the whole connect time.
         detached: Boolean(callCtx.agentRoom?.detached?.()),
-        onLaunched: room?.onLaunched, beforeLaunch: room?.beforeLaunch, scripted, run: callCtx.room?.run,
+        onLaunched: room?.onLaunched, beforeLaunch: room?.beforeLaunch, scripted, run: callCtx.room?.run, ...(callCtx.syncFrom ? { syncFrom: callCtx.syncFrom } : {}),
       });
       // Its server and players keep their room once the copy is open (reserve), with no moment between where a pick could take it.
       const target = made?.opened?.target_studio_id;
@@ -932,12 +938,12 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   /**
    * Builds, delivers and (unless open: false) opens the copy on the chosen machine.
    * @param {{args: Record<string, *>, purpose: string|null, hub: string, project: Project, place: {placeId: number|null, placeFile: string|null, reference: string|null}, saved: HubSave|null,
-   *   machine: string, reach: Reach, slot: {machine: string, file: string|null}|null, waited: number, detached?: boolean, onLaunched?: () => void, beforeLaunch?: () => Promise<void>, scripted?: boolean, run?: string}} o
+   *   machine: string, reach: Reach, slot: {machine: string, file: string|null}|null, waited: number, detached?: boolean, onLaunched?: () => void, beforeLaunch?: () => Promise<void>, scripted?: boolean, run?: string, syncFrom?: string}} o
    *   saved: the pre-copy save (saveFirst); waited: ms it waited for room; detached: its caller answered already (a ticket), so
    *   the wait for room does not come off the connect wait; scripted: run_playtest's copy (it came with a room), which
    *   run_playtest counts in its own slots (openCount others)
    */
-  async function make({ args, purpose, hub, project, place, saved, machine, reach, slot, waited, detached = false, onLaunched, beforeLaunch, scripted = false, run }) {
+  async function make({ args, purpose, hub, project, place, saved, machine, reach, slot, waited, detached = false, onLaunched, beforeLaunch, scripted = false, run, syncFrom }) {
     const { placeId, placeFile, reference } = place;
     if (slot && placeId) Object.assign(slot, { placeId: String(placeId) });
     const started = now();
@@ -1019,8 +1025,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         lastUsed.set(opened.target_studio_id, now());
         saveRegistry();
         // TEST_COPIES_ROJO_SYNC: the project's files now, synced once into the copy before anything runs in it.
-        if (TEST_COPIES_ROJO_SYNC && deps.copySync && placeId && !reference && (TEST_COPIES_ROJO_SYNC_EVERY_COPY || staleCode)) {
-          const synced = await deps.copySync(project.id, opened.target_studio_id, placeId, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS)
+        if (TEST_COPIES_ROJO_SYNC && deps.copySync && placeId && !reference && (TEST_COPIES_ROJO_SYNC_EVERY_COPY || staleCode || syncFrom)) {
+          const synced = await deps.copySync(syncFrom ?? project.id, opened.target_studio_id, placeId, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS)
             .catch((/** @type {*} */ e) => ({ ok: false, error: errorText(e) }));
           if (synced.ok) {
             value.rojo_sync = syncedView(synced);

@@ -70,6 +70,7 @@ import { backoffFor } from '../../core/backoff.js';
  * @property {boolean} [timedOutNoted]
  * @property {string|null} [hostRefused]  the last host refusal's summary (decided once)
  * @property {string} logPath
+ * @property {boolean} [build]       publish_place's server for an exported commit (addBuild): never saved, listed or matched by name
  *
  * @typedef {ReturnType<typeof createProjects>} Projects
  */
@@ -261,7 +262,8 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
 
   function save() {
     const value = {
-      projects: [...projects.values()].map((p) => ({
+      // publish_place's build servers (addBuild) are never saved: they end with the publish, or with the gateway.
+      projects: [...projects.values()].filter((p) => !p.build).map((p) => ({
         id: p.id, name: p.name, projectPath: p.projectPath, port: p.port, desiredRunning: p.desiredRunning,
         ...(p.host ? { host: p.host } : {}),
         ...(p.host && p.placeIds ? { placeIds: p.placeIds } : {}),
@@ -523,7 +525,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
   }
 
   function list() {
-    return [...projects.values()].map(publicProject).sort((a, b) => a.folderPath.localeCompare(b.folderPath) || a.name.localeCompare(b.name));
+    return [...projects.values()].filter((p) => !p.build).map(publicProject).sort((a, b) => a.folderPath.localeCompare(b.folderPath) || a.name.localeCompare(b.name));
   }
 
   /** @param {*} text */
@@ -539,23 +541,25 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     const byId = projects.get(String(query));
     if (byId) return { project: byId };
     const wanted = normalize(query);
-    let matches = [...projects.values()].filter((p) => normalize(p.name) === wanted || normalize(publicProject(p).label) === wanted || normalize(p.projectPath) === wanted);
+    // A build server (addBuild) answers only to its id: a name names the project people and agents sync.
+    const shared = [...projects.values()].filter((p) => !p.build);
+    let matches = shared.filter((p) => normalize(p.name) === wanted || normalize(publicProject(p).label) === wanted || normalize(p.projectPath) === wanted);
     // Else the project file's own name: 'game' for game.project.json.
     if (!matches.length) {
       const stem = (/** @type {Project} */ p) => normalize(pathsOf(p).basename(p.projectPath).replace(PROJECT_FILE, ''));
-      matches = [...projects.values()].filter((p) => stem(p) === wanted || `${normalize(pathsOf(p).basename(pathsOf(p).dirname(p.projectPath)))}/${stem(p)}` === wanted);
+      matches = shared.filter((p) => stem(p) === wanted || `${normalize(pathsOf(p).basename(pathsOf(p).dirname(p.projectPath)))}/${stem(p)}` === wanted);
       // Else a looser spelling (case, spaces, hyphens and punctuation ignored:
       // 'Hollow-Game' for 'Hollow Game'), then the project's folder alone. Agents
       // guess repo-folder spellings; 50 test copies failed on this in one day (v2, 2026-12-04).
       const loose = (/** @type {*} */ text) => String(text).toLowerCase().replace(/[^a-z0-9/]+/g, ''); // not-a-rule: name characters compared, as v2
       const want = loose(wanted);
       if (!matches.length && want) {
-        matches = [...projects.values()].filter((p) => [p.name, publicProject(p).label, stem(p)].some((t) => loose(t) === want));
-        if (!matches.length) matches = [...projects.values()].filter((p) => loose(pathsOf(p).basename(p.folderPath)) === want);
+        matches = shared.filter((p) => [p.name, publicProject(p).label, stem(p)].some((t) => loose(t) === want));
+        if (!matches.length) matches = shared.filter((p) => loose(pathsOf(p).basename(p.folderPath)) === want);
       }
     }
     if (matches.length === 1) return { project: matches[0] };
-    const names = (matches.length ? matches : [...projects.values()]).map((p) => publicProject(p).label).join(', ') || 'none';
+    const names = (matches.length ? matches : shared).map((p) => publicProject(p).label).join(', ') || 'none';
     return matches.length
       ? { error: `'${query}' matches more than one project (${names}). Use the folder/name label or the id.` }
       : { error: `No Rojo project matches '${query}'. Projects: ${names}` };
@@ -745,6 +749,39 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
   }
 
   /**
+   * publish_place: serves a build's own copy of a project (a commit's files, exported) beside the shared projects, on a
+   * port of its own. It is never saved, listed, matched by name or offered to the plugin panel; it answers to its id
+   * alone, so a copy can sync it once (copySync) and nothing else finds it. removeBuild() ends it.
+   * @param {string} projectPath the export's project file on this PC @returns {{project: Project}|{error: string}}
+   */
+  function addBuild(projectPath) {
+    const file = path.resolve(projectPath);
+    if (!PROJECT_FILE.test(file) || !fs.existsSync(file)) return { error: `There is no project file at ${file}.` };
+    const id = `build-${stableId(file)}`;
+    /** @type {Project} */
+    const project = {
+      id, name: projectName(file), projectPath: file, folderPath: path.dirname(file), port: nextPort(), host: null, address: null,
+      desiredRunning: false, pid: null, state: 'stopped', detail: null, server: null, startedAt: null, lastSyncedAt: null, failures: 0, retryAt: 0,
+      logPath: path.join(logsDir, `${id}.log`), build: true,
+    };
+    projects.set(id, project);
+    note(project, 'gateway', `Build server for ${file} on port ${project.port}`);
+    const refused = setRunning(project, true);
+    if (refused) { projects.delete(id); return { error: refused.forAgent() }; }
+    return { project };
+  }
+
+  /** Ends a build server (addBuild) and forgets it. @param {string} id */
+  async function removeBuild(id) {
+    const project = projects.get(id);
+    if (!project?.build) return;
+    await stop(project);
+    projects.delete(id);
+    logs.delete(project.logPath);
+    await fs.promises.rm(project.logPath, { force: true }).catch(() => {});
+  }
+
+  /**
    * Waits until a project answers (or fails), for tools that need it serving.
    * @param {Project} project @param {number} timeoutMs
    */
@@ -836,7 +873,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
 
   return {
     markSynced,
-    load, start, shutdown, refresh, list, find, add, addRemote, setRunning, stop, restart, remove, waitRunning, serveAt, publicProject, logLines, clearLog, errorLog, summary,
+    load, start, shutdown, refresh, list, find, add, addRemote, addBuild, removeBuild, setRunning, stop, restart, remove, waitRunning, serveAt, publicProject, logLines, clearLog, errorLog, summary,
     hostOf, hostRefusal, isRemote, configPath,
     /** Every project's id (the leases list idle projects too). */
     ids: () => [...projects.keys()],

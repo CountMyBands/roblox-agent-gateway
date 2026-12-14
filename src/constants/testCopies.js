@@ -855,3 +855,102 @@ export const TEST_COPIES_OPEN_FAILED_TEXT = 'The test copy failed to open on {ma
  * Applies to: open_test_copy, run_playtest
  */
 export const TEST_COPIES_COUNT_PLAY_PROCESSES = true;
+
+/**
+ * How long one git command of publish_place's build export may run (a fetch of the game repo or a linked repo, a
+ * read-tree, a checkout-index of the whole commit).
+ *
+ * Why: a fetch over a slow link takes tens of seconds; a git that hangs (a credential prompt nobody sees) must end the
+ *   publish with its error instead of holding the place's publish line for ever.
+ * Learned from: the user, 2026-12-14 ("publish builds ... to this place": publish_place builds from a pushed commit)
+ * Applies to: publish_place
+ */
+export const TEST_COPIES_PUBLISH_GIT_TIMEOUT_MS = 120_000;
+
+/**
+ * The most output one git command of publish_place's export may print (ls-tree -r -z of a whole commit).
+ *
+ * Why: Node's default 1 MB cuts a large game's tree listing short.
+ * Applies to: publish_place
+ */
+export const TEST_COPIES_PUBLISH_GIT_MAX_BUFFER_BYTES = 64 * 1024 * 1024;
+
+/**
+ * The git remote publish_place builds from: the commit must be on this remote's default branch (its HEAD), and a
+ * linked repo's files come from that remote's default branch unless linked_commits pins a commit.
+ *
+ * A linked repo (one the game's symlinks lead into) gives the pushed tip of the branch checked out there (its upstream
+ * on this remote), else this remote's default branch; a pin (linked_commits) must be on one of them. One with no such
+ * remote at all (kept only on this PC) gives its checked-out branch's last commit. Never a working folder.
+ *
+ * Why: "publish exactly the given pushed commit, never a working tree" (the user, 2026-12-14): a commit only on the
+ *   hub's checkout was never pushed, and the shared checkout's folder holds other workers' edits. A shared framework
+ *   repo the game links into is checked out on another branch than its remote's default (2026-12-14: the default
+ *   lacked 36 linked files), or has no remote at all, and its committed files are still exact.
+ * Applies to: publish_place
+ * Agents are told: TEST_COPIES_PUBLISH_NOT_PUSHED_TEXT.
+ */
+export const TEST_COPIES_PUBLISH_REMOTE = 'origin';
+
+/**
+ * What publish_place answers for a commit that is not on the remote's default branch; {commit}, {repo}, {branch}.
+ */
+export const TEST_COPIES_PUBLISH_NOT_PUSHED_TEXT = 'Commit {commit} is not on {branch} in {repo}: publish_place publishes only a commit that is pushed to the default branch. Push it, then call publish_place with its sha.';
+
+/**
+ * What publish_place answers when the build would not hold the whole Rojo tree: a symlink whose target is in no repo
+ * on this PC (or not at the commit used), a $path the project file names that is in neither the commit nor the
+ * project's folder; {count}, {list}. Nothing is published: never a partial tree.
+ *
+ * Why: a $path missing from the Rojo tree must fail the publish loudly and never be skipped (the game's orchestrator,
+ *   2026-12-14): Rojo serves a project with a missing path without the instances it maps, and that build would go live.
+ * Applies to: publish_place
+ */
+export const TEST_COPIES_PUBLISH_MISSING_TEXT = 'The build would be missing {count} path(s), so nothing was published: {list}.';
+
+/**
+ * The folder under the gateway's data folder where publish_place exports a commit for its build server; each build's
+ * export is deleted when its publish ends.
+ * Applies to: publish_place
+ */
+export const TEST_COPIES_PUBLISH_BUILDS_FOLDER = 'publish-builds';
+
+/**
+ * How long publish_place waits for its build's Rojo server to answer before it gives up on that publish.
+ *
+ * Why: a big project's first serve reads every file; a server that never answers is a broken export, reported as one.
+ * Applies to: publish_place
+ */
+export const TEST_COPIES_PUBLISH_SERVE_WAIT_MS = 60_000;
+
+/**
+ * What publish_place takes as a commit: a sha of 7 to 40 hex characters (a branch or tag name is refused, so the
+ * answer always names exactly what went up).
+ * Applies to: publish_place
+ */
+export const TEST_COPIES_PUBLISH_COMMIT_PATTERN = '^[0-9a-fA-F]{7,40}$';
+
+/**
+ * The save_place answers that mean the build copy's file on its machine holds the synced build.
+ * Applies to: publish_place
+ */
+export const TEST_COPIES_PUBLISH_SAVED_STATUSES = Object.freeze(['Saved', 'NotNeeded']);
+
+/**
+ * The longest build_label publish_place keeps (History and the answer).
+ * Applies to: publish_place
+ */
+export const TEST_COPIES_PUBLISH_LABEL_MAX_CHARS = 80;
+
+/**
+ * What publish_place answers when no playtest machine's app can hand a saved place file back to the hub (the app's
+ * host.readPlace, new with publish_place).
+ * Applies to: publish_place
+ */
+export const TEST_COPIES_PUBLISH_NO_MACHINE_TEXT = "no playtest machine's app can hand a saved place file back to the hub yet: update the gateway app on a playtest machine (Devices), then call publish_place again.";
+
+/**
+ * What publish_place adds when the Publish key is missing or can't publish the game.
+ * Applies to: publish_place
+ */
+export const TEST_COPIES_PUBLISH_NO_KEY_TEXT = 'publish_place signs with the Publish key: in Keys, add an Open Cloud API key with universe-places:write for this game and assign it to Publish.';

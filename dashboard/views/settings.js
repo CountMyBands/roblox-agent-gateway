@@ -28,6 +28,7 @@ export const PAGES = {
     title: 'Uploads & screening', group: 'Rules', icon: 'upload', sections: [
       { title: 'Screening', rows: ['screening.enabled', 'screening.engine', 'screening.model', 'screening.fallbackEngine', 'screening.fallbackModel', 'screening.effort'] },
       { title: 'Approval', rows: ['uploads.locked', '@approval', 'uploads.approvalExpiryHours'] },
+      { title: 'Publish', rows: ['uploads.publish.placesAgentsCanPublish'] },
       // What an upload makes on Roblox (the user, 2026-12-08: settings, default as before).
       { title: 'New on Roblox', rows: ['uploads.monetization.createOnSale', 'uploads.badges.createActive', 'uploads.attribution', 'uploads.altKey.grantUse'] },
     ],
@@ -171,6 +172,7 @@ const LINE = {
   'testCopies.saveSyncHolder': 'Before a copy, save the Studio syncing the game, on any machine.',
   'testCopies.hubSaveTimeoutSeconds': 'How long one save before a copy may take. Past it, the copy goes on.',
   'uploads.locked': 'Nothing is sent to Roblox while this is on.',
+  'uploads.publish.placesAgentsCanPublish': 'publish_place updates these places with no card. Never the live game.',
   'screening.enabled': 'A second opinion on every image before it goes up.',
   'screening.engine': 'The AI that judges each image, on your own login.',
   'screening.fallbackEngine': 'Used when the first one has no usage left.',
@@ -225,9 +227,10 @@ const LIST_EMPTY = {
   'capture.saveImage.allowedFolders': 'None: any folder.',
   'rojo.picker.folders': 'None: the usual ones, ~/Documents/GitHub first.',
   'studio.launch.placesAgentsCantOpen': 'None: agents may open any place here.',
+  'uploads.publish.placesAgentsCanPublish': 'None: publish_place publishes nothing.',
 };
 /** The greyed example in a list row's new-item box. */
-const LIST_HINT = { 'transfer.insert.allowedFolders': '~/Documents/MyModels', 'capture.saveImage.allowedFolders': '~/Pictures/Screenshots', 'rojo.picker.folders': '~/Code', 'studio.launch.placesAgentsCantOpen': 'Place id or its roblox.com/games link' };
+const LIST_HINT = { 'transfer.insert.allowedFolders': '~/Documents/MyModels', 'capture.saveImage.allowedFolders': '~/Pictures/Screenshots', 'rojo.picker.folders': '~/Code', 'studio.launch.placesAgentsCantOpen': 'Place id or its roblox.com/games link', 'uploads.publish.placesAgentsCanPublish': 'Place id or its roblox.com/games link' };
 
 /**
  * A typed place id as the list keeps it: the digits alone, also from a pasted roblox.com/games/<id> link.
