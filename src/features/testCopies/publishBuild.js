@@ -30,7 +30,7 @@ import {
   TEST_COPIES_PUBLISH_BUILDS_FOLDER, TEST_COPIES_PUBLISH_SERVE_WAIT_MS, TEST_COPIES_PUBLISH_COMMIT_PATTERN,
   TEST_COPIES_PUBLISH_NO_KEY_TEXT, TEST_COPIES_PUBLISH_LABEL_MAX_CHARS, TEST_COPIES_PUBLISH_RECORD_FILE,
   TEST_COPIES_PUBLISH_MERGE_REFUSES_LOSS, TEST_COPIES_PUBLISH_LOSS_TEXT, TEST_COPIES_PUBLISH_DRIFT_REFUSES,
-  TEST_COPIES_PUBLISH_DRIFT_TEXT, TEST_COPIES_PUBLISH_REMOVALS_REFUSE, TEST_COPIES_PUBLISH_REMOVES_TEXT,
+  TEST_COPIES_PUBLISH_DRIFT_TEXT, TEST_COPIES_PUBLISH_REMOVALS_REFUSE, TEST_COPIES_PUBLISH_REMOVES_TEXT, TEST_COPIES_PUBLISH_ACCEPT_REMOVALS_TEXT,
   TEST_COPIES_PUBLISH_LIVE_CHECK_TEXT,
 } from '../../constants/testCopies.js';
 
@@ -62,6 +62,22 @@ const TENTHS = 10; // not-a-rule: seconds shown to a tenth
 
 /** A list from Lune's JSON, where an empty list comes as {}. @param {*} x @returns {*[]} */
 const list = (x) => (Array.isArray(x) ? x : []);
+
+/**
+ * What two lists of removals do not share, entry by entry (a path removed twice is two entries).
+ * @param {string[]} removed what the build removes, unexplained @param {string[]} accepted accept_removals
+ * @returns {{missing: string[], extra: string[]}}
+ */
+export function difference(removed, accepted) {
+  const left = [...accepted];
+  /** @type {string[]} */
+  const missing = [];
+  for (const r of removed) {
+    const at = left.indexOf(r);
+    if (at < 0) missing.push(r); else left.splice(at, 1);
+  }
+  return { missing, extra: left };
+}
 
 /** @param {PublishDeps} d */
 export function createPublishBuild(d) {
@@ -103,7 +119,7 @@ export function createPublishBuild(d) {
   }
 
   /**
-   * @param {Record<string, *>} args {project, commit, build_label?, place_id?, linked_commits?, dry_run?}
+   * @param {Record<string, *>} args {project, commit, build_label?, place_id?, linked_commits?, dry_run?, accept_removals?}
    * @param {{session?: string}} [callCtx] the call's MCP session: History names who called next to the publish
    */
   async function publish(args = {}, callCtx = {}) {
@@ -127,6 +143,8 @@ export function createPublishBuild(d) {
     const label = String(args.build_label ?? '').trim().slice(0, TEST_COPIES_PUBLISH_LABEL_MAX_CHARS);
     const linkedCommits = /** @type {Record<string, string>} */ (args.linked_commits && typeof args.linked_commits === 'object' ? args.linked_commits : {});
     const dryRun = args.dry_run === true;
+    const accept = args.accept_removals ?? [];
+    if (!Array.isArray(accept) || accept.some((x) => typeof x !== 'string')) return failed('accept_removals must be a list of removals, each exactly as a dry run\'s unexplained_removals names it.');
 
     // Places agents can publish: listing the place is the approval. A dry run never posts, so it goes on and says so.
     const listed = /** @type {string[]} */ (rules.get(RULE) ?? []).includes(String(placeId));
@@ -145,7 +163,7 @@ export function createPublishBuild(d) {
 
     // One at a time per place: this call starts when the one before it ended (however it ended).
     const before = line.get(placeId) ?? Promise.resolve();
-    const run = before.catch(() => {}).then(() => build({ project, placeId, universeId: /** @type {number} */ (universeId), publisher, commit, label, linkedCommits, dryRun, listed, keyProblem, session: callCtx.session }));
+    const run = before.catch(() => {}).then(() => build({ project, placeId, universeId: /** @type {number} */ (universeId), publisher, commit, label, linkedCommits, dryRun, listed, keyProblem, accept, session: callCtx.session }));
     line.set(placeId, run);
     try { return await run; } finally { if (line.get(placeId) === run) line.delete(placeId); }
   }
@@ -167,9 +185,9 @@ export function createPublishBuild(d) {
 
   /**
    * The build, the merge, the checks and the post.
-   * @param {{project: *, placeId: number, universeId: number, publisher: Publisher, commit: string, label: string, linkedCommits: Record<string, string>, dryRun: boolean, listed: boolean, keyProblem: string|null, session?: string}} o
+   * @param {{project: *, placeId: number, universeId: number, publisher: Publisher, commit: string, label: string, linkedCommits: Record<string, string>, dryRun: boolean, listed: boolean, keyProblem: string|null, accept: string[], session?: string}} o
    */
-  async function build({ project, placeId, universeId, publisher, commit, label, linkedCommits, dryRun, listed, keyProblem, session }) {
+  async function build({ project, placeId, universeId, publisher, commit, label, linkedCommits, dryRun, listed, keyProblem, accept, session }) {
     const servers = /** @type {BuildServers} */ (d.servers());
     const dest = path.join(dataDir, TEST_COPIES_PUBLISH_BUILDS_FOLDER, `${commit.slice(0, SHORT_SHA)}-${crypto.randomBytes(ID_BYTES).toString('hex')}`);
     /** @type {Record<string, number>} seconds each step took */
@@ -233,7 +251,15 @@ export function createPublishBuild(d) {
         return failed(fill(TEST_COPIES_PUBLISH_DRIFT_TEXT, { commit: previous.commit.slice(0, SHORT_SHA), list: drifted.join(', ') }), answer);
       }
       const unexplained = list(r.removed).filter((x) => !x.explained).map((x) => `${x.path} (${x.class})`);
-      if (TEST_COPIES_PUBLISH_REMOVALS_REFUSE && unexplained.length) return failed(fill(TEST_COPIES_PUBLISH_REMOVES_TEXT, { list: unexplained.join(', ') }), answer);
+      if (TEST_COPIES_PUBLISH_REMOVALS_REFUSE && accept.length) {
+        const { missing, extra } = difference(unexplained, accept);
+        if (missing.length || extra.length) {
+          return failed(fill(TEST_COPIES_PUBLISH_ACCEPT_REMOVALS_TEXT, { missing: missing.join(', ') || 'none', extra: extra.join(', ') || 'none' }), { ...answer, unexplained_removals: unexplained, accept_removals: { missing, extra } });
+        }
+        answer.accepted_removals = [...accept];
+      } else if (TEST_COPIES_PUBLISH_REMOVALS_REFUSE && unexplained.length) {
+        return failed(fill(TEST_COPIES_PUBLISH_REMOVES_TEXT, { list: unexplained.join(', ') }), { ...answer, unexplained_removals: unexplained });
+      }
 
       const bytes = merged.bytes;
       const who = session ? { session } : {};
@@ -249,14 +275,18 @@ export function createPublishBuild(d) {
       }
       const posted = await timed('post', () => publisher.publishBytes({ placeId, universeId, bytes }));
       timings.total_s = seconds(now() - started);
-      const facts = { project: project.name, place_id: placeId, universe_id: universeId, commit: sha, branch: source.branch, build: title, linked: source.linked, from_folder: source.fromFolder, bytes: bytes.length };
+      const facts = {
+        project: project.name, place_id: placeId, universe_id: universeId, commit: sha, branch: source.branch, build: title, linked: source.linked, from_folder: source.fromFolder, bytes: bytes.length,
+        ...(answer.accepted_removals ? { accepted_removals: answer.accepted_removals } : {}),
+      };
+      const acceptedText = answer.accepted_removals ? `, deleting ${answer.accepted_removals.length} instance(s) the user accepted: ${answer.accepted_removals.join(', ')}` : '';
       if (!posted.ok) {
         activity.event({ type: 'place-publish-failed', message: `Publish of ${project.name} ${title} to place ${placeId} failed: ${posted.error}`, ...facts, ...who, error: posted.error });
         return failed(`Did not publish: Roblox refused it: ${posted.error}`, { ...answer, ...(posted.busy ? { busy: true } : {}) });
       }
       record(placeId, { commit: sha, linked: source.linked.map((l) => ({ repo: l.repo, commit: l.commit })), version: posted.version, at: new Date(now()).toISOString() });
       // History: shown as an upload is (the same for anyone who called it).
-      activity.event({ type: 'place-published', message: `Published ${project.name} ${title} to place ${placeId} as version ${posted.version ?? '?'}`, ...facts, ...who, version: posted.version });
+      activity.event({ type: 'place-published', message: `Published ${project.name} ${title} to place ${placeId} as version ${posted.version ?? '?'}${acceptedText}`, ...facts, ...who, version: posted.version });
       return {
         ok: true, ...answer, version: posted.version, live_check: TEST_COPIES_PUBLISH_LIVE_CHECK_TEXT,
         message: `Published ${title} to place ${placeId} as version ${posted.version ?? '(Roblox gave no number)'}.`,

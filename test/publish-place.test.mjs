@@ -402,3 +402,72 @@ test('publish_place: two publishes to one place run one after the other', async 
     assert.equal(/** @type {*} */ (await second).ok, true);
   } finally { f.done(); }
 });
+
+/** A report whose merge removes A once and B twice (no record explains them) and C (the last publish's, explained). */
+const withRemovals = (/** @type {*} */ r) => ({
+  ...r,
+  removed: [
+    { path: 'ServerStorage/Old/A', class: 'Folder', explained: false },
+    { path: 'Workspace/Rig/Handle/B', class: 'RigidConstraint', explained: false },
+    { path: 'Workspace/Rig/Handle/B', class: 'RigidConstraint', explained: false },
+    { path: 'ReplicatedStorage/Shared/C', class: 'ModuleScript', explained: true },
+  ],
+});
+const A = 'ServerStorage/Old/A (Folder)';
+const B = 'Workspace/Rig/Handle/B (RigidConstraint)';
+
+test('publish_place accept_removals: exactly the unexplained removals (any order, each as often) publishes, says so, records the publish', async () => {
+  const f = flow({ report: withRemovals });
+  try {
+    const refused = /** @type {*} */ (await f.p.publish({ project: 'Hollow Game', commit: 'abc1234', dry_run: true }));
+    assert.equal(refused.ok, false);
+    assert.deepEqual(refused.unexplained_removals, [A, B, B], 'the list to show the user and copy');
+    assert.match(refused.error, /publish again with accept_removals set to exactly unexplained_removals/);
+    const dry = /** @type {*} */ (await f.p.publish({ project: 'Hollow Game', commit: 'abc1234', dry_run: true, accept_removals: refused.unexplained_removals }));
+    assert.equal(dry.ok, true, dry.error);
+    assert.equal(dry.would_publish, true);
+    assert.equal(f.p.lastPublished(7001), null);
+    const out = /** @type {*} */ (await f.p.publish({ project: 'Hollow Game', commit: 'abc1234', accept_removals: [B, A, B] }, { session: 's-9' }));
+    assert.equal(out.ok, true, out.error);
+    assert.deepEqual(out.accepted_removals, [B, A, B]);
+    assert.equal(f.posts.length, 1);
+    const entry = /** @type {*} */ (f.activity.list().find((e) => e.kind === 'event' && e.type === 'place-published'));
+    assert.deepEqual(entry.accepted_removals, [B, A, B]);
+    assert.match(entry.message, /as version 12, deleting 3 instance\(s\) the user accepted: /);
+    assert.equal(f.p.lastPublished(7001)?.commit, 'abc1234'.padEnd(40, '0'), 'the next publish checks drift against this one');
+  } finally { f.done(); }
+});
+
+test('publish_place accept_removals: a missing or an extra entry refuses and names the difference; nothing is posted', async () => {
+  const f = flow({ report: withRemovals });
+  try {
+    const short = /** @type {*} */ (await f.p.publish({ project: 'Hollow Game', commit: 'abc1234', accept_removals: [A, B] }));
+    assert.equal(short.ok, false);
+    assert.match(short.error, new RegExp(`^Did not publish: accept_removals is not exactly the removals .* Not in accept_removals: ${B.replace(/[()]/g, '\\$&')}\\. In accept_removals but not removed by this build: none\\.`));
+    assert.deepEqual(short.accept_removals, { missing: [B], extra: [] });
+    const more = /** @type {*} */ (await f.p.publish({ project: 'Hollow Game', commit: 'abc1234', accept_removals: [A, B, B, 'Workspace/Map (Model)'] }));
+    assert.deepEqual(more.accept_removals, { missing: [], extra: ['Workspace/Map (Model)'] });
+    const explainedToo = /** @type {*} */ (await f.p.publish({ project: 'Hollow Game', commit: 'abc1234', accept_removals: [A, B, B, 'ReplicatedStorage/Shared/C (ModuleScript)'] }));
+    assert.deepEqual(explainedToo.accept_removals.extra, ['ReplicatedStorage/Shared/C (ModuleScript)'], 'only the unexplained ones, not a superset');
+    const wild = /** @type {*} */ (await f.p.publish({ project: 'Hollow Game', commit: 'abc1234', accept_removals: ['*'] }));
+    assert.deepEqual(wild.accept_removals, { missing: [A, B, B], extra: ['*'] }, 'no wildcard');
+    assert.match(/** @type {*} */ (await f.p.publish({ project: 'Hollow Game', commit: 'abc1234', accept_removals: 'all' })).error, /accept_removals must be a list/);
+    assert.equal(f.posts.length, 0);
+    assert.equal(f.p.lastPublished(7001), null);
+  } finally { f.done(); }
+});
+
+test('publish_place accept_removals: an empty list is no list; a list when nothing unexplained is removed refuses', async () => {
+  const removes = flow({ report: withRemovals });
+  try {
+    const out = /** @type {*} */ (await removes.p.publish({ project: 'Hollow Game', commit: 'abc1234', accept_removals: [] }));
+    assert.match(out.error, /^Did not publish: the merge would remove instances the commit does not remove: /);
+  } finally { removes.done(); }
+  const clean = flow();
+  try {
+    const out = /** @type {*} */ (await clean.p.publish({ project: 'Hollow Game', commit: 'abc1234', accept_removals: [A] }));
+    assert.equal(out.ok, false);
+    assert.deepEqual(out.accept_removals, { missing: [], extra: [A] });
+    assert.equal(clean.posts.length, 0);
+  } finally { clean.done(); }
+});

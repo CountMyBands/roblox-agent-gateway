@@ -1000,7 +1000,10 @@ export const TEST_COPIES_PUBLISH_DRIFT_TEXT = "Did not publish: the place's code
  * publish_place refuses a merge that would remove more from the place than the commit removes: each instance the merge
  * removes (Rojo removes what it doesn't know under a project node without ignoreUnknownInstances) must be in the build
  * of the commit publish_place last published there and gone from this commit's build. A place with no earlier publish
- * on record explains no removal. The answer names each one.
+ * on record explains no removal. The answer names each one (unexplained_removals). The one way past it: accept_removals,
+ * a list the user approved after seeing a refused dry run, equal to those removals exactly (each entry as often as it
+ * is removed, nothing more; TEST_COPIES_PUBLISH_ACCEPT_REMOVALS_TEXT otherwise). No wildcard. The answer and History
+ * name what was accepted, and the publish is recorded, so the next one checks drift and removals against it.
  *
  * Why: the user (2026-12-14): the dry run must make sure nothing unexpected is deleted.
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
@@ -1013,7 +1016,13 @@ export const TEST_COPIES_PUBLISH_REMOVALS_REFUSE = true;
  * What publish_place answers when the merge removes more than the commit does (TEST_COPIES_PUBLISH_REMOVALS_REFUSE);
  * {list}.
  */
-export const TEST_COPIES_PUBLISH_REMOVES_TEXT = 'Did not publish: the merge would remove instances the commit does not remove: {list}. Add them to the repo, or remove them from the place in Studio, then publish again.';
+export const TEST_COPIES_PUBLISH_REMOVES_TEXT = 'Did not publish: the merge would remove instances the commit does not remove: {list}. Add them to the repo, or remove them from the place in Studio, then publish again; or, only once the user has seen this list and approved deleting them, publish again with accept_removals set to exactly unexplained_removals.';
+
+/**
+ * What publish_place answers when accept_removals is not exactly the removals no record explains in this build
+ * (TEST_COPIES_PUBLISH_REMOVALS_REFUSE): the same entries, each as often, nothing more; {missing} and {extra}.
+ */
+export const TEST_COPIES_PUBLISH_ACCEPT_REMOVALS_TEXT = 'Did not publish: accept_removals is not exactly the removals this build makes that no earlier publish explains. Not in accept_removals: {missing}. In accept_removals but not removed by this build: {extra}. Show the user the dry run\'s unexplained_removals and use exactly that list once they approve it.';
 
 /**
  * Where publish_place records, per place, the last commit it published there (with its linked repos' commits and the
