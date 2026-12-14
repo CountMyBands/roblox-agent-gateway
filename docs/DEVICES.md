@@ -63,11 +63,16 @@ answering; the hub keeps that per machine and route in `<data>/device-routes.jso
 line: its failure is under Technical in the panel only, marked "it has never worked from
 this machine".
 
-**The app dials its last route first** (the user 2026-12-13: an app spent 5 s on a dead
-LAN route at every start). The pairing keeps the route that last carried the link
-(`lastRoute`); each connect tries it first, then the rest in list order. The list's order
-still decides which route is better: the route check moves up to a higher one that
-answers, and that one is dialled first next time.
+**The app dials its routes in list order** (the user's rule, 2026-12-09: the first route
+that works carries the link). From 3.0.218 to 3.0.219, an app dialled the route that
+last carried its link first. After a hub restart that kept every app on Tailscale: the
+LAN was down for the restart, so each fell back, and the self-update minutes later
+dialled Tailscale first again until the next route check (2026-12-14). Now each connect
+tries the list from the top. Only a route the route check has just found answering above
+the one in use goes first, so the move up lands on it. A machine whose first route
+never answers where it is (a machine in another place, with LAN first) waits on it at
+each connect: put Tailscale first in that machine's list (Settings › the machine ›
+Connection). A `lastRoute` left in an older pairing is ignored.
 
 **Add a machine › Code lists every address** (the user 2026-12-12, "2. A"): the Tailscale
 name and the home-network (LAN) address, each as the hub has it open now (so the LAN one

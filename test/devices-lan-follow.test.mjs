@@ -12,7 +12,7 @@ import WebSocket from 'ws';
 import { createGateway } from '../src/core/gateway.js';
 import { createDeviceClient } from '../src/devices/client.js';
 import { createDeviceLink } from '../src/machines/deviceLink.js';
-import { lastFirst } from '../src/devices/routes.js';
+import { dialOrder } from '../src/devices/routes.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
 import { makeSelfSignedCert } from '../src/tls/hubCert.js';
@@ -338,16 +338,15 @@ test('the route an app came in on has worked from it (its hello names it); a fil
   } finally { await bad.close({ quitting: true }); }
 });
 
-test('the app dials the route that last carried its link first, then the rest in list order', () => {
+test('the app dials its routes in list order; only a higher route the route check just found answering goes first', () => {
   const list = [{ kind: 'lan', url: 'ws://a' }, { kind: 'tailscale', url: 'ws://b' }, { kind: 'manual', url: 'ws://c' }];
-  assert.deepEqual(lastFirst(list, 'ws://b').map((r) => r.url), ['ws://b', 'ws://a', 'ws://c']);
-  assert.deepEqual(lastFirst(list, 'ws://c').map((r) => r.url), ['ws://c', 'ws://a', 'ws://b']);
-  assert.equal(lastFirst(list, 'ws://a'), list, 'already first');
-  assert.equal(lastFirst(list, 'ws://gone'), list, 'no longer listed: list order');
-  assert.equal(lastFirst(list, null), list);
+  assert.deepEqual(dialOrder(list, 'ws://b').map((r) => r.url), ['ws://b', 'ws://a', 'ws://c']);
+  assert.equal(dialOrder(list, 'ws://a'), list, 'already first');
+  assert.equal(dialOrder(list, 'ws://gone'), list, 'no longer listed: list order');
+  assert.equal(dialOrder(list, null), list, 'nothing found by the check: list order');
 });
 
-test('an app restarted dials its last route first: a dead route above it is not waited on at the start (the user 2026-12-13: 5 s on a dead LAN at every start)', async () => {
+test('an app that fell back to a lower route starts on the top one once it answers again, never on the route it was on last (after a hub restart every app stayed on Tailscale, 2026-12-14)', async () => {
   const dataDir = tmpDir();
   const code = '636363';
   const gw = await createGateway({
@@ -358,44 +357,53 @@ test('an app restarted dials its last route first: a dead route above it is not 
   const made = await fetch(`${base}/api/devices/pairing`, { method: 'POST', headers: { [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() } });
   assert.equal(made.status, 201);
   const port = gw.devices.listening.port;
-  // A route above the good one that takes each connection and drops it: counts every dial.
-  let dials = 0;
-  const dead = net.createServer((s) => { dials += 1; s.destroy(); });
-  await new Promise((r) => dead.listen(0, '127.0.0.1', r));
-  const deadUrl = `ws://127.0.0.1:${/** @type {*} */ (dead.address()).port}${DEVICES_LINK_PATH}`;
-  const good = `ws://127.0.0.1:${port}${DEVICES_LINK_PATH}`;
+  // The top route: a second address of the same hub (a relay to its device port) that the test takes down and back up.
+  const top = { down: true, dials: 0 };
+  const relay = net.createServer((s) => {
+    top.dials += 1;
+    if (top.down) { s.destroy(); return; }
+    const up = net.connect(port, '127.0.0.1');
+    s.pipe(up).pipe(s);
+    up.on('error', () => s.destroy());
+    s.on('error', () => up.destroy());
+  });
+  await new Promise((r) => relay.listen(0, '127.0.0.1', r));
+  const relayPort = /** @type {*} */ (relay.address()).port;
+  const topUrl = `ws://127.0.0.1:${relayPort}${DEVICES_LINK_PATH}`;
+  const lower = `ws://127.0.0.1:${port}${DEVICES_LINK_PATH}`;
 
   const secrets = new MemorySecretStore();
   const make = () => createDeviceClient({
     secrets, placeHost: /** @type {*} */ (new FakePlaceHost({ machine: 'laptop-l', os: 'mac', remote: false, clock: new FakeClock() })),
     version: '3.0.0-test', hostname: 'laptop-l', platform: 'darwin', log: () => {},
-    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 600, missedHeartbeats: 30 },
+    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 3000, missedHeartbeats: 30 },
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'laptop-l-studio', MOCK_STUDIOS: JSON.stringify([]) } },
   });
   let client = make();
+  const inUse = () => gw.devices.routeList('laptop_l').find((r) => r.state === 'inUse')?.url;
   try {
     await client.pair({ hubUrl: `http://127.0.0.1:${port}`, code });
     const p = JSON.parse(String(await secrets.get(DEVICES_CLIENT_PAIRING_SECRET_NAME)));
-    await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ ...p, routes: [{ kind: 'manual', url: deadUrl }, { kind: 'manual', url: good }], routesOrdered: true }));
+    await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ ...p, routes: [{ kind: 'manual', url: topUrl }, { kind: 'manual', url: lower }], routesOrdered: true }));
     // The hub's list for this machine names the same two, in that order (each welcome sends it and the app keeps it).
-    gw.store.set({ by: 'test', rule: 'devices.routes', scope: 'machine', target: 'laptop_l', value: [deadUrl.replace(/^ws:\/\/|\/devices$/g, ''), `127.0.0.1:${port}`] });
+    gw.store.set({ by: 'test', rule: 'devices.routes', scope: 'machine', target: 'laptop_l', value: [`127.0.0.1:${relayPort}`, `127.0.0.1:${port}`] });
     client.start();
-    await waitFor(() => client.state.state === 'connected', 8000, 'connected on the second route');
-    assert.ok(dials >= 1, 'the first start walks the list in order');
-    await waitFor(async () => JSON.parse(String(await secrets.get(DEVICES_CLIENT_PAIRING_SECRET_NAME))).lastRoute === good, 3000, 'the route in use kept');
+    await waitFor(() => client.state.state === 'connected' && inUse() === lower, 8000, 'fallen back to the lower route');
+    assert.ok(top.dials >= 1, 'the top route was tried first');
     await client.stop();
 
-    dials = 0;
+    // The top route answers again; the app starts (an update, a restart). A pairing from 3.0.218 that names the lower
+    // route as its last one changes nothing.
+    top.down = false;
+    const kept = JSON.parse(String(await secrets.get(DEVICES_CLIENT_PAIRING_SECRET_NAME)));
+    await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ ...kept, lastRoute: lower }));
     client = make();
     client.start();
-    await waitFor(() => client.state.state === 'connected', 8000, 'connected again');
-    assert.equal(dials, 0, 'the dead route above was not dialled before the last one');
-    const kept = JSON.parse(String(await secrets.get(DEVICES_CLIENT_PAIRING_SECRET_NAME)));
-    assert.deepEqual(kept.routes.map((/** @type {*} */ r) => r.url), [deadUrl, good], 'the list order itself is unchanged');
-    assert.equal(gw.devices.routeList('laptop_l').find((r) => r.url === good)?.state, 'inUse');
+    await waitFor(() => client.state.state === 'connected' && inUse() === topUrl, 8000, `on the top route at the start (in use: ${inUse()})`);
+    assert.deepEqual(JSON.parse(String(await secrets.get(DEVICES_CLIENT_PAIRING_SECRET_NAME))).routes.map((/** @type {*} */ r) => r.url), [topUrl, lower], 'the list order itself is unchanged');
   } finally {
     await client.stop();
-    await new Promise((r) => dead.close(r));
+    await new Promise((r) => relay.close(r));
     await gw.close();
   }
 });

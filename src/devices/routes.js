@@ -11,7 +11,7 @@ import { secureUrl, tlsFor } from './hubTls.js';
 
 /**
  * @typedef {{kind: string, url: string}} Route
- * @typedef {{hubUrl: string, routes?: Route[], routesOrdered?: boolean, hubPin?: string|null, nextPort?: number|null, lastRoute?: string|null}} RoutePairing
+ * @typedef {{hubUrl: string, routes?: Route[], routesOrdered?: boolean, hubPin?: string|null, nextPort?: number|null}} RoutePairing
  *   the parts of a pairing (client.js Pairing) the routes come from
  */
 
@@ -59,13 +59,14 @@ export function routesOf(p) {
 }
 
 /**
- * The order the app dials its routes in when it (re)connects: the route that last carried its link first, when it is
- * still on the list, then the rest in the list's order (the user: a machine in another place waited on its home
- * network's dead address at every start before Tailscale; docs/DEVICES.md). The list's own order still decides which route is
- * better: the link moves up to a higher one that answers (client.js). @param {Route[]} list @param {string|null|undefined} last
+ * The order the app dials its routes in when it (re)connects: the list's own order, except a route the route check has
+ * just found answering above the one in use (client.js movingTo), which goes first so the move up lands on it. Never
+ * the route that merely carried the link last: after a fallback that kept the link on a lower route at the next start
+ * while a higher one worked again (after a hub restart every app stayed on Tailscale until its
+ * next check; the order wins). @param {Route[]} list @param {string|null|undefined} first
  */
-export function lastFirst(list, last) {
-  const i = last ? list.findIndex((r) => r.url === last) : -1;
+export function dialOrder(list, first) {
+  const i = first ? list.findIndex((r) => r.url === first) : -1;
   return i > 0 ? [list[i], ...list.slice(0, i), ...list.slice(i + 1)] : list;
 }
 
