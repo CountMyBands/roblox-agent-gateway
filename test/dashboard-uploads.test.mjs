@@ -116,7 +116,7 @@ test('some went up on their own (the user 2026-12-08: "why does it say upload 3 
 
 test('counts: flagged = caution or violation; screened-out and staged images leave the grid', () => {
   const r = request();
-  assert.deepEqual(U.countsOf(r), { total: 4, waiting: 4, flagged: 2, clear: 2, count: 4, done: 0, flaggedAll: 2, clearAll: 2, leftOut: 0, staged: 0, decided: 0, uploaded: 0, screening: false });
+  assert.deepEqual(U.countsOf(r), { total: 4, waiting: 4, flagged: 2, clear: 2, count: 4, done: 0, flaggedAll: 2, clearAll: 2, leftOut: 0, staged: 0, decided: 0, uploaded: 0, screening: false, screened: true });
   const partial = request({ screenedOut: [{ index: 2, label: 'icon_2.png', reason: 'gore' }] });
   const staged = new Map([[0, 'approve']]);
   assert.deepEqual(U.waitingRows(partial, staged).map((x) => x.i), [1, 3], 'only what still waits is shown');
@@ -175,4 +175,28 @@ test('/api/uploads says who is looking: the hub may approve, a device only with 
   } finally {
     await g.close();
   }
+});
+
+test('not screened (the user 2026-12-14: "it didnt scan", while the page read Flagged (0) Clear (14)): no image counts as Clear, one grey line says why', () => {
+  const raw = "Claude Code sonnet could not run (Claude Code can't use your Claude subscription, usually because a payment is past due) and Codex gpt-reserve could not either: ERROR: You've hit your usage limit.";
+  const failed = request({ review: { state: 'error', error: raw } });
+  const c = U.countsOf(failed);
+  assert.deepEqual([c.screened, c.flagged, c.clear, c.flaggedAll, c.clearAll, c.waiting], [false, 0, 0, 0, 0, 4], 'four wait, none clear');
+  assert.deepEqual(U.screeningOf(failed), { screened: false, line: 'Not screened: subscription unpaid, usage limit reached' });
+  assert.equal(U.screeningOf(request({ review: { state: 'error', error: 'exit 1' } })).line, 'Not screened: it could not run');
+  assert.equal(U.screeningOf(request({ review: undefined })).line, 'Not screened', 'never asked');
+  assert.deepEqual(U.screeningOf(request({ review: { state: 'running' } })), { screened: false, line: 'Screening…' });
+  assert.equal(U.countsOf(request({ review: { state: 'running' } })).clear, 0, 'nothing is clear while it screens');
+  assert.equal(U.screeningOf(request()).screened, true);
+  const src = fs.readFileSync(new URL('../dashboard/views/uploads.js', import.meta.url), 'utf-8');
+  assert.match(src, /: c\.screened \? \[\s*h\('div', \{ class: 'seg up-filter'/, 'the chips only once screened');
+  assert.match(src, /h\('span', \{ class: 'up-unscreened', role: 'status' \}, screeningOf\(request\)\.line\)/, 'else the grey line');
+  assert.match(src, /\['Screening', request\.review\?\.state === 'error'/, 'the raw error under Details');
+});
+
+test('the head\'s facts end in … instead of running into each other (the user 2026-12-14: a long game name ran into the model)', () => {
+  const css = fs.readFileSync(new URL('../dashboard/views/uploads.css', import.meta.url), 'utf-8');
+  assert.match(css, /\.up-head-sub \.meta-row \{ white-space: nowrap; flex: 0 1 auto; \}/);
+  assert.match(css, /\.up-head-sub \.meta-row \.meta-t \{ overflow: hidden; text-overflow: ellipsis;/);
+  assert.match(css, /\.up-head-sub \.meta-row:first-child \{ flex-shrink: 1000; \}/, 'the game name shrinks first');
 });

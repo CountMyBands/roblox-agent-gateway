@@ -47,6 +47,9 @@
 //                 there; the MacBook's Tailscale route is refused (its app can't reach the tailnet name), so Devices shows
 //                 its grey "Tailscale route fails" line only with --route-worked (that route carried its link before;
 //                 without it, the failure is under Technical in its panel only), and Add a machine > Code lists both addresses.
+//   --unscreened  the hub also has a branch place with a long name open, and a 14-image request there whose screening
+//                 failed (both engines' accounts out: an unpaid subscription and a usage limit), so Uploads shows its
+//                 grey "Not screened" line and the head's facts end in … instead of running into each other.
 //   --url-file    also writes the URLs there as JSON (tokens only there, never printed):
 //                 {base, admin, device, devicePort, imac: {dashboard, connect, mcp}}
 //                 imac.dashboard: the hub's dashboard as Studio-iMac sees it (view-only), on the device port;
@@ -84,6 +87,7 @@ const SYNC_DOWN = args.includes('--sync-down');
 const SYNC_PAUSED = args.includes('--sync-paused');
 const ROUTE_FAIL = args.includes('--route-fail');
 const ROUTE_WORKED = ROUTE_FAIL && args.includes('--route-worked');
+const UNSCREENED = args.includes('--unscreened');
 const URL_FILE = opt('--url-file');
 const PORT = opt('--port') ? Number(opt('--port')) : 0;
 /** Ports the demo must never take: the live gateway's, v2's Rojo manager and the v3 dev ports. */
@@ -103,6 +107,7 @@ const PLACES = {
   shop: { placeId: 7740005, universeId: 1600405, creatorId: 99001, creatorType: 'Group', name: 'Shop Systems' },
   perf: { placeId: 7740006, universeId: 1600406, creatorId: 99001, creatorType: 'Group', name: 'Perf Bench' },
   obby: { placeId: 8850007, universeId: 1600507, creatorId: 99002, creatorType: 'User', name: 'Obby Rush' },
+  door: { placeId: 7740008, universeId: 1600408, creatorId: 99001, creatorType: 'Group', name: 'Hollow Game Branch Close The Back Door' },
 };
 
 const dataDir = tmpDir();
@@ -131,7 +136,7 @@ function machine(id, label, { kind = 'device', os = 'windows', studios = [], env
 }
 
 const seeded = [
-  machine('win', 'Windows PC', { kind: 'local', studios: [{ id: 'harbor', name: 'Hollow Game', place: 'harbor' }, { id: 'dig', name: 'Diamond Dig', place: 'dig' }], env: { MOCK_ROJO: '1', ...(RELAY_SLOW ? { MOCK_RELAY_ALLOWLIST: '1' } : {}) } }),
+  machine('win', 'Windows PC', { kind: 'local', studios: [{ id: 'harbor', name: 'Hollow Game', place: 'harbor' }, { id: 'dig', name: 'Diamond Dig', place: 'dig' }, ...(UNSCREENED ? [{ id: 'door', name: PLACES.door.name, place: 'door' }] : [])], env: { MOCK_ROJO: '1', ...(RELAY_SLOW ? { MOCK_RELAY_ALLOWLIST: '1' } : {}) } }),
   machine('agent', "MacBook", {
     os: 'mac',
     studios: [{ id: 'harbor', name: 'Hollow Game', place: 'harbor' }, { id: 'alley', name: 'hollow-game-copy.rbxl', place: 'harbor' }, { id: 'wave3', name: 'prairie-fort-copy.rbxl', place: 'orchard' }],
@@ -226,6 +231,10 @@ const AREAS = { skull: 'Violent Content and Gore', blood: 'Violent Content and G
 const areaFor = (/** @type {string} */ label) => Object.entries(AREAS).find(([k]) => label.includes(k))?.[1] ?? 'Discrimination, Slurs and Hate Speech';
 const provider = fakeProvider((call) => {
   const labels = call.prompt.match(/Image \d+: (.+)/g).map((l) => l.replace(/^Image \d+: /, ''));
+  // --unscreened: the door textures' screening fails as both engines' accounts can (a person decides).
+  if (labels.some((l) => l.includes('door_paint'))) {
+    throw new Error("Claude Code could not answer: Claude Code can't use your Claude subscription, usually because a payment is past due (exit 1); the fallback could not either: You've hit your usage limit. Try again later. (exit 1)");
+  }
   const images = labels.map((label, i) => {
     const stem = label.replace(/\.[a-z]+$/i, '').split(/[\\/]/).pop();
     return CAUTION.has(stem) ? { image: i + 1, verdict: 'caution', reason: reasonFor(stem) } : { image: i + 1, verdict: 'clear', reason: '' };
@@ -243,7 +252,7 @@ const clock = new FakeClock(Date.now());
 const windows = new FakeStudios();
 const hosts = new Map(machines.map((m) => [m.id, new FakePlaceHost({ machine: m.id, os: m.os === 'mac' ? 'mac' : 'windows', remote: m.id !== 'win', clock, studios: windows, disk: m.id === 'win' })]));
 // The user's own windows are running Studio processes (a PID and uptime in their Devices panel); test copies get theirs when launched.
-for (const [m, place, pid, minutes] of /** @type {[string, keyof typeof PLACES, number, number][]} */ ([['win', 'harbor', 18244, 143], ['win', 'dig', 22916, 51], ['agent', 'harbor', 4183, 212], ['igloo', 'orchard', 9730, 38], ['build', 'arena', 6120, 95], ['build', 'shop', 6388, 94], ['build', 'perf', 11204, 12], ...(STALE ? [] : [['laptop', 'obby', 3356, 27]])])) {
+for (const [m, place, pid, minutes] of /** @type {[string, keyof typeof PLACES, number, number][]} */ ([['win', 'harbor', 18244, 143], ['win', 'dig', 22916, 51], ['agent', 'harbor', 4183, 212], ['igloo', 'orchard', 9730, 38], ['build', 'arena', 6120, 95], ['build', 'shop', 6388, 94], ['build', 'perf', 11204, 12], ...(STALE ? [] : [['laptop', 'obby', 3356, 27]]), ...(UNSCREENED ? [['win', 'door', 15020, 9]] : [])])) {
   hosts.get(m)?.addProcess({ pid, placeId: PLACES[place].placeId, title: `${PLACES[place].name} - Roblox Studio` }, minutes * 60);
 }
 
@@ -480,6 +489,10 @@ try {
   const biomeFlagged = ['skull_rock', 'mine_bomb', 'rust_dagger', 'blood_spatter', 'warn_post', 'wall_tag_01', 'scope_mark', 'red_splash', 'cave_skull', 'blade_decal', 'hazard_spray', 'blast_mark'];
   await call('upload_images', { target_studio_id: 'win:dig', model: MODEL, description: 'Biome decals', images: biomeClear.map((n, i) => ({ file: icon(n, i + 2) })), intent: 'Upload the biome decals' });
   await call('upload_images', { target_studio_id: 'win:dig', model: MODEL, description: 'Biome decals', images: biomeFlagged.map((n, i) => ({ file: icon(n, i + 3) })), intent: 'Upload the biome decals the screening held back' });
+  if (UNSCREENED) {
+    const door = ['Charred', 'Heavy', 'Light', 'Clean', 'Rust', 'Scuffed', 'Normal', 'Rough', 'Metal', 'Height', 'Emissive', 'Trim', 'Glass', 'Frame'].map((n) => `door_paint_${n.toLowerCase()}`);
+    await call('upload_images', { target_studio_id: 'win:door', model: MODEL, description: 'Back door paint textures', images: door.map((n, i) => ({ file: icon(n, i) })), intent: 'Upload the back door paint textures' });
+  }
   await gw.features.uploads.service.settled?.();
 
   if (SIX) {

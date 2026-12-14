@@ -32,6 +32,35 @@ export function verdictOf(request, i) {
   return review.verdict === 'clear' ? 'clear' : (review.verdict ?? null);
 }
 
+/**
+ * A failed screening's cause in a few plain words, from its raw error (the engines' own messages): "subscription
+ * unpaid", "usage limit reached", both, or "it could not run". The raw error stays under Details.
+ * @param {*} error
+ */
+export function screeningCause(error) {
+  const t = String(error ?? '');
+  const out = [
+    /subscription|billing|payment|past due/i.test(t) ? 'subscription unpaid' : null,
+    /usage limit|more credits|out of credits|quota|rate limit/i.test(t) ? 'usage limit reached' : null,
+    /not installed|ENOENT|command not found/i.test(t) ? 'not installed' : null,
+    /timed? ?out/i.test(t) ? 'timed out' : null,
+  ].filter(Boolean);
+  return out.length ? out.join(', ') : 'it could not run';
+}
+
+/**
+ * Whether anybody screened a request (the user 2026-12-14: "it didnt scan", while the page read Flagged (0) Clear (14)):
+ * screened, still screening, or not screened (failed, or never asked) with the line that says so.
+ * @param {*} request @returns {{screened: boolean, line: string|null}}
+ */
+export function screeningOf(request) {
+  const review = request?.review;
+  if (review?.state === 'done') return { screened: true, line: null };
+  if (review?.state === 'running') return { screened: false, line: 'Screening…' };
+  if (review?.state === 'error') return { screened: false, line: `Not screened: ${screeningCause(review.error)}` };
+  return { screened: false, line: 'Not screened' };
+}
+
 /** What the screening said about one file, for the detail panel. @param {*} request @param {number} i */
 export function noteOf(request, i) {
   const review = request?.review;
@@ -137,18 +166,21 @@ export function countsOf(request, staged = new Map()) {
   const all = rowsOf(request);
   const waiting = waitingRows(request, staged);
   const flagged = waiting.filter((r) => isFlagged(r.verdict)).length;
+  const isClear = (/** @type {{verdict: *}} */ r) => r.verdict === 'clear';
   const leftOut = (request?.screenedOut ?? []).length;
   const early = earlyOf(request);
   // What went up on its own is off the card: total and decided count only what a person sees.
   const total = all.length - early.size;
-  // The filter chips once some rows are done: All is every row, Flagged and Clear split all of them.
+  // The filter chips once some rows are done: All is every row, Flagged and Clear what the screening said of them.
+  // Clear is only what the screening cleared: never an image nobody screened.
   const flaggedAll = all.filter((r) => isFlagged(r.verdict)).length;
   return {
-    total, waiting: waiting.length, flagged, clear: waiting.length - flagged,
-    count: all.length, done: early.size + leftOut, flaggedAll, clearAll: all.length - flaggedAll,
+    total, waiting: waiting.length, flagged, clear: waiting.filter(isClear).length,
+    count: all.length, done: early.size + leftOut, flaggedAll, clearAll: all.filter(isClear).length,
     leftOut, staged: staged.size, decided: total - waiting.length,
     uploaded: [...early.values()].filter((e) => e?.ok).length,
     screening: request?.review?.state === 'running',
+    screened: screeningOf(request).screened,
   };
 }
 
@@ -490,8 +522,10 @@ export async function mount(ctx) {
   function visibleRows(request, { withDone = false } = {}) {
     const waiting = waitingRows(request, stagedOf(request.id));
     const rows = withDone && S.filter !== 'waiting' ? [...waiting, ...doneRows(request)] : waiting;
+    // Not screened: no Flagged or Clear to pick, so every row shows.
+    if (!screeningOf(request).screened) return rows;
     if (S.filter === 'flagged') return rows.filter((r) => isFlagged(r.verdict));
-    if (S.filter === 'clear') return rows.filter((r) => !isFlagged(r.verdict));
+    if (S.filter === 'clear') return rows.filter((r) => r.verdict === 'clear');
     return rows;
   }
 
@@ -572,7 +606,7 @@ export async function mount(ctx) {
             : ready ? [h('span', { class: 'dot warn' }), 'Ready to upload']
               : partial ? [h('span', { class: 'dot warn' }), `${c.decided} decided · ${c.waiting} waiting for you`]
                 : c.uploaded ? [h('span', { class: 'dot warn' }), `${c.uploaded} uploaded · ${ago(r.createdAt)}`]
-                  : [h('span', { class: 'dot warn' }), `${c.total} ${c.total === 1 ? 'item' : 'items'}${c.flagged ? ` · ${c.flagged} flagged` : ''} · ${ago(r.createdAt)}`];
+                  : [h('span', { class: 'dot warn' }), `${c.total} ${c.total === 1 ? 'item' : 'items'}${c.flagged ? ` · ${c.flagged} flagged` : ''}${c.screened ? '' : ' · not screened'} · ${ago(r.createdAt)}`];
         const firsts = waitingRows(r).slice(0, 4);
         return h('button', {
           class: `up-q${String(r.id) === String(sel.id) ? ' on' : ''}`, onclick: () => { S.sel = { id: r.id, i: null }; S.filter = 'all'; S.verdictOpen = false; draw(); },
@@ -678,13 +712,16 @@ export async function mount(ctx) {
               c.leftOut ? ` · the screening left ${c.leftOut} out` : ''),
             staged.size && !S.viewOnly ? h('button', { class: 'btn small up-bar-r', onclick: () => { staged.clear(); S.sel = { id: request.id, i: null }; draw(); } }, 'Undo my choices') : null,
           ]
-          : [
+          : c.screened ? [
             h('div', { class: 'seg up-filter', role: 'group', 'aria-label': 'Show' },
               // Some done without the user: All counts every row and Waiting what is theirs, so the chips add up to the head.
               (c.done
                 ? [['all', `All (${c.count})`], ['waiting', `Waiting (${c.waiting})`], ['flagged', `Flagged (${c.flaggedAll})`], ['clear', `Clear (${c.clearAll})`]]
                 : [['all', `All (${c.waiting})`], ['flagged', `Flagged (${c.flagged})`], ['clear', `Clear (${c.clear})`]]).map(([id, label]) => h('button', { class: S.filter === id ? 'on' : null, onclick: () => { S.filter = id; if (S.sel && !visibleRows(request).some((x) => x.i === S.sel?.i)) S.sel.i = null; drawBody(); } }, label))),
-          ];
+          ]
+            // Nobody screened it (failed, never asked) or it is still screening: one grey line, no Flagged or Clear
+            // (the user 2026-12-14: "it didnt scan"); the raw error is under Details.
+            : [h('span', { class: 'up-unscreened', role: 'status' }, screeningOf(request).line)];
     const bar = h('div', { class: 'up-bar' }, h('div', { class: 'up-in up-bar-in' }, barInner));
 
     const grid = h('div', { class: 'up-grid-wrap' },
@@ -776,6 +813,8 @@ export async function mount(ctx) {
       ['Account', fieldOf(request, 'Uploads as') || request.account || ''],
       ['Asked by', request.model || ''],
       ['Asked', request.createdAt ? when(request.createdAt) : ''],
+      // A failed screening's own words; the bar says it in a few.
+      ['Screening', request.review?.state === 'error' ? String(request.review.error || 'failed') : ''],
     ].filter(([, v]) => v);
   }
 
