@@ -70,7 +70,7 @@ import { backoffFor } from '../../core/backoff.js';
  * @property {boolean} [timedOutNoted]
  * @property {string|null} [hostRefused]  the last host refusal's summary (decided once)
  * @property {string} logPath
- * @property {boolean} [build]       publish_place's server for an exported commit (addBuild): never saved, listed or matched by name
+ * @property {boolean} [build]       publish_place's server for an exported commit (addBuild), read for its tree: never saved, listed or matched by name
  *
  * @typedef {ReturnType<typeof createProjects>} Projects
  */
@@ -751,7 +751,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
   /**
    * publish_place: serves a build's own copy of a project (a commit's files, exported) beside the shared projects, on a
    * port of its own. It is never saved, listed, matched by name or offered to the plugin panel; it answers to its id
-   * alone, so a copy can sync it once (copySync) and nothing else finds it. removeBuild() ends it.
+   * alone, and publish_place reads its tree (GET /api/read) for the merge. removeBuild() ends it.
    * @param {string} projectPath the export's project file on this PC @returns {{project: Project}|{error: string}}
    */
   function addBuild(projectPath) {
@@ -873,6 +873,8 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
 
   return {
     markSynced,
+    /** The Rojo program this store runs (publish_place builds with it too). */
+    rojoCommand: command,
     load, start, shutdown, refresh, list, find, add, addRemote, addBuild, removeBuild, setRunning, stop, restart, remove, waitRunning, serveAt, publicProject, logLines, clearLog, errorLog, summary,
     hostOf, hostRefusal, isRemote, configPath,
     /** Every project's id (the leases list idle projects too). */

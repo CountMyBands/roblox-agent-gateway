@@ -383,7 +383,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     ...ctx,
     deps: {
       ...shared, launch: L, signIn: signIn.watch, projects, pipelineLog,
-      // publish_place's build servers: the Rojo feature's own project store (addBuild, removeBuild, waitRunning), not the
+      // publish_place's build servers (read for their tree) and Rojo program: the Rojo feature's own project store, not the
       // find/list view open_test_copy reads (projects above).
       rojoServers: rojo.servers,
       // The Place downloads slot's key and the active account's cookie (TEST_COPIES_DOWNLOAD_ACCOUNT); a held key (KEYS_HOLD_MODERATED)

@@ -569,7 +569,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     /** @param {string} method @param {*} [params] */
     const ask = (method, params = {}) => call(machine, `host.${method}`, params);
     /**
-     * A file the app reads and keeps (readCapture, readPlace), fetched in pieces (host.readChunk) and checked whole.
+     * A file the app reads and keeps (readCapture), fetched in pieces (host.readChunk) and checked whole.
      * @param {string} method @param {*} params @param {string} what @returns {Promise<Buffer>}
      */
     const pull = async (method, params, what) => {
@@ -599,8 +599,6 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       },
       scanSignIn: async () => String((await ask('scanSignIn')) ?? ''),
       readCapture: async (relative) => pull('readCapture', { relative }, 'capture'),
-      // publish_place: a test copy's saved file, in pieces (an app from the release that added host.readPlace).
-      get readPlace() { return offers(machine, 'host.readPlace').ok ? async (/** @type {string} */ name) => pull('readPlace', { name }, 'place file') : undefined; },
       // What an app offers from 3.0.207: present only while the app connected offers it, so a feature sees
       // "this machine can't" for an older app (offers()).
       get studioLogPlaces() { return offers(machine, 'host.studioLogPlaces').ok ? async () => /** @type {*} */ (await ask('studioLogPlaces')) ?? [] : undefined; },

@@ -9,6 +9,7 @@
 // v2: lib/test-copies.js; server.js:2830-2878, 2896-2933, 3037-3047.
 import { createTestCopies } from './copies.js';
 import { createPublishBuild } from './publishBuild.js';
+import { createPlaceMerge } from './placeMerge.js';
 import { reply } from '../launch/index.js';
 import { createModeGuard } from '../launch/observe.js';
 import { TEST_COPIES_FIRST_SWEEP_MS, TEST_COPIES_ROOM_WAIT_MS, TEST_COPIES_SWEEP_MS } from '../../constants/testCopies.js';
@@ -20,7 +21,9 @@ const SECOND = 1000; // not-a-rule: unit
  *   launch: {launcher: import('../launch/launcher.js').Launcher, hostFor: *, studios: import('../launch/studios.js').StudioAccess, attach: (o: {testCopies: *}) => void, guard?: import('../launch/observe.js').ModeGuard, windowClosed?: (targetStudioId: string) => void,
  *     publisher?: import('../launch/publish.js').Publisher|null, findUniverse?: (placeId: number) => Promise<number|null>},
  *   exportBuild?: typeof import('./buildSource.js').exportBuild,
- *   rojoServers?: import('./publishBuild.js').BuildServers|null,
+ *   placeMerge?: import('./placeMerge.js').PlaceMerge, readTree?: typeof import('./placeMerge.js').readTree,
+ *   toolRun?: import('./placeMerge.js').Run,
+ *   rojoServers?: (import('./publishBuild.js').BuildServers & {rojoCommand?: () => string})|null,
  *   signIn?: import('../signIn/watch.js').SignInWatch|null,
  * }} Deps
  */
@@ -38,15 +41,18 @@ export function createFeature(ctx) {
     signIn: deps.signIn ?? null, now: ctx.now, deps, onClosed: (id) => launch.windowClosed?.(id),
   });
   launch.attach({ testCopies: copies });
-  // publish_place: a pushed commit built in a fresh copy and published to a place on Places agents can publish.
+  // publish_place: a pushed commit built with Rojo, merged into the place's current version with Lune on the hub, and
+  // published to a place on Places agents can publish.
   const publishing = createPublishBuild({
     rules, activity, dataDir, copies,
     // The Rojo feature's project store (rojo.servers): deps.projects is only its find/list view, with no build servers.
     servers: () => deps.rojoServers ?? null,
-    save: (fullId) => launch.studios.save(fullId),
+    merger: deps.placeMerge ?? createPlaceMerge({ rojo: () => deps.rojoServers?.rojoCommand?.() ?? 'rojo', ...(deps.toolRun ? { run: deps.toolRun } : {}) }),
     publisher: () => launch.publisher ?? null,
     universeOf: async (placeId) => (launch.findUniverse ? launch.findUniverse(placeId) : null),
     ...(deps.exportBuild ? { exportBuild: deps.exportBuild } : {}),
+    ...(deps.readTree ? { readTree: deps.readTree } : {}),
+    ...(ctx.now ? { now: ctx.now } : {}),
   });
 
   /** @type {NodeJS.Timeout|null} */
@@ -105,7 +111,7 @@ export function createFeature(ctx) {
       async handler(args) { return reply(await copies.syncCopy(args ?? {})); },
     }, {
       name: 'publish_place',
-      description: "Publishes one pushed commit of a game as its place's live version, so people can play that build on Roblox. Only for a place the user listed in Settings › Uploads & screening › Places agents can publish (no approval card: the list is the approval); any other place is refused. It builds exactly that commit, never the folder on disk: the commit must be on the repo's default branch (pushed), symlinks into other repos come from the pushed tip of the branch each of those repos has checked out (or linked_commits), and git-ignored folders the project names (Packages) come from the project's folder and are listed. The build is synced into a fresh test copy on a playtest machine, saved, closed and posted with the Publish key. Answers the place version, place id, commit and linked repos' commits. Roblox takes no version notes, so build_label and the commits go in History. Publishes to one place run one at a time; a failure is reported, never retried. dry_run: true builds everything and stops right before the post.",
+      description: "Publishes one pushed commit of a game as its place's live version, so people can play that build on Roblox. Only for a place the user listed in Settings › Uploads & screening › Places agents can publish (no approval card: the list is the approval); any other place is refused. It builds exactly that commit, never the folder on disk: the commit must be on the repo's default branch (pushed), symlinks into other repos come from the pushed tip of the branch each of those repos has checked out (or linked_commits), and git-ignored folders the project names (Packages) come from the project's folder and are listed. On the hub, with no Studio: the place's current version is downloaded, the commit is built with Rojo and merged into it with Lune the way a Rojo sync would (only the Rojo-managed trees change; maps, terrain, lighting and everything else stay), and the merged file is posted with the Publish key. It refuses, naming what, when the place's code differs from the commit publish_place last published there (someone published outside git), when the merge would remove more than the commit removes, or when Lune can't carry part of the place. Answers the change list (scripts added, changed and removed by path), the drift check, the bytes, the version before and after, and timings. Roblox takes no version notes, so build_label and the commits go in History. Publishes to one place run one at a time; a failure is reported, never retried. dry_run: true builds everything and stops right before the post.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -114,7 +120,7 @@ export function createFeature(ctx) {
           build_label: { type: 'string', description: 'A short name for the build, such as its build number; shown in History and the answer.' },
           place_id: { type: 'integer', minimum: 1, description: "The place to publish to. Default: the project's servePlaceIds, if it names one." },
           linked_commits: { type: 'object', additionalProperties: { type: 'string' }, description: "Pin a linked repo (one the game's symlinks lead into) to a commit, by its path beside the game's repo or its folder name, e.g. { \"SharedLib\": \"<sha>\" }. Default: the pushed tip of the branch that repo has checked out." },
-          dry_run: { type: 'boolean', description: 'Build, sync, save and read back the file, then stop before publishing: answers the file size, commit and target. Default false.' },
+          dry_run: { type: 'boolean', description: 'Do everything up to the post (download, build, merge, every check), then stop: answers the change list, drift check, file size, commit and target. Default false.' },
         },
         required: ['project', 'commit'],
         additionalProperties: false,

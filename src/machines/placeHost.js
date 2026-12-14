@@ -65,7 +65,6 @@ import { createMacHost } from './hosts/mac.js';
  * @property {(userId: string, text: string) => Promise<void>} [writeAssistantSettings]
  *   replaces that account's AssistantSettings file, the old one kept beside it (SIGN_IN_ASSISTANT_SETTINGS_BACKUP_SUFFIX)
  * @property {(relative: string|string[]) => Promise<Buffer>} [readCapture]
- * @property {(name: string) => Promise<Buffer>} [readPlace]  a test copy's file by its name, from the copies folder only (publish_place; an app from the release that added host.readPlace)
  *   one file below Studio's tmp-capture-storage folder there, by its plain path segments (recordings)
  * @property {() => Promise<LogPlace[]>} [studioLogPlaces]
  *   per Studio process, the place its own log last opened (STUDIO_CLOSE_MATCH_BY_LOG; Windows)

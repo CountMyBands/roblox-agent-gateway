@@ -1,7 +1,8 @@
 // publish_place (the user 2026-12-14: "publish builds ... to this place"): the build export from a pushed commit
 // (buildSource.js, real git repos in a temp folder) and the publish flow (publishBuild.js, with fakes): only a place on
 // Places agents can publish, the commit and not the working folder, linked repos and git-ignored paths filled and
-// listed, a missing path failing loudly, one publish per place at a time, and a dry run that stops before the post.
+// listed, a missing path failing loudly, the merge's refusals (drift, removals, loss), the record of the last publish,
+// one publish per place at a time, and a dry run that stops before the post. The Lune merge itself: publish-merge.test.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -169,10 +170,10 @@ test('a named path or a symlink target that is nowhere fails the export with the
 // ------------------------------------------------------------ the publish flow (fakes)
 
 /**
- * A publish_place with fakes around it: the Rojo build servers, the copies, the saves, the machine's file, the key.
- * @param {{listed?: string[], key?: string|null, exportBuild?: *, copyMachineCanRead?: boolean, post?: (o: *) => Promise<*>}} [o]
+ * A publish_place with fakes around it: the download, the Rojo build servers and builds, the Lune merge, the key.
+ * @param {{listed?: string[], key?: string|null, exportBuild?: *, post?: (o: *) => Promise<*>, report?: (o: *) => *, losses?: string[], download?: () => Promise<*>}} [o]
  */
-function flow({ listed = ['7001'], key = null, exportBuild: exp, copyMachineCanRead = true, post } = {}) {
+function flow({ listed = ['7001'], key = null, exportBuild: exp, post, report, losses = [], download } = {}) {
   const rules = createRegistry();
   rules.useValues({ global: { 'uploads.publish.placesAgentsCanPublish': listed } });
   const activity = new Activity(rules);
@@ -181,23 +182,27 @@ function flow({ listed = ['7001'], key = null, exportBuild: exp, copyMachineCanR
   const project = { id: 'p1', name: 'Hollow Game', projectPath: path.join(dataDir, 'game', 'default.project.json'), placeIds: [7001] };
   fs.mkdirSync(path.dirname(project.projectPath), { recursive: true });
   fs.writeFileSync(project.projectPath, JSON.stringify({ name: 'Hollow Game', servePlaceIds: [7001], tree: { $className: 'DataModel' } }));
-  const bytes = Buffer.from('<roblox!build');
   const servers = {
     find: (/** @type {*} */ q) => (q === 'Hollow Game' || q === 'p1' ? { project } : { error: `No Rojo project matches '${q}'.` }),
-    addBuild: (/** @type {string} */ file) => { log.push(`serve ${path.basename(path.dirname(file))}`); return { project: { id: 'build-1', name: 'Hollow Game', projectPath: file } }; },
+    addBuild: (/** @type {string} */ file) => { log.push(`serve ${path.basename(path.dirname(file))}`); return { project: { id: 'build-1', name: 'Hollow Game', projectPath: file, port: 34999 } }; },
     removeBuild: async (/** @type {string} */ id) => { log.push(`unserve ${id}`); },
     waitRunning: async () => true,
   };
-  let opened = 0;
-  const copies = {
-    open: async (/** @type {*} */ args, /** @type {*} */ ctx) => {
-      opened += 1;
-      log.push(`open ${args.project} ${args.place_id} from ${ctx.syncFrom} hubSave:${!ctx.noHubSave} accepts:${ctx.accepts('m1', { host: copyMachineCanRead ? { readPlace() {} } : {} })}`);
-      if (!copyMachineCanRead) return { ok: false, error: "no machine: 'm1' can't hand a place file back to the hub" };
-      return { ok: true, machine: 'm1', file: `/places/copy-${opened}.rbxl`, opened: { ok: true, target_studio_id: `m1:c${opened}` }, rojo_sync: { synced: true } };
+  const copies = { downloadPlace: download ?? (async (/** @type {number} */ placeId) => { log.push(`download ${placeId}`); return { bytes: Buffer.from('<roblox!live'), via: 'key' }; }) };
+  /** @type {*[]} */
+  const merges = [];
+  const merger = {
+    build: async (/** @type {string} */ file, /** @type {string} */ out) => { log.push(`build ${path.basename(path.dirname(file))} -> ${path.basename(out)}`); return out; },
+    merge: async (/** @type {*} */ o) => {
+      merges.push(o);
+      log.push(`merge ${o.download.toString()} + ${path.basename(o.build)}${o.prevBuild ? ` (previous ${path.basename(o.prevBuild)})` : ''}`);
+      const r = {
+        scripts: { added: ['ReplicatedStorage/Shared/New'], changed: ['ReplicatedStorage/Shared/Main'], removed: {} },
+        instances: { added: 1, removed: 0, updated: 1 }, removed: {}, notSet: {}, skipped: { 'Part.Capabilities': 2 }, properties: { 'ModuleScript.Source': 1 },
+        drift: o.prevBuild ? { changed: {}, missing: {}, checked: 3 } : null, problems: {},
+      };
+      return { bytes: Buffer.from('<roblox!merged'), report: report ? report(r) : r, losses };
     },
-    closeCopy: async (/** @type {string} */ id) => { log.push(`close ${id}`); return { ok: true }; },
-    readSaved: async (/** @type {string} */ _machine, /** @type {string} */ file) => { log.push(`read ${path.basename(file)}`); return bytes; },
   };
   const posts = /** @type {*[]} */ ([]);
   const publisher = {
@@ -207,14 +212,15 @@ function flow({ listed = ['7001'], key = null, exportBuild: exp, copyMachineCanR
   const fakeExport = exp ?? (async (/** @type {*} */ o) => {
     fs.mkdirSync(o.dest, { recursive: true });
     fs.writeFileSync(path.join(o.dest, 'default.project.json'), '{}');
+    log.push(`export ${o.commit.slice(0, 7)}${Object.keys(o.linkedCommits ?? {}).length ? ` pins ${JSON.stringify(o.linkedCommits)}` : ''}`);
     return { dir: o.dest, projectFile: path.join(o.dest, 'default.project.json'), commit: o.commit.padEnd(40, '0'), branch: 'origin/main', linked: [{ repo: 'SharedLib', commit: 'f'.repeat(40), ref: 'origin/main', pinned: false, links: 3 }], fromFolder: ['Packages'] };
   });
   const p = createPublishBuild({
-    rules, activity, dataDir, copies: /** @type {*} */ (copies), servers: () => servers,
-    save: async (id) => { log.push(`save ${id}`); return { status: 'Saved' }; },
+    rules, activity, dataDir, copies: /** @type {*} */ (copies), servers: () => /** @type {*} */ (servers), merger: /** @type {*} */ (merger),
+    readTree: async (port) => { log.push(`tree ${port}`); return { root: 'r', instances: { r: { n: 'Game', c: 'DataModel', p: [], u: true, k: [] } } }; },
     publisher: () => /** @type {*} */ (publisher), universeOf: async () => 9001, exportBuild: fakeExport,
   });
-  return { p, rules, activity, log, posts, dataDir, project: /** @type {*} */ (project), done: () => fs.rmSync(dataDir, { recursive: true, force: true }) };
+  return { p, rules, activity, log, posts, merges, dataDir, project: /** @type {*} */ (project), done: () => fs.rmSync(dataDir, { recursive: true, force: true }) };
 }
 
 test('publish_place refuses a place not on Places agents can publish, before any build, with the rule named', async () => {
@@ -223,48 +229,116 @@ test('publish_place refuses a place not on Places agents can publish, before any
     const out = /** @type {*} */ (await f.p.publish({ project: 'Hollow Game', commit: 'abc1234' }));
     assert.equal(out.ok, false);
     assert.match(out.error, /Place 7001 is not on Places agents can publish in Settings › Uploads & screening, so publish_place does not publish it\. \(rule: Places agents can publish\)/);
-    assert.deepEqual(f.log, [], 'nothing was built, opened or posted');
+    assert.deepEqual(f.log, [], 'nothing was downloaded, built or posted');
     assert.equal(f.activity.list().at(-1).rule, 'uploads.publish.placesAgentsCanPublish');
   } finally { f.done(); }
 });
 
-test('publish_place on a listed place: a fresh copy synced from the build server (no hub save), saved, read back, closed, then posted; History has it', async () => {
+test('publish_place on a listed place: download, export, build, the build server read for its tree, the Lune merge, then the post; the change list, timings and History; the commit is recorded', async () => {
   const f = flow();
   try {
     const out = /** @type {*} */ (await f.p.publish({ project: 'Hollow Game', commit: 'abc1234', build_label: 'Build 7' }, { session: 's-1' }));
     assert.equal(out.ok, true, out.error);
     assert.equal(out.version, 12);
+    assert.equal(out.version_before, null);
     assert.equal(out.place_id, 7001);
     assert.equal(out.commit, 'abc1234'.padEnd(40, '0'));
     assert.equal(out.build, 'Build 7 abc1234000');
-    assert.deepEqual(out.linked.map((/** @type {*} */ l) => l.commit), ['f'.repeat(40)]);
-    assert.deepEqual(f.log.map((l) => l.replace(/^serve \S+/, 'serve <export>')), [
-      'serve <export>', 'open p1 7001 from build-1 hubSave:false accepts:true', 'save m1:c1', 'read copy-1.rbxl', 'close m1:c1', 'post 7001', 'unserve build-1',
-    ]);
+    assert.equal(out.bytes, '<roblox!merged'.length);
+    assert.deepEqual(out.changes.scripts, { added: ['ReplicatedStorage/Shared/New'], changed: ['ReplicatedStorage/Shared/Main'], removed: [] });
+    assert.deepEqual(out.changes.properties_not_read, { 'Part.Capabilities': 2 });
+    assert.match(out.drift, /not checked: publish_place has no earlier publish of this place on record/);
+    assert.match(out.live_check, /no API that says which version live servers run/);
+    for (const step of ['download_s', 'export_s', 'build_s', 'tree_s', 'merge_s', 'post_s', 'total_s']) assert.equal(typeof out.timings[step], 'number', step);
+    assert.deepEqual(f.log, ['download 7001', 'export abc1234', 'build build -> build.rbxl', 'serve build', 'tree 34999', 'unserve build-1', 'merge <roblox!live + build.rbxl', 'post 7001']);
     assert.equal(f.posts[0].universeId, 9001);
+    assert.equal(f.posts[0].bytes.toString(), '<roblox!merged', 'the merged file is what goes up');
     const entry = /** @type {*} */ (f.activity.list().find((e) => e.kind === 'event' && e.type === 'place-published'));
     assert.match(entry.message, /Published Hollow Game Build 7 abc1234000 to place 7001 as version 12/);
     assert.equal(entry.session, 's-1');
-    assert.equal(entry.linked[0].repo, 'SharedLib');
-    assert.deepEqual(fs.readdirSync(path.join(f.dataDir, 'publish-builds')), [], 'the export is gone');
+    assert.deepEqual(f.p.lastPublished(7001), { commit: 'abc1234'.padEnd(40, '0'), linked: [{ repo: 'SharedLib', commit: 'f'.repeat(40) }], version: 12, at: f.p.lastPublished(7001)?.at });
+    assert.deepEqual(fs.readdirSync(path.join(f.dataDir, 'publish-builds')), [], 'the build folder is gone');
   } finally { f.done(); }
 });
 
-test('publish_place dry_run builds, saves and reads the file back, then stops before the post (an unlisted place too, said so)', async () => {
+test('publish_place after a publish: the last published commit is built with its linked commits pinned, for the drift check; version before is the one recorded', async () => {
+  const f = flow();
+  try {
+    assert.equal(/** @type {*} */ (await f.p.publish({ project: 'Hollow Game', commit: 'abc1234' })).ok, true);
+    f.log.length = 0;
+    const out = /** @type {*} */ (await f.p.publish({ project: 'Hollow Game', commit: 'def5678', dry_run: true }));
+    assert.equal(out.ok, true, out.error);
+    assert.deepEqual(out.drift, { against: 'abc1234'.padEnd(40, '0'), scripts_checked: 3, changed: [], missing: [] });
+    assert.equal(out.version_before, 12);
+    assert.ok(f.log.includes(`export abc1234 pins {"SharedLib":"${'f'.repeat(40)}"}`), f.log.join('\n'));
+    assert.ok(f.log.includes('build previous -> previous.rbxl'));
+    assert.ok(f.log.some((l) => l.startsWith('merge') && l.endsWith('(previous previous.rbxl)')));
+  } finally { f.done(); }
+});
+
+test('publish_place takes the last publish in History when it has no record of its own (a publish from before the record)', async () => {
+  const f = flow();
+  try {
+    f.activity.event({ type: 'place-published', message: 'Published Hollow Game x to place 7001 as version 40', place_id: 7001, commit: '1234567'.padEnd(40, '0'), linked: [{ repo: 'SharedLib', commit: 'e'.repeat(40) }], version: 40 });
+    const out = /** @type {*} */ (await f.p.publish({ project: 'Hollow Game', commit: 'def5678', dry_run: true }));
+    assert.equal(out.drift.against, '1234567'.padEnd(40, '0'));
+    assert.equal(out.version_before, 40);
+  } finally { f.done(); }
+});
+
+test('publish_place refuses on drift, naming each script, with no override; nothing is posted', async () => {
+  const f = flow({ report: (r) => ({ ...r, drift: { changed: ['ServerScriptService/Main'], missing: ['ReplicatedStorage/Shared/Gone'], checked: 9 } }) });
+  try {
+    assert.equal(/** @type {*} */ (await f.p.publish({ project: 'Hollow Game', commit: 'abc1234' })).ok, true);
+    const out = /** @type {*} */ (await f.p.publish({ project: 'Hollow Game', commit: 'def5678' }));
+    assert.equal(out.ok, false);
+    assert.match(out.error, /^Did not publish: the place's code is not what abc1234000 \(the last commit publish_place published there\) had, so someone published it outside git: ServerScriptService\/Main \(changed\), ReplicatedStorage\/Shared\/Gone \(missing\)\./);
+    assert.ok(out.changes, 'the change list comes with the refusal');
+    assert.equal(f.posts.length, 1, 'only the first publish posted');
+  } finally { f.done(); }
+});
+
+test('publish_place refuses removals the commit does not make, and one Lune cannot carry; a dry run refuses the same', async () => {
+  const removes = flow({ report: (r) => ({ ...r, removed: [{ path: 'Workspace/Map/Tree', class: 'Model', explained: false }, { path: 'ReplicatedStorage/Shared/Old', class: 'ModuleScript', explained: true }] }) });
+  try {
+    const out = /** @type {*} */ (await removes.p.publish({ project: 'Hollow Game', commit: 'abc1234', dry_run: true }));
+    assert.equal(out.ok, false);
+    assert.match(out.error, /the merge would remove instances the commit does not remove: Workspace\/Map\/Tree \(Model\)\./);
+    assert.deepEqual(out.changes.removed, ['Workspace/Map/Tree (Model)', 'ReplicatedStorage/Shared/Old (ModuleScript)']);
+    assert.equal(removes.posts.length, 0);
+  } finally { removes.done(); }
+  const loses = flow({ losses: ['Terrain.VoxelGridAssetContentMap (dropped)'] });
+  try {
+    const out = /** @type {*} */ (await loses.p.publish({ project: 'Hollow Game', commit: 'abc1234' }));
+    assert.match(out.error, /Lune cannot write part of this place, so the merged file would lose it: Terrain\.VoxelGridAssetContentMap \(dropped\)\. Publish this place from Studio\./);
+    assert.equal(loses.posts.length, 0);
+  } finally { loses.done(); }
+  const unset = flow({ report: (r) => ({ ...r, notSet: [{ path: 'Lighting/Sky', property: 'SkyboxBk', error: 'bad value' }] }) });
+  try {
+    assert.match(/** @type {*} */ (await unset.p.publish({ project: 'Hollow Game', commit: 'abc1234' })).error, /Lune could not set part of the build: Lighting\/Sky\.SkyboxBk \(bad value\)/);
+  } finally { unset.done(); }
+});
+
+test('publish_place dry_run does everything but the post (an unlisted place too, said so)', async () => {
   const f = flow({ listed: [] });
   try {
     const out = /** @type {*} */ (await f.p.publish({ project: 'Hollow Game', commit: 'abc1234', dry_run: true }));
     assert.equal(out.ok, true, out.error);
     assert.equal(out.dry_run, true);
-    assert.equal(out.bytes, '<roblox!build'.length);
+    assert.equal(out.bytes, '<roblox!merged'.length);
     assert.equal(out.would_publish, false);
     assert.match(out.not_listed, /not on Places agents can publish/);
     assert.equal(f.posts.length, 0, 'nothing was posted');
-    assert.ok(f.log.includes('close m1:c1'));
+    assert.equal(f.p.lastPublished(7001), null, 'a dry run records nothing');
   } finally { f.done(); }
 });
 
-test('publish_place: a missing path fails the publish with the list; a failed post is one failure, never retried', async () => {
+test('publish_place: a failed download, a missing path and a failed post are each one failure, never retried', async () => {
+  const offline = flow({ download: async () => { throw new Error('HTTP 403'); } });
+  try {
+    const out = /** @type {*} */ (await offline.p.publish({ project: 'Hollow Game', commit: 'abc1234' }));
+    assert.match(out.error, /^Did not publish: place 7001's current version could not be downloaded: HTTP 403/);
+  } finally { offline.done(); }
   const missing = flow({ exportBuild: async () => ({ error: 'The build would be missing 1 path(s), so nothing was published: Packages.', missing: ['Packages'] }) });
   try {
     const out = /** @type {*} */ (await missing.p.publish({ project: 'Hollow Game', commit: 'abc1234' }));
@@ -279,23 +353,18 @@ test('publish_place: a missing path fails the publish with the list; a failed po
     assert.equal(out.ok, false);
     assert.match(out.error, /Roblox refused it: HTTP 409/);
     assert.equal(refused.posts.length, 1, 'one post, no retry');
+    assert.equal(refused.p.lastPublished(7001), null, 'a refused post records nothing');
     assert.ok(refused.activity.list().some((e) => e.kind === 'event' && e.type === 'place-publish-failed'));
   } finally { refused.done(); }
 });
 
-test('publish_place: a key that cannot publish says what to add; no machine that can hand the file back says to update the app', async () => {
+test('publish_place: a key that cannot publish says what to add, before any work', async () => {
   const keyless = flow({ key: 'There is no Publish key.' });
   try {
     const out = /** @type {*} */ (await keyless.p.publish({ project: 'Hollow Game', commit: 'abc1234' }));
     assert.match(out.error, /There is no Publish key\. publish_place signs with the Publish key: in Keys, add an Open Cloud API key with universe-places:write/);
     assert.deepEqual(keyless.log, []);
   } finally { keyless.done(); }
-  const old = flow({ copyMachineCanRead: false });
-  try {
-    const out = /** @type {*} */ (await old.p.publish({ project: 'Hollow Game', commit: 'abc1234' }));
-    assert.match(out.error, /no playtest machine's app can hand a saved place file back to the hub yet/);
-    assert.ok(old.log.some((l) => l.includes('accepts:false')));
-  } finally { old.done(); }
 });
 
 test('publish_place: a branch name, an unknown project and a place the project does not serve are refused', async () => {
@@ -313,16 +382,22 @@ test('publish_place: a branch name, an unknown project and a place the project d
 test('publish_place: two publishes to one place run one after the other', async () => {
   /** @type {(() => void)[]} */
   const gates = [];
-  const f = flow({ post: (o) => new Promise((resolve) => { gates.push(() => resolve({ ok: true, version: 20 + gates.length, bytes: o.bytes.length })); }) });
+  /** @type {() => void} */
+  let posting = () => {};
+  /** Resolves when the next post begins. */
+  const nextPost = () => new Promise((/** @type {(v?: *) => void} */ r) => { posting = r; });
+  const f = flow({ post: (o) => new Promise((resolve) => { gates.push(() => resolve({ ok: true, version: 20 + gates.length, bytes: o.bytes.length })); posting(); }) });
   try {
+    let posted = nextPost();
     const first = f.p.publish({ project: 'Hollow Game', commit: 'abc1234' });
     const second = f.p.publish({ project: 'Hollow Game', commit: 'def5678' });
-    for (let i = 0; i < 20 && gates.length < 1; i++) await new Promise((r) => setImmediate(r));
-    assert.equal(f.log.filter((l) => l.startsWith('open')).length, 1, 'the second waits while the first posts');
+    await posted;
+    assert.equal(f.log.filter((l) => l.startsWith('download')).length, 1, 'the second waits while the first posts');
+    posted = nextPost();
     gates[0]();
     assert.equal(/** @type {*} */ (await first).ok, true);
-    for (let i = 0; i < 20 && gates.length < 2; i++) await new Promise((r) => setImmediate(r));
-    assert.equal(f.log.filter((l) => l.startsWith('open')).length, 2);
+    await posted;
+    assert.equal(f.log.filter((l) => l.startsWith('download')).length, 2);
     gates[1]();
     assert.equal(/** @type {*} */ (await second).ok, true);
   } finally { f.done(); }

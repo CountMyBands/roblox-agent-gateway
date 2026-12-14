@@ -10,7 +10,6 @@ import assert from 'node:assert/strict';
 import { createRojoWorld } from '../src/features/rojo/fakes.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { RojoLeases } from '../src/core/rojoLease.js';
-import { ROJO_PLUGIN_SECRET_HEADER } from '../src/constants/rojo.js';
 
 const PLACE = 555;
 
@@ -201,49 +200,4 @@ test('lease guests: beside the holder, never a holder, never saved, gone when re
   assert.equal(leases.removeGuest('p', 'home:c'), false);
   assert.equal(leases.guestOf('home:c'), null);
   assert.throws(() => leases.addGuest('p', { id: 'x:y', machine: 'x' }, { link: /** @type {*} */ ('pigeon') }));
-});
-
-test("publish_place's build server syncs into a copy on another machine over that machine's app: the hub lists it to that copy alone, while it syncs", async () => {
-  const w = await createRojoWorld({
-    machines: [{ id: 'win' }, { id: 'home', remote: true }],
-    values: { global: { 'rojo.links.allowed': ['thisPC', 'appTunnel'] } },
-    managerPort: 0,
-  });
-  w.studios.add('home:copy', { name: 'Hollow Game copy', placeId: 0, testCopy: true }).add('home:other', { name: 'Other copy', placeId: 0, testCopy: true });
-  await w.feature.start();
-  try {
-    // A shared project of the same game (its name names it), and the build server: the store's own, never in its list.
-    w.feature.api.add({ projectPath: w.project('harbor', { name: 'Hollow Game', servePlaceIds: [PLACE] }) });
-    const added = /** @type {*} */ (w.feature.servers.addBuild(w.project('build-export', { name: 'Hollow Game', servePlaceIds: [PLACE] })));
-    const build = added.project;
-    assert.ok(await w.feature.servers.waitRunning(build, 5000));
-    const secret = await w.feature.pluginSecrets.issue('home');
-    /** What the hub's plugin API lists to a window on 'home' (as Gateway.projects() asks, the gateway's stamp in it). @param {string} studioId */
-    const listed = async (studioId) => {
-      const r = await fetch(`http://127.0.0.1:${w.feature.manager.port()}/api/plugin/projects`, {
-        method: 'POST', headers: { 'content-type': 'application/json', [ROJO_PLUGIN_SECRET_HEADER]: secret },
-        body: JSON.stringify({ session: `s-${studioId}`, machine: 'home', placeId: 0, place: 'copy', studioId }),
-      });
-      return (await r.json()).projects.map((/** @type {*} */ p) => p.id);
-    };
-    assert.ok(!(await listed('home:copy')).includes(build.id), 'not listed before its sync');
-
-    /** @type {() => void} */
-    let release = () => {};
-    w.studios.windows.get('home:copy').hold = new Promise((resolve) => { release = resolve; });
-    const running = w.feature.sync.copySync({ target: { fullId: 'home:copy', machine: 'home' }, project: build, placeId: PLACE, timeoutSeconds: 30 });
-    for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve));
-    assert.ok(w.tunnels.made.some((t) => t.machine === 'home' && t.remotePort === build.port && !t.stopped), "a tunnel to home for the build's port");
-    const check = w.relays.guards().find((g) => g.o.targetPort === build.port)?.o.check;
-    assert.deepEqual(await check?.(secret), { ok: true }, "the build's secret check lets home in");
-    assert.ok((await listed('home:copy')).includes(build.id), 'listed to the copy syncing it');
-    assert.ok(!(await listed('home:other')).includes(build.id), 'never to another window');
-    release();
-    const out = await running;
-    assert.equal(out.ok, true, JSON.stringify(out));
-    assert.equal(out.link, 'appTunnel');
-    assert.ok(!(await listed('home:copy')).includes(build.id), 'not listed once its sync is over');
-  } finally {
-    await w.feature.stop();
-  }
 });

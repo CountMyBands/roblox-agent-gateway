@@ -909,19 +909,130 @@ export const TEST_COPIES_PUBLISH_NOT_PUSHED_TEXT = 'Commit {commit} is not on {b
 export const TEST_COPIES_PUBLISH_MISSING_TEXT = 'The build would be missing {count} path(s), so nothing was published: {list}.';
 
 /**
- * The folder under the gateway's data folder where publish_place exports a commit for its build server; each build's
- * export is deleted when its publish ends.
+ * The folder under the gateway's data folder where publish_place exports a commit (and the previous publish's commit)
+ * and merges its build; each build's folder is deleted when its publish ends.
  * Applies to: publish_place
  */
 export const TEST_COPIES_PUBLISH_BUILDS_FOLDER = 'publish-builds';
 
 /**
- * How long publish_place waits for its build's Rojo server to answer before it gives up on that publish.
+ * How long publish_place waits for its own `rojo serve` of the export to answer, to read the tree Rojo would sync
+ * (the instances, the properties its snapshot sets, ignoreUnknownInstances), before it gives up on that publish.
  *
  * Why: a big project's first serve reads every file; a server that never answers is a broken export, reported as one.
  * Applies to: publish_place
  */
 export const TEST_COPIES_PUBLISH_SERVE_WAIT_MS = 60_000;
+
+/**
+ * How long one `rojo build` or one Lune merge of publish_place may run.
+ *
+ * Why: a large place (27 MB, 47,572 instances) builds in about 15 s and merges in about 5 s on the hub (2026-12-14);
+ *   a tool that hangs must end the publish with its error instead of holding the place's publish line for ever.
+ * Applies to: publish_place
+ */
+export const TEST_COPIES_PUBLISH_TOOL_TIMEOUT_MS = 300_000;
+
+/**
+ * The Lune program publish_place merges with, or null: then RAG_LUNE, the app's bundled Lune (bin/lune, npm run
+ * prepare:lune, pinned and checked by scripts/fetch-lune.mjs), then lune on PATH.
+ *
+ * Why: the user (2026-12-14, "allow lune"): publish_place merges the build into the downloaded place on the hub with
+ *   Lune, the way a friend's working publish does, instead of syncing a Studio test copy. Nothing is installed: the
+ *   app carries its own copy, as it carries Rojo.
+ * Applies to: publish_place
+ */
+export const TEST_COPIES_PUBLISH_LUNE_COMMAND = null;
+
+/**
+ * Properties Lune writes under an older saved name than Roblox does (Roblox reads both); publish_place's carry check
+ * counts a property as kept when its saved name is there. Class.Property of the download: the name Lune writes.
+ *
+ * Why: Lune 0.11.1 and 0.11.2 read Sound.RollOffMaxDistance and RollOffMinDistance and write them back as
+ *   xmlRead_MaxDistance_3 and EmitterSize, the same values (a real place, 2026-12-14).
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: publish_place
+ */
+export const TEST_COPIES_PUBLISH_MERGE_SAVED_NAMES = Object.freeze({
+  'Sound.RollOffMaxDistance': 'Sound.xmlRead_MaxDistance_3',
+  'Sound.RollOffMinDistance': 'Sound.EmitterSize',
+});
+
+/**
+ * publish_place refuses a merge whose file would lose anything of the downloaded place that Lune can't write: a
+ * property (with a value) it drops, a string or binary value it changes, a custom physical property's
+ * AcousticAbsorption, or an instance. The answer names each (TEST_COPIES_PUBLISH_LOSS_TEXT). Checked by writing the
+ * downloaded place through Lune unmerged and comparing both files part by part.
+ *
+ * Why: the user (2026-12-14): the Lune merge must keep everything Rojo doesn't manage. Lune 0.11.x drops
+ *   Terrain.VoxelGridAssetContentMap and the 6th field (AcousticAbsorption) of a custom PhysicalProperties; a real
+ *   place had both only at their empty or default values, so nothing was lost there, but another place could.
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: publish_place
+ */
+export const TEST_COPIES_PUBLISH_MERGE_REFUSES_LOSS = true;
+
+/**
+ * What publish_place answers when the merged file would lose part of the place (TEST_COPIES_PUBLISH_MERGE_REFUSES_LOSS);
+ * {list}.
+ */
+export const TEST_COPIES_PUBLISH_LOSS_TEXT = 'Did not publish: Lune cannot write part of this place, so the merged file would lose it: {list}. Publish this place from Studio.';
+
+/**
+ * publish_place refuses when the downloaded place's code differs from the code of the commit publish_place last
+ * published there (someone published from Studio, outside git): every script of that commit's build is compared with
+ * the place's script at the same path, and the answer names each one changed or missing. There is no override; the
+ * person decides from the answer. A place publish_place has never published is not checked, and the answer says so.
+ *
+ * Why: the user (2026-12-14): a publish must never overwrite live code someone published outside git.
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: publish_place
+ * Agents are told: TEST_COPIES_PUBLISH_DRIFT_TEXT.
+ */
+export const TEST_COPIES_PUBLISH_DRIFT_REFUSES = true;
+
+/**
+ * What publish_place answers on drift (TEST_COPIES_PUBLISH_DRIFT_REFUSES); {commit}, {list}.
+ */
+export const TEST_COPIES_PUBLISH_DRIFT_TEXT = "Did not publish: the place's code is not what {commit} (the last commit publish_place published there) had, so someone published it outside git: {list}. Ask the user what to do; publish_place has no override.";
+
+/**
+ * publish_place refuses a merge that would remove more from the place than the commit removes: each instance the merge
+ * removes (Rojo removes what it doesn't know under a project node without ignoreUnknownInstances) must be in the build
+ * of the commit publish_place last published there and gone from this commit's build. A place with no earlier publish
+ * on record explains no removal. The answer names each one.
+ *
+ * Why: the user (2026-12-14): the dry run must make sure nothing unexpected is deleted.
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: publish_place
+ * Agents are told: TEST_COPIES_PUBLISH_REMOVES_TEXT.
+ */
+export const TEST_COPIES_PUBLISH_REMOVALS_REFUSE = true;
+
+/**
+ * What publish_place answers when the merge removes more than the commit does (TEST_COPIES_PUBLISH_REMOVALS_REFUSE);
+ * {list}.
+ */
+export const TEST_COPIES_PUBLISH_REMOVES_TEXT = 'Did not publish: the merge would remove instances the commit does not remove: {list}. Add them to the repo, or remove them from the place in Studio, then publish again.';
+
+/**
+ * Where publish_place records, per place, the last commit it published there (with its linked repos' commits and the
+ * version Roblox gave), under the gateway's data folder: the drift and removal checks build that commit. A place with
+ * no record yet takes the last publish in History.
+ * Applies to: publish_place
+ */
+export const TEST_COPIES_PUBLISH_RECORD_FILE = 'published-places.json';
+
+/**
+ * What publish_place's answer says about live servers after a publish.
+ *
+ * Why: the user asked for a check that live servers run the new version, if Roblox exposes it. Open Cloud and the
+ *   public games APIs list a place's servers without the place version they run (2026-12-14), so there is nothing to
+ *   read; the answer says so instead of polling.
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: publish_place
+ */
+export const TEST_COPIES_PUBLISH_LIVE_CHECK_TEXT = "Roblox has no API that says which version live servers run, so this isn't checked: servers started from now on run the new version, and running ones keep theirs until they close.";
 
 /**
  * What publish_place takes as a commit: a sha of 7 to 40 hex characters (a branch or tag name is refused, so the
@@ -931,23 +1042,10 @@ export const TEST_COPIES_PUBLISH_SERVE_WAIT_MS = 60_000;
 export const TEST_COPIES_PUBLISH_COMMIT_PATTERN = '^[0-9a-fA-F]{7,40}$';
 
 /**
- * The save_place answers that mean the build copy's file on its machine holds the synced build.
- * Applies to: publish_place
- */
-export const TEST_COPIES_PUBLISH_SAVED_STATUSES = Object.freeze(['Saved', 'NotNeeded']);
-
-/**
  * The longest build_label publish_place keeps (History and the answer).
  * Applies to: publish_place
  */
 export const TEST_COPIES_PUBLISH_LABEL_MAX_CHARS = 80;
-
-/**
- * What publish_place answers when no playtest machine's app can hand a saved place file back to the hub (the app's
- * host.readPlace, new with publish_place).
- * Applies to: publish_place
- */
-export const TEST_COPIES_PUBLISH_NO_MACHINE_TEXT = "no playtest machine's app can hand a saved place file back to the hub yet: update the gateway app on a playtest machine (Devices), then call publish_place again.";
 
 /**
  * What publish_place adds when the Publish key is missing or can't publish the game.

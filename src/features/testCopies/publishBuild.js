@@ -1,64 +1,106 @@
 // @ts-check
-// publish_place: one pushed commit of a game, published as its place's live
-// version, for a place the user listed in Places agents can publish
-// (uploads.publish.placesAgentsCanPublish; listing it is the approval, so there
-// is no card). A call:
+// publish_place: one pushed commit of a game, published as its place's live version, for a place the user listed in
+// Places agents can publish (uploads.publish.placesAgentsCanPublish; listing it is the approval, so there is no
+// card). Everything runs on the hub; no Studio is involved. A call:
 //
-//   1. checks the list, the commit (on the remote's default branch) and the
-//      Publish key (universe-places:write for that game), before any work;
-//   2. exports the commit (buildSource.js) and serves it with Rojo as a build
-//      server of its own (the Rojo feature's addBuild: nobody else sees it);
-//   3. makes a fresh test copy of the place on a playtest machine whose app can
-//      hand a file back (no hub save first: no other Studio is touched), syncs
-//      the build server into it once, saves it there and reads the file back;
-//   4. closes the copy, then posts the file to Open Cloud Place Publishing with
-//      the Publish key (launch/publish.js), and records the publish in History.
+//   1. checks the list, the commit and the Publish key (universe-places:write for that game), before any work;
+//   2. downloads the place's current version (the test copies' download);
+//   3. exports the commit (buildSource.js), builds it with Rojo and reads its build server's tree; the same build for
+//      the commit publish_place last published to the place (the record), for the drift and removal checks;
+//   4. merges the build into the download with Lune (placeMerge.js): the Rojo-managed trees are synced as the Rojo
+//      plugin would sync them, everything else stays as it was;
+//   5. refuses when Lune can't carry part of the place (TEST_COPIES_PUBLISH_MERGE_REFUSES_LOSS), when a snapshot
+//      property could not be set, when the place's code drifted from the last published commit
+//      (TEST_COPIES_PUBLISH_DRIFT_REFUSES), or when the merge removes more than the commit does
+//      (TEST_COPIES_PUBLISH_REMOVALS_REFUSE); a dry run stops here and answers the change list;
+//   6. posts the merged file to Open Cloud Place Publishing with the Publish key (launch/publish.js), records the
+//      commit for the next publish's checks, and answers the change list, the versions and the timings.
 //
-// Publishes to one place run one at a time (the next call waits for the one
-// before it); no cap, no retry: a failure is the answer. dry_run stops right
-// before the post and says what would have gone up, for a place that is not
-// listed yet too. Open Cloud's Place Publishing takes no version notes, so the
-// build's label, commit and linked commits are in the answer and in History.
+// Publishes to one place run one at a time (the next call waits for the one before it); no cap, no retry: a failure
+// is the answer. Open Cloud's Place Publishing takes no version notes, so the build's label, commit and linked commits
+// are in the answer and in History.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { errorText } from '../../core/text.js';
+import { errorText, fill } from '../../core/text.js';
 import { servedPlaceIds } from './project.js';
 import { exportBuild as defaultExportBuild } from './buildSource.js';
+import { readTree as defaultReadTree } from './placeMerge.js';
 import {
-  TEST_COPIES_PUBLISH_BUILDS_FOLDER, TEST_COPIES_PUBLISH_SERVE_WAIT_MS, TEST_COPIES_PUBLISH_COMMIT_PATTERN, TEST_COPIES_PUBLISH_SAVED_STATUSES,
-  TEST_COPIES_PUBLISH_NO_MACHINE_TEXT, TEST_COPIES_PUBLISH_NO_KEY_TEXT, TEST_COPIES_PUBLISH_LABEL_MAX_CHARS,
+  TEST_COPIES_PUBLISH_BUILDS_FOLDER, TEST_COPIES_PUBLISH_SERVE_WAIT_MS, TEST_COPIES_PUBLISH_COMMIT_PATTERN,
+  TEST_COPIES_PUBLISH_NO_KEY_TEXT, TEST_COPIES_PUBLISH_LABEL_MAX_CHARS, TEST_COPIES_PUBLISH_RECORD_FILE,
+  TEST_COPIES_PUBLISH_MERGE_REFUSES_LOSS, TEST_COPIES_PUBLISH_LOSS_TEXT, TEST_COPIES_PUBLISH_DRIFT_REFUSES,
+  TEST_COPIES_PUBLISH_DRIFT_TEXT, TEST_COPIES_PUBLISH_REMOVALS_REFUSE, TEST_COPIES_PUBLISH_REMOVES_TEXT,
+  TEST_COPIES_PUBLISH_LIVE_CHECK_TEXT,
 } from '../../constants/testCopies.js';
 
 const RULE = 'uploads.publish.placesAgentsCanPublish';
 const SHORT_SHA = 10; // not-a-rule: how many sha characters a label shows
 const ID_BYTES = 4; // not-a-rule: a folder name's random part
+const SECOND = 1000; // not-a-rule: ms per second
+const TENTHS = 10; // not-a-rule: seconds shown to a tenth
 
 /**
  * @typedef {import('./copies.js').TestCopies} TestCopies
  * @typedef {import('../launch/publish.js').Publisher} Publisher
+ * @typedef {import('./placeMerge.js').PlaceMerge} PlaceMerge
  * @typedef {{find: (q: *) => {project: *}|{error: string}, addBuild: (file: string) => {project: *}|{error: string}, removeBuild: (id: string) => Promise<void>, waitRunning: (p: *, ms: number) => Promise<boolean>}} BuildServers
+ * @typedef {{commit: string, linked: {repo: string, commit: string}[], version: number|null, at: string}} Published
  * @typedef {object} PublishDeps
  * @property {import('../../rules/registry.js').Registry} rules
  * @property {import('../../core/activity.js').Activity} activity
  * @property {string} dataDir
- * @property {TestCopies} copies
+ * @property {Pick<TestCopies, 'downloadPlace'>} copies
  * @property {() => BuildServers|null} servers     the Rojo feature's project store (find, addBuild, removeBuild, waitRunning)
- * @property {(fullId: string) => Promise<{status: string, error?: string}>} save   save_place on the copy
+ * @property {PlaceMerge} merger                    rojo build and the Lune merge (placeMerge.js)
  * @property {() => Publisher|null} publisher       the Publish key's Open Cloud publisher
  * @property {(placeId: number) => Promise<number|null>} universeOf
  * @property {typeof defaultExportBuild} [exportBuild]
+ * @property {typeof defaultReadTree} [readTree]
+ * @property {() => number} [now]
  */
+
+/** A list from Lune's JSON, where an empty list comes as {}. @param {*} x @returns {*[]} */
+const list = (x) => (Array.isArray(x) ? x : []);
 
 /** @param {PublishDeps} d */
 export function createPublishBuild(d) {
-  const { rules, activity, dataDir, copies } = d;
+  const { rules, activity, dataDir, copies, merger } = d;
   const exportBuild = d.exportBuild ?? defaultExportBuild;
+  const readTree = d.readTree ?? defaultReadTree;
+  const now = d.now ?? Date.now;
+  const recordFile = path.join(dataDir, TEST_COPIES_PUBLISH_RECORD_FILE);
   /** @type {Map<number, Promise<unknown>>} the last publish asked for each place: the next one waits for it */
   const line = new Map();
 
-  /** One publish's refusal or failure, as an answer. @param {string} error @param {Record<string, *>} [more] */
+  /** A publish's refusal or failure, as an answer. @param {string} error @param {Record<string, *>} [more] */
   const failed = (error, more = {}) => ({ ok: false, error, ...more });
+
+  /** @returns {Record<string, Published>} */
+  function records() {
+    try { return JSON.parse(fs.readFileSync(recordFile, 'utf8')); } catch { return {}; }
+  }
+
+  /**
+   * The commit publish_place last published to a place: its record, else the last publish in History.
+   * @param {number} placeId @returns {Published|null}
+   */
+  function lastPublished(placeId) {
+    const own = records()[String(placeId)];
+    if (own?.commit) return own;
+    const entries = activity.list().filter((/** @type {*} */ e) => e.kind === 'event' && e.type === 'place-published' && Number(e.place_id) === placeId && e.commit);
+    const last = /** @type {*} */ (entries[entries.length - 1]);
+    return last ? { commit: String(last.commit), linked: list(last.linked), version: Number.isInteger(last.version) ? last.version : null, at: String(last.at ?? '') } : null;
+  }
+
+  /** @param {number} placeId @param {Published} p */
+  function record(placeId, p) {
+    const all = records();
+    all[String(placeId)] = p;
+    fs.mkdirSync(path.dirname(recordFile), { recursive: true });
+    fs.writeFileSync(`${recordFile}.tmp`, JSON.stringify(all, null, 2));
+    fs.renameSync(`${recordFile}.tmp`, recordFile);
+  }
 
   /**
    * @param {Record<string, *>} args {project, commit, build_label?, place_id?, linked_commits?, dry_run?}
@@ -109,83 +151,124 @@ export function createPublishBuild(d) {
   }
 
   /**
-   * The build and the post.
+   * A build server's tree for an export: served on its own, read, ended.
+   * @param {BuildServers} servers @param {string} projectFile
+   */
+  async function treeOf(servers, projectFile) {
+    const added = servers.addBuild(projectFile);
+    if ('error' in added) throw new Error(`the build's Rojo server did not start: ${added.error}`);
+    try {
+      if (!await servers.waitRunning(added.project, TEST_COPIES_PUBLISH_SERVE_WAIT_MS)) throw new Error("the build's Rojo server did not answer");
+      return await readTree(added.project.port);
+    } finally {
+      await servers.removeBuild(added.project.id).catch(() => {});
+    }
+  }
+
+  /**
+   * The build, the merge, the checks and the post.
    * @param {{project: *, placeId: number, universeId: number, publisher: Publisher, commit: string, label: string, linkedCommits: Record<string, string>, dryRun: boolean, listed: boolean, keyProblem: string|null, session?: string}} o
    */
   async function build({ project, placeId, universeId, publisher, commit, label, linkedCommits, dryRun, listed, keyProblem, session }) {
     const servers = /** @type {BuildServers} */ (d.servers());
     const dest = path.join(dataDir, TEST_COPIES_PUBLISH_BUILDS_FOLDER, `${commit.slice(0, SHORT_SHA)}-${crypto.randomBytes(ID_BYTES).toString('hex')}`);
-    /** @type {string|null} */
-    let buildId = null;
-    /** @type {string|null} */
-    let target = null;
+    /** @type {Record<string, number>} seconds each step took */
+    const timings = {};
+    const started = now();
+    const seconds = (/** @type {number} */ ms) => Math.round(ms / SECOND * TENTHS) / TENTHS;
+    /** @template T @param {string} step @param {() => Promise<T>} task @returns {Promise<T>} */
+    const timed = async (step, task) => {
+      const at = now();
+      try { return await task(); } finally { timings[`${step}_s`] = seconds(now() - at); }
+    };
     try {
-      const source = await exportBuild({ projectPath: project.projectPath, commit, dest, linkedCommits });
+      await fs.promises.mkdir(dest, { recursive: true });
+      /** @type {Buffer} */
+      let download;
+      try { ({ bytes: download } = await timed('download', () => copies.downloadPlace(placeId))); } catch (e) { return failed(`Did not publish: place ${placeId}'s current version could not be downloaded: ${errorText(e)}`, { timings }); }
+
+      const source = await timed('export', () => exportBuild({ projectPath: project.projectPath, commit, dest: path.join(dest, 'build'), linkedCommits }));
       if ('error' in source) return failed(`Did not publish: ${source.error}`, source.missing ? { missing: source.missing } : {});
       const sha = source.commit;
       const title = `${label ? `${label} ` : ''}${sha.slice(0, SHORT_SHA)}`;
-      const added = servers.addBuild(source.projectFile);
-      if ('error' in added) return failed(`Did not publish: the build's Rojo server did not start: ${added.error}`);
-      buildId = added.project.id;
-      if (!await servers.waitRunning(added.project, TEST_COPIES_PUBLISH_SERVE_WAIT_MS)) return failed(`Did not publish: the build's Rojo server for ${sha.slice(0, SHORT_SHA)} did not answer.`);
-
-      // A fresh copy of the place, synced once from the build server, on a machine that can hand the file back.
-      const made = /** @type {Record<string, *>} */ (await copies.open({ project: project.id, place_id: placeId, purpose: `Publish ${title}` }, {
-        noHubSave: true, syncFrom: /** @type {string} */ (buildId),
-        accepts: (_machine, reach) => typeof reach?.host?.readPlace === 'function',
-      }));
-      target = made?.opened?.target_studio_id ?? null;
-      if (!made?.ok || !target) {
-        const why = String(made?.error ?? made?.opened?.message ?? 'the copy did not open');
-        return failed(`Did not publish: ${/can't hand a place file back/.test(why) ? TEST_COPIES_PUBLISH_NO_MACHINE_TEXT : `the build copy failed: ${why}`}`);
+      const previous = lastPublished(placeId);
+      /** @type {string|null} */
+      let prevBuild = null;
+      if (previous) {
+        const pins = Object.fromEntries(list(previous.linked).map((l) => [String(l.repo), String(l.commit)]));
+        const old = await timed('export_previous', () => exportBuild({ projectPath: project.projectPath, commit: previous.commit, dest: path.join(dest, 'previous'), linkedCommits: pins }));
+        if ('error' in old) return failed(`Did not publish: ${previous.commit.slice(0, SHORT_SHA)} (the last commit publish_place published to place ${placeId}) could not be exported for the drift check: ${old.error}`, { timings });
+        prevBuild = await timed('build_previous', () => merger.build(old.projectFile, path.join(dest, 'previous.rbxl')));
       }
-      if (made.rojo_sync?.synced !== true) return failed(`Did not publish: the build's files were not synced into the copy (${made.rojo_sync?.error ?? made.rojo_sync?.skipped ?? 'no sync'}).`);
-      // TEST_COPIES_PUBLISH_MISSING_TEXT: a sync that left changes out is a partial tree too.
-      if (made.rojo_sync.not_applied) return failed(`Did not publish: Rojo could not apply part of the build in the copy: ${JSON.stringify(made.rojo_sync.not_applied)}`);
-      const saved = await d.save(target);
-      if (!TEST_COPIES_PUBLISH_SAVED_STATUSES.includes(saved.status)) return failed(`Did not publish: the build copy did not save (${saved.status}${saved.error ? `: ${saved.error}` : ''}).`);
-      const machine = String(made.machine);
-      /** @type {Buffer} */
-      let bytes;
-      // The hub's own copies folder for a copy on the hub, else that machine's app (copies.readSaved).
-      try { bytes = await copies.readSaved(machine, String(made.file)); } catch (e) { return failed(`Did not publish: the saved build could not be read back from '${machine}': ${errorText(e)}`); }
-      await copies.closeCopy(target, 'publish_place: the build is read back');
-      target = null;
+      const built = await timed('build', () => merger.build(source.projectFile, path.join(dest, 'build.rbxl')));
+      const tree = await timed('tree', () => treeOf(servers, source.projectFile));
+      const merged = await timed('merge', () => merger.merge({ dir: dest, download, build: built, tree, prevBuild }));
+      const r = merged.report;
 
       /** @type {Record<string, *>} */
-      const built = {
+      const answer = {
         project: project.name, place_id: placeId, universe_id: universeId, commit: sha, branch: source.branch, build: title,
-        linked: source.linked, from_folder: source.fromFolder, machine, bytes: bytes.length,
+        linked: source.linked, from_folder: source.fromFolder,
+        changes: {
+          scripts: { added: list(r.scripts?.added), changed: list(r.scripts?.changed), removed: list(r.scripts?.removed) },
+          instances: r.instances,
+          removed: list(r.removed).map((x) => `${x.path} (${x.class})`),
+          properties_set: r.properties ?? {},
+          properties_not_read: r.skipped ?? {},
+        },
+        drift: previous
+          ? { against: previous.commit, scripts_checked: r.drift?.checked ?? 0, changed: list(r.drift?.changed), missing: list(r.drift?.missing) }
+          : 'not checked: publish_place has no earlier publish of this place on record',
+        bytes: merged.bytes?.length ?? null,
+        version_before: previous?.version ?? null,
+        timings,
       };
+      const problems = list(r.problems);
+      if (problems.length || !merged.bytes) return failed(`Did not publish: the merge failed: ${problems.join('; ') || 'no merged file'}`, answer);
+      if (TEST_COPIES_PUBLISH_MERGE_REFUSES_LOSS && merged.losses.length) return failed(fill(TEST_COPIES_PUBLISH_LOSS_TEXT, { list: merged.losses.join('; ') }), answer);
+      const notSet = list(r.notSet);
+      if (notSet.length) return failed(`Did not publish: Lune could not set part of the build: ${notSet.map((x) => `${x.path}.${x.property} (${x.error})`).join('; ')}`, answer);
+      const drifted = [...list(r.drift?.changed).map((p) => `${p} (changed)`), ...list(r.drift?.missing).map((p) => `${p} (missing)`)];
+      if (TEST_COPIES_PUBLISH_DRIFT_REFUSES && previous && drifted.length) {
+        return failed(fill(TEST_COPIES_PUBLISH_DRIFT_TEXT, { commit: previous.commit.slice(0, SHORT_SHA), list: drifted.join(', ') }), answer);
+      }
+      const unexplained = list(r.removed).filter((x) => !x.explained).map((x) => `${x.path} (${x.class})`);
+      if (TEST_COPIES_PUBLISH_REMOVALS_REFUSE && unexplained.length) return failed(fill(TEST_COPIES_PUBLISH_REMOVES_TEXT, { list: unexplained.join(', ') }), answer);
+
+      const bytes = merged.bytes;
       const who = session ? { session } : {};
       if (dryRun) {
+        timings.total_s = seconds(now() - started);
         return {
-          ok: true, dry_run: true, ...built,
+          ok: true, dry_run: true, ...answer,
           would_publish: listed && !keyProblem,
           ...(!listed ? { not_listed: activity.decide({ rule: RULE, action: 'other', summary: `A dry run of ${project.name} for place ${placeId}, which is not on Places agents can publish`, detail: { place: placeId } }).forAgent() } : {}),
           ...(keyProblem ? { key_problem: keyProblem } : {}),
-          message: `Dry run: built ${title} (${bytes.length} bytes) for place ${placeId}; nothing was published.`,
+          message: `Dry run: merged ${title} into place ${placeId}'s current version (${bytes.length} bytes); nothing was published.`,
         };
       }
-      const posted = await publisher.publishBytes({ placeId, universeId, bytes });
+      const posted = await timed('post', () => publisher.publishBytes({ placeId, universeId, bytes }));
+      timings.total_s = seconds(now() - started);
+      const facts = { project: project.name, place_id: placeId, universe_id: universeId, commit: sha, branch: source.branch, build: title, linked: source.linked, from_folder: source.fromFolder, bytes: bytes.length };
       if (!posted.ok) {
-        activity.event({ type: 'place-publish-failed', message: `Publish of ${project.name} ${title} to place ${placeId} failed: ${posted.error}`, ...built, ...who, error: posted.error });
-        return failed(`Did not publish: Roblox refused it: ${posted.error}`, { ...built, ...(posted.busy ? { busy: true } : {}) });
+        activity.event({ type: 'place-publish-failed', message: `Publish of ${project.name} ${title} to place ${placeId} failed: ${posted.error}`, ...facts, ...who, error: posted.error });
+        return failed(`Did not publish: Roblox refused it: ${posted.error}`, { ...answer, ...(posted.busy ? { busy: true } : {}) });
       }
+      record(placeId, { commit: sha, linked: source.linked.map((l) => ({ repo: l.repo, commit: l.commit })), version: posted.version, at: new Date(now()).toISOString() });
       // History: shown as an upload is (the same for anyone who called it).
-      activity.event({ type: 'place-published', message: `Published ${project.name} ${title} to place ${placeId} as version ${posted.version ?? '?'}`, ...built, ...who, version: posted.version });
-      return { ok: true, ...built, version: posted.version, message: `Published ${title} to place ${placeId} as version ${posted.version ?? '(Roblox gave no number)'}.` };
+      activity.event({ type: 'place-published', message: `Published ${project.name} ${title} to place ${placeId} as version ${posted.version ?? '?'}`, ...facts, ...who, version: posted.version });
+      return {
+        ok: true, ...answer, version: posted.version, live_check: TEST_COPIES_PUBLISH_LIVE_CHECK_TEXT,
+        message: `Published ${title} to place ${placeId} as version ${posted.version ?? '(Roblox gave no number)'}.`,
+      };
     } catch (e) {
-      return failed(`Did not publish: ${errorText(e)}`);
+      return failed(`Did not publish: ${errorText(e)}`, { timings });
     } finally {
-      if (target) await copies.closeCopy(target, 'publish_place ended').catch(() => {});
-      if (buildId) await servers.removeBuild(buildId).catch(() => {});
       await fs.promises.rm(dest, { recursive: true, force: true }).catch(() => {});
     }
   }
 
-  return { publish };
+  return { publish, lastPublished };
 }
 
 /** @typedef {ReturnType<typeof createPublishBuild>} PublishBuild */
-
