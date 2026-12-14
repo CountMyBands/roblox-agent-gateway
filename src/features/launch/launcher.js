@@ -35,6 +35,7 @@ import {
   STUDIO_LAUNCH_NEVER_OPEN_TWICE_TEXT, STUDIO_LAUNCH_RESUME_AFTER_RESTART,
   STUDIO_LAUNCH_START_PAGE_CHECK_EVERY_MS, STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS, STUDIO_LAUNCH_START_PAGE_HOLDS_NO_PLACE, STUDIO_LAUNCH_REOPEN_CLOSES_OWN_START_PAGE, STUDIO_LAUNCH_START_PAGE_FAIL_MS, STUDIO_LAUNCH_ADOPT_REOPENED_COPIES, STUDIO_LAUNCH_START_PAGE_FAIL_MS_TEXT,
   STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID, STUDIO_LAUNCH_MATCH_UNTITLED_EVERY_MS,
+  STUDIO_LAUNCH_GAP_COUNTS_TEST_STARTS, STUDIO_LAUNCH_GAP_BEFORE_TEST_TEXT, STUDIO_LAUNCH_GAP_AFTER_TEST_TEXT,
 } from '../../constants/launches.js';
 import { TEST_COPIES_CLOSE_ABANDONED } from '../../constants/testCopies.js';
 import {
@@ -272,7 +273,13 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   const latest = (/** @type {string} */ key) => { for (let i = records.length - 1; i >= 0; i--) if (records[i].key === key) return records[i]; return null; };
   // When the gateway last launched a Studio on this machine (0: never), from
   // the records, so the gap holds across a restart too.
-  const lastLaunchOn = (/** @type {string} */ machine) => { for (let i = records.length - 1; i >= 0; i--) if (records[i].machine === machine && records[i].launched) return records[i].launchedAt || 0; return 0; };
+  const lastRecordOn = (/** @type {string} */ machine) => { for (let i = records.length - 1; i >= 0; i--) if (records[i].machine === machine && records[i].launched) return records[i].launchedAt || 0; return 0; };
+  /** STUDIO_LAUNCH_GAP_COUNTS_TEST_STARTS: when a multi-client test's server and players last finished starting on each machine, and whose. @type {Map<string, {at: number, label: string}>} */
+  const testStarts = new Map();
+  // When a Studio last started on this machine: the gateway's last launch, or a multi-client test's starts after it.
+  const lastLaunchOn = (/** @type {string} */ machine) => Math.max(lastRecordOn(machine), testStarts.get(machine)?.at ?? 0);
+  /** The multi-client test whose starts are the machine's last Studio start, or null. @param {string} machine */
+  const lastWasTest = (machine) => { const t = testStarts.get(machine); return t && t.at >= lastRecordOn(machine) ? t : null; };
 
   /** @param {Partial<LaunchRecord> & {key: string, machine: string, launched: boolean, launchedAt: number}} fields */
   function addRecord(fields) {
@@ -551,18 +558,25 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
    * Runs task while no Studio starts on machine (run_playtest network, PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE):
    * under the machine lock, so no launch begins meanwhile, once studio.launch.gapMs has passed since the machine's last
    * launch (a Studio still starting reads its settings file by then).
+   * starts (STUDIO_LAUNCH_GAP_COUNTS_TEST_STARTS): task starts a multi-client test's server and players: its wait says
+   * so, and the next launch there waits studio.launch.gapMs from when task ended.
    * @template T @param {string} machine @param {() => Promise<T>} task @param {string} [label] who waits, for the hold's Decision
+   * @param {{starts?: boolean}} [o]
    * @returns {Promise<T>}
    */
-  function quietWindow(machine, task, label = 'run_playtest') {
+  function quietWindow(machine, task, label = 'run_playtest', { starts = false } = {}) {
+    const counts = starts && STUDIO_LAUNCH_GAP_COUNTS_TEST_STARTS;
     return withMachineLock(machine, async () => {
       const gapMs = /** @type {number} */ (rules.get('studio.launch.gapMs', { machine }));
       const gap = lastLaunchOn(machine) + gapMs - now();
       if (gap > 0) {
-        activity.decide({ rule: 'studio.launch.gapMs', action: 'hold', machine, summary: `${label}: waiting ${seconds(gap)}s after the previous launch on '${machine}' before changing Studio's settings there (a Studio still starting reads them)`, detail: { remaining: seconds(gap) } });
+        const summary = counts
+          ? fill(STUDIO_LAUNCH_GAP_BEFORE_TEST_TEXT, { label, seconds: seconds(gap), machine, ago: seconds(now() - lastLaunchOn(machine)) })
+          : `${label}: waiting ${seconds(gap)}s after the previous launch on '${machine}' before changing Studio's settings there (a Studio still starting reads them)`;
+        activity.decide({ rule: 'studio.launch.gapMs', action: 'hold', machine, summary, detail: { remaining: seconds(gap) } });
         await sleep(gap, stopping.signal);
       }
-      return task();
+      try { return await task(); } finally { if (counts) testStarts.set(machine, { at: now(), label }); }
     });
   }
 
@@ -658,7 +672,11 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     const gapMs = /** @type {number} */ (rules.get('studio.launch.gapMs', { machine: spec.machine }));
     const gap = lastLaunchOn(spec.machine) + gapMs - now();
     if (gap > 0) {
-      activity.decide({ rule: 'studio.launch.gapMs', action: 'hold', machine: spec.machine, summary: `${key}: waiting ${seconds(gap)}s after the previous launch on '${spec.machine}' (launches that close together sign Studio out)`, detail: { remaining: seconds(gap) } });
+      const test = lastWasTest(spec.machine);
+      const summary = test
+        ? fill(STUDIO_LAUNCH_GAP_AFTER_TEST_TEXT, { key, seconds: seconds(gap), machine: spec.machine, label: test.label })
+        : `${key}: waiting ${seconds(gap)}s after the previous launch on '${spec.machine}' (launches that close together sign Studio out)`;
+      activity.decide({ rule: 'studio.launch.gapMs', action: 'hold', machine: spec.machine, summary, detail: { remaining: seconds(gap) } });
       await sleep(gap, stopping.signal);
       if (stopped()) return { result: answer('failed', spec, { message: 'The gateway is shutting down; nothing was launched. Try again in a minute.' }) };
     }

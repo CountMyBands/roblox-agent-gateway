@@ -108,7 +108,7 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @property {() => boolean} [updatePending]  an update waits to stop the app (the router's updateHold): runs still waiting for their first copy end (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE)
  * @property {() => boolean} [updateEndsQueued]  the update waiting ends queued runs (a normal hold, not a drain one: APP_UPDATE_DRAIN); unset: updatePending
  * @property {(machine: string) => {host?: *, problem?: *}} [hostFor]  a machine's OS side (its Studio settings file: network)
- * @property {<T>(machine: string, task: () => Promise<T>, label?: string) => Promise<T>} [quietWindow]  runs task while no
+ * @property {<T>(machine: string, task: () => Promise<T>, label?: string, o?: {starts?: boolean}) => Promise<T>} [quietWindow]  runs task while no
  *   Studio launches on machine (the launcher's; network)
  *
  * @typedef {object} RunGame  one game of a run, as the dashboard lists it
@@ -285,7 +285,7 @@ export function createFeature(ctx) {
   const network = createNetwork({
     activity,
     hostFor: (machine) => (deps.hostFor ? deps.hostFor(machine) : { problem: 'this gateway gives run_playtest no access to its machines' }),
-    quietWindow: (machine, task, label) => (deps.quietWindow ? deps.quietWindow(machine, task, label) : task()),
+    quietWindow: (machine, task, label, o) => (deps.quietWindow ? deps.quietWindow(machine, task, label, o) : task()),
     luau: (target, code, datamodel, timeoutMs) => luau(target, code, datamodel, timeoutMs),
     ...(ctx.dataDir ? { dataDir: ctx.dataDir } : {}),
   });
@@ -1340,9 +1340,12 @@ export function createFeature(ctx) {
           return { began, join };
         };
         const at = machineOf(target);
+        // STUDIO_LAUNCH_GAP_COUNTS_TEST_STARTS: the test's Studios start in the launcher's window for the machine (no launch
+        // meanwhile, studio.launch.gapMs after the last one) and count as its last launch (withSpawn's window does both).
+        const spaced = () => (at && deps.quietWindow ? deps.quietWindow(at, spawn, label, { starts: true }) : spawn());
         const { began, join: joined } = lag > 0
           ? (await network.withSpawn({ machine: at, lag, label, copy: target }, spawn)).value
-          : PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE && at ? await network.starting(at, spawn) : await spawn();
+          : PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE && at ? await network.starting(at, spaced) : await spaced();
         if (!began.ok) throw new Error(`the multi-client test was not started: ${began.error}`);
         if (began.value.isError && PLAY_CRASH.test(began.value.text)) throw playCrashError(`the multi-client test did not start: ${began.value.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
         if (began.value.text !== 'STARTED') throw new Error(`the multi-client test did not start: ${began.value.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);

@@ -494,7 +494,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       updateEndsQueued: () => { const h = router.updateHold(); return h !== null && !h.drain; },
       // network: the machine's Studio settings file, swapped only while no Studio launches there.
       hostFor: (m) => L.hostFor(m),
-      quietWindow: (m, task, label) => L.launcher.quietWindow(m, task, label),
+      quietWindow: (m, task, label, o) => L.launcher.quietWindow(m, task, label, o),
       // Named in a run's asset warning: "Assets aren't loading on <machine> (Studio signed in as <account>)".
       studioAccount: (m) => signIn.studioMcp.summaryOf(m)?.account ?? null,
       ...(deps.sleep ? { sleep: deps.sleep } : {}),

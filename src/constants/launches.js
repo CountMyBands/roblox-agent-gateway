@@ -118,6 +118,35 @@ export const STUDIO_LAUNCH_CONNECT_TIMEOUT_MS = 180_000;
 export const STUDIO_LAUNCH_CONNECT_TIMEOUT_MS_TEXT = "{place} is open in Roblox Studio on '{machine}', but it is not connected to Studio MCP. Only the user can fix this: ask them to look at that Studio window and turn MCP on. Do not call open_place for this place again and do not open Studio any other way.";
 
 /**
+ * A multi-client test's server and players count as Studio starts for studio.launch.gapMs, both ways.
+ *
+ * Studio starts a test's server and players itself (StartClients), not the gateway, so the launcher never saw them: a
+ * copy could launch on the machine while they started, and they could start right after a launch there. Now they start
+ * inside the launcher's window for their machine (its lock, once studio.launch.gapMs has passed since the machine's
+ * last launch), and the next launch there waits studio.launch.gapMs from when they finished starting (all joined, or
+ * given up). A Decision says each wait, with the run's label (STUDIO_LAUNCH_GAP_BEFORE_TEST_TEXT,
+ * STUDIO_LAUNCH_GAP_AFTER_TEST_TEXT). Uses the gap setting itself: no new setting, cap or retry.
+ *
+ * Why: Studios starting close together on one machine race for the saved session and the loser signs the account out
+ *   (studio.launch.gapMs); a multi-client test's starts were outside that gap.
+ * Learned from: the user 2026-12-14 (answer B to "space out other Studio starts too", after 68058a5f)
+ * Applies to: run_playtest (multi-client tests), open_test_copy, open_place
+ */
+export const STUDIO_LAUNCH_GAP_COUNTS_TEST_STARTS = true;
+
+/**
+ * The Decision when a multi-client test's starts wait for studio.launch.gapMs after a launch on their machine.
+ * Applies to: run_playtest, Activity
+ */
+export const STUDIO_LAUNCH_GAP_BEFORE_TEST_TEXT = "{label}: waiting {seconds}s to start the multi-client test's server and players on '{machine}': a Studio was launched there {ago}s ago, and Studios starting close together sign Studio out";
+
+/**
+ * The Decision when a launch waits for studio.launch.gapMs after a multi-client test's starts on its machine.
+ * Applies to: open_test_copy, open_place, Activity
+ */
+export const STUDIO_LAUNCH_GAP_AFTER_TEST_TEXT = "{key}: waiting {seconds}s after a multi-client test's server and players started on '{machine}' ({label}), since Studios starting close together sign Studio out";
+
+/**
  * A file launch whose window Studio MCP lists with no title (its id stands in for the name) is that launch's window
  * when the window's Studio process is the one the launch started: the launch connects instead of waiting for a name
  * that never comes. Only untitled windows no other launch holds are checked, each once it shows a process.

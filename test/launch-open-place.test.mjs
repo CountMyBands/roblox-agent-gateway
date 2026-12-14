@@ -445,6 +445,27 @@ test('quietWindow waits studio.launch.gapMs after the machine\'s last launch, as
   if (ranAt > t0) assert.ok(s.decisions().some((d) => d.rule === 'studio.launch.gapMs' && /run_playtest Game: waiting .* before changing Studio's settings there/.test(d.summary)));
 });
 
+test('STUDIO_LAUNCH_GAP_COUNTS_TEST_STARTS: a multi-client test\'s starts wait studio.launch.gapMs after a launch on their machine, and the next launch waits it after them, each a hold Decision with the run', async () => {
+  const s = await setup();
+  await s.open({ machine: 'win', place_id: 1 });
+  const launchedAt = s.hosts.get('win').launches[0].at;
+  let startedAt = 0;
+  let endedAt = 0;
+  // The test's server and players start, then join (some seconds).
+  await s.launch.launcher.quietWindow('win', async () => { startedAt = s.clock.now(); s.clock.advance(7000); endedAt = s.clock.now(); }, 'run_playtest Duel', { starts: true });
+  assert.ok(startedAt - launchedAt >= GAP, `the test started ${startedAt - launchedAt} ms after the launch`);
+  const before = s.decisions().find((d) => d.rule === 'studio.launch.gapMs' && /^run_playtest Duel: waiting \d+s to start the multi-client test's server and players on 'win': a Studio was launched there \d+s ago/.test(d.summary));
+  if (startedAt > launchedAt + 1) assert.ok(before, JSON.stringify(s.decisions().map((d) => d.summary)));
+  // A copy launched right after waits the gap from when the test's Studios finished starting, not from its own last launch.
+  await s.open({ machine: 'win', place_id: 2 });
+  const second = s.hosts.get('win').launches[1].at;
+  assert.ok(second - endedAt >= GAP, `launched ${second - endedAt} ms after the test's starts`);
+  assert.ok(s.decisions().some((d) => d.rule === 'studio.launch.gapMs' && /waiting \d+s after a multi-client test's server and players started on 'win' \(run_playtest Duel\)/.test(d.summary)));
+  // Another machine is not held by it.
+  await s.open({ machine: 'agent', place_id: 3 });
+  assert.ok(!s.decisions().some((d) => d.machine === 'agent' && /multi-client test/.test(d.summary)), 'another machine is not held by it');
+});
+
 test("STUDIO_LAUNCH_START_PAGE_HOLDS_NO_PLACE: a place that closed in the window the gateway launched for it opens again in a new window, and that Start Page window is closed (hub 2026-12-12 10:01Z: the user was asked to close it)", async () => {
   /** @type {number|null} */
   let onStartPage = null;

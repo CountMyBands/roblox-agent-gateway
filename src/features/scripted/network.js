@@ -52,7 +52,7 @@ export function parseNetwork(value) {
  * @param {{
  *   activity: import('../../core/activity.js').Activity,
  *   hostFor: (machine: string) => {host?: LagHost, problem?: *},
- *   quietWindow: <T>(machine: string, task: () => Promise<T>, label?: string) => Promise<T>,
+ *   quietWindow: <T>(machine: string, task: () => Promise<T>, label?: string, o?: {starts?: boolean}) => Promise<T>,
  *   luau: Luau,
  *   dataDir?: string,
  * }} o
@@ -102,13 +102,17 @@ export function createNetwork({ activity, hostFor, quietWindow, luau, dataDir })
   const wake = (/** @type {string} */ machine) => { const l = lockOf(machine); for (const w of l.waiters.splice(0)) w(); };
   /** Until the next wake on machine. @param {string} machine */
   const turn = (machine) => new Promise((resolve) => lockOf(machine).waiters.push(() => resolve(undefined)));
-  /** A window: alone on the machine (no other window, no multi-client test starting). @template T @param {string} machine @param {() => Promise<T>} task @param {string} label */
-  async function window(machine, task, label) {
+  /**
+   * A window: alone on the machine (no other window, no multi-client test starting). starts: task starts a multi-client
+   * test's Studios (the launcher counts them as a launch: STUDIO_LAUNCH_GAP_COUNTS_TEST_STARTS).
+   * @template T @param {string} machine @param {() => Promise<T>} task @param {string} label @param {{starts?: boolean}} [o]
+   */
+  async function window(machine, task, label, o = {}) {
     const l = lockOf(machine);
     // Checked and taken with no await between, so two windows never both see the machine free.
     while (l.window || l.spawning > 0) await turn(machine);
     l.window = true;
-    try { return await quietWindow(machine, task, label); } finally { l.window = false; wake(machine); }
+    try { return await quietWindow(machine, task, label, o); } finally { l.window = false; wake(machine); }
   }
   /**
    * A multi-client test without network delay starting its Studios: never while a window is open on the machine (its
@@ -249,7 +253,7 @@ export function createNetwork({ activity, hostFor, quietWindow, luau, dataDir })
             activity.event({ type: 'run-playtest', machine, message: `${label}: ${errorText(e)} (a Studio wrote it again after it was put back); it is checked before every Studio start on '${machine}' and put back after the run` });
           });
         }
-      }, label);
+      }, label, { starts: true });
     },
 
     /** A multi-client test without the delay starting its Studios (never inside another run's window). */

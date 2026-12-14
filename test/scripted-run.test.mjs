@@ -3201,6 +3201,29 @@ test('PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN: a multi-client test that would
   assert.match(turn[0].summary, new RegExp(`waiting ${Math.ceil(wait / 1000)}s to start the multi-client test on 'agent': Studio's sign-in token there runs out about now \\(renewed 13:54:\\d\\dZ\\)`));
 });
 
+test('STUDIO_LAUNCH_GAP_COUNTS_TEST_STARTS: a multi-client test starts its server and players inside the launcher\'s window for its machine, counted as a launch there', async () => {
+  const { projects } = duelProject(tmp());
+  /** @type {{machine: string, label: string, o: *, starts: number[]}[]} */
+  const windows = [];
+  const s = setup({
+    projects,
+    quietWindow: async (machine, task, label, o) => {
+      const w = { machine, label, o, starts: [s.calls.filter((c) => c.tool === 'multiStart').length] };
+      windows.push(w);
+      const out = await task();
+      w.starts.push(s.calls.filter((c) => c.tool === 'multiStart').length);
+      return out;
+    },
+  });
+  const { value } = await s.run({ project: 'Game', suites: ['Duel'], unit: false });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  const spaced = windows.filter((w) => w.o?.starts === true);
+  assert.equal(spaced.length, 1, JSON.stringify(windows));
+  assert.equal(spaced[0].machine, 'agent');
+  assert.match(spaced[0].label, /Game/);
+  assert.deepEqual(spaced[0].starts, [0, 1], 'the test was started inside it');
+});
+
 test('PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN: a fresh token, a token long run out, an app that cannot tell or a failed read start at once', async () => {
   const P = await import('../src/constants/playtests.js');
   const t = Date.parse('2026-12-13T14:07:50Z');
