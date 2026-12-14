@@ -4,7 +4,8 @@
 // that holds it and how to take over, and takes it only when the request
 // explicitly asks (ROJO_CONNECT_TAKEOVER). A window that drops out of the
 // Studio list keeps its projects for ROJO_CONNECT_RELEASE_AFTER_GONE_MS, so
-// a reconnect does not lose the sync. All three are fixed in
+// a reconnect does not lose the sync; that clock does not run while the
+// window's machine is down (ROJO_CONNECT_KEEP_WHILE_MACHINE_DOWN). All three are fixed in
 // src/constants/rojo.js.
 //
 // Pure: no Studios, no timers. The caller reports what it sees (acquire,
@@ -19,7 +20,7 @@
 // the holder, is never saved, and goes when the sync is done. list() shows the
 // guests as `also`, so the links (tunnels, secret checks) carry them too.
 import { Decision } from '../rules/decision.js';
-import { ROJO_CONNECT_ONE_PER_STUDIO, ROJO_CONNECT_RELEASE_AFTER_GONE_MS, ROJO_CONNECT_TAKEOVER_NOTICE, ROJO_LINKS_RENAMED } from '../constants/rojo.js';
+import { ROJO_CONNECT_KEEP_WHILE_MACHINE_DOWN, ROJO_CONNECT_ONE_PER_STUDIO, ROJO_CONNECT_RELEASE_AFTER_GONE_MS, ROJO_CONNECT_TAKEOVER_NOTICE, ROJO_LINKS_RENAMED } from '../constants/rojo.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -72,9 +73,13 @@ const linkNow = (link) => (typeof link === 'string' && Object.hasOwn(ROJO_LINKS_
 const windowName = (l) => (l.label ? `${l.label} (${l.studioId})` : l.studioId);
 
 export class RojoLeases {
-  /** @param {{rules: Registry}} o */
-  constructor({ rules }) {
+  /**
+   * @param {{rules: Registry, machineDown?: (machine: string) => boolean}} o  machineDown: whether a machine's link is
+   *   down now (ROJO_CONNECT_KEEP_WHILE_MACHINE_DOWN); the Rojo feature's sync sets it
+   */
+  constructor({ rules, machineDown = () => false }) {
     this.rules = rules;
+    this.machineDown = machineDown;
     /** @type {Map<string, Lease[]>} project → leases, oldest first */
     this.leases = new Map();
     /** @type {Map<string, Lease[]>} project → test copies syncing it once now (TEST_COPIES_ROJO_SYNC); never saved */
@@ -180,11 +185,12 @@ export class RojoLeases {
   /**
    * The window is not in the Studio list. Call it on every list that misses
    * it: the first call starts the clock, and once ROJO_CONNECT_RELEASE_AFTER_GONE_MS
-   * (for the window's machine) has passed, its projects are freed.
+   * (for the window's machine) has passed, its projects are freed. The clock
+   * does not run while the window's machine is down (ROJO_CONNECT_KEEP_WHILE_MACHINE_DOWN).
    * @param {string} studioId @param {number} [now] @returns {Decision[]} one per project freed
    */
   onStudioGone(studioId, now = Date.now()) {
-    for (const l of this.#leasesOf(studioId)) l.goneAt ??= now;
+    for (const l of this.#leasesOf(studioId)) if (!this.#machineDown(l)) l.goneAt ??= now;
     return this.sweep(now);
   }
 
@@ -194,9 +200,28 @@ export class RojoLeases {
   }
 
   /**
+   * Starts the clock of every lease whose window is not listed while its machine is up: a machine back from being down
+   * whose window closed meanwhile (its window left the list while nothing could tell). A listed window, or one on a
+   * machine still down, is left as it is.
+   * @param {(studioId: string) => boolean} isListed @param {number} [now]
+   */
+  noteUnlisted(isListed, now = Date.now()) {
+    for (const leases of this.leases.values()) for (const l of leases) if (l.goneAt === null && !this.#machineDown(l) && !isListed(l.studioId)) l.goneAt = now;
+  }
+
+  /** ROJO_CONNECT_KEEP_WHILE_MACHINE_DOWN: the lease's machine is down now. @param {Lease} l */
+  #machineDown(l) {
+    if (!ROJO_CONNECT_KEEP_WHILE_MACHINE_DOWN) return false;
+    try { return this.machineDown(l.machine) === true; } catch { return false; }
+  }
+
+  /**
    * Frees every project whose window has been gone for its machine's
-   * ROJO_CONNECT_RELEASE_AFTER_GONE_MS. acquire() sweeps first, so an expired
-   * holder never blocks a new window.
+   * ROJO_CONNECT_RELEASE_AFTER_GONE_MS while that machine was up. acquire()
+   * sweeps first, so an expired holder never blocks a new window. A lease whose
+   * machine is down keeps its project, its clock back at zero
+   * (ROJO_CONNECT_KEEP_WHILE_MACHINE_DOWN): it starts again once the machine is
+   * back and the window is still not listed (noteUnlisted).
    * @param {number} [now] @returns {Decision[]}
    */
   sweep(now = Date.now()) {
@@ -205,6 +230,7 @@ export class RojoLeases {
     for (const leases of [...this.leases.values()]) {
       for (const l of [...leases]) {
         if (l.goneAt === null) continue;
+        if (this.#machineDown(l)) { l.goneAt = null; continue; }
         if (now - l.goneAt < ROJO_CONNECT_RELEASE_AFTER_GONE_MS) continue;
         this.release(l.project, l.studioId);
         freed.push(this.#decide({

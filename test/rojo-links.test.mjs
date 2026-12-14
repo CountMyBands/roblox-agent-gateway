@@ -506,6 +506,61 @@ test('a kept lease whose window is not listed gets the full grace from the resta
   }
 });
 
+test("ROJO_CONNECT_KEEP_WHILE_MACHINE_DOWN: a kept lease whose machine is offline keeps its project however long (2026-12-13 19:43-19:47Z); its tunnel is back when the app returns", async () => {
+  const w = await world();
+  await w.call('rojo_connect', { target_studio_id: 'agent:mac', project: 'Hollow Game' });
+  w.feature.links.stop();
+  // The hub restarts while the Mac's app is offline: its link is down and nothing of it is listed.
+  const studios = new FakePluginStudios();
+  studios.down.add('agent');
+  const w2 = await restarted(w, { studios });
+  try {
+    w2.clock.advance(124_000);
+    w2.feature.sweepLeases();
+    assert.equal(w2.feature.leases.holderOf(w.harbor.id)?.studioId, 'agent:mac', 'kept 124 s in (freed then before the fix)');
+    w2.clock.advance(ROJO_CONNECT_RELEASE_AFTER_GONE_MS * 3);
+    w2.feature.sweepLeases();
+    assert.equal(w2.feature.leases.holderOf(w.harbor.id)?.studioId, 'agent:mac', 'kept while the machine stays down');
+    assert.equal(w2.decisions().find((d) => d.constant === 'rojo.ROJO_CONNECT_RELEASE_AFTER_GONE_MS'), undefined);
+    // Another window can't take it meanwhile (only the person's own pick could).
+    w2.studios.add('win:copy', { name: 'Hollow Game copy', placeId: 555, testCopy: true });
+    assert.match((await w2.call('rojo_connect', { target_studio_id: 'win:copy', project: 'Hollow Game' })).text, /already syncing to Studio Hollow Game \(agent:mac\)/);
+
+    // The app returns with the window: it holds as before, and its tunnel (the plugin's way back to the project's port) is up.
+    studios.down.delete('agent');
+    studios.add('agent:mac', { name: 'Hollow Game', placeId: 555 });
+    w2.feature.sweepLeases();
+    await w2.feature.links.reconcile(w2.feature.leases.list());
+    assert.equal(w2.feature.leases.holderOf(w.harbor.id)?.studioId, 'agent:mac');
+    assert.equal(w2.feature.leases.holderOf(w.harbor.id)?.goneAt, null);
+    assert.ok(w2.tunnels.live().includes(guarded(w2.feature.links, w.harbor)), `the project's port reaches the Mac again: ${w2.tunnels.live()}`);
+  } finally {
+    await w2.feature.stop();
+  }
+});
+
+test('ROJO_CONNECT_KEEP_WHILE_MACHINE_DOWN: a window closed while its machine was offline is freed once the machine is back and it is still not listed, after the usual grace', async () => {
+  const w = await world();
+  await w.call('rojo_connect', { target_studio_id: 'agent:mac', project: 'Hollow Game' });
+  w.studios.down.add('agent');
+  w.studios.windows.delete('agent:mac');
+  w.feature.onStudioGone('agent:mac');
+  w.clock.advance(10 * 60_000);
+  w.feature.sweepLeases();
+  assert.equal(w.feature.leases.holderOf(w.harbor.id)?.studioId, 'agent:mac', 'kept while the machine is down');
+  // Back, without the window: the clock starts now.
+  w.studios.down.delete('agent');
+  w.feature.sweepLeases();
+  w.clock.advance(ROJO_CONNECT_RELEASE_AFTER_GONE_MS - 1);
+  w.feature.sweepLeases();
+  assert.equal(w.feature.leases.holderOf(w.harbor.id)?.studioId, 'agent:mac', 'not before the grace from its return');
+  w.clock.advance(1);
+  w.feature.sweepLeases();
+  assert.equal(w.feature.leases.holderOf(w.harbor.id), null);
+  const freed = w.decisions().find((d) => d.constant === 'rojo.ROJO_CONNECT_RELEASE_AFTER_GONE_MS');
+  assert.equal(freed.studio, 'agent:mac');
+});
+
 test('a kept window that is listed again after the restart keeps its project', async () => {
   const w = await world();
   await w.call('rojo_connect', { target_studio_id: 'win:copy', project: 'Hollow Game' });

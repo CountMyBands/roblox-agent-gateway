@@ -496,7 +496,7 @@ export const ROJO_LEASES_SCHEMA_VERSION = 1;
 /**
  * Keep Rojo leases across gateway restarts.
  *
- * Why: A restart or update must not forget which window syncs which project, or a second window could take a project the first is still syncing. A kept lease whose window is not listed gets the full ROJO_CONNECT_RELEASE_AFTER_GONE_MS from the restart, not from when it was saved.
+ * Why: A restart or update must not forget which window syncs which project, or a second window could take a project the first is still syncing. A kept lease whose window is not listed gets the full ROJO_CONNECT_RELEASE_AFTER_GONE_MS from the restart, not from when it was saved, and none of it runs while its machine is down (ROJO_CONNECT_KEEP_WHILE_MACHINE_DOWN).
  * v2: none (v2 had no leases)
  * Applies to: rojo_connect, Map
  */
@@ -709,7 +709,7 @@ export const ROJO_CONNECT_TAKEOVER_TEXT = "Rojo project '{project}' is syncing t
 /**
  * Free a project after its window is gone for (ms).
  *
- * Why: A window that drops out of the Studio list keeps its project for two minutes, longer than a machine reconnect (at most 60 s apart plus a 30 s connect), so a blip never loses the sync, but a closed window frees it soon.
+ * Why: A window that drops out of the Studio list keeps its project for two minutes, longer than a machine reconnect (at most 60 s apart plus a 30 s connect), so a blip never loses the sync, but a closed window frees it soon. It does not run while the window's machine is down (ROJO_CONNECT_KEEP_WHILE_MACHINE_DOWN).
  * Same for everyone: outlasts a reconnect blip but frees a closed window soon; nobody tunes it.
  * v2: new in v3 (see HEALTH_RECONNECT_MAX_MS, HEALTH_CONNECT_TIMEOUT_MS in src/constants/health.js)
  * Applies to: rojo_connect, Map
@@ -717,6 +717,19 @@ export const ROJO_CONNECT_TAKEOVER_TEXT = "Rojo project '{project}' is syncing t
  * Was the rule rojo.connect.releaseAfterGoneMs (a setting until 2026-12-04).
  */
 export const ROJO_CONNECT_RELEASE_AFTER_GONE_MS = 120000;
+
+/**
+ * Keep a project's lease while its window's machine is down.
+ *
+ * Why: A machine whose app is offline cannot list its windows, so its window's leaving the list says nothing about the
+ * window: the ROJO_CONNECT_RELEASE_AFTER_GONE_MS clock does not run while the machine is down. The lease goes only when
+ * the machine is back and the window is still not listed (closed) for that long, or when someone picks another window
+ * for the project. Adds no wait, retry or timer; a machine taken out of the gateway is not down.
+ * Learned from: 2026-12-13 19:43-19:47Z: a hub restart kept Kim's lease (Hollow Game) while Kim's app was offline;
+ *   the clock started at the restart freed it after 124 s, before the app came back; the user 2026-12-14: keep it.
+ * Applies to: rojo_connect, Map
+ */
+export const ROJO_CONNECT_KEEP_WHILE_MACHINE_DOWN = true;
 
 /**
  * A project whose window is no longer open is freed at once when another window on the same machine asks for it, without waiting ROJO_CONNECT_RELEASE_AFTER_GONE_MS.

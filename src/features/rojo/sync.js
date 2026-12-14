@@ -82,6 +82,9 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   const machineUp = (machine) => { try { return deps.studios?.linkUp?.(machine) ?? true; } catch { return true; } };
   /** The windows people may pick: snapshot without those of a machine whose link is down (they may be long gone). */
   const reachable = () => snapshot().filter((s) => machineUp(s.machine));
+  // ROJO_CONNECT_KEEP_WHILE_MACHINE_DOWN: a lease's gone-clock does not run while its window's machine (an enabled one)
+  // is down; a machine taken out of the gateway is not "down", its leases go as before.
+  leases.machineDown = (machine) => !machineUp(machine) && router.enabled().some((m) => m.id === machine);
   /** Windows whose sync is being set up, until when: their plugin's "not connected" does not free the lease yet. @type {Map<string, number>} */
   const connecting = new Map();
   /** Test copies' one-time syncs (copySync): the project, and whether it is over. @type {Map<string, {project: string, done: boolean, at: number}>} */
@@ -336,6 +339,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     const rows = snapshot();
     const listed = new Set(rows.map((s) => s.target_studio_id));
     for (const { holder } of leases.list()) if (holder && holder.goneAt !== null && listed.has(holder.studioId)) leases.onStudioSeen(holder.studioId);
+    leases.noteUnlisted((id) => listed.has(id), now());
     noteListed(rows);
     const followed = followReopened(rows);
     const freed = leases.sweep(now());
