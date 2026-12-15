@@ -317,6 +317,14 @@ export const ROJO_CONNECT_SAME_GAME_ONLY = true;
 export const ROJO_CONNECT_SAME_GAME_ONLY_TEXT = '{window} is a different game; {project} only syncs into {place}';
 
 /**
+ * The dashboard's Move here never syncs a Rojo project live into a test copy: a copy gets its code once, from
+ * sync_test_copy (a one-time copy sync from a pinned snapshot), and a live sync moved into it would change an agent's
+ * running test under it. The picker never lists copies (the user 2026-12-15: "also why am i able to sync test copies");
+ * this is what the dashboard's sync route answers when one is named anyway. {project} is filled in at runtime.
+ */
+export const ROJO_PICK_TEST_COPY_TEXT = "Test copies get their code from sync_test_copy, so {project} can't sync live into one";
+
+/**
  * The plain reason ROJO_CONNECT_SAME_GAME_ONLY gives for a window with no published place; {window}, {project} and {place} are filled in at runtime.
  */
 export const ROJO_CONNECT_SAME_GAME_ONLY_LOCAL_FILE_TEXT = '{window} is not a published place (a local file); {project} only syncs into {place}';

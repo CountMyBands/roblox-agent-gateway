@@ -316,9 +316,9 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
       downLine ? h('p', { class: 'dv-note', 'data-note': 'holderDown' }, downLine) : null,
       !picker ? h('p', { class: 'pj-loading' }, 'Loading windows…')
         : h('div', { class: 'dv-choices' },
-          // Studio windows, then Test copies, each under the Devices cards' heading; None last.
+          // Studio windows under the Devices cards' heading, None last. Never a test copy (syncChoices).
           choices.flatMap((ch, i) => [
-            ch.group !== choices[i - 1]?.group ? h('div', { class: 'dv-choice-head' }, ch.group === 'copy' ? 'Test copies' : 'Studio windows') : null,
+            i === 0 ? h('div', { class: 'dv-choice-head' }, 'Studio windows') : null,
             h('div', { class: `dv-choice${ch.holds ? ' on' : ''}` },
               h('span', { class: `radio${ch.holds ? ' on' : ''}` }),
               h('div', { class: 'ct' },

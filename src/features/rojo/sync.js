@@ -25,7 +25,7 @@ import { cleanPlaceName, placeFromListedName, stripPlaceIdSuffix } from '../stud
 import { SYNC_ONCE_OLD_PLUGIN, connectScript, readReport } from './luau.js';
 import { TEST_COPIES_ROJO_SYNC_LINKS, TEST_COPIES_ROJO_SYNC_ONCE } from '../../constants/testCopies.js';
 import {
-  ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_FREE_GONE_HOLDER, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_SAME_GAME_ONLY, ROJO_CONNECT_SAME_GAME_ONLY_LOCAL_FILE_TEXT, ROJO_CONNECT_SAME_GAME_ONLY_TEXT, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_LEASES_DROP_PLACE_MISMATCH,
+  ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_FREE_GONE_HOLDER, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_SAME_GAME_ONLY, ROJO_CONNECT_SAME_GAME_ONLY_LOCAL_FILE_TEXT, ROJO_CONNECT_SAME_GAME_ONLY_TEXT, ROJO_PICK_TEST_COPY_TEXT, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_LEASES_DROP_PLACE_MISMATCH,
   ROJO_SYNC_CHECK_SECONDS, ROJO_SYNC_CONNECTED_REPORT_MS, ROJO_SYNC_FOLLOWS_REOPENED_WINDOW, ROJO_SYNC_PREFER_HUB_WINDOW, ROJO_SYNC_DOWN_ALERT_MS, ROJO_SYNC_REATTACH, ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_PLAY_CHECK_MS, ROJO_SYNC_REATTACH_REFUSED, ROJO_SYNC_REATTACH_REFUSED_PATTERN, ROJO_SYNC_REATTACH_TRIES, ROJO_SYNC_REATTACH_USER_PICKS, ROJO_SYNC_REATTACH_WAIT_FOR_EDIT, ROJO_SYNC_STALE_COPY_TEXT,
 } from '../../constants/rojo.js';
 
@@ -925,7 +925,8 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   /**
    * The windows a project could sync into, for the picker: every listed
    * Studio, the holder first, then windows on the project's place, then the
-   * rest; each says whether it may sync and why not.
+   * rest; each says whether it may sync and why not. Never a test copy (ROJO_PICK_TEST_COPY_TEXT), unless it holds
+   * the sync now, so it can be disconnected.
    * @param {*} query project id, name or label
    */
   function candidates(query) {
@@ -937,7 +938,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     const placeIds = projects.publicProject(project).placeIds ?? [];
     const rows = reachable();
     const windows = rows
-      .filter((s) => holder?.studioId === s.target_studio_id || (s.owner !== 'playSession' && s.owner !== 'startPage' && s.noPlaceOpen !== true))
+      .filter((s) => holder?.studioId === s.target_studio_id || (!s.testCopy && s.owner !== 'playSession' && s.owner !== 'startPage' && s.noPlaceOpen !== true))
       .map((s) => {
         const target = { fullId: s.target_studio_id, machine: s.machine };
         // The picker is the user's: a window on a machine that syncs only what they pick is offered (pickOnly says so).
@@ -975,6 +976,8 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
       const id = String(targetId ?? '');
       const colon = id.indexOf(':');
       if (colon <= 0 || colon === id.length - 1) return { ok: false, error: 'move needs target_studio_id: the window to sync into.' };
+      // ROJO_PICK_TEST_COPY_TEXT: a copy's code comes from sync_test_copy, never a live sync the user moves into it.
+      if (snapshot().find((r) => r.target_studio_id === id)?.testCopy) return { ok: false, error: fill(ROJO_PICK_TEST_COPY_TEXT, { project: project.name }), reason: 'rojo.ROJO_PICK_TEST_COPY_TEXT' };
       try {
         const out = await connect({ target: { fullId: id, machine: id.slice(0, colon) }, project, takeover: true, by: 'user', picked: true, timeoutSeconds });
         return out.error ? { ok: false, error: out.error, previous: out.previous } : { ok: true, action, report: out.report, previous: out.previous, holder: holderView(leases.holderOf(project.id)) };

@@ -627,9 +627,8 @@ test('the Synced window picker: only holder and compatible windows (same game or
   assert.deepEqual(choices.map((c) => [c.title, c.holds]), [['Windows PC · Hollow Game', true], ["Alex's MacBook · Hollow Game", false]]);
   assert.deepEqual(refused.map((r) => [r.title, r.why]), [
     ['Windows PC · Diamond Dig', 'Different game'],
-    ["Alex's MacBook · Alley combat loop", 'Test copies do not sync'],
     ["Kim's PC · Unidentified Studio", 'Rojo serves the hub\'s files to the hub and the playtest Mac only'],
-  ]);
+  ], 'a test copy is not even a refused row');
   // Explicit server compatibility field: unpublished copies with compatible: true stay; incompatible stays hidden; holder always kept
   const withCompat = D.syncChoices({
     holder: { target_studio_id: 'win:harbor' },
@@ -654,8 +653,8 @@ test('the Synced window picker: only holder and compatible windows (same game or
   assert.deepEqual(solo.choices.map((c) => c.title), ['Windows PC · Hollow Game']);
   assert.deepEqual(D.syncChoices(null, map, labelOf), { choices: [], refused: [] });
 
-  // Alex 2026-12-06: windows then copies (their own headings); no copy of another game's place even when the back end
-  // calls it compatible (a copy's place id is 0), no reference copy, nothing an agent works in.
+  // The user 2026-12-15 ("also why am i able to sync test copies"): no test copy or reference copy at all, whatever the
+  // back end says; a copy that holds the sync now stays, so it can be disconnected. Nothing an agent works in.
   const grouped = D.syncChoices({
     project: { id: 'hollow-game', placeIds: [4417301] },
     holder: { target_studio_id: 'win:harbor' },
@@ -666,18 +665,20 @@ test('the Synced window picker: only holder and compatible windows (same game or
       { target_studio_id: 'agent:busy', machine: 'agent', name: 'Busy Hollow copy', kind: 'testCopy', allowed: true, compatible: true },
       { target_studio_id: 'win:harbor', machine: 'win', name: 'Hollow Game', kind: 'user', allowed: true, holds: true, placeMatches: true },
       { target_studio_id: 'igloo:late', machine: 'igloo', name: 'Hollow Game', kind: 'user', allowed: true, placeMatches: true },
+      { target_studio_id: 'igloo:busy', machine: 'igloo', name: 'Hollow Game', kind: 'user', allowed: true, placeMatches: true },
     ],
   }, { machines: map.machines, studios: [
+    { id: 'igloo:busy', machine: 'igloo', name: 'Hollow Game', owner: 'user', kind: 'user', project: '4417301', status: 'busy', inUse: true },
     { id: 'agent:hc', machine: 'agent', name: 'Hollow copy', owner: 'testCopy', kind: 'testCopy', project: '4417301', status: 'idle' },
     { id: 'agent:jb', machine: 'agent', name: 'Jungle Base copy', owner: 'testCopy', kind: 'testCopy', project: '7100001', status: 'idle' },
     { id: 'win:upd', machine: 'win', name: 'UPD Dune City Demo.rbxlx', owner: 'testCopy', kind: 'reference', project: null, status: 'idle' },
     { id: 'agent:busy', machine: 'agent', name: 'Busy Hollow copy', owner: 'testCopy', kind: 'testCopy', project: '4417301', status: 'busy', inUse: true },
   ] }, labelOf);
-  assert.deepEqual(grouped.choices.map((c) => [c.group, c.title]), [
-    ['window', 'Windows PC · Hollow Game'], ['window', "Kim's PC · Hollow Game"], ['copy', "Alex's MacBook · Hollow copy"],
-  ]);
-  assert.deepEqual(grouped.refused.map((r) => r.why), ['Different game', 'A copy of another place file', 'In use']);
-  assert.equal(D.choiceSub(grouped.choices[2]), '', 'the heading says it is a test copy');
+  assert.deepEqual(grouped.choices.map((c) => c.title), ['Windows PC · Hollow Game', "Kim's PC · Hollow Game"]);
+  assert.deepEqual(grouped.refused.map((r) => r.why), ['In use']);
+  const held = D.syncChoices({ holder: { target_studio_id: 'agent:hc' }, windows: [{ target_studio_id: 'agent:hc', machine: 'agent', name: 'Hollow copy', kind: 'testCopy', allowed: true, holds: true }] }, { machines: map.machines, studios: [] }, labelOf);
+  assert.deepEqual(held.choices.map((c) => [c.id, c.holds]), [['agent:hc', true]], 'a copy holding the sync stays, to disconnect');
+  assert.doesNotMatch(fs.readFileSync(new URL('../dashboard/views/projectPanel.js', import.meta.url), 'utf-8'), /'Test copies'/, 'no Test copies heading in the picker');
 });
 
 test('two copies of the same game (open or still opening with empty target) each get a distinct row id so clicking one selects only that copy', () => {

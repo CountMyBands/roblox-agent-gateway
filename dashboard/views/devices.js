@@ -924,11 +924,12 @@ function isCompatibleSyncWindow(w) {
 /**
  * The "Synced window" picker's rows (Devices' project panel and Projects):
  * only the window it currently syncs into and compatible windows (same game's
- * place or unpublished copies), never windows of a different game; each named
- * for a person. Incompatible/disallowed windows go to `refused` and are not
+ * place, by the project's place ids, or an unpublished local file), never windows of a different game and never a
+ * test copy (its code comes from sync_test_copy; the user 2026-12-15: "also why am i able to sync test copies"), unless
+ * one holds the sync now, so it can be disconnected; each named for a person. Incompatible/disallowed windows go to `refused` and are not
  * listed in the panel.
  * @param {*} picker GET /api/rojo/projects/:id/windows @param {*} map /api/devices-map @param {(machine: string) => string} labelOf
- * @returns {{choices: {id: string, title: string, holds: boolean, placeMatches: boolean, unpublished: boolean, kind: string, working: boolean}[], refused: {id: string, title: string, why: string}[]}}
+ * @returns {{choices: {id: string, title: string, holds: boolean, placeMatches: boolean, unpublished: boolean, working: boolean}[], refused: {id: string, title: string, why: string}[]}}
  */
 /** The gateway's plugin is installed there but stopped in this window: only a restart brings it back. @param {*} s a map studio */
 export const pluginStopped = (s) => s?.health?.reason === 'pluginNotLoaded' || s?.pluginProblem?.reason === 'pluginNotLoaded';
@@ -946,24 +947,21 @@ export function syncChoices(picker, map, labelOf) {
     if (restarting.has(w.target_studio_id)) continue;
     const s = studioOf(w.target_studio_id);
     const copy = w.kind === 'testCopy' || s?.owner === 'testCopy' || s?.kind === 'testCopy' || s?.kind === 'reference';
-    // Under the Test copies heading a copy's name drops its own "test copy".
-    const name = studioName(w, s, map);
-    const title = `${labelOf(w.machine)} · ${copy ? name.replace(/\s*\(?test copy\)?$/i, '') || name : name}`;
-    const reference = s?.kind === 'reference';
-    // The game a copy or window is of (a copy's own place id is 0; the map knows its place): another game's is never offered.
+    if (copy && !w.holds) continue;
+    const title = `${labelOf(w.machine)} · ${studioName(w, s, map)}`;
+    // The game a window is of, by its place id (the map's project key for a window is its place id): another game's is
+    // never offered.
     const game = s?.project ?? (s?.place?.id != null ? String(s.place.id) : null) ?? (w.placeId != null ? String(w.placeId) : null);
     const working = s ? windowStatus(s, { now: Date.now() })?.tone === 'use' : false;
     if (!w.holds && !w.allowed) { refused.push({ id: w.target_studio_id, title, why: w.why || 'The gateway may not sync this window' }); continue; }
     if (!w.holds && !isCompatibleSyncWindow(w)) { refused.push({ id: w.target_studio_id, title, why: w.why || 'Different game' }); continue; }
-    // The user 2026-12-06: no copies of another game's place (the back end calls a copy with no place id compatible), no
-    // reference copies (another place file), and nothing in use.
+    // The user 2026-12-06: nothing of another game, and nothing in use.
     if (!w.holds && !w.placeMatches && game && serves.length && !serves.includes(game)) { refused.push({ id: w.target_studio_id, title, why: 'Different game' }); continue; }
-    if (!w.holds && reference && !w.placeMatches) { refused.push({ id: w.target_studio_id, title, why: 'A copy of another place file' }); continue; }
     if (!w.holds && working) { refused.push({ id: w.target_studio_id, title, why: 'In use' }); continue; }
     // Who opened a window is the back end's business (it keeps agents off the user's own windows); the picker never says it.
-    choices.push({ id: w.target_studio_id, title, holds: Boolean(w.holds), placeMatches: Boolean(w.placeMatches), unpublished: Boolean(w.unpublished), pickOnly: Boolean(w.pickOnly), kind: copy ? 'Test copy' : '', group: copy ? 'copy' : 'window', working, stopped: pluginStopped(s) });
+    choices.push({ id: w.target_studio_id, title, holds: Boolean(w.holds), placeMatches: Boolean(w.placeMatches), unpublished: Boolean(w.unpublished), pickOnly: Boolean(w.pickOnly), working, stopped: pluginStopped(s) });
   }
-  choices.sort((a, b) => Number(a.group === 'copy') - Number(b.group === 'copy') || Number(b.holds) - Number(a.holds) || Number(b.placeMatches) - Number(a.placeMatches));
+  choices.sort((a, b) => Number(b.holds) - Number(a.holds) || Number(b.placeMatches) - Number(a.placeMatches));
   return { choices, refused };
 }
 
@@ -980,17 +978,16 @@ export function holderDownLine(holder, labelOf) {
 }
 
 /**
- * A picker row's one quiet line: only what changes the pick (a test copy, an
- * unpublished copy, one in use). Nothing for the window it syncs now: its
+ * A picker row's one quiet line: only what changes the pick (an unpublished
+ * copy, one in use). Nothing for the window it syncs now: its
  * radio and Disconnect say so.
- * @param {{holds: boolean, kind: string, unpublished: boolean, working: boolean, pickOnly?: boolean, stopped?: boolean}} ch
+ * @param {{holds: boolean, unpublished: boolean, working: boolean, pickOnly?: boolean, stopped?: boolean}} ch
  */
 export function choiceSub(ch) {
   if (ch.holds) return '';
   // Its plugin stopped: say so before anyone presses (Move here could not sync it); the row's button is Restart.
   if (ch.stopped) return 'plugin stopped';
   // No "you pick" (the user 2026-12-06: "why does it still say you pick under Second PC?"): a pick-only window is just a row.
-  // No "Test copy" either: the picker groups copies under their own heading (the user 2026-12-06).
   return [ch.unpublished ? 'unpublished' : '', ch.working ? 'in use' : ''].filter(Boolean).join(' · ');
 }
 

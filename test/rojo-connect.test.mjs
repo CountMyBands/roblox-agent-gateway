@@ -118,6 +118,14 @@ test('the picker lists candidate windows, moves the sync anywhere (the user may)
   assert.equal(moved.holder.userStudio, true);
   assert.deepEqual(moved.previous, { target_studio_id: 'win:copy', disconnected: true });
 
+  // The user 2026-12-15 ("also why am i able to sync test copies"): once no copy holds it, the picker lists no test copy,
+  // and a move into one is refused in one plain sentence (ROJO_PICK_TEST_COPY_TEXT); agents keep sync_test_copy.
+  assert.equal(w.feature.api.windows(w.id).windows.some((x) => x.target_studio_id === 'win:copy'), false);
+  const intoCopy = await w.feature.api.pick(w.id, { action: 'move', target_studio_id: 'win:copy' });
+  assert.deepEqual({ ok: intoCopy.ok, refused: intoCopy.refused, reason: intoCopy.reason, error: intoCopy.error },
+    { ok: false, refused: true, reason: 'rojo.ROJO_PICK_TEST_COPY_TEXT', error: "Test copies get their code from sync_test_copy, so Hollow Game can't sync live into one" });
+  assert.equal(w.feature.leases.holderOf(w.id).studioId, 'win:alex');
+
   // A move into another game's window is refused with a plain reason, and nothing runs there.
   const otherGame = await w.feature.api.pick(w.id, { action: 'move', target_studio_id: 'win:other' });
   assert.deepEqual({ ok: otherGame.ok, refused: otherGame.refused, differentGame: otherGame.differentGame, reason: otherGame.reason, error: otherGame.error },
