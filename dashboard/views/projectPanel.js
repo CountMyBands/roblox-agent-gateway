@@ -4,13 +4,13 @@
 // the name and "Windows PC · Syncing"; the sync box (the window with Rojo's R and Window ›, or why not, and the grey
 // "branch · synced N min ago" line); Start/Restart/Stop, Open folder, Log and Remove; Synced window (the windows it may
 // sync into, Move here / Disconnect / None); Places (one Open each, which lists the machines to open it on: placeMachines);
-// Recent log (Full log ›); Technical.
+// Recent log (Full log ›). No Technical fold (the user 2026-12-15: "remove technical stuff"): rojo_projects has it.
 // The host page gives it the devices map (and the project list when it has one), shows view() where its panel goes,
 // and puts sig() in its own redraw signature. Follow docs/DESIGN.md.
 //
 // lib (or a promise of it): projects.js's projectsModel, lifecycle, infoLine, logLine, syncedFor, placeTitle, stateWord,
 // rowError and devices.js's syncChoices, choiceSub, syncAsk, syncRefusal.
-import { h, icon, rojoMark, describeError, showToast, notifyShell, machineName, machineIconName, panelHead, syncedWindowMeta, STATE_ICONS, syncDownLoud, syncDownStatus, problemOf, techFold } from '../ui.js';
+import { h, icon, rojoMark, describeError, showToast, notifyShell, machineName, machineIconName, panelHead, syncedWindowMeta, STATE_ICONS, syncDownLoud, syncDownStatus, problemOf } from '../ui.js';
 import { get, post, del } from '../api.js';
 // No page module is imported here: a page whose own file failed loads again by a new URL on Retry, and a static import
 // of it by its plain URL would keep the broken copy (test/dashboard-resilience.test.mjs). The host hands its helpers in.
@@ -98,7 +98,7 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
   /** @type {*} */ let map = null;
   /** @type {string|null} */ let busy = null;
   /** @type {null|{kind: 'stop'|'remove'}|{kind: 'move'|'unsync', body: *, target: *, from: *, why: string}} */ let ask = null;
-  /** @type {null|{where: 'server'|'sync', text: string, technical: string|null, action?: *}} */ let said = null;
+  /** @type {null|{where: 'server'|'sync', text: string, action?: *}} */ let said = null;
   /** @type {*} */ let picker = null;
   let pickerAt = 0;
   let pickerLoading = false;
@@ -120,7 +120,7 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
       const out = await get(`/rojo/projects/${encodeURIComponent(pid)}/windows`);
       if (id === pid) picker = out;
     } catch (e) {
-      if (id === pid && !said) { const err = describeError(e, 'Could not load windows.'); said = { where: 'sync', text: err.text, technical: err.technical }; }
+      if (id === pid && !said) { const err = describeError(e, 'Could not load windows.'); said = { where: 'sync', text: err.text }; }
     }
     pickerLoading = false;
     if (id === pid) onChange();
@@ -176,7 +176,7 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
       const err = lib.syncRefusal(e, nameOfMachine);
       const target = body.target_studio_id ?? null;
       said = {
-        where: 'sync', text: err.text, technical: err.technical ?? null,
+        where: 'sync', text: err.text,
         action: err.action === 'restart' && target ? { kind: 'restart-window', studioId: target }
           : err.action === 'install' && target ? { kind: 'install-plugin', studioId: target, machine: String(target).slice(0, Math.max(0, String(target).indexOf(':'))) }
             : null,
@@ -191,10 +191,10 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
     busy = 'install'; onChange();
     try {
       await post('/rojo/plugin/install', action.machine ? { machine: action.machine } : {});
-      said = { where: 'sync', text: 'Installed · restart the window to load it', technical: null, action: { kind: 'restart-window', studioId: action.studioId } };
+      said = { where: 'sync', text: 'Installed · restart the window to load it', action: { kind: 'restart-window', studioId: action.studioId } };
     } catch (e) {
       const err = describeError(e, 'Could not install the plugin.');
-      said = { where: 'sync', text: err.text, technical: err.technical };
+      said = { where: 'sync', text: err.text };
     }
     busy = null; onChange();
   }
@@ -209,7 +209,7 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
       notifyShell();
     } catch (e) {
       const err = describeError(e, 'Could not restart Studio.');
-      said = { where: 'sync', text: err.text, technical: err.technical };
+      said = { where: 'sync', text: err.text };
     }
     busy = null;
     await after();
@@ -341,8 +341,7 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
           ? h('button', { class: 'btn small', disabled: Boolean(busy), onclick: () => void restartWindow(syncSaid.action.studioId) }, busy === 'restart-win' ? 'Restarting…' : 'Restart')
           : syncSaid.action?.kind === 'install-plugin' && hub
             ? h('button', { class: 'btn small', disabled: Boolean(busy), onclick: () => void installPlugin(syncSaid.action) }, busy === 'install' ? 'Installing…' : 'Install')
-            : null,
-        syncSaid.technical ? techFold(h('p', { class: 'mono dv-said-tech' }, syncSaid.technical)) : null) : null);
+            : null) : null);
   }
 
   /** The inspector for the open project, or null when none is open. @param {number} [now] */
@@ -364,7 +363,7 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
 
     // No card at the top (the user 2026-12-07: "remove th embed thing at the top"): Synced window and Places below already
     // say which window it syncs into. Only a problem shows here, as one banner, the same as Devices (the user 2026-12-07): red when it doesn't work, amber when the user acts,
-    // grey while it fixes itself, with the problem's own icon (ui.js PROBLEMS); raw text goes under Technical.
+    // grey while it fixes itself, with the problem's own icon (ui.js PROBLEMS); its raw text is rojo_projects'.
     const banner = (/** @type {string} */ key, /** @type {string} */ line, /** @type {*} */ button = null) => h('div', { class: `dv-banner lv-${problemOf(key).level} pj-banner` },
       icon(problemOf(key).icon, 'dv-bic'), h('div', { class: 'dv-banner-t' }, h('b', null, line)), button);
     const reconnectBtn = sd && !sd.retrying && !sd.gone && hub ? h('button', {
@@ -419,8 +418,7 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
           onclick: () => { ask = { kind: 'remove' }; onChange(); },
         }, 'Remove') : null),
       serverAsk,
-      serverSaid ? h('div', { class: 'pj-err' }, serverSaid.text,
-        serverSaid.technical ? techFold(h('p', { class: 'mono' }, serverSaid.technical)) : null) : null);
+      serverSaid ? h('div', { class: 'pj-err' }, serverSaid.text) : null);
 
     const places = lc.sync && p.places.length ? h('section', { class: 'pj-sec' },
       h('h3', { class: 'pj-sec-t' }, 'Places'),
@@ -466,11 +464,6 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
         ? logLines.map((l) => h('div', { class: `pj-logl${l.bad ? ' bad' : ''}` }, h('span', { class: 'pj-logt' }, l.time), h('span', null, l.text)))
         : h('div', { class: 'pj-logl pj-none' }, logs.has(p.id) ? 'Nothing logged yet' : 'Loading…')));
 
-    const tech = [
-      // The banner's why, in full (the banner itself stays one short line).
-      ['Why', p.state === 'error' ? p.detail : p.state === 'missing' ? p.folder || 'Its project file is gone from disk' : sd && (syncDownLoud(sd) || sd.retrying) ? syncDownStatus(sd, sd.label || sd.studioId || 'its window').tip : null],
-      ['Folder', p.folderPath], ['Project file', p.projectPath], ['Port', p.port], ['Process', p.pid], ['Rojo', p.version], ['Id', p.id],
-    ].filter(([, v]) => v != null && v !== '');
 
     return h('div', { class: 'pj-ins', 'data-project': p.id, role: 'complementary', 'aria-label': `${p.name} details` },
       // The same head as every panel (the user 2026-12-08): each fact on its own line with its icon. Its state line shows
@@ -491,8 +484,7 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
       actions,
       lc.sync ? windowsSection(p) : null,
       places,
-      recent,
-      tech.length ? techFold(h('dl', null, tech.map(([k, v]) => [h('dt', null, k), h('dd', { class: 'mono' }, String(v))])), { class: 'pj-tech' }) : null);
+      recent);
   }
 
   return {

@@ -181,7 +181,7 @@ export function createUserActions({ activity, studios, launcher, closer, restart
     }
     const out = await publisher.publish({ placeId: target.placeId, universeId });
     if (!out.ok && out.busy) {
-      // Roblox was busy (STUDIO_PUBLISH_BUSY_STATUSES): calm, not a failure the user must act on; Roblox's words under Technical.
+      // Roblox was busy (STUDIO_PUBLISH_BUSY_STATUSES): calm, not a failure the user must act on; Roblox's words in Activity.
       const message = say(STUDIO_USER_ACTION_TEXTS.publishBusy, id);
       activity.event({ type: 'studio-action', by: 'you', machine: id.slice(0, id.indexOf(':')), studio: id, message, detail: { technical: out.error } });
       return { ok: false, error: message, busy: true, technical: out.error };

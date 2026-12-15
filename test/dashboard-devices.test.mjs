@@ -112,7 +112,7 @@ test('status words: In use beats everything calm; copies count down; every other
   for (const s of [D.windowStatus({ inUse: true }, { now: NOW }), closing, broken]) assert.ok(s.tip, 'every status word has a tooltip');
 });
 
-test('machine levels (Alex 2026-12-07: "many of them overlap"; "for signed out thats a critical error so it should be red"): Fine, Fixing itself, Needs you, Critical or Offline; one top problem per machine with a short line and one button, the rest under Technical; when fine no counts', () => {
+test('machine levels (Alex 2026-12-07: "many of them overlap"; "for signed out thats a critical error so it should be red"): Fine, Fixing itself, Needs you, Critical or Offline; one top problem per machine with a short line and one button, the rest once it clears (list_devices has them all); when fine no counts', () => {
   const base = { enabled: true, state: 'connected', signIn: 'signed_in', roles: [] };
   const c0 = { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW };
   const levelOf = (/** @type {*} */ m) => D.machineState(m, c0).level;
@@ -123,7 +123,7 @@ test('machine levels (Alex 2026-12-07: "many of them overlap"; "for signed out t
   assert.equal(down.level, 'offline');
   assert.equal(down.error.word, 'Not connected · 4 min');
   const timedOut = D.machineState({ ...base, state: 'down', downReason: 'Timed out', downSince: new Date(Date.now() - 4 * 60000).toISOString() }, c0);
-  assert.deepEqual(timedOut.problems.map((p) => [p.level, p.line, p.tech]), [['offline', 'Offline', ['Timed out · retrying']]], 'one problem while down; its short reason under Technical (MACHINES_LINK_DOWN_WORDS)');
+  assert.deepEqual(timedOut.problems.map((p) => [p.level, p.line, 'tech' in p]), [['offline', 'Offline', false]], 'one problem while down; its short reason is list_devices\' (MACHINES_LINK_DOWN_WORDS)');
   // SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO: a sign-out read from a Studio that has closed is a panel fact, never a level.
   const quiet = D.machineState({ ...base, signIn: 'notSignedIn' }, c0);
   assert.deepEqual([quiet.level, quiet.error, quiet.problems.length], ['fine', null, 0]);
@@ -133,7 +133,7 @@ test('machine levels (Alex 2026-12-07: "many of them overlap"; "for signed out t
   const asleep = D.machineState({ ...base, displayAsleep: { card: 'Display asleep', word: 'Display asleep', rest: 'Test copies go to other machines until it wakes.', since: null } }, c0);
   assert.deepEqual([asleep.level, asleep.problems.length, asleep.sub], ['fine', 0, ''], 'a sleeping display is never shown (Alex 2026-12-07: "remove the display sleep warning")');
   assert.equal(levelOf({ ...base, state: 'connecting' }), 'fixing', 'a first connect fixes itself');
-  // Two problems: the panel's banner shows the first, the other goes under Technical.
+  // Two problems: the panel's banner shows the first; the other shows once it clears.
   const two = D.machineState({ ...base, signIn: 'signed_out', problems: [{ key: 'signedOut', since: null, text: 'Studio there is signed out.', cause: null, fix: 'recheckSignIn' }], linkRefresh: { card: 'Restarts after runs', since: null, waitingFor: [] } }, c0);
   assert.deepEqual(two.problems.map((p) => p.level), ['critical', 'fixing']);
   // Worst first: an old plugin (amber) after Studio MCP off (red), whatever order the gateway sends them in.
@@ -333,7 +333,7 @@ test('one run over two copies on two machines (the user 2026-12-08: "why is this
   assert.match(src, /h\('h3', null, 'Same run'\)/, "and lists the run's other copies");
 });
 
-test("GET /api/studio-process: a window's PID and how long it has run, from its machine's Studio processes", async (t) => {
+test("the dashboard has no /api/studio-process: a window's PID is list_roblox_studios' (studios-identification) and close_studio's own (the user 2026-12-15: \"remove technical stuff\")", async (t) => {
   const clock = new FakeClock(NOW);
   const host = new FakePlaceHost({ machine: 'win', clock });
   host.addProcess({ pid: 18244, placeId: HARBOR.id, title: 'Hollow Game - Roblox Studio' }, 8000);
@@ -341,8 +341,7 @@ test("GET /api/studio-process: a window's PID and how long it has run, from its 
   const m = await startGateway([mockMachine('win', { MOCK_STUDIOS: '[{"id":"harbor","name":"Hollow Game"}]', MOCK_PLACES: JSON.stringify({ harbor: place }) })], { deps: { placeHost: () => host } });
   t.after(() => m.close());
   await m.call('list_roblox_studios', {});
-  assert.deepEqual((await m.api('GET', '/studio-process?id=win:harbor')).body, { pid: 18244, age: 8000, placeId: 4417301, file: null }, 'matched by its window title');
-  assert.deepEqual((await m.api('GET', '/studio-process?id=win:nope')).body, { problem: 'that Studio is not open' });
+  assert.notEqual((await m.api('GET', '/studio-process?id=win:harbor')).status, 200, 'the route is gone');
 });
 
 // ------------------------------------------------------------ the API fields, from a real gateway
@@ -503,8 +502,8 @@ test('Close (POST /api/studios/close): a playtest says so plainly; a failure sho
   assert.equal(D.closeErrorText(err(400, { error: 'bad target' })), 'bad target');
   assert.equal(D.closeErrorText({}), 'It could not be closed');
   // The confirm names the exact window from the 409's window (rebuild worker, cef8ac0).
-  assert.equal(D.closeAskText('Jungle Base', { target_studio_id: 'agent:6553', name: 'Jungle Base', machine: 'agent', machineLabel: "Alex's MacBook", place: { id: 100000000000002, name: 'Jungle Base' }, pid: 6553, age: 60, openedAt: null }), "Close 'Jungle Base' on Alex's MacBook (pid 6553)?");
-  assert.equal(D.closeAskText('Hollow Game', { name: null, machineLabel: 'Windows PC' }), "Close 'Hollow Game' on Windows PC?", 'no pid when the process was not found');
+  assert.equal(D.closeAskText('Jungle Base', { target_studio_id: 'agent:6553', name: 'Jungle Base', machine: 'agent', machineLabel: "Alex's MacBook", place: { id: 100000000000002, name: 'Jungle Base' }, pid: 6553, age: 60, openedAt: null }), "Close 'Jungle Base' on Alex's MacBook?", 'never its pid (the user 2026-12-15: "remove technical stuff")');
+  assert.equal(D.closeAskText('Hollow Game', { name: null, machineLabel: 'Windows PC' }), "Close 'Hollow Game' on Windows PC?");
   assert.equal(D.closeAskText('Hollow Game', null), "Close 'Hollow Game'?");
 });
 
@@ -883,7 +882,7 @@ test('device health (Alex: "status for not having the right plugin / mcp disconn
   const issues = D.machineIssues(mcp);
   assert.deepEqual(issues.map((i) => i.key), ['mcpOff', 'copiesNotConnecting'], 'in the gateway\'s order');
   assert.equal(issues[0].line, 'Agents can’t use Studio there until it’s on.', 'one short line beside Turn on MCP (Alex 2026-12-07)');
-  assert.deepEqual(issues[0].tech, ["Studio's MCP server is off for @altaccount.", 'keeps turning off'], 'the gateway\'s sentence and the cause go under Technical');
+  assert.ok(!('tech' in issues[0]), 'the gateway\'s sentence and the cause are list_devices\', never shown (the user 2026-12-15)');
   assert.deepEqual([issues[0].fix, issues[1].fix], ['turnOnMcp', 'activity'], 'each with its own fix');
   // A down machine shows none of what it said before the link dropped (Alex 2026-12-07, edu).
   assert.deepEqual(D.machineIssues({ ...mcp, state: 'down' }), []);
@@ -951,10 +950,10 @@ test('no redundant words: machine names exactly as typed (2026-12-07); the picke
   const err = describeError({ body: { error: "The gateway's Rojo plugin is not running in this Studio. Install it from the gateway's Projects page (Install Studio plugin), then restart this Studio." } });
   assert.equal(err.text, 'Plugin not installed');
   assert.equal(err.action, 'install');
-  assert.match(String(err.technical), /Install Studio plugin/, 'the gateway\'s sentence goes under Technical');
+  assert.match(String(err.technical), /Install Studio plugin/, 'describeError keeps the gateway\'s sentence aside (never shown)');
 });
 
-test('a window action that fails: the gateway\'s plain line (userError or error) shows, its technical detail goes under Technical (c9efe92)', async () => {
+test('a window action that fails: the gateway\'s plain line (userError or error) shows; its technical detail is kept aside, never shown (c9efe92; the user 2026-12-15)', async () => {
   const { describeError } = await import('../dashboard/ui.js');
   const close = { body: { ok: false, reason: 'no_process', error: "Could not find the Studio process for 'igloo:abc' on 'igloo'; ask the user to close it.", userError: "Could not close its too soon for that: the gateway can't tell which Studio on that machine is this window", technical: 'pids 4120 (Hollow Game), 5532 (its too soon for that)' } };
   assert.deepEqual([D.closeErrorText(close), describeError(close).technical], ["Could not close its too soon for that: the gateway can't tell which Studio on that machine is this window", 'pids 4120 (Hollow Game), 5532 (its too soon for that)']);
@@ -1000,13 +999,13 @@ test('a copy from a place file with no place id ("Pyramid reference captures" la
   assert.ok(!mac.groups.find((g) => g.name === 'Test copies').rows.some((r) => r.id === 'agent:ref'));
 });
 
-test('a refused Move here reads as one short line naming machines as Alex knows them; the whole sentence sits under Technical (QA 2026-12-06)', () => {
+test('a refused Move here reads as one short line naming machines as Alex knows them; the whole sentence is never shown (QA 2026-12-06; the user 2026-12-15: "remove technical stuff")', () => {
   const err = (body) => Object.assign(new Error(body.error), { status: 409, body });
   const names = { win: 'Windows PC', agent: "Alex's MacBook" };
   const nameOf = (id) => names[id] ?? null;
   const host = D.syncRefusal(err({ ok: false, refused: true, reason: 'rojo.ROJO_REMOTE_HOST_LINKS', error: "Rojo project 'hollow-game' is hosted on 'agent', and a project hosted there reaches only Studios on 'agent' itself or on the hub 'win' (through a tunnel over its app). Use a Studio on 'agent' or 'win'. (fixed in code: rojo.ROJO_REMOTE_HOST_LINKS)" }), nameOf);
   assert.equal(host.text, "Syncs only into Alex's MacBook or Windows PC");
-  assert.match(host.technical, /hosted on 'agent'/);
+  assert.ok(!('technical' in host), 'no raw sentence kept for a fold');
   const lan = D.syncRefusal(err({ ok: false, refused: true, reason: 'rojo.ROJO_LINKS_LAN_ENCRYPTED', error: "Rojo project 'hollow-game' reaches 'agent' over the LAN only encrypted, through the gateway app on a machine paired by code, and 'agent' has none. Ask the user to pair it (Add a machine), or use a Studio on 'win'. (fixed in code: rojo.ROJO_LINKS_LAN_ENCRYPTED)" }), nameOf);
   assert.equal(lan.text, "Alex's MacBook needs its app paired");
   const other = D.syncRefusal(err({ ok: false, error: "Studios on 'agent' may not sync. Ask the user to change it in Settings." }), nameOf);

@@ -185,6 +185,9 @@ test('a failed screening never declines: a person decides (SCREENING_ON_ERROR)',
   assert.equal(req.state, 'pending');
   assert.equal(req.review.state, 'error');
   assert.match(req.review.error, /model overloaded/);
+  // Its own words are the agent's (Uploads shows only "Not screened: …"; the user 2026-12-15: "remove technical stuff").
+  const status = await u.call('asset_request_status', { request_id: 1 });
+  assert.match(String(status.data.screening_error), /model overloaded/);
 });
 
 test('the lock: an approval is recorded but nothing reaches Roblox; the launch flag cannot be undone', async () => {

@@ -221,12 +221,11 @@ export function logLine(line) {
 }
 
 /**
- * A project row's refusal: one plain line, and the gateway's own words (with its "(fixed in code: ...)" rule) under
- * Technical, as the Devices panels show them. @param {*} e @param {string} [fallback] @returns {{text: string, technical: string|null}}
+ * A project row's refusal: one plain line. The gateway's own words (with its "(fixed in code: ...)" rule) are never
+ * shown (the user 2026-12-15: "remove technical stuff"). @param {*} e @param {string} [fallback] @returns {{text: string}}
  */
 export function rowError(e, fallback = 'That did not work.') {
-  const { text, technical } = describeError(e, fallback);
-  return { text, technical };
+  return { text: describeError(e, fallback).text };
 }
 
 /**

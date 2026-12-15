@@ -28,6 +28,7 @@ import { MACHINES_ID_TAKEN_TEXT } from '../constants/machines.js';
 import { idFromName } from '../machines/machineId.js';
 import { fill } from './text.js';
 import { machineBasics } from './router.js';
+import { assetWarningOf as assetWarningFrom, accountWarningOf as accountWarningFrom } from '../features/devices/facts.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -234,8 +235,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
    * runs as another account than the one it was read under. @param {string} machine @param {string|null} account
    */
   function assetWarningOf(machine, account) {
-    const w = (scripted?.assetWarnings?.() ?? []).find((x) => x.machine === machine && (!x.account || !account || x.account === account));
-    return w ? { game: w.game, text: w.text, account: w.account, at: new Date(w.at).toISOString() } : null;
+    return assetWarningFrom(scripted, machine, account);
   }
 
   /**
@@ -243,8 +243,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
    * account than the copy before it there), while Studio there still runs as that account. @param {string} machine @param {string|null} account
    */
   function accountWarningOf(machine, account) {
-    const w = (scripted?.accountWarnings?.() ?? []).find((x) => x.machine === machine && (!account || x.account === account));
-    return w ? { account: w.account, previous: w.previous, text: w.text, at: new Date(w.at).toISOString() } : null;
+    return accountWarningFrom(scripted, machine, account);
   }
 
   /**
@@ -533,8 +532,6 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     };
   }
   api.get('/devices-map', need('any'), route(() => devicesMap()));
-  // One Studio's OS process for its Devices panel, asked when the panel opens: {pid, age} (seconds it has run) or {problem}.
-  api.get('/studio-process', need('any'), route((req) => studios.studios.processOf(String(req.query.id ?? ''))));
   // Devices' Close (the user, 2026-12-05): any Studio window the gateway sees, through close_studio's own checks. A test
   // copy closes at once. Any other window answers 409 needsConfirm until the dashboard's confirm dialog sends
   // confirm: true, which stands for user_studio and discard_unsaved (the user closing their own window, edits and all).
@@ -573,7 +570,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     const out = await features.launch.userActions.run(String(req.body?.id ?? ''), String(req.body?.action ?? ''));
     // Roblox was busy: the panel says so calmly, with Try again and Roblox's own words (technical) folded.
     if (!out.ok && out.busy) { res.status(CONFLICT); return { error: out.error, busy: true, technical: out.technical ?? null }; }
-    // Any other failure: one plain line, and the gateway's reason (every pid and what it shows, ...) under Technical.
+    // Any other failure: one plain line; the gateway's reason (every pid and what it shows, ...) goes to Activity, never shown.
     if (!out.ok) { res.status(CONFLICT); return { error: out.error ?? 'failed', technical: out.technical ?? null }; }
     return out;
   }));

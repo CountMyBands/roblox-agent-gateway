@@ -158,12 +158,13 @@ test('one panel route: Devices and Projects push when a panel opens and replace 
   }
 });
 
-test('shared helpers: "just now / N ago", the dialog X and the Technical fold each have one copy', () => {
+test('shared helpers: "just now / N ago" and the dialog X each have one copy; no Technical fold anywhere (the user 2026-12-15: "remove technical stuff")', () => {
   assert.equal(U.agoWords('now'), 'just now');
   assert.equal(U.agoWords('5 min'), '5 min ago');
   const views = ['../dashboard/ui.js', ...fs.readdirSync(new URL('../dashboard/views/', import.meta.url)).filter((f) => f.endsWith('.js')).map((f) => `../dashboard/views/${f}`)];
   const all = views.map((f) => read(f)).join('\n');
   assert.equal((all.match(/'just now'/g) ?? []).length, 1, 'only agoWords says it');
   assert.equal((all.match(/class: 'wdlg-x'/g) ?? []).length, 1, 'only closeButton draws the X');
-  assert.equal((all.match(/'Technical ▸'/g) ?? []).length, 1, 'only techFold folds');
+  assert.equal((all.match(/Technical ▸|techFold|tech-fold/g) ?? []).length, 0, 'no Technical fold');
+  assert.match(read('../dashboard/views/activity.js'), /const more = Boolean\(r\.failed \|\| /, 'an Activity row with nothing more to say does not open onto empty space');
 });

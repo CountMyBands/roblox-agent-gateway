@@ -121,13 +121,9 @@
 .pj-logl > span:last-child { overflow: hidden; text-overflow: ellipsis; }
 .pj-logl.bad { color: var(--critical); }
 .pj-logt { color: var(--faint); flex: none; font-variant-numeric: tabular-nums; }
-.pj-tech { margin-top: auto; }
 .pj-loading { margin: 0; font-size: 12.5px; color: var(--muted); }
 /* Devices' 384 px panel holds the same inspector (projectPanel.js, the user 2026-12-07: "the side bar is the same"). */
 .dv-panel .pj-ins { width: auto; flex: 1; min-height: 0; border-left: 0; background: transparent; padding: 18px 18px 16px; }
-.pj-tech dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 12px; }
-.pj-tech dt { color: var(--muted); }
-.pj-tech dd { margin: 0; color: var(--ink-2); overflow-wrap: anywhere; font-size: 11.5px; }
 
 /* Narrower windows: the inspector lies over the list's right edge instead of squeezing it; then the Branch column
    goes, then Syncing to (the row's state still says Syncing). */
@@ -152,5 +148,3 @@
 .rl-line { display: flex; gap: 14px; }
 .rl-t { flex: none; width: 58px; color: var(--faint); }
 .rl-x { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.rl .wdlg-f .tech-fold { margin: 0; padding: 0; border: 0; min-width: 0; }
-.rl .wdlg-f .tech-fold p { margin: 2px 0 0; font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }

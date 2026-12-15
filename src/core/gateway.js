@@ -60,6 +60,7 @@ import { createFeature as createUploads } from '../features/uploads/index.js';
 import { createKeys } from '../features/keys/index.js';
 import { createFeature as createTransfer } from '../features/transfer/index.js';
 import { createDeviceHealth } from '../features/deviceHealth/index.js';
+import { machineFacts } from '../features/devices/facts.js';
 import { createFeature as createImages } from '../features/images/index.js';
 import { createFeature as createRojo } from '../features/rojo/index.js';
 import { createFeature as createScripted } from '../features/scripted/index.js';
@@ -469,7 +470,9 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   } : undefined;
   const images = createImages({ ...ctx, deps: { ...(captureHost ? { captureHost } : {}), ...fd.images } });
   // list_devices and machine_screenshot: the machines' apps over the device link (v2's apps too).
-  const deviceTools = createDeviceTools({ ...ctx, deps: { devices, secrets, hostFor: (m) => L.hostFor(m), openedAs: (id) => L.launcher.openedAs(id), studios: S, ...fd.devices } });
+  // facts: read at call time, so deviceHealth and scripted (made below) are there by then.
+  const facts = (/** @type {string} */ m) => machineFacts({ health: () => deviceHealth, signIn: () => signIn, scripted: () => scripted, devices: () => devices }, m);
+  const deviceTools = createDeviceTools({ ...ctx, deps: { devices, secrets, hostFor: (m) => L.hostFor(m), openedAs: (id) => L.launcher.openedAs(id), studios: S, facts, ...fd.devices } });
 
   // 11. run_playtest: a game's scripted tests in fresh test copies.
   const scripted = createScripted({

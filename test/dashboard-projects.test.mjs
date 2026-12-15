@@ -136,7 +136,7 @@ test('Split inspector layout: a table per machine (Project, Syncing to, Branch, 
   const css = fs.readFileSync(new URL('../dashboard/views/projects.css', import.meta.url), 'utf8');
   for (const col of ['Project', 'Syncing to', 'Branch', 'State']) assert.ok(js.includes(`'${col}')`), col);
   assert.match(panel, /h\('div', \{ class: 'pj-ins', 'data-project': p\.id, role: 'complementary'/, 'the inspector');
-  for (const word of ["'Open folder'", "'Log'", "'Remove'", "'Synced window'", "'Move here'", "'Disconnect'", "'Places'", "'Recent log'", "'Full log ›'", 'techFold(', "'Open')"]) assert.ok(panel.includes(word), word);
+  for (const word of ["'Open folder'", "'Log'", "'Remove'", "'Synced window'", "'Move here'", "'Disconnect'", "'Places'", "'Recent log'", "'Full log ›'", "'Open')"]) assert.ok(panel.includes(word), word);
   // Alex 2026-12-07: "remove th embed thing at the top and make remove a button".
   assert.doesNotMatch(panel, /class: 'pj-sb'|pj-sb-top|'Server stopped'|'No window yet'/, 'no card at the top of the panel; only a problem banner');
   assert.match(panel, /class: 'btn small danger pj-rm'/, 'Remove is a red button in the row');
@@ -230,13 +230,13 @@ test('nothing is picked on #/projects: no inspector, no inline buttons, each row
   assert.deepEqual(b.errors, []);
 });
 
-test("QA 2026-12-06: a project row's refusal is one plain line with the gateway's own words under Technical", () => {
+test("QA 2026-12-06: a project row's refusal is one plain line; the gateway's own words are never shown (the user 2026-12-15: \"remove technical stuff\")", () => {
   const raw = "Could not restart Rojo for 'diamond-dig' on 'win': port 34873 is taken by pid 4412 (rojo.exe). (fixed in code: rojo.ROJO_PORT_IN_USE)";
   const err = Object.assign(new Error(raw), { status: 409, body: { error: raw } });
   const out = P.rowError(err);
   assert.equal(out.text, "Could not restart Rojo for 'diamond-dig' on 'win': port 34873 is taken by pid 4412 (rojo.exe).");
-  assert.match(String(out.technical), /fixed in code: rojo\.ROJO_PORT_IN_USE/);
-  assert.deepEqual(P.rowError(new Error(''), 'Could not open in Studio.'), { text: 'Could not open in Studio.', technical: null });
+  assert.deepEqual(Object.keys(out), ['text']);
+  assert.deepEqual(P.rowError(new Error(''), 'Could not open in Studio.'), { text: 'Could not open in Studio.' });
 });
 
 test('groupProjects: recently synced first: syncing now, then newest lastSyncedAt, then never synced alphabetically; a group sits by its newest place', () => {

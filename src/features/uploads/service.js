@@ -1374,6 +1374,8 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       decided_by: request.decidedBy || (request.state === 'pending' ? null : 'user'),
       account: request.result?.account || request.account || null,
       creator: request.project?.creatorType ? `${request.project.creatorType} ${request.project.creatorId}` : null,
+      // A screening that failed, in its own words (Uploads shows only "Not screened: …"; the user: "remove technical stuff").
+      ...(request.review?.state === 'error' ? { screening_error: String(request.review.error || 'failed') } : {}),
     };
     const items = request.result?.items;
     const early = earlyUploaded(request);

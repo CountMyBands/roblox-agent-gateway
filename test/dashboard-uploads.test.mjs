@@ -191,7 +191,7 @@ test('not screened (the user 2026-12-14: "it didnt scan", while the page read Fl
   const src = fs.readFileSync(new URL('../dashboard/views/uploads.js', import.meta.url), 'utf-8');
   assert.match(src, /: c\.screened \? \[\s*h\('div', \{ class: 'seg up-filter'/, 'the chips only once screened');
   assert.match(src, /h\('span', \{ class: 'up-unscreened', role: 'status' \}, screeningOf\(request\)\.line\)/, 'else the grey line');
-  assert.match(src, /\['Screening', request\.review\?\.state === 'error'/, 'the raw error under Details');
+  assert.doesNotMatch(src, /\['Screening', request\.review/, 'the raw error is asset_request_status\' screening_error, never shown (the user 2026-12-15)');
 });
 
 test('the head\'s facts end in … instead of running into each other (the user 2026-12-14: a long game name ran into the model)', () => {

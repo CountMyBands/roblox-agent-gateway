@@ -784,7 +784,7 @@ export function createFeature(ctx) {
     const asOf = listedTimes.length ? new Date(Math.min(...listedTimes)).toISOString() : null;
     const machineRows = payload.machines.map((m) => ({ ...m, as_of: listedAsOf(m.name) }));
     const studios = payload.studios.map((s) => {
-      const { target_studio_id, name, state, agentPlay: play, place, placeStale, placeProblem, since, lastError, quarantinedUntil, identity, listedSince, testCopy, machine, owner, playSession, playSessions, rojo } = s;
+      const { target_studio_id, name, state, agentPlay: play, place, placeStale, placeProblem, since, lastError, quarantinedUntil, identity, listedSince, testCopy, machine, owner, playSession, playSessions, rojo, pid } = s;
       const compactSession = playSession ? {
         role: playSession.role,
         ...(playSession.parentStudioId ? { parentStudioId: playSession.parentStudioId } : {}),
@@ -794,6 +794,8 @@ export function createFeature(ctx) {
       } : null;
       return {
         target_studio_id, name, state, agentPlay: play,
+        // Its OS process, as identity resolved it (the Devices panel no longer shows it: "remove technical stuff").
+        ...(pid ? { pid } : {}),
         ...(play ? {} : { agentPlayNote: agentPlayNote(rules, machine) }),
         // A test copy is its agent's own, whatever its machine's autoPick.
         ...(testCopy ? { testCopy: true, testCopyNote: AGENT_TEXT_NOTES_TEST_COPY } : autoPick(machine) ? {} : { autoPick: false, autoPickNote: AGENT_TEXT_NOTES_AUTO_PICK_OFF }),

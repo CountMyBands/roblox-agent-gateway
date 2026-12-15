@@ -6,10 +6,9 @@
 // what's open, and (the hub only) "Host a Rojo project here" where it may
 // host (hostRojo.js); click a Rojo project, on whichever machine hosts it, to
 // choose which window it syncs into; click a Studio window or test copy for its
-// basics (PID, uptime, place, state, file).
-// Data: GET /api/devices-map every 3 s (paused while the page is hidden); a
-// window's panel asks GET /api/studio-process once when it opens (PID, age).
-import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, routeName, routeFailLine, ROUTE_WORDS, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK, panelRoute, agoWords, techFold } from '../ui.js';
+// basics (uptime, place, state).
+// Data: GET /api/devices-map every 3 s (paused while the page is hidden).
+import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, routeName, routeFailLine, ROUTE_WORDS, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK, panelRoute, agoWords } from '../ui.js';
 import { get, getShared, peekShared, post, isHub } from '../api.js';
 import { projectPanel } from './projectPanel.js';
 import { RAW_TARGET_ID, PLACE_ID_SUFFIX, AGENT_COPY_NAME, NO_GAME_NAME, gameNameFrom, copyGame, copyTitle, readableStudioName, isReferenceCopy, referenceName, studioName } from '../names.js';
@@ -127,24 +126,6 @@ export function isPairingReason(reason) {
   return reason === 'pairingRejected' || reason === 'pairingMissing';
 }
 
-/** Human-readable pairing-broken copy for the map column and machine side panel. @param {*} m */
-function pairingCopy(m) {
-  if (m?.reason === 'pairingRejected') {
-    const since = m.reasonSince ? ago(m.reasonSince) : null;
-    const when = since ? agoWords(since) : null;
-    return {
-      short: 'Pairing refused',
-      title: when ? `Pairing refused · ${when}` : 'Pairing refused',
-      body: 'The hub refused this machine’s app token. Pair it again with a code to reconnect.',
-    };
-  }
-  return {
-    short: 'Not paired',
-    title: 'Not paired',
-    body: 'The hub no longer holds a token for this machine. Pair it again with a code to reconnect.',
-  };
-}
-
 /**
  * A window's grey note in its panel, or null (HEALTH_STATUS_RELAY_INLINE_IS_NOTE): its copies go the slower inline way,
  * which still works, so no colour, no count and no button; the gateway's sentence says the setting that makes them fast.
@@ -155,13 +136,13 @@ export function windowNoteLine(s) {
   return ['Copies are slower here.', s.note.text].filter(Boolean).join(' ');
 }
 
-/** Studio MCP off: the panel's one line (the Turn on MCP button sits beside it; the gateway's sentence is under Technical). */
+/** Studio MCP off: the panel's one line (the Turn on MCP button sits beside it; the gateway's sentence is list_devices'). */
 export const MCP_OFF_LINE = 'Agents can’t use Studio there until it’s on.';
 /**
  * A machine's side-panel issues, worst first, each one plain line and its fix: the gateway's own list
  * (/devices-map machines[].problems, from deviceHealth, its alerts and sign-in; the 2026-12-08 audit: the dashboard
  * merged health and alerts a third time). fix: 'updateApp' | 'recheckSignIn' | 'turnOnMcp' | 'activity' | null.
- * @param {*} m a machines row @returns {{key: string, title: string, line: string, fix: string|null, since: string|null, tech: string[]}[]}
+ * @param {*} m a machines row @returns {{key: string, title: string, line: string, fix: string|null, since: string|null}[]}
  */
 export function machineIssues(m) {
   // A machine that is down already has its one "Not connected" / "Pair again" block, and what it said before the link
@@ -170,10 +151,9 @@ export function machineIssues(m) {
   return (Array.isArray(m?.problems) ? m.problems : [])
     .filter((/** @type {*} */ p) => p?.key && !(down && p.key !== 'appTooOld'))
     .map((/** @type {*} */ p) => {
-      // Studio MCP off: one short line here (its button beside it); the gateway's sentence under Technical.
+      // Studio MCP off: one short line here (its button beside it); the gateway's sentence and cause are list_devices'.
       const short = p.key === 'mcpOff' ? MCP_OFF_LINE : null;
-      return { key: p.key, title: problemTitle(p.key), line: short || p.text || '', fix: p.fix ?? null, since: p.since ?? null,
-        tech: [short && p.text, p.cause].filter(Boolean) };
+      return { key: p.key, title: problemTitle(p.key), line: short || p.text || '', fix: p.fix ?? null, since: p.since ?? null };
     });
 }
 
@@ -183,7 +163,7 @@ export function machineIssues(m) {
  * (amber: it still works, but the user acts), critical (red: it stops the machine or window working), offline (grey, dimmed).
  * Each problem has its own icon (ui.js PROBLEMS, by key).
  * @typedef {'fine'|'fixing'|'needs'|'critical'|'offline'} Level
- * @typedef {{key: string, level: Level, line: string, button: string|null, since: string|null, tech: string[]}} Problem
+ * @typedef {{key: string, level: Level, line: string, button: string|null, since: string|null}} Problem
  */
 
 /**
@@ -198,17 +178,17 @@ export function machineProblems(m, now = Date.now()) {
   const out = [];
   if (m.state && m.state !== 'connected') {
     const relay = machineIssues(m).find((it) => it.key === 'appTooOld');
-    if (relay) return [{ key: 'appTooOld', level: problemOf('appTooOld').level, line: problemTodo('appTooOld'), button: 'updateApp', since: relay.since, tech: [relay.line].filter(Boolean) }];
-    if (isPairingReason(m.reason)) return [{ key: 'pair', level: problemOf('pair').level, line: problemTodo('pair'), button: 'pair', since: m.reasonSince ?? null, tech: [pairingCopy(m).body] }];
-    if (m.state === 'connecting' && !m.downSince) return [{ key: 'connecting', level: problemOf('connecting').level, line: 'Connecting', button: null, since: null, tech: [] }];
+    if (relay) return [{ key: 'appTooOld', level: problemOf('appTooOld').level, line: problemTodo('appTooOld'), button: 'updateApp', since: relay.since }];
+    if (isPairingReason(m.reason)) return [{ key: 'pair', level: problemOf('pair').level, line: problemTodo('pair'), button: 'pair', since: m.reasonSince ?? null }];
+    if (m.state === 'connecting' && !m.downSince) return [{ key: 'connecting', level: problemOf('connecting').level, line: 'Connecting', button: null, since: null }];
     void now;
-    return [{ key: 'offline', level: problemOf('offline').level, line: 'Offline', button: null, since: m.downSince ?? null, tech: [m.downReason ? `${m.downReason} · retrying` : 'Retrying'] }];
+    return [{ key: 'offline', level: problemOf('offline').level, line: 'Offline', button: null, since: m.downSince ?? null }];
   }
   for (const it of machineIssues(m)) {
-    out.push({ key: it.key, level: problemOf(it.key).level, line: problemTodo(it.key) ?? it.title, button: it.fix, since: it.since, tech: [it.line, ...it.tech].filter((t) => t && t !== problemTodo(it.key)) });
+    out.push({ key: it.key, level: problemOf(it.key).level, line: problemTodo(it.key) ?? it.title, button: it.fix, since: it.since });
   }
   // machines.staleLinkRestart: Studio updated under its link, which restarts by itself once its runs end.
-  if (m.linkRefresh) out.push({ key: 'linkRefresh', level: problemOf('linkRefresh').level, line: m.linkRefresh.card || 'Restarts after runs', button: null, since: m.linkRefresh.since ?? null, tech: [m.linkRefresh.waitingFor?.length ? `Waiting for: ${m.linkRefresh.waitingFor.join('; ')}` : ''].filter(Boolean) });
+  if (m.linkRefresh) out.push({ key: 'linkRefresh', level: problemOf('linkRefresh').level, line: m.linkRefresh.card || 'Restarts after runs', button: null, since: m.linkRefresh.since ?? null });
   // A sleeping display is never shown (the user 2026-12-07: "remove the display sleep warning"): test copies quietly go
   // to other machines meanwhile (MACHINES_DISPLAY_ASLEEP_SKIPS), and the machine looks normal.
   // Worst first (red, then amber, then grey), so the first one sets the card's level and icon.
@@ -791,13 +771,13 @@ export function actionAsk(act, { agentWorking, copy }) {
 
 /**
  * The Close confirm's question, naming the exact window from the route's 409
- * (body.window: name, machineLabel, pid), e.g. "Close 'Jungle Base' on the user's
- * MacBook (pid 6553)?". Before the route has answered: the panel's name.
+ * (body.window: name, machineLabel), e.g. "Close 'Jungle Base' on the user's
+ * MacBook?". Before the route has answered: the panel's name.
  * @param {string} name the panel's name for it @param {*} w the 409's window, or null @returns {string}
  */
 export function closeAskText(name, w) {
   const clean = typeof w?.name === 'string' ? w.name.replace(PLACE_ID_SUFFIX, '').trim() : '';
-  return `Close '${clean || name}'${w?.machineLabel ? ` on ${machineName(w.machineLabel)}` : ''}${Number.isFinite(w?.pid) ? ` (pid ${w.pid})` : ''}?`;
+  return `Close '${clean || name}'${w?.machineLabel ? ` on ${machineName(w.machineLabel)}` : ''}?`;
 }
 
 /**
@@ -808,12 +788,12 @@ export function closeAskText(name, w) {
  */
 /**
  * What a refused Move here / Disconnect says: one short line naming machines as the user knows them (never 'agent' or
- * 'win'); the gateway's whole sentence for agents goes under Technical (QA 2026-12-06).
+ * 'win'); the gateway's whole sentence is for agents (QA 2026-12-06), never shown (the user 2026-12-15: "remove technical stuff").
  * @param {*} e the ApiError @param {(id: string) => string|null} nameOf a machine id's name, or null when it is not one
- * @returns {{text: string, technical: string|null, reason: string|null, action: string|null}}
+ * @returns {{text: string, reason: string|null, action: string|null}}
  */
 export function syncRefusal(e, nameOf) {
-  const err = describeError(e, 'Could not move sync.');
+  const { technical, ...err } = describeError(e, 'Could not move sync.');
   const raw = String(e?.body?.error ?? e?.message ?? '').trim();
   const why = `${e?.body?.reason ?? ''} ${raw}`;
   const name = (/** @type {string} */ id) => nameOf(id) ?? id;
@@ -830,7 +810,7 @@ export function syncRefusal(e, nameOf) {
     text = err.text.split(/(?<=[.;])\s+/)[0].replace(/[.;]$/, '').replace(/'([\w.-]+)'/g, (all, id) => nameOf(id) ?? all);
   }
   if (!text) return err;
-  return { ...err, text, technical: err.technical ?? (raw && raw !== text ? raw : null) };
+  return { ...err, text };
 }
 
 /**
@@ -1298,7 +1278,7 @@ export async function mount(ctx) {
   function selectThing(kind, id, { fromRoute = false, prev = null } = {}) {
     // A second click closes the panel, only when it shows: a click never ends up doing nothing (the user 2026-12-08).
     if (!fromRoute && sel?.kind === kind && sel?.id === id && panelEl.childElementCount) { dismissSel(); return; }
-    sel = { kind, id, picker: null, proc: null, publish: undefined, restart: null, ask: null, busy: null, said: null, prev, techOpen: false };
+    sel = { kind, id, picker: null, publish: undefined, restart: null, ask: null, busy: null, said: null, prev };
     if (!fromRoute) {
       const target = hashFor(sel);
       panelRoute(target, { open: true });
@@ -1312,7 +1292,6 @@ export async function mount(ctx) {
       if (live) panIntoClearArea(live);
     });
     if (kind === 'studio' || kind === 'copy') {
-      if (id && !String(id).startsWith('copy:')) void loadProcess(id);
       if (isHub() && kind === 'studio' && id) void loadPublish(id);
     }
   }
@@ -1353,12 +1332,6 @@ export async function mount(ctx) {
   document.addEventListener('keydown', onKey);
 
   // Data loading
-  async function loadProcess(id) {
-    try {
-      const proc = await get(`/studio-process?id=${encodeURIComponent(id)}`);
-      if ((sel?.kind === 'studio' || sel?.kind === 'copy') && sel.id === id) { sel.proc = { ...proc, at: Date.now() }; lastPanelSig = ''; draw(); }
-    } catch { /* fallback to map pid */ }
-  }
   async function loadPublish(id) {
     try {
       const out = await get(`/studio-action/check?id=${encodeURIComponent(id)}`);
@@ -1387,7 +1360,6 @@ export async function mount(ctx) {
           const promoted = (data.testCopies ?? []).find((c, i) => c.target && copyId({ ...c, target: '' }, c.machine, i) === sel.id);
           if (promoted?.target) {
             sel.id = promoted.target;
-            void loadProcess(sel.id);
           }
         }
         // A restart's closed window stays selectable while the gateway lists the restart (the user 2026-12-08).
@@ -1429,11 +1401,11 @@ export async function mount(ctx) {
           sel.ask = { kind: 'stop', win: e.body.window ?? null };
           break;
         }
-        // Roblox busy (a publish) or other studio action failure: calm plain text, raw details under Technical.
+        // Roblox busy (a publish) or other studio action failure: calm plain text; the raw details are in Activity.
         const err = describeError(e, 'That did not work.');
         sel.said = e?.body?.busy
-          ? { ok: false, calm: true, retry: step, tech: err.technical, text: err.text }
-          : { ok: false, calm: Boolean(err.technical), tech: err.technical, text: step === 'stop' ? closeErrorText(e) : err.text };
+          ? { ok: false, calm: true, retry: step, text: err.text }
+          : { ok: false, calm: Boolean(err.technical), text: step === 'stop' ? closeErrorText(e) : err.text };
         break;
       }
     }
@@ -1590,7 +1562,7 @@ export async function mount(ctx) {
       : sel?.kind === 'studio' || sel?.kind === 'copy'
         ? [(data?.studios ?? []).find((x) => x.id === sel.id)?.place, (data?.rojo ?? []).map((r) => [r.project, r.syncDown?.tries, r.syncDown?.retrying, r.syncing?.target_studio_id])]
         : null;
-    const panelSig = JSON.stringify([mapSig, hasFreshData, sel?.kind, sel?.id, sel?.busy, sel?.ask, sel?.said, sel?.techOpen, sel?.proc?.pid, sel?.publish, sel?.restart, sel?.picker?.holder?.target_studio_id, sel?.picker?.windows?.length, panelExtra, listSig(activityEntries), projPanel.sig()]);
+    const panelSig = JSON.stringify([mapSig, hasFreshData, sel?.kind, sel?.id, sel?.busy, sel?.ask, sel?.said, sel?.publish, sel?.restart, sel?.picker?.holder?.target_studio_id, sel?.picker?.windows?.length, panelExtra, listSig(activityEntries), projPanel.sig()]);
     if (mapSig === lastMapSig && panelSig === lastPanelSig) return;
     const mapChanged = mapSig !== lastMapSig;
     lastMapSig = mapSig;
@@ -1889,24 +1861,16 @@ export async function mount(ctx) {
             : h('span', { class: 'nm' }, r.name),
           h('span', { class: 'r' }, r.kind === 'rojo' && r.holder && !r.syncDown ? h('span', { 'aria-label': 'Syncing' }, rojoMark(12)) : rightMarks(r.studio, r.status))));
         }))) : null);
-      // One banner: its worst problem, one short line and one button; the rest and the gateway's sentences under Technical
-      // (the user 2026-12-07: "why do we have so many i feel many of them overlap").
+      // One banner: its worst problem, one short line and one button (the user 2026-12-07: "why do we have so many i feel
+      // many of them overlap"); the rest show once it clears, and the gateway's sentences are list_devices'.
       const problems = c.state.problems ?? [];
       // A fix's answer is forgotten once its problem clears, so a later return starts fresh with its button.
       for (const k of [...fixSaid.keys()]) if (k.startsWith(`${c.id}:`) && !problems.some((it) => `${c.id}:${it.key}` === k) && !fixSaid.get(k)?.busy) fixSaid.delete(k);
       const top = problems[0] ?? null;
-      const machineTechCauses = [...new Set([
-        ...problems.slice(1).map((it) => `Also: ${it.line}`),
-        ...problems.flatMap((it) => it.tech),
-        ...(m.assetWarning?.text ? [m.assetWarning.text] : []),
-        ...(m.accountWarning?.text ? [m.accountWarning.text] : []),
-        // What the app said when a route failed (route-results), raw, beside the plain line above.
-        // Every failing route, the ones that never worked from there too (they get no line on the card).
-        ...(m.state === 'connected' ? (m.reach?.routes ?? []).filter((r) => r?.state === 'offline').map((r) => `${routeName(r)} route fails${r.worked ? '' : ' (it has never worked from this machine)'}: ${r.reason ?? 'no cause given'} (${r.url ?? r.id})`) : []),
-      ])];
       const acct = m.studioAccount ?? null;
-      // The user 2026-12-06: short facts, one per quiet line under the title, not in a Technical fold; the fold is only for raw error text.
-      // Each with its icon (the user 2026-12-08), the same block as every panel's (ui.js metaRows).
+      // The user 2026-12-06: short facts, one per quiet line under the title. The raw words behind them (Studio's MCP
+      // server and why, each route's failure, other problems) are list_devices' for agents (the user 2026-12-15: "remove
+      // technical stuff"). Each with its icon (the user 2026-12-08), the same block as every panel's (ui.js metaRows).
       const machineMeta = [
         c.hub ? { kind: 'hub', text: 'Hub' } : linkText(m.reach) ? { kind: 'reach', text: linkText(m.reach), label: 'Reached by' } : null,
         // SIGN_IN_ACCOUNT_CHANGED: since when, and the account before (information only).
@@ -1927,9 +1891,6 @@ export async function mount(ctx) {
         return h('button', { class: 'btn small', disabled: Boolean(said?.busy), onclick: () => void runMachineFix(c.id, { key: it.key, fix: it.button }) }, said?.busy ? `${label}…` : label);
       };
       const topSaid = top ? fixSaid.get(`${c.id}:${top.key}`) ?? null : null;
-      // What used to be the facts' hover (no hover tips, the user 2026-12-07): the Studio MCP server and why, under Technical.
-      const acctTech = acct?.mcpServer ? `MCP server: ${acct.mcpServer}${acct.why ? ` · ${acct.why}` : ''}` : (acct?.why || null);
-      const hasMachineTech = machineTechCauses.length > 0 || Boolean(acct?.error) || Boolean(acctTech);
       render(panelEl,
         panelHead({
           pic: c.laptop ? 'laptop' : 'monitor',
@@ -1947,8 +1908,7 @@ export async function mount(ctx) {
             icon(problemOf(top.key, top.level).icon, 'dv-bic'),
             h('div', { class: 'dv-banner-t' },
               h('b', null, topSaid?.text || top.line),
-              top.since && !topSaid?.text ? h('span', { class: 'dv-alert-since' }, ` · ${ago(top.since)}`) : null,
-              problems.length > 1 ? h('span', { class: 'dv-alert-since' }, ` · +${problems.length - 1} more under Technical`) : null),
+              top.since && !topSaid?.text ? h('span', { class: 'dv-alert-since' }, ` · ${ago(top.since)}`) : null),
             problemButton(top)) : null,
           agentInfo ? h('div', { class: 'dv-agent-box' },
             h('div', { class: 'dv-agent-h' },
@@ -1960,11 +1920,7 @@ export async function mount(ctx) {
               h('button', { class: 'tcard-link', onclick: () => ctx.jumpTo(`#/activity?machine=${encodeURIComponent(c.id)}`, { fromLabel: `${c.label} · Devices`, fromHash: hashFor(sel) }) }, 'View in Activity ›'))) : null,
           panelSection('Studio windows', studioRows),
           panelSection('Test copies', copyRows),
-          panelSection('Rojo projects', rojoRows),
-          hasMachineTech ? techFold([
-            acct?.error ? h('p', { class: 'mono dv-said-tech' }, String(acct.error)) : null,
-            acctTech ? h('p', { class: 'mono dv-said-tech' }, acctTech) : null,
-            machineTechCauses.map((cause) => h('p', { class: 'mono dv-said-tech' }, cause))], { open: sel.techOpen || null, ontoggle: (e) => { if (sel) sel.techOpen = e.currentTarget.open; } }) : null));
+          panelSection('Rojo projects', rojoRows)));
       return;
     }
 
@@ -1980,7 +1936,7 @@ export async function mount(ctx) {
     //   2. Save / Publish / Restart / Close buttons
     //   3. Divider line
     //   4. A's "Claude Code" agent card (who is working, last action, View in Activity)
-    //   5. Technical details folded)
+    //   no Technical fold: the user 2026-12-15 "remove technical stuff")
     const modelRow = model.columns.flatMap((col) => col.groups.flatMap((g) => g.rows)).find((r) => r.kind === sel.kind && r.id === sel.id) ?? null;
     const studioId = modelRow?.kind === 'copy' ? (modelRow.target ?? null) : (sel.kind === 'studio' || !String(sel.id).startsWith('copy:') ? sel.id : null);
     const s = studioId ? (data?.studios ?? []).find((x) => x.id === studioId) ?? null : null;
@@ -1998,7 +1954,6 @@ export async function mount(ctx) {
     const gameName = (c ? copyGame(c, data, s) : null) || gameNameFrom(s?.place?.name) || '';
     const startPage = Boolean(s?.noPlaceOpen || s?.owner === 'startPage');
     const sessionNote = modelRow?.sessionNote ?? playSessionNote(c?.playSessions ?? s?.playSessions);
-    const pid = sel.proc?.pid ?? s?.pid ?? c?.pid ?? null;
     const opened = Date.parse(c?.openedAt ?? s?.openedAt ?? '');
     const up = uptimeText(Number.isFinite(opened) ? (Date.now() - opened) / 1000 : null);
     // One run over several copies: which part this is, and the run's other copies as links to their panels.
@@ -2086,8 +2041,6 @@ export async function mount(ctx) {
     const winMeta = [
       backTo ? { kind: 'back', text: 'Back', onclick: () => selectThing(backTo.kind, backTo.id) } : null,
       up ? { kind: 'age', text: up, label: 'Up' } : null,
-      pid ? { kind: 'pid', text: String(pid), label: 'Process' } : null,
-      s?.place?.id ? { kind: 'placeId', text: String(s.place.id), label: 'Place' } : null,
       startPage ? { kind: 'game', text: 'No place open' } : gameName && !displayName.includes(gameName) ? { kind: 'game', text: gameName, label: 'Game' } : null,
       { kind: machineKind(mId), text: machineLabel, label: 'Machine', onclick: () => selectThing('machine', mId, { prev: { kind: sel.kind, id: sel.id } }) },
       stateText ? { ic: stateIc ?? undefined, text: stateText, tone: status.tone === 'crit' ? 'crit' : status.tone === 'warn' ? 'warn' : null } : null,
@@ -2180,9 +2133,7 @@ export async function mount(ctx) {
             studioId ? h('button', {
               class: 'tcard-link',
               onclick: () => ctx.jumpTo(`#/activity?studio=${encodeURIComponent(studioId)}&label=${encodeURIComponent(displayName)}`, { fromLabel: `${displayName} · Devices`, fromHash: hashFor(sel) }),
-            }, 'View in Activity ›') : null)) : null,
-        // Only a failure's raw words fold under Technical (its facts are on the line under the title).
-        sel.said?.tech ? techFold(h('p', { class: 'mono dv-said-tech' }, sel.said.tech), { open: sel.techOpen || null, ontoggle: (e) => { if (sel) sel.techOpen = e.currentTarget.open; } }) : null));
+            }, 'View in Activity ›') : null)) : null));
   }
 
   const onSetupChanged = (/** @type {*} */ e) => {

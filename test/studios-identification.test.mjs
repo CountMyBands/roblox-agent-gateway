@@ -1,7 +1,7 @@
 // Studio window identification, ownership and play-session linking:
 //   - process command-line parsing (StartServer, StartClient, StudioPlayer_N, -editpid, Start Page)
 //   - multi-pass resolution tying every Studio to its PID, owner and parent test copy
-//   - list_roblox_studios, gateway_status, /api/devices-map and /api/studio-process
+//   - list_roblox_studios, gateway_status and /api/devices-map
 //   - Devices model: play-session folding, "+2 players" note, every window Idle whoever opened it
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -187,7 +187,7 @@ test('a copy window read while its file loads is named after its file, never Stu
   assert.equal(res.get('edu:9b552ede').displayName, 'harbor-game-20261212-180613.v3.rbxl');
 });
 
-test('end-to-end: list_roblox_studios, gateway_status, /api/devices-map and /api/studio-process identify every window and keep play-session IDs targetable', async (t) => {
+test('end-to-end: list_roblox_studios, gateway_status and /api/devices-map identify every window and keep play-session IDs targetable', async (t) => {
   const macProcs = parseMacProcesses(MAC_PS);
   const macHost = {
     os: 'mac', remote: true,
@@ -268,10 +268,9 @@ test('end-to-end: list_roblox_studios, gateway_status, /api/devices-map and /api
     ['agent:cli2', 'CarPackOnline 2-client feel (Player 2)', 35208],
   ]);
 
-  // 3. /api/studio-process finds exact PIDs for every window we own (never "Not found").
+  // 3. list_roblox_studios carries the exact PID of every window we own (never "Not found").
   for (const [id, pid] of [['agent:copy1', 35945], ['agent:copy2', 34875], ['agent:srv1', 35153], ['agent:cli1', 35201], ['agent:cli2', 35208], ['agent:start1', 6553], ['agent:place1', 98316]]) {
-    const r = await g.api('GET', `/studio-process?id=${encodeURIComponent(id)}`);
-    assert.equal(r.body.pid, pid, `${id} must resolve to pid ${pid}`);
+    assert.equal(byId[id].pid, pid, `${id} must resolve to pid ${pid}`);
   }
 
   // 4. /api/devices-map + Devices buildModel fold play-session windows into copy2, fix Place1, and show every window Idle.

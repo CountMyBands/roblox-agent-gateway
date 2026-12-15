@@ -51,7 +51,7 @@ better route, the app's route check (every 2 minutes) also tries the routes belo
 in use, only to report them: it never moves down to one that works. Each try goes to the
 hub with its cause, and the machine's card on Devices shows one grey line while a route
 fails and another carries the link, e.g. "Tailscale route fails: timed out" (plain words
-for the app's error; the raw one is under Technical in its panel). Nothing when every
+for the app's error; the raw one is in `list_devices`' routes). Nothing when every
 route works; a machine no route reaches shows only its offline state.
 
 The line is only for a route that has worked from that machine before (the user
@@ -60,8 +60,7 @@ Tailscale). A route has worked once the link came in on it or the app's check fo
 answering; the hub keeps that per machine and route in `<data>/device-routes.json`
 (`DATA_DEVICE_ROUTES_FILE`, written the first time only, read at every start; each route's
 `worked` in `/api/devices-map`). A route that never worked from a machine gets no card
-line: its failure is under Technical in the panel only, marked "it has never worked from
-this machine".
+line: its failure is in `list_devices`' routes only (`worked: false`).
 
 **The app dials its routes in list order** (the user's rule, 2026-12-09: the first route
 that works carries the link). From 3.0.218 to 3.0.219, an app dialled the route that

@@ -191,6 +191,17 @@ test("DEVICES_LIST_STATE_NOTES: list_devices notes a machine whose Studio link i
   assert.deepEqual([by('lap').state, by('lap').studio, by('lap').note], ['not_paired', 'down', down]);
   assert.deepEqual([body.connected, body.appsConnected, body.total], [2, 3, 4], 'connected: machines whose Studio works (win, home)');
   assert.equal(JSON.stringify(body).includes('not_installed'), false);
+  // What the machine panel's Technical fold showed is list_devices', the same as Devices reads it (the user 2026-12-15:
+  // "remove technical stuff. just make sure agents can read it by mcp").
+  const map = (await m.api('GET', '/devices-map')).body;
+  for (const mm of map.machines) {
+    const d = by(mm.id);
+    assert.deepEqual([d.problems, d.studioAccount, d.assetWarning, d.accountWarning], [mm.problems, mm.studioAccount, mm.assetWarning, mm.accountWarning], mm.id);
+    if (mm.reach?.routes) assert.deepEqual(d.routes, mm.reach.routes, `${mm.id} routes`);
+  }
+  assert.ok(Array.isArray(by('home').routes), 'a machine reached through its app lists its routes');
+  assert.equal(by('win').routes, null, 'the hub has none');
+  assert.ok(by('edu').problems.length > 0, "edu's Studio link is down: a problem with the gateway's sentence");
   // machine_screenshot names the app as what is missing.
   const shot = await m.call('machine_screenshot', { machine: 'lap' });
   assert.equal(shot.isError, true);

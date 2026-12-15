@@ -41,6 +41,8 @@ import { DEVICES_LIST_STATE_NOTES, DEVICES_NO_APP_CONNECTED_TEXT, DEVICES_NO_SUC
  * @property {(machine: string) => *} [hostFor]           the launch feature's hostFor: a machine's place host, to find a Studio's process
  * @property {(fullId: string) => *} [openedAs]           the launcher's record of a window it opened (its pid and file)
  * @property {{placeEntry: (fullId: string) => *, snapshot: () => {target_studio_id: string, name: string|null}[]}} [studios]  the studios feature's interface
+ * @property {(machine: string) => ReturnType<typeof import('./facts.js').machineFacts>} [facts]  a machine's problems, Studio
+ *   account, routes and warnings (facts.js), what the dashboard no longer shows (the user: "remove technical stuff")
  */
 
 const PIXELS = 100; // not-a-rule: two decimals for the capture scale
@@ -69,6 +71,13 @@ export function createFeature(ctx) {
   async function paired(machine) {
     if (!deps.secrets) return null;
     try { return Boolean((await deps.secrets.names(`${DEVICES_TOKEN_SECRET_PREFIX}${machine}.`))?.length); } catch { return null; }
+  }
+
+  /** @param {*} b a backend @param {*} app its app link's description */
+  function factsOf(b, app) {
+    const f = /** @type {NonNullable<Deps['facts']>} */ (deps.facts)(b.id);
+    const viaApp = b.machine?.transport?.kind === 'device' || app.connected;
+    return { ...f, routes: viaApp ? f.routes : null };
   }
 
   /** Every machine as a device, as v2's list_devices showed it. */
@@ -104,6 +113,8 @@ export function createFeature(ctx) {
         lastError: !app.connected && !local && b.enabled ? app.lastGone?.reason ?? null : null,
         lastSeen: app.connected ? new Date(now()).toISOString() : app.lastGone?.at ?? null,
         updateAvailable: Boolean(app.connected && version && hubVersion && version !== hubVersion),
+        // What is wrong there and why (facts.js); routes only for a machine reached through its app.
+        ...(deps.facts ? factsOf(b, app) : {}),
       });
     }
     const listening = link.listening;
@@ -198,7 +209,7 @@ export function createFeature(ctx) {
   const tools = [
     {
       name: 'list_devices',
-      description: "List the gateway's machines (the target Studio ID prefixes): studio is the machine's Studio link (what agents use; 'connected' means its Studios work), state is its Roblox Agent Gateway app's link ('connected', 'disconnected', 'not_paired': only machine_screenshot and app info need the app), with a note when they disagree, plus route, tls (whether its app's link is encrypted with TLS), pinned (whether its app holds the hub's certificate pin; without one it uses Tailscale, not the LAN), client and app version, platform, capabilities and last system info. Read-only.",
+      description: "List the gateway's machines (the target Studio ID prefixes): studio is the machine's Studio link (what agents use; 'connected' means its Studios work), state is its Roblox Agent Gateway app's link ('connected', 'disconnected', 'not_paired': only machine_screenshot and app info need the app), with a note when they disagree, plus route, tls (whether its app's link is encrypted with TLS), pinned (whether its app holds the hub's certificate pin; without one it uses Tailscale, not the LAN), client and app version, platform, capabilities and last system info. Each device also says what is wrong there and why: problems (worst first: key, text, cause, since, fix), studioAccount (the Roblox account Studio runs as, mcpServer on/off, why, error), routes (for a machine with an app: each route's state, reason, url, worked) and run_playtest's assetWarning and accountWarning. Read-only.",
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       readOnly: true,
       handler: async () => json(await list()),

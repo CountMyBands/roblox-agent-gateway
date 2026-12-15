@@ -39,6 +39,12 @@ test('rojo_project add validates the file, gives each project its own port, and 
   const list = await w.call('rojo_projects');
   assert.equal(list.isError, false);
   assert.deepEqual({ configured: list.value.configured, running: list.value.running, machines: list.value.machines, rojo: list.value.rojo }, { configured: 2, running: 0, machines: ['win', 'agent'], rojo: 'rojo-fake' });
+  // What the dashboard's Technical fold showed is the agents' (the user 2026-12-15: "remove technical stuff").
+  assert.equal(list.value.syncLogPath, path.join(w.dataDir, 'logs', 'rojo-sync.jsonl'));
+  const hollowRow = list.value.projects.find((p) => p.name === 'Hollow Game');
+  assert.ok(path.isAbsolute(hollowRow.logPath) && hollowRow.logPath.endsWith(`${hollowRow.id}.log`), "its server log on the hub");
+  assert.equal(hollowRow.syncDown, null, 'no dropped sync');
+  for (const key of ['folderPath', 'projectPath', 'port', 'pid', 'detail', 'id']) assert.ok(key in hollowRow, key);
 });
 
 test('projects are found by id, name, folder/name label, path or file stem, and ambiguity is named', async () => {

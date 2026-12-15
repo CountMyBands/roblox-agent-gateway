@@ -329,14 +329,6 @@ export function closeButton(onclick, { disabled = false, label = 'Close' } = {})
   return h('button', { type: 'button', class: 'wdlg-x', 'aria-label': label, onclick, disabled: disabled || null }, icon('close'));
 }
 
-/**
- * The raw details under a plain line, folded ("Technical ▸"), the same everywhere. @param {*} kids
- * @param {Record<string, *>} [attrs] more on the details element (open, ontoggle, style, a class of its own)
- */
-export function techFold(kids, attrs = {}) {
-  return h('details', { ...attrs, class: `tech-fold${attrs.class ? ` ${attrs.class}` : ''}` }, h('summary', null, 'Technical ▸'), kids);
-}
-
 /** What Tab can reach inside a dialog. */
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -514,8 +506,8 @@ export function routeFailWords(reason) {
  * The machine card's grey route line (the user 2026-12-12 "1. A"): a route of its list that has worked from that
  * machine before (worked, DATA_DEVICE_ROUTES_FILE) failing now while another carries the link, e.g. "Tailscale route
  * fails: timed out". null when every route it tried works, when the failing one never worked from there (the user
- * 2026-12-13: a machine in another place reading "LAN route fails" while on Tailscale is noise; its panel's Technical
- * still has it), or when none carries the link (the card's offline state says that).
+ * 2026-12-13: a machine in another place reading "LAN route fails" while on Tailscale is noise; list_devices' routes
+ * still have it), or when none carries the link (the card's offline state says that).
  * @param {{routes?: {kind?: string, id?: string, name?: string, state?: string, reason?: string, worked?: boolean}[]}|null|undefined} reach
  */
 export function routeFailLine(reach) {
@@ -631,7 +623,7 @@ const PLUGIN_MISSING_RE = /plugin is not (?:running|installed) in this Studio|pl
 
 /**
  * Turns a gateway/fetch error into a calm human sentence plus optional
- * technical detail (for a folded Technical section) and action hint.
+ * technical detail (the raw words, never shown: the user 2026-12-15 "remove technical stuff") and action hint.
  * Never returns raw Studio IDs, "RAG request failed", HTTP codes, or JSON.
  * @param {*} e @param {string} [fallback]
  * @returns {{text: string, technical: string|null, reason: string|null, action: 'restart'|'install'|null}}
@@ -642,7 +634,7 @@ export function describeError(e, fallback = 'That did not work.') {
   const rawErr = String(body?.error ?? e?.message ?? (typeof e === 'string' ? e : '')).trim();
   const explicitTech = typeof body?.technical === 'string' && body.technical.trim() ? body.technical.trim() : null;
   // The gateway's own plain line for the user (POST /studios/close's no_process, c9efe92): shown as it is,
-  // its agent-facing error and technical detail under Technical.
+  // its agent-facing error and technical detail kept aside (never shown).
   const userError = typeof body?.userError === 'string' && body.userError.trim() ? body.userError.trim() : null;
   if (userError) return { text: userError, technical: explicitTech ?? (rawErr && rawErr !== userError ? rawErr : null), reason, action: null };
 

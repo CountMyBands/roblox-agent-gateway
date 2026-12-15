@@ -1,8 +1,8 @@
 // @ts-check
 // A project's Rojo log in the app (#/rojo-log/<id>): the Projects drawer's Log button. Two tabs, Server (its rojo
 // serve log, logs/rojo/<id>.log) and Sync (its lines in logs/rojo-sync.jsonl); grey mono lines with the time faint,
-// newest at the bottom, the file paths under Technical. Follow docs/DESIGN.md.
-import { h, render, icon, poll, closeButton, techFold, localClock, localizeTimes } from '../ui.js';
+// newest at the bottom. The file paths are rojo_projects' (logPath, syncLogPath), never shown. Follow docs/DESIGN.md.
+import { h, render, icon, poll, closeButton, localClock, localizeTimes } from '../ui.js';
 import { get } from '../api.js';
 
 const POLL_MS = 3000;
@@ -46,7 +46,6 @@ export async function mount(ctx) {
     lastSig = sig;
     const stick = atBottom();
     const name = data?.project?.name ?? 'Project';
-    const paths = [data?.logPath, data?.syncLogPath].filter(Boolean);
     box = h('div', { class: 'rl-lines mono', role: 'log', 'aria-live': 'off' },
       !data && !error ? h('div', { class: 'empty sm' }, 'Loading…')
         : error ? h('div', { class: 'empty sm' }, error)
@@ -62,7 +61,6 @@ export async function mount(ctx) {
         }, label))),
         h('div', { class: 'wdlg-b rl-b' }, box),
         h('div', { class: 'wdlg-f' },
-          paths.length ? techFold(paths.map((p) => h('p', { class: 'mono' }, p))) : null,
           h('div', { class: 'r' }, h('button', { type: 'button', class: 'btn', onclick: close }, 'Close'))))));
     if (stick && box) box.scrollTop = box.scrollHeight;
   }

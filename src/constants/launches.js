@@ -1042,7 +1042,7 @@ export const STUDIO_PUBLISH_ERROR_CHARS = 200;
 /**
  * Place Publishing answers that mean Roblox was busy, not that something is wrong: 409 (Roblox's "Save failed. Server is busy and unable to process your upload request. Please try again in a couple minutes."), 429 (too many requests) and 503 (unavailable).
  *
- * Why: the user, 2026-12-05, after a 409 on Jungle Base (a Team Create place, seconds after its Studio save): the panel said it in red with "HTTP 409"; a busy Roblox is not a failure they must act on, so it reads calmly ("Roblox was busy, so nothing was published"), with Try again and Roblox's own words under Technical. Never retried automatically: a publish is public.
+ * Why: the user, 2026-12-05, after a 409 on Jungle Base (a Team Create place, seconds after its Studio save): the panel said it in red with "HTTP 409"; a busy Roblox is not a failure they must act on, so it reads calmly ("Roblox was busy, so nothing was published"), with Try again; Roblox's own words are in Activity, never shown. Never retried automatically: a publish is public.
  * v2: none: v2 could not publish
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: POST /api/studio-action (publish), the window panel

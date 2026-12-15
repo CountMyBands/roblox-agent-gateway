@@ -46,7 +46,7 @@ test('the card line: one route failing while another carries the link, in plain 
   assert.equal(U.routeFailLine(null), null);
 });
 
-test('the card line only for a route that has worked from that machine before (the user 2026-12-13: a card said "LAN route fails" while that machine had never used its LAN route); one that never did stays under Technical', () => {
+test('the card line only for a route that has worked from that machine before (the user 2026-12-13: a card said "LAN route fails" while that machine had never used its LAN route); one that never did stays in list_devices routes', () => {
   assert.equal(U.routeFailLine({ routes: [lan('offline', 'Opening handshake has timed out', false), ts('inUse')] }), null, 'never worked from here: nothing on the card');
   assert.equal(U.routeFailLine({ routes: [lan('offline', 'x'), ts('inUse')].map((r) => { const { worked, ...rest } = r; return rest; }) }), null, 'a hub from before worked: nothing');
   assert.equal(U.routeFailLine({ routes: [lan('offline', 'Opening handshake has timed out'), ts('inUse')] }), 'LAN route fails: timed out', 'it worked before and fails now: the line');

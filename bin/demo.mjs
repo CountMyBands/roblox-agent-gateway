@@ -46,7 +46,7 @@
 //   --route-fail  the device port also listens on a LAN address (127.0.0.2, a free port) and every app reaches the hub
 //                 there; the MacBook's Tailscale route is refused (its app can't reach the tailnet name), so Devices shows
 //                 its grey "Tailscale route fails" line only with --route-worked (that route carried its link before;
-//                 without it, the failure is under Technical in its panel only), and Add a machine > Code lists both addresses.
+//                 without it, the failure is in list_devices' routes only), and Add a machine > Code lists both addresses.
 //   --unscreened  the hub also has a branch place with a long name open, and a 14-image request there whose screening
 //                 failed (both engines' accounts out: an unpaid subscription and a usage limit), so Uploads shows its
 //                 grey "Not screened" line and the head's facts end in … instead of running into each other.

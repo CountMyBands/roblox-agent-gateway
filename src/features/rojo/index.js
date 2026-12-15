@@ -873,10 +873,15 @@ export function createFeature(ctx) {
   const tools = [
     {
       name: 'rojo_projects',
-      get description() { return `List the Rojo projects served for Studios on machine ${machineList()}${othersNote()}: id, name, label, path, port, state and any error. Sync one with rojo_connect.`; },
+      get description() { return `List the Rojo projects served for Studios on machine ${machineList()}${othersNote()}: id, name, label, path, port, state and any error, its server's pid and version, logPath (its server's log on the hub), and syncDown (a sync that dropped: its window, since, retrying, tries, needed, waitingPlay; else null); syncLogPath is the Rojo sync log on the hub. Sync one with rojo_connect.`; },
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       readOnly: true,
-      async handler() { return reply({ ...projects.summary(), machines: sync.syncMachines(), projects: projects.list() }); },
+      // logPath, syncDown and syncLogPath: what the dashboard no longer shows (the user 2026-12-15: "remove technical stuff").
+      async handler() {
+        const syncLogPath = dataDir ? path.join(dataDir, 'logs', DATA_LOGS_ROJO_SYNC_FILE) : null;
+        const list = projects.list().map((p) => ({ ...p, logPath: byId(p.id)?.logPath ?? null, syncDown: sync.downOf(p.id) }));
+        return reply({ ...projects.summary(), machines: sync.syncMachines(), syncLogPath, projects: list });
+      },
     },
     {
       name: 'rojo_project',

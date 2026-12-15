@@ -804,7 +804,10 @@ export async function mount(ctx) {
   /** Who the upload is created under, short ("Fake Group"). @param {*} request */
   const creatorOf = (request) => String(fieldOf(request, 'Creator')).replace(/ · from the place$/, '').replace(/\s*\((group|user) \d+\)$/i, '');
 
-  /** The request's facts, behind the header's Details: where it goes, who asked, when. @param {*} request */
+  /**
+   * The request's facts, behind the header's Details: where it goes, who asked, when. A failed screening's own words are
+   * asset_request_status' screening_error, never shown (the user 2026-12-15: "remove technical stuff"). @param {*} request
+   */
   function requestFacts(request) {
     const machine = request.project?.machine ? machineLabels.get(request.project.machine) ?? request.project.machine : '';
     return [
@@ -813,8 +816,6 @@ export async function mount(ctx) {
       ['Account', fieldOf(request, 'Uploads as') || request.account || ''],
       ['Asked by', request.model || ''],
       ['Asked', request.createdAt ? when(request.createdAt) : ''],
-      // A failed screening's own words; the bar says it in a few.
-      ['Screening', request.review?.state === 'error' ? String(request.review.error || 'failed') : ''],
     ].filter(([, v]) => v);
   }
 
