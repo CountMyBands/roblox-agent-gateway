@@ -198,6 +198,11 @@
 .dv-pbody h3 { margin: 4px 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .dv-psec { display: flex; align-items: baseline; justify-content: space-between; }
 .dv-psec h3 { margin: 0; }
+/* A machine's Playtests rows (the user 2026-12-15): its Playtests here switch and Test copies at once, grey words. */
+.dv-pt-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 34px; padding: 0 4px; font-size: 13px; color: var(--ink-2); }
+.dv-pt-n { width: 52px; height: 28px; padding: 0 8px; text-align: center; font-weight: 600; }
+.dv-pt-n:disabled, .dv-pt .switch:disabled { opacity: .6; cursor: default; }
+.dv-pt-err { display: flex; align-items: center; gap: 6px; padding: 0 4px; font-size: 12px; color: var(--critical); }
 .dv-divider { border: 0; border-top: 1px solid var(--hair); margin: 2px 0; }
 
 .dv-alert { display: flex; align-items: flex-start; gap: 8px; padding: 9px 11px; border-radius: var(--radius-sm); border: 1px solid var(--crit-line); background: var(--crit-bg); font-size: 12.5px; color: var(--ink-2); line-height: 1.4; }

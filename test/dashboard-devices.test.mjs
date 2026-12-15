@@ -1348,3 +1348,25 @@ test('a picked row on the map shows picked whatever its look (the user 2026-12-1
     assert.ok(w && w.border.includes('var(--accent)'), `a picked .dv-row.${look.join('.')} has the accent border (got ${w?.border} from .${w?.classes.join('.')})`);
   }
 });
+
+test('a machine panel\'s Playtests section (the user 2026-12-15: "have a playtests thing here so you can enable / disable playtests and change the amounts for each device. should be above studio windows"): the Settings page\'s own two settings, written the same way; agents still may not', async (t) => {
+  const src = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf-8');
+  assert.match(src, /playtestSection\(c, m, hub\),\s*panelSection\('Studio windows'/, 'above Studio windows');
+  assert.match(src, /post\('\/settings', \{ rule, scope: 'machine', target: machineId, value \}\)/, 'the Settings page\'s write, nothing of its own');
+  assert.deepEqual(D.PLAYTEST_RULES, { 'playtests.allowed': 'Playtests here', 'testCopies.maxPerMachine': 'Test copies at once' });
+  const m = await startGateway([mockMachine('win'), mockMachine('agent')], { mode: 'full' });
+  t.after(() => m.close());
+  const machineOf = async (id) => (await m.api('GET', '/devices-map')).body.machines.find((x) => x.id === id);
+  assert.equal((await machineOf('agent')).roles.includes('playtests'), false, 'off by default off the hub');
+  assert.equal((await m.api('POST', '/settings', { rule: 'playtests.allowed', scope: 'machine', target: 'agent', value: true })).status, 200);
+  assert.equal((await m.api('POST', '/settings', { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 4 })).status, 200);
+  const agent = await machineOf('agent');
+  assert.deepEqual([agent.roles.includes('playtests'), agent.testCopiesMax], [true, 4], 'what the section reads back');
+  const changes = (await m.api('GET', '/settings/history')).body.changes;
+  assert.deepEqual(changes.slice(-2).map((c) => [c.rule, c.target]), [['playtests.allowed', 'agent'], ['testCopies.maxPerMachine', 'agent']], 'History has both (newest last), with Undo');
+  const bad = await m.api('POST', '/settings', { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 0 });
+  assert.equal(bad.status, 400, 'the setting\'s own range check; the panel shows its line');
+  const agentTry = await m.call('settings_update', { rule: 'playtests.allowed', machine: 'agent', value: false });
+  assert.match(JSON.stringify(agentTry), /safety rail: only the user changes it/, 'agents still may not');
+  assert.equal((await machineOf('agent')).roles.includes('playtests'), true);
+});

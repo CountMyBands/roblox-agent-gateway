@@ -23,6 +23,8 @@ const PANEL_W = 408; // 384px floating overlay + 24px clearance
 
 /** @param {number} n @param {string} one @param {string} [many] */
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** The machine panel's two Playtests rows, by the settings they write, named as the Settings page names them. */
+export const PLAYTEST_RULES = /** @type {Record<string, string>} */ ({ 'playtests.allowed': 'Playtests here', 'testCopies.maxPerMachine': 'Test copies at once' });
 
 
 /**
@@ -1429,6 +1431,34 @@ export async function mount(ctx) {
 
   /** A machine issue's fix result, by "<machine>:<issue key>": {busy} while it runs, then {text, bad}. */
   const fixSaid = new Map();
+  /** The machine panel's Playtests rows: a save in flight or its refusal, by `${machine}|${rule}`. @type {Map<string, {busy?: boolean, error?: string}>} */
+  const playtestSaid = new Map();
+
+  /**
+   * A machine's Playtests here or Test copies at once from its panel (the user 2026-12-15: "have a playtests thing here
+   * so you can enable / disable playtests and change the amounts for each device"): the same POST /api/settings the
+   * Settings page writes (its checks, its History entry, its Undo), so either place shows the other's change.
+   * @param {string} machineId @param {string} rule @param {*} value
+   */
+  async function savePlaytestSetting(machineId, rule, value) {
+    const k = `${machineId}|${rule}`;
+    if (playtestSaid.get(k)?.busy) return;
+    playtestSaid.set(k, { busy: true }); lastPanelSig = ''; draw();
+    try {
+      await post('/settings', { rule, scope: 'machine', target: machineId, value });
+      playtestSaid.delete(k);
+      notifyShell();
+      const latest = (await get('/settings/history').catch(() => null))?.changes?.at(-1) ?? null; // newest last
+      const title = PLAYTEST_RULES[rule] ?? rule;
+      if (latest && latest.rule === rule && latest.target === machineId) {
+        showToast(`Saved ${title}`, { actionLabel: 'Undo', onAction: () => { void post('/settings/revert', { id: latest.id }).then(() => refresh(), (e) => showToast(humanError(e, 'Could not undo.'))); } });
+      } else showToast(`Saved ${title}`);
+    } catch (e) {
+      playtestSaid.set(k, { error: humanError(e, 'Could not save setting.').replace(/^rule [\w.]+: /, '') });
+    }
+    lastPanelSig = ''; draw();
+    void refresh();
+  }
   /**
    * A machine issue's fix button (1fdff27): turnOnMcp → POST /machines/:id/studio-mcp {on: true};
    * updateApp → POST /machines/:id/app-update (the hub readies its version; the app installs it itself).
@@ -1830,6 +1860,44 @@ export async function mount(ctx) {
     pills.replaceChildren(pillFrag);
   }
 
+  /**
+   * The machine panel's Playtests section, above its Studio windows (the user 2026-12-15): its Playtests here switch
+   * and its Test copies at once, as the Settings page shows them (no greying, no holds: Settings has none). Grey and
+   * quiet; a refusal is one line under the rows. Only the hub's own dashboard can change them, as in Settings.
+   * @param {*} c a model column @param {*} m its map machine @param {boolean} hub
+   */
+  function playtestSection(c, m, hub) {
+    const on = (m.roles ?? []).includes('playtests');
+    const max = typeof m.testCopiesMax === 'number' ? m.testCopiesMax : null;
+    const said = (/** @type {string} */ rule) => playtestSaid.get(`${c.id}|${rule}`) ?? null;
+    const busy = (/** @type {string} */ rule) => Boolean(said(rule)?.busy);
+    const error = said('playtests.allowed')?.error || said('testCopies.maxPerMachine')?.error || null;
+    return h('div', { class: 'dv-psec-group dv-pt', 'data-section': 'playtests' },
+      h('div', { class: 'dv-psec' }, h('h3', null, 'Playtests')),
+      h('div', { class: 'dv-pt-row' },
+        h('span', { class: 'dv-pt-l' }, PLAYTEST_RULES['playtests.allowed']),
+        h('button', {
+          type: 'button', class: `switch${on ? ' on' : ''}`, role: 'switch', 'aria-checked': on ? 'true' : 'false', 'aria-label': PLAYTEST_RULES['playtests.allowed'],
+          disabled: !hub || busy('playtests.allowed'),
+          onclick: () => void savePlaytestSetting(c.id, 'playtests.allowed', !on),
+        })),
+      h('div', { class: 'dv-pt-row' },
+        h('span', { class: 'dv-pt-l' }, PLAYTEST_RULES['testCopies.maxPerMachine']),
+        h('input', {
+          class: 'field mono dv-pt-n', type: 'text', inputmode: 'numeric', value: max === null ? '' : String(max), 'aria-label': PLAYTEST_RULES['testCopies.maxPerMachine'],
+          disabled: !hub || busy('testCopies.maxPerMachine'),
+          onchange: (/** @type {*} */ e) => {
+            const text = String(e.target.value).trim();
+            const n = Number(text);
+            // As the Settings page reads a number (parseShown); the range is the setting's own check, on the hub.
+            if (!text || !Number.isFinite(n)) { playtestSaid.set(`${c.id}|testCopies.maxPerMachine`, { error: 'Give a number.' }); lastPanelSig = ''; draw(); return; }
+            if (n !== max) void savePlaytestSetting(c.id, 'testCopies.maxPerMachine', n);
+          },
+          onkeydown: (/** @type {*} */ e) => { if (e.key === 'Enter') e.target.blur(); },
+        })),
+      error ? h('div', { class: 'dv-pt-err', role: 'alert' }, problemIcon('actionFailed'), error) : null);
+  }
+
   function drawOverlayPanel(model) {
     root.classList.toggle('panel-open', Boolean(sel && model));
     if (!sel || !model) { render(panelEl); return; }
@@ -1918,6 +1986,7 @@ export async function mount(ctx) {
             h('div', { class: 'dv-agent-foot' },
               h('span'),
               h('button', { class: 'tcard-link', onclick: () => ctx.jumpTo(`#/activity?machine=${encodeURIComponent(c.id)}`, { fromLabel: `${c.label} · Devices`, fromHash: hashFor(sel) }) }, 'View in Activity ›'))) : null,
+          playtestSection(c, m, hub),
           panelSection('Studio windows', studioRows),
           panelSection('Test copies', copyRows),
           panelSection('Rojo projects', rojoRows)));

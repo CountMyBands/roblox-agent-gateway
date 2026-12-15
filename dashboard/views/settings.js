@@ -733,7 +733,7 @@ export async function mount(ctx) {
       st.errors.delete(key);
       await reloadAfter(rule);
       notifyShell();
-      const latest = cache.history?.[0];
+      const latest = cache.history?.at(-1); // newest last (GET /settings/history)
       if (latest && latest.rule === rule && !body.reset) {
         const title = rules().get(rule)?.title ?? rule;
         showToast(`Saved ${title}`, { actionLabel: 'Undo', onAction: () => { void undo(latest); } });
