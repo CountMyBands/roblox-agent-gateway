@@ -217,8 +217,7 @@ export function machineProblems(m, now = Date.now()) {
 
 /**
  * The machine's state for its header: an error (red border + dot + word) or a calm subtitle.
- * hidden: Rojo projects the map leaves out (not syncing, no window open), said quietly after the rest.
- * @param {*} m a machines row @param {{studios: number, copies: number, rojo: number, hidden?: number, hub: boolean, now: number}} counts
+ * @param {*} m a machines row @param {{studios: number, copies: number, rojo: number, hub: boolean, now: number}} counts
  * level and problems (machineProblems): what the map's icon and stroke show and the side panel's banner says.
  * @returns {{error: null|{word: string, tip: string}, sub: string, offline: boolean, pairAgain?: boolean, alerts?: *[], level: Level, problems: Problem[]}}
  */
@@ -228,10 +227,9 @@ export function machineState(m, counts) {
   return { ...machineStateWords(m, counts), level, problems };
 }
 
-/** @param {*} m @param {{studios: number, copies: number, rojo: number, hidden?: number, hub: boolean, now: number}} counts */
-function machineStateWords(m, { studios, copies, rojo, hidden = 0, hub, now }) {
+/** @param {*} m @param {{studios: number, copies: number, rojo: number, hub: boolean, now: number}} counts */
+function machineStateWords(m, { studios, copies, rojo, hub, now }) {
   void now; void rojo;
-  const more = hidden ? ` · ${hidden} more ${hidden === 1 ? 'project' : 'projects'}` : '';
   if (!m.enabled) return { error: null, sub: 'Off', offline: true };
   if (m.state !== 'connected') {
     // The hub refused its app for another protocol version: say so instead of "Unreachable".
@@ -255,18 +253,18 @@ function machineStateWords(m, { studios, copies, rojo, hidden = 0, hub, now }) {
   // Fine: the card's own lists say what is open, so no counts here; the Test copies box says "N of max" itself.
   void studios; void copies;
   // machines.staleLinkRestart: Studio updated under the link, which restarts by itself; nothing is waiting on the user.
-  if (m.linkRefresh) return { error: null, sub: `${m.linkRefresh.card || 'Restarts after runs'}${more}`, offline: false };
+  if (m.linkRefresh) return { error: null, sub: m.linkRefresh.card || 'Restarts after runs', offline: false };
   // PLAYTESTS_SCRIPTED_ASSET_WARNING_TEXT: a grey line only; the machine still takes copies (the user 2026-12-12).
-  if (m.assetWarning) return { error: null, sub: `Assets aren’t loading${more}`, offline: false };
+  if (m.assetWarning) return { error: null, sub: 'Assets aren’t loading', offline: false };
   // PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT: a copy there ran on another account than the one before it; a grey line only.
-  if (m.accountWarning?.account) return { error: null, sub: `Signed in as ${m.accountWarning.account}${more}`, offline: false };
+  if (m.accountWarning?.account) return { error: null, sub: `Signed in as ${m.accountWarning.account}`, offline: false };
   // One route of its list failing while another carries the link: a grey line only (the user 2026-12-12 "1. A").
   const routeLine = routeFailLine(m.reach);
-  if (routeLine) return { error: null, sub: `${routeLine}${more}`, offline: false };
+  if (routeLine) return { error: null, sub: routeLine, offline: false };
   // SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO: the last Studio there closed on its login dialog; nothing is waiting on the user.
   // SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO with no Studio open: nothing to do, so the card stays plain (its panel lists it as a fact).
-  if (m.signIn === 'notSignedIn') return { error: null, sub: more.replace(/^ · /, ''), offline: false };
-  return { error: null, sub: more.replace(/^ · /, ''), offline: false };
+  if (m.signIn === 'notSignedIn') return { error: null, sub: '', offline: false };
+  return { error: null, sub: '', offline: false };
 }
 
 /**
@@ -563,14 +561,13 @@ export function buildModel(map, now = Date.now()) {
     if (testCopies.rows.length) groups.push(testCopies); // always last, in one place
     // Every project running Rojo (serving now), syncing, or broken shows on the
     // map card (the user, 2026-12-05: "all games projects that are running Rojo
-    // should show up in the devices menu"). Stopped projects stay folded behind
-    // the header's "N more projects" count and in the machine side panel.
+    // should show up in the devices menu"). Stopped ones are left off Devices altogether (the user 2026-12-15: "remove
+    // 12 more projects", "remove 12 stopped projects"): the Projects page lists them, with Start.
     const showRojo = (/** @type {*} */ r) => r.state === 'running' || r.state === 'starting' || Boolean(r.holder) || r.status?.tone === 'crit' || r.status?.tone === 'warn';
     const allRows = groups.filter((g) => g !== testCopies).flatMap((g) => g.rows);
     const allRojo = allRows.filter((r) => r.kind === 'rojo').map((r) => ({ ...r, inlineHolder: false }));
     const rojoTier = (/** @type {*} */ r) => (r.holder ? 0 : r.status?.tone === 'crit' || r.status?.tone === 'warn' ? 1 : 2);
     const projects = allRojo.filter(showRojo).sort((a, b) => rojoTier(a) - rojoTier(b) || a.name.localeCompare(b.name));
-    const hiddenRows = allRojo.filter((r) => !showRojo(r)).sort((a, b) => a.name.localeCompare(b.name));
     const windows = [...allRows.filter((r) => r.kind === 'studio'), ...refRows];
     // The user's restarts on this machine (STUDIO_USER_RESTART_ANSWER_MS): one row each (restartPlacement), "Restarting…"
     // until the reopened window connects, or "Didn't reopen" with why. Every one of them opens its panel on a click.
@@ -587,12 +584,10 @@ export function buildModel(map, now = Date.now()) {
       { key: '__windows', name: 'Studio windows', source: { studios: [], testCopies: [] }, rows: windows, active: windows.some((r) => r.status?.tone === 'use') },
       testCopies,
     ].filter((g) => g.rows.length);
-    const state = machineState(m, { studios: studioCount, copies: realCopies, rojo: hosted.length, hidden: hiddenRows.length, hub, now });
+    const state = machineState(m, { studios: studioCount, copies: realCopies, rojo: hosted.length, hub, now });
     const link = (map.links ?? []).find((l) => l.machineId === m.id) ?? null;
     return {
       id: m.id, label: machineName(m.label, m.id), hub, machine: m, link, groups: lists, state,
-      // Stopped projects left off the map: listed in the machine side panel so a click can start them.
-      hidden: hiddenRows,
       laptop: machineIconName(m) === 'laptop',
     };
   });
@@ -1966,12 +1961,6 @@ export async function mount(ctx) {
           panelSection('Studio windows', studioRows),
           panelSection('Test copies', copyRows),
           panelSection('Rojo projects', rojoRows),
-          c.hidden.length ? h('details', { class: 'tech-fold' },
-            h('summary', null, `${c.hidden.length} stopped ${c.hidden.length === 1 ? 'project' : 'projects'} ▸`),
-            h('ul', { class: 'dv-open' }, c.hidden.map((r) => h('li', null, h('button', {
-              class: 'dv-open-b',
-              onclick: () => selectThing('rojo', r.id, { prev: { kind: 'machine', id: c.id } }),
-            }, icon('folder'), h('span', { class: 'nm' }, r.name), h('span', { class: 'r' }, statusBadge(r.status))))))) : null,
           hasMachineTech ? techFold([
             acct?.error ? h('p', { class: 'mono dv-said-tech' }, String(acct.error)) : null,
             acctTech ? h('p', { class: 'mono dv-said-tech' }, acctTech) : null,

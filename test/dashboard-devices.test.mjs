@@ -171,8 +171,6 @@ test('machine levels (Alex 2026-12-07: "many of them overlap"; "for signed out t
   assert.equal(D.machineState({ ...base, state: 'connecting' }, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW }).error, null, 'a first connect is not an error');
   // Alex 2026-12-06: no counts the card's own lists already show.
   assert.equal(D.machineState(base, { studios: 2, copies: 0, rojo: 2, hub: true, now: NOW }).sub, '');
-  assert.equal(D.machineState(base, { studios: 2, copies: 0, rojo: 15, hidden: 13, hub: true, now: NOW }).sub, '13 more projects', 'the projects left off the map, quietly');
-  assert.equal(D.machineState(base, { studios: 0, copies: 0, rojo: 1, hidden: 1, hub: false, now: NOW }).sub, '1 more project');
   assert.equal(D.machineState({ ...base, roles: ['playtests'], testCopiesMax: 3 }, { studios: 1, copies: 2, rojo: 0, hub: false, now: NOW }).sub, '');
   // The Test copies box says "3 of 3" in its own header (Alex 2026-12-06), so the card's line never repeats it.
   assert.equal(D.machineState({ ...base, roles: ['playtests'], testCopiesMax: 3 }, { studios: 1, copies: 3, rojo: 0, hub: false, now: NOW }).sub, '');
@@ -195,7 +193,6 @@ test('the model: hub first; each machine\'s Rojo projects, Studio windows and te
   assert.equal(projects[0].holder, 'win:harbor');
   assert.equal(projects[0].holderLabel, 'Windows PC · Hollow Game');
   assert.equal(win.state.sub, '');
-  assert.deepEqual(win.hidden, [], 'every project here has a window');
 
   const mac = m.columns[1];
   assert.equal(mac.laptop, true);
@@ -217,15 +214,17 @@ test('the model: hub first; each machine\'s Rojo projects, Studio windows and te
   assert.deepEqual(m.syncs, [{ project: 'hollow-game', from: 'hollow-game', to: 'win:harbor', host: 'win', link: 'connected' }], 'one exclusive wire, none for the idle project');
 });
 
-test('the model: every project running Rojo shows on the map (Alex); stopped projects stay folded in hidden', () => {
+test('the model: every project running Rojo shows on the map (Alex); stopped ones are left off Devices, no count (the user 2026-12-15: "remove 12 more projects")', () => {
   const map = sampleMap();
   map.rojo.push({ project: 'lobby-ui', name: 'lobby-ui', host: 'win', port: 34874, state: 'stopped', holder: null, also: [], syncing: null, placeIds: [999] });
   map.rojo.push({ project: 'shop-ui', name: 'shop-ui', host: 'win', port: 34875, state: 'running', holder: null, also: [], syncing: null, placeIds: [998] });
   const win = D.buildModel(map, NOW).columns[0];
   assert.deepEqual(win.groups[0].rows.map((r) => r.id), ['hollow-game', 'diamond-dig', 'shop-ui'], 'every running Rojo project shows on the map, syncing first');
-  assert.deepEqual(win.hidden.map((r) => [r.id, r.status.word]), [['lobby-ui', 'Stopped']], 'only stopped projects stay folded');
-  assert.deepEqual(D.rowTarget(win.hidden[0]), { kind: 'project', id: 'lobby-ui' }, 'a click opens its picker, where it can be started');
-  assert.equal(win.state.sub, '1 more project');
+  assert.ok(!JSON.stringify(win).includes('lobby-ui'), 'the stopped one is nowhere in its column (the Projects page starts it)');
+  assert.equal(win.state.sub, '', 'no "N more projects" line');
+  assert.equal('hidden' in win, false);
+  const src = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /more \$\{hidden|stopped \$\{c\.hidden/, 'no header count, no side-panel fold');
 
   // A Rojo server that failed needs Alex: drawn even when not running.
   map.rojo.find((r) => r.project === 'lobby-ui').state = 'error';
@@ -248,13 +247,12 @@ test('the model: a Rojo project hosted on the Mac sits in the Mac\'s column with
   assert.deepEqual(D.rowTarget(harbor.rows[0]), { kind: 'studio', id: 'agent:harbor' }, 'a window row opens its basics');
   assert.ok(m.syncs.some((s) => s.host === 'agent' && s.from === 'harbor-mac-1a2b' && s.to === 'agent:harbor'), 'the Syncing wire');
   assert.ok(!m.columns[0].groups.flatMap((g) => g.rows).some((r) => r.id === 'harbor-mac-1a2b'), 'never in the hub\'s column');
-  // A stopped one on the Mac folds into hidden and says Stopped, as on the hub.
+  // A stopped one on the Mac is left off Devices, as on the hub.
   map.rojo.at(-1).state = 'stopped'; map.rojo.at(-1).holder = null; map.rojo.at(-1).syncing = null;
-  const stopped = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent').hidden.find((r) => r.kind === 'rojo');
-  assert.equal(stopped.status.word, 'Stopped');
+  const rowsOf = (mm) => mm.columns.find((c) => c.id === 'agent').groups.flatMap((g) => g.rows);
+  assert.ok(!rowsOf(D.buildModel(map, NOW)).some((r) => r.kind === 'rojo' && r.id === 'harbor-mac-1a2b'));
   // Its folder gone (QA 2026-12-06: ui-lab-sync): off the map, nothing to sync.
   map.rojo.at(-1).missing = true;
-  const rowsOf = (mm) => mm.columns.find((c) => c.id === 'agent').groups.flatMap((g) => g.rows).concat(mm.columns.find((c) => c.id === 'agent').hidden);
   assert.ok(!rowsOf(D.buildModel(map, NOW)).some((r) => r.kind === 'rojo' && r.id === 'harbor-mac-1a2b'));
 });
 
