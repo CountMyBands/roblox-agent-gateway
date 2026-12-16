@@ -1,6 +1,6 @@
 // The real Mac place host (src/machines/hosts/mac.js), on this Mac, against a
-// fake runner: every sh script must be exactly what v2's lib/place-hosts.js
-// ran. Nothing here starts a Studio (one test runs a stop script on sleeps).
+// fake runner. Unchanged scripts match v2's lib/place-hosts.js. Nothing
+// here starts a Studio (one test runs a stop script on sleeps).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -167,6 +167,19 @@ test('Mac launch: a link through open -g, a file through the app with -task Edit
 
   const missing = host(['GATEWAY_JSON:false']);
   await assert.rejects(missing.host.launch({ file: '/Users/me/A.rbxl' }, { background: true }), /^Error: Roblox Studio is not installed at \/Applications\/RobloxStudio\.app\/Contents\/MacOS\/RobloxStudio\.$/);
+});
+
+test('Mac: suppress Qt activation only for background launches of gateway test copies', () => {
+  const studio = '/Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio';
+  const file = '/Users/A B/.rag/places/harbor-20261204-120000.v3.rbxl';
+  for (const copy of [file, file + 'x']) {
+    const script = macLaunchScript(studio, { file: copy });
+    assert.match(script, /then open -g --env QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM=1 --env QT_MAC_SET_RAISE_PROCESS=0 -n -a /);
+    assert.ok(script.includes(`--args -task EditFile -localPlaceFile '${copy}' &&`));
+    assert.match(macLaunchScript(studio, { file: copy }, false), /then open -n -a /);
+  }
+  assert.match(macLaunchScript(studio, { file: file.replace('.rag/places', 'Games') }), /then open -g -n -a /);
+  assert.match(macLaunchScript(studio, { startPage: true }), /then open -g -n -a /);
 });
 
 test('Mac: nothing an agent typed reaches sh as code', async () => {

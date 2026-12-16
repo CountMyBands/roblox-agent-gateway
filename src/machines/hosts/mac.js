@@ -10,8 +10,8 @@
 //     exit after 120 s (seen on Studio 0.741). So the Studio app is opened
 //     with `-task EditFile -localPlaceFile`, which shows its window in the
 //     logged-in session.
-//   - `open -g` leaves whatever the Mac's user is doing in front (the app's
-//     focus guard sends the front back if Studio takes it later); -n starts a
+//   - `open -g` asks macOS to leave the current app in front. Test copies
+//     also suppress Qt's own activation requests (see macLaunchScript). -n starts a
 //     new Studio even when one is open, which otherwise only comes forward and
 //     drops the arguments. LaunchServices starts it, so it outlives the shell.
 //   - Studio on a Mac ignores SIGTERM, so after a few seconds it gets SIGKILL.
@@ -82,7 +82,13 @@ export function macLaunchScript(studio, spec, background = true) {
   // No place: a new Studio on its Start Page (-n: never just bring an open one forward).
   if (spec.startPage) return `if test -x ${shQuote(studio)}; then ${open} -n -a ${shQuote(bundle)} && echo ${MARK}true; else echo ${MARK}false; fi`;
   if (!spec.file) return `${open} ${shQuote(protocolLaunch(spec))}`;
-  return `if test -x ${shQuote(studio)}; then ${open} -n -a ${shQuote(bundle)} --args -task EditFile -localPlaceFile ${shQuote(checkLaunchFile(spec.file))} && echo ${MARK}true; else echo ${MARK}false; fi`;
+  // Studio unhides itself with -j. Keep the window drawable and ask Qt's
+  // Cocoa plugin to skip foreground promotion at startup and on raise().
+  // open --env applies only to this new instance, never the user's Studio.
+  const qt = background && isTestCopyFile(spec.file)
+    ? ' --env QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM=1 --env QT_MAC_SET_RAISE_PROCESS=0'
+    : '';
+  return `if test -x ${shQuote(studio)}; then ${open}${qt} -n -a ${shQuote(bundle)} --args -task EditFile -localPlaceFile ${shQuote(checkLaunchFile(spec.file))} && echo ${MARK}true; else echo ${MARK}false; fi`;
 }
 
 /** @param {string} file */

@@ -255,17 +255,6 @@ export const FOCUS_GUARD_USER_PICK_MS = 1500;
 export const FOCUS_GUARD_MODIFIER_MS = 400;
 
 /**
- * Hand the front back again after (ms).
- *
- * Why: Studio grabs the front a second time as it finishes opening, so the guard hands it back again.
- * v2: lib/recorder/mac-control.swift:165-167
- * Applies to: open_test_copy
- * Was the fixed rule focusGuard.secondHandBackMs.
- * Doc-only: the value lives in the app's Mac helper (app/mac/mac-control.swift), which the focus guard (app/macAccess.js) runs; no JavaScript acts on it.
- */
-export const FOCUS_GUARD_SECOND_HAND_BACK_MS = 500;
-
-/**
  * Restart a stopped focus guard after (ms).
  *
  * Why: If the helper exits it is restarted, with doubling gaps.

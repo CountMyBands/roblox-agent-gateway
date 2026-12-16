@@ -138,8 +138,9 @@ func userPicked(_ pid: pid_t) -> Bool {
 }
 
 func bringForward(_ app: NSRunningApplication) {
-  AXUIElementSetAttributeValue(AXUIElementCreateApplication(app.processIdentifier), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-  app.activate(options: [])
+  if AXUIElementSetAttributeValue(AXUIElementCreateApplication(app.processIdentifier), kAXFrontmostAttribute as CFString, kCFBooleanTrue) != .success {
+    app.activate(options: [])
+  }
 }
 
 func runKeepBack() -> Never {
@@ -158,13 +159,12 @@ func runKeepBack() -> Never {
       if !isTestCopy(app) { previous = app }
       return
     }
-    guard let back = previous, !back.isTerminated else { return }
+    // Only react to a current activation. A delayed retry can undo a click
+    // or Cmd-Tab made after the original notification.
+    guard let back = previous, !back.isTerminated,
+          workspace.frontmostApplication?.processIdentifier == app.processIdentifier else { return }
     bringForward(back)
     report(["event": "returned", "from": Int(app.processIdentifier), "to": back.localizedName ?? back.bundleIdentifier ?? "?"])
-    // Studio sometimes takes the front again as its window finishes opening.
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-      if workspace.frontmostApplication?.processIdentifier == app.processIdentifier, guarded(app), !back.isTerminated { bringForward(back) }
-    }
   }
   workspace.notificationCenter.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { note in
     guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }

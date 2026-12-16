@@ -487,7 +487,18 @@ The tools ship in the bundle (`Contents/MacOS`) and run as the app's children,
 so macOS holds the app responsible: System Settings lists only **Roblox Agent
 Gateway**, and its two switches (Screen & System Audio Recording, Accessibility)
 cover everything. Nothing of the kind runs outside the app: run from any other
-process (an SSH session, say), macOS would hold that process responsible instead. Agents reach them through `machine_screenshot`. The app also runs `rag-mac-control keep-back` for as long as it is open: when a test copy (a Studio on a place in `~/.rag/places`) takes the front by itself, it hands the front back to the app the user was in. It offers no mouse or keyboard input.
+process (an SSH session, say), macOS would hold that process responsible instead. Agents reach them through `machine_screenshot`.
+
+For background test copies, the Mac launcher uses `open -g` and passes
+`QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM=1` and `QT_MAC_SET_RAISE_PROCESS=0`
+to the new Studio instance. This keeps Qt from activating Studio as it opens
+and raises windows. The window stays available for screenshots and recording.
+Ordinary places and explicit foreground launches keep their usual behavior.
+
+With `capture.focusGuard` on, the app also runs `rag-mac-control keep-back`.
+If a test copy takes focus on its own, the helper tries to return focus to the
+previous app once per activation. It skips deliberate switches and has no
+delayed retry that could override a later click. It sends no mouse or keyboard input.
 
 The permissions last across updates because each Mac signs the app with its
 own self-signed identity (`electron/mac/sign-app.sh`, keychain and password in
