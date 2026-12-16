@@ -21,18 +21,18 @@ test('the watch: told once per new list, only a session that listed, and it surv
   assert.equal(w.due('s1'), false, 'same list');
   tools = [tool('a'), { ...tool('b'), description: 'other words' }];
   assert.equal(w.due('s1'), false, 'a description is live text, not a new list');
-  tools = [tool('a'), tool('b'), tool('publish_place')];
+  tools = [tool('a'), tool('b'), tool('new_tool')];
   assert.equal(w.due('s1'), true);
   assert.equal(w.due('s1'), false, 'told once for this list');
-  tools = [tool('a'), tool('b', { x: { type: 'string' } }), tool('publish_place')];
+  tools = [tool('a'), tool('b', { x: { type: 'string' } }), tool('new_tool')];
   assert.equal(w.due('s1'), true, 'a changed schema is a new list');
 
   // A gateway started by an update reads what each session last fetched.
   w.noteListed('s2', [tool('a')]);
-  const after = createToolListWatch({ tools: () => [tool('a'), tool('publish_place')], dataDir: dir });
+  const after = createToolListWatch({ tools: () => [tool('a'), tool('new_tool')], dataDir: dir });
   assert.equal(after.due('s2'), true);
   after.forget('s2');
-  const again = createToolListWatch({ tools: () => [tool('a'), tool('publish_place')], dataDir: dir });
+  const again = createToolListWatch({ tools: () => [tool('a'), tool('new_tool')], dataDir: dir });
   assert.equal(again.due('s2'), false, 'an ended session is forgotten');
   assert.equal(signatureOf([tool('b'), tool('a')]), signatureOf([tool('a'), tool('b')]), 'order does not matter');
 });

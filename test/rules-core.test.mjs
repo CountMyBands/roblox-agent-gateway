@@ -106,7 +106,7 @@ test('schema 8 -> 9: playtests.queue.idleTurnMinutes values are dropped at every
   assert.deepEqual(file.values, { global: { 'testCopies.idleCloseMinutes': 15 }, machines: { mac: { 'testCopies.idleCloseMinutes': 20 } } });
   const backup = path.join(dir, 'rules.json.v8.bak');
   assert.deepEqual(JSON.parse(fs.readFileSync(backup, 'utf8')), old);
-  assert.deepEqual(file.migrations.map((m) => [m.from, m.to, m.backup]), [[8, 9, backup], [9, 10, backup], [10, 11, backup]], 'a schema 8 file takes every later step in one load, one backup');
+  assert.deepEqual(file.migrations.map((m) => [m.from, m.to, m.backup]), [[8, 9, backup], [9, 10, backup], [10, 11, backup], [11, 12, backup]], 'a schema 8 file takes every later step in one load, one backup');
 });
 
 test('a rules.json at the current schema loads as it is: no backup, no record', () => {
@@ -137,7 +137,7 @@ test("9 → 10: rojo.links.allowed's 'sshTunnel' is saved as 'appTunnel', each l
   assert.equal(fs.readFileSync(earlier, 'utf8'), '{"schemaVersion":8}', 'the 8 → 9 backup is not overwritten');
   const file = JSON.parse(fs.readFileSync(path.join(dir, 'rules.json'), 'utf8'));
   assert.equal(file.schemaVersion, SCHEMA_VERSION);
-  assert.deepEqual(file.migrations.map((m) => [m.from, m.to, m.backup]), [[8, 9, earlier], [9, 10, backup], [10, 11, backup]]);
+  assert.deepEqual(file.migrations.map((m) => [m.from, m.to, m.backup]), [[8, 9, earlier], [9, 10, backup], [10, 11, backup], [11, 12, backup]]);
   assert.ok(!JSON.stringify(file.values).includes('sshTunnel'));
 });
 
@@ -156,7 +156,24 @@ test('10 -> 11: playtests.scripted.keepWarmMinutes values are dropped at every s
   assert.ok(!JSON.stringify(file.values).includes('keepWarmMinutes'));
   const backup = path.join(dir, 'rules.json.v10.bak');
   assert.deepEqual(JSON.parse(fs.readFileSync(backup, 'utf8')), old);
-  assert.deepEqual(file.migrations.map((m) => [m.from, m.to, m.backup]), [[10, 11, backup]]);
+  assert.deepEqual(file.migrations.map((m) => [m.from, m.to, m.backup]), [[10, 11, backup], [11, 12, backup]]);
+});
+
+test('11 -> 12: uploads.publish.placesAgentsCanPublish values are dropped (publish_place is gone: the user 2026-12-14), backed up as rules.json.v11.bak', () => {
+  const dir = tmp();
+  const old = { schemaVersion: 11, migrations: [], values: {
+    global: { 'uploads.publish.placesAgentsCanPublish': ['1234'], 'testCopies.idleCloseMinutes': 15 },
+  } };
+  fs.writeFileSync(path.join(dir, 'rules.json'), JSON.stringify(old));
+  const s = new RuleStore(dir, createRegistry());
+  assert.throws(() => s.registry.get('uploads.publish.placesAgentsCanPublish'), /unknown rule/);
+  assert.equal(s.registry.get('testCopies.idleCloseMinutes'), 15);
+  const file = JSON.parse(fs.readFileSync(path.join(dir, 'rules.json'), 'utf8'));
+  assert.equal(file.schemaVersion, SCHEMA_VERSION);
+  assert.ok(!JSON.stringify(file.values).includes('placesAgentsCanPublish'));
+  const backup = path.join(dir, 'rules.json.v11.bak');
+  assert.deepEqual(JSON.parse(fs.readFileSync(backup, 'utf8')), old);
+  assert.deepEqual(file.migrations.map((m) => [m.from, m.to, m.backup]), [[11, 12, backup]]);
 });
 
 test('decisions name their rule and fill the agent text', () => {

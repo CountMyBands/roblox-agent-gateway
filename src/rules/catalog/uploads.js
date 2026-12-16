@@ -2,8 +2,7 @@
 // The asset upload service: the kill switch, per asset type what may be
 // uploaded without a person approving it, how long an undecided request lasts,
 // and what a new upload is on Roblox (on sale, active, its description line,
-// the Use grant for another account's upload), and which places agents may
-// publish a build to (publish_place). The rest of the approval gate
+// the Use grant for another account's upload). The rest of the approval gate
 // (what screening verdicts decline, notifications, Roblox's limits, what
 // agents are told) is fixed in src/constants/uploads.js.
 // v2: lib/assets/*, plus upload_animations in server.js.
@@ -61,18 +60,6 @@ export default [
     agentText: 'UPLOADS ARE LOCKED in the Assets settings, so nothing was sent to Roblox. Unlock it there when you are ready to upload for real.',
     appliesTo: [...UPLOAD_TOOLS, 'Approvals'],
     v2: 'lib/assets/service.js:41,148-151 (assets.uploadsLocked)',
-  }),
-
-  // ------------------------------------------------------------ publish_place
-  defineRule({
-    id: 'uploads.publish.placesAgentsCanPublish', title: 'Places agents can publish', group,
-    type: t.list('placeId'), default: [], scopes: ['global'], safetyRail: true, level: 'essential',
-    why: "Places publish_place may publish a build to, by place id, with no approval card: putting a place here is your approval. A publish updates the live game, so only list a place nobody plays for real yet, such as a dev place. Only you change this list, here.",
-    learnedFrom: { date: '2026-12-14', ref: 'the user 2026-12-14: "automatically publish builds as they come in ... It should just be published to this place" (a dev place, never the live game)' },
-    applies: 'immediately',
-    agentText: "Place {place} is not on Places agents can publish in Settings › Uploads & screening, so publish_place does not publish it.",
-    appliesTo: ['publish_place'],
-    v2: 'new in v3',
   }),
 
   // ------------------------------------------------- what goes up on its own

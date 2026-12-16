@@ -120,49 +120,28 @@ export function createPublisher({ fetch: doFetch = globalThis.fetch, key, downlo
       } catch (e) {
         return { ok: false, error: `its saved version could not be downloaded (${errorText(e)})` };
       }
-      return post({ apiKey, placeId, universeId, bytes });
-    },
-
-    /**
-     * Publishes a place file as the place's Published version (publish_place's build): the same key and Open Cloud
-     * call as publish(), with the bytes given instead of the latest saved version.
-     * @param {{placeId: number, universeId: number, bytes: Buffer}} o
-     * @returns {Promise<{ok: true, version: number|null, bytes: number}|{ok: false, error: string, busy?: boolean}>}
-     */
-    async publishBytes({ placeId, universeId, bytes }) {
-      const { apiKey, why } = await keyNow();
-      if (!apiKey) return { ok: false, error: why ?? STUDIO_USER_ACTION_TEXTS.publishNoKey };
-      return post({ apiKey, placeId, universeId, bytes });
+      // A place file is binary (.rbxl, starts "<roblox!") unless it is XML (.rbxlx, "<roblox " or "<roblox xmlns").
+      const head = bytes.subarray(0, HEAD_BYTES).toString('latin1').trimStart();
+      const xml = head.startsWith('<roblox') && !head.startsWith('<roblox!');
+      try {
+        const response = await doFetch(fill(STUDIO_PUBLISH_URL, { universeId, placeId }), {
+          method: 'POST',
+          headers: { 'x-api-key': apiKey, 'content-type': xml ? 'application/xml' : 'application/octet-stream' },
+          body: new Uint8Array(bytes),
+          signal: AbortSignal.timeout(STUDIO_PUBLISH_TIMEOUT_MS),
+        });
+        if (!response.ok) {
+          const error = await errorOf(response);
+          if (STUDIO_PUBLISH_BUSY_STATUSES.includes(response.status)) return { ok: false, error, busy: true };
+          return { ok: false, error: response.status === UNAUTHORIZED || response.status === FORBIDDEN ? `${error} (${STUDIO_USER_ACTION_TEXTS.publishNeedsScope})` : error };
+        }
+        const body = await response.json().catch(() => ({}));
+        return { ok: true, version: Number.isInteger(body?.versionNumber) ? body.versionNumber : null, bytes: bytes.length };
+      } catch (e) {
+        return { ok: false, error: errorText(e) };
+      }
     },
   };
-
-  /**
-   * One post of a place file to Open Cloud Place Publishing.
-   * @param {{apiKey: string, placeId: number, universeId: number, bytes: Buffer}} o
-   * @returns {Promise<{ok: true, version: number|null, bytes: number}|{ok: false, error: string, busy?: boolean}>}
-   */
-  async function post({ apiKey, placeId, universeId, bytes }) {
-    // A place file is binary (.rbxl, starts "<roblox!") unless it is XML (.rbxlx, "<roblox " or "<roblox xmlns").
-    const head = bytes.subarray(0, HEAD_BYTES).toString('latin1').trimStart();
-    const xml = head.startsWith('<roblox') && !head.startsWith('<roblox!');
-    try {
-      const response = await doFetch(fill(STUDIO_PUBLISH_URL, { universeId, placeId }), {
-        method: 'POST',
-        headers: { 'x-api-key': apiKey, 'content-type': xml ? 'application/xml' : 'application/octet-stream' },
-        body: new Uint8Array(bytes),
-        signal: AbortSignal.timeout(STUDIO_PUBLISH_TIMEOUT_MS),
-      });
-      if (!response.ok) {
-        const error = await errorOf(response);
-        if (STUDIO_PUBLISH_BUSY_STATUSES.includes(response.status)) return { ok: false, error, busy: true };
-        return { ok: false, error: response.status === UNAUTHORIZED || response.status === FORBIDDEN ? `${error} (${STUDIO_USER_ACTION_TEXTS.publishNeedsScope})` : error };
-      }
-      const body = await response.json().catch(() => ({}));
-      return { ok: true, version: Number.isInteger(body?.versionNumber) ? body.versionNumber : null, bytes: bytes.length };
-    } catch (e) {
-      return { ok: false, error: errorText(e) };
-    }
-  }
 }
 
 /** @typedef {ReturnType<typeof createPublisher>} Publisher */

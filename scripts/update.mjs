@@ -23,7 +23,7 @@
 //
 // With uncommitted edits in the checkout (another session's work in progress),
 // the build is packed from a clean copy of HEAD (git archive, plus the ignored
-// bin/rojo and bin/lune and a junction to node_modules), so half-done work never ships.
+// bin/rojo and a junction to node_modules), so half-done work never ships.
 //
 // The running app may be a build from another checkout (the repo folder
 // moved); it is asked to stop through its own exe.
@@ -79,13 +79,6 @@ if (process.platform !== "win32") {
 
 const say = (message) => console.log(`[update] ${message}`);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-// Lune comes with the app (publish_place merges with it on the hub): the pinned one (scripts/fetch-lune.mjs), fetched
-// into bin/lune before anything is held, and again when the pin moves.
-const { fetchLune, LUNE_VERSION } = await import("./fetch-lune.mjs");
-const LUNE_DIR = path.join(ROOT, "bin", "lune");
-const luneVersion = (() => { try { return fs.readFileSync(path.join(LUNE_DIR, "version.txt"), "utf8").trim(); } catch { return null; } })();
-if (luneVersion !== LUNE_VERSION) await fetchLune({ out: LUNE_DIR, log: (line) => say(line) });
 
 // A shell spawned by an agent host carries ELECTRON_RUN_AS_NODE=1, which turns
 // the app's exe into a bare Node that dies on --hidden.
@@ -229,7 +222,6 @@ if (treeDirty && !WITH_UNCOMMITTED) {
   execFileSync(path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe"), ["-xf", tar, "-C", packRoot], { windowsHide: true }); // Windows' bsdtar: Git Bash's GNU tar reads "C:" as a remote host
   fs.rmSync(tar);
   fs.cpSync(path.join(ROOT, "bin", "rojo"), path.join(packRoot, "bin", "rojo"), { recursive: true });
-  fs.cpSync(LUNE_DIR, path.join(packRoot, "bin", "lune"), { recursive: true });
   fs.symlinkSync(path.join(ROOT, "node_modules"), path.join(packRoot, "node_modules"), "junction");
   say(`the checkout has uncommitted edits; packing HEAD as committed (--with-uncommitted ships them)`);
 }

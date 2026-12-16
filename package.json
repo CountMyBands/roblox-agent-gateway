@@ -22,8 +22,7 @@
     "build": "electron-builder --win nsis",
     "start": "electron .",
     "start:hidden": "electron . --hidden",
-    "prepare:rojo": "node scripts/prepare-rojo.mjs",
-    "prepare:lune": "node scripts/fetch-lune.mjs"
+    "prepare:rojo": "node scripts/prepare-rojo.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",
@@ -65,10 +64,6 @@
         {
           "from": "bin/rojo",
           "to": "rojo"
-        },
-        {
-          "from": "bin/lune",
-          "to": "lune"
         }
       ]
     },
@@ -95,13 +90,6 @@
           "to": "rojo",
           "filter": [
             "rojo"
-          ]
-        },
-        {
-          "from": "bin/lune",
-          "to": "lune",
-          "filter": [
-            "lune"
           ]
         }
       ],

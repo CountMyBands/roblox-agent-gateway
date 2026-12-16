@@ -158,9 +158,6 @@ async function build(/** @type {string} */ V, /** @type {string} */ sha, /** @ty
     const { fetchRojo } = await import(pathToFileURL(path.join(src, 'scripts', 'fetch-rojo.mjs')).href);
     await fetchRojo({ platform: 'windows-x86_64', out: path.join(src, 'bin', 'rojo'), cache: path.join(cache, 'rojo'), log: (/** @type {string} */ l) => console.log(`${p} ${l}`) });
   }
-  // Lune comes with the app too (publish_place merges with it on the hub), pinned (scripts/fetch-lune.mjs).
-  const { fetchLune } = await import(pathToFileURL(path.join(src, 'scripts', 'fetch-lune.mjs')).href);
-  await fetchLune({ platform: 'windows-x86_64', out: path.join(src, 'bin', 'lune'), cache: path.join(cache, 'lune'), log: (/** @type {string} */ l) => console.log(`${p} ${l}`) });
   const flags = [`-c.extraMetadata.version=${V}`, `-c.extraMetadata.buildCommit=${sha}`, '-c.extraMetadata.buildDirty=false', '-c.electronDist=node_modules/electron/dist'];
   await run(`npx electron-builder --win dir --x64 --publish never ${flags.map((f) => `"${f}"`).join(' ')}`, { cwd: src, env });
   const unpacked = path.join(src, 'dist', 'win-unpacked');

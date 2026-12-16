@@ -16,7 +16,7 @@ import { ROJO_LINKS_RENAMED } from '../constants/rojo.js';
 import { writeFileAtomic } from '../core/files.js';
 import { createLineLog } from '../core/lineLog.js';
 
-export const SCHEMA_VERSION = 11;
+export const SCHEMA_VERSION = 12;
 
 /**
  * @typedef {import('./registry.js').Values} Values
@@ -91,6 +91,9 @@ const MIGRATIONS = [
   // 10 -> 11: playtests.scripted.keepWarmMinutes is gone: every run gets a fresh copy, used once, and no copy is kept
   // or handed on (the user, 2026-12-11). Its old value is dropped, not carried over.
   (f) => ({ ...dropRule(f, 'playtests.scripted.keepWarmMinutes'), schemaVersion: 11 }),
+  // 11 -> 12: uploads.publish.placesAgentsCanPublish is gone with publish_place (the user 2026-12-14: "FORGET
+  // PUBLISHING"). Its old value is dropped, not carried over.
+  (f) => ({ ...dropRule(f, 'uploads.publish.placesAgentsCanPublish'), schemaVersion: 12 }),
 ];
 
 export class RuleStore {

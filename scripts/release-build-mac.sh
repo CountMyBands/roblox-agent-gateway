@@ -52,9 +52,6 @@ cp -R "$CACHE/mac-tools/$tools" bin/mac-tools
 # Mac that hosts projects needs no Rojo installed. The zip stays in the cache folder.
 rm -rf bin/rojo
 node scripts/fetch-rojo.mjs macos-aarch64 bin/rojo "$CACHE/rojo"
-# Lune, pinned and checked (scripts/fetch-lune.mjs), for Contents/Resources/lune: publish_place merges with it on a hub.
-rm -rf bin/lune
-node scripts/fetch-lune.mjs macos-aarch64 bin/lune "$CACHE/lune"
 
 # Developer ID: when this Mac's keychains hold a "Developer ID Application" identity, the app is
 # signed with it (hardened runtime) and, with an App Store Connect API key in $CACHE/signing (notary.json
@@ -101,7 +98,6 @@ APP="dist/mac-arm64/Roblox Agent Gateway.app"
 got=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist")
 [ "$got" = "$V" ] || { echo "[mac] the app says it is $got, not $V" >&2; exit 1; }
 [ -x "$APP/Contents/Resources/rojo/rojo" ] || { echo "[mac] the app has no bundled Rojo" >&2; exit 1; }
-[ -x "$APP/Contents/Resources/lune/lune" ] || { echo "[mac] the app has no bundled Lune" >&2; exit 1; }
 if [ -n "$DEVID" ]; then
   codesign --verify --deep --strict "$APP" || { echo "[mac] the Developer ID signature does not verify" >&2; exit 1; }
   if [ "$NOTARIZE" = true ]; then

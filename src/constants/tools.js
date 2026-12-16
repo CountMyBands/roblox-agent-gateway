@@ -379,7 +379,6 @@ export const TOOLS_PLAIN_NAMES = Object.freeze({
   open_plugin: 'Open a plugin',
   open_test_copy: 'Open a test copy',
   sync_test_copy: 'Sync a test copy',
-  publish_place: 'Publish a build',
   paste_instance: 'Paste objects',
   rojo_connect: 'Connect Rojo',
   rojo_project: 'Read a Rojo project',
