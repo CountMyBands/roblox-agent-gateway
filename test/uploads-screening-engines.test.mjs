@@ -15,7 +15,7 @@ import { createScreeningProviders } from '../src/features/uploads/providers/inde
 import { EngineMissing, runScreening, shouldFallBack } from '../src/features/uploads/screening.js';
 import {
   SCREENING_CLAUDE_ARGS, SCREENING_CLAUDE_MAX_IMAGE_BYTES, SCREENING_CMD_UNSAFE_PATTERN, SCREENING_OUTPUT_SCHEMA,
-  SCREENING_CODEX_ENDPOINT, SCREENING_CODEX_ENDPOINT_KEY_SECRET,
+  SCREENING_CODEX_ENDPOINT, SCREENING_CLAUDE_ENDPOINT, SCREENING_ENDPOINT_KEY_SECRETS,
 } from '../src/constants/screening.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { checkValue } from '../src/rules/define.js';
@@ -417,11 +417,80 @@ test('the service reads the endpoint and its stored key before each screening', 
     deps: { screeningProvider: undefined, spawn, env: { PATH: bin, PATHEXT: '.EXE' } },
     values: { global: { 'screening.engine': 'codex', 'screening.codexEndpoint': 'https://proxy.example.com/v1', 'uploads.autoUpload.images': false } },
   });
-  await u.secrets.set(SCREENING_CODEX_ENDPOINT_KEY_SECRET, 'sk-stored');
+  await u.secrets.set(SCREENING_ENDPOINT_KEY_SECRETS.codex, 'sk-stored');
   await addAccount(u);
   await u.call('upload_images', { target_studio_id: TARGET, images: [{ file: writePng(u.dataDir, 'a.png') }], model: MODEL });
   await u.feature.service.settled();
   assert.equal(u.feature.api.get(1).review.state, 'done');
   assert.ok(starts[0].args.includes(`model_providers.${SCREENING_CODEX_ENDPOINT.providerId}.base_url=https://proxy.example.com/v1`));
   assert.equal(starts[0].options.env[SCREENING_CODEX_ENDPOINT.keyEnv], 'sk-stored');
+});
+
+// ------------------------------------------- Claude Code custom endpoint (screening.claudeEndpoint)
+
+const claudeAnswers = () => fakeSpawn((child) => {
+  child.stdout.emit('data', Buffer.from(`${JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: VERDICT })}\n`));
+  child.emit('close', 0);
+});
+
+test("Claude Code endpoint: none set, the user's own sign-in (environment untouched); set, the address and key only in its environment", async () => {
+  const dir = tmpDir();
+  const a = writePng(dir, '0-a.png');
+  const { spawn, starts } = claudeAnswers();
+  let endpoint = null;
+  const env = { PATH: installed('claude'), ANTHROPIC_API_KEY: 'GATEWAY-API-KEY', ANTHROPIC_BASE_URL: 'https://elsewhere.example', CLAUDE_CODE_USE_BEDROCK: '1', KEEP: 'y' };
+  const provider = createClaudeProvider({ spawn, env, platform: 'linux', now: () => 0, endpoint: async () => endpoint });
+
+  await provider.judge(call([a]));
+  assert.equal(starts[0].options.env.ANTHROPIC_API_KEY, 'GATEWAY-API-KEY', 'no endpoint: nothing about Claude Code changes');
+  assert.equal(starts[0].options.env[SCREENING_CLAUDE_ENDPOINT.keyEnv], undefined);
+
+  endpoint = { url: 'https://proxy.example.com', key: 'sk-secret' };
+  await provider.judge(call([a]));
+  const { args, options } = starts[1];
+  assert.equal(options.env[SCREENING_CLAUDE_ENDPOINT.urlEnv], 'https://proxy.example.com');
+  assert.equal(options.env[SCREENING_CLAUDE_ENDPOINT.keyEnv], 'sk-secret');
+  for (const gone of ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_USE_BEDROCK']) assert.equal(options.env[gone], undefined, `${gone}: only the setting and the stored key decide`);
+  assert.equal(options.env.KEEP, 'y');
+  assert.ok(!args.some((x) => x.includes('sk-secret') || x.includes('proxy.example.com')), 'nothing about the endpoint is on the command line');
+  assert.deepEqual(args, starts[0].args, 'the same flags either way');
+});
+
+test('Claude Code endpoint: a bad address or no stored key is a local failure (no fallback) and never runs; the sign-in never goes to the address', async () => {
+  for (const [custom, why] of [[{ url: 'https://x.example&calc', key: 'k' }, /screening\.claudeEndpoint/], [{ url: 'https://proxy.example.com', key: null }, /has no key.*Keys page/], [{ url: 'https://proxy.example.com', key: '  ' }, /has no key/]]) {
+    const { spawn, starts } = claudeAnswers();
+    const provider = createClaudeProvider({ spawn, env: { PATH: installed('claude') }, platform: 'linux', endpoint: async () => custom });
+    await assert.rejects(provider.judge(call([])), (e) => /^Could not run 'claude':/.test(e.message) && why.test(e.message) && !shouldFallBack(e.message), JSON.stringify(custom));
+    assert.equal(starts.length, 0);
+  }
+});
+
+test('Claude Code endpoint setting: empty or an http(s) address, a safety rail, beside the Codex one', () => {
+  const rule = createRegistry().def('screening.claudeEndpoint');
+  assert.equal(rule.default, '');
+  assert.equal(rule.safetyRail, true, "agents' settings_update can't point screening somewhere else");
+  for (const ok of ['', 'https://proxy.example.com', 'http://localhost:8317']) assert.equal(checkValue(rule.type, ok), null, ok);
+  for (const bad of ['proxy.example.com', 'https://x y', 'https://x&calc']) assert.match(checkValue(rule.type, bad) ?? '', /https:\/\/proxy\.example\.com \(/, bad);
+});
+
+test('the service gives each engine its own endpoint and key', async () => {
+  const bin = installed('claude');
+  fs.writeFileSync(path.join(bin, 'claude.exe'), '');
+  const { spawn, starts } = fakeSpawn((child, start) => {
+    const count = (start.stdin ?? '').split('"type":"image"').length - 1;
+    child.stdout.emit('data', Buffer.from(`${JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: { ...VERDICT, images: Array.from({ length: Math.max(count, 1) }, (_x, i) => ({ image: i + 1, verdict: 'clear', reason: '' })) } })}\n`));
+    child.emit('close', 0);
+  });
+  const u = await makeUploads({
+    deps: { screeningProvider: undefined, spawn, env: { PATH: bin, PATHEXT: '.EXE' } },
+    values: { global: { 'screening.engine': 'claude', 'screening.claudeEndpoint': 'https://anthropic-proxy.example.com', 'screening.codexEndpoint': 'https://openai-proxy.example.com/v1', 'uploads.autoUpload.images': false } },
+  });
+  await u.secrets.set(SCREENING_ENDPOINT_KEY_SECRETS.claude, 'sk-claude');
+  await u.secrets.set(SCREENING_ENDPOINT_KEY_SECRETS.codex, 'sk-codex');
+  await addAccount(u);
+  await u.call('upload_images', { target_studio_id: TARGET, images: [{ file: writePng(u.dataDir, 'a.png') }], model: MODEL });
+  await u.feature.service.settled();
+  assert.equal(u.feature.api.get(1).review.state, 'done', JSON.stringify(u.feature.api.get(1).review));
+  assert.equal(starts[0].options.env[SCREENING_CLAUDE_ENDPOINT.urlEnv], 'https://anthropic-proxy.example.com');
+  assert.equal(starts[0].options.env[SCREENING_CLAUDE_ENDPOINT.keyEnv], 'sk-claude');
 });

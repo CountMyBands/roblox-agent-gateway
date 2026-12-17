@@ -23,7 +23,7 @@ import { errorText } from '../../machines/backend.js';
 import { ACCOUNTS_KEYS_USES, ACCOUNTS_KEY_USE_LABELS, KEYS_CHECK_TIMEOUT_MS, KEYS_GATEWAY_SECRETS, KEYS_GRANT_USES, KEYS_INTROSPECT_URL, KEYS_SCOPES_FOR_USE, KEYS_STUDIO_SIGN_IN, KEYS_STUDIO_SIGN_IN_LABEL, KEYS_STUDIO_SIGN_IN_OPTIONAL, KEYS_STUDIO_SIGN_IN_TEXT, KEYS_STUDIO_SIGN_IN_USES, KEYS_STUDIO_SIGN_IN_DEFAULT_USES, KEYS_HOLD_MODERATED, KEYS_HELD_ACCOUNT_TEXT, KEYS_HELD_ACCOUNT_WHO, KEYS_MANUAL_HOLD_TEXT, KEYS_MODERATED_MATCH, KEYS_MODERATED_TEXT, KEYS_HOLD_CLEARS_ON_CHECK } from '../../constants/accounts.js';
 import { TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_SCOPE } from '../../constants/testCopies.js';
 import { UPLOADS_ALT_KEY_GRANT_SCOPE } from '../../constants/uploads.js';
-import { SCREENING_CODEX_ENDPOINT_KEY_SECRET } from '../../constants/screening.js';
+import { SCREENING_ENDPOINT_KEY_SECRETS, SCREENING_ENGINE_LABELS } from '../../constants/screening.js';
 import { fill } from '../../core/text.js';
 import { writeFileAtomic } from '../../core/files.js';
 
@@ -35,6 +35,13 @@ const UNAUTHORIZED = 401; // not-a-rule: HTTP status
 const NOT_FOUND = 404; // not-a-rule: HTTP status
 /** Roblox answers a key it doesn't know with a bad-request or unauthorized status. */
 const BAD_KEY = [BAD_REQUEST, UNAUTHORIZED];
+
+/** A screening engine's endpoint key name; any other engine is a bad request. @param {string} engine */
+const endpointSecret = (engine) => {
+  const name = Object.hasOwn(SCREENING_ENDPOINT_KEY_SECRETS, engine) ? SCREENING_ENDPOINT_KEY_SECRETS[/** @type {'codex'|'claude'} */ (engine)] : null;
+  if (!name) throw Object.assign(new Error(`No screening engine '${engine}': codex or claude.`), { status: BAD_REQUEST });
+  return name;
+};
 const ERROR_CHARS = 200; // not-a-rule: how much of Roblox's error text a status line keeps
 /** Every slot, in the Keys tab's order (no Generic Open Cloud slot any more). */
 const SLOT_USES = ACCOUNTS_KEYS_USES;
@@ -215,10 +222,14 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
       : { set: false };
     // What a key can be used for, with the words Uploads uses (ACCOUNTS_KEY_USE_LABELS), for the Add and Replace pills.
     const uses = SLOT_USES.map((id) => ({ id, label: useLabel(id) }));
-    // Codex's custom endpoint key (screening.codexEndpoint): set and when, never the value.
-    const endpointSecret = describeSecret(await secrets.meta(SCREENING_CODEX_ENDPOINT_KEY_SECRET), now());
-    const screeningEndpoint = endpointSecret.set ? { set: true, setAt: endpointSecret.setAt ?? null } : { set: false };
-    return { keys, cookie, screeningEndpoint, gateway: await gatewaySecrets(), uses, slots: await slots() };
+    // Each screening engine's custom endpoint key (screening.codexEndpoint, screening.claudeEndpoint): set and when, never the value.
+    /** @type {Record<string, {set: boolean, setAt?: string|null}>} */
+    const screeningEndpoints = {};
+    for (const [engine, name] of Object.entries(SCREENING_ENDPOINT_KEY_SECRETS)) {
+      const meta = describeSecret(await secrets.meta(name), now());
+      screeningEndpoints[engine] = meta.set ? { set: true, setAt: meta.setAt ?? null } : { set: false };
+    }
+    return { keys, cookie, screeningEndpoints, gateway: await gatewaySecrets(), uses, slots: await slots() };
   }
 
   /**
@@ -585,17 +596,22 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
       return list();
     },
     screeningEndpoint: {
-      /** Stores Codex's custom endpoint key (SCREENING_CODEX_ENDPOINT_KEY_SECRET); the next screening uses it. @param {string} value */
-      async set(value) {
+      /**
+       * Stores a screening engine's custom endpoint key (SCREENING_ENDPOINT_KEY_SECRETS: 'codex' or 'claude'); the next screening uses it.
+       * @param {string} engine @param {string} value
+       */
+      async set(engine, value) {
+        const name = endpointSecret(engine);
         const key = String(value ?? '').trim();
         if (!key) throw Object.assign(new Error("Paste the endpoint's API key."), { status: BAD_REQUEST });
         if (/\s/.test(key)) throw Object.assign(new Error('An API key has no spaces or line breaks. Copy just the key.'), { status: BAD_REQUEST });
-        await secrets.set(SCREENING_CODEX_ENDPOINT_KEY_SECRET, key);
-        activity?.event({ type: 'keys', message: 'Codex endpoint key set' });
+        await secrets.set(name, key);
+        activity?.event({ type: 'keys', message: `${SCREENING_ENGINE_LABELS[/** @type {'codex'|'claude'} */ (engine)]} endpoint key set` });
         return list();
       },
-      async remove() {
-        if (await secrets.delete(SCREENING_CODEX_ENDPOINT_KEY_SECRET)) activity?.event({ type: 'keys', message: 'Codex endpoint key removed' });
+      /** @param {string} engine */
+      async remove(engine) {
+        if (await secrets.delete(endpointSecret(engine))) activity?.event({ type: 'keys', message: `${SCREENING_ENGINE_LABELS[/** @type {'codex'|'claude'} */ (engine)]} endpoint key removed` });
         return list();
       },
     },

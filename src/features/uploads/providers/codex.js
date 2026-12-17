@@ -12,7 +12,7 @@ import { spawn as nodeSpawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  SCREENING_CODEX_ENDPOINT, SCREENING_CODEX_ENDPOINT_PATTERN, SCREENING_CODEX_ENDPOINT_PATTERN_TEXT,
+  SCREENING_CODEX_ENDPOINT, SCREENING_ENDPOINT_PATTERN, SCREENING_CODEX_ENDPOINT_PATTERN_TEXT,
   SCREENING_CODEX_NO_TOOLS_ARGS, SCREENING_CODEX_PATHS, SCREENING_CODEX_SANDBOX_ARGS, SCREENING_CODEX_STRIPPED_ENV, SCREENING_COMMAND,
   SCREENING_ENGINE_DEFAULT_MODEL, SCREENING_ENGINE_LABELS, SCREENING_STDERR_TAIL_CHARS,
 } from '../../../constants/screening.js';
@@ -77,7 +77,7 @@ export function createCodexProvider({ spawn = nodeSpawn, env = process.env, plat
       const custom = endpoint ? await endpoint() : null;
       const url = custom?.url?.trim() || null;
       // A wrong address is a local failure (no fallback hides it); Settings refuses one when it is saved, this catches a hand-edited file.
-      if (url && !new RegExp(SCREENING_CODEX_ENDPOINT_PATTERN).test(url)) throw new Error(`Could not run '${command}': the Codex endpoint ${SCREENING_CODEX_ENDPOINT_PATTERN_TEXT}. Fix it in Settings > Uploads & screening (screening.codexEndpoint).`);
+      if (url && !new RegExp(SCREENING_ENDPOINT_PATTERN).test(url)) throw new Error(`Could not run '${command}': the Codex endpoint ${SCREENING_CODEX_ENDPOINT_PATTERN_TEXT}. Fix it in Settings > Uploads & screening (screening.codexEndpoint).`);
       const key = url ? custom?.key?.trim() || null : null;
       const schemaPath = path.join(workDir, 'schema.json');
       const outputPath = path.join(workDir, 'verdict.json');

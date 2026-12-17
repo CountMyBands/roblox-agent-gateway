@@ -53,7 +53,7 @@ import {
   UPLOADS_ALT_KEY_CREATES_AS_OWNER, UPLOADS_ALT_KEY_GRANT_SCOPE, UPLOADS_ALT_KEY_GRANT_TYPES, UPLOADS_ALT_KEY_NAME_CACHE_MS, UPLOADS_ALT_KEY_TEXT,
   UPLOADS_ALT_KEY_WARN_EXPERIENCE, UPLOADS_STUDIO_IMAGE_URL_TTL_MS, UPLOADS_STUDIO_IMAGE_TOKEN_BYTES, UPLOADS_STUDIO_IMAGE_TEXT,
 } from '../../constants/uploads.js';
-import { SCREENING_CODEX_ENDPOINT_KEY_SECRET, SCREENING_PROMPT } from '../../constants/screening.js';
+import { SCREENING_ENDPOINT_KEY_SECRETS, SCREENING_PROMPT } from '../../constants/screening.js';
 import {
   ACCOUNTS_CHANGE_ONLY_FROM_HUB, ACCOUNTS_COOKIE_ALLOWED, ACCOUNTS_COOKIE_VERIFY_ON_SAVE, SECRETS_STORE, ACCOUNTS_KEY_USE_LABELS, ACCOUNTS_KEYS_USES,
   ACCOUNTS_USE_FOR_TYPE, KEYS_SCOPES_FOR_USE,
@@ -178,14 +178,18 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
   const studio = createStudioAccess({ router, now, sleep: deps.sleep, requirePlace: deps.requirePlace });
   // The machine a bad target_studio_id's refusal gives as an example, as v2 did ('<hub>:<id>').
   const exampleMachine = () => String(router?.hubName?.() ?? router?.hub?.() ?? 'machine');
-  /** Codex's custom endpoint, read before each screening: screening.codexEndpoint and the key the Keys page stores, or null for Codex's own sign-in. */
-  const codexEndpoint = async () => {
-    const url = String(rules.get('screening.codexEndpoint') ?? '').trim();
-    return url ? { url, key: await secrets.get(SCREENING_CODEX_ENDPOINT_KEY_SECRET) } : null;
+  /**
+   * An engine's custom endpoint, read before each screening: screening.codexEndpoint or screening.claudeEndpoint and the key the Keys
+   * page stores for it, or null for the program's own sign-in.
+   * @param {'codex'|'claude'} engine
+   */
+  const endpointOf = (engine) => async () => {
+    const url = String(rules.get(`screening.${engine}Endpoint`) ?? '').trim();
+    return url ? { url, key: await secrets.get(SCREENING_ENDPOINT_KEY_SECRETS[engine]) } : null;
   };
   /** @type {Record<string, ScreeningProvider>} one per screening engine (screening.engine, screening.fallbackEngine) */
   const providers = deps.screeningProviders
-    ?? (deps.screeningProvider ? { claude: deps.screeningProvider, codex: deps.screeningProvider } : createScreeningProviders({ spawn: deps.spawn, env: deps.env, now, codexEndpoint }));
+    ?? (deps.screeningProvider ? { claude: deps.screeningProvider, codex: deps.screeningProvider } : createScreeningProviders({ spawn: deps.spawn, env: deps.env, now, codexEndpoint: endpointOf('codex'), claudeEndpoint: endpointOf('claude') }));
   /** The engine and model a setting pair chooses, or null for none. @param {string} engineRule @param {string} modelRule */
   const slot = (engineRule, modelRule) => {
     const engine = String(rules.get(engineRule));

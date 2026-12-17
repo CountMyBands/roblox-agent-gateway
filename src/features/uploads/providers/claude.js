@@ -8,12 +8,15 @@
 // the command line but flags and the answer schema); the verdict comes back
 // as the stream's last `result` line, validated against the schema
 // (--json-schema). Tests run it with a fake spawn; it never runs with a real
-// model outside the app. spawn and the environment are injectable.
+// model outside the app. spawn and the environment are injectable. When
+// screening.claudeEndpoint names an Anthropic-compatible address, Claude Code
+// judges through it with the key the Keys page stores (SCREENING_CLAUDE_ENDPOINT),
+// both in its environment only; empty, it uses the user's own Claude login.
 import { spawn as nodeSpawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  SCREENING_CLAUDE_ARGS, SCREENING_CLAUDE_COMMAND, SCREENING_CLAUDE_EFFORTS, SCREENING_CLAUDE_MAX_IMAGE_BYTES, SCREENING_CLAUDE_MEDIA_TYPES,
+  SCREENING_CLAUDE_ARGS, SCREENING_CLAUDE_COMMAND, SCREENING_CLAUDE_ENDPOINT, SCREENING_CLAUDE_ENDPOINT_PATTERN_TEXT, SCREENING_ENDPOINT_PATTERN, SCREENING_CLAUDE_EFFORTS, SCREENING_CLAUDE_MAX_IMAGE_BYTES, SCREENING_CLAUDE_MEDIA_TYPES,
   SCREENING_CLAUDE_PATHS, SCREENING_CLAUDE_STDOUT_KEEP_CHARS, SCREENING_CLAUDE_STRIPPED_ENV, SCREENING_ENGINE_DEFAULT_MODEL, SCREENING_ENGINE_LABELS, SCREENING_STDERR_TAIL_CHARS,
 } from '../../../constants/screening.js';
 import { imageLabel } from '../screening.js';
@@ -26,6 +29,17 @@ const VERDICTS = new Set(['clear', 'caution', 'violation']);
 
 /** @param {NodeJS.ProcessEnv} env */
 export const claudeEnv = (env) => withoutEnv(env, SCREENING_CLAUDE_STRIPPED_ENV);
+
+/**
+ * Claude Code's environment for a custom endpoint (screening.claudeEndpoint): the gateway's own Anthropic variables removed
+ * (SCREENING_CLAUDE_ENDPOINT.clearedEnv), then the address and its key. With no endpoint, claudeEnv alone (the user's own login).
+ * @param {NodeJS.ProcessEnv} env @param {{url: string, key: string}|null} endpoint
+ */
+export function claudeRunEnv(env, endpoint) {
+  const base = claudeEnv(env);
+  if (!endpoint) return base;
+  return { ...withoutEnv(base, SCREENING_CLAUDE_ENDPOINT.clearedEnv), [SCREENING_CLAUDE_ENDPOINT.urlEnv]: endpoint.url, [SCREENING_CLAUDE_ENDPOINT.keyEnv]: endpoint.key };
+}
 
 /**
  * The command line: SCREENING_CLAUDE_ARGS, the answer schema (one line), the
@@ -110,10 +124,12 @@ export function parseClaudeOutput(stdout) {
 }
 
 /**
- * @param {{spawn?: typeof nodeSpawn, env?: NodeJS.ProcessEnv, platform?: string, command?: string, now?: () => number}} [deps]
+ * endpoint: read before every screening, so a change in Settings or on the Keys page applies to the next one: screening.claudeEndpoint's
+ * address and its stored key, or null when none is set.
+ * @param {{spawn?: typeof nodeSpawn, env?: NodeJS.ProcessEnv, platform?: string, command?: string, now?: () => number, endpoint?: () => Promise<{url: string, key: string|null}|null>}} [deps]
  * @returns {ScreeningProvider}
  */
-export function createClaudeProvider({ spawn = nodeSpawn, env = process.env, platform = process.platform, command = SCREENING_CLAUDE_COMMAND, now = Date.now } = {}) {
+export function createClaudeProvider({ spawn = nodeSpawn, env = process.env, platform = process.platform, command = SCREENING_CLAUDE_COMMAND, now = Date.now, endpoint } = {}) {
   /** @type {{command: string, viaShell: boolean}|null|undefined} */
   let resolved;
   const find = () => (resolved === undefined ? (resolved = resolveCommand(command, { env, platform, knownPaths: command === SCREENING_CLAUDE_COMMAND ? SCREENING_CLAUDE_PATHS : [] })) : resolved);
@@ -126,6 +142,12 @@ export function createClaudeProvider({ spawn = nodeSpawn, env = process.env, pla
       if (model !== '' && !isModelName(model)) throw new Error(`Could not run '${command}': '${model}' is not a plain model name (letters, digits and . _ : / - only). Fix the screening model in Settings > Uploads & screening.`);
       const program = find();
       if (!program) throw new Error(`Could not run '${command}': not found on PATH.`);
+      const custom = endpoint ? await endpoint() : null;
+      const url = custom?.url?.trim() || null;
+      const key = url ? custom?.key?.trim() || null : null;
+      // A wrong address or a missing key is a local failure (no fallback hides it). Without a key Claude Code would send the user's own sign-in to the address.
+      if (url && !new RegExp(SCREENING_ENDPOINT_PATTERN).test(url)) throw new Error(`Could not run '${command}': the Claude Code endpoint ${SCREENING_CLAUDE_ENDPOINT_PATTERN_TEXT}. Fix it in Settings > Uploads & screening (screening.claudeEndpoint).`);
+      if (url && !key) throw new Error(`Could not run '${command}': the Claude Code endpoint has no key. Set it on the Keys page, or empty screening.claudeEndpoint in Settings > Uploads & screening to use your Claude sign-in.`);
       const input = claudeInput(prompt, images, labels);
       // An empty model setting judges with the named default (SCREENING_ENGINE_DEFAULT_MODEL), never Claude Code's own.
       const args = claudeArgs({ model: model || SCREENING_ENGINE_DEFAULT_MODEL.claude, effort, schema });
@@ -133,7 +155,7 @@ export function createClaudeProvider({ spawn = nodeSpawn, env = process.env, pla
         const started = now();
         const line = launchLine(program, args, env);
         /** @type {import('node:child_process').SpawnOptions} */
-        const options = { cwd: workDir, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: claudeEnv(env), windowsVerbatimArguments: line.verbatim };
+        const options = { cwd: workDir, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: claudeRunEnv(env, url && key ? { url, key } : null), windowsVerbatimArguments: line.verbatim };
         const child = spawn(line.file, line.args, options);
         let stdout = '';
         let stderr = '';

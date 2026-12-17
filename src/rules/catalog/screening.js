@@ -5,7 +5,7 @@
 // prompt and what a failed screening does are fixed in src/constants/screening.js.
 // v2: lib/assets/review.js and reference/screening-prompt.md.
 import { defineRule, t } from '../define.js';
-import { SCREENING_CODEX_ENDPOINT_PATTERN, SCREENING_CODEX_ENDPOINT_PATTERN_TEXT, SCREENING_ENGINE_DEFAULT_MODEL, SCREENING_MODEL_SUGGESTIONS } from '../../constants/screening.js';
+import { SCREENING_CLAUDE_ENDPOINT_PATTERN_TEXT, SCREENING_ENDPOINT_PATTERN, SCREENING_CODEX_ENDPOINT_PATTERN_TEXT, SCREENING_ENGINE_DEFAULT_MODEL, SCREENING_MODEL_SUGGESTIONS } from '../../constants/screening.js';
 
 const group = 'screening';
 const IMAGE_TOOLS = ['upload_images', 'upload_game_passes', 'upload_products', 'update_game_passes', 'update_products', 'upload_badges'];
@@ -37,8 +37,16 @@ export default [
   // A custom endpoint for Codex (the user, 2026-12-17): empty uses Codex's own sign-in.
   defineRule({
     id: 'screening.codexEndpoint', title: 'Codex endpoint', group,
-    type: t.text({ pattern: SCREENING_CODEX_ENDPOINT_PATTERN, patternText: SCREENING_CODEX_ENDPOINT_PATTERN_TEXT }), default: '', level: 'advanced', safetyRail: true,
+    type: t.text({ pattern: SCREENING_ENDPOINT_PATTERN, patternText: SCREENING_CODEX_ENDPOINT_PATTERN_TEXT }), default: '', level: 'advanced', safetyRail: true,
     why: 'An OpenAI-compatible address (e.g. a proxy, ending in /v1) that Codex screens through instead of your Codex sign-in; its API key goes on the Keys page. Empty: Codex uses its own sign-in.',
+    appliesTo: ['Approvals', 'Keys'],
+    v2: 'none',
+  }),
+  // A custom endpoint for Claude Code (the user, 2026-12-17: "do claude code too"): empty uses the Claude sign-in.
+  defineRule({
+    id: 'screening.claudeEndpoint', title: 'Claude Code endpoint', group,
+    type: t.text({ pattern: SCREENING_ENDPOINT_PATTERN, patternText: SCREENING_CLAUDE_ENDPOINT_PATTERN_TEXT }), default: '', level: 'advanced', safetyRail: true,
+    why: 'An Anthropic-compatible address (e.g. a proxy, without /v1) that Claude Code screens through instead of your Claude sign-in; its API key goes on the Keys page, and without one no screening runs. Empty: Claude Code uses its own sign-in.',
     appliesTo: ['Approvals', 'Keys'],
     v2: 'none',
   }),

@@ -8,6 +8,8 @@ const POLL_MS = 5000;
 const SEEN_HOLDS_KEY = 'rag.seenHeldKeys';
 const STUDIO = 'studio';
 const STUDIO_LABEL = "Studio's sign-in";
+/** The screening engines with a custom endpoint key, in the Keys page's order (screening.codexEndpoint, screening.claudeEndpoint). */
+const ENDPOINT_ENGINES = { codex: 'Codex', claude: 'Claude Code' };
 
 function slotSupportsStudio(slot) {
   if (typeof slot?.studioAllowed === 'boolean') return slot.studioAllowed || Boolean(slot.studioOnly);
@@ -155,7 +157,8 @@ export async function mount(ctx) {
   let holdingKeyId = null;
   let holdReason = '';
   let removingCookie = false;
-  let removingEndpointKey = false;
+  /** @type {string|null} the screening engine whose endpoint key is being removed */
+  let removingEndpointKey = null;
   let busyId = null;
   let dialog = null;
   let alive = true;
@@ -230,7 +233,7 @@ export async function mount(ctx) {
       } else if (d.kind === 'edit') {
         data = await post(`/keys/${encodeURIComponent(d.id)}`, { label: d.label.trim(), ...(replacingSecret ? { value: d.value } : {}) });
       } else if (d.kind === 'endpoint') {
-        data = await post('/keys/screening-endpoint', { value: d.value });
+        data = await post(`/keys/screening-endpoint/${encodeURIComponent(d.engine)}`, { value: d.value });
       } else {
         data = await post('/keys/cookie', { value: d.value });
       }
@@ -253,7 +256,7 @@ export async function mount(ctx) {
     const isCookie = d.kind === 'cookie';
     const isEndpoint = d.kind === 'endpoint';
     const isEdit = d.kind === 'edit';
-    const title = d.kind === 'add' ? 'Add Open Cloud key' : isEdit ? `Edit ${d.origLabel || 'key'}` : isEndpoint ? 'Codex endpoint key' : 'Set Roblox cookie';
+    const title = d.kind === 'add' ? 'Add Open Cloud key' : isEdit ? `Edit ${d.origLabel || 'key'}` : isEndpoint ? `${ENDPOINT_ENGINES[d.engine] ?? ''} endpoint key`.trim() : 'Set Roblox cookie';
     const busyLabel = (isEdit && !d.value.trim()) || isEndpoint ? 'Saving…' : 'Checking with Roblox…';
     render(dialogEl, h('div', { class: 'scrim', onclick: (e) => { if (e.target === e.currentTarget && !d.busy) close(); } },
       h('div', { class: 'window dlg wdlg narrow', role: 'dialog', 'aria-modal': 'true', onkeydown: (e) => { if (e.key === 'Escape' && !d.busy) close(); } },
@@ -318,7 +321,7 @@ export async function mount(ctx) {
       // 3. ROBLOX COOKIE (user-managed; for badge icons & cookie place downloads)
       cookieSection(),
 
-      // 4. CODEX ENDPOINT KEY (screening.codexEndpoint's key; the address is in Settings)
+      // 4. SCREENING ENDPOINT KEYS (screening.codexEndpoint's and screening.claudeEndpoint's keys; the addresses are in Settings)
       endpointSection());
   }
 
@@ -598,30 +601,43 @@ export async function mount(ctx) {
               ] : (hub ? h('button', { class: 'btn small', onclick: () => openDialog('cookie') }, 'Set cookie') : null)))));
   }
 
-  /** The key for Codex's custom endpoint (Settings › Uploads & screening › Codex endpoint): set or not, never the value. */
+  /** Opens the endpoint key dialog for one screening engine. @param {string} engine */
+  function openEndpointDialog(engine) {
+    openDialog('endpoint');
+    dialog.engine = engine;
+    drawDialog();
+    /** @type {HTMLInputElement|null} */ (dialogEl.querySelector('input[type=password]'))?.focus();
+  }
+
+  /** The keys for the screening engines' custom endpoints (Settings › Uploads & screening › Codex / Claude Code endpoint): set or not, never the value. */
   function endpointSection() {
-    const e = data.screeningEndpoint ?? { set: false };
+    const all = data.screeningEndpoints ?? {};
     const call = (/** @type {() => Promise<*>} */ fn, /** @type {string} */ done, /** @type {string} */ failed) => async () => {
-      try { data = await fn(); removingEndpointKey = false; showToast(done); } catch (err) { showToast(humanError(err, failed)); }
+      try { data = await fn(); removingEndpointKey = null; showToast(done); } catch (err) { showToast(humanError(err, failed)); }
       draw();
     };
-    return h('section', { 'aria-label': 'Codex endpoint key' },
-      h('div', { class: 'ky-h quiet' }, h('h2', null, 'Codex endpoint'),
-        h('a', { class: 'cap ky-link', href: '#/settings/uploads?highlight=screening.codexEndpoint' }, 'Address in Settings')),
-      h('div', { class: 'card' },
-        removingEndpointKey ? h('div', { class: 'inline-ask bad', style: { margin: '10px' } },
-          h('p', null, h('b', null, 'Remove the endpoint key?'), ' Codex sends no key to the endpoint until you set one.'),
+    const row = (/** @type {string} */ engine, /** @type {string} */ label) => {
+      const e = all[engine] ?? { set: false };
+      if (removingEndpointKey === engine) {
+        return h('div', { class: 'inline-ask bad', style: { margin: '10px' } },
+          h('p', null, h('b', null, `Remove the ${label} endpoint key?`), engine === 'claude' ? ' Claude Code screenings through the endpoint stop until you set one.' : ' Codex sends no key to the endpoint until you set one.'),
           h('div', { class: 'inline-ask-b' },
-            h('button', { class: 'btn small danger', onclick: call(() => del('/keys/screening-endpoint'), 'Endpoint key removed', 'Could not remove the key.') }, 'Remove key'),
-            h('button', { class: 'btn small', onclick: () => { removingEndpointKey = false; draw(); } }, 'Cancel')))
-          : h('div', { class: 'ky-row' },
-            h('b', { class: 'ink' }, 'API key'),
-            h('span', { class: 'muted' }, e.set ? `· Set ${e.setAt ? agoText(e.setAt) : ''}`.trim() : '· Not set'),
-            h('span', { class: 'r' },
-              hub ? (e.set ? [
-                h('button', { class: 'btn small', onclick: () => openDialog('endpoint') }, 'Replace'),
-                h('button', { class: 'btn small', onclick: () => { removingEndpointKey = true; draw(); } }, 'Remove'),
-              ] : h('button', { class: 'btn small', onclick: () => openDialog('endpoint') }, 'Set key')) : null))));
+            h('button', { class: 'btn small danger', onclick: call(() => del(`/keys/screening-endpoint/${engine}`), 'Endpoint key removed', 'Could not remove the key.') }, 'Remove key'),
+            h('button', { class: 'btn small', onclick: () => { removingEndpointKey = null; draw(); } }, 'Cancel')));
+      }
+      return h('div', { class: 'ky-row' },
+        h('b', { class: 'ink' }, `${label} key`),
+        h('span', { class: 'muted' }, e.set ? `· Set ${e.setAt ? agoText(e.setAt) : ''}`.trim() : '· Not set'),
+        h('span', { class: 'r' },
+          hub ? (e.set ? [
+            h('button', { class: 'btn small', onclick: () => openEndpointDialog(engine) }, 'Replace'),
+            h('button', { class: 'btn small', onclick: () => { removingEndpointKey = engine; draw(); } }, 'Remove'),
+          ] : h('button', { class: 'btn small', onclick: () => openEndpointDialog(engine) }, 'Set key')) : null));
+    };
+    return h('section', { 'aria-label': 'Screening endpoint keys' },
+      h('div', { class: 'ky-h quiet' }, h('h2', null, 'Screening endpoints'),
+        h('a', { class: 'cap ky-link', href: '#/settings/uploads?highlight=screening.codexEndpoint' }, 'Addresses in Settings')),
+      h('div', { class: 'card' }, ...Object.entries(ENDPOINT_ENGINES).map(([engine, label]) => row(engine, label))));
   }
 
   const onDocClick = () => {

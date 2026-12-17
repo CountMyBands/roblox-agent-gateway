@@ -340,24 +340,27 @@ export const SCREENING_CODEX_ENDPOINT = Object.freeze({
 });
 
 /**
- * Where the custom endpoint's API key is kept: the gateway's secret store (the OS keychain), set and removed only on the Keys page.
+ * Where each screening engine's custom endpoint key is kept (screening.codexEndpoint, screening.claudeEndpoint), by engine: the gateway's
+ * secret store (the OS keychain), set and removed only on the Keys page.
  *
  * Why: a key is a secret, and settings are read by agents (settings_get) and shown in Settings; the Keys page is the one home for secrets
- * and never shows a value back (ACCOUNTS_SECRETS_NEVER_SHOWN).
+ * and never shows a value back (ACCOUNTS_SECRETS_NEVER_SHOWN). One key per engine: an OpenAI-style and an Anthropic-style endpoint are
+ * often different services.
  * v2: none
- * Learned from: 2026-12-17, the user
+ * Learned from: 2026-12-17, the user ("do claude code too")
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  */
-export const SCREENING_CODEX_ENDPOINT_KEY_SECRET = 'screening:codexEndpointKey';
+export const SCREENING_ENDPOINT_KEY_SECRETS = Object.freeze({ codex: 'screening:codexEndpointKey', claude: 'screening:claudeEndpointKey' });
 
 /**
- * What a screening.codexEndpoint value must look like: an http(s) address with no spaces, quotes or characters cmd.exe would act on
- * (SCREENING_CMD_UNSAFE_PATTERN), as a regular expression.
+ * What a screening.codexEndpoint or screening.claudeEndpoint value must look like: an http(s) address with no spaces, quotes or characters
+ * cmd.exe would act on (SCREENING_CMD_UNSAFE_PATTERN), as a regular expression.
  *
- * Why: the address goes on Codex's command line (-c model_providers.<id>.base_url=...); anything else is refused when it is saved.
+ * Why: Codex's address goes on its command line (-c model_providers.<id>.base_url=...), Claude Code's in its environment; anything else is
+ * refused when it is saved.
  * v2: none
  */
-export const SCREENING_CODEX_ENDPOINT_PATTERN = '^https?://[^\\s"\'&|<>^%!]+$';
+export const SCREENING_ENDPOINT_PATTERN = '^https?://[^\\s"\'&|<>^%!]+$';
 
 /**
  * What Settings says when screening.codexEndpoint is not an address it can use.
@@ -366,6 +369,14 @@ export const SCREENING_CODEX_ENDPOINT_PATTERN = '^https?://[^\\s"\'&|<>^%!]+$';
  * v2: none
  */
 export const SCREENING_CODEX_ENDPOINT_PATTERN_TEXT = 'must be empty or an http(s) address such as https://proxy.example.com/v1 (no spaces, quotes or & | < > ^ % !)';
+
+/**
+ * What Settings says when screening.claudeEndpoint is not an address it can use.
+ *
+ * Why: as SCREENING_CODEX_ENDPOINT_PATTERN_TEXT; an Anthropic-style address has no /v1 (Claude Code adds /v1/messages itself).
+ * v2: none
+ */
+export const SCREENING_CLAUDE_ENDPOINT_PATTERN_TEXT = 'must be empty or an http(s) address such as https://proxy.example.com (no spaces, quotes or & | < > ^ % !)';
 
 // ------------------------------------------------- Claude Code (added 2026-12-04)
 
@@ -444,6 +455,24 @@ export const SCREENING_CLAUDE_STDOUT_KEEP_CHARS = 1_000_000;
  * Platform fact (Studio, Roblox or the OS).
  */
 export const SCREENING_CLAUDE_STRIPPED_ENV = Object.freeze(['ELECTRON_RUN_AS_NODE', 'ELECTRON_NO_ATTACH_CONSOLE', 'NODE_OPTIONS', 'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT']);
+
+/**
+ * How Claude Code reaches a custom endpoint (the setting screening.claudeEndpoint): the environment variables Claude Code reads for an
+ * Anthropic-compatible address and its key, and the ones removed from the gateway's own environment first so only the setting and the
+ * stored key decide where screenings go and what they send.
+ *
+ * Why: the user (2026-12-17): "do claude code too", after Codex got screening.codexEndpoint. An Anthropic-compatible proxy (e.g.
+ * CLIProxyAPI) takes Claude Code through ANTHROPIC_BASE_URL with ANTHROPIC_AUTH_TOKEN (Claude Code's own way; its settings files are not
+ * loaded, so the environment is the way in). The key goes in the environment, never on the command line. With an address but no key
+ * the screening is refused: Claude Code would otherwise send the user's own Claude sign-in to that address.
+ * v2: none
+ * Learned from: 2026-12-17, the user
+ */
+export const SCREENING_CLAUDE_ENDPOINT = Object.freeze({
+  urlEnv: 'ANTHROPIC_BASE_URL',
+  keyEnv: 'ANTHROPIC_AUTH_TOKEN',
+  clearedEnv: Object.freeze(['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX']),
+});
 
 /**
  * Characters that may not reach cmd.exe when a program is only an npm .cmd shim.

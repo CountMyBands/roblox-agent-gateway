@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createKeys, permissionChips, keyStatus } from '../src/features/keys/index.js';
 import { KEYS_INTROSPECT_URL, KEYS_STUDIO_SIGN_IN, KEYS_STUDIO_SIGN_IN_LABEL } from '../src/constants/accounts.js';
-import { SCREENING_CODEX_ENDPOINT_KEY_SECRET } from '../src/constants/screening.js';
+import { SCREENING_ENDPOINT_KEY_SECRETS } from '../src/constants/screening.js';
 import { makeUploads } from './uploads-fakes.mjs';
 import { startGateway } from './helpers.mjs';
 
@@ -511,30 +511,39 @@ test('upload_animations with a key in the Animations slot: the Studio serializes
   assert.equal(posts(u).length, 3);
 });
 
-test("the Codex endpoint key: set, replaced and removed only through the Keys routes (the hub's), kept in the secret store, never shown", async () => {
+test("the screening endpoint keys (Codex, Claude Code): set, replaced and removed only through the Keys routes (the hub's), one per engine, kept in the secret store, never shown", async () => {
   const { u, keys } = await setup();
   let view = await keys.list();
-  assert.deepEqual(view.screeningEndpoint, { set: false });
-  view = await keys.screeningEndpoint.set('  sk-endpoint-VALUE  ');
-  assert.equal(view.screeningEndpoint.set, true);
-  assert.ok(view.screeningEndpoint.setAt);
-  assert.equal(await u.secrets.get(SCREENING_CODEX_ENDPOINT_KEY_SECRET), 'sk-endpoint-VALUE');
-  assert.doesNotMatch(JSON.stringify(view), /sk-endpoint-VALUE/);
-  await assert.rejects(keys.screeningEndpoint.set(' '), /Paste the endpoint's API key/);
-  await assert.rejects(keys.screeningEndpoint.set('two words'), /no spaces/);
-  view = await keys.screeningEndpoint.remove();
-  assert.deepEqual(view.screeningEndpoint, { set: false });
-  assert.equal(await u.secrets.get(SCREENING_CODEX_ENDPOINT_KEY_SECRET), null);
+  assert.deepEqual(view.screeningEndpoints, { codex: { set: false }, claude: { set: false } });
+  view = await keys.screeningEndpoint.set('codex', '  sk-endpoint-VALUE  ');
+  assert.equal(view.screeningEndpoints.codex.set, true);
+  assert.ok(view.screeningEndpoints.codex.setAt);
+  assert.deepEqual(view.screeningEndpoints.claude, { set: false }, 'one key per engine');
+  assert.equal(await u.secrets.get(SCREENING_ENDPOINT_KEY_SECRETS.codex), 'sk-endpoint-VALUE');
+  view = await keys.screeningEndpoint.set('claude', 'sk-claude-VALUE');
+  assert.equal(view.screeningEndpoints.claude.set, true);
+  assert.equal(await u.secrets.get(SCREENING_ENDPOINT_KEY_SECRETS.claude), 'sk-claude-VALUE');
+  assert.doesNotMatch(JSON.stringify(view), /sk-endpoint-VALUE|sk-claude-VALUE/);
+  await assert.rejects(keys.screeningEndpoint.set('codex', ' '), /Paste the endpoint's API key/);
+  await assert.rejects(keys.screeningEndpoint.set('claude', 'two words'), /no spaces/);
+  await assert.rejects(keys.screeningEndpoint.set('gemini', 'sk-x'), (e) => e.status === 400 && /codex or claude/.test(e.message));
+  await assert.rejects(keys.screeningEndpoint.set('__proto__', 'sk-x'), (e) => e.status === 400);
+  view = await keys.screeningEndpoint.remove('codex');
+  assert.deepEqual(view.screeningEndpoints, { codex: { set: false }, claude: view.screeningEndpoints.claude });
+  assert.equal(await u.secrets.get(SCREENING_ENDPOINT_KEY_SECRETS.codex), null);
+  assert.equal(await u.secrets.get(SCREENING_ENDPOINT_KEY_SECRETS.claude), 'sk-claude-VALUE', 'removing one leaves the other');
 
   const g = await startGateway([], { mode: 'full' });
   try {
-    assert.equal((await g.api('POST', '/keys/screening-endpoint', { value: 'sk-x' }, { as: null })).status, 401);
-    let r = await g.api('POST', '/keys/screening-endpoint', { value: 'sk-route-VALUE' });
+    assert.equal((await g.api('POST', '/keys/screening-endpoint/claude', { value: 'sk-x' }, { as: null })).status, 401);
+    let r = await g.api('POST', '/keys/screening-endpoint/claude', { value: 'sk-route-VALUE' });
     assert.equal(r.status, 200, r.text);
-    assert.equal(r.body.screeningEndpoint.set, true);
+    assert.equal(r.body.screeningEndpoints.claude.set, true);
+    assert.deepEqual(r.body.screeningEndpoints.codex, { set: false });
     assert.doesNotMatch(r.text, /sk-route-VALUE/);
     assert.deepEqual(r.body.keys, [], 'not an Open Cloud key');
-    r = await g.api('DELETE', '/keys/screening-endpoint');
-    assert.deepEqual(r.body.screeningEndpoint, { set: false });
+    assert.equal((await g.api('POST', '/keys/screening-endpoint/other', { value: 'sk-x' })).status, 400);
+    r = await g.api('DELETE', '/keys/screening-endpoint/claude');
+    assert.deepEqual(r.body.screeningEndpoints.claude, { set: false });
   } finally { await g.close(); }
 });

@@ -26,7 +26,7 @@ export const PAGES = {
   // Screening first: an image is screened, then approved (the user, 2026-12-04). '@approval' is the two lists by asset type.
   uploads: {
     title: 'Uploads & screening', group: 'Rules', icon: 'upload', sections: [
-      { title: 'Screening', rows: ['screening.enabled', 'screening.engine', 'screening.model', 'screening.codexEndpoint', 'screening.fallbackEngine', 'screening.fallbackModel', 'screening.effort'] },
+      { title: 'Screening', rows: ['screening.enabled', 'screening.engine', 'screening.model', 'screening.codexEndpoint', 'screening.claudeEndpoint', 'screening.fallbackEngine', 'screening.fallbackModel', 'screening.effort'] },
       { title: 'Approval', rows: ['uploads.locked', '@approval', 'uploads.approvalExpiryHours'] },
       // What an upload makes on Roblox (the user, 2026-12-08: settings, default as before).
       { title: 'New on Roblox', rows: ['uploads.monetization.createOnSale', 'uploads.badges.createActive', 'uploads.attribution', 'uploads.altKey.grantUse'] },
@@ -174,6 +174,7 @@ const LINE = {
   'screening.enabled': 'A second opinion on every image before it goes up.',
   'screening.engine': 'The AI that judges each image, on your own login.',
   'screening.codexEndpoint': 'Codex judges through this address instead of your Codex sign-in. Its key goes on the Keys page.',
+  'screening.claudeEndpoint': 'Claude Code judges through this address instead of your Claude sign-in. Its key goes on the Keys page.',
   'screening.fallbackEngine': 'Used when the first one has no usage left.',
   'playtests.scripted.maxCopiesPerRun': 'Most test copies one run uses at once.',
   'playtests.scripted.maxClients': 'Most players in a multiplayer test. Each one uses a copy slot.',
@@ -324,7 +325,7 @@ export const isFullFolder = (text) => /^(~(?:[\\/]|$)|[\\/]|[A-Za-z]:[\\/])/.tes
 export const FOLDER_NOT_FULL = 'Give the full path, like C:\\Users\\you\\Models or ~/Models.';
 
 /** What an empty text setting means, shown greyed in its box (a model box names its engine's default: modelHint). */
-const EMPTY_MEANS = { 'screening.model': 'Default model', 'screening.fallbackModel': 'Default model', 'playtests.scripted.reportDir': 'Gateway data folder', 'uploads.attribution': 'No line', 'screening.codexEndpoint': 'Codex sign-in' };
+const EMPTY_MEANS = { 'screening.model': 'Default model', 'screening.fallbackModel': 'Default model', 'playtests.scripted.reportDir': 'Gateway data folder', 'uploads.attribution': 'No line', 'screening.codexEndpoint': 'Codex sign-in', 'screening.claudeEndpoint': 'Claude sign-in' };
 
 /** Each screening model box and the engine setting it belongs to. */
 export const MODEL_OF_ENGINE = { 'screening.model': 'screening.engine', 'screening.fallbackModel': 'screening.fallbackEngine' };
