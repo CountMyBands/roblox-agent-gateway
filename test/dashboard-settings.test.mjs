@@ -138,8 +138,9 @@ test("Approval's two lists (Alex, 2026-12-05): where a type sits is its switch; 
 
 test('Screening: engine and model for the screening and its fallback, all under Advanced; each model box greys its engine\'s default', () => {
   const screening = S.PAGES.uploads.sections.find((s) => s.title === 'Screening');
-  assert.deepEqual(screening.rows, ['screening.enabled', 'screening.engine', 'screening.model', 'screening.fallbackEngine', 'screening.fallbackModel', 'screening.effort']);
+  assert.deepEqual(screening.rows, ['screening.enabled', 'screening.engine', 'screening.model', 'screening.codexEndpoint', 'screening.fallbackEngine', 'screening.fallbackModel', 'screening.effort']);
   const def = (id) => defs.find((d) => d.id === id);
+  assert.deepEqual([def('screening.codexEndpoint').type.kind, def('screening.codexEndpoint').default, def('screening.codexEndpoint').level], ['text', '', 'advanced'], "Codex endpoint: empty is Codex's own sign-in");
   assert.deepEqual(def('screening.engine').type, { kind: 'choice', options: ['claude', 'codex'] }, 'two options: Claude Code, Codex');
   assert.equal(def('screening.engine').default, 'codex');
   assert.deepEqual(def('screening.fallbackEngine').type.options, ['none', 'claude', 'codex']);

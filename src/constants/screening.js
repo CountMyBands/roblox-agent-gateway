@@ -318,7 +318,54 @@ export const SCREENING_CODEX_NO_TOOLS_ARGS = Object.freeze([
  * Platform fact (Studio, Roblox or the OS).
  * Was the fixed rule screening.codex.strippedEnv.
  */
-export const SCREENING_CODEX_STRIPPED_ENV = Object.freeze(['ELECTRON_RUN_AS_NODE', 'ELECTRON_NO_ATTACH_CONSOLE', 'NODE_OPTIONS', 'CODEX_CLI_PATH']);
+export const SCREENING_CODEX_STRIPPED_ENV = Object.freeze(['ELECTRON_RUN_AS_NODE', 'ELECTRON_NO_ATTACH_CONSOLE', 'NODE_OPTIONS', 'CODEX_CLI_PATH', 'RAG_SCREENING_ENDPOINT_KEY']);
+
+/**
+ * How Codex reaches a custom endpoint (the setting screening.codexEndpoint): the id, name and wire protocol of the model provider the
+ * gateway gives Codex with -c model_providers.<id>.* (Codex's own way to add one; the user's Codex config is not loaded, so it is given
+ * on every run), and the environment variable that carries the endpoint's API key to Codex (model_providers.<id>.env_key).
+ *
+ * Why: the user (2026-12-17): "let Codex use a custom endpoint ... If it's not defined, then it should just use the Codex default". An
+ * OpenAI-compatible proxy (e.g. CLIProxyAPI) speaks the Responses API, which Codex uses for every OpenAI model. The key goes in the
+ * environment, never on the command line (where other programs can read it), and is removed from the gateway's own environment first
+ * (SCREENING_CODEX_STRIPPED_ENV) so only the stored key reaches Codex.
+ * v2: none
+ * Learned from: 2026-12-17, the user
+ */
+export const SCREENING_CODEX_ENDPOINT = Object.freeze({
+  providerId: 'rag_screening',
+  providerName: 'screening-endpoint',
+  wireApi: 'responses',
+  keyEnv: 'RAG_SCREENING_ENDPOINT_KEY',
+});
+
+/**
+ * Where the custom endpoint's API key is kept: the gateway's secret store (the OS keychain), set and removed only on the Keys page.
+ *
+ * Why: a key is a secret, and settings are read by agents (settings_get) and shown in Settings; the Keys page is the one home for secrets
+ * and never shows a value back (ACCOUNTS_SECRETS_NEVER_SHOWN).
+ * v2: none
+ * Learned from: 2026-12-17, the user
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ */
+export const SCREENING_CODEX_ENDPOINT_KEY_SECRET = 'screening:codexEndpointKey';
+
+/**
+ * What a screening.codexEndpoint value must look like: an http(s) address with no spaces, quotes or characters cmd.exe would act on
+ * (SCREENING_CMD_UNSAFE_PATTERN), as a regular expression.
+ *
+ * Why: the address goes on Codex's command line (-c model_providers.<id>.base_url=...); anything else is refused when it is saved.
+ * v2: none
+ */
+export const SCREENING_CODEX_ENDPOINT_PATTERN = '^https?://[^\\s"\'&|<>^%!]+$';
+
+/**
+ * What Settings says when screening.codexEndpoint is not an address it can use.
+ *
+ * Why: a wrong address must be refused when it is saved, in words that say what to type.
+ * v2: none
+ */
+export const SCREENING_CODEX_ENDPOINT_PATTERN_TEXT = 'must be empty or an http(s) address such as https://proxy.example.com/v1 (no spaces, quotes or & | < > ^ % !)';
 
 // ------------------------------------------------- Claude Code (added 2026-12-04)
 

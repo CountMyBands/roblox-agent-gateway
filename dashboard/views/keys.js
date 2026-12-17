@@ -155,6 +155,7 @@ export async function mount(ctx) {
   let holdingKeyId = null;
   let holdReason = '';
   let removingCookie = false;
+  let removingEndpointKey = false;
   let busyId = null;
   let dialog = null;
   let alive = true;
@@ -212,14 +213,14 @@ export async function mount(ctx) {
   function openDialog(kind, key = null, pinSlot = null) {
     dialog = { kind, id: key?.id, origLabel: key?.label ?? '', label: key?.label ?? '', value: '', pinSlot, busy: false, error: null };
     drawDialog();
-    /** @type {HTMLInputElement|null} */ (dialogEl.querySelector(kind === 'cookie' ? 'input[type=password]' : 'input[name=label]'))?.focus();
+    /** @type {HTMLInputElement|null} */ (dialogEl.querySelector(kind === 'cookie' || kind === 'endpoint' ? 'input[type=password]' : 'input[name=label]'))?.focus();
   }
 
   async function saveDialog() {
     if (!dialog || dialog.busy) return;
     const d = dialog;
     if (d.kind === 'edit' && !d.label.trim()) { d.error = 'Enter a name.'; drawDialog(); return; }
-    if (!d.value.trim() && d.kind !== 'edit') { d.error = d.kind === 'cookie' ? 'Paste the cookie.' : 'Paste the API key.'; drawDialog(); return; }
+    if (!d.value.trim() && d.kind !== 'edit') { d.error = d.kind === 'cookie' ? 'Paste the cookie.' : d.kind === 'endpoint' ? "Paste the endpoint's API key." : 'Paste the API key.'; drawDialog(); return; }
     const replacingSecret = Boolean(d.value.trim());
     const before = new Set((data?.keys ?? []).map((/** @type {*} */ x) => x.id));
     d.busy = true; d.error = null; drawDialog();
@@ -228,6 +229,8 @@ export async function mount(ctx) {
         data = await post('/keys', { label: d.label.trim(), value: d.value, uses: d.pinSlot ? [d.pinSlot] : [] });
       } else if (d.kind === 'edit') {
         data = await post(`/keys/${encodeURIComponent(d.id)}`, { label: d.label.trim(), ...(replacingSecret ? { value: d.value } : {}) });
+      } else if (d.kind === 'endpoint') {
+        data = await post('/keys/screening-endpoint', { value: d.value });
       } else {
         data = await post('/keys/cookie', { value: d.value });
       }
@@ -236,7 +239,7 @@ export async function mount(ctx) {
       // A key Roblox refused is kept (its card says so), but the toast says it at once rather than "Key added".
       const added = d.kind === 'add' || replacingSecret ? (data?.keys ?? []).find((x) => (d.kind === 'add' ? !before.has(x.id) : x.id === d.id)) : null;
       const refused = added && ['bad', 'expired', 'off', 'failed'].includes(added.status) ? keyStatusWord(added.status) : null;
-      showToast(refused ? `${d.kind === 'add' ? 'Key added' : 'Key updated'}, but Roblox says: ${refused.toLowerCase()}` : d.kind === 'cookie' ? 'Cookie saved' : d.kind === 'add' ? 'Key added' : replacingSecret ? 'Key updated' : 'Key renamed');
+      showToast(refused ? `${d.kind === 'add' ? 'Key added' : 'Key updated'}, but Roblox says: ${refused.toLowerCase()}` : d.kind === 'cookie' ? 'Cookie saved' : d.kind === 'endpoint' ? 'Endpoint key saved' : d.kind === 'add' ? 'Key added' : replacingSecret ? 'Key updated' : 'Key renamed');
     } catch (e) {
       d.busy = false; d.error = humanError(e);
     }
@@ -248,15 +251,16 @@ export async function mount(ctx) {
     const d = dialog;
     const close = () => { dialog = null; drawDialog(); };
     const isCookie = d.kind === 'cookie';
+    const isEndpoint = d.kind === 'endpoint';
     const isEdit = d.kind === 'edit';
-    const title = d.kind === 'add' ? 'Add Open Cloud key' : isEdit ? `Edit ${d.origLabel || 'key'}` : 'Set Roblox cookie';
-    const busyLabel = isEdit && !d.value.trim() ? 'Saving…' : 'Checking with Roblox…';
+    const title = d.kind === 'add' ? 'Add Open Cloud key' : isEdit ? `Edit ${d.origLabel || 'key'}` : isEndpoint ? 'Codex endpoint key' : 'Set Roblox cookie';
+    const busyLabel = (isEdit && !d.value.trim()) || isEndpoint ? 'Saving…' : 'Checking with Roblox…';
     render(dialogEl, h('div', { class: 'scrim', onclick: (e) => { if (e.target === e.currentTarget && !d.busy) close(); } },
       h('div', { class: 'window dlg wdlg narrow', role: 'dialog', 'aria-modal': 'true', onkeydown: (e) => { if (e.key === 'Escape' && !d.busy) close(); } },
         h('div', { class: 'wdlg-h' }, h('h2', null, title),
           closeButton(close, { disabled: d.busy })),
         h('div', { class: 'wdlg-b', style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
-          !isCookie ? h('label', { style: { display: 'flex', flexDirection: 'column', gap: '5px', fontSize: '12.5px' } },
+          !isCookie && !isEndpoint ? h('label', { style: { display: 'flex', flexDirection: 'column', gap: '5px', fontSize: '12.5px' } },
             h('span', { class: 'muted' }, 'Name'),
             h('input', {
               class: 'field', name: 'label', value: d.label, placeholder: 'e.g. mainaccount', autocomplete: 'off',
@@ -267,7 +271,7 @@ export async function mount(ctx) {
             h('span', { class: 'muted' }, isCookie ? '.ROBLOSECURITY' : isEdit ? 'New key (optional)' : 'API key'),
             h('input', {
               class: 'field', type: 'password', value: d.value, autocomplete: 'off', spellcheck: 'false',
-              placeholder: isCookie ? 'Paste .ROBLOSECURITY' : isEdit ? 'Leave empty to keep the current key' : 'Paste Open Cloud API key',
+              placeholder: isCookie ? 'Paste .ROBLOSECURITY' : isEdit ? 'Leave empty to keep the current key' : isEndpoint ? "Paste the endpoint's API key" : 'Paste Open Cloud API key',
               oninput: (e) => { d.value = e.target.value; },
               onkeydown: (e) => { if (e.key === 'Enter') void saveDialog(); },
             })),
@@ -312,7 +316,10 @@ export async function mount(ctx) {
           h('ul', { class: 'ky-slots' }, useSlots.map((s) => slotRow(s, keys, keyById, useSlots))))),
 
       // 3. ROBLOX COOKIE (user-managed; for badge icons & cookie place downloads)
-      cookieSection());
+      cookieSection(),
+
+      // 4. CODEX ENDPOINT KEY (screening.codexEndpoint's key; the address is in Settings)
+      endpointSection());
   }
 
   function keyCard(k, allKeys, slots) {
@@ -589,6 +596,32 @@ export async function mount(ctx) {
                   h('button', { class: 'btn small', onclick: () => { removingCookie = true; draw(); } }, 'Remove'),
                 ] : null,
               ] : (hub ? h('button', { class: 'btn small', onclick: () => openDialog('cookie') }, 'Set cookie') : null)))));
+  }
+
+  /** The key for Codex's custom endpoint (Settings › Uploads & screening › Codex endpoint): set or not, never the value. */
+  function endpointSection() {
+    const e = data.screeningEndpoint ?? { set: false };
+    const call = (/** @type {() => Promise<*>} */ fn, /** @type {string} */ done, /** @type {string} */ failed) => async () => {
+      try { data = await fn(); removingEndpointKey = false; showToast(done); } catch (err) { showToast(humanError(err, failed)); }
+      draw();
+    };
+    return h('section', { 'aria-label': 'Codex endpoint key' },
+      h('div', { class: 'ky-h quiet' }, h('h2', null, 'Codex endpoint'),
+        h('a', { class: 'cap ky-link', href: '#/settings/uploads?highlight=screening.codexEndpoint' }, 'Address in Settings')),
+      h('div', { class: 'card' },
+        removingEndpointKey ? h('div', { class: 'inline-ask bad', style: { margin: '10px' } },
+          h('p', null, h('b', null, 'Remove the endpoint key?'), ' Codex sends no key to the endpoint until you set one.'),
+          h('div', { class: 'inline-ask-b' },
+            h('button', { class: 'btn small danger', onclick: call(() => del('/keys/screening-endpoint'), 'Endpoint key removed', 'Could not remove the key.') }, 'Remove key'),
+            h('button', { class: 'btn small', onclick: () => { removingEndpointKey = false; draw(); } }, 'Cancel')))
+          : h('div', { class: 'ky-row' },
+            h('b', { class: 'ink' }, 'API key'),
+            h('span', { class: 'muted' }, e.set ? `· Set ${e.setAt ? agoText(e.setAt) : ''}`.trim() : '· Not set'),
+            h('span', { class: 'r' },
+              hub ? (e.set ? [
+                h('button', { class: 'btn small', onclick: () => openDialog('endpoint') }, 'Replace'),
+                h('button', { class: 'btn small', onclick: () => { removingEndpointKey = true; draw(); } }, 'Remove'),
+              ] : h('button', { class: 'btn small', onclick: () => openDialog('endpoint') }, 'Set key')) : null))));
   }
 
   const onDocClick = () => {

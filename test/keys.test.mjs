@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createKeys, permissionChips, keyStatus } from '../src/features/keys/index.js';
 import { KEYS_INTROSPECT_URL, KEYS_STUDIO_SIGN_IN, KEYS_STUDIO_SIGN_IN_LABEL } from '../src/constants/accounts.js';
+import { SCREENING_CODEX_ENDPOINT_KEY_SECRET } from '../src/constants/screening.js';
 import { makeUploads } from './uploads-fakes.mjs';
 import { startGateway } from './helpers.mjs';
 
@@ -508,4 +509,32 @@ test('upload_animations with a key in the Animations slot: the Studio serializes
   assert.equal(none.data.ok, false);
   assert.match(none.data.error, /nothing was uploaded/);
   assert.equal(posts(u).length, 3);
+});
+
+test("the Codex endpoint key: set, replaced and removed only through the Keys routes (the hub's), kept in the secret store, never shown", async () => {
+  const { u, keys } = await setup();
+  let view = await keys.list();
+  assert.deepEqual(view.screeningEndpoint, { set: false });
+  view = await keys.screeningEndpoint.set('  sk-endpoint-VALUE  ');
+  assert.equal(view.screeningEndpoint.set, true);
+  assert.ok(view.screeningEndpoint.setAt);
+  assert.equal(await u.secrets.get(SCREENING_CODEX_ENDPOINT_KEY_SECRET), 'sk-endpoint-VALUE');
+  assert.doesNotMatch(JSON.stringify(view), /sk-endpoint-VALUE/);
+  await assert.rejects(keys.screeningEndpoint.set(' '), /Paste the endpoint's API key/);
+  await assert.rejects(keys.screeningEndpoint.set('two words'), /no spaces/);
+  view = await keys.screeningEndpoint.remove();
+  assert.deepEqual(view.screeningEndpoint, { set: false });
+  assert.equal(await u.secrets.get(SCREENING_CODEX_ENDPOINT_KEY_SECRET), null);
+
+  const g = await startGateway([], { mode: 'full' });
+  try {
+    assert.equal((await g.api('POST', '/keys/screening-endpoint', { value: 'sk-x' }, { as: null })).status, 401);
+    let r = await g.api('POST', '/keys/screening-endpoint', { value: 'sk-route-VALUE' });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.body.screeningEndpoint.set, true);
+    assert.doesNotMatch(r.text, /sk-route-VALUE/);
+    assert.deepEqual(r.body.keys, [], 'not an Open Cloud key');
+    r = await g.api('DELETE', '/keys/screening-endpoint');
+    assert.deepEqual(r.body.screeningEndpoint, { set: false });
+  } finally { await g.close(); }
 });

@@ -786,6 +786,9 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     api.post('/keys/cookie', hub('set the Roblox cookie'), full('set the Roblox cookie'), route((req, res) => keys.cookie.set(req.body?.value, callerOf(res))));
     api.delete('/keys/cookie', hub('remove the Roblox cookie'), route((req, res) => keys.cookie.remove(callerOf(res))));
     api.post('/keys/cookie/check', hub('check the Roblox cookie'), full('check the Roblox cookie'), route((req, res) => keys.cookie.check(callerOf(res))));
+    // Codex's custom endpoint key (screening.codexEndpoint), also before /keys/:id.
+    api.post('/keys/screening-endpoint', hub('set the Codex endpoint key'), full('set the Codex endpoint key'), route((req) => keys.screeningEndpoint.set(req.body?.value)));
+    api.delete('/keys/screening-endpoint', hub('remove the Codex endpoint key'), route(() => keys.screeningEndpoint.remove()));
     // A use's slot: {keyId} pins that key to it (off every other key), {keyId: null} unpins it, {keyId: 'studio'} is Studio's sign-in where it works.
     api.post('/keys/uses/:use', hub('assign keys'), route((req, res) => keys.assign(req.params.use, req.body?.keyId ?? null, callerOf(res))));
     api.post('/keys/:id', hub('replace keys'), full('replace keys'), route((req, res) => keys.replace(req.params.id, req.body ?? {}, callerOf(res))));

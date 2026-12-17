@@ -9,13 +9,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { claudeArgs, claudeInput, createClaudeProvider, parseClaudeOutput } from '../src/features/uploads/providers/claude.js';
-import { codexArgs, createCodexProvider } from '../src/features/uploads/providers/codex.js';
+import { codexArgs, createCodexProvider, endpointArgs } from '../src/features/uploads/providers/codex.js';
 import { launchLine, resolveCommand } from '../src/features/uploads/providers/program.js';
 import { createScreeningProviders } from '../src/features/uploads/providers/index.js';
 import { EngineMissing, runScreening, shouldFallBack } from '../src/features/uploads/screening.js';
 import {
   SCREENING_CLAUDE_ARGS, SCREENING_CLAUDE_MAX_IMAGE_BYTES, SCREENING_CMD_UNSAFE_PATTERN, SCREENING_OUTPUT_SCHEMA,
+  SCREENING_CODEX_ENDPOINT, SCREENING_CODEX_ENDPOINT_KEY_SECRET,
 } from '../src/constants/screening.js';
+import { createRegistry } from '../src/rules/catalog/index.js';
+import { checkValue } from '../src/rules/define.js';
 import { tmpDir, writePng, fakeProvider, makeUploads, addAccount, TARGET, MODEL } from './uploads-fakes.mjs';
 
 const VERDICT = { verdict: 'clear', summary: 'fine', worstCase: 'none found', concerns: [], images: [{ image: 1, verdict: 'clear', reason: '' }] };
@@ -348,4 +351,77 @@ test('G1: a hostile model setting is refused with a clear reason and never run; 
   assert.equal(starts.length, 0, 'never run');
   const shim = { command: 'C:\npm\codex.cmd', viaShell: true };
   for (const bad of ['x"^|y.png', 'a&b', '%PATH%', 'line\nbreak', 'tab\x1bescape', 'bang!']) assert.throws(() => launchLine(shim, ['-i', bad], {}), /cmd\.exe would act on/, JSON.stringify(bad));
+});
+
+// ------------------------------------------- Codex custom endpoint (screening.codexEndpoint)
+
+test("Codex endpoint: none set, Codex's own sign-in (no provider args); set, its own model provider with the key only in the environment", async () => {
+  const dir = tmpDir();
+  const a = writePng(dir, '0-a.png');
+  const { spawn, starts } = fakeSpawn((child, start) => {
+    fs.writeFileSync(start.args[start.args.indexOf('-o') + 1], JSON.stringify(VERDICT));
+    child.emit('close', 0);
+  });
+  const bin = installed('codex');
+  let endpoint = null;
+  const env = { PATH: bin, [SCREENING_CODEX_ENDPOINT.keyEnv]: 'FROM-THE-GATEWAY-ENV' };
+  const provider = createCodexProvider({ spawn, env, platform: 'linux', now: () => 0, endpoint: async () => endpoint });
+
+  await provider.judge(call([a]));
+  assert.ok(!starts[0].args.some((x) => /model_provider/.test(x)), 'no endpoint: Codex uses its own sign-in');
+  assert.equal(starts[0].options.env[SCREENING_CODEX_ENDPOINT.keyEnv], undefined, "the gateway's own environment never carries a key to Codex");
+
+  endpoint = { url: 'https://proxy.example.com/v1', key: 'sk-secret' };
+  await provider.judge(call([a]));
+  const { args, options } = starts[1];
+  const id = SCREENING_CODEX_ENDPOINT.providerId;
+  const set = (k) => args[args.indexOf(k) - 1] === '-c';
+  for (const want of [`model_provider=${id}`, `model_providers.${id}.base_url=https://proxy.example.com/v1`, `model_providers.${id}.wire_api=responses`, `model_providers.${id}.env_key=${SCREENING_CODEX_ENDPOINT.keyEnv}`]) {
+    assert.ok(args.includes(want) && set(want), want);
+  }
+  assert.ok(!args.some((x) => x.includes('sk-secret')), 'the key is never on the command line');
+  assert.equal(options.env[SCREENING_CODEX_ENDPOINT.keyEnv], 'sk-secret');
+  assert.ok(args.indexOf(`model_provider=${id}`) < args.indexOf('--output-schema'), 'the provider args come before the prompt');
+
+  endpoint = { url: 'http://localhost:8317/v1', key: null };
+  await provider.judge(call([a]));
+  assert.ok(!starts[2].args.some((x) => x.includes('env_key')), 'no key stored: no env_key, Codex sends none');
+  assert.equal(starts[2].options.env[SCREENING_CODEX_ENDPOINT.keyEnv], undefined);
+});
+
+test('Codex endpoint: an address Settings would refuse is a local failure (no fallback) and never runs', async () => {
+  const { spawn, starts } = fakeSpawn(() => {});
+  const provider = createCodexProvider({ spawn, env: { PATH: installed('codex') }, platform: 'linux', endpoint: async () => ({ url: 'https://x.example/v1&calc', key: 'k' }) });
+  await assert.rejects(provider.judge(call([])), (e) => /^Could not run 'codex':.*screening\.codexEndpoint/.test(e.message) && !shouldFallBack(e.message));
+  assert.equal(starts.length, 0);
+  assert.deepEqual(endpointArgs('', true), [], 'empty: nothing');
+});
+
+test('Codex endpoint setting: empty or an http(s) address; anything else is refused when it is saved', () => {
+  const rule = createRegistry().def('screening.codexEndpoint');
+  assert.equal(rule.default, '');
+  assert.equal(rule.safetyRail, true, "agents' settings_update can't point screening somewhere else");
+  for (const ok of ['', '  ', 'https://proxy.example.com/v1', 'http://localhost:8317/v1']) assert.equal(checkValue(rule.type, ok), null, ok);
+  for (const bad of ['proxy.example.com', 'ftp://x/v1', 'https://x/v1 y', 'https://x/v1&calc', 'https://x/"v1']) assert.ok(checkValue(rule.type, bad), bad);
+});
+
+test('the service reads the endpoint and its stored key before each screening', async () => {
+  const bin = installed('codex');
+  fs.writeFileSync(path.join(bin, 'codex.exe'), '');
+  const { spawn, starts } = fakeSpawn((child, start) => {
+    const count = start.args.filter((x) => x === '-i').length;
+    fs.writeFileSync(start.args[start.args.indexOf('-o') + 1], JSON.stringify({ ...VERDICT, images: Array.from({ length: count }, (_x, i) => ({ image: i + 1, verdict: 'clear', reason: '' })) }));
+    child.emit('close', 0);
+  });
+  const u = await makeUploads({
+    deps: { screeningProvider: undefined, spawn, env: { PATH: bin, PATHEXT: '.EXE' } },
+    values: { global: { 'screening.engine': 'codex', 'screening.codexEndpoint': 'https://proxy.example.com/v1', 'uploads.autoUpload.images': false } },
+  });
+  await u.secrets.set(SCREENING_CODEX_ENDPOINT_KEY_SECRET, 'sk-stored');
+  await addAccount(u);
+  await u.call('upload_images', { target_studio_id: TARGET, images: [{ file: writePng(u.dataDir, 'a.png') }], model: MODEL });
+  await u.feature.service.settled();
+  assert.equal(u.feature.api.get(1).review.state, 'done');
+  assert.ok(starts[0].args.includes(`model_providers.${SCREENING_CODEX_ENDPOINT.providerId}.base_url=https://proxy.example.com/v1`));
+  assert.equal(starts[0].options.env[SCREENING_CODEX_ENDPOINT.keyEnv], 'sk-stored');
 });

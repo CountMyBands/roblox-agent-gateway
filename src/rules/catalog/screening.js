@@ -5,7 +5,7 @@
 // prompt and what a failed screening does are fixed in src/constants/screening.js.
 // v2: lib/assets/review.js and reference/screening-prompt.md.
 import { defineRule, t } from '../define.js';
-import { SCREENING_ENGINE_DEFAULT_MODEL, SCREENING_MODEL_SUGGESTIONS } from '../../constants/screening.js';
+import { SCREENING_CODEX_ENDPOINT_PATTERN, SCREENING_CODEX_ENDPOINT_PATTERN_TEXT, SCREENING_ENGINE_DEFAULT_MODEL, SCREENING_MODEL_SUGGESTIONS } from '../../constants/screening.js';
 
 const group = 'screening';
 const IMAGE_TOOLS = ['upload_images', 'upload_game_passes', 'upload_products', 'update_game_passes', 'update_products', 'upload_badges'];
@@ -33,6 +33,14 @@ export default [
     type: t.text({ suggest: { by: 'screening.engine', values: SCREENING_MODEL_SUGGESTIONS, defaults: SCREENING_ENGINE_DEFAULT_MODEL } }), default: '', level: 'advanced',
     why: 'The model the screening engine judges with; empty uses the default named in the list (SCREENING_ENGINE_DEFAULT_MODEL: Haiku for Claude Code).',
     v2: 'lib/assets/review.js:26 (assets.review.model)',
+  }),
+  // A custom endpoint for Codex (the user, 2026-12-17): empty uses Codex's own sign-in.
+  defineRule({
+    id: 'screening.codexEndpoint', title: 'Codex endpoint', group,
+    type: t.text({ pattern: SCREENING_CODEX_ENDPOINT_PATTERN, patternText: SCREENING_CODEX_ENDPOINT_PATTERN_TEXT }), default: '', level: 'advanced', safetyRail: true,
+    why: 'An OpenAI-compatible address (e.g. a proxy, ending in /v1) that Codex screens through instead of your Codex sign-in; its API key goes on the Keys page. Empty: Codex uses its own sign-in.',
+    appliesTo: ['Approvals', 'Keys'],
+    v2: 'none',
   }),
   defineRule({
     id: 'screening.fallbackEngine', title: 'Fallback engine', group,
