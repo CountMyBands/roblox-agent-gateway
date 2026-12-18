@@ -5,7 +5,11 @@
 // prompt and what a failed screening does are fixed in src/constants/screening.js.
 // v2: lib/assets/review.js and reference/screening-prompt.md.
 import { defineRule, t } from '../define.js';
-import { SCREENING_CLAUDE_ENDPOINT_PATTERN_TEXT, SCREENING_ENDPOINT_PATTERN, SCREENING_CODEX_ENDPOINT_PATTERN_TEXT, SCREENING_ENGINE_DEFAULT_MODEL, SCREENING_MODEL_SUGGESTIONS } from '../../constants/screening.js';
+import {
+  SCREENING_CLAUDE_ENDPOINT_PATTERN_TEXT, SCREENING_ENDPOINT_PATTERN, SCREENING_CODEX_ENDPOINT_PATTERN_TEXT,
+  SCREENING_ENGINE_DEFAULT_MODEL, SCREENING_MODEL_SUGGESTIONS, SCREENING_PROMPT_DEFAULT,
+  SCREENING_PROMPT_FILE_PATTERN, SCREENING_PROMPT_FILE_PATTERN_TEXT, SCREENING_PROMPT_FILE_REQUIRED_TEXT,
+} from '../../constants/screening.js';
 
 const group = 'screening';
 const IMAGE_TOOLS = ['upload_images', 'upload_game_passes', 'upload_products', 'update_game_passes', 'update_products', 'upload_badges'];
@@ -17,6 +21,16 @@ export default [
     why: 'A second opinion on every image before it goes up under the account; Roblox removes content and deletes accounts for artwork a moderator reads badly.',
     appliesTo: [...IMAGE_TOOLS, 'Approvals'],
     v2: 'lib/assets/review.js:24 (assets.review.enabled)',
+  }),
+  // Built-in default prompt (reference/screening-prompt.md) or a custom prompt file on the hub (the user, 2026-12-18).
+  // Always required and checked for readability so screening never runs without instructions.
+  defineRule({
+    id: 'screening.promptFile', title: 'Screening prompt', group,
+    type: t.text({ required: true, requiredText: SCREENING_PROMPT_FILE_REQUIRED_TEXT, pattern: SCREENING_PROMPT_FILE_PATTERN, patternText: SCREENING_PROMPT_FILE_PATTERN_TEXT }),
+    default: SCREENING_PROMPT_DEFAULT, level: 'advanced', safetyRail: true,
+    why: 'The instructions the screening model judges artwork with: the built-in default prompt, or a custom prompt file on the hub. A readable prompt is always required; a missing or unreadable one holds uploads for a person.',
+    appliesTo: [...IMAGE_TOOLS, 'Approvals'],
+    v2: 'reference/screening-prompt.md (lib/assets/review.js:113,157-168)',
   }),
   // Which AI judges, and which one answers when it can't (the user, 2026-12-04:
   // "Make sure they can use claude code or codex"). Each engine runs as its

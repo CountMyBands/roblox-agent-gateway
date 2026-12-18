@@ -494,3 +494,45 @@ test('the service gives each engine its own endpoint and key', async () => {
   assert.equal(starts[0].options.env[SCREENING_CLAUDE_ENDPOINT.urlEnv], 'https://anthropic-proxy.example.com');
   assert.equal(starts[0].options.env[SCREENING_CLAUDE_ENDPOINT.keyEnv], 'sk-claude');
 });
+
+// ------------------------------------------- Custom screening prompt file (screening.promptFile)
+
+test('screening.promptFile uses the default prompt by default, reads a custom prompt file when set, and holds uploads when the selected prompt is unreadable', async () => {
+  const dir = tmpDir();
+  const customFile = path.join(dir, 'strict-prompt.md');
+  fs.writeFileSync(customFile, 'CUSTOM_RULE_MARKER: flag every barcode and receipt address.');
+
+  // 1. Custom prompt file reaches the screening provider (and appends standards & media automatically).
+  const codex = engine('codex', () => VERDICT);
+  const fallback = engine('claude', () => VERDICT);
+  const u = await makeUploads({
+    deps: { screeningProviders: { codex, claude: fallback } },
+    values: { global: { 'screening.engine': 'codex', 'screening.fallbackEngine': 'claude', 'screening.promptFile': customFile, 'uploads.autoUpload.images': false } },
+  });
+  await addAccount(u);
+  assert.equal(u.feature.api.list().screening.prompt.ok, true);
+  assert.equal(u.feature.api.list().screening.prompt.isDefault, false);
+  await u.call('upload_images', { target_studio_id: TARGET, images: [{ file: writePng(u.dataDir, 'a.png') }], model: MODEL });
+  await u.feature.service.settled();
+  assert.equal(u.feature.api.get(1).review.state, 'done');
+  assert.match(codex.calls[0].prompt, /CUSTOM_RULE_MARKER/);
+  assert.match(codex.calls[0].prompt, /Image 1: a\.png/);
+
+  // 2. If the custom prompt file is later removed, screening refuses to run (no fallback, never auto-approves) and holds for a person.
+  fs.unlinkSync(customFile);
+  assert.equal(u.feature.api.list().screening.prompt.ok, false);
+  const u2 = await makeUploads({
+    deps: { screeningProviders: { codex: engine('codex', () => VERDICT), claude: engine('claude', () => VERDICT) } },
+    values: { global: { 'screening.engine': 'codex', 'screening.fallbackEngine': 'claude', 'screening.promptFile': customFile, 'uploads.autoUpload.images': true } },
+  });
+  await addAccount(u2);
+  await u2.call('upload_images', { target_studio_id: TARGET, images: [{ file: writePng(u2.dataDir, 'b.png') }], model: MODEL });
+  await u2.feature.service.settled();
+  const held = u2.feature.api.get(1);
+  assert.equal(held.state, 'pending', 'held for a person, never auto-approved without a readable prompt');
+  assert.equal(held.review.state, 'error');
+  assert.match(held.review.error, /Could not read screening prompt file/);
+  assert.match(held.banners[0].text, /screening\.promptFile/);
+  const decision = u2.decisions().find((d) => d.action === 'hold' && d.rule === 'screening.promptFile');
+  assert.ok(decision, 'a hold Decision naming screening.promptFile');
+});

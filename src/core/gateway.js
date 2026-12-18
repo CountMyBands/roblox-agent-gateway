@@ -672,8 +672,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     // A settings change takes effect at once (rulesApplied.js): the playtest queue, the device port's LAN side,
     // machines turned on or off, and Rojo leases the rules now refuse.
     onRulesChanged: () => { void applyRules(); },
-    // The app shell's alert and the release relay (app/shell.js), when the app runs this gateway.
-    desktop: shell.desktop ?? null, releases: shell.releases ?? null,
+    // The app shell's alert, release relay and file picker (app/shell.js), when the app runs this gateway.
+    desktop: shell.desktop ?? null, releases: shell.releases ?? null, pickFile: shell.pickFile ?? null,
   });
   apiRef = api;
   endpointRef = createAgentEndpoint({ rules, router, version: VERSION, toolList });

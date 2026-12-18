@@ -65,6 +65,7 @@ const OK = 200; // not-a-rule: HTTP status
 const CREATED = 201; // not-a-rule: HTTP status
 const FAILED = 500; // not-a-rule: HTTP status
 const BAD_REQUEST = 400; // not-a-rule: HTTP status
+const NOT_IMPLEMENTED = 501; // not-a-rule: HTTP status
 
 // What the Playtests view's timeline gathers from Activity.
 const PLAYTEST_TOOLS = new Set(['open_test_copy', 'sync_test_copy', 'wait_for_playtest', 'start_stop_play', 'close_studio', 'get_console_output', 'video_capture', 'run_playtest', 'playtest_result']);
@@ -98,7 +99,7 @@ export function signInShown(linkState, s) {
   return s.state;
 }
 
-export function apiRouter({ rules, store, settings: given = null, activity, router, auth, leases, features, info, onRulesChanged, adding, devices, desktop = /** @type {(() => *)|null} */ (null), releases = /** @type {import('../../app/releases.js').Releases|null} */ (null) }) {
+export function apiRouter({ rules, store, settings: given = null, activity, router, auth, leases, features, info, onRulesChanged, adding, devices, desktop = /** @type {(() => *)|null} */ (null), releases = /** @type {import('../../app/releases.js').Releases|null} */ (null), pickFile = /** @type {((o?: {title?: string, defaultPath?: string, filters?: {name: string, extensions: string[]}[]}) => Promise<{cancelled: boolean, path: string|null}|null>)|null} */ (null) }) {
   const settings = given ?? createSettings({ rules, store, activity, machines: () => [...router.backends.keys()], onRulesChanged: onRulesChanged ?? null, registry: () => adding?.registry ?? null, machineOf: (m) => router.backends.get(m)?.machine ?? null,
     osOf: (m) => { const b = router.backends.get(m); return b ? osOf(b.machine, rules, b.remote) : null; } });
   const api = express.Router();
@@ -757,7 +758,24 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   };
   /** Who made a change, for its Activity line: a device by name. @param {Caller} caller */
   const whoOf = (caller) => (caller.hub ? {} : { who: `the app on '${caller.device}'` });
-  api.get('/settings', need('any'), route((req, res) => ({ ...settings.list(machineQuery(req.query.machine)), you: youOf(callerOf(res)) })));
+  api.get('/settings', need('any'), route((req, res) => ({ ...settings.list(machineQuery(req.query.machine)), you: youOf(callerOf(res)), canPickFile: typeof pickFile === 'function' })));
+  api.post('/settings/pick-file', need('hub', 'choose files on the hub'), route(async (req, res) => {
+    if (typeof pickFile !== 'function') {
+      res.status(NOT_IMPLEMENTED).json({ error: 'File picker is only available in the desktop app. Paste the full file path instead.' });
+      return;
+    }
+    const defaultPath = typeof req.body?.defaultPath === 'string' && req.body.defaultPath.trim() && req.body.defaultPath.trim() !== 'default' ? req.body.defaultPath.trim() : undefined;
+    const picked = await pickFile({
+      title: 'Choose screening prompt file',
+      ...(defaultPath ? { defaultPath } : {}),
+      filters: [{ name: 'Prompt files', extensions: ['md', 'txt'] }, { name: 'All files', extensions: ['*'] }],
+    });
+    if (!picked) {
+      res.status(NOT_IMPLEMENTED).json({ error: 'File picker is not available. Paste the full file path instead.' });
+      return;
+    }
+    return picked;
+  }));
   api.post('/settings', need('hub', 'change settings', deviceMaySet), route((req, res) => {
     const { rule, scope = 'global', target, value, reset = false, unlock = false } = req.body ?? {};
     return settings.set({ rule, scope, ...(target ? { target: String(target) } : {}), value, reset: reset === true, unlock: unlock === true, by: 'dashboard', ...whoOf(callerOf(res)) });

@@ -26,7 +26,7 @@ export const PAGES = {
   // Screening first: an image is screened, then approved (the user, 2026-12-04). '@approval' is the two lists by asset type.
   uploads: {
     title: 'Uploads & screening', group: 'Rules', icon: 'upload', sections: [
-      { title: 'Screening', rows: ['screening.enabled', 'screening.engine', 'screening.model', 'screening.codexEndpoint', 'screening.claudeEndpoint', 'screening.fallbackEngine', 'screening.fallbackModel', 'screening.effort'] },
+      { title: 'Screening', rows: ['screening.enabled', 'screening.promptFile', 'screening.engine', 'screening.model', 'screening.codexEndpoint', 'screening.claudeEndpoint', 'screening.fallbackEngine', 'screening.fallbackModel', 'screening.effort'] },
       { title: 'Approval', rows: ['uploads.locked', '@approval', 'uploads.approvalExpiryHours'] },
       // What an upload makes on Roblox (the user, 2026-12-08: settings, default as before).
       { title: 'New on Roblox', rows: ['uploads.monetization.createOnSale', 'uploads.badges.createActive', 'uploads.attribution', 'uploads.altKey.grantUse'] },
@@ -172,6 +172,7 @@ const LINE = {
   'testCopies.hubSaveTimeoutSeconds': 'How long one save before a copy may take. Past it, the copy goes on.',
   'uploads.locked': 'Nothing is sent to Roblox while this is on.',
   'screening.enabled': 'A second opinion on every image before it goes up.',
+  'screening.promptFile': 'Built-in default prompt, or a custom prompt file on the hub. Must be selected and readable.',
   'screening.engine': 'The AI that judges each image, on your own login.',
   'screening.codexEndpoint': 'Codex judges through this address instead of your Codex sign-in. Its key goes on the Keys page.',
   'screening.claudeEndpoint': 'Claude Code judges through this address instead of your Claude sign-in. Its key goes on the Keys page.',
@@ -595,7 +596,7 @@ export async function mount(ctx) {
   // First open (the user 2026-12-06: "how come for the first time going to the settings page it flickered"): the window
   // waits for its data instead of drawing a half-empty frame (no machines, "Loading…") that fills in a moment later.
   const firstOpen = !cache.settings;
-  const st = { waiting: firstOpen, focusSearch: firstOpen, route: parseRoute(ctx.rest), highlight: ctx.query?.get('highlight') || '', didScrollHl: false, query: '', toolFilter: '', errors: new Map(), loadError: null, hubDialog: null, lockDialog: null, offDialog: null, adding: false, focusAdd: false };
+  const st = { waiting: firstOpen, focusSearch: firstOpen, route: parseRoute(ctx.rest), highlight: ctx.query?.get('highlight') || '', didScrollHl: false, query: '', toolFilter: '', errors: new Map(), loadError: null, hubDialog: null, lockDialog: null, offDialog: null, adding: false, focusAdd: false, promptCustom: false, promptDraft: '', promptPicking: false };
   const hub = isHub();
   let alive = true;
   let lastLoadedAt = 0;
@@ -861,6 +862,7 @@ export async function mount(ctx) {
 
     if (rule.id === 'rojo.links.allowed') return linkRows(rule, eff, set, canReset ? reset : null);
     if (rule.id === 'devices.routes') return routeRows(rule, eff, set, canReset ? reset : null, fk, m);
+    if (rule.id === 'screening.promptFile') return promptFileRows(rule, eff, set, canReset ? reset : null, fk, editable);
     if (ORDERS[rule.id]) return orderRows(rule, eff, set, fk);
     if (rule.type.kind === 'list') return listRows(rule, eff, set, canReset ? reset : null, fk, m);
 
@@ -892,6 +894,87 @@ export async function mount(ctx) {
       h('div', { class: 'set-ctl' },
         canReset ? resetBtn(reset, `${fk}:reset`, !editable) : null,
         control(rule, eff, set, { fk, editable, inherited: sharesGlobal && !owns, placeholder: idPlaceholder ?? m?.id, fallback: rule.id === 'machines.label' ? m?.configLabel : undefined, onInput })));
+  }
+
+  /**
+   * Screening prompt (screening.promptFile): Default (built-in reference/screening-prompt.md, on by default) or
+   * Custom file (full path on the hub, with Browse… in the desktop app). Requires a selected, readable file.
+   */
+  function promptFileRows(rule, eff, set, reset, fk, editable) {
+    const saved = String(eff.value ?? 'default').trim();
+    const isDefault = saved === 'default' || saved === '';
+    const showCustom = !isDefault || st.promptCustom;
+    const draft = st.promptCustom ? st.promptDraft : (isDefault ? '' : saved);
+    const savePath = (/** @type {string} */ raw) => {
+      const next = String(raw ?? '').trim();
+      st.promptDraft = next;
+      void write(rule.id, { scope: 'global', value: next }).then(() => {
+        if (!st.errors.has(fk)) st.promptCustom = false;
+      });
+    };
+    const browse = async () => {
+      st.promptPicking = true;
+      st.errors.delete(fk);
+      draw();
+      try {
+        const res = await post('/settings/pick-file', { defaultPath: draft || (!isDefault ? saved : '') });
+        if (!res?.cancelled && res?.path) {
+          st.promptCustom = true;
+          st.promptDraft = res.path;
+          await write(rule.id, { scope: 'global', value: res.path });
+          if (!st.errors.has(fk)) st.promptCustom = false;
+        }
+      } catch (e) {
+        st.errors.set(fk, humanError(e, 'Could not open file picker.'));
+      } finally {
+        st.promptPicking = false;
+        if (alive) draw();
+      }
+    };
+    const seg = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': rule.title },
+      h('button', {
+        type: 'button', role: 'radio', 'aria-checked': !showCustom ? 'true' : 'false', class: !showCustom ? 'on' : null, disabled: !editable, 'data-fk': `${fk}:default`,
+        onclick: () => {
+          st.promptCustom = false;
+          st.promptDraft = '';
+          st.errors.delete(fk);
+          if (!isDefault) set('default'); else draw();
+        },
+      }, 'Default'),
+      h('button', {
+        type: 'button', role: 'radio', 'aria-checked': showCustom ? 'true' : 'false', class: showCustom ? 'on' : null, disabled: !editable, 'data-fk': `${fk}:custom`,
+        onclick: () => {
+          if (showCustom) return;
+          st.promptCustom = true;
+          st.promptDraft = isDefault ? '' : saved;
+          st.errors.delete(fk);
+          draw();
+        },
+      }, 'Custom file'));
+    const desc = isDefault && !showCustom
+      ? 'Uses the built-in screening prompt.'
+      : isDefault
+        ? 'Choose a readable prompt file on the hub (.md or .txt).'
+        : 'Uses this custom prompt file on the hub. Must stay readable.';
+    return [
+      h('div', { class: `set-row${st.highlight === rule.id ? ' set-hl' : ''}`, 'data-rule': rule.id },
+        h('div', { class: 'set-txt' },
+          h('div', { class: 'set-name' }, titleBits(rule)),
+          h('div', { class: 'set-desc' }, desc),
+          !showCustom ? errLine(fk) : null),
+        h('div', { class: 'set-ctl' },
+          reset ? resetBtn(() => { st.promptCustom = false; st.promptDraft = ''; reset(); }, `${fk}:reset`, !editable) : null,
+          seg)),
+      showCustom ? h('div', { class: 'set-item' },
+        h('input', {
+          class: 'field mono set-add', type: 'text', value: draft, placeholder: 'C:\\Prompts\\screening.md or ~/screening-prompt.md', 'aria-label': 'Custom screening prompt file path', 'data-fk': `${fk}:path`, disabled: !editable || st.promptPicking,
+          oninput: (e) => { st.promptCustom = true; st.promptDraft = e.target.value; },
+          onkeydown: (e) => { if (e.key === 'Enter') savePath(e.target.value); },
+        }),
+        editable ? h('button', { type: 'button', class: 'btn small', disabled: st.promptPicking, 'data-fk': `${fk}:save`, onclick: () => savePath(st.promptCustom ? st.promptDraft : draft) }, 'Save') : null,
+        editable && cache.settings?.canPickFile ? h('button', { type: 'button', class: 'btn small', disabled: st.promptPicking, 'data-fk': `${fk}:browse`, onclick: () => void browse() }, st.promptPicking ? 'Choosing…' : 'Browse…') : null) : null,
+      showCustom && st.errors.has(fk) ? h('div', { class: 'set-item' }, errLine(fk)) : null,
+    ];
   }
 
   /** rojo.links.allowed as one switch per way. */
@@ -1582,7 +1665,7 @@ export async function mount(ctx) {
     const hasDlg = Boolean(st.hubDialog || st.lockDialog || st.offDialog);
     if (hadDialog && !hasDlg) pageCache.clear();
     // Keep-alive page cache: clean non-search pages swap pre-rendered DOM subtrees in <0.1ms with zero element creation.
-    const cacheable = Boolean(cache.settings) && !searching && !hasDlg && !st.errors.size && !st.adding && !st.removeAsk && !st.removeBusy && !st.toolFilter && !st.highlight && !st.unpaired?.size;
+    const cacheable = Boolean(cache.settings) && !searching && !hasDlg && !st.errors.size && !st.adding && !st.promptCustom && !st.promptPicking && !st.removeAsk && !st.removeBusy && !st.toolFilter && !st.highlight && !st.unpaired?.size;
     const pageKey = cacheable ? `${rm ? `m:${rm.id}` : st.route.page}|${dataRev}` : '';
     if (bodyEl) {
       if (cacheable) {
@@ -1632,6 +1715,7 @@ export async function mount(ctx) {
     st.didScrollHl = false;
     st.query = '';
     st.adding = false;
+    st.promptCustom = false;
     st.hubDialog = null;
     st.lockDialog = null;
     st.offDialog = null;

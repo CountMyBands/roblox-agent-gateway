@@ -12,6 +12,8 @@ import { RuleLocked } from '../rules/store.js';
 import { fill } from './text.js';
 import { SETTINGS_AGENTS_SAFETY_RAIL_TEXT, SETTINGS_AGENTS_LOCKED_TEXT } from '../constants/tools.js';
 import { MACHINES_ID_TAKEN_TEXT } from '../constants/machines.js';
+import { SCREENING_PROMPT_DEFAULT } from '../constants/screening.js';
+import { checkPromptFile } from '../features/uploads/screening.js';
 import { idFromName } from '../machines/machineId.js';
 
 /**
@@ -113,6 +115,20 @@ export function createSettings({ rules, store, activity, machines, onRulesChange
   const ctxOf = (change) => (change.scope === 'machine' && change.target ? { machine: change.target } : change.scope === 'place' && change.target ? { place: change.target } : {});
 
   /**
+   * screening.promptFile: requires a selected, readable, non-empty prompt file ('default' or a full path).
+   * Returns the trimmed value to store, or throws BAD_REQUEST when missing/unreadable/empty.
+   * @param {string} rule @param {*} value @param {boolean} reset
+   */
+  function checkPrompt(rule, value, reset) {
+    if (rule !== 'screening.promptFile') return value;
+    const candidate = reset ? SCREENING_PROMPT_DEFAULT : (typeof value === 'string' ? value.trim() : value);
+    if (typeof candidate !== 'string') return candidate; // let store.set report the type error
+    const checked = checkPromptFile(candidate);
+    if (!checked.ok) throw statusError(checked.error, BAD_REQUEST);
+    return reset ? undefined : candidate;
+  }
+
+  /**
    * Sets or resets one value: checked by the registry, stored, recorded and applied.
    * @param {SetInput} input @returns {{change: Change, effective: ReturnType<typeof shown>}}
    */
@@ -125,7 +141,7 @@ export function createSettings({ rules, store, activity, machines, onRulesChange
       unlock = false;
     }
     checkTarget(scope, target);
-    const kept = checkId(rule, scope, target, value, reset === true);
+    const kept = checkPrompt(rule, checkId(rule, scope, target, value, reset === true), reset === true);
     const change = store.set({ rule, scope, ...(target ? { target: String(target) } : {}), value: reset === true ? undefined : kept, by, unlock: unlock === true });
     const from = by === 'agent' ? `by an agent${who ? ` (${who})` : ''}` : `from the dashboard${who ? ` (${who})` : ''}`;
     activity.event({ type: 'setting', message: `${rule}${change.target ? ` on ${change.target}` : ''} ${reset === true ? 'reset' : `set to ${JSON.stringify(value)}`} ${from}`, ...(scope === 'machine' && target ? { machine: String(target) } : {}) });
@@ -146,11 +162,13 @@ export function createSettings({ rules, store, activity, machines, onRulesChange
       const old = store.change(String(id));
       if (!old) throw statusError(`No settings change ${id}.`, NOT_FOUND);
       if (asAgent) { const no = agentRefusal(defOf(old.rule)); if (no) throw statusError(no.text, FORBIDDEN); }
+      checkPrompt(old.rule, old.from, old.from === undefined);
       change = store.revert(old, by, { unlock: !asAgent && unlock === true });
     } else if (typeof rule === 'string' && rule) {
       const def = defOf(rule);
       if (asAgent) { const no = agentRefusal(def); if (no) throw statusError(no.text, FORBIDDEN); }
       checkTarget(scope, target);
+      checkPrompt(rule, undefined, true);
       change = store.set({ rule, scope, ...(target ? { target: String(target) } : {}), value: undefined, by, unlock: !asAgent && unlock === true });
     } else {
       throw statusError('Name the change to undo (id), or the rule to reset (rule).', BAD_REQUEST);

@@ -9,11 +9,11 @@ import { RequestQueue, Ledger, cancelRefusal } from '../src/features/uploads/req
 import { withAttribution, AttributionError } from '../src/features/uploads/attribution.js';
 import { bleedPng } from '../src/features/uploads/bleed.js';
 import { decode } from '../src/features/uploads/png.js';
-import { buildPrompt, chunkImageVerdicts, mergeChunks, runScreening, screeningSplit, shouldFallBack, backdropFor, screeningCopies } from '../src/features/uploads/screening.js';
+import { buildPrompt, checkPromptFile, chunkImageVerdicts, loadPrompt, mergeChunks, PromptError, runScreening, screeningSplit, shouldFallBack, backdropFor, screeningCopies } from '../src/features/uploads/screening.js';
 import { codexArgs, isModelName, childEnv, createCodexProvider } from '../src/features/uploads/providers/codex.js';
 import { MemorySecretStore, PlaintextFileStore, OsKeychainStore, SecretsUnavailable, createSecretStore, describeSecret } from '../src/secrets/index.js';
 import { probeFile } from '../src/features/uploads/media.js';
-import { SCREENING_CODEX_NO_TOOLS_ARGS, SCREENING_PROMPT_LOOK_ONLY, SCREENING_BACKDROP_BEHIND_LIGHT, SCREENING_BACKDROP_BEHIND_DARK } from '../src/constants/screening.js';
+import { SCREENING_CODEX_NO_TOOLS_ARGS, SCREENING_PROMPT_DEFAULT, SCREENING_PROMPT_LOOK_ONLY, SCREENING_BACKDROP_BEHIND_LIGHT, SCREENING_BACKDROP_BEHIND_DARK } from '../src/constants/screening.js';
 import { UPLOADS_RESTART_FAIL_IN_FLIGHT_TEXT } from '../src/constants/uploads.js';
 import { tmpDir, writePng, writeWav, fakeProvider } from './uploads-fakes.mjs';
 
@@ -252,8 +252,38 @@ test('the prompt is the editable instructions with standards, kind and media fil
   const prompt = buildPrompt({ template: '<!-- header -->\nJudge {{KIND}} against {{STANDARDS}}.\n{{MEDIA}}', standards: 'RULES', kind: 'Images', images: ['/x/0-cat.png'] });
   assert.match(prompt, /^Judge Images against RULES\.\n1 image\(s\), attached to this message in this order:\n {2}Image 1: cat\.png/);
   assert.ok(prompt.endsWith(SCREENING_PROMPT_LOOK_ONLY));
+  // A custom prompt without placeholders still gets standards, media labels and look-only appended.
+  const custom = buildPrompt({ template: 'Flag barcodes as violation.', standards: 'RULES', kind: 'Images', images: ['/x/0-box.png'] });
+  assert.match(custom, /^Flag barcodes as violation\./);
+  assert.match(custom, /RULES/);
+  assert.match(custom, /Image 1: box\.png/);
+  assert.ok(custom.endsWith(SCREENING_PROMPT_LOOK_ONLY));
   assert.throws(() => buildPrompt({ template: '', standards: 'R', kind: 'Images', images: [] }), /No screening instructions/);
   assert.throws(() => buildPrompt({ template: 'x', standards: '', kind: 'Images', images: [] }), /No Community Standards/);
+});
+
+test('the default screening prompt file is readable, covers barcodes and real-world addresses, and loadPrompt refuses missing or unreadable prompts', () => {
+  const defPrompt = loadPrompt(SCREENING_PROMPT_DEFAULT);
+  assert.match(defPrompt, /barcode/i, 'catches barcodes as Directing Users Off-Platform');
+  assert.match(defPrompt, /QR code/i, 'catches QR codes');
+  assert.match(defPrompt, /Directing Users Off-Platform/);
+  assert.match(defPrompt, /street address/i, 'catches real-world addresses on labels/receipts');
+  assert.match(defPrompt, /\{\{STANDARDS\}\}/);
+  assert.match(defPrompt, /\{\{MEDIA\}\}/);
+
+  const dir = tmpDir();
+  const good = path.join(dir, 'custom.md');
+  const blank = path.join(dir, 'blank.md');
+  fs.writeFileSync(good, '<!-- note -->\nCustom screening instructions.');
+  fs.writeFileSync(blank, '<!-- note only -->\n   ');
+  assert.equal(loadPrompt(good), 'Custom screening instructions.');
+  assert.equal(checkPromptFile('').ok, false);
+  assert.equal(checkPromptFile('relative.md').ok, false);
+  assert.equal(checkPromptFile(dir).ok, false);
+  assert.equal(checkPromptFile(blank).ok, false);
+  assert.equal(checkPromptFile(path.join(dir, 'gone.md')).ok, false);
+  assert.throws(() => loadPrompt(path.join(dir, 'gone.md')), (e) => e instanceof PromptError && !shouldFallBack(e.message));
+  assert.throws(() => loadPrompt(SCREENING_PROMPT_DEFAULT, { defaultFile: path.join(dir, 'missing-default.md') }), (e) => e instanceof PromptError && !shouldFallBack(e.message));
 });
 
 test('the fallback model answers only when the first failed for a reason another model might not share', async () => {

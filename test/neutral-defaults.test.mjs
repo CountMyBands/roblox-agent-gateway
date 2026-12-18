@@ -15,7 +15,8 @@ import { fileURLToPath } from 'node:url';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { findHarnessDirs } from '../src/features/scripted/harness.js';
 import { AGENT_TEXT_INSTRUCTION_SENTENCES } from '../src/constants/agentText.js';
-import { SCREENING_PROMPT } from '../src/constants/screening.js';
+import { SCREENING_PROMPT_DEFAULT } from '../src/constants/screening.js';
+import { loadPrompt } from '../src/features/uploads/screening.js';
 
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
 
@@ -58,6 +59,7 @@ test('a fresh install carries none of the Alex-specific values v3 used to have',
 
 test('fresh defaults are neutral: nothing configured that names a person, folder or model', () => {
   const reg = createRegistry();
+  assert.equal(reg.get('screening.promptFile'), SCREENING_PROMPT_DEFAULT, 'built-in default prompt is on by default');
   assert.equal(reg.get('screening.engine'), 'codex', 'Codex, as v3 screened before Claude Code was an engine');
   assert.equal(reg.get('screening.model'), '', "empty: the screening engine's own default model");
   assert.equal(reg.get('screening.fallbackEngine'), 'none', 'no fallback');
@@ -65,7 +67,7 @@ test('fresh defaults are neutral: nothing configured that names a person, folder
   assert.equal(reg.get('playtests.scripted.reportDir'), '', "empty: the gateway's data folder");
   assert.deepEqual(reg.get('transfer.insert.allowedFolders'), [], 'none: insert_instance reads nothing until folders are added');
   for (const def of reg.list()) assert.ok(!def.setupSpecific || ['devices.allowLan'].includes(def.id), `${def.id} still has a Alex-specific default`);
-  const text = [...Object.values(AGENT_TEXT_INSTRUCTION_SENTENCES), SCREENING_PROMPT, ...reg.list().map((d) => `${d.title} ${d.why} ${d.agentText ?? ''}`)].join('\n');
+  const text = [...Object.values(AGENT_TEXT_INSTRUCTION_SENTENCES), loadPrompt(SCREENING_PROMPT_DEFAULT), ...reg.list().map((d) => `${d.title} ${d.why} ${d.agentText ?? ''}`)].join('\n');
   assert.doesNotMatch(text, /terminated once|MacBook/);
   const real = [...realValueCandidates(text)].filter(isRealValue);
   assert.deepEqual(real.map((c) => c.split(':')[0]), [], 'a real name, login or address in agent text');

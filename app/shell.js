@@ -659,7 +659,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
         // Behind the doorway the relay listens one above its public port, which Studios are still given.
         ...(doorwayActive ? { features: { transfer: { relayListenPort: ports.relayUpstream } } } : {}),
       },
-    }, { desktop: desktopAlert, releases, onListening });
+    }, { desktop: desktopAlert, releases, onListening, pickFile });
     try {
       if (APP_STARTUP_LIMIT_TO_LISTENING) {
         await Promise.race([started, listening, limit]);
@@ -689,6 +689,21 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   /** The app's alert for the dashboard (GET /api/status "desktop"): the doorway down and not coming back. */
   function desktopAlert() {
     return doorwayDown ? { doorway: { state: 'failed', port: doorway?.ports.public ?? null, since: doorwayDown.since, failures: doorwayDown.failures, lastError: doorwayDown.lastError } } : null;
+  }
+
+  /** Native OS file picker for hub Settings (e.g. choosing a custom screening prompt file). @param {{title?: string, defaultPath?: string, filters?: {name: string, extensions: string[]}[]}} [o] */
+  async function pickFile(o = {}) {
+    if (typeof electron.dialog?.showOpenDialog !== 'function') return null;
+    const owner = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    const options = {
+      title: o.title || 'Choose file',
+      properties: /** @type {const} */ (['openFile']),
+      ...(o.defaultPath ? { defaultPath: o.defaultPath } : {}),
+      ...(o.filters ? { filters: o.filters } : {}),
+    };
+    const res = owner ? await electron.dialog.showOpenDialog(owner, options) : await electron.dialog.showOpenDialog(options);
+    if (!res || res.canceled || !res.filePaths?.[0]) return { cancelled: true, path: null };
+    return { cancelled: false, path: res.filePaths[0] };
   }
 
   /** @param {number|null} pid */

@@ -43,6 +43,7 @@ export function screeningCause(error) {
     /subscription|billing|payment|past due/i.test(t) ? 'subscription unpaid' : null,
     /usage limit|more credits|out of credits|quota|rate limit/i.test(t) ? 'usage limit reached' : null,
     /not installed|ENOENT|command not found/i.test(t) ? 'not installed' : null,
+    /No screening prompt|Could not read (?:the default )?screening prompt|Screening prompt (?:file|path)|No screening instructions/i.test(t) ? 'prompt unreadable' : null,
     /timed? ?out/i.test(t) ? 'timed out' : null,
   ].filter(Boolean);
   return out.length ? out.join(', ') : 'it could not run';

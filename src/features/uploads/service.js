@@ -24,7 +24,7 @@ import { AttributionError, withAttribution } from './attribution.js';
 import { AccountStore } from './accounts.js';
 import { bleedPng } from './bleed.js';
 import { createRobloxClient, priceOf } from './roblox.js';
-import { EngineMissing, flagOf, hasCompleteCoverage, loadStandards, runScreening, screeningSplit, worthScreening } from './screening.js';
+import { checkPromptFile, EngineMissing, flagOf, hasCompleteCoverage, loadPrompt, loadStandards, PromptError, runScreening, screeningSplit, worthScreening } from './screening.js';
 import { createScreeningProviders } from './providers/index.js';
 import { createStudioAccess, parseTarget } from './studio.js';
 import { createSecretStore } from '../../secrets/index.js';
@@ -53,7 +53,7 @@ import {
   UPLOADS_ALT_KEY_CREATES_AS_OWNER, UPLOADS_ALT_KEY_GRANT_SCOPE, UPLOADS_ALT_KEY_GRANT_TYPES, UPLOADS_ALT_KEY_NAME_CACHE_MS, UPLOADS_ALT_KEY_TEXT,
   UPLOADS_ALT_KEY_WARN_EXPERIENCE, UPLOADS_STUDIO_IMAGE_URL_TTL_MS, UPLOADS_STUDIO_IMAGE_TOKEN_BYTES, UPLOADS_STUDIO_IMAGE_TEXT,
 } from '../../constants/uploads.js';
-import { SCREENING_ENDPOINT_KEY_SECRETS, SCREENING_PROMPT } from '../../constants/screening.js';
+import { SCREENING_ENDPOINT_KEY_SECRETS } from '../../constants/screening.js';
 import {
   ACCOUNTS_CHANGE_ONLY_FROM_HUB, ACCOUNTS_COOKIE_ALLOWED, ACCOUNTS_COOKIE_VERIFY_ON_SAVE, SECRETS_STORE, ACCOUNTS_KEY_USE_LABELS, ACCOUNTS_KEYS_USES,
   ACCOUNTS_USE_FOR_TYPE, KEYS_SCOPES_FOR_USE,
@@ -1624,10 +1624,15 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     const main = /** @type {NonNullable<ReturnType<typeof slot>>} */ (slot('screening.engine', 'screening.model'));
     const fallback = slot('screening.fallbackEngine', 'screening.fallbackModel');
     const effort = String(rules.get('screening.effort'));
+    const promptFile = rules.get('screening.promptFile');
     queue.update(request, { review: { state: 'running', model: main.model, engine: main.engine, effort, provider: main.provider.name } });
-    const work = runScreening(request, {
-      ...main, fallback, template: SCREENING_PROMPT, standards: standards(), effort, tmpDir: deps.tmpDir, now,
-    })
+    const work = Promise.resolve()
+      .then(() => {
+        const template = typeof deps.prompt === 'function' ? deps.prompt(promptFile) : loadPrompt(promptFile);
+        return runScreening(request, {
+          ...main, fallback, template, standards: standards(), effort, tmpDir: deps.tmpDir, now,
+        });
+      })
       .then(async (verdict) => {
         activity.event({ type: 'upload-screening', id: request.id, message: `Screening verdict for request #${request.id}: ${verdict.verdict} (${verdict.engine}${verdict.model ? ` ${verdict.model}` : ''}, ${verdict.calls} call(s))` });
         queue.update(request, { review: { state: 'done', ...verdict } });
@@ -1643,6 +1648,10 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
           // Not installed: held for a person, naming the setting that chose it.
           queue.update(request, { banners: [{ level: 'warn', text: error.message }, ...(request.banners || [])] });
           activity.decide({ rule: error.setting, action: 'hold', machine: request.project?.machine, summary: `Upload request #${request.id} waits for a person: the screening engine '${error.engine}' is not installed`, agentText: error.message, detail: { id: request.id, engine: error.engine } });
+        } else if (error instanceof PromptError) {
+          // Missing, unreadable or empty prompt: held for a person, never falls back or auto-approves.
+          queue.update(request, { banners: [{ level: 'warn', text: error.message }, ...(request.banners || [])] });
+          activity.decide({ rule: 'screening.promptFile', action: 'hold', machine: request.project?.machine, summary: `Upload request #${request.id} waits for a person: the screening prompt could not be read`, agentText: error.message, detail: { id: request.id, promptFile } });
         }
         activity.event({ type: 'upload-screening', id: request.id, message: `Screening failed for request #${request.id}: ${errorText(error)}; a person decides` });
         markSettled(request);
@@ -1652,12 +1661,16 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     work.finally(() => screenings.delete(work));
   }
 
-  /** For the dashboard: on or off, and whether each chosen engine's program is there. */
+  /** For the dashboard: on or off, whether the prompt is readable, and whether each chosen engine's program is there. */
   function screeningStatus() {
     const main = slot('screening.engine', 'screening.model');
     const fallback = slot('screening.fallbackEngine', 'screening.fallbackModel');
     const of = (/** @type {*} */ s) => ({ engine: s.engine, model: s.model, ...(s.provider.status ? s.provider.status() : {}) });
-    return { enabled: rules.get('screening.enabled'), provider: main?.provider.name, ...(main ? of(main) : {}), fallback: fallback ? of(fallback) : null };
+    const promptCheck = checkPromptFile(rules.get('screening.promptFile'));
+    const prompt = promptCheck.ok
+      ? { ok: true, isDefault: promptCheck.isDefault, file: promptCheck.file }
+      : { ok: false, isDefault: Boolean(promptCheck.isDefault), error: promptCheck.error };
+    return { enabled: rules.get('screening.enabled'), prompt, provider: main?.provider.name, ...(main ? of(main) : {}), fallback: fallback ? of(fallback) : null };
   }
 
   /** Screen, auto-approve what needs nobody, then wait for the decision. @param {UploadRequest} request */

@@ -21,8 +21,9 @@ import { decode, encode, flatten, hasTransparency, visibleLuminance } from './pn
 import {
   SCREENING_BACKDROP_BEHIND_DARK, SCREENING_BACKDROP_BEHIND_LIGHT, SCREENING_BACKDROP_LIGHT_FROM, SCREENING_COPY_DEFLATE_LEVEL,
   SCREENING_DISTRUST_INCONSISTENT_VERDICTS, SCREENING_ENGINE_MISSING_TEXT, SCREENING_FALLBACK_ON, SCREENING_IMAGE_KINDS, SCREENING_LOCAL_FAILURE_PATTERN,
-  SCREENING_MAX_IMAGES_PER_CALL, SCREENING_OUTPUT_SCHEMA, SCREENING_PROMPT_LOOK_ONLY, SCREENING_PROMPT_NO_IMAGES,
-  SCREENING_REQUIRE_PROMPT, SCREENING_REQUIRE_PROMPT_TEXT, SCREENING_STANDARDS_FILE, SCREENING_TIMEOUT_MS, SCREENING_VIEWABLE_EXTENSIONS,
+  SCREENING_MAX_IMAGES_PER_CALL, SCREENING_OUTPUT_SCHEMA, SCREENING_PROMPT_DEFAULT, SCREENING_PROMPT_FILE, SCREENING_PROMPT_FILE_PATTERN,
+  SCREENING_PROMPT_LOOK_ONLY, SCREENING_PROMPT_NO_IMAGES, SCREENING_REQUIRE_PROMPT, SCREENING_REQUIRE_PROMPT_TEXT, SCREENING_STANDARDS_FILE,
+  SCREENING_TIMEOUT_MS, SCREENING_VIEWABLE_EXTENSIONS,
 } from '../../constants/screening.js';
 import { fill } from '../../core/text.js';
 import { stagedName } from './snapshots.js';
@@ -105,6 +106,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 // src/features/uploads -> v3's own folder (v3/reference/ now; the repo root's reference/ after the cut-over
 // moves v3 up, so the same path works both times). Never v2's copy: v2 keeps its own.
 const STANDARDS_CANDIDATES = [path.resolve(HERE, '..', '..', '..', SCREENING_STANDARDS_FILE)];
+const DEFAULT_PROMPT_PATH = path.resolve(HERE, '..', '..', '..', SCREENING_PROMPT_FILE);
+const PROMPT_VALUE_RE = new RegExp(SCREENING_PROMPT_FILE_PATTERN);
 const standardsCache = { stamp: '', text: /** @type {string|null} */ (null), file: '' };
 
 /** The saved Community Standards, without the file's HTML comment header; '' when missing. */
@@ -120,6 +123,85 @@ export function loadStandards() {
     return standardsCache.text || '';
   }
   return '';
+}
+
+/** Strips leading HTML comment headers from a prompt or standards markdown file. @param {string} raw */
+const stripLeadingComments = (raw) => String(raw).replace(/^(?:\s*<!--[\s\S]*?-->\s*)+/, '').trim();
+
+/** Expands a leading ~/ or ~\ to the user's home folder. @param {string} filePath */
+export function expandHome(filePath) {
+  return /^~[\\/]/.test(filePath) ? path.join(os.homedir(), filePath.slice(2)) : filePath;
+}
+
+/**
+ * Checks that a screening.promptFile value selects a readable, non-empty prompt file ('default' for the bundled
+ * reference/screening-prompt.md, or a full path to a custom file). Never falls back silently.
+ * @param {*} settingValue @param {{defaultFile?: string}} [o]
+ * @returns {{ok: true, file: string, isDefault: boolean, text: string}|{ok: false, error: string, file?: string, isDefault?: boolean}}
+ */
+export function checkPromptFile(settingValue, { defaultFile = DEFAULT_PROMPT_PATH } = {}) {
+  const raw = typeof settingValue === 'string' ? settingValue.trim() : '';
+  if (!raw) {
+    return { ok: false, error: 'No screening prompt is selected. Choose the default prompt or a readable prompt file in Settings > Uploads & screening (screening.promptFile).' };
+  }
+  const isDefault = raw === SCREENING_PROMPT_DEFAULT;
+  if (!isDefault && !PROMPT_VALUE_RE.test(raw)) {
+    return { ok: false, isDefault: false, error: `Screening prompt path must be 'default' or a full path to a readable file (got '${raw}'). Fix it in Settings > Uploads & screening (screening.promptFile).` };
+  }
+  const file = isDefault ? defaultFile : expandHome(raw);
+  let stat;
+  try {
+    stat = fs.statSync(file);
+  } catch (error) {
+    const code = /** @type {NodeJS.ErrnoException} */ (error)?.code;
+    const why = code === 'ENOENT' ? 'file not found' : (error instanceof Error ? error.message : String(error));
+    return {
+      ok: false, file, isDefault,
+      error: isDefault
+        ? `Could not read the default screening prompt (${SCREENING_PROMPT_FILE}): ${why}. Restore it or choose a custom prompt file in Settings > Uploads & screening (screening.promptFile).`
+        : `Could not read screening prompt file '${raw}': ${why}. Choose a readable file or switch back to the default prompt in Settings > Uploads & screening (screening.promptFile).`,
+    };
+  }
+  if (!stat.isFile()) {
+    return {
+      ok: false, file, isDefault,
+      error: isDefault
+        ? `Could not read the default screening prompt (${SCREENING_PROMPT_FILE}): path is not a file.`
+        : `Screening prompt path is a folder, not a file: '${raw}'. Choose a readable prompt file in Settings > Uploads & screening (screening.promptFile).`,
+    };
+  }
+  let text;
+  try {
+    text = stripLeadingComments(fs.readFileSync(file, 'utf8'));
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    return {
+      ok: false, file, isDefault,
+      error: isDefault
+        ? `Could not read the default screening prompt (${SCREENING_PROMPT_FILE}): ${why}.`
+        : `Could not read screening prompt file '${raw}': ${why}. Choose a readable file or switch back to the default prompt in Settings > Uploads & screening (screening.promptFile).`,
+    };
+  }
+  if (!text) {
+    return {
+      ok: false, file, isDefault,
+      error: isDefault
+        ? `Could not read the default screening prompt (${SCREENING_PROMPT_FILE}): the file is empty.`
+        : `Screening prompt file is empty: '${raw}'. Add instructions to it or switch back to the default prompt in Settings > Uploads & screening (screening.promptFile).`,
+    };
+  }
+  return { ok: true, file, isDefault, text };
+}
+
+/**
+ * Loads the configured screening prompt ('default' or a custom file path). Throws PromptError (local failure, no fallback)
+ * whenever none is selected or the file is missing, unreadable or empty.
+ * @param {*} settingValue @param {{defaultFile?: string}} [o] @returns {string}
+ */
+export function loadPrompt(settingValue, o) {
+  const checked = checkPromptFile(settingValue, o);
+  if (!checked.ok) throw new PromptError(checked.error);
+  return checked.text;
 }
 
 // ------------------------------------------------------------------- the prompt
@@ -145,19 +227,25 @@ function mediaNote(images, labels = []) {
 }
 
 /**
- * The prompt for one call: the instructions (SCREENING_PROMPT)
- * with {{STANDARDS}}, {{KIND}} and {{MEDIA}} filled in, then the fixed
- * look-only line.
+ * The prompt for one call: the instructions (from reference/screening-prompt.md
+ * or a custom prompt file) with {{STANDARDS}}, {{KIND}} and {{MEDIA}} filled in
+ * (appended automatically if a custom prompt omits them), then the fixed look-only line.
  * @param {{template: string, standards: string, kind: string, images: string[], labels?: string[]}} o
  */
 export function buildPrompt({ template, standards, kind, images, labels = [] }) {
-  if (SCREENING_REQUIRE_PROMPT && !String(template || '').trim()) {
-    throw new PromptError(fill(SCREENING_REQUIRE_PROMPT_TEXT, { path: 'the Screening instructions setting' }));
+  const cleaned = stripLeadingComments(String(template || ''));
+  if (SCREENING_REQUIRE_PROMPT && !cleaned) {
+    throw new PromptError(fill(SCREENING_REQUIRE_PROMPT_TEXT, { path: 'the Screening prompt setting' }));
   }
   if (SCREENING_REQUIRE_PROMPT && !standards) throw new PromptError(`No Community Standards at ${SCREENING_STANDARDS_FILE}. Restore the screening resources.`);
   /** @type {Record<string, string>} */
   const values = { STANDARDS: standards, KIND: kind, MEDIA: mediaNote(images, labels) };
-  return `${String(template).replace(/^\s*<!--[\s\S]*?-->\s*/, '').replace(/\{\{(\w+)\}\}/g, (whole, key) => (key in values ? values[key] : whole))}\n\n${SCREENING_PROMPT_LOOK_ONLY}`;
+  const hasStandards = /\{\{STANDARDS\}\}/.test(cleaned);
+  const hasMedia = /\{\{MEDIA\}\}/.test(cleaned);
+  let body = cleaned.replace(/\{\{(\w+)\}\}/g, (whole, key) => (key in values ? values[key] : whole));
+  if (!hasStandards) body += `\n\n--- THE ROBLOX COMMUNITY STANDARDS, IN FULL ---\n${standards}\n--- END OF STANDARDS ---`;
+  if (!hasMedia) body += `\n\n--- THE ARTWORK UNDER REVIEW ---\nKind:        ${kind}\n\nMedia:       ${values.MEDIA}\n--- END OF ARTWORK ---`;
+  return `${body}\n\n${SCREENING_PROMPT_LOOK_ONLY}`;
 }
 
 // ---------------------------------------------------------------- what is seen

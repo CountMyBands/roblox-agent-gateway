@@ -24,6 +24,8 @@ const MAX_TCP_PORT = 65535; // not-a-rule: the largest TCP port
  * @property {'string'|'number'|'folder'} [item] for 'list' ('folder': a full path, from a drive, / or ~)
  * @property {string} [pattern]     for 'text': a regular expression every non-empty value must match
  * @property {string} [patternText] for 'text': what a value that doesn't match is told
+ * @property {boolean} [required]   for 'text': refuses an empty or whitespace-only value
+ * @property {string} [requiredText] for 'text': what an empty required value is told
  *
  * @typedef {object} RuleDef
  * @property {string} id            dotted key, e.g. 'studio.launch.gapMs'
@@ -76,10 +78,16 @@ export const t = {
   /**
    * Free text. `suggest` offers a dropdown of likely values next to the box,
    * chosen by another rule's value (e.g. models by engine); typing still works.
+   * `required` refuses an empty value, saying `requiredText`.
    * `pattern` (a regular expression) refuses any non-empty value that does not match, saying `patternText`.
-   * @param {{suggest?: {by: string, values: Record<string, readonly string[]>, defaults?: Record<string, string>}, pattern?: string, patternText?: string}} [o] @returns {RuleType}
+   * @param {{suggest?: {by: string, values: Record<string, readonly string[]>, defaults?: Record<string, string>}, required?: boolean, requiredText?: string, pattern?: string, patternText?: string}} [o] @returns {RuleType}
    */
-  text: (o = {}) => ({ kind: 'text', ...(o.suggest ? { suggest: o.suggest } : {}), ...(o.pattern ? { pattern: o.pattern, patternText: o.patternText ?? `must match ${o.pattern}` } : {}) }),
+  text: (o = {}) => ({
+    kind: 'text',
+    ...(o.suggest ? { suggest: o.suggest } : {}),
+    ...(o.required ? { required: true, ...(o.requiredText ? { requiredText: o.requiredText } : {}) } : {}),
+    ...(o.pattern ? { pattern: o.pattern, patternText: o.patternText ?? `must match ${o.pattern}` } : {}),
+  }),
   /** @param {'string'|'number'|'folder'|'route'|'placeId'} [item] route: 'lan', 'tailscale' or a hub address (routeEntryOf); placeId: a published place's id, digits only, as text @returns {RuleType} */
   list: (item = 'string') => ({ kind: 'list', item }),
 };
@@ -132,6 +140,7 @@ export function checkValue(type, v) {
       return Array.isArray(v) && v.every((m) => typeof m === 'string') ? null : 'must be a list of machine names';
     case 'text':
       if (typeof v !== 'string') return 'must be text';
+      if (type.required && !v.trim()) return type.requiredText ?? 'may not be empty';
       return type.pattern && v.trim() && !new RegExp(type.pattern).test(v.trim()) ? (type.patternText ?? `must match ${type.pattern}`) : null;
     case 'list':
       if (type.item === 'folder') return Array.isArray(v) && v.every(isFullPath) ? null : "must be full folder paths, from a drive, / or ~ (a relative one would follow the gateway's working folder)";

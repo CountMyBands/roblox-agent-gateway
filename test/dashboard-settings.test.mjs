@@ -4,6 +4,8 @@
 // hub change with unlock). The views' DOM is checked by screenshots.
 import { test } from 'node:test';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import assert from 'node:assert/strict';
 import { startGateway, mockMachine } from './helpers.mjs';
 import { createRegistry } from '../src/rules/catalog/index.js';
@@ -140,8 +142,9 @@ test("Approval's two lists (Alex, 2026-12-05): where a type sits is its switch; 
 
 test('Screening: engine and model for the screening and its fallback, all under Advanced; each model box greys its engine\'s default', () => {
   const screening = S.PAGES.uploads.sections.find((s) => s.title === 'Screening');
-  assert.deepEqual(screening.rows, ['screening.enabled', 'screening.engine', 'screening.model', 'screening.codexEndpoint', 'screening.claudeEndpoint', 'screening.fallbackEngine', 'screening.fallbackModel', 'screening.effort']);
+  assert.deepEqual(screening.rows, ['screening.enabled', 'screening.promptFile', 'screening.engine', 'screening.model', 'screening.codexEndpoint', 'screening.claudeEndpoint', 'screening.fallbackEngine', 'screening.fallbackModel', 'screening.effort']);
   const def = (id) => defs.find((d) => d.id === id);
+  assert.deepEqual([def('screening.promptFile').type.kind, def('screening.promptFile').default, def('screening.promptFile').level, def('screening.promptFile').safetyRail], ['text', 'default', 'advanced', true], 'Screening prompt: built-in default on by default, safety rail');
   assert.deepEqual([def('screening.codexEndpoint').type.kind, def('screening.codexEndpoint').default, def('screening.codexEndpoint').level], ['text', '', 'advanced'], "Codex endpoint: empty is Codex's own sign-in");
   assert.deepEqual([def('screening.claudeEndpoint').type.kind, def('screening.claudeEndpoint').default, def('screening.claudeEndpoint').level], ['text', '', 'advanced'], "Claude Code endpoint: empty is Claude's own sign-in");
   assert.deepEqual(def('screening.engine').type, { kind: 'choice', options: ['claude', 'codex'] }, 'two options: Claude Code, Codex');
@@ -404,5 +407,52 @@ test("a device changes its own machine's Playtests here and Test copies at once,
   const src = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf-8');
   assert.match(src, /disabled: !may\('playtests\.allowed'\)/, "the Devices panel's switch follows it");
   assert.match(src, /disabled: !may\('testCopies\.maxPerMachine'\)/, "the Devices panel's number follows it");
+});
+
+test('Screening prompt (screening.promptFile): default on by default; requires a selected, readable non-empty prompt file on save and undo; pick-file is hub-only', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rag-prompt-test-'));
+  const custom = path.join(dir, 'custom-prompt.md');
+  const emptyFile = path.join(dir, 'empty.md');
+  fs.writeFileSync(custom, 'Flag barcodes and off-platform links as violation.');
+  fs.writeFileSync(emptyFile, '<!-- only a comment -->\n   ');
+  const g = await startGateway([mockMachine('win'), mockMachine('agent')]);
+  try {
+    const initial = (await g.api('GET', '/settings')).body;
+    assert.equal(initial.rules.find((r) => r.id === 'screening.promptFile')?.global?.value, 'default');
+    assert.equal(initial.canPickFile, false, 'no Electron dialog in headless gateway');
+    assert.equal((await g.api('POST', '/settings/pick-file', {})).status, 501);
+    const device = (await g.api('POST', '/devices/agent/tokens')).body.token;
+    assert.equal((await g.api('POST', '/settings/pick-file', {}, { as: device })).status, 403, 'hub only');
+
+    for (const [value, match] of [
+      ['', /No screening prompt is selected/],
+      ['   ', /No screening prompt is selected/],
+      ['relative/prompt.md', /must be 'default' or a full path/],
+      [path.join(dir, 'missing.md'), /file not found/],
+      [dir, /folder, not a file/],
+      [emptyFile, /empty/],
+    ]) {
+      const bad = await g.api('POST', '/settings', { rule: 'screening.promptFile', scope: 'global', value });
+      assert.equal(bad.status, 400, `${JSON.stringify(value)} -> ${bad.text}`);
+      assert.match(bad.text, match);
+    }
+
+    const ok = await g.api('POST', '/settings', { rule: 'screening.promptFile', scope: 'global', value: custom });
+    assert.equal(ok.status, 200, ok.text);
+    assert.equal(ok.body.effective.value, custom);
+
+    const back = await g.api('POST', '/settings', { rule: 'screening.promptFile', scope: 'global', value: 'default' });
+    assert.equal(back.status, 200, back.text);
+    assert.equal(back.body.effective.value, 'default');
+
+    // Deleting the custom file after switching back blocks Undo from restoring an unreadable prompt.
+    fs.unlinkSync(custom);
+    const undo = await g.api('POST', '/settings/revert', { id: back.body.change.id });
+    assert.equal(undo.status, 400, undo.text);
+    assert.match(undo.text, /file not found/);
+  } finally {
+    await g.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
