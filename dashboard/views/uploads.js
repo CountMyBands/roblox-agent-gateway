@@ -7,7 +7,7 @@
 // image left has one, then sent as that one decision. A staged or
 // screened-out image leaves the grid, so a request half decided shows only
 // what still waits ("partial").
-import { h, render, icon, ago, poll, svg, copyText, humanError, notifyShell, machineName, metaRows, segmented, problemIcon, agoText, closeButton, localDateTime } from '../ui.js';
+import { h, render, icon, ago, poll, svg, copyText, humanError, notifyShell, showToast, machineName, metaRows, segmented, problemIcon, agoText, closeButton, localDateTime } from '../ui.js';
 import { get, getShared, peekShared, post, blobUrl, isHub } from '../api.js';
 
 const POLL_MS = 3000;
@@ -59,6 +59,12 @@ export function screeningOf(request) {
   if (review?.state === 'running') return { screened: false, line: 'Screening…' };
   if (review?.state === 'error') return { screened: false, line: `Not screened: ${screeningCause(review.error)}` };
   return { screened: false, line: 'Not screened' };
+}
+
+/** Whether "Screen again" shows: a waiting request whose screening failed or never ran, with nothing of it uploading. @param {*} request */
+export function canRescreen(request) {
+  const state = request?.review?.state;
+  return request?.state === 'pending' && state !== 'running' && state !== 'done' && !request.partRunning;
 }
 
 /** What the screening said about one file, for the detail panel. @param {*} request @param {number} i */
@@ -324,6 +330,7 @@ export async function mount(ctx) {
     /** @type {Map<string, string>} */ failures: new Map(),
     viewOnly: false, where: '',
     reviewError: '',
+    /** @type {*} the request whose "Screen again" is being sent */ rescreening: null,
     /** @type {null|{id: *, decision: *}} the one confirm before approving over the screening (UPLOADS_OWNER_REVIEW) */ ask: null,
     verdictOpen: false,
     scrollSel: rest[2] !== undefined,
@@ -721,7 +728,10 @@ export async function mount(ctx) {
           ]
             // Nobody screened it (failed, never asked) or it is still screening: one grey line, no Flagged or Clear
             // (the user 2026-12-14: "it didnt scan"); the raw error is under Details.
-            : [h('span', { class: 'up-unscreened', role: 'status' }, screeningOf(request).line)];
+            // A failed or never-run screening can run again (the user 2026-12-18: "add a rescan button"), e.g. once its usage is back
+            // or a custom endpoint is set; it runs with today's settings.
+            : [h('span', { class: 'up-unscreened', role: 'status' }, screeningOf(request).line),
+              canRescreen(request) && !S.viewOnly ? h('button', { class: 'btn small up-bar-r', disabled: S.rescreening === request.id, onclick: () => rescreen(request.id) }, S.rescreening === request.id ? 'Starting…' : 'Screen again') : null];
     const bar = h('div', { class: 'up-bar' }, h('div', { class: 'up-in up-bar-in' }, barInner));
 
     const grid = h('div', { class: 'up-grid-wrap' },
@@ -1065,6 +1075,20 @@ export async function mount(ctx) {
           }, icon('copy'), 'Copy Asset ID') : null,
           x.reviewable && isHub() ? h('button', { class: 'btn', onclick: () => reviewMyself(x.id) }, 'Review it myself') : null),
         S.reviewError ? h('div', { class: 'up-note bad', style: { margin: '10px 0 0' } }, problemIcon('actionFailed'), S.reviewError) : null));
+  }
+
+  /** "Screen again": runs the screening again on a waiting request it never answered for. @param {*} id */
+  async function rescreen(id) {
+    S.rescreening = id; draw();
+    try {
+      await post(`/uploads/requests/${id}/rescreen`, {});
+    } catch (e) {
+      showToast(humanError(e, 'It could not be screened again.'));
+    }
+    S.rescreening = null;
+    lastJson = '';
+    await load();
+    draw();
   }
 
   /** "Review it myself" (UPLOADS_OWNER_REVIEW): reopens the declined request in Waiting, the same files, nothing re-filed. @param {*} id */

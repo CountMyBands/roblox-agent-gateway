@@ -1972,6 +1972,33 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       activity.decide({ constant: 'uploads.UPLOADS_OWNER_REVIEW', action: 'other', machine: request.project?.machine, summary: `Upload request #${request.id} reopened on the hub for review: the screening had declined it (${verdict})`, detail: { id: request.id, decider: 'the hub', verdict, flagged: flagged.length } });
       return structuredClone(request);
     },
+    /**
+     * "Screen again": a waiting request whose screening failed or never ran (usage spent, the engine
+     * missing, screening off when it came in) is screened again with today's settings, as if it had just come in: the
+     * verdict lands on the card and the same rules decide what it may do on its own. Not while one runs, nor once one
+     * has answered (a second opinion is a person's call, not a re-roll).
+     * @param {*} id @param {{caller: Caller}} o
+     */
+    rescreen(id, { caller }) {
+      approver(caller, 'screen again', id);
+      const request = queue.get(id);
+      if (!request) throw new Error(`No request ${id}.`);
+      const state = request.review?.state;
+      const problem = request.state !== 'pending' ? `it is ${request.state}, not waiting`
+        : state === 'running' ? 'it is being screened right now'
+          : state === 'done' ? 'the screening already answered'
+            : request.partRunning ? 'part of it is uploading right now'
+              : !rules.get('screening.enabled') ? 'screening is off (Settings > Uploads & screening)'
+                : !willScreen(request) ? 'it has nothing the screening looks at'
+                  : null;
+      if (problem) throw Object.assign(new Error(`Request ${id} can't be screened again: ${problem}.`), { status: 409 }); // not-a-rule: HTTP conflict
+      activity.event({ type: 'upload-screening', id: request.id, message: `Upload request #${request.id} screened again from ${caller?.hub === true ? 'the hub' : `'${caller?.device}'`}${request.review?.error ? ` (last time: ${request.review.error})` : ''}` });
+      // The last failure's own banner (an engine not installed) goes; a new failure puts its own back.
+      const stale = String(request.review?.error ?? '');
+      if (stale && (request.banners || []).some((/** @type {*} */ b) => stale.includes(b?.text))) queue.update(request, { banners: request.banners.filter((/** @type {*} */ b) => !stale.includes(b?.text)) });
+      startReview(request);
+      return structuredClone(request);
+    },
     /** @param {*} id @param {{caller: Caller, reason?: string}} o */
     decline(id, { caller, reason = '' }) {
       const who = approver(caller, 'decline', id);

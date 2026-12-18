@@ -655,6 +655,8 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   // "Review it myself" (UPLOADS_OWNER_REVIEW): the hub's dashboard only; no agent tool reaches it.
   api.post('/uploads/requests/:id/review-myself', need('hub', 'review a declined upload yourself'), route((req, res) => uploads.api.reviewMyself(req.params.id, { caller: callerOf(res) })));
   api.post('/uploads/requests/:id/decline', need('any'), route((req, res) => uploads.api.decline(req.params.id, { caller: callerOf(res), reason: req.body?.reason ?? '' })));
+  // "Screen again": a waiting request whose screening failed or never ran; may upload on its own after, so full access as approve.
+  api.post('/uploads/requests/:id/rescreen', need('any'), full('screen uploads again'), route((req, res) => uploads.api.rescreen(req.params.id, { caller: callerOf(res) })));
 
   // ------------------------------------------------------------ history and playtests
 
