@@ -86,10 +86,25 @@ export function parseElapsed(text) {
 }
 
 /**
+ * The place file a `-launchIntentString` JSON names (`"localplacefile":"C:\\a\\b.rbxl"`), or null. Studio relaunches
+ * itself this way after updating on start, so a copy it reopened names its file only here: escaped for JSON, and on
+ * Windows its quotes escaped again for the command line (`\"localplacefile\":\"C:\\a\\b.rbxl\"`).
+ * @param {string} line
+ */
+function launchIntentFile(line) {
+  const found = /localplacefile\\*"\s*:\s*\\*"((?:\\.|[^"\\])+?)\\*"/i.exec(line);
+  if (!found) return null;
+  let file;
+  try { file = JSON.parse(`"${found[1]}"`); } catch { file = found[1].replace(/\\(.)/g, '$1'); }
+  return typeof file === 'string' && /\.rbxlx?$/i.test(file) ? file : null;
+}
+
+/**
  * The place a Studio command line names, if any: `-placeId N` (opened from
  * the start page or by the gateway), `placeId:N` (a roblox-studio: protocol
- * launch) or a .rbxl/.rbxlx path - quoted, bare (`-localPlaceFile /a b.rbxl`)
- * or a file:// URL (the Mac protocol handler's form).
+ * launch) or a .rbxl/.rbxlx path - in a `-launchIntentString` JSON (Studio's
+ * relaunch after an update), quoted, bare (`-localPlaceFile /a b.rbxl`) or a
+ * file:// URL (the Mac protocol handler's form).
  * @param {*} commandLine @returns {{placeId: number|null, universeId: number|null, file: string|null}}
  */
 export function placeFromCommandLine(commandLine) {
@@ -99,7 +114,8 @@ export function placeFromCommandLine(commandLine) {
   const quoted = /"([^"]+\.rbxlx?)"/i.exec(line);
   const url = /file:\/\/(\/\S+?\.rbxlx?)(?=\s|$)/i.exec(line);
   const bare = /(?:^|\s)((?:[A-Za-z]:\\|\/)\S[^"]*?\.rbxlx?)(?=\s+-|\s*$)/i.exec(line);
-  let file = quoted ? quoted[1] : null;
+  let file = launchIntentFile(line);
+  if (!file && quoted) file = quoted[1];
   if (!file && url) { try { file = decodeURIComponent(url[1]); } catch { file = url[1]; } }
   if (!file && bare) file = bare[1];
   return { placeId: id ? Number(id[1]) : null, universeId: universe ? Number(universe[1]) : null, file };

@@ -25,7 +25,7 @@ import { execFileOffThread } from '../../core/offThreadExec.js';
 import { pickedText } from '../../core/playtestPick.js';
 import { inUseText, purposeFrom } from '../../core/testCopy.js';
 import { fill, errorText } from '../../core/text.js';
-import { baseName, isPlaceFile, isTestCopyFile, sameFile, withLogPlaces } from '../../machines/placeHost.js';
+import { baseName, isPlaceFile, isTestCopyFile, processesShown, sameFile, withLogPlaces } from '../../machines/placeHost.js';
 import { isOwnPlaceFile, placeFileMismatch, placeFileName, projectPlaceId, servedPlaceIds } from './project.js';
 import { signedOutMessage } from '../signIn/scan.js';
 import {
@@ -1351,6 +1351,20 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     let proc = copyProcessIn(procs, copy);
     // A copy Studio reopened by itself (STUDIO_LAUNCH_ADOPT_REOPENED_COPIES) may name no file on its command line: its Studio log does.
     if (!proc && copy.reopened) proc = (await withLogPlaces(reach.host, procs)).procs.find((p) => sameFile(p.file, copy.file));
+    // STUDIO_CLOSE_EXACT_PROCESS_ONLY: a window still listed while its machine runs an edit Studio whose place can't be
+    // read may be that Studio (a command line no parser reads). Refused, never guessed, and never forgotten as closed:
+    // a forgotten copy keeps running with no slot, no sweep and no close (a copy whose Studio relaunched itself to update).
+    const unread = procs.filter((p) => !p.file && !p.placeId && !['server', 'client'].includes(parseProcessRole(p).role ?? ''));
+    if (!proc && unread.length && (deps.studioStatus?.(id) ?? 'gone') !== 'gone') {
+      const technical = `no Studio process names ${baseName(copy.file)}. ${copy.machine}: ${processesShown(procs)}`;
+      const d = activity.decide({
+        constant: 'launches.STUDIO_CLOSE_EXACT_PROCESS_ONLY', action: 'refuse', machine: copy.machine, studio: id,
+        summary: `Could not close test copy ${id}: ${technical}`,
+        agentText: `Could not find the Studio process for test copy '${id}': its window is still open, so it stays the gateway's copy.`,
+        detail: { file: copy.file, processes: procs.map((p) => ({ pid: p.pid, placeId: p.placeId ?? null, file: p.file ?? null, title: p.title ?? null })) },
+      });
+      return { ok: false, target_studio_id: id, closed: false, error: d.forAgent() };
+    }
     if (!proc) {
       slotEnded(id);
       launcher.markClosed(id, 'test copy found already closed');

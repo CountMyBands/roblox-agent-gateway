@@ -748,6 +748,30 @@ test('a copy closed with close_studio is ended, its file deleted, and it leaves 
   assert.equal(s.launch.launcher.openedAs(id).outcome, 'closed');
 });
 
+test('STUDIO_CLOSE_EXACT_PROCESS_ONLY (EDU 2026-12-18): a copy whose window is still open but whose Studio names no place is refused, never forgotten as "already closed"', async () => {
+  let status = 'idle';
+  const s = await setup({ deps: { studioStatus: () => status } });
+  const r = await s.open({ project: 'harbor' });
+  const id = r.opened.target_studio_id;
+  // Its Studio relaunched itself (a new pid) with a command line nothing reads; a play child names no place either.
+  const host = s.hosts.get('agent');
+  for (const [pid, p] of [...host.processes]) if (p.file === r.file) host.processes.delete(pid);
+  host.addProcess({ commandLine: 'RobloxStudioBeta.exe -someFutureForm x -parentPid 3624', file: null });
+  const refused = await s.tc.copies.closeCopy(id, 'idle');
+  assert.equal(refused.ok, false, JSON.stringify(refused));
+  assert.equal(refused.closed, false);
+  assert.match(refused.error, /still open, so it stays the gateway's copy/);
+  assert.deepEqual(s.tc.copies.list().map((c) => c.target), [id], 'still counted, so the sweep keeps trying');
+  assert.notEqual(s.launch.launcher.openedAs(id).outcome, 'closed');
+  assert.ok(s.decisions().some((d) => d.constant === 'launches.STUDIO_CLOSE_EXACT_PROCESS_ONLY' && /no place or title/.test(d.summary)));
+  // Once its window has left the list, a Studio that names no place is not it: let go as closed.
+  status = 'gone';
+  const gone = await s.tc.copies.closeCopy(id, 'idle');
+  assert.equal(gone.ok, true, JSON.stringify(gone));
+  assert.match(gone.message, /already closed/);
+  assert.deepEqual(s.tc.copies.list(), []);
+});
+
 test('with Playtests here off everywhere no copy opens, the hub included (PLAYTESTS_NONE_ALLOWED_TEXT, Alex 2026-12-07)', async () => {
   const s = await setup({ values: {} });
   const r = await s.open({ project: 'harbor' });

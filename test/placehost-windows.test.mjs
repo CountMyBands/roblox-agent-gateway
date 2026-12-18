@@ -12,7 +12,8 @@ import {
 } from '../src/machines/hosts/windows.js';
 import { processesShown, withLogPlaces } from '../src/machines/placeHost.js';
 import { STUDIO_HOST_LOG_OPEN_PLACE_PATTERN, STUDIO_HOST_LOG_PROCESS_SLACK_SECONDS } from '../src/constants/launches.js';
-import { protocolLaunch } from '../src/machines/hosts/common.js';
+import { placeFromCommandLine, protocolLaunch } from '../src/machines/hosts/common.js';
+import { parseProcessRole } from '../src/features/launch/processMatch.js';
 import { createFakeRunner } from '../src/machines/hosts/fakeRun.js';
 import { parseSignInScan } from '../src/features/signIn/scan.js';
 
@@ -185,6 +186,25 @@ test('Windows: the process list runs v2\'s PowerShell and parses real Studio com
   // Windows PowerShell collapses a one-element array to an object.
   assert.equal(parseWindowsProcesses(`GATEWAY_JSON:${JSON.stringify(ROWS[0])}`).length, 1);
   assert.throws(() => parseWindowsProcesses('Access denied'), /no result/);
+});
+
+test('Windows: a Studio that relaunched itself after updating names its place file in -launchIntentString', () => {
+  // The real command line of a test copy whose Studio updated on start: close_studio found no process with the copy's
+  // file, answered "already closed" and forgot the copy while it kept running.
+  const copy = 'C:\\Users\\me\\AppData\\Local\\RAG\\places\\harbor-20261218-175647.v3.rbxl';
+  const json = JSON.stringify({ task: 'EditFile', localplacefile: copy });
+  const relaunched = `"C:\\Users\\me\\AppData\\Local\\Roblox\\Versions\\version-f4c79f07a7ec40d0\\RobloxStudioBeta.exe" -startEvent www.roblox.com/robloxQTStudioStartedEvent -launchIntentString "${json.replace(/"/g, '\\"')}"  -parentPid 3624 -parentSessionGuid 4D06469C-9705-4320-AB05-1738C37D708D`;
+  const [proc] = parseWindowsProcesses(`GATEWAY_JSON:${JSON.stringify([{ pid: 11820, session: 1, age: 60, title: null, commandLine: relaunched }])}`);
+  assert.equal(proc.file, copy);
+  // An edit Studio with its place, never a Start Page.
+  assert.deepEqual([parseProcessRole(proc).role, parseProcessRole(proc).startPage], ['edit', false]);
+  assert.equal(parseProcessRole({ ...proc, file: null }).startPage, false, 'its task alone says it is no Start Page');
+  // The same argument as Studio's own log prints it (unescaped for the command line), and the Mac form.
+  assert.equal(placeFromCommandLine(`RobloxStudioBeta.exe -launchIntentString ${json} -parentPid 3624`).file, copy);
+  const mac = '/Users/me/.rag/places/harbor-20261218-175647.v3.rbxl';
+  assert.equal(placeFromCommandLine(`-launchIntentString ${JSON.stringify({ task: 'EditFile', localplacefile: mac })}`).file, mac);
+  // An intent that names no place file leaves the other forms to answer.
+  assert.equal(placeFromCommandLine(`-launchIntentString {"task":"EditPlace"} -placeId 5`).file, null);
 });
 
 test("STUDIO_CLOSE_MATCH_BY_LOG: each Studio's own log names its place (a PC that shows no titles and empty command lines)", async () => {

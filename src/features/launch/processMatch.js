@@ -44,8 +44,9 @@ const SECOND_MS = 1000;
  */
 export function parseProcessRole(proc) {
   const line = String(proc?.commandLine ?? '');
-  const taskMatch = /(?:^|\s)-task\s+(\S+)|[+]task:([^+\s]+)/i.exec(line);
-  const task = lower(taskMatch?.[1] || taskMatch?.[2] || '');
+  // A Studio that relaunched itself after updating names its task in -launchIntentString JSON ("task":"EditFile").
+  const taskMatch = /(?:^|\s)-task\s+(\S+)|[+]task:([^+\s]+)|\\*"task\\*"\s*:\s*\\*"(\w+)/i.exec(line);
+  const task = lower(taskMatch?.slice(1).find(Boolean) ?? '');
   const instMatch = /(?:^|\s)-instanceId\s+(\S+)/i.exec(line);
   const instanceId = instMatch?.[1] ?? '';
   const playerMatch = STUDIO_PLAYER_INSTANCE.exec(instanceId);
