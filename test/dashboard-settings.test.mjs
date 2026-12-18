@@ -3,6 +3,7 @@
 // their value helpers, and the API routes they use (GET /api/tools, the
 // hub change with unlock). The views' DOM is checked by screenshots.
 import { test } from 'node:test';
+import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { startGateway, mockMachine } from './helpers.mjs';
 import { createRegistry } from '../src/rules/catalog/index.js';
@@ -15,6 +16,7 @@ globalThis.history = /** @type {*} */ ({ replaceState: () => {} });
 const S = await import('../dashboard/views/settings.js');
 const C = await import('../dashboard/views/connect.js');
 const A = await import('../dashboard/views/addMachine.js');
+const API = await import('../dashboard/api.js');
 
 const defs = createRegistry().list();
 const ids = new Set(defs.map((d) => d.id));
@@ -389,3 +391,18 @@ test("Places agents can't open: a pasted roblox.com/games link keeps its place i
     assert.equal(good.status, 200, good.text);
   } finally { await g.close(); }
 });
+
+test("a device changes its own machine's Playtests here and Test copies at once, nothing else (the user 2026-12-18: \"devices should be able to turn off their playtests / change their own max playtests\")", () => {
+  const you = { hub: false, device: 'office_pc', mayChange: ['playtests.allowed', 'testCopies.maxPerMachine'] };
+  assert.equal(API.ownMayChange(you, 'playtests.allowed', 'office_pc'), true);
+  assert.equal(API.ownMayChange(you, 'testCopies.maxPerMachine', 'office_pc'), true);
+  assert.equal(API.ownMayChange(you, 'playtests.allowed', 'studio_mac'), false, "another machine's");
+  assert.equal(API.ownMayChange(you, 'testCopies.idleCloseMinutes', 'office_pc'), false, 'another setting');
+  assert.equal(API.ownMayChange({ ...you, mayChange: null }, 'playtests.allowed', 'office_pc'), false, 'a hub that names none');
+  assert.equal(API.ownMayChange(undefined, 'playtests.allowed', 'office_pc'), false, 'before the settings load');
+  assert.equal(API.ownMayChange({ hub: true, device: null, mayChange: null }, 'playtests.allowed', 'office_pc'), false, 'the hub goes by isHub');
+  const src = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf-8');
+  assert.match(src, /disabled: !may\('playtests\.allowed'\)/, "the Devices panel's switch follows it");
+  assert.match(src, /disabled: !may\('testCopies\.maxPerMachine'\)/, "the Devices panel's number follows it");
+});
+

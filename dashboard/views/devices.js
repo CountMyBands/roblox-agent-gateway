@@ -9,7 +9,7 @@
 // basics (uptime, place, state).
 // Data: GET /api/devices-map every 3 s (paused while the page is hidden).
 import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, routeName, routeFailLine, ROUTE_WORDS, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK, panelRoute, agoWords } from '../ui.js';
-import { get, getShared, peekShared, post, isHub } from '../api.js';
+import { get, getShared, peekShared, post, isHub, ownMayChange } from '../api.js';
 import { projectPanel } from './projectPanel.js';
 import { RAW_TARGET_ID, PLACE_ID_SUFFIX, AGENT_COPY_NAME, NO_GAME_NAME, gameNameFrom, copyGame, copyTitle, readableStudioName, isReferenceCopy, referenceName, studioName } from '../names.js';
 export { copyGame, copyTitle, readableStudioName, isReferenceCopy, referenceName, studioName };
@@ -1860,10 +1860,12 @@ export async function mount(ctx) {
   /**
    * The machine panel's Playtests section, above its Studio windows (the user 2026-12-15): its Playtests here switch
    * and its Test copies at once, as the Settings page shows them (no greying, no holds: Settings has none). Grey and
-   * quiet; a refusal is one line under the rows. Only the hub's own dashboard can change them, as in Settings.
+   * quiet; a refusal is one line under the rows. The hub's own dashboard can change them on every machine, a paired
+   * device's on its own machine only (ownMayChange, DEVICES_OWN_MACHINE_SETTINGS), as in Settings.
    * @param {*} c a model column @param {*} m its map machine @param {boolean} hub
    */
   function playtestSection(c, m, hub) {
+    const may = (/** @type {string} */ rule) => hub || ownMayChange(data?.you, rule, c.id);
     const on = (m.roles ?? []).includes('playtests');
     const max = typeof m.testCopiesMax === 'number' ? m.testCopiesMax : null;
     const said = (/** @type {string} */ rule) => playtestSaid.get(`${c.id}|${rule}`) ?? null;
@@ -1875,14 +1877,14 @@ export async function mount(ctx) {
         h('span', { class: 'dv-pt-l' }, PLAYTEST_RULES['playtests.allowed']),
         h('button', {
           type: 'button', class: `switch${on ? ' on' : ''}`, role: 'switch', 'aria-checked': on ? 'true' : 'false', 'aria-label': PLAYTEST_RULES['playtests.allowed'],
-          disabled: !hub || busy('playtests.allowed'),
+          disabled: !may('playtests.allowed') || busy('playtests.allowed'),
           onclick: () => void savePlaytestSetting(c.id, 'playtests.allowed', !on),
         })),
       h('div', { class: 'dv-pt-row' },
         h('span', { class: 'dv-pt-l' }, PLAYTEST_RULES['testCopies.maxPerMachine']),
         h('input', {
           class: 'field mono dv-pt-n', type: 'text', inputmode: 'numeric', value: max === null ? '' : String(max), 'aria-label': PLAYTEST_RULES['testCopies.maxPerMachine'],
-          disabled: !hub || busy('testCopies.maxPerMachine'),
+          disabled: !may('testCopies.maxPerMachine') || busy('testCopies.maxPerMachine'),
           onchange: (/** @type {*} */ e) => {
             const text = String(e.target.value).trim();
             const n = Number(text);

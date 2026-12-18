@@ -9,7 +9,7 @@
 // the System pages (#/settings/changes) lists each change with Undo. A rule not placed below
 // still shows, under "Other", so a new rule is never hidden.
 import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName, problemIcon, agoText, routeName, routeEntry } from '../ui.js';
-import { get, getShared, post, del, isHub } from '../api.js';
+import { get, getShared, post, del, isHub, ownMayChange } from '../api.js';
 
 // ------------------------------------------------------------------ layout
 
@@ -762,14 +762,21 @@ export async function mount(ctx) {
   // -------------------------------------------------------------- controls
 
   const ro = !hub;
-  /** @param {boolean} on @param {(v: boolean) => void} set @param {string} label @param {string} fk */
-  const sw = (on, set, label, fk) => h('button', { type: 'button', class: `switch${on ? ' on' : ''}`, role: 'switch', 'aria-checked': on ? 'true' : 'false', 'aria-label': label, 'data-fk': fk, disabled: ro, onclick: () => set(!on) });
+  /**
+   * Whether this dashboard may change a rule's value there: the hub every one; a device only its own machine's
+   * settings the hub names (GET /settings you.mayChange, DEVICES_OWN_MACHINE_SETTINGS).
+   * @param {string} id @param {string} scope @param {*} [m]
+   */
+  const mayEdit = (id, scope, m) => !ro || (scope === 'machine' && ownMayChange(cache.settings?.you, id, m?.id));
+  /** @param {boolean} on @param {(v: boolean) => void} set @param {string} label @param {string} fk @param {boolean} [off] */
+  const sw = (on, set, label, fk, off = ro) => h('button', { type: 'button', class: `switch${on ? ' on' : ''}`, role: 'switch', 'aria-checked': on ? 'true' : 'false', 'aria-label': label, 'data-fk': fk, disabled: off, onclick: () => set(!on) });
 
-  /** One row's control for a rule value. @param {*} rule @param {{value: *, from: string}} eff @param {(v: *) => void} set @param {{fk: string, inherited?: boolean}} o */
+  /** One row's control for a rule value. @param {*} rule @param {{value: *, from: string}} eff @param {(v: *) => void} set @param {{fk: string, inherited?: boolean, editable?: boolean}} o */
   function control(rule, eff, set, o) {
     const t = rule.type; const v = eff?.value;
+    const ro = o.editable === undefined ? !hub : !o.editable;
     switch (t.kind) {
-      case 'switch': return sw(v === true, set, rule.title, o.fk);
+      case 'switch': return sw(v === true, set, rule.title, o.fk, ro);
       case 'number': case 'duration': {
         const s = shown(t, v);
         return h('label', { class: `set-num${o.inherited ? ' inherit' : ''}` },
@@ -824,7 +831,7 @@ export async function mount(ctx) {
     }
   }
 
-  const resetBtn = (onclick, fk) => h('button', { type: 'button', class: 'set-reset', 'data-fk': fk, disabled: ro, onclick }, 'Reset');
+  const resetBtn = (onclick, fk, off = ro) => h('button', { type: 'button', class: 'set-reset', 'data-fk': fk, disabled: off, onclick }, 'Reset');
   const errLine = (key) => (st.errors.has(key) ? h('div', { class: 'set-err', role: 'alert' }, problemIcon('actionFailed'), st.errors.get(key)) : null);
   const titleBits = (rule, { perMachine = false } = {}) => [
     rule.title,
@@ -850,6 +857,7 @@ export async function mount(ctx) {
     const canReset = owns && (eff.changed || sharesGlobal);
     const set = (value) => write(rule.id, { scope, target, value });
     const reset = () => write(rule.id, { scope, target, reset: true });
+    const editable = mayEdit(rule.id, scope, m);
 
     if (rule.id === 'rojo.links.allowed') return linkRows(rule, eff, set, canReset ? reset : null);
     if (rule.id === 'devices.routes') return routeRows(rule, eff, set, canReset ? reset : null, fk, m);
@@ -882,8 +890,8 @@ export async function mount(ctx) {
         line ? h('div', { class: 'set-desc' }, line) : null,
         errLine(fk)),
       h('div', { class: 'set-ctl' },
-        canReset ? resetBtn(reset, `${fk}:reset`) : null,
-        control(rule, eff, set, { fk, inherited: sharesGlobal && !owns, placeholder: idPlaceholder ?? m?.id, fallback: rule.id === 'machines.label' ? m?.configLabel : undefined, onInput })));
+        canReset ? resetBtn(reset, `${fk}:reset`, !editable) : null,
+        control(rule, eff, set, { fk, editable, inherited: sharesGlobal && !owns, placeholder: idPlaceholder ?? m?.id, fallback: rule.id === 'machines.label' ? m?.configLabel : undefined, onInput })));
   }
 
   /** rojo.links.allowed as one switch per way. */
@@ -1297,7 +1305,7 @@ export async function mount(ctx) {
           h('div', { class: 'set-desc' }, [what, c.reverts ? 'undo' : null, agoText(c.at)].filter(Boolean).join(' · ')),
           errLine(key)),
         h('div', { class: 'set-ctl' }, undoable ? h('button', {
-          type: 'button', class: 'set-reset', 'data-fk': `${key}:btn`, disabled: ro, 
+          type: 'button', class: 'set-reset', 'data-fk': `${key}:btn`, disabled: !mayEdit(c.rule, c.scope, { id: c.target }), 
           onclick: () => (rule?.lockedBy ? openLock(c, rule) : undo(c)),
         }, 'Undo') : null));
     });
@@ -1473,7 +1481,11 @@ export async function mount(ctx) {
   }
 
   function headNote() {
-    if (ro) return h('span', { class: 'set-note' }, icon('lock'), 'View only on this device');
+    if (ro) {
+      // A device's own machine page: its Playtests rows change here (DEVICES_OWN_MACHINE_SETTINGS), the rest only looks.
+      const own = !st.query.trim() && routeMachine()?.id && (cache.settings?.you?.mayChange ?? []).some((id) => ownMayChange(cache.settings?.you, id, routeMachine()?.id));
+      return h('span', { class: 'set-note' }, icon('lock'), own ? 'Only Playtests can change on this device' : 'View only on this device');
+    }
     if (st.query.trim() || st.route.machine || !cache.settings || st.route.page === 'changes') return null;
     const R = rules();
     const per = PAGES[st.route.page].sections.some((s) => s.rows.some((id) => (id === '@tools' ? R.get('tools.disabled') : R.get(id))?.scopes?.includes('machine')));

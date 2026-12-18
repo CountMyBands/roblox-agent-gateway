@@ -127,7 +127,7 @@ export function createSettings({ rules, store, activity, machines, onRulesChange
     checkTarget(scope, target);
     const kept = checkId(rule, scope, target, value, reset === true);
     const change = store.set({ rule, scope, ...(target ? { target: String(target) } : {}), value: reset === true ? undefined : kept, by, unlock: unlock === true });
-    const from = by === 'agent' ? `by an agent${who ? ` (${who})` : ''}` : 'from the dashboard';
+    const from = by === 'agent' ? `by an agent${who ? ` (${who})` : ''}` : `from the dashboard${who ? ` (${who})` : ''}`;
     activity.event({ type: 'setting', message: `${rule}${change.target ? ` on ${change.target}` : ''} ${reset === true ? 'reset' : `set to ${JSON.stringify(value)}`} ${from}`, ...(scope === 'machine' && target ? { machine: String(target) } : {}) });
     onRulesChanged?.();
     return { change, effective: shown(rules.effective(rule, ctxOf(change))) };

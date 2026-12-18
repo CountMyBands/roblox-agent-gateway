@@ -92,7 +92,7 @@ test('list_roblox_studios comes from the studios feature, with each Studio\'s pl
   assert.deepEqual(listed.machines.map((m) => [m.name, m.hub ?? false]), [['win', true], ['agent', false]]);
 });
 
-test('the dashboard API needs a token: none is refused (401), a device may read, only the hub may change settings', async () => {
+test('the dashboard API needs a token: none is refused (401), a device may read, only the hub may change settings (but a device\'s own DEVICES_OWN_MACHINE_SETTINGS: devices-agents.test.mjs)', async () => {
   const none = await g.api('GET', '/devices-map', undefined, { as: null });
   assert.equal(none.status, 401);
   assert.match(none.body.error, /fixed in code: network\.NETWORK_GUARD_DASHBOARD_TOKEN/);
@@ -102,7 +102,7 @@ test('the dashboard API needs a token: none is refused (401), a device may read,
   const device = (await g.api('POST', '/devices/agent/tokens')).body.token;
   assert.match(device, /^[0-9a-f]{64}$/);
   assert.equal((await g.api('GET', '/devices-map', undefined, { as: device })).status, 200);
-  const write = await g.api('POST', '/settings', { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 2 }, { as: device });
+  const write = await g.api('POST', '/settings', { rule: 'testCopies.idleCloseMinutes', scope: 'machine', target: 'agent', value: 2 }, { as: device });
   assert.equal(write.status, 403);
   assert.match(write.body.error, /Only the hub PC itself can do this\. \(fixed in code: devices\.DEVICES_HUB_ONLY_ACTIONS\)/);
   assert.equal((await g.api('GET', '/devices-map', undefined, { as: 'f'.repeat(64) })).status, 401, 'an unknown token is no caller');

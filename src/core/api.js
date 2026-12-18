@@ -22,7 +22,7 @@ import { heldRows } from './testCopy.js';
 import { statusOf as rojoStatusOf } from '../features/rojo/manager.js';
 import { placeFromListedName, stripPlaceIdSuffix } from '../features/studios/identity.js';
 import { TOOLS_LEGACY_HIDDEN, TOOLS_MACHINE_ARGUMENT, TOOLS_PLAIN_NAMES, TOOLS_SHADOWED, GATEWAY_READ_ONLY_TOOLS } from '../constants/tools.js';
-import { DEVICES_UPDATES_CHECK_MINUTES } from '../constants/devices.js';
+import { DEVICES_UPDATES_CHECK_MINUTES, DEVICES_OWN_MACHINE_SETTINGS } from '../constants/devices.js';
 import { SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO } from '../constants/signIn.js';
 import { MACHINES_ID_TAKEN_TEXT } from '../constants/machines.js';
 import { idFromName } from '../machines/machineId.js';
@@ -138,17 +138,18 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
 
   /**
    * Who may call: 'any' = the hub's dashboard or a paired device; 'hub' = the
-   * hub's dashboard only (DEVICES_HUB_ONLY_ACTIONS). action names it for the record.
-   * @param {'any'|'hub'} who @param {string} [action]
+   * hub's dashboard only (DEVICES_HUB_ONLY_ACTIONS). action names it for the record. deviceMay: a 'hub' route a
+   * device may still use for this request (DEVICES_OWN_MACHINE_SETTINGS).
+   * @param {'any'|'hub'} who @param {string} [action] @param {(req: import('express').Request, device: string) => boolean} [deviceMay]
    */
-  const need = (who, action = '') => (/** @type {import('express').Request} */ req, /** @type {import('express').Response} */ res, /** @type {import('express').NextFunction} */ next) => {
+  const need = (who, action = '', deviceMay = undefined) => (/** @type {import('express').Request} */ req, /** @type {import('express').Response} */ res, /** @type {import('express').NextFunction} */ next) => {
     auth.callerOf(req).then((caller) => {
       if (!caller) {
         const d = activity.decide({ constant: 'network.NETWORK_GUARD_DASHBOARD_TOKEN', action: 'refuse', summary: `Refused ${req.method} ${req.path}: no valid admin or device token`, detail: { path: req.path } });
         res.status(UNAUTHORIZED).json({ error: d.forAgent() });
         return;
       }
-      if (who === 'hub' && !caller.hub) {
+      if (who === 'hub' && !caller.hub && !(deviceMay && caller.device && deviceMay(req, caller.device))) {
         const d = activity.decide({ constant: 'devices.DEVICES_HUB_ONLY_ACTIONS', action: 'refuse', machine: caller.device, summary: `Refused ${req.method} ${req.path} from '${caller.device}': only the hub may ${action || 'do this'}`, detail: { device: caller.device, action, path: req.path } });
         res.status(FORBIDDEN).json({ error: d.forAgent() });
         return;
@@ -531,7 +532,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
       })() : leases.list(),
     };
   }
-  api.get('/devices-map', need('any'), route(() => devicesMap()));
+  api.get('/devices-map', need('any'), route((_req, res) => devicesMap().then((map) => ({ ...map, you: youOf(callerOf(res)) }))));
   // Devices' Close (the user, 2026-12-05): any Studio window the gateway sees, through close_studio's own checks. A test
   // copy closes at once. Any other window answers 409 needsConfirm until the dashboard's confirm dialog sends
   // confirm: true, which stands for user_studio and discard_unsaved (the user closing their own window, edits and all).
@@ -740,19 +741,35 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   // One service with the settings_* tools (src/core/settings.js): the dashboard changes as 'dashboard', with unlock after its warning.
   /** @param {*} q */
   const machineQuery = (q) => (typeof q === 'string' && q ? q : null);
-  api.get('/settings', need('any'), route((req) => settings.list(machineQuery(req.query.machine))));
-  api.post('/settings', need('hub', 'change settings'), route((req) => {
+  // you: who is looking. A device may change DEVICES_OWN_MACHINE_SETTINGS for its own machine (mayChange); the rest stays the hub's.
+  const youOf = (/** @type {Caller} */ caller) => ({ hub: Boolean(caller.hub), device: caller.device ?? null, mayChange: caller.hub ? null : [...DEVICES_OWN_MACHINE_SETTINGS] });
+  /** One of the device's own machine's settings (DEVICES_OWN_MACHINE_SETTINGS). @param {*} rule @param {*} scope @param {*} target @param {string} device */
+  const ownSetting = (rule, scope, target, device) => DEVICES_OWN_MACHINE_SETTINGS.includes(rule) && scope === 'machine' && String(target ?? '') === device;
+  /** POST /settings and /settings/revert from a device: only its own machine's own settings, never unlocking one. */
+  const deviceMaySet = (/** @type {import('express').Request} */ req, /** @type {string} */ device) => {
+    const { id, rule, scope = 'global', target, unlock } = req.body ?? {};
+    if (unlock === true) return false;
+    if (id !== undefined && id !== null && id !== '') {
+      const old = store.change(String(id));
+      return Boolean(old) && ownSetting(old.rule, old.scope, old.target, device);
+    }
+    return ownSetting(rule, scope, target, device);
+  };
+  /** Who made a change, for its Activity line: a device by name. @param {Caller} caller */
+  const whoOf = (caller) => (caller.hub ? {} : { who: `the app on '${caller.device}'` });
+  api.get('/settings', need('any'), route((req, res) => ({ ...settings.list(machineQuery(req.query.machine)), you: youOf(callerOf(res)) })));
+  api.post('/settings', need('hub', 'change settings', deviceMaySet), route((req, res) => {
     const { rule, scope = 'global', target, value, reset = false, unlock = false } = req.body ?? {};
-    return settings.set({ rule, scope, ...(target ? { target: String(target) } : {}), value, reset: reset === true, unlock: unlock === true, by: 'dashboard' });
+    return settings.set({ rule, scope, ...(target ? { target: String(target) } : {}), value, reset: reset === true, unlock: unlock === true, by: 'dashboard', ...whoOf(callerOf(res)) });
   }));
   api.get('/settings/history', need('any'), route(() => ({ changes: settings.history() })));
   // Undo one recorded change ({id} from /settings/history), or return a value
   // to the layer below ({rule, scope?, target?}: a global value to its
   // default). A locked rule needs unlock: true, as POST /settings. Recorded as
   // a gateway decision naming the rule.
-  api.post('/settings/revert', need('hub', 'change settings'), route((req) => {
+  api.post('/settings/revert', need('hub', 'change settings', deviceMaySet), route((req, res) => {
     const { id, rule, scope = 'global', target, unlock = false } = req.body ?? {};
-    const out = settings.revert({ id, rule, scope, ...(target ? { target: String(target) } : {}), unlock: unlock === true, by: 'dashboard' });
+    const out = settings.revert({ id, rule, scope, ...(target ? { target: String(target) } : {}), unlock: unlock === true, by: 'dashboard', ...whoOf(callerOf(res)) });
     return { ...out, settings: settings.list(null) };
   }));
 
