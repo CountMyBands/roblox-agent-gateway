@@ -494,7 +494,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
         // the account it was read under: a grey line, never a hold. {game, text, account, at} or null.
         assetWarning: assetWarningOf(b.id, studioAccount?.account ?? null),
         // run_playtest's warning that a copy there ran on another account than the copy before it
-        // (PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT), while Studio there still runs as it: a grey line, never a hold.
+        // (PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT), while Studio there still runs as it: for agents, never on the card, never a hold.
         accountWarning: accountWarningOf(b.id, studioAccount?.account ?? null),
         // Red alerts for this machine (Devices and the topbar): Studio's MCP server off, copies not connecting.
         alerts: machineAlerts(b.id),
