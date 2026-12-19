@@ -267,6 +267,8 @@ test('the default screening prompt file is readable, covers barcodes and real-wo
   assert.match(defPrompt, /barcode/i, 'catches barcodes as Directing Users Off-Platform');
   assert.match(defPrompt, /QR code/i, 'catches QR codes');
   assert.match(defPrompt, /Directing Users Off-Platform/);
+  assert.match(defPrompt, /normal maps/i, 'excludes 3D PBR normal maps and mechanical grilles from barcode false positives');
+  assert.match(defPrompt, /BARCODES AND SCANNABLE CODES \(`caution`/i, 'holds barcodes as caution/warning instead of auto-declining');
   assert.match(defPrompt, /street address/i, 'catches real-world addresses on labels/receipts');
   assert.match(defPrompt, /\{\{STANDARDS\}\}/);
   assert.match(defPrompt, /\{\{MEDIA\}\}/);
