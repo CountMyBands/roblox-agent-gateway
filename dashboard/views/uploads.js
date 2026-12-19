@@ -892,7 +892,9 @@ export async function mount(ctx) {
           h('span', { class: 'up-v-sev' }, sev.charAt(0).toUpperCase() + sev.slice(1)),
           top.area ? [h('span', { class: 'up-v-dot' }, '·'), h('span', { class: 'up-v-cat' }, top.area)] : null),
         h('p', { class: 'up-v-reason' }, top.detail || noteOf(request, r.i) || 'Flagged by the screening'),
-        more.length ? h('div', { class: 'up-v-more' }, `+${more.length} more`) : null);
+        more.length ? h('ul', { class: 'up-v-more-list' }, more.map((c) => h('li', { class: 'up-v-more-item' },
+          c.area ? [h('span', { class: 'up-v-more-area' }, c.area), ': '] : null,
+          c.detail || ''))) : null);
     }
     const state = request.review?.state;
     const [title, note] = r.verdict === 'clear' ? ['Clear', 'No issues found by screening.']
