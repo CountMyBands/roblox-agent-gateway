@@ -111,9 +111,19 @@ test('some went up on their own (the user 2026-12-08: "why does it say upload 3 
   const src = fs.readFileSync(new URL('../dashboard/views/uploads.js', import.meta.url), 'utf-8');
   assert.match(src, /h\('h2', null, leadTitle\(request, c\)\)/, 'the head');
   assert.match(src, /\[gameOf\(r\), leadTitle\(r, c\)\]/, 'the list row');
-  // The list row's line under the title says how many wait, not how many went up (the user 2026-12-20).
-  assert.match(src, /`\$\{c\.waiting\} waiting\$\{c\.flagged \?/, 'the list row says what waits');
+  // The list row's line under the title says how many are flagged (how many wait when none is), not how many went up (the user 2026-12-20).
+  assert.match(src, /`\$\{c\.flagged \? `\$\{c\.flagged\} flagged` : `\$\{c\.waiting\} waiting`\}/, 'the list row says what is flagged');
   assert.doesNotMatch(src, /\$\{c\.uploaded\} uploaded · /, 'not what already went up');
+  // The screening's words are never cut off, and the big preview's chip says Expand (the user 2026-12-20: "I want to see the whole thing", "they should say expand").
+  const css = fs.readFileSync(new URL('../dashboard/views/uploads.css', import.meta.url), 'utf-8');
+  for (const cls of ['up-tile-why', 'up-scr-sum', 'up-unscreened', 'up-q-t']) {
+    const rule = css.match(new RegExp(`^\\.${cls} \\{[^}]*\\}`, 'm'))?.[0] ?? '';
+    assert.ok(rule, `${cls} has a rule`);
+    assert.doesNotMatch(rule, /line-clamp|text-overflow|nowrap|overflow: hidden/, `${cls} shows all of its words`);
+  }
+  assert.doesNotMatch(src, /up-scr-more|verdictOpen/, 'no More / Less: the whole reason is always there');
+  assert.doesNotMatch(src, /zoomIcon\(\), 'Space'/, 'the chip names what it does');
+  assert.match(src, /zoomIcon\(\), 'Expand'/);
   assert.match(src, /\['all', `All \(\$\{c\.count\}\)`\], \['waiting', `Waiting \(\$\{c\.waiting\}\)`\]/, 'the chips');
 });
 

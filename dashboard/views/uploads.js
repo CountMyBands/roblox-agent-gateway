@@ -333,7 +333,6 @@ export async function mount(ctx) {
     reviewError: '',
     /** @type {*} the request whose "Screen again" is being sent */ rescreening: null,
     /** @type {null|{id: *, decision: *}} the one confirm before approving over the screening (UPLOADS_OWNER_REVIEW) */ ask: null,
-    verdictOpen: false,
     scrollSel: rest[2] !== undefined,
   };
   /** @type {Map<string, Promise<string>>} */
@@ -584,9 +583,6 @@ export async function mount(ctx) {
     else render(root, h('div', { class: 'up-page' }, tabStrip(), S.tab === 'history' ? historyView() : waitingView()));
     const again = root.querySelector('.up-grid-wrap');
     if (again) again.scrollTop = top;
-    const sumEl = root.querySelector('.up-scr-sum');
-    const moreBtn = /** @type {HTMLElement|null} */ (root.querySelector('.up-scr-more'));
-    if (sumEl && moreBtn && !S.verdictOpen) moreBtn.hidden = sumEl.scrollWidth <= sumEl.clientWidth + 1;
     if (S.scrollSel && S.sel?.i !== null && S.sel?.i !== undefined && root.querySelector('.up-tile.sel')) { S.scrollSel = false; root.querySelector('.up-tile.sel')?.scrollIntoView({ block: 'center' }); }
   }
 
@@ -613,11 +609,12 @@ export async function mount(ctx) {
           : c.screening ? [`${c.total} ${c.total === 1 ? 'item' : 'items'} · screening…`]
             : ready ? [h('span', { class: 'dot warn' }), 'Ready to upload']
               : partial ? [h('span', { class: 'dot warn' }), `${c.decided} decided · ${c.waiting} waiting for you`]
-                // What waits, never what already went up: that is the head's grey tag, and the title is cut off in this narrow list.
-                : [h('span', { class: 'dot warn' }), `${c.waiting} waiting${c.flagged ? ` · ${c.flagged} flagged` : ''}${c.screened ? '' : ' · not screened'} · ${ago(r.createdAt)}`];
+                // How many are flagged, never what already went up (the head's grey tag) nor the waiting count the title already says
+                // (the user 2026-12-20: "remove six waiting and just have six flagged"); the waiting count only when none is flagged.
+                : [h('span', { class: 'dot warn' }), `${c.flagged ? `${c.flagged} flagged` : `${c.waiting} waiting`}${c.screened ? '' : ' · not screened'} · ${ago(r.createdAt)}`];
         const firsts = waitingRows(r).slice(0, 4);
         return h('button', {
-          class: `up-q${String(r.id) === String(sel.id) ? ' on' : ''}`, onclick: () => { S.sel = { id: r.id, i: null }; S.filter = 'all'; S.verdictOpen = false; draw(); },
+          class: `up-q${String(r.id) === String(sel.id) ? ' on' : ''}`, onclick: () => { S.sel = { id: r.id, i: null }; S.filter = 'all'; draw(); },
           'aria-current': String(r.id) === String(sel.id) ? 'true' : null,
         },
         h('span', { class: 'up-q-thumb' }, firsts.map((row) => h('i', { class: row.verdict === 'violation' ? 'c' : row.verdict === 'caution' ? 'w' : null }, thumb(row.url, row.kind, 'up-q-img')))),
@@ -682,15 +679,14 @@ export async function mount(ctx) {
     const or = request.ownerReview;
     const orTone = or?.verdict === 'caution' ? 'warn' : 'bad';
     const strips = [
-      // One-line screening verdict strip: colour on icon & verdict word only, summary in normal text, expand button only when actually clipped (UPLOADS_OWNER_REVIEW).
-      or ? h('div', { class: `up-strip up-strip-scr${S.verdictOpen ? ' open' : ''}`, role: 'status' },
+      // Screening verdict strip: colour on icon & verdict word only, the whole summary in normal text, never cut off (UPLOADS_OWNER_REVIEW; the user 2026-12-20: "I want to see the whole thing").
+      or ? h('div', { class: 'up-strip up-strip-scr', role: 'status' },
         h('div', { class: 'up-in up-strip-in' },
           h('span', { class: 'up-scr-lead' },
             h('span', { class: `up-scr-ic ${orTone}`, 'aria-hidden': 'true' }, warnIcon()),
             h('span', { class: 'up-scr-lbl' }, 'Screening: ', h('span', { class: `up-scr-v ${orTone}` }, or.verdict || 'flagged'))),
           or.reason ? h('span', { class: 'up-scr-sep', 'aria-hidden': 'true' }, '·') : null,
-          or.reason ? h('span', { class: 'up-scr-sum' }, or.reason) : null,
-          or.reason ? h('button', { type: 'button', class: 'up-scr-more', hidden: !S.verdictOpen || null, onclick: () => { S.verdictOpen = !S.verdictOpen; drawBody(); } }, S.verdictOpen ? 'Less' : 'More') : null)) : null,
+          or.reason ? h('span', { class: 'up-scr-sum' }, or.reason) : null)) : null,
       // An alt's key: approving also grants the game Use of it, which can't be undone (UPLOADS_ALT_KEY_TEXT.granted).
       request.grant?.auto && request.grant.text ? h('div', { class: 'up-strip up-strip-note' },
         h('div', { class: 'up-in up-strip-in' }, h('span', { class: 'up-note-msg' }, request.grant.text))) : null,
@@ -868,7 +864,7 @@ export async function mount(ctx) {
       h('div', { class: 'up-insp-body' },
         h('button', { class: `up-stage${flag ? ` ${flag.cls}` : ''}`, onclick: () => lightbox(r) },
           thumb(r.url, r.kind, 'up-stage-img'),
-          h('span', { class: 'up-zoom-chip' }, zoomIcon(), 'Space')),
+          h('span', { class: 'up-zoom-chip' }, zoomIcon(), 'Expand')),
         h('div', { class: 'up-ident' },
           h('h3', { class: 'up-fname' }, r.fileName || r.name),
           h('span', { class: 'up-fspec' }, [r.dimensions.replace(' x ', ' × '), typeWord(r), r.bytes].filter(Boolean).join(' · '))),
@@ -1051,7 +1047,7 @@ export async function mount(ctx) {
       h('div', { class: 'up-insp-body' },
         h('button', { class: `up-stage${x.bad ? ' flag-bad' : ''}`, onclick: () => lightbox(x) },
           thumb(x.url, x.kind, 'up-stage-img'),
-          h('span', { class: 'up-zoom-chip' }, zoomIcon(), 'Space')),
+          h('span', { class: 'up-zoom-chip' }, zoomIcon(), 'Expand')),
         h('div', { class: 'up-ident' },
           h('h3', { class: 'up-fname' }, x.name),
           h('span', { class: 'up-fspec' }, [kindWord(x.kind), x.game].filter(Boolean).join(' · '))),
