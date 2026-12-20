@@ -228,7 +228,7 @@ const LIST_EMPTY = {
   'transfer.insert.allowedFolders': 'None yet: insert_instance reads nothing.',
   'capture.saveImage.allowedFolders': 'None: any folder.',
   'rojo.picker.folders': 'None: the usual ones, ~/Documents/GitHub first.',
-  'studio.launch.placesAgentsCantOpen': 'None: agents may open any place here.',
+  'studio.launch.placesAgentsCantOpen': 'None.',
 };
 /** The greyed example in a list row's new-item box. */
 const LIST_HINT = { 'transfer.insert.allowedFolders': '~/Documents/MyModels', 'capture.saveImage.allowedFolders': '~/Pictures/Screenshots', 'rojo.picker.folders': '~/Code', 'studio.launch.placesAgentsCantOpen': 'Place id or its roblox.com/games link' };

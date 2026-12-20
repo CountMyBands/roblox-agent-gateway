@@ -1920,11 +1920,13 @@ export async function mount(ctx) {
     const error = Object.keys(PLAYTEST_RULES).map((rule) => said(rule)?.error).find(Boolean) || null;
     const mayMode = may('machines.mode');
     const mayPlaces = may(placesRule);
+    // While a Mode save is in flight its rows can redraw away, so they wait for it (a draft typed into them would be lost).
+    const modeBusy = busy('machines.mode');
     // The places are the hub's to edit: a device that changes its own Mode here is told where they change.
     const placesOnHub = !mayPlaces && mayMode;
     const addBox = mayPlaces ? /** @type {HTMLInputElement} */ (h('input', {
       class: 'field mono', type: 'text', placeholder: 'Place id or game link', 'aria-label': `Add to ${PLAYTEST_RULES[placesRule]}`,
-      disabled: busy(placesRule),
+      disabled: modeBusy || busy(placesRule),
     })) : null;
     const addPlace = (/** @type {Event} */ e) => {
       e.preventDefault();
@@ -1951,7 +1953,7 @@ export async function mount(ctx) {
           h('span', { class: 'dv-pt-l' }, PLAYTEST_RULES[copiesRule]),
           may('testCopies.maxPerMachine') ? h('input', {
             class: 'field mono dv-pt-n', type: 'text', inputmode: 'numeric', value: max === null ? '' : String(max), 'aria-label': PLAYTEST_RULES[copiesRule],
-            disabled: busy(copiesRule),
+            disabled: modeBusy || busy(copiesRule),
             onchange: (/** @type {*} */ e) => {
               const text = String(e.target.value).trim();
               const n = Number(text);
@@ -1970,13 +1972,13 @@ export async function mount(ctx) {
           places.length ? h('ul', { class: 'dv-pt-chips' }, places.map((id) => h('li', { class: `dv-pt-chip${mayPlaces ? '' : ' ro'}` },
             h('span', { class: 'mono' }, id),
             mayPlaces ? h('button', {
-              type: 'button', class: 'dv-pt-x', 'aria-label': `Remove ${id}`, disabled: busy(placesRule),
+              type: 'button', class: 'dv-pt-x', 'aria-label': `Remove ${id}`, disabled: modeBusy || busy(placesRule),
               onclick: () => void savePlaytestSetting(c.id, placesRule, places.filter((x) => x !== id)),
             }, icon('close')) : null)))
             : placesOnHub ? h('div', { class: 'dv-pt-none' }, 'None') : null,
           addBox ? h('form', { class: 'dv-pt-add', onsubmit: addPlace },
             addBox,
-            h('button', { type: 'submit', class: 'btn small', disabled: busy(placesRule) }, 'Add')) : null) : null) : null,
+            h('button', { type: 'submit', class: 'btn small', disabled: modeBusy || busy(placesRule) }, 'Add')) : null) : null) : null,
       error ? h('div', { class: 'dv-pt-err', role: 'alert' }, problemIcon('actionFailed'), error) : null);
   }
 
