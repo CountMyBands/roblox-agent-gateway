@@ -111,6 +111,9 @@ test('some went up on their own (the user 2026-12-08: "why does it say upload 3 
   const src = fs.readFileSync(new URL('../dashboard/views/uploads.js', import.meta.url), 'utf-8');
   assert.match(src, /h\('h2', null, leadTitle\(request, c\)\)/, 'the head');
   assert.match(src, /\[gameOf\(r\), leadTitle\(r, c\)\]/, 'the list row');
+  // The list row's line under the title says how many wait, not how many went up (the user 2026-12-20).
+  assert.match(src, /`\$\{c\.waiting\} waiting\$\{c\.flagged \?/, 'the list row says what waits');
+  assert.doesNotMatch(src, /\$\{c\.uploaded\} uploaded · /, 'not what already went up');
   assert.match(src, /\['all', `All \(\$\{c\.count\}\)`\], \['waiting', `Waiting \(\$\{c\.waiting\}\)`\]/, 'the chips');
 });
 

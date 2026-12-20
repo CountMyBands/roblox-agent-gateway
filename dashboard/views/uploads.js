@@ -613,8 +613,8 @@ export async function mount(ctx) {
           : c.screening ? [`${c.total} ${c.total === 1 ? 'item' : 'items'} · screening…`]
             : ready ? [h('span', { class: 'dot warn' }), 'Ready to upload']
               : partial ? [h('span', { class: 'dot warn' }), `${c.decided} decided · ${c.waiting} waiting for you`]
-                : c.uploaded ? [h('span', { class: 'dot warn' }), `${c.uploaded} uploaded · ${ago(r.createdAt)}`]
-                  : [h('span', { class: 'dot warn' }), `${c.total} ${c.total === 1 ? 'item' : 'items'}${c.flagged ? ` · ${c.flagged} flagged` : ''}${c.screened ? '' : ' · not screened'} · ${ago(r.createdAt)}`];
+                // What waits, never what already went up: that is the head's grey tag, and the title is cut off in this narrow list.
+                : [h('span', { class: 'dot warn' }), `${c.waiting} waiting${c.flagged ? ` · ${c.flagged} flagged` : ''}${c.screened ? '' : ' · not screened'} · ${ago(r.createdAt)}`];
         const firsts = waitingRows(r).slice(0, 4);
         return h('button', {
           class: `up-q${String(r.id) === String(sel.id) ? ' on' : ''}`, onclick: () => { S.sel = { id: r.id, i: null }; S.filter = 'all'; S.verdictOpen = false; draw(); },
