@@ -176,6 +176,11 @@ button, input, select { font: inherit; color: inherit; }
 .seg-n { font-size: 12px; line-height: 17px; padding: 0 6px; border-radius: 999px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--muted); background: var(--raised); }
 .seg-n.warn { color: var(--warning); background: var(--warn-tint); }
 .seg .on .seg-n { background: var(--page); }
+/* A Mode choice's two marks (ui.js modeMarks): what agents may open there, full; what they may not, lighter but
+   still plain to see, so the button never looks switched off. */
+.seg-marks { display: inline-flex; align-items: center; gap: 6px; }
+.seg-marks svg { width: 16px; height: 16px; flex: none; }
+.seg-marks .no { opacity: .42; }
 .switch { width: 34px; height: 20px; border-radius: 6px; background: var(--surface-3); border: 1px solid var(--line-2); position: relative; cursor: pointer; flex: none; }
 .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: 4px; background: var(--muted); transition: left .15s; }
 .switch.on { background: var(--ink); border-color: var(--ink); }

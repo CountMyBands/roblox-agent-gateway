@@ -8,7 +8,7 @@
 // failed write shows its error under the row. "Recent changes" at the foot of
 // the System pages (#/settings/changes) lists each change with Undo. A rule not placed below
 // still shows, under "Other", so a new rule is never hidden.
-import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName, problemIcon, agoText, routeName, routeEntry } from '../ui.js';
+import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName, problemIcon, agoText, routeName, routeEntry, MODES } from '../ui.js';
 import { get, getShared, post, del, isHub, ownMayChange } from '../api.js';
 
 // ------------------------------------------------------------------ layout
@@ -167,7 +167,7 @@ const LINE = {
   'app.launchAtLogin': 'Agents reach it only while the app is running.',
   'devices.canApprove': 'Off: its window can only watch.',
   'studio.launch.placesAgentsCantOpen': "Agents' open_place refuses these here. Your clicks and test copies still open.",
-  'machines.mode': "Developer: agents open Studios here. Playtest: test copies only. Both: either. Off: neither.",
+  'machines.mode': "Developer: agents open Studios here. Playtest: test copies only. Both: either. Off: neither.", // a machine's page shows its chosen Mode's line instead (modeLine)
   'testCopies.maxPerMachine': "Every agent's and run_playtest's copy here. A 2-player test counts as 3.",
   'testCopies.saveSyncHolder': 'Before a copy, save the Studio syncing the game, on any machine.',
   'testCopies.hubSaveTimeoutSeconds': 'How long one save before a copy may take. Past it, the copy goes on.',
@@ -354,6 +354,8 @@ const customOpen = new Set();
 export const RECENT_CHANGES = 12;
 
 /** Choice labels as shown. */
+/** A machine's Mode rows and what each needs of the chosen Mode (ui.js MODES) to be in use there. */
+const MODE_ROW_NEEDS = /** @type {Record<string, 'studios'|'playtests'>} */ ({ 'testCopies.maxPerMachine': 'playtests', 'studio.launch.placesAgentsCantOpen': 'studios' });
 const CHOICE_LABEL = { off: 'Off', developer: 'Developer', playtest: 'Playtest', both: 'Both', auto: 'Auto', windows: 'Windows', mac: 'Mac', laptop: 'Laptop', desktop: 'Desktop', yes: 'Yes', dashboard: 'When I pick', no: 'No', none: 'None', claude: 'Claude Code', codex: 'Codex', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'X-high', max: 'Max' };
 
 /** Tool groups by purpose, in order; the first that matches a name wins. Unmatched tools go to "Other". */
@@ -847,6 +849,25 @@ export async function mount(ctx) {
     return typeof l === 'function' ? l(m, rule) : l;
   };
 
+  /** A machine's chosen Mode (ui.js MODES), or undefined. @param {*} m */
+  const modeOf = (m) => MODES.find((o) => o.value === rules().get('machines.mode')?.machines?.[m?.id]?.value);
+  /**
+   * On a machine's page, the Mode row's line follows the chosen Mode: what agents open there now, the same words as
+   * the Devices panel's (MODES). LINE keeps the row's static line, which is what search reads.
+   * @param {string} id @param {*} m
+   */
+  const modeLine = (id, m) => (id === 'machines.mode' && m ? modeOf(m)?.line ?? null : null);
+  /**
+   * A quiet "Unused in <Mode>" pill beside the name of a machine's Mode row its chosen Mode does not use (MODE_ROW_NEEDS):
+   * the row still takes edits, for when the Mode changes, so nothing about it dims.
+   * @param {string} id @param {*} m
+   */
+  const unusedPill = (id, m) => {
+    const needs = MODE_ROW_NEEDS[id];
+    const mode = needs && m ? modeOf(m) : undefined;
+    return mode && !mode[needs] ? h('span', { class: 'set-unused' }, `Unused in ${mode.label}`) : null;
+  };
+
   /** A rule row. scope 'global' or 'machine' (with machine m). @param {*} rule @param {'global'|'machine'} scope @param {*} [m] */
   function ruleRow(rule, scope, m) {
     const target = scope === 'machine' ? m.id : undefined;
@@ -867,7 +888,7 @@ export async function mount(ctx) {
     if (ORDERS[rule.id]) return orderRows(rule, eff, set, fk);
     if (rule.type.kind === 'list') return listRows(rule, eff, set, canReset ? reset : null, fk, m);
 
-    let line = lineOf(rule.id, m, rule);
+    let line = (scope === 'machine' ? modeLine(rule.id, m) : null) ?? lineOf(rule.id, m, rule);
     if (scope === 'global') { const ov = overrideLine(rule, nameOf); if (ov) line = line ? h('span', null, line, ' ', ov) : ov; }
     // A machine's name and id: the id agents use, live while typing (MACHINES_ID_FROM_NAME), on the Name row; the Id row
     // shows the id made from the name as its placeholder.
@@ -889,7 +910,7 @@ export async function mount(ctx) {
     const idPlaceholder = rule.id === 'machines.id' && m ? idFromName(saved().savedLabel || m.configLabel) || m.id : undefined;
     return h('div', { class: `set-row${st.highlight === rule.id ? ' set-hl' : ''}`, 'data-rule': rule.id },
       h('div', { class: 'set-txt' },
-        h('div', { class: 'set-name' }, titleBits(rule, { perMachine: scope === 'global' && rule.scopes.includes('machine') })),
+        h('div', { class: 'set-name' }, titleBits(rule, { perMachine: scope === 'global' && rule.scopes.includes('machine') }), scope === 'machine' ? unusedPill(rule.id, m) : null),
         line ? h('div', { class: 'set-desc' }, line) : null,
         errLine(fk)),
       h('div', { class: 'set-ctl' },
@@ -1103,7 +1124,7 @@ export async function mount(ctx) {
     const addKey = `${fk}:add`;
     return [
       h('div', { class: 'set-row', 'data-rule': rule.id },
-        h('div', { class: 'set-txt' }, h('div', { class: 'set-name' }, titleBits(rule)), h('div', { class: 'set-desc' }, lineOf(rule.id, m, rule)), errLine(fk)),
+        h('div', { class: 'set-txt' }, h('div', { class: 'set-name' }, titleBits(rule), unusedPill(rule.id, m)), h('div', { class: 'set-desc' }, lineOf(rule.id, m, rule)), errLine(fk)),
         h('div', { class: 'set-ctl' }, reset ? resetBtn(reset, `${fk}:reset`) : null,
           h('button', { type: 'button', class: 'btn', disabled: ro, 'data-fk': addKey, onclick: () => { st.adding = rule.id; st.focusAdd = true; draw(); } }, isFolders ? 'Add folder…' : 'Add…'))),
       !items.length && st.adding !== rule.id ? h('div', { class: 'set-item set-none' }, LIST_EMPTY[rule.id] ?? 'None.') : null,
@@ -1566,9 +1587,9 @@ export async function mount(ctx) {
 
   function headNote() {
     if (ro) {
-      // A device's own machine page: its Playtests rows change here (DEVICES_OWN_MACHINE_SETTINGS), the rest only looks.
+      // A device's own machine page: its Mode and Test copies at once change here (DEVICES_OWN_MACHINE_SETTINGS), the rest only looks.
       const own = !st.query.trim() && routeMachine()?.id && (cache.settings?.you?.mayChange ?? []).some((id) => ownMayChange(cache.settings?.you, id, routeMachine()?.id));
-      return h('span', { class: 'set-note' }, icon('lock'), own ? 'Only Playtests can change on this device' : 'View only on this device');
+      return h('span', { class: 'set-note' }, icon('lock'), own ? 'Only Mode and Test copies can change on this device' : 'View only on this device');
     }
     if (st.query.trim() || st.route.machine || !cache.settings || st.route.page === 'changes') return null;
     const R = rules();
