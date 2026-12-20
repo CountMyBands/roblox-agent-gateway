@@ -28,6 +28,7 @@ import { MACHINES_ID_TAKEN_TEXT } from '../constants/machines.js';
 import { idFromName } from '../machines/machineId.js';
 import { fill } from './text.js';
 import { machineBasics } from './router.js';
+import { machineMode, playtestsHere } from './machineMode.js';
 import { assetWarningOf as assetWarningFrom, accountWarningOf as accountWarningFrom } from '../features/devices/facts.js';
 
 /**
@@ -460,7 +461,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
       return {
         ...machineBasics(b), remote: Boolean(b.remote),
         formFactor: formFactorOf(setForm) ?? reportedForm, formFactorReported: reportedForm,
-        roles: [b.id === hub && 'hub', rules.get('playtests.allowed', { machine: b.id }) === true && 'playtests', mayHost(rules, b.id, hub) && 'rojoHost'].filter(Boolean),
+        roles: [b.id === hub && 'hub', playtestsHere(rules, b.id) && 'playtests', mayHost(rules, b.id, hub) && 'rojoHost'].filter(Boolean),
         // SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO: nothing about sign-in while the link is down (that check is from before
         // it dropped), and 'notSignedIn' (quiet) for a sign-out read from a Studio that is no longer running.
         signIn: signInShown(b.state, signedIn[b.id]),
@@ -482,6 +483,10 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
         ...(pairing.get(b.id) ?? {}),
         // Its Studio list came back since the link came up (HEALTH_MAP_WINDOWS_NEED_LINK); false: "Looking for Studios…".
         windowsListed: b.state === 'connected' ? studios.studios.windowsListed?.(b.id) ?? true : false,
+        // Its Mode (machines.mode): what agents may open there; the panel shows Test copies at once in Playtest and
+        // Both, and Places agents can't open in Developer and Both.
+        mode: machineMode(rules, b.id),
+        placesAgentsCantOpen: rules.get('studio.launch.placesAgentsCantOpen', { machine: b.id }) ?? [],
         testCopiesMax: rules.get('testCopies.maxPerMachine', { machine: b.id }),
         // Test copies open or being made there (never a copy built with open: false, nor a reference copy).
         // With run_playtest's shares still starting and the room its multi-client copies keep for their server and players.

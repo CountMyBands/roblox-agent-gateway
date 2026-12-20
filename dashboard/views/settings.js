@@ -63,7 +63,7 @@ export const PAGES = {
 /**
  * An order setting's list (playtests.order, rojo.syncOrder): the saved order (machines still known), then every other
  * machine the order may use, in machine order (`first`, the hub for syncs, ahead of them). Each says whether the
- * machine is on for it (Playtests here, or Studios that may sync).
+ * machine is on for it (its Mode takes playtests, or Studios that may sync).
  * @param {string[]} order @param {{id: string, enabled: boolean}[]} all machines in machine order @param {(id: string) => boolean} allowed
  * @param {string|null} [first]
  * @returns {{id: string, on: boolean}[]}
@@ -83,8 +83,8 @@ export function playtestOrderList(order, all, allowed, first = null) {
 /** @type {Record<string, {on: (R: *, id: string) => boolean, modes: string[], lines: string[], off: string, hubFirst: boolean}>} */
 const ORDERS = {
   'playtests.order': {
-    on: (/** @type {*} */ R, /** @type {string} */ id) => R.get('playtests.allowed')?.machines?.[id]?.value === true,
-    modes: ['Spread evenly', 'In order'], lines: ['Each copy goes where there is most room.', 'The first fills up before the next.'], off: 'Playtests off', hubFirst: false,
+    on: (/** @type {*} */ R, /** @type {string} */ id) => ['playtest', 'both'].includes(R.get('machines.mode')?.machines?.[id]?.value),
+    modes: ['Spread evenly', 'In order'], lines: ['Each copy goes where there is most room.', 'The first fills up before the next.'], off: 'No playtests', hubFirst: false,
   },
   'rojo.syncOrder': {
     on: (/** @type {*} */ R, /** @type {string} */ id) => ['auto', 'yes'].includes(R.get('rojo.maySync')?.machines?.[id]?.value ?? 'auto'),
@@ -133,8 +133,9 @@ export function approvalLists(R) {
 export const MACHINE_SECTIONS = [
   { title: 'Connection', rows: ['machines.label', 'machines.id', 'machines.formFactor', '@reach', 'machines.enabled', 'app.launchAtLogin'] },
   { title: 'Routes', note: 'Tried in this order', rows: ['devices.routes'] },
-  { title: 'Permissions', rows: ['devices.canApprove', 'studio.launch.placesAgentsCantOpen'] },
-  { title: 'Playtests', rows: ['playtests.allowed', 'testCopies.maxPerMachine', 'testCopies.idleCloseMinutes', 'capture.focusGuard'] },
+  { title: 'Mode', rows: ['machines.mode', 'testCopies.maxPerMachine', 'studio.launch.placesAgentsCantOpen'] },
+  { title: 'Permissions', rows: ['devices.canApprove'] },
+  { title: 'Playtests', rows: ['testCopies.idleCloseMinutes', 'capture.focusGuard'] },
   { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync', 'rojo.picker.folders'] },
   { title: 'Tools', rows: ['@tools'] },
   { title: 'Studio timings', note: 'Grey = same as All machines', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'playtests.transitionWaitSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs', 'studio.launch.relaunchCooldownMinutes'] },
@@ -166,7 +167,7 @@ const LINE = {
   'app.launchAtLogin': 'Agents reach it only while the app is running.',
   'devices.canApprove': 'Off: its window can only watch.',
   'studio.launch.placesAgentsCantOpen': "Agents' open_place refuses these here. Your clicks and test copies still open.",
-  'playtests.allowed': "Agents' test copies and playtests go here.",
+  'machines.mode': "Developer: agents open Studios here. Playtest: test copies only. Both: either. Off: neither.",
   'testCopies.maxPerMachine': "Every agent's and run_playtest's copy here. A 2-player test counts as 3.",
   'testCopies.saveSyncHolder': 'Before a copy, save the Studio syncing the game, on any machine.',
   'testCopies.hubSaveTimeoutSeconds': 'How long one save before a copy may take. Past it, the copy goes on.',
@@ -353,7 +354,7 @@ const customOpen = new Set();
 export const RECENT_CHANGES = 12;
 
 /** Choice labels as shown. */
-const CHOICE_LABEL = { auto: 'Auto', windows: 'Windows', mac: 'Mac', laptop: 'Laptop', desktop: 'Desktop', yes: 'Yes', dashboard: 'When I pick', no: 'No', none: 'None', claude: 'Claude Code', codex: 'Codex', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'X-high', max: 'Max' };
+const CHOICE_LABEL = { off: 'Off', developer: 'Developer', playtest: 'Playtest', both: 'Both', auto: 'Auto', windows: 'Windows', mac: 'Mac', laptop: 'Laptop', desktop: 'Desktop', yes: 'Yes', dashboard: 'When I pick', no: 'No', none: 'None', claude: 'Claude Code', codex: 'Codex', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'X-high', max: 'Max' };
 
 /** Tool groups by purpose, in order; the first that matches a name wins. Unmatched tools go to "Other". */
 export const TOOL_GROUPS = [

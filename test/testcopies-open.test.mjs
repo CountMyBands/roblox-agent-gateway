@@ -16,7 +16,7 @@ import { isTestCopyFile } from '../src/machines/placeHost.js';
 import { TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS } from '../src/constants/testCopies.js';
 
 const PLACE = 555;
-const AGENT_ALLOWED = { machines: { agent: { 'playtests.allowed': true } } };
+const AGENT_ALLOWED = { machines: { agent: { 'machines.mode': 'both' } } };
 
 /** A fake Roblox: asset delivery for places, by key or cookie. */
 function fakeRoblox({ keyWorks = true, cookieWorks = true } = {}) {
@@ -460,7 +460,7 @@ test('a signed-out playtest machine and a full one are refused before anything i
   assert.match(out.error, /Studio on agent is signed out: sign in/);
   assert.equal(s.roblox.calls.length, 0, 'nothing downloaded');
 
-  const full = await setup({ values: { machines: { agent: { 'playtests.allowed': true, 'testCopies.maxPerMachine': 1 } } } });
+  const full = await setup({ values: { machines: { agent: { 'machines.mode': 'both', 'testCopies.maxPerMachine': 1 } } } });
   full.hosts.get('agent').addProcess({ file: '/Users/tester/.rag/places/other-20261204-110000.v3.rbxl' }, 60);
   const t0 = full.clock.now();
   const r = await full.open({ project: 'harbor' });
@@ -478,7 +478,7 @@ test('a signed-out playtest machine and a full one are refused before anything i
   assert.equal(full.tc.copies.waitingForRoom(), 0);
 });
 
-const CAP = (n) => ({ values: { machines: { agent: { 'playtests.allowed': true, 'testCopies.maxPerMachine': n } } } });
+const CAP = (n) => ({ values: { machines: { agent: { 'machines.mode': 'both', 'testCopies.maxPerMachine': n } } } });
 
 test('a full machine holds the copy until one closes, then opens it, with the wait taken off the connect wait', async () => {
   const s = await setup(CAP(1));
@@ -612,7 +612,7 @@ test('room is first come first served: run_playtest waits until room frees (no 6
 test('several machines: a copy asked for one machine waits only behind copies that want the same room; a full Mac never holds one for a Windows PC (Alex 2026-12-07)', async () => {
   const s = await setup({
     machines: [{ id: 'win' }, { id: 'agent', os: 'mac', remote: true }, { id: 'home', os: 'windows', remote: true }],
-    values: { machines: { agent: { 'playtests.allowed': true, 'testCopies.maxPerMachine': 1 }, home: { 'playtests.allowed': true } } },
+    values: { machines: { agent: { 'machines.mode': 'both', 'testCopies.maxPerMachine': 1 }, home: { 'machines.mode': 'both' } } },
   });
   assert.deepEqual(s.tc.copies.playtestMachines(), ['agent', 'home'], 'the hub and machines without Playtests here never take run_playtest slots');
   // home connected before its Studio tools were listed (2026-12-07 11:57Z): it takes no copies until they are.
@@ -715,7 +715,7 @@ test('the snapshot hash is the bytes\' own sha256, streamed; each copy downloads
 test('with two machines allowed, the one with fewer copies takes it', async () => {
   const s = await setup({
     machines: [{ id: 'win' }, { id: 'agent', os: 'mac', remote: true }, { id: 'mac2', os: 'mac', remote: true }],
-    values: { machines: { agent: { 'playtests.allowed': true }, mac2: { 'playtests.allowed': true } } },
+    values: { machines: { agent: { 'machines.mode': 'both' }, mac2: { 'machines.mode': 'both' } } },
   });
   const a = await s.open({ project: 'harbor' });
   s.clock.advance(1000);
@@ -726,7 +726,7 @@ test('with two machines allowed, the one with fewer copies takes it', async () =
 test('playtests.order (Alex 2026-12-07): open_test_copy fills the first machine in the order, then the next once it is full, each pick a Decision', async () => {
   const s = await setup({
     machines: [{ id: 'win' }, { id: 'agent', os: 'mac', remote: true }, { id: 'mac2', os: 'mac', remote: true }],
-    values: { global: { 'playtests.order': ['mac2', 'agent'] }, machines: { agent: { 'playtests.allowed': true }, mac2: { 'playtests.allowed': true, 'testCopies.maxPerMachine': 2 } } },
+    values: { global: { 'playtests.order': ['mac2', 'agent'] }, machines: { agent: { 'machines.mode': 'both' }, mac2: { 'machines.mode': 'both', 'testCopies.maxPerMachine': 2 } } },
   });
   const got = [];
   for (let i = 0; i < 3; i++) { got.push((await s.open({ project: 'harbor' })).machine); s.clock.advance(1000); }
@@ -776,13 +776,13 @@ test('with Playtests here off everywhere no copy opens, the hub included (PLAYTE
   const s = await setup({ values: {} });
   const r = await s.open({ project: 'harbor' });
   assert.equal(r.ok, false);
-  assert.match(String(r.error), /^No machine has Playtests here on, so no test copy was opened\./);
+  assert.match(String(r.error), /^No machine is in Playtest or Both mode, so no test copy was opened\./);
   assert.deepEqual(s.tc.copies.list(), []);
   assert.deepEqual(s.tc.copies.playtestMachines(), [], 'run_playtest has no machine for its slots');
 });
 
 test('a copy on the hub (Alex turned Playtests here on for it) is built and opened in the data folder', async () => {
-  const s = await setup({ values: { machines: { win: { 'playtests.allowed': true } } } });
+  const s = await setup({ values: { machines: { win: { 'machines.mode': 'both' } } } });
   const r = await s.open({ project: 'harbor' }, { rawArgs: { intent: 'hub run' } });
   assert.equal(r.machine, 'win');
   assert.ok(r.file.startsWith(path.join(s.dataDir, 'places', 'copies')));
@@ -923,7 +923,7 @@ test('G11: a copy of an old place_file is not pruned at once, and a hub copy sti
   assert.equal(kept.length, TEST_COPIES_KEEP_ON_HUB + 1, 'pruned to the limit, plus the built copy the registry still lists');
 
   // A copy open on the hub keeps its file however many newer copies are made.
-  const hub = await setup({ values: { machines: { win: { 'playtests.allowed': true } } } });
+  const hub = await setup({ values: { machines: { win: { 'machines.mode': 'both' } } } });
   const open = await hub.open({ project: 'harbor', place_file: src });
   assert.equal(open.machine, 'win');
   const hubDir = path.join(hub.dataDir, 'places', 'copies');
@@ -942,7 +942,7 @@ test('N2: a machine whose sign-in check hangs does not hold a copy on another ma
   const { TEST_COPIES_PICK_SIGN_IN_WAIT_MS } = await import('../src/constants/testCopies.js');
   const s = await setup({
     machines: [{ id: 'win' }, { id: 'agent', os: 'mac', remote: true }, { id: 'slowmac', os: 'mac', remote: true }],
-    values: { machines: { agent: { 'playtests.allowed': true }, slowmac: { 'playtests.allowed': true } } },
+    values: { machines: { agent: { 'machines.mode': 'both' }, slowmac: { 'machines.mode': 'both' } } },
   });
   let release;
   const gate = new Promise((resolve) => { release = resolve; });

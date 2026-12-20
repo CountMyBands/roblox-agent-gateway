@@ -12,7 +12,7 @@ import { TEST_COPIES_STRAY_CLOSE_MINUTES, TEST_COPIES_STRAY_MIN_AGE_MINUTES, TES
 const MIN = 60000;
 
 async function setup(o = {}) {
-  const w = await createFakeWorld({ values: { machines: { agent: { 'playtests.allowed': true, ...o.agent } } } });
+  const w = await createFakeWorld({ values: { machines: { agent: { 'machines.mode': 'both', ...o.agent } } } });
   w.router.mode = o.mode ?? 'full'; // these tests are about what the gateway does in full mode; observe mode: test/testcopies-observe.test.mjs
   const active = new Set();
   const unresponsive = [];

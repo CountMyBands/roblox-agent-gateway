@@ -125,6 +125,7 @@ export function createFeature(ctx) {
     onSettled: (record) => { copyStreaks.settled(record); userActions.launchEnded(record); deps.onLaunchSettled?.(record); },
     exampleMachine,
     processOf: deps.processOf ?? null,
+    openPlaceMachines: () => router.openPlaceMachines?.() ?? [],
   });
   baselines = createBaselines({ studios, launcher, activity });
   const closer = createCloser({ rules, activity, studios, launcher, hostFor, guard, testCopies: () => testCopies, playtestHolder: deps.playtestHolder, now, exampleMachine, processOf: deps.processOf ?? null, onClosed: windowClosed });

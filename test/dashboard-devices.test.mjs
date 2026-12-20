@@ -359,7 +359,7 @@ before(async () => {
     appMachine('build', { MOCK_STUDIOS: '[]' }, { label: 'Build PC', os: 'windows' }),
   ], {
     mode: 'full',
-    values: [{ rule: 'playtests.allowed', scope: 'machine', target: 'agent', value: true }, { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 3 }],
+    values: [{ rule: 'machines.mode', scope: 'machine', target: 'agent', value: 'both' }, { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 3 }],
   });
   const added = await g.api('POST', '/rojo/projects', { projectPath: file, start: true });
   assert.equal(added.status, 201, added.text);
@@ -1354,20 +1354,26 @@ test('a machine panel\'s Playtests section (the user 2026-12-15: "have a playtes
   const src = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf-8');
   assert.match(src, /playtestSection\(c, m, hub\),\s*panelSection\('Studio windows'/, 'above Studio windows');
   assert.match(src, /post\('\/settings', \{ rule, scope: 'machine', target: machineId, value \}\)/, 'the Settings page\'s write, nothing of its own');
-  assert.deepEqual(D.PLAYTEST_RULES, { 'playtests.allowed': 'Playtests here', 'testCopies.maxPerMachine': 'Test copies at once' });
+  assert.deepEqual(D.PLAYTEST_RULES, { 'machines.mode': 'Mode', 'testCopies.maxPerMachine': 'Test copies at once', 'studio.launch.placesAgentsCantOpen': "Places agents can't open" });
+  // The Mode section (the user 2026-12-19): Off, Developer, Playtest, Both; copies in Playtest/Both, places in Developer/Both.
+  assert.deepEqual(D.MODES.map((x) => x.label), ['Off', 'Developer', 'Playtest', 'Both']);
+  assert.deepEqual(['off', 'developer', 'playtest', 'both'].map((x) => D.modeRows(x)), [
+    { copies: false, places: false }, { copies: false, places: true }, { copies: true, places: false }, { copies: true, places: true }]);
+  assert.equal(D.panelPlaceId(' https://www.roblox.com/games/123456/Hollow-Game '), '123456');
+  assert.equal(D.panelPlaceId('987'), '987');
   const m = await startGateway([mockMachine('win'), mockMachine('agent')], { mode: 'full' });
   t.after(() => m.close());
   const machineOf = async (id) => (await m.api('GET', '/devices-map')).body.machines.find((x) => x.id === id);
   assert.equal((await machineOf('agent')).roles.includes('playtests'), false, 'off by default off the hub');
-  assert.equal((await m.api('POST', '/settings', { rule: 'playtests.allowed', scope: 'machine', target: 'agent', value: true })).status, 200);
+  assert.equal((await m.api('POST', '/settings', { rule: 'machines.mode', scope: 'machine', target: 'agent', value: 'both' })).status, 200);
   assert.equal((await m.api('POST', '/settings', { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 4 })).status, 200);
   const agent = await machineOf('agent');
-  assert.deepEqual([agent.roles.includes('playtests'), agent.testCopiesMax], [true, 4], 'what the section reads back');
+  assert.deepEqual([agent.roles.includes('playtests'), agent.mode, agent.testCopiesMax, agent.placesAgentsCantOpen], [true, 'both', 4, []], 'what the section reads back');
   const changes = (await m.api('GET', '/settings/history')).body.changes;
-  assert.deepEqual(changes.slice(-2).map((c) => [c.rule, c.target]), [['playtests.allowed', 'agent'], ['testCopies.maxPerMachine', 'agent']], 'History has both (newest last), with Undo');
+  assert.deepEqual(changes.slice(-2).map((c) => [c.rule, c.target]), [['machines.mode', 'agent'], ['testCopies.maxPerMachine', 'agent']], 'History has both (newest last), with Undo');
   const bad = await m.api('POST', '/settings', { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 0 });
   assert.equal(bad.status, 400, 'the setting\'s own range check; the panel shows its line');
-  const agentTry = await m.call('settings_update', { rule: 'playtests.allowed', machine: 'agent', value: false });
+  const agentTry = await m.call('settings_update', { rule: 'machines.mode', machine: 'agent', value: 'developer' });
   assert.match(JSON.stringify(agentTry), /safety rail: only the user changes it/, 'agents still may not');
   assert.equal((await machineOf('agent')).roles.includes('playtests'), true);
 });

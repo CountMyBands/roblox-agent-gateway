@@ -88,7 +88,7 @@ function liveLike(dir) {
   write(dir, 'rules.json', { schemaVersion: 8, values: {
     global: { 'machines.hub': 'win', 'playtests.order': ['agent', 'home', 'edu'], 'tools.disabled': ['x'] },
     machines: {
-      win: { 'machines.label': 'MIA', 'playtests.allowed': false },
+      win: { 'machines.label': 'MIA', 'machines.mode': 'developer' },
       agent: { 'machines.label': 'MacBook', 'testCopies.maxPerMachine': 4 },
       kim: { 'machines.label': 'Kim' },
       home: { 'machines.label': 'DE' }, edu: { 'machines.label': 'EDU' },

@@ -16,7 +16,7 @@ import { ROJO_LINKS_RENAMED } from '../constants/rojo.js';
 import { writeFileAtomic } from '../core/files.js';
 import { createLineLog } from '../core/lineLog.js';
 
-export const SCHEMA_VERSION = 12;
+export const SCHEMA_VERSION = 13;
 
 /**
  * @typedef {import('./registry.js').Values} Values
@@ -80,6 +80,22 @@ function dropRule(f, id) {
   return { ...f, values };
 }
 
+/**
+ * Every machine's saved playtests.allowed ("Playtests here") as its Mode (machines.mode): on became Playtest, off
+ * Developer (the user 2026-12-19: modes replace the switch). A machine with nothing saved keeps its default (the hub's
+ * is Both, the rest Developer). A Mode saved already wins. @param {any} f
+ */
+function playtestsAllowedToMode(f) {
+  const values = structuredClone(f.values ?? {});
+  for (const own of Object.values(values.machines ?? {})) {
+    if (!own || !Object.hasOwn(own, 'playtests.allowed')) continue;
+    if (!Object.hasOwn(own, 'machines.mode') && typeof own['playtests.allowed'] === 'boolean') own['machines.mode'] = own['playtests.allowed'] ? 'playtest' : 'developer';
+    delete own['playtests.allowed'];
+  }
+  if (values.global) delete values.global['playtests.allowed'];
+  return { ...f, values, schemaVersion: 13 };
+}
+
 /** Ordered migrations: index n upgrades schemaVersion OLDEST_MIGRATED_SCHEMA + n by one. */
 /** @type {((f: any) => any)[]} */
 const MIGRATIONS = [
@@ -94,6 +110,8 @@ const MIGRATIONS = [
   // 11 -> 12: uploads.publish.placesAgentsCanPublish is gone with publish_place (the user 2026-12-14: "FORGET
   // PUBLISHING"). Its old value is dropped, not carried over.
   (f) => ({ ...dropRule(f, 'uploads.publish.placesAgentsCanPublish'), schemaVersion: 12 }),
+  // 12 -> 13: playtests.allowed ("Playtests here") became each machine's Mode, machines.mode (the user 2026-12-19).
+  playtestsAllowedToMode,
 ];
 
 export class RuleStore {

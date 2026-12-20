@@ -21,6 +21,7 @@ import { RuleRefusal } from '../rules/decision.js';
 import { NotConnected, StudioDisconnected, errorText, isServerError, isTimeout } from '../machines/backend.js';
 import { fill, textOf, textResult } from './text.js';
 import { pickPlaytestMachines } from './playtestPick.js';
+import { openPlaceHere, playtestsHere } from './machineMode.js';
 import { formerId } from '../machines/machineId.js';
 import { Clients } from './clients.js';
 import { faultFromText, faultOf, markFault, refusalFault } from './fault.js';
@@ -230,15 +231,19 @@ export class Router {
     return this.hub() ?? this.enabled()[0]?.id ?? 'machine';
   }
 
-  /** Enabled machines that allow playtests (playtests.allowed), in machine order. @returns {string[]} */
+  /** Enabled machines whose Mode takes agents' test copies and playtests (machines.mode Playtest or Both), in machine order. @returns {string[]} */
   playtestMachines() {
-    return this.enabled().filter((b) => this.rules.get('playtests.allowed', { machine: b.id }) === true).map((b) => b.id);
+    return this.enabled().filter((b) => playtestsHere(this.rules, b.id)).map((b) => b.id);
+  }
+
+  /** Enabled machines whose Mode lets agents' open_place open a Studio there (machines.mode Developer or Both), in machine order. @returns {string[]} */
+  openPlaceMachines() {
+    return this.enabled().filter((b) => openPlaceHere(this.rules, b.id)).map((b) => b.id);
   }
 
   /**
-   * Whether agents playtest on this machine ("Playtests here", playtests.allowed, which
-   * playtests.autoPick was merged into): only where it is on, the hub like any machine; off everywhere, nowhere.
-   * wait_for_playtest picks
+   * Whether agents playtest on this machine (its Mode is Playtest or Both, machines.mode, which replaced "Playtests
+   * here", playtests.allowed): the hub like any machine; none, nowhere. wait_for_playtest picks
    * Studios only here, and list_roblox_studios marks the rest autoPick: false.
    * @param {string} machine
    */

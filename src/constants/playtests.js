@@ -170,7 +170,7 @@ export const PLAYTESTS_AUTO_PICK_SKIP_UNRESPONSIVE = true;
 /**
  * Why wait_for_playtest passes over a Studio on a machine without "Playtests here".
  *
- * Why: The gateway picks Studios only where agents playtest (playtests.allowed, or the hub with it off everywhere); the rest hold Studios people are using.
+ * Why: The gateway picks Studios only where agents playtest (machines.mode Playtest or Both, or the hub with none); the rest hold Studios people are using.
  * v2: server.js:2383-2385,2393 (backend autoPick: false)
  * Learned from: the user, 2026-12-04 (Q2 B): autoPick merged into one "Playtests here" switch per machine
  * Applies to: wait_for_playtest
@@ -1368,12 +1368,12 @@ export const PLAYTESTS_TRANSITION_TIMEOUT_MS = 300000;
 export const PLAYTESTS_MACHINE_NEEDS_TOOL = 'execute_luau';
 
 /**
- * What agents are told when no machine has Playtests here on (playtests.allowed): no test copy opens anywhere. Where
+ * What agents are told when no machine is in Playtest or Both mode (machines.mode): no test copy opens anywhere. Where
  * playtests go is that setting alone, per machine, for every machine the same (default off); no machine plays as a
  * fallback (the user 2026-12-07: "It's win or Second PC" should not be a separate rule).
  * Applies to: open_test_copy, run_playtest
  */
-export const PLAYTESTS_NONE_ALLOWED_TEXT = 'No machine has Playtests here on, so no test copy was opened. Tell the user to turn on Playtests here for a machine (Settings > Devices), or report the test as untested.';
+export const PLAYTESTS_NONE_ALLOWED_TEXT = 'No machine is in Playtest or Both mode, so no test copy was opened. Tell the user to set a machine\'s Mode to Playtest or Both (Devices, or Settings > the machine), or report the test as untested.';
 
 /**
  * What agents are told when the one machine with Playtests here on that could take a copy is not connected; copies

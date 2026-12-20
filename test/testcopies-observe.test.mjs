@@ -17,7 +17,7 @@ const MIN = 60000;
 const V2_COPY = '/Users/tester/.rag/places/jungle-base-20261203-041302.rbxl';
 
 async function setup({ mode = 'observe', maxPerMachine } = {}) {
-  const w = await createFakeWorld({ values: { machines: { agent: { 'playtests.allowed': true, ...(maxPerMachine ? { 'testCopies.maxPerMachine': maxPerMachine } : {}) } } } });
+  const w = await createFakeWorld({ values: { machines: { agent: { 'machines.mode': 'both', ...(maxPerMachine ? { 'testCopies.maxPerMachine': maxPerMachine } : {}) } } } });
   w.router.mode = mode;
   const launch = createLaunch({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost, studios: w.studios, sleep: w.clock.sleep, findUniverse: async (id) => id } });
   const tc = createTestCopies({

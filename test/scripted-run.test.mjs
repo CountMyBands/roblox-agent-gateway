@@ -2111,7 +2111,7 @@ test('several machines: while no machine can take a copy the line waits; a machi
   });
   const run = await startRun(s, { suites: ['Round'] }, 'waits for home');
   await until(() => s.activity.list().some((e) => e.action === 'hold'));
-  assert.match(s.activity.list().find((e) => e.action === 'hold').summary, /waits in line for a copy slot: no machine with Playtests here on can take a copy now, and 0 runs wait ahead/);
+  assert.match(s.activity.list().find((e) => e.action === 'hold').summary, /waits in line for a copy slot: no machine in Playtest or Both mode can take a copy now, and 0 runs wait ahead/);
   assert.equal(opens(s).length, 0);
   // home connects: the line looks again (its recheck, or machinesChanged) and the run opens its copy there.
   here = ['home'];

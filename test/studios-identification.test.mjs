@@ -236,7 +236,7 @@ test('end-to-end: list_roblox_studios, gateway_status and /api/devices-map ident
     appMachine('agent', { MOCK_STUDIOS: JSON.stringify(macStudios), MOCK_PLACES: JSON.stringify(macPlaces) }, { label: "Alex's MacBook", placeHost: macHost }),
   ], {
     dataDir, mode: 'full',
-    values: [{ rule: 'playtests.allowed', scope: 'machine', target: 'agent', value: true }, { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 4 }],
+    values: [{ rule: 'machines.mode', scope: 'machine', target: 'agent', value: 'both' }, { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 4 }],
     deps: { placeHost: (m) => (m === 'agent' ? macHost : null) },
   });
   t.after(async () => { await g.close(); fs.rmSync(dataDir, { recursive: true, force: true }); });

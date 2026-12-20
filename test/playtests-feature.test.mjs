@@ -160,7 +160,7 @@ test('agent Play off (start_stop_play turned off): wait_for_playtest and start_s
 test('auto-pick: with no Studio named the gateway picks the shortest wait, only where playtests are on ("Playtests here"), and refuses to guess the game', async (t) => {
   const pc = fakeBackend('pc', [{ id: 'own', name: 'Mine', place: place(1, 'Hollow') }]);
   const mac = fakeBackend('mac', [{ id: 'x', name: 'X', place: place(1, 'Hollow') }, { id: 'y', name: 'Y', place: place(1, 'Hollow'), mode: 'Play' }], { remote: true });
-  const s = setup([pc, mac], { values: { machines: { mac: { 'playtests.allowed': true } } } });
+  const s = setup([pc, mac], { values: { machines: { mac: { 'machines.mode': 'both' } } } });
   t.after(s.stop);
   const picked = await s.json('wait_for_playtest', { wait_seconds: 0, label: 'auto' });
   assert.equal(picked.status, 'granted');
@@ -470,7 +470,7 @@ test('testCopies.idleCloseMinutes ends an unused Play turn too (the user 2026-12
 
 test("PLAYTESTS_ONLY_GATEWAY_WINDOWS: no turn, no Play and no automatic pick in the user's own Studio or a Start Page window", async (t) => {
   const mac = fakeBackend('mac', [{ id: 'mine', name: 'Guns', place: place(1, 'Guns') }, { id: 'copy', name: 'Guns copy', place: place(1, 'Guns') }]);
-  const s = setup([mac], { values: { machines: { mac: { 'playtests.allowed': true } } }, hooks: { openedAs: (id) => (id === 'mac:copy' ? { launched: true } : null) } });
+  const s = setup([mac], { values: { machines: { mac: { 'machines.mode': 'both' } } }, hooks: { openedAs: (id) => (id === 'mac:copy' ? { launched: true } : null) } });
   t.after(s.stop);
   await s.studios.list();
   const waited = await s.json('wait_for_playtest', { target_studio_id: 'mac:mine', wait_seconds: 0 });

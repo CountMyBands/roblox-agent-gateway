@@ -33,25 +33,30 @@ test('hubDefault: only on a machine-scoped rule, and it must fit the type', () =
 
 test("the hub takes playtests by default, one copy at a time; another machine doesn't; a stored value wins", async () => {
   const reg = createRegistry();
-  assert.equal(reg.def('playtests.allowed').hubDefault, true);
+  assert.equal(reg.def('machines.mode').hubDefault, 'both');
   assert.equal(reg.def('testCopies.maxPerMachine').hubDefault, 1);
   const g = await startGateway([mockMachine('win'), mockMachine('mac')], { mode: 'full' });
   try {
     const hub = g.gw.router.hub();
     const other = hub === 'win' ? 'mac' : 'win';
-    assert.equal(g.gw.rules.get('playtests.allowed', { machine: hub }), true);
+    assert.equal(g.gw.rules.get('machines.mode', { machine: hub }), 'both');
     assert.equal(g.gw.rules.get('testCopies.maxPerMachine', { machine: hub }), 1);
-    assert.equal(g.gw.rules.get('playtests.allowed', { machine: other }), false);
+    assert.equal(g.gw.rules.get('machines.mode', { machine: other }), 'developer');
     assert.equal(g.gw.rules.get('testCopies.maxPerMachine', { machine: other }), 3);
     assert.deepEqual(g.gw.router.playtestMachines(), [hub]);
     const settings = (await g.api('GET', '/settings')).body;
-    const allowed = settings.rules.find((/** @type {*} */ x) => x.id === 'playtests.allowed');
-    assert.equal(allowed.hubDefault, true);
-    assert.deepEqual(allowed.machines[hub], { value: true, from: 'hub default', changed: false });
+    const allowed = settings.rules.find((/** @type {*} */ x) => x.id === 'machines.mode');
+    assert.equal(allowed.hubDefault, 'both');
+    assert.deepEqual(allowed.machines[hub], { value: 'both', from: 'hub default', changed: false });
     // Stored off (as an install that turned it off): stays off.
-    const off = await g.api('POST', '/settings', { rule: 'playtests.allowed', scope: 'machine', target: hub, value: false });
+    const off = await g.api('POST', '/settings', { rule: 'machines.mode', scope: 'machine', target: hub, value: 'developer' });
     assert.equal(off.status, 200, JSON.stringify(off.body));
-    assert.equal(g.gw.rules.get('playtests.allowed', { machine: hub }), false);
+    assert.equal(g.gw.rules.get('machines.mode', { machine: hub }), 'developer');
     assert.deepEqual(g.gw.router.playtestMachines(), []);
+    assert.deepEqual(g.gw.router.openPlaceMachines(), [hub, other], 'Developer on both');
+    // Playtest: copies, no open_place; Off: neither.
+    await g.api('POST', '/settings', { rule: 'machines.mode', scope: 'machine', target: hub, value: 'playtest' });
+    await g.api('POST', '/settings', { rule: 'machines.mode', scope: 'machine', target: other, value: 'off' });
+    assert.deepEqual([g.gw.router.playtestMachines(), g.gw.router.openPlaceMachines()], [[hub], []]);
   } finally { await g.close(); }
 });

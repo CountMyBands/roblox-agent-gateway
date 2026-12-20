@@ -23,8 +23,33 @@ const PANEL_W = 408; // 384px floating overlay + 24px clearance
 
 /** @param {number} n @param {string} one @param {string} [many] */
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-/** The machine panel's two Playtests rows, by the settings they write, named as the Settings page names them. */
-export const PLAYTEST_RULES = /** @type {Record<string, string>} */ ({ 'playtests.allowed': 'Playtests here', 'testCopies.maxPerMachine': 'Test copies at once' });
+/** The machine panel's Mode rows, by the settings they write, named as the Settings page names them. */
+export const PLAYTEST_RULES = /** @type {Record<string, string>} */ ({ 'machines.mode': 'Mode', 'testCopies.maxPerMachine': 'Test copies at once', 'studio.launch.placesAgentsCantOpen': "Places agents can't open" });
+/** A machine's Modes (machines.mode, the user 2026-12-19), in the order the panel's control shows them. */
+export const MODES = Object.freeze([
+  { value: 'off', label: 'Off' },
+  { value: 'developer', label: 'Developer' },
+  { value: 'playtest', label: 'Playtest' },
+  { value: 'both', label: 'Both' },
+]);
+/**
+ * Which of a Mode's rows the machine panel shows under its control: Test copies at once where agents playtest
+ * (Playtest, Both), Places agents can't open where agents' open_place opens Studio (Developer, Both).
+ * @param {string|null|undefined} mode @returns {{copies: boolean, places: boolean}}
+ */
+export function modeRows(mode) {
+  return { copies: mode === 'playtest' || mode === 'both', places: mode === 'developer' || mode === 'both' };
+}
+/**
+ * A typed place id as the list keeps it: the digits alone, also from a pasted roblox.com/games/<id> link (as the
+ * Settings page reads it, placeIdOf there).
+ * @param {string} text @returns {string}
+ */
+export function panelPlaceId(text) {
+  const t = String(text).trim();
+  const link = /\/games\/(\d+)/.exec(t);
+  return link ? link[1] : t;
+}
 
 
 /**
@@ -1430,7 +1455,7 @@ export async function mount(ctx) {
   const playtestSaid = new Map();
 
   /**
-   * A machine's Playtests here or Test copies at once from its panel (the user 2026-12-15: "have a playtests thing here
+   * A machine's Mode, Test copies at once or Places agents can't open from its panel (the user 2026-12-15: "have a playtests thing here
    * so you can enable / disable playtests and change the amounts for each device"): the same POST /api/settings the
    * Settings page writes (its checks, its History entry, its Undo), so either place shows the other's change.
    * @param {string} machineId @param {string} rule @param {*} value
@@ -1856,29 +1881,34 @@ export async function mount(ctx) {
   }
 
   /**
-   * The machine panel's Playtests section, above its Studio windows (the user 2026-12-15): its Playtests here switch
-   * and its Test copies at once, as the Settings page shows them (no greying, no holds: Settings has none). Grey and
-   * quiet; a refusal is one line under the rows. The hub's own dashboard can change them on every machine, a paired
-   * device's on its own machine only (ownMayChange, DEVICES_OWN_MACHINE_SETTINGS), as in Settings.
+   * The machine panel's Mode section, above its Studio windows (the user 2026-12-19: "actual like modes for each
+   * device"; it replaced 2026-12-15's Playtests here switch): Off, Developer, Playtest or Both (machines.mode), then
+   * Test copies at once in Playtest and Both, and Places agents can't open in Developer and Both. Grey and quiet; a
+   * refusal is one line under the rows. The hub's own dashboard changes them on every machine; a paired device changes
+   * its own Mode and Test copies at once only (ownMayChange, DEVICES_OWN_MACHINE_SETTINGS), as in Settings, and sees
+   * its Places agents can't open without changing them.
    * @param {*} c a model column @param {*} m its map machine @param {boolean} hub
    */
   function playtestSection(c, m, hub) {
     const may = (/** @type {string} */ rule) => hub || ownMayChange(data?.you, rule, c.id);
-    const on = (m.roles ?? []).includes('playtests');
+    const mode = typeof m.mode === 'string' ? m.mode : null;
+    const show = modeRows(mode);
     const max = typeof m.testCopiesMax === 'number' ? m.testCopiesMax : null;
+    const places = Array.isArray(m.placesAgentsCantOpen) ? m.placesAgentsCantOpen.map(String) : [];
     const said = (/** @type {string} */ rule) => playtestSaid.get(`${c.id}|${rule}`) ?? null;
     const busy = (/** @type {string} */ rule) => Boolean(said(rule)?.busy);
-    const error = said('playtests.allowed')?.error || said('testCopies.maxPerMachine')?.error || null;
-    return h('div', { class: 'dv-psec-group dv-pt', 'data-section': 'playtests' },
-      h('div', { class: 'dv-psec' }, h('h3', null, 'Playtests')),
-      h('div', { class: 'dv-pt-row' },
-        h('span', { class: 'dv-pt-l' }, PLAYTEST_RULES['playtests.allowed']),
-        h('button', {
-          type: 'button', class: `switch${on ? ' on' : ''}`, role: 'switch', 'aria-checked': on ? 'true' : 'false', 'aria-label': PLAYTEST_RULES['playtests.allowed'],
-          disabled: !may('playtests.allowed') || busy('playtests.allowed'),
-          onclick: () => void savePlaytestSetting(c.id, 'playtests.allowed', !on),
-        })),
-      h('div', { class: 'dv-pt-row' },
+    const error = Object.keys(PLAYTEST_RULES).map((rule) => said(rule)?.error).find(Boolean) || null;
+    const placesRule = 'studio.launch.placesAgentsCantOpen';
+    const mayPlaces = may(placesRule) && !busy(placesRule);
+    return h('div', { class: 'dv-psec-group dv-pt', 'data-section': 'mode' },
+      h('div', { class: 'dv-psec' }, h('h3', null, PLAYTEST_RULES['machines.mode'])),
+      h('div', { class: 'seg dv-mode', role: 'radiogroup', 'aria-label': PLAYTEST_RULES['machines.mode'] },
+        MODES.map((o) => h('button', {
+          type: 'button', role: 'radio', 'aria-checked': o.value === mode ? 'true' : 'false', class: o.value === mode ? 'on' : null,
+          disabled: !may('machines.mode') || busy('machines.mode'),
+          onclick: () => { if (o.value !== mode) void savePlaytestSetting(c.id, 'machines.mode', o.value); },
+        }, o.label))),
+      show.copies ? h('div', { class: 'dv-pt-row' },
         h('span', { class: 'dv-pt-l' }, PLAYTEST_RULES['testCopies.maxPerMachine']),
         h('input', {
           class: 'field mono dv-pt-n', type: 'text', inputmode: 'numeric', value: max === null ? '' : String(max), 'aria-label': PLAYTEST_RULES['testCopies.maxPerMachine'],
@@ -1891,7 +1921,29 @@ export async function mount(ctx) {
             if (n !== max) void savePlaytestSetting(c.id, 'testCopies.maxPerMachine', n);
           },
           onkeydown: (/** @type {*} */ e) => { if (e.key === 'Enter') e.target.blur(); },
-        })),
+        })) : null,
+      show.places ? h('div', { class: 'dv-pt-places', 'data-rule': placesRule },
+        h('div', { class: 'dv-pt-row' }, h('span', { class: 'dv-pt-l' }, PLAYTEST_RULES[placesRule])),
+        places.length
+          ? places.map((id) => h('div', { class: 'dv-pt-place' },
+            h('span', { class: 'mono' }, id),
+            may(placesRule) ? h('button', {
+              type: 'button', class: 'dv-pt-x', 'aria-label': `Remove ${id}`, disabled: !mayPlaces,
+              onclick: () => void savePlaytestSetting(c.id, placesRule, places.filter((x) => x !== id)),
+            }, icon('close')) : null))
+          : h('div', { class: 'dv-pt-none' }, 'None. Agents may open any place here.'),
+        may(placesRule) ? h('input', {
+          class: 'field mono dv-pt-add', type: 'text', placeholder: 'Add a place id or game link', 'aria-label': `Add to ${PLAYTEST_RULES[placesRule]}`,
+          disabled: !mayPlaces,
+          onkeydown: (/** @type {*} */ e) => {
+            if (e.key !== 'Enter') return;
+            const id = panelPlaceId(e.target.value);
+            if (!id) return;
+            e.target.value = '';
+            if (!places.includes(id)) void savePlaytestSetting(c.id, placesRule, [...places, id]);
+          },
+        }) : null) : null,
+      mode === 'off' ? h('div', { class: 'dv-pt-none' }, 'Agents open nothing here.') : null,
       error ? h('div', { class: 'dv-pt-err', role: 'alert' }, problemIcon('actionFailed'), error) : null);
   }
 

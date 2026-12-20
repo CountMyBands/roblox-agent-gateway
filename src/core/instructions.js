@@ -42,13 +42,15 @@ export function instructions(rules, router) {
   const hub = router.hub();
   const testers = router.playtestMachines();
   const enabled = router.enabled();
+  // machines.mode: open_place opens only on machines in Developer or Both mode; said only when some machine is not.
+  const openers = router.openPlaceMachines?.() ?? enabled.map((b) => b.id);
   const machines = enabled
     .map((b) => fill(say('machineEntry'), { ...machineNamed(b), hubFlag: b.id === hub ? ', hub' : '' }))
     .join(', ') || say('noMachines');
   // {occupied}: v2's "those machines have … working on them" when the other machines say whose they are.
   const owners = machineOwners(enabled, hub);
   const occupied = owners.length ? fill(say('occupiedByOwners'), { who: owners.length > 1 ? 'people' : 'someone' }) : say('occupiedSomeone');
-  const vars = { machines, hubName: router.hubName(), playtestMachines: testers.map(quoted).join(', '), occupied };
+  const vars = { machines, hubName: router.hubName(), playtestMachines: testers.map(quoted).join(', '), openMachines: openers.length ? openers.map(quoted).join(', ') : 'no machine', occupied };
   const oneTester = testers.length === 1;
 
   /** @type {string[]} */
@@ -64,6 +66,7 @@ export function instructions(rules, router) {
     if (name === 'playtestsWhere' && (!testers.length || oneTester)) continue;
     if (name === 'playtestsWhereOne' && !oneTester) continue;
     if (name === 'playtestsNowhere' && testers.length) continue;
+    if (name === 'openPlaceWhere' && openers.length === enabled.length) continue;
     const inRules = heading !== null;
     const hubText = hub ? quoted(hub) : say(inRules ? 'hubUnnamed' : 'hubUnnamedInIntro');
     // {syncFirst}: where edits go first, the first machine in rojo.syncOrder (the hub by default).

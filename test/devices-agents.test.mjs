@@ -323,9 +323,9 @@ test('the dashboard on the device port: a device reads the views, cannot change 
     const mine = await onDevicePort(gw, 'GET', '/api/settings', { token });
     assert.deepEqual(mine.body.you, { hub: false, device: 'studio_imac', mayChange: [...DEVICES_OWN_MACHINE_SETTINGS] });
     assert.deepEqual((await onDevicePort(gw, 'GET', '/api/devices-map', { token })).body.you, mine.body.you);
-    const off = await onDevicePort(gw, 'POST', '/api/settings', { token, body: { rule: 'playtests.allowed', scope: 'machine', target: 'studio_imac', value: true } });
+    const off = await onDevicePort(gw, 'POST', '/api/settings', { token, body: { rule: 'machines.mode', scope: 'machine', target: 'studio_imac', value: 'both' } });
     assert.equal(off.status, 200, off.text);
-    assert.equal(gw.rules.get('playtests.allowed', { machine: 'studio_imac' }), true);
+    assert.equal(gw.rules.get('machines.mode', { machine: 'studio_imac' }), 'both');
     const fewer = await onDevicePort(gw, 'POST', '/api/settings', { token, body: { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'studio_imac', value: 2 } });
     assert.equal(fewer.status, 200, fewer.text);
     assert.equal(gw.rules.get('testCopies.maxPerMachine', { machine: 'studio_imac' }), 2);
@@ -333,24 +333,24 @@ test('the dashboard on the device port: a device reads the views, cannot change 
     const undo = await onDevicePort(gw, 'POST', '/api/settings/revert', { token, body: { id: fewer.body.change.id } });
     assert.equal(undo.status, 200, undo.text);
     assert.equal(gw.rules.get('testCopies.maxPerMachine', { machine: 'studio_imac' }), 3, 'back to the default');
-    const reset = await onDevicePort(gw, 'POST', '/api/settings/revert', { token, body: { rule: 'playtests.allowed', scope: 'machine', target: 'studio_imac' } });
+    const reset = await onDevicePort(gw, 'POST', '/api/settings/revert', { token, body: { rule: 'machines.mode', scope: 'machine', target: 'studio_imac' } });
     assert.equal(reset.status, 200, reset.text);
-    assert.equal(gw.rules.get('playtests.allowed', { machine: 'studio_imac' }), false);
+    assert.equal(gw.rules.get('machines.mode', { machine: 'studio_imac' }), 'developer');
     for (const body of [
-      { rule: 'playtests.allowed', scope: 'machine', target: 'win', value: false }, // another machine's
+      { rule: 'machines.mode', scope: 'machine', target: 'win', value: 'developer' }, // another machine's
       { rule: 'testCopies.maxPerMachine', value: 5 }, // not a machine value
       { rule: 'testCopies.idleCloseMinutes', scope: 'machine', target: 'studio_imac', value: 1 }, // another setting
-      { rule: 'playtests.allowed', scope: 'machine', target: 'studio_imac', value: true, unlock: true }, // unlocking
+      { rule: 'machines.mode', scope: 'machine', target: 'studio_imac', value: 'both', unlock: true }, // unlocking
     ]) {
       const r = await onDevicePort(gw, 'POST', '/api/settings', { token, body });
       assert.equal(r.status, 403, JSON.stringify(body));
       assert.ok(r.body.error.startsWith(DEVICES_HUB_ONLY_ACTIONS_TEXT));
     }
-    const hubChange = await api('POST', '/settings', { rule: 'playtests.allowed', scope: 'machine', target: 'win', value: false });
+    const hubChange = await api('POST', '/settings', { rule: 'machines.mode', scope: 'machine', target: 'win', value: 'developer' });
     assert.equal(hubChange.status, 200);
     assert.equal((await onDevicePort(gw, 'POST', '/api/settings/revert', { token, body: { id: hubChange.body.change.id } })).status, 403, "another machine's change");
-    assert.equal((await onDevicePort(gw, 'POST', '/api/settings/revert', { token, body: { rule: 'playtests.allowed', scope: 'machine', target: 'win' } })).status, 403);
-    assert.equal(gw.rules.get('playtests.allowed', { machine: 'win' }), false, 'the hub keeps its value');
+    assert.equal((await onDevicePort(gw, 'POST', '/api/settings/revert', { token, body: { rule: 'machines.mode', scope: 'machine', target: 'win' } })).status, 403);
+    assert.equal(gw.rules.get('machines.mode', { machine: 'win' }), 'developer', 'the hub keeps its value');
 
     // Approving: view-only until the hub turns canApprove on for it.
     const before = await onDevicePort(gw, 'POST', '/api/uploads/requests/nope/decline', { token, body: {} });

@@ -81,7 +81,7 @@ before(async () => {
     appMachine('agent', { MOCK_STUDIOS: JSON.stringify(macStudios), MOCK_PLACES: JSON.stringify(macPlaces) }, { label: "Alex's MacBook", placeHost: macHost }),
   ], {
     dataDir, mode: 'full',
-    values: [{ rule: 'playtests.allowed', scope: 'machine', target: 'agent', value: true }, { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 4 }],
+    values: [{ rule: 'machines.mode', scope: 'machine', target: 'agent', value: 'both' }, { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 4 }],
     deps: { placeHost: (m) => (m === 'agent' ? macHost : null) },
   });
   await gw.call('list_roblox_studios', {});

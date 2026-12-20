@@ -122,10 +122,11 @@ device's dashboard may approve or decline uploads and restart machines. On, it c
 or decline every upload (not only those of its own agents) and restart machines. Off, the
 dashboard only looks; the device's agents still reach MCP and the relay.
 
-**Its own playtests** (`DEVICES_OWN_MACHINE_SETTINGS`, the user 2026-12-18). Whether or not it
+**Its own Mode and playtests** (`DEVICES_OWN_MACHINE_SETTINGS`, the user 2026-12-18). Whether or not it
 can approve uploads, a device's dashboard may change two settings for its own machine:
-**Playtests here** (`playtests.allowed`) and **Test copies at once**
-(`testCopies.maxPerMachine`). It changes them on the machine's Devices panel or its own
+its **Mode** (`machines.mode`: Off, Developer, Playtest or Both; it replaced **Playtests here**
+2026-12-19) and **Test copies at once** (`testCopies.maxPerMachine`). It sees its
+**Places agents can't open** but only the hub changes them. It changes them on the machine's Devices panel or its own
 Settings page, and can reset or undo them there. The same settings for any other machine,
 and every other setting, stay with the hub (`DEVICES_HUB_ONLY_ACTIONS`). A device never
 unlocks a locked value. Each change is an Activity line that names the app it came from. Only the hub's own window can flip it.

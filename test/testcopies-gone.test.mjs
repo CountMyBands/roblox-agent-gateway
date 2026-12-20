@@ -40,10 +40,10 @@ before(async () => {
   ], {
     mode: 'full',
     values: [
-      { rule: 'playtests.allowed', scope: 'machine', target: 'agent', value: true },
+      { rule: 'machines.mode', scope: 'machine', target: 'agent', value: 'both' },
       { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 1 },
       // The hub plays by default (hubDefault); here only 'agent' takes copies.
-      { rule: 'playtests.allowed', scope: 'machine', target: 'win', value: false },
+      { rule: 'machines.mode', scope: 'machine', target: 'win', value: 'developer' },
     ],
     deps: {
       placeHost: (machine) => hosts.get(machine) ?? null,

@@ -22,7 +22,7 @@ const router = ({ hub, testers, machines }) => ({
 const V2_RULES = `Rules:
 - Open Studio only through open_place (or open_test_copy), never any other way. Close a window you opened with close_studio once you are done with it; leave the user's own Studios open unless they ask you to close one.
 - Make in-Studio edits (building, moving instances, editing the place) in a Studio that has the game open: the user's on the hub, 'pc', first, else one open on another machine.
-- Playtest in your own test copy (open_test_copy), not in the user's Studio, and close it with close_studio when done. Test copies are for playtests and for a reference place file that needs Play; to view, read, capture or export a place without Play, use open_place and close it afterwards. After you change code, sync it into your copy with sync_test_copy (it works on test copies only). Playtests go to 'lap' only, the one machine with Playtests here on, never any other machine: leave out machine and open_test_copy picks it. If 'lap' is down, wait and retry, or report the test as untested; open_test_copy refuses every other machine. Never playtest on an autoPick: false Studio unless the user asked.
+- Playtest in your own test copy (open_test_copy), not in the user's Studio, and close it with close_studio when done. Test copies are for playtests and for a reference place file that needs Play; to view, read, capture or export a place without Play, use open_place and close it afterwards. After you change code, sync it into your copy with sync_test_copy (it works on test copies only). Playtests go to 'lap' only, the one machine in Playtest or Both mode, never any other machine: leave out machine and open_test_copy picks it. If 'lap' is down, wait and retry, or report the test as untested; open_test_copy refuses every other machine. Never playtest on an autoPick: false Studio unless the user asked.
 - Run independent tests in parallel, each in its own copy; run them one after another only when one depends on another's result.
 - Queue with wait_for_playtest before start_stop_play, and stop play as soon as you are done.
 - Drive a playtest only from inside Studio: click and type in the game with user_mouse_input and user_keyboard_input (instance_path aims at a GUI button), change the emulated device and orientation with set_emulated_device, and do the rest with execute_luau. Never move a machine's real mouse or keyboard, click Studio's own UI, or bring a window to the front: those machines have people working on them.
@@ -42,7 +42,7 @@ test('P20: a fresh install stays neutral: nobody is said to be at its machines',
   assert.doesNotMatch(text, /working on them|Playtests go to/);
   // Several playtest machines keep the general sentence.
   const several = instructions(createRegistry(), router({ hub: 'pc', testers: ['a', 'b'], machines: [['pc', 'PC'], ['a', 'A'], ['b', 'B']] }));
-  assert.match(several, /Playtests go to the machines with Playtests here on, 'a', 'b', never any other machine: leave out machine and open_test_copy picks one\./);
+  assert.match(several, /Playtests go to the machines in Playtest or Both mode, 'a', 'b', never any other machine: leave out machine and open_test_copy picks one\./);
 });
 
 test('rojo.syncOrder decides where edits go first: the hub by default, else the first machine listed that may sync', () => {

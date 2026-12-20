@@ -390,9 +390,9 @@ try {
   }
   const connected = [...apps.keys()];
   await waitFor(() => connected.every((id) => gw.backends.get(id)?.state === 'connected'), 30000, 'the mock machines to connect');
-  gw.store.set({ by: 'demo', rule: 'playtests.allowed', scope: 'machine', target: 'agent', value: true });
-  // The hub plays by default (hubDefault); this demo's hub is someone's PC with it turned off.
-  gw.store.set({ by: 'demo', rule: 'playtests.allowed', scope: 'machine', target: 'win', value: false });
+  gw.store.set({ by: 'demo', rule: 'machines.mode', scope: 'machine', target: 'agent', value: 'playtest' });
+  // The hub is in Both by default (hubDefault); this demo's hub is someone's PC, kept for developing.
+  gw.store.set({ by: 'demo', rule: 'machines.mode', scope: 'machine', target: 'win', value: 'developer' });
   gw.store.set({ by: 'demo', rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 3 });
   // The pretend machines have no app to report what they are (machines/formFactor.js), and the hub's own probe would
   // read the PC the demo runs on: each Machine type says it.

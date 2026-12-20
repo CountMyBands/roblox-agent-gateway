@@ -127,7 +127,7 @@ test('MACHINES_STALE_LINK_RESTART_GAP_MS: still out of date right after its rest
 
 test('machines.staleLinkRestart: the test copy pick passes a marked machine over, with a Decision naming the setting', () => {
   const rules = createRegistry();
-  rules.useValues({ machines: { edu: { 'playtests.allowed': true }, home: { 'playtests.allowed': true } } });
+  rules.useValues({ machines: { edu: { 'machines.mode': 'both' }, home: { 'machines.mode': 'both' } } });
   const machines = [
     { id: 'edu', enabled: true, state: /** @type {const} */ ('connected'), studioTools: true, linkStale: true },
     { id: 'home', enabled: true, state: /** @type {const} */ ('connected'), studioTools: true },

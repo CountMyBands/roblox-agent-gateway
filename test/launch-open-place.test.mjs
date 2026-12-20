@@ -170,6 +170,26 @@ test("studio.launch.placesAgentsCantOpen: agents' open_place refuses a listed pl
   assert.equal((await s.open({ machine: 'agent', place_id: 7 })).status, 'connected');
 });
 
+test("machines.mode: agents' open_place opens nothing on a machine in Playtest or Off mode; Developer and Both open; the user's clicks and test copies are never held (the user 2026-12-19)", async () => {
+  const s = await setup({ values: { machines: { agent: { 'machines.mode': 'playtest' } } } });
+  const held = await s.open({ machine: 'agent', place_id: 7 });
+  assert.equal(held.status, 'refused');
+  assert.match(held.message, /^.+ is in Playtest mode, so agents' open_place does not open Studio there\. Open it on .+ instead\./);
+  assert.doesNotMatch(held.message, /\{|\}/, 'every placeholder filled');
+  assert.equal(s.decisions().at(-1).rule, 'machines.mode');
+  assert.equal(s.hosts.get('agent').launches.length, 0, 'nothing launched');
+  // The user's own click and a test copy still open there.
+  assert.equal((await s.launch.launcher.open({ machine: 'agent', place_id: 7 }, { byUser: true, userClick: true })).status, 'connected');
+  assert.equal((await s.launch.launcher.open({ machine: 'agent', place_id: 8 }, { testCopy: true })).status, 'connected');
+  // Off holds agents too; Developer and Both open, read on each call.
+  s.rules.useValues({ machines: { agent: { 'machines.mode': 'off' } } });
+  assert.match((await s.open({ machine: 'agent', place_id: 9 })).message, /is in Off mode/);
+  for (const mode of ['developer', 'both']) {
+    s.rules.useValues({ machines: { agent: { 'machines.mode': mode } } });
+    assert.equal((await s.open({ machine: 'agent', place_id: mode === 'both' ? 10 : 11 })).status, 'connected', mode);
+  }
+});
+
 test('STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID: a file launch whose window Studio MCP lists by its id alone connects by its process; an untitled window of another process is never taken (home, 2026-12-07)', async () => {
   /** @type {*} */
   let world = null;

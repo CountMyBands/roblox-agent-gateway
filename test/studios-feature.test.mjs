@@ -92,7 +92,7 @@ test('list_roblox_studios gives v2\'s fields: place, agentPlay, autoPick, testCo
   const pc = fakeBackend('pc', [{ id: 'a', name: 'Hollow Game', place: place(111, 'Hollow Game') }, { id: 'b', name: 'Obby', place: place(222, 'Obby') }]);
   const mac = fakeBackend('mac', [{ id: 'c', name: 'Copy', place: place(111, 'Hollow Game') }, { id: 'd', name: 'Mine', place: place(111) }], { remote: true });
   const s = setup([pc, mac], {
-    values: { machines: { pc: { 'tools.disabled': ['start_stop_play'] }, mac: { 'playtests.allowed': true } } },
+    values: { machines: { pc: { 'tools.disabled': ['start_stop_play'] }, mac: { 'machines.mode': 'both' } } },
     deps: { hooks: { testCopyOf: (id) => (id === 'mac:c' ? { purpose: 'test' } : null) } },
   });
   const out = await s.list();
@@ -391,7 +391,7 @@ test('STUDIO_LAUNCH_START_PAGE_SETTLE_MS: startPageWindow finds a window listed 
 test('a test copy with no place of its own (PlaceId 0) is named by its project, else its source place, never "Unidentified Studio"', async () => {
   const mac = fakeBackend('mac', [{ id: 'jb', name: 'jungle-base-20261206-010203.v3.rbxl' }, { id: 'old', name: 'x-20261206-010203.v3.rbxl' }], { remote: true });
   const s = setup([mac], {
-    values: { machines: { mac: { 'playtests.allowed': true } } },
+    values: { machines: { mac: { 'machines.mode': 'both' } } },
     deps: { hooks: { testCopyOf: (id) => (id === 'mac:jb' ? { purpose: 'Retry GunStore', project: 'Jungle Base', placeId: '777' } : id === 'mac:old' ? { purpose: 'check', placeId: '777' } : null) } },
   });
   const out = await s.list();

@@ -5,7 +5,7 @@
 // caller records the Decisions (activity.decide) and opens the copy on the
 // first candidate.
 //
-//   Some machine allows playtests (playtests.allowed, per machine):
+//   Some machine allows playtests (its Mode, machines.mode, is Playtest or Both):
 //     a named machine must be one of them; with none named, every allowed
 //     machine that is connected, is signed in and has room
 //     under testCopies.maxPerMachine is a candidate: in playtests.order when
@@ -13,13 +13,14 @@
 //     then shortest playtest queue. If none can take it, the copy is refused:
 //     it never falls back to another machine (PLAYTESTS_MACHINE_DOWN_TEXT).
 //   No machine allows playtests: no copy opens anywhere (PLAYTESTS_NONE_ALLOWED_TEXT).
-//   The hub is a machine like any other here: Playtests here alone decides
+//   The hub is a machine like any other here: its Mode alone decides
 //   (the user 2026-12-07: "It's win or Second PC" should not be a separate rule).
 //   A signed-out machine never takes one (SIGN_IN_REFUSE_LAUNCHES), nor one
 //   whose tool switches turn open_test_copy off (TOOLS_MACHINE_ARGUMENT).
 //
 // v2: lib/test-copies.js toolOpen() 243-273; server.js playtestMachine().
 import { fill, quoted } from './text.js';
+import { playtestsHere } from './machineMode.js';
 import { AGENT_TEXT_INSTRUCTIONS_HUB_UNNAMED, AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../constants/agentText.js';
 import { SIGN_IN_ONLY_USER_CLEARS_TEXT } from '../constants/signIn.js';
 import { PLAYTESTS_MACHINE_DOWN_TEXT, PLAYTESTS_MACHINE_NEEDS_TOOL, PLAYTESTS_NONE_ALLOWED_TEXT } from '../constants/playtests.js';
@@ -80,7 +81,7 @@ export function pickedText(machine, order, free, limit) {
 export function pickPlaytestMachines({ rules, machines, hub, asked }) {
   const toolOff = (/** @type {string} */ machine) => [...rules.get('tools.disabled'), ...rules.get('tools.disabled', { machine })].includes(COPY_TOOL);
   const byId = new Map(machines.map((m) => [m.id, m]));
-  const allowed = machines.filter((m) => m.enabled && rules.get('playtests.allowed', { machine: m.id }) === true);
+  const allowed = machines.filter((m) => m.enabled && playtestsHere(rules, m.id));
   const name = String(asked ?? '').trim();
   const hubText = hub ? quoted(hub) : AGENT_TEXT_INSTRUCTIONS_HUB_UNNAMED;
   /** @type {Skipped[]} */
@@ -91,11 +92,11 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
     return refuse({ rule: 'machines.enabled', machine: name, summary: `Refused a test copy on '${name}': no enabled machine has that name`, detail: { machine: name } });
   }
   if (!allowed.length) {
-    return refuse({ rule: 'playtests.allowed', summary: `Refused a test copy${name ? ` on '${name}'` : ''}: no machine has Playtests here on`, agentText: PLAYTESTS_NONE_ALLOWED_TEXT, detail: { machine: name } });
+    return refuse({ rule: 'machines.mode', summary: `Refused a test copy${name ? ` on '${name}'` : ''}: no machine is in Playtest or Both mode`, agentText: PLAYTESTS_NONE_ALLOWED_TEXT, detail: { machine: name } });
   }
   if (name && !allowed.some((m) => m.id === name)) {
     return refuse({
-      rule: 'playtests.allowed', machine: name, summary: `Refused a test copy on '${name}': it does not allow playtests`,
+      rule: 'machines.mode', machine: name, summary: `Refused a test copy on '${name}': its Mode does not take playtests`,
       // {where}: v2's "the hub" when the hub was asked for (lib/test-copies.js:260), else the machine.
       detail: { machine: name, allowed: allowed.map((m) => quoted(m.id)).join(', '), where: name === hub ? 'the hub' : quoted(name) },
     });
@@ -114,7 +115,7 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
       ({ machine: m.id, reason, decision: /** @type {DecisionInit} */ ({ ...why, action: 'skip', machine: m.id, summary: `Passed over '${m.id}' for a test copy: ${reason}`, detail: { machine: m.id, label: m.label || m.id, hub: hubText, ...detail } }) });
     // TOOLS_MACHINE_ARGUMENT: a machine whose tool switches turn open_test_copy off never takes a copy.
     if (toolOff(m.id)) return skip({ rule: 'tools.disabled' }, `'${m.id}' has open_test_copy turned off`, { tool: COPY_TOOL });
-    if (m.state !== 'connected') return skip({ rule: 'playtests.allowed', agentText: PLAYTESTS_MACHINE_DOWN_TEXT }, `'${m.id}' is not connected`, { state: m.state });
+    if (m.state !== 'connected') return skip({ rule: 'machines.mode', agentText: PLAYTESTS_MACHINE_DOWN_TEXT }, `'${m.id}' is not connected`, { state: m.state });
     // PLAYTESTS_MACHINE_NEEDS_TOOL: connected, but with no Studio tools listed every call in a copy there is refused.
     if (m.studioTools === false) return skip({ constant: 'playtests.PLAYTESTS_MACHINE_NEEDS_TOOL' }, `'${m.id}' lists no ${PLAYTESTS_MACHINE_NEEDS_TOOL} yet (its Studio tools are not listed)`, { tool: PLAYTESTS_MACHINE_NEEDS_TOOL });
     // machines.staleLinkRestart: every call there answers "Client proxy is out of date" until its link restarts.
@@ -128,7 +129,8 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
     return null;
   };
 
-  // (playtests.autoPick, which kept a machine out of automatic picks only, was merged into playtests.allowed 2026-12-04.)
+  // (playtests.autoPick, which kept a machine out of automatic picks only, was merged into playtests.allowed 2026-12-04,
+  // and that into machines.mode 2026-12-19.)
   /** @type {PickMachine[]} */
   const ok = [];
   for (const m of pool) {
@@ -146,7 +148,7 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
   if (pool.length === 1) return refuse({ ...skipped[0].decision, summary: `Refused a test copy: ${skipped[0].reason}` });
   const reasons = skipped.map((x) => x.reason).join('; ');
   return refuse({
-    rule: 'playtests.allowed', summary: `Refused a test copy: no machine that allows playtests can take one (${reasons})`,
+    rule: 'machines.mode', summary: `Refused a test copy: no machine that allows playtests can take one (${reasons})`,
     agentText: AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE, detail: { reasons, hub: hubText },
   });
 }

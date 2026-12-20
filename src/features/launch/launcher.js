@@ -42,6 +42,8 @@ import {
   SIGN_IN_AFTER_LAUNCH_CHECK_EVERY_MS, SIGN_IN_AFTER_LAUNCH_CHECK_MS, SIGN_IN_AFTER_LAUNCH_CHECK_MS_TEXT, SIGN_IN_LAUNCH_SLACK_MS,
 } from '../../constants/signIn.js';
 import { writeFileAtomic } from '../../core/files.js';
+import { MACHINES_MODE_OPEN_PLACE_TEXT } from '../../constants/machines.js';
+import { machineMode, openPlaceHere } from '../../core/machineMode.js';
 
 /**
  * @typedef {import('../../rules/registry.js').Registry} Registry
@@ -129,8 +131,10 @@ export const realSleep = (ms, signal) => new Promise((resolve) => {
  * @param {import('./observe.js').ModeGuard} o.guard  GATEWAY_MODE: nothing is launched or closed unless the gateway is in full mode
  * @param {((fullId: string) => Promise<{pid: number}|{problem: string}>)|null} [o.processOf]  the Studio process behind a listed
  *   window (the studios feature's): finds a launch's untitled window (STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID)
+ * @param {() => string[]} [o.openPlaceMachines]  enabled machines whose Mode lets agents' open_place open there (router.openPlaceMachines),
+ *   named in a Mode refusal
  */
-export function createLauncher({ rules, activity, hostFor, studios, guard, signIn = null, dataDir, now = Date.now, sleep = realSleep, findUniverse = universeLookup(fetch), onConnected = () => {}, startPageOf = async () => null, startPageWindowOf = async () => null, onSettled = () => {}, exampleMachine = () => 'machine', processOf = null }) {
+export function createLauncher({ rules, activity, hostFor, studios, guard, signIn = null, dataDir, now = Date.now, sleep = realSleep, findUniverse = universeLookup(fetch), onConnected = () => {}, startPageOf = async () => null, startPageWindowOf = async () => null, onSettled = () => {}, exampleMachine = () => 'machine', processOf = null, openPlaceMachines = () => [] }) {
   const file = path.join(dataDir, 'launches.json');
   /** @type {LaunchRecord[]} */
   let records = [];
@@ -727,6 +731,9 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
 
   // ------------------------------------------------------------ the tool
 
+  /** A Mode as the dashboard names it, for the refusal's text. @type {Record<string, string>} */
+  const MODE_NAMES = { off: 'Off', developer: 'Developer', playtest: 'Playtest', both: 'Both' };
+
   /**
    * open_place. Answers v2's shape: {ok, status, machine, place, message, ...}.
    * @param {Record<string, *>} args @param {{testCopy?: boolean, byUser?: boolean, onLaunched?: () => void}} [o] testCopy: opened by open_test_copy;
@@ -751,6 +758,17 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     if (testCopy || (spec.file && isTestCopyFile(spec.file))) spec.testCopy = true;
     const reach = hostFor(spec.machine);
     if ('problem' in reach) return refuse(spec, reach.problem);
+    // A machine whose Mode (machines.mode) is Playtest or Off: agents' open_place opens nothing there (MACHINES_MODE_OPEN_PLACE).
+    // The user's own clicks and test copies are not held, as below.
+    if (!spec.testCopy && !byUser && !userClick && !openPlaceHere(rules, spec.machine)) {
+      const mode = machineMode(rules, spec.machine);
+      const others = openPlaceMachines().filter((/** @type {string} */ id) => id !== spec.machine);
+      return refuse(spec, {
+        rule: 'machines.mode', agentText: MACHINES_MODE_OPEN_PLACE_TEXT,
+        summary: `Refused to open ${describePlace(spec)} on '${spec.machine}': it is in ${MODE_NAMES[mode] ?? mode} mode`,
+        detail: { place: describePlace(spec), machine: spec.machine, label: reach.label || spec.machine, mode: MODE_NAMES[mode] ?? mode, open: others.length ? others.map((/** @type {string} */ id) => `'${id}'`).join(', ') : 'no machine' },
+      });
+    }
     // A place on the machine's Places agents can't open list: agents' open_place is refused, even when the place is open
     // there already. The user's own clicks and test copies (open_test_copy, run_playtest, sync_test_copy) are not held.
     if (spec.placeId && !spec.testCopy && !byUser && !userClick) {

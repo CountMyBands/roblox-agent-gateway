@@ -91,7 +91,7 @@ test("Alex's annotation (2026-12-04): All machines holds Tools and the timings, 
   assert.deepEqual(Object.keys(S.PAGES), ['general', 'agents', 'uploads', 'rojo', 'network', 'storage', 'updates', 'all'], 'no Studio page: its timings are on All machines');
   assert.deepEqual(S.PAGES.all.sections.map((s) => s.title), ['Playtests', 'Tools', 'Studio timings', 'Studio windows', 'Studio updates', 'Notifications', 'App'], 'Agents may start Play is the start_stop_play switch under Tools (Alex, Q1: remove it)');
   assert.ok(!S.PAGES.agents.sections.some((s) => s.rows.includes('@tools') || s.rows.includes('playtests.agentPlay')), 'Agents no longer holds Tools or Agents may start Play');
-  assert.deepEqual(S.MACHINE_SECTIONS.map((s) => s.title), ['Connection', 'Routes', 'Permissions', 'Playtests', 'Rojo', 'Tools', 'Studio timings', 'Studio updates', 'Notifications', 'App']);
+  assert.deepEqual(S.MACHINE_SECTIONS.map((s) => s.title), ['Connection', 'Routes', 'Mode', 'Permissions', 'Playtests', 'Rojo', 'Tools', 'Studio timings', 'Studio updates', 'Notifications', 'App']);
   assert.deepEqual(S.PAGES.uploads.sections.map((s) => s.title), ['Screening', 'Approval', 'New on Roblox']);
   assert.deepEqual(S.PAGES.uploads.sections[1].rows, ['uploads.locked', '@approval', 'uploads.approvalExpiryHours']);
   assert.deepEqual(S.APPROVAL_TYPES.map((t) => [t.title, t.screened]), [
@@ -381,7 +381,8 @@ test('machine ids (MACHINES_ID_FROM_NAME): the dashboard makes the same id as th
 test("Places agents can't open: a pasted roblox.com/games link keeps its place id; the dashboard saves it per machine and the API refuses anything but place ids", async () => {
   assert.equal(S.placeIdOf(' https://www.roblox.com/games/1234/Some-Game '), '1234');
   assert.equal(S.placeIdOf(' 5678 '), '5678');
-  assert.deepEqual(S.MACHINE_SECTIONS.find((x) => x.title === 'Permissions').rows.includes('studio.launch.placesAgentsCantOpen'), true);
+  // The Mode section (the user 2026-12-19): the Mode, then what Playtest and Developer each show.
+  assert.deepEqual(S.MACHINE_SECTIONS.find((x) => x.title === 'Mode').rows, ['machines.mode', 'testCopies.maxPerMachine', 'studio.launch.placesAgentsCantOpen']);
   const g = await startGateway([mockMachine('win')]);
   try {
     for (const value of [['place'], [1234], ['0'], ['12a']]) {
@@ -395,17 +396,17 @@ test("Places agents can't open: a pasted roblox.com/games link keeps its place i
   } finally { await g.close(); }
 });
 
-test("a device changes its own machine's Playtests here and Test copies at once, nothing else (the user 2026-12-18: \"devices should be able to turn off their playtests / change their own max playtests\")", () => {
-  const you = { hub: false, device: 'office_pc', mayChange: ['playtests.allowed', 'testCopies.maxPerMachine'] };
-  assert.equal(API.ownMayChange(you, 'playtests.allowed', 'office_pc'), true);
+test("a device changes its own machine's Mode (was Playtests here) and Test copies at once, nothing else (the user 2026-12-18: \"devices should be able to turn off their playtests / change their own max playtests\")", () => {
+  const you = { hub: false, device: 'office_pc', mayChange: ['machines.mode', 'testCopies.maxPerMachine'] };
+  assert.equal(API.ownMayChange(you, 'machines.mode', 'office_pc'), true);
   assert.equal(API.ownMayChange(you, 'testCopies.maxPerMachine', 'office_pc'), true);
-  assert.equal(API.ownMayChange(you, 'playtests.allowed', 'studio_mac'), false, "another machine's");
+  assert.equal(API.ownMayChange(you, 'machines.mode', 'studio_mac'), false, "another machine's");
   assert.equal(API.ownMayChange(you, 'testCopies.idleCloseMinutes', 'office_pc'), false, 'another setting');
-  assert.equal(API.ownMayChange({ ...you, mayChange: null }, 'playtests.allowed', 'office_pc'), false, 'a hub that names none');
-  assert.equal(API.ownMayChange(undefined, 'playtests.allowed', 'office_pc'), false, 'before the settings load');
-  assert.equal(API.ownMayChange({ hub: true, device: null, mayChange: null }, 'playtests.allowed', 'office_pc'), false, 'the hub goes by isHub');
+  assert.equal(API.ownMayChange({ ...you, mayChange: null }, 'machines.mode', 'office_pc'), false, 'a hub that names none');
+  assert.equal(API.ownMayChange(undefined, 'machines.mode', 'office_pc'), false, 'before the settings load');
+  assert.equal(API.ownMayChange({ hub: true, device: null, mayChange: null }, 'machines.mode', 'office_pc'), false, 'the hub goes by isHub');
   const src = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf-8');
-  assert.match(src, /disabled: !may\('playtests\.allowed'\)/, "the Devices panel's switch follows it");
+  assert.match(src, /disabled: !may\('machines\.mode'\)/, "the Devices panel's Mode follows it");
   assert.match(src, /disabled: !may\('testCopies\.maxPerMachine'\)/, "the Devices panel's number follows it");
 });
 

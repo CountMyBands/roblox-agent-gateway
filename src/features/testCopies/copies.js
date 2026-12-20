@@ -733,7 +733,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     }
     if (full.length) return { full };
     if (pick.candidates.length === 1 && last) return { refusal: refuse(last) };
-    return { refusal: refuse({ rule: 'playtests.allowed', summary: `Refused a test copy: no machine can take one (${reasons.join('; ')})`, agentText: AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE, detail: { reasons: reasons.join('; '), hub: router.hub() ? `'${router.hub()}'` : 'the hub' } }) };
+    return { refusal: refuse({ rule: 'machines.mode', summary: `Refused a test copy: no machine can take one (${reasons.join('; ')})`, agentText: AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE, detail: { reasons: reasons.join('; '), hub: router.hub() ? `'${router.hub()}'` : 'the hub' } }) };
   }
 
   /**

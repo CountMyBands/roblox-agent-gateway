@@ -8,7 +8,6 @@ import { defineRule, t } from '../define.js';
 
 const group = 'playtests';
 const play = ['start_stop_play'];
-const queue = ['wait_for_playtest'];
 const copies = ['open_test_copy', 'run_playtest'];
 
 export default [
@@ -24,20 +23,12 @@ export default [
 
   // ---------------------------------------------------------------- where test copies go
   // src/core/playtestPick.js applies these (the user, 2026-12-04: playtests may
-  // run on several machines).
-  defineRule({
-    id: 'playtests.allowed', title: 'Playtests here', group,
-    type: t.switch(), default: false, hubDefault: true, scopes: ['machine'], safetyRail: true, level: 'essential',
-    why: "Agents' test copies open, and wait_for_playtest picks Studios, only on machines where this is on, so nobody playtests on a PC someone is using; with it off everywhere, nothing plays. The hub has it on by default, with one test copy at a time (Test copies at once), so a one-PC install can playtest; other machines start off. Turn it on for every machine that should share the playtests; copies spread over them. An ordinary per-machine permission, not a role.",
-    learnedFrom: { date: '2026-12-04', ref: "8185413, 9c90cb1, e53bfad; the user: playtests on several machines; autoPick merged in (Q2 B); 2026-12-07: never the hub or Second PC unless turned on; 2026-12-07 onboarding: \"by default allow 1 playtest slot on the hub machine\" (hubDefault; a stored value wins)" },
-    agentText: "Playtests are not allowed on '{machine}'. They go to {allowed}: leave out machine and open_test_copy picks one. If something can only be tested on {where}, list it as untested and tell the user.",
-    appliesTo: [...copies, ...queue, 'instructions'],
-    v2: 'server.js:1023-1027 (config.playtestMachine, one machine; unset, unknown or disabled = the hub); lib/test-copies.js:256-262 (the last sentence: lib/test-copies.js:260, parity P26); server.js:2383-2385,2393 (backend autoPick)',
-  }),
+  // run on several machines). Which machines take copies at all is each machine's
+  // Mode (machines.mode in machines.js; it replaced playtests.allowed, "Playtests here", 2026-12-19).
   defineRule({
     id: 'playtests.order', title: 'Playtest order', group,
     type: t.machines(), default: [], safetyRail: false, level: 'essential',
-    why: "Which machine new test copies fill first. Empty: they spread evenly, each to the machine with the most room. A list: the first machine with Playtests here on and room under its Test copies at once takes the copy, and only a full one sends it to the next (a 2-player test the same way). Machines left off the list come after it. Keeps a machine someone is using free until the others are full.",
+    why: "Which machine new test copies fill first. Empty: they spread evenly, each to the machine with the most room. A list: the first machine in Playtest or Both mode with room under its Test copies at once takes the copy, and only a full one sends it to the next (a 2-player test the same way). Machines left off the list come after it. Keeps a machine someone is using free until the others are full.",
     learnedFrom: { date: '2026-12-07', ref: 'The user: "Can you add playtest priority settings … like i can pick where playtests go?" (a machine order)' },
     appliesTo: copies, v2: 'new in v3',
   }),

@@ -485,7 +485,7 @@ export async function mount(ctx) {
               h('span', { class: 'act-track' }, ...segs, h('span', { class: 'act-now', style: { left: '100%' } })));
             }) : h('div', { class: 'act-lane' }, h('span', { class: 'act-lane-l muted' }, 'No test copies open'), h('span', { class: 'act-track' }))));
       }) : h('div', { class: 'card empty sm act-pt-none' }, 'No machine takes playtests yet.',
-        hubId() ? h('button', { class: 'btn small', onclick: () => ctx.navigate(settingRouteFor('playtests.allowed', hubId())) }, 'Turn on Playtests here') : null));
+        hubId() ? h('button', { class: 'btn small', onclick: () => ctx.navigate(settingRouteFor('machines.mode', hubId())) }, 'Set a playtest mode') : null));
   }
 
   const onSubroute = (/** @type {*} */ e) => {

@@ -457,3 +457,37 @@ export const PROCESS_KILL_GRACE_MS = 3_000;
  * Applies to: Rojo servers, Studio links, close_studio
  */
 export const PROCESS_KILL_POLL_MS = 100;
+
+// ---------------------------------------------------------------- a machine's Mode (machines.mode)
+
+/**
+ * The Modes (machines.mode) whose machine takes agents' test copies and playtests: router.playtestMachines(), so
+ * open_test_copy, run_playtest and wait_for_playtest's picks.
+ *
+ * Why: the user 2026-12-19: Playtest mode "only allows you to open up playtests", Developer mode "doesn't open
+ * playtest there"; Both keeps a one-PC install able to playtest (the hub's default).
+ * v2: none (was playtests.allowed in v3 until 2026-12-19)
+ * Applies to: open_test_copy, run_playtest, wait_for_playtest, instructions, Devices
+ */
+export const MACHINES_MODE_PLAYTESTS = Object.freeze(['playtest', 'both']);
+
+/**
+ * The Modes (machines.mode) whose machine agents' open_place may open a Studio on. Test copies, sync_test_copy and the
+ * user's own Open and Restart clicks are not held by a mode.
+ *
+ * Why: the user 2026-12-19: Developer mode "allows you to ... open up studios there"; Playtest and Off keep agents'
+ * windows off a machine kept for test copies or left alone ("Agents only" blocked, the user's answer).
+ * v2: none
+ * Applies to: open_place
+ */
+export const MACHINES_MODE_OPEN_PLACE = Object.freeze(['developer', 'both']);
+
+/**
+ * What agents are told when open_place is refused by a machine's Mode. {label} the machine's name, {mode} its Mode,
+ * {open} the machines agents may open places on (or "no machine").
+ *
+ * Why: the agent should open the place where it may instead of retrying, and say so when there is nowhere.
+ * v2: none
+ * Applies to: open_place
+ */
+export const MACHINES_MODE_OPEN_PLACE_TEXT = "{label} is in {mode} mode, so agents' open_place does not open Studio there. Open it on {open} instead. If none fits, tell the user: only they change a machine's Mode, in Devices or Settings.";

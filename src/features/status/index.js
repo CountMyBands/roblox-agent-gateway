@@ -17,6 +17,7 @@ import { RuleRefusal } from '../../rules/decision.js';
 import { errorText } from '../../machines/backend.js';
 import { TOOLS_GATEWAY_RESTART_EXAMPLE, TOOLS_GATEWAY_STATUS_HIDE_COMMANDS } from '../../constants/tools.js';
 import { agentPlay } from '../playtests/agentPlay.js';
+import { machineMode, playtestsHere } from '../../core/machineMode.js';
 
 /**
  * @typedef {import('../../rules/registry.js').Registry} Registry
@@ -94,7 +95,8 @@ export function createFeature(ctx) {
         ...(machine === hub ? { hub: true } : {}),
         agentPlay: agentPlay(rules, machine),
         autoPick: router.playtestsHere(machine),
-        playtestsAllowed: rules.get('playtests.allowed', { machine }) === true,
+        mode: machineMode(rules, machine),
+        playtestsAllowed: playtestsHere(rules, machine),
         maxTestCopies: rules.get('testCopies.maxPerMachine', { machine }) ?? null,
         uptimeMs: s.connectedAt ? Math.max(0, now() - Date.parse(s.connectedAt)) : null,
         toolCount: s.tools,

@@ -35,8 +35,8 @@ test('settings_list: every setting, its value, and whether agents may change it;
     assert.equal(data.settings.length, w.rules.list().length);
     const byId = Object.fromEntries(data.settings.map((s) => [s.id, s]));
     assert.equal(byId['data.images.keepDays'].agentsMayChange, true);
-    assert.equal(byId['playtests.allowed'].agentsMayChange, false);
-    assert.equal(byId['playtests.allowed'].why_not, 'safetyRail');
+    assert.equal(byId['machines.mode'].agentsMayChange, false);
+    assert.equal(byId['machines.mode'].why_not, 'safetyRail');
     assert.equal(byId['machines.hub'].why_not, 'locked');
     for (const id of ['tools.disabled', 'devices.allowLan', 'network.port']) assert.equal(byId[id].why_not, 'safetyRail', id);
     const only = await w.call('settings_list', { group: 'playtests' });
@@ -69,7 +69,7 @@ test('settings_update: an ordinary setting changes as on the dashboard, recorded
 test('settings_update refuses safety rails, locked settings, bad values, unknown machines and the wrong scope', async () => {
   const w = world();
   try {
-    const rail = await w.call('settings_update', { rule: 'playtests.allowed', machine: 'laptop', value: true });
+    const rail = await w.call('settings_update', { rule: 'machines.mode', machine: 'laptop', value: 'both' });
     assert.equal(rail.error, true);
     assert.match(rail.text, /safety rail: only the user changes it/);
     assert.match((await w.call('settings_update', { rule: 'machines.hub', value: 'laptop' })).text, /is locked/);
@@ -77,7 +77,7 @@ test('settings_update refuses safety rails, locked settings, bad values, unknown
     // Places agents can't open: an agent can neither empty nor fill a machine's list.
     assert.match((await w.call('settings_update', { rule: 'studio.launch.placesAgentsCantOpen', machine: 'laptop', value: [] })).text, /safety rail: only the user changes it/);
     assert.deepEqual(w.rules.get('studio.launch.placesAgentsCantOpen', { machine: 'laptop' }), []);
-    assert.equal(w.rules.get('playtests.allowed', { machine: 'laptop' }), false, 'nothing changed');
+    assert.equal(w.rules.get('machines.mode', { machine: 'laptop' }), 'developer', 'nothing changed');
     assert.match((await w.call('settings_update', { rule: 'data.images.keepDays', value: 'soon' })).text, /keepDays/);
     assert.match((await w.call('settings_update', { rule: 'machines.label', machine: 'nope', value: 'x' })).text, /No machine 'nope'/);
     assert.match((await w.call('settings_update', { rule: 'machines.label', value: 'x' })).text, /set per machine: name one in machine \(pc-one, laptop\)/);
@@ -98,10 +98,10 @@ test('settings_revert: undo a change by its id, or reset a setting to the value 
     await w.call('settings_update', { rule: 'machines.label', machine: 'pc-one', value: 'Desk' });
     await w.call('settings_revert', { rule: 'machines.label', machine: 'pc-one' });
     assert.equal(w.rules.get('machines.label', { machine: 'pc-one' }), '');
-    w.store.set({ rule: 'playtests.allowed', scope: 'machine', target: 'laptop', value: true, by: 'dashboard' });
+    w.store.set({ rule: 'machines.mode', scope: 'machine', target: 'laptop', value: 'both', by: 'dashboard' });
     const id = w.store.history().at(-1).id;
     assert.match((await w.call('settings_revert', { change_id: id })).text, /safety rail/);
-    assert.equal(w.rules.get('playtests.allowed', { machine: 'laptop' }), true);
+    assert.equal(w.rules.get('machines.mode', { machine: 'laptop' }), 'both');
   } finally { w.done(); }
 });
 

@@ -19,7 +19,7 @@ before(async () => {
     mockMachine('spare', {}, { enabled: false }),
   ], {
     // The hub plays by default (hubDefault); these tests start with Playtests here off everywhere.
-    values: [{ rule: 'playtests.allowed', scope: 'machine', target: 'main-pc', value: false }],
+    values: [{ rule: 'machines.mode', scope: 'machine', target: 'main-pc', value: 'developer' }],
   });
 });
 after(async () => { await g?.close(); });
@@ -164,8 +164,8 @@ test('instructions are assembled from the fixed sentences with machine names fil
   assert.doesNotMatch(text, /spare/, 'turned-off machines are left out');
 
   await withRules(t, [
-    { rule: 'playtests.allowed', scope: 'machine', target: 'test-mac', value: true },
-    { rule: 'playtests.allowed', scope: 'machine', target: 'spare', value: true },
+    { rule: 'machines.mode', scope: 'machine', target: 'test-mac', value: 'both' },
+    { rule: 'machines.mode', scope: 'machine', target: 'spare', value: 'both' },
   ]);
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
   const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
@@ -173,18 +173,18 @@ test('instructions are assembled from the fixed sentences with machine names fil
   await fresh.connect(new StreamableHTTPClientTransport(new URL(g.gw.url)));
   const changed = fresh.getInstructions();
   await fresh.close();
-  assert.match(changed, / Playtests go to 'test-mac' only, the one machine with Playtests here on, never any other machine: leave out machine and open_test_copy picks it\. If 'test-mac' is down/, "turned-off machines are left out; one playtest machine gets v2's sentence");
+  assert.match(changed, / Playtests go to 'test-mac' only, the one machine in Playtest or Both mode, never any other machine: leave out machine and open_test_copy picks it\. If 'test-mac' is down/, "turned-off machines are left out; one playtest machine gets v2's sentence");
   assert.match(changed, /- Playtest in your own test copy \(open_test_copy\), not in the user's Studio/);
   assert.match(changed, /says where\. Copy it where you need it with save_image/, "fixed sentences keep their place in the order, on v2's lines");
 
   // Several machines, the hub among them: every one is listed and the hub is not refused.
   // Three copies on the hub too (its own default is one), so the pick orders by open copies, not by room.
-  await withRules(t, [{ rule: 'playtests.allowed', scope: 'machine', target: 'main-pc', value: true }, { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'main-pc', value: 3 }]);
+  await withRules(t, [{ rule: 'machines.mode', scope: 'machine', target: 'main-pc', value: 'both' }, { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'main-pc', value: 3 }]);
   const third = new Client({ name: 'third-agent', version: '1' });
   await third.connect(new StreamableHTTPClientTransport(new URL(g.gw.url)));
   const both = third.getInstructions();
   await third.close();
-  assert.match(both, / Playtests go to the machines with Playtests here on, 'main-pc', 'test-mac', never any other machine:/);
+  assert.match(both, / Playtests go to the machines in Playtest or Both mode, 'main-pc', 'test-mac', never any other machine:/);
   assert.doesNotMatch(both, /never 'main-pc'/);
   assert.deepEqual(g.gw.router.playtestMachines(), ['main-pc', 'test-mac']);
   const pick = g.gw.router.pickPlaytestMachines({ state: { 'main-pc': { copies: 2 }, 'test-mac': { copies: 1 } } });

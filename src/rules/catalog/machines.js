@@ -1,9 +1,10 @@
 // @ts-check
 // Machine roles and what agents may do on each machine: which machine is the
 // hub (always behind Change hub…, MACHINES_HUB_LOCKED), and each machine's
-// name, OS and on/off. Whether agents may open places on a machine is its
-// tool switches (open_place, open_test_copy; machines.allowOpenPlace until
-// 2026-12-04). Where playtests go is in playtests.js. Everything else about machines is fixed
+// name, OS, on/off and Mode (machines.mode: Off, Developer, Playtest or Both,
+// what agents may open there). Its tool switches (open_place, open_test_copy;
+// machines.allowOpenPlace until 2026-12-04) can turn a tool off there too. The
+// order playtests fill is in playtests.js. Everything else about machines is fixed
 // in src/constants/machines.js.
 import { defineRule, t } from '../define.js';
 
@@ -47,6 +48,18 @@ export default [
     agentText: "Machine '{machine}' is not enabled in the gateway.",
     appliesTo: ['list_roblox_studios', 'instructions', 'tools'],
     v2: 'server.js:1500, 1510, 2106 (enabled: false)',
+  }),
+  // src/core/machineMode.js reads it: router.playtestMachines() (test copies, wait_for_playtest's picks) and the
+  // launcher's refusal of agents' open_place.
+  defineRule({
+    id: 'machines.mode', title: 'Mode', group,
+    type: t.choice(['off', 'developer', 'playtest', 'both']), default: 'developer', hubDefault: 'both', scopes: ['machine'], safetyRail: true, level: 'essential',
+    why: "What agents may open on this machine. Developer: agents' open_place opens Studios here, and no test copy opens here. Playtest: agents' test copies and playtests go here, and agents' open_place does not open a Studio here. Both: either. Off: agents open nothing here. Your own Open and Restart clicks, and Studios already open, are not affected. The hub starts in Both with one test copy at a time, so a one-PC install can develop and playtest; other machines start in Developer.",
+    learnedFrom: { date: '2026-12-19', ref: 'the user: "actual like modes for each device ... playtest mode, which only allows you to open up playtests, and ... developer mode ... it doesn\'t open playtest there"; then "Also have ... an off option"; replaces playtests.allowed ("Playtests here", rules schema 13; true became Playtest, false Developer)' },
+    applies: 'immediately',
+    agentText: "Playtests are not allowed on '{machine}'. They go to {allowed}: leave out machine and open_test_copy picks one. If something can only be tested on {where}, list it as untested and tell the user.",
+    appliesTo: ['open_place', 'open_test_copy', 'run_playtest', 'wait_for_playtest', 'instructions', 'Devices'],
+    v2: 'server.js:1023-1027 (config.playtestMachine, one machine); server.js:2383-2385,2393 (backend autoPick); was playtests.allowed in v3 until 2026-12-19',
   }),
   defineRule({
     id: 'machines.os', title: 'Operating system', group,

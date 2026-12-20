@@ -46,7 +46,7 @@ before(async () => {
     mockMachine('agent', { MOCK_STUDIOS: JSON.stringify([{ id: 'copy', name: 'Game copy' }]), MOCK_HARNESS: '1' }),
   ], {
     mode: 'full',
-    values: [{ rule: 'playtests.allowed', scope: 'machine', target: 'agent', value: true }],
+    values: [{ rule: 'machines.mode', scope: 'machine', target: 'agent', value: 'both' }],
     deps: {
       features: {
         playtests: { sleep: async () => {} },

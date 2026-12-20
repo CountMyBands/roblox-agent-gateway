@@ -363,16 +363,17 @@ export const DEVICES_HUB_ONLY_ACTIONS_TEXT = 'Only the hub PC itself can do this
 /**
  * The settings a paired device's own dashboard may change, for its own machine only.
  *
- * Why: Whoever is at a machine decides whether agents playtest there and how many test copies it runs at once. They
- * can turn its playtests off, or lower its copies, without going to the hub. Every other setting, and these settings
+ * Why: Whoever is at a machine decides its Mode (machines.mode: Off, Developer, Playtest or Both) and how many test copies
+ * it runs at once. They can stop its playtests, or lower its copies, without going to the hub. Every other setting, and these settings
  * for any other machine, stays with the hub (DEVICES_HUB_ONLY_ACTIONS). This does not need devices.canApprove, which
  * covers uploads and restarts.
  * v2: none: new in v3
- * Learned from: the user, 2026-12-18: "devices should be able to turn off their playtests / change their own max playtests"
+ * Learned from: the user, 2026-12-18: "devices should be able to turn off their playtests / change their own max playtests";
+ * 2026-12-19 the Mode replaced Playtests here
  * Applies to: Settings, Devices, POST /api/settings, POST /api/settings/revert
  */
 export const DEVICES_OWN_MACHINE_SETTINGS = Object.freeze([
-  'playtests.allowed',
+  'machines.mode',
   'testCopies.maxPerMachine',
 ]);
 
