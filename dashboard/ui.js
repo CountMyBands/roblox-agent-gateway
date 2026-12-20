@@ -255,6 +255,27 @@ export function icon(name, cls) {
   return el;
 }
 
+/**
+ * What agents may open on a machine in each Mode (machines.mode): Studios (open_place) and playtests (test copies).
+ * The Mode control draws it as two marks per choice, in the Devices panel and in Settings.
+ */
+export const MODE_OPENS = Object.freeze(/** @type {Record<string, {studios: boolean, playtests: boolean}>} */ ({
+  off: { studios: false, playtests: false },
+  developer: { studios: true, playtests: false },
+  playtest: { studios: false, playtests: true },
+  both: { studios: true, playtests: true },
+}));
+/**
+ * A Mode's two marks inside its button: a Studio window and a flask (the icons of the panel's Studio windows and
+ * Test copies lists), each drawn full when agents may open that there and faint when not, so the four choices read
+ * without words. Decoration only: the button's name and tooltip say it in words.
+ * @param {string} mode
+ */
+export function modeMarks(mode) {
+  const o = MODE_OPENS[mode] ?? MODE_OPENS.off;
+  return h('span', { class: 'seg-marks', 'aria-hidden': 'true' }, icon('studio', o.studios ? undefined : 'no'), icon('flask', o.playtests ? undefined : 'no'));
+}
+
 /** Rojo's real R mark (from Rojo's own brand image), as an <img>. */
 export function rojoMark(size = 14) {
   // The R in quiet grey everywhere, drawn like Settings' Rojo icon (the user 2026-12-06: "the Rojo R should be that same

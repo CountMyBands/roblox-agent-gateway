@@ -198,21 +198,37 @@
 .dv-pbody h3 { margin: 4px 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .dv-psec { display: flex; align-items: baseline; justify-content: space-between; }
 .dv-psec h3 { margin: 0; }
-/* A machine's Mode rows (the user 2026-12-19; Playtests rows 2026-12-15): its Mode, then Test copies at once and/or
-   Places agents can't open, grey words. The Mode control spans the panel, four even buttons. */
-.dv-mode { display: flex; width: 100%; margin: 2px 0 4px; }
-.dv-mode button { flex: 1; justify-content: center; height: 30px; padding: 0 6px; }
-.dv-mode button:disabled { opacity: .6; cursor: default; }
-.dv-pt-place { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; padding: 0 4px 0 14px; font-size: 13px; color: var(--ink-2); }
-.dv-pt-x { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); cursor: pointer; }
-.dv-pt-x:disabled { opacity: .6; cursor: default; }
-.dv-pt-none { padding: 0 4px; font-size: 12.5px; color: var(--muted); }
-.dv-pt-places .dv-pt-none { padding-left: 14px; }
-.dv-pt-add { width: calc(100% - 18px); height: 28px; margin: 4px 4px 0 14px; padding: 0 8px; font-size: 12.5px; }
-.dv-pt-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 34px; padding: 0 4px; font-size: 13px; color: var(--ink-2); }
-.dv-pt-n { width: 52px; height: 28px; padding: 0 8px; text-align: center; font-weight: 600; }
-.dv-pt-n:disabled, .dv-pt .switch:disabled { opacity: .6; cursor: default; }
-.dv-pt-err { display: flex; align-items: center; gap: 6px; padding: 0 4px; font-size: 12px; color: var(--critical); }
+/* A machine's Mode (the user 2026-12-19; Playtests rows 2026-12-15). The control spans the panel, four even
+   buttons, each its name over its two marks (theme.css .seg-marks). Under it the chosen Mode's one line, then its rows:
+   an icon column and labels that line up with the panel's lists below (.dv-open-b), values on the right. */
+.dv-mode { display: flex; width: 100%; margin: 2px 0 0; }
+.dv-mode button { flex: 1; flex-direction: column; justify-content: center; gap: 5px; height: 50px; padding: 0 4px; }
+.dv-mode button:disabled { cursor: default; }
+/* A viewer who may not change it sees which Mode is on, in a quiet fill: nothing that looks pressable. */
+.dv-mode.ro button { color: var(--muted); }
+.dv-mode.ro button.on { background: var(--surface-3); color: var(--ink); }
+.dv-pt-line { padding: 8px 4px 0; font-size: 12.5px; line-height: 1.4; color: var(--muted); }
+.dv-pt-rows { margin-top: 6px; }
+.dv-pt-row { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 4px; font-size: 13px; color: var(--ink-2); }
+.dv-pt-row > svg { width: 14px; height: 14px; color: var(--muted); flex: none; }
+.dv-pt-l { flex: 1 1 auto; min-width: 0; }
+.dv-pt-v { flex: none; font-size: 12.5px; color: var(--muted); }
+.dv-pt-v.mono { min-width: 52px; text-align: center; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.dv-pt-n { flex: none; width: 52px; height: 28px; padding: 0 8px; text-align: center; font-weight: 600; }
+.dv-pt-row + .dv-pt-places { border-top: 1px solid var(--hair); }
+/* Places agents can't open: each place id a chip with its remove button always showing, then the add box and its
+   button, all under the row's label (past the icon column). */
+.dv-pt-chips { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 0 4px 8px 26px; padding: 0; }
+.dv-pt-chip { display: inline-flex; align-items: center; gap: 2px; height: 26px; padding: 0 2px 0 9px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: var(--page); font-size: 12.5px; color: var(--ink-2); }
+.dv-pt-chip.ro { padding-right: 9px; }
+.dv-pt-x { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
+.dv-pt-x:hover { background: var(--raised); color: var(--ink); }
+.dv-pt-x:disabled { cursor: default; }
+.dv-pt-x svg { width: 12px; height: 12px; }
+.dv-pt-add { display: flex; align-items: center; gap: 6px; margin: 0 4px 4px 26px; }
+.dv-pt-add .field { flex: 1 1 auto; min-width: 0; height: 28px; padding: 0 8px; font-size: 12.5px; }
+.dv-pt-add .btn { flex: none; height: 28px; }
+.dv-pt-err { display: flex; align-items: center; gap: 6px; padding: 6px 4px 0; font-size: 12px; color: var(--critical); }
 .dv-divider { border: 0; border-top: 1px solid var(--hair); margin: 2px 0; }
 
 .dv-alert { display: flex; align-items: flex-start; gap: 8px; padding: 9px 11px; border-radius: var(--radius-sm); border: 1px solid var(--crit-line); background: var(--crit-bg); font-size: 12.5px; color: var(--ink-2); line-height: 1.4; }

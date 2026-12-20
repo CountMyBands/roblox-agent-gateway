@@ -407,7 +407,7 @@ test("a device changes its own machine's Mode (was Playtests here) and Test copi
   assert.equal(API.ownMayChange({ hub: true, device: null, mayChange: null }, 'machines.mode', 'office_pc'), false, 'the hub goes by isHub');
   const src = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf-8');
   assert.match(src, /disabled: !may\('machines\.mode'\)/, "the Devices panel's Mode follows it");
-  assert.match(src, /disabled: !may\('testCopies\.maxPerMachine'\)/, "the Devices panel's number follows it");
+  assert.match(src, /may\('testCopies\.maxPerMachine'\) \? h\('input'/, "the Devices panel's number follows it: a box where it may change, plain text where not");
 });
 
 test('Screening prompt (screening.promptFile): default on by default; requires a selected, readable non-empty prompt file on save and undo; pick-file is hub-only', async () => {

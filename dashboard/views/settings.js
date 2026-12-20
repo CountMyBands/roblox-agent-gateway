@@ -8,7 +8,7 @@
 // failed write shows its error under the row. "Recent changes" at the foot of
 // the System pages (#/settings/changes) lists each change with Undo. A rule not placed below
 // still shows, under "Other", so a new rule is never hidden.
-import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName, problemIcon, agoText, routeName, routeEntry } from '../ui.js';
+import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName, problemIcon, agoText, routeName, routeEntry, modeMarks } from '../ui.js';
 import { get, getShared, post, del, isHub, ownMayChange } from '../api.js';
 
 // ------------------------------------------------------------------ layout
@@ -167,7 +167,7 @@ const LINE = {
   'app.launchAtLogin': 'Agents reach it only while the app is running.',
   'devices.canApprove': 'Off: its window can only watch.',
   'studio.launch.placesAgentsCantOpen': "Agents' open_place refuses these here. Your clicks and test copies still open.",
-  'machines.mode': "Developer: agents open Studios here. Playtest: test copies only. Both: either. Off: neither.",
+  'machines.mode': 'Agents open Studios in Developer, test copies in Playtest.',
   'testCopies.maxPerMachine': "Every agent's and run_playtest's copy here. A 2-player test counts as 3.",
   'testCopies.saveSyncHolder': 'Before a copy, save the Studio syncing the game, on any machine.',
   'testCopies.hubSaveTimeoutSeconds': 'How long one save before a copy may take. Past it, the copy goes on.',
@@ -791,7 +791,7 @@ export async function mount(ctx) {
       }
       case 'choice':
         return h('div', { class: 'seg', role: 'radiogroup', 'aria-label': rule.title },
-          (t.options ?? []).map((opt) => h('button', { type: 'button', role: 'radio', 'aria-checked': opt === v ? 'true' : 'false', class: opt === v ? 'on' : null, disabled: ro, 'data-fk': `${o.fk}:${opt}`, onclick: () => { if (opt !== v) set(opt); } }, CHOICE_LABEL[opt] ?? opt)));
+          (t.options ?? []).map((opt) => h('button', { type: 'button', role: 'radio', 'aria-checked': opt === v ? 'true' : 'false', class: opt === v ? 'on' : null, disabled: ro, 'data-fk': `${o.fk}:${opt}`, onclick: () => { if (opt !== v) set(opt); } }, CHOICE_LABEL[opt] ?? opt, rule.id === 'machines.mode' ? modeMarks(opt) : null)));
       case 'text': case 'machines': {
         const engine = MODEL_OF_ENGINE[rule.id] ? rules().get(MODEL_OF_ENGINE[rule.id])?.global?.value : undefined;
         const hint = engine === undefined ? null : modelHint(engine, t.suggest?.defaults);
