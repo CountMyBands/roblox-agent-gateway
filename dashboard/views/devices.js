@@ -1607,7 +1607,9 @@ export async function mount(ctx) {
     const panelExtra = sel?.kind === 'machine'
       ? [
         selMachine?.studioAccount, selMachine?.assetWarning, selMachine?.reach, selMachine?.signIn,
+        selMachine?.mode, selMachine?.testCopiesMax, selMachine?.placesAgentsCantOpen,
         [...fixSaid.entries()].filter(([k]) => k.startsWith(`${sel.id}:`)),
+        [...playtestSaid.entries()].filter(([k]) => k.startsWith(`${sel.id}|`)),
       ]
       : sel?.kind === 'studio' || sel?.kind === 'copy'
         ? [(data?.studios ?? []).find((x) => x.id === sel.id)?.place, (data?.rojo ?? []).map((r) => [r.project, r.syncDown?.tries, r.syncDown?.retrying, r.syncing?.target_studio_id])]

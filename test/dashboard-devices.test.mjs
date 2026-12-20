@@ -1377,3 +1377,10 @@ test('a machine panel\'s Playtests section (the user 2026-12-15: "have a playtes
   assert.match(JSON.stringify(agentTry), /safety rail: only the user changes it/, 'agents still may not');
   assert.equal((await machineOf('agent')).roles.includes('playtests'), true);
 });
+
+test("the open machine panel redraws when its Mode, Test copies at once or Places agents can't open change, and when a save finishes (QA 2026-12-20: a Mode click said Saved but the panel kept the old mode)", () => {
+  const js = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf8');
+  const extra = js.match(/const panelExtra = sel\?\.kind === 'machine'\s*\?\s*\[([\s\S]*?)\]\s*:/)?.[1] ?? '';
+  for (const field of ['mode', 'testCopiesMax', 'placesAgentsCantOpen']) assert.match(extra, new RegExp(`selMachine\\?\\.${field}\\b`), `panelExtra watches ${field}`);
+  assert.match(extra, /playtestSaid\.entries\(\)/, 'panelExtra watches the Mode section\'s save state');
+});
