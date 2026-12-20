@@ -156,6 +156,21 @@ button, input, select { font: inherit; color: inherit; }
 }
 
 /* Controls */
+.machine-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.machine-modes button {
+  display: grid; grid-template-columns: 14px 1fr; column-gap: 9px; align-items: center; text-align: left;
+  padding: 8px 10px; border: 1px solid var(--line-2); border-radius: var(--radius);
+  background: transparent; color: var(--ink-2); font-size: 13px; font-weight: 600; line-height: 18px; cursor: pointer;
+}
+.machine-modes button::before {
+  content: ""; grid-row: span 2; box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--muted);
+}
+.machine-modes small { font-size: 12px; font-weight: 400; color: var(--desc); }
+.machine-modes button:hover:enabled { background: var(--raised); }
+.machine-modes button.on { background: var(--surface-3); color: var(--ink); border-color: var(--ink-2); }
+.machine-modes button.on::before { border: 4px solid var(--ink); }
+.machine-modes button:disabled { cursor: default; }
+.machine-modes button:disabled:not(.on) { opacity: .65; }
 .btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: var(--radius-sm); border: 1px solid var(--line-2); background: var(--raised); color: var(--ink); font-weight: 500; font-size: 13px; cursor: pointer; }
 .btn:hover { background: var(--surface-3); }
 .btn svg { width: 14px; height: 14px; flex: none; }

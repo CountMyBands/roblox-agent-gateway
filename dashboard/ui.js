@@ -1,6 +1,21 @@
 // Tiny DOM helpers shared by every view. No framework, no build step.
 // Follow docs/DESIGN.md.
 
+/** Show what each mode allows before the user selects it, in both machine views.
+ * @param {string} title @param {{value:string,label:string}[]} options @param {string|null} mode
+ * @param {{disabled:boolean, set:(value:string)=>void, focusKey?:string}} controls
+ */
+export function machineModes(title, options, mode, { disabled, set, focusKey }) {
+  /** @type {Record<string,string>} */
+  const detail = { off: 'Nothing', developer: 'Studios only', playtest: 'Test copies only', both: 'Studios and tests' };
+  return h('div', { class: 'machine-modes', role: 'radiogroup', 'aria-label': title },
+    options.map(({ value, label }) => h('button', {
+      type: 'button', role: 'radio', 'aria-checked': String(value === mode), class: value === mode ? 'on' : null,
+      disabled, 'data-fk': focusKey ? `${focusKey}:${value}` : null,
+      onclick: () => { if (value !== mode) set(value); },
+    }, h('span', null, label), h('small', null, detail[value]))));
+}
+
 /**
  * Creates an element. Attributes starting with "on" become listeners; `class`,
  * `data-*`, `aria-*` and others are set as attributes; children may be strings,

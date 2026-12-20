@@ -8,7 +8,7 @@
 // choose which window it syncs into; click a Studio window or test copy for its
 // basics (uptime, place, state).
 // Data: GET /api/devices-map every 3 s (paused while the page is hidden).
-import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, routeName, routeFailLine, ROUTE_WORDS, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK, panelRoute, agoWords } from '../ui.js';
+import { h, render, machineModes, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, routeName, routeFailLine, ROUTE_WORDS, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK, panelRoute, agoWords } from '../ui.js';
 import { get, getShared, peekShared, post, isHub, ownMayChange } from '../api.js';
 import { projectPanel } from './projectPanel.js';
 import { RAW_TARGET_ID, PLACE_ID_SUFFIX, AGENT_COPY_NAME, NO_GAME_NAME, gameNameFrom, copyGame, copyTitle, readableStudioName, isReferenceCopy, referenceName, studioName } from '../names.js';
@@ -1901,13 +1901,11 @@ export async function mount(ctx) {
     const placesRule = 'studio.launch.placesAgentsCantOpen';
     const mayPlaces = may(placesRule) && !busy(placesRule);
     return h('div', { class: 'dv-psec-group dv-pt', 'data-section': 'mode' },
-      h('div', { class: 'dv-psec' }, h('h3', null, PLAYTEST_RULES['machines.mode'])),
-      h('div', { class: 'seg dv-mode', role: 'radiogroup', 'aria-label': PLAYTEST_RULES['machines.mode'] },
-        MODES.map((o) => h('button', {
-          type: 'button', role: 'radio', 'aria-checked': o.value === mode ? 'true' : 'false', class: o.value === mode ? 'on' : null,
-          disabled: !may('machines.mode') || busy('machines.mode'),
-          onclick: () => { if (o.value !== mode) void savePlaytestSetting(c.id, 'machines.mode', o.value); },
-        }, o.label))),
+      h('div', { class: 'dv-psec' }, h('h3', null, PLAYTEST_RULES['machines.mode']), h('span', null, 'What agents can open')),
+      machineModes(PLAYTEST_RULES['machines.mode'], MODES, mode, {
+        disabled: !may('machines.mode') || busy('machines.mode'),
+        set: (value) => void savePlaytestSetting(c.id, 'machines.mode', value),
+      }),
       show.copies ? h('div', { class: 'dv-pt-row' },
         h('span', { class: 'dv-pt-l' }, PLAYTEST_RULES['testCopies.maxPerMachine']),
         h('input', {
@@ -1923,7 +1921,8 @@ export async function mount(ctx) {
           onkeydown: (/** @type {*} */ e) => { if (e.key === 'Enter') e.target.blur(); },
         })) : null,
       show.places ? h('div', { class: 'dv-pt-places', 'data-rule': placesRule },
-        h('div', { class: 'dv-pt-row' }, h('span', { class: 'dv-pt-l' }, PLAYTEST_RULES[placesRule])),
+        h('div', { class: 'dv-pt-row' }, PLAYTEST_RULES[placesRule],
+          !may(placesRule) ? h('span', { class: 'dv-pt-note' }, 'Edited on hub') : null),
         places.length
           ? places.map((id) => h('div', { class: 'dv-pt-place' },
             h('span', { class: 'mono' }, id),
@@ -1931,19 +1930,21 @@ export async function mount(ctx) {
               type: 'button', class: 'dv-pt-x', 'aria-label': `Remove ${id}`, disabled: !mayPlaces,
               onclick: () => void savePlaytestSetting(c.id, placesRule, places.filter((x) => x !== id)),
             }, icon('close')) : null))
-          : h('div', { class: 'dv-pt-none' }, 'None. Agents may open any place here.'),
-        may(placesRule) ? h('input', {
-          class: 'field mono dv-pt-add', type: 'text', placeholder: 'Add a place id or game link', 'aria-label': `Add to ${PLAYTEST_RULES[placesRule]}`,
-          disabled: !mayPlaces,
-          onkeydown: (/** @type {*} */ e) => {
-            if (e.key !== 'Enter') return;
-            const id = panelPlaceId(e.target.value);
+          : h('div', { class: 'dv-pt-note' }, 'Agents may open any place here.'),
+        may(placesRule) ? h('form', {
+          class: 'dv-pt-form',
+          onsubmit: (/** @type {*} */ e) => {
+            e.preventDefault();
+            const input = e.currentTarget.elements.place;
+            const id = panelPlaceId(input.value);
             if (!id) return;
-            e.target.value = '';
+            input.value = '';
             if (!places.includes(id)) void savePlaytestSetting(c.id, placesRule, [...places, id]);
           },
-        }) : null) : null,
-      mode === 'off' ? h('div', { class: 'dv-pt-none' }, 'Agents open nothing here.') : null,
+        }, h('input', {
+          class: 'field dv-pt-add', type: 'text', name: 'place', placeholder: 'Place ID or game link',
+          'aria-label': `Add to ${PLAYTEST_RULES[placesRule]}`, disabled: !mayPlaces,
+        }), h('button', { class: 'btn', type: 'submit', disabled: !mayPlaces }, 'Add')) : null) : null,
       error ? h('div', { class: 'dv-pt-err', role: 'alert' }, problemIcon('actionFailed'), error) : null);
   }
 

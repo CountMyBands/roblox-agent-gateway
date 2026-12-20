@@ -198,21 +198,18 @@
 .dv-pbody h3 { margin: 4px 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .dv-psec { display: flex; align-items: baseline; justify-content: space-between; }
 .dv-psec h3 { margin: 0; }
-/* A machine's Mode rows (the user 2026-12-19; Playtests rows 2026-12-15): its Mode, then Test copies at once and/or
-   Places agents can't open, grey words. The Mode control spans the panel, four even buttons. */
-.dv-mode { display: flex; width: 100%; margin: 2px 0 4px; }
-.dv-mode button { flex: 1; justify-content: center; height: 30px; padding: 0 6px; }
-.dv-mode button:disabled { opacity: .6; cursor: default; }
-.dv-pt-place { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; padding: 0 4px 0 14px; font-size: 13px; color: var(--ink-2); }
-.dv-pt-x { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); cursor: pointer; }
-.dv-pt-x:disabled { opacity: .6; cursor: default; }
-.dv-pt-none { padding: 0 4px; font-size: 12.5px; color: var(--muted); }
-.dv-pt-places .dv-pt-none { padding-left: 14px; }
-.dv-pt-add { width: calc(100% - 18px); height: 28px; margin: 4px 4px 0 14px; padding: 0 8px; font-size: 12.5px; }
-.dv-pt-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 34px; padding: 0 4px; font-size: 13px; color: var(--ink-2); }
-.dv-pt-n { width: 52px; height: 28px; padding: 0 8px; text-align: center; font-weight: 600; }
-.dv-pt-n:disabled, .dv-pt .switch:disabled { opacity: .6; cursor: default; }
-.dv-pt-err { display: flex; align-items: center; gap: 6px; padding: 0 4px; font-size: 12px; color: var(--critical); }
+.dv-psec-group.dv-pt { gap: 10px; font-size: 13px; }
+.dv-pt .dv-psec, .dv-pt-note { font-size: 12px; color: var(--desc); }
+.dv-pt-row, .dv-pt-place { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dv-pt-n { width: 52px; height: 30px; text-align: center; font-weight: 600; }
+.dv-pt-n:disabled, .dv-pt-x:disabled { opacity: .6; cursor: default; }
+.dv-pt-places { display: grid; gap: 6px; border-top: 1px solid var(--hair); padding-top: 10px; }
+.dv-pt-place { background: var(--raised); border-radius: var(--radius-sm); min-height: 30px; padding: 2px 3px 2px 10px; overflow-wrap: anywhere; }
+.dv-pt-x { display: grid; place-items: center; width: 26px; height: 26px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-2); cursor: pointer; }
+.dv-pt-x:hover:enabled { background: var(--surface-3); color: var(--ink); }
+.dv-pt-form { display: flex; gap: 6px; }
+.dv-pt-add { flex: 1; min-width: 0; height: 30px; }
+.dv-pt-err { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--critical); }
 .dv-divider { border: 0; border-top: 1px solid var(--hair); margin: 2px 0; }
 
 .dv-alert { display: flex; align-items: flex-start; gap: 8px; padding: 9px 11px; border-radius: var(--radius-sm); border: 1px solid var(--crit-line); background: var(--crit-bg); font-size: 12.5px; color: var(--ink-2); line-height: 1.4; }
