@@ -171,6 +171,7 @@ button, input, select { font: inherit; color: inherit; }
 .btn[disabled] { opacity: .45; cursor: default; }
 .seg { display: inline-flex; border: 1px solid var(--line-2); border-radius: var(--radius-sm); overflow: hidden; }
 .seg button { border: 0; background: transparent; padding: 4px 12px; font-size: 13px; color: var(--ink-2); cursor: pointer; }
+.seg button:hover:not(.on):not(:disabled) { background: var(--raised); color: var(--ink); }
 .seg button.on { background: var(--ink); color: var(--page); font-weight: 600; }
 .seg button { display: inline-flex; align-items: center; gap: 6px; }
 .seg-n { font-size: 12px; line-height: 17px; padding: 0 6px; border-radius: 999px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--muted); background: var(--raised); }

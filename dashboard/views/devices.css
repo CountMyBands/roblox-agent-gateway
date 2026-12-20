@@ -198,21 +198,51 @@
 .dv-pbody h3 { margin: 4px 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .dv-psec { display: flex; align-items: baseline; justify-content: space-between; }
 .dv-psec h3 { margin: 0; }
-/* A machine's Mode rows (the user 2026-12-19; Playtests rows 2026-12-15): its Mode, then Test copies at once and/or
-   Places agents can't open, grey words. The Mode control spans the panel, four even buttons. */
-.dv-mode { display: flex; width: 100%; margin: 2px 0 4px; }
-.dv-mode button { flex: 1; justify-content: center; height: 30px; padding: 0 6px; }
-.dv-mode button:disabled { opacity: .6; cursor: default; }
-.dv-pt-place { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; padding: 0 4px 0 14px; font-size: 13px; color: var(--ink-2); }
-.dv-pt-x { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); cursor: pointer; }
-.dv-pt-x:disabled { opacity: .6; cursor: default; }
-.dv-pt-none { padding: 0 4px; font-size: 12.5px; color: var(--muted); }
-.dv-pt-places .dv-pt-none { padding-left: 14px; }
-.dv-pt-add { width: calc(100% - 18px); height: 28px; margin: 4px 4px 0 14px; padding: 0 8px; font-size: 12.5px; }
-.dv-pt-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 34px; padding: 0 4px; font-size: 13px; color: var(--ink-2); }
-.dv-pt-n { width: 52px; height: 28px; padding: 0 8px; text-align: center; font-weight: 600; }
-.dv-pt-n:disabled, .dv-pt .switch:disabled { opacity: .6; cursor: default; }
-.dv-pt-err { display: flex; align-items: center; gap: 6px; padding: 0 4px; font-size: 12px; color: var(--critical); }
+/* A machine's Mode card (the user 2026-12-19): segmented Mode control with its one-line meaning, then
+   Test copies at once (Playtest/Both) and Places agents can't open (Developer/Both) separated by hairlines. */
+.dv-pt .dv-psec { align-items: center; }
+.dv-pt-ro { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 500; color: var(--muted); white-space: nowrap; }
+.dv-pt-ro svg { width: 12px; height: 12px; flex: none; color: var(--faint); }
+.dv-mode-card { background: var(--page); border: 1px solid var(--line-2); border-radius: var(--radius); overflow: hidden; }
+.dv-mode-head { padding: 10px 11px; display: flex; flex-direction: column; gap: 8px; }
+.dv-mode { display: flex; width: 100%; background: var(--panel); padding: 2px; gap: 2px; border-radius: var(--radius-sm); }
+.dv-mode button { flex: 1; min-width: 0; justify-content: center; height: 28px; padding: 0 4px; border-radius: 4px; font-size: 12.5px; font-weight: 500; color: var(--muted); white-space: nowrap; transition: background .12s, color .12s; }
+.dv-mode button:hover:not(.on):not(:disabled) { background: var(--raised); color: var(--ink-2); }
+.dv-mode button.on { background: var(--ink); color: var(--page); font-weight: 600; }
+.dv-mode button:disabled:not(.on) { color: var(--faint); cursor: default; }
+.dv-mode button.on:disabled { background: var(--surface-3); color: var(--ink); font-weight: 600; cursor: default; }
+.dv-mode.busy button:disabled { opacity: .65; }
+@media (prefers-reduced-motion: reduce) { .dv-mode button { transition: none; } }
+.dv-mode-desc { padding: 0 2px; font-size: 12px; line-height: 1.4; color: var(--desc); }
+.dv-pt-sec { border-top: 1px solid var(--hair); padding: 9px 11px; }
+.dv-pt-copies { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; }
+.dv-pt-label { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 500; color: var(--ink-2); min-width: 0; }
+.dv-pt-label svg { width: 14px; height: 14px; flex: none; color: var(--muted); }
+.dv-pt-stepper { display: inline-flex; align-items: center; height: 28px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: var(--panel); overflow: hidden; flex: none; }
+.dv-pt-stepper:focus-within { border-color: var(--ink-2); }
+.dv-pt-step { width: 26px; height: 100%; border: 0; padding: 0; background: transparent; color: var(--ink-2); font-size: 14px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.dv-pt-step:first-child { border-right: 1px solid var(--hair); }
+.dv-pt-step:last-child { border-left: 1px solid var(--hair); }
+.dv-pt-step:hover:not(:disabled) { background: var(--raised); color: var(--ink); }
+.dv-pt-step:disabled { color: var(--faint); cursor: default; }
+.dv-pt-n { width: 34px; height: 100%; border: 0; padding: 0 2px; background: var(--page); color: var(--ink); text-align: center; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.dv-pt-n:focus-visible, .dv-pt-step:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.dv-pt-n.ro { width: 36px; height: 24px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--ink); cursor: default; }
+.dv-pt-places { padding: 10px 11px 11px; display: flex; flex-direction: column; gap: 8px; }
+.dv-pt-places-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dv-pt-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.dv-pt-chip { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 3px 0 9px; border-radius: var(--radius-sm); background: var(--raised); border: 1px solid var(--line-2); color: var(--ink); font-size: 12px; }
+.dv-pt-chip.ro { padding: 0 9px; color: var(--ink-2); }
+.dv-pt-x { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
+.dv-pt-x svg { width: 11px; height: 11px; }
+.dv-pt-x:hover:not(:disabled) { background: var(--surface-3); color: var(--ink); }
+.dv-pt-x:disabled { opacity: .45; cursor: default; }
+.dv-pt-none { font-size: 12px; line-height: 1.4; color: var(--muted); }
+.dv-pt-add-row { display: flex; align-items: center; gap: 6px; }
+.dv-pt-add { flex: 1; min-width: 0; height: 28px; padding: 0 9px; font-size: 12px; background: var(--panel); }
+.dv-pt-add::placeholder { font-family: var(--font); color: var(--faint); }
+.dv-pt-add-btn { height: 28px; padding: 0 10px; flex: none; }
+.dv-pt-err { border-top: 1px solid var(--hair); display: flex; align-items: center; gap: 6px; padding: 8px 11px; background: var(--crit-bg); font-size: 12px; color: var(--critical); }
 .dv-divider { border: 0; border-top: 1px solid var(--hair); margin: 2px 0; }
 
 .dv-alert { display: flex; align-items: flex-start; gap: 8px; padding: 9px 11px; border-radius: var(--radius-sm); border: 1px solid var(--crit-line); background: var(--crit-bg); font-size: 12.5px; color: var(--ink-2); line-height: 1.4; }

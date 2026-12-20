@@ -27,10 +27,10 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 export const PLAYTEST_RULES = /** @type {Record<string, string>} */ ({ 'machines.mode': 'Mode', 'testCopies.maxPerMachine': 'Test copies at once', 'studio.launch.placesAgentsCantOpen': "Places agents can't open" });
 /** A machine's Modes (machines.mode, the user 2026-12-19), in the order the panel's control shows them. */
 export const MODES = Object.freeze([
-  { value: 'off', label: 'Off' },
-  { value: 'developer', label: 'Developer' },
-  { value: 'playtest', label: 'Playtest' },
-  { value: 'both', label: 'Both' },
+  { value: 'off', label: 'Off', desc: 'Agents open nothing here.' },
+  { value: 'developer', label: 'Developer', desc: 'Agents open Studios here. No playtests.' },
+  { value: 'playtest', label: 'Playtest', desc: 'Test copies and playtests only.' },
+  { value: 'both', label: 'Both', desc: 'Agents open Studios and test copies here.' },
 ]);
 /**
  * Which of a Mode's rows the machine panel shows under its control: Test copies at once where agents playtest
@@ -1607,7 +1607,9 @@ export async function mount(ctx) {
     const panelExtra = sel?.kind === 'machine'
       ? [
         selMachine?.studioAccount, selMachine?.assetWarning, selMachine?.reach, selMachine?.signIn,
+        selMachine?.mode, selMachine?.testCopiesMax, selMachine?.placesAgentsCantOpen,
         [...fixSaid.entries()].filter(([k]) => k.startsWith(`${sel.id}:`)),
+        [...playtestSaid.entries()].filter(([k]) => k.startsWith(`${sel.id}|`)),
       ]
       : sel?.kind === 'studio' || sel?.kind === 'copy'
         ? [(data?.studios ?? []).find((x) => x.id === sel.id)?.place, (data?.rojo ?? []).map((r) => [r.project, r.syncDown?.tries, r.syncDown?.retrying, r.syncing?.target_studio_id])]
@@ -1892,59 +1894,92 @@ export async function mount(ctx) {
   function playtestSection(c, m, hub) {
     const may = (/** @type {string} */ rule) => hub || ownMayChange(data?.you, rule, c.id);
     const mode = typeof m.mode === 'string' ? m.mode : null;
+    const modeInfo = MODES.find((o) => o.value === mode) ?? null;
     const show = modeRows(mode);
     const max = typeof m.testCopiesMax === 'number' ? m.testCopiesMax : null;
     const places = Array.isArray(m.placesAgentsCantOpen) ? m.placesAgentsCantOpen.map(String) : [];
     const said = (/** @type {string} */ rule) => playtestSaid.get(`${c.id}|${rule}`) ?? null;
     const busy = (/** @type {string} */ rule) => Boolean(said(rule)?.busy);
     const error = Object.keys(PLAYTEST_RULES).map((rule) => said(rule)?.error).find(Boolean) || null;
+    const mayMode = may('machines.mode');
+    const mayCopies = may('testCopies.maxPerMachine');
+    const copiesBusy = busy('testCopies.maxPerMachine');
     const placesRule = 'studio.launch.placesAgentsCantOpen';
-    const mayPlaces = may(placesRule) && !busy(placesRule);
+    const mayPlaces = may(placesRule);
+    const placesEditable = mayPlaces && !busy(placesRule);
+
+    const copiesInput = h('input', {
+      class: `mono dv-pt-n${mayCopies ? '' : ' ro'}`, type: 'text', inputmode: 'numeric', value: max === null ? '' : String(max), 'aria-label': PLAYTEST_RULES['testCopies.maxPerMachine'],
+      disabled: !may('testCopies.maxPerMachine') || busy('testCopies.maxPerMachine'),
+      onchange: (/** @type {*} */ e) => {
+        const text = String(e.target.value).trim();
+        const n = Number(text);
+        // As the Settings page reads a number (parseShown); the range is the setting's own check, on the hub.
+        if (!text || !Number.isFinite(n)) { playtestSaid.set(`${c.id}|testCopies.maxPerMachine`, { error: 'Give a number.' }); lastPanelSig = ''; draw(); return; }
+        if (n !== max) void savePlaytestSetting(c.id, 'testCopies.maxPerMachine', n);
+      },
+      onkeydown: (/** @type {*} */ e) => { if (e.key === 'Enter') e.target.blur(); },
+    });
+
+    const addInput = mayPlaces ? /** @type {HTMLInputElement} */ (h('input', {
+      class: 'field mono dv-pt-add', type: 'text', placeholder: 'Place id or game link', 'aria-label': `Add to ${PLAYTEST_RULES[placesRule]}`,
+      disabled: !placesEditable,
+      onkeydown: (/** @type {*} */ e) => { if (e.key === 'Enter') addPlace(); },
+    })) : null;
+    const addPlace = () => {
+      if (!addInput || !placesEditable) return;
+      const id = panelPlaceId(addInput.value);
+      if (!id) { addInput.focus(); return; }
+      addInput.value = '';
+      if (!places.includes(id)) void savePlaytestSetting(c.id, placesRule, [...places, id]);
+    };
+
     return h('div', { class: 'dv-psec-group dv-pt', 'data-section': 'mode' },
-      h('div', { class: 'dv-psec' }, h('h3', null, PLAYTEST_RULES['machines.mode'])),
-      h('div', { class: 'seg dv-mode', role: 'radiogroup', 'aria-label': PLAYTEST_RULES['machines.mode'] },
-        MODES.map((o) => h('button', {
-          type: 'button', role: 'radio', 'aria-checked': o.value === mode ? 'true' : 'false', class: o.value === mode ? 'on' : null,
-          disabled: !may('machines.mode') || busy('machines.mode'),
-          onclick: () => { if (o.value !== mode) void savePlaytestSetting(c.id, 'machines.mode', o.value); },
-        }, o.label))),
-      show.copies ? h('div', { class: 'dv-pt-row' },
-        h('span', { class: 'dv-pt-l' }, PLAYTEST_RULES['testCopies.maxPerMachine']),
-        h('input', {
-          class: 'field mono dv-pt-n', type: 'text', inputmode: 'numeric', value: max === null ? '' : String(max), 'aria-label': PLAYTEST_RULES['testCopies.maxPerMachine'],
-          disabled: !may('testCopies.maxPerMachine') || busy('testCopies.maxPerMachine'),
-          onchange: (/** @type {*} */ e) => {
-            const text = String(e.target.value).trim();
-            const n = Number(text);
-            // As the Settings page reads a number (parseShown); the range is the setting's own check, on the hub.
-            if (!text || !Number.isFinite(n)) { playtestSaid.set(`${c.id}|testCopies.maxPerMachine`, { error: 'Give a number.' }); lastPanelSig = ''; draw(); return; }
-            if (n !== max) void savePlaytestSetting(c.id, 'testCopies.maxPerMachine', n);
-          },
-          onkeydown: (/** @type {*} */ e) => { if (e.key === 'Enter') e.target.blur(); },
-        })) : null,
-      show.places ? h('div', { class: 'dv-pt-places', 'data-rule': placesRule },
-        h('div', { class: 'dv-pt-row' }, h('span', { class: 'dv-pt-l' }, PLAYTEST_RULES[placesRule])),
-        places.length
-          ? places.map((id) => h('div', { class: 'dv-pt-place' },
-            h('span', { class: 'mono' }, id),
-            may(placesRule) ? h('button', {
-              type: 'button', class: 'dv-pt-x', 'aria-label': `Remove ${id}`, disabled: !mayPlaces,
-              onclick: () => void savePlaytestSetting(c.id, placesRule, places.filter((x) => x !== id)),
-            }, icon('close')) : null))
-          : h('div', { class: 'dv-pt-none' }, 'None. Agents may open any place here.'),
-        may(placesRule) ? h('input', {
-          class: 'field mono dv-pt-add', type: 'text', placeholder: 'Add a place id or game link', 'aria-label': `Add to ${PLAYTEST_RULES[placesRule]}`,
-          disabled: !mayPlaces,
-          onkeydown: (/** @type {*} */ e) => {
-            if (e.key !== 'Enter') return;
-            const id = panelPlaceId(e.target.value);
-            if (!id) return;
-            e.target.value = '';
-            if (!places.includes(id)) void savePlaytestSetting(c.id, placesRule, [...places, id]);
-          },
-        }) : null) : null,
-      mode === 'off' ? h('div', { class: 'dv-pt-none' }, 'Agents open nothing here.') : null,
-      error ? h('div', { class: 'dv-pt-err', role: 'alert' }, problemIcon('actionFailed'), error) : null);
+      h('div', { class: 'dv-psec' },
+        h('h3', null, PLAYTEST_RULES['machines.mode']),
+        !mayMode ? h('span', { class: 'dv-pt-ro' }, icon('lock'), 'View only') : null),
+      h('div', { class: 'dv-mode-card' },
+        h('div', { class: 'dv-mode-head' },
+          h('div', { class: `seg dv-mode${busy('machines.mode') ? ' busy' : ''}`, role: 'radiogroup', 'aria-label': PLAYTEST_RULES['machines.mode'] },
+            MODES.map((o) => h('button', {
+              type: 'button', role: 'radio', 'aria-checked': o.value === mode ? 'true' : 'false', class: o.value === mode ? 'on' : null,
+              disabled: !may('machines.mode') || busy('machines.mode'),
+              onclick: () => { if (o.value !== mode) void savePlaytestSetting(c.id, 'machines.mode', o.value); },
+            }, o.label))),
+          modeInfo ? h('div', { class: 'dv-mode-desc' }, modeInfo.desc) : null),
+        show.copies ? h('div', { class: 'dv-pt-sec dv-pt-copies' },
+          h('span', { class: 'dv-pt-label' }, icon('flask'), PLAYTEST_RULES['testCopies.maxPerMachine']),
+          mayCopies
+            ? h('div', { class: 'dv-pt-stepper' },
+              h('button', {
+                type: 'button', class: 'dv-pt-step', 'aria-label': 'Decrease test copies at once',
+                disabled: copiesBusy || max === null || max <= 1,
+                onclick: () => { if (max !== null && max > 1) void savePlaytestSetting(c.id, 'testCopies.maxPerMachine', max - 1); },
+              }, '−'),
+              copiesInput,
+              h('button', {
+                type: 'button', class: 'dv-pt-step', 'aria-label': 'Increase test copies at once',
+                disabled: copiesBusy || max === null,
+                onclick: () => { if (max !== null) void savePlaytestSetting(c.id, 'testCopies.maxPerMachine', max + 1); },
+              }, '+'))
+            : copiesInput) : null,
+        show.places ? h('div', { class: 'dv-pt-sec dv-pt-places', 'data-rule': placesRule },
+          h('div', { class: 'dv-pt-places-h' },
+            h('span', { class: 'dv-pt-label' }, icon('ban'), PLAYTEST_RULES[placesRule]),
+            mayMode && !mayPlaces ? h('span', { class: 'dv-pt-ro' }, icon('lock'), 'Hub only') : null),
+          places.length
+            ? h('div', { class: 'dv-pt-chips' },
+              places.map((id) => h('span', { class: `dv-pt-chip${mayPlaces ? '' : ' ro'}` },
+                h('span', { class: 'mono' }, id),
+                mayPlaces ? h('button', {
+                  type: 'button', class: 'dv-pt-x', 'aria-label': `Remove ${id}`, disabled: !placesEditable,
+                  onclick: () => void savePlaytestSetting(c.id, placesRule, places.filter((x) => x !== id)),
+                }, icon('close')) : null)))
+            : h('div', { class: 'dv-pt-none' }, 'None. Agents may open any place here.'),
+          addInput ? h('div', { class: 'dv-pt-add-row' },
+            addInput,
+            h('button', { type: 'button', class: 'btn small dv-pt-add-btn', disabled: !placesEditable, onclick: addPlace }, 'Add')) : null) : null,
+        error ? h('div', { class: 'dv-pt-err', role: 'alert' }, problemIcon('actionFailed'), error) : null));
   }
 
   function drawOverlayPanel(model) {

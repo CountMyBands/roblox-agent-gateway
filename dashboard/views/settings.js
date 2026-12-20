@@ -167,7 +167,7 @@ const LINE = {
   'app.launchAtLogin': 'Agents reach it only while the app is running.',
   'devices.canApprove': 'Off: its window can only watch.',
   'studio.launch.placesAgentsCantOpen': "Agents' open_place refuses these here. Your clicks and test copies still open.",
-  'machines.mode': "Developer: agents open Studios here. Playtest: test copies only. Both: either. Off: neither.",
+  'machines.mode': (m, rule) => MODE_LINE[rule?.machines?.[m?.id]?.value] ?? 'What agents may open on this machine.',
   'testCopies.maxPerMachine': "Every agent's and run_playtest's copy here. A 2-player test counts as 3.",
   'testCopies.saveSyncHolder': 'Before a copy, save the Studio syncing the game, on any machine.',
   'testCopies.hubSaveTimeoutSeconds': 'How long one save before a copy may take. Past it, the copy goes on.',
@@ -355,6 +355,13 @@ export const RECENT_CHANGES = 12;
 
 /** Choice labels as shown. */
 const CHOICE_LABEL = { off: 'Off', developer: 'Developer', playtest: 'Playtest', both: 'Both', auto: 'Auto', windows: 'Windows', mac: 'Mac', laptop: 'Laptop', desktop: 'Desktop', yes: 'Yes', dashboard: 'When I pick', no: 'No', none: 'None', claude: 'Claude Code', codex: 'Codex', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'X-high', max: 'Max' };
+/** One-line meaning of each Mode (matches Devices' panel). */
+const MODE_LINE = {
+  off: 'Agents open nothing here.',
+  developer: 'Agents open Studios here. No playtests.',
+  playtest: 'Test copies and playtests only.',
+  both: 'Agents open Studios and test copies here.',
+};
 
 /** Tool groups by purpose, in order; the first that matches a name wins. Unmatched tools go to "Other". */
 export const TOOL_GROUPS = [
@@ -847,8 +854,8 @@ export async function mount(ctx) {
     return typeof l === 'function' ? l(m, rule) : l;
   };
 
-  /** A rule row. scope 'global' or 'machine' (with machine m). @param {*} rule @param {'global'|'machine'} scope @param {*} [m] */
-  function ruleRow(rule, scope, m) {
+  /** A rule row. scope 'global' or 'machine' (with machine m). @param {*} rule @param {'global'|'machine'} scope @param {*} [m] @param {{modeNote?: string|null}} [extra] */
+  function ruleRow(rule, scope, m, extra = {}) {
     const target = scope === 'machine' ? m.id : undefined;
     const eff = scope === 'machine' ? rule.machines?.[m.id] : rule.global;
     if (!eff) return null;
@@ -860,12 +867,13 @@ export async function mount(ctx) {
     const set = (value) => write(rule.id, { scope, target, value });
     const reset = () => write(rule.id, { scope, target, reset: true });
     const editable = mayEdit(rule.id, scope, m);
+    const modeNote = extra.modeNote ?? null;
 
     if (rule.id === 'rojo.links.allowed') return linkRows(rule, eff, set, canReset ? reset : null);
     if (rule.id === 'devices.routes') return routeRows(rule, eff, set, canReset ? reset : null, fk, m);
     if (rule.id === 'screening.promptFile') return promptFileRows(rule, eff, set, canReset ? reset : null, fk, editable);
     if (ORDERS[rule.id]) return orderRows(rule, eff, set, fk);
-    if (rule.type.kind === 'list') return listRows(rule, eff, set, canReset ? reset : null, fk, m);
+    if (rule.type.kind === 'list') return listRows(rule, eff, set, canReset ? reset : null, fk, m, modeNote);
 
     let line = lineOf(rule.id, m, rule);
     if (scope === 'global') { const ov = overrideLine(rule, nameOf); if (ov) line = line ? h('span', null, line, ' ', ov) : ov; }
@@ -887,9 +895,9 @@ export async function mount(ctx) {
       if (el) { el.replaceChildren(...idNodes(l.parts).map((x) => (typeof x === 'string' ? document.createTextNode(x) : x))); el.classList.toggle('set-id-bad', l.bad); }
     } : undefined;
     const idPlaceholder = rule.id === 'machines.id' && m ? idFromName(saved().savedLabel || m.configLabel) || m.id : undefined;
-    return h('div', { class: `set-row${st.highlight === rule.id ? ' set-hl' : ''}`, 'data-rule': rule.id },
+    return h('div', { class: `set-row${st.highlight === rule.id ? ' set-hl' : ''}${modeNote ? ' set-row-dim' : ''}`, 'data-rule': rule.id },
       h('div', { class: 'set-txt' },
-        h('div', { class: 'set-name' }, titleBits(rule, { perMachine: scope === 'global' && rule.scopes.includes('machine') })),
+        h('div', { class: 'set-name' }, titleBits(rule, { perMachine: scope === 'global' && rule.scopes.includes('machine') }), modeNote ? h('span', { class: 'set-mode-note' }, modeNote) : null),
         line ? h('div', { class: 'set-desc' }, line) : null,
         errLine(fk)),
       h('div', { class: 'set-ctl' },
@@ -1097,17 +1105,21 @@ export async function mount(ctx) {
   }
 
   /** A list rule (folders): a head row with Add…, then one row per item with a remove button. */
-  function listRows(rule, eff, set, reset, fk, m = null) {
+  function listRows(rule, eff, set, reset, fk, m = null, modeNote = null) {
     const items = eff.value ?? [];
     const isFolders = rule.type.item === 'folder';
     const addKey = `${fk}:add`;
+    const dim = modeNote ? ' set-row-dim' : '';
     return [
-      h('div', { class: 'set-row', 'data-rule': rule.id },
-        h('div', { class: 'set-txt' }, h('div', { class: 'set-name' }, titleBits(rule)), h('div', { class: 'set-desc' }, lineOf(rule.id, m, rule)), errLine(fk)),
+      h('div', { class: `set-row${st.highlight === rule.id ? ' set-hl' : ''}${dim}`, 'data-rule': rule.id },
+        h('div', { class: 'set-txt' },
+          h('div', { class: 'set-name' }, titleBits(rule), modeNote ? h('span', { class: 'set-mode-note' }, modeNote) : null),
+          h('div', { class: 'set-desc' }, lineOf(rule.id, m, rule)),
+          errLine(fk)),
         h('div', { class: 'set-ctl' }, reset ? resetBtn(reset, `${fk}:reset`) : null,
           h('button', { type: 'button', class: 'btn', disabled: ro, 'data-fk': addKey, onclick: () => { st.adding = rule.id; st.focusAdd = true; draw(); } }, isFolders ? 'Add folder…' : 'Add…'))),
-      !items.length && st.adding !== rule.id ? h('div', { class: 'set-item set-none' }, LIST_EMPTY[rule.id] ?? 'None.') : null,
-      items.map((item, i) => h('div', { class: 'set-item' },
+      !items.length && st.adding !== rule.id ? h('div', { class: `set-item set-none${dim}` }, LIST_EMPTY[rule.id] ?? 'None.') : null,
+      items.map((item, i) => h('div', { class: `set-item${dim}` },
         isFolders ? icon('folder') : null, h('span', { class: 'mono' }, item),
         h('button', { type: 'button', class: 'set-x', 'aria-label': `Remove ${item}`, disabled: ro, 'data-fk': `${fk}:rm:${i}`, onclick: () => set(items.filter((_, j) => j !== i)) }, sicon('x')))),
       st.adding === rule.id ? h('div', { class: 'set-item' },
@@ -1316,9 +1328,17 @@ export async function mount(ctx) {
           h('b', null, 'Studio signed out'),
           h('span', { class: 'muted' }, 'Sign in to Roblox Studio there.'))));
     }
+    const machineMode = R.get('machines.mode')?.machines?.[m.id]?.value ?? null;
+    const modeNoteFor = (/** @type {string} */ id) => {
+      if (!machineMode) return null;
+      const modeName = CHOICE_LABEL[machineMode] ?? machineMode;
+      if (id === 'testCopies.maxPerMachine' && (machineMode === 'off' || machineMode === 'developer')) return `Unused in ${modeName}`;
+      if (id === 'studio.launch.placesAgentsCantOpen' && (machineMode === 'off' || machineMode === 'playtest')) return `Unused in ${modeName}`;
+      return null;
+    };
     for (const s of MACHINE_SECTIONS) {
       if (s.rows[0] === '@tools') { out.push(toolsSection('machine', m)); continue; }
-      const rows = s.rows.filter((id) => !(m.hub && NOT_ON_HUB.has(id)) && !wrongOs(m, id) && !(id === 'devices.routes' && m.reach !== 'device')).map((id) => (id === '@reach' ? reachRow(m) : R.get(id) ? ruleRow(R.get(id), 'machine', m) : null));
+      const rows = s.rows.filter((id) => !(m.hub && NOT_ON_HUB.has(id)) && !wrongOs(m, id) && !(id === 'devices.routes' && m.reach !== 'device')).map((id) => (id === '@reach' ? reachRow(m) : R.get(id) ? ruleRow(R.get(id), 'machine', m, { modeNote: modeNoteFor(id) }) : null));
       out.push(section(s.title, s.note, rows, s.title === 'Connection' ? { right: h('div', { class: 'set-sec-r' }, state) } : {}));
     }
     if (placed.otherMachine.length) out.push(section('Other', null, placed.otherMachine.map((id) => ruleRow(R.get(id), 'machine', m))));
@@ -1568,7 +1588,7 @@ export async function mount(ctx) {
     if (ro) {
       // A device's own machine page: its Playtests rows change here (DEVICES_OWN_MACHINE_SETTINGS), the rest only looks.
       const own = !st.query.trim() && routeMachine()?.id && (cache.settings?.you?.mayChange ?? []).some((id) => ownMayChange(cache.settings?.you, id, routeMachine()?.id));
-      return h('span', { class: 'set-note' }, icon('lock'), own ? 'Only Playtests can change on this device' : 'View only on this device');
+      return h('span', { class: 'set-note' }, icon('lock'), own ? 'Only Mode and Test copies can change on this device' : 'View only on this device');
     }
     if (st.query.trim() || st.route.machine || !cache.settings || st.route.page === 'changes') return null;
     const R = rules();
