@@ -9,7 +9,7 @@
 // the System pages (#/settings/changes) lists each change with Undo. A rule not placed below
 // still shows, under "Other", so a new rule is never hidden.
 import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName, problemIcon, agoText, routeName, routeEntry, MODES } from '../ui.js';
-import { get, getShared, post, del, isHub, ownMayChange } from '../api.js';
+import { get, getShared, post, del, isHub, deviceMayChange } from '../api.js';
 
 // ------------------------------------------------------------------ layout
 
@@ -134,7 +134,7 @@ export const MACHINE_SECTIONS = [
   { title: 'Connection', rows: ['machines.label', 'machines.id', 'machines.formFactor', '@reach', 'machines.enabled', 'app.launchAtLogin'] },
   { title: 'Routes', note: 'Tried in this order', rows: ['devices.routes'] },
   { title: 'Mode', rows: ['machines.mode', 'testCopies.maxPerMachine', 'studio.launch.placesAgentsCantOpen'] },
-  { title: 'Permissions', rows: ['devices.canApprove', 'devices.canChangeMode'] },
+  { title: 'Permissions', rows: ['devices.canApprove', 'devices.canChangeOtherModes'] },
   { title: 'Playtests', rows: ['testCopies.idleCloseMinutes', 'capture.focusGuard'] },
   { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync', 'rojo.picker.folders'] },
   { title: 'Tools', rows: ['@tools'] },
@@ -154,7 +154,7 @@ export const NOT_SHOWN_YET = new Map([
 ]);
 
 /** Rows the hub's own page leaves out: the hub is always on, always approves and changes any Mode, and is updated by hand (UPDATES_HUB_SELF_UPDATE). */
-const NOT_ON_HUB = new Set(['machines.enabled', 'devices.canApprove', 'devices.canChangeMode', 'devices.updates.autoInstall', 'devices.routes']);
+const NOT_ON_HUB = new Set(['machines.enabled', 'devices.canApprove', 'devices.canChangeOtherModes', 'devices.updates.autoInstall', 'devices.routes']);
 
 /** Rows only a machine of this OS shows (its OS as the hub knows it; unknown shows them). */
 const ONLY_ON_OS = new Map([['capture.focusGuard', 'mac']]);
@@ -166,7 +166,7 @@ const LINE = {
   'machines.hub': 'Where the gateway runs, and where edits and Rojo happen.',
   'app.launchAtLogin': 'Agents reach it only while the app is running.',
   'devices.canApprove': 'Off: its window can only watch.',
-  'devices.canChangeMode': 'Off: only the hub changes its Mode.',
+  'devices.canChangeOtherModes': 'Off: it changes only its own.',
   'studio.launch.placesAgentsCantOpen': "Agents' open_place refuses these here. Your clicks and test copies still open.",
   'machines.mode': "Developer: agents open Studios here. Playtest: test copies only. Both: either. Off: neither.", // a machine's page shows its chosen Mode's line instead (modeLine)
   'testCopies.maxPerMachine': "Every agent's and run_playtest's copy here. A 2-player test counts as 3.",
@@ -769,10 +769,10 @@ export async function mount(ctx) {
   const ro = !hub;
   /**
    * Whether this dashboard may change a rule's value there: the hub every one; a device only its own machine's
-   * settings the hub names (GET /settings you.mayChange, DEVICES_OWN_MACHINE_SETTINGS).
+   * settings the hub names (GET /settings you.mayChange, DEVICES_OWN_MACHINE_SETTINGS), and other devices' that it permits (you.mayChangeOthers).
    * @param {string} id @param {string} scope @param {*} [m]
    */
-  const mayEdit = (id, scope, m) => !ro || (scope === 'machine' && ownMayChange(cache.settings?.you, id, m?.id));
+  const mayEdit = (id, scope, m) => !ro || (scope === 'machine' && deviceMayChange(cache.settings?.you, id, m?.id));
   /** @param {boolean} on @param {(v: boolean) => void} set @param {string} label @param {string} fk @param {boolean} [off] */
   const sw = (on, set, label, fk, off = ro) => h('button', { type: 'button', class: `switch${on ? ' on' : ''}`, role: 'switch', 'aria-checked': on ? 'true' : 'false', 'aria-label': label, 'data-fk': fk, disabled: off, onclick: () => set(!on) });
 
@@ -1588,11 +1588,12 @@ export async function mount(ctx) {
 
   function headNote() {
     if (ro) {
-      // A device's own machine page: its Mode and Test copies at once change here (DEVICES_OWN_MACHINE_SETTINGS), the rest only looks.
-      // Mode only while the hub permits it (devices.canChangeMode).
-      const mine = (/** @type {string} */ id) => !st.query.trim() && ownMayChange(cache.settings?.you, id, routeMachine()?.id);
-      const own = [mine('machines.mode') ? 'Mode' : null, mine('testCopies.maxPerMachine') ? 'Test copies' : null].filter(Boolean).join(' and ');
-      return h('span', { class: 'set-note' }, icon('lock'), own ? `Only ${own} can change on this device` : 'View only on this device');
+      // A device's own machine page: its Mode, Test copies at once and Notifications change here (DEVICES_OWN_MACHINE_SETTINGS), the rest only looks.
+      // On another device's page: its Mode, while the hub permits it (devices.canChangeOtherModes).
+      const mine = (/** @type {string} */ id) => !st.query.trim() && deviceMayChange(cache.settings?.you, id, routeMachine()?.id);
+      const own = [mine('machines.mode') ? 'Mode' : null, mine('testCopies.maxPerMachine') ? 'Test copies' : null, mine('app.notify.approval') ? 'Notifications' : null]
+        .filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1');
+      return h('span', { class: 'set-note' }, icon('lock'), own ? `Only ${own} can change ${routeMachine()?.id === cache.settings?.you?.device ? 'on' : 'from'} this device` : 'View only on this device');
     }
     if (st.query.trim() || st.route.machine || !cache.settings || st.route.page === 'changes') return null;
     const R = rules();

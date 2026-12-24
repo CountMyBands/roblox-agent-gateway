@@ -9,7 +9,7 @@
 // basics (uptime, place, state).
 // Data: GET /api/devices-map every 3 s (paused while the page is hidden).
 import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, routeName, routeFailLine, ROUTE_WORDS, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK, panelRoute, agoWords, modeMarks, MODES } from '../ui.js';
-import { get, getShared, peekShared, post, isHub, ownMayChange } from '../api.js';
+import { get, getShared, peekShared, post, isHub, deviceMayChange } from '../api.js';
 import { projectPanel } from './projectPanel.js';
 import { RAW_TARGET_ID, PLACE_ID_SUFFIX, AGENT_COPY_NAME, NO_GAME_NAME, gameNameFrom, copyGame, copyTitle, readableStudioName, isReferenceCopy, referenceName, studioName } from '../names.js';
 export { copyGame, copyTitle, readableStudioName, isReferenceCopy, referenceName, studioName };
@@ -1615,7 +1615,7 @@ export async function mount(ctx) {
     const panelExtra = sel?.kind === 'machine'
       ? [
         selMachine?.studioAccount, selMachine?.assetWarning, selMachine?.reach, selMachine?.signIn,
-        selMachine?.mode, selMachine?.testCopiesMax, selMachine?.placesAgentsCantOpen, data?.you?.mayChange,
+        selMachine?.mode, selMachine?.testCopiesMax, selMachine?.placesAgentsCantOpen, data?.you?.mayChange, data?.you?.mayChangeOthers,
         [...fixSaid.entries()].filter(([k]) => k.startsWith(`${sel.id}:`)),
         [...playtestSaid.entries()].filter(([k]) => k.startsWith(`${sel.id}|`)),
       ]
@@ -1900,13 +1900,13 @@ export async function mount(ctx) {
    * its Add button (Enter and Add are the same submit). Grey and quiet; a refusal is one line under the rows. A click
    * shows as chosen at once and falls back if the save is refused, so nothing dims while it saves.
    * The hub's own dashboard changes them on every machine; a paired device changes its own Mode and Test copies at
-   * once only (ownMayChange, DEVICES_OWN_MACHINE_SETTINGS; its Mode while the hub has devices.canChangeMode on for it), as in Settings. What the viewer may not change shows as
+   * once only (deviceMayChange, DEVICES_OWN_MACHINE_SETTINGS), and other devices' Mode while the hub has devices.canChangeOtherModes on for it, as in Settings. What the viewer may not change shows as
    * plain values, never dimmed controls: "View only" on the heading and the chosen Mode in a quiet fill, the number as
    * text, the places without their remove buttons or the add box (on a device's own panel, "Edited on hub" there).
    * @param {*} c a model column @param {*} m its map machine @param {boolean} hub
    */
   function playtestSection(c, m, hub) {
-    const may = (/** @type {string} */ rule) => hub || ownMayChange(data?.you, rule, c.id);
+    const may = (/** @type {string} */ rule) => hub || deviceMayChange(data?.you, rule, c.id);
     const said = (/** @type {string} */ rule) => playtestSaid.get(`${c.id}|${rule}`) ?? null;
     const busy = (/** @type {string} */ rule) => Boolean(said(rule)?.busy);
     const placesRule = 'studio.launch.placesAgentsCantOpen';

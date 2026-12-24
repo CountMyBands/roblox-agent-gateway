@@ -849,7 +849,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       // devices.updates.autoInstall for this machine, read fresh at each check (the last known value while the hub is away).
       autoInstall: async () => {
         const read = await readOwnSwitches();
-        if (read['devices.updates.autoInstall'] !== null) ownSwitches['devices.updates.autoInstall'] = read['devices.updates.autoInstall'];
+        for (const id of /** @type {const} */ (['devices.updates.autoInstall', 'app.notify.updating'])) if (read[id] !== null) ownSwitches[id] = read[id];
         return ownSwitch('devices.updates.autoInstall', true);
       },
       // With it off, the tray says an update is ready and installs it when picked.
@@ -1344,6 +1344,8 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
     approvalsWaiting = Number(status.approvals) || 0;
     const was = signedOut;
     signedOut = Array.isArray(status.signIn) ? status.signIn : [];
+    // A device reads its notification switches again right before one could show, so a change on either dashboard counts at once.
+    if (mode === 'device' && (approvalsWaiting > previous || signedOut.some((m) => !was.some((w) => w.machine === m.machine)))) await syncLaunchAtLogin();
     if (notifyOn('app.notify.signIn')) {
       for (const m of signedOut) {
         if (was.some((w) => w.machine === m.machine)) continue;

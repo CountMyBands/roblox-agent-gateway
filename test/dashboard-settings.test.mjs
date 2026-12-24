@@ -398,16 +398,66 @@ test("Places agents can't open: a pasted roblox.com/games link keeps its place i
 
 test("a device changes its own machine's Mode (was Playtests here) and Test copies at once, nothing else (the user 2026-12-18: \"devices should be able to turn off their playtests / change their own max playtests\")", () => {
   const you = { hub: false, device: 'office_pc', mayChange: ['machines.mode', 'testCopies.maxPerMachine'] };
-  assert.equal(API.ownMayChange(you, 'machines.mode', 'office_pc'), true);
-  assert.equal(API.ownMayChange(you, 'testCopies.maxPerMachine', 'office_pc'), true);
-  assert.equal(API.ownMayChange(you, 'machines.mode', 'studio_mac'), false, "another machine's");
-  assert.equal(API.ownMayChange(you, 'testCopies.idleCloseMinutes', 'office_pc'), false, 'another setting');
-  assert.equal(API.ownMayChange({ ...you, mayChange: null }, 'machines.mode', 'office_pc'), false, 'a hub that names none');
-  assert.equal(API.ownMayChange(undefined, 'machines.mode', 'office_pc'), false, 'before the settings load');
-  assert.equal(API.ownMayChange({ hub: true, device: null, mayChange: null }, 'machines.mode', 'office_pc'), false, 'the hub goes by isHub');
+  assert.equal(API.deviceMayChange(you, 'machines.mode', 'office_pc'), true);
+  assert.equal(API.deviceMayChange(you, 'testCopies.maxPerMachine', 'office_pc'), true);
+  assert.equal(API.deviceMayChange(you, 'machines.mode', 'studio_mac'), false, "another machine's");
+  assert.equal(API.deviceMayChange(you, 'testCopies.idleCloseMinutes', 'office_pc'), false, 'another setting');
+  assert.equal(API.deviceMayChange({ ...you, mayChange: null }, 'machines.mode', 'office_pc'), false, 'a hub that names none');
+  assert.equal(API.deviceMayChange(undefined, 'machines.mode', 'office_pc'), false, 'before the settings load');
+  assert.equal(API.deviceMayChange({ hub: true, device: null, mayChange: null }, 'machines.mode', 'office_pc'), false, 'the hub goes by isHub');
+  const trusted = { ...you, mayChangeOthers: { studio_mac: ['machines.mode'] } };
+  assert.equal(API.deviceMayChange(trusted, 'machines.mode', 'studio_mac'), true, "another device's Mode, once the hub permits it");
+  assert.equal(API.deviceMayChange(trusted, 'testCopies.maxPerMachine', 'studio_mac'), false, 'only its Mode');
+  assert.equal(API.deviceMayChange(trusted, 'machines.mode', 'hub_pc'), false, "never the hub's");
   const src = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf-8');
   assert.match(src, /disabled: !may\('machines\.mode'\)/, "the Devices panel's Mode follows it");
   assert.match(src, /may\('testCopies\.maxPerMachine'\) \? h\('input'/, "the Devices panel's number follows it: a box where it may change, plain text where not");
+});
+
+test("Can change other devices' Mode (devices.canChangeOtherModes): off by default, only the hub gives it, only for other devices' Mode; every device always changes its own (the user 2026-12-24)", async () => {
+  const g = await startGateway([mockMachine('win'), mockMachine('agent'), mockMachine('igloo')]);
+  try {
+    const token = (await g.api('POST', '/devices/agent/tokens')).body.token;
+    const as = { as: token };
+    const set = (/** @type {string} */ rule, /** @type {string} */ target, /** @type {*} */ value) => g.api('POST', '/settings', { rule, scope: 'machine', target, value }, as);
+    const you = async () => (await g.api('GET', '/settings', undefined, as)).body.you;
+    const PERMISSION = 'devices.canChangeOtherModes';
+    const mode = (/** @type {string} */ machine) => g.gw.rules.get('machines.mode', { machine });
+
+    assert.deepEqual((await you()).mayChangeOthers, {}, 'off by default');
+    assert.equal((await set('machines.mode', 'agent', 'both')).status, 200, 'its own needs no permission');
+    const refused = await set('machines.mode', 'igloo', 'playtest');
+    assert.deepEqual([refused.status, refused.body.reason], [403, PERMISSION]);
+    assert.equal(mode('igloo'), 'developer');
+    for (const rule of [PERMISSION, 'devices.canApprove']) {
+      for (const target of ['agent', 'igloo']) {
+        assert.equal((await set(rule, target, true)).status, 403, `no device turns on ${rule}`);
+        assert.equal((await g.api('POST', '/settings/revert', { rule, scope: 'machine', target }, as)).status, 403);
+      }
+      assert.equal(g.gw.rules.def(rule).safetyRail, true, `${rule}: agents are refused it too`);
+    }
+
+    assert.equal((await g.api('POST', '/settings', { rule: PERMISSION, scope: 'machine', target: 'agent', value: true })).status, 200, 'the hub gives it');
+    assert.deepEqual((await you()).mayChangeOthers, { igloo: ['machines.mode'] }, 'the other devices, never the hub');
+    assert.deepEqual((await g.api('GET', '/devices-map', undefined, as)).body.you, await you());
+    const done = await set('machines.mode', 'igloo', 'playtest');
+    assert.equal(done.status, 200, done.text);
+    assert.equal(mode('igloo'), 'playtest');
+    assert.equal((await g.api('POST', '/settings/revert', { id: done.body.change.id }, as)).status, 200, 'and undoes it');
+    assert.equal(mode('igloo'), 'developer');
+    assert.equal((await set('machines.mode', 'win', 'off')).status, 403, "never the hub's Mode");
+    assert.equal((await set('machines.mode', 'nowhere', 'off')).status, 403, 'nor a machine that is not there');
+    assert.equal((await set('testCopies.maxPerMachine', 'igloo', 1)).status, 403, "only the Mode of another device");
+    for (const target of ['agent', 'igloo']) assert.equal((await set(PERMISSION, target, true)).status, 403, 'having it does not let a device give it');
+
+    // Taken back: refused again, undoing an earlier change included.
+    assert.equal((await g.api('POST', '/settings', { rule: PERMISSION, scope: 'machine', target: 'agent', value: false })).status, 200);
+    assert.equal((await g.api('POST', '/settings/revert', { id: done.body.change.id }, as)).body.reason, PERMISSION);
+    // Unpairing takes it back too (DEVICES_UNPAIR_RESETS_PERMISSIONS).
+    await g.api('POST', '/settings', { rule: PERMISSION, scope: 'machine', target: 'agent', value: true });
+    await g.api('DELETE', '/devices/agent/tokens');
+    assert.equal(g.gw.rules.get(PERMISSION, { machine: 'agent' }), false);
+  } finally { await g.close(); }
 });
 
 test('Screening prompt (screening.promptFile): default on by default; requires a selected, readable non-empty prompt file on save and undo; pick-file is hub-only', async () => {

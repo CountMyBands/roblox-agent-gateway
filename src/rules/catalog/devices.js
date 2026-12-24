@@ -1,7 +1,7 @@
 // @ts-check
 // Paired devices: the device port, whether devices may reach the hub over the
-// LAN or the tailnet, which machines may approve uploads or change their own
-// Mode, and whether a device's app installs updates by itself. Pairing, system info and how updates
+// LAN or the tailnet, which machines may approve uploads or change other
+// devices' Mode, and whether a device's app installs updates by itself. Pairing, system info and how updates
 // are checked are fixed in src/constants/devices.js.
 import { defineRule, t } from '../define.js';
 
@@ -50,14 +50,14 @@ export default [
     learnedFrom: { date: '2026-12-04', ref: "The user: 'If the device has permission to approve uploads it can approve all uploads.'" },
     appliesTo: [...views, 'Uploads'], v2: 'lib/devices.js:112,125 (canApprove, uncommitted); lib/request-guard.js:98',
   }),
-  // Read by src/core/api.js for the settings DEVICES_OWN_SETTING_PERMISSIONS names (POST /settings, /settings/revert, `you`).
+  // Read by src/core/api.js for the settings DEVICES_OTHER_MACHINE_SETTINGS names (POST /settings, /settings/revert, `you`).
   defineRule({
-    id: 'devices.canChangeMode', title: 'Can change its Mode', group,
-    type: t.switch(), default: true, scopes: ['machine'], safetyRail: true, level: 'essential',
-    why: "On: this machine's own dashboard can change its Mode (Off, Developer, Playtest or Both). Off: only the hub changes it. Only the hub can change this.",
-    learnedFrom: { date: '2026-12-24', ref: 'the user: "all devices should be allowed to change their own device mode, and then also make it a permission switch for the gateway to give out. gateway should be the only one to allow turning permissions"' },
+    id: 'devices.canChangeOtherModes', title: "Can change other devices' Mode", group,
+    type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
+    why: "On: this machine's dashboard can change the Mode of every other paired device, never the hub's. Off: only its own Mode, which every device can always change. Only the hub can change this.",
+    learnedFrom: { date: '2026-12-24', ref: 'the user: "all devices should be allowed to change their own device mode, and then also make it a permission switch for the gateway to give out", then "the permission should be can change other devices mode"' },
     applies: 'immediately',
-    agentText: "'{device}' may not change its Mode: turn on \"Can change its Mode\" for it on the hub.",
+    agentText: "'{device}' may not change another device's Mode: turn on \"Can change other devices' Mode\" for it on the hub.",
     appliesTo: [...views, 'Settings'], v2: 'none: new in v3',
   }),
   // Read by the desktop app (app/shell.js, its own switches) for its own machine, at each update check.

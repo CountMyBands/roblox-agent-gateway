@@ -114,7 +114,7 @@ Tailscale serve and the LAN, where the address proves nothing. The port listens 
 `Authorization` header (a cookie rides along on any site's form post), and some things
 stay with the hub PC: revealing or changing Roblox accounts (Open Cloud keys and the
 cookie), screening settings, adding or editing backends, pairing, unpairing, routes,
-each device's **Can approve uploads** and **Can change its Mode** switches, the LAN switch, adding Rojo projects and
+each device's **Can approve uploads** and **Can change other devices' Mode** switches, the LAN switch, adding Rojo projects and
 quitting (`lib/request-guard.js`).
 
 **Can approve uploads** (Settings > Devices > the device > Status) decides whether a
@@ -123,16 +123,19 @@ or decline every upload (not only those of its own agents) and restart machines.
 dashboard only looks; the device's agents still reach MCP and the relay.
 
 **Its own Mode and playtests** (`DEVICES_OWN_MACHINE_SETTINGS`, the user 2026-12-18). Whether or not it
-can approve uploads, a device's dashboard may change two settings for its own machine:
+can approve uploads, a device's dashboard may change these settings for its own machine:
 its **Mode** (`machines.mode`: Off, Developer, Playtest or Both; it replaced **Playtests here**
-2026-12-19) and **Test copies at once** (`testCopies.maxPerMachine`). It sees its
+2026-12-19), **Test copies at once** (`testCopies.maxPerMachine`) and, on its Settings page, its
+**Notifications** (`app.notify.*`: upload needs approval, Studio signed out, app is updating). It sees its
 **Places agents can't open** but only the hub changes them. It changes them on the machine's Devices panel or its own
-Settings page, and can reset or undo them there. The same settings for any other machine,
+Settings page, and can reset or undo them there. The same settings for any other machine (its Mode aside, below),
 and every other setting, stay with the hub (`DEVICES_HUB_ONLY_ACTIONS`). A device never
 unlocks a locked value. Each change is an Activity line that names the app it came from.
 
-**Can change its Mode** (`devices.canChangeMode`, Settings > the machine > Permissions, the user 2026-12-24)
-is on for every device. Off, only the hub changes that device's Mode; its Test copies at once stays its own.
+**Can change other devices' Mode** (`devices.canChangeOtherModes`, Settings > the machine > Permissions, the user
+2026-12-24) is off for every device until the hub turns it on. On, that device's dashboard may also change the Mode of
+every other paired device, never the hub's (`DEVICES_OTHER_MACHINE_SETTINGS`). Its own Mode needs no permission.
+**Unpair** turns it back off, as it does Can approve uploads.
 
 Only the hub's own window can flip a permission: no device, and no agent, can turn one on or off.
 New devices start with **Can approve uploads** off and so does a device paired again after **Unpair**; devices

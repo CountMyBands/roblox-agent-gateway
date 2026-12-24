@@ -364,34 +364,49 @@ export const DEVICES_HUB_ONLY_ACTIONS_TEXT = 'Only the hub PC itself can do this
  * The settings a paired device's own dashboard may change, for its own machine only.
  *
  * Why: Whoever is at a machine decides its Mode (machines.mode: Off, Developer, Playtest or Both) and how many test copies
- * it runs at once. They can stop its playtests, or lower its copies, without going to the hub. Every other setting, and these settings
+ * it runs at once. They can stop its playtests, or lower its copies, without going to the hub. They also pick which
+ * notifications its app shows them (app.notify.*). Every other setting, and these settings
  * for any other machine, stays with the hub (DEVICES_HUB_ONLY_ACTIONS). This does not need devices.canApprove, which
- * covers uploads and restarts. A setting in DEVICES_OWN_SETTING_PERMISSIONS also needs that permission on for the machine.
+ * covers uploads and restarts. Another device's Mode is DEVICES_OTHER_MACHINE_SETTINGS.
  * v2: none: new in v3
  * Learned from: the user, 2026-12-18: "devices should be able to turn off their playtests / change their own max playtests";
- * 2026-12-19 the Mode replaced Playtests here
+ * 2026-12-19 the Mode replaced Playtests here; 2026-12-24: "also add notification setting for all devices please"
  * Applies to: Settings, Devices, POST /api/settings, POST /api/settings/revert
  */
 export const DEVICES_OWN_MACHINE_SETTINGS = Object.freeze([
   'machines.mode',
   'testCopies.maxPerMachine',
+  'app.notify.approval',
+  'app.notify.signIn',
+  'app.notify.updating',
 ]);
 
 /**
- * The permission each of DEVICES_OWN_MACHINE_SETTINGS needs: the setting, then the per-machine switch the hub gives or
- * takes away. A setting not named here needs none. No permission is ever in DEVICES_OWN_MACHINE_SETTINGS itself, so only
- * the hub turns one on or off.
+ * The settings a paired device's dashboard may change for other devices, each with the per-machine permission it needs:
+ * the setting, then the switch the hub gives or takes away. Never the hub's own value, and never a permission itself, so
+ * only the hub turns one on or off.
  *
- * Why: every device may change its own Mode unless the hub says otherwise, and a device can't give itself the right back.
+ * Why: every device changes its own Mode (DEVICES_OWN_MACHINE_SETTINGS); changing another device's is for the ones the
+ * hub trusts with it.
  * v2: none: new in v3
- * Learned from: the user, 2026-12-24: "all devices should be allowed to change their own device mode, and then also make
- * it a permission switch for the gateway to give out. gateway should be the only one to allow turning permissions"
+ * Learned from: the user, 2026-12-24: "make it a permission switch for the gateway to give out. gateway should be the only
+ * one to allow turning permissions", then "the permission should be can change other devices mode"
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: Settings, Devices, POST /api/settings, POST /api/settings/revert
  */
-export const DEVICES_OWN_SETTING_PERMISSIONS = Object.freeze({
-  'machines.mode': 'devices.canChangeMode',
+export const DEVICES_OTHER_MACHINE_SETTINGS = Object.freeze({
+  'machines.mode': 'devices.canChangeOtherModes',
 });
+
+/**
+ * The permissions unpairing takes back: each returns to its default, off, so a device paired again starts without them.
+ *
+ * Why: Whoever pairs that machine next gets only what the hub gives it then.
+ * v2: lib/devices.js:615-626 (unpair: tokens = [], canApprove off)
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Devices, Settings
+ */
+export const DEVICES_UNPAIR_RESETS_PERMISSIONS = Object.freeze(['devices.canApprove', 'devices.canChangeOtherModes']);
 
 /**
  * Changes need the token header.

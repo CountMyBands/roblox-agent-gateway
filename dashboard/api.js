@@ -128,11 +128,16 @@ export async function reachable() {
 /** True in the hub's own window (admin token); false on a paired device. */
 export const isHub = () => session()?.kind === 'admin';
 /**
- * True when a paired device's dashboard may change this setting on this machine: only its own machine, and only the
- * settings the hub lists for it (`you` in GET /api/settings and /api/devices-map; DEVICES_OWN_MACHINE_SETTINGS).
- * @param {{hub?: boolean, device?: string|null, mayChange?: string[]|null}|null|undefined} you @param {string} rule @param {string|null|undefined} machine
+ * True when a paired device's dashboard may change this setting on this machine: on its own machine the settings the hub
+ * lists for it (DEVICES_OWN_MACHINE_SETTINGS), on another device only what the hub permits it
+ * (DEVICES_OTHER_MACHINE_SETTINGS). Both come as `you` in GET /api/settings and /api/devices-map.
+ * @param {{hub?: boolean, device?: string|null, mayChange?: string[]|null, mayChangeOthers?: Record<string, string[]>|null}|null|undefined} you @param {string} rule @param {string|null|undefined} machine
  */
-export const ownMayChange = (you, rule, machine) => Boolean(you && !you.hub && you.device && machine === you.device && Array.isArray(you.mayChange) && you.mayChange.includes(rule));
+export const deviceMayChange = (you, rule, machine) => {
+  if (!you || you.hub || !you.device || !machine) return false;
+  const may = machine === you.device ? you.mayChange : you.mayChangeOthers?.[machine];
+  return Array.isArray(may) && may.includes(rule);
+};
 /** True when the page has any token at all. */
 export const signedIn = () => Boolean(session());
 

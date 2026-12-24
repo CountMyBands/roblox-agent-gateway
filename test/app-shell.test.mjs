@@ -726,6 +726,38 @@ test('devices.updates.autoInstall on a device: read from the hub at each check; 
   await timers.runAll();
 });
 
+test('a device reads its notification switches again right before one would show, so turning one off counts at once (the user 2026-12-24)', async () => {
+  const e = fakeElectron();
+  const pairing = { hubUrl: 'http://hub.test:4760', machine: 'laptop', token: 'fake-device-token', routes: [] };
+  /** @type {Record<string, boolean>} */
+  const own = { 'app.notify.approval': true, 'app.notify.signIn': true };
+  const status = { machines: [], approvals: 0, signIn: /** @type {*[]} */ ([]) };
+  const timers = steppedTimers();
+  const deps = {
+    ...deviceDeps({ secrets: { get: async (/** @type {string} */ name) => (name === DEVICES_CLIENT_PAIRING_SECRET_NAME ? JSON.stringify(pairing) : null) }, started: [] }),
+    fetch: async (/** @type {string} */ url) => {
+      if (url.includes('/api/settings?machine=laptop')) return { ok: true, json: async () => ({ rules: Object.entries(own).map(([id, value]) => ({ id, machines: { laptop: { value } } })) }) };
+      if (url.includes('/api/tray')) return { ok: true, json: async () => ({ ...status }) };
+      return { ok: url.endsWith('/api/connect') };
+    },
+  };
+  const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'win32', assetsDir: '/a', version: '3.0.0-test', timers });
+  shell.prepare();
+  await shell.start();
+  await tick(); await tick();
+  await shell.refreshTray();
+  const said = (/** @type {RegExp} */ re) => e.notes.filter((n) => re.test(n.title)).length;
+  own['app.notify.approval'] = false; own['app.notify.signIn'] = false;
+  status.approvals = 1; status.signIn = [{ machine: 'igloo' }];
+  await shell.refreshTray();
+  assert.deepEqual([said(/Approval needed/), said(/Sign in needed/)], [0, 0], 'off since the last read: nothing shows');
+  own['app.notify.approval'] = true; own['app.notify.signIn'] = true;
+  status.approvals = 2; status.signIn = [{ machine: 'igloo' }, { machine: 'harbor' }];
+  await shell.refreshTray();
+  assert.deepEqual([said(/Approval needed/), said(/Sign in needed/)], [1, 1], 'on again: they show');
+  await timers.runAll();
+});
+
 /** Timers whose timeouts run only when the test says so. */
 function steppedTimers() {
   const pending = [];
