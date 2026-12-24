@@ -352,6 +352,35 @@ test('the dashboard on the device port: a device reads the views, cannot change 
     assert.equal((await onDevicePort(gw, 'POST', '/api/settings/revert', { token, body: { rule: 'machines.mode', scope: 'machine', target: 'win' } })).status, 403);
     assert.equal(gw.rules.get('machines.mode', { machine: 'win' }), 'developer', 'the hub keeps its value');
 
+    // Its Mode is a permission the hub gives (devices.canChangeMode, on by default); no device turns a permission on or off.
+    const kept = await onDevicePort(gw, 'POST', '/api/settings', { token, body: { rule: 'machines.mode', scope: 'machine', target: 'studio_imac', value: 'playtest' } });
+    assert.equal(kept.status, 200, kept.text);
+    assert.equal((await api('POST', '/settings', { rule: 'devices.canChangeMode', scope: 'machine', target: 'studio_imac', value: false })).status, 200);
+    for (const [route, body] of /** @type {[string, any][]} */ ([
+      ['/api/settings', { rule: 'machines.mode', scope: 'machine', target: 'studio_imac', value: 'both' }],
+      ['/api/settings/revert', { rule: 'machines.mode', scope: 'machine', target: 'studio_imac' }],
+      ['/api/settings/revert', { id: kept.body.change.id }],
+    ])) {
+      const r = await onDevicePort(gw, 'POST', route, { token, body });
+      assert.equal(r.status, 403, JSON.stringify(body));
+      assert.equal(r.body.reason, 'devices.canChangeMode');
+    }
+    assert.equal(gw.rules.get('machines.mode', { machine: 'studio_imac' }), 'playtest', 'kept');
+    for (const route of ['/api/settings', '/api/devices-map']) assert.deepEqual((await onDevicePort(gw, 'GET', route, { token })).body.you.mayChange, ['testCopies.maxPerMachine'], route);
+    const copies = await onDevicePort(gw, 'POST', '/api/settings', { token, body: { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'studio_imac', value: 2 } });
+    assert.equal(copies.status, 200, 'its Test copies at once needs no permission');
+    for (const rule of ['devices.canChangeMode', 'devices.canApprove']) {
+      for (const [route, body] of /** @type {[string, any][]} */ ([['/api/settings', { rule, scope: 'machine', target: 'studio_imac', value: true }], ['/api/settings/revert', { rule, scope: 'machine', target: 'studio_imac' }]])) {
+        const r = await onDevicePort(gw, 'POST', route, { token, body });
+        assert.equal(r.status, 403, `${route} ${rule}`);
+        assert.ok(r.body.error.startsWith(DEVICES_HUB_ONLY_ACTIONS_TEXT));
+      }
+      assert.equal(gw.rules.def(rule).safetyRail, true, `${rule}: agents are refused it too`);
+    }
+    assert.equal((await api('POST', '/settings', { rule: 'machines.mode', scope: 'machine', target: 'studio_imac', value: 'developer' })).status, 200, 'the hub still may');
+    assert.equal((await api('POST', '/settings', { rule: 'devices.canChangeMode', scope: 'machine', target: 'studio_imac', value: true })).status, 200);
+    assert.equal((await onDevicePort(gw, 'POST', '/api/settings', { token, body: { rule: 'machines.mode', scope: 'machine', target: 'studio_imac', value: 'both' } })).status, 200, 'given back');
+
     // Approving: view-only until the hub turns canApprove on for it.
     const before = await onDevicePort(gw, 'POST', '/api/uploads/requests/nope/decline', { token, body: {} });
     assert.equal(before.status, 403);

@@ -366,7 +366,7 @@ export const DEVICES_HUB_ONLY_ACTIONS_TEXT = 'Only the hub PC itself can do this
  * Why: Whoever is at a machine decides its Mode (machines.mode: Off, Developer, Playtest or Both) and how many test copies
  * it runs at once. They can stop its playtests, or lower its copies, without going to the hub. Every other setting, and these settings
  * for any other machine, stays with the hub (DEVICES_HUB_ONLY_ACTIONS). This does not need devices.canApprove, which
- * covers uploads and restarts.
+ * covers uploads and restarts. A setting in DEVICES_OWN_SETTING_PERMISSIONS also needs that permission on for the machine.
  * v2: none: new in v3
  * Learned from: the user, 2026-12-18: "devices should be able to turn off their playtests / change their own max playtests";
  * 2026-12-19 the Mode replaced Playtests here
@@ -376,6 +376,22 @@ export const DEVICES_OWN_MACHINE_SETTINGS = Object.freeze([
   'machines.mode',
   'testCopies.maxPerMachine',
 ]);
+
+/**
+ * The permission each of DEVICES_OWN_MACHINE_SETTINGS needs: the setting, then the per-machine switch the hub gives or
+ * takes away. A setting not named here needs none. No permission is ever in DEVICES_OWN_MACHINE_SETTINGS itself, so only
+ * the hub turns one on or off.
+ *
+ * Why: every device may change its own Mode unless the hub says otherwise, and a device can't give itself the right back.
+ * v2: none: new in v3
+ * Learned from: the user, 2026-12-24: "all devices should be allowed to change their own device mode, and then also make
+ * it a permission switch for the gateway to give out. gateway should be the only one to allow turning permissions"
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Settings, Devices, POST /api/settings, POST /api/settings/revert
+ */
+export const DEVICES_OWN_SETTING_PERMISSIONS = Object.freeze({
+  'machines.mode': 'devices.canChangeMode',
+});
 
 /**
  * Changes need the token header.

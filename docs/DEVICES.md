@@ -114,7 +114,7 @@ Tailscale serve and the LAN, where the address proves nothing. The port listens 
 `Authorization` header (a cookie rides along on any site's form post), and some things
 stay with the hub PC: revealing or changing Roblox accounts (Open Cloud keys and the
 cookie), screening settings, adding or editing backends, pairing, unpairing, routes,
-each device's **Can approve uploads** switch, the LAN switch, adding Rojo projects and
+each device's **Can approve uploads** and **Can change its Mode** switches, the LAN switch, adding Rojo projects and
 quitting (`lib/request-guard.js`).
 
 **Can approve uploads** (Settings > Devices > the device > Status) decides whether a
@@ -129,8 +129,13 @@ its **Mode** (`machines.mode`: Off, Developer, Playtest or Both; it replaced **P
 **Places agents can't open** but only the hub changes them. It changes them on the machine's Devices panel or its own
 Settings page, and can reset or undo them there. The same settings for any other machine,
 and every other setting, stay with the hub (`DEVICES_HUB_ONLY_ACTIONS`). A device never
-unlocks a locked value. Each change is an Activity line that names the app it came from. Only the hub's own window can flip it.
-New devices start with it off and so does a device paired again after **Unpair**; devices
+unlocks a locked value. Each change is an Activity line that names the app it came from.
+
+**Can change its Mode** (`devices.canChangeMode`, Settings > the machine > Permissions, the user 2026-12-24)
+is on for every device. Off, only the hub changes that device's Mode; its Test copies at once stays its own.
+
+Only the hub's own window can flip a permission: no device, and no agent, can turn one on or off.
+New devices start with **Can approve uploads** off and so does a device paired again after **Unpair**; devices
 paired before the switch existed kept it on. The hub PC's own client (the `local` route)
 keeps its token in `~/.rag/client.json`, which any program on the hub can read, so that
 token never opens the dashboard on the device port.

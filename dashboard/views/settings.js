@@ -134,7 +134,7 @@ export const MACHINE_SECTIONS = [
   { title: 'Connection', rows: ['machines.label', 'machines.id', 'machines.formFactor', '@reach', 'machines.enabled', 'app.launchAtLogin'] },
   { title: 'Routes', note: 'Tried in this order', rows: ['devices.routes'] },
   { title: 'Mode', rows: ['machines.mode', 'testCopies.maxPerMachine', 'studio.launch.placesAgentsCantOpen'] },
-  { title: 'Permissions', rows: ['devices.canApprove'] },
+  { title: 'Permissions', rows: ['devices.canApprove', 'devices.canChangeMode'] },
   { title: 'Playtests', rows: ['testCopies.idleCloseMinutes', 'capture.focusGuard'] },
   { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync', 'rojo.picker.folders'] },
   { title: 'Tools', rows: ['@tools'] },
@@ -153,8 +153,8 @@ export const NOT_SHOWN_YET = new Map([
   ['machines.os', 'Auto-detected from the machine; not shown as a user setting (the user, 2026-12-05).'],
 ]);
 
-/** Rows the hub's own page leaves out: the hub is always on and always approves, and is updated by hand (UPDATES_HUB_SELF_UPDATE). */
-const NOT_ON_HUB = new Set(['machines.enabled', 'devices.canApprove', 'devices.updates.autoInstall', 'devices.routes']);
+/** Rows the hub's own page leaves out: the hub is always on, always approves and changes any Mode, and is updated by hand (UPDATES_HUB_SELF_UPDATE). */
+const NOT_ON_HUB = new Set(['machines.enabled', 'devices.canApprove', 'devices.canChangeMode', 'devices.updates.autoInstall', 'devices.routes']);
 
 /** Rows only a machine of this OS shows (its OS as the hub knows it; unknown shows them). */
 const ONLY_ON_OS = new Map([['capture.focusGuard', 'mac']]);
@@ -166,6 +166,7 @@ const LINE = {
   'machines.hub': 'Where the gateway runs, and where edits and Rojo happen.',
   'app.launchAtLogin': 'Agents reach it only while the app is running.',
   'devices.canApprove': 'Off: its window can only watch.',
+  'devices.canChangeMode': 'Off: only the hub changes its Mode.',
   'studio.launch.placesAgentsCantOpen': "Agents' open_place refuses these here. Your clicks and test copies still open.",
   'machines.mode': "Developer: agents open Studios here. Playtest: test copies only. Both: either. Off: neither.", // a machine's page shows its chosen Mode's line instead (modeLine)
   'testCopies.maxPerMachine': "Every agent's and run_playtest's copy here. A 2-player test counts as 3.",
@@ -1588,8 +1589,10 @@ export async function mount(ctx) {
   function headNote() {
     if (ro) {
       // A device's own machine page: its Mode and Test copies at once change here (DEVICES_OWN_MACHINE_SETTINGS), the rest only looks.
-      const own = !st.query.trim() && routeMachine()?.id && (cache.settings?.you?.mayChange ?? []).some((id) => ownMayChange(cache.settings?.you, id, routeMachine()?.id));
-      return h('span', { class: 'set-note' }, icon('lock'), own ? 'Only Mode and Test copies can change on this device' : 'View only on this device');
+      // Mode only while the hub permits it (devices.canChangeMode).
+      const mine = (/** @type {string} */ id) => !st.query.trim() && ownMayChange(cache.settings?.you, id, routeMachine()?.id);
+      const own = [mine('machines.mode') ? 'Mode' : null, mine('testCopies.maxPerMachine') ? 'Test copies' : null].filter(Boolean).join(' and ');
+      return h('span', { class: 'set-note' }, icon('lock'), own ? `Only ${own} can change on this device` : 'View only on this device');
     }
     if (st.query.trim() || st.route.machine || !cache.settings || st.route.page === 'changes') return null;
     const R = rules();
@@ -1678,7 +1681,7 @@ export async function mount(ctx) {
     }
 
     const noteEl = headNote();
-    const noteSig = `${ro ? 1 : 0}|${searching ? 1 : 0}|${st.route.machine ?? ''}|${st.route.page}|${Boolean(cache.settings)}|${Boolean(noteEl)}`;
+    const noteSig = `${ro ? 1 : 0}|${searching ? 1 : 0}|${st.route.machine ?? ''}|${st.route.page}|${Boolean(cache.settings)}|${noteEl?.textContent ?? ''}`;
     if (noteSig !== lastNoteSig && headNoteSlotEl) {
       lastNoteSig = noteSig;
       render(headNoteSlotEl, noteEl);

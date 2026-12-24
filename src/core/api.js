@@ -22,7 +22,7 @@ import { heldRows } from './testCopy.js';
 import { statusOf as rojoStatusOf } from '../features/rojo/manager.js';
 import { placeFromListedName, stripPlaceIdSuffix } from '../features/studios/identity.js';
 import { TOOLS_LEGACY_HIDDEN, TOOLS_MACHINE_ARGUMENT, TOOLS_PLAIN_NAMES, TOOLS_SHADOWED, GATEWAY_READ_ONLY_TOOLS } from '../constants/tools.js';
-import { DEVICES_UPDATES_CHECK_MINUTES, DEVICES_OWN_MACHINE_SETTINGS } from '../constants/devices.js';
+import { DEVICES_UPDATES_CHECK_MINUTES, DEVICES_OWN_MACHINE_SETTINGS, DEVICES_OWN_SETTING_PERMISSIONS } from '../constants/devices.js';
 import { SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO } from '../constants/signIn.js';
 import { MACHINES_ID_TAKEN_TEXT } from '../constants/machines.js';
 import { idFromName } from '../machines/machineId.js';
@@ -747,8 +747,13 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   // One service with the settings_* tools (src/core/settings.js): the dashboard changes as 'dashboard', with unlock after its warning.
   /** @param {*} q */
   const machineQuery = (q) => (typeof q === 'string' && q ? q : null);
-  // you: who is looking. A device may change DEVICES_OWN_MACHINE_SETTINGS for its own machine (mayChange); the rest stays the hub's.
-  const youOf = (/** @type {Caller} */ caller) => ({ hub: Boolean(caller.hub), device: caller.device ?? null, mayChange: caller.hub ? null : [...DEVICES_OWN_MACHINE_SETTINGS] });
+  /** The permission a device lacks for one of its own machine's settings (DEVICES_OWN_SETTING_PERMISSIONS), or null when it may change it. @param {string} rule @param {string} device @returns {string|null} */
+  const lacksPermission = (rule, device) => {
+    const needs = /** @type {Record<string, string>} */ (DEVICES_OWN_SETTING_PERMISSIONS)[rule];
+    return needs && rules.get(needs, { machine: device }) !== true ? needs : null;
+  };
+  // you: who is looking. A device may change DEVICES_OWN_MACHINE_SETTINGS for its own machine, those the hub permits it (mayChange); the rest stays the hub's.
+  const youOf = (/** @type {Caller} */ caller) => ({ hub: Boolean(caller.hub), device: caller.device ?? null, mayChange: caller.hub ? null : DEVICES_OWN_MACHINE_SETTINGS.filter((rule) => caller.device && !lacksPermission(rule, caller.device)) });
   /** One of the device's own machine's settings (DEVICES_OWN_MACHINE_SETTINGS). @param {*} rule @param {*} scope @param {*} target @param {string} device */
   const ownSetting = (rule, scope, target, device) => DEVICES_OWN_MACHINE_SETTINGS.includes(rule) && scope === 'machine' && String(target ?? '') === device;
   /** POST /settings and /settings/revert from a device: only its own machine's own settings, never unlocking one. */
@@ -760,6 +765,12 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
       return Boolean(old) && ownSetting(old.rule, old.scope, old.target, device);
     }
     return ownSetting(rule, scope, target, device);
+  };
+  /** Refuses a device's change to its own setting while the hub has that permission off for it. @param {Caller} caller @param {string} rule */
+  const checkPermission = (caller, rule) => {
+    if (caller.hub || !caller.device) return;
+    const lacks = lacksPermission(rule, caller.device);
+    if (lacks) throw new RuleRefusal(activity.decide({ rule: lacks, action: 'refuse', machine: caller.device, summary: `Refused a change to ${rules.def(rule).title} from '${caller.device}': the hub has '${rules.def(lacks).title}' off for it`, detail: { device: caller.device, setting: rule } }));
   };
   /** Who made a change, for its Activity line: a device by name. @param {Caller} caller */
   const whoOf = (caller) => (caller.hub ? {} : { who: `the app on '${caller.device}'` });
@@ -783,6 +794,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   }));
   api.post('/settings', need('hub', 'change settings', deviceMaySet), route((req, res) => {
     const { rule, scope = 'global', target, value, reset = false, unlock = false } = req.body ?? {};
+    checkPermission(callerOf(res), rule);
     return settings.set({ rule, scope, ...(target ? { target: String(target) } : {}), value, reset: reset === true, unlock: unlock === true, by: 'dashboard', ...whoOf(callerOf(res)) });
   }));
   api.get('/settings/history', need('any'), route(() => ({ changes: settings.history() })));
@@ -792,6 +804,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   // a gateway decision naming the rule.
   api.post('/settings/revert', need('hub', 'change settings', deviceMaySet), route((req, res) => {
     const { id, rule, scope = 'global', target, unlock = false } = req.body ?? {};
+    checkPermission(callerOf(res), id !== undefined && id !== null && id !== '' ? store.change(String(id))?.rule ?? rule : rule);
     const out = settings.revert({ id, rule, scope, ...(target ? { target: String(target) } : {}), unlock: unlock === true, by: 'dashboard', ...whoOf(callerOf(res)) });
     return { ...out, settings: settings.list(null) };
   }));
