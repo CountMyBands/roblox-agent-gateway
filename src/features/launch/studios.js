@@ -94,7 +94,12 @@ export function createStudioAccess({ router, rules, placeOf }) {
       const backend = router.backends.get(machine);
       if (!backend) throw new Error(`no machine is named '${machine}'`);
       const result = await backend.call('list_roblox_studios', {}, HEALTH_LIST_TIMEOUT_MS);
-      if (result.isError) throw new Error(textOf(result));
+      if (result.isError) {
+        // Studio MCP lists its tools only once a Studio has connected. With none listed, its "Unable to reach Roblox
+        // Studio" is no Studio open there, not a failed check: a launch goes ahead and brings the first one.
+        if (!backend.tools.length) return [];
+        throw new Error(textOf(result));
+      }
       const parsed = Router.parseStudios(result);
       if (!parsed) throw new Error(`could not parse the Studio list from '${machine}'`);
       // HEALTH_LIST_FROM_MAP: a launch's list feeds the gateway's live map too, as router.listStudios() does, so a window

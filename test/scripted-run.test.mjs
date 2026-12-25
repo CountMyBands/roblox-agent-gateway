@@ -2347,6 +2347,7 @@ test('PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES: Playtests here turned off betwe
   for (const error of [
     "Could not check the Studios open on 'home': 'home' did not answer host.listStudioProcesses within 30 s (rule: Test copies at once)",
     "Could not deliver the copy to 'home': 'home' did not answer host.writePlaceChunk within 30 s",
+    "Could not check 'home' for 'game-20261225-212122.v3.rbxl': Unable to reach Roblox Studio right now. Nothing was launched.",
   ]) {
     let homeUp = true;
     const flaky = setup({ projects, machines: () => (homeUp ? ['home', 'agent'] : ['agent']), open: async (args) => { if (args.machine === 'home') { homeUp = false; return { ok: false, error }; } return undefined; } });

@@ -31,6 +31,18 @@ test('the default StudioAccess lists, reads modes and passes studio_id through t
   }
 });
 
+test('a machine that lists no tools and answers its Studio list with an error has no Studio open; with tools listed the error stands (edu 2026-12-25)', async () => {
+  const error = { content: [{ type: 'text', text: 'Unable to reach Roblox Studio right now.' }], isError: true };
+  const backend = { tools: [], call: async () => error };
+  const studios = createStudioAccess({ router: { backends: new Map([['home', backend]]) }, rules: createRegistry() });
+  assert.deepEqual(await studios.listOn('home'), []);
+  backend.tools = [{ name: 'execute_luau' }];
+  await assert.rejects(studios.listOn('home'), /Unable to reach Roblox Studio/);
+  // A call that never answers is still a failed check.
+  Object.assign(backend, { tools: [], call: async () => { throw new Error('Request timed out'); } });
+  await assert.rejects(studios.listOn('home'), /timed out/);
+});
+
 test("without a process runner the real place hosts refuse (NotYetPorted, naming the v2 code); osOf tells each machine's OS", async () => {
   const machine = { id: 'agent', os: 'mac', transport: { kind: /** @type {const} */ ('device'), command: '', args: [] } };
   const host = createPlaceHost({ machine, os: 'mac' });

@@ -1841,7 +1841,8 @@ export const PLAYTESTS_SCRIPTED_RUN_LABEL = 'run_playtest {project}';
  * Studio tools missing on the copy's machine (agentText.AGENT_TEXT_REFUSALS_TOOL_NOT_ON_MACHINE), the machine's tools
  * not listed yet (PLAYTESTS_MACHINE_NEEDS_TOOL), Playtests here turned off between the run's turn and its copy, or the
  * machine's Studio link older than its Studio ("Client proxy is out of date, restart to update"), a paired machine's app
- * that let a host call time out or is passed over for it (DEVICES_UNANSWERED_SKIPS_PLAYTESTS), or whose link dropped.
+ * that let a host call time out or is passed over for it (DEVICES_UNANSWERED_SKIPS_PLAYTESTS), or whose link dropped,
+ * or a machine whose Studios could not be listed before the launch, so nothing was launched there.
  * A run_playtest copy that fails with one before any test ran goes back to the front of the line for another machine
  * (PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES), never again to one that failed it while another can take playtests.
  *
@@ -1852,7 +1853,7 @@ export const PLAYTESTS_SCRIPTED_RUN_LABEL = 'run_playtest {project}';
  *   link, and the run was reported as a test failure.
  * Applies to: run_playtest
  */
-export const PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN = "is not provided by machine '|lists no execute_luau yet|Playtests are not allowed on '|Client proxy is out of date|has no room left for this copy|cannot emulate network delay|did not answer host\\.|did not answer \\S+ the last time the gateway asked|which is not connected to the hub";
+export const PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN = "is not provided by machine '|lists no execute_luau yet|Playtests are not allowed on '|Client proxy is out of date|has no room left for this copy|cannot emulate network delay|did not answer host\\.|did not answer \\S+ the last time the gateway asked|which is not connected to the hub|Could not check '[^']+' for ";
 
 /**
  * How many times one run_playtest copy goes back in line after its machine could not run it
