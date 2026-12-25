@@ -32,7 +32,7 @@ import {
   TOOLS_SCHEMA_SOURCE, TOOLS_SKILLS_GET_DESCRIPTION, TOOLS_SKILLS_LIST_DESCRIPTION, TOOLS_SKILLS_LOAD_ON_DEMAND, TOOLS_SCREEN_CAPTURE_DESCRIPTION_SUFFIX, TOOLS_VIDEO_CAPTURE_DESCRIPTION_SUFFIX,
 } from '../constants/tools.js';
 import {
-  HEALTH_FORWARD_TIMEOUT_MAX_MS, HEALTH_LIST_TIMEOUT_MS, HEALTH_LONG_CALL_TIMEOUT_MS, HEALTH_LONG_RUNNING_TOOLS, HEALTH_NEVER_RETRY_TIMED_OUT_CALLS,
+  HEALTH_ASKED_TIMEOUT_MARGIN_MS, HEALTH_ASKED_TIMEOUT_TOOLS, HEALTH_FORWARD_TIMEOUT_MAX_MS, HEALTH_LIST_TIMEOUT_MS, HEALTH_LONG_CALL_TIMEOUT_MS, HEALTH_LONG_RUNNING_TOOLS, HEALTH_NEVER_RETRY_TIMED_OUT_CALLS,
   HEALTH_PROBE_TOOLS,
   HEALTH_RETRY_AFTER_TRANSPORT_FAILURE,
 } from '../constants/health.js';
@@ -436,7 +436,9 @@ export class Router {
    * How long a call may take, and what says so: a rule id, or for a limit
    * fixed in code the constant's 'area.NAME'. A gateway tool's own per-call
    * limit (forward's timeoutMs) wins, capped at HEALTH_FORWARD_TIMEOUT_MAX_MS.
-   * @param {string} tool @param {string} machine @param {{timeoutMs?: number, timeoutRule?: string}} [own]
+   * askedSeconds: the call's own timeout argument, which may lengthen the
+   * usual limit of a tool in HEALTH_ASKED_TIMEOUT_TOOLS, never shorten it.
+   * @param {string} tool @param {string} machine @param {{timeoutMs?: number, timeoutRule?: string, askedSeconds?: *}} [own]
    * @returns {{ms: number, rule: string}}
    */
   timeoutFor(tool, machine, own = {}) {
@@ -451,7 +453,10 @@ export class Router {
     if (HEALTH_LONG_RUNNING_TOOLS.includes(tool)) return { ms: HEALTH_LONG_CALL_TIMEOUT_MS, rule: 'health.HEALTH_LONG_CALL_TIMEOUT_MS' };
     if (PLAYTESTS_TRANSITION_TOOLS.includes(tool)) return { ms: PLAYTESTS_TRANSITION_TIMEOUT_MS, rule: 'playtests.PLAYTESTS_TRANSITION_TIMEOUT_MS' };
     if (HEALTH_PROBE_TOOLS.includes(tool)) return pick('health.probeTimeoutMs');
-    return pick('health.callTimeoutMs');
+    const usual = pick('health.callTimeoutMs');
+    const wanted = HEALTH_ASKED_TIMEOUT_TOOLS.includes(tool) ? Number(own.askedSeconds) * 1000 + HEALTH_ASKED_TIMEOUT_MARGIN_MS : NaN;
+    if (!(wanted > usual.ms)) return usual;
+    return { ms: Math.max(usual.ms, Math.min(wanted, HEALTH_FORWARD_TIMEOUT_MAX_MS)), rule: 'health.HEALTH_ASKED_TIMEOUT_TOOLS' };
   }
 
   // ------------------------------------------------------------------ the tool catalog
@@ -793,7 +798,7 @@ export class Router {
    */
   async #callOnTarget(target, name, args, { resent = false, own = {} } = {}) {
     const { backend, fullId, machine } = target;
-    const limit = this.timeoutFor(name, machine, own);
+    const limit = this.timeoutFor(name, machine, { ...own, askedSeconds: args?.timeout });
     const send = () => this.#send(backend, name, args, limit.ms, fullId);
     try {
       // playtests.transitionWaitSeconds: a call sent while Play starts or stops in this Studio waits for READY first.
