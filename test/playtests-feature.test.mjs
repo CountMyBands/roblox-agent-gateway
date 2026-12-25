@@ -13,7 +13,7 @@ import { createFeature as createStudios } from '../src/features/studios/index.js
 import { createFeature as createPlaytests } from '../src/features/playtests/index.js';
 import { windowRefusal } from '../src/features/playtests/agentPlay.js';
 import { realClock } from '../src/features/studios/health.js';
-import { PLAYTESTS_READY_FIRST_POLL_MS, PLAYTESTS_READY_MAX_MS, PLAYTESTS_READY_POLL_MS, PLAYTESTS_WARMUP_STARTUP_GRACE_MS } from '../src/constants/playtests.js';
+import { PLAYTESTS_READY_FIRST_POLL_MS, PLAYTESTS_READY_MAX_MS, PLAYTESTS_READY_POLL_MS, PLAYTESTS_SCRIPTED_WARMUP_MAX_SECONDS, PLAYTESTS_WARMUP_STARTUP_GRACE_MS } from '../src/constants/playtests.js';
 
 const text = (value, isError = false) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }], isError });
 const textOf = (r) => (r?.content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
@@ -211,6 +211,23 @@ test('start_stop_play holds a start on a window that just connected, says so, an
   t.after(launched.stop);
   await launched.call('start_stop_play', { target_studio_id: 'mac:c', is_start: true });
   assert.equal(launched.slept[0], 6000);
+});
+
+test("run_playtest's own copy waits at most PLAYTESTS_SCRIPTED_WARMUP_MAX_SECONDS; a shorter setting still counts", async (t) => {
+  const now = 1_700_000_000_000;
+  const start = async (/** @type {number|undefined} */ setting) => {
+    const s = setup([fakeBackend('mac', [{ id: 'c', name: 'C' }])], {
+      now: () => now, hooks: { openedAs: () => ({ launched: true, connectedAt: now - 4000 }) },
+      ...(setting === undefined ? {} : { values: { machines: { mac: { 'playtests.warmupSeconds': setting } } } }),
+    });
+    t.after(s.stop);
+    assert.ok(s.feature.playtests.grantOwn('mac:c', 'a run', { kind: 'run', id: 'run_1' }), 'the run holds the turn');
+    await s.call('start_stop_play', { target_studio_id: 'mac:c', is_start: true });
+    return { slept: s.slept[0], holds: s.decisions('playtests.warmupSeconds').length };
+  };
+  assert.deepEqual(await start(undefined), { slept: (PLAYTESTS_SCRIPTED_WARMUP_MAX_SECONDS - 4) * 1000, holds: 1 });
+  assert.equal((await start(6)).slept, 2000);
+  assert.equal((await start(0)).holds, 0);
 });
 
 test('start_stop_play: an async start is answered as accepted once Play is READY; a slow one says it is still settling', async (t) => {

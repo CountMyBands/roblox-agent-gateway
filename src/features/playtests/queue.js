@@ -653,6 +653,11 @@ export function createPlaytestQueue({ rules, activity, studio, clock = realClock
     return h ? { ticket: h.id, ...who(h), ...(h.pick ? { pickedByGateway: true } : {}) } : null;
   }
 
+  /** Whether the Play turn here is a run_playtest run's own (its warm-up is shorter). @param {string} fullId */
+  function heldByRun(fullId) {
+    return queues.get(fullId)?.holder?.owner?.kind === 'run';
+  }
+
   const tool = {
     name: 'wait_for_playtest',
     description: fill(PLAYTESTS_QUEUE_DESCRIPTION_TEXT, { grantSeconds: seconds(PLAYTESTS_QUEUE_GRANT_TTL_MS), waitingSeconds: seconds(PLAYTESTS_QUEUE_WAITING_TTL_MS) }),
@@ -672,7 +677,7 @@ export function createPlaytestQueue({ rules, activity, studio, clock = realClock
   };
 
   return {
-    tool, toolWait, grantOwn, beforePlay, afterPlay, summary, holderOf, sweep, refusePlayDisabled, studioGone, endTurnsOf, touch,
+    tool, toolWait, grantOwn, beforePlay, afterPlay, summary, holderOf, heldByRun, sweep, refusePlayDisabled, studioGone, endTurnsOf, touch,
     /** Starts the watcher (every PLAYTESTS_QUEUE_POLL_MS). */
     start() {
       if (timer) return;

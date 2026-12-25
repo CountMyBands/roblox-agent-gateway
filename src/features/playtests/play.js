@@ -12,7 +12,7 @@ import { parseStudioState } from '../studios/index.js';
 import { playRefusal, windowRefusal } from './agentPlay.js';
 import {
   PLAYTESTS_ASYNC_START_ACCEPTED_TEXT, PLAYTESTS_ASYNC_START_PATTERN, PLAYTESTS_READY_EDIT_TEXT,
-  PLAYTESTS_READY_LATEST_MAX_CHARS, PLAYTESTS_READY_MAX_MS, PLAYTESTS_READY_PATTERNS, PLAYTESTS_READY_PLAY_TEXT, PLAYTESTS_READY_POLL_MS, PLAYTESTS_READY_FIRST_POLL_MS,
+  PLAYTESTS_READY_LATEST_MAX_CHARS, PLAYTESTS_READY_MAX_MS, PLAYTESTS_READY_PATTERNS, PLAYTESTS_READY_PLAY_TEXT, PLAYTESTS_READY_POLL_MS, PLAYTESTS_READY_FIRST_POLL_MS, PLAYTESTS_SCRIPTED_WARMUP_MAX_SECONDS,
   PLAYTESTS_READY_REPORT_MAX_CHARS, PLAYTESTS_READY_STATE_TIMEOUT_MS, PLAYTESTS_SETTLED_DATAMODELS, PLAYTESTS_STILL_SETTLING_LATEST_TEXT,
   PLAYTESTS_STOP_PLAY_STOPS_RECORDING_FIRST, PLAYTESTS_TRANSIENT_ERROR_HINTS, PLAYTESTS_TRANSIENT_ERROR_PATTERN,
 } from '../../constants/playtests.js';
@@ -52,14 +52,17 @@ export function createPlay({ rules, activity, studios, queue, clock, sleep, hook
 
   /**
    * Holds a start on a window younger than playtests.warmupSeconds until it
-   * is that old. Its age comes from the launch record, else from when the
+   * is that old (a run_playtest run's own copy: at most
+   * PLAYTESTS_SCRIPTED_WARMUP_MAX_SECONDS, as a crash there is retried).
+   * Its age comes from the launch record, else from when the
    * gateway first listed it; a window already open when the gateway started
    * is old. Returns the hold's Decision, or null.
    * @param {string} fullId
    */
   async function warmup(fullId) {
     const machine = machineOf(fullId);
-    const seconds = Number(rules.get('playtests.warmupSeconds', { machine }));
+    const setting = Number(rules.get('playtests.warmupSeconds', { machine }));
+    const seconds = queue.heldByRun(fullId) ? Math.min(setting, PLAYTESTS_SCRIPTED_WARMUP_MAX_SECONDS) : setting;
     if (!(seconds > 0)) return null;
     const opened = studios.windowOpenedAt(fullId);
     const since = opened.from === 'launch' || opened.from === 'listed' ? opened.at : null;

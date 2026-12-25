@@ -19,6 +19,19 @@
 export const PLAYTESTS_WARMUP_STARTUP_GRACE_MS = 60_000;
 
 /**
+ * The longest Play warm-up (playtests.warmupSeconds) a run_playtest run's own copy waits (seconds). A shorter setting, or
+ * 0, still counts; start_stop_play by an agent keeps the whole setting.
+ *
+ * Why: the setting (30 s) guards against Studio crashing as Play starts in a window that just opened (9c90cb1: 4% of
+ *   starts within 30 s, 0.3% later). An agent's own copy is lost to such a crash, but run_playtest already sends the
+ *   crashed share back for a fresh copy (PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES). 2026-12-12 to 2026-12-24 the hold took
+ *   about 24 hours over 5,010 first Play starts (median 30 s, against 6.6 s for a later session in the same window), far
+ *   more than retrying 4% of them would.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_WARMUP_MAX_SECONDS = 10;
+
+/**
  * Check for Play ready every (ms).
  *
  * Why: After start or stop, the gateway polls Studio so the agent gets one clean READY answer instead of a stream of errors.
