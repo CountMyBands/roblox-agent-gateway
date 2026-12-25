@@ -112,6 +112,25 @@ export const HEALTH_RETRY_AFTER_TRANSPORT_FAILURE = true;
 export const HEALTH_LONG_RUNNING_TOOLS = Object.freeze(['generate_mesh', 'generate_material', 'generate_procedural_model', 'wait_job_finished']);
 
 /**
+ * Studio tools whose own `timeout` argument (seconds) may lengthen the gateway's limit for that call.
+ *
+ * Why: Studio's execute_luau takes a timeout (its schema: default 300, max 900) and agents set it, but the gateway still
+ *   ended every call at health.callTimeoutMs (90 s) and put the Studio in quarantine. 2026-12-14 to 2026-12-24, one
+ *   game's agents: 226 calls lost that way, 5.8 hours of waiting with no answer at the end. A longer limit applies only when
+ *   the call asks for one, never shortens the usual limit, and stops at HEALTH_FORWARD_TIMEOUT_MAX_MS.
+ * Applies to: execute_luau
+ */
+export const HEALTH_ASKED_TIMEOUT_TOOLS = Object.freeze(['execute_luau']);
+
+/**
+ * Added to the limit a call asks for (ms).
+ *
+ * Why: Studio stops the code itself at the asked time and answers with an error, so its answer must get here first.
+ * Applies to: execute_luau
+ */
+export const HEALTH_ASKED_TIMEOUT_MARGIN_MS = 10_000;
+
+/**
  * Studio list timeout (ms).
  *
  * Why: list_roblox_studios is answered by the machine's MCP server itself, so it gets its own limit.

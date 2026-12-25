@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { mockMachine, sleep, startGateway, textOf, tmpDir } from './helpers.mjs';
-import { HEALTH_FORWARD_TIMEOUT_MAX_MS } from '../src/constants/health.js';
+import { HEALTH_ASKED_TIMEOUT_MARGIN_MS, HEALTH_FORWARD_TIMEOUT_MAX_MS } from '../src/constants/health.js';
 import { PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS } from '../src/constants/playtests.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_TIMEOUT_SECONDS } from '../src/constants/rojo.js';
@@ -235,6 +235,14 @@ test('router.forward honours a per-call timeoutMs, capped at HEALTH_FORWARD_TIME
   assert.deepEqual(router.timeoutFor('execute_luau', 'win', { timeoutMs: HEALTH_FORWARD_TIMEOUT_MAX_MS * 10 }), { ms: HEALTH_FORWARD_TIMEOUT_MAX_MS, rule: 'health.HEALTH_FORWARD_TIMEOUT_MAX_MS' });
   assert.deepEqual(router.timeoutFor('execute_luau', 'win', { timeoutMs: 5000, timeoutRule: 'the test\'s limit' }), { ms: 5000, rule: 'the test\'s limit' });
   assert.equal(router.timeoutFor('execute_luau', 'win').rule, 'health.callTimeoutMs', 'without one, the tool\'s usual limit');
+
+  // execute_luau's own timeout argument lengthens the usual limit, never shortens it, and is capped too.
+  const usual = router.timeoutFor('execute_luau', 'win');
+  assert.deepEqual(router.timeoutFor('execute_luau', 'win', { askedSeconds: 200 }), { ms: 200_000 + HEALTH_ASKED_TIMEOUT_MARGIN_MS, rule: 'health.HEALTH_ASKED_TIMEOUT_TOOLS' });
+  assert.equal(router.timeoutFor('execute_luau', 'win', { askedSeconds: 900 }).ms, HEALTH_FORWARD_TIMEOUT_MAX_MS);
+  for (const askedSeconds of [5, 0, -1, undefined, null, 'soon']) assert.deepEqual(router.timeoutFor('execute_luau', 'win', { askedSeconds }), usual);
+  assert.equal(router.timeoutFor('screen_capture', 'win', { askedSeconds: 200 }).rule, 'health.callTimeoutMs', 'only the tools listed');
+  assert.equal(router.timeoutFor('execute_luau', 'win', { timeoutMs: 5000, askedSeconds: 200 }).ms, 5000, "a gateway tool's own limit still wins");
 
   const started = Date.now();
   const r = await router.forward('echo', { target_studio_id: 'win:slow', delay_ms: 1500 }, { timeoutMs: 300, timeoutRule: 'the test\'s limit' });
