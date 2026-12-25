@@ -542,7 +542,7 @@ export const HEALTH_LONG_CALL_TIMEOUT_MS = 600000;
 /**
  * Longest per-call time limit a gateway tool may give a Studio call (ms).
  *
- * Why: Gateway tools that send Studio calls themselves pass their own limit (run_playtest's 120 s unit run, rojo_connect's timeout_seconds + 20 s), as v2's callDirect(..., {timeoutMs}) did; this caps any such limit so no call can hold a Studio longer than the long-running tools may.
+ * Why: Gateway tools that send Studio calls themselves pass their own limit (run_playtest's 60 s inject, rojo_connect's timeout_seconds + 20 s), as v2's callDirect(..., {timeoutMs}) did; this caps any such limit so no call can hold a Studio longer than the long-running tools may.
  * v2: lib/scripted-playtests.js, lib/rojo-tools.js:152 (per-call timeoutMs, uncapped)
  * Applies to: run_playtest, rojo_connect
  */

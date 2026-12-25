@@ -712,12 +712,15 @@ export const PLAYTESTS_SCRIPTED_UNITS_ONLY_WHEN_ASKED_TEXT = 'The unit tests did
  * Unit test run time limit (ms): from the start of the units (PLAYTESTS_SCRIPTED_UNITS_BOX_PREFIX) until a poll reads
  * their report.
  *
- * Why: Unit tests run in Edit and should be quick; a hang must end.
+ * Why: Unit tests run in Edit and should be quick; a hang must end. A game's whole set outgrew the 120 s it had: from
+ *   2026-12-20 to 12-24 no unfiltered unit run of one large game answered in time (53 ended at the limit with no
+ *   results), and one module alone took 86 s. The report is read only once every unit is done, so a set that runs
+ *   over loses all of its results.
  * v2: lib/scripted-playtests.js:33
  * Applies to: run_playtest
  * Was the fixed rule playtests.scripted.unitTimeoutMs.
  */
-export const PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS = 120_000;
+export const PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS = 600_000;
 
 /**
  * Longest unit report sent back whole (characters); a longer one keeps every case that did not pass and only counts the passing ones (PassedOmitted).

@@ -104,7 +104,7 @@ const scripted = createScripted({
 
 - Add `scripted` to the `features` list (tools, `stop()`) and to `features: {...}` in the returned gateway. Add `'scripted'` and `'status'` to `GatewayDeps.features`.
 - `stop()` closes any copy a run still has open, waiting at most `PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS`. It has no `start()`.
-- **Per-call time limits:** each execute_luau call passes its own limit as `forward(name, args, {timeoutMs})`. Examples: the unit run's `PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS` is 120 s, and the inject's `PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS` is 60 s. v2 sent these with `callDirect(..., {timeoutMs})`. `router.forward` honours it (capped at `HEALTH_FORWARD_TIMEOUT_MAX_MS`), so the unit run gets its 120 s, not `health.callTimeoutMs`.
+- **Per-call time limits:** each execute_luau call passes its own limit as `forward(name, args, {timeoutMs})`. Examples: the unit run's `PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS` is 600 s, and the inject's `PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS` is 60 s. v2 sent these with `callDirect(..., {timeoutMs})`. `router.forward` honours it (capped at `HEALTH_FORWARD_TIMEOUT_MAX_MS`), so the unit run gets its 120 s, not `health.callTimeoutMs`.
 - `gateway_status` shows `scripted.summary()` as `runPlaytest`: `{running, maxCopies, runs, inLine, machines}` (see `features/status/README.md`).
 
 ## Recent runs: `GET /api/playtests` → `testRuns`
