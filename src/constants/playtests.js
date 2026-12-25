@@ -22,11 +22,13 @@ export const PLAYTESTS_WARMUP_STARTUP_GRACE_MS = 60_000;
  * Check for Play ready every (ms).
  *
  * Why: After start or stop, the gateway polls Studio so the agent gets one clean READY answer instead of a stream of errors.
- * v2: server.js:2229
+ *   1 s: Play is usually ready 4-8 s after the start (450 later sessions, 2026-12-12 to 2026-12-24: median 6.6 s), and with
+ *   looks 4 s apart a Play ready just after one look waited for the next.
+ * v2: server.js:2229 (4 s)
  * Applies to: start_stop_play
  * Was the fixed rule playtests.readyPollMs.
  */
-export const PLAYTESTS_READY_POLL_MS = 4000;
+export const PLAYTESTS_READY_POLL_MS = 1000;
 
 /**
  * First look for Play ready (or back in Edit) after Studio takes a start or stop (ms); each look after waits twice as

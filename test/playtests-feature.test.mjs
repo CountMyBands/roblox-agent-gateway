@@ -245,7 +245,8 @@ test('start_stop_play: an async start is answered as accepted once Play is READY
   assert.ok(PLAYTESTS_READY_MAX_MS >= 4000);
   // Each wait doubles from the first look up to the poll interval, then stays there.
   const ready = s3.waits.filter((ms) => ms <= PLAYTESTS_READY_POLL_MS);
-  assert.deepEqual(ready.slice(0, 5), [PLAYTESTS_READY_FIRST_POLL_MS, PLAYTESTS_READY_FIRST_POLL_MS * 2, PLAYTESTS_READY_FIRST_POLL_MS * 4, PLAYTESTS_READY_POLL_MS, PLAYTESTS_READY_POLL_MS]);
+  const doubling = [0, 1, 2, 3, 4].map((n) => Math.min(PLAYTESTS_READY_POLL_MS, PLAYTESTS_READY_FIRST_POLL_MS * 2 ** n));
+  assert.deepEqual(ready.slice(0, 5), doubling);
 });
 
 test('stopping Play in a test copy reminds the agent to close it; a start without a turn is not refused (PLAYTESTS_QUEUE_ENFORCED)', async (t) => {
