@@ -42,6 +42,7 @@ import {
   TEST_COPIES_FLAG_UNPLAYED, TEST_COPIES_ONLY_PROJECT_PLACES, TEST_COPIES_ONLY_PROJECT_PLACES_TEXT, TEST_COPIES_PLACE_FILE_MATCHES_PROJECT, TEST_COPIES_PLACE_FILE_MATCHES_PROJECT_TEXT,
   TEST_COPIES_UNPLAYED_TEXT, TEST_COPIES_REFERENCE_COPIES, TEST_COPIES_COUNT_PLAY_PROCESSES, TEST_COPIES_HUB_SAVE_PROBE_FIRST,
   TEST_COPIES_TICKET_AFTER_ROOM_WAIT, TEST_COPIES_TICKETS_KEPT, TEST_COPIES_TICKET_NEXT_TEXT, TEST_COPIES_TICKET_ID_BYTES,
+  TEST_COPIES_TOOLS_LISTED_POLL_MS, TEST_COPIES_TOOLS_LISTED_WAIT_MS,
 } from '../../constants/testCopies.js';
 import { noPipelineLog } from '../../core/pipelineLog.js';
 import { launchedProcess, parseProcessRole } from '../launch/processMatch.js';
@@ -930,6 +931,19 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   }
 
   /**
+   * Waits until a machine that listed no Studio tools lists them: the copy that just connected is the first Studio
+   * there (TEST_COPIES_TOOLS_LISTED_WAIT_MS). Past the wait the copy goes on, and a call it can't make says so.
+   * @param {string} machine
+   */
+  async function toolsListed(machine) {
+    const until = now() + TEST_COPIES_TOOLS_LISTED_WAIT_MS;
+    while (router.studioToolsListed(machine) === null) {
+      if (await router.backends.get(machine)?.listToolsIfEmpty?.() || now() >= until) return;
+      await sleep(TEST_COPIES_TOOLS_LISTED_POLL_MS);
+    }
+  }
+
+  /**
    * Builds, delivers and (unless open: false) opens the copy on the chosen machine.
    * @param {{args: Record<string, *>, purpose: string|null, hub: string, project: Project, place: {placeId: number|null, placeFile: string|null, reference: string|null}, saved: HubSave|null,
    *   machine: string, reach: Reach, slot: {machine: string, file: string|null}|null, waited: number, detached?: boolean, onLaunched?: () => void, beforeLaunch?: () => Promise<void>, scripted?: boolean, run?: string}} o
@@ -1018,6 +1032,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         record.pid = launcher.openedAs(opened.target_studio_id)?.pid ?? null;
         lastUsed.set(opened.target_studio_id, now());
         saveRegistry();
+        await toolsListed(machine);
         // TEST_COPIES_ROJO_SYNC: the project's files now, synced once into the copy before anything runs in it.
         if (TEST_COPIES_ROJO_SYNC && deps.copySync && placeId && !reference && (TEST_COPIES_ROJO_SYNC_EVERY_COPY || staleCode)) {
           const synced = await deps.copySync(project.id, opened.target_studio_id, placeId, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS)

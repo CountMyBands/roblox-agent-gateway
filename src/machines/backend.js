@@ -321,6 +321,12 @@ export class Backend {
     return tools.length > 0;
   }
 
+  /** Reads the tool list now if it is empty (a test copy just connected there). @returns {Promise<boolean>} true once it has tools */
+  async listToolsIfEmpty() {
+    if (this.tools.length) return true;
+    return this.client ? this.#relistTools(this.client, this.generation, 'a test copy connected') : false;
+  }
+
   /** A link that came up with no tools is asked again every MACHINES_EMPTY_TOOLS_RELIST_MS until it has some. @param {Client} client @param {number} generation */
   #relistWhileEmpty(client, generation) {
     const timer = setTimeout(async () => {

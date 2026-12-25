@@ -846,6 +846,19 @@ export const TEST_COPIES_OPEN_FAILED_PLAIN = true;
 export const TEST_COPIES_OPEN_FAILED_TEXT = 'The test copy failed to open on {machine}, so there is no copy to playtest in. Do not use another window (not the user\'s own Studios, not one on its Start Page): follow the error, or report the test as untested with it.';
 
 /**
+ * How long a test copy that just connected waits for its machine's Studio tools to be listed (ms).
+ *
+ * Why: Studio MCP lists its tools only once a Studio has connected. On a machine with no Studio open the copy is the
+ * first, so its window can connect a moment before the gateway has the list, and every call in it would be refused.
+ * Learned from: edu, 2026-12-25 (no Studio open, no tools listed, so no copy could open there)
+ * Applies to: open_test_copy, run_playtest
+ */
+export const TEST_COPIES_TOOLS_LISTED_WAIT_MS = 30_000;
+
+/** How often it asks for the list during TEST_COPIES_TOOLS_LISTED_WAIT_MS (ms): a listing is one short call. */
+export const TEST_COPIES_TOOLS_LISTED_POLL_MS = 1_000;
+
+/**
  * A multi-client test's server and clients count toward a machine's test copies (testCopies.maxPerMachine), each as
  * one copy: a Mac with a copy running a two-client test has room for that many fewer copies.
  *

@@ -1375,7 +1375,10 @@ export const PLAYTESTS_TRANSITION_TIMEOUT_MS = 300000;
 
 /**
  * The Studio tool a machine must list before it takes a playtest: a connected machine whose tool list lacks it is
- * passed over (a Decision says why), as a machine that is down is.
+ * passed over (a Decision says why), as a machine that is down is. A machine that lists no tools at all still takes
+ * copies, after the others: Studio MCP lists its tools only once a Studio has connected, so with none open there the
+ * copy is what brings them (edu refused every copy for 19 hours, 2026-12-25). The copy then waits for the list
+ * (TEST_COPIES_TOOLS_LISTED_WAIT_MS) before anything runs in it.
  *
  * Why: home joined with "Playtests here" on while the gateway still listed 0 of its tools (the list is read when the
  *   machine connects, before Studio there was open); every copy there connected and then had execute_luau refused,

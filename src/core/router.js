@@ -252,13 +252,22 @@ export class Router {
   }
 
   /**
+   * Whether a machine lists the tool playtests need (PLAYTESTS_MACHINE_NEEDS_TOOL); null when it lists no tools at all.
+   * @param {string} machine @returns {boolean|null}
+   */
+  studioToolsListed(machine) {
+    const tools = /** @type {{name: string}[]} */ (this.backends.get(machine)?.tools ?? []);
+    return tools.length ? tools.some((t) => t.name === PLAYTESTS_MACHINE_NEEDS_TOOL) : null;
+  }
+
+  /**
    * Where a test copy may go, best first (see playtestPick.js). The caller
    * supplies what the router does not track: open copies, queue lengths and
    * sign-in state per machine.
    * @param {{asked?: string|null, state?: Record<string, Partial<Pick<PickMachine, 'copies'|'queue'|'signIn'>>>}} [o]
    */
   pickPlaytestMachines({ asked, state = {} } = {}) {
-    const machines = [...this.backends.values()].map((b) => ({ ...machineBasics(b), studioTools: (b.tools ?? []).some((/** @type {{name: string}} */ t) => t.name === PLAYTESTS_MACHINE_NEEDS_TOOL), linkStale: this.hooks.linkStale?.(b.id) === true, unanswered: this.hooks.hostUnanswered?.(b.id) ?? null, ...state[b.id] }));
+    const machines = [...this.backends.values()].map((b) => ({ ...machineBasics(b), studioTools: this.studioToolsListed(b.id), linkStale: this.hooks.linkStale?.(b.id) === true, unanswered: this.hooks.hostUnanswered?.(b.id) ?? null, ...state[b.id] }));
     return pickPlaytestMachines({ rules: this.rules, machines, hub: this.hub(), asked });
   }
 

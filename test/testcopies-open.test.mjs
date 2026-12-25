@@ -13,7 +13,7 @@ import { createFeature as createSignIn } from '../src/features/signIn/index.js';
 import { createFeature as createTestCopies } from '../src/features/testCopies/index.js';
 import { parseProjectJson } from '../src/features/testCopies/project.js';
 import { isTestCopyFile } from '../src/machines/placeHost.js';
-import { TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS } from '../src/constants/testCopies.js';
+import { TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS, TEST_COPIES_TOOLS_LISTED_WAIT_MS } from '../src/constants/testCopies.js';
 
 const PLACE = 555;
 const AGENT_ALLOWED = { machines: { agent: { 'machines.mode': 'both' } } };
@@ -609,16 +609,39 @@ test('room is first come first served: run_playtest waits until room frees (no 6
   assert.equal(s.tc.copies.waitingForRoom(), 0);
 });
 
+test('a machine with no Studio open lists no tools: a copy opens there and waits for the list it brings before anything runs in it (edu 2026-12-25)', async () => {
+  const seen = [];
+  const s = await setup({ deps: { injectHarness: async () => { seen.push(agent.tools.length); return { ok: true }; } } });
+  const agent = s.backends.find((b) => b.id === 'agent');
+  const listed = agent.tools;
+  agent.tools = [];
+  let asked = 0;
+  agent.listToolsIfEmpty = async () => { if (++asked === 3) agent.tools = listed; return agent.tools.length > 0; };
+  assert.deepEqual(s.tc.copies.playtestMachines(), ['agent']);
+  const r = await s.open({ project: 'harbor', machine: 'agent', harness: true });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(asked, 3, 'asked until the tools were listed');
+  assert.deepEqual(seen, [listed.length], 'the harness went in only once they were');
+
+  // Never listed: the wait ends and the copy still answers.
+  agent.tools = [];
+  agent.listToolsIfEmpty = async () => false;
+  const t0 = s.clock.now();
+  const late = await s.open({ project: 'harbor', machine: 'agent' });
+  assert.ok(late.opened.target_studio_id, JSON.stringify(late));
+  assert.ok(s.clock.now() - t0 >= TEST_COPIES_TOOLS_LISTED_WAIT_MS);
+});
+
 test('several machines: a copy asked for one machine waits only behind copies that want the same room; a full Mac never holds one for a Windows PC (Alex 2026-12-07)', async () => {
   const s = await setup({
     machines: [{ id: 'win' }, { id: 'agent', os: 'mac', remote: true }, { id: 'home', os: 'windows', remote: true }],
     values: { machines: { agent: { 'machines.mode': 'both', 'testCopies.maxPerMachine': 1 }, home: { 'machines.mode': 'both' } } },
   });
   assert.deepEqual(s.tc.copies.playtestMachines(), ['agent', 'home'], 'the hub and machines without Playtests here never take run_playtest slots');
-  // home connected before its Studio tools were listed (2026-12-07 11:57Z): it takes no copies until they are.
+  // home's list lacks execute_luau (2026-12-07 11:57Z): it takes no copies until it has it.
   const home = s.backends.find((b) => b.id === 'home');
   const listed = home.tools;
-  home.tools = [];
+  home.tools = [{ name: 'list_roblox_studios' }];
   assert.deepEqual(s.tc.copies.playtestMachines(), ['agent']);
   const refused = await s.tc.copies.open({ project: 'harbor', machine: 'home' });
   assert.equal(refused.ok, false);

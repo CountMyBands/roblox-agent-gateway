@@ -39,7 +39,7 @@ const COPY_TOOL = 'open_test_copy';
  * @property {'signed_in'|'signed_out'|'unknown'} [signIn]
  * @property {number} [copies]  test copies open there now
  * @property {number} [queue]   agents waiting in its playtest queues
- * @property {boolean} [studioTools]  it lists PLAYTESTS_MACHINE_NEEDS_TOOL (false: connected, but its Studio tools are not listed)
+ * @property {boolean|null} [studioTools]  it lists PLAYTESTS_MACHINE_NEEDS_TOOL (false: its list lacks it; null: it lists no tools at all, as with no Studio open there)
  * @property {boolean} [linkStale]  its Studio link is older than its Studio and restarts once its runs end (machines.staleLinkRestart)
  * @property {{method: string, at: string}|null} [unanswered]  its app let a request time out and has not answered one since (DEVICES_UNANSWERED_SKIPS_PLAYTESTS)
  *
@@ -116,7 +116,8 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
     // TOOLS_MACHINE_ARGUMENT: a machine whose tool switches turn open_test_copy off never takes a copy.
     if (toolOff(m.id)) return skip({ rule: 'tools.disabled' }, `'${m.id}' has open_test_copy turned off`, { tool: COPY_TOOL });
     if (m.state !== 'connected') return skip({ rule: 'machines.mode', agentText: PLAYTESTS_MACHINE_DOWN_TEXT }, `'${m.id}' is not connected`, { state: m.state });
-    // PLAYTESTS_MACHINE_NEEDS_TOOL: connected, but with no Studio tools listed every call in a copy there is refused.
+    // PLAYTESTS_MACHINE_NEEDS_TOOL: connected, but its list lacks the tool every call in a copy needs. An empty list
+    // (null) is no Studio open there: the copy itself brings the tools.
     if (m.studioTools === false) return skip({ constant: 'playtests.PLAYTESTS_MACHINE_NEEDS_TOOL' }, `'${m.id}' lists no ${PLAYTESTS_MACHINE_NEEDS_TOOL} yet (its Studio tools are not listed)`, { tool: PLAYTESTS_MACHINE_NEEDS_TOOL });
     // machines.staleLinkRestart: every call there answers "Client proxy is out of date" until its link restarts.
     if (m.linkStale) return skip({ rule: 'machines.staleLinkRestart' }, `'${m.id}' waits for its Studio link to restart (its Studio updated)`, {});
@@ -138,9 +139,10 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
     if (s) skipped.push(s); else ok.push(m);
   }
   // playtests.order: with an order set, the first listed machine that can take the copy comes first (fill in order);
-  // empty, the fewest open copies first (spread evenly).
+  // empty, the fewest open copies first (spread evenly). A machine that lists no tools yet comes after the rest.
   const at = playtestOrder(rules);
-  const rank = (/** @type {PickMachine} */ a, /** @type {PickMachine} */ b) => at(a.id) - at(b.id) || (a.copies ?? 0) - (b.copies ?? 0) || (a.queue ?? 0) - (b.queue ?? 0);
+  const bare = (/** @type {PickMachine} */ m) => (m.studioTools === null ? 1 : 0);
+  const rank = (/** @type {PickMachine} */ a, /** @type {PickMachine} */ b) => bare(a) - bare(b) || at(a.id) - at(b.id) || (a.copies ?? 0) - (b.copies ?? 0) || (a.queue ?? 0) - (b.queue ?? 0);
   if (ok.length) return { candidates: ok.sort(rank).map((m) => m.id), skipped };
   // No allowed machine can take it: never another machine (PLAYTESTS_MACHINE_DOWN_TEXT).
 

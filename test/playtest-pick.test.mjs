@@ -131,6 +131,14 @@ test('a connected machine whose Studio tools are not listed yet is passed over, 
   assert.deepEqual(pick(r, { machines: [up('win'), up('home')] }).candidates, ['home']);
 });
 
+test('a machine that lists no tools at all (no Studio open there) takes a copy, after the machines that list theirs (edu 2026-12-25)', () => {
+  const r = rules({ machines: allow('agent', 'home') });
+  const p = pick(r, { machines: [up('win'), up('home', { studioTools: null }), up('agent', { studioTools: true, copies: 2 })] });
+  assert.deepEqual(p.candidates, ['agent', 'home']);
+  assert.deepEqual(p.skipped, []);
+  assert.deepEqual(pick(r, { machines: [up('win'), up('home', { studioTools: null })], asked: 'home' }).candidates, ['home']);
+});
+
 test('a named machine that does not exist or is off is refused naming machines.enabled', () => {
   const r = rules({ machines: allow('agent') });
   assert.equal(pick(r, { asked: 'ghost' }).refusal.rule, 'machines.enabled');

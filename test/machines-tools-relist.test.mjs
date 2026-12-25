@@ -35,6 +35,20 @@ test('MACHINES_EMPTY_TOOLS_RELIST_MS: a Studio MCP that never says its tools cha
   assert.ok(activity.list().some((e) => /^tool list now \d+ tools \(was 0\): it had none at connect$/.test(e.message ?? '')));
 });
 
+test('listToolsIfEmpty: a test copy that just connected reads the list at once, without waiting for the next ask (edu, 2026-12-25)', async (t) => {
+  const rules = createRegistry();
+  const activity = new Activity(rules);
+  const b = new Backend({ id: 'home', label: 'home', enabled: true, transport: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'home', MOCK_TOOLS_AFTER_MS: '400', MOCK_LIST_CHANGED_SILENT: '1' } } },
+    { rules, activity, studioMcp: null });
+  t.after(() => b.stop());
+  assert.equal(await b.listToolsIfEmpty(), false, 'no link yet');
+  assert.equal(await b.connect(), true);
+  assert.equal(b.tools.length, 0);
+  await new Promise((resolve) => { setTimeout(resolve, 600); });
+  assert.equal(await b.listToolsIfEmpty(), true);
+  assert.ok(b.tools.some((tool) => tool.name === 'execute_luau'));
+});
+
 test('MACHINES_LINK_DOWN_WORDS: a down link says a few words on why ("Timed out"); a connected one says nothing', () => {
   const rules = createRegistry();
   const local = new Backend({ id: 'edu', label: 'edu', enabled: true, transport: { kind: 'local', command: 'StudioMCP', args: [] } }, { rules, activity: new Activity(rules), studioMcp: null });
