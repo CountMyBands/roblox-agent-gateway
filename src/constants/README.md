@@ -7,7 +7,7 @@ Until 2026-12-04 most of these were catalog rules marked `fixed: true`. Rules ca
 ## Conventions
 
 - **One file per area**, named after the rule catalog group it belongs with: `machines.js`, `launches.js`, `uploads.js`… The settings for an area are in `../rules/catalog/<area>.js`, its constants in `<area>.js` here.
-- **Plain named exports in UPPER_SNAKE**, one `export const` per value: `export const STUDIO_LAUNCH_POLL_MS = 3000;`. No objects that group them. Import what you use: `import { STUDIO_LAUNCH_POLL_MS } from '../constants/launches.js';`.
+- **Plain named exports in UPPER_SNAKE**, one `export const` per value: `export const STUDIO_LAUNCH_POLL_MS = 1000;`. No objects that group them. Import what you use: `import { STUDIO_LAUNCH_POLL_MS } from '../constants/launches.js';`.
 - **The name is the old rule id in UPPER_SNAKE**: `studio.launch.pollMs` became `STUDIO_LAUNCH_POLL_MS`, `gateway.readOnlyTools` became `GATEWAY_READ_ONLY_TOOLS`. Units stay in the name (`_MS`, `_MB`, `_SECONDS`). A search for the old id finds the constant's comment ("Was the fixed rule …").
 - **Every export has a `/** */` comment right above it** saying what it is (the first line, with its unit), why it has this value (`Why:`), and where it lived in v2 (`v2:` file:line or config key). Where it came from goes in `Learned from:` (date, commit). The comment also says whether it is a safety rail, a platform fact, the user-specific, only told to agents, and which tools it applies to. `npm run check:rules` fails on an export without one.
 - **Lists and objects are frozen** (`Object.freeze`), so no code can change a constant at runtime.
