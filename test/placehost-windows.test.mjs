@@ -18,7 +18,7 @@ import { createFakeRunner } from '../src/machines/hosts/fakeRun.js';
 import { parseSignInScan } from '../src/features/signIn/scan.js';
 
 // What v2 ran, captured from lib/place-hosts.js with child_process faked
-// (2026-12-04). "<script>" stands for the -EncodedCommand base64 of `script`.
+// (2026-12-04), plus v3's exited processes (an exited one is gone). "<script>" stands for the -EncodedCommand base64 of `script`.
 const V2 = {
   "winLocal.list": [
     {
@@ -31,7 +31,7 @@ const V2 = {
         "-EncodedCommand",
         "<script>"
       ],
-      "script": "$ErrorActionPreference='SilentlyContinue'\n$t=@{};foreach($p in (Get-Process RobloxStudioBeta)){$t[$p.Id]=$p.MainWindowTitle}\n$n=Get-Date\n$r=@(Get-CimInstance Win32_Process -Filter \"Name='RobloxStudioBeta.exe'\"|%{@{pid=[int]$_.ProcessId;session=[int]$_.SessionId;age=[int]($n-$_.CreationDate).TotalSeconds;commandLine=$_.CommandLine;title=$t[[int]$_.ProcessId]}})\n'GATEWAY_JSON:'+(ConvertTo-Json -Compress -InputObject $r)"
+      "script": "$ErrorActionPreference='SilentlyContinue'\n$t=@{};$x=@{};foreach($p in (Get-Process RobloxStudioBeta)){$t[$p.Id]=$p.MainWindowTitle;if($p.HasExited){$x[$p.Id]=$true}}\n$n=Get-Date\n$r=@(Get-CimInstance Win32_Process -Filter \"Name='RobloxStudioBeta.exe'\"|?{-not $x[[int]$_.ProcessId]}|%{@{pid=[int]$_.ProcessId;session=[int]$_.SessionId;age=[int]($n-$_.CreationDate).TotalSeconds;commandLine=$_.CommandLine;title=$t[[int]$_.ProcessId]}})\n'GATEWAY_JSON:'+(ConvertTo-Json -Compress -InputObject $r)"
     }
   ],
   "winLocal.fileExists": [
@@ -107,7 +107,7 @@ const V2 = {
         "-EncodedCommand",
         "<script>"
       ],
-      "script": "$ErrorActionPreference='SilentlyContinue'\nStop-Process -Id 321 -Force\nfor($i=0;$i -lt 20 -and (Get-Process -Id 321);$i++){Start-Sleep -Milliseconds 250}\n$gone=-not (Get-Process -Id 321)\nif($gone){Start-Sleep -Milliseconds 500}\n$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('QzpcVXNlcnNcbWVcQXBwRGF0YVxMb2NhbFxSQUdccGxhY2VzXGhhcmJvci0yMDI2MTIwNC0xMjAwMDAucmJ4bA=='))\nRemove-Item -LiteralPath $p,($p+'.lock') -Force -ErrorAction SilentlyContinue\n'GATEWAY_JSON:'+(ConvertTo-Json -Compress -InputObject @{ok=$gone})"
+      "script": "$ErrorActionPreference='SilentlyContinue'\nStop-Process -Id 321 -Force\nfor($i=0;$i -lt 20 -and (Get-Process -Id 321);$i++){Start-Sleep -Milliseconds 250}\n$gone=-not (Get-Process -Id 321|?{-not $_.HasExited})\nif($gone){Start-Sleep -Milliseconds 500}\n$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('QzpcVXNlcnNcbWVcQXBwRGF0YVxMb2NhbFxSQUdccGxhY2VzXGhhcmJvci0yMDI2MTIwNC0xMjAwMDAucmJ4bA=='))\nRemove-Item -LiteralPath $p,($p+'.lock') -Force -ErrorAction SilentlyContinue\n'GATEWAY_JSON:'+(ConvertTo-Json -Compress -InputObject @{ok=$gone})"
     }
   ],
   "winLocal.stopPlain": [
@@ -121,7 +121,7 @@ const V2 = {
         "-EncodedCommand",
         "<script>"
       ],
-      "script": "$ErrorActionPreference='SilentlyContinue'\nStop-Process -Id 321 -Force\nfor($i=0;$i -lt 20 -and (Get-Process -Id 321);$i++){Start-Sleep -Milliseconds 250}\n$gone=-not (Get-Process -Id 321)\nif($gone){Start-Sleep -Milliseconds 500}\n'GATEWAY_JSON:'+(ConvertTo-Json -Compress -InputObject @{ok=$gone})"
+      "script": "$ErrorActionPreference='SilentlyContinue'\nStop-Process -Id 321 -Force\nfor($i=0;$i -lt 20 -and (Get-Process -Id 321);$i++){Start-Sleep -Milliseconds 250}\n$gone=-not (Get-Process -Id 321|?{-not $_.HasExited})\nif($gone){Start-Sleep -Milliseconds 500}\n'GATEWAY_JSON:'+(ConvertTo-Json -Compress -InputObject @{ok=$gone})"
     }
   ],
   "winLocal.scan": [
@@ -339,6 +339,7 @@ test('Windows: playChildren walks ParentProcessId to every Studio the copy start
 });
 
 test('Windows: stopProcesses forces every pid and waits until all are gone; stopStudio ends the test Studios before the copy', async () => {
+  assert.match(psStopAll([620, 630, 610]), /\$gone=-not \(Get-Process -Id \$ids\|\?\{-not \$_\.HasExited\}\)/, 'one Windows still lists after it exited is gone');
   assert.match(psStopAll([620, 630, 610]), /\$ids=@\(620,630,610\)\r?\nStop-Process -Id \$ids -Force/);
   assert.throws(() => psStopAll([Number('1; Remove-Item C:\\')]), /not a process id/);
   const stuck = host(['GATEWAY_JSON:{"ok":false}']);

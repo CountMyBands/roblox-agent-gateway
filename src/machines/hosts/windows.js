@@ -12,6 +12,9 @@
 //     reused pid is never taken for a child) and ended before the copy, as on
 //     a Mac (STUDIO_CLOSE_ENDS_PLAY_CHILDREN). Stop-Process never ends a
 //     process's children by itself.
+//   - A process that has exited is gone, listed by Windows or not. One ended while the PC was out of memory can keep a
+//     last thread stuck in the kernel: Windows lists it until the PC restarts and no Stop-Process removes it. Four
+//     such copies held every test-copy slot on the hub for 9 hours, ended again on every sweep (2026-12-25).
 //   - Studio's per-account settings (the MCP server switch) are read and
 //     written from this PC's files, so a PC that signs into a new account gets it on.
 // v2: lib/place-hosts.js:124-176, 279-284, 318-336, 375-443.
@@ -70,11 +73,11 @@ export const SIGN_IN_EVENTS = eitherPattern(SIGN_IN_PATTERNS_DIALOG, SIGN_IN_PAT
 
 // ------------------------------------------------------------ scripts
 
-/** Studio processes with their session, age, command line and window title. */
+/** Studio processes that have not exited, with their session, age, command line and window title. */
 export const psList = () => `$ErrorActionPreference='SilentlyContinue'
-$t=@{};foreach($p in (Get-Process ${STUDIO_PROCESS})){$t[$p.Id]=$p.MainWindowTitle}
+$t=@{};$x=@{};foreach($p in (Get-Process ${STUDIO_PROCESS})){$t[$p.Id]=$p.MainWindowTitle;if($p.HasExited){$x[$p.Id]=$true}}
 $n=Get-Date
-$r=@(Get-CimInstance Win32_Process -Filter "Name='${STUDIO_PROCESS}.exe'"|%{@{pid=[int]$_.ProcessId;session=[int]$_.SessionId;age=[int]($n-$_.CreationDate).TotalSeconds;commandLine=$_.CommandLine;title=$t[[int]$_.ProcessId]}})
+$r=@(Get-CimInstance Win32_Process -Filter "Name='${STUDIO_PROCESS}.exe'"|?{-not $x[[int]$_.ProcessId]}|%{@{pid=[int]$_.ProcessId;session=[int]$_.SessionId;age=[int]($n-$_.CreationDate).TotalSeconds;commandLine=$_.CommandLine;title=$t[[int]$_.ProcessId]}})
 '${MARK}'+(ConvertTo-Json -Compress -InputObject $r)`;
 
 /** @param {string} file */
@@ -101,7 +104,8 @@ export const psStudioExe = () => `${PS_STUDIO_EXE}
 
 /**
  * Stop-Process -Force, then wait until it is gone; with a test copy, delete
- * the file and Studio's lock beside it too.
+ * the file and Studio's lock beside it too. One still listed after the wait
+ * but exited counts as gone (the wait is for its handles on the file).
  * @param {number} pid @param {string|null} [file]
  */
 export function psStop(pid, file = null) {
@@ -112,13 +116,13 @@ export function psStop(pid, file = null) {
   return `$ErrorActionPreference='SilentlyContinue'
 Stop-Process -Id ${p} -Force
 for($i=0;$i -lt ${POLLS} -and (Get-Process -Id ${p});$i++){Start-Sleep -Milliseconds ${STUDIO_HOST_STOP_POLL_MS}}
-$gone=-not (Get-Process -Id ${p})
+$gone=-not (Get-Process -Id ${p}|?{-not $_.HasExited})
 if($gone){Start-Sleep -Milliseconds ${STUDIO_HOST_STOP_SETTLE_MS}}${remove}
 '${MARK}'+(ConvertTo-Json -Compress -InputObject @{ok=$gone})`;
 }
 
 /**
- * Stop-Process -Force on several processes, then wait until every one is gone.
+ * Stop-Process -Force on several processes, then wait until every one is gone (or has exited, as psStop).
  * @param {number[]} pids
  */
 export function psStopAll(pids) {
@@ -127,7 +131,7 @@ export function psStopAll(pids) {
 $ids=@(${list})
 Stop-Process -Id $ids -Force
 for($i=0;$i -lt ${POLLS} -and (Get-Process -Id $ids);$i++){Start-Sleep -Milliseconds ${STUDIO_HOST_STOP_POLL_MS}}
-$gone=-not (Get-Process -Id $ids)
+$gone=-not (Get-Process -Id $ids|?{-not $_.HasExited})
 if($gone){Start-Sleep -Milliseconds ${STUDIO_HOST_STOP_SETTLE_MS}}
 '${MARK}'+(ConvertTo-Json -Compress -InputObject @{ok=$gone})`;
 }
