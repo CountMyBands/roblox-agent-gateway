@@ -22,7 +22,7 @@ import { Activity } from '../src/core/activity.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import {
-  DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_HUB_ONLY_ACTIONS_TEXT, DEVICES_OWN_MACHINE_SETTINGS,
+  DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_OWN_MACHINE_SETTINGS, DEVICES_PERMISSIONS,
 } from '../src/constants/devices.js';
 import { MOCK, mockMachine, testDeps, tmpDir, waitFor } from './helpers.mjs';
 
@@ -310,10 +310,11 @@ test('the dashboard on the device port: a device reads the views, cannot change 
     const connect = await onDevicePort(gw, 'GET', '/api/connect', { token });
     assert.deepEqual(connect.body, { machine: 'studio_imac', mcpUrl: d.app.agentMcp.url });
 
-    // Hub-only actions are refused.
+    // What the hub did not give it is refused, naming the permission.
     const setting = await onDevicePort(gw, 'POST', '/api/settings', { token, body: { rule: 'uploads.locked', value: true } });
     assert.equal(setting.status, 403);
-    assert.ok(setting.body.error.startsWith(DEVICES_HUB_ONLY_ACTIONS_TEXT));
+    assert.equal(setting.body.reason, 'devices.canChangeSettings');
+    assert.match(setting.body.error, /'studio_imac' may not change this setting: turn on "Can change all settings" for it on the hub\./);
     assert.equal((await onDevicePort(gw, 'POST', '/api/devices/pairing', { token })).status, 403);
     assert.equal((await onDevicePort(gw, 'DELETE', '/api/devices/win/tokens', { token })).status, 403);
     assert.equal((await onDevicePort(gw, 'POST', '/api/devices/win/tokens', { token })).status, 403);
@@ -321,7 +322,7 @@ test('the dashboard on the device port: a device reads the views, cannot change 
     // Its own playtests (DEVICES_OWN_MACHINE_SETTINGS): Playtests here and Test copies at once on its own machine only,
     // without canApprove; never another machine's, never another setting, never unlocking.
     const mine = await onDevicePort(gw, 'GET', '/api/settings', { token });
-    assert.deepEqual(mine.body.you, { hub: false, device: 'studio_imac', mayChange: [...DEVICES_OWN_MACHINE_SETTINGS], mayChangeOthers: {} });
+    assert.deepEqual(mine.body.you, { hub: false, device: 'studio_imac', mayChange: [...DEVICES_OWN_MACHINE_SETTINGS], mayChangeOthers: {}, permissions: [], fromHub: [...DEVICES_PERMISSIONS] });
     assert.deepEqual((await onDevicePort(gw, 'GET', '/api/devices-map', { token })).body.you, mine.body.you);
     const off = await onDevicePort(gw, 'POST', '/api/settings', { token, body: { rule: 'machines.mode', scope: 'machine', target: 'studio_imac', value: 'both' } });
     assert.equal(off.status, 200, off.text);
@@ -344,7 +345,7 @@ test('the dashboard on the device port: a device reads the views, cannot change 
     ]) {
       const r = await onDevicePort(gw, 'POST', '/api/settings', { token, body });
       assert.equal(r.status, 403, JSON.stringify(body));
-      assert.ok(r.body.error.startsWith(DEVICES_HUB_ONLY_ACTIONS_TEXT));
+      assert.ok(['devices.canChangeSettings', 'devices.canChangeOtherModes'].includes(r.body.reason), r.text);
     }
     const hubChange = await api('POST', '/settings', { rule: 'machines.mode', scope: 'machine', target: 'win', value: 'developer' });
     assert.equal(hubChange.status, 200);

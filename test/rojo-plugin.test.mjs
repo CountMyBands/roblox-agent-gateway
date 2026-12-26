@@ -652,7 +652,7 @@ test('G2: another machine\'s plugin (through its tunnel) gets only the panel\'s 
   ]) {
     const r = await mac(method, route, body);
     assert.equal(r.status, 403, `${method} ${route}`);
-    assert.match(r.body.error, /Only the hub manages Rojo projects/);
+    assert.match(r.body.error, /This machine may not manage Rojo projects/);
   }
   assert.equal(w.feature.api.list().length, before, 'no project added');
   assert.equal(w.procs.spawned.length, 0, 'no server started');

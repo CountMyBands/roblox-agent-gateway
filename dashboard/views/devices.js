@@ -9,7 +9,7 @@
 // basics (uptime, place, state).
 // Data: GET /api/devices-map every 3 s (paused while the page is hidden).
 import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, routeName, routeFailLine, ROUTE_WORDS, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK, panelRoute, agoWords, modeMarks, MODES } from '../ui.js';
-import { get, getShared, peekShared, post, isHub, deviceMayChange } from '../api.js';
+import { get, getShared, peekShared, post, isHub, can, deviceMayChange } from '../api.js';
 import { projectPanel } from './projectPanel.js';
 import { RAW_TARGET_ID, PLACE_ID_SUFFIX, AGENT_COPY_NAME, NO_GAME_NAME, gameNameFrom, copyGame, copyTitle, readableStudioName, isReferenceCopy, referenceName, studioName } from '../names.js';
 export { copyGame, copyTitle, readableStudioName, isReferenceCopy, referenceName, studioName };
@@ -709,11 +709,13 @@ export function studioFacts(map, id, { now, proc = null, from = null }) {
  * Publish (it updates the live game); test copies the gateway opened close and
  * restart at once and are never published. publish: the server's answer for
  * this window (GET /api/studio-action/check), undefined while it is being asked; restart: the same answer's restart
- * (off when the gateway can't tell which place or file to reopen; e6c694b).
- * @param {*} map the /api/devices-map answer @param {string} id @param {{hub: boolean, now: number, publish?: {off: string|null}, restart?: {off: string|null}|null}} o
- * @returns {null|{copy: boolean, name: string, actions: {key: 'save'|'publish'|'restart'|'stop', label: string, off: string|null, confirm: boolean}[]}}
+ * (off when the gateway can't tell which place or file to reopen; e6c694b). control: whether this dashboard may save,
+ * restart and close windows on other machines (devices.canControlStudios; a device always may on its own); mayPublish:
+ * devices.canPublish. off: why no button works now, the one line the panel shows under them.
+ * @param {*} map the /api/devices-map answer @param {string} id @param {{control: boolean, mayPublish: boolean, now: number, publish?: {off: string|null}, restart?: {off: string|null}|null}} o
+ * @returns {null|{copy: boolean, name: string, off?: string|null, actions: {key: 'save'|'publish'|'restart'|'stop', label: string, off: string|null, confirm: boolean}[]}}
  */
-export function windowActions(map, id, { hub, now, publish, restart = null }) {
+export function windowActions(map, id, { control, mayPublish, now, publish, restart = null }) {
   const s = id ? (map.studios ?? []).find((/** @type {*} */ x) => x.id === id) ?? null : null;
   const c = findCopy(map, id);
   if (!s && !c) return null;
@@ -722,12 +724,13 @@ export function windowActions(map, id, { hub, now, publish, restart = null }) {
   void now;
   const playing = Boolean(s?.heldBy);
   /** Why none of them can run, or null. */
-  const all = !hub ? 'Only the hub PC can do this'
-    : map.gateway?.mode && map.gateway.mode !== 'full' ? 'The gateway is only watching for now'
+  const cant = control || (map.you?.device && map.you.device === machineId) ? null : 'This device can’t control Studio windows on other machines. The hub can allow it in Settings.';
+  const busyNow = map.gateway?.mode && map.gateway.mode !== 'full' ? 'The gateway is only watching for now'
       : machine && machine.state !== 'connected' ? `${machineName(machine.label, machineId)} is not connected`
         : c && c.state === 'built' ? 'Not opened yet'
             : playing ? 'A playtest is running: stop it first'
               : null;
+  const all = cant ?? busyNow;
   // Only a window that really isn't answering (not one with an old plugin or the relay off: those still save).
   const stuck = s && (s.status === 'quarantined' || s.status === 'unresponsive' || s.health?.reason === 'mcpDisconnected') ? 'Studio is not answering' : null;
   const noPlace = s?.owner === 'startPage' || s?.noPlaceOpen ? 'No place is open in this window' : null;
@@ -736,11 +739,11 @@ export function windowActions(map, id, { hub, now, publish, restart = null }) {
   // "Opening…" says why (the user 2026-12-08).
   if (c && c.state !== 'built' && (c.state === 'starting' || !c.target)) return { copy: true, name, actions: [] };
   return {
-    copy: Boolean(c), name,
+    copy: Boolean(c), name, off: all,
     actions: [
       { key: 'save', label: 'Save', off: all ?? noPlace ?? stuck, confirm: false },
       // Publish saves first, so a window that can't save can't publish.
-      ...(c ? [] : [{ key: /** @type {const} */ ('publish'), label: 'Publish', off: all ?? noPlace ?? stuck ?? (publish ? publish.off : 'Checking the upload key…'), confirm: true }]),
+      ...(c ? [] : [{ key: /** @type {const} */ ('publish'), label: 'Publish', off: (mayPublish ? null : 'This device can’t publish games') ?? busyNow ?? noPlace ?? stuck ?? (publish ? publish.off : 'Checking the upload key…'), confirm: true }]),
       { key: 'restart', label: 'Restart', off: all ?? noPlace ?? restart?.off ?? null, confirm: !c },
       { key: 'stop', label: 'Close', off: all, confirm: !c },
     ],
@@ -917,8 +920,8 @@ export function closeErrorText(e) {
 }
 
 /**
- * The "Add project" button in a machine's side panel (and on its Projects card). Only the hub
- * adds projects, so a paired device sees nothing; a machine that may host
+ * The "Add project" button in a machine's side panel (and on its Projects card). A device
+ * without devices.canManageRojo sees nothing (hub: this dashboard may add projects); a machine that may host
  * (rojo.mayHost: the map's 'rojoHost' role) gets the button; any other a quiet
  * disabled row whose tooltip says where to allow it.
  * @param {*} column a buildModel column @param {{hub: boolean}} o
@@ -1159,7 +1162,7 @@ export async function mount(ctx) {
   const panelEl = h('aside', { class: 'dv-panel', 'aria-label': 'Details' });
   // A clicked Rojo project: the same inspector Projects opens (the user 2026-12-07: "make it so the side bar is the same").
   const projPanel = projectPanel({
-    ctx, hub: isHub(),
+    ctx, hub: can('devices.canManageRojo'),
     // Loaded, not imported: Projects imports this page, and Retry must be able to load a fresh copy of either.
     lib: import('./projects.js').then((P) => ({ ...P, syncChoices, choiceSub, syncAsk, syncRefusal, holderDownLine })),
     onChange: () => { if (alive) { lastPanelSig = ''; draw(); } },
@@ -1176,9 +1179,9 @@ export async function mount(ctx) {
   root.append(canvas, setupEl, legend, panelEl);
   render(view, root);
 
-  // Top bar: Map only — + Add machine on hub (no List toggle, no duplicate Settings button)
+  // Top bar: Map only — + Add machine where this dashboard may pair (devices.canManageMachines;no List toggle, no duplicate Settings button)
   const drawActions = () => render(ctx.actions(),
-    isHub() ? h('button', { class: 'btn', onclick: () => ctx.navigate('#/add-machine') }, '+ Add machine') : null);
+    can('devices.canManageMachines') ? h('button', { class: 'btn', onclick: () => ctx.navigate('#/add-machine') }, '+ Add machine') : null);
   drawActions();
 
   // Pan & zoom (NEVER shrinks when selecting a node!)
@@ -1309,7 +1312,7 @@ export async function mount(ctx) {
       if (live) panIntoClearArea(live);
     });
     if (kind === 'studio' || kind === 'copy') {
-      if (isHub() && kind === 'studio' && id) void loadPublish(id);
+      if (kind === 'studio' && id && (mayControl(id) || can('devices.canPublish'))) void loadPublish(id);
     }
   }
 
@@ -1348,6 +1351,9 @@ export async function mount(ctx) {
   };
   document.addEventListener('keydown', onKey);
 
+  /** Whether this dashboard may save, restart and close a window: any with devices.canControlStudios, else its own machine's. @param {string} id */
+  const mayControl = (id) => can('devices.canControlStudios') || Boolean(data?.you?.device && String(id).startsWith(`${data.you.device}:`));
+
   // Data loading
   async function loadPublish(id) {
     try {
@@ -1363,7 +1369,7 @@ export async function mount(ctx) {
       const [m, act, su] = await Promise.all([
         getShared('/devices-map'),
         wantsActivity() ? get('/activity?kind=call').catch(() => null) : null,
-        isHub() && !setupDone ? get('/setup').catch(() => null) : null,
+        can('devices.canManageMachines') && !setupDone ? get('/setup').catch(() => null) : null,
       ]);
       data = m; error = null; hasFreshData = true;
       if (su !== null) {
@@ -1615,7 +1621,7 @@ export async function mount(ctx) {
     const panelExtra = sel?.kind === 'machine'
       ? [
         selMachine?.studioAccount, selMachine?.assetWarning, selMachine?.reach, selMachine?.signIn,
-        selMachine?.mode, selMachine?.testCopiesMax, selMachine?.placesAgentsCantOpen, data?.you?.mayChange, data?.you?.mayChangeOthers,
+        selMachine?.mode, selMachine?.testCopiesMax, selMachine?.placesAgentsCantOpen, data?.you?.mayChange, data?.you?.mayChangeOthers, data?.you?.permissions,
         [...fixSaid.entries()].filter(([k]) => k.startsWith(`${sel.id}:`)),
         [...playtestSaid.entries()].filter(([k]) => k.startsWith(`${sel.id}|`)),
       ]
@@ -1900,7 +1906,7 @@ export async function mount(ctx) {
    * its Add button (Enter and Add are the same submit). Grey and quiet; a refusal is one line under the rows. A click
    * shows as chosen at once and falls back if the save is refused, so nothing dims while it saves.
    * The hub's own dashboard changes them on every machine; a paired device changes its own Mode and Test copies at
-   * once only (deviceMayChange, DEVICES_OWN_MACHINE_SETTINGS), and other devices' Mode while the hub has devices.canChangeOtherModes on for it, as in Settings. What the viewer may not change shows as
+   * once (deviceMayChange, DEVICES_OWN_MACHINE_SETTINGS), and more with devices.canChangeOtherModes or devices.canChangeSettings, as in Settings. What the viewer may not change shows as
    * plain values, never dimmed controls: "View only" on the heading and the chosen Mode in a quiet fill, the number as
    * text, the places without their remove buttons or the add box (on a device's own panel, "Edited on hub" there).
    * @param {*} c a model column @param {*} m its map machine @param {boolean} hub
@@ -1993,7 +1999,7 @@ export async function mount(ctx) {
       if (!c) { if (hasFreshData) dismissSel(); else render(panelEl); return; }
       const m = c.machine;
       const rows = c.groups.flatMap((g) => g.rows);
-      const host = hostAction(c, { hub });
+      const host = hostAction(c, { hub: can('devices.canManageRojo') });
       const agentInfo = latestAgentFor(activityEntries, { machineId: c.id });
       const studioRows = rows.filter((r) => r.kind === 'studio' || r.reference);
       const copyRows = rows.filter((r) => r.kind === 'copy' && !r.reference);
@@ -2035,7 +2041,7 @@ export async function mount(ctx) {
       const problemButton = (it) => {
         const said = fixSaid.get(`${c.id}:${it.key}`) ?? null;
         if (it.button === 'activity') return h('button', { class: 'btn small', onclick: () => ctx.jumpTo(`#/activity?machine=${encodeURIComponent(c.id)}`, { fromLabel: `${c.label} · Devices`, fromHash: hashFor(sel) }) }, 'See what failed');
-        if (!hub) return null;
+        if (!can('devices.canManageMachines') && !(it.button === 'recheckSignIn' && c.id === data?.you?.device)) return null;
         if (it.button === 'pair') return h('button', { class: 'btn small', onclick: () => ctx.navigate(`#/add-machine/code/${encodeURIComponent(c.id)}`) }, 'Pair again');
         if (it.button === 'recheckSignIn') return h('button', { class: 'btn small', disabled: sel?.busy === 'sign-in', onclick: () => void recheckSignIn(c.id) }, sel?.busy === 'sign-in' ? 'Checking…' : 'Re-check');
         const label = it.button === 'turnOnMcp' ? 'Turn on MCP' : it.button === 'updateApp' ? 'Update app' : null;
@@ -2122,7 +2128,9 @@ export async function mount(ctx) {
     const droppedRojo = studioId ? (data?.rojo ?? []).find((r) => r.syncDown?.studioId === studioId) ?? null : null;
     const syncedRojo = studioId ? (data?.rojo ?? []).find((r) => (r.syncing?.target_studio_id ?? r.holder?.studioId ?? r.holder?.target_studio_id) === studioId) ?? null : null;
     const agentInfo = studioId ? latestAgentFor(activityEntries, { studioId }) : null;
-    const wa = windowActions(data ?? {}, sel.id, { hub, now: Date.now(), publish: sel.publish, restart: sel.restart });
+    const control = can('devices.canControlStudios') || Boolean(mId && mId === data?.you?.device);
+    const mayRojo = can('devices.canManageRojo');
+    const wa = windowActions(data ?? {}, sel.id, { control, mayPublish: can('devices.canPublish'), now: Date.now(), publish: sel.publish, restart: sel.restart });
     // The gateway can't tell which place to reopen (e6c694b): no Restart anywhere, its one line instead.
     const restartOff = sel.restart?.off ?? null;
     // health (MCP disconnected / old plugin), else the older pluginProblem: one plain line + its fix.
@@ -2226,7 +2234,9 @@ export async function mount(ctx) {
           h('p', { class: 'dv-said' }, sel.said.text),
           sel.said.retry ? h('button', { class: 'btn small', onclick: () => { if (!sel) return; const step = sel.said?.retry; sel.said = null; if (step === 'publish') sel.ask = { kind: 'publish' }; lastSig = ''; draw(); } }, 'Try again') : null)
           : sel.said ? h('p', { class: `dv-said${sel.said.ok ? '' : ' bad'}` }, sel.said.text) : null,
-        restartOff && !(winIssue?.fix === 'restart') ? h('p', { class: 'dv-said dv-restart-off' }, restartOff) : null,
+        // Why every button is grey (the user 2026-12-26: "why cant i close this"), never grey buttons alone.
+        wa?.off && !winIssue ? h('p', { class: 'dv-said dv-actions-off' }, wa.off) : null,
+        restartOff && !wa?.off && !(winIssue?.fix === 'restart') ? h('p', { class: 'dv-said dv-restart-off' }, restartOff) : null,
         // One banner (the user 2026-12-07): a few words and its button; the gateway's sentence is its tooltip.
         winIssue ? h('div', { class: `dv-banner lv-${problemOf(winIssue.key).level}`, 'data-issue': winIssue.key },
           icon(problemOf(winIssue.key).icon, 'dv-bic'),
@@ -2234,7 +2244,7 @@ export async function mount(ctx) {
             h('b', null, problemTodo(winIssue.key) ?? winIssue.title, winIssue.since ? h('span', { class: 'dv-alert-since' }, ` · ${ago(winIssue.since)}`) : null),
             // Its fix can't run: the gateway's line says why.
             winIssue.fix === 'restart' && restartOff ? h('div', { class: 'muted' }, restartOff) : null),
-          winIssue.fix === 'restart' && hub && studioId && !restartOff ? h('button', {
+          winIssue.fix === 'restart' && control && studioId && !restartOff ? h('button', {
             class: 'btn small',
             disabled: busy || machineSignedOut,
             // The user's own window confirms first, as the header's Restart does (unsaved edits are thrown away).
@@ -2249,12 +2259,12 @@ export async function mount(ctx) {
             if (winIssue) return null; // one banner: the window's own problem first
             return h('div', { class: 'dv-banner lv-needs' }, icon(problemOf(st.key).icon, 'dv-bic'),
               h('div', { class: 'dv-banner-t' }, h('b', null, `${proj}: sync needed`)),
-              hub ? h('button', { class: 'btn small', disabled: busy, onclick: () => void reconnectSync(droppedRojo.project, studioId) }, sel.busy === 'reconnect' ? 'Reconnecting…' : 'Reconnect') : null);
+              mayRojo ? h('button', { class: 'btn small', disabled: busy, onclick: () => void reconnectSync(droppedRojo.project, studioId) }, sel.busy === 'reconnect' ? 'Reconnecting…' : 'Reconnect') : null);
           }
           // Quiet (the user 2026-12-06: "what if i just dont want to sync right now"): one grey line, Reconnect beside it.
           return h('div', { class: 'dv-sync-off' },
             h('span', null, rojoMark(11), sd.waitingPlay ? ` ${proj} resumes after Play` : sd.retrying ? ` Reconnecting ${proj}…` : ` Not syncing ${proj}`),
-            sd.retrying || !hub ? null : h('button', {
+            sd.retrying || !mayRojo ? null : h('button', {
               class: 'btn small', disabled: busy,
               onclick: () => void reconnectSync(droppedRojo.project, studioId),
             }, sel.busy === 'reconnect' ? 'Reconnecting…' : 'Reconnect'));

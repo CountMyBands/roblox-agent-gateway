@@ -7,7 +7,7 @@
 // Data: GET /api/activity, /api/playtests, /api/devices-map, /api/settings.
 import { h, render, icon, ago, localTime, localizeTimes, poll, svg, machineName, machineIconName, metaRows, listSig, segmented } from '../ui.js';
 // standalone view (no cross-view import from devices.js so a broken view never breaks Activity)
-import { get, getShared, peekShared, isHub } from '../api.js';
+import { get, getShared, peekShared, can } from '../api.js';
 import { studioName, copyTitle, copyGame } from '../names.js';
 
 const POLL_MS = 3000;
@@ -281,8 +281,8 @@ export async function mount(ctx) {
     return n;
   }
 
-  /** The hub's machine id, for the empty Playtests line's button (the hub's dashboard only). */
-  const hubId = () => (isHub() ? (S.map?.machines ?? []).find((/** @type {*} */ m) => m.hub || m.roles?.includes('hub'))?.id ?? null : null);
+  /** The hub's machine id, for the empty Playtests line's button (only where this dashboard may change it). */
+  const hubId = () => (can('devices.canChangeSettings') ? (S.map?.machines ?? []).find((/** @type {*} */ m) => m.hub || m.roles?.includes('hub'))?.id ?? null : null);
 
   async function load() {
     const [act, pt, map, settings] = await Promise.all([

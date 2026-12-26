@@ -3,7 +3,7 @@
 // State), grouped by game when a game has multiple places (single-place games stay plain rows), and a docked inspector
 // for the project picked in it, the same inspector Devices opens (projectPanel.js). Grey when fine; red only when it failed, amber only where the user must act. Follow docs/DESIGN.md.
 import { h, render, icon, rojoMark, poll, describeError, machineName, machineIconName, segmented, syncDownLoud, syncDownStatus, ago, problemIcon, problemOf, panelRoute, localClock, localizeTimes } from '../ui.js';
-import { get, getShared, peekShared, isHub } from '../api.js';
+import { get, getShared, peekShared, can } from '../api.js';
 import { hostAction, linkText, studioName, syncLink, syncChoices, choiceSub, syncAsk, syncRefusal, holderDownLine } from './devices.js';
 import { projectPanel, projectInfo, onProjectInfo } from './projectPanel.js';
 
@@ -279,7 +279,7 @@ export async function mount(ctx) {
   const view = ctx.view();
   const root = h('div', { class: 'pj-page' });
   render(view, root);
-  const hub = isHub();
+  const hub = can('devices.canManageRojo'); // the hub, or a device it gave this
 
   /** @type {*[]|null} */ let list = null;
   /** @type {*} */ let map = null;

@@ -299,7 +299,7 @@ test('end-to-end: list_roblox_studios, gateway_status and /api/devices-map ident
   const startFacts = D.studioFacts(map, 'agent:start1', { now: Date.now() });
   assert.equal(startFacts.startPage, true);
   assert.equal(startFacts.facts.find((f) => f.k === 'PID').v, '6553');
-  const startActs = D.windowActions(map, 'agent:start1', { hub: true, now: Date.now() });
+  const startActs = D.windowActions(map, 'agent:start1', { control: true, mayPublish: true, now: Date.now() });
   assert.equal(startActs.actions.find((a) => a.key === 'save').off, 'No place is open in this window');
   assert.equal(startActs.actions.find((a) => a.key === 'stop').off, null, 'Start Page can still be closed');
 });

@@ -9,7 +9,7 @@
 // gateway answers. A page that throws shows "This page hit an error" with Retry
 // (the error goes to the console), and the sidebar keeps working.
 import { h, render, navIcon, icon, poll, onPollError, clearToast, humanError, machineName, syncDownLoud, syncDownStatus, problemOf, problemTodo, windowProblemKey, trapDialogTab } from './ui.js';
-import { get, getShared, signedIn, reachable, isHub } from './api.js';
+import { get, getShared, signedIn, reachable, isHub, can, loadPermissions } from './api.js';
 import { settingsJumpRows } from './jump.js';
 import { studioName, copyTitle } from './names.js';
 
@@ -775,7 +775,7 @@ async function refreshShell() {
       const [tray, map, keys] = await Promise.all([
         get('/tray').catch(() => null),
         getShared('/devices-map').catch(() => null),
-        isHub() ? getShared('/keys').catch(() => null) : Promise.resolve(null),
+        can('devices.canManageKeys') ? getShared('/keys').catch(() => null) : Promise.resolve(null),
       ]);
       shellData = { map, keys };
       uploadsWaiting = Number(tray?.approvals ?? 0) || 0;
@@ -851,5 +851,15 @@ document.addEventListener('keydown', (e) => {
 // No tooltips anywhere (the user 2026-12-07: nothing shows on hover; a click opens the side panel): ui.js h() drops
 // title and data-tip, so no view can add one back.
 
-route();
-poll(refreshShell, SHELL_POLL_MS);
+function start() {
+  route();
+  poll(refreshShell, SHELL_POLL_MS);
+  // The hub gave this device a permission, or took one back: every page draws again with what it may do now.
+  window.addEventListener('rag:permissions-changed', () => {
+    evictAllTabs();
+    remount();
+    if (parse().overlay) void mountOverlay(parse(), { force: true });
+  });
+}
+// The hub's window starts at once; a device first learns what the hub gave it.
+if (isHub() || !signedIn()) start(); else void loadPermissions().then(start);

@@ -8,7 +8,7 @@
 // screened-out image leaves the grid, so a request half decided shows only
 // what still waits ("partial").
 import { h, render, icon, ago, poll, svg, copyText, humanError, notifyShell, showToast, machineName, metaRows, segmented, problemIcon, agoText, closeButton, localDateTime } from '../ui.js';
-import { get, getShared, peekShared, post, blobUrl, isHub } from '../api.js';
+import { get, getShared, peekShared, post, blobUrl, isHub, can } from '../api.js';
 
 const POLL_MS = 3000;
 const FILE_PREFIX = '/api'; // batch[].url is '/api/uploads/...'; blobUrl() adds /api itself
@@ -487,7 +487,7 @@ export async function mount(ctx) {
       if (String(S.sel?.id) === k) S.sel = null;
       notifyShell();
     } catch (e) {
-      if (e?.status === 403 && (e.body?.reason === 'devices.canApprove' || !isHub())) S.viewOnly = true;
+      if (e?.status === 403 && (e.body?.reason === 'devices.canApprove' || (!isHub() && e.body?.reason !== 'devices.canReviewDeclined'))) S.viewOnly = true;
       else S.failures.set(k, humanError(e, 'The decision did not go through.'));
     } finally {
       S.busy.delete(k);
@@ -1072,7 +1072,7 @@ export async function mount(ctx) {
               if (ok) { btn.textContent = 'Copied'; window.setTimeout(() => { if (alive) drawBody(); }, 1500); }
             },
           }, icon('copy'), 'Copy Asset ID') : null,
-          x.reviewable && isHub() ? h('button', { class: 'btn', onclick: () => reviewMyself(x.id) }, 'Review it myself') : null),
+          x.reviewable && can('devices.canReviewDeclined') ? h('button', { class: 'btn', onclick: () => reviewMyself(x.id) }, 'Review it myself') : null),
         S.reviewError ? h('div', { class: 'up-note bad', style: { margin: '10px 0 0' } }, problemIcon('actionFailed'), S.reviewError) : null));
   }
 

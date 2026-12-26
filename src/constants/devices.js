@@ -330,35 +330,43 @@ export const DEVICES_UNPAIR_REVOKES_ALL_TOKENS = true;
 // ---------------------------------------------------------------- what a device may change
 
 /**
- * Only the hub PC may.
+ * Every permission the hub gives a paired device, one switch each on that machine's Settings page (src/rules/catalog/devices.js):
+ * everything the hub's dashboard does is behind one of these, or open to every device.
  *
- * Why: A paired device can run agents and view the dashboard, but the hub's secrets and the commands it runs stay with the hub; devices are refused these whatever their token.
- * v2: lib/request-guard.js:27-42, 88-90 (HUB_ONLY)
- * Learned from: e95f30d, 3c6e053
+ * Why: What a device may do is the hub's to hand out, device by device, never a fixed "only the hub" in the code. Each is off until the hub turns it on, and each refusal names the switch.
+ * v2: lib/request-guard.js:27-42, 88-90 (HUB_ONLY: a fixed list no setting could open)
+ * Learned from: the user, 2026-12-26: "make a change so the hub can delegate all permissions to different devices, stop hiding permissions in code to hub only"
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
- * Applies to: Devices, list_devices, dashboard
- * Agents are told: DEVICES_HUB_ONLY_ACTIONS_TEXT.
- * Was the fixed rule devices.hubOnlyActions.
+ * Applies to: Devices, Settings, every /api route, the Rojo plugin's routes
  */
-export const DEVICES_HUB_ONLY_ACTIONS = Object.freeze([
-  'revealSecrets',
-  'changeAccounts',
-  'changeUploadSettings',
-  'addEditRemoveMachines',
-  'deviceSettings',
-  'pairUnpairDevices',
-  'deviceRoutes',
-  'deviceApprovals',
-  'addRojoProjects',
-  'installRojoPlugin',
-  'quit',
+export const DEVICES_PERMISSIONS = Object.freeze([
+  'devices.canApprove',
+  'devices.canReviewDeclined',
+  'devices.canControlStudios',
+  'devices.canPublish',
+  'devices.canManageRojo',
+  'devices.canManageKeys',
+  'devices.canChangeOtherModes',
+  'devices.canChangeSettings',
+  'devices.canManageMachines',
 ]);
 
 /**
- * What agents are told when DEVICES_HUB_ONLY_ACTIONS acts; {placeholders} are filled in at runtime.
- * Was the agentText of the fixed rule devices.hubOnlyActions.
+ * The permissions themselves (DEVICES_PERMISSIONS) are given and taken away by the hub alone, whatever a device was given.
+ *
+ * Why: A device that could turn on its own switches, or pair as a machine that has more, would have every permission the moment it had one.
+ * v2: none: new in v3
+ * Learned from: the user, 2026-12-24: "gateway should be the only one to allow turning permissions"
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Settings, POST /api/settings, POST /api/settings/revert, pairing
+ * Agents are told: DEVICES_PERMISSIONS_FROM_HUB_TEXT.
  */
-export const DEVICES_HUB_ONLY_ACTIONS_TEXT = 'Only the hub PC itself can do this.';
+export const DEVICES_PERMISSIONS_FROM_HUB = true;
+
+/**
+ * What a device is told when DEVICES_PERMISSIONS_FROM_HUB acts.
+ */
+export const DEVICES_PERMISSIONS_FROM_HUB_TEXT = 'Only the hub gives permissions to devices.';
 
 /**
  * The settings a paired device's own dashboard may change, for its own machine only.
@@ -366,8 +374,8 @@ export const DEVICES_HUB_ONLY_ACTIONS_TEXT = 'Only the hub PC itself can do this
  * Why: Whoever is at a machine decides its Mode (machines.mode: Off, Developer, Playtest or Both) and how many test copies
  * it runs at once. They can stop its playtests, or lower its copies, without going to the hub. They also pick which
  * notifications its app shows them (app.notify.*). Every other setting, and these settings
- * for any other machine, stays with the hub (DEVICES_HUB_ONLY_ACTIONS). This does not need devices.canApprove, which
- * covers uploads and restarts. Another device's Mode is DEVICES_OTHER_MACHINE_SETTINGS.
+ * for any other machine, needs devices.canChangeSettings. These need no permission at all.
+ * Another device's Mode is DEVICES_OTHER_MACHINE_SETTINGS.
  * v2: none: new in v3
  * Learned from: the user, 2026-12-18: "devices should be able to turn off their playtests / change their own max playtests";
  * 2026-12-19 the Mode replaced Playtests here; 2026-12-24: "also add notification setting for all devices please"
@@ -406,7 +414,7 @@ export const DEVICES_OTHER_MACHINE_SETTINGS = Object.freeze({
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: Devices, Settings
  */
-export const DEVICES_UNPAIR_RESETS_PERMISSIONS = Object.freeze(['devices.canApprove', 'devices.canChangeOtherModes']);
+export const DEVICES_UNPAIR_RESETS_PERMISSIONS = DEVICES_PERMISSIONS;
 
 /**
  * Changes need the token header.

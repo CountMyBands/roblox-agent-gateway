@@ -117,29 +117,39 @@ cookie), screening settings, adding or editing backends, pairing, unpairing, rou
 each device's **Can approve uploads** and **Can change other devices' Mode** switches, the LAN switch, adding Rojo projects and
 quitting (`lib/request-guard.js`).
 
-**Can approve uploads** (Settings > Devices > the device > Status) decides whether a
-device's dashboard may approve or decline uploads and restart machines. On, it can approve
-or decline every upload (not only those of its own agents) and restart machines. Off, the
-dashboard only looks; the device's agents still reach MCP and the relay.
+**Permissions** (`DEVICES_PERMISSIONS`, Settings > the machine > Permissions, the user 2026-12-26). Everything the hub's
+dashboard does is open to every device, or is behind one of these switches. The hub gives them out machine by machine;
+each is off until it does. A refusal is 403 with the switch as its `reason`, and the page says what the device can't do.
+
+| Permission | On, that device's dashboard can |
+|---|---|
+| **Can approve uploads** (`devices.canApprove`) | approve, decline and screen again every upload, not only those of its own agents |
+| **Can review declined uploads** (`devices.canReviewDeclined`) | reopen an upload the screening declined; approving it also takes Can approve uploads |
+| **Can control Studio windows** (`devices.canControlStudios`) | save, restart and close Studio windows on every machine. On its own machine it always can |
+| **Can publish games** (`devices.canPublish`) | publish an open window to its live game, with the hub's key |
+| **Can manage Rojo projects** (`devices.canManageRojo`) | add, start, stop, open, sync and remove projects, and install the plugin; its Studio plugin's panel can too |
+| **Can manage keys** (`devices.canManageKeys`) | see, add, replace, assign, hold and remove keys and the cookie. Values are never shown |
+| **Can change other devices' Mode** (`devices.canChangeOtherModes`) | change the Mode of every other paired device, never the hub's (`DEVICES_OTHER_MACHINE_SETTINGS`) |
+| **Can change all settings** (`devices.canChangeSettings`) | change every setting for every machine, the hub included, except these permissions |
+| **Can manage machines** (`devices.canManageMachines`) | pair, unpair, rename and remove machines, update their apps, turn on Studio's MCP server, re-check sign-ins |
+
+Only the hub gives a permission or takes it back (`DEVICES_PERMISSIONS_FROM_HUB`): no device, whatever it was given, and
+no agent can turn one on or off. For the same reason a device that manages machines can't pair as the hub, or as a
+machine with a permission it lacks. **Unpair** takes every permission back.
+
+Without any of them a device's dashboard only looks, apart from its own machine; its agents still reach MCP and the relay.
 
 **Its own Mode and playtests** (`DEVICES_OWN_MACHINE_SETTINGS`, the user 2026-12-18). Whether or not it
 can approve uploads, a device's dashboard may change these settings for its own machine:
 its **Mode** (`machines.mode`: Off, Developer, Playtest or Both; it replaced **Playtests here**
 2026-12-19), **Test copies at once** (`testCopies.maxPerMachine`) and, on its Settings page, its
 **Notifications** (`app.notify.*`: upload needs approval, Studio signed out, app is updating). It sees its
-**Places agents can't open** but only the hub changes them. It changes them on the machine's Devices panel or its own
-Settings page, and can reset or undo them there. The same settings for any other machine (its Mode aside, below),
-and every other setting, stay with the hub (`DEVICES_HUB_ONLY_ACTIONS`). A device never
+**Places agents can't open** but needs **Can change all settings** to change them. It changes them on the machine's Devices panel or its own
+Settings page, and can reset or undo them there. The same settings for any other machine,
+and every other setting, need a permission (above). Without **Can change all settings** a device never
 unlocks a locked value. Each change is an Activity line that names the app it came from.
 
-**Can change other devices' Mode** (`devices.canChangeOtherModes`, Settings > the machine > Permissions, the user
-2026-12-24) is off for every device until the hub turns it on. On, that device's dashboard may also change the Mode of
-every other paired device, never the hub's (`DEVICES_OTHER_MACHINE_SETTINGS`). Its own Mode needs no permission.
-**Unpair** turns it back off, as it does Can approve uploads.
-
-Only the hub's own window can flip a permission: no device, and no agent, can turn one on or off.
-New devices start with **Can approve uploads** off and so does a device paired again after **Unpair**; devices
-paired before the switch existed kept it on. The hub PC's own client (the `local` route)
+New devices start with every permission off, and so does a device paired again after **Unpair**. The hub PC's own client (the `local` route)
 keeps its token in `~/.rag/client.json`, which any program on the hub can read, so that
 token never opens the dashboard on the device port.
 
@@ -164,8 +174,7 @@ line with the route in use, and nothing else.
 
 There is no other way to add a machine: every machine but the hub is reached only
 through its app (`MACHINES_APP_LINK_ONLY`). An app gets its token for a code: Add a
-machine in the hub's own window (`POST /api/devices/pairing`, refused to every other
-program and to the device port) shows the code once, and the app on the other machine
+machine in the hub's own window, or on a device that **Can manage machines** (`POST /api/devices/pairing`), shows the code once, and the app on the other machine
 sends it with its host name and OS to `POST /api/pair`, which adds the machine and
 answers its device token (`src/machines/pairing.js`). **Pair again** on a listed machine
 (its Settings page or its Devices row) makes a code for that machine

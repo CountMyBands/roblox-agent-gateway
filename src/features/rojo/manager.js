@@ -181,11 +181,12 @@ export function pluginRouter({ api, activity }) {
     });
   });
   // Another machine's plugin reaches this port only through its app's tunnel: it gets the panel's routes, nothing that
-  // adds, stops or removes projects or installs plugins (ROJO_PLUGIN_API_OTHER_MACHINES_PANEL_ONLY).
+  // adds, stops or removes projects or installs plugins (ROJO_PLUGIN_API_OTHER_MACHINES_PANEL_ONLY), unless the hub gave
+  // that machine devices.canManageRojo.
   router.use((req, res, next) => {
     const machine = /** @type {*} */ (req).pluginMachine;
     const hub = api.hub?.() ?? null;
-    if (!machine || !hub || machine === hub || !ROJO_PLUGIN_API_OTHER_MACHINES_PANEL_ONLY || panelRoute(req, machine, api)) return next();
+    if (!machine || !hub || machine === hub || !ROJO_PLUGIN_API_OTHER_MACHINES_PANEL_ONLY || api.mayManage?.(machine) === true || panelRoute(req, machine, api)) return next();
     const kind = `${machine} ${req.method} ${req.path.split('/').slice(0, 2).join('/')}`;
     if (!refusedKinds.has(kind)) {
       refusedKinds.add(kind);
@@ -195,7 +196,7 @@ export function pluginRouter({ api, activity }) {
         detail: { machine, request: `${req.method} ${req.path}` },
       });
     }
-    res.status(FORBIDDEN).json({ error: "Only the hub manages Rojo projects. Use the gateway's dashboard on the hub." });
+    res.status(FORBIDDEN).json({ error: "This machine may not manage Rojo projects. Turn on 'Can manage Rojo projects' for it in Settings on the hub." });
   });
   /**
    * Starting, stopping or removing a server, or installing the plugin, while

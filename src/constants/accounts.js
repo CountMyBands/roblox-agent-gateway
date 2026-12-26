@@ -111,21 +111,6 @@ export const ACCOUNTS_KEY_USE_LABELS = Object.freeze({
 });
 
 /**
- * Account changes only from the hub's own dashboard.
- *
- * Why: Keys and cookies are full-account credentials; a paired device may view accounts but never add, replace or remove one.
- * v2: lib/request-guard.js:19-34 (account routes need the hub's dashboard token)
- * Safety rail: protects the Roblox account.
- * Agents are told: ACCOUNTS_CHANGE_ONLY_FROM_HUB_TEXT.
- */
-export const ACCOUNTS_CHANGE_ONLY_FROM_HUB = true;
-
-/**
- * What a caller is told when ACCOUNTS_CHANGE_ONLY_FROM_HUB acts.
- */
-export const ACCOUNTS_CHANGE_ONLY_FROM_HUB_TEXT = 'Accounts can only be changed from the dashboard on the hub PC.';
-
-/**
  * Secrets are never sent to the dashboard.
  *
  * Why: A stored key or cookie shows as "set 2 days ago" and can be replaced or tested, never read back (rebuild plan 3.3). This replaces v2's eye icon.

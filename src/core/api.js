@@ -2,9 +2,10 @@
 // The dashboard's HTTP API under /api (documented in API.md). Bound to
 // 127.0.0.1 with the loopback Host guard in server.js. Who calls is proved by
 // a token (auth.js), never an Origin: the hub's dashboard sends the admin
-// token, a paired device its own scoped token. Reads need either; changes to
-// rules, accounts and device tokens need the hub; approving uploads takes the
-// hub or a device with devices.canApprove (the uploads feature decides).
+// token, a paired device its own scoped token. Reads need either; everything
+// else needs the hub, or a device the hub gave that route's permission
+// (DEVICES_PERMISSIONS; the uploads feature decides who approves). Only the
+// hub turns a permission on or off.
 // Every refusal is a Decision in Activity. GET /api/activity and /api/status
 // stay open to loopback callers, read-only, as before. POST /api/pair needs
 // no token: it accepts only a valid pairing code (src/machines/pairing.js).
@@ -22,7 +23,7 @@ import { heldRows } from './testCopy.js';
 import { statusOf as rojoStatusOf } from '../features/rojo/manager.js';
 import { placeFromListedName, stripPlaceIdSuffix } from '../features/studios/identity.js';
 import { TOOLS_LEGACY_HIDDEN, TOOLS_MACHINE_ARGUMENT, TOOLS_PLAIN_NAMES, TOOLS_SHADOWED, GATEWAY_READ_ONLY_TOOLS } from '../constants/tools.js';
-import { DEVICES_UPDATES_CHECK_MINUTES, DEVICES_OWN_MACHINE_SETTINGS, DEVICES_OTHER_MACHINE_SETTINGS, DEVICES_UNPAIR_RESETS_PERMISSIONS } from '../constants/devices.js';
+import { DEVICES_UPDATES_CHECK_MINUTES, DEVICES_OWN_MACHINE_SETTINGS, DEVICES_OTHER_MACHINE_SETTINGS, DEVICES_PERMISSIONS, DEVICES_PERMISSIONS_FROM_HUB, DEVICES_UNPAIR_RESETS_PERMISSIONS } from '../constants/devices.js';
 import { SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO } from '../constants/signIn.js';
 import { MACHINES_ID_TAKEN_TEXT } from '../constants/machines.js';
 import { idFromName } from '../machines/machineId.js';
@@ -138,11 +139,16 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     res.status(CONFLICT_MODE).json({ error: d.forAgent() });
   };
 
+  /** Whether the hub gave this device the permission; the hub itself has every one. @param {Caller} caller @param {string} permission */
+  const may = (caller, permission) => Boolean(caller.hub) || (Boolean(caller.device) && rules.get(permission, { machine: caller.device }) === true);
+  /** The refusal of a device without a permission, a Decision naming its switch. @param {Caller} caller @param {string} permission @param {string} what @param {Record<string, *>} [detail] */
+  const refusal = (caller, permission, what, detail = {}) => activity.decide({ rule: permission, action: 'refuse', machine: caller.device, summary: `Refused to ${what} from '${caller.device}': the hub has '${rules.def(permission).title}' off for it`, detail: { device: caller.device, ...detail } });
+
   /**
-   * Who may call: 'any' = the hub's dashboard or a paired device; 'hub' = the
-   * hub's dashboard only (DEVICES_HUB_ONLY_ACTIONS). action names it for the record. deviceMay: a 'hub' route a
-   * device may still use for this request (DEVICES_OWN_MACHINE_SETTINGS, DEVICES_OTHER_MACHINE_SETTINGS).
-   * @param {'any'|'hub'} who @param {string} [action] @param {(req: import('express').Request, device: string) => boolean} [deviceMay]
+   * Who may call: 'any' = the hub's dashboard or a paired device; else a permission (DEVICES_PERMISSIONS, or a function
+   * of the request giving one): the hub, or a device the hub gave it. action names the call for the record. deviceMay:
+   * when a device needs no permission for this request (its own machine).
+   * @param {'any'|string|((req: import('express').Request) => string)} who @param {string} [action] @param {(req: import('express').Request, device: string) => boolean} [deviceMay]
    */
   const need = (who, action = '', deviceMay = undefined) => (/** @type {import('express').Request} */ req, /** @type {import('express').Response} */ res, /** @type {import('express').NextFunction} */ next) => {
     auth.callerOf(req).then((caller) => {
@@ -151,9 +157,10 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
         res.status(UNAUTHORIZED).json({ error: d.forAgent() });
         return;
       }
-      if (who === 'hub' && !caller.hub && !(deviceMay && caller.device && deviceMay(req, caller.device))) {
-        const d = activity.decide({ constant: 'devices.DEVICES_HUB_ONLY_ACTIONS', action: 'refuse', machine: caller.device, summary: `Refused ${req.method} ${req.path} from '${caller.device}': only the hub may ${action || 'do this'}`, detail: { device: caller.device, action, path: req.path } });
-        res.status(FORBIDDEN).json({ error: d.forAgent() });
+      const permission = typeof who === 'function' ? who(req) : who;
+      if (permission !== 'any' && !may(caller, permission) && !(deviceMay && caller.device && deviceMay(req, caller.device))) {
+        const d = refusal(caller, permission, action || `${req.method} ${req.path}`, { action, path: req.path });
+        res.status(FORBIDDEN).json({ error: d.forAgent(), reason: permission });
         return;
       }
       res.locals.caller = caller;
@@ -218,12 +225,12 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   // The app's tray and badge (src/core/tray.js): the hub's app reads it in-process, a paired device's app asks here.
   api.get('/tray', need('any'), route(() => trayStatus({ router, signIn, uploads, desktop })));
   // App updates for paired devices (app/releases.js), when the app runs this gateway.
-  if (releases) api.use('/updates', releases.router({ any: need('any'), hub: need('hub', 'check for app updates') }));
+  if (releases) api.use('/updates', releases.router({ any: need('any'), manage: need('devices.canManageMachines', 'check for app updates') }));
   // npm run update, after packing (APP_UPDATE_WAITS_FOR_PLAYTESTS): POST {by} turns new playtests away while the
   // running ones end (GET says which still run); DELETE lets them start again when the update gives up.
-  api.get('/update-hold', need('hub', 'see a pending update'), (_req, res) => { res.json({ hold: router.updateHold() }); });
-  api.post('/update-hold', need('hub', 'hold playtests for an update'), (req, res) => { res.json({ hold: router.holdForUpdate(String(req.body?.by ?? ''), { drain: req.body?.drain === true }) }); });
-  api.delete('/update-hold', need('hub', 'release an update hold'), (_req, res) => { res.json({ hold: router.releaseUpdateHold() }); });
+  api.get('/update-hold', need('devices.canManageMachines', 'see a pending update'), (_req, res) => { res.json({ hold: router.updateHold() }); });
+  api.post('/update-hold', need('devices.canManageMachines', 'hold playtests for an update'), (req, res) => { res.json({ hold: router.holdForUpdate(String(req.body?.by ?? ''), { drain: req.body?.drain === true }) }); });
+  api.delete('/update-hold', need('devices.canManageMachines', 'release an update hold'), (_req, res) => { res.json({ hold: router.releaseUpdateHold() }); });
 
   // ------------------------------------------------------------ the Devices map
 
@@ -539,11 +546,13 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     };
   }
   api.get('/devices-map', need('any'), route((_req, res) => devicesMap().then((map) => ({ ...map, you: youOf(callerOf(res)) }))));
+  /** A Studio window on the asking device's own machine: whoever sits there can close it anyway. @param {*} id @param {string} device */
+  const ownWindow = (id, device) => String(id ?? '').startsWith(`${device}:`);
   // Devices' Close (the user, 2026-12-05): any Studio window the gateway sees, through close_studio's own checks. A test
   // copy closes at once. Any other window answers 409 needsConfirm until the dashboard's confirm dialog sends
   // confirm: true, which stands for user_studio and discard_unsaved (the user closing their own window, edits and all).
   // Never while a playtest runs there (STUDIO_CLOSE_NOT_DURING_PLAYTEST).
-  api.post('/studios/close', need('hub', 'close Studio windows'), full('close Studio windows'), route(async (req, res) => {
+  api.post('/studios/close', need('devices.canControlStudios', 'close a Studio window', (req, device) => ownWindow(req.body?.target_studio_id, device)), full('close Studio windows'), route(async (req, res) => {
     const closeTool = router.features.get('close_studio');
     if (!closeTool) { res.status(NOT_FOUND).json({ error: 'close_studio is not available on this gateway' }); return; }
     const confirm = req.body?.confirm === true;
@@ -568,11 +577,11 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   }));
   // The window panel's buttons: the user's own Save / Publish / Restart (Close is /studios/close above) (launch/userActions.js), recorded in Activity as theirs.
   // check: why Publish can't be used on a window now (it asks Open Cloud what the key may do).
-  api.get('/studio-action/check', need('hub', 'publish Studio windows'), route(async (req) => {
+  api.get('/studio-action/check', need('devices.canControlStudios', 'check a Studio window', (req, device) => ownWindow(req.query.id, device) || may({ device }, 'devices.canPublish')), route(async (req) => {
     if (!features.launch) throw Object.assign(new Error('Window buttons are not available here.'), { status: CONFLICT });
     return features.launch.userActions.check(String(req.query.id ?? ''));
   }));
-  api.post('/studio-action', need('hub', 'save, publish, restart or stop Studio windows'), full('save, publish, restart or stop Studio windows'), route(async (req, res) => {
+  api.post('/studio-action', need((req) => (req.body?.action === 'publish' ? 'devices.canPublish' : 'devices.canControlStudios'), 'save, publish, restart or stop a Studio window', (req, device) => req.body?.action !== 'publish' && ownWindow(req.body?.id, device)), full('save, publish, restart or stop Studio windows'), route(async (req, res) => {
     if (!features.launch) throw Object.assign(new Error('Window buttons are not available here.'), { status: CONFLICT });
     const out = await features.launch.userActions.run(String(req.body?.id ?? ''), String(req.body?.action ?? ''));
     // Roblox was busy: the panel says so calmly, with Try again and Roblox's own words (technical) folded.
@@ -590,7 +599,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   };
   // mcpOff → Turn on MCP (SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND): Studio's MCP server on for the account signed in there,
   // any machine the gateway reaches (win too). Backed up, replaced in one move; {ok, changed, text, studioAccount}.
-  api.post('/machines/:id/studio-mcp', need('hub', "turn on Studio's MCP server"), full("change Studio's settings on a machine"), route(async (req) => {
+  api.post('/machines/:id/studio-mcp', need('devices.canManageMachines', "turn on Studio's MCP server"), full("change Studio's settings on a machine"), route(async (req) => {
     const { id } = knownMachine(req);
     if (req.body?.on !== true) throw refuse('Send {"on": true}: the gateway only turns Studio\'s MCP server on.', BAD_REQUEST);
     if (!signIn.studioMcp) throw refuse("Studio's MCP switch isn't watched on this gateway.");
@@ -602,7 +611,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   // down), so it makes its own exact version ready on the update relay (releases.js, UPDATES_DEVICES_MATCH_HUB) and
   // that app installs it at its next poll of /api/updates, every DEVICES_UPDATES_CHECK_MINUTES (an app with
   // DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL polls the moment it is refused). {ok, version, withinMinutes, text}.
-  api.post('/machines/:id/app-update', need('hub', 'update a device app'), route(async (req) => {
+  api.post('/machines/:id/app-update', need('devices.canManageMachines', 'update a device app'), route(async (req) => {
     const { id, label } = knownMachine(req);
     const refused = devices?.protocolRefusedOf?.(id) ?? null;
     if (!refused) throw refuse(`${label}'s app isn't refused for its protocol, so there's nothing to update from here.`);
@@ -616,7 +625,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   }));
   // Devices' "Re-check sign-in" on a signed-out machine: reads Studio's logs there now instead of waiting for the
   // watch's next round. {ok, state: 'signed_in'|'signed_out'|'unknown', since, text}; 409 when it can't be read now.
-  api.post('/machines/:id/sign-in/check', need('hub', "re-check a machine's sign-in"), route(async (req) => {
+  api.post('/machines/:id/sign-in/check', need('devices.canManageMachines', "re-check a machine's sign-in", (req, device) => req.params.id === device), route(async (req) => {
     const { id, label } = knownMachine(req);
     const s = await signIn.watch.check(id, { maxAgeMs: 0 });
     if (!s) throw refuse(`Could not read Studio's sign-in on ${label} right now. Try again in a moment.`);
@@ -659,8 +668,8 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   api.post('/uploads/requests/:id/approve', need('any'), full('send uploads to Roblox'), route((req, res) => uploads.api.approve(req.params.id, {
     caller: callerOf(res), edits: req.body?.edits ?? {}, declineImages: req.body?.declineImages ?? [], reason: req.body?.reason ?? '', confirmOverride: req.body?.confirmOverride === true,
   })));
-  // "Review it myself" (UPLOADS_OWNER_REVIEW): the hub's dashboard only; no agent tool reaches it.
-  api.post('/uploads/requests/:id/review-myself', need('hub', 'review a declined upload yourself'), route((req, res) => uploads.api.reviewMyself(req.params.id, { caller: callerOf(res) })));
+  // "Review it myself" (UPLOADS_OWNER_REVIEW): the dashboard only; no agent tool reaches it.
+  api.post('/uploads/requests/:id/review-myself', need('devices.canReviewDeclined', 'review a declined upload'), route((req, res) => uploads.api.reviewMyself(req.params.id, { caller: callerOf(res) })));
   api.post('/uploads/requests/:id/decline', need('any'), route((req, res) => uploads.api.decline(req.params.id, { caller: callerOf(res), reason: req.body?.reason ?? '' })));
   // "Screen again": a waiting request whose screening failed or never ran; may upload on its own after, so full access as approve.
   api.post('/uploads/requests/:id/rescreen', need('any'), full('screen uploads again'), route((req, res) => uploads.api.rescreen(req.params.id, { caller: callerOf(res) })));
@@ -709,19 +718,19 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     const otherMachine = (/** @type {*} */ m) => m != null && m !== '' && String(m) !== router.hub();
     // body.machine: a project whose folder is on that machine, served there (features/rojo/remote.js); default this PC.
     // body.start: true starts its server, which serves files as /start does, so it is behind full() on this PC too.
-    api.post('/rojo/projects', need('hub', 'add Rojo projects'), fullWhen('add and start Rojo projects', (req) => otherMachine(req.body?.machine) || req.body?.start === true), route(async (req, res) => {
+    api.post('/rojo/projects', need('devices.canManageRojo', 'add a Rojo project'), fullWhen('add and start Rojo projects', (req) => otherMachine(req.body?.machine) || req.body?.start === true), route(async (req, res) => {
       const out = await R.add({ projectPath: req.body?.projectPath, start: req.body?.start === true, machine: req.body?.machine });
       send(res, out, out?.existing ? undefined : CREATED);
     }));
     for (const action of /** @type {const} */ (['start', 'stop', 'restart'])) {
-      api.post(`/rojo/projects/:id/${action}`, need('hub', `${action} Rojo projects`), full(`${action} Rojo servers`), rojoRoute((req) => R.act(req.params.id, action)));
+      api.post(`/rojo/projects/:id/${action}`, need('devices.canManageRojo', `${action} a Rojo project`), full(`${action} Rojo servers`), rojoRoute((req) => R.act(req.params.id, action)));
     }
-    api.delete('/rojo/projects/:id', need('hub', 'remove Rojo projects'), fullWhen('remove a running Rojo project or one on another machine', (req) => Boolean(R.remoteHost(req.params.id)) || R.serving(req.params.id)), rojoRoute((req) => R.remove(req.params.id)));
+    api.delete('/rojo/projects/:id', need('devices.canManageRojo', 'remove a Rojo project'), fullWhen('remove a running Rojo project or one on another machine', (req) => Boolean(R.remoteHost(req.params.id)) || R.serving(req.params.id)), rojoRoute((req) => R.remove(req.params.id)));
     api.get('/rojo/projects/:id/logs', need('any'), rojoRoute((req) => R.logs(req.params.id)));
     api.get('/rojo/projects/:id/info', need('any'), rojoRoute((req) => R.info(req.params.id)));
-    api.post('/rojo/projects/:id/reveal', need('hub', 'open project folders'), rojoRoute((req) => R.reveal(req.params.id)));
-    api.delete('/rojo/projects/:id/logs', need('hub', 'clear Rojo logs'), rojoRoute((req) => R.clearLogs(req.params.id)));
-    api.post('/rojo/plugin/install', need('hub', 'install the Rojo plugin'), full('install the Rojo plugin'), route(async (req, res) => {
+    api.post('/rojo/projects/:id/reveal', need('devices.canManageRojo', 'open a project folder'), rojoRoute((req) => R.reveal(req.params.id)));
+    api.delete('/rojo/projects/:id/logs', need('devices.canManageRojo', 'clear Rojo logs'), rojoRoute((req) => R.clearLogs(req.params.id)));
+    api.post('/rojo/plugin/install', need('devices.canManageRojo', 'install the Rojo plugin'), full('install the Rojo plugin'), route(async (req, res) => {
       // body.machine: install on that machine (a paired one, through its app); default this PC.
       const out = await R.installPlugin({ machine: req.body?.machine });
       res.status(out.error ? FAILED : OK).json(out);
@@ -729,14 +738,14 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     api.get('/rojo/projects/:id/windows', need('any'), rojoRoute((req) => R.windows(req.params.id)));
     // Projects' Open: one of the project's places, opened on the machine the user picked (the hub when none) through
     // open_place's launcher, as the user.
-    api.post('/rojo/projects/:id/open', need('hub', 'open places in Studio'), full('open places in Studio'), rojoRoute((req) => R.openPlace(req.params.id, { placeId: req.body?.placeId, machine: req.body?.machine })));
-    api.post('/rojo/projects/:id/sync', need('hub', 'move Rojo syncs'), full('move Rojo syncs'), rojoRoute((req) => R.pick(req.params.id, { action: req.body?.action, target_studio_id: req.body?.target_studio_id })));
+    api.post('/rojo/projects/:id/open', need('devices.canManageRojo', 'open a place in Studio'), full('open places in Studio'), rojoRoute((req) => R.openPlace(req.params.id, { placeId: req.body?.placeId, machine: req.body?.machine })));
+    api.post('/rojo/projects/:id/sync', need('devices.canManageRojo', 'move a Rojo sync'), full('move Rojo syncs'), rojoRoute((req) => R.pick(req.params.id, { action: req.body?.action, target_studio_id: req.body?.target_studio_id })));
     // "Host a Rojo project here" (features/rojo/picker.js): read-only on the hub's own disk; another machine is
     // reached through its app, so that is behind full(). A clone is a real action wherever it runs.
     const pickerReaches = (/** @type {import('express').Request} */ req) => otherMachine(req.params.machine);
-    api.get('/rojo/picker/:machine', need('hub', 'look for Rojo projects on machines'), fullWhen('look for Rojo projects on another machine', pickerReaches), rojoRoute((req) => R.pickerDetect(req.params.machine)));
-    api.get('/rojo/picker/:machine/list', need('hub', 'browse folders on machines'), fullWhen('browse folders on another machine', pickerReaches), rojoRoute((req) => R.pickerList(req.params.machine, req.query.dir)));
-    api.post('/rojo/picker/:machine/clone', need('hub', 'clone repositories'), full('clone repositories and start Rojo projects'), route(async (req, res) => {
+    api.get('/rojo/picker/:machine', need('devices.canManageRojo', 'look for Rojo projects on a machine'), fullWhen('look for Rojo projects on another machine', pickerReaches), rojoRoute((req) => R.pickerDetect(req.params.machine)));
+    api.get('/rojo/picker/:machine/list', need('devices.canManageRojo', 'browse folders on a machine'), fullWhen('browse folders on another machine', pickerReaches), rojoRoute((req) => R.pickerList(req.params.machine, req.query.dir)));
+    api.post('/rojo/picker/:machine/clone', need('devices.canManageRojo', 'clone a repository'), full('clone repositories and start Rojo projects'), route(async (req, res) => {
       const out = await R.cloneAndHost(req.params.machine, req.body?.url);
       send(res, out, out?.project && !out.existing ? CREATED : undefined);
     }));
@@ -758,8 +767,11 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     const may = Object.entries(DEVICES_OTHER_MACHINE_SETTINGS).filter(([, needs]) => rules.get(needs, { machine: device }) === true).map(([rule]) => rule);
     return may.length ? Object.fromEntries([...router.backends.keys()].filter((id) => id !== device && id !== router.hub()).map((id) => [id, may])) : {};
   };
-  // you: who is looking. A device may change DEVICES_OWN_MACHINE_SETTINGS for its own machine (mayChange) and what the hub permits it on other devices (mayChangeOthers); the rest stays the hub's.
-  const youOf = (/** @type {Caller} */ caller) => ({ hub: Boolean(caller.hub), device: caller.device ?? null, mayChange: caller.hub ? null : [...DEVICES_OWN_MACHINE_SETTINGS], mayChangeOthers: caller.hub || !caller.device ? null : othersOf(caller.device) });
+  // you: who is looking. permissions: what the hub gave it (every one for the hub). A device may change
+  // DEVICES_OWN_MACHINE_SETTINGS for its own machine (mayChange) and what the hub permits it on other devices
+  // (mayChangeOthers), or every setting with devices.canChangeSettings; never fromHub, the permissions themselves.
+  const youOf = (/** @type {Caller} */ caller) => ({ hub: Boolean(caller.hub), device: caller.device ?? null, mayChange: caller.hub ? null : [...DEVICES_OWN_MACHINE_SETTINGS], mayChangeOthers: caller.hub || !caller.device ? null : othersOf(caller.device), permissions: DEVICES_PERMISSIONS.filter((p) => may(caller, p)), fromHub: [...DEVICES_PERMISSIONS] });
+  api.get('/you', need('any'), route((_req, res) => youOf(callerOf(res))));
   /** The value a POST /settings or /settings/revert body is about: a recorded change's own ({id}), else the one it names. @param {*} body @returns {{rule?: *, scope?: *, target?: *}|null} */
   const valueOf = (body) => {
     const { id, rule, scope = 'global', target } = body ?? {};
@@ -767,26 +779,32 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   };
   /** One of the device's own machine's settings (DEVICES_OWN_MACHINE_SETTINGS). @param {{rule?: *, scope?: *, target?: *}} c @param {string} device */
   const ownSetting = ({ rule, scope, target }, device) => DEVICES_OWN_MACHINE_SETTINGS.includes(rule) && scope === 'machine' && String(target ?? '') === device;
-  /** POST /settings and /settings/revert from a device: its own machine's own settings, or another device's that a permission covers (checkPermission); never unlocking one. */
-  const deviceMaySet = (/** @type {import('express').Request} */ req, /** @type {string} */ device) => {
-    const c = req.body?.unlock === true ? null : valueOf(req.body);
-    return Boolean(c) && (ownSetting(c, device) || otherNeeds(c, device) !== null);
-  };
-  /** Refuses a device's change to another device's setting while the hub has that permission off for it. @param {Caller} caller @param {*} body */
+  /**
+   * Refuses a device's POST /settings or /settings/revert that the hub did not permit. With devices.canChangeSettings it
+   * may change (and unlock) every setting, else its own machine's own ones, and another device's that a permission
+   * covers. Never a permission itself (DEVICES_PERMISSIONS_FROM_HUB). @param {Caller} caller @param {*} body
+   */
   const checkPermission = (caller, body) => {
     if (caller.hub || !caller.device) return;
+    const device = caller.device;
     const c = valueOf(body);
-    const needs = c && otherNeeds(c, caller.device);
-    if (needs && rules.get(needs, { machine: caller.device }) !== true) {
-      throw new RuleRefusal(activity.decide({ rule: needs, action: 'refuse', machine: caller.device, summary: `Refused a change to ${rules.def(c.rule).title} on '${c.target}' from '${caller.device}': the hub has '${rules.def(needs).title}' off for it`, detail: { device: caller.device, setting: c.rule, target: c.target } }));
+    const detail = { setting: c?.rule ?? null, target: c?.target ?? null };
+    if (DEVICES_PERMISSIONS_FROM_HUB && c && DEVICES_PERMISSIONS.includes(String(c.rule))) {
+      throw new RuleRefusal(activity.decide({ constant: 'devices.DEVICES_PERMISSIONS_FROM_HUB', action: 'refuse', machine: device, summary: `Refused a change to the permission '${rules.def(String(c.rule)).title}' from '${device}': only the hub gives permissions`, detail: { device, ...detail } }));
     }
+    if (may(caller, 'devices.canChangeSettings')) return;
+    const locked = body?.unlock === true;
+    if (!locked && c && ownSetting(c, device)) return;
+    const needs = (!locked && c && otherNeeds(c, device)) || 'devices.canChangeSettings';
+    if (!may(caller, needs)) throw new RuleRefusal(refusal(caller, needs, `change ${detail.setting ?? 'a setting'}${detail.target ? ` on '${detail.target}'` : ''}`, detail));
   };
   /** Who made a change, for its Activity line: a device by name. @param {Caller} caller */
   const whoOf = (caller) => (caller.hub ? {} : { who: `the app on '${caller.device}'` });
-  api.get('/settings', need('any'), route((req, res) => ({ ...settings.list(machineQuery(req.query.machine)), you: youOf(callerOf(res)), canPickFile: typeof pickFile === 'function' })));
-  api.post('/settings/pick-file', need('hub', 'choose files on the hub'), route(async (req, res) => {
-    if (typeof pickFile !== 'function') {
-      res.status(NOT_IMPLEMENTED).json({ error: 'File picker is only available in the desktop app. Paste the full file path instead.' });
+  api.get('/settings', need('any'), route((req, res) => ({ ...settings.list(machineQuery(req.query.machine)), you: youOf(callerOf(res)), canPickFile: typeof pickFile === 'function' && Boolean(callerOf(res).hub) })));
+  // The dialog opens on the hub's own screen, so a device is told to type the path instead, whatever it may change.
+  api.post('/settings/pick-file', need('devices.canChangeSettings', 'choose a file on the hub'), route(async (req, res) => {
+    if (typeof pickFile !== 'function' || !callerOf(res).hub) {
+      res.status(NOT_IMPLEMENTED).json({ error: 'File picker is only available in the desktop app on the hub. Paste the full file path instead.' });
       return;
     }
     const defaultPath = typeof req.body?.defaultPath === 'string' && req.body.defaultPath.trim() && req.body.defaultPath.trim() !== 'default' ? req.body.defaultPath.trim() : undefined;
@@ -801,7 +819,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     }
     return picked;
   }));
-  api.post('/settings', need('hub', 'change settings', deviceMaySet), route((req, res) => {
+  api.post('/settings', need('any'), route((req, res) => {
     const { rule, scope = 'global', target, value, reset = false, unlock = false } = req.body ?? {};
     checkPermission(callerOf(res), req.body);
     return settings.set({ rule, scope, ...(target ? { target: String(target) } : {}), value, reset: reset === true, unlock: unlock === true, by: 'dashboard', ...whoOf(callerOf(res)) });
@@ -811,7 +829,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   // to the layer below ({rule, scope?, target?}: a global value to its
   // default). A locked rule needs unlock: true, as POST /settings. Recorded as
   // a gateway decision naming the rule.
-  api.post('/settings/revert', need('hub', 'change settings', deviceMaySet), route((req, res) => {
+  api.post('/settings/revert', need('any'), route((req, res) => {
     const { id, rule, scope = 'global', target, unlock = false } = req.body ?? {};
     checkPermission(callerOf(res), req.body);
     const out = settings.revert({ id, rule, scope, ...(target ? { target: String(target) } : {}), unlock: unlock === true, by: 'dashboard', ...whoOf(callerOf(res)) });
@@ -843,37 +861,51 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
 
   if (features.keys) {
     const keys = features.keys;
-    const hub = (/** @type {string} */ what) => need('hub', what);
-    api.get('/keys', hub('see keys'), route(() => keys.list()));
-    api.post('/keys', hub('add keys'), full('add keys'), route((req, res) => keys.add(req.body ?? {}, callerOf(res))));
+    const manage = (/** @type {string} */ what) => need('devices.canManageKeys', what);
+    api.get('/keys', manage('see keys'), route(() => keys.list()));
+    api.post('/keys', manage('add keys'), full('add keys'), route((req, res) => keys.add(req.body ?? {}, callerOf(res))));
     // The cookie's routes before /keys/:id, which would take 'cookie' for an id.
-    api.post('/keys/cookie', hub('set the Roblox cookie'), full('set the Roblox cookie'), route((req, res) => keys.cookie.set(req.body?.value, callerOf(res))));
-    api.delete('/keys/cookie', hub('remove the Roblox cookie'), route((req, res) => keys.cookie.remove(callerOf(res))));
-    api.post('/keys/cookie/check', hub('check the Roblox cookie'), full('check the Roblox cookie'), route((req, res) => keys.cookie.check(callerOf(res))));
+    api.post('/keys/cookie', manage('set the Roblox cookie'), full('set the Roblox cookie'), route((req, res) => keys.cookie.set(req.body?.value, callerOf(res))));
+    api.delete('/keys/cookie', manage('remove the Roblox cookie'), route((req, res) => keys.cookie.remove(callerOf(res))));
+    api.post('/keys/cookie/check', manage('check the Roblox cookie'), full('check the Roblox cookie'), route((req, res) => keys.cookie.check(callerOf(res))));
     // A screening engine's custom endpoint key (screening.codexEndpoint, screening.claudeEndpoint; :engine codex or claude), also before /keys/:id.
-    api.post('/keys/screening-endpoint/:engine', hub('set a screening endpoint key'), full('set a screening endpoint key'), route((req) => keys.screeningEndpoint.set(req.params.engine, req.body?.value)));
-    api.delete('/keys/screening-endpoint/:engine', hub('remove a screening endpoint key'), route((req) => keys.screeningEndpoint.remove(req.params.engine)));
+    api.post('/keys/screening-endpoint/:engine', manage('set a screening endpoint key'), full('set a screening endpoint key'), route((req) => keys.screeningEndpoint.set(req.params.engine, req.body?.value)));
+    api.delete('/keys/screening-endpoint/:engine', manage('remove a screening endpoint key'), route((req) => keys.screeningEndpoint.remove(req.params.engine)));
     // A use's slot: {keyId} pins that key to it (off every other key), {keyId: null} unpins it, {keyId: 'studio'} is Studio's sign-in where it works.
-    api.post('/keys/uses/:use', hub('assign keys'), route((req, res) => keys.assign(req.params.use, req.body?.keyId ?? null, callerOf(res))));
-    api.post('/keys/:id', hub('replace keys'), full('replace keys'), route((req, res) => keys.replace(req.params.id, req.body ?? {}, callerOf(res))));
-    api.delete('/keys/:id', hub('remove keys'), route((req, res) => keys.remove(req.params.id, callerOf(res))));
-    api.post('/keys/:id/check', hub('check keys'), full('check keys with Roblox'), route((req) => keys.check(req.params.id)));
+    api.post('/keys/uses/:use', manage('assign keys'), route((req, res) => keys.assign(req.params.use, req.body?.keyId ?? null, callerOf(res))));
+    api.post('/keys/:id', manage('replace keys'), full('replace keys'), route((req, res) => keys.replace(req.params.id, req.body ?? {}, callerOf(res))));
+    api.delete('/keys/:id', manage('remove keys'), route((req, res) => keys.remove(req.params.id, callerOf(res))));
+    api.post('/keys/:id/check', manage('check keys'), full('check keys with Roblox'), route((req) => keys.check(req.params.id)));
     // A person puts a key on hold by hand (KEYS_MANUAL_HOLD_TEXT): {reason?}; only clear-hold lifts it.
-    api.post('/keys/:id/hold', hub('hold keys'), full('hold keys'), route((req, res) => keys.hold(req.params.id, req.body?.reason, callerOf(res))));
+    api.post('/keys/:id/hold', manage('hold keys'), full('hold keys'), route((req, res) => keys.hold(req.params.id, req.body?.reason, callerOf(res))));
     // KEYS_HOLD_MODERATED (or a hold by hand): a person says it is over (never a timer or a check).
-    api.post('/keys/:id/clear-hold', hub('clear key holds'), full('clear key holds'), route((req, res) => keys.clearHold(req.params.id, callerOf(res))));
+    api.post('/keys/:id/clear-hold', manage('clear key holds'), full('clear key holds'), route((req, res) => keys.clearHold(req.params.id, callerOf(res))));
   }
 
   // ------------------------------------------------------------ device tokens
 
-  api.post('/devices/:machine/tokens', need('hub', 'pair devices'), route(async (req) => {
+  /**
+   * A device may pair only as a machine with nothing more than itself: a token signs in as that machine, so one for the
+   * hub, or for a machine with a permission this device lacks, would hand it what the hub did not give
+   * (DEVICES_PERMISSIONS_FROM_HUB). @param {Caller} caller @param {*} machine
+   */
+  const checkPairing = (caller, machine) => {
+    if (caller.hub || !DEVICES_PERMISSIONS_FROM_HUB) return;
+    const id = String(machine ?? '').trim();
+    if (!id) return;
+    const more = id === router.hub() ? 'is the hub' : DEVICES_PERMISSIONS.some((p) => router.backends.has(id) && rules.get(p, { machine: id }) === true && !may(caller, p)) ? 'has permissions it lacks' : null;
+    if (more) throw new RuleRefusal(activity.decide({ constant: 'devices.DEVICES_PERMISSIONS_FROM_HUB', action: 'refuse', machine: caller.device, summary: `Refused to pair '${id}' from '${caller.device}': '${id}' ${more}`, detail: { device: caller.device, target: id } }));
+  };
+
+  api.post('/devices/:machine/tokens', need('devices.canManageMachines', 'pair a device'), route(async (req, res) => {
+    checkPairing(callerOf(res), req.params.machine);
     const token = await auth.issueDeviceToken(req.params.machine);
     activity.event({ type: 'device', machine: req.params.machine, message: `New dashboard token for '${req.params.machine}'` });
     return { machine: req.params.machine, token };
   }));
   // Unpairing (DEVICES_UNPAIR_REVOKES_ALL_TOKENS): every token goes, and a
   // device paired again starts view-only, as in v2 (its permissions back to their defaults, DEVICES_UNPAIR_RESETS_PERMISSIONS).
-  api.delete('/devices/:machine/tokens', need('hub', 'unpair devices'), route(async (req) => {
+  api.delete('/devices/:machine/tokens', need('devices.canManageMachines', 'unpair a device'), route(async (req) => {
     const machine = req.params.machine;
     const revoked = await auth.revokeDeviceTokens(machine);
     // Its app's device link goes at once, not at its next reconnect (machines/deviceLink.js).
@@ -907,16 +939,16 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     const { pairing } = adding;
     // The hub's window makes a code (shown once), watches what became of it, or drops it. {attach: '<machine>'}
     // makes it for a listed machine, whose app then joins that machine (DEVICES_PAIR_FOR_MACHINE).
-    api.get('/devices/pairing', need('hub', 'pair devices'), addRoute(() => pairing.status()));
-    api.post('/devices/pairing', need('hub', 'pair devices'), addRoute((req) => pairing.issue({ attach: req.body?.attach ?? null }), CREATED));
-    api.delete('/devices/pairing', need('hub', 'pair devices'), addRoute(() => pairing.cancel()));
+    api.get('/devices/pairing', need('devices.canManageMachines', 'pair a device'), addRoute(() => pairing.status()));
+    api.post('/devices/pairing', need('devices.canManageMachines', 'pair a device'), addRoute((req, res) => { checkPairing(callerOf(res), req.body?.attach); return pairing.issue({ attach: req.body?.attach ?? null }); }, CREATED));
+    api.delete('/devices/pairing', need('devices.canManageMachines', 'pair a device'), addRoute(() => pairing.cancel()));
     // The joining device: no token, only a valid code (DEVICES_PAIR_CODE_*).
     api.post('/pair', addRoute((req) => pairing.exchange(req.body), CREATED));
     // Renaming a machine (MACHINES_RENAME_AT_START): the id it would get (no change), and the rename itself.
     api.get('/machines/:machine/id', need('any'), addRoute((req) => adding.registry.previewId(req.params.machine, {
       ...(typeof req.query.label === 'string' ? { label: req.query.label } : {}), ...(typeof req.query.id === 'string' ? { id: idFromName(req.query.id) } : {}),
     })));
-    api.post('/machines/:machine/rename', need('hub', 'rename machines'), addRoute((req) => {
+    api.post('/machines/:machine/rename', need('devices.canManageMachines', 'rename a machine'), addRoute((req) => {
       const out = adding.registry.rename(req.params.machine, { ...(typeof req.body?.label === 'string' ? { label: req.body.label } : {}), ...(typeof req.body?.id === 'string' ? { id: req.body.id } : {}), by: 'dashboard' });
       onRulesChanged?.();
       return out;
@@ -924,7 +956,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     // Remove a machine (MACHINES_REMOVE): never the hub; a machine paired by code loses its tokens.
     if (features.setup) {
       const setup = features.setup;
-      api.delete('/machines/:id', need('hub', 'remove machines'), addRoute((req) => setup.removeMachine(String(req.params.id ?? ''), 'dashboard')));
+      api.delete('/machines/:id', need('devices.canManageMachines', 'remove a machine'), addRoute((req) => setup.removeMachine(String(req.params.id ?? ''), 'dashboard')));
     }
   }
 
@@ -932,8 +964,8 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
 
   if (features.setup) {
     const setup = features.setup;
-    api.get('/setup', need('hub', 'see the setup checklist'), route(() => setup.checklist()));
-    api.post('/setup/hidden', need('hub', 'hide the setup checklist'), route((req) => setup.setHidden(req.body?.hidden !== false)));
+    api.get('/setup', need('devices.canManageMachines', 'see the setup checklist'), route(() => setup.checklist()));
+    api.post('/setup/hidden', need('devices.canManageMachines', 'hide the setup checklist'), route((req) => setup.setHidden(req.body?.hidden !== false)));
   }
 
   return api;

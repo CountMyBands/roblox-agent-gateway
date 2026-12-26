@@ -104,10 +104,10 @@ test('testing a cookie never returns it; a dead cookie is marked invalid', async
   await assert.rejects(u.feature.api.accounts.verify('nope', u.hub), /No such account/);
 });
 
-test('accounts change only from the hub\'s own dashboard; a device is refused naming the constant', async () => {
+test('accounts change from the hub, or a device with devices.canManageKeys; any other is refused naming it', async () => {
   const u = await makeUploads({ values: { machines: { igloo: { 'devices.canApprove': true } } } });
   const device = { caller: { device: 'igloo' } };
-  await assert.rejects(u.feature.api.accounts.save({ label: 'X' }, device), (e) => e instanceof RuleRefusal && e.decision.constant === 'accounts.ACCOUNTS_CHANGE_ONLY_FROM_HUB');
+  await assert.rejects(u.feature.api.accounts.save({ label: 'X' }, device), (e) => e instanceof RuleRefusal && e.decision.rule === 'devices.canManageKeys');
   await assert.rejects(u.feature.api.accounts.remove('x', device), RuleRefusal);
   // Viewing is fine from anywhere: there is nothing secret in it.
   assert.deepEqual((await u.feature.api.accounts.list()).accounts, []);

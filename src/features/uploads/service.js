@@ -55,7 +55,7 @@ import {
 } from '../../constants/uploads.js';
 import { SCREENING_ENDPOINT_KEY_SECRETS } from '../../constants/screening.js';
 import {
-  ACCOUNTS_CHANGE_ONLY_FROM_HUB, ACCOUNTS_COOKIE_ALLOWED, ACCOUNTS_COOKIE_VERIFY_ON_SAVE, SECRETS_STORE, ACCOUNTS_KEY_USE_LABELS, ACCOUNTS_KEYS_USES,
+  ACCOUNTS_COOKIE_ALLOWED, ACCOUNTS_COOKIE_VERIFY_ON_SAVE, SECRETS_STORE, ACCOUNTS_KEY_USE_LABELS, ACCOUNTS_KEYS_USES,
   ACCOUNTS_USE_FOR_TYPE, KEYS_SCOPES_FOR_USE,
   KEYS_HELD_ACCOUNT_WHO,
 } from '../../constants/accounts.js';
@@ -1814,10 +1814,15 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     return device;
   }
 
-  /** Account changes only from the hub's own dashboard. @param {Caller|undefined} caller @param {string} what */
-  function requireHub(caller, what) {
-    if (caller?.hub === true || !ACCOUNTS_CHANGE_ONLY_FROM_HUB) return;
-    throw new RuleRefusal(activity.decide({ constant: 'accounts.ACCOUNTS_CHANGE_ONLY_FROM_HUB', action: 'refuse', machine: caller?.device, summary: `Refused to ${what}: accounts change only from the hub's dashboard`, detail: { device: caller?.device ?? null } }));
+  /**
+   * The hub, or a paired device the hub gave this permission (DEVICES_PERMISSIONS). Refusals are Decisions naming it.
+   * @param {Caller|undefined} caller @param {string} permission @param {string} what
+   */
+  function requirePermission(caller, permission, what) {
+    if (caller?.hub === true) return;
+    const device = typeof caller?.device === 'string' && caller.device ? caller.device : null;
+    if (device && rules.get(permission, { machine: device }) === true) return;
+    throw new RuleRefusal(activity.decide({ rule: permission, action: 'refuse', ...(device ? { machine: device } : {}), summary: `Refused to ${what}${device ? ` from '${device}'` : ''}: the hub has '${rules.def(permission).title}' off for it`, detail: { device: device ?? 'this caller' } }));
   }
 
   /** The requests that wait on a person now: pending, past the screening, not about to approve themselves. */
@@ -1927,10 +1932,10 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       const who = approver(caller, 'approve', id);
       const request = queue.get(id);
       if (!request) throw new Error(`No request ${id}.`);
-      // Reopened over the screening (UPLOADS_OWNER_REVIEW): only the hub, only after the one confirm.
+      // Reopened over the screening (UPLOADS_OWNER_REVIEW): the hub or a device that may review, only after the one confirm.
       if (request.ownerReview && request.state === 'pending') {
-        if (who !== 'hub') throw new Error(`Request ${id} was reopened over the screening; only the hub's dashboard may approve it.`);
-        if (confirmOverride !== true) throw new Error(`${UPLOADS_OWNER_REVIEW_CONFIRM_TEXT} (confirm on the hub's dashboard)`);
+        requirePermission(caller, 'devices.canReviewDeclined', `approve upload request #${id}, reopened over the screening`);
+        if (confirmOverride !== true) throw new Error(`${UPLOADS_OWNER_REVIEW_CONFIRM_TEXT} (confirm on the dashboard)`);
       }
       const files = Array.isArray(request.files) ? request.files.length : 0;
       const left = [...new Set((Array.isArray(declineImages) ? declineImages : []).map(Number))];
@@ -1955,20 +1960,19 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       // Recorded before the upload runs, so the record survives a crash mid-upload.
       activity.event({ type: 'upload-approved', id: request.id, machine: who === 'hub' ? undefined : who, message: `Upload request #${request.id} approved ${who === 'hub' ? 'on the hub' : `from '${who}'`}` });
       if (request.ownerReview) {
-        activity.decide({ constant: 'uploads.UPLOADS_OWNER_REVIEW', action: 'approve', machine: request.project?.machine, summary: `Upload request #${request.id} approved on the hub, although the screening called it a ${request.ownerReview.verdict}`, detail: { id: request.id, decider: 'the hub', declined: left } });
+        activity.decide({ constant: 'uploads.UPLOADS_OWNER_REVIEW', action: 'approve', machine: request.project?.machine, summary: `Upload request #${request.id} approved ${who === 'hub' ? 'on the hub' : `from '${who}'`}, although the screening called it a ${request.ownerReview.verdict}`, detail: { id: request.id, decider: who === 'hub' ? 'the hub' : who, declined: left } });
       }
       const done = await queue.approve(id, edits, { decidedBy: 'user', approvedBy: who });
       return structuredClone(done);
     },
     /**
-     * "Review it myself" (UPLOADS_OWNER_REVIEW), hub only: a request the screening declined goes back to Waiting as
+     * "Review it myself" (UPLOADS_OWNER_REVIEW), the hub or a device with devices.canReviewDeclined: a request the screening declined goes back to Waiting as
      * pending, same files, its verdict and reasons in red, never decided again by the screening.
      * @param {*} id @param {{caller: Caller}} o
      */
     reviewMyself(id, { caller }) {
-      if (caller?.hub !== true) {
-        throw new RuleRefusal(activity.decide({ constant: 'uploads.UPLOADS_OWNER_REVIEW', action: 'refuse', machine: caller?.device, summary: `Refused to reopen upload request #${id}: only the hub's dashboard may review a declined request itself`, detail: { id, device: caller?.device ?? null } }));
-      }
+      requirePermission(caller, 'devices.canReviewDeclined', `reopen upload request #${id}`);
+      const by = caller.hub === true ? 'the hub' : String(caller.device);
       const request = queue.get(id);
       const problem = ownerReviewProblem(request);
       if (problem || !request) throw new Error(`Request ${id} can't be reopened: ${problem}.`);
@@ -1982,7 +1986,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         ownerReview: { at: new Date(now()).toISOString(), verdict, reason, flagged, confirm: UPLOADS_OWNER_REVIEW_CONFIRM_TEXT },
         banners: [{ level: 'danger', text }, ...(request.banners || []).filter((/** @type {*} */ b) => b?.text !== text)],
       });
-      activity.decide({ constant: 'uploads.UPLOADS_OWNER_REVIEW', action: 'other', machine: request.project?.machine, summary: `Upload request #${request.id} reopened on the hub for review: the screening had declined it (${verdict})`, detail: { id: request.id, decider: 'the hub', verdict, flagged: flagged.length } });
+      activity.decide({ constant: 'uploads.UPLOADS_OWNER_REVIEW', action: 'other', machine: request.project?.machine, summary: `Upload request #${request.id} reopened ${by === 'the hub' ? 'on the hub' : `from '${by}'`} for review: the screening had declined it (${verdict})`, detail: { id: request.id, decider: by, verdict, flagged: flagged.length } });
       return structuredClone(request);
     },
     /**
@@ -2057,7 +2061,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
        * @param {import('./accounts.js').AccountInput} input @param {{caller: Caller}} o
        */
       async save(input, { caller }) {
-        requireHub(caller, 'change an account');
+        requirePermission(caller, 'devices.canManageKeys', 'change an account');
         const account = await accounts.upsert(input || {});
         if (input?.cookie && ACCOUNTS_COOKIE_VERIFY_ON_SAVE) {
           const identity = await roblox.whoAmI(await accounts.cookieFor(account));
@@ -2073,14 +2077,14 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       },
       /** @param {string} id @param {{caller: Caller}} o */
       async remove(id, { caller }) {
-        requireHub(caller, 'remove an account');
+        requirePermission(caller, 'devices.canManageKeys', 'remove an account');
         await accounts.remove(id);
         activity.event({ type: 'account', message: `Account removed: ${id}` });
         return accountsView();
       },
       /** Tests a stored cookie with Roblox (the "Test" button); the cookie itself never leaves. @param {string} id @param {{caller: Caller}} o */
       async verify(id, { caller }) {
-        requireHub(caller, 'test a cookie');
+        requirePermission(caller, 'devices.canManageKeys', 'test a cookie');
         const account = accounts.get(id);
         if (!account) throw new Error('No such account.');
         const cookie = await accounts.cookieFor(account);

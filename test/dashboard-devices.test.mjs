@@ -510,46 +510,51 @@ test('Close (POST /api/studios/close): a playtest says so plainly; a failure sho
 test("a window panel's buttons (Alex): Save, Publish, Restart, Close; Alex's own windows confirm first, copies do not; each says why it can't run", () => {
   const map = sampleMap();
   const by = (a) => Object.fromEntries(a.actions.map((x) => [x.key, [x.off, x.confirm]]));
-  const harbor = D.windowActions(map, 'win:harbor', { hub: true, now: NOW, publish: { off: null } });
+  const harbor = D.windowActions(map, 'win:harbor', { control: true, mayPublish: true, now: NOW, publish: { off: null } });
   assert.equal(harbor?.name, 'Hollow Game');
   assert.deepEqual(by(harbor), { save: [null, false], publish: [null, true], restart: [null, true], stop: [null, true] }, 'his own window: Publish, Close and Restart confirm');
   assert.deepEqual(harbor.actions.map((x) => x.label), ['Save', 'Publish', 'Restart', 'Close'], 'Close is the rebuild\'s close route (POST /api/studios/close)');
-  assert.equal(by(D.windowActions(map, 'win:harbor', { hub: true, now: NOW })).publish[0], 'Checking the upload key…', 'while the server is asked');
+  assert.equal(by(D.windowActions(map, 'win:harbor', { control: true, mayPublish: true, now: NOW })).publish[0], 'Checking the upload key…', 'while the server is asked');
   const noScope = 'The key needs universe-places Write: add it at create.roblox.com › Open Cloud › API Keys';
-  assert.equal(by(D.windowActions(map, 'win:harbor', { hub: true, now: NOW, publish: { off: noScope } })).publish[0], noScope, "the server's reason, as is");
+  assert.equal(by(D.windowActions(map, 'win:harbor', { control: true, mayPublish: true, now: NOW, publish: { off: noScope } })).publish[0], noScope, "the server's reason, as is");
   // e6c694b: Restart off only when the gateway can't tell which place to reopen; null when it works.
   const unknown = "The gateway doesn't know which place this window has open: close it in Studio and open it again there";
-  assert.equal(by(D.windowActions(map, 'win:harbor', { hub: true, now: NOW, publish: { off: null }, restart: { off: unknown } })).restart[0], unknown);
-  assert.equal(by(D.windowActions(map, 'win:harbor', { hub: true, now: NOW, publish: { off: null }, restart: { off: null } })).restart[0], null);
+  assert.equal(by(D.windowActions(map, 'win:harbor', { control: true, mayPublish: true, now: NOW, publish: { off: null }, restart: { off: unknown } })).restart[0], unknown);
+  assert.equal(by(D.windowActions(map, 'win:harbor', { control: true, mayPublish: true, now: NOW, publish: { off: null }, restart: { off: null } })).restart[0], null);
   // QA 2026-12-06: Restart shows once. The header drops it when the issue banner offers it as the fix, or when it can't run.
   const keys = (a) => a.map((x) => x.key);
   assert.deepEqual(keys(D.headerActions(harbor.actions, {})), ['save', 'publish', 'restart', 'stop']);
   assert.deepEqual(keys(D.headerActions(harbor.actions, { issueFix: 'restart' })), ['save', 'publish', 'stop'], 'an old plugin: Restart only in the banner');
   assert.deepEqual(keys(D.headerActions(harbor.actions, { issueFix: null, restartOff: unknown })), ['save', 'publish', 'stop']);
   assert.deepEqual(keys(D.headerActions(harbor.actions, { issueFix: 'turnOnMcp' })), ['save', 'publish', 'restart', 'stop'], 'another fix keeps the row whole');
-  const copy = D.windowActions(map, 'agent:wave3', { hub: true, now: NOW });
+  const copy = D.windowActions(map, 'agent:wave3', { control: true, mayPublish: true, now: NOW });
   assert.equal(copy?.copy, true);
   assert.equal(copy?.name, 'Wave 3 check');
   assert.deepEqual(by(copy), { save: [null, false], restart: [null, false], stop: [null, false] }, 'a copy the gateway opened goes at once, and is never published');
 
-  assert.equal(D.windowActions(map, 'win:harbor', { hub: false, now: NOW })?.actions[2].off, 'Only the hub PC can do this');
+  const refused = D.windowActions(map, 'win:harbor', { control: false, mayPublish: false, now: NOW });
+  assert.match(String(refused?.off), /^This device can’t control Studio windows on other machines\. The hub can allow it in Settings\.$/);
+  assert.ok(refused?.actions.every((x) => x.off), 'every button is off, and the panel says why');
+  const own = D.windowActions({ ...map, you: { device: 'win' } }, 'win:harbor', { control: false, mayPublish: false, now: NOW, publish: { off: null } });
+  assert.deepEqual([own?.off, own?.actions.find((x) => x.key === 'stop')?.off], [null, null], 'a device always closes windows on its own machine');
+  assert.equal(own?.actions.find((x) => x.key === 'publish')?.off, 'This device can’t publish games');
   const down = sampleMap();
   down.machines.find((m) => m.id === 'win').state = 'down';
-  assert.equal(D.windowActions(down, 'win:harbor', { hub: true, now: NOW })?.actions[0].off, 'Windows PC is not connected');
+  assert.equal(D.windowActions(down, 'win:harbor', { control: true, mayPublish: true, now: NOW })?.actions[0].off, 'Windows PC is not connected');
   const stuck = sampleMap();
   stuck.studios.find((s) => s.id === 'win:harbor').status = 'unresponsive';
-  assert.deepEqual(by(D.windowActions(stuck, 'win:harbor', { hub: true, now: NOW, publish: { off: null } })), { save: ['Studio is not answering', false], publish: ['Studio is not answering', true], restart: [null, true], stop: [null, true] }, 'a stuck Studio can still be stopped or restarted, not saved or published');
+  assert.deepEqual(by(D.windowActions(stuck, 'win:harbor', { control: true, mayPublish: true, now: NOW, publish: { off: null } })), { save: ['Studio is not answering', false], publish: ['Studio is not answering', true], restart: [null, true], stop: [null, true] }, 'a stuck Studio can still be stopped or restarted, not saved or published');
   const playing = sampleMap();
   playing.studios.find((s) => s.id === 'win:harbor').heldBy = { label: 'tester', state: 'playing' };
-  assert.equal(D.windowActions(playing, 'win:harbor', { hub: true, now: NOW })?.actions[2].off, 'A playtest is running: stop it first');
-  assert.equal(D.windowActions(playing, 'win:harbor', { hub: true, now: NOW, publish: { off: null } })?.actions[1].off, 'A playtest is running: stop it first', 'Publish too');
+  assert.equal(D.windowActions(playing, 'win:harbor', { control: true, mayPublish: true, now: NOW })?.actions[2].off, 'A playtest is running: stop it first');
+  assert.equal(D.windowActions(playing, 'win:harbor', { control: true, mayPublish: true, now: NOW, publish: { off: null } })?.actions[1].off, 'A playtest is running: stop it first', 'Publish too');
   const opening = sampleMap();
   opening.testCopies[0].state = 'starting';
-  assert.deepEqual(D.windowActions(opening, 'agent:wave3', { hub: true, now: NOW })?.actions, [], 'a copy still opening has no buttons yet');
+  assert.deepEqual(D.windowActions(opening, 'agent:wave3', { control: true, mayPublish: true, now: NOW })?.actions, [], 'a copy still opening has no buttons yet');
   const watching = sampleMap();
   watching.gateway.mode = 'observe';
-  assert.equal(D.windowActions(watching, 'win:harbor', { hub: true, now: NOW })?.actions[0].off, 'The gateway is only watching for now');
-  assert.equal(D.windowActions(map, 'win:gone', { hub: true, now: NOW }), null);
+  assert.equal(D.windowActions(watching, 'win:harbor', { control: true, mayPublish: true, now: NOW })?.actions[0].off, 'The gateway is only watching for now');
+  assert.equal(D.windowActions(map, 'win:gone', { control: true, mayPublish: true, now: NOW }), null);
 });
 
 test("a run_playtest copy: titled with the agent's words, its second line the game, never the copy's file name (Alex, 2026-12-05)", () => {
@@ -591,7 +596,7 @@ test('a connected copy with no purpose never reads "Unidentified Studio (test co
   }
   const facts = D.studioFacts(map, 'agent:jb1', { now: NOW });
   assert.equal(facts?.title, 'Jungle Base test copy');
-  assert.equal(D.windowActions(map, 'agent:jb1', { hub: true, now: NOW })?.name, 'Jungle Base test copy');
+  assert.equal(D.windowActions(map, 'agent:jb1', { control: true, mayPublish: true, now: NOW })?.name, 'Jungle Base test copy');
   assert.equal(D.studioName({ target_studio_id: 'agent:jb2', name: 'Unidentified Studio (test copy)', kind: 'testCopy' }, map.studios.find((s) => s.id === 'agent:jb2'), map), 'Jungle Base test copy');
   // With no window of the game anywhere: still never "Unidentified".
   map.studios = map.studios.filter((s) => s.id !== 'win:jb');
@@ -735,7 +740,7 @@ test('two copies of the same game (open or still opening with empty target) each
   const gunRow = copyRows.find((r) => r.name === 'Retry GunEffects for the blood Build');
   assert.equal(D.studioFacts(map, checkRow.id, { now: Date.parse('2026-12-05T18:10:00Z') })?.title, 'JB download check');
   assert.equal(D.studioFacts(map, gunRow.id, { now: Date.parse('2026-12-05T18:10:00Z') })?.title, 'Retry GunEffects for the blood Build');
-  const checkActions = D.windowActions(map, checkRow.id, { hub: true, now: Date.parse('2026-12-05T18:10:00Z') });
+  const checkActions = D.windowActions(map, checkRow.id, { control: true, mayPublish: true, now: Date.parse('2026-12-05T18:10:00Z') });
   assert.equal(checkActions?.name, 'JB download check');
   assert.equal(checkActions?.actions[0].off, 'Not opened yet');
 });
@@ -906,14 +911,14 @@ test('a window whose copy relay fell back (the user 2026-12-12: "wtf is this err
 
 test('QA 2026-12-06: Alex\'s own window asks before Restart and Close (also while an agent works there, never calling it a test copy); a copy restarts and closes at once', () => {
   const map = sampleMap();
-  const mine = D.windowActions(map, 'win:dig', { hub: true, now: NOW, publish: { off: null } });
+  const mine = D.windowActions(map, 'win:dig', { control: true, mayPublish: true, now: NOW, publish: { off: null } });
   const act = (/** @type {*} */ wa, /** @type {string} */ key) => wa.actions.find((/** @type {*} */ a) => a.key === key);
   assert.deepEqual(D.actionAsk(act(mine, 'restart'), { agentWorking: false, copy: false }), { kind: 'restart' }, 'Restart throws unsaved edits away: it asks');
   assert.deepEqual(D.actionAsk(act(mine, 'stop'), { agentWorking: false, copy: false }), { kind: 'stop', win: null, agentWorking: false });
   assert.deepEqual(D.actionAsk(act(mine, 'stop'), { agentWorking: true, copy: false }), { kind: 'stop', win: null, agentWorking: true }, 'an agent at work in Alex\'s window: the window confirm (Save first), not "Close this test copy"');
   assert.deepEqual(D.actionAsk(act(mine, 'publish'), { agentWorking: false, copy: false }), { kind: 'publish' });
   assert.equal(D.actionAsk(act(mine, 'save'), { agentWorking: false, copy: false }), null);
-  const copy = D.windowActions(map, 'agent:wave3', { hub: true, now: NOW });
+  const copy = D.windowActions(map, 'agent:wave3', { control: true, mayPublish: true, now: NOW });
   assert.equal(D.actionAsk(act(copy, 'restart'), { agentWorking: false, copy: true }), null);
   assert.equal(D.actionAsk(act(copy, 'stop'), { agentWorking: false, copy: true }), null);
   assert.deepEqual(D.actionAsk(act(copy, 'stop'), { agentWorking: true, copy: true }), { kind: 'close-active' });

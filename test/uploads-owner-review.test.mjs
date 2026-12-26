@@ -40,7 +40,7 @@ test("approving a reopened request needs the hub and the one confirm, then uploa
   u.feature.api.reviewMyself(id, u.hub);
   await assert.rejects(u.feature.api.approve(id, { ...u.hub }), new RegExp(`^Error: ${UPLOADS_OWNER_REVIEW_CONFIRM_TEXT.replace(/[.?]/g, '\$&')}`));
   u.rules.useValues({ machines: { mac: { 'devices.canApprove': true } } });
-  await assert.rejects(u.feature.api.approve(id, { caller: { device: 'mac' }, confirmOverride: true }), /only the hub's dashboard may approve it/);
+  await assert.rejects(u.feature.api.approve(id, { caller: { device: 'mac' }, confirmOverride: true }), /'mac' may not review declined uploads/);
   assert.equal(uploadsTo(u), 0);
   const done = await u.feature.api.approve(id, { ...u.hub, confirmOverride: true });
   assert.equal(done.state, 'completed');
@@ -60,10 +60,13 @@ test('declining a reopened request declines it as usual; it is not offered again
   assert.equal(uploadsTo(u), 0);
 });
 
-test('only the hub reopens; a request a person declined, or one still pending, is never reopened', async () => {
+test('only the hub, or a device it gave devices.canReviewDeclined, reopens; a request a person declined, or one still pending, is never reopened', async () => {
   const { u, id } = await declined();
-  assert.throws(() => u.feature.api.reviewMyself(id, { caller: { device: 'mac' } }), /only the hub's dashboard may review a declined request itself/);
+  assert.throws(() => u.feature.api.reviewMyself(id, { caller: { device: 'mac' } }), /'mac' may not review declined uploads/);
   assert.equal(u.feature.api.get(id).state, 'denied');
+  u.rules.useValues({ machines: { mac: { 'devices.canReviewDeclined': true } } });
+  assert.equal(u.feature.api.reviewMyself(id, { caller: { device: 'mac' } }).state, 'pending');
+  await assert.rejects(u.feature.api.approve(id, { caller: { device: 'mac' }, confirmOverride: true }), /devices\.canApprove|approve/, 'approving also takes devices.canApprove');
   const caution = await makeUploads({ provider: fakeProvider(verdictsByLabel({ 'c.png': 'caution' })) });
   await addAccount(caution);
   const pending = await caution.call('upload_images', { target_studio_id: TARGET, images: images(caution.dataDir, 'c.png'), model: MODEL });

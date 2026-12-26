@@ -13,9 +13,9 @@
 // Picking a project adds it on that machine and starts its server at once
 // (POST /api/rojo/projects {machine, projectPath, start: true}); the result is
 // one line in the footer. The new project shows in that machine's column on
-// the next Devices poll. Only the hub adds projects.
+// the next Devices poll. The hub adds projects, or a device it gave devices.canManageRojo.
 import { h, render, icon, rojoMark, svg, humanError, machineName, closeButton } from '../ui.js';
-import { get, post, isHub } from '../api.js';
+import { get, post, can } from '../api.js';
 
 const CONFLICT = 409; // not-a-rule: HTTP status of an action the gateway does not take now
 
@@ -199,7 +199,7 @@ export function buildGroups({ query, picker, listing, cloned = null }) {
 export async function mount(ctx) {
   const root = ctx.overlay();
   const machineId = decodeURIComponent(ctx.rest?.[0] ?? '');
-  const hub = isHub();
+  const hub = can('devices.canManageRojo');
   let alive = true;
   /** @type {*} */ let machine = null;
   try {
@@ -351,7 +351,7 @@ export async function mount(ctx) {
 
   /** The one line in the footer. */
   function line() {
-    if (!hub) return h('div', { class: 'addm-line' }, 'Only the hub can add projects');
+    if (!hub) return h('div', { class: 'addm-line' }, 'This device can’t add projects. The hub can allow it in Settings.');
     if (!machine) return h('div', { class: 'addm-line' }, `No machine '${machineId}'`);
     if (!mayHost) return h('div', { class: 'addm-line' }, `${label} may not host projects`);
     if (busy) return h('div', { class: 'addm-line', role: 'status' }, h('span', { class: 'ring' }), busy === 'cloning' ? 'Cloning…' : 'Adding…');

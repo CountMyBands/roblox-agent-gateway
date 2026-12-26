@@ -2,7 +2,7 @@
 // not in a sidebar). Calm grey when healthy, amber only on missing scope / no key,
 // red only on failed. Follow docs/DESIGN.md.
 import { h, render, icon, ago, poll, humanError, showToast, notifyShell, problemIcon, agoText, closeButton } from '../ui.js';
-import { get, getShared, peekShared, post, del, isHub } from '../api.js';
+import { get, getShared, peekShared, post, del, can } from '../api.js';
 
 const POLL_MS = 5000;
 const SEEN_HOLDS_KEY = 'rag.seenHeldKeys';
@@ -147,7 +147,7 @@ export async function mount(ctx) {
   root.append(content, dialogEl);
   render(view, root);
 
-  const hub = isHub();
+  const hub = can('devices.canManageKeys'); // the hub, or a device it gave this
   let data = null;
   let error = null;
   let focusSlot = ctx.query?.get('focus') || null;
@@ -190,7 +190,7 @@ export async function mount(ctx) {
       }
       error = null;
     } catch (e) {
-      error = e?.status === 403 || e?.status === 401 ? 'Keys are managed on the hub PC.' : 'Could not read keys.';
+      error = e?.status === 403 || e?.status === 401 ? 'This device can’t manage keys. The hub can allow it in Settings.' : 'Could not read keys.';
     }
     // Redraw only when something changed (the "N min ago" words once a minute), and never under the user's typing: a
     // rebuild every poll took the hold reason's box away mid-word. Its next change draws once the box is left.

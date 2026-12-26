@@ -1078,7 +1078,7 @@ export const ROJO_PLUGIN_NOT_LOADED_TEXT = 'The plugin stopped in this window. R
 /**
  * Another machine's plugin gets only the panel's routes on the plugin API.
  *
- * Why: The plugin API's port is forwarded to every machine whose Studios may sync, so anything on that machine with its plugin's secret reaches it (review finding G2). It gets what the panel needs: the project list, report, Sync, Disconnect, and starting a project its own window holds (rojo_connect's start). Adding, stopping and removing projects and installing plugins stay with the hub (its own plugin, or the dashboard behind the admin token); anything else is refused (403, one Decision per machine and kind of request).
+ * Why: The plugin API's port is forwarded to every machine whose Studios may sync, so anything on that machine with its plugin's secret reaches it (review finding G2). It gets what the panel needs: the project list, report, Sync, Disconnect, and starting a project its own window holds (rojo_connect's start). Adding, stopping and removing projects and installing plugins take the hub, or a machine the hub gave devices.canManageRojo; anything else is refused (403, one Decision per machine and kind of request).
  * v2: none (v2 forwarded no plugin port)
  * Learned from: 2026-12-04 review G2: the tunnel exposed the whole plugin API
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.

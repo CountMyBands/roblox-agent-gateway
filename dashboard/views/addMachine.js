@@ -6,7 +6,7 @@
 // (app/pairing.html), where Join a network takes that address and the code. Every machine joins this way: the
 // app link is the only way in, so there is no second tab.
 import { h, render, poll, humanError, closeButton } from '../ui.js';
-import { get, post, del, isHub } from '../api.js';
+import { get, post, del, can } from '../api.js';
 
 const WATCH_MS = 2000;
 const MINUTE = 60_000;
@@ -51,7 +51,7 @@ export async function dropWaitingCode(code, drop) {
 /** @param {{rest: string[], overlay: () => HTMLElement, closeOverlay: () => void, navigate: (hash: string) => void}} ctx */
 export function mount(ctx) {
   const root = ctx.overlay();
-  const hub = isHub();
+  const hub = can('devices.canManageMachines'); // the hub, or a device it gave this
   let alive = true;
 
   /** The pairing code: shown only from the answer that made it. */
@@ -113,7 +113,7 @@ export function mount(ctx) {
   function codeFoot() {
     // Cancel drops a code still waiting, so it can no longer pair anything (QA 2026-12-06); Close (after pairing) only closes.
     const close = (label = 'Cancel') => h('button', { type: 'button', class: 'btn', 'data-autofocus': '', onclick: async () => { if (label === 'Cancel') await dropWaitingCode(code, () => del('/devices/pairing')); ctx.closeOverlay(); } }, label);
-    if (!hub) return [h('div', { class: 'addm-line' }, 'Only the hub can pair machines'), h('div', { class: 'r' }, close('Close'))];
+    if (!hub) return [h('div', { class: 'addm-line' }, 'This device can’t pair machines. The hub can allow it in Settings.'), h('div', { class: 'r' }, close('Close'))];
     if (code.error) return [h('div', { class: 'addm-line', role: 'alert' }, h('span', { class: 'dot bad' }), h('span', { class: 't' }, code.error)), h('div', { class: 'r' }, close(), h('button', { type: 'button', class: 'btn primary', onclick: newCode }, 'New code'))];
     if (code.busy) return [h('div', { class: 'addm-line' }, h('span', { class: 'ring' }), 'Making a code…'), h('div', { class: 'r' }, close())];
     if (code.state === 'paired' && code.machine) {

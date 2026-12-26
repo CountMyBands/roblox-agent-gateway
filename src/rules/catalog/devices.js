@@ -1,12 +1,13 @@
 // @ts-check
 // Paired devices: the device port, whether devices may reach the hub over the
-// LAN or the tailnet, which machines may approve uploads or change other
-// devices' Mode, and whether a device's app installs updates by itself. Pairing, system info and how updates
+// LAN or the tailnet, what each device's dashboard may do (DEVICES_PERMISSIONS: a switch per machine that only the
+// hub flips), and whether a device's app installs updates by itself. Pairing, system info and how updates
 // are checked are fixed in src/constants/devices.js.
 import { defineRule, t } from '../define.js';
 
 const group = 'devices';
 const views = ['Devices', 'list_devices'];
+const DELEGATE = { date: '2026-12-26', ref: 'the user: "make a change so the hub can delegate all permissions to different devices, stop hiding permissions in code to hub only"' };
 
 export default [
   // Was the constant DEVICES_PORT until the user made the hub's ports settings (the user, 2026-12-08). Read by
@@ -59,6 +60,63 @@ export default [
     applies: 'immediately',
     agentText: "'{device}' may not change another device's Mode: turn on \"Can change other devices' Mode\" for it on the hub.",
     appliesTo: [...views, 'Settings'], v2: 'none: new in v3',
+  }),
+  // Each read by src/core/api.js for the routes that name it (DEVICES_PERMISSIONS).
+  defineRule({
+    id: 'devices.canReviewDeclined', title: 'Can review declined uploads', group,
+    type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
+    why: "On: this machine's dashboard can reopen an upload the screening declined and decide it itself; approving it also takes Can approve uploads. Off: only the hub can. Only the hub can change this.",
+    learnedFrom: DELEGATE, applies: 'immediately',
+    agentText: "'{device}' may not review declined uploads: turn on \"Can review declined uploads\" for it on the hub.",
+    appliesTo: [...views, 'Uploads'], v2: 'lib/request-guard.js:27-42 (HUB_ONLY: no device could)',
+  }),
+  defineRule({
+    id: 'devices.canControlStudios', title: 'Can control Studio windows', group,
+    type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
+    why: "On: this machine's dashboard can save, restart and close Studio windows on every machine, the hub included. Off: only the windows on its own machine, which it can always control. Only the hub can change this.",
+    learnedFrom: DELEGATE, applies: 'immediately',
+    agentText: "'{device}' may not control Studio windows on another machine: turn on \"Can control Studio windows\" for it on the hub.",
+    appliesTo: [...views], v2: 'lib/request-guard.js:27-42 (HUB_ONLY: no device could)',
+  }),
+  defineRule({
+    id: 'devices.canPublish', title: 'Can publish games', group,
+    type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
+    why: "On: this machine's dashboard can publish an open Studio window to its live Roblox game with the hub's key. Off: only the hub can. Only the hub can change this.",
+    learnedFrom: DELEGATE, applies: 'immediately',
+    agentText: "'{device}' may not publish games: turn on \"Can publish games\" for it on the hub.",
+    appliesTo: [...views], v2: 'lib/request-guard.js:27-42 (HUB_ONLY: no device could)',
+  }),
+  defineRule({
+    id: 'devices.canManageRojo', title: 'Can manage Rojo projects', group,
+    type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
+    why: "On: this machine can add, start, stop, open and remove Rojo projects, move their syncs, browse and clone into project folders and install the plugin, on every machine, from the dashboard or its Studio plugin. Off: only the hub can. Only the hub can change this.",
+    learnedFrom: DELEGATE, applies: 'immediately',
+    agentText: "'{device}' may not manage Rojo projects: turn on \"Can manage Rojo projects\" for it on the hub.",
+    appliesTo: [...views, 'Projects', 'rojo_connect'], v2: 'lib/request-guard.js:27-42 (HUB_ONLY: no device could)',
+  }),
+  defineRule({
+    id: 'devices.canManageKeys', title: 'Can manage keys', group,
+    type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
+    why: "On: this machine's dashboard can see, add, replace, assign, hold and remove the hub's Roblox keys and cookie; their values are still never shown. Off: only the hub can. Only the hub can change this.",
+    learnedFrom: DELEGATE, applies: 'immediately',
+    agentText: "'{device}' may not manage keys: turn on \"Can manage keys\" for it on the hub.",
+    appliesTo: [...views, 'Keys'], v2: 'lib/request-guard.js:27-42 (HUB_ONLY: no device could)',
+  }),
+  defineRule({
+    id: 'devices.canChangeSettings', title: 'Can change all settings', group,
+    type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
+    why: "On: this machine's dashboard can change every setting for every machine, the hub included, except these permissions. Off: only its own Mode, test copies and notifications, which it can always change. Only the hub can change this.",
+    learnedFrom: DELEGATE, applies: 'immediately',
+    agentText: "'{device}' may not change this setting: turn on \"Can change all settings\" for it on the hub.",
+    appliesTo: [...views, 'Settings'], v2: 'lib/request-guard.js:27-42 (HUB_ONLY: no device could)',
+  }),
+  defineRule({
+    id: 'devices.canManageMachines', title: 'Can manage machines', group,
+    type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
+    why: "On: this machine's dashboard can pair, unpair, rename and remove machines, update their apps, turn on Studio's MCP server and re-check sign-ins. It can never pair a machine that has a permission it lacks. Off: only the hub can. Only the hub can change this.",
+    learnedFrom: DELEGATE, applies: 'immediately',
+    agentText: "'{device}' may not manage machines: turn on \"Can manage machines\" for it on the hub.",
+    appliesTo: [...views, 'Settings', 'Updates'], v2: 'lib/request-guard.js:27-42 (HUB_ONLY: no device could)',
   }),
   // Read by the desktop app (app/shell.js, its own switches) for its own machine, at each update check.
   defineRule({

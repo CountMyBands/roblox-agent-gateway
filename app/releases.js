@@ -190,14 +190,14 @@ export function createReleases({ dataDir, run = null, releases = null, enabled =
   }
 
   /**
-   * The routes under /api/updates. The API mounts them behind its own token check (need('any'); /check need('hub')).
-   * @param {{any: import('express').RequestHandler, hub: import('express').RequestHandler}} guard
+   * The routes under /api/updates. The API mounts them behind its own token check (any device; manage: the hub or a device with devices.canManageMachines).
+   * @param {{any: import('express').RequestHandler, manage: import('express').RequestHandler}} guard
    */
   function router(guard) {
     const r = express.Router();
     r.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
     r.get('/', guard.any, (_req, res) => { res.json(summary()); });
-    r.post('/check', guard.hub, (_req, res) => { void check().then((s) => res.json(s)); });
+    r.post('/check', guard.manage, (_req, res) => { void check().then((s) => res.json(s)); });
     r.get('/download/:name', guard.any, (req, res) => {
       const asset = ready?.manifest.assets.find((/** @type {*} */ entry) => entry.name === req.params.name);
       if (!ready || !asset) { res.status(NOT_FOUND).json({ error: 'no such file in the latest release' }); return; }

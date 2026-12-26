@@ -92,7 +92,7 @@ test('list_roblox_studios comes from the studios feature, with each Studio\'s pl
   assert.deepEqual(listed.machines.map((m) => [m.name, m.hub ?? false]), [['win', true], ['agent', false]]);
 });
 
-test('the dashboard API needs a token: none is refused (401), a device may read, only the hub may change settings (but a device\'s own DEVICES_OWN_MACHINE_SETTINGS: devices-agents.test.mjs)', async () => {
+test('the dashboard API needs a token: none is refused (401), a device may read, but changes settings only once the hub lets it (but a device\'s own DEVICES_OWN_MACHINE_SETTINGS: devices-agents.test.mjs)', async () => {
   const none = await g.api('GET', '/devices-map', undefined, { as: null });
   assert.equal(none.status, 401);
   assert.match(none.body.error, /fixed in code: network\.NETWORK_GUARD_DASHBOARD_TOKEN/);
@@ -104,7 +104,7 @@ test('the dashboard API needs a token: none is refused (401), a device may read,
   assert.equal((await g.api('GET', '/devices-map', undefined, { as: device })).status, 200);
   const write = await g.api('POST', '/settings', { rule: 'testCopies.idleCloseMinutes', scope: 'machine', target: 'agent', value: 2 }, { as: device });
   assert.equal(write.status, 403);
-  assert.match(write.body.error, /Only the hub PC itself can do this\. \(fixed in code: devices\.DEVICES_HUB_ONLY_ACTIONS\)/);
+  assert.match(write.body.error, /'agent' may not change this setting: .* \(rule: Can change all settings\)/);
   assert.equal((await g.api('GET', '/devices-map', undefined, { as: 'f'.repeat(64) })).status, 401, 'an unknown token is no caller');
 });
 
@@ -143,7 +143,7 @@ test('keys: saved by the hub through the API, never returning a secret; no accou
   for (const [method, route, body] of [['GET', '/keys'], ['POST', '/keys', { value: 'Sneaky' }]]) {
     const refused = await g.api(method, route, body, { as: device });
     assert.equal(refused.status, 403, `${method} ${route}`);
-    assert.match(refused.body.error, /DEVICES_HUB_ONLY_ACTIONS/);
+    assert.equal(refused.body.reason, 'devices.canManageKeys');
   }
   // Alex 2026-12-05: no accounts layer.
   assert.equal((await g.api('GET', '/accounts')).status, 404);

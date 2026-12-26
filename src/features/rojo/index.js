@@ -547,6 +547,8 @@ export function createFeature(ctx) {
     },
     /** The gateway's mode (GATEWAY_MODE): the plugin API refuses starting servers while it only watches. */
     mode: () => /** @type {string} */ (router.mode ?? 'full'),
+    /** Whether the hub gave this machine 'Can manage Rojo projects', for its Studio plugin. @param {string} machine */
+    mayManage: (machine) => rules.get('devices.canManageRojo', { machine }) === true,
     /** The hub's machine id: the plugin API serves other machines' plugins only the panel's routes. */
     hub: () => /** @type {string|null} */ (router.hub?.() ?? null),
     /** The machine whose window holds a project's lease, or null. @param {string} id */

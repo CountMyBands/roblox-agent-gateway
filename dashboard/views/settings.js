@@ -9,7 +9,7 @@
 // the System pages (#/settings/changes) lists each change with Undo. A rule not placed below
 // still shows, under "Other", so a new rule is never hidden.
 import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName, problemIcon, agoText, routeName, routeEntry, MODES } from '../ui.js';
-import { get, getShared, post, del, isHub, deviceMayChange } from '../api.js';
+import { get, getShared, post, del, isHub, can, deviceMayChange } from '../api.js';
 
 // ------------------------------------------------------------------ layout
 
@@ -130,11 +130,12 @@ export function approvalLists(R) {
  * A machine's page. '@reach' is the read-only "how it is reached" row. Routes: how its app reaches the hub, in the
  * order it tries them (devices.routes, routeRows), only on a machine paired by code.
  */
+const PERMISSION_ROWS = ['devices.canApprove', 'devices.canReviewDeclined', 'devices.canControlStudios', 'devices.canPublish', 'devices.canManageRojo', 'devices.canManageKeys', 'devices.canChangeOtherModes', 'devices.canChangeSettings', 'devices.canManageMachines']; // DEVICES_PERMISSIONS: only the hub flips them
 export const MACHINE_SECTIONS = [
   { title: 'Connection', rows: ['machines.label', 'machines.id', 'machines.formFactor', '@reach', 'machines.enabled', 'app.launchAtLogin'] },
   { title: 'Routes', note: 'Tried in this order', rows: ['devices.routes'] },
   { title: 'Mode', rows: ['machines.mode', 'testCopies.maxPerMachine', 'studio.launch.placesAgentsCantOpen'] },
-  { title: 'Permissions', rows: ['devices.canApprove', 'devices.canChangeOtherModes'] },
+  { title: 'Permissions', rows: PERMISSION_ROWS },
   { title: 'Playtests', rows: ['testCopies.idleCloseMinutes', 'capture.focusGuard'] },
   { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync', 'rojo.picker.folders'] },
   { title: 'Tools', rows: ['@tools'] },
@@ -153,8 +154,8 @@ export const NOT_SHOWN_YET = new Map([
   ['machines.os', 'Auto-detected from the machine; not shown as a user setting (the user, 2026-12-05).'],
 ]);
 
-/** Rows the hub's own page leaves out: the hub is always on, always approves and changes any Mode, and is updated by hand (UPDATES_HUB_SELF_UPDATE). */
-const NOT_ON_HUB = new Set(['machines.enabled', 'devices.canApprove', 'devices.canChangeOtherModes', 'devices.updates.autoInstall', 'devices.routes']);
+/** Rows the hub's own page leaves out: the hub is always on, has every permission, and is updated by hand (UPDATES_HUB_SELF_UPDATE). */
+const NOT_ON_HUB = new Set(['machines.enabled', ...PERMISSION_ROWS, 'devices.updates.autoInstall', 'devices.routes']);
 
 /** Rows only a machine of this OS shows (its OS as the hub knows it; unknown shows them). */
 const ONLY_ON_OS = new Map([['capture.focusGuard', 'mac']]);
@@ -165,8 +166,15 @@ const wrongOs = (m, id) => { const want = ONLY_ON_OS.get(id); const os = m.osDet
 const LINE = {
   'machines.hub': 'Where the gateway runs, and where edits and Rojo happen.',
   'app.launchAtLogin': 'Agents reach it only while the app is running.',
-  'devices.canApprove': 'Off: its window can only watch.',
+  'devices.canApprove': 'Approve or decline every upload.',
+  'devices.canReviewDeclined': 'Reopen what the screening declined.',
+  'devices.canControlStudios': 'Save, restart and close them on every machine. Its own always.',
+  'devices.canPublish': 'Updates the live game with the hub’s key.',
+  'devices.canManageRojo': 'Add, start, stop, sync and remove them.',
+  'devices.canManageKeys': 'Add, replace and remove. Values are never shown.',
   'devices.canChangeOtherModes': 'Off: it changes only its own.',
+  'devices.canChangeSettings': 'On every machine and the hub, except these permissions.',
+  'devices.canManageMachines': 'Pair, rename, update and remove them.',
   'studio.launch.placesAgentsCantOpen': "Agents' open_place refuses these here. Your clicks and test copies still open.",
   'machines.mode': "Developer: agents open Studios here. Playtest: test copies only. Both: either. Off: neither.", // a machine's page shows its chosen Mode's line instead (modeLine)
   'testCopies.maxPerMachine': "Every agent's and run_playtest's copy here. A 2-player test counts as 3.",
@@ -586,7 +594,7 @@ export function sicon(name, cls) {
  * @param {{loaded: boolean, hub: boolean}} o @returns {{machines: boolean, add: boolean}}
  */
 export function machineNavShows({ loaded, hub }) {
-  return { machines: loaded, add: loaded && hub }; // only the hub pairs machines
+  return { machines: loaded, add: loaded && hub }; // hub: this dashboard may pair (devices.canManageMachines)
 }
 
 /** Last answers, so moving between pages redraws at once. */
@@ -602,6 +610,9 @@ export async function mount(ctx) {
   const firstOpen = !cache.settings;
   const st = { waiting: firstOpen, focusSearch: firstOpen, route: parseRoute(ctx.rest), highlight: ctx.query?.get('highlight') || '', didScrollHl: false, query: '', toolFilter: '', errors: new Map(), loadError: null, hubDialog: null, lockDialog: null, offDialog: null, adding: false, focusAdd: false, promptCustom: false, promptDraft: '', promptPicking: false };
   const hub = isHub();
+  /** Every setting but the permissions: the hub, or a device with devices.canChangeSettings. */
+  const mayAll = can('devices.canChangeSettings');
+  const mayMachines = can('devices.canManageMachines');
   let alive = true;
   let lastLoadedAt = 0;
   let searchRaf = 0;
@@ -623,8 +634,8 @@ export async function mount(ctx) {
       const [settings, status, map, tools, history, setup] = await Promise.all([
         get('/settings'), getShared('/status').catch(() => null), getShared('/devices-map').catch(() => null), get('/tools').catch(() => null),
         get('/settings/history').then((x) => x?.changes ?? [], () => null),
-        // Get started (GET /api/setup): the hub only, for General's Show row.
-        isHub() ? get('/setup').catch(() => null) : Promise.resolve(null),
+        // Get started (GET /api/setup), for General's Show row.
+        mayMachines ? get('/setup').catch(() => null) : Promise.resolve(null),
       ]);
       Object.assign(cache, { settings, status, map, tools, history, setup });
       bumpDataRev();
@@ -766,20 +777,20 @@ export async function mount(ctx) {
 
   // -------------------------------------------------------------- controls
 
-  const ro = !hub;
+  const ro = !mayAll;
   /**
    * Whether this dashboard may change a rule's value there: the hub every one; a device only its own machine's
    * settings the hub names (GET /settings you.mayChange, DEVICES_OWN_MACHINE_SETTINGS), and other devices' that it permits (you.mayChangeOthers).
    * @param {string} id @param {string} scope @param {*} [m]
    */
-  const mayEdit = (id, scope, m) => !ro || (scope === 'machine' && deviceMayChange(cache.settings?.you, id, m?.id));
+  const mayEdit = (id, scope, m) => hub || (mayAll && !PERMISSION_ROWS.includes(id)) || (scope === 'machine' && deviceMayChange(cache.settings?.you, id, m?.id));
   /** @param {boolean} on @param {(v: boolean) => void} set @param {string} label @param {string} fk @param {boolean} [off] */
   const sw = (on, set, label, fk, off = ro) => h('button', { type: 'button', class: `switch${on ? ' on' : ''}`, role: 'switch', 'aria-checked': on ? 'true' : 'false', 'aria-label': label, 'data-fk': fk, disabled: off, onclick: () => set(!on) });
 
   /** One row's control for a rule value. @param {*} rule @param {{value: *, from: string}} eff @param {(v: *) => void} set @param {{fk: string, inherited?: boolean, editable?: boolean}} o */
   function control(rule, eff, set, o) {
     const t = rule.type; const v = eff?.value;
-    const ro = o.editable === undefined ? !hub : !o.editable;
+    const ro = o.editable === undefined ? !mayAll : !o.editable;
     switch (t.kind) {
       case 'switch': return sw(v === true, set, rule.title, o.fk, ro);
       case 'number': case 'duration': {
@@ -1260,7 +1271,7 @@ export async function mount(ctx) {
   }
   const changeHubBtn = () => {
     const others = machines().filter((m) => !m.hub);
-    const tip = ro ? 'Only the hub can change this' : !others.length ? 'Add a second machine first' : null;
+    const tip = ro ? 'This device can’t change this' : !others.length ? 'Add a second machine first' : null;
     const b = h('button', { type: 'button', class: 'btn', disabled: ro || !others.length, 'data-fk': 'changeHub', onclick: () => { st.hubDialog = { pick: others.find((m) => m.enabled)?.id ?? others[0]?.id, error: null, busy: false }; draw(); } }, 'Change hub…');
     return tip ? h('span', null, b) : b;
   };
@@ -1294,8 +1305,8 @@ export async function mount(ctx) {
           h('div', { class: 'set-desc' }, desc),
           err ? h('div', { class: 'set-err', role: 'alert' }, problemIcon('actionFailed'), err) : null),
         h('div', { class: 'set-ctl' }, gone
-          ? (hub ? h('button', { type: 'button', class: 'btn primary', onclick: () => ctx.navigate(`#/add-machine/code/${encodeURIComponent(m.id)}`) }, 'Pair again') : null)
-          : h('button', { type: 'button', class: 'btn', disabled: ro, 'data-fk': `unpair-${m.id}`, onclick: unpair }, 'Unpair')));
+          ? (mayMachines ? h('button', { type: 'button', class: 'btn primary', onclick: () => ctx.navigate(`#/add-machine/code/${encodeURIComponent(m.id)}`) }, 'Pair again') : null)
+          : h('button', { type: 'button', class: 'btn', disabled: !mayMachines, 'data-fk': `unpair-${m.id}`, onclick: unpair }, 'Unpair')));
     }
     return h('div', { class: 'set-row' },
       h('div', { class: 'set-txt' },
@@ -1344,7 +1355,7 @@ export async function mount(ctx) {
       out.push(section(s.title, s.note, rows, s.title === 'Connection' ? { right: h('div', { class: 'set-sec-r' }, state) } : {}));
     }
     if (placed.otherMachine.length) out.push(section('Other', null, placed.otherMachine.map((id) => ruleRow(R.get(id), 'machine', m))));
-    if (!m.hub && !ro) out.push(section('Remove', null, [removeRow(m)]));
+    if (!m.hub && mayMachines) out.push(section('Remove', null, [removeRow(m)]));
     return out;
   }
 
@@ -1366,7 +1377,7 @@ export async function mount(ctx) {
         h('div', { class: 'set-name' }, 'Get started', h('span', { class: 'sep' }, '·'), `${su.done} of ${su.total} done`),
         h('div', { class: 'set-desc' }, 'The setup checklist on Devices.'),
         errLine('setup|')),
-      h('div', { class: 'set-ctl' }, h('button', { type: 'button', class: 'btn', disabled: ro, onclick: show }, su.hidden ? 'Show' : 'Hide')));
+      h('div', { class: 'set-ctl' }, h('button', { type: 'button', class: 'btn', disabled: !mayMachines, onclick: show }, su.hidden ? 'Show' : 'Hide')));
   }
 
   /** "Remove this machine" (DELETE /api/machines/:id, MACHINES_REMOVE): asks once, then leaves for All machines. */
@@ -1538,7 +1549,7 @@ export async function mount(ctx) {
     navLinksByKey.clear();
     activeNavEl = null;
     const ms = machines();
-    const shows = machineNavShows({ loaded: Boolean(cache.settings), hub: isHub() });
+    const shows = machineNavShows({ loaded: Boolean(cache.settings), hub: mayMachines });
     const item = (href, ic, label, on, extra, key = null) => {
       const a = h('a', { href, class: `set-nav-i${on ? ' on' : ''}`, 'aria-current': on ? 'page' : null }, ic, h('span', { class: 'lbl' }, label), extra);
       if (key) navLinksByKey.set(key, a);

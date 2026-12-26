@@ -1,6 +1,6 @@
 // The dashboard's API client. The token never comes from the server: the app
 // shell or the dev entry point opens the page with #admin=<token> (the hub) or
-// #device=<token> (a paired device, view-only unless it may approve) in the URL
+// #device=<token> (a paired device: it may do what the hub gave it, can()) in the URL
 // fragment, which is never sent over HTTP. We move it into sessionStorage and
 // strip it from the address bar at once. Every request sends it as a header
 // (src/core/auth.js): never an Origin check.
@@ -67,6 +67,7 @@ export async function api(path, o = {}) {
   // The gateway's dev-only mode refusals (tools.GATEWAY_MODE, 409) read as plainly unavailable: the mode never shows.
   if (res.status === 409 && /GATEWAY_MODE/.test(String(body?.error ?? ''))) body = { ...body, error: 'Not available' };
   if (!res.ok) throw new ApiError(res.status, (body && (body.error || body.message)) || res.statusText, body);
+  notePermissions(body?.you);
   return body;
 }
 
@@ -125,16 +126,38 @@ export async function reachable() {
   } catch { return false; }
 }
 
-/** True in the hub's own window (admin token); false on a paired device. */
+/** True in the hub's own window (admin token); false on a paired device. What a viewer may do is can(), never this. */
 export const isHub = () => session()?.kind === 'admin';
+
+/** What the hub gave this device (DEVICES_PERMISSIONS), as the last answer with a `you` said. @type {Set<string>} */
+let permissions = new Set();
+/** Whether this dashboard may do what a permission covers: the hub always, a device once the hub gave it. @param {string} permission e.g. 'devices.canManageKeys' */
+export const can = (permission) => isHub() || permissions.has(permission);
+/** Keeps what the hub gave this device; a change tells the shell, which draws the open page again. @param {{permissions?: string[]}|null|undefined} you */
+function notePermissions(you) {
+  if (isHub() || !Array.isArray(you?.permissions)) return;
+  const next = new Set(you.permissions);
+  if (next.size === permissions.size && [...next].every((p) => permissions.has(p))) return;
+  permissions = next;
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('rag:permissions-changed'));
+}
+/** How long a device's first page waits to learn its permissions; past it the next poll brings them. */
+const PERMISSIONS_WAIT_MS = 2000;
+/** Reads this device's permissions before the first page is drawn (GET /api/you). @returns {Promise<void>} */
+export async function loadPermissions() {
+  if (isHub() || !signedIn()) return;
+  await Promise.race([api('/you').then(() => {}, () => {}), new Promise((r) => { setTimeout(r, PERMISSIONS_WAIT_MS); })]);
+}
 /**
  * True when a paired device's dashboard may change this setting on this machine: on its own machine the settings the hub
  * lists for it (DEVICES_OWN_MACHINE_SETTINGS), on another device only what the hub permits it
- * (DEVICES_OTHER_MACHINE_SETTINGS). Both come as `you` in GET /api/settings and /api/devices-map.
- * @param {{hub?: boolean, device?: string|null, mayChange?: string[]|null, mayChangeOthers?: Record<string, string[]>|null}|null|undefined} you @param {string} rule @param {string|null|undefined} machine
+ * (DEVICES_OTHER_MACHINE_SETTINGS), or every setting on every machine with devices.canChangeSettings; never a permission
+ * itself (fromHub). All of it comes as `you` in GET /api/settings and /api/devices-map.
+ * @param {{hub?: boolean, device?: string|null, permissions?: string[], fromHub?: string[], mayChange?: string[]|null, mayChangeOthers?: Record<string, string[]>|null}|null|undefined} you @param {string} rule @param {string|null|undefined} machine
  */
 export const deviceMayChange = (you, rule, machine) => {
   if (!you || you.hub || !you.device || !machine) return false;
+  if (you.permissions?.includes('devices.canChangeSettings')) return !you.fromHub?.includes(rule);
   const may = machine === you.device ? you.mayChange : you.mayChangeOthers?.[machine];
   return Array.isArray(may) && may.includes(rule);
 };
