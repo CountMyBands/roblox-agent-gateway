@@ -64,6 +64,7 @@ import { backoffFor } from '../../core/backoff.js';
  * @property {string|null} detail
  * @property {ServerInfo|null} server
  * @property {number|null} startedAt
+ * @property {number} [answeredAt]  most recent successful probe of this server
  * @property {number|null} lastSyncedAt  the last time a window held its sync (set when a sync starts or stops; kept in the file); null = never
  * @property {number} failures
  * @property {number} retryAt
@@ -360,6 +361,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     });
     project.pid = child.pid || null;
     project.startedAt = now();
+    delete project.answeredAt;
     project.timedOutNoted = false;
     project.state = 'starting';
     project.detail = 'Starting Rojo...';
@@ -423,16 +425,20 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     if (server) {
       if (project.state !== 'running') note(project, 'gateway', `Serving ${server.projectName || project.name} on port ${project.port} (Rojo ${server.serverVersion || '?'})`);
       project.state = 'running';
+      project.answeredAt = now();
+      project.timedOutNoted = false;
       project.detail = alive || !project.pid ? null : 'Answering, but not started by the gateway';
       project.server = { projectName: server.projectName, serverVersion: server.serverVersion, protocolVersion: server.protocolVersion, expectedPlaceIds: server.expectedPlaceIds || null };
       project.failures = 0;
       project.external = !alive && !project.pid;
       return;
     }
+    // A missed probe of a live process is measured from its last answer, not its launch.
+    const waited = now() - (project.answeredAt ?? project.startedAt ?? now());
+    if (alive && project.answeredAt !== undefined && waited < ROJO_START_TIMEOUT_MS) return;
     project.server = null;
     project.external = false;
     if (alive) {
-      const waited = now() - (project.startedAt || now());
       if (waited < ROJO_START_TIMEOUT_MS) {
         project.state = 'starting';
         project.detail = lastOutput(project) || 'Starting Rojo...';
@@ -721,6 +727,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     }
     project.pid = null;
     project.startedAt = null;
+    delete project.answeredAt;
     project.state = 'stopped';
     project.detail = null;
     project.server = null;

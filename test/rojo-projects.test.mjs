@@ -156,6 +156,26 @@ test('a failed remote stop reaches the tool and dashboard and keeps the pid for 
   }
 });
 
+test('a running Rojo server times out from its last answer and recovers between outages', async () => {
+  const w = await createRojoWorld();
+  w.feature.api.add({ projectPath: w.project('hollow'), start: true });
+  const [proc] = w.procs.spawned;
+  const check = async () => { await w.feature.servers.refresh(); return w.feature.api.list()[0].state; };
+  const failures = () => w.decisions().filter((d) => d.constant === 'rojo.ROJO_START_TIMEOUT_MS').length;
+  for (let outage = 1; outage <= 2; outage++) {
+    w.clock.advance(ROJO_START_TIMEOUT_MS);
+    proc.serving = true;
+    assert.equal(await check(), 'running');
+    proc.serving = false;
+    w.clock.advance(ROJO_START_TIMEOUT_MS - 1);
+    assert.equal(await check(), 'running');
+    assert.equal(failures(), outage - 1);
+    w.clock.advance(1);
+    assert.equal(await check(), 'error');
+    assert.equal(failures(), outage);
+  }
+});
+
 test('a server that never answers is reported, and start says why with its log', async () => {
   const w = await createRojoWorld({ serveOnSpawn: false });
   w.feature.api.add({ projectPath: w.project('hollow') });
