@@ -5,13 +5,20 @@
 // (DEVICES_UPDATES_VERIFY_SHA256), unpacks it, and hands the swap to a small
 // detached script that waits for the app to exit (and ends one that hangs while
 // it quits, DEVICES_UPDATES_QUIT_WAIT_MS), replaces it in place and starts it
-// again. A Mac keeps the old bundle aside and puts it back if the copy fails
-// (DEVICES_UPDATES_MAC_ROLLBACK); Windows copies the new files into the folder
-// in place (DEVICES_UPDATES_WINDOWS_ROLLBACK is off: the known gap)
-// and then removes only what the old version brought and the new one does not
-// have (SHIPPED_FILE), so the installer's uninstaller and the person's own
-// files in that folder stay. A version's zip and unpacked copy go once it runs,
-// and any other version's go when the next one installs (ownDownload).
+// again. Windows copies the new files into the folder in place and then removes
+// only what the old version brought and the new one does not have
+// (SHIPPED_FILE), so the installer's uninstaller and the person's own files in
+// that folder stay. A version's zip and unpacked copy go once it runs, and any
+// other version's go when the next one installs (ownDownload).
+//
+// The old version is kept until the new one is known to run: a Mac moves its
+// bundle aside (DEVICES_UPDATES_MAC_ROLLBACK), Windows copies the files the
+// update replaces or removes to <data>/updates/previous, one version, until the
+// next update (DEVICES_UPDATES_WINDOWS_ROLLBACK). When the copy fails, or the
+// new app ends before its run record says it is ready
+// (DEVICES_UPDATES_ROLLBACK_UNTIL_READY), the script puts the old one back and
+// starts it; that app tells the hub once and leaves that version alone until
+// another is offered (failedSwap, failedVersion).
 //
 // Processes (tar, ditto, PowerShell, sh) start only through the injected
 // runner (src/machines/hosts/run.js createProcessRunner(), passed by
@@ -25,10 +32,10 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import {
   DEVICES_UPDATES_CHECK_MINUTES, DEVICES_UPDATES_DOWNLOAD_TIMEOUT_MS, DEVICES_UPDATES_FIRST_CHECK_MS, DEVICES_UPDATES_MAC_ROLLBACK,
-  DEVICES_UPDATES_META_TIMEOUT_MS, DEVICES_UPDATES_PACKAGED_ONLY, DEVICES_UPDATES_QUIT_WAIT_MS, DEVICES_UPDATES_SOURCE, DEVICES_UPDATES_UNPACK_TIMEOUT_MS, DEVICES_UPDATES_VERIFY_SHA256,
+  DEVICES_UPDATES_META_TIMEOUT_MS, DEVICES_UPDATES_PACKAGED_ONLY, DEVICES_UPDATES_QUIT_WAIT_MS, DEVICES_UPDATES_ROLLBACK_UNTIL_READY, DEVICES_UPDATES_SOURCE, DEVICES_UPDATES_UNPACK_TIMEOUT_MS, DEVICES_UPDATES_VERIFY_SHA256,
   DEVICES_UPDATES_SKIP_UNREPLACEABLE, DEVICES_UPDATES_WINDOWS_ROLLBACK,
 } from '../src/constants/devices.js';
-import { UPDATES_DEVICES_MATCH_HUB } from '../src/constants/app.js';
+import { APP_RUN_RECORD, APP_RUN_RECORD_FILE, UPDATES_DEVICES_MATCH_HUB } from '../src/constants/app.js';
 
 const MINUTE = 60 * 1000; // not-a-rule: ms per minute
 const SECOND = 1000; // not-a-rule: ms per second
@@ -52,6 +59,10 @@ export function compareVersions(a, b) {
 
 /** In <data>/updates on Windows: {version, files}, every file the installed version's zip put in the app folder. */
 const SHIPPED_FILE = 'shipped.json';
+/** In <data>/updates on Windows: the files of the version before that the last update replaced or removed. */
+const PREVIOUS_FOLDER = 'previous';
+/** What a file in use is renamed with while the update replaces it (after its name and the script's pid); it goes at the end, or at the next update. */
+const ASIDE = '.rag-replaced';
 
 /**
  * The version a file or folder in <data>/updates was downloaded or unpacked for by this updater ("RAG-3.0.7-win32-x64.zip",
@@ -126,23 +137,30 @@ export function cannotReplace(target, platform = process.platform, access = fs.a
   return null;
 }
 
+/** The swap script's log of its last run, or '' (update.log). @param {string} logFile */
+function lastSwap(logFile) {
+  try { return fs.readFileSync(logFile, 'utf8').split(/^(?=\[[^\]]*\] waiting for pid )/m).pop() ?? ''; } catch { return ''; }
+}
+
 /**
  * How the last swap went, from the swap script's log (update.log): the lines of its last run when that run failed
  * and nobody was told yet, else null. Told once: the line REPORTED_MARK is added after it is read.
  * @param {string} logFile @returns {string|null}
  */
 export function failedSwap(logFile) {
-  let text = '';
-  try { text = fs.readFileSync(logFile, 'utf8'); } catch { return null; }
-  const runs = text.split(/^(?=\[[^\]]*\] waiting for pid )/m);
-  const last = runs[runs.length - 1] ?? '';
+  const last = lastSwap(logFile);
   if (!SWAP_FAILED.test(last) || last.includes(REPORTED_MARK)) return null;
   try { fs.appendFileSync(logFile, `${REPORTED_MARK}\n`); } catch { /* told again next start */ }
-  return last.trim().split(/\r?\n/).slice(-SWAP_LOG_LINES).join(' | ');
+  // Without the frame PowerShell's transcript puts around its lines.
+  return last.split(TRANSCRIPT_FRAME)[0].trim().split(/\r?\n/).slice(-SWAP_LOG_LINES).join(' | ');
 }
+/** The version the last swap could not install, told or not, or null when it worked. @param {string} logFile @returns {string|null} */
+export const failedVersion = (logFile) => SWAP_FAILED_VERSION.exec(lastSwap(logFile))?.[1] ?? null;
 const REPORTED_MARK = '[told the hub]';
+const TRANSCRIPT_FRAME = '**********';
 // The swap scripts' own failure lines (swapScript): the Mac's, and robocopy's exit codes from 8 up.
 const SWAP_FAILED = /update failed|putting the old app back|robocopy exit code (?:[8-9]|[1-9]\d)\b/; // not-a-rule: robocopy's failure codes
+const SWAP_FAILED_VERSION = /update failed: (\d+\.\d+\.\d+) /;
 const SWAP_LOG_LINES = 6; // not-a-rule: how many of the swap log's last lines the hub is told
 
 /**
@@ -167,17 +185,23 @@ const psQuote = (text) => `'${String(text).replace(/'/g, "''")}'`;
 
 /**
  * The script that swaps the app once this process (pid) has exited.
+ * version: the version it installs, for the log's failure line (failedVersion).
  * sign: on a Mac, {script, dir} to sign the new app with the Mac's own identity before it opens (macSigning.js),
- * so its permissions carry over. rollback: put the old app back when the copy fails (default: the platform's constant).
+ * so its permissions carry over. rollback: put the old app back when the update fails (default: the platform's constant).
+ * previous: on Windows, the folder that keeps the old version's files for it (none: no rollback).
+ * runRecord: the app's run record (app-run.json): the new app is watched until its record says it is ready, and one that
+ * ends before that is a failed update too. There is no time limit: a slow start that still runs is not a failure. null: not watched.
  * remove: on Windows, files (relative to target) the old version brought and the new one does not have; they go once the copy worked.
  * quitWaitMs: how long the process gets to exit before it is ended (DEVICES_UPDATES_QUIT_WAIT_MS).
- * @param {{platform: string, pid: number, unpacked: string, target: string, exe: string, log: string, sign?: {script: string, dir: string}|null, rollback?: boolean, remove?: string[], quitWaitMs?: number}} o
+ * @param {{platform: string, pid: number, unpacked: string, target: string, exe: string, log: string, version?: string, sign?: {script: string, dir: string}|null, rollback?: boolean, previous?: string|null, runRecord?: string|null, remove?: string[], quitWaitMs?: number}} o
  * @returns {string}
  */
-export function swapScript({ platform, pid, unpacked, target, exe, log, sign = null, rollback, remove = [], quitWaitMs = DEVICES_UPDATES_QUIT_WAIT_MS }) {
+export function swapScript({ platform, pid, unpacked, target, exe, log, version = 'the new version', sign = null, rollback, previous = null, runRecord = null, remove = [], quitWaitMs = DEVICES_UPDATES_QUIT_WAIT_MS }) {
   const stuck = `the old app (pid ${pid}) had not exited after ${quitWaitMs / SECOND} s, so it was ended`;
+  const notReady = `update failed: ${version} ended before it was ready`;
   if (platform === 'darwin') {
     const keepOld = rollback ?? DEVICES_UPDATES_MAC_ROLLBACK;
+    const watch = keepOld && runRecord;
     const signing = sign ? [`  sh ${shQuote(sign.script)} ${shQuote(target)} ${shQuote(sign.dir)} || echo "[$(date)] signing failed; the app signs itself when it starts"`] : [];
     return [
       '#!/bin/sh',
@@ -194,24 +218,57 @@ export function swapScript({ platform, pid, unpacked, target, exe, log, sign = n
       'done',
       `old=${shQuote(`${target}.old`)}`,
       'rm -rf "$old"',
+      ...(keepOld ? [
+        'put_back() {',
+        // Nothing was moved aside: the old app is still where it was.
+        '  [ -e "$old" ] || return',
+        `  rm -rf ${shQuote(target)}`,
+        `  mv "$old" ${shQuote(target)}`,
+        '}',
+      ] : []),
       keepOld
         ? `if mv ${shQuote(target)} "$old" && ditto ${shQuote(unpacked)} ${shQuote(target)}; then`
         : `if rm -rf ${shQuote(target)} && ditto ${shQuote(unpacked)} ${shQuote(target)}; then`,
-      '  rm -rf "$old"',
+      ...(watch ? [] : ['  rm -rf "$old"']),
       `  echo "[$(date)] updated ${target}"`,
       ...signing,
+      ...(watch ? [
+        `  record=${shQuote(runRecord)}`,
+        `  started() { sed -n 's/.*"startedAt":"\\([^"]*\\)".*/\\1/p' "$record" 2>/dev/null; }`,
+        '  before=$(started)',
+        // open -W ends with the app it opened.
+        `  open -W ${shQuote(target)} &`,
+        '  opened=$!',
+        '  while :; do',
+        // Looked at before the record is read: a record written just before the app ended still counts.
+        `    ended=; kill -0 "$opened" 2>/dev/null || ps -axo comm= | grep -qxF ${shQuote(exe)} || ended=1`,
+        '    if [ "$(started)" != "$before" ] && grep -qE \'"readyAt":"|"stopped":\\{\' "$record"; then',
+        '      kill "$opened" 2>/dev/null',
+        '      rm -rf "$old"',
+        '      exit 0',
+        '    fi',
+        '    [ -z "$ended" ] || break',
+        `    sleep ${SWAP_POLL_MS / SECOND}`,
+        '  done',
+        `  echo "[$(date)] ${notReady}; putting the old app back"`,
+        '  put_back',
+      ] : []),
       'else',
       ...(keepOld
-        ? ['  echo "[$(date)] update failed; putting the old app back"', `  rm -rf ${shQuote(target)}`, `  mv "$old" ${shQuote(target)}`]
-        : ['  echo "[$(date)] update failed"']),
+        ? [`  echo "[$(date)] update failed: ${version} could not be copied; putting the old app back"`, '  put_back']
+        : [`  echo "[$(date)] update failed: ${version} could not be copied"`]),
       'fi',
       `open ${shQuote(target)}`,
       '',
     ].join('\n');
   }
-  const keepOld = rollback ?? DEVICES_UPDATES_WINDOWS_ROLLBACK;
-  const old = `${target}.old`;
-  return [
+  const keepOld = (rollback ?? DEVICES_UPDATES_WINDOWS_ROLLBACK) && previous;
+  const watch = keepOld && runRecord;
+  const robocopy = (/** @type {string} */ from) => `robocopy ${from} ${psQuote(target)} /E /R:5 /W:2 /NFL /NDL /NJH /NP | Out-Null`;
+  // The working directory is read as a pattern (a "[" in it), the program's path as it is.
+  const start = `Start-Process -FilePath ${psQuote(exe)} -WorkingDirectory ([WildcardPattern]::Escape(${psQuote(target)}))`;
+  const removing = remove.map((file) => `  Remove-Item -Force -LiteralPath ${psQuote(path.win32.join(target, file))}`);
+  const waiting = [
     "$ErrorActionPreference='Continue'",
     `Start-Transcript -Append -LiteralPath ${psQuote(log)} | Out-Null`,
     // The same first line as the Mac's: failedSwap finds each run by it.
@@ -231,16 +288,119 @@ export function swapScript({ platform, pid, unpacked, target, exe, log, sign = n
     '  }',
     '}',
     'Start-Sleep -Seconds 1',
-    ...(keepOld ? [`robocopy ${psQuote(target)} ${psQuote(old)} /MIR /R:5 /W:2 /NFL /NDL /NJH /NP | Out-Null`] : []),
-    // /E, never /MIR: what the app did not bring (the uninstaller, a person's files) is not this script's to delete.
-    `robocopy ${psQuote(unpacked)} ${psQuote(target)} /E /R:5 /W:2 /NFL /NDL /NJH /NP | Out-Null`,
-    '$copied = $LASTEXITCODE',
-    '"robocopy exit code $copied"',
+  ];
+  // /E, never /MIR: what the app did not bring (the uninstaller, a person's files) is not this script's to delete.
+  if (!keepOld) {
+    return [
+      ...waiting,
+      robocopy(psQuote(unpacked)),
+      '$copied = $LASTEXITCODE',
+      '"robocopy exit code $copied"',
+      // robocopy: 8 and above is a failure.
+      `if ($copied -ge 8) { "update failed: ${version} could not be copied" }`,
+      ...(removing.length ? ['if ($copied -lt 8) {', ...removing, '}'] : []),
+      start,
+      'Stop-Transcript | Out-Null',
+      '',
+    ].join('\n');
+  }
+  return [
+    ...waiting,
+    `$new = ${psQuote(unpacked)}`,
+    `$target = ${psQuote(target)}`,
+    `$previous = ${psQuote(previous)}`,
+    'function Files($folder) {',
+    '  $root = (Get-Item -LiteralPath $folder -Force).FullName',
+    '  Get-ChildItem -LiteralPath $root -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($root.Length + 1) }',
+    '}',
+    // A file still in use can't be written over, but one a program runs from (a Rojo server) can be renamed, and it runs on.
+    'function CopyIn($folder) {',
+    '  foreach ($file in @(Files $folder)) {',
+    '    $there = Get-Item -LiteralPath (Join-Path $target $file) -Force -ErrorAction SilentlyContinue',
+    '    if (-not $there) { continue }',
+    '    $here = Get-Item -LiteralPath (Join-Path $folder $file) -Force',
+    '    if ($there.Length -eq $here.Length -and $there.LastWriteTimeUtc -eq $here.LastWriteTimeUtc) { continue }',
+    "    try { [IO.File]::Open($there.FullName, 'Open', 'Write', 'None').Close() }",
+    `    catch { try { [IO.File]::Move($there.FullName, "$($there.FullName).$PID${ASIDE}") } catch { "in use: $file" } }`,
+    '  }',
+    `  ${robocopy('$folder')}`,
+    '  $LASTEXITCODE',
+    '}',
+    `function ClearAside { Get-ChildItem -LiteralPath $target -Recurse -File -Force -Filter '*${ASIDE}' | Remove-Item -Force -ErrorAction SilentlyContinue }`,
+    'function PutBack {',
+    // Of the files the new version brought, the ones that were not there before go; every other file is not this script's.
+    '  foreach ($file in $files) { if (-not (Test-Path -LiteralPath (Join-Path $previous $file))) { Remove-Item -Force -LiteralPath (Join-Path $target $file) -ErrorAction SilentlyContinue } }',
+    '  $back = @(CopyIn $previous)',
+    '  $back | Where-Object { $_ -is [string] }',
+    '  if ($back[-1] -ge 8) { "the old app could not be put back whole (robocopy exit code $($back[-1]))" }',
+    '}',
+    'ClearAside',
+    '$files = @(Files $new)',
+    `$remove = @(${remove.map((file) => psQuote(path.win32.normalize(file))).join(', ')})`,
+    '$why = $null',
+    'try {',
+    '  if (Test-Path -LiteralPath $previous) { Remove-Item -Recurse -Force -LiteralPath $previous -ErrorAction Stop }',
+    '  foreach ($file in $files + $remove) {',
+    '    $from = Join-Path $target $file',
+    '    if (-not (Test-Path -LiteralPath $from)) { continue }',
+    '    $to = Join-Path $previous $file',
+    '    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($to))',
+    // As often as robocopy tries a file (/R:5 /W:2).
+    '    for ($try = 0; ; $try++) { try { [IO.File]::Copy($from, $to, $true); break } catch { if ($try -ge 5) { throw }; Start-Sleep -Seconds 2 } }',
+    '  }',
+    '} catch { $why = $_.Exception.Message }',
+    '$running = $false',
+    'if ($why) {',
+    `  "update failed: ${version} was not copied, because the old version could not be kept first: $why"`,
+    '} else {',
+    '  $result = @(CopyIn $new)',
+    '  $copied = $result[-1]',
+    '  $result | Where-Object { $_ -is [string] }',
+    '  "robocopy exit code $copied"',
     // robocopy: 8 and above is a failure.
-    ...(remove.length ? ['if ($copied -lt 8) {', ...remove.map((file) => `  Remove-Item -Force -LiteralPath ${psQuote(path.win32.join(target, file))}`), '}'] : []),
-    ...(keepOld ? [`if ($copied -ge 8) { "putting the old app back"; robocopy ${psQuote(old)} ${psQuote(target)} /MIR /R:5 /W:2 /NFL /NDL /NJH /NP | Out-Null }`] : []),
-    `Start-Process -FilePath ${psQuote(exe)} -WorkingDirectory ${psQuote(target)}`,
+    '  if ($copied -ge 8) {',
+    `    "update failed: ${version} could not be copied; putting the old app back"`,
+    '    PutBack',
+    '  } else {',
+    ...removing.map((line) => `  ${line}`),
+    ...(watch ? [
+      // The file is shared for writing and deleting while it is read: the app writes it meanwhile.
+      '    function ReadRun {',
+      '      try {',
+      `        $file = [IO.File]::Open(${psQuote(runRecord)}, 'Open', 'Read', 'ReadWrite, Delete')`,
+      '        try { (New-Object IO.StreamReader $file).ReadToEnd() | ConvertFrom-Json } finally { $file.Close() }',
+      '      } catch { }',
+      '    }',
+      '    $before = (ReadRun).startedAt',
+      `    $app = ${start} -PassThru`,
+      '    if ($app) { [void]$app.Handle }',
+      '    while ($true) {',
+      // Looked at before the record is read: a record written just before the app ended still counts.
+      '      $ended = -not $app -or $app.HasExited',
+      '      $run = ReadRun',
+      '      if ($run -and $run.startedAt -ne $before -and ($run.readyAt -or $run.stopped)) { $running = $true; break }',
+      '      if ($ended) {',
+      // One that was open already (a person started it meanwhile) took over from the one started here.
+      `        $other = Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq ${psQuote(exe)} -and $_.CommandLine -notmatch '--type=' } | Select-Object -First 1`,
+      '        if (-not $other) { break }',
+      '        $app = Get-Process -Id $other.ProcessId -ErrorAction SilentlyContinue',
+      '      }',
+      `      Start-Sleep -Milliseconds ${SWAP_POLL_MS}`,
+      '    }',
+      '    if (-not $running) {',
+      `      "${notReady}$(if ($app) { " (exit code $($app.ExitCode))" }); putting the old app back"`,
+      '      PutBack',
+      '    }',
+    ] : [
+      `    ${start}`,
+      '    $running = $true',
+    ]),
+    '  }',
+    '}',
+    'ClearAside',
+    // The log is whole before the old app starts and reads it.
     'Stop-Transcript | Out-Null',
+    `if (-not $running) { ${start} }`,
     '',
   ].join('\n');
 }
@@ -301,8 +461,11 @@ export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, 
   const headers = async () => { const t = await token(); return t ? { authorization: `Bearer ${t}` } : {}; };
   /** The last cannotReplace() told, so a check that finds the same block again stays quiet. @type {string|null} */
   let lastBlocked = null;
+  /** The failed version last skipped, so the next checks skip it quietly. @type {string|null} */
+  let lastFailed = null;
   const exeName = path.basename(execPath);
   const shippedFile = path.join(dir, SHIPPED_FILE);
+  const logFile = path.join(dir, 'update.log');
 
   /** Removes this updater's own downloads and unpacked copies of the versions `which` picks. @param {(version: string) => boolean} which */
   function removeDownloads(which) {
@@ -367,6 +530,13 @@ export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, 
         return null;
       }
       lastBlocked = null;
+      // It did not install or start here before (the hub was told, start() below): only the person can try it again.
+      if (!install && failedVersion(logFile) === latest.version) {
+        if (lastFailed !== latest.version) log(`update ${latest.version} did not install here before, so this stays on ${version} until another version is offered; the tray can still install it`);
+        lastFailed = latest.version;
+        onAvailable({ version: latest.version });
+        return null;
+      }
       if (!install && !(await autoInstall())) { log(`update ${latest.version} is ready (this is ${version}); it installs when picked in the tray (devices.updates.autoInstall is off)`); onAvailable({ version: latest.version }); return null; }
       log(`update ${latest.version} available (this is ${version}); downloading ${asset.name}`);
 
@@ -392,9 +562,12 @@ export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, 
       const remove = platform === 'win32' ? outdatedFiles(unpacked) : [];
       if (!remove) log(`which files ${version} brought is not known (it was not installed by this updater); any that ${latest.version} no longer has stay in ${target}`);
 
-      const logFile = path.join(dir, 'update.log');
       const script = path.join(dir, platform === 'darwin' ? 'swap.sh' : 'swap.ps1');
-      fs.writeFileSync(script, swapScript({ platform, pid, unpacked, target, exe: path.join(target, exeName), log: logFile, sign: signApp, remove: remove ?? [] }), { mode: EXECUTABLE });
+      // An older version may be one that never says it is ready (UPDATES_DEVICES_MATCH_HUB moves back too), so its start is not judged.
+      const runRecord = DEVICES_UPDATES_ROLLBACK_UNTIL_READY && APP_RUN_RECORD && compareVersions(latest.version, version) > 0 ? path.join(dataDir, APP_RUN_RECORD_FILE) : null;
+      const swap = swapScript({ platform, pid, unpacked, target, exe: execPath, log: logFile, version: latest.version, sign: signApp, previous: path.join(dir, PREVIOUS_FOLDER), runRecord, remove: remove ?? [] });
+      // Windows PowerShell reads a script with no byte order mark in the PC's old code page: a folder name such as "Jörg" would be another one.
+      fs.writeFileSync(script, platform === 'win32' ? `\uFEFF${swap}` : swap, { mode: EXECUTABLE });
       await startSwap(run, script, platform);
       log(`installing ${latest.version}: the app restarts by itself`);
       onUpdate({ version: latest.version });
@@ -413,8 +586,14 @@ export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, 
     /** First check DEVICES_UPDATES_FIRST_CHECK_MS after start, then every DEVICES_UPDATES_CHECK_MINUTES. */
     start() {
       // A swap that failed since the last start (the old app opened again) is told to the hub once.
-      const failed = failedSwap(path.join(dir, 'update.log'));
-      if (failed) { log(`the last update did not install: ${failed}`); onBlocked(`The last update did not install; the old app opened again: ${failed}`); }
+      const failed = failedSwap(logFile);
+      if (failed) {
+        const which = failedVersion(logFile);
+        log(`the last update did not install: ${failed}`);
+        onBlocked(which && which !== version
+          ? `Update ${which} did not start here, so this machine stays on ${version} until a different version is offered (or someone picks it in the app's tray menu). What happened: ${failed}`
+          : `The last update did not install; the old app opened again: ${failed}`);
+      }
       if (isPackaged || !DEVICES_UPDATES_PACKAGED_ONLY) finishInstalled();
       timers.push(setTimeout(() => void check(), DEVICES_UPDATES_FIRST_CHECK_MS));
       timers.push(setInterval(() => void check(), DEVICES_UPDATES_CHECK_MINUTES * MINUTE));

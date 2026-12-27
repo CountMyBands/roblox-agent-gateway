@@ -1014,12 +1014,27 @@ export const DEVICES_UPDATES_SKIP_UNREPLACEABLE = true;
 /**
  * Roll back a failed Windows update.
  *
- * Why: Windows updates replace the folder in place with no rollback today (known gap).
- * v2: electron/updater.cjs:89-97
+ * Why: the files an update replaces or removes are copied to updates/previous in the data folder first, and put back
+ *   when the copy fails, so a half-copied app never stays. One version is kept, until the next update. Only the app's
+ *   own files are copied or put back: the uninstaller and a person's files in the folder are never touched.
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * v2: electron/updater.cjs:89-97 (none: the new files went over the old ones)
  * Applies to: Updates
  * Was the fixed rule devices.updates.windowsRollback.
  */
-export const DEVICES_UPDATES_WINDOWS_ROLLBACK = false;
+export const DEVICES_UPDATES_WINDOWS_ROLLBACK = true;
+
+/**
+ * An update also failed when the new app ended before it was ready: the old one is put back and opens again. Its run
+ * record says so (APP_RUN_RECORD: ready, or stopped because someone asked), and there is no time limit: a new app that
+ * is slow but still running is left alone. A version that failed is not installed again by itself: the app tells the
+ * hub once and waits for a different version (the tray can still install it).
+ *
+ * Why: a new version that ends as it starts left the machine without an app until someone came to it.
+ * v2: none
+ * Applies to: Updates (Windows with DEVICES_UPDATES_WINDOWS_ROLLBACK, a Mac with DEVICES_UPDATES_MAC_ROLLBACK)
+ */
+export const DEVICES_UPDATES_ROLLBACK_UNTIL_READY = true;
 
 /**
  * Time limit for unpacking a downloaded update, and for handing the swap to its script (ms).

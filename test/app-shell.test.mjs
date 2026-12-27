@@ -600,6 +600,7 @@ test('a Mac as the hub: signed first, its permissions checked, the focus guard s
   const resign = await start(fakeMac({ restarting: true }));
   assert.equal(resign.seen.gatewayOptions, null);
   assert.ok(resign.e.calls.some((c) => c[0] === 'quit'));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(resign.e.dataDir, APP_RUN_RECORD_FILE), 'utf8')).stopped.how, 'restart', 'on purpose: an update does not take it for an app that did not start');
 });
 
 test('a v2 data folder (config.json) is refused and the app quits', async () => {

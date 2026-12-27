@@ -384,6 +384,16 @@ platform's zip, checks the hash again and quits; a small script then swaps the a
 place (the `.app` bundle on a Mac, the app folder on Windows) and starts it again
 (`electron/updater.cjs`). Its log is `updates/update.log` in the device's data folder.
 
+**When an update fails**, the version before it goes back in and opens again: when the new
+files could not be copied, and when the new app ended before its run record
+(`app-run.json`) said it was ready (`DEVICES_UPDATES_ROLLBACK_UNTIL_READY`). A new app
+that is slow but still running is left alone; there is no time limit. A Mac keeps the old
+bundle beside the new one until the new one is ready; Windows keeps the files the update
+replaced in `updates/previous` in the data folder, one version, until the next update,
+and never touches the uninstaller or anyone's own files in the app folder. The device then
+says once in the hub's Activity which version did not start, and stays on the old one
+until the hub offers a different version or someone picks it in the tray menu.
+
 On a Mac the app keeps its pairing (hub address, machine name, token) in `pairing.json`
 (mode 0600) in its data folder, not the keychain (`DEVICES_MAC_PAIRING_IN_FILE`, the user
 2026-12-05): a self-signed app has no Apple Team ID, so the keychain would ask again after

@@ -781,7 +781,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     if (MAC_SIGNING_MODE === 'localIdentity') {
       // An app still ad-hoc signed has itself signed with this Mac's identity and comes back, so its permissions survive updates.
       const signing = await mac.signing.ensureStableSignature({ app, dataDir, run: deps.run, log: (/** @type {string} */ line) => log(`[signing] ${line}`) });
-      if (signing.restarting) { shutdownComplete = true; app.quit(); return false; }
+      if (signing.restarting) { runRecord?.end('restart', "the app's signing"); shutdownComplete = true; app.quit(); return false; }
     }
     macAccess = mac.access.createMacAccess({
       electron, dataDir, run: deps.run, spawn: deps.spawn, icon: assetPath('icon.png'),
