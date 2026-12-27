@@ -218,3 +218,12 @@ test("a refused pick says whose fault it is: a down machine the gateway's, only 
   assert.equal(fault(pick(r, { asked: 'nowhere' })), 'yours');
   assert.equal(fault(pick(r, { asked: 'igloo' })), 'user', "its Mode is the user's choice");
 });
+
+test('DEVICES_UPDATES_WAIT_FOR_TESTS: a machine whose app is about to update takes no new copy; asked for by name, the answer says so and that waiting helps', () => {
+  const r = rules({ machines: allow('igloo', 'agent') });
+  const machines = [up('igloo', { updating: { version: '3.2.0' } }), up('agent')];
+  assert.deepEqual(pick(r, { machines }).candidates, ['agent']);
+  const asked = pick(r, { machines, asked: 'igloo' });
+  assert.deepEqual([asked.candidates, asked.passing], [[], true]);
+  assert.match(said(r, asked.refusal), /'igloo' is about to update its app to 3\.2\.0: it installs when the playtests there end, and test copies go to other machines until it is back/);
+});

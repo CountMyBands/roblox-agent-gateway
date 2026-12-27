@@ -46,6 +46,7 @@ const PLAY_TOOL = 'start_stop_play';
  * @property {boolean|null} [studioTools]  it lists PLAYTESTS_MACHINE_NEEDS_TOOL (false: its list lacks it; null: it lists no tools at all, as with no Studio open there)
  * @property {boolean} [linkStale]  its Studio link is older than its Studio and restarts once its runs end (machines.staleLinkRestart)
  * @property {{method: string, at: string}|null} [unanswered]  its app let a request time out and has not answered one since (DEVICES_UNANSWERED_SKIPS_PLAYTESTS)
+ * @property {{version: string}|null} [updating]  its app has an update ready and installs it when its playtests end (DEVICES_UPDATES_WAIT_FOR_TESTS)
  *
  * @typedef {object} Skipped
  * @property {string} machine
@@ -127,6 +128,8 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
     /** @param {Skipped} s @returns {Skipped} */
     const passing = (s) => ({ ...s, passing: true });
     if (m.state !== 'connected') return passing(skip({ rule: 'machines.mode', agentText: PLAYTESTS_MACHINE_DOWN_TEXT }, `'${m.id}' is not connected`, { state: m.state, fault: 'gateway' }));
+    // DEVICES_UPDATES_WAIT_FOR_TESTS: its app restarts once what is being tested there ends, so nothing new goes there.
+    if (m.updating) return passing(skip({ constant: 'devices.DEVICES_UPDATES_WAIT_FOR_TESTS' }, `'${m.id}' is about to update its app to ${m.updating.version}`, { version: m.updating.version, fault: 'gateway' }));
     // PLAYTESTS_MACHINE_NEEDS_TOOL: connected, but its list lacks the tool every call in a copy needs. An empty list
     // (null) is no Studio open there: the copy itself brings the tools.
     if (m.studioTools === false) return passing(skip({ constant: 'playtests.PLAYTESTS_MACHINE_NEEDS_TOOL' }, `'${m.id}' lists no ${PLAYTESTS_MACHINE_NEEDS_TOOL} yet (its Studio tools are not listed)`, { tool: PLAYTESTS_MACHINE_NEEDS_TOOL }));

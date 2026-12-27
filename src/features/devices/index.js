@@ -94,10 +94,11 @@ export function createFeature(ctx) {
       if (!b.enabled) state = 'off';
       else if (app.connected || local) state = 'connected';
       else state = (await paired(b.id)) === false ? 'not_paired' : 'disconnected';
-      // DEVICES_LIST_STATE_NOTES: its Studio link (what agents use) beside its app's, and a note while it is not up.
+      // DEVICES_LIST_STATE_NOTES: its Studio link (what agents use) beside its app's, and a note while it is not up or its app waits to update.
       const studio = !b.enabled ? 'off' : b.state === 'disabled' ? 'off' : b.state === 'connected' || b.state === 'connecting' ? b.state : 'down';
       const note = state === 'off' ? null
-        : studio !== 'connected' ? fill(DEVICES_LIST_STATE_NOTES.studioDown, { studio }) : null;
+        : studio !== 'connected' ? fill(DEVICES_LIST_STATE_NOTES.studioDown, { studio })
+          : app.update ? fill(DEVICES_LIST_STATE_NOTES.updateWaiting, { version: app.update.version }) : null;
       const version = app.connected ? app.app : local ? hubVersion : null;
       devices.push({
         name: b.id, label: b.label || b.id, state, studio, ...(note ? { note } : {}),

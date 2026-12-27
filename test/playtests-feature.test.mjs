@@ -537,3 +537,14 @@ test("PLAYTESTS_ONLY_GATEWAY_WINDOWS: no turn, no Play and no automatic pick in 
   assert.equal(windowRefusal({ fullId: 'mac:x', owner: 'unknown' }), null);
   assert.equal(windowRefusal({ fullId: 'mac:x', owner: 'testCopy' }), null);
 });
+
+test('DEVICES_UPDATES_WAIT_FOR_TESTS: wait_for_playtest never picks a Studio on a machine whose app is about to update', async (t) => {
+  const s = setup([fakeBackend('mac', [{ id: 'a', name: 'A', place: place(1) }])]);
+  t.after(s.stop);
+  s.router.use({ hooks: { hostUpdating: () => ({ version: '3.2.0' }) } });
+  const refused = await s.json('wait_for_playtest', { wait_seconds: 0 });
+  assert.equal(refused.reason, 'no_studio');
+  assert.match(refused.studios[0].excluded, /'mac' is about to update its app to 3\.2\.0/);
+  s.router.use({ hooks: { hostUpdating: () => null } });
+  assert.doesNotMatch(JSON.stringify(await s.json('wait_for_playtest', { wait_seconds: 0 })), /about to update/);
+});

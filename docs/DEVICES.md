@@ -379,10 +379,32 @@ when it is there, else fetched with its own `gh` login (`app/releases.js`), ever
 checked. It serves them to paired devices on the device port (`/api/updates`). The app on
 a device asks the hub a minute after it starts, every 15 minutes, as soon as its link
 comes back after a drop (a deploy restarts the hub), or on **Check for Updates** in its
-tray menu, downloads its
-platform's zip, checks the hash again and quits; a small script then swaps the app in
-place (the `.app` bundle on a Mac, the app folder on Windows) and starts it again
+tray menu, downloads its platform's zip, checks the hash again, unpacks it and, once
+nothing is being tested there, quits; a small script then swaps the app in place (the
+`.app` bundle on a Mac, the app folder on Windows) and starts it again
 (`electron/updater.cjs`). Its log is `updates/update.log` in the device's data folder.
+
+**Playtests finish first** (`DEVICES_UPDATES_WAIT_FOR_TESTS`). An unpacked update waits
+until nothing is being tested on that machine: no playtest turn is held there, no
+`run_playtest` copy runs, no copy or Studio is being opened, and no call runs in a test
+copy. The hub knows these, so the app tells it over the device link that an update is
+ready, and the hub answers when they have ended. Meanwhile new test copies and
+`run_playtest` shares go to other machines, so the wait ends by itself; there is no time
+limit. An open copy nobody plays or calls is not waited for: its Studio stays open through
+the update and the gateway keeps it. Devices shows "Updates after playtests" on the
+machine and `list_devices` a `note`. The person there can install at once from the tray
+menu. An app waits for nothing when the hub can't answer: it refuses the app (an old
+protocol, a revoked token), no route to it answers, or it is older than this.
+
+**When an update fails**, the version before it goes back in and opens again: when the new
+files could not be copied, and when the new app ended before its run record
+(`app-run.json`) said it was ready (`DEVICES_UPDATES_ROLLBACK_UNTIL_READY`). A new app
+that is slow but still running is left alone; there is no time limit. A Mac keeps the old
+bundle beside the new one until the new one is ready; Windows keeps the files the update
+replaced in `updates/previous` in the data folder, one version, until the next update,
+and never touches the uninstaller or anyone's own files in the app folder. The device then
+says once in the hub's Activity which version did not start, and stays on the old one
+until the hub offers a different version or someone picks it in the tray menu.
 
 On a Mac the app keeps its pairing (hub address, machine name, token) in `pairing.json`
 (mode 0600) in its data folder, not the keychain (`DEVICES_MAC_PAIRING_IN_FILE`, the user

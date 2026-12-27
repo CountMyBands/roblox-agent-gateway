@@ -13,7 +13,7 @@ import path from 'node:path';
 import express from 'express';
 import { once } from 'node:events';
 import { spawn, spawnSync } from 'node:child_process';
-import { cannotReplace, compareVersions, failedSwap, filesBelow, findUnpacked, installTarget, ownDownload, swapScript, createUpdater, platformKey } from '../app/updater.js';
+import { cannotReplace, compareVersions, failedSwap, failedVersion, filesBelow, findUnpacked, installTarget, ownDownload, swapScript, createUpdater, platformKey } from '../app/updater.js';
 import { createReleases, assetFor } from '../app/releases.js';
 import { createGateway } from '../src/core/gateway.js';
 import { startServer } from '../src/core/server.js';
@@ -58,7 +58,10 @@ test('swapScript: waits for the old process, copies, reopens; the Mac keeps the 
   const win = swapScript({ platform: 'win32', pid: 77, unpacked: 'C:\\s', target: "C:\\Apps\\O'Neil", exe: 'C:\\Apps\\app.exe', log: 'C:\\l.txt', rollback: true });
   assert.match(win, /Get-Process -Id 77/);
   assert.match(win, /robocopy 'C:\\s' 'C:\\Apps\\O''Neil'/);
-  assert.match(win, /\$copied = \$LASTEXITCODE\n[^]*if \(\$copied -ge 8\) \{ "putting the old app back"/);
+  assert.doesNotMatch(win, /putting the old app back/, 'nowhere to keep the old one: nothing to put back');
+  const kept = swapScript({ platform: 'win32', pid: 77, unpacked: 'C:\\s', target: "C:\\Apps\\O'Neil", exe: 'C:\\Apps\\app.exe', log: 'C:\\l.txt', previous: 'C:\\d\\previous' });
+  assert.match(kept, /if \(\$copied -ge 8\) \{\n\s+"update failed: the new version could not be copied; putting the old app back"\n\s+PutBack/);
+  assert.doesNotMatch(kept, /\/MIR/);
   assert.match(win, /^"\[\$\(Get-Date\)\] waiting for pid 77 to exit"$/m, "each run starts with the line failedSwap looks for, as the Mac's");
   assert.doesNotMatch(swapScript({ platform: 'win32', pid: 1, unpacked: 'a', target: 'b', exe: 'c', log: 'd', rollback: false }), /putting the old app back/);
 });
@@ -140,6 +143,189 @@ test('the Windows swap ends an old app that hangs while it quits, and leaves wha
   }
 });
 
+/**
+ * A device's app folder, data folder and a new version, with a stand-in app: a copy of node.exe that does what the
+ * version's app.asar says. Every start is a line in starts.txt. The folder names are not ASCII, as a person's can be.
+ */
+function standIn() {
+  const root = path.join(temp(), 'Jörg [1]');
+  const target = path.join(root, 'app');
+  const unpacked = path.join(root, 'new');
+  const data = path.join(root, 'data');
+  const exe = path.join(target, 'app.exe');
+  const version = (/** @type {string} */ name, /** @type {string} */ does) => JSON.stringify({ name, does });
+  lay(target, { 'resources/app.asar': version('old', 'ready'), 'gone.dll': 'old', 'Uninstall App.exe': 'installer', 'resources/mine.txt': 'mine' });
+  lay(unpacked, { 'resources/app.asar': version('new', 'ready'), 'new.dll': 'new', 'resources/extra/new.txt': 'new' });
+  fs.mkdirSync(data);
+  fs.copyFileSync(process.execPath, exe);
+  fs.copyFileSync(process.execPath, path.join(unpacked, 'app.exe'));
+  fs.utimesSync(path.join(unpacked, 'app.exe'), new Date(), new Date());
+  const behaviour = path.join(root, 'app.cjs');
+  fs.writeFileSync(behaviour, `const fs = require('node:fs'), path = require('node:path');
+    if (path.basename(process.execPath) === 'app.exe') {
+      const app = JSON.parse(fs.readFileSync(path.join(path.dirname(process.execPath), 'resources', 'app.asar'), 'utf8'));
+      const data = process.env.STAND_IN_DATA;
+      fs.appendFileSync(path.join(data, 'starts.txt'), app.name + '\\n');
+      const run = { pid: process.pid, startedAt: new Date().toISOString() };
+      const write = () => fs.writeFileSync(path.join(data, 'app-run.json'), JSON.stringify(run));
+      const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+      write();
+      if (app.does === 'crash') process.exit(3);
+      if (app.does === 'slow') sleep(4000);
+      if (app.does === 'stopped') run.stopped = { at: run.startedAt, how: 'quit', by: 'the tray menu' }; else run.readyAt = new Date().toISOString();
+      write();
+      sleep(app.does === 'slow' ? 1000 : 0);
+      process.exit(0);
+    }`);
+  const log = path.join(data, 'update.log');
+  const text = (/** @type {string} */ file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
+  return {
+    target, unpacked, data, exe, log, version,
+    previous: path.join(data, 'previous'),
+    starts: () => text(path.join(data, 'starts.txt')).split('\n').filter(Boolean),
+    asar: () => JSON.parse(text(path.join(target, 'resources', 'app.asar'))).name,
+    /** The swap, its last step included: the stand-in starts with no window. */
+    swap() {
+      const script = swapScript({ platform: 'win32', pid: spawnSync(process.execPath, ['-e', ''], { windowsHide: true }).pid, unpacked, target, exe, log, version: '3.2.0', previous: path.join(data, 'previous'), runRecord: path.join(data, 'app-run.json'), remove: ['gone.dll'] });
+      const file = path.join(data, 'swap.ps1');
+      fs.writeFileSync(file, `\uFEFF${script.replaceAll('Start-Process -FilePath', 'Start-Process -WindowStyle Hidden -FilePath').replaceAll('/R:5 /W:2', '/R:1 /W:1')}`);
+      const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file], { windowsHide: true, encoding: 'utf8', timeout: 90_000, env: { ...process.env, STAND_IN_DATA: data, NODE_OPTIONS: `--require "${behaviour.replaceAll('\\', '/')}"` } });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.stderr, '');
+    },
+    /** @param {string[]} want */
+    async started(want) {
+      const until = Date.now() + 20_000;
+      while (this.starts().length < want.length && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 100));
+      assert.deepEqual(this.starts(), want);
+    },
+  };
+}
+const OLD_FILES = ['Uninstall App.exe', 'app.exe', 'gone.dll', 'resources/app.asar', 'resources/mine.txt'];
+const NEW_FILES = ['Uninstall App.exe', 'app.exe', 'new.dll', 'resources/app.asar', 'resources/extra/new.txt', 'resources/mine.txt'];
+const windowsOnly = { skip: process.platform !== 'win32' && 'Windows only' };
+
+test('the Windows swap, run for real: a new app that ends before it is ready goes out again whole, the old one opens, and the next good version keeps one previous version', windowsOnly, async () => {
+  const app = standIn();
+  const oldExe = fs.statSync(app.exe).mtimeMs;
+  lay(app.unpacked, { 'resources/app.asar': app.version('new', 'crash') });
+  app.swap();
+  await app.started(['new', 'old']);
+  assert.deepEqual(filesBelow(app.target), OLD_FILES, 'what the new version added is gone, what it removed is back, the rest was never touched');
+  assert.equal(app.asar(), 'old');
+  assert.equal(fs.statSync(app.exe).mtimeMs, oldExe);
+  assert.equal(failedVersion(app.log), '3.2.0');
+  const told = String(failedSwap(app.log));
+  assert.match(told, /update failed: 3\.2\.0 ended before it was ready \(exit code 3\); putting the old app back$/);
+  assert.equal(failedSwap(app.log), null, 'told once');
+  assert.equal(failedVersion(app.log), '3.2.0', 'and still known');
+
+  lay(app.unpacked, { 'resources/app.asar': app.version('newer', 'ready') });
+  app.swap();
+  await app.started(['new', 'old', 'newer']);
+  assert.deepEqual(filesBelow(app.target), NEW_FILES);
+  assert.deepEqual(filesBelow(app.previous), ['app.exe', 'gone.dll', 'resources/app.asar'], "only the app's own old files, never the uninstaller or the person's");
+  assert.equal(failedVersion(app.log), null);
+
+  lay(app.unpacked, { 'resources/app.asar': app.version('newest', 'ready') });
+  app.swap();
+  assert.equal(app.asar(), 'newest');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(app.previous, 'resources', 'app.asar'), 'utf8')).name, 'newer', 'one previous version, the last one');
+  assert.ok(!fs.existsSync(path.join(app.previous, 'gone.dll')));
+});
+
+test('the Windows swap, run for real: a slow start, and an app its person quit while it started, are not failures', windowsOnly, async () => {
+  const app = standIn();
+  for (const does of ['slow', 'stopped']) {
+    lay(app.unpacked, { 'resources/app.asar': app.version(does, does) });
+    app.swap();
+    assert.equal(app.asar(), does);
+  }
+  await app.started(['slow', 'stopped']);
+  assert.equal(failedSwap(app.log), null);
+});
+
+test('the Windows swap, run for real: a file nothing can replace puts the old app back; a program still running from the folder is replaced and runs on', windowsOnly, async () => {
+  const app = standIn();
+  const held = path.join(app.target, 'resources', 'held.txt');
+  lay(app.target, { 'resources/held.txt': 'old' });
+  lay(app.unpacked, { 'resources/held.txt': 'newer' });
+  const holder = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$f = [IO.File]::Open('${held}', 'Open', 'Read', 'Read'); 'held'; [void][Console]::In.ReadLine(); $f.Close()`], { windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] });
+  const gone = once(holder, 'exit');
+  try {
+    await once(holder.stdout, 'data');
+    app.swap();
+    await app.started(['old']);
+    assert.deepEqual(filesBelow(app.target), [...OLD_FILES.slice(0, 4), 'resources/held.txt', 'resources/mine.txt']);
+    assert.equal(app.asar(), 'old');
+    assert.match(String(failedSwap(app.log)), /in use: resources\\held\.txt .*update failed: 3\.2\.0 could not be copied; putting the old app back/);
+  } finally { holder.stdin.end('\n'); await gone; }
+
+  const server = path.join(app.target, 'resources', 'rojo.exe');
+  fs.copyFileSync(process.execPath, server);
+  lay(app.unpacked, { 'resources/rojo.exe': 'new' });
+  const running = spawn(server, ['-e', "console.log('up'); setInterval(() => {}, 1000)"], { windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'] });
+  const ended = once(running, 'exit');
+  try {
+    await once(running.stdout, 'data');
+    app.swap();
+    assert.equal(failedSwap(app.log), null);
+    assert.equal(fs.readFileSync(server, 'utf8'), 'new');
+    assert.equal(fs.readFileSync(held, 'utf8'), 'newer');
+    assert.equal(running.exitCode, null, 'it still runs');
+    assert.equal(filesBelow(app.target).filter((f) => f.endsWith('.rag-replaced')).length, 1);
+  } finally { running.kill(); await ended; }
+  app.swap();
+  assert.deepEqual(filesBelow(app.target).filter((f) => f.endsWith('.rag-replaced')), [], 'gone at the next update');
+});
+
+const shell = spawnSync('sh', ['-c', 'exit 0'], { windowsHide: true }).status === 0;
+test("the Mac's swap, run with stand-ins for open, ditto and ps: a new app that ends before it is ready goes out, one that is slow or stopped stays", { skip: !shell && 'needs sh' }, () => {
+  const root = temp();
+  const posix = (/** @type {string} */ file) => file.replaceAll('\\', '/');
+  const target = path.join(root, 'A.app');
+  const data = path.join(root, 'data');
+  const bin = path.join(root, 'bin');
+  lay(bin, {
+    ditto: '#!/bin/sh\n[ -d "$1" ] || exit 1\ncp -R "$1" "$2"\n',
+    ps: '#!/bin/sh\nexit 0\n',
+    // What the app in the bundle does, for as long as open -W waits for it.
+    open: `#!/bin/sh
+[ "$1" = -W ] && shift
+does=$(cat "$1/does")
+echo "$does" >> '${posix(data)}/starts.txt'
+record='${posix(data)}/app-run.json'
+printf '{"pid":1,"startedAt":"%s"}' "$does" > "$record"
+case "$does" in
+  crash) exit 0;;
+  slow) sleep 2; printf '{"pid":1,"startedAt":"%s","readyAt":"x"}' "$does" > "$record"; sleep 30;;
+  stopped) printf '{"pid":1,"startedAt":"%s","stopped":{"how":"quit"}}' "$does" > "$record";;
+esac
+`,
+  });
+  for (const f of fs.readdirSync(bin)) fs.chmodSync(path.join(bin, f), 0o755);
+  lay(target, { does: 'old' });
+  lay(data, { 'app-run.json': '{"pid":1,"startedAt":"before","readyAt":"x"}' });
+  const log = path.join(data, 'update.log');
+  const swap = (/** @type {string} */ does) => {
+    const unpacked = does === 'missing' ? path.join(root, 'nowhere') : lay(path.join(root, does), { does });
+    const script = path.join(data, 'swap.sh');
+    fs.writeFileSync(script, swapScript({ platform: 'darwin', pid: 99999999, unpacked: posix(unpacked), target: posix(target), exe: posix(path.join(target, 'Contents', 'MacOS', 'A')), log: posix(log), version: '3.2.0', runRecord: posix(path.join(data, 'app-run.json')) }));
+    const r = spawnSync('sh', ['-c', `PATH="$(cd '${posix(bin)}' && pwd):$PATH"; . '${posix(script)}'`], { windowsHide: true, encoding: 'utf8', timeout: 60_000 });
+    assert.equal(r.status, 0, r.stderr);
+    return fs.readFileSync(path.join(target, 'does'), 'utf8');
+  };
+  assert.equal(swap('crash'), 'old');
+  assert.match(String(failedSwap(log)), /update failed: 3\.2\.0 ended before it was ready; putting the old app back$/);
+  assert.equal(swap('missing'), 'old');
+  assert.match(String(failedSwap(log)), /update failed: 3\.2\.0 could not be copied; putting the old app back$/);
+  assert.equal(swap('slow'), 'slow');
+  assert.equal(swap('stopped'), 'stopped');
+  assert.equal(failedSwap(log), null);
+  assert.ok(!fs.existsSync(`${target}.old`));
+  assert.deepEqual(fs.readFileSync(path.join(data, 'starts.txt'), 'utf8').trim().split('\n'), ['crash', 'old', 'old', 'slow', 'stopped']);
+});
+
 test("the Mac's swap ends an old app that hangs while it quits, and never another program with its pid", () => {
   const mac = swapScript({ platform: 'darwin', pid: 4242, unpacked: '/s', target: '/Applications/A.app', exe: '/x', log: '/l', quitWaitMs: 60_000 });
   assert.match(mac, /if \[ "\$tries" -eq 120 \]; then\n\s+case "\$\(ps -p 4242 -o comm=\)" in '\/Applications\/A\.app\/'\*\) echo "[^"]*had not exited after 60 s, so it was ended"; kill -9 4242;; esac/);
@@ -181,7 +367,7 @@ test("updater: a version's zip and unpacked copy go once it runs; an install cle
   } finally { updater.stop(); }
   assert.deepEqual(during, ['3.0.5', name, 'shipped.json', 'staging-3.2.0', 'update.log'], 'the older ones are gone, the one being installed is there');
   const script = fs.readFileSync(path.join(updates, 'swap.ps1'), 'utf8');
-  assert.deepEqual(script.split('\n').filter((l) => /Remove-Item/.test(l)).map((l) => /([^\\]+)'$/.exec(l)?.[1]), ['old.dll']);
+  assert.deepEqual(script.split('\n').map((l) => /^\s*Remove-Item -Force -LiteralPath '.*\\([^\\]+)'$/.exec(l)?.[1]).filter(Boolean), ['old.dll']);
   assert.doesNotMatch(script, /\/MIR/);
 });
 
@@ -197,7 +383,7 @@ test('updater: a version the installer put there has no list of its files, so th
     run: async (command, args) => { if (command === 'tar') lay(args[args.indexOf('-C') + 1], { [exe]: '' }); return { code: 0, stdout: '', stderr: '' }; },
   });
   assert.equal(await updater.check(), '3.2.0');
-  assert.doesNotMatch(fs.readFileSync(path.join(dataDir, 'updates', 'swap.ps1'), 'utf8'), /Remove-Item|\/MIR/);
+  assert.doesNotMatch(fs.readFileSync(path.join(dataDir, 'updates', 'swap.ps1'), 'utf8'), /Remove-Item -Force -LiteralPath '|\/MIR/);
   assert.ok(lines.some((l) => /which files 3\.1\.0 brought is not known/.test(l)));
 });
 
@@ -415,6 +601,78 @@ test('updater: with devices.updates.autoInstall off a newer version is only anno
   assert.deepEqual(ready, [version]);
 });
 
+test('updater: an unpacked update waits for the playtests here, not busy meanwhile: another version replaces it, the switch turned off drops it, the tray installs it at once', async () => {
+  const dataDir = temp();
+  const updates = path.join(dataDir, 'updates');
+  let offered = /** @type {string|null} */ ('3.2.0');
+  let auto = true;
+  let fails = false;
+  let quit = 0;
+  let off = 0;
+  const asked = /** @type {{version: string, end: (go: boolean) => void}[]} */ ([]);
+  const ready = [];
+  const updater = createUpdater({
+    isPackaged: true, version: '3.1.0', hubOrigin: 'http://hub.test', token: () => 't', dataDir, quit: () => { quit++; }, autoInstall: () => auto,
+    onAvailable: (o) => ready.push(o),
+    testsEnded: (version) => { asked.at(-1)?.end(false); return { waits: true, done: new Promise((resolve) => asked.push({ version, end: resolve })) }; },
+    updateOff: () => { off++; asked.at(-1)?.end(false); },
+    platform: 'win32', arch: 'x64', execPath: path.join(temp(), 'app.exe'),
+    fetch: async (url) => (url.endsWith('/api/updates')
+      ? { ok: true, json: async () => ({ latest: offered && { version: offered, assets: [{ platform: 'win32-x64', name: `RAG-${offered}-win32-x64.zip`, sha256: sha('x') }] } }) }
+      : { ok: true, status: 200, body: new Response('x').body }),
+    run: async (command, args) => {
+      if (command === 'tar') lay(args[args.indexOf('-C') + 1], { 'app.exe': '' });
+      return fails && command === 'powershell.exe' ? { code: 1, stdout: '', stderr: 'no' } : { code: 0, stdout: '', stderr: '' };
+    },
+  });
+  const waiting = async (/** @type {number} */ n) => { while (asked.length < n) await new Promise((resolve) => setImmediate(resolve)); };
+
+  const first = updater.check();
+  await waiting(1);
+  assert.deepEqual(ready, [{ version: '3.2.0', waiting: true }], 'the tray offers it');
+  assert.ok(fs.existsSync(path.join(updates, 'staging-3.2.0', 'app.exe')), 'unpacked at once');
+  assert.equal(await updater.check(), null, 'the same version still waits');
+  assert.deepEqual([quit, asked.length, off], [0, 1, 0]);
+
+  offered = '3.2.1';
+  const second = updater.check();
+  assert.equal(await first, null, 'another version takes its place');
+  await waiting(2);
+  assert.deepEqual(fs.readdirSync(updates).sort(), ['RAG-3.2.1-win32-x64.zip', 'staging-3.2.1']);
+  auto = false;
+  assert.equal(await updater.check(), null);
+  assert.equal(await second, null, 'switched off: it no longer waits');
+  assert.equal(off, 2);
+
+  auto = true;
+  const third = updater.check();
+  await waiting(3);
+  fails = true;
+  asked[2].end(true);
+  assert.equal(await third, null);
+  assert.deepEqual([quit, off], [0, 3], 'the swap did not start: this machine takes test copies again');
+  fails = false;
+
+  const fourth = updater.check();
+  await waiting(4);
+  asked[3].end(true);
+  assert.equal(await fourth, '3.2.1', 'the playtests ended');
+  assert.equal(quit, 1);
+
+  const fifth = updater.check();
+  await waiting(5);
+  assert.equal(await updater.check({ install: true }), '3.2.1', "the tray's pick waits for nothing");
+  asked[4].end(true);
+  assert.equal(await fifth, null, 'and it is installed once');
+  assert.deepEqual([quit, off], [2, 3]);
+
+  const last = updater.check();
+  await waiting(6);
+  updater.stop();
+  assert.equal(await last, null, 'an app that quits for another reason installs nothing');
+  assert.equal(quit, 2);
+});
+
 test('updater: an app macOS runs from a read-only copy (App Translocation) is never swapped; the hub is told once (GUALA 2026-12-12)', async () => {
   // GUALA ran the app where its zip was unzipped: each start the update quit the app, the swap failed and the old app
   // opened again, so its link dropped every 61 s.
@@ -456,6 +714,49 @@ test('failedSwap: the last swap\'s failure is read from update.log once; a good 
   fs.appendFileSync(log, '[Sat Dec 12 21:30:00 2026] waiting for pid 12 to exit\n[Sat Dec 12 21:30:01 2026] updated /Applications/RAG.app\n');
   assert.equal(failedSwap(log), null, 'the last swap worked');
   assert.equal(failedSwap(path.join(dir, 'none.log')), null);
+});
+
+test('updater: a version that did not start here is told once and not installed again by itself; another version is, and the tray can still pick it', async () => {
+  const dataDir = temp();
+  const updates = path.join(dataDir, 'updates');
+  lay(updates, { 'update.log': '**********\n[12/27/2026 10:00:00] waiting for pid 11 to exit\nrobocopy exit code 1\nupdate failed: 3.2.0 ended before it was ready (exit code 1); putting the old app back\n**********\nWindows PowerShell transcript end\n' });
+  let offered = '3.2.0';
+  let quit = 0;
+  /** @type {string[]} */ const told = [];
+  /** @type {string[]} */ const lines = [];
+  /** @type {string[]} */ const ready = [];
+  const exe = 'app.exe';
+  const make = () => createUpdater({
+    isPackaged: true, version: '3.1.0', hubOrigin: 'http://hub.test', token: () => 't', dataDir, quit: () => { quit++; }, log: (l) => lines.push(l), onBlocked: (t) => told.push(t), onAvailable: (o) => ready.push(o.version),
+    platform: 'win32', arch: 'x64', execPath: path.join(temp(), exe),
+    fetch: async (url) => (url.endsWith('/api/updates')
+      ? { ok: true, json: async () => ({ latest: { version: offered, assets: [{ platform: 'win32-x64', name: `RAG-${offered}-win32-x64.zip`, sha256: sha('x') }] } }) }
+      : { ok: true, status: 200, body: new Response('x').body }),
+    run: async (command, args) => { if (command === 'tar') lay(args[args.indexOf('-C') + 1], { [exe]: '' }); return { code: 0, stdout: '', stderr: '' }; },
+  });
+  for (let i = 0; i < 2; i++) {
+    const updater = make();
+    updater.start();
+    try {
+      assert.equal(await updater.check(), null);
+      assert.equal(await updater.check(), null);
+    } finally { updater.stop(); }
+  }
+  assert.equal(quit, 0);
+  assert.equal(told.length, 1, 'once, not at every start or check');
+  assert.match(told[0], /^Update 3\.2\.0 did not start here, so this machine stays on 3\.1\.0 until a different version is offered .*exit code 1\); putting the old app back$/);
+  assert.equal(lines.filter((l) => /did not install here before/.test(l)).length, 2, 'the log says it once a start');
+  assert.deepEqual([...new Set(ready)], ['3.2.0'], 'the tray offers it');
+  assert.equal(await make().check({ install: true }), '3.2.0');
+  offered = '3.2.1';
+  assert.equal(await make().check(), '3.2.1');
+  const script = fs.readFileSync(path.join(updates, 'swap.ps1'), 'utf8');
+  assert.ok(script.startsWith('\uFEFF'), 'Windows PowerShell reads it as UTF-8');
+  assert.match(script, /3\.2\.1 ended before it was ready/);
+  // Back to an older version (the hub's own): it may not say it is ready, so its start is not judged.
+  offered = '3.0.9';
+  assert.equal(await make().check(), '3.0.9');
+  assert.doesNotMatch(fs.readFileSync(path.join(updates, 'swap.ps1'), 'utf8'), /ended before it was ready/);
 });
 
 test('updater: a download that does not match its hash is thrown away and nothing is swapped', async () => {

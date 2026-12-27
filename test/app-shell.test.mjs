@@ -600,6 +600,7 @@ test('a Mac as the hub: signed first, its permissions checked, the focus guard s
   const resign = await start(fakeMac({ restarting: true }));
   assert.equal(resign.seen.gatewayOptions, null);
   assert.ok(resign.e.calls.some((c) => c[0] === 'quit'));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(resign.e.dataDir, APP_RUN_RECORD_FILE), 'utf8')).stopped.how, 'restart', 'on purpose: an update does not take it for an app that did not start');
 });
 
 test('a v2 data folder (config.json) is refused and the app quits', async () => {
@@ -790,6 +791,8 @@ test('devices.updates.autoInstall on a device: read from the hub at each check; 
   const menu = () => trays.at(-1).menus.at(-1);
   const item = (label) => menu().find((i) => String(i.label ?? '').startsWith(label));
   assert.ok(item('Check for Updates'), 'nothing ready yet');
+  given.onAvailable({ version: '3.0.8', waiting: true });
+  assert.ok(item('Install Update 3.0.8 now (it waits for playtests here)'));
   given.onAvailable({ version: '3.0.9' });
   assert.ok(item('Install Update 3.0.9'), 'the tray says an update is ready');
   assert.ok(!item('Check for Updates'));

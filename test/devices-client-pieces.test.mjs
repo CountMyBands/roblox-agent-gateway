@@ -195,3 +195,40 @@ test('G15: a capture read the hub abandons is dropped; an empty one is never kep
   const got = await a.hub.ask('host.readChunk', { id: read.id, index: 0 });
   assert.equal(Buffer.from(got.data, 'base64').toString(), 'hello');
 });
+
+test('testsEnded: a hub too old to say when the playtests end is not waited for; one that says is, over a moved link too, and a stopped app installs nothing', async (t) => {
+  const better = { up: false };
+  const a = await app(t, { better });
+  const old = a.client.testsEnded('3.2.0');
+  assert.deepEqual([old.waits, await old.done], [false, true]);
+
+  /** What the app said about its update, on the link it is on now. @param {FakeHubSocket} hub */
+  const newHub = (hub) => {
+    /** @type {*[]} */ const said = [];
+    const send = hub.send.bind(hub);
+    hub.send = (text) => { const m = JSON.parse(text); if (m.type === 'update-ready') said.push(m.version); send(text); };
+    hub.emit('message', JSON.stringify({ type: 'welcome', machine: 'mac', heartbeatMs: 60_000, updateWait: true }));
+    return said;
+  };
+  const said = newHub(a.hub);
+  const first = a.client.testsEnded('3.2.0');
+  assert.equal(first.waits, true);
+  const second = a.client.testsEnded('3.2.1');
+  assert.equal(await first.done, false, 'another version took its place');
+  a.hub.emit('message', JSON.stringify({ type: 'update-go', version: '3.2.0' }));
+  a.client.updateOff();
+  assert.equal(await second.done, false, 'a late answer for the version before is not for this one');
+  assert.deepEqual(said, ['3.2.0', '3.2.1', null]);
+  const third = a.client.testsEnded('3.2.1');
+  a.hub.emit('message', JSON.stringify({ type: 'update-go', version: '3.2.1' }));
+  assert.equal(await third.done, true);
+
+  // The link drops and the next one is to an older hub: nothing to wait for there.
+  const moved = a.client.testsEnded('3.2.1');
+  a.hub.terminate();
+  assert.equal(await moved.done, true);
+  newHub(a.currentHub());
+  const last = a.client.testsEnded('3.2.1');
+  await a.client.stop();
+  assert.equal(await last.done, false);
+});

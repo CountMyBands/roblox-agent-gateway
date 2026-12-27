@@ -62,6 +62,9 @@
 // resolves with the hub's answer; with no link it fails at once
 // (DEVICES_AGENT_MCP_LINK_DOWN_TEXT), and a link that drops fails the calls
 // in flight at once too.
+// testsEnded() asks the hub to say when nothing is being tested on this machine,
+// so the app installs an update then (DEVICES_UPDATES_WAIT_FOR_TESTS). It asks
+// again on each new link, and does not wait for a hub that can't answer.
 // A dropped link is dialled again after DEVICES_CLIENT_RECONNECT_MIN_MS,
 // doubling to DEVICES_CLIENT_RECONNECT_MAX_MS; a refusal (unpaired, wrong
 // protocol) waits DEVICES_CLIENT_REFUSED_PAUSE_MS. Routes are tried in
@@ -231,9 +234,31 @@ export function createDeviceClient({
   /** @type {string|null} why this app is closing the link it is on now (moving routes, the hub went silent, stop()) */
   let closingBecause = null;
 
+  /**
+   * The update this app waits to install until its playtests end (testsEnded()): done(true) installs it, done(false)
+   * does not. @type {{version: string, done: (go: boolean) => void}|null}
+   */
+  let updateAsked = null;
+  /** Whether the hub on this link says when they ended (its welcome's updateWait); an older hub never answers. */
+  let hubSaysWhen = false;
+  /** @param {boolean} go */
+  function updateAnswered(go) {
+    const asked = updateAsked;
+    updateAsked = null;
+    asked?.done(go);
+  }
+  /** Asks the hub on this link, or goes on at once when it can't say. */
+  function askTestsEnded() {
+    if (!updateAsked) return;
+    if (hubSaysWhen) sendNow?.({ type: 'update-ready', version: updateAsked.version });
+    else updateAnswered(true);
+  }
+
   /** @param {LinkState} s */
   function setState(s) {
     state = s;
+    // No hub to say when: it refuses this app, or this machine is not paired.
+    if (s.state === 'refused' || s.state === 'unpaired') updateAnswered(true);
     try { onState(s); } catch { /* a listener's problem */ }
   }
 
@@ -719,6 +744,8 @@ export function createDeviceClient({
             tunnels.attach(send, () => ws.bufferedAmount);
             flushAppErrors();
             hubTakesAgents = m.agents === true;
+            hubSaysWhen = m.updateWait === true;
+            askTestsEnded();
             const beat = Number(m.heartbeatMs) || DEVICES_HEARTBEAT_MS;
             watchdog = setInterval(() => {
               if (now() - lastHeard <= beat * missed) return;
@@ -794,6 +821,9 @@ export function createDeviceClient({
               namedOrdered = m.ordered === true;
               keeping = keeping.then(() => keepRoutes(p)).then(() => keepPorts(p, m, null)).catch((e) => log(`could not keep what the hub said: ${errorText(e)}`));
             }
+            return;
+          case 'update-go':
+            if (updateAsked && m.version === updateAsked.version) updateAnswered(true);
             return;
           case 'agent-part':
             if (typeof m.data === 'string') agentCalls.get(Number(m.id))?.onPart?.({ ...(m.status !== undefined ? { status: Number(m.status) || 500, headers: m.headers && typeof m.headers === 'object' ? m.headers : {} } : {}), data: m.data }); // not-a-rule: HTTP status
@@ -1045,6 +1075,8 @@ export function createDeviceClient({
       // A connection that lasted starts the gaps over.
       if (outcome?.welcomed && outcome.lasted >= reconnectMaxMs) backoff = reconnectMinMs;
       setState({ state: 'disconnected', reason: outcome?.reason ?? 'no route answered', machine: p.machine });
+      // No route answered in this round, so no hub is there to say when. (A link that dropped is dialled again first.)
+      if (!outcome?.welcomed) updateAnswered(true);
       await pause(backoff);
       backoff = doubled(backoff, reconnectMaxMs);
     }
@@ -1075,6 +1107,7 @@ export function createDeviceClient({
      */
     async stop(why) {
       stopped = true;
+      updateAnswered(false);
       wake?.();
       const ws = socket;
       if (ws && why && DEVICES_LINK_SAYS_WHY_CLOSED) {
@@ -1103,6 +1136,26 @@ export function createDeviceClient({
       appErrors.push(String(text).slice(0, APP_ERROR_ACTIVITY_CHARS));
       if (appErrors.length > APP_ERRORS_QUEUED_MAX) appErrors.splice(0, appErrors.length - APP_ERRORS_QUEUED_MAX);
       flushAppErrors();
+    },
+    /**
+     * Asks when nothing is being tested on this machine, for an update that is ready (DEVICES_UPDATES_WAIT_FOR_TESTS):
+     * the hub knows its turns, copies and runs, and sends new ones elsewhere meanwhile. done is true once that is so, or
+     * once no hub can say (it refuses this app, no route answers, it is too old to know); false when asked for another
+     * version, withdrawn (updateOff) or stopped. No time limit. waits: the hub was asked, so it may take a while.
+     * @param {string} version @returns {{waits: boolean, done: Promise<boolean>}}
+     */
+    testsEnded(version) {
+      updateAnswered(false);
+      if (stopped || state.state === 'refused' || state.state === 'unpaired') return { waits: false, done: Promise.resolve(!stopped) };
+      const done = new Promise((resolve) => { updateAsked = { version, done: resolve }; });
+      // Between links it is asked on the next one, or goes on when none comes.
+      if (state.state === 'connected') askTestsEnded();
+      return { waits: updateAsked !== null, done };
+    },
+    /** The update no longer waits (another version is offered, or it could not install): this machine takes test copies again. */
+    updateOff() {
+      updateAnswered(false);
+      if (hubSaysWhen) sendNow?.({ type: 'update-ready', version: null });
     },
     /** Drops the current connection (the loop dials again): tests, and the app's Reconnect. */
     reconnect() { try { socket?.terminate(); } catch { /* gone */ } },

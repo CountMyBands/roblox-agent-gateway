@@ -116,6 +116,8 @@ Add a machine's routes (the pairing routes above) answer a refusal as one plain 
                                  // studioMcpOff: SIGN_IN_STUDIO_MCP_OFF (cause: why the gateway did not turn it on); copiesNotConnecting: TEST_COPIES_NOT_CONNECTING_AFTER (cause: the likely one)
                linkRefresh,      // {card, word, rest, since, waitingFor: [string]}|null: Studio updated under its link ("Client proxy is out of date"), which restarts by
                                  // itself once nothing runs there (machines.staleLinkRestart); grey, nothing for the user to do. null while fine or down
+               appUpdate,        // {card, version, since, waitingFor: [string]}|null: its app has this update ready and installs it when its playtests end
+                                 // (`DEVICES_UPDATES_WAIT_FOR_TESTS`); grey, nothing for the user to do. null otherwise
                health,           // Health|null (features/deviceHealth): its worst problem. reason 'appTooOld' (the hub refused its app's device protocol, why its
                                  // link is down; fix 'updateApp') | 'mcpDisconnected' (the gateway can't reach it) | 'signedOut' (fix 'recheckSignIn') | 'mcpOff' (Studio's
                                  // MCP server off for the signed-in account; fix 'turnOnMcp') | 'copiesNotConnecting' (fix 'activity'); text ends ": <cause>" when there is one

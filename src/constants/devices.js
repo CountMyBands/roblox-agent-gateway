@@ -611,8 +611,8 @@ export const DEVICES_APP_LACKS_METHOD_TEXT = "device '{machine}' runs app {versi
 export const DEVICES_NO_APP_CONNECTED_TEXT = "'{machine}' has no Roblox Agent Gateway app connected (list_devices says why).";
 
 /**
- * list_devices: one short `note` on a machine whose Studio link is not up. {studio} is its Studio link ('connecting',
- * 'down', 'off'). No note while it is up, or on the hub.
+ * list_devices: one short `note` on a machine whose Studio link is not up ({studio} is its Studio link: 'connecting',
+ * 'down', 'off'), or whose app waits to update (DEVICES_UPDATES_WAIT_FOR_TESTS). No note otherwise, or on the hub.
  *
  * Why: list_devices once said a machine was "not_installed" while gateway_status listed it connected. Each machine
  * carries `studio` (its Studio link, what agents use) beside `state` (its app's link), the top-level `connected`
@@ -622,6 +622,7 @@ export const DEVICES_NO_APP_CONNECTED_TEXT = "'{machine}' has no Roblox Agent Ga
  */
 export const DEVICES_LIST_STATE_NOTES = Object.freeze({
   studioDown: "Its Studio link is {studio}: agents can't use its Studios until it is back (gateway_status says why).",
+  updateWaiting: 'Its app updates to {version} when the playtests there end; new test copies go to other machines until then.',
 });
 
 /**
@@ -906,6 +907,36 @@ export const DEVICES_UPDATES_PROTOCOL_REFUSAL_CHECK_GAP_MS = 120_000;
 export const DEVICES_UPDATES_CHECK_ON_RECONNECT = true;
 
 /**
+ * A device downloads and unpacks an update at once, and installs it when nothing is being tested on it. The hub says
+ * when: it knows the playtest turns held there, the run_playtest copies, the copies being made and Studios opening, and
+ * the calls running in a test copy. Until then new test copies and run_playtest shares go to other machines. There is
+ * no time limit, and the person at the device can install at once from the tray.
+ *
+ * An open test copy nobody plays or calls does not count: its Studio is not the app's and stays open through the
+ * update, and the gateway keeps it (TEST_COPIES_KEEP_RUNNING_UNLISTED). A device installs without waiting when the hub
+ * can't answer: it refuses the app, no route to it answers, or it is too old to know this.
+ *
+ * Why: a device restarted as soon as an update was ready, and cut whatever was being tested there.
+ * v2: none
+ * Applies to: Updates, open_test_copy, run_playtest, wait_for_playtest, list_devices, Devices
+ * Agents are told: DEVICES_UPDATES_WAIT_FOR_TESTS_TEXT.
+ */
+export const DEVICES_UPDATES_WAIT_FOR_TESTS = true;
+
+/**
+ * What DEVICES_UPDATES_WAIT_FOR_TESTS tells agents; {placeholders} are filled in at runtime.
+ */
+export const DEVICES_UPDATES_WAIT_FOR_TESTS_TEXT = "'{machine}' is about to update its app to {version}: it installs when the playtests there end, and test copies go to other machines until it is back";
+
+/**
+ * Devices' grey line on a machine whose app waits to update (DEVICES_UPDATES_WAIT_FOR_TESTS). Nothing for the user to do.
+ *
+ * Why: the user wants grey when nothing needs them, and short captions.
+ * Applies to: Devices (machine card and panel)
+ */
+export const DEVICES_UPDATES_WAIT_CARD = 'Updates after playtests';
+
+/**
  * First update check after start (ms).
  *
  * Why: Devices check soon after starting, once the hub is reachable and the app has settled (it may quit to update).
@@ -1014,12 +1045,27 @@ export const DEVICES_UPDATES_SKIP_UNREPLACEABLE = true;
 /**
  * Roll back a failed Windows update.
  *
- * Why: Windows updates replace the folder in place with no rollback today (known gap).
- * v2: electron/updater.cjs:89-97
+ * Why: the files an update replaces or removes are copied to updates/previous in the data folder first, and put back
+ *   when the copy fails, so a half-copied app never stays. One version is kept, until the next update. Only the app's
+ *   own files are copied or put back: the uninstaller and a person's files in the folder are never touched.
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * v2: electron/updater.cjs:89-97 (none: the new files went over the old ones)
  * Applies to: Updates
  * Was the fixed rule devices.updates.windowsRollback.
  */
-export const DEVICES_UPDATES_WINDOWS_ROLLBACK = false;
+export const DEVICES_UPDATES_WINDOWS_ROLLBACK = true;
+
+/**
+ * An update also failed when the new app ended before it was ready: the old one is put back and opens again. Its run
+ * record says so (APP_RUN_RECORD: ready, or stopped because someone asked), and there is no time limit: a new app that
+ * is slow but still running is left alone. A version that failed is not installed again by itself: the app tells the
+ * hub once and waits for a different version (the tray can still install it).
+ *
+ * Why: a new version that ends as it starts left the machine without an app until someone came to it.
+ * v2: none
+ * Applies to: Updates (Windows with DEVICES_UPDATES_WINDOWS_ROLLBACK, a Mac with DEVICES_UPDATES_MAC_ROLLBACK)
+ */
+export const DEVICES_UPDATES_ROLLBACK_UNTIL_READY = true;
 
 /**
  * Time limit for unpacking a downloaded update, and for handing the swap to its script (ms).
