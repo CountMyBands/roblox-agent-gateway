@@ -107470,23 +107470,33 @@ end
 function App:startGatewayReports()
 	self.gatewayReportThread = task.spawn(function()
 		while true do
-			local ok, err = pcall(function()
-				self:reportToGateway()
-			end)
-			if not ok then
-				Log.trace("Gateway report failed: {}", err)
-			end
+			self:reportToGateway()
 			task.wait(GatewayConfig.REPORT_SECONDS)
 		end
 	end)
 end
 
 function App:reportToGateway()
-	if self.gatewayBusy then
+	if self.gatewayBusy or self.reporting then
 		return
 	end
+	self.reporting = true
+	local ok, err = pcall(function()
+		self:sendGatewayReport()
+	end)
+	self.reporting = false
+	if not ok then
+		Log.trace("Gateway report failed: {}", err)
+	end
+end
+
+function App:sendGatewayReport()
 	local external = self:getExternalStatus()
-	local answer, status = Gateway.report(external.projectId, external.status)
+	local disconnected = self.pendingDisconnect
+	local answer, status = Gateway.report(external.projectId, external.status, external.errorMessage, disconnected)
+	if self.pendingDisconnect ~= disconnected then
+		return -- the session changed while this report was in flight
+	end
 	if status == REFUSED then
 		self:gatewayRefused(if answer then answer.error else nil)
 		return
@@ -107494,6 +107504,9 @@ function App:reportToGateway()
 	if answer == nil or answer.ok == false then
 		self:gatewayOffline(if answer then answer.error else nil)
 		return
+	end
+	if disconnected and answer.disconnected == disconnected then
+		self.pendingDisconnect = nil
 	end
 	self:applyGatewayAnswer(answer)
 	-- A note a report left (a refusal, the gateway offline) goes once a report names this window and keeps its sync:
@@ -107577,7 +107590,7 @@ end
 -- Accept, a connect), and never in Play. A build that fails is reported
 -- (PluginHost.failed), and the gateway asks for a restart instead.
 function App:swapPlugin(build: string)
-	if self.swapping or self.gatewayBusy or PluginHost.loader() == nil or PluginHost.failed() == build then
+	if self.swapping or self.gatewayBusy or self.pendingDisconnect or PluginHost.loader() == nil or PluginHost.failed() == build then
 		return
 	end
 	-- The build that runs already: swapping it in again changes nothing, and every swap loads a whole new copy of
@@ -107596,6 +107609,10 @@ function App:swapPlugin(build: string)
 	self.swapping = true
 	task.spawn(function()
 		local code = Gateway.code()
+		if self.pendingDisconnect then
+			self.swapping = false
+			return
+		end
 		if code == nil then
 			-- The gateway did not answer: ask again in a minute, not on every report.
 			self.swapping = false
@@ -107698,13 +107715,14 @@ function App:gatewayBanner()
 	return nil
 end
 
--- Disconnect from the panel: Rojo stops, and the gateway frees the lease.
+-- Mark the click before Rojo stops. Even if the gateway is offline, the next
+-- report names the project we stopped until the gateway acknowledges it.
 function App:stopSyncing()
+	self.pendingDisconnect = self.managedProjectId
 	self.automationApi:disconnect()
 	self:setState({ showChanges = false })
 	task.spawn(function()
-		Gateway.disconnect()
-		self:refreshManagedProjects()
+		self:reportToGateway()
 	end)
 end
 
@@ -108259,6 +108277,7 @@ function App:startSession(hostOverride: string?, portOverride: string?, managedP
 	-- Set before the session starts so the first Connecting status already
 	-- reports which managed project it belongs to.
 	self.managedProjectId = managedProjectId
+	self.pendingDisconnect = nil
 	self.autoAcceptSession = autoAccept == true
 
 	local host, port
@@ -108958,7 +108977,7 @@ function AutomationApi.new(app, handoff)
 		return self:syncOnce(query, options)
 	end)
 	bindFunction("Disconnect", function(options)
-		-- A caller's Disconnect frees the gateway's lease first, as the panel's does:
+		-- A caller's Disconnect frees the gateway's lease first:
 		-- otherwise the gateway reconnects the sync it still holds (ROJO_SYNC_REATTACH).
 		-- The gateway's own rojo_connect frees it itself after (options.gateway).
 		local fromGateway = type(options) == "table" and options.gateway == true
@@ -118078,9 +118097,14 @@ end
 -- connected: the project id this window syncs now, or is connecting to (or nil).
 -- status: the sync's state ("Connecting", "Confirming", "Connected"...): the
 -- gateway reconnects a dropped sync only once it has seen it Connected.
-function Gateway.report(connected: string?, status: string?)
+function Gateway.report(connected: string?, status: string?, errorMessage: string?, disconnected: string?)
 	-- nil leaves the key out: the gateway reads that as "nothing synced here".
-	return Gateway.post("report", { connected = connected, status = status })
+	return Gateway.post("report", {
+		connected = if disconnected then nil else connected,
+		status = status,
+		errorMessage = GatewayAuth.safeText(errorMessage),
+		disconnected = disconnected,
+	})
 end
 
 -- takeover: Move here; confirm: the person confirmed it in the panel.
@@ -118150,6 +118174,14 @@ function GatewayAuth.headers(extra: { [string]: string }?): { [string]: string }
 		headers[GatewayConfig.SECRET_HEADER] = GatewayConfig.SECRET
 	end
 	return headers
+end
+
+-- Text that may leave in a report: nil when it holds the secret (an error can quote its request).
+function GatewayAuth.safeText(text: string?): string?
+	if text and GatewayConfig.SECRET ~= "" and string.find(text, GatewayConfig.SECRET, 1, true) then
+		return nil
+	end
+	return text
 end
 
 return GatewayAuth

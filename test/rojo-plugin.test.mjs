@@ -120,8 +120,9 @@ test('the plugin reports connection state and the session error without echoing 
   const app = fs.readFileSync(path.join(PLUGIN_DIR, 'src', 'App', 'init.lua'), 'utf8');
   const gateway = fs.readFileSync(path.join(PLUGIN_DIR, 'src', 'Gateway.lua'), 'utf8');
   assert.match(app, /Gateway\.report\(external\.projectId, external\.status, external\.errorMessage/);
-  assert.match(gateway, /string\.find\(errorMessage, GatewayConfig\.SECRET, 1, true\) then\s+errorMessage = nil/);
-  assert.match(gateway, /Gateway\.post\("report", \{\s+connected = if disconnected then nil else connected,\s+status = status,\s+errorMessage = errorMessage/);
+  const auth = fs.readFileSync(path.join(PLUGIN_DIR, 'src', 'GatewayAuth.lua'), 'utf8');
+  assert.match(auth, /function GatewayAuth\.safeText[\s\S]*string\.find\(text, GatewayConfig\.SECRET, 1, true\) then\s+return nil/);
+  assert.match(gateway, /Gateway\.post\("report", \{\s+connected = if disconnected then nil else connected,\s+status = status,\s+errorMessage = GatewayAuth\.safeText\(errorMessage\)/);
 });
 
 test('the Studio panel marks Disconnect before stopping Rojo and keeps the intent until acknowledged', () => {

@@ -32,4 +32,12 @@ function GatewayAuth.headers(extra: { [string]: string }?): { [string]: string }
 	return headers
 end
 
+-- Text that may leave in a report: nil when it holds the secret (an error can quote its request).
+function GatewayAuth.safeText(text: string?): string?
+	if text and GatewayConfig.SECRET ~= "" and string.find(text, GatewayConfig.SECRET, 1, true) then
+		return nil
+	end
+	return text
+end
+
 return GatewayAuth

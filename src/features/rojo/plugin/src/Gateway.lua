@@ -106,15 +106,11 @@ end
 -- status: the sync's state ("Connecting", "Confirming", "Connected"...): the
 -- gateway reconnects a dropped sync only once it has seen it Connected.
 function Gateway.report(connected: string?, status: string?, errorMessage: string?, disconnected: string?)
-	-- Never echo a request's secret in an error.
-	if errorMessage and GatewayConfig.SECRET ~= "" and string.find(errorMessage, GatewayConfig.SECRET, 1, true) then
-		errorMessage = nil
-	end
 	-- nil leaves the key out: the gateway reads that as "nothing synced here".
 	return Gateway.post("report", {
 		connected = if disconnected then nil else connected,
 		status = status,
-		errorMessage = errorMessage,
+		errorMessage = GatewayAuth.safeText(errorMessage),
 		disconnected = disconnected,
 	})
 end
