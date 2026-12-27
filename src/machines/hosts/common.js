@@ -250,7 +250,10 @@ export async function readLocalAccount({ files, logs, settings, logName }) {
     } finally { await handle.close(); }
     const userId = userIdIn(text.match(pattern)?.at(-1));
     if (!userId) continue;
-    const file = await files.readFile(path.join(settings, `${userId}.json`), 'utf8').catch(() => null);
+    const file = await files.readFile(path.join(settings, `${userId}.json`), 'utf8').catch((e) => {
+      if (e?.code === 'ENOENT') return null;
+      throw new Error(`Could not read Studio's Assistant settings for user ${userId} (${e?.code ?? 'read failed'}). Check file access before turning on MCP.`);
+    });
     return { userId, log: name, settings: file };
   }
   return { userId: null, log: null, settings: null };

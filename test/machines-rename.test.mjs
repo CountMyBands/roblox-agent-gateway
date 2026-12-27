@@ -189,6 +189,20 @@ test('the start moves everything keyed by an old id, keeps a backup, and does no
   assert.equal(fs.readdirSync(root).length, 1);
 });
 
+test('an unreadable journal or rules file never starts a different rename', async () => {
+  for (const file of ['machine-renames/pending.json', 'rules.json']) {
+    const dir = tmpDir();
+    write(dir, 'machines.json', [{ id: 'win', label: 'Agent' }]);
+    write(dir, file, '{broken');
+    const log = [];
+    const out = await renameMachinesAtStart({ dataDir: dir, log: (line) => log.push(line) });
+    assert.deepEqual(out.moves, []);
+    assert.match(log[0], /will not overwrite/);
+    assert.equal(fs.readFileSync(path.join(dir, file), 'utf8'), '{broken');
+    assert.equal(read(dir, 'machines.json')[0].id, 'win');
+  }
+});
+
 test('a start that stopped part-way finishes the same renames from its journal', async () => {
   const dir = tmpDir();
   liveLike(dir);

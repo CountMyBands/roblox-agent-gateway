@@ -83,7 +83,7 @@ export function accountIsLive({ name, processes, now }) {
 
 /** Is Studio's MCP server on in this settings file's text? A missing file or key is off. @param {string|null} text */
 export function mcpServerOn(text) {
-  if (text == null || !text.trim()) return false;
+  if (text == null) return false;
   const settings = JSON.parse(text);
   return settings?.['mcp-server']?.enabled === true;
 }
@@ -96,7 +96,7 @@ export function mcpServerOn(text) {
  */
 export function withMcpServerOn(text) {
   /** @type {Record<string, *>} */
-  const settings = text && text.trim() ? JSON.parse(text) : {};
+  const settings = text == null ? {} : JSON.parse(text);
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new Error('the settings file is not a JSON object');
   const current = settings['mcp-server'];
   settings['mcp-server'] = { ...(current && typeof current === 'object' ? current : {}), enabled: true };
