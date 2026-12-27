@@ -27,15 +27,16 @@ elseif node:IsA("Folder") then
 	local seen = {}
 	for _, key in keys do
 		local first = string.split(key, ".")[1]
+		local child = node:FindFirstChild(first)
+		if not child or not child:IsA("ModuleScript") then
+			return "OVERRIDES_ERROR " .. key .. " does not resolve: the folder " .. node:GetFullName() .. " has no module " .. first
+		end
+		-- Every key, not only a module's first: beside Body.Machine, a key Body would replace the whole module.
+		if not string.find(key, ".", 1, true) then
+			return "OVERRIDES_ERROR " .. key .. " names the module " .. child:GetFullName() .. ", not a key in it (e.g. " .. key .. ".Name)"
+		end
 		if not seen[first] then
 			seen[first] = true
-			local child = node:FindFirstChild(first)
-			if not child or not child:IsA("ModuleScript") then
-				return "OVERRIDES_ERROR " .. key .. " does not resolve: the folder " .. node:GetFullName() .. " has no module " .. first
-			end
-			if not string.find(key, ".", 1, true) then
-				return "OVERRIDES_ERROR " .. key .. " names the module " .. child:GetFullName() .. ", not a key in it (e.g. " .. key .. ".Name)"
-			end
 			table.insert(targets, { module = child, only = first })
 		end
 	end

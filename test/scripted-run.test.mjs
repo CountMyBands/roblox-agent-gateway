@@ -2658,6 +2658,14 @@ test('overrides: the Luau wraps the module once and leaves nothing unfilled', ()
   assert.match(code, /does not resolve/);
 });
 
+test('overrides: in a settings Folder a key naming a whole module is refused, wherever it stands among the keys', () => {
+  const code = overridesLuau(['ReplicatedStorage', 'Settings'], [{ key: 'Body.Machine', path: ['Body', 'Machine'], value: true }, { key: 'Body', path: ['Body'], value: 1 }]);
+  const folder = code.slice(code.indexOf('elseif node:IsA("Folder") then'), code.indexOf('local rows = {}'));
+  const check = folder.indexOf('if not string.find(key, ".", 1, true) then');
+  assert.ok(check > 0);
+  assert.ok(check < folder.indexOf('if not seen[first] then'), 'checked for every key, not only the first one of its module');
+});
+
 test('overrides: set in the copy before the harness, echoed (key, old, new) in the answer, the run record and a Decision', async () => {
   const { projects } = oneProject(tmp());
   const s = setup({ projects });
