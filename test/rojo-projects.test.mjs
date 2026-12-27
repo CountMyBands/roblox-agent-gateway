@@ -47,6 +47,17 @@ test('rojo_project add validates the file, gives each project its own port, and 
   for (const key of ['folderPath', 'projectPath', 'port', 'pid', 'detail', 'id']) assert.ok(key in hollowRow, key);
 });
 
+test('a broken project list survives startup and an attempted addition', async () => {
+  const w = await createRojoWorld();
+  const file = w.feature.servers.configPath;
+  fs.writeFileSync(file, '{"projects":');
+  await w.feature.servers.start({ schedule: false });
+  assert.ok(w.activity.list().some((e) => /rojo-projects.json.*will not overwrite/.test(e.message)));
+  assert.throws(() => w.feature.servers.add(w.project('hollow')), /restore.*restart/);
+  assert.deepEqual(w.feature.api.list(), []);
+  assert.equal(fs.readFileSync(file, 'utf8'), '{"projects":');
+});
+
 test('projects are found by id, name, folder/name label, path or file stem, and ambiguity is named', async () => {
   const w = await createRojoWorld();
   const one = w.project('hollow', { name: 'Hollow Game' });

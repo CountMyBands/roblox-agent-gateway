@@ -12,7 +12,7 @@ import {
   UPLOADS_APPROVAL_EDITABLE_FIELDS_ONLY, UPLOADS_BLOCKED_NEVER_APPROVE, UPLOADS_CANCEL_PENDING_ONLY, UPLOADS_HISTORY_MAX_ITEMS,
   UPLOADS_LEDGER_MAX_ENTRIES, UPLOADS_RESTART_FAIL_IN_FLIGHT, UPLOADS_RESTART_FAIL_IN_FLIGHT_TEXT,
 } from '../../constants/uploads.js';
-import { writeFileAtomic } from '../../core/files.js';
+import { isJsonObject, readStore, writeFileAtomic } from '../../core/files.js';
 
 /**
  * @typedef {'pending'|'approved'|'running'|'completed'|'failed'|'denied'|'expired'|'cancelled'} RequestState
@@ -60,13 +60,10 @@ export class RequestQueue extends EventEmitter {
   iso() { return new Date(this.now()).toISOString(); }
 
   load() {
-    try {
-      const saved = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      this.items = Array.isArray(saved.items) ? saved.items : [];
-      this.nextId = Number(saved.nextId) || this.items.length + 1;
-    } catch {
-      this.items = [];
-    }
+    const { data: saved, error } = readStore(this.file, (s) => Array.isArray(s.items) && s.items.every(isJsonObject));
+    this.loadError = error;
+    this.items = saved?.items ?? [];
+    this.nextId = Number(saved?.nextId) || this.items.length + 1;
     // A request that was mid-flight when the process died has no runner left,
     // and may already have reached Roblox: it is never run a second time.
     if (UPLOADS_RESTART_FAIL_IN_FLIGHT) {
@@ -81,6 +78,7 @@ export class RequestQueue extends EventEmitter {
   }
 
   save() {
+    if (this.loadError) throw this.loadError;
     const items = this.items.slice(-this.maxHistory);
     writeFileAtomic(this.file, JSON.stringify({ nextId: this.nextId, items }, null, 2));
   }
@@ -104,6 +102,7 @@ export class RequestQueue extends EventEmitter {
    * @returns {UploadRequest}
    */
   create(record, runner) {
+    if (this.loadError) throw this.loadError;
     const media = this.snapshots.capture(record.files || [], record.fileHashes || [], record.fileLabels || []);
     /** @type {UploadRequest} */
     const request = {
@@ -413,8 +412,9 @@ export class Ledger {
     this.file = path.join(dir, 'ledger.json');
     this.now = now;
     /** @type {Record<string, Record<string, *>>} */
-    this.entries = {};
-    try { this.entries = JSON.parse(fs.readFileSync(this.file, 'utf8')) || {}; } catch { this.entries = {}; }
+    const { data, error } = readStore(this.file, (s) => Object.values(s).every(isJsonObject));
+    this.entries = data ?? {};
+    this.loadError = error;
   }
 
   /** @param {string} hash */
@@ -425,12 +425,13 @@ export class Ledger {
   /** @param {string} hash @param {Record<string, *>} entry */
   record(hash, entry) {
     if (!hash) return;
+    if (this.loadError) throw this.loadError;
     this.entries[hash] = { ...entry, at: new Date(this.now()).toISOString() };
     const max = UPLOADS_LEDGER_MAX_ENTRIES;
     if (max !== null) {
       const keys = Object.keys(this.entries);
       for (const key of keys.slice(0, Math.max(0, keys.length - max))) delete this.entries[key];
     }
-    fs.writeFileSync(this.file, JSON.stringify(this.entries, null, 2));
+    writeFileAtomic(this.file, JSON.stringify(this.entries, null, 2));
   }
 }

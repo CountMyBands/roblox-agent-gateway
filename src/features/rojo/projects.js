@@ -31,7 +31,7 @@ import {
   ROJO_MAX_LOG_BYTES, ROJO_MAX_LOG_LINES, ROJO_POLL_MS, ROJO_PORTS_FIRST, ROJO_PROJECTS_FILE, ROJO_REMOTE_CHECK_MS, ROJO_REMOTE_COMMAND, ROJO_RESTART_CRASHED,
   ROJO_RESTART_MAX_MS, ROJO_RESTART_MIN_MS, ROJO_SERVE_ADDRESS, ROJO_START_TIMEOUT_MS, ROJO_STOP_ON_QUIT, ROJO_WAIT_RUNNING_POLL_MS,
 } from '../../constants/rojo.js';
-import { writeFileAtomic } from '../../core/files.js';
+import { readStore, writeFileAtomic } from '../../core/files.js';
 import { createLineLog } from '../../core/lineLog.js';
 import { sleep as realSleep } from '../../core/sleep.js';
 import { backoffFor } from '../../core/backoff.js';
@@ -221,15 +221,15 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
 
   // ------------------------------------------------------------ the file
 
+  /** @type {Error|null} */
+  let loadError = null;
+
   function load() {
     projects.clear();
-    /** @type {*} */
-    let raw = null;
-    if (fs.existsSync(configPath)) {
-      try { raw = JSON.parse(fs.readFileSync(configPath, 'utf8')); } catch (e) {
-        activity.event({ type: 'rojo', message: `could not read ${configPath}: ${e instanceof Error ? e.message : e}` });
-      }
-    }
+    const { data: raw, error } = readStore(configPath, (s) => Array.isArray(s.projects)
+      && s.projects.every((/** @type {*} */ p) => typeof p?.projectPath === 'string' && p.projectPath));
+    loadError = error;
+    if (error) activity.event({ type: 'rojo', message: error.message });
     /** @type {Set<number>} */
     const used = new Set();
     let renamed = false;
@@ -256,10 +256,16 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
       });
     }
     loaded = true;
-    if (!fs.existsSync(configPath) || renamed) save();
+    if (!error && (!raw || renamed)) save();
   }
 
   function save() {
+    if (loadError) {
+      // Startup also calls save after checking the projects. Discard additions that could not be kept.
+      if (!projects.size) return;
+      projects.clear();
+      throw loadError;
+    }
     const value = {
       projects: [...projects.values()].map((p) => ({
         id: p.id, name: p.name, projectPath: p.projectPath, port: p.port, desiredRunning: p.desiredRunning,

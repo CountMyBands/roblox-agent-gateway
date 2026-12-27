@@ -94,6 +94,24 @@ test('accounts.json migration, once: the Place downloads key also fills Publish;
   assert.deepEqual(store.migrated, []);
 });
 
+test('unreadable upload stores stay intact and report their own errors without stopping startup', async () => {
+  const { dataDir } = await makeUploads();
+  const files = ['accounts.json', 'requests.json', 'ledger.json'].map((name) => path.join(dataDir, 'uploads', name));
+  for (const file of files) fs.writeFileSync(file, '{broken');
+  const u = await makeUploads({ dataDir });
+  const { queue, accounts, ledger } = u.feature.service;
+  await assert.rejects(addAccount(u), /accounts.json.*will not overwrite/);
+  assert.equal(accounts.active(), null);
+  assert.deepEqual(await u.secrets.names(), []);
+  assert.throws(() => queue.create({ tool: 'upload_images' }), /requests.json.*will not overwrite/);
+  assert.deepEqual(queue.pending(), []);
+  assert.throws(() => ledger.record('hash', { assetId: '42' }), /ledger.json.*will not overwrite/);
+  for (const file of files) {
+    assert.equal(fs.readFileSync(file, 'utf8'), '{broken');
+    assert.ok(u.activity.list().some((e) => e.message?.includes(file)));
+  }
+});
+
 test('testing a cookie never returns it; a dead cookie is marked invalid', async () => {
   const u = await makeUploads();
   const { account } = await u.feature.api.accounts.save({ label: 'A', cookie: 'DEAD' }, u.hub);

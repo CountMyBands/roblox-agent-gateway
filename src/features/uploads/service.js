@@ -174,6 +174,9 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
   /** @type {SecretStore} */
   const secrets = deps.secrets ?? createSecretStore({ kind: SECRETS_STORE, dataDir, deps: { safeStorage: deps.safeStorage, now } });
   const accounts = new AccountStore(dir, { secrets, now });
+  for (const store of [accounts, queue, ledger]) {
+    if (store.loadError) activity.event({ type: 'upload', message: store.loadError.message });
+  }
   const roblox = deps.roblox ?? createRobloxClient({ fetch: deps.fetch, sleep: deps.sleep, now });
   const studio = createStudioAccess({ router, now, sleep: deps.sleep, requirePlace: deps.requirePlace });
   // The machine a bad target_studio_id's refusal gives as an example, as v2 did ('<hub>:<id>').

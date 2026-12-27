@@ -18,7 +18,7 @@ import { describeSecret } from '../../secrets/index.js';
 import {
   ACCOUNTS_BLANK_KEEPS_SECRET, ACCOUNTS_FIRST_BECOMES_ACTIVE, ACCOUNTS_KEYS_PICK_ORDER, ACCOUNTS_KEYS_USES, ACCOUNTS_STRIP_PASTED_QUOTES, ACCOUNTS_KEY_USE_LABELS,
 } from '../../constants/accounts.js';
-import { writeFileAtomic } from '../../core/files.js';
+import { readStore, writeFileAtomic } from '../../core/files.js';
 
 /**
  * @typedef {import('../../secrets/index.js').SecretStore} SecretStore
@@ -83,21 +83,17 @@ export class AccountStore {
   }
 
   load() {
-    /** @type {*} */
-    let saved = null;
-    try {
-      saved = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      this.accounts = Array.isArray(saved.accounts) ? saved.accounts : [];
-      this.activeId = saved.activeId || null;
-    } catch {
-      this.accounts = [];
-      this.activeId = null;
-    }
+    const { data: saved, error } = readStore(this.file, (s) => Array.isArray(s.accounts)
+      && s.accounts.every((/** @type {*} */ a) => a?.id && (!a.keys || Array.isArray(a.keys))));
+    this.loadError = error;
+    this.accounts = saved?.accounts ?? [];
+    this.activeId = saved?.activeId || null;
     if (!this.get(this.activeId)) this.activeId = this.accounts[0]?.id || null;
     if (saved && this.migrate(saved)) this.save();
   }
 
   save() {
+    if (this.loadError) throw this.loadError;
     writeFileAtomic(this.file, `${JSON.stringify({ activeId: this.activeId, slotsVersion: SLOTS_VERSION, accounts: this.accounts }, null, 2)}\n`, { mode: OWNER_ONLY });
   }
 
@@ -126,6 +122,7 @@ export class AccountStore {
    * @param {AccountInput} input @returns {Promise<Account>}
    */
   async upsert(input) {
+    if (this.loadError) throw this.loadError;
     const existing = input.id ? this.get(input.id) : null;
     if (input.id && !existing) throw new Error('No such account.');
     /** @type {Account} */
