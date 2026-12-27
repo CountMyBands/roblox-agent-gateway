@@ -3422,3 +3422,34 @@ test('PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT: a copy on another account than it
   assert.equal(next.account_warning, undefined, 'the same account as the copy before');
   assert.equal(s.feature.accountWarnings().length, 1, 'Devices keeps it while Studio there runs as that account');
 });
+
+test("a project hosted on another machine is refused, and the hub's folder of the same path is never tested for it", async () => {
+  const { project } = oneProject(tmp());
+  const away = { ...project, id: 'p9', name: 'Hollow Game', host: 'igloo' };
+  const list = { p9: away, p1: project };
+  const projects = { find: (q) => { const p = Object.values(list).find((x) => x.id === q || x.name === q); return p ? { project: p } : { error: 'no' }; }, list: () => Object.keys(list).map((id) => ({ id })) };
+  const s = setup({ projects });
+  for (const extra of [{}, { overrides: { 'Body.Machine': true }, overrides_module: 'src/Settings.lua' }]) {
+    const r = await s.run({ project: 'Hollow Game', ...extra });
+    assert.equal(r.value.verdict, 'refused');
+    assert.match(r.value.error, /^Hollow Game was not tested: its files are on 'igloo'/);
+  }
+  const harness = await s.feature.injectHarness('p9', 'agent:x');
+  assert.equal(harness.ok, false);
+  assert.match(harness.error, /its files are on 'igloo'/);
+  assert.equal(s.calls.length, 0, 'no copy opened, nothing written into one');
+
+  // 'all': listed first, it does not hide the hub's project of the same path, and the answer and report name it.
+  const { value } = await s.run({ project: 'all', report: true });
+  assert.equal(value.verdict, 'passed', JSON.stringify(value));
+  assert.equal(value.hosted_elsewhere.length, 1);
+  assert.match(value.hosted_elsewhere[0], /^Hollow Game was not tested/);
+  const md = fs.readFileSync(value.report.markdown, 'utf8');
+  assert.match(md, /## PASS: Game/);
+  assert.match(md, /- Hollow Game was not tested: its files are on 'igloo'/);
+
+  delete list.p1;
+  const none = await s.run({ project: 'all' });
+  assert.equal(none.value.verdict, 'refused');
+  assert.match(none.value.error, /Hollow Game was not tested/);
+});

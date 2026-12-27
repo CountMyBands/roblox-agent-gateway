@@ -522,9 +522,9 @@ export const manualSkippedText = (names) => `${names.length} manual ${names.leng
 
 /**
  * The release-check report as markdown: failing games first.
- * @param {Record<string, *>|Record<string, *>[]} results @param {{when?: Date}} [o]
+ * @param {Record<string, *>|Record<string, *>[]} results @param {{when?: Date, elsewhere?: string[]}} [o]  elsewhere: why each project hosted on another machine was left out
  */
-export function reportMarkdown(results, { when = new Date() } = {}) {
+export function reportMarkdown(results, { when = new Date(), elsewhere = [] } = {}) {
   const lines = [`# Release check, ${when.toISOString().slice(0, 16).replace('T', ' ')} UTC`, '']; // not-a-rule: ISO date and minutes
   const games = Array.isArray(results) ? results : [results];
   const failing = games.filter((g) => !g.ok);
@@ -532,6 +532,7 @@ export function reportMarkdown(results, { when = new Date() } = {}) {
   const untested = failing.filter((g) => !g.units?.failed && !g.suites?.failed);
   const counted = [[failing.length - untested.length, 'failing'], [untested.length, 'untested']].filter(([n]) => n).map(([n, what]) => `${n} of ${games.length} game(s) ${what}`);
   lines.push(counted.length ? `**${counted.join(', ')}.**` : `**All ${games.length} game(s) passed.**`, '');
+  if (elsewhere.length) lines.push(...elsewhere.map((why) => `- ${why}`), '');
   for (const game of [...failing, ...games.filter((g) => g.ok)]) {
     lines.push(`## ${game.ok ? 'PASS' : untested.includes(game) ? 'UNTESTED' : 'FAIL'}: ${game.project?.name || game.project}`);
     if (game.error) lines.push('', `Error: ${game.error}`);

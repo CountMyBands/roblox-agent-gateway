@@ -1775,6 +1775,16 @@ export const PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT = "idempotency_key '{key}'
 export const PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT = 'This run could not be saved on the hub ({why}). Its idempotency_key returns it only until the gateway restarts: after a restart, the same call starts another run.';
 
 /**
+ * What run_playtest says of a project whose files are on another machine; {project} and {host}. On its own it is
+ * refused with this; with project 'all' the answer lists it (hosted_elsewhere) and tests the rest.
+ *
+ * Why: tests, overrides and git are read from the hub's disk, and a machine's app answers a project file, not the tests
+ *   beside it. A folder of the same path on the hub is another checkout, or another game, and is never tested for it.
+ * Applies to: run_playtest, open_test_copy's harness option
+ */
+export const PLAYTESTS_SCRIPTED_HOSTED_ELSEWHERE_TEXT = "{project} was not tested: its files are on '{host}', and run_playtest reads tests only from the hub's own disk. Run a project of that repo hosted on the hub (rojo_projects lists them), ask the user to add one, or report it as untested.";
+
+/**
  * File in the data folder that keeps the recent runs (PLAYTESTS_SCRIPTED_RECENT_RUNS) and their answers.
  *
  * Why: result_of must still find a run after the gateway restarts (an update): an agent whose call was cut off asks for its answer later.

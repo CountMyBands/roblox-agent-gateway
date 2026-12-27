@@ -55,7 +55,7 @@ import {
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS, PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS, PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS, PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS,
-  PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE, PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS,
+  PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE, PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS, PLAYTESTS_SCRIPTED_HOSTED_ELSEWHERE_TEXT,
 } from '../../constants/playtests.js';
 import {
   codeInfo, discoverTests, hasHarness, injectSteps, isNotRun, logLuau, mergeReports, notRunCase, notRunReasons, playersLuau, multiCleanLuau, multiPollLuau, multiStartLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau,
@@ -82,7 +82,7 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @typedef {import('./harness.js').Files} Files
  * @typedef {import('./harness.js').Git} Git
  * @typedef {import('./harness.js').Tests} Tests
- * @typedef {{id: string, name: string, projectPath: string}} Project
+ * @typedef {{id: string, name: string, projectPath: string, host?: string|null}} Project  host: the machine its files are on (none: the hub)
  * @typedef {(name: string, args: Record<string, *>, o?: {timeoutMs?: number}) => Promise<ToolResult>} Forward
  *
  * @typedef {object} Deps  everything Studio- or disk-bound (tests pass fakes); read at call time, so setHooks may fill them later
@@ -2202,31 +2202,44 @@ export function createFeature(ctx) {
     return path.join(reportDir(), `${name}-${stamp}-${id.replace(/^run_/, '')}`);
   }
 
-  /** @param {Record<string, *>[]} results @param {string} base from reportBase */
-  function writeReport(results, base) {
+  /** @param {Record<string, *>[]} results @param {string} base from reportBase @param {string[]} [elsewhere] projects left out (hostedElsewhere) */
+  function writeReport(results, base, elsewhere) {
     const when = new Date(now());
     files.mkdir(path.dirname(base));
-    files.writeFile(`${base}.md`, reportMarkdown(results, { when }));
+    files.writeFile(`${base}.md`, reportMarkdown(results, { when, elsewhere }));
     files.writeFile(`${base}.json`, `${JSON.stringify(results, null, 2)}\n`);
     return { markdown: `${base}.md`, json: `${base}.json` };
   }
 
-  /** Every Rojo project whose repo holds tests, one per repo (PLAYTESTS_SCRIPTED_ALL_MEANS_ONE_PER_REPO). @returns {Project[]} */
+  /**
+   * Why a project can't be tested from here, or null: its files are on another machine, never the hub's folder of the
+   * same path (PLAYTESTS_SCRIPTED_HOSTED_ELSEWHERE_TEXT). @param {Project} project @returns {string|null}
+   */
+  const hostedElsewhere = (project) => (project.host && project.host !== router?.hub?.() ? fill(PLAYTESTS_SCRIPTED_HOSTED_ELSEWHERE_TEXT, { project: project.name, host: project.host }) : null);
+
+  /**
+   * Every Rojo project on the hub, one per repo (PLAYTESTS_SCRIPTED_ALL_MEANS_ONE_PER_REPO), and why each one hosted
+   * on another machine is left out. @returns {{projects: Project[], elsewhere: string[]}}
+   */
   function allProjects() {
     const projects = need('projects');
     const seen = new Set();
     /** @type {Project[]} */
     const out = [];
+    /** @type {string[]} */
+    const elsewhere = [];
     for (const listed of projects.list?.() ?? []) {
       const found = projects.find(listed.id);
       const project = 'project' in found ? found.project : null;
       if (!project?.projectPath) continue;
+      const away = hostedElsewhere(project);
+      if (away) { elsewhere.push(away); continue; }
       const repo = path.dirname(project.projectPath).toLowerCase();
       if (PLAYTESTS_SCRIPTED_ALL_MEANS_ONE_PER_REPO && seen.has(repo)) continue;
       seen.add(repo);
       out.push(project);
     }
-    return out;
+    return { projects: out, elsewhere };
   }
 
   // ------------------------------------------------------------ recent runs
@@ -2359,6 +2372,8 @@ export function createFeature(ctx) {
     const found = deps.projects?.find(projectRef);
     if (!found || !('project' in found)) return { ok: false, error: found && 'error' in found ? found.error : `No Rojo project '${projectRef}'.` };
     const project = found.project;
+    const away = hostedElsewhere(project);
+    if (away) return { ok: false, error: away };
     const repoDir = path.dirname(project.projectPath);
     const tests = discoverTests(repoDir, files);
     if (!hasHarness(tests)) return { ok: false, error: `${project.name} has no PlayTest harness with a ${RUNNER_MODULE} (looked for PlayTest/${SERVER_MODULE}.lua, ${CLIENT_MODULE}.lua and ${RUNNER_MODULE}.lua under ${repoDir}/src).` };
@@ -2624,10 +2639,18 @@ export function createFeature(ctx) {
     }
     /** @type {Project[]} */
     let projects;
-    if (query.toLowerCase() === 'all') projects = allProjects();
-    else {
+    if (query.toLowerCase() === 'all') {
+      const all = allProjects();
+      projects = all.projects;
+      if (all.elsewhere.length) {
+        if (!projects.length) return refusedAnswer(all.elsewhere.join(' '));
+        args = { ...args, elsewhere: all.elsewhere };
+      }
+    } else {
       const found = need('projects').find(query);
       if ('error' in found) return refusedAnswer(found.error);
+      const away = hostedElsewhere(found.project);
+      if (away) return refusedAnswer(away);
       projects = [found.project];
     }
     // overrides (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY): checked and found now, so a bad one answers before any copy opens.
@@ -2709,7 +2732,7 @@ export function createFeature(ctx) {
         if (projects.length === 1) {
           const result = await runProject(projects[0], args, runCtx, onOpened);
           results = [result];
-          if (base) result.report = writeReport([result], base);
+          if (base) result.report = writeReport([result], base, args.elsewhere);
           value = result;
         } else {
           results = await Promise.all(projects.map((project) => runProject(project, { ...args, copies: args.copies || maxCopies() }, runCtx, onOpened)
@@ -2722,7 +2745,7 @@ export function createFeature(ctx) {
             passing: tested.filter((r) => r.ok).map((r) => ({ project: r.project.name, units: r.units ? `${r.units.passed}/${r.units.passed + r.units.failed}` : null, suites: r.suites ? `${r.suites.passed}/${r.suites.passed + r.suites.failed}` : null, seconds: r.seconds, ...(r.manual_note ? { manual_note: r.manual_note } : {}), ...(r.wire ? { wire: r.wire } : {}), ...(r.notes ? { notes: r.notes } : {}) })),
             no_tests: results.filter((r) => r.untested).map((r) => r.project.name),
           };
-          if (base) value.report = writeReport(results, base);
+          if (base) value.report = writeReport(results, base, args.elsewhere);
         }
       } catch (e) {
         value = { ok: false, error: errorText(e) };
@@ -2731,6 +2754,7 @@ export function createFeature(ctx) {
         if (base) { try { value.report = writeReport(results, base); } catch { /* the error answer still goes back */ } }
       }
       value.run = record.id;
+      if (args.elsewhere) value.hosted_elsewhere = args.elsewhere;
       if (cancelled.delete(record.id)) { value.ok = false; value.cancelled = true; value.error = value.error ?? PLAYTESTS_SCRIPTED_CANCEL_TEXT; }
       if (projects.length !== 1 && results.some((r) => r.requeued)) value.requeued = results.reduce((n, r) => n + (Number(r.requeued) || 0), 0);
       if (args.verbose === true) value.verbose = true;
