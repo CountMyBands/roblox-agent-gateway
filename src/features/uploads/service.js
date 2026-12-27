@@ -401,7 +401,8 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     // KEYS_HELD_ACCOUNT_TEXT: badge icons go up as the cookie's account, so never a held one's.
     if (needs.cookie && credentials.cookie && keysHook?.heldUsers?.().length) {
       const identity = await roblox.whoAmI(credentials.cookie).catch(() => null);
-      const held = heldAs(identity?.id, 'cookie');
+      if (!/^[1-9]\d*$/.test(String(identity?.id))) throw new Error(`Could not verify ${KEYS_HELD_ACCOUNT_WHO.cookie} while a Roblox account is on hold in Keys. Check the cookie in Keys and send the request again.`);
+      const held = heldAs(identity.id, 'cookie');
       if (held) problems.push(held);
     }
     if (UPLOADS_CREDENTIALS_CHECK_AT_APPROVAL && problems.length) throw new Error(fill(UPLOADS_TEXT_CREDENTIAL_FIX, { problems: problems.join('; ') }));

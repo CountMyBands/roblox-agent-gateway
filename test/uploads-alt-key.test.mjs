@@ -340,6 +340,15 @@ test("KEYS_HELD_ACCOUNT_TEXT: badge icons never go up with a held account's cook
   assert.equal(done.state === 'failed' || done.ok === false, true, JSON.stringify(done));
   assert.match(JSON.stringify(done), /the \.ROBLOSECURITY cookie's account is Roblox user 111, the account behind the held key 'Alex main'/);
   assert.equal(u.roblox.calls.filter((c) => c.host === 'publish.roblox.com').length, 0, 'no icon sent');
+
+  for (const response of [new Response(null, { status: 503 }), Response.json({})]) {
+    u.roblox.routes.users = (c) => c.path === '/v1/users/authenticated' ? response : names(c);
+    const next = await u.call('upload_badges', { target_studio_id: TARGET, badges: [{ name: 'Two', icon: writePng(u.dataDir, 'two.png') }], model: MODEL });
+    const refused = next.data.state === 'pending' ? await u.feature.api.approve(next.data.request_id, u.hub) : next.data;
+    assert.match(refused.error, /Could not verify .*cookie.*on hold/);
+    assert.equal(u.roblox.state.badges.size, 0);
+    assert.equal(u.roblox.calls.some((c) => c.host === 'publish.roblox.com'), false);
+  }
 });
 
 /** @param {*} u @param {number} id */
