@@ -739,7 +739,8 @@ export const DEVICES_CLIENT_CONNECT_TIMEOUT_MS = 5000;
 /**
  * Look for a better route every (ms).
  *
- * Why: A device on Tailscale moves back to the LAN when it gets home (each probe allows 3 s).
+ * Why: A device on Tailscale moves back to the LAN when it gets home (each probe allows 3 s). Moving drops the link, so
+ * the app moves only while nothing runs over it: else as soon as the last call, request or tunnelled connection on it ends.
  * v2: client/rag-client.mjs:173-180,208-218; electron/main.cjs:740-761
  * Applies to: Devices, list_devices
  * Was the fixed rule devices.client.betterRouteCheckMs.
@@ -1192,9 +1193,10 @@ export const DEVICES_CLIENT_BETTER_ROUTE_PROBE_MS = 3000;
 
 /**
  * A paired machine that let a request time out (deviceLink's own timeout) is passed over for test copies until it answers
- * a request again: every pick (open_test_copy and run_playtest's turn) goes to the other machines meanwhile, with no
- * timer of its own. A run already given that machine goes back in line for another one
- * (PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN matches the timeout).
+ * a request again: every pick (open_test_copy and run_playtest's turn) goes to the other machines meanwhile. Any answer
+ * counts, a late one too. As nothing may ask a machine that is passed over, the link's own heartbeat asks it
+ * DEVICES_UNANSWERED_RECHECK_METHOD, one at a time, until it answers. A run already given that machine goes back in line
+ * for another one (PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN matches the timeout).
  *
  * Why: 2026-12-12 ~18:20Z: DE (connected, flaky) did not answer host.listStudioProcesses within 30 s and run_4502bc14
  *   failed untested; run_9d1a55c1 was picked onto it and failed in host.writePlaceChunk.
@@ -1202,6 +1204,14 @@ export const DEVICES_CLIENT_BETTER_ROUTE_PROBE_MS = 3000;
  * Agents are told: DEVICES_UNANSWERED_SKIPS_PLAYTESTS_TEXT.
  */
 export const DEVICES_UNANSWERED_SKIPS_PLAYTESTS = true;
+
+/**
+ * What the heartbeat asks a machine that let a request time out (DEVICES_UNANSWERED_SKIPS_PLAYTESTS): its Studio processes.
+ *
+ * Why: It only reads, and it reaches as far into the machine as a test copy's first step does. A heartbeat's pong, or an
+ * MCP message, only shows that the app's link is up, which it also was while the machine left requests unanswered.
+ */
+export const DEVICES_UNANSWERED_RECHECK_METHOD = 'host.listStudioProcesses';
 
 /**
  * What DEVICES_UNANSWERED_SKIPS_PLAYTESTS tells agents; {placeholders} are filled in at runtime.

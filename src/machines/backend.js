@@ -32,7 +32,7 @@ import { doubled } from '../core/backoff.js';
  * @typedef {{kind: 'local'|'device', command: string, args?: string[], env?: Record<string, string>}} Transport
  *   device: a machine paired by code, reached through its gateway app (machines/pairing.js)
  * @typedef {{id: string, label?: string, enabled?: boolean, os?: 'windows'|'mac', formerIds?: {id: string, until: string}[], transport: Transport}} Machine
- * @typedef {import('@modelcontextprotocol/sdk/shared/transport.js').Transport & {pid?: number|null, closeReason?: string}} Link
+ * @typedef {import('@modelcontextprotocol/sdk/shared/transport.js').Transport & {pid?: number|null, closeReason?: string, onstderr?: (line: string) => void}} Link
  * @typedef {{transport: (machine: string) => Link|null, call?: (machine: string, method: string, params?: *, o?: {timeoutMs?: number}) => Promise<*>}} DeviceLinks
  *   the device link (deviceLink.js): a machine's MCP tunnel, or null while its app is not connected; call: one request to its app
  *   os: what the machine said it runs when it was added (pairing); the machines.os rule still wins
@@ -225,6 +225,8 @@ export class Backend {
           const tunnel = this.deviceLink?.transport(this.id) ?? null;
           if (!tunnel) throw new Error(fill(MACHINES_DEVICE_LINK_WAITING_MESSAGE, { machine: this.id }));
           link = transport = tunnel;
+          // The app passes on the lines of its Studio MCP server that say a Studio's connection dropped.
+          link.onstderr = (line) => { if (generation === this.generation) this.noteStderrLine(line); };
         } else {
           if (!t?.command) throw new Error(`machine '${this.id}' has no Studio MCP command`);
           const command = await this.#currentCommand(t.command);
