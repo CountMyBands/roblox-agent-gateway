@@ -51,6 +51,7 @@ import { backoffFor } from '../../core/backoff.js';
  * @property {string|null} host       machine that serves it; null = the hub (a project added from this PC's disk)
  * @property {number[]|null} [placeIds]  a remote project's servePlaceIds, refreshed by its host
  * @property {Promise<void>|null} [launching]  a remote start under way (its pid comes back through its app)
+ * @property {Promise<{error: string}|null>} [stopping]  pending pid check and stop, shared by concurrent callers
  * @property {number} [checkedAt]     when a remote server was last checked
  * @property {boolean} [unreachable]  the last remote check could not reach its host
  * @property {string|null} [remoteLast]  the last log line read from a remote server's log
@@ -325,7 +326,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
   /** @param {Project} project */
   function launch(project) {
     const procs = procsFor(project);
-    if (project.launching) return;
+    if (project.launching || project.stopping) return;
     if (project.pid && procs.alive(project.pid)) return;
     const refusal = hostRefusal(project);
     if (refusal) {
@@ -413,8 +414,10 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
 
   /** One project: what answers, restart if it should run and died, forget dead pids. @param {Project} project */
   async function refreshOne(project) {
+    if (project.stopping) return;
+    const pid = project.pid;
     const read = await readServer(project);
-    if (!read) return;
+    if (!read || project.stopping || project.pid !== pid || project.launching || projects.get(project.id) !== project) return;
     if (read.placeIds === null || Array.isArray(read.placeIds)) updatePlaceIds(project, read.placeIds);
     const { server, alive } = read;
     if (server) {
@@ -687,12 +690,17 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
    * Stops its server; only a process that is still Rojo is killed (ROJO_KILL_ONLY_REAL_ROJO).
    * @param {Project} project @param {{keepDesired?: boolean}} [o]
    */
-  async function stop(project, { keepDesired = false } = {}) {
+  function stop(project, { keepDesired = false } = {}) {
     if (!keepDesired) project.desiredRunning = false;
+    return project.stopping ??= stopServer(project).finally(() => { delete project.stopping; });
+  }
+
+  /** @param {Project} project */
+  async function stopServer(project) {
+    // A remote start has no pid until the app answers. Keep the project and its port until then.
+    if (project.launching) await project.launching;
     const pid = project.pid;
     if (pid) note(project, 'gateway', 'Stopping Rojo');
-    project.pid = null;
-    project.startedAt = null;
     if (pid) {
       const procs = procsFor(project);
       try {
@@ -702,27 +710,30 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
         }
       } catch (e) {
         // A remote host that can't be reached: its server may still run there, so its pid is kept for the next stop.
-        const why = `Could not stop Rojo (pid ${pid}) on '${hostOf(project)}': ${e instanceof Error ? e.message : e}`;
+        const why = `Could not stop Rojo (pid ${pid}) on '${hostOf(project)}': ${e instanceof Error ? e.message : e}. Check the server there and try Stop again.`;
         note(project, 'gateway', why);
         activity.event({ type: 'rojo', machine: hostOf(project) ?? undefined, message: why });
-        project.pid = pid;
         project.state = 'error';
         project.detail = why;
         save();
-        return;
+        return { error: why };
       }
     }
+    project.pid = null;
+    project.startedAt = null;
     project.state = 'stopped';
     project.detail = null;
     project.server = null;
     save();
+    return null;
   }
 
-  /** @param {Project} project @returns {Promise<import('../../rules/decision.js').Decision|null>} */
+  /** @param {Project} project @returns {Promise<import('../../rules/decision.js').Decision|{error: string}|null>} */
   async function restart(project) {
     const refusal = hostRefusal(project);
     if (refusal) return activity.decide(refusal);
-    await stop(project, { keepDesired: true });
+    const failed = await stop(project, { keepDesired: true });
+    if (failed) return failed;
     return setRunning(project, true);
   }
 
@@ -747,8 +758,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
    * @param {Project} project @returns {Promise<boolean>} whether it was removed
    */
   async function remove(project) {
-    await stop(project);
-    if (project.pid) return false;
+    if (await stop(project)) return false;
     projects.delete(project.id);
     logs.delete(project.logPath);
     save();
@@ -825,7 +835,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     if (timer) clearTimeout(timer);
     timer = null;
     if (!quit || !ROJO_STOP_ON_QUIT) return;
-    const running = [...projects.values()].filter((p) => p.pid);
+    const running = [...projects.values()].filter((p) => p.pid || p.launching);
     if (running.length) {
       activity.decide({ constant: 'rojo.ROJO_STOP_ON_QUIT', action: 'close', summary: `Stopping ${running.length} Rojo server(s): the app is quitting`, detail: { projects: running.map((p) => p.id) } });
     }
