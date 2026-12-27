@@ -38,6 +38,7 @@ import {
  * @typedef {object} TestCopiesForClose  what close_studio needs from the test-copies feature
  * @property {(targetStudioId: string) => *} testCopyOf
  * @property {(targetStudioId: string, why?: string) => Promise<Record<string, *>>} closeCopy
+ * @property {<T>(targetStudioId: string, reopen: () => Promise<T>) => Promise<T>} [whileReopening]  a restart ends a copy's window and opens its file again
  * @property {(placeId: number) => Promise<{bytes: Buffer, via: string}>} [downloadPlace]  a place's latest saved version (the window panel's Publish)
  *
  * @typedef {{state: string, label?: string}} Holder  an agent's playtest turn on a window

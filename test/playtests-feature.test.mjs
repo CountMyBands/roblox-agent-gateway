@@ -13,7 +13,7 @@ import { createFeature as createStudios } from '../src/features/studios/index.js
 import { createFeature as createPlaytests } from '../src/features/playtests/index.js';
 import { windowRefusal } from '../src/features/playtests/agentPlay.js';
 import { realClock } from '../src/features/studios/health.js';
-import { PLAYTESTS_READY_FIRST_POLL_MS, PLAYTESTS_READY_MAX_MS, PLAYTESTS_READY_POLL_MS, PLAYTESTS_SCRIPTED_WARMUP_MAX_SECONDS, PLAYTESTS_WARMUP_STARTUP_GRACE_MS } from '../src/constants/playtests.js';
+import { PLAYTESTS_QUEUE_GRANT_TTL_MS, PLAYTESTS_READY_FIRST_POLL_MS, PLAYTESTS_READY_MAX_MS, PLAYTESTS_READY_POLL_MS, PLAYTESTS_SCRIPTED_WARMUP_MAX_SECONDS, PLAYTESTS_WARMUP_STARTUP_GRACE_MS } from '../src/constants/playtests.js';
 
 const text = (value, isError = false) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }], isError });
 const textOf = (r) => (r?.content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
@@ -300,6 +300,36 @@ test('RECORDINGS_HOLD_PLAY_STARTS: start_stop_play waits on beforePlayStart befo
   mac.studios[1].id = 'gone';
   await s.call('start_stop_play', { target_studio_id: 'mac:b', is_start: true });
   assert.deepEqual(order.slice(2), ['before mac:b', 'after mac:b'], 'a start Studio refuses still ends the hold');
+});
+
+test("a turn never expires while the gateway itself holds its Play (warm-up, a recording): the turn after it waits; a hold that fails gives the turn its limit back", async (t) => {
+  const mac = fakeBackend('mac', [{ id: 'a', name: 'A', place: place(1) }]);
+  let now = Date.parse('2026-12-06T10:00:00Z');
+  let release = () => {};
+  /** @type {*} */
+  let hold = new Promise((r) => { release = () => r(undefined); });
+  const s = setup([mac], { now: () => now, hooks: { beforePlayStart: async () => { await hold; } } });
+  t.after(s.stop);
+  const settle = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r)); };
+  assert.equal((await s.json('wait_for_playtest', { target_studio_id: 'mac:a', label: 'one', wait_seconds: 0 })).status, 'granted');
+  const behind = await s.json('wait_for_playtest', { target_studio_id: 'mac:a', label: 'two', wait_seconds: 0 });
+  const play = s.call('start_stop_play', { target_studio_id: 'mac:a', is_start: true });
+  await settle();
+  now += PLAYTESTS_QUEUE_GRANT_TTL_MS + 1000;
+  await s.feature.playtests.queue.sweep();
+  assert.equal(s.feature.playtests.holderOf('mac:a')?.label, 'one', 'still its turn');
+  assert.equal(s.decisions('playtests.PLAYTESTS_QUEUE_GRANT_TTL_MS').length, 0);
+  release();
+  assert.equal((await play).isError, false);
+  assert.equal(s.feature.playtests.holderOf('mac:a').state, 'playing');
+  await s.call('start_stop_play', { target_studio_id: 'mac:a', is_start: false });
+  // The next agent's hold fails: nothing started, so its turn can run out again.
+  assert.equal((await s.json('wait_for_playtest', { target_studio_id: 'mac:a', ticket: behind.ticket, wait_seconds: 0 })).status, 'granted');
+  hold = Promise.reject(new Error('the hold failed'));
+  await assert.rejects(s.call('start_stop_play', { target_studio_id: 'mac:a', is_start: true }), /the hold failed/);
+  now += PLAYTESTS_QUEUE_GRANT_TTL_MS + 1000;
+  await s.feature.playtests.queue.sweep();
+  assert.equal(s.feature.playtests.holderOf('mac:a'), null);
 });
 
 test("guardedStart: a Play the gateway starts another way (run_playtest's multi-client test) gets start_stop_play's refusal, warm-up and recordings hold", async (t) => {

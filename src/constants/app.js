@@ -341,7 +341,8 @@ export const APP_UPDATE_QUEUES_HELD_CALLS_TEXT = 'The gateway is updating (since
  *
  * Why: runs go in the background (PLAYTESTS_SCRIPTED_ASYNC_DEFAULT) and are collected with result_of; a collect call starts
  *   nothing, and turning it away would leave a finished run's answer out of reach until the update went (2026-12-06).
- * Applies to: run_playtest (result_of), npm run update
+ * open_test_copy with a ticket is the same: it collects a copy already asked for, whose place in line outlives the restart.
+ * Applies to: run_playtest (result_of), open_test_copy (ticket), npm run update
  */
 export const APP_UPDATE_LETS_COLLECTS_THROUGH = true;
 
@@ -351,7 +352,7 @@ export const APP_UPDATE_LETS_COLLECTS_THROUGH = true;
  *
  * Why: the hold's own text tells owners they may stop their runs to let the update go sooner, yet the cancel was turned
  *   away "the gateway is updating" during a drain (Jungle Base, 2026-12-07); a cancel helps the drain finish.
- * Applies to: run_playtest (cancel), npm run update
+ * Applies to: run_playtest (cancel), open_test_copy (ticket with release), npm run update
  */
 export const APP_UPDATE_LETS_CANCELS_THROUGH = true;
 

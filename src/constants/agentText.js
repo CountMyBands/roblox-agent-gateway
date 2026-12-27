@@ -428,6 +428,15 @@ export const AGENT_TEXT_REFUSALS_TOOL_NOT_ON_MACHINE = "Tool '{tool}' is not pro
 export const AGENT_TEXT_REFUSALS_INVALID_TARGET = "Tool '{tool}' needs a target_studio_id. Invalid target_studio_id '{given}'. Call list_roblox_studios and use the full machine-prefixed id, for example '{hubName}:<id>'.";
 
 /**
+ * Refusal: agents may not press Play on any machine a test copy could go to.
+ *
+ * Why: A copy opened there could never be playtested. Only the user can change the setting, so it names it and never
+ *   says to wait. {where}: the machines; {settings}: the tool switches that turned Play off.
+ * Applies to: open_test_copy, run_playtest
+ */
+export const AGENT_TEXT_REFUSALS_COPY_PLAY_DISABLED = "Agents may not press Play on {where} (setting: {settings}), so no test copy was opened: nothing could be playtested in it. This is final - do not wait or retry. Ask the user to turn start_stop_play back on (Settings › Tools), or report the test as untested.";
+
+/**
  * Refusal: no machine that allows playtests can take a copy.
  *
  * Why: With several playtest machines, says why each one was passed over, so the agent knows whether waiting helps.

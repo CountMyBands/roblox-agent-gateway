@@ -77,6 +77,26 @@ test('several allowed machines: only usable ones are candidates, fewest copies t
   assert.deepEqual(pick(r, { machines, asked: 'mac2' }).candidates, ['mac2']);
 });
 
+test("a machine where agents may not press Play (start_stop_play turned off) never takes a copy; none left refuses with the setting, and never says to wait", () => {
+  const off = { 'machines.mode': 'both', 'tools.disabled': ['start_stop_play'] };
+  const machines = [up('win'), up('agent', { copies: 1 }), up('igloo'), up('mac2')];
+  const some = rules({ machines: { ...allow('agent'), igloo: off } });
+  const p = pick(some, { machines });
+  assert.deepEqual(p.candidates, ['agent'], 'igloo has fewer copies, but nothing could be playtested there');
+  assert.deepEqual(p.skipped.map((s) => [s.machine, s.decision.rule]), [['igloo', 'tools.disabled']]);
+  // Named, or the only one: its setting, once.
+  const named = pick(some, { machines, asked: 'igloo' });
+  assert.equal(named.refusal.rule, 'tools.disabled');
+  assert.match(said(some, named.refusal), /^Agents may not press Play on 'igloo' \(setting: the tool start_stop_play, turned off for machine 'igloo'\), so no test copy was opened.*do not wait or retry/);
+  const both = rules({ machines: { igloo: off, mac2: off } });
+  assert.match(said(both, pick(both, { machines }).refusal), /^Agents may not press Play on 'igloo', 'mac2' \(setting: the tool start_stop_play, turned off for machine 'igloo'; the tool start_stop_play, turned off for machine 'mac2'\)/);
+  const everywhere = rules({ global: { 'tools.disabled': ['start_stop_play'] }, machines: allow('agent', 'igloo') });
+  assert.match(said(everywhere, pick(everywhere, { machines }).refusal), /\(setting: the tool start_stop_play, turned off for every machine\)/);
+  // One of them only down: waiting may help, and the setting is still named.
+  const mixed = pick(some, { machines: [up('win'), up('agent', { state: 'down' }), up('igloo')] });
+  assert.match(said(some, mixed.refusal), /'agent' is not connected; agents may not press Play on 'igloo' \(the tool start_stop_play, turned off for machine 'igloo'\)/);
+});
+
 test('playtests.order (Alex 2026-12-07): the first machine in the order comes first however many copies it has; a full one drops out, so the next takes the copy; unlisted machines come last', () => {
   const machines = [up('win'), up('agent', { copies: 0 }), up('home', { copies: 2 }), up('edu', { copies: 0 })];
   const allowed = { ...allow('agent', 'edu'), home: { 'machines.mode': 'both', 'testCopies.maxPerMachine': 3 } };

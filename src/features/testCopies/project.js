@@ -27,25 +27,30 @@ export function parseProjectJson(text) {
   return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
 }
 
-/** The project's one servePlaceIds entry, or null. @param {{projectPath?: string}} project @returns {number|null} */
+/**
+ * A project as the Rojo feature gives it. host: the machine its files are on, null for the hub. projectPath is a path on
+ * that machine: the hub reads it only when host is null (another file, or none, may be at the same path here).
+ * @typedef {{projectPath?: string, host?: string|null, placeIds?: number[]|null}} ProjectFiles
+ */
+
+/** The project's one servePlaceIds entry, or null. @param {ProjectFiles} project @returns {number|null} */
 export function projectPlaceId(project) {
-  if (!TEST_COPIES_PLACE_ID_FROM_PROJECT || !project.projectPath) return null;
-  try {
-    const ids = parseProjectJson(fs.readFileSync(project.projectPath, 'utf8')).servePlaceIds;
-    return Array.isArray(ids) && ids.length === 1 && Number.isSafeInteger(Number(ids[0])) && Number(ids[0]) > 0 ? Number(ids[0]) : null;
-  } catch {
-    return null;
-  }
+  if (!TEST_COPIES_PLACE_ID_FROM_PROJECT) return null;
+  const ids = servedPlaceIds(project);
+  return ids.length === 1 ? ids[0] : null;
 }
+
+/** The folder of the project's files on the hub's disk, or null when they are on another machine. @param {ProjectFiles} project @returns {string|null} */
+export const hubFolder = (project) => (project.projectPath && !project.host ? path.dirname(project.projectPath) : null);
 
 /**
  * Every place the project serves (servePlaceIds): the Rojo feature's list when it gave one, else its project file's.
- * Empty when it names none or can't be read. @param {{projectPath?: string, placeIds?: number[]|null}} project @returns {number[]}
+ * Empty when it names none or can't be read. @param {ProjectFiles} project @returns {number[]}
  */
 export function servedPlaceIds(project) {
   const valid = (/** @type {*[]} */ ids) => ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0);
   if (Array.isArray(project.placeIds)) return valid(project.placeIds);
-  if (!project.projectPath) return [];
+  if (!project.projectPath || project.host) return [];
   try {
     const ids = parseProjectJson(fs.readFileSync(project.projectPath, 'utf8')).servePlaceIds;
     return Array.isArray(ids) ? valid(ids) : [];
@@ -95,11 +100,12 @@ export const placeFileName = (file) => String(file).split(/[\\/]/).pop()?.replac
  * project's folder, when its name says the project (or a word of it: "Hollow.rbxl" for Hollow Game) or a place it serves,
  * and when its name says nothing (only TEST_COPIES_REFERENCE_PLAIN_WORDS and numbers: "Saved 20261205.rbxl", the
  * place an agent saved when a download failed). A name that says something else ("Pt 2 Build the Pyramid") is a reference place.
- * @param {{name: string, projectPath?: string}} project @param {string} file @param {number[]} served
+ * @param {{name: string, projectPath?: string, host?: string|null}} project @param {string} file (on the hub) @param {number[]} served
  */
 export function isOwnPlaceFile(project, file, served) {
-  if (project.projectPath) {
-    const rel = path.relative(path.dirname(project.projectPath), file);
+  const folder = hubFolder(project);
+  if (folder) {
+    const rel = path.relative(folder, file);
     if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return true;
   }
   const base = placeFileName(file);

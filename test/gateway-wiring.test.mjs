@@ -84,7 +84,7 @@ test('the Rojo tools are listed and the projects come from the Rojo feature (ope
   assert.equal(listed.rojo, 'rojo-fake', 'tests never start a real Rojo');
   assert.equal(g.gw.features.rojo.manager, null, 'no plugin API in tests: nothing binds ROJO_MANAGER_PORT');
   assert.deepEqual(g.gw.features.rojo.projects.find('Game').project.id, projectId);
-  assert.deepEqual(g.gw.features.rojo.projects.list(), [{ id: projectId, name: 'Game' }]);
+  assert.deepEqual(g.gw.features.rojo.projects.list(), [{ id: projectId, name: 'Game', host: null, placeIds: [555] }]);
 });
 
 test('rojo_connect: one window at a time; a second window is refused naming the holder, and agents never take over from Alex\'s own Studio', async (t) => {

@@ -60,7 +60,7 @@ test('projects are found by id, name, folder/name label, path or file stem, and 
   assert.equal(find(one).project.projectPath, one);
   assert.match(find('hollow-copy/default').project.projectPath, /hollow-copy/);
   const id = find('hollow/Hollow Game').project.id;
-  assert.deepEqual(Object.keys(find(id).project), ['id', 'name', 'projectPath']);
+  assert.deepEqual(Object.keys(find(id).project), ['id', 'name', 'projectPath', 'host', 'placeIds']);
   assert.match(find('').error, /Name the project/);
   assert.match(find('nothing').error, /No Rojo project matches 'nothing'\. Projects: hollow\/Hollow Game, hollow-copy\/Hollow Game/);
   // Looser spellings (case, spaces, hyphens ignored), then the folder alone; ambiguity still named.
@@ -312,4 +312,23 @@ test('a server that cannot be launched says so', async () => {
   const p = w.feature.api.list()[0];
   assert.equal(p.state, 'error');
   assert.equal(p.detail, 'Could not launch Rojo (rojo-fake): spawn rojo-fake ENOENT');
+});
+
+test("projects.find and list say which machine a project's files are on and the places it serves (test copies and run_playtest read no other machine's path on the hub)", async () => {
+  const dataDir = (await createRojoWorld()).dataDir;
+  const here = path.join(dataDir, 'repos', 'game', 'default.project.json');
+  fs.mkdirSync(path.dirname(here), { recursive: true });
+  fs.writeFileSync(here, JSON.stringify({ name: 'Hollow Game', servePlaceIds: [555], tree: {} }));
+  fs.writeFileSync(path.join(dataDir, 'rojo-projects.json'), JSON.stringify({ projects: [
+    { id: 'here', name: 'Hollow Game', projectPath: here, port: ROJO_PORTS_FIRST },
+    // The same path as a file on the hub: its places still come from its own machine.
+    { id: 'there', name: 'Jungle Base', projectPath: here, port: ROJO_PORTS_FIRST + 1, host: 'agent', placeIds: [777] },
+    { id: 'unknown', name: 'Sim', projectPath: '/Users/tester/sim/default.project.json', port: ROJO_PORTS_FIRST + 2, host: 'agent' },
+  ] }));
+  const w = await createRojoWorld({ machines: [{ id: 'win' }, { id: 'agent', remote: true }], dataDir });
+  await w.feature.start?.();
+  try {
+    assert.deepEqual(w.feature.projects.list().map((p) => [p.id, p.host, p.placeIds]).sort(), [['here', null, [555]], ['there', 'agent', [777]], ['unknown', 'agent', null]]);
+    assert.deepEqual(w.feature.projects.find('there').project, { id: 'there', name: 'Jungle Base', projectPath: here, host: 'agent', placeIds: [777] });
+  } finally { await w.feature.stop?.(); }
 });

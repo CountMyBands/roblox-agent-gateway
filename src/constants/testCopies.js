@@ -738,7 +738,8 @@ export const TEST_COPIES_ROOM_WAIT_MS = 60_000;
  * An open_test_copy still waiting for room after TEST_COPIES_ROOM_WAIT_MS answers a ticket ({ok: true, status: 'queued',
  * ticket, position}) instead of a refusal, and keeps its place in line: the copy is made when room frees. open_test_copy
  * { ticket } waits up to wait_seconds (default TEST_COPIES_ROOM_WAIT_MS) and answers the copy, or the ticket's progress;
- * { ticket, release: true } leaves the line. Tickets live in memory (a restart ends them). false: the old refusal.
+ * { ticket, release: true } leaves the line. Tickets outlive a gateway restart (test-copy-tickets.json in the data folder):
+ * the next gateway puts them back in line in the same order. false: the old refusal.
  *
  * Why: 37 of 41 recent open_test_copy errors were this wait running out; calling again put the agent at the back of the line.
  * Learned from: Gateway 10x plan C3 (2026-12-12)
@@ -750,7 +751,19 @@ export const TEST_COPIES_TICKET_AFTER_ROOM_WAIT = true;
 /**
  * What a ticket's answer tells the agent to do next (TEST_COPIES_TICKET_AFTER_ROOM_WAIT); {ticket}.
  */
-export const TEST_COPIES_TICKET_NEXT_TEXT = 'Every playtest machine is full, so your copy waits its turn and keeps its place in line. Call open_test_copy { ticket: "{ticket}" } to wait for it (it answers the copy once it opens); { ticket, release: true } gives up the place.';
+export const TEST_COPIES_TICKET_NEXT_TEXT = 'Your copy waits its turn for a playtest machine and keeps its place in line, also through a gateway restart. Call open_test_copy { ticket: "{ticket}" } to wait for it (it answers the copy once it opens); { ticket, release: true } gives up the place.';
+
+/**
+ * What a ticket's answer adds when the gateway restarted while its copy was opening: the steps after the launch (the
+ * project's sync, the harness) may not have run; {target}, {harness} (TEST_COPIES_TICKET_RESTARTED_HARNESS_TEXT or nothing).
+ *
+ * Why: the copy is open and good to use, but its code may be only what the place had when it was last saved.
+ * Applies to: open_test_copy
+ */
+export const TEST_COPIES_TICKET_RESTARTED_TEXT = "The gateway restarted while this copy was opening, so the project's files may not be in it yet. Run sync_test_copy { target_studio_id: '{target}' } before you playtest in it.{harness}";
+
+/** Fills {harness} in TEST_COPIES_TICKET_RESTARTED_TEXT when the copy was asked for with harness: true. */
+export const TEST_COPIES_TICKET_RESTARTED_HARNESS_TEXT = ' The PlayTest harness may be missing too: if you need it, close this copy and open a new one with harness: true.';
 
 /**
  * How many uncollected tickets are kept (TEST_COPIES_TICKET_AFTER_ROOM_WAIT): past it, the oldest whose copy is made

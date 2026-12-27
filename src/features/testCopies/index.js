@@ -98,6 +98,8 @@ export function createFeature(ctx) {
       stopping = false;
       // GATEWAY_MODE: no sweep timers while the gateway only watches (each sweep would refuse anyway).
       if (guard.blocked('sweep', { summary: 'Did not start the test-copy sweeps (idle, unresponsive or stray Studios are left open and their files kept): observe mode' })) return;
+      // Before the server listens: a ticket from before the restart is known when its agent asks, and keeps its place.
+      copies.carryOnTickets();
       timer = setInterval(() => { void sweep(); }, TEST_COPIES_SWEEP_MS);
       timer.unref?.();
       first = setTimeout(() => { void sweep(); }, TEST_COPIES_FIRST_SWEEP_MS);
@@ -105,6 +107,7 @@ export function createFeature(ctx) {
     },
     stop() {
       stopping = true;
+      copies.stopTickets();
       if (timer) clearInterval(timer);
       if (first) clearTimeout(first);
       timer = null;
