@@ -538,7 +538,7 @@ test("a run_playtest copy carries its run's id (Room.run) while being made and o
 });
 
 test("a multi-client test's server and clients take room as copies (TEST_COPIES_COUNT_PLAY_PROCESSES); its copy finds and ends them, and closing the copy ends them first (STUDIO_CLOSE_ENDS_PLAY_CHILDREN)", async () => {
-  const s = await setup(CAP(4));
+  const s = await setup(CAP(3));
   const host = s.hosts.get('agent');
   const a = await s.open({ project: 'harbor', purpose: 'duel' });
   assert.equal(a.ok, true, JSON.stringify(a));
@@ -546,10 +546,10 @@ test("a multi-client test's server and clients take room as copies (TEST_COPIES_
   const copyPid = [...host.processes.values()].find((p) => p.file === a.file).pid;
   const [server, ...players] = host.addPlayTest(copyPid, 2);
   assert.deepEqual(await s.tc.copies.playChildren(id), { ok: true, pids: [...players, server] });
-  // The copy, its server and two clients: four of four.
+  // A server and two clients: three of three (Alex 2026-12-26); the copy's idle Edit window is not one more.
   const b = await s.open({ project: 'harbor', purpose: 'next' });
-  assert.equal(b.status, 'queued', 'four of four: it waits its turn');
-  assert.equal(b.waiting_for, "'agent': 4 of 4 in use (1 open, 3 for a multiplayer test's server and players)");
+  assert.equal(b.status, 'queued', 'three of three: it waits its turn');
+  assert.equal(b.waiting_for, "'agent': 3 of 3 in use (1 open, 2 more for a multiplayer test's server and players)");
   assert.equal((await s.open({ project: 'harbor', ticket: b.ticket, release: true })).status, 'released');
   // Ended on their own, the copy stays open.
   assert.deepEqual(await s.tc.copies.stopPlayChildren(id), { ok: true, stopped: [...players, server] });
@@ -1134,7 +1134,7 @@ test("one cap for every copy (Test copies at once, Alex 2026-12-07): a 2-player 
   assert.equal(s.tc.copies.openCount('agent', { others: true }), 0, "run_playtest's own copy is counted in its slots, not here");
   const late = await s.tc.copies.open({ project: 'harbor', purpose: 'agent copy 2' });
   assert.equal(late.ok, false);
-  assert.match(late.error, /'agent': 3 of 3 in use \(1 open, 2 for a multiplayer test's server and players\)/);
+  assert.match(late.error, /'agent': 3 of 3 in use \(1 open, 2 more for a multiplayer test's server and players\)/);
   // The test is done: the copy goes on with one Studio, and an agent's copy fits.
   s.tc.copies.reserve(target, 0);
   const fits = await s.open({ project: 'harbor', purpose: 'agent copy 3' });

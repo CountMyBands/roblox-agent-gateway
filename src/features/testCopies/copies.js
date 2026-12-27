@@ -23,7 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileOffThread } from '../../core/offThreadExec.js';
 import { pickedText } from '../../core/playtestPick.js';
-import { inUseText, purposeFrom } from '../../core/testCopy.js';
+import { inUseText, purposeFrom, testExtraSlots } from '../../core/testCopy.js';
 import { fill, errorText } from '../../core/text.js';
 import { baseName, isPlaceFile, isTestCopyFile, processesShown, sameFile, withLogPlaces } from '../../machines/placeHost.js';
 import { isOwnPlaceFile, placeFileMismatch, placeFileName, projectPlaceId, servedPlaceIds } from './project.js';
@@ -45,7 +45,7 @@ import {
   TEST_COPIES_TOOLS_LISTED_POLL_MS, TEST_COPIES_TOOLS_LISTED_WAIT_MS,
 } from '../../constants/testCopies.js';
 import { noPipelineLog } from '../../core/pipelineLog.js';
-import { launchedProcess, parseProcessRole } from '../launch/processMatch.js';
+import { isPlayProcess, launchedProcess, parseProcessRole, playTestsOf } from '../launch/processMatch.js';
 import { STUDIO_LAUNCH_WAIT_MS } from '../../constants/launches.js';
 import { realSleep } from '../launch/launcher.js';
 import { ACCOUNTS_COOKIE_USER_AGENT } from '../../constants/accounts.js';
@@ -80,6 +80,8 @@ import { ROJO_SYNC_TEST_COPIES_ONLY_TEXT } from '../../constants/rojo.js';
  * @property {typeof fetch} [fetch]                       Roblox downloads go through this (tests: a fake Roblox)
  * @property {(folder: string) => Promise<{commit: string, branch: string, uncommittedFiles: number}|null>} [gitState]
  * @property {(machine: string) => number} [queueLength] agents waiting in the machine's playtest queues (playtests feature)
+ * @property {() => import('../../core/testCopy.js').PlaySession[]} [playSessions]  the server and client windows of multi-client tests running now
+ *   (the studios feature's list), whoever started them: openCount counts them between picks, which list the processes themselves
  * @property {(targetStudioId: string) => boolean} [isActive]  a playtest is held or a call is running there (playtests + router)
  * @property {() => {targetStudioId: string, since: string, quarantined: boolean}[]} [unresponsive]  the health feature's quarantined Studios
  * @property {(targetStudioId: string) => string} [studioStatus]  the studios feature's status ('idle', 'busy', 'unresponsive', 'quarantined', 'gone'); only idle or busy hub Studios are saved (TEST_COPIES_SAVE_ONLY_STATUSES)
@@ -586,12 +588,28 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     if (extra > 0) reserved.set(target, { machine: target.slice(0, Math.max(0, target.indexOf(':'))), extra });
     else if (reserved.delete(target)) wake();
   };
-  /** Room held on a machine for multi-client tests' Studios not counted yet: open copies' (reserve) and those being made. @param {string} machine */
-  const heldFor = (machine) => {
+  /**
+   * Slots multi-client tests take on a machine beside their copies' own (testExtraSlots): room held for tests that have
+   * not started, in open copies (reserve) and those being made, and the tests running in this process list, each once.
+   * TEST_COPIES_COUNT_PLAY_PROCESSES. @param {string} machine @param {import('../../machines/placeHost.js').PlaceProcess[]} procs
+   */
+  const testSlots = (machine, procs) => {
+    const open = list().filter((c) => c.machine === machine);
     const live = new Set(list().map((c) => c.target));
-    let n = 0;
-    for (const [target, r] of reserved) { if (!live.has(target)) reserved.delete(target); else if (r.machine === machine) n += r.extra; }
-    return n + startingOn(machine).reduce((a, x) => a + (x.extra ?? 0), 0);
+    /** @type {Map<string, number>} */
+    const held = new Map();
+    for (const [target, r] of reserved) { if (!live.has(target)) reserved.delete(target); else if (r.machine === machine) held.set(target, r.extra); }
+    let n = startingOn(machine).reduce((a, x) => a + (x.extra ?? 0), 0);
+    for (const t of playTestsOf(procs)) {
+      const edit = procs.find((p) => p.pid === t.editPid);
+      const copy = open.find((c) => (c.pid && c.pid === t.editPid) || sameFile(c.file, edit?.file ?? t.file));
+      // Started from a Studio that takes no slot here (no test copy, or a copy gone from under it): one for every Studio.
+      if (!copy && !(edit && isTestCopyFile(edit.file))) { n += t.studios; continue; }
+      n += testExtraSlots(t.studios, held.get(copy?.target ?? ''));
+      held.delete(copy?.target ?? '');
+    }
+    for (const extra of held.values()) n += extra;
+    return n;
   };
   /** @type {Promise<unknown>} */
   let pickChain = Promise.resolve();
@@ -710,11 +728,12 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       try {
         const procs = await reach.host.listStudioProcesses();
         if (TEST_COPIES_COUNT_UNTRACKED_PROCESSES) noteUntracked(machine, procs);
-        const running = procs.filter((p) => isTestCopyFile(p.file) && !mine.some((s) => s.file && sameFile(s.file, /** @type {string} */ (p.file)))).length;
+        // A test's server and clients name the copy's file too: they are counted as its test (testSlots), never as copies.
+        const running = procs.filter((p) => isTestCopyFile(p.file) && !isPlayProcess(p) && !mine.some((s) => s.file && sameFile(s.file, /** @type {string} */ (p.file)))).length;
         const other = Math.min(running, untracked.get(machine) ?? 0);
         // TEST_COPIES_COUNT_PLAY_PROCESSES: a multi-client test's server and clients take room as copies do, from the
         // moment its copy is picked (held room), not only once they run.
-        const players = TEST_COPIES_COUNT_PLAY_PROCESSES ? Math.max(heldFor(machine), procs.filter((p) => { const { role } = parseProcessRole(p); return role === 'server' || role === 'client'; }).length) : 0;
+        const players = TEST_COPIES_COUNT_PLAY_PROCESSES ? testSlots(machine, procs) : 0;
         held = { open: running - other, starting: mine.length, players, other };
         open = running + mine.length + players;
       } catch (e) {
@@ -722,7 +741,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         reasons.push(`could not check the Studios open on '${machine}'`);
         continue;
       }
-      if (open + weight <= limit) {
+      // A test of more Studios than the machine ever allows at once has it to itself: waiting would never end.
+      if (open + Math.min(weight, limit) <= limit) {
         // playtests.order: with an order set, each pick says where the machine stands in it and how much room it had.
         const order = /** @type {string[]} */ (rules.get('playtests.order') ?? []);
         if (record && order.length && !asked) activity.decide({ rule: 'playtests.order', action: 'other', machine, summary: pickedText(machine, order, limit - open, limit), detail: { machine, order, free: limit - open, limit } });
@@ -1637,14 +1657,20 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   /**
    * Copies open or being made on a machine, as testCopies.maxPerMachine counts them. With kind, only that kind: the
    * Devices card's "N of M" counts 'test' (TEST_COPIES_REFERENCE_COPIES); a copy still being made counts as a test copy.
-   * With others, only those run_playtest did not open (it counts its own in its slots), with their held room.
+   * With others, only those run_playtest did not open (it counts its own in its slots), with the slots their
+   * multi-client tests take: held, or by the server and client windows open now, a plain Studio's test included.
    * @param {string} machine @param {{kind?: 'test'|'reference', others?: boolean}} [o]
    */
   const openCount = (machine, { kind, others = false } = {}) => {
     if (others) {
       const theirs = list().filter((c) => c.machine === machine && c.state !== 'built' && !registry.get(keyOf(c.machine, c.file))?.scripted);
       // TEST_COPIES_COUNT_UNTRACKED_PROCESSES: copies that would not close take room as agents' copies do.
-      return theirs.length + theirs.reduce((a, c) => a + (reserved.get(c.target)?.extra ?? 0), 0) + startingOn(machine).filter((x) => !x.file && !x.scripted).reduce((a, x) => a + 1 + (x.extra ?? 0), 0) + (untracked.get(machine) ?? 0);
+      const known = new Set(list().map((c) => c.target));
+      /** @type {Map<string, number>} */
+      const tests = new Map();
+      if (TEST_COPIES_COUNT_PLAY_PROCESSES) for (const s of deps.playSessions?.() ?? []) if (s.machine === machine && s.parent) tests.set(s.parent, (tests.get(s.parent) ?? 0) + 1);
+      const plain = [...tests].reduce((a, [parent, n]) => a + (known.has(parent) ? 0 : n), 0);
+      return plain + theirs.length + theirs.reduce((a, c) => a + testExtraSlots(tests.get(c.target) ?? 0, reserved.get(c.target)?.extra), 0) + startingOn(machine).filter((x) => !x.file && !x.scripted).reduce((a, x) => a + 1 + (x.extra ?? 0), 0) + (untracked.get(machine) ?? 0);
     }
     if (!kind) return openOn(machine);
     const listed = list().filter((c) => c.machine === machine && c.state !== 'built' && c.kind === kind).length;

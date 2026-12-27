@@ -19,7 +19,7 @@ import { formFactorOf, localFormFactorNow } from '../machines/formFactor.js';
 import { osOf } from '../machines/placeHost.js';
 import { mayHost } from './rojoAccess.js';
 import { trayStatus } from './tray.js';
-import { heldRows } from './testCopy.js';
+import { heldRows, playSessionsOf } from './testCopy.js';
 import { statusOf as rojoStatusOf } from '../features/rojo/manager.js';
 import { placeFromListedName, stripPlaceIdSuffix } from '../features/studios/identity.js';
 import { TOOLS_LEGACY_HIDDEN, TOOLS_MACHINE_ARGUMENT, TOOLS_PLAIN_NAMES, TOOLS_SHADOWED, GATEWAY_READ_ONLY_TOOLS } from '../constants/tools.js';
@@ -293,7 +293,8 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     }
     // run_playtest's copy shares (scripted holds): one still starting before the list has it, and the room a multi-client
     // copy keeps for its server and players, as rows: the "N of M" and its rows count what agents are told is in use.
-    const held = heldRows(features.scripted?.holds?.() ?? [], listedCopies);
+    // A test nobody holds room for (an agent started it in its copy, or the user in a Studio) is counted from its windows.
+    const held = heldRows(features.scripted?.holds?.() ?? [], listedCopies, playSessionsOf(listed));
     /** @type {Map<string, number>} */
     const heldByMachine = new Map();
     for (const c of held) heldByMachine.set(c.machine, (heldByMachine.get(c.machine) ?? 0) + (Number(c.slots) || 0));
@@ -496,7 +497,8 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
         placesAgentsCantOpen: rules.get('studio.launch.placesAgentsCantOpen', { machine: b.id }) ?? [],
         testCopiesMax: rules.get('testCopies.maxPerMachine', { machine: b.id }),
         // Test copies open or being made there (never a copy built with open: false, nor a reference copy).
-        // With run_playtest's shares still starting and the room its multi-client copies keep for their server and players.
+        // With run_playtest's shares still starting and the slots multi-client tests take for their server and clients,
+        // whoever started them.
         testCopiesOpen: testCopies.copies.openCount ? testCopies.copies.openCount(b.id, { kind: 'test' }) + heldOn(b.id) : null,
         // Reference copies open there: not in the "N of M" above, but they take room under testCopiesMax.
         referenceCopiesOpen: testCopies.copies.openCount?.(b.id, { kind: 'reference' }) ?? null,

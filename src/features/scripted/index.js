@@ -443,6 +443,7 @@ export function createFeature(ctx) {
    * @property {boolean} [claimed]  the test copies' room took it (Room.onClaimed); before that it waits there for room and
    *   is no Studio: Devices and the "full" texts count it apart (waiting), never as a copy starting
    * @property {number} weight    slots it holds there (a multi-client copy's server and players count: clients + 1)
+   * @property {number} clients   the clients its multi-client tests start; 0 for a solo copy, or once they are done
    */
   /** @type {Set<Hold>} every copy share holding slots now (busy counts the same slots, with warm copies') */
   const holdsNow = new Set();
@@ -592,7 +593,7 @@ export function createFeature(ctx) {
   }
   /**
    * Each machine's slots in use, for texts, out of its "Test copies at once" with what holds them:
-   * "<machine> N of M in use (N open, N starting, N for a multiplayer test's server and players), …".
+   * "<machine> N of M in use (N open, N starting, N more for a multiplayer test's server and players), …".
    */
   const slotsText = () => machinesNow().map((m) => {
     const of = m.cap ?? m.slots;
@@ -1570,7 +1571,7 @@ export function createFeature(ctx) {
     const slotAt = now();
     // What its slots are for, as Devices lists them and the "full" texts count them (holdsNow): starting until its copy opens.
     /** @type {Hold} */
-    const hold = { id: `hold${++holdCount}`, since: new Date(slotAt).toISOString(), machine: slot.machine, run: callCtx.runId ?? '', project: project.name, purpose: purposeFrom({ intent: callCtx.intent }) ?? label, target: null, weight: slot.weight };
+    const hold = { id: `hold${++holdCount}`, since: new Date(slotAt).toISOString(), machine: slot.machine, run: callCtx.runId ?? '', project: project.name, purpose: purposeFrom({ intent: callCtx.intent }) ?? label, target: null, weight: slot.weight, clients: clients > 1 ? clients : 0 };
     holdsNow.add(hold);
     /** @type {string|null} */
     let target = null;
@@ -1841,6 +1842,7 @@ export function createFeature(ctx) {
       // the room it held for them under its machine's test copies.
       if (weight > 1 && target) need('testCopies').copies.reserve?.(target, 0);
       hold.weight = Math.min(1, slot.weight);
+      hold.clients = 0;
       if (slot.weight > 1) giveSlot(slot.machine, slot.weight - 1);
       group.phase = 'done';
       // The answer goes now; Play stops, the network settings come back and the copy closes after, its slot freed once

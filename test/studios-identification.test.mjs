@@ -2,7 +2,7 @@
 //   - process command-line parsing (StartServer, StartClient, StudioPlayer_N, -editpid, Start Page)
 //   - multi-pass resolution tying every Studio to its PID, owner and parent test copy
 //   - list_roblox_studios, gateway_status and /api/devices-map
-//   - Devices model: play-session folding, "+2 players" note, every window Idle whoever opened it
+//   - Devices model: play-session folding, the server-and-clients tree, every window Idle whoever opened it
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -15,6 +15,7 @@ import { createFeature as createStudios } from '../src/features/studios/index.js
 import { createFeature as createStatus } from '../src/features/status/index.js';
 import { claimsProcess, cleanPlaceName, isGenericPlaceName, parseProcessRole, playSessionLabel, resolveStudios } from '../src/features/studios/identity.js';
 import { parseMacProcesses } from '../src/machines/hosts/mac.js';
+import { playTestsOf } from '../src/features/launch/processMatch.js';
 import { parseWindowsProcesses } from '../src/machines/hosts/windows.js';
 import { MOCK, appMachine, startGateway, tmpDir } from './helpers.mjs';
 
@@ -35,6 +36,16 @@ const MAC_PS = [
   `35201       01:27 /Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio -numTestServerPlayersUponStartup 2 -editpid 34875 -task StartClient -port 62264 -placeId 0 -universeId 0 -studiotestservicemode -localProjectFile ${COPY2} -userid 10000000001 -parentPid 35153 -instanceId StudioPlayer_0 -playTestSessionGuid 0c7515c5-f00e-4130-83af-231cc6f00e79`,
   `35208       01:26 /Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio -numTestServerPlayersUponStartup 2 -editpid 34875 -task StartClient -port 62264 -placeId 0 -universeId 0 -studiotestservicemode -localProjectFile ${COPY2} -userid 10000000001 -parentPid 35153 -instanceId StudioPlayer_1 -playTestSessionGuid 0c7515c5-f00e-4130-83af-231cc6f00e79`,
 ].join('\n');
+
+test("playTestsOf groups a test's server and clients under the Edit Studio that started it, as ps lists them", () => {
+  assert.deepEqual(playTestsOf(parseMacProcesses(MAC_PS)).map((t) => [t.editPid, t.studios]), [[34875, 3]]);
+  const line = (pid, commandLine) => ({ pid, commandLine });
+  assert.deepEqual(playTestsOf([
+    line(1, 'x -task StartServer -editpid 10'), line(2, 'x -task StartServer -editpid 20'),
+    line(3, 'x -task StartClient -parentPid 1'), line(4, 'x -task StartClient -editpid 20'), line(5, 'x -task StartClient -editpid 20'),
+    line(6, 'x -task StartClient -playTestSessionGuid abc-1'), line(7, 'x -task EditFile'),
+  ]).map((t) => [t.editPid, t.studios]), [[10, 2], [20, 3], [null, 1]], 'two tests at once, and a client whose server is gone');
+});
 
 test('parseProcessRole reads StartServer, StartClient (StudioPlayer_N), EditFile, EditPlace and Start Page on Mac and Windows', () => {
   const procs = parseMacProcesses(MAC_PS);
@@ -284,16 +295,16 @@ test('end-to-end: list_roblox_studios, gateway_status and /api/devices-map ident
     ["mainaccount's Place", 'Idle'],
     ['Studio Start Page', 'Idle'],
   ], 'Server, Player 1 and Player 2 never appear under Studio windows; no window says who opened it');
-  assert.equal(copyRows.length, 2);
+  assert.equal(copyRows.filter((r) => !r.branch).length, 2);
   const carPack = copyRows.find((r) => r.id === 'agent:copy2');
   assert.equal(carPack.name, 'CarPackOnline 2-client feel');
-  assert.equal(carPack.sessionNote.text, '+2 players');
-  assert.equal(carPack.sessionNote.summary, 'Server, Player 1, Player 2');
+  assert.deepEqual(copyRows.filter((r) => r.opens === 'agent:copy2').map((r) => [r.name, r.status.word]), [['Client 1', 'In Play'], ['Client 2', 'In Play']]);
+  assert.equal(map.machines.find((m) => m.id === 'agent').testCopiesOpen, 4, 'the other copy, and 3 for the server and 2 clients');
 
   const copyFacts = D.studioFacts(map, 'agent:copy2', { now: Date.now(), from: carPack.fromWhere });
   const kv = Object.fromEntries(copyFacts.facts.map((f) => [f.k, f.v]));
   assert.equal(kv.PID, '34875');
-  assert.equal(kv.Playtest, 'Server, Player 1, Player 2');
+  assert.equal(kv.Playtest, 'Server, Client 1, Client 2');
   assert.equal(kv.Place, 'Jungle Base');
 
   const startFacts = D.studioFacts(map, 'agent:start1', { now: Date.now() });

@@ -24,6 +24,22 @@ import { TEST_COPIES_PURPOSE_MAX_CHARS } from '../constants/testCopies.js';
  */
 
 /**
+ * @typedef {object} PlaySession  one window of a multi-client test running now, its server or a client
+ * @property {string} machine
+ * @property {string} role          'server', 'client' or 'unknown'
+ * @property {string|null} parent   the window the test was started from: a test copy, or any other Studio
+ * @property {string|null} [parentName]
+ */
+
+/**
+ * The server and client windows among the studios feature's rows (snapshot()), as heldRows and the test copies count them.
+ * @param {{machine: string, playSession?: *}[]} rows @returns {PlaySession[]}
+ */
+export const playSessionsOf = (rows) => rows.filter((s) => s.playSession).map((s) => ({
+  machine: s.machine, role: s.playSession.role, parent: s.playSession.parentTestCopy || s.playSession.parentStudioId || null, parentName: s.playSession.parentName ?? null,
+}));
+
+/**
  * A copy's purpose: an explicit `purpose` (or run_playtest's `label`)
  * argument, else the call's `intent`, on one line and cut to
  * TEST_COPIES_PURPOSE_MAX_CHARS. Null when the call gave none of them.
@@ -43,7 +59,15 @@ export function purposeFrom(args, max = TEST_COPIES_PURPOSE_MAX_CHARS) {
 }
 
 /**
- * What holds a machine's test-copy room, in words for agents and the activity list: "N open, N starting, N for a
+ * The slots a multiplayer test takes beside its copy's own (TEST_COPIES_COUNT_PLAY_PROCESSES): a test takes one per Studio
+ * that plays, its server and each client, and its copy's Edit window, idle meanwhile, is not one more. So with the copy's
+ * own slot a server and two clients are three. held: room kept for Studios that have not started yet (Room.weight less one).
+ * @param {number} studios its server and clients running now @param {number} [held]
+ */
+export const testExtraSlots = (studios, held = 0) => Math.max(0, held, studios - 1);
+
+/**
+ * What holds a machine's test-copy room, in words for agents and the activity list: "N open, N starting, N more for a
  * multiplayer test's server and players". Copies still starting and a multi-client test's server and players take room
  * under testCopies.maxPerMachine as open copies do, so a "full" answer names them (the user saw Devices count fewer than
  * agents were told were in use).
@@ -55,7 +79,8 @@ export function inUseText({ open, starting, players, other = 0, waiting = 0 }) {
     open > 0 && `${open} open`,
     starting > 0 && `${starting} starting`,
     waiting > 0 && `${waiting} waiting for room`,
-    players > 0 && `${players} for a multiplayer test's server and players`,
+    // "more": the copy the test runs in is counted under open or starting already.
+    players > 0 && `${players}${open + starting > 0 ? ' more' : ''} for a multiplayer test's server and players`,
     other > 0 && `${other} left open with no copy of the gateway's`,
   ].filter(Boolean).join(', ');
 }
@@ -66,11 +91,19 @@ export function inUseText({ open, starting, players, other = 0, waiting = 0 }) {
  * slots), so a machine's "N of M" and its rows count what agents are told is in use. A share's copy already listed
  * (being made or open, with the share's run on its machine) is not listed again. A share still waiting for the test copies'
  * room (not claimed) holds no Studio and no room there yet: it is in the queue, never a row or in the count.
- * @param {{id: string, machine: string|null, run: string, project: string, purpose: string, target: string|null, weight: number, since: string, claimed?: boolean}[]} holds
- * @param {{target?: string, machine: string, run?: string, kind?: string}[]} copies the test copies listed now (open and being made)
- * @returns {Record<string, *>[]} rows shaped as test copies, each with slots: the room it takes
+ * A test running now that no share holds room for (an agent started it in its copy, or a Studio that is no test copy did)
+ * has its "players" row too, from its windows (sessions).
+ * @param {{id: string, machine: string|null, run: string, project: string, purpose: string, target: string|null, weight: number, clients?: number, since: string, claimed?: boolean}[]} holds
+ * @param {{target?: string, machine: string, run?: string, kind?: string, project?: string, purpose?: string|null, openedAt?: string, lastUsedAt?: string}[]} copies the test copies listed now (open and being made)
+ * @param {PlaySession[]} [sessions] the server and client windows of tests running now
+ * @returns {Record<string, *>[]} rows shaped as test copies, each with slots: the room it takes; a "players" row's players:
+ *   the test's clients; copyOf: the window it runs from (ofRun: its run, while its copy has no window yet)
  */
-export function heldRows(holds, copies) {
+export function heldRows(holds, copies, sessions = []) {
+  /** @type {Map<string, PlaySession[]>} the window a test was started from -> its server and clients */
+  const tests = new Map();
+  for (const s of sessions) if (s.parent) tests.set(s.parent, [...(tests.get(s.parent) ?? []), s]);
+  const clientsOf = (/** @type {PlaySession[]} */ list) => list.filter((s) => s.role !== 'server').length;
   const targets = new Set(holds.map((h) => h.target).filter(Boolean));
   /** @type {Map<string, number>} machine|run -> that run's copies listed there with no share of theirs told yet */
   const spare = new Map();
@@ -90,7 +123,20 @@ export function heldRows(holds, copies) {
       if (n > 0) spare.set(key, n - 1);
       else out.push({ ...base, heldId: `${h.id}:copy`, state: 'starting', slots: 1, ...(h.run ? { run: h.run } : {}) });
     }
-    if (h.weight > 1) out.push({ ...base, heldId: `${h.id}:players`, state: 'players', players: h.weight - 1, slots: h.weight - 1, ...(h.target ? { copyOf: h.target } : {}) });
+    const running = (h.target && tests.get(h.target)) || [];
+    if (h.target) tests.delete(h.target);
+    const slots = testExtraSlots(running.length, h.weight - 1);
+    if (slots > 0) out.push({ ...base, heldId: `${h.id}:players`, state: 'players', players: Math.max(clientsOf(running), h.clients ?? h.weight - 1), slots, ...(h.target ? { copyOf: h.target } : { ofRun: h.run }) });
+  }
+  for (const [parent, running] of tests) {
+    const copy = copies.find((c) => c.target === parent);
+    // A Studio that is no test copy has no slot of its own: its test takes one for every Studio.
+    const slots = copy ? testExtraSlots(running.length) : running.length;
+    if (slots < 1) continue;
+    out.push({
+      target: '', machine: running[0].machine, file: '', project: copy?.project, purpose: copy ? copy.purpose ?? null : running[0].parentName ?? null, kind: 'test',
+      openedAt: copy?.openedAt ?? '', lastUsedAt: copy?.lastUsedAt ?? '', heldId: `${parent}:players`, state: 'players', players: clientsOf(running), slots, copyOf: parent,
+    });
   }
   return out;
 }

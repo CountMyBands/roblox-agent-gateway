@@ -68,15 +68,15 @@ export function minutesLeft(closesAt, now) {
 }
 
 /**
- * Quiet note for play-session windows folded into a test copy or Studio row
- * (e.g. "+2 players"), with their names and PIDs on hover.
- * @param {*[]|null|undefined} sessions @returns {null|{text: string, tip: string, summary: string}}
+ * A multiplayer test's windows in one line for the panel of the copy or Studio it runs from ("Server, Client 1,
+ * Client 2"), with their PIDs in the tip. The map draws them as rows (testTree).
+ * @param {*[]|null|undefined} sessions @returns {null|{tip: string, summary: string}}
  */
 export function playSessionNote(sessions) {
   if (!Array.isArray(sessions) || !sessions.length) return null;
   const clients = sessions.filter((s) => s.role === 'client');
   const servers = sessions.filter((s) => s.role === 'server');
-  const labelOf = (/** @type {*} */ s) => (s.role === 'server' ? 'Server' : s.role === 'client' ? (s.playerNumber ? `Player ${s.playerNumber}` : 'Client') : 'Playtest');
+  const labelOf = (/** @type {*} */ s) => (s.role === 'server' ? 'Server' : s.role === 'client' ? (s.playerNumber ? `Client ${s.playerNumber}` : 'Client') : 'Playtest');
   const ordered = [
     ...servers,
     ...[...clients].sort((a, b) => (a.playerNumber ?? 999) - (b.playerNumber ?? 999)),
@@ -84,9 +84,32 @@ export function playSessionNote(sessions) {
   ];
   const summary = ordered.map(labelOf).join(', ');
   const tip = `Playtest windows: ${ordered.map((s) => `${labelOf(s)}${s.pid ? ` (pid ${s.pid})` : ''}`).join(', ')}`;
-  if (clients.length > 0) return { text: `+${plural(clients.length, 'player')}`, tip, summary };
-  if (servers.length > 0) return { text: '+Server', tip, summary };
-  return { text: `+${plural(sessions.length, 'window')}`, tip, summary };
+  return { tip, summary };
+}
+
+/**
+ * A multiplayer test's rows: its clients, right under the row it runs from. The server has no row of its own (the user
+ * 2026-12-26: "remove the server", "just make it come under the test slot row"): the copy's row stands for it, so a copy
+ * and its rows are the slots the test takes. A client whose window is open shows the play mark; one the test still
+ * keeps a slot for is "Reserved". A click on any opens the panel of the copy or Studio the test runs from (opens):
+ * these windows close with their test.
+ * @param {{kind: string, id: string, reference?: boolean}} parent @param {*[]} sessions its playSessions @param {number} [clients] how many the test has, when more than are open
+ * @returns {*[]}
+ */
+export function testTree(parent, sessions, clients = 0) {
+  const open = sessions.filter((s) => s.role !== 'server');
+  const total = Math.max(open.length, clients);
+  // Each keeps its own number; one not known yet takes the first number free.
+  const live = new Set(open.map((s) => s.playerNumber).filter(Boolean));
+  for (let n = 1, left = open.length - live.size; left > 0; n++) if (!live.has(n)) { live.add(n); left -= 1; }
+  const numbers = new Set(live);
+  for (let n = 1; numbers.size < total; n++) numbers.add(n);
+  const row = (/** @type {number} */ n, /** @type {boolean} */ playing) => ({
+    kind: parent.kind, reference: Boolean(parent.reference), id: `${parent.id}/client${n}`, opens: parent.id, branch: true, name: `Client ${n}`, target: null, copy: null, from: null, syncDown: null,
+    status: playing ? { word: 'In Play', tip: 'Playing in this test', tone: 'idle' } : { word: 'Reserved', state: 'reserved', tip: 'This test keeps a slot for it', tone: 'idle' },
+    studio: playing ? { playMode: 'Play' } : null,
+  });
+  return [...numbers].sort((a, b) => a - b).map((n) => row(n, live.has(n)));
 }
 
 /**
@@ -394,6 +417,8 @@ export function buildModel(map, now = Date.now()) {
     let studioCount = 0;
     let copyCount = 0;
     let realCopies = 0;
+    /** @type {*[]} the slots multiplayer tests take (the API's "players" rows) */
+    const heldTests = [];
     /** @type {*[]} reference copies: Studio windows, not Test copies */
     const refRows = [];
     const allMapCopies = map.testCopies ?? [];
@@ -446,7 +471,6 @@ export function buildModel(map, now = Date.now()) {
       const studioRow = (/** @type {string} */ id) => {
         const s = studios.get(id);
         const holds = rojo.filter((r) => holderOf(r) === id).map((r) => r.project);
-        const sessionNote = playSessionNote(sessionsFor(id, null, s));
         const sd = syncDownByStudio.get(id) ?? null;
         const baseStatus = windowStatus(s, { now });
         // A dropped sync is quiet (grey Not syncing on an idle window); one a run needs is the project row's alone, not
@@ -454,7 +478,7 @@ export function buildModel(map, now = Date.now()) {
         const status = sd && baseStatus.tone === 'idle' && !syncDownLoud(sd) ? syncDownStatus(sd, sd.projectName) : baseStatus;
         placed.add(id);
         studioCount += 1;
-        return { kind: 'studio', id, name: readableStudioName(s, id), status, holds, syncDown: sd, sessionNote, studio: s ?? null, reference: s?.kind === 'reference' };
+        return { kind: 'studio', id, name: readableStudioName(s, id), status, holds, syncDown: sd, sessions: sessionsFor(id, null, s), studio: s ?? null, reference: s?.kind === 'reference' };
       };
       for (const r of hosted.filter((x) => rojoGroup.get(x) === g)) {
         const holder = holderOf(r);
@@ -495,15 +519,11 @@ export function buildModel(map, now = Date.now()) {
         const purpose = typeof c.purpose === 'string' && c.purpose.trim() ? c.purpose.trim() : null;
         // Judged on the copy's own record (a grouped entry's placeId can be null); no record: a test copy.
         const reference = typeof entry.kind === 'string' ? entry.kind === 'reference' : full ? isReferenceCopy(full, map) : false;
-        if (!reference) realCopies += 1;
+        if (!reference && c.state !== 'players') realCopies += 1;
         const copyName = reference ? referenceName(c, s) : purpose ?? (AGENT_COPY_NAME.exec(String(s?.name ?? ''))?.[2]?.trim() || 'Test copy');
-        // Room kept for a multiplayer test: "Server and 2 players", its copy's purpose below.
-        if (c.state === 'players') {
-          const n = Number(c.players) || 0;
-          return { kind: 'copy', id, target: null, copy: c, name: `Server and ${n} ${n === 1 ? 'player' : 'players'}`, game: null, players: purpose, status, syncDown: null, sessionNote: null, studio: null, reference: false };
-        }
-        return { kind: 'copy', id, target, copy: c, name: copyName, game, status, syncDown: sd, sessionNote: playSessionNote(sessions), studio: s ?? null, reference };
-      });
+        return { kind: 'copy', id, target, copy: c, name: copyName, game, status, syncDown: sd, sessions, studio: s ?? null, reference };
+      // A multiplayer test's slots: drawn as a tree under the row it runs from (testTree), once every row is in place.
+      }).filter((/** @type {*} */ r) => r.copy.state !== 'players' || !heldTests.push(r));
       for (const id of g.source.studios ?? []) if (!placed.has(id) && !folded.has(id) && !startingIds.has(id)) g.rows.push(studioRow(id));
       // Every test copy goes in the machine's one "Test copies" group (the user,
       // 2026-12-04), saying which place it was copied from and where that
@@ -522,7 +542,7 @@ export function buildModel(map, now = Date.now()) {
           const game = c.game ?? (/^\d+$/.test(String(g.key ?? '')) ? gameNameFrom(g.name) : null);
           // A run's part follows the game ("Hollow Game · Part 1 of 2").
           // A copy with no window yet says so in words: "Starting · Hollow Game" (it takes room in the count already).
-          const from = c.players ? `For: ${c.players}` : [c.copy?.state === 'starting' && !c.target ? 'Starting' : null, game, runPartText(c.copy)].filter(Boolean).join(' · ') || null;
+          const from = [c.copy?.state === 'starting' && !c.target ? 'Starting' : null, game, runPartText(c.copy)].filter(Boolean).join(' · ') || null;
           testCopies.rows.push({ ...c, nested: false, solo: false, from, fromWhere: game ? `${game}${where}` : null });
         }
         testCopies.active ||= copies.some((x) => x.status?.tone === 'use');
@@ -534,7 +554,7 @@ export function buildModel(map, now = Date.now()) {
     // A reference copy still starting has no window row yet: it shows under Studio windows from referenceCopies (295b834).
     for (const rc of map.referenceCopies ?? []) {
       if (rc?.machine !== m.id || (rc.target && studios.has(rc.target))) continue;
-      refRows.push({ kind: 'copy', id: refCopyId(rc), target: rc.target || null, copy: rc, name: referenceName(rc), game: null, status: windowStatus(undefined, { copy: rc, now }), syncDown: null, sessionNote: null, studio: null, reference: true, nested: false, solo: false, from: null, fromWhere: null });
+      refRows.push({ kind: 'copy', id: refCopyId(rc), target: rc.target || null, copy: rc, name: referenceName(rc), game: null, status: windowStatus(undefined, { copy: rc, now }), syncDown: null, studio: null, reference: true, nested: false, solo: false, from: null, fromWhere: null });
     }
     // The gateway's own counts when it sends them (testCopiesOpen leaves reference copies out; the limit counts both).
     const usedCopies = Number.isFinite(m.testCopiesOpen) ? m.testCopiesOpen : realCopies;
@@ -550,15 +570,6 @@ export function buildModel(map, now = Date.now()) {
       // 2026-12-07); a hub that sends none: how many are open, grey, never amber.
       Object.assign(testCopies, { count: `${usedCopies} open`, full: false, countTip: null });
     }
-    // Room kept for a multiplayer test's server and players sits right below its copy (open, or still starting).
-    for (const r of testCopies.rows.filter((x) => x.copy?.state === 'players')) {
-      const at = testCopies.rows.indexOf(r);
-      testCopies.rows.splice(at, 1);
-      const heldBy = String(r.copy.heldId ?? '').replace(/:players$/, ':copy');
-      const parent = testCopies.rows.findIndex((x) => (r.copy.copyOf && x.target === r.copy.copyOf) || (!r.copy.copyOf && x.copy?.heldId === heldBy));
-      testCopies.rows.splice(parent >= 0 ? parent + 1 : at, 0, r);
-    }
-    if (testCopies.rows.length) groups.push(testCopies); // always last, in one place
     // Every project running Rojo (serving now), syncing, or broken shows on the
     // map card (the user, 2026-12-05: "all games projects that are running Rojo
     // should show up in the devices menu"). Stopped ones are left off Devices altogether (the user 2026-12-15: "remove
@@ -579,6 +590,17 @@ export function buildModel(map, now = Date.now()) {
       if (place.at >= 0) windows[place.at] = { ...windows[place.at], ...row, id: windows[place.at].id, studio: windows[place.at].studio };
       else windows.push(row);
     }
+    // Each multiplayer test under the row it runs from: a copy (open, or still starting), else a Studio window.
+    for (const rows of [testCopies.rows, windows]) {
+      for (const parent of [...rows]) {
+        const at = heldTests.findIndex(({ copy: t }) => (t.copyOf ? (parent.target ?? parent.id) === t.copyOf
+          : !parent.target && (parent.copy?.heldId === String(t.heldId ?? '').replace(/:players$/, ':copy') || Boolean(t.ofRun && parent.copy?.run === t.ofRun))));
+        const [test] = at >= 0 ? heldTests.splice(at, 1) : [];
+        rows.splice(rows.indexOf(parent) + 1, 0, ...testTree(parent, parent.sessions ?? [], Number(test?.copy.players) || 0));
+      }
+    }
+    // Its row is not listed (yet): the test's own row in its place, so its clients never hang from another copy.
+    for (const test of heldTests) testCopies.rows.push(test, ...testTree(test, [], Number(test.copy.players) || 0));
     const lists = [
       { key: '__projects', name: 'Rojo projects', source: { studios: [], testCopies: [] }, rows: projects, active: projects.some((r) => r.holder) },
       { key: '__windows', name: 'Studio windows', source: { studios: [], testCopies: [] }, rows: windows, active: windows.some((r) => r.status?.tone === 'use') },
@@ -627,7 +649,7 @@ export function restartingRow(rs) {
   const status = rs.error
     ? { word: "Didn't reopen", key: 'didntReopen', tip: rs.error, tone: 'crit', flag: "Didn't reopen" }
     : { word: 'Restarting…', key: 'restarting', tip: 'Studio is opening this place again; the new window shows here when it connects', tone: 'idle' };
-  return { kind: 'studio', id: rs.id, name: rs.name || rs.id, status, holds: [], syncDown: null, sessionNote: null, studio: null, reference: false, restarting: true, restart: rs };
+  return { kind: 'studio', id: rs.id, name: rs.name || rs.id, status, holds: [], syncDown: null, studio: null, reference: false, restarting: true, restart: rs };
 }
 
 /**
@@ -1111,6 +1133,7 @@ function statusBadge(status) {
   const cls = `st ic${tone === 'crit' ? ' crit' : tone === 'warn' ? ' warn' : ''}`;
   return h('span', { class: cls, 'aria-label': w }, icon(ic, 'dv-stic'));
 }
+
 
 /** @param {*} ctx */
 export async function mount(ctx) {
@@ -1605,7 +1628,7 @@ export async function mount(ctx) {
             g.rows.map((r) => [
               r.kind, r.id, r.name, r.status?.word, r.status?.tone, r.status?.key, r.status?.state,
               r.holder, r.holds?.length ?? 0, Boolean(r.syncDown), Boolean(r.reference),
-              r.from, r.sessionNote?.text, r.studio?.playMode, r.studio?.heldBy?.state,
+              r.from, r.studio?.playMode, r.studio?.heldBy?.state,
             ]),
           ]),
         ]),
@@ -1720,26 +1743,26 @@ export async function mount(ctx) {
 
     const cls = level === 'needs' || level === 'critical' ? level : tone === 'use' ? 'use' : r.holds?.length && !r.syncDown ? 'sync' : tone === 'idle' ? 'idle' : '';
     const kindKey = r.kind === 'copy' ? 'copy' : 'studio';
-    const fromText = r.from ? (r.sessionNote?.text ? `${r.from} · ${r.sessionNote.text}` : r.from) : (r.sessionNote?.text ?? '');
+    const fromText = r.from ?? '';
     // In Play (the user 2026-12-07: "as a status symbol on the right"): a grey play mark in the status slot, in place of the
     // in-use or timer mark; a problem's icon stays beside it, rightmost.
     const rightIcon = rightMarks(r.studio, r.status);
     const rowTarget = r.kind === 'copy' ? r.target : r.id;
     const btn = h('button', {
       class: `dv-row ${cls}${r.kind === 'copy' && !r.reference ? ' copy' : ''}${fromText ? ' from' : ''}${isSel ? ' sel' : ''}`,
-      'data-row': rowTarget ? `studio:${rowTarget}` : `copy:${r.id}`,
+      'data-row': r.branch ? `test:${r.id}` : rowTarget ? `studio:${rowTarget}` : `copy:${r.id}`,
       'data-sel-kind': kindKey,
       'data-sel-id': r.id,
       // Never dead (the user 2026-12-08): a restarting row opens its panel too.
-      onclick: (e) => { e.stopPropagation(); selectThing(kindKey, r.id); },
+      onclick: (e) => { e.stopPropagation(); selectThing(kindKey, r.opens ?? r.id); },
     },
-    r.kind === 'copy' && !r.reference ? h('span', { class: 'ic' }, icon('flask')) : icon('studio'),
+    r.branch ? icon('user') : r.kind === 'copy' && !r.reference ? h('span', { class: 'ic' }, icon('flask')) : icon('studio'),
     fromText ? h('span', { class: 'nm2' }, h('span', { class: 'nm' }, r.name), h('span', { class: 'from' }, fromText)) : h('span', { class: 'nm' }, r.name),
     rightIcon.length ? h('span', { class: 'r' }, rightIcon) : null);
     rowElsByKey.set(`${kindKey}:${r.id}`, btn);
     if (isSel) activeSelEl = btn;
 
-    return h('div', { class: 'dv-row-wrap' }, btn);
+    return h('div', { class: `dv-row-wrap${r.branch ? ' dv-kid' : ''}` }, btn);
   }
 
   /**
@@ -2008,12 +2031,12 @@ export async function mount(ctx) {
         h('div', { class: 'dv-psec' }, h('h3', null, title)),
         h('ul', { class: 'dv-open' }, items.map((r) => {
           const k = r.kind === 'rojo' ? 'rojo' : r.kind === 'copy' ? 'copy' : 'studio';
-          const fromText = r.kind === 'copy' ? (r.from ? (r.sessionNote?.text ? `${r.from} · ${r.sessionNote.text}` : r.from) : (r.sessionNote?.text ?? '')) : '';
-          return h('li', null, h('button', {
+          const fromText = r.kind === 'copy' ? r.from ?? '' : '';
+          return h('li', r.branch ? { class: 'dv-kid' } : null, h('button', {
             class: `dv-open-b${fromText ? ' two' : ''}`,
-            onclick: () => selectThing(k, r.id, { prev: { kind: 'machine', id: c.id } }),
+            onclick: () => selectThing(k, r.opens ?? r.id, { prev: { kind: 'machine', id: c.id } }),
           },
-          r.kind === 'rojo' ? icon('folder') : r.kind === 'copy' && !r.reference ? icon('flask') : icon('studio'),
+          r.branch ? icon('user') : r.kind === 'rojo' ? icon('folder') : r.kind === 'copy' && !r.reference ? icon('flask') : icon('studio'),
           fromText
             ? h('span', { class: 'nm2' }, h('span', { class: 'nm' }, r.name), h('span', { class: 'from' }, fromText))
             : h('span', { class: 'nm' }, r.name),
@@ -2112,7 +2135,7 @@ export async function mount(ctx) {
     const displayName = c ? copyTitle(c, data, s) : modelRow?.restart && modelRow.name ? modelRow.name : readableStudioName(s, studioId || sel.id);
     const gameName = (c ? copyGame(c, data, s) : null) || gameNameFrom(s?.place?.name) || '';
     const startPage = Boolean(s?.noPlaceOpen || s?.owner === 'startPage');
-    const sessionNote = modelRow?.sessionNote ?? playSessionNote(c?.playSessions ?? s?.playSessions);
+    const sessionNote = playSessionNote(modelRow?.sessions?.length ? modelRow.sessions : c?.playSessions ?? s?.playSessions);
     const opened = Date.parse(c?.openedAt ?? s?.openedAt ?? '');
     const up = uptimeText(Number.isFinite(opened) ? (Date.now() - opened) / 1000 : null);
     // One run over several copies: which part this is, and the run's other copies as links to their panels.

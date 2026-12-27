@@ -56,6 +56,7 @@ import { createFeature as createPlaytests } from '../features/playtests/index.js
 import { createFeature as createSignIn } from '../features/signIn/index.js';
 import { createFeature as createLaunch } from '../features/launch/index.js';
 import { createFeature as createTestCopies } from '../features/testCopies/index.js';
+import { playSessionsOf } from './testCopy.js';
 import { createFeature as createUploads } from '../features/uploads/index.js';
 import { createKeys } from '../features/keys/index.js';
 import { createFeature as createTransfer } from '../features/transfer/index.js';
@@ -380,6 +381,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   let uploads = null;
   /** @type {ReturnType<typeof createKeys>|null} the Keys tab (made below; read at call time) */
   let keysFeature = null;
+  /** @type {import('./testCopy.js').PlaySession[]|null} */
+  let sessionsNow = null;
   const testCopies = createTestCopies({
     ...ctx,
     deps: {
@@ -405,6 +408,17 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       queueLength: (/** @type {string} */ machine) => Object.entries(playtests.playtests.summary())
         .filter(([fullId]) => machineOf(fullId) === machine).reduce((n, [, q]) => n + q.waiting.length, 0),
       isActive: (/** @type {string} */ fullId) => S.inUse(fullId),
+      // Multi-client tests' own windows, whoever started them (TEST_COPIES_COUNT_PLAY_PROCESSES). Reading them keeps the
+      // lists fresh (HEALTH_MAP_LIST_REFRESH_MS), so a test that ended gives its slots back within seconds.
+      playSessions: () => {
+        // One reading serves every count made in the same turn: run_playtest's line asks for each machine and each run in it.
+        if (!sessionsNow) {
+          S.refreshListsInBackground();
+          sessionsNow = playSessionsOf(S.snapshot());
+          setImmediate(() => { sessionsNow = null; });
+        }
+        return sessionsNow;
+      },
       // The pre-copy hub save asks only idle or busy Studios (TEST_COPIES_SAVE_ONLY_STATUSES).
       studioStatus: (/** @type {string} */ fullId) => S.status(fullId),
       // TEST_COPIES_WARN_STALE_CODE: the project's Rojo sync, asked of the hub Studios saved before the copy.

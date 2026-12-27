@@ -58,7 +58,7 @@ export default [
   defineRule({
     id: 'playtests.scripted.maxClients', title: 'Players in a multiplayer test', group,
     type: t.number({ min: 1, max: 8 }), default: 2, level: 'advanced',
-    why: "The most players a multiplayer suite plays with (a suite's '-- clients = N' line, or run_playtest's clients). A suite asking for more plays with this many. The server and its players take this many plus one of the machine's Test copies at once.",
+    why: "The most players a multiplayer suite plays with (a suite's '-- clients = N' line, or run_playtest's clients). A suite asking for more plays with this many. The server and its players each take one of the machine's Test copies at once, so 2 players take 3.",
     learnedFrom: { date: '2026-12-06', ref: 'a server plus 2 players was the most the playtest Mac held without memory pressure; the user 2026-12-07: a setting, not a fixed limit' },
     appliesTo: ['run_playtest'], v2: 'new in v3',
   }),

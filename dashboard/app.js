@@ -325,6 +325,7 @@ function buildJumpRows(q) {
     }
   }
   for (const c of shellData.map?.testCopies ?? []) {
+    if (c.state === 'players') continue; // a test's own Studios: its copy is the thing to find
     const label = copyTitle(c, shellData.map);
     if (match(label, `test copy ${c.project || ''}`)) {
       things.push({ label, sub: 'Devices', hash: `#/devices/copy/${encodeURIComponent(c.target)}`, ic: 'flask' });

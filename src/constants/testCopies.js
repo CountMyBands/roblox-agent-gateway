@@ -859,11 +859,15 @@ export const TEST_COPIES_TOOLS_LISTED_WAIT_MS = 30_000;
 export const TEST_COPIES_TOOLS_LISTED_POLL_MS = 1_000;
 
 /**
- * A multi-client test's server and clients count toward a machine's test copies (testCopies.maxPerMachine), each as
- * one copy: a Mac with a copy running a two-client test has room for that many fewer copies.
+ * A multi-client test takes one of a machine's test-copy slots (testCopies.maxPerMachine) per Studio that plays: a server
+ * and 2 clients are 3 slots, whoever started the test (run_playtest, an agent in its copy, or someone in their own Studio).
+ * The Edit window of the copy it runs in is not one more: it sits idle while the test plays.
  *
  * Why: each is a Studio process about as heavy as a copy (ps on 'agent', 2026-12-06: 350-630 MB each at start), and the
  *   cap is the most Studios the Mac holds without critical memory pressure (2026-12-06 readings: warn from 4 Studios).
+ * Learned from: the user, 2026-12-26 ("a server and 2 clients would be 3 slots"): the same test counted as 1 in
+ *   run_playtest's slots when an agent started it, and as 7 by the room check on a Mac, where each Studio of a test also
+ *   names the copy's file.
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: open_test_copy, run_playtest
  */

@@ -1281,7 +1281,7 @@ test("run_playtest's held room shows on Devices (the user 2026-12-12: an agent h
   assert.equal(rows[1].run, 'run_b', 'a starting share is part of its run');
   assert.equal(rows[0].run, undefined, 'room for players is no part of a run (Part N of M)');
 
-  // On the card: 2 open + 1 starting + 2 reserved = 5 of 5, the reserved row right below its copy.
+  // On the card: 2 open + 1 starting + 2 reserved = 5 of 5, the test's clients right below its copy.
   const map = sampleMap();
   const agent = map.machines.find((m) => m.id === 'agent');
   Object.assign(agent, { testCopiesMax: 5, testCopiesOpen: 5 });
@@ -1293,10 +1293,63 @@ test("run_playtest's held room shows on Devices (the user 2026-12-12: an agent h
   assert.equal(box.full, true);
   const names = box.rows.map((r) => [r.name, r.status.word]);
   const at = names.findIndex(([n]) => n === 'Alley combat loop');
-  assert.deepEqual(names[at + 1], ['Server and 2 players', 'Reserved']);
-  assert.equal(box.rows[at + 1].from, 'For: purpose a');
+  assert.deepEqual(names.slice(at + 1, at + 3), [['Client 1', 'Reserved'], ['Client 2', 'Reserved']]);
+  assert.deepEqual(box.rows.filter((r) => r.branch).map((r) => r.opens), Array(2).fill('agent:alley'), "only the clients, and a click opens the copy's panel");
+  assert.equal(box.rows.length, 5, 'a row for every slot in 5 of 5');
   assert.ok(names.some(([n, w]) => n === 'purpose b' && w === 'Starting'), JSON.stringify(names));
   assert.equal(new Set(box.rows.map((r) => r.id)).size, box.rows.length, 'every row its own id');
+});
+
+test('a multiplayer test an agent or the user starts themselves takes one slot per Studio that plays, and has its clients under it (the user 2026-12-26: "a server and 2 clients would be 3 slots", "remove the server", "just make it come under the test slot row")', async () => {
+  const { heldRows, playSessionsOf } = await import('../src/core/testCopy.js');
+  const window = (parent, copy, role, playerNumber = null) => ({ machine: 'agent', playSession: { role, playerNumber, parentStudioId: parent, parentTestCopy: copy ? parent : null, parentName: 'Its name' } });
+  const test3 = (parent, copy) => [window(parent, copy, 'client', 2), window(parent, copy, 'server'), window(parent, copy, 'client', 1)];
+  const copies = [{ target: 'agent:alley', machine: 'agent', kind: 'test', project: 'Hollow Game', purpose: 'By hand', openedAt: 'x', lastUsedAt: 'x' }];
+  const slots = (holds, rows) => heldRows(holds, copies, playSessionsOf(rows)).map((r) => [r.heldId, r.slots, r.players, r.copyOf]);
+  assert.deepEqual(slots([], [{ machine: 'agent', playSession: null }]), [], 'no test: no rows');
+  assert.deepEqual(slots([], test3('agent:alley', true)), [['agent:alley:players', 2, 2, 'agent:alley']], "3 with the copy's own slot");
+  assert.deepEqual(slots([], test3('agent:own', false)), [['agent:own:players', 3, 2, 'agent:own']], 'from a Studio that is no copy: all 3');
+  const hold = { id: 'h1', machine: 'agent', run: 'r', project: 'Hollow Game', purpose: 'p', target: 'agent:alley', weight: 3, clients: 2, since: 'x' };
+  assert.deepEqual(slots([hold], test3('agent:alley', true)), [['h1:players', 2, 2, 'agent:alley']], 'the room run_playtest holds and the test in it are the same slots');
+  assert.deepEqual(slots([{ ...hold, weight: 1, clients: 0 }], []), [], 'its test is done');
+
+  // Its rows: no server; each client keeps its number; what is not open yet is Reserved.
+  const parent = { kind: 'copy', id: 'agent:alley' };
+  const tree = (...a) => D.testTree(parent, ...a).map((r) => [r.name, r.status.word]);
+  assert.deepEqual(tree([]), []);
+  assert.deepEqual(tree([{ role: 'server' }]), []);
+  assert.deepEqual(tree([{ role: 'client', playerNumber: 2 }, { role: 'server' }, { role: 'client', playerNumber: 1 }]), [['Client 1', 'In Play'], ['Client 2', 'In Play']]);
+  assert.deepEqual(tree([{ role: 'server' }, { role: 'client', playerNumber: 2 }], 2), [['Client 1', 'Reserved'], ['Client 2', 'In Play']]);
+  assert.deepEqual(tree([{ role: 'client', playerNumber: null }], 2), [['Client 1', 'In Play'], ['Client 2', 'Reserved']]);
+
+  // In the user's own Studio: under its Studio windows row.
+  const map = sampleMap();
+  const own = map.studios.find((s) => s.machine === 'win');
+  own.playSessions = [{ id: 'win:s', role: 'server' }, { id: 'win:c', role: 'client', playerNumber: 1 }];
+  const windows = D.buildModel(map, NOW).columns.find((c) => c.id === 'win').groups.find((g) => g.name === 'Studio windows').rows;
+  const at = windows.findIndex((r) => r.id === own.id);
+  assert.deepEqual(windows.filter((r) => r.branch).map((r) => [r.kind, r.name]), [['studio', 'Client 1']]);
+  assert.equal(windows[at + 1].name, 'Client 1');
+});
+
+test("a run's copy still being made (no window) has its test's clients too, under its own row; with no row of its own, the test's row stands in", async () => {
+  const { heldRows } = await import('../src/core/testCopy.js');
+  const made = { target: '', machine: 'agent', file: '', run: 'run_x', kind: 'test', state: 'starting', project: 'Hollow Game', purpose: 'Duel', openedAt: 'x', lastUsedAt: 'x' };
+  const rows = heldRows([{ id: 'x', machine: 'agent', run: 'run_x', project: 'Hollow Game', purpose: 'Duel', target: null, claimed: true, weight: 3, clients: 2, since: 'x' }], [made]);
+  assert.equal(rows.length, 1);
+  const map = sampleMap();
+  const agent = map.machines.find((m) => m.id === 'agent');
+  agent.projects.push({ key: 'Hollow Game', name: null, rojo: [], studios: [], testCopies: [made, ...rows].map((r) => ({ target: '', purpose: r.purpose, state: r.state, file: null, placeId: null, project: r.project })) });
+  map.testCopies.push(made, ...rows);
+  const box = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent').groups.find((g) => g.name === 'Test copies');
+  const at = box.rows.findIndex((r) => r.name === 'Duel');
+  const drawn = (/** @type {*[]} */ list) => list.map((r) => [Boolean(r.branch), r.name]);
+  assert.deepEqual(drawn(box.rows.slice(at, at + 3)), [[false, 'Duel'], [true, 'Client 1'], [true, 'Client 2']]);
+
+  map.testCopies.splice(map.testCopies.indexOf(made), 1);
+  agent.projects.at(-1).testCopies.shift();
+  const alone = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent').groups.find((g) => g.name === 'Test copies');
+  assert.deepEqual(drawn(alone.rows.slice(-3)), [[false, 'Duel'], [true, 'Client 1'], [true, 'Client 2']]);
 });
 
 test("an asset warning (the user 2026-12-12: \"just a warning saying assets arent loading\") is a grey line on the card, never a problem or a colour", () => {
