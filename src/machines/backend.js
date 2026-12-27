@@ -46,6 +46,11 @@ export const isTimeout = (e) => (e instanceof McpError && e.code === ErrorCode.R
 /** The server answered with a JSON-RPC error: it is alive, nothing to restart. @param {unknown} e */
 export const isServerError = (e) => e instanceof McpError && e.code !== ErrorCode.ConnectionClosed && e.code !== ErrorCode.RequestTimeout;
 
+/** The link broke while a call was on its way: it may have run, so it is never sent again. @param {unknown} e */
+export const linkBroke = (e) => e instanceof McpError && e.code === ErrorCode.ConnectionClosed;
+/** The SDK refused to send on a link that was already gone: the call certainly never left the hub. @param {unknown} e */
+export const neverSent = (e) => e instanceof Error && !(e instanceof McpError) && e.message === 'Not connected';
+
 /** Ends a process and every process it started; never throws (src/core/processes.js). */
 export { killProcessTree };
 

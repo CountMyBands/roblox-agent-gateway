@@ -92,9 +92,11 @@ export const HEALTH_STOP_CLOSE_TIMEOUT_MS = 10_000;
 export const HEALTH_STOP_STEP_TIMEOUT_MS = 30_000;
 
 /**
- * Resend a call once after the link breaks.
+ * Send a call again when the link was already gone before it was sent.
  *
- * Why: When the MCP server process or its pipe dies mid-call, nothing reached Studio, so the link is restarted and the call sent once more.
+ * Why: Such a call certainly never left the hub (backend.js neverSent), so the link is restarted and the call sent then.
+ * A call that was on its way when the link broke may have run in Studio: it is never sent again, and its caller is told
+ * so (AGENT_TEXT_REFUSALS_LINK_BROKE), as for a call that timed out.
  * v2: server.js:1693-1705, 2139-2145
  * Was the fixed rule health.retryAfterTransportFailure.
  */

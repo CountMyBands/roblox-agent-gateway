@@ -2,10 +2,12 @@
 // instructions, through the real MCP endpoint against two mock machines.
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { resolvePort } from '../src/core/server.js';
-import { mockMachine, startGateway, textOf } from './helpers.mjs';
+import { mockMachine, startGateway, textOf, tmpDir, waitFor } from './helpers.mjs';
 import { GATEWAY_MODE, TOOLS_SKILLS_LIST_DESCRIPTION } from '../src/constants/tools.js';
 import { NETWORK_V3_DEV_PORT } from '../src/constants/network.js';
 import { besidePort } from '../src/core/beside.js';
@@ -189,6 +191,33 @@ test('instructions are assembled from the fixed sentences with machine names fil
   assert.deepEqual(g.gw.router.playtestMachines(), ['main-pc', 'test-mac']);
   const pick = g.gw.router.pickPlaytestMachines({ state: { 'main-pc': { copies: 2 }, 'test-mac': { copies: 1 } } });
   assert.deepEqual(pick.candidates, ['test-mac', 'main-pc'], 'fewest open copies first');
+});
+
+test('a call whose link broke while it ran is never sent again: its caller is told it may have run (HEALTH_RETRY_AFTER_TRANSPORT_FAILURE)', async (t) => {
+  // The mock writes a line as a call arrives, then its process ends before it answers.
+  const ran = path.join(tmpDir(), 'ran.txt');
+  const m = await startGateway([mockMachine('main-pc', { MOCK_EXIT_ON_CODE: 'delete-one', MOCK_RAN_FILE: ran })], { mode: 'full' });
+  t.after(() => m.close());
+  const out = await m.call('execute_luau', { target_studio_id: 'main-pc:alpha', datamodel_type: 'Edit', code: 'delete-one', intent: 'Delete one part' });
+  assert.equal(out.isError, true);
+  assert.match(textOf(out), /^'execute_luau' was sent to main-pc:alpha, but the link to machine 'main-pc' \(main-pc label\) broke before the answer came/);
+  assert.match(textOf(out), /It may have run in Studio, so it was not sent again: check what it changed before you repeat it\./);
+  await waitFor(() => m.gw.backends.get('main-pc')?.state === 'connected', 15000, 'the link to come back by itself');
+  assert.equal(fs.readFileSync(ran, 'utf8'), 'delete-one\n', 'it reached Studio once');
+  const after = await m.call('execute_luau', { target_studio_id: 'main-pc:alpha', datamodel_type: 'Edit', code: 'return 1', intent: 'Check' });
+  assert.notEqual(after.isError, true, textOf(after));
+});
+
+test('a call that never left (the link was already gone) is sent once on a new link', async (t) => {
+  const m = await startGateway([mockMachine('main-pc')], { mode: 'full' });
+  t.after(() => m.close());
+  const backend = /** @type {*} */ (m.gw.backends.get('main-pc'));
+  const real = backend.call.bind(backend);
+  let tries = 0;
+  backend.call = (/** @type {*[]} */ ...a) => { tries += 1; return tries === 1 ? Promise.reject(new Error('Not connected')) : real(...a); };
+  const out = await m.call('execute_luau', { target_studio_id: 'main-pc:alpha', datamodel_type: 'Edit', code: 'return 1', intent: 'Read' });
+  assert.notEqual(out.isError, true, textOf(out));
+  assert.equal(tries, 2);
 });
 
 test('the activity feed is read-only and answers only to a loopback Host', async () => {

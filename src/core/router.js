@@ -6,7 +6,7 @@
 // refusal a Decision naming its rule or constant), and gives each call the
 // time limit its rule sets (a gateway tool sending a Studio call through
 // forward() may give it its own limit, capped at HEALTH_FORWARD_TIMEOUT_MAX_MS).
-// A call that timed out is never sent again.
+// A call that timed out, or whose link broke while it ran, is never sent again.
 //
 // The gateway's own tools come from the feature modules (src/features/*),
 // registered with use(): a gateway-own tool runs its handler; one with
@@ -18,7 +18,7 @@
 // v2: server.js tools(), callUnified(), callOnTarget(), parseTargetStudioId(),
 // listStudios()/toolListStudios(), checkBackendAfterTimeout().
 import { RuleRefusal } from '../rules/decision.js';
-import { NotConnected, StudioDisconnected, errorText, isServerError, isTimeout } from '../machines/backend.js';
+import { NotConnected, StudioDisconnected, errorText, isTimeout, linkBroke, neverSent } from '../machines/backend.js';
 import { fill, textOf, textResult } from './text.js';
 import { pickPlaytestMachines } from './playtestPick.js';
 import { openPlaceHere, playtestsHere } from './machineMode.js';
@@ -46,7 +46,7 @@ import {
 /** HH:MMZ of a time (ISO string or ms), as the update refusal names it. @param {string|number} t */
 const clock = (t) => `${new Date(t).toISOString().slice(11, 16)}Z`; // not-a-rule: the time part of an ISO string
 import {
-  AGENT_TEXT_INSTRUCTIONS_NO_MACHINES, AGENT_TEXT_MACHINE_RENAMED, AGENT_TEXT_REFUSALS_CALL_FAILED, AGENT_TEXT_REFUSALS_CALL_TIMED_OUT, AGENT_TEXT_REFUSALS_INVALID_TARGET,
+  AGENT_TEXT_INSTRUCTIONS_NO_MACHINES, AGENT_TEXT_MACHINE_RENAMED, AGENT_TEXT_REFUSALS_CALL_FAILED, AGENT_TEXT_REFUSALS_CALL_TIMED_OUT, AGENT_TEXT_REFUSALS_INVALID_TARGET, AGENT_TEXT_REFUSALS_LINK_BROKE,
   AGENT_TEXT_REFUSALS_TOOL_DISABLED, AGENT_TEXT_REFUSALS_TOOL_DISABLED_ON_MACHINE, AGENT_TEXT_REFUSALS_TOOL_NOT_ON_MACHINE,
   AGENT_TEXT_REFUSALS_TRANSITION_TIMED_OUT,
 } from '../constants/agentText.js';
@@ -776,9 +776,9 @@ export class Router {
   }
 
   /**
-   * Sends one call; if the link to the machine broke (nothing reached Studio),
-   * restarts it and sends once more, as HEALTH_RETRY_AFTER_TRANSPORT_FAILURE says.
-   * Timeouts and Studio's own errors are thrown as they are.
+   * Sends one call; if the link to the machine was already gone when it was to be sent (nothing left the hub),
+   * restarts it and sends it then, as HEALTH_RETRY_AFTER_TRANSPORT_FAILURE says. A link that broke with the call on
+   * its way, a timeout and Studio's own errors are thrown as they are: the call may have run.
    * @param {Backend} backend @param {string} name @param {Record<string, *>} args @param {number} timeoutMs @param {string} [studio]
    */
   async #send(backend, name, args, timeoutMs, studio) {
@@ -786,16 +786,15 @@ export class Router {
     try {
       return await backend.call(name, args, timeoutMs);
     } catch (e) {
-      // A machine that could not be reached got nothing, and was just tried.
-      // A Studio that dropped its connection took the call with it: never resent (HEALTH_END_CALLS_ON_STUDIO_DISCONNECT).
-      if (e instanceof NotConnected || e instanceof StudioDisconnected || isTimeout(e) || isServerError(e) || !backend.enabled || !HEALTH_RETRY_AFTER_TRANSPORT_FAILURE) throw e;
+      // Only a call that certainly never left goes again; a machine that could not be reached (NotConnected) was just tried.
+      if (!neverSent(e) || !backend.enabled || !HEALTH_RETRY_AFTER_TRANSPORT_FAILURE) throw e;
       this.activity.decide({
         constant: 'health.HEALTH_RETRY_AFTER_TRANSPORT_FAILURE', action: 'retry', machine: backend.id, studio,
-        summary: `Resent '${name}' once: the link to '${backend.id}' broke mid-call (${errorText(e)})`,
+        summary: `Sent '${name}' again: the link to '${backend.id}' was already gone before it was sent (${errorText(e)})`,
         detail: { tool: name, error: errorText(e) },
       });
       if (backend.generation !== generation) await backend.connect();
-      else await backend.restart(`link broke during '${name}'${studio ? ` on ${studio}` : ''}: ${errorText(e)}`);
+      else await backend.restart(`link was gone before '${name}'${studio ? ` on ${studio}` : ''}: ${errorText(e)}`);
       return backend.call(name, args, timeoutMs);
     }
   }
@@ -838,7 +837,7 @@ export class Router {
       }
       if (e instanceof NotConnected || !isTimeout(e)) {
         this.#noteFailed(machine, fullId, name, errorText(e));
-        const text = fill(AGENT_TEXT_REFUSALS_CALL_FAILED, { target: fullId, machine, label: backend.label, tool: name, error: errorText(e) });
+        const text = fill(linkBroke(e) ? AGENT_TEXT_REFUSALS_LINK_BROKE : AGENT_TEXT_REFUSALS_CALL_FAILED, { target: fullId, machine, label: backend.label, tool: name, error: errorText(e) });
         this.activity.event({ type: 'call-failed', machine, studio: fullId, tool: name, message: text });
         // A window its machine no longer lists was the caller's to stop using (HEALTH_LIST_FROM_MAP).
         const gone = e instanceof NotConnected ? null : await this.#targetGone(fullId);
