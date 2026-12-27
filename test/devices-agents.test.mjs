@@ -20,7 +20,7 @@ import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { Activity } from '../src/core/activity.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
-import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
+import { NETWORK_ADMIN_TOKEN_HEADER, NETWORK_DRAINING_HEADER, NETWORK_DRAINING_UPDATE } from '../src/constants/network.js';
 import {
   DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_OWN_MACHINE_SETTINGS, DEVICES_PERMISSIONS,
 } from '../src/constants/devices.js';
@@ -191,6 +191,51 @@ test('an agent on the device lists tools and calls one through its own endpoint,
     await d.app.stop();
     await gw.close();
   }
+});
+
+test("stopping the hub: the features stop while the paired machines are still reached (run_playtest closes its copies there), the device link after them; a device's new call runs nothing and is held for the next gateway", async () => {
+  const { gw } = await hub();
+  const d = await device('imac');
+  /** @type {string[]} */
+  const order = [];
+  /** @type {*} */
+  let during = null;
+  try {
+    await d.app.client.pair({ hubUrl: gw.devices.base, code: CODE });
+    await waitFor(() => gw.backends.get('imac')?.state === 'connected', 15000, 'the paired machine');
+    const token = await d.token();
+    const { scripted } = /** @type {*} */ (gw.features);
+    const stop = scripted.stop.bind(scripted);
+    scripted.stop = async () => {
+      const calls = () => gw.activity.list().filter((e) => e.type === 'call' && e.tool === 'list_roblox_studios').length;
+      const before = calls();
+      const [listed, held, page] = await Promise.all([
+        gw.backends.get('imac')?.call('list_roblox_studios', {}, 3000),
+        d.app.client.agent({ method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'list_roblox_studios', arguments: { intent: 'Look while the hub stops' } } } }),
+        onDevicePort(gw, 'GET', '/api/clients', { token }),
+      ]);
+      during = { listed: textOf(listed), held, page: page.status, ran: calls() - before };
+      order.push('scripted');
+      await stop();
+    };
+    const close = gw.devices.close;
+    gw.devices.close = async (/** @type {*} */ o) => { order.push('device link'); await close(o); };
+    for (const name of ['testCopies', 'launch', 'studios']) {
+      const f = /** @type {*} */ (gw.features)[name];
+      const was = f.stop?.bind(f);
+      f.stop = async () => { order.push(name); await was?.(); };
+    }
+  } finally {
+    await gw.close();
+    await d.app.stop();
+  }
+  assert.deepEqual(order, ['scripted', 'testCopies', 'launch', 'studios', 'device link']);
+  assert.match(during.listed, /harbor/, 'the paired machine still answers');
+  assert.equal(during.held.status, 503);
+  assert.equal(during.held.headers[NETWORK_DRAINING_HEADER], NETWORK_DRAINING_UPDATE);
+  assert.equal(JSON.parse(during.held.body).id, 7);
+  assert.equal(during.ran, 0);
+  assert.equal(during.page, 503);
 });
 
 test('observe mode: an agent on the device gets the same refusal as one on the hub', async () => {

@@ -43,7 +43,7 @@ import { formerIdsOf } from '../machines/machineId.js';
 import { createPairing } from '../machines/pairing.js';
 import { createDeviceLink } from '../machines/deviceLink.js';
 import { StaleLinks } from '../machines/staleLinks.js';
-import { createAgentEndpoint } from './agentEndpoint.js';
+import { createAgentEndpoint, heldReply } from './agentEndpoint.js';
 import { ownerOf } from './clients.js';
 import { createToolListWatch } from './toolListChanged.js';
 import { createRulesApplier } from './rulesApplied.js';
@@ -181,10 +181,14 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   let pairingRef = null;
   /** @type {import('./agentEndpoint.js').AgentEndpoint|null} */
   let endpointRef = null;
+  /** When close() began ('12:05Z'), or null. The device link outlives the features then (stopAll), but starts nothing new. @type {string|null} */
+  let stoppingSince = null;
   /** @type {import('express').Router|null} */
   let apiRef = null;
   /** @type {import('../tls/hubCert.js').HubCertSource|null} the hub's certificate (encrypted LAN sync), made once the secret store exists */
   let hubCertRef = null;
+  /** The dashboard's API on the device port while the hub stops. @param {*} _req @param {import('express').Response} res */
+  const stoppingApi = (_req, res) => { res.status(503).json({ error: 'Roblox Agent Gateway is restarting; try again in a moment.' }); }; // not-a-rule: HTTP status
   // Publishing on the tailnet changes this PC's Tailscale settings, so a dev
   // run beside a live gateway never does (deps.devices.skipTailnet).
   const tailscaleRun = deps.devices?.run ?? deps.run ?? null;
@@ -195,10 +199,12 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     // Agents on a paired device: run by the hub's own agent endpoint, as that device (DEVICES_AGENT_MCP_VIA_LINK).
     agents: async (machine, req) => {
       if (!endpointRef) throw new Error('The hub is still starting.');
+      // The hub is stopping: nothing runs, and that machine's app holds the call for the next gateway, as the doorway does here.
+      if (stoppingSince && String(req?.method ?? '').toUpperCase() === 'POST') return heldReply(req.body, { tool: String(req.body?.params?.name ?? req.body?.method ?? 'the call'), since: stoppingSince });
       return endpointRef.handleLink(req, { owner: ownerOf({ device: machine }) });
     },
     // The dashboard on the device port, for paired machines' tokens.
-    dashboard: () => apiRef,
+    dashboard: () => (stoppingSince ? /** @type {*} */ (stoppingApi) : apiRef),
     tailscale: { run: tailscaleRun, skip: deps.devices?.skipTailnet ?? null },
     // The Tailscale name published last, named while this start publishes again (DEVICES_TAILNET_LAST_HOST_WHILE_PUBLISHING).
     tailnetHost: {
@@ -703,10 +709,11 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     unsubscribe();
     staleLinks.stop();
     // Each step has a time limit (HEALTH_STOP_STEP_TIMEOUT_MS): one stop that never settles must not hang an update.
-    await stopStep('the device link', () => devices.close({ quitting }), { activity });
+    // The features first, while the device link is up: run_playtest closes its copies on paired machines through it.
     for (const f of [...features].reverse()) {
       await stopStep(`the ${/** @type {*} */ (f).name ?? 'unnamed'} feature`, () => /** @type {*} */ (f).stop?.(), { activity });
     }
+    await stopStep('the device link', () => devices.close({ quitting }), { activity });
     // Every machine, those added while running (Add a machine) included.
     await Promise.all([...router.backends.values()].map((b) => stopStep(`machine '${b.id}'`, () => b.stop({ disabled: true }), { activity })));
   }
@@ -730,6 +737,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
      * @param {{quitting?: boolean, drainMs?: number}} [o]
      */
     async close({ quitting = false, drainMs = 0 } = {}) {
+      stoppingSince ??= `${new Date().toISOString().slice(11, 16)}Z`; // not-a-rule: the time part of an ISO string
       await server.close({ drainMs });
       await stopAll({ quitting });
     },

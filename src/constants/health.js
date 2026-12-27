@@ -81,7 +81,7 @@ export const HEALTH_NO_RESTART_WHILE_APP_SILENT_TEXT = "Did not restart '{machin
 export const HEALTH_STOP_CLOSE_TIMEOUT_MS = 10_000;
 
 /**
- * Longest wait for each step of stopping the gateway (ms): the device link, each feature, the machines.
+ * Longest wait for each step of stopping the gateway (ms): each feature, the device link, the machines.
  *
  * Why: A step whose stop never settled kept the whole gateway from stopping: clean checks hung after their last test,
  * and in the live app an update would hang with it. A step that runs over is logged by name and the stop goes on.
