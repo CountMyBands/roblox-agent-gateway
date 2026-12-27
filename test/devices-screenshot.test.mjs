@@ -163,15 +163,19 @@ test("machine_screenshot through the app on a Mac: the screen, and every refusal
     assert.equal(denied.isError, true);
     assert.equal(parsed(denied).error, fill(SCREENSHOTS_VIA_APP_ONLY_TEXT, { machine: 'agent' }));
     assert.equal(parsed(denied).code, 'screen_recording_permission');
+    assert.equal(parsed(denied).fault, 'user', 'only the user can switch it on');
 
     const before = pc.asked.length;
     const noCapture = await call(gw, 'machine_screenshot', { machine: 'igloo' });
     assert.equal(parsed(noCapture).error, `${fill(DEVICES_APP_LACKS_METHOD_TEXT, { machine: 'igloo', version: APP_VERSION, method: 'screen.capture' }).replace(/\.$/, '')}. ${SCREENSHOTS_APP_NEEDED_TEXT}`);
     assert.equal(pc.asked.length, before, 'never asked');
+    assert.equal(parsed(noCapture).fault, 'user', 'its app needs an update');
 
     const noApp = await call(gw, 'machine_screenshot', { machine: 'win' });
     assert.equal(parsed(noApp).error, `${fill(DEVICES_NO_APP_CONNECTED_TEXT, { machine: 'win' }).replace(/\.$/, '')}. ${SCREENSHOTS_APP_NEEDED_TEXT}`);
+    assert.equal(parsed(noApp).fault, 'gateway', 'the app is not connected');
     const unknown = await call(gw, 'machine_screenshot', { machine: '__missing_machine__' });
+    assert.equal(parsed(unknown).fault, 'yours');
     assert.equal(parsed(unknown).error, `${fill(DEVICES_NO_SUCH_DEVICE_TEXT, { machine: '__missing_machine__' }).replace(/\.$/, '')}. ${SCREENSHOTS_APP_NEEDED_TEXT}`);
     const nothing = await call(gw, 'machine_screenshot', {});
     assert.equal(parsed(nothing).error, SCREENSHOTS_NEED_TARGET_TEXT);

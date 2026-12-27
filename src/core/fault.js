@@ -39,12 +39,13 @@ export function faultFromText(text) {
 }
 
 /**
- * A refusal's fault from what refused it: a named reason (TOOLS_FAULT_BY_REASON), else a setting (the user's), else
- * its text. @param {{rule?: string|null, constant?: string|null}|null|undefined} decision @param {string} text @returns {Fault}
+ * A refusal's fault from what refused it: the one its detail gives (a rule that refuses for several reasons), else a
+ * named reason (TOOLS_FAULT_BY_REASON), else a setting (the user's), else its text. @param {{rule?: string|null, constant?: string|null, detail?: Record<string, *>}|null|undefined} decision @param {string} text @returns {Fault}
  */
 export function refusalFault(decision, text) {
   // A machine nobody has (machines.enabled's detail.known false) is a wrong name, not a machine the user turned off.
-  if (/** @type {*} */ (decision)?.detail?.known === false) return 'yours';
+  if (decision?.detail?.known === false) return 'yours';
+  if (isFault(decision?.detail?.fault)) return decision.detail.fault;
   const reason = decision?.constant ?? decision?.rule ?? null;
   const named = reason ? /** @type {Record<string, Fault>} */ (TOOLS_FAULT_BY_REASON)[reason] : undefined;
   if (named) return named;

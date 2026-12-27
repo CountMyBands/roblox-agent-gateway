@@ -13,6 +13,7 @@ import { createFeature as createSignIn } from '../src/features/signIn/index.js';
 import { createFeature as createTestCopies } from '../src/features/testCopies/index.js';
 import { parseProjectJson } from '../src/features/testCopies/project.js';
 import { isTestCopyFile } from '../src/machines/placeHost.js';
+import { NotConnected } from '../src/machines/backend.js';
 import { TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS, TEST_COPIES_TOOLS_LISTED_WAIT_MS } from '../src/constants/testCopies.js';
 
 const PLACE = 555;
@@ -1285,4 +1286,14 @@ test('Room.beforeLaunch is awaited after the copy is built and delivered, right 
   const failed = await broken.tc.copies.open({ project: 'harbor' }, { room: { beforeLaunch: async () => { called = true; } } });
   assert.equal(failed.ok, false);
   assert.equal(called, false);
+});
+
+test("a failed open_test_copy says whose fault it is: a cut link the gateway's, a wrong project the caller's", async () => {
+  const s = await setup();
+  const host = s.hosts.get('agent');
+  host.writePlace = async () => { throw new NotConnected("the device link to 'agent' closed (went away)"); };
+  const cut = await s.open({ project: 'harbor' });
+  assert.deepEqual([cut.ok, cut.stage, cut.fault], [false, 'deliver', 'gateway']);
+  assert.equal((await s.open({ project: 'nope' })).fault, 'yours');
+  assert.equal((await s.open({ ticket: 'nope' })).fault, 'yours');
 });

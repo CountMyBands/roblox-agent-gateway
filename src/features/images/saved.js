@@ -160,7 +160,7 @@ export function createSavedImages({ rules, activity, dataDir, now = Date.now }) 
   function saveImage(args = {}) {
     const hasSource = typeof args.source === 'string' && Boolean(args.source.trim());
     const hasTool = typeof args.from_tool === 'string' && Boolean(args.from_tool.trim());
-    if (hasSource === hasTool) return json({ ok: false, error: 'save_image needs exactly one of source (a path an image result gave) or from_tool (the tool whose newest image to copy).' }, true);
+    if (hasSource === hasTool) return json({ ok: false, fault: 'yours', error: 'save_image needs exactly one of source (a path an image result gave) or from_tool (the tool whose newest image to copy).' }, true);
 
     let source;
     if (hasSource) {
@@ -172,15 +172,15 @@ export function createSavedImages({ rules, activity, dataDir, now = Date.now }) 
       const tool = args.from_tool.trim();
       const studio = args.target_studio_id ? String(args.target_studio_id) : null;
       const match = [...recent].reverse().find((entry) => entry.tool === tool && (!studio || entry.targetStudioId === studio) && fs.existsSync(entry.file));
-      if (!match) return json({ ok: false, error: `no saved image from ${tool}${studio ? ` on ${studio}` : ''} since the gateway started. Run the tool again, or pass source with the path its result gave.` }, true);
+      if (!match) return json({ ok: false, fault: 'yours', error: `no saved image from ${tool}${studio ? ` on ${studio}` : ''} since the gateway started. Run the tool again, or pass source with the path its result gave.` }, true);
       source = match.file;
     }
     let stat;
-    try { stat = fs.statSync(source); } catch { return json({ ok: false, error: `no saved image at ${source}; images older than ${keepDays()} days are removed.` }, true); }
-    if (!stat.isFile()) return json({ ok: false, error: `${source} is not a file.` }, true);
+    try { stat = fs.statSync(source); } catch { return json({ ok: false, fault: 'yours', error: `no saved image at ${source}; images older than ${keepDays()} days are removed.` }, true); }
+    if (!stat.isFile()) return json({ ok: false, fault: 'yours', error: `${source} is not a file.` }, true);
 
     const dest = typeof args.destination === 'string' ? args.destination.trim() : '';
-    if (!dest || !path.isAbsolute(dest)) return json({ ok: false, error: 'destination must be an absolute path on the hub PC, ending in .png or .jpg.' }, true);
+    if (!dest || !path.isAbsolute(dest)) return json({ ok: false, fault: 'yours', error: 'destination must be an absolute path on the hub PC, ending in .png or .jpg.' }, true);
     const destination = path.resolve(dest);
     const ext = path.extname(destination).toLowerCase();
     const wanted = IMAGES_SAVE_IMAGE_EXTENSIONS.includes(ext) ? /** @type {Record<string, string>} */ (FORMAT_OF_EXT)[ext] : undefined;

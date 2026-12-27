@@ -7,6 +7,7 @@ import test from 'node:test';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
 import { RuleRefusal } from '../src/rules/decision.js';
+import { faultOf, refusalFault } from '../src/core/fault.js';
 import { createFeature } from '../src/features/images/index.js';
 import { IMAGES_RECENT_LIMIT } from '../src/constants/capture.js';
 import { DATA_IMAGES_PRUNE_EVERY_MS } from '../src/constants/data.js';
@@ -220,4 +221,15 @@ test('only the newest saved images are remembered for from_tool', () => {
   const recent = feature.images.recent();
   assert.equal(recent.length, IMAGES_RECENT_LIMIT);
   assert.equal(recent[0].tool, 't5');
+});
+
+test("a save_image mistake is the caller's: the wrong extension, no source, a relative destination", async () => {
+  const { feature, dataDir, saveImage } = fixture();
+  feature.save('screen_capture', imageResult(JPEG));
+  const wrong = await saveImage({ from_tool: 'screen_capture', destination: path.join(dataDir, 'out.png') });
+  assert.match(wrong.refusal.message, /the image is a JPEG/);
+  assert.equal(refusalFault(wrong.refusal.decision, wrong.refusal.message), 'yours');
+  for (const args of [{ destination: path.join(dataDir, 'out.png') }, { from_tool: 'screen_capture', destination: 'out.jpg' }, { from_tool: 'video_capture', destination: path.join(dataDir, 'out.jpg') }]) {
+    assert.equal(faultOf(await saveImage(args)), 'yours', JSON.stringify(args));
+  }
 });

@@ -463,8 +463,9 @@ export const TOOLS_FAULT_RULE_REFUSAL = 'user';
  * A refusal's fault by the reason it names (a constant's 'area.NAME' or a rule id), where TOOLS_FAULT_RULE_REFUSAL or
  * the text would say otherwise.
  *
- * Why: a missing target or a tool the machine lacks is the caller's mistake; an update holding calls is the gateway's;
- * observe mode is the user's choice of build.
+ * Why: a missing target, a tool the machine lacks, a wrong file name or a window that isn't the caller's to close is the
+ * caller's mistake; an update holding calls, a full machine or one that can't take work yet is the gateway's; a
+ * signed-out Studio, unsaved work and observe mode need the user.
  * Same for everyone: a classification, not a preference.
  * v2: none
  * Learned from: the 10x plan D2, 2026-12-11
@@ -477,6 +478,24 @@ export const TOOLS_FAULT_BY_REASON = Object.freeze({
   'app.APP_UPDATE_WAITS_FOR_PLAYTESTS': 'gateway',
   'tools.GATEWAY_MODE': 'user',
   'health.HEALTH_QUARANTINE_AFTER': 'roblox',
+  'capture.IMAGES_SAVE_IMAGE_EXTENSIONS': 'yours',
+  'capture.IMAGES_SAVE_IMAGE_OVERWRITE_NEEDS_FLAG': 'yours',
+  'capture.IMAGES_SAVE_IMAGE_SOURCE_MUST_BE_SAVED': 'yours',
+  'launches.STUDIO_CLOSE_GATEWAY_OPENED_ONLY': 'yours',
+  'launches.STUDIO_CLOSE_NOT_DURING_PLAYTEST': 'yours',
+  'launches.STUDIO_CLOSE_UNSAVED_CHECK': 'user',
+  'launches.STUDIO_LAUNCH_REFUSE_UNKNOWN_UNIVERSE': 'yours',
+  'launches.STUDIO_LAUNCH_VALIDATE_ARGS': 'yours',
+  'signIn.SIGN_IN_REFUSE_LAUNCHES': 'user',
+  'testCopies.TEST_COPIES_ONLY_PROJECT_PLACES': 'yours',
+  'testCopies.TEST_COPIES_PLACE_FILE_HUB_ONLY': 'yours',
+  'testCopies.TEST_COPIES_PLACE_FILE_MATCHES_PROJECT': 'yours',
+  'testCopies.TEST_COPIES_PLACE_ID_FROM_PROJECT': 'yours',
+  'testCopies.maxPerMachine': 'gateway',
+  'devices.DEVICES_UNANSWERED_SKIPS_PLAYTESTS': 'gateway',
+  'machines.hub': 'gateway',
+  'machines.staleLinkRestart': 'gateway',
+  'playtests.PLAYTESTS_MACHINE_NEEDS_TOOL': 'gateway',
 });
 
 /**
@@ -484,16 +503,17 @@ export const TOOLS_FAULT_BY_REASON = Object.freeze({
  *
  * Why: most feature answers are not marked where they start yet; their wording says whose they are (a timed-out or
  * crashed Studio is Roblox's, a dropped link or a full machine the gateway's, a bad argument or a Luau error the
- * caller's). A Studio error answer no pattern matches is the caller's (the router marks it so).
+ * caller's). A Studio error answer no pattern matches is the caller's (the router marks it so). A gateway feature gives
+ * its own `fault` where the failure is made; a pattern is for words that are Studio's or Roblox's own.
  * Same for everyone: a classification, not a preference.
  * v2: none
  * Learned from: the 10x plan D2, 2026-12-11 (thread errors in diagnosis.md)
  * Applies to: History
  */
 export const TOOLS_FAULT_PATTERNS = Object.freeze([
-  ['roblox', String.raw`got no answer from|stopped answering|went away|did not respond within|no answer within|not responding|quarantined|Studio disconnected|quit unexpectedly|crashed|hasn't finished yet|Place is not open|HTTP 5\d\d|Roblox (?:is down|returned an error|service)`],
+  ['roblox', String.raw`got no answer from|stopped answering|went away|did not respond within|no answer within|not responding|quarantined|Studio disconnected|quit unexpectedly|crashed|hasn't finished yet|Place is not open|Target is not reachable|No OnInvoke handler|another screen_capture was still in progress|access token was rejected|HTTP 5\d\d|Roblox (?:is down|returned an error|service)`],
   ['gateway', String.raw`^Gateway could not run|is not connected|link (?:broke|is down)|waits for its link|limit reached|waiting ahead|gateway restarted|update is waiting|could not save`],
-  ['user', String.raw`turned off|declined|rejected by the user|agentPlay: false|Playtests here is off|in (?:Playtest|Off|Developer) mode|in Playtest or Both mode`],
+  ['user', String.raw`has not been granted|turned off|declined|rejected by the user|agentPlay: false|Playtests here is off|in (?:Playtest|Off|Developer) mode|in Playtest or Both mode`],
   ['yours', String.raw`\bInvalid |needs an? |^Name the|No run_playtest|No Rojo project|no machine is named|is not enabled in the gateway|Only the session|already ended|must be|is \d+ to \d+|not a valid|unknown (?:argument|tool|property|field)|attempt to (?:index|call|perform|compare|concatenate)|:\d+: |SyntaxError|Expected .+ got`],
 ]);
 

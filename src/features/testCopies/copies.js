@@ -25,6 +25,7 @@ import { execFileOffThread } from '../../core/offThreadExec.js';
 import { pickedText } from '../../core/playtestPick.js';
 import { inUseText, purposeFrom } from '../../core/testCopy.js';
 import { fill, errorText } from '../../core/text.js';
+import { refusalFault } from '../../core/fault.js';
 import { baseName, isPlaceFile, isTestCopyFile, processesShown, sameFile, withLogPlaces } from '../../machines/placeHost.js';
 import { isOwnPlaceFile, placeFileMismatch, placeFileName, projectPlaceId, servedPlaceIds } from './project.js';
 import { signedOutMessage } from '../signIn/scan.js';
@@ -220,10 +221,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     }
   };
 
-  /** A refusal as a Decision, answered in v2's shape ({ok: false, error}). @param {Omit<DecisionInit, 'action'>} init @param {Record<string, *>} [extra] */
+  /** A refusal as a Decision, answered in v2's shape ({ok: false, error}) with whose fault it is. @param {Omit<DecisionInit, 'action'>} init @param {Record<string, *>} [extra] */
   const refuse = (init, extra = {}) => {
     const d = activity.decide({ action: 'refuse', ...init });
-    return { ok: false, error: d.forAgent(), ...extra };
+    return { ok: false, error: d.forAgent(), fault: refusalFault(d, d.forAgent()), ...extra };
   };
 
   // ------------------------------------------------------------ download and build
@@ -734,7 +735,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     }
     if (full.length) return { full };
     if (pick.candidates.length === 1 && last) return { refusal: refuse(last) };
-    return { refusal: refuse({ rule: 'machines.mode', summary: `Refused a test copy: no machine can take one (${reasons.join('; ')})`, agentText: AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE, detail: { reasons: reasons.join('; '), hub: router.hub() ? `'${router.hub()}'` : 'the hub' } }) };
+    return { refusal: refuse({ rule: 'machines.mode', summary: `Refused a test copy: no machine can take one (${reasons.join('; ')})`, agentText: AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE, detail: { reasons: reasons.join('; '), fault: 'gateway', hub: router.hub() ? `'${router.hub()}'` : 'the hub' } }) };
   }
 
   /**
@@ -885,11 +886,11 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     const purpose = purposeFrom({ ...args, intent: callCtx.intent ?? callCtx.rawArgs?.intent ?? args.intent });
     // GATEWAY_MODE: the router refuses open_test_copy first; this covers callers inside the gateway (run_playtest).
     const observing = guard.blocked('open_test_copy', { summary: 'Did not make a test copy: observe mode' });
-    if (observing) return { ok: false, error: observing.forAgent() };
+    if (observing) return { ok: false, error: observing.forAgent(), fault: refusalFault(observing, observing.forAgent()) };
     const hub = router.hub();
     if (!hub) return refuse({ rule: 'machines.hub', summary: 'Refused a test copy: there is no hub machine', agentText: 'There is no hub machine: the gateway has no local backend to build on.' });
     const found = deps.projects.find(args.project);
-    if ('error' in found) return { ok: false, error: found.error };
+    if ('error' in found) return { ok: false, error: found.error, fault: 'yours' };
     const project = found.project;
     const place = placeOf(project, args);
     if ('refusal' in place) return place.refusal;
@@ -977,7 +978,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     let file = copy.file;
     if (machine !== hub) {
       try { file = (await reach.host.writePlace(copy.name, await fs.promises.readFile(copy.file))).path; } catch (e) {
-        return { ok: false, stage: 'deliver', error: `Built ${copy.name} but could not copy it to '${machine}': ${errorText(e)}`, hub_file: copy.file };
+        return { ok: false, stage: 'deliver', error: `Built ${copy.name} but could not copy it to '${machine}': ${errorText(e)}`, fault: 'gateway', hub_file: copy.file };
       }
     }
     if (slot) slot.file = file;
@@ -1022,7 +1023,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       if (beforeLaunch) await beforeLaunch();
       const opened = await launcher.open({ machine, file, ...(waitSeconds != null ? { wait_seconds: waitSeconds } : {}) }, { testCopy: true, ...(onLaunched ? { onLaunched } : {}) });
       value.opened = opened;
-      if (!opened.ok) value.ok = false;
+      if (!opened.ok) Object.assign(value, { ok: false }, opened.fault ? { fault: opened.fault } : {});
       // The slot's opening time (the pipeline log's slot lines): from making it to its window connecting (or not).
       const openingMs = now() - started;
       pipelineLog.record('slot', { holder: 'opening', machine, scripted, seconds: Math.round(openingMs / SECOND * TENTHS) / TENTHS, waited_for_room_seconds: Math.round(waited / SECOND * TENTHS) / TENTHS, status: opened.status ?? null, ...(opened.target_studio_id ? { target_studio_id: opened.target_studio_id } : {}) });
@@ -1151,7 +1152,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   async function ticketCall(args) {
     const id = String(args.ticket).trim();
     const t = tickets.get(id);
-    if (!t) return { ok: false, ticket: id, error: `Ticket ${id} is not known: it was collected already, the gateway restarted, or it is not from open_test_copy. Call open_test_copy without a ticket for a new copy.` };
+    if (!t) return { ok: false, ticket: id, fault: 'yours', error: `Ticket ${id} is not known: it was collected already, the gateway restarted, or it is not from open_test_copy. Call open_test_copy without a ticket for a new copy.` };
     if (args.release === true) {
       if (t.state === 'waiting') {
         t.released = true;
@@ -1337,7 +1338,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   async function closeCopy(targetStudioId, why = '', reason) {
     const id = String(targetStudioId || '').trim();
     const copy = testCopyOf(id);
-    if (!copy) return { ok: false, error: `'${id}' is not a test copy the gateway opened.` };
+    if (!copy) return { ok: false, error: `'${id}' is not a test copy the gateway opened.`, fault: 'yours' };
     // Its window leaving the list meanwhile is this close (windowGone leaves it to us).
     closingNow.add(id);
     try {
@@ -1354,9 +1355,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    */
   async function closeCopyNow(id, copy, why, reason) {
     const observing = guard.blocked('close', { machine: copy.machine, studio: id, summary: `Did not close test copy ${id}: observe mode`, detail: { file: copy.file } });
-    if (observing) return { ok: false, target_studio_id: id, closed: false, error: observing.forAgent() };
+    if (observing) return { ok: false, target_studio_id: id, closed: false, error: observing.forAgent(), fault: refusalFault(observing, observing.forAgent()) };
     const reach = hostFor(copy.machine);
-    if ('problem' in reach) return { ok: false, error: activity.decide({ action: 'refuse', ...reach.problem }).forAgent() };
+    if ('problem' in reach) return refuse(reach.problem);
     /** @type {import('../../machines/placeHost.js').PlaceProcess[]} */
     let procs;
     try { procs = await reach.host.listStudioProcesses({ fresh: true }); } catch (e) {

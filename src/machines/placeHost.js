@@ -349,7 +349,7 @@ export function placeHostResolver({ router, rules, make, ...hostDeps }) {
     const backend = router.backends.get(machine);
     if (!backend || !backend.enabled) {
       const names = router.enabled().map((b) => `'${b.id}'`).join(', ') || 'none';
-      return { problem: { rule: 'machines.enabled', machine, summary: `Machine '${machine}' is not enabled`, agentText: `Machine '${machine}' is not enabled in the gateway. Machines: ${names}.`, detail: { machine } } };
+      return { problem: { rule: 'machines.enabled', machine, summary: `Machine '${machine}' is not enabled`, agentText: `Machine '${machine}' is not enabled in the gateway. Machines: ${names}.`, detail: { machine, known: Boolean(backend) } } };
     }
     const label = backend.label;
     let host = made.get(machine) ?? make?.(machine, backend) ?? null;

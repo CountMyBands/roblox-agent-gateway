@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Decision } from '../src/rules/decision.js';
 import { pickPlaytestMachines, pickedText } from '../src/core/playtestPick.js';
+import { refusalFault } from '../src/core/fault.js';
 import { purposeFrom } from '../src/core/testCopy.js';
 import { TEST_COPIES_PURPOSE_MAX_CHARS } from '../src/constants/testCopies.js';
 
@@ -184,4 +185,16 @@ test('DEVICES_UNANSWERED_SKIPS_PLAYTESTS (DE, 2026-12-12): a machine whose app l
   assert.deepEqual(asked.candidates, []);
   assert.equal(asked.refusal.constant, 'devices.DEVICES_UNANSWERED_SKIPS_PLAYTESTS');
   assert.deepEqual(pick(r, { machines: [up('agent', { unanswered: null }), up('mac2')] }).candidates, ['agent', 'mac2'], 'answering again, it takes copies again');
+});
+
+test("a refused pick says whose fault it is: a down machine the gateway's, only signed-out machines the user's, a wrong name the caller's", () => {
+  const r = rules({ machines: allow('agent', 'mac2') });
+  const fault = (p) => refusalFault(p.refusal, said(r, p.refusal));
+  const out = { signIn: 'signed_out' };
+  assert.equal(fault(pick(r, { asked: 'agent', machines: [up('win'), up('agent', { state: 'down' }), up('mac2')] })), 'gateway');
+  assert.equal(fault(pick(r, { asked: 'agent', machines: [up('win'), up('agent', out), up('mac2')] })), 'user');
+  assert.equal(fault(pick(r, { machines: [up('win'), up('agent', out), up('mac2', out)] })), 'user');
+  assert.equal(fault(pick(r, { machines: [up('win'), up('agent', out), up('mac2', { state: 'down' })] })), 'gateway');
+  assert.equal(fault(pick(r, { asked: 'nowhere' })), 'yours');
+  assert.equal(fault(pick(r, { asked: 'igloo' })), 'user', "its Mode is the user's choice");
 });
