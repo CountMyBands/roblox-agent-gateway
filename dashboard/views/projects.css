@@ -152,5 +152,5 @@
 .wdlg.rl .rl-b { padding: 0; }
 .rl-lines { height: min(56vh, 520px); overflow: auto; padding: 12px 24px; font: 12px/18px var(--mono); color: var(--ink-2); background: var(--page); }
 .rl-line { display: flex; gap: 14px; }
-.rl-t { flex: none; width: 58px; color: var(--faint); }
+.rl-t { flex: none; min-width: 80px; white-space: nowrap; color: var(--faint); }
 .rl-x { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }

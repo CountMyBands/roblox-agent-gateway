@@ -207,11 +207,11 @@ test('not screened (the user 2026-12-14: "it didnt scan", while the page read Fl
   assert.doesNotMatch(src, /\['Screening', request\.review/, 'the raw error is asset_request_status\' screening_error, never shown (the user 2026-12-15)');
 });
 
-test('the head\'s facts end in … instead of running into each other (the user 2026-12-14: a long game name ran into the model)', () => {
+test('the head\'s facts go on a second line instead of running into each other (the user 2026-12-14: a long game name ran into the model)', () => {
   const css = fs.readFileSync(new URL('../dashboard/views/uploads.css', import.meta.url), 'utf-8');
-  assert.match(css, /\.up-head-sub \.meta-row \{ white-space: nowrap; flex: 0 1 auto; \}/);
+  assert.match(css, /\.up-head-sub \.meta \{[^}]*flex-wrap: wrap;/);
+  assert.match(css, /\.up-head-sub \.meta-row \{ white-space: nowrap; flex: 0 1 auto; max-width: 100%; \}/, 'one longer than the line stays inside it');
   assert.match(css, /\.up-head-sub \.meta-row \.meta-t \{ overflow: hidden; text-overflow: ellipsis;/);
-  assert.match(css, /\.up-head-sub \.meta-row:first-child \{ flex-shrink: 1000; \}/, 'the game name shrinks first');
 });
 
 test('History names who a file really went up as, and says the game grant in words', () => {

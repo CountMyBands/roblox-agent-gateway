@@ -113,12 +113,12 @@
   .wdlg-b { flex: 1 1 auto; min-height: 0; overflow: auto; }
 }
 @media (max-width: 600px) {
-  .dlg { width: calc(100vw - 20px); max-width: none; }
+  .dlg, .wdlg { width: calc(100vw - 24px); max-width: calc(100vw - 24px); }
   .wdlg-h { padding-left: 16px; padding-right: 10px; }
   .wdlg-b { padding: 14px 16px; }
   .wdlg-f { flex-wrap: wrap; padding: 12px 16px; }
   .dlg-actions { flex-wrap: wrap; }
-  .tabs, .wdlg.compact .tabs { padding-left: 10px; padding-right: 10px; overflow-x: auto; overflow-y: hidden; }
+  .tabs, .wdlg.compact .tabs { padding-left: 10px; padding-right: 10px; flex-wrap: wrap; }
   .tabs button { flex: none; }
   .conn-bar { margin-left: 16px; margin-right: 16px; }
   .code-box { flex-wrap: wrap; justify-content: center; }

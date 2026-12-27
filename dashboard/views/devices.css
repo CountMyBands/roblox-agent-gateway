@@ -186,6 +186,8 @@
 .dv-zoom .pct { font-size: 12px; font-weight: 600; color: var(--ink); min-width: 52px; font-variant-numeric: tabular-nums; }
 .dv-zoom .fit svg { width: 12px; height: 12px; }
 .dv.panel-open .dv-legend { right: 408px; }
+/* No room beside the panel for the legend's words and the zoom buttons: the buttons stay whole. */
+@media (max-width: 1400px) { .dv.panel-open .dv-legend > span { display: none; } }
 
 /* ---------- Unified 384px Right Side Inspector (matches Uploads Waiting & History!) */
 .dv-panel { display: none; }
@@ -346,7 +348,6 @@
 /* Narrow screens (theme.css says the two steps): the panel covers the whole map on a phone. */
 @media (max-width: 900px) {
   .dv-legend { left: 14px; right: 14px; }
-  .dv.panel-open .dv-legend > span { display: none; }
 }
 @media (max-width: 600px) {
   .dv-legend > span { display: none; }

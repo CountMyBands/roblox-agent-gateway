@@ -173,17 +173,24 @@ function markHoldsSeen(keys) {
 const lookOf = (key) => { const p = problemOf(key); return { sev: p.level === 'critical' ? 'crit' : 'warn', icon: p.icon }; };
 
 /**
- * What needs you on Keys, one item per icon there: the sidebar's badge and the pill both count these, so they agree.
+ * What needs you on Keys, one item per key to look at however many slots it signs (one thing to do is one row): the
+ * sidebar's badge and the pill both count these, so they agree.
  * @returns {NeedsItem[]}
  */
 function keysNeedYou() {
   const { keys = [], slots = [], cookie = null } = shellData.keys ?? {};
   const seen = readSeenHolds();
+  /** @type {Map<string, *>} the slot that says what is wrong with each key: a failed check before a missing scope */
+  const bad = new Map();
+  for (const s of slots) {
+    if (s.use === 'openCloud' || s.generic || s.fallback || (s.status !== 'missing' && s.status !== 'failed')) continue;
+    const id = s.keyId ?? s.use;
+    if (!bad.has(id) || s.status === 'failed') bad.set(id, s);
+  }
   return [
     ...keys.filter((/** @type {*} */ k) => isModeratedHold(k) && !seen.has(holdToken(k)))
       .map((/** @type {*} */ k) => ({ ...lookOf('keyHeld'), label: `Key ${k.label || k.id} is held`, sub: 'Keys', hash: `#/keys?key=${encodeURIComponent(k.id)}` })),
-    ...slots.filter((/** @type {*} */ s) => s.use !== 'openCloud' && !s.generic && !s.fallback && (s.status === 'missing' || s.status === 'failed'))
-      .map((/** @type {*} */ s) => ({ ...lookOf(s.status === 'missing' ? 'scopeMissing' : 'keyCheckFailed'), label: `${s.label} key ${s.status === 'missing' ? 'missing scope' : 'needs check'}`, sub: 'Keys', hash: `#/keys?focus=${encodeURIComponent(s.use)}` })),
+    ...[...bad.values()].map((s) => ({ ...lookOf(s.status === 'missing' ? 'scopeMissing' : 'keyCheckFailed'), label: `Key ${s.keyLabel || s.label} ${s.status === 'missing' ? 'is missing a scope' : 'needs a check'}`, sub: 'Keys', hash: `#/keys?focus=${encodeURIComponent(s.use)}` })),
     ...(cookie?.set && cookie.valid === false ? [{ ...lookOf('cookieInvalid'), label: 'Roblox cookie invalid', sub: 'Keys', hash: '#/keys' }] : []),
   ];
 }
@@ -398,7 +405,7 @@ function drawJump() {
     }
   };
   const inputEl = h('input', {
-    type: 'text', value: jumpQuery, placeholder: 'Jump to machine, window, copy, project, key, or setting…',
+    type: 'text', value: jumpQuery, placeholder: 'Jump to anything…',
     'aria-label': 'Jump to anything',
     oninput: (e) => { jumpQuery = e.target.value; jumpIdx = 0; drawJumpList(); },
     onkeydown: (e) => {
@@ -439,7 +446,8 @@ function drawJump() {
   drawJumpList();
   render(host, h('div', { class: 'jump-scrim', onclick: (e) => { if (e.target === e.currentTarget) closeJump(); } },
     h('div', { class: 'jump-box', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Jump bar' },
-      h('div', { class: 'jump-in' }, icon('search'), inputEl, h('kbd', { class: 'kbd' }, 'Esc')),
+      h('div', { class: 'jump-in' }, icon('search'), inputEl, h('kbd', { class: 'kbd' }, 'Esc'),
+        h('button', { class: 'jump-x', type: 'button', 'aria-label': 'Close', onclick: () => closeJump() }, icon('close'))),
       listEl,
       h('div', { class: 'jump-foot' },
         h('span', null, h('kbd', { class: 'kbd' }, '↑↓'), ' navigate'),

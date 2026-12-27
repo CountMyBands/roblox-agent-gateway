@@ -58,7 +58,8 @@
 .ky-slot-l { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .ky-slot-nm { font-size: 13.5px; font-weight: 500; color: var(--ink); }
 .ky-slot-qual { font-size: 11.5px; color: var(--muted); }
-.ky-slot-qual .miss { color: var(--warn); }
+/* Amber only where the slot can't work; a scope it can do without is grey like the rest. */
+.ky-slot-row.warn .ky-slot-qual .miss { color: var(--warn); }
 
 /* Droppable slot box — compact right-aligned picker sized to fit the longest key name */
 .ky-drop {

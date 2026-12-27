@@ -26,10 +26,13 @@ const BADGE = text('#nav a[href="#/keys"] .count');
 const UPLOADS = text('#nav a[href="#/uploads"] .count');
 const PILL = text('.triage-pill .t-txt');
 
-/** One failed key slot, one lacking a scope and a refused cookie. @param {*} json */
+/** A failed key in two slots, one lacking a scope and a refused cookie: three things to do. @param {*} json */
 const badKeys = (json) => ({
   ...json, keys: [], cookie: { set: true, valid: false },
-  slots: [{ use: 'images', label: 'Images', status: 'failed' }, { use: 'audio', label: 'Audio', status: 'missing' }],
+  slots: [
+    { use: 'images', label: 'Images', keyId: 'k1', keyLabel: 'main', status: 'failed' }, { use: 'models', label: 'Models', keyId: 'k1', keyLabel: 'main', status: 'failed' },
+    { use: 'audio', label: 'Audio', keyId: 'k2', keyLabel: 'spare', status: 'missing' },
+  ],
 });
 
 test("one failed background read keeps the last known counts; they move again once it works", { skip: NO_CHROME }, async () => {
@@ -64,7 +67,7 @@ test('the Keys badge and the list of what needs you agree, in number and in colo
     assert.deepEqual(await b.eval(`[document.querySelector('#nav a[href="#/keys"] .count').classList.contains('bad'), document.querySelector('.triage-pill').classList.contains('bad')]`), [true, true], 'both red: a key check failed');
     await b.eval(`document.querySelector('.triage-pill').click()`);
     const rows = await b.eval(`[...document.querySelectorAll('.triage-row')].map((r) => [r.querySelector('.t-txt').textContent, r.querySelector('.t-ic').classList.contains('crit')])`);
-    assert.deepEqual(rows, [['Images key needs check', true], ['Roblox cookie invalid', true], ['Audio key missing scope', false]]);
+    assert.deepEqual(rows, [['Key main needs a check', true], ['Roblox cookie invalid', true], ['Key spare is missing a scope', false]]);
   } finally { srv.answer(null); }
 });
 

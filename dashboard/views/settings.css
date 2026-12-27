@@ -167,6 +167,7 @@
 
 /* Narrow screens (theme.css says the two steps): Settings fills the screen, its pages in one row that scrolls sideways. */
 @media (max-width: 900px) {
+  .set-search kbd { display: none; }
   .set-win { width: 100vw; height: 100dvh; max-width: none; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); border: 0; border-radius: 0; }
   .set-side { min-width: 0; padding: 8px 10px 6px; border-right: 0; border-bottom: 1px solid var(--line); }
   .set-nav { flex: none; flex-direction: row; align-items: center; overflow-x: auto; }
