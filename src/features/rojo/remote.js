@@ -12,7 +12,7 @@ import path from 'node:path';
  * @typedef {object} RemoteExtras
  * @property {true} remote
  * @property {string} machine
- * @property {(pid: number|null, port: number, log: string) => Promise<{alive: boolean, server: ServerInfo|null, last: string|null}>} check  one trip: the pid, the port and the log's last line; throws when the machine can't be reached
+ * @property {(pid: number|null, port: number, log: string, file?: string) => Promise<{alive: boolean, server: ServerInfo|null, last: string|null, placeIds?: number[]|null}>} check  one trip: the pid, port, log and project places; throws when the machine can't be reached
  * @property {(file: string) => Promise<string|null>} read  a file's text there, null when there is none
  * @property {(folder: string) => Promise<void>} reveal  shows a folder in its file browser there; throws when it is not there
  * @property {(project: {id: string}) => string} logOf  where a project's server log is there (for people)

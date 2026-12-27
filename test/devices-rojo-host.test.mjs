@@ -95,6 +95,31 @@ async function linked({ rojoHost = true, tunnels } = {}) {
   };
 }
 
+test('remote place changes reach a stopped project and adding the same path on the hub stays local', async () => {
+  const w = await linked();
+  try {
+    const file = project(path.join(w.home, 'Hollow', 'default.project.json'), { servePlaceIds: [555] });
+    const add = () => w.rojo.api.add({ projectPath: file, machine: 'laptop' });
+    const remote = (await add()).project;
+    const local = (await w.rojo.api.add({ projectPath: file })).project;
+    assert.equal(local.machine, 'win');
+    assert.notEqual(local.id, remote.id);
+    const places = () => w.rojo.api.list().find((p) => p.id === remote.id).placeIds;
+    project(file, { servePlaceIds: [666, 777] });
+    await w.rojo.servers.refresh();
+    assert.deepEqual(places(), [666, 777]);
+    project(file);
+    await w.rojo.servers.refresh();
+    assert.equal(places(), null);
+    project(file, { servePlaceIds: [888] });
+    assert.deepEqual((await add()).project.placeIds, [888]);
+    assert.equal(w.rojo.api.list().length, 2);
+    await assert.rejects(w.ask('rojo.check', { port: remote.port, file: path.join(w.home, 'notes.txt') }), /project.json/);
+  } finally {
+    await w.close();
+  }
+});
+
 test('a project on a machine paired by code: read, started, checked and stopped there through its app', async () => {
   const w = await linked();
   try {

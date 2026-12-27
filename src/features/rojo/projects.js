@@ -49,7 +49,7 @@ import { backoffFor } from '../../core/backoff.js';
  * @property {string} folderPath
  * @property {number} port
  * @property {string|null} host       machine that serves it; null = the hub (a project added from this PC's disk)
- * @property {number[]|null} [placeIds]  a remote project's servePlaceIds, read when it was added (a hub project's are read from its file)
+ * @property {number[]|null} [placeIds]  a remote project's servePlaceIds, refreshed by its host
  * @property {Promise<void>|null} [launching]  a remote start under way (its pid comes back through its app)
  * @property {number} [checkedAt]     when a remote server was last checked
  * @property {boolean} [unreachable]  the last remote check could not reach its host
@@ -383,7 +383,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
    * check through its app (every ROJO_REMOTE_CHECK_MS once running). null: nothing
    * to read now (a remote start under way, a running remote server checked
    * recently, or its host can't be reached: the detail says so).
-   * @param {Project} project @returns {Promise<{server: ServerInfo|null, alive: boolean}|null>}
+   * @param {Project} project @returns {Promise<{server: ServerInfo|null, alive: boolean, placeIds?: number[]|null}|null>}
    */
   async function readServer(project) {
     const procs = procsFor(project);
@@ -395,13 +395,15 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     if (recent && (project.state === 'running' || project.unreachable)) return null;
     project.checkedAt = now();
     try {
-      const st = await procs.check(project.pid, project.port, path.basename(project.logPath));
+      const st = await procs.check(project.pid, project.port, path.basename(project.logPath), project.projectPath);
       project.unreachable = false;
+      // Older apps only send the running server's expectedPlaceIds. An explicit null clears the old list.
+      const ids = st.placeIds === undefined ? st.server?.expectedPlaceIds : st.placeIds;
       if (st.last && st.last !== project.remoteLast) {
         project.remoteLast = st.last;
         note(project, 'rojo', st.last);
       }
-      return { server: st.server, alive: st.alive };
+      return { server: st.server, alive: st.alive, placeIds: ids };
     } catch (e) {
       project.unreachable = true;
       if (project.pid || project.desiredRunning) project.detail = `Can't reach '${project.host}' to check its Rojo server: ${e instanceof Error ? e.message : e}`;
@@ -413,6 +415,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
   async function refreshOne(project) {
     const read = await readServer(project);
     if (!read) return;
+    if (read.placeIds === null || Array.isArray(read.placeIds)) updatePlaceIds(project, read.placeIds);
     const { server, alive } = read;
     if (server) {
       if (project.state !== 'running') note(project, 'gateway', `Serving ${server.projectName || project.name} on port ${project.port} (Rojo ${server.serverVersion || '?'})`);
@@ -513,7 +516,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
       pid: p.pid,
       desiredRunning: p.desiredRunning,
       lastSyncedAt: p.lastSyncedAt ? new Date(p.lastSyncedAt).toISOString() : null,
-      placeIds: (remoteHost ? p.placeIds : meta?.ids ?? null) ?? p.server?.expectedPlaceIds ?? null,
+      placeIds: remoteHost ? p.placeIds ?? null : meta?.ids ?? p.server?.expectedPlaceIds ?? null,
       ...(remoteHost ? { hostLog: procsFor(p).logOf?.(p) || null } : {}),
       ...(p.server ? { server: p.server } : {}),
       // Its project file on this PC is gone (the folder was deleted or moved): nothing offers Sync or Start for it,
@@ -570,7 +573,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     if (!PROJECT_FILE.test(projectPath)) return { error: 'Choose a .project.json or .project.jsonc file.' };
     if (!fs.existsSync(projectPath)) return { error: `There is no project file at ${projectPath}.` };
     try { readJson(projectPath); } catch (e) { return { error: `The project file is not valid JSON: ${e instanceof Error ? e.message : e}` }; }
-    const existing = [...projects.values()].find((p) => p.projectPath.toLowerCase() === projectPath.toLowerCase());
+    const existing = [...projects.values()].find((p) => !isRemote(p) && p.projectPath.toLowerCase() === projectPath.toLowerCase());
     if (existing) {
       if (start) {
         const refused = setRunning(existing, true);
@@ -596,6 +599,14 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     return { project: publicProject(project) };
   }
 
+  /** @param {Project} project @param {number[]|null} ids */
+  function updatePlaceIds(project, ids) {
+    const next = ids?.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0) ?? null;
+    if (JSON.stringify(next) === JSON.stringify(project.placeIds)) return;
+    project.placeIds = next;
+    save();
+  }
+
   /**
    * Adds a project whose folder is on another machine (one paired by code
    * that may host, rojo.mayHost): its file is read there to name
@@ -613,14 +624,6 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     if (!PROJECT_FILE.test(projectPath)) return { error: 'Choose a .project.json or .project.jsonc file.' };
     const hp = hostPaths(projectPath);
     const fold = (/** @type {string} */ s) => (hp === path.win32 ? s.toLowerCase() : s);
-    const existing = [...projects.values()].find((p) => p.host === machine && fold(p.projectPath) === fold(projectPath));
-    if (existing) {
-      if (start) {
-        const refused = setRunning(existing, true);
-        if (refused) return { error: refused.forAgent(), refusal: refused };
-      }
-      return { project: publicProject(existing), existing: true };
-    }
     const fileName = hp.basename(projectPath).replace(PROJECT_FILE, '');
     const refusal = hostRefusal(/** @type {Project} */ ({ name: fileName, host: machine }));
     if (refusal) { const d = activity.decide(refusal); return { error: d.forAgent(), refusal: d }; }
@@ -633,6 +636,15 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     try { value = parseJsonc(text); } catch (e) { return { error: `The project file is not valid JSON: ${e instanceof Error ? e.message : e}` }; }
     const name = typeof value?.name === 'string' && value.name.trim() ? value.name.trim() : fileName;
     const placeIds = Array.isArray(value?.servePlaceIds) ? value.servePlaceIds.map(Number).filter((/** @type {number} */ id) => Number.isSafeInteger(id) && id > 0) : null;
+    const existing = [...projects.values()].find((p) => p.host === machine && fold(p.projectPath) === fold(projectPath));
+    if (existing) {
+      updatePlaceIds(existing, placeIds);
+      if (start) {
+        const refused = setRunning(existing, true);
+        if (refused) return { error: refused.forAgent(), refusal: refused };
+      }
+      return { project: publicProject(existing), existing: true };
+    }
     const id = stableId(projectPath, { name, machine });
     /** @type {Project} */
     const project = {

@@ -274,7 +274,7 @@ is away keeps its server's pid; its calls fail with why until it is back.
 hub -> app  rojo.read {"file"}                       {"text"} | {"missing":true}; only a .project.json(c),
                                                      git's HEAD or a worktree's .git pointer (the branch)
 hub -> app  rojo.start {"file","address","port","log"}  {"pid","logDir"} | {"error":"the project file is gone"}
-hub -> app  rojo.check {"pid"|null,"port","log"|null}   {"alive","server","last","logDir"}
+hub -> app  rojo.check {"pid"|null,"port","log"|null,"file"?}   {"alive","server","last","logDir","placeIds"?}
 hub -> app  rojo.isRojo {"pid"}                      {"rojo","alive"}
 hub -> app  rojo.kill {"pid"}                        {"ok":true}; refused unless the pid is Rojo
 hub -> app  rojo.reveal {"folder"}                   {"ok"}: Explorer or Finder there

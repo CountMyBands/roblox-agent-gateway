@@ -12,8 +12,8 @@
 //                                 the Rojo findRojo picks (ROJO_REMOTE_COMMAND on PATH and ROJO_REMOTE_PATH's folders
 //                                 first, so a project's Rokit pin wins; else the app's bundled one), its output in this app's own
 //                                 logs folder (<data>/logs/rojo, ROJO_LOGS_FOLDER): {pid, logDir} | {error}
-//   rojo.check {pid, port, log}   {alive, server, last, logDir}: the pid alive, the port's /api/rojo (probe), the
-//                                 log's last line
+//   rojo.check {pid, port, log, file?}   {alive, server, last, logDir, placeIds?}: the pid alive, the port's
+//                                 /api/rojo (probe), the log's last line and the project's current servePlaceIds
 //   rojo.isRojo {pid}             {rojo, alive}
 //   rojo.kill {pid}               only a process that is Rojo (ROJO_KILL_ONLY_REAL_ROJO); else refused
 //   rojo.reveal {folder}          shows a folder here in Explorer or Finder: {ok}
@@ -31,6 +31,7 @@ import { realProcesses, resolveRojoCommand } from '../features/rojo/adapters.js'
 import { revealOnThisPc } from '../features/rojo/details.js';
 import { PROJECT_FILE_NAME, cloneHere, expand, findHere, isGitUrl, listHere, repoName } from '../features/rojo/picker.js';
 import { checkHostPath } from '../features/rojo/remote.js';
+import { projectPlaceIds } from '../features/rojo/projects.js';
 import { validPort } from './routes.js';
 import { ROJO_KILL_ONLY_REAL_ROJO, ROJO_LOGS_FOLDER, ROJO_REMOTE_COMMAND, ROJO_REMOTE_PATH, ROJO_SERVE_ADDRESS } from '../constants/rojo.js';
 
@@ -200,8 +201,11 @@ export function createRojoHost({ dataDir, processes = realProcesses, rojoCommand
       const pid = p.pid == null || p.pid === 0 ? null : pidOf(p.pid);
       const port = portOf(p.port);
       const logPath = p.log == null || p.log === '' ? null : logFile(p.log);
+      const file = p.file == null ? null : here(p.file, 'a project file');
+      if (file && !PROJECT_FILE_NAME.test(paths.basename(file))) throw new Error('rojo.check needs a .project.json or .project.jsonc file.');
       const server = await processes.probe(port, ROJO_SERVE_ADDRESS);
-      return { alive: pid ? processes.alive(pid) : false, server: server ?? null, last: logPath ? lastLine(logPath) : null, logDir };
+      return { alive: pid ? processes.alive(pid) : false, server: server ?? null, last: logPath ? lastLine(logPath) : null, logDir,
+        ...(file ? { placeIds: projectPlaceIds(file) } : {}) };
     },
     'rojo.isRojo': async (p) => {
       const pid = pidOf(p.pid);

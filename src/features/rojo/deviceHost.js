@@ -55,14 +55,14 @@ export function createDeviceRojoProcesses({ machine, call, os = null }) {
   };
   const checkPath = (/** @type {*} */ file) => checkHostPath(file, os);
 
-  /** @param {number|null} pid @param {number} port @param {string} log the server log's file name there ('' none) */
-  async function check(pid, port, log) {
-    const out = await ask('rojo.check', { pid: pid ? int(pid) : null, port: int(port), log: log || null });
+  /** @param {number|null} pid @param {number} port @param {string} log the server log's file name there ('' none) @param {string} [file] */
+  async function check(pid, port, log, file) {
+    const out = await ask('rojo.check', { pid: pid ? int(pid) : null, port: int(port), log: log || null, ...(file ? { file: checkPath(file) } : {}) });
     const alive = Boolean(pid) && out.alive === true;
     if (pid) known.set(pid, alive);
     const server = out.server && typeof out.server === 'object' ? out.server : null;
     const last = typeof out.last === 'string' && out.last.trim() ? out.last.replace(/\s+$/, '') : null;
-    return { alive, server, last };
+    return { alive, server, last, placeIds: out.placeIds };
   }
 
   return {
@@ -105,7 +105,7 @@ export function createDeviceRojoProcesses({ machine, call, os = null }) {
     async probe(port) {
       return (await check(null, port, '')).server;
     },
-    check: (pid, port, log) => check(pid, port, log),
+    check,
     async read(file) {
       const out = await ask('rojo.read', { file: checkPath(file) });
       return out.missing ? null : String(out.text ?? '');
