@@ -788,3 +788,30 @@ export const UPDATES_RENAME_TRIES = 20;
  * Applies to: Updates
  */
 export const UPDATES_RENAME_DELAY_MS = 250;
+
+// ------------------------------------------------------------ problems with the gateway itself (src/features/problems)
+
+/**
+ * The file in the data folder that keeps the problems Activity's Problems list shows.
+ *
+ * Why: a report is read when the user looks, which may be after a restart.
+ * v2: none: new in v3
+ */
+export const PROBLEMS_FILE = 'problems.json';
+
+/**
+ * How many characters of a report are kept; the rest is cut.
+ *
+ * Why: enough for what happened with an error's text, and one row stays readable.
+ * v2: none: new in v3
+ * Applies to: report_gateway_problem
+ */
+export const PROBLEMS_TEXT_CHARS = 1000;
+
+/**
+ * How many reports are kept; past it the one not reported for longest goes.
+ *
+ * Why: nobody has to clear the list, so the file must not grow for ever.
+ * v2: none: new in v3
+ */
+export const PROBLEMS_REPORTS_KEPT = 200;

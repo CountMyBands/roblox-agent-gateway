@@ -19,6 +19,7 @@ const router = ({ hub, testers, machines }) => ({
 // for playtests and reference place files that need Play (Alex, 2026-12-06, AGENT_TEXT_INSTRUCTIONS_PLAYTEST_IN_COPY),
 // edits go to whichever Studio has the game open, the hub's first (Alex, 2026-12-07, AGENT_TEXT_INSTRUCTIONS_EDIT_WHERE_OPEN),
 // and changed code is synced into a copy with sync_test_copy (Alex, 2026-12-11, AGENT_TEXT_INSTRUCTIONS_PLAYTEST_IN_COPY).
+// v2's lines, plus the one v3 added on purpose: report_gateway_problem.
 const V2_RULES = `Rules:
 - Open Studio only through open_place (or open_test_copy), never any other way. Close a window you opened with close_studio once you are done with it; leave the user's own Studios open unless they ask you to close one.
 - Make in-Studio edits (building, moving instances, editing the place) in a Studio that has the game open: the user's on the hub, 'pc', first, else one open on another machine.
@@ -29,7 +30,8 @@ const V2_RULES = `Rules:
 - Use the gateway's tools instead of hand-rolled execute_luau for moving instances (copy_instance/paste_instance), loading .rbxm/.rbxmx files from the hub's disk (insert_instance), Rojo syncs (rojo_connect) and animation uploads (upload_animations).
 - Every upload to Roblox goes through the gateway's upload tools and waits for the user's approval; never use another path or resend a request that is still pending. To withdraw a pending request you no longer want, cancel it with cancel_asset_request instead of asking the user to decline it.
 - Every image a tool returns is also saved on the hub and the result says where. Copy it where you need it with save_image; never write or decode an image's base64 through PowerShell or another shell (antivirus blocks those commands as malicious).
-- Diagnose with gateway_status; restart a machine with gateway_restart only when it is down, never for one unresponsive Studio.`;
+- Diagnose with gateway_status; restart a machine with gateway_restart only when it is down, never for one unresponsive Studio.
+- When the gateway itself misbehaves (not your own mistake or a normal wait), say so with report_gateway_problem.`;
 
 test("P20: machines set up as v2's were get v2's rule lines word for word", () => {
   const text = instructions(createRegistry(), router({ hub: 'pc', testers: ['lap'], machines: [['pc', 'Windows PC (local)'], ['lap', "Ann's laptop (SSH)"], ['den', "Bo's PC (SSH)"]] }));

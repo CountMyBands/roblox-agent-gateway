@@ -529,7 +529,10 @@ try {
     await imacAgent.connect(new StreamableHTTPClientTransport(new URL(imacMcp)));
     await imacAgent.callTool({ name: 'list_roblox_studios', arguments: { intent: 'See which Studios are open, from the iMac' } });
     await imacAgent.callTool({ name: 'execute_luau', arguments: { target_studio_id: `${PAIRED}:obby`, datamodel_type: 'Edit', code: 'return workspace.Checkpoints:GetAttribute("Count")', intent: 'Check the obby checkpoints from the iMac' } });
+    await imacAgent.callTool({ name: 'report_gateway_problem', arguments: { problem: "screen_capture answered with the picture of the window I had closed a minute before.", tool: 'screen_capture', where: PAIRED, intent: 'Say that the capture was stale' } });
   }
+  // Problems with the gateway itself (Activity's Problems): one said three times is one row.
+  for (let i = 0; i < 3; i++) await call('report_gateway_problem', { problem: 'open_test_copy said the copy was open, but its window never showed up in list_roblox_studios. I waited four minutes, asked again and got the same answer, so I opened a second copy to go on.', tool: 'open_test_copy', where: 'agent', intent: 'Say that the copy never showed up' });
 } catch (e) {
   console.error(`demo: seeding failed: ${e instanceof Error ? e.stack : e}`);
   await stop(1);

@@ -68,6 +68,8 @@ import { createFeature as createRojo } from '../features/rojo/index.js';
 import { createFeature as createScripted } from '../features/scripted/index.js';
 import { createFeature as createStatus } from '../features/status/index.js';
 import { createFeature as createSetup } from '../features/setup/index.js';
+import { createFeature as createProblems } from '../features/problems/index.js';
+import { createProblemStore } from '../features/problems/store.js';
 import { createFeature as createDeviceTools } from '../features/devices/index.js';
 import { createFeature as createSettingsTools } from '../features/settings/index.js';
 import { createSettings } from './settings.js';
@@ -683,12 +685,18 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   });
   router.use({ tools: setup.tools });
   features.push(setup);
+  // Problems with the gateway itself, reported by agents (report_gateway_problem), for Activity's Problems.
+  const problemStore = createProblemStore({ dataDir, ...(deps.now ? { now: deps.now } : {}) });
+  if (problemStore.error) activity.event({ type: 'problems', message: problemStore.error.message });
+  const problems = createProblems({ router, store: problemStore, version: VERSION, appVersion: (m) => (m === router.hub() ? VERSION : devices?.describe(m)?.app ?? null) });
+  router.use({ tools: problems.tools });
+  features.push(problems);
   /** @type {number|null} */
   let listening = null;
   const applyRules = createRulesApplier({ rules, activity, backends: () => router.backends.values(), devices, rojo, playtests: playtests.playtests });
   const api = apiRouter({
     rules, store, settings, activity, router, auth, leases, adding, devices,
-    features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted, devices: deviceTools, launch: L, keys, deviceHealth, staleLinks, setup },
+    features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted, devices: deviceTools, launch: L, keys, deviceHealth, staleLinks, setup, problems },
     info: () => ({ version: VERSION, port: listening, devicePort: devices?.listening?.port ?? null }),
     // A settings change takes effect at once (rulesApplied.js): the playtest queue, the device port's LAN side,
     // machines turned on or off, and Rojo leases the rules now refuse.

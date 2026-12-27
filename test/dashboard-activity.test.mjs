@@ -166,6 +166,21 @@ test("a failed Play call does not turn a lane to Play", () => {
   assert.deepEqual(lane.segs.map((s) => s.kind), ['edit']);
 });
 
+test('Problems: one row per problem with its count, machine names, and what the reporter used; the machine and search filters hold', () => {
+  const labels = A.labelsFrom({ machines: [{ id: 'win', label: 'Windows PC' }, { id: 'igloo', label: 'Igloo' }], studios: [{ id: 'win:harbor', place: { name: 'Hollow Game' } }] });
+  const now = Date.now();
+  const problems = { reports: [
+    { id: 'a', text: 'The copy never opened', tool: 'open_test_copy', machine: 'igloo', studio: 'igloo:gone', client: 'Claude Code', via: 'igloo', gateway: '3.0.2', app: '3.0.1', at: at(30 * MIN, now), lastAt: at(MIN, now), count: 3 },
+    { id: 'b', text: 'It hung', machine: 'win', studio: 'win:harbor', client: 'Codex', gateway: '3.0.2', app: '3.0.2', at: at(5 * MIN, now), lastAt: at(5 * MIN, now), count: 1 },
+  ] };
+  const [a, b] = A.problemRows(problems, {}, labels);
+  assert.deepEqual([a.who, a.machineLabel, a.studio, a.times, a.facts, Boolean(a.since)], ['Claude Code · Igloo', 'Igloo', null, 3, 'Tool: open_test_copy · Gateway 3.0.2 · app 3.0.1', true], 'a window that is gone is not linked');
+  assert.deepEqual([b.who, b.place, b.studio, b.facts, b.since], ['Codex', 'Hollow Game', 'win:harbor', 'Gateway 3.0.2', null]);
+  assert.deepEqual(A.problemRows(problems, { machine: 'win' }, labels).map((r) => r.id), ['b']);
+  assert.deepEqual(A.problemRows(problems, { search: 'open_test' }, labels).map((r) => r.id), ['a']);
+  assert.deepEqual(A.problemRows(null), []);
+});
+
 test("Open setting goes to the page Settings itself shows the setting on", async () => {
   const S = await import('../dashboard/views/settings.js');
   const g = await startGateway([mockMachine('win')]);
