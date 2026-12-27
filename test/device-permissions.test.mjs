@@ -129,3 +129,15 @@ test('a device that manages machines never pairs as the hub, or as a machine wit
     assert.equal((await g.api('POST', '/devices/igloo/tokens', {}, as)).status, 200);
   } finally { await g.close(); }
 });
+
+test('the tray and badge count uploads waiting only on a device that may approve them', async () => {
+  const { g, as, give } = await gateway();
+  try {
+    g.gw.features.uploads.api.needsYouCount = () => 2;
+    const count = async (/** @type {*} */ who) => (await g.api('GET', '/tray', undefined, who)).body.approvals;
+    assert.equal(await count(undefined), 2, 'the hub');
+    assert.equal(await count(as), 0, 'nothing waits for a device that may not approve');
+    await give('devices.canApprove');
+    assert.equal(await count(as), 2);
+  } finally { await g.close(); }
+});

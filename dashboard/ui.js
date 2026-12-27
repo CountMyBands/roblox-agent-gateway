@@ -329,13 +329,23 @@ export function syncDownStatus(sd, other) {
 }
 
 /**
+ * Puts what a page shows in the address bar without mounting anything, and tells the shell, which compares the next
+ * route with this one (without it, Back to a page's plain route looked like no change and the panel stayed open).
+ * @param {string} hash @param {{push?: boolean}} [o] push: a step Back undoes; else the step is replaced
+ */
+export function setRoute(hash, { push = false } = {}) {
+  if (location.hash === hash) return;
+  if (push) history.pushState(null, '', hash); else history.replaceState(null, '', hash);
+  window.dispatchEvent(new CustomEvent('rag:route-set'));
+}
+
+/**
  * A side panel's route, the same on every page (the 2026-12-08 audit: Devices pushed, Projects replaced): opening a
  * panel is a step Back undoes; closing it replaces the step, so Back never reopens what was just closed.
  * @param {string} hash @param {{open: boolean}} o
  */
 export function panelRoute(hash, { open }) {
-  if (location.hash === hash) return;
-  if (open) history.pushState(null, '', hash); else history.replaceState(null, '', hash);
+  setRoute(hash, { push: open });
 }
 
 /** An ago() word in a sentence: "just now", else "5 min ago". @param {string} word */

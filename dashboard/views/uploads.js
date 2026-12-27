@@ -234,8 +234,9 @@ export function historyItems(history, pending = []) {
     key: `${request.id}:${row.i}`, id: request.id, i: row.i, name: row.fileName || row.name, kind: row.kind, game: gameOf(request), url: row.url,
     decision, how: howOf(request, decision, by, res, out), bad: decision === 'Declined' || decision === 'Failed', by, asked: request.model || '', at,
     // Only what went up was uploaded as anyone (QA 2026-12-06: a Cancelled item said "Uploaded as Someone").
-    uploadedAs: decision === 'Uploaded' || decision === 'Uploading' ? (request.signer?.label || request.account || '') : '',
-    grant: request.grant || '',
+    // The record's own note comes first: the key may have been swapped between the request and its upload.
+    uploadedAs: decision === 'Uploaded' || decision === 'Uploading' ? (request.uploadedAs?.name || request.uploadedAs?.keyLabel || request.signer?.label || request.account || '') : '',
+    grant: grantLine(request.grant),
     assetId: res?.ok && res.id ? String(res.id) : null,
     // The screening declined the whole request: the hub may reopen it to decide itself (UPLOADS_OWNER_REVIEW).
     reviewable: Boolean(request.ownerReviewable),
@@ -275,6 +276,15 @@ export function historyItems(history, pending = []) {
   }
   // Newest first; the sort is stable, so one request's files keep their order.
   return items.sort((a, b) => (Date.parse(b.at ?? '') || 0) - (Date.parse(a.at ?? '') || 0));
+}
+
+/**
+ * A finished upload's game grant in words; '' when none was tried (a waiting request's grant is only the plan).
+ * @param {{ok?: boolean, error?: string}|null|undefined} grant
+ */
+export function grantLine(grant) {
+  if (typeof grant?.ok !== 'boolean') return '';
+  return grant.ok ? 'The game can use it' : `The game can't use it yet${grant.error ? `: ${grant.error}` : ''}`;
 }
 
 /** The first of these that is a real timestamp, else null (shown as "—", never as now). @param {...*} candidates */
@@ -407,19 +417,19 @@ export async function mount(ctx) {
 
   // ------------------------------------------------------------ data
 
-  /** Lightweight structural signature for /api/uploads so 3s polls avoid JSON.stringify on 100KB+ history arrays. */
+  /** Lightweight structural signature for /api/uploads so 3s polls avoid JSON.stringify on 100KB+ history arrays: every
+   * request's own changing fields, and the minute, as each says how long ago it was. */
   function uploadsSig(list) {
     if (!list) return '';
     const p = list.pending ?? [];
     const hList = list.history ?? [];
-    let s = `${list.needsYou ?? 0}|${list.locked ? 1 : 0}|${list.you?.canApprove ?? ''}|${p.length}|${hList.length}`;
+    let s = `${Math.floor(Date.now() / 60000)}|${list.needsYou ?? 0}|${list.locked ? 1 : 0}|${list.you?.canApprove ?? ''}|${p.length}|${hList.length}`;
     for (let i = 0; i < p.length; i++) {
       const r = p[i];
-      s += `|${r.id}:${r.state}:${r.review?.state ?? ''}:${r.review?.verdict ?? ''}:${r.blocked ? 1 : 0}:${Object.keys(r.partial?.byIndex ?? {}).length}:${r.signer?.label ?? ''}`;
+      s += `|${r.id}:${r.state}:${r.review?.state ?? ''}:${r.review?.verdict ?? ''}:${r.blocked ? 1 : 0}:${r.blockedReason ?? ''}:${r.partRunning ? 1 : 0}:${Object.keys(r.partial?.byIndex ?? {}).length}:${r.signer?.label ?? ''}`;
     }
-    if (hList.length) {
-      const first = hList[0]; const last = hList[hList.length - 1];
-      s += `|h:${first?.id}:${first?.state}:${first?.decidedAt ?? ''}:${first?.ownerReviewable ? 1 : 0}:${last?.id}:${last?.state}`;
+    for (const r of hList) {
+      s += `|h:${r.id}:${r.state}:${r.decidedAt ?? ''}:${r.finishedAt ?? ''}:${r.ownerReviewable ? 1 : 0}:${Object.keys(r.partial?.byIndex ?? {}).length}:${r.result?.items?.length ?? ''}:${r.uploadedAs?.name ?? ''}:${r.uploadedAs?.keyLabel ?? ''}:${r.grant?.ok ?? ''}`;
     }
     return s;
   }
@@ -444,8 +454,10 @@ export async function mount(ctx) {
   async function load() {
     try {
       const list = await getShared('/uploads');
+      ctx.read?.(true);
       if (!applyList(list)) return;
     } catch (e) {
+      ctx.read?.(false);
       S.error = e?.status === 401 ? 'This page has no valid token. Open it from the app or a paired device.' : 'Could not read the upload queue.';
       lastJson = '';
     }
@@ -537,7 +549,8 @@ export async function mount(ctx) {
   }
 
   function drawActions() {
-    // The top bar keeps only History's search (a box there keeps its focus while the page redraws).
+    // The top bar keeps only History's search. The box that is there stays: a new one would lose the typing.
+    if (S.tab !== 'waiting' && ctx.actions().querySelector('.up-search')) return;
     render(ctx.actions(),
       S.tab !== 'waiting' ? h('input', {
         class: 'field up-search', type: 'search', placeholder: 'Search history…', value: S.search, 'aria-label': 'Search',
@@ -551,7 +564,7 @@ export async function mount(ctx) {
     const cur = S.tab === 'waiting' ? 'waiting' : S.histFilter;
     return h('div', { class: 'up-strip' },
       segmented([
-        { id: 'waiting', label: 'Waiting', count: n, tone: 'warn' }, { id: 'all', label: 'All' }, { id: 'uploaded', label: 'Uploaded' }, { id: 'declined', label: 'Declined' },
+        { id: 'waiting', label: 'Waiting', count: n, tone: S.viewOnly ? undefined : 'warn' }, { id: 'all', label: 'All' }, { id: 'uploaded', label: 'Uploaded' }, { id: 'declined', label: 'Declined' },
       ], cur, (id) => pickTab(/** @type {*} */ (id)), { label: 'Uploads', cls: 'up-filter up-tabs', tabs: true }));
   }
 

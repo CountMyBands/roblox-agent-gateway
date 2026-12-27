@@ -36,7 +36,8 @@ import { createStudioMcpResolver } from '../machines/studioMcpPath.js';
 import { Router, machineBasics } from './router.js';
 import { startServer } from './server.js';
 import { stopStep } from './stopStep.js';
-import { apiRouter, signInShown } from './api.js';
+import { apiRouter } from './api.js';
+import { signInShown } from './tray.js';
 import { createAuth, loadAdminToken } from './auth.js';
 import { createMachineRegistry, deviceTransport, migrateToAppLink, toAppLink } from '../machines/registry.js';
 import { formerIdsOf } from '../machines/machineId.js';
@@ -585,7 +586,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       const signedIn = signIn.watch.summary();
       return [...router.backends.values()].map((b) => {
         const off = signIn.studioMcp?.alertOf?.(b.id) ?? null;
-        // The same sign-in Devices shows (api.js signInShown): 'signed_out' only while the link is up with a Studio open there.
+        // The same sign-in Devices shows (tray.js signInShown): 'signed_out' only while the link is up with a Studio open there.
         const signedOut = signInShown(b.state, signedIn[b.id]) === 'signed_out' ? { since: signedIn[b.id]?.since ?? null } : null;
         return {
           ...machineBasics(b), connected: b.state === 'connected', signedOut,

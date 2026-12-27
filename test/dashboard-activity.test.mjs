@@ -6,6 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mockMachine, startGateway } from './helpers.mjs';
+import { constant } from '../src/constants/index.js';
 
 globalThis.location ??= /** @type {*} */ ({ hash: '', pathname: '/', search: '' });
 const A = await import('../dashboard/views/activity.js');
@@ -130,7 +131,7 @@ test('a stale tab refused for its token is logged quietly under System, never Ne
       assert.equal(A.isSystemNoise(e), true, 'under System');
     }
     // Another refusal still needs Alex.
-    assert.equal(A.isNeedsYou({ kind: 'decision', rule: 'rojo.maySync', summary: "Refused Rojo sync of 'p' on 'agent': Studios there may not sync" }), true);
+    assert.equal(A.isNeedsYou({ kind: 'decision', action: 'refuse', rule: 'rojo.maySync', summary: "Refused Rojo sync of 'p' on 'agent': Studios there may not sync" }), true);
   } finally { await g.close(); }
 });
 
@@ -140,4 +141,45 @@ test("Activity's links back carry the filter you were on: no jump sets a fixed '
   const jumps = src.split('\n').filter((line) => line.includes('ctx.jumpTo('));
   assert.ok(jumps.length >= 3, 'the view still links to Devices and Settings');
   for (const j of jumps) assert.match(j, /fromHash: location\.hash/, j);
+});
+
+test('Needs you holds only what the user can act on, never an agent\'s own mistake', () => {
+  const needs = (/** @type {*} */ e) => A.isNeedsYou(e);
+  assert.equal(needs({ kind: 'event', type: 'call', tool: 'execute_luau', isError: true, fault: 'yours' }), false, "an agent's failed call");
+  assert.equal(needs({ kind: 'event', type: 'call', tool: 'upload_images', isError: true, fault: 'user' }), false, 'a call the user already declined');
+  assert.equal(needs({ kind: 'event', type: 'app-error', message: 'TimeoutError' }), false, 'an app error');
+  assert.equal(needs({ kind: 'decision', action: 'refuse', constant: 'transfer.TRANSFER_INSERT_STRICT_PATHS', summary: "Refused insert_instance: 'x.rbxm' is not a full path" }), false, 'a refusal fixed in code');
+  assert.equal(needs({ kind: 'decision', action: 'refuse', rule: 'machines.enabled', summary: "Refused gateway_restart: no machine is named 'nope'", detail: { known: false } }), false, 'a wrong machine name');
+  assert.equal(needs({ kind: 'decision', action: 'hold', rule: 'studio.launch.gapMs', summary: 'Held launch 12 s, 2 waiting' }), false, 'a routine wait');
+  assert.equal(needs({ kind: 'decision', action: 'refuse', rule: 'tools.disabled', summary: "Refused 'start_stop_play': it is turned off" }), true, 'a setting that said no');
+  assert.equal(needs({ kind: 'decision', action: 'hold', rule: 'screening.promptFile', summary: 'Upload request #4 waits for a person' }), true, 'an upload a setting holds');
+  for (const ref of A.USER_FIXES) {
+    assert.ok(constant(ref), ref); // throws on a constant that is gone
+    assert.equal(needs({ kind: 'decision', action: 'other', constant: ref, summary: '' }), true, ref);
+  }
+});
+
+test("a failed Play call does not turn a lane to Play", () => {
+  const now = Date.now();
+  const copy = { target: 'agent:alley', machine: 'agent', openedAt: at(20 * MIN, now), lastUsedAt: at(1 * MIN, now), state: 'open' };
+  const lane = A.laneOf(copy, [{ kind: 'event', type: 'call', tool: 'start_stop_play', isError: true, studio: 'agent:alley', at: at(2 * MIN, now) }], {}, now, 10);
+  assert.deepEqual(lane.segs.map((s) => s.kind), ['edit']);
+});
+
+test("Open setting goes to the page Settings itself shows the setting on", async () => {
+  const S = await import('../dashboard/views/settings.js');
+  const g = await startGateway([mockMachine('win')]);
+  try {
+    const { rules } = (await g.api('GET', '/settings')).body;
+    const placed = S.placeRules(rules);
+    for (const r of rules) {
+      const hash = S.settingRoute(r.id, { rules });
+      if (r.scopes.includes('global')) assert.equal(hash, `#/settings/${placed.global.get(r.id) ?? 'general'}?highlight=${encodeURIComponent(r.id)}`, r.id);
+      if (placed.machine.has(r.id)) assert.equal(S.settingRoute(r.id, { rules, machine: 'win' }), `#/settings/machine/win?highlight=${encodeURIComponent(r.id)}`, r.id);
+    }
+    const has = (/** @type {string} */ id, /** @type {string} */ page, machine = null) => assert.equal(S.settingRoute(id, { rules, machine }).split('?')[0], `#/settings/${page}`, id);
+    has('data.images.keepDays', 'storage'); has('network.port', 'network'); has('playtests.scripted.maxClients', 'agents');
+    has('transfer.insert.allowedFolders', 'agents'); has('rojo.maySync', 'machine/win', 'win'); has('uploads.locked', 'uploads', 'win');
+    assert.equal(S.settingRoute('gone.setting', { rules }), '#/settings');
+  } finally { await g.close(); }
 });

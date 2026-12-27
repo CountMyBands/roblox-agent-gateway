@@ -5,7 +5,7 @@
 // (the user, 2026-12-04: no side panel; no Test runs list, it repeated the lanes).
 // Mock-ups: %TEMP%/rag-rebuild/gemini/r12/activity.html, activity-playtests.html.
 // Data: GET /api/activity, /api/playtests, /api/devices-map, /api/settings.
-import { h, render, icon, ago, localTime, localizeTimes, poll, svg, machineName, machineIconName, metaRows, listSig, segmented } from '../ui.js';
+import { h, render, icon, ago, localTime, localizeTimes, poll, svg, machineName, machineIconName, metaRows, listSig, segmented, setRoute } from '../ui.js';
 // standalone view (no cross-view import from devices.js so a broken view never breaks Activity)
 import { get, getShared, peekShared, can } from '../api.js';
 import { studioName, copyTitle, copyGame } from '../names.js';
@@ -132,7 +132,7 @@ export function feedRows(entries, { filter = 'changes', machine = '', search = '
 
 /**
  * One test copy's lane: Edit / Play / Idle segments over the window, from its
- * calls and playtest events, the queue's holder, and its idle clock.
+ * calls (a failed start or stop changed nothing) and playtest events, the queue's holder, and its idle clock.
  * @param {*} copy ListedCopy @param {*[]} timeline playtest Activity @param {*} queue playtests summary
  * @param {number} now @param {number} [idleCloseMinutes]
  * @returns {{segs: {kind: 'edit'|'play'|'idle', from: number, to: number}[], mode: 'edit'|'play'|'idle', since: number, closesAt: number|null}}
@@ -147,7 +147,7 @@ export function laneOf(copy, timeline, queue, now, idleCloseMinutes = 0) {
   let from = opened; let last = opened; let seen = false;
   for (const { e, t } of events) {
     if (mode === 'edit' && seen && t - last > IDLE_GAP) { raw.push({ kind: 'edit', from, to: last }, { kind: 'idle', from: last, to: t }); from = t; }
-    if (isCall(e) && e.tool === 'start_stop_play') { raw.push({ kind: mode, from, to: t }); mode = mode === 'play' ? 'edit' : 'play'; from = t; }
+    if (isCall(e) && e.tool === 'start_stop_play' && !e.isError) { raw.push({ kind: mode, from, to: t }); mode = mode === 'play' ? 'edit' : 'play'; from = t; }
     else if (e.type === 'playtest' && / ended: /.test(String(e.message)) && mode === 'play') { raw.push({ kind: 'play', from, to: t }); mode = 'edit'; from = t; }
     last = t; seen = true;
   }
@@ -214,9 +214,21 @@ const SYSTEM_TYPES = new Set(['device', 'pairing', 'connect', 'disconnect', 'app
 // (NETWORK_GUARD_DASHBOARD_TOKEN): that goes under System, quietly, never Needs you (QA 2026-12-06).
 export const isSystemNoise = (e) => (e.kind === 'event' && (SYSTEM_TYPES.has(e.type) || /dashboard token|pairing code|app connected|app disconnected|is down/i.test(String(e.message ?? ''))))
   || (e.kind === 'decision' && /pair code|reconnect|NETWORK_GUARD_DASHBOARD_TOKEN/i.test(String(e.constant ?? e.summary ?? '')));
-export const isNeedsYou = (e) => (isCall(e) && Boolean(e.isError))
-  || isAppError(e)
-  || (e.kind === 'decision' && !isSystemNoise(e) && (/signed out|unreachable|refused|blocked|failed|sync down|gave up|waiting|declined|invalid/i.test(String(e.summary ?? '')) || e.outcome === 'refused'));
+/** A decision worth a row among the actions: something was refused, failed or waits. */
+const isNotable = (e) => isAppError(e)
+  || (e.kind === 'decision' && !isSystemNoise(e) && /signed out|unreachable|refused|blocked|failed|sync down|gave up|waiting|declined|invalid/i.test(String(e.summary ?? '')));
+/** What the gateway fixes only with the user: sign in there, turn Studio's MCP server on, look at the held key, reconnect the sync. */
+export const USER_FIXES = new Set([
+  'signIn.SIGN_IN_REFUSE_LAUNCHES', 'signIn.SIGN_IN_STUDIO_MCP_OFF', 'signIn.SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND', 'accounts.KEYS_HOLD_MODERATED',
+  'rojo.ROJO_SYNC_DOWN_ALERT_MS', 'rojo.ROJO_SYNC_REATTACH_REFUSED', 'testCopies.TEST_COPIES_NOT_CONNECTING_AFTER',
+]);
+/**
+ * Needs you: only what the user can act on. A setting refused something (Open setting is on its row), a screening
+ * setting holds an upload, or one of USER_FIXES. An agent's own mistake, a failed call or an app error is not:
+ * those are under Everything. A refusal naming a machine nobody has (detail.known false) is the caller's mistake too.
+ */
+export const isNeedsYou = (e) => e.kind === 'decision' && (USER_FIXES.has(e.constant)
+  || (Boolean(e.rule) && e.detail?.known !== false && (e.action === 'refuse' || (e.action === 'hold' && String(e.rule).startsWith('screening.')))));
 
 /** @param {*} ctx */
 export async function mount(ctx) {
@@ -284,6 +296,13 @@ export async function mount(ctx) {
   /** The hub's machine id, for the empty Playtests line's button (only where this dashboard may change it). */
   const hubId = () => (can('devices.canChangeSettings') ? (S.map?.machines ?? []).find((/** @type {*} */ m) => m.hub || m.roles?.includes('hub'))?.id ?? null : null);
 
+  /** What the page draws from, to redraw only on a change: the lanes and "Closes in N min" also move with the minute. */
+  const loadSig = () => JSON.stringify([
+    listSig(S.entries), S.playtests?.copies?.map((/** @type {*} */ c) => [c.target, c.machine, c.state, c.closesAt]),
+    S.map?.machines?.map((/** @type {*} */ m) => [m.id, m.label, m.roles]), S.map?.studios?.map((/** @type {*} */ s) => [s.id, s.inUse, s.heldBy?.state]),
+    S.error, Math.floor(Date.now() / MIN),
+  ]);
+
   async function load() {
     const [act, pt, map, settings] = await Promise.all([
       getShared('/activity').catch(() => null),
@@ -292,21 +311,20 @@ export async function mount(ctx) {
       S.settings ? Promise.resolve(S.settings) : get('/settings').catch(() => null),
     ]);
     S.error = act ? '' : 'Could not read Activity.';
+    ctx.read?.(Boolean(act && pt && map));
     if (act) S.entries = act.entries ?? [];
     if (pt) S.playtests = pt;
     if (map) S.map = map;
     if (settings) S.settings = settings;
-    const sig = JSON.stringify([listSig(S.entries), S.playtests?.copies?.length, S.map?.studios?.map((s) => [s.id, s.inUse])]);
+    const sig = loadSig();
     if (alive && sig !== lastSig) { lastSig = sig; draw(); }
   }
 
-  function settingRouteFor(ruleId, machineId) {
-    if (!ruleId) return machineId ? `#/settings/machine/${encodeURIComponent(machineId)}` : '#/settings';
-    if (ruleId.startsWith('uploads.') || ruleId.startsWith('screening.')) return `#/settings/uploads?highlight=${encodeURIComponent(ruleId)}`;
-    if (ruleId.startsWith('rojo.') || ruleId.startsWith('transfer.') || ruleId.startsWith('playtests.scripted')) return `#/settings/rojo?highlight=${encodeURIComponent(ruleId)}`;
-    if (ruleId.startsWith('network.') || ruleId.startsWith('devices.allowLan') || ruleId.startsWith('data.')) return `#/settings/general?highlight=${encodeURIComponent(ruleId)}`;
-    if (machineId) return `#/settings/machine/${encodeURIComponent(machineId)}?highlight=${encodeURIComponent(ruleId)}`;
-    return `#/settings/all?highlight=${encodeURIComponent(ruleId)}`;
+  /** Opens the page Settings itself puts a setting on (loaded only here, so a broken Settings never breaks Activity). @param {string} ruleId @param {string|null} machine */
+  async function openSetting(ruleId, machine) {
+    let hash = '#/settings';
+    try { hash = (await import('./settings.js')).settingRoute(ruleId, { rules: S.settings?.rules, machine }); } catch { /* Settings opens, and says itself that it can't load */ }
+    if (alive) ctx.jumpTo(hash, { fromLabel: 'Activity', fromHash: location.hash });
   }
 
   function rows() {
@@ -327,7 +345,7 @@ export async function mount(ctx) {
       if (S.filter === 'agents') {
         if (sys) continue;
         if (call && (e.readOnly || e.tool === 'list_roblox_studios')) continue;
-        if (!call && e.by !== 'you' && !needs) continue;
+        if (!call && e.by !== 'you' && !needs && !isNotable(e)) continue;
       } else if (S.filter === 'needs') {
         if (!needs) continue;
       } else if (S.filter === 'system') {
@@ -335,8 +353,8 @@ export async function mount(ctx) {
       }
       if (S.machine && e.machine !== S.machine) continue;
       if (S.studio && e.studio !== S.studio) continue;
-      const who = e.by === 'you' ? 'Dashboard' : call ? (e.agent || e.client || 'Unnamed client') : isAppError(e) ? 'App' : 'Gateway';
-      if (agentLower && who.toLowerCase() !== agentLower) continue;
+      const who = e.by === 'you' ? 'Dashboard' : call ? whoCalled(e, L) : isAppError(e) ? 'App' : 'Gateway';
+      if (agentLower && (call ? e.agent || e.client || who : who).toLowerCase() !== agentLower) continue;
       const machineLabel = e.machine ? (L.machines.get(e.machine) ?? e.machine) : '';
       const place = e.studio ? (L.studios.get(e.studio) ?? '') : '';
       const text = localizeTimes(e.kind === 'decision' ? plainSummary(e.summary, L.machines) : call ? (e.intent || e.tool) : e.message, e.at);
@@ -358,7 +376,7 @@ export async function mount(ctx) {
       const p = new URLSearchParams(location.hash.split('?')[1] || '');
       if (id === 'agents') p.delete('filter'); else p.set('filter', id);
       const qs = p.toString();
-      history.replaceState(null, '', qs ? `#/activity?${qs}` : '#/activity');
+      setRoute(qs ? `#/activity?${qs}` : '#/activity');
       drawTools(); drawFeed();
     };
     render(chipsEl, segmented([
@@ -407,7 +425,7 @@ export async function mount(ctx) {
         class: `act-row more${on ? ' on' : ''}${r.failed ? ' failed' : ''}`, role: 'button', tabindex: 0,
         onclick: () => { S.selKey = on ? null : r.key; drawFeed(); },
       } : { class: `act-row${r.failed ? ' failed' : ''}` },
-      h('span', { class: 'act-who' }, r.failed ? h('span', { class: 'dot bad' }) : null, r.who),
+      h('span', { class: 'act-who' }, r.failed ? h('span', { class: 'dot bad' }) : null, h('span', { class: 'act-text-t' }, r.who)),
       h('span', { class: 'act-where' }, whereEl),
       h('span', { class: 'act-text' }, h('span', { class: 'act-text-t' }, r.text), r.chip ? h('span', { class: 'act-rchip' }, r.chip) : null),
       h('span', { class: 'act-ago' }, localTime(r.at)));
@@ -422,7 +440,7 @@ export async function mount(ctx) {
           def?.why ? h('div', { style: { fontSize: '12.5px', color: 'var(--desc)' } }, def.why) : null,
           h('div', null, h('button', {
             class: 'btn small',
-            onclick: () => ctx.jumpTo(settingRouteFor(e.rule, e.machine), { fromLabel: 'Activity', fromHash: location.hash }),
+            onclick: () => void openSetting(e.rule, e.machine ?? null),
           }, 'Open setting ›'))) : null)];
     }) : h('div', { class: 'empty' }, S.error || 'No matching activity.');
 
@@ -485,7 +503,7 @@ export async function mount(ctx) {
               h('span', { class: 'act-track' }, ...segs, h('span', { class: 'act-now', style: { left: '100%' } })));
             }) : h('div', { class: 'act-lane' }, h('span', { class: 'act-lane-l muted' }, 'No test copies open'), h('span', { class: 'act-track' }))));
       }) : h('div', { class: 'card empty sm act-pt-none' }, 'No machine takes playtests yet.',
-        hubId() ? h('button', { class: 'btn small', onclick: () => ctx.navigate(settingRouteFor('machines.mode', hubId())) }, 'Set a playtest mode') : null));
+        hubId() ? h('button', { class: 'btn small', onclick: () => void openSetting('machines.mode', hubId()) }, 'Set a playtest mode') : null));
   }
 
   const onSubroute = (/** @type {*} */ e) => {
@@ -508,7 +526,7 @@ export async function mount(ctx) {
   if (cachedAct) {
     S.entries = cachedAct.entries ?? [];
     if (cachedMap) S.map = cachedMap;
-    lastSig = JSON.stringify([listSig(S.entries), S.playtests?.copies?.length, S.map?.studios?.map((s) => [s.id, s.inUse])]);
+    lastSig = loadSig();
     draw();
   }
   const stop = poll(load, POLL_MS, { active: () => root.isConnected });

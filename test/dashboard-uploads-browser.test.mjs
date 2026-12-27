@@ -19,6 +19,8 @@ const DONE = {
   result: { items: [{ index: 0, ok: true, id: '5088', reference: 'rbxassetid://5088' }], uploaded: 1, failed: 0, account: 'Main' },
 };
 
+/** What /api/uploads' history holds; a test may change it. */
+let history = [DONE];
 /** @type {*} */ let g; /** @type {*} */ let stub; /** @type {*} */ let srv; /** @type {*} */ let b;
 
 before(async () => {
@@ -32,7 +34,7 @@ before(async () => {
     let body = Buffer.from(await r.arrayBuffer());
     if (req.method === 'GET' && String(req.url).split('?')[0] === '/api/uploads' && r.ok) {
       const j = JSON.parse(body.toString('utf8'));
-      j.history = [DONE, ...(j.history ?? [])];
+      j.history = [...history, ...(j.history ?? [])];
       body = Buffer.from(JSON.stringify(j));
     }
     res.writeHead(r.status, { 'content-type': r.headers.get('content-type') ?? 'application/octet-stream' });
@@ -62,4 +64,20 @@ test('History: Copy Asset ID copies and says Copied, with no page error', { skip
   assert.equal(await b.eval('window.__copied'), 'rbxassetid://5088');
   assert.deepEqual(b.errors, [], 'no uncaught errors');
   assert.equal(b.consoleErrors.filter((t) => /a page hit an error/.test(t)).length, 0, 'the app never logged a page error');
+});
+
+test('History redraws when a request in the middle changes, and the search box keeps the typing', { skip: NO_CHROME }, async () => {
+  const at = (/** @type {number} */ id, /** @type {*} */ extra = {}) => ({ ...DONE, id, batch: [{ ...DONE.batch[0], name: `Coin${id}`, fileName: `coin${id}.png` }], ...extra });
+  history = [at(53), at(52, { state: 'running', result: null, finishedAt: null }), at(51)];
+  const tile = `([...document.querySelectorAll('.up-tile')].find((x) => /coin52/.test(x.textContent))?.textContent ?? '')`;
+  try {
+    await b.goto(`${srv.base}/?n=2#/uploads&admin=test`);
+    await b.waitFor(`/coin52/.test(${tile})`, 15000, 'the one still uploading');
+    await b.eval(`(() => { const x = document.querySelector('.up-search'); window.__box = x; x.focus(); x.value = 'coin5'; x.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    const before = await b.eval(tile);
+    history = [at(53), at(52, { state: 'failed', result: null, error: 'x' }), at(51)];
+    await b.waitFor(`${tile} !== '' && ${tile} !== ${JSON.stringify(before)}`, 15000, 'its new outcome');
+    assert.deepEqual(await b.eval(`[document.activeElement === window.__box, window.__box.isConnected, window.__box.value]`), [true, true, 'coin5']);
+    assert.deepEqual(b.errors, []);
+  } finally { history = [DONE]; }
 });

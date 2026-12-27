@@ -137,10 +137,10 @@ button, input, select { font: inherit; color: inherit; }
 .triage-menu {
   position: absolute; right: 0; top: calc(100% + 6px); z-index: 60; min-width: 280px; max-width: 420px; padding: 5px;
   background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--radius); box-shadow: 0 10px 28px rgba(0, 0, 0, .45);
-  display: flex; flex-direction: column; gap: 2px;
+  display: flex; flex-direction: column; gap: 2px; max-height: 60vh; overflow: auto;
 }
 .triage-row {
-  all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: var(--radius-sm);
+  all: unset; box-sizing: border-box; flex: none; display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: var(--radius-sm);
   font-size: 12.5px; color: var(--ink); cursor: pointer; white-space: nowrap;
 }
 .triage-row:hover, .triage-row:focus-visible { background: var(--raised); }
@@ -216,7 +216,7 @@ button, input, select { font: inherit; color: inherit; }
 .view-state-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); opacity: .7; flex: none; }
 .view-state.loading .view-state-dot { display: none; }
 .banner-quiet { display: flex; align-items: center; gap: 8px; margin: 10px 24px 0; font-size: 12.5px; color: var(--muted); }
-.view-state-window { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 24px 20px; min-width: 320px; }
+.view-state-window { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 24px 20px; min-width: min(320px, calc(100vw - 34px)); }
 .banner-down { margin: 12px 24px 0; padding: 10px 14px; border-radius: var(--radius); border: 1px solid color-mix(in srgb, var(--critical) 50%, transparent); background: var(--crit-tint); color: var(--ink); font-weight: 600; }
 
 /* Inline confirms, Links, Jump bar & Toast */
@@ -284,3 +284,32 @@ details > summary::-webkit-details-marker { display: none; }
 .meta-link { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; text-align: left; }
 .meta-link:hover { color: var(--ink); text-decoration-color: var(--muted); }
 .ph-acts { margin-top: 10px; display: flex; gap: 7px; flex-wrap: wrap; }
+
+/* ---------- Narrow screens (a phone, a tablet). The app's own window is never this narrow (APP_WINDOW_MIN_WIDTH),
+   so its layout stays as it is. Two steps, the same in every stylesheet: up to 900px the sidebar is a bar along the
+   bottom; up to 600px panels fill the page and side-by-side parts stack. */
+@media (max-width: 900px) {
+  html, body { height: 100dvh; }
+  body { flex-direction: column; }
+  .side { order: 1; width: 100%; flex-direction: row; align-items: center; padding: 4px 6px; border-right: 0; border-top: 1px solid var(--line); }
+  .brand, .version { display: none; }
+  .nav, .side-foot { display: flex; min-width: 0; }
+  .nav { flex: 5; }
+  .side-foot { flex: 2; margin: 0; padding: 0; border: 0; }
+  .nav a, .side-foot a { position: relative; flex: 1 1 0; min-width: 0; height: 46px; padding: 0 1px; flex-direction: column; justify-content: center; gap: 4px; font-size: 10.5px; }
+  .nav .count { position: absolute; top: 1px; left: calc(50% + 5px); margin: 0; padding: 0 5px; font-size: 10.5px; }
+  .nav .nav-dot { position: absolute; top: 5px; left: calc(50% + 9px); margin: 0; }
+  .side-jump { width: 36px; height: 36px; margin: 0; padding: 0; justify-content: center; border-color: transparent; background: transparent; }
+  .side-jump .kbd { display: none; }
+  .side-jump span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+  .main { min-height: 0; }
+  .topbar { height: auto; min-height: 52px; flex-wrap: wrap; gap: 8px 12px; padding: 8px 14px; }
+  .topbar-r { flex-wrap: wrap; justify-content: flex-end; }
+  .topbar .right { flex-wrap: wrap; justify-content: flex-end; }
+  /* Under the pill still, but as wide as the screen. */
+  .triage-menu { position: fixed; top: auto; left: 12px; right: 12px; min-width: 0; max-width: none; margin-top: 6px; }
+  .jump-scrim { padding-top: 16px; }
+  .jump-box { max-height: calc(100dvh - 32px); }
+  #toast { bottom: 66px; width: max-content; max-width: calc(100vw - 24px); }
+}

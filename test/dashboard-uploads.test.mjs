@@ -213,3 +213,15 @@ test('the head\'s facts end in … instead of running into each other (the user 
   assert.match(css, /\.up-head-sub \.meta-row \.meta-t \{ overflow: hidden; text-overflow: ellipsis;/);
   assert.match(css, /\.up-head-sub \.meta-row:first-child \{ flex-shrink: 1000; \}/, 'the game name shrinks first');
 });
+
+test('History names who a file really went up as, and says the game grant in words', () => {
+  const done = request({ id: 9, state: 'completed', account: 'Main key', signer: { label: 'Main key' }, decidedAt: '2026-12-05T10:00:00.000Z', result: { items: [{ index: 0, ok: true, id: '700' }] } });
+  const one = (/** @type {*} */ extra) => U.historyItems([{ ...done, ...extra }])[0];
+  assert.equal(one({ uploadedAs: { userId: '333', name: 'Kim', keyLabel: 'Alt key' } }).uploadedAs, 'Kim', 'the record made at upload, not the key asked for then');
+  assert.equal(one({ uploadedAs: { userId: null, name: null, keyLabel: "Studio's sign-in", studio: true } }).uploadedAs, "Studio's sign-in");
+  assert.equal(one({}).uploadedAs, 'Main key', 'a record from before that note');
+  assert.equal(one({ grant: { universeId: '1', ok: true } }).grant, 'The game can use it');
+  assert.equal(one({ grant: { universeId: '1', ok: false, error: 'the key may not grant' } }).grant, "The game can't use it yet: the key may not grant");
+  assert.equal(one({ grant: { needed: true, universeId: '1', auto: true, text: 'plan' } }).grant, '', 'a plan is not an outcome');
+  assert.equal(one({ grant: null }).grant, '');
+});

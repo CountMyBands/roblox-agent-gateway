@@ -5,7 +5,7 @@
 // port is open on this PC only. The other machine's app shows its set-up window on a first start
 // (app/pairing.html), where Join a network takes that address and the code. Every machine joins this way: the
 // app link is the only way in, so there is no second tab.
-import { h, render, poll, humanError, closeButton } from '../ui.js';
+import { h, render, poll, humanError, closeButton, copyText } from '../ui.js';
 import { get, post, del, can } from '../api.js';
 
 const WATCH_MS = 2000;
@@ -37,8 +37,8 @@ export function hubChoices(code) {
 }
 
 /**
- * Cancel: a code still waiting is dropped on the hub (DELETE /api/devices/pairing), so it
- * pairs nothing after the user said Cancel. A failed drop still closes; the code then runs out on its own.
+ * Closing the window: a code still waiting is dropped on the hub (DELETE /api/devices/pairing), so it
+ * pairs nothing after the user closed it. A failed drop still closes; the code then runs out on its own.
  * @param {{state: string, value: string|null}} code @param {() => Promise<*>} drop
  */
 export async function dropWaitingCode(code, drop) {
@@ -47,6 +47,9 @@ export async function dropWaitingCode(code, drop) {
   code.state = 'none'; code.value = null;
   return true;
 }
+
+/** The code of the window opened last: a window that closed drops its code only while no newer window made its own. */
+let latestCode = /** @type {*} */ (null);
 
 /** @param {{rest: string[], overlay: () => HTMLElement, closeOverlay: () => void, navigate: (hash: string) => void}} ctx */
 export function mount(ctx) {
@@ -57,6 +60,10 @@ export function mount(ctx) {
   /** The pairing code: shown only from the answer that made it. */
   const code = { value: /** @type {string|null} */ (null), state: 'none', expiresAt: /** @type {string|null} */ (null), machine: /** @type {*} */ (null), busy: false, error: /** @type {string|null} */ (null), copied: false,
     hub: /** @type {{kind: string, url: string}|null} */ (null), hubs: /** @type {{kind: string, url: string}[]} */ ([]) };
+
+  latestCode = code;
+  /** However the window closed (Cancel, the X, Escape, a click outside), its waiting code goes with it. */
+  const dropCode = () => { if (latestCode === code) void dropWaitingCode(code, () => del('/devices/pairing')); };
 
   const open = (/** @type {string} */ id) => ctx.navigate(`#/settings/machine/${encodeURIComponent(id)}`);
 
@@ -89,7 +96,7 @@ export function mount(ctx) {
       Object.assign(code, { value: r.code, state: 'waiting', expiresAt: r.expiresAt, machine: null, hub: r.hub ?? null, hubs: r.hubs ?? [] });
     } catch (e) { code.error = humanError(e, 'Could not create a pairing code.'); }
     code.busy = false;
-    if (alive) draw();
+    if (alive) draw(); else dropCode(); // closed before its code arrived
   }
 
   async function watch() {
@@ -105,14 +112,13 @@ export function mount(ctx) {
 
   async function copy() {
     if (!code.value) return;
-    try { await navigator.clipboard.writeText(code.value); code.copied = true; } catch { code.copied = false; }
-    draw();
+    code.copied = await copyText(code.value, 'Copied the code');
+    if (alive) draw();
   }
 
   /** The one line at the foot, and its buttons. */
   function codeFoot() {
-    // Cancel drops a code still waiting, so it can no longer pair anything (QA 2026-12-06); Close (after pairing) only closes.
-    const close = (label = 'Cancel') => h('button', { type: 'button', class: 'btn', 'data-autofocus': '', onclick: async () => { if (label === 'Cancel') await dropWaitingCode(code, () => del('/devices/pairing')); ctx.closeOverlay(); } }, label);
+    const close = (label = 'Cancel') => h('button', { type: 'button', class: 'btn', 'data-autofocus': '', onclick: () => ctx.closeOverlay() }, label);
     if (!hub) return [h('div', { class: 'addm-line' }, 'This device can’t pair machines. The hub can allow it in Settings.'), h('div', { class: 'r' }, close('Close'))];
     if (code.error) return [h('div', { class: 'addm-line', role: 'alert' }, h('span', { class: 'dot bad' }), h('span', { class: 't' }, code.error)), h('div', { class: 'r' }, close(), h('button', { type: 'button', class: 'btn primary', onclick: newCode }, 'New code'))];
     if (code.busy) return [h('div', { class: 'addm-line' }, h('span', { class: 'ring' }), 'Making a code…'), h('div', { class: 'r' }, close())];
@@ -177,5 +183,5 @@ export function mount(ctx) {
   // Opening the window makes a code at once: nothing to click first.
   newCode();
   const stop = poll(watch, WATCH_MS);
-  return () => { alive = false; stop(); };
+  return () => { alive = false; stop(); dropCode(); };
 }

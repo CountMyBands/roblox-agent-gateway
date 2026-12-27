@@ -104,3 +104,27 @@
 .hr-row .tx { display: flex; flex-direction: column; min-width: 0; }
 .hr-row .nm { color: var(--ink); font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hr-row .sub { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Narrow screens (theme.css says the two steps): a dialog never outgrows the screen; its body scrolls, its head and buttons stay. */
+@media (max-width: 900px) {
+  .dlg { max-height: calc(100dvh - 24px); overflow: auto; }
+  .wdlg { display: flex; flex-direction: column; }
+  .wdlg-h, .wdlg-f, .wdlg > .tabs { flex: none; }
+  .wdlg-b { flex: 1 1 auto; min-height: 0; overflow: auto; }
+}
+@media (max-width: 600px) {
+  .dlg { width: calc(100vw - 20px); max-width: none; }
+  .wdlg-h { padding-left: 16px; padding-right: 10px; }
+  .wdlg-b { padding: 14px 16px; }
+  .wdlg-f { flex-wrap: wrap; padding: 12px 16px; }
+  .dlg-actions { flex-wrap: wrap; }
+  .tabs, .wdlg.compact .tabs { padding-left: 10px; padding-right: 10px; overflow-x: auto; overflow-y: hidden; }
+  .tabs button { flex: none; }
+  .conn-bar { margin-left: 16px; margin-right: 16px; }
+  .code-box { flex-wrap: wrap; justify-content: center; }
+  .code-box .digit { flex: 1 1 28px; width: auto; max-width: 40px; }
+  .code-box .btn { flex: 1 0 100%; justify-content: center; }
+  .steps li { flex-wrap: wrap; }
+  .addm-line { white-space: normal; }
+  .rl-lines { padding: 12px 14px; }
+}

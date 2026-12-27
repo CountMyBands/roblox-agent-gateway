@@ -1212,6 +1212,7 @@ export async function mount(ctx) {
     const er = el.getBoundingClientRect();
     if (!er.width && !er.height) return;
     const safeRight = cr.right - PANEL_W - 16;
+    if (safeRight <= cr.left + 16) return; // a phone: the panel covers the whole map, so there is nowhere to pan to
     if (er.right > safeRight) {
       px -= (er.right - safeRight);
       apply();
@@ -1332,14 +1333,6 @@ export async function mount(ctx) {
     }
   };
   window.addEventListener('rag:subroute', onSubroute);
-  // Opening a panel pushes its hash without a hashchange, so the shell's last route can still read "#/devices" and a
-  // jump to plain #/devices (the sidebar) sends no subroute: close the panel here so the URL and the panel agree (QA 2026-12-06).
-  const onHash = () => {
-    if (!sel || !root.isConnected) return;
-    const path = location.hash.replace(/^#/, '').split('&').find((p) => p.startsWith('/devices'));
-    if (path !== undefined && path.split('?')[0].replace(/\/+$/, '') === '/devices') { sel = null; lastPanelSig = ''; draw(); }
-  };
-  window.addEventListener('hashchange', onHash);
 
   const onKey = (e) => {
     if (!root.isConnected) return;
@@ -1389,12 +1382,14 @@ export async function mount(ctx) {
         const exists = (data.studios ?? []).some((s) => s.id === sel.id) || Boolean(findCopy(data, sel.id)) || (data.restarting ?? []).some((/** @type {*} */ r) => r.id === sel.id);
         if (!exists) { dismissSel(); return; }
       }
+      ctx.read?.(true);
     } catch (e) {
       error = e?.status === 401 ? 'Open the dashboard from the app to see your machines.' : 'Could not read machines.';
+      ctx.read?.(false);
     }
     if (!alive) return;
     if (sel?.kind === 'rojo' && data) { projPanel.setData({ map: data }); projPanel.tick(); }
-    draw();
+    draw({ polled: true });
   }
 
   // Actions
@@ -1473,8 +1468,10 @@ export async function mount(ctx) {
     playtestSaid.set(k, { busy: true, value }); lastPanelSig = ''; draw();
     /** @type {string|null} */
     let refused = null;
+    /** @type {*} */
+    let change = null; // the change this save made (POST /settings answers it), so Undo never touches another one
     try {
-      await post('/settings', { rule, scope: 'machine', target: machineId, value });
+      change = (await post('/settings', { rule, scope: 'machine', target: machineId, value }))?.change ?? null;
     } catch (e) {
       refused = humanError(e, 'Could not save setting.').replace(/^rule [\w.]+: /, '');
     }
@@ -1483,11 +1480,7 @@ export async function mount(ctx) {
     // that fails leaves the panel to the next poll).
     try {
       notifyShell();
-      const latest = (await get('/settings/history').catch(() => null))?.changes?.at(-1) ?? null; // newest last
-      const title = PLAYTEST_RULES[rule] ?? rule;
-      if (latest && latest.rule === rule && latest.target === machineId) {
-        showToast(`Saved ${title}`, { actionLabel: 'Undo', onAction: () => { void post('/settings/revert', { id: latest.id }).then(() => refresh(), (e) => showToast(humanError(e, 'Could not undo.'))); } });
-      } else showToast(`Saved ${title}`);
+      showToast(`Saved ${PLAYTEST_RULES[rule] ?? rule}`, change?.id ? { undo: () => { void post('/settings/revert', { id: change.id }).then(() => refresh(), (e) => showToast(humanError(e, 'Could not undo it.'))); } } : {});
       await refresh();
     } catch { /* saved all the same */ }
     playtestSaid.delete(k);
@@ -1584,7 +1577,17 @@ export async function mount(ctx) {
     }
   }
 
-  function draw() {
+  /** The box in the panel the user is in, or null. @returns {HTMLInputElement|null} */
+  const typingIn = () => {
+    const el = /** @type {*} */ (document.activeElement);
+    return el && panelEl.contains(el) && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) ? el : null;
+  };
+
+  /**
+   * @param {{polled?: boolean}} [o] polled: a read of the map, not something the user did. It never rebuilds the panel
+   *   under the user's typing, as on Keys: the panel's next change draws once the box is left.
+   */
+  function draw({ polled = false } = {}) {
     const now = Date.now();
     const minuteBucket = Math.floor(now / 60000);
     let model = null;
@@ -1626,7 +1629,7 @@ export async function mount(ctx) {
         [...playtestSaid.entries()].filter(([k]) => k.startsWith(`${sel.id}|`)),
       ]
       : sel?.kind === 'studio' || sel?.kind === 'copy'
-        ? [(data?.studios ?? []).find((x) => x.id === sel.id)?.place, (data?.rojo ?? []).map((r) => [r.project, r.syncDown?.tries, r.syncDown?.retrying, r.syncing?.target_studio_id])]
+        ? [(data?.studios ?? []).find((x) => x.id === sel.id)?.place, (data?.rojo ?? []).map((r) => [r.project, r.syncDown?.tries, r.syncDown?.retrying, r.syncDown?.waitingPlay, r.syncing?.target_studio_id])]
         : null;
     const panelSig = JSON.stringify([mapSig, hasFreshData, sel?.kind, sel?.id, sel?.busy, sel?.ask, sel?.said, sel?.publish, sel?.restart, sel?.picker?.holder?.target_studio_id, sel?.picker?.windows?.length, panelExtra, listSig(activityEntries), projPanel.sig()]);
     if (mapSig === lastMapSig && panelSig === lastPanelSig) return;
@@ -1646,7 +1649,13 @@ export async function mount(ctx) {
     } else {
       syncSelectionClasses();
     }
+    const box = typingIn();
+    if (box && polled) { lastPanelSig = ''; return; }
+    const at = box ? { value: box.value, start: box.selectionStart, end: box.selectionEnd } : null;
     drawOverlayPanel(model);
+    // Another save of the user's finished while they type the next one: the redrawn box keeps their text and caret.
+    const again = box && at ? /** @type {HTMLInputElement|null} */ (panelEl.querySelector(`input[aria-label="${CSS.escape(box.getAttribute('aria-label') ?? '')}"]`)) : null;
+    if (again && at && !again.disabled) { again.value = at.value; again.focus({ preventScroll: true }); again.setSelectionRange(at.start, at.end); }
   }
 
   function drawMap(model) {
@@ -2264,7 +2273,7 @@ export async function mount(ctx) {
           // Quiet (the user 2026-12-06: "what if i just dont want to sync right now"): one grey line, Reconnect beside it.
           return h('div', { class: 'dv-sync-off' },
             h('span', null, rojoMark(11), sd.waitingPlay ? ` ${proj} resumes after Play` : sd.retrying ? ` Reconnecting ${proj}…` : ` Not syncing ${proj}`),
-            sd.retrying || !mayRojo ? null : h('button', {
+            sd.waitingPlay || !mayRojo ? null : h('button', {
               class: 'btn small', disabled: busy,
               onclick: () => void reconnectSync(droppedRojo.project, studioId),
             }, sel.busy === 'reconnect' ? 'Reconnecting…' : 'Reconnect'));
@@ -2337,7 +2346,6 @@ export async function mount(ctx) {
     window.removeEventListener('rag:setup-changed', onSetupChanged);
     window.removeEventListener('rag:refresh-shell', onShellRefresh);
     window.removeEventListener('rag:tab-resume', onTabResume);
-    window.removeEventListener('hashchange', onHash);
     document.removeEventListener('keydown', onKey);
   };
 }
