@@ -75,10 +75,15 @@ export class Registry {
   }
 
   /** @param {Values} values */
-  useValues(values) {
+  validateValues(values) {
     for (const [id, v] of Object.entries(values.global ?? {})) this.#check(id, v, 'global');
     for (const map of Object.values(values.machines ?? {})) for (const [id, v] of Object.entries(map)) this.#check(id, v, 'machine');
     for (const map of Object.values(values.places ?? {})) for (const [id, v] of Object.entries(map)) this.#check(id, v, 'place');
+  }
+
+  /** @param {Values} values */
+  useValues(values) {
+    this.validateValues(values);
     this.values = structuredClone(values);
     for (const fn of [...this.valueListeners]) { try { fn(); } catch { /* a listener's failure never fails the change */ } }
   }

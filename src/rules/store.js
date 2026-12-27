@@ -196,9 +196,11 @@ export class RuleStore {
       : ((scope === 'machine' ? (next.machines ??= {}) : (next.places ??= {}))[/** @type {string} */ (target)] ??= {});
     const from = bucket[rule];
     if (value === undefined) delete bucket[rule]; else bucket[rule] = value;
-    this.registry.useValues(next); // throws on an unknown rule, a bad value or a disallowed scope
-    this.data = { ...this.data, values: next };
-    this.#write(this.data);
+    this.registry.validateValues(next);
+    const saved = { ...this.data, values: next };
+    this.#write(saved);
+    this.data = saved;
+    this.registry.useValues(next);
     /** @type {Change} */
     const change = { rule, scope, ...(target ? { target } : {}), ...(from !== undefined ? { from } : {}), ...(value !== undefined ? { to: value } : {}), by, ...(lock ? { unlocked: lock.ref } : {}), ...(reverts ? { reverts } : {}), at: new Date().toISOString() };
     this.#historyLog.append(change); // sync: on disk before history() counts it for the id below

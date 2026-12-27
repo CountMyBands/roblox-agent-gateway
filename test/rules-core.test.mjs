@@ -60,6 +60,23 @@ test('store writes versioned values, keeps history and reverts', () => {
   assert.equal(new RuleStore(dir, new Registry([gap])).registry.get('studio.launch.gapMs', { machine: 'mac' }), 15000);
 });
 
+test('a failed save never changes live settings, notifies listeners or leaks into a later save', (t) => {
+  const dir = tmp();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const s = new RuleStore(dir, new Registry([gap]));
+  const seen = [];
+  s.registry.onValues(() => seen.push(JSON.parse(fs.readFileSync(s.file, 'utf8')).values));
+  fs.mkdirSync(s.file);
+  assert.throws(() => s.set({ rule: gap.id, value: 5000, by: 'test' }));
+  assert.equal(s.registry.get(gap.id), gap.default);
+  assert.deepEqual(s.data.values, {});
+  assert.deepEqual(s.history(), []);
+  assert.deepEqual(seen, []);
+  fs.rmdirSync(s.file);
+  s.set({ rule: gap.id, value: 9000, by: 'test' });
+  assert.deepEqual(seen, [{ global: { [gap.id]: 9000 } }]);
+});
+
 test('a bad value never reaches disk', () => {
   const dir = tmp();
   const s = new RuleStore(dir, new Registry([gap]));
