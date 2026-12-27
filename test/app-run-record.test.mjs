@@ -2,7 +2,7 @@
 // shell's job object (scripts/start-app.mjs, APP_START_WINDOWS_VIA_WMI). No process starts: the runners are fakes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRunRecord, lastRunLine, memoryNow } from '../app/runRecord.js';
+import { createRunRecord, lastRunFailure, lastRunLine, memoryNow } from '../app/runRecord.js';
 import { APP_RUN_RECORD_HEAP_NEAR_LIMIT } from '../src/constants/app.js';
 import { decodePowerShell } from '../src/machines/hosts/common.js';
 import { START_MARK, cleanEnv, commandLine, psStartApp, startApp, startResult, startVerdict, startedText, waitForStart } from '../scripts/start-app.mjs';
@@ -58,6 +58,18 @@ test('lastRunLine: killed from outside, out of memory, exited by itself', () => 
   assert.doesNotMatch(lastRunLine({ ...base }, { bootedAt: new Date(Date.parse(base.aliveAt) - 37_000) }) ?? '', /Windows restarted/, 'booted before the run: not the cause');
   assert.match(lastRunLine({ ...base, exited: { at: '2026-12-12T17:00:00.000Z', code: 3 } }), /exited by itself with code 3 at 2026-12-12T17:00:00\.000Z/);
   assert.equal(lastRunLine(null), null);
+});
+
+test('lastRunFailure: ended or out of memory; nothing when it was stopped, or went with the session it ran in', () => {
+  const base = { pid: 1, version: '3.0.213', mode: 'hub', startedAt: '2026-12-12T16:00:00.000Z', aliveAt: '2026-12-12T17:00:00.000Z' };
+  const full = { rssMb: 4800, heapUsedMb: 95, heapLimitMb: 100 };
+  assert.deepEqual(lastRunFailure(base), { kind: 'ended', id: base.startedAt });
+  assert.deepEqual(lastRunFailure({ ...base, memory: full }), { kind: 'memory', id: base.startedAt });
+  assert.deepEqual(lastRunFailure({ ...base, exited: { at: base.aliveAt, code: 3 } }), { kind: 'ended', id: base.startedAt });
+  assert.equal(lastRunFailure({ ...base, stopped: { at: base.aliveAt, how: 'quit', by: 'the tray menu' } }), null);
+  assert.equal(lastRunFailure(base, { sessionAt: new Date('2026-12-12T18:00:00.000Z') }), null, 'the user signed in after it was last alive');
+  assert.ok(lastRunFailure(base, { sessionAt: new Date('2026-12-12T15:00:00.000Z') }), 'signed in all along');
+  assert.equal(lastRunFailure(null), null);
 });
 
 test('memoryNow reads MB', () => {

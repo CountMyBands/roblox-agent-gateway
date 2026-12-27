@@ -2,15 +2,19 @@
 // on a machine, cools down after a launch that never connected, refuses a
 // signed-out machine, persists its launches. Everything runs on the fake
 // world (src/machines/placeHostFake.js): no processes, no Studio, virtual time.
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createFakeWorld } from '../src/machines/placeHostFake.js';
 import { createFeature as createLaunch } from '../src/features/launch/index.js';
 import { createFeature as createSignIn } from '../src/features/signIn/index.js';
+import { faultOf } from '../src/core/fault.js';
 import { STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, STUDIO_LAUNCH_IDENTIFY_TIMEOUT_MS, STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS, STUDIO_LAUNCH_START_PAGE_FAIL_MS } from '../src/constants/launches.js';
 
 const GAP = 15000;
 const COOLDOWN = 600000;
+const MINUTE = 60_000;
 
 async function setup(o = {}) {
   const w = await createFakeWorld(o);
@@ -124,6 +128,34 @@ test('a launch that never showed a process fails, and is not relaunched until th
   s.hosts.get('agent').plan.kind = 'process';
   const ok = await s.open({ machine: 'agent', place_id: 5 });
   assert.equal(ok.status, 'connected');
+});
+
+test('a refusal by the relaunch cooldown carries the fault of the launch that failed, else its own (a setting: the user)', async () => {
+  // As History records each answer (faultOf over the tool result).
+  const call = async (s, args) => s.launch.tools.find((t) => t.name === 'open_place').handler(args);
+  for (const [plan, fault] of [[{ kind: 'none' }, 'gateway'], [{ connectAfterMs: null, exitAfterMs: 5000 }, 'roblox'], [{ loginDialog: true }, 'user']]) {
+    const s = await setup({ plan });
+    const failed = await call(s, { machine: 'agent', place_id: 5 });
+    assert.equal(failed.structuredContent.status, 'failed', JSON.stringify(plan));
+    if (plan.loginDialog) s.hosts.get('agent').logSignIn('success');
+    s.hosts.get('agent').processes.clear();
+    s.clock.advance(MINUTE);
+    const refused = await call(s, { machine: 'agent', place_id: 5 });
+    assert.equal(refused.structuredContent.status, 'refused', refused.structuredContent.message);
+    assert.equal(s.decisions().at(-1).rule, 'studio.launch.relaunchCooldownMinutes');
+    assert.equal(faultOf(failed), fault, JSON.stringify(plan));
+    assert.equal(faultOf(refused), fault, `the same as the launch that failed: ${JSON.stringify(plan)}`);
+  }
+  // Nothing says why it failed (a record without its message): the refusal's own fault, the setting's.
+  const s = await setup({ plan: { kind: 'none' } });
+  await call(s, { machine: 'agent', place_id: 5 });
+  s.launch.stop();
+  const file = path.join(s.dataDir, 'launches.json');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/"message":\s*"[^"]*"/g, '"message": null'));
+  const again = createLaunch({ ...s, now: s.clock.now, deps: { placeHost: s.placeHost, studios: s.studios, sleep: s.clock.sleep, findUniverse: async (id) => id } });
+  const refused = await call({ launch: again }, { machine: 'agent', place_id: 5 });
+  assert.match(refused.structuredContent.message, /never connected \(failed\)/);
+  assert.equal(faultOf(refused), 'user');
 });
 
 test('studio.launch.relaunchCooldownMinutes is read on each launch, per machine: 2 min there holds agents 2 min; 0 lets them retry at once (the user, 2026-12-08)', async () => {

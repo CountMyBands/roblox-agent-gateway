@@ -37,6 +37,8 @@ export function createRunRecord({ file, pid, version, now = Date.now, memory = (
   const safeMemory = () => { try { return memory(); } catch { return null; } };
   const write = () => { try { files.writeFileSync(file, JSON.stringify(run)); } catch { /* the record is best effort */ } };
   return {
+    /** When this run began, or null before begin(). */
+    startedAt: () => run?.startedAt ?? null,
     /** The run before this one, as it left the file, or null. @returns {Run|null} */
     previous() {
       try {
@@ -76,6 +78,9 @@ export function createRunRecord({ file, pid, version, now = Date.now, memory = (
   };
 }
 
+/** Whether the JS heap was nearly full (APP_RUN_RECORD_HEAP_NEAR_LIMIT). @param {Memory|null|undefined} m */
+const heapFull = (m) => Boolean(m && m.heapLimitMb > 0 && m.heapUsedMb / m.heapLimitMb >= APP_RUN_RECORD_HEAP_NEAR_LIMIT);
+
 /** @param {Memory|null|undefined} m */
 const memoryText = (m) => (m ? `${m.rssMb} MB in use, JS heap ${m.heapUsedMb} of ${m.heapLimitMb} MB` : 'memory not read');
 
@@ -95,9 +100,20 @@ export function lastRunLine(prev, { bootedAt } = {}) {
   if (bootedAt && Date.parse(prev.aliveAt) < bootedAt.getTime()) {
     return `${which} ended when Windows restarted: its last sign of life was at ${prev.aliveAt} (${memoryText(m)}) and Windows started again at ${bootedAt.toISOString()}`;
   }
-  const full = m && m.heapLimitMb > 0 && m.heapUsedMb / m.heapLimitMb >= APP_RUN_RECORD_HEAP_NEAR_LIMIT;
-  const cause = full
+  const cause = heapFull(m)
     ? 'its JS heap was nearly full, so it most likely ran out of memory'
     : 'it logged no error and was not asked to stop, so something outside it ended the process: taskkill or Task Manager, a crash Windows did not report, or the program that started it closing (an app started from an agent\'s shell is in that shell\'s job and ends with it)';
   return `${which} ended without stopping. Its last sign of life was at ${prev.aliveAt} (${memoryText(m)}); ${cause}`;
+}
+
+/**
+ * The serious failure (PROBLEMS_SERIOUS) the run before ended with, or null: it was stopped as asked, there is none, or
+ * it went with the session it ran in.
+ * @param {Run|null} prev @param {{sessionAt?: Date|null}} [now] sessionAt: when the computer started or the user signed in, the later one
+ * @returns {{kind: 'ended'|'memory', id: string}|null}
+ */
+export function lastRunFailure(prev, { sessionAt } = {}) {
+  if (!prev || prev.stopped) return null;
+  if (sessionAt && Date.parse(prev.exited?.at ?? prev.aliveAt) < sessionAt.getTime()) return null;
+  return { kind: !prev.exited && heapFull(prev.memory) ? 'memory' : 'ended', id: prev.startedAt };
 }

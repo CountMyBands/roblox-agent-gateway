@@ -185,7 +185,7 @@ export function createPicker({ hub, host, projects, activity, run, dataDir, fold
   function readRecent() {
     const { data, error } = readStore(recentFile, (s) => isJsonObject(s.machines) && Object.values(s.machines).every(Array.isArray));
     if (error) {
-      activity.event({ type: 'rojo', message: error.message });
+      activity.event({ type: 'rojo', message: error.message, serious: error.serious });
       return null;
     }
     return data?.machines ?? {};

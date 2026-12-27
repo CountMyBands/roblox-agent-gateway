@@ -54,7 +54,7 @@ export const PAGES = {
       { title: 'Studio timings', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'playtests.transitionWaitSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs', 'studio.launch.relaunchCooldownMinutes'] },
       { title: 'Studio windows', rows: ['studio.launch.closeStartPage'] },
       { title: 'Studio updates', rows: ['machines.staleLinkRestart'] },
-      { title: 'Notifications', rows: ['app.notify.approval', 'app.notify.signIn', 'app.notify.updating'] },
+      { title: 'Notifications', rows: ['app.notify.approval', 'app.notify.signIn', 'app.notify.updating', 'app.notify.failure'] },
       { title: 'App', rows: ['app.window.quitWhenClosed', 'devices.updates.autoInstall'] },
     ],
   },
@@ -141,7 +141,7 @@ export const MACHINE_SECTIONS = [
   { title: 'Tools', rows: ['@tools'] },
   { title: 'Studio timings', note: 'Grey = same as All machines', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'playtests.transitionWaitSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs', 'studio.launch.relaunchCooldownMinutes'] },
   { title: 'Studio updates', note: 'Grey = same as All machines', rows: ['machines.staleLinkRestart'] },
-  { title: 'Notifications', note: 'Grey = same as All machines', rows: ['app.notify.approval', 'app.notify.signIn', 'app.notify.updating'] },
+  { title: 'Notifications', note: 'Grey = same as All machines', rows: ['app.notify.approval', 'app.notify.signIn', 'app.notify.updating', 'app.notify.failure'] },
   { title: 'App', note: 'Grey = same as All machines', rows: ['app.window.quitWhenClosed', 'devices.updates.autoInstall'] },
 ];
 /**
@@ -196,6 +196,7 @@ const LINE = {
   'app.notify.approval': 'An upload is waiting for you.',
   'app.notify.signIn': 'Studio on a machine signed out.',
   'app.notify.updating': 'The app restarts to install.',
+  'app.notify.failure': 'Out of memory, a crash, a file it can\'t read or a failed update.',
   'capture.focusGuard': 'Hands the front window back to you.',
   'testCopies.idleCloseMinutes': 'Copies close and Play turns end when no agent uses them this long. 0 never.',
   'uploads.approvalExpiryHours': 'An upload nobody decides on is dropped after this.',
@@ -370,7 +371,7 @@ const CHOICE_LABEL = { off: 'Off', developer: 'Developer', playtest: 'Playtest',
 /** Tool groups by purpose, in order; the first that matches a name wins. Unmatched tools go to "Other". */
 export const TOOL_GROUPS = [
   { title: 'Uploads', test: (n) => /^(upload_|update_)/.test(n) || ['asset_request_status', 'cancel_asset_request', 'asset_context'].includes(n) },
-  { title: 'Studio windows', test: (n) => ['open_place', 'open_test_copy', 'close_studio', 'save_place', 'list_roblox_studios', 'get_studio_state', 'list_devices', 'gateway_status', 'gateway_restart'].includes(n) },
+  { title: 'Studio windows', test: (n) => ['open_place', 'open_test_copy', 'close_studio', 'save_place', 'list_roblox_studios', 'get_studio_state', 'list_devices', 'gateway_status', 'gateway_restart', 'report_gateway_problem'].includes(n) },
   { title: 'Playtests', test: (n) => ['start_stop_play', 'wait_for_playtest', 'run_playtest', 'user_mouse_input', 'user_keyboard_input', 'character_navigation', 'get_console_output', 'set_emulated_device', 'video_capture', 'screen_capture', 'machine_screenshot'].includes(n) },
   { title: 'Read the place', test: (n) => ['search_game_tree', 'inspect_instance', 'script_read', 'script_search', 'script_grep', 'list_plugin_actions'].includes(n) },
   { title: 'Edit the place', test: (n) => ['execute_luau', 'multi_edit', 'insert_asset', 'insert_instance', 'copy_instance', 'paste_instance', 'open_plugin', 'search_asset'].includes(n) || n.startsWith('rojo_') },

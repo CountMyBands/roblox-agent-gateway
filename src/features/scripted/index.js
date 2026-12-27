@@ -2351,7 +2351,7 @@ export function createFeature(ctx) {
   if (runsFile) {
     const { data: saved, error } = readStore(runsFile, (s) => Array.isArray(s.runs));
     runsLoadError = error;
-    if (error) activity.event({ type: 'run-playtest', message: error.message });
+    if (error) activity.event({ type: 'run-playtest', message: error.message, serious: error.serious });
     if (saved) {
       for (const r of saved.runs.slice(0, PLAYTESTS_SCRIPTED_RECENT_RUNS)) {
         if (!r?.id) continue;

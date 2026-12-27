@@ -50,7 +50,7 @@ export function createFeature(ctx) {
       const { data, error } = readStore(file, (s) => s.seen === undefined || isJsonObject(s.seen));
       saved = data;
       loadError = error;
-      if (error) ctx.activity.event({ type: 'setup', message: error.message });
+      if (error) ctx.activity.event({ type: 'setup', message: error.message, serious: error.serious });
     }
     if (!saved || typeof saved !== 'object') {
       saved = { seen: {}, hidden: null };

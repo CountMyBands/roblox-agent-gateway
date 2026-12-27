@@ -500,7 +500,7 @@ test('the gateway serves the app: /api/updates, /api/tray and the desktop alert 
 
     assert.equal((await fetch(`${base}/api/tray`)).status, 401);
     const tray = await (await fetch(`${base}/api/tray`, { headers: admin })).json();
-    assert.deepEqual(Object.keys(tray).sort(), ['approvals', 'desktop', 'machines', 'signIn']);
+    assert.deepEqual(Object.keys(tray).sort(), ['approvals', 'desktop', 'failures', 'machines', 'signIn']);
     assert.equal(tray.desktop, null);
 
     let status = await (await fetch(`${base}/api/status`)).json();
@@ -744,7 +744,7 @@ test('updater: a version that did not start here is told once and not installed 
   }
   assert.equal(quit, 0);
   assert.equal(told.length, 1, 'once, not at every start or check');
-  assert.match(told[0], /^Update 3\.2\.0 did not start here, so this machine stays on 3\.1\.0 until a different version is offered .*exit code 1\); putting the old app back$/);
+  assert.match(told[0], /^Update 3\.2\.0 did not install here, so this machine stays on 3\.1\.0 until a different version is offered .*exit code 1\); putting the old app back$/);
   assert.equal(lines.filter((l) => /did not install here before/.test(l)).length, 2, 'the log says it once a start');
   assert.deepEqual([...new Set(ready)], ['3.2.0'], 'the tray offers it');
   assert.equal(await make().check({ install: true }), '3.2.0');

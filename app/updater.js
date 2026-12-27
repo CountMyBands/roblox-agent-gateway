@@ -445,7 +445,7 @@ export async function startSwap(run, script, platform = process.platform) {
  *   log?: (line: string) => void,
  *   onUpdate?: (o: {version: string}) => void,
  *   onAvailable?: (o: {version: string, waiting?: boolean}) => void,
- *   onBlocked?: (text: string) => void,
+ *   onBlocked?: (text: string, plain?: string) => void,
  *   autoInstall?: () => boolean|Promise<boolean>,
  *   testsEnded?: (version: string) => {waits: boolean, done: Promise<boolean>},
  *   updateOff?: () => void,
@@ -460,7 +460,8 @@ export async function startSwap(run, script, platform = process.platform) {
  *   waits for the playtests here (the tray offers it; check({install: true}) installs it);
  *   testsEnded: done is true once nothing is being tested here, false when the update is not to be installed any more;
  *   waits: that may take a while; updateOff: the update no longer waits, so the hub sends test copies here again;
- *   onBlocked: an update that can't install here (cannotReplace) or a swap that failed (failedSwap), for the hub's Activity
+ *   onBlocked: an update that can't install here (cannotReplace) or a swap that failed (failedSwap), for the hub's Activity;
+ *     plain: the same for a notification, when text is a log's
  */
 export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, run, quit, log = () => {}, onUpdate = () => {}, onAvailable = () => {}, onBlocked = () => {}, autoInstall = () => true, testsEnded = () => ({ waits: false, done: Promise.resolve(true) }), updateOff = () => {}, signApp = null, fetch: doFetch = fetch, execPath = process.execPath, platform = process.platform, arch = process.arch, pid = process.pid }) {
   if (DEVICES_UPDATES_SOURCE !== 'hub') throw new Error(`devices update from '${DEVICES_UPDATES_SOURCE}', which this app does not know`);
@@ -645,9 +646,9 @@ export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, 
       if (failed) {
         const which = failedVersion(logFile);
         log(`the last update did not install: ${failed}`);
-        onBlocked(which && which !== version
-          ? `Update ${which} did not start here, so this machine stays on ${version} until a different version is offered (or someone picks it in the app's tray menu). What happened: ${failed}`
-          : `The last update did not install; the old app opened again: ${failed}`);
+        const tried = which && which !== version ? `Update ${which} did not install here, so this machine stays on ${version} until a different version is offered (or someone picks it in the app's tray menu).` : null;
+        onBlocked(tried ? `${tried} What happened: ${failed}` : `The last update did not install; the old app opened again: ${failed}`,
+          tried ?? `The last update did not install, so it is still on ${version}. It tries again by itself; if that keeps failing, install the app there by hand.`);
       }
       if (isPackaged || !DEVICES_UPDATES_PACKAGED_ONLY) finishInstalled();
       timers.push(setTimeout(() => void check(), DEVICES_UPDATES_FIRST_CHECK_MS));

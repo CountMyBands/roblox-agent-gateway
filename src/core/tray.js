@@ -3,7 +3,8 @@
 // state, the uploads that wait for the person (needsYou: not those being
 // screened or that will approve themselves), the machines whose Studio is
 // signed out as Devices says it (signInShown), and the app shell's own alert
-// (the doorway, app/). The hub's app reads it in its own process; a paired
+// (the doorway, app/), and the serious failures it notifies of once each
+// (features/problems). The hub's app reads it in its own process; a paired
 // device's app asks the hub for it (GET /api/tray with its token).
 // v2: server.js GET /api/tray; electron/main.cjs refreshTray (states, approvalsFrom, signInFrom).
 import { machineNamed } from './router.js';
@@ -23,10 +24,10 @@ export function signInShown(linkState, s) {
 
 /**
  * approves: whether who asks may approve uploads; no upload waits for someone who may not (approvals is 0).
- * @param {{router: import('./router.js').Router, signIn: {watch: {signedOut: () => *[], summary: () => Record<string, *>}}, uploads: {api: {list: (o?: {history?: number}) => *, needsYouCount?: () => number}}, desktop?: (() => *)|null, approves?: boolean}} o
- * @returns {{machines: {name: string, label: string, enabled: boolean, state: string}[], approvals: number, signIn: *[], desktop: *}}
+ * @param {{router: import('./router.js').Router, signIn: {watch: {signedOut: () => *[], summary: () => Record<string, *>}}, uploads: {api: {list: (o?: {history?: number}) => *, needsYouCount?: () => number}}, desktop?: (() => *)|null, problems?: {failures: () => {id: string, title: string, text: string}[]}|null, approves?: boolean}} o
+ * @returns {{machines: {name: string, label: string, enabled: boolean, state: string}[], approvals: number, signIn: *[], desktop: *, failures: {id: string, title: string, text: string}[]}}
  */
-export function trayStatus({ router, signIn, uploads, desktop = null, approves = true }) {
+export function trayStatus({ router, signIn, uploads, desktop = null, problems = null, approves = true }) {
   let approvals = 0;
   try {
     if (approves) approvals = typeof uploads.api.needsYouCount === 'function'
@@ -43,5 +44,6 @@ export function trayStatus({ router, signIn, uploads, desktop = null, approves =
     approvals,
     signIn: signedOut,
     desktop: desktop?.() ?? null,
+    failures: (problems?.failures() ?? []).map(({ id, title, text }) => ({ id, title, text })),
   };
 }

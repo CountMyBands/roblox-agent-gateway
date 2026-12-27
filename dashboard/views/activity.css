@@ -33,6 +33,9 @@
 .act-text-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .act-row.on .act-text-t { white-space: normal; }
 .act-rchip { flex: none; max-width: 45%; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line-2); font-size: 11.5px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A report can be long: a few lines until its row is open. */
+.act-problem:not(.on) .act-text .act-text-t { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+.act-facts { font-size: 12.5px; color: var(--muted); }
 .act-ago { text-align: right; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .act-open { padding: 8px 16px 14px 148px; background: var(--surface-3); box-shadow: inset 2px 0 0 var(--accent); display: flex; flex-direction: column; gap: 10px; }
 .act-because { padding: 10px 12px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: var(--panel); display: flex; flex-direction: column; gap: 6px; max-width: 560px; }
@@ -72,6 +75,9 @@
 /* Narrow screens (theme.css says the two steps): a row is who and when, then where, then what. */
 @media (max-width: 600px) {
   .act-main { padding: 14px 12px 28px; }
+  /* Its five filters fit one line; on the narrowest screens the line scrolls. */
+  .act-chips .seg { max-width: 100%; overflow-x: auto; }
+  .act-chips .seg button { padding: 4px 7px; font-size: 12px; gap: 4px; white-space: nowrap; }
   .act-tools-r { margin-left: 0; flex: 1 1 100%; flex-wrap: wrap; }
   .act-search-wrap { flex: 1 1 130px; }
   .act-search { flex: 1; width: 100%; min-width: 0; }

@@ -42,7 +42,8 @@ import v8 from 'node:v8';
 import { pickBadge, plural, tooltip, trayState } from './badge.js';
 import { doorwayPorts } from './doorwayControl.js';
 import { createDoorwayWatchdog } from './doorwayWatchdog.js';
-import { createRunRecord, lastRunLine, memoryNow } from './runRecord.js';
+import { createRunRecord, lastRunFailure, lastRunLine, memoryNow } from './runRecord.js';
+import { createToldFailures, ranOutOfMemory } from './failures.js';
 import { createStallWatch } from './stallWatch.js';
 import { trayStatus } from '../src/core/tray.js';
 import { redactTokens } from '../src/core/text.js';
@@ -58,6 +59,7 @@ import {
   APP_MAIN_STALL_ACTIVITY_LINES, APP_MAIN_STALL_CHECK_MS, APP_MAIN_STALL_LOG_MS, APP_RUN_RECORD, APP_RUN_RECORD_ALIVE_MS, APP_RUN_RECORD_FILE,
   APP_WINDOW_CLOSE_ACTION, APP_WINDOW_CONSOLE_ERROR_MAX_CHARS, APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE, APP_WINDOW_EXTERNAL_LINKS_IN_BROWSER, APP_WINDOW_HEIGHT, APP_WINDOW_LOCK_TO_DASHBOARD, APP_WINDOW_MIN_HEIGHT,
   APP_WINDOW_MIN_WIDTH, APP_WINDOW_RELOAD_AFTER_FAIL_MS, APP_WINDOW_WIDTH, MAC_SIGNING_MODE, UPDATES_HUB_SELF_UPDATE,
+  PROBLEMS_SIGNED_IN_AT_COMMAND, PROBLEMS_SIGNED_IN_AT_TIMEOUT_MS, PROBLEMS_TOLD_FILE,
 } from '../src/constants/app.js';
 import { DATA_FOLDER, DATA_FOLDER_NAME, DATA_MACHINES_FILE } from '../src/constants/data.js';
 import { NETWORK_DOORWAY_WATCHDOG_CHECK_MS, NETWORK_GATEWAY_DRAIN_MS } from '../src/constants/network.js';
@@ -174,7 +176,7 @@ const SECOND_MS = 1000; // not-a-rule: ms per second, for the stall line
  * The settings the app reads for its own machine (readOwnSwitches): Start at login, the notifications, the Mac focus guard,
  * whether closing the window quits, and whether a device installs updates by itself.
  */
-const OWN_SWITCHES = /** @type {const} */ (['app.launchAtLogin', 'app.notify.approval', 'app.notify.signIn', 'app.notify.updating', 'capture.focusGuard', 'app.window.quitWhenClosed', 'devices.updates.autoInstall']);
+const OWN_SWITCHES = /** @type {const} */ (['app.launchAtLogin', 'app.notify.approval', 'app.notify.signIn', 'app.notify.updating', 'app.notify.failure', 'capture.focusGuard', 'app.window.quitWhenClosed', 'devices.updates.autoInstall']);
 const CERT = Object.freeze({ trust: 0, refuse: -2, chromium: -3 }); // not-a-rule: Electron's setCertificateVerifyProc answers
 
 /**
@@ -268,6 +270,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   /** @type {{machine: string, label?: string, fix?: string}[]} */ let signedOut = [];
   /** The machines whose sign-out was announced, until each is seen connected and signed in: a dropped link takes one off the list for a while. @type {Set<string>} */
   const signOutTold = new Set();
+  /** @type {ReturnType<typeof createToldFailures>|null} */ let failuresTold = null;
   /** @type {import('./badge.js').Badge|null} */ let badge = null;
   /** @type {boolean|null} */ let loginItem = null;
   /** @type {boolean|null} */ let wantLogin = null;
@@ -300,17 +303,19 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
 
   // ------------------------------------------------------------ errors (APP_ERRORS_TO_ACTIVITY)
 
-  /** @type {string[]} errors waiting for the hub's Activity (before the gateway or the device link is up) */
+  /** @typedef {{kind: 'ended'|'memory'|'update', id: string, detail?: string}} Serious  a failure the user has to know (PROBLEMS_SERIOUS); id: this one, told once; detail: what to say when not the error's text */
+  /** @type {{text: string, serious?: Serious}[]} errors waiting for the hub's Activity (before the gateway or the device link is up) */
   const appErrors = [];
   const appErrorMinute = { start: 0, count: 0 };
+  const openedAt = new Date().toISOString();
 
-  /** An error the app hit, for the hub's Activity: here, or through the device link. @param {string} text */
-  function appError(text) {
+  /** An error the app hit, for the hub's Activity: here, or through the device link. @param {string} text @param {Serious|null} [serious] */
+  function appError(text, serious) {
     if (!APP_ERRORS_TO_ACTIVITY) return;
     const t = Date.now();
     if (t - appErrorMinute.start >= MINUTE_MS) Object.assign(appErrorMinute, { start: t, count: 0 });
     if (++appErrorMinute.count > APP_ERRORS_TO_ACTIVITY_PER_MINUTE) return;
-    appErrors.push(redactTokens(text).trim().slice(0, APP_ERROR_ACTIVITY_CHARS));
+    appErrors.push({ text: redactTokens(text).trim().slice(0, APP_ERROR_ACTIVITY_CHARS), ...(serious ? { serious } : {}) });
     if (appErrors.length > APP_ERRORS_QUEUED_MAX) appErrors.splice(0, appErrors.length - APP_ERRORS_QUEUED_MAX);
     flushAppErrors();
   }
@@ -318,16 +323,16 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   /** Hands kept errors on once there is somewhere to send them (the hub's gateway, or the device link). */
   function flushAppErrors() {
     if (!gw && !device?.client?.reportError) return;
-    for (const text of appErrors.splice(0)) {
+    for (const { text, serious } of appErrors.splice(0)) {
       try {
-        if (gw) gw.activity.event({ type: 'app-error', message: `The app hit an error: ${text}` });
-        else device.client.reportError(text);
+        if (gw) gw.activity.event({ type: 'app-error', message: `The app hit an error: ${text}`, ...(serious ? { serious: { detail: text, ...serious } } : {}) });
+        else device.client.reportError(text, serious);
       } catch { /* Activity is not up: desktop.log has it */ }
     }
   }
 
-  /** Logs an error to desktop.log and tells Activity. @param {string} text */
-  const logError = (text) => { log(text); appError(text); };
+  /** Logs an error to desktop.log and tells Activity. @param {string} text @param {Serious|null} [serious] */
+  const logError = (text, serious) => { log(text); appError(text, serious); };
 
   /**
    * APP_MAIN_STALL_LOG_MS: a stretch the main process was too busy to answer (the window froze; agents' calls waited too), with the
@@ -360,7 +365,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     fs.mkdirSync(dataDir, { recursive: true });
     // APP_UNCAUGHT_LOGGED: a listener here is what keeps Electron from opening its blocking error box.
     if (APP_UNCAUGHT_LOGGED && proc) {
-      const logUncaught = (/** @type {string} */ kind) => (/** @type {*} */ e) => logError(`${kind} (logged, no dialog; the app keeps running): ${String(e?.stack ?? e).slice(0, APP_UNCAUGHT_STACK_CHARS)}`);
+      const logUncaught = (/** @type {string} */ kind) => (/** @type {*} */ e) => logError(`${kind} (logged, no dialog; the app keeps running): ${String(e?.stack ?? e).slice(0, APP_UNCAUGHT_STACK_CHARS)}`, ranOutOfMemory(e) ? { kind: 'memory', id: runRecord?.startedAt() ?? openedAt } : null);
       proc.on('uncaughtException', logUncaught('Uncaught error'));
       proc.on('unhandledRejection', logUncaught('Unhandled rejection'));
     }
@@ -444,7 +449,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       secrets = deps.createSecretStore({ kind: SECRETS_STORE, dataDir, deps: { safeStorage: electron.safeStorage } });
       mode = await pickMode();
       log(`starting as ${mode === 'hub' ? 'the hub' : pairingWanted ? 'a device waiting to be paired' : 'a paired device'} (${APP_PRODUCT_NAME} ${version})`);
-      if (APP_RUN_RECORD) beginRunRecord(String(mode));
+      if (APP_RUN_RECORD) void beginRunRecord(String(mode));
       if (mode === 'hub') await startHub();
       else await startDevice();
       // The start finished (not a start that quits to sign itself or to pair): npm run update waits for this mark.
@@ -461,12 +466,28 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
    * starts this run's record and its sign of life every APP_RUN_RECORD_ALIVE_MS.
    * @param {string} runMode
    */
-  function beginRunRecord(runMode) {
+  async function beginRunRecord(runMode) {
     runRecord = createRunRecord({ file: path.join(dataDir, APP_RUN_RECORD_FILE), pid: process.pid, version, memory: () => memoryNow(process, v8.getHeapStatistics) });
-    const line = lastRunLine(runRecord.previous(), { bootedAt: new Date(Date.now() - os.uptime() * 1000) }); // not-a-rule: seconds to ms
-    if (line) logError(line);
+    const before = runRecord.previous();
+    const bootedAt = new Date(Date.now() - os.uptime() * 1000); // not-a-rule: seconds to ms
     runRecord.begin(runMode);
     intervals.push(timers.setInterval(() => runRecord?.alive(), APP_RUN_RECORD_ALIVE_MS));
+    const line = lastRunLine(before, { bootedAt });
+    if (!line) return;
+    log(line);
+    // Serious on the hub; a paired machine's app only when it ran out of memory (Devices shows a machine that is away).
+    const failure = lastRunFailure(before, { sessionAt: bootedAt }) && lastRunFailure(before, { sessionAt: await signedInAt() });
+    appError(line, runMode === 'hub' || failure?.kind === 'memory' ? failure : null);
+  }
+
+  /** When the user signed in to Windows (PROBLEMS_SIGNED_IN_AT_COMMAND), or null where it is not known. @returns {Promise<Date|null>} */
+  async function signedInAt() {
+    if (platform !== 'win32' || !deps.run) return null;
+    try {
+      const { stdout } = await deps.run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PROBLEMS_SIGNED_IN_AT_COMMAND], { timeoutMs: PROBLEMS_SIGNED_IN_AT_TIMEOUT_MS });
+      const at = new Date(String(stdout ?? '').trim());
+      return Number.isNaN(at.getTime()) ? null : at;
+    } catch { return null; }
   }
 
   const machinesFile = () => path.join(dataDir, DATA_MACHINES_FILE);
@@ -882,7 +903,8 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       log: (/** @type {string} */ line) => log(`[update] ${line}`),
       quit: () => quitApp('quit', { by: installing ? `the self-updater, to install ${installing}` : 'the self-updater' }),
       // An update that can't install here, or a swap that failed: the hub's Activity says why (app-logs-everything).
-      onBlocked: (/** @type {string} */ text) => appError(text),
+      // Serious, once for as long as this machine stays on this version.
+      onBlocked: (/** @type {string} */ text, /** @type {string} */ detail = text) => appError(text, { kind: 'update', id: version, detail }),
       signApp: mac && app.isPackaged ? { script: mac.signing.installSignScript(dataDir), dir: mac.signing.signingDir(dataDir) } : null,
       onUpdate: (/** @type {{version: string}} */ { version: next }) => { installing = next; if (notifyOn('app.notify.updating')) notify(`${APP_PRODUCT_NAME} is updating`, `Installing ${next}; it restarts by itself.`); },
       // devices.updates.autoInstall for this machine, read fresh at each check (the last known value while the hub is away).
@@ -1358,7 +1380,7 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
 
   /** What the tray shows: in this process on the hub, from the hub (GET /api/tray) on a device. */
   async function readTray() {
-    if (mode === 'hub') return gw ? trayStatus({ router: gw.router, signIn: gw.features.signIn, uploads: gw.features.uploads, desktop: desktopAlert }) : null;
+    if (mode === 'hub') return gw ? trayStatus({ router: gw.router, signIn: gw.features.signIn, uploads: gw.features.uploads, desktop: desktopAlert, problems: gw.features.problems }) : null;
     const p = await readPairing();
     const origin = hubNow();
     if (!p || !origin) return null;
@@ -1400,8 +1422,12 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
     }
     const newlyOut = signedOut.filter((m) => !signOutTold.has(m.machine));
     for (const m of newlyOut) signOutTold.add(m.machine);
-    // A device reads its notification switches again right before one could show, so a change on either dashboard counts at once.
-    if (mode === 'device' && (approvalsWaiting > previous || newlyOut.length)) await syncLaunchAtLogin();
+    failuresTold ??= createToldFailures({ file: path.join(dataDir, PROBLEMS_TOLD_FILE), quietFirst: mode === 'device', log });
+    const failed = failuresTold.news(Array.isArray(status.failures) ? status.failures : []);
+    // A device reads its notification switches again right before one could show, so a change on either dashboard counts at
+    // once; so does the hub for a failure, which is often told at its first look, before anything read them.
+    if (failed.length || (mode === 'device' && (approvalsWaiting > previous || newlyOut.length))) await syncLaunchAtLogin();
+    if (notifyOn('app.notify.failure')) for (const f of failed) notify(f.title, f.text);
     if (notifyOn('app.notify.signIn')) {
       for (const m of newlyOut) {
         notify('Sign in needed', `Studio on ${m.label || m.machine} is signed out. ${m.fix ?? 'Open Roblox Studio there and sign in.'}`);

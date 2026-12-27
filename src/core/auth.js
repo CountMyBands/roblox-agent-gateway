@@ -9,6 +9,7 @@
 // v2: lib/dashboard-auth.js, lib/request-guard.js, lib/devices.js (tokens).
 import crypto from 'node:crypto';
 import { errorText } from '../machines/backend.js';
+import { SecretsUnreadable } from '../secrets/errors.js';
 import { NETWORK_ADMIN_TOKEN_BYTES, NETWORK_ADMIN_TOKEN_HEADER, NETWORK_ADMIN_TOKEN_SECRET_NAME } from '../constants/network.js';
 import { DEVICES_TOKEN_BYTES, DEVICES_TOKEN_SECRET_PREFIX } from '../constants/devices.js';
 
@@ -42,7 +43,7 @@ export async function loadAdminToken(secrets, activity) {
     await secrets.set(NETWORK_ADMIN_TOKEN_SECRET_NAME, made);
     return made;
   } catch (e) {
-    activity.event({ type: 'auth', message: `admin token not kept in the secret store (${errorText(e)}); using one for this run` });
+    activity.event({ type: 'auth', message: `admin token not kept in the secret store (${errorText(e)}); using one for this run`, ...(e instanceof SecretsUnreadable ? { serious: e.serious } : {}) });
     return crypto.randomBytes(NETWORK_ADMIN_TOKEN_BYTES).toString('hex');
   }
 }

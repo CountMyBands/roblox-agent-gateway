@@ -311,6 +311,19 @@ export const AGENT_TEXT_INSTRUCTIONS_NO_SHELL_BASE64 = "Copy it where you need i
  */
 export const AGENT_TEXT_INSTRUCTIONS_RESTART_ONLY_WHEN_DOWN = 'Diagnose with gateway_status; restart a machine with gateway_restart only when it is down, never for one unresponsive Studio.';
 
+/**
+ * When to report a problem with the gateway.
+ *
+ * Why: Agents work around a gateway that misbehaves and say nothing, so the user never hears of it.
+ * v2: none: new in v3
+ * Only told to agents; the gateway does not enforce it.
+ * Applies to: MCP instructions
+ */
+export const AGENT_TEXT_INSTRUCTIONS_REPORT_PROBLEMS = 'When the gateway itself misbehaves (not your own mistake or a normal wait), say so with report_gateway_problem.';
+
+/** The answer to a report_gateway_problem; {times}: how often it was reported, from the second time on. */
+export const AGENT_TEXT_PROBLEM_REPORTED = 'Reported{times}. The user reads it later in Activity; carry on with your task.';
+
 // ------------------------------------------------------ datamodel hints
 
 /**
@@ -631,7 +644,7 @@ export const AGENT_TEXT_NOTES_IMAGE_SAVED = '{savedAt} To keep, attach or show i
  * Applies to: MCP instructions
  * Was the rule agentText.instructions.order (a setting until 2026-12-04).
  */
-export const AGENT_TEXT_INSTRUCTIONS_ORDER = Object.freeze(['intro', 'hubIsUsersPc', 'routing', 'intent', 'rulesHeading', 'openClose', 'openPlaceWhere', 'editWhereOpen', 'playtestInCopy', 'playtestsWhere', 'playtestsWhereOne', 'playtestsNowhere', 'autoPickOff', 'parallelTests', 'queuePlay', 'driveInsideStudio', 'noOsInput', 'useGatewayTools', 'uploadsWaitForApproval', 'cancelNotDecline', 'imagesSavedOnHub', 'noShellBase64', 'restartOnlyWhenDown']);
+export const AGENT_TEXT_INSTRUCTIONS_ORDER = Object.freeze(['intro', 'hubIsUsersPc', 'routing', 'intent', 'rulesHeading', 'openClose', 'openPlaceWhere', 'editWhereOpen', 'playtestInCopy', 'playtestsWhere', 'playtestsWhereOne', 'playtestsNowhere', 'autoPickOff', 'parallelTests', 'queuePlay', 'driveInsideStudio', 'noOsInput', 'useGatewayTools', 'uploadsWaitForApproval', 'cancelNotDecline', 'imagesSavedOnHub', 'noShellBase64', 'restartOnlyWhenDown', 'reportProblems']);
 
 /**
  * What the hub is.
@@ -713,6 +726,7 @@ export const AGENT_TEXT_INSTRUCTION_SENTENCES = Object.freeze({
   imagesSavedOnHub: AGENT_TEXT_INSTRUCTIONS_IMAGES_SAVED_ON_HUB,
   noShellBase64: AGENT_TEXT_INSTRUCTIONS_NO_SHELL_BASE64,
   restartOnlyWhenDown: AGENT_TEXT_INSTRUCTIONS_RESTART_ONLY_WHEN_DOWN,
+  reportProblems: AGENT_TEXT_INSTRUCTIONS_REPORT_PROBLEMS,
   hubIsUsersPc: AGENT_TEXT_INSTRUCTIONS_HUB_IS_USERS_PC,
   editWhereOpen: AGENT_TEXT_INSTRUCTIONS_EDIT_WHERE_OPEN,
   playtestInCopy: AGENT_TEXT_INSTRUCTIONS_PLAYTEST_IN_COPY,

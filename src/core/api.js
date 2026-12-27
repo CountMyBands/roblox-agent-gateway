@@ -43,6 +43,7 @@ import { assetWarningOf as assetWarningFrom, accountWarningOf as accountWarningF
  * @typedef {object} ApiFeatures  the feature modules the API reads (src/core/gateway.js)
  * @property {ReturnType<typeof import('../features/studios/index.js').createFeature>} studios
  * @property {ReturnType<typeof import('../features/playtests/index.js').createFeature>} playtests
+ * @property {ReturnType<typeof import('../features/problems/index.js').createFeature>} [problems]  problems with the gateway itself, for Activity (GET /problems)
  * @property {ReturnType<typeof import('../features/setup/index.js').createFeature>} [setup]  the setup checklist and Remove machine (GET /setup, DELETE /machines/:id)
  * @property {ReturnType<typeof import('../features/launch/index.js').createFeature>} [launch]  the window panel's buttons (POST /studio-action, GET /studio-action/check)
  * @property {ReturnType<typeof import('../features/signIn/index.js').createFeature>} signIn
@@ -212,7 +213,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   api.get('/status', (_req, res) => { res.json({ ...router.status(), version: info().version, ...(desktop ? { desktop: desktop() } : {}) }); });
   // The app's tray and badge (src/core/tray.js): the hub's app reads it in-process, a paired device's app asks here.
   // A device that may not approve uploads has none waiting for it: no badge, no "Approval needed".
-  api.get('/tray', need('any'), route((_req, res) => trayStatus({ router, signIn, uploads, desktop, approves: may(callerOf(res), 'devices.canApprove') })));
+  api.get('/tray', need('any'), route((_req, res) => trayStatus({ router, signIn, uploads, desktop, problems: features.problems, approves: may(callerOf(res), 'devices.canApprove') })));
   // App updates for paired devices (app/releases.js), when the app runs this gateway.
   if (releases) api.use('/updates', releases.router({ any: need('any'), manage: need('devices.canManageMachines', 'check for app updates') }));
   // npm run update, after packing (APP_UPDATE_WAITS_FOR_PLAYTESTS): POST {by} turns new playtests away while the
@@ -672,6 +673,13 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
 
   // Saved History (core/history.js): the calls from before a restart too.
   api.get('/history', need('any'), route(() => ({ calls: activity.calls().map(withReadOnly) })));
+
+  // Problems with the gateway itself (features/problems): read by any dashboard, cleared by the hub or a device it lets manage machines.
+  if (features.problems) {
+    const problems = features.problems;
+    api.get('/problems', need('any'), route(() => problems.list()));
+    api.delete('/problems/:id', need('devices.canManageMachines', 'clear a reported problem'), route((req) => problems.clear(String(req.params.id))));
+  }
 
   // ?only=copies: the copies alone (the dashboard's Activity lanes), without filtering the whole activity log every poll.
   api.get('/playtests', need('any'), route((req) => {

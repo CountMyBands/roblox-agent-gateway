@@ -22,8 +22,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { RuleRefusal } from '../../rules/decision.js';
-import { fill, errorText } from '../../core/text.js';
-import { refusalFault } from '../../core/fault.js';
+import { errorText, fill, textResult } from '../../core/text.js';
+import { faultOf, refusalFault } from '../../core/fault.js';
 import { baseName, isTestCopyFile, isWindowsPath, normalizeFile, sameFile } from '../../machines/placeHost.js';
 import { signedOutMessage } from '../signIn/scan.js';
 import { launchedProcess } from './processMatch.js';
@@ -138,7 +138,7 @@ export const realSleep = (ms, signal) => new Promise((resolve) => {
 export function createLauncher({ rules, activity, hostFor, studios, guard, signIn = null, dataDir, now = Date.now, sleep = realSleep, findUniverse = universeLookup(fetch), onConnected = () => {}, startPageOf = async () => null, startPageWindowOf = async () => null, onSettled = () => {}, exampleMachine = () => 'machine', processOf = null, openPlaceMachines = () => [] }) {
   const file = path.join(dataDir, 'launches.json');
   const loaded = readStore(file, (s) => Array.isArray(s.records) && s.records.every(isJsonObject));
-  if (loaded.error) activity.event({ type: 'open-place', message: loaded.error.message });
+  if (loaded.error) activity.event({ type: 'open-place', message: loaded.error.message, serious: loaded.error.serious });
   /** @type {LaunchRecord[]} */
   let records = loaded.data?.records ?? [];
   // Launches an earlier process left unfinished (STUDIO_LAUNCH_RESUME_AFTER_RESTART): resumeLeftover() watches them.
@@ -361,6 +361,16 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
       elapsed_seconds: seconds(now() - (record.startedAt || record.launchedAt)),
       message: fill(STUDIO_LAUNCH_NEVER_OPEN_TWICE_TEXT, { place: describePlace(spec), machine: spec.machine }),
     });
+  }
+
+  /**
+   * Whose fault a launch that never connected was, as its own answer was recorded in History; undefined when nothing says
+   * why it failed (the refusal then keeps its own, refusalFault). @param {Spec} spec @param {LaunchRecord} record
+   */
+  function failedFault(spec, record) {
+    if (!record.message && !record.signedOut) return undefined;
+    const failed = fromRecord(spec, record);
+    return faultOf({ ...textResult(JSON.stringify(failed), true), structuredContent: failed });
   }
 
   // ------------------------------------------------------------ abandoning
@@ -653,7 +663,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     const cooldown = spec.userClick ? 0 : Number(rules.get('studio.launch.relaunchCooldownMinutes', { machine: spec.machine })) * MINUTE;
     if (cooldown > 0 && record?.launched && (record.outcome === 'failed' || record.outcome === 'open_without_mcp') && record.outcomeAt && t - record.outcomeAt < cooldown) {
       const wait = seconds(cooldown - (t - record.outcomeAt));
-      return { result: refuse(spec, { rule: 'studio.launch.relaunchCooldownMinutes', summary: `Refused to relaunch ${describePlace(spec)} on '${spec.machine}' for ${wait}s: its last launch never connected (${record.outcome})`, detail: { place: describePlace(spec), machine: spec.machine, ago: seconds(t - record.launchedAt), wait, outcome: record.outcome, message: record.message ?? '', why: record.message ? `${record.outcome}: ${record.message}` : record.outcome } }) };
+      return { result: refuse(spec, { rule: 'studio.launch.relaunchCooldownMinutes', summary: `Refused to relaunch ${describePlace(spec)} on '${spec.machine}' for ${wait}s: its last launch never connected (${record.outcome})`, detail: { place: describePlace(spec), machine: spec.machine, ago: seconds(t - record.launchedAt), wait, outcome: record.outcome, message: record.message ?? '', why: record.message ? `${record.outcome}: ${record.message}` : record.outcome, fault: failedFault(spec, record) } }) };
     }
     if (spec.file && !(await host.fileExists(spec.file))) {
       return { result: refuse(spec, { constant: 'launches.STUDIO_LAUNCH_VALIDATE_ARGS', summary: `Refused to open '${spec.file}' on '${spec.machine}': no such file`, detail: { problem: `There is no file at '${spec.file}' on '${spec.machine}'. Check the path with the user.` } }) };

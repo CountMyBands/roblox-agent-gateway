@@ -68,6 +68,8 @@ import { createFeature as createRojo } from '../features/rojo/index.js';
 import { createFeature as createScripted } from '../features/scripted/index.js';
 import { createFeature as createStatus } from '../features/status/index.js';
 import { createFeature as createSetup } from '../features/setup/index.js';
+import { createFeature as createProblems } from '../features/problems/index.js';
+import { createProblemStore } from '../features/problems/store.js';
 import { createFeature as createDeviceTools } from '../features/devices/index.js';
 import { createFeature as createSettingsTools } from '../features/settings/index.js';
 import { createSettings } from './settings.js';
@@ -147,7 +149,10 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const rojoSyncLog = createActivityLog({ dataDir, file: DATA_LOGS_ROJO_SYNC_FILE, match: isRojoEntry, maxBytes: DATA_LOGS_ROJO_SYNC_MAX_BYTES });
   // Paired machines' links (every 'device'/'app-error' line and devices.* Decision): <data>/logs/devices.jsonl (DATA_LOGS_DEVICES_FILE).
   const deviceLog = createActivityLog({ dataDir, file: DATA_LOGS_DEVICES_FILE, match: isDeviceEntry, maxBytes: DATA_LOGS_DEVICES_MAX_BYTES });
-  const activity = new Activity(rules, { history: createCallHistory({ dataDir }), logs: [rojoSyncLog, deviceLog] });
+  // Problems with the gateway itself (Activity's Problems): what agents report, and every event marked serious.
+  const problemStore = createProblemStore({ dataDir, ...(deps.now ? { now: deps.now } : {}) });
+  const activity = new Activity(rules, { history: createCallHistory({ dataDir }), logs: [rojoSyncLog, deviceLog, problemStore] });
+  if (problemStore.error) activity.event({ type: 'problems', message: problemStore.error.message, serious: problemStore.error.serious });
   const cacheDir = path.join(dataDir, 'cache');
   // Test copies' and run_playtest's measured steps (hub saves, downloads, slot holders, Play starts): <data>/logs/playtest-pipeline.jsonl (DATA_LOGS_PLAYTEST_PIPELINE_FILE).
   const pipelineLog = createPipelineLog({ dataDir, ...(deps.now ? { now: deps.now } : {}) });
@@ -709,12 +714,16 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   });
   router.use({ tools: setup.tools });
   features.push(setup);
+  // report_gateway_problem, and what Activity's Problems and the app's notifications read.
+  const problems = createProblems({ router, store: problemStore, version: VERSION, appVersion: (m) => (m === router.hub() ? VERSION : devices?.describe(m)?.app ?? null) });
+  router.use({ tools: problems.tools });
+  features.push(problems);
   /** @type {number|null} */
   let listening = null;
   const applyRules = createRulesApplier({ rules, activity, backends: () => router.backends.values(), devices, rojo, playtests: playtests.playtests });
   const api = apiRouter({
     rules, store, settings, activity, router, auth, leases, adding, devices,
-    features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted, devices: deviceTools, launch: L, keys, deviceHealth, staleLinks, setup },
+    features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted, devices: deviceTools, launch: L, keys, deviceHealth, staleLinks, setup, problems },
     info: () => ({ version: VERSION, port: listening, devicePort: devices?.listening?.port ?? null }),
     // A settings change takes effect at once (rulesApplied.js): the playtest queue, the device port's LAN side,
     // machines turned on or off, and Rojo leases the rules now refuse.
@@ -763,7 +772,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     rules, store, activity, router, server, secrets, leases, auth, adding,
     /** The device link (machines/deviceLink.js): machines paired by code, through their app. */
     devices,
-    features: { studios, playtests, signIn, launch: L, rojo, testCopies, uploads: U, transfer, images, devices: deviceTools, scripted, status, keys, deviceHealth, staleLinks },
+    features: { studios, playtests, signIn, launch: L, rojo, testCopies, uploads: U, transfer, images, devices: deviceTools, scripted, status, keys, deviceHealth, staleLinks, problems },
     /** The per-install admin token, for the app shell and its dashboard window only. */
     adminToken: () => adminToken,
     /** @type {Map<string, Backend>} */

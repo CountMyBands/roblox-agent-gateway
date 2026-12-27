@@ -9,10 +9,20 @@ import { randomUUID } from 'node:crypto';
 export const isJsonObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /**
+ * An unreadable file as a serious failure (PROBLEMS_SERIOUS file): the same file, unchanged, is one failure however often
+ * it is read. Goes on the Activity event that tells of it. @param {string} file @returns {{kind: 'file', id: string}}
+ */
+export function unreadable(file) {
+  let changed = '';
+  try { changed = String(fs.statSync(file).mtimeMs); } catch { /* not even its time can be read */ }
+  return { kind: 'file', id: `${file}|${changed}` };
+}
+
+/**
  * Read a store at startup. Keep the error with its in-memory state and refuse writes until a clean load.
  * Never include a JSON parser's excerpt of private data in Activity.
  * @param {string} file @param {(data: *) => boolean} valid
- * @returns {{data: *, error: Error|null}}
+ * @returns {{data: *, error: (Error & {serious: {kind: string, id: string}})|null}} serious: for the Activity event that tells of it
  */
 export function readStore(file, valid) {
   try {
@@ -23,7 +33,7 @@ export function readStore(file, valid) {
     const code = /** @type {NodeJS.ErrnoException} */ (e)?.code;
     if (code === 'ENOENT') return { data: null, error: null };
     const reason = code || 'invalid file format';
-    return { data: null, error: new Error(`Could not read ${file} (${reason}). The gateway will not overwrite it. Check access or restore the file, then restart the gateway.`) };
+    return { data: null, error: Object.assign(new Error(`Could not read ${file} (${reason}). The gateway will not overwrite it. Check access or restore the file, then restart the gateway.`), { serious: unreadable(file) }) };
   }
 }
 

@@ -336,12 +336,12 @@ export function createDeviceClient({
   const inTurn = (fn) => { const run = mcpTurn.then(fn); mcpTurn = run.catch(() => {}); return run; };
   /** @type {((message: *) => boolean)|null} sends on the current connection; false: it did not go out */
   let sendNow = null;
-  /** @type {string[]} the app's errors not yet told to the hub (APP_ERRORS_TO_ACTIVITY), the newest APP_ERRORS_QUEUED_MAX */
+  /** @type {{text: string, serious?: {kind: string, id: string, detail?: string}}[]} the app's errors not yet told to the hub (APP_ERRORS_TO_ACTIVITY), the newest APP_ERRORS_QUEUED_MAX */
   const appErrors = [];
   /** Tells the hub the app's errors kept while the link was down. */
   function flushAppErrors() {
     while (appErrors.length && sendNow) {
-      sendNow({ type: 'app-error', text: appErrors[0] });
+      sendNow({ type: 'app-error', ...appErrors[0] });
       appErrors.shift();
     }
   }
@@ -1130,10 +1130,11 @@ export function createDeviceClient({
     },
     /**
      * An error the app hit, for the hub's Activity (APP_ERRORS_TO_ACTIVITY): sent now, or kept (the newest
-     * APP_ERRORS_QUEUED_MAX) until the link is back. @param {string} text
+     * APP_ERRORS_QUEUED_MAX) until the link is back. serious: the user has to know (PROBLEMS_SERIOUS).
+     * @param {string} text @param {{kind: string, id: string, detail?: string}} [serious]
      */
-    reportError(text) {
-      appErrors.push(String(text).slice(0, APP_ERROR_ACTIVITY_CHARS));
+    reportError(text, serious) {
+      appErrors.push({ text: String(text).slice(0, APP_ERROR_ACTIVITY_CHARS), ...(serious ? { serious } : {}) });
       if (appErrors.length > APP_ERRORS_QUEUED_MAX) appErrors.splice(0, appErrors.length - APP_ERRORS_QUEUED_MAX);
       flushAppErrors();
     },

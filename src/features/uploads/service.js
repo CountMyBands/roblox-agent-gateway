@@ -175,7 +175,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
   const secrets = deps.secrets ?? createSecretStore({ kind: SECRETS_STORE, dataDir, deps: { safeStorage: deps.safeStorage, now } });
   const accounts = new AccountStore(dir, { secrets, now });
   for (const store of [accounts, queue, ledger]) {
-    if (store.loadError) activity.event({ type: 'upload', message: store.loadError.message });
+    if (store.loadError) activity.event({ type: 'upload', message: store.loadError.message, serious: store.loadError.serious });
   }
   const roblox = deps.roblox ?? createRobloxClient({ fetch: deps.fetch, sleep: deps.sleep, now });
   const studio = createStudioAccess({ router, now, sleep: deps.sleep, requirePlace: deps.requirePlace });

@@ -358,14 +358,15 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   const linkTunnels = new Set();
   let nextConn = 1;
 
-  /** An error a machine's app reported, into Activity (APP_ERRORS_TO_ACTIVITY). @param {string} machine @param {*} text */
-  function appError(machine, text) {
+  /** An error a machine's app reported, into Activity (APP_ERRORS_TO_ACTIVITY). @param {string} machine @param {*} text @param {*} [serious] {kind, id, detail?}: the user has to know (PROBLEMS_SERIOUS) */
+  function appError(machine, text, serious) {
     if (!APP_ERRORS_TO_ACTIVITY || typeof text !== 'string' || !text.trim()) return;
     const t = now();
     const minute = appErrorsThisMinute.get(machine);
     if (!minute || t - minute.start >= MINUTE_MS) appErrorsThisMinute.set(machine, { start: t, count: 1 });
     else if (++minute.count > APP_ERRORS_TO_ACTIVITY_PER_MINUTE) return;
-    activity.event({ type: 'app-error', machine, message: `The app on '${machine}' hit an error: ${redactTokens(text).trim().slice(0, APP_ERROR_ACTIVITY_CHARS)}` });
+    const said = redactTokens(text).trim().slice(0, APP_ERROR_ACTIVITY_CHARS);
+    activity.event({ type: 'app-error', machine, message: `The app on '${machine}' hit an error: ${said}`, ...(serious?.kind && serious.id ? { serious: { kind: String(serious.kind), id: String(serious.id), detail: typeof serious.detail === 'string' ? serious.detail : said } } : {}) });
   }
   /** @type {{state: string, host: string|null}} the device port on the tailnet: 'pending'|'disabled'|'skipped'|'unavailable'|'published'|'failed: ...' */
   const tailnet = { state: 'pending', host: null };
@@ -725,7 +726,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
         return;
       case 'app-error':
         // APP_ERRORS_TO_ACTIVITY: the app on that machine hit an error; Activity shows it, at most APP_ERRORS_TO_ACTIVITY_PER_MINUTE a minute.
-        appError(session.machine, m.text);
+        appError(session.machine, m.text, m.serious);
         return;
       case 'agent':
         // DEVICES_AGENT_MCP_VIA_LINK: an agent on that machine, run as that device.
@@ -1510,7 +1511,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   }
 
   const routesLoad = routesWorkedFile ? readStore(routesWorkedFile, (s) => isJsonObject(s.machines)) : null;
-  if (routesLoad?.error) activity.event({ type: 'device', message: `could not read the routes machines have used. ${routesLoad.error.message}` });
+  if (routesLoad?.error) activity.event({ type: 'device', message: `could not read the routes machines have used. ${routesLoad.error.message}`, serious: routesLoad.error.serious });
   /** @type {Record<string, Record<string, {since: string}>>} per machine, each route entry (its id) that has worked from it */
   const routesWorked = routesLoad?.data?.machines ?? {};
 

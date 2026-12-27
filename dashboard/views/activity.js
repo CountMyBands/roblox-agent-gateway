@@ -4,10 +4,12 @@
 // queue. Click a row that has more to say: it opens in place, under the row
 // (the user, 2026-12-04: no side panel; no Test runs list, it repeated the lanes).
 // Mock-ups: %TEMP%/rag-rebuild/gemini/r12/activity.html, activity-playtests.html.
-// Data: GET /api/activity, /api/playtests, /api/devices-map, /api/settings.
-import { h, render, icon, ago, localTime, localizeTimes, poll, svg, machineName, machineIconName, metaRows, listSig, segmented, setRoute } from '../ui.js';
+// Problems (the filter) is a list of its own, quiet, with no count: what agents reported about the gateway itself, and
+// the serious failures the app notified of (app.notify.failure).
+// Data: GET /api/activity, /api/playtests, /api/devices-map, /api/settings, /api/problems (only while it is open).
+import { h, render, icon, ago, showToast, localTime, localizeTimes, poll, svg, machineName, machineIconName, metaRows, listSig, segmented, setRoute } from '../ui.js';
 // standalone view (no cross-view import from devices.js so a broken view never breaks Activity)
-import { get, getShared, peekShared, can } from '../api.js';
+import { get, getShared, peekShared, can, del } from '../api.js';
 import { studioName, copyTitle, copyGame } from '../names.js';
 
 const POLL_MS = 3000;
@@ -198,6 +200,26 @@ export function parseFailure(line) {
   return m ? { name: m[1], why: m[2] } : { name: String(line), why: '' };
 }
 
+/**
+ * Activity's Problems, newest first: one row per problem, however often it was reported.
+ * @param {*} problems GET /api/problems @param {{machine?: string, search?: string}} o
+ * @param {{machines: Map<string, string>, studios: Map<string, string>}} labels
+ */
+export function problemRows(problems, { machine = '', search = '' } = {}, labels = { machines: new Map(), studios: new Map() }) {
+  const q = search.trim().toLowerCase();
+  const failures = (problems?.failures ?? []).map((/** @type {*} */ f) => ({
+    key: f.id, id: f.id, who: 'Gateway', text: f.text, at: f.at, times: 1, machine: f.machine, machineLabel: labels.machines.get(f.machine) ?? f.machine ?? '',
+    studio: null, place: '', facts: f.text.includes(f.detail) ? '' : f.detail, since: null,
+  }));
+  const reports = (problems?.reports ?? []).map((/** @type {*} */ r) => ({
+    key: r.id, id: r.id, who: whoCalled(r, labels), text: r.text, at: r.lastAt, times: r.count,
+    machine: r.machine, machineLabel: r.machine ? labels.machines.get(r.machine) ?? r.machine : '', studio: labels.studios.has(r.studio) ? r.studio : null, place: r.studio ? labels.studios.get(r.studio) ?? '' : '',
+    facts: [r.tool ? `Tool: ${r.tool}` : null, `Gateway ${r.gateway}`, r.app && r.app !== r.gateway ? `app ${r.app}` : null].filter(Boolean).join(' · '),
+    since: r.count > 1 && ago(r.at) !== 'now' ? r.at : null,
+  }));
+  return [...failures, ...reports].sort((a, b) => b.at.localeCompare(a.at)).filter((/** @type {*} */ r) => (!machine || r.machine === machine) && (!q || `${r.who} ${r.machineLabel} ${r.place} ${r.text} ${r.facts}`.toLowerCase().includes(q)));
+}
+
 /** "6 min 40 s". @param {number|null} s */
 export function took(s) {
   if (s === null || s === undefined) return '';
@@ -208,6 +230,9 @@ export function took(s) {
 }
 
 // ------------------------------------------------------------------ the view
+
+/** The feed's filters; 'problems' shows its own list in the feed's place. */
+const FILTERS = ['agents', 'needs', 'all', 'system', 'problems'];
 
 const SYSTEM_TYPES = new Set(['device', 'pairing', 'connect', 'disconnect', 'app-error', 'app-busy']);
 // A dashboard tab without a valid token (an old tab after a restart) is refused on every poll
@@ -241,7 +266,8 @@ export async function mount(ctx) {
     playtests: null,
     map: null,
     settings: null,
-    filter: ['agents', 'needs', 'all', 'system'].includes(ctx.query?.get('filter')) ? ctx.query.get('filter') : 'agents',
+    filter: FILTERS.includes(ctx.query?.get('filter')) ? ctx.query.get('filter') : 'agents',
+    /** @type {*} */ problems: null,
     machine: ctx.query?.get('machine') || '',
     studio: ctx.query?.get('studio') || '',
     studioLabel: ctx.query?.get('label') || '',
@@ -298,17 +324,18 @@ export async function mount(ctx) {
 
   /** What the page draws from, to redraw only on a change: the lanes and "Closes in N min" also move with the minute. */
   const loadSig = () => JSON.stringify([
-    listSig(S.entries), S.playtests?.copies?.map((/** @type {*} */ c) => [c.target, c.machine, c.state, c.closesAt]),
+    S.problems, listSig(S.entries), S.playtests?.copies?.map((/** @type {*} */ c) => [c.target, c.machine, c.state, c.closesAt]),
     S.map?.machines?.map((/** @type {*} */ m) => [m.id, m.label, m.roles]), S.map?.studios?.map((/** @type {*} */ s) => [s.id, s.inUse, s.heldBy?.state]),
     S.error, Math.floor(Date.now() / MIN),
   ]);
 
   async function load() {
-    const [act, pt, map, settings] = await Promise.all([
+    const [act, pt, map, settings, problems] = await Promise.all([
       getShared('/activity').catch(() => null),
       get('/playtests?only=copies').catch(() => null),
       getShared('/devices-map').catch(() => null),
       S.settings ? Promise.resolve(S.settings) : get('/settings').catch(() => null),
+      S.filter === 'problems' ? get('/problems').catch(() => null) : null,
     ]);
     S.error = act ? '' : 'Could not read Activity.';
     ctx.read?.(Boolean(act && pt && map));
@@ -316,6 +343,7 @@ export async function mount(ctx) {
     if (pt) S.playtests = pt;
     if (map) S.map = map;
     if (settings) S.settings = settings;
+    if (problems) S.problems = problems;
     const sig = loadSig();
     if (alive && sig !== lastSig) { lastSig = sig; draw(); }
   }
@@ -344,7 +372,8 @@ export async function mount(ctx) {
       const needs = isNeedsYou(e);
       if (S.filter === 'agents') {
         if (sys) continue;
-        if (call && (e.readOnly || e.tool === 'list_roblox_studios')) continue;
+        // A report about the gateway is read under Problems, once however often it was said.
+        if (call && (e.readOnly || e.tool === 'list_roblox_studios' || e.tool === 'report_gateway_problem')) continue;
         if (!call && e.by !== 'you' && !needs && !isNotable(e)) continue;
       } else if (S.filter === 'needs') {
         if (!needs) continue;
@@ -378,9 +407,10 @@ export async function mount(ctx) {
       const qs = p.toString();
       setRoute(qs ? `#/activity?${qs}` : '#/activity');
       drawTools(); drawFeed();
+      if (id === 'problems') void load();
     };
     render(chipsEl, segmented([
-      { id: 'agents', label: 'Actions' }, { id: 'needs', label: 'Needs you', count: needsN, tone: 'warn' }, { id: 'all', label: 'Everything' }, { id: 'system', label: 'System' },
+      { id: 'agents', label: 'Actions' }, { id: 'needs', label: 'Needs you', count: needsN, tone: 'warn' }, { id: 'all', label: 'Everything' }, { id: 'system', label: 'System' }, { id: 'problems', label: 'Problems' },
     ], S.filter, pick, { label: 'Feed filter' }));
     const L = labels();
     render(machineEl, h('option', { value: '' }, 'All machines'), [...L.machines].map(([id, label]) => h('option', { value: id, selected: id === S.machine || null }, label)));
@@ -398,24 +428,57 @@ export async function mount(ctx) {
     render(activeFiltersEl, list);
   }
 
+  /** Where a row happened, as a link: the window or copy, else the machine. @param {*} r @param {Set<string>} copyIds */
+  function whereLink(r, copyIds) {
+    const to = r.studio ? `#/devices/${copyIds.has(r.studio) ? 'copy' : 'window'}/${encodeURIComponent(r.studio)}` : r.machine ? `#/devices/machine/${encodeURIComponent(r.machine)}` : null;
+    if (!to) return h('span', { class: 'muted' }, '—');
+    return h('button', {
+      class: 'tcard-link', style: { fontSize: '12.5px' },
+      onclick: (/** @type {*} */ e) => { e.stopPropagation(); ctx.jumpTo(to, { fromLabel: 'Activity', fromHash: location.hash }); },
+    }, [r.machineLabel, r.place].filter(Boolean).join(' › '));
+  }
+
+  /** The Problems list: what went wrong, how often, and Clear for whoever may. */
+  function drawProblems() {
+    const all = problemRows(S.problems, S, labels());
+    const shown = all.slice(0, S.rows);
+    const copyIds = new Set((S.map?.testCopies ?? []).map((/** @type {*} */ c) => c.target));
+    const head = h('div', { class: 'act-row act-head' }, h('span', null, 'Who'), h('span', null, 'Where'), h('span', null, 'What went wrong'), h('span', { class: 'act-ago' }, 'Time'));
+    const body = shown.map((r) => {
+      const on = S.selKey === r.key;
+      const row = h('div', {
+        class: `act-row act-problem more${on ? ' on' : ''}`, role: 'button', tabindex: 0, 'aria-expanded': String(on),
+        onclick: () => { S.selKey = on ? null : r.key; drawFeed(); },
+      },
+      h('span', { class: 'act-who' }, h('span', { class: 'act-text-t' }, r.who)),
+      h('span', { class: 'act-where' }, whereLink(r, copyIds)),
+      h('span', { class: 'act-text' }, h('span', { class: 'act-text-t' }, r.text), r.times > 1 ? h('span', { class: 'act-rchip' }, `${r.times} times`) : null),
+      h('span', { class: 'act-ago' }, ago(r.at)));
+      if (!on) return row;
+      return [row, h('div', { class: 'act-open' },
+        r.facts ? h('div', { class: 'act-facts' }, [localizeTimes(r.facts, r.at), r.since ? `first reported ${ago(r.since)} ago` : null].filter(Boolean).join(' · ')) : null,
+        can('devices.canManageMachines') ? h('div', null, h('button', { class: 'btn small', onclick: () => void clearProblem(r.id) }, 'Clear')) : null)];
+    });
+    const empty = S.error || !S.problems ? S.error || 'Loading…' : (S.search || S.machine) && (S.problems.reports?.length || S.problems.failures?.length) ? 'No matching problems.' : 'No problems.';
+    render(feedEl, head, shown.length ? body : h('div', { class: 'empty' }, empty),
+      all.length > shown.length ? h('div', { class: 'act-foot' }, h('button', { class: 'btn small ghost', onclick: () => { S.rows += PAGE_ROWS; drawFeed(); } }, 'Show older')) : null);
+  }
+
+  /** @param {string} id */
+  async function clearProblem(id) {
+    try { S.problems = await del(`/problems/${encodeURIComponent(id)}`); S.selKey = null; } catch (e) { showToast(/** @type {Error} */ (e).message); }
+    if (alive) drawFeed();
+  }
+
   function drawFeed() {
+    if (S.filter === 'problems') { drawProblems(); return; }
     const all = rows();
     const shown = all.slice(0, S.rows);
     const copyIds = new Set((S.map?.testCopies ?? []).map((c) => c.target));
     const head = h('div', { class: 'act-row act-head' }, h('span', null, 'Who'), h('span', null, 'Where'), h('span', null, 'Action or decision'), h('span', { class: 'act-ago' }, 'Time'));
     const body = shown.length ? shown.map((r) => {
       const on = S.selKey === r.key;
-      const whereEl = r.studio
-        ? h('button', {
-          class: 'tcard-link', style: { fontSize: '12.5px' },
-          onclick: (e) => { e.stopPropagation(); ctx.jumpTo(`#/devices/${copyIds.has(r.studio) ? 'copy' : 'window'}/${encodeURIComponent(r.studio)}`, { fromLabel: 'Activity', fromHash: location.hash }); },
-        }, [r.machineLabel, r.place].filter(Boolean).join(' › '))
-        : r.machine
-          ? h('button', {
-            class: 'tcard-link', style: { fontSize: '12.5px' },
-            onclick: (e) => { e.stopPropagation(); ctx.jumpTo(`#/devices/machine/${encodeURIComponent(r.machine)}`, { fromLabel: 'Activity', fromHash: location.hash }); },
-          }, r.machineLabel)
-          : h('span', { class: 'muted' }, '—');
+      const whereEl = whereLink(r, copyIds);
 
       const e = r.entry;
       // Opens only when it has more to say: a failure, a long line, or the setting behind a decision (no Technical
@@ -510,7 +573,7 @@ export async function mount(ctx) {
     const r = e.detail;
     if (r?.tab !== 'activity') return;
     const q = r.query;
-    S.filter = ['agents', 'needs', 'all', 'system'].includes(q?.get('filter')) ? q.get('filter') : 'agents';
+    S.filter = FILTERS.includes(q?.get('filter')) ? q.get('filter') : 'agents';
     S.machine = q?.get('machine') || '';
     S.studio = q?.get('studio') || '';
     S.studioLabel = q?.get('label') || '';
@@ -518,6 +581,7 @@ export async function mount(ctx) {
     S.rows = PAGE_ROWS;
     S.selKey = null;
     draw();
+    if (S.filter === 'problems') void load();
   };
   window.addEventListener('rag:subroute', onSubroute);
 

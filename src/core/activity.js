@@ -5,7 +5,7 @@
 // GET /api/activity. With a saved History (history.js), agent calls are also
 // kept on disk, and the feed starts with the newest of them after a restart.
 // Each log in `logs` (activityLog.js) also gets every entry it matches, such
-// as the Rojo sync log.
+// as the Rojo sync log; the problems store (features/problems) keeps the events marked `serious`.
 import { Decision } from '../rules/decision.js';
 import { DATA_LOGS_ACTIVITY_ENTRIES } from '../constants/data.js';
 
@@ -19,7 +19,7 @@ import { DATA_LOGS_ACTIVITY_ENTRIES } from '../constants/data.js';
 export class Activity {
   /**
    * @param {Registry} rules
-   * @param {{history?: import('./history.js').CallHistory|null, logs?: import('./activityLog.js').ActivityLog[]}} [o]
+   * @param {{history?: import('./history.js').CallHistory|null, logs?: {record: (entry: Record<string, *>) => void}[]}} [o]
    */
   constructor(rules, { history = null, logs = [] } = {}) {
     this.rules = rules;
@@ -41,7 +41,10 @@ export class Activity {
     return d;
   }
 
-  /** @param {{type: string, message: string, machine?: string, [k: string]: *}} e */
+  /**
+   * serious: the user has to know (PROBLEMS_SERIOUS): what kind of failure, an id for this one (told once), and what to
+   * say when not the message. @param {{type: string, message: string, machine?: string, serious?: {kind: string, id: string, detail?: string}, [k: string]: *}} e
+   */
   event(e) {
     this.#push({ kind: 'event', at: new Date().toISOString(), ...e });
   }

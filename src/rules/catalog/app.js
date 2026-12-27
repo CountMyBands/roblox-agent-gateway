@@ -57,6 +57,14 @@ export default [
     appliesTo: ['Updates'],
     v2: 'electron/main.cjs:772-774 (app.notify.updating)',
   }),
+  defineRule({
+    id: 'app.notify.failure', title: 'Notify: serious failure', group,
+    type: t.switch(), default: true, scopes: ['global', 'machine'],
+    why: "Out of memory, the gateway stopping unexpectedly, a saved file that can't be read or an update that did not install: nothing else says so. Each is told once and stays under Activity › Problems.",
+    applies: 'immediately', level: 'advanced',
+    appliesTo: ['Tray', 'Activity'],
+    v2: 'none: new in v3',
+  }),
   // Read by the app (app/shell.js, its own switches) for its own machine, when its last window closes.
   defineRule({
     id: 'app.window.quitWhenClosed', title: 'Quit when the window closes', group,

@@ -143,7 +143,7 @@ Without any of them a device's dashboard only looks, apart from its own machine;
 can approve uploads, a device's dashboard may change these settings for its own machine:
 its **Mode** (`machines.mode`: Off, Developer, Playtest or Both; it replaced **Playtests here**
 2026-12-19), **Test copies at once** (`testCopies.maxPerMachine`) and, on its Settings page, its
-**Notifications** (`app.notify.*`: upload needs approval, Studio signed out, app is updating). It sees its
+**Notifications** (`app.notify.*`: upload needs approval, Studio signed out, app is updating, serious failure). It sees its
 **Places agents can't open** but needs **Can change all settings** to change them. It changes them on the machine's Devices panel or its own
 Settings page, and can reset or undo them there. The same settings for any other machine,
 and every other setting, need a permission (above). Without **Can change all settings** a device never
