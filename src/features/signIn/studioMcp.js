@@ -152,7 +152,7 @@ export class StudioMcpWatch {
     if (file) {
       const { data, error } = readStore(file, (s) => isJsonObject(s.machines));
       if (error) {
-        activity.event({ type: 'sign-in', message: error.message });
+        activity.event({ type: 'sign-in', message: error.message, serious: error.serious });
         this.file = null;
       }
       this.saved = data?.machines ?? {};

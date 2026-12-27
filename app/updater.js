@@ -279,7 +279,7 @@ export async function startSwap(run, script, platform = process.platform) {
  *   log?: (line: string) => void,
  *   onUpdate?: (o: {version: string}) => void,
  *   onAvailable?: (o: {version: string}) => void,
- *   onBlocked?: (text: string) => void,
+ *   onBlocked?: (text: string, plain?: string) => void,
  *   autoInstall?: () => boolean|Promise<boolean>,
  *   signApp?: {script: string, dir: string}|null,
  *   fetch?: typeof fetch,
@@ -289,7 +289,8 @@ export async function startSwap(run, script, platform = process.platform) {
  *   quit: quits the app cleanly (the swap script waits for it); onUpdate: tells the person why the app vanishes (app.notify.updating);
  *   autoInstall: whether an update installs by itself (devices.updates.autoInstall for this machine), asked at each check;
  *   onAvailable: with it off, a newer version is ready (the tray offers it; check({install: true}) installs it);
- *   onBlocked: an update that can't install here (cannotReplace) or a swap that failed (failedSwap), for the hub's Activity
+ *   onBlocked: an update that can't install here (cannotReplace) or a swap that failed (failedSwap), for the hub's Activity;
+ *     plain: the same for a notification, when text is a log's
  */
 export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, run, quit, log = () => {}, onUpdate = () => {}, onAvailable = () => {}, onBlocked = () => {}, autoInstall = () => true, signApp = null, fetch: doFetch = fetch, execPath = process.execPath, platform = process.platform, arch = process.arch, pid = process.pid }) {
   if (DEVICES_UPDATES_SOURCE !== 'hub') throw new Error(`devices update from '${DEVICES_UPDATES_SOURCE}', which this app does not know`);
@@ -414,7 +415,7 @@ export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, 
     start() {
       // A swap that failed since the last start (the old app opened again) is told to the hub once.
       const failed = failedSwap(path.join(dir, 'update.log'));
-      if (failed) { log(`the last update did not install: ${failed}`); onBlocked(`The last update did not install; the old app opened again: ${failed}`); }
+      if (failed) { log(`the last update did not install: ${failed}`); onBlocked(`The last update did not install; the old app opened again: ${failed}`, `The last update did not install, so it is still on ${version}. It tries again by itself; if that keeps failing, install the app there by hand.`); }
       if (isPackaged || !DEVICES_UPDATES_PACKAGED_ONLY) finishInstalled();
       timers.push(setTimeout(() => void check(), DEVICES_UPDATES_FIRST_CHECK_MS));
       timers.push(setInterval(() => void check(), DEVICES_UPDATES_CHECK_MINUTES * MINUTE));

@@ -161,7 +161,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
   const { data: saved, error } = readStore(file, (s) => isJsonObject(s.checks) && isJsonObject(s.holds)
     && Object.values(s.holds).every(isJsonObject) && (s.studio === undefined || Array.isArray(s.studio))
     && (s.defaults === undefined || Array.isArray(s.defaults)));
-  if (error) activity.event({ type: 'keys', message: `${error.message} Cannot verify key holds, so signing is disabled.` });
+  if (error) activity.event({ type: 'keys', message: `${error.message} Cannot verify key holds, so signing is disabled.`, serious: error.serious });
   const requireChecks = () => {
     if (error) throw error;
     if (store().loadError) throw store().loadError;

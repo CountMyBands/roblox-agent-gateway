@@ -2,8 +2,11 @@
 // Problems with the gateway itself: agents report one with report_gateway_problem, and the user reads them under
 // Activity's Problems (GET /api/problems) when they want to. Quiet on purpose: no count, no colour, no notification.
 // Nothing leaves this PC (Studio's own submit_feedback is the one that writes to Roblox).
+// The same list keeps the serious failures (PROBLEMS_SERIOUS); those the app notifies of once each (GET /api/tray,
+// app/failures.js, app.notify.failure).
 // v2: none: new in v3.
 import { AGENT_TEXT_PROBLEM_REPORTED } from '../../constants/agentText.js';
+import { PROBLEMS_SERIOUS } from '../../constants/app.js';
 import { markFault } from '../../core/fault.js';
 import { errorText, fill, quoted, textResult } from '../../core/text.js';
 
@@ -25,7 +28,14 @@ export function createFeature({ router, store, version, appVersion }) {
     return { machine, ...(said.includes(':') ? { studio: said } : {}) };
   }
 
-  const list = () => ({ reports: store.reports() });
+  /** The serious failures not cleared, newest first, as the notification and Activity say them. */
+  const failures = () => store.failures().map((f) => {
+    const { title, text } = PROBLEMS_SERIOUS[f.kind];
+    const machine = f.machine ?? router.hub();
+    return { id: f.id, kind: f.kind, title, text: fill(text, { machine: router.backends.get(machine)?.label || machine || 'The hub', detail: f.detail }), detail: f.detail, machine, at: f.at };
+  });
+
+  const list = () => ({ reports: store.reports(), failures: failures() });
 
   const tools = [{
     name: 'report_gateway_problem',
@@ -62,7 +72,7 @@ export function createFeature({ router, store, version, appVersion }) {
   }];
 
   return {
-    name: 'problems', tools, list,
+    name: 'problems', tools, list, failures,
     /** Takes one off the list; answers what is left. @param {string} id */
     clear(id) { store.clear(id); return list(); },
   };

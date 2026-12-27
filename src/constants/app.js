@@ -217,6 +217,7 @@ export const APP_MAIN_STALL_ACTIVITY_LINES = 3;
  * sign of life with its memory (every APP_RUN_RECORD_ALIVE_MS), and how it ended: a stop with who asked for it, or the
  * process's own exit code. The next start reads it, and a run that ended with neither gets one line in desktop.log and
  * Activity (app/runRecord.js lastRunLine): when it was last alive, its memory, and that something outside the app ended it.
+ * The user is notified too when it was serious (lastRunFailure, PROBLEMS_SERIOUS).
  *
  * Why: the hub was gone from 2026-12-12 17:25Z with nothing in desktop.log after 16:40Z. A process another program ends
  * (taskkill, Task Manager, a job object closing, a crash Windows does not report) can write nothing as it goes, so the
@@ -815,3 +816,62 @@ export const PROBLEMS_TEXT_CHARS = 1000;
  * v2: none: new in v3
  */
 export const PROBLEMS_REPORTS_KEPT = 200;
+
+/**
+ * The failures serious enough to notify the user of (app.notify.failure), by kind: the notification's title and text.
+ * {machine} is the machine's name, {detail} what the gateway or the app logged. Activity's Problems shows both.
+ *
+ * ended: the hub's app ended without being asked to, told at its next start. Not when Windows restarted or the user signed out.
+ * memory: the app on the hub or a paired machine ran out of memory, while it runs or at its next start.
+ * file: a saved file the gateway could not read, so what it holds is missing until someone restores it.
+ * update: an app update that cannot install, or whose install failed, so the machine stays on its old version.
+ *
+ * Why: the user has to know, and nothing else tells them. Left out: what fixes itself (a dropped link, a crashed window
+ * or helper process, an update check that is tried again) and what has its own alert (approvals, sign-in, the doorway).
+ * v2: none: new in v3
+ * Learned from: 2026-12-25, the hub ran out of memory and only one line in Activity said so
+ */
+export const PROBLEMS_SERIOUS = Object.freeze({
+  ended: { title: 'The gateway stopped unexpectedly', text: 'The app on {machine} ended without being asked to. It is running again; nothing to do unless it keeps happening.' },
+  memory: { title: 'Out of memory', text: '{machine} ran out of memory. Close Studios and programs nobody needs there. If tools keep failing, restart the app there.' },
+  file: { title: "A saved file can't be read", text: '{detail}' },
+  update: { title: 'An update did not install', text: '{machine}: {detail}' },
+});
+
+/**
+ * How many serious failures are kept, cleared ones too, so one that is still there at the next start is not told again.
+ *
+ * Why: the file must not grow for ever.
+ * v2: none: new in v3
+ */
+export const PROBLEMS_FAILURES_KEPT = 100;
+
+/**
+ * What an error that ran out of memory says (its name, message and code), matched without case: V8, Node, Windows and macOS.
+ *
+ * Why: such an error is caught and logged like any other while the app keeps running, half working.
+ * v2: none: new in v3
+ * Applies to: the app on the hub and on every device
+ */
+export const PROBLEMS_OUT_OF_MEMORY_PATTERN = 'out of memory|out_of_memory|failed to allocate|allocation failed|cannot allocate|not enough memory|enomem';
+
+/**
+ * The file in each app's data folder with the serious failures it has notified of.
+ *
+ * Why: one notification per failure, not again at every start.
+ * v2: none: new in v3
+ */
+export const PROBLEMS_TOLD_FILE = 'failures-told.json';
+
+/**
+ * Prints when the user signed in to Windows (their first Explorer), to tell an app that was ended from one that went with
+ * a sign-out or a shutdown.
+ *
+ * Why: Windows ends the app then without asking it to stop, and with Fast Startup its uptime counts on through a shutdown.
+ * v2: none: new in v3
+ * Applies to: the app on Windows, at the start after a run that did not stop as asked
+ */
+export const PROBLEMS_SIGNED_IN_AT_COMMAND = '$s = (Get-Process -Id $PID).SessionId; (Get-Process explorer | Where-Object SessionId -eq $s | Sort-Object StartTime | Select-Object -First 1).StartTime.ToUniversalTime().ToString("o")';
+
+/** How long that look may take, in ms; past it the sign-in time is not known. */
+export const PROBLEMS_SIGNED_IN_AT_TIMEOUT_MS = 15_000;

@@ -222,7 +222,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   /** @type {Map<string, CopyRecord>} */
   const registry = new Map();
   const loaded = readStore(registryFile, (s) => Array.isArray(s.copies) && s.copies.every((/** @type {*} */ r) => r?.machine && r?.file));
-  if (loaded.error) activity.event({ type: 'test-copy', message: loaded.error.message });
+  if (loaded.error) activity.event({ type: 'test-copy', message: loaded.error.message, serious: loaded.error.serious });
   for (const r of loaded.data?.copies ?? []) registry.set(keyOf(r.machine, r.file), r);
   const saveRegistry = () => {
     if (loaded.error) return;
@@ -1225,7 +1225,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     const { data, error } = readStore(ticketsFile, (s) => Array.isArray(s.tickets) && s.tickets.every(isJsonObject));
     if (error) {
       ticketsUnreadable = true;
-      activity.event({ type: 'test-copy', message: error.message });
+      activity.event({ type: 'test-copy', message: error.message, serious: error.serious });
     }
     /** @type {OpenTicket[]} */
     const waiting = [];

@@ -4,7 +4,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { mockMachine, startGateway, tmpDir } from './helpers.mjs';
+import { appMachine, mockMachine, startGateway, tmpDir, waitFor } from './helpers.mjs';
+import { createToldFailures, ranOutOfMemory } from '../app/failures.js';
+import { readStore } from '../src/core/files.js';
+import { SecretsUnreadable } from '../src/secrets/errors.js';
 import { VERSION } from '../src/core/gateway.js';
 import { createProblemStore } from '../src/features/problems/store.js';
 import { PROBLEMS_FILE, PROBLEMS_REPORTS_KEPT, PROBLEMS_TEXT_CHARS } from '../src/constants/app.js';
@@ -58,7 +61,9 @@ test('an unreadable file is left as it is: a report says it was not saved, Activ
     assert.match(text(r), /^The report was not saved: Could not read .*will not overwrite/);
     assert.equal(fs.readFileSync(file, 'utf8'), '{broken');
     assert.ok(g.gw.activity.list().some((e) => e.type === 'problems' && e.message.includes(file)));
-    assert.deepEqual((await g.api('GET', '/problems')).body, { reports: [] });
+    const { reports, failures } = (await g.api('GET', '/problems')).body;
+    assert.deepEqual(reports, []);
+    assert.deepEqual(failures.map((f) => [f.kind, f.machine, f.text.includes(file)]), [['file', 'win', true]], 'and the user is told, though it cannot be saved');
   } finally { await g.close(); }
 });
 
@@ -85,6 +90,90 @@ test('report_gateway_problem: the gateway adds who, when and the versions; it is
       assert.equal(refused.isError, true);
       assert.match(text(refused), re);
     }
-    assert.deepEqual((await g.api('DELETE', `/problems/${r.id}`)).body, { reports: [] });
+    assert.deepEqual((await g.api('DELETE', `/problems/${r.id}`)).body, { reports: [], failures: [] });
   } finally { await g.close(); }
+});
+
+test('an event marked serious is kept once, across restarts, and not again after it was cleared; an ordinary one is not kept', () => {
+  const { dataDir, store } = storeIn();
+  const crash = { kind: 'event', type: 'app-error', message: 'The app hit an error: it ended', serious: { kind: 'ended', id: 'run-1', detail: 'it ended' } };
+  store.record(crash);
+  store.record(crash);
+  store.record({ kind: 'event', type: 'app-error', message: 'The app hit an error: something small' });
+  store.record({ kind: 'event', type: 'app-error', message: 'x', serious: { kind: 'nonsense', id: '1' } });
+  store.record({ ...crash, machine: 'igloo', serious: { kind: 'memory', id: 'run-1' } });
+  assert.deepEqual(store.failures().map((f) => [f.kind, f.machine ?? null, f.detail]), [['memory', 'igloo', 'The app hit an error: it ended'], ['ended', null, 'it ended']]);
+  store.clear(store.failures()[1].id);
+  const next = createProblemStore({ dataDir });
+  next.record(crash);
+  assert.deepEqual(next.failures().map((f) => f.kind), ['memory'], 'cleared: the same one is not listed again');
+  next.record({ ...crash, serious: { ...crash.serious, id: 'run-2' } });
+  assert.deepEqual(next.failures().map((f) => f.kind), ['ended', 'memory'], 'the next crash is another one');
+});
+
+test('a saved file that cannot be read is one serious failure, however often it is read; broken again later, another', () => {
+  const file = path.join(tmpDir(), 'some.json');
+  fs.writeFileSync(file, '{broken');
+  const read = () => readStore(file, () => true).error?.serious;
+  assert.equal(read()?.kind, 'file');
+  assert.deepEqual(read(), read());
+  const first = read();
+  fs.utimesSync(file, new Date(0), new Date(0));
+  assert.notDeepEqual(read(), first);
+  assert.equal(new SecretsUnreadable(file, new Error('EBUSY')).serious.kind, 'file');
+});
+
+test('every place that tells of an unreadable saved file marks it serious', () => {
+  const src = path.join(import.meta.dirname, '..', 'src');
+  const files = fs.readdirSync(src, { recursive: true }).map(String).filter((f) => f.endsWith('.js'));
+  // rename.js runs before there is an Activity; core/files.js is readStore itself; accounts.js and requests.js are told by service.js.
+  const elsewhere = /machines.rename\.js$|core.files\.js$|uploads.(?:accounts|requests)\.js$/;
+  const missing = files.filter((f) => {
+    const code = fs.readFileSync(path.join(src, f), 'utf8');
+    return /\breadStore\(/.test(code) && !elsewhere.test(f) && !/serious: [\w.]*rror\.serious/.test(code) && !f.endsWith(path.join('problems', 'store.js'));
+  });
+  assert.deepEqual(missing, []);
+});
+
+test("a paired machine's app that ran out of memory reaches the hub's tray answer and Activity's Problems with what to do", async () => {
+  const g = await startGateway([mockMachine('win'), appMachine('igloo')]);
+  try {
+    g.apps[0].reportError('RangeError: Failed to allocate memory', { kind: 'memory', id: 'run-1' });
+    g.apps[0].reportError('RangeError: Failed to allocate memory', { kind: 'memory', id: 'run-1' });
+    g.apps[0].reportError('something small');
+    await waitFor(() => g.gw.activity.list().filter((e) => e.type === 'app-error').length === 3, 5000, "the app's errors");
+    const { failures } = (await g.api('GET', '/tray')).body;
+    assert.equal(failures.length, 1);
+    assert.equal(failures[0].title, 'Out of memory');
+    assert.match(failures[0].text, /^igloo label ran out of memory\. Close Studios/);
+    const listed = (await g.api('GET', '/problems')).body.failures[0];
+    assert.deepEqual([listed.id, listed.machine, listed.detail], [failures[0].id, 'igloo', 'RangeError: Failed to allocate memory']);
+    await g.api('DELETE', `/problems/${encodeURIComponent(listed.id)}`);
+    assert.deepEqual((await g.api('GET', '/tray')).body.failures, []);
+  } finally { await g.close(); }
+});
+
+test('ranOutOfMemory: the words of V8, Node and the system; not an error that only came through such a function', () => {
+  for (const e of [new RangeError('Failed to allocate memory'), new RangeError('Array buffer allocation failed'), Object.assign(new Error('Worker terminated'), { code: 'ERR_WORKER_OUT_OF_MEMORY' }), Object.assign(new Error('spawn ENOMEM'), { code: 'ENOMEM' }), 'out of memory']) assert.equal(ranOutOfMemory(e), true, String(e));
+  const other = new Error('boom');
+  other.stack = 'Error: boom\n    at outOfMemoryGuard (x.js:1:1) out of memory';
+  for (const e of [other, null, undefined, 'timeout']) assert.equal(ranOutOfMemory(e), false, String(e));
+});
+
+test('an app tells each failure once, also after a restart; a machine that just joined is not told what was there before', () => {
+  const file = path.join(tmpDir(), 'told.json');
+  const make = (/** @type {boolean} */ quietFirst, f = file) => createToldFailures({ file: f, quietFirst, log: () => {} });
+  const [a, b, c] = ['a', 'b', 'c'].map((id) => ({ id }));
+  const hub = make(false);
+  assert.deepEqual(hub.news([a]), [a]);
+  assert.deepEqual(hub.news([a]), []);
+  assert.deepEqual(make(false).news([a, b]), [b], 'after a restart: only the new one');
+  assert.deepEqual(make(false).news([b, c]), [c], 'a was cleared');
+
+  const joined = path.join(tmpDir(), 'told.json');
+  assert.deepEqual(make(true, joined).news([a]), [], 'there before it joined');
+  assert.deepEqual(make(true, joined).news([a, b]), [b], 'while its app was closed');
+  const empty = path.join(tmpDir(), 'told.json');
+  make(true, empty).news([]);
+  assert.deepEqual(make(true, empty).news([a]), [a], 'joined with nothing there: the first one is news');
 });

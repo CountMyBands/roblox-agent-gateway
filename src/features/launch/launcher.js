@@ -138,7 +138,7 @@ export const realSleep = (ms, signal) => new Promise((resolve) => {
 export function createLauncher({ rules, activity, hostFor, studios, guard, signIn = null, dataDir, now = Date.now, sleep = realSleep, findUniverse = universeLookup(fetch), onConnected = () => {}, startPageOf = async () => null, startPageWindowOf = async () => null, onSettled = () => {}, exampleMachine = () => 'machine', processOf = null, openPlaceMachines = () => [] }) {
   const file = path.join(dataDir, 'launches.json');
   const loaded = readStore(file, (s) => Array.isArray(s.records) && s.records.every(isJsonObject));
-  if (loaded.error) activity.event({ type: 'open-place', message: loaded.error.message });
+  if (loaded.error) activity.event({ type: 'open-place', message: loaded.error.message, serious: loaded.error.serious });
   /** @type {LaunchRecord[]} */
   let records = loaded.data?.records ?? [];
   // Launches an earlier process left unfinished (STUDIO_LAUNCH_RESUME_AFTER_RESTART): resumeLeftover() watches them.

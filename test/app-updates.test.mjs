@@ -314,7 +314,7 @@ test('the gateway serves the app: /api/updates, /api/tray and the desktop alert 
 
     assert.equal((await fetch(`${base}/api/tray`)).status, 401);
     const tray = await (await fetch(`${base}/api/tray`, { headers: admin })).json();
-    assert.deepEqual(Object.keys(tray).sort(), ['approvals', 'desktop', 'machines', 'signIn']);
+    assert.deepEqual(Object.keys(tray).sort(), ['approvals', 'desktop', 'failures', 'machines', 'signIn']);
     assert.equal(tray.desktop, null);
 
     let status = await (await fetch(`${base}/api/status`)).json();

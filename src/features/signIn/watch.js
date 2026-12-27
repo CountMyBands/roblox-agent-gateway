@@ -82,7 +82,7 @@ export class SignInWatch {
     let saved = {};
     const loaded = this.file ? readStore(this.file, (s) => isJsonObject(s.machines)) : null;
     if (loaded?.error) {
-      this.activity.event({ type: 'sign-in', message: loaded.error.message });
+      this.activity.event({ type: 'sign-in', message: loaded.error.message, serious: loaded.error.serious });
       this.file = null;
       return;
     }

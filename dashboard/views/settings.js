@@ -54,7 +54,7 @@ export const PAGES = {
       { title: 'Studio timings', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'playtests.transitionWaitSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs', 'studio.launch.relaunchCooldownMinutes'] },
       { title: 'Studio windows', rows: ['studio.launch.closeStartPage'] },
       { title: 'Studio updates', rows: ['machines.staleLinkRestart'] },
-      { title: 'Notifications', rows: ['app.notify.approval', 'app.notify.signIn', 'app.notify.updating'] },
+      { title: 'Notifications', rows: ['app.notify.approval', 'app.notify.signIn', 'app.notify.updating', 'app.notify.failure'] },
       { title: 'App', rows: ['app.window.quitWhenClosed', 'devices.updates.autoInstall'] },
     ],
   },
@@ -141,7 +141,7 @@ export const MACHINE_SECTIONS = [
   { title: 'Tools', rows: ['@tools'] },
   { title: 'Studio timings', note: 'Grey = same as All machines', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'playtests.transitionWaitSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs', 'studio.launch.relaunchCooldownMinutes'] },
   { title: 'Studio updates', note: 'Grey = same as All machines', rows: ['machines.staleLinkRestart'] },
-  { title: 'Notifications', note: 'Grey = same as All machines', rows: ['app.notify.approval', 'app.notify.signIn', 'app.notify.updating'] },
+  { title: 'Notifications', note: 'Grey = same as All machines', rows: ['app.notify.approval', 'app.notify.signIn', 'app.notify.updating', 'app.notify.failure'] },
   { title: 'App', note: 'Grey = same as All machines', rows: ['app.window.quitWhenClosed', 'devices.updates.autoInstall'] },
 ];
 /**
@@ -196,6 +196,7 @@ const LINE = {
   'app.notify.approval': 'An upload is waiting for you.',
   'app.notify.signIn': 'Studio on a machine signed out.',
   'app.notify.updating': 'The app restarts to install.',
+  'app.notify.failure': 'Out of memory, a crash, a file it can\'t read or a failed update.',
   'capture.focusGuard': 'Hands the front window back to you.',
   'testCopies.idleCloseMinutes': 'Copies close and Play turns end when no agent uses them this long. 0 never.',
   'uploads.approvalExpiryHours': 'An upload nobody decides on is dropped after this.',

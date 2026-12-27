@@ -533,6 +533,8 @@ try {
   }
   // Problems with the gateway itself (Activity's Problems): one said three times is one row.
   for (let i = 0; i < 3; i++) await call('report_gateway_problem', { problem: 'open_test_copy said the copy was open, but its window never showed up in list_roblox_studios. I waited four minutes, asked again and got the same answer, so I opened a second copy to go on.', tool: 'open_test_copy', where: 'agent', intent: 'Say that the copy never showed up' });
+  // And a serious failure (app.notify.failure), as the MacBook's app tells it.
+  apps.get('agent')?.client.reportError('Uncaught error (logged, no dialog; the app keeps running): RangeError: Failed to allocate memory', { kind: 'memory', id: 'demo' });
 } catch (e) {
   console.error(`demo: seeding failed: ${e instanceof Error ? e.stack : e}`);
   await stop(1);

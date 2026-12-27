@@ -840,6 +840,82 @@ test('a device reads its notification switches again right before one would show
   await timers.runAll();
 });
 
+test('a serious failure notifies the user once, on the hub and on a device; app.notify.failure off says nothing, and turning it on again does not bring the old ones back', async () => {
+  const failure = (/** @type {string} */ id) => ({ id, title: 'Out of memory', text: `${id} ran out of memory. Close Studios.` });
+  /** @type {*[]} */
+  let failures = [];
+  const values = {};
+  const hub = await startHub({ values });
+  hub.gw.features.problems = { failures: () => failures };
+  const said = (/** @type {*} */ e) => e.notes.filter((/** @type {*} */ n) => n.title === 'Out of memory').map((/** @type {*} */ n) => n.body);
+  await hub.shell.refreshTray();
+  failures = [failure('igloo')];
+  await hub.shell.refreshTray(); await hub.shell.refreshTray();
+  assert.deepEqual(said(hub.e), ['igloo ran out of memory. Close Studios.'], 'once, not at every look');
+  values['app.notify.failure'] = false;
+  failures = [failure('harbor'), ...failures];
+  await hub.shell.refreshTray();
+  values['app.notify.failure'] = true;
+  await hub.shell.syncLaunchAtLogin(); await hub.shell.refreshTray();
+  assert.equal(said(hub.e).length, 1);
+
+  const e = fakeElectron();
+  const pairing = { hubUrl: 'http://hub.test:4760', machine: 'laptop', token: 'fake-device-token', routes: [] };
+  const own = { 'app.notify.failure': true };
+  const timers = steppedTimers();
+  const deps = {
+    ...deviceDeps({ secrets: { get: async (/** @type {string} */ name) => (name === DEVICES_CLIENT_PAIRING_SECRET_NAME ? JSON.stringify(pairing) : null) }, started: [] }),
+    fetch: async (/** @type {string} */ url) => {
+      if (url.includes('/api/settings?machine=laptop')) return { ok: true, json: async () => ({ rules: Object.entries(own).map(([id, value]) => ({ id, machines: { laptop: { value } } })) }) };
+      if (url.includes('/api/tray')) return { ok: true, json: async () => ({ machines: [], approvals: 0, signIn: [], failures }) };
+      return { ok: url.endsWith('/api/connect') };
+    },
+  };
+  const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'win32', assetsDir: '/a', version: '3.0.0-test', timers });
+  shell.prepare();
+  await shell.start();
+  await tick(); await tick();
+  await shell.refreshTray();
+  assert.deepEqual(said(e), [], 'there before this machine joined');
+  failures = [failure('orchard'), ...failures];
+  await shell.refreshTray(); await shell.refreshTray();
+  assert.equal(said(e).length, 1);
+  own['app.notify.failure'] = false;
+  failures = [failure('win'), ...failures];
+  await shell.refreshTray();
+  assert.equal(said(e).length, 1, 'off since the last read');
+  await timers.runAll();
+});
+
+test('the hub marks as serious: running out of memory while it runs, and a run before that ended by itself, not one that went with a sign-out', async () => {
+  const proc = new EventEmitter();
+  const { gw } = await startHub({ proc });
+  const serious = (/** @type {*} */ g) => g.activity.entries.filter((/** @type {*} */ x) => x.serious).map((/** @type {*} */ x) => x.serious);
+  proc.emit('uncaughtException', new Error('device link broke'));
+  assert.deepEqual(serious(gw), []);
+  proc.emit('uncaughtException', new RangeError('Failed to allocate memory'));
+  proc.emit('unhandledRejection', new RangeError('Failed to allocate memory'));
+  const [first, second] = serious(gw);
+  assert.equal(first.kind, 'memory');
+  assert.equal(first.id, second.id, 'one run, one failure');
+
+  const alive = Date.now() - 60_000;
+  for (const [signedIn, kinds] of /** @type {[number, string[]][]} */ ([[alive - 3_600_000, ['ended']], [alive + 30_000, []]])) {
+    const e = fakeElectron();
+    fs.mkdirSync(e.dataDir, { recursive: true });
+    fs.writeFileSync(path.join(e.dataDir, APP_RUN_RECORD_FILE), JSON.stringify({ pid: 1, version: '3.0.0', mode: 'hub', startedAt: new Date(alive - 60_000).toISOString(), aliveAt: new Date(alive).toISOString() }));
+    const next = fakeGateway();
+    const { deps } = hubDeps({ gw: next, doorway: fakeDoorway() });
+    deps.run = async () => ({ code: 0, stdout: `${new Date(signedIn).toISOString()}\r\n`, stderr: '' });
+    const shell = createShell({ electron: e.electron, deps, argv: asHub([]), platform: 'win32', assetsDir: '/a', version: 'x', env: {}, timers: fakeTimers() });
+    shell.prepare();
+    await shell.start();
+    await tick();
+    assert.ok(next.activity.entries.some((x) => /ended without stopping/.test(x.message)), 'Activity says it either way');
+    assert.deepEqual(serious(next).map((s) => s.kind), kinds);
+  }
+});
+
 test('a device that loses its hub drops the badge and the old alerts from its tray; back, they return without a second notification', async () => {
   const e = fakeElectron();
   const trays = watchTrays(e);

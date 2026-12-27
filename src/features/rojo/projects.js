@@ -232,7 +232,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     const { data: raw, error } = readStore(configPath, (s) => Array.isArray(s.projects)
       && s.projects.every((/** @type {*} */ p) => typeof p?.projectPath === 'string' && p.projectPath));
     loadError = error;
-    if (error) activity.event({ type: 'rojo', message: error.message });
+    if (error) activity.event({ type: 'rojo', message: error.message, serious: error.serious });
     /** @type {Set<number>} */
     const used = new Set();
     let renamed = false;

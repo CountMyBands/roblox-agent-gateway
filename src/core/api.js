@@ -213,7 +213,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   api.get('/status', (_req, res) => { res.json({ ...router.status(), version: info().version, ...(desktop ? { desktop: desktop() } : {}) }); });
   // The app's tray and badge (src/core/tray.js): the hub's app reads it in-process, a paired device's app asks here.
   // A device that may not approve uploads has none waiting for it: no badge, no "Approval needed".
-  api.get('/tray', need('any'), route((_req, res) => trayStatus({ router, signIn, uploads, desktop, approves: may(callerOf(res), 'devices.canApprove') })));
+  api.get('/tray', need('any'), route((_req, res) => trayStatus({ router, signIn, uploads, desktop, problems: features.problems, approves: may(callerOf(res), 'devices.canApprove') })));
   // App updates for paired devices (app/releases.js), when the app runs this gateway.
   if (releases) api.use('/updates', releases.router({ any: need('any'), manage: need('devices.canManageMachines', 'check for app updates') }));
   // npm run update, after packing (APP_UPDATE_WAITS_FOR_PLAYTESTS): POST {by} turns new playtests away while the

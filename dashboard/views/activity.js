@@ -4,7 +4,8 @@
 // queue. Click a row that has more to say: it opens in place, under the row
 // (the user, 2026-12-04: no side panel; no Test runs list, it repeated the lanes).
 // Mock-ups: %TEMP%/rag-rebuild/gemini/r12/activity.html, activity-playtests.html.
-// Problems (the filter) is a list of its own: what agents reported about the gateway itself, quiet, with no count.
+// Problems (the filter) is a list of its own, quiet, with no count: what agents reported about the gateway itself, and
+// the serious failures the app notified of (app.notify.failure).
 // Data: GET /api/activity, /api/playtests, /api/devices-map, /api/settings, /api/problems (only while it is open).
 import { h, render, icon, ago, showToast, localTime, localizeTimes, poll, svg, machineName, machineIconName, metaRows, listSig, segmented, setRoute } from '../ui.js';
 // standalone view (no cross-view import from devices.js so a broken view never breaks Activity)
@@ -206,12 +207,17 @@ export function parseFailure(line) {
  */
 export function problemRows(problems, { machine = '', search = '' } = {}, labels = { machines: new Map(), studios: new Map() }) {
   const q = search.trim().toLowerCase();
-  return (problems?.reports ?? []).map((/** @type {*} */ r) => ({
+  const failures = (problems?.failures ?? []).map((/** @type {*} */ f) => ({
+    key: f.id, id: f.id, who: 'Gateway', text: f.text, at: f.at, times: 1, machine: f.machine, machineLabel: labels.machines.get(f.machine) ?? f.machine ?? '',
+    studio: null, place: '', facts: f.text.includes(f.detail) ? '' : f.detail, since: null,
+  }));
+  const reports = (problems?.reports ?? []).map((/** @type {*} */ r) => ({
     key: r.id, id: r.id, who: whoCalled(r, labels), text: r.text, at: r.lastAt, times: r.count,
     machine: r.machine, machineLabel: r.machine ? labels.machines.get(r.machine) ?? r.machine : '', studio: labels.studios.has(r.studio) ? r.studio : null, place: r.studio ? labels.studios.get(r.studio) ?? '' : '',
     facts: [r.tool ? `Tool: ${r.tool}` : null, `Gateway ${r.gateway}`, r.app && r.app !== r.gateway ? `app ${r.app}` : null].filter(Boolean).join(' · '),
     since: r.count > 1 && ago(r.at) !== 'now' ? r.at : null,
-  })).filter((/** @type {*} */ r) => (!machine || r.machine === machine) && (!q || `${r.who} ${r.machineLabel} ${r.place} ${r.text} ${r.facts}`.toLowerCase().includes(q)));
+  }));
+  return [...failures, ...reports].sort((a, b) => b.at.localeCompare(a.at)).filter((/** @type {*} */ r) => (!machine || r.machine === machine) && (!q || `${r.who} ${r.machineLabel} ${r.place} ${r.text} ${r.facts}`.toLowerCase().includes(q)));
 }
 
 /** "6 min 40 s". @param {number|null} s */
@@ -366,7 +372,8 @@ export async function mount(ctx) {
       const needs = isNeedsYou(e);
       if (S.filter === 'agents') {
         if (sys) continue;
-        if (call && (e.readOnly || e.tool === 'list_roblox_studios')) continue;
+        // A report about the gateway is read under Problems, once however often it was said.
+        if (call && (e.readOnly || e.tool === 'list_roblox_studios' || e.tool === 'report_gateway_problem')) continue;
         if (!call && e.by !== 'you' && !needs && !isNotable(e)) continue;
       } else if (S.filter === 'needs') {
         if (!needs) continue;
@@ -449,10 +456,10 @@ export async function mount(ctx) {
       h('span', { class: 'act-ago' }, ago(r.at)));
       if (!on) return row;
       return [row, h('div', { class: 'act-open' },
-        h('div', { class: 'act-facts' }, [r.facts, r.since ? `first reported ${ago(r.since)} ago` : null].filter(Boolean).join(' · ')),
+        r.facts ? h('div', { class: 'act-facts' }, [localizeTimes(r.facts, r.at), r.since ? `first reported ${ago(r.since)} ago` : null].filter(Boolean).join(' · ')) : null,
         can('devices.canManageMachines') ? h('div', null, h('button', { class: 'btn small', onclick: () => void clearProblem(r.id) }, 'Clear')) : null)];
     });
-    const empty = S.error || !S.problems ? S.error || 'Loading…' : (S.search || S.machine) && S.problems.reports?.length ? 'No matching problems.' : 'No problems reported.';
+    const empty = S.error || !S.problems ? S.error || 'Loading…' : (S.search || S.machine) && (S.problems.reports?.length || S.problems.failures?.length) ? 'No matching problems.' : 'No problems.';
     render(feedEl, head, shown.length ? body : h('div', { class: 'empty' }, empty),
       all.length > shown.length ? h('div', { class: 'act-foot' }, h('button', { class: 'btn small ghost', onclick: () => { S.rows += PAGE_ROWS; drawFeed(); } }, 'Show older')) : null);
   }

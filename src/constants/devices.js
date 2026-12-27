@@ -387,6 +387,7 @@ export const DEVICES_OWN_MACHINE_SETTINGS = Object.freeze([
   'app.notify.approval',
   'app.notify.signIn',
   'app.notify.updating',
+  'app.notify.failure',
 ]);
 
 /**

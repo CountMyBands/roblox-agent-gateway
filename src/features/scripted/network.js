@@ -64,7 +64,7 @@ export function createNetwork({ activity, hostFor, quietWindow, luau, dataDir })
   /** @type {Map<string, number>} machine -> the value its settings file is to get back */
   const pending = new Map();
   const loaded = file ? readStore(file, (s) => Object.values(s).every(Number.isFinite)) : null;
-  if (loaded?.error) activity.event({ type: 'run-playtest', message: loaded.error.message });
+  if (loaded?.error) activity.event({ type: 'run-playtest', message: loaded.error.message, serious: loaded.error.serious });
   for (const [machine, value] of Object.entries(loaded?.data ?? {})) pending.set(machine, Number(value));
   const save = () => {
     if (!file || loaded?.error) return;
