@@ -78,6 +78,33 @@ test('a sync that drops on its own keeps its lease and is reconnected; the plugi
   assert.equal(w.decisions().filter((d) => d.constant === 'rojo.ROJO_SYNC_DOWN_ALERT_MS').length, 0);
 });
 
+test('a drop records the Rojo error and only Connected ends the incident, even on a fresh claim', async (t) => {
+  const w = await world(t);
+  w.win.fail = 'Studio is busy';
+  const plugin = w.feature.api.plugin;
+  const body = { machine: 'win', studioId: 'win:jb' };
+  plugin.report({ ...body, status: 'Error', errorMessage: 'Socket closed\n  Bearer private' });
+  await settle();
+  const messages = () => w.activity.list().map((e) => e.message ?? '').join('\n');
+  assert.match(messages(), /stopped syncing Jungle Base: Socket closed Bearer \[hidden\]/);
+  assert.doesNotMatch(messages(), /private/);
+  w.clock.advance(ROJO_SYNC_DOWN_ALERT_MS);
+  w.feature.sync.sweep();
+  const first = w.entry().syncDown;
+  assert.equal(first.reason, 'Socket closed Bearer [hidden]');
+  for (const status of ['Connecting', 'Confirming']) {
+    plugin.report({ ...body, connected: w.jb.id, status });
+    assert.deepEqual(w.entry().syncDown, first);
+  }
+  w.feature.leases.release(w.jb.id, 'win:jb');
+  plugin.report({ ...body, connected: w.jb.id, status: 'Connecting' });
+  assert.deepEqual(w.entry().syncDown, first);
+  assert.doesNotMatch(messages(), /is back, after/);
+  plugin.report({ ...body, connected: w.jb.id, status: 'Connected' });
+  assert.equal(w.entry().syncDown, null);
+  assert.match(messages(), /is back, after/);
+});
+
 test('a sync still down after ROJO_SYNC_DOWN_ALERT_MS: one Decision, syncDown on its map entry, a copy warning; after the last try the lease goes', async (t) => {
   const w = await world(t);
   w.win.connected = null;

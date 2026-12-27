@@ -34,6 +34,7 @@
 // is refused (ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY).
 import { MACHINES_RENAME_REINSTALLS_PLUGIN } from '../../constants/machines.js';
 import { RuleRefusal } from '../../rules/decision.js';
+import { redactTokens } from '../../core/text.js';
 import { cleanPlaceName, isGenericPlaceName, placeFromListedName, stripPlaceIdSuffix } from '../studios/identity.js';
 import {
   ROJO_CONNECT_TAKEOVER, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY, ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY_PANEL_TEXT, ROJO_GATEWAY_PLUGIN_ONLY_PLACE_PROJECTS, ROJO_GATEWAY_PLUGIN_RESTART_TEXT,
@@ -395,8 +396,10 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
       if (project && project.id === connected) {
         try {
           sync.claim({ target, project, by: 'plugin' });
-          if (live) sync.confirmSync?.(target.fullId, project.id);
-          sync.back(project.id);
+          if (live) {
+            sync.confirmSync?.(target.fullId, project.id);
+            sync.back(project.id);
+          }
           // "started syncing" only once Rojo says Connected (QA 2026-12-06: it came just before "never connected").
           activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: live ? `${studioLabel(target.fullId)} started syncing ${project.name} in Studio` : `${studioLabel(target.fullId)} is connecting to ${project.name} in Studio` });
         } catch (e) {
@@ -409,7 +412,8 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
       // Nobody disconnected it (the panel's Disconnect tells the gateway first): the sync dropped. ROJO_SYNC_REATTACH
       // keeps the lease and reconnects it; after the last try, or with it off, the lease goes as before.
       const project = projects.find(held).project;
-      const { release, neverConnected = false } = project && project.id === held ? sync.dropped(target, project) : { release: true };
+      const reason = typeof body.errorMessage === 'string' ? redactTokens(body.errorMessage).replace(/\s+/g, ' ').trim() : '';
+      const { release, neverConnected = false } = project && project.id === held ? sync.dropped(target, project, reason) : { release: true };
       if (release && leases.release(held, target.fullId)) {
         sync.changed();
         if (!neverConnected) activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${studioLabel(target.fullId)} stopped syncing ${project?.name ?? projectLabel(held)} in Studio` });
@@ -420,7 +424,7 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
       if (live && sync.confirmSync?.(target.fullId, held) && byPlugin(held, target.fullId)) {
         activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${studioLabel(target.fullId)} started syncing ${projectLabel(held)} in Studio` });
       }
-      sync.back(held);
+      if (live) sync.back(held);
     }
     return { ...base, ...view(who, body), action, ...(why ? { why } : {}) };
   }

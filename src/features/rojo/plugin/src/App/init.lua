@@ -320,7 +320,7 @@ function App:reportToGateway()
 		return
 	end
 	local external = self:getExternalStatus()
-	local answer, status = Gateway.report(external.projectId, external.status)
+	local answer, status = Gateway.report(external.projectId, external.status, external.errorMessage)
 	if status == REFUSED then
 		self:gatewayRefused(if answer then answer.error else nil)
 		return
