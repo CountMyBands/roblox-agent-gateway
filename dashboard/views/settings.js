@@ -782,8 +782,9 @@ export async function mount(ctx) {
     notifyShell();
     const change = saved?.change; // the change this save made, so Undo never touches another one
     const def = rules().get(rule);
-    if (body.reset || !change?.id) showToast(body.reset ? 'Reset to default' : 'Saved');
-    else showToast(`Saved ${def?.title ?? rule}`, { undo: () => { if (def?.lockedBy && alive) openLock(change, def); else void undo(change); } });
+    const said = body.reset ? 'Reset to default' : change?.id ? `Saved ${def?.title ?? rule}` : 'Saved';
+    if (!change?.id || (body.reset && change.from === undefined)) showToast(said); // nothing to go back to
+    else showToast(said, { undo: () => { if (def?.lockedBy && alive) openLock(change, def); else void undo(change); } });
     if (alive) draw();
   }
 
@@ -799,6 +800,8 @@ export async function mount(ctx) {
       if (st.lockDialog) { st.lockDialog.error = text; st.lockDialog.busy = false; if (alive) draw(); throw e; }
       // Recent changes says it on the change's own row; the toast's Undo has no row, so a toast says it.
       if (alive && st.route.page === 'changes') { st.errors.set(key, text); draw(); } else showToast(text);
+      // Changed again since: the page shows the value it has now.
+      await reloadAfter(c.rule).then(() => { if (alive) draw(); }, () => {});
       return;
     }
     st.errors.delete(key);

@@ -525,6 +525,9 @@ export const SETTINGS_AGENTS_SAFETY_RAIL_TEXT = "'{title}' ({rule}) is a safety 
 /** What an agent is told when it tries to change a locked rule (lockedBy). */
 export const SETTINGS_AGENTS_LOCKED_TEXT = "'{title}' ({rule}) is locked: only the user changes it, in the dashboard's Settings, after its warning. Tell the user what to change and why.";
 
+/** What an undo answers when the setting no longer holds the value that change set: someone changed it since, and undoing would drop theirs. */
+export const SETTINGS_CHANGED_SINCE_TEXT = "'{title}' was changed again since, so this was not undone.";
+
 /**
  * Agents' MCP clients hear when the gateway's tool list changed: the gateway declares tools.listChanged and sends
  * notifications/tools/list_changed to a session whose list now differs from the one it last fetched, once per new

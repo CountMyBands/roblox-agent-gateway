@@ -221,6 +221,12 @@ export class RuleStore {
     return fs.readFileSync(this.historyFile, 'utf8').split('\n').filter(Boolean).map((l, i) => ({ id: String(i + 1), ...JSON.parse(l) }));
   }
 
+  /** The value stored now in one layer (undefined: none). @param {{rule: string, scope: string, target?: string}} c */
+  stored({ rule, scope, target }) {
+    const { global: all, machines, places } = this.data.values;
+    return (scope === 'global' ? all : (scope === 'machine' ? machines : places)?.[String(target)])?.[rule];
+  }
+
   /** One recorded change by its id, or null. @param {string} id */
   change(id) {
     return this.history().find((c) => c.id === String(id)) ?? null;

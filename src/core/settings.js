@@ -8,9 +8,10 @@
 // is always refused, with a line that sends the user to Settings (the user,
 // 2026-12-07: never by an agent, no approval card). Which rules are rails is
 // the catalog's safetyRail flag, so Settings shows the same shield.
+import { isDeepStrictEqual } from 'node:util';
 import { RuleLocked } from '../rules/store.js';
 import { fill } from './text.js';
-import { SETTINGS_AGENTS_SAFETY_RAIL_TEXT, SETTINGS_AGENTS_LOCKED_TEXT } from '../constants/tools.js';
+import { SETTINGS_AGENTS_SAFETY_RAIL_TEXT, SETTINGS_AGENTS_LOCKED_TEXT, SETTINGS_CHANGED_SINCE_TEXT } from '../constants/tools.js';
 import { MACHINES_ID_TAKEN_TEXT } from '../constants/machines.js';
 import { SCREENING_PROMPT_DEFAULT } from '../constants/screening.js';
 import { checkPromptFile } from '../features/uploads/screening.js';
@@ -151,7 +152,8 @@ export function createSettings({ rules, store, activity, machines, onRulesChange
 
   /**
    * Undoes one recorded change ({id} from history()), or returns a value to
-   * the layer below ({rule, scope?, target?}). Recorded as a decision naming the rule.
+   * the layer below ({rule, scope?, target?}). Recorded as a decision naming the rule. A change whose value is no
+   * longer the one stored is not undone: someone changed the setting since.
    * @param {{id?: *, rule?: string, scope?: 'global'|'machine'|'place', target?: string, unlock?: boolean, by: string, who?: string}} o
    */
   function revert({ id, rule, scope = 'global', target, unlock = false, by, who }) {
@@ -162,6 +164,7 @@ export function createSettings({ rules, store, activity, machines, onRulesChange
       const old = store.change(String(id));
       if (!old) throw statusError(`No settings change ${id}.`, NOT_FOUND);
       if (asAgent) { const no = agentRefusal(defOf(old.rule)); if (no) throw statusError(no.text, FORBIDDEN); }
+      if (!isDeepStrictEqual(store.stored(old), old.to)) throw statusError(fill(SETTINGS_CHANGED_SINCE_TEXT, { title: defOf(old.rule).title }), CONFLICT);
       checkPrompt(old.rule, old.from, old.from === undefined);
       change = store.revert(old, by, { unlock: !asAgent && unlock === true });
     } else if (typeof rule === 'string' && rule) {

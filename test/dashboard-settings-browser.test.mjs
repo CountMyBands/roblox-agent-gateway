@@ -101,6 +101,26 @@ test("a saved setting's toast offers Undo, which undoes that save and not a newe
   assert.deepEqual(b.errors, [], 'no uncaught errors');
 });
 
+test('Reset offers Undo too; an Undo after someone else changed the setting keeps their value and shows it', { skip: NO_CHROME }, async () => {
+  await g.api('POST', '/settings', { rule: IMAGES, value: 9 });
+  await b.goto(`${srv.base}/?n=8#/settings/storage&admin=test`);
+  await b.waitFor(`${daysIn}?.value === '9'`, 15000, 'the keep-images setting');
+  const reset = `document.querySelector('#overlay [data-rule="${IMAGES}"] .set-reset')`;
+  await b.eval(`${reset}.click()`);
+  await b.waitFor(`!!${undoBtn} && /^Reset to default/.test(${toastText})`, 5000, 'the reset toast with Undo');
+  assert.notEqual(await valueOf(IMAGES), 9);
+  await b.eval(`${undoBtn}.click()`);
+  await b.waitFor(`${daysIn}?.value === '9'`, 5000, 'the value from before the reset');
+
+  await type(11);
+  await b.waitFor(`!!${undoBtn} && /^Saved/.test(${toastText})`, 5000, 'the saved toast');
+  await g.api('POST', '/settings', { rule: IMAGES, value: 13 });
+  await b.eval(`${undoBtn}.click()`);
+  await b.waitFor(`/changed again since/.test(${toastText})`, 5000, 'why it was not undone');
+  await b.waitFor(`${daysIn}?.value === '13'`, 5000, 'the value it has now');
+  assert.equal(await valueOf(IMAGES), 13);
+});
+
 test("an Undo that fails says so, wherever the page is", { skip: NO_CHROME }, async () => {
   await b.goto(`${srv.base}/?n=6#/settings/storage&admin=test`);
   await b.waitFor(`!!${daysIn}`, 15000, 'the keep-images setting');

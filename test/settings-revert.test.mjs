@@ -64,6 +64,31 @@ test('undo one change, reset to default, locked needs unlock, unknown id 404, hu
   assert.equal((await g.api('POST', '/settings/revert', { id: second.id }, { as: null })).status, 401);
 });
 
+test("an undo is refused once someone changed the setting again, and a reset can be undone", async (t) => {
+  const g = await startGateway([mockMachine('win'), mockMachine('agent')]);
+  t.after(() => g.close());
+  const gap = 'studio.launch.gapMs';
+  const value = async () => rule((await g.api('GET', '/settings')).body, gap).global.value;
+  const mine = (await g.api('POST', '/settings', { rule: gap, value: 20000 })).body.change;
+  await g.api('POST', '/settings', { rule: gap, value: 30000 });
+  const late = await g.api('POST', '/settings/revert', { id: mine.id });
+  assert.equal(late.status, 409);
+  assert.match(late.body.error, /was changed again since, so this was not undone/);
+  assert.equal(await value(), 30000, 'the later change stays');
+
+  // Reset, then undo the reset: the value from before is back.
+  const reset = (await g.api('POST', '/settings/revert', { rule: gap })).body.change;
+  assert.deepEqual([reset.from, reset.to], [30000, undefined]);
+  assert.equal((await g.api('POST', '/settings/revert', { id: reset.id })).status, 200);
+  assert.equal(await value(), 30000);
+  assert.equal((await g.api('POST', '/settings/revert', { id: reset.id })).status, 409, 'only once');
+
+  // A machine's own value, the same.
+  const own = (await g.api('POST', '/settings', { rule: gap, scope: 'machine', target: 'agent', value: 5000 })).body.change;
+  await g.api('POST', '/settings/revert', { rule: gap, scope: 'machine', target: 'agent' });
+  assert.equal((await g.api('POST', '/settings/revert', { id: own.id })).status, 409);
+});
+
 test('Recent changes: newest first, Undo only while the change is still in force; values in words', () => {
   const settings = {
     rules: [
