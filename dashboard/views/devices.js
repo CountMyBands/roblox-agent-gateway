@@ -1212,6 +1212,7 @@ export async function mount(ctx) {
     const er = el.getBoundingClientRect();
     if (!er.width && !er.height) return;
     const safeRight = cr.right - PANEL_W - 16;
+    if (safeRight <= cr.left + 16) return; // a phone: the panel covers the whole map, so there is nowhere to pan to
     if (er.right > safeRight) {
       px -= (er.right - safeRight);
       apply();

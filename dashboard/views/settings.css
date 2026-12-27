@@ -164,3 +164,27 @@
 .set-alert-banner b { font-weight: 600; }
 .set-alert-banner .muted { display: block; margin-top: 2px; font-size: 12.5px; }
 .set-ask { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); }
+
+/* Narrow screens (theme.css says the two steps): Settings fills the screen, its pages in one row that scrolls sideways. */
+@media (max-width: 900px) {
+  .set-win { width: 100vw; height: 100dvh; max-width: none; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); border: 0; border-radius: 0; }
+  .set-side { min-width: 0; padding: 8px 10px 6px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .set-nav { flex: none; flex-direction: row; align-items: center; overflow-x: auto; }
+  .set-nav-h { flex: none; padding: 0 4px 0 12px; }
+  .set-nav-i { flex: none; }
+  .set-nav-i .lbl { flex: none; max-width: 180px; }
+}
+@media (max-width: 600px) {
+  .set-head { height: auto; min-height: 48px; padding: 6px 8px 6px 14px; }
+  .set-crumbs { white-space: normal; }
+  .set-body { padding: 16px 12px 28px; }
+  .set-sec-h { flex-wrap: wrap; }
+  .set-row, .set-item { flex-wrap: wrap; gap: 8px 12px; padding-left: 12px; padding-right: 12px; }
+  .set-txt { flex: 1 1 170px; }
+  .set-ctl { margin-left: auto; max-width: 100%; flex-wrap: wrap; justify-content: flex-end; }
+  .set-pickrow { max-width: 100%; flex-wrap: wrap; }
+  .set-filter { flex: 1 1 150px; }
+  .tool-grid, .apr { grid-template-columns: minmax(0, 1fr); }
+  .apr-col { min-height: 0; }
+  .apr-col + .apr-col { border-left: 0; border-top: 1px solid var(--hair); }
+}

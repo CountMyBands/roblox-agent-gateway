@@ -67,3 +67,23 @@
 .act-seg.idle { background: repeating-linear-gradient(135deg, var(--raised) 0 4px, var(--surface-3) 4px 8px); color: var(--muted); }
 .act-now { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--ink); pointer-events: none; }
 .act-pt-none { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+/* Narrow screens (theme.css says the two steps): a row is who and when, then where, then what. */
+@media (max-width: 600px) {
+  .act-main { padding: 14px 12px 28px; }
+  .act-tools-r { margin-left: 0; flex: 1 1 100%; flex-wrap: wrap; }
+  .act-search-wrap { flex: 1 1 130px; }
+  .act-search { flex: 1; width: 100%; min-width: 0; }
+  .act-machine { flex: 1 1 140px; min-width: 0; }
+  .act-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "who ago" "where where" "text text"; gap: 2px 12px; padding: 8px 12px; }
+  .act-who { grid-area: who; }
+  .act-where { grid-area: where; }
+  .act-text { grid-area: text; }
+  .act-text-t { white-space: normal; }
+  .act-ago { grid-area: ago; }
+  .act-head { display: none; }
+  .act-open { padding-left: 12px; padding-right: 12px; }
+  .act-lane { grid-template-columns: minmax(0, 1fr); padding-bottom: 6px; }
+  .act-axis .act-lane-l { display: none; }
+  .act-mc-head { flex-wrap: wrap; }
+}

@@ -52,13 +52,15 @@ This guide defines the visual rules, interaction model, and backend contracts fo
 - **Primary tabs:** `Devices`, `Projects`, `Uploads`, `Keys`, `Activity`.
 - **Utility footer:** `Settings`, `Connect`, and version (`vX.Y.Z`).
 - **Overlays over the app (`.scrim`):** `Settings` opens as a centered floating pop-up window over the app; `Connect` opens as a compact `480px` dialog over the app; creation dialogs (`+ Add machine`, `Serve Rojo project`, `+ Add key`, `Set cookie`) also open over the app.
-- **Sidebar badges:** Amber count pills only when action is needed (`Uploads` waiting, `Keys` slot issues); red dot on `Devices` when a machine is unreachable/signed out or a Rojo sync gave up.
+- **Sidebar badges:** Amber count pills only when action is needed (`Uploads` waiting, `Keys` slot issues, counted and coloured exactly as the Triage Pill lists them); dot on `Devices` when a machine is unreachable/signed out or a Rojo sync gave up.
+- **A read that fails:** the last known counts stay, and a page that has stopped updating says so in one grey line under the topbar (`Not updating since 14:05`) until it reads again.
+- **Narrow screens (a phone, a tablet; the app's own window is never this narrow):** up to `900px` the sidebar is a bar along the bottom (icon over name) and Settings fills the screen with its pages in one sideways row; up to `600px` panels fill the page and side-by-side parts stack. Every stylesheet uses these two steps.
 
 ### Topbar (`52px`)
 1. **Return chip** (`← <Origin>`), shown after any cross-tab jump (also `Alt+←`), restoring exact prior tab and selection.
 2. **Page title** (`h1`, `17px`).
 3. **Topbar Triage Pill:** shown only when something needs the user (`● Second PC signed out +2`); clicking goes straight to that item (no `Ctrl+K` chip on the pill).
-4. **Right page actions** (`.right`): strictly view-specific controls (`+ Add machine` on Devices; `All | Active` on Projects, with `+ Add project` on each machine card that may host one (the user 2026-12-06; the same words in the machine panel and its window); History's search on Uploads; `+ Add key` on Keys). Never duplicate sidebar links.
+4. **Right page actions** (`.right`): strictly view-specific controls (`+ Add machine` on Devices; `All | Active` on Projects, with `Install Studio plugin` on each connected machine's card, and `+ Add project` on each that may host one (the user 2026-12-06; the same words in the machine panel and its window); History's search on Uploads; `+ Add key` on Keys). Never duplicate sidebar links.
 
 ### Unified `384px` Right Side Panels
 Devices (map selection), Uploads Waiting (selected image), and Uploads History (selected item) all use the same `384px` right side panel rhythm (`--panel` surface, `--line-2` left border, crisp `×` / `Esc` dismiss):
@@ -107,7 +109,7 @@ Devices (map selection), Uploads Waiting (selected image), and Uploads History (
 - Below slots: `Roblox cookie` (for badge icons & cookie place downloads). Internal gateway tokens are never listed in Keys.
 
 ### Activity
-- Default `Agents` chip hides routine Gateway startup/reconnect chatter (kept under `Everything` and `System`), plus `Needs you`, wide machine selector, and search. Desktop `app-error` events render as `App` with the error style (red dot + red left bar) in `System`, `Needs you`, and `Everything`.
+- Default `Agents` chip hides routine Gateway startup/reconnect chatter (kept under `Everything` and `System`), plus `Needs you` (only what the user can act on: a setting that refused something, a failure they can fix; never an agent's own mistake), wide machine selector, and search. Desktop `app-error` events render as `App` with the error style (red dot + red left bar) in `System`, `Needs you`, and `Everything`.
 - Supports `?machine=`, `?studio=`, and `?agent=` deep-links with removable filter chips; local timestamps everywhere; clickable `WHERE` links and Playtests timeline jump to Devices with a Return chip.
 
 ### Settings & Connect

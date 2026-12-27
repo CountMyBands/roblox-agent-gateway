@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { openBrowser, chromePath } from './browser.mjs';
 import { startDashboardServer } from './dashboard-server.mjs';
 import { mockMachine, startGateway } from './helpers.mjs';
+import { constant } from '../src/constants/index.js';
 
 const NO_CHROME = chromePath() ? false : 'Chrome is not installed (set RAG_TEST_CHROME)';
 
@@ -119,4 +120,64 @@ test('Back from an open panel closes it, on every page that opens one', { skip: 
     await b.waitFor(`document.querySelector('.act-chips button.on').textContent === 'Actions'`, 5000, 'the plain page');
     assert.deepEqual(b.errors, [], 'no uncaught errors');
   } finally { srv.answer(null); }
+});
+
+// ------------------------------------------------------------ narrow screens
+
+/** Everything drawn that sticks out of the screen and that no scrolling part around it can bring back. */
+const OUTSIDE = `(() => [...document.querySelectorAll('body *')].filter((el) => {
+  const r = el.getBoundingClientRect();
+  if (!r.width || !r.height || (r.right <= innerWidth + 1 && r.left >= -1)) return false;
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+    const at = p.getBoundingClientRect();
+    if (/(auto|scroll|hidden)/.test(getComputedStyle(p).overflowX) && at.right <= innerWidth + 1 && at.left >= -1) return false;
+  }
+  return true;
+}).map((el) => String(el.className?.baseVal ?? el.className) || el.tagName))()`;
+/** A box of the page, rounded: [left, top, right, bottom]. @param {string} css */
+const box = (css) => `(() => { const r = document.querySelector(${JSON.stringify(css)}).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); })()`;
+
+/** Pages, a panel and dialogs, each with the part that shows it is drawn. */
+const SCREENS = [
+  ['#/devices', '.dv-col'], ['#/devices/machine/win', '.dv.panel-open .dv-panel .ph'], ['#/projects', '#view .tab-pane > *'], ['#/uploads', '.up-page'],
+  ['#/activity', '.act-main'], ['#/keys', '.ky-page'], ['#/settings/general', '.set-body .set-row'], ['#/settings/uploads', '.set-body .set-row'],
+  ['#/settings/all', '.set-body .set-row'], ['#/settings/machine/agent', '.set-body .set-row'], ['#/connect', '.wdlg-b'], ['#/add-machine', '.code-box'], ['#/host-rojo/win', '.wdlg.hr'],
+];
+
+for (const [name, width, height] of /** @type {[string, number, number][]} */ ([['phone', 390, 844], ['tablet', 768, 1024]])) {
+  test(`a ${name} (${width}x${height}): every page, panel and dialog fits, with the sidebar along the bottom`, { skip: NO_CHROME }, async () => {
+    const small = await openBrowser({ width, height });
+    try {
+      for (const [hash, ready] of SCREENS) {
+        await small.goto(`${srv.base}/?n=${++n}${hash}&admin=test`);
+        await small.waitFor(`!!document.querySelector(${JSON.stringify(ready)})`, 15000, `${hash} to draw`);
+        assert.deepEqual(await small.eval(OUTSIDE), [], `${hash}: nothing is out of reach`);
+        const [left, top, right, bottom] = await small.eval(box('.side'));
+        assert.deepEqual([left, right, bottom], [0, width, height], `${hash}: the bar spans the bottom`);
+        assert.ok(bottom - top < 70, `${hash}: and stays a bar`);
+        const dialog = await small.eval(`document.querySelector('.wdlg, .set-win') ? ${box('.wdlg, .set-win')} : null`);
+        if (dialog) assert.ok(dialog[1] >= 0 && dialog[3] <= height, `${hash}: the window's head and foot are on the screen`);
+        if (hash.startsWith('#/settings/')) {
+          const [l, , r] = await small.eval(box('.set-nav-i.on'));
+          assert.ok(l >= 0 && r <= width, `${hash}: the open page's name is in view`);
+        }
+      }
+      if (width < 600) {
+        await small.goto(`${srv.base}/?n=${++n}#/devices/machine/win&admin=test`);
+        await small.waitFor(`!!document.querySelector('.dv.panel-open .dv-panel .ph')`, 15000, 'the panel');
+        assert.deepEqual(await small.eval(box('.dv-panel')), await small.eval(box('#view')), 'the panel has the whole page');
+      }
+      assert.deepEqual(small.errors, []);
+    } finally { await small.close(); }
+  });
+}
+
+test("the app window's narrowest size keeps the desktop layout", { skip: NO_CHROME }, async () => {
+  const app = await openBrowser({ width: constant('app.APP_WINDOW_MIN_WIDTH').value, height: 800 });
+  try {
+    await app.goto(`${srv.base}/?n=${++n}#/devices/machine/win&admin=test`);
+    await app.waitFor(`!!document.querySelector('.dv.panel-open .dv-panel .ph')`, 15000, 'the panel');
+    assert.deepEqual(await app.eval(box('.side')), [0, 0, 216, 800]);
+    assert.equal(await app.eval(`document.querySelector('.dv-panel').offsetWidth`), 384);
+  } finally { await app.close(); }
 });

@@ -1606,6 +1606,9 @@ export async function mount(ctx) {
     if (activeNavEl) { activeNavEl.classList.remove('on'); activeNavEl.removeAttribute('aria-current'); }
     activeNavEl = next;
     if (activeNavEl) { activeNavEl.classList.add('on'); activeNavEl.setAttribute('aria-current', 'page'); }
+    // On a narrow screen the pages are one row that scrolls sideways (settings.css): the open one is brought into view.
+    const row = activeNavEl?.parentElement;
+    if (row && row.scrollWidth > row.clientWidth) activeNavEl?.scrollIntoView({ block: 'nearest', inline: 'center' });
   }
 
   function crumbs() {

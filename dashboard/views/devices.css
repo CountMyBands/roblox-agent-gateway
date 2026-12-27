@@ -342,3 +342,14 @@
 .dv-setup li.done .dv-setup-t { color: var(--muted); font-weight: 400; }
 .dv-setup-opt { font-size: 11px; font-weight: 400; color: var(--muted); }
 .dv-setup-l { font-size: 12px; color: var(--desc); line-height: 1.35; }
+
+/* Narrow screens (theme.css says the two steps): the panel covers the whole map on a phone. */
+@media (max-width: 900px) {
+  .dv-legend { left: 14px; right: 14px; }
+  .dv.panel-open .dv-legend > span { display: none; }
+}
+@media (max-width: 600px) {
+  .dv-legend > span { display: none; }
+  .dv.panel-open .dv-panel { inset: 0; width: auto; border: 0; border-radius: 0; box-shadow: none; }
+  .dv-setup { top: 12px; left: 12px; right: 12px; width: auto; max-height: calc(100% - 72px); overflow: auto; }
+}
