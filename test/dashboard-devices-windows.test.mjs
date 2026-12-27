@@ -156,3 +156,44 @@ test('Devices Mac card folds multi-client Server and player windows into their t
   assert.deepEqual(page.errors, [], 'no uncaught page errors');
   assert.deepEqual(page.consoleErrors, [], 'no console errors');
 });
+
+const copies = `document.querySelector('.dv-panel .dv-pt-n')`;
+const placeBox = `document.querySelector('.dv-panel .dv-pt-add input')`;
+const copiesOn = async () => (await gw.api('GET', '/devices-map')).body.machines.find((/** @type {*} */ m) => m.id === 'agent').testCopiesMax;
+
+test("the machine panel's Undo puts back that save, not a newer change made elsewhere", { skip: NO_CHROME }, async () => {
+  const page = /** @type {NonNullable<typeof b>} */ (b);
+  await page.goto(`${srv.base}/?n=2#/devices/machine/agent&admin=test`);
+  await page.waitFor(`${copies}?.value === '4'`, 15000, 'the machine panel');
+  srv.answer(async ({ method, path: at }) => {
+    if (method === 'POST' && at === '/settings') await gw.api('POST', '/settings', { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'win', value: 5 });
+    return null;
+  });
+  await page.eval(`(() => { const i = ${copies}; i.focus(); i.value = '2'; i.dispatchEvent(new Event('change', { bubbles: true })); i.blur(); })()`);
+  const undo = `[...document.querySelectorAll('#toast button')].find((x) => x.textContent === 'Undo')`;
+  await page.waitFor(`!!${undo}`, 5000, 'the toast with Undo');
+  srv.answer(null);
+  assert.equal(await copiesOn(), 2, 'saved');
+  await page.eval(`${undo}.click()`);
+  await page.waitFor(`${copies}?.value === '4'`, 10000, 'the number from before the save');
+  assert.equal(await copiesOn(), 4);
+  assert.deepEqual(page.errors, [], 'no uncaught page errors');
+});
+
+test('text being typed in the machine panel stays while the map changes; the change shows once the box is left', { skip: NO_CHROME }, async () => {
+  const page = /** @type {NonNullable<typeof b>} */ (b);
+  await page.goto(`${srv.base}/?n=3#/devices/machine/agent&admin=test`);
+  await page.waitFor(`!!${placeBox} && ${copies}?.value === '4'`, 15000, 'the machine panel');
+  await page.eval(`(() => { window.__box = ${placeBox}; window.__box.focus(); window.__box.value = '1000'; })()`);
+  await gw.api('POST', '/settings', { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 3 });
+  // Two reads of the map later (each answer passes here) the box is the same one, with its text and focus.
+  let reads = 0;
+  srv.answer(({ path: at }) => { if (at === '/devices-map') reads += 1; return null; });
+  for (const until = Date.now() + 20000; reads < 3 && Date.now() < until;) await new Promise((r) => setTimeout(r, 100));
+  srv.answer(null);
+  assert.ok(reads >= 3, 'the map was read again');
+  assert.deepEqual(await page.eval(`[window.__box === ${placeBox}, document.activeElement === window.__box, window.__box.value]`), [true, true, '1000']);
+  await page.eval(`window.__box.blur()`);
+  await page.waitFor(`${copies}?.value === '3'`, 10000, 'the new number once the box is left');
+  await gw.api('POST', '/settings', { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 4 });
+});

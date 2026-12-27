@@ -6,6 +6,8 @@
 //   mode 'api500'  every /api call fails with 500 (the gateway is broken)
 //   stop()/start() the whole server goes away and comes back on the same port (a restart)
 //   override(file, source)  serves other code for one dashboard file (a view that throws)
+//   answer(fn)     fn({method, path, body, json}) sees every /api answer on its way back (path without /api) and may
+//                  return {status, json} to answer that instead; null passes it through, answer(null) stops
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -21,6 +23,8 @@ export async function startDashboardServer({ upstream }) {
   let up = upstream;
   /** @type {Map<string, string>} */
   const overrides = new Map();
+  /** @type {((o: {method: string, path: string, body: *, json: *}) => ({status?: number, json: *}|null|undefined|Promise<*>))|null} */
+  let answering = null;
   const server = http.createServer(async (req, res) => {
     const url = new URL(String(req.url), 'http://x');
     try {
@@ -32,6 +36,11 @@ export async function startDashboardServer({ upstream }) {
         if (req.headers['content-type']) headers['content-type'] = String(req.headers['content-type']);
         const r = await fetch(`${up.base}${url.pathname}${url.search}`, { method: req.method, headers, ...(chunks.length ? { body: Buffer.concat(chunks) } : {}) });
         const body = Buffer.from(await r.arrayBuffer());
+        if (answering) {
+          const read = (/** @type {Buffer} */ b) => { try { return JSON.parse(b.toString('utf8')); } catch { return null; } };
+          const own = await answering({ method: String(req.method), path: url.pathname.slice('/api'.length), body: chunks.length ? read(Buffer.concat(chunks)) : null, json: read(body) });
+          if (own) { res.writeHead(own.status ?? 200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(own.json)); return; }
+        }
         res.writeHead(r.status, { 'content-type': r.headers.get('content-type') ?? 'application/octet-stream', 'cache-control': 'no-store' });
         res.end(body);
         return;
@@ -59,6 +68,8 @@ export async function startDashboardServer({ upstream }) {
     setUpstream(u) { up = u; },
     /** @param {string} file a path under dashboard/, e.g. 'views/uploads.js' @param {string|null} source */
     override(file, source) { if (source === null) overrides.delete(file); else overrides.set(file, source); },
+    /** @param {typeof answering} fn */
+    answer(fn) { answering = fn; },
     /** The server goes away: every open connection is cut and the port refuses. */
     async stop() { server.closeAllConnections(); await new Promise((resolve) => server.close(() => resolve(null))); },
     /** And comes back on the same port. */

@@ -72,3 +72,54 @@ test('the first Settings open draws once, complete: no half-empty "Loading…" f
   assert.equal(new Set(seen).size, 1, 'the nav never grows after the first frame');
   assert.deepEqual(b.errors, [], 'no uncaught errors');
 });
+
+const IMAGES = 'data.images.keepDays';
+const daysIn = `document.querySelector('#overlay [data-rule="${IMAGES}"] input')`;
+const type = (/** @type {number} */ n) => b.eval(`(() => { const i = ${daysIn}; i.focus(); i.value = '${n}'; i.dispatchEvent(new Event('change', { bubbles: true })); i.blur(); })()`);
+const toastText = `document.querySelector('#toast')?.textContent ?? ''`;
+const undoBtn = `[...document.querySelectorAll('#toast button')].find((x) => x.textContent === 'Undo')`;
+const valueOf = async (/** @type {string} */ id) => (await g.api('GET', '/settings')).body.rules.find((/** @type {*} */ r) => r.id === id).global.value;
+
+test("a saved setting's toast offers Undo, which undoes that save and not a newer change made elsewhere", { skip: NO_CHROME }, async () => {
+  await b.goto(`${srv.base}/?n=5#/settings/storage&admin=test`);
+  await b.waitFor(`!!${daysIn}`, 15000, 'the keep-images setting');
+  const before = await valueOf(IMAGES);
+  // Someone else saves another setting right after this save reaches the gateway: the newest change is theirs.
+  srv.answer(async ({ method, path }) => {
+    if (method !== 'POST' || path !== '/settings') return null;
+    await g.api('POST', '/settings', { rule: 'data.recordings.keepDays', value: 21 });
+    return null;
+  });
+  await type(before + 2);
+  await b.waitFor(`!!${undoBtn}`, 5000, 'the toast with Undo');
+  srv.answer(null);
+  assert.equal(await valueOf(IMAGES), before + 2, 'saved');
+  await b.eval(`${undoBtn}.click()`);
+  await b.waitFor(`${daysIn}?.value === '${before}'`, 5000, 'the value from before the save');
+  assert.equal(await valueOf(IMAGES), before);
+  assert.equal(await valueOf('data.recordings.keepDays'), 21, 'the other change stays');
+  assert.deepEqual(b.errors, [], 'no uncaught errors');
+});
+
+test("an Undo that fails says so, wherever the page is", { skip: NO_CHROME }, async () => {
+  await b.goto(`${srv.base}/?n=6#/settings/storage&admin=test`);
+  await b.waitFor(`!!${daysIn}`, 15000, 'the keep-images setting');
+  await type(5);
+  await b.waitFor(`!!${undoBtn}`, 5000, 'the toast with Undo');
+  srv.answer(({ path }) => (path === '/settings/revert' ? { status: 500, json: { error: 'The disk is full.' } } : null));
+  await b.eval(`${undoBtn}.click()`);
+  await b.waitFor(`/disk is full/i.test(${toastText})`, 5000, 'why it was not undone');
+  srv.answer(null);
+});
+
+test('a setting that was saved never says it failed, even when the page cannot be read again', { skip: NO_CHROME }, async () => {
+  await b.goto(`${srv.base}/?n=7#/settings/storage&admin=test`);
+  await b.waitFor(`!!${daysIn}`, 15000, 'the keep-images setting');
+  srv.answer(({ method, path }) => (method === 'GET' && path.startsWith('/settings') ? { status: 500, json: { error: 'broken on purpose (test)' } } : null));
+  await type(6);
+  await b.waitFor(`/^Saved/.test(${toastText})`, 5000, 'the saved toast');
+  assert.equal(await b.eval(`document.querySelector('#overlay .set-err')?.textContent ?? null`), null, 'no "could not save"');
+  assert.equal(await b.eval(`${daysIn}.value`), '6', 'the saved value shows');
+  srv.answer(null);
+  assert.equal(await valueOf(IMAGES), 6);
+});

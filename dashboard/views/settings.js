@@ -729,6 +729,16 @@ export async function mount(ctx) {
     bumpDataRev();
   }
 
+  /** What a save answered ({change, effective}) put into the settings already read, for when they can't be read again. @param {*} saved */
+  function showSaved(saved) {
+    const c = saved?.change;
+    if (!c || !saved.effective || !cache.settings) return;
+    cache.settings = { ...cache.settings, rules: cache.settings.rules.map((/** @type {*} */ r) => (r.id !== c.rule ? r
+      : c.scope === 'machine' ? { ...r, machines: { ...r.machines, [c.target]: saved.effective } }
+        : c.scope === 'global' ? { ...r, global: saved.effective } : r)) };
+    bumpDataRev();
+  }
+
   /** A new value, or with reset: back to the layer below (POST /settings/revert, a gateway decision). @param {string} rule @param {{scope?: string, target?: string, value?: *, reset?: boolean, unlock?: boolean, confirmed?: boolean}} body */
   async function write(rule, body) {
     pageCache.clear();
@@ -741,37 +751,44 @@ export async function mount(ctx) {
       const working = agentWindowsOn(cache.map, body.target);
       if (working.length) { st.offDialog = { body, working, busy: false }; draw(); return; }
     }
+    /** @type {*} */
+    let saved = null;
     try {
       const where = { rule, scope: body.scope ?? 'global', ...(body.target ? { target: body.target } : {}), ...(body.unlock ? { unlock: true } : {}) };
-      if (body.reset) await post('/settings/revert', where);
-      else await post('/settings', { ...where, value: body.value });
-      st.errors.delete(key);
-      await reloadAfter(rule);
-      notifyShell();
-      const latest = cache.history?.at(-1); // newest last (GET /settings/history)
-      if (latest && latest.rule === rule && !body.reset) {
-        const title = rules().get(rule)?.title ?? rule;
-        showToast(`Saved ${title}`, { actionLabel: 'Undo', onAction: () => { void undo(latest); } });
-      } else {
-        showToast(body.reset ? 'Reset to default' : 'Saved');
-      }
+      saved = body.reset ? await post('/settings/revert', where) : await post('/settings', { ...where, value: body.value });
     } catch (e) {
       st.errors.set(key, humanError(e, 'Could not save setting.').replace(/^rule [\w.]+: /, ''));
+      if (alive) draw();
+      return;
     }
+    // Saved. Nothing from here on may say otherwise: a read that fails leaves the saved value showing.
+    st.errors.delete(key);
+    await reloadAfter(rule).catch(() => showSaved(saved));
+    notifyShell();
+    const change = saved?.change; // the change this save made, so Undo never touches another one
+    const def = rules().get(rule);
+    if (body.reset || !change?.id) showToast(body.reset ? 'Reset to default' : 'Saved');
+    else showToast(`Saved ${def?.title ?? rule}`, { undo: () => { if (def?.lockedBy && alive) openLock(change, def); else void undo(change); } });
     if (alive) draw();
   }
 
   /** Undo one recorded change. A locked rule asks first, like editing it. @param {*} c @param {{unlock?: boolean}} [o] */
   async function undo(c, { unlock = false } = {}) {
     const key = `undo:${c.id}`;
+    /** @type {*} */
+    let undone = null;
     try {
-      await post('/settings/revert', { id: c.id, ...(unlock ? { unlock: true } : {}) });
-      st.errors.delete(key);
-      await reloadAfter(c.rule);
+      undone = await post('/settings/revert', { id: c.id, ...(unlock ? { unlock: true } : {}) });
     } catch (e) {
-      st.errors.set(key, humanError(e, 'Could not save setting.').replace(/^rule [\w.]+: /, ''));
-      if (st.lockDialog) { st.lockDialog.error = st.errors.get(key); st.lockDialog.busy = false; if (alive) draw(); throw e; }
+      const text = humanError(e, 'Could not undo it.').replace(/^rule [\w.]+: /, '');
+      if (st.lockDialog) { st.lockDialog.error = text; st.lockDialog.busy = false; if (alive) draw(); throw e; }
+      // Recent changes says it on the change's own row; the toast's Undo has no row, so a toast says it.
+      if (alive && st.route.page === 'changes') { st.errors.set(key, text); draw(); } else showToast(text);
+      return;
     }
+    st.errors.delete(key);
+    await reloadAfter(c.rule).catch(() => showSaved(undone));
+    notifyShell();
     if (alive) draw();
   }
 

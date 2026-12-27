@@ -1394,7 +1394,7 @@ export async function mount(ctx) {
     }
     if (!alive) return;
     if (sel?.kind === 'rojo' && data) { projPanel.setData({ map: data }); projPanel.tick(); }
-    draw();
+    draw({ polled: true });
   }
 
   // Actions
@@ -1473,8 +1473,10 @@ export async function mount(ctx) {
     playtestSaid.set(k, { busy: true, value }); lastPanelSig = ''; draw();
     /** @type {string|null} */
     let refused = null;
+    /** @type {*} */
+    let change = null; // the change this save made (POST /settings answers it), so Undo never touches another one
     try {
-      await post('/settings', { rule, scope: 'machine', target: machineId, value });
+      change = (await post('/settings', { rule, scope: 'machine', target: machineId, value }))?.change ?? null;
     } catch (e) {
       refused = humanError(e, 'Could not save setting.').replace(/^rule [\w.]+: /, '');
     }
@@ -1483,11 +1485,7 @@ export async function mount(ctx) {
     // that fails leaves the panel to the next poll).
     try {
       notifyShell();
-      const latest = (await get('/settings/history').catch(() => null))?.changes?.at(-1) ?? null; // newest last
-      const title = PLAYTEST_RULES[rule] ?? rule;
-      if (latest && latest.rule === rule && latest.target === machineId) {
-        showToast(`Saved ${title}`, { actionLabel: 'Undo', onAction: () => { void post('/settings/revert', { id: latest.id }).then(() => refresh(), (e) => showToast(humanError(e, 'Could not undo.'))); } });
-      } else showToast(`Saved ${title}`);
+      showToast(`Saved ${PLAYTEST_RULES[rule] ?? rule}`, change?.id ? { undo: () => { void post('/settings/revert', { id: change.id }).then(() => refresh(), (e) => showToast(humanError(e, 'Could not undo it.'))); } } : {});
       await refresh();
     } catch { /* saved all the same */ }
     playtestSaid.delete(k);
@@ -1584,7 +1582,17 @@ export async function mount(ctx) {
     }
   }
 
-  function draw() {
+  /** The box in the panel the user is in, or null. @returns {HTMLInputElement|null} */
+  const typingIn = () => {
+    const el = /** @type {*} */ (document.activeElement);
+    return el && panelEl.contains(el) && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) ? el : null;
+  };
+
+  /**
+   * @param {{polled?: boolean}} [o] polled: a read of the map, not something the user did. It never rebuilds the panel
+   *   under the user's typing, as on Keys: the panel's next change draws once the box is left.
+   */
+  function draw({ polled = false } = {}) {
     const now = Date.now();
     const minuteBucket = Math.floor(now / 60000);
     let model = null;
@@ -1646,7 +1654,13 @@ export async function mount(ctx) {
     } else {
       syncSelectionClasses();
     }
+    const box = typingIn();
+    if (box && polled) { lastPanelSig = ''; return; }
+    const at = box ? { value: box.value, start: box.selectionStart, end: box.selectionEnd } : null;
     drawOverlayPanel(model);
+    // Another save of the user's finished while they type the next one: the redrawn box keeps their text and caret.
+    const again = box && at ? /** @type {HTMLInputElement|null} */ (panelEl.querySelector(`input[aria-label="${CSS.escape(box.getAttribute('aria-label') ?? '')}"]`)) : null;
+    if (again && at && !again.disabled) { again.value = at.value; again.focus({ preventScroll: true }); again.setSelectionRange(at.start, at.end); }
   }
 
   function drawMap(model) {
