@@ -699,7 +699,11 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
               filePath: approved.files[index], fileContent: media[index],
               onTick: (attempt) => progress(`${job.name}: waiting for Roblox to finish processing (${Math.round((attempt * UPLOADS_ROBLOX_POLL_MS) / 1000)}s)...`),
             });
-          ledger.record(job.probe.hash, { assetId, assetType, name: job.name, universeId: place.universeId, creatorType: place.creatorType, creatorId: place.creatorId });
+          try {
+            ledger.record(job.probe.hash, { assetId, assetType, name: job.name, universeId: place.universeId, creatorType: place.creatorType, creatorId: place.creatorId });
+          } catch (error) {
+            activity.event({ type: 'upload', id: approved.id, message: `Uploaded ${job.name} as ${assetId}. Could not save it to the duplicate check ledger (${errorText(error)}). Keep the asset ID and avoid uploading it again.` });
+          }
           /** @type {Record<string, *>} */
           const entry = { index, asset: job.asset, name: job.name, ok: true, id: assetId, reference: `rbxassetid://${assetId}` };
           // An alt's asset this experience can't use from another owner: granted now when the Keys tab says so (ownership).

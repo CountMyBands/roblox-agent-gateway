@@ -221,6 +221,18 @@ test('cancel_asset_request withdraws a pending request with a reason; anything e
   assert.match((await u.call('cancel_asset_request', { request_id: 99, reason: 'x' })).data.error, /No request 99/);
 });
 
+test('an uploaded asset keeps its id and reference when the duplicate ledger cannot be written', async () => {
+  const u = await makeUploads();
+  await addAccount(u);
+  fs.mkdirSync(u.feature.service.ledger.file);
+  const { data } = await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'sky.png'), model: MODEL });
+  assert.equal(data.state, 'completed');
+  assert.equal(data.items[0].reference, 'rbxassetid://5000');
+  assert.equal(data.items[0].ok, true);
+  assert.ok(u.activity.list().some((e) => /5000.*ledger/.test(e.message)));
+  assert.deepEqual((await u.call('asset_request_status', { request_id: data.request_id })).data.items, data.items);
+});
+
 test('undecided requests expire after uploads.approvalExpiryHours, as a Decision', async () => {
   let now = Date.parse('2026-12-04T00:00:00Z');
   const u = await makeUploads({ now: () => now, values: { global: { 'uploads.autoUpload.images': false } } });
