@@ -174,6 +174,7 @@ test('a call held through a restart waits for the machine it names: a paired one
       assert.equal((await call(2, { target_studio_id: 'win:2a' })).status, 200, 'a call for a machine that is there goes on');
       assert.equal((await call(3, { code: 'x' })).status, 200, 'and so does one that names none');
       const ids = () => gateway.seen.map((entry) => JSON.parse(entry.body).id);
+      await sleep(300);
       assert.deepEqual(ids(), [2, 3], 'the held call still waits for its machine');
       back = true;
       assert.equal((await forAgent).status, 200);
