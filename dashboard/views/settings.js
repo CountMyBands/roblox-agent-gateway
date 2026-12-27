@@ -404,6 +404,21 @@ export function placeRules(rules) {
   return { global: onPages, machine: onMachine, otherGlobal, otherMachine };
 }
 
+/**
+ * Where a setting's own row is, as the pages above place it (Activity's "Open setting"): on the machine's page when it
+ * is about a machine that has its own value for it, else on its page for every machine; Settings itself for an unknown one.
+ * @param {string|null|undefined} ruleId @param {{rules?: *[], machine?: string|null}} [o] rules: GET /api/settings' rules
+ */
+export function settingRoute(ruleId, { rules = [], machine = null } = {}) {
+  const page = machine ? `#/settings/machine/${encodeURIComponent(machine)}` : '#/settings';
+  if (!ruleId) return page;
+  const at = placeRules(rules);
+  const mark = `?highlight=${encodeURIComponent(ruleId)}`;
+  if (machine && (at.machine.has(ruleId) || at.otherMachine.includes(ruleId))) return `${page}${mark}`;
+  const global = at.global.get(ruleId) ?? (at.otherGlobal.includes(ruleId) ? 'general' : null);
+  return global ? `#/settings/${global}${mark}` : page;
+}
+
 /** The unit and number a value is shown with: milliseconds show as seconds. @param {{kind: string, unit?: string}} type @param {*} v */
 export function shown(type, v) {
   const unit = type.unit === 'ms' ? 's' : type.unit ?? '';
