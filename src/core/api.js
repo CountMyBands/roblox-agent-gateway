@@ -18,13 +18,12 @@ import { errorText } from '../machines/backend.js';
 import { formFactorOf, localFormFactorNow } from '../machines/formFactor.js';
 import { osOf } from '../machines/placeHost.js';
 import { mayHost } from './rojoAccess.js';
-import { trayStatus } from './tray.js';
+import { signInShown, trayStatus } from './tray.js';
 import { heldRows } from './testCopy.js';
 import { statusOf as rojoStatusOf } from '../features/rojo/manager.js';
 import { placeFromListedName, stripPlaceIdSuffix } from '../features/studios/identity.js';
 import { TOOLS_LEGACY_HIDDEN, TOOLS_MACHINE_ARGUMENT, TOOLS_PLAIN_NAMES, TOOLS_SHADOWED, GATEWAY_READ_ONLY_TOOLS } from '../constants/tools.js';
 import { DEVICES_UPDATES_CHECK_MINUTES, DEVICES_OWN_MACHINE_SETTINGS, DEVICES_OTHER_MACHINE_SETTINGS, DEVICES_PERMISSIONS, DEVICES_PERMISSIONS_FROM_HUB, DEVICES_UNPAIR_RESETS_PERMISSIONS } from '../constants/devices.js';
-import { SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO } from '../constants/signIn.js';
 import { MACHINES_ID_TAKEN_TEXT } from '../constants/machines.js';
 import { idFromName } from '../machines/machineId.js';
 import { fill } from './text.js';
@@ -90,17 +89,6 @@ function statusOf(e) {
  *   desktop: its alert, shown in GET /status and /tray; releases: the release relay mounted at /updates (absent without the app)
  * @returns {import('express').Router}
  */
-/**
- * What Devices says about a machine's sign-in (SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO): the watch's state while its link
- * is up, 'notSignedIn' for a sign-out with no Studio running there, 'unknown' while the link is down.
- * @param {string} linkState @param {{state?: string, studioOpen?: boolean}|undefined} s @returns {string}
- */
-export function signInShown(linkState, s) {
-  if (linkState !== 'connected' || !s?.state) return 'unknown';
-  if (s.state === 'signed_out' && SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO && s.studioOpen === false) return 'notSignedIn';
-  return s.state;
-}
-
 export function apiRouter({ rules, store, settings: given = null, activity, router, auth, leases, features, info, onRulesChanged, adding, devices, desktop = /** @type {(() => *)|null} */ (null), releases = /** @type {import('../../app/releases.js').Releases|null} */ (null), pickFile = /** @type {((o?: {title?: string, defaultPath?: string, filters?: {name: string, extensions: string[]}[]}) => Promise<{cancelled: boolean, path: string|null}|null>)|null} */ (null) }) {
   const settings = given ?? createSettings({ rules, store, activity, machines: () => [...router.backends.keys()], onRulesChanged: onRulesChanged ?? null, registry: () => adding?.registry ?? null, machineOf: (m) => router.backends.get(m)?.machine ?? null,
     osOf: (m) => { const b = router.backends.get(m); return b ? osOf(b.machine, rules, b.remote) : null; } });
@@ -223,7 +211,8 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   // version: the sidebar's label (it was a fixed 'v3.0.0').
   api.get('/status', (_req, res) => { res.json({ ...router.status(), version: info().version, ...(desktop ? { desktop: desktop() } : {}) }); });
   // The app's tray and badge (src/core/tray.js): the hub's app reads it in-process, a paired device's app asks here.
-  api.get('/tray', need('any'), route(() => trayStatus({ router, signIn, uploads, desktop })));
+  // A device that may not approve uploads has none waiting for it: no badge, no "Approval needed".
+  api.get('/tray', need('any'), route((_req, res) => trayStatus({ router, signIn, uploads, desktop, approves: may(callerOf(res), 'devices.canApprove') })));
   // App updates for paired devices (app/releases.js), when the app runs this gateway.
   if (releases) api.use('/updates', releases.router({ any: need('any'), manage: need('devices.canManageMachines', 'check for app updates') }));
   // npm run update, after packing (APP_UPDATE_WAITS_FOR_PLAYTESTS): POST {by} turns new playtests away while the

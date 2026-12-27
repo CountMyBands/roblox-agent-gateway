@@ -551,7 +551,7 @@ export async function mount(ctx) {
     const cur = S.tab === 'waiting' ? 'waiting' : S.histFilter;
     return h('div', { class: 'up-strip' },
       segmented([
-        { id: 'waiting', label: 'Waiting', count: n, tone: 'warn' }, { id: 'all', label: 'All' }, { id: 'uploaded', label: 'Uploaded' }, { id: 'declined', label: 'Declined' },
+        { id: 'waiting', label: 'Waiting', count: n, tone: S.viewOnly ? undefined : 'warn' }, { id: 'all', label: 'All' }, { id: 'uploaded', label: 'Uploaded' }, { id: 'declined', label: 'Declined' },
       ], cur, (id) => pickTab(/** @type {*} */ (id)), { label: 'Uploads', cls: 'up-filter up-tabs', tabs: true }));
   }
 
