@@ -232,8 +232,9 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   /** The tray's Unpair from hub was clicked once (DEVICES_APP_UNPAIR); the next click unpairs. */
   let unpairArmed = false;
   /** @type {*} */ let updater = null;
-  /** A newer version the hub offers that waits for the person (devices.updates.autoInstall off): the tray offers it. @type {string|null} */
+  /** A newer version the hub offers that is not installed yet (devices.updates.autoInstall is off, or updateWaits): the tray offers it. @type {string|null} */
   let updateReady = null;
+  /** It waits for the playtests here to end (DEVICES_UPDATES_WAIT_FOR_TESTS). */ let updateWaits = false;
   let protocolRefusalCheckAt = 0; // the last DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL check
   /** Refused for its protocol: ask the hub for its version now, not at the next scheduled check. */
   const checkForUpdateNow = () => {
@@ -890,10 +891,14 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
         for (const id of /** @type {const} */ (['devices.updates.autoInstall', 'app.notify.updating'])) if (read[id] !== null) ownSwitches[id] = read[id];
         return ownSwitch('devices.updates.autoInstall', true);
       },
-      // With it off, the tray says an update is ready and installs it when picked.
-      onAvailable: (/** @type {{version: string}} */ { version: next }) => {
-        if (updateReady === next) return;
+      // DEVICES_UPDATES_WAIT_FOR_TESTS: the hub knows what is being tested here.
+      testsEnded: (/** @type {string} */ next) => device.client.testsEnded(next),
+      updateOff: () => device.client.updateOff(),
+      // Ready but not installed yet (the setting is off, or playtests run here): the tray says so and installs it when picked.
+      onAvailable: (/** @type {{version: string, waiting?: boolean}} */ { version: next, waiting = false }) => {
+        if (updateReady === next && updateWaits === waiting) return;
         updateReady = next;
+        updateWaits = waiting;
         buildTrayMenu();
       },
     });
@@ -1457,7 +1462,7 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
         ...permissionsItems,
         { label: 'Reload', click: () => { if (mainWindow && !mainWindow.isDestroyed()) showPage(mainWindow, freshUrl()); } },
         updateReady
-          ? { label: `Install Update ${updateReady} (restarts the app)`, click: () => { timers.setTimeout(() => void updater?.check({ install: true }), DEVICES_UPDATES_CHECK_WHEN_HUB_ASKS_MS); } }
+          ? { label: updateWaits ? `Install Update ${updateReady} now (it waits for playtests here)` : `Install Update ${updateReady} (restarts the app)`, click: () => { timers.setTimeout(() => void updater?.check({ install: true }), DEVICES_UPDATES_CHECK_WHEN_HUB_ASKS_MS); } }
           : { label: `Check for Updates (this is ${version})`, click: () => { timers.setTimeout(() => void updater?.check(), DEVICES_UPDATES_CHECK_WHEN_HUB_ASKS_MS); } },
         { type: 'separator' },
         // Leaving the hub (DEVICES_APP_UNPAIR): two clicks, never a message box (APP_ERRORS_TO_ACTIVITY logs those as errors).

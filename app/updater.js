@@ -11,6 +11,12 @@
 // that folder stay. A version's zip and unpacked copy go once it runs, and any
 // other version's go when the next one installs (ownDownload).
 //
+// The update is downloaded and unpacked at once, and installed when nothing is
+// being tested on this machine: the hub says when (testsEnded: the device
+// link's, src/devices/client.js; DEVICES_UPDATES_WAIT_FOR_TESTS). The person
+// can install it at once from the tray, and a check that finds another version
+// meanwhile replaces the one that waits.
+//
 // The old version is kept until the new one is known to run: a Mac moves its
 // bundle aside (DEVICES_UPDATES_MAC_ROLLBACK), Windows copies the files the
 // update replaces or removes to <data>/updates/previous, one version, until the
@@ -438,9 +444,11 @@ export async function startSwap(run, script, platform = process.platform) {
  *   quit: () => Promise<void>|void,
  *   log?: (line: string) => void,
  *   onUpdate?: (o: {version: string}) => void,
- *   onAvailable?: (o: {version: string}) => void,
+ *   onAvailable?: (o: {version: string, waiting?: boolean}) => void,
  *   onBlocked?: (text: string) => void,
  *   autoInstall?: () => boolean|Promise<boolean>,
+ *   testsEnded?: (version: string) => {waits: boolean, done: Promise<boolean>},
+ *   updateOff?: () => void,
  *   signApp?: {script: string, dir: string}|null,
  *   fetch?: typeof fetch,
  *   execPath?: string, platform?: string, arch?: string, pid?: number,
@@ -448,13 +456,25 @@ export async function startSwap(run, script, platform = process.platform) {
  *   token: the device's own token (from the pairing in the secret store); hubOrigin: the hub address in use;
  *   quit: quits the app cleanly (the swap script waits for it); onUpdate: tells the person why the app vanishes (app.notify.updating);
  *   autoInstall: whether an update installs by itself (devices.updates.autoInstall for this machine), asked at each check;
- *   onAvailable: with it off, a newer version is ready (the tray offers it; check({install: true}) installs it);
+ *   onAvailable: a newer version is ready and does not install yet: autoInstall is off, it failed here before, or (waiting) it
+ *   waits for the playtests here (the tray offers it; check({install: true}) installs it);
+ *   testsEnded: done is true once nothing is being tested here, false when the update is not to be installed any more;
+ *   waits: that may take a while; updateOff: the update no longer waits, so the hub sends test copies here again;
  *   onBlocked: an update that can't install here (cannotReplace) or a swap that failed (failedSwap), for the hub's Activity
  */
-export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, run, quit, log = () => {}, onUpdate = () => {}, onAvailable = () => {}, onBlocked = () => {}, autoInstall = () => true, signApp = null, fetch: doFetch = fetch, execPath = process.execPath, platform = process.platform, arch = process.arch, pid = process.pid }) {
+export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, run, quit, log = () => {}, onUpdate = () => {}, onAvailable = () => {}, onBlocked = () => {}, autoInstall = () => true, testsEnded = () => ({ waits: false, done: Promise.resolve(true) }), updateOff = () => {}, signApp = null, fetch: doFetch = fetch, execPath = process.execPath, platform = process.platform, arch = process.arch, pid = process.pid }) {
   if (DEVICES_UPDATES_SOURCE !== 'hub') throw new Error(`devices update from '${DEVICES_UPDATES_SOURCE}', which this app does not know`);
   const dir = path.join(dataDir, 'updates');
   let busy = false;
+  /** An unpacked update that waits for the playtests here to end, or is being installed. @type {{version: string, install: () => Promise<string|null>, installing: boolean}|null} */
+  let ready = null;
+  /** The update that waits is not installed after all. @param {string} why */
+  function dropReady(why) {
+    if (!ready || ready.installing) return;
+    log(`update ${ready.version} no longer waits: ${why}`);
+    ready = null;
+    updateOff();
+  }
   /** @type {NodeJS.Timeout[]} */
   let timers = [];
   const origin = () => (typeof hubOrigin === 'function' ? hubOrigin() : hubOrigin);
@@ -501,21 +521,27 @@ export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, 
   }
 
   /**
-   * One check; the new version once it is being installed, else null. install: the person picked it (the tray), so it
-   * installs whatever devices.updates.autoInstall says.
+   * One check; the new version once it is being installed (after the wait for the playtests here), else null. install:
+   * the person picked it (the tray), so it installs at once, whatever devices.updates.autoInstall says.
    * @param {{install?: boolean}} [o]
    */
   async function check({ install = false } = {}) {
+    // Unpacked and waiting: the person's pick installs it now, with nothing more to ask the hub for.
+    if (install && ready) return ready.install();
     if (busy || (DEVICES_UPDATES_PACKAGED_ONLY && !isPackaged)) return null;
     const base = origin();
     if (!base) return null;
     busy = true;
+    /** @type {typeof ready} */
+    let next = null;
     try {
       const response = await doFetch(`${base}/api/updates`, { headers: await headers(), signal: AbortSignal.timeout(DEVICES_UPDATES_META_TIMEOUT_MS) });
       if (!response.ok) return null;
       const latest = /** @type {*} */ (await response.json()).latest;
       // UPDATES_DEVICES_MATCH_HUB: whatever the hub offers, when it is not this version (older too: the hub's own version is the one to run).
-      if (!latest || (UPDATES_DEVICES_MATCH_HUB ? latest.version === version : compareVersions(latest.version, version) <= 0)) return null;
+      if (ready?.installing) return null;
+      if (!latest || (UPDATES_DEVICES_MATCH_HUB ? latest.version === version : compareVersions(latest.version, version) <= 0)) { dropReady(`the hub offers ${latest ? `${version}, which this is` : 'none now'}`); return null; }
+      if (ready && ready.version !== latest.version) dropReady(`the hub offers ${latest.version} now`);
       const asset = (latest.assets ?? []).find((/** @type {*} */ entry) => entry.platform === platformKey(platform, arch));
       if (!asset) return null;
       const target = installTarget(execPath, platform);
@@ -537,7 +563,9 @@ export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, 
         onAvailable({ version: latest.version });
         return null;
       }
-      if (!install && !(await autoInstall())) { log(`update ${latest.version} is ready (this is ${version}); it installs when picked in the tray (devices.updates.autoInstall is off)`); onAvailable({ version: latest.version }); return null; }
+      if (!install && !(await autoInstall())) { dropReady('devices.updates.autoInstall is off'); log(`update ${latest.version} is ready (this is ${version}); it installs when picked in the tray (devices.updates.autoInstall is off)`); onAvailable({ version: latest.version }); return null; }
+      // Unpacked already: it still waits.
+      if (ready) return null;
       log(`update ${latest.version} available (this is ${version}); downloading ${asset.name}`);
 
       fs.mkdirSync(dir, { recursive: true });
@@ -562,22 +590,49 @@ export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, 
       const remove = platform === 'win32' ? outdatedFiles(unpacked) : [];
       if (!remove) log(`which files ${version} brought is not known (it was not installed by this updater); any that ${latest.version} no longer has stay in ${target}`);
 
-      const script = path.join(dir, platform === 'darwin' ? 'swap.sh' : 'swap.ps1');
-      // An older version may be one that never says it is ready (UPDATES_DEVICES_MATCH_HUB moves back too), so its start is not judged.
-      const runRecord = DEVICES_UPDATES_ROLLBACK_UNTIL_READY && APP_RUN_RECORD && compareVersions(latest.version, version) > 0 ? path.join(dataDir, APP_RUN_RECORD_FILE) : null;
-      const swap = swapScript({ platform, pid, unpacked, target, exe: execPath, log: logFile, version: latest.version, sign: signApp, previous: path.join(dir, PREVIOUS_FOLDER), runRecord, remove: remove ?? [] });
-      // Windows PowerShell reads a script with no byte order mark in the PC's old code page: a folder name such as "Jörg" would be another one.
-      fs.writeFileSync(script, platform === 'win32' ? `\uFEFF${swap}` : swap, { mode: EXECUTABLE });
-      await startSwap(run, script, platform);
-      log(`installing ${latest.version}: the app restarts by itself`);
-      onUpdate({ version: latest.version });
-      await quit();
-      return latest.version;
+      const entry = { version: String(latest.version), installing: false, install: () => handOver(entry, { unpacked, target, remove: remove ?? [] }) };
+      ready = next = entry;
+      if (install) return await entry.install();
     } catch (e) {
       log(`update check failed: ${/** @type {Error} */ (e).message}`);
       return null;
     } finally {
       busy = false;
+    }
+    // Not busy meanwhile: checks go on, for another version or the person's pick.
+    const tests = testsEnded(next.version);
+    if (tests.waits) {
+      log(`update ${next.version} is ready; it installs when the playtests here end, or when picked in the tray`);
+      onAvailable({ version: next.version, waiting: true });
+    }
+    return (await tests.done) && ready === next ? next.install() : null;
+  }
+
+  /**
+   * Hands an unpacked update to the swap script and quits. Its version, or null when it could not start (or already did).
+   * @param {NonNullable<typeof ready>} update @param {{unpacked: string, target: string, remove: string[]}} o
+   */
+  async function handOver(update, { unpacked, target, remove }) {
+    if (update.installing) return null;
+    update.installing = true;
+    try {
+      const script = path.join(dir, platform === 'darwin' ? 'swap.sh' : 'swap.ps1');
+      // An older version may be one that never says it is ready (UPDATES_DEVICES_MATCH_HUB moves back too), so its start is not judged.
+      const runRecord = DEVICES_UPDATES_ROLLBACK_UNTIL_READY && APP_RUN_RECORD && compareVersions(update.version, version) > 0 ? path.join(dataDir, APP_RUN_RECORD_FILE) : null;
+      const swap = swapScript({ platform, pid, unpacked, target, exe: execPath, log: logFile, version: update.version, sign: signApp, previous: path.join(dir, PREVIOUS_FOLDER), runRecord, remove });
+      // Windows PowerShell reads a script with no byte order mark in the PC's old code page: a folder name such as "Jörg" would be another one.
+      fs.writeFileSync(script, platform === 'win32' ? `\uFEFF${swap}` : swap, { mode: EXECUTABLE });
+      await startSwap(run, script, platform);
+      log(`installing ${update.version}: the app restarts by itself`);
+      onUpdate({ version: update.version });
+      await quit();
+      ready = null;
+      return update.version;
+    } catch (e) {
+      log(`update ${update.version} could not start: ${/** @type {Error} */ (e).message}; the next check tries again`);
+      ready = null;
+      updateOff();
+      return null;
     }
   }
 
@@ -599,7 +654,7 @@ export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, 
       timers.push(setInterval(() => void check(), DEVICES_UPDATES_CHECK_MINUTES * MINUTE));
       for (const t of timers) t.unref?.();
     },
-    stop() { for (const timer of timers) clearTimeout(timer); timers = []; },
+    stop() { for (const timer of timers) clearTimeout(timer); timers = []; dropReady('the app is quitting'); },
   };
 }
 

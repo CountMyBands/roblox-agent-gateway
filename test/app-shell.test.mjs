@@ -791,6 +791,8 @@ test('devices.updates.autoInstall on a device: read from the hub at each check; 
   const menu = () => trays.at(-1).menus.at(-1);
   const item = (label) => menu().find((i) => String(i.label ?? '').startsWith(label));
   assert.ok(item('Check for Updates'), 'nothing ready yet');
+  given.onAvailable({ version: '3.0.8', waiting: true });
+  assert.ok(item('Install Update 3.0.8 now (it waits for playtests here)'));
   given.onAvailable({ version: '3.0.9' });
   assert.ok(item('Install Update 3.0.9'), 'the tray says an update is ready');
   assert.ok(!item('Check for Updates'));

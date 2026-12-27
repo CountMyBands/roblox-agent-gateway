@@ -130,6 +130,9 @@ test('machine levels (Alex 2026-12-07: "many of them overlap"; "for signed out t
   // machines.staleLinkRestart and a sleeping display: the gateway handles them, so grey Fixing itself.
   const updating = D.machineState({ ...base, linkRefresh: { card: 'Restarts after runs', word: 'Studio updated', rest: 'x', since: null, waitingFor: [] } }, { ...c0, studios: 1 });
   assert.deepEqual([updating.level, updating.error, updating.sub, updating.offline], ['fixing', null, 'Restarts after runs', false]);
+  // DEVICES_UPDATES_WAIT_FOR_TESTS: its app updates by itself, so the same grey.
+  const waits = D.machineState({ ...base, appUpdate: { card: 'Updates after playtests', version: '3.2.0', since: null, waitingFor: ['agent one in w:a'] } }, c0);
+  assert.deepEqual([waits.level, waits.error, waits.sub, waits.problems.map((p) => [p.key, p.button])], ['fixing', null, 'Updates after playtests', [['appUpdate', null]]]);
   const asleep = D.machineState({ ...base, displayAsleep: { card: 'Display asleep', word: 'Display asleep', rest: 'Test copies go to other machines until it wakes.', since: null } }, c0);
   assert.deepEqual([asleep.level, asleep.problems.length, asleep.sub], ['fine', 0, ''], 'a sleeping display is never shown (Alex 2026-12-07: "remove the display sleep warning")');
   assert.equal(levelOf({ ...base, state: 'connecting' }), 'fixing', 'a first connect fixes itself');
@@ -1165,7 +1168,7 @@ test('each problem has its own icon (Alex 2026-12-07: "the error icons on everyt
   const U = await import('../dashboard/ui.js');
   // Same problem, different words: Studio MCP off (machine alert or health), a dropped sync (needed or retrying), and the
   // grey "the gateway is on it" spinner share; everything else is unique.
-  const shared = new Set(['studioMcpOff', 'syncRetrying', 'copyNotAnswering', 'connecting', 'linkRefresh', 'restarting']);
+  const shared = new Set(['studioMcpOff', 'syncRetrying', 'copyNotAnswering', 'connecting', 'linkRefresh', 'appUpdate', 'restarting']);
   const icons = Object.entries(U.PROBLEMS).filter(([k]) => !shared.has(k)).map(([, p]) => p.icon);
   assert.equal(new Set(icons).size, icons.length, `one icon per problem: ${icons.join(', ')}`);
   assert.ok(!icons.includes('warn'), 'no generic warning sign');

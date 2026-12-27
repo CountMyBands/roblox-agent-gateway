@@ -23,7 +23,7 @@ import { heldRows, playSessionsOf } from './testCopy.js';
 import { statusOf as rojoStatusOf } from '../features/rojo/manager.js';
 import { placeFromListedName, stripPlaceIdSuffix } from '../features/studios/identity.js';
 import { TOOLS_LEGACY_HIDDEN, TOOLS_MACHINE_ARGUMENT, TOOLS_PLAIN_NAMES, TOOLS_SHADOWED, GATEWAY_READ_ONLY_TOOLS } from '../constants/tools.js';
-import { DEVICES_UPDATES_CHECK_MINUTES, DEVICES_OWN_MACHINE_SETTINGS, DEVICES_OTHER_MACHINE_SETTINGS, DEVICES_PERMISSIONS, DEVICES_PERMISSIONS_FROM_HUB, DEVICES_UNPAIR_RESETS_PERMISSIONS } from '../constants/devices.js';
+import { DEVICES_UPDATES_CHECK_MINUTES, DEVICES_UPDATES_WAIT_CARD, DEVICES_OWN_MACHINE_SETTINGS, DEVICES_OTHER_MACHINE_SETTINGS, DEVICES_PERMISSIONS, DEVICES_PERMISSIONS_FROM_HUB, DEVICES_UNPAIR_RESETS_PERMISSIONS } from '../constants/devices.js';
 import { MACHINES_ID_TAKEN_TEXT } from '../constants/machines.js';
 import { idFromName } from '../machines/machineId.js';
 import { fill } from './text.js';
@@ -504,6 +504,9 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
         // machines.staleLinkRestart: its Studio updated under its link, which restarts by itself when its runs end
         // (a grey note: {card, word, rest, since, waitingFor}), or null.
         linkRefresh: b.state === 'connected' ? features.staleLinks?.noteOf?.(b.id) ?? null : null,
+        // DEVICES_UPDATES_WAIT_FOR_TESTS: its app has an update ready and installs it when its playtests end (a grey
+        // note: {card, version, since, waitingFor}), or null.
+        appUpdate: desc?.update ? { card: DEVICES_UPDATES_WAIT_CARD, ...desc.update } : null,
         // Its worst problem and the fix (features/deviceHealth): {reason, text, fix, since, also}, or null.
         health: health?.machineOf(b.id) ?? null,
         // Everything Devices shows for it, worst first (features/deviceHealth: health, alerts and sign-in in one list).

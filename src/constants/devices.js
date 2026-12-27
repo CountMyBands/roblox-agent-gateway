@@ -611,8 +611,8 @@ export const DEVICES_APP_LACKS_METHOD_TEXT = "device '{machine}' runs app {versi
 export const DEVICES_NO_APP_CONNECTED_TEXT = "'{machine}' has no Roblox Agent Gateway app connected (list_devices says why).";
 
 /**
- * list_devices: one short `note` on a machine whose Studio link is not up. {studio} is its Studio link ('connecting',
- * 'down', 'off'). No note while it is up, or on the hub.
+ * list_devices: one short `note` on a machine whose Studio link is not up ({studio} is its Studio link: 'connecting',
+ * 'down', 'off'), or whose app waits to update (DEVICES_UPDATES_WAIT_FOR_TESTS). No note otherwise, or on the hub.
  *
  * Why: list_devices once said a machine was "not_installed" while gateway_status listed it connected. Each machine
  * carries `studio` (its Studio link, what agents use) beside `state` (its app's link), the top-level `connected`
@@ -622,6 +622,7 @@ export const DEVICES_NO_APP_CONNECTED_TEXT = "'{machine}' has no Roblox Agent Ga
  */
 export const DEVICES_LIST_STATE_NOTES = Object.freeze({
   studioDown: "Its Studio link is {studio}: agents can't use its Studios until it is back (gateway_status says why).",
+  updateWaiting: 'Its app updates to {version} when the playtests there end; new test copies go to other machines until then.',
 });
 
 /**
@@ -904,6 +905,36 @@ export const DEVICES_UPDATES_PROTOCOL_REFUSAL_CHECK_GAP_MS = 120_000;
  * Applies to: Devices, Updates
  */
 export const DEVICES_UPDATES_CHECK_ON_RECONNECT = true;
+
+/**
+ * A device downloads and unpacks an update at once, and installs it when nothing is being tested on it. The hub says
+ * when: it knows the playtest turns held there, the run_playtest copies, the copies being made and Studios opening, and
+ * the calls running in a test copy. Until then new test copies and run_playtest shares go to other machines. There is
+ * no time limit, and the person at the device can install at once from the tray.
+ *
+ * An open test copy nobody plays or calls does not count: its Studio is not the app's and stays open through the
+ * update, and the gateway keeps it (TEST_COPIES_KEEP_RUNNING_UNLISTED). A device installs without waiting when the hub
+ * can't answer: it refuses the app, no route to it answers, or it is too old to know this.
+ *
+ * Why: a device restarted as soon as an update was ready, and cut whatever was being tested there.
+ * v2: none
+ * Applies to: Updates, open_test_copy, run_playtest, wait_for_playtest, list_devices, Devices
+ * Agents are told: DEVICES_UPDATES_WAIT_FOR_TESTS_TEXT.
+ */
+export const DEVICES_UPDATES_WAIT_FOR_TESTS = true;
+
+/**
+ * What DEVICES_UPDATES_WAIT_FOR_TESTS tells agents; {placeholders} are filled in at runtime.
+ */
+export const DEVICES_UPDATES_WAIT_FOR_TESTS_TEXT = "'{machine}' is about to update its app to {version}: it installs when the playtests there end, and test copies go to other machines until it is back";
+
+/**
+ * Devices' grey line on a machine whose app waits to update (DEVICES_UPDATES_WAIT_FOR_TESTS). Nothing for the user to do.
+ *
+ * Why: the user wants grey when nothing needs them, and short captions.
+ * Applies to: Devices (machine card and panel)
+ */
+export const DEVICES_UPDATES_WAIT_CARD = 'Updates after playtests';
 
 /**
  * First update check after start (ms).

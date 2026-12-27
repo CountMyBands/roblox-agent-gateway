@@ -601,6 +601,78 @@ test('updater: with devices.updates.autoInstall off a newer version is only anno
   assert.deepEqual(ready, [version]);
 });
 
+test('updater: an unpacked update waits for the playtests here, not busy meanwhile: another version replaces it, the switch turned off drops it, the tray installs it at once', async () => {
+  const dataDir = temp();
+  const updates = path.join(dataDir, 'updates');
+  let offered = /** @type {string|null} */ ('3.2.0');
+  let auto = true;
+  let fails = false;
+  let quit = 0;
+  let off = 0;
+  const asked = /** @type {{version: string, end: (go: boolean) => void}[]} */ ([]);
+  const ready = [];
+  const updater = createUpdater({
+    isPackaged: true, version: '3.1.0', hubOrigin: 'http://hub.test', token: () => 't', dataDir, quit: () => { quit++; }, autoInstall: () => auto,
+    onAvailable: (o) => ready.push(o),
+    testsEnded: (version) => { asked.at(-1)?.end(false); return { waits: true, done: new Promise((resolve) => asked.push({ version, end: resolve })) }; },
+    updateOff: () => { off++; asked.at(-1)?.end(false); },
+    platform: 'win32', arch: 'x64', execPath: path.join(temp(), 'app.exe'),
+    fetch: async (url) => (url.endsWith('/api/updates')
+      ? { ok: true, json: async () => ({ latest: offered && { version: offered, assets: [{ platform: 'win32-x64', name: `RAG-${offered}-win32-x64.zip`, sha256: sha('x') }] } }) }
+      : { ok: true, status: 200, body: new Response('x').body }),
+    run: async (command, args) => {
+      if (command === 'tar') lay(args[args.indexOf('-C') + 1], { 'app.exe': '' });
+      return fails && command === 'powershell.exe' ? { code: 1, stdout: '', stderr: 'no' } : { code: 0, stdout: '', stderr: '' };
+    },
+  });
+  const waiting = async (/** @type {number} */ n) => { while (asked.length < n) await new Promise((resolve) => setImmediate(resolve)); };
+
+  const first = updater.check();
+  await waiting(1);
+  assert.deepEqual(ready, [{ version: '3.2.0', waiting: true }], 'the tray offers it');
+  assert.ok(fs.existsSync(path.join(updates, 'staging-3.2.0', 'app.exe')), 'unpacked at once');
+  assert.equal(await updater.check(), null, 'the same version still waits');
+  assert.deepEqual([quit, asked.length, off], [0, 1, 0]);
+
+  offered = '3.2.1';
+  const second = updater.check();
+  assert.equal(await first, null, 'another version takes its place');
+  await waiting(2);
+  assert.deepEqual(fs.readdirSync(updates).sort(), ['RAG-3.2.1-win32-x64.zip', 'staging-3.2.1']);
+  auto = false;
+  assert.equal(await updater.check(), null);
+  assert.equal(await second, null, 'switched off: it no longer waits');
+  assert.equal(off, 2);
+
+  auto = true;
+  const third = updater.check();
+  await waiting(3);
+  fails = true;
+  asked[2].end(true);
+  assert.equal(await third, null);
+  assert.deepEqual([quit, off], [0, 3], 'the swap did not start: this machine takes test copies again');
+  fails = false;
+
+  const fourth = updater.check();
+  await waiting(4);
+  asked[3].end(true);
+  assert.equal(await fourth, '3.2.1', 'the playtests ended');
+  assert.equal(quit, 1);
+
+  const fifth = updater.check();
+  await waiting(5);
+  assert.equal(await updater.check({ install: true }), '3.2.1', "the tray's pick waits for nothing");
+  asked[4].end(true);
+  assert.equal(await fifth, null, 'and it is installed once');
+  assert.deepEqual([quit, off], [2, 3]);
+
+  const last = updater.check();
+  await waiting(6);
+  updater.stop();
+  assert.equal(await last, null, 'an app that quits for another reason installs nothing');
+  assert.equal(quit, 2);
+});
+
 test('updater: an app macOS runs from a read-only copy (App Translocation) is never swapped; the hub is told once (GUALA 2026-12-12)', async () => {
   // GUALA ran the app where its zip was unzipped: each start the update quit the app, the swap failed and the old app
   // opened again, so its link dropped every 61 s.

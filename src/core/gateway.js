@@ -194,6 +194,10 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   // Publishing on the tailnet changes this PC's Tailscale settings, so a dev
   // run beside a live gateway never does (deps.devices.skipTailnet).
   const tailscaleRun = deps.devices?.run ?? deps.run ?? null;
+  /** What is being tested on a machine, and a look at the runs in line: filled in below, once the features exist. @type {((machine: string) => string[])|null} */
+  let testsOnRef = null;
+  /** @type {(() => void)|null} */
+  let machinesChangedRef = null;
   const devices = createDeviceLink({
     machines: () => routerRef?.backends ?? new Map(), activity, rules,
     authorize: async (req) => (authRef ? authRef.callerOf(req) : null),
@@ -229,6 +233,9 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     ...(deps.devices?.lanAt ? { lanAt: deps.devices.lanAt } : {}),
     // The routes each machine has reached the hub on, kept across restarts (Devices' route line).
     routesWorkedFile: path.join(dataDir, DATA_DEVICE_ROUTES_FILE),
+    // A device's update waits for these, and the runs in line look at the machines again when one starts or stops waiting.
+    testsOn: (machine) => testsOnRef?.(machine) ?? [],
+    updateChanged: () => machinesChangedRef?.(),
   });
 
   const pattern = new RegExp(MACHINES_NAME_PATTERN);
@@ -610,20 +617,37 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     },
   });
 
+  /** run_playtest's copies on a machine and Studios opening there, each in a few words. @param {string} machine */
+  const runsOn = (machine) => {
+    const runs = scripted.summary().machines.find((x) => x.machine === machine)?.running ?? 0;
+    const opening = (L.launcher.summary?.().active ?? []).filter((l) => String(l.key ?? '').startsWith(`${machine}|`)).length;
+    return [...(runs ? [`run_playtest copies: ${runs}`] : []), ...(opening ? [`Studios opening: ${opening}`] : [])];
+  };
+  /** The playtest queues on a machine: [target_studio_id, its holder and who waits]. @param {string} machine */
+  const queuesOn = (machine) => Object.entries(playtests.playtests.summary() ?? {}).filter(([fullId]) => fullId.startsWith(`${machine}:`));
+  // DEVICES_UPDATES_WAIT_FOR_TESTS: only what always ends (a turn, a run, a launch and a call each have their own end).
+  // An open copy nobody plays or calls is left out: its Studio stays open through its machine's update.
+  testsOnRef = (machine) => {
+    const held = queuesOn(machine).filter(([, q]) => q?.holder);
+    const turns = new Set(held.map(([fullId]) => fullId));
+    const calls = testCopies.copies.list().filter((c) => c.machine === machine && c.target && !turns.has(c.target) && S.inUse(c.target));
+    const making = testCopies.copies.beingMade().filter((c) => c.machine === machine).length;
+    return [
+      ...held.map(([fullId, q]) => `${q.holder.label ?? 'a playtest'} in ${fullId}`), ...calls.map((c) => `a call in ${c.target}`),
+      ...(making ? [`test copies being made: ${making}`] : []), ...runsOn(machine),
+    ];
+  };
+  machinesChangedRef = () => scripted.machinesChanged();
+
   // machines.staleLinkRestart: a machine whose Studio updated under its link ("Client proxy is out of date") takes no
   // new test copies, and its link restarts by itself once no copy is in Play, no run_playtest copy and no Studio opening there.
   const staleLinks = new StaleLinks({
     backends: router.backends, activity, ...(deps.now ? { now: deps.now } : {}),
     enabled: (machine) => rules.get('machines.staleLinkRestart', { machine }) !== false,
-    busy: (machine) => {
-      const on = `${machine}:`;
-      const plays = Object.entries(playtests.playtests.summary() ?? {})
-        .filter(([fullId, q]) => fullId.startsWith(on) && (q?.holder || q?.waiting?.length))
-        .map(([fullId, q]) => `${q?.holder?.label ?? 'a playtest waiting'} in ${fullId}`);
-      const runs = scripted.summary().machines.find((x) => x.machine === machine)?.running ?? 0;
-      const opening = (L.launcher.summary?.().active ?? []).filter((l) => String(l.key ?? '').startsWith(`${machine}|`)).length;
-      return [...plays, ...(runs ? [`run_playtest copies: ${runs}`] : []), ...(opening ? [`Studios opening: ${opening}`] : [])];
-    },
+    busy: (machine) => [
+      ...queuesOn(machine).filter(([, q]) => q?.holder || q?.waiting?.length).map(([fullId, q]) => `${q?.holder?.label ?? 'a playtest waiting'} in ${fullId}`),
+      ...runsOn(machine),
+    ],
     changed: () => scripted.machinesChanged(),
   });
 
@@ -649,6 +673,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       linkStale: (machine) => staleLinks.isStale(machine),
       // DEVICES_UNANSWERED_SKIPS_PLAYTESTS: its app let a request time out and has not answered one since.
       hostUnanswered: (machine) => devices.unanswered(machine),
+      // DEVICES_UPDATES_WAIT_FOR_TESTS: its app has an update ready and restarts when its playtests end.
+      hostUpdating: (machine) => devices.updateOf(machine),
     },
   });
 

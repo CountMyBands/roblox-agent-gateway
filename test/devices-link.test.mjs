@@ -230,6 +230,8 @@ test('pair, connect, list its Studios, forward a call, use its place host, lose 
     assert.equal(d.client.state.origin, net1.base, 'the hub that refused it, which it still asks for its update');
     assert.equal(d.client.hubOrigin(), null, 'no route while the link is down');
     assert.equal(d.client.state.reason, DEVICES_LINK_NEEDS_TOKEN_TEXT);
+    const update = d.client.testsEnded('3.2.0');
+    assert.deepEqual([update.waits, await update.done], [false, true], 'an app the hub refuses waits for nothing');
     const old = raw(gw.devices.url, kept.token);
     await old.closed;
     assert.equal(old.out.status, 401);
@@ -244,6 +246,79 @@ test('pair, connect, list its Studios, forward a call, use its place host, lose 
   } finally {
     await d.client.stop();
     await net1.close();
+    await gw.close();
+  }
+});
+
+test('DEVICES_UPDATES_WAIT_FOR_TESTS: a machine whose app has an update ready takes no new copies, is told to install when its playtests end, and never waits for a hub that is gone', async () => {
+  const { gw, api } = await hub();
+  const net1 = await proxy(gw.devices.listening.port);
+  const d = device();
+  // What the features say runs there, as the hub's own pieces answer it.
+  /** @type {Record<string, *>} */ let queues = {};
+  gw.features.playtests.playtests.summary = () => queues;
+  const copies = gw.features.testCopies.copies;
+  /** @type {*[]} */ let making = [];
+  copies.beingMade = () => making;
+  const at = new Date().toISOString();
+  const copy = { machine: 'macbook', kind: 'test', openedAt: at, lastUsedAt: at };
+  copies.list = () => [{ ...copy, target: 'macbook:harbor', file: 'a.rbxl', state: 'open' }];
+  const turn = { 'macbook:harbor': { holder: { label: 'agent one', since: at }, waiting: [] } };
+  const row = async () => (await api('GET', '/devices-map')).body.machines.find((/** @type {*} */ m) => m.id === 'macbook');
+  const listed = async () => (await api('GET', '/devices')).body.devices.find((/** @type {*} */ m) => m.name === 'macbook');
+  const pick = () => gw.router.pickPlaytestMachines({ asked: 'macbook' });
+  const why = () => pick().skipped.map((s) => s.reason).join();
+  /** The hub looks again with each message from the app; its heartbeats bring one. */
+  const settled = async (/** @type {Promise<boolean>} */ done) => { let out; void done.then((v) => { out = v; }); await waitFor(() => out !== undefined, 10000, 'the update to be answered'); return out; };
+  try {
+    await d.client.pair({ hubUrl: net1.base, code: CODE });
+    d.client.start();
+    await waitFor(() => gw.backends.get('macbook')?.state === 'connected', 15000, 'the paired machine to come up');
+    assert.equal((await api('POST', '/settings', { rule: 'machines.mode', scope: 'machine', target: 'macbook', value: 'both' })).status, 200);
+    assert.deepEqual(pick().candidates, ['macbook']);
+
+    // A playtest there: it waits, and says so everywhere.
+    queues = turn;
+    const first = d.client.testsEnded('3.2.0');
+    assert.equal(first.waits, true);
+    await waitFor(() => gw.devices.updateOf('macbook')?.version === '3.2.0', 5000, 'the hub to hear of it');
+    assert.deepEqual(gw.devices.updateOf('macbook')?.waitingFor, ['agent one in macbook:harbor']);
+    assert.match(why(), /'macbook' is about to update its app to 3\.2\.0/);
+    assert.equal(pick().passing, true);
+    const { since: _since, ...note } = (await row()).appUpdate;
+    assert.deepEqual(note, { card: 'Updates after playtests', version: '3.2.0', waitingFor: ['agent one in macbook:harbor'] });
+    assert.equal((await listed()).note, 'Its app updates to 3.2.0 when the playtests there end; new test copies go to other machines until then.');
+    const holds = () => decisions(gw, 'devices.DEVICES_UPDATES_WAIT_FOR_TESTS').filter((e) => e.action === 'hold').length;
+    assert.equal(holds(), 1);
+
+    // The link drops and comes back (the hub's session is a new one): asked again, still waiting.
+    d.client.reconnect();
+    await waitFor(() => holds() === 2, 10000, 'the app to ask again');
+    assert.equal(gw.devices.updateOf('macbook')?.version, '3.2.0');
+    await waitFor(() => gw.backends.get('macbook')?.state === 'connected', 15000, 'its Studio link to come back');
+
+    // The turn ends while a copy is being made there, then nothing is left but an open copy nobody uses.
+    making = [{ ...copy, target: '', file: '', state: 'starting' }];
+    queues = {};
+    await waitFor(() => gw.devices.updateOf('macbook')?.waitingFor.join() === 'test copies being made: 1', 10000, 'the copy being made to be waited for');
+    making = [];
+    assert.equal(await settled(first.done), true);
+    assert.match(why(), /about to update/, 'nothing new goes there while it restarts');
+    // It could not install: it takes copies again.
+    d.client.updateOff();
+    await waitFor(() => gw.devices.updateOf('macbook') === null, 5000, 'the hub to hear it');
+    await waitFor(() => pick().candidates.length === 1, 10000, 'the machine to be picked again');
+    assert.equal((await row()).appUpdate, null);
+
+    // The hub goes away for good: nobody can say when, so it does not wait.
+    queues = turn;
+    const second = d.client.testsEnded('3.2.0');
+    await waitFor(() => gw.devices.updateOf('macbook'), 5000, 'the hub to hear of it again');
+    await net1.close();
+    assert.equal(await settled(second.done), true);
+  } finally {
+    await d.client.stop();
+    await net1.close().catch(() => {});
     await gw.close();
   }
 });

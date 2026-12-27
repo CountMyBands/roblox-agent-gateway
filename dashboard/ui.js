@@ -172,6 +172,7 @@ export const PROBLEMS = {
   resumesAfterPlay: { level: 'fixing', icon: 'pause', label: 'Resumes after Play' },
   connecting: { level: 'fixing', icon: 'refresh', label: 'Connecting' },
   linkRefresh: { level: 'fixing', icon: 'refresh', label: 'Restarts after runs' },
+  appUpdate: { level: 'fixing', icon: 'refresh', label: 'Updates after playtests' },
   offline: { level: 'offline', icon: 'offline', label: 'Offline' },
   // Keys, Uploads and Settings.
   keyHeld: { level: 'critical', icon: 'ban', label: 'Account moderated' },

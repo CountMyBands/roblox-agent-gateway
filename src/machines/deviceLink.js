@@ -64,6 +64,9 @@
 //              stream: the app takes an SSE answer in parts while the call runs, {type:'agent-part', id, data} (the
 //              first with status and headers); the reply then says streamed and its body is what is left. An older app
 //              never asks and an older hub never does it: the reply is the whole answer.
+//   app → hub  {type:'update-ready', version}  an update is unpacked there and waits for the playtests on that machine to
+//              end (DEVICES_UPDATES_WAIT_FOR_TESTS); version null: it no longer waits. Sent only when the welcome said
+//              updateWait: true, and again on each new link. hub → app {type:'update-go', version} nothing is tested there now
 //   hub → app  {type:'request', id, method, params}     app → hub {type:'response', id, result} | {type:'response', id, error:{message}}
 //   both       {type:'ping', t} | {type:'pong', t}
 //   both       {type:'mcp', channel, message}           app → hub {type:'mcp-closed', channel, reason}
@@ -120,7 +123,7 @@ import {
   DEVICES_LAN_PRIVATE_RANGES, DEVICES_LAN_SKIP_ADAPTERS, DEVICES_LINK_APP_MACHINES_ONLY_TEXT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_NEEDS_TOKEN_TEXT,
   DEVICES_LINK_PATH, DEVICES_LINK_TLS, DEVICES_LISTEN_RETRY_MS, DEVICES_MAX_MESSAGE_MB, DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS,
   DEVICES_PROTOCOL_VERSION, DEVICES_PROTOCOL_VERSION_TEXT, DEVICES_REQUEST_TIMEOUT_MS, DEVICES_SHARE_SYSTEM_INFO,
-  DEVICES_APP_LACKS_METHOD_TEXT, DEVICES_UNANSWERED_RECHECK_METHOD, DEVICES_UNANSWERED_SKIPS_PLAYTESTS,
+  DEVICES_APP_LACKS_METHOD_TEXT, DEVICES_UNANSWERED_RECHECK_METHOD, DEVICES_UNANSWERED_SKIPS_PLAYTESTS, DEVICES_UPDATES_WAIT_FOR_TESTS,
 } from '../constants/devices.js';
 import { MACHINES_DEVICE_LINK_WAITING_MESSAGE } from '../constants/machines.js';
 import { APP_ERROR_ACTIVITY_CHARS, APP_ERRORS_TO_ACTIVITY, APP_ERRORS_TO_ACTIVITY_PER_MINUTE } from '../constants/app.js';
@@ -163,6 +166,7 @@ import {
  * @property {import('../devices/tunnelPipes.js').Pipes} pipes  the TCP connections its tunnels carry (linkTunnel.js)
  * @property {boolean} closed
  * @property {boolean} toldHubDriven         a refused request is recorded once per connection
+ * @property {{version: string, since: number, waitingFor: string[], go: boolean}|null} [update]  the update its app waits to install (DEVICES_UPDATES_WAIT_FOR_TESTS); go: told that it may
  * @property {string|null} [bye]             why its app said it is closing the link (a bye message), for the disconnect line
  *
  * @typedef {{heartbeatMs?: number, missedHeartbeats?: number, helloTimeoutMs?: number, requestTimeoutMs?: number, infoTimeoutMs?: number}} Timing
@@ -305,7 +309,11 @@ export function lanAddress(interfaces = os.networkInterfaces()) {
  *   hubTls?: () => Promise<import('../tls/hubCert.js').HubCert|null>,
  *   nextPort?: () => number|null,
  *   agentPort?: () => number|null,
+ *   testsOn?: (machine: string) => string[],
+ *   updateChanged?: () => void,
  * }} o
+ *   testsOn: what is being tested on a machine now, each in a few words: its app's update waits until it is empty
+ *     (DEVICES_UPDATES_WAIT_FOR_TESTS); updateChanged: an app started or stopped waiting to update
  *   nextPort: the device port the hub takes at its next start (the devices.port rule) when it listens on the rule's
  *     port now; null otherwise (a dev or test port). When it differs from the port open now, each welcome and routes
  *     message names it (nextPort) with routes on it too, so connected apps move there when the hub restarts.
@@ -322,7 +330,7 @@ export function lanAddress(interfaces = os.networkInterfaces()) {
  *   tailscale: run: the process runner for the Tailscale CLI (only real entry points pass one; tests a fake);
  *   skip: why not to publish this run (a dev run beside v2), named in a Decision
  */
-export function createDeviceLink({ machines, activity, rules, authorize, pairing = () => null, agents = null, dashboard = () => null, tailscale = {}, tailnetHost = null, hub = { name: 'agent-gateway', version: '' }, timing = {}, now = Date.now, lanAt = () => lanAddress(), hubPin = () => null, hubTls = async () => null, nextPort = () => null, agentPort = () => null, routesWorkedFile = null }) {
+export function createDeviceLink({ machines, activity, rules, authorize, pairing = () => null, agents = null, dashboard = () => null, tailscale = {}, tailnetHost = null, hub = { name: 'agent-gateway', version: '' }, timing = {}, now = Date.now, lanAt = () => lanAddress(), hubPin = () => null, hubTls = async () => null, nextPort = () => null, agentPort = () => null, routesWorkedFile = null, testsOn = () => [], updateChanged = () => {} }) {
   const heartbeatMs = timing.heartbeatMs ?? DEVICES_HEARTBEAT_MS;
   const missed = timing.missedHeartbeats ?? DEVICES_MISSED_HEARTBEATS;
   const helloTimeoutMs = timing.helloTimeoutMs ?? DEVICES_HELLO_TIMEOUT_MS;
@@ -652,7 +660,20 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     session.lastHeard = now();
     const m = parse(data);
     if (!m || typeof m !== 'object') return;
+    // Its answers and heartbeats go on all the while, so the end of the last playtest there is seen as it comes.
+    updateGo(session);
     switch (m.type) {
+      case 'update-ready': {
+        const version = typeof m.version === 'string' && m.version ? m.version.slice(0, SHOWN_CHARS) : null;
+        if (!DEVICES_UPDATES_WAIT_FOR_TESTS || (!version && !session.update)) return;
+        session.update = version ? { version, since: now(), waitingFor: [], go: false } : null;
+        if (version) updateGo(session);
+        if (session.update && !session.update.go) {
+          activity.decide({ constant: 'devices.DEVICES_UPDATES_WAIT_FOR_TESTS', action: 'hold', machine: session.machine, summary: `'${session.machine}' has update ${version} ready and installs it when its playtests end (${session.update.waitingFor.join(', ')}); new test copies go to other machines until then`, detail: { version, waitingFor: session.update.waitingFor } });
+        }
+        updateChanged();
+        return;
+      }
       case 'bye':
         // The app is closing the link and says why (quitting, an update): the disconnect line says it.
         if (typeof m.reason === 'string' && m.reason.trim()) session.bye = m.reason.trim().slice(0, SHOWN_CHARS);
@@ -740,6 +761,23 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       }
       default:
     }
+  }
+
+  /**
+   * DEVICES_UPDATES_WAIT_FOR_TESTS: tells an app that waits to update that nothing is being tested on its machine now.
+   * It is passed over for new copies until its link ends with the restart, or it says it no longer updates.
+   * @param {Session} session
+   */
+  function updateGo(session) {
+    const u = session.update;
+    if (!u || u.go || session.closed) return;
+    let why = 'nothing is being tested there';
+    // What runs there can't be read: never a wait that nothing ends.
+    try { u.waitingFor = [...testsOn(session.machine)]; } catch (e) { u.waitingFor = []; why = `what is being tested there could not be read (${errorText(e)})`; }
+    if (u.waitingFor.length) return;
+    u.go = true;
+    activity.event({ type: 'device', machine: session.machine, message: `${why}, so its app installs update ${u.version} now` });
+    trySend(session, { type: 'update-go', version: u.version });
   }
 
   /** @type {Map<string, string>} machine + route URL → the failure last written to Activity for it (cleared when it answers) */
@@ -925,7 +963,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     const pin = hubPin();
     const fields = routeFields(session.machine);
     session.routesSent = JSON.stringify(fields.routes);
-    return { type: 'welcome', protocol: DEVICES_PROTOCOL_VERSION, hub, machine: session.machine, heartbeatMs, ...fields, ...ports(), agents: Boolean(agents), ...(pin ? { hubCert: { sha256: pin, ...(tlsServed ? { tls: true } : {}) } } : {}) };
+    return { type: 'welcome', protocol: DEVICES_PROTOCOL_VERSION, hub, machine: session.machine, heartbeatMs, ...fields, ...ports(), agents: Boolean(agents), updateWait: DEVICES_UPDATES_WAIT_FOR_TESTS, ...(pin ? { hubCert: { sha256: pin, ...(tlsServed ? { tls: true } : {}) } } : {}) };
   };
 
   /**
@@ -1552,6 +1590,15 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   }
 
   /**
+   * The update a connected machine's app waits to install until its playtests end (DEVICES_UPDATES_WAIT_FOR_TESTS), or null.
+   * @param {string} machine @returns {{version: string, since: string, waitingFor: string[]}|null}
+   */
+  function updateOf(machine) {
+    const u = sessions.get(machine)?.update ?? null;
+    return u ? { version: u.version, since: new Date(u.since).toISOString(), waitingFor: [...u.waitingFor] } : null;
+  }
+
+  /**
    * One machine's app as list_devices shows it; never a token.
    * @param {string} machine
    */
@@ -1560,7 +1607,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     if (!s) return { connected: false, lastGone: lastGone.get(machine) ?? null };
     return {
       connected: true, route: s.route, routeUrl: s.routeUrl, tls: s.tls, connectedAt: new Date(s.connectedAt).toISOString(), lastHeardAt: new Date(s.lastHeard).toISOString(),
-      client: { ...s.client }, app: s.app.version, hostname: s.app.hostname, os: s.app.os, capabilities: [...s.app.capabilities], info: s.info, pinned: s.app.pinned,
+      client: { ...s.client }, app: s.app.version, hostname: s.app.hostname, os: s.app.os, capabilities: [...s.app.capabilities], info: s.info, pinned: s.app.pinned, update: updateOf(machine),
     };
   }
 
@@ -1589,7 +1636,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   }
 
   return {
-    listen, setLan, portChanged, routesChanged, routeList, close, transport, placeHost, call, drop, status, routes, hubUrl, hubUrls, describe, offers, canTunnel, tunnel,
+    listen, setLan, portChanged, routesChanged, routeList, close, transport, placeHost, call, drop, status, routes, hubUrl, hubUrls, describe, updateOf, offers, canTunnel, tunnel,
     /**
      * The request a connected machine's app last let time out, until it answers one again (DEVICES_UNANSWERED_SKIPS_PLAYTESTS), else null.
      * @param {string} machine @returns {{method: string, at: string}|null}

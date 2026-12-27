@@ -234,6 +234,8 @@ export function machineProblems(m, now = Date.now()) {
   }
   // machines.staleLinkRestart: Studio updated under its link, which restarts by itself once its runs end.
   if (m.linkRefresh) out.push({ key: 'linkRefresh', level: problemOf('linkRefresh').level, line: m.linkRefresh.card || 'Restarts after runs', button: null, since: m.linkRefresh.since ?? null });
+  // DEVICES_UPDATES_WAIT_FOR_TESTS: its app updates by itself once nothing is tested there.
+  if (m.appUpdate) out.push({ key: 'appUpdate', level: problemOf('appUpdate').level, line: m.appUpdate.card || 'Updates after playtests', button: null, since: m.appUpdate.since ?? null });
   // A sleeping display is never shown (the user 2026-12-07: "remove the display sleep warning"): test copies quietly go
   // to other machines meanwhile (MACHINES_DISPLAY_ASLEEP_SKIPS), and the machine looks normal.
   // Worst first (red, then amber, then grey), so the first one sets the card's level and icon.
@@ -279,6 +281,8 @@ function machineStateWords(m, { studios, copies, rojo, hub, now }) {
   void studios; void copies;
   // machines.staleLinkRestart: Studio updated under the link, which restarts by itself; nothing is waiting on the user.
   if (m.linkRefresh) return { error: null, sub: m.linkRefresh.card || 'Restarts after runs', offline: false };
+  // DEVICES_UPDATES_WAIT_FOR_TESTS: the same, for its app's update.
+  if (m.appUpdate) return { error: null, sub: m.appUpdate.card || 'Updates after playtests', offline: false };
   // PLAYTESTS_SCRIPTED_ASSET_WARNING_TEXT: a grey line only; the machine still takes copies (the user 2026-12-12).
   if (m.assetWarning) return { error: null, sub: 'Assets aren’t loading', offline: false };
   // One route of its list failing while another carries the link: a grey line only (the user 2026-12-12 "1. A").
