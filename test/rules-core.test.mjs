@@ -78,6 +78,15 @@ test('a failed save never changes live settings, notifies listeners or leaks int
   assert.deepEqual(seen, [{ global: { [gap.id]: 9000 } }]);
 });
 
+test('a failed existence probe cannot hide saved rules', (t) => {
+  const dir = tmp();
+  const file = path.join(dir, 'rules.json');
+  new RuleStore(dir, new Registry([gap])).set({ rule: gap.id, value: 9000, by: 'test' });
+  const exists = fs.existsSync;
+  t.mock.method(fs, 'existsSync', (name) => name === file ? false : exists(name));
+  assert.equal(new RuleStore(dir, new Registry([gap])).registry.get(gap.id), 9000);
+});
+
 test('a bad value never reaches disk', () => {
   const dir = tmp();
   const s = new RuleStore(dir, new Registry([gap]));
