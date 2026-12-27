@@ -178,12 +178,13 @@ export function createPlay({ rules, activity, studios, queue, clock, sleep, hook
       // The queue orders agents that cooperate; Play is never refused for
       // skipping it (PLAYTESTS_QUEUE_ENFORCED).
     }
-    const held = isStart ? await warmup(fullId) : null;
-    // RECORDINGS_HOLD_PLAY_STARTS: Play starting here empties the machine's capture folder (other Studios' recordings).
-    if (isStart && hooks.beforePlayStart) await hooks.beforePlayStart(fullId);
+    // From here the turn is in use: the gateway's own holds below must not run it out (PLAYTESTS_QUEUE_GRANT_TTL_MS).
     queue.beforePlay(fullId, isStart);
     let accepted = false;
     try {
+      const held = isStart ? await warmup(fullId) : null;
+      // RECORDINGS_HOLD_PLAY_STARTS: Play starting here empties the machine's capture folder (other Studios' recordings).
+      if (isStart && hooks.beforePlayStart) await hooks.beforePlayStart(fullId);
       // A video_capture running when Play stops would be lost: stop it first.
       if (!isStart && PLAYTESTS_STOP_PLAY_STOPS_RECORDING_FIRST && hooks.beforePlayStop) await hooks.beforePlayStop(fullId).catch(() => {});
       // playtests.transitionWaitSeconds: from the send to READY, agent calls to this Studio wait (studios.transitionBarrier).
