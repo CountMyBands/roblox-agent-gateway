@@ -154,6 +154,7 @@ export async function mount(ctx) {
   let openMenuSlot = null;
   let draggingKeyId = null;
   let removingKeyId = null;
+  let removeBusy = false;
   let holdingKeyId = null;
   let holdReason = '';
   let removingCookie = false;
@@ -211,6 +212,22 @@ export async function mount(ctx) {
       showToast(humanError(e, 'Could not assign key.'));
     }
     draw();
+  }
+
+  /** Removes a key once asked: a refusal is one toast, and the ask stays so it can be tried again. @param {*} k */
+  async function removeKey(k) {
+    if (removeBusy) return;
+    removeBusy = true; draw();
+    try {
+      data = await del(`/keys/${encodeURIComponent(k.id)}`);
+      removingKeyId = null;
+      notifyShell();
+      showToast(`Removed ${k.label}`);
+    } catch (e) {
+      showToast(humanError(e, 'Could not remove the key.'));
+    }
+    removeBusy = false;
+    if (alive) draw();
   }
 
   function openDialog(kind, key = null, pinSlot = null) {
@@ -403,8 +420,8 @@ export async function mount(ctx) {
       ? h('div', { class: 'inline-ask bad' },
         h('p', null, h('b', null, `Remove ${k.label}?`), pinned.length ? ` ${pinned.length} pinned ${pinned.length === 1 ? 'slot' : 'slots'} will have no key.` : ' No slots pinned.'),
         h('div', { class: 'inline-ask-b' },
-          h('button', { class: 'btn small danger', onclick: async () => { data = await del(`/keys/${encodeURIComponent(k.id)}`); removingKeyId = null; notifyShell(); showToast(`Removed ${k.label}`); draw(); } }, 'Remove key'),
-          h('button', { class: 'btn small', onclick: () => { removingKeyId = null; draw(); } }, 'Cancel')))
+          h('button', { class: 'btn small danger', disabled: removeBusy, onclick: () => void removeKey(k) }, removeBusy ? 'Removing…' : 'Remove key'),
+          h('button', { class: 'btn small', disabled: removeBusy, onclick: () => { removingKeyId = null; draw(); } }, 'Cancel')))
       : holdingKeyId === k.id
         ? h('div', { class: 'inline-ask ky-hold-ask' },
           h('p', null, h('b', null, `Put ${k.label} on hold?`), ' Nothing signs with it until you clear the hold.'),

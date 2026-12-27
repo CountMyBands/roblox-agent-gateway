@@ -35,3 +35,20 @@ test("the cookie's Check and Remove: a refusal is one plain toast, never an unca
   assert.deepEqual(b.errors, [], 'no uncaught errors');
   assert.equal(b.consoleErrors.filter((t) => /a page hit an error/.test(t)).length, 0, 'the app never logged a page error');
 });
+
+test("removing a key: a refusal is one plain toast, and the ask stays so it can be tried again", { skip: NO_CHROME }, async () => {
+  const added = await g.api('POST', '/keys', { label: 'spare', value: 'test-open-cloud-key' });
+  assert.equal(added.status, 200, added.text);
+  await b.goto(`${srv.base}/?n=2#/keys&admin=test`);
+  const inCard = (/** @type {string} */ label) => `[...document.querySelectorAll('.ky-key-card button')].find((x) => x.textContent.trim() === ${JSON.stringify(label)})`;
+  await b.waitFor(`!!${inCard('Remove')}`, 15000, "the key's card");
+  await b.eval(`${inCard('Remove')}.click()`);
+  srv.answer(({ method, path }) => (method === 'DELETE' && path.startsWith('/keys/') ? { status: 500, json: { error: 'The keychain is locked.' } } : null));
+  await b.eval(`${inCard('Remove key')}.click()`);
+  await b.waitFor(`/keychain is locked/.test(document.getElementById('toast')?.textContent ?? '')`, 5000, 'the refusal as a toast');
+  srv.answer(null);
+  await b.waitFor(`${inCard('Remove key')}?.disabled === false`, 5000, 'the ask, ready again');
+  await b.eval(`${inCard('Remove key')}.click()`);
+  await b.waitFor(`!document.querySelector('.ky-key-card')`, 5000, 'the key gone');
+  assert.deepEqual(b.errors, [], 'no uncaught errors');
+});
