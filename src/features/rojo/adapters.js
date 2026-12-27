@@ -97,7 +97,10 @@ export function decodeMsgpack(buffer) {
  */
 export function probe(port, { host = '127.0.0.1', timeoutMs = ROJO_PROBE_TIMEOUT_MS } = {}) {
   return new Promise((resolve) => {
-    const req = http.get({ host, port, path: '/api/rojo', headers: { host: `localhost:${port}` }, timeout: timeoutMs }, (res) => {
+    // Bound the whole response, even when bytes keep arriving before a socket timeout.
+    const signal = AbortSignal.timeout(timeoutMs);
+    const req = http.get({ host, port, path: '/api/rojo', headers: { host: `localhost:${port}` }, signal }, (res) => {
+      res.on('error', () => resolve(null));
       /** @type {Buffer[]} */
       const chunks = [];
       let size = 0;
@@ -109,7 +112,7 @@ export function probe(port, { host = '127.0.0.1', timeoutMs = ROJO_PROBE_TIMEOUT
         try { resolve(/msgpack/i.test(type) ? decodeMsgpack(body) : JSON.parse(body.toString('utf8'))); } catch { resolve({}); }
       });
     });
-    req.on('timeout', () => req.destroy());
+    req.on('close', () => resolve(null)); // closed without a complete response
     req.on('error', () => resolve(null));
   });
 }
