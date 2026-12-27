@@ -34,6 +34,7 @@
 // is refused (ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY).
 import { MACHINES_RENAME_REINSTALLS_PLUGIN } from '../../constants/machines.js';
 import { RuleRefusal } from '../../rules/decision.js';
+import { redactTokens } from '../../core/text.js';
 import { cleanPlaceName, isGenericPlaceName, placeFromListedName, stripPlaceIdSuffix } from '../studios/identity.js';
 import {
   ROJO_CONNECT_TAKEOVER, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY, ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY_PANEL_TEXT, ROJO_GATEWAY_PLUGIN_ONLY_PLACE_PROJECTS, ROJO_GATEWAY_PLUGIN_RESTART_TEXT,
@@ -382,6 +383,12 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     sync.onStudioSeen(target.fullId);
     sync.noteSyncing?.(target.fullId, connected, live);
     const held = sync.projectsOf(target.fullId)[0] ?? null;
+    // The panel can stop while the gateway is offline. Acknowledge its next report only once we know the window.
+    const disconnected = body?.disconnected;
+    if (!connected && typeof disconnected === 'string' && disconnected) {
+      if (held === disconnected) releaseWindow(target.fullId, target.machine);
+      return { ...base, ...view(who, body), action: 'keep', disconnected };
+    }
     // TEST_COPIES_ROJO_SYNC: a test copy's one-time sync never takes a lease; once it is over, the copy lets go.
     const copy = connected && connected !== held ? sync.copySyncOf?.(target.fullId) ?? null : null;
     if (copy) {
@@ -395,8 +402,10 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
       if (project && project.id === connected) {
         try {
           sync.claim({ target, project, by: 'plugin' });
-          if (live) sync.confirmSync?.(target.fullId, project.id);
-          sync.back(project.id);
+          if (live) {
+            sync.confirmSync?.(target.fullId, project.id);
+            sync.back(project.id);
+          }
           // "started syncing" only once Rojo says Connected (QA 2026-12-06: it came just before "never connected").
           activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: live ? `${studioLabel(target.fullId)} started syncing ${project.name} in Studio` : `${studioLabel(target.fullId)} is connecting to ${project.name} in Studio` });
         } catch (e) {
@@ -406,10 +415,11 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
         }
       }
     } else if (!connected && held && !sync.isConnecting(target.fullId)) {
-      // Nobody disconnected it (the panel's Disconnect tells the gateway first): the sync dropped. ROJO_SYNC_REATTACH
+      // No intentional disconnect in the report: the sync dropped. ROJO_SYNC_REATTACH
       // keeps the lease and reconnects it; after the last try, or with it off, the lease goes as before.
       const project = projects.find(held).project;
-      const { release, neverConnected = false } = project && project.id === held ? sync.dropped(target, project) : { release: true };
+      const reason = typeof body.errorMessage === 'string' ? redactTokens(body.errorMessage).replace(/\s+/g, ' ').trim() : '';
+      const { release, neverConnected = false } = project && project.id === held ? sync.dropped(target, project, reason) : { release: true };
       if (release && leases.release(held, target.fullId)) {
         sync.changed();
         if (!neverConnected) activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${studioLabel(target.fullId)} stopped syncing ${project?.name ?? projectLabel(held)} in Studio` });
@@ -420,7 +430,7 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
       if (live && sync.confirmSync?.(target.fullId, held) && byPlugin(held, target.fullId)) {
         activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${studioLabel(target.fullId)} started syncing ${projectLabel(held)} in Studio` });
       }
-      sync.back(held);
+      if (live) sync.back(held);
     }
     return { ...base, ...view(who, body), action, ...(why ? { why } : {}) };
   }
@@ -454,7 +464,9 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     /** @type {ReturnType<typeof sync.claim>} */
     let claimed;
     try {
-      claimed = sync.claim({ target, project, takeover, by: byUser ? 'user' : 'plugin' });
+      // A plugin swap reconnects the same project in the same window. Only its existing lease proves a pick.
+      const picked = holder?.studioId === target.fullId && holder.by === 'user' && !takeover;
+      claimed = sync.claim({ target, project, takeover, by: byUser ? 'user' : 'plugin', picked });
     } catch (e) {
       if (!(e instanceof RuleRefusal)) throw e;
       return { ok: false, error: shortWhy(e.decision, project), refused: true, reason: e.decision.rule ?? e.decision.constant };
@@ -483,13 +495,17 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
   function disconnect(body) {
     const who = resolve(body);
     if (!who.fullId) return { ok: true, released: [] };
-    const fullId = who.fullId;
+    return releaseWindow(who.fullId, who.machine);
+  }
+
+  /** @param {string} fullId @param {string} machine */
+  function releaseWindow(fullId, machine) {
     sync.connectDone(fullId);
     const released = sync.projectsOf(fullId).filter((p) => leases.release(p, fullId));
     for (const p of released) sync.forgetDown(p);
     if (released.length) {
       sync.changed();
-      activity.event({ type: 'rojo', machine: who.machine, studio: fullId, message: `${studioLabel(fullId)} stopped syncing ${released.map(projectLabel).join(', ')} from Studio` });
+      activity.event({ type: 'rojo', machine, studio: fullId, message: `${studioLabel(fullId)} stopped syncing ${released.map(projectLabel).join(', ')} from Studio` });
     }
     return { ok: true, released };
   }

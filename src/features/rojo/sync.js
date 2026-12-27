@@ -33,7 +33,7 @@ const SECOND = 1000;
 /** HH:MM:SSZ of a time, as Activity shows it. @param {number} ms */
 const clockTime = (ms) => `${new Date(ms).toISOString().slice(11, 19)}Z`; // not-a-rule: the time part of an ISO string
 /** Whether a plugin's status report says it syncs this project (the plugin's status, or v2's connected flag). @param {*} report @param {string} projectId */
-const syncs = (report, projectId) => Boolean(report) && (report.status === 'Connected' || report.connected === true) && report.projectId === projectId;
+const syncs = (report, projectId) => Boolean(report) && (typeof report.status === 'string' ? report.status === 'Connected' : report.connected === true) && report.projectId === projectId;
 
 /**
  * @typedef {import('../../rules/decision.js').Decision} Decision
@@ -94,7 +94,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   /**
    * Syncs that dropped on their own, by project (ROJO_SYNC_REATTACH): the window, since when, the reconnect tries.
    * waitingPlay: its window was in Play at the last look (ROJO_SYNC_REATTACH_WAIT_FOR_EDIT).
-   * @type {Map<string, {project: string, name: string, studioId: string, machine: string, label: string|null, since: number, tries: number, nextAt: number, alerted: boolean, gaveUp: boolean, needed: boolean, waitingPlay?: boolean, userPick?: boolean}>}
+   * @type {Map<string, {project: string, name: string, studioId: string, machine: string, label: string|null, reason?: string, since: number, tries: number, nextAt: number, alerted: boolean, gaveUp: boolean, needed: boolean, waitingPlay?: boolean, userPick?: boolean}>}
    */
   const downs = new Map();
   /** Windows a reconnect runs in now. @type {Set<string>} */
@@ -211,9 +211,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
 
   /**
    * Why this window may not sync this project, as a DecisionInit, or null.
-   * picked: the user picked this window on the dashboard (the picker's move), which
-   * a machine whose Studios sync only that way (rojo.maySync 'dashboard', or
-   * 'auto' off the host) allows; agents and the plugin never pass it.
+   * picked: a dashboard move or the continuation of that pick. Agents never pass it.
    * @param {Project} project @param {Target} target @param {{picked?: boolean}} [o] @returns {DecisionInit|null}
    */
   function accessRefusal(project, target, { picked = false } = {}) {
@@ -413,7 +411,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
         summary: `${holder.label ?? holder.studioId} on '${target.machine}' was closed and its place opened again as ${name}: ${project.name} now syncs there`,
         detail: { project: project.id, from: holder.studioId, to: target.fullId, by: holder.by },
       });
-      const out = await connect({ target, project, by: holder.by ?? 'agent', timeoutSeconds: ROJO_CONNECT_TIMEOUT_SECONDS });
+      const out = await connect({ target, project, by: holder.by ?? 'agent', picked: holder.by === 'user', timeoutSeconds: ROJO_CONNECT_TIMEOUT_SECONDS });
       if (out.error) activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `connecting ${project.name} in the reopened ${name} failed: ${out.error}` });
     } catch (e) {
       const why = e instanceof RuleRefusal ? e.decision.summary : errorText(e);
@@ -430,12 +428,12 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
    * dropped. The lease is kept and the gateway reconnects it, a try at a time; after the last one the lease goes
    * (release: true), and the project stays marked down until it syncs again. neverConnected: the connect failed (its
    * own Activity line says so; it never synced, so nothing "stopped syncing").
-   * @param {Target} target @param {Project} project @returns {{release: boolean, neverConnected?: boolean}}
+   * @param {Target} target @param {Project} project @param {string} [reason] @returns {{release: boolean, neverConnected?: boolean}}
    */
-  function dropped(target, project) {
+  function dropped(target, project, reason = '') {
     // Never connected here (a connect that failed, or a prompt declined): the lease goes, nothing reconnects it.
     if (unconfirmed.delete(syncKey(project.id, target.fullId))) {
-      activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${windowName(rowOf(target.fullId)) || target.fullId} never connected to ${project.name}; its lease goes (not reconnected)` });
+      activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${windowName(rowOf(target.fullId)) || target.fullId} never connected to ${project.name}${reason ? `: ${reason}` : ''}; its lease goes (not reconnected)` });
       return { release: true, neverConnected: true };
     }
     let d = downs.get(project.id);
@@ -450,7 +448,8 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
           detail: { project: project.id, studio: target.fullId, machine: target.machine },
         });
       }
-      activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${d.label ?? target.fullId} stopped syncing ${project.name} on its own${reconnects(d) ? '; reconnecting it' : ''}` });
+      if (reason) d.reason = reason;
+      activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${d.label ?? target.fullId} stopped syncing ${project.name}${reason ? `: ${reason}` : ' on its own'}${reconnects(d) ? '; reconnecting it' : ''}` });
     }
     alertIfLong(d);
     // A machine whose Studios sync only what the user picks: the gateway reconnects only a sync the user picked themselves there
@@ -524,7 +523,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
       const choice = linkFor(project, target.machine);
       if (deps.links && choice.link && choice.link !== 'thisPC') {
         const ready = await deps.links.prepare({ project, machine: target.machine, choice: /** @type {*} */ (choice), entries: leases.list() });
-        if (ready.error && settled()) return;
+        if (settled()) return; // Disconnect can arrive while the link is being prepared.
         if (ready.error) {
           activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `reconnecting ${project.name} in ${d.label ?? target.fullId} failed (try ${d.tries} of ${ROJO_SYNC_REATTACH_TRIES}): ${ready.error}` });
           return;
@@ -622,13 +621,13 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
    * retrying: the gateway is reconnecting it now (reconnects); false is a quiet drop, unless needed: a test copy of the
    * project was opened since it dropped. waitingPlay: its window is in Play, and the reconnect waits until it is back in
    * Edit (ROJO_SYNC_REATTACH_WAIT_FOR_EDIT): nothing for the user to do.
-   * @param {string} projectId @returns {{studioId: string, label: string|null, machine: string, since: string, retrying: boolean, tries: number, needed: boolean, waitingPlay: boolean}|null}
+   * @param {string} projectId @returns {{studioId: string, label: string|null, machine: string, reason?: string, since: string, retrying: boolean, tries: number, needed: boolean, waitingPlay: boolean}|null}
    */
   function downOf(projectId) {
     const d = downs.get(projectId);
     if (!d || now() - d.since < ROJO_SYNC_DOWN_ALERT_MS) return null;
     const retrying = reconnects(d);
-    return { studioId: d.studioId, label: d.label, machine: d.machine, since: new Date(d.since).toISOString(), retrying, tries: d.tries, needed: d.needed, waitingPlay: retrying && d.waitingPlay === true };
+    return { studioId: d.studioId, label: d.label, machine: d.machine, ...(d.reason ? { reason: d.reason } : {}), since: new Date(d.since).toISOString(), retrying, tries: d.tries, needed: d.needed, waitingPlay: retrying && d.waitingPlay === true };
   }
 
   /**
@@ -730,9 +729,11 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     const run = await send(target.fullId, 'connect', { project: project.id, timeoutSeconds, forward, host: pub.host, port: pub.port });
     connecting.delete(target.fullId);
     if (run.error) return failed(run.error);
-    if (syncs(run.report, project.id)) confirmSync(target.fullId, project.id);
-    activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${windowName(rowOf(target.fullId)) || target.fullId} connected to ${project.name} (port ${project.port}${link === 'thisPC' ? '' : `, over ${link}`})` });
-    back(project.id);
+    if (syncs(run.report, project.id)) {
+      confirmSync(target.fullId, project.id);
+      activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${windowName(rowOf(target.fullId)) || target.fullId} connected to ${project.name} (port ${project.port}${link === 'thisPC' ? '' : `, over ${link}`})` });
+      back(project.id);
+    }
     return { report: run.report, lease, previous, link };
   }
 
@@ -748,6 +749,9 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
    * @returns {Promise<CopySyncResult>}
    */
   async function copySync({ target, project, placeId, timeoutSeconds, forward }) {
+    if (copySyncOf(target.fullId)?.state === 'now') {
+      return { ok: false, refused: true, error: `A sync is already running in ${target.fullId}. Wait for it to finish before syncing this copy again.` };
+    }
     const started = now();
     const name = windowName(rowOf(target.fullId)) || target.fullId;
     const choice = linkFor(project, target.machine);

@@ -116,6 +116,23 @@ test('the checked-in build is current: its sources\' hash and its own match buil
   assert.match(fs.readFileSync(path.join(PLUGIN_DIR, 'LICENSE.txt'), 'utf8'), /^Mozilla Public License Version 2\.0/);
 });
 
+test('the plugin reports connection state and the session error without echoing the machine secret', () => {
+  const app = fs.readFileSync(path.join(PLUGIN_DIR, 'src', 'App', 'init.lua'), 'utf8');
+  const gateway = fs.readFileSync(path.join(PLUGIN_DIR, 'src', 'Gateway.lua'), 'utf8');
+  assert.match(app, /Gateway\.report\(external\.projectId, external\.status, external\.errorMessage/);
+  assert.match(gateway, /string\.find\(errorMessage, GatewayConfig\.SECRET, 1, true\) then\s+errorMessage = nil/);
+  assert.match(gateway, /Gateway\.post\("report", \{\s+connected = if disconnected then nil else connected,\s+status = status,\s+errorMessage = errorMessage/);
+});
+
+test('the Studio panel marks Disconnect before stopping Rojo and keeps the intent until acknowledged', () => {
+  const app = fs.readFileSync(path.join(PLUGIN_DIR, 'src', 'App', 'init.lua'), 'utf8');
+  const gateway = fs.readFileSync(path.join(PLUGIN_DIR, 'src', 'Gateway.lua'), 'utf8');
+  assert.match(app, /function App:stopSyncing\(\)\s+self\.pendingDisconnect = self\.managedProjectId\s+self\.automationApi:disconnect\(\)/);
+  assert.match(app, /local disconnected = self\.pendingDisconnect\s+local answer, status = Gateway\.report\(external\.projectId, external\.status, external\.errorMessage, disconnected\)/);
+  assert.match(gateway, /disconnected = disconnected,/);
+  assert.match(app, /if disconnected and answer\.disconnected == disconnected then\s+self\.pendingDisconnect = nil/);
+});
+
 test('the build holds Rojo\'s client, its packages, the gateway\'s modules and the panel', () => {
   assert.equal(model.children.length, 1);
   const rojo = child(model, 'Rojo');
@@ -248,9 +265,6 @@ test('the build holds Rojo\'s client, its packages, the gateway\'s modules and t
   // GetStatus and StatusChanged carry the reworded error too.
   const appSource = child(plugin, 'App').props.Source;
   assert.match(appSource, /errorMessage = if status == AppStatus\.Error then AutomationApi\.sessionError\(self\.state\.errorMessage\) else nil/);
-  // The report says whether Rojo is Connected, not just connecting: the gateway reconnects only a sync that was.
-  assert.match(appSource, /Gateway\.report\(external\.projectId, external\.status\)/);
-  assert.match(child(plugin, 'Gateway').props.Source, /Gateway\.post\("report", \{ connected = connected, status = status \}\)/);
   // A project another window has: Connect asks first (Cancel / Move here inside its card), naming the window it stops in.
   assert.match(page, /line = `Move here\? It stops in \{windowName\(project\.holder\)\}`/);
   assert.match(page, /line = `In \{windowName\(project\.holder\)\}`/);

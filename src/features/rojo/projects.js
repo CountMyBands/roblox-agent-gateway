@@ -49,8 +49,10 @@ import { backoffFor } from '../../core/backoff.js';
  * @property {string} folderPath
  * @property {number} port
  * @property {string|null} host       machine that serves it; null = the hub (a project added from this PC's disk)
- * @property {number[]|null} [placeIds]  a remote project's servePlaceIds, read when it was added (a hub project's are read from its file)
+ * @property {number[]|null} [placeIds]  a remote project's servePlaceIds, refreshed by its host
  * @property {Promise<void>|null} [launching]  a remote start under way (its pid comes back through its app)
+ * @property {Promise<{error: string}|null>} [stopping]  pending pid check and stop, shared by concurrent callers
+ * @property {boolean} [restarting]  a subsequent Stop or Remove cancels the start half of Restart
  * @property {number} [checkedAt]     when a remote server was last checked
  * @property {boolean} [unreachable]  the last remote check could not reach its host
  * @property {string|null} [remoteLast]  the last log line read from a remote server's log
@@ -63,6 +65,7 @@ import { backoffFor } from '../../core/backoff.js';
  * @property {string|null} detail
  * @property {ServerInfo|null} server
  * @property {number|null} startedAt
+ * @property {number} [answeredAt]  most recent successful probe of this server
  * @property {number|null} lastSyncedAt  the last time a window held its sync (set when a sync starts or stops; kept in the file); null = never
  * @property {number} failures
  * @property {number} retryAt
@@ -325,7 +328,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
   /** @param {Project} project */
   function launch(project) {
     const procs = procsFor(project);
-    if (project.launching) return;
+    if (project.launching || project.stopping) return;
     if (project.pid && procs.alive(project.pid)) return;
     const refusal = hostRefusal(project);
     if (refusal) {
@@ -359,6 +362,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     });
     project.pid = child.pid || null;
     project.startedAt = now();
+    delete project.answeredAt;
     project.timedOutNoted = false;
     project.state = 'starting';
     project.detail = 'Starting Rojo...';
@@ -383,7 +387,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
    * check through its app (every ROJO_REMOTE_CHECK_MS once running). null: nothing
    * to read now (a remote start under way, a running remote server checked
    * recently, or its host can't be reached: the detail says so).
-   * @param {Project} project @returns {Promise<{server: ServerInfo|null, alive: boolean}|null>}
+   * @param {Project} project @returns {Promise<{server: ServerInfo|null, alive: boolean, placeIds?: number[]|null}|null>}
    */
   async function readServer(project) {
     const procs = procsFor(project);
@@ -395,13 +399,15 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     if (recent && (project.state === 'running' || project.unreachable)) return null;
     project.checkedAt = now();
     try {
-      const st = await procs.check(project.pid, project.port, path.basename(project.logPath));
+      const st = await procs.check(project.pid, project.port, path.basename(project.logPath), project.projectPath);
       project.unreachable = false;
+      // Older apps only send the running server's expectedPlaceIds. An explicit null clears the old list.
+      const ids = st.placeIds === undefined ? st.server?.expectedPlaceIds : st.placeIds;
       if (st.last && st.last !== project.remoteLast) {
         project.remoteLast = st.last;
         note(project, 'rojo', st.last);
       }
-      return { server: st.server, alive: st.alive };
+      return { server: st.server, alive: st.alive, placeIds: ids };
     } catch (e) {
       project.unreachable = true;
       if (project.pid || project.desiredRunning) project.detail = `Can't reach '${project.host}' to check its Rojo server: ${e instanceof Error ? e.message : e}`;
@@ -411,22 +417,29 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
 
   /** One project: what answers, restart if it should run and died, forget dead pids. @param {Project} project */
   async function refreshOne(project) {
+    if (project.stopping) return;
+    const pid = project.pid;
     const read = await readServer(project);
-    if (!read) return;
+    if (!read || project.stopping || project.pid !== pid || project.launching || projects.get(project.id) !== project) return;
+    if (read.placeIds === null || Array.isArray(read.placeIds)) updatePlaceIds(project, read.placeIds);
     const { server, alive } = read;
     if (server) {
       if (project.state !== 'running') note(project, 'gateway', `Serving ${server.projectName || project.name} on port ${project.port} (Rojo ${server.serverVersion || '?'})`);
       project.state = 'running';
+      project.answeredAt = now();
+      project.timedOutNoted = false;
       project.detail = alive || !project.pid ? null : 'Answering, but not started by the gateway';
       project.server = { projectName: server.projectName, serverVersion: server.serverVersion, protocolVersion: server.protocolVersion, expectedPlaceIds: server.expectedPlaceIds || null };
       project.failures = 0;
       project.external = !alive && !project.pid;
       return;
     }
+    // A missed probe of a live process is measured from its last answer, not its launch.
+    const waited = now() - (project.answeredAt ?? project.startedAt ?? now());
+    if (alive && project.answeredAt !== undefined && waited < ROJO_START_TIMEOUT_MS) return;
     project.server = null;
     project.external = false;
     if (alive) {
-      const waited = now() - (project.startedAt || now());
       if (waited < ROJO_START_TIMEOUT_MS) {
         project.state = 'starting';
         project.detail = lastOutput(project) || 'Starting Rojo...';
@@ -513,7 +526,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
       pid: p.pid,
       desiredRunning: p.desiredRunning,
       lastSyncedAt: p.lastSyncedAt ? new Date(p.lastSyncedAt).toISOString() : null,
-      placeIds: (remoteHost ? p.placeIds : meta?.ids ?? null) ?? p.server?.expectedPlaceIds ?? null,
+      placeIds: remoteHost ? p.placeIds ?? null : meta?.ids ?? p.server?.expectedPlaceIds ?? null,
       ...(remoteHost ? { hostLog: procsFor(p).logOf?.(p) || null } : {}),
       ...(p.server ? { server: p.server } : {}),
       // Its project file on this PC is gone (the folder was deleted or moved): nothing offers Sync or Start for it,
@@ -570,7 +583,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     if (!PROJECT_FILE.test(projectPath)) return { error: 'Choose a .project.json or .project.jsonc file.' };
     if (!fs.existsSync(projectPath)) return { error: `There is no project file at ${projectPath}.` };
     try { readJson(projectPath); } catch (e) { return { error: `The project file is not valid JSON: ${e instanceof Error ? e.message : e}` }; }
-    const existing = [...projects.values()].find((p) => p.projectPath.toLowerCase() === projectPath.toLowerCase());
+    const existing = [...projects.values()].find((p) => !isRemote(p) && p.projectPath.toLowerCase() === projectPath.toLowerCase());
     if (existing) {
       if (start) {
         const refused = setRunning(existing, true);
@@ -596,6 +609,14 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     return { project: publicProject(project) };
   }
 
+  /** @param {Project} project @param {number[]|null} ids */
+  function updatePlaceIds(project, ids) {
+    const next = ids?.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0) ?? null;
+    if (JSON.stringify(next) === JSON.stringify(project.placeIds)) return;
+    project.placeIds = next;
+    save();
+  }
+
   /**
    * Adds a project whose folder is on another machine (one paired by code
    * that may host, rojo.mayHost): its file is read there to name
@@ -613,14 +634,6 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     if (!PROJECT_FILE.test(projectPath)) return { error: 'Choose a .project.json or .project.jsonc file.' };
     const hp = hostPaths(projectPath);
     const fold = (/** @type {string} */ s) => (hp === path.win32 ? s.toLowerCase() : s);
-    const existing = [...projects.values()].find((p) => p.host === machine && fold(p.projectPath) === fold(projectPath));
-    if (existing) {
-      if (start) {
-        const refused = setRunning(existing, true);
-        if (refused) return { error: refused.forAgent(), refusal: refused };
-      }
-      return { project: publicProject(existing), existing: true };
-    }
     const fileName = hp.basename(projectPath).replace(PROJECT_FILE, '');
     const refusal = hostRefusal(/** @type {Project} */ ({ name: fileName, host: machine }));
     if (refusal) { const d = activity.decide(refusal); return { error: d.forAgent(), refusal: d }; }
@@ -633,6 +646,15 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     try { value = parseJsonc(text); } catch (e) { return { error: `The project file is not valid JSON: ${e instanceof Error ? e.message : e}` }; }
     const name = typeof value?.name === 'string' && value.name.trim() ? value.name.trim() : fileName;
     const placeIds = Array.isArray(value?.servePlaceIds) ? value.servePlaceIds.map(Number).filter((/** @type {number} */ id) => Number.isSafeInteger(id) && id > 0) : null;
+    const existing = [...projects.values()].find((p) => p.host === machine && fold(p.projectPath) === fold(projectPath));
+    if (existing) {
+      updatePlaceIds(existing, placeIds);
+      if (start) {
+        const refused = setRunning(existing, true);
+        if (refused) return { error: refused.forAgent(), refusal: refused };
+      }
+      return { project: publicProject(existing), existing: true };
+    }
     const id = stableId(projectPath, { name, machine });
     /** @type {Project} */
     const project = {
@@ -675,12 +697,18 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
    * Stops its server; only a process that is still Rojo is killed (ROJO_KILL_ONLY_REAL_ROJO).
    * @param {Project} project @param {{keepDesired?: boolean}} [o]
    */
-  async function stop(project, { keepDesired = false } = {}) {
+  function stop(project, { keepDesired = false } = {}) {
     if (!keepDesired) project.desiredRunning = false;
+    delete project.restarting;
+    return project.stopping ??= stopServer(project).finally(() => { delete project.stopping; });
+  }
+
+  /** @param {Project} project */
+  async function stopServer(project) {
+    // A remote start has no pid until the app answers. Keep the project and its port until then.
+    if (project.launching) await project.launching;
     const pid = project.pid;
     if (pid) note(project, 'gateway', 'Stopping Rojo');
-    project.pid = null;
-    project.startedAt = null;
     if (pid) {
       const procs = procsFor(project);
       try {
@@ -690,27 +718,39 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
         }
       } catch (e) {
         // A remote host that can't be reached: its server may still run there, so its pid is kept for the next stop.
-        const why = `Could not stop Rojo (pid ${pid}) on '${hostOf(project)}': ${e instanceof Error ? e.message : e}`;
+        const why = `Could not stop Rojo (pid ${pid}) on '${hostOf(project)}': ${e instanceof Error ? e.message : e}. Check the server there and try Stop again.`;
         note(project, 'gateway', why);
         activity.event({ type: 'rojo', machine: hostOf(project) ?? undefined, message: why });
-        project.pid = pid;
         project.state = 'error';
         project.detail = why;
         save();
-        return;
+        return { error: why };
       }
     }
+    project.pid = null;
+    project.startedAt = null;
+    delete project.answeredAt;
     project.state = 'stopped';
     project.detail = null;
     project.server = null;
     save();
+    return null;
   }
 
-  /** @param {Project} project @returns {Promise<import('../../rules/decision.js').Decision|null>} */
+  /** @param {Project} project @returns {Promise<import('../../rules/decision.js').Decision|{error: string}|null>} */
   async function restart(project) {
     const refusal = hostRefusal(project);
     if (refusal) return activity.decide(refusal);
-    await stop(project, { keepDesired: true });
+    if (project.stopping) return { error: 'Rojo is stopping. Wait for it to stop before restarting it.' };
+    const stopping = stop(project, { keepDesired: true });
+    project.restarting = true;
+    try {
+      const failed = await stopping;
+      if (failed) return failed;
+      if (!project.restarting) return { error: 'Rojo was stopped while restarting. Start the project again if needed.' };
+    } finally {
+      delete project.restarting;
+    }
     return setRunning(project, true);
   }
 
@@ -735,8 +775,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
    * @param {Project} project @returns {Promise<boolean>} whether it was removed
    */
   async function remove(project) {
-    await stop(project);
-    if (project.pid) return false;
+    if (await stop(project)) return false;
     projects.delete(project.id);
     logs.delete(project.logPath);
     save();
@@ -813,7 +852,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     if (timer) clearTimeout(timer);
     timer = null;
     if (!quit || !ROJO_STOP_ON_QUIT) return;
-    const running = [...projects.values()].filter((p) => p.pid);
+    const running = [...projects.values()].filter((p) => p.pid || p.launching);
     if (running.length) {
       activity.decide({ constant: 'rojo.ROJO_STOP_ON_QUIT', action: 'close', summary: `Stopping ${running.length} Rojo server(s): the app is quitting`, detail: { projects: running.map((p) => p.id) } });
     }

@@ -561,11 +561,8 @@ export function createFeature(ctx) {
     async act(id, action) {
       const project = byId(id);
       if (!project) return unknown();
-      if (action === 'stop') await projects.stop(project);
-      else {
-        const d = action === 'start' ? projects.setRunning(project, true) : await projects.restart(project);
-        if (d) return refused(d);
-      }
+      const d = action === 'stop' ? await projects.stop(project) : action === 'start' ? projects.setRunning(project, true) : await projects.restart(project);
+      if (d) return 'error' in d ? d : refused(d);
       return { project: projects.publicProject(project) };
     },
     /** @param {string} id */
@@ -734,11 +731,13 @@ export function createFeature(ctx) {
       return reply({ ok: true, action, removed: project.id, name: project.name });
     }
     if (action === 'stop') {
-      await projects.stop(project);
+      const failed = await projects.stop(project);
+      if (failed) return reply(failed);
       return reply({ ok: true, action, project: projects.publicProject(project) });
     }
     if (action === 'start' || action === 'restart') {
       const d = action === 'start' ? projects.setRunning(project, true) : await projects.restart(project);
+      if (d && 'error' in d) return reply(d);
       if (d) throw new RuleRefusal(d);
       const running = await projects.waitRunning(project, wait());
       /** @type {Record<string, *>} */

@@ -105,6 +105,94 @@ test('start serves on loopback at its port from its folder, waits for an answer;
   assert.equal(w.feature.api.list().length, 0);
 });
 
+/** The app has started Rojo but has not sent its pid to the hub yet. */
+async function pendingStart() {
+  const started = Promise.withResolvers();
+  const killed = [];
+  const devices = {
+    offers: () => ({ ok: true }),
+    call: async (_machine, method, p) => {
+      if (method === 'rojo.read') return { text: '{"name":"Hollow Game","servePlaceIds":[555]}' };
+      if (method === 'rojo.start') return started.promise;
+      if (method === 'rojo.isRojo') return { alive: true, rojo: true };
+      if (method === 'rojo.kill') { killed.push(p.pid); return { ok: true }; }
+      if (method === 'rojo.check') return { alive: true, server: { expectedPlaceIds: [777] } };
+      throw new Error(method);
+    },
+  };
+  const w = await createRojoWorld({ values: { machines: { agent: { 'rojo.mayHost': 'yes' } } }, deps: { devices } });
+  const { project } = await w.feature.api.add({ machine: 'agent', projectPath: '/Hollow/default.project.json', start: true });
+  return { ...w, id: project.id, started, killed, devices };
+}
+
+test('Stop, Remove and quit wait for the remote pid before stopping the server', async () => {
+  for (const action of ['stop', 'remove', 'quit']) {
+    const { feature, id, started, killed } = await pendingStart();
+    const pending = action === 'remove' ? feature.api.remove(id) : action === 'quit' ? feature.shutdown({ quit: true }) : feature.api.act(id, 'stop');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(feature.api.list().length, 1, 'the port is still reserved');
+    started.resolve({ pid: 9100 });
+    await pending;
+    assert.deepEqual(killed, [9100], action);
+    assert.equal(feature.api.list().length, action === 'remove' ? 0 : 1);
+    if (action !== 'remove') assert.equal(feature.api.list()[0].pid, null);
+  }
+});
+
+test('Remove during a remote restart cancels the replacement server', async () => {
+  const { feature, id, started, killed, devices } = await pendingStart();
+  const restart = feature.api.act(id, 'restart');
+  const remove = feature.api.remove(id);
+  const call = devices.call;
+  let launches = 0;
+  devices.call = (...args) => {
+    if (args[1] === 'rojo.start') launches++;
+    return call(...args);
+  };
+  started.resolve({ pid: 9100 });
+  assert.match((await restart).error, /stopped while restarting/);
+  assert.equal((await remove).removed, id);
+  assert.deepEqual(killed, [9100]);
+  assert.equal(launches, 0);
+});
+
+test('a failed remote stop reaches the tool and dashboard and keeps the pid for Stop or Remove', async () => {
+  const { feature, id, started, devices, call } = await pendingStart();
+  started.resolve({ pid: 9100 });
+  await feature.servers.find(id).project.launching;
+  await feature.servers.refresh();
+  assert.deepEqual(feature.api.list()[0].placeIds, [777], 'an older app reports places through its server');
+  devices.call = async () => { throw new Error('link down'); };
+  for (const action of ['stop', 'restart', 'remove']) {
+    const out = await call('rojo_project', { action, project: id });
+    assert.equal(out.isError, true);
+    assert.match(out.value.error, /Could not stop Rojo .*link down/);
+    const result = action === 'remove' ? await feature.api.remove(id) : await feature.api.act(id, action);
+    assert.match(result.error, /Could not stop Rojo .*link down/);
+    assert.equal(feature.api.list()[0].pid, 9100);
+  }
+});
+
+test('a running Rojo server times out from its last answer and recovers between outages', async () => {
+  const w = await createRojoWorld();
+  w.feature.api.add({ projectPath: w.project('hollow'), start: true });
+  const [proc] = w.procs.spawned;
+  const check = async () => { await w.feature.servers.refresh(); return w.feature.api.list()[0].state; };
+  const failures = () => w.decisions().filter((d) => d.constant === 'rojo.ROJO_START_TIMEOUT_MS').length;
+  for (let outage = 1; outage <= 2; outage++) {
+    w.clock.advance(ROJO_START_TIMEOUT_MS);
+    proc.serving = true;
+    assert.equal(await check(), 'running');
+    proc.serving = false;
+    w.clock.advance(ROJO_START_TIMEOUT_MS - 1);
+    assert.equal(await check(), 'running');
+    assert.equal(failures(), outage - 1);
+    w.clock.advance(1);
+    assert.equal(await check(), 'error');
+    assert.equal(failures(), outage);
+  }
+});
+
 test('a server that never answers is reported, and start says why with its log', async () => {
   const w = await createRojoWorld({ serveOnSpawn: false });
   w.feature.api.add({ projectPath: w.project('hollow') });

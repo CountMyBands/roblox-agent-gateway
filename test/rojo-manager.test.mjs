@@ -91,6 +91,22 @@ test('a busy plugin port is retried, as a Decision, and closing stops the retry'
   await w.feature.stop();
 });
 
+test('a probe ends when the body is cut off or keeps trickling past the deadline', { timeout: 5000 }, async (t) => {
+  let cut = true;
+  const server = http.createServer((_req, res) => {
+    res.write('{');
+    if (cut) return setImmediate(() => res.destroy());
+    const drip = setInterval(() => res.write(' '), 10);
+    res.on('close', () => clearInterval(drip));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const port = server.address().port;
+  assert.equal(await probe(port), null);
+  cut = false;
+  assert.equal(await probe(port, { timeoutMs: 200 }), null);
+});
+
 test("Studio's plugins folder on Windows comes from LOCALAPPDATA", () => {
   assert.equal(pluginsFolder({ LOCALAPPDATA: 'C:\\Users\\x\\AppData\\Local' }), ['C:', 'Users', 'x', 'AppData', 'Local', 'Roblox', 'Plugins'].join(path.sep));
 });
