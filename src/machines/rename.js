@@ -208,8 +208,10 @@ export function moveRuleIds(data, map) {
   /** @type {Record<string, *>} */
   const machines = {};
   for (const [id, scope] of Object.entries(values.machines ?? {})) {
+    // Older removals left an empty scope behind. It cannot be a resumed rename.
+    if (!Object.keys(scope).length) continue;
     const to = map.get(id) ?? id;
-    if (to !== id && Object.hasOwn(values.machines, to)) continue; // already moved (a resumed start)
+    if (to !== id && Object.keys(values.machines[to] ?? {}).length) continue; // already moved (a resumed start)
     machines[to] = fixScope(scope);
   }
   /** @type {Record<string, *>} */

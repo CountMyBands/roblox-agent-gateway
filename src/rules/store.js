@@ -196,6 +196,7 @@ export class RuleStore {
       : ((scope === 'machine' ? (next.machines ??= {}) : (next.places ??= {}))[/** @type {string} */ (target)] ??= {});
     const from = bucket[rule];
     if (value === undefined) delete bucket[rule]; else bucket[rule] = value;
+    if (scope === 'machine' && target && next.machines && !Object.keys(bucket).length) delete next.machines[target];
     this.registry.validateValues(next);
     const saved = { ...this.data, values: next };
     this.#write(saved);

@@ -54,6 +54,7 @@ test('store writes versioned values, keeps history and reverts', () => {
   const file = JSON.parse(fs.readFileSync(path.join(dir, 'rules.json'), 'utf8'));
   assert.equal(file.schemaVersion, SCHEMA_VERSION);
   s.revert(c, 'test');
+  assert.equal(JSON.parse(fs.readFileSync(s.file, 'utf8')).values.machines.mac, undefined);
   assert.equal(s.registry.effective('studio.launch.gapMs', { machine: 'mac' }).from, 'default');
   assert.equal(s.history().length, 2);
   // a reopened store sees the same values
