@@ -556,9 +556,9 @@ export function createDeviceClient({
     // Release builds here for the hub's npm run release (releaseHost.js): data only, the app decides what runs.
     ...(releaseHost ? releaseHost.methods : {}),
     // The gateway's Studio plugin, written here; only the gateway's own plugin file names (checkPluginName).
-    'plugin.install': (p) => {
+    'plugin.install': async (p) => {
       const bytes = takeUpload(p, 'plugin');
-      const out = writePluginFiles({ dir: pluginsDir ?? pluginsFolder(), name: checkPluginName(p.name), bytes });
+      const out = await writePluginFiles({ dir: pluginsDir ?? pluginsFolder(), name: checkPluginName(p.name), bytes });
       log(`installed the gateway's Studio plugin at ${out.installed}`);
       return out;
     },

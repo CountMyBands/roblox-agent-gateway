@@ -20,7 +20,7 @@ import { tmpDir, waitFor } from './helpers.mjs';
 /** The secret written into a plugin's config. @param {string} text */
 const secretOf = (text) => /SECRET = "([0-9a-f]{64})"/.exec(text)?.[1] ?? null;
 
-test("only the gateway's own plugin file name is ever written; other plugins, old-named ones too, are left alone (the user, 2026-12-08)", () => {
+test("only the gateway's own plugin file name is ever written; other plugins, old-named ones too, are left alone (the user, 2026-12-08)", async () => {
   assert.deepEqual([...PLUGIN_FILE_NAMES], [ROJO_GATEWAY_PLUGIN_FILE_NAME]);
   for (const bad of ['..\\x.rbxm', 'Other.rbxm', '*', 'RojoMultiplex.rbxm', 'RojoMultiplex.rbxm\'; rm -rf ~', '']) {
     assert.throws(() => checkPluginName(bad), /not a plugin file the gateway installs/);
@@ -31,15 +31,40 @@ test("only the gateway's own plugin file name is ever written; other plugins, ol
   const dir = path.join(parent, 'Plugins');
   fs.mkdirSync(dir);
   for (const n of ['RojoMultiplex.rbxm', 'AgentGatewayRojo.rbxmx', 'Mine.rbxmx', `${ROJO_GATEWAY_PLUGIN_FILE_NAME}.part`]) fs.writeFileSync(path.join(dir, n), 'x');
-  const out = writePluginFiles({ dir, name: ROJO_GATEWAY_PLUGIN_FILE_NAME, bytes: Buffer.from('<roblox/>') });
+  const out = await writePluginFiles({ dir, name: ROJO_GATEWAY_PLUGIN_FILE_NAME, bytes: Buffer.from('<roblox/>') });
   assert.deepEqual(out, { installed: path.join(dir, ROJO_GATEWAY_PLUGIN_FILE_NAME) });
   assert.deepEqual(fs.readdirSync(dir).sort(), ['AgentGatewayRojo.rbxmx', 'Mine.rbxmx', 'RojoMultiplex.rbxm', ROJO_GATEWAY_PLUGIN_FILE_NAME].sort());
   assert.deepEqual(fs.readdirSync(parent), ['Plugins'], 'nothing staged is left beside it');
   // A write that fails leaves nothing behind, inside the folder or beside it.
   fs.rmSync(path.join(dir, ROJO_GATEWAY_PLUGIN_FILE_NAME));
   fs.mkdirSync(path.join(dir, ROJO_GATEWAY_PLUGIN_FILE_NAME, 'blocker'), { recursive: true });
-  assert.throws(() => writePluginFiles({ dir, name: ROJO_GATEWAY_PLUGIN_FILE_NAME, bytes: Buffer.from('<roblox/>') }));
+  await assert.rejects(writePluginFiles({ dir, name: ROJO_GATEWAY_PLUGIN_FILE_NAME, bytes: Buffer.from('<roblox/>') }));
   assert.deepEqual(fs.readdirSync(dir).sort(), ['AgentGatewayRojo.rbxmx', 'Mine.rbxmx', 'RojoMultiplex.rbxm', ROJO_GATEWAY_PLUGIN_FILE_NAME].sort());
+  assert.deepEqual(fs.readdirSync(parent), ['Plugins']);
+});
+
+test('a disk that holds the write (macOS asking about Documents) holds up only the install: the app goes on, and a second install waits its turn', async () => {
+  const parent = tmpDir();
+  const dir = path.join(parent, 'Plugins');
+  /** @type {() => void} */
+  let allow = () => {};
+  const asked = new Promise((resolve) => { allow = () => resolve(undefined); });
+  /** @type {string[]} */
+  const steps = [];
+  const files = /** @type {*} */ ({
+    ...fs.promises,
+    writeFile: async (/** @type {string} */ f, /** @type {Buffer} */ b) => { steps.push(`write ${b}`); await fs.promises.writeFile(f, b); },
+    rename: async (/** @type {string} */ a, /** @type {string} */ b) => { await asked; await fs.promises.rename(a, b); },
+  });
+  const install = (/** @type {string} */ text) => writePluginFiles({ dir, name: ROJO_GATEWAY_PLUGIN_FILE_NAME, bytes: Buffer.from(text), files });
+  const both = Promise.all([install('one'), install('two')]);
+  await waitFor(() => steps.length, 5000, 'the first write');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(steps, ['write one'], 'the second waits');
+  assert.ok(!fs.existsSync(path.join(dir, ROJO_GATEWAY_PLUGIN_FILE_NAME)));
+  allow();
+  await both;
+  assert.equal(fs.readFileSync(path.join(dir, ROJO_GATEWAY_PLUGIN_FILE_NAME), 'utf8'), 'two');
   assert.deepEqual(fs.readdirSync(parent), ['Plugins']);
 });
 

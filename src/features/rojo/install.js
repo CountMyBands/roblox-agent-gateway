@@ -10,6 +10,9 @@
 // only over the link, never on a command line, and nothing logs them.
 // Only the gateway's own plugin file name is ever written (PLUGIN_FILE_NAMES),
 // by exact name in the plugins folder; no other file there is touched.
+// The write never runs on the app's own thread: on a Mac the plugins folder is
+// in Documents, where macOS holds the first touch until someone answers its
+// question about that folder (2026-12-27: a Mac's app froze in a rename).
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -30,26 +33,37 @@ export function checkPluginName(name) {
   return n;
 }
 
+/** The write to each plugin file that runs or waits now: one at a time, so writes that macOS holds never pile up. @type {Map<string, Promise<unknown>>} */
+const writing = new Map();
+
 /**
  * Writes the plugin file in a plugins folder on this machine (the hub, or the
  * device app on its own machine).
- * @param {{dir: string, name: string, bytes: Buffer}} o @returns {Installed}
+ * @param {{dir: string, name: string, bytes: Buffer, files?: typeof fs.promises}} o files: tests pass a slow disk
+ * @returns {Promise<Installed>}
  */
-export function writePluginFiles({ dir, name, bytes }) {
-  const file = checkPluginName(name);
-  fs.mkdirSync(dir, { recursive: true });
-  const destination = path.join(dir, file);
+export async function writePluginFiles({ dir, name, bytes, files = fs.promises }) {
+  const destination = path.join(dir, checkPluginName(name));
+  const mine = (writing.get(destination) ?? Promise.resolve()).then(() => writeOne({ dir, destination, bytes, files }));
+  const settled = mine.catch(() => {});
+  writing.set(destination, settled);
+  try { return await mine; } finally { if (writing.get(destination) === settled) writing.delete(destination); }
+}
+
+/** @param {{dir: string, destination: string, bytes: Buffer, files: typeof fs.promises}} o @returns {Promise<Installed>} */
+async function writeOne({ dir, destination, bytes, files }) {
+  await files.mkdir(dir, { recursive: true });
   // Written beside the plugins folder (same disk, so the rename is atomic), never inside it: a write cut short leaves
   // nothing Studio would see (2026-12-05: a half-written RobloxAgentGateway.rbxmx.part sat in a Mac's plugins folder).
-  const staging = path.join(path.dirname(dir), `.${file}.${process.pid}.part`);
+  const staging = path.join(path.dirname(dir), `.${path.basename(destination)}.${process.pid}.part`);
   try {
-    fs.writeFileSync(staging, bytes);
-    fs.renameSync(staging, destination);
+    await files.writeFile(staging, bytes);
+    await files.rename(staging, destination);
   } catch (e) {
-    fs.rmSync(staging, { force: true });
+    await files.rm(staging, { force: true });
     throw e;
   }
-  fs.rmSync(`${destination}.part`, { force: true }); // one left inside by an older version
+  await files.rm(`${destination}.part`, { force: true }); // one left inside by an older version
   return { installed: destination };
 }
 

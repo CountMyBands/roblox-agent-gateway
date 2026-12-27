@@ -333,7 +333,7 @@ export function createFeature(ctx) {
     const bytesFor = async (where, remote) => Buffer.from(await gatewayPlugin(fs.readFileSync(file, 'utf8'), where, remote), 'utf8');
     if (!backend?.remote) {
       const where = id ?? router.hub?.() ?? '';
-      const { installed: destination } = writePluginFiles({ dir: deps.pluginsDir ?? pluginsFolder(deps.env), name, bytes: await bytesFor(where, false) });
+      const { installed: destination } = await writePluginFiles({ dir: deps.pluginsDir ?? pluginsFolder(deps.env), name, bytes: await bytesFor(where, false) });
       activity.event({ type: 'rojo', ...(id ? { machine: id } : {}), message: `installed ${what} at ${destination}` });
       if (where) updates.recordInstall(where);
       return { installed: destination, machine: where || null };

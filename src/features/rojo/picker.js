@@ -147,7 +147,7 @@ export async function listHere(dir, { home, osName, anywhere }) {
 export async function cloneHere({ url, name, folder, run, on = '', git = [] }) {
   const dir = path.join(folder, name);
   if (fs.existsSync(dir)) return { error: `${name} is already in ${folder}.`, exists: true, dir };
-  try { fs.mkdirSync(folder, { recursive: true }); } catch (e) { return { error: `Could not make ${folder}: ${e instanceof Error ? e.message : e}` }; }
+  try { await fs.promises.mkdir(folder, { recursive: true }); } catch (e) { return { error: `Could not make ${folder}: ${e instanceof Error ? e.message : e}` }; }
   /** @type {import('../../machines/hosts/common.js').RunResult} */
   let r;
   try { r = await run('git', [...git, 'clone', '--quiet', '--', url, dir], { timeoutMs: ROJO_PICKER_CLONE_TIMEOUT_MS }); } catch (e) {

@@ -171,14 +171,16 @@ export function createRojoHost({ dataDir, processes = realProcesses, rojoCommand
     return child.pid;
   }
 
+  // Project files and folders are read off the app's own thread: in a Mac's Documents, Desktop or Downloads macOS holds the
+  // first touch until someone answers its question about that folder, and the app must go on meanwhile.
   /** @type {Record<string, (p: *) => Promise<*>|*>} */
   const methods = {
     'rojo.read': async (p) => {
       const file = here(p.file, 'a file');
       if (!readable(file)) throw new Error(`rojo.read answers only a Rojo project file or git's HEAD, not ${paths.basename(file)}`);
       try {
-        if (!fs.statSync(file).isFile()) return { missing: true };
-        return { text: fs.readFileSync(file, 'utf8') };
+        if (!(await fs.promises.stat(file)).isFile()) return { missing: true };
+        return { text: await fs.promises.readFile(file, 'utf8') };
       } catch { return { missing: true }; }
     },
     'rojo.start': async (p) => {
@@ -189,7 +191,7 @@ export function createRojoHost({ dataDir, processes = realProcesses, rojoCommand
       const port = portOf(p.port);
       const logPath = logFile(p.log);
       let isFile = false;
-      try { isFile = fs.statSync(file).isFile(); } catch { /* gone */ }
+      try { isFile = (await fs.promises.stat(file)).isFile(); } catch { /* gone */ }
       if (!isFile) return { error: 'the project file is gone', logDir };
       fs.mkdirSync(logDir, { recursive: true });
       const pid = await serve(file, port, logPath);
@@ -204,6 +206,7 @@ export function createRojoHost({ dataDir, processes = realProcesses, rojoCommand
       const file = p.file == null ? null : here(p.file, 'a project file');
       if (file && !PROJECT_FILE_NAME.test(paths.basename(file))) throw new Error('rojo.check needs a .project.json or .project.jsonc file.');
       const server = await processes.probe(port, ROJO_SERVE_ADDRESS);
+      if (file) await fs.promises.readFile(file).catch(() => {}); // the first touch; projectPlaceIds then never waits for macOS
       return { alive: pid ? processes.alive(pid) : false, server: server ?? null, last: logPath ? lastLine(logPath) : null, logDir,
         ...(file ? { placeIds: projectPlaceIds(file) } : {}) };
     },
@@ -226,7 +229,7 @@ export function createRojoHost({ dataDir, processes = realProcesses, rojoCommand
     'rojo.reveal': async (p) => {
       const folder = here(p.folder, 'a folder');
       let dir = false;
-      try { dir = fs.statSync(folder).isDirectory(); } catch { /* not there */ }
+      try { dir = (await fs.promises.stat(folder)).isDirectory(); } catch { /* not there */ }
       if (!dir) return { ok: false };
       await reveal(osName, folder);
       return { ok: true };
