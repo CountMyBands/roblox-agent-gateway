@@ -85,6 +85,17 @@ test('a violation is left out for good, a caution waits, clear goes; declining t
   assert.match(out.data.note, /^1 clear image\(s\) were already uploaded and are permanent/);
 });
 
+test('approval after restart skips the clear images already uploaded', async () => {
+  const u = await makeUploads({ provider: mixed });
+  await addAccount(u);
+  await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'good1.png', 'iffy.png'), model: MODEL });
+  await u.feature.service.settled();
+  const next = await makeUploads({ dataDir: u.dataDir, roblox: u.roblox, deps: { secrets: u.secrets } });
+  const done = await next.feature.api.approve(1, next.hub);
+  assert.deepEqual(done.result.items.map((item) => item.reference), ['rbxassetid://5000', 'rbxassetid://5001']);
+  assert.equal(posts(next), 2);
+});
+
 test('the partial approval records only uploads Roblox confirmed', async () => {
   const u = await makeUploads({ provider: mixed });
   await addAccount(u);

@@ -404,7 +404,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     // KEYS_HELD_ACCOUNT_TEXT: badge icons go up as the cookie's account, so never a held one's.
     if (needs.cookie && credentials.cookie && keysHook?.heldUsers?.().length) {
       const identity = await roblox.whoAmI(credentials.cookie).catch(() => null);
-      if (!/^[1-9]\d*$/.test(String(identity?.id))) throw new Error(`Could not verify ${KEYS_HELD_ACCOUNT_WHO.cookie} while a Roblox account is on hold in Keys. Check the cookie in Keys and send the request again.`);
+      if (!/^\d+$/.test(String(identity?.id)) || !(Number(identity.id) > 0)) throw new Error(`Could not verify ${KEYS_HELD_ACCOUNT_WHO.cookie} while a Roblox account is on hold in Keys. Check the cookie in Keys and send the request again.`);
       const held = heldAs(identity.id, 'cookie');
       if (held) problems.push(held);
     }
@@ -810,7 +810,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         fileLabels: jobs.map((job) => stage.nameOf(job.probe.path)),
         fileHashes: jobs.map((job) => job.probe.hash),
         ...blockedFields(blockers),
-        batchKind: 'media',
+        batchKind: 'media', insertParent,
         batch: jobs.map((job, index) => ({
           index, name: job.name, asset: job.asset, fileName: stage.nameOf(job.probe.path), kind: previewKind(job.probe), mimeType: job.probe.mimeType,
           dimensions: job.probe.width ? `${job.probe.width} x ${job.probe.height}` : '', duration: job.probe.durationLabel || '',
@@ -831,6 +831,29 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
   }
 
   // -------------------------------------------------- passes and products
+
+  /** @type {import('./requests.js').Runner} */
+  async function createProducts(approved, progress, media) {
+    const { project: place, type, batch: jobs } = approved;
+    const isPass = approved.tool === 'upload_game_passes';
+    const nowCreds = await requireCredentials(place, type, {}, approved);
+    const results = [];
+    for (const [index, job] of jobs.entries()) {
+      const at = job.fileIndex;
+      const skipped = screenedOut(approved, at);
+      if (skipped) { results.push({ name: job.name, ok: false, error: skipped }); continue; }
+      progress(`Creating ${index + 1} of ${jobs.length} as ${nowCreds.label}: ${job.name}`);
+      try {
+        const iconArgs = at >= 0 ? { iconPath: approved.files[at], iconContent: media[at] } : {};
+        const fields = { apiKey: nowCreds.apiKey, universeId: place.universeId, name: job.name, description: job.description, price: job.price, onSale: rules.get('uploads.monetization.createOnSale') !== false, ...iconArgs };
+        const id = isPass ? await roblox.createGamePass(fields) : await roblox.createDeveloperProduct(fields);
+        results.push({ name: job.name, ok: true, id, price: job.price, icon: at >= 0 ? approved.fileLabels?.[at] : null });
+      } catch (error) {
+        results.push({ name: job.name, ok: false, error: errorText(error) });
+      }
+    }
+    return summarize(results, nowCreds.label);
+  }
 
   /** @param {string} tool @param {*} args */
   async function monetizationRequest(tool, args) {
@@ -892,25 +915,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
           name: job.name, price: job.price, priceLabel: robux(job.price), net: netOf(job.price), description: job.description,
           duplicate: taken.has(job.name.toLowerCase()), fileIndex: fileIndex(job), url: null,
         })),
-      }, async (approved, progress, media) => {
-        const nowCreds = await requireCredentials(place, type, {}, approved);
-        const results = [];
-        for (const [index, job] of jobs.entries()) {
-          const at = fileIndex(job);
-          const skipped = screenedOut(approved, at);
-          if (skipped) { results.push({ name: job.name, ok: false, error: skipped }); continue; }
-          progress(`Creating ${index + 1} of ${jobs.length} as ${nowCreds.label}: ${job.name}`);
-          try {
-            const iconArgs = at >= 0 ? { iconPath: approved.files[at], iconContent: media[at] } : {};
-            const fields = { apiKey: nowCreds.apiKey, universeId: place.universeId, name: job.name, description: job.description, price: job.price, onSale: rules.get('uploads.monetization.createOnSale') !== false, ...iconArgs };
-            const id = isPass ? await roblox.createGamePass(fields) : await roblox.createDeveloperProduct(fields);
-            results.push({ name: job.name, ok: true, id, price: job.price, icon: job.icon ? stage.nameOf(job.icon.path) : null });
-          } catch (error) {
-            results.push({ name: job.name, ok: false, error: errorText(error) });
-          }
-        }
-        return summarize(results, nowCreds.label);
-      });
+      }, createProducts);
       iconPreview(request);
       return request;
     } finally {
@@ -919,6 +924,48 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
   }
 
   // -------------------------------------------------------------- badges
+
+  /** @type {import('./requests.js').Runner} */
+  async function createBadges(approved, progress, media) {
+    const { project: place, batch: jobs, paid } = approved;
+    const needsCookie = UPLOADS_BADGES_ICON_NEEDS_COOKIE && approved.files.length > 0;
+    const nowCreds = await requireCredentials(place, 'Badges', { cookie: needsCookie }, approved);
+    const results = [];
+    for (const [index, job] of jobs.entries()) {
+      // A badge whose icon was flagged is not created at all: badges can
+      // never be deleted, and one with the default icon is not what was asked.
+      const skipped = UPLOADS_BADGES_SKIP_FLAGGED_ICON ? screenedOut(approved, job.fileIndex) : null;
+      if (skipped) { results.push({ name: job.name, ok: false, error: skipped }); continue; }
+      progress(`Creating badge ${index + 1} of ${jobs.length} as ${nowCreds.label}: ${job.name}`);
+      try {
+        const currentQuota = Number(await roblox.badgeQuota(place.universeId));
+        const expectedCost = currentQuota > 0 ? 0 : Number(await roblox.badgeCreationPrice());
+        if (expectedCost > 0 && !paid && UPLOADS_BADGES_PAID_NEEDS_EXPLICIT_SOURCE) throw new Error(`Free quota ran out and no payment source was authorised (would cost ${robux(expectedCost)}).`);
+        const id = await roblox.createBadge({
+          apiKey: nowCreds.apiKey, universeId: place.universeId, name: job.name, description: job.description,
+          paymentSource: /** @type {*} */ (UPLOADS_BADGES_PAYMENT_SOURCES)[paid || 'user'], expectedCost,
+          active: rules.get('uploads.badges.createActive') !== false,
+        });
+        // Badges are created with the default icon; setting the real one is
+        // a separate cookie call that must not undo the creation.
+        let icon = null;
+        const at = job.fileIndex;
+        if (at >= 0) {
+          try {
+            progress(`Setting the icon for ${job.name}...`);
+            const outcome = await roblox.setBadgeIcon({ cookie: nowCreds.cookie, badgeId: id, filePath: approved.files[at], fileContent: media[at] });
+            icon = { ok: true, assetId: outcome.assetId };
+          } catch (error) {
+            icon = { ok: false, error: errorText(error) };
+          }
+        }
+        results.push({ name: job.name, ok: true, id, cost: expectedCost, icon });
+      } catch (error) {
+        results.push({ name: job.name, ok: false, error: errorText(error) });
+      }
+    }
+    return summarize(results, nowCreds.label);
+  }
 
   /** @param {*} args */
   async function badgesRequest(args) {
@@ -982,51 +1029,32 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         fileHashes: files.map((file) => file.hash),
         blocked: unauthorised || blockedFields(blockers).blocked,
         blockedReason: unauthorised ? `Not enough free badge quota (${Math.max(0, quota)} left, ${jobs.length} requested) and no payment source was authorised.` : blockers[0] || null,
-        batchKind: 'badges',
+        batchKind: 'badges', paid,
         batch: jobs.map((job) => ({ name: job.name, description: job.description, fileIndex: fileIndex(job), url: null })),
-      }, async (approved, progress, media) => {
-        const nowCreds = await requireCredentials(place, 'Badges', { cookie: needsCookie }, approved);
-        const results = [];
-        for (const [index, job] of jobs.entries()) {
-          // A badge whose icon was flagged is not created at all: badges can
-          // never be deleted, and one with the default icon is not what was asked.
-          const skipped = UPLOADS_BADGES_SKIP_FLAGGED_ICON ? screenedOut(approved, fileIndex(job)) : null;
-          if (skipped) { results.push({ name: job.name, ok: false, error: skipped }); continue; }
-          progress(`Creating badge ${index + 1} of ${jobs.length} as ${nowCreds.label}: ${job.name}`);
-          try {
-            const currentQuota = Number(await roblox.badgeQuota(place.universeId));
-            const expectedCost = currentQuota > 0 ? 0 : Number(await roblox.badgeCreationPrice());
-            if (expectedCost > 0 && !paid && UPLOADS_BADGES_PAID_NEEDS_EXPLICIT_SOURCE) throw new Error(`Free quota ran out and no payment source was authorised (would cost ${robux(expectedCost)}).`);
-            const id = await roblox.createBadge({
-              apiKey: nowCreds.apiKey, universeId: place.universeId, name: job.name, description: job.description,
-              paymentSource: /** @type {*} */ (UPLOADS_BADGES_PAYMENT_SOURCES)[paid || 'user'], expectedCost,
-              active: rules.get('uploads.badges.createActive') !== false,
-            });
-            // Badges are created with the default icon; setting the real one is
-            // a separate cookie call that must not undo the creation.
-            let icon = null;
-            const at = fileIndex(job);
-            if (at >= 0) {
-              try {
-                progress(`Setting the icon for ${job.name}...`);
-                const outcome = await roblox.setBadgeIcon({ cookie: nowCreds.cookie, badgeId: id, filePath: approved.files[at], fileContent: media[at] });
-                icon = { ok: true, assetId: outcome.assetId };
-              } catch (error) {
-                icon = { ok: false, error: errorText(error) };
-              }
-            }
-            results.push({ name: job.name, ok: true, id, cost: expectedCost, icon });
-          } catch (error) {
-            results.push({ name: job.name, ok: false, error: errorText(error) });
-          }
-        }
-        return summarize(results, nowCreds.label);
-      });
+      }, createBadges);
       iconPreview(request);
       return request;
     } finally {
       stage.dispose();
     }
+  }
+
+  /** @type {import('./requests.js').Runner} */
+  async function editBadges(approved, progress) {
+    const { project: place, batch: jobs } = approved;
+    const nowCreds = await requireCredentials(place, 'Badge edits', {}, approved);
+    const results = [];
+    for (const [index, job] of jobs.entries()) {
+      progress(`Patching badge ${index + 1} of ${jobs.length} as ${nowCreds.label}: ${job.name}`);
+      try {
+        await roblox.updateBadge({ apiKey: nowCreds.apiKey, badgeId: job.badgeId, name: job.nameAfter ?? undefined, description: job.descriptionAfter ?? undefined });
+        const after = await roblox.getBadge(job.badgeId).catch(() => null);
+        results.push({ asset: job.badgeId, badge_id: job.badgeId, ok: true, id: job.badgeId, name: after?.name ?? job.nameAfter, description: after?.description ?? job.descriptionAfter });
+      } catch (error) {
+        results.push({ asset: job.badgeId, badge_id: job.badgeId, ok: false, error: errorText(error) });
+      }
+    }
+    return summarize(results, nowCreds.label);
   }
 
   /** @param {*} args */
@@ -1057,24 +1085,46 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         badgeId: job.badgeId, name: job.current?.name || job.badgeId, asset: job.badgeId, nameBefore: job.current?.name || 'unknown', nameAfter: job.name,
         descriptionBefore: job.current?.description || '', descriptionAfter: job.description,
       })),
-    }, async (approved, progress) => {
-      const nowCreds = await requireCredentials(place, 'Badge edits', {}, approved);
-      const results = [];
-      for (const [index, job] of jobs.entries()) {
-        progress(`Patching badge ${index + 1} of ${jobs.length} as ${nowCreds.label}: ${job.current?.name || job.badgeId}`);
-        try {
-          await roblox.updateBadge({ apiKey: nowCreds.apiKey, badgeId: job.badgeId, name: job.name ?? undefined, description: job.description ?? undefined });
-          const after = await roblox.getBadge(job.badgeId).catch(() => null);
-          results.push({ asset: job.badgeId, badge_id: job.badgeId, ok: true, id: job.badgeId, name: after?.name ?? job.name, description: after?.description ?? job.description });
-        } catch (error) {
-          results.push({ asset: job.badgeId, badge_id: job.badgeId, ok: false, error: errorText(error) });
-        }
-      }
-      return summarize(results, nowCreds.label);
-    });
+    }, editBadges);
   }
 
   // ------------------------------------------- gamepass and product edits
+
+  /** @type {import('./requests.js').Runner} */
+  async function editProducts(approved, progress, media) {
+    const { project: place, type, batch: jobs } = approved;
+    const isPass = approved.tool === 'update_game_passes';
+    const noun = isPass ? 'gamepass' : 'developer product';
+    const idKey = isPass ? 'game_pass_id' : 'product_id';
+    const nowCreds = await requireCredentials(place, type, {}, approved);
+    const results = [];
+    for (const [index, job] of jobs.entries()) {
+      // A flagged icon skips the whole edit, so no half of it lands.
+      const at = job.fileIndex;
+      const skipped = screenedOut(approved, at);
+      if (skipped) { results.push({ asset: job.id, [idKey]: job.id, ok: false, error: skipped }); continue; }
+      progress(`Patching ${noun} ${index + 1} of ${jobs.length} as ${nowCreds.label}: ${job.name}`);
+      try {
+        const fields = {
+          apiKey: nowCreds.apiKey, universeId: place.universeId, name: job.nameAfter ?? undefined, description: job.descriptionAfter ?? undefined,
+          price: job.price ?? undefined, isForSale: job.isForSale ?? undefined, ...(at >= 0 ? { iconPath: approved.files[at], iconContent: media[at] } : {}),
+        };
+        await (isPass ? roblox.updateGamePass({ ...fields, gamePassId: job.id }) : roblox.updateDeveloperProduct({ ...fields, productId: job.id }));
+        const after = await (isPass ? roblox.getGamePass(nowCreds.apiKey, place.universeId, job.id) : roblox.getDeveloperProduct(nowCreds.apiKey, place.universeId, job.id)).catch(() => null);
+        results.push({
+          asset: job.id, [idKey]: job.id, ok: true, id: job.id,
+          name: after?.name ?? job.nameAfter ?? job.nameBefore,
+          description: after?.description ?? job.descriptionAfter ?? job.descriptionBefore,
+          price: priceOf(after) ?? job.price ?? job.currentPrice,
+          is_for_sale: after?.isForSale ?? job.isForSale ?? job.currentSale,
+          icon: at >= 0 ? approved.fileLabels?.[at] : null,
+        });
+      } catch (error) {
+        results.push({ asset: job.id, [idKey]: job.id, ok: false, error: errorText(error) });
+      }
+    }
+    return summarize(results, nowCreds.label);
+  }
 
   /** @param {string} tool @param {*} args */
   async function monetizationUpdatesRequest(tool, args) {
@@ -1150,40 +1200,12 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         batchKind: 'monetization-edits',
         batch: jobs.map((job) => ({
           id: job.id, name: label(job), asset: job.id, nameBefore: job.current?.name || 'unknown', nameAfter: job.name, duplicate: duplicate(job),
+          price: job.price, isForSale: job.isForSale, currentPrice: priceOf(job.current), currentSale: job.current?.isForSale ?? null,
           priceBefore: priceLabel(priceOf(job.current)) || 'unknown', priceAfter: priceLabel(job.price), net: job.price != null ? netOf(job.price) : null,
           descriptionBefore: job.current?.description || '', descriptionAfter: job.description,
           saleBefore: saleLabel(job.current?.isForSale) || 'unknown', saleAfter: saleLabel(job.isForSale), fileIndex: fileIndex(job), url: null,
         })),
-      }, async (approved, progress, media) => {
-        const nowCreds = await requireCredentials(place, type, {}, approved);
-        const results = [];
-        for (const [index, job] of jobs.entries()) {
-          // A flagged icon skips the whole edit, so no half of it lands.
-          const at = fileIndex(job);
-          const skipped = screenedOut(approved, at);
-          if (skipped) { results.push({ asset: job.id, [idKey]: job.id, ok: false, error: skipped }); continue; }
-          progress(`Patching ${noun} ${index + 1} of ${jobs.length} as ${nowCreds.label}: ${label(job)}`);
-          try {
-            const fields = {
-              apiKey: nowCreds.apiKey, universeId: place.universeId, name: job.name ?? undefined, description: job.description ?? undefined,
-              price: job.price ?? undefined, isForSale: job.isForSale ?? undefined, ...(at >= 0 ? { iconPath: approved.files[at], iconContent: media[at] } : {}),
-            };
-            await (isPass ? roblox.updateGamePass({ ...fields, gamePassId: job.id }) : roblox.updateDeveloperProduct({ ...fields, productId: job.id }));
-            const after = await read(nowCreds.apiKey, job.id).catch(() => null);
-            results.push({
-              asset: job.id, [idKey]: job.id, ok: true, id: job.id,
-              name: after?.name ?? job.name ?? job.current?.name ?? null,
-              description: after?.description ?? job.description ?? job.current?.description ?? null,
-              price: priceOf(after) ?? job.price ?? priceOf(job.current),
-              is_for_sale: after?.isForSale ?? job.isForSale ?? job.current?.isForSale ?? null,
-              icon: job.icon ? stage.nameOf(job.icon.path) : null,
-            });
-          } catch (error) {
-            results.push({ asset: job.id, [idKey]: job.id, ok: false, error: errorText(error) });
-          }
-        }
-        return summarize(results, nowCreds.label);
-      });
+      }, editProducts);
       iconPreview(request);
       return request;
     } finally {
@@ -1192,6 +1214,59 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
   }
 
   // ---------------------------------------------------------- animations
+
+  /** @param {Target} target @param {string[]} paths @param {*} options */
+  async function uploadStudioAnimations(target, paths, { description, groupId, asWho }) {
+    const outcome = await studio.createAnimations(target, { paths, description, groupId, held: heldForStudio() });
+    if (outcome.error) return { error: outcome.error };
+    const report = outcome.report;
+    activity.event({ type: 'upload', machine: target.machine, studio: target.fullId, message: `upload_animations: ${report.uploaded}/${report.total} uploaded as ${report.creatorType}${groupId ? ` ${groupId}` : ''}${report.failed === 0 ? '' : ` (${report.failed} failed)`}` });
+    return { report };
+  }
+
+  /** @param {Target} target @param {string[]} paths @param {*} options */
+  async function uploadKeyAnimations(target, paths, { description, creator, creatorType, keyLabel, asWho }) {
+    const creds = await requireCredentials(null, 'Animations');
+    const items = [];
+    for (const [index, assetPath] of paths.entries()) {
+      const exported = await studio.exportAnimation(target, assetPath);
+      if ('error' in exported) { items.push({ asset: assetPath, name: assetPath.split('.').pop(), ok: false, error: exported.error }); continue; }
+      try {
+        const assetId = await roblox.createAsset({
+          apiKey: creds.apiKey, assetType: 'Animation', displayName: exported.name, description, creator,
+          filePath: `${exported.name}.rbxm`, fileContent: exported.content,
+        });
+        items.push({ asset: assetPath, name: exported.name, ok: true, id: Number(assetId) || assetId, reference: `rbxassetid://${assetId}` });
+      } catch (error) {
+        items.push({ asset: assetPath, name: exported.name, ok: false, error: errorText(error) });
+        // KEYS_HOLD_MODERATED: Roblox moderated the key's account: held now, and the rest are not sent.
+        if (creds.signer && keysHook?.noteError?.(creds.signer.keyId, errorText(error))) {
+          const why = (await keysHook.resolve(useOf('Animations') ?? ''))?.held ?? errorText(error);
+          for (const rest of paths.slice(index + 1)) items.push({ asset: rest, name: rest.split('.').pop(), ok: false, error: why });
+          break;
+        }
+      }
+    }
+    const uploaded = items.filter((item) => item.ok).length;
+    const report = { route: 'open-cloud', key: keyLabel, creatorType, creatorId: Number(creator.id), total: items.length, uploaded, failed: items.length - uploaded, items };
+    activity.event({ type: 'upload', machine: target.machine, studio: target.fullId, message: `upload_animations: ${uploaded}/${items.length} uploaded as ${asWho}${report.failed === 0 ? '' : ` (${report.failed} failed)`}` });
+    return report;
+  }
+
+  /** @type {import('./requests.js').Runner} */
+  async function runAnimations(approved) {
+    const target = parseTarget(approved.target);
+    if ('problem' in target) throw new Error(target.problem);
+    const paths = approved.batch.map((/** @type {*} */ row) => row.asset);
+    const options = approved.animation;
+    if (options.creator) {
+      const report = await uploadKeyAnimations(target, paths, options);
+      return summarize(report.items, options.asWho);
+    }
+    const outcome = await uploadStudioAnimations(target, paths, options);
+    if (outcome.error) throw new Error(outcome.error);
+    return summarize(outcome.report.items, options.asWho);
+  }
 
   /**
    * upload_animations: KeyframeSequences become Animation assets through
@@ -1241,16 +1316,9 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       }
     }
     const asWho = groupId ? `group ${groupId}${account?.group ? ` (as user ${account.userId}, ${account.group.role ?? 'member'}, rank ${account.group.rank ?? '?'})` : ''}` : "the Studio's signed-in user";
-    const run = async () => {
-      const outcome = await studio.createAnimations(target, { paths, description, groupId, held: heldForStudio() });
-      if (outcome.error) return { error: outcome.error };
-      const report = outcome.report;
-      activity.event({ type: 'upload', machine: target.machine, studio: target.fullId, message: `upload_animations: ${report.uploaded}/${report.total} uploaded as ${report.creatorType}${groupId ? ` ${groupId}` : ''}${report.failed === 0 ? '' : ` (${report.failed} failed)`}` });
-      return { report };
-    };
-
+    const animation = { description, groupId, asWho };
     if (rules.get('uploads.autoUpload.animations')) {
-      const outcome = await run();
+      const outcome = await uploadStudioAnimations(target, paths, animation);
       if (outcome.error) return result({ ok: false, stage: 'upload', error: outcome.error }, true);
       const report = outcome.report;
       const ok = report.failed === 0;
@@ -1272,13 +1340,9 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         { label: 'Description', value: description, block: true },
       ],
       banners: [{ level: 'info', text: 'Animation assets cannot be deleted afterwards, only archived.' }],
-      files: [], batchKind: 'animations',
+      files: [], batchKind: 'animations', animation,
       batch: paths.map((/** @type {string} */ p) => ({ name: p.split('.').pop(), asset: p })),
-    }, async () => {
-      const outcome = await run();
-      if (outcome.error) throw new Error(outcome.error);
-      return summarize(outcome.report.items, asWho);
-    });
+    }, runAnimations);
     activity.event({ type: 'upload-approval', message: `upload_animations request #${request.id} waits for approval (Animation uploads wait for approval is on)`, id: request.id });
     return finishRequest(request);
   }
@@ -1313,35 +1377,9 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         note: `Dry run: nothing was uploaded or queued.${missing.length ? ` The key lacks ${missing.join(', ')}, so the upload would fail.` : ''} Call again without dry_run to upload.`,
       });
     }
-    const run = async () => {
-      const creds = await requireCredentials(null, 'Animations');
-      const items = [];
-      for (const [index, assetPath] of paths.entries()) {
-        const exported = await studio.exportAnimation(target, assetPath);
-        if ('error' in exported) { items.push({ asset: assetPath, name: assetPath.split('.').pop(), ok: false, error: exported.error }); continue; }
-        try {
-          const assetId = await roblox.createAsset({
-            apiKey: creds.apiKey, assetType: 'Animation', displayName: exported.name, description, creator,
-            filePath: `${exported.name}.rbxm`, fileContent: exported.content,
-          });
-          items.push({ asset: assetPath, name: exported.name, ok: true, id: Number(assetId) || assetId, reference: `rbxassetid://${assetId}` });
-        } catch (error) {
-          items.push({ asset: assetPath, name: exported.name, ok: false, error: errorText(error) });
-          // KEYS_HOLD_MODERATED: Roblox moderated the key's account: held now, and the rest are not sent.
-          if (creds.signer && keysHook?.noteError?.(creds.signer.keyId, errorText(error))) {
-            const why = (await keysHook.resolve(useOf('Animations') ?? ''))?.held ?? errorText(error);
-            for (const rest of paths.slice(index + 1)) items.push({ asset: rest, name: rest.split('.').pop(), ok: false, error: why });
-            break;
-          }
-        }
-      }
-      const uploaded = items.filter((item) => item.ok).length;
-      const report = { route: 'open-cloud', key: keyLabel, creatorType, creatorId: Number(creator.id), total: items.length, uploaded, failed: items.length - uploaded, items };
-      activity.event({ type: 'upload', machine: target.machine, studio: target.fullId, message: `upload_animations: ${uploaded}/${items.length} uploaded as ${asWho}${report.failed === 0 ? '' : ` (${report.failed} failed)`}` });
-      return report;
-    };
+    const animation = { description, creator, creatorType, keyLabel, asWho };
     if (rules.get('uploads.autoUpload.animations')) {
-      const report = await run();
+      const report = await uploadKeyAnimations(target, paths, animation);
       const ok = report.failed === 0;
       return result({ ok, ...report, note: ok ? UPLOADS_TEXT_ANIMATIONS_OK : UPLOADS_TEXT_ANIMATIONS_FAILED }, !ok && report.uploaded === 0);
     }
@@ -1360,12 +1398,9 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         { level: 'info', text: 'Animation assets cannot be deleted afterwards, only archived.' },
         ...(missing.length ? [{ level: 'warning', text: `The key ${keyLabel} lacks ${missing.join(', ')}: Roblox will refuse the upload.` }] : []),
       ],
-      files: [], batchKind: 'animations',
+      files: [], batchKind: 'animations', animation,
       batch: paths.map((/** @type {string} */ p) => ({ name: p.split('.').pop(), asset: p })),
-    }, async () => {
-      const report = await run();
-      return summarize(report.items, asWho);
-    });
+    }, runAnimations);
     activity.event({ type: 'upload-approval', message: `upload_animations request #${request.id} waits for approval (Animation uploads wait for approval is on)`, id: request.id });
     return finishRequest(request);
   }
@@ -1429,6 +1464,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       }, true);
     }
     const earlyItems = early ? { items: agentItems(request) } : {};
+    if (request.resend) return result({ ok: false, ...base, error: request.error, ...earlyItems }, true);
     if (request.state === 'failed') return result({ ok: false, ...base, error: request.error, ...(items ? { items: items.map(stripIndex) } : earlyItems), note: UPLOADS_TEXT_FAILED_AFTER_APPROVAL }, true);
     if (request.state === 'expired') {
       return result({ ok: false, ...base, error: request.error || fill(String(rules.def('uploads.approvalExpiryHours').agentText), { id: request.id, ttlHours: ttlHours() }), ...earlyItems, note: sentNote }, true);
@@ -1872,11 +1908,76 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
   function revivedRunner(request) {
     const spec = MEDIA_TOOLS[request.tool];
     const jobs = (request.batch || []).map((/** @type {*} */ row, /** @type {number} */ i) => ({ asset: row.asset, name: row.name, description: row.description, probe: { hash: request.fileHashes?.[i] } }));
-    return mediaRunner({ spec, assetType: spec.assetType, jobs, place: request.project, insertParent: null, target: null });
+    const target = parseTarget(request.target ?? request.project?.target);
+    return mediaRunner({ spec, assetType: spec.assetType, jobs, place: request.project, insertParent: request.insertParent ?? null, target: 'problem' in target ? null : target });
   }
 
-  // A reopened request still waiting when the gateway restarted gets its runner back (the others fail as before).
-  for (const request of queue.pending()) if (request.ownerReview && MEDIA_TOOLS[request.tool]) queue.runners.set(request.id, revivedRunner(request));
+  /**
+   * Restore the work, never an approval. The same runners recheck credentials and the queue verifies the
+   * snapshot hashes at upload time. Older cards sometimes kept only display text for an edit.
+   * @param {UploadRequest} request @returns {import('./requests.js').Runner|null}
+   */
+  function pendingRunner(request) {
+    const { batch, files, fileHashes, tool } = request;
+    if (!Array.isArray(batch) || !batch.length || !batch.every(isRecord)) return null;
+    if (!Array.isArray(files) || !Array.isArray(fileHashes) || files.length !== fileHashes.length
+      || !files.every((file, i) => typeof file === 'string' && fileHashes[i] && fs.existsSync(file))) return null;
+    if (tool === 'upload_animations') {
+      if (!request.animation || 'problem' in parseTarget(request.target) || !batch.every((/** @type {*} */ row) => row.asset)) return null;
+      return runAnimations;
+    }
+    if (!request.project?.universeId || !request.project.creatorId || !request.project.creatorType) return null;
+    if (Object.hasOwn(MEDIA_TOOLS, tool)) {
+      if (batch.length !== files.length || !batch.every((/** @type {*} */ row) => row.name)) return null;
+      if (MEDIA_TOOLS[tool].insert && (!request.insertParent?.path || 'problem' in parseTarget(request.target))) return null;
+      return revivedRunner(request);
+    }
+    if (tool === 'update_badges') return batch.every((/** @type {*} */ row) => row.badgeId) ? editBadges : null;
+    if (!batch.every((/** @type {*} */ row) => Number.isInteger(row.fileIndex) && row.fileIndex < files.length)) return null;
+    if (tool === 'upload_badges') {
+      // The old card was explicit about whose funds (if any) the caller authorised.
+      if (request.paid === undefined) {
+        const source = request.fields?.find((/** @type {*} */ field) => field.label === 'Payment source')?.value;
+        request.paid = Object.keys(UPLOADS_BADGES_PAYMENT_SOURCES).find((key) => source === `${key} funds`) ?? null;
+        if (!request.paid && source !== 'not authorised') return null;
+      }
+      if (request.paid !== null && !Object.hasOwn(UPLOADS_BADGES_PAYMENT_SOURCES, request.paid)) return null;
+      return createBadges;
+    }
+    if (tool === 'upload_game_passes' || tool === 'upload_products') return createProducts;
+    if (tool === 'update_game_passes' || tool === 'update_products') {
+      for (const row of batch) {
+        if (!row.id) return null;
+        if (row.price === undefined && row.priceAfter != null) {
+          const price = Number(String(row.priceAfter).replaceAll(',', '').replace(/ Robux$/, ''));
+          if (!Number.isInteger(price) || price < 0 || robux(price) !== row.priceAfter) return null;
+          row.price = price;
+        }
+        if (row.isForSale === undefined && row.saleAfter != null) {
+          if (!['on sale', 'off sale'].includes(row.saleAfter)) return null;
+          row.isForSale = row.saleAfter === 'on sale';
+        }
+      }
+      return editProducts;
+    }
+    return null;
+  }
+
+  for (const request of queue.pending()) {
+    const runner = pendingRunner(request);
+    if (runner) {
+      queue.runners.set(request.id, runner);
+      // There is no automatic decision in progress after a restart.
+      if (!hasImages(request)) request.noAutoDecide = true;
+      continue;
+    }
+    const error = `The gateway could not restore the saved files or instructions. Send the remaining items again.${alreadyUploaded(request)}`;
+    Object.assign(request, {
+      state: 'failed', resend: true, error, finishedAt: queue.iso(),
+      result: { items: rowsOf(request).map(() => ({ ok: false, error })) },
+    });
+    activity.event({ type: 'upload', id: request.id, message: `Upload request #${request.id}: ${error}` });
+  }
 
   const api = {
     events,

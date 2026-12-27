@@ -68,10 +68,15 @@ export class RequestQueue extends EventEmitter {
     // and may already have reached Roblox: it is never run a second time.
     if (UPLOADS_RESTART_FAIL_IN_FLIGHT) {
       for (const item of this.items) {
-        if (item.state === 'approved' || item.state === 'running') {
+        if (item.state === 'approved' || item.state === 'running' || item.partRunning) {
           item.state = 'failed';
+          item.partRunning = false;
+          item.progress = null;
           item.error = UPLOADS_RESTART_FAIL_IN_FLIGHT_TEXT;
           item.finishedAt = this.iso();
+        }
+        if (item.review?.state === 'running') {
+          item.review = { state: 'error', error: 'The gateway restarted during screening. Review the files or choose Screen again.' };
         }
       }
     }
@@ -79,7 +84,8 @@ export class RequestQueue extends EventEmitter {
 
   save() {
     if (this.loadError) throw this.loadError;
-    const items = this.items.slice(-this.maxHistory);
+    // The history limit must never evict work still waiting for a decision or a result.
+    const items = this.items.filter((item, i) => !isTerminal(item.state) || i >= this.items.length - this.maxHistory);
     writeFileAtomic(this.file, JSON.stringify({ nextId: this.nextId, items }, null, 2));
   }
 
@@ -130,7 +136,8 @@ export class RequestQueue extends EventEmitter {
   /** @param {UploadRequest} request @param {Record<string, *>} patch */
   update(request, patch) {
     Object.assign(request, patch);
-    this.save();
+    // Polling progress is live only. A restart ends the upload, so there is no progress to resume.
+    if (!Object.keys(patch).every((key) => key === 'progress')) this.save();
     this.emit('changed', request);
     if (isTerminal(request.state)) this.settle(request);
     else this.wakeEarly(request);

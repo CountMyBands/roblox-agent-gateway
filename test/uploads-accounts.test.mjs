@@ -195,8 +195,22 @@ test('requests and accounts survive a restart of the feature', async () => {
   const again = await makeUploads({ values: WAITS, dataDir: u.dataDir, deps: { secrets: u.secrets } });
   assert.equal(again.feature.api.list().pending.length, 1);
   assert.equal((await again.feature.api.accounts.list()).accounts.length, 1);
-  // Its runner died with the old process: approving fails it rather than guessing.
+  // Approval still sends the reviewed snapshot and uses the current key.
   const r = await again.feature.api.approve(1, again.hub);
-  assert.equal(r.state, 'failed');
-  assert.match(r.error, /Nothing left to run/);
+  assert.equal(r.state, 'completed');
+  assert.equal(r.result.items[0].reference, 'rbxassetid://5000');
+});
+
+test('an unresumable request leaves Waiting with instructions to send it again', async () => {
+  const u = await makeUploads({ values: WAITS });
+  await pending(u);
+  fs.unlinkSync(u.feature.api.get(1).files[0]);
+  const again = await makeUploads({ dataDir: u.dataDir, deps: { secrets: u.secrets } });
+  const { pending: waiting, history } = again.feature.api.list();
+  assert.equal(waiting.length, 0);
+  assert.match(history[0].result.items[0].error, /Send the remaining items again/);
+  const status = await again.call('asset_request_status', { request_id: 1 });
+  assert.match(status.data.error, /Send the remaining items again/);
+  assert.doesNotMatch(JSON.stringify(status.data), /Approved/);
+  assert.ok(again.activity.list().some((e) => /Send the remaining items again/.test(e.message)));
 });

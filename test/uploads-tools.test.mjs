@@ -376,6 +376,42 @@ test('badges: counted against the free daily quota, blocked past it unless paid 
   assert.equal(created[1].field('paymentSourceType'), '1');
 });
 
+test('restart restores approvals for passes, products, badges, edits, animations and mesh insertion', async () => {
+  const values = { global: { 'uploads.autoUpload.passEdits': false, 'uploads.autoUpload.icons': false, 'uploads.autoUpload.animations': false, 'uploads.autoUpload.meshes': false } };
+  const u = await makeUploads({ values, deps: { approvalWaitMs: 1 } });
+  await addAccount(u, { cookie: 'GOOD-COOKIE' });
+  const mesh = path.join(u.dataDir, 'rock.fbx');
+  fs.writeFileSync(mesh, 'fbx bytes');
+  const icon = writePng(u.dataDir, 'badge.png');
+  const requests = [
+    ['upload_products', { products: [{ name: 'Coins', price: 10 }] }],
+    ['upload_game_passes', { game_passes: [{ name: 'Speed', price: 50 }] }],
+    ['upload_badges', { badges: [{ name: 'One', icon }], paid: 'group' }],
+    ['update_badges', { badges: [{ badge_id: '900', name: 'Two' }] }],
+    ['update_game_passes', { game_passes: [{ game_pass_id: '700', price: 1500, is_for_sale: false }] }],
+    ['upload_animations', { instance_paths: ['game.Workspace.Rig.AnimSaves.Walk'] }],
+    ['upload_meshes', { meshes: [{ file: mesh }], parent: 'game.Workspace.Props' }],
+  ];
+  for (const [tool, args] of requests) {
+    const { data } = await u.call(tool, { target_studio_id: TARGET, model: MODEL, ...args });
+    assert.equal(data.state, 'pending', JSON.stringify(data));
+  }
+  await u.feature.service.settled();
+  const again = await makeUploads({ dataDir: u.dataDir, deps: { secrets: u.secrets } });
+  assert.equal(again.feature.api.needsYouCount(), requests.length);
+  assert.equal(again.roblox.calls.length, 0);
+  const results = [];
+  for (const { id } of again.feature.api.list().pending) {
+    const done = await again.feature.api.approve(id, again.hub);
+    assert.equal(done.state, 'completed', done.error);
+    results.push(done.result.items[0]);
+  }
+  assert.equal(results[2].icon.assetId, '4242');
+  assert.equal(results[3].name, 'Two');
+  assert.equal(results[4].price, 1500);
+  assert.equal(results[6].inserted.path, 'game.Workspace.Props.Rock');
+});
+
 test('badge edits are a batch with nothing to review, read back after moderation', async () => {
   const u = await makeUploads();
   await addAccount(u);
