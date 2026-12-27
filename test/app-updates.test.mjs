@@ -11,7 +11,8 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import express from 'express';
-import { cannotReplace, compareVersions, failedSwap, findUnpacked, installTarget, swapScript, createUpdater, platformKey } from '../app/updater.js';
+import { spawnSync } from 'node:child_process';
+import { cannotReplace, compareVersions, failedSwap, filesBelow, findUnpacked, installTarget, ownDownload, swapScript, createUpdater, platformKey } from '../app/updater.js';
 import { createReleases, assetFor } from '../app/releases.js';
 import { createGateway } from '../src/core/gateway.js';
 import { startServer } from '../src/core/server.js';
@@ -56,8 +57,100 @@ test('swapScript: waits for the old process, copies, reopens; the Mac keeps the 
   const win = swapScript({ platform: 'win32', pid: 77, unpacked: 'C:\\s', target: "C:\\Apps\\O'Neil", exe: 'C:\\Apps\\app.exe', log: 'C:\\l.txt', rollback: true });
   assert.match(win, /Get-Process -Id 77/);
   assert.match(win, /robocopy 'C:\\s' 'C:\\Apps\\O''Neil'/);
-  assert.match(win, /LASTEXITCODE -ge 8/);
+  assert.match(win, /\$copied = \$LASTEXITCODE\n[^]*if \(\$copied -ge 8\) \{ "putting the old app back"/);
+  assert.match(win, /^"\[\$\(Get-Date\)\] waiting for pid 77 to exit"$/m, "each run starts with the line failedSwap looks for, as the Mac's");
   assert.doesNotMatch(swapScript({ platform: 'win32', pid: 1, unpacked: 'a', target: 'b', exe: 'c', log: 'd', rollback: false }), /putting the old app back/);
+});
+
+/** Files from {"folder/name": text}. @param {string} root @param {Record<string, string>} files */
+function lay(root, files) {
+  for (const [name, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+    fs.writeFileSync(path.join(root, name), text);
+  }
+  return root;
+}
+
+test('the Windows swap, run for real on temp folders: new files in, old app files out, the uninstaller and the person\'s files kept, and every failure read from its log', { skip: process.platform !== 'win32' && 'Windows only' }, () => {
+  const target = lay(temp(), { 'app.exe': 'old', 'gone.dll': 'old', 'resources/app.asar': 'old', 'resources/gone.txt': 'old', 'Uninstall App.exe': 'installer', 'resources/mine.txt': 'mine' });
+  const unpacked = lay(temp(), { 'app.exe': 'new', 'resources/app.asar': 'new', 'new.dll': 'new' });
+  const dir = temp();
+  const log = path.join(dir, 'update.log');
+  const swap = (/** @type {string} */ from) => {
+    const script = swapScript({ platform: 'win32', pid: spawnSync(process.execPath, ['-e', ''], { windowsHide: true }).pid, unpacked: from, target, exe: path.join(target, 'app.exe'), log, remove: ['gone.dll', 'resources/gone.txt'] });
+    // All of it but the last step, which would open the app.
+    const file = path.join(dir, 'swap.ps1');
+    fs.writeFileSync(file, script.split('\n').filter((line) => !line.startsWith('Start-Process')).join('\n').replaceAll('/R:5 /W:2', '/R:0 /W:0'));
+    const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file], { windowsHide: true, encoding: 'utf8', timeout: 60_000 });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  // A copy that fails (there is nothing to copy from) takes nothing away.
+  swap(path.join(dir, 'nowhere'));
+  assert.ok(fs.existsSync(path.join(target, 'gone.dll')));
+  assert.match(String(failedSwap(log)), /robocopy exit code 16/);
+  assert.equal(failedSwap(log), null, 'told once');
+  swap(path.join(dir, 'nowhere'));
+  assert.match(String(failedSwap(log)), /robocopy exit code 16/, 'the second failure is told too');
+  swap(unpacked);
+  assert.equal(failedSwap(log), null);
+  assert.deepEqual(filesBelow(target), ['Uninstall App.exe', 'app.exe', 'new.dll', 'resources/app.asar', 'resources/mine.txt']);
+  assert.equal(fs.readFileSync(path.join(target, 'app.exe'), 'utf8'), 'new');
+});
+
+test('ownDownload: only what the updater itself put in its folder', () => {
+  assert.deepEqual(['RAG-3.0.7-win32-x64.zip', 'RAG-3.0.7-darwin-arm64.zip.tmp', 'staging-3.0.7'].map(ownDownload), ['3.0.7', '3.0.7', '3.0.7']);
+  assert.deepEqual(['3.0.7', '3.0.7.partial', 'update.log', 'swap.ps1', 'shipped.json', 'notes.zip', 'staging-mine'].map(ownDownload), Array(7).fill(null));
+});
+
+test("updater: a version's zip and unpacked copy go once it runs; an install clears older ones, never its own, and takes away what the old version brought and the new one lacks", async () => {
+  const dataDir = temp();
+  const updates = path.join(dataDir, 'updates');
+  const exe = 'Roblox Agent Gateway.exe';
+  // What updating to 3.1.0 left, an older update's leftovers, and things that are not the updater's.
+  lay(updates, {
+    'RAG-3.1.0-win32-x64.zip': 'zip', [`staging-3.1.0/${exe}`]: '', 'staging-3.1.0/old.dll': '', 'staging-3.1.0/resources/app.asar': '',
+    'RAG-3.0.9-win32-x64.zip': 'zip', 'RAG-3.0.8-win32-x64.zip.tmp': 'half', [`staging-3.0.9/${exe}`]: '', '3.0.5/latest.json': '{}', 'update.log': '',
+  });
+  const name = 'RAG-3.2.0-win32-x64.zip';
+  const body = 'new app';
+  const hub = 'http://hub.test:4760';
+  /** @type {string[]} */ const during = [];
+  const updater = createUpdater({
+    isPackaged: true, version: '3.1.0', hubOrigin: hub, token: () => 't', dataDir, quit: () => {}, platform: 'win32', arch: 'x64', pid: 4321, execPath: path.join(temp(), exe),
+    fetch: async (url) => (url.endsWith('/api/updates')
+      ? { ok: true, json: async () => ({ latest: { version: '3.2.0', assets: [{ platform: 'win32-x64', name, sha256: sha(body) }] } }) }
+      : { ok: true, status: 200, body: new Response(body).body }),
+    run: async (command, args) => {
+      if (command === 'tar') { during.push(...fs.readdirSync(updates).sort()); lay(args[args.indexOf('-C') + 1], { [exe]: '', 'resources/app.asar': '' }); }
+      return { code: 0, stdout: '', stderr: '' };
+    },
+  });
+  updater.start();
+  try {
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(updates, 'shipped.json'), 'utf8')), { version: '3.1.0', files: [exe, 'old.dll', 'resources/app.asar'] });
+    assert.ok(!fs.existsSync(path.join(updates, 'staging-3.1.0')) && !fs.existsSync(path.join(updates, 'RAG-3.1.0-win32-x64.zip')), "the running version's download is done with");
+    assert.equal(await updater.check(), '3.2.0');
+  } finally { updater.stop(); }
+  assert.deepEqual(during, ['3.0.5', name, 'shipped.json', 'staging-3.2.0', 'update.log'], 'the older ones are gone, the one being installed is there');
+  const script = fs.readFileSync(path.join(updates, 'swap.ps1'), 'utf8');
+  assert.deepEqual(script.split('\n').filter((l) => /Remove-Item/.test(l)).map((l) => /([^\\]+)'$/.exec(l)?.[1]), ['old.dll']);
+  assert.doesNotMatch(script, /\/MIR/);
+});
+
+test('updater: a version the installer put there has no list of its files, so the update removes nothing and says so', async () => {
+  const dataDir = temp();
+  const exe = 'Roblox Agent Gateway.exe';
+  /** @type {string[]} */ const lines = [];
+  const updater = createUpdater({
+    isPackaged: true, version: '3.1.0', hubOrigin: 'http://hub.test', token: () => 't', dataDir, quit: () => {}, log: (l) => lines.push(l), platform: 'win32', arch: 'x64', execPath: path.join(temp(), exe),
+    fetch: async (url) => (url.endsWith('/api/updates')
+      ? { ok: true, json: async () => ({ latest: { version: '3.2.0', assets: [{ platform: 'win32-x64', name: 'RAG-3.2.0-win32-x64.zip', sha256: sha('x') }] } }) }
+      : { ok: true, status: 200, body: new Response('x').body }),
+    run: async (command, args) => { if (command === 'tar') lay(args[args.indexOf('-C') + 1], { [exe]: '' }); return { code: 0, stdout: '', stderr: '' }; },
+  });
+  assert.equal(await updater.check(), '3.2.0');
+  assert.doesNotMatch(fs.readFileSync(path.join(dataDir, 'updates', 'swap.ps1'), 'utf8'), /Remove-Item|\/MIR/);
+  assert.ok(lines.some((l) => /which files 3\.1\.0 brought is not known/.test(l)));
 });
 
 /** A release source like ghReleases, from memory. */
@@ -117,6 +210,40 @@ test('UPDATES_DEVICES_MATCH_HUB: the hub offers only the release of its own vers
   s = await none.check();
   assert.equal(s.latest, null);
   assert.match(s.lastError, /not found/);
+});
+
+test('releases: a Mac build added later to the version the hub runs is offered at the next check, staged here or on GitHub, without a restart', async () => {
+  const both = release('3.0.2');
+  const macName = 'RAG-3.0.2-darwin-arm64.zip';
+  const mac = { platform: 'darwin-arm64', name: macName, size: 3, sha256: sha('mac') };
+  const platforms = (/** @type {*} */ s) => s.latest.assets.map((/** @type {*} */ a) => a.platform);
+
+  // Downloaded from GitHub: only the new file is fetched, beside the one already here.
+  const dataDir = temp();
+  const source = fakeSource([both]);
+  /** @type {string[]} */ const downloaded = [];
+  const hub = createReleases({ dataDir, hubVersion: '3.0.2', releases: { ...source, download: (/** @type {string} */ tag, /** @type {string} */ name, /** @type {string} */ dir) => { downloaded.push(name); return source.download(tag, name, dir); } } });
+  assert.deepEqual(platforms(await hub.check()), ['win32-x64']);
+  both.files[macName] = 'mac';
+  both.manifest = { ...both.manifest, assets: [...both.manifest.assets, mac] };
+  const s = await hub.check();
+  assert.equal(s.lastError, null);
+  assert.deepEqual(platforms(s), ['win32-x64', 'darwin-arm64']);
+  assert.deepEqual(downloaded, ['Roblox-Agent-Gateway-3.0.2-win32-x64.zip', macName]);
+  assert.deepEqual(fs.readdirSync(path.join(dataDir, 'updates')), ['3.0.2']);
+  assert.equal(fs.readFileSync(path.join(dataDir, 'updates', '3.0.2', macName), 'utf8'), 'mac');
+
+  // Staged here by `npm run release`: read from the folder, GitHub never asked.
+  const here = temp();
+  const folder = path.join(here, 'updates', '3.0.2');
+  const winOnly = release('3.0.2');
+  lay(folder, { ...winOnly.files, 'latest.json': JSON.stringify(winOnly.manifest) });
+  const never = async () => assert.fail('a staged release needs no GitHub');
+  const staged = createReleases({ dataDir: here, hubVersion: '3.0.2', releases: { latest: never, release: never, download: never } });
+  assert.deepEqual(platforms(await staged.check()), ['win32-x64']);
+  lay(folder, { [macName]: 'mac', 'latest.json': JSON.stringify({ ...winOnly.manifest, assets: [...winOnly.manifest.assets, mac] }) });
+  const after = await staged.check();
+  assert.deepEqual([platforms(after), after.lastError], [['win32-x64', 'darwin-arm64'], null]);
 });
 
 test('the gateway serves the app: /api/updates, /api/tray and the desktop alert on /api/status', async () => {
