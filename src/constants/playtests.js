@@ -2137,6 +2137,58 @@ export const PLAYTESTS_SCRIPTED_TOKEN_START_SPREAD_MS = 30_000;
 export const PLAYTESTS_SCRIPTED_TOKEN_TURN_TEXT = "{label}: waiting {seconds}s to start the multi-client test on '{machine}': Studio's sign-in token there runs out about now (renewed {renewed}), and players starting together as it runs out sign the account out; after it, the test's server renews it alone";
 
 /**
+ * A multi-client test an agent starts itself with execute_luau (PLAYTESTS_AGENT_TESTS_API in its code) waits its turn as
+ * run_playtest's does: in the launcher's window for its machine, studio.launch.gapMs after the last Studio start there
+ * (STUDIO_LAUNCH_GAP_COUNTS_TEST_STARTS), and never as Studio's sign-in token runs out
+ * (PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN). The call is sent once, unchanged, and answers as soon as Studio does;
+ * the next launch on the machine waits until the test's Studios have started. A Decision says each wait. Any other
+ * execute_luau goes at once.
+ *
+ * Why: these starts were outside both guards. The MacBook was signed out twice on 2026-12-27: at 20:31Z a test's server
+ *   started one second after a copy, and at 23:13Z a test's two players started as the token ran out. Three more
+ *   sign-outs there since 2026-12-24 were a test's server and a copy starting together.
+ * Learned from: the user, 2026-12-27 ("is there anyway we can stop these machines form signing out")
+ * Applies to: execute_luau
+ * Agents are told: PLAYTESTS_AGENT_TESTS_HELD_TEXT.
+ */
+export const PLAYTESTS_AGENT_TESTS_TAKE_TURN = true;
+
+/**
+ * The StudioTestService method that starts a multi-client test's server and players as Studios of their own, for
+ * PLAYTESTS_AGENT_TESTS_TAKE_TURN.
+ *
+ * Why: its other tests play inside the Studio they are started in, so they sign nothing in. Every multi-client start
+ *   agents wrote on 2026-12-26 and 2026-12-27 names it.
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: execute_luau
+ */
+export const PLAYTESTS_AGENT_TESTS_API = 'ExecuteMultiplayerTestAsync';
+
+/**
+ * An agent's multi-client test whose player count its code does not give as a number has started once no new Studio of
+ * it came for this long (ms), for PLAYTESTS_AGENT_TESTS_TAKE_TURN.
+ *
+ * Why: Studio starts a test's players 1 to 3 seconds apart, about 11 seconds after its server.
+ * Learned from: 2026-12-27 (MacBook logs: server 23:12:59Z, players 23:13:10Z and 23:13:13Z)
+ * Applies to: execute_luau
+ */
+export const PLAYTESTS_AGENT_TESTS_SETTLE_MS = 10_000;
+
+/**
+ * An agent is told its test's start was held from this long on (ms).
+ *
+ * Why: a shorter wait is only the checks themselves.
+ * Applies to: execute_luau
+ */
+export const PLAYTESTS_AGENT_TESTS_HELD_NOTE_FROM_MS = 2_000;
+
+/** What an agent is told when its test's start was held (PLAYTESTS_AGENT_TESTS_TAKE_TURN); {placeholders} are filled in at runtime. */
+export const PLAYTESTS_AGENT_TESTS_HELD_TEXT = "The gateway started this multiplayer test {seconds} s after you asked: Studios that start together on '{machine}' can sign its Roblox account out, so they take turns.";
+
+/** Whose wait a Decision names for an agent's own multi-client test (PLAYTESTS_AGENT_TESTS_TAKE_TURN); {target} is its Studio. */
+export const PLAYTESTS_AGENT_TESTS_LABEL_TEXT = "an agent's multiplayer test in {target}";
+
+/**
  * A run's account_warning, and the grey line Devices shows for that machine while Studio there still runs as that
  * account: a copy ran on another Roblox account than the machine's copy before it. {account} and {previous} are the
  * accounts. A warning only: nothing holds the machine (only "Playtests here" and the copy limit do).

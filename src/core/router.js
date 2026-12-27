@@ -92,6 +92,7 @@ import {
  *
  * @typedef {{fullId: string, machine: string}} StudioRef
  * @typedef {object} RouterHooks  what features add to every Studio-bound call (all optional)
+ * @property {(call: StudioRef & {code: unknown, signal?: AbortSignal}, send: () => Promise<ToolResult>) => Promise<ToolResult>} [agentLuau]  an agent's execute_luau, sent on its turn when it starts a multi-client test (PLAYTESTS_AGENT_TESTS_TAKE_TURN)
  * @property {(target: StudioRef, tool: string, timeoutMs: number, send: () => Promise<*>) => Promise<*>} [guardCall]  the studios feature's per-Studio breaker
  * @property {(fullId: string, tool: string, timeoutMs?: number) => ToolResult|null} [timeoutAnswer]  what a timed-out call answers instead
  * @property {(fullId: string, tool: string) => Promise<unknown>} [transitionBarrier]  waits while Play starts or stops in that Studio (playtests.transitionWaitSeconds)
@@ -114,6 +115,7 @@ import {
 // Studio's own names for these tools and fields (protocol, not policy).
 const LIST_TOOL = 'list_roblox_studios';
 const CAPTURE_TOOL = 'video_capture';
+const LUAU_TOOL = 'execute_luau'; // not-a-rule: the Studio tool's name
 const SCREEN_CAPTURE_TOOL = 'screen_capture'; // not-a-rule: the Studio tool's name
 const SKILL_TOOLS = /** @type {const} */ ([['list_roblox_skills', TOOLS_SKILLS_LIST_DESCRIPTION], ['get_roblox_skill', TOOLS_SKILLS_GET_DESCRIPTION]]);
 const ALWAYS_LOAD = 'anthropic/alwaysLoad';
@@ -728,7 +730,12 @@ export class Router {
       return feature.handler(args, { ...callCtx, forward: (n, a, o) => this.forward(n, a, o) });
     }
     if (name === LIST_TOOL) return this.listStudiosTool(args);
-    return this.#forward(name, args, { capture: true });
+    const send = () => this.#forward(name, args, { capture: true });
+    // PLAYTESTS_AGENT_TESTS_TAKE_TURN: the gateway's own Luau goes through forward() and never waits here.
+    if (name === LUAU_TOOL && machine && studio && this.hooks.agentLuau) {
+      return this.hooks.agentLuau({ fullId: studio.trim(), machine, code: args.code, ...(callCtx.signal ? { signal: callCtx.signal } : {}) }, send);
+    }
+    return send();
   }
 
   /**

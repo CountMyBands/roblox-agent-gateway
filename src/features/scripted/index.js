@@ -68,6 +68,7 @@ import { compactAnswer, pageAnswer, verdictIsError, verdictOf } from './answer.j
 import {
   PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT,
 } from '../../constants/playtests.js';
+import { createAgentTests } from './agentTests.js';
 import { createNetwork, parseNetwork } from './network.js';
 import { pickedText, playtestOrder } from '../../core/playtestPick.js';
 import { agentPlay } from '../playtests/agentPlay.js';
@@ -1332,6 +1333,17 @@ export function createFeature(ctx) {
     });
     await sleep(wait);
   }
+
+  // An agent's own multi-client test (PLAYTESTS_AGENT_TESTS_TAKE_TURN) starts as multiSession's does: never inside a run's
+  // network window, and in the launcher's window for its machine, counted as a launch there.
+  const agentTests = createAgentTests({
+    tokenTurn, sleep, now,
+    spaced: (machine, task, label) => {
+      const spaced = () => (deps.quietWindow ? deps.quietWindow(machine, task, label, { starts: true }) : task());
+      return PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE ? network.starting(machine, spaced) : spaced();
+    },
+    children: async (target) => (await deps.testCopies?.copies?.playChildren?.(target)) ?? { ok: false, error: 'no test copies here' },
+  });
 
   /**
    * One multi-client Play session in a copy: start the test from Edit (through the playtests feature's holds), wait for
@@ -2906,6 +2918,8 @@ export function createFeature(ctx) {
       answer: (id) => (answers.has(id) ? structuredClone(answers.get(id)) : null),
     },
     injectHarness,
+    /** An agent's execute_luau, for the router's agentLuau hook: a multi-client test it starts waits its turn (PLAYTESTS_AGENT_TESTS_TAKE_TURN). */
+    agentLuau: agentTests.run,
     /** run_playtest network: beforeStart for the launcher (each launch on a machine where a run plays with delay). */
     network: { beforeStart: (/** @type {string} */ machine) => network.beforeStart(machine), active: () => network.active(), pending: () => network.pending() },
     /** For gateway_status (runPlaytest): copies in use or opening, and the cap. */

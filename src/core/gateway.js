@@ -534,7 +534,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       ...fd.scripted,
     },
   });
-  router.use({ hooks: { updateHeld: () => scripted.updateHeld() } });
+  router.use({ hooks: { updateHeld: () => scripted.updateHeld(), agentLuau: (call, send) => scripted.agentLuau(call, send) } });
   // run_playtest network: Studio's settings file checked before each launch on a machine where a run plays with delay.
   L.launcher.setBeforeLaunch((m) => scripted.network.beforeStart(m));
 
