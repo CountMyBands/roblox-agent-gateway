@@ -11,7 +11,7 @@ import { createFakeWorld } from '../src/machines/placeHostFake.js';
 import { createFeature as createLaunch } from '../src/features/launch/index.js';
 import { createFeature as createSignIn } from '../src/features/signIn/index.js';
 import { createFeature as createTestCopies } from '../src/features/testCopies/index.js';
-import { parseProjectJson } from '../src/features/testCopies/project.js';
+import { isOwnPlaceFile, parseProjectJson, projectPlaceId } from '../src/features/testCopies/project.js';
 import { isTestCopyFile } from '../src/machines/placeHost.js';
 import { TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS, TEST_COPIES_TOOLS_LISTED_WAIT_MS } from '../src/constants/testCopies.js';
 
@@ -248,6 +248,88 @@ test("sync_test_copy (the user 2026-12-11): syncs only a gateway test copy, of i
   await s.close(copy.opened.target_studio_id);
   assert.equal((await sync(copy.opened.target_studio_id)).ok, false, 'a closed copy is no copy');
   assert.equal(asked.length, 2);
+});
+
+/** Two checkouts of one game and a project whose files are on another machine. @param {string[]} [gone] ids no longer there */
+function manyProjects(gone = []) {
+  const dir = path.join('repo', 'a');
+  const all = [
+    { id: 'main-checkout', name: 'Hollow Game', projectPath: path.join(dir, 'default.project.json'), host: null, placeIds: [PLACE] },
+    { id: 'fix-checkout', name: 'Hollow Game', projectPath: path.join('repo', 'b', 'default.project.json'), host: null, placeIds: [PLACE] },
+    { id: 'jb', name: 'Jungle Base', projectPath: '/Users/tester/jungle/default.project.json', host: 'agent', placeIds: [777] },
+  ];
+  const live = () => all.filter((p) => !gone.includes(p.id));
+  return {
+    list: () => live().map(({ projectPath, ...p }) => p),
+    find: (/** @type {string} */ q) => {
+      const byId = live().find((p) => p.id === q);
+      const named = byId ? [byId] : live().filter((p) => p.name === q);
+      return named.length === 1 ? { project: named[0] } : { error: named.length ? `'${q}' matches more than one project` : `No Rojo project '${q}'.` };
+    },
+  };
+}
+
+test('sync_test_copy syncs the project the copy was made from, by its id: a second checkout with the same name changes nothing, also after a restart; a removed project says so', async () => {
+  /** @type {*[]} */
+  const asked = [];
+  /** @type {string[]} */
+  const gone = [];
+  const deps = { projects: manyProjects(gone), copySync: async (/** @type {*[]} */ ...a) => { asked.push(a[0]); return { ok: true, method: 'once' }; } };
+  const s = await setup({ deps });
+  const r = await s.open({ project: 'fix-checkout' });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const id = r.opened.target_studio_id;
+  assert.equal((await s.tc.copies.syncCopy({ target_studio_id: id })).ok, true);
+  // The record on disk carries the id, so a gateway started later knows it too.
+  const again = createTestCopies({ ...s, now: s.clock.now, deps: { launch: s.launch, ...deps } });
+  assert.equal((await again.copies.syncCopy({ target_studio_id: id })).ok, true);
+  assert.deepEqual(asked, ['fix-checkout', 'fix-checkout', 'fix-checkout']);
+  gone.push('fix-checkout');
+  const none = await s.tc.copies.syncCopy({ target_studio_id: id });
+  assert.equal(none.ok, false);
+  assert.match(none.error, /project \(Hollow Game, id fix-checkout\) is not a Rojo project on this gateway any more/);
+  assert.equal(asked.length, 3, 'never the other checkout of that name');
+});
+
+test('a copy recorded before ids were kept: its project name is used only while exactly one project has it', async () => {
+  /** @type {string[]} */
+  const gone = [];
+  /** @type {*[]} */
+  const asked = [];
+  const deps = { projects: manyProjects(gone), copySync: async (/** @type {*[]} */ ...a) => { asked.push(a[0]); return { ok: true, method: 'once' }; } };
+  const s = await setup({ deps });
+  const id = (await s.open({ project: 'fix-checkout' })).opened.target_studio_id;
+  const file = path.join(s.dataDir, 'test-copies.json');
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (const c of saved.copies) delete c.projectId;
+  fs.writeFileSync(file, JSON.stringify(saved));
+  asked.length = 0;
+  const old = createTestCopies({ ...s, now: s.clock.now, deps: { launch: s.launch, ...deps } });
+  const two = await old.copies.syncCopy({ target_studio_id: id });
+  assert.equal(two.ok, false);
+  assert.match(two.error, /2 Rojo projects have that name \(main-checkout, fix-checkout\)/);
+  gone.push('main-checkout');
+  assert.equal((await old.copies.syncCopy({ target_studio_id: id })).ok, true);
+  assert.deepEqual(asked, ['fix-checkout']);
+});
+
+test("a project whose files are on another machine: its place comes from the Rojo feature and nothing is read at its path on the hub", async () => {
+  /** @type {string[]} */
+  const git = [];
+  const s = await setup({ deps: { projects: manyProjects(), gitState: async (/** @type {string} */ folder) => { git.push(folder); return { commit: 'abc123', branch: 'main', uncommittedFiles: 0 }; }, copySync: async () => ({ ok: true, method: 'once' }) } });
+  const r = await s.open({ project: 'jb' });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.snapshot.place_id, 777);
+  assert.equal(r.repo, undefined, "the hub's disk holds no repo of it");
+  const synced = await s.tc.copies.syncCopy({ target_studio_id: r.opened.target_studio_id });
+  assert.deepEqual([synced.ok, synced.commit], [true, null]);
+  assert.deepEqual(git, []);
+  // The same path on the hub names another place: still the project's own machine's list.
+  const file = path.join(s.dataDir, 'default.project.json');
+  fs.writeFileSync(file, JSON.stringify({ name: 'Other', servePlaceIds: [1] }));
+  assert.equal(projectPlaceId({ projectPath: file, host: 'agent', placeIds: null }), null);
+  assert.equal(projectPlaceId({ projectPath: file, host: null }), 1);
+  assert.equal(isOwnPlaceFile({ name: 'Jungle Base', projectPath: file, host: 'agent' }, path.join(s.dataDir, 'Pyramid Build.rbxl'), [777]), false);
 });
 
 test('P22: only hub Studios the status reports idle or busy are saved first (TEST_COPIES_SAVE_ONLY_STATUSES); one not seen yet counts as idle', async () => {

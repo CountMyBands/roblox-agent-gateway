@@ -972,19 +972,29 @@ export function createFeature(ctx) {
     await manager?.close();
   }
 
+  /** The machine a project's files are on, or null for the hub. @param {string} id */
+  const hostedOn = (id) => {
+    const p = projects.find(id).project;
+    return p && projects.isRemote(p) ? p.host : null;
+  };
+
   return {
     name: 'rojo',
     tools,
     /** For open_test_copy and run_playtest (deps.projects): find a project by id, name, label or path; list() for run_playtest's 'all'. */
     projects: {
-      /** @returns {{id: string, name: string}[]} */
-      list: () => projects.list().map((/** @type {*} */ p) => ({ id: p.id, name: p.name })),
+      /**
+       * host: the machine the project's files are on, null for the hub; placeIds: the places it serves (servePlaceIds), or
+       * null when none are known. A project on another machine has its projectPath there, never on the hub's disk.
+       * @returns {{id: string, name: string, host: string|null, placeIds: number[]|null}[]}
+       */
+      list: () => projects.list().map((/** @type {*} */ p) => ({ id: p.id, name: p.name, host: hostedOn(p.id), placeIds: p.placeIds })),
       /** @param {*} query */
       find(query) {
         const found = projects.find(query);
         if (found.error) return { error: found.error };
-        const p = found.project;
-        return { project: { id: p.id, name: p.name, projectPath: p.projectPath } };
+        const p = projects.publicProject(found.project);
+        return { project: { id: p.id, name: p.name, projectPath: p.projectPath, host: hostedOn(p.id), placeIds: p.placeIds } };
       },
     },
     servers: projects,

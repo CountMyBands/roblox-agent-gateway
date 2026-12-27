@@ -26,14 +26,14 @@ import { pickedText } from '../../core/playtestPick.js';
 import { inUseText, purposeFrom } from '../../core/testCopy.js';
 import { fill, errorText } from '../../core/text.js';
 import { baseName, isPlaceFile, isTestCopyFile, processesShown, sameFile, withLogPlaces } from '../../machines/placeHost.js';
-import { isOwnPlaceFile, placeFileMismatch, placeFileName, projectPlaceId, servedPlaceIds } from './project.js';
+import { hubFolder, isOwnPlaceFile, placeFileMismatch, placeFileName, projectPlaceId, servedPlaceIds } from './project.js';
 import { signedOutMessage } from '../signIn/scan.js';
 import {
   TEST_COPIES_CLOSE_MATCHES_PID_AND_FILE, TEST_COPIES_DELETE_ON_CLOSE, TEST_COPIES_DOWNLOAD_ERROR_CHARS, TEST_COPIES_DOWNLOAD_MIN_BYTES,
   TEST_COPIES_DOWNLOAD_SHARE_CONCURRENT, TEST_COPIES_DOWNLOAD_TIMEOUT_MS, TEST_COPIES_DOWNLOAD_URL_COOKIE, TEST_COPIES_DOWNLOAD_URL_OPEN_CLOUD,
   TEST_COPIES_DOWNLOAD_VIA, TEST_COPIES_DOWNLOAD_VIA_TEXT, TEST_COPIES_FILE_ENDING, TEST_COPIES_FILE_SLUG_MAX_CHARS, TEST_COPIES_GIT_STATE_TIMEOUT_MS, TEST_COPIES_WARN_STALE_CODE, TEST_COPIES_STALE_SOURCE_TEXT,
   TEST_COPIES_ROJO_SYNC, TEST_COPIES_ROJO_SYNC_EVERY_COPY, TEST_COPIES_ROJO_SYNC_FAILED_TEXT, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS,
-  TEST_COPIES_KEEP_ON_HUB, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS,
+  TEST_COPIES_HUB_SAVE_TIMEOUT_MS, TEST_COPIES_KEEP_ON_HUB, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS,
   TEST_COPIES_NAME_RESERVE_MS, TEST_COPIES_NEVER_CLOSE_ACTIVE, TEST_COPIES_NEXT_STEP_TEXT, TEST_COPIES_OPEN_FAILED_PLAIN, TEST_COPIES_OPEN_FAILED_TEXT, TEST_COPIES_PLACE_FILE_HUB_ONLY,
   TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, TEST_COPIES_SPARE_STARTING_WINDOWS, TEST_COPIES_STRAY_CLOSE_MINUTES, TEST_COPIES_KEEP_RUNNING_UNLISTED, TEST_COPIES_COUNT_UNTRACKED_PROCESSES,
   TEST_COPIES_STRAY_MIN_AGE_MINUTES, TEST_COPIES_STRAY_SWEEP_EVERY, TEST_COPIES_SWEEP_ONLY_LISTED_MACHINES, TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES,
@@ -62,7 +62,7 @@ import { ROJO_SYNC_TEST_COPIES_ONLY_TEXT } from '../../constants/rojo.js';
  * @typedef {import('../launch/studios.js').StudioAccess} StudioAccess
  * @typedef {import('../signIn/watch.js').SignInWatch} SignInWatch
  *
- * @typedef {{id: string, name: string, projectPath?: string, placeIds?: number[]|null}} Project
+ * @typedef {{id: string, name: string, projectPath?: string, host?: string|null, placeIds?: number[]|null}} Project  host: the machine its files are on, null for the hub (project.js ProjectFiles)
  *
  * @typedef {object} DownloadCredentials
  * @property {string} [apiKey]   the Place downloads key ('' when held)
@@ -75,7 +75,7 @@ import { ROJO_SYNC_TEST_COPIES_ONLY_TEXT } from '../../constants/rojo.js';
  * @property {(keyId: string, error: string) => boolean} [noteError]  holds a key Roblox refused as moderated; true when it was that
  *
  * @typedef {object} TestCopiesDeps
- * @property {{find: (project: *) => {project: Project}|{error: string}}} projects  the Rojo feature's projects (rojo_projects)
+ * @property {{find: (project: *) => {project: Project}|{error: string}, list?: () => {id: string, name: string}[]}} projects  the Rojo feature's projects (rojo_projects)
  * @property {() => DownloadCredentials|Promise<DownloadCredentials>} [credentials]  the active upload account's place key and cookie (accounts feature), and the Keys tab's hold and download-only keys
  * @property {typeof fetch} [fetch]                       Roblox downloads go through this (tests: a fake Roblox)
  * @property {(folder: string) => Promise<{commit: string, branch: string, uncommittedFiles: number}|null>} [gitState]
@@ -101,7 +101,7 @@ import { ROJO_SYNC_TEST_COPIES_ONLY_TEXT } from '../../constants/rojo.js';
  *   (a window not saved, or the Studios could not be listed: the copy is the place as Roblox last saved it), no_place (nothing to save for)
  *
  * @typedef {import('../../core/testCopy.js').TestCopy & {state: 'built'|'starting'|'open'}} ListedCopy
- * @typedef {{machine: string, file: string, target: string|null, pid: number|null, placeId: string|null, project: string|null, purpose: string|null, openedAt: string, opened: boolean, kind?: 'test'|'reference', reference?: string|null, scripted?: boolean, run?: string}} CopyRecord
+ * @typedef {{machine: string, file: string, target: string|null, pid: number|null, placeId: string|null, project: string|null, projectId?: string|null, purpose: string|null, openedAt: string, opened: boolean, kind?: 'test'|'reference', reference?: string|null, scripted?: boolean, run?: string}} CopyRecord
  *
  * @typedef {object} Room  how a caller inside the gateway waits for room (run_playtest); open_test_copy uses the defaults
  * @property {number} [waitMs]  how long to wait (default TEST_COPIES_ROOM_WAIT_MS; Infinity: until room frees)
@@ -972,7 +972,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       const since = await sameSince(placeId, copy.source.file);
       if (since !== null) staleCode = `${staleCode} ${fill(TEST_COPIES_STALE_SOURCE_TEXT, { placeId, since: clockTime(since) })}`;
     }
-    const git = project.projectPath ? await gitState(path.dirname(project.projectPath)) : null;
+    // A project on another machine has its repo there: its commit is not known here.
+    const folder = hubFolder(project);
+    const git = folder ? await gitState(folder) : null;
 
     let file = copy.file;
     if (machine !== hub) {
@@ -984,7 +986,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     const bytes = (await fs.promises.stat(copy.file)).size;
     activity.event({ type: 'test-copy', machine, message: `${reference ? `Reference copy for ${project.name}` : project.name}${git ? ` at ${git.commit}` : ''} on ${placeFile ? baseName(placeFile) : `place ${placeId}`} -> ${machine}:${file}${purpose ? ` (${purpose})` : ''}` });
     /** @type {CopyRecord} */
-    const record = { machine, file, target: null, pid: null, placeId: placeId ? String(placeId) : null, project: project.name, purpose, openedAt: new Date(started).toISOString(), opened: args.open !== false, kind: reference ? 'reference' : 'test', reference, ...(scripted ? { scripted: true } : {}), ...(run ? { run } : {}) };
+    const record = { machine, file, target: null, pid: null, placeId: placeId ? String(placeId) : null, project: project.name, projectId: project.id, purpose, openedAt: new Date(started).toISOString(), opened: args.open !== false, kind: reference ? 'reference' : 'test', reference, ...(scripted ? { scripted: true } : {}), ...(run ? { run } : {}) };
     registry.set(keyOf(machine, file), record);
     saveRegistry();
 
@@ -1189,6 +1191,23 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   }
 
   /**
+   * The project a copy was made from, by its id: two checkouts of one game share a name. A record from before ids were
+   * kept has only the name, which settles it while exactly one project has it.
+   * @param {CopyRecord} record @returns {Project|{error: string}}
+   */
+  function projectOf(record) {
+    const name = record.project ?? 'unknown';
+    if (!record.projectId) {
+      const named = (deps.projects.list?.() ?? []).filter((p) => p.name === record.project);
+      if (named.length > 1) return { error: `This copy's record names only ${name}, and ${named.length} Rojo projects have that name (${named.map((p) => p.id).join(', ')}), so which one to sync is not known. Close the copy and open a new one with open_test_copy { project: '<id>' }.` };
+      if (named.length) record.projectId = named[0].id;
+    }
+    const found = record.projectId ? deps.projects.find(record.projectId) : null;
+    if (found && 'project' in found && found.project.id === record.projectId) return found.project;
+    return { error: `This copy's project (${name}${record.projectId ? `, id ${record.projectId}` : ''}) is not a Rojo project on this gateway any more. Add it again in Projects, or open a new copy of a project rojo_projects lists.` };
+  }
+
+  /**
    * sync_test_copy: the copy's project synced into it again from the files on disk now, as its first sync was
    * (deps.copySync). Only a gateway test copy (open_test_copy or run_playtest; not a reference copy, never any other
    * window), of its own project and place; the Rojo feature checks the place against the project's servePlaceIds.
@@ -1204,11 +1223,11 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     const record = copy ? registry.get(keyOf(copy.machine, copy.file)) : null;
     if (!copy || copy.kind !== 'test' || !record) return { ok: false, target_studio_id: target, error: fill(ROJO_SYNC_TEST_COPIES_ONLY_TEXT, { window: target || 'That window' }) };
     if (!deps.copySync) return { ok: false, target_studio_id: target, error: 'This gateway has no Rojo feature to sync with.' };
-    const found = copy.project ? deps.projects?.find?.(copy.project) : null;
-    const project = found && 'project' in found ? /** @type {{id: string, name: string, projectPath?: string}} */ (found.project) : null;
-    if (!project) return { ok: false, target_studio_id: target, error: `This copy's project (${copy.project ?? 'unknown'}) is not a Rojo project on this gateway.` };
+    const project = projectOf(record);
+    if ('error' in project) return { ok: false, target_studio_id: target, error: project.error };
+    const folder = hubFolder(project);
     const [git, synced] = await Promise.all([
-      project.projectPath ? gitState(path.dirname(project.projectPath)) : Promise.resolve(null),
+      folder ? gitState(folder) : Promise.resolve(null),
       deps.copySync(project.id, target, Number(copy.placeId), TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS).catch((/** @type {*} */ e) => /** @type {CopySync} */ ({ ok: false, error: errorText(e) })),
     ]);
     lastUsed.set(target, now());
