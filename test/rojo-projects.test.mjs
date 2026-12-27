@@ -139,6 +139,23 @@ test('Stop, Remove and quit wait for the remote pid before stopping the server',
   }
 });
 
+test('Remove during a remote restart cancels the replacement server', async () => {
+  const { feature, id, started, killed, devices } = await pendingStart();
+  const restart = feature.api.act(id, 'restart');
+  const remove = feature.api.remove(id);
+  const call = devices.call;
+  let launches = 0;
+  devices.call = (...args) => {
+    if (args[1] === 'rojo.start') launches++;
+    return call(...args);
+  };
+  started.resolve({ pid: 9100 });
+  assert.match((await restart).error, /stopped while restarting/);
+  assert.equal((await remove).removed, id);
+  assert.deepEqual(killed, [9100]);
+  assert.equal(launches, 0);
+});
+
 test('a failed remote stop reaches the tool and dashboard and keeps the pid for Stop or Remove', async () => {
   const { feature, id, started, devices, call } = await pendingStart();
   started.resolve({ pid: 9100 });

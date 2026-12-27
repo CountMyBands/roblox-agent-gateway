@@ -52,6 +52,7 @@ import { backoffFor } from '../../core/backoff.js';
  * @property {number[]|null} [placeIds]  a remote project's servePlaceIds, refreshed by its host
  * @property {Promise<void>|null} [launching]  a remote start under way (its pid comes back through its app)
  * @property {Promise<{error: string}|null>} [stopping]  pending pid check and stop, shared by concurrent callers
+ * @property {boolean} [restarting]  a subsequent Stop or Remove cancels the start half of Restart
  * @property {number} [checkedAt]     when a remote server was last checked
  * @property {boolean} [unreachable]  the last remote check could not reach its host
  * @property {string|null} [remoteLast]  the last log line read from a remote server's log
@@ -698,6 +699,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
    */
   function stop(project, { keepDesired = false } = {}) {
     if (!keepDesired) project.desiredRunning = false;
+    delete project.restarting;
     return project.stopping ??= stopServer(project).finally(() => { delete project.stopping; });
   }
 
@@ -739,8 +741,16 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
   async function restart(project) {
     const refusal = hostRefusal(project);
     if (refusal) return activity.decide(refusal);
-    const failed = await stop(project, { keepDesired: true });
-    if (failed) return failed;
+    if (project.stopping) return { error: 'Rojo is stopping. Wait for it to stop before restarting it.' };
+    const stopping = stop(project, { keepDesired: true });
+    project.restarting = true;
+    try {
+      const failed = await stopping;
+      if (failed) return failed;
+      if (!project.restarting) return { error: 'Rojo was stopped while restarting. Start the project again if needed.' };
+    } finally {
+      delete project.restarting;
+    }
     return setRunning(project, true);
   }
 
