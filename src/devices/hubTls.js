@@ -120,13 +120,19 @@ function requestOn(socket, u, init) {
     new Headers(init.headers ?? {}).forEach((value, name) => { headers[name] = value; });
     const req = http.request({ host, port: Number(u.port) || HTTPS_PORT, path: `${u.pathname}${u.search}`, method: init.method ?? 'GET', headers, createConnection: () => socket });
     // No agent: with one (even agent: false) Node dials the address itself and createConnection is never used.
-    const abort = () => { req.destroy(why()); };
+    /** @type {http.IncomingMessage|null} the answer, once its headers are in */
+    let answer = null;
+    // The caller's time limit covers the whole answer: one that stops halfway ends the body with the limit's error.
+    const abort = () => { if (answer) { answer.destroy(why()); socket.destroy(); } else req.destroy(why()); };
     signal?.addEventListener('abort', abort, { once: true });
     // on, not once: a second error after the first (the socket going too) must not reach the process.
     req.on('error', (e) => { signal?.removeEventListener('abort', abort); socket.destroy(); reject(e); });
     req.once('response', (res) => {
-      signal?.removeEventListener('abort', abort);
+      answer = res;
+      // The body's reader hears an error itself (Readable.toWeb); with no body to read, nobody must.
+      res.on('error', () => {});
       res.once('end', () => socket.destroy());
+      res.once('close', () => { signal?.removeEventListener('abort', abort); socket.destroy(); });
       const status = res.statusCode ?? 0;
       /** @type {[string, string][]} */
       const pairs = [];
