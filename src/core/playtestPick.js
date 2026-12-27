@@ -16,16 +16,19 @@
 //   The hub is a machine like any other here: its Mode alone decides
 //   (the user 2026-12-07: "It's win or Second PC" should not be a separate rule).
 //   A signed-out machine never takes one (SIGN_IN_REFUSE_LAUNCHES), nor one
-//   whose tool switches turn open_test_copy off (TOOLS_MACHINE_ARGUMENT).
+//   whose tool switches turn open_test_copy off (TOOLS_MACHINE_ARGUMENT) or
+//   turn start_stop_play off: no agent could playtest in the copy.
 //
 // v2: lib/test-copies.js toolOpen() 243-273; server.js playtestMachine().
 import { fill, quoted } from './text.js';
 import { playtestsHere } from './machineMode.js';
-import { AGENT_TEXT_INSTRUCTIONS_HUB_UNNAMED, AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../constants/agentText.js';
+import { agentPlay, playSetting } from '../features/playtests/agentPlay.js';
+import { AGENT_TEXT_INSTRUCTIONS_HUB_UNNAMED, AGENT_TEXT_REFUSALS_COPY_PLAY_DISABLED, AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../constants/agentText.js';
 import { SIGN_IN_ONLY_USER_CLEARS_TEXT } from '../constants/signIn.js';
 import { PLAYTESTS_MACHINE_DOWN_TEXT, PLAYTESTS_MACHINE_NEEDS_TOOL, PLAYTESTS_NONE_ALLOWED_TEXT } from '../constants/playtests.js';
 
 const COPY_TOOL = 'open_test_copy';
+const PLAY_TOOL = 'start_stop_play';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -115,6 +118,8 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
       ({ machine: m.id, reason, decision: /** @type {DecisionInit} */ ({ ...why, action: 'skip', machine: m.id, summary: `Passed over '${m.id}' for a test copy: ${reason}`, detail: { machine: m.id, label: m.label || m.id, hub: hubText, ...detail } }) });
     // TOOLS_MACHINE_ARGUMENT: a machine whose tool switches turn open_test_copy off never takes a copy.
     if (toolOff(m.id)) return skip({ rule: 'tools.disabled' }, `'${m.id}' has open_test_copy turned off`, { tool: COPY_TOOL });
+    // Agents may not press Play there (start_stop_play turned off): a copy could never be playtested.
+    if (!agentPlay(rules, m.id)) return skip({ rule: 'tools.disabled', agentText: AGENT_TEXT_REFUSALS_COPY_PLAY_DISABLED }, `agents may not press Play on '${m.id}' (${playSetting(rules, m.id)})`, { tool: PLAY_TOOL, where: quoted(m.id), settings: playSetting(rules, m.id) });
     if (m.state !== 'connected') return skip({ rule: 'machines.mode', agentText: PLAYTESTS_MACHINE_DOWN_TEXT }, `'${m.id}' is not connected`, { state: m.state });
     // PLAYTESTS_MACHINE_NEEDS_TOOL: connected, but its list lacks the tool every call in a copy needs. An empty list
     // (null) is no Studio open there: the copy itself brings the tools.
@@ -149,6 +154,14 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
   // One machine in play: its own reason, worded as v2 words it.
   if (pool.length === 1) return refuse({ ...skipped[0].decision, summary: `Refused a test copy: ${skipped[0].reason}` });
   const reasons = skipped.map((x) => x.reason).join('; ');
+  // Agents' Play is off on every one of them: only the user can change that, so waiting is never the advice.
+  if (skipped.every((x) => x.decision.detail?.tool === PLAY_TOOL)) {
+    const settings = [...new Set(skipped.map((x) => x.decision.detail?.settings))].join('; ');
+    return refuse({
+      rule: 'tools.disabled', summary: `Refused a test copy: ${reasons}`, agentText: AGENT_TEXT_REFUSALS_COPY_PLAY_DISABLED,
+      detail: { where: skipped.map((x) => quoted(x.machine)).join(', '), settings, reasons },
+    });
+  }
   return refuse({
     rule: 'machines.mode', summary: `Refused a test copy: no machine that allows playtests can take one (${reasons})`,
     agentText: AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE, detail: { reasons, hub: hubText },

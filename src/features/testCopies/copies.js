@@ -739,7 +739,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
 
   /**
    * The machines a run_playtest copy may go to now, best first (run_playtest keeps its slots per machine): "Playtests
-   * here" on, enabled, connected, signed in as last checked, open_test_copy on, and reachable. A machine full under
+   * here" on, enabled, connected, signed in as last checked, open_test_copy and agents' Play on, and reachable. A machine full under
    * testCopies.maxPerMachine stays in: claim() waits for room there. Synchronous: no machine is asked anything.
    * @returns {string[]}
    */
@@ -901,8 +901,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     // Where it goes. open: false only builds and delivers it, as v2.
     const asked = String(args.machine ?? '').trim() || null;
     if (args.open === false) {
-      // TOOLS_MACHINE_ARGUMENT: not to a machine whose tool switches turn open_test_copy off (a named one the router refused already).
-      const machine = asked || router.playtestMachines().find((/** @type {string} */ id) => !router.toolsOff(id).here.includes('open_test_copy')) || hub;
+      // TOOLS_MACHINE_ARGUMENT: not to a machine whose tool switches turn open_test_copy or agents' Play off (a named one the router refused already).
+      const machine = asked || router.playtestMachines().find((/** @type {string} */ id) => !router.toolsOff(id).here.some((/** @type {string} */ tool) => tool === 'open_test_copy' || tool === 'start_stop_play')) || hub;
       const r = hostFor(machine);
       if ('problem' in r) return refuse(r.problem);
       return make({ args, purpose, hub, project, place, saved, machine, reach: r, slot: null, waited: 0 });
