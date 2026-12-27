@@ -4,8 +4,8 @@
 // Alex 2026-12-07, ROJO_SYNC_PREFER_HUB_WINDOW). The hub's
 // Rojo reaches it through a tunnel over that machine's app (to its loopback),
 // as for the Mac; no second checkout. Agents' rojo_connect and the Studio
-// plugin's own Sync are refused there, and the gateway never reconnects a
-// window there by itself. The app's tunnels, Rojo, the plugin and Studio are fakes
+// plugin's own Sync are refused there. Only the user's pick reconnects.
+// The app's tunnels, Rojo, the plugin and Studio are fakes
 // (src/features/rojo/fakes.js): nothing real is started or reached.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -134,6 +134,32 @@ test('a sync Alex picked on Kim\'s PC that drops is reconnected over its app tun
   assert.ok(w.decisions().some((d) => d.constant === 'rojo.ROJO_SYNC_REATTACH_USER_PICKS'));
   w.clock.advance(ROJO_SYNC_DOWN_ALERT_MS);
   assert.ok(!w.decisions().some((d) => d.constant === 'rojo.ROJO_SYNC_REATTACH'), 'not given up');
+});
+
+test('a dashboard pick follows a reopened place and a plugin swap without authorizing another sync', async () => {
+  const w = await world();
+  const id = w.harbor.id;
+  assert.equal((await w.feature.api.pick(id, { action: 'move', target_studio_id: 'igloo:pc' })).ok, true);
+  w.feature.sync.sweep();
+  w.clock.advance(1);
+  w.studios.windows.delete('igloo:pc');
+  w.studios.add('igloo:new', { name: 'Hollow Game', placeId: HARBOR });
+  w.feature.sync.sweep();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(w.studios.windows.get('igloo:new').connected, id);
+  const handoff = { machine: 'igloo', studioId: 'igloo:new', project: id, placeId: HARBOR, swap: 1 };
+  const plugin = w.feature.api.plugin;
+  assert.equal((await plugin.connect(handoff)).outcome, 'already');
+  assert.equal(w.feature.leases.holderOf(id).by, 'user');
+  const agent = await w.call('rojo_connect', { target_studio_id: handoff.studioId, project: id });
+  assert.equal(agent.isError, true, 'an agent cannot reuse the pick');
+  w.studios.add('igloo:other', { name: 'Hollow Game', placeId: HARBOR });
+  assert.equal((await plugin.connect({ ...handoff, studioId: 'igloo:other', takeover: true, confirm: true })).reason, 'rojo.maySync');
+  const other = w.feature.api.add({ projectPath: w.project('other', { servePlaceIds: [HARBOR] }) }).project;
+  assert.equal((await plugin.connect({ ...handoff, project: other.id })).reason, 'rojo.maySync');
+  assert.equal(w.feature.leases.holderOf(id).studioId, 'igloo:new');
+  plugin.disconnect(handoff);
+  assert.equal((await plugin.connect(handoff)).reason, 'rojo.maySync', 'the pick ended');
 });
 
 test('rojo.maySync no on Kim\'s PC: the picker refuses his windows too', async () => {

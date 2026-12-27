@@ -211,9 +211,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
 
   /**
    * Why this window may not sync this project, as a DecisionInit, or null.
-   * picked: the user picked this window on the dashboard (the picker's move), which
-   * a machine whose Studios sync only that way (rojo.maySync 'dashboard', or
-   * 'auto' off the host) allows; agents and the plugin never pass it.
+   * picked: a dashboard move or the continuation of that pick. Agents never pass it.
    * @param {Project} project @param {Target} target @param {{picked?: boolean}} [o] @returns {DecisionInit|null}
    */
   function accessRefusal(project, target, { picked = false } = {}) {
@@ -413,7 +411,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
         summary: `${holder.label ?? holder.studioId} on '${target.machine}' was closed and its place opened again as ${name}: ${project.name} now syncs there`,
         detail: { project: project.id, from: holder.studioId, to: target.fullId, by: holder.by },
       });
-      const out = await connect({ target, project, by: holder.by ?? 'agent', timeoutSeconds: ROJO_CONNECT_TIMEOUT_SECONDS });
+      const out = await connect({ target, project, by: holder.by ?? 'agent', picked: holder.by === 'user', timeoutSeconds: ROJO_CONNECT_TIMEOUT_SECONDS });
       if (out.error) activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `connecting ${project.name} in the reopened ${name} failed: ${out.error}` });
     } catch (e) {
       const why = e instanceof RuleRefusal ? e.decision.summary : errorText(e);

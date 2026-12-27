@@ -454,7 +454,9 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     /** @type {ReturnType<typeof sync.claim>} */
     let claimed;
     try {
-      claimed = sync.claim({ target, project, takeover, by: byUser ? 'user' : 'plugin' });
+      // A plugin swap reconnects the same project in the same window. Only its existing lease proves a pick.
+      const picked = holder?.studioId === target.fullId && holder.by === 'user' && !takeover;
+      claimed = sync.claim({ target, project, takeover, by: byUser ? 'user' : 'plugin', picked });
     } catch (e) {
       if (!(e instanceof RuleRefusal)) throw e;
       return { ok: false, error: shortWhy(e.decision, project), refused: true, reason: e.decision.rule ?? e.decision.constant };
