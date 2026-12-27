@@ -85,6 +85,30 @@ test("a copy syncs once over its own tunnel through its machine's app beside the
   assert.ok(!w.feature.leases.save().some((l) => l.studioId === 'home:copy'), 'a guest is never saved');
 });
 
+test("a second sync of a busy copy leaves the first sync's guest and tunnel alone", async () => {
+  const w = await world();
+  const hold = Promise.withResolvers();
+  const copy = w.studios.windows.get('home:copy');
+  copy.hold = hold.promise;
+  const first = w.copySync();
+  await w.settle();
+  const tunnel = w.tunnels.made.find((t) => t.machine === 'home' && t.remotePort === w.harbor.port);
+  copy.hold = null;
+  try {
+    const second = await w.copySync();
+    assert.equal(second.refused, true);
+    assert.match(second.error, /already running/);
+    assert.equal(w.scriptsOf('home:copy').length, 1);
+    assert.equal(tunnel.stopped, false);
+    assert.equal(w.feature.leases.list().find((e) => e.project === w.harbor.id).also[0].studioId, 'home:copy');
+  } finally {
+    hold.resolve();
+    await first;
+  }
+  assert.equal((await first).ok, true);
+  assert.equal((await w.copySync()).ok, true, 'the window is available again');
+});
+
 test("a copy's plugin reports never claim the lease: kept while it syncs, told to disconnect after", async () => {
   const w = await world();
   await w.call('rojo_connect', { target_studio_id: 'agent:mac', action: 'disconnect' });

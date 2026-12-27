@@ -748,6 +748,9 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
    * @returns {Promise<CopySyncResult>}
    */
   async function copySync({ target, project, placeId, timeoutSeconds, forward }) {
+    if (copySyncOf(target.fullId)?.state === 'now') {
+      return { ok: false, refused: true, error: `A sync is already running in ${target.fullId}. Wait for it to finish before syncing this copy again.` };
+    }
     const started = now();
     const name = windowName(rowOf(target.fullId)) || target.fullId;
     const choice = linkFor(project, target.machine);
