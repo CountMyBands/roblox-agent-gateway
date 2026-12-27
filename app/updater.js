@@ -3,10 +3,11 @@
 // release (releases.js, GET /api/updates on the device port); this asks it for
 // the version, downloads this platform's zip, checks its SHA-256
 // (DEVICES_UPDATES_VERIFY_SHA256), unpacks it, and hands the swap to a small
-// detached script that waits for the app to exit, replaces it in place and
-// starts it again. A Mac keeps the old bundle aside and puts it back if the
-// copy fails (DEVICES_UPDATES_MAC_ROLLBACK); Windows copies the new files into
-// the folder in place (DEVICES_UPDATES_WINDOWS_ROLLBACK is off: the known gap)
+// detached script that waits for the app to exit (and ends one that hangs while
+// it quits, DEVICES_UPDATES_QUIT_WAIT_MS), replaces it in place and starts it
+// again. A Mac keeps the old bundle aside and puts it back if the copy fails
+// (DEVICES_UPDATES_MAC_ROLLBACK); Windows copies the new files into the folder
+// in place (DEVICES_UPDATES_WINDOWS_ROLLBACK is off: the known gap)
 // and then removes only what the old version brought and the new one does not
 // have (SHIPPED_FILE), so the installer's uninstaller and the person's own
 // files in that folder stay. A version's zip and unpacked copy go once it runs,
@@ -24,12 +25,14 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import {
   DEVICES_UPDATES_CHECK_MINUTES, DEVICES_UPDATES_DOWNLOAD_TIMEOUT_MS, DEVICES_UPDATES_FIRST_CHECK_MS, DEVICES_UPDATES_MAC_ROLLBACK,
-  DEVICES_UPDATES_META_TIMEOUT_MS, DEVICES_UPDATES_PACKAGED_ONLY, DEVICES_UPDATES_SOURCE, DEVICES_UPDATES_UNPACK_TIMEOUT_MS, DEVICES_UPDATES_VERIFY_SHA256,
+  DEVICES_UPDATES_META_TIMEOUT_MS, DEVICES_UPDATES_PACKAGED_ONLY, DEVICES_UPDATES_QUIT_WAIT_MS, DEVICES_UPDATES_SOURCE, DEVICES_UPDATES_UNPACK_TIMEOUT_MS, DEVICES_UPDATES_VERIFY_SHA256,
   DEVICES_UPDATES_SKIP_UNREPLACEABLE, DEVICES_UPDATES_WINDOWS_ROLLBACK,
 } from '../src/constants/devices.js';
 import { UPDATES_DEVICES_MATCH_HUB } from '../src/constants/app.js';
 
 const MINUTE = 60 * 1000; // not-a-rule: ms per minute
+const SECOND = 1000; // not-a-rule: ms per second
+const SWAP_POLL_MS = 500; // not-a-rule: how often the Mac's swap script looks whether the app has exited
 const EXECUTABLE = 0o755; // not-a-rule: POSIX file mode (the swap script runs)
 
 /** This platform's key in a release manifest ("win32-x64", "darwin-arm64"). */
@@ -167,10 +170,12 @@ const psQuote = (text) => `'${String(text).replace(/'/g, "''")}'`;
  * sign: on a Mac, {script, dir} to sign the new app with the Mac's own identity before it opens (macSigning.js),
  * so its permissions carry over. rollback: put the old app back when the copy fails (default: the platform's constant).
  * remove: on Windows, files (relative to target) the old version brought and the new one does not have; they go once the copy worked.
- * @param {{platform: string, pid: number, unpacked: string, target: string, exe: string, log: string, sign?: {script: string, dir: string}|null, rollback?: boolean, remove?: string[]}} o
+ * quitWaitMs: how long the process gets to exit before it is ended (DEVICES_UPDATES_QUIT_WAIT_MS).
+ * @param {{platform: string, pid: number, unpacked: string, target: string, exe: string, log: string, sign?: {script: string, dir: string}|null, rollback?: boolean, remove?: string[], quitWaitMs?: number}} o
  * @returns {string}
  */
-export function swapScript({ platform, pid, unpacked, target, exe, log, sign = null, rollback, remove = [] }) {
+export function swapScript({ platform, pid, unpacked, target, exe, log, sign = null, rollback, remove = [], quitWaitMs = DEVICES_UPDATES_QUIT_WAIT_MS }) {
+  const stuck = `the old app (pid ${pid}) had not exited after ${quitWaitMs / SECOND} s, so it was ended`;
   if (platform === 'darwin') {
     const keepOld = rollback ?? DEVICES_UPDATES_MAC_ROLLBACK;
     const signing = sign ? [`  sh ${shQuote(sign.script)} ${shQuote(target)} ${shQuote(sign.dir)} || echo "[$(date)] signing failed; the app signs itself when it starts"`] : [];
@@ -178,7 +183,15 @@ export function swapScript({ platform, pid, unpacked, target, exe, log, sign = n
       '#!/bin/sh',
       `exec >>${shQuote(log)} 2>&1`,
       `echo "[$(date)] waiting for pid ${pid} to exit"`,
-      `while kill -0 ${pid} 2>/dev/null; do sleep 0.5; done`,
+      'tries=0',
+      `while kill -0 ${pid} 2>/dev/null; do`,
+      `  if [ "$tries" -eq ${Math.ceil(quitWaitMs / SWAP_POLL_MS)} ]; then`,
+      // Another program that has the pid by now is never ended.
+      `    case "$(ps -p ${pid} -o comm=)" in ${shQuote(`${target}/`)}*) echo "[$(date)] ${stuck}"; kill -9 ${pid};; esac`,
+      '  fi',
+      '  tries=$((tries + 1))',
+      `  sleep ${SWAP_POLL_MS / SECOND}`,
+      'done',
       `old=${shQuote(`${target}.old`)}`,
       'rm -rf "$old"',
       keepOld
@@ -203,7 +216,20 @@ export function swapScript({ platform, pid, unpacked, target, exe, log, sign = n
     `Start-Transcript -Append -LiteralPath ${psQuote(log)} | Out-Null`,
     // The same first line as the Mac's: failedSwap finds each run by it.
     `"[$(Get-Date)] waiting for pid ${pid} to exit"`,
-    `while (Get-Process -Id ${pid} -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 500 }`,
+    `$app = Get-Process -Id ${pid} -ErrorAction SilentlyContinue`,
+    '$from = if ($app) { $app.Path }',
+    // Another program that has the pid by now is never waited for or ended.
+    `if ($app -and (-not $from -or $from -eq ${psQuote(exe)})) {`,
+    `  if (-not $app.WaitForExit(${quitWaitMs})) {`,
+    '    if ($from) {',
+    `      "[$(Get-Date)] ${stuck}"`,
+    // The app and its own helper processes, never its whole tree: a Studio it opened is its child too.
+    `      Get-CimInstance Win32_Process -Filter "ParentProcessId=${pid}" | Where-Object { $_.ExecutablePath -eq ${psQuote(exe)} } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`,
+    '      Stop-Process -InputObject $app -Force',
+    '    }',
+    '    $app.WaitForExit()',
+    '  }',
+    '}',
     'Start-Sleep -Seconds 1',
     ...(keepOld ? [`robocopy ${psQuote(target)} ${psQuote(old)} /MIR /R:5 /W:2 /NFL /NDL /NJH /NP | Out-Null`] : []),
     // /E, never /MIR: what the app did not bring (the uninstaller, a person's files) is not this script's to delete.

@@ -11,7 +11,8 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import express from 'express';
-import { spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { spawn, spawnSync } from 'node:child_process';
 import { cannotReplace, compareVersions, failedSwap, filesBelow, findUnpacked, installTarget, ownDownload, swapScript, createUpdater, platformKey } from '../app/updater.js';
 import { createReleases, assetFor } from '../app/releases.js';
 import { createGateway } from '../src/core/gateway.js';
@@ -95,6 +96,53 @@ test('the Windows swap, run for real on temp folders: new files in, old app file
   assert.equal(failedSwap(log), null);
   assert.deepEqual(filesBelow(target), ['Uninstall App.exe', 'app.exe', 'new.dll', 'resources/app.asar', 'resources/mine.txt']);
   assert.equal(fs.readFileSync(path.join(target, 'app.exe'), 'utf8'), 'new');
+});
+
+test('the Windows swap ends an old app that hangs while it quits, and leaves what it opened and any other program alone', { skip: process.platform !== 'win32' && 'Windows only' }, async () => {
+  const target = temp();
+  const exe = path.join(target, 'app.exe');
+  fs.copyFileSync(process.execPath, exe);
+  const unpacked = lay(temp(), { 'app.exe': 'new' });
+  const dir = temp();
+  const log = path.join(dir, 'update.log');
+  const alive = (/** @type {number} */ pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const swap = (/** @type {number} */ pid) => {
+    const file = path.join(dir, 'swap.ps1');
+    fs.writeFileSync(file, swapScript({ platform: 'win32', pid, unpacked, target, exe, log, quitWaitMs: 500 }).split('\n').filter((line) => !line.startsWith('Start-Process')).join('\n').replaceAll('/R:5 /W:2', '/R:5 /W:1'));
+    const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file], { windowsHide: true, encoding: 'utf8', timeout: 60_000 });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  // The stuck app, with a helper of its own (the same exe) and a program it opened (another exe), as a Studio is.
+  const idle = 'setInterval(() => {}, 1000)';
+  const app = spawn(exe, ['-e', `const { spawn } = require('node:child_process');
+    const start = (file) => spawn(file, ['-e', ${JSON.stringify(idle)}], { windowsHide: true, stdio: 'ignore', detached: true }).pid;
+    console.log(JSON.stringify([start(process.execPath), start(${JSON.stringify(process.execPath)})]));
+    ${idle}`], { windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'] });
+  const [helper, opened] = JSON.parse(String((await once(app.stdout, 'data'))[0]));
+  try {
+    // The pid is another program's by now: not waited for, not ended.
+    const other = path.join(temp(), 'other.exe');
+    const guarded = swapScript({ platform: 'win32', pid: opened, unpacked, target: path.dirname(other), exe: other, log, quitWaitMs: 500 });
+    fs.writeFileSync(path.join(dir, 'other.ps1'), guarded.split('\n').filter((line) => !line.startsWith('Start-Process')).join('\n'));
+    assert.equal(spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(dir, 'other.ps1')], { windowsHide: true, timeout: 60_000 }).status, 0);
+    assert.ok(alive(opened), "another program's process is left alone");
+    assert.doesNotMatch(fs.readFileSync(log, 'utf8'), /so it was ended/);
+
+    swap(Number(app.pid));
+    assert.equal(alive(Number(app.pid)), false);
+    assert.equal(alive(helper), false, 'its own helper goes with it');
+    assert.ok(alive(opened), 'what it opened stays');
+    assert.equal(fs.readFileSync(exe, 'utf8'), 'new', 'and the update went in');
+    assert.match(fs.readFileSync(log, 'utf8'), /had not exited after 0\.5 s, so it was ended/);
+    assert.equal(failedSwap(log), null);
+  } finally {
+    for (const pid of [app.pid, helper, opened]) try { process.kill(Number(pid)); } catch { /* gone */ }
+  }
+});
+
+test("the Mac's swap ends an old app that hangs while it quits, and never another program with its pid", () => {
+  const mac = swapScript({ platform: 'darwin', pid: 4242, unpacked: '/s', target: '/Applications/A.app', exe: '/x', log: '/l', quitWaitMs: 60_000 });
+  assert.match(mac, /if \[ "\$tries" -eq 120 \]; then\n\s+case "\$\(ps -p 4242 -o comm=\)" in '\/Applications\/A\.app\/'\*\) echo "[^"]*had not exited after 60 s, so it was ended"; kill -9 4242;; esac/);
 });
 
 test('ownDownload: only what the updater itself put in its folder', () => {

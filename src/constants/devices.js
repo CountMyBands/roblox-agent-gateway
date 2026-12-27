@@ -1030,6 +1030,17 @@ export const DEVICES_UPDATES_WINDOWS_ROLLBACK = false;
  */
 export const DEVICES_UPDATES_UNPACK_TIMEOUT_MS = 300_000;
 
+/**
+ * How long the old app gets to exit once an update is ready, before the update ends it (ms).
+ *
+ * Why: the app quits in about 3 s. One that hung after its last log line kept its update waiting with no end, and its
+ *   machine offline, until someone ended it by hand. Only the app and its own helper processes are ended, never a Studio.
+ * Learned from: 2026-12-26, a Windows laptop was offline for 8 minutes in the 3.0.227 update.
+ * v2: none (electron/updater.cjs waited with no limit)
+ * Applies to: Updates
+ */
+export const DEVICES_UPDATES_QUIT_WAIT_MS = 60_000;
+
 // ---------------------------------------------------------------- releases the hub relays to devices
 
 /**
