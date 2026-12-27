@@ -523,7 +523,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
       const choice = linkFor(project, target.machine);
       if (deps.links && choice.link && choice.link !== 'thisPC') {
         const ready = await deps.links.prepare({ project, machine: target.machine, choice: /** @type {*} */ (choice), entries: leases.list() });
-        if (ready.error && settled()) return;
+        if (settled()) return; // Disconnect can arrive while the link is being prepared.
         if (ready.error) {
           activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `reconnecting ${project.name} in ${d.label ?? target.fullId} failed (try ${d.tries} of ${ROJO_SYNC_REATTACH_TRIES}): ${ready.error}` });
           return;

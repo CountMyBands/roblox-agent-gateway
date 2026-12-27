@@ -383,6 +383,12 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     sync.onStudioSeen(target.fullId);
     sync.noteSyncing?.(target.fullId, connected, live);
     const held = sync.projectsOf(target.fullId)[0] ?? null;
+    // The panel can stop while the gateway is offline. Acknowledge its next report only once we know the window.
+    const disconnected = body?.disconnected;
+    if (!connected && typeof disconnected === 'string' && disconnected) {
+      if (held === disconnected) releaseWindow(target.fullId, target.machine);
+      return { ...base, ...view(who, body), action: 'keep', disconnected };
+    }
     // TEST_COPIES_ROJO_SYNC: a test copy's one-time sync never takes a lease; once it is over, the copy lets go.
     const copy = connected && connected !== held ? sync.copySyncOf?.(target.fullId) ?? null : null;
     if (copy) {
@@ -409,7 +415,7 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
         }
       }
     } else if (!connected && held && !sync.isConnecting(target.fullId)) {
-      // Nobody disconnected it (the panel's Disconnect tells the gateway first): the sync dropped. ROJO_SYNC_REATTACH
+      // No intentional disconnect in the report: the sync dropped. ROJO_SYNC_REATTACH
       // keeps the lease and reconnects it; after the last try, or with it off, the lease goes as before.
       const project = projects.find(held).project;
       const reason = typeof body.errorMessage === 'string' ? redactTokens(body.errorMessage).replace(/\s+/g, ' ').trim() : '';
@@ -489,13 +495,17 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
   function disconnect(body) {
     const who = resolve(body);
     if (!who.fullId) return { ok: true, released: [] };
-    const fullId = who.fullId;
+    return releaseWindow(who.fullId, who.machine);
+  }
+
+  /** @param {string} fullId @param {string} machine */
+  function releaseWindow(fullId, machine) {
     sync.connectDone(fullId);
     const released = sync.projectsOf(fullId).filter((p) => leases.release(p, fullId));
     for (const p of released) sync.forgetDown(p);
     if (released.length) {
       sync.changed();
-      activity.event({ type: 'rojo', machine: who.machine, studio: fullId, message: `${studioLabel(fullId)} stopped syncing ${released.map(projectLabel).join(', ')} from Studio` });
+      activity.event({ type: 'rojo', machine, studio: fullId, message: `${studioLabel(fullId)} stopped syncing ${released.map(projectLabel).join(', ')} from Studio` });
     }
     return { ok: true, released };
   }

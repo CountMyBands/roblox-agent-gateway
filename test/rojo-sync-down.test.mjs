@@ -60,6 +60,25 @@ async function world(t) {
   return { ...w, jb, lab, win, report, entry, connects };
 }
 
+test('a panel Disconnect in the first report after an outage releases only that project without reconnecting', async (t) => {
+  const w = await world(t);
+  const before = w.connects();
+  w.win.connected = null;
+  const body = { machine: 'win', studioId: 'win:jb', status: 'NotConnected', disconnected: w.jb.id };
+  const plugin = w.feature.api.plugin;
+  assert.equal(plugin.report({ ...body, machine: 'unknown' }).disconnected, undefined, 'no acknowledgement from an unresolved window');
+  assert.equal(plugin.report({ ...body, disconnected: w.lab.id }).holds.id, w.jb.id, 'a late report cannot release another project');
+  const answer = plugin.report(body);
+  assert.equal(answer.disconnected, w.jb.id);
+  assert.equal(answer.holds, null);
+  assert.equal(plugin.report(body).disconnected, w.jb.id, 'also acknowledged if the previous response was lost');
+  await settle();
+  assert.equal(w.connects(), before);
+  assert.equal(w.feature.leases.holderOf(w.jb.id), null);
+  assert.equal(w.entry().syncDown, null);
+  assert.ok(!w.activity.list().some((e) => /stopped syncing Jungle Base on its own/.test(e.message ?? '')));
+});
+
 test('a sync that drops on its own keeps its lease and is reconnected; the plugin syncing again ends it, with no alert', async (t) => {
   const w = await world(t);
   assert.equal((await w.report(true)).action, 'keep');

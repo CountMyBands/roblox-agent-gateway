@@ -121,7 +121,16 @@ test('the plugin reports connection state and the session error without echoing 
   const gateway = fs.readFileSync(path.join(PLUGIN_DIR, 'src', 'Gateway.lua'), 'utf8');
   assert.match(app, /Gateway\.report\(external\.projectId, external\.status, external\.errorMessage/);
   assert.match(gateway, /string\.find\(errorMessage, GatewayConfig\.SECRET, 1, true\) then\s+errorMessage = nil/);
-  assert.match(gateway, /Gateway\.post\("report", \{ connected = connected, status = status, errorMessage = errorMessage/);
+  assert.match(gateway, /Gateway\.post\("report", \{\s+connected = if disconnected then nil else connected,\s+status = status,\s+errorMessage = errorMessage/);
+});
+
+test('the Studio panel marks Disconnect before stopping Rojo and keeps the intent until acknowledged', () => {
+  const app = fs.readFileSync(path.join(PLUGIN_DIR, 'src', 'App', 'init.lua'), 'utf8');
+  const gateway = fs.readFileSync(path.join(PLUGIN_DIR, 'src', 'Gateway.lua'), 'utf8');
+  assert.match(app, /function App:stopSyncing\(\)\s+self\.pendingDisconnect = self\.managedProjectId\s+self\.automationApi:disconnect\(\)/);
+  assert.match(app, /local disconnected = self\.pendingDisconnect\s+local answer, status = Gateway\.report\(external\.projectId, external\.status, external\.errorMessage, disconnected\)/);
+  assert.match(gateway, /disconnected = disconnected,/);
+  assert.match(app, /if disconnected and answer\.disconnected == disconnected then\s+self\.pendingDisconnect = nil/);
 });
 
 test('the build holds Rojo\'s client, its packages, the gateway\'s modules and the panel', () => {

@@ -196,7 +196,7 @@ function AutomationApi.new(app, handoff)
 		return self:syncOnce(query, options)
 	end)
 	bindFunction("Disconnect", function(options)
-		-- A caller's Disconnect frees the gateway's lease first, as the panel's does:
+		-- A caller's Disconnect frees the gateway's lease first:
 		-- otherwise the gateway reconnects the sync it still holds (ROJO_SYNC_REATTACH).
 		-- The gateway's own rojo_connect frees it itself after (options.gateway).
 		local fromGateway = type(options) == "table" and options.gateway == true

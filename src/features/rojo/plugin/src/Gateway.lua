@@ -105,13 +105,18 @@ end
 -- connected: the project id this window syncs now, or is connecting to (or nil).
 -- status: the sync's state ("Connecting", "Confirming", "Connected"...): the
 -- gateway reconnects a dropped sync only once it has seen it Connected.
-function Gateway.report(connected: string?, status: string?, errorMessage: string?)
+function Gateway.report(connected: string?, status: string?, errorMessage: string?, disconnected: string?)
 	-- Never echo a request's secret in an error.
 	if errorMessage and GatewayConfig.SECRET ~= "" and string.find(errorMessage, GatewayConfig.SECRET, 1, true) then
 		errorMessage = nil
 	end
 	-- nil leaves the key out: the gateway reads that as "nothing synced here".
-	return Gateway.post("report", { connected = connected, status = status, errorMessage = errorMessage })
+	return Gateway.post("report", {
+		connected = if disconnected then nil else connected,
+		status = status,
+		errorMessage = errorMessage,
+		disconnected = disconnected,
+	})
 end
 
 -- takeover: Move here; confirm: the person confirmed it in the panel.
