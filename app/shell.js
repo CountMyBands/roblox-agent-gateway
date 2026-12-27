@@ -48,6 +48,7 @@ import { redactTokens } from '../src/core/text.js';
 import { pinnedFetch } from '../src/devices/hubTls.js';
 import { hubBase } from '../src/devices/routes.js';
 import { releaseWorkFolder, serveReleaseRequest } from '../src/machines/releaseBuild.js';
+import { SecretsUnreadable } from '../src/secrets/errors.js';
 import { normalPin } from '../src/tls/hubCert.js';
 import {
   APP_DESKTOP_LOG_FILE, APP_DESKTOP_LOG_KEEP, APP_DESKTOP_LOG_MAX_MB, APP_ERROR_ACTIVITY_CHARS, APP_ERRORS_QUEUED_MAX, APP_ERRORS_TO_ACTIVITY, APP_ERRORS_TO_ACTIVITY_PER_MINUTE, APP_FIRST_RUN_SEED_CONFIG, APP_GPU, APP_ID, APP_LAUNCH_AT_LOGIN_HIDDEN, APP_LAUNCH_AT_LOGIN_PACKAGED_ONLY,
@@ -517,9 +518,12 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     } catch { return null; }
   }
 
-  /** Whether this machine holds a pairing at all, readable or not: keychain.json keeps the sealed value even while the OS keychain won't open it. */
+  /**
+   * Whether this machine holds a pairing at all, readable or not: keychain.json keeps the sealed value even while the OS keychain won't open it.
+   * With the file itself unreadable (SecretsUnreadable), a machine with no hub config counts as paired: it waits, never a hub by mistake.
+   */
   async function holdsPairing() {
-    try { return Boolean(await secrets.has?.(DEVICES_CLIENT_PAIRING_SECRET_NAME)); } catch { return false; }
+    try { return Boolean(await secrets.has?.(DEVICES_CLIENT_PAIRING_SECRET_NAME)); } catch (e) { return e instanceof SecretsUnreadable && !fs.existsSync(machinesFile()); }
   }
 
   /**

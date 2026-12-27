@@ -102,6 +102,11 @@ test('with every permission a device still gives none, to itself or another, nor
       assert.deepEqual([r.status, r.body.reason], [403, 'devices.DEVICES_PERMISSIONS_FROM_HUB'], JSON.stringify(body));
     }
     assert.equal((await g.api('POST', '/settings/revert', { id: last.id }, as)).status, 403, 'undoing the hub taking it back');
+    // An allowed change's id beside another value: the value written is the one checked.
+    await g.api('POST', '/settings', { rule: 'testCopies.idleCloseMinutes', value: 7 });
+    const allowed = (await g.api('GET', '/settings/history')).body.changes.at(-1);
+    const smuggled = await g.api('POST', '/settings', { id: allowed.id, rule: 'devices.canManageKeys', scope: 'machine', target: 'agent', value: true }, as);
+    assert.deepEqual([smuggled.status, smuggled.body.reason], [403, 'devices.DEVICES_PERMISSIONS_FROM_HUB'], 'an id does not stand in for the value');
     assert.equal(g.gw.rules.get('devices.canManageKeys', { machine: 'agent' }), false);
     assert.equal(g.gw.rules.get('devices.canApprove', { machine: 'igloo' }), false);
   } finally { await g.close(); }

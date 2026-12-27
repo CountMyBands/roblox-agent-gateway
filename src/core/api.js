@@ -772,7 +772,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   // (mayChangeOthers), or every setting with devices.canChangeSettings; never fromHub, the permissions themselves.
   const youOf = (/** @type {Caller} */ caller) => ({ hub: Boolean(caller.hub), device: caller.device ?? null, mayChange: caller.hub ? null : [...DEVICES_OWN_MACHINE_SETTINGS], mayChangeOthers: caller.hub || !caller.device ? null : othersOf(caller.device), permissions: DEVICES_PERMISSIONS.filter((p) => may(caller, p)), fromHub: [...DEVICES_PERMISSIONS] });
   api.get('/you', need('any'), route((_req, res) => youOf(callerOf(res))));
-  /** The value a POST /settings or /settings/revert body is about: a recorded change's own ({id}), else the one it names. @param {*} body @returns {{rule?: *, scope?: *, target?: *}|null} */
+  /** The value a checked change is about: a recorded change's own (/settings/revert's {id}), else the one it names. @param {*} body @returns {{rule?: *, scope?: *, target?: *}|null} */
   const valueOf = (body) => {
     const { id, rule, scope = 'global', target } = body ?? {};
     return id !== undefined && id !== null && id !== '' ? store.change(String(id)) ?? null : { rule, scope, target };
@@ -821,7 +821,8 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   }));
   api.post('/settings', need('any'), route((req, res) => {
     const { rule, scope = 'global', target, value, reset = false, unlock = false } = req.body ?? {};
-    checkPermission(callerOf(res), req.body);
+    // Checked on exactly what is written: an id here names no change (only /settings/revert reads one).
+    checkPermission(callerOf(res), { rule, scope, target, unlock });
     return settings.set({ rule, scope, ...(target ? { target: String(target) } : {}), value, reset: reset === true, unlock: unlock === true, by: 'dashboard', ...whoOf(callerOf(res)) });
   }));
   api.get('/settings/history', need('any'), route(() => ({ changes: settings.history() })));

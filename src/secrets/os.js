@@ -22,7 +22,7 @@
 // desktop app ran the gateway, plaintext otherwise).
 import fs from 'node:fs';
 import path from 'node:path';
-import { SecretsUnavailable } from './errors.js';
+import { SecretsUnavailable, SecretsUnreadable } from './errors.js';
 import { writeFileAtomic } from '../core/files.js';
 
 /**
@@ -58,7 +58,7 @@ export class OsKeychainStore {
     return s;
   }
 
-  /** @returns {Saved} */
+  /** What the file holds; {} only when there is none. One that can't be read is never taken for an empty one: the next set() would write it back without the rest. @returns {Saved} */
   #read() {
     try {
       const st = fs.statSync(this.file);
@@ -70,9 +70,10 @@ export class OsKeychainStore {
       const data = parsed && typeof parsed === 'object' ? parsed : {};
       this.#cache = { mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, size: st.size, ino: st.ino, data };
       return data;
-    } catch {
+    } catch (e) {
       this.#cache = null;
-      return {};
+      if (/** @type {NodeJS.ErrnoException} */ (e)?.code === 'ENOENT') return {};
+      throw new SecretsUnreadable(this.file, e);
     }
   }
 

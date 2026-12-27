@@ -208,7 +208,7 @@ export async function mount(ctx) {
   } catch { /* the line below says so */ }
   const label = machineName(machine?.label, machineId);
   const mayHost = Boolean(machine?.roles?.includes('rojoHost'));
-  const can = hub && mayHost && Boolean(machine);
+  const usable = hub && mayHost && Boolean(machine);
   const base = `/rojo/picker/${encodeURIComponent(machineId)}`;
 
   let query = '';
@@ -230,7 +230,7 @@ export async function mount(ctx) {
 
   /** Lists the typed folder on the machine once; draws when it comes. */
   async function ask() {
-    if (!can || queryKind(query) !== 'path') return;
+    if (!usable || queryKind(query) !== 'path') return;
     const dir = typedDir();
     if (listings.has(dir) || asking.has(dir) || dir.startsWith('~')) return;
     asking.add(dir);
@@ -256,7 +256,7 @@ export async function mount(ctx) {
 
   /** @param {string} projectPath */
   async function add(projectPath) {
-    if (busy || !can) return;
+    if (busy || !usable) return;
     busy = 'adding'; result = null; drawAll();
     result = resultLine(await addProject({ machine: machineId, projectPath, post }));
     busy = null;
@@ -265,7 +265,7 @@ export async function mount(ctx) {
 
   /** @param {string} url */
   async function cloneLink(url) {
-    if (busy || !can) return;
+    if (busy || !usable) return;
     busy = 'cloning'; result = null; drawAll();
     /** @type {*} */
     let r = null;
@@ -342,7 +342,7 @@ export async function mount(ctx) {
 
   const input = /** @type {HTMLInputElement} */ (h('input', {
     type: 'text', class: 'field mono hr-field', autocomplete: 'off', spellcheck: 'false', 'aria-label': `Project on ${label}`,
-    placeholder: 'Search, a path or a git link', disabled: !can,
+    placeholder: 'Search, a path or a git link', disabled: !usable,
     oninput: (/** @type {*} */ e) => { cloned = null; setQuery(e.target.value); },
     onkeydown: onKey,
   }));
@@ -365,11 +365,11 @@ export async function mount(ctx) {
     const finished = result?.tone === 'done' && !highlighted;
     const kind = queryKind(query);
     const word = finished ? 'Done' : busy === 'cloning' ? 'Cloning…' : busy ? 'Adding…' : kind === 'git' ? 'Clone' : 'Add';
-    render(footer, line(), h('div', { class: 'r' }, h('button', { type: 'button', class: 'btn primary', disabled: !can || Boolean(busy), onclick: submit }, word)));
+    render(footer, line(), h('div', { class: 'r' }, h('button', { type: 'button', class: 'btn primary', disabled: !usable || Boolean(busy), onclick: submit }, word)));
   }
 
   function drawList() {
-    if (!can) { render(list); return; }
+    if (!usable) { render(list); return; }
     const gs = groups();
     const auto = queryKind(query) !== 'path' && !highlighted;
     const first = gs.flatMap((g) => g.rows).find((r) => r.kind !== 'note');
@@ -388,9 +388,9 @@ export async function mount(ctx) {
   }
 
   function drawAll() {
-    input.disabled = !can || Boolean(busy);
+    input.disabled = !usable || Boolean(busy);
     drawList(); drawFooter();
-    if (!busy && can) input.focus();
+    if (!busy && usable) input.focus();
   }
 
   render(root, h('div', { class: 'scrim', onclick: (/** @type {*} */ e) => { if (e.target === e.currentTarget) ctx.closeOverlay(); } },
@@ -401,7 +401,7 @@ export async function mount(ctx) {
       footer)));
   drawAll();
 
-  if (can) {
+  if (usable) {
     try { picker = await get(base); } catch { picker = null; /* the box still takes a path or a link */ }
     if (alive) { drawList(); void ask(); }
   }

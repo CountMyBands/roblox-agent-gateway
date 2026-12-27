@@ -6,6 +6,7 @@
 // gateway's own secrets always use the OS keychain (os.js, SECRETS_STORE).
 import fs from 'node:fs';
 import path from 'node:path';
+import { SecretsUnreadable } from './errors.js';
 import { writeFileAtomic } from '../core/files.js';
 
 /** @typedef {import('./index.js').SecretMeta} SecretMeta */
@@ -24,7 +25,7 @@ export class PlaintextFileStore {
     this.file = path.join(dataDir, file);
   }
 
-  /** @returns {Saved} */
+  /** What the file holds; {} only when there is none. One that can't be read is never taken for an empty one: the next set() would write it back without the rest. @returns {Saved} */
   #read() {
     try {
       const st = fs.statSync(this.file);
@@ -36,9 +37,10 @@ export class PlaintextFileStore {
       const data = parsed && typeof parsed === 'object' ? parsed : {};
       this.#cache = { mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, size: st.size, ino: st.ino, data };
       return data;
-    } catch {
+    } catch (e) {
       this.#cache = null;
-      return {};
+      if (/** @type {NodeJS.ErrnoException} */ (e)?.code === 'ENOENT') return {};
+      throw new SecretsUnreadable(this.file, e);
     }
   }
 

@@ -20,7 +20,7 @@
 import { MemorySecretStore } from './memory.js';
 import { OsKeychainStore } from './os.js';
 import { PlaintextFileStore } from './file.js';
-import { SecretsUnavailable } from './errors.js';
+import { SecretsUnavailable, SecretsUnreadable } from './errors.js';
 import { SplitSecretStore } from './split.js';
 import { DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_MAC_PAIRING_FILE, DEVICES_MAC_PAIRING_IN_FILE } from '../constants/devices.js';
 
@@ -86,4 +86,4 @@ export function describeSecret(meta, now = Date.now()) {
   return { set: true, setAt: meta.setAt, setAgo, length: meta.length };
 }
 
-export { MemorySecretStore, OsKeychainStore, PlaintextFileStore, SplitSecretStore, SecretsUnavailable };
+export { MemorySecretStore, OsKeychainStore, PlaintextFileStore, SplitSecretStore, SecretsUnavailable, SecretsUnreadable };

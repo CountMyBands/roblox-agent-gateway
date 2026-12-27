@@ -97,7 +97,7 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
   let ownListAt = 0;
   /** @type {*} */ let map = null;
   /** @type {string|null} */ let busy = null;
-  /** @type {null|{kind: 'stop'|'remove'}|{kind: 'move'|'unsync', body: *, target: *, from: *, why: string}} */ let ask = null;
+  /** @type {null|{kind: 'stop'|'remove'}|{kind: 'move'|'unsync', body: *, target: *, from: *, why: string}|{kind: 'restart', studioId: string, title: string}} */ let ask = null;
   /** @type {null|{where: 'server'|'sync', text: string, action?: *}} */ let said = null;
   /** @type {*} */ let picker = null;
   let pickerAt = 0;
@@ -199,10 +199,14 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
     busy = null; onChange();
   }
 
-  /** @param {string} studioId */
-  async function restartWindow(studioId) {
-    busy = 'restart-win'; onChange();
+  /** Restarting throws away unsaved edits, so it asks first, as Devices does. @param {string} studioId @param {string} title */
+  function askRestart(studioId, title) { ask = { kind: 'restart', studioId, title }; said = null; onChange(); }
+
+  /** @param {string} studioId @param {{saveFirst?: boolean}} [o] */
+  async function restartWindow(studioId, { saveFirst = false } = {}) {
+    busy = 'restart-win'; ask = null; said = null; onChange();
     try {
+      if (saveFirst) await post('/studio-action', { id: studioId, action: 'save' });
       const out = await post('/studio-action', { id: studioId, action: 'restart' });
       said = null;
       showToast(out?.message || 'Studio restarted');
@@ -313,6 +317,12 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
         h('div', { class: 'inline-ask-b' },
           h('button', { class: 'btn small warn', onclick: () => void runSync(p, /** @type {*} */ (ask).body) }, ask.kind === 'move' ? 'Move sync' : 'Stop sync'),
           h('button', { class: 'btn small', onclick: () => { ask = null; onChange(); } }, 'Cancel'))) : null,
+      ask && ask.kind === 'restart' ? h('div', { class: 'inline-ask bad pj-ask' },
+        h('p', null, h('b', null, `Restart '${ask.title}'?`), ' Unsaved changes in Studio will be lost.'),
+        h('div', { class: 'inline-ask-b' },
+          h('button', { class: 'btn small', onclick: () => void restartWindow(/** @type {*} */ (ask).studioId, { saveFirst: true }) }, 'Save first'),
+          h('button', { class: 'btn small danger', onclick: () => void restartWindow(/** @type {*} */ (ask).studioId) }, 'Restart'),
+          h('button', { class: 'btn small', onclick: () => { ask = null; onChange(); } }, 'Cancel'))) : null,
       downLine ? h('p', { class: 'dv-note', 'data-note': 'holderDown' }, downLine) : null,
       !picker ? h('p', { class: 'pj-loading' }, 'Loading windows…')
         : h('div', { class: 'dv-choices' },
@@ -327,7 +337,7 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
               ch.holds
                 ? h('button', { class: 'btn small', disabled, onclick: () => trySync({ action: 'disconnect' }, null) }, 'Disconnect')
                 // Its plugin stopped (pluginNotLoaded): Move here can't sync it, Restart brings the plugin back.
-                : ch.stopped ? h('button', { class: 'btn small', disabled, onclick: () => void restartWindow(ch.id) }, 'Restart')
+                : ch.stopped ? h('button', { class: 'btn small', disabled, onclick: () => askRestart(ch.id, ch.title) }, 'Restart')
                 // The window a dropped sync was in: Reconnect (the panel has no card at the top to hold it any more).
                 : h('button', { class: 'btn small', disabled, onclick: () => trySync({ action: 'move', target_studio_id: ch.id }, ch) }, p.syncDown?.studioId === ch.id ? 'Reconnect' : 'Move here')),
           ]),
@@ -338,7 +348,7 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
       syncSaid ? h('div', { class: 'dv-said-calm' },
         h('p', { class: 'dv-said' }, syncSaid.text),
         syncSaid.action?.kind === 'restart-window' && hub
-          ? h('button', { class: 'btn small', disabled: Boolean(busy), onclick: () => void restartWindow(syncSaid.action.studioId) }, busy === 'restart-win' ? 'Restarting…' : 'Restart')
+          ? h('button', { class: 'btn small', disabled: Boolean(busy), onclick: () => askRestart(syncSaid.action.studioId, choices.find((ch) => ch.id === syncSaid.action.studioId)?.title ?? 'Studio') }, busy === 'restart-win' ? 'Restarting…' : 'Restart')
           : syncSaid.action?.kind === 'install-plugin' && hub
             ? h('button', { class: 'btn small', disabled: Boolean(busy), onclick: () => void installPlugin(syncSaid.action) }, busy === 'install' ? 'Installing…' : 'Install')
             : null) : null);

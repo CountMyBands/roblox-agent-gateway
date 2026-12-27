@@ -230,6 +230,22 @@ test('nothing is picked on #/projects: no inspector, no inline buttons, each row
   assert.deepEqual(b.errors, []);
 });
 
+test('Add project opens: its window takes a path, and says no error', { skip: NO_CHROME }, async () => {
+  await b.goto(`${srv.base}/?n=3#/host-rojo/win&admin=test`);
+  await b.waitFor(`document.querySelector('.hr-title')?.textContent.includes('Add project') && document.querySelector('.wdlg input')?.disabled === false`, 15000, 'the Add project window, ready to type in');
+  assert.deepEqual(b.errors, []);
+});
+
+test('Restart from a panel asks first: it throws away unsaved edits', () => {
+  const panel = fs.readFileSync(new URL('../dashboard/views/projectPanel.js', import.meta.url), 'utf8');
+  const devices = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf8');
+  const calls = panel.split('\n').filter((line) => /onclick: .*restartWindow\(/.test(line));
+  assert.equal(calls.length, 2, 'only the question\'s own two buttons restart');
+  assert.ok(calls.every((line) => line.includes('(ask).studioId')));
+  assert.match(panel, /Unsaved changes in Studio will be lost\./);
+  assert.doesNotMatch(devices, /\blastSig\b/, 'the banner\'s Restart and Try again redraw through a variable that exists');
+});
+
 test("QA 2026-12-06: a project row's refusal is one plain line; the gateway's own words are never shown (the user 2026-12-15: \"remove technical stuff\")", () => {
   const raw = "Could not restart Rojo for 'diamond-dig' on 'win': port 34873 is taken by pid 4412 (rojo.exe). (fixed in code: rojo.ROJO_PORT_IN_USE)";
   const err = Object.assign(new Error(raw), { status: 409, body: { error: raw } });

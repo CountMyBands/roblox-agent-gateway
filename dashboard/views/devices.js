@@ -2232,7 +2232,7 @@ export async function mount(ctx) {
         sel.ask ? askBox() : null,
         sel.said?.calm ? h('div', { class: 'dv-said-calm' },
           h('p', { class: 'dv-said' }, sel.said.text),
-          sel.said.retry ? h('button', { class: 'btn small', onclick: () => { if (!sel) return; const step = sel.said?.retry; sel.said = null; if (step === 'publish') sel.ask = { kind: 'publish' }; lastSig = ''; draw(); } }, 'Try again') : null)
+          sel.said.retry ? h('button', { class: 'btn small', onclick: () => { if (!sel) return; const step = sel.said?.retry; sel.said = null; if (step === 'publish') sel.ask = { kind: 'publish' }; lastPanelSig = ''; draw(); } }, 'Try again') : null)
           : sel.said ? h('p', { class: `dv-said${sel.said.ok ? '' : ' bad'}` }, sel.said.text) : null,
         // Why every button is grey (the user 2026-12-26: "why cant i close this"), never grey buttons alone.
         wa?.off && !winIssue ? h('p', { class: 'dv-said dv-actions-off' }, wa.off) : null,
@@ -2248,7 +2248,7 @@ export async function mount(ctx) {
             class: 'btn small',
             disabled: busy || machineSignedOut,
             // The user's own window confirms first, as the header's Restart does (unsaved edits are thrown away).
-            onclick: () => { if (wa && !wa.copy && studioId === sel.id) { sel.ask = { kind: 'restart' }; sel.said = null; lastSig = ''; draw(); } else void runStudioAction(studioId, 'restart', { displayName }); },
+            onclick: () => { if (wa && !wa.copy && studioId === sel.id) { sel.ask = { kind: 'restart' }; sel.said = null; lastPanelSig = ''; draw(); } else void runStudioAction(studioId, 'restart', { displayName }); },
           }, sel.busy === 'restart' ? 'Restarting…' : 'Restart') : null) : null,
         windowNoteLine(s) ? h('p', { class: 'dv-note', 'data-note': s.note.key }, windowNoteLine(s)) : null,
         droppedRojo ? (() => {
