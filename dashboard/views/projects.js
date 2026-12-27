@@ -321,10 +321,13 @@ export async function mount(ctx) {
 
   async function refresh() {
     try {
+      // A map that can't be read this once keeps the last one: the machines and windows it named stay.
       const [l, m] = await Promise.all([getShared('/rojo/projects'), getShared('/devices-map').catch(() => null)]);
-      list = l?.projects ?? []; map = m; error = null;
+      list = l?.projects ?? []; map = m ?? map; error = null;
+      ctx.read?.(Boolean(m));
     } catch (e) {
       error = e?.status === 401 ? 'Open the dashboard from the app to see projects.' : 'Could not read projects.';
+      ctx.read?.(false);
     }
     if (!alive) return;
     if (list) { panel.setData({ list, map }); panel.tick(); }

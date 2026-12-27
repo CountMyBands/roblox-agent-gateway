@@ -1332,14 +1332,6 @@ export async function mount(ctx) {
     }
   };
   window.addEventListener('rag:subroute', onSubroute);
-  // Opening a panel pushes its hash without a hashchange, so the shell's last route can still read "#/devices" and a
-  // jump to plain #/devices (the sidebar) sends no subroute: close the panel here so the URL and the panel agree (QA 2026-12-06).
-  const onHash = () => {
-    if (!sel || !root.isConnected) return;
-    const path = location.hash.replace(/^#/, '').split('&').find((p) => p.startsWith('/devices'));
-    if (path !== undefined && path.split('?')[0].replace(/\/+$/, '') === '/devices') { sel = null; lastPanelSig = ''; draw(); }
-  };
-  window.addEventListener('hashchange', onHash);
 
   const onKey = (e) => {
     if (!root.isConnected) return;
@@ -1389,8 +1381,10 @@ export async function mount(ctx) {
         const exists = (data.studios ?? []).some((s) => s.id === sel.id) || Boolean(findCopy(data, sel.id)) || (data.restarting ?? []).some((/** @type {*} */ r) => r.id === sel.id);
         if (!exists) { dismissSel(); return; }
       }
+      ctx.read?.(true);
     } catch (e) {
       error = e?.status === 401 ? 'Open the dashboard from the app to see your machines.' : 'Could not read machines.';
+      ctx.read?.(false);
     }
     if (!alive) return;
     if (sel?.kind === 'rojo' && data) { projPanel.setData({ map: data }); projPanel.tick(); }
@@ -2351,7 +2345,6 @@ export async function mount(ctx) {
     window.removeEventListener('rag:setup-changed', onSetupChanged);
     window.removeEventListener('rag:refresh-shell', onShellRefresh);
     window.removeEventListener('rag:tab-resume', onTabResume);
-    window.removeEventListener('hashchange', onHash);
     document.removeEventListener('keydown', onKey);
   };
 }

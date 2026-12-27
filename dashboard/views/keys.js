@@ -190,7 +190,9 @@ export async function mount(ctx) {
         } catch { /* ignore */ }
       }
       error = null;
+      ctx.read?.(true);
     } catch (e) {
+      ctx.read?.(false);
       error = e?.status === 403 || e?.status === 401 ? 'This device can’t manage keys. The hub can allow it in Settings.' : 'Could not read keys.';
     }
     // Redraw only when something changed (the "N min ago" words once a minute), and never under the user's typing: a

@@ -444,8 +444,10 @@ export async function mount(ctx) {
   async function load() {
     try {
       const list = await getShared('/uploads');
+      ctx.read?.(true);
       if (!applyList(list)) return;
     } catch (e) {
+      ctx.read?.(false);
       S.error = e?.status === 401 ? 'This page has no valid token. Open it from the app or a paired device.' : 'Could not read the upload queue.';
       lastJson = '';
     }

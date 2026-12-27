@@ -8,7 +8,7 @@
 // "Gateway restarting… reconnecting" and mounts again by itself when the
 // gateway answers. A page that throws shows "This page hit an error" with Retry
 // (the error goes to the console), and the sidebar keeps working.
-import { h, render, navIcon, icon, poll, onPollError, clearToast, humanError, machineName, syncDownLoud, syncDownStatus, problemOf, problemTodo, windowProblemKey, trapDialogTab } from './ui.js';
+import { h, render, navIcon, icon, poll, onPollError, clearToast, humanError, machineName, syncDownLoud, syncDownStatus, problemOf, problemTodo, windowProblemKey, localTime, trapDialogTab } from './ui.js';
 import { get, getShared, signedIn, reachable, isHub, can, loadPermissions } from './api.js';
 import { settingsJumpRows } from './jump.js';
 import { studioName, copyTitle } from './names.js';
@@ -64,11 +64,13 @@ let gatewayVersion = null;
 let doorwayDown = null;
 let viewState = 'loading';
 let viewProblem = null;
+/** Each page's own reads (ctx.read): when one last worked, and whether the newest one failed. @type {Map<string, {at: number|null, failed: boolean}>} */
+const pageReads = new Map();
 let mountSeq = 0;
 let attempts = 0;
 
 /** Latest shell snapshot for Triage Pill + Ctrl+K Jump Bar. */
-let shellData = { map: null, uploads: null, keys: null };
+let shellData = { map: null, keys: null };
 /** Return trail for cross-tab jumps: { label, hash } | null. */
 let returnTrail = null;
 /** @type {{label: string, sub: string, hash: string, kind: string}[]} */
@@ -76,6 +78,9 @@ const recents = [];
 let jumpOpen = false;
 let jumpQuery = '';
 let jumpIdx = 0;
+
+/** A route's signature, to tell a changed one. @param {{tab: string, rest: string[], query: URLSearchParams}} r */
+const routeSig = (r) => `${r.tab}|${r.rest.join('/')}|${r.query.toString()}`;
 
 /** @returns {{tab: string, overlay: string|null, rest: string[], query: URLSearchParams}} */
 function parse(rawHash = location.hash) {
@@ -162,17 +167,42 @@ function markHoldsSeen(keys) {
   return false;
 }
 
+/** @typedef {{sev: 'crit'|'warn', label: string, sub: string, hash: string, icon: string}} NeedsItem */
+
+/** A problem's own icon and level (ui.js PROBLEMS), the same as on its page: red when it stops working. @param {string} key @returns {{sev: 'crit'|'warn', icon: string}} */
+const lookOf = (key) => { const p = problemOf(key); return { sev: p.level === 'critical' ? 'crit' : 'warn', icon: p.icon }; };
+
+/**
+ * What needs you on Keys, one item per icon there: the sidebar's badge and the pill both count these, so they agree.
+ * @returns {NeedsItem[]}
+ */
+function keysNeedYou() {
+  const { keys = [], slots = [], cookie = null } = shellData.keys ?? {};
+  const seen = readSeenHolds();
+  return [
+    ...keys.filter((/** @type {*} */ k) => isModeratedHold(k) && !seen.has(holdToken(k)))
+      .map((/** @type {*} */ k) => ({ ...lookOf('keyHeld'), label: `Key ${k.label || k.id} is held`, sub: 'Keys', hash: `#/keys?key=${encodeURIComponent(k.id)}` })),
+    ...slots.filter((/** @type {*} */ s) => s.use !== 'openCloud' && !s.generic && !s.fallback && (s.status === 'missing' || s.status === 'failed'))
+      .map((/** @type {*} */ s) => ({ ...lookOf(s.status === 'missing' ? 'scopeMissing' : 'keyCheckFailed'), label: `${s.label} key ${s.status === 'missing' ? 'missing scope' : 'needs check'}`, sub: 'Keys', hash: `#/keys?focus=${encodeURIComponent(s.use)}` })),
+    ...(cookie?.set && cookie.valid === false ? [{ ...lookOf('cookieInvalid'), label: 'Roblox cookie invalid', sub: 'Keys', hash: '#/keys' }] : []),
+  ];
+}
+/** The sidebar's Keys badge from that list. */
+function countKeys() {
+  const items = keysNeedYou();
+  keysAlerts = items.length;
+  keysCritical = items.some((it) => it.sev === 'crit');
+}
+
 /**
  * Everything that needs you: one item per red or amber icon on Devices and Projects (a machine's worst problem, each
  * window's, each project's; 2026-12-07: the count must match the icons), then Uploads / Keys.
  * A machine that is offline or fixing itself is not here: nothing for the user to do (Devices shows it dimmed or grey).
  */
 function needsYouItems() {
-  /** @type {{sev: 'crit'|'warn', label: string, sub: string, hash: string, icon: string}[]} */
+  /** @type {NeedsItem[]} */
   const items = [];
   const IN = { inline: true };
-  // A problem's own icon and level (ui.js PROBLEMS), the same as on Devices and Projects: red when it stops working.
-  const of = (/** @type {string} */ key) => { const p = problemOf(key); return { sev: /** @type {'crit'|'warn'} */ (p.level === 'critical' ? 'crit' : 'warn'), icon: p.icon }; };
   const machines = shellData.map?.machines ?? [];
   /** @type {Map<string, *>} */
   const machineById = new Map();
@@ -189,7 +219,7 @@ function needsYouItems() {
       if (m.reason === 'pairingRejected' || m.reason === 'pairingMissing') { what = problemTodo('pair', IN); key = 'pair'; }
       else if (m.problems?.some((/** @type {*} */ p) => p?.key === 'appTooOld')) { what = problemTodo('appTooOld', IN); key = 'appTooOld'; }
     } else if (top?.key) { what = problemTodo(top.key, IN) ?? 'needs you'; key = top.key; }
-    if (what) { items.push({ ...of(key), label: `${name}: ${what}`, sub: 'Devices', hash: at }); }
+    if (what) { items.push({ ...lookOf(key), label: `${name}: ${what}`, sub: 'Devices', hash: at }); }
   }
   // Every window with a red or amber icon on the map is its own item (the user 2026-12-07: "it says 1 needs you but theres
   // 2 errors"): someone counting icons sees the same number. The same order as Devices' windowStatus: a window of
@@ -200,54 +230,28 @@ function needsYouItems() {
     const reason = windowProblemKey(s);
     if (!reason || problemOf(reason).level === 'fixing') continue;
     const what = problemTodo(reason, IN) ?? 'needs you';
-    items.push({ ...of(reason), label: `${studioName({ target_studio_id: s.id }, s, shellData.map)}: ${what}`, sub: machineName(m.label, m.id), hash: `#/devices/window/${encodeURIComponent(s.id)}` });
+    items.push({ ...lookOf(reason), label: `${studioName({ target_studio_id: s.id }, s, shellData.map)}: ${what}`, sub: machineName(m.label, m.id), hash: `#/devices/window/${encodeURIComponent(s.id)}` });
   }
   // A restart of yours that didn't reopen: its red row on the map.
   for (const rs of shellData.map?.restarting ?? []) {
     if (!rs?.error) continue;
-    items.push({ ...of('didntReopen'), label: `${rs.name || rs.id}: ${problemTodo('didntReopen', IN)}`, sub: machineName(machineById.get(rs.machine)?.label, rs.machine), hash: `#/devices/machine/${encodeURIComponent(rs.machine)}` });
+    items.push({ ...lookOf('didntReopen'), label: `${rs.name || rs.id}: ${problemTodo('didntReopen', IN)}`, sub: machineName(machineById.get(rs.machine)?.label, rs.machine), hash: `#/devices/machine/${encodeURIComponent(rs.machine)}` });
   }
   for (const r of shellData.map?.rojo ?? []) {
     if (r.missing && r.state !== 'running' && r.state !== 'starting') {
-      items.push({ ...of('folderMissing'), label: `${r.name || r.project}: ${problemTodo('folderMissing', IN)}`, sub: 'Projects', hash: `#/projects/${encodeURIComponent(r.project)}` });
+      items.push({ ...lookOf('folderMissing'), label: `${r.name || r.project}: ${problemTodo('folderMissing', IN)}`, sub: 'Projects', hash: `#/projects/${encodeURIComponent(r.project)}` });
     } else if (r.state === 'error') {
-      items.push({ ...of('rojoFailed'), label: `${r.name || r.project}: ${problemTodo('rojoFailed', IN)}`, sub: 'Projects', hash: `#/projects/${encodeURIComponent(r.project)}` });
+      items.push({ ...lookOf('rojoFailed'), label: `${r.name || r.project}: ${problemTodo('rojoFailed', IN)}`, sub: 'Projects', hash: `#/projects/${encodeURIComponent(r.project)}` });
     } else if (syncDownLoud(r.syncDown)) {
       // A dropped sync is quiet unless the gateway's reconnects keep failing or a run needs it (the user 2026-12-06).
       const key = syncDownStatus(r.syncDown, r.name || r.project).key;
-      items.push({ ...of(key), label: `${r.name || r.project}: ${problemTodo(key, IN) ?? 'sync needed'}`, sub: `Devices · ${r.syncDown.label || r.syncDown.studioId}`, hash: `#/devices/rojo/${encodeURIComponent(r.project)}` });
+      items.push({ ...lookOf(key), label: `${r.name || r.project}: ${problemTodo(key, IN) ?? 'sync needed'}`, sub: `Devices · ${r.syncDown.label || r.syncDown.studioId}`, hash: `#/devices/rojo/${encodeURIComponent(r.project)}` });
     }
   }
   if (uploadsWaiting > 0) {
     items.push({ sev: 'warn', label: `${uploadsWaiting} ${uploadsWaiting === 1 ? 'upload' : 'uploads'} waiting`, sub: 'Uploads', hash: '#/uploads', icon: 'uploads' });
   }
-  const seenHolds = readSeenHolds();
-  const unseenHeld = (shellData.keys?.keys ?? []).filter((k) => isModeratedHold(k) && !seenHolds.has(holdToken(k)));
-  for (const k of unseenHeld) {
-    items.push({ sev: 'warn', label: `Key ${k.label || k.id} is held`, sub: 'Keys', hash: `#/keys?key=${encodeURIComponent(k.id)}`, icon: 'key' });
-  }
-  const slots = (shellData.keys?.slots ?? []).filter((s) => s.use !== 'openCloud' && !s.generic);
-  const badSlots = slots.filter((s) => !s.fallback && (s.status === 'missing' || s.status === 'failed'));
-  if (badSlots.length === 1) {
-    items.push({
-      sev: 'warn',
-      label: `${badSlots[0].label} key ${badSlots[0].status === 'missing' ? 'missing scope' : 'needs check'}`,
-      sub: 'Keys',
-      hash: `#/keys?focus=${encodeURIComponent(badSlots[0].use)}`,
-      icon: 'key',
-    });
-  } else if (badSlots.length > 1) {
-    items.push({
-      sev: 'warn',
-      label: `${badSlots.length} key slots need attention`,
-      sub: 'Keys',
-      hash: '#/keys',
-      icon: 'key',
-    });
-  }
-  if (shellData.keys?.cookie?.set && shellData.keys.cookie.valid === false) {
-    items.push({ sev: 'warn', label: 'Roblox cookie invalid', sub: 'Keys', hash: '#/keys', icon: 'lock' });
-  }
+  items.push(...keysNeedYou());
   items.sort((a, b) => Number(a.sev !== 'crit') - Number(b.sev !== 'crit'));
   return items;
 }
@@ -581,15 +585,10 @@ async function mountTab(r, { force = false } = {}) {
   currentTab = r.tab;
   if (currentTab === 'keys') {
     markHoldsSeen(shellData.keys?.keys);
-    const seen = readSeenHolds();
-    const unseenHeld = (shellData.keys?.keys ?? []).filter((k) => isModeratedHold(k) && !seen.has(holdToken(k)));
-    const badSlots = (shellData.keys?.slots ?? []).filter((s) => s.use !== 'openCloud' && !s.generic && !s.fallback && (s.status === 'missing' || s.status === 'failed'));
-    const badCookie = Boolean(shellData.keys?.cookie?.set && shellData.keys.cookie.valid === false);
-    keysAlerts = unseenHeld.length + badSlots.length + (badCookie ? 1 : 0);
-    keysCritical = badCookie || unseenHeld.length > 0 || badSlots.some((s) => s.status === 'failed');
+    countKeys();
     drawTriage();
   }
-  const nextSig = `${r.tab}|${r.rest.join('/')}|${r.query.toString()}`;
+  const nextSig = routeSig(r);
   currentSig = nextSig;
   const tab = TABS.find((t) => t.id === r.tab) ?? TABS[0];
   ctxBase.setTitle(tab.label); drawSidebar(); drawReturn(); drawBanner();
@@ -625,7 +624,7 @@ async function mountTab(r, { force = false } = {}) {
     if (seq !== mountSeq) return;
     viewEl.replaceChildren(pane);
     actionsEl.replaceChildren(actPane);
-    const cleanup = (await mod.mount({ ...ctxBase, view: () => pane, actions: () => actPane, rest: r.rest, query: r.query })) ?? null;
+    const cleanup = (await mod.mount({ ...ctxBase, view: () => pane, actions: () => actPane, read: (/** @type {boolean} */ ok) => pageRead(tab.id, ok), rest: r.rest, query: r.query })) ?? null;
     if (seq !== mountSeq) { try { cleanup?.(); } catch { /* left already */ } return; }
     cleanupView = cleanup;
     viewState = 'ok';
@@ -712,7 +711,7 @@ async function route() {
     const fromLabel = r.query.get('fromLabel') || 'Back';
     if (fromHash) returnTrail = { label: fromLabel, hash: fromHash };
   }
-  const sig = `${r.tab}|${r.rest.join('/')}|${r.query.toString()}`;
+  const sig = routeSig(r);
   if (r.tab !== currentTab) void mountTab(r);
   else if (!r.overlay && sig !== currentSig) {
     currentSig = sig;
@@ -724,17 +723,37 @@ async function route() {
   drawSidebar(); drawReturn();
 }
 
+/** A page put its own panel or filter in the address bar (ui.js setRoute): it shows that already, so only the shell's note of the route moves. */
+function routeSet() {
+  const r = parse();
+  if (r.overlay || r.tab !== currentTab) return;
+  currentSig = routeSig(r);
+  const kept = tabPanes.get(r.tab);
+  if (kept) kept.sig = currentSig;
+}
+window.addEventListener('rag:route-set', routeSet);
+
+/** A page says how its newest read went: one that stops updating says so in the quiet line, until a read works again. @param {string} tab @param {boolean} ok */
+function pageRead(tab, ok) {
+  pageReads.set(tab, ok ? { at: Date.now(), failed: false } : { at: pageReads.get(tab)?.at ?? null, failed: true });
+  drawBanner();
+}
+
 let lastBannerSig = null;
 function drawBanner() {
   const down = downSince !== null;
   const long = down && Date.now() - /** @type {number} */ (downSince) > DOWN_ALERT_AFTER_MS;
-  const sig = `${down ? 1 : 0}|${long ? 1 : 0}|${viewState}|${doorwayDown?.port ?? ''}|${viewProblem ?? ''}`;
+  const read = currentTab ? pageReads.get(currentTab) : null;
+  // Only over a page that shows something from before: with nothing read yet the page itself says it can't be read.
+  const stale = !down && viewState === 'ok' && read?.failed && read.at ? localTime(read.at) : '';
+  const sig = `${down ? 1 : 0}|${long ? 1 : 0}|${viewState}|${doorwayDown?.port ?? ''}|${viewProblem ?? ''}|${stale}`;
   if (sig === lastBannerSig) return;
   lastBannerSig = sig;
   render($('banner'),
     down && long ? h('div', { class: 'banner-down', role: 'alert' }, 'The gateway is not answering. Agents cannot reach Studio until it is back.') : null,
     down && !long && viewState === 'ok' ? h('div', { class: 'banner-quiet', role: 'status' }, h('span', { class: 'view-state-dot' }), 'Gateway restarting… reconnecting') : null,
     !down && doorwayDown ? h('div', { class: 'banner-down', role: 'alert' }, `Agents' port ${doorwayDown.port ?? ''} stopped answering. The app keeps trying to bring it back.`) : null,
+    stale ? h('div', { class: 'banner-quiet', role: 'status' }, h('span', { class: 'view-state-dot' }), `Not updating since ${stale}`) : null,
     viewProblem ? h('div', { class: 'banner-quiet', role: 'status' }, 'This page hit an error.', h('button', { class: 'btn small', onclick: () => remount() }, 'Retry')) : null);
 }
 
@@ -772,21 +791,18 @@ async function refreshShell() {
     if (signedIn()) {
       // The badge's count from /tray (the uploads that wait for the user, not every pending request with its signer
       // card); the map and keys shared with the open page's own polls (api.js getShared).
-      const [tray, map, keys] = await Promise.all([
-        get('/tray').catch(() => null),
-        getShared('/devices-map').catch(() => null),
-        can('devices.canManageKeys') ? getShared('/keys').catch(() => null) : Promise.resolve(null),
+      // One that can't be read this once keeps what it last said (a problem must not look solved); one this device may
+      // not read (any more) says nothing.
+      const lastOr = (/** @type {*} */ last) => (/** @type {*} */ e) => (e?.status === 401 || e?.status === 403 ? null : last);
+      const [waiting, map, keys] = await Promise.all([
+        get('/tray').then((t) => Number(t?.approvals ?? 0) || 0).catch(lastOr(uploadsWaiting)),
+        getShared('/devices-map').catch(lastOr(shellData.map)),
+        can('devices.canManageKeys') ? getShared('/keys').catch(lastOr(shellData.keys)) : null,
       ]);
       shellData = { map, keys };
-      uploadsWaiting = Number(tray?.approvals ?? 0) || 0;
+      uploadsWaiting = waiting ?? 0;
       if (currentTab === 'keys') markHoldsSeen(keys?.keys);
-      const seen = readSeenHolds();
-      const unseenHeld = (keys?.keys ?? []).filter((k) => isModeratedHold(k) && !seen.has(holdToken(k)));
-      const slots = (keys?.slots ?? []).filter((s) => s.use !== 'openCloud' && !s.generic);
-      const badSlots = slots.filter((s) => !s.fallback && (s.status === 'missing' || s.status === 'failed'));
-      const badCookie = Boolean(keys?.cookie?.set && keys.cookie.valid === false);
-      keysAlerts = unseenHeld.length + badSlots.length + (badCookie ? 1 : 0);
-      keysCritical = badCookie || unseenHeld.length > 0 || badSlots.some((s) => s.status === 'failed');
+      countKeys();
       // The Devices dot counts what the pill lists for Devices: only what needs the user (never an offline machine).
       triageItems = needsYouItems();
       devicesBroken = triageItems.filter((it) => it.hash.startsWith('#/devices')).length;
