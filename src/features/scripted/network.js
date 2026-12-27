@@ -261,14 +261,21 @@ export function createNetwork({ activity, hostFor, quietWindow, luau, dataDir })
 
     /**
      * After the run, before the copy closes: the copy's own value back (solo), then the machine's file checked and put
-     * back if anything wrote it since. Answers what the check saw.
+     * back if anything wrote it since. Answers what the check saw. When it can't (the machine dropped at the end), the
+     * value is kept as still to be put back, for recover and beforeStart, and the error is thrown.
      * @param {{target: string|null, copy: string, machine: string, value: number, label: string, solo: boolean}} o  target:
      *   the copy to set back (null: it went away); copy: the copy's id
      * @returns {Promise<{copy: number|null, file: number, repaired: boolean, held?: number}>} file: what it holds now;
      *   held: what it held after the run, when that was not its value
      */
     async restore({ target, copy, machine, value, label, solo }) {
-      try { return await restoreNow({ target, machine, value, label, solo }); } finally { deactivate(machine, copy); }
+      try {
+        return await restoreNow({ target, machine, value, label, solo });
+      } catch (e) {
+        pending.set(machine, value);
+        save();
+        throw e;
+      } finally { deactivate(machine, copy); }
     },
 
     /** Studio is about to start on machine outside run_playtest's windows (the launcher's beforeLaunch). */
@@ -312,7 +319,7 @@ export function createNetwork({ activity, hostFor, quietWindow, luau, dataDir })
       return { copy, file: value, repaired: true, held: file };
   }
 
-  /** Puts back what a stopped gateway left (on start, and when machines change). Answers the machines still waiting. */
+  /** Puts back what a stopped gateway, or a machine that dropped at a run's end, left (on start, and when machines change). Answers the machines still waiting. */
   async function recover() {
     for (const [machine, value] of [...pending]) {
       let host;
@@ -321,7 +328,7 @@ export function createNetwork({ activity, hostFor, quietWindow, luau, dataDir })
         await window(machine, () => putBack(host, machine, value), 'run_playtest');
         activity.decide({
           constant: CONSTANT, action: 'other', machine,
-          summary: `Put Studio's ${STUDIO_HOST_REPLICATION_LAG_SETTING} on '${machine}' back to ${value} s: the gateway stopped before a run_playtest network window put it back`,
+          summary: `Put Studio's ${STUDIO_HOST_REPLICATION_LAG_SETTING} on '${machine}' back to ${value} s: run_playtest's network delay there was not put back at the time (the gateway stopped, or the machine could not be reached)`,
           detail: { machine, putBack: value },
         });
       } catch { /* the machine is down or the file unreadable: tried again later */ }

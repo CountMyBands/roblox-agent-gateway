@@ -36,3 +36,18 @@ test('a refusal is the named reason, else the user for a setting, a wrong machin
   assert.equal(refusalFault({ rule: 'tools.disabled' }, ''), 'user');
   assert.equal(refusalFault(/** @type {*} */ ({ rule: 'machines.enabled', detail: { known: false } }), ''), 'yours');
 });
+
+test("a refusal's reason says who can act: a wrong file name the caller, a signed-out Studio the user, a full machine the gateway", () => {
+  assert.equal(refusalFault({ constant: 'capture.IMAGES_SAVE_IMAGE_EXTENSIONS' }, 'the image is a JPEG; name the destination .jpg.'), 'yours');
+  assert.equal(refusalFault({ constant: 'signIn.SIGN_IN_REFUSE_LAUNCHES' }, 'Studio on agent is signed out.'), 'user');
+  assert.equal(refusalFault({ rule: 'testCopies.maxPerMachine' }, ''), 'gateway');
+  assert.equal(refusalFault({ rule: 'machines.mode' }, ''), 'user', 'the mode itself is the user\'s');
+  assert.equal(refusalFault({ rule: 'machines.mode', detail: { fault: 'gateway' } }, ''), 'gateway', 'a rule that refuses for another reason says so');
+});
+
+test("Studio's and Roblox's own words are never the caller's", () => {
+  assert.equal(faultFromText('Network action ExecuteLuau.runCode sent to DMN_ID_EDIT failed - Target is not reachable (ExecuteLuau.runCode, DMN_ID_EDIT). No OnInvoke handler responded for this action.'), 'roblox');
+  assert.equal(faultFromText('Screen capture failed: another screen_capture was still in progress after 9000 ms'), 'roblox');
+  assert.equal(faultFromText('POST -> 401 Unauthorized The access token was rejected. Retry the request to mint a fresh token.'), 'roblox');
+  assert.equal(faultFromText("Could not acquire an Open Cloud access token: Scope 'x' has not been granted. Ask the creator to grant the required scope"), 'user');
+});

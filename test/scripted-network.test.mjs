@@ -214,7 +214,27 @@ test('a gateway stopped inside a window: the value it was to put back is on disk
   assert.deepEqual(await next.network.recover(), []);
   assert.equal(next.machine.value, 0);
   assert.equal(fs.existsSync(path.join(dataDir, PLAYTESTS_SCRIPTED_NETWORK_RESTORE_FILE)), false);
-  assert.ok(next.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE' && /back to 0 s: the gateway stopped before/.test(e.summary)));
+  assert.ok(next.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE' && /back to 0 s: .*the gateway stopped, or the machine could not be reached/.test(e.summary)));
+  assert.deepEqual(s.network.pending(), {});
+});
+
+test('restore: a machine that dropped as the run ended is put back once it is there again', async () => {
+  const dataDir = tmp();
+  const f = fakes({ fileValue: 0 });
+  let there = true;
+  const s = make({}, { dataDir, hostFor: () => (there ? { host: f.host } : { problem: 'down' }) });
+  await s.network.applySolo({ target: 'edu:c1', machine: 'edu', lag: 0.25, label: 'run_playtest Game' });
+  assert.deepEqual(s.network.pending(), {});
+  // The copy's Studio wrote the delay again, then the machine's link dropped before the run could put it back.
+  f.machine.value = 0.25;
+  there = false;
+  await assert.rejects(s.network.restore({ target: null, copy: 'edu:c1', machine: 'edu', value: 0, label: 'run_playtest Game', solo: true }), /cannot emulate network delay/);
+  assert.deepEqual(s.network.active(), {}, 'no run plays with the delay there now');
+  assert.deepEqual(s.network.pending(), { edu: 0 });
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dataDir, PLAYTESTS_SCRIPTED_NETWORK_RESTORE_FILE), 'utf8')), { edu: 0 }, 'on disk, for a gateway that restarts first');
+  there = true;
+  assert.deepEqual(await s.network.recover(), []);
+  assert.equal(f.machine.value, 0);
   assert.deepEqual(s.network.pending(), {});
 });
 

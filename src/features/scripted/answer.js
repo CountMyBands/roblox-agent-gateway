@@ -6,7 +6,7 @@
 //     with verbose, as many as fit playtests.scripted.answerChars; the rest pages through playtest_result
 //     {run, from}, and the whole answer is on the hub (full_answer).
 // Pure functions: the run's full answer in, what the agent reads out.
-import { faultFromText } from '../../core/fault.js';
+import { faultFromText, isFault } from '../../core/fault.js';
 import { fill } from '../../core/text.js';
 import { PLAYTESTS_SCRIPTED_ANSWER_MIN_CHARS, PLAYTESTS_SCRIPTED_PAGE_TEXT, PLAYTESTS_SCRIPTED_UNTESTED_FAULT } from '../../constants/playtests.js';
 
@@ -25,7 +25,8 @@ const isMany = (v) => Array.isArray(v?.failing) || Array.isArray(v?.passing);
 
 /**
  * A finished run's verdict from its full answer: failed when any case failed (the tests answered, whatever else went
- * wrong), else untested when an error kept tests from running (or nothing ran at all), else passed.
+ * wrong), else untested when an error kept tests from running (or nothing ran at all), else passed. The fault is the one
+ * the run gave where its error started, else the text's.
  * @param {Record<string, *>} value
  * @returns {{verdict: Verdict, reason?: string, fault: Fault}}
  */
@@ -37,7 +38,8 @@ export function verdictOf(value) {
   if (cancelled) return { verdict: 'untested', reason: errors[0] ?? 'cancelled', fault: 'yours' };
   if (errors.length) {
     const reason = errors.join('; ');
-    return { verdict: 'untested', reason, fault: faultFromText(reason) ?? /** @type {Fault} */ (PLAYTESTS_SCRIPTED_UNTESTED_FAULT) };
+    const given = [value, ...games].map((g) => g?.fault).find((f) => isFault(f) && f !== 'none');
+    return { verdict: 'untested', reason, fault: given ?? faultFromText(reason) ?? /** @type {Fault} */ (PLAYTESTS_SCRIPTED_UNTESTED_FAULT) };
   }
   if (isMany(value)) {
     if (!(value.passing ?? []).length) return { verdict: 'untested', reason: `no project has tests${(value.no_tests ?? []).length ? ` (${value.no_tests.join(', ')})` : ''}`, fault: 'yours' };
@@ -52,8 +54,8 @@ export function verdictOf(value) {
 const failureText = (f) => (f.trace ? `${f.line}\n${f.trace}` : f.line);
 
 /**
- * Every line of a full answer in the order an agent reads them: failing cases first, then console errors, then (with
- * verbose) passing cases. A many-games answer names each game's lines.
+ * Every line of a full answer in the order an agent reads them: failing cases first, then those not run, then console
+ * errors, then (with verbose) passing cases. A many-games answer names each game's lines.
  * @param {Record<string, *>} value @param {boolean} verbose @returns {string[]}
  */
 export function answerLines(value, verbose) {
@@ -62,15 +64,16 @@ export function answerLines(value, verbose) {
   /** @param {Record<string, *>} g @param {string} line */
   const tag = (g, line) => (named ? `[${g?.project?.name ?? g?.project ?? '?'}] ${line}` : line);
   const failures = games.flatMap((g) => [...(g?.units?.failures ?? []), ...(g?.suites?.failures ?? [])].map((f) => tag(g, failureText(f))));
+  const notRun = games.flatMap((g) => [...(g?.units?.not_run ?? []), ...(g?.suites?.not_run ?? [])].map((c) => tag(g, c.line)));
   const errors = games.flatMap((g) => (g?.errors ?? []).map((/** @type {string} */ e) => tag(g, `ERROR ${e}`)));
   const passing = verbose
-    ? games.flatMap((g) => [...(g?.units?.lines ?? []), ...(g?.suites?.lines ?? [])].filter((l) => !/^(FAIL|ERROR|SKIP)\b/.test(String(l))).map((l) => tag(g, String(l))))
+    ? games.flatMap((g) => [...(g?.units?.lines ?? []), ...(g?.suites?.lines ?? [])].filter((l) => !/^(FAIL|ERROR|SKIP|NOT RUN)\b/.test(String(l))).map((l) => tag(g, String(l))))
     : [];
-  return [...failures, ...errors, ...passing];
+  return [...failures, ...notRun, ...errors, ...passing];
 }
 
 /** @param {Record<string, *>|null|undefined} s */
-const counts = (s) => (s ? { passed: s.passed, failed: s.failed, ...(s.seconds != null ? { seconds: s.seconds } : {}) } : undefined);
+const counts = (s) => (s ? { passed: s.passed, failed: s.failed, ...(s.not_run?.length ? { not_run: s.not_run.length } : {}), ...(s.seconds != null ? { seconds: s.seconds } : {}) } : undefined);
 
 /** The fields a full answer carries that the compact one leaves to the full answer (or pages as lines). */
 const LEFT_OUT = new Set(['units', 'suites', 'errors', 'copies', 'failing', 'passing', 'report', 'ok', 'run', 'state', 'verdict', 'reason', 'fault', 'requeued', 'verbose']);

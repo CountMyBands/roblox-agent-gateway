@@ -21,6 +21,7 @@
 //
 // v2: lib/test-copies.js toolOpen() 243-273; server.js playtestMachine().
 import { fill, quoted } from './text.js';
+import { refusalFault } from './fault.js';
 import { playtestsHere } from './machineMode.js';
 import { agentPlay, playSetting } from '../features/playtests/agentPlay.js';
 import { AGENT_TEXT_INSTRUCTIONS_HUB_UNNAMED, AGENT_TEXT_REFUSALS_COPY_PLAY_DISABLED, AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../constants/agentText.js';
@@ -95,7 +96,7 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
   const refuse = (/** @type {Omit<DecisionInit, 'action'> & {action?: string}} */ init) => ({ candidates: [], skipped, refusal: /** @type {DecisionInit} */ ({ ...init, action: 'refuse' }), ...(skipped.some((s) => s.passing) ? { passing: true } : {}) });
 
   if (name && !byId.get(name)?.enabled) {
-    return refuse({ rule: 'machines.enabled', machine: name, summary: `Refused a test copy on '${name}': no enabled machine has that name`, detail: { machine: name } });
+    return refuse({ rule: 'machines.enabled', machine: name, summary: `Refused a test copy on '${name}': no enabled machine has that name`, detail: { machine: name, known: byId.has(name) } });
   }
   if (!allowed.length) {
     return refuse({ rule: 'machines.mode', summary: `Refused a test copy${name ? ` on '${name}'` : ''}: no machine is in Playtest or Both mode`, agentText: PLAYTESTS_NONE_ALLOWED_TEXT, detail: { machine: name } });
@@ -125,7 +126,7 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
     if (!agentPlay(rules, m.id)) return skip({ rule: 'tools.disabled', agentText: AGENT_TEXT_REFUSALS_COPY_PLAY_DISABLED }, `agents may not press Play on '${m.id}' (${playSetting(rules, m.id)})`, { tool: PLAY_TOOL, where: quoted(m.id), settings: playSetting(rules, m.id) });
     /** @param {Skipped} s @returns {Skipped} */
     const passing = (s) => ({ ...s, passing: true });
-    if (m.state !== 'connected') return passing(skip({ rule: 'machines.mode', agentText: PLAYTESTS_MACHINE_DOWN_TEXT }, `'${m.id}' is not connected`, { state: m.state }));
+    if (m.state !== 'connected') return passing(skip({ rule: 'machines.mode', agentText: PLAYTESTS_MACHINE_DOWN_TEXT }, `'${m.id}' is not connected`, { state: m.state, fault: 'gateway' }));
     // PLAYTESTS_MACHINE_NEEDS_TOOL: connected, but its list lacks the tool every call in a copy needs. An empty list
     // (null) is no Studio open there: the copy itself brings the tools.
     if (m.studioTools === false) return passing(skip({ constant: 'playtests.PLAYTESTS_MACHINE_NEEDS_TOOL' }, `'${m.id}' lists no ${PLAYTESTS_MACHINE_NEEDS_TOOL} yet (its Studio tools are not listed)`, { tool: PLAYTESTS_MACHINE_NEEDS_TOOL }));
@@ -167,8 +168,11 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
       detail: { where: skipped.map((x) => quoted(x.machine)).join(', '), settings, reasons },
     });
   }
+  // Whose fault: every machine's when they agree (all signed out: the user's), else the gateway had none to give.
+  const faults = new Set(skipped.map((x) => refusalFault(x.decision, x.reason)));
+  const fault = faults.size === 1 ? [...faults][0] : 'gateway';
   return refuse({
     rule: 'machines.mode', summary: `Refused a test copy: no machine that allows playtests can take one (${reasons})`,
-    agentText: AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE, detail: { reasons, hub: hubText },
+    agentText: AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE, detail: { reasons, hub: hubText, fault },
   });
 }

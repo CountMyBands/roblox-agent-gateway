@@ -199,3 +199,11 @@ test('pure helpers: undo steps, assessments, process matching, Studio state pars
   assert.deepEqual(parseStudioState('- Current Studio Mode: Play\n- Available DataModels: Client, Server'), { mode: 'Play', available: ['Client', 'Server'] });
   assert.equal(placeIdInName('Hollow (placeId: 123)'), 123);
 });
+
+test("a refused close_studio says whose fault it is: the user's window the caller's, unsaved work the user's", async () => {
+  const s = await setup();
+  s.studios.add('win', { id: 'mine', name: 'Hollow (placeId: 5)', placeId: 5, undo: 'Move' });
+  s.hosts.get('win').addProcess({ placeId: 5 }, 600);
+  assert.equal((await s.close({ target_studio_id: 'win:mine' })).fault, 'yours');
+  assert.equal((await s.close({ target_studio_id: 'win:mine', user_studio: true })).fault, 'user');
+});

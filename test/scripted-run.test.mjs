@@ -536,6 +536,11 @@ test('run_playtest: result_of finds a run after a gateway restart (PLAYTESTS_SCR
   fs.writeFileSync(file, JSON.stringify(saved));
 
   const after = setup({ projects, dataDir });
+  assert.equal(after.feature.runs.list()[0].state, 'untested', 'the dashboard lists it as untested, not failed');
+  await after.feature.flushRuns();
+  const kept = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepEqual([kept.runs[0].id, kept.runs[0].state, typeof kept.runs[0].finishedAt], ['run_cut', 'untested', 'string'], 'and saved so');
+  assert.match(kept.answers.run_cut.error, /cut off: the gateway restarted/);
   const byId = await after.run({ project: 'Game', result_of: value.run }, {});
   assert.equal(byId.result.isError, false);
   assert.equal(byId.value.run, value.run);
@@ -550,6 +555,34 @@ test('run_playtest: result_of finds a run after a gateway restart (PLAYTESTS_SCR
   assert.equal(missing.result.isError, true);
   assert.match(missing.value.error, /No run_playtest run_gone is kept: it ran before the gateway restarted at .*, or it is older than the last \d+ runs\. Re-run it\./);
   assert.equal(after.calls.filter((c) => c.tool === 'open_test_copy').length, 0, 'result_of never starts a run');
+});
+
+test("run 'last' of a project is that project's, never one with the same name's; an older run without an id goes by name", async () => {
+  const [a, b] = [makeRepo(tmp()), makeRepo(tmp())];
+  const list = { p1: { id: 'p1', name: 'Game', projectPath: a.projectPath }, p2: { id: 'p2', name: 'Game', projectPath: b.projectPath } };
+  const projects = { find: (q) => (list[q] ? { project: list[q] } : { error: `'${q}' matches more than one project.` }), list: () => Object.values(list) };
+  const dataDir = tmp();
+  const s = setup({ projects, dataDir });
+  const first = await s.run({ project: 'p1', suites: [] }, { session: 'sess-A' });
+  const second = await s.run({ project: 'p2', suites: [] }, { session: 'sess-A' });
+  assert.deepEqual(s.feature.runs.list().map((r) => r.projectId), ['p2', 'p1']);
+  assert.equal((await s.run({ project: 'p1', result_of: 'last' }, { session: 'sess-A' })).value.run, first.value.run);
+  assert.equal((await s.run({ project: 'p2', result_of: 'last' }, { session: 'sess-A' })).value.run, second.value.run);
+  const result = s.feature.tools.find((t) => t.name === 'playtest_result');
+  for (const cancel of [false, true]) {
+    const either = JSON.parse(textOf(await result.handler({ run: 'last', project: 'Game', cancel }, { session: 'sess-A' })));
+    assert.equal(either.verdict, 'refused');
+    assert.match(either.error, new RegExp(`More than one project is named 'Game'.*${second.value.run} \\(project p2.*${first.value.run} \\(project p1`));
+  }
+  await s.feature.stop();
+
+  // A file from before runs kept their project's id.
+  const file = path.join(dataDir, 'playtest-runs.json');
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (const r of saved.runs) delete r.projectId;
+  fs.writeFileSync(file, JSON.stringify(saved));
+  const after = setup({ projects, dataDir });
+  assert.equal((await after.run({ project: 'p1', result_of: 'last' }, {})).value.run, second.value.run, 'only its name is known');
 });
 
 test('run_playtest: result_of while the run is still going says so and names the run', async () => {
@@ -1355,12 +1388,15 @@ test('a multi-client test whose players never join is ended after PLAYTESTS_SCRI
   assert.equal(s.feature.summary().running, 0, 'every slot back');
 });
 
-test('a multi-client test whose players never join on either try fails plainly, its Studios ended and its slots free', async () => {
+test('a multi-client test whose players never join on either try is untested and says so, its Studios ended and its slots free', async () => {
   const { s, starts } = stallSetup([1, 2]);
   const { value } = await s.run({ project: 'Game', suites: ['Duel'], unit: false });
   assert.equal(value.ok, false);
   assert.equal(starts(), PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES);
-  assert.match(value.suites.failures[0].line, /^FAIL \(harness\) > \(join\) \[Server\] .*the 2 test players never joined: 1 of the test's 3 Studios .* after it started \(2 tries\)/);
+  assert.equal(value.suites.failed, 0, 'no test ran, so none failed');
+  assert.match(value.suites.not_run[0].line, /^NOT RUN \(harness\) > \(join\) \[Server\] .*the 2 test players never joined: 1 of the test's 3 Studios .* after it started \(2 tries\)/);
+  assert.deepEqual([value.verdict, value.fault], ['untested', 'roblox']);
+  assert.match(value.reason, /^the 2 test players never joined/);
   assert.deepEqual(s.calls.filter((c) => c.tool === 'stopPlayChildren').map((c) => c.pids), [[701], [701]]);
   const join = s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS').map((e) => e.action);
   assert.deepEqual(join, ['other', 'skip']);
@@ -1401,14 +1437,15 @@ function connectSetup(answers) {
   return { s, looks };
 }
 
-test('a multi-client test whose player Studios run but never connect to its server fails as never connected, at the join limit, with no second try', async () => {
+test('a multi-client test whose player Studios run but never connect to its server is untested as never connected, at the join limit, with no second try', async () => {
   const c = connectSetup(() => '0');
   const { value } = await c.s.run({ project: 'Game', suites: ['Duel'], unit: false });
   assert.equal(value.ok, false);
   assert.equal(c.s.calls.filter((x) => x.tool === 'multiStart').length, 1, 'never started again');
   assert.ok(c.looks.every((target) => target === 'agent:srv1'), 'the test\'s server was asked');
   const text = fill(PLAYTESTS_SCRIPTED_CLIENTS_NEVER_CONNECTED_TEXT, { connected: 0, clients: 2, seconds: PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS });
-  assert.equal(value.suites.failures[0].line, `FAIL (harness) > (join) [Server] (?s): ${text}`);
+  assert.equal(value.suites.not_run[0].line, `NOT RUN (harness) > (join) [Server] (?s): ${text}`);
+  assert.deepEqual([value.verdict, value.reason], ['untested', text]);
   const join = c.s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS');
   assert.deepEqual(join.map((e) => [e.action, e.detail.connected]), [['skip', 0]]);
   assert.match(join[0].summary, /opened but never connected \(opened in Edit\); ended it, so its slots are free$/);
@@ -2135,6 +2172,19 @@ test('several machines: while no machine can take a copy the line waits; a machi
   assert.equal(s.feature.summary().running, 0);
 });
 
+test('several machines: with agents\' Play off on every one a run is refused at once, never left waiting for a machine', async () => {
+  const { projects } = oneProject(tmp());
+  const s = setup({
+    projects, machines: () => [], allowed: () => ['home'], values: { global: { 'tools.disabled': ['start_stop_play'] } },
+    open: () => ({ ok: false, error: "Agents may not press Play on 'home'", fault: 'user' }),
+  });
+  const { value } = await s.run({ project: 'Game', suites: ['Round'] });
+  assert.equal(value.verdict, 'untested');
+  assert.equal(value.fault, 'user');
+  assert.match(value.reason, /may not press Play on 'home'/);
+  assert.ok(!s.activity.list().some((e) => e.action === 'hold'), 'it never waited in line');
+});
+
 test('several machines: with Playtests here off everywhere a run is refused at once, never sent to the hub', async () => {
   const { projects } = oneProject(tmp());
   const s = setup({
@@ -2165,20 +2215,23 @@ test('a suite poll the play server fails with a transient error is tried again (
   assert.equal(s.sleeps.filter((ms) => ms === PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS).length, 2);
 });
 
-test('a play server that stays unreachable fails the suites after PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES tries, with its message; any other error fails at once', async () => {
+test('a play server that stays unreachable leaves the suites not run after PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES tries, with its message; an error of the game\'s own fails at once', async () => {
   const { projects } = oneProject(tmp());
   let polls = 0;
   const s = setup({ projects, studio: (kind) => (kind === 'poll' ? (polls++, text(UNREACHABLE, true)) : undefined) });
   const { value } = await s.run({ project: 'Game', unit: false });
   assert.equal(value.ok, false);
   assert.equal(polls, 2 * (PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES + 1), 'each of the 2 suites, tried that often');
-  assert.deepEqual(value.suites.failures.map((f) => f.line.replace(/ \(\?s\).*/, '')), ['FAIL Hud > (run)', 'FAIL Round > (run)']);
-  assert.match(value.suites.failures[0].line, /Target is not reachable/);
+  assert.deepEqual(value.suites.not_run.map((f) => f.line.replace(/ \(\?s\).*/, '')), ['NOT RUN Hud > (run)', 'NOT RUN Round > (run)']);
+  assert.match(value.suites.not_run[0].line, /Target is not reachable/);
+  assert.equal(value.suites.failed, 0);
+  assert.equal(value.verdict, 'untested');
+  assert.match(value.reason, /^Hud, Round gave no result: .*Target is not reachable/, 'one reason, naming both suites');
 
   let other = 0;
   const t = setup({ projects, studio: (kind) => (kind === 'poll' ? (other++, text('Server.PlayTest:12: attempt to index nil', true)) : undefined) });
   const r = (await t.run({ project: 'Game', unit: false })).value;
-  assert.equal(r.ok, false);
+  assert.equal(r.verdict, 'failed');
   assert.equal(other, 2, 'not a transient error: no retry (one poll for each of the 2 suites)');
   assert.ok(!t.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES'));
 });
@@ -2244,7 +2297,7 @@ test('units: a start that never arrived is sent again once a poll finds no run u
   ]);
 });
 
-test('units: a poll the Edit datamodel fails with a transient error is asked again; one that keeps failing fails the units with its message', async () => {
+test('units: a poll the Edit datamodel fails with a transient error is asked again; one that keeps failing leaves the units not run, with its message', async () => {
   const { projects } = oneProject(tmp());
   let polls = 0;
   const s = setup({ projects, studio: (kind) => (kind === 'unitsPoll' && ++polls <= 2 ? text(EDIT_UNREACHABLE, true) : undefined) });
@@ -2260,7 +2313,86 @@ test('units: a poll the Edit datamodel fails with a transient error is asked aga
   assert.equal(r.ok, false);
   assert.equal(stuck, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES + 1);
   assert.equal(t.calls.filter((c) => c.tool === 'units').length, 1, 'never started twice');
-  assert.match(r.units.failures[0].line, /^FAIL \(units\) > \(run\) .*Target is not reachable/);
+  assert.match(r.units.not_run[0].line, /^NOT RUN \(units\) > \(run\) .*Target is not reachable/);
+  assert.equal(r.verdict, 'untested');
+  assert.match(r.reason, /^the unit tests gave no result: .*Target is not reachable/);
+});
+
+/** The router's answer when a machine's link closed under a call. */
+const linkClosed = (target) => text(`${target} on '${target.split(':')[0]}': could not run 'execute_luau': MCP error -32000: Connection closed`, true);
+
+test('units: a copy that is lost while they run sends them to another machine; lost there too, the run is untested, never failed', async () => {
+  const { projects } = oneProject(tmp());
+  // The link closes under the first copy's poll; the second copy answers.
+  const s = setup({ projects, machines: () => ['de', 'agent'], studio: (kind, target) => (kind === 'unitsPoll' && target.endsWith('copy1') ? linkClosed(target) : undefined) });
+  const { value } = await s.run({ project: 'Game' });
+  assert.equal(value.verdict, 'passed', JSON.stringify(value));
+  assert.deepEqual([value.units.passed, value.suites.passed], [2, 2]);
+  assert.equal(opens(s).length, 2);
+  assert.match(value.notes.join(), /the unit tests, Hud, Round ran again on/);
+
+  const t = setup({ projects, machines: () => ['de', 'agent'], studio: (kind, target) => (kind === 'unitsPoll' ? linkClosed(target) : undefined) });
+  const { value: gone, result } = await t.run({ project: 'Game', report: true });
+  assert.match(fs.readFileSync(gone.report.markdown, 'utf8'), /\*\*1 of 1 game\(s\) untested\.\*\*[\s\S]*## UNTESTED: Game/);
+  assert.deepEqual([gone.verdict, gone.fault, gone.requeued, result.isError], ['untested', 'gateway', 1, true]);
+  assert.equal(opens(t).length, 1 + PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES);
+  assert.match(gone.reason, /^the unit tests gave no report: .*Connection closed/);
+  assert.equal(gone.units, undefined);
+  assert.deepEqual([gone.suites.failed, gone.suites.not_run.length], [0, 2], 'the suites that never got their turn are named');
+  assert.equal(t.feature.runs.list()[0].state, 'untested');
+});
+
+test("units: a Studio that takes the call and never answers is not called a lost connection: the units may have frozen it", async () => {
+  const { projects } = oneProject(tmp());
+  const s = setup({ projects, machines: () => ['de', 'agent'], studio: (kind, target) => (kind === 'unitsPoll' ? timedOut(target) : undefined) });
+  const { value } = await s.run({ project: 'Game', suites: [] });
+  assert.deepEqual([value.verdict, value.fault], ['untested', 'roblox']);
+  assert.match(value.reason, /Studio did not answer while they ran \(.*got no answer from.*\)\. A unit test that never yields freezes Studio like this too/);
+  assert.doesNotMatch(value.reason, /connection|link/i);
+});
+
+test('a real failing case keeps the run failed when its copy is lost after it', async () => {
+  const { projects } = oneProject(tmp());
+  /** @type {*} */
+  let s;
+  s = setup({
+    projects,
+    machines: () => ['de', 'agent'],
+    studio: (kind, target) => {
+      if (kind !== 'poll') return undefined;
+      const { id, names } = s.sent.get(target);
+      if (names.includes('Hud')) return linkClosed(target);
+      return JSON.stringify({ Id: id, Ok: true, Result: { Ok: false, Seconds: 1, Cases: [{ Suite: 'Round', Case: 'works', Status: 'fail', Message: 'expected 1, got 2', Side: 'Server' }] } });
+    },
+  });
+  const { value, result } = await s.run({ project: 'Game', suites: ['Round', 'Hud'], unit: false });
+  assert.deepEqual([value.verdict, result.isError, value.fault], ['failed', false, undefined]);
+  assert.deepEqual([value.suites.failed, value.suites.not_run.length], [1, 1]);
+});
+
+test('a harness Studio never let answer is untested; one that says what it waits for fails', async () => {
+  const { projects } = oneProject(tmp());
+  let t = Date.parse('2026-12-04T10:00:00Z');
+  const s = setup({ projects, now: () => (t += 30_000), studio: (kind) => (kind === 'ready' ? text(UNREACHABLE, true) : undefined) });
+  const { value } = await s.run({ project: 'Game', suites: ['Round'], unit: false });
+  assert.equal(value.verdict, 'untested');
+  assert.match(value.reason, /harness was not ready .*Target is not reachable/);
+  assert.match(value.suites.not_run[0].line, /^NOT RUN \(harness\) > \(boot\)/);
+});
+
+test('a multi-client test whose copy stops answering goes to another machine; one Studio cannot read is untested', async () => {
+  const { projects } = duelProject(tmp());
+  const s = setup({ projects, machines: () => ['de', 'agent'], studio: (kind, target) => (kind === 'multiPoll' && target.endsWith('copy1') ? linkClosed(target) : undefined) });
+  s.rules.useValues({ 'testCopies.maxPerMachine': 4 });
+  const { value } = await s.run({ project: 'Game', suites: ['Duel'], unit: false });
+  assert.equal(value.verdict, 'passed', JSON.stringify(value));
+  assert.equal(opens(s).length, 2);
+
+  const t = setup({ projects, studio: (kind) => (kind === 'multiPoll' ? text(EDIT_UNREACHABLE, true) : undefined) });
+  const unread = (await t.run({ project: 'Game', suites: ['Duel'], unit: false })).value;
+  assert.equal(unread.verdict, 'untested');
+  assert.match(unread.reason, /Target is not reachable/);
+  assert.match(multiStartLuau({ id: 'x', names: ['Duel'], clients: 2, bootSeconds: 1, suiteSeconds: 1, wire: false }), /Status = "not run", Fault = "roblox"/, 'a test Studio ended with no report answered nothing');
 });
 
 test('units: a run that threw (UNITS_ERROR) or another error fails the units at once, with no retry', async () => {
@@ -2287,7 +2419,8 @@ test('units: polls that stay UNITS_PENDING stop at PLAYTESTS_SCRIPTED_UNIT_TIMEO
   const { value } = await s.run({ project: 'Game', suites: [] });
   assert.equal(value.ok, false);
   assert.ok(s.calls.filter((c) => c.tool === 'unitsPoll').length <= 4);
-  assert.match(value.units.failures[0].line, new RegExp(`the unit tests gave no report within ${PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS / 1000} s`));
+  assert.match(value.units.failures[0].line, new RegExp(`the unit tests gave no report within ${PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS / 1000} s; Studio still answered and they were still running, so a unit test may never end`));
+  assert.equal(value.verdict, 'failed', 'Studio answered: what does not end is the game\'s');
 });
 
 test('PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES: a copy on a machine without execute_luau goes back to the front of the line for another machine, not reported as a test failure (home, 2026-12-07)', async () => {
@@ -2490,7 +2623,7 @@ test("PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES: a copy whose machine stops answerin
   assert.ok(s.feature.summary().machines.every((m) => m.running === 0), 'every slot is given back');
 });
 
-test('PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES: lost again on the second machine, the suites left fail as not run (said why); a suite that fails in a copy that still answers is never run again', async () => {
+test('PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES: lost again on the second machine, the suites left are not run (said why) and the run is untested; a suite that fails in a copy that still answers is never run again', async () => {
   const { projects } = oneProject(tmp());
   /** @type {*} */
   let s;
@@ -2503,9 +2636,10 @@ test('PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES: lost again on the second machine, t
   assert.equal(value.ok, false);
   assert.equal(opens(s).length, 1 + PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES);
   assert.equal(s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES').length, PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES);
-  assert.deepEqual([value.suites.passed, value.suites.failed], [1, 1], 'Round kept from the first copy; Hud failed once, as not run');
+  assert.deepEqual([value.suites.passed, value.suites.failed], [1, 0], 'Round kept from the first copy; Hud never answered, so it did not fail');
+  assert.deepEqual([value.verdict, value.fault], ['untested', 'roblox']);
   const prefix = fill(PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT, { machine: 'M', why: 'W' }).split("'M'")[0];
-  assert.ok(value.suites.lines.some((l) => l.includes('Hud') && l.includes(prefix)), JSON.stringify(value.suites.lines));
+  assert.ok(value.suites.not_run.some((c) => c.line.startsWith('NOT RUN Hud > (not run)') && c.line.includes(prefix)), JSON.stringify(value.suites));
   assert.ok(!(value.notes ?? []).some((n) => /ran again on/.test(n)), 'no "ran again" note when it did not');
   assert.equal(s.feature.summary().running, 0);
 
@@ -2656,6 +2790,14 @@ test('overrides: the Luau wraps the module once and leaves nothing unfilled', ()
   assert.ok(code.includes('"Value":"ends ]]"'), 'a value that closes a long string stays inside');
   assert.match(code, /table\.isfrozen\(holder\)/);
   assert.match(code, /does not resolve/);
+});
+
+test('overrides: in a settings Folder a key naming a whole module is refused, wherever it stands among the keys', () => {
+  const code = overridesLuau(['ReplicatedStorage', 'Settings'], [{ key: 'Body.Machine', path: ['Body', 'Machine'], value: true }, { key: 'Body', path: ['Body'], value: 1 }]);
+  const folder = code.slice(code.indexOf('elseif node:IsA("Folder") then'), code.indexOf('local rows = {}'));
+  const check = folder.indexOf('if not string.find(key, ".", 1, true) then');
+  assert.ok(check > 0);
+  assert.ok(check < folder.indexOf('if not seen[first] then'), 'checked for every key, not only the first one of its module');
 });
 
 test('overrides: set in the copy before the harness, echoed (key, old, new) in the answer, the run record and a Decision', async () => {
@@ -3170,6 +3312,36 @@ test('idempotency_key: a resent call gets the run it started, never a second one
   await s.feature.stop();
 });
 
+test('idempotency_key: a run that could not be saved says a resend after a restart is not safe; no full_answer is named that was not written', async () => {
+  const { projects } = oneProject(tmp());
+  // A file where the data folder should be: nothing can be written in it.
+  const dataDir = path.join(tmp(), 'data');
+  fs.writeFileSync(dataDir, '');
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const s = setup({ projects, dataDir, turn: async () => { await gate; return text({ ok: true, status: 'granted', ticket: 'pt_1' }); } });
+  const call = async (args) => JSON.parse(textOf(await s.feature.tools[0].handler(args, { intent: 'x' })));
+  const started = await call({ project: 'Game', idempotency_key: 'k-1' });
+  assert.match(started.not_saved, /^This run could not be saved on the hub \(.+\)\. Its idempotency_key returns it only until the gateway restarts/);
+  assert.equal((await call({ project: 'Game', idempotency_key: 'k-1' })).run, started.run, 'the key still works while the gateway runs');
+  const plain = await call({ project: 'Game', suites: [], async: false });
+  assert.equal(plain.verdict, 'passed');
+  assert.equal(plain.not_saved, undefined, 'a run without a key was promised nothing');
+  assert.equal(plain.full_answer, undefined);
+  release();
+  await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
+  const ended = await call({ project: 'Game', idempotency_key: 'k-1' });
+  assert.deepEqual([ended.run, ended.verdict, ended.resent, ended.full_answer], [started.run, 'passed', true, undefined]);
+  assert.match(ended.not_saved, /could not be saved/);
+
+  // The folder can be written again: the next save holds the run, and the warning goes.
+  fs.rmSync(dataDir);
+  await call({ project: 'Game', suites: [], async: false });
+  await s.feature.flushRuns();
+  assert.equal((await call({ project: 'Game', idempotency_key: 'k-1' })).not_saved, undefined);
+  await s.feature.stop();
+});
+
 test('refused: a call that starts nothing answers verdict refused, the caller\'s to fix', async () => {
   const { projects } = oneProject(tmp());
   const s = setup({ projects });
@@ -3262,4 +3434,35 @@ test('PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT: a copy on another account than it
   assert.equal(next.copies[0].target_studio_id.split(':')[0], 'agent', 'the machine still takes copies');
   assert.equal(next.account_warning, undefined, 'the same account as the copy before');
   assert.equal(s.feature.accountWarnings().length, 1, 'Devices keeps it while Studio there runs as that account');
+});
+
+test("a project hosted on another machine is refused, and the hub's folder of the same path is never tested for it", async () => {
+  const { project } = oneProject(tmp());
+  const away = { ...project, id: 'p9', name: 'Hollow Game', host: 'igloo' };
+  const list = { p9: away, p1: project };
+  const projects = { find: (q) => { const p = Object.values(list).find((x) => x.id === q || x.name === q); return p ? { project: p } : { error: 'no' }; }, list: () => Object.keys(list).map((id) => ({ id })) };
+  const s = setup({ projects });
+  for (const extra of [{}, { overrides: { 'Body.Machine': true }, overrides_module: 'src/Settings.lua' }]) {
+    const r = await s.run({ project: 'Hollow Game', ...extra });
+    assert.equal(r.value.verdict, 'refused');
+    assert.match(r.value.error, /^Hollow Game was not tested: its files are on 'igloo'/);
+  }
+  const harness = await s.feature.injectHarness('p9', 'agent:x');
+  assert.equal(harness.ok, false);
+  assert.match(harness.error, /its files are on 'igloo'/);
+  assert.equal(s.calls.length, 0, 'no copy opened, nothing written into one');
+
+  // 'all': listed first, it does not hide the hub's project of the same path, and the answer and report name it.
+  const { value } = await s.run({ project: 'all', report: true });
+  assert.equal(value.verdict, 'passed', JSON.stringify(value));
+  assert.equal(value.hosted_elsewhere.length, 1);
+  assert.match(value.hosted_elsewhere[0], /^Hollow Game was not tested/);
+  const md = fs.readFileSync(value.report.markdown, 'utf8');
+  assert.match(md, /## PASS: Game/);
+  assert.match(md, /- Hollow Game was not tested: its files are on 'igloo'/);
+
+  delete list.p1;
+  const none = await s.run({ project: 'all' });
+  assert.equal(none.value.verdict, 'refused');
+  assert.match(none.value.error, /Hollow Game was not tested/);
 });

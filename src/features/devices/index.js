@@ -158,14 +158,14 @@ export function createFeature(ctx) {
     return { problem: matches.length ? `${matches.length} Studio processes on '${machine}' match it` : `no Studio process on '${machine}' matches it` };
   }
 
-  /** Asks a machine's app for one screenshot. {result} or {error}. @param {string} machine @param {*} params */
+  /** Asks a machine's app for one screenshot. {result} or {error, fault} (fault: whose, src/core/fault.js). @param {string} machine @param {*} params */
   async function ask(machine, params) {
     const link = deps.devices;
-    if (!router.backends.has(machine)) return { error: withNote(fill(DEVICES_NO_SUCH_DEVICE_TEXT, { machine }), SCREENSHOTS_APP_NEEDED_TEXT) };
+    if (!router.backends.has(machine)) return { error: withNote(fill(DEVICES_NO_SUCH_DEVICE_TEXT, { machine }), SCREENSHOTS_APP_NEEDED_TEXT), fault: 'yours' };
     const can = link.offers(machine, CAPTURE);
-    if (!can.connected) return { error: withNote(fill(DEVICES_NO_APP_CONNECTED_TEXT, { machine }), SCREENSHOTS_APP_NEEDED_TEXT) };
-    if (!can.ok) return { error: withNote(can.problem, SCREENSHOTS_APP_NEEDED_TEXT) };
-    try { return { result: await link.call(machine, CAPTURE, params, { timeoutMs: SCREENSHOTS_TIMEOUT_MS }) }; } catch (e) { return { error: withNote(errorText(e), SCREENSHOTS_APP_NEEDED_TEXT) }; }
+    if (!can.connected) return { error: withNote(fill(DEVICES_NO_APP_CONNECTED_TEXT, { machine }), SCREENSHOTS_APP_NEEDED_TEXT), fault: 'gateway' };
+    if (!can.ok) return { error: withNote(can.problem, SCREENSHOTS_APP_NEEDED_TEXT), fault: 'user' };
+    try { return { result: await link.call(machine, CAPTURE, params, { timeoutMs: SCREENSHOTS_TIMEOUT_MS }) }; } catch (e) { return { error: withNote(errorText(e), SCREENSHOTS_APP_NEEDED_TEXT), fault: 'gateway' }; }
   }
 
   /** @param {Record<string, *>} args @returns {Promise<ToolResult>} */
@@ -181,15 +181,15 @@ export function createFeature(ctx) {
       where = { machine: target.machine, pid: proc.pid, fullId: target.fullId };
     } else {
       const machine = String(args.machine ?? '').trim();
-      if (!machine) return json({ ok: false, error: SCREENSHOTS_NEED_TARGET_TEXT }, true);
+      if (!machine) return json({ ok: false, error: SCREENSHOTS_NEED_TARGET_TEXT, fault: 'yours' }, true);
       where = { machine };
     }
     const asked = await ask(where.machine, where.pid ? { pid: where.pid } : { display: true });
-    if ('error' in asked) return json({ ok: false, machine: where.machine, error: asked.error }, true);
+    if ('error' in asked) return json({ ok: false, machine: where.machine, error: asked.error, fault: asked.fault }, true);
     const shot = asked.result ?? {};
     if (!shot.ok) {
       const error = shot.code === 'screen_recording_permission' ? fill(SCREENSHOTS_VIA_APP_ONLY_TEXT, { machine: where.machine }) : String(shot.error || 'the app could not take the screenshot');
-      return json({ ok: false, machine: where.machine, code: shot.code, error }, true);
+      return json({ ok: false, machine: where.machine, code: shot.code, error, fault: shot.code === 'screen_recording_permission' ? 'user' : 'gateway' }, true);
     }
     const mimeType = shot.mimeType === 'image/jpeg' ? 'image/jpeg' : 'image/png';
     const bytes = Buffer.from(String(shot.data || ''), 'base64');

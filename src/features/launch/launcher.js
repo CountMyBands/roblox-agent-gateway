@@ -23,6 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { RuleRefusal } from '../../rules/decision.js';
 import { fill, errorText } from '../../core/text.js';
+import { refusalFault } from '../../core/fault.js';
 import { baseName, isTestCopyFile, isWindowsPath, normalizeFile, sameFile } from '../../machines/placeHost.js';
 import { signedOutMessage } from '../signIn/scan.js';
 import { launchedProcess } from './processMatch.js';
@@ -327,11 +328,11 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     return { ok: !isError, status, machine: spec.machine, place: placeOf(spec), ...fields };
   }
 
-  /** A refusal: recorded as a Decision, answered in v2's shape with the Decision's text. @param {Spec} spec @param {Omit<DecisionInit, 'action'>} init @param {Record<string, *>} [extra] */
+  /** A refusal: recorded as a Decision, answered in v2's shape with the Decision's text and whose fault it is. @param {Spec} spec @param {Omit<DecisionInit, 'action'>} init @param {Record<string, *>} [extra] */
   function refuse(spec, init, extra = {}) {
     const d = activity.decide({ action: 'refuse', machine: spec.machine, ...init });
     // The dashboard shows why by its rule or constant; agents' open_place answer keeps v2's shape.
-    return answer('refused', spec, { message: d.forAgent(), ...(spec.byUser ? { reason: d.rule ?? d.constant } : {}), ...extra });
+    return answer('refused', spec, { message: d.forAgent(), fault: refusalFault(d, d.forAgent()), ...(spec.byUser ? { reason: d.rule ?? d.constant } : {}), ...extra });
   }
 
   const connected = (/** @type {Spec} */ spec, /** @type {{target_studio_id?: string, name?: string}} */ listed) => answer('connected', spec, {
@@ -349,7 +350,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   function fromRecord(spec, record) {
     if (record.outcome === 'connected') return connected(spec, { target_studio_id: record.targetStudioId, name: record.name });
     if (record.outcome === 'open_without_mcp') return withoutMcp(spec, record.pid);
-    if (record.outcome === 'failed' && record.signedOut) return answer('failed', spec, { pid: record.pid, signed_out: true, message: record.message });
+    if (record.outcome === 'failed' && record.signedOut) return answer('failed', spec, { pid: record.pid, signed_out: true, message: record.message, fault: 'user' });
     if (record.outcome === 'failed' && record.startPage) return answer('failed', spec, { pid: record.pid, start_page: true, message: record.message });
     if (record.outcome === 'failed' && record.closedByGateway) return answer('failed', spec, { pid: record.pid, closed: true, message: `${describePlace(spec)} on '${spec.machine}' never connected to Studio MCP (${record.message}) You may open one new copy; if that fails the same way, stop and tell the user.` });
     if (record.outcome === 'failed') return answer('failed', spec, { pid: record.pid, message: fill(STUDIO_LAUNCH_FAILED_TEXT, { problem: record.message ?? '' }) });
@@ -661,7 +662,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
         /** @type {number|null} */
         let universeId;
         try { universeId = await findUniverse(placeId); } catch (e) {
-          if (STUDIO_LAUNCH_REFUSE_UNKNOWN_UNIVERSE) return { result: refuse(spec, { constant: 'launches.STUDIO_LAUNCH_REFUSE_UNKNOWN_UNIVERSE', summary: `Refused place ${placeId}: its universe could not be looked up`, detail: { placeId, error: errorText(e) } }) };
+          if (STUDIO_LAUNCH_REFUSE_UNKNOWN_UNIVERSE) return { result: refuse(spec, { constant: 'launches.STUDIO_LAUNCH_REFUSE_UNKNOWN_UNIVERSE', summary: `Refused place ${placeId}: its universe could not be looked up`, detail: { placeId, error: errorText(e), fault: 'roblox' } }) };
           universeId = null;
         }
         if (!universeId && STUDIO_LAUNCH_REFUSE_UNKNOWN_UNIVERSE) return { result: refuse(spec, { constant: 'launches.STUDIO_LAUNCH_REFUSE_UNKNOWN_UNIVERSE', summary: `Refused place ${placeId}: Roblox has no such place`, agentText: `Roblox has no place ${placeId}. Check the place id.`, detail: { placeId } }) };
@@ -747,14 +748,14 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     const parsed = parseSpec(args);
     if ('error' in parsed) {
       const d = activity.decide({ constant: 'launches.STUDIO_LAUNCH_VALIDATE_ARGS', action: 'refuse', summary: `Refused open_place: ${parsed.error}`, detail: { problem: parsed.error } });
-      return { ok: false, status: 'refused', message: d.forAgent(), ...(byUser ? { reason: d.constant } : {}) };
+      return { ok: false, status: 'refused', message: d.forAgent(), fault: refusalFault(d, d.forAgent()), ...(byUser ? { reason: d.constant } : {}) };
     }
     const spec = parsed;
     if (byUser) spec.byUser = true;
     if (userClick) spec.userClick = true;
     // GATEWAY_MODE: while the gateway only watches, nothing is launched (the router refuses open_place first; this covers callers inside the gateway).
     const observing = guard.blocked('launch', { machine: spec.machine, summary: `Did not open ${describePlace(spec)} on '${spec.machine}': observe mode`, detail: { place: describePlace(spec) } });
-    if (observing) return answer('refused', spec, { message: observing.forAgent(), ...(byUser ? { reason: observing.rule ?? observing.constant } : {}) });
+    if (observing) return answer('refused', spec, { message: observing.forAgent(), fault: refusalFault(observing, observing.forAgent()), ...(byUser ? { reason: observing.rule ?? observing.constant } : {}) });
     if (testCopy || (spec.file && isTestCopyFile(spec.file))) spec.testCopy = true;
     const reach = hostFor(spec.machine);
     if ('problem' in reach) return refuse(spec, reach.problem);
@@ -794,8 +795,8 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     let outcome;
     try { outcome = await decision; } catch (e) {
       onLaunched?.();
-      if (e instanceof RuleRefusal) return answer('refused', spec, { message: e.message, ...(byUser ? { reason: e.decision.rule ?? e.decision.constant } : {}) });
-      return answer('failed', spec, { message: `Could not check '${spec.machine}' for ${describePlace(spec)}: ${e instanceof Error ? e.message : e}. Nothing was launched.` });
+      if (e instanceof RuleRefusal) return answer('refused', spec, { message: e.message, fault: refusalFault(e.decision, e.message), ...(byUser ? { reason: e.decision.rule ?? e.decision.constant } : {}) });
+      return answer('failed', spec, { message: `Could not check '${spec.machine}' for ${describePlace(spec)}: ${e instanceof Error ? e.message : e}. Nothing was launched.`, fault: 'gateway' });
     }
     // The launch (spaced by studio.launch.gapMs) is done; what is left is the wait for its connection.
     onLaunched?.();

@@ -97,6 +97,8 @@ const baseName = (/** @type {string} */ file) => file.replace(/\.luau?$/, '');
 /** The harness module names: Service (server), Controller and Runner (client). */
 export const [SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE] = PLAYTESTS_SCRIPTED_LAYOUT_FILES.map(baseName);
 export const [UNITS_FOLDER, SUITES_FOLDER] = PLAYTESTS_SCRIPTED_LAYOUT_TEST_FOLDERS;
+/** The suite name of a case about the unit run as a whole. */
+export const UNITS_SUITE = `(${UNITS_FOLDER.toLowerCase()})`;
 const PROTOCOL_DOT = PLAYTESTS_SCRIPTED_PROTOCOL_FOLDER.indexOf('.');
 /** 'ReplicatedStorage.PlayTest': the service and the folder in it the harness talks through. */
 export const PROTOCOL_SERVICE = PLAYTESTS_SCRIPTED_PROTOCOL_FOLDER.slice(0, PROTOCOL_DOT);
@@ -425,6 +427,32 @@ export function wireLine(suite, client, row) {
 export const round = (seconds) => Math.round(seconds * 10) / 10; // not-a-rule: one decimal place
 
 /**
+ * A case for tests that gave no result because Studio, its machine or its link failed (never the tests' own answer):
+ * counted apart from failures, so its run is untested unless another case failed.
+ * @param {string} suite @param {string} name @param {string} message @param {string|null} fault whose fault (core/fault.js), when known
+ * @param {Record<string, *>} [extra]
+ */
+export const notRunCase = (suite, name, message, fault, extra = {}) => ({ Suite: suite, Case: name, Status: 'not run', Message: message, ...(fault ? { Fault: fault } : {}), ...extra });
+/** @param {Record<string, *>|null|undefined} c */
+export const isNotRun = (c) => c?.Status === 'not run';
+
+/**
+ * Why tests of these reports gave no result, one text per reason with the suites it kept from answering.
+ * @param {Array<Record<string, *>|null|undefined>} reports @returns {{text: string, fault: string|null}[]}
+ */
+export function notRunReasons(reports) {
+  /** @type {Map<string, {names: string[], fault: string|null}>} */
+  const reasons = new Map();
+  for (const c of reports.flatMap((r) => r?.Cases || []).filter(isNotRun)) {
+    const reason = reasons.get(c.Message) ?? { names: [], fault: c.Fault ?? null };
+    if (c.Suite === UNITS_SUITE) reason.names.push('the unit tests');
+    else if (!String(c.Suite).startsWith('(')) reason.names.push(c.Suite);
+    reasons.set(c.Message, reason);
+  }
+  return [...reasons].map(([message, r]) => ({ text: r.names.length ? `${r.names.join(', ')} gave no result: ${message}` : message, fault: r.fault }));
+}
+
+/**
  * "PASS Round > reports a known phase (0.01s) Phase=Intermission"
  * @param {Record<string, *>} result one case from the harness's report
  */
@@ -453,19 +481,21 @@ export function mergeReports(reports) {
 }
 
 /**
- * Pass and fail counts over several copies' reports.
+ * Pass and fail counts over several copies' reports, and the cases that were not run (notRunCase).
  * @param {Array<Record<string, *>|null|undefined>} reports
  */
 export function summarize(reports) {
   const cases = reports.flatMap((r) => r?.Cases || []);
-  const failed = cases.filter((c) => c.Status !== 'pass');
+  const notRun = cases.filter(isNotRun);
+  const failed = cases.filter((c) => c.Status !== 'pass' && !isNotRun(c));
   // A unit report too long to send whole lists only the cases that did not pass and counts the rest (PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS).
   const omitted = reports.reduce((n, r) => n + (Number(r?.PassedOmitted) || 0), 0);
   return {
-    passed: cases.length - failed.length + omitted,
+    passed: cases.length - failed.length - notRun.length + omitted,
     failed: failed.length,
     seconds: round(Math.max(0, ...reports.map((r) => Number(r?.Seconds) || 0))),
     ...(failed.length ? { failures: failed.map((c) => ({ line: caseLine(c), ...(c.Message && String(c.Message).includes('\n') ? { trace: c.Message } : {}) })) } : {}),
+    ...(notRun.length ? { not_run: notRun.map((c) => ({ line: caseLine(c) })) } : {}),
     /** @type {string[]|undefined} */
     lines: [...cases.map(caseLine), ...(omitted ? [omittedLine(omitted)] : [])],
   };
@@ -492,21 +522,25 @@ export const manualSkippedText = (names) => `${names.length} manual ${names.leng
 
 /**
  * The release-check report as markdown: failing games first.
- * @param {Record<string, *>|Record<string, *>[]} results @param {{when?: Date}} [o]
+ * @param {Record<string, *>|Record<string, *>[]} results @param {{when?: Date, elsewhere?: string[]}} [o]  elsewhere: why each project hosted on another machine was left out
  */
-export function reportMarkdown(results, { when = new Date() } = {}) {
+export function reportMarkdown(results, { when = new Date(), elsewhere = [] } = {}) {
   const lines = [`# Release check, ${when.toISOString().slice(0, 16).replace('T', ' ')} UTC`, '']; // not-a-rule: ISO date and minutes
   const games = Array.isArray(results) ? results : [results];
   const failing = games.filter((g) => !g.ok);
-  lines.push(failing.length ? `**${failing.length} of ${games.length} game(s) failing.**` : `**All ${games.length} game(s) passed.**`, '');
+  // No case failed: an error kept it from testing everything (the run's verdict untested).
+  const untested = failing.filter((g) => !g.units?.failed && !g.suites?.failed);
+  const counted = [[failing.length - untested.length, 'failing'], [untested.length, 'untested']].filter(([n]) => n).map(([n, what]) => `${n} of ${games.length} game(s) ${what}`);
+  lines.push(counted.length ? `**${counted.join(', ')}.**` : `**All ${games.length} game(s) passed.**`, '');
+  if (elsewhere.length) lines.push(...elsewhere.map((why) => `- ${why}`), '');
   for (const game of [...failing, ...games.filter((g) => g.ok)]) {
-    lines.push(`## ${game.ok ? 'PASS' : 'FAIL'}: ${game.project?.name || game.project}`);
+    lines.push(`## ${game.ok ? 'PASS' : untested.includes(game) ? 'UNTESTED' : 'FAIL'}: ${game.project?.name || game.project}`);
     if (game.error) lines.push('', `Error: ${game.error}`);
     if (game.untested) lines.push('', `No tests yet: ${game.untested}`);
     for (const [label, part] of /** @type {const} */ ([['Unit tests', game.units], ['Suites', game.suites]])) {
       if (!part) continue;
       lines.push('', `${label}: ${part.passed} passed, ${part.failed} failed, ${part.seconds}s`);
-      for (const failure of part.failures || []) lines.push(`- ${failure.line}`);
+      for (const left of [...(part.failures || []), ...(part.not_run || [])]) lines.push(`- ${left.line}`);
     }
     if (game.manual_skipped?.length) lines.push('', manualSkippedText(game.manual_skipped));
     if (game.wire?.length) { lines.push('', 'Wire meter:'); for (const w of game.wire) lines.push(`- ${w}`); }

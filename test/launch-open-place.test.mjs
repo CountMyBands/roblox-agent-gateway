@@ -537,3 +537,15 @@ test('STUDIO_LAUNCH_START_PAGE_HOLDS_NO_PLACE: a Start Page window the user open
     assert.ok(!s.decisions().some((x) => x.constant === 'launches.STUDIO_LAUNCH_REOPEN_CLOSES_OWN_START_PAGE'), variant);
   }
 });
+
+test("a refused open_place says whose fault it is: a missing file the caller's, a signed-out machine the user's", async () => {
+  const s = await setup();
+  assert.equal((await s.open({ machine: 'win' })).fault, 'yours', 'no place named');
+  assert.equal((await s.open({ machine: 'win', file: FILE })).fault, 'yours', 'no such file');
+  assert.equal((await s.open({ machine: 'win', place_id: 404 })).fault, 'yours', 'no such place');
+  const out = await setup({ deps: { signIn: { problemNow: async () => 'Studio on win is signed out.' } } });
+  const r = await out.open({ machine: 'win', place_id: 7 });
+  assert.deepEqual([r.status, r.signed_out, r.fault], ['refused', true, 'user']);
+  const down = await setup({ deps: { findUniverse: async () => { throw new Error('HTTP 503'); } } });
+  assert.equal((await down.open({ machine: 'win', place_id: 7 })).fault, 'roblox', 'the lookup failed, not the place id');
+});

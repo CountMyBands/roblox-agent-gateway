@@ -462,7 +462,7 @@ export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS = 3_000;
 export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES = 2;
 
 /**
- * Why a multi-client test failed when every one of its Studios ran but its server had fewer players than the test's
+ * Why a multi-client test was not run when every one of its Studios ran but its server had fewer players than the test's
  * after PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS ({connected} of {clients}, {seconds}). Never tried again
  * (PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES is for players whose Studios never started).
  *
@@ -1766,10 +1766,29 @@ export const PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS = true;
 export const PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT = "idempotency_key '{key}' already names {run}, started with other arguments. Use a new key for a new run, or playtest_result {run: '{run}'} for that one.";
 
 /**
+ * What the answers of a run with an idempotency_key add (not_saved) while the runs could not be written to disk; {why}.
+ *
+ * Why: the key promises that a call sent again gets the run it started. That holds across a restart only for a run that
+ *   is on disk (PLAYTESTS_SCRIPTED_RUNS_FILE), so an agent is never told a resend is safe when it is not.
+ * Applies to: run_playtest, playtest_result
+ */
+export const PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT = 'This run could not be saved on the hub ({why}). Its idempotency_key returns it only until the gateway restarts: after a restart, the same call starts another run.';
+
+/**
+ * What run_playtest says of a project whose files are on another machine; {project} and {host}. On its own it is
+ * refused with this; with project 'all' the answer lists it (hosted_elsewhere) and tests the rest.
+ *
+ * Why: tests, overrides and git are read from the hub's disk, and a machine's app answers a project file, not the tests
+ *   beside it. A folder of the same path on the hub is another checkout, or another game, and is never tested for it.
+ * Applies to: run_playtest, open_test_copy's harness option
+ */
+export const PLAYTESTS_SCRIPTED_HOSTED_ELSEWHERE_TEXT = "{project} was not tested: its files are on '{host}', and run_playtest reads tests only from the hub's own disk. Run a project of that repo hosted on the hub (rojo_projects lists them), ask the user to add one, or report it as untested.";
+
+/**
  * File in the data folder that keeps the recent runs (PLAYTESTS_SCRIPTED_RECENT_RUNS) and their answers.
  *
  * Why: result_of must still find a run after the gateway restarts (an update): an agent whose call was cut off asks for its answer later.
- *   A run still going when the gateway stopped comes back as failed, saying so.
+ *   A run still going when the gateway stopped comes back as untested, saying so (no test of it answered), and is saved so.
  * v2: none: new in v3
  * Applies to: run_playtest (result_of), dashboard
  */
@@ -1906,7 +1925,8 @@ export const PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES = 1;
  * mid-call (health.HEALTH_END_CALLS_ON_STUDIO_DISCONNECT_TEXT), a machine that is not connected (machines/backend.js),
  * and a machine whose link closed under the call (the MCP client's "Connection closed", error -32000).
  * When one ends a run_playtest copy's call after its tests were written in, the suites that had not answered yet are
- * not reported as failures: they go back in line for a copy on another machine (PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES).
+ * not reported as failures: they go back in line for a copy on another machine (PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES),
+ * and so do unit tests that had not reported.
  *
  * Why: a playtest machine blue-screened at 03:53Z on 2026-12-09 and restarted twice by 04:10Z; run_5374b721 had a suite
  *   on it, which came back as "FAIL <suite> > (run): Tool 'execute_luau' got no answer from <copy> within 40s", a test
@@ -1921,8 +1941,8 @@ export const PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN = "got no answer from .+ withi
  * How many times one run_playtest copy's unanswered suites go back in line after the copy stopped answering or its
  * machine dropped mid-run (PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN), each a Decision. They go to the front of the line,
  * never to the machine that lost them while another can take playtests; the suites that answered keep their results.
- * The run says where they ran again (PLAYTESTS_SCRIPTED_COPY_LOST_TEXT). A second loss is reported: each suite left
- * fails with PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT.
+ * The run says where they ran again (PLAYTESTS_SCRIPTED_COPY_LOST_TEXT). A second loss is reported: each suite left is
+ * listed as not run with PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT, and the run is untested unless a case really failed.
  *
  * Why: the user, 2026-12-09, after that machine's crash: a run whose copy's machine goes down should run those suites again,
  *   not hand the agent a failure to rerun by hand. Once: a suite that hangs its Studio every time is reported after
@@ -1934,8 +1954,17 @@ export const PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES = 1;
 /** The run's note when lost suites ran again (PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES); {suites}, {to}, {from} and {why} are filled in. */
 export const PLAYTESTS_SCRIPTED_COPY_LOST_TEXT = "{suites} ran again on '{to}' after the copy on '{from}' stopped answering mid-run ({why}).";
 
-/** A suite's failure when its copy stopped answering and it was not run again (PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES); {machine} and {why} are filled in. */
+/** Why a suite was not run when its copy stopped answering and it was not run again (PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES); {machine} and {why} are filled in. */
 export const PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT = "not run: the copy on '{machine}' stopped answering ({why})";
+
+/**
+ * Why unit tests gave no report when Studio took the call and never answered it; {why} is that call's error.
+ *
+ * Why: a busy or frozen Studio and a unit test that never yields look the same from outside, so the text says what is
+ *   known and what to look at, and calls neither a dropped connection nor a failed test.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_UNITS_SILENT_TEXT = 'the unit tests gave no report: Studio did not answer while they ran ({why}). A unit test that never yields freezes Studio like this too, so check them if it happens again';
 
 /**
  * Error lines a copy logs when Studio there could not load one of the game's assets (a regular expression,
@@ -2032,7 +2061,8 @@ export const PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE = true;
  * Where the machine settings network windows would put back are kept until they are back, in the data folder:
  * {"<machine>": seconds}.
  *
- * Why: a gateway that stops between setting a delay and putting the file back must still put it back.
+ * Why: a gateway that stops between setting a delay and putting the file back must still put it back, and so must a
+ *   run whose machine could not be reached as it ended.
  * Applies to: run_playtest
  */
 export const PLAYTESTS_SCRIPTED_NETWORK_RESTORE_FILE = 'network-restore.json';

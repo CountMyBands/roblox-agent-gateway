@@ -19,6 +19,7 @@
 import { assessUnsaved } from './unsaved.js';
 import { claimsProcess, launchedProcess } from './processMatch.js';
 import { fill, errorText } from '../../core/text.js';
+import { refusalFault } from '../../core/fault.js';
 import { isTestCopyFile, processesShown, withLogPlaces } from '../../machines/placeHost.js';
 import {
   STUDIO_CLOSE_EXACT_PROCESS_ONLY, STUDIO_CLOSE_GATEWAY_OPENED_ONLY, STUDIO_CLOSE_GATEWAY_OPENED_ONLY_TEXT, STUDIO_CLOSE_NOT_DURING_PLAYTEST,
@@ -76,11 +77,11 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
   /** @param {Record<string, *>} value */
   const reply = (value) => value;
 
-  /** A refusal: a Decision, answered in v2's shape. @param {string} id @param {string} reason @param {Omit<DecisionInit, 'action'>} init @param {Record<string, *>} [extra] */
+  /** A refusal: a Decision, answered in v2's shape with whose fault it is. @param {string} id @param {string} reason @param {Omit<DecisionInit, 'action'>} init @param {Record<string, *>} [extra] */
   const refuse = (id, reason, init, extra = {}) => {
     const machine = id.includes(':') ? id.slice(0, id.indexOf(':')) : undefined;
     const d = activity.decide({ action: 'refuse', machine, studio: id, ...init });
-    return reply({ ok: false, status: 'refused', reason, ...(id ? { target_studio_id: id } : {}), closed: false, error: d.forAgent(), ...extra });
+    return reply({ ok: false, status: 'refused', reason, ...(id ? { target_studio_id: id } : {}), closed: false, error: d.forAgent(), fault: refusalFault(d, d.forAgent()), ...extra });
   };
 
   /** @param {string} id */
@@ -126,7 +127,7 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
     const machine = id.slice(0, colon);
     // GATEWAY_MODE: while the gateway only watches, no Studio is closed (the router refuses close_studio first; this covers callers inside the gateway).
     const observing = guard.blocked('close', { machine, studio: id, summary: `Did not close ${id}: observe mode` });
-    if (observing) return reply({ ok: false, status: 'refused', reason: 'observe_mode', target_studio_id: id, closed: false, error: observing.forAgent() });
+    if (observing) return reply({ ok: false, status: 'refused', reason: 'observe_mode', target_studio_id: id, closed: false, error: observing.forAgent(), fault: refusalFault(observing, observing.forAgent()) });
     if (testCopies()?.testCopyOf(id)) return closeTestCopy(id);
 
     // 1. Who opened it.
@@ -161,12 +162,12 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
     const reach = hostFor(machine);
     if ('problem' in reach) {
       const d = activity.decide({ action: 'refuse', ...reach.problem });
-      return reply({ ok: false, status: 'failed', target_studio_id: id, closed: false, error: d.forAgent() });
+      return reply({ ok: false, status: 'failed', target_studio_id: id, closed: false, error: d.forAgent(), fault: refusalFault(d, d.forAgent()) });
     }
     /** @type {PlaceProcess[]} */
     let procs;
     try { procs = await reach.host.listStudioProcesses({ fresh: true }); } catch (e) {
-      return reply({ ok: false, status: 'failed', target_studio_id: id, closed: false, error: `Could not list the Studios on '${machine}': ${e instanceof Error ? e.message : e}` });
+      return reply({ ok: false, status: 'failed', target_studio_id: id, closed: false, error: `Could not list the Studios on '${machine}': ${e instanceof Error ? e.message : e}`, fault: 'gateway' });
     }
     // A window the gateway didn't launch is matched by its listed name, known only once this machine was listed here
     // (a launch lists it); on a machine the gateway never launches on (the hub) that never happened, so list it now.
