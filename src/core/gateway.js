@@ -193,9 +193,9 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     authorize: async (req) => (authRef ? authRef.callerOf(req) : null),
     pairing: () => pairingRef,
     // Agents on a paired device: run by the hub's own agent endpoint, as that device (DEVICES_AGENT_MCP_VIA_LINK).
-    agents: async (machine, req) => {
+    agents: async (machine, req, o = {}) => {
       if (!endpointRef) throw new Error('The hub is still starting.');
-      return endpointRef.handleLink(req, { owner: ownerOf({ device: machine }) });
+      return endpointRef.handleLink(req, { owner: ownerOf({ device: machine }), ...o });
     },
     // The dashboard on the device port, for paired machines' tokens.
     dashboard: () => apiRef,

@@ -11,7 +11,9 @@
 // client (router.clients, clients.js) for Connect and Activity. Over the link
 // the session belongs to that device ('device:<machine>'), and a session id
 // of another owner counts as none, so a device can neither use nor end
-// another machine's session.
+// another machine's session. An id nobody holds (the hub restarted since its
+// initialize, or it was silent long enough to be dropped) becomes that
+// device's again, so what the session starts still has an owner.
 // v2: server.js makeMcpServer(), app.post("/mcp").
 import { randomUUID } from 'node:crypto';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -29,7 +31,9 @@ import { LIST_CHANGED } from './toolListChanged.js';
  * @typedef {import('../rules/registry.js').Registry} Registry
  * @typedef {import('./router.js').Router} Router
  * @typedef {{method: string, headers: Record<string, string>, body?: *}} LinkRequest   one HTTP request an app passed on
- * @typedef {{status: number, headers: Record<string, string>, body: string}} LinkReply
+ * @typedef {{status: number, headers: Record<string, string>, body: string, streamed?: boolean}} LinkReply
+ *   streamed: the answer already went out in parts (LinkPart); body is only what is left of it
+ * @typedef {{status?: number, headers?: Record<string, string>, data: string}} LinkPart  a piece of an SSE answer; the first has its status and headers
  */
 
 /** The Streamable HTTP session header (MCP protocol, not policy). */
@@ -97,7 +101,8 @@ export function createAgentEndpoint({ rules, router, version, keepAliveMs, toolL
   /**
    * Who is calling, for one request: an initialize opens a new session for
    * owner (its id goes back in Mcp-Session-Id); anything else keeps the sent
-   * session listed. strict: a sent id of another owner counts as none.
+   * session listed. strict: a sent id of another owner counts as none, and one
+   * nobody holds becomes owner's (Clients.adopt).
    * @param {*} body @param {string|undefined} sent @param {string} owner @param {{strict?: boolean}} [o]
    * @returns {{session: string|undefined, opened: boolean}}
    */
@@ -109,7 +114,7 @@ export function createAgentEndpoint({ rules, router, version, keepAliveMs, toolL
       router.clients.open(session, init.params?.clientInfo, owner);
       return { session, opened: true };
     }
-    const session = strict && sent && !router.clients.owns(sent, owner) ? undefined : sent;
+    const session = strict && sent && !router.clients.adopt(sent, owner) ? undefined : sent;
     router.clients.seen(session);
     return { session, opened: false };
   }
@@ -117,10 +122,12 @@ export function createAgentEndpoint({ rules, router, version, keepAliveMs, toolL
   /**
    * One HTTP request a paired device's app passed on over its link, answered
    * as POST/DELETE /mcp on this PC would be (stateless; JSON or one SSE
-   * answer, read whole). owner: 'device:<machine>' (clients.js ownerOf).
-   * @param {LinkRequest} req @param {{owner: string}} o @returns {Promise<LinkReply>}
+   * answer). owner: 'device:<machine>' (clients.js ownerOf). onPart: gets an SSE
+   * answer's events as they come, so the agent there hears a long call's
+   * keep-alives and progress; without it the answer is read whole.
+   * @param {LinkRequest} req @param {{owner: string, onPart?: (part: LinkPart) => void}} o @returns {Promise<LinkReply>}
    */
-  async function handleLink(req, { owner }) {
+  async function handleLink(req, { owner, onPart }) {
     const method = String(req?.method ?? '').toUpperCase();
     /** @type {Record<string, string>} */
     const headers = {};
@@ -144,13 +151,21 @@ export function createAgentEndpoint({ rules, router, version, keepAliveMs, toolL
     try {
       await server.connect(transport);
       const response = await transport.handleRequest(new Request('http://device-link/mcp', { method: 'POST', headers, body: JSON.stringify(req.body ?? null) }), { parsedBody: req.body });
-      const body = await response.text();
       /** @type {Record<string, string>} */
       const out = {};
       const type = response.headers.get('content-type');
       if (type) out['content-type'] = type;
       if (opened && session) out[SESSION_HEADER] = session;
-      return { status: response.status, headers: out, body };
+      if (!onPart || !response.body || !type?.includes('text/event-stream')) return { status: response.status, headers: out, body: await response.text() };
+      const decoder = new TextDecoder();
+      let first = true;
+      for await (const chunk of /** @type {AsyncIterable<Uint8Array>} */ (/** @type {*} */ (response.body))) {
+        const data = decoder.decode(chunk, { stream: true });
+        if (!data) continue;
+        onPart({ ...(first ? { status: response.status, headers: out } : {}), data });
+        first = false;
+      }
+      return { status: response.status, headers: out, body: decoder.decode(), ...(first ? {} : { streamed: true }) };
     } catch (e) {
       return { status: FAILED, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: ErrorCode.InternalError, message: errorText(e) } }) };
     } finally {

@@ -1176,6 +1176,12 @@ export const DEVICES_AGENT_MCP_VIA_LINK = true;
 export const DEVICES_AGENT_MCP_LINK_DOWN_TEXT = "This machine's link to the hub is down ({reason}). Agent calls work again when it reconnects.";
 
 /**
+ * What an agent on a paired device is told when the link drops after its call went to the hub; {reason} says why.
+ * Why: The hub may have run the call and only its answer was lost, so the app never sends it again by itself, and the agent must check first.
+ */
+export const DEVICES_AGENT_MCP_LINK_CUT_TEXT = "This machine's link to the hub dropped after this call was sent ({reason}), so its answer is lost. It may have run, so it was not sent again: check what it did before you repeat it.";
+
+/**
  * How long the app's better-route check waits for each route ahead of the one in use (ms).
  *
  * Why: A route that has not answered in 3 s is not better; DEVICES_CLIENT_BETTER_ROUTE_CHECK_MS says how often it looks.

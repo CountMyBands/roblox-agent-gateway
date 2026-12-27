@@ -95,7 +95,7 @@ import { PinMismatch, normalPin, pinnedConnect } from '../tls/hubCert.js';
 import { firstFetch, hostPort, onLan, secureUrl, tlsFor } from './hubTls.js';
 import { dialOrder, hubBase, mergeRoutes, portOf, routeOrigin, routeRank, routesOf, validPort, withPort } from './routes.js';
 import {
-  DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_CLIENT_BETTER_ROUTE_CHECK_MS, DEVICES_CLIENT_BETTER_ROUTE_PROBE_MS, DEVICES_CLIENT_CONNECT_TIMEOUT_MS, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_CLIENT_RECONNECT_MAX_MS, DEVICES_CLIENT_RECONNECT_MIN_MS,
+  DEVICES_AGENT_MCP_LINK_CUT_TEXT, DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_CLIENT_BETTER_ROUTE_CHECK_MS, DEVICES_CLIENT_BETTER_ROUTE_PROBE_MS, DEVICES_CLIENT_CONNECT_TIMEOUT_MS, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_CLIENT_RECONNECT_MAX_MS, DEVICES_CLIENT_RECONNECT_MIN_MS,
   DEVICES_CLIENT_REFUSED_PAUSE_MS, DEVICES_HEARTBEAT_MS, DEVICES_HELLO_TIMEOUT_MS, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_PIECES_ABANDONED_MS, DEVICES_LINK_TLS, DEVICES_MAX_MESSAGE_MB,
   DEVICES_LINK_SAYS_WHY_CLOSED, DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS, DEVICES_PROTOCOL_VERSION, DEVICES_SHARE_SYSTEM_INFO,
 } from '../constants/devices.js';
@@ -119,16 +119,24 @@ import { doubled } from '../core/backoff.js';
  * @typedef {{capture: (params: {pid?: number, display?: boolean}) => Promise<*>, status: () => Promise<*>, showPermissions: (why?: string|null) => void}} MacAccess
  *   what the app on a Mac can do under its own privacy permissions (app/macAccess.js; tests: a fake)
  * @typedef {{method: string, headers: Record<string, string>, body?: *}} AgentRequest   one HTTP request from an agent on this machine
- * @typedef {{status: number, headers: Record<string, string>, body: string}} AgentReply
+ * @typedef {{status: number, headers: Record<string, string>, body: string, streamed?: boolean}} AgentReply
+ *   streamed: the answer already went out in parts (AgentPart); body is only what is left of it
+ * @typedef {{status?: number, headers?: Record<string, string>, data: string}} AgentPart
+ *   one piece of an answer the hub streams while the call runs; the first has its status and headers
  */
 
-/** An agent call that could not reach the hub; message is DEVICES_AGENT_MCP_LINK_DOWN_TEXT. */
+/**
+ * An agent call the link could not carry. sent false: it never left this machine (DEVICES_AGENT_MCP_LINK_DOWN_TEXT), so
+ * it may be sent again; true: the link dropped after it went out, so the hub may have run it
+ * (DEVICES_AGENT_MCP_LINK_CUT_TEXT) and nobody sends it again.
+ */
 export class LinkDown extends Error {
-  /** @param {string} reason */
-  constructor(reason) {
-    super(fill(DEVICES_AGENT_MCP_LINK_DOWN_TEXT, { reason }));
+  /** @param {string} reason @param {{sent?: boolean}} [o] */
+  constructor(reason, { sent = false } = {}) {
+    super(fill(sent ? DEVICES_AGENT_MCP_LINK_CUT_TEXT : DEVICES_AGENT_MCP_LINK_DOWN_TEXT, { reason }));
     this.name = 'LinkDown';
     this.reason = reason;
+    this.sent = sent;
   }
 }
 
@@ -299,7 +307,7 @@ export function createDeviceClient({
   let mcpTurn = Promise.resolve();
   /** @template T @param {() => Promise<T>} fn @returns {Promise<T>} */
   const inTurn = (fn) => { const run = mcpTurn.then(fn); mcpTurn = run.catch(() => {}); return run; };
-  /** @type {((message: *) => void)|null} sends on the current connection */
+  /** @type {((message: *) => boolean)|null} sends on the current connection; false: it did not go out */
   let sendNow = null;
   /** @type {string[]} the app's errors not yet told to the hub (APP_ERRORS_TO_ACTIVITY), the newest APP_ERRORS_QUEUED_MAX */
   const appErrors = [];
@@ -319,7 +327,7 @@ export function createDeviceClient({
   const forwards = createRojoForwards({ pin: () => hubPin, log, ...(rojoForward.connect ? { connect: rojoForward.connect } : {}), ...(rojoForward.localPort ? { localPort: rojoForward.localPort } : {}) });
   /** Tunnels over the link (tunnels.js): port forwards on this machine's loopback only. */
   const tunnels = createAppTunnels({ log, ...(tunnelOptions.localPort ? { localPort: tunnelOptions.localPort } : {}) });
-  /** @type {Map<number, {resolve: (r: AgentReply) => void, reject: (e: Error) => void}>} agent calls waiting for the hub */
+  /** @type {Map<number, {resolve: (r: AgentReply) => void, reject: (e: Error) => void, onPart?: (part: AgentPart) => void}>} agent calls waiting for the hub */
   const agentCalls = new Map();
   let nextAgentId = 1;
 
@@ -334,32 +342,36 @@ export function createDeviceClient({
     }
   }
 
-  /** Fails every agent call waiting for the hub, at once. @param {string} reason */
+  /** Fails every agent call waiting for the hub, at once: each went out, so the hub may have run it. @param {string} reason */
   function failAgentCalls(reason) {
-    for (const c of agentCalls.values()) c.reject(new LinkDown(reason));
+    for (const c of agentCalls.values()) c.reject(new LinkDown(reason, { sent: true }));
     agentCalls.clear();
   }
 
   /**
    * One HTTP request from an agent on this machine, passed to the hub over
    * the link (DEVICES_AGENT_MCP_VIA_LINK). Throws LinkDown at once while there
-   * is no link, or when it drops before the answer.
-   * @param {AgentRequest} req @returns {Promise<AgentReply>}
+   * is no link, or when it drops before the answer. onPart: takes the answer in
+   * pieces while the call runs (its keep-alives and progress), from a hub that
+   * streams; an older hub sends the whole answer at the end.
+   * @param {AgentRequest} req @param {{onPart?: (part: AgentPart) => void}} [o] @returns {Promise<AgentReply>}
    */
-  function agent(req) {
+  function agent(req, { onPart } = {}) {
     const send = sendNow;
     if (!send || !hubTakesAgents) return Promise.reject(new LinkDown(downReason()));
     const id = nextAgentId++;
     return new Promise((resolve, reject) => {
-      agentCalls.set(id, { resolve, reject });
-      const message = { type: 'agent', id, method: String(req.method ?? 'POST'), headers: req.headers ?? {}, body: req.body };
+      agentCalls.set(id, { resolve, reject, ...(onPart ? { onPart } : {}) });
+      const message = { type: 'agent', id, method: String(req.method ?? 'POST'), headers: req.headers ?? {}, body: req.body, ...(onPart ? { stream: true } : {}) };
       const text = JSON.stringify(message);
       if (Buffer.byteLength(text) > maxBytes) {
         agentCalls.delete(id);
         reject(Object.assign(new Error(fill(DEVICES_MAX_MESSAGE_MB_TEXT, { mb: (Buffer.byteLength(text) / MB).toFixed(1), max: DEVICES_MAX_MESSAGE_MB })), { status: 413 })); // not-a-rule: HTTP status
         return;
       }
-      send(message);
+      if (send(message)) return;
+      agentCalls.delete(id);
+      reject(new LinkDown(closingBecause ?? 'it is closing'));
     });
   }
 
@@ -559,7 +571,7 @@ export function createDeviceClient({
   /**
    * Sends on a socket; a message over DEVICES_MAX_MESSAGE_MB is not sent: a
    * reply becomes an error saying so, so one huge answer fails one call, not the link.
-   * @param {WebSocket} ws @param {*} message
+   * @param {WebSocket} ws @param {*} message @returns {boolean} whether it went out on an open socket
    */
   function sendOn(ws, message) {
     let text = JSON.stringify(message);
@@ -570,9 +582,11 @@ export function createDeviceClient({
       const m = message?.message;
       if (message?.type === 'mcp' && m && m.id !== undefined && !m.method) text = JSON.stringify({ type: 'mcp', channel: message.channel, message: { jsonrpc: '2.0', id: m.id, error: { code: ErrorCode.InternalError, message: line } } });
       else if (message?.type === 'response') text = JSON.stringify({ type: 'response', id: message.id, error: { message: line } });
-      else return;
+      else return false;
     }
-    if (ws.readyState === ws.OPEN) ws.send(text);
+    if (ws.readyState !== ws.OPEN) return false;
+    ws.send(text);
+    return true;
   }
 
   /**
@@ -740,11 +754,14 @@ export function createDeviceClient({
               keeping = keeping.then(() => keepRoutes(p)).then(() => keepPorts(p, m, null)).catch((e) => log(`could not keep what the hub said: ${errorText(e)}`));
             }
             return;
+          case 'agent-part':
+            if (typeof m.data === 'string') agentCalls.get(Number(m.id))?.onPart?.({ ...(m.status !== undefined ? { status: Number(m.status) || 500, headers: m.headers && typeof m.headers === 'object' ? m.headers : {} } : {}), data: m.data }); // not-a-rule: HTTP status
+            return;
           case 'agent-reply': {
             const c = agentCalls.get(Number(m.id));
             if (!c) return;
             agentCalls.delete(Number(m.id));
-            c.resolve({ status: Number(m.status) || 500, headers: m.headers && typeof m.headers === 'object' ? m.headers : {}, body: typeof m.body === 'string' ? m.body : '' }); // not-a-rule: HTTP status
+            c.resolve({ status: Number(m.status) || 500, headers: m.headers && typeof m.headers === 'object' ? m.headers : {}, body: typeof m.body === 'string' ? m.body : '', ...(m.streamed === true ? { streamed: true } : {}) }); // not-a-rule: HTTP status
             return;
           }
           case 'reject':

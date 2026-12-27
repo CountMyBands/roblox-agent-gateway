@@ -60,7 +60,10 @@
 //   hub → app  {type:'welcome', protocol, hub, machine, heartbeatMs, routes, nextPort?, agentPort?, agents, hubCert?:{sha256}} | {type:'reject', reason, constant}
 //              hubCert: the hub certificate's pin (tls/hubCert.js) for encrypted LAN sync; the app checks it against its pairing's, never keeps it
 //   hub → app  {type:'routes', routes, nextPort?, agentPort?} (the routes changed: Tailscale published, the LAN switch, a new device port)
-//   app → hub  {type:'agent', id, method, headers, body} hub → app {type:'agent-reply', id, status, headers, body}
+//   app → hub  {type:'agent', id, method, headers, body, stream?} hub → app {type:'agent-reply', id, status, headers, body, streamed?}
+//              stream: the app takes an SSE answer in parts while the call runs, {type:'agent-part', id, data} (the
+//              first with status and headers); the reply then says streamed and its body is what is left. An older app
+//              never asks and an older hub never does it: the reply is the whole answer.
 //   hub → app  {type:'request', id, method, params}     app → hub {type:'response', id, result} | {type:'response', id, error:{message}}
 //   both       {type:'ping', t} | {type:'pong', t}
 //   both       {type:'mcp', channel, message}           app → hub {type:'mcp-closed', channel, reason}
@@ -286,7 +289,7 @@ export function lanAddress(interfaces = os.networkInterfaces()) {
  *   rules: Registry,
  *   authorize: (req: http.IncomingMessage) => Promise<Caller|null>,
  *   pairing?: () => (import('./pairing.js').Pairing|null),
- *   agents?: ((machine: string, req: LinkRequest) => Promise<LinkReply>)|null,
+ *   agents?: ((machine: string, req: LinkRequest, o?: {onPart?: (part: import('../core/agentEndpoint.js').LinkPart) => void}) => Promise<LinkReply>)|null,
  *   dashboard?: () => (import('express').Router|null),
  *   tailscale?: {run?: Run|null, skip?: {constant: string, why: string}|null},
  *   tailnetHost?: {read: () => string|null, write: (host: string) => void}|null,
@@ -751,18 +754,27 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
 
   /**
    * One HTTP request from an agent on a paired device, answered by the hub's
-   * agent endpoint as that device. An answer too big for the link becomes an
-   * error for that call only.
+   * agent endpoint as that device, in parts while it runs when the app asked
+   * for them (stream). An answer too big for the link becomes an error for that
+   * call only.
    * @param {Session} session @param {*} m
    */
   async function agentCall(session, m) {
     const id = m.id;
     /** @type {LinkReply} */
     let reply;
+    /** @type {unknown} a part too big for the link: no more go out, and the call ends with it */
+    let unsendable = null;
+    const onPart = (/** @type {import('../core/agentEndpoint.js').LinkPart} */ part) => {
+      if (unsendable) return;
+      // A link that dropped takes no more; the call itself runs on, as it does for a client that left.
+      try { sendTo(session, { type: 'agent-part', id, ...part }); } catch (e) { if (!(e instanceof NotConnected)) unsendable = e; }
+    };
     if (!agents) reply = rpcFailure(UNAVAILABLE, "This hub does not take agent calls from its devices' apps.");
     else {
       try {
-        reply = await agents(session.machine, { method: String(m.method ?? ''), headers: m.headers && typeof m.headers === 'object' ? m.headers : {}, body: m.body });
+        reply = await agents(session.machine, { method: String(m.method ?? ''), headers: m.headers && typeof m.headers === 'object' ? m.headers : {}, body: m.body }, m.stream === true ? { onPart } : {});
+        if (unsendable) reply = rpcFailure(FAILED, errorText(unsendable));
       } catch (e) { reply = rpcFailure(FAILED, errorText(e)); }
     }
     try { sendTo(session, { type: 'agent-reply', id, ...reply }); } catch (e) {
