@@ -50,11 +50,14 @@ const PLAY_TOOL = 'start_stop_play';
  * @property {string} machine
  * @property {string} reason        short, for Activity and the {reasons} of a refusal
  * @property {DecisionInit} decision
+ * @property {boolean} [passing]    it ends by itself (a dropped connection, a missed answer): waiting helps. A setting, a
+ *   signed-out Studio and a full machine are not this (testCopies waits for room on its own)
  *
  * @typedef {object} Pick
  * @property {string[]} candidates  best first
  * @property {Skipped[]} skipped
  * @property {DecisionInit} [refusal]  set when candidates is empty
+ * @property {boolean} [passing]  with refusal: a machine that could take the copy is only away for now (Skipped.passing)
  */
 
 /**
@@ -89,7 +92,7 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
   const hubText = hub ? quoted(hub) : AGENT_TEXT_INSTRUCTIONS_HUB_UNNAMED;
   /** @type {Skipped[]} */
   const skipped = [];
-  const refuse = (/** @type {Omit<DecisionInit, 'action'> & {action?: string}} */ init) => ({ candidates: [], skipped, refusal: /** @type {DecisionInit} */ ({ ...init, action: 'refuse' }) });
+  const refuse = (/** @type {Omit<DecisionInit, 'action'> & {action?: string}} */ init) => ({ candidates: [], skipped, refusal: /** @type {DecisionInit} */ ({ ...init, action: 'refuse' }), ...(skipped.some((s) => s.passing) ? { passing: true } : {}) });
 
   if (name && !byId.get(name)?.enabled) {
     return refuse({ rule: 'machines.enabled', machine: name, summary: `Refused a test copy on '${name}': no enabled machine has that name`, detail: { machine: name } });
@@ -120,14 +123,16 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
     if (toolOff(m.id)) return skip({ rule: 'tools.disabled' }, `'${m.id}' has open_test_copy turned off`, { tool: COPY_TOOL });
     // Agents may not press Play there (start_stop_play turned off): a copy could never be playtested.
     if (!agentPlay(rules, m.id)) return skip({ rule: 'tools.disabled', agentText: AGENT_TEXT_REFUSALS_COPY_PLAY_DISABLED }, `agents may not press Play on '${m.id}' (${playSetting(rules, m.id)})`, { tool: PLAY_TOOL, where: quoted(m.id), settings: playSetting(rules, m.id) });
-    if (m.state !== 'connected') return skip({ rule: 'machines.mode', agentText: PLAYTESTS_MACHINE_DOWN_TEXT }, `'${m.id}' is not connected`, { state: m.state });
+    /** @param {Skipped} s @returns {Skipped} */
+    const passing = (s) => ({ ...s, passing: true });
+    if (m.state !== 'connected') return passing(skip({ rule: 'machines.mode', agentText: PLAYTESTS_MACHINE_DOWN_TEXT }, `'${m.id}' is not connected`, { state: m.state }));
     // PLAYTESTS_MACHINE_NEEDS_TOOL: connected, but its list lacks the tool every call in a copy needs. An empty list
     // (null) is no Studio open there: the copy itself brings the tools.
-    if (m.studioTools === false) return skip({ constant: 'playtests.PLAYTESTS_MACHINE_NEEDS_TOOL' }, `'${m.id}' lists no ${PLAYTESTS_MACHINE_NEEDS_TOOL} yet (its Studio tools are not listed)`, { tool: PLAYTESTS_MACHINE_NEEDS_TOOL });
+    if (m.studioTools === false) return passing(skip({ constant: 'playtests.PLAYTESTS_MACHINE_NEEDS_TOOL' }, `'${m.id}' lists no ${PLAYTESTS_MACHINE_NEEDS_TOOL} yet (its Studio tools are not listed)`, { tool: PLAYTESTS_MACHINE_NEEDS_TOOL }));
     // machines.staleLinkRestart: every call there answers "Client proxy is out of date" until its link restarts.
-    if (m.linkStale) return skip({ rule: 'machines.staleLinkRestart' }, `'${m.id}' waits for its Studio link to restart (its Studio updated)`, {});
+    if (m.linkStale) return passing(skip({ rule: 'machines.staleLinkRestart' }, `'${m.id}' waits for its Studio link to restart (its Studio updated)`, {}));
     // DEVICES_UNANSWERED_SKIPS_PLAYTESTS: until it answers again, the other machines take the copies.
-    if (m.unanswered) return skip({ constant: 'devices.DEVICES_UNANSWERED_SKIPS_PLAYTESTS' }, `'${m.id}' did not answer ${m.unanswered.method} the last time the gateway asked`, { method: m.unanswered.method, at: m.unanswered.at });
+    if (m.unanswered) return passing(skip({ constant: 'devices.DEVICES_UNANSWERED_SKIPS_PLAYTESTS' }, `'${m.id}' did not answer ${m.unanswered.method} the last time the gateway asked`, { method: m.unanswered.method, at: m.unanswered.at }));
     if (m.signIn === 'signed_out') return skip({ constant: 'signIn.SIGN_IN_REFUSE_LAUNCHES' }, `'${m.id}' is signed out of Studio`, { signedOut: fill(SIGN_IN_ONLY_USER_CLEARS_TEXT, { machine: m.id }) });
     const limit = rules.get('testCopies.maxPerMachine', ctx);
     const open = m.copies ?? 0;

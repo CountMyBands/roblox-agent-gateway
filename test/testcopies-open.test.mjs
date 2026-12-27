@@ -44,13 +44,11 @@ async function setup(o = {}) {
   const roblox = fakeRoblox(o.roblox);
   const signIn = createSignIn({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost } });
   const launch = createLaunch({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost, studios: w.studios, signIn: signIn.watch, sleep: w.clock.sleep, findUniverse: async (id) => id, ...(o.playtestHolder ? { playtestHolder: o.playtestHolder } : {}) } });
-  const tc = createTestCopies({
-    ...w, now: w.clock.now,
-    deps: { launch, signIn: signIn.watch, projects, sleep: w.clock.sleep, fetch: roblox.fetch, credentials: () => ({ apiKey: 'KEY', cookie: 'COOKIE' }), gitState: async () => ({ commit: 'abc123', branch: 'main', uncommittedFiles: 0 }), ...o.deps },
-  });
+  const tcDeps = { launch, signIn: signIn.watch, projects, sleep: w.clock.sleep, fetch: roblox.fetch, credentials: () => ({ apiKey: 'KEY', cookie: 'COOKIE' }), gitState: async () => ({ commit: 'abc123', branch: 'main', uncommittedFiles: 0 }), ...o.deps };
+  const tc = createTestCopies({ ...w, now: w.clock.now, deps: tcDeps });
   const open = async (args, callCtx) => (await tc.tools[0].handler(args, callCtx)).structuredContent;
   const close = async (id) => (await launch.tools.find((t) => t.name === 'close_studio').handler({ target_studio_id: id })).structuredContent;
-  return { ...w, launch, tc, open, close, roblox };
+  return { ...w, launch, tc, tcDeps, open, close, roblox };
 }
 
 test('a copy is saved, downloaded, delivered to the playtest machine, opened there, and named by its purpose', async () => {
@@ -801,6 +799,158 @@ test('a ticket whose copy already has room is not released: it is collected and 
   const got = await collect(s, t.ticket);
   assert.equal(got.opened.status, 'connected', JSON.stringify(got));
   assert.equal((await s.close(got.opened.target_studio_id)).closed, true);
+});
+
+test('a ticket given up just as room frees opens no copy: the room goes to the next one', async () => {
+  const s = await setup(CAP(1));
+  const host = s.hosts.get('agent');
+  const holder = host.addProcess({ file: '/Users/tester/.rag/places/other-20261204-110000.v3.rbxl' }, 60);
+  const t = await s.open({ project: 'harbor' });
+  assert.equal(t.status, 'queued');
+  // The look that finds the freed room is under way (the process list is being read) as the release comes in.
+  const list = host.listStudioProcesses.bind(host);
+  /** @type {() => void} */
+  let read = () => {};
+  /** @type {() => void} */
+  let looking = () => {};
+  const started = new Promise((r) => { looking = () => r(null); });
+  host.listStudioProcesses = async () => { looking(); await new Promise((r) => { read = () => r(null); }); return list(); };
+  host.processes.delete(holder);
+  s.tc.copies.wakeWaiters();
+  await started;
+  const release = s.open({ project: 'harbor', ticket: t.ticket, release: true });
+  await new Promise((r) => setImmediate(r));
+  host.listStudioProcesses = list;
+  read();
+  assert.deepEqual(await release, { ok: true, status: 'released', ticket: t.ticket });
+  for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual([host.launches.length, host.files.size, s.tc.copies.openCount('agent'), s.tc.copies.waitingForRoom()], [0, 0, 0, 0]);
+  assert.equal((await s.open({ project: 'harbor' })).opened.status, 'connected', 'the room is free');
+});
+
+test('a copy waiting in line keeps its place while its machine is only disconnected, says so, and opens once it is back; a setting that rules it out still ends the wait', async () => {
+  const s = await setup(CAP(1));
+  const host = s.hosts.get('agent');
+  const holder = host.addProcess({ file: '/Users/tester/.rag/places/other-20261204-110000.v3.rbxl' }, 60);
+  const t = await s.open({ project: 'harbor' });
+  assert.equal(t.status, 'queued');
+  const backend = s.router.backends.get('agent');
+  backend.state = 'down';
+  const down = await s.open({ project: 'harbor', ticket: t.ticket, wait_seconds: 30 });
+  assert.deepEqual([down.status, down.position, down.waiting_for], ['queued', 1, "'agent' is not connected"]);
+  // Looked at every few seconds, written to Activity once.
+  const kept = () => s.activity.list().filter((e) => /keeps its place in line: 'agent' is not connected/.test(e.message ?? '')).length;
+  assert.equal(kept(), 1);
+  assert.equal(s.decisions().filter((d) => d.rule === 'machines.mode').length, 0, 'no refusal');
+  backend.state = 'connected';
+  host.processes.delete(holder);
+  const got = await collect(s, t.ticket);
+  assert.equal(got.opened?.status, 'connected', JSON.stringify(got));
+
+  // Its Mode no longer takes playtests: waiting cannot help, so the ticket says so.
+  const next = await s.open({ project: 'harbor' });
+  assert.equal(next.status, 'queued');
+  s.rules.useValues({ machines: { agent: { 'machines.mode': 'off' } } });
+  const refused = await collect(s, next.ticket);
+  assert.equal(refused.ok, false);
+  assert.match(refused.error, /No machine is in Playtest or Both mode/);
+});
+
+test('a copy waiting for a machine that is away holds back no copy that may go to another; one not in line yet is told at once', async () => {
+  const s = await setup({
+    machines: [{ id: 'win' }, { id: 'agent', os: 'mac', remote: true }, { id: 'igloo', remote: true }],
+    values: { machines: { agent: { 'machines.mode': 'both', 'testCopies.maxPerMachine': 1 }, igloo: { 'machines.mode': 'both' } } },
+  });
+  s.hosts.get('agent').addProcess({ file: '/Users/tester/.rag/places/other-20261204-110000.v3.rbxl' }, 60);
+  const t = await s.open({ project: 'harbor', machine: 'agent' });
+  assert.equal(t.status, 'queued');
+  s.router.backends.get('agent').state = 'down';
+  await s.open({ project: 'harbor', ticket: t.ticket, wait_seconds: 10 });
+  const any = await s.open({ project: 'harbor' });
+  assert.deepEqual([any.machine, any.opened?.status], ['igloo', 'connected'], JSON.stringify(any));
+  await s.open({ project: 'harbor', ticket: t.ticket, release: true });
+  const named = await s.open({ project: 'harbor', machine: 'agent' });
+  assert.equal(named.ok, false);
+  assert.match(named.error, /^'agent' allows playtests but is not connected right now/);
+});
+
+/** The gateway restarts: its test copies feature stops, and a new one starts on the same data folder. @param {*} s @param {*} [tc] */
+async function restartGateway(s, tc = s.tc) {
+  tc.stop();
+  const next = createTestCopies({ ...s, now: s.clock.now, deps: s.tcDeps });
+  await next.start();
+  return { ...s, tc: next, open: async (/** @type {*} */ args) => (await next.tools[0].handler(args)).structuredContent };
+}
+
+test('tickets outlive a gateway restart: each keeps its place, its wait goes on, and its copy opens as it was asked for', async () => {
+  const s = await setup(CAP(1));
+  const host = s.hosts.get('agent');
+  const holder = host.addProcess({ file: '/Users/tester/.rag/places/other-20261204-110000.v3.rbxl' }, 60);
+  const first = await s.open({ project: 'harbor' }, { intent: 'Verify the first fix' });
+  const second = await s.open({ project: 'harbor', purpose: 'second' });
+  assert.deepEqual([first.position, second.position], [1, 2]);
+  // An agent waiting on its ticket hears where it stands as the gateway stops.
+  const waiting = s.open({ project: 'harbor', ticket: second.ticket, wait_seconds: 3000 });
+  await new Promise((r) => setImmediate(r));
+  const saves = s.studios.saved.length;
+  s.router.backends.get('agent').state = 'connecting';
+  const g = await restartGateway(s);
+  try {
+    const told = await waiting;
+    assert.deepEqual([told.ok, told.status, told.ticket], [true, 'queued', second.ticket]);
+    assert.equal(g.tc.copies.waitingForRoom(), 2);
+    // Asked before the machines are back: still in line, behind the same one. A newcomer goes last.
+    assert.deepEqual([(await g.open({ project: 'harbor', ticket: second.ticket, wait_seconds: 0 })).position, (await g.open({ project: 'harbor', ticket: first.ticket, wait_seconds: 0 })).position], [2, 1]);
+    s.router.backends.get('agent').state = 'connected';
+    host.processes.delete(holder);
+    const a = await collect(g, first.ticket);
+    assert.equal(a.opened?.status, 'connected', JSON.stringify(a));
+    assert.equal(a.purpose, 'Verify the first fix');
+    assert.equal(s.studios.saved.length, saves, 'the save made before it joined the line is not made again');
+    assert.equal((await g.open({ project: 'harbor', ticket: second.ticket, wait_seconds: 0 })).status, 'queued', 'one at a time');
+    await s.close(a.opened.target_studio_id);
+    const b = await collect(g, second.ticket);
+    assert.deepEqual([b.opened?.status, b.purpose], ['connected', 'second'], JSON.stringify(b));
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(s.dataDir, 'test-copy-tickets.json'), 'utf8')).tickets, [], 'collected');
+  } finally { g.tc.stop(); }
+});
+
+test("a ticket whose copy was opening as the gateway restarted: the copy it launched, with what may be missing in it; not launched yet, it goes first in line; closed since, it says so", async () => {
+  const s = await setup(CAP(1));
+  const host = s.hosts.get('agent');
+  const holder = host.addProcess({ file: '/Users/tester/.rag/places/other-20261204-110000.v3.rbxl' }, 60);
+  const t = await s.open({ project: 'harbor', harness: true });
+  const behind = await s.open({ project: 'harbor', purpose: 'behind' });
+  // Stopped after the launch, before the copy's answer was kept: the tickets file still says opening.
+  const file = path.join(s.dataDir, 'test-copy-tickets.json');
+  host.processes.delete(holder);
+  const got = await collect(s, t.ticket);
+  assert.equal(got.opened?.status, 'connected', JSON.stringify(got));
+  s.tc.stop();
+  const kept = JSON.parse(fs.readFileSync(file, 'utf8')).tickets;
+  const row = { id: t.ticket, state: 'opening', since: new Date(s.clock.now()).toISOString(), intent: null, args: { project: 'harbor', harness: true }, saved: null, launched: null, answer: null };
+  fs.writeFileSync(file, JSON.stringify({ tickets: [row, ...kept] }));
+  const g = await restartGateway(s);
+  try {
+    const answer = await g.open({ project: 'harbor', ticket: t.ticket, wait_seconds: 0 });
+    assert.deepEqual([answer.ok, answer.opened.target_studio_id, answer.file], [true, got.opened.target_studio_id, got.file]);
+    assert.match(answer.warning, /The gateway restarted while this copy was opening.*Run sync_test_copy .*PlayTest harness may be missing/);
+  } finally { g.tc.stop(); }
+
+  // Its copy closed meanwhile.
+  await s.close(got.opened.target_studio_id);
+  const rest = JSON.parse(fs.readFileSync(file, 'utf8')).tickets;
+  fs.writeFileSync(file, JSON.stringify({ tickets: [{ ...row, launched: { machine: 'agent', file: got.file } }, { ...row, id: 'tc_new' }, ...rest] }));
+  host.addProcess({ file: '/Users/tester/.rag/places/other-20261204-110000.v3.rbxl' }, 60);
+  const h = await restartGateway(s, g.tc);
+  try {
+    const closed = await h.open({ project: 'harbor', ticket: t.ticket, wait_seconds: 0 });
+    assert.equal(closed.ok, false);
+    assert.match(closed.error, /restarted while this copy was opening on 'agent', and it has closed since/);
+    const at = async (/** @type {string} */ id) => (await h.open({ project: 'harbor', ticket: id, wait_seconds: 0 })).position;
+    assert.deepEqual([await at('tc_new'), await at(behind.ticket)], [1, 2], 'nothing launched for it: first in line');
+    assert.match((await h.open({ project: 'harbor', ticket: 'tc_never' })).error, /is not known: it was collected or given up already, or it is not from open_test_copy/);
+  } finally { h.tc.stop(); }
 });
 
 test('the snapshot hash is the bytes\' own sha256, streamed; each copy downloads the place again', async () => {

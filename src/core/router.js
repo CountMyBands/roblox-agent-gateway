@@ -125,9 +125,11 @@ const only = (name, args, key) => name === 'run_playtest' && typeof args?.[key] 
  * runs (APP_UPDATE_LETS_CANCELS_THROUGH): a pending update neither turns it away nor waits for it.
  * @param {string} name @param {Record<string, *>} args
  */
-// playtest_result reads (or, with cancel, ends) a run as run_playtest's result_of and cancel do (their old names).
-const reads = (name, args) => name === 'playtest_result' && args?.cancel !== true;
-const ends = (name, args) => name === 'playtest_result' && args?.cancel === true;
+// playtest_result reads (or, with cancel, ends) a run as run_playtest's result_of and cancel do (their old names);
+// open_test_copy with a ticket collects the copy it already asked for (or, with release, gives up its place).
+const ticketed = (/** @type {string} */ name, /** @type {Record<string, *>} */ args) => name === 'open_test_copy' && args?.ticket != null && String(args.ticket).trim() !== '';
+const reads = (name, args) => (name === 'playtest_result' && args?.cancel !== true) || (ticketed(name, args) && args.release !== true);
+const ends = (name, args) => (name === 'playtest_result' && args?.cancel === true) || (ticketed(name, args) && args.release === true);
 const collects = (name, args) => (APP_UPDATE_LETS_COLLECTS_THROUGH && (only(name, args, 'result_of') || reads(name, args))) || (APP_UPDATE_LETS_CANCELS_THROUGH && (only(name, args, 'cancel') || ends(name, args)));
 
 /**

@@ -146,6 +146,16 @@ test('cancelling a run (run_playtest cancel) is never turned away by an update, 
   await inFlight;
 });
 
+test('open_test_copy with a ticket collects or gives up a copy already asked for: never turned away by an update; without one it is', async () => {
+  const router = new Router({ rules: createRegistry(), activity: new Activity(createRegistry()), backends: [], now: () => Date.parse('2026-12-05T12:59:00Z') });
+  router.holdForUpdate('npm run update');
+  const call = (/** @type {*} */ args) => ({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'open_test_copy', arguments: { project: 'Game', intent: 'Test the door', ...args } } });
+  assert.equal(router.heldByUpdate(call({ ticket: 'tc_1' })), null);
+  assert.equal(router.heldByUpdate(call({ ticket: 'tc_1', release: true })), null);
+  assert.equal(router.heldByUpdate(call({}))?.tool, 'open_test_copy');
+  assert.equal(router.heldByUpdate(call({ ticket: ' ', release: true }))?.tool, 'open_test_copy', 'a blank ticket asks for a new copy');
+});
+
 test('npm run update reaches the running app with --hold-for-update and --release-update-hold', () => {
   assert.equal(updateHoldFlag(['exe', '--hold-for-update']), 'hold');
   assert.equal(updateHoldFlag(['exe', '--release-update-hold']), 'release');
