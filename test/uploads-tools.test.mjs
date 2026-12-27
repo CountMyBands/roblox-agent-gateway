@@ -233,6 +233,27 @@ test('an uploaded asset keeps its id and reference when the duplicate ledger can
   assert.deepEqual((await u.call('asset_request_status', { request_id: data.request_id })).data.items, data.items);
 });
 
+for (const partial of [false, true]) test(`a ${partial ? 'partial' : 'completed'} upload answers with the asset ID even when both records fail`, async (t) => {
+  const u = await makeUploads({ provider: fakeProvider(verdictsByLabel({ 'iffy.png': 'caution' })) });
+  await addAccount(u);
+  const { queue, ledger } = u.feature.service;
+  t.mock.method(ledger, 'record', () => {
+    t.mock.method(queue, 'save', () => { throw new Error('disk full'); });
+    throw new Error('disk full');
+  });
+  const files = partial ? ['sky.png', 'iffy.png'] : ['sky.png'];
+  const { data } = await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, ...files), model: MODEL });
+  assert.equal(data.state, partial ? 'pending' : 'completed');
+  assert.equal(data.items[0].reference, 'rbxassetid://5000');
+  assert.match(data.warning, /Copy any asset IDs/);
+  assert.ok(u.activity.list().some((e) => /history.*disk full/.test(e.message)));
+  const polled = await u.call('asset_request_status', { request_id: data.request_id, wait: false });
+  assert.deepEqual(polled.data.items, data.items);
+  const again = await makeUploads({ dataDir: u.dataDir, deps: { secrets: u.secrets } });
+  assert.equal(again.feature.service.queue.get(data.request_id).state, 'failed');
+  assert.equal(again.roblox.calls.length, 0);
+});
+
 test('undecided requests expire after uploads.approvalExpiryHours, as a Decision', async () => {
   let now = Date.parse('2026-12-04T00:00:00Z');
   const u = await makeUploads({ now: () => now, values: { global: { 'uploads.autoUpload.images': false } } });

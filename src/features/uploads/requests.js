@@ -46,6 +46,8 @@ export class RequestQueue extends EventEmitter {
     this.items = [];
     /** @type {Map<number, Runner>} */
     this.runners = new Map();
+    /** @type {Set<number>} Results returned to the agent but not yet saved in the history. */
+    this.unsavedResults = new Set();
     /** @type {Map<number, {resolve: (r: UploadRequest|null) => void, timer: NodeJS.Timeout, until?: ((r: UploadRequest) => boolean)|null}[]>} */
     this.waiters = new Map();
     /** @type {Map<number, Promise<void>>} partial runs under way (runPart) */
@@ -87,6 +89,7 @@ export class RequestQueue extends EventEmitter {
     // The history limit must never evict work still waiting for a decision or a result.
     const items = this.items.filter((item, i) => !isTerminal(item.state) || i >= this.items.length - this.maxHistory);
     writeFileAtomic(this.file, JSON.stringify({ nextId: this.nextId, items }, null, 2));
+    this.unsavedResults.clear();
   }
 
   /** @param {*} id @returns {UploadRequest|null} */
@@ -137,7 +140,17 @@ export class RequestQueue extends EventEmitter {
   update(request, patch) {
     Object.assign(request, patch);
     // Polling progress is live only. A restart ends the upload, so there is no progress to resume.
-    if (!Object.keys(patch).every((key) => key === 'progress')) this.save();
+    try {
+      if (!Object.keys(patch).every((key) => key === 'progress')) this.save();
+    } catch (error) {
+      // The running marker must reach disk before sending anything. Once Roblox has answered,
+      // a history failure must never turn success into failure or strand the waiting agent.
+      if (patch.state !== 'completed' && !patch.partial && !(patch.settledAt && request.partial)) throw error;
+      if (!this.unsavedResults.has(request.id)) {
+        this.unsavedResults.add(request.id);
+        this.emit('saveFailed', request, error);
+      }
+    }
     this.emit('changed', request);
     if (isTerminal(request.state)) this.settle(request);
     else this.wakeEarly(request);

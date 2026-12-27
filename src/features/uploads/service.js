@@ -247,6 +247,10 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     if (!willScreen(request) && !willAutoApprove(request)) announceIfWaiting(request);
   });
   queue.on('changed', (request) => events.emit('changed', request));
+  const historyWarning = 'Could not save the upload result to history. Copy any asset IDs before restarting the gateway and check Roblox before resending.';
+  queue.on('saveFailed', (request, error) => {
+    activity.event({ type: 'upload', id: request.id, message: `Request #${request.id}. ${historyWarning} (${errorText(error)})` });
+  });
 
   // ------------------------------------------------------------ credentials
 
@@ -1425,6 +1429,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       state: request.state,
       decided_by: request.decidedBy || (request.state === 'pending' ? null : 'user'),
       account: request.result?.account || request.account || null,
+      ...(queue.unsavedResults.has(request.id) ? { warning: historyWarning } : {}),
       creator: request.project?.creatorType ? `${request.project.creatorType} ${request.project.creatorId}` : null,
       // A screening that failed, in its own words (Uploads shows only "Not screened: …"; the user: "remove technical stuff").
       ...(request.review?.state === 'error' ? { screening_error: String(request.review.error || 'failed') } : {}),
