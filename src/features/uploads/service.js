@@ -1797,7 +1797,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     await queue.partDone(id);
     const request = queue.get(id);
     if (!request) return failure(`No request ${id}.`);
-    if (request.state !== 'pending') return result({ ok: false, request_id: request.id, tool: request.tool, state: request.state, error: cancelRefusal(request) }, true);
+    if (request.state !== 'pending') return result({ ok: false, request_id: request.id, tool: request.tool, state: request.state, fault: request.resend ? 'gateway' : 'yours', error: cancelRefusal(request) }, true);
     const model = args.model ? String(args.model).trim() : null;
     queue.cancel(request.id, { reason, by: 'agent', model });
     activity.event({ type: 'upload-cancelled', id: request.id, tool: request.tool, message: `Upload request #${request.id} withdrawn${model ? ` (${model})` : ''}: ${reason}${alreadyUploaded(request)}` });

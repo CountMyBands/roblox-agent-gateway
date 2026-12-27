@@ -26,6 +26,7 @@ test('the text names the fault, else the default', () => {
   assert.equal(faultFromText("Tool 'execute_luau' got no answer from mac:1 within 40s"), 'roblox');
   assert.equal(faultFromText('Machine link is down'), 'gateway');
   assert.equal(faultFromText('[string "x"]:3: attempt to index nil with \'Parent\''), 'yours');
+  assert.equal(faultFromText("'Workspace' has no child 'Shop' (while resolving Workspace.Shop)"), 'yours');
   assert.equal(faultFromText("Tool 'generate_mesh' is turned off"), 'user');
   assert.equal(faultOf(err('something odd happened')), TOOLS_FAULT_DEFAULT);
 });

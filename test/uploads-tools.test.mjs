@@ -217,6 +217,7 @@ test('cancel_asset_request withdraws a pending request with a reason; anything e
   assert.equal(seen.data.state, 'cancelled');
   assert.equal(seen.data.cancelled_by, `agent (${MODEL})`);
   const again = await u.call('cancel_asset_request', { request_id: 1, reason: 'again' });
+  assert.equal(again.data.fault, 'yours', 'a request that already ended is the caller\'s to know, not a gateway failure');
   assert.match(again.data.error, /already cancelled/);
   assert.match((await u.call('cancel_asset_request', { request_id: 99, reason: 'x' })).data.error, /No request 99/);
 });
