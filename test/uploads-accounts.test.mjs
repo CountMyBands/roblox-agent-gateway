@@ -94,6 +94,16 @@ test('accounts.json migration, once: the Place downloads key also fills Publish;
   assert.deepEqual(store.migrated, []);
 });
 
+test('a damaged key record cannot crash startup during account migration', async () => {
+  const { dataDir } = await makeUploads();
+  const file = path.join(dataDir, 'uploads', 'accounts.json');
+  const original = JSON.stringify({ accounts: [{ id: 'a', keys: [null] }] });
+  fs.writeFileSync(file, original);
+  const u = await makeUploads({ dataDir });
+  await assert.rejects(addAccount(u), /accounts.json.*will not overwrite/);
+  assert.equal(fs.readFileSync(file, 'utf8'), original);
+});
+
 test('unreadable upload stores stay intact and report their own errors without stopping startup', async () => {
   const { dataDir } = await makeUploads();
   const files = ['accounts.json', 'requests.json', 'ledger.json'].map((name) => path.join(dataDir, 'uploads', name));

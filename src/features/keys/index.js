@@ -619,6 +619,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
        * @param {string} engine @param {string} value
        */
       async set(engine, value) {
+        requireChecks();
         const name = endpointSecret(engine);
         const key = String(value ?? '').trim();
         if (!key) throw Object.assign(new Error("Paste the endpoint's API key."), { status: BAD_REQUEST });
@@ -629,6 +630,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
       },
       /** @param {string} engine */
       async remove(engine) {
+        requireChecks();
         if (await secrets.delete(endpointSecret(engine))) activity?.event({ type: 'keys', message: `${SCREENING_ENGINE_LABELS[/** @type {'codex'|'claude'} */ (engine)]} endpoint key removed` });
         return list();
       },
@@ -636,6 +638,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
     cookie: {
       /** @param {string} value @param {*} caller */
       async set(value, caller) {
+        requireChecks();
         if (!String(value ?? '').trim()) throw Object.assign(new Error('Paste the cookie.'), { status: BAD_REQUEST });
         const cookie = cookieValue(value);
         if (!cookie) throw Object.assign(new Error("That doesn't look like a Roblox cookie. Copy the whole .ROBLOSECURITY value; it starts with _|WARNING:"), { status: BAD_REQUEST });
@@ -644,12 +647,14 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
       },
       /** @param {*} caller */
       async remove(caller) {
+        requireChecks();
         const active = store().active();
         if (active) await uploads.api.accounts.save({ id: active.id, clearCookie: true, cookieValid: null, cookieCheckedAt: null, identity: null }, { caller });
         return list();
       },
       /** @param {*} caller */
       async check(caller) {
+        requireChecks();
         const active = store().active();
         if (!active) throw Object.assign(new Error('There is no cookie to check.'), { status: BAD_REQUEST });
         await uploads.api.accounts.verify(active.id, { caller });

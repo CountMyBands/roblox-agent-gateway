@@ -84,7 +84,8 @@ export class AccountStore {
 
   load() {
     const { data: saved, error } = readStore(this.file, (s) => Array.isArray(s.accounts)
-      && s.accounts.every((/** @type {*} */ a) => a?.id && (!a.keys || Array.isArray(a.keys))));
+      && s.accounts.every((/** @type {*} */ a) => a?.id && (a.keys == null || (Array.isArray(a.keys)
+        && a.keys.every((/** @type {*} */ k) => k?.id && (k.uses == null || Array.isArray(k.uses)))))));
     this.loadError = error;
     this.accounts = saved?.accounts ?? [];
     this.activeId = saved?.activeId || null;

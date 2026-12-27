@@ -360,6 +360,10 @@ test('a transient read failure never clears holds, permits signing or changes ke
   mock.mock.restore();
   await assert.rejects(reloaded.resolve('image'), /keys.json.*EBUSY/);
   await assert.rejects(reloaded.clearHold(id, u.hub.caller), /keys.json.*restart/);
+  const names = await u.secrets.names();
+  await assert.rejects(reloaded.screeningEndpoint.set('codex', 'sk-endpoint-VALUE'), /keys.json/);
+  await assert.rejects(reloaded.cookie.set('_|WARNING:-GOOD-COOKIE', u.hub.caller), /keys.json/);
+  assert.deepEqual(await u.secrets.names(), names);
   assert.throws(() => reloaded.heldUsers(), /keys.json/);
   assert.deepEqual(await reloaded.downloadKeys(null), []);
   assert.ok(u.activity.list().some((e) => /Cannot verify key holds/.test(e.message)));
