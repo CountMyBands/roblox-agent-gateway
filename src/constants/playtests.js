@@ -1766,6 +1766,15 @@ export const PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS = true;
 export const PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT = "idempotency_key '{key}' already names {run}, started with other arguments. Use a new key for a new run, or playtest_result {run: '{run}'} for that one.";
 
 /**
+ * What the answers of a run with an idempotency_key add (not_saved) while the runs could not be written to disk; {why}.
+ *
+ * Why: the key promises that a call sent again gets the run it started. That holds across a restart only for a run that
+ *   is on disk (PLAYTESTS_SCRIPTED_RUNS_FILE), so an agent is never told a resend is safe when it is not.
+ * Applies to: run_playtest, playtest_result
+ */
+export const PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT = 'This run could not be saved on the hub ({why}). Its idempotency_key returns it only until the gateway restarts: after a restart, the same call starts another run.';
+
+/**
  * File in the data folder that keeps the recent runs (PLAYTESTS_SCRIPTED_RECENT_RUNS) and their answers.
  *
  * Why: result_of must still find a run after the gateway restarts (an update): an agent whose call was cut off asks for its answer later.

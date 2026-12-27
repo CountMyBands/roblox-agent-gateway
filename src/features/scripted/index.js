@@ -64,7 +64,7 @@ import {
 import { parseOverrides, resolveModule } from './overrides.js';
 import { compactAnswer, pageAnswer, verdictIsError, verdictOf } from './answer.js';
 import {
-  PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT,
+  PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT,
 } from '../../constants/playtests.js';
 import { createNetwork, parseNetwork } from './network.js';
 import { pickedText, playtestOrder } from '../../core/playtestPick.js';
@@ -2195,6 +2195,8 @@ export function createFeature(ctx) {
   /** @type {Promise<void>|null} */
   let saving = null;
   let saveAgain = false;
+  /** Why the runs' last write did not reach the disk; null: it did. @type {string|null} */
+  let unsavedWhy = null;
   const saveRuns = () => {
     if (!runsFile) return Promise.resolve();
     if (saving) { saveAgain = true; return saving; }
@@ -2207,13 +2209,20 @@ export function createFeature(ctx) {
           await fs.promises.mkdir(path.dirname(runsFile), { recursive: true });
           await fs.promises.writeFile(`${runsFile}.tmp`, text, 'utf8');
           await fs.promises.rename(`${runsFile}.tmp`, runsFile);
+          unsavedWhy = null;
         } catch (e) {
+          unsavedWhy = errorText(e);
           activity.event({ type: 'run-playtest', message: `could not save ${PLAYTESTS_SCRIPTED_RUNS_FILE}: ${errorText(e)}` });
         }
       } while (saveAgain);
     })().finally(() => { saving = null; });
     return saving;
   };
+  /**
+   * PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS: what a keyed run's answer adds while the runs are not on disk: a resend after a
+   * restart would not find it. @param {TestRun} run
+   */
+  const notSaved = (run) => (run.idempotencyKey && unsavedWhy ? { not_saved: fill(PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT, { why: unsavedWhy }) } : {});
   /** The write in flight, if any (stop() waits for it: the last state reaches the file). */
   const flushRuns = () => saving ?? Promise.resolve();
 
@@ -2253,12 +2262,14 @@ export function createFeature(ctx) {
   const answerChars = () => Math.max(1, Number(ctx.rules.get('playtests.scripted.answerChars')) || 1);
   /**
    * A finished run's answer as the agent reads it: compact, with its verdict (answer.js), isError only when untested.
+   * full_answer is named only when that file is there.
    * @param {TestRun} run @param {Record<string, *>} value its whole answer
    * @returns {{value: Record<string, *>, isError: boolean}}
    */
   const finishedAnswer = (run, value) => {
-    const compact = compactAnswer(value, { run: run.id, budget: answerChars(), verbose: value.verbose === true, fullAnswer: fullAnswerPath(run.id) });
-    return { value: compact, isError: verdictIsError(compact.verdict) };
+    const file = fullAnswerPath(run.id);
+    const compact = compactAnswer(value, { run: run.id, budget: answerChars(), verbose: value.verbose === true, fullAnswer: file && fs.existsSync(file) ? file : null });
+    return { value: { ...compact, ...notSaved(run) }, isError: verdictIsError(compact.verdict) };
   };
   let cutOff = false;
   if (runsFile) {
@@ -2322,6 +2333,7 @@ export function createFeature(ctx) {
       ...(doing ? { doing } : {}), ...(position !== null ? { queue: { position, estimatedWaitSeconds: estimateSeconds(position) } } : {}), copies: run.copies,
       ...(soFar.passed + soFar.failed ? { soFar } : {}),
       ...(run.report ? { report: run.report } : {}),
+      ...notSaved(run),
       next: fill(PLAYTESTS_SCRIPTED_COLLECT_TEXT, { project: run.project, run: run.id, seconds: collectWaitSeconds() }),
     };
   }
@@ -2683,13 +2695,16 @@ export function createFeature(ctx) {
       // A turn the run still holds (its copy lost, Play not stopped) has no one left to end it, once its copies' Play
       // stops and closes (they run after the answer) are done.
       void Promise.allSettled(wrapUps).then(() => { try { deps.playtests?.playtests?.endTurnsOf?.('run', record.id); } catch { /* nothing left to end */ } });
-      saveRuns();
+      const ended = saveRuns();
       activity.event({ type: 'run-playtest', message: `${record.label} ${record.state} in ${record.seconds} s${judged.reason ? ` (${judged.reason.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)})` : ''}` });
       // The whole answer's file is there before the answer that names it goes out.
       await written;
+      // A keyed run's end is on disk too, or its answer says it is not (notSaved).
+      if (idem) await ended;
       return finishedAnswer(record, value);
     };
-    // PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS: a keyed run is on disk before it joins the line, so a resend after a restart finds it.
+    // PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS: a keyed run is on disk before it joins the line, so a resend after a restart finds
+    // it. One that could not be saved still runs, and its answers say so (notSaved).
     entry.done = idem ? persisted.then(go) : go();
     return { record, entry };
   }

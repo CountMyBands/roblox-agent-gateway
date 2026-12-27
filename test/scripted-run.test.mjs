@@ -3211,6 +3211,36 @@ test('idempotency_key: a resent call gets the run it started, never a second one
   await s.feature.stop();
 });
 
+test('idempotency_key: a run that could not be saved says a resend after a restart is not safe; no full_answer is named that was not written', async () => {
+  const { projects } = oneProject(tmp());
+  // A file where the data folder should be: nothing can be written in it.
+  const dataDir = path.join(tmp(), 'data');
+  fs.writeFileSync(dataDir, '');
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const s = setup({ projects, dataDir, turn: async () => { await gate; return text({ ok: true, status: 'granted', ticket: 'pt_1' }); } });
+  const call = async (args) => JSON.parse(textOf(await s.feature.tools[0].handler(args, { intent: 'x' })));
+  const started = await call({ project: 'Game', idempotency_key: 'k-1' });
+  assert.match(started.not_saved, /^This run could not be saved on the hub \(.+\)\. Its idempotency_key returns it only until the gateway restarts/);
+  assert.equal((await call({ project: 'Game', idempotency_key: 'k-1' })).run, started.run, 'the key still works while the gateway runs');
+  const plain = await call({ project: 'Game', suites: [], async: false });
+  assert.equal(plain.verdict, 'passed');
+  assert.equal(plain.not_saved, undefined, 'a run without a key was promised nothing');
+  assert.equal(plain.full_answer, undefined);
+  release();
+  await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
+  const ended = await call({ project: 'Game', idempotency_key: 'k-1' });
+  assert.deepEqual([ended.run, ended.verdict, ended.resent, ended.full_answer], [started.run, 'passed', true, undefined]);
+  assert.match(ended.not_saved, /could not be saved/);
+
+  // The folder can be written again: the next save holds the run, and the warning goes.
+  fs.rmSync(dataDir);
+  await call({ project: 'Game', suites: [], async: false });
+  await s.feature.flushRuns();
+  assert.equal((await call({ project: 'Game', idempotency_key: 'k-1' })).not_saved, undefined);
+  await s.feature.stop();
+});
+
 test('refused: a call that starts nothing answers verdict refused, the caller\'s to fix', async () => {
   const { projects } = oneProject(tmp());
   const s = setup({ projects });
