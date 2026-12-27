@@ -376,7 +376,8 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
     // grey while it fixes itself, with the problem's own icon (ui.js PROBLEMS); its raw text is rojo_projects'.
     const banner = (/** @type {string} */ key, /** @type {string} */ line, /** @type {*} */ button = null) => h('div', { class: `dv-banner lv-${problemOf(key).level} pj-banner` },
       icon(problemOf(key).icon, 'dv-bic'), h('div', { class: 'dv-banner-t' }, h('b', null, line)), button);
-    const reconnectBtn = sd && !sd.retrying && !sd.gone && hub ? h('button', {
+    // Also while the gateway keeps retrying by itself; not while it waits for Play to end, as nothing syncs in Play.
+    const reconnectBtn = sd && !sd.waitingPlay && !sd.gone && hub ? h('button', {
       class: 'btn small', type: 'button', disabled: busy === 'sync' || p.state !== 'running',
       onclick: () => void runSync(p, { action: 'move', target_studio_id: sd.studioId }),
     }, busy === 'sync' ? 'Reconnecting…' : 'Reconnect') : null;
@@ -388,7 +389,7 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
     } else if (sd && !p.holder) {
       const where = sd.label || sd.studioId || 'its window';
       top = syncDownLoud(sd) ? banner(syncDownStatus(sd, where).key, `${syncDownStatus(sd, where).word} · ${where}`, reconnectBtn)
-        : sd.retrying ? banner(sd.waitingPlay ? 'resumesAfterPlay' : 'reconnecting', sd.waitingPlay ? `Resumes after Play in ${where}` : `Reconnecting to ${where}…`)
+        : sd.retrying ? banner(sd.waitingPlay ? 'resumesAfterPlay' : 'reconnecting', sd.waitingPlay ? `Resumes after Play in ${where}` : `Reconnecting to ${where}…`, reconnectBtn)
           : null;
     }
 
@@ -518,9 +519,8 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
     /** What the inspector shows, for the host's redraw signature. */
     sig() {
       if (!id) return null;
-      const list = hostList ?? ownList;
-      const p = (list ?? []).find((x) => x.id === id);
-      return [id, busy, ask, said, p?.state ?? null, picker?.holder?.target_studio_id ?? null, (picker?.windows ?? []).map((/** @type {*} */ w) => [w.target_studio_id, w.holds, w.allowed]),
+      const p = current()?.p;
+      return [id, busy, ask, said, p ? [p.state, p.holder?.id, p.syncDown, p.places] : null, picker?.holder?.target_studio_id ?? null, (picker?.windows ?? []).map((/** @type {*} */ w) => [w.target_studio_id, w.holds, w.allowed]),
         logs.get(id)?.lines ?? null, infoCache.get(id)?.info ?? null, [...openingPlaces], ownList ? ownList.map((x) => [x.id, x.state, x.places?.length]) : null,
         picking, picking ? (map?.machines ?? []).map((/** @type {*} */ m) => [m.id, m.label, m.state, m.lastOpenAt, m.placesOpenedAt]) : null];
     },

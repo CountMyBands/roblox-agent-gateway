@@ -2,8 +2,8 @@
 // Projects, the Split inspector (the user 2026-12-07 picked direction A): a table per machine (Project, Syncing to, Branch,
 // State), grouped by game when a game has multiple places (single-place games stay plain rows), and a docked inspector
 // for the project picked in it, the same inspector Devices opens (projectPanel.js). Grey when fine; red only when it failed, amber only where the user must act. Follow docs/DESIGN.md.
-import { h, render, icon, rojoMark, poll, describeError, machineName, machineIconName, segmented, syncDownLoud, syncDownStatus, ago, problemIcon, problemOf, panelRoute, localClock, localizeTimes } from '../ui.js';
-import { get, getShared, peekShared, can } from '../api.js';
+import { h, render, icon, rojoMark, poll, describeError, machineName, machineIconName, segmented, showToast, syncDownLoud, syncDownStatus, ago, problemIcon, problemOf, panelRoute, localClock, localizeTimes } from '../ui.js';
+import { get, getShared, peekShared, post, can } from '../api.js';
 import { hostAction, linkText, studioName, syncLink, syncChoices, choiceSub, syncAsk, syncRefusal, holderDownLine } from './devices.js';
 import { projectPanel, projectInfo, onProjectInfo } from './projectPanel.js';
 
@@ -74,7 +74,7 @@ export function projectsModel({ list, map, hub }) {
     const host = m ? hostAction({ id, label: labelOf(id), machine: m }, { hub }) : null;
     return {
       id, label: labelOf(id), hub: id === map?.hub, laptop: machineIconName((map?.machines ?? []).find((/** @type {*} */ x) => x.id === id)) === 'laptop',
-      link: m?.reach ? linkText(m.reach) : '', offline: Boolean(m) && m.state !== 'connected',
+      link: m?.reach ? linkText(m.reach) : '', known: Boolean(m), offline: Boolean(m) && m.state !== 'connected',
       host, projects: mine,
       counts: { syncing: n('syncing'), running: n('running'), starting: n('starting'), error: n('error'), stopped: n('stopped') },
     };
@@ -313,6 +313,24 @@ export async function mount(ctx) {
     infoRaf = requestAnimationFrame(() => { infoRaf = 0; if (alive) draw(); });
   });
 
+  /** The machines the Studio plugin is being installed on, and what went wrong on each. */
+  const installing = new Set();
+  const installFailed = /** @type {Map<string, string>} */ (new Map());
+
+  /** "Install Studio plugin" on a machine's card: where every "install the plugin from the Projects page" message leads. @param {*} m */
+  async function installPlugin(m) {
+    installing.add(m.id); installFailed.delete(m.id); redrawAll();
+    try {
+      await post('/rojo/plugin/install', { machine: m.id });
+      showToast(`Studio plugin installed on ${m.label}. Restart Studio there to load it.`);
+    } catch (e) { installFailed.set(m.id, `Studio plugin not installed: ${describeError(e, 'Could not install the plugin.').text}`); }
+    installing.delete(m.id);
+    if (alive) redrawAll();
+  }
+  const installButton = (/** @type {*} */ m) => (hub && m.known && !m.offline
+    ? h('button', { class: 'btn small', disabled: installing.has(m.id), onclick: () => void installPlugin(m) }, installing.has(m.id) ? 'Installing…' : 'Install Studio plugin') : null);
+  const installError = (/** @type {*} */ m) => (installFailed.has(m.id) ? h('div', { class: 'pj-err pj-merr', role: 'alert' }, installFailed.get(m.id)) : null);
+
   function drawActions() {
     render(ctx.actions(),
       segmented([{ id: 'all', label: 'All' }, { id: 'active', label: 'Active' }], filter, (id) => { filter = /** @type {*} */ (id); drawActions(); redrawAll(); }, { label: 'Filter projects' }));
@@ -365,8 +383,8 @@ export async function mount(ctx) {
     const listSig = JSON.stringify([
       filter, model.stats,
       model.machines.map((m) => [
-        m.id, m.label, m.hub, m.laptop, Boolean(m.host?.enabled),
-        m.projects.map((p) => [p.id, p.name, p.state, p.holder?.id, p.holder?.name, p.since, p.connecting, p.syncDown?.retrying, p.syncDown?.tries, p.syncDown?.needed, p.syncDown?.label]),
+        m.id, m.label, m.hub, m.laptop, m.offline, Boolean(m.host?.enabled),
+        m.projects.map((p) => [p.id, p.name, p.state, p.holder?.id, p.holder?.name, p.since, p.connecting, p.syncDown?.retrying, p.syncDown?.tries, p.syncDown?.needed, p.syncDown?.label, p.syncDown?.waitingPlay]),
       ]),
       branches,
       Math.floor(now / 60000), // "1 h 35 min" and "synced N min ago" move once a minute
@@ -407,14 +425,16 @@ export async function mount(ctx) {
             icon(m.laptop ? 'laptop' : 'monitor'),
             h('h2', null, m.label),
             h('span', { class: 'muted' }, filter === 'active' && m.projects.length ? 'No active projects here.' : 'No projects hosted here yet.'),
-            h('div', { class: 'm-acts' }, addBtn));
+            h('div', { class: 'm-acts' }, installButton(m), addBtn),
+            installError(m));
         }
         return h('section', { class: 'card pj-machine', 'aria-label': m.label },
           h('div', { class: 'pj-mhead' },
             icon(m.laptop ? 'laptop' : 'monitor'),
             h('h2', null, m.label),
             m.hub ? h('span', { class: 'tag' }, 'Hub') : null,
-            h('div', { class: 'm-acts' }, addBtn)),
+            h('div', { class: 'm-acts' }, installButton(m), addBtn)),
+          installError(m),
           h('div', { class: 'pj-cols', 'aria-hidden': 'true' },
             h('span', null, 'Project'), h('span', { class: 'pj-c-sync' }, 'Syncing to'), h('span', { class: 'pj-c-branch' }, 'Branch'), h('span', { class: 'pj-c-state' }, 'State')),
           h('ul', { class: 'pj-list' }, entries.map((entry) => (entry.kind === 'group'

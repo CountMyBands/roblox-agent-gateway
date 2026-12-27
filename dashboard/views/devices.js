@@ -1628,7 +1628,7 @@ export async function mount(ctx) {
         [...playtestSaid.entries()].filter(([k]) => k.startsWith(`${sel.id}|`)),
       ]
       : sel?.kind === 'studio' || sel?.kind === 'copy'
-        ? [(data?.studios ?? []).find((x) => x.id === sel.id)?.place, (data?.rojo ?? []).map((r) => [r.project, r.syncDown?.tries, r.syncDown?.retrying, r.syncing?.target_studio_id])]
+        ? [(data?.studios ?? []).find((x) => x.id === sel.id)?.place, (data?.rojo ?? []).map((r) => [r.project, r.syncDown?.tries, r.syncDown?.retrying, r.syncDown?.waitingPlay, r.syncing?.target_studio_id])]
         : null;
     const panelSig = JSON.stringify([mapSig, hasFreshData, sel?.kind, sel?.id, sel?.busy, sel?.ask, sel?.said, sel?.publish, sel?.restart, sel?.picker?.holder?.target_studio_id, sel?.picker?.windows?.length, panelExtra, listSig(activityEntries), projPanel.sig()]);
     if (mapSig === lastMapSig && panelSig === lastPanelSig) return;
@@ -2272,7 +2272,7 @@ export async function mount(ctx) {
           // Quiet (the user 2026-12-06: "what if i just dont want to sync right now"): one grey line, Reconnect beside it.
           return h('div', { class: 'dv-sync-off' },
             h('span', null, rojoMark(11), sd.waitingPlay ? ` ${proj} resumes after Play` : sd.retrying ? ` Reconnecting ${proj}…` : ` Not syncing ${proj}`),
-            sd.retrying || !mayRojo ? null : h('button', {
+            sd.waitingPlay || !mayRojo ? null : h('button', {
               class: 'btn small', disabled: busy,
               onclick: () => void reconnectSync(droppedRojo.project, studioId),
             }, sel.busy === 'reconnect' ? 'Reconnecting…' : 'Reconnect'));

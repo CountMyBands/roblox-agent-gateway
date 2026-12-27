@@ -316,3 +316,33 @@ test('Projects: a lease its plugin is not confirming reads Not syncing with Reco
   assert.equal(by.dig.connecting, true);
   assert.equal(by.dig.syncDown, null);
 });
+
+test('Reconnect stays on offer while the gateway keeps retrying a sync, and goes only while Play holds it', { skip: NO_CHROME }, async () => {
+  let down = { studioId: 'win:alex', label: 'Game', retrying: true, tries: 1, needed: false, waitingPlay: false };
+  srv.answer(({ path: at, json }) => (at === '/devices-map' ? { json: { ...json, rojo: [{ project: projectId, host: 'win', state: 'running', syncDown: down }] } } : null));
+  const banner = `(document.querySelector('.pj-ins .pj-banner')?.textContent ?? '')`;
+  try {
+    await b.goto(`${srv.base}/?n=4#/projects/${encodeURIComponent(projectId)}&admin=test`);
+    await b.waitFor(`/^Reconnecting to Game….*Reconnect$/.test(${banner})`, 15000, 'the quiet line, with Reconnect');
+    down = { ...down, tries: 9 };
+    await b.waitFor(`/^Sync retrying.*Reconnect$/.test(${banner})`, 15000, 'the amber line, with Reconnect');
+    down = { ...down, waitingPlay: true };
+    await b.waitFor(`/^Resumes after Play in Game$/.test(${banner})`, 15000, 'the line for Play, with nothing to press');
+    assert.deepEqual(b.errors, []);
+  } finally { srv.answer(null); }
+});
+
+test('Projects has the "Install Studio plugin" button the messages point to, on each connected machine', { skip: NO_CHROME }, async () => {
+  await b.goto(`${srv.base}/?n=5#/projects&admin=test`);
+  const button = `[...document.querySelectorAll('.pj-machine .m-acts button')].find((x) => /^Install/.test(x.textContent))`;
+  await b.waitFor(`${button}?.textContent === 'Install Studio plugin'`, 15000, 'the button');
+  // Answered in the page: the real route would write into this PC's own Plugins folder.
+  await b.eval(`(() => { const real = window.fetch; window.__sent = []; window.__ok = false;
+    window.fetch = (u, o) => (/plugin\\/install/.test(String(u?.url ?? u)) ? (window.__sent.push(o?.body), Promise.resolve(new Response(JSON.stringify(window.__ok ? { installed: 'x', machine: 'win' } : { error: 'The Plugins folder is read-only.' }), { status: window.__ok ? 200 : 500, headers: { 'content-type': 'application/json' } }))) : real(u, o)); })()`);
+  await b.eval(`${button}.click()`);
+  await b.waitFor(`/not installed: The Plugins folder is read-only/.test(document.querySelector('.pj-merr')?.textContent ?? '')`, 5000, 'why it failed, on the machine');
+  await b.eval(`window.__ok = true; ${button}.click()`);
+  await b.waitFor(`/Studio plugin installed on Windows PC/.test(document.body.textContent) && !document.querySelector('.pj-merr')`, 5000, 'what to do next');
+  assert.deepEqual(await b.eval('window.__sent.map((x) => JSON.parse(x))'), [{ machine: 'win' }, { machine: 'win' }]);
+  assert.deepEqual(b.errors, []);
+});
