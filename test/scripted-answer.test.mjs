@@ -24,6 +24,19 @@ test('verdicts: failing cases are failed (not an error); an error with no failin
   assert.equal(verdictIsError('refused'), true);
 });
 
+test('verdicts: cases that were not run are untested, with the fault the run gave; beside a real failure the run is failed', () => {
+  const notRun = [{ line: 'NOT RUN Hud > (not run) (?s): not run' }];
+  const lost = game({ ok: false, error: "the copy on 'edu' stopped answering: is not connected", fault: 'gateway', suites: { passed: 1, failed: 0, not_run: notRun } });
+  assert.deepEqual([verdictOf(lost).verdict, verdictOf(lost).fault], ['untested', 'gateway'], 'where the error started says whose, not its wording');
+  const a = compactAnswer(lost, { run: 'run_n', budget: 3000, verbose: true });
+  assert.deepEqual(a.suites, { passed: 1, failed: 0, not_run: 1 });
+  assert.deepEqual(a.lines, [notRun[0].line]);
+  const both = game({ ok: false, error: 'copy lost', suites: { passed: 0, failed: 1, failures: failing(1), not_run: notRun } });
+  assert.equal(verdictOf(both).verdict, 'failed');
+  assert.deepEqual(answerLines(both, false), [failing(1)[0].line, notRun[0].line]);
+  assert.equal(verdictOf({ ok: false, failing: [{ project: { name: 'B' }, ok: false, error: 'odd', fault: 'user' }], passing: [], no_tests: [] }).fault, 'user');
+});
+
 test("verdicts for 'all': any failing case is failed; only errors is untested; no project with tests is untested", () => {
   assert.equal(verdictOf({ ok: false, failing: [game({ ok: false, suites: { passed: 0, failed: 2, failures: failing(2) } })], passing: [], no_tests: [] }).verdict, 'failed');
   assert.equal(verdictOf({ ok: false, failing: [{ project: { name: 'B' }, ok: false, error: 'link is down' }], passing: [{ project: 'Game' }], no_tests: [] }).verdict, 'untested');

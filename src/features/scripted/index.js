@@ -30,6 +30,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fill, textOf, errorText } from '../../core/text.js';
+import { faultFromText, faultOf, isFault } from '../../core/fault.js';
 import {
   PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY, PLAYTESTS_SCRIPTED_CANCEL_TEXT, PLAYTESTS_SCRIPTED_CANCEL_AT_TEXT,
   PLAYTESTS_SCRIPTED_ALL_MEANS_ONE_PER_REPO, PLAYTESTS_SCRIPTED_BOOT_PROBLEMS_SHOWN, PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_CLOSE_FAILURE_CHARS, PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS, PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS,
@@ -38,7 +39,7 @@ import {
   PLAYTESTS_SCRIPTED_MAX_ERRORS, PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUOTE_CHARS,
   PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS, PLAYTESTS_TRANSIENT_ERROR_PATTERN,
   PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN, PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES, PLAYTESTS_SCRIPTED_PLAY_CRASH_PATTERN, PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES,
-  PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN, PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES, PLAYTESTS_SCRIPTED_COPY_LOST_TEXT, PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT,
+  PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN, PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES, PLAYTESTS_SCRIPTED_COPY_LOST_TEXT, PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT, PLAYTESTS_SCRIPTED_UNITS_SILENT_TEXT,
   PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN, PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS, PLAYTESTS_SCRIPTED_ASSET_WARNING_TEXT,
   PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT, PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN, PLAYTESTS_SCRIPTED_TOKEN_RENEW_EARLIEST_MS, PLAYTESTS_SCRIPTED_TOKEN_RENEW_LATEST_MS,
   PLAYTESTS_SCRIPTED_TOKEN_START_SPREAD_MS, PLAYTESTS_SCRIPTED_TOKEN_TURN_TEXT,
@@ -57,8 +58,8 @@ import {
   PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE, PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS,
 } from '../../constants/playtests.js';
 import {
-  codeInfo, discoverTests, hasHarness, injectSteps, logLuau, mergeReports, playersLuau, multiCleanLuau, multiPollLuau, multiStartLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau,
-  reportMarkdown, requestLuau, round, salvageCases, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, unitAckLuau, overridesLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, SUITES_FOLDER,
+  codeInfo, discoverTests, hasHarness, injectSteps, isNotRun, logLuau, mergeReports, notRunCase, notRunReasons, playersLuau, multiCleanLuau, multiPollLuau, multiStartLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau,
+  reportMarkdown, requestLuau, round, salvageCases, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, unitAckLuau, overridesLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, UNITS_SUITE, SUITES_FOLDER,
   manualSkippedText, suiteManual, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from './harness.js';
 import { parseOverrides, resolveModule } from './overrides.js';
@@ -229,7 +230,7 @@ export function createFeature(ctx) {
     return /** @type {ToolResult} */ (await tool.handler(args, { ...extra, forward: (/** @type {string} */ n, /** @type {Record<string, *>} */ a) => forward(n, a) }));
   };
   /** @param {ToolResult} result */
-  const answer = (result) => ({ result, text: textOf(result), isError: Boolean(result?.isError) });
+  const answer = (result) => ({ result, text: textOf(result), isError: Boolean(result?.isError), fault: faultOf(result) });
   /** Studio's own "still starting or settling" errors (PLAYTESTS_TRANSIENT_ERROR_PATTERN). */
   const TRANSIENT_ERROR = new RegExp(PLAYTESTS_TRANSIENT_ERROR_PATTERN, 'i');
   /** The copy's machine could not run a playtest at all (PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN). */
@@ -237,14 +238,30 @@ export function createFeature(ctx) {
   /** The copy's Studio went away mid-call (PLAYTESTS_SCRIPTED_PLAY_CRASH_PATTERN): as Play starts, Studio crashed. */
   const PLAY_CRASH = new RegExp(PLAYTESTS_SCRIPTED_PLAY_CRASH_PATTERN, 'i');
   /** An error that says the copy's Studio went away in Play (runInCopy marks the share for PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES). @param {string} message */
-  const playCrashError = (message) => Object.assign(new Error(message), { playCrash: true });
+  const playCrashError = (message) => Object.assign(new Error(message), { playCrash: true, fault: 'roblox' });
   /** The copy stopped answering or its machine dropped (PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN): its unanswered suites go back in line (runShare). */
   const COPY_LOST = new RegExp(PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN, 'i');
   /**
    * An error that says the copy stopped answering mid-session, with what the session's suites answered before it.
    * @param {string} message @param {Record<string, *>[]} results the answered suites' results @param {string[]} answered their names
+   * @param {string|null} fault whose fault the loss is (callFault)
    */
-  const copyLostError = (message, results, answered) => Object.assign(new Error(message), { copyLost: true, partial: results.length ? mergeReports(results) : null, answered });
+  const copyLostError = (message, results, answered, fault) => Object.assign(faulted(message, fault), { copyLost: true, partial: results.length ? mergeReports(results) : null, answered });
+  /** An error that says whose fault it is, where that is known better than its text tells. @param {string} message @param {string|null|undefined} fault */
+  const faulted = (message, fault) => Object.assign(new Error(message), fault ? { fault } : {});
+  /**
+   * Whose fault a failed call of the run's own is, when Studio, its machine or its link failed it: the tests gave no
+   * answer. null: an error Studio raised from the Luau it ran, which is an answer about the game or its tests. The
+   * router calls Studio's errors and refusals the caller's; the run's agent made none of these calls.
+   * @param {{text: string, isError: boolean, fault?: string}} r @returns {string|null}
+   */
+  const callFault = (r) => {
+    if (!r.isError) return null;
+    if (r.fault && r.fault !== 'yours') return r.fault;
+    if (![COPY_LOST, MACHINE_FAULT, TRANSIENT_ERROR].some((re) => re.test(r.text))) return null;
+    const said = faultFromText(r.text);
+    return said && said !== 'yours' ? said : 'gateway';
+  };
   /** @param {string} name @param {Record<string, *>} args @param {{turnOwner?: {kind: 'run', id: string}}} [extra] */
   const callPlay = async (name, args, extra) => answer(await playtestTool(name, args, extra));
   /** @param {string} name @param {Record<string, *>} args */
@@ -262,14 +279,14 @@ export function createFeature(ctx) {
    * PLAYTESTS_SCRIPTED_INJECT_STAGING_SERVICE). Answers the last part's answer (OK ...), or the first that failed, its
    * text saying which part; tooBig: a module bigger than a part (never sent; another copy would fail the same).
    * @param {string} target @param {Tests} tests @param {(text: string) => void} [say]
-   * @returns {Promise<{text: string, isError: boolean, tooBig?: boolean}>}
+   * @returns {Promise<{text: string, isError: boolean, fault?: string, tooBig?: boolean}>}
    */
   async function writeTests(target, tests, say = () => {}) {
     /** @type {string[]} */
     let parts;
-    try { parts = injectSteps(tests); } catch (e) { return { text: e instanceof Error ? e.message : String(e), isError: true, tooBig: true }; }
+    try { parts = injectSteps(tests); } catch (e) { return { text: e instanceof Error ? e.message : String(e), isError: true, tooBig: true, fault: 'yours' }; }
     if (parts.length > 1) say(`writing the tests into ${target} in ${parts.length} parts`);
-    /** @type {{text: string, isError: boolean}} */
+    /** @type {{text: string, isError: boolean, fault?: string}} */
     let answer = { text: '', isError: true };
     for (const [i, code] of parts.entries()) {
       answer = await luau(target, code, 'Edit', PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS);
@@ -293,10 +310,11 @@ export function createFeature(ctx) {
   /**
    * A unit run's answer that is not a whole report: its failing cases when they can still be read (an answer cut at
    * execute_luau's limit), each named, plus one (run) case saying why the report could not be read and how long it was.
+   * For answers of the units themselves; when Studio or its machine failed the call, they are not run (notRunCase).
    * @param {string} text
    */
   const unreadableUnits = (text) => {
-    const suite = `(${UNITS_FOLDER.toLowerCase()})`;
+    const suite = UNITS_SUITE;
     // Not a report at all (a Luau error, say): the text itself is the reason.
     if (!/^\s*\{/.test(text)) return { Ok: false, Cases: [{ Suite: suite, Case: '(run)', Status: 'fail', Message: text.slice(0, PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS) }] };
     const found = salvageCases(text);
@@ -329,7 +347,7 @@ export function createFeature(ctx) {
       /** @type {{Key: string, Old?: *, OldText?: string}[]|null} */
       let rows = null;
       if (!ran.isError && ran.text.startsWith('OVERRIDES ')) { try { rows = JSON.parse(ran.text.slice('OVERRIDES '.length)); } catch { /* not an answer */ } }
-      if (!Array.isArray(rows)) throw new Error(`the overrides could not be set in ${plan.module}: ${ran.text.replace(/^OVERRIDES_ERROR /, '').slice(0, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS)}`);
+      if (!Array.isArray(rows)) throw faulted(`the overrides could not be set in ${plan.module}: ${ran.text.replace(/^OVERRIDES_ERROR /, '').slice(0, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS)}`, ran.isError ? callFault(ran) : 'yours');
       const applied = plan.overrides.map((o) => {
         const row = /** @type {{Key: string, Old?: *, OldText?: string}[]} */ (rows).find((r) => r.Key === o.key);
         return { key: o.key, old: row && 'Old' in row ? row.Old : (row?.OldText ?? null), new: o.value };
@@ -351,7 +369,9 @@ export function createFeature(ctx) {
    * poll, and sent again only when the poll finds no run under its id: the units never run twice. The report stays in
    * the copy until the gateway has read it and says so (unitAckLuau), so a poll whose answer was lost reads it again
    * rather than finding no run and starting the units over (units-poll.luau); an ack that is lost leaves it until the
-   * copy closes.
+   * copy closes. A copy that stops answering throws copyLostError (the units go back in line, runShare); units Studio
+   * kept from answering any other way are not run, never failed. Units still running at the limit fail: Studio answered,
+   * so it is one of them that does not end.
    * @param {string} target @param {string|null|undefined} filter @param {string} label @param {RunCallCtx} callCtx
    * @returns {Promise<Record<string, *>>}
    */
@@ -361,6 +381,7 @@ export function createFeature(ctx) {
     /** @type {'start'|'poll'} */
     let step = 'start';
     let hiccups = 0;
+    let running = false;
     // The pipeline log's units-answer line: polls whose answer was lost, and starts sent again (never after one ran).
     let lostAnswers = 0;
     let starts = 0;
@@ -372,7 +393,7 @@ export function createFeature(ctx) {
     };
     for (;;) {
       halt(callCtx);
-      if (now() >= deadline) return unreadableUnits(`the unit tests gave no report within ${Math.round(PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS / SECOND)} s`);
+      if (now() >= deadline) return unreadableUnits(`the unit tests gave no report within ${Math.round(PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS / SECOND)} s${running ? '; Studio still answered and they were still running, so a unit test may never end' : ''}`);
       if (step === 'start') starts++;
       const ran = step === 'start'
         ? await luau(target, unitLuau(id, filter), 'Edit', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS)
@@ -382,7 +403,7 @@ export function createFeature(ctx) {
       const lost = ran.isError && TRANSIENT_ERROR.test(text);
       const restart = !ran.isError && step === 'poll' && text === 'UNITS_NOT_STARTED';
       if (lost || restart) {
-        if (hiccups >= PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES) return unreadableUnits(lost ? text : 'the unit tests did not start in the copy');
+        if (hiccups >= PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES) return { Ok: false, Cases: [notRunCase(UNITS_SUITE, '(run)', lost ? text.slice(0, PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS) : 'the unit tests did not start in the copy', callFault(ran))] };
         hiccups++;
         if (lost && step === 'poll') lostAnswers++;
         const why = lost ? `the Edit datamodel did not answer the unit ${step === 'start' ? 'start' : 'poll'} (${text.split('\n')[0].slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)})` : 'the unit tests had not started';
@@ -397,9 +418,15 @@ export function createFeature(ctx) {
         await sleep(PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS);
         continue;
       }
-      if (ran.isError) return unreadableUnits(text);
+      if (ran.isError) {
+        const fault = callFault(ran);
+        const why = text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS);
+        // Studio took the call and said nothing (not a dropped link): the units themselves may have frozen it.
+        if (COPY_LOST.test(text)) throw copyLostError(fault === 'roblox' && !PLAY_CRASH.test(text) ? fill(PLAYTESTS_SCRIPTED_UNITS_SILENT_TEXT, { why }) : `the unit tests gave no report: ${why}`, [], [], fault);
+        return fault ? { Ok: false, Cases: [notRunCase(UNITS_SUITE, '(run)', text.slice(0, PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS), fault)] } : unreadableUnits(text);
+      }
       if (step === 'start') { if (text !== 'STARTED') return unreadableUnits(text); step = 'poll'; hiccups = 0; continue; }
-      if (text === 'UNITS_PENDING') { hiccups = 0; continue; }
+      if (text === 'UNITS_PENDING') { hiccups = 0; running = true; continue; }
       if (text.startsWith('UNITS_ERROR ')) return delivered('error', unreadableUnits(text.slice('UNITS_ERROR '.length)));
       let report = null;
       try { report = JSON.parse(text); } catch { /* not a report */ }
@@ -980,7 +1007,9 @@ export function createFeature(ctx) {
     if (target) need('testCopies').copies.notePlaytest?.(String(target));
     if (!value?.ok || !target || value.opened?.status !== 'connected') {
       const why = value?.error || value?.opened?.error || value?.opened?.message || (reply?.content ? textOf(reply) : JSON.stringify(reply ?? null));
-      const error = Object.assign(new Error(`could not open a test copy: ${String(why).slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`), { closing: /** @type {Promise<void>|null} */ (null) });
+      // Whose fault the copies feature, or its launch, says it is.
+      const fault = [value?.fault, value?.opened?.fault].find(isFault);
+      const error = Object.assign(faulted(`could not open a test copy: ${String(why).slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`, fault), { closing: /** @type {Promise<void>|null} */ (null) });
       // A window that opened but is no use to the run is closed now, not left for the idle sweep; its slot frees once it has.
       if (target) {
         openCopies.add(String(target));
@@ -1304,7 +1333,9 @@ export function createFeature(ctx) {
   /**
    * One multi-client Play session in a copy: start the test from Edit (through the playtests feature's holds), wait for
    * its report (metering its clients' wire alongside when asked, recording its first player when clip), then make sure
-   * its Studios are gone and the gateway's scripts are out of the copy.
+   * its Studios are gone and the gateway's scripts are out of the copy. Players that never joined, or a copy Studio
+   * could not read the report from, are not run (notRunCase): no test answered. A test that gives no report in its time
+   * while the copy still answers fails: what runs in it does not end.
    * @param {{target: string, session: string[], clients: number, suiteTimeoutMs: number, label: string, of: string, say: (text: string) => void, lap: (key: string) => void, wire?: boolean, lag?: number, clip?: boolean}} o
    *   lag: run_playtest network's delay: the test's server and players start with it (network.withSpawn)
    * @returns {Promise<{report: Record<string, *>, errors: string[], wire: string[], notes: string[], clip?: string, clipError?: string, clipWarning?: string}>}
@@ -1322,6 +1353,8 @@ export function createFeature(ctx) {
     let metering = null;
     /** @type {string|null} why the test's players never joined (PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS), on its last try */
     let neverJoined = null;
+    /** @type {string|null} whose fault it is that the copy's last answer was no report (callFault) */
+    let unread = null;
     /** @type {{studio: string|null, error?: string, clip?: string, clipWarning?: string}|null} the clip of the test's first player */
     let filming = null;
     try {
@@ -1349,7 +1382,7 @@ export function createFeature(ctx) {
           : PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE && at ? await network.starting(at, spaced) : await spaced();
         if (!began.ok) throw new Error(`the multi-client test was not started: ${began.error}`);
         if (began.value.isError && PLAY_CRASH.test(began.value.text)) throw playCrashError(`the multi-client test did not start: ${began.value.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
-        if (began.value.text !== 'STARTED') throw new Error(`the multi-client test did not start: ${began.value.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
+        if (began.value.text !== 'STARTED') throw faulted(`the multi-client test did not start: ${began.value.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`, callFault(began.value));
         const join = /** @type {Awaited<ReturnType<typeof joinCheck>>} */ (joined);
         if (join.joined === false) {
           const why = join.unconnected
@@ -1359,7 +1392,10 @@ export function createFeature(ctx) {
             : `the ${clients} test players never joined: ${join.running} of the test's ${clients + 1} Studios (a server and ${clients} players) were running ${PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS} s after it started`;
           // Ending its Studios ends the test: the copy's Edit answers this id at once and can start another.
           await deps.testCopies?.copies?.stopPlayChildren?.(target).catch(() => null);
-          const after = (await luau(target, multiPollLuau(id), 'Edit', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS)).text;
+          const polled = await luau(target, multiPollLuau(id), 'Edit', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS);
+          if (polled.isError && COPY_LOST.test(polled.text)) throw copyLostError(`${why}, and then the copy gave no answer: ${polled.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`, [], [], callFault(polled));
+          const after = polled.text;
+          unread = callFault(polled);
           /** @type {*} */
           let ending = null;
           try { ending = JSON.parse(after); } catch { /* not a report */ }
@@ -1393,6 +1429,8 @@ export function createFeature(ctx) {
           raw = polled.text;
           // The copy itself went away (PLAYTESTS_SCRIPTED_PLAY_CRASH_PATTERN): no report can come.
           if (polled.isError && PLAY_CRASH.test(raw)) throw playCrashError(`the copy's Studio went away during the multi-client test: ${raw.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
+          if (polled.isError && COPY_LOST.test(raw)) throw copyLostError(`${suite} got no answer: ${raw.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`, [], [], callFault(polled));
+          unread = callFault(polled);
         }
         break;
       }
@@ -1413,7 +1451,7 @@ export function createFeature(ctx) {
     /** What the clip of the test's first player gave (a clip asked for that never started says why). */
     const film = !clip ? {} : filming?.clip ? { clip: filming.clip, ...(filming.clipWarning ? { clipWarning: filming.clipWarning } : {}) } : { clipError: filming?.error ?? 'the test ended before its first player could be recorded' };
     const wireLines = metered ? [...metered.lines, ...(metered.note ? [`${session.join(', ')}: ${metered.note}`] : [])] : [];
-    if (neverJoined) return { report: { Ok: false, Cases: [{ Suite: '(harness)', Case: '(join)', Side: 'Server', Clients: clients, Status: 'fail', Message: neverJoined }] }, errors: [], wire: wireLines, notes: [], ...film };
+    if (neverJoined) return { report: { Ok: false, Cases: [notRunCase('(harness)', '(join)', neverJoined, 'roblox', { Side: 'Server', Clients: clients })] }, errors: [], wire: wireLines, notes: [], ...film };
     /** @type {Record<string, *>|null} */
     let report = null;
     try { report = JSON.parse(raw); } catch { /* not JSON */ }
@@ -1433,7 +1471,8 @@ export function createFeature(ctx) {
       return { report, errors, wire: wireLines, notes, ...film };
     }
     const message = raw === 'WAITING' ? `no report from the multi-client test within ${round(waitMs / SECOND)}s` : String(report?.Error ?? raw).slice(0, PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS);
-    return { report: { Ok: false, Cases: [{ Suite: '(harness)', Case: '(run)', Side: 'Server', Clients: clients, Status: 'fail', Message: message }] }, errors, wire: wireLines, notes: [], ...film };
+    const at = { Side: 'Server', Clients: clients };
+    return { report: { Ok: false, Cases: [unread ? notRunCase('(harness)', '(run)', message, unread, at) : { Suite: '(harness)', Case: '(run)', ...at, Status: 'fail', Message: message }] }, errors, wire: wireLines, notes: [], ...film };
   }
 
   // ------------------------------------------------------------ one Play session's suites
@@ -1441,7 +1480,8 @@ export function createFeature(ctx) {
   /**
    * A Play session's suites, one request each (PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS is each suite's own limit, so a
    * session of many suites never runs out of time as a whole; see that constant for the run that did). A suite that gives no answer in its time fails by name; the suites after it in that session
-   * are reported as not run (it may still be running in the game), never sent beside it.
+   * are reported as not run (it may still be running in the game), never sent beside it. A suite whose answer Studio
+   * could not give (notRunCase) is not run, not failed.
    * @param {{target: string, session: string[], suiteTimeoutMs: number, label: string, of: string, say: (text: string) => void, callCtx: RunCallCtx, onReport?: (report: *) => void}} o
    *   onReport: each suite's report as it comes (the run's cases so far)
    * @returns {Promise<Record<string, *>>} one report for the session (mergeReports)
@@ -1461,18 +1501,21 @@ export function createFeature(ctx) {
       if (session.length > 1) say(`playing suite ${name} (${k + 1} of ${session.length}) in ${target}${of}`);
       const id = `rp_${randomId()}`;
       const sent = await luau(target, requestLuau(id, [name]), 'Server', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS);
-      if (sent.isError && COPY_LOST.test(sent.text)) throw copyLostError(`sending ${name} failed: ${sent.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`, results, session.slice(0, k));
-      if (sent.text !== 'SENT') throw new Error(`sending the suite request failed: ${sent.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
+      if (sent.isError && COPY_LOST.test(sent.text)) throw copyLostError(`sending ${name} failed: ${sent.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`, results, session.slice(0, k), callFault(sent));
+      if (sent.text !== 'SENT') throw faulted(`sending the suite request failed: ${sent.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`, callFault(sent));
       let raw = 'PENDING';
+      /** @type {string|null} whose fault it is that the last answer was no report (callFault) */
+      let unread = null;
       const deadline = now() + suiteTimeoutMs;
       // A transient error from the play server (PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES) is tried again, not taken as the answer.
       let hiccups = 0;
       while (raw === 'PENDING' && now() < deadline && !cancelledWhy(callCtx)) {
         const polled = await luau(target, pollLuau(id), 'Server', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS);
         raw = polled.text;
+        unread = callFault(polled);
         if (raw === 'PENDING') { hiccups = 0; continue; }
         // The copy stopped answering, or its machine dropped (PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN): no answer can come from it.
-        if (polled.isError && COPY_LOST.test(raw)) throw copyLostError(`${name} got no answer: ${raw.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`, results, session.slice(0, k));
+        if (polled.isError && COPY_LOST.test(raw)) throw copyLostError(`${name} got no answer: ${raw.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`, results, session.slice(0, k), unread);
         if (!polled.isError || !TRANSIENT_ERROR.test(raw) || hiccups >= PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES || now() >= deadline) break;
         hiccups++;
         activity.decide({
@@ -1495,6 +1538,7 @@ export function createFeature(ctx) {
         });
       }
       results.push(response?.Ok ? response.Result
+        : unread && raw !== 'PENDING' ? { Ok: false, Cases: [notRunCase(name, '(run)', raw.slice(0, PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS), unread, { Side: 'Server' })] }
         : { Ok: false, Cases: [{ Suite: name, Case: '(run)', Side: 'Server', Status: 'fail', Message: response?.Error || (raw === 'PENDING' ? `no answer within ${round(suiteTimeoutMs / SECOND)}s` : raw.slice(0, PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS)) }] });
       onReport(results.at(-1));
     }
@@ -1534,9 +1578,10 @@ export function createFeature(ctx) {
     /** Counts a report's cases into the share's so far (result_of's progress). @param {*} report */
     const tally = (report) => {
       const cases = Array.isArray(report?.Cases) ? report.Cases : [];
-      const failed = cases.filter((/** @type {*} */ c) => c.Status !== 'pass').length;
+      const left = cases.filter(isNotRun).length;
+      const failed = cases.filter((/** @type {*} */ c) => c.Status !== 'pass').length - left;
       const t = group.tally ?? { passed: 0, failed: 0 };
-      group.tally = { passed: t.passed + cases.length - failed + (Number(report?.PassedOmitted) || 0), failed: t.failed + failed };
+      group.tally = { passed: t.passed + cases.length - failed - left + (Number(report?.PassedOmitted) || 0), failed: t.failed + failed };
     };
     // Time spent in line is its own timing (queue), never part of open's.
     let inLineMs = 0;
@@ -1662,7 +1707,7 @@ export function createFeature(ctx) {
 
       say(`writing the tests into ${target}`);
       const injected = await writeTests(/** @type {string} */ (target), tests, say);
-      if (injected.isError || !/^OK /.test(injected.text)) throw new Error(`writing the tests into the copy failed: ${injected.text.slice(0, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS)}`);
+      if (injected.isError || !/^OK /.test(injected.text)) throw faulted(`writing the tests into the copy failed: ${injected.text.slice(0, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS)}`, injected.tooBig || injected.fault === 'none' ? 'yours' : callFault(injected));
       // inject.luau's last word: ContentProvider's request queue in Edit as the tests went in (a place still loading).
       const queued = / LOADQ (\d+)\s*$/.exec(injected.text);
       if (queued) loadQueue = Number(queued[1]);
@@ -1696,6 +1741,7 @@ export function createFeature(ctx) {
           } catch (e) {
             // The copy went away before any suite answered: the share goes back in line (runShare).
             if (/** @type {*} */ (e)?.playCrash) playCrashed = reports.length === 0;
+            if (/** @type {*} */ (e)?.copyLost) lost = true;
             throw e;
           }
           reports.push(played.report);
@@ -1728,24 +1774,27 @@ export function createFeature(ctx) {
         if (started.isError && !/READY/.test(started.text)) {
           playCrashed = PLAY_CRASH.test(started.text) && reports.length === 0;
           notePlay(PLAY_CRASH.test(started.text));
-          throw new Error(`Play did not start: ${started.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
+          throw faulted(`Play did not start: ${started.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`, callFault(started));
         }
         // Stopped now unless it is the last session and ended normally: that one stops after the answer (wrapUp).
         let sessionDone = false;
         try {
           let ready = '';
+          /** @type {string|null} whose fault it is that the last look got no answer (callFault) */
+          let unread = null;
           const bootDeadline = now() + PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS;
           while (now() < bootDeadline && !cancelledWhy(callCtx)) {
             const checked = await luau(target, readyLuau(), 'Server', PLAYTESTS_SCRIPTED_READY_CHECK_TIMEOUT_MS);
             ready = checked.text;
+            unread = callFault(checked);
             if (ready === 'READY') break;
             // Studio went away (PLAYTESTS_SCRIPTED_PLAY_CRASH_PATTERN): no answer can come, so no waiting out the boot limit.
             if (checked.isError && PLAY_CRASH.test(ready)) {
               playCrashed = reports.length === 0;
               notePlay(true);
-              throw new Error(`the copy's Studio went away as Play started: ${ready.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
+              throw faulted(`the copy's Studio went away as Play started: ${ready.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`, 'roblox');
             }
-            if (checked.isError && COPY_LOST.test(ready)) { lost = true; throw copyLostError(`the copy stopped answering as Play started: ${ready.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`, [], []); }
+            if (checked.isError && COPY_LOST.test(ready)) { lost = true; throw copyLostError(`the copy stopped answering as Play started: ${ready.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`, [], [], unread); }
           }
           notePlay(false);
           lap('boot');
@@ -1755,7 +1804,9 @@ export function createFeature(ctx) {
               constant: 'playtests.PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS', action: 'skip', machine: machineOf(target), studio: target,
               summary: `${label}: the test harness was not ready ${round(PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS / SECOND)} s after Play started; suites not run`, detail: { last: ready },
             });
-            reports.push({ Ok: false, Cases: [{ Suite: '(harness)', Case: '(boot)', Side: 'Server', Status: 'fail', Message: `the PlayTest harness was not ready ${round(PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS / SECOND)}s after Play started: ${ready} (${d.constant})` }] });
+            const why = `the PlayTest harness was not ready ${round(PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS / SECOND)}s after Play started: ${ready} (${d.constant})`;
+            // The harness said what it waits for: the game's to fix. Studio never let it say: not run.
+            reports.push({ Ok: false, Cases: [unread ? notRunCase('(harness)', '(boot)', why, unread, { Side: 'Server' }) : { Suite: '(harness)', Case: '(boot)', Side: 'Server', Status: 'fail', Message: why }] });
             tally(reports.at(-1));
             for (const name of session) answered.add(name);
           } else {
@@ -1822,18 +1873,20 @@ export function createFeature(ctx) {
       // A share of a cancelled run says so, at the step it was at, whatever the cancel broke there (a closed copy's
       // "not connected" is the cancel's doing, not the machine's): PLAYTESTS_SCRIPTED_CANCEL_AT_TEXT.
       out.error = cancelledWhy(callCtx) ? fill(PLAYTESTS_SCRIPTED_CANCEL_AT_TEXT, { step: group.doing || group.phase }) : errorText(e);
+      const fault = /** @type {*} */ (e)?.fault;
+      if (isFault(fault) && !cancelledWhy(callCtx)) out.fault = fault;
       out.timing = timing;
       if (!testsBegan && !cancelledWhy(callCtx) && MACHINE_FAULT.test(out.error)) out.machineFault = (target ? machineOf(target) : slot.machine) || '?';
       if (playCrashed && !cancelledWhy(callCtx)) out.playCrash = (target ? machineOf(target) : slot.machine) || '?';
       // The copy stopped answering or its machine dropped after the tests were written in (PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN):
-      // what answered keeps its results; the rest go back in line (runShare), or fail as not run if they don't.
+      // what answered keeps its results; the rest go back in line (runShare), or are listed as not run if they don't.
       if (testsBegan && !playCrashed && !cancelledWhy(callCtx) && (/** @type {*} */ (e)?.copyLost || COPY_LOST.test(out.error))) {
         const machine = (target ? machineOf(target) : slot.machine) || '?';
         const why = out.error.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS);
         const left = suites.filter((name) => !answered.has(name));
         out.copyLost = { machine, why, suites: left, units: Boolean(unit && !out.unitReport) };
         out.partial = reports.length ? mergeReports(reports) : null;
-        const notRun = left.length ? [{ Ok: false, Cases: left.map((name) => ({ Suite: name, Case: '(not run)', Side: 'Server', Status: 'fail', Message: fill(PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT, { machine, why }) })) }] : [];
+        const notRun = left.length ? [{ Ok: false, Cases: left.map((name) => notRunCase(name, '(not run)', fill(PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT, { machine, why }), out.fault ?? null, { Side: 'Server' })) }] : [];
         if (reports.length || notRun.length) out.suiteReport = mergeReports([...reports, ...notRun]);
       }
       return out;
@@ -1980,6 +2033,7 @@ export function createFeature(ctx) {
         });
         const kept = { ...r };
         delete kept.error;
+        delete kept.fault;
         return answer(kept, false);
       }
       if (copyLost && losses < PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES) {
@@ -2040,7 +2094,7 @@ export function createFeature(ctx) {
     if (manual.length) suites = suites.filter((name) => !manual.includes(name));
     const manualOut = manual.length ? { manual_skipped: manual, manual_note: manualSkippedText(manual) } : {};
     if (!hasHarness(tests)) {
-      return { ...base, ok: false, error: `${project.name} has no PlayTest harness with a ${RUNNER_MODULE} (looked for PlayTest/${SERVER_MODULE}.lua, ${CLIENT_MODULE}.lua and ${RUNNER_MODULE}.lua under ${repoDir}/src).` };
+      return { ...base, ok: false, fault: 'yours', error: `${project.name} has no PlayTest harness with a ${RUNNER_MODULE} (looked for PlayTest/${SERVER_MODULE}.lua, ${CLIENT_MODULE}.lua and ${RUNNER_MODULE}.lua under ${repoDir}/src).` };
     }
     if (!wantUnits && !suites.length && manual.length) return { ...base, ok: true, ...manualOut };
     if (!wantUnits && !suites.length) {
@@ -2092,6 +2146,9 @@ export function createFeature(ctx) {
     }).then((r) => (share.clients > 1 ? { ...r, clients: share.clients } : r))));
     const unitReports = runs.map((r) => r.unitReport).filter(Boolean);
     const suiteReports = runs.map((r) => r.suiteReport).filter(Boolean);
+    // What kept tests from answering: a copy's own error, else why its cases were not run.
+    const problems = runs.flatMap((r) => (r.error ? [{ text: String(r.error), fault: r.fault }] : notRunReasons([r.unitReport, r.suiteReport])));
+    const fault = problems.map((p) => p.fault).find(Boolean);
     /** @type {Record<string, *>} */
     const out = {
       ...base,
@@ -2106,7 +2163,7 @@ export function createFeature(ctx) {
       ...(runs.some((r) => r.notes) ? { notes: runs.flatMap((r) => r.notes || []) } : {}),
       ...manualOut,
       ...(runs.some((r) => r.errors) ? { errors: runs.flatMap((r) => r.errors || []).slice(0, PLAYTESTS_SCRIPTED_MAX_ERRORS) } : {}),
-      ...(runs.some((r) => r.error) ? { error: runs.filter((r) => r.error).map((r) => r.error).join('; ') } : {}),
+      ...(problems.length ? { error: problems.map((p) => p.text).join('; '), ...(fault ? { fault } : {}) } : {}),
       // PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN: assets a copy failed to load (checks that need them may be off).
       ...(runs.some((r) => r.asset_warning) ? { asset_warning: runs.filter((r) => r.asset_warning).map((r) => r.asset_warning).join('; ') } : {}),
       // PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT: a copy ran on another account than its machine's copy before it.
@@ -2679,6 +2736,7 @@ export function createFeature(ctx) {
       if (args.verbose === true) value.verbose = true;
       // D1: passed and failed are the tests' answer; untested (it could not test) says why, whose fault and if it went back in line.
       const judged = verdictOf(value);
+      delete value.fault;
       Object.assign(value, { verdict: judged.verdict, ...(judged.reason ? { reason: judged.reason } : {}), ...(judged.fault !== 'none' ? { fault: judged.fault } : {}) });
       answers.set(record.id, value);
       const written = writeFullAnswer(record.id, value);

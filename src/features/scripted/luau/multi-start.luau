@@ -1,6 +1,6 @@
 -- Writes the gateway's multi-client scripts into the copy (Edit) and starts a Studio multiplayer test, a server and
 -- __CLIENTS__ clients. Answers STARTED at once; the test's JSON report lands in _G[__SCRIPT__][__ID__] when the
--- test ends (multi-poll).
+-- test ends (multi-poll). A test Studio refused, or ended with no report, answered nothing: "not run", never a failure.
 local HttpService = game:GetService("HttpService")
 local StudioTestService = game:GetService("StudioTestService")
 local ServerScriptService = game:GetService("ServerScriptService")
@@ -29,7 +29,7 @@ task.spawn(function()
 		answers[__ID__] = answer
 	else
 		local message = if ok then "the multiplayer test ended without a report" else "the multiplayer test failed: " .. tostring(answer)
-		answers[__ID__] = HttpService:JSONEncode({ Ok = false, Cases = { { Suite = "(harness)", Case = "(run)", Side = "Server", Status = "fail", Message = message } } })
+		answers[__ID__] = HttpService:JSONEncode({ Ok = false, Cases = { { Suite = "(harness)", Case = "(run)", Side = "Server", Status = "not run", Fault = "roblox", Message = message } } })
 	end
 end)
 return "STARTED"

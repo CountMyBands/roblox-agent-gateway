@@ -462,7 +462,7 @@ export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS = 3_000;
 export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES = 2;
 
 /**
- * Why a multi-client test failed when every one of its Studios ran but its server had fewer players than the test's
+ * Why a multi-client test was not run when every one of its Studios ran but its server had fewer players than the test's
  * after PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS ({connected} of {clients}, {seconds}). Never tried again
  * (PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES is for players whose Studios never started).
  *
@@ -1915,7 +1915,8 @@ export const PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES = 1;
  * mid-call (health.HEALTH_END_CALLS_ON_STUDIO_DISCONNECT_TEXT), a machine that is not connected (machines/backend.js),
  * and a machine whose link closed under the call (the MCP client's "Connection closed", error -32000).
  * When one ends a run_playtest copy's call after its tests were written in, the suites that had not answered yet are
- * not reported as failures: they go back in line for a copy on another machine (PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES).
+ * not reported as failures: they go back in line for a copy on another machine (PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES),
+ * and so do unit tests that had not reported.
  *
  * Why: a playtest machine blue-screened at 03:53Z on 2026-12-09 and restarted twice by 04:10Z; run_5374b721 had a suite
  *   on it, which came back as "FAIL <suite> > (run): Tool 'execute_luau' got no answer from <copy> within 40s", a test
@@ -1930,8 +1931,8 @@ export const PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN = "got no answer from .+ withi
  * How many times one run_playtest copy's unanswered suites go back in line after the copy stopped answering or its
  * machine dropped mid-run (PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN), each a Decision. They go to the front of the line,
  * never to the machine that lost them while another can take playtests; the suites that answered keep their results.
- * The run says where they ran again (PLAYTESTS_SCRIPTED_COPY_LOST_TEXT). A second loss is reported: each suite left
- * fails with PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT.
+ * The run says where they ran again (PLAYTESTS_SCRIPTED_COPY_LOST_TEXT). A second loss is reported: each suite left is
+ * listed as not run with PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT, and the run is untested unless a case really failed.
  *
  * Why: the user, 2026-12-09, after that machine's crash: a run whose copy's machine goes down should run those suites again,
  *   not hand the agent a failure to rerun by hand. Once: a suite that hangs its Studio every time is reported after
@@ -1943,8 +1944,17 @@ export const PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES = 1;
 /** The run's note when lost suites ran again (PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES); {suites}, {to}, {from} and {why} are filled in. */
 export const PLAYTESTS_SCRIPTED_COPY_LOST_TEXT = "{suites} ran again on '{to}' after the copy on '{from}' stopped answering mid-run ({why}).";
 
-/** A suite's failure when its copy stopped answering and it was not run again (PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES); {machine} and {why} are filled in. */
+/** Why a suite was not run when its copy stopped answering and it was not run again (PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES); {machine} and {why} are filled in. */
 export const PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT = "not run: the copy on '{machine}' stopped answering ({why})";
+
+/**
+ * Why unit tests gave no report when Studio took the call and never answered it; {why} is that call's error.
+ *
+ * Why: a busy or frozen Studio and a unit test that never yields look the same from outside, so the text says what is
+ *   known and what to look at, and calls neither a dropped connection nor a failed test.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_UNITS_SILENT_TEXT = 'the unit tests gave no report: Studio did not answer while they ran ({why}). A unit test that never yields freezes Studio like this too, so check them if it happens again';
 
 /**
  * Error lines a copy logs when Studio there could not load one of the game's assets (a regular expression,
