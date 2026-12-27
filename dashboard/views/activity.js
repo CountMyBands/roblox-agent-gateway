@@ -425,7 +425,7 @@ export async function mount(ctx) {
         class: `act-row more${on ? ' on' : ''}${r.failed ? ' failed' : ''}`, role: 'button', tabindex: 0,
         onclick: () => { S.selKey = on ? null : r.key; drawFeed(); },
       } : { class: `act-row${r.failed ? ' failed' : ''}` },
-      h('span', { class: 'act-who' }, r.failed ? h('span', { class: 'dot bad' }) : null, r.who),
+      h('span', { class: 'act-who' }, r.failed ? h('span', { class: 'dot bad' }) : null, h('span', { class: 'act-text-t' }, r.who)),
       h('span', { class: 'act-where' }, whereEl),
       h('span', { class: 'act-text' }, h('span', { class: 'act-text-t' }, r.text), r.chip ? h('span', { class: 'act-rchip' }, r.chip) : null),
       h('span', { class: 'act-ago' }, localTime(r.at)));

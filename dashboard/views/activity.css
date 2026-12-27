@@ -78,7 +78,8 @@
   .act-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "who ago" "where where" "text text"; gap: 2px 12px; padding: 8px 12px; }
   .act-who { grid-area: who; }
   .act-where { grid-area: where; }
-  .act-text { grid-area: text; }
+  .act-text { grid-area: text; flex-wrap: wrap; gap: 4px 8px; }
+  .act-rchip { max-width: 100%; }
   .act-text-t { white-space: normal; }
   .act-ago { grid-area: ago; }
   .act-head { display: none; }
