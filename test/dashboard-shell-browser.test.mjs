@@ -142,7 +142,7 @@ const box = (css) => `(() => { const r = document.querySelector(${JSON.stringify
 
 /** Pages, a panel and dialogs, each with the part that shows it is drawn. */
 const SCREENS = [
-  ['#/devices', '.dv-col'], ['#/devices/machine/win', '.dv.panel-open .dv-panel .ph'], ['#/projects', '#view .tab-pane > *'], ['#/uploads', '.up-page'],
+  ['#/devices', '.dv [data-machine]'], ['#/devices/machine/win', '.dv.panel-open .dv-panel .ph'], ['#/projects', '#view .tab-pane > *'], ['#/uploads', '.up-page'],
   ['#/activity', '.act-main'], ['#/keys', '.ky-page'], ['#/settings/general', '.set-body .set-row'], ['#/settings/uploads', '.set-body .set-row'],
   ['#/settings/all', '.set-body .set-row'], ['#/settings/machine/agent', '.set-body .set-row'], ['#/connect', '.wdlg-b'], ['#/add-machine', '.code-box'], ['#/host-rojo/win', '.wdlg.hr'],
 ];

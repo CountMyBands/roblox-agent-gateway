@@ -11,7 +11,7 @@ import { mockMachine, startGateway, waitFor } from './helpers.mjs';
 const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
 
 test('Add machine shows only where this dashboard may pair: Devices top bar and Settings nav', () => {
-  assert.match(read('../dashboard/views/devices.js'), /can\('devices\.canManageMachines'\) \? h\('button', \{ class: 'btn', onclick: \(\) => ctx\.navigate\('#\/add-machine'\) \}, '\+ Add machine'\) : null/);
+  assert.match(read('../dashboard/views/devices.js'), /can\('devices\.canManageMachines'\) \? h\('button', \{ class: 'btn dv-add', onclick: \(\) => ctx\.navigate\('#\/add-machine'\) \}, '\+ Add machine'\) : null/);
   // Settings' nav: only where it may pair, and only once the machine list has loaded (machineNavShows, QA 2026-12-06).
   const settings = read('../dashboard/views/settings.js');
   assert.match(settings, /machineNavShows\(\{ loaded: Boolean\(cache\.settings\), hub: mayMachines \}\)/);
