@@ -39,6 +39,7 @@ import { DEVICES_LIST_STATE_NOTES, DEVICES_NO_APP_CONNECTED_TEXT, DEVICES_NO_SUC
  * @property {DeviceLink} devices                          the device link
  * @property {{names: (prefix: string) => Promise<string[]>}} [secrets]  whether a machine's app was ever paired (its token hashes)
  * @property {(machine: string) => *} [hostFor]           the launch feature's hostFor: a machine's place host, to find a Studio's process
+ * @property {(params: *) => Promise<*>} [hubCapture]      a screenshot on the hub itself, from its own app (a Mac; no device link leads to the hub)
  * @property {(fullId: string) => *} [openedAs]           the launcher's record of a window it opened (its pid and file)
  * @property {{placeEntry: (fullId: string) => *, snapshot: () => {target_studio_id: string, name: string|null}[]}} [studios]  the studios feature's interface
  * @property {(machine: string) => ReturnType<typeof import('./facts.js').machineFacts>} [facts]  a machine's problems, Studio
@@ -108,7 +109,7 @@ export function createFeature(ctx) {
         pinned: app.connected ? (app.pinned ?? null) : null,
         client: app.connected ? app.client : null,
         app: version,
-        capabilities: app.connected ? app.capabilities : [],
+        capabilities: app.connected ? app.capabilities : local && deps.hubCapture ? [CAPTURE] : [],
         info: app.connected ? app.info : null,
         lastError: !app.connected && !local && b.enabled ? app.lastGone?.reason ?? null : null,
         lastSeen: app.connected ? new Date(now()).toISOString() : app.lastGone?.at ?? null,
@@ -162,6 +163,9 @@ export function createFeature(ctx) {
   async function ask(machine, params) {
     const link = deps.devices;
     if (!router.backends.has(machine)) return { error: withNote(fill(DEVICES_NO_SUCH_DEVICE_TEXT, { machine }), SCREENSHOTS_APP_NEEDED_TEXT), fault: 'yours' };
+    if (deps.hubCapture && machine === router.hub()) {
+      try { return { result: await deps.hubCapture(params) }; } catch (e) { return { error: errorText(e), fault: 'gateway' }; }
+    }
     const can = link.offers(machine, CAPTURE);
     if (!can.connected) return { error: withNote(fill(DEVICES_NO_APP_CONNECTED_TEXT, { machine }), SCREENSHOTS_APP_NEEDED_TEXT), fault: 'gateway' };
     if (!can.ok) return { error: withNote(can.problem, SCREENSHOTS_APP_NEEDED_TEXT), fault: 'user' };

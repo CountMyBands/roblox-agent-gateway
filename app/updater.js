@@ -5,8 +5,12 @@
 // (DEVICES_UPDATES_VERIFY_SHA256), unpacks it, and hands the swap to a small
 // detached script that waits for the app to exit, replaces it in place and
 // starts it again. A Mac keeps the old bundle aside and puts it back if the
-// copy fails (DEVICES_UPDATES_MAC_ROLLBACK); Windows mirrors the folder in
-// place (DEVICES_UPDATES_WINDOWS_ROLLBACK is off: the known gap).
+// copy fails (DEVICES_UPDATES_MAC_ROLLBACK); Windows copies the new files into
+// the folder in place (DEVICES_UPDATES_WINDOWS_ROLLBACK is off: the known gap)
+// and then removes only what the old version brought and the new one does not
+// have (SHIPPED_FILE), so the installer's uninstaller and the person's own
+// files in that folder stay. A version's zip and unpacked copy go once it runs,
+// and any other version's go when the next one installs (ownDownload).
 //
 // Processes (tar, ditto, PowerShell, sh) start only through the injected
 // runner (src/machines/hosts/run.js createProcessRunner(), passed by
@@ -41,6 +45,37 @@ export function compareVersions(a, b) {
   const [x, y] = [parts(a), parts(b)];
   for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] > y[i] ? 1 : -1;
   return 0;
+}
+
+/** In <data>/updates on Windows: {version, files}, every file the installed version's zip put in the app folder. */
+const SHIPPED_FILE = 'shipped.json';
+
+/**
+ * The version a file or folder in <data>/updates was downloaded or unpacked for by this updater ("RAG-3.0.7-win32-x64.zip",
+ * its ".tmp", "staging-3.0.7"), or null for anything else there (its scripts and log, a hub's release folders).
+ * @param {string} name @returns {string|null}
+ */
+export function ownDownload(name) {
+  return (/^staging-(\d+\.\d+\.\d+)$/.exec(name) ?? /^.+-(\d+\.\d+\.\d+)-[a-z\d]+-[a-z\d]+\.zip(?:\.tmp)?$/.exec(name))?.[1] ?? null;
+}
+
+/**
+ * Runs fn with app.asar as the plain file it is: Electron's fs shows an .asar as a folder, which a walk would go into.
+ * @template T @param {() => T} fn @returns {T}
+ */
+function asarAsFile(fn) {
+  const proc = /** @type {{noAsar?: boolean}} */ (process);
+  const was = proc.noAsar;
+  proc.noAsar = true;
+  try { return fn(); } finally { proc.noAsar = was; }
+}
+
+/** Every file below a folder, relative to it, with "/" between folders. @param {string} folder @returns {string[]} */
+export function filesBelow(folder) {
+  return asarAsFile(() => fs.readdirSync(folder, { recursive: true, withFileTypes: true })
+    .filter((e) => !e.isDirectory())
+    .map((e) => path.relative(folder, path.join(e.parentPath, e.name)).split(path.sep).join('/'))
+    .sort());
 }
 
 /** @param {string} file @returns {Promise<string>} */
@@ -131,10 +166,11 @@ const psQuote = (text) => `'${String(text).replace(/'/g, "''")}'`;
  * The script that swaps the app once this process (pid) has exited.
  * sign: on a Mac, {script, dir} to sign the new app with the Mac's own identity before it opens (macSigning.js),
  * so its permissions carry over. rollback: put the old app back when the copy fails (default: the platform's constant).
- * @param {{platform: string, pid: number, unpacked: string, target: string, exe: string, log: string, sign?: {script: string, dir: string}|null, rollback?: boolean}} o
+ * remove: on Windows, files (relative to target) the old version brought and the new one does not have; they go once the copy worked.
+ * @param {{platform: string, pid: number, unpacked: string, target: string, exe: string, log: string, sign?: {script: string, dir: string}|null, rollback?: boolean, remove?: string[]}} o
  * @returns {string}
  */
-export function swapScript({ platform, pid, unpacked, target, exe, log, sign = null, rollback }) {
+export function swapScript({ platform, pid, unpacked, target, exe, log, sign = null, rollback, remove = [] }) {
   if (platform === 'darwin') {
     const keepOld = rollback ?? DEVICES_UPDATES_MAC_ROLLBACK;
     const signing = sign ? [`  sh ${shQuote(sign.script)} ${shQuote(target)} ${shQuote(sign.dir)} || echo "[$(date)] signing failed; the app signs itself when it starts"`] : [];
@@ -165,13 +201,18 @@ export function swapScript({ platform, pid, unpacked, target, exe, log, sign = n
   return [
     "$ErrorActionPreference='Continue'",
     `Start-Transcript -Append -LiteralPath ${psQuote(log)} | Out-Null`,
+    // The same first line as the Mac's: failedSwap finds each run by it.
+    `"[$(Get-Date)] waiting for pid ${pid} to exit"`,
     `while (Get-Process -Id ${pid} -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 500 }`,
     'Start-Sleep -Seconds 1',
     ...(keepOld ? [`robocopy ${psQuote(target)} ${psQuote(old)} /MIR /R:5 /W:2 /NFL /NDL /NJH /NP | Out-Null`] : []),
-    `robocopy ${psQuote(unpacked)} ${psQuote(target)} /MIR /R:5 /W:2 /NFL /NDL /NJH /NP | Out-Null`,
-    '"robocopy exit code $LASTEXITCODE"',
+    // /E, never /MIR: what the app did not bring (the uninstaller, a person's files) is not this script's to delete.
+    `robocopy ${psQuote(unpacked)} ${psQuote(target)} /E /R:5 /W:2 /NFL /NDL /NJH /NP | Out-Null`,
+    '$copied = $LASTEXITCODE',
+    '"robocopy exit code $copied"',
     // robocopy: 8 and above is a failure.
-    ...(keepOld ? [`if ($LASTEXITCODE -ge 8) { "putting the old app back"; robocopy ${psQuote(old)} ${psQuote(target)} /MIR /R:5 /W:2 /NFL /NDL /NJH /NP | Out-Null }`] : []),
+    ...(remove.length ? ['if ($copied -lt 8) {', ...remove.map((file) => `  Remove-Item -Force -LiteralPath ${psQuote(path.win32.join(target, file))}`), '}'] : []),
+    ...(keepOld ? [`if ($copied -ge 8) { "putting the old app back"; robocopy ${psQuote(old)} ${psQuote(target)} /MIR /R:5 /W:2 /NFL /NDL /NJH /NP | Out-Null }`] : []),
     `Start-Process -FilePath ${psQuote(exe)} -WorkingDirectory ${psQuote(target)}`,
     'Stop-Transcript | Out-Null',
     '',
@@ -234,6 +275,41 @@ export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, 
   const headers = async () => { const t = await token(); return t ? { authorization: `Bearer ${t}` } : {}; };
   /** The last cannotReplace() told, so a check that finds the same block again stays quiet. @type {string|null} */
   let lastBlocked = null;
+  const exeName = path.basename(execPath);
+  const shippedFile = path.join(dir, SHIPPED_FILE);
+
+  /** Removes this updater's own downloads and unpacked copies of the versions `which` picks. @param {(version: string) => boolean} which */
+  function removeDownloads(which) {
+    /** @type {string[]} */ let names = [];
+    try { names = fs.readdirSync(dir); } catch { return; }
+    for (const name of names) {
+      const of = ownDownload(name);
+      if (!of || !which(of)) continue;
+      try { asarAsFile(() => fs.rmSync(path.join(dir, name), { recursive: true, force: true })); } catch (e) { log(`could not remove the old download ${name}: ${/** @type {Error} */ (e).message}`); }
+    }
+  }
+
+  /**
+   * This version runs now, so its own download is done with: on Windows its files are noted first (SHIPPED_FILE), for
+   * the next update to know which of them to take away, then its zip and unpacked copy go.
+   */
+  function finishInstalled() {
+    try {
+      const staging = path.join(dir, `staging-${version}`);
+      const unpacked = platform === 'win32' && fs.existsSync(staging) ? findUnpacked(staging, exeName, platform) : null;
+      if (unpacked) fs.writeFileSync(shippedFile, JSON.stringify({ version, files: filesBelow(unpacked) }));
+    } catch (e) { log(`could not note which files ${version} brought (${/** @type {Error} */ (e).message}); the next update leaves its old files`); return; }
+    removeDownloads((v) => v === version);
+  }
+
+  /** The files the running version brought that the new one does not have, or null when what it brought is not known. @param {string} unpacked */
+  function outdatedFiles(unpacked) {
+    /** @type {*} */ let shipped = null;
+    try { shipped = JSON.parse(fs.readFileSync(shippedFile, 'utf8')); } catch { /* the installer put this version here */ }
+    if (shipped?.version !== version || !Array.isArray(shipped.files)) return null;
+    const now = new Set(filesBelow(unpacked).map((file) => file.toLowerCase()));
+    return shipped.files.filter((/** @type {string} */ file) => !now.has(file.toLowerCase()));
+  }
 
   /**
    * One check; the new version once it is being installed, else null. install: the person picked it (the tray), so it
@@ -269,6 +345,7 @@ export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, 
       log(`update ${latest.version} available (this is ${version}); downloading ${asset.name}`);
 
       fs.mkdirSync(dir, { recursive: true });
+      removeDownloads((v) => v !== latest.version);
       const file = path.join(dir, path.basename(String(asset.name)));
       const verified = async () => !DEVICES_UPDATES_VERIFY_SHA256 || (await sha256File(file)) === asset.sha256;
       if (!fs.existsSync(file) || !(await verified())) {
@@ -280,17 +357,18 @@ export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, 
       }
 
       const staging = path.join(dir, `staging-${latest.version}`);
-      fs.rmSync(staging, { recursive: true, force: true });
+      asarAsFile(() => fs.rmSync(staging, { recursive: true, force: true }));
       fs.mkdirSync(staging, { recursive: true });
       if (platform === 'darwin') await mustRun(run, 'ditto', ['-x', '-k', file, staging]);
       else await mustRun(run, 'tar', ['-xf', file, '-C', staging]);
-      const exeName = path.basename(execPath);
       const unpacked = findUnpacked(staging, exeName, platform);
       if (!unpacked) throw new Error(`${asset.name} does not hold the app`);
+      const remove = platform === 'win32' ? outdatedFiles(unpacked) : [];
+      if (!remove) log(`which files ${version} brought is not known (it was not installed by this updater); any that ${latest.version} no longer has stay in ${target}`);
 
       const logFile = path.join(dir, 'update.log');
       const script = path.join(dir, platform === 'darwin' ? 'swap.sh' : 'swap.ps1');
-      fs.writeFileSync(script, swapScript({ platform, pid, unpacked, target, exe: path.join(target, exeName), log: logFile, sign: signApp }), { mode: EXECUTABLE });
+      fs.writeFileSync(script, swapScript({ platform, pid, unpacked, target, exe: path.join(target, exeName), log: logFile, sign: signApp, remove: remove ?? [] }), { mode: EXECUTABLE });
       await startSwap(run, script, platform);
       log(`installing ${latest.version}: the app restarts by itself`);
       onUpdate({ version: latest.version });
@@ -311,6 +389,7 @@ export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, 
       // A swap that failed since the last start (the old app opened again) is told to the hub once.
       const failed = failedSwap(path.join(dir, 'update.log'));
       if (failed) { log(`the last update did not install: ${failed}`); onBlocked(`The last update did not install; the old app opened again: ${failed}`); }
+      if (isPackaged || !DEVICES_UPDATES_PACKAGED_ONLY) finishInstalled();
       timers.push(setTimeout(() => void check(), DEVICES_UPDATES_FIRST_CHECK_MS));
       timers.push(setInterval(() => void check(), DEVICES_UPDATES_CHECK_MINUTES * MINUTE));
       for (const t of timers) t.unref?.();

@@ -13,6 +13,7 @@
 //   4. the window: the dashboard at <origin>/#admin=<token> (the admin token from the secret store;
 //      never logged), and the tray, refreshed every APP_TRAY_POLL_MS
 //   5. Start at login (the app.launchAtLogin rule for this machine) applied to the OS login items
+//   On a Mac, before all of these: signing and permissions, as on a paired Mac (macSigning.js, macAccess.js).
 // On a paired machine (no machines file, a pairing in the secret store, or --pair <hub> --code <code>):
 //   startDevice() (src/devices/index.js), the window on the hub's dashboard at <hub>/#device=<token>, where <hub> is
 //   the route the device link is on (src/devices/routes.js is the one route picker; the window never probes),
@@ -248,6 +249,8 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     log("[update] the link to the hub is back; checking for the hub's version now");
     void updater.check();
   };
+  /** Where the hub answered when it last refused this app's link, until the link is up again (hubNow). @type {string|null} */
+  let refusedAt = null;
   /** @type {*} */ let macAccess = null;
   let pairingLocked = false; // paired, but the pairing can't be read (the keychain): waitForPairing
   // A first start with no pairing (DEVICES_APP_FIRST_START_PAIRS): the pairing window, until it pairs or makes this PC the hub.
@@ -258,9 +261,12 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   let pairingPrefill = { hub: '', error: null };
   /** @type {((paired: boolean) => void)|null} */ let pairingDone = null;
   /** @type {{state: string, route?: string, reason?: string, machine?: string, origin?: string}} */ let link = { state: 'starting' };
-  // The tray's last answer
+  // The tray's last answer, and whether the newest look got one (on a device the hub may not answer)
+  let trayKnown = true;
   let approvalsWaiting = 0;
   /** @type {{machine: string, label?: string, fix?: string}[]} */ let signedOut = [];
+  /** The machines whose sign-out was announced, until each is seen connected and signed in: a dropped link takes one off the list for a while. @type {Set<string>} */
+  const signOutTold = new Set();
   /** @type {import('./badge.js').Badge|null} */ let badge = null;
   /** @type {boolean|null} */ let loginItem = null;
   /** @type {boolean|null} */ let wantLogin = null;
@@ -334,7 +340,10 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
         /** @type {*[]} */
         const during = (gw?.activity?.list?.() ?? []).filter((/** @type {*} */ e) => typeof e.at === 'string' && e.at >= from && e.type !== 'call');
         const said = during.slice(-APP_MAIN_STALL_ACTIVITY_LINES).map((/** @type {*} */ e) => String(e.message ?? e.summary ?? e.type ?? '').slice(0, APP_ERROR_ACTIVITY_CHARS)).filter(Boolean);
-        logError(`The app's main process was busy for ${(busyMs / SECOND_MS).toFixed(1)} s from ${from}: the window could not repaint or take clicks, and agents' calls waited${said.length ? `. Logged meanwhile: ${said.join(' | ')}` : ''}`);
+        const line = redactTokens(`The app's main process was busy for ${(busyMs / SECOND_MS).toFixed(1)} s from ${from}: the window could not repaint or take clicks, and agents' calls waited${said.length ? `. Logged meanwhile: ${said.join(' | ')}` : ''}`);
+        // A slow moment, not an error: a line of its own under Activity's System on the hub; a paired device keeps it in its desktop.log.
+        log(line);
+        gw?.activity?.event({ type: 'app-busy', message: line.slice(0, APP_ERROR_ACTIVITY_CHARS) });
       },
     });
     intervals.push(timers.setInterval(() => watch.tick(), APP_MAIN_STALL_CHECK_MS));
@@ -399,9 +408,9 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     app.on('window-all-closed', () => { if (ownSwitch('app.window.quitWhenClosed', false)) void quitApp('quit', { by: 'closing the window (app.window.quitWhenClosed)' }); });
     app.on('before-quit', (/** @type {*} */ event) => {
       if (shutdownComplete || isQuitting || !APP_QUIT_DRAIN_FIRST) return;
-      // A quit from outside the app (the OS, an installer): finish the calls in progress first.
+      // A quit from outside the app (the OS, an installer; on a Mac also its own menu and the Dock): finish the calls in progress first.
       event.preventDefault();
-      void quitApp('quit', { by: 'Windows or another program (a quit from outside the app)' });
+      void quitApp('quit', { by: platform === 'darwin' ? 'macOS (the app menu, the Dock, or logging out) or another program' : 'the system or another program (a quit from outside the app)' });
     });
     return true;
   }
@@ -428,6 +437,8 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       }
       syncStartMenuShortcut();
       if (fs.existsSync(path.join(dataDir, 'config.json'))) throw new Error(`${dataDir} holds a config.json, so it looks like a v2 data folder; v3 keeps its own (${DATA_FOLDER_NAME}).`);
+      // macOS starts a login item without its arguments, so --hidden never arrives there: it says itself that login opened the app.
+      if (platform === 'darwin' && APP_LAUNCH_AT_LOGIN_HIDDEN && app.getLoginItemSettings?.().wasOpenedAtLogin) hiddenAtLaunch = true;
       if (hiddenAtLaunch && reopenNoted()) { hiddenAtLaunch = false; log('the app before had its window open when it stopped; showing it'); }
       secrets = deps.createSecretStore({ kind: SECRETS_STORE, dataDir, deps: { safeStorage: electron.safeStorage } });
       mode = await pickMode();
@@ -629,6 +640,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   // ------------------------------------------------------------ the hub
 
   async function startHub() {
+    if (!(await startMacAccess())) return;
     firstRun();
     // Renamed machines get their new ids now, before anything runs (MACHINES_RENAME_AT_START; an update drains first).
     if (deps.renameMachines) {
@@ -638,7 +650,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     new deps.RuleStore(dataDir, registry, { log }); // the person's values, so network.port is theirs before anything listens
     const ports = doorwayPorts(registry.get('network.port'));
     doorway = deps.doorwayControl({ dataDir, ports, log });
-    doorwayActive = await doorway.ensure();
+    doorwayActive = await doorway.ensure({ atStart: true });
     releases = deps.createReleases({ dataDir, run: deps.run, hubVersion: version, enabled: registry.get('updates.enabled') === true, repo: String(registry.get('updates.repo') ?? ''), log: (/** @type {*} */ entry) => { if (gw) gw.activity.event(entry); else log(entry.message); } });
     // APP_STARTUP_LIMIT_TO_LISTENING: the limit counts to the moment the gateway takes calls. After that the doorway
     // hands it the calls it held, so quitting then would cut them; the rest of the start is awaited as it goes.
@@ -661,7 +673,11 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       deps: {
         run: deps.run, safeStorage: electron.safeStorage, secrets,
         // Behind the doorway the relay listens one above its public port, which Studios are still given.
-        ...(doorwayActive ? { features: { transfer: { relayListenPort: ports.relayUpstream } } } : {}),
+        // On a Mac, machine_screenshot of the hub itself: no device link leads here, so the app takes it directly.
+        features: {
+          ...(doorwayActive ? { transfer: { relayListenPort: ports.relayUpstream } } : {}),
+          ...(macAccess ? { devices: { hubCapture: (/** @type {*} */ params) => macAccess.capture(params) } } : {}),
+        },
       },
     }, { desktop: desktopAlert, releases, onListening, pickFile });
     try {
@@ -685,6 +701,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     windowAllowed = true;
     if (!hiddenAtLaunch) createWindow('the app started without --hidden');
     createTray();
+    checkMacPermissions();
     intervals.push(timers.setInterval(() => void refreshTray(), APP_TRAY_POLL_MS));
     if (watchdog) intervals.push(timers.setInterval(() => void checkDoorway(), NETWORK_DOORWAY_WATCHDOG_CHECK_MS));
     watchStalls();
@@ -752,26 +769,41 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     if (mainWindow && !mainWindow.isDestroyed()) showPage(mainWindow, dashboardUrl());
   }
 
+  // ------------------------------------------------------------ on a Mac: signing, screenshots, the focus guard
+
+  /**
+   * On a Mac, hub or device, before anything runs: the app's signature, then its Mac access (screenshots, the
+   * Permissions window, the focus guard). False when the app quits to have itself signed; it comes back by itself.
+   */
+  async function startMacAccess() {
+    const mac = platform === 'darwin' ? deps.mac : null;
+    if (!mac) return true;
+    if (MAC_SIGNING_MODE === 'localIdentity') {
+      // An app still ad-hoc signed has itself signed with this Mac's identity and comes back, so its permissions survive updates.
+      const signing = await mac.signing.ensureStableSignature({ app, dataDir, run: deps.run, log: (/** @type {string} */ line) => log(`[signing] ${line}`) });
+      if (signing.restarting) { shutdownComplete = true; app.quit(); return false; }
+    }
+    macAccess = mac.access.createMacAccess({
+      electron, dataDir, run: deps.run, spawn: deps.spawn, icon: assetPath('icon.png'),
+      log: (/** @type {string} */ line) => log(`[mac] ${line}`),
+      restart: () => quitApp('restart', { by: 'the Mac permissions window' }),
+    });
+    /** @type {boolean|null} */
+    let granted = null;
+    macAccess.onStatus((/** @type {*} */ next) => { if (next.allGranted !== granted) { granted = next.allGranted; buildTrayMenu(); } });
+    return true;
+  }
+
+  /** At every start on a Mac: the Permissions window until every permission is on (macAccess.js). */
+  function checkMacPermissions() {
+    if (macAccess) void macAccess.checkAtStart().catch((/** @type {Error} */ e) => log(`[mac] permissions check failed: ${e.message}`));
+  }
+
   // ------------------------------------------------------------ the device
 
   async function startDevice() {
+    if (!(await startMacAccess())) return;
     const mac = platform === 'darwin' ? deps.mac : null;
-    if (mac && MAC_SIGNING_MODE === 'localIdentity') {
-      // Before anything runs: an app still ad-hoc signed has itself signed with this Mac's identity and comes back,
-      // so its permissions survive updates.
-      const signing = await mac.signing.ensureStableSignature({ app, dataDir, run: deps.run, log: (/** @type {string} */ line) => log(`[signing] ${line}`) });
-      if (signing.restarting) { shutdownComplete = true; app.quit(); return; }
-    }
-    if (mac) {
-      macAccess = mac.access.createMacAccess({
-        electron, dataDir, run: deps.run, spawn: deps.spawn, icon: assetPath('icon.png'),
-        log: (/** @type {string} */ line) => log(`[mac] ${line}`),
-        restart: () => quitApp('restart', { by: 'the Mac permissions window' }),
-      });
-      /** @type {boolean|null} */
-      let granted = null;
-      macAccess.onStatus((/** @type {*} */ next) => { if (next.allGranted !== granted) { granted = next.allGranted; buildTrayMenu(); } });
-    }
     // Paired but the pairing can't be read: wait here as a device (never a hub) until the keychain opens.
     if (!(await waitForPairing())) return;
     const hostOs = platform === 'win32' ? 'windows' : platform === 'darwin' ? 'mac' : null;
@@ -789,6 +821,8 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
         const back = next.state === 'connected' && link.state !== 'connected' && linkWasUp;
         if (next.state === 'connected') linkWasUp = true;
         link = next;
+        if (next.state === 'connected') refusedAt = null;
+        else if (next.state === 'refused' && next.origin) refusedAt = next.origin;
         // The window has no hub address until the link is up: it opens the dashboard on the link's route the moment the
         // link connects, and until then shows what the link is doing (linkPage).
         if (windowAllowed && !gatewayOrigin) {
@@ -831,7 +865,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     // Paired in the pairing window: the dashboard has taken its place.
     if (pairWindow && !pairWindow.isDestroyed()) pairWindow.close();
     if (tray) { buildTrayMenu(); void refreshTray(); } else createTray();
-    if (macAccess) void macAccess.checkAtStart().catch((/** @type {Error} */ e) => log(`[mac] permissions check failed: ${e.message}`));
+    checkMacPermissions();
     intervals.push(timers.setInterval(() => void refreshTray(), APP_TRAY_POLL_MS));
     // Move the window to the link's route (back on the LAN) while nobody is looking at it, so a reload never interrupts.
     intervals.push(timers.setInterval(() => void repickHub(), DEVICES_APP_REPICK_MS));
@@ -904,10 +938,11 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
 
   /**
    * Where the app's own hub requests go (update check and download, the tray, settings): the link's route while it is
-   * connected, even while the window waits to follow it (followLink waits while the window is in use and its address answers), else the window's origin.
+   * connected, even while the window waits to follow it (followLink waits while the window is in use and its address answers),
+   * else where the hub last answered with a refusal (an app too old for its device protocol gets its update from there), else the window's origin.
    * @returns {string|null}
    */
-  const hubNow = () => (mode === 'device' ? linkOrigin() : null) || gatewayOrigin;
+  const hubNow = () => (mode === 'device' ? linkOrigin() ?? refusedAt : null) || gatewayOrigin;
 
   /** Whether someone is using the window now (visible and focused): a move then waits (DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED). */
   const windowInUse = () => DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED && Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused());
@@ -1340,20 +1375,31 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
       return;
     }
     const status = await readTray();
+    const knownBefore = trayKnown;
+    trayKnown = Boolean(status);
     if (!status) {
-      applyTrayDisplay(mode === 'device' ? 'critical' : 'off', null, tooltip({ badge: null, machines: [], extra: mode === 'device' ? (hubNow() ? `cannot reach the hub at ${hubNow()}` : deviceLine()) : 'starting...' }));
+      // What waits there is unknown now: no badge and no alerts from before. approvalsWaiting and signedOut keep the
+      // last answer, so what was already announced is not announced again once the hub answers.
+      if (knownBefore) { showBadge(null); buildTrayMenu(); }
+      applyTrayDisplay(mode === 'device' ? 'critical' : 'off', null, tooltip({ badge: null, machines: [], extra: mode === 'device' ? (hubNow() && link.state !== 'refused' ? `cannot reach the hub at ${hubNow()}` : deviceLine()) : 'starting...' }));
       return;
     }
     const previous = approvalsWaiting;
     approvalsWaiting = Number(status.approvals) || 0;
     const was = signedOut;
     signedOut = Array.isArray(status.signIn) ? status.signIn : [];
+    const machines = Array.isArray(status.machines) ? status.machines : [];
+    for (const id of signOutTold) {
+      const m = machines.find((/** @type {*} */ x) => x.name === id);
+      if (!signedOut.some((s) => s.machine === id) && (!m || m.state === 'connected')) signOutTold.delete(id);
+    }
+    const newlyOut = signedOut.filter((m) => !signOutTold.has(m.machine));
+    for (const m of newlyOut) signOutTold.add(m.machine);
     // A device reads its notification switches again right before one could show, so a change on either dashboard counts at once.
-    if (mode === 'device' && (approvalsWaiting > previous || signedOut.some((m) => !was.some((w) => w.machine === m.machine)))) await syncLaunchAtLogin();
+    if (mode === 'device' && (approvalsWaiting > previous || newlyOut.length)) await syncLaunchAtLogin();
     if (notifyOn('app.notify.signIn')) {
-      for (const m of signedOut) {
-        if (was.some((w) => w.machine === m.machine)) continue;
-        notify('Sign in needed', `Studio on ${m.machine} is signed out. ${m.fix ?? 'Open Roblox Studio there and sign in.'}`);
+      for (const m of newlyOut) {
+        notify('Sign in needed', `Studio on ${m.label || m.machine} is signed out. ${m.fix ?? 'Open Roblox Studio there and sign in.'}`);
         flash();
       }
     }
@@ -1363,9 +1409,8 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
       flash();
     }
     showBadge(pickBadge({ approvals: approvalsWaiting, signIn: signedOut, doorwayPort: status.desktop?.doorway?.port ?? null }));
-    const machines = Array.isArray(status.machines) ? status.machines : [];
     applyTrayDisplay(trayState(machines), badge?.art ?? null, tooltip({ badge, machines }));
-    if (previous !== approvalsWaiting || signedOut.map((m) => m.machine).join() !== was.map((m) => m.machine).join()) buildTrayMenu();
+    if (!knownBefore || previous !== approvalsWaiting || signedOut.map((m) => m.machine).join() !== was.map((m) => m.machine).join()) buildTrayMenu();
     if (mode === 'hub') void syncLaunchAtLogin();
   }
 
@@ -1402,13 +1447,14 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
 
   function buildTrayMenu() {
     if (!tray) return;
-    const signInItems = signedOut.length ? [...signedOut.map((m) => ({ label: `Sign in needed: Studio on ${m.machine} is signed out`, click: () => showWindow('the tray menu') })), { type: 'separator' }] : [];
-    const approvalsItem = { label: approvalsWaiting ? `${plural(approvalsWaiting, 'upload')} waiting for you` : 'No uploads waiting for you', enabled: false };
+    const signInItems = trayKnown && signedOut.length ? [...signedOut.map((m) => ({ label: `Sign in needed: Studio on ${m.label || m.machine} is signed out`, click: () => showWindow('the tray menu') })), { type: 'separator' }] : [];
+    const approvalsItems = trayKnown ? [{ label: approvalsWaiting ? `${plural(approvalsWaiting, 'upload')} waiting for you` : 'No uploads waiting for you', enabled: false }] : [];
+    const permissionsItems = macAccess ? [{ label: macAccess.lastStatus && !macAccess.lastStatus.allGranted ? 'Permissions… (needs you)' : 'Permissions…', click: () => macAccess.showPermissions() }] : [];
     if (mode === 'device') {
       tray.setContextMenu(Menu.buildFromTemplate([
-        ...signInItems, approvalsItem, { label: deviceLine(), enabled: false }, { type: 'separator' },
+        ...signInItems, ...approvalsItems, { label: deviceLine(), enabled: false }, { type: 'separator' },
         { label: `Open ${APP_PRODUCT_NAME}`, click: () => showWindow('the tray menu') },
-        ...(macAccess ? [{ label: macAccess.lastStatus && !macAccess.lastStatus.allGranted ? 'Permissions… (needs you)' : 'Permissions…', click: () => macAccess.showPermissions() }] : []),
+        ...permissionsItems,
         { label: 'Reload', click: () => { if (mainWindow && !mainWindow.isDestroyed()) showPage(mainWindow, freshUrl()); } },
         updateReady
           ? { label: `Install Update ${updateReady} (restarts the app)`, click: () => { timers.setTimeout(() => void updater?.check({ install: true }), DEVICES_UPDATES_CHECK_WHEN_HUB_ASKS_MS); } }
@@ -1425,8 +1471,8 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
     /** @type {Record<string, *[]>} */
     const items = {
       signInAlerts: signInItems,
-      approvalsWaiting: [approvalsItem, { type: 'separator' }],
-      openWindow: [{ label: `Open ${APP_PRODUCT_NAME}`, click: () => showWindow('the tray menu') }],
+      approvalsWaiting: approvalsItems.length ? [...approvalsItems, { type: 'separator' }] : [],
+      openWindow: [{ label: `Open ${APP_PRODUCT_NAME}`, click: () => showWindow('the tray menu') }, ...permissionsItems],
       restartGateway: [{ label: doorwayActive ? 'Restart Gateway (agents wait)' : 'Restart Gateway', click: () => void quitApp('restart', { by: 'the tray menu' }) }],
       restartAllBackends: [{ label: 'Restart All Backends', click: () => void restartAllBackends() }, { type: 'separator' }],
       // A dev run would register node_modules\electron\dist\electron.exe, which the OS lists as "Electron".

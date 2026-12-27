@@ -37,8 +37,7 @@ import { heldMessage, heldNote, installBuild, removeOldBuilds, removeSideBuilds 
 import { exeRuns, lastLogLines, readRunRecord, startApp as startOutsideJob, startedText, startVerdict, waitForStart } from "./start-app.mjs";
 import { DATA_FOLDER_NAME } from "../src/constants/data.js";
 import { APP_UPDATE_DRAIN, APP_UPDATE_DRAIN_WAIT_MAX_MS, APP_UPDATE_PENDING_TTL_MS, APP_UPDATE_WAIT_MAX_MS, APP_UPDATE_WAIT_POLL_MS, APP_UPDATE_WAITS_FOR_PLAYTESTS } from "../src/constants/app.js";
-import { createRegistry } from "../src/rules/catalog/index.js";
-import { RuleStore } from "../src/rules/store.js";
+import { applySets, checkSets, parseSet } from "./update-settings.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const EXE_NAME = "Roblox Agent Gateway.exe";
@@ -54,23 +53,15 @@ const WITH_UNCOMMITTED = process.argv.includes("--with-uncommitted");
 const DRAIN = APP_UPDATE_DRAIN && process.argv.includes("--drain");
 const DRAIN_AT = process.argv.indexOf("--drain-minutes");
 const DRAIN_MS = DRAIN_AT >= 0 && Number(process.argv[DRAIN_AT + 1]) > 0 ? Number(process.argv[DRAIN_AT + 1]) * 60_000 : APP_UPDATE_DRAIN_WAIT_MAX_MS; // not-a-rule: minutes to ms
-// --set rule=value[@machine]: checked against the rules catalogue before anything is packed or stopped.
-const SETS = process.argv.flatMap((arg, i) => (arg === "--set" ? [process.argv[i + 1]] : [])).map((spec) => {
-  const m = /^([\w.]+)=(.+?)(?:@([\w-]+))?$/.exec(spec || "");
-  if (!m) { console.error(`[update] --set wants <rule>=<json value>[@machine], got ${spec}`); process.exit(1); }
-  let value;
-  try { value = JSON.parse(m[2]); } catch { value = m[2]; }
-  return { rule: m[1], value, ...(m[3] ? { scope: "machine", target: m[3] } : {}) };
-});
 const BY_AT = process.argv.indexOf("--by");
 const BY = BY_AT >= 0 && process.argv[BY_AT + 1] ? `${process.argv[BY_AT + 1]} (npm run update)` : "npm run update";
 const DATA_DIR = path.join(process.env.APPDATA || "", DATA_FOLDER_NAME);
-if (SETS.length) {
-  const registry = createRegistry();
-  for (const set of SETS) {
-    try { registry.def(set.rule); } catch (error) { console.error(`[update] --set: ${error.message}`); process.exit(1); }
-  }
-}
+// --set rule=value[@machine]: tried out on a copy of the saved settings before anything is packed or stopped.
+let SETS = [];
+try {
+  SETS = process.argv.flatMap((arg, i) => (arg === "--set" ? [parseSet(process.argv[i + 1])] : []));
+  if (SETS.length) checkSets(DATA_DIR, SETS);
+} catch (error) { console.error(`[update] ${error.message} The running app was not touched.`); process.exit(1); }
 
 if (process.platform !== "win32") {
   console.error("npm run update drives the packaged Windows app; on this platform run `npm run pack` and restart the app yourself.");
@@ -314,11 +305,8 @@ if (fromDist.length) {
   for (const [pid] of fromDist) spawnSync("taskkill", ["/PID", pid, "/T", "/F"], { stdio: "ignore", windowsHide: true });
 }
 
-// Settings asked for with --set, while no app holds the rules in memory.
-for (const set of SETS) {
-  const change = new RuleStore(DATA_DIR, createRegistry()).set({ ...set, by: BY });
-  say(`set ${change.rule}${change.target ? ` for ${change.target}` : ""}: ${JSON.stringify(change.from)} -> ${JSON.stringify(change.to)}`);
-}
+// Settings asked for with --set, while no app holds the rules in memory. One that fails now never keeps the app down.
+const notSet = applySets(DATA_DIR, SETS, BY, say);
 
 // Through WMI (APP_START_WINDOWS_VIA_WMI, scripts/start-app.mjs): a detached child would stay in this shell's job
 // object and die when the agent session that ran the update closes (2026-12-12 17:24Z).
@@ -360,6 +348,7 @@ if (still.state !== "ready") notUp(still.text);
 const machines = (status.machines || status.backends || []).filter((backend) => backend.enabled !== false).map((backend) => `${backend.name}: ${backend.state}`).join(", ");
 const after = await json(`${origin}/__doorway`);
 say(`up. ${machines || "no machines"}${after ? ` · doorway ${after.version}` : ""}`);
+if (notSet.length) console.error(`[update] the app is up, but ${notSet.join("; ")}. Change it in the dashboard's Settings.`);
 // Not process.exit(): with fetch sockets still closing, that trips a libuv
 // assertion on Windows. The event loop ends on its own.
-process.exitCode = pack.status === 0 ? 0 : 1;
+process.exitCode = pack.status === 0 && !notSet.length ? 0 : 1;

@@ -31,6 +31,8 @@
 //   MOCK_STALE_PROXY_FILE a path: once a file there is newer than this process (Studio updated under
 //                      this link), every Studio call fails with Studio MCP's "Client proxy is out of
 //                      date" error; a link started after it (a restart) answers again
+//   MOCK_EXIT_ON_CODE  execute_luau with this code never answers: its code is added to MOCK_RAN_FILE (as a call
+//                      that ran) and the whole server process ends, as Studio MCP crashing mid-call does
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError } from '@modelcontextprotocol/sdk/types.js';
@@ -146,6 +148,10 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
       return text(`- Current Studio Mode: ${s.mode}\n- Available DataModels: ${s.available.join(', ')}\n- Machine: ${NAME}\n- Studio: ${args.studio_id}`);
     }
     case 'execute_luau':
+      if (process.env.MOCK_EXIT_ON_CODE && args.code === process.env.MOCK_EXIT_ON_CODE) {
+        fs.appendFileSync(String(process.env.MOCK_RAN_FILE), `${args.code}\n`);
+        process.exit(1);
+      }
       if (String(args.code).includes('gateway:place-info')) {
         if (target.noPlaceOpen) return text('Place is not open', true);
         if (Array.isArray(target.datamodels) && !target.datamodels.includes(args.datamodel_type)) {

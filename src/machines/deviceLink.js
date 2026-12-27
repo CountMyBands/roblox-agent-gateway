@@ -60,10 +60,15 @@
 //   hub → app  {type:'welcome', protocol, hub, machine, heartbeatMs, routes, nextPort?, agentPort?, agents, hubCert?:{sha256}} | {type:'reject', reason, constant}
 //              hubCert: the hub certificate's pin (tls/hubCert.js) for encrypted LAN sync; the app checks it against its pairing's, never keeps it
 //   hub → app  {type:'routes', routes, nextPort?, agentPort?} (the routes changed: Tailscale published, the LAN switch, a new device port)
-//   app → hub  {type:'agent', id, method, headers, body} hub → app {type:'agent-reply', id, status, headers, body}
+//   app → hub  {type:'agent', id, method, headers, body, stream?} hub → app {type:'agent-reply', id, status, headers, body, streamed?}
+//              stream: the app takes an SSE answer in parts while the call runs, {type:'agent-part', id, data} (the
+//              first with status and headers); the reply then says streamed and its body is what is left. An older app
+//              never asks and an older hub never does it: the reply is the whole answer.
 //   hub → app  {type:'request', id, method, params}     app → hub {type:'response', id, result} | {type:'response', id, error:{message}}
 //   both       {type:'ping', t} | {type:'pong', t}
 //   both       {type:'mcp', channel, message}           app → hub {type:'mcp-closed', channel, reason}
+//   app → hub  {type:'mcp-stderr', channel, line}       a line its Studio MCP server wrote that says a Studio's connection
+//              dropped (HEALTH_STUDIO_DISCONNECT_PATTERNS), so calls waiting on that Studio end at once
 //
 // Tunnels (linkTunnel.js, devices/tunnels.js, devices/tunnelPipes.js): remote (R) and local (L) port forwards
 // over this link, whichever route it is on. Used only when the app's hello offers tunnel.listen and
@@ -115,7 +120,7 @@ import {
   DEVICES_LAN_PRIVATE_RANGES, DEVICES_LAN_SKIP_ADAPTERS, DEVICES_LINK_APP_MACHINES_ONLY_TEXT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_NEEDS_TOKEN_TEXT,
   DEVICES_LINK_PATH, DEVICES_LINK_TLS, DEVICES_LISTEN_RETRY_MS, DEVICES_MAX_MESSAGE_MB, DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS,
   DEVICES_PROTOCOL_VERSION, DEVICES_PROTOCOL_VERSION_TEXT, DEVICES_REQUEST_TIMEOUT_MS, DEVICES_SHARE_SYSTEM_INFO,
-  DEVICES_APP_LACKS_METHOD_TEXT, DEVICES_UNANSWERED_SKIPS_PLAYTESTS,
+  DEVICES_APP_LACKS_METHOD_TEXT, DEVICES_UNANSWERED_RECHECK_METHOD, DEVICES_UNANSWERED_SKIPS_PLAYTESTS,
 } from '../constants/devices.js';
 import { MACHINES_DEVICE_LINK_WAITING_MESSAGE } from '../constants/machines.js';
 import { APP_ERROR_ACTIVITY_CHARS, APP_ERRORS_TO_ACTIVITY, APP_ERRORS_TO_ACTIVITY_PER_MINUTE } from '../constants/app.js';
@@ -153,6 +158,7 @@ import {
  * @property {string|null} address           where it connected from
  * @property {Map<number, {resolve: (v: *) => void, reject: (e: Error) => void, timer: NodeJS.Timeout}>} pending
  * @property {{method: string, at: number}|null} [unanswered]  its last request that timed out, until it answers one again (DEVICES_UNANSWERED_SKIPS_PLAYTESTS)
+ * @property {boolean} [rechecking]          the heartbeat's question to it is out (DEVICES_UNANSWERED_RECHECK_METHOD)
  * @property {Map<number, *>} channels       open Studio MCP sessions (LinkTransport)
  * @property {import('../devices/tunnelPipes.js').Pipes} pipes  the TCP connections its tunnels carry (linkTunnel.js)
  * @property {boolean} closed
@@ -286,7 +292,7 @@ export function lanAddress(interfaces = os.networkInterfaces()) {
  *   rules: Registry,
  *   authorize: (req: http.IncomingMessage) => Promise<Caller|null>,
  *   pairing?: () => (import('./pairing.js').Pairing|null),
- *   agents?: ((machine: string, req: LinkRequest) => Promise<LinkReply>)|null,
+ *   agents?: ((machine: string, req: LinkRequest, o?: {onPart?: (part: import('../core/agentEndpoint.js').LinkPart) => void}) => Promise<LinkReply>)|null,
  *   dashboard?: () => (import('express').Router|null),
  *   tailscale?: {run?: Run|null, skip?: {constant: string, why: string}|null},
  *   tailnetHost?: {read: () => string|null, write: (host: string) => void}|null,
@@ -503,6 +509,8 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       this.onclose = undefined;
       /** @type {((e: Error) => void)|undefined} */
       this.onerror = undefined;
+      /** @type {((line: string) => void)|undefined} a stderr line of the StudioMCP there that its app passed on (mcp-stderr) */
+      this.onstderr = undefined;
     }
 
     async start() {
@@ -650,12 +658,13 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
         if (typeof m.reason === 'string' && m.reason.trim()) session.bye = m.reason.trim().slice(0, SHOWN_CHARS);
         return;
       case 'response': {
+        // It answers again (an error is an answer too, and so is one that came after its time limit):
+        // DEVICES_UNANSWERED_SKIPS_PLAYTESTS lets it take copies again.
+        session.unanswered = null;
         const p = session.pending.get(m.id);
         if (!p) return;
         session.pending.delete(m.id);
         clearTimeout(p.timer);
-        // It answers again (an error is an answer too): DEVICES_UNANSWERED_SKIPS_PLAYTESTS lets it take copies again.
-        session.unanswered = null;
         if (m.error) p.reject(new Error(String(m.error?.message ?? 'the device reported an error')));
         else p.resolve(m.result);
         return;
@@ -668,6 +677,9 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
         if (t && JSONRPCMessageSchema.safeParse(m.message).success) t.onmessage?.(m.message);
         return;
       }
+      case 'mcp-stderr':
+        if (typeof m.line === 'string') session.channels.get(m.channel)?.onstderr?.(m.line.slice(0, SHOWN_CHARS));
+        return;
       case 'mcp-closed': {
         const said = m.reason ? `: ${String(m.reason).slice(0, SHOWN_CHARS)}` : '';
         session.channels.get(m.channel)?.gone(`the Studio MCP server on '${session.machine}' stopped${said}`);
@@ -751,18 +763,27 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
 
   /**
    * One HTTP request from an agent on a paired device, answered by the hub's
-   * agent endpoint as that device. An answer too big for the link becomes an
-   * error for that call only.
+   * agent endpoint as that device, in parts while it runs when the app asked
+   * for them (stream). An answer too big for the link becomes an error for that
+   * call only.
    * @param {Session} session @param {*} m
    */
   async function agentCall(session, m) {
     const id = m.id;
     /** @type {LinkReply} */
     let reply;
+    /** @type {unknown} a part too big for the link: no more go out, and the call ends with it */
+    let unsendable = null;
+    const onPart = (/** @type {import('../core/agentEndpoint.js').LinkPart} */ part) => {
+      if (unsendable) return;
+      // A link that dropped takes no more; the call itself runs on, as it does for a client that left.
+      try { sendTo(session, { type: 'agent-part', id, ...part }); } catch (e) { if (!(e instanceof NotConnected)) unsendable = e; }
+    };
     if (!agents) reply = rpcFailure(UNAVAILABLE, "This hub does not take agent calls from its devices' apps.");
     else {
       try {
-        reply = await agents(session.machine, { method: String(m.method ?? ''), headers: m.headers && typeof m.headers === 'object' ? m.headers : {}, body: m.body });
+        reply = await agents(session.machine, { method: String(m.method ?? ''), headers: m.headers && typeof m.headers === 'object' ? m.headers : {}, body: m.body }, m.stream === true ? { onPart } : {});
+        if (unsendable) reply = rpcFailure(FAILED, errorText(unsendable));
       } catch (e) { reply = rpcFailure(FAILED, errorText(e)); }
     }
     try { sendTo(session, { type: 'agent-reply', id, ...reply }); } catch (e) {
@@ -1018,6 +1039,11 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
         continue;
       }
       trySend(session, { type: 'ping', t });
+      // Nothing else may ask a machine test copies pass over, so the beat does (DEVICES_UNANSWERED_SKIPS_PLAYTESTS).
+      if (DEVICES_UNANSWERED_SKIPS_PLAYTESTS && session.unanswered && !session.rechecking) {
+        session.rechecking = true;
+        void request(session, DEVICES_UNANSWERED_RECHECK_METHOD, {}, requestTimeoutMs).catch(() => {}).finally(() => { session.rechecking = false; });
+      }
     }
   }, heartbeatMs);
   beat.unref?.();

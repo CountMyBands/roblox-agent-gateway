@@ -139,6 +139,39 @@ test('one device port, both ways: plain HTTP as before, TLS with the hub\'s cert
   } finally { await gw.close(); }
 });
 
+test('a pinned fetch\'s time limit covers the whole answer: a body that stops halfway ends with it; a finished one is not cut later', async () => {
+  const made = makeSelfSignedCert();
+  /** @type {import('node:tls').TLSSocket[]} */
+  const open = [];
+  const server = tls.createServer({ cert: made.cert, key: made.key }, (s) => {
+    open.push(s);
+    s.on('error', () => {});
+    s.once('data', (d) => {
+      const whole = String(d).startsWith('GET /whole');
+      s.write(`HTTP/1.1 200 OK\r\ncontent-length: ${whole ? 4 : 100}\r\n\r\nhalf`);
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)));
+  const port = /** @type {import('node:net').AddressInfo} */ (server.address()).port;
+  const uncaught = [];
+  const hear = (e) => uncaught.push(e);
+  process.on('uncaughtException', hear);
+  try {
+    const get = pinnedFetch({ pin: () => pinOf(made.cert), connect: (o) => tls.connect({ ...o, host: '127.0.0.1', servername: undefined }) });
+    const stuck = await get(`https://${LAN}:${port}/stuck`, { signal: AbortSignal.timeout(500) });
+    assert.equal(stuck.status, 200, 'the headers came in time');
+    await assert.rejects(stuck.text(), (e) => e.name === 'TimeoutError');
+    const done = await get(`https://${LAN}:${port}/whole`, { signal: AbortSignal.timeout(500) });
+    assert.equal(await done.text(), 'half');
+    await new Promise((r) => setTimeout(r, 600));
+    assert.deepEqual(uncaught, []);
+  } finally {
+    process.off('uncaughtException', hear);
+    for (const s of open) s.destroy();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test('a pinned app on the LAN dials TLS from the first try (the hub takes only TLS there), and stays there', async () => {
   const h = await hub();
   const d = device('mac-tls');

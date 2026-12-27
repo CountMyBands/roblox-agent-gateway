@@ -145,11 +145,15 @@ test('pair, connect, list its Studios, forward a call, use its place host, lose 
     assert.equal(backend.machine.transport.kind, 'device');
     assert.equal(backend.state, 'down');
     assert.equal(backend.lastError, fill(MACHINES_DEVICE_LINK_WAITING_MESSAGE, { machine: 'macbook' }));
+    // The doorway keeps a call that names it a little longer after a restart: its app has not come back yet.
+    const awaited = () => gw.router.status().machines.find((m) => m.name === 'macbook')?.awaited;
+    assert.equal(awaited(), true);
 
     // The app connects: the machine comes up with the tools of the StudioMCP it runs.
     d.client.start();
     await waitFor(() => backend.state === 'connected', 15000, 'the paired machine to come up');
     assert.equal(d.client.state.state, 'connected');
+    assert.equal(awaited(), undefined);
     // The app's window follows the route the link is on (routes.js): its http origin, in the state and from hubOrigin().
     assert.equal(d.client.hubOrigin(), net1.base);
     assert.equal(d.client.state.origin, net1.base);
@@ -185,6 +189,11 @@ test('pair, connect, list its Studios, forward a call, use its place host, lose 
     d.host.listStudioProcesses = list0;
     await gw.devices.call('macbook', 'host.listStudioProcesses', {});
     assert.equal(gw.devices.unanswered('macbook'), null, 'it answered again');
+    // Nothing else asks a machine that is passed over: the link's heartbeat does, until it answers.
+    d.host.listStudioProcesses = () => new Promise(() => {});
+    await assert.rejects(gw.devices.call('macbook', 'host.listStudioProcesses', {}, { timeoutMs: 200 }), /did not answer/);
+    d.host.listStudioProcesses = list0;
+    await waitFor(() => gw.devices.unanswered('macbook') === null, 10000, 'the heartbeat to hear it answer');
     const place = Buffer.alloc(DEVICES_LINK_CHUNK_BYTES * 2 + 5, 7);
     const written = await host.writePlace('hollow-game-20261204-120000.rbxl', place);
     assert.equal(written.path, '/Users/tester/.rag/places/hollow-game-20261204-120000.rbxl');
@@ -218,6 +227,7 @@ test('pair, connect, list its Studios, forward a call, use its place host, lose 
     await waitFor(() => backend.state !== 'connected', 5000, 'the unpaired machine to go down');
     assert.equal(gw.devices.connected('macbook'), false);
     await waitFor(() => d.client.state.state === 'refused', 5000, 'the app to be refused');
+    assert.equal(d.client.state.origin, net1.base, 'the hub that refused it, which it still asks for its update');
     assert.equal(d.client.hubOrigin(), null, 'no route while the link is down');
     assert.equal(d.client.state.reason, DEVICES_LINK_NEEDS_TOKEN_TEXT);
     const old = raw(gw.devices.url, kept.token);

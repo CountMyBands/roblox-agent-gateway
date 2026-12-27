@@ -14,7 +14,7 @@ v3's own Electron app. `main.js` (package.json `main`) gathers the real pieces a
 | `releases.js` | The hub's release relay: downloads the newest GitHub release with `gh`, checks hashes, serves it at `/api/updates` | `lib/updates.js` |
 | `updater.js` | A device's self-update from the hub: download, hash check, unpack, swap script, quit | `electron/updater.cjs` |
 | `macSigning.js`, `mac/sign-app.sh` | Signs the Mac app with the Mac's own identity so permissions survive updates | `electron/mac-signing.cjs`, `electron/mac/sign-app.sh` |
-| `macAccess.js`, `permissions.html`, `permissionsPreload.cjs` | Mac permissions window, screenshots, focus guard (not yet wired to the device link: P19) | `electron/mac-access.cjs`, `electron/permissions.*` |
+| `macAccess.js`, `permissions.html`, `permissionsPreload.cjs` | Mac permissions window, screenshots, focus guard, on a Mac that is the hub or a paired device | `electron/mac-access.cjs`, `electron/permissions.*` |
 | `mac/mac-control.swift`, `mac/build-mac-tools.sh` | The Mac helper (`bin/mac-tools/rag-mac-control`) | `lib/recorder/` |
 | `assets/` | Icons, tray and badge art | `electron/assets/` |
 

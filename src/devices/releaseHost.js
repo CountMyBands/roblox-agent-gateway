@@ -24,6 +24,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFile } from 'node:child_process';
+import { killProcessTree } from '../core/processes.js';
 import { fill } from '../core/text.js';
 import {
   DEVICES_LINK_CHUNK_BYTES, DEVICES_RELEASE_BUSY_TEXT, DEVICES_RELEASE_CACHE_FOLDER, DEVICES_RELEASE_COMMIT_PATTERN, DEVICES_RELEASE_LOGS_FOLDER,
@@ -39,7 +40,7 @@ const BUILDS_ON = Object.freeze({ 'darwin-arm64': 'darwin', 'win32-x64': 'win32'
 /**
  * One build to run: a program, its arguments, folder and environment (never a shell).
  * @typedef {{command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv}} BuildPlan
- * @typedef {{kill: () => void}} BuildChild
+ * @typedef {{kill: () => *}} BuildChild  kill: ends the build with everything it started; resolves once that is done
  * @typedef {(plan: BuildPlan, onLine: (line: string) => void, onChild: (child: BuildChild) => void) => Promise<void>} BuildRunner
  *   resolves when the build exits 0, rejects with why otherwise; each output line (stdout and stderr) to onLine
  * @typedef {(tarFile: string, intoDir: string) => Promise<void>} Unpack
@@ -61,17 +62,17 @@ function cleanEnv() {
   return env;
 }
 
-/** @type {BuildRunner} the real runner: the program hidden, its output line by line */
-export function runBuild(plan, onLine, onChild) {
+/**
+ * The real runner (a BuildRunner): the program hidden, its output line by line.
+ * @param {BuildPlan} plan @param {(line: string) => void} onLine @param {(child: BuildChild) => void} onChild
+ * @param {{platform?: string, start?: typeof spawn, killTree?: (pid: number) => Promise<void>}} [o] tests pass fakes
+ * @returns {Promise<void>}
+ */
+export function runBuild(plan, onLine, onChild, { platform = process.platform, start = spawn, killTree = killProcessTree } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(plan.command, plan.args, { cwd: plan.cwd, env: plan.env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    onChild({
-      kill: () => {
-        // The whole tree on Windows (npm, electron-builder under the script); a Mac build's children end with its shell.
-        if (process.platform === 'win32' && child.pid) spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => {});
-        else child.kill();
-      },
-    });
+    // Off Windows the build leads its own process group, so ending it ends npm and electron-builder under the script too.
+    const child = start(plan.command, plan.args, { cwd: plan.cwd, env: plan.env, windowsHide: true, detached: platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+    onChild({ kill: () => (child.pid ? killTree(child.pid) : undefined) });
     for (const stream of [child.stdout, child.stderr]) {
       let rest = '';
       stream.setEncoding('utf8');
@@ -127,6 +128,8 @@ export function createReleaseHost({ dataDir, cacheDir = releaseCacheDir(), platf
    *   zip: string|null, size: number, sha256: string|null, child: BuildChild|null}|null} the latest build (one at a time)
    */
   let job = null;
+  let closing = false; // the app quits: no build starts from here on
+  const refuseWhileClosing = () => { if (closing) throw new Error('the app is quitting'); };
 
   /** @param {*} v @param {string} what */
   const int = (v, what) => { const n = Number(v); if (!Number.isSafeInteger(n) || n < 0) throw new Error(`not ${what}: ${String(v).slice(0, QUOTE_CHARS)}`); return n; };
@@ -168,6 +171,7 @@ export function createReleaseHost({ dataDir, cacheDir = releaseCacheDir(), platf
       try { fs.renameSync(logFile, `${logFile}.1`); } catch { /* the first build */ }
       log(`release build ${j.version} (${j.commit.slice(0, SHORT_SHA)}) started in ${cacheDir}; its output in ${logFile}`);
       const plan = await prepare(j.version, j.commit);
+      refuseWhileClosing();
       await run(plan, line, (child) => { j.child = child; });
       const text = j.lines.join('\n');
       const zip = /RELEASE_ZIP:(.+)/.exec(text)?.[1]?.trim();
@@ -225,6 +229,7 @@ export function createReleaseHost({ dataDir, cacheDir = releaseCacheDir(), platf
         fs.rmSync(sourceTar, { force: true });
         throw new Error(`the source arrived with ${size} bytes and SHA-256 ${sha256}, not ${p.size} and ${p.sha256}: not built`);
       }
+      refuseWhileClosing();
       refuseWhileBusy(); // a build that started while this one hashed
       /** @type {NonNullable<typeof job>} */
       const j = { id: crypto.randomBytes(ID_BYTES).toString('hex'), version, commit, state: 'running', lines: [], error: null, zip: null, size: 0, sha256: null, child: null };
@@ -265,9 +270,12 @@ export function createReleaseHost({ dataDir, cacheDir = releaseCacheDir(), platf
 
   return {
     methods, logDir, cacheDir,
-    /** The app quits: a build still running is stopped. */
-    close() {
-      if (job?.state === 'running' && job.child) { log(`release build ${job.version} stopped: the app is quitting`); job.child.kill(); }
+    /** The app quits: a build still running is stopped with everything it started, and one still unpacking its source never starts. */
+    async close() {
+      closing = true;
+      if (job?.state !== 'running') return;
+      log(`release build ${job.version} stopped: the app is quitting`);
+      await job.child?.kill();
     },
   };
 }

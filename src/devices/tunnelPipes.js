@@ -32,10 +32,11 @@ const CONN_CHARS = 40; // not-a-rule: a bound on a protocol field, far above any
 export const connOf = (v) => (typeof v === 'string' && v.length > 0 && v.length <= CONN_CHARS ? v : null);
 
 /**
- * @param {{send: (message: *) => void, buffered: () => number, chunkBytes?: number, highWater?: number, drainCheckMs?: number}} o
- *   send: one message on the link (throws once it is closed); buffered: the link's send buffer now (ws.bufferedAmount)
+ * @param {{send: (message: *) => void, buffered: () => number, onClosed?: () => void, chunkBytes?: number, highWater?: number, drainCheckMs?: number}} o
+ *   send: one message on the link (throws once it is closed); buffered: the link's send buffer now (ws.bufferedAmount);
+ *   onClosed: told as each connection ends
  */
-export function createPipes({ send, buffered, chunkBytes = DEVICES_TUNNEL_CHUNK_BYTES, highWater = DEVICES_TUNNEL_HIGH_WATER_BYTES, drainCheckMs = DEVICES_TUNNEL_DRAIN_CHECK_MS }) {
+export function createPipes({ send, buffered, onClosed = () => {}, chunkBytes = DEVICES_TUNNEL_CHUNK_BYTES, highWater = DEVICES_TUNNEL_HIGH_WATER_BYTES, drainCheckMs = DEVICES_TUNNEL_DRAIN_CHECK_MS }) {
   /** @type {Map<string, Pipe>} */
   const pipes = new Map();
 
@@ -73,8 +74,9 @@ export function createPipes({ send, buffered, chunkBytes = DEVICES_TUNNEL_CHUNK_
 
   /** @param {string} conn @param {Pipe} pipe */
   function forget(conn, pipe) {
-    if (pipes.get(conn) === pipe) pipes.delete(conn);
+    const had = pipes.get(conn) === pipe && pipes.delete(conn);
     if (pipe.waiting) { clearTimeout(pipe.waiting); pipe.waiting = null; }
+    if (had) onClosed();
   }
 
   /**

@@ -37,10 +37,11 @@ function portOf(v, what) {
 }
 
 /**
- * @param {{log?: (line: string) => void, localPort?: (port: number) => number}} [o]
- *   localPort: tests: where a listen really goes (the hub and app share one machine there)
+ * @param {{log?: (line: string) => void, localPort?: (port: number) => number, onClosed?: () => void}} [o]
+ *   localPort: tests: where a listen really goes (the hub and app share one machine there); onClosed: told as each
+ *   tunnelled connection ends
  */
-export function createAppTunnels({ log = () => {}, localPort = (port) => port } = {}) {
+export function createAppTunnels({ log = () => {}, localPort = (port) => port, onClosed = () => {} } = {}) {
   /** @type {import('./tunnelPipes.js').Pipes|null} the current link's connections */
   let pipes = null;
   /** @type {((message: *) => void)|null} */
@@ -143,7 +144,7 @@ export function createAppTunnels({ log = () => {}, localPort = (port) => port } 
     attach(sendOn, buffered) {
       this.detach();
       send = sendOn;
-      pipes = createPipes({ send: sendOn, buffered });
+      pipes = createPipes({ send: sendOn, buffered, onClosed });
     },
     /** The link is gone: every listener and connection closes (the hub asks again when it is back). */
     detach() {
@@ -156,7 +157,7 @@ export function createAppTunnels({ log = () => {}, localPort = (port) => port } 
     message: (m) => pipes?.message(m) ?? false,
     /** The ports listened on now (status, tests). */
     listening: () => [...listeners.values()].map((l) => l.port),
-    /** How many tunnelled connections are open (tests). */
+    /** How many tunnelled connections are open. */
     get connections() { return pipes?.size ?? 0; },
   };
 }

@@ -61,7 +61,8 @@ const SECOND = 1000; // not-a-rule: ms per second
 /**
  * @typedef {{name: string, listenPort: number, upstreamPort: number, gated?: boolean}} Route
  *   the first route is the gateway's own: it answers /__doorway and reports readiness;
- *   a gated route holds POST /mcp after a restart until no machine is still connecting
+ *   a gated route holds POST /mcp after a restart until the machine it names is back, or, when it names none, until no
+ *   machine is still connecting (NETWORK_DOORWAY_WARM_MS at most)
  * @typedef {object} DoorwayOptions
  * @property {Route[]} routes
  * @property {string} [token]           the stop token (POST /__doorway/stop needs it)
@@ -105,6 +106,18 @@ function rpcOf(body) {
   } catch { return null; }
 }
 
+/** A whole target_studio_id: '<machine>:<studio id>'. */
+const STUDIO_ID = /^([A-Za-z0-9_-]+):\S+$/; // not-a-rule: the shape of a target_studio_id
+/** The machines a tool call names: its `machine`, and the machine of each target_studio_id. @param {Buffer} body @returns {string[]} */
+function machinesIn(body) {
+  const args = rpcOf(body)?.params?.arguments;
+  if (!args || typeof args !== 'object') return [];
+  return Object.entries(args).flatMap(([key, value]) => {
+    const name = typeof value !== 'string' ? null : key === 'machine' ? value.trim() : STUDIO_ID.exec(value)?.[1];
+    return name ? [name] : [];
+  });
+}
+
 /** A short hash of this file: the app replaces a running doorway whose version differs. */
 export function sourceVersion(file = fileURLToPath(import.meta.url)) {
   return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, VERSION_CHARS);
@@ -132,8 +145,8 @@ export function createDoorway(options) {
   /** @type {'unknown'|'up'|'down'} */
   let state = 'unknown';
   let downSince = Date.now();
-  /** @type {Promise<void>|null} resolved once machines have settled after a restart */
-  let warming = null;
+  /** Until when calls wait for machines to come back after a restart (0: they need not). */
+  let warmUntil = 0;
   let held = 0;
   let inflight = 0;
   let stopping = false;
@@ -149,7 +162,7 @@ export function createDoorway(options) {
     if (state === 'down') return;
     state = 'down';
     downSince = Date.now();
-    warming = null;
+    warmUntil = 0;
     log(`gateway unreachable (${why}); holding requests for up to ${Math.round(settings.holdMs / SECOND)}s each`);
   }
 
@@ -158,21 +171,35 @@ export function createDoorway(options) {
     const was = state;
     state = 'up';
     if (was === 'down') log(`gateway back after ${Math.round((Date.now() - downSince) / SECOND)}s`);
-    warming = warmUp();
+    warmUntil = Date.now() + settings.warmMs;
   }
 
-  // The gateway answers HTTP a few seconds before its machines reconnect. A
-  // tool call in that window would fail for want of a machine, so /mcp waits
-  // until none is still "connecting", or warmMs, whichever comes first.
-  async function warmUp() {
-    const deadline = Date.now() + settings.warmMs;
-    while (Date.now() < deadline && !stopping) {
-      try {
-        const status = await fetchJson(primary.upstreamPort, '/api/status', settings.warmProbeTimeoutMs);
-        // v3's /api/status lists machines; v2's listed backends.
-        const machines = [...(status?.machines ?? []), ...(status?.backends ?? [])].filter((m) => m && m.enabled !== false);
-        if (!machines.some((m) => m.state === 'connecting')) return;
-      } catch { /* not answering yet; keep trying until the deadline */ }
+  /** The gateway's machines now (GET /api/status), or null while it does not answer. @returns {Promise<{name?: string, state?: string, awaited?: boolean}[]|null>} */
+  async function machinesNow() {
+    try {
+      const status = await fetchJson(primary.upstreamPort, '/api/status', settings.warmProbeTimeoutMs);
+      // v3's /api/status lists machines; v2's listed backends.
+      return [...(status?.machines ?? []), ...(status?.backends ?? [])].filter((m) => m && m.enabled !== false);
+    } catch { return null; }
+  }
+
+  /**
+   * The gateway answers HTTP a few seconds before its machines reconnect, and a tool call in that window would fail
+   * for want of its machine. So a call waits for the machines it names: connecting ones, and a paired one whose app has
+   * not come back yet (awaited), which holds up no other call. A call that names none waits until no machine is
+   * connecting. warmMs after the gateway came back, or at the call's own deadline, it goes on anyway.
+   * @param {string[]} names @param {number} deadline @param {() => boolean} gone @param {() => void} waiting told when it has to wait
+   */
+  async function machinesBack(names, deadline, gone, waiting) {
+    while (state === 'up' && !stopping && !gone() && Date.now() < Math.min(warmUntil, deadline)) {
+      const machines = await machinesNow();
+      if (machines) {
+        const away = machines.filter((m) => m.state === 'connecting' || m.awaited === true);
+        if (!away.length) { warmUntil = 0; return; } // every machine is back
+        const named = machines.some((m) => names.includes(String(m.name)));
+        if (!away.some((m) => (named ? names.includes(String(m.name)) : m.state === 'connecting'))) return;
+      }
+      waiting();
       await sleep(settings.retryMs);
     }
   }
@@ -339,6 +366,7 @@ export function createDoorway(options) {
     const keepTalking = () => { if (!stopKeepAlive) stopKeepAlive = holdStream(req, res, body, tool, heldSince, () => trying); };
     const tool = String(rpcOf(body)?.params?.name ?? req.url);
     const gate = route.gated && req.method === 'POST' && String(req.url).split('?')[0] === '/mcp';
+    const names = gate ? machinesIn(body) : [];
     let gone = false;
     res.on('close', () => { if (!res.writableFinished) gone = true; });
     let counted = false;
@@ -348,9 +376,10 @@ export function createDoorway(options) {
       while (true) {
         if (gone) return;
         if (stopping) { reply(res, UNAVAILABLE, 'The Roblox Agent Gateway doorway is shutting down.', body); return; }
-        if (gate && warming) {
-          hold();
-          await Promise.race([warming, sleep(Math.max(0, deadline - Date.now()))]);
+        if (gate) {
+          // Back from a restart: heard here first, so the calls held through it wait for their machines too.
+          if (state !== 'up' && await machinesNow()) markUp();
+          await machinesBack(names, deadline, () => gone, hold);
           if (gone) return;
         }
         trying = true;

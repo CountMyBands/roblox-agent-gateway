@@ -465,6 +465,13 @@ export const AGENT_TEXT_REFUSALS_CALL_FAILED = "Target '{target}' on machine '{m
 export const AGENT_TEXT_REFUSALS_CALL_TIMED_OUT = "Tool '{tool}' got no answer from {target} within {seconds}s; the request was cancelled and not repeated (it may still have run in Studio).{marked} The machine's backend was not restarted, and other Studios on it are unaffected.";
 
 /**
+ * The link to the machine broke while a call ran.
+ *
+ * Why: The call may have run in Studio before the link broke, so agents must check rather than resend it (the gateway does not either).
+ */
+export const AGENT_TEXT_REFUSALS_LINK_BROKE = "'{tool}' was sent to {target}, but the link to machine '{machine}' ({label}) broke before the answer came ({error}). It may have run in Studio, so it was not sent again: check what it changed before you repeat it. The gateway reconnects to the machine by itself.";
+
+/**
  * Play start or stop got no answer.
  *
  * Why: Mode changes can take minutes; re-sending makes them longer.

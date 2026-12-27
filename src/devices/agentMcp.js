@@ -8,7 +8,13 @@
 // refusals and Activity, and the session listed under this machine only.
 // While the link is down a call fails at once with one line saying so
 // (DEVICES_AGENT_MCP_LINK_DOWN_TEXT, HTTP 503), and works again when the app
-// reconnects.
+// reconnects. A call whose link drops after it went out may have run on the
+// hub: it is never sent again, and its agent is told so
+// (DEVICES_AGENT_MCP_LINK_CUT_TEXT, HTTP 502).
+//
+// A client that takes a stream gets the hub's answer in parts as they come:
+// its keep-alives (NETWORK_MCP_KEEPALIVE_MS) and a tool's progress while the
+// call runs, then the result. An older hub sends the whole answer at the end.
 //
 // A call the hub holds for a pending update (503 with NETWORK_DRAINING_HEADER:
 // NETWORK_DRAINING_UPDATE, APP_UPDATE_QUEUES_HELD_CALLS) did not run: this
@@ -41,6 +47,7 @@ import {
 const FORBIDDEN = 403; // not-a-rule: HTTP status
 const NOT_ALLOWED = 405; // not-a-rule: HTTP status
 const UNAVAILABLE = 503; // not-a-rule: HTTP status
+const BAD_GATEWAY = 502; // not-a-rule: HTTP status
 const FAILED = 500; // not-a-rule: HTTP status
 const OK = 200; // not-a-rule: HTTP status
 const SECOND = 1000; // not-a-rule: ms per second
@@ -74,16 +81,20 @@ function rpcError(res, status, message, id = null) {
 }
 
 /**
- * The hub's answer to a held call, on the stream already opened: an SSE body as it is, a JSON-RPC one as one event,
- * anything else as a JSON-RPC error.
- * @param {import('express').Response} res @param {{status: number, headers?: Record<string, string>, body: string}} reply @param {*} id
+ * The hub's answer on a stream already opened (a held call's, or one whose first parts came): an SSE body (or what is
+ * left of a streamed one) as it is, a JSON-RPC one as one event, anything else as a JSON-RPC error.
+ * @param {import('express').Response} res @param {{status: number, headers?: Record<string, string>, body: string, streamed?: boolean}} reply @param {*} id
  */
 function intoStream(res, reply, id) {
-  if (String(reply.headers?.['content-type'] ?? '').includes('text/event-stream')) { res.end(reply.body); return; }
+  if (reply.streamed || String(reply.headers?.['content-type'] ?? '').includes('text/event-stream')) { res.end(reply.body); return; }
   let parsed = null;
   try { parsed = JSON.parse(reply.body); } catch { /* not JSON */ }
   const first = Array.isArray(parsed) ? parsed[0] : parsed;
-  if (first && typeof first === 'object' && first.jsonrpc) { res.end(sseEvent(reply.body)); return; }
+  if (first && typeof first === 'object' && first.jsonrpc) {
+    // An error the hub's link made names no request; on a stream only the id ties it to the call.
+    res.end(sseEvent(first.error && first.id === null ? { ...first, id } : reply.body));
+    return;
+  }
   rpcError(res, reply.status, String(first?.error ?? reply.body) || `HTTP ${reply.status}`, id);
 }
 
@@ -122,14 +133,23 @@ export async function startAgentMcp({ client, port = resolveAgentMcpPort(), log 
     let linkDeadline = 0;
     /** @type {NodeJS.Timeout|null} the held call's stream keep-alive */
     let keep = null;
+    const streams = req.method === 'POST' && String(req.headers.accept ?? '').includes('text/event-stream');
+    /** One piece of the answer the hub streams: straight on to the client. @param {import('./client.js').AgentPart} part */
+    const onPart = (part) => {
+      if (keep) { clearInterval(keep); keep = null; }
+      if (gone || res.writableEnded) return;
+      if (!res.headersSent) res.writeHead(part.status ?? OK, { 'cache-control': 'no-cache', ...part.headers });
+      res.write(part.data);
+    };
     try {
       while (true) {
         let reply;
         try {
-          reply = await client.agent({ method: req.method, headers, body: req.body });
+          reply = await client.agent({ method: req.method, headers, body: req.body }, streams ? { onPart } : {});
         } catch (e) {
-          // The hub restarting for the update it held this call for: wait for the link, as the doorway waits for the gateway.
-          if (!heldSince || /** @type {*} */ (e)?.name !== 'LinkDown') throw e;
+          // The hub restarting for the update it held this call for: wait for the link, as the doorway waits for the
+          // gateway. A call that went out before the link dropped may have run there: it is never sent again.
+          if (!heldSince || /** @type {*} */ (e)?.name !== 'LinkDown' || /** @type {*} */ (e).sent) throw e;
           if (Date.now() >= linkDeadline) throw Object.assign(new Error(fill(NETWORK_DOORWAY_HOLD_MS_TEXT, { seconds: Math.round(holdMs / SECOND) })), { name: 'LinkDown' });
           await wait(retryMs);
           if (gone) return;
@@ -138,7 +158,7 @@ export async function startAgentMcp({ client, port = resolveAgentMcpPort(), log 
         if (req.method === 'POST' && heldForUpdate(reply)) {
           if (!heldSince) { heldSince = Date.now(); log(`holding ${tool} for the gateway's update`); }
           linkDeadline = Date.now() + holdMs;
-          if (!keep && !res.headersSent && String(req.headers.accept ?? '').includes('text/event-stream')) keep = openHeldStream(res, req.body, tool, heldSince);
+          if (!keep && !res.headersSent && streams) keep = openHeldStream(res, req.body, tool, heldSince);
           await wait(updateRetryMs);
           if (gone) return;
           continue;
@@ -153,7 +173,7 @@ export async function startAgentMcp({ client, port = resolveAgentMcpPort(), log 
     } catch (e) {
       const err = /** @type {*} */ (e);
       if (err?.name !== 'LinkDown') log(`agent call: ${errorText(e)}`);
-      rpcError(res, err?.name === 'LinkDown' ? UNAVAILABLE : Number.isInteger(err?.status) ? err.status : FAILED, errorText(e), id);
+      rpcError(res, err?.name === 'LinkDown' ? (err.sent ? BAD_GATEWAY : UNAVAILABLE) : Number.isInteger(err?.status) ? err.status : FAILED, errorText(e), id);
     } finally {
       if (keep) clearInterval(keep);
     }

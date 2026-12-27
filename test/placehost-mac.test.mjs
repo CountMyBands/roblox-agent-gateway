@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createMacHost, macLaunchScript, macStopAll, macStudioBinary, parseMacProcesses } from '../src/machines/hosts/mac.js';
+import { createMacHost, macLaunchScript, macStop, macStopAll, macStudioBinary, parseMacProcesses } from '../src/machines/hosts/mac.js';
 
 /** A POSIX sh to run a stop script in (Git Bash on Windows). */
 const shWorks = () => spawnSync('sh', ['-c', 'exit 0']).status === 0;
@@ -58,7 +58,7 @@ const V2 = {
       "command": "/bin/sh",
       "args": [
         "-c",
-        "kill 321 2>/dev/null; i=0; while kill -0 321 2>/dev/null && [ $i -lt 12 ]; do sleep 0.25; i=$((i+1)); done; if kill -0 321 2>/dev/null; then kill -9 321; sleep 0.5; fi; if kill -0 321 2>/dev/null; then echo GATEWAY_JSON:false; else echo GATEWAY_JSON:true; rm -f '/Users/me/.rag/places/harbor-20261204-120000.rbxl' '/Users/me/.rag/places/harbor-20261204-120000.rbxl.lock'; fi"
+        "ended() { kill -0 $1 2>/dev/null || return 0; case $(ps -o stat= -p $1 2>/dev/null) in Z*|*E*) return 0;; esac; return 1; }; kill 321 2>/dev/null; i=0; while kill -0 321 2>/dev/null && [ $i -lt 12 ]; do sleep 0.25; i=$((i+1)); done; if kill -0 321 2>/dev/null; then kill -9 321; sleep 0.5; fi; if ended 321; then echo GATEWAY_JSON:true; rm -f '/Users/me/.rag/places/harbor-20261204-120000.rbxl' '/Users/me/.rag/places/harbor-20261204-120000.rbxl.lock'; else echo STATE $(ps -o stat= -p 321); echo GATEWAY_JSON:false; fi"
       ]
     }
   ],
@@ -210,8 +210,8 @@ test('Mac: stopStudio is SIGTERM, 3 s of checks, then SIGKILL; only a test copy 
   const b = host(['', 'GATEWAY_JSON:true']);
   await b.host.stopStudio(321, { file: '/Users/me/Games/Hollow.rbxl' });
   assert.doesNotMatch(String(b.fake.calls[1].args.at(-1)), /rm -f/);
-  const stuck = host(['', 'GATEWAY_JSON:false']);
-  await assert.rejects(stuck.host.stopStudio(321), /process 321 is still running after SIGKILL/);
+  const stuck = host(['', 'STATE U\nGATEWAY_JSON:false']);
+  await assert.rejects(stuck.host.stopStudio(321), /process 321 got SIGKILL, but macOS had not ended it 0\.5 s later \(ps state: U\)\. It may still end by itself/);
   // A tree that can't be read still lets the Studio close.
   const blind = host([new Error('ps failed'), 'GATEWAY_JSON:true']);
   await blind.host.stopStudio(321);
@@ -236,12 +236,12 @@ test('Mac: a Studio\'s multi-client test server and clients are found by parent 
   const b = host([tree, 'GATEWAY_JSON:true', 'GATEWAY_JSON:true']);
   await b.host.stopStudio(321);
   const stopAll = String(b.fake.calls[1].args.at(-1));
-  assert.match(stopAll, /^kill 401 402 400 2>\/dev\/null;/);
+  assert.match(stopAll, /; kill 401 402 400 2>\/dev\/null;/);
   assert.match(stopAll, /for p in 401 402 400; do kill -0 \$p 2>\/dev\/null && kill -9 \$p/);
   assert.doesNotMatch(stopAll, /\$pp|in \$/, 'no pid list in a variable: zsh, a Mac\'s login shell, does not split it');
-  assert.match(String(b.fake.calls[2].args.at(-1)), /^kill 321 /, 'the Studio itself after its test Studios');
+  assert.match(String(b.fake.calls[2].args.at(-1)), /; kill 321 /, 'the Studio itself after its test Studios');
   const stuck = host(['GATEWAY_JSON:false']);
-  await assert.rejects(stuck.host.stopProcesses([400, 401]), /processes 400, 401 are still running after SIGKILL/);
+  await assert.rejects(stuck.host.stopProcesses([400, 401]), /processes 400, 401 got SIGKILL, but macOS had not ended it 0\.5 s later \(ps state: unknown\)/);
   await assert.rejects(a.host.stopProcesses(/** @type {*} */ (['1; reboot'])), /not a process id/);
   await assert.rejects(a.host.playChildren(/** @type {*} */ ('1; reboot')), /not a process id/);
 });
@@ -258,6 +258,18 @@ test('Mac: stopProcesses ends every pid in a shell that splits no $var, as zsh (
   assert.equal(out.status, 0, out.stderr);
   assert.doesNotMatch(out.stdout, /ALIVE/, `a process outlived the stop script:\n${out.stdout}`);
   assert.match(out.stdout, /GATEWAY_JSON:true/);
+});
+
+// A killed Studio stays in the process table while macOS clears it away, and `kill -0` finds it there.
+test('Mac: a killed process macOS is still ending counts as ended; one still running does not, and its state is told', { skip: !shWorks() && 'no sh here' }, () => {
+  /** The stop scripts against a process that `kill -0` always finds and ps gives this state for. @param {string} script @param {string} stat */
+  const stop = (script, stat) => spawnSync('sh', ['-c', `kill() { return 0; }; sleep() { :; }; ps() { echo "$STAT"; }; ${script}`], { env: { ...process.env, STAT: stat }, encoding: 'utf8', timeout: 20_000, windowsHide: true }).stdout;
+  for (const script of [macStop(111111), macStopAll([111111, 222222])]) {
+    for (const stat of ['Z', 'UE', '?Es']) assert.match(stop(script, stat), /GATEWAY_JSON:true/, stat);
+    const alive = stop(script, 'Ss');
+    assert.match(alive, /GATEWAY_JSON:false/);
+    assert.match(alive, /^STATE Ss/m);
+  }
 });
 
 test('Mac: the sign-in scan reads ~/Library/Logs/Roblox and answers the raw lines', async () => {

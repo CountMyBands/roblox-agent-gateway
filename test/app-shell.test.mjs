@@ -177,6 +177,14 @@ function hubDeps({ gw, doorway }) {
 /** A first start is the hub only with --hub (DEVICES_APP_FIRST_START_PAIRS). @param {string[]} argv */
 const asHub = (argv) => [...argv, '--hub'];
 
+/** The trays an app makes, for what their menus and tooltips said. @param {ReturnType<typeof fakeElectron>} e */
+function watchTrays(e) {
+  const trays = [];
+  const { Tray } = e.electron;
+  e.electron.Tray = class extends Tray { constructor() { super(); trays.push(this); } };
+  return trays;
+}
+
 async function startHub({ active = true, platform = 'win32', isPackaged = false, launchAtLogin = false, values = {}, argv = [], proc = null, dialog = null } = {}) {
   const e = fakeElectron({ isPackaged });
   if (dialog) e.electron.dialog = dialog;
@@ -308,7 +316,7 @@ test('hub start behind the doorway: seeded machines file, gateway on the inner p
 test('hub start without a doorway: the gateway takes the public port, no relay override, no watchdog', async () => {
   const { e, seen, ports, shell } = await startHub({ active: false });
   assert.equal(seen.gatewayOptions.port, ports.public);
-  assert.equal(seen.gatewayOptions.deps.features, undefined);
+  assert.equal(seen.gatewayOptions.deps.features.transfer, undefined);
   assert.equal(e.windows[0].urls[0].startsWith(`http://127.0.0.1:${ports.public}/#admin=`), true);
   assert.equal(await shell.checkDoorway(), null, 'no watchdog');
 });
@@ -518,6 +526,80 @@ test('APP_MAIN_STALL_LOG_MS (Alex, 2026-12-06: "the gateway just froze ... and i
   const log = logOf(e);
   assert.match(log, /The app's main process was busy for [34]\.\d s from \S+: the window could not repaint or take clicks, and agents' calls waited\. Logged meanwhile: downloaded place 1 \(28352461 bytes, Open Cloud key\)/);
   assert.doesNotMatch(log, /Logged meanwhile: run_playtest/);
+  const said = gw.activity.entries.filter((x) => /main process was busy/.test(x.message));
+  assert.deepEqual(said.map((x) => x.type), ['app-busy'], 'a slow moment, never an app error');
+});
+
+test("a quit from outside the app names the system it runs on, never Windows on a Mac", async () => {
+  for (const [platform, by, never] of /** @type {const} */ ([['darwin', /quit requested by macOS/, /Windows/], ['win32', /quit requested by the system or another program/, /macOS/]])) {
+    const { e } = await startHub({ platform });
+    let held = false;
+    e.appEvents.emit('before-quit', { preventDefault: () => { held = true; } });
+    await tick(); await tick();
+    assert.equal(held, true, 'calls in progress finish first');
+    const line = logOf(e).split(/\r?\n/).find((l) => /quit requested by/.test(l)) ?? '';
+    assert.match(line, by);
+    assert.doesNotMatch(line, never);
+  }
+});
+
+test('opened at login on a Mac (macOS drops --hidden from a login item): no window, and one opened by hand has its window', async () => {
+  for (const [wasOpenedAtLogin, windows] of /** @type {const} */ ([[true, 0], [false, 1]])) {
+    const e = fakeElectron();
+    e.electron.app.getLoginItemSettings = () => ({ openAtLogin: true, wasOpenedAtLogin });
+    const { deps } = hubDeps({ gw: fakeGateway(), doorway: fakeDoorway() });
+    const shell = createShell({ electron: e.electron, deps, argv: asHub([]), platform: 'darwin', assetsDir: '/assets', version: '3.0.0-test', env: {}, timers: fakeTimers() });
+    shell.prepare();
+    await shell.start();
+    assert.equal(e.windows.length, windows);
+  }
+});
+
+/** A Mac's signing and Mac access (macSigning.js, macAccess.js), faked: what was asked of them, in order. */
+function fakeMac({ restarting = false } = {}) {
+  const did = [];
+  return {
+    did,
+    mac: {
+      signing: { ensureStableSignature: async () => { did.push('signing'); return { restarting }; }, installSignScript: () => '/d/sign.sh', signingDir: () => '/d' },
+      access: {
+        createMacAccess: () => ({
+          lastStatus: { allGranted: false }, onStatus: () => {}, checkAtStart: async () => { did.push('checkAtStart'); },
+          setFocusGuard: (on) => did.push(['focusGuard', on]), showPermissions: () => did.push('showPermissions'),
+          capture: async (params) => { did.push(['capture', params]); return { ok: true }; },
+        }),
+      },
+    },
+  };
+}
+
+test('a Mac as the hub: signed first, its permissions checked, the focus guard set, Permissions in the tray and screenshots of itself', async () => {
+  const start = async (/** @type {ReturnType<typeof fakeMac>} */ m) => {
+    const e = fakeElectron();
+    const trays = watchTrays(e);
+    const { deps, seen } = hubDeps({ gw: fakeGateway({ values: { 'capture.focusGuard': false } }), doorway: fakeDoorway() });
+    const shell = createShell({ electron: e.electron, deps: { ...deps, mac: m.mac }, argv: asHub(['--hidden']), platform: 'darwin', assetsDir: '/assets', version: '3.0.0-test', env: {}, timers: fakeTimers() });
+    shell.prepare();
+    await shell.start();
+    await tick();
+    return { e, trays, seen, shell };
+  };
+  const on = fakeMac();
+  const { trays, seen, shell } = await start(on);
+  assert.deepEqual(on.did.slice(0, 2), ['signing', 'checkAtStart']);
+  await shell.syncLaunchAtLogin();
+  assert.ok(on.did.some((d) => Array.isArray(d) && d[0] === 'focusGuard' && d[1] === false), 'capture.focusGuard for this Mac');
+  const item = trays[0].menus.at(-1).find((i) => /^Permissions/.test(i.label ?? ''));
+  assert.equal(item.label, 'Permissions… (needs you)');
+  item.click();
+  assert.equal(on.did.at(-1), 'showPermissions');
+  assert.deepEqual(await seen.gatewayOptions.deps.features.devices.hubCapture({ display: true }), { ok: true });
+  assert.deepEqual(on.did.at(-1), ['capture', { display: true }]);
+
+  // An app that has itself signed quits before any gateway starts.
+  const resign = await start(fakeMac({ restarting: true }));
+  assert.equal(resign.seen.gatewayOptions, null);
+  assert.ok(resign.e.calls.some((c) => c[0] === 'quit'));
 });
 
 test('a v2 data folder (config.json) is refused and the app quits', async () => {
@@ -756,6 +838,68 @@ test('a device reads its notification switches again right before one would show
   await shell.refreshTray();
   assert.deepEqual([said(/Approval needed/), said(/Sign in needed/)], [1, 1], 'on again: they show');
   await timers.runAll();
+});
+
+test('a device that loses its hub drops the badge and the old alerts from its tray; back, they return without a second notification', async () => {
+  const e = fakeElectron();
+  const trays = watchTrays(e);
+  const pairing = { hubUrl: 'http://hub.test:4760', machine: 'laptop', token: 'fake-device-token', routes: [] };
+  let answers = true;
+  const deps = {
+    ...deviceDeps({ secrets: { get: async (/** @type {string} */ name) => (name === DEVICES_CLIENT_PAIRING_SECRET_NAME ? JSON.stringify(pairing) : null) }, started: [] }),
+    fetch: async (/** @type {string} */ url) => {
+      if (!answers) throw new Error('fetch failed');
+      if (url.includes('/api/tray')) return { ok: true, json: async () => ({ machines: [], approvals: 2, signIn: [{ machine: 'igloo' }] }) };
+      return { ok: false };
+    },
+  };
+  const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'win32', assetsDir: '/a', version: '3.0.0-test', timers: fakeTimers() });
+  shell.prepare();
+  await shell.start();
+  await tick(); await tick();
+  await shell.refreshTray();
+  const labels = () => trays[0].menus.at(-1).map((/** @type {*} */ i) => i.label).filter(Boolean);
+  const overlay = () => e.calls.filter((c) => c[0] === 'overlay').at(-1)[1];
+  assert.ok(labels().includes('2 uploads waiting for you') && labels().some((l) => /Sign in needed/.test(l)));
+  assert.match(overlay(), /Sign in needed/);
+  const told = e.notes.length;
+
+  answers = false;
+  await shell.refreshTray();
+  assert.ok(!labels().some((l) => /Sign in needed|uploads? waiting/i.test(l)), `nothing said about what waits there: ${labels()}`);
+  assert.equal(overlay(), '');
+  assert.match(trays[0].tips.at(-1), /cannot reach the hub/);
+
+  answers = true;
+  await shell.refreshTray();
+  assert.ok(labels().includes('2 uploads waiting for you') && labels().some((l) => /Sign in needed/.test(l)));
+  assert.match(overlay(), /Sign in needed/);
+  assert.equal(e.notes.length, told, 'nothing is announced twice');
+});
+
+test('a sign-out is announced once by its machine\'s name, not again when that machine\'s link drops and comes back; signed in and out again, it is', async () => {
+  const e = fakeElectron();
+  const pairing = { hubUrl: 'http://hub.test:4760', machine: 'laptop', token: 'fake-device-token', routes: [] };
+  const out = [{ machine: 'igloo', label: 'Igloo PC' }];
+  let now = { state: 'connected', signIn: out };
+  const deps = {
+    ...deviceDeps({ secrets: { get: async (/** @type {string} */ name) => (name === DEVICES_CLIENT_PAIRING_SECRET_NAME ? JSON.stringify(pairing) : null) }, started: [] }),
+    fetch: async (/** @type {string} */ url) => (url.includes('/api/tray')
+      ? { ok: true, json: async () => ({ machines: [{ name: 'igloo', label: 'Igloo PC', enabled: true, state: now.state }], approvals: 0, signIn: now.signIn }) }
+      : { ok: false }),
+  };
+  const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'win32', assetsDir: '/a', version: '3.0.0-test', timers: fakeTimers() });
+  shell.prepare();
+  await shell.start();
+  await tick(); await tick();
+  const said = () => e.notes.filter((n) => /Sign in needed/.test(n.title));
+  const look = async (/** @type {string} */ state, /** @type {*[]} */ signIn) => { now = { state, signIn }; await shell.refreshTray(); return said().length; };
+  assert.equal(await look('connected', out), 1);
+  assert.match(said()[0].body, /Studio on Igloo PC is signed out/);
+  assert.equal(await look('down', []), 1);
+  assert.equal(await look('connected', out), 1, 'the same sign-out, back with its link');
+  assert.equal(await look('connected', []), 1);
+  assert.equal(await look('connected', out), 2, 'signed in between: a new sign-out');
 });
 
 /** Timers whose timeouts run only when the test says so. */
@@ -1162,6 +1306,7 @@ test('DEVICES_APP_UNPAIR: a paired machine leaves its hub from the tray in two c
 });
 
 test("DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL: refused for its device protocol, the app checks for the hub's version at once, at most once per gap", async () => {
+  /** @type {*} */ let updaterGiven = null;
   const e = fakeElectron();
   const pairing = { hubUrl: 'http://hub.test:4760', machine: 'laptop', token: 'fake-device-token' };
   const started = [];
@@ -1172,7 +1317,7 @@ test("DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL: refused for its device protocol
     // The link's first try found no route: the window opens on the paired address at once.
     startDevice: async (o) => { started.push(o); o.onState({ state: 'disconnected', reason: 'no route answered', machine: 'laptop' }); return { client: { pair: async () => ({}) }, stop: async () => {} }; },
     createPlaceHost: () => ({}),
-    createUpdater: () => ({ start: () => {}, stop: () => {}, check: async () => { checks++; return null; } }),
+    createUpdater: (o) => (updaterGiven = o, { start: () => {}, stop: () => {}, check: async () => { checks++; return null; } }),
     fetch: async (url) => ({ ok: url.endsWith('/api/connect') }),
   };
   const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'darwin', assetsDir: '/a', version: '3.0.0-test', timers: fakeTimers() });
@@ -1187,6 +1332,12 @@ test("DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL: refused for its device protocol
   onState({ state: 'connecting', route: 'lan' });
   onState({ state: 'refused', reason: 'This app speaks device protocol 2; the hub speaks 3. Update the app.', constant: 'devices.DEVICES_PROTOCOL_VERSION', machine: 'laptop' });
   assert.equal(checks, 1, 'the next retry inside DEVICES_UPDATES_PROTOCOL_REFUSAL_CHECK_GAP_MS does not ask again');
+  // Never connected since the start: the update comes from where the hub refused it.
+  assert.equal(updaterGiven.hubOrigin(), null, 'no address known yet');
+  onState({ state: 'refused', reason: 'This app speaks device protocol 2; the hub speaks 3. Update the app.', constant: 'devices.DEVICES_PROTOCOL_VERSION', machine: 'laptop', origin: 'http://hub.test:4760' });
+  onState({ state: 'connecting', route: 'lan' });
+  assert.equal(updaterGiven.hubOrigin(), 'http://hub.test:4760');
+  assert.equal(shell.state.gatewayOrigin, null, 'the window still waits for a link that is up');
   assert.match(logOf(e), /refused this app for its device protocol; checking for the hub's version now/);
   // A hub from before the reject named its rule: its sentence still counts.
   assert.equal(refusedForProtocol({ state: 'refused', reason: 'This app speaks device protocol 2; the hub speaks 3. Update the app.' }), true);

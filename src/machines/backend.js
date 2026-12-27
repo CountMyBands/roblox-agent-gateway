@@ -32,7 +32,7 @@ import { doubled } from '../core/backoff.js';
  * @typedef {{kind: 'local'|'device', command: string, args?: string[], env?: Record<string, string>}} Transport
  *   device: a machine paired by code, reached through its gateway app (machines/pairing.js)
  * @typedef {{id: string, label?: string, enabled?: boolean, os?: 'windows'|'mac', formerIds?: {id: string, until: string}[], transport: Transport}} Machine
- * @typedef {import('@modelcontextprotocol/sdk/shared/transport.js').Transport & {pid?: number|null, closeReason?: string}} Link
+ * @typedef {import('@modelcontextprotocol/sdk/shared/transport.js').Transport & {pid?: number|null, closeReason?: string, onstderr?: (line: string) => void}} Link
  * @typedef {{transport: (machine: string) => Link|null, call?: (machine: string, method: string, params?: *, o?: {timeoutMs?: number}) => Promise<*>}} DeviceLinks
  *   the device link (deviceLink.js): a machine's MCP tunnel, or null while its app is not connected; call: one request to its app
  *   os: what the machine said it runs when it was added (pairing); the machines.os rule still wins
@@ -45,6 +45,11 @@ export { errorText };
 export const isTimeout = (e) => (e instanceof McpError && e.code === ErrorCode.RequestTimeout) || /timed?\s*out|timeout/i.test(errorText(e));
 /** The server answered with a JSON-RPC error: it is alive, nothing to restart. @param {unknown} e */
 export const isServerError = (e) => e instanceof McpError && e.code !== ErrorCode.ConnectionClosed && e.code !== ErrorCode.RequestTimeout;
+
+/** The link broke while a call was on its way: it may have run, so it is never sent again. @param {unknown} e */
+export const linkBroke = (e) => e instanceof McpError && e.code === ErrorCode.ConnectionClosed;
+/** The SDK refused to send on a link that was already gone: the call certainly never left the hub. @param {unknown} e */
+export const neverSent = (e) => e instanceof Error && !(e instanceof McpError) && e.message === 'Not connected';
 
 /** Ends a process and every process it started; never throws (src/core/processes.js). */
 export { killProcessTree };
@@ -164,6 +169,8 @@ export class Backend {
     this.announcedDown = false;
     /** @type {{at: string, reason: string}|null} */
     this.lastRestart = null;
+    /** Whether its Studio MCP was up once since the gateway started (summary's awaited). */
+    this.cameUp = false;
     /** How many times restart() ran since the gateway started (gateway_status, as v2's rt.restarts). */
     this.restarts = 0;
     /** Stopped as turned off (stop({disabled: true}): a machine turned off, or the gateway stopping); only start() connects
@@ -220,6 +227,8 @@ export class Backend {
           const tunnel = this.deviceLink?.transport(this.id) ?? null;
           if (!tunnel) throw new Error(fill(MACHINES_DEVICE_LINK_WAITING_MESSAGE, { machine: this.id }));
           link = transport = tunnel;
+          // The app passes on the lines of its Studio MCP server that say a Studio's connection dropped.
+          link.onstderr = (line) => { if (generation === this.generation) this.noteStderrLine(line); };
         } else {
           if (!t?.command) throw new Error(`machine '${this.id}' has no Studio MCP command`);
           const command = await this.#currentCommand(t.command);
@@ -254,6 +263,7 @@ export class Backend {
         this.#writeCache();
         // "connected" only once the tool list is in, so nothing races it.
         this.state = 'connected';
+        this.cameUp = true;
         this.connectedAt = Date.now();
         this.lastError = null;
         this.lastStderr = null;
@@ -567,6 +577,8 @@ export class Backend {
 
   summary() {
     return {
+      // A paired machine whose app has not come back since the gateway started: the doorway keeps a held call that names it a little longer.
+      ...(this.remote && this.enabled && !this.cameUp ? { awaited: true } : {}),
       name: this.id, label: this.label, state: this.state, remote: this.remote, tools: this.tools.length, toolsFrom: this.toolsFrom,
       connectedAt: this.connectedAt ? new Date(this.connectedAt).toISOString() : null, lastError: this.lastError, inFlight: this.inFlight, lastRestart: this.lastRestart, restarts: this.restarts,
     };

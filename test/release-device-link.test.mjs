@@ -7,11 +7,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createGateway } from '../src/core/gateway.js';
 import { createDeviceClient } from '../src/devices/client.js';
-import { createReleaseHost } from '../src/devices/releaseHost.js';
+import { createReleaseHost, runBuild } from '../src/devices/releaseHost.js';
 import { buildOverLink, checkReleaseMachine, readReleaseRequest, releaseRequestsFolder, serveReleaseRequest } from '../src/machines/releaseBuild.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { FakePlaceHost, FakeClock } from '../src/machines/placeHostFake.js';
@@ -308,6 +310,39 @@ test('release-lib: how a builder is reached comes from its machines.json line; t
   assert.equal(prefixLine('[mac]', 'npm ci'), '[mac] npm ci');
   assert.equal(prefixLine('[mac]', '[mac] npm ci'), '[mac] npm ci', 'a line the script prefixed is not prefixed again');
   assert.equal(prefixLine('[win]', '[hub] copying'), '[win] [hub] copying');
+});
+
+test('the app quits: a running build ends with everything it started, and one still unpacking its source never starts', async () => {
+  // The real runner off Windows: its own process group, ended as a tree.
+  const child = Object.assign(new EventEmitter(), { pid: 4321, stdout: new PassThrough(), stderr: new PassThrough() });
+  /** @type {*} */ let started = null;
+  /** @type {*} */ let held = null;
+  /** @type {number[]} */ const killed = [];
+  const running = runBuild({ command: '/bin/sh', args: ['build.sh'], cwd: '/c', env: {} }, () => {}, (c) => { held = c; }, {
+    platform: 'darwin', start: /** @type {*} */ ((/** @type {*[]} */ ...a) => { started = a; return child; }), killTree: async (pid) => { killed.push(pid); child.emit('close', null, 'SIGTERM'); },
+  });
+  assert.equal(started[2].detached, true);
+  await held.kill();
+  assert.deepEqual(killed, [4321]);
+  await assert.rejects(running, /SIGTERM/);
+
+  // Quitting while the source unpacks: the build is not started once it has.
+  const cacheDir = tmpDir();
+  /** @type {() => void} */ let unpacked = () => {};
+  const waiting = new Promise((resolve) => { unpacked = () => resolve(undefined); });
+  let ran = 0;
+  const host = createReleaseHost({ dataDir: tmpDir(), cacheDir, platform: 'darwin', unpack: async () => { await waiting; }, run: async () => { ran += 1; } });
+  const source = Buffer.from('source');
+  host.methods['release.put']({ upload: 'ab', index: 0, data: source.toString('base64') });
+  const build = { upload: 'ab', size: source.length, sha256: sha256(source), version: V, commit: SHA, platform: 'darwin-arm64' };
+  const { job } = await host.methods['release.build'](build);
+  await host.close();
+  unpacked();
+  const status = () => host.methods['release.status']({ job });
+  await waitFor(() => status().state !== 'running', 5000, 'the build to end');
+  assert.equal(ran, 0);
+  assert.equal(status().state, 'failed');
+  assert.match(status().error, /the app is quitting/);
 });
 
 test('release.status pages its lines under one piece, so a long log never makes a message too big', async () => {

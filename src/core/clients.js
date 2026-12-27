@@ -174,6 +174,16 @@ export class Clients {
     return this.sessions.get(id)?.owner === owner;
   }
 
+  /**
+   * Whether owner may use a session id: its own, or one nobody holds, which becomes its own with no client name (its
+   * initialize was before the hub restarted, or the session was dropped as stale). false: another machine's.
+   * @param {string} id @param {string} owner @returns {boolean}
+   */
+  adopt(id, owner) {
+    if (!this.sessions.has(id)) this.open(id, null, owner);
+    return this.owns(id, owner);
+  }
+
   /** The client ended its session (DELETE /mcp). @param {string|undefined} id @returns {boolean} whether it was known */
   close(id) {
     const known = Boolean(id) && this.sessions.delete(/** @type {string} */ (id));

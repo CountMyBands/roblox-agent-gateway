@@ -97,7 +97,7 @@ export async function startDevice(o) {
       if (retry) clearTimeout(retry);
       await moving;
       await agentMcp?.close();
-      releaseHost?.close();
+      await releaseHost?.close();
       await client.stop(why);
     },
   };

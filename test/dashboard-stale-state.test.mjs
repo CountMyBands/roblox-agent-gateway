@@ -208,10 +208,10 @@ test("DEVICES_LIST_STATE_NOTES: list_devices notes a machine whose Studio link i
   assert.match(textOf(shot), /'lap' has no Roblox Agent Gateway app connected \(list_devices says why\)/);
 });
 
-test("HEALTH_END_CALLS_ON_STUDIO_DISCONNECT: a call to a Studio that disconnects ends at once with \"disconnected\", not a 35 s timeout (edu:0c7d1c21, 2026-12-07)", async (t) => {
+for (const [how, machine] of /** @type {const} */ ([['on the hub', mockMachine], ['on a paired machine, whose app passes the line on', appMachine]])) test(`HEALTH_END_CALLS_ON_STUDIO_DISCONNECT: a call to a Studio that disconnects ends at once with "disconnected", not a 35 s timeout (edu:0c7d1c21, 2026-12-07), ${how}`, async (t) => {
   const id = '0c7d1c21-2ece-475a-a379-4af85d7f6f19';
   const studios = JSON.stringify([{ id, name: 'Jungle Base (test copy)', dropsAfterMs: 300, dropsOnCode: 'agent-read' }, { id: 'keep', name: 'Hollow Game' }]);
-  const m = await startGateway([mockMachine('win'), mockMachine('edu', { MOCK_STUDIOS: studios })]);
+  const m = await startGateway([mockMachine('win'), machine('edu', { MOCK_STUDIOS: studios })]);
   t.after(() => m.close());
   await m.call('list_roblox_studios', {});
   const started = Date.now();

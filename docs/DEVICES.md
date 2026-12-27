@@ -461,7 +461,8 @@ The agent sees one slow call, not a refusal. A client that accepts a stream gets
 as a stream at once, with a note every `NETWORK_MCP_KEEPALIVE_MS` that the call is held
 (clients give up after 300 s of silence); the new gateway's answer follows on it. An agent
 on a paired machine is held the same way by that machine's app (`src/devices/agentMcp.js`),
-through the link dropping while the hub restarts. A held call that cannot run gets an
+through the link dropping while the hub restarts; only a call whose link dropped while it was
+being asked again, so it may have run, is not sent again and says so. A held call that cannot run gets an
 error: the doorway's `NETWORK_DOORWAY_HOLD_MS_TEXT` when the new gateway does not come up
 within `NETWORK_DOORWAY_HOLD_MS`, or the tool's own error. A client that reaches the gateway
 port directly, not through the doorway, gets `APP_UPDATE_QUEUES_HELD_CALLS_TEXT`. Results

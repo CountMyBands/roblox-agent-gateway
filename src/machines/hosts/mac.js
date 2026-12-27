@@ -15,6 +15,8 @@
 //     new Studio even when one is open, which otherwise only comes forward and
 //     drops the arguments. LaunchServices starts it, so it outlives the shell.
 //   - Studio on a Mac ignores SIGTERM, so after a few seconds it gets SIGKILL.
+//     macOS can take seconds to clear a killed Studio away; until then
+//     `kill -0` still finds it, so ps says whether it is ending (ENDED).
 // v2: lib/place-hosts.js:99-116, 277-278, 338-352, 446-480.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -95,19 +97,30 @@ export function macLaunchScript(studio, spec, background = true) {
 export const macFileExists = (file) => `if test -f ${shQuote(file)}; then echo ${MARK}true; else echo ${MARK}false; fi`;
 
 /**
+ * Whether process $1 has ended: gone, or macOS is already ending it (ps state E, "trying to exit", or Z, a zombie),
+ * where it runs no more code. `kill -0` alone finds those two as well.
+ */
+const ENDED = "ended() { kill -0 $1 2>/dev/null || return 0; case $(ps -o stat= -p $1 2>/dev/null) in Z*|*E*) return 0;; esac; return 1; }; ";
+
+/** The states ps gave for processes that outlived SIGKILL (the stop scripts' STATE line), for the error. @param {string} out */
+const statesSaid = (out) => /^STATE (.*\S)\s*$/m.exec(String(out ?? ''))?.[1] ?? 'unknown';
+/** What a stop that left something says. @param {string} what "process 1", "processes 1, 2" @param {string} out the script's output */
+const notEnded = (what, out) => `${what} got SIGKILL, but macOS had not ended it ${STUDIO_HOST_STOP_SETTLE_MS / 1000} s later (ps state: ${statesSaid(out)}). It may still end by itself: look again before you close it a second time`;
+
+/**
  * SIGTERM, a few seconds of checks, then SIGKILL; with a test copy, delete
- * the file and Studio's lock beside it once the process is gone.
+ * the file and Studio's lock beside it once the process has ended.
  * @param {number} pid @param {string|null} [file]
  */
 export function macStop(pid, file = null) {
   const p = checkPid(pid);
   const remove = file && isTestCopyFile(file) ? `; rm -f ${shQuote(file)} ${shQuote(`${file}.lock`)}` : '';
-  return `kill ${p} 2>/dev/null; i=0; while kill -0 ${p} 2>/dev/null && [ $i -lt ${POLLS} ]; do sleep ${STUDIO_HOST_STOP_POLL_MS / 1000}; i=$((i+1)); done; `
-    + `if kill -0 ${p} 2>/dev/null; then kill -9 ${p}; sleep ${STUDIO_HOST_STOP_SETTLE_MS / 1000}; fi; if kill -0 ${p} 2>/dev/null; then echo ${MARK}false; else echo ${MARK}true${remove}; fi`;
+  return `${ENDED}kill ${p} 2>/dev/null; i=0; while kill -0 ${p} 2>/dev/null && [ $i -lt ${POLLS} ]; do sleep ${STUDIO_HOST_STOP_POLL_MS / 1000}; i=$((i+1)); done; `
+    + `if kill -0 ${p} 2>/dev/null; then kill -9 ${p}; sleep ${STUDIO_HOST_STOP_SETTLE_MS / 1000}; fi; if ended ${p}; then echo ${MARK}true${remove}; else echo STATE $(ps -o stat= -p ${p}); echo ${MARK}false; fi`;
 }
 
 /**
- * SIGTERM to several processes, a few seconds of checks, then SIGKILL to any left; true once all are gone.
+ * SIGTERM to several processes, a few seconds of checks, then SIGKILL to any left; true once all have ended.
  * @param {number[]} pids
  */
 export function macStopAll(pids) {
@@ -115,8 +128,9 @@ export function macStopAll(pids) {
   // unquoted $var into words, so `kill $pp` with two pids killed nothing and the check said all gone.
   const list = pids.map(checkPid).join(' ');
   const anyAlive = `a=0; for p in ${list}; do kill -0 $p 2>/dev/null && a=1; done`;
-  return `kill ${list} 2>/dev/null; i=0; while [ $i -lt ${POLLS} ]; do ${anyAlive}; [ $a = 0 ] && break; sleep ${STUDIO_HOST_STOP_POLL_MS / 1000}; i=$((i+1)); done; `
-    + `k=0; for p in ${list}; do kill -0 $p 2>/dev/null && kill -9 $p && k=1; done; [ $k = 1 ] && sleep ${STUDIO_HOST_STOP_SETTLE_MS / 1000}; ${anyAlive}; if [ $a = 0 ]; then echo ${MARK}true; else echo ${MARK}false; fi`;
+  return `${ENDED}kill ${list} 2>/dev/null; i=0; while [ $i -lt ${POLLS} ]; do ${anyAlive}; [ $a = 0 ] && break; sleep ${STUDIO_HOST_STOP_POLL_MS / 1000}; i=$((i+1)); done; `
+    + `k=0; for p in ${list}; do kill -0 $p 2>/dev/null && kill -9 $p && k=1; done; [ $k = 1 ] && sleep ${STUDIO_HOST_STOP_SETTLE_MS / 1000}; `
+    + `a=0; for p in ${list}; do ended $p || a=1; done; if [ $a = 0 ]; then echo ${MARK}true; else echo STATE $(for p in ${list}; do ps -o stat= -p $p; done); echo ${MARK}false; fi`;
 }
 
 /** Studio's newest logs' login lines, as `LOG <name>`, `PLACE <path>` and the matching lines, newest log first. */
@@ -213,7 +227,8 @@ export function createMacHost({ machine, run, home = os.homedir(), files = fs.pr
         const children = await this.playChildren(pid).catch(() => []);
         if (children.length) await this.stopProcesses(children).catch(() => {});
       }
-      if (!saidTrue(await sh(macStop(pid, file)))) throw new Error(`process ${pid} is still running after SIGKILL`);
+      const out = await sh(macStop(pid, file));
+      if (!saidTrue(out)) throw new Error(notEnded(`process ${pid}`, out));
     },
 
     async playChildren(pid) {
@@ -223,7 +238,8 @@ export function createMacHost({ machine, run, home = os.homedir(), files = fs.pr
 
     async stopProcesses(pids) {
       if (!pids.length) return;
-      if (!saidTrue(await sh(macStopAll(pids)))) throw new Error(`processes ${pids.join(', ')} are still running after SIGKILL`);
+      const out = await sh(macStopAll(pids));
+      if (!saidTrue(out)) throw new Error(notEnded(`processes ${pids.join(', ')}`, out));
     },
 
     async writePlace(name, bytes) {

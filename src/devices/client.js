@@ -95,11 +95,12 @@ import { PinMismatch, normalPin, pinnedConnect } from '../tls/hubCert.js';
 import { firstFetch, hostPort, onLan, secureUrl, tlsFor } from './hubTls.js';
 import { dialOrder, hubBase, mergeRoutes, portOf, routeOrigin, routeRank, routesOf, validPort, withPort } from './routes.js';
 import {
-  DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_CLIENT_BETTER_ROUTE_CHECK_MS, DEVICES_CLIENT_BETTER_ROUTE_PROBE_MS, DEVICES_CLIENT_CONNECT_TIMEOUT_MS, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_CLIENT_RECONNECT_MAX_MS, DEVICES_CLIENT_RECONNECT_MIN_MS,
+  DEVICES_AGENT_MCP_LINK_CUT_TEXT, DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_CLIENT_BETTER_ROUTE_CHECK_MS, DEVICES_CLIENT_BETTER_ROUTE_PROBE_MS, DEVICES_CLIENT_CONNECT_TIMEOUT_MS, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_CLIENT_RECONNECT_MAX_MS, DEVICES_CLIENT_RECONNECT_MIN_MS,
   DEVICES_CLIENT_REFUSED_PAUSE_MS, DEVICES_HEARTBEAT_MS, DEVICES_HELLO_TIMEOUT_MS, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_PIECES_ABANDONED_MS, DEVICES_LINK_TLS, DEVICES_MAX_MESSAGE_MB,
   DEVICES_LINK_SAYS_WHY_CLOSED, DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS, DEVICES_PROTOCOL_VERSION, DEVICES_SHARE_SYSTEM_INFO,
 } from '../constants/devices.js';
 import { APP_ERROR_ACTIVITY_CHARS, APP_ERRORS_QUEUED_MAX } from '../constants/app.js';
+import { HEALTH_STUDIO_DISCONNECT_PATTERNS } from '../constants/health.js';
 import { doubled } from '../core/backoff.js';
 
 /**
@@ -112,23 +113,32 @@ import { doubled } from '../core/backoff.js';
  *     moves to it once the hub answers there;
  *   agentPort: the hub's gateway port (network.port), where this machine's agents' endpoint opens
  * @typedef {{state: 'unpaired'|'connecting'|'connected'|'disconnected'|'refused'|'stopped', route?: string, reason?: string, constant?: string, machine?: string, origin?: string}} LinkState
- *   origin: when connected, the hub's http(s) origin on that route (routes.js routeOrigin), which the app's window follows
+ *   origin: when connected or refused, the hub's http(s) origin on that route (routes.js routeOrigin): the app's window
+ *     follows it while connected, and a refused app still asks it for its update
  *   constant: the hub's rule behind a refusal (its reject frame), e.g. 'devices.DEVICES_PROTOCOL_VERSION'
  * @typedef {{reconnectMinMs?: number, reconnectMaxMs?: number, refusedPauseMs?: number, connectTimeoutMs?: number, missedHeartbeats?: number, betterRouteCheckMs?: number, betterRouteProbeMs?: number}} ClientTiming
  *   tests pass shorter times; the app uses the constants
  * @typedef {{capture: (params: {pid?: number, display?: boolean}) => Promise<*>, status: () => Promise<*>, showPermissions: (why?: string|null) => void}} MacAccess
  *   what the app on a Mac can do under its own privacy permissions (app/macAccess.js; tests: a fake)
  * @typedef {{method: string, headers: Record<string, string>, body?: *}} AgentRequest   one HTTP request from an agent on this machine
- * @typedef {{status: number, headers: Record<string, string>, body: string}} AgentReply
+ * @typedef {{status: number, headers: Record<string, string>, body: string, streamed?: boolean}} AgentReply
+ *   streamed: the answer already went out in parts (AgentPart); body is only what is left of it
+ * @typedef {{status?: number, headers?: Record<string, string>, data: string}} AgentPart
+ *   one piece of an answer the hub streams while the call runs; the first has its status and headers
  */
 
-/** An agent call that could not reach the hub; message is DEVICES_AGENT_MCP_LINK_DOWN_TEXT. */
+/**
+ * An agent call the link could not carry. sent false: it never left this machine (DEVICES_AGENT_MCP_LINK_DOWN_TEXT), so
+ * it may be sent again; true: the link dropped after it went out, so the hub may have run it
+ * (DEVICES_AGENT_MCP_LINK_CUT_TEXT) and nobody sends it again.
+ */
 export class LinkDown extends Error {
-  /** @param {string} reason */
-  constructor(reason) {
-    super(fill(DEVICES_AGENT_MCP_LINK_DOWN_TEXT, { reason }));
+  /** @param {string} reason @param {{sent?: boolean}} [o] */
+  constructor(reason, { sent = false } = {}) {
+    super(fill(sent ? DEVICES_AGENT_MCP_LINK_CUT_TEXT : DEVICES_AGENT_MCP_LINK_DOWN_TEXT, { reason }));
     this.name = 'LinkDown';
     this.reason = reason;
+    this.sent = sent;
   }
 }
 
@@ -299,7 +309,7 @@ export function createDeviceClient({
   let mcpTurn = Promise.resolve();
   /** @template T @param {() => Promise<T>} fn @returns {Promise<T>} */
   const inTurn = (fn) => { const run = mcpTurn.then(fn); mcpTurn = run.catch(() => {}); return run; };
-  /** @type {((message: *) => void)|null} sends on the current connection */
+  /** @type {((message: *) => boolean)|null} sends on the current connection; false: it did not go out */
   let sendNow = null;
   /** @type {string[]} the app's errors not yet told to the hub (APP_ERRORS_TO_ACTIVITY), the newest APP_ERRORS_QUEUED_MAX */
   const appErrors = [];
@@ -318,10 +328,23 @@ export function createDeviceClient({
   let hubPin = null;
   const forwards = createRojoForwards({ pin: () => hubPin, log, ...(rojoForward.connect ? { connect: rojoForward.connect } : {}), ...(rojoForward.localPort ? { localPort: rojoForward.localPort } : {}) });
   /** Tunnels over the link (tunnels.js): port forwards on this machine's loopback only. */
-  const tunnels = createAppTunnels({ log, ...(tunnelOptions.localPort ? { localPort: tunnelOptions.localPort } : {}) });
-  /** @type {Map<number, {resolve: (r: AgentReply) => void, reject: (e: Error) => void}>} agent calls waiting for the hub */
+  const tunnels = createAppTunnels({ log, onClosed: () => settled(), ...(tunnelOptions.localPort ? { localPort: tunnelOptions.localPort } : {}) });
+  /** @type {Map<number, {resolve: (r: AgentReply) => void, reject: (e: Error) => void, onPart?: (part: AgentPart) => void}>} agent calls waiting for the hub */
   const agentCalls = new Map();
   let nextAgentId = 1;
+  /** @type {Set<string|number>} the hub's MCP requests this machine's StudioMCP has not answered yet */
+  const mcpWaiting = new Set();
+  /** How many of the hub's requests are being answered now. */
+  let serving = 0;
+  /** @type {(() => void)|null} moves the link to the better route that answers, once nothing runs over this one */
+  let whenIdle = null;
+  /** Whether anything runs over the link now, which moving it to another route would cut. */
+  const linkBusy = () => {
+    dropAbandoned();
+    return Boolean(agentCalls.size || mcpWaiting.size || serving || tunnels.connections || uploads.size || reads.size);
+  };
+  /** Something that ran over the link ended: a move that waited for it goes now. */
+  function settled() { if (whenIdle && !linkBusy()) whenIdle(); }
 
   /** Why agent calls cannot go now, in a few words. */
   function downReason() {
@@ -334,32 +357,36 @@ export function createDeviceClient({
     }
   }
 
-  /** Fails every agent call waiting for the hub, at once. @param {string} reason */
+  /** Fails every agent call waiting for the hub, at once: each went out, so the hub may have run it. @param {string} reason */
   function failAgentCalls(reason) {
-    for (const c of agentCalls.values()) c.reject(new LinkDown(reason));
+    for (const c of agentCalls.values()) c.reject(new LinkDown(reason, { sent: true }));
     agentCalls.clear();
   }
 
   /**
    * One HTTP request from an agent on this machine, passed to the hub over
    * the link (DEVICES_AGENT_MCP_VIA_LINK). Throws LinkDown at once while there
-   * is no link, or when it drops before the answer.
-   * @param {AgentRequest} req @returns {Promise<AgentReply>}
+   * is no link, or when it drops before the answer. onPart: takes the answer in
+   * pieces while the call runs (its keep-alives and progress), from a hub that
+   * streams; an older hub sends the whole answer at the end.
+   * @param {AgentRequest} req @param {{onPart?: (part: AgentPart) => void}} [o] @returns {Promise<AgentReply>}
    */
-  function agent(req) {
+  function agent(req, { onPart } = {}) {
     const send = sendNow;
     if (!send || !hubTakesAgents) return Promise.reject(new LinkDown(downReason()));
     const id = nextAgentId++;
     return new Promise((resolve, reject) => {
-      agentCalls.set(id, { resolve, reject });
-      const message = { type: 'agent', id, method: String(req.method ?? 'POST'), headers: req.headers ?? {}, body: req.body };
+      agentCalls.set(id, { resolve, reject, ...(onPart ? { onPart } : {}) });
+      const message = { type: 'agent', id, method: String(req.method ?? 'POST'), headers: req.headers ?? {}, body: req.body, ...(onPart ? { stream: true } : {}) };
       const text = JSON.stringify(message);
       if (Buffer.byteLength(text) > maxBytes) {
         agentCalls.delete(id);
         reject(Object.assign(new Error(fill(DEVICES_MAX_MESSAGE_MB_TEXT, { mb: (Buffer.byteLength(text) / MB).toFixed(1), max: DEVICES_MAX_MESSAGE_MB })), { status: 413 })); // not-a-rule: HTTP status
         return;
       }
-      send(message);
+      if (send(message)) return;
+      agentCalls.delete(id);
+      reject(new LinkDown(closingBecause ?? 'it is closing'));
     });
   }
 
@@ -371,6 +398,7 @@ export function createDeviceClient({
   async function closeMcp() {
     const m = mcp;
     mcp = null;
+    mcpWaiting.clear();
     if (!m) return;
     m.closing = true;
     await m.transport.close().catch(() => {});
@@ -392,16 +420,27 @@ export function createDeviceClient({
     const transport = studioMcpTransport(studioMcp);
     const entry = { channel, transport, closing: false };
     mcp = entry;
-    transport.onmessage = (message) => { sendNow?.({ type: 'mcp', channel, message }); };
+    transport.onmessage = (message) => {
+      sendNow?.({ type: 'mcp', channel, message });
+      const m = /** @type {*} */ (message);
+      if (mcp === entry && m?.id !== undefined && !m.method && mcpWaiting.delete(m.id)) settled();
+    };
     transport.onerror = (e) => { log(`Studio MCP: ${errorText(e)}`); };
     transport.onclose = () => {
-      if (mcp === entry) mcp = null;
+      if (mcp === entry) { mcp = null; mcpWaiting.clear(); }
       if (!entry.closing) sendNow?.({ type: 'mcp-closed', channel, reason: 'the Studio MCP server process ended' });
+      settled();
     };
     const stderr = transport.stderr;
     if (stderr) {
       stderr.setEncoding('utf8');
-      stderr.on('data', (chunk) => { for (const line of String(chunk).split(/\r?\n/).filter(Boolean)) log(`Studio MCP: ${line}`); });
+      stderr.on('data', (chunk) => {
+        for (const line of String(chunk).split(/\r?\n/).filter(Boolean)) {
+          log(`Studio MCP: ${line}`);
+          // HEALTH_END_CALLS_ON_STUDIO_DISCONNECT: the hub ends the calls waiting on a Studio that dropped its connection.
+          if (HEALTH_STUDIO_DISCONNECT_PATTERNS.some((p) => p.test(line))) sendNow?.({ type: 'mcp-stderr', channel, line });
+        }
+      });
     }
     try { await transport.start(); } catch (e) {
       if (mcp === entry) mcp = null;
@@ -559,7 +598,7 @@ export function createDeviceClient({
   /**
    * Sends on a socket; a message over DEVICES_MAX_MESSAGE_MB is not sent: a
    * reply becomes an error saying so, so one huge answer fails one call, not the link.
-   * @param {WebSocket} ws @param {*} message
+   * @param {WebSocket} ws @param {*} message @returns {boolean} whether it went out on an open socket
    */
   function sendOn(ws, message) {
     let text = JSON.stringify(message);
@@ -570,9 +609,11 @@ export function createDeviceClient({
       const m = message?.message;
       if (message?.type === 'mcp' && m && m.id !== undefined && !m.method) text = JSON.stringify({ type: 'mcp', channel: message.channel, message: { jsonrpc: '2.0', id: m.id, error: { code: ErrorCode.InternalError, message: line } } });
       else if (message?.type === 'response') text = JSON.stringify({ type: 'response', id: message.id, error: { message: line } });
-      else return;
+      else return false;
     }
-    if (ws.readyState === ws.OPEN) ws.send(text);
+    if (ws.readyState !== ws.OPEN) return false;
+    ws.send(text);
+    return true;
   }
 
   /**
@@ -704,25 +745,39 @@ export function createDeviceClient({
             // over: back on the LAN at home. The routes below the one in use are tried too, only to report them (never
             // moved to): Devices says when a fallback would fail (the user 2026-12-12, "1. A": a blocked Tailscale route
             // went unseen while the LAN worked). Each try is reported with its cause, so Devices shows the routes
-            // standing by or offline.
+            // standing by or offline. The move waits while calls or tunnelled connections run over this link (linkBusy).
+            let saidWaiting = false;
             better = setInterval(() => {
               void (async () => {
                 const list = routesOf({ ...p, routes: named, routesOrdered: namedOrdered });
                 const at = list.findIndex((r) => r.url === route.url);
                 const ahead = namedOrdered ? list.slice(0, at < 0 ? list.length : at) : list.filter((r) => routeRank(r.kind) < routeRank(route.kind) && r.url !== route.url);
+                /** @type {(() => void)|null} */
+                let move = null;
                 for (const r of ahead) {
                   if (switched || ws.readyState !== ws.OPEN) return;
                   const t = await probeRoute(r.url, p);
                   send({ type: 'route-results', results: [{ url: r.url, ok: t.ok, ...(t.reason ? { reason: t.reason } : {}) }] });
-                  if (t.ok) {
+                  if (!t.ok) continue;
+                  move = () => {
+                    whenIdle = null;
+                    if (switched || ws.readyState !== ws.OPEN) return;
                     switched = true;
                     movingTo = r.url;
                     closingBecause = `moving to ${r.kind}, which answers again, from ${route.kind}`;
                     log(`${r.kind} answers again; moving to it from ${route.kind}`);
                     ws.close(CLOSE_NORMAL, closeReason(closingBecause));
-                    return;
+                  };
+                  if (linkBusy() && !saidWaiting) {
+                    saidWaiting = true;
+                    log(`${r.kind} answers again; moving to it from ${route.kind} once nothing runs over this link`);
                   }
+                  break;
                 }
+                if (switched || ws.readyState !== ws.OPEN) return;
+                // A route found before that no longer answers is not waited for.
+                whenIdle = move;
+                settled();
                 for (const r of list.filter((x) => x.url !== route.url && !ahead.includes(x))) {
                   if (switched || ws.readyState !== ws.OPEN) return;
                   const t = await probeRoute(r.url, p);
@@ -740,11 +795,15 @@ export function createDeviceClient({
               keeping = keeping.then(() => keepRoutes(p)).then(() => keepPorts(p, m, null)).catch((e) => log(`could not keep what the hub said: ${errorText(e)}`));
             }
             return;
+          case 'agent-part':
+            if (typeof m.data === 'string') agentCalls.get(Number(m.id))?.onPart?.({ ...(m.status !== undefined ? { status: Number(m.status) || 500, headers: m.headers && typeof m.headers === 'object' ? m.headers : {} } : {}), data: m.data }); // not-a-rule: HTTP status
+            return;
           case 'agent-reply': {
             const c = agentCalls.get(Number(m.id));
             if (!c) return;
             agentCalls.delete(Number(m.id));
-            c.resolve({ status: Number(m.status) || 500, headers: m.headers && typeof m.headers === 'object' ? m.headers : {}, body: typeof m.body === 'string' ? m.body : '' }); // not-a-rule: HTTP status
+            c.resolve({ status: Number(m.status) || 500, headers: m.headers && typeof m.headers === 'object' ? m.headers : {}, body: typeof m.body === 'string' ? m.body : '', ...(m.streamed === true ? { streamed: true } : {}) }); // not-a-rule: HTTP status
+            settled();
             return;
           }
           case 'reject':
@@ -758,7 +817,14 @@ export function createDeviceClient({
             if (welcomed) void serve(m, send);
             return;
           case 'mcp':
-            if (mcp && mcp.channel === Number(m.channel)) void mcp.transport.send(m.message).catch((e) => log(`Studio MCP: ${errorText(e)}`));
+            if (mcp && mcp.channel === Number(m.channel)) {
+              const sent = m.message;
+              if (sent?.id !== undefined && sent.method) mcpWaiting.add(sent.id);
+              // The hub gave up on it (a time limit): no answer comes.
+              if (sent?.method === 'notifications/cancelled') mcpWaiting.delete(sent.params?.requestId);
+              void mcp.transport.send(sent).catch((e) => { log(`Studio MCP: ${errorText(e)}`); mcpWaiting.delete(sent?.id); });
+              settled();
+            }
             return;
           case 'tunnel-data':
           case 'tunnel-end':
@@ -784,6 +850,7 @@ export function createDeviceClient({
           log(`the link via ${route.kind} ended: ${reason}`);
         }
         closingBecause = null;
+        whenIdle = null;
         if (watchdog) clearInterval(watchdog);
         if (better) clearInterval(better);
         if (sendNow === send) {
@@ -829,12 +896,16 @@ export function createDeviceClient({
   async function serve(m, send) {
     const handler = Object.hasOwn(METHODS, m.method) ? METHODS[m.method] : null;
     if (!handler) { send({ type: 'response', id: m.id, error: { message: `this app has no '${String(m.method)}'; update it` } }); return; }
+    serving += 1;
     try {
       // The link it came on (its send) goes along: a StudioMCP open checks that link is still the current one.
       const result = await handler(m.params && typeof m.params === 'object' ? m.params : {}, send);
       send({ type: 'response', id: m.id, result: result ?? null });
     } catch (e) {
       send({ type: 'response', id: m.id, error: { message: errorText(e) } });
+    } finally {
+      serving -= 1;
+      settled();
     }
   }
 
@@ -948,6 +1019,7 @@ export function createDeviceClient({
       }
       /** @type {{welcomed: boolean, rejected: string|null, rejectedBy?: string|null, switched: boolean, reason: string, error?: string|null, lasted: number}|null} */
       let outcome = null;
+      let at = '';
       tried.clear();
       // The list's order (a higher route the check just found answering first): the first route that works carries the link.
       const first = movingTo;
@@ -956,6 +1028,7 @@ export function createDeviceClient({
         if (stopped) return;
         setState({ state: 'connecting', route: route.kind, machine: p.machine });
         hubPin = normalPin(p.hubPin);
+        at = route.url;
         outcome = await dial(route, p);
         if (outcome.welcomed || outcome.rejected) break;
         tried.set(route.url, { ok: false, reason: outcome.error ?? null });
@@ -963,7 +1036,7 @@ export function createDeviceClient({
       if (stopped) return;
       if (outcome?.rejected) {
         log(`the hub refused this machine: ${outcome.rejected}`);
-        setState({ state: 'refused', reason: outcome.rejected, ...(outcome.rejectedBy ? { constant: outcome.rejectedBy } : {}), machine: p.machine });
+        setState({ state: 'refused', reason: outcome.rejected, ...(outcome.rejectedBy ? { constant: outcome.rejectedBy } : {}), machine: p.machine, origin: routeOrigin(at, p) });
         await pause(refusedPauseMs);
         continue;
       }

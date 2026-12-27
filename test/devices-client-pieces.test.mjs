@@ -14,6 +14,9 @@ import { MemorySecretStore } from '../src/secrets/index.js';
 import { DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_LINK_PIECES_ABANDONED_MS } from '../src/constants/devices.js';
 import { tmpDir, waitFor } from './helpers.mjs';
 
+/** The higher route a pairing names (app()'s better). */
+const BETTER = 'ws://127.0.0.1:2/devices';
+
 /** A hub that welcomes the app and asks it things, over a fake socket. */
 class FakeHubSocket extends EventEmitter {
   OPEN = 1;
@@ -40,14 +43,27 @@ class FakeHubSocket extends EventEmitter {
   terminate() { if (this.readyState === 3) return; this.readyState = 3; this.emit('close'); }
 }
 
-/** A paired app connected to a fake hub; clock moves its now(). */
-async function app(t) {
+/** A route nothing answers on yet: its socket fails as a refused dial does. */
+class NoRoute extends EventEmitter {
+  OPEN = 1;
+  readyState = 3;
+  constructor() { super(); setImmediate(() => { this.emit('error', new Error('connect ECONNREFUSED')); this.emit('close', 1006, ''); }); }
+  send() {}
+  close() {}
+  terminate() {}
+}
+
+/**
+ * A paired app connected to a fake hub; clock moves its now(). better: the pairing also names a higher route, which
+ * answers only while better.up.
+ */
+async function app(t, { better = null } = /** @type {{better?: {up: boolean}|null}} */ ({})) {
   const dir = tmpDir();
   const script = path.join(dir, 'studio-mcp.mjs');
   const pids = path.join(dir, 'pids.txt');
   fs.writeFileSync(script, "import fs from 'node:fs';\nfs.appendFileSync(process.argv[2], `${process.pid}\\n`);\nprocess.stdin.on('end', () => process.exit(0));\nprocess.stdin.resume();\nsetInterval(() => {}, 1 << 30);\n", 'utf8');
   const secrets = new MemorySecretStore();
-  await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ hubUrl: 'http://127.0.0.1:1', machine: 'mac', token: 'x'.repeat(64) }));
+  await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ hubUrl: 'http://127.0.0.1:1', machine: 'mac', token: 'x'.repeat(64), ...(better ? { routes: [{ kind: 'tailscale', url: BETTER }] } : {}) }));
   const host = /** @type {*} */ (new FakePlaceHost({ machine: 'mac', os: 'mac', remote: false, clock: new FakeClock() }));
   host.captures = new Map();
   host.readCapture = async (/** @type {string} */ rel) => host.captures.get(String(rel)) ?? Buffer.alloc(0);
@@ -58,7 +74,13 @@ async function app(t) {
   const client = createDeviceClient({
     secrets, placeHost: host, version: '3.0.0-test', hostname: 'mac', platform: 'darwin', now: () => clock.at, log: (l) => lines.push(l),
     studioMcp: { kind: 'local', command: process.execPath, args: [script, pids] },
-    connect: () => { hub = new FakeHubSocket(); return /** @type {*} */ (hub); },
+    connect: (url) => {
+      if (url === BETTER && !better?.up) return /** @type {*} */ (new NoRoute());
+      hub = new FakeHubSocket();
+      return /** @type {*} */ (hub);
+    },
+    fetch: /** @type {*} */ (async () => { if (!better?.up) throw new Error('nothing there'); return { ok: true }; }),
+    timing: { betterRouteCheckMs: 25 },
   });
   client.start();
   await waitFor(() => client.state.state === 'connected', 5000, 'the app to connect');
@@ -71,6 +93,31 @@ async function app(t) {
   const started = () => (fs.existsSync(pids) ? fs.readFileSync(pids, 'utf8').split('\n').filter(Boolean).length : 0);
   return { client, host, clock, hub: /** @type {FakeHubSocket} */ (/** @type {*} */ (hub)), currentHub: () => /** @type {FakeHubSocket} */ (/** @type {*} */ (hub)), alive, pids, lines, started };
 }
+
+test('a better route that answers is moved to only once nothing runs over the link: not under a request or an MCP call', async (t) => {
+  const better = { up: false };
+  const a = await app(t, { better });
+  assert.equal(a.client.state.route, 'manual');
+  const first = a.hub;
+  await first.ask('mcp.open', { channel: 1 });
+  const process = (/** @type {*} */ message) => first.emit('message', JSON.stringify({ type: 'mcp', channel: 1, message }));
+  // One call its Studio MCP has not answered, and one request the app still works on.
+  process({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'execute_luau' } });
+  /** @type {(v: *) => void} */
+  let finish = () => {};
+  a.host.listStudioProcesses = () => new Promise((resolve) => { finish = resolve; });
+  const listing = first.ask('host.listStudioProcesses');
+  better.up = true;
+  await waitFor(() => a.lines.some((l) => /^tailscale answers again; moving to it from manual once nothing runs over this link$/.test(l)), 5000, 'the better route to be found');
+  finish([]);
+  assert.deepEqual(await listing, []);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(a.client.state.route, 'manual', 'the MCP call still runs');
+  assert.equal(first.readyState, 1);
+  // The hub gave up on the call (its time limit): the link is idle, and moves at once.
+  process({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 7 } });
+  await waitFor(() => a.client.state.state === 'connected' && a.client.state.route === 'tailscale', 5000, 'the move');
+});
 
 test('a StudioMCP open that waited its turn starts nothing once the app has stopped: no process outlives the app', async (t) => {
   const a = await app(t);

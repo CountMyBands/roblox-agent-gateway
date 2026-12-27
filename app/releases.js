@@ -6,7 +6,8 @@
 // private (UPDATES_REPO), so devices never talk to GitHub: the hub fetches the
 // newest release with this PC's `gh` login (UPDATES_SOURCE), checks the
 // hashes, keeps the files in <data>/updates/<version>/ (the newest
-// UPDATES_KEEP_VERSIONS) and serves them to paired devices over the device
+// UPDATES_KEEP_VERSIONS; each check reads that folder again, since a Mac build
+// may join a version later) and serves them to paired devices over the device
 // port: GET /api/updates, GET /api/updates/download/:name (a device token or
 // the admin token), POST /api/updates/check (the hub). The app on a device
 // downloads its platform's zip from there, checks the hash again and replaces
@@ -124,37 +125,81 @@ export function createReleases({ dataDir, run = null, releases = null, enabled =
   // UPDATES_DEVICES_MATCH_HUB: devices get the release of the hub's own version, and only it.
   const pinned = UPDATES_DEVICES_MATCH_HUB && hubVersion && safeName.test(String(hubVersion)) ? String(hubVersion) : null;
 
-  // Pick up what an earlier run already downloaded (pinned: only the hub's own version).
-  try {
-    const versions = fs.readdirSync(root).filter((name) => fs.existsSync(path.join(root, name, 'latest.json'))).sort(compareVersions);
-    const pick = pinned ? (versions.includes(pinned) ? pinned : null) : versions.at(-1);
-    if (pick) ready = { dir: path.join(root, pick), manifest: JSON.parse(fs.readFileSync(path.join(root, pick, 'latest.json'), 'utf8')) };
-  } catch { /* nothing yet */ }
+  /** What a manifest offers, to tell whether it changed. @param {*} manifest */
+  const offers = (manifest) => (manifest?.assets ?? []).map((/** @type {*} */ a) => `${a.platform} ${a.name} ${a.sha256}`).sort().join('\n');
+  /** @param {*} manifest */
+  const sayReady = (manifest) => log({ type: 'updates', message: `release ${manifest.version} is ready for devices (${manifest.assets.map((/** @type {*} */ a) => a.platform).join(', ')})` });
+
+  /** Pick up what is in the updates folder: from an earlier run, or staged there since by `npm run release` (pinned: only the hub's own version). */
+  function takeStaged() {
+    try {
+      // Never a folder half way in or out (".partial", ".old").
+      const versions = fs.readdirSync(root).filter((name) => !/\.(?:partial|old)$/.test(name) && fs.existsSync(path.join(root, name, 'latest.json'))).sort(compareVersions);
+      const pick = pinned ? (versions.includes(pinned) ? pinned : null) : versions.at(-1);
+      if (!pick) return;
+      const manifest = JSON.parse(fs.readFileSync(path.join(root, pick, 'latest.json'), 'utf8'));
+      if (ready?.manifest.version === manifest.version && offers(ready?.manifest) === offers(manifest)) return;
+      ready = { dir: path.join(root, pick), manifest };
+      if (checkedAt) sayReady(manifest); // not at the start: nothing is new then
+    } catch { /* nothing yet, or `npm run release` is moving it in just now: the next check reads it */ }
+  }
+  takeStaged();
+
+  /**
+   * A release this hub downloaded (fetchedFrom), and its manifest now lists other files (a Mac build that joined later):
+   * downloads those beside the ones already here.
+   * @param {string} tag @param {*} manifest @param {{dir: string, manifest: *}} have
+   */
+  async function addAssets(tag, manifest, have) {
+    const partial = `${have.dir}.partial`;
+    fs.rmSync(partial, { recursive: true, force: true });
+    fs.mkdirSync(partial, { recursive: true });
+    const old = new Map(have.manifest.assets.map((/** @type {*} */ a) => [a.name, a.sha256]));
+    const wanted = manifest.assets.filter((/** @type {*} */ a) => old.get(a.name) !== a.sha256);
+    for (const asset of wanted) await fetchAsset(tag, asset, partial);
+    for (const asset of wanted) await renameWhenFree(path.join(partial, asset.name), path.join(have.dir, asset.name));
+    fs.writeFileSync(path.join(partial, 'latest.json'), JSON.stringify(manifest, null, 2));
+    await renameWhenFree(path.join(partial, 'latest.json'), path.join(have.dir, 'latest.json'));
+    fs.rmSync(partial, { recursive: true, force: true });
+    ready = { dir: have.dir, manifest };
+    sayReady(manifest);
+  }
+
+  /** One file of a release into a folder, its hash checked. @param {string} tag @param {*} asset @param {string} into */
+  async function fetchAsset(tag, asset, into) {
+    if (!safeName.test(asset.name || '')) throw new Error(`release ${tag} lists a file with an unsafe name`);
+    await /** @type {*} */ (source).download(tag, asset.name, into);
+    const hash = await sha256File(path.join(into, asset.name));
+    if (hash !== asset.sha256) throw new Error(`${asset.name} from release ${tag} does not match its SHA-256 in latest.json`);
+  }
 
   async function fetchLatest() {
     if (!source) return;
-    if (pinned && ready?.manifest.version === pinned) return;
+    takeStaged();
+    // Built and staged on this hub: the folder is the release, GitHub only holds a copy of it.
+    if (pinned && ready?.manifest.version === pinned && !ready.manifest.fetchedFrom) return;
     if (pinned && !source.release) throw new Error(`cannot fetch release v${pinned}, the hub's own version`);
-    const { tag, manifest } = pinned ? await /** @type {*} */ (source).release(`v${pinned}`) : await source.latest();
-    if (!manifest?.version || !Array.isArray(manifest.assets)) throw new Error(`release ${tag} has no usable latest.json`);
+    const { tag, manifest: published } = pinned ? await /** @type {*} */ (source).release(`v${pinned}`) : await source.latest();
+    if (!published?.version || !Array.isArray(published.assets)) throw new Error(`release ${tag} has no usable latest.json`);
+    // fetchedFrom, kept in the folder's latest.json, tells a downloaded release from one staged here.
+    const manifest = { ...published, fetchedFrom: tag };
     if (pinned && manifest.version !== pinned) throw new Error(`release ${tag} says it is ${manifest.version}, not the hub's ${pinned}`);
+    if (ready?.manifest.version === manifest.version) {
+      if (ready.manifest.fetchedFrom && offers(ready.manifest) !== offers(manifest)) await addAssets(tag, manifest, ready);
+      return;
+    }
     if (!pinned && ready && compareVersions(manifest.version, ready.manifest.version) <= 0) return;
     if (!safeName.test(String(manifest.version))) throw new Error(`release ${tag} has an unsafe version name`);
     const dir = path.join(root, manifest.version);
     const partial = `${dir}.partial`;
     fs.rmSync(partial, { recursive: true, force: true });
     fs.mkdirSync(partial, { recursive: true });
-    for (const asset of manifest.assets) {
-      if (!safeName.test(asset.name || '')) throw new Error(`release ${tag} lists a file with an unsafe name`);
-      await source.download(tag, asset.name, partial);
-      const hash = await sha256File(path.join(partial, asset.name));
-      if (hash !== asset.sha256) throw new Error(`${asset.name} from release ${tag} does not match its SHA-256 in latest.json`);
-    }
+    for (const asset of manifest.assets) await fetchAsset(tag, asset, partial);
     fs.writeFileSync(path.join(partial, 'latest.json'), JSON.stringify(manifest, null, 2));
     fs.rmSync(dir, { recursive: true, force: true });
     await renameWhenFree(partial, dir);
     ready = { dir, manifest };
-    log({ type: 'updates', message: `release ${manifest.version} is ready for devices (${manifest.assets.map((/** @type {*} */ a) => a.platform).join(', ')})` });
+    sayReady(manifest);
     // The newest UPDATES_KEEP_VERSIONS stay, and always the one just made ready (pinned, it may be older than ones left from before).
     const versions = fs.readdirSync(root).filter((name) => !name.endsWith('.partial') && name !== manifest.version).sort(compareVersions);
     for (const old of versions.slice(0, Math.max(0, versions.length - (UPDATES_KEEP_VERSIONS - 1)))) fs.rmSync(path.join(root, old), { recursive: true, force: true });

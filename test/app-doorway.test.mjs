@@ -162,6 +162,41 @@ test('after a restart, tool calls wait for machines to reconnect (v3 /api/status
   });
 });
 
+test('a call held through a restart waits for the machine it names: a paired one whose app is not back yet, and no other call for it', async () => {
+  await withDoorway({}, async ({ doorway, origin, upstreamPort }) => {
+    const call = (/** @type {number} */ id, /** @type {*} */ args) => post(`${origin}/mcp`, { jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'execute_luau', arguments: args } });
+    // Held while the gateway is down; nothing else tells the doorway it is back.
+    const forAgent = call(1, { target_studio_id: 'agent:1f' });
+    await waitFor(() => doorway.held === 1, 15000, 'the doorway to hold the call');
+    let back = false;
+    const gateway = await fakeGateway(upstreamPort, { status: () => ({ machines: [{ name: 'win', state: 'connected' }, { name: 'agent', ...(back ? { state: 'connected' } : { state: 'down', awaited: true }) }] }) });
+    try {
+      assert.equal((await call(2, { target_studio_id: 'win:2a' })).status, 200, 'a call for a machine that is there goes on');
+      assert.equal((await call(3, { code: 'x' })).status, 200, 'and so does one that names none');
+      const ids = () => gateway.seen.map((entry) => JSON.parse(entry.body).id);
+      await sleep(300);
+      assert.deepEqual(ids(), [2, 3], 'the held call still waits for its machine');
+      back = true;
+      assert.equal((await forAgent).status, 200);
+      assert.deepEqual(ids(), [2, 3, 1]);
+    } finally { await gateway.close(); }
+  });
+});
+
+test('a machine that stays away holds a call for it only as long as warmMs', async () => {
+  await withDoorway({ warmMs: 300 }, async ({ origin, upstreamPort }) => {
+    const gateway = await fakeGateway(upstreamPort, { status: () => ({ machines: [{ name: 'agent', state: 'down', awaited: true }] }) });
+    try {
+      const started = Date.now();
+      assert.equal((await post(`${origin}/mcp`, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'open_place', arguments: { machine: 'agent' } } })).status, 200);
+      assert.ok(Date.now() - started >= 250, 'it waited');
+      const second = Date.now();
+      assert.equal((await post(`${origin}/mcp`, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'open_place', arguments: { machine: 'agent' } } })).status, 200);
+      assert.ok(Date.now() - second < 250, 'after that nothing waits');
+    } finally { await gateway.close(); }
+  });
+});
+
 test('a request whose agent gave up while held is never delivered', async () => {
   // No timing guesses: abort only once the doorway is holding the request, and bring the gateway up only once
   // the doorway has seen the agent hang up and let the request go (held back to 0).
@@ -349,6 +384,25 @@ test('control: a doorway still starting after the wait keeps its own token in do
   assert.notEqual(token, 'old', 'the late doorway answers only this token');
   assert.match(token, /^[0-9a-f]+$/);
   assert.ok(lines.some((l) => /pid 4242\) has not answered within 0 s; it is still running, so doorway.json keeps its token/.test(l)), lines.join('\n'));
+});
+
+test('control: at the app\'s start a doorway too slow to come up is stopped before the gateway takes the public port; the watchdog leaves one to come up', async () => {
+  const dataDir = tmpDir();
+  const ports = await testPorts();
+  const lines = [];
+  let running = true;
+  /** @type {number[]} */
+  const killed = [];
+  const control = createDoorwayControl({
+    dataDir, ports, spawn: () => ({ pid: 4242, on() {}, unref() {} }), findNode: () => '/fake/node', timing: { ...TIMING, startWaitMs: 200 }, isAlive: () => running, log: (l) => lines.push(l),
+    processName: async () => 'node.exe', kill: (pid) => { killed.push(pid); running = false; },
+  });
+  assert.equal(await control.ensure(), false);
+  assert.deepEqual(killed, [], 'behind a running gateway it may still come up');
+  assert.equal(await control.ensure({ atStart: true }), false);
+  assert.deepEqual(killed, [4242]);
+  assert.ok(lines.some((l) => /^Stopped doorway pid 4242/.test(l)), lines.join('\n'));
+  assert.ok(lines.some((l) => /^Doorway did not start/.test(l)));
 });
 
 test('control: a refused stop is logged with its reason, and the old doorway stays', async () => {

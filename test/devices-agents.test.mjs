@@ -238,6 +238,60 @@ test("stopping the hub: the features stop while the paired machines are still re
   assert.equal(during.page, 503);
 });
 
+test('an agent on the device hears a call\'s progress while it runs; its session keeps its owner after a hub restart, another machine\'s never counts', async () => {
+  const { gw } = await hub();
+  const d = await device('imac');
+  let agent = null;
+  /** @type {() => void} */
+  let finish = () => {};
+  try {
+    await d.app.client.pair({ hubUrl: gw.devices.base, code: CODE });
+    await waitFor(() => gw.backends.get('imac')?.state === 'connected', 15000, 'the paired machine');
+    agent = await agentOn(d.app.agentMcp.url);
+    const real = gw.router.call.bind(gw.router);
+    /** @type {*[]} */
+    const seen = [];
+    const gate = new Promise((resolve) => { finish = () => resolve(undefined); });
+    gw.router.call = /** @type {*} */ (async (/** @type {string} */ name, /** @type {*} */ args, /** @type {*} */ ctx) => {
+      seen.push(ctx.session);
+      if (args.intent !== 'slow') return real(name, args, ctx);
+      ctx.push('2 ahead in line');
+      await gate;
+      return { content: [{ type: 'text', text: 'done' }] };
+    });
+    /** @type {string[]} */
+    const heard = [];
+    const slow = agent.callTool({ name: 'list_roblox_studios', arguments: { intent: 'slow' } }, undefined, { onprogress: (p) => heard.push(String(p.message)) });
+    await waitFor(() => heard.length, 5000, 'the progress while the call still runs');
+    assert.match(heard[0], /2 ahead in line/);
+    finish();
+    assert.equal(textOf(await slow), 'done');
+
+    // An app from before this never asks for parts: it gets the whole answer at the end.
+    const whole = await d.app.client.agent({ method: 'POST', headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json' }, body: { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'list_roblox_studios', arguments: { intent: 'whole' } } } });
+    assert.equal(whole.streamed, undefined);
+    assert.match(whole.body, /"id":9/);
+
+    // A restarted hub knows no session: the agent's own id is its device's again, not nobody's.
+    const id = seen[0];
+    assert.ok(id);
+    gw.router.clients.sessions.clear();
+    await agent.callTool({ name: 'list_roblox_studios', arguments: { intent: 'after' } });
+    assert.equal(seen.at(-1), id, 'the call still says whose it is');
+    assert.equal(gw.router.clients.deviceOf(id), 'imac');
+    // An id another machine holds still counts as none.
+    gw.router.clients.sessions.clear();
+    gw.router.clients.open(id, { name: 'codex-mcp-client' });
+    await agent.callTool({ name: 'list_roblox_studios', arguments: { intent: 'borrowed' } });
+    assert.equal(seen.at(-1), undefined);
+  } finally {
+    finish();
+    await agent?.close().catch(() => {});
+    await d.app.stop();
+    await gw.close();
+  }
+});
+
 test('observe mode: an agent on the device gets the same refusal as one on the hub', async () => {
   const { gw } = await hub({ mode: 'observe' });
   const d = await device('laptop');

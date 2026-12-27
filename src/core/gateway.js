@@ -198,11 +198,11 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     authorize: async (req) => (authRef ? authRef.callerOf(req) : null),
     pairing: () => pairingRef,
     // Agents on a paired device: run by the hub's own agent endpoint, as that device (DEVICES_AGENT_MCP_VIA_LINK).
-    agents: async (machine, req) => {
+    agents: async (machine, req, o = {}) => {
       if (!endpointRef) throw new Error('The hub is still starting.');
       // The hub is stopping: nothing runs, and that machine's app holds the call for the next gateway, as the doorway does here.
       if (stoppingSince && String(req?.method ?? '').toUpperCase() === 'POST') return heldReply(req.body, { tool: String(req.body?.params?.name ?? req.body?.method ?? 'the call'), since: stoppingSince });
-      return endpointRef.handleLink(req, { owner: ownerOf({ device: machine }) });
+      return endpointRef.handleLink(req, { owner: ownerOf({ device: machine }), ...o });
     },
     // The dashboard on the device port, for paired machines' tokens.
     dashboard: () => (stoppingSince ? /** @type {*} */ (stoppingApi) : apiRef),
