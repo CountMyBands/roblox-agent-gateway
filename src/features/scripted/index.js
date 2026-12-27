@@ -1862,7 +1862,7 @@ export function createFeature(ctx) {
             const check = await network.restore({ target: lost || playCrashed ? null : copy, copy: /** @type {string} */ (copy), machine: lagged.machine, value: lagged.value, label, solo: lagged.solo });
             activity.event({ type: 'run-playtest', machine: lagged.machine, ...(copy ? { studio: copy } : {}), message: `${label}: network settings restored after the run (${JSON.stringify(check).slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)})` });
           } catch (e) {
-            activity.event({ type: 'run-playtest', machine: lagged.machine, message: `${label}: restoring the network settings after the run failed: ${errorText(e)}` });
+            activity.event({ type: 'run-playtest', machine: lagged.machine, message: `${label}: restoring the network settings after the run failed: ${errorText(e)}; they go back when '${lagged.machine}' can be reached again` });
           }
         }
         const t1 = now();

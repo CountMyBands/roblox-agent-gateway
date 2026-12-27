@@ -2032,7 +2032,8 @@ export const PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE = true;
  * Where the machine settings network windows would put back are kept until they are back, in the data folder:
  * {"<machine>": seconds}.
  *
- * Why: a gateway that stops between setting a delay and putting the file back must still put it back.
+ * Why: a gateway that stops between setting a delay and putting the file back must still put it back, and so must a
+ *   run whose machine could not be reached as it ended.
  * Applies to: run_playtest
  */
 export const PLAYTESTS_SCRIPTED_NETWORK_RESTORE_FILE = 'network-restore.json';
