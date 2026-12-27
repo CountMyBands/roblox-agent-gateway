@@ -1348,6 +1348,27 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   const making = (r) => [...starting].some((s) => s.machine === r.machine && s.file && sameFile(s.file, r.file));
 
   /**
+   * A restart of a copy (launch/restart.js): reopen ends its window and opens its file again. The launch can wait for the
+   * gap between launches, and meanwhile the copy stays the gateway's: it keeps its record and its slot (making), and
+   * the old window leaving the list is this restart, not a copy that closed.
+   * @template T @param {string} targetStudioId @param {() => Promise<T>} reopen @returns {Promise<T>}
+   */
+  async function whileReopening(targetStudioId, reopen) {
+    const copy = testCopyOf(targetStudioId);
+    if (!copy) return reopen();
+    const slot = { machine: copy.machine, file: copy.file };
+    starting.add(slot);
+    closingNow.add(targetStudioId);
+    try {
+      return await reopen();
+    } finally {
+      closingNow.delete(targetStudioId);
+      starting.delete(slot);
+      wake();
+    }
+  }
+
+  /**
    * Ends a test copy's Studio and deletes its file. close_studio calls this
    * for test copies; so do the sweeps (with the Decision that closed it).
    * @param {string} targetStudioId @param {string} [why] @param {Omit<DecisionInit, 'action'|'summary'>} [reason] the rule or constant behind an automatic close
@@ -1610,7 +1631,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     let changed = false;
     for (const [key, r] of registry) {
       const launch = launcher.stateOf(r.machine, r.file);
-      const ended = launch ? ['closed', 'failed', 'open_without_mcp'].includes(launch.outcome) : r.opened && !making(r);
+      const ended = !making(r) && (launch ? ['closed', 'failed', 'open_without_mcp'].includes(launch.outcome) : r.opened);
       // A copy built with open: false leaves with its file, cleared from the machine's copy folder after
       // TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS (never while it is being opened, nor once open_place opened its file).
       const stale = !r.opened && !launch && !making(r) && t - Date.parse(r.openedAt) > TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS * DAY;
@@ -1729,7 +1750,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   }
 
   return {
-    open, openForAgent, saveFirst, build, testCopyOf, syncCopy, closeCopy, windowGone, touch, notePlaytest, closeIdle, sweep, list, beingMade, launchingFor, byTarget, openCount, downloadPlace: download,
+    open, openForAgent, saveFirst, build, testCopyOf, syncCopy, closeCopy, whileReopening, windowGone, touch, notePlaytest, closeIdle, sweep, list, beingMade, launchingFor, byTarget, openCount, downloadPlace: download,
     playChildren, stopPlayChildren, playtestMachines, reserve,
     /** Everyone waiting for room looks again now (an update started: run_playtest's waits may end). */
     wakeWaiters: wake,

@@ -43,7 +43,7 @@ async function setup(o = {}) {
   };
   const roblox = fakeRoblox(o.roblox);
   const signIn = createSignIn({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost } });
-  const launch = createLaunch({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost, studios: w.studios, signIn: signIn.watch, sleep: w.clock.sleep, findUniverse: async (id) => id } });
+  const launch = createLaunch({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost, studios: w.studios, signIn: signIn.watch, sleep: w.clock.sleep, findUniverse: async (id) => id, ...(o.playtestHolder ? { playtestHolder: o.playtestHolder } : {}) } });
   const tc = createTestCopies({
     ...w, now: w.clock.now,
     deps: { launch, signIn: signIn.watch, projects, sleep: w.clock.sleep, fetch: roblox.fetch, credentials: () => ({ apiKey: 'KEY', cookie: 'COOKIE' }), gitState: async () => ({ commit: 'abc123', branch: 'main', uncommittedFiles: 0 }), ...o.deps },
@@ -1083,6 +1083,49 @@ test("the user's Restart on a copy keeps its file and purpose (even with edits);
   assert.equal(stopped.ok, true, stopped.error);
   assert.equal(stopped.unsaved_work, 'test_copy');
   assert.deepEqual(s.tc.copies.list(), [], 'closed and gone from the list');
+});
+
+test("the user's Restart on a copy that does not answer reopens it, found by its file when its Studio runs under another pid; it keeps its purpose and slot while the launch waits its turn", async () => {
+  /** @type {{state: string}|null} */
+  let holder = null;
+  const s = await setup({ playtestHolder: () => holder });
+  const r = await s.open({ project: 'harbor' }, { intent: 'Verify the edge cleanup fix' });
+  const id = r.opened.target_studio_id;
+  const host = s.hosts.get('agent');
+  // It answers and an agent plays in it: Restart leaves it alone.
+  holder = { state: 'playing' };
+  const busy = await s.launch.userActions.run(id, 'restart');
+  assert.equal(busy.ok, false);
+  assert.match(busy.error, /a playtest is running there/);
+  // Then it hangs, and its Studio had relaunched itself: the recorded pid is gone.
+  s.studios.get(id).answers = false;
+  host.processes.clear();
+  const pid = host.addProcess({ file: r.file }, 5);
+  /** @type {*[]} */
+  const seen = [];
+  const launch = host.launch.bind(host);
+  host.launch = async (/** @type {*[]} */ ...a) => {
+    // Devices polls the list, and the old window leaves it, before the new launch has a record.
+    seen.push(s.tc.copies.list().map((c) => [c.purpose, c.state]), s.tc.copies.openCount('agent'));
+    return launch(...a);
+  };
+  const stopStudio = host.stopStudio.bind(host);
+  host.stopStudio = async (/** @type {*[]} */ ...a) => {
+    await stopStudio(...a);
+    s.studios.remove(id);
+    s.tc.copies.windowGone(id);
+    for (let i = 0; i < 5; i += 1) await new Promise((ok) => setImmediate(ok));
+  };
+  const done = await s.launch.userActions.run(id, 'restart');
+  assert.equal(done.ok, true, done.error);
+  assert.deepEqual(host.stops.map((x) => x.pid), [pid]);
+  assert.deepEqual(seen, [[['Verify the edge cleanup fix', 'starting']], 1]);
+  for (let i = 0; i < 20 && s.tc.copies.list()[0]?.state !== 'open'; i += 1) await s.clock.sleep(1000);
+  const [copy] = s.tc.copies.list();
+  assert.deepEqual([copy.purpose, copy.state], ['Verify the edge cleanup fix', 'open']);
+  assert.notEqual(copy.target, id);
+  assert.equal(host.launches.at(-1).spec.file, r.file);
+  assert.equal(s.tc.copies.openCount('agent'), 1);
 });
 
 test('a copy built with open: false stays a test copy with its purpose for as long as its file is kept (no shorter window), and leaves with the file', async () => {
