@@ -41,7 +41,7 @@ import { TEST_COPIES_CLOSE_ABANDONED } from '../../constants/testCopies.js';
 import {
   SIGN_IN_AFTER_LAUNCH_CHECK_EVERY_MS, SIGN_IN_AFTER_LAUNCH_CHECK_MS, SIGN_IN_AFTER_LAUNCH_CHECK_MS_TEXT, SIGN_IN_LAUNCH_SLACK_MS,
 } from '../../constants/signIn.js';
-import { writeFileAtomic } from '../../core/files.js';
+import { isJsonObject, readStore, writeFileAtomic } from '../../core/files.js';
 import { MACHINES_MODE_OPEN_PLACE_TEXT } from '../../constants/machines.js';
 import { machineMode, openPlaceHere } from '../../core/machineMode.js';
 
@@ -136,9 +136,10 @@ export const realSleep = (ms, signal) => new Promise((resolve) => {
  */
 export function createLauncher({ rules, activity, hostFor, studios, guard, signIn = null, dataDir, now = Date.now, sleep = realSleep, findUniverse = universeLookup(fetch), onConnected = () => {}, startPageOf = async () => null, startPageWindowOf = async () => null, onSettled = () => {}, exampleMachine = () => 'machine', processOf = null, openPlaceMachines = () => [] }) {
   const file = path.join(dataDir, 'launches.json');
+  const loaded = readStore(file, (s) => Array.isArray(s.records) && s.records.every(isJsonObject));
+  if (loaded.error) activity.event({ type: 'open-place', message: loaded.error.message });
   /** @type {LaunchRecord[]} */
-  let records = [];
-  try { records = JSON.parse(fs.readFileSync(file, 'utf8')).records || []; } catch { records = []; }
+  let records = loaded.data?.records ?? [];
   // Launches an earlier process left unfinished (STUDIO_LAUNCH_RESUME_AFTER_RESTART): resumeLeftover() watches them.
   const leftover = new Set(records.filter((r) => !TERMINAL.has(r.outcome)));
   /** @type {Map<string, Promise<Outcome>>} */
@@ -171,6 +172,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   function save() {
     const cutoff = now() - STUDIO_LAUNCH_RECORD_TTL_MS;
     records = records.filter((r) => r.launchedAt > cutoff || !TERMINAL.has(r.outcome)).slice(-STUDIO_LAUNCH_RECORD_LIMIT);
+    if (loaded.error) return;
     wanted++;
     writing ??= writeLoop();
   }

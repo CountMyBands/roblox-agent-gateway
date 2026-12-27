@@ -336,6 +336,11 @@ test('the route an app came in on has worked from it (its hello names it); a fil
     assert.equal(bad.routeList('laptop').find((r) => r.id === 'lan')?.worked, false);
     assert.ok(activity.list().some((e) => String(e.message).includes('could not read the routes machines have used')));
   } finally { await bad.close({ quitting: true }); }
+  const next = await linkWithApp({ routesWorkedFile: file, said: (port) => `ws://127.0.0.2:${port}${DEVICES_LINK_PATH}` });
+  try {
+    assert.equal(next.link.routeList('laptop').find((r) => r.kind === 'lan').worked, true);
+    assert.equal(fs.readFileSync(file, 'utf8'), '{ not json');
+  } finally { await next.close(); }
 });
 
 test('the app dials its routes in list order; only a higher route the route check just found answering goes first', () => {

@@ -52,6 +52,17 @@ function hubHome() {
 /** A Rules registry stand-in Activity's Decisions need (constants only). */
 const rulesStub = /** @type {*} */ ({ def: () => { throw new Error('no rules here'); }, effective: () => ({}) });
 
+test('remembering a project leaves an unreadable recent list intact', () => {
+  const dataDir = tmpDir();
+  const file = path.join(dataDir, ROJO_PICKER_RECENT_FILE);
+  fs.writeFileSync(file, '{broken');
+  const activity = new Activity(rulesStub);
+  const picker = createPicker({ hub: () => 'win', projects: () => [], activity, dataDir });
+  picker.remember('win', { projectPath: 'default.project.json', name: 'Hollow Game' });
+  assert.equal(fs.readFileSync(file, 'utf8'), '{broken');
+  assert.ok(activity.list().some((e) => e.message?.includes(file)));
+});
+
 test('the hub: recent projects first (the gateway\'s own, then ones added before), then project files found in the usual folders, bounded', async () => {
   const home = hubHome();
   const dataDir = tmpDir();

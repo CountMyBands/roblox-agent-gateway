@@ -22,6 +22,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileOffThread } from '../../core/offThreadExec.js';
+import { readStore, writeFileAtomic } from '../../core/files.js';
 import { pickedText } from '../../core/playtestPick.js';
 import { inUseText, purposeFrom } from '../../core/testCopy.js';
 import { fill, errorText } from '../../core/text.js';
@@ -207,14 +208,13 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
 
   /** @type {Map<string, CopyRecord>} */
   const registry = new Map();
-  try {
-    for (const r of JSON.parse(fs.readFileSync(registryFile, 'utf8')).copies ?? []) if (r?.machine && r?.file) registry.set(keyOf(r.machine, r.file), r);
-  } catch { /* none yet */ }
+  const loaded = readStore(registryFile, (s) => Array.isArray(s.copies) && s.copies.every((/** @type {*} */ r) => r?.machine && r?.file));
+  if (loaded.error) activity.event({ type: 'test-copy', message: loaded.error.message });
+  for (const r of loaded.data?.copies ?? []) registry.set(keyOf(r.machine, r.file), r);
   const saveRegistry = () => {
+    if (loaded.error) return;
     try {
-      fs.mkdirSync(dataDir, { recursive: true });
-      fs.writeFileSync(`${registryFile}.tmp`, `${JSON.stringify({ copies: [...registry.values()] }, null, 2)}\n`, 'utf8');
-      fs.renameSync(`${registryFile}.tmp`, registryFile);
+      writeFileAtomic(registryFile, `${JSON.stringify({ copies: [...registry.values()] }, null, 2)}\n`);
     } catch (e) {
       activity.event({ type: 'test-copy', message: `could not save test-copies.json: ${errorText(e)}` });
     }

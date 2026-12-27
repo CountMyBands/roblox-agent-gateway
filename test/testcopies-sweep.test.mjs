@@ -4,6 +4,8 @@
 // window, and strays only on machines whose Studio list came back.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { createFakeWorld } from '../src/machines/placeHostFake.js';
 import { createFeature as createLaunch } from '../src/features/launch/index.js';
 import { createFeature as createTestCopies } from '../src/features/testCopies/index.js';
@@ -15,6 +17,7 @@ async function setup(o = {}) {
   const w = await createFakeWorld({ values: { machines: { agent: { 'machines.mode': 'both', ...o.agent } } } });
   w.router.mode = o.mode ?? 'full'; // these tests are about what the gateway does in full mode; observe mode: test/testcopies-observe.test.mjs
   const active = new Set();
+  if (o.broken) fs.writeFileSync(path.join(w.dataDir, 'test-copies.json'), '{broken');
   const unresponsive = [];
   const launch = createLaunch({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost, studios: w.studios, sleep: w.clock.sleep, findUniverse: async (id) => id } });
   const tc = createTestCopies({
@@ -33,6 +36,14 @@ async function setup(o = {}) {
   };
   return { ...w, launch, tc, openCopy, active, unresponsive, sweep: () => tc.copies.sweep() };
 }
+
+test('opening a copy leaves an unreadable registry intact', async () => {
+  const s = await setup({ broken: true });
+  await s.openCopy();
+  const file = path.join(s.dataDir, 'test-copies.json');
+  assert.equal(fs.readFileSync(file, 'utf8'), '{broken');
+  assert.ok(s.activity.list().some((e) => e.message?.includes(file)));
+});
 
 test('a copy no tool touched for testCopies.idleCloseMinutes is closed and its file deleted; a touch resets the clock', async () => {
   const s = await setup();

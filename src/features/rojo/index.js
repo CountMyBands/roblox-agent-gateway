@@ -176,10 +176,11 @@ export function createFeature(ctx) {
   // ------------------------------------------------------------ the leases on disk (ROJO_LEASES_FILE)
 
   const leasesFile = path.join(dataDir, ROJO_LEASES_FILE);
+  let leasesUnreadable = false;
   let lastSaved = '';
   /** Writes the leases when they changed (whole file, renamed into place). */
   function saveLeases() {
-    if (!ROJO_LEASES_KEEP_ACROSS_RESTARTS) return;
+    if (!ROJO_LEASES_KEEP_ACROSS_RESTARTS || leasesUnreadable) return;
     const value = { schemaVersion: ROJO_LEASES_SCHEMA_VERSION, leases: leases.save() };
     const text = `${JSON.stringify(value, null, 2)}\n`;
     if (text === lastSaved) return;
@@ -200,16 +201,19 @@ export function createFeature(ctx) {
   function loadLeases() {
     if (!ROJO_LEASES_KEEP_ACROSS_RESTARTS) return;
     /** @param {string} why */
-    const empty = (why) => activity.decide({
-      constant: 'rojo.ROJO_LEASES_KEEP_ACROSS_RESTARTS', action: 'skip',
-      summary: `Started with no Rojo leases: ${why}`, detail: { file: leasesFile, why },
-    });
+    const empty = (why) => {
+      leasesUnreadable = true;
+      activity.decide({
+        constant: 'rojo.ROJO_LEASES_KEEP_ACROSS_RESTARTS', action: 'skip',
+        summary: `Started with no Rojo leases: ${why}. The file will not be overwritten. Check it and restart the gateway.`, detail: { file: leasesFile, why },
+      });
+    };
     /** @type {*} */
     let raw;
     try {
-      if (!fs.existsSync(leasesFile)) { activity.event({ type: 'rojo', message: 'no saved Rojo leases: starting with none' }); return; }
       raw = JSON.parse(fs.readFileSync(leasesFile, 'utf8'));
     } catch (e) {
+      if (/** @type {NodeJS.ErrnoException} */ (e).code === 'ENOENT') { activity.event({ type: 'rojo', message: 'no saved Rojo leases: starting with none' }); return; }
       empty(`${ROJO_LEASES_FILE} could not be read (${e instanceof Error ? e.message : e})`);
       return;
     }
