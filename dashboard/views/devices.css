@@ -362,5 +362,44 @@
 @media (max-width: 600px) {
   .dv-legend > span { display: none; }
   .dv.panel-open .dv-panel { inset: 0; width: auto; border: 0; border-radius: 0; box-shadow: none; }
-  .dv-setup { top: 12px; left: 12px; right: 12px; width: auto; max-height: calc(100% - 72px); overflow: auto; }
+  .dv-add { min-height: 40px; }
 }
+
+/* ---------- A phone: the machines as a list (devicesPhone.js) in place of the map. Its rows are the map's .dv-row,
+   taller for a finger; the panel opens over it. */
+.dv-phone { display: none; }
+.dv.phone .dv-canvas, .dv.phone .dv-legend { display: none; }
+.dv.phone .dv-phone { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 24px; overflow-y: auto; }
+.dv.phone .dv-setup { position: static; flex: none; width: auto; box-shadow: none; }
+.dv-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.dv-mcard { background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--radius); overflow: hidden; }
+.dv-mcard.lv-critical { border: 1.5px solid var(--critical); }
+.dv-mcard.lv-needs { border: 1.5px solid var(--warn); }
+.dv-mcard.lv-offline { border-style: dashed; }
+.dv-mcard.sel { border: 2px solid var(--accent); }
+.dv-mcard-h { display: flex; align-items: stretch; min-height: 58px; }
+.dv-mcard-h button { border: 0; background: transparent; font: inherit; cursor: pointer; }
+.dv-mcard-h button:active { background: var(--raised); }
+.dv-mcard-h button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius); }
+.dv-mcard-main { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 3px; padding: 10px 12px; text-align: left; }
+.dv-mcard-r1 { display: flex; align-items: center; gap: 7px; min-height: 20px; min-width: 0; }
+.dv-mcard-r1 > svg { width: 15px; height: 15px; flex: none; color: var(--ink-2); }
+.dv-mcard-r1 .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; color: var(--ink); }
+.dv-mcard.lv-offline .dv-mcard-r1 > svg, .dv-mcard.lv-offline .nm { color: var(--muted); }
+.dv-mcard-r1 .tag { flex: none; height: 18px; font-size: 11px; }
+.dv-mcard-r1 .r { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); }
+.dv-mcard-r1 .st.ic { display: inline-flex; color: var(--muted); }
+.dv-mcard-r1 .st.ic svg { width: 14px; height: 14px; }
+.dv-mcard-r1 .st.critical, .dv-mcard-r2 .critical, .dv-row .from.critical { color: var(--critical); }
+.dv-mcard-r1 .st.needs, .dv-mcard-r2 .needs, .dv-row .from.needs { color: var(--warn); }
+.dv-mcard-r2 { display: block; padding-left: 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 1.35; color: var(--muted); }
+.dv-mcard-r2 b { font-weight: 500; }
+.dv-mcard-tog { flex: none; width: 44px; display: flex; align-items: center; justify-content: center; color: var(--muted); }
+.dv-mcard-tog svg { width: 16px; height: 16px; }
+.dv-mcard-tog.open svg { transform: rotate(180deg); }
+.dv-mcard .dv-row { min-height: 44px; padding-top: 7px; padding-bottom: 7px; }
+.dv-mcard .dv-row .r { font-size: 11.5px; }
+.dv-mcard .dv-row .from .rojo-r { margin-right: 4px; }
+.dv-mcard .dv-kid .dv-row { min-height: 40px; }
+.dv-mcard .dv-kid::before { height: 24px; }
+.dv-mcard .dv-kid + .dv-kid::before { top: -24px; height: 44px; }

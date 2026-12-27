@@ -54,7 +54,7 @@ This guide defines the visual rules, interaction model, and backend contracts fo
 - **Overlays over the app (`.scrim`):** `Settings` opens as a centered floating pop-up window over the app; `Connect` opens as a compact `480px` dialog over the app; creation dialogs (`+ Add machine`, `Serve Rojo project`, `+ Add key`, `Set cookie`) also open over the app.
 - **Sidebar badges:** Amber count pills only when action is needed (`Uploads` waiting, `Keys` slot issues, counted and coloured exactly as the Triage Pill lists them); dot on `Devices` when a machine is unreachable/signed out or a Rojo sync gave up.
 - **A read that fails:** the last known counts stay, and a page that has stopped updating says so in one grey line under the topbar (`Not updating since 14:05`) until it reads again.
-- **Narrow screens (a phone, a tablet; the app's own window is never this narrow):** up to `900px` the sidebar is a bar along the bottom (icon over name) and Settings fills the screen with its pages in one sideways row; up to `600px` panels fill the page and side-by-side parts stack. Every stylesheet uses these two steps.
+- **Narrow screens (a phone, a tablet; the app's own window is never this narrow):** up to `900px` the sidebar is a bar along the bottom (icon over name) and Settings fills the screen with its pages in one sideways row; up to `600px` panels fill the page, side-by-side parts stack, and Devices lists its machines instead of drawing the map (`devicesPhone.js`). Every stylesheet uses these two steps.
 
 ### Topbar (`52px`)
 1. **Return chip** (`← <Origin>`), shown after any cross-tab jump (also `Alt+←`), restoring exact prior tab and selection.

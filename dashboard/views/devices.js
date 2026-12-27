@@ -7,10 +7,12 @@
 // host (hostRojo.js); click a Rojo project, on whichever machine hosts it, to
 // choose which window it syncs into; click a Studio window or test copy for its
 // basics (uptime, place, state).
+// On a phone the map is a plain list of the same machines (devicesPhone.js).
 // Data: GET /api/devices-map every 3 s (paused while the page is hidden).
 import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, routeName, routeFailLine, ROUTE_WORDS, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK, panelRoute, agoWords, modeMarks, MODES } from '../ui.js';
 import { get, getShared, peekShared, post, isHub, can, deviceMayChange } from '../api.js';
 import { projectPanel } from './projectPanel.js';
+import { PHONE_QUERY, phoneCard, phoneMachine, phoneOrder } from './devicesPhone.js';
 import { RAW_TARGET_ID, PLACE_ID_SUFFIX, AGENT_COPY_NAME, NO_GAME_NAME, gameNameFrom, copyGame, copyTitle, readableStudioName, isReferenceCopy, referenceName, studioName } from '../names.js';
 export { copyGame, copyTitle, readableStudioName, isReferenceCopy, referenceName, studioName };
 
@@ -470,7 +472,8 @@ export function buildModel(map, now = Date.now()) {
       const placed = new Set();
       const studioRow = (/** @type {string} */ id) => {
         const s = studios.get(id);
-        const holds = rojo.filter((r) => holderOf(r) === id).map((r) => r.project);
+        const held = rojo.filter((r) => holderOf(r) === id);
+        const holds = held.map((r) => r.project);
         const sd = syncDownByStudio.get(id) ?? null;
         const baseStatus = windowStatus(s, { now });
         // A dropped sync is quiet (grey Not syncing on an idle window); one a run needs is the project row's alone, not
@@ -478,7 +481,7 @@ export function buildModel(map, now = Date.now()) {
         const status = sd && baseStatus.tone === 'idle' && !syncDownLoud(sd) ? syncDownStatus(sd, sd.projectName) : baseStatus;
         placed.add(id);
         studioCount += 1;
-        return { kind: 'studio', id, name: readableStudioName(s, id), status, holds, syncDown: sd, sessions: sessionsFor(id, null, s), studio: s ?? null, reference: s?.kind === 'reference' };
+        return { kind: 'studio', id, name: readableStudioName(s, id), status, holds, holdsNames: held.filter((r) => syncLink(r, now) === 'connected').map((r) => r.name || r.project), syncDown: sd, sessions: sessionsFor(id, null, s), studio: s ?? null, reference: s?.kind === 'reference' };
       };
       for (const r of hosted.filter((x) => rojoGroup.get(x) === g)) {
         const holder = holderOf(r);
@@ -490,7 +493,9 @@ export function buildModel(map, now = Date.now()) {
               : holder && syncLink(r, now) === 'connecting' ? { word: 'Connecting', state: 'connecting', tip: 'Waiting for the window to confirm the sync', tone: 'idle' }
                 : holder && syncLink(r, now) !== 'connected' ? { word: 'Not syncing', state: 'notSyncing', tip: 'The window is not confirming this sync', tone: 'idle' }
                   : holder ? { word: '', tip: '', tone: 'use' } : { ...STATUS.idle, tip: 'Serving, no window syncs it', tone: 'idle' };
-        g.rows.push({ kind: 'rojo', id: r.project, name: r.name || r.project, port: r.port, state: r.state, status, holder, syncDown: sd, holderLabel: holder ? `${labelOf(holder.slice(0, holder.indexOf(':')))} · ${studioName({ target_studio_id: holder, name: r.syncing?.name }, studios.get(holder), map)}` : null });
+        const holderMachine = holder ? labelOf(holder.slice(0, holder.indexOf(':'))) : null;
+        const holderWindow = holder ? studioName({ target_studio_id: holder, name: r.syncing?.name }, studios.get(holder), map) : null;
+        g.rows.push({ kind: 'rojo', id: r.project, name: r.name || r.project, port: r.port, state: r.state, status, holder, syncDown: sd, holderMachine, holderWindow, holderLabel: holder ? `${holderMachine} · ${holderWindow}` : null });
         if (holder || sd) g.active = true;
         // Its holder right below it, when the holder is in this group (a short straight sync wire).
         if (holder && (g.source.studios ?? []).includes(holder) && !folded.has(holder)) {
@@ -1165,6 +1170,10 @@ export async function mount(ctx) {
   /** @type {Element[]} */ let activeHiEls = [];
   let lastCanvasSize = '';
   let alive = true;
+  /** A phone: the machines as a list (devicesPhone.js) in place of the map. */
+  const phoneMq = window.matchMedia(PHONE_QUERY);
+  /** The machines whose lists show on a phone, by id; null until the first draw (one machine alone starts open). @type {Set<string>|null} */
+  let openOnPhone = null;
 
   const root = h('div', { class: 'dv' });
   const canvas = h('div', { class: 'dv-canvas', role: 'region', 'aria-label': 'Devices map' });
@@ -1199,12 +1208,22 @@ export async function mount(ctx) {
   /** @type {*} */ let setup = null;
   let setupSig = '';
   let setupBusy = false;
-  root.append(canvas, setupEl, legend, panelEl);
+  const phoneList = h('ul', { class: 'dv-list', 'aria-label': 'Machines' });
+  const phoneEl = h('div', { class: 'dv-phone' }, phoneList);
+  root.append(canvas, phoneEl, setupEl, legend, panelEl);
   render(view, root);
+  /** The map or the list, by the page's width; Get started floats over the map and heads the list. */
+  const layOut = () => {
+    root.classList.toggle('phone', phoneMq.matches);
+    if (phoneMq.matches) phoneEl.prepend(setupEl); else root.insertBefore(setupEl, legend);
+  };
+  layOut();
+  const onPhoneChange = () => { layOut(); fittedOnce = false; lastMapSig = ''; draw(); };
+  phoneMq.addEventListener('change', onPhoneChange);
 
   // Top bar: Map only — + Add machine where this dashboard may pair (devices.canManageMachines;no List toggle, no duplicate Settings button)
   const drawActions = () => render(ctx.actions(),
-    can('devices.canManageMachines') ? h('button', { class: 'btn', onclick: () => ctx.navigate('#/add-machine') }, '+ Add machine') : null);
+    can('devices.canManageMachines') ? h('button', { class: 'btn dv-add', onclick: () => ctx.navigate('#/add-machine') }, '+ Add machine') : null);
   drawActions();
 
   // Pan & zoom (NEVER shrinks when selecting a node!)
@@ -1630,7 +1649,7 @@ export async function mount(ctx) {
             g.key, g.name, g.count,
             g.rows.map((r) => [
               r.kind, r.id, r.name, r.status?.word, r.status?.tone, r.status?.key, r.status?.state,
-              r.holder, r.holds?.length ?? 0, Boolean(r.syncDown), Boolean(r.reference),
+              r.holder, r.holderLabel, r.holds?.length ?? 0, r.holdsNames, Boolean(r.syncDown), Boolean(r.reference),
               r.from, r.studio?.playMode, r.studio?.heldBy?.state,
             ]),
           ]),
@@ -1643,6 +1662,8 @@ export async function mount(ctx) {
       memoModelVal = model;
       memoMapSigVal = mapSig;
     }
+    // The list says how long ago in words, so it is drawn again each minute; the map says none.
+    if (phoneMq.matches) mapSig = `${minuteBucket} ${mapSig}`;
     const selMachine = sel?.kind === 'machine' ? (data?.machines ?? []).find((x) => x.id === sel.id) : null;
     const panelExtra = sel?.kind === 'machine'
       ? [
@@ -1662,11 +1683,14 @@ export async function mount(ctx) {
     if (!model) {
       colElsById.clear(); rowElsByKey.clear(); syncElsByFrom.clear(); syncElsByTo.clear();
       activeSelEl = null; activeHiEls = [];
-      render(scene, h('div', { class: 'empty' }, error ?? 'Loading…'));
+      render(phoneMq.matches ? phoneList : scene, h(phoneMq.matches ? 'li' : 'div', { class: 'empty' }, error ?? 'Loading…'));
       root.classList.remove('panel-open');
       return;
     }
-    if (mapChanged) {
+    if (phoneMq.matches) {
+      if (openSelected(model) || mapChanged) drawPhone(model); else syncSelectionClasses();
+    } else if (mapChanged) {
+      render(phoneList, null);
       drawMap(model);
       if (!fittedOnce) requestAnimationFrame(fit);
     } else {
@@ -1679,6 +1703,41 @@ export async function mount(ctx) {
     // Another save of the user's finished while they type the next one: the redrawn box keeps their text and caret.
     const again = box && at ? /** @type {HTMLInputElement|null} */ (panelEl.querySelector(`input[aria-label="${CSS.escape(box.getAttribute('aria-label') ?? '')}"]`)) : null;
     if (again && at && !again.disabled) { again.value = at.value; again.focus({ preventScroll: true }); again.setSelectionRange(at.start, at.end); }
+  }
+
+  const phoneLib = { rowProblem, rowLevel, rightMarks, statusBadge, emptyCardText, linkText, minutesLeft };
+
+  /** Shows the lists of the machine whose row is picked, so the row is there once its panel closes. @param {*} model @returns {boolean} whether that opened one */
+  function openSelected(model) {
+    openOnPhone ??= new Set(model.columns.length === 1 ? [model.columns[0].id] : []);
+    if (!sel || sel.kind === 'machine') return false;
+    const owner = model.columns.find((c) => c.groups.some((g) => g.rows.some((r) => r.kind === sel?.kind && r.id === sel?.id)));
+    if (!owner || openOnPhone.has(owner.id)) return false;
+    openOnPhone.add(owner.id);
+    return true;
+  }
+
+  /** The machines as a list, in the place it was scrolled to. @param {*} model @param {string|null} [focus] the machine whose show/hide button was pressed */
+  function drawPhone(model, focus = null) {
+    colElsById.clear(); rowElsByKey.clear(); syncElsByFrom.clear(); syncElsByTo.clear();
+    activeSelEl = null; activeHiEls = [];
+    render(scene, null);
+    const top = phoneEl.scrollTop;
+    render(phoneList, phoneOrder(model.columns, (c) => phoneCard(c, phoneLib).level).map((c) => {
+      const el = phoneMachine(c, {
+        open: Boolean(openOnPhone?.has(c.id)), sel, lib: phoneLib, rowEls: rowElsByKey,
+        onOpen: (kind, id) => selectThing(kind, id),
+        onToggle: () => {
+          if (!openOnPhone?.delete(c.id)) openOnPhone?.add(c.id);
+          drawPhone(memoModelVal ?? model, c.id);
+        },
+      });
+      colElsById.set(c.id, el);
+      return el;
+    }));
+    phoneEl.scrollTop = top;
+    if (focus) /** @type {HTMLElement|null|undefined} */ (colElsById.get(focus)?.querySelector('.dv-mcard-tog'))?.focus({ preventScroll: true });
+    syncSelectionClasses();
   }
 
   function drawMap(model) {
@@ -2365,6 +2424,7 @@ export async function mount(ctx) {
     window.removeEventListener('pointermove', onMove);
     window.removeEventListener('pointerup', onUp);
     window.removeEventListener('resize', onResize);
+    phoneMq.removeEventListener('change', onPhoneChange);
     window.removeEventListener('rag:subroute', onSubroute);
     window.removeEventListener('rag:setup-changed', onSetupChanged);
     window.removeEventListener('rag:refresh-shell', onShellRefresh);

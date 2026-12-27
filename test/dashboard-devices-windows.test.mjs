@@ -210,3 +210,48 @@ test('text being typed in the machine panel stays while the map changes; the cha
   await page.waitFor(`${copies}?.value === '3'`, 10000, 'the new number once the box is left');
   await gw.api('POST', '/settings', { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 4 });
 });
+
+test('on a phone the machines are a plain list: a card opens its lists or its panel, and a wider page has the map back', { skip: NO_CHROME }, async () => {
+  const page = /** @type {NonNullable<typeof b>} */ (b);
+  const mac = `.dv-list [data-machine="agent"]`;
+  try {
+    await page.resize(390, 844);
+    await page.goto(`${srv.base}/?n=phone#/devices&admin=test`);
+    await page.waitFor(`document.querySelector('${mac} .dv-mcard-tog') !== null`, 15000, 'the list');
+    assert.deepEqual(await page.eval(`[document.querySelector('.dv-canvas').offsetParent, document.querySelectorAll('.dv-list .dv-row').length, document.querySelectorAll('.dv-list > li').length]`), [null, 0, 2], 'no map, both machines, their lists closed');
+    assert.match(await page.eval(`document.querySelector('${mac} .dv-mcard-r2').textContent`), /2 Studio windows · 4 of 4 test copies/);
+
+    await page.eval(`document.querySelector('${mac} .dv-mcard-tog').click()`);
+    const open = await page.eval(`(() => {
+      const el = document.querySelector('${mac}');
+      const tog = el.querySelector('.dv-mcard-tog');
+      return { expanded: tog.getAttribute('aria-expanded'), focused: document.activeElement === tog, rows: [...el.querySelectorAll('.dv-row .nm')].map((x) => x.textContent),
+        low: [...el.querySelectorAll('button')].filter((x) => x.getBoundingClientRect().height < 40).length, wide: document.documentElement.scrollWidth, sum: el.querySelector('.dv-mcard-r2')?.textContent ?? '' };
+    })()`);
+    assert.equal(open.expanded, 'true');
+    assert.equal(open.focused, true, 'the pressed button keeps the focus');
+    assert.ok(open.rows.includes('CarPackOnline 2-client feel') && open.rows.includes('Client 2'), JSON.stringify(open.rows));
+    assert.equal(open.low, 0, 'every button is tall enough for a finger');
+    assert.equal(open.wide, 390, 'nothing is wider than the phone');
+    assert.doesNotMatch(open.sum, /Studio window/, 'no counts above the lists themselves');
+
+    // A row opens its panel over the whole list; closing it leaves the list as it was.
+    await page.eval(`[...document.querySelectorAll('${mac} .dv-row')].find((x) => x.textContent.includes('CarPackOnline')).click()`);
+    await page.waitFor(`document.querySelector('.dv-panel')?.innerText.includes('CarPackOnline')`, 10000, 'the copy panel');
+    assert.equal(await page.eval(`document.querySelector('.dv-panel').getBoundingClientRect().width`), 390);
+    await page.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
+    await page.waitFor(`!document.querySelector('.dv').classList.contains('panel-open')`, 10000, 'the panel to close');
+    assert.equal(await page.eval(`document.querySelector('${mac} .dv-mcard-tog').getAttribute('aria-expanded')`), 'true');
+
+    // A link straight to a row opens its machine's lists behind the panel.
+    await page.goto(`${srv.base}/?n=phonelink#/devices/copy/${encodeURIComponent('agent:dd34d7c7-b487-4575-aae5-f73825d58f65')}&admin=test`);
+    await page.waitFor(`document.querySelector('${mac} .dv-row.sel') !== null`, 15000, 'the picked row in its open machine');
+
+    await page.resize(1440, 900);
+    await page.waitFor(`document.querySelector('.dv-scene .dv-col[data-machine="agent"]') !== null && document.querySelector('.dv-list').childElementCount === 0`, 10000, 'the map');
+    assert.notEqual(await page.eval(`document.querySelector('.dv-canvas').offsetParent`), null);
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await page.resize(1440, 900);
+  }
+});

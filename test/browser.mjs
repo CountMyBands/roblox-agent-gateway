@@ -28,7 +28,7 @@ export function chromePath() {
 
 /**
  * @param {{width?: number, height?: number}} [o]
- * @returns {Promise<null|{goto: (url: string) => Promise<void>, eval: (js: string) => Promise<*>, waitFor: (js: string, ms?: number, what?: string) => Promise<*>, shot: (file: string) => Promise<void>, errors: string[], consoleErrors: string[], close: () => Promise<void>}>}
+ * @returns {Promise<null|{goto: (url: string) => Promise<void>, eval: (js: string) => Promise<*>, waitFor: (js: string, ms?: number, what?: string) => Promise<*>, resize: (w: number, h: number) => Promise<void>, shot: (file: string) => Promise<void>, errors: string[], consoleErrors: string[], close: () => Promise<void>}>}
  */
 export async function openBrowser({ width = 1280, height = 800 } = {}) {
   const exe = chromePath();
@@ -93,6 +93,8 @@ export async function openBrowser({ width = 1280, height = 800 } = {}) {
     return {
       errors, consoleErrors, close,
       eval: evaluate,
+      /** The page at another size, as a turned phone or a dragged window. @param {number} w @param {number} h */
+      async resize(w, h) { width = w; height = h; await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); },
       async goto(url) {
         if (!/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(url)) throw new Error('the test browser opens loopback pages only');
         const loaded = new Promise((resolve) => { onLoad = () => resolve(null); });
