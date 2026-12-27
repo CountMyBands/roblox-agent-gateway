@@ -404,7 +404,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     // KEYS_HELD_ACCOUNT_TEXT: badge icons go up as the cookie's account, so never a held one's.
     if (needs.cookie && credentials.cookie && keysHook?.heldUsers?.().length) {
       const identity = await roblox.whoAmI(credentials.cookie).catch(() => null);
-      if (!/^\d+$/.test(String(identity?.id)) || !(Number(identity.id) > 0)) throw new Error(`Could not verify ${KEYS_HELD_ACCOUNT_WHO.cookie} while a Roblox account is on hold in Keys. Check the cookie in Keys and send the request again.`);
+      if (!/^\d+$/.test(String(identity?.id)) || Number(identity.id) <= 0) throw new Error(`Could not verify ${KEYS_HELD_ACCOUNT_WHO.cookie} while a Roblox account is on hold in Keys. Check the cookie in Keys and send the request again.`);
       const held = heldAs(identity.id, 'cookie');
       if (held) problems.push(held);
     }
@@ -1919,17 +1919,36 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
    */
   function pendingRunner(request) {
     const { batch, files, fileHashes, tool } = request;
+    /** @param {string} label */
+    const field = (label) => Array.isArray(request.fields) ? request.fields.find((/** @type {*} */ f) => f?.label === label)?.value : null;
     if (!Array.isArray(batch) || !batch.length || !batch.every(isRecord)) return null;
     if (!Array.isArray(files) || !Array.isArray(fileHashes) || files.length !== fileHashes.length
       || !files.every((file, i) => typeof file === 'string' && fileHashes[i] && fs.existsSync(file))) return null;
     if (tool === 'upload_animations') {
-      if (!request.animation || 'problem' in parseTarget(request.target) || !batch.every((/** @type {*} */ row) => row.asset)) return null;
+      if ('problem' in parseTarget(request.target) || !batch.every((/** @type {*} */ row) => row.asset)) return null;
+      if (!request.animation) {
+        const description = field('Description');
+        const asWho = field('Uploads as');
+        if (typeof description !== 'string' || typeof asWho !== 'string') return null;
+        const cloud = /^(?<type>user|group) (?<id>\d+) \(key (?<label>.+), Open Cloud\)$/.exec(asWho)?.groups;
+        const group = /^group (\d+)(?: \(as user .*\))?$/.exec(asWho);
+        if (cloud && cloud.label === request.account) {
+          const creator = { type: cloud.type, id: cloud.id };
+          request.animation = { description, asWho, creator, creatorType: creator.type === 'group' ? 'Group' : 'User', keyLabel: request.account };
+        } else if (request.account === "the Studio's signed-in user" && (group || asWho === request.account)) {
+          request.animation = { description, asWho, groupId: group?.[1] ?? null };
+        } else return null;
+      }
       return runAnimations;
     }
     if (!request.project?.universeId || !request.project.creatorId || !request.project.creatorType) return null;
     if (Object.hasOwn(MEDIA_TOOLS, tool)) {
       if (batch.length !== files.length || !batch.every((/** @type {*} */ row) => row.name)) return null;
-      if (MEDIA_TOOLS[tool].insert && (!request.insertParent?.path || 'problem' in parseTarget(request.target))) return null;
+      if (MEDIA_TOOLS[tool].insert) {
+        const resolved = field('Inserts into');
+        if (!request.insertParent && typeof resolved === 'string') request.insertParent = { path: resolved, resolved };
+        if (!request.insertParent?.path || 'problem' in parseTarget(request.target)) return null;
+      }
       return revivedRunner(request);
     }
     if (tool === 'update_badges') return batch.every((/** @type {*} */ row) => row.badgeId) ? editBadges : null;
@@ -1937,7 +1956,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     if (tool === 'upload_badges') {
       // The old card was explicit about whose funds (if any) the caller authorised.
       if (request.paid === undefined) {
-        const source = request.fields?.find((/** @type {*} */ field) => field.label === 'Payment source')?.value;
+        const source = field('Payment source');
         request.paid = Object.keys(UPLOADS_BADGES_PAYMENT_SOURCES).find((key) => source === `${key} funds`) ?? null;
         if (!request.paid && source !== 'not authorised') return null;
       }
@@ -1963,6 +1982,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     return null;
   }
 
+  let needsSave = false;
   for (const request of queue.pending()) {
     const runner = pendingRunner(request);
     if (runner) {
@@ -1977,6 +1997,12 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       result: { items: rowsOf(request).map(() => ({ ok: false, error })) },
     });
     activity.event({ type: 'upload', id: request.id, message: `Upload request #${request.id}: ${error}` });
+    needsSave = true;
+  }
+  if (needsSave) {
+    try { queue.save(); } catch (e) {
+      activity.event({ type: 'upload', message: `Could not save the requests that need to be sent again. Check the upload history before resending. ${errorText(e)}` });
+    }
   }
 
   const api = {

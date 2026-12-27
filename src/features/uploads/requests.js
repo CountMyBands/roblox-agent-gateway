@@ -384,7 +384,7 @@ export function alreadyUploaded(request) {
 /**
  * Why a request that is not pending cannot be cancelled, said so the agent
  * knows what to do instead.
- * @param {{id: *, state: string}} request
+ * @param {{id: *, state: string, resend?: boolean, error?: string}} request
  */
 export function cancelRefusal(request) {
   const id = request.id;
@@ -396,6 +396,7 @@ export function cancelRefusal(request) {
     case 'completed':
       return `Request ${id} already finished uploading; its uploads are permanent, so there is nothing to cancel.`;
     case 'failed':
+      if (request.resend) return `Request ${id} is no longer waiting. ${request.error}`;
       return `Request ${id} already ran and failed, so there is nothing to cancel. Part of it may have gone through - check Roblox before retrying.`;
     case 'denied':
       return `Request ${id} was already declined.${sent}`;
@@ -418,8 +419,8 @@ export class Ledger {
   constructor(dir, { now = Date.now } = {}) {
     this.file = path.join(dir, 'ledger.json');
     this.now = now;
-    /** @type {Record<string, Record<string, *>>} */
     const { data, error } = readStore(this.file, (s) => Object.values(s).every(isJsonObject));
+    /** @type {Record<string, Record<string, *>>} */
     this.entries = data ?? {};
     this.loadError = error;
   }

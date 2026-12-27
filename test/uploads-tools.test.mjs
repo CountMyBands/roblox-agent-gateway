@@ -376,7 +376,7 @@ test('badges: counted against the free daily quota, blocked past it unless paid 
   assert.equal(created[1].field('paymentSourceType'), '1');
 });
 
-test('restart restores approvals for passes, products, badges, edits, animations and mesh insertion', async () => {
+for (const legacy of [false, true]) test(`restart restores ${legacy ? 'older' : 'current'} approvals for passes, products, badges, edits, animations and mesh insertion`, async () => {
   const values = { global: { 'uploads.autoUpload.passEdits': false, 'uploads.autoUpload.icons': false, 'uploads.autoUpload.animations': false, 'uploads.autoUpload.meshes': false } };
   const u = await makeUploads({ values, deps: { approvalWaitMs: 1 } });
   await addAccount(u, { cookie: 'GOOD-COOKIE' });
@@ -397,6 +397,19 @@ test('restart restores approvals for passes, products, badges, edits, animations
     assert.equal(data.state, 'pending', JSON.stringify(data));
   }
   await u.feature.service.settled();
+  if (legacy) {
+    const queue = u.feature.service.queue;
+    for (const request of queue.pending()) {
+      delete request.animation;
+      delete request.insertParent;
+      delete request.paid;
+      if (request.tool === 'update_game_passes') {
+        delete request.batch[0].price;
+        delete request.batch[0].isForSale;
+      }
+    }
+    queue.save();
+  }
   const again = await makeUploads({ dataDir: u.dataDir, deps: { secrets: u.secrets } });
   assert.equal(again.feature.api.needsYouCount(), requests.length);
   assert.equal(again.roblox.calls.length, 0);
