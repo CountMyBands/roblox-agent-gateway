@@ -638,7 +638,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     new deps.RuleStore(dataDir, registry, { log }); // the person's values, so network.port is theirs before anything listens
     const ports = doorwayPorts(registry.get('network.port'));
     doorway = deps.doorwayControl({ dataDir, ports, log });
-    doorwayActive = await doorway.ensure();
+    doorwayActive = await doorway.ensure({ atStart: true });
     releases = deps.createReleases({ dataDir, run: deps.run, hubVersion: version, enabled: registry.get('updates.enabled') === true, repo: String(registry.get('updates.repo') ?? ''), log: (/** @type {*} */ entry) => { if (gw) gw.activity.event(entry); else log(entry.message); } });
     // APP_STARTUP_LIMIT_TO_LISTENING: the limit counts to the moment the gateway takes calls. After that the doorway
     // hands it the calls it held, so quitting then would cut them; the rest of the start is awaited as it goes.

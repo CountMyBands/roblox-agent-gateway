@@ -204,7 +204,7 @@ export function createDoorwayControl({ dataDir, ports, spawn, fetch: doFetch = /
     if (!name || !/^node(\.exe)?$/i.test(name.trim())) { log(`Doorway pid ${pid} is ${name ? `'${name.trim()}'` : 'not found'}, not node; left alone.`); return false; }
     try { killPid(/** @type {number} */ (pid)); } catch (/** @type {*} */ e) { if (e?.code !== 'ESRCH') { log(`Could not stop doorway pid ${pid}: ${e?.message ?? e}`); return false; } }
     const gone = await until(async () => !alive(/** @type {number} */ (pid)), stopWaitMs);
-    log(gone ? `Stopped doorway pid ${pid}, which no longer answered.` : `Doorway pid ${pid} did not exit after it was stopped.`);
+    log(gone ? `Stopped doorway pid ${pid}, which did not answer.` : `Doorway pid ${pid} did not exit after it was stopped.`);
     return Boolean(gone);
   }
 
@@ -275,8 +275,12 @@ export function createDoorwayControl({ dataDir, ports, spawn, fetch: doFetch = /
   /**
    * Makes sure a doorway of this version holds the public ports: true when one does (already, or started now).
    * False means the app runs without one (the gateway then listens on the public port itself); desktop.log says why.
+   * atStart: the gateway is about to take the public port if this returns false, so a doorway too slow to come up in
+   * time is stopped first: two programs never want that port. While the gateway runs behind the doorway (the watchdog's
+   * respawn) a slow one is left to come up.
+   * @param {{atStart?: boolean}} [o]
    */
-  async function ensure() {
+  async function ensure({ atStart = false } = {}) {
     if (!enabled) return false;
     /** @type {Buffer} */
     let bytes;
@@ -332,7 +336,7 @@ export function createDoorwayControl({ dataDir, ports, spawn, fetch: doFetch = /
     if (started) { log(`Doorway ${version} started with ${node} (pid ${started.pid}).`); return true; }
     // The doorway started now is still running: it is slow to come up, and once it does it answers only the token
     // just written, so that stays. Put back only when it is gone (it could not take the ports).
-    if (childPid !== null && alive(childPid)) {
+    if (childPid !== null && alive(childPid) && !(atStart && await stopSilent(childPid))) {
       log(`Doorway ${version} (pid ${childPid}) has not answered within ${Math.round(startWaitMs / SECOND)} s; it is still running, so doorway.json keeps its token. See logs/doorway.log. Running without it for now.`);
       return false;
     }

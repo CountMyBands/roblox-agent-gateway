@@ -128,7 +128,9 @@ export const NETWORK_DOORWAY_HOLD_MS_TEXT = 'Roblox Agent Gateway did not come b
 /**
  * After a restart, wait for machines up to (ms).
  *
- * Why: Agent calls wait until machines have reconnected, so the first call after a restart doesn't find them missing.
+ * Why: A call that names a machine waits until that machine is back (a paired one: its app's link too), so a machine that
+ * is off holds up only calls for it; one that names none waits until no machine is still connecting. So a call held
+ * through a restart doesn't find its machine missing.
  * v2: lib/doorway.mjs:30, 85-95 (polls /api/status until no machine is connecting)
  * Was the fixed rule network.doorway.warmMs.
  */

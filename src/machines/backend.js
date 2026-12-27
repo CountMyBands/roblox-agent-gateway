@@ -169,6 +169,8 @@ export class Backend {
     this.announcedDown = false;
     /** @type {{at: string, reason: string}|null} */
     this.lastRestart = null;
+    /** Whether its Studio MCP was up once since the gateway started (summary's awaited). */
+    this.cameUp = false;
     /** How many times restart() ran since the gateway started (gateway_status, as v2's rt.restarts). */
     this.restarts = 0;
     /** Stopped as turned off (stop({disabled: true}): a machine turned off, or the gateway stopping); only start() connects
@@ -261,6 +263,7 @@ export class Backend {
         this.#writeCache();
         // "connected" only once the tool list is in, so nothing races it.
         this.state = 'connected';
+        this.cameUp = true;
         this.connectedAt = Date.now();
         this.lastError = null;
         this.lastStderr = null;
@@ -574,6 +577,8 @@ export class Backend {
 
   summary() {
     return {
+      // A paired machine whose app has not come back since the gateway started: the doorway keeps a held call that names it a little longer.
+      ...(this.remote && this.enabled && !this.cameUp ? { awaited: true } : {}),
       name: this.id, label: this.label, state: this.state, remote: this.remote, tools: this.tools.length, toolsFrom: this.toolsFrom,
       connectedAt: this.connectedAt ? new Date(this.connectedAt).toISOString() : null, lastError: this.lastError, inFlight: this.inFlight, lastRestart: this.lastRestart, restarts: this.restarts,
     };

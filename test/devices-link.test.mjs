@@ -145,11 +145,15 @@ test('pair, connect, list its Studios, forward a call, use its place host, lose 
     assert.equal(backend.machine.transport.kind, 'device');
     assert.equal(backend.state, 'down');
     assert.equal(backend.lastError, fill(MACHINES_DEVICE_LINK_WAITING_MESSAGE, { machine: 'macbook' }));
+    // The doorway keeps a call that names it a little longer after a restart: its app has not come back yet.
+    const awaited = () => gw.router.status().machines.find((m) => m.name === 'macbook')?.awaited;
+    assert.equal(awaited(), true);
 
     // The app connects: the machine comes up with the tools of the StudioMCP it runs.
     d.client.start();
     await waitFor(() => backend.state === 'connected', 15000, 'the paired machine to come up');
     assert.equal(d.client.state.state, 'connected');
+    assert.equal(awaited(), undefined);
     // The app's window follows the route the link is on (routes.js): its http origin, in the state and from hubOrigin().
     assert.equal(d.client.hubOrigin(), net1.base);
     assert.equal(d.client.state.origin, net1.base);
