@@ -18,7 +18,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ASSET_LIMITS, formatBytes, probeFile } from './media.js';
-import { Ledger, RequestQueue, cancelRefusal } from './requests.js';
+import { Ledger, RequestQueue, alreadyUploaded, cancelRefusal } from './requests.js';
 import { stagedName } from './snapshots.js';
 import { AttributionError, withAttribution } from './attribution.js';
 import { AccountStore } from './accounts.js';
@@ -1577,12 +1577,15 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     const clear = rows.filter((/** @type {number} */ i) => review.images.some((/** @type {*} */ entry) => entry.index === i && entry.verdict === 'clear'));
     if (!clear.length || clear.length === rows.length) return;
     const held = rows.length - clear.length;
+    const ran = await queue.runPart(request.id, clear, { partBy: 'screening' });
+    if (!ran) return;
+    const uploaded = clear.filter((/** @type {number} */ i) => ran.partial?.byIndex?.[i]?.ok);
+    const outcome = uploaded.length ? `Uploaded ${uploaded.length}` : 'Could not upload any';
     activity.decide({
       rule: /** @type {string} */ (typeRule(request)), action: 'approve', machine: request.project?.machine,
-      summary: `Uploaded ${clear.length} of ${rowsOf(request).length} from request #${request.id} without asking: the screening called them clear; ${held} wait${held === 1 ? 's' : ''} for a person`,
-      detail: { id: request.id, tool: request.tool, uploaded: clear, held },
+      summary: `${outcome} of ${rowsOf(request).length} from request #${request.id} without asking: the screening called them clear; ${held} wait${held === 1 ? 's' : ''} for a person`,
+      detail: { id: request.id, tool: request.tool, uploaded, held, ...(ran.partial?.error ? { error: ran.partial.error } : {}) },
     });
-    await queue.runPart(request.id, clear, { partBy: 'screening' });
   }
 
   /** What the screening may decide on its own. @param {UploadRequest} request */
@@ -1753,9 +1756,9 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     if (request.state !== 'pending') return result({ ok: false, request_id: request.id, tool: request.tool, state: request.state, error: cancelRefusal(request) }, true);
     const model = args.model ? String(args.model).trim() : null;
     queue.cancel(request.id, { reason, by: 'agent', model });
-    activity.event({ type: 'upload-cancelled', id: request.id, tool: request.tool, message: `Upload request #${request.id} withdrawn${model ? ` (${model})` : ''}: ${reason}` });
+    activity.event({ type: 'upload-cancelled', id: request.id, tool: request.tool, message: `Upload request #${request.id} withdrawn${model ? ` (${model})` : ''}: ${reason}${alreadyUploaded(request)}` });
     const early = earlyUploaded(request);
-    return result({ ok: true, request_id: request.id, tool: request.tool, state: request.state, cancel_reason: request.cancelReason, note: early ? fill(UPLOADS_TEXT_EARLY_KEPT, { count: early }) : UPLOADS_TEXT_CANCEL_DONE });
+    return result({ ok: true, request_id: request.id, tool: request.tool, state: request.state, cancel_reason: request.cancelReason, ...(early ? { items: agentItems(request) } : {}), note: early ? fill(UPLOADS_TEXT_EARLY_KEPT, { count: early }) : UPLOADS_TEXT_CANCEL_DONE });
   }
 
   /** @type {Record<string, (args: *) => Promise<UploadRequest>>} */
@@ -2027,7 +2030,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       const request = queue.get(id);
       if (!request) throw new Error(`No request ${id}.`);
       const deny = () => {
-        activity.event({ type: 'upload-declined', id: request.id, machine: who === 'hub' ? undefined : who, message: `Upload request #${request.id} declined ${who === 'hub' ? 'on the hub' : `from '${who}'`}${reason ? `: ${reason}` : ''}` });
+        activity.event({ type: 'upload-declined', id: request.id, machine: who === 'hub' ? undefined : who, message: `Upload request #${request.id} declined ${who === 'hub' ? 'on the hub' : `from '${who}'`}${reason ? `: ${reason}` : ''}${alreadyUploaded(request)}` });
         return structuredClone(queue.deny(id, reason, { declinedBy: who }));
       };
       // Its clear images are uploading right now: decline the rest once they are up (a promise only then).
@@ -2328,7 +2331,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
   /** Expires undecided requests (uploads.approvalExpiryHours), each a Decision. */
   function sweep() {
     for (const request of queue.sweep()) {
-      activity.decide({ rule: 'uploads.approvalExpiryHours', action: 'close', machine: request.project?.machine, summary: `Upload request #${request.id} expired undecided`, detail: { id: request.id, ttlHours: ttlHours() } });
+      activity.decide({ rule: 'uploads.approvalExpiryHours', action: 'close', machine: request.project?.machine, summary: `Upload request #${request.id} expired undecided${alreadyUploaded(request)}`, detail: { id: request.id, ttlHours: ttlHours() } });
     }
   }
 }

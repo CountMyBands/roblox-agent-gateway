@@ -359,14 +359,20 @@ export class RequestQueue extends EventEmitter {
     const cutoff = this.now() - hours * HOUR_MS;
     const expired = [];
     for (const request of this.pending()) {
-      if (Date.parse(request.reopenedAt || request.createdAt) < cutoff) {
+      if (!request.partRunning && Date.parse(request.reopenedAt || request.createdAt) < cutoff) {
         this.runners.delete(request.id);
-        this.update(request, { state: 'expired', finishedAt: this.iso(), error: `Nobody decided within ${hours}h, so this expired untouched.` });
+        this.update(request, { state: 'expired', finishedAt: this.iso(), error: `Nobody decided within ${hours}h, so the remaining request expired.${alreadyUploaded(request)}` });
         expired.push(request);
       }
     }
     return expired;
   }
+}
+
+/** Permanent results of an earlier partial run. @param {*} request */
+export function alreadyUploaded(request) {
+  const sent = Object.values(request.partial?.byIndex ?? {}).filter((entry) => entry?.ok);
+  return sent.length ? ` Already uploaded: ${sent.map((entry) => `${entry.name} (${entry.id})`).join(', ')}.` : '';
 }
 
 /**
@@ -376,6 +382,7 @@ export class RequestQueue extends EventEmitter {
  */
 export function cancelRefusal(request) {
   const id = request.id;
+  const sent = alreadyUploaded(request) || ' Nothing was sent to Roblox.';
   switch (request.state) {
     case 'approved':
     case 'running':
@@ -385,11 +392,11 @@ export function cancelRefusal(request) {
     case 'failed':
       return `Request ${id} already ran and failed, so there is nothing to cancel. Part of it may have gone through - check Roblox before retrying.`;
     case 'denied':
-      return `Request ${id} was already declined; nothing was sent to Roblox.`;
+      return `Request ${id} was already declined.${sent}`;
     case 'expired':
-      return `Request ${id} already expired undecided; nothing was sent to Roblox.`;
+      return `Request ${id} already expired undecided.${sent}`;
     case 'cancelled':
-      return `Request ${id} is already cancelled; nothing was sent to Roblox.`;
+      return `Request ${id} is already cancelled.${sent}`;
     default:
       return `Request ${id} is ${request.state}, not pending, so it cannot be cancelled.`;
   }
