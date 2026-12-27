@@ -519,6 +519,19 @@ test('run_playtest: every progress message names the run; result_of gives a cut-
   assert.ok(!b.value.report || fs.existsSync(b.value.report.markdown));
 });
 
+test('unreadable run history stays intact and a keyed call cannot start a duplicate', async () => {
+  const { projects } = oneProject(tmp());
+  const dataDir = tmp();
+  const file = path.join(dataDir, 'playtest-runs.json');
+  fs.writeFileSync(file, '{broken');
+  const s = setup({ projects, dataDir });
+  const keyed = await s.run({ project: 'Game', idempotency_key: 'saved' });
+  assert.match(keyed.value.error, /will not overwrite/);
+  await s.run({ project: 'Game' });
+  await s.feature.stop();
+  assert.equal(fs.readFileSync(file, 'utf8'), '{broken');
+});
+
 test('run_playtest: result_of finds a run after a gateway restart (PLAYTESTS_SCRIPTED_RUNS_FILE); a run cut off by the restart, or one not kept, says to re-run it', async () => {
   const { projects } = oneProject(tmp());
   const dataDir = tmp();

@@ -35,6 +35,21 @@ async function failed(values = {}) {
   return { u, id, provider };
 }
 
+test('a screening interrupted by restart waits for a person and can be screened again', async () => {
+  const { u, id, provider } = await failed();
+  const queue = u.feature.service.queue;
+  queue.update(queue.get(id), { review: { state: 'running' } });
+  provider.back();
+  const again = await makeUploads({ dataDir: u.dataDir, provider, deps: { secrets: u.secrets } });
+  const api = again.feature.api;
+  assert.equal(api.needsYouCount(), 1);
+  assert.equal(U.canRescreen(api.get(id)), true);
+  assert.match(api.get(id).review.error, /restarted/);
+  api.rescreen(id, again.hub);
+  await again.feature.service.settled();
+  assert.equal(api.get(id).state, 'completed');
+});
+
 test('a request whose screening failed is screened again on request, and its verdict lands on the card', async () => {
   const { u, id, provider } = await failed();
   provider.back();

@@ -58,7 +58,7 @@ function forgetInstalls(v, map) {
   return { ...v, machines: Object.fromEntries(Object.entries(v.machines).filter(([m]) => !gone.has(m))) };
 }
 import { fill } from '../core/text.js';
-import { writeFileAtomic } from '../core/files.js';
+import { readStore, writeFileAtomic } from '../core/files.js';
 
 const RULES_FILE = 'rules.json'; // rules/store.js
 const RULES_HISTORY_FILE = 'rules-history.jsonl'; // rules/store.js
@@ -208,8 +208,10 @@ export function moveRuleIds(data, map) {
   /** @type {Record<string, *>} */
   const machines = {};
   for (const [id, scope] of Object.entries(values.machines ?? {})) {
+    // Older removals left an empty scope behind. It cannot be a resumed rename.
+    if (!Object.keys(scope).length) continue;
     const to = map.get(id) ?? id;
-    if (to !== id && Object.hasOwn(values.machines, to)) continue; // already moved (a resumed start)
+    if (to !== id && Object.keys(values.machines[to] ?? {}).length) continue; // already moved (a resumed start)
     machines[to] = fixScope(scope);
   }
   /** @type {Record<string, *>} */
@@ -335,14 +337,23 @@ export async function renameMachinesAtStart({ dataDir, machinesFile = path.join(
   if (!MACHINES_RENAME_AT_START || !fs.existsSync(machinesFile)) return none;
   const root = path.join(dataDir, MACHINES_RENAME_BACKUP_FOLDER);
   const journal = path.join(root, JOURNAL);
+  const saved = readStore(journal, (s) => typeof s.stamp === 'string' && Array.isArray(s.moves)
+    && s.moves.length && s.moves.every((/** @type {*} */ m) => m?.from && m.to));
+  if (saved.error) {
+    log(`Machine rename skipped. ${saved.error.message}`);
+    return { ...none, failed: [JOURNAL] };
+  }
   /** @type {{stamp: string, moves: Move[], at: number}|null} */
-  let pending = null;
-  try { pending = readJson(journal); } catch { pending = null; }
+  let pending = saved.data;
   /** @type {{from: string, to: string, why: string}[]} */
   let skipped = [];
   if (!pending?.moves?.length) {
-    let rules = {};
-    try { rules = readJson(path.join(dataDir, RULES_FILE)); } catch { rules = {}; }
+    const rulesFile = readStore(path.join(dataDir, RULES_FILE), () => true);
+    if (rulesFile.error) {
+      log(`Machine rename skipped. ${rulesFile.error.message}`);
+      return { ...none, failed: [RULES_FILE] };
+    }
+    const rules = rulesFile.data ?? {};
     const data = readJson(machinesFile);
     const plan = plannedRenames(Array.isArray(data) ? data : data?.machines ?? [], rules, now());
     skipped = plan.skipped;

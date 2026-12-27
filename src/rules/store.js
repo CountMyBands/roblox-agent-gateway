@@ -137,8 +137,11 @@ export class RuleStore {
 
   /** @returns {RulesFile} */
   #load() {
-    if (!fs.existsSync(this.file)) return { schemaVersion: SCHEMA_VERSION, values: {}, migrations: [] };
-    let f = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+    let f;
+    try { f = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch (error) {
+      if (/** @type {NodeJS.ErrnoException} */ (error)?.code !== 'ENOENT') throw error;
+      return { schemaVersion: SCHEMA_VERSION, values: {}, migrations: [] };
+    }
     const start = Number.isInteger(f.schemaVersion) ? f.schemaVersion : 0;
     if (start > SCHEMA_VERSION) throw new Error(`rules.json is schema ${start}, newer than this app (${SCHEMA_VERSION}). Update the app, or restore a backup.`);
     if (start < OLDEST_MIGRATED_SCHEMA) return this.#startFresh(start);
@@ -196,9 +199,12 @@ export class RuleStore {
       : ((scope === 'machine' ? (next.machines ??= {}) : (next.places ??= {}))[/** @type {string} */ (target)] ??= {});
     const from = bucket[rule];
     if (value === undefined) delete bucket[rule]; else bucket[rule] = value;
-    this.registry.useValues(next); // throws on an unknown rule, a bad value or a disallowed scope
-    this.data = { ...this.data, values: next };
-    this.#write(this.data);
+    if (scope === 'machine' && target && next.machines && !Object.keys(bucket).length) delete next.machines[target];
+    this.registry.validateValues(next);
+    const saved = { ...this.data, values: next };
+    this.#write(saved);
+    this.data = saved;
+    this.registry.useValues(next);
     /** @type {Change} */
     const change = { rule, scope, ...(target ? { target } : {}), ...(from !== undefined ? { from } : {}), ...(value !== undefined ? { to: value } : {}), by, ...(lock ? { unlocked: lock.ref } : {}), ...(reverts ? { reverts } : {}), at: new Date().toISOString() };
     this.#historyLog.append(change); // sync: on disk before history() counts it for the id below

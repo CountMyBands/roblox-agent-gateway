@@ -118,6 +118,8 @@ test('settings text: a missing key or file is off; turning it on keeps the other
   assert.match(on, /^\{\n {4}"integrations"/, "Studio's four-space layout");
   assert.deepEqual(JSON.parse(withMcpServerOn('{"mcp-prompt-sharing":{"enabled":true},"mcp-server":{"enabled":false}}'))['mcp-prompt-sharing'], { enabled: true }, 'an existing choice is kept');
   assert.throws(() => withMcpServerOn('[1]'), /not a JSON object/);
+  assert.throws(() => withMcpServerOn(' '), SyntaxError);
+  assert.throws(() => mcpServerOn(''), SyntaxError);
 });
 
 test("SIGN_IN_STUDIO_MCP_TURN_ON: a playtest machine's new account with MCP off is turned on and logged; the account change is logged", async () => {
@@ -278,6 +280,8 @@ test("the hosts' account read and settings write: local files, with a backup", a
   const found = await readLocalAccount({ files: fs.promises, logs, settings, logName: /_Studio_[A-Za-z0-9]+_last\.log$/ });
   assert.equal(found.userId, '333', 'the newest log that names an account, its last match');
   assert.equal(found.settings, OFF);
+  const busy = { ...fs.promises, readFile: async () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); } };
+  await assert.rejects(readLocalAccount({ files: busy, logs, settings, logName: /_Studio_.*_last\.log$/ }), /Assistant settings.*EBUSY/);
   await writeLocalSettings({ files: fs.promises, folder: settings, userId: '333', text: withMcpServerOn(OFF) });
   assert.equal(mcpServerOn(fs.readFileSync(path.join(settings, '333.json'), 'utf8')), true);
   assert.equal(fs.readFileSync(path.join(settings, `333.json${SIGN_IN_ASSISTANT_SETTINGS_BACKUP_SUFFIX}`), 'utf8'), OFF, 'the old file is kept beside it');

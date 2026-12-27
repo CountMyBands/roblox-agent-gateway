@@ -88,6 +88,35 @@ test('requests survive a restart; one mid-upload is marked failed and never runs
   assert.equal(again.nextId, 3);
 });
 
+test('history trimming keeps undecided work and a partial upload in flight is never tried again', () => {
+  const q = queue({ maxHistory: 1 });
+  const a = q.create({ tool: 't' });
+  const b = q.create({ tool: 't' });
+  q.update(b, { partRunning: true });
+  q.deny(q.create({ tool: 't' }).id);
+  const next = queue({ dir: q.dir });
+  assert.equal(next.get(a.id).state, 'pending');
+  assert.equal(next.get(b.id).state, 'failed');
+  assert.equal(next.busy(), 0);
+});
+
+test('progress ticks update observers without flushing the whole history to disk', async (t) => {
+  const q = queue();
+  const save = t.mock.method(q, 'save');
+  const seen = [];
+  q.on('changed', (request) => seen.push(request.progress));
+  const r = q.create({ tool: 't' }, async (_, progress) => {
+    save.mock.resetCalls();
+    progress('waiting');
+    progress('processing');
+    assert.equal(save.mock.callCount(), 0);
+    return { uploaded: 1 };
+  });
+  await q.approve(r.id);
+  assert.ok(seen.includes('processing'));
+  assert.equal(queue({ dir: q.dir }).get(r.id).state, 'completed');
+});
+
 test('the beforeRun guard stops an approved request before it reaches the network', async () => {
   const q = queue();
   let ran = false;

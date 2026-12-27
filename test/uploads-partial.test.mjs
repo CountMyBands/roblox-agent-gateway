@@ -62,6 +62,7 @@ test('a held request polled again waits instead of answering at once; re-upload 
 
   const cancelled = await u.call('cancel_asset_request', { request_id: 1, reason: 'Fixed the knife; re-uploaded as a new request', model: MODEL });
   assert.equal(cancelled.data.ok, true);
+  assert.equal(cancelled.data.items[0].id, polled.data.items[0].id);
   assert.match(cancelled.data.note, /^1 clear image\(s\) were already uploaded and are permanent/);
   const status = await u.call('asset_request_status', { request_id: 1, wait: false });
   assert.equal(status.data.state, 'cancelled');
@@ -82,6 +83,47 @@ test('a violation is left out for good, a caution waits, clear goes; declining t
   const out = await u.call('asset_request_status', { request_id: 1 });
   assert.equal(out.data.items[0].ok, true, 'the clear one shows as uploaded, not declined');
   assert.match(out.data.note, /^1 clear image\(s\) were already uploaded and are permanent/);
+});
+
+test('approval after restart skips the clear images already uploaded', async () => {
+  const u = await makeUploads({ provider: mixed });
+  await addAccount(u);
+  await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'good1.png', 'iffy.png'), model: MODEL });
+  await u.feature.service.settled();
+  const next = await makeUploads({ dataDir: u.dataDir, roblox: u.roblox, deps: { secrets: u.secrets } });
+  const done = await next.feature.api.approve(1, next.hub);
+  assert.deepEqual(done.result.items.map((item) => item.reference), ['rbxassetid://5000', 'rbxassetid://5001']);
+  assert.equal(posts(next), 2);
+});
+
+test('the partial approval records only uploads Roblox confirmed', async () => {
+  const u = await makeUploads({ provider: mixed });
+  await addAccount(u);
+  u.roblox.state.failAssets.add('Good1');
+  await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'good1.png', 'iffy.png', 'good2.png'), model: MODEL });
+  await u.feature.service.settled();
+  const d = u.decisions().find((x) => x.action === 'approve');
+  assert.match(d.summary, /Uploaded 1 of 3/);
+  assert.deepEqual(d.detail.uploaded, [2]);
+});
+
+test('declining, cancelling and expiring the rest name the permanent upload, including on a later cancel', async () => {
+  for (const state of ['denied', 'cancelled', 'expired']) {
+    let now = Date.now();
+    const u = await makeUploads({ provider: mixed, now: () => now });
+    await addAccount(u);
+    await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'good1.png', 'iffy.png'), model: MODEL });
+    await u.feature.service.settled();
+    const cancel = () => u.call('cancel_asset_request', { request_id: 1, reason: 'Changed plan', model: MODEL });
+    if (state === 'denied') await u.feature.api.decline(1, u.hub);
+    if (state === 'cancelled') await cancel();
+    if (state === 'expired') { now += 25 * 3600_000; u.feature.service.sweep(); }
+    const status = (await u.call('asset_request_status', { request_id: 1 })).data;
+    assert.equal(status.state, state);
+    assert.doesNotMatch(status.error ?? '', /untouched/);
+    assert.match((await cancel()).data.error, /Already uploaded: Good1 \(5000\)/);
+    assert.ok(u.activity.list().some((e) => /Already uploaded: Good1 \(5000\)/.test(e.summary ?? e.message)));
+  }
 });
 
 test('with clear-approval off nothing goes early, but the agent still hears what was flagged', async () => {

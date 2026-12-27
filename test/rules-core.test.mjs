@@ -54,10 +54,37 @@ test('store writes versioned values, keeps history and reverts', () => {
   const file = JSON.parse(fs.readFileSync(path.join(dir, 'rules.json'), 'utf8'));
   assert.equal(file.schemaVersion, SCHEMA_VERSION);
   s.revert(c, 'test');
+  assert.equal(JSON.parse(fs.readFileSync(s.file, 'utf8')).values.machines.mac, undefined);
   assert.equal(s.registry.effective('studio.launch.gapMs', { machine: 'mac' }).from, 'default');
   assert.equal(s.history().length, 2);
   // a reopened store sees the same values
   assert.equal(new RuleStore(dir, new Registry([gap])).registry.get('studio.launch.gapMs', { machine: 'mac' }), 15000);
+});
+
+test('a failed save never changes live settings, notifies listeners or leaks into a later save', (t) => {
+  const dir = tmp();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const s = new RuleStore(dir, new Registry([gap]));
+  const seen = [];
+  s.registry.onValues(() => seen.push(JSON.parse(fs.readFileSync(s.file, 'utf8')).values));
+  fs.mkdirSync(s.file);
+  assert.throws(() => s.set({ rule: gap.id, value: 5000, by: 'test' }));
+  assert.equal(s.registry.get(gap.id), gap.default);
+  assert.deepEqual(s.data.values, {});
+  assert.deepEqual(s.history(), []);
+  assert.deepEqual(seen, []);
+  fs.rmdirSync(s.file);
+  s.set({ rule: gap.id, value: 9000, by: 'test' });
+  assert.deepEqual(seen, [{ global: { [gap.id]: 9000 } }]);
+});
+
+test('a failed existence probe cannot hide saved rules', (t) => {
+  const dir = tmp();
+  const file = path.join(dir, 'rules.json');
+  new RuleStore(dir, new Registry([gap])).set({ rule: gap.id, value: 9000, by: 'test' });
+  const exists = fs.existsSync;
+  t.mock.method(fs, 'existsSync', (name) => name === file ? false : exists(name));
+  assert.equal(new RuleStore(dir, new Registry([gap])).registry.get(gap.id), 9000);
 });
 
 test('a bad value never reaches disk', () => {

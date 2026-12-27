@@ -94,6 +94,34 @@ test('accounts.json migration, once: the Place downloads key also fills Publish;
   assert.deepEqual(store.migrated, []);
 });
 
+test('a damaged key record cannot crash startup during account migration', async () => {
+  const { dataDir } = await makeUploads();
+  const file = path.join(dataDir, 'uploads', 'accounts.json');
+  const original = JSON.stringify({ accounts: [{ id: 'a', keys: [null] }] });
+  fs.writeFileSync(file, original);
+  const u = await makeUploads({ dataDir });
+  await assert.rejects(addAccount(u), /accounts.json.*will not overwrite/);
+  assert.equal(fs.readFileSync(file, 'utf8'), original);
+});
+
+test('unreadable upload stores stay intact and report their own errors without stopping startup', async () => {
+  const { dataDir } = await makeUploads();
+  const files = ['accounts.json', 'requests.json', 'ledger.json'].map((name) => path.join(dataDir, 'uploads', name));
+  for (const file of files) fs.writeFileSync(file, '{broken');
+  const u = await makeUploads({ dataDir });
+  const { queue, accounts, ledger } = u.feature.service;
+  await assert.rejects(addAccount(u), /accounts.json.*will not overwrite/);
+  assert.equal(accounts.active(), null);
+  assert.deepEqual(await u.secrets.names(), []);
+  assert.throws(() => queue.create({ tool: 'upload_images' }), /requests.json.*will not overwrite/);
+  assert.deepEqual(queue.pending(), []);
+  assert.throws(() => ledger.record('hash', { assetId: '42' }), /ledger.json.*will not overwrite/);
+  for (const file of files) {
+    assert.equal(fs.readFileSync(file, 'utf8'), '{broken');
+    assert.ok(u.activity.list().some((e) => e.message?.includes(file)));
+  }
+});
+
 test('testing a cookie never returns it; a dead cookie is marked invalid', async () => {
   const u = await makeUploads();
   const { account } = await u.feature.api.accounts.save({ label: 'A', cookie: 'DEAD' }, u.hub);
@@ -177,8 +205,22 @@ test('requests and accounts survive a restart of the feature', async () => {
   const again = await makeUploads({ values: WAITS, dataDir: u.dataDir, deps: { secrets: u.secrets } });
   assert.equal(again.feature.api.list().pending.length, 1);
   assert.equal((await again.feature.api.accounts.list()).accounts.length, 1);
-  // Its runner died with the old process: approving fails it rather than guessing.
+  // Approval still sends the reviewed snapshot and uses the current key.
   const r = await again.feature.api.approve(1, again.hub);
-  assert.equal(r.state, 'failed');
-  assert.match(r.error, /Nothing left to run/);
+  assert.equal(r.state, 'completed');
+  assert.equal(r.result.items[0].reference, 'rbxassetid://5000');
+});
+
+test('an unresumable request leaves Waiting with instructions to send it again', async () => {
+  const u = await makeUploads({ values: WAITS });
+  await pending(u);
+  fs.unlinkSync(u.feature.api.get(1).files[0]);
+  const again = await makeUploads({ dataDir: u.dataDir, deps: { secrets: u.secrets } });
+  const { pending: waiting, history } = again.feature.api.list();
+  assert.equal(waiting.length, 0);
+  assert.match(history[0].result.items[0].error, /Send the remaining items again/);
+  const status = await again.call('asset_request_status', { request_id: 1 });
+  assert.match(status.data.error, /Send the remaining items again/);
+  assert.doesNotMatch(JSON.stringify(status.data), /Approved/);
+  assert.ok(again.activity.list().some((e) => /Send the remaining items again/.test(e.message)));
 });

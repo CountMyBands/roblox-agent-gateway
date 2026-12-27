@@ -17,6 +17,7 @@ import path from 'node:path';
 import { STUDIO_HOST_REPLICATION_LAG_SETTING } from '../../constants/launches.js';
 import { PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS, PLAYTESTS_SCRIPTED_NETWORK_NO_HOST_TEXT, PLAYTESTS_SCRIPTED_NETWORK_RESTORE_FILE, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS } from '../../constants/playtests.js';
 import { fill } from '../../core/text.js';
+import { readStore, writeFileAtomic } from '../../core/files.js';
 import { lagLiteral } from '../../machines/hosts/common.js';
 
 const CONSTANT = 'playtests.PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE';
@@ -62,19 +63,14 @@ export function createNetwork({ activity, hostFor, quietWindow, luau, dataDir })
   const file = dataDir ? path.join(dataDir, PLAYTESTS_SCRIPTED_NETWORK_RESTORE_FILE) : null;
   /** @type {Map<string, number>} machine -> the value its settings file is to get back */
   const pending = new Map();
-  if (file) {
-    try {
-      const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
-      for (const [machine, value] of Object.entries(saved ?? {})) if (Number.isFinite(Number(value))) pending.set(machine, Number(value));
-    } catch { /* none yet, or unreadable: nothing to put back */ }
-  }
+  const loaded = file ? readStore(file, (s) => Object.values(s).every(Number.isFinite)) : null;
+  if (loaded?.error) activity.event({ type: 'run-playtest', message: loaded.error.message });
+  for (const [machine, value] of Object.entries(loaded?.data ?? {})) pending.set(machine, Number(value));
   const save = () => {
-    if (!file) return;
+    if (!file || loaded?.error) return;
     try {
       if (!pending.size) { fs.rmSync(file, { force: true }); return; }
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(`${file}.part`, `${JSON.stringify(Object.fromEntries(pending), null, 2)}\n`);
-      fs.renameSync(`${file}.part`, file);
+      writeFileAtomic(file, `${JSON.stringify(Object.fromEntries(pending), null, 2)}\n`);
     } catch (e) {
       activity.event({ type: 'run-playtest', message: `could not keep ${PLAYTESTS_SCRIPTED_NETWORK_RESTORE_FILE}: ${errorText(e)}` });
     }
@@ -153,6 +149,7 @@ export function createNetwork({ activity, hostFor, quietWindow, luau, dataDir })
    * @param {Required<LagHost>} host @param {string} machine
    */
   async function baseline(host, machine) {
+    if (loaded?.error) throw loaded.error;
     return active.get(machine)?.value ?? pending.get(machine) ?? read(host, machine);
   }
 

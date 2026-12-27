@@ -221,6 +221,39 @@ test('cancel_asset_request withdraws a pending request with a reason; anything e
   assert.match((await u.call('cancel_asset_request', { request_id: 99, reason: 'x' })).data.error, /No request 99/);
 });
 
+test('an uploaded asset keeps its id and reference when the duplicate ledger cannot be written', async () => {
+  const u = await makeUploads();
+  await addAccount(u);
+  fs.mkdirSync(u.feature.service.ledger.file);
+  const { data } = await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'sky.png'), model: MODEL });
+  assert.equal(data.state, 'completed');
+  assert.equal(data.items[0].reference, 'rbxassetid://5000');
+  assert.equal(data.items[0].ok, true);
+  assert.ok(u.activity.list().some((e) => /5000.*ledger/.test(e.message)));
+  assert.deepEqual((await u.call('asset_request_status', { request_id: data.request_id })).data.items, data.items);
+});
+
+for (const partial of [false, true]) test(`a ${partial ? 'partial' : 'completed'} upload answers with the asset ID even when both records fail`, async (t) => {
+  const u = await makeUploads({ provider: fakeProvider(verdictsByLabel({ 'iffy.png': 'caution' })) });
+  await addAccount(u);
+  const { queue, ledger } = u.feature.service;
+  t.mock.method(ledger, 'record', () => {
+    t.mock.method(queue, 'save', () => { throw new Error('disk full'); });
+    throw new Error('disk full');
+  });
+  const files = partial ? ['sky.png', 'iffy.png'] : ['sky.png'];
+  const { data } = await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, ...files), model: MODEL });
+  assert.equal(data.state, partial ? 'pending' : 'completed');
+  assert.equal(data.items[0].reference, 'rbxassetid://5000');
+  assert.match(data.warning, /Copy any asset IDs/);
+  assert.ok(u.activity.list().some((e) => /history.*disk full/.test(e.message)));
+  const polled = await u.call('asset_request_status', { request_id: data.request_id, wait: false });
+  assert.deepEqual(polled.data.items, data.items);
+  const again = await makeUploads({ dataDir: u.dataDir, deps: { secrets: u.secrets } });
+  assert.equal(again.feature.service.queue.get(data.request_id).state, 'failed');
+  assert.equal(again.roblox.calls.length, 0);
+});
+
 test('undecided requests expire after uploads.approvalExpiryHours, as a Decision', async () => {
   let now = Date.parse('2026-12-04T00:00:00Z');
   const u = await makeUploads({ now: () => now, values: { global: { 'uploads.autoUpload.images': false } } });
@@ -362,6 +395,55 @@ test('badges: counted against the free daily quota, blocked past it unless paid 
   const created = u.roblox.calls.filter((c) => c.method === 'POST' && /legacy-badges/.test(c.path));
   assert.equal(created[0].field('description'), `Three\n\nUploaded in an automation by ${MODEL}`);
   assert.equal(created[1].field('paymentSourceType'), '1');
+});
+
+for (const legacy of [false, true]) test(`restart restores ${legacy ? 'older' : 'current'} approvals for passes, products, badges, edits, animations and mesh insertion`, async () => {
+  const values = { global: { 'uploads.autoUpload.passEdits': false, 'uploads.autoUpload.icons': false, 'uploads.autoUpload.animations': false, 'uploads.autoUpload.meshes': false } };
+  const u = await makeUploads({ values, deps: { approvalWaitMs: 1 } });
+  await addAccount(u, { cookie: 'GOOD-COOKIE' });
+  const mesh = path.join(u.dataDir, 'rock.fbx');
+  fs.writeFileSync(mesh, 'fbx bytes');
+  const icon = writePng(u.dataDir, 'badge.png');
+  const requests = [
+    ['upload_products', { products: [{ name: 'Coins', price: 10 }] }],
+    ['upload_game_passes', { game_passes: [{ name: 'Speed', price: 50 }] }],
+    ['upload_badges', { badges: [{ name: 'One', icon }], paid: 'group' }],
+    ['update_badges', { badges: [{ badge_id: '900', name: 'Two' }] }],
+    ['update_game_passes', { game_passes: [{ game_pass_id: '700', price: 1500, is_for_sale: false }] }],
+    ['upload_animations', { instance_paths: ['game.Workspace.Rig.AnimSaves.Walk'] }],
+    ['upload_meshes', { meshes: [{ file: mesh }], parent: 'game.Workspace.Props' }],
+  ];
+  for (const [tool, args] of requests) {
+    const { data } = await u.call(tool, { target_studio_id: TARGET, model: MODEL, ...args });
+    assert.equal(data.state, 'pending', JSON.stringify(data));
+  }
+  await u.feature.service.settled();
+  if (legacy) {
+    const queue = u.feature.service.queue;
+    for (const request of queue.pending()) {
+      delete request.animation;
+      delete request.insertParent;
+      delete request.paid;
+      if (request.tool === 'update_game_passes') {
+        delete request.batch[0].price;
+        delete request.batch[0].isForSale;
+      }
+    }
+    queue.save();
+  }
+  const again = await makeUploads({ dataDir: u.dataDir, deps: { secrets: u.secrets } });
+  assert.equal(again.feature.api.needsYouCount(), requests.length);
+  assert.equal(again.roblox.calls.length, 0);
+  const results = [];
+  for (const { id } of again.feature.api.list().pending) {
+    const done = await again.feature.api.approve(id, again.hub);
+    assert.equal(done.state, 'completed', done.error);
+    results.push(done.result.items[0]);
+  }
+  assert.equal(results[2].icon.assetId, '4242');
+  assert.equal(results[3].name, 'Two');
+  assert.equal(results[4].price, 1500);
+  assert.equal(results[6].inserted.path, 'game.Workspace.Props.Rock');
 });
 
 test('badge edits are a batch with nothing to review, read back after moderation', async () => {

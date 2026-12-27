@@ -15,13 +15,12 @@
 // already in use the first time this runs (a machine added, a project or a
 // key) starts with the card hidden (SETUP_HIDE_ON_EXISTING_INSTALL).
 // v2: none: new in v3 (onboarding audit, 2026-12-07).
-import fs from 'node:fs';
 import path from 'node:path';
 import { textResult, errorText } from '../../core/text.js';
 import { SETUP_FILE, SETUP_HIDE_ON_EXISTING_INSTALL } from '../../constants/app.js';
 import { MACHINES_REMOVE } from '../../constants/machines.js';
 import { ACCOUNTS_KEYS_USES, KEYS_AGENTS_MAY_ADD } from '../../constants/accounts.js';
-import { writeFileAtomic } from '../../core/files.js';
+import { isJsonObject, readStore, writeFileAtomic } from '../../core/files.js';
 
 /**
  * @typedef {{id: string, title: string, done: boolean, optional: boolean, line: string, where: string|null,
@@ -42,10 +41,17 @@ export function createFeature(ctx) {
 
   /** @type {Saved|null} */
   let saved = null;
+  /** @type {Error|null} */
+  let loadError = null;
   /** @returns {Saved} */
   function load() {
     if (saved) return saved;
-    try { saved = file ? JSON.parse(fs.readFileSync(file, 'utf8')) : null; } catch { saved = null; }
+    if (file) {
+      const { data, error } = readStore(file, (s) => s.seen === undefined || isJsonObject(s.seen));
+      saved = data;
+      loadError = error;
+      if (error) ctx.activity.event({ type: 'setup', message: error.message });
+    }
     if (!saved || typeof saved !== 'object') {
       saved = { seen: {}, hidden: null };
       // Already in use (an upgrade, or a folder carried over): no card for it.
@@ -56,7 +62,7 @@ export function createFeature(ctx) {
     return saved;
   }
   function store() {
-    if (!file || !saved) return;
+    if (!file || !saved || loadError) return;
     try {
       writeFileAtomic(file, JSON.stringify(saved, null, 2));
     } catch { /* the card comes back next start; nothing else depends on it */ }
@@ -130,6 +136,7 @@ export function createFeature(ctx) {
   /** Hide or show the Get started card. @param {boolean} hidden */
   function setHidden(hidden) {
     const s = load();
+    if (loadError) throw loadError;
     s.hidden = hidden ? now() : null;
     store();
     return checklist();

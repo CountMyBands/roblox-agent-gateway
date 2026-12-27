@@ -25,7 +25,7 @@ import { TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_SCOPE } from '
 import { UPLOADS_ALT_KEY_GRANT_SCOPE } from '../../constants/uploads.js';
 import { SCREENING_ENDPOINT_KEY_SECRETS, SCREENING_ENGINE_LABELS } from '../../constants/screening.js';
 import { fill } from '../../core/text.js';
-import { writeFileAtomic } from '../../core/files.js';
+import { isJsonObject, readStore, writeFileAtomic } from '../../core/files.js';
 
 const CHECKS_FILE = 'keys.json'; // not-a-rule: file name
 const OWNER_ONLY = 0o600; // not-a-rule: POSIX file mode (owner read/write)
@@ -158,8 +158,15 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
   /** An older keys.json still had the auto-grant switch (options): written again without it. */
   let dropOptions = false;
   let newDefaults = false;
-  try {
-    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const { data: saved, error } = readStore(file, (s) => isJsonObject(s.checks) && isJsonObject(s.holds)
+    && Object.values(s.holds).every(isJsonObject) && (s.studio === undefined || Array.isArray(s.studio))
+    && (s.defaults === undefined || Array.isArray(s.defaults)));
+  if (error) activity.event({ type: 'keys', message: `${error.message} Cannot verify key holds, so signing is disabled.` });
+  const requireChecks = () => {
+    if (error) throw error;
+    if (store().loadError) throw store().loadError;
+  };
+  if (saved) {
     checks = saved.checks ?? {};
     holds = saved.holds && typeof saved.holds === 'object' ? saved.holds : {};
     studioSlots = new Set((Array.isArray(saved.studio) ? saved.studio : []).filter((/** @type {*} */ u) => KEYS_STUDIO_SIGN_IN_OPTIONAL.includes(u)));
@@ -167,8 +174,9 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
     // KEYS_STUDIO_SIGN_IN_DEFAULT_USES: a slot that newly takes a key starts on Studio's sign-in, once, as it always signed before.
     for (const use of KEYS_STUDIO_SIGN_IN_DEFAULT_USES) if (!defaulted.has(use)) { studioSlots.add(use); defaulted.add(use); newDefaults = true; }
     dropOptions = saved.options !== undefined;
-  } catch { checks = {}; }
+  }
   const saveChecks = () => {
+    if (error) throw error;
     fs.mkdirSync(dataDir, { recursive: true });
     writeFileAtomic(file, `${JSON.stringify({ checks, holds, studio: [...studioSlots], defaults: [...defaulted] }, null, 2)}\n`, { mode: OWNER_ONLY });
   };
@@ -196,6 +204,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
   };
 
   async function list() {
+    requireChecks();
     const A = store();
     const keys = [];
     for (const account of A.accounts) {
@@ -304,6 +313,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
    * @param {string} use @param {string|null} keyId @param {*} caller
    */
   async function assign(use, keyId, caller) {
+    requireChecks();
     if (!SLOT_USES.includes(use)) throw Object.assign(new Error(`No such use: ${use}.`), { status: BAD_REQUEST });
     const studioOnly = KEYS_STUDIO_SIGN_IN_USES.includes(use);
     if (keyId === KEYS_STUDIO_SIGN_IN) {
@@ -341,6 +351,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
    * @returns {Promise<{keyId: string, label: string, owner: {userId: string, name: string|null}|null, source: string, held?: string, heldBy?: 'moderated'|'manual'}|null>}
    */
   async function resolve(use) {
+    requireChecks();
     if (viaStudio(use)) return null;
     for (const account of store().accounts) {
       const key = (account.keys ?? []).find((/** @type {*} */ k) => (k.uses ?? []).includes(use));
@@ -363,6 +374,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
    * @returns {{userId: string, label: string}[]}
    */
   function heldUsers() {
+    requireChecks();
     /** @type {Map<string, string>} */
     const out = new Map();
     for (const account of store().accounts) {
@@ -412,6 +424,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
 
   /** Asks Open Cloud what a key may do and keeps the answer (never the key). @param {string} id */
   async function check(id) {
+    requireChecks();
     const { account, key } = find(id);
     const value = await secrets.get(secretName.key(account.id, key.id));
     const at = new Date(now()).toISOString();
@@ -508,6 +521,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
    * @param {string} id @param {*} reason @param {*} caller
    */
   async function hold(id, reason, caller) {
+    requireChecks();
     const { key } = find(id);
     const why = String(reason ?? '').trim().slice(0, ERROR_CHARS);
     if (holds[id] && holdSource(id) !== 'manual') return list();
@@ -522,6 +536,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
    * @param {string} id @param {*} caller
    */
   async function clearHold(id, caller) {
+    requireChecks();
     const { key } = find(id);
     if (holds[id]) {
       delete holds[id];
@@ -538,7 +553,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
    * @param {string|null} skipKeyId @param {{values?: boolean}} [o]
    */
   async function downloadKeys(skipKeyId, { values = true } = {}) {
-    if (!TEST_COPIES_DOWNLOAD_FALLBACK_KEYS) return [];
+    if (!TEST_COPIES_DOWNLOAD_FALLBACK_KEYS || error) return [];
     const [scope, op] = TEST_COPIES_DOWNLOAD_SCOPE;
     const out = [];
     for (const account of store().accounts) {
@@ -572,6 +587,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
     downloadKeys,
     /** @param {{label?: string, value?: string, uses?: string[]}} input @param {*} caller */
     async add(input, caller) {
+      requireChecks();
       const value = String(input?.value ?? '').trim();
       if (!value) throw Object.assign(new Error('Paste the key.'), { status: BAD_REQUEST });
       const before = new Set(store().accounts.flatMap((/** @type {*} */ a) => (a.keys ?? []).map((/** @type {*} */ k) => k.id)));
@@ -581,6 +597,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
     },
     /** A new value (and optionally a new name or uses); the old check goes, the new key is checked. @param {string} id @param {{label?: string, value?: string, uses?: string[]}} input @param {*} caller */
     async replace(id, input, caller) {
+      requireChecks();
       const { account } = find(id);
       const value = String(input?.value ?? '').trim();
       await uploads.api.accounts.save({ id: account.id, key: { id, ...(input?.label !== undefined ? { label: String(input.label) } : {}), ...(Array.isArray(input?.uses) ? { uses: input.uses } : {}), ...(value ? { value } : {}) } }, { caller });
@@ -590,6 +607,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
     },
     /** @param {string} id @param {*} caller */
     async remove(id, caller) {
+      requireChecks();
       const { account } = find(id);
       await uploads.api.accounts.save({ id: account.id, key: { id, remove: true } }, { caller });
       delete checks[id]; saveChecks();
@@ -601,6 +619,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
        * @param {string} engine @param {string} value
        */
       async set(engine, value) {
+        requireChecks();
         const name = endpointSecret(engine);
         const key = String(value ?? '').trim();
         if (!key) throw Object.assign(new Error("Paste the endpoint's API key."), { status: BAD_REQUEST });
@@ -611,6 +630,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
       },
       /** @param {string} engine */
       async remove(engine) {
+        requireChecks();
         if (await secrets.delete(endpointSecret(engine))) activity?.event({ type: 'keys', message: `${SCREENING_ENGINE_LABELS[/** @type {'codex'|'claude'} */ (engine)]} endpoint key removed` });
         return list();
       },
@@ -618,6 +638,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
     cookie: {
       /** @param {string} value @param {*} caller */
       async set(value, caller) {
+        requireChecks();
         if (!String(value ?? '').trim()) throw Object.assign(new Error('Paste the cookie.'), { status: BAD_REQUEST });
         const cookie = cookieValue(value);
         if (!cookie) throw Object.assign(new Error("That doesn't look like a Roblox cookie. Copy the whole .ROBLOSECURITY value; it starts with _|WARNING:"), { status: BAD_REQUEST });
@@ -626,12 +647,14 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
       },
       /** @param {*} caller */
       async remove(caller) {
+        requireChecks();
         const active = store().active();
         if (active) await uploads.api.accounts.save({ id: active.id, clearCookie: true, cookieValid: null, cookieCheckedAt: null, identity: null }, { caller });
         return list();
       },
       /** @param {*} caller */
       async check(caller) {
+        requireChecks();
         const active = store().active();
         if (!active) throw Object.assign(new Error('There is no cookie to check.'), { status: BAD_REQUEST });
         await uploads.api.accounts.verify(active.id, { caller });

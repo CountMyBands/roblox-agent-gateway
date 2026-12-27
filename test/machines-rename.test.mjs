@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { idFromName, formerId } from '../src/machines/machineId.js';
-import { plannedRenames, renameMachinesAtStart, moveIds } from '../src/machines/rename.js';
+import { plannedRenames, renameMachinesAtStart, moveIds, moveRuleIds } from '../src/machines/rename.js';
 import { nameFrom, nameFromHost } from '../src/machines/registry.js';
 import { MemorySecretStore } from '../src/secrets/memory.js';
 import { thisPc } from '../app/shell.js';
@@ -58,6 +58,16 @@ test('the plan: each machine to its wanted id; a taken id or a shared wish keeps
   assert.equal(both.skipped.length, 2);
   // A machine named the same as another's id: refused.
   assert.deepEqual(plannedRenames([{ id: 'mia', label: '' }, { id: 'x', label: 'MIA' }], {}, NOW).moves, []);
+});
+
+test('renaming to a removed id keeps the moving machine’s settings in either file order', () => {
+  const own = { 'machines.id': 'agent', 'machines.mode': 'developer' };
+  const map = new Map([['win', 'agent']]);
+  for (const machines of [{ agent: {}, win: own }, { win: own, agent: {} }]) {
+    assert.deepEqual(moveRuleIds({ values: { machines } }, map).values.machines, { agent: own });
+  }
+  const moved = { 'machines.mode': 'playtest' };
+  assert.deepEqual(moveRuleIds({ values: { machines: { win: own, agent: moved } } }, map).values.machines, { agent: moved });
 });
 
 test('only machine fields move: a role named like a machine stays', () => {
@@ -177,6 +187,20 @@ test('the start moves everything keyed by an old id, keeps a backup, and does no
   const again = await renameMachinesAtStart({ dataDir: dir, secrets, now: () => NOW + 1 });
   assert.deepEqual(again.moves, []);
   assert.equal(fs.readdirSync(root).length, 1);
+});
+
+test('an unreadable journal or rules file never starts a different rename', async () => {
+  for (const file of ['machine-renames/pending.json', 'rules.json']) {
+    const dir = tmpDir();
+    write(dir, 'machines.json', [{ id: 'win', label: 'Agent' }]);
+    write(dir, file, '{broken');
+    const log = [];
+    const out = await renameMachinesAtStart({ dataDir: dir, log: (line) => log.push(line) });
+    assert.deepEqual(out.moves, []);
+    assert.match(log[0], /will not overwrite/);
+    assert.equal(fs.readFileSync(path.join(dir, file), 'utf8'), '{broken');
+    assert.equal(read(dir, 'machines.json')[0].id, 'win');
+  }
 });
 
 test('a start that stopped part-way finishes the same renames from its journal', async () => {

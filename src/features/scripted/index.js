@@ -31,6 +31,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fill, textOf, errorText } from '../../core/text.js';
 import { faultFromText, faultOf, isFault } from '../../core/fault.js';
+import { readStore } from '../../core/files.js';
 import {
   PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY, PLAYTESTS_SCRIPTED_CANCEL_TEXT, PLAYTESTS_SCRIPTED_CANCEL_AT_TEXT,
   PLAYTESTS_SCRIPTED_ALL_MEANS_ONE_PER_REPO, PLAYTESTS_SCRIPTED_BOOT_PROBLEMS_SHOWN, PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_CLOSE_FAILURE_CHARS, PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS, PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS,
@@ -2259,6 +2260,8 @@ export function createFeature(ctx) {
   };
   // The recent runs and their answers are kept in the data folder (PLAYTESTS_SCRIPTED_RUNS_FILE), so result_of finds them after a restart.
   const runsFile = ctx.dataDir ? path.join(ctx.dataDir, PLAYTESTS_SCRIPTED_RUNS_FILE) : null;
+  /** @type {Error|null} */
+  let runsLoadError = null;
   const bootAt = new Date(now()).toISOString();
   // Written without holding the gateway up: the file is over a megabyte with its kept answers, and writing it in one
   // go took about 60 ms at every run's start and end (a burst of runs froze the app, 2026-12-06). One write at a time;
@@ -2269,7 +2272,7 @@ export function createFeature(ctx) {
   /** Why the runs' last write did not reach the disk; null: it did. @type {string|null} */
   let unsavedWhy = null;
   const saveRuns = () => {
-    if (!runsFile) return Promise.resolve();
+    if (!runsFile || runsLoadError) return Promise.resolve();
     if (saving) { saveAgain = true; return saving; }
     saving = (async () => {
       do {
@@ -2344,9 +2347,11 @@ export function createFeature(ctx) {
   };
   let cutOff = false;
   if (runsFile) {
-    try {
-      const saved = JSON.parse(fs.readFileSync(runsFile, 'utf8'));
-      for (const r of (Array.isArray(saved?.runs) ? saved.runs : []).slice(0, PLAYTESTS_SCRIPTED_RECENT_RUNS)) {
+    const { data: saved, error } = readStore(runsFile, (s) => Array.isArray(s.runs));
+    runsLoadError = error;
+    if (error) activity.event({ type: 'run-playtest', message: error.message });
+    if (saved) {
+      for (const r of saved.runs.slice(0, PLAYTESTS_SCRIPTED_RECENT_RUNS)) {
         if (!r?.id) continue;
         if (r.state === 'running') {
           // Still going when the gateway stopped: its copies were closed with it, and no test result of it was kept.
@@ -2357,7 +2362,7 @@ export function createFeature(ctx) {
         } else if (saved.answers?.[r.id]) answers.set(r.id, saved.answers[r.id]);
         recent.push(r);
       }
-    } catch { /* none kept yet */ }
+    }
   }
   // Saved as they ended now: the file never says one is still running, and the next restart gives it no new end.
   if (cutOff) void saveRuns();
@@ -2625,6 +2630,7 @@ export function createFeature(ctx) {
     // PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS: a call sent again with its key gets the run it started, never a second one.
     // Nothing below waits until startRun has recorded the key, so two calls with one key cannot both start a run.
     const key = PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS && typeof args.idempotency_key === 'string' ? args.idempotency_key.trim() : '';
+    if (key && runsLoadError) return refusedAnswer(runsLoadError.message);
     const digest = key ? argsDigest(args) : '';
     const same = key ? recent.find((r) => r.idempotencyKey === key) : undefined;
     if (same) {

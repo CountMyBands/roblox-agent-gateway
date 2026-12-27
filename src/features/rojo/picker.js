@@ -29,7 +29,7 @@ import {
   ROJO_PICKER_PROJECT_FOLDERS, ROJO_PICKER_RECENT_FILE, ROJO_PICKER_RECENT_MAX, ROJO_PICKER_SCAN_DEPTH, ROJO_PICKER_SCAN_MAX,
   ROJO_PICKER_SCAN_MAX_FOLDERS, ROJO_PICKER_SKIP_FOLDERS, ROJO_REMOTE_CALL_TIMEOUT_MS,
 } from '../../constants/rojo.js';
-import { writeFileAtomic } from '../../core/files.js';
+import { isJsonObject, readStore, writeFileAtomic } from '../../core/files.js';
 
 /** A Rojo project file's name. */
 export const PROJECT_FILE_NAME = /\.project\.jsonc?$/i;
@@ -181,18 +181,21 @@ export function createPicker({ hub, host, projects, activity, run, dataDir, fold
   /** Machine + folder pairs already refused once this run (one Decision each). @type {Set<string>} */
   const refusedOnce = new Set();
 
-  /** @returns {Record<string, {projectPath: string, name: string, at: number}[]>} */
+  /** @returns {Record<string, {projectPath: string, name: string, at: number}[]>|null} */
   function readRecent() {
-    try {
-      const raw = JSON.parse(fs.readFileSync(recentFile, 'utf8'));
-      return raw && typeof raw.machines === 'object' && raw.machines ? raw.machines : {};
-    } catch { return {}; }
+    const { data, error } = readStore(recentFile, (s) => isJsonObject(s.machines) && Object.values(s.machines).every(Array.isArray));
+    if (error) {
+      activity.event({ type: 'rojo', message: error.message });
+      return null;
+    }
+    return data?.machines ?? {};
   }
 
   /** Remembers a project added on a machine (newest first, ROJO_PICKER_RECENT_MAX each). @param {string} machine @param {{projectPath: string, name: string}} project */
   function remember(machine, project) {
     if (!project?.projectPath) return;
     const all = readRecent();
+    if (!all) return;
     const list = (all[machine] ?? []).filter((r) => r.projectPath !== project.projectPath);
     all[machine] = [{ projectPath: project.projectPath, name: project.name, at: now() }, ...list].slice(0, ROJO_PICKER_RECENT_MAX);
     try {
@@ -244,7 +247,7 @@ export function createPicker({ hub, host, projects, activity, run, dataDir, fold
     /** @type {Offered[]} */
     const recent = known.map((p) => ({ ...offered(p.projectPath, h.os, p.name), id: p.id, state: p.state, known: true }));
     const seen = new Set(recent.map((r) => fold(r.projectPath)));
-    for (const r of readRecent()[machine] ?? []) {
+    for (const r of readRecent()?.[machine] ?? []) {
       if (seen.has(fold(r.projectPath))) continue;
       seen.add(fold(r.projectPath));
       const freshName = h.kind === 'local' ? projectNameFromFile(r.projectPath) : null;

@@ -916,6 +916,19 @@ test('tickets outlive a gateway restart: each keeps its place, its wait goes on,
   } finally { g.tc.stop(); }
 });
 
+test('a tickets file that cannot be read at start is reported and left as it is; new copies still open', async () => {
+  const s = await setup(CAP(1));
+  const file = path.join(s.dataDir, 'test-copy-tickets.json');
+  fs.writeFileSync(file, '{"tickets": [');
+  const g = await restartGateway(s);
+  try {
+    assert.ok(s.activity.list().some((e) => /Could not read .*test-copy-tickets\.json/.test(e.message ?? e.summary ?? '')));
+    s.hosts.get('agent').addProcess({ file: '/Users/tester/.rag/places/other-20261204-110000.v3.rbxl' }, 60);
+    assert.equal((await g.open({ project: 'harbor' })).status, 'queued');
+    assert.equal(fs.readFileSync(file, 'utf8'), '{"tickets": [');
+  } finally { g.tc.stop(); }
+});
+
 test("a ticket whose copy was opening as the gateway restarted: the copy it launched, with what may be missing in it; not launched yet, it goes first in line; closed since, it says so", async () => {
   const s = await setup(CAP(1));
   const host = s.hosts.get('agent');

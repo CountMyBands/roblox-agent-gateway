@@ -600,6 +600,7 @@ test('a missing, corrupt or newer leases file starts with none, never a crash', 
     const d = w2.decisions().find((x) => x.constant === 'rojo.ROJO_LEASES_KEEP_ACROSS_RESTARTS');
     assert.equal(d.action, 'skip');
     assert.match(d.summary, why);
+    assert.equal(fs.readFileSync(file, 'utf8'), text, 'shutdown leaves the unreadable leases intact');
     assert.equal(w2.feature.leases.list().length, 0);
   }
 

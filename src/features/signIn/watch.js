@@ -13,7 +13,6 @@
 // States persist (SIGN_IN_PERSIST_STATE), loaded as never checked, so a
 // machine signed out before a restart stays refused until checked again.
 // v2: lib/studio-signin.js:95-233 (createSignInWatch).
-import fs from 'node:fs';
 import path from 'node:path';
 import { parseSignInScan, signInStateFrom, signedOutMessage } from './scan.js';
 import { StudioLogs } from './logReader.js';
@@ -21,7 +20,7 @@ import {
   SIGN_IN_CHECK_BEFORE_LAUNCH, SIGN_IN_CHECK_EVERY_MS, SIGN_IN_CONNECTED_MACHINES_ONLY, SIGN_IN_PERSIST_STATE, SIGN_IN_REUSE_MS,
   SIGN_IN_SIGNED_OUT_CHECK_EVERY_MS, SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO, SIGN_IN_UNKNOWN_KEEPS_STATE,
 } from '../../constants/signIn.js';
-import { writeFileAtomic } from '../../core/files.js';
+import { isJsonObject, readStore, writeFileAtomic } from '../../core/files.js';
 import { errorText } from '../../core/text.js';
 
 /**
@@ -81,8 +80,14 @@ export class SignInWatch {
   #load(seed) {
     /** @type {Record<string, *>} */
     let saved = {};
-    if (this.file && fs.existsSync(this.file)) {
-      try { saved = JSON.parse(fs.readFileSync(this.file, 'utf8')).machines ?? {}; } catch { saved = {}; }
+    const loaded = this.file ? readStore(this.file, (s) => isJsonObject(s.machines)) : null;
+    if (loaded?.error) {
+      this.activity.event({ type: 'sign-in', message: loaded.error.message });
+      this.file = null;
+      return;
+    }
+    if (loaded?.data) {
+      saved = loaded.data.machines;
     } else {
       for (const r of seed) saved[r.machine] = { state: r.state, since: toMs(r.since), at: toMs(r.at) };
     }

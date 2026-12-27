@@ -246,6 +246,16 @@ test('recover: a machine that is not there keeps its value waiting', async () =>
   assert.ok(fs.existsSync(path.join(dataDir, PLAYTESTS_SCRIPTED_NETWORK_RESTORE_FILE)));
 });
 
+test('an unreadable restore file prevents a new delay replacing the saved values', async () => {
+  const dataDir = tmp();
+  const file = path.join(dataDir, PLAYTESTS_SCRIPTED_NETWORK_RESTORE_FILE);
+  fs.writeFileSync(file, '{broken');
+  const s = make({}, { dataDir });
+  await assert.rejects(s.network.applySolo({ target: 'agent:c', machine: 'agent', lag: 0.25, label: 'test' }), /will not overwrite/);
+  assert.equal(fs.readFileSync(file, 'utf8'), '{broken');
+  assert.deepEqual(s.machine.writes, []);
+});
+
 test('settings file helpers: read the delay, change only its value, write in one move', async () => {
   assert.equal(replicationLagIn(SETTINGS), 0);
   assert.equal(replicationLagIn(SETTINGS.replace('>0<', '>0.12299999999999999822<')), 0.123);

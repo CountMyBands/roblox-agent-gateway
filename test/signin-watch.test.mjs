@@ -95,6 +95,22 @@ test('state persists; after a restart a signed-out machine stays refused until c
   assert.equal(await again.problemNow('agent'), null, 'checked again before a launch');
 });
 
+test('a fresh scan preserves unreadable sign-in and account histories', async () => {
+  const s = await setup();
+  const files = ['sign-in.json', 'studio-mcp.json'].map((name) => path.join(s.dataDir, name));
+  for (const file of files) fs.writeFileSync(file, '{broken');
+  const again = createSignIn({ ...s, now: s.clock.now, deps: { placeHost: s.placeHost, fetch: null } });
+  const host = s.hosts.get('agent');
+  host.logSignIn('dialog');
+  host.account = { userId: '42', settings: { 42: '{"mcp-server": {"enabled": true}}' } };
+  await again.reader.round();
+  assert.equal(again.watch.stateOf('agent'), 'signed_out');
+  for (const file of files) {
+    assert.equal(fs.readFileSync(file, 'utf8'), '{broken');
+    assert.ok(s.activity.list().some((e) => e.message?.includes(file)));
+  }
+});
+
 test('the v2 import seeds the state when there is no file yet', async () => {
   const s = await setup({ deps: { signInSeed: [{ machine: 'agent', state: 'signed_out', since: '2026-12-03T04:06:00Z', at: '2026-12-03T04:06:00Z' }] } });
   assert.equal(s.watch.problem('agent'), 'Studio on agent is signed out: sign in');

@@ -24,7 +24,7 @@ import path from 'node:path';
 import { execFileOffThread } from '../../core/offThreadExec.js';
 import { pickedText } from '../../core/playtestPick.js';
 import { inUseText, purposeFrom } from '../../core/testCopy.js';
-import { writeFileAtomic } from '../../core/files.js';
+import { isJsonObject, readStore, writeFileAtomic } from '../../core/files.js';
 import { fill, errorText } from '../../core/text.js';
 import { refusalFault } from '../../core/fault.js';
 import { baseName, isPlaceFile, isTestCopyFile, processesShown, sameFile, withLogPlaces } from '../../machines/placeHost.js';
@@ -219,14 +219,13 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
 
   /** @type {Map<string, CopyRecord>} */
   const registry = new Map();
-  try {
-    for (const r of JSON.parse(fs.readFileSync(registryFile, 'utf8')).copies ?? []) if (r?.machine && r?.file) registry.set(keyOf(r.machine, r.file), r);
-  } catch { /* none yet */ }
+  const loaded = readStore(registryFile, (s) => Array.isArray(s.copies) && s.copies.every((/** @type {*} */ r) => r?.machine && r?.file));
+  if (loaded.error) activity.event({ type: 'test-copy', message: loaded.error.message });
+  for (const r of loaded.data?.copies ?? []) registry.set(keyOf(r.machine, r.file), r);
   const saveRegistry = () => {
+    if (loaded.error) return;
     try {
-      fs.mkdirSync(dataDir, { recursive: true });
-      fs.writeFileSync(`${registryFile}.tmp`, `${JSON.stringify({ copies: [...registry.values()] }, null, 2)}\n`, 'utf8');
-      fs.renameSync(`${registryFile}.tmp`, registryFile);
+      writeFileAtomic(registryFile, `${JSON.stringify({ copies: [...registry.values()] }, null, 2)}\n`);
     } catch (e) {
       activity.event({ type: 'test-copy', message: `could not save test-copies.json: ${errorText(e)}` });
     }
@@ -1149,6 +1148,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   const ticketsFile = path.join(dataDir, 'test-copy-tickets.json');
   /** The gateway is stopping: the tickets on disk stay as they are now, for the next one. */
   let ticketsStopped = false;
+  /** The tickets on disk could not be read at start: that file is left alone. */
+  let ticketsUnreadable = false;
   /** @type {() => void} */
   let haltTicketCalls = () => {};
   const ticketCallsHalted = new Promise((resolve) => { haltTicketCalls = () => resolve(null); });
@@ -1157,7 +1158,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
 
   /** Writes the tickets, those waiting in the order of the line. */
   function saveTickets() {
-    if (ticketsStopped) return;
+    if (ticketsStopped || ticketsUnreadable) return;
     const rows = [...tickets.values()].sort((a, b) => roomQueue.indexOf(a.place) - roomQueue.indexOf(b.place))
       .map((t) => ({ id: t.id, state: t.state, since: new Date(t.since).toISOString(), intent: t.intent, args: t.args, saved: t.saved, launched: t.launched, answer: t.answer }));
     try { writeFileAtomic(ticketsFile, `${JSON.stringify({ tickets: rows }, null, 2)}\n`); } catch (e) {
@@ -1201,13 +1202,15 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    * nothing had been launched yet; else its launch answers it (launchedAnswer).
    */
   function carryOnTickets() {
-    /** @type {*[]} */
-    let rows;
-    try { rows = JSON.parse(fs.readFileSync(ticketsFile, 'utf8')).tickets; } catch { return; }
+    const { data, error } = readStore(ticketsFile, (s) => Array.isArray(s.tickets) && s.tickets.every(isJsonObject));
+    if (error) {
+      ticketsUnreadable = true;
+      activity.event({ type: 'test-copy', message: error.message });
+    }
     /** @type {OpenTicket[]} */
     const waiting = [];
-    for (const r of Array.isArray(rows) ? rows : []) {
-      if (typeof r?.id !== 'string' || !r.args || typeof r.args !== 'object' || tickets.has(r.id)) continue;
+    for (const r of data?.tickets ?? []) {
+      if (typeof r.id !== 'string' || !r.args || typeof r.args !== 'object' || tickets.has(r.id)) continue;
       const copy = r.launched ?? launchedBefore.get(r.id) ?? null;
       const launched = r.state === 'opening' && copy && launcher.stateOf(copy.machine, copy.file) ? copy : null;
       /** @type {OpenTicket} */

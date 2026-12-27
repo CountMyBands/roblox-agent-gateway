@@ -344,6 +344,32 @@ test('/api/keys/uses/:use pins and unpins a key; no token, no change; /api/keys/
   } finally { await g.close(); }
 });
 
+test('a transient read failure never clears holds, permits signing or changes keys', async (t) => {
+  const { u, keys } = await setup();
+  const id = (await keys.add({ value: SECRET, uses: ['image'] }, u.hub.caller)).keys[0].id;
+  await keys.hold(id, 'paused', u.hub.caller);
+  const dataDir = path.join(u.dataDir, 'uploads');
+  const file = path.join(dataDir, 'keys.json');
+  const before = fs.readFileSync(file, 'utf8');
+  const read = fs.readFileSync;
+  const mock = t.mock.method(fs, 'readFileSync', (name, ...args) => {
+    if (name === file) throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+    return read(name, ...args);
+  });
+  const reloaded = createKeys({ uploads: u.feature, secrets: u.secrets, dataDir, activity: u.activity });
+  mock.mock.restore();
+  await assert.rejects(reloaded.resolve('image'), /keys.json.*EBUSY/);
+  await assert.rejects(reloaded.clearHold(id, u.hub.caller), /keys.json.*restart/);
+  const names = await u.secrets.names();
+  await assert.rejects(reloaded.screeningEndpoint.set('codex', 'sk-endpoint-VALUE'), /keys.json/);
+  await assert.rejects(reloaded.cookie.set('_|WARNING:-GOOD-COOKIE', u.hub.caller), /keys.json/);
+  assert.deepEqual(await u.secrets.names(), names);
+  assert.throws(() => reloaded.heldUsers(), /keys.json/);
+  assert.deepEqual(await reloaded.downloadKeys(null), []);
+  assert.ok(u.activity.list().some((e) => /Cannot verify key holds/.test(e.message)));
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+});
+
 test('keys.json from before: the auto-grant switch is dropped on load', async () => {
   const { u } = await setup();
   const file = path.join(u.dataDir, 'uploads', 'keys.json');

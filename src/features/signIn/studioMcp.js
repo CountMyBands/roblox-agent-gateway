@@ -18,7 +18,6 @@
 // It is read every SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS in the rounds of the
 // feature's one Studio-log reader (logReader.js), which shares each machine's
 // reads (its Studio processes) with the sign-in watch (watch.js).
-import fs from 'node:fs';
 import path from 'node:path';
 import { fill, errorText } from '../../core/text.js';
 import {
@@ -28,7 +27,7 @@ import {
   SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND, SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND_TEXT, SIGN_IN_STUDIO_MCP_TURN_ON_PER_HOUR, SIGN_IN_STUDIO_MCP_TURN_ON_TEXT,
   SIGN_IN_STUDIO_MCP_WORKING_WINS,
 } from '../../constants/signIn.js';
-import { writeFileAtomic } from '../../core/files.js';
+import { isJsonObject, readStore, writeFileAtomic } from '../../core/files.js';
 import { StudioLogs } from './logReader.js';
 
 /**
@@ -84,7 +83,7 @@ export function accountIsLive({ name, processes, now }) {
 
 /** Is Studio's MCP server on in this settings file's text? A missing file or key is off. @param {string|null} text */
 export function mcpServerOn(text) {
-  if (text == null || !text.trim()) return false;
+  if (text == null) return false;
   const settings = JSON.parse(text);
   return settings?.['mcp-server']?.enabled === true;
 }
@@ -97,7 +96,7 @@ export function mcpServerOn(text) {
  */
 export function withMcpServerOn(text) {
   /** @type {Record<string, *>} */
-  const settings = text && text.trim() ? JSON.parse(text) : {};
+  const settings = text == null ? {} : JSON.parse(text);
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new Error('the settings file is not a JSON object');
   const current = settings['mcp-server'];
   settings['mcp-server'] = { ...(current && typeof current === 'object' ? current : {}), enabled: true };
@@ -150,7 +149,14 @@ export class StudioMcpWatch {
     /** How often its rounds come (logReader.js). */
     this.everyMs = SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS;
     this.stopped = false;
-    if (file) { try { this.saved = JSON.parse(fs.readFileSync(file, 'utf8')).machines ?? {}; } catch { this.saved = {}; } }
+    if (file) {
+      const { data, error } = readStore(file, (s) => isJsonObject(s.machines));
+      if (error) {
+        activity.event({ type: 'sign-in', message: error.message });
+        this.file = null;
+      }
+      this.saved = data?.machines ?? {};
+    }
   }
 
   #save() {

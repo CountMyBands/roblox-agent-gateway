@@ -99,7 +99,7 @@ import express from 'express';
 import { WebSocketServer } from 'ws';
 import { JSONRPCMessageSchema } from '@modelcontextprotocol/sdk/types.js';
 import { NotConnected, errorText } from './backend.js';
-import { writeFileAtomic } from '../core/files.js';
+import { isJsonObject, readStore, writeFileAtomic } from '../core/files.js';
 import { osOf } from './placeHost.js';
 import { fill, redactTokens } from '../core/text.js';
 import { serveDashboard } from '../core/server.js';
@@ -1445,17 +1445,10 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     });
   }
 
+  const routesLoad = routesWorkedFile ? readStore(routesWorkedFile, (s) => isJsonObject(s.machines)) : null;
+  if (routesLoad?.error) activity.event({ type: 'device', message: `could not read the routes machines have used. ${routesLoad.error.message}` });
   /** @type {Record<string, Record<string, {since: string}>>} per machine, each route entry (its id) that has worked from it */
-  const routesWorked = (() => {
-    if (!routesWorkedFile) return {};
-    try {
-      const read = JSON.parse(fs.readFileSync(routesWorkedFile, 'utf8'));
-      return read && typeof read.machines === 'object' && read.machines ? read.machines : {};
-    } catch (e) {
-      if (/** @type {*} */ (e)?.code !== 'ENOENT') activity.event({ type: 'device', message: `could not read the routes machines have used (${errorText(e)}); starting with none` });
-      return {};
-    }
-  })();
+  const routesWorked = routesLoad?.data?.machines ?? {};
 
   /**
    * A route URL has worked from a machine (its link came in on it, or the app's check found it answering): the entry
@@ -1467,7 +1460,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     const entry = entriesOf(machine).find((e) => entryUrls(e, found).some((r) => r.url === url));
     if (!entry || routesWorked[machine]?.[entry.id]) return;
     routesWorked[machine] = { ...(routesWorked[machine] ?? {}), [entry.id]: { since: new Date(now()).toISOString() } };
-    if (!routesWorkedFile) return;
+    if (!routesWorkedFile || routesLoad?.error) return;
     try { writeFileAtomic(routesWorkedFile, `${JSON.stringify({ machines: routesWorked }, null, 2)}\n`); } catch (e) {
       activity.event({ type: 'device', machine, message: `could not keep that '${machine}' reached the hub on ${entry.id}: ${errorText(e)}` });
     }

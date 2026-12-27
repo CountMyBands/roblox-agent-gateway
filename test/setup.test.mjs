@@ -10,6 +10,7 @@ import path from 'node:path';
 import { startGateway, mockMachine, tmpDir } from './helpers.mjs';
 import { MACHINES_REMOVE_NOT_HUB_TEXT } from '../src/constants/machines.js';
 import { SETUP_FILE } from '../src/constants/app.js';
+import { createFeature } from '../src/features/setup/index.js';
 
 const text = (/** @type {*} */ r) => r.content.map((/** @type {*} */ c) => c.text).join('');
 
@@ -21,6 +22,17 @@ async function fresh({ machines = [mockMachine('win')] } = {}) {
   const g = await startGateway(machines, { dataDir, machinesFile });
   return { ...g, machinesFile };
 }
+
+test('an unreadable checklist survives a change to its visibility', () => {
+  const dataDir = tmpDir();
+  const file = path.join(dataDir, SETUP_FILE);
+  fs.writeFileSync(file, '{broken');
+  const events = [];
+  const setup = createFeature({ dataDir, deps: {}, router: { backends: new Map() }, activity: { event: (e) => events.push(e) } });
+  assert.throws(() => setup.setHidden(true), /will not overwrite/);
+  assert.ok(events.some((e) => e.message.includes(file)));
+  assert.equal(fs.readFileSync(file, 'utf8'), '{broken');
+});
 
 test('a fresh install shows the checklist; an agent call ticks Connect an agent', async () => {
   const g = await fresh();

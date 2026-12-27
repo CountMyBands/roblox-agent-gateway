@@ -12,7 +12,7 @@ import {
   UPLOADS_APPROVAL_EDITABLE_FIELDS_ONLY, UPLOADS_BLOCKED_NEVER_APPROVE, UPLOADS_CANCEL_PENDING_ONLY, UPLOADS_HISTORY_MAX_ITEMS,
   UPLOADS_LEDGER_MAX_ENTRIES, UPLOADS_RESTART_FAIL_IN_FLIGHT, UPLOADS_RESTART_FAIL_IN_FLIGHT_TEXT,
 } from '../../constants/uploads.js';
-import { writeFileAtomic } from '../../core/files.js';
+import { isJsonObject, readStore, writeFileAtomic } from '../../core/files.js';
 
 /**
  * @typedef {'pending'|'approved'|'running'|'completed'|'failed'|'denied'|'expired'|'cancelled'} RequestState
@@ -46,6 +46,8 @@ export class RequestQueue extends EventEmitter {
     this.items = [];
     /** @type {Map<number, Runner>} */
     this.runners = new Map();
+    /** @type {Set<number>} Results returned to the agent but not yet saved in the history. */
+    this.unsavedResults = new Set();
     /** @type {Map<number, {resolve: (r: UploadRequest|null) => void, timer: NodeJS.Timeout, until?: ((r: UploadRequest) => boolean)|null}[]>} */
     this.waiters = new Map();
     /** @type {Map<number, Promise<void>>} partial runs under way (runPart) */
@@ -60,29 +62,34 @@ export class RequestQueue extends EventEmitter {
   iso() { return new Date(this.now()).toISOString(); }
 
   load() {
-    try {
-      const saved = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      this.items = Array.isArray(saved.items) ? saved.items : [];
-      this.nextId = Number(saved.nextId) || this.items.length + 1;
-    } catch {
-      this.items = [];
-    }
+    const { data: saved, error } = readStore(this.file, (s) => Array.isArray(s.items) && s.items.every(isJsonObject));
+    this.loadError = error;
+    this.items = saved?.items ?? [];
+    this.nextId = Number(saved?.nextId) || this.items.length + 1;
     // A request that was mid-flight when the process died has no runner left,
     // and may already have reached Roblox: it is never run a second time.
     if (UPLOADS_RESTART_FAIL_IN_FLIGHT) {
       for (const item of this.items) {
-        if (item.state === 'approved' || item.state === 'running') {
+        if (item.state === 'approved' || item.state === 'running' || item.partRunning) {
           item.state = 'failed';
+          item.partRunning = false;
+          item.progress = null;
           item.error = UPLOADS_RESTART_FAIL_IN_FLIGHT_TEXT;
           item.finishedAt = this.iso();
+        }
+        if (item.review?.state === 'running') {
+          item.review = { state: 'error', error: 'The gateway restarted during screening. Review the files or choose Screen again.' };
         }
       }
     }
   }
 
   save() {
-    const items = this.items.slice(-this.maxHistory);
+    if (this.loadError) throw this.loadError;
+    // The history limit must never evict work still waiting for a decision or a result.
+    const items = this.items.filter((item, i) => !isTerminal(item.state) || i >= this.items.length - this.maxHistory);
     writeFileAtomic(this.file, JSON.stringify({ nextId: this.nextId, items }, null, 2));
+    this.unsavedResults.clear();
   }
 
   /** @param {*} id @returns {UploadRequest|null} */
@@ -104,6 +111,7 @@ export class RequestQueue extends EventEmitter {
    * @returns {UploadRequest}
    */
   create(record, runner) {
+    if (this.loadError) throw this.loadError;
     const media = this.snapshots.capture(record.files || [], record.fileHashes || [], record.fileLabels || []);
     /** @type {UploadRequest} */
     const request = {
@@ -131,7 +139,18 @@ export class RequestQueue extends EventEmitter {
   /** @param {UploadRequest} request @param {Record<string, *>} patch */
   update(request, patch) {
     Object.assign(request, patch);
-    this.save();
+    // Polling progress is live only. A restart ends the upload, so there is no progress to resume.
+    try {
+      if (!Object.keys(patch).every((key) => key === 'progress')) this.save();
+    } catch (error) {
+      // The running marker must reach disk before sending anything. Once Roblox has answered,
+      // a history failure must never turn success into failure or strand the waiting agent.
+      if (patch.state !== 'completed' && !patch.partial && !(patch.settledAt && request.partial)) throw error;
+      if (!this.unsavedResults.has(request.id)) {
+        this.unsavedResults.add(request.id);
+        this.emit('saveFailed', request, error);
+      }
+    }
     this.emit('changed', request);
     if (isTerminal(request.state)) this.settle(request);
     else this.wakeEarly(request);
@@ -359,9 +378,9 @@ export class RequestQueue extends EventEmitter {
     const cutoff = this.now() - hours * HOUR_MS;
     const expired = [];
     for (const request of this.pending()) {
-      if (Date.parse(request.reopenedAt || request.createdAt) < cutoff) {
+      if (!request.partRunning && Date.parse(request.reopenedAt || request.createdAt) < cutoff) {
         this.runners.delete(request.id);
-        this.update(request, { state: 'expired', finishedAt: this.iso(), error: `Nobody decided within ${hours}h, so this expired untouched.` });
+        this.update(request, { state: 'expired', finishedAt: this.iso(), error: `Nobody decided within ${hours}h, so the remaining request expired.${alreadyUploaded(request)}` });
         expired.push(request);
       }
     }
@@ -369,13 +388,20 @@ export class RequestQueue extends EventEmitter {
   }
 }
 
+/** Permanent results of an earlier partial run. @param {*} request */
+export function alreadyUploaded(request) {
+  const sent = Object.values(request.partial?.byIndex ?? {}).filter((entry) => entry?.ok);
+  return sent.length ? ` Already uploaded: ${sent.map((entry) => `${entry.name} (${entry.id})`).join(', ')}.` : '';
+}
+
 /**
  * Why a request that is not pending cannot be cancelled, said so the agent
  * knows what to do instead.
- * @param {{id: *, state: string}} request
+ * @param {{id: *, state: string, resend?: boolean, error?: string}} request
  */
 export function cancelRefusal(request) {
   const id = request.id;
+  const sent = alreadyUploaded(request) || ' Nothing was sent to Roblox.';
   switch (request.state) {
     case 'approved':
     case 'running':
@@ -383,13 +409,14 @@ export function cancelRefusal(request) {
     case 'completed':
       return `Request ${id} already finished uploading; its uploads are permanent, so there is nothing to cancel.`;
     case 'failed':
+      if (request.resend) return `Request ${id} is no longer waiting. ${request.error}`;
       return `Request ${id} already ran and failed, so there is nothing to cancel. Part of it may have gone through - check Roblox before retrying.`;
     case 'denied':
-      return `Request ${id} was already declined; nothing was sent to Roblox.`;
+      return `Request ${id} was already declined.${sent}`;
     case 'expired':
-      return `Request ${id} already expired undecided; nothing was sent to Roblox.`;
+      return `Request ${id} already expired undecided.${sent}`;
     case 'cancelled':
-      return `Request ${id} is already cancelled; nothing was sent to Roblox.`;
+      return `Request ${id} is already cancelled.${sent}`;
     default:
       return `Request ${id} is ${request.state}, not pending, so it cannot be cancelled.`;
   }
@@ -405,9 +432,10 @@ export class Ledger {
   constructor(dir, { now = Date.now } = {}) {
     this.file = path.join(dir, 'ledger.json');
     this.now = now;
+    const { data, error } = readStore(this.file, (s) => Object.values(s).every(isJsonObject));
     /** @type {Record<string, Record<string, *>>} */
-    this.entries = {};
-    try { this.entries = JSON.parse(fs.readFileSync(this.file, 'utf8')) || {}; } catch { this.entries = {}; }
+    this.entries = data ?? {};
+    this.loadError = error;
   }
 
   /** @param {string} hash */
@@ -418,12 +446,13 @@ export class Ledger {
   /** @param {string} hash @param {Record<string, *>} entry */
   record(hash, entry) {
     if (!hash) return;
+    if (this.loadError) throw this.loadError;
     this.entries[hash] = { ...entry, at: new Date(this.now()).toISOString() };
     const max = UPLOADS_LEDGER_MAX_ENTRIES;
     if (max !== null) {
       const keys = Object.keys(this.entries);
       for (const key of keys.slice(0, Math.max(0, keys.length - max))) delete this.entries[key];
     }
-    fs.writeFileSync(this.file, JSON.stringify(this.entries, null, 2));
+    writeFileAtomic(this.file, JSON.stringify(this.entries, null, 2));
   }
 }
