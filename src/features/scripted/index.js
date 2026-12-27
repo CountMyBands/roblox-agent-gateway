@@ -129,6 +129,7 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @property {string} id
  * @property {string} label            the run's label (its copies' purpose)
  * @property {string} project          the project asked for, or 'all'
+ * @property {string} [projectId]      its id: two projects may share a name (not on 'all', nor on runs kept before ids were)
  * @property {'running'|'passed'|'failed'|'untested'} state  its verdict once it ended (answer.js verdictOf)
  * @property {string} [idempotencyKey]  run_playtest idempotency_key (PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS)
  * @property {string} [argsDigest]      what it was asked to run, to tell a resent call from another run under the same key
@@ -2259,21 +2260,25 @@ export function createFeature(ctx) {
     const compact = compactAnswer(value, { run: run.id, budget: answerChars(), verbose: value.verbose === true, fullAnswer: fullAnswerPath(run.id) });
     return { value: compact, isError: verdictIsError(compact.verdict) };
   };
+  let cutOff = false;
   if (runsFile) {
     try {
       const saved = JSON.parse(fs.readFileSync(runsFile, 'utf8'));
       for (const r of (Array.isArray(saved?.runs) ? saved.runs : []).slice(0, PLAYTESTS_SCRIPTED_RECENT_RUNS)) {
         if (!r?.id) continue;
         if (r.state === 'running') {
-          // Still going when the gateway stopped: its copies were closed with it.
-          r.state = 'failed';
+          // Still going when the gateway stopped: its copies were closed with it, and no test result of it was kept.
+          r.state = 'untested';
           r.finishedAt = bootAt;
-          answers.set(r.id, { ok: false, error: `This run was cut off: the gateway restarted at ${bootAt} while it ran. Re-run it.` });
+          answers.set(r.id, { ok: false, fault: 'gateway', error: `This run was cut off: the gateway restarted at ${bootAt} while it ran. Re-run it.` });
+          cutOff = true;
         } else if (saved.answers?.[r.id]) answers.set(r.id, saved.answers[r.id]);
         recent.push(r);
       }
     } catch { /* none kept yet */ }
   }
+  // Saved as they ended now: the file never says one is still running, and the next restart gives it no new end.
+  if (cutOff) void saveRuns();
 
   /**
    * open_test_copy's harness option: writes the game's PlayTest harness and its unit modules and suites from the repo
@@ -2338,28 +2343,40 @@ export function createFeature(ctx) {
     return parts.join(' | ');
   }
 
-  /** Runs are kept under the project's name (or 'all'); the agent may have named it by id or label. @param {string} query */
-  const ofProjectNamed = (query) => {
+  /**
+   * The kept runs of a project the agent names by id, name or label (or 'all'), newest first: by its id, as two projects
+   * may share a name. By name alone only for a run kept without an id, or a project the gateway no longer has.
+   * @param {string} query @returns {TestRun[]}
+   */
+  const runsOf = (query) => {
     const found = !query || query.toLowerCase() === 'all' ? null : deps.projects?.find(query);
-    const name = (found && 'project' in found ? found.project.name : query).toLowerCase();
-    return (/** @type {TestRun} */ r) => r.project.toLowerCase() === name;
+    const project = found && 'project' in found ? found.project : null;
+    const name = (project?.name ?? query).toLowerCase();
+    return recent.filter((r) => (project && r.projectId ? r.projectId === project.id : r.project.toLowerCase() === name));
   };
+  /** Whether runs of more than one project answer to query (a shared name): 'last' of it could be either's. @param {TestRun[]} runs */
+  const ofSeveral = (runs) => new Set(runs.map((r) => r.projectId).filter(Boolean)).size > 1;
 
   /**
-   * A kept run by id, or 'last': the newest run of the project from this agent's session (else anyone's).
+   * A kept run by id, or 'last': the newest run of the project from this agent's session (else anyone's); none when the
+   * name is more than one project's (notKept says so).
    * @param {string} which @param {string} query @param {RunCallCtx} callCtx @returns {TestRun|undefined}
    */
   function findRun(which, query, callCtx) {
     if (which !== 'last') return recent.find((r) => r.id === which);
-    const mine = recent.filter(ofProjectNamed(query));
+    const mine = runsOf(query);
+    if (ofSeveral(mine)) return undefined;
     return mine.find((r) => callCtx.session && sessions.get(r.id) === callCtx.session) ?? mine[0];
   }
 
   /** The answer for a run that is not kept (refused: nothing to read). @param {string} which @param {string} query */
   function notKept(which, query) {
-    const known = query ? recent.filter(ofProjectNamed(query)).map((r) => `${r.id} (${r.state}, started ${r.startedAt})`) : [];
+    const runs = query ? runsOf(query) : [];
+    const known = runs.map((r) => `${r.id} (${r.state}, started ${r.startedAt})`);
     const error = which === 'last' && !query
       ? "run 'last' needs project: the game whose newest run you want."
+      : which === 'last' && ofSeveral(runs)
+      ? `More than one project is named '${query}': name the run instead, or give the project's id. Its runs: ${runs.map((r) => `${r.id} (project ${r.projectId ?? 'not kept'}, ${r.state}, started ${r.startedAt})`).join('; ')}.`
       : `No run_playtest ${which === 'last' ? `of ${query}` : which} is kept: it ran before the gateway restarted at ${bootAt}, or it is older than the last ${PLAYTESTS_SCRIPTED_RECENT_RUNS} runs. Re-run it.${known.length ? ` Recent runs: ${known.join('; ')}.` : ''}`;
     return refusedAnswer(error);
   }
@@ -2583,7 +2600,7 @@ export function createFeature(ctx) {
     /** @type {TestRun} */
     const record = {
       id: `run_${randomId()}`, label: projects.length === 1 ? fill(PLAYTESTS_SCRIPTED_RUN_LABEL, { project: projects[0].name }) : fill(PLAYTESTS_SCRIPTED_RUN_LABEL, { project: 'all' }),
-      project: projects.length === 1 ? projects[0].name : 'all', state: 'running', startedAt: new Date(startedAt).toISOString(), finishedAt: null, seconds: null,
+      project: projects.length === 1 ? projects[0].name : 'all', ...(projects.length === 1 ? { projectId: projects[0].id } : {}), state: 'running', startedAt: new Date(startedAt).toISOString(), finishedAt: null, seconds: null,
       intent: callCtx.intent ?? null, copies: [], games: [], report: null,
       ...(args.overridePlan ? { overrides: args.overridePlan.overrides.map((/** @type {*} */ o) => ({ key: o.key, new: o.value })) } : {}),
       ...(args.networkLag ? { network: { incomingReplicationLag: args.networkLag } } : {}),

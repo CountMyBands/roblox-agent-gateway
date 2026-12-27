@@ -1769,7 +1769,7 @@ export const PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT = "idempotency_key '{key}'
  * File in the data folder that keeps the recent runs (PLAYTESTS_SCRIPTED_RECENT_RUNS) and their answers.
  *
  * Why: result_of must still find a run after the gateway restarts (an update): an agent whose call was cut off asks for its answer later.
- *   A run still going when the gateway stopped comes back as failed, saying so.
+ *   A run still going when the gateway stopped comes back as untested, saying so (no test of it answered), and is saved so.
  * v2: none: new in v3
  * Applies to: run_playtest (result_of), dashboard
  */

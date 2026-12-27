@@ -536,6 +536,11 @@ test('run_playtest: result_of finds a run after a gateway restart (PLAYTESTS_SCR
   fs.writeFileSync(file, JSON.stringify(saved));
 
   const after = setup({ projects, dataDir });
+  assert.equal(after.feature.runs.list()[0].state, 'untested', 'the dashboard lists it as untested, not failed');
+  await after.feature.flushRuns();
+  const kept = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepEqual([kept.runs[0].id, kept.runs[0].state, typeof kept.runs[0].finishedAt], ['run_cut', 'untested', 'string'], 'and saved so');
+  assert.match(kept.answers.run_cut.error, /cut off: the gateway restarted/);
   const byId = await after.run({ project: 'Game', result_of: value.run }, {});
   assert.equal(byId.result.isError, false);
   assert.equal(byId.value.run, value.run);
@@ -550,6 +555,34 @@ test('run_playtest: result_of finds a run after a gateway restart (PLAYTESTS_SCR
   assert.equal(missing.result.isError, true);
   assert.match(missing.value.error, /No run_playtest run_gone is kept: it ran before the gateway restarted at .*, or it is older than the last \d+ runs\. Re-run it\./);
   assert.equal(after.calls.filter((c) => c.tool === 'open_test_copy').length, 0, 'result_of never starts a run');
+});
+
+test("run 'last' of a project is that project's, never one with the same name's; an older run without an id goes by name", async () => {
+  const [a, b] = [makeRepo(tmp()), makeRepo(tmp())];
+  const list = { p1: { id: 'p1', name: 'Game', projectPath: a.projectPath }, p2: { id: 'p2', name: 'Game', projectPath: b.projectPath } };
+  const projects = { find: (q) => (list[q] ? { project: list[q] } : { error: `'${q}' matches more than one project.` }), list: () => Object.values(list) };
+  const dataDir = tmp();
+  const s = setup({ projects, dataDir });
+  const first = await s.run({ project: 'p1', suites: [] }, { session: 'sess-A' });
+  const second = await s.run({ project: 'p2', suites: [] }, { session: 'sess-A' });
+  assert.deepEqual(s.feature.runs.list().map((r) => r.projectId), ['p2', 'p1']);
+  assert.equal((await s.run({ project: 'p1', result_of: 'last' }, { session: 'sess-A' })).value.run, first.value.run);
+  assert.equal((await s.run({ project: 'p2', result_of: 'last' }, { session: 'sess-A' })).value.run, second.value.run);
+  const result = s.feature.tools.find((t) => t.name === 'playtest_result');
+  for (const cancel of [false, true]) {
+    const either = JSON.parse(textOf(await result.handler({ run: 'last', project: 'Game', cancel }, { session: 'sess-A' })));
+    assert.equal(either.verdict, 'refused');
+    assert.match(either.error, new RegExp(`More than one project is named 'Game'.*${second.value.run} \\(project p2.*${first.value.run} \\(project p1`));
+  }
+  await s.feature.stop();
+
+  // A file from before runs kept their project's id.
+  const file = path.join(dataDir, 'playtest-runs.json');
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (const r of saved.runs) delete r.projectId;
+  fs.writeFileSync(file, JSON.stringify(saved));
+  const after = setup({ projects, dataDir });
+  assert.equal((await after.run({ project: 'p1', result_of: 'last' }, {})).value.run, second.value.run, 'only its name is known');
 });
 
 test('run_playtest: result_of while the run is still going says so and names the run', async () => {
