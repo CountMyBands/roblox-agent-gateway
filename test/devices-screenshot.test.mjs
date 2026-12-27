@@ -185,6 +185,27 @@ test("machine_screenshot through the app on a Mac: the screen, and every refusal
   }
 });
 
+test("machine_screenshot of the hub itself, a Mac: its own app takes it (no device link leads there)", async () => {
+  /** @type {*[]} */
+  const captured = [];
+  let fails = false;
+  const hubCapture = async (/** @type {*} */ p) => { captured.push(p); if (fails) throw new Error('no window'); return { ok: true, mimeType: 'image/png', data: PNG.toString('base64'), width: 2, height: 2, window: null }; };
+  const gw = await createGateway({
+    machines: [mockMachine('win')], dataDir: tmpDir(), port: 0, devicePort: 0, mode: 'full',
+    deps: testDeps({ features: { devices: { hubCapture } } }),
+  });
+  try {
+    const shot = await call(gw, 'machine_screenshot', { machine: 'win' });
+    assert.equal(shot.isError, false, JSON.stringify(shot));
+    assert.deepEqual(captured, [{ display: true }]);
+    assert.deepEqual(parsed(await call(gw, 'list_devices')).devices.find((/** @type {*} */ d) => d.name === 'win').capabilities, ['screen.capture']);
+    fails = true;
+    assert.equal(parsed(await call(gw, 'machine_screenshot', { machine: 'win' })).error, 'no window');
+  } finally {
+    await gw.close();
+  }
+});
+
 test("the app on a Mac paired by code answers screen.capture and permissions through its Mac access (devices-link.test.mjs: without one it offers neither)", async () => {
   const gw = await createGateway({
     machines: [mockMachine('win')], dataDir: tmpDir(), port: 0, devicePort: 0, mode: 'full',

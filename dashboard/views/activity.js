@@ -209,7 +209,7 @@ export function took(s) {
 
 // ------------------------------------------------------------------ the view
 
-const SYSTEM_TYPES = new Set(['device', 'pairing', 'connect', 'disconnect', 'app-error']);
+const SYSTEM_TYPES = new Set(['device', 'pairing', 'connect', 'disconnect', 'app-error', 'app-busy']);
 // A dashboard tab without a valid token (an old tab after a restart) is refused on every poll
 // (NETWORK_GUARD_DASHBOARD_TOKEN): that goes under System, quietly, never Needs you (QA 2026-12-06).
 export const isSystemNoise = (e) => (e.kind === 'event' && (SYSTEM_TYPES.has(e.type) || /dashboard token|pairing code|app connected|app disconnected|is down/i.test(String(e.message ?? ''))))
