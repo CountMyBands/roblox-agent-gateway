@@ -1,8 +1,8 @@
 // Browser test for Devices window identification (modeled on test/dashboard-resilience.test.mjs):
 // verifies in real headless Chrome that a test copy's multi-client Server and
 // player windows never show under "Studio windows", never read as raw
-// agent:<uuid> ids, never get tagged "Yours", fold into the copy row as
-// "+2 players", "Place1" reads as the real place name, Start Page gets a plain
+// agent:<uuid> ids, never get tagged "Yours", hang under the copy's row as
+// Client 1 and Client 2 (no row for the server), "Place1" reads as the real place name, Start Page gets a plain
 // readable name with its PID, and every owned window's side panel shows its PID.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -123,16 +123,29 @@ test('Devices Mac card folds multi-client Server and player windows into their t
   ], 'only Alex\'s real place and the Start Page appear under Studio windows; never Server, Player 1/2, Place1, or raw agent:<uuid>');
   const cardText = await page.eval(`document.querySelector('[data-machine="agent"]').innerText`);
   assert.ok(!cardText.includes('agent:1aad7e16') && !cardText.includes('agent:416442ca') && !cardText.includes('agent:84261289') && !cardText.includes('agent:d0c5bdc2'), 'no raw studio ids anywhere in visible Mac card text');
-  assert.equal(copyGroup.rows.length, 2);
-  assert.equal(copyGroup.count, '2 of 4', 'the Test copies box says how many of the limit are in use (Alex 2026-12-06)');
+  assert.equal(copyGroup.rows.filter((r) => !r.id.startsWith('test:')).length, 2);
+  assert.equal(copyGroup.count, '4 of 4', 'the other copy, and 3 for a server and 2 clients (Alex 2026-12-26)');
   const carPack = copyGroup.rows.find((r) => r.name === 'CarPackOnline 2-client feel');
-  assert.match(carPack.from, /Jungle Base.*\+2 players/, 'multi-client playtest folds quietly into the copy row');
+  assert.match(carPack.from, /^Jungle Base/);
+  assert.deepEqual(copyGroup.rows.filter((r) => r.id.startsWith('test:')).map((r) => r.name), ['Client 1', 'Client 2'], 'no row for the server');
+  assert.equal(copyGroup.rows[copyGroup.rows.indexOf(carPack) + 1].name, 'Client 1', 'right under its copy');
+  // As drawn: both clients further in than their copy, and lined up.
+  const lefts = await page.eval(`(() => {
+    const col = document.querySelector('[data-machine="agent"]');
+    const copy = col.querySelector('[data-row="studio:agent:dd34d7c7-b487-4575-aae5-f73825d58f65"]');
+    const kids = [...col.querySelectorAll('.dv-kid .dv-row')];
+    return [copy, ...kids].map((e) => Math.round(e.getBoundingClientRect().left));
+  })()`);
+  assert.equal(lefts.length, 3);
+  assert.ok(lefts[0] < lefts[1] && lefts[1] === lefts[2], JSON.stringify(lefts));
+  // A click on a client opens its copy's panel, never a dead row.
+  await page.eval(`document.querySelector('[data-row$="/client1"]').click()`);
+  await page.waitFor(`document.querySelector('.dv-panel')?.innerText.includes('CarPackOnline 2-client feel')`, 10000, "the copy's panel from its client row");
 
   // Side panel on the 2-client test copy: Playtest summary at top, never "Not found"; no PID (list_roblox_studios has it; the user 2026-12-15: "remove technical stuff").
-  await page.eval(`document.querySelector('[data-row="studio:agent:dd34d7c7-b487-4575-aae5-f73825d58f65"]').click()`);
-  await page.waitFor(`document.querySelector('.dv-panel')?.innerText.includes('Server, Player 1, Player 2')`, 10000, 'copy panel Playtest summary');
+  await page.waitFor(`document.querySelector('.dv-panel')?.innerText.includes('Server, Client 1, Client 2')`, 10000, 'copy panel Playtest summary');
   const copyPanel = await page.eval(`document.querySelector('.dv-panel').innerText`);
-  assert.match(copyPanel, /Playtest\s+Server, Player 1, Player 2/);
+  assert.match(copyPanel, /Playtest\s+Server, Client 1, Client 2/);
   assert.doesNotMatch(copyPanel, /\b34875\b|PID|Technical/, 'no process id, no Technical fold');
   assert.doesNotMatch(copyPanel, /Not found/);
 

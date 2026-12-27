@@ -64,6 +64,37 @@ export function parseProcessRole(proc) {
   return { role, editPid, parentPid, playerNumber, sessionGuid, startPage: looksLikeStartPage };
 }
 
+/** A multi-client test's own Studio: its server or one of its clients. @param {ListedProcess} proc */
+export const isPlayProcess = (proc) => { const { role } = parseProcessRole(proc); return role === 'server' || role === 'client'; };
+
+/**
+ * The multi-client tests running in a process list: each one's Studios (its server and clients) and the Edit Studio that
+ * started it. A client belongs to its server by -parentPid, else by the test's session guid, else by the Edit pid both
+ * name, else to the only server there is; clients whose server is gone count as a test of their own. Pure.
+ * @param {ListedProcess[]} procs
+ * @returns {{editPid: number|null, file: string|null, studios: number}[]} studios: its server and clients running now
+ */
+export function playTestsOf(procs) {
+  const play = procs.filter(isPlayProcess).map((proc) => ({ proc, info: parseProcessRole(proc) }));
+  const servers = play.filter((p) => p.info.role === 'server');
+  /** @type {Map<string, {editPid: number|null, file: string|null, studios: number}>} */
+  const tests = new Map();
+  for (const p of play) {
+    const server = p.info.role === 'server' ? p
+      : servers.find((s) => s.proc.pid === p.info.parentPid)
+        ?? servers.find((s) => p.info.sessionGuid && s.info.sessionGuid === p.info.sessionGuid)
+        ?? servers.find((s) => p.info.editPid && s.info.editPid === p.info.editPid)
+        ?? (servers.length === 1 && !p.info.sessionGuid && !p.info.editPid ? servers[0] : null);
+    const key = server ? `server:${server.proc.pid}` : `gone:${p.info.sessionGuid ?? p.info.editPid ?? ''}`;
+    const test = tests.get(key) ?? { editPid: null, file: null, studios: 0 };
+    test.editPid ??= server?.info.editPid ?? p.info.editPid;
+    test.file ??= server?.proc.file ?? p.proc.file ?? null;
+    test.studios += 1;
+    tests.set(key, test);
+  }
+  return [...tests.values()];
+}
+
 /**
  * Does this process belong to a Studio whose place is known? By the place on its command line, its file (by name,
  * whichever folder), or its window title. A normal Edit Studio never claims a multi-client StartServer/StartClient
