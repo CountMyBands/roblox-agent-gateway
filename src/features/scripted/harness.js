@@ -25,7 +25,7 @@ import {
   PLAYTESTS_SCRIPTED_WIRE_PHASE_ATTRIBUTE, PLAYTESTS_SCRIPTED_WIRE_MOVED_ATTRIBUTE, PLAYTESTS_SCRIPTED_WIRE_BURST_SECONDS, PLAYTESTS_SCRIPTED_WIRE_SAMPLE_SECONDS,
   PLAYTESTS_SCRIPTED_WIRE_STATE_ATTRIBUTE, PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS, PLAYTESTS_SCRIPTED_LAYOUT_MODULE_DEPTH,
   PLAYTESTS_SCRIPTED_INJECT_STAGING_SERVICE, PLAYTESTS_SCRIPTED_INJECT_STAGING_NAME, PLAYTESTS_SCRIPTED_INJECT_MODULE_TOO_BIG_TEXT,
-  PLAYTESTS_SCRIPTED_QUOTE_CHARS,
+  PLAYTESTS_SCRIPTED_QUOTE_CHARS, PLAYTESTS_SCRIPTED_HELPER_LINE, PLAYTESTS_SCRIPTED_HELPER_NAMED_TEXT,
 } from '../../constants/playtests.js';
 import { DEVICES_LINK_CHUNK_BYTES } from '../../constants/devices.js';
 import { execFileOffThread } from '../../core/offThreadExec.js';
@@ -66,12 +66,25 @@ export function suiteClients(tests, name) {
 }
 
 const MANUAL_LINE = new RegExp(PLAYTESTS_SCRIPTED_MANUAL_LINE, 'm');
+const HELPER_LINE = new RegExp(PLAYTESTS_SCRIPTED_HELPER_LINE, 'm');
 const WIRE_LINE = new RegExp(PLAYTESTS_SCRIPTED_WIRE_LINE, 'm');
 /** @param {Tests} tests @param {string} name @param {RegExp} line */
 const suiteSays = (tests, name, line) => [...tests.serverSuites, ...tests.clientSuites].some((suite) => suite.name === name && line.test(suite.source));
 
 /** A suite that runs only when named (`-- manual` in either half; PLAYTESTS_SCRIPTED_MANUAL_LINE). @param {Tests} tests @param {string} name */
 export const suiteManual = (tests, name) => suiteSays(tests, name, MANUAL_LINE);
+
+/**
+ * A module among the suites that is none: a `-- helper` line in either half (PLAYTESTS_SCRIPTED_HELPER_LINE), or the
+ * harness's hook module (PLAYTESTS_SCRIPTED_LAYOUT_HOOK_MODULE). @param {Tests} tests @param {string} name
+ */
+export const suiteHelper = (tests, name) => name === PLAYTESTS_SCRIPTED_LAYOUT_HOOK_MODULE || suiteSays(tests, name, HELPER_LINE);
+/** The unit modules, without the helpers among them. @param {Tests} tests */
+export const unitModules = (tests) => tests.units.filter((u) => !HELPER_LINE.test(u.source));
+/** The helpers among the unit modules, which the harness must not run (unitLuau). @param {Tests} tests */
+export const unitHelpers = (tests) => tests.units.filter((u) => HELPER_LINE.test(u.source)).map((u) => u.name);
+/** PLAYTESTS_SCRIPTED_HELPER_NAMED_TEXT for these names. @param {string[]} names */
+export const helperNamedText = (names) => fill(PLAYTESTS_SCRIPTED_HELPER_NAMED_TEXT, names.length === 1 ? { names: names[0], are: 'is a helper', suites: 'a suite' } : { names: names.join(', '), are: 'are helpers', suites: 'suites' });
 
 /** A suite asking for the wire meter (`-- wire = true` in either half; PLAYTESTS_SCRIPTED_WIRE_LINE). @param {Tests} tests @param {string} name */
 export const suiteWire = (tests, name) => suiteSays(tests, name, WIRE_LINE);
@@ -206,8 +219,8 @@ export function discoverTests(repoDir, files = nodeFiles) {
 /** Whether the repo has the whole harness (server, client and runner modules). @param {Tests} tests */
 export const hasHarness = (tests) => Boolean(tests.harness[SERVER_MODULE] && tests.harness[CLIENT_MODULE] && tests.harness[RUNNER_MODULE]);
 
-/** Every suite name, server and client together, without the harness's hook module (PLAYTESTS_SCRIPTED_LAYOUT_HOOK_MODULE). @param {Tests} tests */
-export const suiteNames = (tests) => [...new Set([...tests.serverSuites, ...tests.clientSuites].map((s) => s.name))].filter((name) => name !== PLAYTESTS_SCRIPTED_LAYOUT_HOOK_MODULE).sort();
+/** Every suite name, server and client together, without the helpers (suiteHelper). @param {Tests} tests */
+export const suiteNames = (tests) => [...new Set([...tests.serverSuites, ...tests.clientSuites].map((s) => s.name))].filter((name) => !suiteHelper(tests, name)).sort();
 
 /**
  * Spreads suites over n copies, each copy's share about even.
@@ -309,9 +322,10 @@ const UNITS_BOX = { BOX_SERVICE: str(PLAYTESTS_SCRIPTED_UNITS_BOX_SERVICE), BOX_
 /**
  * Edit-mode Luau that starts the unit modules (optionally only names containing filter) in a thread of their own under
  * this id and answers STARTED at once; the same id again starts nothing new (PLAYTESTS_SCRIPTED_UNITS_BOX_PREFIX).
- * @param {string} id @param {string|null|undefined} filter
+ * @param {string} id @param {string|null|undefined} filter @param {string[]} [helpers] modules there that are no units (unitHelpers)
  */
-export const unitLuau = (id, filter) => fillLuau(SCRIPTS.units, {
+export const unitLuau = (id, filter, helpers = []) => fillLuau(SCRIPTS.units, {
+  HELPERS: `{${helpers.map((name) => `[${str(name)}] = true`).join(', ')}}`,
   ...LAYOUT, ...UNITS_BOX, ID: str(id), UNITS_FOLDER: str(UNITS_FOLDER), FILTER: filter ? str(filter) : 'nil',
   MAX_CHARS: PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS, MESSAGE_CHARS: PLAYTESTS_SCRIPTED_UNIT_REPORT_MESSAGE_CHARS,
 });

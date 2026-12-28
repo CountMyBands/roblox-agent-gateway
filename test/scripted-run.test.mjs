@@ -1642,6 +1642,34 @@ test('a "-- manual" suite runs only when named: suites all leaves it out and say
   assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, 0);
 });
 
+test('a "-- helper" module goes into the copy but is never a suite or a unit: not listed, not run, refused when named', async () => {
+  const made = () => {
+    const m = oneProject(tmp(), { serverSuites: ['Round', 'Bodies', 'Tools'], clientSuites: ['Hud', 'Bodies'] });
+    // Only the client half of one says so; the other says it in the server half. A line that says more is no such line.
+    fs.writeFileSync(path.join(m.repo.client, 'Suites', 'Bodies.luau'), '-- Shared by the suites.\n  --  helper  \nreturn {}');
+    fs.writeFileSync(path.join(m.repo.server, 'Suites', 'Tools.lua'), '-- helper\nreturn {}');
+    fs.writeFileSync(path.join(m.repo.server, 'Suites', 'Round.lua'), '-- helper functions are in Tools\nreturn function(t) end');
+    fs.writeFileSync(path.join(m.repo.server, 'Units', 'Shapes.lua'), '-- helper\nreturn {}');
+    return m;
+  };
+  let s = setup({ projects: made().projects });
+  let { value } = await s.run({ project: 'Game' });
+  const asked = s.calls.filter((c) => c.tool === 'request').flatMap((c) => JSON.parse(/\[(=*)\[\n([\s\S]*?)\]\1\]/.exec(c.args.code)[2]));
+  assert.deepEqual(asked.sort(), ['Hud', 'Round']);
+  assert.equal(value.manual_skipped, undefined);
+  const written = s.calls.find((c) => c.tool === 'inject').args.code;
+  for (const name of ['Bodies', 'Tools', 'Shapes']) assert.match(written, new RegExp(`"${name}"`), `${name} is still there to require`);
+  // The harness lists the unit modules itself: it is handed the folder without the helpers.
+  assert.match(s.calls.find((c) => c.tool === 'units').args.code, /local HELPERS = \{\["Shapes"\] = true\}/);
+
+  s = setup({ projects: made().projects });
+  ({ value } = await s.run({ project: 'Game', suites: ['Round', 'Tools', 'Bodies'] }));
+  assert.equal(value.ok, false);
+  assert.match(value.error, /^Tools, Bodies are helpers, not suites: .*-- helper/);
+  assert.equal(value.fault, 'yours');
+  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, 0, 'nothing opens');
+});
+
 /** duelProject whose Duel also asks for the wire meter. */
 function wiredDuel(root) {
   const made = duelProject(root);
@@ -1818,8 +1846,8 @@ test('harness: Luau is filled from the constants with nothing left open', () => 
     assert.doesNotMatch(code, /--@include/);
   }
   assert.match(injectLuau(tests), /local function findFolders\(\)/);
-  assert.match(unitLuau('ru_1', 'Al'), /RunUnits\(roots\.Server:FindFirstChild\("Units"\), "Al"\)/);
-  assert.match(unitLuau('ru_1', null), /FindFirstChild\("Units"\), nil\)\n/);
+  assert.match(unitLuau('ru_1', 'Al'), /RunUnits\(withoutHelpers\(roots\.Server:FindFirstChild\("Units"\)\), "Al"\)/);
+  assert.match(unitLuau('ru_1', null), /FindFirstChild\("Units"\)\), nil\)\n/);
   assert.match(readyLuau(), /GetAttribute\("PlayTestReady"\)/);
   assert.match(readyLuau(), /game:GetService\("ReplicatedStorage"\)/);
   assert.match(logLuau(12.5), /entry\.timestamp >= 12\.5/);

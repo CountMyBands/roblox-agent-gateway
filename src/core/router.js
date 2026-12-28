@@ -104,7 +104,7 @@ import {
  * @property {(machine: string) => boolean} [linkStale]  the machine waits for its link to restart: test copies pass it over (machines.staleLinkRestart)
  * @property {(machine: string) => {method: string, at: string}|null} [hostUnanswered]  its app let a request time out and has not answered one since: test copies pass it over (DEVICES_UNANSWERED_SKIPS_PLAYTESTS)
  * @property {(machine: string) => {version: string}|null} [hostUpdating]  its app waits for its playtests to end to install this update: nothing new goes there (DEVICES_UPDATES_WAIT_FOR_TESTS)
- * @property {(machine: string) => {why: string, when: string}|null} [outOfPool]  it failed too often in a row and takes no playtests until a trial passes there (playtests.takeOutFailingMachines)
+ * @property {(machine: string) => {why: string, when: string, checking?: boolean}|null} [outOfPool]  it failed too often in a row and takes no playtests until a trial passes there (playtests.takeOutFailingMachines)
  * @property {(targetStudioId: string, tool?: string, args?: Record<string, *>) => void} [touch]  test copies' idle clock; after the call, the tool and its arguments (TEST_COPIES_FLAG_UNPLAYED)
  * @property {(tool: string, result: ToolResult, args: Record<string, *>) => ToolResult} [saveImages]  saves every returned image on the hub
  * @property {{started: (t: StudioRef) => void, collect: (t: StudioRef, r: ToolResult) => Promise<ToolResult>, takeStoppedByPlay: (fullId: string) => ToolResult|null, beforeStart?: (t: StudioRef) => Promise<void>, startFailed?: (t: StudioRef) => void}} [recordings]

@@ -198,7 +198,7 @@ const LINE = {
   'app.notify.updating': 'The app restarts to install.',
   'app.notify.failure': 'Out of memory, a crash, a file it can\'t read or a failed update.',
   'capture.focusGuard': 'Hands the front window back to you.',
-  'playtests.takeOutFailingMachines': 'After two failed starts, until a trial passes there.',
+  'playtests.takeOutFailingMachines': 'Two failed starts, then an empty place fails there too.',
   'testCopies.keepStudioOpen': 'The next copy opens in it, so it is ready sooner.',
   'testCopies.idleCloseMinutes': 'Copies close and Play turns end when no agent uses them this long. 0 never.',
   'uploads.approvalExpiryHours': 'An upload nobody decides on is dropped after this.',
