@@ -1025,6 +1025,16 @@ export const PLAYTESTS_SCRIPTED_LAYOUT_FILES = Object.freeze(['Service.lua', 'Co
 export const PLAYTESTS_SCRIPTED_LAYOUT_TEST_FOLDERS = Object.freeze(['Units', 'Suites']);
 
 /**
+ * The module in PlayTest/Suites that is no suite: the harness runs its Before and After around every case. It is written
+ * into the copy with the suites and never asked for as one.
+ *
+ * Why: it has no cases, so a run of every suite would count it as a suite in which nothing passed.
+ * The harness contract: any game's PlayTest harness follows this name (features/scripted/README.md).
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_LAYOUT_HOOK_MODULE = 'CaseHook';
+
+/**
  * Harness folder in the game.
  *
  * Why: The gateway talks to the harness through attributes (Request, Response) on this folder.
@@ -1854,6 +1864,20 @@ export const PLAYTESTS_SCRIPTED_CANCEL_AT_TEXT = 'Cancelled by the session that 
  * Applies to: run_playtest, wait_for_playtest, Devices
  */
 export const PLAYTESTS_SCRIPTED_RUN_LABEL = 'run_playtest {project}';
+
+/**
+ * What a run_playtest copy without the project's current code answers; {why} is what its Rojo sync did
+ * (testCopies.TEST_COPIES_ROJO_SYNC: it failed, was skipped, or could not apply every change). The copy is closed and
+ * nothing runs in it. A sync that failed sends the share to another machine as a machine fault does
+ * (PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES); a skip or a change that won't apply would be the same there, so the run ends
+ * untested at once. Two copies have nothing to sync and are tested as they are: one of a project whose file maps no files,
+ * and one on a gateway without the Rojo feature. open_test_copy keeps such a copy open, with a warning.
+ *
+ * Why: such a copy ran the code last saved in the place, and its passes were read as passes of the code on disk.
+ * Applies to: run_playtest
+ * Learned from: the user, 2026-12-28 (the playtest overhaul, step 1)
+ */
+export const PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT = "the copy did not have the project's current code, so nothing was tested in it: its Rojo sync {why}";
 
 /**
  * Error texts meaning "this machine can't run a playtest", not "the test failed" (a regular expression, case-insensitive):

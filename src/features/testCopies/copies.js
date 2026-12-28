@@ -96,8 +96,8 @@ import { ROJO_SYNC_TEST_COPIES_ONLY_TEXT } from '../../constants/rojo.js';
  *   (TEST_COPIES_ROJO_SYNC) and sync_test_copy (the Rojo feature's copySync: only a gateway test copy of one of the project's places)
  * @property {import('../../core/pipelineLog.js').PipelineLog} [pipelineLog]  the playtest pipeline log (hub saves, downloads, slot holders)
  *
- * @typedef {{ok: boolean, skipped?: boolean, refused?: boolean, error?: string, link?: string, seconds?: number, method?: 'once'|'connect',
- *   changes?: {added: number, updated: number, removed: number, unapplied: number}, unappliedSummary?: string}} CopySync
+ * @typedef {{ok: boolean, skipped?: boolean, nothing?: boolean, refused?: boolean, error?: string, link?: string, seconds?: number, method?: 'once'|'connect',
+ *   changes?: {added: number, updated: number, removed: number, unapplied: number}, unappliedSummary?: string}} CopySync  nothing: skipped as the project maps no files
  * @property {(ms: number, signal?: AbortSignal) => Promise<void>} [sleep]  waiting for room (tests: the fake clock)
  *
  * @typedef {{target_studio_id: string, status: string, seconds: number, reason?: string}} WindowSave  one Studio's pre-copy save
@@ -1296,7 +1296,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
             else delete value.warning;
             delete value.stale_source;
           } else if (synced.skipped) {
-            value.rojo_sync = { synced: false, skipped: synced.error ?? 'skipped' };
+            value.rojo_sync = { synced: false, skipped: synced.error ?? 'skipped', ...(synced.nothing ? { nothing_to_sync: true } : {}) };
           } else {
             value.rojo_sync = { synced: false, error: synced.error ?? 'unknown' };
             value.warning = [fill(TEST_COPIES_ROJO_SYNC_FAILED_TEXT, { project: project.name, why: synced.error ?? 'unknown' }), value.warning].filter(Boolean).join(' ');

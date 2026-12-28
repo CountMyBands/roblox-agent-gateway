@@ -197,12 +197,22 @@ local function run()
 		end
 	end
 
-	local passed, failed = 0, 0
+	-- As the gateway counts them (caseKind): a known red (an older harness's pass with KnownRed set) and a skip are no
+	-- passes, and a case with 0 checks is setup only.
+	local passed, failed, skipped, knownRed = 0, 0, 0, 0
 	for _, result in results do
-		if result.Status == "pass" then passed += 1 else failed += 1 end
+		if result.Status == "known red" or (result.Status == "pass" and result.KnownRed) then
+			knownRed += 1
+		elseif result.Status == "skip" then
+			skipped += 1
+		elseif result.Status ~= "pass" then
+			failed += 1
+		elseif result.Checks ~= 0 then
+			passed += 1
+		end
 	end
 	return {
-		Ok = failed == 0, Passed = passed, Failed = failed, Clients = #ready, Cases = results, Metered = if request.Wire then metered else nil, Note = note,
+		Ok = failed == 0 and passed > 0, Passed = passed, Failed = failed, Skipped = skipped, KnownRed = knownRed, Clients = #ready, Cases = results, Metered = if request.Wire then metered else nil, Note = note,
 		Seconds = math.floor((os.clock() - start) * 1000) / 1000, BootSeconds = math.floor(bootSeconds * 10) / 10,
 	}
 end

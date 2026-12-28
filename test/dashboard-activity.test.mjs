@@ -76,6 +76,8 @@ test('test runs: passed/total over units and suites, failures parsed, kind named
   });
   assert.deepEqual([s.name, s.kind, s.passed, s.total, s.failed, s.units, s.suites], ['hollow-game', 'release check', 42, 44, 2, 26, 18]);
   assert.deepEqual(s.failures, [{ name: 'Shop > BuyItem', why: 'cash 100, expected 150' }]);
+  const aside = A.runSummary({ project: 'dig', state: 'passed', games: [{ project: 'dig', units: null, suites: { passed: 3, failed: 0, skipped: 2, known_red: 1 }, failures: [] }] });
+  assert.deepEqual([aside.passed, aside.total, aside.skipped, aside.knownRed], [3, 3, 2, 1], 'never counted as passes');
   assert.equal(A.took(400), '6 min 40 s');
   assert.equal(A.runSummary({ project: 'dig', state: 'failed', games: [{ project: 'dig', units: null, suites: null, failures: [], error: 'no harness' }] }).failures[0].why, 'no harness');
 });

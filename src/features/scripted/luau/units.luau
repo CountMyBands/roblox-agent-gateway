@@ -4,7 +4,8 @@
 -- every unit lost its answer on slower Windows machines ("Target is not reachable"). Sent again with the
 -- same id (an answer lost on the way), it starts nothing new, so the units never run twice.
 -- execute_luau cuts long answers, so a report longer than __MAX_CHARS__ keeps every case that did not pass (each
--- message cut to __MESSAGE_CHARS__) and only counts the passing ones (PassedOmitted).
+-- message cut to __MESSAGE_CHARS__) and only counts the passing ones (PassedOmitted). A known red an older harness
+-- reports as a pass, and a setup case (0 checks), are no passes and stay.
 local HttpService = game:GetService("HttpService")
 local home = game:GetService(__BOX_SERVICE__)
 local name = __BOX_PREFIX__ .. __ID__
@@ -24,7 +25,7 @@ local function run()
 	end
 	local kept, omitted = {}, 0
 	for _, case in report.Cases do
-		if type(case) == "table" and case.Status == "pass" then
+		if type(case) == "table" and case.Status == "pass" and not case.KnownRed and case.Checks ~= 0 then
 			omitted += 1
 		else
 			if type(case) == "table" and type(case.Message) == "string" and #case.Message > __MESSAGE_CHARS__ then

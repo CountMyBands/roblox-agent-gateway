@@ -55,7 +55,7 @@ const failureText = (f) => (f.trace ? `${f.line}\n${f.trace}` : f.line);
 
 /**
  * Every line of a full answer in the order an agent reads them: failing cases first, then those not run, then console
- * errors, then (with verbose) passing cases. A many-games answer names each game's lines.
+ * errors, then known reds and skips with their reasons, then (with verbose) passing cases. A many-games answer names each game's lines.
  * @param {Record<string, *>} value @param {boolean} verbose @returns {string[]}
  */
 export function answerLines(value, verbose) {
@@ -66,14 +66,15 @@ export function answerLines(value, verbose) {
   const failures = games.flatMap((g) => [...(g?.units?.failures ?? []), ...(g?.suites?.failures ?? [])].map((f) => tag(g, failureText(f))));
   const notRun = games.flatMap((g) => [...(g?.units?.not_run ?? []), ...(g?.suites?.not_run ?? [])].map((c) => tag(g, c.line)));
   const errors = games.flatMap((g) => (g?.errors ?? []).map((/** @type {string} */ e) => tag(g, `ERROR ${e}`)));
+  const aside = games.flatMap((g) => [...(g?.units?.set_aside ?? []), ...(g?.suites?.set_aside ?? [])].map((c) => tag(g, c.line)));
   const passing = verbose
-    ? games.flatMap((g) => [...(g?.units?.lines ?? []), ...(g?.suites?.lines ?? [])].filter((l) => !/^(FAIL|ERROR|SKIP|NOT RUN)\b/.test(String(l))).map((l) => tag(g, String(l))))
+    ? games.flatMap((g) => [...(g?.units?.lines ?? []), ...(g?.suites?.lines ?? [])].filter((l) => !/^(FAIL|ERROR|TIMEOUT|SKIP|KNOWN RED|NOT RUN)\b/.test(String(l))).map((l) => tag(g, String(l))))
     : [];
-  return [...failures, ...notRun, ...errors, ...passing];
+  return [...failures, ...notRun, ...errors, ...aside, ...passing];
 }
 
-/** @param {Record<string, *>|null|undefined} s */
-const counts = (s) => (s ? { passed: s.passed, failed: s.failed, ...(s.not_run?.length ? { not_run: s.not_run.length } : {}), ...(s.seconds != null ? { seconds: s.seconds } : {}) } : undefined);
+/** A part's counts; skipped and known red stand beside the passes, never in them (a run kept from before has neither). @param {Record<string, *>|null|undefined} s */
+const counts = (s) => (s ? { passed: s.passed, failed: s.failed, ...(s.skipped != null ? { skipped: s.skipped, known_red: s.known_red } : {}), ...(s.not_run?.length ? { not_run: s.not_run.length } : {}), ...(s.seconds != null ? { seconds: s.seconds } : {}) } : undefined);
 
 /** The fields a full answer carries that the compact one leaves to the full answer (or pages as lines). */
 const LEFT_OUT = new Set(['units', 'suites', 'errors', 'copies', 'failing', 'passing', 'report', 'ok', 'run', 'state', 'verdict', 'reason', 'fault', 'requeued', 'verbose']);

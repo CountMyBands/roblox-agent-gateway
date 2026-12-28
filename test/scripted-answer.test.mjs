@@ -50,6 +50,15 @@ test('lines: failures first (with their trace), console errors next, passing lin
   assert.deepEqual(answerLines(v, true), ['FAIL Hud > timer (1s): x\nx\nstack', 'ERROR Server: boom', 'PASS Round > ok (1s)']);
 });
 
+test('the short answer shows skipped and known-red counts beside the passes, and their lines after the console errors', () => {
+  const aside = [{ line: 'KNOWN RED Hud > old (1s): issue 12' }, { line: 'SKIP Hud > later (0s): needs a second player' }];
+  const v = game({ suites: { passed: 2, failed: 0, skipped: 1, known_red: 1, seconds: 4, set_aside: aside, lines: ['PASS Hud > ok (1s)', ...aside.map((a) => a.line), 'TIMEOUT Hud > slow (15s)'] }, errors: ['Server: boom'] });
+  const a = compactAnswer(v, { run: 'run_s', budget: 3000, verbose: true });
+  assert.equal(a.verdict, 'passed');
+  assert.deepEqual(a.suites, { passed: 2, failed: 0, skipped: 1, known_red: 1, seconds: 4 });
+  assert.deepEqual(a.lines, ['ERROR Server: boom', ...aside.map((x) => x.line), 'PASS Hud > ok (1s)'], 'a timeout or a known red is never among the passing lines');
+});
+
 test('a compact answer stays within its budget, names the rest and the whole answer; pages pick up where it stopped', () => {
   const v = game({ ok: false, suites: { passed: 10, failed: 200, failures: failing(200) }, copies: [{ target_studio_id: 'mac:1', timing: { open: 30 } }], code: { commit: 'abc' } });
   const budget = 3000;

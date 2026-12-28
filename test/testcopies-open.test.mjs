@@ -203,6 +203,10 @@ test('TEST_COPIES_ROJO_SYNC: each opened copy gets one Rojo sync before the answ
   const skipped = await s.open({ project: 'harbor' });
   assert.deepEqual(skipped.rojo_sync, { synced: false, skipped: "Hollow Game's Rojo server is stopped" });
   assert.doesNotMatch(skipped.warning, /one-time Rojo sync/);
+  answer = { ok: false, skipped: true, nothing: true, error: "Hollow Game's project file maps no files" };
+  const none = await s.open({ project: 'harbor' });
+  assert.deepEqual(none.rojo_sync, { synced: false, skipped: "Hollow Game's project file maps no files", nothing_to_sync: true });
+  await s.close(none.opened.target_studio_id);
   await s.close(skipped.opened.target_studio_id);
   const before = asked.length;
   await s.open({ project: 'harbor', open: false });

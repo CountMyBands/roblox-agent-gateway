@@ -177,12 +177,12 @@ export function laneOf(copy, timeline, queue, now, idleCloseMinutes = 0) {
   return { segs, mode: current, since, closesAt };
 }
 
-/** A test run's counts (run_playtest). @param {*} run */
+/** A test run's counts (run_playtest); skipped and known-red cases are beside the passes, never in passed or total. @param {*} run */
 export function runSummary(run) {
-  let passed = 0; let failed = 0; let units = 0; let suites = 0;
+  let passed = 0; let failed = 0; let skipped = 0; let knownRed = 0; let units = 0; let suites = 0;
   const failures = [];
   for (const g of run?.games ?? []) {
-    for (const part of [g.units, g.suites]) if (part) { passed += part.passed ?? 0; failed += part.failed ?? 0; }
+    for (const part of [g.units, g.suites]) if (part) { passed += part.passed ?? 0; failed += part.failed ?? 0; skipped += part.skipped ?? 0; knownRed += part.known_red ?? 0; }
     units += (g.units?.passed ?? 0) + (g.units?.failed ?? 0);
     suites += (g.suites?.passed ?? 0) + (g.suites?.failed ?? 0);
     for (const f of g.failures ?? []) failures.push(parseFailure(f));
@@ -191,7 +191,7 @@ export function runSummary(run) {
   const games = (run?.games ?? []).map((g) => g.project);
   const name = run?.project && run.project !== 'all' ? run.project : games.length === 1 ? games[0] : games.length ? `${games.length} games` : (run?.project ?? 'Test run');
   const kind = run?.report ? 'release check' : suites ? 'units + play' : 'units';
-  return { name, kind, passed, failed, total: passed + failed, units, suites, failures, state: run?.state ?? 'running', copies: (run?.copies ?? []).length, seconds: run?.seconds ?? null };
+  return { name, kind, passed, failed, skipped, knownRed, total: passed + failed, units, suites, failures, state: run?.state ?? 'running', copies: (run?.copies ?? []).length, seconds: run?.seconds ?? null };
 }
 
 /** "FAIL Hud > shows timer [Client] (0.5s): expected 3" → {name: 'Hud > shows timer', why: 'expected 3'}. @param {string} line */

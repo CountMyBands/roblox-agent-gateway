@@ -59,14 +59,14 @@ import {
   PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE, PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS, PLAYTESTS_SCRIPTED_HOSTED_ELSEWHERE_TEXT,
 } from '../../constants/playtests.js';
 import {
-  codeInfo, discoverTests, hasHarness, injectSteps, isNotRun, logLuau, mergeReports, notRunCase, notRunReasons, playersLuau, multiCleanLuau, multiPollLuau, multiStartLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau,
+  codeInfo, countCases, discoverTests, hasHarness, injectSteps, logLuau, mergeReports, noPassReasons, notRunCase, notRunReasons, playersLuau, multiCleanLuau, multiPollLuau, multiStartLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau,
   reportMarkdown, requestLuau, round, salvageCases, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, unitAckLuau, overridesLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, UNITS_SUITE, SUITES_FOLDER,
   manualSkippedText, suiteManual, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from './harness.js';
 import { parseOverrides, resolveModule } from './overrides.js';
 import { compactAnswer, pageAnswer, verdictIsError, verdictOf } from './answer.js';
 import {
-  PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT,
+  PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR, PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT,
 } from '../../constants/playtests.js';
 import { createAgentTests } from './agentTests.js';
 import { createNetwork, parseNetwork } from './network.js';
@@ -119,8 +119,8 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @property {string} project
  * @property {boolean} ok
  * @property {string} [untested]
- * @property {{passed: number, failed: number}|null} units
- * @property {{passed: number, failed: number}|null} suites
+ * @property {{passed: number, failed: number, skipped?: number, known_red?: number}|null} units  skipped, known_red: beside passed, never in it (not on runs kept before they were counted)
+ * @property {{passed: number, failed: number, skipped?: number, known_red?: number}|null} suites
  * @property {string[]} failures   failing case lines
  * @property {string} [error]
  * @property {string} [asset_warning]  its copy failed to load some of the game's assets (PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN)
@@ -153,7 +153,7 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @property {string|null} target
  * @property {string[]} suites
  * @property {number|null} room   its place in the test copies' line for room on its machine, while it waits there
- * @property {{passed: number, failed: number}} [tally]  cases passed and failed so far (a waiting result_of's progress)
+ * @property {ReturnType<typeof countCases>} [tally]  cases so far, by kind (a waiting result_of's progress)
  *
  * @typedef {object} RunCallCtx  a run's context, handed down from the call that started it
  * @property {string} [intent]
@@ -188,6 +188,9 @@ function valueOf(r) {
   if (r.structuredContent) return r.structuredContent;
   try { return JSON.parse(textOf(r)); } catch { return null; }
 }
+
+/** @param {ReturnType<typeof countCases>} a @param {ReturnType<typeof countCases>} b */
+const addCounts = (a, b) => ({ passed: a.passed + b.passed, failed: a.failed + b.failed, skipped: a.skipped + b.skipped, known_red: a.known_red + b.known_red });
 
 /** @param {*} r */
 const errorOf = (r) => (r?.content ? Boolean(r.isError) : r?.ok === false);
@@ -250,6 +253,20 @@ export function createFeature(ctx) {
    * @param {string|null} fault whose fault the loss is (callFault)
    */
   const copyLostError = (message, results, answered, fault) => Object.assign(faulted(message, fault), { copyLost: true, partial: results.length ? mergeReports(results) : null, answered });
+  /**
+   * Why a copy does not have the project's current code (PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT), from open()'s
+   * rojo_sync, or null: it has, or there is nothing to sync. here: this copy's sync failed, so another machine may do better.
+   * @param {Record<string, *>} copy @returns {{why: string, here: boolean, fault: string}|null}
+   */
+  const notCurrentCode = (copy) => {
+    const sync = copy.rojo_sync;
+    if (!sync || sync.nothing_to_sync) return null;
+    if (sync.synced) {
+      const left = Number(sync.changes?.unapplied) || 0;
+      return left ? { why: `ran, but ${left} of its changes could not be applied${sync.not_applied ? `: ${sync.not_applied}` : ''}`, here: false, fault: 'gateway' } : null;
+    }
+    return sync.skipped ? { why: `was skipped: ${sync.skipped}`, here: false, fault: 'user' } : { why: `did not finish: ${sync.error ?? 'unknown'}`, here: true, fault: 'gateway' };
+  };
   /** An error that says whose fault it is, where that is known better than its text tells. @param {string} message @param {string|null|undefined} fault */
   const faulted = (message, fault) => Object.assign(new Error(message), fault ? { fault } : {});
   /**
@@ -1009,11 +1026,20 @@ export function createFeature(ctx) {
     const target = value?.opened?.target_studio_id;
     // A run_playtest copy is a playtest by making (TEST_COPIES_FLAG_UNPLAYED).
     if (target) need('testCopies').copies.notePlaytest?.(String(target));
-    if (!value?.ok || !target || value.opened?.status !== 'connected') {
-      const why = value?.error || value?.opened?.error || value?.opened?.message || (reply?.content ? textOf(reply) : JSON.stringify(reply ?? null));
+    const connected = Boolean(value?.ok && target && value.opened?.status === 'connected');
+    const stale = connected ? notCurrentCode(value) : null;
+    if (stale) {
+      activity.decide({
+        constant: 'playtests.PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT', action: 'skip', machine: machineOf(String(target)), studio: String(target),
+        summary: `${label}: nothing is tested in ${target}: its Rojo sync ${stale.why}`, detail: { label, run: callCtx.runId ?? null, why: stale.why },
+      });
+    }
+    if (!connected || stale) {
+      const why = stale ? null : value?.error || value?.opened?.error || value?.opened?.message || (reply?.content ? textOf(reply) : JSON.stringify(reply ?? null));
       // Whose fault the copies feature, or its launch, says it is.
-      const fault = [value?.fault, value?.opened?.fault].find(isFault);
-      const error = Object.assign(faulted(`could not open a test copy: ${String(why).slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`, fault), { closing: /** @type {Promise<void>|null} */ (null) });
+      const fault = stale ? stale.fault : [value?.fault, value?.opened?.fault].find(isFault);
+      const said = stale ? fill(PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT, { why: stale.why }) : `could not open a test copy: ${String(why).slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`;
+      const error = Object.assign(faulted(said, fault), { machineFault: stale?.here === true, closing: /** @type {Promise<void>|null} */ (null) });
       // A window that opened but is no use to the run is closed now, not left for the idle sweep; its slot frees once it has.
       if (target) {
         openCopies.add(String(target));
@@ -1592,11 +1618,8 @@ export function createFeature(ctx) {
     const say = (/** @type {string} */ text) => { group.doing = text; callCtx.progress?.(text); };
     /** Counts a report's cases into the share's so far (result_of's progress). @param {*} report */
     const tally = (report) => {
-      const cases = Array.isArray(report?.Cases) ? report.Cases : [];
-      const left = cases.filter(isNotRun).length;
-      const failed = cases.filter((/** @type {*} */ c) => c.Status !== 'pass').length - left;
-      const t = group.tally ?? { passed: 0, failed: 0 };
-      group.tally = { passed: t.passed + cases.length - failed - left + (Number(report?.PassedOmitted) || 0), failed: t.failed + failed };
+      const more = countCases([report]);
+      group.tally = group.tally ? addCounts(group.tally, more) : more;
     };
     // Time spent in line is its own timing (queue), never part of open's.
     let inLineMs = 0;
@@ -1891,7 +1914,7 @@ export function createFeature(ctx) {
       const fault = /** @type {*} */ (e)?.fault;
       if (isFault(fault) && !cancelledWhy(callCtx)) out.fault = fault;
       out.timing = timing;
-      if (!testsBegan && !cancelledWhy(callCtx) && MACHINE_FAULT.test(out.error)) out.machineFault = (target ? machineOf(target) : slot.machine) || '?';
+      if (!testsBegan && !cancelledWhy(callCtx) && (/** @type {*} */ (e)?.machineFault || MACHINE_FAULT.test(out.error))) out.machineFault = (target ? machineOf(target) : slot.machine) || '?';
       if (playCrashed && !cancelledWhy(callCtx)) out.playCrash = (target ? machineOf(target) : slot.machine) || '?';
       // The copy stopped answering or its machine dropped after the tests were written in (PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN):
       // what answered keeps its results; the rest go back in line (runShare), or are listed as not run if they don't.
@@ -2164,6 +2187,18 @@ export function createFeature(ctx) {
     const suiteReports = runs.map((r) => r.suiteReport).filter(Boolean);
     // What kept tests from answering: a copy's own error, else why its cases were not run.
     const problems = runs.flatMap((r) => (r.error ? [{ text: String(r.error), fault: r.fault }] : notRunReasons([r.unitReport, r.suiteReport])));
+    // A suite asked for, or the unit pass, in which nothing passed proves nothing: the run is untested, whatever else
+    // passed. Where nothing answered at all, the reasons above are every one's.
+    if (!cancelledWhy(callCtx) && (!problems.length || Object.values(countCases([...unitReports, ...suiteReports])).some(Boolean))) {
+      const casesOf = (/** @type {Record<string, *>[]} */ reports) => reports.flatMap((r) => r.Cases ?? []);
+      const suiteCases = casesOf(suiteReports);
+      const unitsAsked = wantUnits || args.unit === true;
+      const asked = [
+        ...(unitsAsked && !countCases(unitReports).passed ? [{ name: 'the unit pass', cases: casesOf(unitReports), none: !tests.units.length ? `PlayTest/${UNITS_FOLDER} has no modules` : args.filter && unitReports.length ? `no unit module's name contains '${args.filter}'` : undefined }] : []),
+        ...suites.map((name) => ({ name, cases: suiteCases.filter((c) => c.Suite === name) })),
+      ];
+      problems.push(...noPassReasons(asked).map((text) => ({ text, fault: 'yours' })));
+    }
     const fault = problems.map((p) => p.fault).find(Boolean);
     /** @type {Record<string, *>} */
     const out = {
@@ -2419,11 +2454,11 @@ export function createFeature(ctx) {
     // The front-most of its copies still in line: its place and about how long until it gets a copy.
     const places = going.map(positionOf).filter((p) => p !== null);
     const position = places.length ? Math.min(...places) : null;
-    const soFar = (entry?.groups ?? []).reduce((t, g) => ({ passed: t.passed + (g.tally?.passed ?? 0), failed: t.failed + (g.tally?.failed ?? 0) }), { passed: 0, failed: 0 });
+    const soFar = (entry?.groups ?? []).reduce((t, g) => (g.tally ? addCounts(t, g.tally) : t), countCases([]));
     return {
       ok: true, run: run.id, state, project: run.project, startedAt: run.startedAt,
       ...(doing ? { doing } : {}), ...(position !== null ? { queue: { position, estimatedWaitSeconds: estimateSeconds(position) } } : {}), copies: run.copies,
-      ...(soFar.passed + soFar.failed ? { soFar } : {}),
+      ...(Object.values(soFar).some(Boolean) ? { soFar } : {}),
       ...(run.report ? { report: run.report } : {}),
       ...notSaved(run),
       next: fill(PLAYTESTS_SCRIPTED_COLLECT_TEXT, { project: run.project, run: run.id, seconds: collectWaitSeconds() }),
@@ -2443,7 +2478,7 @@ export function createFeature(ctx) {
     const parts = [`${run.id} ${a.state}`];
     if (a.queue) parts.push(`${a.queue.position === 1 ? 'next in line' : `${a.queue.position - 1} ahead in line`}, about ${Math.max(1, Math.round((a.queue.estimatedWaitSeconds * SECOND) / MINUTE))} min`);
     if (a.doing) parts.push(a.doing);
-    if (a.soFar) parts.push(`so far ${a.soFar.passed} passed, ${a.soFar.failed} failed`);
+    if (a.soFar) parts.push(`so far ${a.soFar.passed} passed, ${a.soFar.failed} failed${a.soFar.skipped ? `, ${a.soFar.skipped} skipped` : ''}${a.soFar.known_red ? `, ${a.soFar.known_red} known red` : ''}`);
     return parts.join(' | ');
   }
 
@@ -2524,11 +2559,12 @@ export function createFeature(ctx) {
     const kept = answers.get(run.id);
     if (kept) return kept;
     const failures = run.games.flatMap((g) => g.failures ?? []);
-    const passed = run.games.reduce((n, g) => n + (g.units?.passed ?? 0) + (g.suites?.passed ?? 0), 0);
+    const of = (/** @type {'passed'|'skipped'|'known_red'} */ what) => run.games.reduce((n, g) => n + (g.units?.[what] ?? 0) + (g.suites?.[what] ?? 0), 0);
+    const passed = of('passed');
     const error = run.games.map((g) => g.error ?? g.untested).filter(Boolean).join('; ');
     return {
       ok: run.state === 'passed', games: run.games,
-      ...(passed + failures.length ? { suites: { passed, failed: failures.length, ...(failures.length ? { failures: failures.map((line) => ({ line })) } : {}) } } : {}),
+      ...(passed + failures.length ? { suites: { passed, failed: failures.length, skipped: of('skipped'), known_red: of('known_red'), ...(failures.length ? { failures: failures.map((line) => ({ line })) } : {}) } } : {}),
       ...(error || (run.state !== 'passed' && !failures.length) ? { error: error || run.state } : {}),
     };
   };
@@ -2604,11 +2640,14 @@ export function createFeature(ctx) {
     return { value: { ok: true, run: id, cancelled: targets.length ? 'running' : 'queued', ...(targets.length ? { closing: targets } : {}), next: `It ends at its next step; playtest_result {run: '${id}'} gives its answer.` }, isError: false };
   }
 
+  /** A passing game's part on one line: "3/3, 1 skipped, 0 known red". @param {Record<string, *>|undefined} part */
+  const passedText = (part) => (part ? `${part.passed}/${part.passed + part.failed}, ${part.skipped} skipped, ${part.known_red} known red` : null);
+
   /** @param {Record<string, *>} r @returns {RunGame} */
   const gameOf = (r) => ({
     project: String(r.project?.name ?? r.project ?? ''), ok: Boolean(r.ok), ...(r.untested ? { untested: String(r.untested) } : {}),
-    units: r.units ? { passed: r.units.passed, failed: r.units.failed } : null,
-    suites: r.suites ? { passed: r.suites.passed, failed: r.suites.failed } : null,
+    units: r.units ? { passed: r.units.passed, failed: r.units.failed, skipped: r.units.skipped, known_red: r.units.known_red } : null,
+    suites: r.suites ? { passed: r.suites.passed, failed: r.suites.failed, skipped: r.suites.skipped, known_red: r.suites.known_red } : null,
     failures: [...(r.units?.failures ?? []), ...(r.suites?.failures ?? [])].map((f) => f.line),
     ...(r.error ? { error: String(r.error) } : {}),
     ...(r.asset_warning ? { asset_warning: String(r.asset_warning) } : {}),
@@ -2763,7 +2802,7 @@ export function createFeature(ctx) {
             ok: tested.every((r) => r.ok),
             seconds: round((now() - startedAt) / SECOND),
             failing: tested.filter((r) => !r.ok),
-            passing: tested.filter((r) => r.ok).map((r) => ({ project: r.project.name, units: r.units ? `${r.units.passed}/${r.units.passed + r.units.failed}` : null, suites: r.suites ? `${r.suites.passed}/${r.suites.passed + r.suites.failed}` : null, seconds: r.seconds, ...(r.manual_note ? { manual_note: r.manual_note } : {}), ...(r.wire ? { wire: r.wire } : {}), ...(r.notes ? { notes: r.notes } : {}) })),
+            passing: tested.filter((r) => r.ok).map((r) => ({ project: r.project.name, units: passedText(r.units), suites: passedText(r.suites), seconds: r.seconds, ...(r.manual_note ? { manual_note: r.manual_note } : {}), ...(r.wire ? { wire: r.wire } : {}), ...(r.notes ? { notes: r.notes } : {}) })),
             no_tests: results.filter((r) => r.untested).map((r) => r.project.name),
           };
           if (base) value.report = writeReport(results, base, args.elsewhere);
@@ -2814,7 +2853,7 @@ export function createFeature(ctx) {
 
   const tool = {
     name: 'run_playtest',
-    description: `Run a game's scripted tests in your own test copy: PlayTest/${UNITS_FOLDER} in Edit mode, then PlayTest/${SUITES_FOLDER} in Play, then the copy closes. Runs in the background: it answers at once with a run id. Do your other work first, then block on playtest_result {run}: it answers the moment the run ends, or after ${collectWaitSeconds()} s with the state (then call it again). Never poll it in a loop or set sleep timers. The answer's verdict: passed or failed (your tests' answer; failing lines first), untested (an error: it could not test, with reason and fault) or refused. When every playtest machine is full it waits its turn in line, so never retry; give idempotency_key to make a resend safe. ${PLAYTESTS_SCRIPTED_DESCRIPTION_HINT}.`,
+    description: `Run a game's scripted tests in your own test copy: PlayTest/${UNITS_FOLDER} in Edit mode, then PlayTest/${SUITES_FOLDER} in Play, then the copy closes. Runs in the background: it answers at once with a run id. Do your other work first, then block on playtest_result {run}: it answers the moment the run ends, or after ${collectWaitSeconds()} s with the state (then call it again). Never poll it in a loop or set sleep timers. The answer's verdict: passed or failed (your tests' answer; failing lines first), untested (an error: it could not test, or a suite asked for had no passing case; with reason and fault) or refused. When every playtest machine is full it waits its turn in line, so never retry; give idempotency_key to make a resend safe. ${PLAYTESTS_SCRIPTED_DESCRIPTION_HINT}.`,
     inputSchema: {
       type: 'object',
       properties: {

@@ -1019,6 +1019,8 @@ export function createFeature(ctx) {
       const wrongPlace = placeRefusal({ name: p.name, placeIds: projects.publicProject(p).placeIds }, placeId);
       if (wrongPlace) return { ok: false, refused: true, error: wrongPlace };
       const state = projects.publicProject(p).state;
+      // Nothing on disk for Rojo to bring: the saved place is all the code there is.
+      if (state !== 'running' && !projects.mapsFiles(p)) return { ok: false, skipped: true, nothing: true, error: `${p.name}'s project file maps no files` };
       if (state !== 'running') return { ok: false, skipped: true, error: `${p.name}'s Rojo server is ${state ?? 'not running'}` };
       const machine = targetStudioId.slice(0, Math.max(0, targetStudioId.indexOf(':')));
       return sync.copySync({ target: { fullId: targetStudioId, machine }, project: p, placeId, timeoutSeconds });
