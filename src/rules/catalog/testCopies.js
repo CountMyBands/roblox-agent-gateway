@@ -40,10 +40,10 @@ export default [
     appliesTo: [...tools, ...queueTools], v2: 'lib/test-copies.js:38,441-449 (testCopies.idleCloseMinutes)',
   }),
   defineRule({
-    id: 'testCopies.keepStudioOpen', title: 'Keep Studio open between copies', group,
+    id: 'testCopies.keepStudioOpen', title: 'Keep an empty Studio open', group,
     type: t.switch(), default: true, scopes: ['global', 'machine'], safetyRail: false, level: 'advanced',
-    why: "On: when a test copy closes, its Studio goes back to its home screen and stays open, at most one for each of this machine's test copies at once, and the next copy opens in it. That is quicker, and Studio does not start again: Studios that start seconds apart can sign the machine out. Off: every copy starts its own Studio and ends it.",
-    learnedFrom: { date: '2026-12-28', ref: 'the user 2026-12-27: "we can just leave studio home open for each slot on each device"; the trial on a Mac: 20 of 20 rounds in one Studio, a copy ready in 7-13 s instead of about 27 s' },
+    why: "On: when a test copy closes, its Studio ends and an empty one starts and waits on its home screen, at most one for each of this machine's test copies at once, and the next copy opens in it. That is quicker, and an empty Studio takes far less memory than one that had a place open. Off: every copy starts its own Studio, and none waits.",
+    learnedFrom: { date: '2026-12-28', ref: 'the user 2026-12-27: "we can just leave studio home open for each slot on each device"; the trial on a Mac: 20 of 20 rounds in one Studio, a copy ready in 7-13 s instead of about 27 s; the user 2026-12-28: "it should be an empty studio that stays open so we use less memory" (a used one held 3.6-4.2 GB after its place closed)' },
     appliesTo: [...tools, 'close_studio'], v2: 'new in v3',
   }),
 ];

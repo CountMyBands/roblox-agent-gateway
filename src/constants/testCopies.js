@@ -886,52 +886,24 @@ export const TEST_COPIES_TOOLS_LISTED_POLL_MS = 1_000;
  */
 export const TEST_COPIES_COUNT_PLAY_PROCESSES = true;
 
-// ---------------------------------------------------------------- Studio kept open on its home screen (testCopies.keepStudioOpen)
+// ---------------------------------------------------------------- an empty Studio kept open for the next copy (testCopies.keepStudioOpen)
 
 /**
- * Time limit (ms) for save_place on a throwaway test copy before close_place sends its Studio to the home screen.
+ * How long (ms) an empty Studio gets, once started, to show its home screen in the Studio list before it is ended.
  *
- * Why: An unsaved place makes close_place stop at Studio's save prompt. Saving a local file takes 1-5 s; one that
- *   stalls falls back to ending the Studio.
- * Learned from: 2026-12-28 home-screen trial on a Mac (57 rounds: 0.9-5.4 s)
- * Applies to: close_studio (test copies)
+ * Why: A copy may be waiting for it, and starts a Studio of its own instead. A new Studio with a place in it takes
+ *   about 30 s on the slowest playtest PC.
+ * Learned from: 2026-12-28 kept Studios
+ * Applies to: open_test_copy, close_studio (test copies)
  */
-export const TEST_COPIES_WARM_SAVE_TIMEOUT_MS = 20_000;
+export const TEST_COPIES_EMPTY_STUDIO_READY_MS = 60_000;
 
 /**
- * Time limit (ms) for Studio's own close_place when a finished test copy goes back to the home screen.
+ * How long (ms) the home screen must keep the same id before a copy opens there.
  *
- * Why: It takes 1-3 s on a saved local file; a prompt or a hang falls back to ending the Studio.
- * Learned from: 2026-12-28 home-screen trial
- * Applies to: close_studio (test copies)
+ * Why: Studio can drop and remake its tool link as it settles. The window's id can change then, and a file asked for at
+ *   that moment never arrives.
+ * Learned from: 2026-12-28 home-screen trial (runs 4, 5 and 6 each stopped on this)
+ * Applies to: open_test_copy
  */
-export const TEST_COPIES_WARM_CLOSE_TIMEOUT_MS = 15_000;
-
-/**
- * How long (ms) close_studio waits for the Studio's home screen to be listed and settled before it ends the Studio instead.
- *
- * Why: The window gets a new id on the way, and exactly one new home screen must be told from every other window
- *   that is still starting on the machine. A window nobody can name for sure is never kept.
- * Learned from: 2026-12-28 home-screen trial (settled in 4-12 s on a busy Mac)
- * Applies to: close_studio (test copies)
- */
-export const TEST_COPIES_WARM_START_PAGE_WAIT_MS = 30_000;
-
-/**
- * How long (ms) the home screen must keep the same id before it counts as settled.
- *
- * Why: Studio drops and remakes its tool link as the place finishes closing. The window's id can change then, a file
- *   asked for at that moment never arrives, and one asked for before the last has closed is refused ("Does not meet
- *   open place requirements").
- * Learned from: 2026-12-28 home-screen trial (runs 4, 5 and 6 each stopped on one of these)
- * Applies to: close_studio (test copies)
- */
-export const TEST_COPIES_WARM_SETTLE_MS = 3_000;
-
-/**
- * Poll interval (ms) while waiting for the home screen.
- *
- * Why: Listing is a local call on the machine; twice a second is prompt without spinning.
- * Applies to: close_studio (test copies)
- */
-export const TEST_COPIES_WARM_START_PAGE_POLL_MS = 500;
+export const TEST_COPIES_EMPTY_STUDIO_SETTLE_MS = 3_000;

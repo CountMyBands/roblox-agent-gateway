@@ -74,8 +74,9 @@ import { machineMode, openPlaceHere } from '../../core/machineMode.js';
  * @property {string} [targetStudioId]
  * @property {string} [name]
  * @property {boolean} [testCopy]
+ * @property {boolean} [homeScreen]      an empty Studio started for the next test copy (testCopies.keepStudioOpen); 'starting' until a copy opens in it or it ends
  * @property {boolean} [reusedWindow]    opened in a Studio kept on its home screen (testCopies.keepStudioOpen), not started for it
- * @property {string|null} [processFile]  original place file on this Studio OS process's command line (warm-recycled test copies)
+ * @property {string|null} [processFile]  the place file on its process's command line when that is not the place's own; '' for a Studio started on its home screen (no file)
  * @property {boolean} [byUser]       the user opened it from the dashboard: their own Studio, not the gateway's (openedAs says launched: false)
  * @property {boolean} [signedOut]
  * @property {boolean} [startPage]        Studio came up on its Start Page (STUDIO_LAUNCH_START_PAGE_FAIL_MS)
@@ -294,7 +295,8 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   const latest = (/** @type {string} */ key) => { for (let i = records.length - 1; i >= 0; i--) if (records[i].key === key) return records[i]; return null; };
   // When the gateway last launched a Studio on this machine (0: never), from
   // the records, so the gap holds across a restart too.
-  const lastRecordOn = (/** @type {string} */ machine) => { for (let i = records.length - 1; i >= 0; i--) if (records[i].machine === machine && records[i].launched) return records[i].launchedAt || 0; return 0; };
+  // The newest start, not the newest record: a copy opened in a kept Studio has that Studio's own, older start.
+  const lastRecordOn = (/** @type {string} */ machine) => records.reduce((at, r) => (r.machine === machine && r.launched ? Math.max(at, r.launchedAt || 0) : at), 0);
   /** STUDIO_LAUNCH_GAP_COUNTS_TEST_STARTS: when a multi-client test's server and players last finished starting on each machine, and whose. @type {Map<string, {at: number, label: string}>} */
   const testStarts = new Map();
   // When a Studio last started on this machine: the gateway's last launch, or a multi-client test's starts after it.
@@ -932,10 +934,11 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
    * Opens Studio with no place (its Start Page) on a machine: a Restart whose window's place the gateway can't know
    * (STUDIO_USER_RESTART_START_PAGE). The same machine lock, sign-in check and gap between launches as open(); nothing
    * is waited for, since no place is coming to identify. Answers {ok, status: 'launched'|'refused'|'failed', message}.
-   * @param {string} machine @param {{byUser?: boolean}} [o]
-   * @returns {Promise<{ok: boolean, status: string, machine: string, message: string, reason?: string}>}
+   * kept: for openHomeScreen: its process is found too, and the answer has its record; cancelled: asked right before it starts.
+   * @param {string} machine @param {{byUser?: boolean, kept?: boolean, cancelled?: () => boolean}} [o]
+   * @returns {Promise<{ok: boolean, status: string, machine: string, message: string, reason?: string, record?: LaunchRecord}>}
    */
-  async function openStartPage(machine, { byUser = false } = {}) {
+  async function openStartPage(machine, { byUser = false, kept = false, cancelled = () => false } = {}) {
     const say = (/** @type {boolean} */ ok, /** @type {string} */ status, /** @type {string} */ message, extra = {}) => ({ ok, status, machine, message, ...extra });
     const observing = guard.blocked('launch', { machine, summary: `Did not open Studio on '${machine}': observe mode`, detail: { place: 'Start Page' } });
     if (observing) return say(false, 'refused', observing.forAgent(), byUser ? { reason: observing.rule ?? observing.constant } : {});
@@ -961,19 +964,102 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
         await sleep(gap, stopping.signal);
         if (stopped()) return say(false, 'failed', 'The gateway is shutting down; nothing was launched. Try again in a minute.');
       }
-      const record = addRecord({ key, machine, place: {}, launched: true, pid: null, launchedAt: now(), outcome: 'launching', ...(byUser ? { byUser: true } : {}) });
+      const before = kept ? new Set((await host.listStudioProcesses({ fresh: true })).map((p) => p.pid)) : new Set();
+      if (cancelled()) return say(false, 'failed', 'no longer needed; nothing was launched');
+      const record = addRecord({ key, machine, place: {}, launched: true, pid: null, launchedAt: now(), outcome: 'launching', ...(byUser ? { byUser: true } : {}), ...(kept ? { homeScreen: true, processFile: '' } : {}) });
       activity.event({ type: 'open-place', machine, message: `${key}: launching` });
       await prepareLaunch(machine);
+      /** @type {{pid: number|null}|undefined} */
+      let launched;
       try {
-        await host.launch({ startPage: true }, { background: STUDIO_LAUNCH_IN_BACKGROUND });
+        launched = await host.launch({ startPage: true }, { background: STUDIO_LAUNCH_IN_BACKGROUND });
       } catch (e) {
         settle(record, 'failed', `Launching Studio on '${machine}' failed: ${e instanceof Error ? e.message : e}`);
         return say(false, 'failed', record.message ?? 'Studio could not be launched');
+      }
+      if (kept) {
+        const pid = await newEmptyProcess(host, before, launched?.pid ?? null);
+        if (!pid) {
+          settle(record, 'failed', `Studio was launched on '${machine}' but no one new Studio process with no place appeared within ${seconds(STUDIO_LAUNCH_IDENTIFY_TIMEOUT_MS)}s.`);
+          return say(false, 'failed', record.message ?? '');
+        }
+        Object.assign(record, { pid, outcome: 'starting' });
+        save();
+        return say(true, 'launched', `Studio is opening on '${machine}' on its home screen.`, { record });
       }
       // Nothing to watch for: the window shows on Devices once Studio connects.
       settle(record, 'connected', 'opened on its Start Page');
       return say(true, 'launched', `Studio is opening on '${machine}' on its Start Page.`);
     });
+  }
+
+  /**
+   * The process of a Studio just started with no place: the pid the launch answered, else the one new process that shows
+   * no place. Null when none or several appeared (someone opened Studio by hand at that moment): never a guess.
+   * @param {PlaceHost} host @param {Set<number>} before @param {number|null} spawnedPid @returns {Promise<number|null>}
+   */
+  async function newEmptyProcess(host, before, spawnedPid) {
+    const deadline = now() + STUDIO_LAUNCH_IDENTIFY_TIMEOUT_MS;
+    while (!stopped()) {
+      const procs = await host.listStudioProcesses({ fresh: true }).catch(() => /** @type {PlaceProcess[]} */ ([]));
+      if (spawnedPid && procs.some((p) => p.pid === spawnedPid)) return spawnedPid;
+      const fresh = procs.filter((p) => !before.has(p.pid) && !p.file && !p.placeId);
+      if (fresh.length === 1) return fresh[0].pid;
+      if (now() >= deadline) return null;
+      await sleep(STUDIO_LAUNCH_IDENTIFY_POLL_MS, stopping.signal);
+    }
+    return null;
+  }
+
+  /**
+   * Starts an empty Studio for the next test copy (testCopies.keepStudioOpen) and waits until its home screen is listed
+   * under one id for settleMs. One not up within readyMs, or no longer needed, is ended.
+   * @param {string} machine
+   * @param {{readyMs: number, settleMs: number, cancelled?: () => boolean, onLaunched?: (pid: number) => void}} o
+   * @returns {Promise<{ok: true, pid: number, windowId: string, launchedAt: number}|{ok: false, message: string}>}
+   */
+  async function openHomeScreen(machine, { readyMs, settleMs, cancelled = () => false, onLaunched }) {
+    const started = await openStartPage(machine, { kept: true, cancelled });
+    const record = started.record;
+    if (!started.ok || !record?.pid) return { ok: false, message: started.message };
+    const { pid } = record;
+    onLaunched?.(pid);
+    const deadline = now() + readyMs;
+    /** @type {string|null} */
+    let seen = null;
+    let since = 0;
+    while (!stopped() && !cancelled() && now() < deadline) {
+      await studios.listOn(machine).catch(() => null); // keeps the gateway's list of windows current for the lookup below
+      const window = await startPageWindowOf(machine, pid).catch(() => null);
+      if (window !== seen) { seen = window; since = now(); }
+      if (seen && now() - since >= settleMs) {
+        Object.assign(record, { startPageWindow: seen });
+        save();
+        return { ok: true, pid, windowId: seen, launchedAt: record.launchedAt };
+      }
+      await sleep(STUDIO_LAUNCH_POLL_MS, stopping.signal);
+    }
+    const why = stopped() || cancelled() ? 'no longer needed' : `its home screen was not listed within ${seconds(readyMs)}s`;
+    return { ok: false, message: await endEmpty(record, why) };
+  }
+
+  /** Ends an empty Studio's process while it is still that launch's, and settles its record. @param {LaunchRecord} record @param {string} why @returns {Promise<string>} what happened */
+  async function endEmpty(record, why) {
+    const reach = hostFor(record.machine);
+    let said = why;
+    try {
+      if ('problem' in reach) throw new Error(reach.problem.summary);
+      const proc = launchedProcess(await reach.host.listStudioProcesses({ fresh: true }), record, now(), { holdsFile: true });
+      if (proc && !proc.file && !proc.placeId) await reach.host.stopStudio(proc.pid, { file: null });
+    } catch (e) { said = `${why}; it could not be ended: ${errorText(e)}`; }
+    settle(record, 'closed', said);
+    return said;
+  }
+
+  /** An empty Studio is no longer waiting for a copy (one opened in it, or it ended): its record settles closed. @param {string} machine @param {number} pid @param {string} message */
+  function homeScreenDone(machine, pid, message) {
+    const record = records.findLast((r) => r.homeScreen && r.machine === machine && r.pid === pid && !TERMINAL.has(r.outcome));
+    if (record) settle(record, 'closed', message);
   }
 
   /**
@@ -1012,9 +1098,10 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
       if (!alive) return answer('failed', spec, { warmFailed: true, message: `Warm Start Page Studio (pid ${warm.pid}) on '${spec.machine}' is no longer running.` });
       const listed = await tryOpenInStartPage(warm.windowId, spec, key);
       if (!listed) return answer('failed', spec, { warmFailed: true, message: `Could not open ${describePlace(spec)} in warm Start Page window '${warm.windowId}' on '${spec.machine}'.` });
+      homeScreenDone(spec.machine, warm.pid, `${describePlace(spec)} opened in it`);
       const reused = addRecord({
         key, machine: spec.machine, place: placeOf(spec), launched: true, pid: warm.pid,
-        launchedAt: warm.launchedAt, ...(warm.processFile ? { processFile: warm.processFile } : {}),
+        launchedAt: warm.launchedAt, processFile: warm.processFile ?? '',
         ...(spec.testCopy ? { testCopy: true } : {}), reusedWindow: true,
       });
       settle(reused, 'connected', null, { targetStudioId: listed.target_studio_id, name: listed.name });
@@ -1147,6 +1234,8 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
       const reach = hostFor(record.machine);
       if ('problem' in reach) continue;
       leftover.delete(record);
+      // An empty Studio the last process started and did not get to end: no copy is in it, and nothing here knows it.
+      if (record.homeScreen) { void endEmpty(record, 'left by the gateway before it restarted'); continue; }
       const place = record.place || {};
       /** @type {Spec} */
       const spec = place.file
@@ -1159,11 +1248,6 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
       picked.push(record.key);
     }
     return picked;
-  }
-
-  /** Any launch on this machine is still being watched: its window can sit without a place for a moment. @param {string} machine */
-  function isLaunchingOn(machine) {
-    return [...watches.values()].some(({ record }) => record.machine === machine);
   }
 
   /** A launch of this published place on this machine is still being watched (launched, not connected yet). @param {string} machine @param {number} placeId */
@@ -1203,7 +1287,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   }
 
   return {
-    open, openStartPage, openInWarmWindow, noteWarmStartPage, dropWarmStartPage, openedAs, stateOf, setUndoBaseline, markClosed, isClosed, isStarting, isOpening, isLaunchingOn, resumeLeftover, summary, quietWindow, recentOpens,
+    open, openStartPage, openHomeScreen, homeScreenDone, openInWarmWindow, noteWarmStartPage, dropWarmStartPage, openedAs, stateOf, setUndoBaseline, markClosed, isClosed, isStarting, isOpening, resumeLeftover, summary, quietWindow, recentOpens,
     /** @param {(machine: string) => Promise<void>} fn  runs under the machine lock right before each launch there */
     setBeforeLaunch(fn) { beforeLaunch = fn; },
     /** Before a restart: waiting calls answer 'starting' now; the record on disk lets the next process pick the window up. */

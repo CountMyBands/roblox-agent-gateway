@@ -1,5 +1,5 @@
-// testCopies.keepStudioOpen: closing a test copy saves its throwaway file, sends its Studio back to the home screen
-// (close_place) and keeps it open; the next copy opens its own fresh file there (open_place), so no Studio starts.
+// testCopies.keepStudioOpen: closing a test copy ends its Studio, and an empty one starts and waits on its home screen;
+// the next copy opens its own fresh file there (open_place).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,7 +10,7 @@ import { createStudioAccess } from '../src/features/launch/studios.js';
 import { createFeature as createSignIn } from '../src/features/signIn/index.js';
 import { createFeature as createTestCopies } from '../src/features/testCopies/index.js';
 import { baseName } from '../src/machines/placeHost.js';
-import { TEST_COPIES_STRAY_CLOSE_MINUTES, TEST_COPIES_WARM_SETTLE_MS } from '../src/constants/testCopies.js';
+import { TEST_COPIES_EMPTY_STUDIO_READY_MS, TEST_COPIES_EMPTY_STUDIO_SETTLE_MS, TEST_COPIES_STRAY_CLOSE_MINUTES, TEST_COPIES_STRAY_MIN_AGE_MINUTES } from '../src/constants/testCopies.js';
 
 const PLACE = 555;
 const MINUTE = 60 * 1000;
@@ -25,26 +25,20 @@ function fakeRoblox() {
   return { fetch };
 }
 
-/** Wires FakeStudios to behave like Studio MCP 0.7xx (close_place -> new Start Page id; open_place -> new place id). */
-function enablePlaceSwitch(studios, machine = 'agent') {
+/** Studio's open_place on a home screen: the window gets a new id and shows the file, in the same process. */
+function enableOpenPlace(studios, host, machine = 'agent') {
   let seq = 1;
-  const closed = [];
   const opened = [];
-  studios.onClosePlace = async (fullId) => {
-    closed.push(fullId);
-    studios.remove(fullId);
-    const spId = `sp-${seq++}`;
-    studios.add(machine, { id: spId, name: 'Studio Start Page', noPlace: true });
-    return { supported: true, ok: true };
-  };
   studios.onOpenInStartPage = async (fullId, spec) => {
     opened.push({ fullId, spec });
+    const pid = host.windowPids.get(fullId.slice(machine.length + 1));
     studios.remove(fullId);
     const winId = `warm-win-${seq++}`;
+    host.windowPids.set(winId, pid);
     studios.add(machine, { id: winId, name: spec.file ? baseName(spec.file) : `Place ${spec.placeId}` });
     return { supported: true, ok: true, target_studio_id: `${machine}:${winId}` };
   };
-  return { closed, opened };
+  return { opened };
 }
 
 async function setup(o = {}) {
@@ -68,15 +62,17 @@ async function setup(o = {}) {
     list: () => [{ id: 'harbor', name: 'Hollow Game' }],
   };
   const roblox = fakeRoblox();
+  const host = w.hosts.get('agent');
+  const startPageWindowOf = async (/** @type {string} */ machine, /** @type {number} */ pid) => (w.studios.windows.get(machine) ?? []).filter((x) => x.noPlace && host.windowPids.get(x.id) === pid).map((x) => `${machine}:${x.id}`)[0] ?? null;
   const signIn = createSignIn({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost } });
-  const launch = createLaunch({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost, studios: w.studios, signIn: signIn.watch, sleep: w.clock.sleep, findUniverse: async (id) => id } });
+  const launch = createLaunch({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost, studios: w.studios, signIn: signIn.watch, sleep: w.clock.sleep, findUniverse: async (id) => id, startPageWindowOf } });
   const tc = createTestCopies({
     ...w, now: w.clock.now,
     deps: { launch, signIn: signIn.watch, projects, sleep: w.clock.sleep, fetch: roblox.fetch, credentials: () => ({ apiKey: 'KEY', cookie: 'COOKIE' }), gitState: async () => ({ commit: 'abc123', branch: 'main', uncommittedFiles: 0 }) },
   });
   const open = async (args, callCtx) => (await tc.tools[0].handler(args, callCtx)).structuredContent;
   const close = async (id) => (await launch.tools.find((t) => t.name === 'close_studio').handler({ target_studio_id: id })).structuredContent;
-  const sw = enablePlaceSwitch(w.studios, 'agent');
+  const sw = enableOpenPlace(w.studios, host);
   const sweep = async () => {
     const listedAt = w.clock.now();
     const listed = await w.studios.listAll(['agent']);
@@ -84,36 +80,94 @@ async function setup(o = {}) {
   };
   const kept = () => tc.copies.warmWindows();
   const set = (/** @type {string} */ id, /** @type {*} */ value) => w.rules.useValues({ machines: { agent: { ...w.rules.values.machines.agent, [id]: value } } });
-  return { ...w, set, host: w.hosts.get('agent'), launch, tc, open, close, sw, sweep, kept };
+  /** Lets background work run for this many seconds of the fake clock. */
+  const pass = async (/** @type {number} */ secs) => { for (let i = 0; i < secs; i++) await w.clock.sleep(1000); };
+  /** One copy opened and closed, and its empty Studio up. */
+  const once = async () => { const r = await open({ project: 'harbor' }); assert.equal(r.ok, true, JSON.stringify(r)); await close(r.opened.target_studio_id); await pass(40); return r; };
+  const homes = () => host.launches.filter((l) => l.spec.startPage).length;
+  return { ...w, set, host, launch, tc, open, close, sw, sweep, kept, pass, once, homes };
 }
 
-test('a closed copy leaves its Studio on its home screen, and the next copy opens a fresh file in it: no Studio starts or ends', async () => {
+test('a closed copy ends its Studio and an empty one starts in its stead; the next copy opens a fresh file in it', async () => {
   const s = await setup({ maxPerMachine: 1 });
   const r1 = await s.open({ project: 'harbor' });
-  assert.equal(r1.ok, true, JSON.stringify(r1));
   const { pid } = s.tc.copies.testCopyOf(r1.opened.target_studio_id);
   const c1 = await s.close(r1.opened.target_studio_id);
-  assert.deepEqual([c1.ok, c1.closed], [true, true], JSON.stringify(c1));
-  assert.deepEqual(s.studios.saved, [r1.opened.target_studio_id], 'saved first, so Studio asks nothing');
+  assert.deepEqual([c1.ok, c1.closed, c1.pid], [true, true, pid], JSON.stringify(c1));
+  assert.deepEqual(s.host.stops.map((x) => x.pid), [pid], 'the used Studio ends');
   assert.equal(s.tc.copies.list().length, 0, 'its slot is free');
+  await s.pass(40);
   assert.equal(s.kept().length, 1);
-  const home = s.launch.launcher.openedAs(s.kept()[0].windowId);
-  assert.deepEqual([home.launched, home.homeScreen, home.pid], [true, true, pid]);
+  const [warm] = s.kept();
+  assert.notEqual(warm.pid, pid, 'a new process');
+  const home = s.launch.launcher.openedAs(warm.windowId);
+  assert.deepEqual([home.launched, home.homeScreen, home.pid], [true, true, warm.pid]);
+  assert.ok(s.host.launches[1].at - s.host.launches[0].at >= 15_000, 'the gap between Studio starts holds');
 
   const before = s.clock.now();
   const r2 = await s.open({ project: 'harbor' });
   assert.equal(r2.ok, true, JSON.stringify(r2));
   assert.notEqual(r2.file, r1.file, 'its own fresh file');
   assert.equal(s.sw.opened[0].spec.file, r2.file);
-  assert.equal(s.clock.now() - before, 0, 'no wait for the gap between Studio starts');
-  assert.equal(s.tc.copies.testCopyOf(r2.opened.target_studio_id).pid, pid);
+  assert.equal(s.clock.now() - before, 0, 'no wait: nothing starts');
+  assert.equal(s.tc.copies.testCopyOf(r2.opened.target_studio_id).pid, warm.pid);
+  assert.deepEqual([s.kept().length, s.host.launches.length], [0, 2]);
+  assert.equal((await s.close(r2.opened.target_studio_id)).pid, warm.pid, 'closed by its pid: its command line names no file');
+  assert.ok(s.host.stops.some((x) => x.pid === warm.pid && x.file === r2.file), 'its file is deleted with it');
+});
+
+test('every copy gets an empty Studio, never a used one', async () => {
+  const s = await setup({ maxPerMachine: 1 });
+  const pids = new Set();
+  for (let i = 0; i < 8; i++) {
+    const r = await s.open({ project: 'harbor' });
+    pids.add(s.tc.copies.testCopyOf(r.opened.target_studio_id).pid);
+    await s.close(r.opened.target_studio_id);
+    await s.pass(40);
+  }
+  assert.deepEqual([pids.size, s.host.stops.length, s.kept().length, s.homes()], [8, 8, 1, 8]);
+  const at = s.host.launches.map((l) => l.at);
+  assert.ok(at.every((t, i) => !i || t - at[i - 1] >= 15_000), 'never two starts within the gap');
+});
+
+test('a copy asked for while the empty Studio still starts waits for it, and a second one starts its own', async () => {
+  const s = await setup({ maxPerMachine: 2 });
+  const r1 = await s.open({ project: 'harbor' });
+  await s.close(r1.opened.target_studio_id);
+  const [a, b] = await Promise.all([s.open({ project: 'harbor' }), s.open({ project: 'harbor' })]);
+  assert.deepEqual([a.ok, b.ok], [true, true], JSON.stringify([a, b]));
+  assert.deepEqual([s.homes(), s.host.launches.length, s.sw.opened.length], [1, 3, 1]);
   assert.equal(s.kept().length, 0);
-  assert.deepEqual([s.host.launches.length, s.host.stops.length], [1, 0]);
+});
+
+test('a copy in a Studio that started empty takes its slot, though its process names no file', async () => {
+  const s = await setup({ maxPerMachine: 1 });
+  await s.once();
+  const r = await s.open({ project: 'harbor' });
+  const { pid } = s.tc.copies.testCopyOf(r.opened.target_studio_id);
+  assert.equal((await s.host.listStudioProcesses()).find((p) => p.pid === pid).file, null);
+  const full = await s.open({ project: 'harbor', wait_seconds: 0 });
+  assert.notEqual(full.opened?.ok, true, JSON.stringify(full));
+  assert.ok(full.ticket, 'it waits for room');
+  assert.equal(s.host.launches.length, 2);
+  await s.tc.stop();
+});
+
+test('a reopened Studio does not hide a newer start: the gap counts from the machine\'s last one', async () => {
+  const s = await setup({ maxPerMachine: 4 });
+  await s.once();
+  s.clock.advance(5 * MINUTE);
+  const other = await s.launch.launcher.openStartPage('agent');
+  assert.equal(other.ok, true, JSON.stringify(other));
+  await s.open({ project: 'harbor' }); // in the empty Studio, started minutes ago
+  await s.open({ project: 'harbor' }); // a Studio of its own
+  const at = s.host.launches.map((l) => l.at);
+  assert.ok(at.at(-1) - at.at(-2) >= 15_000, JSON.stringify(at));
 });
 
 test('a reopened window is told by its file while Studio still lists it without a name', async () => {
   const s = await setup();
-  await s.close((await s.open({ project: 'harbor' })).opened.target_studio_id);
+  await s.once();
   const open = s.studios.onOpenInStartPage;
   s.studios.onOpenInStartPage = async (id, spec) => {
     const res = await open(id, spec);
@@ -124,13 +178,13 @@ test('a reopened window is told by its file while Studio still lists it without 
   const r = await s.open({ project: 'harbor' });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.opened.name, baseName(r.file));
-  assert.deepEqual([s.host.launches.length, s.host.stops.length], [1, 0]);
+  assert.equal(s.host.launches.length, 2);
 });
 
-test('a large place that keeps Studio quiet for 40 s, or a window listed under another id than Studio named, still counts as reopened', async () => {
+test('a large place that keeps Studio quiet for 40 s, or a window listed under another id than Studio named, still counts as opened', async () => {
   for (const [wait, otherId] of [[40_000, false], [0, true]]) {
     const s = await setup();
-    await s.close((await s.open({ project: 'harbor' })).opened.target_studio_id);
+    await s.once();
     const open = s.studios.onOpenInStartPage;
     s.studios.onOpenInStartPage = async (id, spec) => {
       const res = await open(id, spec);
@@ -145,99 +199,104 @@ test('a large place that keeps Studio quiet for 40 s, or a window listed under a
     const r = await s.open({ project: 'harbor' });
     assert.equal(r.ok, true, JSON.stringify(r));
     assert.match(r.opened.target_studio_id, /^agent:warm-win-/);
-    assert.deepEqual([s.host.launches.length, s.host.stops.length], [1, 0]);
+    assert.equal(s.host.launches.length, 2);
   }
 });
 
-test('one Studio takes copy after copy, with no limit of its own', async () => {
-  const s = await setup({ maxPerMachine: 1 });
-  for (let i = 0; i < 25; i++) {
-    const r = await s.open({ project: 'harbor' });
-    assert.equal(r.ok, true, JSON.stringify(r));
-    assert.equal((await s.close(r.opened.target_studio_id)).closed, true);
-  }
-  assert.deepEqual([s.host.launches.length, s.host.stops.length, s.kept().length], [1, 0, 1]);
-});
-
-test('one kept Studio for each test copy at once, and a lower limit ends the extra ones', async () => {
+test('one empty Studio for each test copy at once, and a lower limit ends the extra ones', async () => {
   const s = await setup({ maxPerMachine: 3 });
   const open = [];
   for (let i = 0; i < 3; i++) open.push(await s.open({ project: 'harbor' }));
   for (const r of open) await s.close(r.opened.target_studio_id);
+  await s.pass(120);
   assert.equal(s.kept().length, 3);
-  assert.equal(s.host.stops.length, 0);
   const again = await s.open({ project: 'harbor' });
-  assert.equal(s.kept().length, 2, 'open and kept together never pass the limit');
+  assert.equal(s.kept().length, 2, 'open and waiting together never pass the limit');
   await s.close(again.opened.target_studio_id);
+  await s.pass(40);
+  assert.equal(s.kept().length, 3);
+  const stops = s.host.stops.length;
   s.set('testCopies.maxPerMachine', 1);
   await s.sweep();
-  assert.deepEqual([s.kept().length, s.host.stops.length], [1, 2]);
+  assert.deepEqual([s.kept().length, s.host.stops.length - stops], [1, 2]);
 });
 
-test('a kept Studio stays open while nobody uses it, and an unused copy leaves its Studio open too', async () => {
+test('an empty Studio stays open while nobody uses it, and an unused copy makes room for one too', async () => {
   const s = await setup({ idleCloseMinutes: 5 });
   await s.open({ project: 'harbor' });
   await s.sweep();
   s.clock.advance(6 * MINUTE);
-  const closed = await s.sweep();
-  assert.equal(closed.length, 1, 'the unused copy is closed');
+  assert.equal((await s.sweep()).length, 1, 'the unused copy is closed');
+  await s.pass(40);
   assert.equal(s.kept().length, 1);
-  for (let i = 0; i < 12; i++) { s.clock.advance(60 * MINUTE); await s.sweep(); }
-  assert.deepEqual([s.kept().length, s.host.stops.length], [1, 0], 'twelve hours later it is still there, and never a stray');
+  for (let i = 0; i < 36; i++) { s.clock.advance(60 * MINUTE); await s.sweep(); }
+  assert.deepEqual([s.kept().length, s.host.stops.length], [1, 1], 'a day and a half later it is still there, and never a stray');
   const r = await s.open({ project: 'harbor' });
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(s.host.launches.length, 1);
-});
-
-test('a copy in a Studio kept for more than a day stays the gateway\'s copy', async () => {
-  const s = await setup({ maxPerMachine: 1 });
-  await s.close((await s.open({ project: 'harbor' })).opened.target_studio_id);
-  s.clock.advance(30 * 60 * MINUTE);
-  const r = await s.open({ project: 'harbor' });
-  assert.equal(s.tc.copies.list().length, 1);
   assert.equal(s.tc.copies.testCopyOf(r.opened.target_studio_id)?.file, r.file);
-  assert.equal((await s.close(r.opened.target_studio_id)).closed, true);
-  assert.deepEqual([s.host.launches.length, s.host.stops.length], [1, 0]);
+  assert.equal(s.host.launches.length, 2);
 });
 
-test('testCopies.keepStudioOpen off: copies end their Studio, and turning it off ends the kept ones', async () => {
+test('testCopies.keepStudioOpen off: no empty Studio starts, and turning it off ends the waiting ones', async () => {
   const off = await setup({ keep: false });
-  await off.close((await off.open({ project: 'harbor' })).opened.target_studio_id);
-  assert.deepEqual([off.kept().length, off.host.stops.length, off.sw.closed.length], [0, 1, 0]);
+  await off.once();
+  assert.deepEqual([off.kept().length, off.host.launches.length, off.host.stops.length], [0, 1, 1]);
 
   const s = await setup();
-  await s.close((await s.open({ project: 'harbor' })).opened.target_studio_id);
+  await s.once();
   s.set('testCopies.keepStudioOpen', false);
   await s.sweep();
-  assert.deepEqual([s.kept().length, s.host.stops.length], [0, 1]);
+  assert.deepEqual([s.kept().length, s.host.processes.size], [0, 0]);
 });
 
-test('the machine leaving playtests, or the gateway stopping, ends the kept Studios', async () => {
+test('the machine leaving playtests, or the gateway stopping, ends the empty Studios, one still starting too', async () => {
   const s = await setup();
-  await s.close((await s.open({ project: 'harbor' })).opened.target_studio_id);
+  await s.once();
   s.set('machines.mode', 'developer');
   await s.sweep();
-  assert.deepEqual([s.kept().length, s.host.stops.length], [0, 1]);
+  assert.deepEqual([s.kept().length, s.host.processes.size], [0, 0]);
 
-  const stopping = await setup();
-  await stopping.close((await stopping.open({ project: 'harbor' })).opened.target_studio_id);
-  await stopping.tc.stop();
-  assert.deepEqual([stopping.kept().length, stopping.host.stops.length], [0, 1]);
+  const waiting = await setup();
+  await waiting.once();
+  await waiting.tc.stop();
+  assert.deepEqual([waiting.kept().length, waiting.host.processes.size], [0, 0]);
+
+  const starting = await setup();
+  const r = await starting.open({ project: 'harbor' });
+  starting.host.plan.connectAfterMs = 30_000;
+  await starting.close(r.opened.target_studio_id);
+  while (starting.homes() < 1) await starting.clock.sleep(1000);
+  await starting.pass(3);
+  assert.equal(starting.host.processes.size, 1);
+  await starting.tc.stop();
+  await starting.pass(60);
+  assert.deepEqual([starting.kept().length, starting.host.processes.size], [0, 0]);
 });
 
-test('Studio still closing its last place: open_place is asked again, not given up', async () => {
+test('an empty Studio a gateway that crashed left behind is ended by the next one', async () => {
   const s = await setup();
-  await s.close((await s.open({ project: 'harbor' })).opened.target_studio_id);
+  await s.once();
+  const [{ pid }] = s.kept();
+  s.launch.launcher.drain();
+  const next = createLaunch({ ...s, now: s.clock.now, deps: { placeHost: s.placeHost, studios: s.studios, sleep: s.clock.sleep, findUniverse: async (/** @type {*} */ id) => id } });
+  next.launcher.resumeLeftover();
+  await s.pass(3);
+  assert.deepEqual([s.host.stops.at(-1).pid, s.host.processes.size], [pid, 0]);
+});
+
+test('Studio not ready for a place yet: open_place is asked again, not given up', async () => {
+  const s = await setup();
+  await s.once();
   const real = s.studios.onOpenInStartPage;
   let refused = 0;
   s.studios.onOpenInStartPage = async (id, spec) => (refused++ < 2 ? { supported: true, ok: false, error: 'Failed to open the place: GetPlaceInfoFailure: Does not meet open place requirements' } : real(id, spec));
   assert.equal((await s.open({ project: 'harbor' })).ok, true);
-  assert.deepEqual([refused, s.host.launches.length], [3, 1]);
+  assert.deepEqual([refused, s.host.launches.length], [3, 2]);
 });
 
 test('the copy gets the id Studio names, not the old one that still answers for a few seconds', async () => {
   const s = await setup();
-  await s.close((await s.open({ project: 'harbor' })).opened.target_studio_id);
+  await s.once();
   s.studios.onOpenInStartPage = async (id, spec) => {
     const old = s.studios.get(id);
     Object.assign(old, { name: baseName(spec.file), noPlace: false });
@@ -248,77 +307,82 @@ test('the copy gets the id Studio names, not the old one that still answers for 
   assert.equal(r.opened.target_studio_id, 'agent:renamed', JSON.stringify(r));
 });
 
-test('the home screen is taken only once its id has settled, and never one of two', async () => {
+test('the home screen counts only once its id has settled, and one never listed is ended', async () => {
   const s = await setup();
   const r = await s.open({ project: 'harbor' });
-  const id = r.opened.target_studio_id;
-  s.studios.onClosePlace = async () => {
-    s.studios.remove(id);
-    s.studios.add('agent', { id: 'first', name: 'first', noPlace: true });
-    void s.clock.sleep(TEST_COPIES_WARM_SETTLE_MS / 2).then(() => { s.studios.remove('agent:first'); s.studios.add('agent', { id: 'second', name: 'second', noPlace: true }); });
-    return { supported: true, ok: true };
+  const add = s.studios.add.bind(s.studios);
+  s.studios.add = (m, w) => {
+    const out = add(m, w);
+    if (w.noPlace && w.id !== 'second') void s.clock.sleep(TEST_COPIES_EMPTY_STUDIO_SETTLE_MS / 2).then(() => { s.host.windowPids.set('second', s.host.windowPids.get(w.id)); s.studios.remove(`${m}:${w.id}`); add(m, { id: 'second', name: 'second', noPlace: true }); });
+    return out;
   };
-  await s.close(id);
+  await s.close(r.opened.target_studio_id);
+  await s.pass(40);
   assert.equal(s.kept()[0]?.windowId, 'agent:second');
 
-  // Someone opens Studio by hand at the same moment: nobody can tell which is the copy's, so the copy's process ends.
-  const two = await setup();
-  const c = await two.open({ project: 'harbor' });
-  const { pid } = two.tc.copies.testCopyOf(c.opened.target_studio_id);
-  const real = two.studios.onClosePlace;
-  two.studios.onClosePlace = async (x) => { two.studios.add('agent', { id: 'theirs', name: 'theirs', noPlace: true }); return real(x); };
-  assert.equal((await two.close(c.opened.target_studio_id)).closed, true);
-  assert.deepEqual([two.kept().length, two.host.stops.map((x) => x.pid)], [0, [pid]]);
+  const never = await setup();
+  const c = await never.open({ project: 'harbor' });
+  never.host.plan.connectAfterMs = null;
+  await never.close(c.opened.target_studio_id);
+  await never.pass(30 + TEST_COPIES_EMPTY_STUDIO_READY_MS / 1000);
+  assert.deepEqual([never.homes(), never.kept().length, never.host.processes.size], [1, 0, 0]);
 });
 
-test('any step that fails ends the Studio as before; a kept Studio that opens nothing gives way to a new one', async () => {
-  for (const [name, spoil] of /** @type {[string, (s: *, id: string) => void][]} */ ([
-    ['save', (s, id) => { s.studios.get(id).saveStatus = 'Failed'; }],
-    ['close', (s) => { s.studios.onClosePlace = async () => ({ supported: true, ok: false, error: 'busy' }); }],
-    ['no home screen', (s) => { s.studios.onClosePlace = async (id) => { s.studios.remove(id); return { supported: true, ok: true }; }; }],
-  ])) {
-    const s = await setup();
-    const r = await s.open({ project: 'harbor' });
-    spoil(s, r.opened.target_studio_id);
-    assert.equal((await s.close(r.opened.target_studio_id)).closed, true, name);
-    assert.deepEqual([s.kept().length, s.host.stops.length], [0, 1], name);
-  }
+test('Studio opened by hand at the same moment on a machine that answers no pid: neither is taken or ended', async () => {
+  const s = await setup();
+  const r = await s.open({ project: 'harbor' });
+  s.host.plan.reportPid = false;
+  const launch = s.host.launch.bind(s.host);
+  s.host.launch = async (spec, o) => { s.host.addProcess({ placeId: null, universeId: null, file: null }); return launch(spec, o); };
+  await s.close(r.opened.target_studio_id);
+  await s.pass(90);
+  assert.deepEqual([s.kept().length, s.host.stops.length, s.host.processes.size], [0, 1, 2]);
+});
+
+test('an empty Studio that opens nothing gives way to a new one', async () => {
   const s = await setup({ maxPerMachine: 1 });
-  await s.close((await s.open({ project: 'harbor' })).opened.target_studio_id);
+  await s.once();
   const [{ pid }] = s.kept();
   s.studios.onOpenInStartPage = async () => ({ supported: true, ok: false, error: 'The requested `studio_id` is not connected' });
   const r2 = await s.open({ project: 'harbor' });
   assert.equal(r2.ok, true, JSON.stringify(r2));
-  assert.deepEqual([s.host.launches.length, s.host.stops.map((x) => x.pid), s.kept().length], [2, [pid], 0]);
+  assert.deepEqual([s.host.launches.length, s.host.stops.at(-1).pid, s.kept().length], [3, pid, 0]);
 });
 
-test('a kept Studio whose window leaves the list is let go once it stays away', async () => {
+test('an empty Studio whose window leaves the list is let go once it stays away', async () => {
   const s = await setup();
-  await s.close((await s.open({ project: 'harbor' })).opened.target_studio_id);
+  await s.once();
   s.clock.advance(MINUTE);
   s.studios.remove(s.kept()[0].windowId);
   await s.sweep();
   assert.equal(s.kept().length, 1, 'a short gap in the list is not the end of it');
   s.clock.advance(TEST_COPIES_STRAY_CLOSE_MINUTES * MINUTE);
   await s.sweep();
-  assert.deepEqual([s.kept().length, s.host.stops.length], [0, 1]);
+  assert.deepEqual([s.kept().length, s.host.processes.size], [0, 0]);
+});
+
+test('a copy in a Studio that started empty whose window never lists again is closed as a stray', async () => {
+  const s = await setup();
+  await s.once();
+  const r = await s.open({ project: 'harbor' });
+  s.studios.remove(r.opened.target_studio_id);
+  for (let i = 0; i <= TEST_COPIES_STRAY_CLOSE_MINUTES + TEST_COPIES_STRAY_MIN_AGE_MINUTES + 1; i++) { await s.sweep(); s.clock.advance(MINUTE); }
+  assert.deepEqual([s.tc.copies.list().length, s.host.processes.size], [0, 0]);
 });
 
 test('Studio access: reads the home screen from the list, and the id open_place names', async () => {
   const s = await setup();
   const answers = {
     list_roblox_studios: { studios: [{ id: 'a', name: null, state: 'Place is not open' }, { id: 'b', name: 'x.rbxl', state: '- Current Studio Mode: Edit' }] },
-    open_place: { opened: true, studio_id: 'c' }, close_place: { closed: true },
+    open_place: { opened: true, studio_id: 'c' },
   };
   const props = { properties: { studio_id: {} } };
   const backends = new Map([
     ['old', { tools: [{ name: 'save_place', inputSchema: props }], call: async () => ({ content: [] }) }],
-    ['new', { tools: [{ name: 'open_place', inputSchema: props }, { name: 'close_place', inputSchema: props }], call: async (/** @type {string} */ name) => ({ content: [{ type: 'text', text: JSON.stringify(answers[name]) }] }) }],
+    ['new', { tools: [{ name: 'open_place', inputSchema: props }], call: async (/** @type {string} */ name) => ({ content: [{ type: 'text', text: JSON.stringify(answers[name]) }] }) }],
   ]);
   const access = createStudioAccess({ router: { backends }, rules: s.rules });
-  assert.deepEqual([access.supportsPlaceSwitch('old'), access.supportsPlaceSwitch('new')], [false, true]);
+  assert.deepEqual([access.opensInStartPage('old'), access.opensInStartPage('new')], [false, true]);
   assert.deepEqual((await access.listOn('new')).map((w) => Boolean(w.noPlace)), [true, false]);
   assert.deepEqual(await access.openInStartPage('new:a', { file: '/x.rbxl' }), { supported: true, ok: true, target_studio_id: 'new:c' });
-  assert.deepEqual(await access.closePlace('old:a'), { supported: false });
-  assert.deepEqual(await access.closePlace('new:a'), { supported: true, ok: true });
 });

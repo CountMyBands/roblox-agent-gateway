@@ -85,8 +85,6 @@ export class FakeStudios {
     this.calls = [];
     /** @type {((fullId: string, spec: {placeId?: number, universeId?: number|null, file?: string}) => Promise<{supported: false}|{supported: true, ok: boolean, error?: string}>)|null} */
     this.onOpenInStartPage = null;
-    /** @type {((fullId: string) => Promise<{supported: false}|{supported: true, ok: boolean, error?: string}>)|null} */
-    this.onClosePlace = null;
   }
 
   /** @param {string} machine @param {FakeWindow} w */
@@ -166,19 +164,9 @@ export class FakeStudios {
     return this.onOpenInStartPage(fullId, spec);
   }
 
-  /**
-   * Studio's native close_place; unsupported unless a test sets onClosePlace.
-   * @param {string} fullId
-   */
-  async closePlace(fullId) {
-    if (!this.onClosePlace) return { supported: false };
-    this.calls.push(`closePlace ${fullId}`);
-    return this.onClosePlace(fullId);
-  }
-
-  /** Whether this fake Studio advertises both open_place and close_place. */
-  supportsPlaceSwitch() {
-    return Boolean(this.onOpenInStartPage && this.onClosePlace);
+  /** Whether this fake Studio's open_place works on a Start Page window. */
+  opensInStartPage() {
+    return Boolean(this.onOpenInStartPage);
   }
 
   /** Every machine's windows, as the router lists them. @param {string[]} machines */
@@ -337,10 +325,10 @@ export class FakePlaceHost {
     const windowId = plan.windowId ?? `w${this.nextWindow++}`;
     if (plan.connectAfterMs != null && !plan.loginDialog && this.studios) {
       const studios = this.studios;
-      const name = plan.untitled ? windowId : spec.file ? baseName(spec.file) : `Place ${spec.placeId} (placeId: ${spec.placeId})`;
+      const name = spec.startPage ? 'Studio Start Page' : plan.untitled ? windowId : spec.file ? baseName(spec.file) : `Place ${spec.placeId} (placeId: ${spec.placeId})`;
       this.windowPids.set(windowId, pid);
       void this.clock.sleep(plan.connectAfterMs).then(() => {
-        if (this.processes.has(pid)) studios.add(this.machine, { id: windowId, name, placeId: spec.placeId ?? null });
+        if (this.processes.has(pid)) studios.add(this.machine, { id: windowId, name, placeId: spec.placeId ?? null, ...(spec.startPage ? { noPlace: true } : {}) });
       });
     }
     if (plan.exitAfterMs != null) void this.clock.sleep(plan.exitAfterMs).then(() => { this.processes.delete(pid); });
@@ -362,7 +350,7 @@ export class FakePlaceHost {
       const placeId = proc.placeId || logged?.placeId;
       const file = proc.file || logged?.file;
       for (const w of [...(this.studios.windows.get(this.machine) ?? [])]) {
-        if ((file && sameFile(w.name, baseName(file))) || (placeId && w.placeId === placeId)) this.studios.remove(`${this.machine}:${w.id}`);
+        if (this.windowPids.get(w.id) === pid || (file && sameFile(w.name, baseName(file))) || (placeId && w.placeId === placeId)) this.studios.remove(`${this.machine}:${w.id}`);
       }
     }
     if (file && isTestCopyFile(file)) {

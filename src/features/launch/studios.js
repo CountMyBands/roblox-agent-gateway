@@ -12,7 +12,7 @@ import { textOf, errorText } from '../../core/text.js';
 import { baseName } from '../../machines/placeHost.js';
 import { HEALTH_LIST_TIMEOUT_MS } from '../../constants/health.js';
 import { STUDIO_LAUNCH_OPEN_IN_START_PAGE_TIMEOUT_MS } from '../../constants/launches.js';
-import { TEST_COPIES_HUB_SAVE_TIMEOUT_MS, TEST_COPIES_WARM_CLOSE_TIMEOUT_MS } from '../../constants/testCopies.js';
+import { TEST_COPIES_HUB_SAVE_TIMEOUT_MS } from '../../constants/testCopies.js';
 
 /**
  * @typedef {{target_studio_id: string, name: string, noPlace?: boolean, file?: string}} Listed  file: the local file open there, when Studio says
@@ -30,10 +30,8 @@ import { TEST_COPIES_HUB_SAVE_TIMEOUT_MS, TEST_COPIES_WARM_CLOSE_TIMEOUT_MS } fr
  * @property {(fullId: string, o?: {timeoutMs?: number}) => Promise<SaveResult>} save  save_place, within timeoutMs (default TEST_COPIES_HUB_SAVE_TIMEOUT_MS)
  * @property {(fullId: string, spec: {placeId?: number, universeId?: number|null, file?: string}, o?: {timeoutMs?: number}) => Promise<{supported: false}|{supported: true, ok: boolean, error?: string, target_studio_id?: string}>} [openInStartPage]
  *   Studio's own open_place on a Start Page window; {supported: false} on older Studio builds without it
- * @property {(fullId: string, o?: {timeoutMs?: number}) => Promise<{supported: false}|{supported: true, ok: boolean, error?: string}>} [closePlace]
- *   Studio's own close_place, returning a window to its Start Page; {supported: false} on older Studio builds without it
- * @property {(machine: string) => boolean} [supportsPlaceSwitch]
- *   whether this machine's Studio MCP advertises both open_place and close_place with studio_id
+ * @property {(machine: string) => boolean} [opensInStartPage]
+ *   whether this machine's Studio MCP has an open_place that takes a studio_id (openInStartPage)
  * @property {(machines: string[]) => Promise<{studios: Listed[], problems: string[], listedMachines: Set<string>}>} listAll
  */
 
@@ -188,23 +186,9 @@ export function createStudioAccess({ router, rules, placeOf }) {
         return { supported: true, ok: false, error: errorText(e) };
       }
     },
-    async closePlace(fullId, { timeoutMs = TEST_COPIES_WARM_CLOSE_TIMEOUT_MS } = {}) {
-      try {
-        const { studioId, backend } = split(fullId);
-        const schema = backend.tools.find((/** @type {*} */ t) => t.name === 'close_place')?.inputSchema;
-        if (!schema?.properties?.studio_id) return { supported: false };
-        const result = await backend.call('close_place', { studio_id: studioId }, timeoutMs);
-        return result.isError ? { supported: true, ok: false, error: textOf(result) } : { supported: true, ok: true };
-      } catch (e) {
-        return { supported: true, ok: false, error: errorText(e) };
-      }
-    },
-    supportsPlaceSwitch(machine) {
-      const backend = router.backends.get(machine);
-      if (!backend || !Array.isArray(backend.tools)) return false;
-      const hasOpen = Boolean(backend.tools.find((/** @type {*} */ t) => t.name === 'open_place')?.inputSchema?.properties?.studio_id);
-      const hasClose = Boolean(backend.tools.find((/** @type {*} */ t) => t.name === 'close_place')?.inputSchema?.properties?.studio_id);
-      return hasOpen && hasClose;
+    opensInStartPage(machine) {
+      const tools = router.backends.get(machine)?.tools;
+      return Array.isArray(tools) && Boolean(tools.find((/** @type {*} */ t) => t.name === 'open_place')?.inputSchema?.properties?.studio_id);
     },
     async listAll() {
       const { studios, problems, machines } = await router.listStudios();

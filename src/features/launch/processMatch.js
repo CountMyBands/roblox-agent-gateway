@@ -126,7 +126,7 @@ export function claimsProcess(studio, proc) {
  */
 export function isLaunchedProcess(proc, opened, now, same = sameFile) {
   const tooYoung = proc.age != null && opened?.launchedAt && proc.age * SECOND_MS < now - opened.launchedAt - STUDIO_LAUNCH_PID_REUSE_SLACK_MS;
-  const expectedFile = opened?.processFile ?? opened?.place?.file;
+  const expectedFile = opened?.processFile || opened?.place?.file;
   const otherPlace = (opened?.place?.place_id && proc.placeId && proc.placeId !== opened.place.place_id)
     || (expectedFile && proc.file && !same(proc.file, expectedFile));
   return !tooYoung && !otherPlace;
@@ -146,7 +146,9 @@ export function launchedProcess(procs, opened, now, { holdsFile = false } = {}) 
   if (!pid) return null;
   const proc = procs.find((p) => p.pid === pid);
   if (!proc || !isLaunchedProcess(proc, opened, now)) return null;
-  const expectedFile = opened?.processFile ?? opened?.place?.file;
-  if (holdsFile && expectedFile && !sameFile(proc.file, expectedFile)) return null;
+  const expectedFile = opened?.processFile || opened?.place?.file;
+  // processFile '': a Studio started on its home screen, so its command line names no file at all.
+  const startedEmpty = opened?.processFile === '' && !proc.file && !proc.placeId;
+  if (holdsFile && expectedFile && !startedEmpty && !sameFile(proc.file, expectedFile)) return null;
   return proc;
 }
