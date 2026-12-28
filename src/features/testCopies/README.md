@@ -71,7 +71,7 @@ The integrator also calls `testCopies.copies.windowGone(target_studio_id)` when 
 
 The answer's `rojo_sync` says what the sync into the opened copy did (`TEST_COPIES_ROJO_SYNC`): `synced: false` with an `error` or a `skipped` reason, plus `nothing_to_sync: true` when the project's file maps no files. open_test_copy keeps a copy without the current code and warns; run_playtest closes it untested (`features/scripted/README.md`).
 
-`copies.openTrial(machine, {purpose, run, waitSeconds})` opens the trial of a machine out of the playtest pool (`playtests.takeOutFailingMachines`, `features/scripted/README.md`): a copy of an empty place, opened as any copy is. It never waits in the line below: with no room there now it answers `refused: true` at once. `copies.playtestMachines({trial: true})` counts machines that are out, and `copies.machinesOut()` gives why each is.
+`copies.openTrial(machine, {purpose, run, waitSeconds, weight})` opens the trial of a machine out of the playtest pool (`playtests.takeOutFailingMachines`, `features/scripted/README.md`): a copy of an empty place, opened as any copy is. `weight` is the Studios it will run at once, whose room it takes. It never waits in the line below: with no room there now it answers `refused: true` at once. `copies.playtestMachines({trial: true})` counts machines that are out, and `copies.machinesOut()` gives why each is.
 
 ## Waiting for room
 

@@ -1,7 +1,8 @@
 // @ts-check
 // Machines taken out of the playtest pool (playtests.takeOutFailingMachines). A machine that fails twice in a row to
-// open and connect a test copy, or to bring up a whole multi-client test, is checked at once: a trial (a copy of an empty
-// place opens, connects, plays and stops) runs there, and no new copy goes there meanwhile. It passes: the machine is
+// open and connect a test copy, or to bring up a whole multi-client test, is checked at once: a trial in an empty place
+// asks the same of it (its copy opens, connects, plays and stops; or a server and players come up, every one joined), and
+// no new copy goes there meanwhile. It passes: the machine is
 // fine, stays in, and the failure is put down to that game's place or session, so one broken game never empties the
 // pool. It fails: the machine is out, and comes back only once a later trial passes, tried again after growing gaps.
 // The two kinds of failure are counted apart: a machine that opens every copy but never gets a test's players up would
@@ -15,7 +16,7 @@ import { errorText, fill } from '../../core/text.js';
 import { realSleep } from '../launch/launcher.js';
 import {
   PLAYTESTS_MACHINE_GAME_FAULT_TEXT, PLAYTESTS_MACHINE_OUT_AFTER_FAILURES, PLAYTESTS_MACHINE_OUT_WHY_TEXT, PLAYTESTS_MACHINE_TRIAL_FIRST_GAP_MS,
-  PLAYTESTS_MACHINE_TRIAL_GAP_GROWTH, PLAYTESTS_MACHINE_TRIAL_MAX_GAP_MS, PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS,
+  PLAYTESTS_MACHINE_TRIAL_CLIENTS, PLAYTESTS_MACHINE_TRIAL_DID_TEXT, PLAYTESTS_MACHINE_TRIAL_GAP_GROWTH, PLAYTESTS_MACHINE_TRIAL_MAX_GAP_MS, PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS,
 } from '../../constants/playtests.js';
 
 const RULE = 'playtests.takeOutFailingMachines';
@@ -27,8 +28,9 @@ const clockTime = (/** @type {number} */ ms) => `${new Date(ms).toISOString().sl
  * @typedef {import('../../core/activity.js').Activity} Activity
  * @typedef {'copy'|'session'} Kind  what a machine was asked to bring up: a test copy, or a multi-client test's server and players
  * @typedef {{ok: true}|{ok: false, why: string}|{notNow: string, started?: boolean}} Trial  notNow: none ran (the machine is away or full, an update waits), which says nothing about the machine; started: a Studio was started for it all the same
- * @typedef {{why: string, since: number, failedTrials: number, gapMs: number, nextTrialAt: number, checking?: Kind}} Out
- *   a machine out of the pool, as kept on disk. checking: not out, but held until its first trial says whether it or the
+ * @typedef {{kind: Kind, why: string, since: number, failedTrials: number, gapMs: number, nextTrialAt: number, checking?: boolean, pending?: string}} Out
+ *   a machine out of the pool, as kept on disk. kind: what it failed to bring up, so what every trial asks of it; pending:
+ *   why its check's trial could not start at the last try. checking: not out, but held until its first trial says whether it or the
  *   game failed (never kept on disk: after a restart it is in, with nothing counted)
  * @typedef {{why: string, since: string, failedTrials: number, nextTrialAt: string, trialRunning: boolean, checking: boolean, when: string}} OutView  when: the next trial, in words
  * @typedef {'passed'|'failed'|'not now'|null} Verdict  a check's outcome; not now: its trial could not start yet; null: the machine is not being checked
@@ -36,7 +38,7 @@ const clockTime = (/** @type {number} */ ms) => `${new Date(ms).toISOString().sl
 
 /**
  * @param {{rules: Registry, activity: Activity, dataDir?: string, now?: () => number, sleep?: (ms: number, signal?: AbortSignal) => Promise<void>,
- *   label?: (machine: string) => string, known?: (machine: string) => boolean, trial: (machine: string) => Promise<Trial>, changed?: () => void}} o
+ *   label?: (machine: string) => string, known?: (machine: string) => boolean, trial: (machine: string, kind: Kind) => Promise<Trial>, changed?: () => void}} o
  *   known: the machine is still on the list; changed: a machine left the pool or came back
  */
 export function createMachineHealth({ rules, activity, dataDir, now = Date.now, sleep = realSleep, label = (m) => m, known = () => true, trial, changed = () => {} }) {
@@ -96,17 +98,21 @@ export function createMachineHealth({ rules, activity, dataDir, now = Date.now, 
       trying.add(machine);
       /** @type {Trial} */
       let r;
-      try { r = await trial(machine); } catch (e) { r = { ok: false, why: errorText(e) }; } finally { trying.delete(machine); }
+      try { r = await trial(machine, entry.kind); } catch (e) { r = { ok: false, why: errorText(e) }; } finally { trying.delete(machine); }
       if (!mine()) return;
-      const { checking } = entry;
-      if (checking && 'ok' in r && r.ok) return putBack(machine, `${label(machine)} stays in the playtest pool: an empty place opened, connected, played and stopped there, so its last failure is put down to ${PLAYTESTS_MACHINE_GAME_FAULT_TEXT[checking]} (${entry.why})`, 'passed');
+      const { checking, kind } = entry;
+      const did = fill(PLAYTESTS_MACHINE_TRIAL_DID_TEXT[kind], { clients: PLAYTESTS_MACHINE_TRIAL_CLIENTS });
+      // Its copy opened as well, so a count of either kind starts again.
+      if (kind === 'session' && 'ok' in r && r.ok) failures.delete(machine);
+      if (checking && 'ok' in r && r.ok) return putBack(machine, `${label(machine)} stays in the playtest pool: it ${did}, so its last failure is put down to ${PLAYTESTS_MACHINE_GAME_FAULT_TEXT[kind]} (${entry.why})`, 'passed');
       if (checking && 'ok' in r) {
         delete entry.checking;
+        delete entry.pending;
         Object.assign(entry, { since: now(), failedTrials: 1, nextTrialAt: now() + entry.gapMs });
         save();
         activity.decide({
           rule: RULE, action: 'hold', machine, summary: `Took ${label(machine)} out of the playtest pool: ${entry.why}, and an empty place failed there too (${r.why}); its next trial is at ${clockTime(entry.nextTrialAt)}`,
-          detail: { kind: checking, failedTrials: 1 },
+          detail: { kind, failedTrials: 1 },
         });
         tell(machine, 'failed');
         changed();
@@ -115,10 +121,11 @@ export function createMachineHealth({ rules, activity, dataDir, now = Date.now, 
       if (checking) {
         // No trial ran, so nothing is known: soon again (its room frees as the copies there end), but no Studio start after another.
         entry.nextTrialAt = now() + ('started' in r && r.started ? entry.gapMs : PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS);
+        if ('notNow' in r) entry.pending = r.notNow;
         tell(machine, 'not now');
         continue;
       }
-      if ('ok' in r && r.ok) return putBack(machine, `${label(machine)} takes playtests again: its trial copy opened, connected, played and stopped`);
+      if ('ok' in r && r.ok) return putBack(machine, `${label(machine)} takes playtests again: it ${did}`);
       if ('ok' in r) {
         entry.failedTrials += 1;
         entry.gapMs = Math.min(entry.gapMs * PLAYTESTS_MACHINE_TRIAL_GAP_GROWTH, PLAYTESTS_MACHINE_TRIAL_MAX_GAP_MS);
@@ -141,16 +148,18 @@ export function createMachineHealth({ rules, activity, dataDir, now = Date.now, 
     counts[kind] = ok ? 0 : counts[kind] + 1;
     failures.set(machine, counts);
     if (counts[kind] < PLAYTESTS_MACHINE_OUT_AFTER_FAILURES) return;
-    failures.delete(machine);
+    const times = counts[kind];
+    // Only this kind's: a copy's trial says nothing about a multi-client test that failed before it.
+    counts[kind] = 0;
     /** @type {Out} */
     const entry = {
-      why: fill(PLAYTESTS_MACHINE_OUT_WHY_TEXT[kind], { times: counts[kind], why }), since: now(),
-      failedTrials: 0, gapMs: PLAYTESTS_MACHINE_TRIAL_FIRST_GAP_MS, nextTrialAt: now(), checking: kind,
+      kind, why: fill(PLAYTESTS_MACHINE_OUT_WHY_TEXT[kind], { times, why }), since: now(),
+      failedTrials: 0, gapMs: PLAYTESTS_MACHINE_TRIAL_FIRST_GAP_MS, nextTrialAt: now(), checking: true,
     };
     out.set(machine, entry);
     activity.decide({
       rule: RULE, action: 'hold', machine, summary: `Checking ${label(machine)} with an empty place before it takes more playtests: ${entry.why}`,
-      detail: { kind, failures: counts[kind] },
+      detail: { kind, failures: times },
     });
     changed();
     void watch(machine, entry);
@@ -185,7 +194,7 @@ export function createMachineHealth({ rules, activity, dataDir, now = Date.now, 
       const trialRunning = trying.has(machine);
       return {
         why: e.why, since: new Date(e.since).toISOString(), failedTrials: e.failedTrials, nextTrialAt: new Date(e.nextTrialAt).toISOString(), trialRunning, checking: Boolean(e.checking),
-        when: trialRunning ? 'its trial runs now' : e.checking ? 'its trial starts as soon as it can' : `its next trial is at ${clockTime(e.nextTrialAt)}`,
+        when: trialRunning ? 'its trial runs now' : e.checking ? (e.pending ? `its trial is pending: ${e.pending}` : 'its trial starts now') : `its next trial is at ${clockTime(e.nextTrialAt)}`,
       };
     },
     /** The setting changed: a machine it is off for goes straight back. */
@@ -202,7 +211,8 @@ export function createMachineHealth({ rules, activity, dataDir, now = Date.now, 
       }
       for (const [machine, e] of Object.entries(data?.machines ?? {})) {
         if (!on(machine) || out.has(machine) || ![e.since, e.gapMs, e.nextTrialAt].every(Number.isFinite)) continue;
-        const entry = { why: String(e.why ?? ''), since: e.since, failedTrials: Number(e.failedTrials) || 0, gapMs: e.gapMs, nextTrialAt: e.nextTrialAt };
+        /** @type {Out} */
+        const entry = { kind: e.kind === 'session' ? 'session' : 'copy', why: String(e.why ?? ''), since: e.since, failedTrials: Number(e.failedTrials) || 0, gapMs: e.gapMs, nextTrialAt: e.nextTrialAt };
         out.set(machine, entry);
         void watch(machine, entry);
       }

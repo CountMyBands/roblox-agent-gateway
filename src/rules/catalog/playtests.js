@@ -36,7 +36,7 @@ export default [
   defineRule({
     id: 'playtests.takeOutFailingMachines', title: 'Take failing machines out of playtests', group,
     type: t.switch(), default: true, scopes: ['global', 'machine'], safetyRail: false, level: 'advanced',
-    why: 'On: a machine that fails twice in a row to open and connect a test copy, or to get a multiplayer test’s server and players up, is tried with an empty place before it gets another playtest. If that opens and plays, the machine is fine and the failure is put down to the game. If it fails too, the machine gets no more playtests until a later try works; the tries come after longer and longer gaps. With every machine out, test runs wait and say why. Off: it keeps getting playtests, and one already out goes straight back.',
+    why: 'On: a machine that fails twice in a row to open and connect a test copy, or to get a multiplayer test’s server and players up, is tried with an empty place before it gets another playtest (after failed multiplayer tests, with a server and two players in it). If that works, the machine is fine and the failure is put down to the game. If it fails too, the machine gets no more playtests until a later try works; the tries come after longer and longer gaps. With every machine out, test runs wait and say why. Off: it keeps getting playtests, and one already out goes straight back.',
     learnedFrom: { date: '2026-12-28', ref: 'the user approved the playtest overhaul’s step 1: a failing machine is taken out by itself' },
     agentText: PLAYTESTS_MACHINE_OUT_TEXT,
     appliesTo: copies, v2: 'new in v3',

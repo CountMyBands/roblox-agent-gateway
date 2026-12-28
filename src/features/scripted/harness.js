@@ -242,7 +242,7 @@ const load = (name) => fs.readFileSync(path.join(LUAU_DIR, `${name}.luau`), 'utf
   .replace(INCLUDE, (_m, inner) => load(inner).replace(/\n$/, ''));
 const SCRIPTS = Object.freeze({
   inject: load('inject'), overrides: load('overrides'), overridesTail: load('overrides-tail'), units: load('units'), unitsPoll: load('units-poll'), unitsAck: load('units-ack'), ready: load('ready'), request: load('request'), poll: load('poll'), log: load('log'),
-  multiServer: load('multi-server'), multiClient: load('multi-client'), multiStart: load('multi-start'), multiPoll: load('multi-poll'), multiClean: load('multi-clean'),
+  multiServer: load('multi-server'), multiClient: load('multi-client'), multiTrial: load('multi-trial'), multiStart: load('multi-start'), multiPoll: load('multi-poll'), multiClean: load('multi-clean'),
   wireSample: load('wire-sample'), wireRead: load('wire-read'), wireState: load('wire-state'), players: load('players'),
 });
 
@@ -379,12 +379,23 @@ export function multiStartLuau({ id, names, clients, bootSeconds, suiteSeconds, 
     POLL_SECONDS: PLAYTESTS_SCRIPTED_READY_POLL_SECONDS, LOG_WAIT_SECONDS: PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS, WIRE_STATE_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_WIRE_STATE_ATTRIBUTE),
   });
   const client = fillLuau(SCRIPTS.multiClient, { ...MULTI, BOOT_SECONDS: Math.ceil(bootSeconds) });
-  const request = { Id: id, Names: names, Clients: clients, BootSeconds: bootSeconds, SuiteSeconds: suiteSeconds, ...(wire ? { Wire: true, WireSeconds: PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS } : {}) };
-  return fillLuau(SCRIPTS.multiStart, {
-    ...MULTI, ID: str(id), CLIENTS: Math.trunc(clients), ARGS_KEY: str(PLAYTESTS_SCRIPTED_MULTI_CLIENT_ARGS_KEY),
-    SERVER_SOURCE: luauLongString(server), CLIENT_SOURCE: luauLongString(client), REQUEST: luauLongString(JSON.stringify(request)),
-  });
+  return startLuau(id, clients, server, client, { Id: id, Names: names, Clients: clients, BootSeconds: bootSeconds, SuiteSeconds: suiteSeconds, ...(wire ? { Wire: true, WireSeconds: PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS } : {}) });
 }
+
+/** @param {string} id @param {number} clients @param {string} server @param {string} client @param {Record<string, *>} request what the test's arguments carry to the server script */
+const startLuau = (id, clients, server, client, request) => fillLuau(SCRIPTS.multiStart, {
+  ...MULTI, ID: str(id), CLIENTS: Math.trunc(clients), ARGS_KEY: str(PLAYTESTS_SCRIPTED_MULTI_CLIENT_ARGS_KEY),
+  SERVER_SOURCE: luauLongString(server), CLIENT_SOURCE: luauLongString(client), REQUEST: luauLongString(JSON.stringify(request)),
+});
+
+/**
+ * Edit Luau that starts a multiplayer test in a trial's empty place, which needs no harness: its server answers
+ * {Joined, Clients} once every client has joined, or after joinSeconds (multiPollLuau collects it).
+ * @param {{id: string, clients: number, joinSeconds: number}} o
+ */
+export const multiTrialLuau = ({ id, clients, joinSeconds }) => startLuau(id, clients,
+  fillLuau(SCRIPTS.multiTrial, { ARGS_KEY: str(PLAYTESTS_SCRIPTED_MULTI_CLIENT_ARGS_KEY), POLL_SECONDS: PLAYTESTS_SCRIPTED_READY_POLL_SECONDS }),
+  '-- A trial asks nothing of its players but to join.', { Id: id, Trial: true, Clients: clients, JoinSeconds: joinSeconds });
 
 /** Edit Luau answering the multi-client test's JSON report for this id once it ended, or WAITING. @param {string} id */
 export const multiPollLuau = (id) => fillLuau(SCRIPTS.multiPoll, { ...MULTI, ID: str(id), WAIT_SECONDS: PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS, POLL_SECONDS: PLAYTESTS_SCRIPTED_RESULT_POLL_SECONDS });

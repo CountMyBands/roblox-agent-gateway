@@ -1925,8 +1925,8 @@ export const PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN = "is not provided by mach
 /**
  * How many times in a row a machine fails to open and connect a test copy, or to bring up a whole multi-client test (its
  * server and every player, after PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES), before it is checked
- * (playtests.takeOutFailingMachines): a trial (a copy of an empty place, testCopies.TEST_COPIES_TRIAL_PLACE) runs there at
- * once, and no new copy goes there until it has. It passes: the machine stays in the playtest pool, and the failure is put
+ * (playtests.takeOutFailingMachines): a trial (a copy of an empty place, testCopies.TEST_COPIES_TRIAL_PLACE, asked for what
+ * failed: PLAYTESTS_MACHINE_TRIAL_CLIENTS) runs there at once, and no new copy goes there until it has. It passes: the machine stays in the playtest pool, and the failure is put
  * down to that game's place or session (PLAYTESTS_MACHINE_GAME_FAULT_TEXT). It fails: the machine is out of the pool.
  * The two are counted apart, and one that worked starts its count again. A refusal, a cancelled run, a person's own
  * launch, a signed-out Studio and the gateway stopping count for neither.
@@ -1941,8 +1941,7 @@ export const PLAYTESTS_MACHINE_OUT_AFTER_FAILURES = 2;
 
 /**
  * How long after a machine is taken out of the playtest pool (the check's trial failed: PLAYTESTS_MACHINE_OUT_AFTER_FAILURES)
- * its next trial runs (ms): a copy of an empty place (testCopies.TEST_COPIES_TRIAL_PLACE) opens there, connects, plays and
- * stops, and the machine is back once one passes. A trial takes room under testCopies.maxPerMachine and its turn under
+ * its next trial runs (ms): the same trial again (PLAYTESTS_MACHINE_TRIAL_CLIENTS), and the machine is back once one passes. A trial takes room under testCopies.maxPerMachine and its turn under
  * studio.launch.gapMs like any copy, and none starts while an update waits; one that could not start says nothing about
  * the machine and is tried again after the same gap (a check's: after PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS).
  *
@@ -1980,7 +1979,27 @@ export const PLAYTESTS_MACHINE_OUT_WHY_TEXT = Object.freeze({
 });
 
 /**
- * What a failure is put down to when an empty place opens and plays on the machine it happened on, by what failed.
+ * How many clients a trial starts beside its server in the empty place, on a machine that did not get multi-client tests
+ * up. All of them must join within PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, at the first try. It takes room for all of
+ * its Studios under testCopies.maxPerMachine, as a run's own such test does; with none it is pending. On a machine that did
+ * not open copies, the trial's copy opens, connects, plays solo and stops.
+ *
+ * Why: a solo trial passes on a machine that opens every place but loses players, and its failures would be put down to
+ *   the games; two are the fewest that show one of several going missing.
+ * Applies to: open_test_copy, run_playtest
+ * Learned from: 2026-12-28, one machine whose two-player tests came up incomplete 4 times of 6
+ */
+export const PLAYTESTS_MACHINE_TRIAL_CLIENTS = 2;
+
+/**
+ * What a machine did in a trial that passed, by what it had failed to bring up: 'copy' or 'session'. {clients}.
+ *
+ * Applies to: Activity, run_playtest
+ */
+export const PLAYTESTS_MACHINE_TRIAL_DID_TEXT = Object.freeze({ copy: 'opened and played an empty place', session: 'got a server and {clients} players up in an empty place' });
+
+/**
+ * What a failure is put down to when a trial passes on the machine it happened on, by what failed.
  *
  * Applies to: Activity, run_playtest
  */
@@ -1988,12 +2007,12 @@ export const PLAYTESTS_MACHINE_GAME_FAULT_TEXT = Object.freeze({ copy: "the game
 
 /**
  * What a run whose failure set off a check of its machine (PLAYTESTS_MACHINE_OUT_AFTER_FAILURES) says of the outcome, in
- * its error. {machine}; {what}: PLAYTESTS_MACHINE_GAME_FAULT_TEXT.
+ * its error. {machine}; {did}: PLAYTESTS_MACHINE_TRIAL_DID_TEXT; {what}: PLAYTESTS_MACHINE_GAME_FAULT_TEXT.
  *
  * Applies to: run_playtest
  */
 export const PLAYTESTS_MACHINE_VERDICT_TEXT = Object.freeze({
-  passed: "'{machine}' then opened and played an empty place, so this is put down to {what}, not the machine",
+  passed: "'{machine}' then {did}, so this is put down to {what}, not the machine",
   failed: "an empty place failed on '{machine}' too, so this is put down to the machine, now out of the playtest pool: run the test again",
   'not now': "whether '{machine}' or {what} is at fault is not known yet: the machine is checked with an empty place as soon as it can be",
 });

@@ -1144,12 +1144,13 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    * The trial of a machine out of the playtest pool (playtests.takeOutFailingMachines): a copy of an empty place opened
    * there as any copy is, in room of its own and at its turn between Studio starts. refused: none was opened (the machine
    * is full, away or signed out), which says nothing about it.
-   * @param {string} machine @param {{purpose: string, run: string, waitSeconds: number}} o @returns {Promise<Record<string, *>>}
+   * @param {string} machine @param {{purpose: string, run: string, waitSeconds: number, weight?: number}} o  weight: the Studios it will run there at once (Room.weight)
+   * @returns {Promise<Record<string, *>>}
    */
-  async function openTrial(machine, { purpose, run, waitSeconds }) {
+  async function openTrial(machine, { purpose, run, waitSeconds, weight = 1 }) {
     const hub = router.hub();
     if (!hub || guard.blocked('open_test_copy', { summary: `Did not try '${machine}' out for playtests: observe mode` })) return { ok: false, refused: true, error: 'the gateway opens no Studio now' };
-    const picked = await claim(machine, { trial: true });
+    const picked = await claim(machine, { trial: true, weight });
     if ('refusal' in picked) return { ...picked.refusal, refused: true };
     const placeFile = path.join(dataDir, 'trial.rbxlx');
     writeFileAtomic(placeFile, TEST_COPIES_TRIAL_PLACE);

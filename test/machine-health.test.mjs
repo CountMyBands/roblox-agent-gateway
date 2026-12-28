@@ -41,7 +41,10 @@ async function setup(t, { machines = ['agent'], values = {}, dataDir } = {}) {
     values: { machines: Object.fromEntries(machines.map((id) => [id, { 'machines.mode': 'playtest', 'testCopies.keepStudioOpen': false, 'studio.launch.gapMs': 15_000, ...values }])) },
   });
   w.router.mode = 'full';
-  const s = /** @type {*} */ ({ ...w, updating: false, players: () => 2, plays: [] });
+  // players(machine, trial): how many of a multi-client test's players come up there; trial: in the gateway's empty place.
+  const s = /** @type {*} */ ({ ...w, updating: false, players: () => 2, plays: [], trialSessions: 0 });
+  /** @type {Set<string>} copies whose multi-client test is a trial's */
+  const trials = new Set();
   const project = repo(w.dataDir);
   const common = /** @type {*} */ ({ ...w, now: w.clock.now, ...(dataDir ? { dataDir } : {}) });
   const fetch = async (/** @type {*} */ url) => (String(url).startsWith('https://cdn.test/')
@@ -57,14 +60,16 @@ async function setup(t, { machines = ['agent'], values = {}, dataDir } = {}) {
     const machine = target.split(':')[0];
     const host = /** @type {*} */ (w.hosts.get(machine));
     if (code.includes('ExecuteMultiplayerTestAsync')) {
-      s.sessions = (s.sessions ?? 0) + 1;
+      const trial = code.includes('"Trial":true');
+      if (trial) { s.trialSessions++; trials.add(target); } else s.sessions = (s.sessions ?? 0) + 1;
       const pid = host.windowPids.get(target.split(':')[1]);
-      host.addPlayTest(pid, s.players(machine));
+      host.addPlayTest(pid, s.players(machine, trial));
       return text('STARTED');
     }
     if (code.includes('"WAITING"')) {
       for (const p of [...host.parents.keys()]) host.processes.delete(p);
-      if (s.players(machine) < 2) return text({ Ok: false, Cases: [{ Suite: '(harness)', Case: '(run)', Status: 'fail', Message: 'the test ended without a report' }] });
+      if (trials.has(target)) return text({ Joined: s.players(machine, true), Clients: 2 });
+      if (s.players(machine, false) < 2) return text({ Ok: false, Cases: [{ Suite: '(harness)', Case: '(run)', Status: 'fail', Message: 'the test ended without a report' }] });
       return text({ Ok: true, Cases: [{ Suite: 'Duel', Case: 'sees the other player', Status: 'pass', Checks: 1 }] });
     }
     if (code.includes('"CLEAN "')) return text('CLEAN 1');
@@ -201,7 +206,7 @@ test('two copies in a row that never connect, and an empty place that fails too,
 
   fixed(s.host);
   await s.until(() => s.said().at(-1).action === 'other');
-  assert.match(s.said().at(-1).summary, /^agent label takes playtests again: its trial copy opened, connected, played and stopped$/);
+  assert.match(s.said().at(-1).summary, /^agent label takes playtests again: it opened and played an empty place$/);
   assert.deepEqual(s.plays, [['agent', true], ['agent', false]]);
   assert.match(s.host.launches.at(-1).spec.file, /playtest-trial-\d{8}-\d{6}\.v3\.rbxlx$/, 'an empty place, no game of anybody’s');
   assert.equal(s.tc.copies.list().length, 0, 'the trial closed its copy');
@@ -264,25 +269,69 @@ test('a machine that is out sends a run to the others; a run cancelled as its pl
   assert.deepEqual(await s.pool('home'), { in: true });
 });
 
-test('two multi-client tests in a row without every player: the game is at fault when an empty place plays there, the machine when it does not', async (t) => {
+test('a machine that opens places but never gets a multi-client test up is taken out, and comes back only once a server and two players come up there', async (t) => {
   // Room for one such test and nothing beside it: the check starts once the run's own copy has closed.
-  const s = await setup(t, { machines: ['agent', 'home'], values: { 'testCopies.maxPerMachine': 3 } });
+  const values = { 'testCopies.maxPerMachine': 3 };
+  const s = await setup(t, { machines: ['agent', 'home'], values });
   s.rules.useValues({ ...s.rules.values, global: { 'playtests.order': ['agent', 'home'] } });
   s.players = (/** @type {string} */ m) => (m === 'agent' ? 1 : 2);
   assert.equal((await s.run({ suites: ['Duel'] })).verdict, 'untested');
   assert.equal(s.said().length, 0);
   const second = await s.run({ suites: ['Duel'] });
   assert.equal(second.verdict, 'untested');
-  assert.match(JSON.stringify(second), /'agent' then opened and played an empty place, so this is put down to the game's multiplayer test, not the machine/);
-  assert.deepEqual(await s.pool('agent'), { in: true });
-  assert.match(s.said().at(-1).summary, /^agent label stays in the playtest pool: .* put down to the game's multiplayer test \(2 multiplayer tests in a row/);
-
-  s.playFails = true;
-  assert.equal((await s.run({ suites: ['Duel'] })).verdict, 'untested');
-  const last = await s.run({ suites: ['Duel'] });
-  assert.match(JSON.stringify(last), /an empty place failed on 'agent' too, so this is put down to the machine, now out of the playtest pool/);
-  assert.match(s.said().find((/** @type {*} */ d) => /^Took /.test(d.summary))?.summary, /^Took agent label out of the playtest pool: 2 multiplayer tests in a row did not get their server and every player up there/);
+  assert.match(JSON.stringify(second), /an empty place failed on 'agent' too, so this is put down to the machine, now out of the playtest pool/);
+  const took = s.said().find((/** @type {*} */ d) => /^Took /.test(d.summary));
+  assert.match(took.summary, /^Took agent label out of the playtest pool: 2 multiplayer tests in a row did not get their server and every player up there .* an empty place failed there too \(1 of 2 players joined/);
   assert.equal((await s.run({ suites: ['Duel'] })).verdict, 'passed', 'the other machine took it');
+
+  // Its later trials ask the same of it, also after a restart: a solo Play would pass here.
+  await s.until(() => s.said().some((/** @type {*} */ d) => /stays out of the playtest pool: its trial failed \(1 of 2 players joined/.test(d.summary)));
+  assert.ok(s.trialSessions >= 2, 'the check, then a later trial');
+  assert.deepEqual(s.plays.filter((/** @type {*} */ [m]) => m === 'agent'), [], 'never a solo Play');
+  s.scripted.stop();
+  const again = await setup(t, { machines: ['agent', 'home'], values, dataDir: s.dataDir });
+  again.scripted.start();
+  assert.equal((await again.pool('agent')).in, false);
+  await again.until(() => !again.scripted.machineHealth.outOf('agent'));
+  assert.equal(again.trialSessions, 1);
+  assert.match(again.said().at(-1).summary, /^agent label takes playtests again: it got a server and 2 players up in an empty place$/);
+  assert.equal(again.tc.copies.list().length, 0, 'the trial closed its copy');
+});
+
+test('one broken game whose multi-client tests never come up leaves healthy machines in the pool', async (t) => {
+  const machines = ['agent', 'home', 'igloo'];
+  const s = await setup(t, { machines, values: { 'testCopies.maxPerMachine': 3 } });
+  s.players = (/** @type {string} */ _m, /** @type {boolean} */ trial) => (trial ? 2 : 1);
+  for (const m of machines) {
+    s.rules.useValues({ ...s.rules.values, global: { 'playtests.order': [m, ...machines.filter((x) => x !== m)] } });
+    assert.equal((await s.run({ suites: ['Duel'] })).verdict, 'untested');
+    const second = await s.run({ suites: ['Duel'] });
+    assert.equal(second.verdict, 'untested');
+    assert.match(JSON.stringify(second), new RegExp(`'${m}' then got a server and 2 players up in an empty place, so this is put down to the game's multiplayer test, not the machine`));
+    assert.deepEqual(await s.pool(m), { in: true }, m);
+  }
+  assert.equal(s.said().filter((/** @type {*} */ d) => /^Took /.test(d.summary)).length, 0);
+});
+
+test('a multi-client check with no room for its server and players is pending, and says so; it runs once there is', async (t) => {
+  const s = await setup(t, { values: { 'testCopies.maxPerMachine': 3 } });
+  s.players = (/** @type {string} */ _m, /** @type {boolean} */ trial) => (trial ? 2 : 1);
+  await s.run({ suites: ['Duel'] });
+  // One more Studio there as the second test starts: room for a copy, not for a server and two players.
+  /** @type {number|null} */
+  let stray = null;
+  const { players } = s;
+  s.players = (/** @type {string} */ m, /** @type {boolean} */ trial) => { stray ??= s.host.addProcess({ file: `${s.host.placesDir}/hollow-game-20261204-120000.v3.rbxl` }); return players(m, trial); };
+  const second = await s.run({ suites: ['Duel'] });
+  assert.match(JSON.stringify(second), /whether 'agent' or the game's multiplayer test is at fault is not known yet/);
+  const pool = await s.pool('agent');
+  assert.equal(pool.checking, true);
+  assert.match(s.scripted.machineHealth.outOf('agent').when, /^its trial is pending: /);
+  assert.equal(s.trialSessions, 0);
+  s.host.processes.delete(stray);
+  await s.until(() => !s.scripted.machineHealth.outOf('agent'));
+  assert.equal(s.trialSessions, 1);
+  assert.match(s.said().at(-1).summary, /^agent label stays in the playtest pool: it got a server and 2 players up in an empty place, so its last failure is put down to the game's multiplayer test \(2 multiplayer tests in a row/);
 });
 
 test('what says nothing about the machine is never counted: a refusal, a signed-out Studio, a launch of the user’s own, the game', async (t) => {

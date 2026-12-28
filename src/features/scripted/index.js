@@ -59,14 +59,14 @@ import {
   PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE, PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS, PLAYTESTS_SCRIPTED_HOSTED_ELSEWHERE_TEXT,
 } from '../../constants/playtests.js';
 import {
-  codeInfo, countCases, discoverTests, hasHarness, injectSteps, logLuau, mergeReports, noPassReasons, notRunCase, notRunReasons, playersLuau, multiCleanLuau, multiPollLuau, multiStartLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau,
+  codeInfo, countCases, discoverTests, hasHarness, injectSteps, logLuau, mergeReports, noPassReasons, notRunCase, notRunReasons, playersLuau, multiCleanLuau, multiPollLuau, multiStartLuau, multiTrialLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau,
   reportMarkdown, requestLuau, round, salvageCases, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, unitAckLuau, overridesLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, UNITS_SUITE, SUITES_FOLDER,
   manualSkippedText, helperNamedText, suiteHelper, suiteManual, unitHelpers, unitModules, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from './harness.js';
 import { parseOverrides, resolveModule } from './overrides.js';
 import { compactAnswer, pageAnswer, verdictIsError, verdictOf } from './answer.js';
 import {
-  PLAYTESTS_MACHINE_GAME_FAULT_TEXT, PLAYTESTS_MACHINE_VERDICT_TEXT, PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR, PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT,
+  PLAYTESTS_MACHINE_GAME_FAULT_TEXT, PLAYTESTS_MACHINE_TRIAL_CLIENTS, PLAYTESTS_MACHINE_TRIAL_DID_TEXT, PLAYTESTS_MACHINE_VERDICT_TEXT, PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR, PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT,
 } from '../../constants/playtests.js';
 import { createAgentTests } from './agentTests.js';
 import { createMachineHealth } from './machineHealth.js';
@@ -1171,10 +1171,11 @@ export function createFeature(ctx) {
   /** Machines whose trial runs now, for a pending update. @type {Map<string, string>} */
   const trials = new Map();
   /**
-   * One trial: a copy of an empty place opens there, connects, plays and stops.
-   * @param {string} machine @returns {Promise<import('./machineHealth.js').Trial>}
+   * One trial, in a copy of an empty place, of what the machine failed to bring up. A copy: it opens there, connects,
+   * plays and stops. A multi-client test: it opens there, and a server and PLAYTESTS_MACHINE_TRIAL_CLIENTS players come up.
+   * @param {string} machine @param {import('./machineHealth.js').Kind} kind @returns {Promise<import('./machineHealth.js').Trial>}
    */
-  async function tryOut(machine) {
+  async function tryOut(machine, kind) {
     const copies = deps.testCopies?.copies;
     if (!copies?.openTrial || !copies.playtestMachines?.({ trial: true }).includes(machine)) return { notNow: 'it can take no test copy now' };
     if (deps.updatePending?.()) return { notNow: 'an update waits' };
@@ -1184,12 +1185,13 @@ export function createFeature(ctx) {
     /** @type {string|null} */
     let target = null;
     try {
-      const value = await copies.openTrial(machine, { purpose: label, run: runId, waitSeconds: PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS });
+      const value = await copies.openTrial(machine, { purpose: label, run: runId, waitSeconds: PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, ...(kind === 'session' ? { weight: PLAYTESTS_MACHINE_TRIAL_CLIENTS + 1 } : {}) });
       if (value.refused) return { notNow: String(value.error ?? value.opened?.message ?? 'refused'), started: value.opened?.signed_out === true };
       if (value.opened?.target_studio_id) target = String(value.opened.target_studio_id);
       if (!target || value.opened.status !== 'connected') return { ok: false, why: `the copy did not open: ${String(value.error ?? value.opened?.message ?? value.opened?.status).slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}` };
       openCopies.add(target);
       copies.notePlaytest?.(target);
+      if (kind === 'session') return await trySession(target, label);
       await playTurn(target, label, { runId }, '', () => {});
       const started = await callPlay('start_stop_play', { target_studio_id: target, is_start: true });
       if (started.isError && !/READY/.test(started.text)) return { ok: false, why: `Play did not start: ${started.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}` };
@@ -1202,6 +1204,37 @@ export function createFeature(ctx) {
         if (!closing.closed) await closing.settled;
       }
       trials.delete(machine);
+    }
+  }
+  /**
+   * A trial's multi-client test: every player must join within PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, at the first
+   * try. The test's own server counts them and ends it.
+   * @param {string} target @param {string} label @returns {Promise<import('./machineHealth.js').Trial>}
+   */
+  async function trySession(target, label) {
+    const clients = PLAYTESTS_MACHINE_TRIAL_CLIENTS;
+    const seconds = PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS;
+    const id = `mt_${randomId()}`;
+    try {
+      const { began, after: raw } = await startTest({ target, label, code: multiTrialLuau({ id, clients, joinSeconds: seconds }) }, async () => {
+        // The server waits as long itself, from its own start: its answer may come that much later.
+        const deadline = now() + seconds * SECOND + PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS;
+        for (;;) {
+          const polled = await luau(target, multiPollLuau(id), 'Edit', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS);
+          if (polled.isError || polled.text !== 'WAITING' || now() >= deadline) return polled.text;
+        }
+      });
+      if (!began.ok) return { notNow: began.error, started: true };
+      if (raw === null) return { ok: false, why: `the multiplayer test did not start: ${began.value.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}` };
+      /** @type {*} */
+      let report = null;
+      try { report = JSON.parse(raw); } catch { /* no report */ }
+      const joined = Number(report?.Joined ?? NaN);
+      if (joined >= clients) return { ok: true };
+      const why = Number.isFinite(joined) ? `${joined} of ${clients} players joined within ${seconds} s` : raw === 'WAITING' ? `its server never answered` : String(report?.Cases?.[0]?.Message ?? raw);
+      return { ok: false, why: why.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS) };
+    } finally {
+      await endPlayChildren(target, label).catch(() => {});
     }
   }
   const health = createMachineHealth({
@@ -1287,6 +1320,31 @@ export function createFeature(ctx) {
       if (now() >= deadline) return { joined: false, running };
       await sleep(PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS);
     }
+  }
+
+  /**
+   * Starts a multi-client test in a copy (code: multiStartLuau or multiTrialLuau) when its machine may start Studios, and
+   * runs `then` with that window still held: until the test's Studios are up. after: what it answered, null when the test
+   * did not start.
+   * @template T @param {{target: string, label: string, code: string, lag?: number}} o @param {() => Promise<T>} then
+   * @returns {Promise<{began: {ok: true, value: Awaited<ReturnType<typeof luau>>}|{ok: false, error: string}, after: T|null}>}
+   */
+  async function startTest({ target, label, code, lag = 0 }, then) {
+    const guard = deps.playtests?.playtests?.play?.guardedStart;
+    // PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN: never as Studio's sign-in token there runs out.
+    const start = async () => { await tokenTurn(machineOf(target), label); return luau(target, code, 'Edit', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS); };
+    // The test's Studios start and join (they read Studio's settings file as they start): with network delay, inside
+    // its window, the file holding the delay; without, never inside another run's window (PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE).
+    const spawn = async () => {
+      const began = guard ? await guard(target, start) : { ok: /** @type {const} */ (true), value: await start() };
+      return { began, after: began.ok && !began.value.isError && began.value.text === 'STARTED' ? await then() : null };
+    };
+    const at = machineOf(target);
+    // STUDIO_LAUNCH_GAP_COUNTS_TEST_STARTS: the test's Studios start in the launcher's window for the machine (no launch
+    // meanwhile, studio.launch.gapMs after the last one) and count as its last launch (withSpawn's window does both).
+    const spaced = () => (at && deps.quietWindow ? deps.quietWindow(at, spawn, label, { starts: true }) : spawn());
+    if (lag > 0) return (await network.withSpawn({ machine: at, lag, label, copy: target }, spawn)).value;
+    return PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE && at ? network.starting(at, spaced) : spaced();
   }
 
   /**
@@ -1492,28 +1550,12 @@ export function createFeature(ctx) {
       if (!ok) onNotUp();
     };
     try {
-      const guard = deps.playtests?.playtests?.play?.guardedStart;
       for (let attempt = 1; ; attempt++) {
         const id = `mc_${randomId()}`;
         const code = multiStartLuau({ id, names: session, clients, bootSeconds: round(PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS / SECOND), suiteSeconds: round(suiteTimeoutMs / SECOND), wire });
-        // PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN: never as Studio's sign-in token there runs out.
-        const start = async () => { await tokenTurn(machineOf(target), label); return luau(target, code, 'Edit', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS); };
-        // The test's Studios start and join (they read Studio's settings file as they start): with network delay, inside
-        // its window, the file holding the delay; without, never inside another run's window (PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE).
-        const spawn = async () => {
-          const began = guard ? await guard(target, start) : { ok: /** @type {const} */ (true), value: await start() };
-          // PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS: a server that stalls opening the place starts no players and
-          // never runs the gateway's script that would give up on them; the copy would hold the Mac's slots for nothing.
-          const join = began.ok && !began.value.isError && began.value.text === 'STARTED' ? await joinCheck(target, clients) : null;
-          return { began, join };
-        };
-        const at = machineOf(target);
-        // STUDIO_LAUNCH_GAP_COUNTS_TEST_STARTS: the test's Studios start in the launcher's window for the machine (no launch
-        // meanwhile, studio.launch.gapMs after the last one) and count as its last launch (withSpawn's window does both).
-        const spaced = () => (at && deps.quietWindow ? deps.quietWindow(at, spawn, label, { starts: true }) : spawn());
-        const { began, join: joined } = lag > 0
-          ? (await network.withSpawn({ machine: at, lag, label, copy: target }, spawn)).value
-          : PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE && at ? await network.starting(at, spaced) : await spaced();
+        // PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS: a server that stalls opening the place starts no players and
+        // never runs the gateway's script that would give up on them; the copy would hold the Mac's slots for nothing.
+        const { began, after: joined } = await startTest({ target, label, code, lag }, () => joinCheck(target, clients));
         if (!began.ok) throw new Error(`the multi-client test was not started: ${began.error}`);
         if (began.value.isError && (PLAY_CRASH.test(began.value.text) || callFault(began.value) === 'roblox')) broughtUp(false, 'Studio did not start the test');
         if (began.value.isError && PLAY_CRASH.test(began.value.text)) throw playCrashError(`the multi-client test did not start: ${began.value.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
@@ -2175,7 +2217,7 @@ export function createFeature(ctx) {
       }
       const verdict = await health.verdict(machine, at);
       if (!verdict) return r;
-      const text = fill(PLAYTESTS_MACHINE_VERDICT_TEXT[verdict], { machine, what: PLAYTESTS_MACHINE_GAME_FAULT_TEXT[kind] });
+      const text = fill(PLAYTESTS_MACHINE_VERDICT_TEXT[verdict], { machine, did: fill(PLAYTESTS_MACHINE_TRIAL_DID_TEXT[kind], { clients: PLAYTESTS_MACHINE_TRIAL_CLIENTS }), what: PLAYTESTS_MACHINE_GAME_FAULT_TEXT[kind] });
       const fault = verdict === 'passed' ? { fault: 'yours' } : verdict === 'failed' ? { fault: 'gateway' } : {};
       if (r.error) return { ...r, error: `${r.error}; ${text}`, ...fault };
       // Players that never joined are a case not run, whose message is the run's reason (notRunReasons).
