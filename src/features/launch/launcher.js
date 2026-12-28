@@ -91,6 +91,9 @@ import { machineMode, openPlaceHere } from '../../core/machineMode.js';
 const TERMINAL = new Set(['connected', 'open_without_mcp', 'failed', 'closed']);
 const SECOND = 1000;
 const STILL_CLOSING = /Does not meet open place requirements/i; // not-a-rule: Studio's own words while its last place is closing
+
+/** Whether a listed window shows this file. Studio lists a window's file as the place opens; its name can stay empty many seconds longer. @param {import('./studios.js').Listed} s @param {string} file */
+const showsFile = (s, file) => [s.name, s.file ?? ''].some((x) => baseName(x).toLowerCase() === baseName(file).toLowerCase());
 const MINUTE = 60 * SECOND; // not-a-rule: unit
 const seconds = (/** @type {number} */ ms) => Math.max(0, Math.round(ms / SECOND));
 const positiveInt = (/** @type {*} */ v) => { const n = Number(v); return Number.isSafeInteger(n) && n > 0 ? n : null; };
@@ -259,8 +262,8 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   async function findOpen(spec, { allowId } = {}) {
     const entries = (await studios.listOn(spec.machine)).filter((e) => e.target_studio_id === allowId || !isClosed(e.target_studio_id));
     if (spec.file) {
-      const wanted = baseName(spec.file).toLowerCase();
-      return entries.find((e) => e.name.toLowerCase() === wanted) ?? null;
+      const found = entries.find((e) => showsFile(e, /** @type {string} */ (spec.file)));
+      return found ? { ...found, name: baseName(spec.file) } : null;
     }
     for (const e of entries) if ((await studios.placeIdOf(e.target_studio_id, e.name)) === spec.placeId) return e;
     return null;
@@ -455,7 +458,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     }
     if (!res?.supported) return null;
     if (!res.ok) {
-      activity.event({ type: 'open-place', machine: spec.machine, studio: window, message: `${key}: Studio's open_place on Start Page window ${window} failed (${res.error || 'unknown error'}); falling back` });
+      activity.event({ type: 'open-place', machine: spec.machine, studio: window, keptStudio: true, message: `${key}: Studio's open_place on Start Page window ${window} failed (${res.error || 'unknown error'}); falling back` });
       return null;
     }
     // The id Studio named is the window's from now on. The one asked still answers for a few seconds, so it is never taken instead.
@@ -463,7 +466,8 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     const find = async () => {
       if (!named) return findOpen(spec, { allowId: window });
       const row = (await studios.listOn(spec.machine)).find((s) => s.target_studio_id === named && !s.noPlace);
-      return row && (!spec.file || row.name.toLowerCase() === baseName(spec.file).toLowerCase()) ? row : null;
+      if (!row || !spec.file) return row ?? null;
+      return showsFile(row, spec.file) ? { ...row, name: baseName(spec.file) } : null;
     };
     const until = now() + STUDIO_LAUNCH_OPEN_IN_START_PAGE_LISTED_MS;
     let listed = await find().catch(() => null);
@@ -471,8 +475,11 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
       await sleep(STUDIO_LAUNCH_POLL_MS, stopping.signal);
       listed = await find().catch(() => null);
     }
+    // Never listed under the id Studio named: the window that shows this file, whatever its id, is the one that opened it.
+    if (!listed && named && spec.file && !stopped()) listed = await findOpen(spec, { allowId: window }).catch(() => null);
     if (!listed) {
-      activity.event({ type: 'open-place', machine: spec.machine, studio: window, message: `${key}: Studio's open_place on ${window} answered ok, but ${describePlace(spec)} did not appear in list_roblox_studios; falling back` });
+      const rows = (await studios.listOn(spec.machine).catch(() => [])).map((s) => `${s.target_studio_id} "${s.name}"${s.file ? ` (${s.file})` : ''}${s.noPlace ? ' (no place)' : ''}`);
+      activity.event({ type: 'open-place', machine: spec.machine, studio: window, keptStudio: true, message: `${key}: Studio's open_place on ${window} answered ok${named ? ` and named ${named}` : ''}, but ${describePlace(spec)} did not appear in list_roblox_studios within ${STUDIO_LAUNCH_OPEN_IN_START_PAGE_LISTED_MS / 1000} s; falling back. Listed: ${rows.join(', ') || 'nothing'}` });
       return null;
     }
     activity.decide({

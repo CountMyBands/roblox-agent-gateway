@@ -28,9 +28,9 @@ import { createRegistry } from '../rules/catalog/index.js';
 import { RuleStore } from '../rules/store.js';
 import { Activity } from './activity.js';
 import { createCallHistory } from './history.js';
-import { createActivityLog, isDeviceEntry, isRojoEntry } from './activityLog.js';
+import { createActivityLog, isDeviceEntry, isKeptStudioEntry, isRojoEntry } from './activityLog.js';
 import { createPipelineLog } from './pipelineLog.js';
-import { DATA_DEVICE_ROUTES_FILE, DATA_LOGS_DEVICES_FILE, DATA_LOGS_DEVICES_MAX_BYTES, DATA_LOGS_ROJO_SYNC_FILE, DATA_LOGS_ROJO_SYNC_MAX_BYTES } from '../constants/data.js';
+import { DATA_DEVICE_ROUTES_FILE, DATA_LOGS_DEVICES_FILE, DATA_LOGS_DEVICES_MAX_BYTES, DATA_LOGS_KEPT_STUDIOS_FILE, DATA_LOGS_KEPT_STUDIOS_MAX_BYTES, DATA_LOGS_ROJO_SYNC_FILE, DATA_LOGS_ROJO_SYNC_MAX_BYTES } from '../constants/data.js';
 import { Backend } from '../machines/backend.js';
 import { createStudioMcpResolver } from '../machines/studioMcpPath.js';
 import { Router, machineBasics } from './router.js';
@@ -149,9 +149,11 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const rojoSyncLog = createActivityLog({ dataDir, file: DATA_LOGS_ROJO_SYNC_FILE, match: isRojoEntry, maxBytes: DATA_LOGS_ROJO_SYNC_MAX_BYTES });
   // Paired machines' links (every 'device'/'app-error' line and devices.* Decision): <data>/logs/devices.jsonl (DATA_LOGS_DEVICES_FILE).
   const deviceLog = createActivityLog({ dataDir, file: DATA_LOGS_DEVICES_FILE, match: isDeviceEntry, maxBytes: DATA_LOGS_DEVICES_MAX_BYTES });
+  // Studios kept open between test copies: <data>/logs/kept-studios.jsonl (DATA_LOGS_KEPT_STUDIOS_FILE).
+  const keptStudioLog = createActivityLog({ dataDir, file: DATA_LOGS_KEPT_STUDIOS_FILE, match: isKeptStudioEntry, maxBytes: DATA_LOGS_KEPT_STUDIOS_MAX_BYTES });
   // Problems with the gateway itself (Activity's Problems): what agents report, and every event marked serious.
   const problemStore = createProblemStore({ dataDir, ...(deps.now ? { now: deps.now } : {}) });
-  const activity = new Activity(rules, { history: createCallHistory({ dataDir }), logs: [rojoSyncLog, deviceLog, problemStore] });
+  const activity = new Activity(rules, { history: createCallHistory({ dataDir }), logs: [rojoSyncLog, deviceLog, keptStudioLog, problemStore] });
   if (problemStore.error) activity.event({ type: 'problems', message: problemStore.error.message, serious: problemStore.error.serious });
   const cacheDir = path.join(dataDir, 'cache');
   // Test copies' and run_playtest's measured steps (hub saves, downloads, slot holders, Play starts): <data>/logs/playtest-pipeline.jsonl (DATA_LOGS_PLAYTEST_PIPELINE_FILE).

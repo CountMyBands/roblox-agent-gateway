@@ -103,6 +103,23 @@ export const DATA_LOGS_ROJO_SYNC_MAX_BYTES = 2_097_152;
 export const DATA_LOGS_DEVICES_FILE = 'devices.jsonl';
 
 /**
+ * The kept Studio log, under the data folder's logs: each time a Studio stays open on its home screen between test copies, takes the next copy, fails to, or is ended, with why, one JSON object per line, kept across restarts.
+ *
+ * Why: Those lived only in the in-memory feed, which a busy hour pushes out, so two hours after keepStudioOpen went live nothing said why kept Studios had been ended.
+ * Learned from: 2026-12-28 (kept Studios gone from two machines with no reason on disk)
+ * Applies to: test copies, activity
+ */
+export const DATA_LOGS_KEPT_STUDIOS_FILE = 'kept-studios.jsonl';
+
+/**
+ * Move the kept Studio log to one .old copy past (bytes).
+ *
+ * Why: Checked when the log opens and on every append, as the other logs are.
+ * Applies to: test copies
+ */
+export const DATA_LOGS_KEPT_STUDIOS_MAX_BYTES = 1_048_576;
+
+/**
  * The routes each paired machine has reached the hub on, in the data folder: per machine, each entry of its route list
  * (devices.routes: 'lan', 'tailscale' or an address added by hand) that has carried its link or answered its app's
  * check, with when it first did. Kept across restarts.

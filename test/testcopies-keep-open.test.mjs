@@ -111,6 +111,44 @@ test('a closed copy leaves its Studio on its home screen, and the next copy open
   assert.deepEqual([s.host.launches.length, s.host.stops.length], [1, 0]);
 });
 
+test('a reopened window is told by its file while Studio still lists it without a name', async () => {
+  const s = await setup();
+  await s.close((await s.open({ project: 'harbor' })).opened.target_studio_id);
+  const open = s.studios.onOpenInStartPage;
+  s.studios.onOpenInStartPage = async (id, spec) => {
+    const res = await open(id, spec);
+    const w = s.studios.get(res.target_studio_id);
+    Object.assign(w, { name: w.id, file: baseName(spec.file) });
+    return res;
+  };
+  const r = await s.open({ project: 'harbor' });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.opened.name, baseName(r.file));
+  assert.deepEqual([s.host.launches.length, s.host.stops.length], [1, 0]);
+});
+
+test('a large place that keeps Studio quiet for 40 s, or a window listed under another id than Studio named, still counts as reopened', async () => {
+  for (const [wait, otherId] of [[40_000, false], [0, true]]) {
+    const s = await setup();
+    await s.close((await s.open({ project: 'harbor' })).opened.target_studio_id);
+    const open = s.studios.onOpenInStartPage;
+    s.studios.onOpenInStartPage = async (id, spec) => {
+      const res = await open(id, spec);
+      const w = s.studios.get(res.target_studio_id);
+      if (otherId) return { ...res, target_studio_id: 'agent:never-listed' };
+      s.studios.remove(res.target_studio_id);
+      const at = s.clock.now() + wait;
+      const listOn = s.studios.listOn.bind(s.studios);
+      s.studios.listOn = async (m) => { if (w && s.clock.now() >= at && !s.studios.get(res.target_studio_id)) s.studios.add('agent', w); return listOn(m); };
+      return res;
+    };
+    const r = await s.open({ project: 'harbor' });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.match(r.opened.target_studio_id, /^agent:warm-win-/);
+    assert.deepEqual([s.host.launches.length, s.host.stops.length], [1, 0]);
+  }
+});
+
 test('one Studio takes copy after copy, with no limit of its own', async () => {
   const s = await setup({ maxPerMachine: 1 });
   for (let i = 0; i < 25; i++) {

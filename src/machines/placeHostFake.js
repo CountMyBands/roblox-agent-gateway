@@ -113,7 +113,7 @@ export class FakeStudios {
   async listOn(machine) {
     this.calls.push(`listOn ${machine}`);
     if (this.failing.has(machine)) throw new Error(`could not list the Studios on '${machine}'`);
-    return (this.windows.get(machine) ?? []).map((w) => ({ target_studio_id: `${machine}:${w.id}`, name: w.name, ...(w.noPlace ? { noPlace: true } : {}) }));
+    return (this.windows.get(machine) ?? []).map((w) => ({ target_studio_id: `${machine}:${w.id}`, name: w.name, ...(w.noPlace ? { noPlace: true } : {}), ...(w.file ? { file: w.file } : {}) }));
   }
 
   /** @param {string} fullId */

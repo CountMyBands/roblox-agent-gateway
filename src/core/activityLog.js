@@ -38,6 +38,11 @@ export function isDeviceEntry(entry) {
   return String(entry.constant ?? entry.rule ?? '').startsWith('devices.');
 }
 
+/** Whether an Activity entry is about a Studio kept open between test copies: a testCopies.keepStudioOpen Decision or an entry marked keptStudio. @param {Record<string, *>} entry */
+export function isKeptStudioEntry(entry) {
+  return entry.keptStudio === true || (entry.kind === 'decision' && entry.rule === 'testCopies.keepStudioOpen');
+}
+
 /** Whether an Activity entry is about Rojo syncs: a 'rojo' event or a rojo.* Decision. @param {Record<string, *>} entry */
 export function isRojoEntry(entry) {
   if (entry.kind === 'event') return entry.type === 'rojo';

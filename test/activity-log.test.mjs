@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Activity } from '../src/core/activity.js';
-import { createActivityLog, isDeviceEntry, isRojoEntry } from '../src/core/activityLog.js';
+import { createActivityLog, isDeviceEntry, isKeptStudioEntry, isRojoEntry } from '../src/core/activityLog.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { DATA_HISTORY_MAX_TEXT_CHARS, DATA_LOGS_ROJO_SYNC_FILE, DATA_LOGS_ROJO_SYNC_MAX_BYTES } from '../src/constants/data.js';
 
@@ -82,4 +82,11 @@ test('no data folder: nothing is written', async () => {
   assert.equal(log.file, null);
   log.record({ kind: 'event', type: 'rojo', message: 'x' });
   await log.flush();
+});
+
+test('isKeptStudioEntry (the kept Studio log, DATA_LOGS_KEPT_STUDIOS_FILE): keepStudioOpen Decisions and marked entries only', () => {
+  assert.equal(isKeptStudioEntry({ kind: 'decision', rule: 'testCopies.keepStudioOpen' }), true);
+  assert.equal(isKeptStudioEntry({ kind: 'event', type: 'open-place', keptStudio: true }), true);
+  assert.equal(isKeptStudioEntry({ kind: 'event', type: 'test-copy' }), false);
+  assert.equal(isKeptStudioEntry({ kind: 'decision', rule: 'testCopies.idleCloseMinutes' }), false);
 });

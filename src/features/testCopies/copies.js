@@ -650,7 +650,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     gone(warm.windowId);
     const summary = `ended the Studio kept open on '${warm.machine}' (pid ${warm.pid}, ${warm.runs} ${warm.runs === 1 ? 'copy' : 'copies'})${why ? `: ${why}` : ''}`;
     if (reason) activity.decide({ ...reason, action: 'close', machine: warm.machine, studio: warm.windowId, summary });
-    else activity.event({ type: 'test-copy', machine: warm.machine, studio: warm.windowId, message: summary });
+    else activity.event({ type: 'test-copy', machine: warm.machine, studio: warm.windowId, keptStudio: true, message: summary });
     return { ok: true, target_studio_id: warm.windowId, closed: true, pid: warm.pid };
   }
   /** Closes oldest kept Studios on machine until at most keepAtMost remain. @param {string} machine @param {number} keepAtMost @param {string} why */
@@ -1714,7 +1714,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       if (kids === null || kids.length > 0) return null;
     }
     const ending = (/** @type {string} */ why) => {
-      activity.event({ type: 'test-copy', machine, studio: id, message: `ending the Studio of ${baseName(copy.file)} (pid ${proc.pid}) instead of keeping it open: ${why}` });
+      activity.event({ type: 'test-copy', machine, studio: id, keptStudio: true, message: `ending the Studio of ${baseName(copy.file)} (pid ${proc.pid}) instead of keeping it open: ${why}` });
       return null;
     };
     return withParkLock(machine, async () => {
@@ -1931,7 +1931,12 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         else if ((listedAt ?? t) > warm.parkedAt) {
           warm.missingSince ??= t;
           const alive = await stillRuns({ machine, file: warm.processFile, pid: warm.pid });
-          if (alive === false) { dropWarm(warm); processRuns.delete(`${machine}:${warm.pid}`); continue; }
+          if (alive === false) {
+            dropWarm(warm);
+            processRuns.delete(`${machine}:${warm.pid}`);
+            activity.event({ type: 'test-copy', machine, studio: warm.windowId, keptStudio: true, message: `the Studio kept open on '${machine}' (pid ${warm.pid}) is gone: it was closed there, or it quit` });
+            continue;
+          }
           if (t - warm.missingSince >= TEST_COPIES_STRAY_CLOSE_MINUTES * MINUTE) { closed.push(await evictWarm(warm, 'its window left the Studio list')); continue; }
         }
       }

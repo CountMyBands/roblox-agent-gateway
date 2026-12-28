@@ -15,7 +15,7 @@ import { STUDIO_LAUNCH_OPEN_IN_START_PAGE_TIMEOUT_MS } from '../../constants/lau
 import { TEST_COPIES_HUB_SAVE_TIMEOUT_MS, TEST_COPIES_WARM_CLOSE_TIMEOUT_MS } from '../../constants/testCopies.js';
 
 /**
- * @typedef {{target_studio_id: string, name: string, noPlace?: boolean}} Listed
+ * @typedef {{target_studio_id: string, name: string, noPlace?: boolean, file?: string}} Listed  file: the local file open there, when Studio says
  * @typedef {{mode: string, available: string[]}} StudioMode
  * @typedef {{report: {undoKnown?: boolean, edited?: boolean, lastChange?: string|null, editors?: number}}|{error: string}} EditRead
  * @typedef {{placeId: number|null, file: string|null, names: string[]}} Identity
@@ -124,7 +124,7 @@ export function createStudioAccess({ router, rules, placeOf }) {
         const id = `${machine}:${s.id}`;
         const name = String(s.name ?? s.id);
         names.set(id, name);
-        return { target_studio_id: id, name, ...(HOME_SCREEN.test(String(s.state ?? '')) ? { noPlace: true } : {}) };
+        return { target_studio_id: id, name, ...(HOME_SCREEN.test(String(s.state ?? '')) ? { noPlace: true } : {}), ...(typeof s.file === 'string' && s.file ? { file: s.file } : {}) };
       });
     },
     async placeIdOf(fullId, name) {
