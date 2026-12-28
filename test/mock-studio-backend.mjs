@@ -103,6 +103,16 @@ const tools = [
   ...(process.env.MOCK_SAVE === '1' ? [{ name: 'save_place', description: 'Mock save.', inputSchema: { type: 'object', properties: { ...studio }, additionalProperties: false } }] : []),
   // MOCK_OPEN_CLOUD=1: Studio's own open_cloud_invoke (signed with Studio's sign-in), answering "from studio".
   ...(process.env.MOCK_OPEN_CLOUD === '1' ? [{ name: 'open_cloud_invoke', description: 'Mock Open Cloud call.', inputSchema: { type: 'object', properties: { method: { type: 'string' }, endpoint: { type: 'string' }, body: { type: 'string' }, scopes: { type: 'array', items: { type: 'string' } }, ...studio }, required: ['method', 'endpoint'], additionalProperties: false } }] : []),
+  // MOCK_STUDIO_MCP_V2=1: Studio's 2026-12 MCP tools (Start Page open/close/list_place, permissions, best practices, video-to-anim).
+  ...(process.env.MOCK_STUDIO_MCP_V2 === '1' ? [
+    { name: 'open_place', description: 'Opens a place in this Studio.', inputSchema: { type: 'object', properties: { place_id: { type: 'integer' }, universe_id: { type: 'integer' }, file_path: { type: 'string' }, ...studio }, required: ['studio_id'], additionalProperties: false } },
+    { name: 'close_place', description: 'Closes the open place and returns to Start Page.', inputSchema: { type: 'object', properties: { ...studio }, required: ['studio_id'], additionalProperties: false } },
+    { name: 'list_place', description: 'Lists places from Start Page.', inputSchema: { type: 'object', properties: { source: { type: 'string' }, ...studio }, required: ['source', 'studio_id'], additionalProperties: false } },
+    { name: 'get_permissions', description: 'Lists Assistant permissions.', inputSchema: { type: 'object', properties: { experience_id: { type: 'integer' }, ...studio }, required: ['studio_id'], additionalProperties: false } },
+    { name: 'request_permission_change', description: 'Asks the user to approve permission changes.', inputSchema: { type: 'object', properties: { permission: { type: 'string' }, allowed: { type: 'boolean' }, reason: { type: 'string' }, ...studio }, required: ['reason', 'studio_id'], additionalProperties: false } },
+    { name: 'get_best_practices', description: 'A very long 3,900-char always-loaded best practices description.', inputSchema: { type: 'object', properties: { query: { type: 'string' }, area: { type: 'string' }, ...studio }, required: ['studio_id'], additionalProperties: false }, _meta: { 'anthropic/alwaysLoad': true } },
+    { name: 'generate_animation_from_video', description: 'Uploads a video to Roblox to generate an animation.', inputSchema: { type: 'object', properties: { video_path: { type: 'string' }, datamodel_type: { type: 'string' }, ...studio }, required: ['video_path', 'datamodel_type', 'studio_id'], additionalProperties: false } },
+  ] : []),
   ...(process.env.MOCK_LEGACY === '1' ? [{ name: 'set_active_studio', description: 'Legacy pointer.', inputSchema: { type: 'object', properties: { studio_id: { type: 'string' } } } }] : []),
 ].map((t) => ({ ...t, description: `${DESC}${t.description}` }));
 
@@ -180,6 +190,20 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
       return text({ skills: [] });
     case 'save_place':
       return text({ status: 'Saved', message: 'Saved.' });
+    case 'open_place':
+      return text({ opened: true, studio_id: args.studio_id, ...(args.file_path ? { file_path: args.file_path } : { place_id: args.place_id, ...(args.universe_id ? { universe_id: args.universe_id } : {}) }) });
+    case 'close_place':
+      return text({ closed: true, studio_id: args.studio_id });
+    case 'list_place':
+      return text({ source: args.source, places: [] });
+    case 'get_permissions':
+      return text({ requests_enabled: true, permissions: [] });
+    case 'request_permission_change':
+      return text({ approved: true });
+    case 'get_best_practices':
+      return text({ practices: [] });
+    case 'generate_animation_from_video':
+      return text({ job_id: 'anim-1' });
     default:
       return text(`unknown tool ${params.name}`, true);
   }

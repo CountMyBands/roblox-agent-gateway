@@ -112,6 +112,7 @@ export function createFeature(ctx) {
       if (first) clearTimeout(first);
       timer = null;
       first = null;
+      return copies.closeAllWarm('gateway stopping');
     },
   };
 }

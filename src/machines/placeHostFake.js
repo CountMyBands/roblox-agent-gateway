@@ -83,6 +83,10 @@ export class FakeStudios {
     this.saved = [];
     /** @type {string[]} every call, as 'listOn win', 'mode win:a', ... */
     this.calls = [];
+    /** @type {((fullId: string, spec: {placeId?: number, universeId?: number|null, file?: string}) => Promise<{supported: false}|{supported: true, ok: boolean, error?: string}>)|null} */
+    this.onOpenInStartPage = null;
+    /** @type {((fullId: string) => Promise<{supported: false}|{supported: true, ok: boolean, error?: string}>)|null} */
+    this.onClosePlace = null;
   }
 
   /** @param {string} machine @param {FakeWindow} w */
@@ -109,7 +113,7 @@ export class FakeStudios {
   async listOn(machine) {
     this.calls.push(`listOn ${machine}`);
     if (this.failing.has(machine)) throw new Error(`could not list the Studios on '${machine}'`);
-    return (this.windows.get(machine) ?? []).map((w) => ({ target_studio_id: `${machine}:${w.id}`, name: w.name }));
+    return (this.windows.get(machine) ?? []).map((w) => ({ target_studio_id: `${machine}:${w.id}`, name: w.name, ...(w.noPlace ? { noPlace: true } : {}) }));
   }
 
   /** @param {string} fullId */
@@ -150,6 +154,31 @@ export class FakeStudios {
     const w = this.get(fullId);
     const status = w?.saveStatus ?? 'Saved';
     return { status, ...(status === 'Failed' ? { error: 'save failed' } : {}) };
+  }
+
+  /**
+   * Studio's native open_place on a Start Page window; unsupported unless a test sets onOpenInStartPage.
+   * @param {string} fullId @param {{placeId?: number, universeId?: number|null, file?: string}} spec
+   */
+  async openInStartPage(fullId, spec) {
+    if (!this.onOpenInStartPage) return { supported: false };
+    this.calls.push(`openInStartPage ${fullId}`);
+    return this.onOpenInStartPage(fullId, spec);
+  }
+
+  /**
+   * Studio's native close_place; unsupported unless a test sets onClosePlace.
+   * @param {string} fullId
+   */
+  async closePlace(fullId) {
+    if (!this.onClosePlace) return { supported: false };
+    this.calls.push(`closePlace ${fullId}`);
+    return this.onClosePlace(fullId);
+  }
+
+  /** Whether this fake Studio advertises both open_place and close_place. */
+  supportsPlaceSwitch() {
+    return Boolean(this.onOpenInStartPage && this.onClosePlace);
   }
 
   /** Every machine's windows, as the router lists them. @param {string[]} machines */

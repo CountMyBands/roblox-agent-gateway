@@ -34,7 +34,7 @@ import {
   STUDIO_LAUNCH_POLL_MS, STUDIO_LAUNCH_RECORD_LIMIT, STUDIO_LAUNCH_RECORD_TTL_MS, STUDIO_LAUNCH_REFUSE_UNKNOWN_UNIVERSE,
   STUDIO_LAUNCH_UNIVERSE_LOOKUP_TIMEOUT_MS, STUDIO_LAUNCH_UNIVERSE_LOOKUP_URL, STUDIO_LAUNCH_WAIT_MS, STUDIO_LAUNCH_YOUNGEST_PROCESS_GUESS,
   STUDIO_LAUNCH_NEVER_OPEN_TWICE_TEXT, STUDIO_LAUNCH_RESUME_AFTER_RESTART,
-  STUDIO_LAUNCH_START_PAGE_CHECK_EVERY_MS, STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS, STUDIO_LAUNCH_START_PAGE_HOLDS_NO_PLACE, STUDIO_LAUNCH_REOPEN_CLOSES_OWN_START_PAGE, STUDIO_LAUNCH_START_PAGE_FAIL_MS, STUDIO_LAUNCH_ADOPT_REOPENED_COPIES, STUDIO_LAUNCH_START_PAGE_FAIL_MS_TEXT,
+  STUDIO_LAUNCH_START_PAGE_CHECK_EVERY_MS, STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS, STUDIO_LAUNCH_START_PAGE_HOLDS_NO_PLACE, STUDIO_LAUNCH_REOPEN_CLOSES_OWN_START_PAGE, STUDIO_LAUNCH_OPEN_IN_START_PAGE, STUDIO_LAUNCH_OPEN_IN_START_PAGE_LISTED_MS, STUDIO_LAUNCH_OPEN_IN_START_PAGE_RETRY_MS, STUDIO_LAUNCH_OPEN_IN_START_PAGE_TRIES, STUDIO_LAUNCH_START_PAGE_FAIL_MS, STUDIO_LAUNCH_ADOPT_REOPENED_COPIES, STUDIO_LAUNCH_START_PAGE_FAIL_MS_TEXT,
   STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID, STUDIO_LAUNCH_MATCH_UNTITLED_EVERY_MS,
   STUDIO_LAUNCH_GAP_COUNTS_TEST_STARTS, STUDIO_LAUNCH_GAP_BEFORE_TEST_TEXT, STUDIO_LAUNCH_GAP_AFTER_TEST_TEXT,
 } from '../../constants/launches.js';
@@ -74,6 +74,8 @@ import { machineMode, openPlaceHere } from '../../core/machineMode.js';
  * @property {string} [targetStudioId]
  * @property {string} [name]
  * @property {boolean} [testCopy]
+ * @property {boolean} [reusedWindow]    opened in a Studio kept on its home screen (testCopies.keepStudioOpen), not started for it
+ * @property {string|null} [processFile]  original place file on this Studio OS process's command line (warm-recycled test copies)
  * @property {boolean} [byUser]       the user opened it from the dashboard: their own Studio, not the gateway's (openedAs says launched: false)
  * @property {boolean} [signedOut]
  * @property {boolean} [startPage]        Studio came up on its Start Page (STUDIO_LAUNCH_START_PAGE_FAIL_MS)
@@ -88,6 +90,7 @@ import { machineMode, openPlaceHere } from '../../core/machineMode.js';
 // "closed": close_studio ended the window; the place may be opened again at once.
 const TERMINAL = new Set(['connected', 'open_without_mcp', 'failed', 'closed']);
 const SECOND = 1000;
+const STILL_CLOSING = /Does not meet open place requirements/i; // not-a-rule: Studio's own words while its last place is closing
 const MINUTE = 60 * SECOND; // not-a-rule: unit
 const seconds = (/** @type {number} */ ms) => Math.max(0, Math.round(ms / SECOND));
 const positiveInt = (/** @type {*} */ v) => { const n = Number(v); return Number.isSafeInteger(n) && n > 0 ? n : null; };
@@ -155,9 +158,17 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   const stopping = new AbortController();
   const stopped = () => stopping.signal.aborted;
 
+  /** @type {Map<string, {machine: string, pid: number, windowId: string, launchedAt: number, processFile: string|null, parkedAt: number}>} parked warm Start Page Studios (in memory only) */
+  const warmWindows = new Map();
+
   // A window close_studio ended. Its machine's MCP proxy can list it for a
   // few seconds more, and that listing must never pass for the place being open.
-  const isClosed = (/** @type {string} */ id) => records.some((r) => r.outcome === 'closed' && r.targetStudioId === id);
+  const isClosed = (/** @type {string} */ id) => {
+    for (let i = records.length - 1; i >= 0; i--) {
+      if (records[i].targetStudioId === id) return records[i].outcome === 'closed';
+    }
+    return false;
+  };
 
   // launches.json is written off the gateway's thread (the app's window froze with sync writes of big files on it, the user
   // 2026-12-06): one writer, the newest records each time, any saves made meanwhile folded into the next write. A
@@ -172,7 +183,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
 
   function save() {
     const cutoff = now() - STUDIO_LAUNCH_RECORD_TTL_MS;
-    records = records.filter((r) => r.launchedAt > cutoff || !TERMINAL.has(r.outcome)).slice(-STUDIO_LAUNCH_RECORD_LIMIT);
+    records = records.filter((r) => Math.max(r.launchedAt, r.reusedWindow ? r.outcomeAt ?? now() : 0) > cutoff || !TERMINAL.has(r.outcome)).slice(-STUDIO_LAUNCH_RECORD_LIMIT);
     if (loaded.error) return;
     wanted++;
     writing ??= writeLoop();
@@ -243,10 +254,10 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
    * The listed window on a machine that has this place open, or null.
    * A file is matched by its name, a place by the placeId in its name or the
    * window's probed place; windows close_studio ended are left out.
-   * @param {Spec} spec
+   * @param {Spec} spec @param {{allowId?: string}} [o]
    */
-  async function findOpen(spec) {
-    const entries = (await studios.listOn(spec.machine)).filter((e) => !isClosed(e.target_studio_id));
+  async function findOpen(spec, { allowId } = {}) {
+    const entries = (await studios.listOn(spec.machine)).filter((e) => e.target_studio_id === allowId || !isClosed(e.target_studio_id));
     if (spec.file) {
       const wanted = baseName(spec.file).toLowerCase();
       return entries.find((e) => e.name.toLowerCase() === wanted) ?? null;
@@ -427,6 +438,52 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   }
 
   /**
+   * Tries to open spec inside a gateway-owned Studio sitting on its Start Page via Studio's native open_place tool
+   * (STUDIO_LAUNCH_OPEN_IN_START_PAGE). Returns the opened Listed window on success, or null when unsupported or failed.
+   * @param {string} window @param {Spec} spec @param {string} key
+   * @returns {Promise<import('./studios.js').Listed|null>}
+   */
+  async function tryOpenInStartPage(window, spec, key) {
+    if (!STUDIO_LAUNCH_OPEN_IN_START_PAGE || typeof studios.openInStartPage !== 'function') return null;
+    /** @type {Awaited<ReturnType<NonNullable<typeof studios.openInStartPage>>>} */
+    let res = { supported: false };
+    for (let tries = 1; ; tries++) {
+      res = await studios.openInStartPage(window, spec).catch((e) => ({ supported: /** @type {const} */ (true), ok: false, error: errorText(e) }));
+      // Its last place is still closing: refused, nothing opened. A moment later it takes the file.
+      if (!res?.supported || res.ok || tries >= STUDIO_LAUNCH_OPEN_IN_START_PAGE_TRIES || stopped() || !STILL_CLOSING.test(res.error ?? '')) break;
+      await sleep(STUDIO_LAUNCH_OPEN_IN_START_PAGE_RETRY_MS, stopping.signal);
+    }
+    if (!res?.supported) return null;
+    if (!res.ok) {
+      activity.event({ type: 'open-place', machine: spec.machine, studio: window, message: `${key}: Studio's open_place on Start Page window ${window} failed (${res.error || 'unknown error'}); falling back` });
+      return null;
+    }
+    // The id Studio named is the window's from now on. The one asked still answers for a few seconds, so it is never taken instead.
+    const named = res.target_studio_id ?? null;
+    const find = async () => {
+      if (!named) return findOpen(spec, { allowId: window });
+      const row = (await studios.listOn(spec.machine)).find((s) => s.target_studio_id === named && !s.noPlace);
+      return row && (!spec.file || row.name.toLowerCase() === baseName(spec.file).toLowerCase()) ? row : null;
+    };
+    const until = now() + STUDIO_LAUNCH_OPEN_IN_START_PAGE_LISTED_MS;
+    let listed = await find().catch(() => null);
+    while (!listed && !stopped() && now() < until) {
+      await sleep(STUDIO_LAUNCH_POLL_MS, stopping.signal);
+      listed = await find().catch(() => null);
+    }
+    if (!listed) {
+      activity.event({ type: 'open-place', machine: spec.machine, studio: window, message: `${key}: Studio's open_place on ${window} answered ok, but ${describePlace(spec)} did not appear in list_roblox_studios; falling back` });
+      return null;
+    }
+    activity.decide({
+      constant: 'launches.STUDIO_LAUNCH_OPEN_IN_START_PAGE', action: 'other', machine: spec.machine, studio: listed.target_studio_id,
+      summary: `${key}: opened ${describePlace(spec)} inside Start Page window ${window} (now ${listed.target_studio_id}) without launching a new Studio`,
+      detail: { window, targetStudioId: listed.target_studio_id, place: describePlace(spec) },
+    });
+    return listed;
+  }
+
+  /**
    * A Studio process that still names this place but whose window sits on its Start Page (STUDIO_LAUNCH_START_PAGE_HOLDS_NO_PLACE):
    * the place gets a new window. The window the gateway launched there is closed first
    * (STUDIO_LAUNCH_REOPEN_CLOSES_OWN_START_PAGE, studio.launch.closeStartPage); any other (the user's) is left open.
@@ -495,6 +552,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     const promise = (async () => {
       let signInCheckAt = startedAt + SIGN_IN_AFTER_LAUNCH_CHECK_MS;
       let startPageCheckAt = startedAt + STUDIO_LAUNCH_START_PAGE_FAIL_MS;
+      let triedStartPageOpen = false;
       let untitledCheckAt = 0;
       /** @type {Map<string, string>} untitled windows seen, and what their process read as (STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID) */
       const untitledSeen = new Map();
@@ -530,11 +588,15 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
             return settle(record, 'failed', signedOutText(spec, label, record), { signedOut: true });
           }
         }
-        // Up on the Start Page with no place: it will never list the place either.
+        // Up on the Start Page with no place: try opening the place inside it once (STUDIO_LAUNCH_OPEN_IN_START_PAGE);
+        // if Studio doesn't support it or it fails, close and settle failed as before.
         if (record.launched && now() >= startPageCheckAt) {
           startPageCheckAt = now() + STUDIO_LAUNCH_START_PAGE_CHECK_EVERY_MS;
           const window = await startPageOf(spec.machine, record.launchedAt || startedAt).catch(() => null);
           if (window && !(await findOpen(spec).catch(() => null))) {
+            const recovered = !triedStartPageOpen && await tryOpenInStartPage(window, spec, key);
+            triedStartPageOpen = true;
+            if (recovered) return settle(record, 'connected', null, { targetStudioId: recovered.target_studio_id, name: recovered.name });
             record.startPage = true;
             const closed = await closeStartPage(record, host);
             return settle(record, 'failed', fill(STUDIO_LAUNCH_START_PAGE_FAIL_MS_TEXT, { machine: spec.machine, place: describePlace(spec), closed: closed ? ` The gateway closed that window (pid ${record.pid}).` : '' }), { startPage: true, startPageWindow: window });
@@ -614,17 +676,30 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
 
     // 2. Already running, MCP or not: never launch it again (STUDIO_LAUNCH_NEVER_OPEN_TWICE).
     const procs = await host.listStudioProcesses({ fresh: true });
+    /** @type {{proc: PlaceProcess, window: string, own: LaunchRecord}|null} */
+    let reusableStartPage = null;
     {
       // A recorded pid only counts while that process is still the launch's (processMatch.js): a younger one is the
       // OS reusing the number for another window. Otherwise any process showing the place: never open it twice.
       const shows = [launchedProcess(procs, record, now()), ...procs.filter((p) => processMatches(p, spec))].filter((p) => p !== null);
+      /** @type {Set<number>} */
+      const seenPids = new Set();
       /** @type {PlaceProcess|null} */
       let running = null;
       for (const p of shows) {
-        if (running?.pid === p.pid) continue;
+        if (seenPids.has(p.pid)) continue;
+        seenPids.add(p.pid);
         // STUDIO_LAUNCH_START_PAGE_HOLDS_NO_PLACE: its window answers "Place is not open", whatever its command line names.
         const startPage = STUDIO_LAUNCH_START_PAGE_HOLDS_NO_PLACE ? await startPageWindowOf(spec.machine, p.pid).catch(() => null) : null;
-        if (startPage) { await leftOnStartPage(p, startPage, spec, host, key); continue; }
+        if (startPage) {
+          const own = [...records].reverse().find((r) => r.machine === spec.machine && r.pid === p.pid && r.launched && launchedProcess([p], r, now()));
+          if (STUDIO_LAUNCH_OPEN_IN_START_PAGE && !reusableStartPage && own && !own.byUser && !own.testCopy && typeof studios.openInStartPage === 'function') {
+            reusableStartPage = { proc: p, window: startPage, own };
+          } else {
+            await leftOnStartPage(p, startPage, spec, host, key);
+          }
+          continue;
+        }
         running = p;
         break;
       }
@@ -681,6 +756,24 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
         if (universeId) universes.set(placeId, universeId);
       }
       spec.universeId = universes.get(placeId) ?? null;
+    }
+
+    // 3.5. Reuse a gateway-owned Start Page window via Studio's native open_place (STUDIO_LAUNCH_OPEN_IN_START_PAGE)
+    // before paying studio.launch.gapMs and spawning a fresh Studio process.
+    if (reusableStartPage) {
+      const listed = await tryOpenInStartPage(reusableStartPage.window, spec, key);
+      if (listed) {
+        if (reusableStartPage.own.outcome !== 'closed') {
+          Object.assign(reusableStartPage.own, { outcome: 'closed', outcomeAt: now(), message: `reused by open_place for ${describePlace(spec)}` });
+        }
+        const reused = addRecord({
+          key, machine: spec.machine, place: placeOf(spec), launched: true, pid: reusableStartPage.proc.pid,
+          launchedAt: reusableStartPage.own.launchedAt, ...(spec.testCopy ? { testCopy: true } : {}), ...(spec.byUser ? { byUser: true } : {}),
+        });
+        settle(reused, 'connected', null, { targetStudioId: listed.target_studio_id, name: listed.name });
+        return { result: connected(spec, listed) };
+      }
+      await leftOnStartPage(reusableStartPage.proc, reusableStartPage.window, spec, host, key);
     }
 
     // 4. Launch, spaced from the machine's previous launch (the machine lock
@@ -876,6 +969,67 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     });
   }
 
+  /**
+   * Opens a test copy file inside a parked warm Start Page Studio (testCopies.keepStudioOpen) without spawning a new OS
+   * process or waiting studio.launch.gapMs. Checks observe mode, sign-in and file existence under the machine lock.
+   * Answers {ok: false, warmFailed: true, message} when the warm window is gone or open_place fails, so the caller can
+   * close that pid and fall back to normal open().
+   * @param {{machine: string, file: string, testCopy?: boolean}} args
+   * @param {{windowId: string, pid: number, launchedAt: number, processFile?: string|null}} warm
+   * @param {{onLaunched?: () => void}} [o]
+   * @returns {Promise<Answer & {warmFailed?: boolean}>}
+   */
+  async function openInWarmWindow(args, warm, { onLaunched } = {}) {
+    const parsed = parseSpec(args);
+    if ('error' in parsed) {
+      const d = activity.decide({ constant: 'launches.STUDIO_LAUNCH_VALIDATE_ARGS', action: 'refuse', summary: `Refused open_place: ${parsed.error}`, detail: { problem: parsed.error } });
+      return { ok: false, status: 'refused', message: d.forAgent() };
+    }
+    const spec = parsed;
+    if (args.testCopy || (spec.file && isTestCopyFile(spec.file))) spec.testCopy = true;
+    const observing = guard.blocked('launch', { machine: spec.machine, summary: `Did not open ${describePlace(spec)} on '${spec.machine}': observe mode`, detail: { place: describePlace(spec) } });
+    if (observing) return answer('refused', spec, { message: observing.forAgent() });
+    const reach = hostFor(spec.machine);
+    if ('problem' in reach) return refuse(spec, reach.problem);
+    const key = keyOf(spec);
+    return withMachineLock(spec.machine, async () => {
+      if (signIn) {
+        const signedOut = await signIn.problemNow(spec.machine).catch(() => null);
+        if (signedOut) return refuse(spec, { constant: 'signIn.SIGN_IN_REFUSE_LAUNCHES', summary: `Refused to open ${describePlace(spec)} on '${spec.machine}': Studio there is signed out`, detail: { signedOut, label: reach.label } }, { signed_out: true });
+      }
+      if (spec.file && !(await reach.host.fileExists(spec.file))) {
+        return refuse(spec, { constant: 'launches.STUDIO_LAUNCH_VALIDATE_ARGS', summary: `Refused to open '${spec.file}' on '${spec.machine}': no such file`, detail: { problem: `There is no file at '${spec.file}' on '${spec.machine}'. Check the path with the user.` } });
+      }
+      const procs = await reach.host.listStudioProcesses({ fresh: true }).catch(() => null);
+      const alive = procs && launchedProcess(procs, { pid: warm.pid, launchedAt: warm.launchedAt, processFile: warm.processFile ?? null, place: {} }, now());
+      if (!alive) return answer('failed', spec, { warmFailed: true, message: `Warm Start Page Studio (pid ${warm.pid}) on '${spec.machine}' is no longer running.` });
+      const listed = await tryOpenInStartPage(warm.windowId, spec, key);
+      if (!listed) return answer('failed', spec, { warmFailed: true, message: `Could not open ${describePlace(spec)} in warm Start Page window '${warm.windowId}' on '${spec.machine}'.` });
+      const reused = addRecord({
+        key, machine: spec.machine, place: placeOf(spec), launched: true, pid: warm.pid,
+        launchedAt: warm.launchedAt, ...(warm.processFile ? { processFile: warm.processFile } : {}),
+        ...(spec.testCopy ? { testCopy: true } : {}), reusedWindow: true,
+      });
+      settle(reused, 'connected', null, { targetStudioId: listed.target_studio_id, name: listed.name });
+      onLaunched?.();
+      return connected(spec, listed);
+    });
+  }
+
+  /**
+   * Registers a parked warm Start Page window in memory so openedAs recognises it as gateway-owned (not userStudio)
+   * and binds it to its OS pid in Devices and close_studio.
+   * @param {{machine: string, pid: number, windowId: string, launchedAt: number, processFile?: string|null, parkedAt: number}} warm
+   */
+  function noteWarmStartPage(warm) {
+    warmWindows.set(warm.windowId, { machine: warm.machine, pid: warm.pid, windowId: warm.windowId, launchedAt: warm.launchedAt, processFile: warm.processFile ?? null, parkedAt: warm.parkedAt });
+  }
+
+  /** @param {string} windowId */
+  function dropWarmStartPage(windowId) {
+    warmWindows.delete(windowId);
+  }
+
   // ------------------------------------------------------------ for other features
 
   /**
@@ -884,17 +1038,21 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
    * @param {string} targetStudioId
    */
   function openedAs(targetStudioId) {
+    const warm = warmWindows.get(targetStudioId);
+    if (warm) {
+      return { startPage: true, homeScreen: true, reopened: false, machine: warm.machine, place: {}, pid: warm.pid, processFile: warm.processFile, testCopy: false, launched: true, byUser: false, launchedAt: warm.launchedAt, connectedAt: warm.parkedAt, outcome: 'connected', undoBaseline: null };
+    }
     for (let i = records.length - 1; i >= 0; i--) {
       const r = records[i];
       // A launch that failed on the Start Page knows that window too (STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS): close_studio may close it.
       if (r.targetStudioId === targetStudioId || (r.startPage && r.startPageWindow === targetStudioId)) {
         // A window the user opened from the dashboard is their own Studio, as one they opened themselves (byUser).
-        return { startPage: Boolean(r.startPage), reopened: false, machine: r.machine, place: r.place, pid: r.pid || null, testCopy: Boolean(r.testCopy), launched: Boolean(r.launched) && !r.byUser, byUser: Boolean(r.byUser), launchedAt: r.launchedAt || null, connectedAt: r.outcome === 'connected' ? r.outcomeAt || null : null, outcome: r.outcome, undoBaseline: typeof r.undoBaseline === 'string' ? r.undoBaseline : null };
+        return { startPage: Boolean(r.startPage), reopened: false, machine: r.machine, place: r.place, pid: r.pid || null, processFile: r.processFile ?? null, testCopy: Boolean(r.testCopy), launched: Boolean(r.launched) && !r.byUser, byUser: Boolean(r.byUser), launchedAt: r.launchedAt || null, connectedAt: r.outcome === 'connected' ? r.outcomeAt || null : null, outcome: r.outcome, undoBaseline: typeof r.undoBaseline === 'string' ? r.undoBaseline : null };
       }
     }
     // Studio reopened a gateway test copy by itself in a window of its own: that copy, with no pid or baseline of its own.
     const r = reopenedCopy(targetStudioId);
-    if (r) return { startPage: false, reopened: true, machine: r.machine, place: r.place, pid: null, testCopy: true, launched: true, byUser: false, launchedAt: r.launchedAt || null, connectedAt: null, outcome: r.outcome, undoBaseline: null };
+    if (r) return { startPage: false, reopened: true, machine: r.machine, place: r.place, pid: null, processFile: null, testCopy: true, launched: true, byUser: false, launchedAt: r.launchedAt || null, connectedAt: null, outcome: r.outcome, undoBaseline: null };
     return null;
   }
 
@@ -996,6 +1154,11 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     return picked;
   }
 
+  /** Any launch on this machine is still being watched: its window can sit without a place for a moment. @param {string} machine */
+  function isLaunchingOn(machine) {
+    return [...watches.values()].some(({ record }) => record.machine === machine);
+  }
+
   /** A launch of this published place on this machine is still being watched (launched, not connected yet). @param {string} machine @param {number} placeId */
   function isOpening(machine, placeId) {
     return [...watches.values()].some(({ record }) => record.machine === machine && Number(record.place?.place_id) === placeId);
@@ -1033,7 +1196,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   }
 
   return {
-    open, openStartPage, openedAs, stateOf, setUndoBaseline, markClosed, isClosed, isStarting, isOpening, resumeLeftover, summary, quietWindow, recentOpens,
+    open, openStartPage, openInWarmWindow, noteWarmStartPage, dropWarmStartPage, openedAs, stateOf, setUndoBaseline, markClosed, isClosed, isStarting, isOpening, isLaunchingOn, resumeLeftover, summary, quietWindow, recentOpens,
     /** @param {(machine: string) => Promise<void>} fn  runs under the machine lock right before each launch there */
     setBeforeLaunch(fn) { beforeLaunch = fn; },
     /** Before a restart: waiting calls answer 'starting' now; the record on disk lets the next process pick the window up. */

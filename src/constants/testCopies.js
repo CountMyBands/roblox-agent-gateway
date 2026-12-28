@@ -885,3 +885,53 @@ export const TEST_COPIES_TOOLS_LISTED_POLL_MS = 1_000;
  * Applies to: open_test_copy, run_playtest
  */
 export const TEST_COPIES_COUNT_PLAY_PROCESSES = true;
+
+// ---------------------------------------------------------------- Studio kept open on its home screen (testCopies.keepStudioOpen)
+
+/**
+ * Time limit (ms) for save_place on a throwaway test copy before close_place sends its Studio to the home screen.
+ *
+ * Why: An unsaved place makes close_place stop at Studio's save prompt. Saving a local file takes 1-5 s; one that
+ *   stalls falls back to ending the Studio.
+ * Learned from: 2026-12-28 home-screen trial on a Mac (57 rounds: 0.9-5.4 s)
+ * Applies to: close_studio (test copies)
+ */
+export const TEST_COPIES_WARM_SAVE_TIMEOUT_MS = 20_000;
+
+/**
+ * Time limit (ms) for Studio's own close_place when a finished test copy goes back to the home screen.
+ *
+ * Why: It takes 1-3 s on a saved local file; a prompt or a hang falls back to ending the Studio.
+ * Learned from: 2026-12-28 home-screen trial
+ * Applies to: close_studio (test copies)
+ */
+export const TEST_COPIES_WARM_CLOSE_TIMEOUT_MS = 15_000;
+
+/**
+ * How long (ms) close_studio waits for the Studio's home screen to be listed and settled before it ends the Studio instead.
+ *
+ * Why: The window gets a new id on the way, and exactly one new home screen must be told from every other window
+ *   that is still starting on the machine. A window nobody can name for sure is never kept.
+ * Learned from: 2026-12-28 home-screen trial (settled in 4-12 s on a busy Mac)
+ * Applies to: close_studio (test copies)
+ */
+export const TEST_COPIES_WARM_START_PAGE_WAIT_MS = 30_000;
+
+/**
+ * How long (ms) the home screen must keep the same id before it counts as settled.
+ *
+ * Why: Studio drops and remakes its tool link as the place finishes closing. The window's id can change then, a file
+ *   asked for at that moment never arrives, and one asked for before the last has closed is refused ("Does not meet
+ *   open place requirements").
+ * Learned from: 2026-12-28 home-screen trial (runs 4, 5 and 6 each stopped on one of these)
+ * Applies to: close_studio (test copies)
+ */
+export const TEST_COPIES_WARM_SETTLE_MS = 3_000;
+
+/**
+ * Poll interval (ms) while waiting for the home screen.
+ *
+ * Why: Listing is a local call on the machine; twice a second is prompt without spinning.
+ * Applies to: close_studio (test copies)
+ */
+export const TEST_COPIES_WARM_START_PAGE_POLL_MS = 500;

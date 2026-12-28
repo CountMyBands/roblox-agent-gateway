@@ -581,3 +581,81 @@ test("a refused open_place says whose fault it is: a missing file the caller's, 
   const down = await setup({ deps: { findUniverse: async () => { throw new Error('HTTP 503'); } } });
   assert.equal((await down.open({ machine: 'win', place_id: 7 })).fault, 'roblox', 'the lookup failed, not the place id');
 });
+
+test('STUDIO_LAUNCH_OPEN_IN_START_PAGE: a launched Studio that lands on its Start Page opens the place in place when Studio supports open_place', async () => {
+  const s = await setup({
+    plan: { connectAfterMs: null },
+    deps: { startPageOf: async (machine, since) => (s.clock.now() - since >= STUDIO_LAUNCH_START_PAGE_FAIL_MS ? `${machine}:startpage` : null) },
+  });
+  const opened = [];
+  s.studios.onOpenInStartPage = async (fullId, spec) => {
+    opened.push({ fullId, spec });
+    s.studios.add('agent', { id: 'opened-7', name: `Place 7 (placeId: ${spec.placeId})`, placeId: spec.placeId });
+    return { supported: true, ok: true };
+  };
+  const host = s.hosts.get('agent');
+  const r = await s.open({ machine: 'agent', place_id: 7 });
+  assert.equal(r.status, 'connected', r.message);
+  assert.equal(r.target_studio_id, 'agent:opened-7');
+  assert.equal(host.launches.length, 1, 'no second OS launch');
+  assert.equal(host.stops.length, 0, 'Start Page process was not killed');
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].fullId, 'agent:startpage');
+  assert.equal(opened[0].spec.placeId, 7);
+  const d = s.decisions().find((x) => x.constant === 'launches.STUDIO_LAUNCH_OPEN_IN_START_PAGE');
+  assert.ok(d, 'recorded as a STUDIO_LAUNCH_OPEN_IN_START_PAGE Decision');
+  assert.match(d.summary, /without launching a new Studio/);
+});
+
+test('STUDIO_LAUNCH_OPEN_IN_START_PAGE: reopening a place whose gateway-launched window sits on its Start Page reuses it without killing or waiting gapMs; byUser stays untouched; failure falls back', async () => {
+  /** @type {number|null} */
+  let onStartPage = null;
+  const s = await setup({ deps: { startPageWindowOf: async (machine, pid) => (pid === onStartPage ? `${machine}:startpage` : null) } });
+  const host = s.hosts.get('agent');
+  const first = await s.open({ machine: 'agent', place_id: 7 });
+  assert.equal(first.status, 'connected', first.message);
+  const [proc] = await host.listStudioProcesses();
+  s.studios.remove(first.target_studio_id);
+  s.studios.add('agent', { id: 'startpage', name: 'Studio Start Page', noPlace: true });
+  onStartPage = proc.pid;
+
+  s.studios.onOpenInStartPage = async (fullId, spec) => {
+    s.studios.remove(fullId);
+    s.studios.add('agent', { id: 'reused-7', name: `Place 7 (placeId: ${spec.placeId})`, placeId: spec.placeId });
+    return { supported: true, ok: true };
+  };
+
+  // Immediately reopen (no clock advance past studio.launch.gapMs): reuses Start Page window with zero OS kill or spawn.
+  const again = await s.open({ machine: 'agent', place_id: 7 });
+  assert.equal(again.status, 'connected', again.message);
+  assert.equal(again.target_studio_id, 'agent:reused-7');
+  assert.equal(host.launches.length, 1, 'reused without launching a second Studio');
+  assert.equal(host.stops.length, 0, 'original Studio process kept alive');
+  assert.equal(s.launch.launcher.openedAs('agent:reused-7')?.pid, proc.pid, 'reused window still owned by gateway with original pid');
+  assert.ok(s.decisions().some((x) => x.constant === 'launches.STUDIO_LAUNCH_OPEN_IN_START_PAGE'));
+
+  // Failure falls back cleanly to close + new OS launch.
+  s.studios.remove('agent:reused-7');
+  s.studios.add('agent', { id: 'startpage', name: 'Studio Start Page', noPlace: true });
+  s.studios.onOpenInStartPage = async () => ({ supported: true, ok: false, error: 'Studio busy' });
+  const fallback = await s.open({ machine: 'agent', place_id: 7 });
+  assert.equal(fallback.status, 'connected', fallback.message);
+  assert.equal(host.launches.length, 2, 'fell back to OS launch');
+  assert.equal(host.stops.some((st) => st.pid === proc.pid), true, 'closed old Start Page window on fallback');
+
+  // A user-opened Start Page window (byUser) is never reused by open_place.
+  const sUser = await setup({ deps: { startPageWindowOf: async (machine, pid) => (pid === userPid ? `${machine}:user-sp` : null) } });
+  let userPid = null;
+  let calledOnUser = false;
+  sUser.studios.onOpenInStartPage = async () => { calledOnUser = true; return { supported: true, ok: true }; };
+  const uFirst = await sUser.launch.launcher.open({ machine: 'agent', place_id: 9 }, { byUser: true });
+  const [uProc] = await sUser.hosts.get('agent').listStudioProcesses();
+  userPid = uProc.pid;
+  sUser.studios.remove(uFirst.target_studio_id);
+  sUser.studios.add('agent', { id: 'user-sp', name: 'Studio Start Page', noPlace: true });
+  sUser.clock.advance(STUDIO_LAUNCH_CONNECT_TIMEOUT_MS * 2);
+  const uAgain = await sUser.open({ machine: 'agent', place_id: 9 });
+  assert.equal(uAgain.status, 'connected', uAgain.message);
+  assert.equal(calledOnUser, false, 'never calls open_place inside a user-opened Start Page window');
+  assert.equal(sUser.hosts.get('agent').launches.length, 2);
+});

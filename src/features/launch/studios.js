@@ -11,10 +11,11 @@ import { Router } from '../../core/router.js';
 import { textOf, errorText } from '../../core/text.js';
 import { baseName } from '../../machines/placeHost.js';
 import { HEALTH_LIST_TIMEOUT_MS } from '../../constants/health.js';
-import { TEST_COPIES_HUB_SAVE_TIMEOUT_MS } from '../../constants/testCopies.js';
+import { STUDIO_LAUNCH_OPEN_IN_START_PAGE_TIMEOUT_MS } from '../../constants/launches.js';
+import { TEST_COPIES_HUB_SAVE_TIMEOUT_MS, TEST_COPIES_WARM_CLOSE_TIMEOUT_MS } from '../../constants/testCopies.js';
 
 /**
- * @typedef {{target_studio_id: string, name: string}} Listed
+ * @typedef {{target_studio_id: string, name: string, noPlace?: boolean}} Listed
  * @typedef {{mode: string, available: string[]}} StudioMode
  * @typedef {{report: {undoKnown?: boolean, edited?: boolean, lastChange?: string|null, editors?: number}}|{error: string}} EditRead
  * @typedef {{placeId: number|null, file: string|null, names: string[]}} Identity
@@ -27,6 +28,12 @@ import { TEST_COPIES_HUB_SAVE_TIMEOUT_MS } from '../../constants/testCopies.js';
  * @property {(fullId: string) => Promise<StudioMode|null>} mode         null when it can't be read now
  * @property {(fullId: string) => Promise<EditRead>} editState           undo history and Team Create editors (LUAU_EDIT_STATE)
  * @property {(fullId: string, o?: {timeoutMs?: number}) => Promise<SaveResult>} save  save_place, within timeoutMs (default TEST_COPIES_HUB_SAVE_TIMEOUT_MS)
+ * @property {(fullId: string, spec: {placeId?: number, universeId?: number|null, file?: string}, o?: {timeoutMs?: number}) => Promise<{supported: false}|{supported: true, ok: boolean, error?: string, target_studio_id?: string}>} [openInStartPage]
+ *   Studio's own open_place on a Start Page window; {supported: false} on older Studio builds without it
+ * @property {(fullId: string, o?: {timeoutMs?: number}) => Promise<{supported: false}|{supported: true, ok: boolean, error?: string}>} [closePlace]
+ *   Studio's own close_place, returning a window to its Start Page; {supported: false} on older Studio builds without it
+ * @property {(machine: string) => boolean} [supportsPlaceSwitch]
+ *   whether this machine's Studio MCP advertises both open_place and close_place with studio_id
  * @property {(machines: string[]) => Promise<{studios: Listed[], problems: string[], listedMachines: Set<string>}>} listAll
  */
 
@@ -55,6 +62,8 @@ export function parseStudioState(text) {
   if (!mode || list == null) return null;
   return { mode, available: list.split(',').map((s) => s.trim()).filter(Boolean) };
 }
+
+const HOME_SCREEN = /Place is not open/i; // not-a-rule: Studio's own words for a window on its home screen
 
 /** The place id a listed name carries ("Name (placeId: 123)"). @param {*} name */
 export const placeIdInName = (name) => {
@@ -115,7 +124,7 @@ export function createStudioAccess({ router, rules, placeOf }) {
         const id = `${machine}:${s.id}`;
         const name = String(s.name ?? s.id);
         names.set(id, name);
-        return { target_studio_id: id, name };
+        return { target_studio_id: id, name, ...(HOME_SCREEN.test(String(s.state ?? '')) ? { noPlace: true } : {}) };
       });
     },
     async placeIdOf(fullId, name) {
@@ -160,6 +169,42 @@ export function createStudioAccess({ router, rules, placeOf }) {
       } catch (e) {
         return { status: 'Failed', error: errorText(e) };
       }
+    },
+    async openInStartPage(fullId, spec, { timeoutMs = STUDIO_LAUNCH_OPEN_IN_START_PAGE_TIMEOUT_MS } = {}) {
+      try {
+        const { studioId, backend } = split(fullId);
+        const schema = backend.tools.find((/** @type {*} */ t) => t.name === 'open_place')?.inputSchema;
+        if (!schema?.properties?.studio_id) return { supported: false };
+        const args = spec.file
+          ? { studio_id: studioId, file_path: spec.file }
+          : { studio_id: studioId, place_id: spec.placeId, ...(spec.universeId ? { universe_id: spec.universeId } : {}) };
+        const result = await backend.call('open_place', args, timeoutMs);
+        if (result.isError) return { supported: true, ok: false, error: textOf(result) };
+        // Studio's answer names the id the window has from now on, which can be a new one.
+        let named = null;
+        try { named = JSON.parse(textOf(result))?.studio_id ?? null; } catch { /* no id in it: found by its place */ }
+        return { supported: true, ok: true, ...(named ? { target_studio_id: `${fullId.slice(0, fullId.indexOf(':'))}:${named}` } : {}) };
+      } catch (e) {
+        return { supported: true, ok: false, error: errorText(e) };
+      }
+    },
+    async closePlace(fullId, { timeoutMs = TEST_COPIES_WARM_CLOSE_TIMEOUT_MS } = {}) {
+      try {
+        const { studioId, backend } = split(fullId);
+        const schema = backend.tools.find((/** @type {*} */ t) => t.name === 'close_place')?.inputSchema;
+        if (!schema?.properties?.studio_id) return { supported: false };
+        const result = await backend.call('close_place', { studio_id: studioId }, timeoutMs);
+        return result.isError ? { supported: true, ok: false, error: textOf(result) } : { supported: true, ok: true };
+      } catch (e) {
+        return { supported: true, ok: false, error: errorText(e) };
+      }
+    },
+    supportsPlaceSwitch(machine) {
+      const backend = router.backends.get(machine);
+      if (!backend || !Array.isArray(backend.tools)) return false;
+      const hasOpen = Boolean(backend.tools.find((/** @type {*} */ t) => t.name === 'open_place')?.inputSchema?.properties?.studio_id);
+      const hasClose = Boolean(backend.tools.find((/** @type {*} */ t) => t.name === 'close_place')?.inputSchema?.properties?.studio_id);
+      return hasOpen && hasClose;
     },
     async listAll() {
       const { studios, problems, machines } = await router.listStudios();

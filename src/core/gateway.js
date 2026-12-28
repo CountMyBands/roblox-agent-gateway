@@ -354,6 +354,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       startPageWindowOf: (machine, pid) => S.startPageWindowOfProcess(machine, pid),
       // A test copy that did not connect: read the machine's Studio account and MCP switch now (it turns it on on a playtest machine).
       onLaunchSettled: (record) => {
+        // A copy opened in a kept Studio: its window was last read as holding no place.
+        if (record.reusedWindow && record.targetStudioId) void S.probePlace(record.targetStudioId).catch(() => {});
         if (record.testCopy && (record.outcome === 'failed' || record.outcome === 'open_without_mcp') && !record.signedOut) void signIn.studioMcp.check(record.machine, { maxAgeMs: 0 });
       },
       mcpProblem: (machine) => signIn.studioMcp.problem(machine),

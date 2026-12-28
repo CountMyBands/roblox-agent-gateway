@@ -15,8 +15,8 @@ import { STUDIO_LAUNCH_PID_REUSE_SLACK_MS, STUDIO_PROCESS_WINDOW_TITLE } from '.
 /**
  * @typedef {{pid: number, age?: number|null, placeId?: number|null, file?: string|null, title?: string|null, commandLine?: string|null}} ListedProcess
  *   one Studio process as a machine lists it (placeHost.js PlaceProcess, studios/identity.js StudioProcess)
- * @typedef {{pid?: number|null, launchedAt?: number|null, place?: {place_id?: number|null, file?: string|null}|null}} LaunchOf
- *   what the gateway recorded when it launched a window: its pid, when, and the place or file it opened
+ * @typedef {{pid?: number|null, launchedAt?: number|null, processFile?: string|null, place?: {place_id?: number|null, file?: string|null}|null}} LaunchOf
+ *   what the gateway recorded when it launched a window: its pid, when, the place or file it opened, and (for a warm-recycled Studio) the original file on its OS command line
  * @typedef {{placeId?: number|null, file?: string|null, names?: (string|null|undefined)[], playSessionRole?: 'server'|'client'|null}} ClaimedStudio
  *   what is known about a listed window without asking it
  */
@@ -126,8 +126,9 @@ export function claimsProcess(studio, proc) {
  */
 export function isLaunchedProcess(proc, opened, now, same = sameFile) {
   const tooYoung = proc.age != null && opened?.launchedAt && proc.age * SECOND_MS < now - opened.launchedAt - STUDIO_LAUNCH_PID_REUSE_SLACK_MS;
+  const expectedFile = opened?.processFile ?? opened?.place?.file;
   const otherPlace = (opened?.place?.place_id && proc.placeId && proc.placeId !== opened.place.place_id)
-    || (opened?.place?.file && proc.file && !same(proc.file, opened.place.file));
+    || (expectedFile && proc.file && !same(proc.file, expectedFile));
   return !tooYoung && !otherPlace;
 }
 
@@ -145,6 +146,7 @@ export function launchedProcess(procs, opened, now, { holdsFile = false } = {}) 
   if (!pid) return null;
   const proc = procs.find((p) => p.pid === pid);
   if (!proc || !isLaunchedProcess(proc, opened, now)) return null;
-  if (holdsFile && opened?.place?.file && !sameFile(proc.file, opened.place.file)) return null;
+  const expectedFile = opened?.processFile ?? opened?.place?.file;
+  if (holdsFile && expectedFile && !sameFile(proc.file, expectedFile)) return null;
   return proc;
 }

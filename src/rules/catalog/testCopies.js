@@ -39,4 +39,11 @@ export default [
     learnedFrom: { date: '2026-12-08', ref: 'e95f30d; was the constant TEST_COPIES_IDLE_CLOSE_MINUTES; the user 2026-12-08: a setting; 2026-12-10 the user: Play turns share it ("B, share the setting"; replaces playtests.queue.idleTurnMinutes, added after the 2026-12-09 21:00Z drain waited two hours on a forgotten Play turn)' },
     appliesTo: [...tools, ...queueTools], v2: 'lib/test-copies.js:38,441-449 (testCopies.idleCloseMinutes)',
   }),
+  defineRule({
+    id: 'testCopies.keepStudioOpen', title: 'Keep Studio open between copies', group,
+    type: t.switch(), default: true, scopes: ['global', 'machine'], safetyRail: false, level: 'advanced',
+    why: "On: when a test copy closes, its Studio goes back to its home screen and stays open, at most one for each of this machine's test copies at once, and the next copy opens in it. That is quicker, and Studio does not start again: Studios that start seconds apart can sign the machine out. Off: every copy starts its own Studio and ends it.",
+    learnedFrom: { date: '2026-12-28', ref: 'the user 2026-12-27: "we can just leave studio home open for each slot on each device"; the trial on a Mac: 20 of 20 rounds in one Studio, a copy ready in 7-13 s instead of about 27 s' },
+    appliesTo: [...tools, 'close_studio'], v2: 'new in v3',
+  }),
 ];

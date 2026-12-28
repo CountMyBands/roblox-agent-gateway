@@ -236,6 +236,58 @@ export const STUDIO_LAUNCH_START_PAGE_HOLDS_NO_PLACE = true;
 export const STUDIO_LAUNCH_REOPEN_CLOSES_OWN_START_PAGE = true;
 
 /**
+ * When a Studio the gateway launched sits on its Start Page (right after launch or after its place closed), try
+ * opening the target place or file inside that window with Studio's own open_place tool before falling back to
+ * closing it and launching a new Studio process. Never touches a window the user opened (byUser).
+ *
+ * Why: Studio now connects over MCP from the Start Page and offers open_place(studio_id, place_id|file_path); loading
+ *   the place in place recovers Start Page launches without killing the window, waiting studio.launch.gapMs, or
+ *   starting another Studio process (and risking the concurrent-launch sign-out race). Older Studio builds without
+ *   native open_place fall back seamlessly to the existing kill-and-launch path.
+ * Learned from: 2026-12-16 Studio MCP update (Start Page open_place)
+ * Applies to: open_place, open_test_copy
+ */
+export const STUDIO_LAUNCH_OPEN_IN_START_PAGE = true;
+
+/**
+ * How long Studio's native open_place on a Start Page window may take before falling back to the normal launch path (ms).
+ *
+ * Why: Studio's open_place returns once the place has loaded and other tools can work on it; 60 s covers large places
+ *   while bounding a stuck call.
+ * Applies to: open_place, open_test_copy
+ */
+export const STUDIO_LAUNCH_OPEN_IN_START_PAGE_TIMEOUT_MS = 60_000;
+
+/**
+ * How often open_place on a home screen is asked while Studio is still closing its last place.
+ *
+ * Why: Studio refuses a file with "Does not meet open place requirements" until the last place has closed, a moment
+ *   later ("We are already trying to close a place" in its log). Nothing was opened, so asking again is safe.
+ * Learned from: 2026-12-28 home-screen trial (run 5, round 12: asked 2 ms too early)
+ * Applies to: open_place, open_test_copy
+ */
+export const STUDIO_LAUNCH_OPEN_IN_START_PAGE_TRIES = 5;
+
+/**
+ * The pause between those tries (ms).
+ *
+ * Why: The last place finished closing 2 ms after the refusal seen; a second is ample.
+ * Learned from: 2026-12-28 home-screen trial (run 5, round 12)
+ * Applies to: open_place, open_test_copy
+ */
+export const STUDIO_LAUNCH_OPEN_IN_START_PAGE_RETRY_MS = 1_000;
+
+/**
+ * How long the window open_place named may take to be listed with its place (ms).
+ *
+ * Why: Studio can give the window a new id as it opens a file and reconnects under it within a few seconds. Its
+ *   answer names the id to use; the old one stops working seconds later.
+ * Learned from: 2026-12-28 home-screen trial (runs 2 and 3 kept the old id)
+ * Applies to: open_place, open_test_copy
+ */
+export const STUDIO_LAUNCH_OPEN_IN_START_PAGE_LISTED_MS = 20_000;
+
+/**
  * A Studio window the gateway did not launch itself but that shows a test-copy file the gateway launched on that
  * machine (its window names that file: Studio reopened the copy by itself, after a hung relaunch or a crash recovery)
  * is that test copy: launcher.openedAs answers the copy's launch for it (with no pid of its own), so close_studio,

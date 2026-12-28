@@ -58,7 +58,7 @@ import {
  * @property {(fullId: string) => *} [testCopyOf]          the test copy record when this Studio is one, else null
  * @property {(machine: string, file: string) => ({file: string, purpose: string|null, project?: string}|null)} [copyLaunching]  a test copy launched on that machine
  *   from that file whose launch has not connected yet (its window can list first), else null
- * @property {(fullId: string) => ({launched?: boolean, connectedAt?: number|null, pid?: number|null, launchedAt?: number|null, place?: {place_id?: number|null, file?: string|null}|null}|null|undefined)} [openedAs]  open_place's launch record
+ * @property {(fullId: string) => ({launched?: boolean, homeScreen?: boolean, connectedAt?: number|null, pid?: number|null, launchedAt?: number|null, processFile?: string|null, place?: {place_id?: number|null, file?: string|null}|null}|null|undefined)} [openedAs]  open_place's launch record; homeScreen: a Studio kept open between copies (testCopies.keepStudioOpen)
  * @property {(fullId: string) => string[]} [rojoProjectsOf] Rojo projects this window syncs (RojoLeases holders)
  * @property {(fullId: string) => ({state: string, label?: string|null}|null)} [playtestHolder] who holds its playtest turn
  *
@@ -556,8 +556,8 @@ export function createFeature(ctx) {
         runContext: entry?.runContext ?? null,
         hadEdit: Boolean(entry?.hadEdit),
         localPlayer: entry?.localPlayer ?? null,
-        testCopy: copy ? { target: fullId, file: copy.file ?? null, pid: copy.pid ?? null, launchedAt: copy.launchedAt ?? null, purpose: copy.purpose ?? null, placeId: copy.placeId ?? null, project: copy.project ?? null, kind: copy.kind ?? 'test', reference: copy.reference ?? null } : null,
-        openedAs: opened ? { launched: Boolean(opened.launched), pid: opened.pid ?? null, launchedAt: opened.launchedAt ?? null, file: opened.place?.file ?? null, placeId: opened.place?.place_id ?? null } : null,
+        testCopy: copy ? { target: fullId, file: copy.file ?? null, processFile: copy.processFile ?? null, pid: copy.pid ?? null, launchedAt: copy.launchedAt ?? null, purpose: copy.purpose ?? null, placeId: copy.placeId ?? null, project: copy.project ?? null, kind: copy.kind ?? 'test', reference: copy.reference ?? null } : null,
+        openedAs: opened ? { launched: Boolean(opened.launched), homeScreen: Boolean(opened.homeScreen), pid: opened.pid ?? null, launchedAt: opened.launchedAt ?? null, processFile: opened.processFile ?? null, file: opened.place?.file ?? null, placeId: opened.place?.place_id ?? null } : null,
         listedForSeconds: firstSeenAt ? (clock.now() - firstSeenAt) / 1000 : null,
         unresponsive: health.state(fullId).state !== 'ok',
       };

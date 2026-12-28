@@ -78,3 +78,22 @@ test('what counts as a test copy', () => {
   assert.equal(isTestCopyFile('C:\\Users\\me\\AppData\\Local\\RAG\\places\\harbor-2-20261204-120000.rbxl'), false);
   assert.ok(sameFile('C:\\A\\b.rbxl', 'c:/a/B.rbxl'));
 });
+
+test('StudioAccess.openInStartPage reports unsupported on older Studio MCP and calls native open_place with studio_id + place_id/file_path when offered', async () => {
+  const gOld = await startGateway([mockMachine('win', { MOCK_STUDIOS: JSON.stringify([{ id: 'sp', name: 'Start Page' }]) })]);
+  try {
+    const studios = createStudioAccess({ router: gOld.gw.router, rules: gOld.gw.rules });
+    assert.deepEqual(await studios.openInStartPage('win:sp', { placeId: 42 }), { supported: false });
+  } finally {
+    await gOld.close();
+  }
+
+  const gNew = await startGateway([mockMachine('win', { MOCK_STUDIO_MCP_V2: '1', MOCK_STUDIOS: JSON.stringify([{ id: 'sp', name: 'Start Page' }]) })]);
+  try {
+    const studios = createStudioAccess({ router: gNew.gw.router, rules: gNew.gw.rules });
+    assert.deepEqual(await studios.openInStartPage('win:sp', { placeId: 42, universeId: 7 }), { supported: true, ok: true, target_studio_id: 'win:sp' });
+    assert.deepEqual(await studios.openInStartPage('win:sp', { file: 'C:\\tmp\\copy.rbxl' }), { supported: true, ok: true, target_studio_id: 'win:sp' });
+  } finally {
+    await gNew.close();
+  }
+});
