@@ -559,6 +559,7 @@ export function createFeature(ctx) {
         testCopy: copy ? { target: fullId, file: copy.file ?? null, processFile: copy.processFile ?? null, pid: copy.pid ?? null, launchedAt: copy.launchedAt ?? null, purpose: copy.purpose ?? null, placeId: copy.placeId ?? null, project: copy.project ?? null, kind: copy.kind ?? 'test', reference: copy.reference ?? null } : null,
         openedAs: opened ? { launched: Boolean(opened.launched), homeScreen: Boolean(opened.homeScreen), pid: opened.pid ?? null, launchedAt: opened.launchedAt ?? null, processFile: opened.processFile ?? null, file: opened.place?.file ?? null, placeId: opened.place?.place_id ?? null } : null,
         listedForSeconds: firstSeenAt ? (clock.now() - firstSeenAt) / 1000 : null,
+        firstSeenAt,
         unresponsive: health.state(fullId).state !== 'ok',
       };
     });
