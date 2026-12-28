@@ -907,6 +907,22 @@ export function createFeature(ctx) {
   // probes wait) but never make it "in use": Devices showed a second user's own windows as an agent working while they were read from another machine (2026-12-06).
   const inUse = (fullId) => busy(fullId) - (ownInFlight.get(fullId) || 0) > 0 || Boolean(hooks.playtestHolder?.(fullId));
 
+  /**
+   * The Studios of a multi-client test, from any of them: the one it was started from, its server and its players.
+   * They are used and left as one, so a call in a player keeps the copy it was started from in use. A Studio with no
+   * test: itself alone. From what is already known (no Studio is asked).
+   * @param {string} fullId @returns {string[]}
+   */
+  function sessionOf(fullId) {
+    const machine = machineOf(fullId);
+    const seen = machine ? listed.get(machine) : null;
+    if (!machine || !seen || seen.size < 2) return [fullId];
+    const rows = [...seen].map(([id, s]) => ({ target_studio_id: id, listedName: s.name, firstSeenAt: s.firstSeenAt }));
+    const resolved = resolveMachine(machine, rows, processCache.get(machine)?.list ?? null);
+    const root = resolved.get(fullId)?.playSession?.parentStudioId ?? fullId;
+    return [root, ...rows.map((r) => r.target_studio_id).filter((id) => id !== root && (id === fullId || resolved.get(id)?.playSession?.parentStudioId === root))];
+  }
+
   /** @param {string} fullId */
   const isListed = (fullId) => { const m = machineOf(fullId); return Boolean(m && listed.get(m)?.has(fullId)); };
 
@@ -1163,7 +1179,7 @@ export function createFeature(ctx) {
   }
 
   const studios = {
-    parse, withStudioId, machineOf, linkUp, isListed, status, busy, inUse, studioState, studioClosed, list, snapshot, targetGone, noteListed, forget, closed, startPageWindow, startPageWindowOfProcess, processOf, refreshInBackground, refreshListsInBackground, refreshPlayModesInBackground, playModeOf, refreshMachine,
+    parse, withStudioId, machineOf, linkUp, isListed, status, busy, inUse, sessionOf, studioState, studioClosed, list, snapshot, targetGone, noteListed, forget, closed, startPageWindow, startPageWindowOfProcess, processOf, refreshInBackground, refreshListsInBackground, refreshPlayModesInBackground, playModeOf, refreshMachine,
     ownerOf, guardCall, blockedResult, timeoutAnswer, transitionWhile, transitionBarrier, markedText, unresponsiveText, callStudio, rawCall, busyWhile, windowOpenedAt,
     /** @param {string} fullId */
     machine: (fullId) => { const m = machineOf(fullId); return m ? backendOf(m) ?? null : null; },

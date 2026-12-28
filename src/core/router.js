@@ -104,6 +104,7 @@ import {
  * @property {(machine: string) => boolean} [linkStale]  the machine waits for its link to restart: test copies pass it over (machines.staleLinkRestart)
  * @property {(machine: string) => {method: string, at: string}|null} [hostUnanswered]  its app let a request time out and has not answered one since: test copies pass it over (DEVICES_UNANSWERED_SKIPS_PLAYTESTS)
  * @property {(machine: string) => {version: string}|null} [hostUpdating]  its app waits for its playtests to end to install this update: nothing new goes there (DEVICES_UPDATES_WAIT_FOR_TESTS)
+ * @property {(machine: string) => {why: string, when: string}|null} [outOfPool]  it failed too often in a row and takes no playtests until a trial passes there (playtests.takeOutFailingMachines)
  * @property {(targetStudioId: string, tool?: string, args?: Record<string, *>) => void} [touch]  test copies' idle clock; after the call, the tool and its arguments (TEST_COPIES_FLAG_UNPLAYED)
  * @property {(tool: string, result: ToolResult, args: Record<string, *>) => ToolResult} [saveImages]  saves every returned image on the hub
  * @property {{started: (t: StudioRef) => void, collect: (t: StudioRef, r: ToolResult) => Promise<ToolResult>, takeStoppedByPlay: (fullId: string) => ToolResult|null, beforeStart?: (t: StudioRef) => Promise<void>, startFailed?: (t: StudioRef) => void}} [recordings]
@@ -269,10 +270,11 @@ export class Router {
    * Where a test copy may go, best first (see playtestPick.js). The caller
    * supplies what the router does not track: open copies, queue lengths and
    * sign-in state per machine.
-   * @param {{asked?: string|null, state?: Record<string, Partial<Pick<PickMachine, 'copies'|'queue'|'signIn'>>>}} [o]
+   * @param {{asked?: string|null, state?: Record<string, Partial<Pick<PickMachine, 'copies'|'queue'|'signIn'>>>, trial?: boolean}} [o]
+   *   trial: for the trial that brings a machine back into the pool: being out of it does not count
    */
-  pickPlaytestMachines({ asked, state = {} } = {}) {
-    const machines = [...this.backends.values()].map((b) => ({ ...machineBasics(b), studioTools: this.studioToolsListed(b.id), linkStale: this.hooks.linkStale?.(b.id) === true, unanswered: this.hooks.hostUnanswered?.(b.id) ?? null, updating: this.hooks.hostUpdating?.(b.id) ?? null, ...state[b.id] }));
+  pickPlaytestMachines({ asked, state = {}, trial = false } = {}) {
+    const machines = [...this.backends.values()].map((b) => ({ ...machineBasics(b), studioTools: this.studioToolsListed(b.id), linkStale: this.hooks.linkStale?.(b.id) === true, unanswered: this.hooks.hostUnanswered?.(b.id) ?? null, updating: this.hooks.hostUpdating?.(b.id) ?? null, outOfPool: trial ? null : this.hooks.outOfPool?.(b.id) ?? null, ...state[b.id] }));
     return pickPlaytestMachines({ rules: this.rules, machines, hub: this.hub(), asked });
   }
 

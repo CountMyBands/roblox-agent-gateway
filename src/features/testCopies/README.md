@@ -60,12 +60,18 @@ const testCopies = createTestCopies({ ...ctx, deps: { ...deps, launch, signIn: s
 | `fetch` | Roblox downloads | global `fetch` |
 | `gitState(folder)` | the repo commit a copy was made next to | read-only `git rev-parse` / `git status` |
 | `queueLength(machine)` | the playtests feature | 0 |
-| `isActive(targetStudioId)` | a playtest is held or a call is running there (playtests + router) | never active |
+| `isActive(targetStudioId)` | a playtest is held or a call is running there, or in any Studio of its multi-client test (`studios.sessionOf`) | never active |
 | `unresponsive()` | the health feature's quarantined Studios `[{targetStudioId, since, quarantined}]` | none |
 
 Picking a machine waits at most `TEST_COPIES_PICK_SIGN_IN_WAIT_MS` for each machine's sign-in check, and a check already past that wait is not waited for again, so one slow machine does not hold every copy. On the hub, the copies folder keeps `TEST_COPIES_KEEP_ON_HUB` files; a new copy gets the current time (an old `place_file` keeps its own otherwise) and is never pruned, nor is the file of a copy still listed.
 
-The integrator also calls `testCopies.copies.windowGone(target_studio_id)` when a window leaves its machine's list (`studios.onGone`), and `testCopies.copies.touch(target_studio_id)` before and after every tool call that names a Studio (`TEST_COPIES_TOUCH_ON_EVERY_CALL`; after the call with the tool and its arguments, so a copy that was used but closed without Play or run_playtest is written to Activity, `TEST_COPIES_FLAG_UNPLAYED`), and `start()` / `stop()` for the sweep timers.
+The integrator also calls `testCopies.copies.windowGone(target_studio_id)` when a window leaves its machine's list (`studios.onGone`), and `testCopies.copies.touch(target_studio_id)` before and after every tool call that names a Studio (`TEST_COPIES_TOUCH_ON_EVERY_CALL`; a call in one Studio of a multi-client test touches all of them, so the copy it runs from is never closed as unused while its server or a player is in use; after the call with the tool and its arguments, so a copy that was used but closed without Play or run_playtest is written to Activity, `TEST_COPIES_FLAG_UNPLAYED`), and `start()` / `stop()` for the sweep timers.
+
+## Only current code, and trials
+
+The answer's `rojo_sync` says what the sync into the opened copy did (`TEST_COPIES_ROJO_SYNC`): `synced: false` with an `error` or a `skipped` reason, plus `nothing_to_sync: true` when the project's file maps no files. open_test_copy keeps a copy without the current code and warns; run_playtest closes it untested (`features/scripted/README.md`).
+
+`copies.openTrial(machine, {purpose, run, waitSeconds})` opens the trial of a machine out of the playtest pool (`playtests.takeOutFailingMachines`, `features/scripted/README.md`): a copy of an empty place, opened as any copy is. It never waits in the line below: with no room there now it answers `refused: true` at once. `copies.playtestMachines({trial: true})` counts machines that are out, and `copies.machinesOut()` gives why each is.
 
 ## Waiting for room
 

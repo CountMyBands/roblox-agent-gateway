@@ -69,6 +69,8 @@ import {
   PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR, PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT,
 } from '../../constants/playtests.js';
 import { createAgentTests } from './agentTests.js';
+import { createMachineHealth } from './machineHealth.js';
+import { causeOf } from '../launch/copyStreaks.js';
 import { createNetwork, parseNetwork } from './network.js';
 import { pickedText, playtestOrder } from '../../core/playtestPick.js';
 import { agentPlay } from '../playtests/agentPlay.js';
@@ -530,6 +532,8 @@ export function createFeature(ctx) {
       return { id, slots: Math.max(0, cap - others), cap, others };
     });
   }
+  /** Why no machine takes a copy now, when they are only out until their trial passes (playtests.takeOutFailingMachines). @returns {string} */
+  const outText = () => (machinesNow().length ? '' : (deps.testCopies?.copies?.machinesOut?.() ?? []).join('; '));
   /** Slots on every machine there is now. */
   const slotsNow = () => machinesNow().reduce((a, m) => a + m.slots, 0);
   /**
@@ -719,8 +723,11 @@ export function createFeature(ctx) {
   const cancelledWhy = (callCtx) => (callCtx.runId && cancelled.has(callCtx.runId) ? PLAYTESTS_SCRIPTED_CANCEL_TEXT : null);
   /** Throws once the run is cancelled. @param {RunCallCtx} callCtx */
   const halt = (callCtx) => { const why = cancelledWhy(callCtx); if (why) throw new Error(why); };
-  /** The update waiting ends queued runs: a normal hold, not a drain one (APP_UPDATE_DRAIN). */
-  const endsQueued = () => Boolean(deps.updateEndsQueued ? deps.updateEndsQueued() : deps.updatePending?.());
+  /**
+   * The update waiting ends queued runs: a normal hold, not a drain one (APP_UPDATE_DRAIN). A drain waits for them, but
+   * not when they wait for a trial (playtests.takeOutFailingMachines): none starts while an update waits.
+   */
+  const endsQueued = () => Boolean(deps.updateEndsQueued ? deps.updateEndsQueued() || (deps.updatePending?.() && outText()) : deps.updatePending?.());
   /** A queued group's place in the whole line (1 = next), or null when it is not waiting. @param {Group} group */
   function positionOf(group) {
     if (group.phase !== 'queued') return null;
@@ -741,6 +748,8 @@ export function createFeature(ctx) {
     const minutes = Math.max(1, Math.round(estimateSeconds(position) / 60)); // not-a-rule: seconds to minutes
     // Why it waits, as Devices counts it (the user saw an agent told "full" while Devices counted fewer).
     const taken = slotsText();
+    const out = outText();
+    if (out) return `waiting in line for a test copy: ${position === 1 ? 'next' : `${position - 1} ahead`}; no machine can take one now: ${out}`;
     return `waiting in line for a test copy: ${position === 1 ? 'next' : `${position - 1} ahead`}, about ${minutes} min${taken ? `; ${taken}` : ''}`;
   }
   /** Everyone still in line hears their new place. */
@@ -781,7 +790,7 @@ export function createFeature(ctx) {
       const taken = slotsText();
       activity.decide({
         rule: weight > 1 ? 'playtests.scripted.maxClients' : 'testCopies.maxPerMachine', action: 'hold',
-        summary: `${label} waits in line for ${needs}: ${taken || 'no machine in Playtest or Both mode can take a copy now'}, and ${front ? 0 : slotQueue.length} ${!front && slotQueue.length === 1 ? 'run waits' : 'runs wait'} ahead${front ? ' (it goes first: its last copy was on a machine that could not run it)' : ''}`,
+        summary: `${label} waits in line for ${needs}: ${taken || outText() || 'no machine in Playtest or Both mode can take a copy now'}, and ${front ? 0 : slotQueue.length} ${!front && slotQueue.length === 1 ? 'run waits' : 'runs wait'} ahead${front ? ' (it goes first: its last copy was on a machine that could not run it)' : ''}`,
         detail: { running: runningNow(), slots: Object.fromEntries(busy), label, ahead: front ? 0 : slotQueue.length, weight },
       });
     }
@@ -817,6 +826,13 @@ export function createFeature(ctx) {
     if (!slotQueue.length) { noMachineSince = null; return false; }
     const machines = machinesNow();
     let any = false;
+    if (!machines.length && outText()) {
+      // Only out of the playtest pool until a trial passes (playtests.takeOutFailingMachines): they wait on for it.
+      noMachineSince = null;
+      if (endsQueued()) updateHeld();
+      if (slotQueue.length) armRecheck();
+      return false;
+    }
     if (!machines.length) {
       // No machine can take a copy now (down, signed out, open_test_copy off): wait for one to come (back), then each
       // goes on to open its copy, which refuses with the reason (PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS).
@@ -1140,6 +1156,64 @@ export function createFeature(ctx) {
   /** Every share's wrap-up still going (idle()). @type {Set<Promise<void>>} */
   const tails = new Set();
 
+  // ------------------------------------------------------------ machines out of the playtest pool
+  // playtests.takeOutFailingMachines (machineHealth.js): fed by the launches of test copies (launchSettled) and by
+  // multiSession; a machine it took out comes back once tryOut passes there.
+
+  /** Machines whose trial runs now, for a pending update. @type {Map<string, string>} */
+  const trials = new Map();
+  /**
+   * One trial: a copy of an empty place opens there, connects, plays and stops.
+   * @param {string} machine @returns {Promise<import('./machineHealth.js').Trial>}
+   */
+  async function tryOut(machine) {
+    const copies = deps.testCopies?.copies;
+    if (!copies?.openTrial || !copies.playtestMachines?.({ trial: true }).includes(machine)) return { notNow: 'it can take no test copy now' };
+    if (deps.updatePending?.()) return { notNow: 'an update waits' };
+    const label = `Playtest trial of ${machineLabel(machine)}`;
+    const runId = `trial_${randomId()}`;
+    trials.set(machine, `${label} (${runId})`);
+    /** @type {string|null} */
+    let target = null;
+    try {
+      const value = await copies.openTrial(machine, { purpose: label, run: runId, waitSeconds: PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS });
+      if (value.refused) return { notNow: String(value.error ?? value.opened?.message ?? 'refused') };
+      if (value.opened?.target_studio_id) target = String(value.opened.target_studio_id);
+      if (!target || value.opened.status !== 'connected') return { ok: false, why: `the copy did not open: ${String(value.error ?? value.opened?.message ?? value.opened?.status).slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}` };
+      openCopies.add(target);
+      copies.notePlaytest?.(target);
+      await playTurn(target, label, { runId }, '', () => {});
+      const started = await callPlay('start_stop_play', { target_studio_id: target, is_start: true });
+      if (started.isError && !/READY/.test(started.text)) return { ok: false, why: `Play did not start: ${started.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}` };
+      const ended = await callPlay('start_stop_play', { target_studio_id: target, is_start: false });
+      return ended.isError ? { ok: false, why: `Play did not stop: ${ended.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}` } : { ok: true };
+    } finally {
+      if (target) {
+        deps.playtests?.playtests?.endTurnsOf?.('run', runId);
+        const closing = await closeCopy(target, label);
+        if (!closing.closed) await closing.settled;
+      }
+      trials.delete(machine);
+    }
+  }
+  const health = createMachineHealth({
+    rules: ctx.rules, activity, now, trial: tryOut, label: machineLabel,
+    ...(ctx.dataDir ? { dataDir: ctx.dataDir } : {}), ...(deps.sleep ? { sleep: deps.sleep } : {}),
+    known: (machine) => router?.backends?.has?.(machine) !== false,
+    // Runs in line go on at once when a machine comes back, and hear why they wait when the last one leaves.
+    changed: () => { admit(); moved(); },
+  });
+  const unsubscribeRules = ctx.rules.onValues?.(() => health.settingsChanged()) ?? (() => {});
+  /**
+   * A launch that settled (the launcher's onSettled): a test copy's says whether its machine opens and connects one.
+   * @param {import('../launch/launcher.js').LaunchRecord} record
+   */
+  function launchSettled(record) {
+    if (!record.testCopy || !record.launched || record.byUser || record.signedOut) return;
+    if (record.outcome === 'connected') health.note(record.machine, 'copy', true);
+    else if (record.outcome === 'failed' || record.outcome === 'open_without_mcp') health.note(record.machine, 'copy', false, causeOf(record));
+  }
+
   // ------------------------------------------------------------ multi-client sessions
   // A suite asking for clients (`-- clients = N`, or clients: N) plays in a Studio multiplayer test started from the
   // copy's Edit: a server process and N client processes beside the copy. The gateway's own script in the test server
@@ -1377,11 +1451,11 @@ export function createFeature(ctx) {
    * its Studios are gone and the gateway's scripts are out of the copy. Players that never joined, or a copy Studio
    * could not read the report from, are not run (notRunCase): no test answered. A test that gives no report in its time
    * while the copy still answers fails: what runs in it does not end.
-   * @param {{target: string, session: string[], clients: number, suiteTimeoutMs: number, label: string, of: string, say: (text: string) => void, lap: (key: string) => void, wire?: boolean, lag?: number, clip?: boolean}} o
+   * @param {{target: string, session: string[], clients: number, suiteTimeoutMs: number, label: string, of: string, say: (text: string) => void, lap: (key: string) => void, cancelled: () => boolean, wire?: boolean, lag?: number, clip?: boolean}} o
    *   lag: run_playtest network's delay: the test's server and players start with it (network.withSpawn)
    * @returns {Promise<{report: Record<string, *>, errors: string[], wire: string[], notes: string[], clip?: string, clipError?: string, clipWarning?: string}>}
    */
-  async function multiSession({ target, session, clients, suiteTimeoutMs, label, of, say, lap, wire = false, lag = 0, clip = false }) {
+  async function multiSession({ target, session, clients, suiteTimeoutMs, label, of, say, lap, cancelled, wire = false, lag = 0, clip = false }) {
     say(`playing suites ${session.join(', ')} in ${target} with a server and ${clients} clients${wire ? ', metering their wire' : ''}${of}`);
     const suite = session.join(', ');
     // The test's server waits for the clients (boot), for the wire samplers (metered), runs the suites, waits for the
@@ -1398,6 +1472,8 @@ export function createFeature(ctx) {
     let unread = null;
     /** @type {{studio: string|null, error?: string, clip?: string, clipWarning?: string}|null} the clip of the test's first player */
     let filming = null;
+    /** Whether its machine got the test's server and every player up (playtests.takeOutFailingMachines). @param {boolean} ok @param {string} [why] */
+    const broughtUp = (ok, why = '') => (!ok && cancelled() ? undefined : health.note(machineOf(target), 'session', ok, why.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)));
     try {
       const guard = deps.playtests?.playtests?.play?.guardedStart;
       for (let attempt = 1; ; attempt++) {
@@ -1422,6 +1498,7 @@ export function createFeature(ctx) {
           ? (await network.withSpawn({ machine: at, lag, label, copy: target }, spawn)).value
           : PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE && at ? await network.starting(at, spaced) : await spaced();
         if (!began.ok) throw new Error(`the multi-client test was not started: ${began.error}`);
+        if (began.value.isError && (PLAY_CRASH.test(began.value.text) || callFault(began.value) === 'roblox')) broughtUp(false, 'Studio did not start the test');
         if (began.value.isError && PLAY_CRASH.test(began.value.text)) throw playCrashError(`the multi-client test did not start: ${began.value.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
         if (began.value.text !== 'STARTED') throw faulted(`the multi-client test did not start: ${began.value.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`, callFault(began.value));
         const join = /** @type {Awaited<ReturnType<typeof joinCheck>>} */ (joined);
@@ -1434,6 +1511,7 @@ export function createFeature(ctx) {
           // Ending its Studios ends the test: the copy's Edit answers this id at once and can start another.
           await deps.testCopies?.copies?.stopPlayChildren?.(target).catch(() => null);
           const polled = await luau(target, multiPollLuau(id), 'Edit', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS);
+          if (polled.isError && COPY_LOST.test(polled.text)) broughtUp(false, why);
           if (polled.isError && COPY_LOST.test(polled.text)) throw copyLostError(`${why}, and then the copy gave no answer: ${polled.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`, [], [], callFault(polled));
           const after = polled.text;
           unread = callFault(polled);
@@ -1442,7 +1520,7 @@ export function createFeature(ctx) {
           try { ending = JSON.parse(after); } catch { /* not a report */ }
           // Only the test's own "ended without a report" (or a failed start) is an ended stall; a real report stands.
           const stalled = after === 'WAITING' || (Array.isArray(ending?.Cases) && ending.Cases.length === 1 && ending.Cases[0]?.Case === '(run)');
-          if (!stalled) { raw = after; break; }
+          if (!stalled) { broughtUp(true); raw = after; break; }
           // Players whose Studios run but never connected: a wrong start, reported, never tried again (orchestrator, 2026-12-08).
           const again = !join.unconnected && attempt < PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES && after !== 'WAITING';
           activity.decide({
@@ -1452,8 +1530,10 @@ export function createFeature(ctx) {
           });
           if (again) { say(`${why}; starting the test again in ${target}${of}`); continue; }
           neverJoined = join.unconnected ? why : `${why} (${attempt === 1 ? 'one try' : `${attempt} tries`})`;
+          broughtUp(false, why);
           break;
         }
+        if (join.joined) broughtUp(true);
         if (wire) metering = wireMeter({ target, id, clients, suite, suiteTimeoutMs, label, ended: () => ended }).catch((e) => ({ lines: [], note: errorText(e) }));
         // A clip: the test's first player, its own Studio, recorded from now until its report is in.
         if (clip) {
@@ -1775,7 +1855,7 @@ export function createFeature(ctx) {
           const wire = session.some((name) => wired.includes(name));
           let played;
           try {
-            played = await multiSession({ target: /** @type {string} */ (target), session, clients, suiteTimeoutMs, label, of, say, lap, wire, lag: lagged ? lag : 0, clip: clip && n === 0 });
+            played = await multiSession({ target: /** @type {string} */ (target), session, clients, suiteTimeoutMs, label, of, say, lap, cancelled: () => Boolean(cancelledWhy(callCtx)), wire, lag: lagged ? lag : 0, clip: clip && n === 0 });
           } catch (e) {
             // The copy went away before any suite answered: the share goes back in line (runShare).
             if (/** @type {*} */ (e)?.playCrash) playCrashed = reports.length === 0;
@@ -2979,6 +3059,8 @@ export function createFeature(ctx) {
     accountWarnings: () => [...accountWarnings.values()].map((w) => ({ ...w })),
     /** A machine joined, left, or had Playtests here or its slots changed: the line looks again now, not at its next recheck (PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS). */
     machinesChanged: () => { if (admit()) moved(); void network.recover().catch(() => {}); },
+    /** playtests.takeOutFailingMachines: why a machine is out of the playtest pool and when its next trial is (null: it is in), the trial running there, and what the launcher feeds it. */
+    machineHealth: { outOf: health.outOf, trialOn: (/** @type {string} */ machine) => trials.get(machine) ?? null, launchSettled },
     /**
      * Background runs still going whose call has answered, and copies still stopping and closing after their run
      * answered (E1), for a pending update (the router's playtestsRunning): the update waits for them by name, as it
@@ -2987,7 +3069,7 @@ export function createFeature(ctx) {
      */
     detached: () => [
       ...recent.filter((r) => r.state === 'running' && live.get(r.id)?.detached).map((r) => `${r.label} (${r.id}, started ${r.startedAt.slice(11, 16)}Z)`), // not-a-rule: the time part of an ISO string
-      ...wrappingUp.values(),
+      ...wrappingUp.values(), ...trials.values(),
     ],
     /** Resolves once every copy's Play stop, network restore and close after its run answered is done (tests, shutdown). */
     idle: async () => { while (tails.size) await Promise.allSettled([...tails]); },
@@ -2995,11 +3077,14 @@ export function createFeature(ctx) {
     updateHeld,
     /** Fills deps after creation (hooks are read at call time). @param {Partial<Deps>} more */
     setHooks(more) { Object.assign(deps, more); },
+    start: () => health.start(),
     /** Resolves once the recent runs on disk are up to date (PLAYTESTS_SCRIPTED_RUNS_FILE). */
     flushRuns,
     /** Closes the copies runs still have open, never holding the quit longer than PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS. */
     async stop() {
       stopping = true;
+      health.stop();
+      unsubscribeRules();
       if (recheck) { clearTimeout(recheck); recheck = null; }
       await flushRuns();
       const left = [...openCopies, ...stranded.keys()];

@@ -516,6 +516,23 @@ test('testCopies.idleCloseMinutes ends an unused Play turn too (the user 2026-12
   assert.equal(s.feature.playtests.holderOf('pc:a').state, 'playing', '0: held until Play stops');
 });
 
+test('an unused Play turn does not end while a call runs in any Studio of its multi-client test', async (t) => {
+  let now = Date.parse('2026-12-09T19:03:00Z');
+  const mac = fakeBackend('mac', [{ id: 'a', name: 'A' }, { id: 'server', name: 'A server' }]);
+  const s = setup([mac], { now: () => now });
+  t.after(s.stop);
+  s.studios.sessionOf = () => ['mac:a', 'mac:server'];
+  await s.json('wait_for_playtest', { target_studio_id: 'mac:a', label: 'duel', wait_seconds: 0 });
+  await s.call('start_stop_play', { target_studio_id: 'mac:a', is_start: true });
+  now += 11 * 60 * 1000;
+  await s.studios.busyWhile('mac:server', async () => {
+    await s.feature.playtests.queue.sweep();
+    assert.equal(s.feature.playtests.holderOf('mac:a').state, 'playing', "a call runs in the test's server");
+  });
+  await s.feature.playtests.queue.sweep();
+  assert.equal(s.feature.playtests.holderOf('mac:a'), null, 'nothing runs in any of them: unused');
+});
+
 test("PLAYTESTS_ONLY_GATEWAY_WINDOWS: no turn, no Play and no automatic pick in the user's own Studio or a Start Page window", async (t) => {
   const mac = fakeBackend('mac', [{ id: 'mine', name: 'Guns', place: place(1, 'Guns') }, { id: 'copy', name: 'Guns copy', place: place(1, 'Guns') }]);
   const s = setup([mac], { values: { machines: { mac: { 'machines.mode': 'both' } } }, hooks: { openedAs: (id) => (id === 'mac:copy' ? { launched: true } : null) } });
