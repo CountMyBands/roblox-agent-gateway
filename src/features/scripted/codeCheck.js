@@ -53,7 +53,7 @@ const sideOf = (c) => ({ confirmed: c.Matched, ...(Object.keys(c.Away ?? {}).len
  *   luau: (target: string, code: string, datamodel: 'Edit'|'Server'|'Client', timeoutMs: number) => Promise<Answer>, callFault: (r: Answer) => string|null, lostError: (r: Answer) => Error|null,
  *   activity: import('../../core/activity.js').Activity, now: () => number, sleep: (ms: number) => Promise<void>,
  *   listStudios: () => (() => Promise<{studios: {target_studio_id: string, playSessions?: {target_studio_id: string, role: string}[]}[]}>)|undefined,
- * }} o  lostError: the error of a copy that stopped answering, or null when it still answers
+ * }} o  lostError: the error of a copy that stopped answering in Play, or null when it still answers
  */
 export function createCodeCheck({ luau, callFault, lostError, activity, now, sleep, listStudios }) {
   /**
@@ -76,7 +76,8 @@ export function createCodeCheck({ luau, callFault, lostError, activity, now, sle
         await sleep(PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS);
         continue;
       }
-      if (r.isError) throw lostError(r) ?? deliveryError(`${datamodel === 'Edit' ? 'the copy' : `the ${datamodel.toLowerCase()}`} could not say which code it has: ${said}`, callFault(r) ?? 'gateway');
+      // Before Play nothing has run yet: a copy lost then never got as far as holding the run's code, a delivery fault too.
+      if (r.isError) throw (datamodel === 'Edit' ? null : lostError(r)) ?? deliveryError(`${datamodel === 'Edit' ? 'the copy' : `the ${datamodel.toLowerCase()}`} could not say which code it has: ${said}`, callFault(r) ?? 'gateway');
       try { return JSON.parse(r.text); } catch { throw deliveryError(`the code check's answer could not be read: ${said}`); }
     }
   }

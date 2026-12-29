@@ -272,6 +272,18 @@ test('after boot: a server or client running other code, or a Play that did not 
   assert.deepEqual(shown.code.checked.server, { confirmed: 9, not_there: { ReplicatedStorage: 1 } });
 });
 
+test('a copy that goes away while its code is checked, before Play or in it: another one runs the tests', async () => {
+  for (const side of ['Edit', 'Server']) {
+    const w = world({
+      machines: () => ['win', 'home'],
+      studio: (kind, target, _code, dm) => (kind === 'checkSources' && dm === side && w.copies.get(target).n === 1 ? text("could not run 'execute_luau': MCP error -32000: Connection closed", true) : undefined),
+    });
+    const { shown } = await w.run({ project: 'Game' });
+    assert.deepEqual([shown.verdict, shown.requeued], ['passed', 1], `${side}: ${shown.reason}`);
+    assert.equal(w.opens().length, 2);
+  }
+});
+
 const DUEL = { repo: { serverSuites: ['Duel'], clientSuites: [] }, files: { 'src/Server/Services/Core/PlayTest/Suites/Duel.lua': '-- clients = 2\nreturn "duel"' } };
 const states = (w) => w.checks.filter((c) => c.tool === 'codeState').map((c) => /local SET = "([^"]+)"/.exec(c.code)?.[1]).filter(Boolean);
 
