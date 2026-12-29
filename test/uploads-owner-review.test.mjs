@@ -9,8 +9,9 @@ import { UPLOADS_OWNER_REVIEW_CONFIRM_TEXT } from '../src/constants/uploads.js';
 const images = (dir, ...names) => names.map((n) => ({ file: writePng(dir, n) }));
 const uploadsTo = (u) => u.roblox.calls.filter((c) => c.path === '/assets/v1/assets').length;
 
+/** A request the screening declined. Its answer comes as soon as that is so; the wait is long, so a busy PC never gets "pending". */
 async function declined(o = {}) {
-  const u = await makeUploads({ provider: fakeProvider(verdictsByLabel({ 'x.png': 'violation', 'y.png': 'violation' }, 'prominent blood splatter')), ...o });
+  const u = await makeUploads({ provider: fakeProvider(verdictsByLabel({ 'x.png': 'violation', 'y.png': 'violation' }, 'prominent blood splatter')), ...o, deps: { approvalWaitMs: 30_000, ...o.deps } });
   await addAccount(u);
   const r = await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'x.png', 'y.png'), model: MODEL });
   assert.equal(r.data.state, 'denied');

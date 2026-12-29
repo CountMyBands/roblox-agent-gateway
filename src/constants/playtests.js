@@ -716,16 +716,6 @@ export const PLAYTESTS_SCRIPTED_ROOM_WAIT_FREES_LAUNCH_TURN = true;
 export const PLAYTESTS_SCRIPTED_ROOM_GONE_TEXT = "'{machine}' has no room left for this copy: {why}";
 
 /**
- * Wait for a scripted copy to open (s).
- *
- * Why: Downloading, delivering and opening a copy takes a couple of minutes on a busy machine.
- * v2: lib/scripted-playtests.js:296
- * Applies to: run_playtest
- * Was the fixed rule playtests.scripted.copyOpenWaitSeconds.
- */
-export const PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS = 150;
-
-/**
  * How long the gateway waits for a copy to drop its unit report once it has read it (ms; units-ack.luau). Best effort:
  * a lost ack leaves the report in the copy until it closes.
  *

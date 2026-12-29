@@ -851,14 +851,16 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
 
   /**
    * open_place. Answers v2's shape: {ok, status, machine, place, message, ...}.
-   * @param {Record<string, *>} args @param {{testCopy?: boolean, byUser?: boolean, onLaunched?: () => void}} [o] testCopy: opened by open_test_copy;
+   * @param {Record<string, *>} args @param {{testCopy?: boolean, byUser?: boolean, userClick?: boolean, onLaunched?: () => void, wanted?: () => boolean}} [o] testCopy: opened by open_test_copy;
    *   byUser: the user opened it from the dashboard (Projects' Open in Studio): the same rules, but the window is their own
    *   (openedAs says launched: false, so agents never take its sync, close or restart it), and a refusal carries its reason;
    *   userClick: the user's own Open or Restart click, whoever's window it is: the relaunch cooldown never holds it;
-   *   onLaunched: called once the launch itself is done (or nothing was launched), before the wait for its connection
+   *   onLaunched: called once the launch itself is done (or nothing was launched), before the wait for its connection;
+   *   wanted: a caller inside the gateway with no call timeout to stay under waits until the launch settles
+   *   (STUDIO_LAUNCH_CONNECT_TIMEOUT_MS after it at most) for as long as this says it still wants it, whatever wait_seconds says
    * @returns {Promise<Answer>}
    */
-  async function open(args = {}, { testCopy = false, byUser = false, userClick = false, onLaunched } = {}) {
+  async function open(args = {}, { testCopy = false, byUser = false, userClick = false, onLaunched, wanted } = {}) {
     const parsed = parseSpec(args);
     if ('error' in parsed) {
       const d = activity.decide({ constant: 'launches.STUDIO_LAUNCH_VALIDATE_ARGS', action: 'refuse', summary: `Refused open_place: ${parsed.error}`, detail: { problem: parsed.error } });
@@ -918,8 +920,8 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
 
     const { promise, record } = outcome.watch;
     while (!TERMINAL.has(record.outcome) && !draining.signal.aborted && !stopped()) {
-      const left = deadline - now();
-      if (left <= 0) break;
+      const left = wanted ? STUDIO_LAUNCH_POLL_MS : deadline - now();
+      if (wanted ? !wanted() : left <= 0) break;
       const nap = new AbortController();
       const wake = () => nap.abort();
       for (const s of [stopping.signal, draining.signal]) s.addEventListener('abort', wake, { once: true });
