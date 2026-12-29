@@ -742,7 +742,7 @@ test('several machines: a copy asked for one machine waits only behind copies th
   assert.equal(forHome.ok, true, JSON.stringify(forHome));
   assert.equal(forHome.machine, 'home');
   assert.ok(forHome.opened.target_studio_id.startsWith('home:'));
-  // One that may go anywhere still waits behind the Mac's: it could take the room that frees there.
+  // One that may go anywhere takes no room that frees on the Mac ahead of it (home is full too by now).
   const anywhere = s.tc.copies.open({ project: 'harbor', purpose: 'any' }, { room: { waitMs: Infinity } });
   void s.clock.sleep(10_000).then(() => mac.stopStudio(holder));
   const m = await forMac;
@@ -750,6 +750,44 @@ test('several machines: a copy asked for one machine waits only behind copies th
   assert.equal(m.machine, 'agent');
   assert.deepEqual([...new Set(places)], [1], 'first in its own line all along');
   assert.equal((await anywhere).ok, true);
+});
+
+test('a copy asked for a full machine holds nobody else: one that may go anywhere takes the room of another machine, never the room kept for the one ahead, and those behind it move too', async (t) => {
+  const s = await setup({
+    machines: [{ id: 'win' }, { id: 'agent', os: 'mac', remote: true }, { id: 'home', os: 'windows', remote: true }],
+    values: { machines: { agent: { 'machines.mode': 'both', 'testCopies.maxPerMachine': 1 }, home: { 'machines.mode': 'both', 'testCopies.maxPerMachine': 2 } } },
+  });
+  const mac = s.hosts.get('agent');
+  const holder = mac.addProcess({ file: '/Users/tester/.rag/places/other-20261207-110000.v3.rbxl' }, 60);
+  /** Ends every wait when the test ends, so a failure is told instead of hanging. @type {string|null} */
+  let over = null;
+  t.after(() => { over = 'the test is over'; s.tc.copies.wakeWaiters(); });
+  const wait = (/** @type {Record<string, *>} */ args, /** @type {*[]} */ why = []) => s.tc.copies.open({ project: 'harbor', ...args }, { room: { waitMs: Infinity, giveUp: () => over, onWait: (/** @type {*} */ at) => why.push(at) } });
+  const forMac = wait({ machine: 'agent' });
+  await s.clock.sleep(1_000);
+  assert.equal(s.tc.copies.waitingForRoom(), 1);
+  // The Mac is full and has someone waiting; home has room for two.
+  const both = Promise.all([wait({}), wait({ machine: 'home' })]);
+  const stuck = setTimeout(() => { over = 'still waiting behind the one for the Mac'; s.tc.copies.wakeWaiters(); }, 5_000);
+  const [anywhere, forHome] = await both;
+  clearTimeout(stuck);
+  assert.deepEqual([anywhere.ok, anywhere.machine, forHome.ok, forHome.machine], [true, 'home', true, 'home'], JSON.stringify([anywhere, forHome]));
+  assert.equal(s.tc.copies.waitingForRoom(), 1, 'only the one for the Mac still waits');
+
+  // Every machine full: the next one that may go anywhere looks first when the Mac frees, and leaves it to the one ahead.
+  /** @type {*[]} */
+  const why = [];
+  const next = wait({}, why);
+  await s.clock.sleep(1_000);
+  assert.equal(s.tc.copies.waitingForRoom(), 2);
+  mac.stopStudio(holder);
+  const m = await forMac;
+  assert.deepEqual([m.ok, m.machine], [true, 'agent'], JSON.stringify(m));
+  assert.equal(s.tc.copies.waitingForRoom(), 1, 'the newcomer did not take the room on the Mac');
+  assert.match(why.at(-1).why, /'home': 2 of 2 in use/);
+  await s.close(anywhere.opened.target_studio_id);
+  const n = await next;
+  assert.deepEqual([n.ok, n.machine], [true, 'home'], JSON.stringify(n));
 });
 
 /**
