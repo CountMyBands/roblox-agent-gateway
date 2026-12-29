@@ -102,6 +102,15 @@ export default [
     agentText: "'{device}' may not manage keys: turn on \"Can manage keys\" for it on the hub.",
     appliesTo: [...views, 'Keys'], v2: 'lib/request-guard.js:27-42 (HUB_ONLY: no device could)',
   }),
+  // Read by src/features/blender for an agent whose calls come through that machine's app.
+  defineRule({
+    id: 'devices.canRunBlender', title: 'Can run Blender on other machines', group,
+    type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
+    why: "On: agents on this machine can send Blender jobs to every machine that can open Blender, the hub included. A job is a Python script that can read and change files where it runs. Off: they can run Blender on this machine only. Only the hub can change this.",
+    learnedFrom: { date: '2026-12-29', ref: 'Blender jobs: the first tool that runs a program an agent wrote on another machine' }, applies: 'immediately',
+    agentText: "Agents on '{device}' may run Blender on '{device}' only: the user turns on \"Can run Blender on other machines\" for it on the hub.",
+    appliesTo: [...views, 'run_blender'], v2: 'none: new in v3',
+  }),
   defineRule({
     id: 'devices.canChangeSettings', title: 'Can change all settings', group,
     type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',

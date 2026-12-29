@@ -400,16 +400,17 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   const trySend = (session, message) => { try { sendTo(session, message); } catch { /* closed: nothing to tell */ } };
 
   /**
-   * A request to an app, answered or failed within timeoutMs.
-   * @param {Session} session @param {string} method @param {*} params @param {number} timeoutMs @returns {Promise<*>}
+   * A request to an app, answered or failed within timeoutMs. quiet: a missed answer says nothing about the machine
+   * (load.read, which only Devices shows).
+   * @param {Session} session @param {string} method @param {*} params @param {number} timeoutMs @param {{quiet?: boolean}} [o] @returns {Promise<*>}
    */
-  function request(session, method, params, timeoutMs) {
+  function request(session, method, params, timeoutMs, { quiet = false } = {}) {
     return new Promise((resolve, reject) => {
       const id = nextId++;
       const timer = setTimeout(() => {
         session.pending.delete(id);
         // DEVICES_UNANSWERED_SKIPS_PLAYTESTS: test copies go elsewhere until it answers a request again.
-        session.unanswered = { method, at: now() };
+        if (!quiet) session.unanswered = { method, at: now() };
         reject(new Error(`'${session.machine}' did not answer ${method} within ${Math.round(timeoutMs / 1000)} s`));
       }, timeoutMs);
       timer.unref?.();
@@ -424,12 +425,12 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
 
   /**
    * A request to a machine's app; NotConnected while it has none.
-   * @param {string} machine @param {string} method @param {*} [params] @param {{timeoutMs?: number}} [o]
+   * @param {string} machine @param {string} method @param {*} [params] @param {{timeoutMs?: number, quiet?: boolean}} [o]
    */
-  function call(machine, method, params = {}, { timeoutMs = requestTimeoutMs } = {}) {
+  function call(machine, method, params = {}, { timeoutMs = requestTimeoutMs, quiet = false } = {}) {
     const session = sessions.get(machine);
     if (!session) return Promise.reject(new NotConnected(waiting(machine)));
-    return request(session, method, params, timeoutMs);
+    return request(session, method, params, timeoutMs, { quiet });
   }
 
   /** The line for a method an app did not offer (DEVICES_APP_LACKS_METHOD_TEXT). @param {Session} session @param {string} method */

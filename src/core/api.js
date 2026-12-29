@@ -213,7 +213,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   api.get('/status', (_req, res) => { res.json({ ...router.status(), version: info().version, ...(desktop ? { desktop: desktop() } : {}) }); });
   // The app's tray and badge (src/core/tray.js): the hub's app reads it in-process, a paired device's app asks here.
   // A device that may not approve uploads has none waiting for it: no badge, no "Approval needed".
-  api.get('/tray', need('any'), route((_req, res) => trayStatus({ router, signIn, uploads, desktop, problems: features.problems, approves: may(callerOf(res), 'devices.canApprove') })));
+  api.get('/tray', need('any'), route((_req, res) => trayStatus({ router, signIn, uploads, desktop, problems: features.problems, load: features.deviceLoad, approves: may(callerOf(res), 'devices.canApprove') })));
   // App updates for paired devices (app/releases.js), when the app runs this gateway.
   if (releases) api.use('/updates', releases.router({ any: need('any'), manage: need('devices.canManageMachines', 'check for app updates') }));
   // npm run update, after packing (APP_UPDATE_WAITS_FOR_PLAYTESTS): POST {by} turns new playtests away while the
@@ -284,7 +284,12 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     // run_playtest's copy shares (scripted holds): one still starting before the list has it, and the room a multi-client
     // copy keeps for its server and players, as rows: the "N of M" and its rows count what agents are told is in use.
     // A test nobody holds room for (an agent started it in its copy, or the user in a Studio) is counted from its windows.
-    const held = heldRows(features.scripted?.holds?.() ?? [], listedCopies, playSessionsOf(listed));
+    // Blender jobs (features/blender) take test slots too: each is a row of its own, with the slots it takes.
+    const blenderJobs = (features.blender?.rows() ?? []).map((/** @type {import('../features/blender/index.js').JobRow} */ j) => ({
+      target: '', machine: j.machine, file: '', project: '', purpose: j.purpose, kind: 'test', openedAt: j.startedAt ?? j.since, lastUsedAt: j.since,
+      heldId: `blender:${j.id}`, state: 'blender', slots: j.slots, blender: { job: j.id, state: j.state, version: j.version },
+    }));
+    const held = [...heldRows(features.scripted?.holds?.() ?? [], listedCopies, playSessionsOf(listed)), ...blenderJobs];
     /** @type {Map<string, number>} */
     const heldByMachine = new Map();
     for (const c of held) heldByMachine.set(c.machine, (heldByMachine.get(c.machine) ?? 0) + (Number(c.slots) || 0));
@@ -445,6 +450,8 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
         for (const p of s.rojo ?? []) if (!g.rojo.includes(p)) g.rojo.push(p);
       }
       for (const c of copiesByMachine.get(b.id) ?? []) {
+        // A Blender job is no game's: Devices lists it from testCopies itself.
+        if (c.state === 'blender') continue;
         // file names the copy exactly, so a copy with no window yet never borrows another copy's game on Devices.
         group(c.placeId || c.project || null, null).testCopies.push({ target: c.target, purpose: c.purpose, state: c.state, file: c.file ?? null, placeId: c.placeId ?? null, project: c.project ?? null });
       }
@@ -486,9 +493,13 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
         mode: machineMode(rules, b.id),
         placesAgentsCantOpen: rules.get('studio.launch.placesAgentsCantOpen', { machine: b.id }) ?? [],
         testCopiesMax: rules.get('testCopies.maxPerMachine', { machine: b.id }),
+        // Whether agents may open Blender there, the test slots each takes, and the versions it has (null: it has not said).
+        blender: features.blender?.machineOf(b.id) ?? null,
+        // How busy it is (features/deviceLoad): {cpuPercent, memoryPercent, at, overloaded: {since, what}|null}, or null.
+        load: features.deviceLoad?.loadOf(b.id) ?? null,
         // Test copies open or being made there (never a copy built with open: false, nor a reference copy).
-        // With run_playtest's shares still starting and the slots multi-client tests take for their server and clients,
-        // whoever started them.
+        // With run_playtest's shares still starting, the slots multi-client tests take for their server and clients,
+        // whoever started them, and those Blender jobs take.
         testCopiesOpen: testCopies.copies.openCount ? testCopies.copies.openCount(b.id, { kind: 'test' }) + heldOn(b.id) : null,
         // Reference copies open there: not in the "N of M" above, but they take room under testCopiesMax.
         referenceCopiesOpen: testCopies.copies.openCount?.(b.id, { kind: 'reference' }) ?? null,
@@ -517,7 +528,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     });
     const links = machines.filter((m) => m.enabled).map((m) => ({
       machineId: m.id, transport: m.reach.kind,
-      state: m.state !== 'connected' ? 'offline' : rows.some((s) => s.machine === m.id && s.inUse) ? 'inUse' : 'standby',
+      state: m.state !== 'connected' ? 'offline' : rows.some((s) => s.machine === m.id && s.inUse) || blenderJobs.some((/** @type {{machine: string}} */ j) => j.machine === m.id) ? 'inUse' : 'standby',
     }));
     return {
       gateway: { host: '127.0.0.1', ...info(), mode: router.mode },
@@ -626,6 +637,14 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     if (!s) throw refuse(`Could not read Studio's sign-in on ${label} right now. Try again in a moment.`);
     const text = s.state === 'signed_in' ? `${label} is signed in.` : s.state === 'signed_out' ? (s.studioOpen === false ? `${label} isn't signed in. Open Studio there and sign in.` : `${label} is still signed out. Sign in to Studio there.`) : `Could not tell whether Studio on ${label} is signed in.`;
     return { ok: true, state: s.state, since: s.since ? new Date(s.since).toISOString() : null, text };
+  }));
+  // Devices' Stop on a Blender job: it ends, and what it wrote so far is kept.
+  const blenderJobOn = (/** @type {*} */ req) => (features.blender?.rows() ?? []).find((/** @type {{id: string}} */ j) => j.id === String(req.body?.job ?? ''));
+  api.post('/blender/stop', need('devices.canControlStudios', 'stop a Blender job', (req, device) => blenderJobOn(req)?.machine === device), route(async (req) => {
+    const job = blenderJobOn(req);
+    if (!job || !features.blender.stopJob(job.id)) throw refuse('That Blender job has already ended.', NOT_FOUND);
+    activity.event({ type: 'blender', machine: job.machine, message: `Stopped from Devices: ${job.purpose ?? job.id}` });
+    return { ok: true };
   }));
   // Every machine as a device (list_devices). v2's app on a paired machine asks this with its token to pick the hub address
   // that answers (LAN before the tailnet: v2 electron/main.cjs:771-779).

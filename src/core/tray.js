@@ -2,7 +2,7 @@
 // What the app's tray and badge need, in one small answer: each machine's
 // state, the uploads that wait for the person (needsYou: not those being
 // screened or that will approve themselves), the machines whose Studio is
-// signed out as Devices says it (signInShown), and the app shell's own alert
+// signed out as Devices says it (signInShown), how each machine whose load is known copes (features/deviceLoad), and the app shell's own alert
 // (the doorway, app/), and the serious failures it notifies of once each
 // (features/problems). The hub's app reads it in its own process; a paired
 // device's app asks the hub for it (GET /api/tray with its token).
@@ -24,10 +24,10 @@ export function signInShown(linkState, s) {
 
 /**
  * approves: whether who asks may approve uploads; no upload waits for someone who may not (approvals is 0).
- * @param {{router: import('./router.js').Router, signIn: {watch: {signedOut: () => *[], summary: () => Record<string, *>}}, uploads: {api: {list: (o?: {history?: number}) => *, needsYouCount?: () => number}}, desktop?: (() => *)|null, problems?: {failures: () => {id: string, title: string, text: string}[]}|null, approves?: boolean}} o
- * @returns {{machines: {name: string, label: string, enabled: boolean, state: string}[], approvals: number, signIn: *[], desktop: *, failures: {id: string, title: string, text: string}[]}}
+ * @param {{router: import('./router.js').Router, signIn: {watch: {signedOut: () => *[], summary: () => Record<string, *>}}, uploads: {api: {list: (o?: {history?: number}) => *, needsYouCount?: () => number}}, desktop?: (() => *)|null, problems?: {failures: () => {id: string, title: string, text: string}[]}|null, load?: Pick<import('../features/deviceLoad/index.js').DeviceLoad, 'loadOf'>|null, approves?: boolean}} o
+ * @returns {{machines: {name: string, label: string, enabled: boolean, state: string}[], approvals: number, signIn: *[], loads: {machine: string, label: string, overloaded: string|null}[], desktop: *, failures: {id: string, title: string, text: string}[]}}
  */
-export function trayStatus({ router, signIn, uploads, desktop = null, problems = null, approves = true }) {
+export function trayStatus({ router, signIn, uploads, desktop = null, problems = null, load = null, approves = true }) {
   let approvals = 0;
   try {
     if (approves) approvals = typeof uploads.api.needsYouCount === 'function'
@@ -43,6 +43,10 @@ export function trayStatus({ router, signIn, uploads, desktop = null, problems =
     machines: [...router.backends.values()].map(machineNamed),
     approvals,
     signIn: signedOut,
+    loads: [...router.backends.values()].flatMap((b) => {
+      const now = load?.loadOf(b.id);
+      return now ? [{ machine: b.id, label: machineNamed(b).label, overloaded: now.overloaded?.what ?? null }] : [];
+    }),
     desktop: desktop?.() ?? null,
     failures: (problems?.failures() ?? []).map(({ id, title, text }) => ({ id, title, text })),
   };

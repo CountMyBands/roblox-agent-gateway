@@ -346,6 +346,7 @@ export const DEVICES_PERMISSIONS = Object.freeze([
   'devices.canPublish',
   'devices.canManageRojo',
   'devices.canManageKeys',
+  'devices.canRunBlender',
   'devices.canChangeOtherModes',
   'devices.canChangeSettings',
   'devices.canManageMachines',
@@ -372,22 +373,26 @@ export const DEVICES_PERMISSIONS_FROM_HUB_TEXT = 'Only the hub gives permissions
  * The settings a paired device's own dashboard may change, for its own machine only.
  *
  * Why: Whoever is at a machine decides its Mode (machines.mode: Off, Developer, Playtest or Both) and how many test copies
- * it runs at once. They can stop its playtests, or lower its copies, without going to the hub. They also pick which
+ * it runs at once, and whether agents may open Blender there (blender.allowed) and how many slots it takes. They can
+ * stop its playtests, or lower its copies, without going to the hub. They also pick which
  * notifications its app shows them (app.notify.*). Every other setting, and these settings
  * for any other machine, needs devices.canChangeSettings. These need no permission at all.
  * Another device's Mode is DEVICES_OTHER_MACHINE_SETTINGS.
  * v2: none: new in v3
  * Learned from: the user, 2026-12-18: "devices should be able to turn off their playtests / change their own max playtests";
- * 2026-12-19 the Mode replaced Playtests here; 2026-12-24: "also add notification setting for all devices please"
+ * 2026-12-19 the Mode replaced Playtests here; 2026-12-24: "also add notification setting for all devices please"; 2026-12-29: "a setting on each device saying can open Blender"
  * Applies to: Settings, Devices, POST /api/settings, POST /api/settings/revert
  */
 export const DEVICES_OWN_MACHINE_SETTINGS = Object.freeze([
   'machines.mode',
   'testCopies.maxPerMachine',
+  'blender.allowed',
+  'blender.slots',
   'app.notify.approval',
   'app.notify.signIn',
   'app.notify.updating',
   'app.notify.failure',
+  'app.notify.overload',
 ]);
 
 /**

@@ -56,6 +56,10 @@
 //                               (releaseHost.js), when the app passes its release host: the
 //                               pinned source in pieces, a version and a commit, never a
 //                               command; the build runs on its own and the hub asks how it goes
+//   load.read                   how busy its processor and memory are (machines/load.js), for Devices
+//   blender.find / blender.put / blender.start / blender.status / blender.read / blender.stop / blender.drop
+//                               a Blender job here for the hub's agents (blenderHost.js), when the app passes its Blender
+//                               host: the job's files in pieces and which one is the script, never a program; no window
 // The one thing it starts on the link: its agents' MCP calls
 // (DEVICES_AGENT_MCP_VIA_LINK). agent() passes one HTTP request from the
 // app's own agent endpoint (agentMcp.js) to the hub as {type:'agent'} and
@@ -94,6 +98,7 @@ import { checkPluginName, writePluginFiles } from '../features/rojo/install.js';
 import { createRojoForwards } from './rojoForward.js';
 import { createAppTunnels } from './tunnels.js';
 import { localFormFactor } from '../machines/formFactor.js';
+import { createLoadMeter } from '../machines/load.js';
 import { PinMismatch, normalPin, pinnedConnect } from '../tls/hubCert.js';
 import { firstFetch, hostPort, onLan, secureUrl, tlsFor } from './hubTls.js';
 import { dialOrder, hubBase, mergeRoutes, portOf, routeOrigin, routeRank, routesOf, validPort, withPort } from './routes.js';
@@ -167,7 +172,8 @@ export { hubBase };
  *   mac?: MacAccess|null,
  *   pluginsDir?: string|null,
  *   rojoHost?: import('./rojoHost.js').RojoHost|null,
- *   releaseHost?: import('./releaseHost.js').ReleaseHost|null,
+ *   releaseHost?: import('./releaseHost.js').ReleaseHost|null, blenderHost?: import('./blenderHost.js').BlenderHost|null,
+ *   loadMeter?: import('../machines/load.js').LoadMeter,
  *   version?: string,
  *   hostname?: string,
  *   platform?: string,
@@ -190,6 +196,8 @@ export { hubBase };
  *   rojoHost: Rojo projects hosted here and the picker's disk (rojoHost.js createRojoHost); null: not offered (the hub
  *   then says this app is too old to host them)
  *   releaseHost: release builds here for the hub's npm run release (releaseHost.js createReleaseHost); null: not offered
+ *   blenderHost: Blender jobs here for the hub's agents (blenderHost.js createBlenderHost); null: not offered
+ *   loadMeter: how busy this machine is (machines/load.js; tests pass a fake)
  *   (the hub then says to update the app)
  *   onAgentPort: the hub's gateway port (its welcome's agentPort), each time it says one: index.js moves this machine's agents' endpoint to it
  *   fetch, connect: how it reaches the hub (pairing and route probes; the link): tests and the demo map made-up addresses to loopback
@@ -198,7 +206,7 @@ export { hubBase };
  *   formFactor: this machine's laptop-or-desktop probe (machines/formFactor.js localFormFactor; tests: a fake)
  */
 export function createDeviceClient({
-  secrets, studioMcp, placeHost = null, mac = null, pluginsDir = null, rojoHost = null, releaseHost = null, version = '', hostname = os.hostname(), platform = process.platform,
+  secrets, studioMcp, placeHost = null, mac = null, pluginsDir = null, rojoHost = null, releaseHost = null, blenderHost = null, loadMeter = createLoadMeter(), version = '', hostname = os.hostname(), platform = process.platform,
   timing = {}, log = () => {}, onState = () => {}, onAgentPort = () => {}, fetch: doFetch = fetch, connect = (url, options) => new WebSocket(url, options), now = Date.now, rojoForward = {}, tlsConnect = undefined,
   formFactor = localFormFactor, tunnels: tunnelOptions = {},
 }) {
@@ -533,6 +541,8 @@ export function createDeviceClient({
   const METHODS = {
     ping: () => ({ pong: true, at: now() }),
     info: () => systemInfo(),
+    // How busy this machine is now, for Devices' Overloaded (features/deviceLoad).
+    'load.read': () => loadMeter.read(),
     'mcp.open': (p, asker) => { const channel = int(p.channel); return inTurn(() => openMcp(channel, asker)); },
     'mcp.close': (p) => { const channel = int(p.channel); return inTurn(async () => { if (mcp && mcp.channel === channel) await closeMcp(); return {}; }); },
     'host.listStudioProcesses': () => host().listStudioProcesses(),
@@ -580,6 +590,8 @@ export function createDeviceClient({
     ...(rojoHost ? rojoHost.methods : {}),
     // Release builds here for the hub's npm run release (releaseHost.js): data only, the app decides what runs.
     ...(releaseHost ? releaseHost.methods : {}),
+    // Blender jobs here for the hub's agents (blenderHost.js): files and a script's name, never a program or a path here.
+    ...(blenderHost ? blenderHost.methods : {}),
     // The gateway's Studio plugin, written here; only the gateway's own plugin file names (checkPluginName).
     'plugin.install': async (p) => {
       const bytes = takeUpload(p, 'plugin');

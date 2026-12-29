@@ -890,6 +890,44 @@ test('a serious failure notifies the user once, on the hub and on a device; app.
   await timers.runAll();
 });
 
+test('an overloaded machine is told of once, again only after it was seen fine, and never with its switch off', async () => {
+  const e = fakeElectron();
+  const pairing = { hubUrl: 'http://hub.test:4760', machine: 'laptop', token: 'fake-device-token', routes: [] };
+  const own = { 'app.notify.overload': true };
+  /** @type {*[]} */
+  let loads = [];
+  const over = (/** @type {string|null} */ what) => { loads = [{ machine: 'igloo', label: 'Igloo', overloaded: what }]; };
+  const timers = steppedTimers();
+  const deps = {
+    ...deviceDeps({ secrets: { get: async (/** @type {string} */ name) => (name === DEVICES_CLIENT_PAIRING_SECRET_NAME ? JSON.stringify(pairing) : null) }, started: [] }),
+    fetch: async (/** @type {string} */ url) => {
+      if (url.includes('/api/settings?machine=laptop')) return { ok: true, json: async () => ({ rules: Object.entries(own).map(([id, value]) => ({ id, machines: { laptop: { value } } })) }) };
+      if (url.includes('/api/tray')) return { ok: true, json: async () => ({ machines: [], approvals: 0, signIn: [], loads }) };
+      return { ok: url.endsWith('/api/connect') };
+    },
+  };
+  const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'win32', assetsDir: '/a', version: '3.0.0-test', timers });
+  shell.prepare();
+  await shell.start();
+  await tick(); await tick();
+  const said = () => e.notes.filter((/** @type {*} */ n) => /overloaded/.test(n.title)).map((/** @type {*} */ n) => [n.title, n.body]);
+  over(null); await shell.refreshTray();
+  assert.deepEqual(said(), []);
+  over('memory 97%'); await shell.refreshTray(); await shell.refreshTray();
+  assert.deepEqual(said(), [['Igloo is overloaded', 'Memory 97%']]);
+  loads = []; await shell.refreshTray(); // it stopped answering
+  over('memory 98%'); await shell.refreshTray();
+  assert.equal(said().length, 1, 'not seen fine in between');
+  over(null); await shell.refreshTray();
+  over('processor 99%'); await shell.refreshTray();
+  assert.equal(said().length, 2);
+  own['app.notify.overload'] = false;
+  over(null); await shell.refreshTray();
+  over('processor 99%'); await shell.refreshTray();
+  assert.equal(said().length, 2, 'off since the last read');
+  await timers.runAll();
+});
+
 test('the hub marks as serious: running out of memory while it runs, and a run before that ended by itself, not one that went with a sign-out', async () => {
   const proc = new EventEmitter();
   const { gw } = await startHub({ proc });

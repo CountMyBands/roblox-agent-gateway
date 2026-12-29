@@ -65,6 +65,15 @@ export default [
     appliesTo: ['Tray', 'Activity'],
     v2: 'none: new in v3',
   }),
+  defineRule({
+    id: 'app.notify.overload', title: 'Notify: machine overloaded', group,
+    type: t.switch(), default: true, scopes: ['global', 'machine'],
+    why: 'A machine whose processor or memory stays full makes everything on it crawl. Each time one starts is told once; Devices shows it for as long as it lasts.',
+    learnedFrom: { date: '2026-12-29', ref: 'the user: "notifications or like a status thing that says when the device is overloaded"' },
+    applies: 'immediately', level: 'advanced',
+    appliesTo: ['Tray', 'Devices'],
+    v2: 'none: new in v3',
+  }),
   // Read by the app (app/shell.js, its own switches) for its own machine, when its last window closes.
   defineRule({
     id: 'app.window.quitWhenClosed', title: 'Quit when the window closes', group,

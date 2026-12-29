@@ -26,16 +26,39 @@ const PANEL_W = 408; // 384px floating overlay + 24px clearance
 /** @param {number} n @param {string} one @param {string} [many] */
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /** The machine panel's Mode rows, by the settings they write, named as the Settings page names them. */
-export const PLAYTEST_RULES = /** @type {Record<string, string>} */ ({ 'machines.mode': 'Mode', 'testCopies.maxPerMachine': 'Test copies at once', 'studio.launch.placesAgentsCantOpen': "Places agents can't open" });
+export const PLAYTEST_RULES = /** @type {Record<string, string>} */ ({ 'machines.mode': 'Mode', 'testCopies.maxPerMachine': 'Test copies at once', 'studio.launch.placesAgentsCantOpen': "Places agents can't open", 'blender.allowed': 'Can open Blender' });
 export { MODES };
 /**
  * Which of a Mode's rows the machine panel shows under its control: Test copies at once where agents playtest
- * (Playtest, Both), Places agents can't open where agents' open_place opens Studio (Developer, Both).
- * @param {string|null|undefined} mode @returns {{copies: boolean, places: boolean}}
+ * (Playtest, Both) or open Blender (a job takes test slots), Places agents can't open where agents' open_place opens
+ * Studio (Developer, Both), Can open Blender in every Mode but Off.
+ * @param {string|null|undefined} mode @param {boolean} [blender] whether agents may open Blender there
+ * @returns {{copies: boolean, places: boolean, blender: boolean}}
  */
-export function modeRows(mode) {
+export function modeRows(mode, blender = false) {
   const o = MODES.find((x) => x.value === mode);
-  return { copies: Boolean(o?.playtests), places: Boolean(o?.studios) };
+  const on = Boolean(o?.playtests || o?.studios);
+  return { copies: Boolean(o?.playtests) || (on && blender), places: Boolean(o?.studios), blender: on };
+}
+/**
+ * What is said beside Can open Blender, on or off: which versions the machine has, or that it has none. Nothing
+ * while it has not said (its app is away, or older than this).
+ * @param {{allowed?: boolean, versions?: string[]|null}|null|undefined} blender a machine's (/api/devices-map)
+ */
+export function blenderSays(blender) {
+  if (!Array.isArray(blender?.versions)) return '';
+  return blender.versions.length ? blender.versions.join(', ') : 'Not installed';
+}
+/**
+ * A Blender job's row in the Test copies box: what it is for, then the Blender it runs in and the slots it takes.
+ * @param {*} c the API's testCopies row with state 'blender' @param {number} [now]
+ */
+export function blenderRow(c, now = Date.now()) {
+  const b = c.blender ?? {};
+  return {
+    kind: 'copy', blender: true, id: copyId(c), target: null, copy: c, name: c.purpose || 'Blender job', game: null, status: windowStatus(undefined, { copy: c, now }), syncDown: null, sessions: [], studio: null, reference: false, nested: false, solo: false,
+    from: [b.version ? `Blender ${b.version}` : 'Blender', plural(Number(c.slots) || 0, 'slot')].join(' · '), fromWhere: null,
+  };
 }
 /**
  * A typed place id as the list keeps it: the digits alone, also from a pasted roblox.com/games/<id> link (as the
@@ -149,6 +172,8 @@ export function windowStatus(studio, { copy = null, now }) {
     // A copy picked a machine and takes room there, but has no window yet (being made, or a run's copy waiting its turn to open).
     if (copy.state === 'starting') return { word: 'Starting', state: 'starting', tip: 'This playtest copy takes room here and is getting ready', tone: 'idle' };
     // Room a multiplayer test keeps for its server and players while its copy runs (the API's held rows).
+    // A Blender job (run_blender): its files on their way there, then Blender working.
+    if (copy.state === 'blender') return copy.blender?.state === 'running' ? { ...STATUS.inUse, tone: 'use' } : { word: 'Starting', state: 'starting', tip: 'Its files are on their way there', tone: 'idle' };
     if (copy.state === 'players') return { word: 'Reserved', state: 'reserved', tip: "Kept for this copy's multiplayer test: its server and players", tone: 'idle' };
     if (copy.state === 'built') return { word: 'Not opened', state: 'notOpened', tip: 'The copy is made but not opened yet', tone: 'idle' };
     const min = minutesLeft(copy.closesAt, now);
@@ -232,7 +257,7 @@ export function machineProblems(m, now = Date.now()) {
     return [{ key: 'offline', level: problemOf('offline').level, line: 'Offline', button: null, since: m.downSince ?? null }];
   }
   for (const it of machineIssues(m)) {
-    out.push({ key: it.key, level: problemOf(it.key).level, line: problemTodo(it.key) ?? it.title, button: it.fix, since: it.since });
+    out.push({ key: it.key, level: problemOf(it.key).level, line: it.key === 'overloaded' && m.load?.overloaded ? `Overloaded: ${m.load.overloaded.what}` : problemTodo(it.key) ?? it.title, button: it.fix, since: it.since });
   }
   // machines.staleLinkRestart: Studio updated under its link, which restarts by itself once its runs end.
   if (m.linkRefresh) out.push({ key: 'linkRefresh', level: problemOf('linkRefresh').level, line: m.linkRefresh.card || 'Restarts after runs', button: null, since: m.linkRefresh.since ?? null });
@@ -610,6 +635,9 @@ export function buildModel(map, now = Date.now()) {
     }
     // Its row is not listed (yet): the test's own row in its place, so its clients never hang from another copy.
     for (const test of heldTests) testCopies.rows.push(test, ...testTree(test, [], Number(test.copy.players) || 0));
+    const blenderRows = (map.testCopies ?? []).filter((/** @type {*} */ c) => c.machine === m.id && c.state === 'blender').map((/** @type {*} */ c) => blenderRow(c, now));
+    testCopies.rows.push(...blenderRows);
+    testCopies.active ||= blenderRows.some((/** @type {*} */ r) => r.status.tone === 'use');
     const lists = [
       { key: '__projects', name: 'Rojo projects', source: { studios: [], testCopies: [] }, rows: projects, active: projects.some((r) => r.holder) },
       { key: '__windows', name: 'Studio windows', source: { studios: [], testCopies: [] }, rows: windows, active: windows.some((r) => r.status?.tone === 'use') },
@@ -1477,6 +1505,20 @@ export async function mount(ctx) {
     void refresh();
   }
 
+  /** Stops a Blender job (POST /api/blender/stop). @param {string} id its row @param {string} job */
+  async function stopBlender(id, job) {
+    if (!sel || sel.id !== id) return;
+    sel.ask = null; sel.said = null; sel.busy = 'stop'; lastPanelSig = ''; draw();
+    try {
+      await post('/blender/stop', { job });
+      showToast('Stopped the Blender job');
+    } catch (e) {
+      if (sel?.id === id) sel.said = { ok: false, text: humanError(e, 'Could not stop it.') };
+    }
+    if (sel?.id === id) { sel.busy = null; lastPanelSig = ''; draw(); }
+    await refresh();
+  }
+
   /** Re-check sign-in: asks the machine now (POST /machines/:id/sign-in/check) and says what it found. */
   async function recheckSignIn(machineId) {
     if (!sel || sel.kind !== 'machine' || sel.id !== machineId) return;
@@ -1672,6 +1714,7 @@ export async function mount(ctx) {
     const panelExtra = sel?.kind === 'machine'
       ? [
         selMachine?.studioAccount, selMachine?.assetWarning, selMachine?.reach, selMachine?.signIn,
+        selMachine?.load?.cpuPercent, selMachine?.load?.memoryPercent, selMachine?.blender,
         selMachine?.mode, selMachine?.testCopiesMax, selMachine?.placesAgentsCantOpen, data?.you?.mayChange, data?.you?.mayChangeOthers, data?.you?.permissions,
         [...fixSaid.entries()].filter(([k]) => k.startsWith(`${sel.id}:`)),
         [...playtestSaid.entries()].filter(([k]) => k.startsWith(`${sel.id}|`)),
@@ -1828,7 +1871,7 @@ export async function mount(ctx) {
       // Never dead (the user 2026-12-08): a restarting row opens its panel too.
       onclick: (e) => { e.stopPropagation(); selectThing(kindKey, r.opens ?? r.id); },
     },
-    r.branch ? icon('user') : r.kind === 'copy' && !r.reference ? h('span', { class: 'ic' }, icon('flask')) : icon('studio'),
+    r.branch ? icon('user') : r.kind === 'copy' && !r.reference ? h('span', { class: 'ic' }, icon(r.blender ? 'blender' : 'flask')) : icon('studio'),
     fromText ? h('span', { class: 'nm2' }, h('span', { class: 'nm' }, r.name), h('span', { class: 'from' }, fromText)) : h('span', { class: 'nm' }, r.name),
     rightIcon.length ? h('span', { class: 'r' }, rightIcon) : null);
     rowElsByKey.set(`${kindKey}:${r.id}`, btn);
@@ -1859,6 +1902,37 @@ export async function mount(ctx) {
           h('div', { class: 'dv-banner-t' }, h('b', null, issue.title, issue.since ? h('span', { class: 'dv-alert-since' }, ` · ${ago(issue.since)}`) : null),
             issue.line ? h('div', { class: 'muted' }, issue.line) : null)),
         h('button', { class: 'tcard-link', onclick: () => ctx.jumpTo(`#/activity?machine=${encodeURIComponent(rs.machine)}`, { fromLabel: `${row.name} · Devices`, fromHash: hashFor(sel) }) }, 'View in Activity ›')),
+    ];
+  }
+
+  /** A Blender job's panel: what it is for, its machine, Blender, slots and time, and Stop. @param {*} row a blenderRow */
+  function blenderPanel(row) {
+    const { copy: c, id } = row;
+    const m = (data?.machines ?? []).find((/** @type {*} */ x) => x.id === c.machine);
+    const up = c.blender?.state === 'running' ? uptimeText((Date.now() - Date.parse(c.openedAt)) / 1000) : null;
+    const asking = sel?.ask?.kind === 'stop-blender';
+    const askStop = (/** @type {boolean} */ on) => { if (!sel) return; sel.ask = on ? { kind: 'stop-blender' } : null; sel.said = null; lastPanelSig = ''; draw(); };
+    const prev = sel?.prev;
+    return [
+      panelHead({
+        pic: 'blender', title: row.name, onClose: dismissSel,
+        meta: [
+          prev ? { kind: 'back', text: 'Back', onclick: () => selectThing(prev.kind, prev.id) } : null,
+          up ? { kind: 'age', text: up, label: 'Up' } : null,
+          { kind: machineKind(c.machine), text: machineName(m?.label, c.machine), label: 'Machine', onclick: () => selectThing('machine', c.machine, { prev: { kind: 'copy', id } }) },
+          { ic: 'blender', text: row.from, label: 'Runs in' },
+        ],
+        below: can('devices.canControlStudios') || c.machine === data?.you?.device
+          ? [h('div', { class: 'ph-acts' }, h('button', { class: 'btn small', disabled: Boolean(sel?.busy) || asking, onclick: () => askStop(true) }, icon('stop'), sel?.busy ? 'Stopping…' : 'Stop'))] : [],
+      }),
+      h('div', { class: 'dv-pbody' },
+        asking ? h('div', { class: 'inline-ask' },
+          h('p', null, h('b', null, 'Stop this Blender job?'), ' Its agent is told. What it wrote so far is kept.'),
+          h('div', { class: 'inline-ask-b' },
+            h('button', { class: 'btn small danger', onclick: () => void stopBlender(id, c.blender.job) }, 'Stop job'),
+            h('button', { class: 'btn small', onclick: () => askStop(false) }, 'Keep'))) : null,
+        sel?.said ? h('div', { class: 'dv-pt-err', role: 'alert' }, problemIcon('actionFailed'), sel.said.text) : null,
+        h('button', { class: 'tcard-link', onclick: () => ctx.jumpTo(`#/activity?machine=${encodeURIComponent(c.machine)}`, { fromLabel: `${row.name} · Devices`, fromHash: hashFor(sel) }) }, 'View in Activity ›')),
     ];
   }
 
@@ -1996,7 +2070,8 @@ export async function mount(ctx) {
    * device"; it replaced 2026-12-15's Playtests here switch; this look is the design council's, 2026-12-20): Off,
    * Developer, Playtest or Both (machines.mode), each choice its name over its two marks (modeMarks: a Studio window
    * and a flask, full when agents may open that here), with the caption beside the heading saying what the marks
-   * mean. Off adds its one line. Then Test copies at once in Playtest and Both, and Places agents can't open in
+   * mean. Off adds its one line. Then Can open Blender (with the versions the machine has, or that it has none) in every
+   * Mode but Off, Test copies at once in Playtest and Both and where Blender is on, and Places agents can't open in
    * Developer and Both: each place id a chip with its remove button always showing, then a form with the add box and
    * its Add button (Enter and Add are the same submit). Grey and quiet; a refusal is one line under the rows. A click
    * shows as chosen at once and falls back if the save is refused, so nothing dims while it saves.
@@ -2015,7 +2090,10 @@ export async function mount(ctx) {
     /** A row's value: the one on its way while its save runs, else the map's. @param {string} rule @param {*} mapValue */
     const held = (rule, mapValue) => { const e = said(rule); return e?.busy && 'value' in e ? e.value : mapValue; };
     const mode = /** @type {string|null} */ (held('machines.mode', typeof m.mode === 'string' ? m.mode : null));
-    const show = modeRows(mode);
+    const blenderRule = 'blender.allowed';
+    const blender = held(blenderRule, m.blender?.allowed === true) === true;
+    const show = modeRows(mode, blender);
+    const blenderNote = blenderSays(m.blender);
     const max = /** @type {number|null} */ (held(copiesRule, typeof m.testCopiesMax === 'number' ? m.testCopiesMax : null));
     const places = /** @type {string[]} */ (held(placesRule, Array.isArray(m.placesAgentsCantOpen) ? m.placesAgentsCantOpen.map(String) : []));
     const error = Object.keys(PLAYTEST_RULES).map((rule) => said(rule)?.error).find(Boolean) || null;
@@ -2048,7 +2126,15 @@ export async function mount(ctx) {
           onclick: () => { if (o.value !== mode) void savePlaytestSetting(c.id, 'machines.mode', o.value); },
         }, h('span', null, o.label), modeMarks(o.value)))),
       mode === 'off' ? h('div', { class: 'dv-pt-line' }, MODES.find((o) => o.value === mode)?.line ?? null) : null,
-      show.copies || show.places ? h('div', { class: 'dv-pt-rows' },
+      show.copies || show.places || show.blender ? h('div', { class: 'dv-pt-rows' },
+        show.blender && m.blender ? h('div', { class: 'dv-pt-row', 'data-rule': blenderRule },
+          icon('blender'),
+          h('span', { class: 'dv-pt-l' }, PLAYTEST_RULES[blenderRule]),
+          blenderNote ? h('span', { class: 'dv-pt-v' }, blenderNote) : null,
+          may(blenderRule) ? h('button', {
+            type: 'button', class: `switch${blender ? ' on' : ''}`, role: 'switch', 'aria-checked': String(blender), 'aria-label': PLAYTEST_RULES[blenderRule],
+            disabled: modeBusy || busy(blenderRule), onclick: () => void savePlaytestSetting(c.id, blenderRule, !blender),
+          }) : blender ? null : h('span', { class: 'dv-pt-v' }, 'Off')) : null,
         show.copies ? h('div', { class: 'dv-pt-row', 'data-rule': copiesRule },
           icon('flask'),
           h('span', { class: 'dv-pt-l' }, PLAYTEST_RULES[copiesRule]),
@@ -2108,7 +2194,7 @@ export async function mount(ctx) {
             class: `dv-open-b${fromText ? ' two' : ''}`,
             onclick: () => selectThing(k, r.opens ?? r.id, { prev: { kind: 'machine', id: c.id } }),
           },
-          r.branch ? icon('user') : r.kind === 'rojo' ? icon('folder') : r.kind === 'copy' && !r.reference ? icon('flask') : icon('studio'),
+          r.branch ? icon('user') : r.kind === 'rojo' ? icon('folder') : r.kind === 'copy' && !r.reference ? icon(r.blender ? 'blender' : 'flask') : icon('studio'),
           fromText
             ? h('span', { class: 'nm2' }, h('span', { class: 'nm' }, r.name), h('span', { class: 'from' }, fromText))
             : h('span', { class: 'nm' }, r.name),
@@ -2128,6 +2214,7 @@ export async function mount(ctx) {
         c.hub ? { kind: 'hub', text: 'Hub' } : linkText(m.reach) ? { kind: 'reach', text: linkText(m.reach), label: 'Reached by' } : null,
         // SIGN_IN_ACCOUNT_CHANGED: since when, and the account before (information only).
         acct?.account ? { kind: 'account', text: acct.changedAt ? `${acct.account} since ${localTime(acct.changedAt)}` : String(acct.account), label: 'Studio account' } : null,
+        m.load?.cpuPercent != null && m.load.memoryPercent != null ? { ic: 'gauge', text: `Processor ${m.load.cpuPercent}% · Memory ${m.load.memoryPercent}%`, label: 'Load' } : null,
         m.assetWarning ? { kind: 'game', text: `Assets aren’t loading for ${m.assetWarning.game}`, label: 'Assets' } : null,
         routeFailLine(m.reach) ? { kind: 'reach', text: /** @type {string} */ (routeFailLine(m.reach)), label: 'Route' } : null,
         m.signIn === 'notSignedIn' ? { ic: 'signedOut', text: 'Not signed in' } : null,
@@ -2197,6 +2284,7 @@ export async function mount(ctx) {
     const c = modelRow?.copy ?? findCopy(data, sel.id);
     // A restart whose window is closed (the user 2026-12-08: "i cant click on it"): its own short panel, never a dead row.
     if (!s && !c && modelRow?.restart) { render(panelEl, restartPanel(modelRow)); return; }
+    if (modelRow?.blender) { render(panelEl, blenderPanel(modelRow)); return; }
     if (!s && !c) { if (hasFreshData) dismissSel(); else render(panelEl); return; }
     const mId = c?.machine || s?.machine || (studioId ? String(studioId).slice(0, Math.max(0, String(studioId).indexOf(':'))) : '');
     const machine = (data?.machines ?? []).find((x) => x.id === mId);
