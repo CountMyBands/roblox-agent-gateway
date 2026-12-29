@@ -13,6 +13,7 @@ import { createFeature as createTestCopies } from '../src/features/testCopies/in
 import { createFeature as createScripted } from '../src/features/scripted/index.js';
 import { createMachineHealth } from '../src/features/scripted/machineHealth.js';
 import { createFeature as createStatus } from '../src/features/status/index.js';
+import { STUDIO_LAUNCH_CONNECT_TIMEOUT_MS } from '../src/constants/launches.js';
 
 const RULE = 'playtests.takeOutFailingMachines';
 const MINUTE = 60_000;
@@ -344,6 +345,27 @@ test('a run waits for its copy as long as the launch may take: one that connects
   assert.equal(s.host.launches.length, 3, 'one Studio each');
   assert.equal(s.tc.copies.openCount('agent'), 0, 'each closed by its run');
   assert.deepEqual(await s.pool('agent'), { in: true });
+});
+
+test('a launch that never connects still ends its run at the launch limit, with the reason, and gives its room to the next in line', async (t) => {
+  const s = await setup(t, { values: { 'testCopies.maxPerMachine': 1 } });
+  broken(s.host);
+  const at = s.clock.now();
+  const first = s.run({ suites: [], unit: true });
+  await s.until(() => s.host.launches.length === 1);
+  const launched = s.host.launches[0].at;
+  const next = s.run({ suites: [], unit: true });
+  const r = await first;
+  assert.equal(r.verdict, 'untested', JSON.stringify(r));
+  assert.match(r.reason, /could not open a test copy: .* never connected to Studio MCP \(not listed in MCP 180s after it started; the gateway closed it/);
+  const waited = s.scripted.runs.list().find((/** @type {*} */ x) => x.id === r.run).seconds * 1000 - (launched - at);
+  assert.ok(waited >= STUDIO_LAUNCH_CONNECT_TIMEOUT_MS && waited < STUDIO_LAUNCH_CONNECT_TIMEOUT_MS + MINUTE, `gave up ${waited} ms after the launch`);
+  // The machine opens copies again: the one that waited behind it has its turn.
+  fixed(s.host);
+  const n = await next;
+  assert.equal(n.verdict, 'passed', JSON.stringify(n));
+  assert.equal(s.tc.copies.waitingForRoom(), 0);
+  assert.equal(s.tc.copies.openCount('agent'), 0);
 });
 
 test('a trial waits as long: a machine that is only slow comes back', async (t) => {
