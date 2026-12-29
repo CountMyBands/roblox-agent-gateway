@@ -35,7 +35,7 @@ import { readStore } from '../../core/files.js';
 import {
   PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY, PLAYTESTS_SCRIPTED_CANCEL_TEXT, PLAYTESTS_SCRIPTED_CANCEL_AT_TEXT,
   PLAYTESTS_SCRIPTED_ALL_MEANS_ONE_PER_REPO, PLAYTESTS_SCRIPTED_BOOT_PROBLEMS_SHOWN, PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_CLOSE_FAILURE_CHARS, PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS, PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS,
-  PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_DEFAULT_COPIES, PLAYTESTS_SCRIPTED_DESCRIPTION_HINT, PLAYTESTS_SCRIPTED_ERRORS_FROM_BEFORE_PLAY_SECONDS,
+  PLAYTESTS_SCRIPTED_DEFAULT_COPIES, PLAYTESTS_SCRIPTED_DESCRIPTION_HINT, PLAYTESTS_SCRIPTED_ERRORS_FROM_BEFORE_PLAY_SECONDS,
   PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS, PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_LOGS_TIMEOUT_MS,
   PLAYTESTS_SCRIPTED_MAX_ERRORS, PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUOTE_CHARS,
   PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS, PLAYTESTS_TRANSIENT_ERROR_PATTERN,
@@ -1046,6 +1046,8 @@ export function createFeature(ctx) {
       },
       onClaimed: () => { group.room = null; phase('opening'); claimed?.(); },
       beforeLaunch,
+      // A slow machine's copy is waited for until its launch connects or fails: a run is no call that must answer in time.
+      wanted: () => !cancelledWhy(callCtx) && !stopping,
       ...(PLAYTESTS_SCRIPTED_OPEN_CHAIN_UNTIL_LAUNCHED ? { onLaunched: launched } : {}),
       ...(weight > 1 ? { weight } : {}),
       // The copies one run spreads over (Copies per run) read as parts of it on Devices.
@@ -1054,7 +1056,7 @@ export function createFeature(ctx) {
     let reply;
     try {
       reply = await need('testCopies').copies.open(
-        { project: project.id, purpose, wait_seconds: PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, ...(machine ? { machine } : {}) },
+        { project: project.id, purpose, ...(machine ? { machine } : {}) },
         { ...(callCtx.intent ? { intent: callCtx.intent } : {}), rawArgs: { ...(callCtx.rawArgs ?? {}), purpose }, room, ...(saved ? { saved } : {}) },
       );
     } finally {
@@ -1091,6 +1093,8 @@ export function createFeature(ctx) {
       const launchFailed = !connected && Boolean(value?.opened) && value.opened.status !== 'refused';
       const file = value?.opened?.status === 'starting' ? value.opened.place?.file : null;
       const at = value?.machine ?? machine;
+      // Given up on while it still starts (cancelled): closed once it connects (launchSettled), or it would hold its room unused.
+      if (file && !target) late.set(file, label);
       // Still starting: its launch is settled later (launchSettled), and may be the failure that sets off a check of its machine.
       const landed = file && at && health.nearCheck(at, 'copy') ? new Promise((/** @type {(v?: void) => void} */ resolve) => { landing.set(file, () => resolve()); }) : null;
       const error = Object.assign(faulted(said, fault), { machineFault: stale?.here === true, launchFailed, landed, closing: /** @type {Promise<void>|null} */ (null) });
@@ -1200,6 +1204,8 @@ export function createFeature(ctx) {
 
   /** Copies a run gave up on while they still started, by their file: told once their launch settled. @type {Map<string, () => void>} */
   const landing = new Map();
+  /** Copies whose run ended while they still started, by their file, and that run's label: closed as they connect. @type {Map<string, string>} */
+  const late = new Map();
   /** Machines whose trial runs now, for a pending update. @type {Map<string, string>} */
   const trials = new Map();
   /**
@@ -1217,7 +1223,7 @@ export function createFeature(ctx) {
     /** @type {string|null} */
     let target = null;
     try {
-      const value = await copies.openTrial(machine, { purpose: label, run: runId, waitSeconds: PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, ...(kind === 'session' ? { weight: PLAYTESTS_MACHINE_TRIAL_CLIENTS + 1 } : {}) });
+      const value = await copies.openTrial(machine, { purpose: label, run: runId, wanted: () => !stopping, ...(kind === 'session' ? { weight: PLAYTESTS_MACHINE_TRIAL_CLIENTS + 1 } : {}) });
       if (value.refused) return { notNow: String(value.error ?? value.opened?.message ?? 'refused'), started: value.opened?.signed_out === true };
       if (value.opened?.target_studio_id) target = String(value.opened.target_studio_id);
       if (!target || value.opened.status !== 'connected') return { ok: false, why: `the copy did not open: ${String(value.error ?? value.opened?.message ?? value.opened?.status).slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}` };
@@ -1287,6 +1293,12 @@ export function createFeature(ctx) {
     landing.delete(file);
     // Once it is counted below.
     if (landed) queueMicrotask(landed);
+    const nobody = late.get(file);
+    late.delete(file);
+    if (nobody && record.outcome === 'connected' && record.targetStudioId) {
+      openCopies.add(record.targetStudioId);
+      void closeCopy(record.targetStudioId, nobody, `it connected after ${nobody} had ended`);
+    }
     if (!record.testCopy || !record.launched || record.byUser || record.signedOut) return;
     if (record.outcome === 'connected') health.note(record.machine, 'copy', true);
     else if (record.outcome === 'failed' || record.outcome === 'open_without_mcp') health.note(record.machine, 'copy', false, causeOf(record));

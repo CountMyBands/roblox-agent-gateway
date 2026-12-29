@@ -28,7 +28,7 @@ import {
 } from '../src/features/scripted/harness.js';
 import { parseOverrides, resolveModule } from '../src/features/scripted/overrides.js';
 import {
-  PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_NOT_RUN_TEXT, PLAYTESTS_SCRIPTED_CLIENTS_NEVER_CONNECTED_TEXT,
+  PLAYTESTS_SCRIPTED_NOT_RUN_TEXT, PLAYTESTS_SCRIPTED_CLIENTS_NEVER_CONNECTED_TEXT,
   PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, 
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS,
@@ -276,7 +276,7 @@ test('run_playtest: units in Edit, then suites in Play, in a fresh copy that is 
   assert.deepEqual(s.calls.filter((c) => c.tool === 'request').map((c) => JSON.parse(/\[(=*)\[\n([\s\S]*?)\]\1\]/.exec(c.args.code)[2])), [['Hud'], ['Round']]);
   const open = s.calls[0];
   // The copy is named with the agent's intent (Alex, 2026-12-05), never "run_playtest Game".
-  assert.deepEqual(open.args, { project: 'p1', purpose: 'Check the round flow', wait_seconds: PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS });
+  assert.deepEqual(open.args, { project: 'p1', purpose: 'Check the round flow' });
   assert.equal(open.callCtx.intent, 'Check the round flow');
   assert.equal(s.calls.find((c) => c.tool === 'inject').datamodel, 'Edit');
   assert.equal(s.calls.find((c) => c.tool === 'units').datamodel, 'Edit');

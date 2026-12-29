@@ -334,6 +334,45 @@ test('a multi-client check with no room for its server and players is pending, a
   assert.match(s.said().at(-1).summary, /^agent label stays in the playtest pool: it got a server and 2 players up in an empty place, so its last failure is put down to the game's multiplayer test \(2 multiplayer tests in a row/);
 });
 
+test('a run waits for its copy as long as the launch may take: one that connects after 150 s is tested, on a machine that stays in the pool', async (t) => {
+  const s = await setup(t);
+  s.host.plan.connectAfterMs = 150_000;
+  for (let i = 0; i < 3; i++) {
+    const r = await s.run({ suites: [], unit: true });
+    assert.equal(r.verdict, 'passed', JSON.stringify(r));
+  }
+  assert.equal(s.host.launches.length, 3, 'one Studio each');
+  assert.equal(s.tc.copies.openCount('agent'), 0, 'each closed by its run');
+  assert.deepEqual(await s.pool('agent'), { in: true });
+});
+
+test('a trial waits as long: a machine that is only slow comes back', async (t) => {
+  const s = await setup(t);
+  broken(s.host);
+  await s.launched();
+  await s.launched();
+  await s.takenOut();
+  s.host.plan.connectAfterMs = 150_000;
+  await s.until(() => !s.scripted.machineHealth.outOf('agent'));
+  assert.match(s.said().at(-1).summary, /takes playtests again/);
+});
+
+test('a run cancelled while its copy still starts answers at once, and the copy closes as soon as it connects', async (t) => {
+  const s = await setup(t);
+  s.host.plan.connectAfterMs = 150_000;
+  const started = JSON.parse(textOf(await s.scripted.tools[0].handler({ project: 'harbor', suites: [], unit: true, async: true }, { intent: 'Check the round', session: 'mine' })));
+  await s.until(() => s.host.launches.length === 1);
+  const at = s.clock.now();
+  const result = s.scripted.tools.find((/** @type {*} */ x) => x.name === 'playtest_result');
+  await result.handler({ run: started.run, cancel: true }, { intent: 'Not needed', session: 'mine' });
+  await s.until(() => s.scripted.runs.list().find((/** @type {*} */ r) => r.id === started.run).state !== 'running');
+  assert.ok(s.clock.now() - at < MINUTE, `ended after ${s.clock.now() - at} ms`);
+  await s.until(() => !s.launch.launcher.summary().active.length);
+  await s.until(() => s.tc.copies.openCount('agent') === 0);
+  assert.ok(s.clock.now() - at < 4 * MINUTE, 'closed as it connected, not by the sweep of unused copies');
+  assert.deepEqual(s.plays, [], 'nothing was played in it');
+});
+
 test('what says nothing about the machine is never counted: a refusal, a signed-out Studio, a launch of the user’s own, the game', async (t) => {
   const s = await setup(t);
   const settled = s.scripted.machineHealth?.launchSettled;
