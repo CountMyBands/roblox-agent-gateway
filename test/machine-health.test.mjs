@@ -58,6 +58,10 @@ async function setup(t, { machines = ['agent'], values = {}, dataDir } = {}) {
   s.launch = createLaunch({ ...common, deps: {
     placeHost: w.placeHost, studios: w.studios, signIn: s.signIn.watch, sleep: w.clock.sleep, findUniverse: async (/** @type {*} */ id) => id,
     onLaunchSettled: (/** @type {*} */ r) => s.scripted.machineHealth?.launchSettled(r),
+    startPageWindowOf: async (/** @type {string} */ machine, /** @type {number} */ pid) => {
+      const home = (w.studios.windows.get(machine) ?? []).find((/** @type {*} */ x) => x.noPlace && /** @type {*} */ (w.hosts.get(machine)).windowPids.get(x.id) === pid);
+      return home ? `${machine}:${home.id}` : null;
+    },
   } });
   s.tc = createTestCopies({ ...common, deps: { launch: s.launch, signIn: s.signIn.watch, projects: { find: () => ({ project }), list: () => [project] }, sleep: w.clock.sleep, fetch, credentials: () => ({ apiKey: 'KEY' }), gitState: async () => null } });
   const forward = async (/** @type {string} */ name, /** @type {*} */ { target_studio_id: target, code = '' }) => {
@@ -400,6 +404,59 @@ test('a run cancelled while its copy still starts answers at once, and the copy 
   await s.until(() => s.tc.copies.openCount('agent') === 0);
   assert.ok(s.clock.now() - at < 4 * MINUTE, 'closed as it connected, not by the sweep of unused copies');
   assert.deepEqual(s.plays, [], 'nothing was played in it');
+});
+
+test('a run cancelled while its copy opens in an empty Studio kept open answers at once, and the copy closes once it is open', async (t) => {
+  const s = await setup(t, { values: { 'testCopies.keepStudioOpen': true } });
+  // Studio takes the file and is slow to open it.
+  let asked = 0;
+  /** @type {() => void} */
+  let open = () => {};
+  const slow = new Promise((resolve) => { open = () => resolve(undefined); });
+  let kept = { pid: 0 };
+  s.studios.onOpenInStartPage = async (/** @type {string} */ fullId, /** @type {*} */ spec) => {
+    asked++;
+    await slow;
+    s.studios.remove(fullId);
+    s.host.windowPids.set('opened', kept.pid);
+    s.host.processes.get(kept.pid).title = `${spec.file} - Roblox Studio`;
+    s.studios.add('agent', { id: 'opened', name: path.basename(spec.file) });
+    return { supported: true, ok: true, target_studio_id: 'agent:opened' };
+  };
+  // One run leaves an empty Studio waiting on its home screen.
+  assert.equal((await s.run({ suites: [], unit: true })).verdict, 'passed');
+  await s.clock.sleep(MINUTE);
+  await s.until(() => s.tc.copies.warmWindows().length === 1);
+  [kept] = s.tc.copies.warmWindows();
+  const plays = s.plays.length;
+  const started = JSON.parse(textOf(await s.scripted.tools[0].handler({ project: 'harbor', suites: [], unit: true, async: true }, { intent: 'Check the round', session: 'mine' })));
+  await s.until(() => asked === 1);
+  const result = s.scripted.tools.find((/** @type {*} */ x) => x.name === 'playtest_result');
+  const answer = JSON.parse(textOf(await result.handler({ run: started.run, cancel: true }, { intent: 'Not needed', session: 'mine' })));
+  assert.equal(answer.cancelled, 'opening');
+  await s.until(() => s.scripted.runs.list().find((/** @type {*} */ r) => r.id === started.run).state !== 'running');
+  assert.equal(s.tc.copies.openCount('agent'), 1, 'its room is held while Studio still opens it');
+  assert.equal(s.host.stops.some((/** @type {*} */ x) => x.pid === kept.pid), false);
+  open();
+  await s.until(() => s.tc.copies.openCount('agent') === 0);
+  assert.ok(s.host.stops.some((/** @type {*} */ x) => x.pid === kept.pid), 'closed once it was open');
+  assert.equal(s.plays.length, plays, 'nothing was played in it');
+  // The next run is not held up by it.
+  assert.equal((await s.run({ suites: [], unit: true })).verdict, 'passed');
+});
+
+test('a run cancelled while it waits for room never opens a copy', async (t) => {
+  const s = await setup(t, { values: { 'testCopies.maxPerMachine': 1 } });
+  const mine = await s.open();
+  const launches = s.host.launches.length;
+  const started = JSON.parse(textOf(await s.scripted.tools[0].handler({ project: 'harbor', suites: [], unit: true, async: true }, { intent: 'Check the round', session: 'mine' })));
+  const result = s.scripted.tools.find((/** @type {*} */ x) => x.name === 'playtest_result');
+  await result.handler({ run: started.run, cancel: true }, { intent: 'Not needed', session: 'mine' });
+  await s.until(() => s.scripted.runs.list().find((/** @type {*} */ r) => r.id === started.run).state !== 'running');
+  await s.launch.closer.close({ target_studio_id: mine.opened.target_studio_id });
+  await s.clock.sleep(5 * MINUTE);
+  assert.equal(s.host.launches.length, launches);
+  assert.equal(s.tc.copies.waitingForRoom(), 0);
 });
 
 test('what says nothing about the machine is never counted: a refusal, a signed-out Studio, a launch of the user’s own, the game', async (t) => {
