@@ -918,3 +918,18 @@ export const TEST_COPIES_EMPTY_STUDIO_READY_MS = 60_000;
  * Applies to: open_test_copy
  */
 export const TEST_COPIES_EMPTY_STUDIO_SETTLE_MS = 3_000;
+
+/**
+ * While an empty Studio the gateway started on a machine may still run and nothing tells what is open in it, no more
+ * empty ones start there: test copies start a Studio of their own. It ends by itself once that Studio is told, used or gone,
+ * and holds across a gateway restart.
+ *
+ * Why: such a Studio is left open, since a person may have opened a place in it. Each one makes the next harder to tell
+ *   apart on a machine that shows no window titles, so without this they pile up.
+ * Learned from: 2026-12-29 (three on one Mac within 15 minutes, after one start that was never answered)
+ * Applies to: open_test_copy, run_playtest, gateway_status
+ */
+export const TEST_COPIES_UNKNOWN_EMPTY_STUDIO_HOLDS_MORE = true;
+
+/** Why no more empty Studios start on a machine (TEST_COPIES_UNKNOWN_EMPTY_STUDIO_HOLDS_MORE), in gateway_status and History. */
+export const TEST_COPIES_UNKNOWN_EMPTY_STUDIO_TEXT = 'an empty Studio the gateway started there may still be open, and it cannot tell ({why}). Test copies start a Studio of their own until it can, or that Studio is closed';

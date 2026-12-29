@@ -4,7 +4,7 @@
 
 | Part | Source | |
 |---|---|---|
-| `machines` | the router's backends: `summary()` plus `enabled`, `hub`, `agentPlay`, `autoPick`, `playtestsAllowed`, `maxTestCopies`, `uptimeMs`, `toolCount`, `unresponsiveStudios`, `relay`, `signIn`, and `playtestPool` on machines that take playtests: `{in: true}`, `{in: true, checking: true, why, since, trialRunning, rule}` while an empty place is tried there and no new copy goes there, or `{in: false, why, since, failedTrials, nextTrialAt or trialRunning, rule}` (`playtests.takeOutFailingMachines`) | never `command`/`args`/`env`/`pid` (`TOOLS_GATEWAY_STATUS_HIDE_COMMANDS`) |
+| `machines` | the router's backends: `summary()` plus `enabled`, `hub`, `agentPlay`, `autoPick`, `playtestsAllowed`, `maxTestCopies`, `uptimeMs`, `toolCount`, `unresponsiveStudios`, `relay`, `signIn`, and `playtestPool` on machines that take playtests: `{in: true}`, `{in: true, checking: true, why, since, trialRunning, rule}` while an empty place is tried there and no new copy goes there, or `{in: false, why, since, failedTrials, nextTrialAt or trialRunning, rule}` (`playtests.takeOutFailingMachines`), and `emptyStudiosHeld: {why, since, pid}` while no more empty Studios start there for the next copy (`TEST_COPIES_UNKNOWN_EMPTY_STUDIO_HOLDS_MORE`) | never `command`/`args`/`env`/`pid` (`TOOLS_GATEWAY_STATUS_HIDE_COMMANDS`) |
 | `activeCalls` | `deps.activeCalls()` if the router keeps one, else the studios feature's `snapshot()` rows with calls in flight: `{target_studio_id, calls, startedAt, durationMs}` | |
 | `unresponsiveStudios` | studios `healthSummary()` plus `agentPlay`, `name`, `listedSince`, `lastPlace` | |
 | `transfer` | transfer `statusForAgents()` | |
