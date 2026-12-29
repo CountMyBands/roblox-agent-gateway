@@ -2173,6 +2173,25 @@ export const PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN = 'Failed to load animation|
 export const PLAYTESTS_SCRIPTED_ASSET_AUDIO_PATTERN = 'Failed to load sound|\\baudio\\b|SoundId';
 
 /**
+ * Error lines in which Roblox refused an asset to the account Studio runs as (a regular expression, case-insensitive),
+ * apart from assets that failed to load for another reason. One is enough: beside a failed case it is a likely cause.
+ *
+ * Why: a run on a machine whose account had no permission for a game's sounds failed its sound checks, and the answer gave
+ *   the failed cases without saying so; whoever read it looked for the mistake in the code.
+ * Applies to: run_playtest, playtest_result
+ */
+export const PLAYTESTS_SCRIPTED_ASSET_REFUSED_PATTERN = 'not authorized to access asset|no permission to load asset';
+
+/**
+ * The line right before a run's failed cases when a copy they failed in was refused assets
+ * (PLAYTESTS_SCRIPTED_ASSET_REFUSED_PATTERN). {account} is " (Studio signed in as <name>)" when the gateway has read it,
+ * else empty. The verdict stays failed: only the reader can tell whether a check needed one of these assets. Their ids are
+ * in the whole answer, at the copy (assets_refused.ids).
+ * Applies to: run_playtest, playtest_result
+ */
+export const PLAYTESTS_SCRIPTED_ASSETS_REFUSED_TEXT = 'ASSETS REFUSED on {machine}{account}: Roblox gave that account no permission for {count} of the assets this copy asked for. A failed check that needs one of them can fail for that alone, whatever the code does. Asset ids: copies[].assets_refused in full_answer';
+
+/**
  * How many different assets (PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN, by asset id or instance; sounds counted apart)
  * one copy must fail before its run carries an asset_warning (or an audio_warning).
  *

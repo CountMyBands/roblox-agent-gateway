@@ -2,7 +2,7 @@
 // run_playtest's answers to agents (the 10x plan D1, D3):
 //   - a verdict: passed or failed (its tests ran: not an error), untested (they could not all run: an error, with
 //     the reason, whose fault, and how often the run went back in line) or refused (nothing started: an error);
-//   - a compact answer: the counts, then the failing case lines first, console errors next and passing lines only
+//   - a compact answer: the counts, then the failing case lines first (before them, that a copy was refused assets: PLAYTESTS_SCRIPTED_ASSETS_REFUSED_TEXT), console errors next and passing lines only
 //     with verbose, as many as fit playtests.scripted.answerChars; the rest pages through playtest_result
 //     {run, from}, and the whole answer is on the hub (full_answer).
 // Pure functions: the run's full answer in, what the agent reads out.
@@ -63,7 +63,10 @@ export function answerLines(value, verbose) {
   const named = games.length > 1 || isMany(value);
   /** @param {Record<string, *>} g @param {string} line */
   const tag = (g, line) => (named ? `[${g?.project?.name ?? g?.project ?? '?'}] ${line}` : line);
-  const failures = games.flatMap((g) => [...(g?.units?.failures ?? []), ...(g?.suites?.failures ?? [])].map((f) => tag(g, failureText(f))));
+  const failures = games.flatMap((g) => {
+    const failed = [...(g?.units?.failures ?? []), ...(g?.suites?.failures ?? [])].map(failureText);
+    return [...(failed.length ? g?.assets_refused ?? [] : []), ...failed].map((line) => tag(g, line));
+  });
   const notRun = games.flatMap((g) => [...(g?.units?.not_run ?? []), ...(g?.suites?.not_run ?? [])].map((c) => tag(g, c.line)));
   const errors = games.flatMap((g) => (g?.errors ?? []).map((/** @type {string} */ e) => tag(g, `ERROR ${e}`)));
   const aside = games.flatMap((g) => [...(g?.units?.set_aside ?? []), ...(g?.suites?.set_aside ?? [])].map((c) => tag(g, c.line)));
@@ -77,7 +80,7 @@ export function answerLines(value, verbose) {
 const counts = (s) => (s ? { passed: s.passed, failed: s.failed, ...(s.skipped != null ? { skipped: s.skipped, known_red: s.known_red } : {}), ...(s.not_run?.length ? { not_run: s.not_run.length } : {}), ...(s.seconds != null ? { seconds: s.seconds } : {}) } : undefined);
 
 /** The fields a full answer carries that the compact one leaves to the full answer (or pages as lines). */
-const LEFT_OUT = new Set(['units', 'suites', 'errors', 'copies', 'failing', 'passing', 'report', 'ok', 'run', 'state', 'verdict', 'reason', 'fault', 'requeued', 'verbose']);
+const LEFT_OUT = new Set(['units', 'suites', 'errors', 'copies', 'failing', 'passing', 'report', 'ok', 'run', 'state', 'verdict', 'reason', 'fault', 'requeued', 'verbose', 'assets_refused']);
 
 /**
  * Lines from `from` that fit in `budget` characters once added to `base`, at least one when any is left.
@@ -124,7 +127,7 @@ export function compactAnswer(value, { run, budget, verbose, fullAnswer = null, 
   }
   for (const [k, x] of Object.entries(value ?? {})) if (!LEFT_OUT.has(k) && !(k in base)) base[k] = x;
   // Each copy without its timing and sync details (in the whole answer).
-  if (Array.isArray(value?.copies)) base.copies = value.copies.map((/** @type {Record<string, *>} */ { timing: _t, rojo_sync: _s, resynced: _r, ...c }) => c);
+  if (Array.isArray(value?.copies)) base.copies = value.copies.map((/** @type {Record<string, *>} */ { timing: _t, rojo_sync: _s, resynced: _r, assets_refused: _a, ...c }) => c);
   if (value?.report) base.report = value.report;
   if (fullAnswer) base.full_answer = fullAnswer;
   const lines = answerLines(value, verbose);
