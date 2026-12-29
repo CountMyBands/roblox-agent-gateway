@@ -659,17 +659,25 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     launcher.dropWarmStartPage?.(warm.windowId);
   };
   /**
-   * Closes a kept Studio's OS process and cleans up its tracking.
+   * Lets go of a kept Studio, and ends it while it is still empty (launcher.endKept): one a person opened a place in, or
+   * that cannot be told, stays open and is theirs from now on.
    * @param {WarmWindow} warm @param {string} [why] @param {Omit<DecisionInit, 'action'|'summary'>} [reason]
+   * @param {string|null} [tookFile] the copy Studio was asked to open in it and never answered for
    */
-  async function evictWarm(warm, why = '', reason) {
+  async function evictWarm(warm, why = '', reason, tookFile = null) {
     dropWarm(warm);
-    const reach = hostFor(warm.machine);
-    if ('problem' in reach) return { ok: false, target_studio_id: warm.windowId, closed: false, error: reach.problem.summary };
+    /** @type {{ended: boolean, left?: string}} */
+    let done;
     try {
-      await reach.host.stopStudio(warm.pid, { file: null });
+      done = await launcher.endKept(warm, { tookFile });
     } catch (e) {
       return { ok: false, target_studio_id: warm.windowId, closed: false, error: `Could not close kept Studio (pid ${warm.pid}) on '${warm.machine}': ${errorText(e)}` };
+    }
+    if (!done.ended) {
+      const message = `left the Studio kept open on '${warm.machine}' (pid ${warm.pid}) open${why ? `, though the gateway no longer needs it (${why})` : ''}: ${done.left}. It is no longer the gateway's`;
+      launcher.homeScreenDone?.(warm.machine, warm.pid, `left open: ${done.left}`);
+      activity.event({ type: 'test-copy', machine: warm.machine, studio: warm.windowId, keptStudio: true, message });
+      return { ok: false, target_studio_id: warm.windowId, closed: false, left: true, error: message };
     }
     launcher.homeScreenDone?.(warm.machine, warm.pid, why || 'ended');
     gone(warm.windowId);
@@ -1408,8 +1416,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         } else {
           if (slot) slot.warmPid = null;
           if (reused.warmFailed || reused.signed_out) {
-            const ended = await evictWarm(warm, reused.warmFailed ? `it did not open ${baseName(file)} (${reused.message}); a new Studio starts instead` : 'Studio is signed out there');
-            if (!ended.ok) activity.event({ type: 'test-copy', machine, message: ended.error ?? '' });
+            const ended = await evictWarm(warm, reused.warmFailed ? `it did not open ${baseName(file)} (${reused.message}); a new Studio starts instead` : 'Studio is signed out there', undefined, reused.tookFile);
+            if (!ended.ok && !ended.left) activity.event({ type: 'test-copy', machine, message: ended.error ?? '' });
           } else {
             warmPool.push(warm);
             launcher.noteWarmStartPage?.(warm);

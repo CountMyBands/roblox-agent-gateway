@@ -35,6 +35,7 @@ function enableOpenPlace(studios, host, machine = 'agent') {
     studios.remove(fullId);
     const winId = `warm-win-${seq++}`;
     host.windowPids.set(winId, pid);
+    if (host.processes.has(pid)) host.processes.get(pid).title = `${spec.file ? baseName(spec.file) : `Place ${spec.placeId}`} - Roblox Studio`;
     studios.add(machine, { id: winId, name: spec.file ? baseName(spec.file) : `Place ${spec.placeId}` });
     return { supported: true, ok: true, target_studio_id: `${machine}:${winId}` };
   };
@@ -385,4 +386,79 @@ test('Studio access: reads the home screen from the list, and the id open_place 
   assert.deepEqual([access.opensInStartPage('old'), access.opensInStartPage('new')], [false, true]);
   assert.deepEqual((await access.listOn('new')).map((w) => Boolean(w.noPlace)), [true, false]);
   assert.deepEqual(await access.openInStartPage('new:a', { file: '/x.rbxl' }), { supported: true, ok: true, target_studio_id: 'new:c' });
+});
+
+/**
+ * Someone at that machine opens their own place in the empty Studio that waits there: the same process, a new window id.
+ * tells: what still says so: 'title' (Windows), 'studio' (no title, as on a Mac) or 'nothing' (it does not answer either).
+ */
+function personOpens(s, tells = 'title') {
+  const [{ pid, windowId }] = s.kept();
+  const title = { title: 'My Map - Roblox Studio', studio: null, nothing: null }[tells];
+  Object.assign(s.host.processes.get(pid), { title });
+  if (tells === 'title') {
+    s.studios.remove(windowId);
+    s.host.windowPids.set('person', pid);
+    s.studios.add('agent', { id: 'person', name: 'My Map', undo: 'Insert Part' });
+  } else Object.assign(s.studios.get(windowId), { name: 'My Map', noPlace: false, undo: 'Insert Part', answers: tells === 'studio' });
+  return pid;
+}
+const stillOpen = (s, pid) => {
+  assert.equal(s.host.processes.has(pid), true, 'the Studio with the place in it is still open');
+  assert.equal(s.host.stops.some((x) => x.pid === pid), false);
+  assert.equal(s.kept().some((w) => w.pid === pid), false, 'it is the person\'s now, not the gateway\'s');
+};
+const WAYS = {
+  'a new copy wants it': async (s) => { const r = await s.open({ project: 'harbor' }); assert.equal(r.ok, true, JSON.stringify(r)); assert.equal(s.host.launches.at(-1).spec.startPage ?? false, false, 'the copy opened in a Studio of its own'); },
+  'making room': async (s) => { s.set('testCopies.maxPerMachine', 1); await s.sweep(); },
+  'the machine leaves playtests': async (s) => { s.set('machines.mode', 'off'); await s.sweep(); },
+  'the setting is turned off': async (s) => { s.set('testCopies.keepStudioOpen', false); await s.sweep(); },
+  'Studio is signed out there': async (s) => { s.host.logSignIn('dialog'); await s.open({ project: 'harbor' }); await s.sweep(); },
+  'its window left the list': async (s) => { await s.sweep(); s.clock.advance((TEST_COPIES_STRAY_CLOSE_MINUTES + 1) * MINUTE); await s.sweep(); s.clock.advance((TEST_COPIES_STRAY_CLOSE_MINUTES + 1) * MINUTE); await s.sweep(); },
+  'the gateway stops': async (s) => { await s.tc.copies.closeAllWarm(); },
+};
+/** One kept Studio, or two on a machine that will have room for only one. */
+async function withKept(way) {
+  const s = await setup({ maxPerMachine: way === 'making room' ? 2 : 1 });
+  if (way === 'making room') {
+    const copies = [await s.open({ project: 'harbor' }), await s.open({ project: 'harbor' })];
+    for (const c of copies) await s.close(c.opened.target_studio_id);
+    await s.pass(90);
+    assert.equal(s.kept().length, 2);
+  } else await s.once();
+  return s;
+}
+for (const [way, end] of Object.entries(WAYS)) {
+  for (const tells of ['title', 'studio', 'nothing']) {
+    // Without a title its window keeps its id here, so it never leaves the list.
+    if (way === 'its window left the list' && tells !== 'title') continue;
+    test(`a place someone opened in a kept Studio stays open when ${way} (told by ${tells})`, async () => {
+      const s = await withKept(way);
+      const pid = personOpens(s, tells);
+      await end(s);
+      stillOpen(s, pid);
+    });
+  }
+  test(`a kept Studio's process number that another Studio got is never ended when ${way}`, async () => {
+    const s = await withKept(way);
+    const [{ pid, windowId }] = s.kept();
+    s.clock.advance(5 * MINUTE);
+    s.studios.remove(windowId);
+    s.host.addProcess({ pid, title: null });
+    await end(s);
+    stillOpen(s, pid);
+  });
+}
+
+test('a kept Studio still busy with the copy it took ends, on a machine with no titles too, so none pile up', async () => {
+  for (const title of ['Roblox Studio', null]) {
+    const s = await setup({ maxPerMachine: 1 });
+    await s.once();
+    const [{ pid, windowId }] = s.kept();
+    s.host.processes.get(pid).title = title;
+    s.studios.onOpenInStartPage = async () => { s.studios.get(windowId).answers = false; return { supported: true, ok: false, error: 'MCP error -32001: Request timed out' }; };
+    const r = await s.open({ project: 'harbor' });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(s.host.processes.has(pid), false, String(title));
+  }
 });

@@ -23,6 +23,8 @@ import { STUDIO_LAUNCH_PID_REUSE_SLACK_MS, STUDIO_PROCESS_WINDOW_TITLE } from '.
 
 /** The text a window title starts with before the place name ends ('{name} - Roblox Studio' → ' - '). */
 const TITLE_SEPARATOR = STUDIO_PROCESS_WINDOW_TITLE.replace('{name}', '').split('Roblox Studio')[0];
+/** What a window's title says while Studio sits on its home screen: its own name, and no place before it. */
+const HOME_TITLE = STUDIO_PROCESS_WINDOW_TITLE.slice(STUDIO_PROCESS_WINDOW_TITLE.indexOf(TITLE_SEPARATOR) + TITLE_SEPARATOR.length);
 const STUDIO_PLAYER_INSTANCE = /^studioplayer_(\d+)$/i;
 const lower = (/** @type {*} */ t) => String(t ?? '').toLowerCase();
 /** @param {*} value @returns {number|null} */
@@ -62,6 +64,17 @@ export function parseProcessRole(proc) {
   const hasPlace = Boolean(posInt(proc?.placeId) || proc?.file);
   const looksLikeStartPage = Boolean(line) && !role && !hasPlace && /(?:^|\s)-(?:userid|baseUrl|channel|parentPid)\b/i.test(line);
   return { role, editPid, parentPid, playerNumber, sessionGuid, startPage: looksLikeStartPage };
+}
+
+/**
+ * What a Studio process's window title says is open: '' on the home screen, the title when it names anything else, and
+ * null when the machine gives no title (a Mac, or a Studio in another session's desktop). Pure.
+ * @param {ListedProcess} proc @returns {string|null}
+ */
+export function titledPlace(proc) {
+  const title = String(proc.title ?? '').trim();
+  if (!title) return null;
+  return lower(title) === lower(HOME_TITLE) ? '' : title;
 }
 
 /** A multi-client test's own Studio: its server or one of its clients. @param {ListedProcess} proc */

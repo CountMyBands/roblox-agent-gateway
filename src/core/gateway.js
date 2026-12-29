@@ -353,7 +353,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       rojoSyncsOf: (fullId) => rojo.syncsHeld(fullId),
       carrySyncs: (fromId, toId, held) => rojo.carrySyncs(fromId, toId, held),
       // STUDIO_LAUNCH_START_PAGE_FAIL_MS: a launch whose Studio came up on its Start Page fails within a minute.
-      startPageOf: (machine, since) => S.startPageWindow(machine, since),
+      startPageOf: (machine, since, pid) => S.startPageWindow(machine, since, pid),
       // STUDIO_LAUNCH_START_PAGE_HOLDS_NO_PLACE: a Studio process whose window answers "Place is not open" has no place.
       startPageWindowOf: (machine, pid) => S.startPageWindowOfProcess(machine, pid),
       // A test copy that did not connect: read the machine's Studio account and MCP switch now (it turns it on on a playtest machine).
