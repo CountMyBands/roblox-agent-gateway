@@ -29,6 +29,7 @@ const MOVE_RETRY_MS = 500; // not-a-rule: between those tries
 /**
  * @typedef {{state: 'idle'|'running'|'done'|'failed', step: 'looking'|'downloading'|'unpacking'|'settingUp'|null, percent: number|null, version: string|null, error: string|null}} InstallStatus
  * @typedef {{version: string, file: string}} FoundBlender
+ * @typedef {(line: string, o?: {serious?: {kind: string, id: string}}) => void} Log  serious: the user has to know (PROBLEMS_SERIOUS)
  * @typedef {(command: string, args: string[], signal?: AbortSignal) => Promise<string>} Run  what it printed; throws when it fails
  */
 
@@ -106,7 +107,7 @@ const runReal = (command, args, signal) => new Promise((resolve, reject) => {
 /**
  * @param {{
  *   dataDir: string, find: () => Promise<FoundBlender[]>, platform?: string, arch?: string, env?: NodeJS.ProcessEnv, home?: string,
- *   get?: typeof fetch, run?: Run, freeBytes?: (folder: string) => number, log?: (line: string) => void,
+ *   get?: typeof fetch, run?: Run, freeBytes?: (folder: string) => number, log?: Log,
  * }} o  find: the Blenders here (blenderHost); get, run, freeBytes: tests pass fakes
  */
 export function createBlenderInstaller({
@@ -191,8 +192,11 @@ export function createBlenderInstaller({
   /** The folders this put here before of the same series, now that a newer one is in: one in use stays. @param {string} folder @param {string} version */
   async function replaceOwn(folder, version) {
     const series = version.split('.').slice(0, 2).join('.');
+    const { data, error } = readStore(placedFile, (d) => Array.isArray(d.placed));
+    // Not overwritten: older folders of its own then stay until the file is readable again.
+    if (error) { log(error.message, { serious: error.serious }); return; }
     /** @type {{folder: string, version: string}[]} */
-    const placed = readStore(placedFile, (d) => Array.isArray(d.placed)).data?.placed ?? [];
+    const placed = data?.placed ?? [];
     const kept = [{ folder, version }];
     for (const p of placed) {
       if (p.folder === folder || !fs.existsSync(p.folder)) continue;

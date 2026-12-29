@@ -43,7 +43,7 @@ const json = (value, isError = false) => ({ content: [{ type: 'text', text: JSON
  * @param {{rules: import('../../rules/registry.js').Registry, activity: import('../../core/activity.js').Activity, router: *, dataDir: string, now?: () => number, deps: Deps}} ctx
  */
 export function createFeature({ rules, activity, router, dataDir, now, deps }) {
-  const local = deps.local ?? createBlenderHost({ dataDir, log: (line) => activity.event({ type: 'blender', machine: router.hub() ?? undefined, message: line }) });
+  const local = deps.local ?? createBlenderHost({ dataDir, log: (line, o) => activity.event({ type: 'blender', machine: router.hub() ?? undefined, message: line, ...(o?.serious ? { serious: o.serious } : {}) }) });
   const jobs = createJobs({
     rules, activity, router, dataDir, local, copies: deps.copies, devices: deps.devices, roomChanged: deps.roomChanged,
     ...(now ? { now } : {}), ...(deps.chunkBytes ? { chunkBytes: deps.chunkBytes } : {}), ...(deps.pollMs ? { pollMs: deps.pollMs } : {}),

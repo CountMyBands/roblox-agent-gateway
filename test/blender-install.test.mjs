@@ -50,10 +50,12 @@ function machine({ platform = 'win32', arch = platform === 'win32' ? 'x64' : 'ar
   const env = platform === 'win32' ? { LOCALAPPDATA: path.join(home, 'local'), APPDATA: path.join(home, 'roaming'), SystemRoot: 'C:\\Windows' } : {};
   /** @type {{command: string, args: string[]}[]} */
   const ran = [];
+  /** @type {string[]} what the user has to know */
+  const told = [];
   const put = (/** @type {string} */ file) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, ''); };
   const settings = (/** @type {string} */ series) => (platform === 'win32' ? path.join(home, 'roaming', 'Blender Foundation', 'Blender', series) : path.join(home, 'Library', 'Application Support', 'Blender', series));
   const m = createBlenderInstaller({
-    dataDir, platform, arch, env, home, get: web.get, freeBytes: () => free * 1024 ** 3, find: async () => has,
+    dataDir, platform, arch, env, home, log: (line, o) => { if (o?.serious) told.push(line); }, get: web.get, freeBytes: () => free * 1024 ** 3, find: async () => has,
     run: async (command, args) => {
       ran.push({ command, args });
       if (/tar\.exe$/.test(command)) put(path.join(args[3], 'blender-5.3.1-windows-x64', 'blender.exe'));
@@ -66,7 +68,7 @@ function machine({ platform = 'win32', arch = platform === 'win32' ? 'x64' : 'ar
       return '';
     },
   });
-  return { m, ran, home, dataDir, web, env, settings, done: () => waitFor(() => m.status().state !== 'running', 5000, 'the install to end') };
+  return { m, ran, told, home, dataDir, web, env, settings, done: () => waitFor(() => m.status().state !== 'running', 5000, 'the install to end') };
 }
 
 test('Windows: the newest build is downloaded, checked, unpacked for that person, and its add-on set up', async () => {
@@ -139,6 +141,20 @@ test('an update replaces the one put here before in its series, and nothing else
   await x.done();
   assert.equal(x.m.status().state, 'done', x.m.status().error ?? '');
   assert.deepEqual(fs.readdirSync(folder).sort(), ['Blender 4.5.2', 'Blender 5.3 theirs', 'Blender 5.3.1']);
+});
+
+test('its record of what it put here is unreadable: nothing is replaced or overwritten, and the user is told', async () => {
+  const x = machine();
+  const record = path.join(x.dataDir, 'blender-installed.json');
+  const old = path.join(x.home, 'local', 'Programs', 'Blender Foundation', 'Blender 5.3.0');
+  fs.mkdirSync(old, { recursive: true });
+  fs.writeFileSync(record, '{broken');
+  x.m.start();
+  await x.done();
+  assert.equal(x.m.status().state, 'done', x.m.status().error ?? '');
+  assert.equal(fs.readFileSync(record, 'utf8'), '{broken');
+  assert.ok(fs.existsSync(old));
+  assert.equal(x.told.length, 1);
 });
 
 test('the newest is by number, and a series without a release is passed over', async () => {

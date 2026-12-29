@@ -92,7 +92,7 @@ function cleanEnv() {
 /**
  * @param {{
  *   dataDir: string, places?: () => string[], version?: (file: string) => Promise<string|null>, start?: Start,
- *   killTree?: (pid: number) => Promise<void>, chunkBytes?: number, log?: (line: string) => void,
+ *   killTree?: (pid: number) => Promise<void>, chunkBytes?: number, log?: import('./blenderInstall.js').Log,
  *   mcp?: (version: string) => string|null, installer?: Pick<import('./blenderInstall.js').BlenderInstaller, 'can'|'status'|'start'|'close'>|null,
  * }} o
  *   dataDir: the app's data folder (jobs run in its BLENDER_WORK_FOLDER); places, version, start, killTree: tests pass fakes

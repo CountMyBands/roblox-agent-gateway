@@ -102,7 +102,8 @@ export function testDeps(own = {}) {
         standards: () => 'THE STANDARDS', argv: [], env: {}, approvalWaitMs: 200,
       },
       images: { captureHost: () => ({ problem: 'tests read no capture folders' }) },
-      blender: { local: createBlenderHost({ dataDir: tmpDir(), places: () => [], start: () => { throw new Error('tests start no Blender'); } }) },
+      // Its look for the newest Blender never lands in a test's own fetch.
+      blender: { fetch: async (url) => { throw new Error(`tests never reach the network (${url})`); }, local: createBlenderHost({ dataDir: tmpDir(), places: () => [], start: () => { throw new Error('tests start no Blender'); } }) },
       deviceLoad: { meter: { read: async () => ({ cpuPercent: 1, memoryPercent: 1, memoryCritical: false, memoryBytes: 1 }) } },
     },
   };

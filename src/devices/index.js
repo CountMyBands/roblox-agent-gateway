@@ -37,7 +37,7 @@ export async function startDevice(o) {
   const log = o.log ?? (() => {});
   const rojoHost = o.rojoHost ?? (o.dataDir ? createRojoHost({ dataDir: o.dataDir, run: o.run ?? null, log: (line) => log(`Rojo: ${line}`) }) : null);
   const releaseHost = o.releaseHost ?? (o.dataDir ? createReleaseHost({ dataDir: o.dataDir, log: (line) => log(`Release: ${line}`) }) : null);
-  const blenderHost = o.blenderHost ?? (o.dataDir ? createBlenderHost({ dataDir: o.dataDir, log: (line) => log(`Blender: ${line}`) }) : null);
+  const blenderHost = o.blenderHost ?? (o.dataDir ? createBlenderHost({ dataDir: o.dataDir, log: (line, o) => { log(`Blender: ${line}`); if (o?.serious) client.reportError(line, o.serious); } }) : null);
   /** The hub's gateway port as it last said (null: not yet). @type {number|null} */
   let hubPort = null;
   /** Moves of the endpoint, one at a time. */
