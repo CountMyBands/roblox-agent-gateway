@@ -34,7 +34,10 @@ export function createExports({ projects, processes, dataDir, activity, now, sle
   /** @type {Map<number, string>} the servers running now, by pid */
   const running = new Map();
   let stopped = false;
+  /** Why the file could not be read: it is left as it is then. @type {Error|null} */
+  let loadError = null;
   const save = () => {
+    if (loadError) return;
     try { writeFileAtomic(file, `${JSON.stringify({ servers: [...running].map(([pid, id]) => ({ pid, id })) })}\n`); } catch (e) {
       activity.event({ type: 'rojo', message: `could not save ${ROJO_EXPORTS_FILE}: ${errorText(e)}` });
     }
@@ -158,7 +161,9 @@ export function createExports({ projects, processes, dataDir, activity, now, sle
     /** Ends the servers a gateway before this one left. */
     async start() {
       stopped = false;
-      const { data } = readStore(file, (s) => Array.isArray(s.servers));
+      const { data, error } = readStore(file, (s) => Array.isArray(s.servers));
+      loadError = error;
+      if (error) activity.event({ type: 'rojo', message: error.message, serious: error.serious });
       const own = new Set(projects.list().map((p) => p.pid));
       for (const { pid, id } of data?.servers ?? []) {
         if (!Number.isSafeInteger(pid) || own.has(pid) || !await processes.isRojo(pid)) continue;
