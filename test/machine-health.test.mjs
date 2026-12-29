@@ -88,7 +88,7 @@ async function setup(t, { machines = ['agent'], values = {}, dataDir } = {}) {
     ] },
   } });
   w.router.use({ hooks: { outOfPool: (/** @type {string} */ m) => s.scripted.machineHealth?.outOf(m) ?? null } });
-  s.status = createStatus({ ...common, deps: { scripted: s.scripted } });
+  s.status = createStatus({ ...common, deps: { scripted: s.scripted, testCopies: s.tc.copies } });
   s.host = w.hosts.get(machines[0]);
   s.open = async (/** @type {*} */ args = {}) => (await s.tc.tools[0].handler({ project: 'harbor', ...args }, { intent: 'A copy by hand' })).structuredContent;
   s.run = async (/** @type {*} */ args) => JSON.parse(textOf(await s.scripted.tools[0].handler({ project: 'harbor', async: false, ...args }, { intent: 'Check the round' })));
@@ -366,6 +366,30 @@ test('a launch that never connects still ends its run at the launch limit, with 
   assert.equal(n.verdict, 'passed', JSON.stringify(n));
   assert.equal(s.tc.copies.waitingForRoom(), 0);
   assert.equal(s.tc.copies.openCount('agent'), 0);
+});
+
+test('gateway_status shows how long a machine\'s last test copies took to open, newest first, and which had not connected', async (t) => {
+  const s = await setup(t, { machines: ['agent', 'home'] });
+  const row = async (/** @type {string} */ m) => JSON.parse(textOf(await s.status.tools.find((/** @type {*} */ x) => x.name === 'gateway_status').handler({}, {}))).machines.find((/** @type {*} */ x) => x.name === m);
+  assert.equal((await row('agent')).recentCopyOpenings, undefined, 'none yet');
+  for (const seconds of [150, 20, 30, 40, 60, 90]) {
+    s.host.plan.connectAfterMs = seconds * 1000;
+    assert.equal((await s.run({ suites: [], unit: true })).verdict, 'passed');
+    await s.clock.sleep(MINUTE);
+  }
+  const { recentCopyOpenings: rows } = await row('agent');
+  assert.deepEqual(rows.map((/** @type {*} */ r) => [r.connected, r.seconds]), [[true, 90], [true, 60], [true, 40], [true, 30], [true, 20]], 'the last five');
+  assert.ok(rows.every((/** @type {*} */ r, /** @type {number} */ i) => !i || r.at < rows[i - 1].at));
+  assert.equal((await row('home')).recentCopyOpenings, undefined, 'each machine its own');
+  broken(s.host);
+  await s.run({ suites: [], unit: true });
+  assert.equal((await row('agent')).recentCopyOpenings[0].connected, false);
+  // A refusal started nothing.
+  fixed(s.host);
+  const before = (await row('agent')).recentCopyOpenings;
+  s.signIn.watch.problemNow = async () => ({ state: 'signed_out', message: 'signed out' });
+  await s.open({ machine: 'agent' });
+  assert.deepEqual((await row('agent')).recentCopyOpenings, before);
 });
 
 test('a trial waits as long: a machine that is only slow comes back', async (t) => {

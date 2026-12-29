@@ -45,7 +45,7 @@ import {
   TEST_COPIES_UNPLAYED_TEXT, TEST_COPIES_REFERENCE_COPIES, TEST_COPIES_COUNT_PLAY_PROCESSES, TEST_COPIES_HUB_SAVE_PROBE_FIRST,
   TEST_COPIES_TICKET_AFTER_ROOM_WAIT, TEST_COPIES_TICKETS_KEPT, TEST_COPIES_TICKET_NEXT_TEXT, TEST_COPIES_TICKET_ID_BYTES,
   TEST_COPIES_TICKET_RESTARTED_HARNESS_TEXT, TEST_COPIES_TICKET_RESTARTED_TEXT,
-  TEST_COPIES_TOOLS_LISTED_POLL_MS, TEST_COPIES_TOOLS_LISTED_WAIT_MS,
+  TEST_COPIES_RECENT_OPENINGS, TEST_COPIES_TOOLS_LISTED_POLL_MS, TEST_COPIES_TOOLS_LISTED_WAIT_MS,
   TEST_COPIES_EMPTY_STUDIO_READY_MS, TEST_COPIES_EMPTY_STUDIO_SETTLE_MS, TEST_COPIES_TRIAL_PLACE,
 } from '../../constants/testCopies.js';
 import { noPipelineLog } from '../../core/pipelineLog.js';
@@ -217,6 +217,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   const lastUsed = new Map();
   /** @type {Map<string, {machine: string, at: number, openingMs: number, scripted: boolean}>} copies this process opened, by window: when each connected (the pipeline log's slot lines) */
   const holding = new Map();
+  /** @type {Map<string, {at: string, seconds: number, connected: boolean}[]>} each machine's last copies, newest first, since the gateway started (TEST_COPIES_RECENT_OPENINGS) */
+  const openings = new Map();
   /**
    * A copy's window closed or went away: an open_test_copy copy's time holding its slot goes to the pipeline log
    * (run_playtest logs its own copies' holds). @param {string} id
@@ -1440,6 +1442,11 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       const openingMs = now() - started;
       pipelineLog.record('slot', { holder: 'opening', machine, scripted, seconds: Math.round(openingMs / SECOND * TENTHS) / TENTHS, waited_for_room_seconds: Math.round(waited / SECOND * TENTHS) / TENTHS, status: opened.status ?? null, ...(opened.target_studio_id ? { target_studio_id: opened.target_studio_id } : {}) });
       if (opened.target_studio_id) holding.set(opened.target_studio_id, { machine, at: now(), openingMs, scripted });
+      // A refused one started nothing, so it says nothing about how fast the machine is.
+      if (opened.status !== 'refused') {
+        const last = { at: new Date(now()).toISOString(), seconds: Math.round(openingMs / SECOND), connected: opened.status === 'connected' };
+        openings.set(machine, [last, ...(openings.get(machine) ?? [])].slice(0, TEST_COPIES_RECENT_OPENINGS));
+      }
       if (opened.target_studio_id) {
         record.target = opened.target_studio_id;
         record.pid = launcher.openedAs(opened.target_studio_id)?.pid ?? null;
@@ -2322,6 +2329,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   return {
     open, openForAgent, carryOnTickets, stopTickets, saveFirst, build, testCopyOf, syncCopy, closeCopy, warmWindowOf, closeWarmWindow, closeAllWarm,
     warmWindows: () => warmPool.map((w) => ({ ...w })),
+    /** How long a machine's last test copies took from being made to their window connecting, newest first; connected: false: it had not after that long. @param {string} machine */
+    recentOpenings: (machine) => (openings.get(machine) ?? []).map((o) => ({ ...o })),
     whileReopening, windowGone, touch, notePlaytest, closeIdle, sweep, list, beingMade, launchingFor, byTarget, openCount, downloadPlace: download,
     playChildren, stopPlayChildren, playtestMachines, machinesOut, openTrial, reserve, claimBlender,
     /** The Blender jobs taking room now, and the slots they take on a machine. */
