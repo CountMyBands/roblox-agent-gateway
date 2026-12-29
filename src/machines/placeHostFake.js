@@ -321,7 +321,7 @@ export class FakePlaceHost {
     if (plan.kind === 'fail') throw new Error('Roblox Studio is not installed for this user');
     if (plan.loginDialog) this.logSignIn('dialog');
     if (plan.kind === 'none') return { pid: null };
-    const pid = this.addProcess({ placeId: spec.placeId ?? null, universeId: spec.universeId ?? null, file: spec.file ?? null });
+    const pid = this.addProcess({ placeId: spec.placeId ?? null, universeId: spec.universeId ?? null, file: spec.file ?? null, ...(spec.startPage ? { title: 'Roblox Studio' } : {}) });
     const windowId = plan.windowId ?? `w${this.nextWindow++}`;
     if (plan.connectAfterMs != null && !plan.loginDialog && this.studios) {
       const studios = this.studios;

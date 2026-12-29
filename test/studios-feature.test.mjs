@@ -367,18 +367,19 @@ test('STUDIO_LAUNCH_START_PAGE_HOLDS_NO_PLACE: startPageWindowOfProcess names a 
 
 test('STUDIO_LAUNCH_START_PAGE_SETTLE_MS: startPageWindow finds a window listed since a launch that keeps answering "Place is not open"', async () => {
   const pc = fakeBackend('pc', [{ id: 'old', noPlaceOpen: true }, { id: 'harbor', name: 'Hollow Game', place: place(111, 'Hollow Game') }]);
-  const s = setup([pc]);
+  // 70 is the launch; 71 is another home screen that came up later: a person's, or an empty one kept for a test copy.
+  const s = setup([pc], { deps: { listStudioProcesses: async () => [{ pid: 70, age: 5 }, { pid: 71, age: 5 }], hooks: { openedAs: (id) => ({ 'pc:sp': { launched: true, homeScreen: true, pid: 70 }, 'pc:other': { launched: true, homeScreen: true, pid: 71 } })[id] ?? null } } });
   await s.list();
   await s.clock.advance(1000);
   const launchedAt = s.clock.now();
-  pc.studios.push({ id: 'copy', name: 'harbor-20261205-120000.v3.rbxl' }, { id: 'sp' });
+  pc.studios.push({ id: 'copy', name: 'harbor-20261205-120000.v3.rbxl' }, { id: 'other', noPlaceOpen: true }, { id: 'sp' });
   await s.list();
-  assert.equal(await s.studios.startPageWindow('pc', launchedAt), null, 'too new to tell from a copy still loading');
+  assert.equal(await s.studios.startPageWindow('pc', launchedAt, 70), null, 'too new to tell from a copy still loading');
   await s.clock.advance(STUDIO_LAUNCH_START_PAGE_SETTLE_MS);
-  assert.equal(await s.studios.startPageWindow('pc', launchedAt), null, 'it answers with a place');
+  assert.equal(await s.studios.startPageWindow('pc', launchedAt, 70), null, 'it answers with a place, and the other home screen is not this launch\'s');
   pc.studios.find((x) => x.id === 'sp').noPlaceOpen = true;
-  assert.equal(await s.studios.startPageWindow('pc', launchedAt), 'pc:sp', 'a window on the Start Page since the launch');
-  assert.equal(await s.studios.startPageWindow('pc', s.clock.now()), null, 'never one listed before the launch (the user’s own Start Page)');
+  assert.equal(await s.studios.startPageWindow('pc', launchedAt, 70), 'pc:sp', 'a window on the Start Page since the launch');
+  assert.equal(await s.studios.startPageWindow('pc', s.clock.now(), 70), null, 'never one listed before the launch (the user’s own Start Page)');
   // PLAYTESTS_ONLY_GATEWAY_WINDOWS: agents are told plainly a Start Page window is no copy, and Play there is refused.
   const out = await s.list();
   assert.equal(out.studios.find((x) => x.target_studio_id === 'pc:old').startPage, true);
