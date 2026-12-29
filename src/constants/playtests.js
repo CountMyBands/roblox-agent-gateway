@@ -1564,6 +1564,24 @@ export const PLAYTESTS_SCRIPTED_READY_POLL_SECONDS = 0.25;
 export const PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS = 20;
 
 /**
+ * Most of a suite's report one poll answers (bytes); a longer report is read in parts of this size, one poll after another.
+ *
+ * Why: Studio cuts an execute_luau answer at 100,000 bytes and ends it with "... (truncated)" (measured 2026-12-29). A suite whose cases carry long metrics came back cut, so its report could not be read and a suite whose every case passed was saved as failed (2026-12-28).
+ * v2: none: new in v3
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_REPORT_PART_BYTES = 90_000;
+
+/**
+ * What a suite's case says when its report reached the gateway cut short or garbled: it is not run, never failed.
+ *
+ * Why: The suite did answer, so nothing is known to be wrong with the game; only its answer was lost on the way.
+ * v2: none: new in v3
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_REPORT_UNREADABLE_TEXT = 'the report could not be read ({why}), so its results are unknown';
+
+/**
  * Gap between looks at the harness's Response inside one poll (s).
  *
  * Why: Picks the answer up within a fifth of a second of the harness writing it.
