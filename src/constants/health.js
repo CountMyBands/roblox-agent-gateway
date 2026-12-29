@@ -386,6 +386,15 @@ export const HEALTH_PLACES_PROBE_DATAMODELS = Object.freeze(['Edit', 'Server', '
 export const HEALTH_PROCESS_LIST_RETRY_MS = 5000;
 
 /**
+ * How long before its process seems to have started a window may have been listed and still be that process's (ms).
+ *
+ * Why: A window can't be older than its Studio, but a process list gives ages in whole seconds and takes a moment to arrive, so a start read from it can be a few seconds late.
+ * Learned from: 2026-12-28, an empty Studio's process was taken for an older window left on its Start Page; a test copy opened in that window, and closing the copy ended the other Studio
+ * Applies to: list_roblox_studios, Devices, open_test_copy, close_studio
+ */
+export const HEALTH_WINDOW_BEFORE_PROCESS_SLACK_MS = 5000;
+
+/**
  * A window the gateway closed leaves the Studio list at once, and its machine's list is not believed about it for this long (ms).
  *
  * Why: the user closed a window on 2026-12-05 and the Devices map kept showing it, selected: the list only changed at the

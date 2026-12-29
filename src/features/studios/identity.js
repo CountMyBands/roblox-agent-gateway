@@ -11,7 +11,7 @@
 // pid, its place, file or title, its play-session role) is asked of
 // launch/processMatch.js, the one matcher close_studio also uses.
 // v2: lib/studio-identity.js (whole file).
-import { HEALTH_IDENTITY_MAX_CANDIDATES, HEALTH_STARTING_WINDOW_SECONDS } from '../../constants/health.js';
+import { HEALTH_IDENTITY_MAX_CANDIDATES, HEALTH_STARTING_WINDOW_SECONDS, HEALTH_WINDOW_BEFORE_PROCESS_SLACK_MS } from '../../constants/health.js';
 import { isTestCopyFile, sameFile } from '../../machines/placeHost.js';
 import { claimsProcess, isLaunchedProcess, parseProcessRole } from '../launch/processMatch.js';
 import { TEST_COPIES_AGENT_NAME, TEST_COPIES_AGENT_NAME_PURPOSE_MAX_CHARS, TEST_COPIES_REFERENCE_AGENT_NAME } from '../../constants/testCopies.js';
@@ -26,13 +26,14 @@ export { claimsProcess, parseProcessRole };
  * @typedef {ProcessSummary | {candidates: ProcessSummary[]}} Identity
  * @typedef {'testCopy'|'playSession'|'agent'|'user'|'startPage'|'unknown'} StudioOwner
  * @typedef {{role: 'server'|'client'|'unknown', parentStudioId: string|null, parentTestCopy: string|null, parentName: string|null, playerNumber: number|null, pid: number|null, sessionGuid: string|null}} PlaySessionInfo
- * @typedef {{target_studio_id: string, listedName?: string|null, placeId?: number|null, placeName?: string|null, reportedName?: string|null, unpublished?: boolean, noPlaceOpen?: boolean, runContext?: 'edit'|'server'|'client'|null, hadEdit?: boolean, localPlayer?: string|null, testCopy?: {target?: string, file?: string|null, processFile?: string|null, pid?: number|null, launchedAt?: number|null, purpose?: string|null, placeId?: string|number|null, project?: string|null, kind?: 'test'|'reference', reference?: string|null}|null, openedAs?: {launched?: boolean, homeScreen?: boolean, pid?: number|null, launchedAt?: number|null, processFile?: string|null, file?: string|null, placeId?: number|null}|null, listedForSeconds?: number|null, unresponsive?: boolean}} ResolvableStudio
+ * @typedef {{target_studio_id: string, listedName?: string|null, placeId?: number|null, placeName?: string|null, reportedName?: string|null, unpublished?: boolean, noPlaceOpen?: boolean, runContext?: 'edit'|'server'|'client'|null, hadEdit?: boolean, localPlayer?: string|null, testCopy?: {target?: string, file?: string|null, processFile?: string|null, pid?: number|null, launchedAt?: number|null, purpose?: string|null, placeId?: string|number|null, project?: string|null, kind?: 'test'|'reference', reference?: string|null}|null, openedAs?: {launched?: boolean, homeScreen?: boolean, pid?: number|null, launchedAt?: number|null, processFile?: string|null, file?: string|null, placeId?: number|null}|null, listedForSeconds?: number|null, firstSeenAt?: number|null, unresponsive?: boolean}} ResolvableStudio
  * @typedef {{process: StudioProcess|null, pid: number|null, identity: Identity|null, owner: StudioOwner, playSession: PlaySessionInfo|null, displayName: string, agentName: string|null, fileName: string|null}} ResolvedStudio
  */
 
 const MINUTE = 60; // not-a-rule: seconds per minute
 const HOUR = 60; // not-a-rule: minutes per hour
 const DAY = 24; // not-a-rule: hours per day
+const SECOND_MS = 1000; // not-a-rule: ms per second, a process's age is in seconds
 const GENERIC_PLACE_NAME = /^(?:place\d*|game)$/i;
 const PLACE_FILE_NAME = /\.rbxlx?$/i;
 const FALLBACK_PLACE_ID_NAME = /^Place\s+\d+$/i;
@@ -230,6 +231,7 @@ export function describeUnknownStudio({ unresponsive, identity, listedForSeconds
  * unknown), parent play-session link, and clean readable name. Pure.
  * A launch's recorded pid is pinned only while that process is still the launch's (processMatch.js
  * isLaunchedProcess): its age is judged against listedAt, when the process list was taken (none: not judged).
+ * A Start Page window is never given a process that started after the window was first listed (firstSeenAt).
  * @param {ResolvableStudio[]} studios
  * @param {StudioProcess[]|null|undefined} processes
  * @param {{listedAt?: number|null}} [o]
@@ -331,8 +333,14 @@ export function resolveStudios(studios, processes, { listedAt = null } = {}) {
   const startPages = studios.filter((s) => !bound.has(s.target_studio_id) && s.noPlaceOpen);
   if (startPages.length) {
     const startProcs = unclaimed().filter((p) => !isPlayProc(p) && !posInt(p.proc.placeId) && !p.proc.file);
-    if (startPages.length === 1 && startProcs.length === 1) {
-      bind(startPages[0].target_studio_id, startProcs[0]);
+    // One left on its Start Page by a place that never opened names that place on its command line, so its process is
+    // not among these: without the times, the next empty Studio's process was taken for its window.
+    const couldBe = (/** @type {ResolvableStudio} */ s, /** @type {{proc: StudioProcess}} */ p) => !(listedAt && s.firstSeenAt && p.proc.age != null
+      && s.firstSeenAt < listedAt - p.proc.age * SECOND_MS - HEALTH_WINDOW_BEFORE_PROCESS_SLACK_MS);
+    const pairs = startPages.flatMap((s) => startProcs.filter((p) => couldBe(s, p)).map((p) => ({ s, p })));
+    for (const { s, p } of pairs) {
+      // Only when neither could be another's: never a guess between two.
+      if (pairs.filter((x) => x.s === s || x.p === p).length === 1) bind(s.target_studio_id, p);
     }
   }
 

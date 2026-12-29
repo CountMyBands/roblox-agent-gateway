@@ -1045,6 +1045,24 @@ test('STUDIO_CLOSE_EXACT_PROCESS_ONLY (EDU 2026-12-18): a copy whose window is s
   assert.deepEqual(s.tc.copies.list(), []);
 });
 
+test('a copy whose window still answers is never "already closed", even when every other Studio there is known', async () => {
+  let status = 'idle';
+  const s = await setup({ deps: { studioStatus: () => status } });
+  const r = await s.open({ project: 'harbor' });
+  const id = r.opened.target_studio_id;
+  // Its process is not the recorded one: the one left there names a place, as a Studio does whose place never opened.
+  const host = s.hosts.get('agent');
+  for (const [pid, p] of [...host.processes]) if (p.file === r.file) host.processes.delete(pid);
+  host.addProcess({ placeId: 111, file: null });
+  const refused = await s.tc.copies.closeCopy(id, 'close_studio');
+  assert.equal(refused.ok, false, JSON.stringify(refused));
+  assert.match(refused.error, /still open, so it stays the gateway's copy/);
+  assert.deepEqual(s.tc.copies.list().map((c) => c.target), [id]);
+  assert.deepEqual(host.stops, [], 'and no other Studio is ended for it');
+  status = 'gone';
+  assert.match((await s.tc.copies.closeCopy(id, 'close_studio')).message, /already closed/);
+});
+
 test('with Playtests here off everywhere no copy opens, the hub included (PLAYTESTS_NONE_ALLOWED_TEXT, Alex 2026-12-07)', async () => {
   const s = await setup({ values: {} });
   const r = await s.open({ project: 'harbor' });

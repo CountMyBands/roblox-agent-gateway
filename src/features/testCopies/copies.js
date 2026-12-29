@@ -1818,7 +1818,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     // An empty Studio waiting for a copy, or another copy's that started empty, is known by its pid: never this one.
     const known = new Set([...warmPidsOn(copy.machine), ...startingWarmPidsOn(copy.machine), ...list().filter((c) => c.machine === copy.machine && c.target !== id).map((c) => c.pid)]);
     const unread = procs.filter((p) => !p.file && !p.placeId && !known.has(p.pid) && !['server', 'client'].includes(parseProcessRole(p).role ?? ''));
-    if (!proc && unread.length && (deps.studioStatus?.(id) ?? 'gone') !== 'gone') {
+    // One that still answers is open whatever the processes say (its copy was tied to another Studio's process).
+    if (!proc && (deps.studioStatus?.(id) ?? 'gone') !== 'gone' && (unread.length || await studios.mode(id).catch(() => null))) {
       const technical = `no Studio process names ${baseName(copy.file)}. ${copy.machine}: ${processesShown(procs)}`;
       const d = activity.decide({
         constant: 'launches.STUDIO_CLOSE_EXACT_PROCESS_ONLY', action: 'refuse', machine: copy.machine, studio: id,
