@@ -5,6 +5,7 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import net from 'node:net';
 import { createGateway } from '../src/core/gateway.js';
 import { createDeviceClient } from '../src/devices/client.js';
@@ -12,6 +13,7 @@ import { MemorySecretStore } from '../src/secrets/index.js';
 import { FakePlaceHost, FakeClock } from '../src/machines/placeHostFake.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import { DEVICES_TUNNEL_CHUNK_BYTES } from '../src/constants/devices.js';
+import { HEALTH_PING_TIMEOUT_MS } from '../src/constants/health.js';
 import { TRANSFER_RELAY_TOKEN_HEADER, TRANSFER_RELAY_TOKEN_SECRET_NAME } from '../src/constants/transfer.js';
 import { endLeftoverChildren, mockMachine, testDeps, tmpDir, waitFor, MOCK } from './helpers.mjs';
 
@@ -214,6 +216,21 @@ test("transfer: a machine paired by code gets the relay at its own 127.0.0.1 thr
   } finally {
     await close();
   }
+});
+
+test('a sync that sends faster than the route carries leaves room for a ping: what waits ahead of it on a slow link is sent well within its time limit', async () => {
+  const { createPipes } = await import('../src/devices/tunnelPipes.js');
+  const SLOW_ROUTE_BYTES_PER_S = 5_000_000 / 8;
+  let buffered = 0;
+  let most = 0;
+  const pipes = createPipes({ send: (m) => { buffered += JSON.stringify(m).length; most = Math.max(most, buffered); }, buffered: () => buffered });
+  // Rojo serving a whole project: always more to read, until it is paused. Nothing leaves the link meanwhile.
+  const socket = Object.assign(new EventEmitter(), { destroyed: false, paused: false, pause() { this.paused = true; }, resume() { this.paused = false; }, destroy() { this.destroyed = true; } });
+  pipes.add('c1', /** @type {*} */ (socket));
+  for (let i = 0; i < 1000 && !socket.paused; i++) socket.emit('data', Buffer.alloc(64 * 1024));
+  assert.ok(socket.paused, 'the sync waits for the link');
+  assert.ok((most / SLOW_ROUTE_BYTES_PER_S) * 1000 < HEALTH_PING_TIMEOUT_MS / 2, `a ping would wait ${(most / SLOW_ROUTE_BYTES_PER_S).toFixed(1)} s behind it`);
+  pipes.close('c1');
 });
 
 test('backpressure: a connection stops reading while the link\'s send buffer is over the mark, and while the far end asks it to pause', async () => {

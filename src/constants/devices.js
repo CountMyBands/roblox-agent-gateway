@@ -689,10 +689,11 @@ export const DEVICES_TUNNEL_CHUNK_BYTES = 64 * 1024;
  * How many bytes may wait in the link's send buffer before the tunnelled connections stop reading (ws.bufferedAmount).
  *
  * Why: A fast local sender (Rojo serving a whole project, a big paste) would otherwise pile its bytes into the WebSocket's memory faster than the route carries them; the connections pause until the buffer is under this again, as TCP itself does.
+ *   Everything else on the link (agents' calls, pings) waits behind these bytes, so they stay few: at 4 MB, a sync over a slow internet route held up a machine's pings past HEALTH_PING_TIMEOUT_MS, and the gateway restarted its Studio MCP server and lost every run there (9 times on 2026-12-28 and 29). Under a second at 5 Mbit/s.
  * v2: none: new in v3 (v2 forwarded these ports over SSH only)
  * Applies to: rojo_connect, copy_instance, paste_instance, insert_instance
  */
-export const DEVICES_TUNNEL_HIGH_WATER_BYTES = 4 * 1024 * 1024;
+export const DEVICES_TUNNEL_HIGH_WATER_BYTES = 512 * 1024;
 
 /**
  * How often (ms) a tunnelled connection paused for DEVICES_TUNNEL_HIGH_WATER_BYTES looks again whether the link's send buffer drained.
@@ -701,7 +702,7 @@ export const DEVICES_TUNNEL_HIGH_WATER_BYTES = 4 * 1024 * 1024;
  * v2: none: new in v3
  * Applies to: rojo_connect, copy_instance, paste_instance, insert_instance
  */
-export const DEVICES_TUNNEL_DRAIN_CHECK_MS = 20;
+export const DEVICES_TUNNEL_DRAIN_CHECK_MS = 5;
 
 /**
  * Where the device's app keeps its pairing (hub address, machine name, token) in its secret store.
