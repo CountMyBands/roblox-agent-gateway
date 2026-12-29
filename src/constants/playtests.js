@@ -2023,6 +2023,41 @@ export const PLAYTESTS_SCRIPTED_SOURCES_WRONG_TEXT = "the copy did not hold exac
 export const PLAYTESTS_SCRIPTED_SOURCES_WRONG_IN_PLAY_TEXT = "{side} did not run exactly this run's code, so no suite was started: {what}";
 
 /**
+ * What the name of a project's list of place-only scripts ends in, beside its project file: default.project.json has
+ * default.place-scripts.json.
+ *
+ * Why: a script saved in the place itself is in no file, so an old one there could reach a test unseen. Named after the
+ * project file, since a repo may hold several projects, each with a place of its own.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_SUFFIX = '.place-scripts.json';
+
+/**
+ * Answer of a copy with scripts only the place has that are not on the project's list. {file}: the list.
+ *
+ * Why: such a script may be old code. The saved place holds it, so another copy would too: none is opened.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_UNLISTED_TEXT = 'nothing was tested: the place has {count} that no file in the project makes and that {file} does not list: {names}. Delete what is old from the place; list what belongs there, by path and class';
+/** Applies to: run_playtest. {file}: the project's list of place-only scripts, which cannot be read. See PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_SUFFIX. */
+export const PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_INVALID_TEXT = 'nothing was tested: {file} {why}';
+/**
+ * What the answer says of a project without a list of its place-only scripts.
+ *
+ * Why: such a project's place-only scripts are counted and named but never stop a run, which its author should know.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_NO_LIST_TEXT = 'missing: scripts only the place has are named (place_only) but do not stop the run. To stop on any the project does not expect, list those it does in {file} beside its project file';
+
+/**
+ * Place-only scripts the whole answer names, ready for the project's list; past this they are only counted.
+ *
+ * Why: a project that maps no files has every script of its place here, thousands in a big game.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_SHOWN = 1000;
+
+/**
  * Names shown when scripts or files are listed in an answer; the rest are counted.
  *
  * Why: a copy that got none of its code would list thousands.

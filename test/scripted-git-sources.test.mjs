@@ -253,3 +253,17 @@ test("sweep: the gateway's own copy of a repo goes once its checkout is gone", a
   await later.sweep();
   assert.deepEqual(fs.readdirSync(bases), []);
 });
+
+test("change: the project's list of place-only scripts is main's, unless it is named like any other file", async () => {
+  const r = repos();
+  const list = (at) => ({ 'default.place-scripts.json': JSON.stringify({ scripts: [{ path: at, class: 'Script' }] }) });
+  put(r.kim, list('Workspace.Main'));
+  git(r.kim, 'add', '-A');
+  git(r.kim, 'commit', '--quiet', '-m', 'list');
+  git(r.kim, 'push', '--quiet');
+  put(r.home, list('Workspace.Mine'));
+  const listed = async (id, o) => { const f = await r.sources.freeze({ id, project: r.project, ...o }); return [Object.keys(f.placeScripts.list?.scripts ?? {}), f.code.unused_change]; };
+  assert.deepEqual(await listed('a', { change: ['src/Round.lua'] }), [['Workspace.Main\tScript'], undefined]);
+  assert.deepEqual(await listed('b', { change: ['default.place-scripts.json'] }), [['Workspace.Mine\tScript'], undefined]);
+  assert.deepEqual(await listed('c', {}), [['Workspace.Mine\tScript'], undefined], 'the folder as it is');
+});

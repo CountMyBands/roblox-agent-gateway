@@ -6,6 +6,7 @@ import { sourceHash } from '../src/features/scripted/layers.js';
 import { createScriptList, emptyRoot, namesText } from '../src/features/scripted/scriptList.js';
 import { wrongWith } from '../src/features/scripted/codeCheck.js';
 import { checkSourcesLuau } from '../src/features/scripted/harness.js';
+import { placeScriptsFileOf, readPlaceScripts } from '../src/features/scripted/placeScripts.js';
 
 const module = (name, source, className = 'ModuleScript') => ({ name, className, keeps: false, hash: sourceHash(source), children: [] });
 const folder = (name, children, keeps = false) => ({ name, className: 'Folder', keeps, hash: null, children });
@@ -20,7 +21,7 @@ const mapped = () => game(
   service('ReplicatedStorage', [folder('PlayTest', [module('Controller', 'controller'), module('Runner', 'runner'), folder('Suites', [module('Hud', 'hud')])])]),
 );
 const none = { Count: 0, Names: [] };
-const checked = (more) => ({ Ok: true, Total: 1, Matched: 1, Stamp: 's', Different: none, Unreadable: none, Extra: none, Missing: none, Away: {}, PlaceOnly: none, Seconds: 0.1, ...more });
+const checked = (more) => ({ Ok: true, Total: 1, Matched: 1, Stamp: 's', Different: none, Unreadable: none, Extra: none, Missing: none, Away: {}, PlaceOnly: none, Unlisted: none, NotThere: none, Seconds: 0.1, ...more });
 
 test('hasTests: only when the project maps the harness and every test, exactly as they are in the run\'s code', () => {
   const list = createScriptList({ root: mapped() });
@@ -79,7 +80,25 @@ test('wrongWith: in Edit every difference counts; in Play what is there must mat
 });
 
 test('check-sources.luau: every placeholder filled, the list inside a long string', () => {
-  const code = checkSourcesLuau({ play: false, list: '[]]=]', harness: { Server: 'a', Client: 'b' }, stamp: 'run_1:x' });
+  const code = checkSourcesLuau({ play: false, list: '[]]=]', harness: { Server: 'a', Client: 'b' }, stamp: 'run_1:x', placeScripts: createScriptList({ root: emptyRoot() }).placeScripts() });
   assert.doesNotMatch(code, /__[A-Z][A-Z_]+__|--@include/);
   assert.match(code, /\[==\[\n\[\]\]=\]\]==\]/);
+});
+
+test("a project's list of place-only scripts: beside its project file, by path and class, and a mistake in it is named", () => {
+  assert.equal(placeScriptsFileOf('/game/default.project.json'), '/game/default.place-scripts.json');
+  assert.equal(placeScriptsFileOf('/game/lobby.project.jsonc'), '/game/lobby.place-scripts.json');
+  const read = (value) => readPlaceScripts(typeof value === 'string' ? value : JSON.stringify(value), 'default.place-scripts.json');
+  assert.deepEqual(read({ scripts: [] }), { count: 0, scripts: {} }, 'an empty list allows none');
+  assert.deepEqual(read(`{ // the map's own
+    "scripts": [
+      { "path": "Workspace.Map.Door.Open", "class": "Script", "why": "came with the door" },
+      { "path": "Workspace.Map.Door.Open", "class": "Script", "count": 2 },
+      { "path": "Workspace.Map.Door.Open", "class": "ModuleScript" },
+    ] }`), { count: 4, scripts: { 'Workspace.Map.Door.Open\tScript': 3, 'Workspace.Map.Door.Open\tModuleScript': 1 } });
+  for (const [value, said] of [
+    ['{ "scripts": [', /default\.place-scripts\.json is not valid JSON/], [[], /"scripts"/], [{}, /"scripts"/],
+    [{ scripts: [{ path: 'Workspace.A', class: 'Script' }, { path: 'Workspace.B' }] }, /entry 2 .*"class"/], [{ scripts: [{ class: 'Script' }] }, /entry 1 .*"path"/], [{ scripts: ['Workspace.A'] }, /entry 1/],
+    [{ scripts: [{ path: 'Workspace.A', class: 'Script', count: 0 }] }, /entry 1 .*"count"/], [{ scripts: [{ path: 'Workspace.A', class: 'Script', count: 1.5 }] }, /entry 1 .*"count"/],
+  ]) assert.throws(() => read(value), (e) => { assert.match(e.message, said); assert.equal(e.fault, 'yours'); return true; }, JSON.stringify(value));
 });

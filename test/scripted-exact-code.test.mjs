@@ -123,6 +123,8 @@ test("a copy that holds exactly the run's code is tested, and the answer says wh
     copies: 1, before_play: { confirmed: 10 }, server: { confirmed: 10 }, clients: { confirmed: 4, not_there: { ServerStorage: 6 } }, note: PLAYTESTS_SCRIPTED_CLIENT_SEES_TEXT,
   });
   assert.deepEqual([code.place_only.count, code.place_only.names], [1, ['Workspace.Model.Spin']], "a script only the place has, where the project leaves room, is stated");
+  assert.match(code.place_only_list, /default\.place-scripts\.json/, 'and so is that the project has no list of them');
+  assert.deepEqual(value.copies[0].code_check.place_only.scripts, [{ path: 'Workspace.Model.Spin', class: 'ModuleScript' }], 'the whole answer has every one, as the list takes them');
 
   assert.deepEqual([w.servers.length, w.servers[0].uses, w.servers[0].closed], [1, 0, true], 'its server ended');
   assert.deepEqual(w.frozen(), [], 'and its folder is gone');
@@ -413,4 +415,53 @@ test("change and source_dir: the newest main plus only the files named; the fold
   assert.deepEqual([missing.shown.verdict, missing.shown.fault], ['untested', 'yours']);
   assert.match(missing.shown.reason, /Nope\.luau/);
   assert.equal(w.opens().length, 2, 'nor for that');
+});
+
+// A script saved in the place itself: old code nobody's project has. A project that lists the ones it expects is stopped by any other.
+const LIST = 'default.place-scripts.json';
+const listing = (...scripts) => JSON.stringify({ scripts });
+const SPIN = { path: 'Workspace.Model.Spin', class: 'ModuleScript' };
+const PLACE = { 'Workspace.Model.Spin': 'return "spin"' };
+
+test("a script only the place has that is not on the project's list: untested, naming it, and no second copy", async () => {
+  for (const [what, place, list, said] of [
+    ['a stale script on a service', { ...PLACE, 'ServerScriptService.OldRound': 'return "old"' }, listing(SPIN), /1 .*ServerScriptService\.OldRound \(ModuleScript\)/],
+    ['an empty list', PLACE, listing(), /1 .*Workspace\.Model\.Spin \(ModuleScript\)/],
+    ['another class', PLACE, listing({ ...SPIN, class: 'Script' }), /1 .*Workspace\.Model\.Spin \(ModuleScript\)/],
+  ]) {
+    const w = world({ place, files: { [LIST]: list }, machines: () => ['win', 'home'] });
+    const { shown, result } = await w.run({ project: 'Game' });
+    assert.deepEqual([shown.verdict, result.isError, shown.fault], ['untested', true, 'yours'], what);
+    assert.match(shown.reason, said, what);
+    assert.match(shown.reason, /default\.place-scripts\.json/, what);
+    assert.deepEqual(w.ran(), [], what);
+    assert.equal(w.opens().length, 1, 'another copy of the same place would hold it too');
+    assert.equal(w.closed.length, 1);
+    assert.deepEqual(w.frozen(), []);
+  }
+});
+
+test("scripts only the place has that are all on the project's list: tested, and the answer names the list and what it lists that is gone", async () => {
+  const w = world({ place: PLACE, files: { [LIST]: listing(SPIN, { path: 'Workspace.Model.Gone', class: 'Script' }) } });
+  const { shown } = await w.run({ project: 'Game' });
+  assert.equal(shown.verdict, 'passed', shown.reason);
+  assert.deepEqual(shown.code.place_only_list, { file: LIST, scripts: 2 });
+  assert.deepEqual([shown.code.place_only.count, shown.code.place_only.not_there], [1, { count: 1, names: ['Workspace.Model.Gone (Script)'] }]);
+});
+
+test("a mistake in the project's list of place-only scripts answers before a copy opens", async () => {
+  const w = world({ place: PLACE, files: { [LIST]: '{ "scripts": [{ "path": "Workspace.Model.Spin" }] }' } });
+  const { shown } = await w.run({ project: 'Game' });
+  assert.deepEqual([shown.verdict, shown.fault], ['untested', 'yours']);
+  assert.match(shown.reason, /default\.place-scripts\.json.*entry 1/);
+  assert.equal(w.opens().length, 0);
+});
+
+test('the list is part of the frozen code: one saved while the run goes is the next run\'s', async () => {
+  const w = world({ place: PLACE, files: { [LIST]: listing(SPIN) }, opened: () => w.write(LIST, listing()) });
+  const first = await w.run({ project: 'Game' });
+  assert.equal(first.shown.verdict, 'passed', first.shown.reason);
+  const second = await w.run({ project: 'Game' });
+  assert.equal(second.shown.verdict, 'untested');
+  assert.notEqual(second.value.code?.hash, first.value.code.hash);
 });

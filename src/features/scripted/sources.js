@@ -26,6 +26,7 @@ import { sleep as realSleep } from '../../core/sleep.js';
 import { parseJsonc } from '../../core/jsonc.js';
 import { createGitSources } from './gitSources.js';
 import { diskLayer, each, isIn, sha256, sourceError, sourceHash } from './layers.js';
+import { placeScriptsFileOf, readPlaceScripts } from './placeScripts.js';
 import { namesText } from './scriptList.js';
 
 /**
@@ -58,6 +59,7 @@ import { namesText } from './scriptList.js';
  * @property {number[]} placeIds   the places that file is for
  * @property {boolean} mapsFiles   whether the project maps any file
  * @property {CodeInfo} code
+ * @property {import('./placeScripts.js').PlaceScripts} placeScripts  the project's list of the scripts only its place has
  * @property {(sourceHash: string, name: string) => string|null} fileOf  the project file a script's source came from
  * @property {number} ms
  * @property {Promise<unknown>} whole  settles once every file was read back from the export; rejects when one is not what was read
@@ -168,6 +170,8 @@ export async function planOf(layer, projectFile) {
     for (const p of wanted) await add(p.to, p.node);
   }
   await addProject(projectFile, await layer.look(projectFile), true);
+  const placeList = await layer.look(placeScriptsFileOf(projectFile));
+  if (placeList?.kind === 'file') plan.files.set(placeScriptsFileOf(projectFile), placeList);
   // The harness and the tests, mapped by the project or not; a Controller linked to a shared framework's brings the
   // Runner beside it (harness.js discoverTests).
   const { serverDir, clientDir } = await harnessDirsIn(layer, path.dirname(projectFile));
@@ -319,10 +323,12 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
         if (used.has(dir) && sha256(await fs.promises.readFile(file)) !== hash) throw sourceError(`${path.relative(dir, file).replaceAll('\\', '/')} in the run's frozen code is not what was read`, 'gateway');
       });
       whole.catch(() => {});
+      const placeFile = placeScriptsFileOf(project.projectPath);
+      const placeScripts = { file: path.basename(placeFile), list: plan.files.has(placeFile) ? readPlaceScripts(await fs.promises.readFile(out(placeFile), 'utf8'), path.basename(placeFile)) : null };
       const repo = path.dirname(project.projectPath);
       const value = plan.projects.get(project.projectPath);
       return {
-        id, repoDir: out(repo), projectFile: out(project.projectPath), marker, placeIds: Array.isArray(value?.servePlaceIds) ? value.servePlaceIds.map(Number) : [], mapsFiles: pathsIn(value?.tree).length > 0, ms: now() - started, whole, drop,
+        id, repoDir: out(repo), projectFile: out(project.projectPath), marker, placeIds: Array.isArray(value?.servePlaceIds) ? value.servePlaceIds.map(Number) : [], mapsFiles: pathsIn(value?.tree).length > 0, ms: now() - started, whole, drop, placeScripts,
         code: {
           source: sourceDir ? 'source_dir' : change ? 'change' : 'folder',
           what: gitSources.describe({ sourceDir, change, main: extra.main }),

@@ -69,11 +69,12 @@ import {
 import { parseOverrides, resolveModule } from './overrides.js';
 import { createSources } from './sources.js';
 import { createCodeCheck, deliveryError } from './codeCheck.js';
-import { createScriptList, emptyRoot, shownPath } from './scriptList.js';
+import { createScriptList, emptyRoot, shownPath, shownScript } from './scriptList.js';
+import { placeScriptEntries } from './placeScripts.js';
 import { sourceHash } from './layers.js';
 import { compactAnswer, pageAnswer, verdictIsError, verdictOf } from './answer.js';
 import {
-  PLAYTESTS_SCRIPTED_SOURCES_WRONG_TEXT, PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES, PLAYTESTS_SCRIPTED_DELIVERY_TEXT, PLAYTESTS_SCRIPTED_CLIENT_SEES_TEXT, PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT, PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS,
+  PLAYTESTS_SCRIPTED_SOURCES_WRONG_TEXT, PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES, PLAYTESTS_SCRIPTED_DELIVERY_TEXT, PLAYTESTS_SCRIPTED_CLIENT_SEES_TEXT, PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT, PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_NO_LIST_TEXT, PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS,
   PLAYTESTS_MACHINE_GAME_FAULT_TEXT, PLAYTESTS_MACHINE_TRIAL_CLIENTS, PLAYTESTS_MACHINE_TRIAL_DID_TEXT, PLAYTESTS_MACHINE_VERDICT_TEXT, PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR, PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT,
 } from '../../constants/playtests.js';
 import { createAgentTests } from './agentTests.js';
@@ -96,8 +97,8 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @typedef {import('./scriptList.js').ScriptNode} ScriptNode
  * @typedef {import('./scriptList.js').ScriptList} ScriptList
  * @typedef {import('./codeCheck.js').Side} Side
- * @typedef {{id: string, served: import('../rojo/exports.js').Served|null, list: () => ScriptList}} RunCode  the run's frozen code:
- *   served: its Rojo server (null: the project maps no files); list: a copy's own list of scripts
+ * @typedef {{id: string, served: import('../rojo/exports.js').Served|null, list: () => ScriptList, placeFile: string}} RunCode  the run's frozen code:
+ *   served: its Rojo server (null: the project maps no files); list: a copy's own list of scripts; placeFile: the name of the project's list of place-only scripts
  * @typedef {import('./harness.js').Tests} Tests
  * @typedef {{id: string, name: string, projectPath: string, host?: string|null}} Project  host: the machine its files are on (none: the hub)
  * @typedef {(name: string, args: Record<string, *>, o?: {timeoutMs?: number}) => Promise<ToolResult>} Forward
@@ -1941,9 +1942,16 @@ export function createFeature(ctx) {
       // Nothing runs before the copy is known to hold exactly the run's code (codeCheck.js).
       say(`checking every script in ${target}`);
       const asking = { label, halt: () => halt(callCtx) };
-      const wanted = { list, stamp: `${code.id}:${list.summary().hash}` };
+      const wanted = { list, stamp: `${code.id}:${list.summary().hash}`, placeFile: code.placeFile };
       const inEdit = await codeCheck.beforePlay(/** @type {string} */ (target), wanted, asking);
-      out.code_check = { before_play: { confirmed: inEdit.Matched, seconds: inEdit.Seconds }, ...(inEdit.PlaceOnly.Count ? { place_only: { count: inEdit.PlaceOnly.Count, hash: inEdit.PlaceOnly.Hash, names: inEdit.PlaceOnly.Names.map(shownPath) } } : {}) };
+      const { PlaceOnly: own, NotThere: gone } = inEdit;
+      out.code_check = {
+        before_play: { confirmed: inEdit.Matched, seconds: inEdit.Seconds },
+        ...(own.Count || gone.Count ? { place_only: {
+          count: own.Count, ...(own.Count ? { hash: own.Hash, names: own.Names.map(shownPath), scripts: placeScriptEntries(own.Scripts.map(shownPath)) } : {}),
+          ...(gone.Count ? { not_there: { count: gone.Count, names: gone.Names.map(shownScript) } } : {}),
+        } } : {}),
+      };
       // A place still loading its assets as Play is about to start.
       if (typeof inEdit.LoadQueue === 'number') loadQueue = inEdit.LoadQueue;
       lap('check');
@@ -2427,7 +2435,8 @@ export function createFeature(ctx) {
     const alone = checks.find((c) => c.place_only)?.place_only;
     return {
       checked: { copies: checks.length, before_play: { confirmed: Math.min(...checks.map((c) => c.before_play.confirmed)) }, ...(server ? { server } : {}), ...(clients ? { clients } : {}), ...(clients?.not_there ? { note: PLAYTESTS_SCRIPTED_CLIENT_SEES_TEXT } : {}) },
-      ...(alone ? { place_only: alone } : {}),
+      // Every one of them, ready for the project's list, is in the whole answer (each copy's code_check).
+      ...(alone ? { place_only: { ...alone, scripts: undefined } } : {}),
     };
   }
 
@@ -2499,8 +2508,9 @@ export function createFeature(ctx) {
       return { ...base, ok: false, error: `nothing was tested: ${errorText(e)}`, fault: /** @type {*} */ (e)?.fault ?? 'gateway' };
     }
     const listMs = now() - listAt;
+    const { file: placeFile, list: placeList } = frozen.placeScripts;
     /** @type {RunCode} */
-    const code = { id: frozen.id, served, list: () => createScriptList({ root: structuredClone(root), fileOf: frozen.fileOf }) };
+    const code = { id: frozen.id, served, list: () => createScriptList({ root: structuredClone(root), fileOf: frozen.fileOf, placeList }), placeFile };
     const asked = Math.max(1, Math.min(Number(args.copies) || PLAYTESTS_SCRIPTED_DEFAULT_COPIES, maxCopies(), Math.max(1, solo.length)));
     // From here to taking the slots (runInCopy, up to its first wait) nothing waits, so the count holds.
     const { copies, why } = solo.length > 1 ? copiesNow(asked, label, solo.length) : { copies: asked, why: null };
@@ -2548,7 +2558,7 @@ export function createFeature(ctx) {
       code: {
         ...frozen.code, ...(served ? { scripts: code.list().summary() } : { note: PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT }),
         ...(places.length ? { place_file: places.length === 1 ? places[0] : places } : {}), ...(overrides ? { overridden: overrides.path.join('.') } : {}),
-        ...(checks.length ? checkedText(checks) : {}), seconds: { freeze: round(frozen.ms / SECOND), list: round(listMs / SECOND) },
+        ...(checks.length ? checkedText(checks) : {}), place_only_list: placeList ? { file: placeFile, scripts: placeList.count } : fill(PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_NO_LIST_TEXT, { file: placeFile }), seconds: { freeze: round(frozen.ms / SECOND), list: round(listMs / SECOND) },
       },
       ...(unitReports.length ? { units: summarize(unitReports) } : {}),
       ...(unitReports[0]?.BootProblems ? { boot_problems: unitReports[0].BootProblems.slice(0, PLAYTESTS_SCRIPTED_BOOT_PROBLEMS_SHOWN) } : {}),

@@ -2,7 +2,8 @@
 --@include find-folders
 -- SOURCES_CHECK: compares every script here with the run's list (scriptList.js) and answers what it found as JSON.
 -- Edit, before Play: a script that is missing, different or extra stops the run; one that lives only in the place, where
--- the project leaves room for it, is counted. When all is right the copy is stamped with the run and the list.
+-- the project leaves room for it, is counted, and stops the run too when the project lists its place-only scripts
+-- (placeScripts.js) and it is not on that list. When all is right the copy is stamped with the run and the list.
 -- Play, after boot: a listed script that is here must be the listed one, and the stamp must be the run's; one that is
 -- not here (server-only code on a client, or removed by the game as it booted) is counted by where it belongs.
 local HttpService = game:GetService("HttpService")
@@ -10,6 +11,11 @@ local PLAY = __PLAY__
 local SKIP = __SKIP_SERVICES__
 local SEP = "\1"
 local startedAt = os.clock()
+-- {Listed: the project has a list of its place-only scripts, Scripts: how many it expects, by "<path>\t<class>"}
+local LIST_OF_PLACE = HttpService:JSONDecode(__PLACE_SCRIPTS__)
+local function shown(path)
+	return (string.gsub(path, SEP, "."))
+end
 
 -- The list: at each path, the scripts there, and whether the project keeps what it does not know about there.
 local wanted, keeps, total = {}, {}, 0
@@ -82,7 +88,7 @@ for _, found in here do
 		table.insert(others, found)
 	end
 end
-local different, extra, missing, placeOnly = {}, {}, {}, {}
+local different, extra, missing, placeOnly, unlisted, notThere = {}, {}, {}, {}, {}, {}
 for _, found in others do
 	local list = wanted[found.path]
 	if list and #list > 0 then
@@ -92,6 +98,17 @@ for _, found in others do
 		table.insert(extra, found.path)
 	else
 		table.insert(placeOnly, found.path .. "\t" .. found.class .. "\t" .. found.hash)
+		if LIST_OF_PLACE.Listed then
+			local key = shown(found.path) .. "\t" .. found.class
+			local left = LIST_OF_PLACE.Scripts[key] or 0
+			LIST_OF_PLACE.Scripts[key] = left - 1
+			if left < 1 then table.insert(unlisted, found.path .. "\t" .. found.class) end
+		end
+	end
+end
+if not PLAY then
+	for key, left in LIST_OF_PLACE.Scripts do
+		for _ = 1, left do table.insert(notThere, key) end
 	end
 end
 local away = {}
@@ -113,19 +130,24 @@ if not PLAY then
 end
 
 local storage = game:GetService("ReplicatedStorage")
-local ok = #different == 0 and #unreadable == 0 and (PLAY or (#extra == 0 and #missing == 0))
+local ok = #different == 0 and #unreadable == 0 and (PLAY or (#extra == 0 and #missing == 0 and #unlisted == 0))
 if ok and not PLAY then storage:SetAttribute(__STAMP_ATTRIBUTE__, __STAMP__) end
 local function some(list)
 	table.sort(list)
 	return { Count = #list, Names = table.move(list, 1, math.min(#list, __NAMED__), 1, table.create(__NAMED__)) }
 end
 table.sort(placeOnly)
-local own = {}
-for _, line in placeOnly do table.insert(own, (string.split(line, "\t")[1])) end
+local own, scripts = {}, {}
+for i, line in placeOnly do
+	local part = string.split(line, "\t")
+	table.insert(own, part[1])
+	if i <= __PLACE_SCRIPTS_SHOWN__ then table.insert(scripts, part[1] .. "\t" .. part[2]) end
+end
 return HttpService:JSONEncode({
 	Ok = ok, Total = total, Matched = matched, Stamp = storage:GetAttribute(__STAMP_ATTRIBUTE__),
 	Different = some(different), Unreadable = some(unreadable), Extra = some(extra), Missing = some(missing), Away = away,
-	PlaceOnly = { Count = #placeOnly, Hash = if #placeOnly > 0 then sourceHash(table.concat(placeOnly, "\n")) else nil, Names = some(own).Names },
+	PlaceOnly = { Count = #placeOnly, Hash = if #placeOnly > 0 then sourceHash(table.concat(placeOnly, "\n")) else nil, Names = some(own).Names, Scripts = scripts },
+	Unlisted = some(unlisted), NotThere = some(notThere),
 	-- A place still loading its assets as Play is about to start (the gateway's Play-crash log).
 	LoadQueue = if PLAY then nil else game:GetService("ContentProvider").RequestQueueSize,
 	Seconds = math.floor((os.clock() - startedAt) * 1000) / 1000,

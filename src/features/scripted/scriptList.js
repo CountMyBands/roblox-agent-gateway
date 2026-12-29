@@ -7,7 +7,8 @@
 // Scripts that live only in the place: the project says where it leaves room for them. A folder it maps from disk holds
 // exactly what is on disk (Rojo removes the rest), so a script there that is not listed is an extra and stops the run.
 // Where Rojo keeps what it does not know ($ignoreUnknownInstances, a service or folder the project only names, a service
-// it never mentions), such a script is the place's own: counted and hashed in the answer, never a reason to stop.
+// it never mentions), such a script is the place's own: counted and hashed in the answer. A project may list the ones it
+// expects (placeScripts.js); then any other one stops the run too.
 import { createHash } from 'node:crypto';
 import {
   PLAYTESTS_SCRIPTED_LAYOUT_TEST_FOLDERS, PLAYTESTS_SCRIPTED_LAYOUT_HARNESS_FOLDER, PLAYTESTS_SCRIPTED_SOURCES_HASH_CHARS, PLAYTESTS_SCRIPTED_SOURCES_NAMED,
@@ -27,7 +28,8 @@ import { sourceHash } from './layers.js';
  * @typedef {import('./harness.js').Tests} Tests
  * @typedef {{Count: number, Names: string[]}} Some
  * @typedef {{Ok: boolean, Total: number, Matched: number, Stamp?: string, Different: Some, Unreadable: Some, Extra: Some, Missing: Some, Away: Record<string, number>,
- *   PlaceOnly: {Count: number, Hash?: string, Names: string[]}, LoadQueue?: number, Seconds: number}} Checked  check-sources.luau's answer
+ *   PlaceOnly: {Count: number, Hash?: string, Names: string[], Scripts: string[]}, Unlisted: Some, NotThere: Some, LoadQueue?: number, Seconds: number}} Checked  check-sources.luau's answer
+ *   PlaceOnly: scripts only the place has; Scripts: "<path>\t<class>" of each; Unlisted: those not on the project's list; NotThere: those on it that the place does not have
  */
 
 const SEP = '\u0001';
@@ -72,8 +74,8 @@ function modulesOf(tests) {
   return out.map(({ side, path, source }) => ({ side, path, hash: source == null ? null : sourceHash(source) }));
 }
 
-/** @param {{root: ScriptNode, fileOf?: (hash: string, name: string) => string|null}} o */
-export function createScriptList({ root, fileOf = () => null }) {
+/** @param {{root: ScriptNode, fileOf?: (hash: string, name: string) => string|null, placeList?: import('./placeScripts.js').PlaceList|null}} o  placeList: the project's list of place-only scripts */
+export function createScriptList({ root, fileOf = () => null, placeList = null }) {
   /** @type {Partial<Record<'Server'|'Client', string[]>>} where the two PlayTest folders are, names from game */
   const harness = {};
 
@@ -153,6 +155,8 @@ export function createScriptList({ root, fileOf = () => null }) {
     },
     /** The list as check-sources.luau reads it: [name, class, keeps, hash, children]. */
     encoded: () => JSON.stringify(encode(root)),
+    /** The project's list of place-only scripts as check-sources.luau reads it. */
+    placeScripts: () => JSON.stringify({ Listed: placeList !== null, Scripts: placeList?.scripts ?? {} }),
     /** Paths check-sources answered, for people: with the project file where it is known. @param {Some} some */
     named(some) {
       return namesText(some.Names.map((raw) => {
@@ -171,6 +175,8 @@ const encode = (node) => [node.name, node.className, node.keeps ? 1 : 0, node.ha
 export const listPath = (path) => path.join(SEP);
 /** A path check-sources.luau answered, for people. @param {string} raw */
 export const shownPath = (raw) => raw.split(SEP).join('.');
+/** "<path>\t<class>" for people: "Workspace.Door.Open (Script)". @param {string} line */
+export const shownScript = (line) => { const [at, cls] = line.split('\t'); return `${shownPath(at)} (${cls})`; };
 
 /** @typedef {ReturnType<typeof createScriptList>} ScriptList */
 
