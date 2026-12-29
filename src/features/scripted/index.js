@@ -2558,7 +2558,7 @@ export function createFeature(ctx) {
       code: {
         ...frozen.code, ...(served ? { scripts: code.list().summary() } : { note: PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT }),
         ...(places.length ? { place_file: places.length === 1 ? places[0] : places } : {}), ...(overrides ? { overridden: overrides.path.join('.') } : {}),
-        ...(checks.length ? checkedText(checks) : {}), place_only_list: placeList ? { file: placeFile, scripts: placeList.count } : fill(PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_NO_LIST_TEXT, { file: placeFile }), seconds: { freeze: round(frozen.ms / SECOND), list: round(listMs / SECOND) },
+        ...(checks.length ? checkedText(checks) : {}), ...(placeList ? { place_only_list: { file: placeFile, scripts: placeList.count } } : served ? { place_only_list: fill(PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_NO_LIST_TEXT, { file: placeFile }) } : {}), seconds: { freeze: round(frozen.ms / SECOND), list: round(listMs / SECOND) },
       },
       ...(unitReports.length ? { units: summarize(unitReports) } : {}),
       ...(unitReports[0]?.BootProblems ? { boot_problems: unitReports[0].BootProblems.slice(0, PLAYTESTS_SCRIPTED_BOOT_PROBLEMS_SHOWN) } : {}),
