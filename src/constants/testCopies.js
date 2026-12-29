@@ -176,6 +176,26 @@ export const TEST_COPIES_UNPLAYED_TEXT = 'Test copy {name} was used without a pl
 export const TEST_COPIES_REFERENCE_COPIES = true;
 
 /**
+ * open_test_copy needs no project for a place_file: named without one, the file opens as a reference copy, named after
+ * itself. A reference copy never carries a project's name, not even one the call gave: not in its answer, on
+ * gateway_status, in list_roblox_studios or on the Devices map. Its harness (harness: true) is the project's, so that
+ * still needs one, and so does a copy of a published place.
+ *
+ * Why: project was required, so an agent measuring something in a standalone place file named whichever idle project it
+ * found, and the copies were listed under a game nobody had worked on for months. The user asked why that game was picked.
+ * Learned from: the user, 2026-12-29
+ * Applies to: open_test_copy
+ * Agents are told: TEST_COPIES_REFERENCE_NO_PROJECT_TEXT, TEST_COPIES_HARNESS_NEEDS_PROJECT_TEXT.
+ */
+export const TEST_COPIES_REFERENCE_NO_PROJECT = true;
+
+/** What agents are told when open_test_copy gets neither a project nor a place_file (TEST_COPIES_REFERENCE_NO_PROJECT). */
+export const TEST_COPIES_REFERENCE_NO_PROJECT_TEXT = 'Name the project to copy: its id, name or folder/name label (see rojo_projects). Only a place_file can be opened without one.';
+
+/** What agents are told when harness: true comes without a project (TEST_COPIES_REFERENCE_NO_PROJECT). */
+export const TEST_COPIES_HARNESS_NEEDS_PROJECT_TEXT = "harness: true writes in a project's PlayTest harness and tests: name the project they belong to, or leave harness out.";
+
+/**
  * Words that say nothing about which place a file is ("Saved 20261205.rbxl", "place backup.rbxl"). A place_file named
  * only with these, numbers and one- or two-letter words is taken as the project's own place, never a reference copy (TEST_COPIES_REFERENCE_COPIES).
  *
