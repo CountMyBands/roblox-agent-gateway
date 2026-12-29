@@ -535,6 +535,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       quietWindow: (m, task, label, o) => L.launcher.quietWindow(m, task, label, o),
       // Named in a run's asset warning: "Assets aren't loading on <machine> (Studio signed in as <account>)".
       studioAccount: (m) => signIn.studioMcp.summaryOf(m)?.account ?? null,
+      // A run's frozen code, served to its copies by its own Rojo server.
+      exports: rojo.exports,
       ...(deps.sleep ? { sleep: deps.sleep } : {}),
       ...fd.scripted,
     },

@@ -87,5 +87,15 @@ for _, side in { "Server", "Client" } do
 	end
 end
 staging:Destroy()
+-- Where the two folders are, names from game (a service by its class: its name can be changed), for the code check.
+local function pathOf(item)
+	local names = {}
+	while item ~= game do
+		table.insert(names, 1, if item.Parent == game then item.ClassName else item.Name)
+		item = item.Parent
+	end
+	return names
+end
+local at = game:GetService("HttpService"):JSONEncode({ Server = pathOf(roots.Server), Client = pathOf(roots.Client) })
 -- The last word: ContentProvider's request queue in Edit now (a place still loading its assets), for the gateway's Play-crash log.
-return "OK " .. count .. " " .. roots.Server:GetFullName() .. " " .. roots.Client:GetFullName() .. " LOADQ " .. game:GetService("ContentProvider").RequestQueueSize
+return "OK " .. count .. " " .. roots.Server:GetFullName() .. " " .. roots.Client:GetFullName() .. " AT " .. at .. " LOADQ " .. game:GetService("ContentProvider").RequestQueueSize

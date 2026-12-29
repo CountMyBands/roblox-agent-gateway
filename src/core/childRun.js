@@ -7,7 +7,7 @@
 
 /**
  * @typedef {{timeoutMs: number, stallMs: number, outputMaxBytes: number, stderrKeepChars: number, inputChunkBytes: number}} ChildLimits
- * @typedef {{input?: Buffer|null, timeoutMs?: number, stallMs?: number, binary?: boolean, detached?: boolean}} ChildOptions
+ * @typedef {{input?: Buffer|null, timeoutMs?: number, stallMs?: number, binary?: boolean, detached?: boolean, env?: Record<string, string>}} ChildOptions  env: added to this process's own
  * @typedef {{code: number|null, stdout: string|Buffer, stderr: string, problem?: string, pid?: number}} ChildResult
  */
 
@@ -19,7 +19,7 @@
  * @returns {Promise<ChildResult>}
  */
 export function runChild(spawn, limits, command, args, o = {}) {
-  const { input = null, timeoutMs = limits.timeoutMs, stallMs = limits.stallMs, binary = false, detached = false } = o;
+  const { input = null, timeoutMs = limits.timeoutMs, stallMs = limits.stallMs, binary = false, detached = false, env } = o;
   if (detached) {
     return new Promise((resolve, reject) => {
       // Its own process group, outside the gateway's job object: a gateway restart or update cannot take it down.
@@ -29,7 +29,7 @@ export function runChild(spawn, limits, command, args, o = {}) {
     });
   }
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { windowsHide: true, stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
+    const child = spawn(command, args, { windowsHide: true, stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'], ...(env ? { env: { ...process.env, ...env } } : {}) });
     /** @type {Buffer[]} */
     const chunks = [];
     let size = 0;

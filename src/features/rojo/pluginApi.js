@@ -290,7 +290,11 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
   function view(who, body) {
     const target = who.fullId ? { fullId: who.fullId, machine: who.machine } : null;
     const held = target ? sync.projectsOf(target.fullId)[0] ?? null : null;
-    const all = projects.list();
+    // The frozen code a test copy is syncing now (exports.js) is listed to the local files on its machine alone, copies
+    // being local files: which of them is asking is not always known this early.
+    const machine = who.machine ?? body?.machine;
+    const syncing = Number(body?.placeId) ? [] : (sync.copySyncsNow?.() ?? []).filter((c) => machineOf(c.studioId) === machine);
+    const all = [...projects.list(), ...syncing.flatMap((c) => { const run = projects.exported?.get(c.project); return run ? [projects.publicProject(run)] : []; })];
     const p = held ? all.find((/** @type {*} */ x) => x.id === held) : null;
     const lease = held ? leases.holderOf(held) : null;
     return {

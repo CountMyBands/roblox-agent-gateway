@@ -1,0 +1,363 @@
+// @ts-check
+// The code a run_playtest run tests, frozen once. Before anything opens, everything the game's Rojo project can deliver
+// (and the PlayTest harness and tests) is copied into a folder of the run's own under the data folder; every copy of
+// the run, its test list, its tests and its harness come from there, whatever happens to the project folder meanwhile.
+//
+//   freeze()   plans what the project uses (its $paths, projects inside them, their .meta.json files, the PlayTest
+//              folders), copies it, then looks again until one look finds nothing changed since the one before: only
+//              then did every file hold what was copied at one moment. A folder that keeps changing past
+//              playtests.scripted.settleSeconds ends the run untested, naming the files.
+//   layers     where files are read from: this PC's disk (diskLayer), or a commit with some files from disk
+//              (gitSources.js: change and source_dir). Links are followed, so the copy holds real files only.
+//   the copy   keeps every file's place relative to the others, so the project's own relative paths work in it.
+//
+// No source folder is ever written to. Files with the same content are stored once (hard links), all exports together
+// stay under playtests.scripted.exportsMaxMb, and an export is deleted when its run ends or, after a crash, at start.
+import { randomInt } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  PLAYTESTS_SCRIPTED_EXPORTS_FULL_TEXT, PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN,
+  PLAYTESTS_SCRIPTED_EXPORT_SETTLE_PAUSE_MS, PLAYTESTS_SCRIPTED_LAYOUT_FILES, PLAYTESTS_SCRIPTED_LAYOUT_HARNESS_FOLDER, PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_DEPTH,
+  PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_ROOT, PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT, PLAYTESTS_SCRIPTED_SOURCE_UNSETTLED_TEXT,
+} from '../../constants/playtests.js';
+import { errorText, fill } from '../../core/text.js';
+import { sleep as realSleep } from '../../core/sleep.js';
+import { parseJsonc } from '../../core/jsonc.js';
+import { createGitSources } from './gitSources.js';
+import { diskLayer, each, isIn, sha256, sourceError, sourceHash } from './layers.js';
+import { namesText } from './scriptList.js';
+
+/**
+ * @typedef {import('./layers.js').Layer} Layer
+ * @typedef {import('./layers.js').Node} Node
+ * @typedef {import('./layers.js').FileNode} FileNode
+ * @typedef {import('./layers.js').DirNode} DirNode
+ *
+ * @typedef {{files: Map<string, FileNode>, dirs: Set<string>, projects: Map<string, *>}} Plan  by absolute path as the project names it
+ *
+ * @typedef {object} CodeInfo  what a run says it tested (the answer's code)
+ * @property {'folder'|'change'|'source_dir'} source
+ * @property {string} what     in words
+ * @property {string} hash     the export's hash: every file's place and content
+ * @property {number} files
+ * @property {number} mb
+ * @property {string} taken_at
+ * @property {{branch: string, commit: string}} [main]
+ * @property {string[]} [change]
+ * @property {string[]} [unused_change]
+ * @property {string} [source_commit]
+ * @property {string[]} [from_project_folder]
+ * @property {{repo: string, commit: string, changed_files: number}[]} [linked_repos]
+ *
+ * @typedef {object} Frozen
+ * @property {string} id
+ * @property {string} repoDir      the project's folder in the export
+ * @property {string} projectFile  its .project.json there
+ * @property {number} marker       a place id no place has, in that file's servePlaceIds: the Rojo server answering with it serves this export
+ * @property {number[]} placeIds   the places that file is for
+ * @property {boolean} mapsFiles   whether the project maps any file
+ * @property {CodeInfo} code
+ * @property {(sourceHash: string, name: string) => string|null} fileOf  the project file a script's source came from
+ * @property {number} ms
+ * @property {Promise<unknown>} whole  settles once every file was read back from the export; rejects when one is not what was read
+ * @property {() => Promise<void>} drop  deletes it
+ */
+
+const PROJECT_FILE = /\.project\.jsonc?$/i;
+const LUA_FILE = /\.luau?$/i;
+const MB = 1024 * 1024; // not-a-rule: bytes in a megabyte
+const SECOND = 1000;
+
+/** A project file's $paths, each with whether it may be missing. @param {*} tree @returns {{at: string, optional: boolean}[]} */
+function pathsIn(tree) {
+  if (!tree || typeof tree !== 'object') return [];
+  const own = tree.$path;
+  const here = typeof own === 'string' ? [{ at: own, optional: false }] : typeof own?.optional === 'string' ? [{ at: own.optional, optional: true }] : [];
+  return [...here, ...Object.entries(tree).filter(([key]) => !key.startsWith('$')).flatMap(([, child]) => pathsIn(child))];
+}
+
+/** The same tree with every absolute $path made relative to the project's folder. @param {*} tree @param {string} dir @returns {*} */
+function relativePaths(tree, dir) {
+  if (!tree || typeof tree !== 'object' || Array.isArray(tree)) return tree;
+  const rel = (/** @type {string} */ p) => (path.isAbsolute(p) ? path.relative(dir, p).replaceAll('\\', '/') || '.' : p);
+  return Object.fromEntries(Object.entries(tree).map(([key, value]) => [key,
+    key !== '$path' ? relativePaths(value, dir) : typeof value === 'string' ? rel(value) : typeof value?.optional === 'string' ? { ...value, optional: rel(value.optional) } : value]));
+}
+
+/**
+ * The PlayTest folders in a repo, as harness.js findHarnessDirs finds them, read through a layer.
+ * @param {Layer} layer @param {string} repoDir @returns {Promise<{serverDir: string|null, clientDir: string|null}>}
+ */
+export async function harnessDirsIn(layer, repoDir) {
+  const [serverFile, clientFile] = PLAYTESTS_SCRIPTED_LAYOUT_FILES;
+  /** @type {string|null} */ let serverDir = null;
+  /** @type {string|null} */ let clientDir = null;
+  const top = path.join(repoDir, PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_ROOT);
+  const root = await layer.look(top);
+  let level = root?.kind === 'dir' ? [{ at: top, node: root }] : [];
+  for (let depth = 0; depth <= PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_DEPTH && level.length && !(serverDir && clientDir); depth += 1) {
+    const lists = await Promise.all(level.map(async (dir) => ({ dir, entries: (await layer.list(dir.node)).sort((a, b) => (a.name < b.name ? -1 : 1)) })));
+    level = [];
+    for (const { dir, entries } of lists) {
+      if (path.basename(dir.at) === PLAYTESTS_SCRIPTED_LAYOUT_HARNESS_FOLDER) {
+        const has = (/** @type {string} */ name) => entries.some((e) => e.name === name && e.node?.kind === 'file');
+        if (!serverDir && has(serverFile)) serverDir = dir.at;
+        if (!clientDir && has(clientFile)) clientDir = dir.at;
+      }
+      for (const e of entries) if (e.node?.kind === 'dir' && !e.name.startsWith('.')) level.push({ at: path.join(dir.at, e.name), node: e.node });
+    }
+  }
+  return { serverDir, clientDir };
+}
+
+/**
+ * Everything the project uses. Throws (the caller's to fix) when it names something that is not there.
+ * @param {Layer} layer @param {string} projectFile @returns {Promise<Plan>}
+ */
+export async function planOf(layer, projectFile) {
+  /** @type {Plan} */
+  const plan = { files: new Map(), dirs: new Set(), projects: new Map() };
+  const read = async (/** @type {FileNode} */ node) => {
+    let text = '';
+    await layer.read([node], async (_f, bytes) => { text = bytes.toString('utf8'); });
+    return text;
+  };
+  /** @param {string} at @param {DirNode} dir @param {string[]} above real paths of the folders it is in */
+  async function addDir(at, dir, above) {
+    if (above.includes(dir.real) || plan.dirs.has(at)) return;
+    plan.dirs.add(at);
+    await Promise.all((await layer.list(dir)).map(async ({ name, node }) => {
+      const inner = path.join(at, name);
+      if (name === '.git') return;
+      if (!node) throw sourceError(fill(PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT, { names: `${inner} (a link to nothing)` }), 'yours');
+      if (node.kind === 'dir') await addDir(inner, node, [...above, dir.real]);
+      else {
+        plan.files.set(inner, node);
+        if (PROJECT_FILE.test(name)) await addProject(inner, node, false);
+      }
+    }));
+  }
+  /** @param {string} at @param {Node|null} node */
+  async function add(at, node) {
+    if (node?.kind === 'dir') return addDir(at, node, []);
+    if (!node) return;
+    plan.files.set(at, node);
+    // Rojo reads a file's properties from <name>.meta.json beside it.
+    const folder = await layer.look(path.dirname(at));
+    const stem = path.basename(at).split('.')[0];
+    if (folder?.kind === 'dir') for (const e of await layer.list(folder)) if (e.node?.kind === 'file' && e.name.split('.')[0] === stem && /\.meta\.jsonc?$/i.test(e.name)) plan.files.set(path.join(path.dirname(at), e.name), e.node);
+    if (PROJECT_FILE.test(at)) await addProject(at, node, false);
+  }
+  /** @param {string} at @param {Node|null} node @param {boolean} root the run's own project (one inside it that names nothing is Rojo's to judge, as it is live) */
+  async function addProject(at, node, root) {
+    if (node?.kind !== 'file') throw sourceError(fill(PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT, { names: at }), 'yours');
+    if (plan.projects.has(at)) return;
+    plan.projects.set(at, null);
+    plan.files.set(at, node);
+    let value;
+    try { value = parseJsonc(await read(node)); } catch (e) {
+      if (/** @type {*} */ (e)?.code) throw e;
+      if (!root) return;
+      throw sourceError(`${path.basename(at)} is not valid JSON: ${errorText(e)}`, 'yours');
+    }
+    plan.projects.set(at, value);
+    const wanted = await Promise.all(pathsIn(value?.tree).map(async (p) => ({ ...p, to: path.resolve(path.dirname(at), p.at), node: await layer.look(path.resolve(path.dirname(at), p.at)) })));
+    const gone = root ? wanted.filter((p) => !p.node && !p.optional).map((p) => p.at) : [];
+    if (gone.length) throw sourceError(fill(PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT, { names: namesText(gone) }), 'yours');
+    for (const p of wanted) await add(p.to, p.node);
+  }
+  await addProject(projectFile, await layer.look(projectFile), true);
+  // The harness and the tests, mapped by the project or not; a Controller linked to a shared framework's brings the
+  // Runner beside it (harness.js discoverTests).
+  const { serverDir, clientDir } = await harnessDirsIn(layer, path.dirname(projectFile));
+  for (const dir of [serverDir, clientDir]) if (dir) await add(dir, await layer.look(dir));
+  const [, clientFile, runnerFile] = PLAYTESTS_SCRIPTED_LAYOUT_FILES;
+  if (clientDir && !plan.files.has(path.join(clientDir, runnerFile))) {
+    const controller = await layer.look(path.join(clientDir, clientFile));
+    const runner = controller && await layer.look(path.join(path.dirname(controller.real), runnerFile));
+    if (runner?.kind === 'file') plan.files.set(path.join(clientDir, runnerFile), runner);
+  }
+  return plan;
+}
+
+/** The deepest folder holding all of these paths, or null when they are on different drives. @param {string[]} all */
+function commonFolder(all) {
+  let base = all[0];
+  for (const at of all) while (!isIn(base, at)) { const up = path.dirname(base); if (up === base) return null; base = up; }
+  return base;
+}
+
+/**
+ * @param {{
+ *   rules: import('../../rules/registry.js').Registry, activity: import('../../core/activity.js').Activity, dataDir: string,
+ *   now?: () => number, sleep?: (ms: number) => Promise<void>, git?: import('./gitSources.js').RunGit, layer?: Layer,
+ * }} o  layer: tests' own disk
+ */
+export function createSources({ rules, activity, dataDir, now = Date.now, sleep = realSleep, git, layer = diskLayer() }) {
+  const root = path.join(dataDir, PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR);
+  const gitSources = createGitSources({ rules, dataDir, sleep, now, ...(git ? { run: git } : {}) });
+  /** Each stored content, by its hash: where it is in the exports now, and its size. @type {Map<string, {at: Set<string>, size: number}>} */
+  const stored = new Map();
+  let bytesStored = 0;
+  /** @type {Set<string>} the folders of exports in use */
+  const used = new Set();
+
+  /** @param {string} file @param {string|undefined} hash */
+  const forget = (file, hash) => {
+    const kept = hash ? stored.get(hash) : undefined;
+    if (!hash || !kept?.at.delete(file) || kept.at.size) return;
+    stored.delete(hash);
+    bytesStored -= kept.size;
+  };
+
+  /** Deletes the exports no run uses: those a crash left, or whose delete failed. */
+  async function sweep() {
+    await gitSources.sweep();
+    for (const name of await fs.promises.readdir(root).catch(() => [])) {
+      const dir = path.join(root, name);
+      if (used.has(dir)) continue;
+      await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch((e) => { // not-a-rule: Windows holds a just-closed file for a moment
+        activity.event({ type: 'run-playtest', message: `could not delete the leftover test export ${name}: ${errorText(e)}` });
+      });
+    }
+  }
+
+  /**
+   * Freezes a project's code for one run.
+   * @param {{id: string, project: {name: string, projectPath: string}, change?: string[]|null, sourceDir?: string|null, halt?: () => void, say?: (text: string) => void}} o
+   *   halt: throws once the run is cancelled
+   * @returns {Promise<Frozen>}
+   */
+  async function freeze({ id, project, change = null, sourceDir = null, halt = () => {}, say = () => {} }) {
+    const started = now();
+    const dir = path.join(root, id.replace(/[^A-Za-z0-9_-]+/g, '-')); // not-a-rule: file-name characters
+    used.add(dir);
+    /** @type {Map<string, string>} the export's files and the hash each is stored under */
+    const written = new Map();
+    const drop = async () => {
+      for (const [file, hash] of written) forget(file, hash);
+      written.clear();
+      used.delete(dir);
+      await sweep();
+    };
+    try {
+      await sweep();
+      halt();
+      const from = change || sourceDir ? await gitSources.open({ projectFile: project.projectPath, change, sourceDir, halt, say, scratch: path.join(dir, '.git-work') }) : { layer, info: () => ({}), done: async () => {} };
+      const maxBytes = Math.max(1, Number(rules.get('playtests.scripted.exportsMaxMb')) || 1) * MB;
+      const settleMs = Math.max(0, Number(rules.get('playtests.scripted.settleSeconds')) || 0) * SECOND;
+      const marker = randomInt(PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN, PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN * 2); // not-a-rule: any number in one range
+      say(`freezing ${project.name}'s code for this run`);
+      let plan = await planOf(from.layer, project.projectPath);
+      /** @type {Map<string, {stamp: string, hash: string, script: string|null, size: number}>} what was copied, by the path the project names */
+      const copied = new Map();
+      /** @type {string|null} */
+      let base = null;
+      const out = (/** @type {string} */ at) => path.join(dir, 'files', path.relative(/** @type {string} */ (base), at));
+      const settleBy = now() + settleMs;
+      /** The next look: a project file caught half-written, or a folder being replaced, is looked at again until the limit. */
+      const lookAgain = async () => {
+        for (;;) {
+          try { return await planOf(from.layer, project.projectPath); } catch (e) {
+            if (now() >= settleBy) throw e;
+            halt();
+            await sleep(PLAYTESTS_SCRIPTED_EXPORT_SETTLE_PAUSE_MS);
+          }
+        }
+      };
+      for (let looks = 0; ; looks++) {
+        halt();
+        const common = commonFolder([path.dirname(project.projectPath), ...plan.dirs, ...[...plan.files.keys()].map((f) => path.dirname(f))]);
+        if (!common) throw sourceError(`${project.name}'s Rojo project uses files on more than one drive, which a test run cannot copy together`, 'yours');
+        if (base !== common) {
+          // The first copy, or files outside the folder that held them all: every place in the export moves.
+          for (const [file, hash] of written) forget(file, hash);
+          written.clear();
+          copied.clear();
+          await fs.promises.rm(path.join(dir, 'files'), { recursive: true, force: true });
+          base = common;
+        }
+        const todo = [...plan.files].filter(([at, node]) => copied.get(at)?.stamp !== node.stamp);
+        const gone = [...copied.keys()].filter((at) => !plan.files.has(at));
+        if (looks > 0 && !todo.length && !gone.length) break;
+        if (looks > 1 && now() >= settleBy) {
+          throw sourceError(fill(PLAYTESTS_SCRIPTED_SOURCE_UNSETTLED_TEXT, { seconds: Math.round(settleMs / SECOND), names: namesText([...todo.map(([at]) => at), ...gone].map((at) => path.relative(path.dirname(project.projectPath), at).replaceAll('\\', '/'))) }), 'yours');
+        }
+        if (looks > 1) await sleep(PLAYTESTS_SCRIPTED_EXPORT_SETTLE_PAUSE_MS);
+        await each([...new Set([...plan.dirs, ...[...plan.files.keys()].map((f) => path.dirname(f))])], async (at) => { await fs.promises.mkdir(out(at), { recursive: true }); });
+        for (const at of gone) { forget(out(at), written.get(out(at))); written.delete(out(at)); copied.delete(at); await fs.promises.rm(out(at), { force: true }); }
+        /** @type {Map<FileNode, string[]>} */
+        const places = new Map();
+        for (const [at, node] of todo) places.set(node, [...(places.get(node) ?? []), at]);
+        await from.layer.read([...places.keys()], async (node, bytes) => {
+          halt();
+          const hash = sha256(bytes);
+          for (const at of places.get(node) ?? []) {
+            // A project file with a path from the drive's root would read the live folder: made relative.
+            const value = plan.projects.get(at);
+            const own = value && (at === project.projectPath || JSON.stringify(relativePaths(value.tree, path.dirname(at))) !== JSON.stringify(value.tree))
+              ? Buffer.from(JSON.stringify({ ...value, tree: relativePaths(value.tree, path.dirname(at)), ...(at === project.projectPath ? { servePlaceIds: [...(Array.isArray(value.servePlaceIds) ? value.servePlaceIds : []), marker] } : {}) }))
+              : null;
+            await store(out(at), own ?? bytes, own ? sha256(own) : hash, maxBytes, written);
+            copied.set(at, { stamp: node.stamp, hash, size: bytes.length, script: LUA_FILE.test(at) ? (bytes.includes(13) ? sourceHash(bytes.toString('utf8')) : hash) : null }); // not-a-rule: 13 is a carriage return
+          }
+        });
+        plan = await lookAgain();
+      }
+      const extra = from.info(plan);
+      const linked = await gitSources.linkedRepos(plan, project.projectPath, sourceDir);
+      await from.done();
+      const rels = [...copied].map(([at, c]) => ({ rel: path.relative(/** @type {string} */ (base), at).replaceAll('\\', '/'), at, ...c })).sort((a, b) => (a.rel < b.rel ? -1 : 1));
+      const size = rels.reduce((n, f) => n + f.size, 0);
+      /** @type {Map<string, string[]>} */
+      const byScript = new Map();
+      for (const f of rels) if (f.script) byScript.set(f.script, [...(byScript.get(f.script) ?? []), f.at]);
+      // Read back while Rojo starts: the export holds what was read, and a virus scanner has looked at its files by the time
+      // Rojo opens them one after another (which took it 20 s and more on 6,000 new files, 2026-12-28).
+      const whole = each([...written], async ([file, hash]) => {
+        if (used.has(dir) && sha256(await fs.promises.readFile(file)) !== hash) throw sourceError(`${path.relative(dir, file).replaceAll('\\', '/')} in the run's frozen code is not what was read`, 'gateway');
+      });
+      whole.catch(() => {});
+      const repo = path.dirname(project.projectPath);
+      const value = plan.projects.get(project.projectPath);
+      return {
+        id, repoDir: out(repo), projectFile: out(project.projectPath), marker, placeIds: Array.isArray(value?.servePlaceIds) ? value.servePlaceIds.map(Number) : [], mapsFiles: pathsIn(value?.tree).length > 0, ms: now() - started, whole, drop,
+        code: {
+          source: sourceDir ? 'source_dir' : change ? 'change' : 'folder',
+          what: gitSources.describe({ sourceDir, change, main: extra.main }),
+          hash: sha256(rels.map((f) => `${f.rel}\0${f.hash}\n`).join('')), files: rels.length, mb: Math.round(size / MB * 10) / 10, // not-a-rule: one decimal
+          taken_at: new Date(started).toISOString(), ...extra, ...(linked.length ? { linked_repos: linked } : {}),
+        },
+        fileOf: (hash, name) => {
+          const all = byScript.get(hash) ?? [];
+          const named = all.filter((at) => { const stem = path.basename(at).split('.')[0]; return stem === name || (stem === 'init' && path.basename(path.dirname(at)) === name); });
+          const at = named[0] ?? (all.length === 1 ? all[0] : null);
+          return at ? path.relative(repo, at).replaceAll('\\', '/') : null;
+        },
+      };
+    } catch (e) {
+      await drop();
+      throw e;
+    }
+  }
+
+  /** Writes one file of an export, or links it to the same content already in one. @param {string} file @param {Buffer} bytes @param {string} hash @param {number} maxBytes @param {Map<string, string>} written */
+  async function store(file, bytes, hash, maxBytes, written) {
+    if (written.has(file)) { forget(file, written.get(file)); written.delete(file); }
+    await fs.promises.rm(file, { force: true });
+    const same = stored.get(hash);
+    for (const at of same?.at ?? []) {
+      // A drive without hard links, or a file with as many as it can have, is written like any other.
+      try { await fs.promises.link(at, file); same?.at.add(file); written.set(file, hash); return; } catch { break; }
+    }
+    if (bytesStored + bytes.length > maxBytes) throw sourceError(fill(PLAYTESTS_SCRIPTED_EXPORTS_FULL_TEXT, { max: Math.round(maxBytes / MB) }), 'gateway');
+    bytesStored += bytes.length;
+    try { await fs.promises.writeFile(file, bytes); } catch (e) { bytesStored -= bytes.length; throw e; }
+    const kept = stored.get(hash);
+    if (kept) { kept.at.add(file); bytesStored -= bytes.length; } else stored.set(hash, { at: new Set([file]), size: bytes.length });
+    written.set(file, hash);
+  }
+
+  return { freeze, sweep, /** Bytes the exports hold now. */ bytes: () => bytesStored };
+}

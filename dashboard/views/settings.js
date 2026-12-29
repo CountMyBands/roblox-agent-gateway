@@ -18,7 +18,7 @@ export const PAGES = {
   general: { title: 'General', icon: 'sliders', sections: [{ title: 'Gateway', rows: ['@hub', '@setup'] }] },
   agents: {
     title: 'Agents', group: 'Rules', icon: 'chat', sections: [
-      { title: 'Release checks', rows: ['playtests.scripted.maxCopiesPerRun', 'playtests.scripted.maxClients', 'playtests.scripted.collectWaitSeconds', 'playtests.scripted.answerChars', 'playtests.scripted.reportDir'] },
+      { title: 'Release checks', rows: ['playtests.scripted.maxCopiesPerRun', 'playtests.scripted.maxClients', 'playtests.scripted.collectWaitSeconds', 'playtests.scripted.answerChars', 'playtests.scripted.reportDir', 'playtests.scripted.settleSeconds', 'playtests.scripted.exportsMaxMb', 'playtests.scripted.baseBranch'] },
       { title: 'Model files', rows: ['transfer.insert.allowedFolders'] },
       { title: 'Saved images', rows: ['capture.saveImage.allowedFolders'] },
     ],
@@ -190,6 +190,9 @@ const LINE = {
   'playtests.scripted.maxCopiesPerRun': 'Most test copies one run uses at once.',
   'playtests.scripted.maxClients': 'Most players in a multiplayer test. Each one uses a copy slot.',
   'playtests.scripted.reportDir': 'Where release-check reports go.',
+  'playtests.scripted.settleSeconds': 'How long a run waits for a project folder that keeps changing.',
+  'playtests.scripted.exportsMaxMb': 'Most MB the code of the test runs going now may take.',
+  'playtests.scripted.baseBranch': 'The branch a change or a worktree is tested on.',
   'playtests.scripted.collectWaitSeconds': 'How long an agent waits for a run in one call. Messages to it wait that long.',
   'playtests.scripted.answerChars': 'Longest test answer an agent reads at once. Failures come first.',
   'machines.staleLinkRestart': 'Once nothing runs there. Off: someone restarts it.',

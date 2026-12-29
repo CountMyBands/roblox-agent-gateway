@@ -6,13 +6,16 @@
 //      the run's intent. The hub's Studios of the place are saved as the run
 //      joins the line (copies.saveFirst), holding no slot and no launch turn;
 //      it then waits its turn for a slot and a launch;
-//   2. writes the game's test harness and its unit modules and suites from
-//      the repo on disk into it (harness.js), so the tests are always the
-//      files on disk, synced or not;
+//   2. syncs the run's frozen code into it (sources.js: the project's files,
+//      copied once before anything opened; every copy of the run gets the
+//      same), writes the harness and tests in from there when the project
+//      does not map them, and compares every script in the copy with the
+//      run's list (scriptList.js) before anything runs;
 //   3. runs the unit modules in Edit when asked (unit: true, or suites 'all');
 //   4. takes the copy's Play turn (its own copy: granted at once), starts Play
 //      (start_stop_play) through the playtests feature, waits for the
-//      harness, runs the suites through its Request/Response attributes,
+//      harness, has the server and every client compare their scripts with
+//      the list too, runs the suites through its Request/Response attributes,
 //      reads console errors, records one clip if asked;
 //   5. answers JSON as soon as the results are read (or, in the background,
 //      keeps it for result_of); stopping Play, restoring network settings and
@@ -22,8 +25,8 @@
 // once (one agent's calls in one message run one after another, so this is
 // how a batch runs in parallel). Results can be written as a release-check
 // report. Recent runs are kept for the dashboard (runs.list(), README.md).
-// The game code under test is the copy's (the saved place); only the
-// harness and the tests come from disk.
+// The code under test is the run's frozen code, never the place's saved code;
+// a copy that does not hold exactly that code tests nothing.
 // v2: lib/scripted-playtests.js; server.js:2888-2897, 3345-3346.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -59,13 +62,18 @@ import {
   PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE, PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS, PLAYTESTS_SCRIPTED_HOSTED_ELSEWHERE_TEXT,
 } from '../../constants/playtests.js';
 import {
-  codeInfo, countCases, discoverTests, hasHarness, injectSteps, logLuau, mergeReports, noPassReasons, notRunCase, notRunReasons, playersLuau, multiCleanLuau, multiPollLuau, multiStartLuau, multiTrialLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau,
+  countCases, discoverTests, hasHarness, injectSteps, logLuau, mergeReports, noPassReasons, notRunCase, notRunReasons, playersLuau, multiCleanLuau, multiPollLuau, multiStartLuau, multiTrialLuau, nodeFiles, partition, pollLuau, readyLuau,
   reportMarkdown, requestLuau, round, salvageCases, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, unitAckLuau, overridesLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, UNITS_SUITE, SUITES_FOLDER,
   manualSkippedText, helperNamedText, suiteHelper, suiteManual, unitHelpers, unitModules, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from './harness.js';
 import { parseOverrides, resolveModule } from './overrides.js';
+import { createSources } from './sources.js';
+import { createCodeCheck, deliveryError } from './codeCheck.js';
+import { createScriptList, emptyRoot, shownPath } from './scriptList.js';
+import { sourceHash } from './layers.js';
 import { compactAnswer, pageAnswer, verdictIsError, verdictOf } from './answer.js';
 import {
+  PLAYTESTS_SCRIPTED_SOURCES_WRONG_TEXT, PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES, PLAYTESTS_SCRIPTED_DELIVERY_TEXT, PLAYTESTS_SCRIPTED_CLIENT_SEES_TEXT, PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT, PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS,
   PLAYTESTS_MACHINE_GAME_FAULT_TEXT, PLAYTESTS_MACHINE_TRIAL_CLIENTS, PLAYTESTS_MACHINE_TRIAL_DID_TEXT, PLAYTESTS_MACHINE_VERDICT_TEXT, PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR, PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT,
 } from '../../constants/playtests.js';
 import { createAgentTests } from './agentTests.js';
@@ -85,7 +93,11 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @typedef {import('../../core/activity.js').Activity} Activity
  * @typedef {import('../../core/text.js').ToolResult} ToolResult
  * @typedef {import('./harness.js').Files} Files
- * @typedef {import('./harness.js').Git} Git
+ * @typedef {import('./scriptList.js').ScriptNode} ScriptNode
+ * @typedef {import('./scriptList.js').ScriptList} ScriptList
+ * @typedef {import('./codeCheck.js').Side} Side
+ * @typedef {{id: string, served: import('../rojo/exports.js').Served|null, list: () => ScriptList}} RunCode  the run's frozen code:
+ *   served: its Rojo server (null: the project maps no files); list: a copy's own list of scripts
  * @typedef {import('./harness.js').Tests} Tests
  * @typedef {{id: string, name: string, projectPath: string, host?: string|null}} Project  host: the machine its files are on (none: the hub)
  * @typedef {(name: string, args: Record<string, *>, o?: {timeoutMs?: number}) => Promise<ToolResult>} Forward
@@ -105,7 +117,8 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @property {(machine: string) => string|null} [studioAccount]  the Roblox account Studio there runs as, when read (signIn.studioMcp): named in asset warnings
  * @property {Forward} [forward]   execute_luau and video_capture as the router forwards Studio tools; o.timeoutMs is the call's own limit. Default: ctx.router.forward
  * @property {Files} [files]       the hub's disk (default: node fs)
- * @property {Git} [git]           read-only git for the report (default: execFile git)
+ * @property {{open: (o: import('../rojo/exports.js').ExportInit) => import('../rojo/exports.js').Served}} [exports]  serves a run's frozen code to its copies (the Rojo feature's; required for a project that maps files)
+ * @property {import('./gitSources.js').RunGit} [git]  git for change and source_dir (default: git, off the main thread)
  * @property {string} [reportDir]  release-check reports (default: playtests.scripted.reportDir; empty: PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR in the data folder)
  * @property {string} [homeDir]
  * @property {(ms: number) => Promise<void>} [sleep]
@@ -207,7 +220,6 @@ export function createFeature(ctx) {
   const now = ctx.now ?? Date.now;
   const sleep = deps.sleep ?? realSleep;
   const files = deps.files ?? nodeFiles;
-  const git = deps.git ?? nodeGit;
   const randomId = deps.randomId ?? (() => crypto.randomBytes(REQUEST_ID_BYTES).toString('hex'));
   /** The pipeline log (read at call time: setHooks may fill deps later). */
   const pipelineLog = () => deps.pipelineLog ?? noPipelineLog;
@@ -256,18 +268,16 @@ export function createFeature(ctx) {
    */
   const copyLostError = (message, results, answered, fault) => Object.assign(faulted(message, fault), { copyLost: true, partial: results.length ? mergeReports(results) : null, answered });
   /**
-   * Why a copy does not have the project's current code (PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT), from open()'s
-   * rojo_sync, or null: it has, or there is nothing to sync. here: this copy's sync failed, so another machine may do better.
-   * @param {Record<string, *>} copy @returns {{why: string, here: boolean, fault: string}|null}
+   * Why a copy that was to get the run's code did not (PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT), from open()'s
+   * rojo_sync, or null: it did.
+   * @param {Record<string, *>} copy @returns {string|null}
    */
-  const notCurrentCode = (copy) => {
+  const notDelivered = (copy) => {
     const sync = copy.rojo_sync;
-    if (!sync || sync.nothing_to_sync) return null;
-    if (sync.synced) {
-      const left = Number(sync.changes?.unapplied) || 0;
-      return left ? { why: `ran, but ${left} of its changes could not be applied${sync.not_applied ? `: ${sync.not_applied}` : ''}`, here: false, fault: 'gateway' } : null;
-    }
-    return sync.skipped ? { why: `was skipped: ${sync.skipped}`, here: false, fault: 'user' } : { why: `did not finish: ${sync.error ?? 'unknown'}`, here: true, fault: 'gateway' };
+    if (!sync) return 'did not run';
+    if (!sync.synced) return sync.skipped ? `was skipped: ${sync.skipped}` : `did not finish: ${sync.error ?? 'unknown'}`;
+    const left = Number(sync.changes?.unapplied) || 0;
+    return left ? `ran, but ${left} of its changes could not be applied${sync.not_applied ? `: ${sync.not_applied}` : ''}` : null;
   };
   /** An error that says whose fault it is, where that is known better than its text tells. @param {string} message @param {string|null|undefined} fault */
   const faulted = (message, fault) => Object.assign(new Error(message), fault ? { fault } : {});
@@ -320,6 +330,15 @@ export function createFeature(ctx) {
     return answer;
   }
 
+  // The code each run tests, frozen once (sources.js). A gateway without a data folder (tests) keeps it in a temp folder.
+  /** @type {ReturnType<typeof createSources>|null} */
+  let madeSources = null;
+  const sources = () => (madeSources ??= createSources({ rules: ctx.rules, activity, dataDir: ctx.dataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-')), now, sleep, ...(deps.git ? { git: deps.git } : {}) }));
+  const codeCheck = createCodeCheck({
+    luau, callFault, activity, now, sleep, listStudios: () => deps.studios?.list,
+    lostError: (r) => (COPY_LOST.test(r.text) ? copyLostError(`the copy stopped answering the code check: ${r.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`, [], [], callFault(r)) : null),
+  });
+
   // run_playtest network (PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE): the delay in the run's copies, never in the
   // machine's Studio settings; what a stopped gateway left is put back as machines connect (machinesChanged).
   const network = createNetwork({
@@ -349,9 +368,9 @@ export function createFeature(ctx) {
   /**
    * Sets the run's overrides in this copy's settings module (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY) and answers each
    * key's old and new value, a Decision; throws when one does not resolve. A transient Studio error sends it again (it
-   * wraps the module only once), as runUnits does.
+   * wraps the module only once), as runUnits does. wrapped: each settings module it wrapped, for the code check.
    * @param {string} target @param {OverridePlan} plan @param {string} label @param {RunCallCtx} callCtx
-   * @returns {Promise<{key: string, old: *, new: *}[]>}
+   * @returns {Promise<{applied: {key: string, old: *, new: *}[], wrapped: {Path: string[], Was: string, Now: string}[]}>}
    */
   async function applyOverrides(target, plan, label, callCtx) {
     for (let hiccups = 0; ; hiccups++) {
@@ -368,7 +387,9 @@ export function createFeature(ctx) {
       }
       /** @type {{Key: string, Old?: *, OldText?: string}[]|null} */
       let rows = null;
-      if (!ran.isError && ran.text.startsWith('OVERRIDES ')) { try { rows = JSON.parse(ran.text.slice('OVERRIDES '.length)); } catch { /* not an answer */ } }
+      const [, said, wraps] = /^OVERRIDES (.*)\nWRAPPED (.*)$/s.exec(ran.isError ? '' : ran.text) ?? [];
+      let wrapped = [];
+      try { [rows, wrapped] = [JSON.parse(said ?? 'null'), JSON.parse(wraps ?? '[]')]; } catch { /* not an answer */ }
       if (!Array.isArray(rows)) throw faulted(`the overrides could not be set in ${plan.module}: ${ran.text.replace(/^OVERRIDES_ERROR /, '').slice(0, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS)}`, ran.isError ? callFault(ran) : 'yours');
       const applied = plan.overrides.map((o) => {
         const row = /** @type {{Key: string, Old?: *, OldText?: string}[]} */ (rows).find((r) => r.Key === o.key);
@@ -380,7 +401,7 @@ export function createFeature(ctx) {
         summary: `${label}: ${plan.module} set in ${target} for this run only: ${applied.map((a) => `${a.key} ${shown(a.old)} -> ${shown(a.new)}`).join(', ')}`,
         detail: { module: plan.module, path: plan.path.join('.'), applied },
       });
-      return applied;
+      return { applied, wrapped };
     }
   }
   /**
@@ -950,10 +971,11 @@ export function createFeature(ctx) {
    * @param {string|null} machine where its slot is ('' or null: open() picks)
    * @param {number} weight Studios it runs at once there (a multi-client copy's server and players: the room holds them too)
    * @param {*} saved the run's hub save (copies.saveFirst), settled: open() uses it and saves nothing again
-   * @param {() => void} [claimed] the test copies' room took it (Room.onClaimed): its copy starts now
+   * @param {() => void} claimed the test copies' room took it (Room.onClaimed): its copy starts now
+   * @param {RunCode} code the run's frozen code, synced into the copy as it opens; its Rojo server runs meanwhile
    * @returns {Promise<{target: string, copy: Record<string, *>}>}
    */
-  async function openCopy(project, label, callCtx, group, phase, onMove, machine, weight, saved, claimed) {
+  async function openCopy(project, label, callCtx, group, phase, onMove, machine, weight, saved, claimed, code) {
     // Cancelled while it waited in line: it never opens a copy.
     halt(callCtx);
     phase('opening');
@@ -1002,6 +1024,9 @@ export function createFeature(ctx) {
       }
       lastOpenAt = now();
     };
+    /** @type {Promise<() => Promise<void>>|undefined} this copy's use of the server */
+    let use;
+    const serving = () => (use ??= code.served?.use());
     /** @type {import('../testCopies/copies.js').Room} */
     const room = {
       ...(PLAYTESTS_SCRIPTED_WAIT_FOR_ROOM ? { waitMs: Infinity } : {}),
@@ -1012,7 +1037,8 @@ export function createFeature(ctx) {
         if (group.phase !== 'queued') phase('queued');
         if (was !== at.position) onMove();
       },
-      onClaimed: () => { group.room = null; phase('opening'); claimed?.(); },
+      // The code's Rojo server starts beside the copy, so the copy never waits for it.
+      onClaimed: () => { group.room = null; phase('opening'); claimed(); void serving()?.catch(() => {}); },
       beforeLaunch,
       ...(PLAYTESTS_SCRIPTED_OPEN_CHAIN_UNTIL_LAUNCHED ? { onLaunched: launched } : {}),
       ...(weight > 1 ? { weight } : {}),
@@ -1023,12 +1049,13 @@ export function createFeature(ctx) {
     try {
       reply = await need('testCopies').copies.open(
         { project: project.id, purpose, wait_seconds: PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, ...(machine ? { machine } : {}) },
-        { ...(callCtx.intent ? { intent: callCtx.intent } : {}), rawArgs: { ...(callCtx.rawArgs ?? {}), purpose }, room, ...(saved ? { saved } : {}) },
+        { ...(callCtx.intent ? { intent: callCtx.intent } : {}), rawArgs: { ...(callCtx.rawArgs ?? {}), purpose }, room, ...(saved ? { saved } : {}), ...(code.served ? { codeFrom: { id: code.served.id, ready: serving } } : {}) },
       );
     } finally {
       // Never launched (or the turn is held to the end): the next launch may go.
       launched();
       group.room = null;
+      void use?.then((done) => done()).catch(() => {});
     }
     const value = valueOf(reply);
     if (value?.ended) {
@@ -1044,24 +1071,24 @@ export function createFeature(ctx) {
     // A run_playtest copy is a playtest by making (TEST_COPIES_FLAG_UNPLAYED).
     if (target) need('testCopies').copies.notePlaytest?.(String(target));
     const connected = Boolean(value?.ok && target && value.opened?.status === 'connected');
-    const stale = connected ? notCurrentCode(value) : null;
+    const stale = connected && code.served ? notDelivered(value) : null;
     if (stale) {
       activity.decide({
         constant: 'playtests.PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT', action: 'skip', machine: machineOf(String(target)), studio: String(target),
-        summary: `${label}: nothing is tested in ${target}: its Rojo sync ${stale.why}`, detail: { label, run: callCtx.runId ?? null, why: stale.why },
+        summary: `${label}: nothing is tested in ${target}: its Rojo sync ${stale}`, detail: { label, run: callCtx.runId ?? null, why: stale },
       });
     }
     if (!connected || stale) {
       const why = stale ? null : value?.error || value?.opened?.error || value?.opened?.message || (reply?.content ? textOf(reply) : JSON.stringify(reply ?? null));
       // Whose fault the copies feature, or its launch, says it is.
-      const fault = stale ? stale.fault : [value?.fault, value?.opened?.fault].find(isFault);
-      const said = stale ? fill(PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT, { why: stale.why }) : `could not open a test copy: ${String(why).slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`;
+      const fault = stale ? 'gateway' : [value?.fault, value?.opened?.fault].find(isFault);
+      const said = stale ? fill(PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT, { why: stale }) : `could not open a test copy: ${String(why).slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`;
       const launchFailed = !connected && Boolean(value?.opened) && value.opened.status !== 'refused';
       const file = value?.opened?.status === 'starting' ? value.opened.place?.file : null;
       const at = value?.machine ?? machine;
       // Still starting: its launch is settled later (launchSettled), and may be the failure that sets off a check of its machine.
       const landed = file && at && health.nearCheck(at, 'copy') ? new Promise((/** @type {(v?: void) => void} */ resolve) => { landing.set(file, () => resolve()); }) : null;
-      const error = Object.assign(faulted(said, fault), { machineFault: stale?.here === true, launchFailed, landed, closing: /** @type {Promise<void>|null} */ (null) });
+      const error = Object.assign(faulted(said, fault), { deliveryFault: Boolean(stale), launchFailed, landed, closing: /** @type {Promise<void>|null} */ (null) });
       // A window that opened but is no use to the run is closed now, not left for the idle sweep; its slot frees once it has.
       if (target) {
         openCopies.add(String(target));
@@ -1522,21 +1549,24 @@ export function createFeature(ctx) {
    * its Studios are gone and the gateway's scripts are out of the copy. Players that never joined, or a copy Studio
    * could not read the report from, are not run (notRunCase): no test answered. A test that gives no report in its time
    * while the copy still answers fails: what runs in it does not end.
-   * @param {{target: string, session: string[], clients: number, suiteTimeoutMs: number, label: string, of: string, say: (text: string) => void, lap: (key: string) => void, cancelled: () => boolean, onNotUp: () => void, wire?: boolean, lag?: number, clip?: boolean}} o
+   * @param {{target: string, session: string[], clients: number, suiteTimeoutMs: number, label: string, of: string, say: (text: string) => void, lap: (key: string) => void, cancelled: () => boolean, onNotUp: () => void, wanted: import('./codeCheck.js').Wanted, who: import('./codeCheck.js').Who, onChecked: (sides: {server: Side, clients: Side[]}) => void, wire?: boolean, lag?: number, clip?: boolean}} o
+   *   wanted: the code its server and every client must run, checked before its suites (codeCheck.gate); onChecked: what they confirmed
    *   lag: run_playtest network's delay: the test's server and players start with it (network.withSpawn)
    * @returns {Promise<{report: Record<string, *>, errors: string[], wire: string[], notes: string[], clip?: string, clipError?: string, clipWarning?: string}>}
    */
-  async function multiSession({ target, session, clients, suiteTimeoutMs, label, of, say, lap, cancelled, onNotUp, wire = false, lag = 0, clip = false }) {
+  async function multiSession({ target, session, clients, suiteTimeoutMs, label, of, say, lap, cancelled, onNotUp, wanted, who, onChecked, wire = false, lag = 0, clip = false }) {
     say(`playing suites ${session.join(', ')} in ${target} with a server and ${clients} clients${wire ? ', metering their wire' : ''}${of}`);
     const suite = session.join(', ');
-    // The test's server waits for the clients (boot), for the wire samplers (metered), runs the suites, waits for the
+    // The test's server waits for the clients (boot), for the code check, for the wire samplers (metered), runs the suites, waits for the
     // rows to be read (metered), then asks each client for its errors.
-    const waitMs = PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS + suiteTimeoutMs + clients * PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS * SECOND + PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS
+    const waitMs = PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS + PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS * SECOND + suiteTimeoutMs + clients * PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS * SECOND + PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS
       + (wire ? 2 * PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS * SECOND : 0);
     let raw = 'WAITING';
     let ended = false;
     /** @type {Promise<{lines: string[], note: string|null}>|null} */
     let metering = null;
+    /** @type {ReturnType<typeof codeCheck.gate>|null} */
+    let checking = null;
     /** @type {string|null} why the test's players never joined (PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS), on its last try */
     let neverJoined = null;
     /** @type {string|null} whose fault it is that the copy's last answer was no report (callFault) */
@@ -1552,7 +1582,7 @@ export function createFeature(ctx) {
     try {
       for (let attempt = 1; ; attempt++) {
         const id = `mc_${randomId()}`;
-        const code = multiStartLuau({ id, names: session, clients, bootSeconds: round(PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS / SECOND), suiteSeconds: round(suiteTimeoutMs / SECOND), wire });
+        const code = multiStartLuau({ id, names: session, clients, bootSeconds: round(PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS / SECOND), suiteSeconds: round(suiteTimeoutMs / SECOND), wire, check: true });
         // PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS: a server that stalls opening the place starts no players and
         // never runs the gateway's script that would give up on them; the copy would hold the Mac's slots for nothing.
         const { began, after: joined } = await startTest({ target, label, code, lag }, () => joinCheck(target, clients));
@@ -1593,6 +1623,7 @@ export function createFeature(ctx) {
           break;
         }
         if (join.joined) broughtUp(true);
+        checking = codeCheck.gate({ target, clients, wanted, who, ended: () => ended || raw !== 'WAITING' }).catch((e) => ({ error: e instanceof Error ? e : new Error(String(e)) }));
         if (wire) metering = wireMeter({ target, id, clients, suite, suiteTimeoutMs, label, ended: () => ended }).catch((e) => ({ lines: [], note: errorText(e) }));
         // A clip: the test's first player, its own Studio, recorded from now until its report is in.
         if (clip) {
@@ -1614,6 +1645,11 @@ export function createFeature(ctx) {
         }
         break;
       }
+      if (raw === 'WAITING') ended = true;
+      // No suite started unless every side runs the run's code; a side that does not ends the test here.
+      const checked = await checking;
+      if (checked && 'error' in checked) throw checked.error;
+      if (checked) onChecked(checked);
       lap('suites');
     } finally {
       ended = true;
@@ -1732,7 +1768,8 @@ export function createFeature(ctx) {
    * last Play stop, the network restore and the close run after (wrapUp), each copy listed for a pending update meanwhile
    * (detached()), and its slot frees only once the close is confirmed.
    * @param {Project} project @param {Tests} tests @param {string} label @param {RunCallCtx} callCtx
-   * @param {{unit: boolean, filter?: string, suites: string[], sessions: string[][], suiteTimeoutMs: number, device?: string, orientation?: string, clip: boolean, onOpened: (target: string) => void, clients?: number, wired?: string[], front?: boolean, avoid?: Set<string>, overrides?: OverridePlan|null, lag?: number, saved?: Promise<*>|null}} o
+   * @param {{unit: boolean, filter?: string, suites: string[], sessions: string[][], suiteTimeoutMs: number, device?: string, orientation?: string, clip: boolean, onOpened: (target: string) => void, clients?: number, wired?: string[], front?: boolean, avoid?: Set<string>, overrides?: OverridePlan|null, lag?: number, saved?: Promise<*>|null, code: RunCode}} o
+   *   code: the run's frozen code: what this copy, like every copy of the run, is given and checked against
    *   sessions: the suites in Play sessions of their own, one after another (a packed copy has one per copy it stands for)
    *   clients: more than 1: each session is a Studio multiplayer test with a server and this many clients (multiSession)
    *   wired: suites whose multi-client test is metered (`-- wire = true`)
@@ -1740,7 +1777,7 @@ export function createFeature(ctx) {
    *   lag: run_playtest network's delay (seconds; 0: none), in this copy's Play only (PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE)
    *   saved: the run's hub save, started as it joined the line (copies.saveFirst); without it this share starts its own
    */
-  async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, sessions, suiteTimeoutMs, device, orientation, clip, onOpened, clients = 1, wired = [], front = false, avoid = undefined, overrides = null, lag = 0, saved = null }) {
+  async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, sessions, suiteTimeoutMs, device, orientation, clip, onOpened, clients = 1, wired = [], front = false, avoid = undefined, overrides = null, lag = 0, saved = null, code }) {
     // A copy whose sessions start a server and clients holds a slot for each of them (clients + 1) while they run.
     // All of them on one machine, at most as many as the machine with the most slots has (takeSlot).
     const weight = clients > 1 ? clients + 1 : 1;
@@ -1824,7 +1861,7 @@ export function createFeature(ctx) {
       phase('opening');
       let opened;
       try {
-        opened = await openCopy(project, label, callCtx, group, phase, onMove, slot.machine, weight, saving ? await saving : null, () => { hold.claimed = true; });
+        opened = await openCopy(project, label, callCtx, group, phase, onMove, slot.machine, weight, saving ? await saving : null, () => { hold.claimed = true; }, code);
       } catch (e) {
         openClosing = /** @type {*} */ (e)?.closing ?? null;
         if (/** @type {*} */ (e)?.launchFailed) Object.assign(out, { notUp: 'copy', notUpAt: now(), landed: /** @type {*} */ (e).landed });
@@ -1845,6 +1882,7 @@ export function createFeature(ctx) {
       // TEST_COPIES_SAVE_HUB_STUDIOS_FIRST: how the hub save before it went (its windows are in the pipeline log).
       const hubSave = opened.copy.hub_save ?? saveResult;
       if (hubSave?.status) out.hub_save = { status: hubSave.status, seconds: hubSave.seconds ?? null };
+      if (opened.copy.snapshot?.sha256) out.place_file = opened.copy.snapshot.sha256;
       group.target = target;
       phase('running');
       out.target_studio_id = target;
@@ -1852,10 +1890,15 @@ export function createFeature(ctx) {
       mark += inLineMs;
       lap('open');
 
+      const list = code.list();
       // Before the harness, Units and Play, so whatever reads the settings at boot sees the overrides.
       if (overrides) {
         say(`setting ${overrides.module} in ${target} for this run only`);
-        out.overrides = await applyOverrides(/** @type {string} */ (target), overrides, label, callCtx);
+        const set = await applyOverrides(/** @type {string} */ (target), overrides, label, callCtx);
+        out.overrides = set.applied;
+        // The one difference from the run's code there is meant to be.
+        const wrong = set.wrapped.map((w) => list.overrode(w)).filter(Boolean);
+        if (wrong.length) throw deliveryError(fill(PLAYTESTS_SCRIPTED_SOURCES_WRONG_TEXT, { what: `${wrong.length} different: ${wrong.join(', ')}` }));
         lap('overrides');
       }
 
@@ -1883,14 +1926,29 @@ export function createFeature(ctx) {
         lap('network');
       }
 
-      say(`writing the tests into ${target}`);
-      const injected = await writeTests(/** @type {string} */ (target), tests, say);
-      if (injected.isError || !/^OK /.test(injected.text)) throw faulted(`writing the tests into the copy failed: ${injected.text.slice(0, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS)}`, injected.tooBig || injected.fault === 'none' ? 'yours' : callFault(injected));
-      // inject.luau's last word: ContentProvider's request queue in Edit as the tests went in (a place still loading).
-      const queued = / LOADQ (\d+)\s*$/.exec(injected.text);
-      if (queued) loadQueue = Number(queued[1]);
-      lap('inject');
+      // A project that maps its harness and tests has them synced in with everything else; any other gets them written in.
+      if (!list.hasTests(tests)) {
+        say(`writing the tests into ${target}`);
+        const injected = await writeTests(/** @type {string} */ (target), tests, say);
+        if (injected.isError || !/^OK /.test(injected.text)) throw faulted(`writing the tests into the copy failed: ${injected.text.slice(0, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS)}`, injected.tooBig || injected.fault === 'none' ? 'yours' : callFault(injected));
+        // Where inject.luau put them, names from game.
+        const at = JSON.parse(/ AT (\{.*\}) LOADQ /.exec(injected.text)?.[1] ?? '{}');
+        if (!at.Server || !at.Client) throw faulted(`writing the tests into the copy did not say where they are: ${injected.text.slice(0, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS)}`, 'gateway');
+        list.wroteTests(tests, at.Server, at.Client);
+        lap('inject');
+      }
+
+      // Nothing runs before the copy is known to hold exactly the run's code (codeCheck.js).
+      say(`checking every script in ${target}`);
+      const asking = { label, halt: () => halt(callCtx) };
+      const wanted = { list, stamp: `${code.id}:${list.summary().hash}` };
+      const inEdit = await codeCheck.beforePlay(/** @type {string} */ (target), wanted, asking);
+      out.code_check = { before_play: { confirmed: inEdit.Matched, seconds: inEdit.Seconds }, ...(inEdit.PlaceOnly.Count ? { place_only: { count: inEdit.PlaceOnly.Count, hash: inEdit.PlaceOnly.Hash, names: inEdit.PlaceOnly.Names.map(shownPath) } } : {}) };
+      // A place still loading its assets as Play is about to start.
+      if (typeof inEdit.LoadQueue === 'number') loadQueue = inEdit.LoadQueue;
+      lap('check');
       testsBegan = true;
+      const confirmed = (/** @type {{server: Side, clients: Side[]}} */ sides) => Object.assign(out.code_check, sides);
 
       halt(callCtx);
       if (unit) {
@@ -1915,7 +1973,7 @@ export function createFeature(ctx) {
           const wire = session.some((name) => wired.includes(name));
           let played;
           try {
-            played = await multiSession({ target: /** @type {string} */ (target), session, clients, suiteTimeoutMs, label, of, say, lap, cancelled: () => Boolean(cancelledWhy(callCtx)), onNotUp: () => { Object.assign(out, { notUp: 'session', notUpAt: now() }); }, wire, lag: lagged ? lag : 0, clip: clip && n === 0 });
+            played = await multiSession({ target: /** @type {string} */ (target), session, clients, suiteTimeoutMs, label, of, say, lap, cancelled: () => Boolean(cancelledWhy(callCtx)), onNotUp: () => { Object.assign(out, { notUp: 'session', notUpAt: now() }); }, wanted, who: asking, onChecked: confirmed, wire, lag: lagged ? lag : 0, clip: clip && n === 0 });
           } catch (e) {
             // The copy went away before any suite answered: the share goes back in line (runShare).
             if (/** @type {*} */ (e)?.playCrash) playCrashed = reports.length === 0;
@@ -1988,6 +2046,13 @@ export function createFeature(ctx) {
             tally(reports.at(-1));
             for (const name of session) answered.add(name);
           } else {
+            say(`checking the code the server and client run in ${target}`);
+            try { confirmed(await codeCheck.inPlay(/** @type {string} */ (target), wanted, asking)); } catch (e) {
+              if (/** @type {*} */ (e)?.copyLost) lost = true;
+              throw e;
+            }
+            lap('confirm');
+            say(`playing suites ${session.join(', ')} in ${target}${of}`);
             if (clip && n === 0) {
               const recording = await call('video_capture', { target_studio_id: target, is_start: true, datamodel_type: 'Client' });
               if (recording.isError) out.clipError = recording.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS);
@@ -2054,7 +2119,13 @@ export function createFeature(ctx) {
       const fault = /** @type {*} */ (e)?.fault;
       if (isFault(fault) && !cancelledWhy(callCtx)) out.fault = fault;
       out.timing = timing;
-      if (!testsBegan && !cancelledWhy(callCtx) && (/** @type {*} */ (e)?.machineFault || MACHINE_FAULT.test(out.error))) out.machineFault = (target ? machineOf(target) : slot.machine) || '?';
+      if (!testsBegan && !/** @type {*} */ (e)?.deliveryFault && !cancelledWhy(callCtx) && (/** @type {*} */ (e)?.machineFault || MACHINE_FAULT.test(out.error))) out.machineFault = (target ? machineOf(target) : slot.machine) || '?';
+      // It did not hold the run's code: what answered before (on code that was checked) keeps its results.
+      if (/** @type {*} */ (e)?.deliveryFault && !cancelledWhy(callCtx)) {
+        out.delivery = { machine: (target ? machineOf(target) : slot.machine) || '?', why: out.error.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS), suites: suites.filter((name) => !answered.has(name)), units: Boolean(unit && !out.unitReport) };
+        out.partial = reports.length ? mergeReports(reports) : null;
+        if (reports.length) out.suiteReport = out.partial;
+      }
       if (playCrashed && !cancelledWhy(callCtx)) out.playCrash = (target ? machineOf(target) : slot.machine) || '?';
       // The copy stopped answering or its machine dropped after the tests were written in (PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN):
       // what answered keeps its results; the rest go back in line (runShare), or are listed as not run if they don't.
@@ -2167,6 +2238,8 @@ export function createFeature(ctx) {
    * another can take playtests), at most PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES times, each a Decision. A copy whose
    * Studio went away as Play started, before any suite was sent (PLAYTESTS_SCRIPTED_PLAY_CRASH_PATTERN), goes back to
    * the front of the line too, any machine (the crash is Studio's), at most PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES times.
+   * So does one whose copy did not hold the run's code, for a fresh copy of the same code, at most
+   * PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES times.
    * @param {Project} project @param {*} tests @param {string} label @param {RunCallCtx} callCtx @param {*} opts runInCopy's options
    * @returns {Promise<Record<string, *>>}
    */
@@ -2176,14 +2249,15 @@ export function createFeature(ctx) {
     let crashes = 0;
     let losses = 0;
     let machineTries = 0;
-    /** @type {{from: string, why: string, suites: string[], units: boolean, partial: Record<string, *>|null, r: Record<string, *>}|null} the copy lost mid-run (PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES) */
+    let deliveries = 0;
+    /** @type {{from: string, why: string, suites: string[], units: boolean, partial: Record<string, *>|null, r: Record<string, *>, text: string}|null} the copy whose results stand while the rest runs elsewhere (PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES, PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES); text: the note about it */
     let carried = null;
     let share = opts;
     const who = callCtx.runId ? `${label} (${callCtx.runId})` : label;
     /** The answer, saying how often it went back in line (the verdict's requeued). @param {Record<string, *>} r @param {boolean} again */
     const answer = (r, again) => {
       const out = merged(r, again);
-      const requeued = crashes + losses + machineTries;
+      const requeued = crashes + losses + machineTries + deliveries;
       return requeued ? { ...out, requeued } : out;
     };
     /** With a lost copy's results ahead of the copy that ran its suites again. @param {Record<string, *>} r @param {boolean} again */
@@ -2197,7 +2271,7 @@ export function createFeature(ctx) {
         ...(c.r.unitReport ? { unitReport: c.r.unitReport } : {}),
         ...(c.partial || r.suiteReport ? { suiteReport: mergeReports([c.partial, r.suiteReport].filter(Boolean)) } : {}),
         ...(errors.length ? { errors: errors.slice(-PLAYTESTS_SCRIPTED_MAX_ERRORS) } : {}),
-        notes: [...(c.r.notes ?? []), ...(r.notes ?? []), ...(again ? [fill(PLAYTESTS_SCRIPTED_COPY_LOST_TEXT, { suites: what, to: r.target_studio_id ? machineOf(r.target_studio_id) : '?', from: c.from, why: c.why })] : [])],
+        notes: [...(c.r.notes ?? []), ...(r.notes ?? []), ...(again ? [fill(c.text, { suites: what, to: r.target_studio_id ? machineOf(r.target_studio_id) : '?', from: c.from, why: c.why })] : [])],
       };
     };
     /**
@@ -2225,8 +2299,16 @@ export function createFeature(ctx) {
       if (join) Object.assign(join, { Message: `${join.Message}; ${text}` }, fault.fault ? { Fault: fault.fault } : {});
       return r;
     };
+    /**
+     * What a broken copy's tests answered stands; the share is what is left of it.
+     * @param {{machine: string, why: string, suites: string[], units: boolean}} broken @param {Record<string, *>|null} partial @param {Record<string, *>} r @param {string} text
+     */
+    const carry = (broken, partial, r, text) => {
+      carried = { from: broken.machine, why: broken.why, suites: broken.suites, units: broken.units, partial: carried ? mergeReports([carried.partial, partial].filter(Boolean)) : partial, r: carried ? merged(r, false) : r, text };
+      share = { ...share, unit: broken.units, suites: broken.suites, sessions: share.sessions.map((/** @type {string[]} */ x) => x.filter((name) => broken.suites.includes(name))).filter((/** @type {string[]} */ x) => x.length), clip: false };
+    };
     for (let tries = 0; ; ) {
-      const { machineFault, playCrash, copyLost, partial, notUp, notUpOn, notUpAt, landed, wrapped, ...r } = await runInCopy(project, tests, label, callCtx, { ...share, front: tries + crashes + losses > 0, avoid });
+      const { machineFault, playCrash, copyLost, delivery, partial, notUp, notUpOn, notUpAt, landed, wrapped, ...r } = await runInCopy(project, tests, label, callCtx, { ...share, front: tries + crashes + losses + deliveries > 0, avoid });
       // A share sent back in line saves the hub Studios again for its fresh copy: the run's first save is minutes old.
       share = { ...share, saved: null };
       if (cancelledWhy(callCtx) || stopping) return answer(r, false);
@@ -2245,13 +2327,28 @@ export function createFeature(ctx) {
       if (copyLost && losses < PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES) {
         losses++;
         avoid.add(copyLost.machine);
-        carried = { from: copyLost.machine, why: copyLost.why, suites: copyLost.suites, units: copyLost.units, partial: carried ? mergeReports([carried.partial, partial].filter(Boolean)) : partial, r: carried ? merged(r, false) : r };
         activity.decide({
           constant: 'playtests.PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES', action: 'other', machine: copyLost.machine, ...(r.target_studio_id ? { studio: r.target_studio_id } : {}),
           summary: `${who}: the copy on '${copyLost.machine}' stopped answering mid-run (${copyLost.why}); ${[...(copyLost.units ? ['the unit tests'] : []), ...copyLost.suites].join(', ')} go back to the front of the line for another machine (${losses} of at most ${PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES}); what answered keeps its results`,
           detail: { label, run: callCtx.runId ?? null, machine: copyLost.machine, studio: r.target_studio_id ?? null, suites: copyLost.suites, units: copyLost.units, error: r.error },
         });
-        share = { ...share, unit: copyLost.units, suites: copyLost.suites, sessions: share.sessions.map((/** @type {string[]} */ x) => x.filter((name) => copyLost.suites.includes(name))).filter((/** @type {string[]} */ x) => x.length), clip: false };
+        carry(copyLost, partial, r, PLAYTESTS_SCRIPTED_COPY_LOST_TEXT);
+        continue;
+      }
+      if (delivery && deliveries < PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES) {
+        deliveries++;
+        avoid.add(delivery.machine);
+        activity.decide({
+          constant: 'playtests.PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES', action: 'other', machine: delivery.machine, ...(r.target_studio_id ? { studio: r.target_studio_id } : {}),
+          summary: `${who}: ${delivery.why}; back to the front of the line for a fresh copy of the same code (${deliveries} of at most ${PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES})`,
+          detail: { label, run: callCtx.runId ?? null, machine: delivery.machine, studio: r.target_studio_id ?? null, error: r.error },
+        });
+        // What the copy answered while it held the run's code stands.
+        if (partial || r.unitReport) {
+          const { clip } = share;
+          carry(delivery, partial, r, PLAYTESTS_SCRIPTED_DELIVERY_TEXT);
+          share = { ...share, clip: clip && !r.clip };
+        }
         continue;
       }
       if (playCrash && crashes < PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES) {
@@ -2278,17 +2375,72 @@ export function createFeature(ctx) {
   // ------------------------------------------------------------ one game
 
   /**
+   * One game of a run: its code is frozen first (sources.js), and from there on everything, in every copy, is that code:
+   * the tests, the harness, what Rojo syncs, and what each copy is checked against. A mistake in the source answers
+   * before anything opens. The frozen code and its server go once the game's copies are done with them.
    * @param {Project} project @param {Record<string, *>} args @param {RunCallCtx} callCtx
-   * @param {(target: string) => void} onOpened
+   * @param {(target: string) => void} onOpened @param {string} id names the frozen code
    */
-  async function runProject(project, args, callCtx, onOpened) {
+  async function runProject(project, args, callCtx, onOpened, id) {
     const started = now();
+    const base = { project: { id: project.id, name: project.name } };
+    const halted = () => { halt(callCtx); if (stopping) throw new Error('the gateway is stopping'); };
+    // Fetching main, or another checkout's work, may take a while: the call has its answer meanwhile.
+    if (args.change || args.source_dir) callCtx.placed?.();
+    /** @type {import('./sources.js').Frozen} */
+    let frozen;
+    try {
+      frozen = await sources().freeze({ id, project, change: args.change ?? null, sourceDir: args.source_dir ?? null, halt: halted, say: callCtx.progress });
+    } catch (e) {
+      const { fault } = /** @type {*} */ (e) ?? {};
+      return { ...base, ok: false, error: errorText(e), fault: isFault(fault) ? fault : 'gateway' };
+    }
+    /** @type {import('../rojo/exports.js').Served|null} */
+    let served = null;
+    try {
+      if (frozen.mapsFiles) {
+        served = /** @type {import('../rojo/exports.js').Served} */ (need('exports').open({
+          id, from: { id: project.id, name: project.name, folderPath: path.dirname(project.projectPath) }, projectFile: frozen.projectFile, placeIds: frozen.placeIds, marker: frozen.marker,
+        }));
+      }
+      return await runFrozen({ project, args, callCtx, onOpened, started, base, frozen, served });
+    } finally {
+      const done = (async () => {
+        await served?.close();
+        await frozen.drop();
+      })().catch((e) => { activity.event({ type: 'run-playtest', message: `could not put away the frozen code of ${id}: ${errorText(e)}` }); });
+      callCtx.wrapUps?.push(done);
+      tails.add(done);
+      void done.finally(() => tails.delete(done));
+    }
+  }
+
+  /**
+   * What the copies' checks said, as the answer has it: the least any copy confirmed, side by side with what it did not have.
+   * @param {Record<string, *>[]} checks each copy's code_check
+   */
+  function checkedText(checks) {
+    /** @param {Side[]} sides */
+    const least = (sides) => { const [worst] = [...sides].sort((a, b) => a.confirmed - b.confirmed); return worst ? { confirmed: worst.confirmed, ...(worst.not_there ? { not_there: worst.not_there } : {}) } : null; };
+    const server = least(checks.map((c) => c.server).filter(Boolean));
+    const clients = least(checks.flatMap((c) => c.clients ?? []));
+    const alone = checks.find((c) => c.place_only)?.place_only;
+    return {
+      checked: { copies: checks.length, before_play: { confirmed: Math.min(...checks.map((c) => c.before_play.confirmed)) }, ...(server ? { server } : {}), ...(clients ? { clients } : {}), ...(clients?.not_there ? { note: PLAYTESTS_SCRIPTED_CLIENT_SEES_TEXT } : {}) },
+      ...(alone ? { place_only: alone } : {}),
+    };
+  }
+
+  /**
+   * @param {{project: Project, args: Record<string, *>, callCtx: RunCallCtx, onOpened: (target: string) => void, started: number, base: {project: {id: string, name: string}},
+   *   frozen: import('./sources.js').Frozen, served: import('../rojo/exports.js').Served|null}} o
+   */
+  async function runFrozen({ project, args, callCtx, onOpened, started, base, frozen, served }) {
     const label = fill(PLAYTESTS_SCRIPTED_RUN_LABEL, { project: project.name });
     const repoDir = path.dirname(project.projectPath);
-    const tests = discoverTests(repoDir, files);
+    const tests = discoverTests(frozen.repoDir, files);
     const available = suiteNames(tests);
     const units = unitModules(tests);
-    const base = { project: { id: project.id, name: project.name } };
     const allSuites = args.suites == null || args.suites === 'all';
     const wantUnits = args.unit !== false && (args.unit === true || (allSuites && PLAYTESTS_SCRIPTED_UNITS_WITH_ALL_SUITES)) && units.length > 0;
     // C1: units run only when asked (unit: true) or with every suite (a release check); named suites leave them out, and say so.
@@ -2310,7 +2462,6 @@ export function createFeature(ctx) {
     if (!wantUnits && !suites.length) {
       return { ...base, ok: true, untested: `no PlayTest/${UNITS_FOLDER} or PlayTest/${SUITES_FOLDER} modules${args.unit === true ? ` (unit: true, but PlayTest/${UNITS_FOLDER} is empty)` : ''}`, available: { units: units.map((u) => u.name), suites: available } };
     }
-    const code = await codeInfo(repoDir, git);
     // Multi-client suites (`-- clients = N`, or clients: N for every suite asked) play apart from the rest: in a copy of
     // their own, each in a multiplayer test of its own (never packed with others), at most maxClients() clients.
     const askedClients = args.clients == null ? null : Math.max(1, Math.trunc(Number(args.clients)) || 1);
@@ -2330,6 +2481,26 @@ export function createFeature(ctx) {
       if (n > 1) multi.set(n, [...(multi.get(n) ?? []), name]);
     }
     const solo = suites.filter((name) => Math.min(wantsClients(name), most) <= 1);
+    /** @type {OverridePlan|null} the overrides, with their module's place in the frozen code */
+    let overrides = null;
+    if (args.overridePlan) {
+      const where = resolveModule(frozen.projectFile, args.overridePlan.module, files);
+      if ('error' in where) return { ...base, ok: false, fault: 'yours', error: where.error };
+      overrides = { ...args.overridePlan, path: where.path };
+    }
+    // One hub save for the game's copies in this run, started before they join the line (copies.saveFirst).
+    const saveFirst = deps.testCopies?.copies?.saveFirst;
+    const saved = saveFirst ? saveFirst(project.id).catch((/** @type {unknown} */ e) => ({ status: 'failed', windows: [], error: errorText(e) })) : null;
+    // Every script a copy must hold, as Rojo builds the game from the frozen code; code Rojo cannot build opens no copy.
+    const listAt = now();
+    /** @type {ScriptNode} */
+    let root;
+    try { [root] = await Promise.all([served ? served.scripts(sourceHash) : emptyRoot(), frozen.whole]); } catch (e) {
+      return { ...base, ok: false, error: `nothing was tested: ${errorText(e)}`, fault: /** @type {*} */ (e)?.fault ?? 'gateway' };
+    }
+    const listMs = now() - listAt;
+    /** @type {RunCode} */
+    const code = { id: frozen.id, served, list: () => createScriptList({ root: structuredClone(root), fileOf: frozen.fileOf }) };
     const asked = Math.max(1, Math.min(Number(args.copies) || PLAYTESTS_SCRIPTED_DEFAULT_COPIES, maxCopies(), Math.max(1, solo.length)));
     // From here to taking the slots (runInCopy, up to its first wait) nothing waits, so the count holds.
     const { copies, why } = solo.length > 1 ? copiesNow(asked, label, solo.length) : { copies: asked, why: null };
@@ -2344,11 +2515,8 @@ export function createFeature(ctx) {
     /** @type {{sessions: string[][], clients: number}[]} */
     const shares = [...buckets.map((sessions) => ({ sessions, clients: 1 })), ...[...multi].map(([clients, names]) => ({ sessions: names.map((name) => [name]), clients }))];
     const first = (/** @type {number} */ i) => i === 0 || !PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY;
-    // One hub save for the game's copies in this run, started now, as its shares join the line (copies.saveFirst).
-    const saveFirst = deps.testCopies?.copies?.saveFirst;
-    const saved = saveFirst ? saveFirst(project.id).catch((/** @type {unknown} */ e) => ({ status: 'failed', windows: [], error: errorText(e) })) : null;
     const runs = await Promise.all(shares.map((share, i) => runShare(project, tests, label, callCtx, {
-      unit: wantUnits && first(i), saved, filter: args.filter, overrides: args.overridePlan ?? null, lag: Number(args.networkLag) || 0, suites: share.sessions.flat(), sessions: share.sessions, suiteTimeoutMs: PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS,
+      code, unit: wantUnits && first(i), saved, filter: args.filter, overrides, lag: Number(args.networkLag) || 0, suites: share.sessions.flat(), sessions: share.sessions, suiteTimeoutMs: PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS,
       // Emulated devices are the copy's own Play client's; a multi-client test's clients are Studios of their own (its clip
       // records its first player's Studio).
       // `-- wire = true` meters a multi-client suite's clients (PLAYTESTS_SCRIPTED_WIRE_LINE); a suite without clients has no meter.
@@ -2371,13 +2539,17 @@ export function createFeature(ctx) {
       problems.push(...noPassReasons(asked).map((text) => ({ text, fault: 'yours' })));
     }
     const fault = problems.map((p) => p.fault).find(Boolean);
+    const checks = runs.map((r) => r.code_check).filter(Boolean);
+    const places = [...new Set(runs.map((r) => r.place_file).filter(Boolean))];
     /** @type {Record<string, *>} */
     const out = {
       ...base,
-      // TEST_COPIES_ROJO_SYNC: a copy synced as it opened holds the project's files on disk.
-      code: { commit: code.commit, uncommitted_files: code.uncommitted, note: runs.length && runs.every((r) => r.rojo_sync?.synced)
-        ? "Game code is the project's files on disk, synced into each copy before it ran; the harness and tests were written in from disk."
-        : "Game code is the copy's (the saved place); the harness and tests were written in from disk." },
+      // Exactly what was tested: the frozen code, the place it was put in, and what each side of the copies confirmed.
+      code: {
+        ...frozen.code, ...(served ? { scripts: code.list().summary() } : { note: PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT }),
+        ...(places.length ? { place_file: places.length === 1 ? places[0] : places } : {}), ...(overrides ? { overridden: overrides.path.join('.') } : {}),
+        ...(checks.length ? checkedText(checks) : {}), seconds: { freeze: round(frozen.ms / SECOND), list: round(listMs / SECOND) },
+      },
       ...(unitReports.length ? { units: summarize(unitReports) } : {}),
       ...(unitReports[0]?.BootProblems ? { boot_problems: unitReports[0].BootProblems.slice(0, PLAYTESTS_SCRIPTED_BOOT_PROBLEMS_SHOWN) } : {}),
       ...(suiteReports.length ? { suites: summarize(suiteReports) } : {}),
@@ -2398,7 +2570,7 @@ export function createFeature(ctx) {
       ...(runs.some((r) => r.audio_warning) ? { audio_warning: /** @type {*} */ (runs.find((r) => r.audio_warning)).audio_warning } : {}),
       // PLAYTESTS_SCRIPTED_UNITS_ONLY_WHEN_ASKED_TEXT: named suites ran without the game's unit tests.
       ...(unitsSkipped ? { units_skipped: PLAYTESTS_SCRIPTED_UNITS_ONLY_WHEN_ASKED_TEXT } : {}),
-      copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, ...(r.clients ? { clients: r.clients } : {}), timing: r.timing, ...(r.hub_save ? { hub_save: r.hub_save } : {}), ...(r.warning ? { warning: r.warning } : {}), ...(r.stale_source ? { stale_source: true } : {}), ...(r.rojo_sync ? { rojo_sync: r.rojo_sync } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}), ...(r.asset_warning ? { asset_warning: r.asset_warning } : {}), ...(r.account_warning ? { account_warning: r.account_warning } : {}), ...(r.audio_warning ? { audio_warning: r.audio_warning } : {}), ...(r.network ? { network: r.network } : {}) })),
+      copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, ...(r.clients ? { clients: r.clients } : {}), timing: r.timing, ...(r.hub_save ? { hub_save: r.hub_save } : {}), ...(r.warning ? { warning: r.warning } : {}), ...(r.stale_source ? { stale_source: true } : {}), ...(r.place_file ? { place_file: r.place_file } : {}), ...(r.code_check ? { code_check: r.code_check } : {}), ...(r.rojo_sync ? { rojo_sync: r.rojo_sync } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}), ...(r.asset_warning ? { asset_warning: r.asset_warning } : {}), ...(r.account_warning ? { account_warning: r.account_warning } : {}), ...(r.audio_warning ? { audio_warning: r.audio_warning } : {}), ...(r.network ? { network: r.network } : {}) })),
       ...(runs.find((r) => r.clip) ? { clip: runs.find((r) => r.clip)?.clip } : {}),
       ...(packed ? { packed: true, packed_note: packed } : {}),
       // How often its copies went back in line (a crashed or lost copy, a machine that could not run it): the verdict's requeued.
@@ -2884,14 +3056,25 @@ export function createFeature(ctx) {
       if (away) return refusedAnswer(away);
       projects = [found.project];
     }
+    // change and source_dir: which code (sources.js). Everything else about them is read as the run starts.
+    if (args.change != null || args.source_dir != null) {
+      if (args.change != null && args.source_dir != null) return refusedAnswer('Give change or source_dir, not both.');
+      if (query.toLowerCase() === 'all') return refusedAnswer("change and source_dir name one game's code: run one project, not 'all'.");
+      const change = args.change == null ? null : [args.change].flat().map((/** @type {*} */ p) => String(p).trim());
+      if (change && (!change.length || change.some((/** @type {string} */ p) => !p))) return refusedAnswer('change lists the files this run is about, e.g. ["src/Server/Round.luau"].');
+      const from = args.source_dir == null ? null : String(args.source_dir).trim();
+      if (from === '') return refusedAnswer('source_dir is empty.');
+      args = { ...args, change, source_dir: from };
+    }
     // overrides (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY): checked and found now, so a bad one answers before any copy opens.
     const asked = parseOverrides(args.overrides, args.overrides_module);
     if (asked && 'error' in asked) return refusedAnswer(asked.error);
     if (asked) {
       if (query.toLowerCase() === 'all' || projects.length !== 1) return refusedAnswer("overrides name one game's settings: run one project, not 'all'.");
-      const where = resolveModule(projects[0].projectPath, String(args.overrides_module), files);
-      if ('error' in where) return refusedAnswer(where.error);
-      args = { ...args, overridePlan: { module: String(args.overrides_module).trim(), path: where.path, overrides: asked.overrides } };
+      // The run finds it in its own frozen code; when that is the project folder, a wrong path answers now.
+      const where = args.change || args.source_dir ? null : resolveModule(projects[0].projectPath, String(args.overrides_module), files);
+      if (where && 'error' in where) return refusedAnswer(where.error);
+      args = { ...args, overridePlan: { module: String(args.overrides_module).trim(), path: [], overrides: asked.overrides } };
     }
     // network (PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE): checked now, so a bad value answers before any copy opens.
     if (args.network !== undefined && args.network !== null) {
@@ -2961,12 +3144,12 @@ export function createFeature(ctx) {
       let value;
       try {
         if (projects.length === 1) {
-          const result = await runProject(projects[0], args, runCtx, onOpened);
+          const result = await runProject(projects[0], args, runCtx, onOpened, record.id);
           results = [result];
           if (base) result.report = writeReport([result], base, args.elsewhere);
           value = result;
         } else {
-          results = await Promise.all(projects.map((project) => runProject(project, { ...args, copies: args.copies || maxCopies() }, runCtx, onOpened)
+          results = await Promise.all(projects.map((project) => runProject(project, { ...args, copies: args.copies || maxCopies() }, runCtx, onOpened, `${record.id}-${project.id}`)
             .catch((e) => ({ project: { id: project.id, name: project.name }, ok: false, error: errorText(e) }))));
           const tested = results.filter((r) => !r.untested);
           value = {
@@ -3024,7 +3207,7 @@ export function createFeature(ctx) {
 
   const tool = {
     name: 'run_playtest',
-    description: `Run a game's scripted tests in your own test copy: PlayTest/${UNITS_FOLDER} in Edit mode, then PlayTest/${SUITES_FOLDER} in Play, then the copy closes. Runs in the background: it answers at once with a run id. Do your other work first, then block on playtest_result {run}: it answers the moment the run ends, or after ${collectWaitSeconds()} s with the state (then call it again). Never poll it in a loop or set sleep timers. The answer's verdict: passed or failed (your tests' answer; failing lines first), untested (an error: it could not test, or a suite asked for had no passing case; with reason and fault) or refused. When every playtest machine is full it waits its turn in line, so never retry; give idempotency_key to make a resend safe. ${PLAYTESTS_SCRIPTED_DESCRIPTION_HINT}.`,
+    description: `Run a game's scripted tests in your own test copy: PlayTest/${UNITS_FOLDER} in Edit mode, then PlayTest/${SUITES_FOLDER} in Play, then the copy closes. Every copy tests one frozen copy of the code, taken as the run starts, and checks it holds exactly that before anything runs: files you save later are not in it. Runs in the background: it answers with a run id. Do your other work first, then block on playtest_result {run}: it answers the moment the run ends, or after ${collectWaitSeconds()} s with the state (then call it again). Never poll it in a loop or set sleep timers. The answer's verdict: passed or failed (your tests' answer; failing lines first), untested (an error: it could not test, or a suite asked for had no passing case; with reason and fault) or refused. When every playtest machine is full it waits its turn in line, so never retry; give idempotency_key to make a resend safe. ${PLAYTESTS_SCRIPTED_DESCRIPTION_HINT}.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -3034,6 +3217,8 @@ export function createFeature(ctx) {
         filter: { type: 'string', description: 'Only unit modules whose name contains this.' },
         copies: { type: 'integer', minimum: 1, description: `Copies to spread suites over at once, at most the Copies per run setting; fewer while others wait in line, each share still in its own Play session. Default ${PLAYTESTS_SCRIPTED_DEFAULT_COPIES}.` },
         clients: { type: 'integer', minimum: 1, description: `Play every suite asked with a server and this many clients (at most the Players in a multiplayer test setting), each suite in its own test. A suite can ask itself with a '-- clients = N' line, and for its clients' network KB/s per phase with '-- wire = true'.` },
+        change: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'The files this run is about, as paths in the project folder: it then tests the newest main plus only these, leaving out everything else unfinished there. List every file you added, edited or deleted. Default: the whole project folder as it is now.' },
+        source_dir: { type: 'string', description: "Only when your task tells you to test a git worktree: its folder on the hub. The run tests that worktree's files as they are (commits, uncommitted edits and new files) merged with the newest main; a conflict ends it before anything opens, naming the files. A linked repo beside the worktree is used in place of the project folder's. Your worktree is not changed. Default: the registered project folder." },
         device: { type: 'string', description: 'Emulated device during Play, as set_emulated_device.' },
         orientation: { type: 'string', enum: ['portrait', 'landscape'] },
         clip: { type: 'boolean', description: 'Record one clip of the suite run.' },
@@ -3168,7 +3353,11 @@ export function createFeature(ctx) {
     updateHeld,
     /** Fills deps after creation (hooks are read at call time). @param {Partial<Deps>} more */
     setHooks(more) { Object.assign(deps, more); },
-    start: () => health.start(),
+    async start() {
+      // What a gateway that crashed left of its runs' frozen code.
+      void sources().sweep();
+      await health.start();
+    },
     /** Resolves once the recent runs on disk are up to date (PLAYTESTS_SCRIPTED_RUNS_FILE). */
     flushRuns,
     /** Closes the copies runs still have open, never holding the quit longer than PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS. */

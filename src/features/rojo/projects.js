@@ -32,6 +32,7 @@ import {
   ROJO_RESTART_MAX_MS, ROJO_RESTART_MIN_MS, ROJO_SERVE_ADDRESS, ROJO_START_TIMEOUT_MS, ROJO_STOP_ON_QUIT, ROJO_WAIT_RUNNING_POLL_MS,
 } from '../../constants/rojo.js';
 import { readStore, writeFileAtomic } from '../../core/files.js';
+import { parseJsonc } from '../../core/jsonc.js';
 import { createLineLog } from '../../core/lineLog.js';
 import { sleep as realSleep } from '../../core/sleep.js';
 import { backoffFor } from '../../core/backoff.js';
@@ -73,17 +74,12 @@ import { backoffFor } from '../../core/backoff.js';
  * @property {boolean} [timedOutNoted]
  * @property {string|null} [hostRefused]  the last host refusal's summary (decided once)
  * @property {string} logPath
+ * @property {boolean} [exported]    a test run's frozen code (exports.js): its name and places are the project's it was taken from
  *
  * @typedef {ReturnType<typeof createProjects>} Projects
  */
 
 const PROJECT_FILE = /\.project\.jsonc?$/i;
-
-/** JSON with comments and trailing commas (.project.jsonc), as Rojo reads it. @param {string} text */
-function parseJsonc(text) {
-  const stripped = text.replace(/^\uFEFF/, '').replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m, str) => str ?? '').replace(/,(\s*[}\]])/g, '$1');
-  return JSON.parse(stripped);
-}
 
 /** @param {string} file */
 const readJson = (file) => parseJsonc(fs.readFileSync(file, 'utf8'));
@@ -181,6 +177,8 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
 
   /** @type {Map<string, Project>} */
   const projects = new Map();
+  /** The frozen code of test runs being served (exports.js): found by its exact id only, never listed, saved or checked. @type {Map<string, Project>} */
+  const exported = new Map();
   /** @type {NodeJS.Timeout|null} */
   let timer = null;
   let started = false; // the polling loop runs
@@ -288,10 +286,10 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     writeFileAtomic(configPath, `${JSON.stringify(value, null, 2)}\n`);
   }
 
-  /** @param {Set<number>} [used] */
-  function nextPort(used = new Set([...projects.values()].map((p) => p.port))) {
+  /** @param {Set<number>} [used] @param {Set<number>} [busy] ports something else listens on */
+  function nextPort(used = new Set([...projects.values(), ...exported.values()].map((p) => p.port)), busy = new Set()) {
     let port = ROJO_PORTS_FIRST;
-    while (used.has(port) || port === managerPort || port === ROJO_MANAGER_PORT) port += 1;
+    while (used.has(port) || busy.has(port) || port === managerPort || port === ROJO_MANAGER_PORT) port += 1;
     return port;
   }
 
@@ -522,7 +520,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
   function publicProject(p) {
     // Always reflect the "name" in a local project file (never a stale folder name), in one stat/parse.
     const remoteHost = isRemote(p);
-    const meta = remoteHost ? null : projectFileMeta(p.projectPath);
+    const meta = remoteHost || p.exported ? null : projectFileMeta(p.projectPath);
     if (meta?.name && meta.name !== p.name) p.name = meta.name;
     return {
       id: p.id,
@@ -538,7 +536,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
       pid: p.pid,
       desiredRunning: p.desiredRunning,
       lastSyncedAt: p.lastSyncedAt ? new Date(p.lastSyncedAt).toISOString() : null,
-      placeIds: remoteHost ? p.placeIds ?? null : meta?.ids ?? p.server?.expectedPlaceIds ?? null,
+      placeIds: remoteHost || p.exported ? p.placeIds ?? null : meta?.ids ?? p.server?.expectedPlaceIds ?? null,
       ...(remoteHost ? { hostLog: procsFor(p).logOf?.(p) || null } : {}),
       ...(p.server ? { server: p.server } : {}),
       // Its project file on this PC is gone (the folder was deleted or moved): nothing offers Sync or Start for it,
@@ -561,7 +559,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
    */
   function find(query) {
     if (query == null || String(query).trim() === '') return { error: 'Name the project: its id, name, folder/name label or project file path (see rojo_projects).' };
-    const byId = projects.get(String(query));
+    const byId = projects.get(String(query)) ?? exported.get(String(query));
     if (byId) return { project: byId };
     const wanted = normalize(query);
     let matches = [...projects.values()].filter((p) => normalize(p.name) === wanted || normalize(publicProject(p).label) === wanted || normalize(p.projectPath) === wanted);
@@ -890,7 +888,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     /** Whether the project's file maps any files (one on another machine: taken as yes). @param {Project} p */
     mapsFiles: (p) => isRemote(p) || projectFileMeta(p.projectPath).maps,
     load, start, shutdown, refresh, list, find, add, addRemote, setRunning, stop, restart, remove, waitRunning, serveAt, publicProject, logLines, clearLog, errorLog, summary,
-    hostOf, hostRefusal, isRemote, configPath,
+    hostOf, hostRefusal, isRemote, configPath, exported, nextPort, command, logsDir,
     /** Every project's id (the leases list idle projects too). */
     ids: () => [...projects.keys()],
     get loaded() { return loaded; },

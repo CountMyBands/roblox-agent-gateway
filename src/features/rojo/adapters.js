@@ -12,11 +12,12 @@ import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  ROJO_BIN_FOLDER, ROJO_COMMAND, ROJO_PLUGIN_INSTALL_FOLDER, ROJO_PLUGIN_INSTALL_FOLDER_MAC, ROJO_PROBE_MAX_BYTES, ROJO_PROBE_TIMEOUT_MS,
+  ROJO_BIN_FOLDER, ROJO_COMMAND, ROJO_PLUGIN_INSTALL_FOLDER, ROJO_PLUGIN_INSTALL_FOLDER_MAC, ROJO_PROBE_MAX_BYTES, ROJO_PROBE_TIMEOUT_MS, ROJO_READ_SLICE_MS, ROJO_START_TIMEOUT_MS,
 } from '../../constants/rojo.js';
 
 /**
@@ -32,6 +33,8 @@ import {
  * @property {(pid: number|null|undefined) => Promise<boolean>} isRojo  true only for a live process whose image is Rojo (ROJO_KILL_ONLY_REAL_ROJO)
  * @property {(pid: number) => Promise<void>} kill  the process and its children
  * @property {(port: number, host?: string) => Promise<ServerInfo|null>} probe  a Rojo server's info on the port (at host, default loopback), or null
+ * @property {(port: number, take: (id: string, instance: *) => void) => Promise<string>} [instances]  everything the server there serves; answers its root's id (readInstances)
+ * @property {(port: number) => Promise<boolean>} [portFree]
  *
  * @typedef {{tailscale: string|null, lan: string|null}} HubAddresses  this PC's tailnet and local network IPv4 addresses, if any
  */
@@ -39,11 +42,12 @@ import {
 export { pidAlive };
 
 /**
- * Just enough MessagePack for Rojo's server info (the current protocol answers in it):
- * maps, arrays, strings, binaries, numbers, booleans and nil.
- * @param {Buffer} buffer @returns {*}
+ * Just enough MessagePack for Rojo's answers (the current protocol answers in it):
+ * maps, arrays, strings, binaries, numbers, booleans and nil. value: the next value; mapSize: the size of the map that
+ * starts here, whose keys and values follow (a big one read piece by piece).
+ * @param {Buffer} buffer @returns {{value: () => *, mapSize: () => number}}
  */
-export function decodeMsgpack(buffer) {
+export function msgpackReader(buffer) {
   let at = 0;
   /** @param {number} n */
   const take = (n) => { const slice = buffer.subarray(at, at + n); at += n; if (slice.length < n) throw new Error('truncated'); return slice; };
@@ -86,8 +90,18 @@ export function decodeMsgpack(buffer) {
       default: throw new Error(`unsupported msgpack byte 0x${byte.toString(16)}`); // not-a-rule: hex radix
     }
   }
-  return read();
+  const mapSize = () => {
+    const byte = take(1)[0];
+    if ((byte & 0xf0) === 0x80) return byte & 0x0f; // not-a-rule: msgpack format byte
+    if (byte === 0xde) return take(2).readUInt16BE(0); // not-a-rule: msgpack format byte
+    if (byte === 0xdf) return take(4).readUInt32BE(0); // not-a-rule: msgpack format byte
+    throw new Error('not a msgpack map');
+  };
+  return { value: read, mapSize };
 }
+
+/** One whole MessagePack value (msgpackReader). @param {Buffer} buffer @returns {*} */
+export const decodeMsgpack = (buffer) => msgpackReader(buffer).value();
 
 /**
  * GET /api/rojo on a project's port: the server's own description, or null.
@@ -116,6 +130,41 @@ export function probe(port, { host = '127.0.0.1', timeoutMs = ROJO_PROBE_TIMEOUT
     req.on('error', () => resolve(null));
   });
 }
+
+/**
+ * Everything a Rojo server serves, one instance at a time (GET /api/read of its root), giving the app's other work its
+ * turn between them: a big game's answer is tens of megabytes.
+ * @param {number} port @param {(id: string, instance: *) => void} take @returns {Promise<string>} the root's id
+ */
+export async function readInstances(port, take) {
+  const get = (/** @type {string} */ route) => new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port, path: route, headers: { host: `localhost:${port}` }, signal: AbortSignal.timeout(ROJO_START_TIMEOUT_MS) }, (res) => {
+      /** @type {Buffer[]} */
+      const chunks = [];
+      res.on('data', (chunk) => { chunks.push(chunk); });
+      res.on('error', reject);
+      res.on('end', () => (res.statusCode === 200 ? resolve(Buffer.concat(chunks)) : reject(new Error(`Rojo answered ${res.statusCode} for ${route}`)))); // not-a-rule: HTTP OK
+    }).on('error', reject);
+  });
+  const root = decodeMsgpack(/** @type {Buffer} */ (await get('/api/rojo'))).rootInstanceId;
+  const reader = msgpackReader(/** @type {Buffer} */ (await get(`/api/read/${root}`)));
+  let turn = performance.now();
+  for (let left = reader.mapSize(); left > 0; left--) {
+    if (reader.value() !== 'instances') { reader.value(); continue; }
+    for (let n = reader.mapSize(); n > 0; n--) {
+      take(String(reader.value()), reader.value());
+      if (performance.now() - turn > ROJO_READ_SLICE_MS) { await new Promise((resolve) => { setImmediate(resolve); }); turn = performance.now(); }
+    }
+  }
+  return String(root);
+}
+
+/** Whether nothing listens on a loopback port. @param {number} port @returns {Promise<boolean>} */
+export const portFree = (port) => new Promise((resolve) => {
+  const probe = net.createServer();
+  probe.once('error', () => resolve(false));
+  probe.listen({ host: '127.0.0.1', port, exclusive: true }, () => probe.close(() => resolve(true)));
+});
 
 /**
  * A saved pid can belong to something else after a reboot. Only a process
@@ -162,6 +211,7 @@ export function spawnRojo({ command, args, cwd, logPath }) {
 export const realProcesses = Object.freeze({
   spawn: spawnRojo, alive: pidAlive, isRojo: isRojoProcess, kill: killTree,
   probe: (/** @type {number} */ port, /** @type {string|undefined} */ host) => probe(port, host ? { host } : {}),
+  instances: readInstances, portFree,
 });
 
 /** An IPv4 address as a number. @param {string} ip */

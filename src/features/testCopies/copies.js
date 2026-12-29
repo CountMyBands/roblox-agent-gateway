@@ -109,6 +109,8 @@ import { ROJO_SYNC_TEST_COPIES_ONLY_TEXT } from '../../constants/rojo.js';
  * @typedef {import('../../core/testCopy.js').TestCopy & {state: 'built'|'starting'|'open'}} ListedCopy
  * @typedef {{machine: string, file: string, target: string|null, pid: number|null, placeId: string|null, project: string|null, projectId?: string|null, purpose: string|null, openedAt: string, opened: boolean, kind?: 'test'|'reference', reference?: string|null, scripted?: boolean, run?: string, ticket?: string}} CopyRecord  ticket: the open_test_copy ticket it was opened for
  *
+ * @typedef {{id: string, ready: () => Promise<unknown>|undefined}} CodeFrom  a run's frozen code: what the Rojo feature serves it as, once ready
+ *
  * @typedef {object} Room  how a caller inside the gateway waits for room (run_playtest); open_test_copy uses the defaults
  * @property {number} [waitMs]  how long to wait (default TEST_COPIES_ROOM_WAIT_MS; Infinity: until room frees)
  * @property {() => string|null|undefined} [giveUp]  a reason to stop waiting now (an update), answered as the error
@@ -1104,9 +1106,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    * (saveFirst), before the copy waits for room or takes it, unless callCtx.saved brings that save (run_playtest starts
    * it when its run joins its line).
    * @param {Record<string, *>} args the call's arguments (intent may already be stripped)
-   * @param {{intent?: string, rawArgs?: Record<string, *>, room?: Room, saved?: HubSave|Promise<HubSave>, agentRoom?: Room}} [callCtx] the raw call, so the
+   * @param {{intent?: string, rawArgs?: Record<string, *>, room?: Room, saved?: HubSave|Promise<HubSave>, agentRoom?: Room, codeFrom?: CodeFrom}} [callCtx] the raw call, so the
    *   purpose can fall back to its intent; room: how a caller inside the gateway waits for room (run_playtest); saved: the
-   *   pre-copy save already made for this copy; agentRoom: open_test_copy's own wait (its ticket, openForAgent)
+   *   pre-copy save already made for this copy; agentRoom: open_test_copy's own wait (its ticket, openForAgent);
+   *   codeFrom: a run's frozen code, synced into the copy in place of the project's live one
    */
   async function open(args = {}, callCtx = {}) {
     const purpose = purposeFrom({ ...args, intent: callCtx.intent ?? callCtx.rawArgs?.intent ?? args.intent });
@@ -1162,7 +1165,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    * Makes and opens a copy in the room claim() took, and gives that room back once it is open (or was not).
    * @param {{machine: string, reach: Reach, slot: {machine: string, file: string|null, extra?: number}, waited: number}} picked
    * @param {{args: Record<string, *>, purpose: string|null, hub: string, project: Project, place: {placeId: number|null, placeFile: string|null, reference: string|null}, saved: HubSave|null,
-   *   scripted: boolean, room?: Room, callCtx: {agentRoom?: Room}}} o
+   *   scripted: boolean, room?: Room, callCtx: {agentRoom?: Room, codeFrom?: CodeFrom}}} o
    */
   async function openClaimed(picked, { args, purpose, hub, project, place, saved, scripted, room, callCtx }) {
     const { slot } = picked;
@@ -1173,7 +1176,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         args, purpose, hub, project, place, saved, machine: picked.machine, reach: picked.reach, slot, waited: picked.waited,
         // A ticketed open_test_copy (its caller answered already) waits the whole connect time.
         detached: Boolean(callCtx.agentRoom?.detached?.()),
-        onLaunched: room?.onLaunched, beforeLaunch: room?.beforeLaunch, scripted, run: room?.run,
+        onLaunched: room?.onLaunched, beforeLaunch: room?.beforeLaunch, scripted, run: room?.run, codeFrom: callCtx.codeFrom,
         ticket: callCtx.agentRoom?.detached?.() ? callCtx.agentRoom.ticket : undefined,
       });
       // Its server and players keep their room once the copy is open (reserve), with no moment between where a pick could take it.
@@ -1202,19 +1205,20 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   /**
    * Builds, delivers and (unless open: false) opens the copy on the chosen machine.
    * @param {{args: Record<string, *>, purpose: string|null, hub: string, project: Project, place: {placeId: number|null, placeFile: string|null, reference: string|null}, saved: HubSave|null,
-   *   machine: string, reach: Reach, slot: {machine: string, file: string|null}|null, waited: number, detached?: boolean, onLaunched?: () => void, beforeLaunch?: () => Promise<void>, scripted?: boolean, run?: string, ticket?: string}} o
+   *   machine: string, reach: Reach, slot: {machine: string, file: string|null}|null, waited: number, detached?: boolean, onLaunched?: () => void, beforeLaunch?: () => Promise<void>, scripted?: boolean, run?: string, ticket?: string, codeFrom?: CodeFrom}} o
    *   saved: the pre-copy save (saveFirst); waited: ms it waited for room; detached: its caller answered already (a ticket), so
    *   the wait for room does not come off the connect wait; scripted: run_playtest's copy (it came with a room), which
    *   run_playtest counts in its own slots (openCount others)
    */
-  async function make({ args, purpose, hub, project, place, saved, machine, reach, slot, waited, detached = false, onLaunched, beforeLaunch, scripted = false, run, ticket }) {
+  async function make({ args, purpose, hub, project, place, saved, machine, reach, slot, waited, detached = false, onLaunched, beforeLaunch, scripted = false, run, ticket, codeFrom }) {
     const { placeId, placeFile, reference } = place;
     if (slot && placeId) Object.assign(slot, { placeId: String(placeId) });
     const started = now();
     // TEST_COPIES_WARN_STALE_CODE: is the project's Rojo sync live in a hub Studio of the place just saved?
     /** @type {string|null} */
     let staleCode = null;
-    if (placeId && saved && TEST_COPIES_WARN_STALE_CODE && deps.syncCheck) {
+    // A run's own frozen code goes in whatever the live sync does.
+    if (placeId && saved && !codeFrom && TEST_COPIES_WARN_STALE_CODE && deps.syncCheck) {
       const windows = saved.windows.map((s) => s.target_studio_id);
       try { staleCode = await deps.syncCheck(project.id, windows); } catch { staleCode = null; }
     }
@@ -1324,12 +1328,14 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         saveRegistry();
         await toolsListed(machine);
         // TEST_COPIES_ROJO_SYNC: the project's files now, synced once into the copy before anything runs in it.
-        if (TEST_COPIES_ROJO_SYNC && deps.copySync && placeId && !reference && (TEST_COPIES_ROJO_SYNC_EVERY_COPY || staleCode)) {
-          const synced = await deps.copySync(project.id, opened.target_studio_id, placeId, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS)
+        // With codeFrom, the run's frozen code instead, once its own server is up.
+        const { copySync } = deps;
+        if (copySync && placeId && !reference && (codeFrom || (TEST_COPIES_ROJO_SYNC && (TEST_COPIES_ROJO_SYNC_EVERY_COPY || staleCode)))) {
+          const synced = await Promise.resolve(codeFrom?.ready()).then(() => copySync(codeFrom?.id ?? project.id, opened.target_studio_id, placeId, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS))
             .catch((/** @type {*} */ e) => ({ ok: false, error: errorText(e) }));
           if (synced.ok) {
             value.rojo_sync = syncedView(synced);
-            value.code = `the project's files as Rojo served them at ${clockTime(now())}${git ? ` (${git.commit})` : ''}, synced once into the saved place as the copy opened`;
+            value.code = codeFrom ? "the run's frozen code, synced once into the saved place as the copy opened" : `the project's files as Rojo served them at ${clockTime(now())}${git ? ` (${git.commit})` : ''}, synced once into the saved place as the copy opened`;
             // The files are in it now: the stale-code warning no longer applies.
             const rest = warnings.filter((w) => w !== staleWarning);
             if (rest.length) value.warning = rest.join(' ');

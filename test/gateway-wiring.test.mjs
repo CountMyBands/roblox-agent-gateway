@@ -54,7 +54,6 @@ before(async () => {
         scripted: {
           testCopies: { copies: { open: async (args) => ({ ok: true, purpose: args.purpose, opened: { ok: true, status: 'connected', target_studio_id: 'agent:copy' } }) } },
           closeStudio: async (args) => { closed.push(args.target_studio_id); return { ok: true, closed: true }; },
-          git: async () => null,
           sleep: async () => {},
         },
       },

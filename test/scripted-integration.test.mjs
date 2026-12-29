@@ -14,6 +14,7 @@ import { Router } from '../src/core/router.js';
 import { createFeature as createStudios } from '../src/features/studios/index.js';
 import { createFeature as createPlaytests } from '../src/features/playtests/index.js';
 import { createFeature as createScripted } from '../src/features/scripted/index.js';
+import { allThere } from './copy-code.mjs';
 
 const text = (value, isError = false) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }], isError });
 const textOf = (r) => (r?.content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
@@ -49,7 +50,8 @@ function harnessBackend(id) {
       if (tool === 'start_stop_play') { s.mode = args.is_start ? 'Play' : 'Edit'; return text(args.is_start ? 'Started play' : 'Stopped play'); }
       const code = String(args.code);
       if (args.datamodel_type === 'Server' && s.mode !== 'Play') return text('Target is not reachable (the Server datamodel is not available)', true);
-      if (code.includes('Instance.new("ModuleScript")')) return text('OK 5 ServerScriptService.PlayTest ReplicatedStorage.PlayTest');
+      if (code.includes('Instance.new("ModuleScript")')) return text('OK 5 ServerScriptService.PlayTest ReplicatedStorage.PlayTest AT {"Server":["ServerScriptService","PlayTest"],"Client":["ReplicatedStorage","PlayTest"]} LOADQ 0');
+      if (code.includes('SOURCES_CHECK')) return text(allThere(code));
       if (code.includes('RunUnits')) return text('STARTED');
       if (code.includes('UNITS_NOT_STARTED')) return text(JSON.stringify({ Ok: true, Seconds: 0.1, Cases: [{ Suite: 'Math', Case: 'adds', Status: 'pass', Seconds: 0.01 }] }));
       if (code.includes('"READY"')) return text('READY');
@@ -85,7 +87,7 @@ function setup() {
       testCopies: { copies: { async open(args, callCtx) { opened.push({ args, callCtx }); return { ok: true, purpose: args.purpose, opened: { ok: true, status: 'connected', target_studio_id: 'mac:copy' } }; } } },
       closeStudio: async (args) => { closed.push(args.target_studio_id); return { ok: true, closed: true }; },
       projects: { find: (q) => (q === 'Game' ? { project } : { error: 'no' }) },
-      git: async () => null, sleep,
+      sleep,
     },
   });
   router.use({ tools: [...studios.tools, ...playtests.tools, ...scripted.tools], hooks: { guardCall: studios.studios.guardCall, decorateResult: playtests.playtests.decorateResult } });
@@ -107,7 +109,7 @@ test('run_playtest through the router: real queue and Play, units in Edit, suite
   assert.equal(value.ok, true);
   assert.equal(value.units.passed, 1);
   assert.equal(value.suites.passed, 1);
-  assert.equal(value.code.commit, 'no-git');
+  assert.deepEqual([value.code.source, value.code.checked.copies], ['folder', 1]);
   assert.equal(s.opened[0].args.purpose, 'Release check for Game', 'the copy is named with the intent');
   assert.equal(s.opened[0].callCtx.intent, 'Release check for Game', 'the router hands the intent on');
   await settled(s); // Play stops and the copy closes after the answer (10x plan E1)
@@ -146,7 +148,8 @@ test('run_playtest: stop() closes the copies runs still have open', async (t) =>
   const call = s.mac.call.bind(s.mac);
   s.mac.call = async (tool, args) => { if (String(args.code ?? '').includes('Instance.new("ModuleScript")')) await gate; return call(tool, args); };
   const run = s.router.call('run_playtest', { project: 'Game', async: false, intent: 'x' });
-  for (let i = 0; i < 50 && !s.opened.length; i++) await new Promise((r) => setImmediate(r));
+  // Its code is frozen first; then it is held at the write of its tests.
+  while (!s.opened.length) await new Promise((r) => setTimeout(r, 2));
   await new Promise((r) => setImmediate(r));
   await s.scripted.stop();
   assert.deepEqual(s.closed, ['mac:copy']);

@@ -38,219 +38,14 @@ import {
   PLAYTESTS_SCRIPTED_QUOTE_CHARS, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS,
   PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN,
   PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES, PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES, PLAYTESTS_SCRIPTED_COPY_LOST_TEXT, PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT,
-  PLAYTESTS_SCRIPTED_UNITS_ONLY_WHEN_ASKED_TEXT,
+  PLAYTESTS_SCRIPTED_UNITS_ONLY_WHEN_ASKED_TEXT, PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT, PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS,
+  PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR, PLAYTESTS_SCRIPTED_RUNS_FILE,
 } from '../src/constants/playtests.js';
 import { HEALTH_END_CALLS_ON_STUDIO_DISCONNECT_TEXT, HEALTH_MARKED_UNRESPONSIVE_TEXT } from '../src/constants/health.js';
 import { AGENT_TEXT_REFUSALS_CALL_TIMED_OUT } from '../src/constants/agentText.js';
 import { fill } from '../src/core/text.js';
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-scripted-'));
-const text = (value, isError = false) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }], isError });
-const textOf = (r) => (r?.content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
-
-/** A game repo with the harness, two units (and a .server script that is skipped), server and client suites. */
-function makeRepo(root, { units = ['Alpha', 'Beta'], serverSuites = ['Round'], clientSuites = ['Hud'], harness = true, runnerLinked = false } = {}) {
-  const server = path.join(root, 'src/Server/Services/Core/PlayTest');
-  const client = path.join(root, 'src/Client/Controllers/Core/PlayTest');
-  for (const d of [path.join(server, 'Units'), path.join(server, 'Suites'), path.join(client, 'Suites')]) fs.mkdirSync(d, { recursive: true });
-  if (harness) {
-    fs.writeFileSync(path.join(server, 'Service.lua'), 'return "service"');
-    fs.writeFileSync(path.join(client, 'Controller.lua'), 'return "controller"');
-    if (!runnerLinked) fs.writeFileSync(path.join(client, 'Runner.lua'), 'return "runner ]]"');
-  }
-  for (const u of units) fs.writeFileSync(path.join(server, 'Units', `${u}.lua`), `return "${u}"`);
-  fs.writeFileSync(path.join(server, 'Units', 'Boot.server.lua'), 'print("skipped")');
-  for (const s of serverSuites) fs.writeFileSync(path.join(server, 'Suites', `${s}.lua`), `return "${s}"`);
-  for (const s of clientSuites) fs.writeFileSync(path.join(client, 'Suites', `${s}.luau`), `return "${s}"`);
-  fs.writeFileSync(path.join(root, 'default.project.json'), '{}');
-  return { server, client, projectPath: path.join(root, 'default.project.json') };
-}
-
-/**
- * Fakes for every dep. studio(target, code, datamodel) may override an
- * execute_luau answer (return undefined for the default).
- */
-function setup({ projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, startPlay, machines, values, allowed, others, clients, hostFor, quietWindow, resync, saveFirst, pipeline, studioAccount } = {}) {
-  const rules = createRegistry();
-  // machines(): the machines a copy may go to now (testCopies' playtestMachines); values: rule values (testCopies.maxPerMachine).
-  if (values) rules.useValues(values);
-  const activity = new Activity(rules);
-  const calls = [];
-  const touches = [];
-  const syncs = []; // warm copies synced from disk before reuse (testCopies syncCopy), kept apart from calls
-  const playing = new Map(); // target -> pids of its multi-client test's server and players, while the test runs
-  let copyN = 0;
-  const sent = new Map(); // target -> {id, names}
-  const multi = new Map(); // target -> the multi-client test's request {Id, Names, Clients, BootSeconds, SuiteSeconds}
-  const unitRuns = new Map(); // unit run id -> the answer its polls read (studio('units') or the default report)
-  // place: () => {sha256, unsure?}: what a fresh copy would be made from (warm copies); without it, copies carry no hash and are never kept.
-  const testCopies = {
-    copies: {
-      async open(args, callCtx) {
-        calls.push({ tool: 'open_test_copy', args, callCtx });
-        if (open) { const r = await open(args, copyN, callCtx); if (r) return r; }
-        // After its room and download, the launch waits its turn in run_playtest's launch chain (Room.beforeLaunch), as copies.open does.
-        await callCtx?.room?.beforeLaunch?.();
-        callCtx?.room?.onLaunched?.();
-        const target = `${args.machine ?? 'agent'}:copy${++copyN}`;
-        return { ok: true, purpose: args.purpose, ...(place ? { snapshot: { place_id: 555, sha256: place().sha256 } } : {}), opened: { ok: true, status: 'connected', target_studio_id: target } };
-      },
-      ...(place ? { placeState: async (projectId) => { calls.push({ tool: 'placeState', projectId }); return { ok: true, ...place() }; } } : {}),
-      // resync(target): what a warm copy's sync from disk answers (default: synced, nothing changed).
-      syncCopy: async (args) => {
-        syncs.push({ target: args.target_studio_id, at: calls.length });
-        return resync ? resync(args.target_studio_id) : { ok: true, rojo_sync: { synced: true, method: 'once', changes: { added: 0, updated: 0, removed: 0, unapplied: 0 } } };
-      },
-      // touches: kept apart from calls (whose order tests compare), each with how many calls came before it.
-      touch: (target) => { touches.push({ target, at: calls.length }); },
-      // children(target): the multi-client test Studios beside a copy. Default: a started test's server and players
-      // run until it reports (playing), then close by themselves.
-      playChildren: async (target) => { calls.push({ tool: 'playChildren', target }); return { ok: true, pids: children ? children(target) : (playing.get(target) ?? []) }; },
-      stopPlayChildren: async (target) => { const pids = children ? children(target) : (playing.get(target) ?? []); playing.delete(target); calls.push({ tool: 'stopPlayChildren', target, pids }); return { ok: true, stopped: pids }; },
-      ...(machines ? { playtestMachines: () => machines() } : {}),
-      // others(machine): copies agents opened there (openCount others), which run_playtest's slots leave room for.
-      ...(others ? { openCount: (m, o) => (o?.others ? others(m) : 0) } : {}),
-      // saveFirst(project): the hub save a run starts as it joins the line (copies.saveFirst).
-      ...(saveFirst ? { saveFirst: (project) => { calls.push({ tool: 'saveFirst', project }); return saveFirst(project); } } : {}),
-    },
-  };
-  const playtests = {
-    tools: [
-      { name: 'wait_for_playtest', async handler(args) { calls.push({ tool: 'wait_for_playtest', args }); return turn ? turn(args) : text({ ok: true, status: 'granted', ticket: 'pt_1' }); } },
-      { name: 'set_emulated_device', async handler(args) { calls.push({ tool: 'set_emulated_device', args }); return text({ ok: true }); } },
-      { name: 'start_stop_play', async handler(args, callCtx) {
-        calls.push({ tool: 'start_stop_play', args, hasForward: typeof callCtx?.forward === 'function' });
-        // stopPlay(target): a stop's own answer (a dropped machine link, say); undefined is the default answer.
-        // startPlay(target): a start's own answer (Studio crashed as Play started, say).
-        const own = !args.is_start && stopPlay ? stopPlay(args.target_studio_id) : args.is_start && startPlay ? startPlay(args.target_studio_id) : undefined;
-        if (own !== undefined) return own;
-        return text(args.is_start ? 'Started play. READY: Play mode is up.' : 'Stopped play. READY: Edit mode.');
-      } },
-    ],
-  };
-  const forward = async (name, args, o) => {
-    const { target_studio_id: target, code = '', datamodel_type: dm } = args;
-    const kind = name !== 'execute_luau' ? name
-      : code.includes('settings().Network.IncomingReplicationLag') ? 'lag'
-      : code.includes('PLAYERS_CONNECTED') ? 'players'
-      : code.includes('OVERRIDES_ERROR') ? 'overrides'
-      : code.includes('ExecuteMultiplayerTestAsync') ? 'multiStart'
-      : code.includes('ServerStatsItem') ? 'wireSample'
-      : code.includes('"NONE"') ? 'wireRead'
-      : code.includes('local WANT =') ? 'wireState'
-      : code.includes('"WAITING"') ? 'multiPoll'
-      : code.includes('"CLEAN "') ? 'multiClean'
-      : code.includes('Instance.new("ModuleScript")') ? 'inject'
-      : code.includes('"ACKED"') ? 'unitsAck'
-      : code.includes('UNITS_NOT_STARTED') ? 'unitsPoll'
-      : code.includes('RunUnits') ? 'units'
-      : code.includes('"READY"') ? 'ready'
-      : code.includes('SetAttribute("Request"') ? 'request'
-      : code.includes('"PENDING"') ? 'poll'
-      : code.includes('LogService') ? 'log' : 'luau';
-    calls.push({ tool: kind, target, datamodel: dm, timeoutMs: o?.timeoutMs, args });
-    // studio may also answer later (a promise); undefined, now or later, is the default answer.
-    let own = studio?.(kind, target, code, dm);
-    if (own instanceof Promise) own = await own;
-    // A unit start keeps studio('units')'s answer (or the default report) under its id for the polls and answers
-    // STARTED; an error answer is the start's own (its answer lost, or it never arrived). A poll reads the kept answer.
-    const unitId = /__RAGUnits_" \.\. "([^"]+)"/.exec(code)?.[1];
-    if (kind === 'units') {
-      if (own !== undefined && typeof own !== 'string' && own.isError) return own;
-      unitRuns.set(unitId, own ?? text(JSON.stringify({ Ok: true, Seconds: 0.4, Cases: [{ Suite: 'Alpha', Case: 'adds', Status: 'pass', Seconds: 0.01, Side: 'Edit' }, { Suite: 'Beta', Case: 'subtracts', Status: 'pass', Seconds: 0.02, Side: 'Edit' }] })));
-      return text('STARTED');
-    }
-    // The report stays until the gateway acks it (units-poll.luau, units-ack.luau).
-    if (kind === 'unitsAck') { if (own === undefined) return text(unitRuns.delete(unitId) ? 'ACKED' : 'GONE'); }
-    if (kind === 'unitsPoll' && own === undefined) {
-      if (!unitRuns.has(unitId)) return text('UNITS_NOT_STARTED');
-      const kept = unitRuns.get(unitId);
-      if (typeof kept === 'string') return text(kept);
-      return kept.isError ? text(`UNITS_ERROR ${textOf(kept)}`) : kept;
-    }
-    // A test that answered has ended: its Studios close by themselves.
-    if (kind === 'multiPoll' && (own === undefined || (typeof own === 'string' ? own : textOf(own)) !== 'WAITING')) playing.delete(target);
-    if (own !== undefined) return typeof own === 'string' ? text(own) : own;
-    switch (kind) {
-      // Each key was false before (the wrapped module's Edit require answers the old values).
-      case 'overrides': return text(`OVERRIDES ${JSON.stringify([...code.matchAll(/"Key":"([^"]+)"/g)].map((m) => ({ Key: m[1], Old: false })))}`);
-      // A part before the last stages its modules; the last swaps them in (injectSteps).
-      case 'inject': return code.includes('local LAST = false') ? text(`STAGED ${(code.match(/\},\n\{/g) || []).length + 1}`) : text(`OK ${(code.match(/ModuleScript/g) || []).length} Game.PlayTest Game.PlayTest`);
-      case 'ready': return text('READY');
-      case 'request': {
-        const id = /Id = "([^"]+)"/.exec(code)?.[1];
-        const names = JSON.parse(/\[(=*)\[\n([\s\S]*?)\]\1\]/.exec(code)?.[2] ?? 'null');
-        sent.set(target, { id, names });
-        return text('SENT');
-      }
-      case 'poll': {
-        const { id, names } = sent.get(target);
-        return text(JSON.stringify({ Id: id, Ok: true, Result: { Ok: true, Seconds: 3.2, Cases: names.map((n) => ({ Suite: n, Case: 'works', Status: 'pass', Seconds: 1, Side: n === 'Hud' ? 'Client' : 'Server' })) } }));
-      }
-      case 'log': return text(JSON.stringify(dm === 'Server' ? [{ t: 1, k: 'E', m: 'boom' }] : []));
-      case 'multiStart': {
-        const request = JSON.parse(/\{"Id":"mc_[\s\S]*?\}(?=\]=*\])/.exec(code)[0]);
-        multi.set(target, request);
-        playing.set(target, Array.from({ length: request.Clients + 1 }, (_, i) => 9000 + i));
-        return text('STARTED');
-      }
-      case 'multiPoll': {
-        const { Names, Clients } = multi.get(target);
-        const sides = ['Server', ...Array.from({ length: Clients }, (_, i) => `Client ${i + 1}`)];
-        return text(JSON.stringify({ Ok: true, Seconds: 4, Clients, Cases: Names.flatMap((n) => sides.map((side) => ({ Suite: n, Case: 'sees the other player', Status: 'pass', Seconds: 1, Side: side, Clients }))), Errors: ['Client 2: oops'] }));
-      }
-      // The test's server: every player connected (any number at least the test's).
-      case 'players': return text(String(MAX_CLIENTS));
-      // run_playtest network: the copy's Studio reads back what it was set to.
-      case 'lag': return text(String(Number(/IncomingReplicationLag = ([0-9.]+)/.exec(code)[1])));
-      case 'multiClean': return text('CLEAN 2');
-      case 'video_capture': return text(args.is_start ? 'recording' : 'stopped {"artifacts":{"video":"C:/clips/a.mp4"}}');
-      default: return text(`unexpected ${kind}`, true);
-    }
-  };
-  const closed = [];
-  // close(target): close_studio's own answer (a refusal or a dropped link); undefined closes it.
-  const closeStudio = async (args) => {
-    calls.push({ tool: 'close_studio', args });
-    const own = close ? close(args.target_studio_id) : undefined;
-    if (own !== undefined) return own;
-    closed.push(args.target_studio_id);
-    return { ok: true, closed: true };
-  };
-  const sleeps = [];
-  const reportDir = tmp();
-  const feature = createFeature({
-    rules, activity, router: { forward: () => { throw new Error('the fake forward should be used'); }, ...(allowed ? { playtestMachines: () => allowed() } : {}), ...(clients ? { clients } : {}) }, ...(now ? { now } : {}), ...(dataDir ? { dataDir } : {}),
-    deps: {
-      testCopies, playtests, forward, closeStudio, projects, reportDir,
-      // pipeline: the lines the run writes to logs/playtest-pipeline.jsonl ([kind, fields]).
-      ...(pipeline ? { pipelineLog: { record: (kind, fields) => { pipeline.push([kind, fields]); }, file: '', flush: async () => {} } } : {}),
-      ...(hostFor ? { hostFor } : {}), ...(quietWindow ? { quietWindow } : {}), ...(studioAccount ? { studioAccount } : {}),
-      // sessions(target): the play sessions the Studio list shows beside a copy (the wire meter finds its test's Studios there).
-      ...(sessions ? { studios: { list: async () => ({ studios: ['agent:copy1', 'agent:copy2', 'agent:copy3'].map((id) => ({ target_studio_id: id, playSessions: sessions(id) })) }) } } : {}),
-      sleep: async (ms) => { sleeps.push(ms); },
-      git: async (_cwd, args) => (args[0] === 'rev-parse' ? 'abcdef1234567\n' : ' M src/Server/Game.lua\n?? src/Server/Services/Core/PlayTest/Units/New.lua\n'),
-      randomId: (() => { let n = 0; return () => `id${++n}`; })(),
-    },
-  });
-  const run = async (args, callCtx = { intent: 'Check the round flow' }) => {
-    // Existing cases wait for the whole run in the call (async: false); the background cases pass async themselves.
-    const r = await feature.tools[0].handler(args.result_of || 'async' in args ? args : { ...args, async: false }, callCtx);
-    const shown = JSON.parse(textOf(r));
-    // The run answers before its copies' Play stops and closes (E1): the cases look at the state after them.
-    if (!args.async) await feature.idle();
-    // The agent reads a compact answer (shown, answer.js); these cases check the whole answer the run keeps.
-    const whole = shown.verdict && shown.verdict !== 'refused' && shown.run ? feature.runs.answer(shown.run) : null;
-    return { result: r, value: whole ? { ...whole, state: shown.state } : shown, shown };
-  };
-  return { feature, activity, rules, calls, touches, syncs, closed, sleeps, reportDir, run, sent, multi };
-}
-
-function oneProject(root, opts) {
-  const repo = makeRepo(root, opts);
-  const project = { id: 'p1', name: 'Game', projectPath: repo.projectPath };
-  return { repo, project, projects: { find: (q) => (q === 'Game' || q === 'p1' ? { project } : { error: `No Rojo project '${q}'.` }), list: () => [{ id: 'p1' }] } };
-}
+import { makeRepo, oneProject, setup, text, textOf, tmp } from './scripted-fakes.mjs';
 
 test('run_playtest: units in Edit, then suites in Play, in a fresh copy that is closed after', async () => {
   const { projects } = oneProject(tmp());
@@ -264,7 +59,15 @@ test('run_playtest: units in Edit, then suites in Play, in a fresh copy that is 
   assert.equal(value.units.lines, undefined, 'lines only with verbose');
   assert.equal(value.suites.passed, 2);
   assert.deepEqual(value.errors, ['Server: boom']);
-  assert.deepEqual(value.code, { commit: 'abcdef1', uncommitted_files: 1, note: "Game code is the copy's (the saved place); the harness and tests were written in from disk." });
+  // Which code was tested, and that every side of the copy had it.
+  const { hash, taken_at: takenAt, seconds, ...code } = value.code;
+  assert.match(hash, /^[0-9a-f]{64}$/);
+  assert.ok(Date.parse(takenAt) > 0);
+  assert.deepEqual(Object.keys(seconds), ['freeze', 'list']);
+  assert.deepEqual(code, {
+    source: 'folder', what: 'the project folder as it was when the run started', files: 9, mb: 0, note: PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT,
+    checked: { copies: 1, before_play: { confirmed: 7 }, server: { confirmed: 7 }, clients: { confirmed: 7 } },
+  });
   assert.equal(value.copies.length, 1);
   assert.equal(value.copies[0].target_studio_id, 'agent:copy1');
   for (const k of ['open', 'inject', 'units', 'boot', 'suites']) assert.equal(typeof value.copies[0].timing[k], 'number', k);
@@ -653,9 +456,14 @@ test('run_playtest: a drain hold (APP_UPDATE_DRAIN) keeps a queued run, which op
   const s = setup({ projects, turn: async () => { if (waits.length < 4) await new Promise((r) => { waits.push(() => r(undefined)); }); return text({ ok: true, status: 'granted', ticket: 'pt_1' }); } });
   s.feature.setHooks({ updatePending: () => hold !== 'none', updateEndsQueued: () => hold === 'normal' });
   const said = [[], [], [], [], []];
-  const going = [0, 1, 2].map((i) => s.run({ project: 'Game', copies: 1 }, { intent: `run ${i}`, progress: (t) => said[i].push(t) }));
-  while (s.feature.summary().running < 3) await new Promise((r) => setTimeout(r, 5));
+  const going = [];
+  // Each has its code frozen and is in line before the next one asks.
+  for (const i of [0, 1, 2]) {
+    going.push(s.run({ project: 'Game', copies: 1 }, { intent: `run ${i}`, progress: (t) => said[i].push(t) }));
+    while (waits.length <= i) await new Promise((r) => setTimeout(r, 5));
+  }
   const kept = s.run({ project: 'Game', copies: 1 }, { intent: 'queued before the hold', progress: (t) => said[3].push(t) });
+  while (!said[3].some((l) => /waiting in line for a test copy/.test(l))) await new Promise((r) => setTimeout(r, 5));
   const late = s.run({ project: 'Game', copies: 1 }, { intent: 'queued behind it', progress: (t) => said[4].push(t) });
   while (!said[4].some((l) => /waiting in line for a test copy/.test(l))) await new Promise((r) => setTimeout(r, 5));
 
@@ -921,7 +729,7 @@ test('run_playtest async: a run that ends before any copy answers whole; async: 
   assert.equal(whole.suites.passed, 2);
   const schema = s.feature.tools[0].inputSchema.properties;
   assert.equal(schema.async.type, 'boolean');
-  assert.match(s.feature.tools[0].description, /Runs in the background: it answers at once with a run id\. Do your other work first, then block on playtest_result \{run\}: it answers the moment the run ends, or after 300 s with the state \(then call it again\)\. Never poll it in a loop or set sleep timers\./);
+  assert.match(s.feature.tools[0].description, /Runs in the background: it answers with a run id\. Do your other work first, then block on playtest_result \{run\}: it answers the moment the run ends, or after 300 s with the state \(then call it again\)\. Never poll it in a loop or set sleep timers\./);
   assert.deepEqual([schema.wait_seconds.type, schema.wait_seconds.minimum, schema.wait_seconds.maximum], ['integer', 0, 900]);
   assert.equal(schema.notify_thread, undefined, 'notify_thread is gone: the gateway posts into no chat app');
 });
@@ -1308,7 +1116,7 @@ test('a suite with a "-- clients = 2" line plays in a multiplayer test of its ow
   assert.equal(s.calls.filter((c) => c.tool === 'wait_for_playtest' && c.args.target_studio_id === 'agent:copy2').length, 0, 'the copy itself never plays');
   const { Id, ...request } = s.multi.get('agent:copy2');
   assert.match(Id, /^mc_/);
-  assert.deepEqual(request, { Names: ['Duel'], Clients: 2, BootSeconds: PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS / 1000, SuiteSeconds: PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS / 1000 });
+  assert.deepEqual(request, { Names: ['Duel'], Clients: 2, BootSeconds: PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS / 1000, SuiteSeconds: PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS / 1000, Check: true, CheckSeconds: PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS });
   // In Edit: start, (its server and players up) collect, then (its Studios gone) the gateway's scripts out again.
   assert.deepEqual(s.calls.filter((c) => c.target === 'agent:copy2' && /^multi|^playChildren/.test(c.tool)).map((c) => [c.tool, c.datamodel]), [['multiStart', 'Edit'], ['playChildren', undefined], ['multiPoll', 'Edit'], ['playChildren', undefined], ['multiClean', 'Edit']]);
   assert.equal(s.calls.filter((c) => c.tool === 'stopPlayChildren').length, 0, 'they closed by themselves');
@@ -1944,47 +1752,17 @@ test('a suite whose copy could not play it is named beside what passed; where no
   assert.match((await s.run({ project: 'Game', unit: false })).shown.reason, /^Play did not start: [^;]*$/);
 });
 
-// ------------------------------------------------------------ a copy without the project's current code
+// ------------------------------------------------------------ a project that maps no files (scripted-exact-code.test.mjs has the others)
 
 /** open_test_copy's answer with this rojo_sync. */
 const syncedAs = (rojoSync) => (args, n) => ({ ok: true, purpose: args.purpose, rojo_sync: rojoSync, ...(rojoSync.error ? { stale_source: true, warning: 'may be old' } : {}), opened: { ok: true, status: 'connected', target_studio_id: `${args.machine ?? 'agent'}:sync${n}` } });
 
-test('a copy its Rojo sync left without the current code is closed untested, with the reason; nothing is written or run in it', async () => {
+test('a project that maps no files has nothing to sync: its copies run the place, and the answer says so', async () => {
   const { projects } = oneProject(tmp());
-  const cases = [
-    [{ synced: false, skipped: "Game's Rojo server is stopped" }, /was skipped: Game's Rojo server is stopped/],
-    [{ synced: true, method: 'once', changes: { added: 1, updated: 2, removed: 0, unapplied: 3 }, not_applied: 'ServerStorage.Server.Main' }, /3 of its changes could not be applied: ServerStorage\.Server\.Main/],
-    [{ synced: false, error: 'Timed out connecting' }, /did not finish: Timed out connecting/],
-  ];
-  for (const [sync, why] of cases) {
-    const s = setup({ projects, open: syncedAs(sync) });
-    const { shown, result } = await s.run({ project: 'Game' });
-    assert.equal(shown.verdict, 'untested', JSON.stringify(sync));
-    assert.equal(result.isError, true);
-    assert.match(shown.reason, why);
-    assert.ok(!s.calls.some((c) => ['inject', 'units', 'start_stop_play'].includes(c.tool)), 'nothing ran in it');
-    assert.ok(s.closed.length >= 1 && s.closed.length === s.calls.filter((c) => c.tool === 'open_test_copy').length, 'closed at once');
-    assert.equal(s.feature.summary().running, 0);
-  }
-});
-
-test("a failed sync sends the share to another machine by the machine-fault rules; a skip or a change that won't apply is the same everywhere and does not", async () => {
-  const { projects } = oneProject(tmp());
-  const bad = syncedAs({ synced: false, error: 'the plugin is not running in this Studio' });
-  const s = setup({ projects, machines: () => ['mac', 'win'], open: (args, n) => (args.machine === 'mac' ? bad(args, n) : undefined) });
+  const s = setup({ projects, open: syncedAs({ synced: false, skipped: 'Hollow Game maps no files', nothing_to_sync: true }) });
   const { shown } = await s.run({ project: 'Game' });
-  assert.equal(shown.verdict, 'passed', shown.reason);
-  assert.equal(shown.requeued, 1);
-  const t = setup({ projects, machines: () => ['mac', 'win'], open: syncedAs({ synced: false, skipped: "Game's Rojo server is stopped" }) });
-  assert.equal((await t.run({ project: 'Game' })).shown.verdict, 'untested');
-  assert.equal(t.calls.filter((c) => c.tool === 'open_test_copy').length, 1, 'no other machine would do better');
-});
-
-test('a copy whose project maps no files, or a gateway with no Rojo feature, has nothing to sync: the run goes on', async () => {
-  const { projects } = oneProject(tmp());
-  const s = setup({ projects, open: syncedAs({ synced: false, skipped: 'Game maps no files', nothing_to_sync: true }) });
-  assert.equal((await s.run({ project: 'Game' })).shown.verdict, 'passed');
-  assert.equal((await setup({ projects }).run({ project: 'Game' })).shown.verdict, 'passed');
+  assert.equal(shown.verdict, 'passed');
+  assert.equal(shown.code.note, PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT);
 });
 
 test("the harness's own CaseHook module goes into the copy with the suites and is never asked for as one", async () => {
@@ -2087,6 +1865,7 @@ test('run_playtest cancel: only the session that started a run may cancel it; a 
   assert.equal(s.feature.summary().inLine, 0, 'it left the line at once');
   const decision = s.activity.list().find((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY' && e.action === 'other');
   assert.equal(decision.summary, `run_playtest Game (${queued.run}) cancelled by the session that started it: it left the line before it had a copy`);
+  await until(() => s.feature.runs.list().find((r) => r.id === queued.run)?.state !== 'running');
   const answer = await call({ project: 'Game', result_of: queued.run }, { session: 'owner' });
   assert.deepEqual([answer.isError, answer.value.state, answer.value.cancelled, answer.value.error], [true, 'untested', true, 'Cancelled by the session that started it (run_playtest cancel).']);
   const again = await call({ project: 'Game', cancel: queued.run }, { session: 'owner' });
@@ -3502,12 +3281,13 @@ test('idempotency_key: a resent call gets the run it started, never a second one
 
 test('idempotency_key: a run that could not be saved says a resend after a restart is not safe; no full_answer is named that was not written', async () => {
   const { projects } = oneProject(tmp());
-  // A file where the data folder should be: nothing can be written in it.
-  const dataDir = path.join(tmp(), 'data');
-  fs.writeFileSync(dataDir, '');
+  const dataDir = tmp();
   let release;
   const gate = new Promise((r) => { release = r; });
   const s = setup({ projects, dataDir, turn: async () => { await gate; return text({ ok: true, status: 'granted', ticket: 'pt_1' }); } });
+  // Something else where the runs and their answers go: neither can be written.
+  fs.mkdirSync(path.join(dataDir, PLAYTESTS_SCRIPTED_RUNS_FILE));
+  fs.writeFileSync(path.join(dataDir, PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR), '');
   const call = async (args) => JSON.parse(textOf(await s.feature.tools[0].handler(args, { intent: 'x' })));
   const started = await call({ project: 'Game', idempotency_key: 'k-1' });
   assert.match(started.not_saved, /^This run could not be saved on the hub \(.+\)\. Its idempotency_key returns it only until the gateway restarts/);
@@ -3522,8 +3302,9 @@ test('idempotency_key: a run that could not be saved says a resend after a resta
   assert.deepEqual([ended.run, ended.verdict, ended.resent, ended.full_answer], [started.run, 'passed', true, undefined]);
   assert.match(ended.not_saved, /could not be saved/);
 
-  // The folder can be written again: the next save holds the run, and the warning goes.
-  fs.rmSync(dataDir);
+  // They can be written again: the next save holds the run, and the warning goes.
+  fs.rmdirSync(path.join(dataDir, PLAYTESTS_SCRIPTED_RUNS_FILE));
+  fs.rmSync(path.join(dataDir, PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR));
   await call({ project: 'Game', suites: [], async: false });
   await s.feature.flushRuns();
   assert.equal((await call({ project: 'Game', idempotency_key: 'k-1' })).not_saved, undefined);
