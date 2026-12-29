@@ -49,7 +49,7 @@ export const PAGES = {
       // Agents starting Play and recording video are the start_stop_play and video_capture switches under Tools
       // (their own settings were retired 2026-12-04, the user: "remove settings that are already other settings").
       // Which machine fills first (the user 2026-12-07: "like i can pick where playtests go?"): orderRows.
-      { title: 'Playtests', rows: ['playtests.order', 'testCopies.saveSyncHolder', 'testCopies.hubSaveTimeoutSeconds', 'testCopies.idleCloseMinutes', 'testCopies.keepStudioOpen'] },
+      { title: 'Playtests', rows: ['playtests.order', 'playtests.takeOutFailingMachines', 'testCopies.saveSyncHolder', 'testCopies.hubSaveTimeoutSeconds', 'testCopies.idleCloseMinutes', 'testCopies.keepStudioOpen'] },
       { title: 'Tools', rows: ['@tools'] },
       { title: 'Studio timings', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'playtests.transitionWaitSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs', 'studio.launch.relaunchCooldownMinutes'] },
       { title: 'Studio windows', rows: ['studio.launch.closeStartPage'] },
@@ -136,7 +136,7 @@ export const MACHINE_SECTIONS = [
   { title: 'Routes', note: 'Tried in this order', rows: ['devices.routes'] },
   { title: 'Mode', rows: ['machines.mode', 'testCopies.maxPerMachine', 'studio.launch.placesAgentsCantOpen'] },
   { title: 'Permissions', rows: PERMISSION_ROWS },
-  { title: 'Playtests', rows: ['testCopies.idleCloseMinutes', 'testCopies.keepStudioOpen', 'capture.focusGuard'] },
+  { title: 'Playtests', rows: ['playtests.takeOutFailingMachines', 'testCopies.idleCloseMinutes', 'testCopies.keepStudioOpen', 'capture.focusGuard'] },
   { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync', 'rojo.picker.folders'] },
   { title: 'Tools', rows: ['@tools'] },
   { title: 'Studio timings', note: 'Grey = same as All machines', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'playtests.transitionWaitSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs', 'studio.launch.relaunchCooldownMinutes'] },
@@ -198,6 +198,7 @@ const LINE = {
   'app.notify.updating': 'The app restarts to install.',
   'app.notify.failure': 'Out of memory, a crash, a file it can\'t read or a failed update.',
   'capture.focusGuard': 'Hands the front window back to you.',
+  'playtests.takeOutFailingMachines': 'Two failed starts, then an empty place fails there too.',
   'testCopies.keepStudioOpen': 'The next copy opens in it, so it is ready sooner.',
   'testCopies.idleCloseMinutes': 'Copies close and Play turns end when no agent uses them this long. 0 never.',
   'uploads.approvalExpiryHours': 'An upload nobody decides on is dropped after this.',

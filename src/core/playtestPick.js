@@ -26,7 +26,7 @@ import { playtestsHere } from './machineMode.js';
 import { agentPlay, playSetting } from '../features/playtests/agentPlay.js';
 import { AGENT_TEXT_INSTRUCTIONS_HUB_UNNAMED, AGENT_TEXT_REFUSALS_COPY_PLAY_DISABLED, AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../constants/agentText.js';
 import { SIGN_IN_ONLY_USER_CLEARS_TEXT } from '../constants/signIn.js';
-import { PLAYTESTS_MACHINE_DOWN_TEXT, PLAYTESTS_MACHINE_NEEDS_TOOL, PLAYTESTS_NONE_ALLOWED_TEXT } from '../constants/playtests.js';
+import { PLAYTESTS_MACHINE_CHECKING_TEXT, PLAYTESTS_MACHINE_DOWN_TEXT, PLAYTESTS_MACHINE_NEEDS_TOOL, PLAYTESTS_NONE_ALLOWED_TEXT } from '../constants/playtests.js';
 
 const COPY_TOOL = 'open_test_copy';
 const PLAY_TOOL = 'start_stop_play';
@@ -46,6 +46,7 @@ const PLAY_TOOL = 'start_stop_play';
  * @property {boolean|null} [studioTools]  it lists PLAYTESTS_MACHINE_NEEDS_TOOL (false: its list lacks it; null: it lists no tools at all, as with no Studio open there)
  * @property {boolean} [linkStale]  its Studio link is older than its Studio and restarts once its runs end (machines.staleLinkRestart)
  * @property {{method: string, at: string}|null} [unanswered]  its app let a request time out and has not answered one since (DEVICES_UNANSWERED_SKIPS_PLAYTESTS)
+ * @property {{why: string, when: string, checking?: boolean}|null} [outOfPool]  taken out until a trial passes there; when: its next trial; checking: held while its first one says whether it is taken out (playtests.takeOutFailingMachines)
  * @property {{version: string}|null} [updating]  its app has an update ready and installs it when its playtests end (DEVICES_UPDATES_WAIT_FOR_TESTS)
  *
  * @typedef {object} Skipped
@@ -138,6 +139,8 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
     // DEVICES_UNANSWERED_SKIPS_PLAYTESTS: until it answers again, the other machines take the copies.
     if (m.unanswered) return passing(skip({ constant: 'devices.DEVICES_UNANSWERED_SKIPS_PLAYTESTS' }, `'${m.id}' did not answer ${m.unanswered.method} the last time the gateway asked`, { method: m.unanswered.method, at: m.unanswered.at }));
     if (m.signIn === 'signed_out') return skip({ constant: 'signIn.SIGN_IN_REFUSE_LAUNCHES' }, `'${m.id}' is signed out of Studio`, { signedOut: fill(SIGN_IN_ONLY_USER_CLEARS_TEXT, { machine: m.id }) });
+    // playtests.takeOutFailingMachines: last of the reasons, so a machine out only for this is told from one that is also away.
+    if (m.outOfPool) return passing(skip({ rule: 'playtests.takeOutFailingMachines', ...(m.outOfPool.checking ? { agentText: PLAYTESTS_MACHINE_CHECKING_TEXT } : {}) }, `'${m.id}' ${m.outOfPool.checking ? 'is being checked before it takes more playtests' : 'is out of the playtest pool'}: ${m.outOfPool.why}; ${m.outOfPool.when}`, { why: m.outOfPool.why, when: m.outOfPool.when, fault: 'gateway' }));
     const limit = rules.get('testCopies.maxPerMachine', ctx);
     const open = m.copies ?? 0;
     if (limit !== null && open >= limit) return skip({ rule: 'testCopies.maxPerMachine' }, `'${m.id}' has ${open} of ${limit} test copies open`, { open, limit });

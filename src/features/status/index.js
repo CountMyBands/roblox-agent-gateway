@@ -33,7 +33,7 @@ import { machineMode, playtestsHere } from '../../core/machineMode.js';
  * @property {{list: (o?: {history?: number}) => {pending: *[], needsYou: number, locked: boolean}}} [uploads]  the uploads feature's api
  * @property {() => string|null} [uploadAccount]       the active upload account's label
  * @property {{statusForAgents: () => *, summary?: () => {machines?: {name: string, relay?: *}[]}}} [transfer]  the transfer feature
- * @property {{summary: () => *}} [scripted]           the scripted-playtests feature (run_playtest)
+ * @property {{summary: () => *, machineHealth?: {outOf: (machine: string) => {why: string, since: string, failedTrials: number, nextTrialAt: string, trialRunning: boolean, checking?: boolean}|null}}} [scripted]  the scripted-playtests feature (run_playtest), and which machines it has out of the playtest pool
  * @property {() => Record<string, *>[]} [activeCalls] calls running now, if the router tracks them; else Studios with calls in flight
  * @property {() => number} [now]
  */
@@ -80,6 +80,15 @@ export function createFeature(ctx) {
     });
   }
 
+  /** Whether a machine is in the playtest pool (checking: in, but it takes no new copy until its trial is done), or why it is out and when its next trial is (playtests.takeOutFailingMachines). @param {string} machine */
+  function pool(machine) {
+    const out = part(() => deps.scripted?.machineHealth?.outOf(machine));
+    if (!out) return { in: true };
+    const { why, since, failedTrials, nextTrialAt, trialRunning, checking } = out;
+    if (checking) return { in: true, checking, why, since, trialRunning, rule: 'playtests.takeOutFailingMachines' };
+    return { in: false, why, since, failedTrials, ...(trialRunning ? { trialRunning } : { nextTrialAt }), rule: 'playtests.takeOutFailingMachines' };
+  }
+
   /** One row per machine, as v2 showed them, never with how it is reached. */
   function machines() {
     const signIn = part(() => deps.signIn?.summary()) ?? {};
@@ -97,6 +106,7 @@ export function createFeature(ctx) {
         autoPick: router.playtestsHere(machine),
         mode: machineMode(rules, machine),
         playtestsAllowed: playtestsHere(rules, machine),
+        ...(playtestsHere(rules, machine) && deps.scripted?.machineHealth ? { playtestPool: pool(machine) } : {}),
         maxTestCopies: rules.get('testCopies.maxPerMachine', { machine }) ?? null,
         uptimeMs: s.connectedAt ? Math.max(0, now() - Date.parse(s.connectedAt)) : null,
         toolCount: s.tools,

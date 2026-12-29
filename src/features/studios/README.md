@@ -69,6 +69,7 @@ Lookups below ask no Studio unless marked *(asks)*.
 | `status(fullId)` | `'gone'`, `'quarantined'`, `'unresponsive'`, `'busy'` or `'idle'` |
 | `isIdle`, `isQuarantined`, `isUnresponsive`, `inUse` | booleans. `inUse` = a call is running or an agent holds its playtest turn |
 | `busy(fullId)` | calls in flight |
+| `sessionOf(fullId)` | every listed Studio of the multi-client test it is part of (the one it runs from, its server, its players), or itself alone. A call in any of them keeps the Play turn and the copy of all |
 | `lastCallAt(fullId)` | ms of the last call started through the guard, or null |
 | `listedSince(fullId)` | ms when the gateway first listed it |
 | `windowsListed(machine)` | its Studio list came back since its link last came up (Devices: "Looking for Studios…" until then) |

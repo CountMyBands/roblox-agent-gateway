@@ -499,7 +499,8 @@ export const PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS = 15_000;
 /**
  * How long runs wait in line while no machine can take a scripted copy (ms), though some machine has Playtests here
  * on: it is down, signed out or has open_test_copy off. Past this each goes on to open its copy, which refuses with the
- * reason. With Playtests here off everywhere they are refused at once (PLAYTESTS_NONE_ALLOWED_TEXT).
+ * reason. While one is out of the playtest pool only until its trial passes (playtests.takeOutFailingMachines), they wait
+ * on and their progress says why. With Playtests here off everywhere they are refused at once (PLAYTESTS_NONE_ALLOWED_TEXT).
  *
  * Why: a Mac or PC dropping for a minute (a reconnect, a gateway update) must not fail every run in line; one that
  *   stays down must not hold them for good either.
@@ -574,6 +575,28 @@ export const PLAYTESTS_SCRIPTED_PROTOCOL_CLIENT_API = 'ClientAPI';
  * Applies to: run_playtest
  */
 export const PLAYTESTS_SCRIPTED_MANUAL_LINE = '^\\s*--\\s*manual\\s*$';
+
+/**
+ * The line in a module of PlayTest/Suites or PlayTest/Units that says it is no suite or unit but code the others share,
+ * as a regular expression over the module's source: `-- helper`, a whole line, in either half of a suite. Such a module
+ * is written into the copy, so it can be required as ever, but is never listed or run; naming it in `suites` is refused
+ * (PLAYTESTS_SCRIPTED_HELPER_NAMED_TEXT).
+ *
+ * Why: helper modules at the top of a game's Suites folder were asked for as suites in every suites 'all' pass, and one
+ *   with no case is a failure of its own.
+ * The harness contract (features/scripted/README.md).
+ * Applies to: run_playtest, open_test_copy
+ * Learned from: 2026-12-28, the playtest overhaul (74 such files in one game)
+ */
+export const PLAYTESTS_SCRIPTED_HELPER_LINE = '^\\s*--\\s*helper\\s*$';
+
+/**
+ * What a run whose `suites` names a helper is told; nothing opens. {names}, {are}: "Tools is a helper" or "Tools, Shapes are
+ * helpers", {suites}: "a suite" or "suites".
+ *
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_HELPER_NAMED_TEXT = "{names} {are}, not {suites}: a module with a '-- helper' line, or the harness's own hook, has no cases to run. Name the suites that use it.";
 
 /**
  * The line in a multi-client suite module that asks for the gateway's wire meter, as a regular expression over the
@@ -1023,6 +1046,16 @@ export const PLAYTESTS_SCRIPTED_LAYOUT_FILES = Object.freeze(['Service.lua', 'Co
  * Was the fixed rule playtests.scripted.layout.testFolders.
  */
 export const PLAYTESTS_SCRIPTED_LAYOUT_TEST_FOLDERS = Object.freeze(['Units', 'Suites']);
+
+/**
+ * The module in PlayTest/Suites that is no suite: the harness runs its Before and After around every case. It is written
+ * into the copy with the suites and never asked for as one.
+ *
+ * Why: it has no cases, so a run of every suite would count it as a suite in which nothing passed.
+ * The harness contract: any game's PlayTest harness follows this name (features/scripted/README.md).
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_LAYOUT_HOOK_MODULE = 'CaseHook';
 
 /**
  * Harness folder in the game.
@@ -1856,12 +1889,27 @@ export const PLAYTESTS_SCRIPTED_CANCEL_AT_TEXT = 'Cancelled by the session that 
 export const PLAYTESTS_SCRIPTED_RUN_LABEL = 'run_playtest {project}';
 
 /**
+ * What a run_playtest copy without the project's current code answers; {why} is what its Rojo sync did
+ * (testCopies.TEST_COPIES_ROJO_SYNC: it failed, was skipped, or could not apply every change). The copy is closed and
+ * nothing runs in it. A sync that failed sends the share to another machine as a machine fault does
+ * (PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES); a skip or a change that won't apply would be the same there, so the run ends
+ * untested at once. Two copies have nothing to sync and are tested as they are: one of a project whose file maps no files,
+ * and one on a gateway without the Rojo feature. open_test_copy keeps such a copy open, with a warning.
+ *
+ * Why: such a copy ran the code last saved in the place, and its passes were read as passes of the code on disk.
+ * Applies to: run_playtest
+ * Learned from: the user, 2026-12-28 (the playtest overhaul, step 1)
+ */
+export const PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT = "the copy did not have the project's current code, so nothing was tested in it: its Rojo sync {why}";
+
+/**
  * Error texts meaning "this machine can't run a playtest", not "the test failed" (a regular expression, case-insensitive):
  * Studio tools missing on the copy's machine (agentText.AGENT_TEXT_REFUSALS_TOOL_NOT_ON_MACHINE), the machine's tools
  * not listed yet (PLAYTESTS_MACHINE_NEEDS_TOOL), Playtests here turned off between the run's turn and its copy, or the
  * machine's Studio link older than its Studio ("Client proxy is out of date, restart to update"), a paired machine's app
  * that let a host call time out or is passed over for it (DEVICES_UNANSWERED_SKIPS_PLAYTESTS), or whose link dropped,
- * or a machine whose Studios could not be listed before the launch, so nothing was launched there.
+ * or a machine whose Studios could not be listed before the launch, so nothing was launched there, or one taken out of
+ * the playtest pool or being checked meanwhile (PLAYTESTS_MACHINE_OUT_TEXT, PLAYTESTS_MACHINE_CHECKING_TEXT).
  * A run_playtest copy that fails with one before any test ran goes back to the front of the line for another machine
  * (PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES), never again to one that failed it while another can take playtests.
  *
@@ -1872,7 +1920,118 @@ export const PLAYTESTS_SCRIPTED_RUN_LABEL = 'run_playtest {project}';
  *   link, and the run was reported as a test failure.
  * Applies to: run_playtest
  */
-export const PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN = "is not provided by machine '|lists no execute_luau yet|Playtests are not allowed on '|Client proxy is out of date|has no room left for this copy|cannot emulate network delay|did not answer host\\.|did not answer \\S+ the last time the gateway asked|which is not connected to the hub|Could not check '[^']+' for ";
+export const PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN = "is not provided by machine '|lists no execute_luau yet|Playtests are not allowed on '|Client proxy is out of date|has no room left for this copy|cannot emulate network delay|did not answer host\\.|did not answer \\S+ the last time the gateway asked|which is not connected to the hub|Could not check '[^']+' for |is out of the playtest pool|is being checked before it takes more playtests";
+
+/**
+ * How many times in a row a machine fails to open and connect a test copy, or to bring up a whole multi-client test (its
+ * server and every player, after PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES), before it is checked
+ * (playtests.takeOutFailingMachines): a trial (a copy of an empty place, testCopies.TEST_COPIES_TRIAL_PLACE, asked for what
+ * failed: PLAYTESTS_MACHINE_TRIAL_CLIENTS) runs there at once, and no new copy goes there until it has. It passes: the machine stays in the playtest pool, and the failure is put
+ * down to that game's place or session (PLAYTESTS_MACHINE_GAME_FAULT_TEXT). It fails: the machine is out of the pool.
+ * The two are counted apart, and one that worked starts its count again. A refusal, a cancelled run, a person's own
+ * launch, a signed-out Studio and the gateway stopping count for neither.
+ *
+ * Why: one failure is often chance (Studio crashes about once in 300 Plays); two in a row are the machine or the game, and
+ *   only a place that is no game's tells which: one broken game must not empty the pool for every other. A machine that
+ *   is left in ends every run sent there untested.
+ * Applies to: open_test_copy, run_playtest
+ * Learned from: 2026-12-28, the playtest overhaul (the user approved taking failing machines out by themselves)
+ */
+export const PLAYTESTS_MACHINE_OUT_AFTER_FAILURES = 2;
+
+/**
+ * How long after a machine is taken out of the playtest pool (the check's trial failed: PLAYTESTS_MACHINE_OUT_AFTER_FAILURES)
+ * its next trial runs (ms): the same trial again (PLAYTESTS_MACHINE_TRIAL_CLIENTS), and the machine is back once one passes. A trial takes room under testCopies.maxPerMachine and its turn under
+ * studio.launch.gapMs like any copy, and none starts while an update waits; one that could not start says nothing about
+ * the machine and is tried again after the same gap (a check's: after PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS).
+ *
+ * Why: long enough for a Studio that is restarting or a machine that is catching up, short enough that a chance failure
+ *   costs little.
+ * Applies to: open_test_copy, run_playtest
+ */
+export const PLAYTESTS_MACHINE_TRIAL_FIRST_GAP_MS = 120_000;
+
+/**
+ * How much longer a machine out of the playtest pool waits for its next trial after each one that failed (times the gap
+ * before), up to PLAYTESTS_MACHINE_TRIAL_MAX_GAP_MS.
+ *
+ * Why: a machine that needs a person must not have a Studio started on it every two minutes.
+ * Applies to: open_test_copy, run_playtest
+ */
+export const PLAYTESTS_MACHINE_TRIAL_GAP_GROWTH = 2;
+
+/**
+ * The longest a machine out of the playtest pool waits between trials (ms).
+ *
+ * Why: a machine someone fixed comes back within the hour with nobody telling the gateway.
+ * Applies to: open_test_copy, run_playtest
+ */
+export const PLAYTESTS_MACHINE_TRIAL_MAX_GAP_MS = 3_600_000;
+
+/**
+ * Why a machine is checked, or out of the playtest pool, by what it failed to bring up: 'copy' or 'session'. {times}, {why}.
+ *
+ * Applies to: gateway_status, Activity, open_test_copy, run_playtest
+ */
+export const PLAYTESTS_MACHINE_OUT_WHY_TEXT = Object.freeze({
+  copy: '{times} test copies in a row did not open and connect there ({why})',
+  session: '{times} multiplayer tests in a row did not get their server and every player up there ({why})',
+});
+
+/**
+ * How many clients a trial starts beside its server in the empty place, on a machine that did not get multi-client tests
+ * up. All of them must join within PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, at the first try. It takes room for all of
+ * its Studios under testCopies.maxPerMachine, as a run's own such test does; with none it is pending. On a machine that did
+ * not open copies, the trial's copy opens, connects, plays solo and stops.
+ *
+ * Why: a solo trial passes on a machine that opens every place but loses players, and its failures would be put down to
+ *   the games; two are the fewest that show one of several going missing.
+ * Applies to: open_test_copy, run_playtest
+ * Learned from: 2026-12-28, one machine whose two-player tests came up incomplete 4 times of 6
+ */
+export const PLAYTESTS_MACHINE_TRIAL_CLIENTS = 2;
+
+/**
+ * What a machine did in a trial that passed, by what it had failed to bring up: 'copy' or 'session'. {clients}.
+ *
+ * Applies to: Activity, run_playtest
+ */
+export const PLAYTESTS_MACHINE_TRIAL_DID_TEXT = Object.freeze({ copy: 'opened and played an empty place', session: 'got a server and {clients} players up in an empty place' });
+
+/**
+ * What a failure is put down to when a trial passes on the machine it happened on, by what failed.
+ *
+ * Applies to: Activity, run_playtest
+ */
+export const PLAYTESTS_MACHINE_GAME_FAULT_TEXT = Object.freeze({ copy: "the game's place", session: "the game's multiplayer test" });
+
+/**
+ * What a run whose failure set off a check of its machine (PLAYTESTS_MACHINE_OUT_AFTER_FAILURES) says of the outcome, in
+ * its error. {machine}; {did}: PLAYTESTS_MACHINE_TRIAL_DID_TEXT; {what}: PLAYTESTS_MACHINE_GAME_FAULT_TEXT.
+ *
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_MACHINE_VERDICT_TEXT = Object.freeze({
+  passed: "'{machine}' then {did}, so this is put down to {what}, not the machine",
+  failed: "an empty place failed on '{machine}' too, so this is put down to the machine, now out of the playtest pool: run the test again",
+  'not now': "whether '{machine}' or {what} is at fault is not known yet: the machine is checked with an empty place as soon as it can be",
+});
+
+/**
+ * What an agent that asks for a machine being checked (PLAYTESTS_MACHINE_OUT_AFTER_FAILURES) is told. {machine}, {why},
+ * {when}. It matches PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN, as PLAYTESTS_MACHINE_OUT_TEXT does.
+ *
+ * Applies to: open_test_copy, run_playtest
+ */
+export const PLAYTESTS_MACHINE_CHECKING_TEXT = "'{machine}' is being checked before it takes more playtests: {why}, so an empty place is tried there first ({when}). Leave out machine to get another one, or try again in a few minutes.";
+
+/**
+ * What an agent that asks for a machine out of the playtest pool is told. {machine}, {why}, {when}. It matches
+ * PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN, so a run_playtest share already on its way there goes to another machine.
+ *
+ * Applies to: open_test_copy, run_playtest
+ */
+export const PLAYTESTS_MACHINE_OUT_TEXT = "'{machine}' is out of the playtest pool: {why}. It comes back by itself once a trial passes there ({when}). Leave out machine to get another one, or report the test as untested.";
 
 /**
  * How many times one run_playtest copy goes back in line after its machine could not run it

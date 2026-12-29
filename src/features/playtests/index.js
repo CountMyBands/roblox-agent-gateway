@@ -99,7 +99,8 @@ export function createFeature(ctx) {
       playtestCandidates,
       studioClosed: (fullId) => studios.studioClosed(fullId),
       machineDown,
-      callRunning: (fullId) => studios.busy(fullId) > 0,
+      // A multi-client test's server and players count with the Studio it was started from.
+      callRunning: (fullId) => studios.sessionOf(fullId).some((id) => studios.busy(id) > 0),
     },
   });
   const unsubscribe = studios.onGone((fullId) => queue.studioGone(fullId));

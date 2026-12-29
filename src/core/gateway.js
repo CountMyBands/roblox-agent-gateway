@@ -356,6 +356,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       startPageWindowOf: (machine, pid) => S.startPageWindowOfProcess(machine, pid),
       // A test copy that did not connect: read the machine's Studio account and MCP switch now (it turns it on on a playtest machine).
       onLaunchSettled: (record) => {
+        scripted.machineHealth.launchSettled(record);
         // A copy opened in a kept Studio: its window was last read as holding no place.
         if (record.reusedWindow && record.targetStudioId) void S.probePlace(record.targetStudioId).catch(() => {});
         if (record.testCopy && (record.outcome === 'failed' || record.outcome === 'open_without_mcp') && !record.signedOut) void signIn.studioMcp.check(record.machine, { maxAgeMs: 0 });
@@ -430,7 +431,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       },
       queueLength: (/** @type {string} */ machine) => Object.entries(playtests.playtests.summary())
         .filter(([fullId]) => machineOf(fullId) === machine).reduce((n, [, q]) => n + q.waiting.length, 0),
-      isActive: (/** @type {string} */ fullId) => S.inUse(fullId),
+      isActive: (/** @type {string} */ fullId) => S.sessionOf(fullId).some((id) => S.inUse(id)),
       // Multi-client tests' own windows, whoever started them (TEST_COPIES_COUNT_PLAY_PROCESSES). Reading them keeps the
       // lists fresh (HEALTH_MAP_LIST_REFRESH_MS), so a test that ended gives its slots back within seconds.
       playSessions: () => {
@@ -630,7 +631,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const runsOn = (machine) => {
     const runs = scripted.summary().machines.find((x) => x.machine === machine)?.running ?? 0;
     const opening = (L.launcher.summary?.().active ?? []).filter((l) => String(l.key ?? '').startsWith(`${machine}|`)).length;
-    return [...(runs ? [`run_playtest copies: ${runs}`] : []), ...(opening ? [`Studios opening: ${opening}`] : [])];
+    const trial = scripted.machineHealth.trialOn(machine);
+    return [...(runs ? [`run_playtest copies: ${runs}`] : []), ...(trial ? [trial] : []), ...(opening ? [`Studios opening: ${opening}`] : [])];
   };
   /** The playtest queues on a machine: [target_studio_id, its holder and who waits]. @param {string} machine */
   const queuesOn = (machine) => Object.entries(playtests.playtests.summary() ?? {}).filter(([fullId]) => fullId.startsWith(`${machine}:`));
@@ -674,8 +676,13 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       // STUDIO_USER_RESTART_CLEARS_ON_LIST: a user restart is done once the list shows its window again.
       noteListed: (machine, list) => { S.noteListed(machine, list); L.userActions.listed(machine, list); },
       decorateResult: playtests.playtests.decorateResult,
-      // An agent's call naming a Studio also keeps the Play turn held there in use (testCopies.idleCloseMinutes).
-      touch: (id, tool, args) => { playtests.playtests.touch(id); testCopies.copies.touch(id, tool, args); },
+      // An agent's call naming a Studio also keeps the Play turn held there in use (testCopies.idleCloseMinutes). In a
+      // multi-client test it is use of the whole test: closing the copy it was started from would end every Studio of it.
+      touch: (id, tool, args) => {
+        playtests.playtests.touch(id);
+        testCopies.copies.touch(id, tool, args);
+        for (const other of S.sessionOf(id)) if (other !== id) { playtests.playtests.touch(other); testCopies.copies.touch(other); }
+      },
       saveImages: images.save,
       recordings: images.recordings,
       callFailed: (o) => { staleLinks.note(o); },
@@ -684,6 +691,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       hostUnanswered: (machine) => devices.unanswered(machine),
       // DEVICES_UPDATES_WAIT_FOR_TESTS: its app has an update ready and restarts when its playtests end.
       hostUpdating: (machine) => devices.updateOf(machine),
+      // playtests.takeOutFailingMachines: out until a trial passes there.
+      outOfPool: (machine) => scripted.machineHealth.outOf(machine),
     },
   });
 

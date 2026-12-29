@@ -23,7 +23,7 @@ import { Activity } from '../src/core/activity.js';
 import { createFeature } from '../src/features/scripted/index.js';
 import { createRecordings } from '../src/features/images/recordings.js';
 import {
-  caseLine, discoverTests, injectLuau, injectSteps, logLuau, luauLongString, mergeReports, multiCleanLuau, multiPollLuau, multiStartLuau, partition, pollLuau, readyLuau, requestLuau,
+  caseKind, caseLine, discoverTests, injectLuau, injectSteps, logLuau, luauLongString, mergeReports, multiCleanLuau, multiPollLuau, multiStartLuau, partition, pollLuau, readyLuau, requestLuau,
   omittedLine, salvageCases, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, overridesLuau, OVERRIDES_HEAD, suiteManual, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from '../src/features/scripted/harness.js';
 import { parseOverrides, resolveModule } from '../src/features/scripted/overrides.js';
@@ -723,8 +723,8 @@ test("run_playtest: 'all' runs one project per repo and summarises; report write
   assert.deepEqual(value.no_tests, ['Beta']);
   assert.equal(value.passing.length, 1);
   assert.equal(value.passing[0].project, 'Alpha');
-  assert.equal(value.passing[0].units, '2/2');
-  assert.equal(value.passing[0].suites, '2/2');
+  assert.equal(value.passing[0].units, '2/2, 0 skipped, 0 known red');
+  assert.equal(value.passing[0].suites, '2/2, 0 skipped, 0 known red');
   assert.ok(value.report.markdown.startsWith(s.reportDir));
   assert.match(path.basename(value.report.markdown), /^all-\d{4}-\d{2}-\d{2}-\d{4}-[0-9a-z]+\.md$/, 'the run id keeps two runs in one minute apart');
   const md = fs.readFileSync(value.report.markdown, 'utf8');
@@ -750,7 +750,7 @@ test('run_playtest: recent runs for /api/playtests, newest first, capped', async
   assert.equal(first.label, 'run_playtest Game');
   assert.equal(first.intent, 'Check the round flow');
   assert.deepEqual(first.copies, ['agent:copy1']);
-  assert.deepEqual(first.games, [{ project: 'Game', ok: true, units: { passed: 2, failed: 0 }, suites: null, failures: [] }]);
+  assert.deepEqual(first.games, [{ project: 'Game', ok: true, units: { passed: 2, failed: 0, skipped: 0, known_red: 0 }, suites: null, failures: [] }]);
   assert.ok(Date.parse(first.startedAt) <= Date.parse(first.finishedAt));
   assert.equal(typeof first.seconds, 'number');
   assert.equal(first.report, null);
@@ -982,7 +982,7 @@ test('run_playtest result_of: while it waits, progress goes out on the call ever
   ac.abort();
   const answered = JSON.parse(textOf(await waiting));
   assert.equal(answered.state, 'running');
-  assert.deepEqual(answered.soFar, { passed: 2, failed: 0 });
+  assert.deepEqual(answered.soFar, { passed: 2, failed: 0, skipped: 0, known_red: 0 });
   ticks[0]();
   assert.equal(pushed.length, 2, 'no progress after the call ended');
   assert.equal(s.feature.runs.list()[0].state, 'running', 'the run goes on');
@@ -1642,6 +1642,34 @@ test('a "-- manual" suite runs only when named: suites all leaves it out and say
   assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, 0);
 });
 
+test('a "-- helper" module goes into the copy but is never a suite or a unit: not listed, not run, refused when named', async () => {
+  const made = () => {
+    const m = oneProject(tmp(), { serverSuites: ['Round', 'Bodies', 'Tools'], clientSuites: ['Hud', 'Bodies'] });
+    // Only the client half of one says so; the other says it in the server half. A line that says more is no such line.
+    fs.writeFileSync(path.join(m.repo.client, 'Suites', 'Bodies.luau'), '-- Shared by the suites.\n  --  helper  \nreturn {}');
+    fs.writeFileSync(path.join(m.repo.server, 'Suites', 'Tools.lua'), '-- helper\nreturn {}');
+    fs.writeFileSync(path.join(m.repo.server, 'Suites', 'Round.lua'), '-- helper functions are in Tools\nreturn function(t) end');
+    fs.writeFileSync(path.join(m.repo.server, 'Units', 'Shapes.lua'), '-- helper\nreturn {}');
+    return m;
+  };
+  let s = setup({ projects: made().projects });
+  let { value } = await s.run({ project: 'Game' });
+  const asked = s.calls.filter((c) => c.tool === 'request').flatMap((c) => JSON.parse(/\[(=*)\[\n([\s\S]*?)\]\1\]/.exec(c.args.code)[2]));
+  assert.deepEqual(asked.sort(), ['Hud', 'Round']);
+  assert.equal(value.manual_skipped, undefined);
+  const written = s.calls.find((c) => c.tool === 'inject').args.code;
+  for (const name of ['Bodies', 'Tools', 'Shapes']) assert.match(written, new RegExp(`"${name}"`), `${name} is still there to require`);
+  // The harness lists the unit modules itself: it is handed the folder without the helpers.
+  assert.match(s.calls.find((c) => c.tool === 'units').args.code, /local HELPERS = \{\["Shapes"\] = true\}/);
+
+  s = setup({ projects: made().projects });
+  ({ value } = await s.run({ project: 'Game', suites: ['Round', 'Tools', 'Bodies'] }));
+  assert.equal(value.ok, false);
+  assert.match(value.error, /^Tools, Bodies are helpers, not suites: .*-- helper/);
+  assert.equal(value.fault, 'yours');
+  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, 0, 'nothing opens');
+});
+
 /** duelProject whose Duel also asks for the wire meter. */
 function wiredDuel(root) {
   const made = duelProject(root);
@@ -1818,13 +1846,160 @@ test('harness: Luau is filled from the constants with nothing left open', () => 
     assert.doesNotMatch(code, /--@include/);
   }
   assert.match(injectLuau(tests), /local function findFolders\(\)/);
-  assert.match(unitLuau('ru_1', 'Al'), /RunUnits\(roots\.Server:FindFirstChild\("Units"\), "Al"\)/);
-  assert.match(unitLuau('ru_1', null), /FindFirstChild\("Units"\), nil\)\n/);
+  assert.match(unitLuau('ru_1', 'Al'), /RunUnits\(withoutHelpers\(roots\.Server:FindFirstChild\("Units"\)\), "Al"\)/);
+  assert.match(unitLuau('ru_1', null), /FindFirstChild\("Units"\)\), nil\)\n/);
   assert.match(readyLuau(), /GetAttribute\("PlayTestReady"\)/);
   assert.match(readyLuau(), /game:GetService\("ReplicatedStorage"\)/);
   assert.match(logLuau(12.5), /entry\.timestamp >= 12\.5/);
   // A module source ending in "]]" stays inside its long string.
   assert.match(injectLuau(tests), /return "runner \]\]"\]=\]/);
+});
+
+// ------------------------------------------------------------ what counts as a pass (the result contract, 2026-12-28)
+
+/** A run whose suites answer with cases[name] (default: one pass); units with unitReport. */
+const answering = (root, cases, { unitReport, repo } = {}) => {
+  const { projects } = oneProject(root, repo);
+  /** @type {*} */
+  const s = setup({
+    projects,
+    studio: (kind, target) => {
+      if (kind === 'units' && unitReport) return JSON.stringify(unitReport);
+      if (kind !== 'poll') return undefined;
+      const { id, names: [name] } = s.sent.get(target);
+      const list = (cases[name] ?? [{ Case: 'works', Status: 'pass', Checks: 1 }]).map((c) => ({ Suite: name, Seconds: 1, ...c }));
+      return JSON.stringify({ Id: id, Ok: true, Result: { Ok: true, Seconds: 1, Cases: list } });
+    },
+  });
+  return s;
+};
+
+test('a known red is never a pass, in the old shape (pass with KnownRed) or the new; skips and known reds are counted beside the passes', () => {
+  const cases = [
+    { Suite: 'A', Case: 'ok', Status: 'pass', Seconds: 1 },
+    { Suite: 'A', Case: 'old', Status: 'pass', Seconds: 1, KnownRed: 'issue 12', Message: 'known red, still red (issue 12): expected 1, got 2' },
+    { Suite: 'A', Case: 'new', Status: 'known red', Seconds: 1, KnownRed: 'issue 13', Message: 'issue 13: expected 1, got 3' },
+    { Suite: 'A', Case: 'later', Status: 'skip', Seconds: 0, Message: 'needs a second player' },
+    { Suite: 'A', Case: 'slow', Status: 'timeout', Seconds: 15, Message: 'still running after 15s' },
+    { Suite: 'A', Case: 'lays the map out', Status: 'pass', Seconds: 1, Checks: 0 },
+  ];
+  assert.deepEqual(cases.map(caseKind), ['pass', 'known red', 'known red', 'skipped', 'fail', 'setup']);
+  const sum = summarize([{ Seconds: 1, PassedOmitted: 4, Cases: cases }]);
+  assert.deepEqual([sum.passed, sum.failed, sum.skipped, sum.known_red], [5, 1, 1, 2]);
+  assert.deepEqual(sum.failures?.map((f) => f.line), ['TIMEOUT A > slow (15s): still running after 15s']);
+  assert.deepEqual(sum.set_aside, [
+    { line: 'KNOWN RED A > old (1s): known red, still red (issue 12): expected 1, got 2' }, { line: 'KNOWN RED A > new (1s): issue 13: expected 1, got 3' },
+    { line: 'SKIP A > later (0s): needs a second player' },
+  ]);
+  assert.equal(caseLine(cases[5]), 'SETUP A > lays the map out (1s)');
+});
+
+test('a suite asked for with no passing case leaves the run untested though the others passed, each named with why; a failure still wins', async () => {
+  const cases = {
+    Round: [{ Case: 'a', Status: 'skip', Message: 'needs a second player' }, { Case: 'b', Status: 'pass', KnownRed: 'issue 12', Message: 'known red, still red (issue 12): x' }],
+    Shop: [], Setup: [{ Case: 'lays the map out', Status: 'pass', Checks: 0 }],
+  };
+  const repo = { serverSuites: ['Round', 'Shop', 'Setup'], clientSuites: ['Hud'] };
+  const s = answering(tmp(), cases, { repo });
+  const { result, value, shown } = await s.run({ project: 'Game', report: true });
+  assert.equal(shown.verdict, 'untested');
+  assert.equal(result.isError, true);
+  assert.equal(value.ok, false);
+  assert.equal(shown.reason, 'Round has no passing case: 1 skipped (needs a second player), 1 known red (known red, still red (issue 12): x); Setup has no passing case: only setup cases ran; Shop has no passing case: no case ran');
+  assert.equal(shown.fault, 'yours');
+  assert.deepEqual([shown.suites.passed, shown.suites.failed, shown.suites.skipped, shown.suites.known_red], [1, 0, 1, 1]);
+  assert.deepEqual([shown.units.passed, shown.units.skipped, shown.units.known_red], [2, 0, 0]);
+  // The kept run and the report say the same.
+  const [kept] = s.feature.runs.list();
+  assert.equal(kept.state, 'untested');
+  assert.deepEqual(kept.games[0].suites, { passed: 1, failed: 0, skipped: 1, known_red: 1 });
+  const md = fs.readFileSync(value.report.markdown, 'utf8');
+  assert.match(md, /## UNTESTED: Game/);
+  assert.match(md, /Suites: 1 passed, 0 failed, 1 skipped, 1 known red, /);
+  assert.match(md, /- SKIP Round > a \(1s\): needs a second player/);
+  // One failing case anywhere: failed.
+  const f = answering(tmp(), { ...cases, Hud: [{ Case: 'timer', Status: 'timeout', Message: 'still running after 15s' }] }, { repo });
+  assert.equal((await f.run({ project: 'Game' })).shown.verdict, 'failed');
+});
+
+test('the unit pass asked for with no passing case leaves the run untested: every case known red, none matching the filter, or no unit modules', async () => {
+  const red = answering(tmp(), {}, { unitReport: { Ok: true, Seconds: 1, Cases: [{ Suite: 'Alpha', Case: 'adds', Status: 'pass', KnownRed: 'issue 9', Message: 'known red, still red (issue 9): x' }] } });
+  assert.equal((await red.run({ project: 'Game' })).shown.reason, 'the unit pass has no passing case: 1 known red (known red, still red (issue 9): x)');
+  const none = answering(tmp(), {}, { unitReport: { Ok: true, Seconds: 0, Modules: 0, Cases: [] } });
+  const n = (await none.run({ project: 'Game', suites: [], filter: 'Nope' })).shown;
+  assert.deepEqual([n.verdict, n.reason], ['untested', "the unit pass has no passing case: no unit module's name contains 'Nope'"]);
+  const empty = answering(tmp(), {}, { repo: { units: [] } });
+  const e = (await empty.run({ project: 'Game', suites: ['Round'], unit: true })).shown;
+  assert.deepEqual([e.verdict, e.reason], ['untested', 'the unit pass has no passing case: PlayTest/Units has no modules']);
+  // Not asked for: a game with no units passes on its suites.
+  assert.equal((await answering(tmp(), {}, { repo: { units: [] } }).run({ project: 'Game' })).shown.verdict, 'passed');
+});
+
+test('a suite whose copy could not play it is named beside what passed; where nothing ran at all, the one reason stands', async () => {
+  const { projects } = oneProject(tmp());
+  const s = setup({ projects, startPlay: () => text('Play is not available', true) });
+  const half = (await s.run({ project: 'Game' })).shown;
+  assert.equal(half.verdict, 'untested');
+  assert.match(half.reason, /^Play did not start: .*; Hud, Round have no passing case: no case ran$/);
+  assert.match((await s.run({ project: 'Game', unit: false })).shown.reason, /^Play did not start: [^;]*$/);
+});
+
+// ------------------------------------------------------------ a copy without the project's current code
+
+/** open_test_copy's answer with this rojo_sync. */
+const syncedAs = (rojoSync) => (args, n) => ({ ok: true, purpose: args.purpose, rojo_sync: rojoSync, ...(rojoSync.error ? { stale_source: true, warning: 'may be old' } : {}), opened: { ok: true, status: 'connected', target_studio_id: `${args.machine ?? 'agent'}:sync${n}` } });
+
+test('a copy its Rojo sync left without the current code is closed untested, with the reason; nothing is written or run in it', async () => {
+  const { projects } = oneProject(tmp());
+  const cases = [
+    [{ synced: false, skipped: "Game's Rojo server is stopped" }, /was skipped: Game's Rojo server is stopped/],
+    [{ synced: true, method: 'once', changes: { added: 1, updated: 2, removed: 0, unapplied: 3 }, not_applied: 'ServerStorage.Server.Main' }, /3 of its changes could not be applied: ServerStorage\.Server\.Main/],
+    [{ synced: false, error: 'Timed out connecting' }, /did not finish: Timed out connecting/],
+  ];
+  for (const [sync, why] of cases) {
+    const s = setup({ projects, open: syncedAs(sync) });
+    const { shown, result } = await s.run({ project: 'Game' });
+    assert.equal(shown.verdict, 'untested', JSON.stringify(sync));
+    assert.equal(result.isError, true);
+    assert.match(shown.reason, why);
+    assert.ok(!s.calls.some((c) => ['inject', 'units', 'start_stop_play'].includes(c.tool)), 'nothing ran in it');
+    assert.ok(s.closed.length >= 1 && s.closed.length === s.calls.filter((c) => c.tool === 'open_test_copy').length, 'closed at once');
+    assert.equal(s.feature.summary().running, 0);
+  }
+});
+
+test("a failed sync sends the share to another machine by the machine-fault rules; a skip or a change that won't apply is the same everywhere and does not", async () => {
+  const { projects } = oneProject(tmp());
+  const bad = syncedAs({ synced: false, error: 'the plugin is not running in this Studio' });
+  const s = setup({ projects, machines: () => ['mac', 'win'], open: (args, n) => (args.machine === 'mac' ? bad(args, n) : undefined) });
+  const { shown } = await s.run({ project: 'Game' });
+  assert.equal(shown.verdict, 'passed', shown.reason);
+  assert.equal(shown.requeued, 1);
+  const t = setup({ projects, machines: () => ['mac', 'win'], open: syncedAs({ synced: false, skipped: "Game's Rojo server is stopped" }) });
+  assert.equal((await t.run({ project: 'Game' })).shown.verdict, 'untested');
+  assert.equal(t.calls.filter((c) => c.tool === 'open_test_copy').length, 1, 'no other machine would do better');
+});
+
+test('a copy whose project maps no files, or a gateway with no Rojo feature, has nothing to sync: the run goes on', async () => {
+  const { projects } = oneProject(tmp());
+  const s = setup({ projects, open: syncedAs({ synced: false, skipped: 'Game maps no files', nothing_to_sync: true }) });
+  assert.equal((await s.run({ project: 'Game' })).shown.verdict, 'passed');
+  assert.equal((await setup({ projects }).run({ project: 'Game' })).shown.verdict, 'passed');
+});
+
+test("the harness's own CaseHook module goes into the copy with the suites and is never asked for as one", async () => {
+  const s = answering(tmp(), { CaseHook: [] }, { repo: { serverSuites: ['CaseHook', 'Round'], clientSuites: ['CaseHook'] } });
+  const { shown } = await s.run({ project: 'Game' });
+  assert.equal(shown.verdict, 'passed', shown.reason);
+  assert.deepEqual(s.calls.filter((c) => c.tool === 'request').length, 1);
+  assert.match(s.calls.find((c) => c.tool === 'inject').args.code, /"CaseHook"/);
+});
+
+test('a long unit report keeps its known reds and setup cases instead of counting them as passing; the multi-client report counts each kind apart', () => {
+  assert.match(unitLuau('ru_1', null), /case\.Status == "pass" and not case\.KnownRed and case\.Checks ~= 0/);
+  const code = multiStartLuau({ id: 'mc_1', names: ['Duel'], clients: 2, bootSeconds: 60, suiteSeconds: 60 });
+  assert.match(code, /Ok = failed == 0 and passed > 0, Passed = passed, Failed = failed, Skipped = skipped, KnownRed = knownRed,/);
+  assert.match(code, /result\.Status == "known red" or \(result\.Status == "pass" and result\.KnownRed\)/);
 });
 
 test('harness: long strings, partition, case lines and summaries', () => {
