@@ -8,18 +8,18 @@
 //            note, not a problem (HEALTH_STATUS_RELAY_INLINE_IS_NOTE: noteOf)
 //   machine: appTooOld (the hub refused its app's device protocol), mcpDisconnected (the gateway can't reach
 //            it), signedOut (HEALTH_STATUS_SIGNED_OUT), mcpOff (Studio's MCP server off for the signed-in account),
-//            copiesNotConnecting
+//            copiesNotConnecting, overloaded (its processor or memory stays full, features/deviceLoad)
 import {
   HEALTH_STATUS_CHECK_EVERY_MS, HEALTH_STATUS_COPY_NOT_ANSWERING_QUIET, HEALTH_STATUS_DOWN_SHOWS_ONLY_LINK, HEALTH_STATUS_MACHINE_DOWN,
   HEALTH_STATUS_MACHINE_DOWN_TEXT, HEALTH_STATUS_RELAY, HEALTH_STATUS_RELAY_INLINE_IS_NOTE, HEALTH_STATUS_SIGNED_OUT, HEALTH_STATUS_SIGNED_OUT_TEXT,
-  HEALTH_STATUS_WINDOW_NOT_ANSWERING, HEALTH_STATUS_WINDOW_NOT_ANSWERING_TEXT,
+  HEALTH_STATUS_OVERLOADED, HEALTH_STATUS_OVERLOADED_TEXT, HEALTH_STATUS_WINDOW_NOT_ANSWERING, HEALTH_STATUS_WINDOW_NOT_ANSWERING_TEXT,
 } from '../../constants/health.js';
 import { DEVICES_PROTOCOL_VERSION, DEVICES_PROTOCOL_VERSION_TEXT } from '../../constants/devices.js';
 import { fill } from '../../core/text.js';
 
 /**
  * @typedef {import('../../core/activity.js').Activity} Activity
- * @typedef {'pluginOld'|'pluginNotLoaded'|'mcpDisconnected'|'mcpOff'|'copiesNotConnecting'|'appTooOld'|'signedOut'} Reason
+ * @typedef {'pluginOld'|'pluginNotLoaded'|'mcpDisconnected'|'mcpOff'|'copiesNotConnecting'|'appTooOld'|'signedOut'|'overloaded'} Reason
  * @typedef {'restart'|'updateApp'|'turnOnMcp'|'recheckSignIn'|'activity'|null} Fix  restart: POST /api/studio-action {action: 'restart'};
  *   updateApp: POST /api/machines/:id/app-update; turnOnMcp: POST /api/machines/:id/studio-mcp {on: true};
  *   recheckSignIn: POST /api/machines/:id/sign-in/check; activity: Activity for that machine (see what failed there)
@@ -45,13 +45,14 @@ import { fill } from '../../core/text.js';
  * @property {Alert|null} [mcpOff]                   signIn.studioMcp's alert (SIGN_IN_STUDIO_MCP_OFF; cause: why it was not turned on)
  * @property {Alert|null} [copies]                   launch.copyStreaks' alert (cause: the likely one)
  * @property {{since?: number|string|null}|null} [signedOut]  Studio there is signed out with a Studio open (signInShown 'signed_out')
+ * @property {{since: string, what: string}|null} [overloaded]  its processor or memory stays full (deviceLoad.loadOf)
  * @property {{theirs: string}|null} [protocol]      the device link refused its app's protocol (DEVICES_PROTOCOL_VERSION)
  */
 
 /** Short names for Activity's "cleared" lines. @type {Record<Reason, string>} */
 const LABEL = {
   pluginOld: 'old plugin', pluginNotLoaded: 'plugin not loaded', mcpDisconnected: 'MCP disconnected', mcpOff: "Studio's MCP server off",
-  copiesNotConnecting: "test copies not connecting", appTooOld: 'app too old', signedOut: 'signed out',
+  copiesNotConnecting: "test copies not connecting", appTooOld: 'app too old', signedOut: 'signed out', overloaded: 'overloaded',
 };
 
 /** Reasons another feature already writes to Activity itself (HEALTH_STATUS_SIGNED_OUT: the sign-in watch). @type {ReadonlySet<Reason>} */
@@ -92,7 +93,7 @@ export function windowNote(w) {
 
 /**
  * A machine's problems, worst first: an app the hub refused (why its link is down; Update app), the link down, signed
- * out, Studio's MCP off, test copies not connecting.
+ * out, Studio's MCP off, test copies not connecting, overloaded.
  * @param {MachineFacts} m @returns {Problem[]}
  */
 export function machineProblems(m) {
@@ -105,6 +106,7 @@ export function machineProblems(m) {
   if (HEALTH_STATUS_SIGNED_OUT && m.connected && m.signedOut) out.push({ reason: 'signedOut', text: fill(HEALTH_STATUS_SIGNED_OUT_TEXT, { machine: name }), fix: 'recheckSignIn', since: ms(m.signedOut.since) });
   if (m.mcpOff) out.push({ reason: 'mcpOff', text: m.mcpOff.text, cause: m.mcpOff.cause ?? null, fix: 'turnOnMcp', since: ms(m.mcpOff.since) });
   if (m.copies) out.push({ reason: 'copiesNotConnecting', text: m.copies.text, cause: m.copies.cause ?? null, fix: 'activity', since: ms(m.copies.since) });
+  if (HEALTH_STATUS_OVERLOADED && m.connected && m.overloaded) out.push({ reason: 'overloaded', text: fill(HEALTH_STATUS_OVERLOADED_TEXT, { machine: name, what: m.overloaded.what }), fix: null, since: ms(m.overloaded.since) });
   return out;
 }
 

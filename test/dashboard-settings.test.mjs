@@ -89,9 +89,9 @@ test('Sync order (rojo.syncOrder, a setting so no machine is named in code): Rul
 
 test("Alex's annotation (2026-12-04): All machines holds Tools and the timings, machine pages go Permissions, Playtests, Rojo, Tools, Studio timings; Screening above an Approval table by asset type", () => {
   assert.deepEqual(Object.keys(S.PAGES), ['general', 'agents', 'uploads', 'rojo', 'network', 'storage', 'updates', 'all'], 'no Studio page: its timings are on All machines');
-  assert.deepEqual(S.PAGES.all.sections.map((s) => s.title), ['Playtests', 'Tools', 'Studio timings', 'Studio windows', 'Studio updates', 'Notifications', 'App'], 'Agents may start Play is the start_stop_play switch under Tools (Alex, Q1: remove it)');
+  assert.deepEqual(S.PAGES.all.sections.map((s) => s.title), ['Playtests', 'Blender', 'Overload', 'Tools', 'Studio timings', 'Studio windows', 'Studio updates', 'Notifications', 'App'], 'Agents may start Play is the start_stop_play switch under Tools (Alex, Q1: remove it)');
   assert.ok(!S.PAGES.agents.sections.some((s) => s.rows.includes('@tools') || s.rows.includes('playtests.agentPlay')), 'Agents no longer holds Tools or Agents may start Play');
-  assert.deepEqual(S.MACHINE_SECTIONS.map((s) => s.title), ['Connection', 'Routes', 'Mode', 'Permissions', 'Playtests', 'Rojo', 'Tools', 'Studio timings', 'Studio updates', 'Notifications', 'App']);
+  assert.deepEqual(S.MACHINE_SECTIONS.map((s) => s.title), ['Connection', 'Routes', 'Mode', 'Blender', 'Permissions', 'Playtests', 'Rojo', 'Tools', 'Studio timings', 'Overload', 'Studio updates', 'Notifications', 'App']);
   assert.deepEqual(S.PAGES.uploads.sections.map((s) => s.title), ['Screening', 'Approval', 'New on Roblox']);
   assert.deepEqual(S.PAGES.uploads.sections[1].rows, ['uploads.locked', '@approval', 'uploads.approvalExpiryHours']);
   assert.deepEqual(S.APPROVAL_TYPES.map((t) => [t.title, t.screened]), [

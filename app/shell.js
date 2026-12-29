@@ -176,7 +176,7 @@ const SECOND_MS = 1000; // not-a-rule: ms per second, for the stall line
  * The settings the app reads for its own machine (readOwnSwitches): Start at login, the notifications, the Mac focus guard,
  * whether closing the window quits, and whether a device installs updates by itself.
  */
-const OWN_SWITCHES = /** @type {const} */ (['app.launchAtLogin', 'app.notify.approval', 'app.notify.signIn', 'app.notify.updating', 'app.notify.failure', 'capture.focusGuard', 'app.window.quitWhenClosed', 'devices.updates.autoInstall']);
+const OWN_SWITCHES = /** @type {const} */ (['app.launchAtLogin', 'app.notify.approval', 'app.notify.signIn', 'app.notify.updating', 'app.notify.failure', 'app.notify.overload', 'capture.focusGuard', 'app.window.quitWhenClosed', 'devices.updates.autoInstall']);
 const CERT = Object.freeze({ trust: 0, refuse: -2, chromium: -3 }); // not-a-rule: Electron's setCertificateVerifyProc answers
 
 /**
@@ -270,6 +270,8 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   /** @type {{machine: string, label?: string, fix?: string}[]} */ let signedOut = [];
   /** The machines whose sign-out was announced, until each is seen connected and signed in: a dropped link takes one off the list for a while. @type {Set<string>} */
   const signOutTold = new Set();
+  /** @type {Set<string>} machines whose overload was announced and that were not seen fine since */
+  const overloadTold = new Set();
   /** @type {ReturnType<typeof createToldFailures>|null} */ let failuresTold = null;
   /** @type {import('./badge.js').Badge|null} */ let badge = null;
   /** @type {boolean|null} */ let loginItem = null;
@@ -1380,7 +1382,7 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
 
   /** What the tray shows: in this process on the hub, from the hub (GET /api/tray) on a device. */
   async function readTray() {
-    if (mode === 'hub') return gw ? trayStatus({ router: gw.router, signIn: gw.features.signIn, uploads: gw.features.uploads, desktop: desktopAlert, problems: gw.features.problems }) : null;
+    if (mode === 'hub') return gw ? trayStatus({ router: gw.router, signIn: gw.features.signIn, uploads: gw.features.uploads, desktop: desktopAlert, problems: gw.features.problems, load: gw.features.deviceLoad }) : null;
     const p = await readPairing();
     const origin = hubNow();
     if (!p || !origin) return null;
@@ -1422,11 +1424,16 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
     }
     const newlyOut = signedOut.filter((m) => !signOutTold.has(m.machine));
     for (const m of newlyOut) signOutTold.add(m.machine);
+    // An overloaded machine is told of once, and again only after it was seen fine (one that stopped answering was not).
+    const loads = Array.isArray(status.loads) ? status.loads : [];
+    for (const o of loads) if (!o.overloaded) overloadTold.delete(o.machine);
+    const newlyOver = loads.filter((/** @type {*} */ o) => o.overloaded && !overloadTold.has(o.machine));
+    for (const o of newlyOver) overloadTold.add(o.machine);
     failuresTold ??= createToldFailures({ file: path.join(dataDir, PROBLEMS_TOLD_FILE), quietFirst: mode === 'device', log });
     const failed = failuresTold.news(Array.isArray(status.failures) ? status.failures : []);
     // A device reads its notification switches again right before one could show, so a change on either dashboard counts at
     // once; so does the hub for a failure, which is often told at its first look, before anything read them.
-    if (failed.length || (mode === 'device' && (approvalsWaiting > previous || newlyOut.length))) await syncLaunchAtLogin();
+    if (failed.length || (mode === 'device' && (approvalsWaiting > previous || newlyOut.length || newlyOver.length))) await syncLaunchAtLogin();
     if (notifyOn('app.notify.failure')) for (const f of failed) notify(f.title, f.text);
     if (notifyOn('app.notify.signIn')) {
       for (const m of newlyOut) {
@@ -1434,6 +1441,7 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
         flash();
       }
     }
+    if (notifyOn('app.notify.overload')) for (const o of newlyOver) notify(`${o.label || o.machine} is overloaded`, `${o.overloaded[0].toUpperCase()}${o.overloaded.slice(1)}`);
     // The hub announces each request as it arrives (announceRequest); a device learns of them here.
     if (mode === 'device' && notifyOn('app.notify.approval') && approvalsWaiting > previous) {
       notify('Approval needed', `${plural(approvalsWaiting, 'upload')} waiting for you`);

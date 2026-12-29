@@ -127,6 +127,7 @@ each is off until it does. A refusal is 403 with the switch as its `reason`, and
 | **Can review declined uploads** (`devices.canReviewDeclined`) | reopen an upload the screening declined; approving it also takes Can approve uploads |
 | **Can control Studio windows** (`devices.canControlStudios`) | save, restart and close Studio windows on every machine. On its own machine it always can |
 | **Can publish games** (`devices.canPublish`) | publish an open window to its live game, with the hub's key |
+| **Can run Blender on other machines** (`devices.canRunBlender`) | its agents' Blender jobs may run on any machine that can open Blender. Off: only on itself |
 | **Can manage Rojo projects** (`devices.canManageRojo`) | add, start, stop, open, sync and remove projects, and install the plugin; its Studio plugin's panel can too |
 | **Can manage keys** (`devices.canManageKeys`) | see, add, replace, assign, hold and remove keys and the cookie. Values are never shown |
 | **Can change other devices' Mode** (`devices.canChangeOtherModes`) | change the Mode of every other paired device, never the hub's (`DEVICES_OTHER_MACHINE_SETTINGS`) |
@@ -142,8 +143,9 @@ Without any of them a device's dashboard only looks, apart from its own machine;
 **Its own Mode and playtests** (`DEVICES_OWN_MACHINE_SETTINGS`, the user 2026-12-18). Whether or not it
 can approve uploads, a device's dashboard may change these settings for its own machine:
 its **Mode** (`machines.mode`: Off, Developer, Playtest or Both; it replaced **Playtests here**
-2026-12-19), **Test copies at once** (`testCopies.maxPerMachine`) and, on its Settings page, its
-**Notifications** (`app.notify.*`: upload needs approval, Studio signed out, app is updating, serious failure). It sees its
+2026-12-19), **Test copies at once** (`testCopies.maxPerMachine`), **Can open Blender** (`blender.allowed`) and, on its
+Settings page, **Test slots per Blender job** (`blender.slots`) and its **Notifications** (`app.notify.*`: upload needs
+approval, Studio signed out, app is updating, serious failure, a machine is overloaded). It sees its
 **Places agents can't open** but needs **Can change all settings** to change them. It changes them on the machine's Devices panel or its own
 Settings page, and can reset or undo them there. The same settings for any other machine,
 and every other setting, need a permission (above). Without **Can change all settings** a device never
@@ -302,6 +304,36 @@ hub -> app  rojo.picker.clone {"url","folder"}       {"dir","files"} | {"error",
   `repoName` itself, never clones over an existing folder, and runs git with no prompts
   (`credential.interactive=never`; for a git `ssh://` or `git@` link, git's own
   `core.sshCommand=ssh -o BatchMode=yes`).
+
+### Blender jobs
+
+An agent runs Blender with `run_blender`: a Python script, a `.blend` to open and any files it needs go in, and what the
+script writes into the folder `out` comes back to the hub (`<data>/blender/<job>/`, kept `data.blender.keepDays` days).
+`blender_result` waits for a longer job, reads it again or ends it.
+
+- **Which machines**: those with **Can open Blender** on (`blender.allowed`, off everywhere until the user or the person
+  at that machine turns it on), in any Mode but Off, that have Blender. `playtests.order` says which first, then the most
+  free slots. A script is the agent's own Python, running as the person signed in there: that is what the switch allows.
+- **Slots**: a job takes `blender.slots` test slots (2) from **Test copies at once**, in one line with test copies, so
+  Blender and playtests never overfill a machine together. Where the limit is lower, a job has the machine to itself.
+  Only Blender started this way counts, never the user's own window.
+- **On the machine**: its app finds Blender (the installer's folders, Steam, Applications, the PATH) and decides how it
+  starts: in the background, no window, factory settings, below normal priority. The hub sends data, never a command.
+- **An agent on a paired device** uses its own machine, unless the hub gave that device **Can run Blender on other
+  machines**, and sends its script as text: file paths are the hub's.
+- **A dropped link**: a job whose files were still on their way starts over; one already running goes on there and its
+  results are fetched when the link is back. If the app itself restarts, the job ends and says so.
+- **Updates** wait for running jobs as they do for playtests. Devices lists each job in the Test copies box, with Stop.
+
+Messages (`src/devices/blenderHost.js` has their shapes): `blender.find`, `blender.put`, `blender.start`,
+`blender.status`, `blender.read`, `blender.stop`, `blender.drop`. An app without them is skipped, and says it needs an update.
+
+### Load
+
+Every 15 seconds the hub reads how busy each machine is (`load.read`: processor and memory; a Mac's memory as macOS
+counts it). One whose processor or memory stays at 95% for a minute (`health.overload.*`) is **Overloaded** on Devices, in
+`list_devices` and in one notification (`app.notify.overload`), until it has been below for as long. It only says so:
+nothing is held back or moved because of it.
 
 ## The app in device mode
 

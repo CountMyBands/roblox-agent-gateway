@@ -328,9 +328,9 @@ export const TOOLS_INTENT_REQUIRED_TEXT = "One specific sentence on why you make
  * Same for everyone: which tools take a machine argument is fixed by their schemas.
  * v2: server.js:1963-1967 (backend openPlace: false stopped both tools per machine; v3 uses the machine's tool switches instead)
  * Learned from: the user, 2026-12-04: "Per-machine tool switches take over" (machines.allowOpenPlace removed)
- * Applies to: open_place, open_test_copy
+ * Applies to: open_place, open_test_copy, run_blender
  */
-export const TOOLS_MACHINE_ARGUMENT = Object.freeze(['open_place', 'open_test_copy']);
+export const TOOLS_MACHINE_ARGUMENT = Object.freeze(['open_place', 'open_test_copy', 'run_blender']);
 
 /**
  * Each tool's name in plain English, as Settings shows it above the tool's id.
@@ -345,6 +345,7 @@ export const TOOLS_PLAIN_NAMES = Object.freeze({
   asset_context: 'Read upload context',
   asset_request_status: 'Check an upload request',
   auto_setup_avatar: 'Set up an avatar',
+  blender_result: 'Read a Blender job',
   cancel_asset_request: 'Cancel an upload request',
   character_navigation: 'Walk the character',
   close_studio: 'Close a Studio window',
@@ -384,6 +385,7 @@ export const TOOLS_PLAIN_NAMES = Object.freeze({
   rojo_connect: 'Connect Rojo',
   rojo_project: 'Read a Rojo project',
   rojo_projects: 'List Rojo projects',
+  run_blender: 'Run a Blender job',
   run_playtest: 'Run scripted tests',
   playtest_result: 'Read a test run',
   save_image: 'Save an image',

@@ -40,7 +40,7 @@ export const PAGES = {
     ],
   },
   network: { title: 'Network', group: 'System', icon: 'globe', sections: [{ title: 'Reaching the hub', rows: ['network.port', 'devices.port', 'devices.allowLan', 'devices.tailscalePublish'] }] },
-  storage: { title: 'Storage', group: 'System', icon: 'disk', sections: [{ title: 'How long', rows: ['data.recordings.keepDays', 'data.images.keepDays'] }] },
+  storage: { title: 'Storage', group: 'System', icon: 'disk', sections: [{ title: 'How long', rows: ['data.recordings.keepDays', 'data.images.keepDays', 'data.blender.keepDays'] }] },
   updates: { title: 'Updates', group: 'System', icon: 'refresh', sections: [{ title: 'App updates for devices', rows: ['updates.enabled', 'updates.repo'] }] },
   // "All machines" sits above the hub in the Machines list (the user, 2026-12-04): the value every machine
   // starts from, in the machine page's own order; each machine page can set its own (grey = the same as here).
@@ -50,11 +50,13 @@ export const PAGES = {
       // (their own settings were retired 2026-12-04, the user: "remove settings that are already other settings").
       // Which machine fills first (the user 2026-12-07: "like i can pick where playtests go?"): orderRows.
       { title: 'Playtests', rows: ['playtests.order', 'testCopies.saveSyncHolder', 'testCopies.hubSaveTimeoutSeconds', 'testCopies.idleCloseMinutes', 'testCopies.keepStudioOpen'] },
+      { title: 'Blender', rows: ['blender.slots'] },
+      { title: 'Overload', note: 'Only warns, stops nothing', rows: ['health.overload.cpuPercent', 'health.overload.memoryPercent', 'health.overload.seconds'] },
       { title: 'Tools', rows: ['@tools'] },
       { title: 'Studio timings', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'playtests.transitionWaitSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs', 'studio.launch.relaunchCooldownMinutes'] },
       { title: 'Studio windows', rows: ['studio.launch.closeStartPage'] },
       { title: 'Studio updates', rows: ['machines.staleLinkRestart'] },
-      { title: 'Notifications', rows: ['app.notify.approval', 'app.notify.signIn', 'app.notify.updating', 'app.notify.failure'] },
+      { title: 'Notifications', rows: ['app.notify.approval', 'app.notify.signIn', 'app.notify.updating', 'app.notify.failure', 'app.notify.overload'] },
       { title: 'App', rows: ['app.window.quitWhenClosed', 'devices.updates.autoInstall'] },
     ],
   },
@@ -130,18 +132,20 @@ export function approvalLists(R) {
  * A machine's page. '@reach' is the read-only "how it is reached" row. Routes: how its app reaches the hub, in the
  * order it tries them (devices.routes, routeRows), only on a machine paired by code.
  */
-const PERMISSION_ROWS = ['devices.canApprove', 'devices.canReviewDeclined', 'devices.canControlStudios', 'devices.canPublish', 'devices.canManageRojo', 'devices.canManageKeys', 'devices.canChangeOtherModes', 'devices.canChangeSettings', 'devices.canManageMachines']; // DEVICES_PERMISSIONS: only the hub flips them
+const PERMISSION_ROWS = ['devices.canApprove', 'devices.canReviewDeclined', 'devices.canControlStudios', 'devices.canRunBlender', 'devices.canPublish', 'devices.canManageRojo', 'devices.canManageKeys', 'devices.canChangeOtherModes', 'devices.canChangeSettings', 'devices.canManageMachines']; // DEVICES_PERMISSIONS: only the hub flips them
 export const MACHINE_SECTIONS = [
   { title: 'Connection', rows: ['machines.label', 'machines.id', 'machines.formFactor', '@reach', 'machines.enabled', 'app.launchAtLogin'] },
   { title: 'Routes', note: 'Tried in this order', rows: ['devices.routes'] },
   { title: 'Mode', rows: ['machines.mode', 'testCopies.maxPerMachine', 'studio.launch.placesAgentsCantOpen'] },
+  { title: 'Blender', rows: ['blender.allowed', 'blender.slots'] },
   { title: 'Permissions', rows: PERMISSION_ROWS },
   { title: 'Playtests', rows: ['testCopies.idleCloseMinutes', 'testCopies.keepStudioOpen', 'capture.focusGuard'] },
   { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync', 'rojo.picker.folders'] },
   { title: 'Tools', rows: ['@tools'] },
   { title: 'Studio timings', note: 'Grey = same as All machines', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'playtests.transitionWaitSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs', 'studio.launch.relaunchCooldownMinutes'] },
+  { title: 'Overload', note: 'Grey = same as All machines', rows: ['health.overload.cpuPercent', 'health.overload.memoryPercent', 'health.overload.seconds'] },
   { title: 'Studio updates', note: 'Grey = same as All machines', rows: ['machines.staleLinkRestart'] },
-  { title: 'Notifications', note: 'Grey = same as All machines', rows: ['app.notify.approval', 'app.notify.signIn', 'app.notify.updating', 'app.notify.failure'] },
+  { title: 'Notifications', note: 'Grey = same as All machines', rows: ['app.notify.approval', 'app.notify.signIn', 'app.notify.updating', 'app.notify.failure', 'app.notify.overload'] },
   { title: 'App', note: 'Grey = same as All machines', rows: ['app.window.quitWhenClosed', 'devices.updates.autoInstall'] },
 ];
 /**
@@ -169,6 +173,7 @@ const LINE = {
   'devices.canApprove': 'Approve or decline every upload.',
   'devices.canReviewDeclined': 'Reopen what the screening declined.',
   'devices.canControlStudios': 'Save, restart and close them on every machine. Its own always.',
+  'devices.canRunBlender': 'Its agents’ jobs. Off: only on itself.',
   'devices.canPublish': 'Updates the live game with the hub’s key.',
   'devices.canManageRojo': 'Add, start, stop, sync and remove them.',
   'devices.canManageKeys': 'Add, replace and remove. Values are never shown.',
@@ -196,6 +201,13 @@ const LINE = {
   'app.notify.approval': 'An upload is waiting for you.',
   'app.notify.signIn': 'Studio on a machine signed out.',
   'app.notify.updating': 'The app restarts to install.',
+  'app.notify.overload': 'A machine’s processor or memory stays full.',
+  'blender.allowed': 'Agents’ scripts run in it as you, in the background.',
+  'blender.slots': 'How many test copies one Blender job counts as.',
+  'health.overload.cpuPercent': 'Above this, a machine counts as overloaded.',
+  'health.overload.memoryPercent': 'Above this, a machine counts as overloaded.',
+  'health.overload.seconds': 'How long it stays above before it warns.',
+  'data.blender.keepDays': 'What Blender jobs brought back to the hub. 0 keeps it forever.',
   'app.notify.failure': 'Out of memory, a crash, a file it can\'t read or a failed update.',
   'capture.focusGuard': 'Hands the front window back to you.',
   'testCopies.keepStudioOpen': 'The next copy opens in it, so it is ready sooner.',

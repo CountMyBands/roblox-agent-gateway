@@ -25,4 +25,12 @@ export default [
     appliesTo: ['save_image', 'machine_screenshot', 'screen_capture'],
     v2: 'lib/saved-images.js:14, 24-33, 110 (<data>/screenshots; "7 days" also hard-coded in its error text)',
   }),
+  defineRule({
+    id: 'data.blender.keepDays', title: 'Keep Blender results for', group,
+    type: t.duration('days', { min: 0 }), default: 7,
+    why: "Each Blender job's files and log are kept on the hub and deleted after this many days; 0 keeps them forever.",
+    applies: 'immediately', level: 'essential',
+    appliesTo: ['run_blender', 'blender_result'],
+    v2: 'none: new in v3',
+  }),
 ];

@@ -71,10 +71,10 @@ export const testExtraSlots = (studios, held = 0) => Math.max(0, held, studios -
  * multiplayer test's server and players". Copies still starting and a multi-client test's server and players take room
  * under testCopies.maxPerMachine as open copies do, so a "full" answer names them (the user saw Devices count fewer than
  * agents were told were in use).
- * @param {{open: number, starting: number, players: number, other?: number, waiting?: number}} held other: test-copy Studios with no copy of the gateway's;
- *   waiting: run_playtest shares the test copies' room has not taken yet (no Studio)
+ * @param {{open: number, starting: number, players: number, other?: number, waiting?: number, blender?: number}} held other: test-copy Studios with no copy of the gateway's;
+ *   waiting: run_playtest shares the test copies' room has not taken yet (no Studio); blender: slots Blender jobs take (blender.slots)
  */
-export function inUseText({ open, starting, players, other = 0, waiting = 0 }) {
+export function inUseText({ open, starting, players, other = 0, waiting = 0, blender = 0 }) {
   return [
     open > 0 && `${open} open`,
     starting > 0 && `${starting} starting`,
@@ -82,6 +82,7 @@ export function inUseText({ open, starting, players, other = 0, waiting = 0 }) {
     // "more": the copy the test runs in is counted under open or starting already.
     players > 0 && `${players}${open + starting > 0 ? ' more' : ''} for a multiplayer test's server and players`,
     other > 0 && `${other} left open with no copy of the gateway's`,
+    blender > 0 && `${blender} for Blender`,
   ].filter(Boolean).join(', ');
 }
 

@@ -66,6 +66,8 @@ export function instructions(rules, router) {
     if (name === 'playtestsWhere' && (!testers.length || oneTester)) continue;
     if (name === 'playtestsWhereOne' && !oneTester) continue;
     if (name === 'playtestsNowhere' && testers.length) continue;
+    // Blender only when some machine may open it (blender.allowed).
+    if (name === 'blender' && !enabled.some((b) => rules.get('blender.allowed', { machine: b.id }) === true)) continue;
     if (name === 'openPlaceWhere' && openers.length === enabled.length) continue;
     const inRules = heading !== null;
     const hubText = hub ? quoted(hub) : say(inRules ? 'hubUnnamed' : 'hubUnnamedInIntro');

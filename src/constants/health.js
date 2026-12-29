@@ -667,6 +667,46 @@ export const HEALTH_STATUS_SIGNED_OUT = true;
 export const HEALTH_STATUS_SIGNED_OUT_TEXT = 'Studio on {machine} is signed out: launches there wait until someone signs in.';
 
 /**
+ * A machine whose processor or memory has stayed full (health.overload.*) is one of its problems on Devices, last, with
+ * what is full. It clears by itself. Nothing is held for it: where playtests and Blender jobs go is decided by each
+ * machine's settings alone.
+ *
+ * Why: the user (2026-12-29): "a status thing that says when the device is overloaded".
+ * Applies to: GET /api/devices-map machines[].problems (key overloaded), list_devices, the app's notification
+ */
+export const HEALTH_STATUS_OVERLOADED = true;
+
+/** What Devices says for HEALTH_STATUS_OVERLOADED; {what} is what is full: "processor 98%", "memory 96%" or both. */
+export const HEALTH_STATUS_OVERLOADED_TEXT = '{machine} is overloaded: {what}.';
+
+/**
+ * How long (ms) a machine's last load reading counts: older than this, nothing is said about its load.
+ *
+ * Why: a machine that stopped answering must not stay Overloaded, or fine, on what it said minutes ago. Three missed
+ * readings (HEALTH_STATUS_CHECK_EVERY_MS).
+ * Applies to: GET /api/devices-map machines[].load, list_devices
+ */
+export const HEALTH_LOAD_STALE_MS = 45_000;
+
+/**
+ * How long (ms) macOS may take to answer how full its memory is.
+ *
+ * Why: sysctl answers in milliseconds; an overloaded machine takes longer, and that is when the reading matters.
+ * Applies to: Devices, list_devices
+ */
+export const HEALTH_LOAD_READ_TIMEOUT_MS = 10_000;
+
+/**
+ * macOS's own memory pressure level that counts as full (kern.memorystatus_vm_pressure_level: 1 normal, 2 warning, 4 critical).
+ *
+ * Why: macOS compresses and swaps long before it runs out, so its own word is a better sign than a percentage; warning is
+ * everyday on a busy Mac.
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: Devices, list_devices
+ */
+export const HEALTH_LOAD_MAC_PRESSURE_CRITICAL = 4;
+
+/**
  * While a machine's link is down, its problems list holds only the link's own (mcpDisconnected) and an app the hub
  * refused for its device protocol (appTooOld, first: it is why the link is down, and Update app fixes it).
  * Studio's MCP switch and test-copy streaks read before the drop stay out of the list until the link is back; they still
