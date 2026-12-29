@@ -28,8 +28,10 @@ export function accountWarningOf(scripted, machine, account) {
  * Everything wrong on a machine and why, for list_devices: problems (deviceHealth's list, worst first, each with the
  * gateway's own sentence, cause, since and fix), studioAccount (the account Studio there runs as and its MCP server
  * switch, with why and any read error), routes (its app's route list: each route's state, reason, url and whether it
- * ever worked), assetWarning and accountWarning (run_playtest's). Each source is read at call time and may be missing.
- * @param {{health?: () => *, signIn?: () => *, scripted?: () => *, devices?: () => *}} src lazy getters
+ * ever worked), assetWarning and accountWarning (run_playtest's), load (how busy it is, overloaded when it is too busy) and
+ * blender (whether agents may open Blender there, and the versions it has; null while it has not said). Each source is
+ * read at call time and may be missing.
+ * @param {{health?: () => *, signIn?: () => *, scripted?: () => *, devices?: () => *, load?: () => *, blender?: () => *}} src lazy getters
  * @param {string} machine
  */
 export function machineFacts(src, machine) {
@@ -45,5 +47,7 @@ export function machineFacts(src, machine) {
     routes: src.devices?.()?.routeList?.(machine) ?? null,
     assetWarning: assetWarningOf(scripted, machine, account),
     accountWarning: accountWarningOf(scripted, machine, account),
+    load: src.load?.()?.loadOf(machine) ?? null,
+    blender: src.blender?.()?.machineOf(machine) ?? null,
   };
 }

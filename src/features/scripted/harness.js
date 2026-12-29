@@ -17,7 +17,7 @@ import {
   PLAYTESTS_SCRIPTED_ERROR_MAX_CHARS, PLAYTESTS_SCRIPTED_LAYOUT_HARNESS_FOLDER,
   PLAYTESTS_SCRIPTED_LAYOUT_FILES, PLAYTESTS_SCRIPTED_LAYOUT_HOOK_MODULE, PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_DEPTH, PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_ROOT, PLAYTESTS_SCRIPTED_LAYOUT_TEST_FOLDERS, PLAYTESTS_SCRIPTED_MAX_ERRORS,
   PLAYTESTS_SCRIPTED_PROTOCOL_FOLDER, PLAYTESTS_SCRIPTED_PROTOCOL_READY_ATTRIBUTE, PLAYTESTS_SCRIPTED_READY_POLL_SECONDS, PLAYTESTS_SCRIPTED_READY_WAIT_SECONDS,
-  PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_SHOWN, PLAYTESTS_SCRIPTED_RESULT_POLL_SECONDS, PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS, PLAYTESTS_SCRIPTED_SOURCES_NAMED, PLAYTESTS_SCRIPTED_SOURCES_SKIP_SERVICES,
+  PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_SHOWN, PLAYTESTS_SCRIPTED_REPORT_PART_BYTES, PLAYTESTS_SCRIPTED_RESULT_POLL_SECONDS, PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS, PLAYTESTS_SCRIPTED_SOURCES_NAMED, PLAYTESTS_SCRIPTED_SOURCES_SKIP_SERVICES,
   PLAYTESTS_SCRIPTED_SOURCES_STAMP_ATTRIBUTE, PLAYTESTS_SCRIPTED_SOURCES_STATE_ATTRIBUTE, PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MESSAGE_CHARS, PLAYTESTS_SCRIPTED_UNITS_BOX_SERVICE, PLAYTESTS_SCRIPTED_UNITS_BOX_PREFIX,
   PLAYTESTS_SCRIPTED_OVERRIDES_MARK_ATTRIBUTE, PLAYTESTS_SCRIPTED_OVERRIDES_APPLIED_ATTRIBUTE, PLAYTESTS_SCRIPTED_OVERRIDES_ERROR_ATTRIBUTE,
@@ -351,8 +351,13 @@ export const readyLuau = () => fillLuau(SCRIPTS.ready, { ...PROTOCOL, READY_ATTR
 /** Server Luau asking the harness to run these suites (all when names is null). @param {string} id @param {string[]|null} names */
 export const requestLuau = (id, names) => fillLuau(SCRIPTS.request, { ...PROTOCOL, ID: str(id), NAMES: names ? `HttpService:JSONDecode(${luauLongString(JSON.stringify(names))})` : 'nil' });
 
-/** Server Luau answering the harness's Response for this id, or PENDING. @param {string} id */
-export const pollLuau = (id) => fillLuau(SCRIPTS.poll, { ...PROTOCOL, ID: str(id), WAIT_SECONDS: PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS, POLL_SECONDS: PLAYTESTS_SCRIPTED_RESULT_POLL_SECONDS });
+/** The first line of one part of a long report (report-part.luau): the next part's first byte (0: none) and the whole report's bytes. */
+export const REPORT_PART = /^PART (\d+) (\d+)\n/;
+/** @param {number} from the first byte of the report to answer (1: its start) */
+const partOf = (from) => ({ FROM: Math.trunc(from), PART_BYTES: PLAYTESTS_SCRIPTED_REPORT_PART_BYTES });
+
+/** Server Luau answering the harness's Response for this id from that byte on (report-part.luau), or PENDING. @param {string} id @param {number} [from] */
+export const pollLuau = (id, from = 1) => fillLuau(SCRIPTS.poll, { ...PROTOCOL, ...partOf(from), ID: str(id), WAIT_SECONDS: PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS, POLL_SECONDS: PLAYTESTS_SCRIPTED_RESULT_POLL_SECONDS });
 
 /** One datamodel's LogService errors since a Unix time (s). @param {number} since */
 export const logLuau = (since) => fillLuau(SCRIPTS.log, { SINCE: Number(since) || 0, MAX_CHARS: PLAYTESTS_SCRIPTED_ERROR_MAX_CHARS, LIMIT: PLAYTESTS_SCRIPTED_MAX_ERRORS });
@@ -392,10 +397,10 @@ export const multiTrialLuau = ({ id, clients, joinSeconds }) => startLuau(id, cl
   fillLuau(SCRIPTS.multiTrial, { ARGS_KEY: str(PLAYTESTS_SCRIPTED_MULTI_CLIENT_ARGS_KEY), POLL_SECONDS: PLAYTESTS_SCRIPTED_READY_POLL_SECONDS }),
   '-- A trial asks nothing of its players but to join.', { Id: id, Trial: true, Clients: clients, JoinSeconds: joinSeconds });
 
-/** Edit Luau answering the multi-client test's JSON report for this id once it ended, or WAITING. @param {string} id */
-export const multiPollLuau = (id) => fillLuau(SCRIPTS.multiPoll, { ...MULTI, ID: str(id), WAIT_SECONDS: PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS, POLL_SECONDS: PLAYTESTS_SCRIPTED_RESULT_POLL_SECONDS });
+/** Edit Luau answering the multi-client test's JSON report for this id from that byte on (report-part.luau) once it ended, or WAITING. @param {string} id @param {number} [from] */
+export const multiPollLuau = (id, from = 1) => fillLuau(SCRIPTS.multiPoll, { ...MULTI, ...partOf(from), ID: str(id), WAIT_SECONDS: PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS, POLL_SECONDS: PLAYTESTS_SCRIPTED_RESULT_POLL_SECONDS });
 
-/** Edit Luau removing the gateway's multi-client scripts from the copy. */
+/** Edit Luau removing the gateway's multi-client scripts, and the reports they left, from the copy. */
 export const multiCleanLuau = () => fillLuau(SCRIPTS.multiClean, MULTI);
 
 /** The _G key of one session's wire samplers. @param {string} id the multi-client session's id */

@@ -256,6 +256,18 @@ export const AGENT_TEXT_INSTRUCTIONS_SAME_LINE = Object.freeze(['openPlaceWhere'
 export const AGENT_TEXT_INSTRUCTIONS_USE_GATEWAY_TOOLS = "Use the gateway's tools instead of hand-rolled execute_luau for moving instances (copy_instance/paste_instance), loading .rbxm/.rbxmx files from the hub's disk (insert_instance), Rojo syncs (rojo_connect) and animation uploads (upload_animations).";
 
 /**
+ * Blender runs through run_blender.
+ *
+ * Why: Sent when some machine may open Blender (blender.allowed). A Blender an agent starts itself takes no test slot, so
+ * nothing keeps it and the playtests from filling one machine together, and it always lands on the agent's own PC.
+ * v2: none: new in v3
+ * Learned from: the user, 2026-12-29 ("we gotta start delegating Blender")
+ * Only told to agents; the gateway does not enforce it.
+ * Applies to: MCP instructions
+ */
+export const AGENT_TEXT_INSTRUCTIONS_BLENDER = 'Run Blender scripts (exports, renders, bakes) with run_blender instead of starting Blender yourself: it picks a machine that has room and brings the files back.';
+
+/**
  * Uploads go through the approval queue.
  *
  * Why: Uploads are permanent and spend the account; the queue is where the user (or a screening rule) decides.
@@ -644,7 +656,7 @@ export const AGENT_TEXT_NOTES_IMAGE_SAVED = '{savedAt} To keep, attach or show i
  * Applies to: MCP instructions
  * Was the rule agentText.instructions.order (a setting until 2026-12-04).
  */
-export const AGENT_TEXT_INSTRUCTIONS_ORDER = Object.freeze(['intro', 'hubIsUsersPc', 'routing', 'intent', 'rulesHeading', 'openClose', 'openPlaceWhere', 'editWhereOpen', 'playtestInCopy', 'playtestsWhere', 'playtestsWhereOne', 'playtestsNowhere', 'autoPickOff', 'parallelTests', 'queuePlay', 'driveInsideStudio', 'noOsInput', 'useGatewayTools', 'uploadsWaitForApproval', 'cancelNotDecline', 'imagesSavedOnHub', 'noShellBase64', 'restartOnlyWhenDown', 'reportProblems']);
+export const AGENT_TEXT_INSTRUCTIONS_ORDER = Object.freeze(['intro', 'hubIsUsersPc', 'routing', 'intent', 'rulesHeading', 'openClose', 'openPlaceWhere', 'editWhereOpen', 'playtestInCopy', 'playtestsWhere', 'playtestsWhereOne', 'playtestsNowhere', 'autoPickOff', 'parallelTests', 'queuePlay', 'driveInsideStudio', 'noOsInput', 'useGatewayTools', 'blender', 'uploadsWaitForApproval', 'cancelNotDecline', 'imagesSavedOnHub', 'noShellBase64', 'restartOnlyWhenDown', 'reportProblems']);
 
 /**
  * What the hub is.
@@ -721,6 +733,7 @@ export const AGENT_TEXT_INSTRUCTION_SENTENCES = Object.freeze({
   occupiedSomeone: AGENT_TEXT_INSTRUCTIONS_OCCUPIED_SOMEONE,
   occupiedByOwners: AGENT_TEXT_INSTRUCTIONS_OCCUPIED_BY_OWNERS,
   useGatewayTools: AGENT_TEXT_INSTRUCTIONS_USE_GATEWAY_TOOLS,
+  blender: AGENT_TEXT_INSTRUCTIONS_BLENDER,
   uploadsWaitForApproval: AGENT_TEXT_INSTRUCTIONS_UPLOADS_WAIT_FOR_APPROVAL,
   cancelNotDecline: AGENT_TEXT_INSTRUCTIONS_CANCEL_NOT_DECLINE,
   imagesSavedOnHub: AGENT_TEXT_INSTRUCTIONS_IMAGES_SAVED_ON_HUB,

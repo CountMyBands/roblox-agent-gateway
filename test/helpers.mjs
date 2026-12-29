@@ -13,6 +13,7 @@ import { MemorySecretStore } from '../src/secrets/index.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import { FakeRojoProcesses } from '../src/features/rojo/fakes.js';
 import { createDeviceClient } from '../src/devices/client.js';
+import { createBlenderHost } from '../src/devices/blenderHost.js';
 
 export const MOCK = path.join(path.dirname(fileURLToPath(import.meta.url)), 'mock-studio-backend.mjs');
 
@@ -77,7 +78,7 @@ export async function waitFor(check, ms = 15000, what = 'condition') {
  * machines and real programs: a fake keychain, a fetch that refuses, the
  * relay on a free port with no Tailscale, no screening program, no
  * capture folders, and Rojo with fake processes, no plugin API (it would bind
- * ROJO_MANAGER_PORT, 34871) and no plugin file. No process runner (deps.run)
+ * ROJO_MANAGER_PORT, 34871) and no plugin file, a hub with no Blender and a steady load. No process runner (deps.run)
  * is ever given, so the real place hosts never start anything. A test's own
  * deps win (features are merged one level deep); a test may not pass run.
  * @param {object} [own]
@@ -101,6 +102,9 @@ export function testDeps(own = {}) {
         standards: () => 'THE STANDARDS', argv: [], env: {}, approvalWaitMs: 200,
       },
       images: { captureHost: () => ({ problem: 'tests read no capture folders' }) },
+      // Its look for the newest Blender never lands in a test's own fetch.
+      blender: { fetch: async (url) => { throw new Error(`tests never reach the network (${url})`); }, local: createBlenderHost({ dataDir: tmpDir(), places: () => [], start: () => { throw new Error('tests start no Blender'); } }) },
+      deviceLoad: { meter: { read: async () => ({ cpuPercent: 1, memoryPercent: 1, memoryCritical: false, memoryBytes: 1 }) } },
     },
   };
   const features = { ...base.features };

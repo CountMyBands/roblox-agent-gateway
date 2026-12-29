@@ -18,7 +18,7 @@ import { z } from 'zod';
 import { DATA_LOGS_BACKEND_STDERR } from '../constants/data.js';
 import {
   HEALTH_CONNECT_TIMEOUT_MS, HEALTH_END_CALLS_ON_STUDIO_DISCONNECT, HEALTH_END_CALLS_ON_STUDIO_DISCONNECT_TEXT, HEALTH_PING_TIMEOUT_MS,
-  HEALTH_NO_RESTART_WHILE_APP_SILENT, HEALTH_NO_RESTART_WHILE_APP_SILENT_TEXT, HEALTH_STUDIO_DISCONNECT_PATTERNS, HEALTH_RECONNECT_INITIAL_MS, HEALTH_RECONNECT_MAX_MS, HEALTH_STOP_CLOSE_TIMEOUT_MS, HEALTH_TOOLS_LIST_TIMEOUT_MS,
+  HEALTH_PING_AGAIN_BEFORE_RESTART, HEALTH_PING_AGAIN_BEFORE_RESTART_TEXT, HEALTH_NO_RESTART_WHILE_APP_SILENT, HEALTH_NO_RESTART_WHILE_APP_SILENT_TEXT, HEALTH_STUDIO_DISCONNECT_PATTERNS, HEALTH_RECONNECT_INITIAL_MS, HEALTH_RECONNECT_MAX_MS, HEALTH_STOP_CLOSE_TIMEOUT_MS, HEALTH_TOOLS_LIST_TIMEOUT_MS,
 } from '../constants/health.js';
 import { MACHINES_DEVICE_LINK_WAITING_MESSAGE, MACHINES_EMPTY_TOOLS_RELIST_MS, MACHINES_LENIENT_TOOL_SCHEMAS, MACHINES_LINK_DOWN_WORDS, MACHINES_LENIENT_TOOL_SCHEMAS_STRIP_KEYS } from '../constants/machines.js';
 import { fill, errorText } from '../core/text.js';
@@ -477,7 +477,7 @@ export class Backend {
    * After a call on `fullId` timed out: restarts this machine's MCP server only when the server no longer answers a ping
    * (one slow Studio never restarts it) and, for a machine paired by code, its app still does
    * (HEALTH_NO_RESTART_WHILE_APP_SILENT: a silent app means the link or the network is down, which a restart can't
-   * fix). Each restart and each skip is a Decision. The router (agents' calls) and the Studios feature (the gateway's
+   * fix). It is asked twice before a restart (HEALTH_PING_AGAIN_BEFORE_RESTART). Each restart and each skip is a Decision. The router (agents' calls) and the Studios feature (the gateway's
    * own calls) both end here.
    * @param {string} fullId @param {string} tool
    * @returns {Promise<'answers'|'down'|'app-silent'|'restarted'>}
@@ -490,6 +490,12 @@ export class Backend {
       this.activity.decide({ constant: 'health.HEALTH_NO_RESTART_WHILE_APP_SILENT', action: 'skip', machine: this.id, studio: fullId, summary, detail: { tool, target: fullId } });
       return 'app-silent';
     }
+    if (HEALTH_PING_AGAIN_BEFORE_RESTART && await this.answersPing()) {
+      const summary = fill(HEALTH_PING_AGAIN_BEFORE_RESTART_TEXT, { machine: this.id, tool, target: fullId });
+      this.activity.decide({ constant: 'health.HEALTH_PING_AGAIN_BEFORE_RESTART', action: 'skip', machine: this.id, studio: fullId, summary, detail: { tool, target: fullId } });
+      return 'answers';
+    }
+    if (this.state !== 'connected') return 'down';
     this.activity.decide({
       constant: 'health.HEALTH_PING_TIMEOUT_MS', action: 'restart', machine: this.id, studio: fullId,
       summary: `Restarting '${this.id}': its MCP server did not answer a ping within ${HEALTH_PING_TIMEOUT_MS / 1000} s after '${tool}' on ${fullId} timed out`,

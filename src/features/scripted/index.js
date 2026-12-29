@@ -63,7 +63,7 @@ import {
 } from '../../constants/playtests.js';
 import {
   countCases, discoverTests, hasHarness, injectSteps, logLuau, mergeReports, noPassReasons, notRunCase, notRunReasons, playersLuau, multiCleanLuau, multiPollLuau, multiStartLuau, multiTrialLuau, nodeFiles, partition, pollLuau, readyLuau,
-  reportMarkdown, requestLuau, round, salvageCases, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, unitAckLuau, overridesLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, UNITS_SUITE, SUITES_FOLDER,
+  REPORT_PART, reportMarkdown, requestLuau, round, salvageCases, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, unitAckLuau, overridesLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, UNITS_SUITE, SUITES_FOLDER,
   manualSkippedText, helperNamedText, suiteHelper, suiteManual, unitHelpers, unitModules, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from './harness.js';
 import { parseOverrides, resolveModule } from './overrides.js';
@@ -75,7 +75,7 @@ import { sourceHash } from './layers.js';
 import { compactAnswer, pageAnswer, verdictIsError, verdictOf } from './answer.js';
 import {
   PLAYTESTS_SCRIPTED_SOURCES_WRONG_TEXT, PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES, PLAYTESTS_SCRIPTED_DELIVERY_TEXT, PLAYTESTS_SCRIPTED_CLIENT_SEES_TEXT, PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT, PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_NO_LIST_TEXT, PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS,
-  PLAYTESTS_MACHINE_GAME_FAULT_TEXT, PLAYTESTS_MACHINE_TRIAL_CLIENTS, PLAYTESTS_MACHINE_TRIAL_DID_TEXT, PLAYTESTS_MACHINE_VERDICT_TEXT, PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR, PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT,
+  PLAYTESTS_MACHINE_GAME_FAULT_TEXT, PLAYTESTS_MACHINE_TRIAL_CLIENTS, PLAYTESTS_MACHINE_TRIAL_DID_TEXT, PLAYTESTS_MACHINE_VERDICT_TEXT, PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR, PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT, PLAYTESTS_SCRIPTED_REPORT_UNREADABLE_TEXT, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT,
 } from '../../constants/playtests.js';
 import { createAgentTests } from './agentTests.js';
 import { createMachineHealth } from './machineHealth.js';
@@ -307,6 +307,38 @@ export function createFeature(ctx) {
     touch();
     try { return answer(await forward('execute_luau', { target_studio_id: target, code, datamodel_type: datamodel }, { timeoutMs })); } finally { touch(); }
   };
+  /**
+   * One poll for a suite's report, read in as many parts as it is long (report-part.luau,
+   * PLAYTESTS_SCRIPTED_REPORT_PART_BYTES). A poll with no report yet, or one that failed, is answered as it came. A
+   * report that arrives cut or garbled is an error of the gateway's own: the suite answered, so it is not run, never failed.
+   * @param {string} target @param {(from: number) => string} code the poll, from that byte of the report on
+   * @param {'Edit'|'Server'} datamodel
+   * @returns {Promise<{text: string, isError: boolean, fault?: string}>}
+   */
+  async function readReport(target, code, datamodel) {
+    let text = '';
+    /** @param {string} why */
+    const unreadable = (why) => ({
+      text: fill(PLAYTESTS_SCRIPTED_REPORT_UNREADABLE_TEXT, { why }), isError: true, fault: 'gateway',
+    });
+    for (let from = 1; from;) {
+      const polled = await luau(target, code(from), datamodel, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS);
+      if (polled.isError) return polled;
+      const head = REPORT_PART.exec(polled.text);
+      if (!head) {
+        if (from > 1) return unreadable(`its part from byte ${from} on did not come`);
+        text = polled.text;
+        break;
+      }
+      text += polled.text.slice(head[0].length);
+      const next = Number(head[1]);
+      const got = Buffer.byteLength(text);
+      if (got !== (next ? next - 1 : Number(head[2]))) return unreadable(`${got} of its ${head[2]} bytes came`);
+      from = next;
+    }
+    if (/^\s*\{/.test(text)) { try { JSON.parse(text); } catch { return unreadable(`its ${text.length}-character answer was cut short or is not JSON`); } }
+    return { text, isError: false };
+  }
   /**
    * Writes the harness and tests into a copy, in as many parts as the device link needs (injectSteps,
    * PLAYTESTS_SCRIPTED_INJECT_STAGING_SERVICE). Answers the last part's answer (OK ...), or the first that failed, its
@@ -542,7 +574,7 @@ export function createFeature(ctx) {
    * (testCopies.maxPerMachine, the one cap for every copy there) less the copies agents opened there with open_test_copy
    * (with their server and players), so the two never add up past it. Without that list (a gateway without the test
    * copies feature's machine list), one pool of maxCopies() slots, machine ''.
-   * @returns {{id: string, slots: number, cap?: number, others?: number}[]}
+   * @returns {{id: string, slots: number, cap?: number, others?: number, blender?: number}[]}  blender: the slots of others Blender jobs take
    */
   function machinesNow() {
     const copies = deps.testCopies?.copies;
@@ -552,7 +584,7 @@ export function createFeature(ctx) {
       const set = Number(ctx.rules.get('testCopies.maxPerMachine', { machine: id }));
       const cap = Number.isInteger(set) && set > 0 ? set : maxCopies();
       const others = Number(copies?.openCount?.(id, { others: true }) ?? 0) || 0;
-      return { id, slots: Math.max(0, cap - others), cap, others };
+      return { id, slots: Math.max(0, cap - others), cap, others, blender: Number(copies?.blenderSlots?.(id) ?? 0) || 0 };
     });
   }
   /** Why no machine takes a copy now, when they are only out until their trial passes (playtests.takeOutFailingMachines). @returns {string} */
@@ -673,7 +705,7 @@ export function createFeature(ctx) {
   const slotsText = () => machinesNow().map((m) => {
     const of = m.cap ?? m.slots;
     const used = busyOn(m.id) + (m.others ?? 0);
-    return `${m.id ? `${m.id} ` : ''}${used} of ${of} in use${used ? ` (${inUseText(heldOn(m.id, m.others ?? 0))})` : ''}`;
+    return `${m.id ? `${m.id} ` : ''}${used} of ${of} in use${used ? ` (${inUseText({ ...heldOn(m.id, (m.others ?? 0) - (m.blender ?? 0)), blender: m.blender })})` : ''}`;
   }).join(', ');
   /**
    * What holds a machine's slots: open copies (run_playtest's and others'), copies still starting,
@@ -1600,7 +1632,7 @@ export function createFeature(ctx) {
             : `the ${clients} test players never joined: ${join.running} of the test's ${clients + 1} Studios (a server and ${clients} players) were running ${PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS} s after it started`;
           // Ending its Studios ends the test: the copy's Edit answers this id at once and can start another.
           await deps.testCopies?.copies?.stopPlayChildren?.(target).catch(() => null);
-          const polled = await luau(target, multiPollLuau(id), 'Edit', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS);
+          const polled = await readReport(target, (from) => multiPollLuau(id, from), 'Edit');
           if (polled.isError && COPY_LOST.test(polled.text)) broughtUp(false, why);
           if (polled.isError && COPY_LOST.test(polled.text)) throw copyLostError(`${why}, and then the copy gave no answer: ${polled.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`, [], [], callFault(polled));
           const after = polled.text;
@@ -1637,7 +1669,7 @@ export function createFeature(ctx) {
         }
         const deadline = now() + waitMs;
         while (raw === 'WAITING' && now() < deadline) {
-          const polled = await luau(target, multiPollLuau(id), 'Edit', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS);
+          const polled = await readReport(target, (from) => multiPollLuau(id, from), 'Edit');
           raw = polled.text;
           // The copy itself went away (PLAYTESTS_SCRIPTED_PLAY_CRASH_PATTERN): no report can come.
           if (polled.isError && PLAY_CRASH.test(raw)) throw playCrashError(`the copy's Studio went away during the multi-client test: ${raw.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
@@ -1727,7 +1759,7 @@ export function createFeature(ctx) {
       // A transient error from the play server (PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES) is tried again, not taken as the answer.
       let hiccups = 0;
       while (raw === 'PENDING' && now() < deadline && !cancelledWhy(callCtx)) {
-        const polled = await luau(target, pollLuau(id), 'Server', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS);
+        const polled = await readReport(target, (from) => pollLuau(id, from), 'Server');
         raw = polled.text;
         unread = callFault(polled);
         if (raw === 'PENDING') { hiccups = 0; continue; }

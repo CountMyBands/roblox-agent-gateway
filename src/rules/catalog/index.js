@@ -5,6 +5,7 @@ import machines from './machines.js';
 import launches from './launches.js';
 import playtests from './playtests.js';
 import testCopies from './testCopies.js';
+import blender from './blender.js';
 import signIn from './signIn.js';
 import uploads from './uploads.js';
 import screening from './screening.js';
@@ -20,7 +21,7 @@ import devices from './devices.js';
 import data from './data.js';
 import app from './app.js';
 
-export const GROUPS = { machines, launches, playtests, testCopies, signIn, uploads, screening, accounts, transfer, rojo, capture, agentText, tools, health, network, devices, data, app };
+export const GROUPS = { machines, launches, playtests, testCopies, blender, signIn, uploads, screening, accounts, transfer, rojo, capture, agentText, tools, health, network, devices, data, app };
 
 /** A registry holding every declared rule. */
 export function createRegistry() {

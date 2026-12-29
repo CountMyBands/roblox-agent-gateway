@@ -149,6 +149,24 @@ test('resolveStudios ties every Mac Studio to its exact PID, owner, parent copy 
   assert.equal(p2.playSession.parentTestCopy, 'agent:dd34d7c7');
 });
 
+test('a Start Page window never gets the process of a Studio started after it was listed', () => {
+  const listedAt = 10_000_000;
+  // A place that never opened left the first Studio on its Start Page: its command line still names the place.
+  const stuck = { pid: 501, age: 36_000, placeId: 111, commandLine: 'RobloxStudio -task EditPlace -placeId 111' };
+  const started = { pid: 502, age: 4, placeId: null, file: null, commandLine: 'RobloxStudio' };
+  const older = { target_studio_id: 'mac:older', listedName: null, noPlaceOpen: true, firstSeenAt: listedAt - 3_600_000 };
+  const newer = { target_studio_id: 'mac:newer', listedName: null, noPlaceOpen: true, firstSeenAt: listedAt - 1000 };
+  const pids = (studios, procs, o = { listedAt }) => { const res = resolveStudios(studios, procs, o); return studios.map((s) => res.get(s.target_studio_id).pid); };
+
+  assert.deepEqual(pids([older], [stuck, started]), [null], 'the new Studio is not listed yet: the older window is not it');
+  assert.deepEqual(pids([older, newer], [stuck, started]), [null, 502], 'once it is, the new window is the new Studio');
+  // Ages come in whole seconds, from a list that took a moment: a window listed just before its Studio seems to have started is still its.
+  assert.deepEqual(pids([{ ...older, firstSeenAt: listedAt - 6000 }], [started]), [502]);
+  // Two that could each be either are left unnamed, and with no time to go by one window and one process are still a pair.
+  assert.deepEqual(pids([newer, { ...newer, target_studio_id: 'mac:third' }], [started, { ...started, pid: 503 }]), [null, null]);
+  assert.deepEqual(pids([older], [started], {}), [502]);
+});
+
 test('resolveStudios folds booting/unprobed play-session windows into their parent copy even before probing completes', () => {
   const procs = parseMacProcesses(MAC_PS);
   const studios = [

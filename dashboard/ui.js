@@ -73,6 +73,9 @@ const ICONS = {
   laptop: 'M3 4h10v6H3zM1.5 12.5h13',
   folder: 'M2 4.5h4l1.5 1.5H14v6.5H2z',
   studio: 'M2.5 3.5h11v9h-11zM2.5 6h11',
+  // A Blender job (a cube), a machine too busy (a gauge).
+  blender: 'M8 1.8l5.4 3.1v6.2L8 14.2l-5.4-3.1V4.9zM2.6 4.9 8 8l5.4-3.1M8 8v6.2',
+  gauge: 'M3.6 12.4a6 6 0 1 1 8.8 0M8 8.6l2.8-3M8 8.6h.01',
   flask: 'M6 2h4M6.5 2v4L3 13h10L9.5 6V2M4.6 10h6.8',
   plus: 'M8 3v10M3 8h10',
   close: 'M4 4l8 8M12 4l-8 8',
@@ -160,6 +163,8 @@ export const PROBLEMS = {
   didntReopen: { level: 'critical', icon: 'windowX', label: 'Didn’t reopen', todo: 'Didn’t reopen' },
   rojoFailed: { level: 'critical', icon: 'folderX', label: 'Rojo failed', todo: 'Rojo failed' },
   folderMissing: { level: 'critical', icon: 'folderOff', label: 'Folder missing', todo: 'Folder missing' },
+  // Its processor or memory has been full for a while (health.overload.*): it only says so, nothing is held back for it.
+  overloaded: { level: 'needs', icon: 'gauge', label: 'Overloaded', todo: 'Overloaded' },
   pluginOld: { level: 'needs', icon: 'pluginOld', label: 'Old plugin', todo: 'Restart Studio to update' },
   // The plugin is installed but died in that window (the swap loop ran it out of memory, 2026-12-08): nothing syncs
   // there until the window restarts.
@@ -879,4 +884,23 @@ export function navIcon(name) {
     navIconTemplates.set(key, tpl);
   }
   return /** @type {SVGElement} */ (tpl.cloneNode(true));
+}
+
+const INSTALL_STEPS = { looking: 'Starting', downloading: 'Downloading', unpacking: 'Unpacking', settingUp: 'Setting up' };
+/**
+ * What the Install Blender button says of a machine (/api/devices-map's machine.blender): how an install goes, or what is
+ * missing there with the button that puts it there. Null when nothing is to be done, or its app can't do it.
+ * @param {*} blender @returns {{text: string, button: 'Install'|'Update'|null, error: string|null}|null}
+ */
+export function blenderOffer(blender) {
+  const { versions, mcp, newest, canInstall, install } = blender ?? {};
+  if (install?.state === 'running') return { text: `${INSTALL_STEPS[install.step] ?? 'Installing'}${install.percent === null || install.percent === undefined ? '…' : ` ${install.percent}%`}`, button: null, error: null };
+  if (!canInstall || !Array.isArray(versions)) return null;
+  const error = install?.state === 'failed' ? install.error : null;
+  const older = (/** @type {string} */ a, /** @type {string|undefined} */ b) => Boolean(b) && a.localeCompare(/** @type {string} */ (b), 'en', { numeric: true }) < 0;
+  if (!versions.length) return { text: 'Not installed', button: 'Install', error };
+  if (older(versions[0], newest?.blender)) return { text: `${newest.blender} is out`, button: 'Update', error };
+  if (!mcp) return { text: 'No MCP add-on', button: 'Install', error };
+  if (older(mcp, newest?.mcp)) return { text: `MCP add-on ${newest.mcp} is out`, button: 'Update', error };
+  return null;
 }

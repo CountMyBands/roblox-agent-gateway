@@ -458,7 +458,7 @@ test('the dashboard on the device port: a device reads the views, cannot change 
     assert.deepEqual([clearing.status, clearing.body.reason], [403, 'devices.canManageMachines']);
 
     // Its own notifications (the user 2026-12-24), never another machine's or every machine's.
-    for (const rule of ['app.notify.approval', 'app.notify.signIn', 'app.notify.updating', 'app.notify.failure']) {
+    for (const rule of ['app.notify.approval', 'app.notify.signIn', 'app.notify.updating', 'app.notify.failure', 'app.notify.overload']) {
       const quiet = await onDevicePort(gw, 'POST', '/api/settings', { token, body: { rule, scope: 'machine', target: 'studio_imac', value: false } });
       assert.equal(quiet.status, 200, quiet.text);
       assert.equal(gw.rules.get(rule, { machine: 'studio_imac' }), false);

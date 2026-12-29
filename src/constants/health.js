@@ -61,13 +61,26 @@ export const HEALTH_PING_TIMEOUT_MS = 5000;
  *   restarted that machine's StudioMCP for nothing, and the restart's first Studio list missed a running test copy. So
  *   the app is pinged too (HEALTH_PING_TIMEOUT_MS): no answer means the link or the network is down, not the StudioMCP,
  *   and the link's own heartbeat (DEVICES_MISSED_HEARTBEATS) or the app's reconnect brings it back. An app that answers
- *   while its StudioMCP does not still gets that StudioMCP restarted, as before.
+ *   while its StudioMCP does not (asked again: HEALTH_PING_AGAIN_BEFORE_RESTART) still gets that StudioMCP restarted.
  * Applies to: every call to a machine paired by code (its Backend's restartIfSilent)
  */
 export const HEALTH_NO_RESTART_WHILE_APP_SILENT = true;
 
 /** The Decision when HEALTH_NO_RESTART_WHILE_APP_SILENT skips a restart. Placeholders: {machine}, {tool}, {target}, {seconds}. */
 export const HEALTH_NO_RESTART_WHILE_APP_SILENT_TEXT = "Did not restart '{machine}' after '{tool}' on {target} timed out: its app did not answer a ping within {seconds} s either, so its link or the network is down, not its Studio MCP server. The link comes back by itself.";
+
+/**
+ * A machine's MCP server that did not answer its ping is pinged once more before it is restarted (on).
+ *
+ * Why: a restart ends every call and test on that machine, and one missed ping does not show the server hangs: a sync
+ *   filled the link ahead of it (9 restarts, 2026-12-28 and 29), or the gateway itself stalled for 12 s on a computer out
+ *   of memory and read the answer too late (2026-12-29).
+ * Applies to: every call that timed out (Backend's restartIfSilent)
+ */
+export const HEALTH_PING_AGAIN_BEFORE_RESTART = true;
+
+/** The Decision when that second ping is answered. Placeholders: {machine}, {tool}, {target}. */
+export const HEALTH_PING_AGAIN_BEFORE_RESTART_TEXT = "Did not restart '{machine}' after '{tool}' on {target} timed out: its Studio MCP server answered a second ping, so the first was only held up.";
 
 /**
  * Longest wait for a machine's link to close when it is stopped (ms).
@@ -386,6 +399,15 @@ export const HEALTH_PLACES_PROBE_DATAMODELS = Object.freeze(['Edit', 'Server', '
 export const HEALTH_PROCESS_LIST_RETRY_MS = 5000;
 
 /**
+ * How long before its process seems to have started a window may have been listed and still be that process's (ms).
+ *
+ * Why: A window can't be older than its Studio, but a process list gives ages in whole seconds and takes a moment to arrive, so a start read from it can be a few seconds late.
+ * Learned from: 2026-12-28, an empty Studio's process was taken for an older window left on its Start Page; a test copy opened in that window, and closing the copy ended the other Studio
+ * Applies to: list_roblox_studios, Devices, open_test_copy, close_studio
+ */
+export const HEALTH_WINDOW_BEFORE_PROCESS_SLACK_MS = 5000;
+
+/**
  * A window the gateway closed leaves the Studio list at once, and its machine's list is not believed about it for this long (ms).
  *
  * Why: the user closed a window on 2026-12-05 and the Devices map kept showing it, selected: the list only changed at the
@@ -665,6 +687,46 @@ export const HEALTH_STATUS_SIGNED_OUT = true;
  * What Devices says for HEALTH_STATUS_SIGNED_OUT; {placeholders} are filled in at runtime.
  */
 export const HEALTH_STATUS_SIGNED_OUT_TEXT = 'Studio on {machine} is signed out: launches there wait until someone signs in.';
+
+/**
+ * A machine whose processor or memory has stayed full (health.overload.*) is one of its problems on Devices, last, with
+ * what is full. It clears by itself. Nothing is held for it: where playtests and Blender jobs go is decided by each
+ * machine's settings alone.
+ *
+ * Why: the user (2026-12-29): "a status thing that says when the device is overloaded".
+ * Applies to: GET /api/devices-map machines[].problems (key overloaded), list_devices, the app's notification
+ */
+export const HEALTH_STATUS_OVERLOADED = true;
+
+/** What Devices says for HEALTH_STATUS_OVERLOADED; {what} is what is full: "processor 98%", "memory 96%" or both. */
+export const HEALTH_STATUS_OVERLOADED_TEXT = '{machine} is overloaded: {what}.';
+
+/**
+ * How long (ms) a machine's last load reading counts: older than this, nothing is said about its load.
+ *
+ * Why: a machine that stopped answering must not stay Overloaded, or fine, on what it said minutes ago. Three missed
+ * readings (HEALTH_STATUS_CHECK_EVERY_MS).
+ * Applies to: GET /api/devices-map machines[].load, list_devices
+ */
+export const HEALTH_LOAD_STALE_MS = 45_000;
+
+/**
+ * How long (ms) macOS may take to answer how full its memory is.
+ *
+ * Why: sysctl answers in milliseconds; an overloaded machine takes longer, and that is when the reading matters.
+ * Applies to: Devices, list_devices
+ */
+export const HEALTH_LOAD_READ_TIMEOUT_MS = 10_000;
+
+/**
+ * macOS's own memory pressure level that counts as full (kern.memorystatus_vm_pressure_level: 1 normal, 2 warning, 4 critical).
+ *
+ * Why: macOS compresses and swaps long before it runs out, so its own word is a better sign than a percentage; warning is
+ * everyday on a busy Mac.
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: Devices, list_devices
+ */
+export const HEALTH_LOAD_MAC_PRESSURE_CRITICAL = 4;
 
 /**
  * While a machine's link is down, its problems list holds only the link's own (mcpDisconnected) and an app the hub

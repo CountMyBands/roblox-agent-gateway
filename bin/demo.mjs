@@ -26,6 +26,8 @@
 //
 //   --machines 6  adds "Mac mini" (its app never connects), "Build PC" and "Laptop".
 //   --observe     switches to observe mode once seeded (dev only; the dashboard never shows it).
+//   --blender     Studio-iMac may open Blender and runs a job (a fake process: no Blender ever starts), and the MacBook's
+//                 memory is full, so it shows Overloaded.
 //   --stale-sign-in  with --machines 6: the Mac mini was signed out before its link dropped (its sign-in file says
 //                 so), the Laptop's last Studio closed on the login dialog (no Studio open there now), and the
 //                 Build PC's Studio account (read from an old log) has Studio's MCP server off in its settings file
@@ -68,6 +70,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { startDevice } from '../src/devices/index.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
+import { EventEmitter } from 'node:events';
+import { createBlenderHost } from '../src/devices/blenderHost.js';
 import { FakeClock, FakePlaceHost, FakeStudios } from '../src/machines/placeHostFake.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import { DEVICES_CLIENT_PAIRING_SECRET_NAME } from '../src/constants/devices.js';
@@ -88,6 +92,7 @@ const SYNC_PAUSED = args.includes('--sync-paused');
 const ROUTE_FAIL = args.includes('--route-fail');
 const ROUTE_WORKED = ROUTE_FAIL && args.includes('--route-worked');
 const UNSCREENED = args.includes('--unscreened');
+const BLENDER = args.includes('--blender');
 const URL_FILE = opt('--url-file');
 const PORT = opt('--port') ? Number(opt('--port')) : 0;
 /** Ports the demo must never take: the live gateway's, v2's Rojo manager and the v3 dev ports. */
@@ -309,6 +314,8 @@ const gw = await createGateway({
       uploads: { screeningProvider: provider, sleep: async () => {} },
       playtests: { sleep: async () => {} },
       rojo: { pickerHome, reveal: async () => {} }, // Open folder: never opens Explorer from the demo
+      // What blender.org would list, so the iMac's Blender 5.2 has a newer one out (nothing is downloaded).
+      ...(BLENDER ? { blender: { fetch: async (/** @type {*} */ url) => new Response(String(url).endsWith('/latest') ? JSON.stringify({ assets: [{ name: 'mcp-1.0.3.zip', browser_download_url: 'https://demo.invalid/mcp-1.0.3.zip' }] }) : '<a href="Blender5.3/"></a><a href="blender-5.3.1-macos-arm64.dmg"></a>') } } : {}),
       scripted: { testCopies: scriptedCopies, closeStudio: async () => ({ ok: true, closed: false }), git: async () => null, sleep: async () => {} },
     },
   }),
@@ -322,8 +329,37 @@ const PAIRED = idFromName('Studio-iMac'); // its id, made from its host name (MA
 const deviceHost = new FakePlaceHost({ machine: PAIRED, os: 'mac', remote: false, clock });
 deviceHost.addProcess({ pid: 2871, placeId: PLACES.obby.placeId, title: `${PLACES.obby.name} - Roblox Studio` }, 64 * 60);
 const deviceSecrets = new MemorySecretStore();
+/** How busy the pretend machines are (never this PC's own load). @param {string} id */
+const loadOf = (id) => ({ read: async () => ({ cpuPercent: id === 'agent' ? 71 : 18, memoryPercent: BLENDER && id === 'agent' ? 97 : 46, memoryCritical: false, memoryBytes: 24 * 1024 ** 3 }) });
+/** The iMac's Blender: a file that says its version, and a process that never ends until it is stopped. */
+const blenderFile = path.join(files, 'blender');
+fs.writeFileSync(blenderFile, '');
+const blenderNewFile = path.join(files, 'blender-new');
+fs.writeFileSync(blenderNewFile, '');
+const blenders = /** @type {EventEmitter[]} */ ([]);
+/** Its Install button: a pretend install of a few seconds (nothing is downloaded). */
+const pretendInstall = { startedAt: 0, version: '5.2.0' };
+const installSteps = /** @type {const} */ ([['looking', 500], ['downloading', 8000], ['unpacking', 2000], ['settingUp', 2000]]);
+const installStatus = () => {
+  const none = { state: 'idle', step: null, percent: null, version: null, error: null };
+  if (!pretendInstall.startedAt) return none;
+  let past = Date.now() - pretendInstall.startedAt;
+  for (const [step, ms] of installSteps) {
+    if (past < ms) return { ...none, state: 'running', step, percent: step === 'downloading' ? Math.floor((past / ms) * 100) : null };
+    past -= ms;
+  }
+  pretendInstall.version = '5.3.1';
+  return { ...none, state: 'done', version: '5.3.1' };
+};
+const imacBlender = BLENDER ? createBlenderHost({
+  installer: /** @type {*} */ ({ can: true, status: installStatus, start: () => { pretendInstall.startedAt ||= Date.now(); return installStatus(); }, close: async () => {} }),
+  mcp: () => (pretendInstall.version === '5.3.1' ? '1.0.3' : null),
+  dataDir: path.join(dataDir, 'imac'), places: () => [blenderFile, ...(pretendInstall.version === '5.3.1' ? [blenderNewFile] : [])], version: async (f) => (f === blenderFile ? '5.2.0' : '5.3.1'),
+  start: () => { const child = new EventEmitter(); blenders.push(child); return /** @type {*} */ (Object.assign(child, { pid: 2 ** 30 + blenders.length })); },
+  killTree: async (pid) => { blenders[pid - 2 ** 30 - 1]?.emit('close', null); },
+}) : null;
 const device = await startDevice({
-  secrets: deviceSecrets, placeHost: deviceHost, version: '3.0.0-demo', hostname: 'Studio-iMac', platform: 'darwin', agentMcpPort: 0,
+  secrets: deviceSecrets, loadMeter: loadOf('imac'), blenderHost: imacBlender, placeHost: deviceHost, version: '3.0.0-demo', hostname: 'Studio-iMac', platform: 'darwin', agentMcpPort: 0,
   studioMcp: {
     kind: 'local', command: process.execPath, args: [MOCK],
     env: { MOCK_NAME: PAIRED, MOCK_STUDIOS: JSON.stringify([{ id: 'obby', name: 'Obby Rush' }]), MOCK_PLACES: JSON.stringify({ obby: PLACES.obby }) },
@@ -342,7 +378,7 @@ const apps = new Map();
 for (const m of seeded) {
   if (!m.studioMcp) continue;
   apps.set(m.entry.id, await startDevice({
-    secrets: new MemorySecretStore(), placeHost: hosts.get(m.entry.id) ?? null, version: '3.0.0-demo', hostname: m.entry.label,
+    secrets: new MemorySecretStore(), loadMeter: loadOf(m.entry.id), placeHost: hosts.get(m.entry.id) ?? null, version: '3.0.0-demo', hostname: m.entry.label,
     platform: m.entry.os === 'mac' ? 'darwin' : 'win32', agentMcpPort: 0, studioMcp: m.studioMcp,
     fetch: (url, o) => (refusesTailnet(m.entry.id) && String(url).includes(TAILNET) ? Promise.reject(new Error(`connect ECONNREFUSED ${TAILNET}`)) : fetch(onThisPc(String(url)), o)),
     connect: (url, o) => new WebSocket(refusesTailnet(m.entry.id) && url.includes(TAILNET) ? url.replace(/\/\/[^/]+/, `//127.0.0.1:${deadPort}`) : onThisPc(url), o),
@@ -538,6 +574,18 @@ try {
 } catch (e) {
   console.error(`demo: seeding failed: ${e instanceof Error ? e.stack : e}`);
   await stop(1);
+}
+
+// --blender: a job on the iMac, and the MacBook overloaded.
+if (BLENDER) {
+  for (const [rule, value] of /** @type {[string, *][]} */ ([['blender.allowed', true], ['machines.mode', 'both'], ['testCopies.maxPerMachine', 3]])) gw.store.set({ by: 'demo', rule, scope: 'machine', target: PAIRED, value });
+  gw.store.set({ by: 'demo', rule: 'health.overload.seconds', value: 1 });
+  await call('run_blender', { script: 'import bpy', purpose: 'Bake the harbor lights', intent: 'Bake the light maps', wait_seconds: 0 });
+  await waitFor(() => gw.features.blender.rows()[0]?.state === 'running', 15000, 'the Blender job to run');
+  await gw.features.deviceLoad.readAll();
+  await new Promise((r) => setTimeout(r, 1100));
+  await gw.features.deviceLoad.readAll();
+  gw.features.deviceHealth.refresh();
 }
 
 // --stale-state (2026-12-07 sweep): the "Wave 3 check" copy stops answering (an execute_luau that ran long), and, with

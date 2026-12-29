@@ -128,7 +128,7 @@ function phoneRow(r, c, { sel, lib, onOpen, rowEls }) {
     class: `dv-row ${cls}${copy ? ' copy' : ''}${isSel ? ' sel' : ''}`, 'data-sel-kind': r.kind, 'data-sel-id': r.id,
     onclick: () => onOpen(r.kind, r.opens ?? r.id),
   },
-  icon(r.kind === 'rojo' ? 'folder' : r.branch ? 'user' : copy ? 'flask' : 'studio'),
+  icon(r.kind === 'rojo' ? 'folder' : r.branch ? 'user' : copy ? (r.blender ? 'blender' : 'flask') : 'studio'),
   h('span', { class: 'nm2' },
     h('span', { class: 'nm' }, r.name),
     line ? h('span', { class: `from${line.level && strong(line.level) ? ` ${line.level}` : ''}` }, line.sync ? rojoMark(11) : null, line.sync && r.kind === 'rojo' ? '→ ' : null, line.text) : null),

@@ -6,6 +6,7 @@ import * as machines from './machines.js';
 import * as launches from './launches.js';
 import * as playtests from './playtests.js';
 import * as testCopies from './testCopies.js';
+import * as blender from './blender.js';
 import * as signIn from './signIn.js';
 import * as uploads from './uploads.js';
 import * as screening from './screening.js';
@@ -25,7 +26,7 @@ import * as app from './app.js';
  * Every area's constants, in the order of the rule catalog's groups.
  * @type {Readonly<Record<string, Readonly<Record<string, *>>>>}
  */
-export const AREAS = Object.freeze({ machines, launches, playtests, testCopies, signIn, uploads, screening, accounts, transfer, rojo, capture, agentText, tools, health, network, devices, data, app });
+export const AREAS = Object.freeze({ machines, launches, playtests, testCopies, blender, signIn, uploads, screening, accounts, transfer, rojo, capture, agentText, tools, health, network, devices, data, app });
 
 /** 'area.NAME', with NAME in UPPER_SNAKE. */
 const REF = /^([a-z][a-zA-Z0-9]*)\.([A-Z][A-Z0-9_]*)$/;

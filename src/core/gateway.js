@@ -66,6 +66,8 @@ import { machineFacts } from '../features/devices/facts.js';
 import { createFeature as createImages } from '../features/images/index.js';
 import { createFeature as createRojo } from '../features/rojo/index.js';
 import { createFeature as createScripted } from '../features/scripted/index.js';
+import { createFeature as createBlender } from '../features/blender/index.js';
+import { createFeature as createDeviceLoad } from '../features/deviceLoad/index.js';
 import { createFeature as createStatus } from '../features/status/index.js';
 import { createFeature as createSetup } from '../features/setup/index.js';
 import { createFeature as createProblems } from '../features/problems/index.js';
@@ -506,7 +508,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const images = createImages({ ...ctx, deps: { ...(captureHost ? { captureHost } : {}), ...fd.images } });
   // list_devices and machine_screenshot: the machines' apps over the device link (v2's apps too).
   // facts: read at call time, so deviceHealth and scripted (made below) are there by then.
-  const facts = (/** @type {string} */ m) => machineFacts({ health: () => deviceHealth, signIn: () => signIn, scripted: () => scripted, devices: () => devices }, m);
+  const facts = (/** @type {string} */ m) => machineFacts({ health: () => deviceHealth, signIn: () => signIn, scripted: () => scripted, devices: () => devices, load: () => deviceLoad, blender: () => blender }, m);
   const deviceTools = createDeviceTools({ ...ctx, deps: { devices, secrets, hostFor: (m) => L.hostFor(m), openedAs: (id) => L.launcher.openedAs(id), studios: S, facts, ...fd.devices } });
 
   // 11. run_playtest: a game's scripted tests in fresh test copies.
@@ -544,6 +546,14 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   router.use({ hooks: { updateHeld: () => scripted.updateHeld(), agentLuau: (call, send) => scripted.agentLuau(call, send) } });
   // run_playtest network: Studio's settings file checked before each launch on a machine where a run plays with delay.
   L.launcher.setBeforeLaunch((m) => scripted.network.beforeStart(m));
+
+  // run_blender: Blender jobs on the machines that may open it, in test copies' own line for room.
+  const blender = createBlender({
+    ...ctx,
+    deps: { copies: testCopies.copies, devices, roomChanged: () => scripted.machinesChanged(), ...(deps.fetch ? { fetch: deps.fetch } : {}), ...fd.blender },
+  });
+  // How busy each machine is, for Devices' Overloaded.
+  const deviceLoad = createDeviceLoad({ rules, router, ...(deps.now ? { now: deps.now } : {}), deps: { devices, ...fd.deviceLoad } });
 
   // 12. gateway_status and gateway_restart, last: they read every other feature.
   const status = createStatus({
@@ -589,7 +599,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   router.use({ hooks: { updateNotes } });
   // PLAYTESTS_SESSION_END_ENDS_TURN: an agent's MCP session that ended can no longer stop Play or release its turn.
   router.clients.onEnded((session) => { playtests.playtests.endTurnsOf('session', session); });
-  router.use({ hooks: { playtestsRunning: () => [...Object.entries(playtests.playtests.summary() ?? {}).filter(([, q]) => q?.holder).map(([fullId, q]) => `${q.holder.label ?? 'a playtest'} in ${fullId}${q.holder.since ? ` (since ${String(q.holder.since).slice(11, 16)}Z)` : ''}`), ...scripted.detached()] } }); // not-a-rule: the time part of an ISO string
+  router.use({ hooks: { playtestsRunning: () => [...Object.entries(playtests.playtests.summary() ?? {}).filter(([, q]) => q?.holder).map(([fullId, q]) => `${q.holder.label ?? 'a playtest'} in ${fullId}${q.holder.since ? ` (since ${String(q.holder.since).slice(11, 16)}Z)` : ''}`), ...scripted.detached(), ...blender.running()] } }); // not-a-rule: the time part of an ISO string
   playtests.playtests.setHooks({
     testCopyOf,
     // A recording running when Play stops is stopped first and its result kept.
@@ -623,7 +633,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
         const signedOut = signInShown(b.state, signedIn[b.id]) === 'signed_out' ? { since: signedIn[b.id]?.since ?? null } : null;
         return {
           ...machineBasics(b), connected: b.state === 'connected', signedOut,
-          mcpOff: off ? { text: off.text, cause: off.why ?? null, since: off.since ?? null } : null, copies: L.copyStreaks?.alertOf(b.id) ?? null, protocol: devices.protocolRefusedOf?.(b.id) ?? null,
+          mcpOff: off ? { text: off.text, cause: off.why ?? null, since: off.since ?? null } : null, copies: L.copyStreaks?.alertOf(b.id) ?? null, overloaded: deviceLoad.loadOf(b.id)?.overloaded ?? null, protocol: devices.protocolRefusedOf?.(b.id) ?? null,
         };
       });
     },
@@ -647,7 +657,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     const making = testCopies.copies.beingMade().filter((c) => c.machine === machine).length;
     return [
       ...held.map(([fullId, q]) => `${q.holder.label ?? 'a playtest'} in ${fullId}`), ...calls.map((c) => `a call in ${c.target}`),
-      ...(making ? [`test copies being made: ${making}`] : []), ...runsOn(machine),
+      ...(making ? [`test copies being made: ${making}`] : []), ...runsOn(machine), ...blender.running(machine),
     ];
   };
   machinesChangedRef = () => scripted.machinesChanged();
@@ -670,7 +680,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   /** The machines registry, built below (machine_rename reads it once it exists). @type {*} */
   let machineRegistryRef = null;
   const settingsTools = createSettingsTools({ settings: () => settings, machines: () => [...router.backends.keys()], exampleMachine: () => String(router.hubName?.() ?? router.hub?.() ?? 'machine'), renamer: () => /** @type {*} */ (machineRegistryRef) });
-  const features = [studios, playtests, signIn, L, rojo, testCopies, U, transfer, images, deviceTools, scripted, status, deviceHealth, settingsTools];
+  const features = [studios, playtests, signIn, L, rojo, testCopies, U, transfer, images, deviceTools, scripted, blender, deviceLoad, status, deviceHealth, settingsTools];
   router.use({
     tools: features.flatMap((f) => /** @type {*} */ (f.tools)),
     hooks: {
@@ -738,7 +748,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const applyRules = createRulesApplier({ rules, activity, backends: () => router.backends.values(), devices, rojo, playtests: playtests.playtests });
   const api = apiRouter({
     rules, store, settings, activity, router, auth, leases, adding, devices,
-    features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted, devices: deviceTools, launch: L, keys, deviceHealth, staleLinks, setup, problems },
+    features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted, devices: deviceTools, launch: L, keys, deviceHealth, deviceLoad, blender, staleLinks, setup, problems },
     info: () => ({ version: VERSION, port: listening, devicePort: devices?.listening?.port ?? null }),
     // A settings change takes effect at once (rulesApplied.js): the playtest queue, the device port's LAN side,
     // machines turned on or off, and Rojo leases the rules now refuse.
@@ -787,7 +797,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     rules, store, activity, router, server, secrets, leases, auth, adding,
     /** The device link (machines/deviceLink.js): machines paired by code, through their app. */
     devices,
-    features: { studios, playtests, signIn, launch: L, rojo, testCopies, uploads: U, transfer, images, devices: deviceTools, scripted, status, keys, deviceHealth, staleLinks, problems },
+    features: { studios, playtests, signIn, launch: L, rojo, testCopies, uploads: U, transfer, images, devices: deviceTools, scripted, status, keys, deviceHealth, deviceLoad, blender, staleLinks, problems },
     /** The per-install admin token, for the app shell and its dashboard window only. */
     adminToken: () => adminToken,
     /** @type {Map<string, Backend>} */

@@ -1065,6 +1065,24 @@ test('STUDIO_CLOSE_EXACT_PROCESS_ONLY (EDU 2026-12-18): a copy whose window is s
   assert.deepEqual(s.tc.copies.list(), []);
 });
 
+test('a copy whose window still answers is never "already closed", even when every other Studio there is known', async () => {
+  let status = 'idle';
+  const s = await setup({ deps: { studioStatus: () => status } });
+  const r = await s.open({ project: 'harbor' });
+  const id = r.opened.target_studio_id;
+  // Its process is not the recorded one: the one left there names a place, as a Studio does whose place never opened.
+  const host = s.hosts.get('agent');
+  for (const [pid, p] of [...host.processes]) if (p.file === r.file) host.processes.delete(pid);
+  host.addProcess({ placeId: 111, file: null });
+  const refused = await s.tc.copies.closeCopy(id, 'close_studio');
+  assert.equal(refused.ok, false, JSON.stringify(refused));
+  assert.match(refused.error, /still open, so it stays the gateway's copy/);
+  assert.deepEqual(s.tc.copies.list().map((c) => c.target), [id]);
+  assert.deepEqual(host.stops, [], 'and no other Studio is ended for it');
+  status = 'gone';
+  assert.match((await s.tc.copies.closeCopy(id, 'close_studio')).message, /already closed/);
+});
+
 test('with Playtests here off everywhere no copy opens, the hub included (PLAYTESTS_NONE_ALLOWED_TEXT, Alex 2026-12-07)', async () => {
   const s = await setup({ values: {} });
   const r = await s.open({ project: 'harbor' });
@@ -1545,6 +1563,40 @@ test('callCtx.saved: a save made earlier (run_playtest, while its run waited in 
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.deepEqual(s.studios.saved, ['win:main'], 'not saved again');
   assert.equal(r.hub_save.status, 'saved');
+});
+
+test('Blender jobs and copies share the slots in one line: a job that waits for two is not passed by copies taking each one as it frees', async () => {
+  const s = await setup(CAP(3));
+  const first = await s.open({ project: 'harbor' });
+  const second = await s.open({ project: 'harbor' });
+  const job = (/** @type {string} */ id) => {
+    /** @type {{waits: string[], room: *, done: Promise<void>}} */
+    const o = { waits: [], room: null, done: Promise.resolve() };
+    o.done = s.tc.copies.claimBlender({ id, asked: null, purpose: id, machines: () => ({ candidates: ['agent'] }), weight: () => 2, onWait: (why) => o.waits.push(why) }).then((r) => { o.room = r; });
+    return o;
+  };
+  const real = () => new Promise((r) => { setImmediate(r); });
+  const bake = job('bake');
+  for (let i = 0; i < 200 && !bake.waits.length; i++) await real();
+  assert.equal(bake.room, null, 'one slot is not enough');
+  // One slot is free, but it is kept for the job ahead.
+  /** @type {*} */
+  let third = null;
+  const opening = s.tc.copies.open({ project: 'harbor' }, { room: { waitMs: Infinity } }).then((r) => { third = r; });
+  for (let i = 0; i < 200; i++) await real();
+  assert.equal(third, null, 'the copy waits behind the job');
+  assert.equal(s.tc.copies.openCount('agent'), 2);
+  await s.close(second.opened.target_studio_id);
+  for (let i = 0; i < 2000 && !bake.room; i++) await real();
+  assert.deepEqual([bake.room?.machine, bake.room?.slots, s.tc.copies.blenderSlots('agent')], ['agent', 2, 2]);
+  for (let i = 0; i < 200; i++) await real();
+  assert.equal(third, null, 'three of three are in use');
+  bake.room.release();
+  bake.room.release();
+  await opening;
+  assert.equal(third?.ok, true, JSON.stringify(third));
+  assert.equal(s.tc.copies.blenderSlots('agent'), 0);
+  assert.equal(first.ok, true);
 });
 
 test('open_test_copy saves before it waits for room: a full machine holds no save, and the save holds no room', async () => {

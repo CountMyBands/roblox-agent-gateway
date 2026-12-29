@@ -55,6 +55,7 @@ import { realSleep } from '../launch/launcher.js';
 import { ACCOUNTS_COOKIE_USER_AGENT } from '../../constants/accounts.js';
 import { AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../../constants/agentText.js';
 import { ROJO_SYNC_TEST_COPIES_ONLY_TEXT } from '../../constants/rojo.js';
+import { BLENDER_NO_MACHINE_TEXT } from '../../constants/blender.js';
 
 /**
  * @typedef {import('../../rules/registry.js').Registry} Registry
@@ -135,8 +136,21 @@ import { ROJO_SYNC_TEST_COPIES_ONLY_TEXT } from '../../constants/rojo.js';
 
 /**
  * A place in the line for room: the machine asked for (null: any). away: at its last look every machine it could go to
- * was only gone for now (not connected, ...), so it holds nobody back who may go elsewhere.
- * @typedef {{asked: string|null, away?: boolean}} Place
+ * was only gone for now (not connected, ...), so it holds nobody back who may go elsewhere. blender: a Blender job's place
+ * (claimBlender); near: the machine it came closest to having room on at its last look, the one it holds back for itself.
+ * @typedef {{asked: string|null, away?: boolean, blender?: boolean, near?: string|null}} Place
+ */
+
+/**
+ * A Blender job as it waits for room and takes it (claimBlender). asked: the machine it names, or null for any; machines:
+ * those that could run it now, best first, or why none can; weight: the slots it takes on a machine (blender.slots).
+ * patient: it waits for machines only gone for now from its first look on (a job put back in line). Without it, only one already in line does.
+ * @typedef {{candidates: string[], refusal?: Omit<DecisionInit, 'action'>, passing?: boolean, why?: string}} BlenderPick
+ * @typedef {{
+ *   id: string, asked: string|null, purpose: string|null, machines: () => BlenderPick, weight: (machine: string) => number,
+ *   giveUp?: () => string|null|undefined, onWait?: (why: string) => void, patient?: boolean,
+ * }} BlenderAsk
+ * @typedef {{id: string, machine: string, slots: number, purpose: string|null, since: string}} BlenderSlot
  */
 
 const MINUTE = 60 * 1000;
@@ -594,6 +608,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   // 2026-12-04). Picks run one at a time, so two can't take the last slot.
   /** @type {Set<{machine: string, file: string|null, warmPid?: number|null, choosing?: boolean, extra?: number, scripted?: boolean, purpose?: string|null, project?: string, placeId?: string, openedAt?: string, run?: string}>} copies picked but not yet launched; file once delivered; warmPid: claimed warm Studio pid while opening; choosing: it took an empty Studio or starts its own now; extra: its server and players to come (Room.weight - 1); scripted: run_playtest's; purpose, project, placeId, openedAt: what beingMade lists */
   const starting = new Set();
+  /** @type {Set<BlenderSlot>} Blender jobs running, or having their files sent: each takes room as test copies do (blender.slots) */
+  const blenders = new Set();
+  /** Slots Blender jobs take on a machine. @param {string} machine */
+  const blenderOn = (machine) => [...blenders].reduce((n, b) => n + (b.machine === machine ? b.slots : 0), 0);
   /**
    * @typedef {{machine: string, pid: number, windowId: string, launchedAt: number, processFile: string, parkedAt: number, missingSince?: number}} WarmWindow
    *   an empty Studio of the gateway's on its home screen, waiting for a copy (testCopies.keepStudioOpen): no place was ever
@@ -629,11 +647,12 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   const keepOpen = (machine) => rules.get('testCopies.keepStudioOpen', { machine }) !== false;
   /**
    * How many empty Studios the machine has room for: one for each of its test copies at once, less those with a Studio
-   * already. A copy still being made has none yet: it will take one of these. @param {string} machine @param {number} [extra]
+   * already and the slots Blender takes. A copy still being made has none yet: it will take one of these.
+   * @param {string} machine @param {number} [extra]
    */
   const warmRoom = (machine, extra = 0) => {
     const limit = rules.get('testCopies.maxPerMachine', { machine });
-    return limit === null ? Infinity : Math.max(0, Number(limit) - withStudio(machine) - extra);
+    return limit === null ? Infinity : Math.max(0, Number(limit) - withStudio(machine) - blenderOn(machine) - extra);
   };
   /** Removes a warm window from the pool and drops its launcher ownership record. @param {WarmWindow} warm */
   const dropWarm = (warm) => {
@@ -768,14 +787,15 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     return run;
   };
   /**
-   * @typedef {{machine: string, open: number, limit: number, held?: {open: number, starting: number, players: number, other: number}}} Full
-   *   a machine with no room under testCopies.maxPerMachine: open is everything that takes room there, held what it is
+   * @typedef {{machine: string, open: number, limit: number, held?: {open: number, starting: number, players: number, other: number, blender: number}, ahead?: boolean}} Full
+   *   a machine with no room under testCopies.maxPerMachine: open is everything that takes room there, held what it is;
+   *   ahead: it has room, which someone earlier in the line waits for (keptFor)
    */
   /**
    * A full machine in words for agents: "'<machine>': N of M in use (N open, N starting, N for a multiplayer
    * test's server and players)", so a "full" answer agrees with the Devices card's "N of M" and its rows. @param {Full} f
    */
-  const fullTextOf = (f) => `'${f.machine}': ${f.open} of ${f.limit} in use${f.held ? ` (${inUseText(f.held)})` : ''}`;
+  const fullTextOf = (f) => `'${f.machine}': ${f.open} of ${f.limit} in use${f.held && f.open ? ` (${inUseText(f.held)})` : ''}${f.ahead ? ', and someone ahead in line waits for the rest' : ''}`;
   /** @type {Set<() => void>} waiters for room, woken when a slot frees */
   const wakers = new Set();
   const wake = () => { for (const w of [...wakers]) w(); };
@@ -828,10 +848,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     }
   }
 
-  /** Open copies per machine: the registry's live ones plus those still being made. @param {string} machine */
-  const openOn = (machine) => list().filter((c) => c.machine === machine && c.state !== 'built').length + startingOn(machine).filter((s) => !s.file).length;
+  /** What takes a machine's slots: the registry's live copies, those still being made, and Blender. @param {string} machine */
+  const openOn = (machine) => list().filter((c) => c.machine === machine && c.state !== 'built').length + startingOn(machine).filter((s) => !s.file).length + blenderOn(machine);
   /** openOn in parts, for the "full" texts (inUseText). @param {string} machine */
-  const openHeld = (machine) => ({ open: list().filter((c) => c.machine === machine && c.state !== 'built').length, starting: startingOn(machine).filter((s) => !s.file).length, players: 0, other: 0 });
+  const openHeld = (machine) => ({ open: list().filter((c) => c.machine === machine && c.state !== 'built').length, starting: startingOn(machine).filter((s) => !s.file).length, players: 0, other: 0, blender: blenderOn(machine) });
 
   /**
    * The machine for a copy; {full} when the only obstacle is
@@ -840,16 +860,19 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    * why); or the refusal.
    * With record, records a Decision for every machine passed over.
    * @param {string|null} asked @param {boolean} record @param {number} [weight] Studios the copy will run there at once (Room.weight)
-   * @param {boolean} [trial] the trial of a machine out of the playtest pool (Room.trial)
+   * @param {{trial?: boolean, blender?: BlenderAsk, kept?: Set<string>}} [o] trial: the trial of a machine out of the
+   *   playtest pool (Room.trial); blender: it is for a Blender job, which brings its own machines
+   *   and weight and needs no sign-in; kept: machines whose room is someone's ahead in the line (keptFor)
    * @returns {Promise<{machine: string, reach: Reach}|{refusal: Record<string, *>}|{full: Full[]}|{passing: Omit<DecisionInit, 'action'>, why: string}>}
    */
-  async function pickMachine(asked, record, weight = 1, trial = false) {
+  async function pickMachine(asked, record, weight = 1, { trial = false, blender, kept } = {}) {
+    const what = blender ? 'a Blender job' : 'a test copy';
     const ids = router.enabled().map((/** @type {*} */ b) => b.id);
     /** @type {Record<string, {copies: number, queue: number, signIn?: 'signed_in'|'signed_out'|'unknown'}>} */
     const state = {};
     await Promise.all(ids.map(async (/** @type {string} */ id) => {
       const out = state[id] = { copies: openOn(id), queue: deps.queueLength?.(id) ?? 0 };
-      if (signIn) {
+      if (signIn && !blender) {
         // One slow machine must not hold every pick (TEST_COPIES_PICK_SIGN_IN_WAIT_MS): past the wait, what is known so far.
         const slow = Symbol('slow');
         /** @type {NodeJS.Timeout|undefined} */
@@ -865,6 +888,11 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         Object.assign(out, { signIn: problem === slow ? (signIn.problem(id) ? 'signed_out' : signIn.stateOf(id)) : problem ? 'signed_out' : signIn.stateOf(id) });
       }
     }));
+    if (blender) {
+      const found = blender.machines();
+      if (found.refusal) return found.passing ? { passing: found.refusal, why: found.why ?? found.refusal.summary } : { refusal: refuse(found.refusal) };
+      return firstWithRoom(found.candidates, []);
+    }
     const pick = router.pickPlaytestMachines({ asked, state, trial });
     /** @type {Full[]} */
     const full = pick.skipped.filter((s) => s.decision.rule === 'testCopies.maxPerMachine')
@@ -878,62 +906,74 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     }
     if (pick.refusal && pick.passing) return { passing: pick.refusal, why: pick.skipped.map((/** @type {{reason: string}} */ s) => s.reason).join('; ') };
     if (pick.refusal) return { refusal: refuse(pick.refusal) };
-    /** @type {string[]} */
-    const reasons = [];
-    /** @type {DecisionInit|null} */
-    let last = null;
-    /** A machine's Studios could not be listed: it did not answer this time. */
-    let unlisted = false;
-    for (const machine of pick.candidates) {
-      const reach = hostFor(machine);
-      if ('problem' in reach) { last = reach.problem; reasons.push(reach.problem.summary); continue; }
-      const limit = rules.get('testCopies.maxPerMachine', { machine });
-      if (limit === null) return { machine, reach };
-      // Running copies, plus the ones still being made (a launched one is
-      // counted once: by its slot until open() returns, then as a process).
-      const mine = startingOn(machine);
-      /** @type {number} */
-      let open;
-      /** @type {Full['held']} what takes the room, for the "full" texts (inUseText) */
-      let held;
-      try {
-        const procs = await reach.host.listStudioProcesses();
-        if (TEST_COPIES_COUNT_UNTRACKED_PROCESSES) noteUntracked(machine, procs);
-        // A test's server and clients name the copy's file too: they are counted as its test (testSlots), never as copies.
-        const warmPids = warmPidsOn(machine);
-        const openingWarmPids = startingWarmPidsOn(machine);
-        const running = procs.filter((p) => {
-          const file = isPlayProcess(p) || warmPids.has(p.pid) || openingWarmPids.has(p.pid) ? null : copyFileOf(machine, p);
-          return file && !mine.some((s) => s.file && sameFile(s.file, file));
-        }).length;
-        const other = Math.min(running, untracked.get(machine) ?? 0);
-        // TEST_COPIES_COUNT_PLAY_PROCESSES: a multi-client test's server and clients take room as copies do, from the
-        // moment its copy is picked (held room), not only once they run.
-        const players = TEST_COPIES_COUNT_PLAY_PROCESSES ? testSlots(machine, procs) : 0;
-        held = { open: running - other, starting: mine.length, players, other };
-        open = running + mine.length + players;
-      } catch (e) {
-        last = { rule: 'testCopies.maxPerMachine', machine, summary: `Could not check the Studios open on '${machine}'`, agentText: `Could not check the Studios open on '${machine}': ${errorText(e)}`, detail: { machine } };
-        reasons.push(`could not check the Studios open on '${machine}'`);
-        unlisted = true;
-        continue;
+    return firstWithRoom(pick.candidates, full);
+
+    /**
+     * The first of these machines with room; {full} when only room is missing.
+     * @param {string[]} candidates best first @param {Full[]} full machines already known to be full
+     * @returns {ReturnType<typeof pickMachine>}
+     */
+    async function firstWithRoom(candidates, full) {
+      /** @type {string[]} */
+      const reasons = [];
+      /** @type {DecisionInit|null} */
+      let last = null;
+      /** A machine's Studios could not be listed: it did not answer this time. */
+      let unlisted = false;
+      for (const machine of candidates) {
+        const reach = hostFor(machine);
+        if ('problem' in reach) { last = reach.problem; reasons.push(reach.problem.summary); continue; }
+        const limit = rules.get('testCopies.maxPerMachine', { machine });
+        if (limit === null) return { machine, reach };
+        // Running copies, plus the ones still being made (a launched one is
+        // counted once: by its slot until open() returns, then as a process).
+        const mine = startingOn(machine);
+        /** @type {number} */
+        let open;
+        /** @type {Full['held']} what takes the room, for the "full" texts (inUseText) */
+        let held;
+        try {
+          const procs = await reach.host.listStudioProcesses();
+          if (TEST_COPIES_COUNT_UNTRACKED_PROCESSES) noteUntracked(machine, procs);
+          // A test's server and clients name the copy's file too: they are counted as its test (testSlots), never as copies.
+          const warmPids = warmPidsOn(machine);
+          const openingWarmPids = startingWarmPidsOn(machine);
+          const running = procs.filter((p) => {
+            const file = isPlayProcess(p) || warmPids.has(p.pid) || openingWarmPids.has(p.pid) ? null : copyFileOf(machine, p);
+            return file && !mine.some((s) => s.file && sameFile(s.file, file));
+          }).length;
+          const other = Math.min(running, untracked.get(machine) ?? 0);
+          // TEST_COPIES_COUNT_PLAY_PROCESSES: a multi-client test's server and clients take room as copies do, from the
+          // moment its copy is picked (held room), not only once they run.
+          const players = TEST_COPIES_COUNT_PLAY_PROCESSES ? testSlots(machine, procs) : 0;
+          const blenderSlots = blenderOn(machine);
+          held = { open: running - other, starting: mine.length, players, other, blender: blenderSlots };
+          open = running + mine.length + players + blenderSlots;
+        } catch (e) {
+          last = { rule: 'testCopies.maxPerMachine', machine, summary: `Could not check the Studios open on '${machine}'`, agentText: `Could not check the Studios open on '${machine}': ${errorText(e)}`, detail: { machine } };
+          reasons.push(`could not check the Studios open on '${machine}'`);
+          unlisted = true;
+          continue;
+        }
+        // A test of more Studios than the machine ever allows at once has it to itself: waiting would never end.
+        const roomy = open + Math.min(blender ? blender.weight(machine) : weight, limit) <= limit;
+        if (roomy && !kept?.has(machine)) {
+          // playtests.order: with an order set, each pick says where the machine stands in it and how much room it had.
+          const order = /** @type {string[]} */ (rules.get('playtests.order') ?? []);
+          if (record && order.length && !asked && !blender) activity.decide({ rule: 'playtests.order', action: 'other', machine, summary: pickedText(machine, order, limit - open, limit), detail: { machine, order, free: limit - open, limit } });
+          return { machine, reach };
+        }
+        const f = { machine, open, limit, held, ...(roomy ? { ahead: true } : {}) };
+        full.push(f);
+        reasons.push(fullTextOf(f));
+        if (record && candidates.length > 1) activity.decide({ rule: 'testCopies.maxPerMachine', action: 'skip', machine, summary: `Passed over ${fullTextOf(f).replace(':', ` for ${what}:`)}`, detail: { machine, open, limit, ...held } });
       }
-      // A test of more Studios than the machine ever allows at once has it to itself: waiting would never end.
-      if (open + Math.min(weight, limit) <= limit) {
-        // playtests.order: with an order set, each pick says where the machine stands in it and how much room it had.
-        const order = /** @type {string[]} */ (rules.get('playtests.order') ?? []);
-        if (record && order.length && !asked) activity.decide({ rule: 'playtests.order', action: 'other', machine, summary: pickedText(machine, order, limit - open, limit), detail: { machine, order, free: limit - open, limit } });
-        return { machine, reach };
-      }
-      full.push({ machine, open, limit, held });
-      reasons.push(fullTextOf({ machine, open, limit, held }));
-      if (record && pick.candidates.length > 1) activity.decide({ rule: 'testCopies.maxPerMachine', action: 'skip', machine, summary: `Passed over '${machine}' for a test copy: ${open} of ${limit} in use${held ? ` (${inUseText(held)})` : ''}`, detail: { machine, open, limit, ...held } });
+      if (full.length) return { full };
+      /** @type {Omit<DecisionInit, 'action'>} */
+      const none = candidates.length === 1 && last ? last
+        : { rule: blender ? 'blender.allowed' : 'machines.mode', summary: `Refused ${what}: no machine can take one (${reasons.join('; ')})`, agentText: blender ? BLENDER_NO_MACHINE_TEXT : AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE, detail: { reasons: reasons.join('; '), fault: 'gateway', hub: router.hub() ? `'${router.hub()}'` : 'the hub' } };
+      return unlisted ? { passing: none, why: reasons.join('; ') } : { refusal: refuse(none) };
     }
-    if (full.length) return { full };
-    /** @type {Omit<DecisionInit, 'action'>} */
-    const none = pick.candidates.length === 1 && last ? last
-      : { rule: 'machines.mode', summary: `Refused a test copy: no machine can take one (${reasons.join('; ')})`, agentText: AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE, detail: { reasons: reasons.join('; '), fault: 'gateway', hub: router.hub() ? `'${router.hub()}'` : 'the hub' } };
-    return unlisted ? { passing: none, why: reasons.join('; ') } : { refusal: refuse(none) };
   }
 
   /**
@@ -963,12 +1003,24 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   /**
    * Whether a newcomer asking for this machine waits behind someone already in line: only behind those who could take
    * the same room (the same machine, or either one taking any). A full Mac never holds a copy asked for home-pc, and one
-   * waiting for a machine that is away (Place.away) never holds a copy that may go to any.
+   * waiting for a machine that is away (Place.away) never holds a copy that may go to any. Blender jobs wait behind
+   * Blender jobs and copies behind copies; between the two, keptFor holds back only the room itself.
    * @param {string|null} asked @param {Place} place this call's place in line, if it is in it
    */
   const aheadOf = (asked, place) => {
     const at = roomQueue.indexOf(place);
-    return (at < 0 ? roomQueue : roomQueue.slice(0, at)).filter((t) => t.asked === null || t.asked === asked || (asked === null && !t.away));
+    return (at < 0 ? roomQueue : roomQueue.slice(0, at)).filter((t) => Boolean(t.blender) === Boolean(place.blender) && (t.asked === null || t.asked === asked || (asked === null && !t.away)));
+  };
+  /**
+   * The machines whose room is kept for someone of the other kind ahead in the line: a waiting Blender job needs several
+   * slots at once, which copies taking each one as it frees would never leave it, so its nearest machine (Place.near) is
+   * its own until it goes; and a Blender job takes no room a copy ahead of it waits for. Every other machine stays open to
+   * both. @param {Place} place @returns {Set<string>}
+   */
+  const keptFor = (place) => {
+    const at = roomQueue.indexOf(place);
+    const ahead = (at < 0 ? roomQueue : roomQueue.slice(0, at)).filter((t) => !t.away && Boolean(t.blender) !== Boolean(place.blender));
+    return new Set(ahead.flatMap((t) => (t.asked ? [t.asked] : t.blender ? (t.near ? [t.near] : []) : router.playtestMachines())));
   };
   /** Leaves the line, if it is in it (room taken, refused or given up): the next one looks at once. @param {Place} place */
   const leaveLine = (place) => {
@@ -1005,7 +1057,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         // (A trial takes nobody's: only it may go to its machine.)
         const behind = !room.trial && TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED && aheadOf(asked, place).length > 0;
         const got = behind ? null : await oneAtATime(async () => {
-          const picked = await pickMachine(asked, attempt === 0 && !room.trial, Math.max(1, room.weight ?? 1), room.trial === true);
+          const picked = await pickMachine(asked, attempt === 0 && !room.trial, Math.max(1, room.weight ?? 1), { trial: room.trial === true, kept: keptFor(place) });
           if (!('machine' in picked)) return picked;
           const slot = { machine: picked.machine, file: null, extra: Math.max(0, (room.weight ?? 1) - 1), scripted };
           starting.add(slot);
@@ -1052,6 +1104,66 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
           return { refusal: refuse({ rule: 'testCopies.maxPerMachine', machine: detail.machine || undefined, summary: `Refused a test copy: ${fullText}, after waiting ${Math.round(waited / SECOND)}s`, agentText, detail }) };
         }
         await nap(Math.min(TEST_COPIES_ROOM_POLL_MS, waitMs - waited, room.onTicket && !ticketed ? Math.max(0, TEST_COPIES_ROOM_WAIT_MS - waited) : Infinity));
+      }
+    } finally {
+      leaveLine(place);
+    }
+  }
+
+  // ------------------------------------------------------------ Blender jobs (run_blender)
+
+  /**
+   * Room for a Blender job (features/blender), in the same line as test copies, so the two never overfill a machine
+   * together: waits until one of its machines has blender.slots free, or gives up when ask.giveUp says why or no machine
+   * could take it. Empty Studios kept open there make way. release() gives the room back.
+   * @param {BlenderAsk} ask
+   * @returns {Promise<{machine: string, slots: number, release: () => void}|{refusal: Record<string, *>}>}
+   */
+  async function claimBlender(ask) {
+    /** @type {Place} */
+    const place = { asked: ask.asked, blender: true, near: null };
+    try {
+      for (let attempt = 0; ; attempt++) {
+        const gone = ask.giveUp?.();
+        if (gone) return { refusal: { ok: false, error: gone, ended: true } };
+        const behind = aheadOf(ask.asked, place).length;
+        const got = behind ? null : await oneAtATime(async () => {
+          const picked = await pickMachine(ask.asked, attempt === 0, 1, { blender: ask, kept: keptFor(place) });
+          if (!('machine' in picked) || ask.giveUp?.()) return picked;
+          const limit = rules.get('testCopies.maxPerMachine', { machine: picked.machine });
+          const weight = ask.weight(picked.machine);
+          /** @type {BlenderSlot} */
+          const slot = { id: ask.id, machine: picked.machine, slots: limit === null ? weight : Math.min(weight, Number(limit)), purpose: ask.purpose, since: new Date(now()).toISOString() };
+          blenders.add(slot);
+          return { slot };
+        });
+        if (got && 'slot' in got) {
+          const { slot } = got;
+          const { machine } = slot;
+          const kept = warmOn(machine).length + comingOn(machine).length;
+          void trimWarm(machine, warmRoom(machine), 'Blender needs its room');
+          return {
+            machine, slots: slot.slots,
+            release: () => {
+              if (!blenders.delete(slot)) return;
+              wake();
+              if (kept) startEmpty(machine);
+            },
+          };
+        }
+        if (got && 'refusal' in got) return got;
+        // A machine only gone for now is waited for by a job in line; one that just came hears so at once.
+        if (got && 'passing' in got && !ask.patient && !roomQueue.includes(place)) return { refusal: refuse(got.passing) };
+        const full = got && 'full' in got ? got.full : null;
+        place.away = Boolean(got && 'passing' in got);
+        place.near = full ? full.reduce((a, b) => (b.limit - b.open > a.limit - a.open ? b : a)).machine : null;
+        const why = got && 'passing' in got ? got.why : full ? full.map(fullTextOf).join('; ') : `${behind} Blender ${behind === 1 ? 'job is' : 'jobs are'} already waiting for room`;
+        if (!roomQueue.includes(place)) {
+          roomQueue.push(place);
+          activity.decide({ rule: 'testCopies.maxPerMachine', action: 'hold', machine: ask.asked ?? place.near ?? undefined, summary: `Holding a Blender job until room frees: ${why}`, detail: { machine: ask.asked ?? place.near ?? '', why } });
+        }
+        ask.onWait?.(why);
+        await nap(TEST_COPIES_ROOM_POLL_MS);
       }
     } finally {
       leaveLine(place);
@@ -1824,7 +1936,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     // An empty Studio waiting for a copy, or another copy's that started empty, is known by its pid: never this one.
     const known = new Set([...warmPidsOn(copy.machine), ...startingWarmPidsOn(copy.machine), ...list().filter((c) => c.machine === copy.machine && c.target !== id).map((c) => c.pid)]);
     const unread = procs.filter((p) => !p.file && !p.placeId && !known.has(p.pid) && !['server', 'client'].includes(parseProcessRole(p).role ?? ''));
-    if (!proc && unread.length && (deps.studioStatus?.(id) ?? 'gone') !== 'gone') {
+    // One that still answers is open whatever the processes say (its copy was tied to another Studio's process).
+    if (!proc && (deps.studioStatus?.(id) ?? 'gone') !== 'gone' && (unread.length || await studios.mode(id).catch(() => null))) {
       const technical = `no Studio process names ${baseName(copy.file)}. ${copy.machine}: ${processesShown(procs)}`;
       const d = activity.decide({
         constant: 'launches.STUDIO_CLOSE_EXACT_PROCESS_ONLY', action: 'refuse', machine: copy.machine, studio: id,
@@ -2123,7 +2236,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    * Copies open or being made on a machine, as testCopies.maxPerMachine counts them. With kind, only that kind: the
    * Devices card's "N of M" counts 'test' (TEST_COPIES_REFERENCE_COPIES); a copy still being made counts as a test copy.
    * With others, only those run_playtest did not open (it counts its own in its slots), with the slots their
-   * multi-client tests take: held, or by the server and client windows open now, a plain Studio's test included.
+   * multi-client tests take: held, or by the server and client windows open now, a plain Studio's test included. Blender's
+   * slots are in all but the counts of one kind (blenderSlots; Devices lists each job as its own row).
    * @param {string} machine @param {{kind?: 'test'|'reference', others?: boolean}} [o]
    */
   const openCount = (machine, { kind, others = false } = {}) => {
@@ -2135,7 +2249,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       const tests = new Map();
       if (TEST_COPIES_COUNT_PLAY_PROCESSES) for (const s of deps.playSessions?.() ?? []) if (s.machine === machine && s.parent) tests.set(s.parent, (tests.get(s.parent) ?? 0) + 1);
       const plain = [...tests].reduce((a, [parent, n]) => a + (known.has(parent) ? 0 : n), 0);
-      return plain + theirs.length + theirs.reduce((a, c) => a + testExtraSlots(tests.get(c.target) ?? 0, reserved.get(c.target)?.extra), 0) + startingOn(machine).filter((x) => !x.file && !x.scripted).reduce((a, x) => a + 1 + (x.extra ?? 0), 0) + (untracked.get(machine) ?? 0);
+      return blenderOn(machine) + plain + theirs.length + theirs.reduce((a, c) => a + testExtraSlots(tests.get(c.target) ?? 0, reserved.get(c.target)?.extra), 0) + startingOn(machine).filter((x) => !x.file && !x.scripted).reduce((a, x) => a + 1 + (x.extra ?? 0), 0) + (untracked.get(machine) ?? 0);
     }
     if (!kind) return openOn(machine);
     const listed = list().filter((c) => c.machine === machine && c.state !== 'built' && c.kind === kind).length;
@@ -2204,7 +2318,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     open, openForAgent, carryOnTickets, stopTickets, saveFirst, build, testCopyOf, syncCopy, closeCopy, warmWindowOf, closeWarmWindow, closeAllWarm,
     warmWindows: () => warmPool.map((w) => ({ ...w })),
     whileReopening, windowGone, touch, notePlaytest, closeIdle, sweep, list, beingMade, launchingFor, byTarget, openCount, downloadPlace: download,
-    playChildren, stopPlayChildren, playtestMachines, machinesOut, openTrial, reserve,
+    playChildren, stopPlayChildren, playtestMachines, machinesOut, openTrial, reserve, claimBlender,
+    /** The Blender jobs taking room now, and the slots they take on a machine. */
+    blenders: () => [...blenders].map((b) => ({ ...b })),
+    blenderSlots: blenderOn,
     /** Everyone waiting for room looks again now (an update started: run_playtest's waits may end). */
     wakeWaiters: wake,
     /** Copies waiting for room now, across machines (TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED). */
