@@ -756,6 +756,24 @@ export function createFeature(ctx) {
   const cancelledWhy = (callCtx) => (callCtx.runId && cancelled.has(callCtx.runId) ? PLAYTESTS_SCRIPTED_CANCEL_TEXT : null);
   /** Throws once the run is cancelled. @param {RunCallCtx} callCtx */
   const halt = (callCtx) => { const why = cancelledWhy(callCtx); if (why) throw new Error(why); };
+  /** Told as their run is cancelled: its copies that are still opening. @type {Map<string, Set<() => void>>} */
+  const onCancel = new Map();
+  /**
+   * What promise answers, or null as soon as the run is cancelled (promise goes on).
+   * @template T @param {RunCallCtx} callCtx @param {Promise<T>} promise @returns {Promise<T|null>}
+   */
+  async function unlessCancelled({ runId }, promise) {
+    if (!runId) return promise;
+    /** @type {() => void} */
+    let tell = () => {};
+    const told = new Promise((/** @type {(v: null) => void} */ resolve) => { tell = () => resolve(null); });
+    const waiting = onCancel.get(runId) ?? new Set();
+    onCancel.set(runId, waiting.add(tell));
+    try { return await Promise.race([promise, told]); } finally {
+      waiting.delete(tell);
+      if (!waiting.size) onCancel.delete(runId);
+    }
+  }
   /**
    * The update waiting ends queued runs: a normal hold, not a drain one (APP_UPDATE_DRAIN). A drain waits for them, but
    * not when they wait for a trial (playtests.takeOutFailingMachines): none starts while an update waits.
@@ -994,6 +1012,9 @@ export function createFeature(ctx) {
     const purpose = purposeFrom({ intent: callCtx.intent }) ?? label;
     /** Why its machine can no longer hold it (PLAYTESTS_SCRIPTED_ROOM_GONE_TEXT), once seen while it waits for room. @type {string|null} */
     let roomGone = null;
+    /** Cancelled before its copy was open. Kept here: the run's own mark goes as it ends, maybe before the copy looks. @type {string|null} */
+    let given = null;
+    const givenUp = () => (given ??= cancelledWhy(callCtx));
     /**
      * Its machine's slots all taken by Studios outside run_playtest's (copies that would not close, agents' copies)
      * while another machine has room for it now: it goes there. With room nowhere else it keeps waiting here.
@@ -1037,7 +1058,7 @@ export function createFeature(ctx) {
     /** @type {import('../testCopies/copies.js').Room} */
     const room = {
       ...(PLAYTESTS_SCRIPTED_WAIT_FOR_ROOM ? { waitMs: Infinity } : {}),
-      giveUp: () => cancelledWhy(callCtx) ?? (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE && !callCtx.started?.() && endsQueued() ? PLAYTESTS_SCRIPTED_UPDATE_TEXT : null) ?? (roomGone = noRoomLeft()),
+      giveUp: () => givenUp() ?? (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE && !callCtx.started?.() && endsQueued() ? PLAYTESTS_SCRIPTED_UPDATE_TEXT : null) ?? (roomGone = noRoomLeft()),
       onWait: (at) => {
         const was = group.room;
         group.room = at.position;
@@ -1047,22 +1068,25 @@ export function createFeature(ctx) {
       onClaimed: () => { group.room = null; phase('opening'); claimed?.(); },
       beforeLaunch,
       // A slow machine's copy is waited for until its launch connects or fails: a run is no call that must answer in time.
-      wanted: () => !cancelledWhy(callCtx) && !stopping,
+      wanted: () => !givenUp() && !stopping,
       ...(PLAYTESTS_SCRIPTED_OPEN_CHAIN_UNTIL_LAUNCHED ? { onLaunched: launched } : {}),
       ...(weight > 1 ? { weight } : {}),
       // The copies one run spreads over (Copies per run) read as parts of it on Devices.
       ...(callCtx.runId ? { run: callCtx.runId } : {}),
     };
+    // Never launched (or the turn is held to the end): the next launch may go once it ends.
+    const opening = need('testCopies').copies.open(
+      { project: project.id, purpose, ...(machine ? { machine } : {}) },
+      { ...(callCtx.intent ? { intent: callCtx.intent } : {}), rawArgs: { ...(callCtx.rawArgs ?? {}), purpose }, room, ...(saved ? { saved } : {}) },
+    ).finally(launched);
     let reply;
-    try {
-      reply = await need('testCopies').copies.open(
-        { project: project.id, purpose, ...(machine ? { machine } : {}) },
-        { ...(callCtx.intent ? { intent: callCtx.intent } : {}), rawArgs: { ...(callCtx.rawArgs ?? {}), purpose }, room, ...(saved ? { saved } : {}) },
-      );
-    } finally {
-      // Never launched (or the turn is held to the end): the next launch may go.
-      launched();
-      group.room = null;
+    try { reply = await unlessCancelled(callCtx, opening); } finally { group.room = null; }
+    if (!reply && givenUp()) {
+      // Cancelled while it opens (in an empty Studio kept there, say): the run ends now, and the copy closes once it is open.
+      const closing = opening.then((late) => closeUnused(valueOf(late), label)).catch(() => {});
+      tails.add(closing);
+      void closing.finally(() => tails.delete(closing));
+      halt(callCtx);
     }
     const value = valueOf(reply);
     if (value?.ended) {
@@ -1093,20 +1117,29 @@ export function createFeature(ctx) {
       const launchFailed = !connected && Boolean(value?.opened) && value.opened.status !== 'refused';
       const file = value?.opened?.status === 'starting' ? value.opened.place?.file : null;
       const at = value?.machine ?? machine;
-      // Given up on while it still starts (cancelled): closed once it connects (launchSettled), or it would hold its room unused.
-      if (file && !target) late.set(file, label);
       // Still starting: its launch is settled later (launchSettled), and may be the failure that sets off a check of its machine.
       const landed = file && at && health.nearCheck(at, 'copy') ? new Promise((/** @type {(v?: void) => void} */ resolve) => { landing.set(file, () => resolve()); }) : null;
       const error = Object.assign(faulted(said, fault), { machineFault: stale?.here === true, launchFailed, landed, closing: /** @type {Promise<void>|null} */ (null) });
-      // A window that opened but is no use to the run is closed now, not left for the idle sweep; its slot frees once it has.
-      if (target) {
-        openCopies.add(String(target));
-        const closed = await closeCopy(String(target), label, `${label} could not use it`);
-        if (!closed.closed) error.closing = closed.settled;
-      }
+      const closed = await closeUnused(value, label);
+      if (closed && !closed.closed) error.closing = closed.settled;
       throw error;
     }
     return { target: String(target), copy: value };
+  }
+
+  /**
+   * Closes a copy its run has no use for now, not left for the idle sweep; its slot frees once it has. One that still
+   * starts is closed once it connects (launchSettled), or it would hold its room unused.
+   * @param {Record<string, *>|null|undefined} value what copies.open answered @param {string} label
+   */
+  async function closeUnused(value, label) {
+    const target = value?.opened?.target_studio_id;
+    if (target) {
+      openCopies.add(String(target));
+      return closeCopy(String(target), label, `${label} could not use it`);
+    }
+    if (value?.opened?.status === 'starting' && value.opened.place?.file) late.set(value.opened.place.file, label);
+    return null;
   }
 
   /**
@@ -2831,7 +2864,9 @@ export function createFeature(ctx) {
       w.reject(new Error(PLAYTESTS_SCRIPTED_CANCEL_TEXT));
       dropped += 1;
     }
+    for (const tell of onCancel.get(id) ?? []) tell();
     deps.testCopies?.copies?.wakeWaiters?.();
+    const opening = entry.groups.some((/** @type {Group} */ g) => g.phase === 'opening');
     // The copies it is using: taken from the run now (it closes none of them again), Play stopped, then closed.
     const targets = run.copies.filter((t) => openCopies.has(t));
     for (const t of targets) openCopies.delete(t);
@@ -2840,7 +2875,7 @@ export function createFeature(ctx) {
       constant: 'playtests.PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY', action: targets.length ? 'close' : 'other',
       summary: targets.length
         ? `${run.label} (${id}) cancelled by ${byOwner ? 'the session that started it' : 'another session (the one that started it has ended)'}: Play stops and ${targets.join(', ')} ${targets.length === 1 ? 'closes' : 'close'}${dropped ? `; ${dropped} of its copies still in line left it` : ''}`
-        : `${run.label} (${id}) cancelled by ${byOwner ? 'the session that started it' : 'another session (the one that started it has ended)'}: it left the line before it had a copy`,
+        : `${run.label} (${id}) cancelled by ${byOwner ? 'the session that started it' : 'another session (the one that started it has ended)'}: ${opening ? 'its copy was still opening, and closes once it is open' : 'it left the line before it had a copy'}`,
       detail: { run: id, project: run.project, copies: targets.join(', '), dropped },
     });
     for (const t of targets) {
@@ -2852,7 +2887,7 @@ export function createFeature(ctx) {
     }
     admit();
     moved();
-    return { value: { ok: true, run: id, cancelled: targets.length ? 'running' : 'queued', ...(targets.length ? { closing: targets } : {}), next: `It ends at its next step; playtest_result {run: '${id}'} gives its answer.` }, isError: false };
+    return { value: { ok: true, run: id, cancelled: targets.length ? 'running' : opening ? 'opening' : 'queued', ...(targets.length ? { closing: targets } : {}), next: `It ends at its next step; playtest_result {run: '${id}'} gives its answer.` }, isError: false };
   }
 
   /** A passing game's part on one line: "3/3, 1 skipped, 0 known red". @param {Record<string, *>|undefined} part */
