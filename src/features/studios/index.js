@@ -1092,13 +1092,17 @@ export function createFeature(ctx) {
    * STUDIO_LAUNCH_START_PAGE_SETTLE_MS, that answers "Place is not open" when
    * asked now: a launch that came up on Studio's Start Page
    * (STUDIO_LAUNCH_START_PAGE_FAIL_MS). Windows a test copy or a place file
-   * names are loading a place, so they are never it. Its id, else null.
-   * @param {string} machine @param {number} since @returns {Promise<string|null>}
+   * names are loading a place, so they are never it. Only a window of the
+   * launch's own process (pid): another Studio's home screen, a person's or an
+   * empty one kept for a test copy, may have come up since. Its id, else null.
+   * @param {string} machine @param {number} since @param {number} pid @returns {Promise<string|null>}
    */
-  async function startPageWindow(machine, since) {
+  async function startPageWindow(machine, since, pid) {
     for (const [fullId, s] of listed.get(machine) ?? []) {
       if (s.firstSeenAt < since || clock.now() - s.firstSeenAt < STUDIO_LAUNCH_START_PAGE_SETTLE_MS) continue;
       if (recentlyClosed(fullId) || health.blocked(fullId) || hooks.testCopyOf?.(fullId) || /\.rbxlx?$/i.test(String(s.name ?? ''))) continue;
+      const found = await processOf(fullId).catch(() => null);
+      if (!found || !('pid' in found) || Number(found.pid) !== Number(pid)) continue;
       const entry = await places.probe(fullId).catch(() => null);
       if (entry?.noPlaceOpen) return fullId;
     }
