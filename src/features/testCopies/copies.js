@@ -45,7 +45,7 @@ import {
   TEST_COPIES_UNPLAYED_TEXT, TEST_COPIES_REFERENCE_COPIES, TEST_COPIES_COUNT_PLAY_PROCESSES, TEST_COPIES_HUB_SAVE_PROBE_FIRST,
   TEST_COPIES_TICKET_AFTER_ROOM_WAIT, TEST_COPIES_TICKETS_KEPT, TEST_COPIES_TICKET_NEXT_TEXT, TEST_COPIES_TICKET_ID_BYTES,
   TEST_COPIES_TICKET_RESTARTED_HARNESS_TEXT, TEST_COPIES_TICKET_RESTARTED_TEXT,
-  TEST_COPIES_RECENT_OPENINGS, TEST_COPIES_TOOLS_LISTED_POLL_MS, TEST_COPIES_TOOLS_LISTED_WAIT_MS,
+  TEST_COPIES_RECENT_OPENINGS, TEST_COPIES_UNKNOWN_EMPTY_STUDIO_HOLDS_MORE, TEST_COPIES_UNKNOWN_EMPTY_STUDIO_TEXT, TEST_COPIES_TOOLS_LISTED_POLL_MS, TEST_COPIES_TOOLS_LISTED_WAIT_MS,
   TEST_COPIES_EMPTY_STUDIO_READY_MS, TEST_COPIES_EMPTY_STUDIO_SETTLE_MS, TEST_COPIES_TRIAL_PLACE,
 } from '../../constants/testCopies.js';
 import { noPipelineLog } from '../../core/pipelineLog.js';
@@ -672,7 +672,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    */
   async function evictWarm(warm, why = '', reason, tookFile = null) {
     dropWarm(warm);
-    /** @type {{ended: boolean, left?: string}} */
+    /** @type {{ended: boolean, left?: string, unknown?: boolean}} */
     let done;
     try {
       done = await launcher.endKept(warm, { tookFile });
@@ -680,8 +680,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       return { ok: false, target_studio_id: warm.windowId, closed: false, error: `Could not close kept Studio (pid ${warm.pid}) on '${warm.machine}': ${errorText(e)}` };
     }
     if (!done.ended) {
-      const message = `left the Studio kept open on '${warm.machine}' (pid ${warm.pid}) open${why ? `, though the gateway no longer needs it (${why})` : ''}: ${done.left}. It is no longer the gateway's`;
-      launcher.homeScreenDone?.(warm.machine, warm.pid, `left open: ${done.left}`);
+      const message = `left the Studio kept open on '${warm.machine}' (pid ${warm.pid}) open${why ? `, though the gateway no longer needs it (${why})` : ''}: ${done.left}. ${done.unknown ? 'The gateway looks again until it can tell' : "It is no longer the gateway's"}`;
+      launcher.homeScreenDone?.(warm.machine, warm.pid, `left open: ${done.left}`, done.unknown ? { unknown: done.left } : {});
       activity.event({ type: 'test-copy', machine: warm.machine, studio: warm.windowId, keptStudio: true, message });
       return { ok: false, target_studio_id: warm.windowId, closed: false, left: true, error: message };
     }
@@ -701,6 +701,31 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       await evictWarm(oldest, why).catch(() => {});
     }
   }
+  /** Machines whose hold (emptyStudiosHeld) was put down as a Decision; one each time it begins. @type {Set<string>} */
+  const heldSaid = new Set();
+  /**
+   * TEST_COPIES_UNKNOWN_EMPTY_STUDIO_HOLDS_MORE: why no more empty Studios start on a machine now, or null. For gateway_status too.
+   * @param {string} machine @returns {{why: string, since: string, pid?: number}|null}
+   */
+  function emptyStudiosHeld(machine) {
+    const [first] = TEST_COPIES_UNKNOWN_EMPTY_STUDIO_HOLDS_MORE ? launcher.unknownEmpties?.(machine) ?? [] : [];
+    if (!first) return null;
+    return { why: fill(TEST_COPIES_UNKNOWN_EMPTY_STUDIO_TEXT, { why: first.why }), since: new Date(first.since).toISOString(), ...(first.pid ? { pid: first.pid } : {}) };
+  }
+  /** Looks again at a machine's empty Studios that could not be told: one that is empty waits for the next copy, or ends when none is needed. @param {string} machine */
+  async function settleUnknown(machine) {
+    if (!launcher.unknownEmpties?.(machine).length) return;
+    for (const found of await launcher.lookAtUnknown(machine)) {
+      /** @type {WarmWindow} */
+      const warm = { ...found, processFile: '', parkedAt: now() };
+      const room = warmOn(machine).length + comingOn(machine).length < warmRoom(machine);
+      warmPool.push(warm);
+      launcher.noteWarmStartPage?.(warm);
+      if (room && !ending) activity.event({ type: 'test-copy', machine, studio: warm.windowId, keptStudio: true, message: `the empty Studio on '${machine}' (pid ${warm.pid}) that could not be told is empty: it waits on its home screen for the next copy` });
+      else await evictWarm(warm, 'no copy needs it');
+    }
+    if (!launcher.unknownEmpties(machine).length) heldSaid.delete(machine);
+  }
   /**
    * testCopies.keepStudioOpen: a copy closed, and its Studio ended with it (Studio holds on to gigabytes of a place it
    * closed). An empty one starts in its stead, at its turn between Studio starts, and waits on its home screen.
@@ -710,6 +735,14 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     if (ending || !keepOpen(machine) || typeof launcher.openHomeScreen !== 'function' || !studios.opensInStartPage?.(machine)) return;
     if (!playtestsAllowed(machine) || signIn?.problem(machine)) return;
     if (warmOn(machine).length + comingOn(machine).length >= warmRoom(machine)) return;
+    const held = emptyStudiosHeld(machine);
+    if (held) {
+      if (!heldSaid.has(machine)) {
+        heldSaid.add(machine);
+        activity.decide({ constant: 'testCopies.TEST_COPIES_UNKNOWN_EMPTY_STUDIO_HOLDS_MORE', action: 'skip', machine, summary: `No empty Studio starts on '${machine}' for the next test copy: ${held.why}`, detail: { since: held.since, pid: held.pid ?? null } });
+      }
+      return;
+    }
     /** @type {ComingStudio} */
     const entry = { machine, pid: null, claimed: false, ready: Promise.resolve(null) };
     coming.add(entry);
@@ -2070,6 +2103,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
 
     // testCopies.keepStudioOpen: kept Studios stay until the setting or the machine's mode changes, its test copies at
     // once are lowered, Studio signs out there, or the window is gone.
+    for (const machine of listedMachines ?? []) await settleUnknown(machine).catch((e) => activity.event({ type: 'test-copy', machine, keptStudio: true, message: `could not look at the empty Studios on '${machine}' again: ${errorText(e)}` }));
     for (const warm of [...warmPool]) {
       const { machine } = warm;
       if (listedMachines?.has(machine)) {
@@ -2335,6 +2369,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   return {
     open, openForAgent, carryOnTickets, stopTickets, saveFirst, build, testCopyOf, syncCopy, closeCopy, warmWindowOf, closeWarmWindow, closeAllWarm,
     warmWindows: () => warmPool.map((w) => ({ ...w })),
+    emptyStudiosHeld,
     /** How long a machine's last test copies took from being made to their window connecting, newest first; connected: false: it had not after that long. @param {string} machine */
     recentOpenings: (machine) => (openings.get(machine) ?? []).map((o) => ({ ...o })),
     whileReopening, windowGone, touch, notePlaytest, closeIdle, sweep, list, beingMade, launchingFor, byTarget, openCount, downloadPlace: download,

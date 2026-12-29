@@ -28,7 +28,7 @@ import { baseName, isTestCopyFile, isWindowsPath, normalizeFile, sameFile, withL
 import { signedOutMessage } from '../signIn/scan.js';
 import { launchedProcess, titledPlace } from './processMatch.js';
 import {
-  STUDIO_LAUNCH_CLOSED_SKIPS_COOLDOWN, STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, STUDIO_LAUNCH_CONNECT_TIMEOUT_MS_TEXT, STUDIO_LAUNCH_FAILED_TEXT,
+  STUDIO_LAUNCH_PID_REUSE_SLACK_MS, STUDIO_LAUNCH_CLOSED_SKIPS_COOLDOWN, STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, STUDIO_LAUNCH_CONNECT_TIMEOUT_MS_TEXT, STUDIO_LAUNCH_FAILED_TEXT,
   STUDIO_LAUNCH_IDENTIFY_POLL_MS, STUDIO_LAUNCH_IDENTIFY_TIMEOUT_MS, STUDIO_LAUNCH_IN_BACKGROUND, STUDIO_LAUNCH_MAX_WAIT_MS,
   STUDIO_LAUNCH_ONE_PER_MACHINE_AT_ONCE, STUDIO_LAUNCH_PLACE_FILE_RULES, STUDIO_LAUNCH_PLACE_FILE_RULES_TEXT,
   STUDIO_LAUNCH_POLL_MS, STUDIO_LAUNCH_RECORD_LIMIT, STUDIO_LAUNCH_RECORD_TTL_MS, STUDIO_LAUNCH_REFUSE_UNKNOWN_UNIVERSE,
@@ -76,6 +76,8 @@ import { machineMode, openPlaceHere } from '../../core/machineMode.js';
  * @property {string} [name]
  * @property {boolean} [testCopy]
  * @property {boolean} [homeScreen]      an empty Studio started for the next test copy (testCopies.keepStudioOpen); 'starting' until a copy opens in it or it ends
+ * @property {number[]} [before]         homeScreen: the Studio processes there right before it was started
+ * @property {UnknownStudio} [unknown]   homeScreen: it may still run, and what is open in it could not be told; looked at again until it can (lookAtUnknown)
  * @property {boolean} [reusedWindow]    opened in a Studio kept on its home screen (testCopies.keepStudioOpen), not started for it
  * @property {string|null} [processFile]  the place file on its process's command line when that is not the place's own; '' for a Studio started on its home screen (no file)
  * @property {boolean} [byUser]       the user opened it from the dashboard: their own Studio, not the gateway's (openedAs says launched: false)
@@ -85,6 +87,8 @@ import { machineMode, openPlaceHere } from '../../core/machineMode.js';
  * @property {boolean} [closedByGateway]
  * @property {string} [undoBaseline]
  *
+ * @typedef {{since: number, why: string, candidates?: number[]}} UnknownStudio  since when, and why; candidates: with no pid
+ *   (its start was never confirmed), the processes that may be it
  * @typedef {{ok: boolean, status: string, machine?: string, place?: *, message?: string, [k: string]: *}} Answer
  * @typedef {{result: Answer}|{watch: {record: LaunchRecord, promise: Promise<LaunchRecord>, label: string}}} Outcome
  */
@@ -94,6 +98,7 @@ const TERMINAL = new Set(['connected', 'open_without_mcp', 'failed', 'closed']);
 const SECOND = 1000;
 const NO_PLACE_OPEN = /Place is not open/i; // not-a-rule: Studio's own answer on its Start Page
 const NO_ANSWER = /timed out|while 'open_place' ran/i; // not-a-rule: open_place ran and never answered, unlike Studio's own refusals
+const NO_REPLY = /did not answer/i; // not-a-rule: the machine's app took the request and never answered (deviceLink.js)
 const STILL_CLOSING = /Does not meet open place requirements/i; // not-a-rule: Studio's own words while its last place is closing
 
 /** Whether a listed window shows this file. Studio lists a window's file as the place opens; its name can stay empty many seconds longer. @param {import('./studios.js').Listed} s @param {string} file */
@@ -190,7 +195,9 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
 
   function save() {
     const cutoff = now() - STUDIO_LAUNCH_RECORD_TTL_MS;
-    records = records.filter((r) => Math.max(r.launchedAt, r.reusedWindow ? r.outcomeAt ?? now() : 0) > cutoff || !TERMINAL.has(r.outcome)).slice(-STUDIO_LAUNCH_RECORD_LIMIT);
+    records = records.filter((r) => Math.max(r.launchedAt, r.reusedWindow ? r.outcomeAt ?? now() : 0) > cutoff || !TERMINAL.has(r.outcome) || r.unknown);
+    // One that may still run is never forgotten for being old.
+    records = records.filter((r, i) => i >= records.length - STUDIO_LAUNCH_RECORD_LIMIT || r.unknown);
     if (loaded.error) return;
     wanted++;
     writing ??= writeLoop();
@@ -973,7 +980,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
       }
       const before = kept ? new Set((await host.listStudioProcesses({ fresh: true })).map((p) => p.pid)) : new Set();
       if (cancelled()) return say(false, 'failed', 'no longer needed; nothing was launched');
-      const record = addRecord({ key, machine, place: {}, launched: true, pid: null, launchedAt: now(), outcome: 'launching', ...(byUser ? { byUser: true } : {}), ...(kept ? { homeScreen: true, processFile: '' } : {}) });
+      const record = addRecord({ key, machine, place: {}, launched: true, pid: null, launchedAt: now(), outcome: 'launching', ...(byUser ? { byUser: true } : {}), ...(kept ? { homeScreen: true, processFile: '', before: [...before] } : {}) });
       activity.event({ type: 'open-place', machine, message: `${key}: launching` });
       await prepareLaunch(machine);
       /** @type {{pid: number|null}|undefined} */
@@ -981,12 +988,15 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
       try {
         launched = await host.launch({ startPage: true }, { background: STUDIO_LAUNCH_IN_BACKGROUND });
       } catch (e) {
+        // No answer is no "no": Studio may be starting there all the same.
+        if (kept && NO_REPLY.test(errorText(e))) record.unknown = { since: now(), why: 'the machine did not answer when it was started' };
         settle(record, 'failed', `Launching Studio on '${machine}' failed: ${e instanceof Error ? e.message : e}`);
         return say(false, 'failed', record.message ?? 'Studio could not be launched');
       }
       if (kept) {
         const pid = await newEmptyProcess(host, before, launched?.pid ?? null);
         if (!pid) {
+          record.unknown = { since: now(), why: 'which Studio process it is could not be told' };
           settle(record, 'failed', `Studio was launched on '${machine}' but no one new Studio process with no place appeared within ${seconds(STUDIO_LAUNCH_IDENTIFY_TIMEOUT_MS)}s.`);
           return say(false, 'failed', record.message ?? '');
         }
@@ -1081,7 +1091,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
    * place open, or that cannot be told, is left open, and is the person's from then on. tookFile: the copy Studio was
    * asked to open in it while it was empty and never answered for, so what is in it is that copy.
    * @param {KeptStudio} kept @param {{tookFile?: string|null}} [o]
-   * @returns {Promise<{ended: boolean, left?: string}>} ended: it runs no more; left: why it was left open
+   * @returns {Promise<{ended: boolean, left?: string, unknown?: boolean}>} ended: it runs no more; left: why it was left open; unknown: because it cannot be told
    */
   async function endKept(kept, { tookFile = null } = {}) {
     const reach = hostFor(kept.machine);
@@ -1089,7 +1099,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     const holds = await openIn(reach.host, kept, tookFile);
     if (holds === 'gone') return { ended: true };
     if (holds === 'place') return { ended: false, left: 'a place is open in it' };
-    if (holds === 'unknown' && !tookFile) return { ended: false, left: 'whether a place is open in it could not be told' };
+    if (holds === 'unknown' && !tookFile) return { ended: false, left: 'whether a place is open in it could not be told', unknown: true };
     await reach.host.stopStudio(kept.pid, { file: null });
     return { ended: true };
   }
@@ -1098,17 +1108,89 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   async function endEmpty(record, why, windowId = record.startPageWindow ?? null) {
     let said = why;
     try {
-      const { left } = record.pid ? await endKept({ machine: record.machine, pid: record.pid, launchedAt: record.launchedAt, windowId }) : {};
+      const { left, unknown } = record.pid ? await endKept({ machine: record.machine, pid: record.pid, launchedAt: record.launchedAt, windowId }) : {};
       if (left) said = `${why}; left open: ${left}`;
+      if (left && unknown) record.unknown = { since: now(), why: left };
+      // The gateway stopped while it was being started: it may have come up since.
+      if (!record.pid && record.outcome === 'launching') record.unknown = { since: now(), why: 'the gateway stopped while it was started' };
     } catch (e) { said = `${why}; it could not be ended: ${errorText(e)}`; }
     settle(record, 'closed', said);
     return said;
   }
 
-  /** An empty Studio is no longer waiting for a copy (one opened in it, or it ended): its record settles closed. @param {string} machine @param {number} pid @param {string} message */
-  function homeScreenDone(machine, pid, message) {
+  /**
+   * An empty Studio is no longer waiting for a copy (one opened in it, or it ended): its record settles closed.
+   * unknown: it still runs, and what is open in it could not be told, for this reason (lookAtUnknown).
+   * @param {string} machine @param {number} pid @param {string} message @param {{unknown?: string}} [o]
+   */
+  function homeScreenDone(machine, pid, message, { unknown } = {}) {
     const record = records.findLast((r) => r.homeScreen && r.machine === machine && r.pid === pid && !TERMINAL.has(r.outcome));
-    if (record) settle(record, 'closed', message);
+    if (!record) return;
+    if (unknown) record.unknown = { since: now(), why: unknown };
+    settle(record, 'closed', message);
+  }
+
+  /** The empty Studios started on a machine that may still run while what is open in them cannot be told, oldest first. @param {string} machine @returns {{pid: number|null, since: number, why: string}[]} */
+  const unknownEmpties = (machine) => records.flatMap((r) => (r.unknown && r.machine === machine ? [{ pid: r.pid, since: r.unknown.since, why: r.unknown.why }] : []));
+
+  /**
+   * Looks at those again. One that ended, or that a person opened a place in, is let go; one that is empty is the
+   * gateway's again: answered here when its home screen is listed (the caller keeps it for a copy or ends it), ended
+   * now when not. One whose start was never confirmed is first told by its process: the only one with no place that came
+   * up while it could have. Never a guess: once a second such process was seen, neither is touched.
+   * @param {string} machine @returns {Promise<{machine: string, pid: number, windowId: string, launchedAt: number}[]>}
+   */
+  async function lookAtUnknown(machine) {
+    /** @type {{machine: string, pid: number, windowId: string, launchedAt: number}[]} */
+    const empty = [];
+    const reach = hostFor(machine);
+    if ('problem' in reach) return empty;
+    const { host } = reach;
+    for (const record of records.filter((r) => r.unknown && r.machine === machine)) {
+      const letGo = (/** @type {string} */ message) => {
+        delete record.unknown;
+        record.message = message;
+        save();
+        activity.event({ type: 'open-place', machine, keptStudio: true, message: `the empty Studio started on '${machine}'${record.pid ? ` (pid ${record.pid})` : ''} that could not be told is settled: ${message}` });
+      };
+      if (!record.pid) {
+        const procs = await host.listStudioProcesses({ fresh: true }).catch(() => null);
+        if (!procs || !record.unknown) continue;
+        const { unknown } = record;
+        const until = record.launchedAt + STUDIO_LAUNCH_CONNECT_TIMEOUT_MS;
+        const cameUp = (/** @type {PlaceProcess} */ p) => {
+          const at = p.age != null ? now() - p.age * SECOND : now();
+          return at >= record.launchedAt - STUDIO_LAUNCH_PID_REUSE_SLACK_MS && at <= until;
+        };
+        const maybe = procs.filter((p) => !p.file && !p.placeId && !record.before?.includes(p.pid) && cameUp(p) && !records.some((r) => r !== record && r.pid === p.pid));
+        const seen = [...new Set([...(unknown.candidates ?? []), ...maybe.map((p) => p.pid)])];
+        if (seen.length !== (unknown.candidates?.length ?? 0)) { unknown.candidates = seen; save(); }
+        const left = seen.filter((pid) => procs.some((p) => p.pid === pid));
+        if (!left.length) { if (now() > until) letGo(seen.length ? 'it ended' : 'no Studio came up'); continue; }
+        // While another could still come up, which one is it is not settled.
+        if (seen.length > 1 || now() <= until) continue;
+        record.pid = left[0];
+        save();
+      }
+      const { pid } = record;
+      const windowId = await startPageWindowOf(machine, pid).catch(() => null);
+      // Its window as it was known before still says what is open there, though no longer which process it is.
+      const asked = { machine, pid, launchedAt: record.launchedAt, windowId: windowId ?? record.startPageWindow ?? null };
+      const holds = await openIn(host, asked);
+      if (!record.unknown || holds === 'unknown') continue;
+      if (holds === 'gone') { letGo('it ended'); continue; }
+      if (holds !== 'empty') { letGo('a place is open in it, so it is left to whoever opened it'); continue; }
+      if (windowId) {
+        letGo('it is empty');
+        Object.assign(record, { outcome: 'starting', startPageWindow: windowId });
+        save();
+        empty.push({ machine, pid, windowId, launchedAt: record.launchedAt });
+        continue;
+      }
+      const done = await endKept(asked).catch(() => null);
+      if (done?.ended) letGo('it was empty, and has been ended');
+    }
+    return empty;
   }
 
   /**
@@ -1337,7 +1419,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   }
 
   return {
-    open, openStartPage, openHomeScreen, homeScreenDone, endKept, openInWarmWindow, noteWarmStartPage, dropWarmStartPage, openedAs, stateOf, setUndoBaseline, markClosed, isClosed, isStarting, isOpening, resumeLeftover, summary, quietWindow, recentOpens,
+    open, openStartPage, openHomeScreen, homeScreenDone, endKept, unknownEmpties, lookAtUnknown, openInWarmWindow, noteWarmStartPage, dropWarmStartPage, openedAs, stateOf, setUndoBaseline, markClosed, isClosed, isStarting, isOpening, resumeLeftover, summary, quietWindow, recentOpens,
     /** @param {(machine: string) => Promise<void>} fn  runs under the machine lock right before each launch there */
     setBeforeLaunch(fn) { beforeLaunch = fn; },
     /** Before a restart: waiting calls answer 'starting' now; the record on disk lets the next process pick the window up. */
