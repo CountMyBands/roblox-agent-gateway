@@ -999,25 +999,26 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   /** @type {Place[]} copies waiting for room, first come first served (TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED) */
   const roomQueue = [];
   /**
-   * Whether a newcomer asking for this machine waits behind someone already in line: only behind those who could take
-   * the same room (the same machine, or either one taking any). A full Mac never holds a copy asked for home-pc, and one
-   * waiting for a machine that is away (Place.away) never holds a copy that may go to any. Blender jobs wait behind
-   * Blender jobs and copies behind copies; between the two, keptFor holds back only the room itself.
+   * Whether a newcomer asking for this machine waits behind someone already in line: only behind those asking for the
+   * same machine or for any. One that may go to any machine does not wait behind those asking for one: a full Mac would
+   * hold it, and everyone behind it, while other machines stand empty. keptFor keeps their machines' room for them.
+   * Blender jobs wait behind Blender jobs and copies behind copies; between the two, keptFor holds back only the room itself.
    * @param {string|null} asked @param {Place} place this call's place in line, if it is in it
    */
   const aheadOf = (asked, place) => {
     const at = roomQueue.indexOf(place);
-    return (at < 0 ? roomQueue : roomQueue.slice(0, at)).filter((t) => Boolean(t.blender) === Boolean(place.blender) && (t.asked === null || t.asked === asked || (asked === null && !t.away)));
+    return (at < 0 ? roomQueue : roomQueue.slice(0, at)).filter((t) => Boolean(t.blender) === Boolean(place.blender) && (t.asked === null || t.asked === asked));
   };
   /**
-   * The machines whose room is kept for someone of the other kind ahead in the line: a waiting Blender job needs several
+   * The machines whose room is kept for someone ahead in the line. For one that may go to any machine: those that copies
+   * (or Blender jobs) of its own kind ahead of it ask for. And those of the other kind: a waiting Blender job needs several
    * slots at once, which copies taking each one as it frees would never leave it, so its nearest machine (Place.near) is
    * its own until it goes; and a Blender job takes no room a copy ahead of it waits for. Every other machine stays open to
    * both. @param {Place} place @returns {Set<string>}
    */
   const keptFor = (place) => {
     const at = roomQueue.indexOf(place);
-    const ahead = (at < 0 ? roomQueue : roomQueue.slice(0, at)).filter((t) => !t.away && Boolean(t.blender) !== Boolean(place.blender));
+    const ahead = (at < 0 ? roomQueue : roomQueue.slice(0, at)).filter((t) => !t.away && (Boolean(t.blender) !== Boolean(place.blender) || (place.asked === null && t.asked !== null)));
     return new Set(ahead.flatMap((t) => (t.asked ? [t.asked] : t.blender ? (t.near ? [t.near] : []) : router.playtestMachines())));
   };
   /** Leaves the line, if it is in it (room taken, refused or given up): the next one looks at once. @param {Place} place */
