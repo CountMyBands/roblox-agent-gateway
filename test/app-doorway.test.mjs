@@ -582,15 +582,25 @@ test('a held call whose client takes a stream gets one at once that keeps talkin
 });
 
 test('a held call whose gateway never comes back ends with the hold text as an event on its stream', { timeout: 20_000 }, async () => {
+  let closing = false;
+  /** @type {() => void} */
+  let portClosed = () => {};
+  const closedPort = new Promise((done) => { portClosed = () => done(undefined); });
   await withDoorway({ holdMs: 400 }, async ({ origin, upstreamPort }) => {
     const gw = await fakeGateway(upstreamPort, {
-      handle: (_req, res) => { res.writeHead(503, { [DRAINING_HEADER]: UPDATE_HOLD }); res.end(); },
+      // The port closes right after an answer, while the doorway waits updateRetryMs before its next ask: closed at any
+      // other moment, an ask already connected but not yet taken is reset, and the doorway rightly says that call may
+      // have run instead (2026-12-29: this test failed about one run in twenty that way).
+      handle: (_req, res) => {
+        res.writeHead(503, { [DRAINING_HEADER]: UPDATE_HOLD });
+        if (closing) { closing = false; res.once('finish', () => gw.server.close(() => portClosed())); }
+        res.end();
+      },
     });
     const res = await post(`${origin}/mcp`, CALL, { accept: 'application/json, text/event-stream' });
     await sleep(200);
-    // A graceful close, as a gateway that drains: an ask already on its way is answered, never cut mid-request
-    // (the doorway never replays a POST it lost, so a cut one would end with that text instead).
-    await new Promise((done) => gw.server.close(() => done()));
+    closing = true;
+    await closedPort;
     const text = await res.text();
     assert.match(text, /event: message\ndata: \{"jsonrpc":"2.0","id":7,"error"/);
     assert.match(text, /did not come back within/);

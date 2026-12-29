@@ -8,6 +8,8 @@
 //   override(file, source)  serves other code for one dashboard file (a view that throws)
 //   answer(fn)     fn({method, path, body, json}) sees every /api answer on its way back (path without /api) and may
 //                  return {status, json} to answer that instead; null passes it through, answer(null) stops
+//   refuse(fn)     fn({method, path}) sees every /api call before the gateway does and may return {status, json}: the
+//                  gateway never gets that call, so nothing changes there; refuse(null) stops
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -25,11 +27,15 @@ export async function startDashboardServer({ upstream }) {
   const overrides = new Map();
   /** @type {((o: {method: string, path: string, body: *, json: *}) => ({status?: number, json: *}|null|undefined|Promise<*>))|null} */
   let answering = null;
+  /** @type {((o: {method: string, path: string}) => ({status: number, json: *}|null|undefined))|null} */
+  let refusing = null;
   const server = http.createServer(async (req, res) => {
     const url = new URL(String(req.url), 'http://x');
     try {
       if (url.pathname.startsWith('/api/')) {
         if (mode === 'api500') { res.writeHead(500, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: 'broken on purpose (test)' })); return; }
+        const no = refusing?.({ method: String(req.method), path: url.pathname.slice('/api'.length) });
+        if (no) { req.resume(); res.writeHead(no.status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(no.json)); return; }
         const chunks = [];
         for await (const c of req) chunks.push(c);
         const headers = { [NETWORK_ADMIN_TOKEN_HEADER]: up.token };
@@ -70,6 +76,8 @@ export async function startDashboardServer({ upstream }) {
     override(file, source) { if (source === null) overrides.delete(file); else overrides.set(file, source); },
     /** @param {typeof answering} fn */
     answer(fn) { answering = fn; },
+    /** @param {typeof refusing} fn */
+    refuse(fn) { refusing = fn; },
     /** The server goes away: every open connection is cut and the port refuses. */
     async stop() { server.closeAllConnections(); await new Promise((resolve) => server.close(() => resolve(null))); },
     /** And comes back on the same port. */

@@ -2060,6 +2060,57 @@ test('run_playtest: a unit answer cut short names its failing case and says why,
   assert.equal(failures.length, 2);
 });
 
+// ------------------------------------------------------------ long suite reports (PLAYTESTS_SCRIPTED_REPORT_PART_BYTES)
+
+const ANSWER_LIMIT = 100_000; // not-a-rule: about where execute_luau cuts an answer
+/** What Studio answers a poll for this report: as report-part.luau does it (whole when the poll asks for no part), cut at execute_luau's limit. */
+function studioAnswer(report, code) {
+  const from = Number(/local from = (\d+)/.exec(code)?.[1] ?? 0);
+  const most = Number(/#raw <= (\d+) then return raw/.exec(code)?.[1] ?? 0);
+  const bytes = Buffer.from(report);
+  if (!from || (from === 1 && bytes.length <= most)) return report.slice(0, ANSWER_LIMIT);
+  let to = Math.min(from + most - 1, bytes.length);
+  while (to < bytes.length && (bytes[to] & 0xC0) === 0x80) to--; // not-a-rule: a UTF-8 continuation byte
+  return `PART ${to < bytes.length ? to + 1 : 0} ${bytes.length}\n${bytes.subarray(from - 1, to).toString('utf8')}`.slice(0, ANSWER_LIMIT);
+}
+/** A suite's cases whose metrics make the report longer than two answers, with characters of several bytes in them. */
+const longCases = (suite, extra = {}) => Array.from({ length: 50 }, (_, i) => ({ Suite: suite, Case: `case ${i}`, Status: 'pass', Seconds: 0.1, Side: 'Server', Metrics: { trace: 'é→x'.repeat(1000 + i) }, ...extra })); // not-a-rule: a long report
+
+test('run_playtest: a suite whose report is longer than one answer is read in parts, every case of it, and passes', async () => {
+  const { projects } = oneProject(tmp(), { clientSuites: [] });
+  const s = setup({ projects });
+  const long = setup({ projects, studio: (kind, target, code) => (kind === 'poll' ? studioAnswer(JSON.stringify({ Id: long.sent.get(target).id, Ok: true, Result: { Ok: true, Seconds: 5, Cases: longCases('Round') } }), code) : undefined) });
+  const { value } = await long.run({ project: 'Game', suites: ['Round'] });
+  assert.equal(value.ok, true, JSON.stringify(value.suites?.failures ?? value).slice(0, 400));
+  assert.equal(value.suites.passed, 50);
+  assert.ok(long.calls.filter((c) => c.tool === 'poll').length > 2, 'one poll per part');
+  await s.run({ project: 'Game', suites: ['Round'] });
+  assert.equal(s.calls.filter((c) => c.tool === 'poll').length, 1, 'a report that fits is one poll, as before');
+});
+
+test('run_playtest: a multi-client test\'s report longer than one answer is read in parts too', async () => {
+  const { projects } = duelProject(tmp());
+  const s = setup({ projects, studio: (kind, target, code) => (kind === 'multiPoll' ? studioAnswer(JSON.stringify({ Ok: true, Seconds: 5, Clients: 2, Cases: longCases('Duel', { Clients: 2 }), Errors: [] }), code) : undefined) });
+  const { value } = await s.run({ project: 'Game', suites: ['Duel'] });
+  assert.equal(value.ok, true, JSON.stringify(value.suites?.failures ?? value).slice(0, 400));
+  assert.equal(value.suites.passed, 50);
+});
+
+test('run_playtest: a suite report that still comes cut or loses a part is not run and the run untested, never failed', async () => {
+  const { projects } = oneProject(tmp(), { clientSuites: [] });
+  const whole = (id) => JSON.stringify({ Id: id, Ok: true, Result: { Ok: true, Cases: longCases('Round') } });
+  for (const [what, answer] of [
+    ['cut', (id) => whole(id).slice(0, ANSWER_LIMIT)],
+    ['a part gone', (id, code) => (/local from = 1\n/.test(code) ? studioAnswer(whole(id), code) : 'PENDING')],
+    ['a part cut', (id, code) => studioAnswer(whole(id), code).slice(0, 20_000)],
+  ]) {
+    const s = setup({ projects, studio: (kind, target, code) => (kind === 'poll' ? answer(s.sent.get(target).id, code) : undefined) });
+    const { value, shown } = await s.run({ project: 'Game', suites: ['Round'] });
+    assert.equal(value.state, 'untested', `${what}: ${JSON.stringify(shown).slice(0, 400)}`);
+    assert.match(JSON.stringify(shown), /the report could not be read \(/, what);
+  }
+});
+
 test('run_playtest cancel: only the session that started a run may cancel it; a queued run leaves the line at once and never opens a copy (PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY, run_8b24923c 2026-12-07)', async () => {
   const { projects } = oneProject(tmp());
   const gates = [];
