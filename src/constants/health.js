@@ -61,9 +61,7 @@ export const HEALTH_PING_TIMEOUT_MS = 5000;
  *   restarted that machine's StudioMCP for nothing, and the restart's first Studio list missed a running test copy. So
  *   the app is pinged too (HEALTH_PING_TIMEOUT_MS): no answer means the link or the network is down, not the StudioMCP,
  *   and the link's own heartbeat (DEVICES_MISSED_HEARTBEATS) or the app's reconnect brings it back. An app that answers
- *   shows the link carries again, so its StudioMCP is pinged once more: the first ping may only have been held up on the
- *   way (a sync filled the link, 2026-12-29), and a restart ends every call and test on that machine. No answer then
- *   either gets that StudioMCP restarted.
+ *   while its StudioMCP does not (asked again: HEALTH_PING_AGAIN_BEFORE_RESTART) still gets that StudioMCP restarted.
  * Applies to: every call to a machine paired by code (its Backend's restartIfSilent)
  */
 export const HEALTH_NO_RESTART_WHILE_APP_SILENT = true;
@@ -71,8 +69,18 @@ export const HEALTH_NO_RESTART_WHILE_APP_SILENT = true;
 /** The Decision when HEALTH_NO_RESTART_WHILE_APP_SILENT skips a restart. Placeholders: {machine}, {tool}, {target}, {seconds}. */
 export const HEALTH_NO_RESTART_WHILE_APP_SILENT_TEXT = "Did not restart '{machine}' after '{tool}' on {target} timed out: its app did not answer a ping within {seconds} s either, so its link or the network is down, not its Studio MCP server. The link comes back by itself.";
 
+/**
+ * A machine's MCP server that did not answer its ping is pinged once more before it is restarted (on).
+ *
+ * Why: a restart ends every call and test on that machine, and one missed ping does not show the server hangs: a sync
+ *   filled the link ahead of it (9 restarts, 2026-12-28 and 29), or the gateway itself stalled for 12 s on a computer out
+ *   of memory and read the answer too late (2026-12-29).
+ * Applies to: every call that timed out (Backend's restartIfSilent)
+ */
+export const HEALTH_PING_AGAIN_BEFORE_RESTART = true;
+
 /** The Decision when that second ping is answered. Placeholders: {machine}, {tool}, {target}. */
-export const HEALTH_NO_RESTART_ANSWERS_AGAIN_TEXT = "Did not restart '{machine}' after '{tool}' on {target} timed out: its Studio MCP server answered a second ping, so the first was only held up on the way.";
+export const HEALTH_PING_AGAIN_BEFORE_RESTART_TEXT = "Did not restart '{machine}' after '{tool}' on {target} timed out: its Studio MCP server answered a second ping, so the first was only held up.";
 
 /**
  * Longest wait for a machine's link to close when it is stopped (ms).

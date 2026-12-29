@@ -89,7 +89,7 @@ test("a StudioMCP whose ping was only held up on the way (a sync filled the link
   assert.equal(await b.restartIfSilent('edu:fc1f5db8', 'get_studio_state'), 'answers');
   assert.deepEqual(restarts, [], 'every other call and test on that machine goes on');
   assert.deepEqual(answers, [], 'it was asked twice');
-  const skipped = decisions(activity, 'health.HEALTH_NO_RESTART_WHILE_APP_SILENT');
+  const skipped = decisions(activity, 'health.HEALTH_PING_AGAIN_BEFORE_RESTART');
   assert.equal(skipped.length, 1);
   assert.match(skipped[0].summary, /Did not restart 'edu' after 'get_studio_state' on edu:fc1f5db8 timed out: its Studio MCP server answered a second ping/);
   await b.stop({ disabled: true });
@@ -116,4 +116,10 @@ test("a machine the hub runs itself has no app to ask: a silent StudioMCP is res
   assert.equal(await b.appAnswers(), true);
   assert.equal(await b.restartIfSilent('win:alpha', 'execute_luau'), 'restarted');
   assert.equal(restarts.length, 1);
+
+  // The gateway itself stalled for longer than the ping's time limit, so the answer was there but not read in time.
+  const answers = [false, true];
+  b.answersPing = async () => answers.shift() ?? true;
+  assert.equal(await b.restartIfSilent('win:alpha', 'execute_luau'), 'answers');
+  assert.equal(restarts.length, 1, 'not restarted again');
 });
