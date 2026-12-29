@@ -1058,6 +1058,8 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
    * @returns {Promise<'gone'|'empty'|'place'|'copy'|'unknown'>}
    */
   async function openIn(host, kept, file = null) {
+    // Asked first and its title read last: while a place is opening, Studio still answers that none is.
+    const said = kept.windowId ? await studios.editState(kept.windowId).catch(() => null) : null;
     const listed = await host.listStudioProcesses({ fresh: true }).catch(() => null);
     if (!listed) return 'unknown';
     const own = launchedProcess(listed, { pid: kept.pid, launchedAt: kept.launchedAt, processFile: '', place: {} }, now());
@@ -1066,8 +1068,8 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     const [proc] = (await withLogPlaces(host, [own])).procs;
     if (proc.file || proc.placeId) return file && sameFile(proc.file, file) ? 'copy' : 'place';
     const title = titledPlace(proc);
-    if (title) return file && title.toLowerCase().startsWith(baseName(file).toLowerCase()) ? 'copy' : 'place';
-    const said = kept.windowId ? await studios.editState(kept.windowId).catch(() => null) : null;
+    // A local file's title holds its whole path.
+    if (title) return file && title.toLowerCase().includes(baseName(file).toLowerCase()) ? 'copy' : 'place';
     if (said && 'report' in said) return file ? 'copy' : 'place';
     return title === '' || (said && NO_PLACE_OPEN.test(said.error)) ? 'empty' : 'unknown';
   }

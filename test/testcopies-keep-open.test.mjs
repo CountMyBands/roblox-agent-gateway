@@ -35,7 +35,7 @@ function enableOpenPlace(studios, host, machine = 'agent') {
     studios.remove(fullId);
     const winId = `warm-win-${seq++}`;
     host.windowPids.set(winId, pid);
-    if (host.processes.has(pid)) host.processes.get(pid).title = `${spec.file ? baseName(spec.file) : `Place ${spec.placeId}`} - Roblox Studio`;
+    if (host.processes.has(pid)) host.processes.get(pid).title = `${spec.file ? spec.file : `Place ${spec.placeId}`} - Roblox Studio`;
     studios.add(machine, { id: winId, name: spec.file ? baseName(spec.file) : `Place ${spec.placeId}` });
     return { supported: true, ok: true, target_studio_id: `${machine}:${winId}` };
   };
@@ -450,13 +450,23 @@ for (const [way, end] of Object.entries(WAYS)) {
   });
 }
 
-test('a kept Studio still busy with the copy it took ends, on a machine with no titles too, so none pile up', async () => {
-  for (const title of ['Roblox Studio', null]) {
+test('a place someone is just opening in a kept Studio, which still says none is open, keeps it open', async () => {
+  const s = await setup({ maxPerMachine: 1 });
+  await s.once();
+  const [{ pid }] = s.kept();
+  const ask = s.studios.editState.bind(s.studios);
+  s.studios.editState = async (id) => { const said = await ask(id); s.host.processes.get(pid).title = 'C:\\Maps\\My Map.rbxl - Roblox Studio'; return said; };
+  await s.tc.copies.closeAllWarm();
+  stillOpen(s, pid);
+});
+
+test('a kept Studio still busy with the copy it took, or that opened it late, ends, on a machine with no titles too, so none pile up', async () => {
+  for (const title of ['Roblox Studio', null, 'late']) {
     const s = await setup({ maxPerMachine: 1 });
     await s.once();
     const [{ pid, windowId }] = s.kept();
-    s.host.processes.get(pid).title = title;
-    s.studios.onOpenInStartPage = async () => { s.studios.get(windowId).answers = false; return { supported: true, ok: false, error: 'MCP error -32001: Request timed out' }; };
+    s.host.processes.get(pid).title = title === 'late' ? 'Roblox Studio' : title;
+    s.studios.onOpenInStartPage = async (_id, spec) => { s.studios.get(windowId).answers = false; if (title === 'late') s.host.processes.get(pid).title = `${spec.file} - Roblox Studio`; return { supported: true, ok: false, error: 'MCP error -32001: Request timed out' }; };
     const r = await s.open({ project: 'harbor' });
     assert.equal(r.ok, true, JSON.stringify(r));
     assert.equal(s.host.processes.has(pid), false, String(title));
