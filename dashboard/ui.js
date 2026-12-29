@@ -885,3 +885,22 @@ export function navIcon(name) {
   }
   return /** @type {SVGElement} */ (tpl.cloneNode(true));
 }
+
+const INSTALL_STEPS = { looking: 'Starting', downloading: 'Downloading', unpacking: 'Unpacking', settingUp: 'Setting up' };
+/**
+ * What the Install Blender button says of a machine (/api/devices-map's machine.blender): how an install goes, or what is
+ * missing there with the button that puts it there. Null when nothing is to be done, or its app can't do it.
+ * @param {*} blender @returns {{text: string, button: 'Install'|'Update'|null, error: string|null}|null}
+ */
+export function blenderOffer(blender) {
+  const { versions, mcp, newest, canInstall, install } = blender ?? {};
+  if (install?.state === 'running') return { text: `${INSTALL_STEPS[install.step] ?? 'Installing'}${install.percent === null || install.percent === undefined ? '…' : ` ${install.percent}%`}`, button: null, error: null };
+  if (!canInstall || !Array.isArray(versions)) return null;
+  const error = install?.state === 'failed' ? install.error : null;
+  const older = (/** @type {string} */ a, /** @type {string|undefined} */ b) => Boolean(b) && a.localeCompare(/** @type {string} */ (b), 'en', { numeric: true }) < 0;
+  if (!versions.length) return { text: 'Not installed', button: 'Install', error };
+  if (older(versions[0], newest?.blender)) return { text: `${newest.blender} is out`, button: 'Update', error };
+  if (!mcp) return { text: 'No MCP add-on', button: 'Install', error };
+  if (older(mcp, newest?.mcp)) return { text: `MCP add-on ${newest.mcp} is out`, button: 'Update', error };
+  return null;
+}

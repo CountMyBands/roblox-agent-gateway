@@ -493,7 +493,8 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
         mode: machineMode(rules, b.id),
         placesAgentsCantOpen: rules.get('studio.launch.placesAgentsCantOpen', { machine: b.id }) ?? [],
         testCopiesMax: rules.get('testCopies.maxPerMachine', { machine: b.id }),
-        // Whether agents may open Blender there, the test slots each takes, and the versions it has (null: it has not said).
+        // Whether agents may open Blender there, the test slots each takes, the versions it has (null: it has not said),
+        // its MCP add-on, what is newest, and an install under way or failed.
         blender: features.blender?.machineOf(b.id) ?? null,
         // How busy it is (features/deviceLoad): {cpuPercent, memoryPercent, at, overloaded: {since, what}|null}, or null.
         load: features.deviceLoad?.loadOf(b.id) ?? null,
@@ -637,6 +638,14 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     if (!s) throw refuse(`Could not read Studio's sign-in on ${label} right now. Try again in a moment.`);
     const text = s.state === 'signed_in' ? `${label} is signed in.` : s.state === 'signed_out' ? (s.studioOpen === false ? `${label} isn't signed in. Open Studio there and sign in.` : `${label} is still signed out. Sign in to Studio there.`) : `Could not tell whether Studio on ${label} is signed in.`;
     return { ok: true, state: s.state, since: s.since ? new Date(s.since).toISOString() : null, text };
+  }));
+  // Install or Update beside "Can open Blender" (Devices, Settings): the newest Blender with its MCP add-on, put on that
+  // machine by its own app (devices/blenderInstall.js). {ok}; how it goes is in /devices-map (blender.install).
+  api.post('/machines/:id/blender/install', need('devices.canManageMachines', 'install Blender on a machine', (req, device) => req.params.id === device), full('install Blender on a machine'), route(async (req) => {
+    const { id } = knownMachine(req);
+    const out = await features.blender.installs.start(id);
+    if (!out.ok) throw refuse(out.error);
+    return out;
   }));
   // Devices' Stop on a Blender job: it ends, and what it wrote so far is kept.
   const blenderJobOn = (/** @type {*} */ req) => (features.blender?.rows() ?? []).find((/** @type {{id: string}} */ j) => j.id === String(req.body?.job ?? ''));

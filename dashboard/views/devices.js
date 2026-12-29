@@ -9,7 +9,7 @@
 // basics (uptime, place, state).
 // On a phone the map is a plain list of the same machines (devicesPhone.js).
 // Data: GET /api/devices-map every 3 s (paused while the page is hidden).
-import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, routeName, routeFailLine, ROUTE_WORDS, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK, panelRoute, agoWords, modeMarks, MODES } from '../ui.js';
+import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, routeName, routeFailLine, ROUTE_WORDS, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK, panelRoute, agoWords, modeMarks, MODES, blenderOffer } from '../ui.js';
 import { get, getShared, peekShared, post, isHub, can, deviceMayChange } from '../api.js';
 import { projectPanel } from './projectPanel.js';
 import { PHONE_QUERY, phoneCard, phoneMachine, phoneOrder } from './devicesPhone.js';
@@ -1519,6 +1519,19 @@ export async function mount(ctx) {
     await refresh();
   }
 
+  /** Install or Update Blender on a machine (POST /machines/:id/blender/install); its row says how it goes. @param {string} machineId */
+  async function installBlender(machineId) {
+    const k = `${machineId}|install`;
+    if (playtestSaid.get(k)?.busy) return;
+    playtestSaid.set(k, { busy: true }); lastPanelSig = ''; draw();
+    try {
+      await post(`/machines/${encodeURIComponent(machineId)}/blender/install`, {});
+      await refresh();
+      playtestSaid.delete(k);
+    } catch (e) { playtestSaid.set(k, { error: humanError(e, 'Could not install Blender.') }); }
+    lastPanelSig = ''; draw();
+  }
+
   /** Re-check sign-in: asks the machine now (POST /machines/:id/sign-in/check) and says what it found. */
   async function recheckSignIn(machineId) {
     if (!sel || sel.kind !== 'machine' || sel.id !== machineId) return;
@@ -2070,8 +2083,8 @@ export async function mount(ctx) {
    * device"; it replaced 2026-12-15's Playtests here switch; this look is the design council's, 2026-12-20): Off,
    * Developer, Playtest or Both (machines.mode), each choice its name over its two marks (modeMarks: a Studio window
    * and a flask, full when agents may open that here), with the caption beside the heading saying what the marks
-   * mean. Off adds its one line. Then Can open Blender (with the versions the machine has, or that it has none) in every
-   * Mode but Off, Test copies at once in Playtest and Both and where Blender is on, and Places agents can't open in
+   * mean. Off adds its one line. Then Can open Blender (with the versions the machine has, or that it has none, and an
+   * Install or Update row under it while something is missing there) in every Mode but Off, Test copies at once in Playtest and Both and where Blender is on, and Places agents can't open in
    * Developer and Both: each place id a chip with its remove button always showing, then a form with the add box and
    * its Add button (Enter and Add are the same submit). Grey and quiet; a refusal is one line under the rows. A click
    * shows as chosen at once and falls back if the save is refused, so nothing dims while it saves.
@@ -2093,7 +2106,12 @@ export async function mount(ctx) {
     const blenderRule = 'blender.allowed';
     const blender = held(blenderRule, m.blender?.allowed === true) === true;
     const show = modeRows(mode, blender);
-    const blenderNote = blenderSays(m.blender);
+    const offer = blenderOffer(m.blender);
+    // "Not installed" is said once: by the row with the Install button, where there is one.
+    const blenderNote = offer?.text === 'Not installed' ? '' : blenderSays(m.blender);
+    const installSaid = playtestSaid.get(`${c.id}|install`);
+    const installError = installSaid?.error ?? offer?.error ?? null;
+    const mayInstall = can('devices.canManageMachines') || c.id === data?.you?.device;
     const max = /** @type {number|null} */ (held(copiesRule, typeof m.testCopiesMax === 'number' ? m.testCopiesMax : null));
     const places = /** @type {string[]} */ (held(placesRule, Array.isArray(m.placesAgentsCantOpen) ? m.placesAgentsCantOpen.map(String) : []));
     const error = Object.keys(PLAYTEST_RULES).map((rule) => said(rule)?.error).find(Boolean) || null;
@@ -2135,6 +2153,11 @@ export async function mount(ctx) {
             type: 'button', class: `switch${blender ? ' on' : ''}`, role: 'switch', 'aria-checked': String(blender), 'aria-label': PLAYTEST_RULES[blenderRule],
             disabled: modeBusy || busy(blenderRule), onclick: () => void savePlaytestSetting(c.id, blenderRule, !blender),
           }) : blender ? null : h('span', { class: 'dv-pt-v' }, 'Off')) : null,
+        show.blender && offer ? h('div', { class: 'dv-pt-row dv-pt-sub' },
+          h('span', { class: 'dv-pt-l' }, 'Blender'),
+          h('span', { class: 'dv-pt-v', role: 'status' }, offer.text),
+          offer.button && mayInstall ? h('button', { type: 'button', class: 'btn small', disabled: Boolean(installSaid?.busy), onclick: () => void installBlender(c.id) }, offer.button) : null) : null,
+        show.blender && installError ? h('div', { class: 'dv-pt-err', role: 'alert' }, problemIcon('actionFailed'), installError) : null,
         show.copies ? h('div', { class: 'dv-pt-row', 'data-rule': copiesRule },
           icon('flask'),
           h('span', { class: 'dv-pt-l' }, PLAYTEST_RULES[copiesRule]),

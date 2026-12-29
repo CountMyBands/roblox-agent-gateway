@@ -4,7 +4,8 @@
 // its own process. The hub's side is features/blender/jobs.js. Data only, as release builds (releaseHost.js): the hub sends
 // files and says which of them is the script; this machine finds Blender and decides how it is started.
 //
-//   blender.find                         {versions}: every Blender here, newest first
+//   blender.find                         {versions, mcp, canInstall, install}: every Blender here, newest first; the version of
+//                                        the MCP add-on in the newest (null: none); whether Install works here, and how one goes
 //   blender.put {job, file, index, data} one piece (base64) of one of the job's files, into the job's folder
 //   blender.start {job, files, script, blend, args, version, timeoutSeconds}
 //                                        the files checked against their sizes and sha256, then Blender started in the job's
@@ -14,6 +15,7 @@
 //   blender.read {job, file, offset}     {data}: one of its outputs from offset
 //   blender.stop {job}                   ends Blender and all it started
 //   blender.drop {job}                   deletes the job's folder
+//   blender.install / blender.installStatus   the Install button (blenderInstall.js)
 // Blender writes its log straight to a file beside the job's folder, so a chatty script costs this app nothing.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -22,6 +24,7 @@ import { spawn, execFile } from 'node:child_process';
 import { killProcessTree } from '../core/processes.js';
 import { fill } from '../core/text.js';
 import { sha256OfFile } from './releaseHost.js';
+import { createBlenderInstaller, mcpIn } from './blenderInstall.js';
 import { DEVICES_LINK_CHUNK_BYTES } from '../constants/devices.js';
 import {
   BLENDER_FILES_MAX_COUNT, BLENDER_FILES_MAX_COUNT_TEXT, BLENDER_FILES_MAX_MB, BLENDER_FILES_MAX_MB_TEXT, BLENDER_LOG_MAX_MB, BLENDER_LOG_MAX_MB_TEXT,
@@ -90,11 +93,13 @@ function cleanEnv() {
  * @param {{
  *   dataDir: string, places?: () => string[], version?: (file: string) => Promise<string|null>, start?: Start,
  *   killTree?: (pid: number) => Promise<void>, chunkBytes?: number, log?: (line: string) => void,
+ *   mcp?: (version: string) => string|null, installer?: Pick<import('./blenderInstall.js').BlenderInstaller, 'can'|'status'|'start'|'close'>|null,
  * }} o
  *   dataDir: the app's data folder (jobs run in its BLENDER_WORK_FOLDER); places, version, start, killTree: tests pass fakes
- *   (no Blender ever starts there); chunkBytes: tests pass smaller pieces
+ *   (no Blender ever starts there); chunkBytes: tests pass smaller pieces; mcp, installer: tests pass fakes (nothing is
+ *   ever installed there)
  */
-export function createBlenderHost({ dataDir, places = blenderPlaces, version = askVersion, start = startReal, killTree = killProcessTree, chunkBytes = DEVICES_LINK_CHUNK_BYTES, log = () => {} }) {
+export function createBlenderHost({ dataDir, places = blenderPlaces, version = askVersion, start = startReal, killTree = killProcessTree, chunkBytes = DEVICES_LINK_CHUNK_BYTES, log = () => {}, mcp = mcpIn, installer: ownInstaller }) {
   const workDir = path.join(dataDir, BLENDER_WORK_FOLDER);
   // What an earlier run of the app left behind: a job cut off, whose results nobody can ask for any more.
   try { fs.rmSync(workDir, { recursive: true, force: true }); } catch { /* a file still held; the next start tries again */ }
@@ -143,6 +148,8 @@ export function createBlenderHost({ dataDir, places = blenderPlaces, version = a
     }
     return found.sort((a, b) => newerFirst(a.version, b.version));
   }
+
+  const installer = ownInstaller ?? createBlenderInstaller({ dataDir, find, log });
 
   /** @param {*} v @param {string} what */
   const int = (v, what) => { const n = Number(v); if (!Number.isSafeInteger(n) || n < 0) throw new Error(`not ${what}: ${String(v).slice(0, QUOTE_CHARS)}`); return n; };
@@ -223,7 +230,12 @@ export function createBlenderHost({ dataDir, places = blenderPlaces, version = a
 
   /** @type {Record<string, (p: *) => Promise<*>|*>} */
   const methods = {
-    'blender.find': async () => ({ versions: (await find()).map((b) => b.version) }),
+    'blender.find': async () => {
+      const versions = (await find()).map((b) => b.version);
+      return { versions, mcp: versions.length ? mcp(versions[0]) : null, canInstall: installer.can, install: installer.status() };
+    },
+    'blender.install': () => { if (closing) throw new Error('the app is quitting'); return installer.start(); },
+    'blender.installStatus': () => installer.status(),
     'blender.put': (p) => {
       if (closing) throw new Error('the app is quitting');
       const id = idOf(p.job);
@@ -318,7 +330,7 @@ export function createBlenderHost({ dataDir, places = blenderPlaces, version = a
     async close() {
       closing = true;
       for (const j of jobs.values()) end(j, 'stopped');
-      await Promise.all([...jobs.values()].map((j) => j.ended));
+      await Promise.all([installer.close(), ...[...jobs.values()].map((j) => j.ended)]);
     },
   };
 }

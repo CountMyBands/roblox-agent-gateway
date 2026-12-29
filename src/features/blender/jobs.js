@@ -67,7 +67,7 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
   const logFileOf = (/** @type {string} */ id) => path.join(folderOf(id), 'log.txt');
   /** @type {Map<string, Live>} jobs not ended yet */
   const live = new Map();
-  /** @type {Map<string, {versions: string[], link: string, at: number}>} what each machine said it has, on which link */
+  /** @type {Map<string, {versions: string[], mcp: string|null, canInstall: boolean, install: import('../../devices/blenderInstall.js').InstallStatus|null, link: string, at: number}>} what each machine said it has, on which link */
   const found = new Map();
   /** @type {{id: string, machine: string}[]} jobs a crashed gateway left on machines: ended there once their app is back */
   let leftBehind = [];
@@ -86,12 +86,16 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
     const link = linkOf(machine);
     if (!link || (!isHub(machine) && !devices.offers(machine, 'blender.find').ok)) return;
     try {
-      const { versions } = await ask(machine, 'blender.find', {}, BLENDER_VERSION_TIMEOUT_MS * 2);
-      found.set(machine, { versions: (Array.isArray(versions) ? versions : []).map(String), link, at: now() });
+      const { versions, mcp, canInstall, install } = await ask(machine, 'blender.find', {}, BLENDER_VERSION_TIMEOUT_MS * 2);
+      found.set(machine, { versions: (Array.isArray(versions) ? versions : []).map(String), mcp: mcp ? String(mcp) : null, canInstall: canInstall === true, install: install ?? null, link, at: now() });
     } catch { /* asked again at the next look */ }
   }
+  /** What a machine said of its Blender; null while it has not said on this link. @param {string} machine */
+  const saidOn = (machine) => { const f = found.get(machine); return f && f.link === linkOf(machine) ? f : null; };
+  /** What it last said, on this link or the one before: for showing, while it is on the line and asked again. @param {string} machine */
+  const lastSaidOn = (machine) => (linkOf(machine) ? found.get(machine) ?? null : null);
   /** The Blenders a machine has, newest first; null while it has not said on this link. @param {string} machine @returns {string[]|null} */
-  const versionsOn = (machine) => { const f = found.get(machine); return f && f.link === linkOf(machine) ? f.versions : null; };
+  const versionsOn = (machine) => saidOn(machine)?.versions ?? null;
   /** Asks every machine that is new on the line, or not asked for BLENDER_FIND_EVERY_MS. */
   async function look() {
     await Promise.all(router.enabled().map(async (/** @type {{id: string}} */ b) => {
@@ -301,7 +305,7 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
   }
 
   return {
-    look, findOn, versionsOn, pick, get, prune, folderOf, logFileOf,
+    look, findOn, versionsOn, saidOn, lastSaidOn, ask, isHub, passing, pick, get, prune, folderOf, logFileOf,
     /** Starts a job; it goes on by itself. @param {{work: Work, asked: string|null, via: string|null, purpose: string|null, version: string}} o @returns {Live} */
     start({ work, asked, via, purpose, version }) {
       const id = crypto.randomBytes(ID_BYTES).toString('hex');

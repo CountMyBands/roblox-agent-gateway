@@ -9,6 +9,8 @@ use it: [docs/DEVICES.md](../../../docs/DEVICES.md), "Blender jobs".
   in `<data>/blender/<job>/` (`out/`, `log.txt`, `job.json`), and which Blenders each machine said it has.
 - `pick.js`: where a job may run, best first, or why nowhere. Pure.
 - `files.js`: what a job sends: hub paths checked, everything in one folder.
+- `installs.js`: the Install button: what is newest, and an install followed to its end. What a machine does:
+  `../../devices/blenderInstall.js`.
 - `../testCopies/copies.js` `claimBlender`: the room, in one line with test copies.
 - `../../devices/blenderHost.js`: the machine's end, the same object on the hub and in a paired machine's app.
 

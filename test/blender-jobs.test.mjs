@@ -24,15 +24,15 @@ const sha256 = (/** @type {Buffer} */ b) => crypto.createHash('sha256').update(b
 
 /**
  * A machine's Blender host with fake Blenders. do: what a started Blender does (its process: {args, cwd, out, say, end(code)}).
- * @param {{versions?: string[], do?: (p: *) => void, dataDir?: string}} [o]
+ * @param {{versions?: string[], do?: (p: *) => void, dataDir?: string, installer?: *, mcp?: (version: string) => string|null}} [o]
  */
-function fakeBlender({ versions = ['5.2.0', '5.0.0'], do: work = (p) => p.end(0), dataDir = tmpDir() } = {}) {
+function fakeBlender({ versions = ['5.2.0', '5.0.0'], do: work = (p) => p.end(0), dataDir = tmpDir(), installer = null, mcp = () => null } = /** @type {*} */ ({})) {
   const dir = tmpDir();
   const files = versions.map((v) => { const f = path.join(dir, `blender-${v}`); fs.writeFileSync(f, v); return f; });
   /** @type {*[]} */
   const started = [];
   const host = createBlenderHost({
-    dataDir, chunkBytes: CHUNK, places: () => [...files, path.join(dir, 'gone')], version: async (f) => fs.readFileSync(f, 'utf8'),
+    dataDir, chunkBytes: CHUNK, places: () => [...files, path.join(dir, 'gone')], version: async (f) => fs.readFileSync(f, 'utf8'), mcp, installer,
     start: (command, args, o) => {
       const child = new EventEmitter();
       const p = { command, args, cwd: o.cwd, out: o.env[BLENDER_OUT_ENV], say: (/** @type {string} */ t) => fs.writeSync(o.log, t), end: (/** @type {number|null} */ code) => { if (!p.ended) { p.ended = true; setImmediate(() => child.emit('close', code)); } }, ended: false };
@@ -43,7 +43,7 @@ function fakeBlender({ versions = ['5.2.0', '5.0.0'], do: work = (p) => p.end(0)
     },
     killTree: async (pid) => { started[pid - 900_000_000 - 1].end(null); },
   });
-  return { host, started, dataDir, files };
+  return { host, started, dataDir, files, add: (/** @type {string} */ v) => { const f = path.join(dir, `blender-${v}`); fs.writeFileSync(f, v); files.unshift(f); } };
 }
 
 /** A script's work: a log line and a result of several pieces, then the end. @param {*} p */
@@ -56,12 +56,12 @@ const exports = (p) => {
 };
 
 /** A gateway with a paired laptop whose app has the given Blender (blender: null: an app from before Blender jobs). */
-async function withLaptop({ hub = null, blender = fakeBlender({ do: exports }), values = [] } = /** @type {*} */ ({})) {
+async function withLaptop({ hub = null, blender = fakeBlender({ do: exports }), values = [], fetch: get = undefined } = /** @type {*} */ ({})) {
   const dataDir = tmpDir();
   const hubHost = new FakePlaceHost({ machine: 'win', os: 'windows', remote: false, clock: new FakeClock() });
   const gw = await createGateway({
     machines: [mockMachine('win')], dataDir, port: 0, devicePort: 0, mode: 'full',
-    deps: testDeps({ placeHost: (/** @type {string} */ m) => (m === 'win' ? hubHost : null), features: { blender: { pollMs: 10, chunkBytes: CHUNK, ...(hub ? { local: hub.host } : {}) } } }),
+    deps: testDeps({ placeHost: (/** @type {string} */ m) => (m === 'win' ? hubHost : null), features: { blender: { pollMs: 10, chunkBytes: CHUNK, ...(get ? { fetch: get } : {}), ...(hub ? { local: hub.host } : {}) } } }),
   });
   const base = gw.url.replace(/\/mcp$/, '');
   /** @type {WebSocket[]} */
@@ -185,7 +185,7 @@ test('a job takes blender.slots test slots: the next one waits for room, Devices
     const map = (await x.api('GET', '/devices-map')).body;
     const m = map.machines.find((/** @type {*} */ y) => y.id === 'laptop');
     assert.deepEqual([m.testCopiesOpen, m.testCopiesMax], [2, 3]);
-    assert.deepEqual(m.blender, { allowed: true, slots: 2, versions: ['5.2.0', '5.0.0'] });
+    assert.deepEqual([m.blender.allowed, m.blender.slots, m.blender.versions], [true, 2, ['5.2.0', '5.0.0']]);
     assert.equal(map.testCopies.length, 1, 'one that waits has no row');
     assert.equal(map.links.find((/** @type {*} */ l) => l.machineId === 'laptop').state, 'inUse', 'the machine shows as in use');
     const row = map.testCopies[0];
@@ -292,4 +292,55 @@ test('where Blender is looked for, and which is newest', () => {
   fs.mkdirSync(path.join(root, 'Applications', 'Blender 9.1.app'), { recursive: true });
   const mac = blenderPlaces({ platform: 'darwin', env: { PATH: '/usr/bin' }, home: root });
   assert.ok(mac.some((p) => p.endsWith('Contents/MacOS/Blender')), mac.join());
+});
+
+/** An installer whose steps the test sets. */
+function fakeInstaller() {
+  const none = { state: 'idle', step: null, percent: null, version: null, error: null };
+  const x = { starts: 0, now: /** @type {*} */ (none), set: (/** @type {*} */ s) => { x.now = { ...none, ...s }; } };
+  return { ...x, get starts() { return x.starts; }, set: x.set, can: true, status: () => x.now, start: () => { x.starts++; x.set({ state: 'running', step: 'looking' }); return x.now; }, close: async () => {} };
+}
+const blenderAt = async (/** @type {*} */ x) => (await x.api('GET', '/devices-map')).body.machines.find((/** @type {*} */ m) => m.id === 'laptop').blender;
+
+test('Install puts Blender on a machine from the dashboard: how it goes shows, a dropped link is waited for, and the new version counts', async () => {
+  const installer = fakeInstaller();
+  const blender = fakeBlender({ versions: [], installer, mcp: () => '1.0.3' });
+  const x = await withLaptop({ blender });
+  try {
+    await x.gw.features.blender.jobs.findOn('laptop');
+    const before = await blenderAt(x);
+    assert.deepEqual([before.versions, before.canInstall, before.install], [[], true, null]);
+    assert.equal((await x.api('POST', '/machines/laptop/blender/install')).status, 200);
+    assert.equal((await x.api('POST', '/machines/laptop/blender/install')).status, 200);
+    assert.equal(installer.starts, 1, 'one at a time');
+    assert.deepEqual(x.gw.features.blender.running('laptop'), ['Blender being installed on laptop']);
+    installer.set({ state: 'running', step: 'downloading', percent: 40 });
+    await waitFor(async () => (await blenderAt(x)).install?.percent === 40, 5000, 'its progress');
+    x.dropLink();
+    await waitFor(async () => x.gw.devices.describe('laptop').connected, 5000, 'the link to be back');
+    assert.deepEqual((await blenderAt(x)).versions, [], 'a link that came back does not make it forgotten');
+    installer.set({ state: 'done', version: '5.3.1' });
+    blender.add('5.3.1');
+    await waitFor(async () => { const b = await blenderAt(x); return b.versions?.[0] === '5.3.1' && b.install === null; }, 15000, 'the new Blender');
+    assert.equal((await blenderAt(x)).allowed, false, 'the switch stays its own');
+    assert.deepEqual(x.gw.features.blender.running('laptop'), []);
+  } finally { await x.close(); }
+});
+
+test('an install that fails says why; an app without it, or no such machine, is refused', async () => {
+  const installer = fakeInstaller();
+  const x = await withLaptop({ blender: fakeBlender({ versions: [], installer }) });
+  try {
+    await x.api('POST', '/machines/laptop/blender/install');
+    installer.set({ state: 'failed', error: 'Not enough disk space' });
+    await waitFor(async () => (await blenderAt(x)).install?.state === 'failed', 5000, 'the failure');
+    assert.equal((await blenderAt(x)).install.error, 'Not enough disk space');
+    assert.equal((await x.api('POST', '/machines/nowhere/blender/install')).status, 404);
+  } finally { await x.close(); }
+  const old = await withLaptop({ blender: null });
+  try {
+    const r = await old.api('POST', '/machines/laptop/blender/install');
+    assert.equal(r.status, 409);
+    assert.ok(r.body.error);
+  } finally { await old.close(); }
 });

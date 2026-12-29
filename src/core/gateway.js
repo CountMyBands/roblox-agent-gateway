@@ -548,7 +548,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   // run_blender: Blender jobs on the machines that may open it, in test copies' own line for room.
   const blender = createBlender({
     ...ctx,
-    deps: { copies: testCopies.copies, devices, roomChanged: () => scripted.machinesChanged(), ...fd.blender },
+    deps: { copies: testCopies.copies, devices, roomChanged: () => scripted.machinesChanged(), ...(deps.fetch ? { fetch: deps.fetch } : {}), ...fd.blender },
   });
   // How busy each machine is, for Devices' Overloaded.
   const deviceLoad = createDeviceLoad({ rules, router, ...(deps.now ? { now: deps.now } : {}), deps: { devices, ...fd.deviceLoad } });

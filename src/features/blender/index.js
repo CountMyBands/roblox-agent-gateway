@@ -1,11 +1,12 @@
 // @ts-check
 // Blender on the machines that may open it: run_blender sends a script and its files to one with room, runs it there in
 // the background and brings the results back; blender_result waits for a job, reads it or ends it. A job takes test slots
-// (blender.slots) in the same line as test copies. jobs.js runs them, pick.js says where, files.js what is sent, and
-// devices/blenderHost.js is the machine's end.
+// (blender.slots) in the same line as test copies. jobs.js runs them, pick.js says where, files.js what is sent,
+// installs.js is the Install button, and devices/blenderHost.js is the machine's end.
 import path from 'node:path';
 import { createBlenderHost } from '../../devices/blenderHost.js';
 import { createJobs, ENDED } from './jobs.js';
+import { createInstalls } from './installs.js';
 import { filesOf } from './files.js';
 import { errorText } from '../../core/text.js';
 import { refusalFault } from '../../core/fault.js';
@@ -30,6 +31,7 @@ const MINUTE_SECONDS = 60;
  * @property {import('../../machines/deviceLink.js').DeviceLink} devices
  * @property {() => void} [roomChanged]                    a job gave its slots back: run_playtest's own line looks again
  * @property {import('../../devices/blenderHost.js').BlenderHost} [local]  the hub's own Blender (tests pass a fake)
+ * @property {typeof fetch} [fetch]                         the network, for what is newest (tests pass a fake)
  * @property {number} [chunkBytes]
  * @property {number} [pollMs]
  */
@@ -46,6 +48,8 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
     rules, activity, router, dataDir, local, copies: deps.copies, devices: deps.devices, roomChanged: deps.roomChanged,
     ...(now ? { now } : {}), ...(deps.chunkBytes ? { chunkBytes: deps.chunkBytes } : {}), ...(deps.pollMs ? { pollMs: deps.pollMs } : {}),
   });
+  const installs = createInstalls({ activity, router, jobs, devices: deps.devices, ...(deps.fetch ? { get: deps.fetch } : {}), ...(now ? { now } : {}), ...(deps.pollMs ? { pollMs: deps.pollMs } : {}) });
+  const look = () => jobs.look().then(() => installs.look());
   /** @type {Map<string, string>} the MCP session that started each live job */
   const sessions = new Map();
   /** @type {NodeJS.Timeout|null} */
@@ -191,18 +195,18 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
       /** @param {Record<string, *>} args @param {CallCtx} [callCtx] */
       handler: (args, callCtx) => result(args ?? {}, callCtx ?? {}),
     }],
-    jobs,
+    jobs, installs,
     /** The Blenders a machine has, newest first; null while it has not said. @param {string} machine */
     versionsOn: (machine) => jobs.versionsOn(machine),
     /** What Devices and list_devices say of Blender on a machine. @param {string} machine */
-    machineOf: (machine) => ({ allowed: rules.get('blender.allowed', { machine }) === true, slots: Number(rules.get('blender.slots', { machine })), versions: jobs.versionsOn(machine) }),
+    machineOf: (machine) => ({ allowed: rules.get('blender.allowed', { machine }) === true, slots: Number(rules.get('blender.slots', { machine })), versions: jobs.lastSaidOn(machine)?.versions ?? null, ...installs.of(machine) }),
     /** The jobs that have room on a machine, for Devices; one still in line is on none. @returns {JobRow[]} */
     rows: () => deps.copies.blenders().flatMap((slot) => {
       const job = jobs.liveOf(slot.id)?.job;
       return job ? [{ id: job.id, machine: slot.machine, slots: slot.slots, state: job.state, purpose: job.purpose, since: slot.since, startedAt: job.startedAt, version: job.startedAt ? job.version : null }] : [];
     }),
-    /** The live jobs in a few words each, for an update that waits for them; on one machine, for its app's update. @param {string} [machine] @returns {string[]} */
-    running: (machine) => jobs.list().filter(({ job }) => !machine || job.machine === machine).map(({ job }) => `Blender job ${job.id}${job.machine ? ` on ${job.machine}` : ''}${job.purpose ? ` (${job.purpose})` : ''}`),
+    /** The live jobs and installs in a few words each, for an update that waits for them; on one machine, for its app's update. @param {string} [machine] @returns {string[]} */
+    running: (machine) => [...installs.running(machine), ...jobs.list().filter(({ job }) => !machine || job.machine === machine).map(({ job }) => `Blender job ${job.id}${job.machine ? ` on ${job.machine}` : ''}${job.purpose ? ` (${job.purpose})` : ''}`)],
     /** Ends a job from Devices. @param {string} id @returns {boolean} whether there was one */
     stopJob(id) {
       const l = jobs.liveOf(id);
@@ -212,13 +216,14 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
     start() {
       if (timer) return;
       jobs.begin();
-      void jobs.look();
-      timer = setInterval(() => { void jobs.look(); }, HEALTH_STATUS_CHECK_EVERY_MS);
+      void look();
+      timer = setInterval(() => { void look(); }, HEALTH_STATUS_CHECK_EVERY_MS);
       timer.unref?.();
     },
     async stop() {
       if (timer) clearInterval(timer);
       timer = null;
+      installs.stop();
       await jobs.stop();
     },
   };

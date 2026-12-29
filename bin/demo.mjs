@@ -314,6 +314,8 @@ const gw = await createGateway({
       uploads: { screeningProvider: provider, sleep: async () => {} },
       playtests: { sleep: async () => {} },
       rojo: { pickerHome, reveal: async () => {} }, // Open folder: never opens Explorer from the demo
+      // What blender.org would list, so the iMac's Blender 5.2 has a newer one out (nothing is downloaded).
+      ...(BLENDER ? { blender: { fetch: async (/** @type {*} */ url) => new Response(String(url).endsWith('/latest') ? JSON.stringify({ assets: [{ name: 'mcp-1.0.3.zip', browser_download_url: 'https://demo.invalid/mcp-1.0.3.zip' }] }) : '<a href="Blender5.3/"></a><a href="blender-5.3.1-macos-arm64.dmg"></a>') } } : {}),
       scripted: { testCopies: scriptedCopies, closeStudio: async () => ({ ok: true, closed: false }), git: async () => null, sleep: async () => {} },
     },
   }),
@@ -332,9 +334,27 @@ const loadOf = (id) => ({ read: async () => ({ cpuPercent: id === 'agent' ? 71 :
 /** The iMac's Blender: a file that says its version, and a process that never ends until it is stopped. */
 const blenderFile = path.join(files, 'blender');
 fs.writeFileSync(blenderFile, '');
+const blenderNewFile = path.join(files, 'blender-new');
+fs.writeFileSync(blenderNewFile, '');
 const blenders = /** @type {EventEmitter[]} */ ([]);
+/** Its Install button: a pretend install of a few seconds (nothing is downloaded). */
+const pretendInstall = { startedAt: 0, version: '5.2.0' };
+const installSteps = /** @type {const} */ ([['looking', 500], ['downloading', 8000], ['unpacking', 2000], ['settingUp', 2000]]);
+const installStatus = () => {
+  const none = { state: 'idle', step: null, percent: null, version: null, error: null };
+  if (!pretendInstall.startedAt) return none;
+  let past = Date.now() - pretendInstall.startedAt;
+  for (const [step, ms] of installSteps) {
+    if (past < ms) return { ...none, state: 'running', step, percent: step === 'downloading' ? Math.floor((past / ms) * 100) : null };
+    past -= ms;
+  }
+  pretendInstall.version = '5.3.1';
+  return { ...none, state: 'done', version: '5.3.1' };
+};
 const imacBlender = BLENDER ? createBlenderHost({
-  dataDir: path.join(dataDir, 'imac'), places: () => [blenderFile], version: async () => '5.2.0',
+  installer: /** @type {*} */ ({ can: true, status: installStatus, start: () => { pretendInstall.startedAt ||= Date.now(); return installStatus(); }, close: async () => {} }),
+  mcp: () => (pretendInstall.version === '5.3.1' ? '1.0.3' : null),
+  dataDir: path.join(dataDir, 'imac'), places: () => [blenderFile, ...(pretendInstall.version === '5.3.1' ? [blenderNewFile] : [])], version: async (f) => (f === blenderFile ? '5.2.0' : '5.3.1'),
   start: () => { const child = new EventEmitter(); blenders.push(child); return /** @type {*} */ (Object.assign(child, { pid: 2 ** 30 + blenders.length })); },
   killTree: async (pid) => { blenders[pid - 2 ** 30 - 1]?.emit('close', null); },
 }) : null;

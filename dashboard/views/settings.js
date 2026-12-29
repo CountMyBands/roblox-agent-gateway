@@ -8,8 +8,10 @@
 // failed write shows its error under the row. "Recent changes" at the foot of
 // the System pages (#/settings/changes) lists each change with Undo. A rule not placed below
 // still shows, under "Other", so a new rule is never hidden.
-import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName, problemIcon, agoText, routeName, routeEntry, MODES } from '../ui.js';
+import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName, problemIcon, agoText, routeName, routeEntry, MODES, blenderOffer } from '../ui.js';
 import { get, getShared, post, del, isHub, can, deviceMayChange } from '../api.js';
+
+const INSTALL_POLL_MS = 1500;
 
 // ------------------------------------------------------------------ layout
 
@@ -129,7 +131,7 @@ export function approvalLists(R) {
 }
 
 /**
- * A machine's page. '@reach' is the read-only "how it is reached" row. Routes: how its app reaches the hub, in the
+ * A machine's page. '@reach' is the read-only "how it is reached" row, '@blender' the Blender it has with its Install button. Routes: how its app reaches the hub, in the
  * order it tries them (devices.routes, routeRows), only on a machine paired by code.
  */
 const PERMISSION_ROWS = ['devices.canApprove', 'devices.canReviewDeclined', 'devices.canControlStudios', 'devices.canRunBlender', 'devices.canPublish', 'devices.canManageRojo', 'devices.canManageKeys', 'devices.canChangeOtherModes', 'devices.canChangeSettings', 'devices.canManageMachines']; // DEVICES_PERMISSIONS: only the hub flips them
@@ -137,7 +139,7 @@ export const MACHINE_SECTIONS = [
   { title: 'Connection', rows: ['machines.label', 'machines.id', 'machines.formFactor', '@reach', 'machines.enabled', 'app.launchAtLogin'] },
   { title: 'Routes', note: 'Tried in this order', rows: ['devices.routes'] },
   { title: 'Mode', rows: ['machines.mode', 'testCopies.maxPerMachine', 'studio.launch.placesAgentsCantOpen'] },
-  { title: 'Blender', rows: ['blender.allowed', 'blender.slots'] },
+  { title: 'Blender', rows: ['@blender', 'blender.allowed', 'blender.slots'] },
   { title: 'Permissions', rows: PERMISSION_ROWS },
   { title: 'Playtests', rows: ['playtests.takeOutFailingMachines', 'testCopies.idleCloseMinutes', 'testCopies.keepStudioOpen', 'capture.focusGuard'] },
   { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync', 'rojo.picker.folders'] },
@@ -1364,6 +1366,43 @@ export async function mount(ctx) {
         since ? h('div', { class: 'set-desc' }, since.charAt(0).toUpperCase() + since.slice(1)) : null));
   }
 
+  /** The Blender a machine has, and Install or Update when there is something to put there. @param {*} m */
+  function blenderInstallRow(m) {
+    const b = (cache.map?.machines ?? []).find((x) => x.id === m.id)?.blender;
+    if (!Array.isArray(b?.versions)) return null;
+    const offer = blenderOffer(b);
+    const key = `blender-install|${m.id}`;
+    const error = st.errors.get(key) ?? offer?.error ?? null;
+    if (b.install?.state === 'running') followInstall();
+    const has = b.versions.length ? [b.versions.join(', '), b.mcp ? `MCP add-on ${b.mcp}` : null].filter(Boolean).join(' · ') : null;
+    const install = async () => {
+      st.errors.delete(key);
+      try { await post(`/machines/${encodeURIComponent(m.id)}/blender/install`, {}); await readMap(); } catch (e) { st.errors.set(key, humanError(e, 'Could not install Blender.')); }
+      bumpDataRev();
+      if (alive) draw();
+    };
+    return h('div', { class: 'set-row' },
+      h('div', { class: 'set-txt' },
+        h('div', { class: 'set-name' }, 'Blender'),
+        h('div', { class: 'set-desc', role: 'status' }, [has, offer?.text].filter(Boolean).join(' · ')),
+        error ? h('div', { class: 'set-err', role: 'alert' }, problemIcon('actionFailed'), error) : null),
+      offer?.button && (mayMachines || cache.settings?.you?.device === m.id)
+        ? h('div', { class: 'set-ctl' }, h('button', { type: 'button', class: 'btn primary', 'data-fk': `blender-${m.id}`, onclick: install }, offer.button)) : null);
+  }
+  const readMap = async () => { cache.map = await get('/devices-map').catch(() => cache.map); };
+  let installTimer = 0;
+  /** Reads how an install goes until it ends. */
+  function followInstall() {
+    if (installTimer) return;
+    installTimer = window.setTimeout(async () => {
+      installTimer = 0;
+      if (!alive) return;
+      await readMap();
+      bumpDataRev();
+      if (alive) draw();
+    }, INSTALL_POLL_MS);
+  }
+
   /** A titled card of rows. */
   const section = (title, note, rows, { right } = {}) => {
     const kids = rows.flat(Infinity).filter(Boolean);
@@ -1401,7 +1440,7 @@ export async function mount(ctx) {
     }
     for (const s of MACHINE_SECTIONS) {
       if (s.rows[0] === '@tools') { out.push(toolsSection('machine', m)); continue; }
-      const rows = s.rows.filter((id) => !(m.hub && NOT_ON_HUB.has(id)) && !wrongOs(m, id) && !(id === 'devices.routes' && m.reach !== 'device')).map((id) => (id === '@reach' ? reachRow(m) : R.get(id) ? ruleRow(R.get(id), 'machine', m) : null));
+      const rows = s.rows.filter((id) => !(m.hub && NOT_ON_HUB.has(id)) && !wrongOs(m, id) && !(id === 'devices.routes' && m.reach !== 'device')).map((id) => (id === '@reach' ? reachRow(m) : id === '@blender' ? blenderInstallRow(m) : R.get(id) ? ruleRow(R.get(id), 'machine', m) : null));
       out.push(section(s.title, s.note, rows, s.title === 'Connection' ? { right: h('div', { class: 'set-sec-r' }, state) } : {}));
     }
     if (placed.otherMachine.length) out.push(section('Other', null, placed.otherMachine.map((id) => ruleRow(R.get(id), 'machine', m))));

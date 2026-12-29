@@ -202,3 +202,119 @@ export const BLENDER_DEVICE_AGENTS_SEND_TEXT_ONLY_TEXT = "script_file, blend_fil
  * Applies to: run_blender
  */
 export const BLENDER_DEVICE_AGENTS_SEND_TEXT_ONLY = true;
+
+/**
+ * The device-link methods a machine's app must offer for its Install Blender button (src/devices/blenderInstall.js).
+ *
+ * Why: data only, as BLENDER_METHODS: the hub says "install", and the app knows what and from where.
+ * v2: none: new in v3
+ * Applies to: Devices, Settings
+ */
+export const BLENDER_INSTALL_METHODS = Object.freeze(['blender.install', 'blender.installStatus']);
+
+/**
+ * Where Blender's releases are listed: a folder per series, each with its builds and their checksums.
+ *
+ * Why: the Blender Foundation's own download server; every build is checked against its published sha256 before it is used.
+ * v2: none: new in v3
+ * Applies to: Install Blender, the "newest" Devices compares with
+ */
+export const BLENDER_RELEASES_URL = 'https://download.blender.org/release/';
+
+/**
+ * Where the newest release of Blender's MCP add-on is described.
+ *
+ * Why: the add-on Blender's own lab publishes (projects.blender.org/lab/blender_mcp), which lets AI apps work in an open Blender.
+ * v2: none: new in v3
+ * Applies to: Install Blender, the "newest" Devices compares with
+ */
+export const BLENDER_MCP_RELEASE_URL = 'https://projects.blender.org/api/v1/repos/lab/blender_mcp/releases/latest';
+
+/**
+ * How long (ms) a page of those two may take to answer.
+ *
+ * Why: a list is small; one that hangs must not leave the button saying "Installing" for ever.
+ * v2: none: new in v3
+ * Applies to: Install Blender
+ */
+export const BLENDER_PAGE_TIMEOUT_MS = 30_000;
+
+/**
+ * How long (ms) a download may bring nothing before the install fails.
+ *
+ * Why: a slow line may take as long as it needs; only one that stopped is given up, and Install can be pressed again.
+ * v2: none: new in v3
+ * Applies to: Install Blender
+ */
+export const BLENDER_DOWNLOAD_STALL_MS = 60_000;
+
+/**
+ * How long (ms) unpacking Blender, or setting up its add-on, may take.
+ *
+ * Why: about a minute on a normal PC; an old disk with a virus scanner is many times slower. Past this it hangs.
+ * v2: none: new in v3
+ * Applies to: Install Blender
+ */
+export const BLENDER_INSTALL_STEP_TIMEOUT_MS = 1_800_000;
+
+/**
+ * The free disk space (GB) an install needs before it downloads anything.
+ *
+ * Why: the download, the unpacked program and some air; a disk filled to the brim breaks the machine for its person.
+ * v2: none: new in v3
+ * Applies to: Install Blender
+ */
+export const BLENDER_INSTALL_FREE_GB = 4;
+
+/** What the button says when BLENDER_INSTALL_FREE_GB acts. */
+export const BLENDER_INSTALL_FREE_GB_TEXT = 'Not enough disk space: {free} GB free, Blender needs {needed} GB.';
+
+/**
+ * How often (ms) the hub looks up which Blender and which MCP add-on are newest.
+ *
+ * Why: a release comes every few weeks, so a few looks a day are plenty for the Update button.
+ * v2: none: new in v3
+ * Applies to: Devices, Settings
+ */
+export const BLENDER_NEWEST_EVERY_MS = 21_600_000;
+
+/**
+ * What Blender is started with to set up its add-on, before the script and its file.
+ *
+ * Why: --background opens no window; --online-mode lets it use its extensions; no --factory-startup, because this one is
+ * about that person's own settings.
+ * v2: none: new in v3
+ * Applies to: Install Blender
+ */
+export const BLENDER_SETUP_ARGS = Object.freeze(['--background', '--online-mode', '-noaudio', '--python-exit-code', '1']);
+
+/** What the setup script prints last, so a Blender that ended early is told from one that finished. */
+export const BLENDER_SETUP_DONE = 'BLENDER_SETUP_DONE';
+
+/**
+ * The script that sets up a Blender for the person signed in: their settings and add-ons of the version before are brought
+ * over (what Blender's own first start offers), online access is on (its MCP add-on does not start without it), any older
+ * copy of that add-on is off, and the new one is installed, on, and starts with Blender.
+ *
+ * Why: saving settings ends Blender's own offer to bring the old ones over, so it is done here first; two copies of the
+ * add-on would fight over one port.
+ * v2: none: new in v3
+ * Applies to: Install Blender
+ */
+export const BLENDER_SETUP_SCRIPT = `import sys
+import addon_utils
+import bpy
+
+package = sys.argv[sys.argv.index('--') + 1]
+if bpy.ops.preferences.copy_prev.poll():
+    bpy.ops.preferences.copy_prev()
+prefs = bpy.context.preferences
+prefs.system.use_online_access = True
+for name in [a.module for a in prefs.addons]:
+    if name.startswith('bl_ext.') and name.endswith('.mcp'):
+        addon_utils.disable(name, default_set=True)
+bpy.ops.extensions.package_install_files(filepath=package, repo='user_default', enable_on_install=True, overwrite=True)
+bpy.context.preferences.addons['bl_ext.user_default.mcp'].preferences.use_autostart = True
+bpy.ops.wm.save_userpref()
+print('${BLENDER_SETUP_DONE}')
+`;

@@ -325,8 +325,19 @@ script writes into the folder `out` comes back to the hub (`<data>/blender/<job>
   results are fetched when the link is back. If the app itself restarts, the job ends and says so.
 - **Updates** wait for running jobs as they do for playtests. Devices lists each job in the Test copies box, with Stop.
 
+**Install** (Devices and that machine's Settings page; **Update** when a newer one is out) puts the newest Blender on a
+machine, for whoever has **Can manage machines** or sits at it (`POST /api/machines/<id>/blender/install`):
+
+- That machine's app downloads it from blender.org, checks it against its published checksum and unpacks it for the person
+  signed in (`%LOCALAPPDATA%\Programs\Blender Foundation` on Windows, `~/Applications` on a Mac). No window opens and
+  nobody is asked for an administrator. Windows and Macs with Apple's own chip; the hub sends only "install".
+- Blender's own MCP add-on (projects.blender.org/lab/blender_mcp) is installed in it and starts with it, after the
+  settings and add-ons of the Blender before are brought over.
+- Blenders the person installed stay as they are; only one this put there before, of the same series, is replaced.
+- It does not turn **Can open Blender** on: that stays its own switch.
+
 Messages (`src/devices/blenderHost.js` has their shapes): `blender.find`, `blender.put`, `blender.start`,
-`blender.status`, `blender.read`, `blender.stop`, `blender.drop`. An app without them is skipped, and says it needs an update.
+`blender.status`, `blender.read`, `blender.stop`, `blender.drop`, `blender.install`, `blender.installStatus`. An app without them is skipped, and says it needs an update.
 
 ### Load
 
