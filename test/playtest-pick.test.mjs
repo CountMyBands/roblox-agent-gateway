@@ -219,6 +219,19 @@ test("a refused pick says whose fault it is: a down machine the gateway's, only 
   assert.equal(fault(pick(r, { asked: 'igloo' })), 'user', "its Mode is the user's choice");
 });
 
+test('playtests.takeOutFailingMachines: a machine out of the pool is passed over; asked for by name, the refusal says why and when its trial is; its own trial may go there', () => {
+  const r = rules({ machines: allow('igloo', 'agent') });
+  const outOfPool = { why: '2 test copies in a row did not open there', when: 'its next trial is at 12:10Z' };
+  const machines = [up('igloo', { outOfPool }), up('agent')];
+  assert.deepEqual(pick(r, { machines }).candidates, ['agent']);
+  const asked = pick(r, { machines, asked: 'igloo' });
+  assert.deepEqual([asked.candidates, asked.passing, asked.refusal.rule], [[], true, 'playtests.takeOutFailingMachines']);
+  assert.match(said(r, asked.refusal), /'igloo' is out of the playtest pool: 2 test copies in a row did not open there\. .*once a trial passes there \(its next trial is at 12:10Z\)/);
+  // Away as well: that is the reason given, since no trial can run either.
+  assert.equal(pick(r, { machines: [up('igloo', { state: 'down', outOfPool })], asked: 'igloo' }).refusal.rule, 'machines.mode');
+  assert.deepEqual(pick(r, { machines: [up('igloo', { outOfPool: null })] }).candidates, ['igloo']);
+});
+
 test('DEVICES_UPDATES_WAIT_FOR_TESTS: a machine whose app is about to update takes no new copy; asked for by name, the answer says so and that waiting helps', () => {
   const r = rules({ machines: allow('igloo', 'agent') });
   const machines = [up('igloo', { updating: { version: '3.2.0' } }), up('agent')];

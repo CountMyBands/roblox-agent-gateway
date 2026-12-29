@@ -5,6 +5,7 @@
 // of the queue, start_stop_play's time limit and the hub fallbacks are fixed in
 // src/constants/playtests.js.
 import { defineRule, t } from '../define.js';
+import { PLAYTESTS_MACHINE_OUT_TEXT } from '../../constants/playtests.js';
 
 const group = 'playtests';
 const play = ['start_stop_play'];
@@ -30,6 +31,14 @@ export default [
     type: t.machines(), default: [], safetyRail: false, level: 'essential',
     why: "Which machine new test copies fill first. Empty: they spread evenly, each to the machine with the most room. A list: the first machine in Playtest or Both mode with room under its Test copies at once takes the copy, and only a full one sends it to the next (a 2-player test the same way). Machines left off the list come after it. Keeps a machine someone is using free until the others are full.",
     learnedFrom: { date: '2026-12-07', ref: 'The user: "Can you add playtest priority settings … like i can pick where playtests go?" (a machine order)' },
+    appliesTo: copies, v2: 'new in v3',
+  }),
+  defineRule({
+    id: 'playtests.takeOutFailingMachines', title: 'Take failing machines out of playtests', group,
+    type: t.switch(), default: true, scopes: ['global', 'machine'], safetyRail: false, level: 'advanced',
+    why: 'On: a machine that fails twice in a row to open and connect a test copy, or to get a multiplayer test’s server and players up, is tried with an empty place before it gets another playtest (after failed multiplayer tests, with a server and two players in it). If that works, the machine is fine and the failure is put down to the game. If it fails too, the machine gets no more playtests until a later try works; the tries come after longer and longer gaps. With every machine out, test runs wait and say why. Off: it keeps getting playtests, and one already out goes straight back.',
+    learnedFrom: { date: '2026-12-28', ref: 'the user approved the playtest overhaul’s step 1: a failing machine is taken out by itself' },
+    agentText: PLAYTESTS_MACHINE_OUT_TEXT,
     appliesTo: copies, v2: 'new in v3',
   }),
   // run_playtest's own cap, playtests.scriptedCopies ("Scripted test copies at once"), was merged into

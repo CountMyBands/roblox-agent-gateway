@@ -204,7 +204,7 @@ test('run_playtest: units in Edit with their own limit, suites in Play, and the 
   assert.equal(run.label, 'run_playtest Game');
   assert.equal(run.intent, 'Release check for Game');
   assert.deepEqual(run.copies, ['agent:copy']);
-  assert.deepEqual(run.games[0].units, { passed: 1, failed: 0 });
+  assert.deepEqual(run.games[0].units, { passed: 1, failed: 0, skipped: 0, known_red: 0 });
   assert.ok(playtests.body.timeline.some((e) => e.type === 'run-playtest'), 'the run\'s Activity is on the timeline');
 });
 

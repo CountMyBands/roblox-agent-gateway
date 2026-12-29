@@ -88,37 +88,43 @@ function parseJsonc(text) {
 /** @param {string} file */
 const readJson = (file) => parseJsonc(fs.readFileSync(file, 'utf8'));
 
-/** @type {Map<string, {mtimeMs: number, ctimeMs: number, size: number, ino: number, name: string|null, ids: number[]|null}>} */
+/** @type {Map<string, {mtimeMs: number, ctimeMs: number, size: number, ino: number, name: string|null, ids: number[]|null, maps: boolean}>} */
 const fileMetaCache = new Map();
+/** Whether a project tree takes anything from disk (a $path at any depth). @param {*} node @returns {boolean} */
+const takesFiles = (node) => Boolean(node && typeof node === 'object' && (node.$path != null || Object.values(node).some(takesFiles)));
+
 /**
- * Reads a local .project.json's "name" and "servePlaceIds" in one stat + parse (cached by file stat identity).
- * Malformed/unreadable files are not cached so transient mid-write reads recover on the next poll.
- * @param {string} file @returns {{exists: boolean, name: string|null, ids: number[]|null}}
+ * Reads a local .project.json's "name", "servePlaceIds" and whether its tree maps any files in one stat + parse (cached
+ * by file stat identity). Malformed/unreadable files are not cached so transient mid-write reads recover on the next
+ * poll; until then the tree counts as mapping files.
+ * @param {string} file @returns {{exists: boolean, name: string|null, ids: number[]|null, maps: boolean}}
  */
 function projectFileMeta(file) {
   let st;
   try { st = fs.statSync(file); } catch {
     fileMetaCache.delete(file);
-    return { exists: false, name: null, ids: null };
+    return { exists: false, name: null, ids: null, maps: true };
   }
   const cached = fileMetaCache.get(file);
   if (cached && cached.mtimeMs === st.mtimeMs && cached.ctimeMs === st.ctimeMs && cached.size === st.size && cached.ino === st.ino) {
-    return { exists: true, name: cached.name, ids: cached.ids };
+    return { exists: true, name: cached.name, ids: cached.ids, maps: cached.maps };
   }
   /** @type {string|null} */
   let name = null;
   /** @type {number[]|null} */
   let ids = null;
+  let maps = true;
   try {
     const value = readJson(file);
+    maps = takesFiles(value?.tree);
     if (typeof value?.name === 'string' && value.name.trim()) name = value.name.trim();
     if (Array.isArray(value?.servePlaceIds)) ids = value.servePlaceIds.map(Number).filter((/** @type {number} */ id) => Number.isSafeInteger(id) && id > 0);
-    fileMetaCache.set(file, { mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, size: st.size, ino: st.ino, name, ids });
+    fileMetaCache.set(file, { mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, size: st.size, ino: st.ino, name, ids, maps });
   } catch {
     fileMetaCache.delete(file);
     /* malformed or mid-write: Rojo reports it when it starts; retry next read */
   }
-  return { exists: true, name, ids };
+  return { exists: true, name, ids, maps };
 }
 
 /**
@@ -881,6 +887,8 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
 
   return {
     markSynced,
+    /** Whether the project's file maps any files (one on another machine: taken as yes). @param {Project} p */
+    mapsFiles: (p) => isRemote(p) || projectFileMeta(p.projectPath).maps,
     load, start, shutdown, refresh, list, find, add, addRemote, setRunning, stop, restart, remove, waitRunning, serveAt, publicProject, logLines, clearLog, errorLog, summary,
     hostOf, hostRefusal, isRemote, configPath,
     /** Every project's id (the leases list idle projects too). */

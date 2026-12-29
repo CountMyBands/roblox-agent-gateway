@@ -203,6 +203,10 @@ test('TEST_COPIES_ROJO_SYNC: each opened copy gets one Rojo sync before the answ
   const skipped = await s.open({ project: 'harbor' });
   assert.deepEqual(skipped.rojo_sync, { synced: false, skipped: "Hollow Game's Rojo server is stopped" });
   assert.doesNotMatch(skipped.warning, /one-time Rojo sync/);
+  answer = { ok: false, skipped: true, nothing: true, error: "Hollow Game's project file maps no files" };
+  const none = await s.open({ project: 'harbor' });
+  assert.deepEqual(none.rojo_sync, { synced: false, skipped: "Hollow Game's project file maps no files", nothing_to_sync: true });
+  await s.close(none.opened.target_studio_id);
   await s.close(skipped.opened.target_studio_id);
   const before = asked.length;
   await s.open({ project: 'harbor', open: false });
@@ -1039,6 +1043,24 @@ test('STUDIO_CLOSE_EXACT_PROCESS_ONLY (EDU 2026-12-18): a copy whose window is s
   assert.equal(gone.ok, true, JSON.stringify(gone));
   assert.match(gone.message, /already closed/);
   assert.deepEqual(s.tc.copies.list(), []);
+});
+
+test('a copy whose window still answers is never "already closed", even when every other Studio there is known', async () => {
+  let status = 'idle';
+  const s = await setup({ deps: { studioStatus: () => status } });
+  const r = await s.open({ project: 'harbor' });
+  const id = r.opened.target_studio_id;
+  // Its process is not the recorded one: the one left there names a place, as a Studio does whose place never opened.
+  const host = s.hosts.get('agent');
+  for (const [pid, p] of [...host.processes]) if (p.file === r.file) host.processes.delete(pid);
+  host.addProcess({ placeId: 111, file: null });
+  const refused = await s.tc.copies.closeCopy(id, 'close_studio');
+  assert.equal(refused.ok, false, JSON.stringify(refused));
+  assert.match(refused.error, /still open, so it stays the gateway's copy/);
+  assert.deepEqual(s.tc.copies.list().map((c) => c.target), [id]);
+  assert.deepEqual(host.stops, [], 'and no other Studio is ended for it');
+  status = 'gone';
+  assert.match((await s.tc.copies.closeCopy(id, 'close_studio')).message, /already closed/);
 });
 
 test('with Playtests here off everywhere no copy opens, the hub included (PLAYTESTS_NONE_ALLOWED_TEXT, Alex 2026-12-07)', async () => {

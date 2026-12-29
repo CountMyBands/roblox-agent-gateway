@@ -15,7 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   PLAYTESTS_SCRIPTED_ERROR_MAX_CHARS, PLAYTESTS_SCRIPTED_GIT_MAX_BUFFER_BYTES, PLAYTESTS_SCRIPTED_GIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_LAYOUT_HARNESS_FOLDER,
-  PLAYTESTS_SCRIPTED_LAYOUT_FILES, PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_DEPTH, PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_ROOT, PLAYTESTS_SCRIPTED_LAYOUT_TEST_FOLDERS, PLAYTESTS_SCRIPTED_MAX_ERRORS,
+  PLAYTESTS_SCRIPTED_LAYOUT_FILES, PLAYTESTS_SCRIPTED_LAYOUT_HOOK_MODULE, PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_DEPTH, PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_ROOT, PLAYTESTS_SCRIPTED_LAYOUT_TEST_FOLDERS, PLAYTESTS_SCRIPTED_MAX_ERRORS,
   PLAYTESTS_SCRIPTED_PROTOCOL_FOLDER, PLAYTESTS_SCRIPTED_PROTOCOL_READY_ATTRIBUTE, PLAYTESTS_SCRIPTED_READY_POLL_SECONDS, PLAYTESTS_SCRIPTED_READY_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_RESULT_POLL_SECONDS, PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS, PLAYTESTS_SCRIPTED_UNCOMMITTED_IGNORE,
   PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MESSAGE_CHARS, PLAYTESTS_SCRIPTED_UNITS_BOX_SERVICE, PLAYTESTS_SCRIPTED_UNITS_BOX_PREFIX,
@@ -25,6 +25,7 @@ import {
   PLAYTESTS_SCRIPTED_WIRE_PHASE_ATTRIBUTE, PLAYTESTS_SCRIPTED_WIRE_MOVED_ATTRIBUTE, PLAYTESTS_SCRIPTED_WIRE_BURST_SECONDS, PLAYTESTS_SCRIPTED_WIRE_SAMPLE_SECONDS,
   PLAYTESTS_SCRIPTED_WIRE_STATE_ATTRIBUTE, PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS, PLAYTESTS_SCRIPTED_LAYOUT_MODULE_DEPTH,
   PLAYTESTS_SCRIPTED_INJECT_STAGING_SERVICE, PLAYTESTS_SCRIPTED_INJECT_STAGING_NAME, PLAYTESTS_SCRIPTED_INJECT_MODULE_TOO_BIG_TEXT,
+  PLAYTESTS_SCRIPTED_QUOTE_CHARS, PLAYTESTS_SCRIPTED_HELPER_LINE, PLAYTESTS_SCRIPTED_HELPER_NAMED_TEXT,
 } from '../../constants/playtests.js';
 import { DEVICES_LINK_CHUNK_BYTES } from '../../constants/devices.js';
 import { execFileOffThread } from '../../core/offThreadExec.js';
@@ -65,12 +66,25 @@ export function suiteClients(tests, name) {
 }
 
 const MANUAL_LINE = new RegExp(PLAYTESTS_SCRIPTED_MANUAL_LINE, 'm');
+const HELPER_LINE = new RegExp(PLAYTESTS_SCRIPTED_HELPER_LINE, 'm');
 const WIRE_LINE = new RegExp(PLAYTESTS_SCRIPTED_WIRE_LINE, 'm');
 /** @param {Tests} tests @param {string} name @param {RegExp} line */
 const suiteSays = (tests, name, line) => [...tests.serverSuites, ...tests.clientSuites].some((suite) => suite.name === name && line.test(suite.source));
 
 /** A suite that runs only when named (`-- manual` in either half; PLAYTESTS_SCRIPTED_MANUAL_LINE). @param {Tests} tests @param {string} name */
 export const suiteManual = (tests, name) => suiteSays(tests, name, MANUAL_LINE);
+
+/**
+ * A module among the suites that is none: a `-- helper` line in either half (PLAYTESTS_SCRIPTED_HELPER_LINE), or the
+ * harness's hook module (PLAYTESTS_SCRIPTED_LAYOUT_HOOK_MODULE). @param {Tests} tests @param {string} name
+ */
+export const suiteHelper = (tests, name) => name === PLAYTESTS_SCRIPTED_LAYOUT_HOOK_MODULE || suiteSays(tests, name, HELPER_LINE);
+/** The unit modules, without the helpers among them. @param {Tests} tests */
+export const unitModules = (tests) => tests.units.filter((u) => !HELPER_LINE.test(u.source));
+/** The helpers among the unit modules, which the harness must not run (unitLuau). @param {Tests} tests */
+export const unitHelpers = (tests) => tests.units.filter((u) => HELPER_LINE.test(u.source)).map((u) => u.name);
+/** PLAYTESTS_SCRIPTED_HELPER_NAMED_TEXT for these names. @param {string[]} names */
+export const helperNamedText = (names) => fill(PLAYTESTS_SCRIPTED_HELPER_NAMED_TEXT, names.length === 1 ? { names: names[0], are: 'is a helper', suites: 'a suite' } : { names: names.join(', '), are: 'are helpers', suites: 'suites' });
 
 /** A suite asking for the wire meter (`-- wire = true` in either half; PLAYTESTS_SCRIPTED_WIRE_LINE). @param {Tests} tests @param {string} name */
 export const suiteWire = (tests, name) => suiteSays(tests, name, WIRE_LINE);
@@ -205,8 +219,8 @@ export function discoverTests(repoDir, files = nodeFiles) {
 /** Whether the repo has the whole harness (server, client and runner modules). @param {Tests} tests */
 export const hasHarness = (tests) => Boolean(tests.harness[SERVER_MODULE] && tests.harness[CLIENT_MODULE] && tests.harness[RUNNER_MODULE]);
 
-/** Every suite name, server and client together. @param {Tests} tests */
-export const suiteNames = (tests) => [...new Set([...tests.serverSuites, ...tests.clientSuites].map((s) => s.name))].sort();
+/** Every suite name, server and client together, without the helpers (suiteHelper). @param {Tests} tests */
+export const suiteNames = (tests) => [...new Set([...tests.serverSuites, ...tests.clientSuites].map((s) => s.name))].filter((name) => !suiteHelper(tests, name)).sort();
 
 /**
  * Spreads suites over n copies, each copy's share about even.
@@ -228,7 +242,7 @@ const load = (name) => fs.readFileSync(path.join(LUAU_DIR, `${name}.luau`), 'utf
   .replace(INCLUDE, (_m, inner) => load(inner).replace(/\n$/, ''));
 const SCRIPTS = Object.freeze({
   inject: load('inject'), overrides: load('overrides'), overridesTail: load('overrides-tail'), units: load('units'), unitsPoll: load('units-poll'), unitsAck: load('units-ack'), ready: load('ready'), request: load('request'), poll: load('poll'), log: load('log'),
-  multiServer: load('multi-server'), multiClient: load('multi-client'), multiStart: load('multi-start'), multiPoll: load('multi-poll'), multiClean: load('multi-clean'),
+  multiServer: load('multi-server'), multiClient: load('multi-client'), multiTrial: load('multi-trial'), multiStart: load('multi-start'), multiPoll: load('multi-poll'), multiClean: load('multi-clean'),
   wireSample: load('wire-sample'), wireRead: load('wire-read'), wireState: load('wire-state'), players: load('players'),
 });
 
@@ -308,9 +322,10 @@ const UNITS_BOX = { BOX_SERVICE: str(PLAYTESTS_SCRIPTED_UNITS_BOX_SERVICE), BOX_
 /**
  * Edit-mode Luau that starts the unit modules (optionally only names containing filter) in a thread of their own under
  * this id and answers STARTED at once; the same id again starts nothing new (PLAYTESTS_SCRIPTED_UNITS_BOX_PREFIX).
- * @param {string} id @param {string|null|undefined} filter
+ * @param {string} id @param {string|null|undefined} filter @param {string[]} [helpers] modules there that are no units (unitHelpers)
  */
-export const unitLuau = (id, filter) => fillLuau(SCRIPTS.units, {
+export const unitLuau = (id, filter, helpers = []) => fillLuau(SCRIPTS.units, {
+  HELPERS: `{${helpers.map((name) => `[${str(name)}] = true`).join(', ')}}`,
   ...LAYOUT, ...UNITS_BOX, ID: str(id), UNITS_FOLDER: str(UNITS_FOLDER), FILTER: filter ? str(filter) : 'nil',
   MAX_CHARS: PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS, MESSAGE_CHARS: PLAYTESTS_SCRIPTED_UNIT_REPORT_MESSAGE_CHARS,
 });
@@ -364,12 +379,23 @@ export function multiStartLuau({ id, names, clients, bootSeconds, suiteSeconds, 
     POLL_SECONDS: PLAYTESTS_SCRIPTED_READY_POLL_SECONDS, LOG_WAIT_SECONDS: PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS, WIRE_STATE_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_WIRE_STATE_ATTRIBUTE),
   });
   const client = fillLuau(SCRIPTS.multiClient, { ...MULTI, BOOT_SECONDS: Math.ceil(bootSeconds) });
-  const request = { Id: id, Names: names, Clients: clients, BootSeconds: bootSeconds, SuiteSeconds: suiteSeconds, ...(wire ? { Wire: true, WireSeconds: PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS } : {}) };
-  return fillLuau(SCRIPTS.multiStart, {
-    ...MULTI, ID: str(id), CLIENTS: Math.trunc(clients), ARGS_KEY: str(PLAYTESTS_SCRIPTED_MULTI_CLIENT_ARGS_KEY),
-    SERVER_SOURCE: luauLongString(server), CLIENT_SOURCE: luauLongString(client), REQUEST: luauLongString(JSON.stringify(request)),
-  });
+  return startLuau(id, clients, server, client, { Id: id, Names: names, Clients: clients, BootSeconds: bootSeconds, SuiteSeconds: suiteSeconds, ...(wire ? { Wire: true, WireSeconds: PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS } : {}) });
 }
+
+/** @param {string} id @param {number} clients @param {string} server @param {string} client @param {Record<string, *>} request what the test's arguments carry to the server script */
+const startLuau = (id, clients, server, client, request) => fillLuau(SCRIPTS.multiStart, {
+  ...MULTI, ID: str(id), CLIENTS: Math.trunc(clients), ARGS_KEY: str(PLAYTESTS_SCRIPTED_MULTI_CLIENT_ARGS_KEY),
+  SERVER_SOURCE: luauLongString(server), CLIENT_SOURCE: luauLongString(client), REQUEST: luauLongString(JSON.stringify(request)),
+});
+
+/**
+ * Edit Luau that starts a multiplayer test in a trial's empty place, which needs no harness: its server answers
+ * {Joined, Clients} once every client has joined, or after joinSeconds (multiPollLuau collects it).
+ * @param {{id: string, clients: number, joinSeconds: number}} o
+ */
+export const multiTrialLuau = ({ id, clients, joinSeconds }) => startLuau(id, clients,
+  fillLuau(SCRIPTS.multiTrial, { ARGS_KEY: str(PLAYTESTS_SCRIPTED_MULTI_CLIENT_ARGS_KEY), POLL_SECONDS: PLAYTESTS_SCRIPTED_READY_POLL_SECONDS }),
+  '-- A trial asks nothing of its players but to join.', { Id: id, Trial: true, Clients: clients, JoinSeconds: joinSeconds });
 
 /** Edit Luau answering the multi-client test's JSON report for this id once it ended, or WAITING. @param {string} id */
 export const multiPollLuau = (id) => fillLuau(SCRIPTS.multiPoll, { ...MULTI, ID: str(id), WAIT_SECONDS: PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS, POLL_SECONDS: PLAYTESTS_SCRIPTED_RESULT_POLL_SECONDS });
@@ -437,6 +463,55 @@ export const notRunCase = (suite, name, message, fault, extra = {}) => ({ Suite:
 export const isNotRun = (c) => c?.Status === 'not run';
 
 /**
+ * What a case is evidence of, in either harness's shape: only 'pass' is a pass. A known red is a failure someone
+ * already knows of (an older harness reports it as a pass with KnownRed set); a pass that completed no check is a case
+ * its author marked as setup only, since the harness fails every other one (Checks absent: an older harness, not judged).
+ * @param {Record<string, *>} c @returns {'pass'|'fail'|'skipped'|'known red'|'setup'|'not run'}
+ */
+export function caseKind(c) {
+  if (isNotRun(c)) return 'not run';
+  if (c.Status === 'skip') return 'skipped';
+  if (c.Status === 'known red' || (c.Status === 'pass' && c.KnownRed)) return 'known red';
+  if (c.Status === 'pass') return c.Checks === 0 ? 'setup' : 'pass';
+  return 'fail';
+}
+
+/**
+ * How many cases of these reports were of each kind (caseKind); setup cases are in none of the counts.
+ * @param {Array<Record<string, *>|null|undefined>} reports
+ */
+export function countCases(reports) {
+  const cases = reports.flatMap((r) => r?.Cases || []).map(caseKind);
+  const of = (/** @type {string} */ kind) => cases.filter((k) => k === kind).length;
+  // A unit report too long to send whole lists only the cases that are not plain passes and counts the rest (PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS).
+  const omitted = reports.reduce((n, r) => n + (Number(r?.PassedOmitted) || 0), 0);
+  return { passed: of('pass') + omitted, failed: of('fail'), skipped: of('skipped'), known_red: of('known red') };
+}
+
+/**
+ * What a run was asked for and nothing passed in, one text per reason: a suite (or the unit pass) whose cases were all
+ * skipped, known red or setup, or that had none, says nothing about the game, so its run is untested. One with a
+ * failing case is left out (the run failed), and one with a case not run (notRunReasons says why).
+ * @param {{name: string, cases: Record<string, *>[], none?: string}[]} asked  none: why it has no case at all, when known
+ * @returns {string[]}
+ */
+export function noPassReasons(asked) {
+  /** @type {Map<string, string[]>} */
+  const reasons = new Map();
+  for (const { name, cases, none = 'no case ran' } of asked) {
+    const kinds = cases.map(caseKind);
+    if (kinds.some((k) => k === 'pass' || k === 'fail' || k === 'not run')) continue;
+    const why = /** @type {const} */ (['skipped', 'known red']).flatMap((kind) => {
+      const those = cases.filter((_, i) => kinds[i] === kind);
+      const said = [...new Set(those.map((c) => String(c.Message || c.KnownRed || '').split('\n')[0]).filter(Boolean))].join('; ');
+      return those.length ? [`${those.length} ${kind}${said ? ` (${said.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)})` : ''}`] : [];
+    }).join(', ') || (kinds.length ? 'only setup cases ran' : none);
+    reasons.set(why, [...(reasons.get(why) ?? []), name]);
+  }
+  return [...reasons].map(([why, names]) => `${names.join(', ')} ${names.length === 1 ? 'has' : 'have'} no passing case: ${why}`);
+}
+
+/**
  * Why tests of these reports gave no result, one text per reason with the suites it kept from answering.
  * @param {Array<Record<string, *>|null|undefined>} reports @returns {{text: string, fault: string|null}[]}
  */
@@ -457,7 +532,8 @@ export function notRunReasons(reports) {
  * @param {Record<string, *>} result one case from the harness's report
  */
 export function caseLine(result) {
-  const status = String(result.Status || '?').toUpperCase();
+  const kind = caseKind(result);
+  const status = (kind === 'known red' || kind === 'setup' ? kind : String(result.Status || '?')).toUpperCase();
   const metrics = result.Metrics ? ` ${Object.entries(result.Metrics).map(([k, v]) => `${k}=${v}`).join(' ')}` : '';
   // A multi-client case (Clients) names its side even on the server: [Server], [Client 1], [Client 2].
   const side = result.Side && (result.Clients || (result.Side !== 'Server' && result.Side !== 'Edit')) ? ` [${result.Side}]` : '';
@@ -481,21 +557,23 @@ export function mergeReports(reports) {
 }
 
 /**
- * Pass and fail counts over several copies' reports, and the cases that were not run (notRunCase).
+ * The counts over several copies' reports (countCases), the failing cases, those not run (notRunCase), and those set
+ * aside: known red or skipped, each with its reason.
  * @param {Array<Record<string, *>|null|undefined>} reports
  */
 export function summarize(reports) {
   const cases = reports.flatMap((r) => r?.Cases || []);
-  const notRun = cases.filter(isNotRun);
-  const failed = cases.filter((c) => c.Status !== 'pass' && !isNotRun(c));
-  // A unit report too long to send whole lists only the cases that did not pass and counts the rest (PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS).
+  const of = (/** @type {string} */ kind) => cases.filter((c) => caseKind(c) === kind);
+  const notRun = of('not run');
+  const failed = of('fail');
+  const aside = [...of('known red'), ...of('skipped')];
   const omitted = reports.reduce((n, r) => n + (Number(r?.PassedOmitted) || 0), 0);
   return {
-    passed: cases.length - failed.length - notRun.length + omitted,
-    failed: failed.length,
+    ...countCases(reports),
     seconds: round(Math.max(0, ...reports.map((r) => Number(r?.Seconds) || 0))),
     ...(failed.length ? { failures: failed.map((c) => ({ line: caseLine(c), ...(c.Message && String(c.Message).includes('\n') ? { trace: c.Message } : {}) })) } : {}),
     ...(notRun.length ? { not_run: notRun.map((c) => ({ line: caseLine(c) })) } : {}),
+    ...(aside.length ? { set_aside: aside.map((c) => ({ line: caseLine(c) })) } : {}),
     /** @type {string[]|undefined} */
     lines: [...cases.map(caseLine), ...(omitted ? [omittedLine(omitted)] : [])],
   };
@@ -539,8 +617,8 @@ export function reportMarkdown(results, { when = new Date(), elsewhere = [] } = 
     if (game.untested) lines.push('', `No tests yet: ${game.untested}`);
     for (const [label, part] of /** @type {const} */ ([['Unit tests', game.units], ['Suites', game.suites]])) {
       if (!part) continue;
-      lines.push('', `${label}: ${part.passed} passed, ${part.failed} failed, ${part.seconds}s`);
-      for (const left of [...(part.failures || []), ...(part.not_run || [])]) lines.push(`- ${left.line}`);
+      lines.push('', `${label}: ${part.passed} passed, ${part.failed} failed, ${part.skipped ?? 0} skipped, ${part.known_red ?? 0} known red, ${part.seconds}s`);
+      for (const left of [...(part.failures || []), ...(part.not_run || []), ...(part.set_aside || [])]) lines.push(`- ${left.line}`);
     }
     if (game.manual_skipped?.length) lines.push('', manualSkippedText(game.manual_skipped));
     if (game.wire?.length) { lines.push('', 'Wire meter:'); for (const w of game.wire) lines.push(`- ${w}`); }

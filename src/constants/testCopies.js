@@ -317,6 +317,15 @@ export const TEST_COPIES_FILE_NAME = '<project slug, 40>-[n-]<yyyymmdd>-<hhmmss>
 export const TEST_COPIES_FILE_ENDING = '.v3.rbxl';
 
 /**
+ * The place a machine out of the playtest pool opens for its trial (playtests.PLAYTESTS_MACHINE_TRIAL_FIRST_GAP_MS): an
+ * empty one, as Studio's XML place file.
+ *
+ * Why: the trial is of the machine, so it holds nothing of any game that could fail or take long to load.
+ * Applies to: run_playtest
+ */
+export const TEST_COPIES_TRIAL_PLACE = '<roblox version="4"></roblox>\n';
+
+/**
  * What counts as a test copy.
  *
  * Why: Only windows whose file matches this may be closed by the sweeps and have their file deleted, never a place the user opened, and never v2's copies: the name must end in TEST_COPIES_FILE_ENDING, which v2 never writes. Copies of an XML place (.v3.rbxlx) count too, so the sweeps close and delete them like any other copy (they were left behind before, the user, 2026-12-08). close_studio closes every process showing one such file.

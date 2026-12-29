@@ -60,7 +60,7 @@ import {
  * @property {() => Promise<Candidate[]>} playtestCandidates
  * @property {(fullId: string) => Promise<boolean>} studioClosed
  * @property {(fullId: string) => string|null} [machineDown]  why the Studio's machine cannot be reached now ("'X' is down"), or null while it is connected
- * @property {(fullId: string) => boolean} [callRunning]  a call is running in the Studio now
+ * @property {(fullId: string) => boolean} [callRunning]  a call is running in the Studio now, or in its multi-client test's server or players
  *
  * @typedef {{kind: 'run'|'session', id: string}} TurnOwner  who took a ticket: a run_playtest run or an agent's MCP session
  *

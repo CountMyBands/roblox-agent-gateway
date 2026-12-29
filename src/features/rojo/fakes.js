@@ -355,13 +355,13 @@ export async function createRojoWorld(o = {}) {
     decisions: () => activity.list().filter((e) => e.kind === 'decision'),
     /**
      * Writes a project file in a repo folder and returns its path.
-     * @param {string} folder @param {{name?: string, servePlaceIds?: number[], file?: string, raw?: string}} [p]
+     * @param {string} folder @param {{name?: string, servePlaceIds?: number[], tree?: *, file?: string, raw?: string}} [p]
      */
     project(folder, p = {}) {
       const dir = path.join(reposDir, folder);
       fs.mkdirSync(dir, { recursive: true });
       const file = path.join(dir, p.file ?? 'default.project.json');
-      fs.writeFileSync(file, p.raw ?? JSON.stringify({ name: p.name ?? folder, ...(p.servePlaceIds ? { servePlaceIds: p.servePlaceIds } : {}), tree: { $className: 'DataModel' } }));
+      fs.writeFileSync(file, p.raw ?? JSON.stringify({ name: p.name ?? folder, ...(p.servePlaceIds ? { servePlaceIds: p.servePlaceIds } : {}), tree: p.tree ?? { $className: 'DataModel' } }));
       return file;
     },
   };

@@ -149,6 +149,24 @@ test('resolveStudios ties every Mac Studio to its exact PID, owner, parent copy 
   assert.equal(p2.playSession.parentTestCopy, 'agent:dd34d7c7');
 });
 
+test('a Start Page window never gets the process of a Studio started after it was listed', () => {
+  const listedAt = 10_000_000;
+  // A place that never opened left the first Studio on its Start Page: its command line still names the place.
+  const stuck = { pid: 501, age: 36_000, placeId: 111, commandLine: 'RobloxStudio -task EditPlace -placeId 111' };
+  const started = { pid: 502, age: 4, placeId: null, file: null, commandLine: 'RobloxStudio' };
+  const older = { target_studio_id: 'mac:older', listedName: null, noPlaceOpen: true, firstSeenAt: listedAt - 3_600_000 };
+  const newer = { target_studio_id: 'mac:newer', listedName: null, noPlaceOpen: true, firstSeenAt: listedAt - 1000 };
+  const pids = (studios, procs, o = { listedAt }) => { const res = resolveStudios(studios, procs, o); return studios.map((s) => res.get(s.target_studio_id).pid); };
+
+  assert.deepEqual(pids([older], [stuck, started]), [null], 'the new Studio is not listed yet: the older window is not it');
+  assert.deepEqual(pids([older, newer], [stuck, started]), [null, 502], 'once it is, the new window is the new Studio');
+  // Ages come in whole seconds, from a list that took a moment: a window listed just before its Studio seems to have started is still its.
+  assert.deepEqual(pids([{ ...older, firstSeenAt: listedAt - 6000 }], [started]), [502]);
+  // Two that could each be either are left unnamed, and with no time to go by one window and one process are still a pair.
+  assert.deepEqual(pids([newer, { ...newer, target_studio_id: 'mac:third' }], [started, { ...started, pid: 503 }]), [null, null]);
+  assert.deepEqual(pids([older], [started], {}), [502]);
+});
+
 test('resolveStudios folds booting/unprobed play-session windows into their parent copy even before probing completes', () => {
   const procs = parseMacProcesses(MAC_PS);
   const studios = [
@@ -198,14 +216,17 @@ test('a copy window read while its file loads is named after its file, never Stu
   assert.equal(res.get('edu:9b552ede').displayName, 'harbor-game-20261212-180613.v3.rbxl');
 });
 
-test('end-to-end: list_roblox_studios, gateway_status and /api/devices-map identify every window and keep play-session IDs targetable', async (t) => {
+/** The whole gateway with the Mac's windows: two test copies, one of them (copy2) with a multi-client test's server and players. @param {*} t @param {Record<string, *>} [deps] */
+async function macGateway(t, deps = {}) {
   const macProcs = parseMacProcesses(MAC_PS);
+  /** @type {number[]} */
+  const stopped = [];
   const macHost = {
     os: 'mac', remote: true,
-    listStudioProcesses: async () => macProcs,
+    listStudioProcesses: async () => macProcs.filter((p) => !stopped.includes(p.pid)),
     fileExists: async () => true,
     launch: async () => ({ pid: null }),
-    stopStudio: async () => {},
+    stopStudio: async (/** @type {number} */ pid) => { stopped.push(pid); },
     writePlace: async () => ({ path: COPY1 }),
     scanSignIn: async () => 'GATEWAY_JSON:true',
   };
@@ -248,9 +269,50 @@ test('end-to-end: list_roblox_studios, gateway_status and /api/devices-map ident
   ], {
     dataDir, mode: 'full',
     values: [{ rule: 'machines.mode', scope: 'machine', target: 'agent', value: 'both' }, { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 4 }],
-    deps: { placeHost: (m) => (m === 'agent' ? macHost : null) },
+    deps: { placeHost: (m) => (m === 'agent' ? macHost : null), ...deps },
   });
   t.after(async () => { await g.close(); fs.rmSync(dataDir, { recursive: true, force: true }); });
+  return { g, stopped };
+}
+
+test('a live multi-client test is one: a call in its server or a player keeps its copy and its Play turn in use', async (t) => {
+  let ahead = 0;
+  const { g, stopped } = await macGateway(t, { now: () => Date.now() + ahead });
+  const { copies } = g.gw.features.testCopies;
+  const { playtests } = g.gw.features.playtests;
+  const S = g.gw.features.studios.studios;
+  const minutes = (/** @type {number} */ n) => { ahead += n * 60_000; };
+  await g.call('list_roblox_studios', {});
+  await copies.sweep();
+  /** @type {string[]} the Studios whose Play turn a call kept in use */
+  const turns = [];
+  const { touch } = playtests;
+  playtests.touch = (id) => { turns.push(id); touch(id); };
+
+  minutes(9);
+  const call = await g.call('execute_luau', { target_studio_id: 'agent:cli1', datamodel_type: 'Client', code: 'return 1', intent: 'Look at the first player' });
+  assert.equal(call.isError ?? false, false);
+  assert.ok(turns.includes('agent:copy2'), "the turn held on the copy is in use too (its own unused-turn end)");
+  minutes(9);
+  await copies.sweep();
+  assert.deepEqual(stopped, [35945], "copy1 went unused; copy2's player was used 9 minutes ago");
+
+  // A call still running in the server keeps them all, however long ago the last one began.
+  minutes(9);
+  let finish = () => {};
+  const running = S.guardCall({ fullId: 'agent:srv1', machine: 'agent' }, 'execute_luau', 1000, () => new Promise((resolve) => { finish = () => resolve({ content: [] }); }));
+  await copies.sweep();
+  assert.deepEqual(stopped, [35945], 'a call is running in its server');
+  finish();
+  await running;
+
+  // Nobody uses any of its Studios: unused, as any copy.
+  await copies.sweep();
+  assert.deepEqual(stopped, [35945, 34875]);
+});
+
+test('end-to-end: list_roblox_studios, gateway_status and /api/devices-map identify every window and keep play-session IDs targetable', async (t) => {
+  const { g } = await macGateway(t);
 
   // 1. list_roblox_studios names every window clearly and keeps play-session IDs reachable.
   const listed = JSON.parse(textOf(await g.call('list_roblox_studios', {})));

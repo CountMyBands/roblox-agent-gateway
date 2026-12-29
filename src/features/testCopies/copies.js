@@ -46,7 +46,7 @@ import {
   TEST_COPIES_TICKET_AFTER_ROOM_WAIT, TEST_COPIES_TICKETS_KEPT, TEST_COPIES_TICKET_NEXT_TEXT, TEST_COPIES_TICKET_ID_BYTES,
   TEST_COPIES_TICKET_RESTARTED_HARNESS_TEXT, TEST_COPIES_TICKET_RESTARTED_TEXT,
   TEST_COPIES_TOOLS_LISTED_POLL_MS, TEST_COPIES_TOOLS_LISTED_WAIT_MS,
-  TEST_COPIES_EMPTY_STUDIO_READY_MS, TEST_COPIES_EMPTY_STUDIO_SETTLE_MS,
+  TEST_COPIES_EMPTY_STUDIO_READY_MS, TEST_COPIES_EMPTY_STUDIO_SETTLE_MS, TEST_COPIES_TRIAL_PLACE,
 } from '../../constants/testCopies.js';
 import { noPipelineLog } from '../../core/pipelineLog.js';
 import { isPlayProcess, launchedProcess, parseProcessRole, playTestsOf } from '../launch/processMatch.js';
@@ -97,8 +97,8 @@ import { BLENDER_NO_MACHINE_TEXT } from '../../constants/blender.js';
  *   (TEST_COPIES_ROJO_SYNC) and sync_test_copy (the Rojo feature's copySync: only a gateway test copy of one of the project's places)
  * @property {import('../../core/pipelineLog.js').PipelineLog} [pipelineLog]  the playtest pipeline log (hub saves, downloads, slot holders)
  *
- * @typedef {{ok: boolean, skipped?: boolean, refused?: boolean, error?: string, link?: string, seconds?: number, method?: 'once'|'connect',
- *   changes?: {added: number, updated: number, removed: number, unapplied: number}, unappliedSummary?: string}} CopySync
+ * @typedef {{ok: boolean, skipped?: boolean, nothing?: boolean, refused?: boolean, error?: string, link?: string, seconds?: number, method?: 'once'|'connect',
+ *   changes?: {added: number, updated: number, removed: number, unapplied: number}, unappliedSummary?: string}} CopySync  nothing: skipped as the project maps no files
  * @property {(ms: number, signal?: AbortSignal) => Promise<void>} [sleep]  waiting for room (tests: the fake clock)
  *
  * @typedef {{target_studio_id: string, status: string, seconds: number, reason?: string}} WindowSave  one Studio's pre-copy save
@@ -128,6 +128,8 @@ import { BLENDER_NO_MACHINE_TEXT } from '../../constants/blender.js';
  * @property {string} [run]  the run_playtest run it is for (its id), so the copies one run spreads over read as parts of it
  * @property {number} [weight]  Studios the copy runs at once on its machine (a multi-client test's copy, server and players:
  *   clients + 1); it waits until that many fit, and holds them until reserve(target, 0) or it closes
+ * @property {boolean} [trial]  the trial of a machine out of the playtest pool (openTrial): that machine counts, and with no
+ *   room there now it is refused at once instead of waiting (it is tried again after its gap)
  */
 
 /**
@@ -856,11 +858,12 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    * why); or the refusal.
    * With record, records a Decision for every machine passed over.
    * @param {string|null} asked @param {boolean} record @param {number} [weight] Studios the copy will run there at once (Room.weight)
-   * @param {{blender?: BlenderAsk, kept?: Set<string>}} [o] blender: it is for a Blender job, which brings its own machines
+   * @param {{trial?: boolean, blender?: BlenderAsk, kept?: Set<string>}} [o] trial: the trial of a machine out of the
+   *   playtest pool (Room.trial); blender: it is for a Blender job, which brings its own machines
    *   and weight and needs no sign-in; kept: machines whose room is someone's ahead in the line (keptFor)
    * @returns {Promise<{machine: string, reach: Reach}|{refusal: Record<string, *>}|{full: Full[]}|{passing: Omit<DecisionInit, 'action'>, why: string}>}
    */
-  async function pickMachine(asked, record, weight = 1, { blender, kept } = {}) {
+  async function pickMachine(asked, record, weight = 1, { trial = false, blender, kept } = {}) {
     const what = blender ? 'a Blender job' : 'a test copy';
     const ids = router.enabled().map((/** @type {*} */ b) => b.id);
     /** @type {Record<string, {copies: number, queue: number, signIn?: 'signed_in'|'signed_out'|'unknown'}>} */
@@ -888,7 +891,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       if (found.refusal) return found.passing ? { passing: found.refusal, why: found.why ?? found.refusal.summary } : { refusal: refuse(found.refusal) };
       return firstWithRoom(found.candidates, []);
     }
-    const pick = router.pickPlaytestMachines({ asked, state });
+    const pick = router.pickPlaytestMachines({ asked, state, trial });
     /** @type {Full[]} */
     const full = pick.skipped.filter((s) => s.decision.rule === 'testCopies.maxPerMachine')
       .map((s) => ({ machine: s.machine, open: Number(s.decision.detail?.open), limit: Number(s.decision.detail?.limit), held: openHeld(s.machine) }));
@@ -975,15 +978,22 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    * The machines a run_playtest copy may go to now, best first (run_playtest keeps its slots per machine): "Playtests
    * here" on, enabled, connected, signed in as last checked, open_test_copy and agents' Play on, and reachable. A machine full under
    * testCopies.maxPerMachine stays in: claim() waits for room there. Synchronous: no machine is asked anything.
+   * @param {{trial?: boolean}} [o] trial: a machine out of the playtest pool counts too
    * @returns {string[]}
    */
-  function playtestMachines() {
+  const playtestMachines = ({ trial = false } = {}) => pickNow(trial).candidates.filter((/** @type {string} */ m) => !('problem' in hostFor(m)));
+
+  /** Why each machine that only failed too often takes no copy now (playtests.takeOutFailingMachines): runs wait for its trial. @returns {string[]} */
+  const machinesOut = () => pickNow(false).skipped.filter((/** @type {import('../../core/playtestPick.js').Skipped} */ s) => s.decision.rule === 'playtests.takeOutFailingMachines').map((/** @type {{reason: string}} */ s) => s.reason);
+
+  /** Where a copy could go from what is known now, room left aside. @param {boolean} trial @returns {import('../../core/playtestPick.js').Pick} */
+  function pickNow(trial) {
     /** @type {Record<string, {copies: number, queue: number, signIn?: 'signed_in'|'signed_out'|'unknown'}>} */
     const state = {};
     for (const b of router.enabled()) {
       state[b.id] = { copies: 0, queue: 0, ...(signIn ? { signIn: signIn.problem(b.id) ? 'signed_out' : signIn.stateOf(b.id) } : {}) };
     }
-    return router.pickPlaytestMachines({ state }).candidates.filter((/** @type {string} */ m) => !('problem' in hostFor(m)));
+    return router.pickPlaytestMachines({ state, trial });
   }
 
   /** @type {Place[]} copies waiting for room, first come first served (TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED) */
@@ -1042,9 +1052,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     try {
       for (let attempt = 0; ; attempt++) {
         // Someone came first: room that frees is theirs, so a newcomer does not even look.
-        const behind = TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED && aheadOf(asked, place).length > 0;
+        // (A trial takes nobody's: only it may go to its machine.)
+        const behind = !room.trial && TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED && aheadOf(asked, place).length > 0;
         const got = behind ? null : await oneAtATime(async () => {
-          const picked = await pickMachine(asked, attempt === 0, Math.max(1, room.weight ?? 1), { kept: keptFor(place) });
+          const picked = await pickMachine(asked, attempt === 0 && !room.trial, Math.max(1, room.weight ?? 1), { trial: room.trial === true, kept: keptFor(place) });
           if (!('machine' in picked)) return picked;
           const slot = { machine: picked.machine, file: null, extra: Math.max(0, (room.weight ?? 1) - 1), scripted };
           starting.add(slot);
@@ -1065,6 +1076,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         }
         if (got && 'refusal' in got) return got;
         const away = got && 'passing' in got ? got : null;
+        if (room.trial) return { refusal: { ok: false, error: away ? away.why : got && 'full' in got ? got.full.map(fullTextOf).join('; ') : 'no room there' } };
         if (away && (scripted || !roomQueue.includes(place) || waited >= waitMs)) return { refusal: refuse(away.passing) };
         if (!roomQueue.includes(place)) roomQueue.push(place);
         if (away && !place.away) {
@@ -1237,15 +1249,43 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     }
     const picked = await claim(asked, room, scripted);
     if ('refusal' in picked) return picked.refusal;
+    return openClaimed(picked, { args, purpose, hub, project, place, saved, scripted, room, callCtx });
+  }
+
+  /**
+   * The trial of a machine out of the playtest pool (playtests.takeOutFailingMachines): a copy of an empty place opened
+   * there as any copy is, in room of its own and at its turn between Studio starts. refused: none was opened (the machine
+   * is full, away or signed out), which says nothing about it.
+   * @param {string} machine @param {{purpose: string, run: string, waitSeconds: number, weight?: number}} o  weight: the Studios it will run there at once (Room.weight)
+   * @returns {Promise<Record<string, *>>}
+   */
+  async function openTrial(machine, { purpose, run, waitSeconds, weight = 1 }) {
+    const hub = router.hub();
+    if (!hub || guard.blocked('open_test_copy', { summary: `Did not try '${machine}' out for playtests: observe mode` })) return { ok: false, refused: true, error: 'the gateway opens no Studio now' };
+    const picked = await claim(machine, { trial: true, weight });
+    if ('refusal' in picked) return { ...picked.refusal, refused: true };
+    const placeFile = path.join(dataDir, 'trial.rbxlx');
+    writeFileAtomic(placeFile, TEST_COPIES_TRIAL_PLACE);
+    const value = await openClaimed(picked, { args: { wait_seconds: waitSeconds }, purpose, hub, project: { id: '', name: 'Playtest trial' }, place: { placeId: null, placeFile, reference: null }, saved: null, scripted: false, room: { run }, callCtx: {} });
+    return { ...value, refused: value.opened?.status === 'refused' || value.opened?.signed_out === true || value.stage === 'build' };
+  }
+
+  /**
+   * Makes and opens a copy in the room claim() took, and gives that room back once it is open (or was not).
+   * @param {{machine: string, reach: Reach, slot: {machine: string, file: string|null, extra?: number}, waited: number}} picked
+   * @param {{args: Record<string, *>, purpose: string|null, hub: string, project: Project, place: {placeId: number|null, placeFile: string|null, reference: string|null}, saved: HubSave|null,
+   *   scripted: boolean, room?: Room, callCtx: {agentRoom?: Room}}} o
+   */
+  async function openClaimed(picked, { args, purpose, hub, project, place, saved, scripted, room, callCtx }) {
     const { slot } = picked;
     // What it is for, so Devices lists it while it is still being made (beingMade): "N of M" counts it from here.
-    Object.assign(slot, { purpose, project: project.name, openedAt: new Date(now()).toISOString(), ...(callCtx.room?.run ? { run: callCtx.room.run } : {}) });
+    Object.assign(slot, { purpose, project: project.name, openedAt: new Date(now()).toISOString(), ...(room?.run ? { run: room.run } : {}) });
     try {
       const made = await make({
         args, purpose, hub, project, place, saved, machine: picked.machine, reach: picked.reach, slot, waited: picked.waited,
         // A ticketed open_test_copy (its caller answered already) waits the whole connect time.
         detached: Boolean(callCtx.agentRoom?.detached?.()),
-        onLaunched: room?.onLaunched, beforeLaunch: room?.beforeLaunch, scripted, run: callCtx.room?.run,
+        onLaunched: room?.onLaunched, beforeLaunch: room?.beforeLaunch, scripted, run: room?.run,
         ticket: callCtx.agentRoom?.detached?.() ? callCtx.agentRoom.ticket : undefined,
       });
       // Its server and players keep their room once the copy is open (reserve), with no moment between where a pick could take it.
@@ -1408,7 +1448,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
             else delete value.warning;
             delete value.stale_source;
           } else if (synced.skipped) {
-            value.rojo_sync = { synced: false, skipped: synced.error ?? 'skipped' };
+            value.rojo_sync = { synced: false, skipped: synced.error ?? 'skipped', ...(synced.nothing ? { nothing_to_sync: true } : {}) };
           } else {
             value.rojo_sync = { synced: false, error: synced.error ?? 'unknown' };
             value.warning = [fill(TEST_COPIES_ROJO_SYNC_FAILED_TEXT, { project: project.name, why: synced.error ?? 'unknown' }), value.warning].filter(Boolean).join(' ');
@@ -1890,7 +1930,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     // An empty Studio waiting for a copy, or another copy's that started empty, is known by its pid: never this one.
     const known = new Set([...warmPidsOn(copy.machine), ...startingWarmPidsOn(copy.machine), ...list().filter((c) => c.machine === copy.machine && c.target !== id).map((c) => c.pid)]);
     const unread = procs.filter((p) => !p.file && !p.placeId && !known.has(p.pid) && !['server', 'client'].includes(parseProcessRole(p).role ?? ''));
-    if (!proc && unread.length && (deps.studioStatus?.(id) ?? 'gone') !== 'gone') {
+    // One that still answers is open whatever the processes say (its copy was tied to another Studio's process).
+    if (!proc && (deps.studioStatus?.(id) ?? 'gone') !== 'gone' && (unread.length || await studios.mode(id).catch(() => null))) {
       const technical = `no Studio process names ${baseName(copy.file)}. ${copy.machine}: ${processesShown(procs)}`;
       const d = activity.decide({
         constant: 'launches.STUDIO_CLOSE_EXACT_PROCESS_ONLY', action: 'refuse', machine: copy.machine, studio: id,
@@ -2271,7 +2312,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     open, openForAgent, carryOnTickets, stopTickets, saveFirst, build, testCopyOf, syncCopy, closeCopy, warmWindowOf, closeWarmWindow, closeAllWarm,
     warmWindows: () => warmPool.map((w) => ({ ...w })),
     whileReopening, windowGone, touch, notePlaytest, closeIdle, sweep, list, beingMade, launchingFor, byTarget, openCount, downloadPlace: download,
-    playChildren, stopPlayChildren, playtestMachines, reserve, claimBlender,
+    playChildren, stopPlayChildren, playtestMachines, machinesOut, openTrial, reserve, claimBlender,
     /** The Blender jobs taking room now, and the slots they take on a machine. */
     blenders: () => [...blenders].map((b) => ({ ...b })),
     blenderSlots: blenderOn,

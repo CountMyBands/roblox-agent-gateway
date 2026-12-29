@@ -23,7 +23,7 @@ async function world({ links = ['thisPC', 'appTunnel'], holder = true } = {}) {
   w.studios.add('agent:mac', { name: 'Hollow Game', placeId: PLACE }).add('home:copy', { name: 'Hollow Game copy', placeId: 0, testCopy: true })
     // The user's own Studio on a playtest machine with the same place open: never a copy.
     .add('home:user', { name: 'Hollow Game', placeId: PLACE });
-  const harbor = w.feature.api.add({ projectPath: w.project('harbor', { name: 'Hollow Game', servePlaceIds: [PLACE] }) }).project;
+  const harbor = w.feature.api.add({ projectPath: w.project('harbor', { name: 'Hollow Game', servePlaceIds: [PLACE], tree: { $className: 'DataModel', ServerStorage: { Server: { $path: 'src' } } } }) }).project;
   // Served, as a project whose copies get a sync is.
   await w.call('rojo_project', { action: 'start', project: 'Hollow Game' });
   if (holder) {
@@ -186,7 +186,12 @@ test('the Rojo feature syncs a copy of a served project by id, and skips one not
   const stopped = await w.feature.copySync(w.harbor.id, 'home:copy', PLACE, 30);
   assert.deepEqual({ ok: stopped.ok, skipped: stopped.skipped }, { ok: false, skipped: true });
   assert.match(stopped.error, /Rojo server is stopped/);
+  assert.equal(stopped.nothing, undefined, 'its files are not in the copy: run_playtest does not test it');
   assert.equal(w.scriptsOf('home:copy').length, before, 'nothing asked of the copy');
+  // A project whose file maps nothing from disk: the saved place is all the code there is.
+  const bare = w.feature.api.add({ projectPath: w.project('bare', { name: 'Bare Game', servePlaceIds: [PLACE], tree: { $className: 'DataModel', Lighting: { $properties: { Brightness: 2 } } } }) }).project;
+  const none = await w.feature.copySync(bare.id, 'home:copy', PLACE, 30);
+  assert.deepEqual([none.ok, none.skipped, none.nothing], [false, true, true], JSON.stringify(none));
 });
 
 test('sync_test_copy only syncs test copies: the user\'s own Studio is refused even with the project\'s place open, and nothing is asked of it', async () => {
