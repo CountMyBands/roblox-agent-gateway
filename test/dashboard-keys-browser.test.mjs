@@ -43,10 +43,12 @@ test("removing a key: a refusal is one plain toast, and the ask stays so it can 
   const inCard = (/** @type {string} */ label) => `[...document.querySelectorAll('.ky-key-card button')].find((x) => x.textContent.trim() === ${JSON.stringify(label)})`;
   await b.waitFor(`!!${inCard('Remove')}`, 15000, "the key's card");
   await b.eval(`${inCard('Remove')}.click()`);
-  srv.answer(({ method, path }) => (method === 'DELETE' && path.startsWith('/keys/') ? { status: 500, json: { error: 'The keychain is locked.' } } : null));
+  // Refused before the gateway gets it: answered after, the key was already gone, and its card only went with the page's
+  // next refresh about 5 s later, right at the limit below (2026-12-29).
+  srv.refuse(({ method, path }) => (method === 'DELETE' && path.startsWith('/keys/') ? { status: 500, json: { error: 'The keychain is locked.' } } : null));
   await b.eval(`${inCard('Remove key')}.click()`);
   await b.waitFor(`/keychain is locked/.test(document.getElementById('toast')?.textContent ?? '')`, 5000, 'the refusal as a toast');
-  srv.answer(null);
+  srv.refuse(null);
   await b.waitFor(`${inCard('Remove key')}?.disabled === false`, 5000, 'the ask, ready again');
   await b.eval(`${inCard('Remove key')}.click()`);
   await b.waitFor(`!document.querySelector('.ky-key-card')`, 5000, 'the key gone');
