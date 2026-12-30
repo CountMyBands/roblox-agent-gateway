@@ -538,6 +538,46 @@ test('a trial respects the copy limit, an update that waits and the gap between 
   assert.ok(b.at - a.at >= 15_000);
 });
 
+test('a trial an update held back runs soon after it, however long the gap had grown', async (t) => {
+  const s = await setup(t);
+  broken(s.host);
+  await s.launched();
+  await s.launched();
+  await s.takenOut();
+  const outOf = () => s.scripted.machineHealth.outOf('agent');
+  await s.until(() => outOf().failedTrials === 5);
+  s.updating = true;
+  let since = s.clock.now();
+  await s.until(() => s.clock.now() - since > 60 * MINUTE);
+  const launches = s.host.launches.length;
+  fixed(s.host);
+  s.updating = false;
+  since = s.clock.now();
+  await s.until(() => s.host.launches.length > launches);
+  assert.ok(s.host.launches.at(-1).at - since <= MINUTE, 'not a whole gap later');
+  await s.until(() => outOf() === null);
+});
+
+test('while runs wait for a machine, one that is out is tried again within ten minutes of its last trial, not an hour', async (t) => {
+  const s = await setup(t);
+  broken(s.host);
+  await s.launched();
+  await s.launched();
+  await s.takenOut();
+  const outOf = () => s.scripted.machineHealth.outOf('agent');
+  const gap = () => Date.parse(outOf().nextTrialAt) - s.clock.now();
+  await s.until(() => outOf().failedTrials === 7 && !outOf().trialRunning);
+  assert.ok(gap() > 30 * MINUTE, 'nobody waits: up to an hour');
+  await s.scripted.tools[0].handler({ project: 'harbor', suites: [], async: true }, { intent: 'Check the round' });
+  await s.until(() => s.scripted.summary().inLine === 1);
+  await s.until(() => outOf().trialRunning || gap() <= 10 * MINUTE);
+  await s.until(() => outOf().failedTrials === 8 && !outOf().trialRunning);
+  assert.ok(gap() <= 10 * MINUTE, 'nor does the gap grow past it');
+  fixed(s.host);
+  await s.until(() => s.scripted.runs.list()[0].state !== 'running');
+  assert.equal(s.scripted.runs.list()[0].state, 'passed');
+});
+
 test('the setting off puts a machine straight back and counts nothing; it stays out across a restart while it is on', async (t) => {
   const s = await setup(t);
   broken(s.host);

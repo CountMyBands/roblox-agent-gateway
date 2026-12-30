@@ -1037,6 +1037,32 @@ test('mergeReports: one report stands; several become one with every case, the s
   assert.equal(mergeReports([]).Ok, false, 'nothing ran: not Ok');
 });
 
+test('a launch that is slow on one machine holds up no other machine (PLAYTESTS_SCRIPTED_OPEN_GAP_MS is per machine)', async () => {
+  const { projects } = oneProject(tmp(), { serverSuites: ['A', 'B'], clientSuites: [] });
+  /** @type {string[]} */
+  const launched = [];
+  /** @type {(() => void)[]} */
+  const slow = [];
+  const s = setup({
+    projects, machines: () => ['agent', 'home'],
+    open: async (args, _n, callCtx) => {
+      callCtx.room.onClaimed();
+      await callCtx.room.beforeLaunch(args.machine);
+      launched.push(args.machine);
+      if (args.machine === 'agent') await new Promise((r) => slow.push(() => r(undefined))); // its Studio takes its time
+      callCtx.room.onLaunched();
+      return undefined;
+    },
+  });
+  const going = s.run({ project: 'Game', copies: 2, unit: false });
+  await until(() => launched.length === 2);
+  assert.deepEqual([...launched].sort(), ['agent', 'home']);
+  assert.equal(s.sleeps.length, 0, 'no gap between two machines');
+  for (const go of slow) go();
+  const { value } = await going;
+  assert.equal(value.ok, true, JSON.stringify(value));
+});
+
 test('the next scripted copy opens once the previous one is launched, not connected; the open gap still spaces them (PLAYTESTS_SCRIPTED_OPEN_CHAIN_UNTIL_LAUNCHED)', async () => {
   const { projects } = oneProject(tmp(), { serverSuites: ['A', 'B', 'C'], clientSuites: [] });
   const connect = [];

@@ -745,10 +745,11 @@ export const PLAYTESTS_SCRIPTED_WIRE_STATE_ATTRIBUTE = 'GatewayWire';
 export const PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS = 60;
 
 /**
- * Gap between scripted copy launches (ms).
+ * Gap between scripted copy launches on one machine (ms). Copies on other machines launch meanwhile.
  *
- * Why: Copies launched seconds apart can lose their Studio connection or race the Roblox sign-in.
- * v2: lib/scripted-playtests.js:30,291-306 (one gap across the gateway)
+ * Why: Copies launched seconds apart can lose their Studio connection or race the Roblox sign-in, which the Studios of one
+ *   machine share; two machines share neither.
+ * v2: lib/scripted-playtests.js:30,291-306 (one gap across the gateway, until 2026-12-30)
  * Learned from: 1a76bfc
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: run_playtest
@@ -757,7 +758,7 @@ export const PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS = 60;
 export const PLAYTESTS_SCRIPTED_OPEN_GAP_MS = 12_000;
 
 /**
- * Scripted copies open one at a time only up to their launch: the next copy's turn comes once the previous copy's
+ * Scripted copies on one machine open one at a time only up to their launch: the next copy's turn comes once the previous copy's
  * Studio is launched (after the launcher's own studio.launch.gapMs spacing), not once it has connected.
  * PLAYTESTS_SCRIPTED_OPEN_GAP_MS still spaces them. false: each waits for the previous one's connection too.
  *
@@ -2250,7 +2251,7 @@ export const PLAYTESTS_MACHINE_OUT_AFTER_FAILURES = 2;
  * How long after a machine is taken out of the playtest pool (the check's trial failed: PLAYTESTS_MACHINE_OUT_AFTER_FAILURES)
  * its next trial runs (ms): the same trial again (PLAYTESTS_MACHINE_TRIAL_CLIENTS), and the machine is back once one passes. A trial takes room under testCopies.maxPerMachine and its turn under
  * studio.launch.gapMs like any copy, and none starts while an update waits; one that could not start says nothing about
- * the machine and is tried again after the same gap (a check's: after PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS).
+ * the machine and is tried again after PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS (after the same gap if a Studio was started).
  *
  * Why: long enough for a Studio that is restarting or a machine that is catching up, short enough that a chance failure
  *   costs little.
@@ -2274,6 +2275,15 @@ export const PLAYTESTS_MACHINE_TRIAL_GAP_GROWTH = 2;
  * Applies to: open_test_copy, run_playtest
  */
 export const PLAYTESTS_MACHINE_TRIAL_MAX_GAP_MS = 3_600_000;
+
+/**
+ * The longest a machine out of the playtest pool waits between trials while runs wait for a machine (ms), in place of
+ * PLAYTESTS_MACHINE_TRIAL_MAX_GAP_MS. It counts from the last trial, so a machine already past it is tried at once.
+ *
+ * Why: a machine someone fixed would sit out for up to an hour more while runs stand in line for it.
+ * Applies to: open_test_copy, run_playtest
+ */
+export const PLAYTESTS_MACHINE_TRIAL_WAITED_MAX_GAP_MS = 600_000;
 
 /**
  * Why a machine is checked, or out of the playtest pool, by what it failed to bring up: 'copy' or 'session'. {times}, {why}.

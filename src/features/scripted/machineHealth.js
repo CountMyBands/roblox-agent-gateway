@@ -16,7 +16,7 @@ import { errorText, fill } from '../../core/text.js';
 import { realSleep } from '../launch/launcher.js';
 import {
   PLAYTESTS_MACHINE_GAME_FAULT_TEXT, PLAYTESTS_MACHINE_OUT_AFTER_FAILURES, PLAYTESTS_MACHINE_OUT_WHY_TEXT, PLAYTESTS_MACHINE_TRIAL_FIRST_GAP_MS,
-  PLAYTESTS_MACHINE_TRIAL_CLIENTS, PLAYTESTS_MACHINE_TRIAL_DID_TEXT, PLAYTESTS_MACHINE_TRIAL_GAP_GROWTH, PLAYTESTS_MACHINE_TRIAL_MAX_GAP_MS, PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS,
+  PLAYTESTS_MACHINE_TRIAL_CLIENTS, PLAYTESTS_MACHINE_TRIAL_DID_TEXT, PLAYTESTS_MACHINE_TRIAL_GAP_GROWTH, PLAYTESTS_MACHINE_TRIAL_MAX_GAP_MS, PLAYTESTS_MACHINE_TRIAL_WAITED_MAX_GAP_MS, PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS,
 } from '../../constants/playtests.js';
 
 const RULE = 'playtests.takeOutFailingMachines';
@@ -38,10 +38,10 @@ const clockTime = (/** @type {number} */ ms) => `${new Date(ms).toISOString().sl
 
 /**
  * @param {{rules: Registry, activity: Activity, dataDir?: string, now?: () => number, sleep?: (ms: number, signal?: AbortSignal) => Promise<void>,
- *   label?: (machine: string) => string, known?: (machine: string) => boolean, trial: (machine: string, kind: Kind) => Promise<Trial>, changed?: () => void}} o
- *   known: the machine is still on the list; changed: a machine left the pool or came back
+ *   label?: (machine: string) => string, known?: (machine: string) => boolean, waited?: () => boolean, trial: (machine: string, kind: Kind) => Promise<Trial>, changed?: () => void}} o
+ *   known: the machine is still on the list; waited: runs wait for a machine; changed: a machine left the pool or came back
  */
-export function createMachineHealth({ rules, activity, dataDir, now = Date.now, sleep = realSleep, label = (m) => m, known = () => true, trial, changed = () => {} }) {
+export function createMachineHealth({ rules, activity, dataDir, now = Date.now, sleep = realSleep, label = (m) => m, known = () => true, waited = () => false, trial, changed = () => {} }) {
   /** @type {Map<string, Out>} */
   const out = new Map();
   /** @type {Map<string, Record<Kind, number>>} failures in a row */
@@ -50,6 +50,8 @@ export function createMachineHealth({ rules, activity, dataDir, now = Date.now, 
   const trying = new Set();
   /** @type {Map<string, AbortController>} each machine's wait for its next trial */
   const waits = new Map();
+  /** @type {Set<string>} machines whose wait was made shorter: it starts again, to its new end */
+  const shorter = new Set();
   /** @type {Map<string, ((v: Verdict) => void)[]>} runs that wait to hear how a machine's check went (verdict) */
   const asking = new Map();
   /** @type {Map<string, {v: Verdict, at: number}>} each machine's last check that said something */
@@ -93,7 +95,9 @@ export function createMachineHealth({ rules, activity, dataDir, now = Date.now, 
       const ac = new AbortController();
       waits.set(machine, ac);
       await sleep(Math.max(0, entry.nextTrialAt - now()), ac.signal);
+      const startAgain = shorter.delete(machine);
       if (!mine()) return;
+      if (startAgain) continue;
       if (!known(machine)) { out.delete(machine); waits.delete(machine); tell(machine, null); save(); return; }
       trying.add(machine);
       /** @type {Trial} */
@@ -126,13 +130,16 @@ export function createMachineHealth({ rules, activity, dataDir, now = Date.now, 
         continue;
       }
       if ('ok' in r && r.ok) return putBack(machine, `${label(machine)} takes playtests again: it ${did}`);
-      if ('ok' in r) {
-        entry.failedTrials += 1;
-        entry.gapMs = Math.min(entry.gapMs * PLAYTESTS_MACHINE_TRIAL_GAP_GROWTH, PLAYTESTS_MACHINE_TRIAL_MAX_GAP_MS);
+      if ('notNow' in r) {
+        // None ran (an update waited, no room, the machine away) and nothing was started: it runs as soon as it can.
+        entry.nextTrialAt = now() + (r.started ? entry.gapMs : PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS);
+        continue;
       }
+      entry.failedTrials += 1;
+      entry.gapMs = Math.min(entry.gapMs * PLAYTESTS_MACHINE_TRIAL_GAP_GROWTH, waited() ? PLAYTESTS_MACHINE_TRIAL_WAITED_MAX_GAP_MS : PLAYTESTS_MACHINE_TRIAL_MAX_GAP_MS);
       entry.nextTrialAt = now() + entry.gapMs;
       save();
-      if ('ok' in r) activity.decide({ rule: RULE, action: 'hold', machine, summary: `${label(machine)} stays out of the playtest pool: its trial failed (${r.why}); the next is at ${clockTime(entry.nextTrialAt)}`, detail: { failedTrials: entry.failedTrials } });
+      activity.decide({ rule: RULE, action: 'hold', machine, summary: `${label(machine)} stays out of the playtest pool: its trial failed (${r.why}); the next is at ${clockTime(entry.nextTrialAt)}`, detail: { failedTrials: entry.failedTrials } });
     }
   }
 
@@ -196,6 +203,17 @@ export function createMachineHealth({ rules, activity, dataDir, now = Date.now, 
         why: e.why, since: new Date(e.since).toISOString(), failedTrials: e.failedTrials, nextTrialAt: new Date(e.nextTrialAt).toISOString(), trialRunning, checking: Boolean(e.checking),
         when: trialRunning ? 'its trial runs now' : e.checking ? (e.pending ? `its trial is pending: ${e.pending}` : 'its trial starts now') : `its next trial is at ${clockTime(e.nextTrialAt)}`,
       };
+    },
+    /** Runs wait for a machine: none that is out waits longer than PLAYTESTS_MACHINE_TRIAL_WAITED_MAX_GAP_MS after its last trial. */
+    runsWait() {
+      for (const [machine, e] of out) {
+        if (stopped || e.checking || trying.has(machine) || e.gapMs <= PLAYTESTS_MACHINE_TRIAL_WAITED_MAX_GAP_MS) continue;
+        e.nextTrialAt -= e.gapMs - PLAYTESTS_MACHINE_TRIAL_WAITED_MAX_GAP_MS;
+        e.gapMs = PLAYTESTS_MACHINE_TRIAL_WAITED_MAX_GAP_MS;
+        save();
+        shorter.add(machine);
+        waits.get(machine)?.abort();
+      }
     },
     /** The setting changed: a machine it is off for goes straight back. */
     settingsChanged() {
