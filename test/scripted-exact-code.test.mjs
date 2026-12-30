@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { discoverTests, nodeFiles } from '../src/features/scripted/harness.js';
 import { sourceHash } from '../src/features/scripted/layers.js';
-import { PLAYTESTS_SCRIPTED_CLIENT_SEES_TEXT, PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES, PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR } from '../src/constants/playtests.js';
+import { PLAYTESTS_SCRIPTED_CLIENT_SEES_TEXT, PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES, PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_REMOVED_TEXT } from '../src/constants/playtests.js';
 import { compared, served } from './copy-code.mjs';
 import { oneProject, setup, text, tmp } from './scripted-fakes.mjs';
 
@@ -23,7 +23,7 @@ const until = async (cond) => { while (!cond()) await new Promise((r) => setTime
  *   plant(scripts, n): changes copy n's scripts once its sync is done; inPlay(side, scripts, n): what a side has in Play
  *   place: scripts only the place has; sync(n): the sync's own answer for copy n; opened(n): as copy n opens, before its sync
  */
-function world({ tree = TREE, plant, inPlay, place = {}, sync, opened, studio, repo: repoOptions, files = {}, dataDir = tmp(), ...rest } = {}) {
+function world({ tree = TREE, plant, inPlay, place = {}, sync, opened, studio, repo: repoOptions, files = {}, dataDir = tmp(), liveOff = false, ...rest } = {}) {
   const root = tmp();
   const made = oneProject(root, repoOptions);
   const write = (rel, source) => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), source); };
@@ -34,6 +34,8 @@ function world({ tree = TREE, plant, inPlay, place = {}, sync, opened, studio, r
   const copies = new Map(); // target -> {n, scripts, synced: the id it synced from}
   const servers = []; // each export opened: {init, uses, closed}
   const exports = {
+    // The live sync serves the project folder as it is on disk now.
+    async live() { if (liveOff) throw new Error("Hollow Game's live Rojo server is stopped"); return [served(made.repo.projectPath).root]; },
     open(init) {
       const s = { init, uses: 0, most: 0, closed: false };
       servers.push(s);
@@ -374,15 +376,25 @@ test('change and source_dir name one game, one at a time, and change lists files
   assert.equal(w.opens().length, 0);
 });
 
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, windowsHide: true, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@b.c', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@b.c' } }).trim();
+/** Puts a world's project folder on main, as it is; answers the commit. */
+function onMain(w) {
+  const origin = tmp();
+  git(origin, 'init', '--bare', '-b', 'main');
+  git(w.root, 'init', '-b', 'main');
+  git(w.root, 'add', '-A');
+  git(w.root, 'commit', '-m', 'one');
+  git(w.root, 'remote', 'add', 'origin', origin);
+  git(w.root, 'push', 'origin', 'main');
+  return git(w.root, 'rev-parse', 'HEAD');
+}
+
 /** A staged folder: a changed file, and a model that goes under one of the project's folders. */
 function stagedWorld(o = {}) {
   const inserted = [];
   const models = { readModelFile: (file) => ({ bytes: fs.readFileSync(file) }), insertModels: async (target, list) => { inserted.push({ target, list }); return o.problem?.(inserted.length) ?? null; } };
   const w = world({ models, ...o });
-  const git = (...args) => execFileSync('git', args, { cwd: w.root, windowsHide: true, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@b.c', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@b.c' } }).trim();
-  const origin = tmp();
-  execFileSync('git', ['init', '--quiet', '--bare', '-b', 'main', origin], { windowsHide: true });
-  for (const args of [['init', '--quiet', '-b', 'main'], ['add', '-A'], ['commit', '--quiet', '-m', 'one'], ['remote', 'add', 'origin', origin], ['push', '--quiet', 'origin', 'main']]) git(...args);
+  onMain(w);
   w.write('src/Client/Hud.luau', 'return "half done');
   const staged = tmp();
   const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(staged, rel)), { recursive: true }); fs.writeFileSync(path.join(staged, rel), text); };
@@ -431,15 +443,7 @@ test('staged_dir is refused at once with source_dir, as a relative path, or with
 
 test("change and source_dir: the newest main plus only the files named; the folder's other unfinished work is not tested", async () => {
   const w = world();
-  const git = (cwd, ...args) => execFileSync('git', args, { cwd, windowsHide: true, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@b.c', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@b.c' } }).trim();
-  const origin = tmp();
-  git(origin, 'init', '--bare', '-b', 'main');
-  git(w.root, 'init', '-b', 'main');
-  git(w.root, 'add', '-A');
-  git(w.root, 'commit', '-m', 'one');
-  git(w.root, 'remote', 'add', 'origin', origin);
-  git(w.root, 'push', 'origin', 'main');
-  const main = git(w.root, 'rev-parse', 'HEAD');
+  const main = onMain(w);
   w.write('src/Server/Round.luau', 'return "mine"');
   w.write('src/Client/Hud.luau', 'return "half done');
   const { shown } = await w.run({ project: 'Game', change: ['src/Server/Round.luau'] });
@@ -494,6 +498,68 @@ test("a script only the place has that is not on the project's list: untested, n
     assert.equal(w.closed.length, 1);
     assert.deepEqual(w.frozen(), []);
   }
+});
+
+// The place is saved with what the live sync had put in it: work in the project folder that is not in the run's code. A
+// folder whose own settings keep what Rojo does not know (init.meta.json) still has it after the copy's own sync.
+const KEEPS = { [LIST]: listing(SPIN), 'src/Server/Util/init.meta.json': '{ "ignoreUnknownInstances": true }', 'src/Server/Util/Old.luau': 'return "old"' };
+const UTIL = 'ServerStorage.Server.Util';
+
+test("the live folder's scripts that are not in the run's code are taken out of the copy before the check, and named", async () => {
+  for (const [what, { place, live = {}, gone = [], opened = {}, dropped = [] }, removed] of [
+    ['a new file', { place: { [`${UTIL}.Club`]: 'return "club"' }, live: { 'Util/Club.luau': 'return "club"' } }, ['Club']],
+    ['one saved again since', { place: { [`${UTIL}.Club`]: 'return "club"' }, live: { 'Util/Club.luau': 'return "club 2"' } }, ['Club']],
+    ['a renamed file', { place: { [`${UTIL}.Newer`]: 'return "old"' }, live: { 'Util/Newer.luau': 'return "old"' }, gone: ['Util/Old.luau'] }, ['Newer']],
+    ['a deleted file: the run has it, and brings it', { place: {}, gone: ['Util/Old.luau'] }, []],
+    ['one with children', { place: { [`${UTIL}.Club`]: 'return "club"', [`${UTIL}.Club.Dance`]: 'return "dance"' }, live: { 'Util/Club/init.luau': 'return "club"', 'Util/Club/Dance.luau': 'return "dance"' } }, ['Club', 'Club.Dance']],
+    ['one written as the run waits, which may be on main by now', { place: { [`${UTIL}.Late`]: 'return "late"' }, opened: { 'Util/Late.luau': 'return "late"' } }, ['Late']],
+    ['one deleted since the place was saved', { place: { [`${UTIL}.Brief`]: 'return "brief"' }, live: { 'Util/Brief.luau': 'return "brief"' }, dropped: ['Util/Brief.luau'] }, ['Brief']],
+  ]) {
+    const w = world({ place: { ...PLACE, ...place }, files: KEEPS, opened: () => { for (const [rel, source] of Object.entries(opened)) w.write(`src/Server/${rel}`, source); for (const rel of dropped) fs.rmSync(path.join(w.root, 'src/Server', rel)); } });
+    onMain(w);
+    for (const [rel, source] of Object.entries(live)) w.write(`src/Server/${rel}`, source);
+    for (const rel of gone) fs.rmSync(path.join(w.root, 'src/Server', rel));
+    w.write('src/Server/Round.luau', 'return "mine"');
+    const { shown, value } = await w.run({ project: 'Game', change: ['src/Server/Round.luau'] });
+    assert.equal(shown.verdict, 'passed', `${what}: ${shown.reason}`);
+    const names = removed.map((n) => `${UTIL}.${n} (ModuleScript)`);
+    assert.deepEqual(shown.code.removed, names.length ? { count: names.length, names: names.join(', '), why: PLAYTESTS_SCRIPTED_REMOVED_TEXT } : undefined, what);
+    assert.deepEqual((value.copies[0].code_check.removed?.names ?? []).sort(), names, what);
+    const { scripts } = w.copies.get('agent:copy1');
+    for (const n of removed) assert.ok(!scripts.has(`${UTIL}.${n}`), `${what}: ${n} is gone from the copy`);
+    assert.equal(scripts.get(`${UTIL}.Old`).source, 'return "old"', what);
+    assert.equal(shown.code.place_only.count, 1, "the place's own script is still there, and still counted");
+  }
+});
+
+test('a script neither the run\'s code nor the live folder has still stops the run, and keeps one of the folder\'s that holds it', async () => {
+  const club = { 'src/Server/Util/Club.luau': 'return "club"' };
+  for (const [what, place, said, more = {}] of [
+    ['beside one of the folder\'s', { [`${UTIL}.Club`]: 'return "club"', [`${UTIL}.Stale`]: 'return "?"' }, /has 1 script that .*: ServerStorage\.Server\.Util\.Stale \(ModuleScript\)/],
+    ['inside one of the folder\'s', { [`${UTIL}.Club`]: 'return "club"', [`${UTIL}.Club.Stale`]: 'return "?"' }, /has 2 scripts that .*Util\.Club\.Stale \(ModuleScript\), .*Util\.Club \(ModuleScript\)/],
+    ['the live sync is off, so nobody knows', { [`${UTIL}.Club`]: 'return "club"' }, /has 1 script that .*Util\.Club .*could not be told apart from these: .*is stopped/, { liveOff: true }],
+  ]) {
+    const w = world({ place: { ...PLACE, ...place }, files: KEEPS, ...more });
+    onMain(w);
+    for (const [rel, source] of Object.entries(club)) w.write(rel, source);
+    w.write('src/Server/Round.luau', 'return "mine"');
+    const { shown } = await w.run({ project: 'Game', change: ['src/Server/Round.luau'] });
+    assert.deepEqual([shown.verdict, shown.fault], ['untested', 'yours'], what);
+    assert.match(shown.reason, said, what);
+    assert.deepEqual(w.ran(), [], what);
+  }
+});
+
+test("a script the project lists as the place's own is never taken out, also when the live folder has one like it", async () => {
+  const own = { path: `${UTIL}.Rig`, class: 'ModuleScript' };
+  const w = world({ place: { ...PLACE, [own.path]: 'return "rig"' }, files: { ...KEEPS, [LIST]: listing(SPIN, own) } });
+  onMain(w);
+  w.write('src/Server/Util/Rig.luau', 'return "rig"');
+  w.write('src/Server/Round.luau', 'return "mine"');
+  const { shown } = await w.run({ project: 'Game', change: ['src/Server/Round.luau'] });
+  assert.equal(shown.verdict, 'passed', shown.reason);
+  assert.equal(shown.code.removed, undefined);
+  assert.equal(shown.code.place_only.count, 2);
 });
 
 test("scripts only the place has that are all on the project's list: tested, and the answer names the list and what it lists that is gone", async () => {

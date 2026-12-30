@@ -9,6 +9,10 @@
 // Where Rojo keeps what it does not know ($ignoreUnknownInstances, a service or folder the project only names, a service
 // it never mentions), such a script is the place's own: counted and hashed in the answer. A project may list the ones it
 // expects (placeScripts.js); then any other one stops the run too.
+//
+// A copy also starts with what the project's live sync had put in the place when it was saved: work in the live folder
+// that is not in the run's code. Where Rojo keeps what it does not know, the copy's own sync leaves it there. It is no
+// script of the place's own, so the check takes it out of the copy first (liveOnly).
 import { createHash } from 'node:crypto';
 import {
   PLAYTESTS_SCRIPTED_LAYOUT_TEST_FOLDERS, PLAYTESTS_SCRIPTED_LAYOUT_HARNESS_FOLDER, PLAYTESTS_SCRIPTED_SOURCES_HASH_CHARS, PLAYTESTS_SCRIPTED_SOURCES_NAMED,
@@ -28,8 +32,9 @@ import { sourceHash } from './layers.js';
  * @typedef {import('./harness.js').Tests} Tests
  * @typedef {{Count: number, Names: string[]}} Some
  * @typedef {{Ok: boolean, Total: number, Matched: number, Stamp?: string, Different: Some, Unreadable: Some, Extra: Some, Missing: Some, Away: Record<string, number>,
- *   PlaceOnly: {Count: number, Hash?: string, Names: string[], Scripts: string[]}, Unlisted: Some, NotThere: Some, LoadQueue?: number, Seconds: number}} Checked  check-sources.luau's answer
- *   PlaceOnly: scripts only the place has; Scripts: "<path>\t<class>" of each; Unlisted: those not on the project's list; NotThere: those on it that the place does not have
+ *   PlaceOnly: {Count: number, Hash?: string, Names: string[], Scripts: string[]}, Removed?: {Count: number, Scripts: string[]}, Unlisted: Some, NotThere: Some, LoadQueue?: number, Seconds: number}} Checked  check-sources.luau's answer
+ *   PlaceOnly: scripts only the place has; Scripts: "<path>\t<class>" of each; Unlisted: those not on the project's list; NotThere: those on it that the place does not have;
+ *   Removed: the live folder's scripts taken out of the copy first, "<path>\t<class>" of each
  */
 
 const SEP = '\u0001';
@@ -38,6 +43,17 @@ const SEP = '\u0001';
 export function namesText(names, count = names.length) {
   const shown = names.slice(0, PLAYTESTS_SCRIPTED_SOURCES_NAMED);
   return `${shown.join(', ')}${count > shown.length ? ` and ${count - shown.length} more` : ''}`;
+}
+
+/** What a script goes by in a check: its path and its class. @param {string[]} path @param {string} className */
+const scriptKey = (path, className) => `${path.join(SEP)}\t${className}`;
+/** Every script of a tree, as scriptKey. @param {ScriptNode} root @param {(key: string) => void} take */
+export function eachScript(root, take) {
+  const walk = (/** @type {ScriptNode} */ node, /** @type {string[]} */ path) => {
+    if (node.hash !== null) take(scriptKey(path, node.className));
+    for (const c of node.children) walk(c, [...path, partOf(node, c)]);
+  };
+  walk(root, []);
 }
 
 /** What a node goes by in a path from game: its name, a service its class (its name can be changed). @param {ScriptNode} parent @param {ScriptNode} node */
@@ -155,6 +171,16 @@ export function createScriptList({ root, fileOf = () => null, placeList = null }
     },
     /** The list as check-sources.luau reads it: [name, class, keeps, hash, children]. */
     encoded: () => JSON.stringify(encode(root)),
+    /**
+     * The scripts the live project folder has had since the run began (eachScript) that are not in this list, as
+     * check-sources.luau reads them. One the project lists as the place's own stays out: it is not the folder's to take.
+     * @param {Iterable<string>} live
+     */
+    liveOnly(live) {
+      const own = new Set();
+      eachScript(root, (key) => own.add(key));
+      return JSON.stringify([...live].filter((key) => !own.has(key) && !placeList?.scripts[key.split(SEP).join('.')]).sort());
+    },
     /** The project's list of place-only scripts as check-sources.luau reads it. */
     placeScripts: () => JSON.stringify({ Listed: placeList !== null, Scripts: placeList?.scripts ?? {} }),
     /** Paths check-sources answered, for people: with the project file where it is known. @param {Some} some */

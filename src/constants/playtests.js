@@ -2168,7 +2168,19 @@ export const PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_SUFFIX = '.place-scripts.json';
  * Why: such a script may be old code. The saved place holds it, so another copy would too: none is opened.
  * Applies to: run_playtest
  */
-export const PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_UNLISTED_TEXT = 'nothing was tested: the place has {count} that no file in the project makes and that {file} does not list: {names}. Delete what is old from the place; list what belongs there, by path and class';
+export const PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_UNLISTED_TEXT = 'nothing was tested: the place has {count} that no file in the run\'s code or the project folder makes and that {file} does not list: {names}. Delete what is old from the place; list what belongs there, by path and class{live}';
+/** Applies to: run_playtest. The end of PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_UNLISTED_TEXT ({live}) when the live project folder's scripts could not be read, so one of them may be among those named. */
+export const PLAYTESTS_SCRIPTED_LIVE_FOLDER_UNREAD_TEXT = '. The project folder\'s own scripts could not be told apart from these: {why}';
+/**
+ * Why scripts were taken out of a run's copies before the check (the answer's code.removed).
+ *
+ * Why: a copy starts as the place was saved, with whatever the live sync had put in it: other work in the project folder
+ *   that is not in the run's code. Rojo leaves such a script where the project or a folder's own settings
+ *   (ignoreUnknownInstances) tell it to keep what it does not know, and then every run on the newest main was refused for it.
+ * Applies to: run_playtest
+ * Learned from: ten change runs in a row untested over three scripts of another agent's unfinished work, 2026-12-30
+ */
+export const PLAYTESTS_SCRIPTED_REMOVED_TEXT = 'the project folder had these when the place was saved, but the run\'s code does not: taken out of its copies before the check';
 /** Applies to: run_playtest. {file}: the project's list of place-only scripts, which cannot be read. See PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_SUFFIX. */
 export const PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_INVALID_TEXT = 'nothing was tested: {file} {why}';
 /**
