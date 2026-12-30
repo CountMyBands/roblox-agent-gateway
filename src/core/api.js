@@ -347,6 +347,8 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
         kind: reference ? 'reference' : owner, owner, ...(copy ? { purpose: copy.purpose ?? null } : {}),
         ...(s.pid ? { pid: s.pid } : {}),
         ...(s.noPlaceOpen ? { noPlaceOpen: true } : {}),
+        // An empty Studio the gateway started for the next test copy (testCopies.keepStudioOpen).
+        ...(s.prewarmed ? { prewarmed: true } : {}),
         ...(s.playSession ? { playSession: s.playSession } : {}),
         ...(playSessions.length ? { playSessions } : {}),
         ...(playMode ? { playMode } : {}),

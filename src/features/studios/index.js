@@ -59,6 +59,7 @@ import {
  * @property {(machine: string, file: string) => ({file: string, purpose: string|null, project?: string}|null)} [copyLaunching]  a test copy launched on that machine
  *   from that file whose launch has not connected yet (its window can list first), else null
  * @property {(fullId: string) => ({launched?: boolean, homeScreen?: boolean, connectedAt?: number|null, pid?: number|null, launchedAt?: number|null, processFile?: string|null, place?: {place_id?: number|null, file?: string|null}|null}|null|undefined)} [openedAs]  open_place's launch record; homeScreen: a Studio kept open between copies (testCopies.keepStudioOpen)
+ * @property {(machine: string, pid: number) => boolean} [isPrewarmed]  that Studio process is an empty one started for the next test copy (testCopies.keepStudioOpen)
  * @property {(fullId: string) => string[]} [rojoProjectsOf] Rojo projects this window syncs (RojoLeases holders)
  * @property {(fullId: string) => ({state: string, label?: string|null}|null)} [playtestHolder] who holds its playtest turn
  *
@@ -1160,6 +1161,9 @@ export function createFeature(ctx) {
         const file = res?.process?.file || res?.fileName || null;
         const copy = hooks.testCopyOf?.(fullId) ?? null;
         const launching = !copy && file ? hooks.copyLaunching?.(machine, file) ?? null : null;
+        // An empty Studio waiting for the next test copy (testCopies.keepStudioOpen): Devices lists it under Tasks. Not one a person opened a place in.
+        const prewarmed = !copy && !launching && res?.owner === 'startPage' && !placeSummary.place
+          && Boolean(hooks.openedAs?.(fullId)?.homeScreen || (res.pid && hooks.isPrewarmed?.(machine, res.pid)));
         return {
           target_studio_id: fullId, machine,
           name: (launching ? TEST_COPIES_AGENT_NAME.replace('{game}', launching.project || baseName(file)) : null) || res?.agentName || s.name || res?.displayName || placeSummary.place?.name || entry?.reportedName || null,
@@ -1170,6 +1174,7 @@ export function createFeature(ctx) {
           pid: res?.pid ?? null,
           playSession: res?.playSession ?? null,
           noPlaceOpen: Boolean(entry?.noPlaceOpen),
+          ...(prewarmed ? { prewarmed: true } : {}),
           // Its place answered PlaceId 0 (a local file or a test copy): known, not just not read yet.
           unpublished: Boolean(entry?.unpublished),
           status: status(fullId), health: health.state(fullId), busy: busy(fullId), inUse: inUse(fullId),

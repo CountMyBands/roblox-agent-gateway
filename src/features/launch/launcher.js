@@ -1259,6 +1259,9 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     warmWindows.delete(windowId);
   }
 
+  /** Whether that Studio process is an empty one started for the next test copy, from its start until a copy opens in it or it ends. @param {string} machine @param {number} pid */
+  const isPrewarmed = (machine, pid) => records.some((r) => r.homeScreen && r.machine === machine && r.pid === pid && !TERMINAL.has(r.outcome));
+
   // ------------------------------------------------------------ for other features
 
   /**
@@ -1430,6 +1433,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     shutdown() { stopping.abort(); saveNow(); },
     /** Resolves once launches.json holds every save so far (tests). */
     async flush() { while (writing) await writing; },
+    isPrewarmed,
   };
 }
 
