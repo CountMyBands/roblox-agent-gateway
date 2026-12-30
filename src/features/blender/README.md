@@ -22,4 +22,5 @@ use it: [docs/DEVICES.md](../../../docs/DEVICES.md), "Blender jobs".
 
 What ends a job besides its script: its agent (`cancel`, `timeout_minutes`), Stop on Devices, more than
 `BLENDER_LOG_MAX_MB` of log, or its app or the gateway quitting. A gateway that crashed leaves its jobs running on other
-machines; the next start ends them there and answers "the gateway restarted while it ran". There is no other time limit.
+machines; the next start ends them there and answers "the gateway restarted while it ran". One stopped or closed while its
+machine is away ends here at once, and there when that machine is back. There is no other time limit.

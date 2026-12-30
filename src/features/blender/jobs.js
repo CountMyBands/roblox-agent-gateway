@@ -23,7 +23,7 @@ import { inTheWay, pickBlenderMachines } from './pick.js';
 import { APP_UPDATE_WAIT_MAX_MS } from '../../constants/app.js';
 import { DEVICES_LINK_CHUNK_BYTES } from '../../constants/devices.js';
 import {
-  BLENDER_ANSWER_LINE_CHARS, BLENDER_ANSWER_LOG_LINES, BLENDER_CLOSED_SCENE, BLENDER_FIND_EVERY_MS, BLENDER_IDLE_TEXT, BLENDER_LIVE_METHODS, BLENDER_METHODS, BLENDER_OPEN_METHOD, BLENDER_OUT_FOLDER, BLENDER_RESULTS_FOLDER,
+  BLENDER_AWAY_TEXT, BLENDER_ANSWER_LINE_CHARS, BLENDER_ANSWER_LOG_LINES, BLENDER_CLOSED_SCENE, BLENDER_FIND_EVERY_MS, BLENDER_IDLE_TEXT, BLENDER_LIVE_METHODS, BLENDER_METHODS, BLENDER_OPEN_METHOD, BLENDER_OUT_FOLDER, BLENDER_RESULTS_FOLDER,
   BLENDER_SAVE_AGAIN_MS, BLENDER_SCENE_LOST_TEXT, BLENDER_SCENE_REOPEN_TEXT, BLENDER_SCENE_SAVED_TEXT, BLENDER_STATUS_POLL_MS, BLENDER_UPDATE_TEXT, BLENDER_VERSION_TIMEOUT_MS, BLENDER_WAITING_ENDS_ON_UPDATE_TEXT,
 } from '../../constants/blender.js';
 
@@ -94,7 +94,7 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
   const found = new Map();
   /** @type {Map<string, {open: OpenThere[], link: string}>} the Blenders open on each machine that no job started */
   const others = new Map();
-  /** @type {{id: string, machine: string}[]} jobs a crashed gateway left on machines: ended there once their app is back */
+  /** @type {{id: string, machine: string}[]} jobs left on machines, by a gateway that crashed or stopped while the machine was away: ended there once their app is back */
   let leftBehind = [];
   let closing = false;
 
@@ -355,7 +355,14 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
         if (e?.name === 'NotConnected') l.awaySince ??= now();
         // It never started, and nobody waits for it: its files there go when the app starts again.
         if (l.cancelled && !running) { Object.assign(job, { state: 'stopped', error: 'stopped' }); return 'ended'; }
-        job.waitingFor = `'${machine}' is away; Blender goes on there`;
+        // Nobody waits for it, and nothing says when that machine is back: it ends here now, and there once it is (look).
+        if (e?.name === 'NotConnected' && (l.cancelled || l.closing !== null)) {
+          leftBehind.push({ id: job.id, machine });
+          if (l.closing) job.note = l.closing;
+          Object.assign(job, l.cancelled ? { state: 'stopped', error: 'stopped' } : { state: 'done' });
+          return 'ended';
+        }
+        job.waitingFor = fill(BLENDER_AWAY_TEXT, { machine });
         await sleep(pollMs);
         continue;
       }
