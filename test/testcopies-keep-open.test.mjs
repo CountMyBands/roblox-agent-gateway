@@ -536,6 +536,44 @@ test('the machine drops off while a kept Studio opens a copy: once it is back, t
   }
 });
 
+test('a Studio looked at again later ends only while something names the copy it was asked to open, on the last look too', async () => {
+  for (const has of ['a place nothing names', 'a last look that fails']) {
+    const s = await setup({ maxPerMachine: 1 });
+    await s.once();
+    const [{ pid, windowId }] = s.kept();
+    const gone = new Error("machine 'agent' is reached through its gateway app, which is not connected to the hub");
+    let file = null;
+    s.studios.onOpenInStartPage = async (_id, spec) => {
+      file = spec.file;
+      Object.assign(s.host.failures, { listStudioProcesses: gone, stopStudio: gone, launch: gone });
+      return { supported: true, ok: false, error: 'MCP error -32000: Connection closed' };
+    };
+    await s.open({ project: 'harbor' });
+    s.host.failures = {};
+    const home = s.host.processes.get(pid);
+    const list = s.host.listStudioProcesses.bind(s.host);
+    let looks = 0;
+    if (has === 'a place nothing names') {
+      // A Mac: no title, its log says nothing, and Studio answers that some place is open.
+      home.title = null;
+      Object.assign(s.studios.get(windowId), { name: 'My Map', noPlace: false, answers: true });
+    } else {
+      home.title = `${file} - Roblox Studio`;
+      s.host.listStudioProcesses = async () => { if (++looks > 1) throw new Error('timed out'); return list(); };
+    }
+    assert.deepEqual(await s.launch.launcher.lookAtUnknown('agent'), []);
+    if (has === 'a last look that fails') assert.equal(looks, 2, 'looked again right before the stop');
+    assert.equal(s.host.processes.has(pid), true, `${has}: stays open`);
+    assert.equal(s.tc.copies.emptyStudiosHeld('agent').pid, pid, `${has}: still held`);
+
+    // Once something names the copy, it ends.
+    s.host.listStudioProcesses = list;
+    home.title = `${file} - Roblox Studio`;
+    await s.launch.launcher.lookAtUnknown('agent');
+    assert.deepEqual([s.host.processes.has(pid), s.tc.copies.emptyStudiosHeld('agent')], [false, null], has);
+  }
+});
+
 /** A kept Studio on a machine with no window titles that answers nothing as the gateway lets it go: left open, and nothing can tell. */
 async function untold() {
   const s = await withKept('the setting is turned off');
