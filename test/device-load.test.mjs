@@ -127,14 +127,14 @@ test('the machine panel: Can open Blender in every Mode but Off, with what the m
   assert.deepEqual([blenderSays({ versions: ['5.2.0', '5.0.0'] }), blenderSays({ versions: [] }), blenderSays({ versions: null }), blenderSays(null)], ['5.2.0, 5.0.0', 'Not installed', '', '']);
 });
 
-test('a Blender job is a row of its own in the Test copies box, under no game', () => {
+test('a Blender job is a row of its own in the Tasks box, under no game', () => {
   const job = { target: '', machine: 'laptop', file: '', project: '', purpose: 'Bake the lights', kind: 'test', openedAt: '2026-12-29T10:00:00Z', lastUsedAt: '2026-12-29T10:00:00Z', heldId: 'blender:ab', state: 'blender', slots: 2, blender: { job: 'ab', state: 'running', version: '5.2.0' } };
   const model = buildModel({
     hub: 'win', links: [], studios: [], rojo: [], testCopies: [job],
     machines: [{ id: 'laptop', label: 'Laptop', enabled: true, state: 'connected', testCopiesMax: 3, testCopiesOpen: 2, referenceCopiesOpen: 0, projects: [], reach: { kind: 'device' } }],
   });
   const [box] = model.columns[0].groups;
-  assert.deepEqual([box.name, box.count, box.full, box.active], ['Test copies', '2 of 3', false, true]);
+  assert.deepEqual([box.name, box.count, box.full, box.active], ['Tasks', '2 of 3', false, true]);
   assert.deepEqual(box.rows.map((/** @type {*} */ r) => [r.kind, r.blender, r.id, r.name, r.from]), [['copy', true, 'held:blender:ab', 'Bake the lights', 'Blender 5.2.0 · 2 slots']]);
   assert.equal(blenderRow({ ...job, purpose: null, slots: 1, blender: { job: 'ab', state: 'sending', version: null } }).from, 'Blender · 1 slot');
 });

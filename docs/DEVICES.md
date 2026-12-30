@@ -323,7 +323,7 @@ script writes into the folder `out` comes back to the hub (`<data>/blender/<job>
   machines**, and sends its script as text: file paths are the hub's.
 - **A dropped link**: a job whose files were still on their way starts over; one already running goes on there and its
   results are fetched when the link is back. If the app itself restarts, the job ends and says so.
-- **Updates** wait for running jobs as they do for playtests. Devices lists each job in the Test copies box, with Stop.
+- **Updates** wait for running jobs as they do for playtests. Devices lists each job in the Tasks box, with Stop.
 
 **Install** (Devices and that machine's Settings page; **Update** when a newer one is out) puts the newest Blender on a
 machine, for whoever has **Can manage machines** or sits at it (`POST /api/machines/<id>/blender/install`):

@@ -274,7 +274,7 @@ export const MODES = Object.freeze([
 ]);
 /**
  * A Mode's two marks inside its button in the Devices panel: a Studio window and a flask (the icons of the panel's
- * Studio windows and Test copies lists), each drawn full when agents may open that there and lighter when not, so
+ * Studio windows and Tasks lists), each drawn full when agents may open that there and lighter when not, so
  * the four choices read without words. Decoration only: the control's caption and the button's name say it in words.
  * @param {string} mode
  */

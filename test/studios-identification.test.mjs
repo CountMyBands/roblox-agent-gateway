@@ -351,7 +351,7 @@ test('end-to-end: list_roblox_studios, gateway_status and /api/devices-map ident
   const model = D.buildModel(map, Date.now());
   const mac = model.columns.find((c) => c.id === 'agent');
   const winRows = mac.groups.find((gr) => gr.name === 'Studio windows').rows;
-  const copyRows = mac.groups.find((gr) => gr.name === 'Test copies').rows;
+  const copyRows = mac.groups.find((gr) => gr.name === 'Tasks').rows;
 
   assert.deepEqual(winRows.map((r) => [r.name, r.status.word]), [
     ["mainaccount's Place", 'Idle'],

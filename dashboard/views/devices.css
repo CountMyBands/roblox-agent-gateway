@@ -264,7 +264,7 @@
 .dv-alert .dot { margin-top: 5px; }
 .dv-alert b { color: var(--ink); }
 /* A panel's few facts on the line under its title (the user 2026-12-15: no PID or place id, "remove technical stuff"). */
-/* A box's count on its header's right (Test copies "2 of 3"): grey, amber only when full. */
+/* A box's count on its header's right (Tasks "2 of 3"): grey, amber only when full. */
 .dv-ghead { display: flex; justify-content: space-between; gap: 8px; }
 .dv-gcount { font-weight: 500; color: var(--faint); font-variant-numeric: tabular-nums; }
 .dv-gcount.full { color: var(--warn); }

@@ -50,7 +50,7 @@ export function blenderSays(blender) {
   return blender.versions.length ? blender.versions.join(', ') : 'Not installed';
 }
 /**
- * A Blender job's row in the Test copies box: what it is for, then the Blender it runs in and the slots it takes.
+ * A Blender job's row in the Tasks box: what it is for, then the Blender it runs in and the slots it takes.
  * @param {*} c the API's testCopies row with state 'blender' @param {number} [now]
  */
 export function blenderRow(c, now = Date.now()) {
@@ -304,7 +304,7 @@ function machineStateWords(m, { studios, copies, rojo, hub, now }) {
     const word = problemWord(issues[0].key);
     return { error: { word: `${word}${issues.length > 1 ? ` +${issues.length - 1}` : ''}`, tip: issues[0].line || word }, sub: '', offline: false, alerts };
   }
-  // Fine: the card's own lists say what is open, so no counts here; the Test copies box says "N of max" itself.
+  // Fine: the card's own lists say what is open, so no counts here; the Tasks box says "N of max" itself.
   void studios; void copies;
   // machines.staleLinkRestart: Studio updated under the link, which restarts by itself; nothing is waiting on the user.
   if (m.linkRefresh) return { error: null, sub: m.linkRefresh.card || 'Restarts after runs', offline: false };
@@ -450,7 +450,7 @@ export function buildModel(map, now = Date.now()) {
     let realCopies = 0;
     /** @type {*[]} the slots multiplayer tests take (the API's "players" rows) */
     const heldTests = [];
-    /** @type {*[]} reference copies: Studio windows, not Test copies */
+    /** @type {*[]} reference copies: Studio windows, not Tasks */
     const refRows = [];
     const allMapCopies = map.testCopies ?? [];
     const claimedCopies = new Set();
@@ -477,7 +477,7 @@ export function buildModel(map, now = Date.now()) {
         ?? pick((x) => x.machine === m.id && !x.target && sameProject(x) && x.purpose === entry.purpose);
     };
     // A copy still starting has no window id in its record yet, though its Studio may already be listed (named after
-    // its file): that window is the copy, shown under Test copies with its purpose, never as a bare "Test copy" window
+    // its file): that window is the copy, shown under Tasks with its purpose, never as a bare "Test copy" window
     // (edu 2026-12-07).
     /** @type {Map<string, string>} copy file (its plain name) -> the starting copy's Studio window on this machine */
     const startingWindows = new Map();
@@ -496,7 +496,7 @@ export function buildModel(map, now = Date.now()) {
     }
     const startingWindowOf = (/** @type {*} */ c) => (c?.file ? startingWindows.get(plain(c.file)) ?? null : null);
     const startingIds = new Set(startingWindows.values());
-    const testCopies = { key: '__copies', name: 'Test copies', source: { studios: [], testCopies: [] }, rows: /** @type {*[]} */ ([]), active: false };
+    const testCopies = { key: '__copies', name: 'Tasks', source: { studios: [], testCopies: [] }, rows: /** @type {*[]} */ ([]), active: false };
     for (const g of groups) {
       const placed = new Set();
       const studioRow = (/** @type {string} */ id) => {
@@ -559,7 +559,7 @@ export function buildModel(map, now = Date.now()) {
       // A multiplayer test's slots: drawn as a tree under the row it runs from (testTree), once every row is in place.
       }).filter((/** @type {*} */ r) => r.copy.state !== 'players' || !heldTests.push(r));
       for (const id of g.source.studios ?? []) if (!placed.has(id) && !folded.has(id) && !startingIds.has(id)) g.rows.push(studioRow(id));
-      // Every test copy goes in the machine's one "Test copies" group (the user,
+      // Every test copy and Blender job goes in the machine's one "Tasks" group (the user,
       // 2026-12-04), saying which place it was copied from and where that
       // place is open: this machine first, else wherever it is.
       if (copies.length) {
@@ -2283,7 +2283,7 @@ export async function mount(ctx) {
               h('button', { class: 'tcard-link', onclick: () => ctx.jumpTo(`#/activity?machine=${encodeURIComponent(c.id)}`, { fromLabel: `${c.label} · Devices`, fromHash: hashFor(sel) }) }, 'View in Activity ›'))) : null,
           playtestSection(c, m, hub),
           panelSection('Studio windows', studioRows),
-          panelSection('Test copies', copyRows),
+          panelSection('Tasks', copyRows),
           panelSection('Rojo projects', rojoRows)));
       return;
     }

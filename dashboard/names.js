@@ -106,7 +106,7 @@ export function readableStudioName(studio, id) {
 
 /**
  * A copy of a place file that is not one of its project's own places (the user 2026-12-06: the "Build the Pyramid"
- * reference file): just a place opened on that machine, so it sits under Studio windows, not Test copies, and does
+ * reference file): just a place opened on that machine, so it sits under Studio windows, not Tasks, and does
  * not count in the box's "N of max". Only the gateway says so (295b834: kind 'reference', the referenceCopies list,
  * a studios row of kind 'reference'); never guessed from a missing place id (a place_file copy of the project's own
  * place, "Saved 20261205.rbxl", is a test copy).
