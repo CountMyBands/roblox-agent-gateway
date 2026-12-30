@@ -28,7 +28,7 @@ import { isJsonObject, readStore, writeFileAtomic } from '../../core/files.js';
 import { fill, errorText } from '../../core/text.js';
 import { refusalFault } from '../../core/fault.js';
 import { baseName, isPlaceFile, isTestCopyFile, processesShown, sameFile, withLogPlaces } from '../../machines/placeHost.js';
-import { hubFolder, isOwnPlaceFile, placeFileMismatch, placeFileName, projectPlaceId, servedPlaceIds } from './project.js';
+import { bannedPlace, hubFolder, isOwnPlaceFile, placeFileMismatch, placeFileName, projectPlaceId, servedPlaceIds } from './project.js';
 import { signedOutMessage } from '../signIn/scan.js';
 import {
   TEST_COPIES_CLOSE_MATCHES_PID_AND_FILE, TEST_COPIES_DELETE_ON_CLOSE, TEST_COPIES_DOWNLOAD_ERROR_CHARS, TEST_COPIES_DOWNLOAD_MIN_BYTES,
@@ -45,7 +45,7 @@ import {
   TEST_COPIES_UNPLAYED_TEXT, TEST_COPIES_REFERENCE_COPIES, TEST_COPIES_REFERENCE_NO_PROJECT, TEST_COPIES_REFERENCE_NO_PROJECT_TEXT, TEST_COPIES_HARNESS_NEEDS_PROJECT_TEXT, TEST_COPIES_COUNT_PLAY_PROCESSES, TEST_COPIES_HUB_SAVE_PROBE_FIRST,
   TEST_COPIES_TICKET_AFTER_ROOM_WAIT, TEST_COPIES_TICKETS_KEPT, TEST_COPIES_TICKET_NEXT_TEXT, TEST_COPIES_TICKET_ID_BYTES,
   TEST_COPIES_TICKET_RESTARTED_HARNESS_TEXT, TEST_COPIES_TICKET_RESTARTED_TEXT,
-  TEST_COPIES_TOOLS_LISTED_POLL_MS, TEST_COPIES_UNKNOWN_EMPTY_STUDIO_HOLDS_MORE, TEST_COPIES_UNKNOWN_EMPTY_STUDIO_TEXT, TEST_COPIES_TOOLS_LISTED_WAIT_MS,
+  TEST_COPIES_RECENT_OPENINGS, TEST_COPIES_UNKNOWN_EMPTY_STUDIO_HOLDS_MORE, TEST_COPIES_UNKNOWN_EMPTY_STUDIO_TEXT, TEST_COPIES_TOOLS_LISTED_POLL_MS, TEST_COPIES_TOOLS_LISTED_WAIT_MS,
   TEST_COPIES_EMPTY_STUDIO_READY_MS, TEST_COPIES_EMPTY_STUDIO_SETTLE_MS, TEST_COPIES_TRIAL_PLACE,
 } from '../../constants/testCopies.js';
 import { noPipelineLog } from '../../core/pipelineLog.js';
@@ -219,6 +219,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   const lastUsed = new Map();
   /** @type {Map<string, {machine: string, at: number, openingMs: number, scripted: boolean}>} copies this process opened, by window: when each connected (the pipeline log's slot lines) */
   const holding = new Map();
+  /** @type {Map<string, {at: string, seconds: number, connected: boolean}[]>} each machine's last copies, newest first, since the gateway started (TEST_COPIES_RECENT_OPENINGS) */
+  const openings = new Map();
   /**
    * A copy's window closed or went away: an open_test_copy copy's time holding its slot goes to the pipeline log
    * (run_playtest logs its own copies' holds). @param {string} id
@@ -1283,6 +1285,15 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     if (TEST_COPIES_REFERENCE_NO_PROJECT && !named && args.harness === true) return { ok: false, error: TEST_COPIES_HARNESS_NEEDS_PROJECT_TEXT, fault: 'yours' };
     const found = TEST_COPIES_REFERENCE_NO_PROJECT && !named ? null : deps.projects.find(args.project);
     if (found && 'error' in found) return { ok: false, error: found.error, fault: 'yours' };
+    // The user's list of places no copy is made of: refused before anything is saved, downloaded or waited for. A file
+    // with no project is judged by the place its own name says.
+    const offLimits = () => {
+      const of = found?.project ?? null;
+      const banned = bannedPlace(of ?? { id: '', name: '' }, args, rules.get('playtests.placesAgentsCantPlaytest'));
+      return banned ? refuse({ rule: 'playtests.placesAgentsCantPlaytest', summary: `Refused a test copy${of ? ` of ${of.name}` : ''}: place ${banned} is on the Places agents can't playtest list`, detail: { place: banned, project: of?.id ?? null } }) : null;
+    };
+    const listed = offLimits();
+    if (listed) return listed;
     const place = placeOf(found ? found.project : null, args);
     if ('refusal' in place) return place.refusal;
     /** @type {Project} */
@@ -1302,9 +1313,25 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       if ('problem' in r) return refuse(r.problem);
       return make({ args, purpose, hub, project, place, saved, machine, reach: r, slot: null, waited: 0 });
     }
-    const picked = await claim(asked, room, scripted);
-    if ('refusal' in picked) return picked.refusal;
-    return openClaimed(picked, { args, purpose, hub, project, place, saved, scripted, room, callCtx });
+    // The list again while the copy waits, for room and for its launch turn: a place put on it meanwhile gets no copy.
+    /** @type {Record<string, *>|null} */
+    let barred = null;
+    const beforeLaunch = room?.beforeLaunch;
+    /** @type {Room} */
+    const waiting = {
+      ...room,
+      giveUp: () => room?.giveUp?.() ?? (barred ??= offLimits())?.error,
+      ...(beforeLaunch ? { beforeLaunch: async () => { await beforeLaunch(); barred ??= offLimits(); if (barred) throw new Error(barred.error); } } : {}),
+    };
+    const picked = await claim(asked, waiting, scripted);
+    if ('refusal' in picked) return barred ?? picked.refusal;
+    try {
+      const made = await openClaimed(picked, { args, purpose, hub, project, place, saved, scripted, room: waiting, callCtx });
+      return barred ?? made;
+    } catch (e) {
+      if (barred) return barred;
+      throw e;
+    }
   }
 
   /**
@@ -1484,6 +1511,11 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       const openingMs = now() - started;
       pipelineLog.record('slot', { holder: 'opening', machine, scripted, seconds: Math.round(openingMs / SECOND * TENTHS) / TENTHS, waited_for_room_seconds: Math.round(waited / SECOND * TENTHS) / TENTHS, status: opened.status ?? null, ...(opened.target_studio_id ? { target_studio_id: opened.target_studio_id } : {}) });
       if (opened.target_studio_id) holding.set(opened.target_studio_id, { machine, at: now(), openingMs, scripted });
+      // A refused one started nothing, so it says nothing about how fast the machine is.
+      if (opened.status !== 'refused') {
+        const last = { at: new Date(now()).toISOString(), seconds: Math.round(openingMs / SECOND), connected: opened.status === 'connected' };
+        openings.set(machine, [last, ...(openings.get(machine) ?? [])].slice(0, TEST_COPIES_RECENT_OPENINGS));
+      }
       if (opened.target_studio_id) {
         record.target = opened.target_studio_id;
         record.pid = launcher.openedAs(opened.target_studio_id)?.pid ?? null;
@@ -2370,6 +2402,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     open, openForAgent, carryOnTickets, stopTickets, saveFirst, build, testCopyOf, syncCopy, closeCopy, warmWindowOf, closeWarmWindow, closeAllWarm,
     warmWindows: () => warmPool.map((w) => ({ ...w })),
     emptyStudiosHeld,
+    /** How long a machine's last test copies took from being made to their window connecting, newest first; connected: false: it had not after that long. @param {string} machine */
+    recentOpenings: (machine) => (openings.get(machine) ?? []).map((o) => ({ ...o })),
     whileReopening, windowGone, touch, notePlaytest, closeIdle, sweep, list, beingMade, launchingFor, byTarget, openCount, downloadPlace: download,
     playChildren, stopPlayChildren, playtestMachines, machinesOut, openTrial, reserve, claimBlender,
     /** The Blender jobs taking room now, and the slots they take on a machine. */

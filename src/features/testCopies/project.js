@@ -70,14 +70,9 @@ const squash = (text) => String(text ?? '').toLowerCase().replace(/[^a-z0-9]/g, 
  * @returns {{placeId: number, other?: undefined}|{other: string, placeId?: undefined}|null}
  */
 export function placeFileMismatch(project, file, served, others) {
-  const base = String(file).split(/[\\/]/).pop()?.replace(/\.rbxlx?$/i, '') ?? '';
-  const named = /^\s*([0-9]+)\s*$/.exec(base) ?? /place[\s_-]*(?:id)?[\s_:=-]*([0-9]+)/i.exec(base); // not-a-rule: a regex digit class
-  if (named && served.length) {
-    const placeId = Number(named[1]);
-    if (Number.isSafeInteger(placeId) && placeId > 0 && !served.includes(placeId)) return { placeId };
-    if (served.includes(placeId)) return null;
-  }
-  const flat = squash(base);
+  const placeId = placeIdOfFile(file);
+  if (placeId && served.length) return served.includes(placeId) ? null : { placeId };
+  const flat = squash(placeFileName(file));
   const own = squash(project.name);
   const minLength = 4; // not-a-rule: shorter names match by accident
   let best = '';
@@ -90,6 +85,28 @@ export function placeFileMismatch(project, file, served, others) {
   if (own && flat.includes(own) && !best.includes(own)) return null;
   const other = others.find((p) => squash(p.name) === best);
   return other ? { other: other.name } : null;
+}
+
+/** The place id a file's name says it is of ("{placeId}.rbxl", "placeId 123", "place_123"), or null. @param {string} file @returns {number|null} */
+export function placeIdOfFile(file) {
+  const base = placeFileName(file);
+  const named = /^\s*([0-9]+)\s*$/.exec(base) ?? /place[\s_-]*(?:id)?[\s_:=-]*([0-9]+)/i.exec(base); // not-a-rule: a regex digit class
+  const id = named ? Number(named[1]) : 0;
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+/**
+ * The place on the user's list (playtests.placesAgentsCantPlaytest) that a copy would be of, or null: the place asked
+ * for, the one the place file names, or any place of a project that serves only listed ones, whatever file it is given.
+ * @param {ProjectFiles} project @param {{place_id?: *, place_file?: *}} args @param {*} listed  the setting's value @returns {number|null}
+ */
+export function bannedPlace(project, args, listed) {
+  const banned = new Set((Array.isArray(listed) ? listed : []).map(String));
+  if (!banned.size) return null;
+  const served = servedPlaceIds(project);
+  const asked = args.place_file ? placeIdOfFile(String(args.place_file)) : args.place_id != null ? Number(args.place_id) : null;
+  if (asked && banned.has(String(asked))) return asked;
+  return served.length && served.every((id) => banned.has(String(id))) ? served[0] : null;
 }
 
 /** A place file's name without its folder or extension ("Pt 2 Build the Pyramid"). @param {string} file */

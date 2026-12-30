@@ -11,7 +11,7 @@ import { createFakeWorld } from '../src/machines/placeHostFake.js';
 import { createFeature as createLaunch } from '../src/features/launch/index.js';
 import { createFeature as createSignIn } from '../src/features/signIn/index.js';
 import { createFeature as createTestCopies } from '../src/features/testCopies/index.js';
-import { isOwnPlaceFile, parseProjectJson, projectPlaceId } from '../src/features/testCopies/project.js';
+import { bannedPlace, isOwnPlaceFile, parseProjectJson, projectPlaceId } from '../src/features/testCopies/project.js';
 import { isTestCopyFile } from '../src/machines/placeHost.js';
 import { NotConnected } from '../src/machines/backend.js';
 import { TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS, TEST_COPIES_TOOLS_LISTED_WAIT_MS } from '../src/constants/testCopies.js';
@@ -1727,4 +1727,78 @@ test("a failed open_test_copy says whose fault it is: a cut link the gateway's, 
   assert.deepEqual([cut.ok, cut.stage, cut.fault], [false, 'deliver', 'gateway']);
   assert.equal((await s.open({ project: 'nope' })).fault, 'yours');
   assert.equal((await s.open({ ticket: 'nope' })).fault, 'yours');
+});
+
+const OFF_LIMITS = 'playtests.placesAgentsCantPlaytest';
+const banned = (...ids) => ({ ...AGENT_ALLOWED, global: { [OFF_LIMITS]: ids } });
+
+test("Places agents can't playtest: no copy of a listed place, whatever way it is asked for, and nothing is saved, downloaded or opened", async () => {
+  const s = await setup();
+  s.rules.useValues(banned('555'));
+  s.studios.add('win', { id: 'main', name: 'Hollow Game (placeId: 555)', placeId: PLACE });
+  const file = path.join(s.dataDir, 'Some piece.rbxl');
+  fs.writeFileSync(file, 'x');
+  for (const args of [{}, { place_id: 555 }, { place_file: file }, { open: false }, { machine: 'agent' }]) {
+    const r = await s.open({ project: 'harbor', ...args }, { intent: 'Look at the map only' });
+    assert.equal(r.ok, false, JSON.stringify(args));
+    assert.ok(r.error.startsWith("Place 555 is on the Places agents can't playtest list in Settings: it is off limits for playtests and test copies on every machine, copies opened only to look included. Test the piece by itself instead: put it in a test copy of another place of the game."), r.error);
+    assert.equal(r.ticket, undefined);
+  }
+  assert.deepEqual([s.studios.saved, s.roblox.calls.length, s.hosts.get('agent').launches.length, s.tc.copies.list().length], [[], 0, 0, 0]);
+  assert.equal(s.decisions().filter((d) => d.rule === OFF_LIMITS && d.action === 'refuse').length, 5);
+  s.rules.useValues(banned('777'));
+  assert.equal((await s.open({ project: 'harbor' })).ok, true, 'another place on the list holds nothing here');
+});
+
+test("Places agents can't playtest: a place listed while copies wait in line gets none of them, and its open copy is left alone", async () => {
+  const cap = { machines: { agent: { 'machines.mode': 'both', 'testCopies.maxPerMachine': 1 } } };
+  const s = await setup({ values: cap });
+  const host = s.hosts.get('agent');
+  const open = await s.open({ project: 'harbor', purpose: 'already open' });
+  assert.equal(open.opened.status, 'connected', JSON.stringify(open));
+  // One waits as an agent's ticket, one as a run's copy with two players.
+  const ticket = await s.open({ project: 'harbor', purpose: 'agent' });
+  assert.equal(ticket.status, 'queued');
+  const run = s.tc.copies.open({ project: 'harbor', purpose: 'run' }, { room: { waitMs: Infinity, weight: 3 } });
+  await s.clock.sleep(1_000);
+  assert.equal(s.tc.copies.waitingForRoom(), 2);
+  s.rules.useValues({ ...cap, global: { [OFF_LIMITS]: ['555'] } });
+  for (const r of [await run, await collect(s, ticket.ticket)]) {
+    assert.equal(r.ok, false, JSON.stringify(r));
+    assert.match(r.error, /^Place 555 is on the Places agents can't playtest list/);
+  }
+  assert.equal(s.tc.copies.waitingForRoom(), 0);
+  assert.equal(host.launches.length, 1, 'nothing else was opened');
+  assert.deepEqual(s.tc.copies.list().map((c) => [c.purpose, c.state]), [['already open', 'open']]);
+});
+
+test("Places agents can't playtest: a place listed while a run's copy waits for its launch turn is not opened, and its room is free again", async () => {
+  const s = await setup();
+  const r = await s.tc.copies.open({ project: 'harbor', purpose: 'run' }, { room: { waitMs: Infinity, beforeLaunch: async () => { s.rules.useValues(banned('555')); } } });
+  assert.match(r.error, /^Place 555 is on the Places agents can't playtest list/);
+  assert.equal(s.hosts.get('agent').launches.length, 0);
+  assert.equal(s.tc.copies.openCount('agent'), 0);
+});
+
+test("Places agents can't playtest: a listed place's own file is refused without a project too, any other file opens", async () => {
+  const s = await setup();
+  s.rules.useValues(banned('555'));
+  const [listed, other] = ['Place 555.rbxl', 'Some piece.rbxl'].map((name) => { const file = path.join(s.dataDir, name); fs.writeFileSync(file, 'x'); return file; });
+  const r = await s.open({ place_file: listed });
+  assert.match(r.error, /^Place 555 is on the Places agents can't playtest list/);
+  assert.equal(s.hosts.get('agent').launches.length, 0);
+  assert.equal((await s.open({ place_file: other })).ok, true);
+});
+
+test("Places agents can't playtest: which place a copy would be of", () => {
+  const map = { placeIds: [10] }; const game = { placeIds: [10, 20] }; const none = { placeIds: [] };
+  assert.equal(bannedPlace(map, {}, []), null);
+  assert.equal(bannedPlace(map, {}, ['10']), 10);
+  assert.equal(bannedPlace(map, { place_file: '/x/house.rbxl' }, ['10']), 10, 'any file under a project that has only that place');
+  assert.equal(bannedPlace(game, { place_id: 10 }, ['10']), 10);
+  assert.equal(bannedPlace(game, { place_id: 20 }, ['10']), null);
+  assert.equal(bannedPlace(game, { place_file: 'C:\\Places\\10.rbxl' }, ['10']), 10, 'a file named for it');
+  assert.equal(bannedPlace(game, { place_file: '/x/place 20.rbxl' }, ['10']), null);
+  assert.equal(bannedPlace(none, { place_file: '/x/place_10.rbxlx' }, ['10']), 10);
+  assert.equal(bannedPlace(none, {}, ['10']), null);
 });

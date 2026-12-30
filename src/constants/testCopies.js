@@ -903,6 +903,16 @@ export const TEST_COPIES_TOOLS_LISTED_WAIT_MS = 30_000;
 export const TEST_COPIES_TOOLS_LISTED_POLL_MS = 1_000;
 
 /**
+ * How many of a machine's last test copies gateway_status gives the opening time of.
+ *
+ * Why: a machine that opens copies slowly looked like any other, and only the pipeline log said so. A few show whether
+ * it is slow now or one copy was. Shown only: no copy is sent elsewhere for it.
+ * Learned from: 2026-12-29 (one machine went from 21 s to 3 minutes a copy, and nobody saw it for hours)
+ * Applies to: gateway_status
+ */
+export const TEST_COPIES_RECENT_OPENINGS = 5;
+
+/**
  * A multi-client test takes one of a machine's test-copy slots (testCopies.maxPerMachine) per Studio that plays: a server
  * and 2 clients are 3 slots, whoever started the test (run_playtest, an agent in its copy, or someone in their own Studio).
  * The Edit window of the copy it runs in is not one more: it sits idle while the test plays.

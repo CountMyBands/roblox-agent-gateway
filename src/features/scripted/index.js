@@ -72,12 +72,13 @@ import { createCodeCheck, deliveryError } from './codeCheck.js';
 import { createScriptList, emptyRoot, shownPath, shownScript } from './scriptList.js';
 import { placeScriptEntries } from './placeScripts.js';
 import { sourceHash } from './layers.js';
-import { compactAnswer, pageAnswer, verdictIsError, verdictOf } from './answer.js';
+import { casesRan, compactAnswer, pageAnswer, verdictIsError, verdictOf } from './answer.js';
 import {
   PLAYTESTS_SCRIPTED_SOURCES_WRONG_TEXT, PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES, PLAYTESTS_SCRIPTED_DELIVERY_TEXT, PLAYTESTS_SCRIPTED_CLIENT_SEES_TEXT, PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT, PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_NO_LIST_TEXT, PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS,
   PLAYTESTS_MACHINE_GAME_FAULT_TEXT, PLAYTESTS_MACHINE_TRIAL_CLIENTS, PLAYTESTS_MACHINE_TRIAL_DID_TEXT, PLAYTESTS_MACHINE_VERDICT_TEXT, PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR, PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT, PLAYTESTS_SCRIPTED_REPORT_UNREADABLE_TEXT, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT,
 } from '../../constants/playtests.js';
 import { createAgentTests } from './agentTests.js';
+import { bannedPlace } from '../testCopies/project.js';
 import { createMachineHealth } from './machineHealth.js';
 import { causeOf } from '../launch/copyStreaks.js';
 import { createNetwork, parseNetwork } from './network.js';
@@ -778,6 +779,24 @@ export function createFeature(ctx) {
   const cancelledWhy = (callCtx) => (callCtx.runId && cancelled.has(callCtx.runId) ? PLAYTESTS_SCRIPTED_CANCEL_TEXT : null);
   /** Throws once the run is cancelled. @param {RunCallCtx} callCtx */
   const halt = (callCtx) => { const why = cancelledWhy(callCtx); if (why) throw new Error(why); };
+  /** Told as their run is cancelled: its copies that are still opening. @type {Map<string, Set<() => void>>} */
+  const onCancel = new Map();
+  /**
+   * What promise answers, or null as soon as the run is cancelled (promise goes on).
+   * @template T @param {RunCallCtx} callCtx @param {Promise<T>} promise @returns {Promise<T|null>}
+   */
+  async function unlessCancelled({ runId }, promise) {
+    if (!runId) return promise;
+    /** @type {() => void} */
+    let tell = () => {};
+    const told = new Promise((/** @type {(v: null) => void} */ resolve) => { tell = () => resolve(null); });
+    const waiting = onCancel.get(runId) ?? new Set();
+    onCancel.set(runId, waiting.add(tell));
+    try { return await Promise.race([promise, told]); } finally {
+      waiting.delete(tell);
+      if (!waiting.size) onCancel.delete(runId);
+    }
+  }
   /**
    * The update waiting ends queued runs: a normal hold, not a drain one (APP_UPDATE_DRAIN). A drain waits for them, but
    * not when they wait for a trial (playtests.takeOutFailingMachines): none starts while an update waits.
@@ -1017,6 +1036,9 @@ export function createFeature(ctx) {
     const purpose = purposeFrom({ intent: callCtx.intent }) ?? label;
     /** Why its machine can no longer hold it (PLAYTESTS_SCRIPTED_ROOM_GONE_TEXT), once seen while it waits for room. @type {string|null} */
     let roomGone = null;
+    /** Cancelled before its copy was open. Kept here: the run's own mark goes as it ends, maybe before the copy looks. @type {string|null} */
+    let given = null;
+    const givenUp = () => (given ??= cancelledWhy(callCtx));
     /**
      * Its machine's slots all taken by Studios outside run_playtest's (copies that would not close, agents' copies)
      * while another machine has room for it now: it goes there. With room nowhere else it keeps waiting here.
@@ -1063,7 +1085,7 @@ export function createFeature(ctx) {
     /** @type {import('../testCopies/copies.js').Room} */
     const room = {
       ...(PLAYTESTS_SCRIPTED_WAIT_FOR_ROOM ? { waitMs: Infinity } : {}),
-      giveUp: () => cancelledWhy(callCtx) ?? (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE && !callCtx.started?.() && endsQueued() ? PLAYTESTS_SCRIPTED_UPDATE_TEXT : null) ?? (roomGone = noRoomLeft()),
+      giveUp: () => givenUp() ?? (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE && !callCtx.started?.() && endsQueued() ? PLAYTESTS_SCRIPTED_UPDATE_TEXT : null) ?? (roomGone = noRoomLeft()),
       onWait: (at) => {
         const was = group.room;
         group.room = at.position;
@@ -1074,23 +1096,29 @@ export function createFeature(ctx) {
       onClaimed: () => { group.room = null; phase('opening'); claimed(); void serving()?.catch(() => {}); },
       beforeLaunch,
       // A slow machine's copy is waited for until its launch connects or fails: a run is no call that must answer in time.
-      wanted: () => !cancelledWhy(callCtx) && !stopping,
+      wanted: () => !givenUp() && !stopping,
       ...(PLAYTESTS_SCRIPTED_OPEN_CHAIN_UNTIL_LAUNCHED ? { onLaunched: launched } : {}),
       ...(weight > 1 ? { weight } : {}),
       // The copies one run spreads over (Copies per run) read as parts of it on Devices.
       ...(callCtx.runId ? { run: callCtx.runId } : {}),
     };
-    let reply;
-    try {
-      reply = await need('testCopies').copies.open(
-        { project: project.id, purpose, ...(machine ? { machine } : {}) },
-        { ...(callCtx.intent ? { intent: callCtx.intent } : {}), rawArgs: { ...(callCtx.rawArgs ?? {}), purpose }, room, ...(saved ? { saved } : {}), ...(code.served ? { codeFrom: { id: code.served.id, ready: serving } } : {}) },
-      );
-    } finally {
-      // Never launched (or the turn is held to the end): the next launch may go.
+    // Never launched (or the turn is held to the end): the next launch may go once it ends.
+    const opening = need('testCopies').copies.open(
+      { project: project.id, purpose, ...(machine ? { machine } : {}) },
+      { ...(callCtx.intent ? { intent: callCtx.intent } : {}), rawArgs: { ...(callCtx.rawArgs ?? {}), purpose }, room, ...(saved ? { saved } : {}), ...(code.served ? { codeFrom: { id: code.served.id, ready: serving } } : {}) },
+    ).finally(() => {
       launched();
-      group.room = null;
+      // A cancelled run's copy still opening keeps the code's server until it is done.
       void use?.then((done) => done()).catch(() => {});
+    });
+    let reply;
+    try { reply = await unlessCancelled(callCtx, opening); } finally { group.room = null; }
+    if (!reply && givenUp()) {
+      // Cancelled while it opens (in an empty Studio kept there, say): the run ends now, and the copy closes once it is open.
+      const closing = opening.then((late) => closeUnused(valueOf(late), label)).catch(() => {});
+      tails.add(closing);
+      void closing.finally(() => tails.delete(closing));
+      halt(callCtx);
     }
     const value = valueOf(reply);
     if (value?.ended) {
@@ -1121,20 +1149,29 @@ export function createFeature(ctx) {
       const launchFailed = !connected && Boolean(value?.opened) && value.opened.status !== 'refused';
       const file = value?.opened?.status === 'starting' ? value.opened.place?.file : null;
       const at = value?.machine ?? machine;
-      // Given up on while it still starts (cancelled): closed once it connects (launchSettled), or it would hold its room unused.
-      if (file && !target) late.set(file, label);
       // Still starting: its launch is settled later (launchSettled), and may be the failure that sets off a check of its machine.
       const landed = file && at && health.nearCheck(at, 'copy') ? new Promise((/** @type {(v?: void) => void} */ resolve) => { landing.set(file, () => resolve()); }) : null;
       const error = Object.assign(faulted(said, fault), { deliveryFault: Boolean(stale), launchFailed, landed, closing: /** @type {Promise<void>|null} */ (null) });
-      // A window that opened but is no use to the run is closed now, not left for the idle sweep; its slot frees once it has.
-      if (target) {
-        openCopies.add(String(target));
-        const closed = await closeCopy(String(target), label, `${label} could not use it`);
-        if (!closed.closed) error.closing = closed.settled;
-      }
+      const closed = await closeUnused(value, label);
+      if (closed && !closed.closed) error.closing = closed.settled;
       throw error;
     }
     return { target: String(target), copy: value };
+  }
+
+  /**
+   * Closes a copy its run has no use for now, not left for the idle sweep; its slot frees once it has. One that still
+   * starts is closed once it connects (launchSettled), or it would hold its room unused.
+   * @param {Record<string, *>|null|undefined} value what copies.open answered @param {string} label
+   */
+  async function closeUnused(value, label) {
+    const target = value?.opened?.target_studio_id;
+    if (target) {
+      openCopies.add(String(target));
+      return closeCopy(String(target), label, `${label} could not use it`);
+    }
+    if (value?.opened?.status === 'starting' && value.opened.place?.file) late.set(value.opened.place.file, label);
+    return null;
   }
 
   /**
@@ -2650,7 +2687,7 @@ export function createFeature(ctx) {
     return path.join(reportDir(), `${name}-${stamp}-${id.replace(/^run_/, '')}`);
   }
 
-  /** @param {Record<string, *>[]} results @param {string} base from reportBase @param {string[]} [elsewhere] projects left out (hostedElsewhere) */
+  /** @param {Record<string, *>[]} results @param {string} base from reportBase @param {string[]} [elsewhere] why each project was left out (allProjects) */
   function writeReport(results, base, elsewhere) {
     const when = new Date(now());
     files.mkdir(path.dirname(base));
@@ -2667,7 +2704,8 @@ export function createFeature(ctx) {
 
   /**
    * Every Rojo project on the hub, one per repo (PLAYTESTS_SCRIPTED_ALL_MEANS_ONE_PER_REPO), and why each one hosted
-   * on another machine is left out. @returns {{projects: Project[], elsewhere: string[]}}
+   * on another machine (elsewhere) or on the user's list (leftOut) is left out.
+   * @returns {{projects: Project[], elsewhere: string[], leftOut: string[]}}
    */
   function allProjects() {
     const projects = need('projects');
@@ -2676,18 +2714,22 @@ export function createFeature(ctx) {
     const out = [];
     /** @type {string[]} */
     const elsewhere = [];
+    /** @type {string[]} */
+    const leftOut = [];
     for (const listed of projects.list?.() ?? []) {
       const found = projects.find(listed.id);
       const project = 'project' in found ? found.project : null;
       if (!project?.projectPath) continue;
       const away = hostedElsewhere(project);
       if (away) { elsewhere.push(away); continue; }
+      const offLimits = placeOffLimits(project);
+      if (offLimits) { leftOut.push(`${project.name}: ${offLimits}`); continue; }
       const repo = path.dirname(project.projectPath).toLowerCase();
       if (PLAYTESTS_SCRIPTED_ALL_MEANS_ONE_PER_REPO && seen.has(repo)) continue;
       seen.add(repo);
       out.push(project);
     }
-    return { projects: out, elsewhere };
+    return { projects: out, elsewhere, leftOut };
   }
 
   // ------------------------------------------------------------ recent runs
@@ -2917,6 +2959,16 @@ export function createFeature(ctx) {
     return refusedAnswer(error);
   }
 
+  /** @param {Project} project */
+  const offLimitsPlace = (project) => bannedPlace(project, {}, ctx.rules.get('playtests.placesAgentsCantPlaytest'));
+
+  /** Why a project may not be tested (playtests.placesAgentsCantPlaytest), put down as a Decision, or null. @param {Project} project @returns {string|null} */
+  function placeOffLimits(project) {
+    const place = offLimitsPlace(project);
+    if (!place) return null;
+    return activity.decide({ rule: 'playtests.placesAgentsCantPlaytest', action: 'refuse', summary: `Refused run_playtest of ${project.name}: place ${place} is on the Places agents can't playtest list`, detail: { place, project: project.id } }).forAgent();
+  }
+
   /** D1: a call that started nothing (a bad argument, an unknown run): verdict refused, the caller's to fix. @param {string} error @param {Record<string, *>} [extra] */
   const refusedAnswer = (error, extra = {}) => ({ value: { ok: false, verdict: 'refused', fault: 'yours', ...extra, error }, isError: true });
 
@@ -3013,7 +3065,9 @@ export function createFeature(ctx) {
       w.reject(new Error(PLAYTESTS_SCRIPTED_CANCEL_TEXT));
       dropped += 1;
     }
+    for (const tell of onCancel.get(id) ?? []) tell();
     deps.testCopies?.copies?.wakeWaiters?.();
+    const opening = entry.groups.some((/** @type {Group} */ g) => g.phase === 'opening');
     // The copies it is using: taken from the run now (it closes none of them again), Play stopped, then closed.
     const targets = run.copies.filter((t) => openCopies.has(t));
     for (const t of targets) openCopies.delete(t);
@@ -3022,7 +3076,7 @@ export function createFeature(ctx) {
       constant: 'playtests.PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY', action: targets.length ? 'close' : 'other',
       summary: targets.length
         ? `${run.label} (${id}) cancelled by ${byOwner ? 'the session that started it' : 'another session (the one that started it has ended)'}: Play stops and ${targets.join(', ')} ${targets.length === 1 ? 'closes' : 'close'}${dropped ? `; ${dropped} of its copies still in line left it` : ''}`
-        : `${run.label} (${id}) cancelled by ${byOwner ? 'the session that started it' : 'another session (the one that started it has ended)'}: it left the line before it had a copy`,
+        : `${run.label} (${id}) cancelled by ${byOwner ? 'the session that started it' : 'another session (the one that started it has ended)'}: ${opening ? 'its copy was still opening, and closes once it is open' : 'it left the line before it had a copy'}`,
       detail: { run: id, project: run.project, copies: targets.join(', '), dropped },
     });
     for (const t of targets) {
@@ -3034,7 +3088,7 @@ export function createFeature(ctx) {
     }
     admit();
     moved();
-    return { value: { ok: true, run: id, cancelled: targets.length ? 'running' : 'queued', ...(targets.length ? { closing: targets } : {}), next: `It ends at its next step; playtest_result {run: '${id}'} gives its answer.` }, isError: false };
+    return { value: { ok: true, run: id, cancelled: targets.length ? 'running' : opening ? 'opening' : 'queued', ...(targets.length ? { closing: targets } : {}), next: `It ends at its next step; playtest_result {run: '${id}'} gives its answer.` }, isError: false };
   }
 
   /** A passing game's part on one line: "3/3, 1 skipped, 0 known red". @param {Record<string, *>|undefined} part */
@@ -3099,15 +3153,17 @@ export function createFeature(ctx) {
     if (query.toLowerCase() === 'all') {
       const all = allProjects();
       projects = all.projects;
-      if (all.elsewhere.length) {
-        if (!projects.length) return refusedAnswer(all.elsewhere.join(' '));
-        args = { ...args, elsewhere: all.elsewhere };
-      }
+      const notTested = [...all.leftOut, ...all.elsewhere];
+      if (notTested.length && !projects.length) return refusedAnswer(notTested.join(' '));
+      if (all.elsewhere.length) args = { ...args, elsewhere: all.elsewhere };
+      if (all.leftOut.length) args = { ...args, leftOut: all.leftOut };
     } else {
       const found = need('projects').find(query);
       if ('error' in found) return refusedAnswer(found.error);
       const away = hostedElsewhere(found.project);
       if (away) return refusedAnswer(away);
+      const offLimits = placeOffLimits(found.project);
+      if (offLimits) return refusedAnswer(offLimits);
       projects = [found.project];
     }
     // change and source_dir: which code (sources.js). Everything else about them is read as the run starts.
@@ -3167,6 +3223,9 @@ export function createFeature(ctx) {
       ...(idem ? { idempotencyKey: idem.key, argsDigest: idem.digest } : {}),
     };
     // The report's name is fixed now, so the run can say where it will be while it runs.
+    /** Why each project of an 'all' run was left out; one put on the user's list while the run waited joins them. @type {string[]} */
+    const leftOut = [...(args.leftOut ?? [])];
+    const notTested = () => [...leftOut, ...(args.elsewhere ?? [])];
     const base = args.report === true ? reportBase(record.project, startedAt, record.id) : null;
     if (base) record.report = { markdown: `${base}.md`, json: `${base}.json` };
     recent.unshift(record);
@@ -3200,11 +3259,16 @@ export function createFeature(ctx) {
         if (projects.length === 1) {
           const result = await runProject(projects[0], args, runCtx, onOpened, record.id);
           results = [result];
-          if (base) result.report = writeReport([result], base, args.elsewhere);
+          if (base) result.report = writeReport([result], base, notTested());
           value = result;
         } else {
           results = await Promise.all(projects.map((project) => runProject(project, { ...args, copies: args.copies || maxCopies() }, runCtx, onOpened, `${record.id}-${project.id}`)
             .catch((e) => ({ project: { id: project.id, name: project.name }, ok: false, error: errorText(e) }))));
+          // Its place was put on the user's list while it waited, so nothing of it ran: left out like the others, not failed.
+          const nowOffLimits = new Set(results.filter((r, i) => r.error && !casesRan(r) && offLimitsPlace(projects[i])));
+          for (const r of nowOffLimits) leftOut.push(`${r.project.name}: ${r.error}`);
+          const allOff = nowOffLimits.size === results.length;
+          results = results.filter((r) => !nowOffLimits.has(r));
           const tested = results.filter((r) => !r.untested);
           value = {
             ok: tested.every((r) => r.ok),
@@ -3212,17 +3276,19 @@ export function createFeature(ctx) {
             failing: tested.filter((r) => !r.ok),
             passing: tested.filter((r) => r.ok).map((r) => ({ project: r.project.name, units: passedText(r.units), suites: passedText(r.suites), seconds: r.seconds, ...(r.manual_note ? { manual_note: r.manual_note } : {}), ...(r.wire ? { wire: r.wire } : {}), ...(r.notes ? { notes: r.notes } : {}) })),
             no_tests: results.filter((r) => r.untested).map((r) => r.project.name),
+            ...(allOff ? { ok: false, error: leftOut.join(' '), fault: 'yours' } : {}),
           };
-          if (base) value.report = writeReport(results, base, args.elsewhere);
+          if (base) value.report = writeReport(results, base, notTested());
         }
       } catch (e) {
         value = { ok: false, error: errorText(e) };
         results = [{ project: { name: record.project }, ...value }];
         // report: true writes one even for a run that broke, so the agent finds an answer there.
-        if (base) { try { value.report = writeReport(results, base, args.elsewhere); } catch { /* the error answer still goes back */ } }
+        if (base) { try { value.report = writeReport(results, base, notTested()); } catch { /* the error answer still goes back */ } }
       }
       value.run = record.id;
       if (args.elsewhere) value.hosted_elsewhere = args.elsewhere;
+      if (leftOut.length) value.left_out = leftOut;
       if (cancelled.delete(record.id)) { value.ok = false; value.cancelled = true; value.error = value.error ?? PLAYTESTS_SCRIPTED_CANCEL_TEXT; }
       if (projects.length !== 1 && results.some((r) => r.requeued)) value.requeued = results.reduce((n, r) => n + (Number(r.requeued) || 0), 0);
       if (args.verbose === true) value.verbose = true;

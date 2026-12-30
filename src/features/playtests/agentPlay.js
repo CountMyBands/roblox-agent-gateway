@@ -75,6 +75,23 @@ export function playRefusal({ rules, fullId, label }) {
 }
 
 /**
+ * playtests.placesAgentsCantPlaytest: null unless this window has a place on the user's list open; then the refusal and
+ * its Decision. A test copy has no place id of its own: open_test_copy and run_playtest refuse those.
+ * @param {{rules: import('../../rules/registry.js').Registry, fullId: string, placeId: number|null|undefined}} o
+ * @returns {{refusal: {ok: false, status: 'refused', reason: 'place_off_limits', target_studio_id: string, place_id: number}, decision: DecisionInit}|null}
+ */
+export function placeRefusal({ rules, fullId, placeId }) {
+  if (!placeId || !(rules.get('playtests.placesAgentsCantPlaytest') ?? []).map(String).includes(String(placeId))) return null;
+  return {
+    refusal: { ok: false, status: 'refused', reason: 'place_off_limits', target_studio_id: fullId, place_id: placeId },
+    decision: {
+      rule: 'playtests.placesAgentsCantPlaytest', action: 'refuse', machine: fullId.slice(0, fullId.indexOf(':')), studio: fullId,
+      summary: `Refused Play on ${fullId}: place ${placeId} is on the Places agents can't playtest list`, detail: { place: placeId },
+    },
+  };
+}
+
+/**
  * PLAYTESTS_ONLY_GATEWAY_WINDOWS: null when agents may start Play in this window; otherwise the refusal and its
  * Decision. Refuses a window on its Start Page and the user's own Studio; one whose owner can't be told passes.
  * @param {{fullId: string, owner: string|null|undefined}} o

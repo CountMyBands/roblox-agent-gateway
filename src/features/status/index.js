@@ -29,7 +29,7 @@ import { machineMode, playtestsHere } from '../../core/machineMode.js';
  * @property {{summary: () => *}} [launcher]           the launch feature's launcher (recent launches)
  * @property {{summary: () => *}} [playtests]          the playtests feature's interface (queues by Studio)
  * @property {{healthSummary: () => {targetStudioId: string, [k: string]: *}[], snapshot?: () => Record<string, *>[]}} [studios]  the studios feature's interface
- * @property {{list: () => Record<string, *>[], emptyStudiosHeld?: (machine: string) => {why: string, since: string, pid?: number}|null}} [testCopies]  the test-copies feature's copies
+ * @property {{list: () => Record<string, *>[], recentOpenings?: (machine: string) => {at: string, seconds: number, connected: boolean}[], emptyStudiosHeld?: (machine: string) => {why: string, since: string, pid?: number}|null}} [testCopies]  the test-copies feature's copies
  * @property {{list: (o?: {history?: number}) => {pending: *[], needsYou: number, locked: boolean}}} [uploads]  the uploads feature's api
  * @property {() => string|null} [uploadAccount]       the active upload account's label
  * @property {{statusForAgents: () => *, summary?: () => {machines?: {name: string, relay?: *}[]}}} [transfer]  the transfer feature
@@ -98,6 +98,7 @@ export function createFeature(ctx) {
     return [...router.backends.values()].map((b) => {
       const s = b.summary();
       const machine = b.id;
+      const openings = part(() => deps.testCopies?.recentOpenings?.(machine)) ?? [];
       const held = part(() => deps.testCopies?.emptyStudiosHeld?.(machine));
       const row = {
         ...s,
@@ -108,6 +109,7 @@ export function createFeature(ctx) {
         mode: machineMode(rules, machine),
         playtestsAllowed: playtestsHere(rules, machine),
         ...(playtestsHere(rules, machine) && deps.scripted?.machineHealth ? { playtestPool: pool(machine) } : {}),
+        ...(openings.length ? { recentCopyOpenings: openings } : {}),
         ...(held ? { emptyStudiosHeld: held } : {}),
         maxTestCopies: rules.get('testCopies.maxPerMachine', { machine }) ?? null,
         uptimeMs: s.connectedAt ? Math.max(0, now() - Date.parse(s.connectedAt)) : null,

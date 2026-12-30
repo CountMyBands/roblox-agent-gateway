@@ -19,7 +19,7 @@ export const verdictIsError = (v) => v === 'untested' || v === 'refused';
 /** The cases that did not pass in one game's result. @param {Record<string, *>} r */
 const casesFailed = (r) => (Number(r?.units?.failed) || 0) + (Number(r?.suites?.failed) || 0);
 /** Did any case run in one game's result? @param {Record<string, *>} r */
-const casesRan = (r) => casesFailed(r) + (Number(r?.units?.passed) || 0) + (Number(r?.suites?.passed) || 0) > 0;
+export const casesRan = (r) => casesFailed(r) + (Number(r?.units?.passed) || 0) + (Number(r?.suites?.passed) || 0) > 0;
 /** A many-games answer ('all'). @param {Record<string, *>} v */
 const isMany = (v) => Array.isArray(v?.failing) || Array.isArray(v?.passing);
 

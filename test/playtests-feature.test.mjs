@@ -533,6 +533,20 @@ test('an unused Play turn does not end while a call runs in any Studio of its mu
   assert.equal(s.feature.playtests.holderOf('mac:a'), null, 'nothing runs in any of them: unused');
 });
 
+test("Places agents can't playtest: no turn, no Play and no automatic pick in a window an agent opened of a listed place; stopping still works", async (t) => {
+  const mac = fakeBackend('mac', [{ id: 'map', name: 'Big Map', place: place(1, 'Big Map') }, { id: 'game', name: 'Guns', place: place(2, 'Guns') }]);
+  const s = setup([mac], { values: { global: { 'playtests.placesAgentsCantPlaytest': ['1'] }, machines: { mac: { 'machines.mode': 'both' } } }, hooks: { openedAs: () => ({ launched: true }) } });
+  t.after(s.stop);
+  await s.studios.list();
+  const waited = await s.json('wait_for_playtest', { target_studio_id: 'mac:map', wait_seconds: 0 });
+  assert.deepEqual([waited.ok, waited.reason, waited.place_id], [false, 'place_off_limits', 1]);
+  assert.match(waited.error, /^Place 1 is on the Places agents can't playtest list in Settings/);
+  const played = await s.call('start_stop_play', { target_studio_id: 'mac:map', is_start: true });
+  assert.deepEqual([played.isError, played.structuredContent.reason], [true, 'place_off_limits']);
+  assert.notEqual((await s.call('start_stop_play', { target_studio_id: 'mac:map', is_start: false })).structuredContent?.reason, 'place_off_limits');
+  assert.equal((await s.json('wait_for_playtest', { wait_seconds: 0 })).target_studio_id, 'mac:game', 'the other one is picked');
+});
+
 test("PLAYTESTS_ONLY_GATEWAY_WINDOWS: no turn, no Play and no automatic pick in the user's own Studio or a Start Page window", async (t) => {
   const mac = fakeBackend('mac', [{ id: 'mine', name: 'Guns', place: place(1, 'Guns') }, { id: 'copy', name: 'Guns copy', place: place(1, 'Guns') }]);
   const s = setup([mac], { values: { machines: { mac: { 'machines.mode': 'both' } } }, hooks: { openedAs: (id) => (id === 'mac:copy' ? { launched: true } : null) } });

@@ -77,6 +77,7 @@ test('settings_update refuses safety rails, locked settings, bad values, unknown
     // Places agents can't open: an agent can neither empty nor fill a machine's list.
     assert.match((await w.call('settings_update', { rule: 'studio.launch.placesAgentsCantOpen', machine: 'laptop', value: [] })).text, /safety rail: only the user changes it/);
     assert.deepEqual(w.rules.get('studio.launch.placesAgentsCantOpen', { machine: 'laptop' }), []);
+    assert.match((await w.call('settings_update', { rule: 'playtests.placesAgentsCantPlaytest', value: [] })).text, /safety rail: only the user changes it/);
     assert.equal(w.rules.get('machines.mode', { machine: 'laptop' }), 'developer', 'nothing changed');
     assert.match((await w.call('settings_update', { rule: 'data.images.keepDays', value: 'soon' })).text, /keepDays/);
     assert.match((await w.call('settings_update', { rule: 'machines.label', machine: 'nope', value: 'x' })).text, /No machine 'nope'/);
