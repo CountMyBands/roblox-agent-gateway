@@ -337,10 +337,18 @@ export function resolveStudios(studios, processes, { listedAt = null } = {}) {
     // not among these: without the times, the next empty Studio's process was taken for its window.
     const couldBe = (/** @type {ResolvableStudio} */ s, /** @type {{proc: StudioProcess}} */ p) => !(listedAt && s.firstSeenAt && p.proc.age != null
       && s.firstSeenAt < listedAt - p.proc.age * SECOND_MS - HEALTH_WINDOW_BEFORE_PROCESS_SLACK_MS);
-    const pairs = startPages.flatMap((s) => startProcs.filter((p) => couldBe(s, p)).map((p) => ({ s, p })));
-    for (const { s, p } of pairs) {
-      // Only when neither could be another's: never a guess between two.
-      if (pairs.filter((x) => x.s === s || x.p === p).length === 1) bind(s.target_studio_id, p);
+    let pairs = startPages.flatMap((s) => startProcs.filter((p) => couldBe(s, p)).map((p) => ({ s, p })));
+    // A Studio with a place on its command line that no window has yet may be one of these windows (see above).
+    const hidden = unclaimed().some((p) => !isPlayProc(p) && (posInt(p.proc.placeId) || p.proc.file));
+    const onlyOne = (/** @type {ResolvableStudio} */ s) => pairs.filter((x) => x.s === s).length === 1;
+    for (;;) {
+      // Never a guess between two. A window that can be only one process has it, though a later window could be it too:
+      // that one is then told by what is left. Without this, one empty Studio left open kept every later one unknown.
+      const sure = pairs.filter(({ s, p }) => onlyOne(s) && !pairs.some((x) => x.p === p && x.s !== s && (hidden || onlyOne(x.s))));
+      if (!sure.length) break;
+      for (const { s, p } of sure) bind(s.target_studio_id, p);
+      if (hidden) break;
+      pairs = pairs.filter((x) => !sure.some(({ s, p }) => x.s === s || x.p === p));
     }
   }
 
