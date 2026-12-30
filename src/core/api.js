@@ -509,7 +509,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
         // The Roblox account Studio there runs as and its MCP server switch (SIGN_IN_STUDIO_MCP_TURN_ON), when it can be read.
         studioAccount,
         // run_playtest's newest asset warning there (PLAYTESTS_SCRIPTED_ASSET_WARNING_TEXT), while Studio there still runs as
-        // the account it was read under: a grey line, never a hold. {game, text, account, at} or null.
+        // the account it was read under: for agents, never on the card, never a hold. {game, text, account, at} or null.
         assetWarning: assetWarningOf(b.id, studioAccount?.account ?? null),
         // run_playtest's warning that a copy there ran on another account than the copy before it
         // (PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT), while Studio there still runs as it: for agents, never on the card, never a hold.

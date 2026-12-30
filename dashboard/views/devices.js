@@ -238,7 +238,8 @@ export function machineIssues(m) {
   // dropped is stale (the user 2026-12-07, edu): only an app that needs updating still says so (QA 2026-12-06, the iMac).
   const down = m && m.enabled !== false && m.state && m.state !== 'connected';
   return (Array.isArray(m?.problems) ? m.problems : [])
-    .filter((/** @type {*} */ p) => p?.key && !(down && p.key !== 'appTooOld'))
+    // Its load is newer than the list of problems: no longer overloaded, it goes now.
+    .filter((/** @type {*} */ p) => p?.key && !(down && p.key !== 'appTooOld') && !(p.key === 'overloaded' && m.load && !m.load.overloaded))
     .map((/** @type {*} */ p) => {
       // Studio MCP off: one short line here (its button beside it); the gateway's sentence and cause are list_devices'.
       const short = p.key === 'mcpOff' ? MCP_OFF_LINE : null;
@@ -327,8 +328,6 @@ function machineStateWords(m, { studios, copies, rojo, hub, now }) {
   if (m.linkRefresh) return { error: null, sub: m.linkRefresh.card || 'Restarts after runs', offline: false };
   // DEVICES_UPDATES_WAIT_FOR_TESTS: the same, for its app's update.
   if (m.appUpdate) return { error: null, sub: m.appUpdate.card || 'Updates after playtests', offline: false };
-  // PLAYTESTS_SCRIPTED_ASSET_WARNING_TEXT: a grey line only; the machine still takes copies (the user 2026-12-12).
-  if (m.assetWarning) return { error: null, sub: 'Assets aren’t loading', offline: false };
   // One route of its list failing while another carries the link: a grey line only (the user 2026-12-12 "1. A").
   const routeLine = routeFailLine(m.reach);
   if (routeLine) return { error: null, sub: routeLine, offline: false };
@@ -1747,7 +1746,7 @@ export async function mount(ctx) {
     const selMachine = sel?.kind === 'machine' ? (data?.machines ?? []).find((x) => x.id === sel.id) : null;
     const panelExtra = sel?.kind === 'machine'
       ? [
-        selMachine?.studioAccount, selMachine?.assetWarning, selMachine?.reach, selMachine?.signIn,
+        selMachine?.studioAccount, selMachine?.reach, selMachine?.signIn,
         selMachine?.load?.cpuPercent, selMachine?.load?.memoryPercent, selMachine?.blender,
         selMachine?.mode, selMachine?.testCopiesMax, selMachine?.placesAgentsCantOpen, data?.you?.mayChange, data?.you?.mayChangeOthers, data?.you?.permissions,
         [...fixSaid.entries()].filter(([k]) => k.startsWith(`${sel.id}:`)),
@@ -2278,7 +2277,6 @@ export async function mount(ctx) {
         // SIGN_IN_ACCOUNT_CHANGED: since when, and the account before (information only).
         acct?.account ? { kind: 'account', text: acct.changedAt ? `${acct.account} since ${localTime(acct.changedAt)}` : String(acct.account), label: 'Studio account' } : null,
         m.load?.cpuPercent != null && m.load.memoryPercent != null ? { ic: 'gauge', text: `Processor ${m.load.cpuPercent}% · Memory ${m.load.memoryPercent}%`, label: 'Load' } : null,
-        m.assetWarning ? { kind: 'game', text: `Assets aren’t loading for ${m.assetWarning.game}`, label: 'Assets' } : null,
         routeFailLine(m.reach) ? { kind: 'reach', text: /** @type {string} */ (routeFailLine(m.reach)), label: 'Route' } : null,
         m.signIn === 'notSignedIn' ? { ic: 'signedOut', text: 'Not signed in' } : null,
       ];

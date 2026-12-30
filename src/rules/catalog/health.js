@@ -45,7 +45,7 @@ export default [
   defineRule({
     id: 'health.overload.seconds', title: 'Overloaded after', group,
     type: t.duration('s', { min: 0 }), default: 60, scopes: ['global', 'machine'],
-    why: 'How long the processor or memory must stay that full before the machine shows as Overloaded, and how long it must stay below before it stops: opening a Studio fills the processor for a few seconds every time.',
+    why: 'How long the processor or memory must stay that full before the machine shows as Overloaded; it stops as soon as it is below again. Opening a Studio fills the processor for a few seconds every time.',
     learnedFrom: OVERLOAD, applies: 'immediately', level: 'advanced',
     appliesTo: ['Devices', 'list_devices'], v2: 'none: new in v3',
   }),

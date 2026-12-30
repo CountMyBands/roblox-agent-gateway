@@ -1,7 +1,7 @@
 // @ts-check
 // How busy each machine is, for Devices and list_devices: read every HEALTH_STATUS_CHECK_EVERY_MS, the hub's own here and
 // each paired machine's through its app (load.read, machines/load.js), and whether it is overloaded: its processor or
-// memory past its health.overload.* setting for the whole of health.overload.seconds, until it has been below for as long.
+// memory past its health.overload.* setting for the whole of health.overload.seconds, until the first reading below it.
 // It only says so (HEALTH_STATUS_OVERLOADED): no pick, launch or job reads it.
 import { createLoadMeter } from '../../machines/load.js';
 import { HEALTH_LOAD_STALE_MS, HEALTH_STATUS_CHECK_EVERY_MS } from '../../constants/health.js';
@@ -13,7 +13,7 @@ const SECOND = 1000;
 /**
  * @typedef {import('../../machines/load.js').Load} Load
  * @typedef {{over: boolean, turnedAt: number|null, since: number|null}} Gauge
- *   over: past its setting, as last settled; turnedAt: since when its readings say the opposite; since: when it went over
+ *   over: past its setting, as last settled; turnedAt: since when its readings are past it, while not over yet; since: when it went over
  * @typedef {{load: Load, at: number, cpu: Gauge, memory: Gauge}} Reading
  * @typedef {{cpuPercent: number|null, memoryPercent: number|null, at: string, overloaded: {since: string, what: string}|null}} Shown
  */
@@ -22,16 +22,16 @@ const SECOND = 1000;
 export const gauge = () => ({ over: false, turnedAt: null, since: null });
 
 /**
- * One reading into a gauge: it turns over (or back) once every reading has said so for holdMs.
+ * One reading into a gauge: it is over once every reading was past for holdMs, and fine again at the first that is not
+ * (the user: "the warning should just go away").
  * @param {Gauge} g @param {boolean} past @param {number} at @param {number} holdMs
  */
 export function settle(g, past, at, holdMs) {
-  if (past === g.over) { g.turnedAt = null; return; }
+  if (!past) { Object.assign(g, gauge()); return; }
+  if (g.over) return;
   g.turnedAt ??= at;
   if (at - g.turnedAt < holdMs) return;
-  g.over = past;
-  g.since = past ? g.turnedAt : null;
-  g.turnedAt = null;
+  Object.assign(g, { over: true, since: g.turnedAt, turnedAt: null });
 }
 
 /**

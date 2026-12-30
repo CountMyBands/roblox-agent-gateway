@@ -2460,13 +2460,14 @@ export const PLAYTESTS_SCRIPTED_ASSET_AUDIO_PATTERN = 'Failed to load sound|\\ba
 export const PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS = 3;
 
 /**
- * A run's asset_warning (PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS assets failed in one copy), the same words Devices shows
+ * A run's asset_warning (PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS assets failed in one copy), the same words list_devices gives
  * for that machine until its account changes or a later copy of the game there loads them; {account} is
  * " (Studio signed in as <name>)" when the gateway has read it, else empty. A warning only: nothing holds the machine.
  *
  * Why: the user 2026-12-12, after MacBook's Studio ran a wrong account's copies for 44 minutes: "it should just be like a
- *   warning saying assets arent loading" (instead of a setting that holds the machine).
- * Applies to: run_playtest, Devices
+ *   warning saying assets arent loading" (instead of a setting that holds the machine). Off Devices since the user
+ *   2026-12-30: "remove assets arent loading or whatever doesnt make sense to keep that there".
+ * Applies to: run_playtest, list_devices
  */
 export const PLAYTESTS_SCRIPTED_ASSET_WARNING_TEXT = "Assets aren't loading on {machine}{account}: {count} of {game}'s assets did not load in this copy ({line}); checks that need them may be off";
 
