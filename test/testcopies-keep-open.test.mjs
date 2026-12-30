@@ -504,6 +504,38 @@ test('a kept Studio still busy with the copy it took, or that opened it late, en
   }
 });
 
+test('the machine drops off while a kept Studio opens a copy: once it is back, that Studio ends with the copy in it, a person\'s place in it stays, and more may start', async () => {
+  for (const [has, ends] of [['copy', true], ['copy in its log', true], ['nothing', true], ['other', false]]) {
+    const s = await setup({ maxPerMachine: 1 });
+    await s.once();
+    const [{ pid, windowId }] = s.kept();
+    const gone = new Error("machine 'agent' is reached through its gateway app, which is not connected to the hub");
+    let file = null;
+    s.studios.onOpenInStartPage = async (_id, spec) => {
+      file = spec.file;
+      Object.assign(s.host.failures, { listStudioProcesses: gone, stopStudio: gone, launch: gone });
+      s.studios.remove(windowId);
+      return { supported: true, ok: false, error: 'MCP error -32000: Connection closed' };
+    };
+    assert.equal((await s.open({ project: 'harbor' })).ok, false, 'the machine is gone');
+    assert.equal(s.host.processes.has(pid), true, has);
+    assert.equal(s.tc.copies.emptyStudiosHeld('agent').pid, pid, `${has}: not forgotten`);
+    await s.sweep();
+    assert.equal(s.tc.copies.emptyStudiosHeld('agent').pid, pid, `${has}: still gone`);
+
+    s.host.failures = {};
+    const home = s.host.processes.get(pid);
+    if (has === 'copy') home.title = `${file} - Roblox Studio`;
+    if (has === 'copy in its log') { home.title = null; s.host.logPlaces.push({ pid, file, placeId: null, log: 'x' }); }
+    if (has === 'other') home.title = 'C:\\Maps\\My Map.rbxl - Roblox Studio';
+    await s.sweep();
+    assert.equal(s.host.processes.has(pid), !ends, has);
+    assert.equal(s.tc.copies.emptyStudiosHeld('agent'), null, has);
+    await s.once();
+    assert.equal(s.kept().length, 1, `${has}: the next one starts`);
+  }
+});
+
 /** A kept Studio on a machine with no window titles that answers nothing as the gateway lets it go: left open, and nothing can tell. */
 async function untold() {
   const s = await withKept('the setting is turned off');
