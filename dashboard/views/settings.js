@@ -15,9 +15,16 @@ const INSTALL_POLL_MS = 1500;
 
 // ------------------------------------------------------------------ layout
 
-/** Pages with global rules, in the left list's order. `rows` are rule ids; '@tools' is the tools grid, '@hub' the hub row. */
+/**
+ * Pages with global rules, in the left list's order. `rows` are rule ids; '@tools' is the tools grid, '@hub' the hub row.
+ * A section marked `own` holds machine rules instead, shown only for the machine whose app this dashboard is (ownMachine).
+ */
 export const PAGES = {
-  general: { title: 'General', icon: 'sliders', sections: [{ title: 'Gateway', rows: ['@hub', '@setup'] }] },
+  general: { title: 'General', icon: 'sliders', sections: [
+    { title: 'Gateway', rows: ['@hub', '@setup'] },
+    // Each app's own, never on another machine's page or under All machines (the user, 2026-12-30).
+    { title: 'Notifications', note: 'Only on this device', own: true, rows: ['app.notify.approval', 'app.notify.signIn', 'app.notify.updating', 'app.notify.failure', 'app.notify.overload'] },
+  ] },
   agents: {
     title: 'Agents', group: 'Rules', icon: 'chat', sections: [
       { title: 'Release checks', rows: ['playtests.scripted.maxCopiesPerRun', 'playtests.scripted.maxClients', 'playtests.scripted.collectWaitSeconds', 'playtests.scripted.answerChars', 'playtests.scripted.reportDir'] },
@@ -58,7 +65,6 @@ export const PAGES = {
       { title: 'Studio timings', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'playtests.transitionWaitSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs', 'studio.launch.relaunchCooldownMinutes'] },
       { title: 'Studio windows', rows: ['studio.launch.closeStartPage'] },
       { title: 'Studio updates', rows: ['machines.staleLinkRestart'] },
-      { title: 'Notifications', rows: ['app.notify.approval', 'app.notify.signIn', 'app.notify.updating', 'app.notify.failure', 'app.notify.overload'] },
       { title: 'App', rows: ['app.window.quitWhenClosed', 'devices.updates.autoInstall'] },
     ],
   },
@@ -147,7 +153,6 @@ export const MACHINE_SECTIONS = [
   { title: 'Studio timings', note: 'Grey = same as All machines', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'playtests.transitionWaitSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs', 'studio.launch.relaunchCooldownMinutes'] },
   { title: 'Overload', note: 'Grey = same as All machines', rows: ['health.overload.cpuPercent', 'health.overload.memoryPercent', 'health.overload.seconds'] },
   { title: 'Studio updates', note: 'Grey = same as All machines', rows: ['machines.staleLinkRestart'] },
-  { title: 'Notifications', note: 'Grey = same as All machines', rows: ['app.notify.approval', 'app.notify.signIn', 'app.notify.updating', 'app.notify.failure', 'app.notify.overload'] },
   { title: 'App', note: 'Grey = same as All machines', rows: ['app.window.quitWhenClosed', 'devices.updates.autoInstall'] },
 ];
 /**
@@ -416,7 +421,7 @@ export function placeRules(rules) {
   const otherGlobal = []; const otherMachine = [];
   for (const r of rules) {
     if (r.scopes.includes('global') && !onPages.has(r.id)) otherGlobal.push(r.id);
-    if (r.scopes.includes('machine') && !r.scopes.includes('global') && !onMachine.has(r.id) && !NOT_SHOWN_YET.has(r.id)) otherMachine.push(r.id);
+    if (r.scopes.includes('machine') && !r.scopes.includes('global') && !onMachine.has(r.id) && !onPages.has(r.id) && !NOT_SHOWN_YET.has(r.id)) otherMachine.push(r.id);
   }
   return { global: onPages, machine: onMachine, otherGlobal, otherMachine };
 }
@@ -732,6 +737,14 @@ export async function mount(ctx) {
     return memoMachines;
   }
   const nameOf = (id) => { machines(); return memoMachineById.get(id)?.name ?? id; };
+  /** The machine whose app this dashboard is: the paired device looking, else the hub (PAGES `own` sections). */
+  const ownMachine = () => { machines(); return memoMachineById.get(cache.settings?.you?.device ?? hubId()) ?? null; };
+  /** A page's rule row: this machine's own value in an `own` section, else the global one. @param {*} rule @param {*} s its section */
+  const pageRow = (rule, s) => {
+    if (!s.own) return ruleRow(rule, 'global');
+    const me = ownMachine();
+    return me ? ruleRow(rule, 'machine', me) : null;
+  };
   const machineIcon = (m) => machineIconName(m);
   /** The machine a route names, by id or by name. */
   const routeMachine = () => {
@@ -1418,7 +1431,7 @@ export async function mount(ctx) {
     const R = rules(); const p = PAGES[pageId]; const placed = placedRules();
     const out = p.sections.map((s) => {
       if (s.rows[0] === '@tools') return toolsSection('global');
-      return section(s.title, s.note, s.rows.map((id) => (id === '@hub' ? hubRow() : id === '@setup' ? setupRow() : id === '@approval' ? approvalTable() : R.get(id) ? ruleRow(R.get(id), 'global') : null)));
+      return section(s.title, s.note, s.rows.map((id) => (id === '@hub' ? hubRow() : id === '@setup' ? setupRow() : id === '@approval' ? approvalTable() : R.get(id) ? pageRow(R.get(id), s) : null)));
     });
     if (pageId === 'general' && placed.otherGlobal.length) out.push(section('Other', null, placed.otherGlobal.map((id) => ruleRow(R.get(id), 'global'))));
     return out;
@@ -1524,7 +1537,7 @@ export async function mount(ctx) {
     for (const [pageId, p] of Object.entries(PAGES)) {
       const rows = [];
       for (const s of p.sections) for (const id of s.rows) {
-        if (id === '@approval') { if (APPROVAL_TYPES.some((t) => hit(t.rule) || matches(q, t.title)) || matches(q, 'approval') || matches(q, 'goes up') || matches(q, 'waits')) rows.push(approvalTable()); } else if (id === '@hub') { if (hit('machines.hub') || matches(q, 'hub')) rows.push(hubRow()); } else if (id === '@tools') { if (hit('tools.disabled') || matches(q, 'tools')) rows.push(h('a', { class: 'set-row set-link', href: `#/settings/${pageId}` }, h('div', { class: 'set-txt' }, h('div', { class: 'set-name' }, 'Tools'), h('div', { class: 'set-desc' }, 'Every tool with its own switch')))); } else if (hit(id)) rows.push(ruleRow(R.get(id), 'global'));
+        if (id === '@approval') { if (APPROVAL_TYPES.some((t) => hit(t.rule) || matches(q, t.title)) || matches(q, 'approval') || matches(q, 'goes up') || matches(q, 'waits')) rows.push(approvalTable()); } else if (id === '@hub') { if (hit('machines.hub') || matches(q, 'hub')) rows.push(hubRow()); } else if (id === '@tools') { if (hit('tools.disabled') || matches(q, 'tools')) rows.push(h('a', { class: 'set-row set-link', href: `#/settings/${pageId}` }, h('div', { class: 'set-txt' }, h('div', { class: 'set-name' }, 'Tools'), h('div', { class: 'set-desc' }, 'Every tool with its own switch')))); } else if (hit(id)) rows.push(pageRow(R.get(id), s));
       }
       out.push(section(p.title, null, rows));
     }
@@ -1691,16 +1704,18 @@ export async function mount(ctx) {
 
   function headNote() {
     if (ro) {
-      // A device's own machine page: its Mode, Test copies at once and Notifications change here (DEVICES_OWN_MACHINE_SETTINGS), the rest only looks.
+      // A device's own machine page: its Mode and Test copies at once change here (DEVICES_OWN_MACHINE_SETTINGS), the rest only looks.
+      // On General: its own Notifications.
       // On another device's page: its Mode, while the hub permits it (devices.canChangeOtherModes).
-      const mine = (/** @type {string} */ id) => !st.query.trim() && deviceMayChange(cache.settings?.you, id, routeMachine()?.id);
-      const own = [mine('machines.mode') ? 'Mode' : null, mine('testCopies.maxPerMachine') ? 'Test copies' : null, mine('app.notify.approval') ? 'Notifications' : null]
-        .filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1');
-      return h('span', { class: 'set-note' }, icon('lock'), own ? `Only ${own} can change ${routeMachine()?.id === cache.settings?.you?.device ? 'on' : 'from'} this device` : 'View only on this device');
+      const at = st.route.page === 'general' ? ownMachine() : routeMachine();
+      const mine = (/** @type {string} */ id) => !st.query.trim() && deviceMayChange(cache.settings?.you, id, at?.id);
+      const own = joinNames(st.route.page === 'general' ? (mine('app.notify.approval') ? ['Notifications'] : [])
+        : [mine('machines.mode') ? 'Mode' : '', mine('testCopies.maxPerMachine') ? 'Test copies' : ''].filter(Boolean));
+      return h('span', { class: 'set-note' }, icon('lock'), own ? `Only ${own} can change ${at?.id === cache.settings?.you?.device ? 'on' : 'from'} this device` : 'View only on this device');
     }
     if (st.query.trim() || st.route.machine || !cache.settings || st.route.page === 'changes') return null;
     const R = rules();
-    const per = PAGES[st.route.page].sections.some((s) => s.rows.some((id) => (id === '@tools' ? R.get('tools.disabled') : R.get(id))?.scopes?.includes('machine')));
+    const per = PAGES[st.route.page].sections.some((s) => !s.own && s.rows.some((id) => (id === '@tools' ? R.get('tools.disabled') : R.get(id))?.scopes?.includes('machine')));
     return per ? h('span', { class: 'set-note' }, icon('monitor'), 'A machine can set its own') : null;
   }
 

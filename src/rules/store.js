@@ -16,7 +16,7 @@ import { ROJO_LINKS_RENAMED } from '../constants/rojo.js';
 import { writeFileAtomic } from '../core/files.js';
 import { createLineLog } from '../core/lineLog.js';
 
-export const SCHEMA_VERSION = 13;
+export const SCHEMA_VERSION = 14;
 
 /**
  * @typedef {import('./registry.js').Values} Values
@@ -96,6 +96,19 @@ function playtestsAllowedToMode(f) {
   return { ...f, values, schemaVersion: 13 };
 }
 
+/**
+ * Notifications are each app's own (the user 2026-12-30): a saved app.notify.* value for every machine goes to each machine
+ * the file knows that has none of its own, and is gone as a value for all. @param {any} f
+ */
+function notifyPerApp(f) {
+  const values = structuredClone(f.values ?? {});
+  for (const id of Object.keys(values.global ?? {}).filter((x) => x.startsWith('app.notify.'))) {
+    for (const own of Object.values(values.machines ?? {})) if (own && !Object.hasOwn(own, id)) own[id] = values.global[id];
+    delete values.global[id];
+  }
+  return { ...f, values, schemaVersion: 14 };
+}
+
 /** Ordered migrations: index n upgrades schemaVersion OLDEST_MIGRATED_SCHEMA + n by one. */
 /** @type {((f: any) => any)[]} */
 const MIGRATIONS = [
@@ -112,6 +125,8 @@ const MIGRATIONS = [
   (f) => ({ ...dropRule(f, 'uploads.publish.placesAgentsCanPublish'), schemaVersion: 12 }),
   // 12 -> 13: playtests.allowed ("Playtests here") became each machine's Mode, machines.mode (the user 2026-12-19).
   playtestsAllowedToMode,
+  // 13 -> 14: app.notify.* has no value for every machine any more, only each app's own (the user 2026-12-30).
+  notifyPerApp,
 ];
 
 export class RuleStore {
