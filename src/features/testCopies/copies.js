@@ -679,6 +679,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     try {
       done = await launcher.endKept(warm, { tookFile });
     } catch (e) {
+      // It may still run (its machine dropped off): looked at again until it is told, never forgotten.
+      const problem = `it could not be ended: ${errorText(e)}`;
+      launcher.homeScreenDone?.(warm.machine, warm.pid, problem, { unknown: problem, tookFile });
       return { ok: false, target_studio_id: warm.windowId, closed: false, error: `Could not close kept Studio (pid ${warm.pid}) on '${warm.machine}': ${errorText(e)}` };
     }
     if (!done.ended) {

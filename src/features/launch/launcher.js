@@ -87,7 +87,7 @@ import { machineMode, openPlaceHere } from '../../core/machineMode.js';
  * @property {boolean} [closedByGateway]
  * @property {string} [undoBaseline]
  *
- * @typedef {{since: number, why: string, candidates?: number[]}} UnknownStudio  since when, and why; candidates: with no pid
+ * @typedef {{since: number, why: string, tookFile?: string, candidates?: number[]}} UnknownStudio  since when, and why; tookFile: the copy it was asked to open and never answered for; candidates: with no pid
  *   (its start was never confirmed), the processes that may be it
  * @typedef {{ok: boolean, status: string, machine?: string, place?: *, message?: string, [k: string]: *}} Answer
  * @typedef {{result: Answer}|{watch: {record: LaunchRecord, promise: Promise<LaunchRecord>, label: string}}} Outcome
@@ -97,7 +97,7 @@ import { machineMode, openPlaceHere } from '../../core/machineMode.js';
 const TERMINAL = new Set(['connected', 'open_without_mcp', 'failed', 'closed']);
 const SECOND = 1000;
 const NO_PLACE_OPEN = /Place is not open/i; // not-a-rule: Studio's own answer on its Start Page
-const NO_ANSWER = /timed out|while 'open_place' ran/i; // not-a-rule: open_place ran and never answered, unlike Studio's own refusals
+const NO_ANSWER = /timed out|while 'open_place' ran|connection closed/i; // not-a-rule: open_place ran and never answered (the machine's link dropped, too), unlike Studio's own refusals
 const NO_REPLY = /did not answer/i; // not-a-rule: the machine's app took the request and never answered (deviceLink.js)
 const STILL_CLOSING = /Does not meet open place requirements/i; // not-a-rule: Studio's own words while its last place is closing
 
@@ -1120,13 +1120,13 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
 
   /**
    * An empty Studio is no longer waiting for a copy (one opened in it, or it ended): its record settles closed.
-   * unknown: it still runs, and what is open in it could not be told, for this reason (lookAtUnknown).
-   * @param {string} machine @param {number} pid @param {string} message @param {{unknown?: string}} [o]
+   * unknown: it still runs, and what is open in it could not be told, for this reason (lookAtUnknown). tookFile: as endKept's.
+   * @param {string} machine @param {number} pid @param {string} message @param {{unknown?: string, tookFile?: string|null}} [o]
    */
-  function homeScreenDone(machine, pid, message, { unknown } = {}) {
+  function homeScreenDone(machine, pid, message, { unknown, tookFile = null } = {}) {
     const record = records.findLast((r) => r.homeScreen && r.machine === machine && r.pid === pid && !TERMINAL.has(r.outcome));
     if (!record) return;
-    if (unknown) record.unknown = { since: now(), why: unknown };
+    if (unknown) record.unknown = { since: now(), why: unknown, ...(tookFile ? { tookFile } : {}) };
     settle(record, 'closed', message);
   }
 
@@ -1137,7 +1137,8 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   const unknownEmpties = (machine) => records.flatMap((r) => (r.unknown && r.machine === machine ? [{ pid: r.pid, since: r.unknown.since, why: r.unknown.why }] : []));
 
   /**
-   * Looks at those again. One that ended, or that a person opened a place in, is let go; one that is empty is the
+   * Looks at those again. One that ended, or that a person opened a place in, is let go; one with the copy in it that it
+   * was asked to open (tookFile) is ended, for no one else knows of that copy; one that is empty is the
    * gateway's again: answered here when its home screen is listed (the caller keeps it for a copy or ends it), ended
    * now when not. One whose start was never confirmed is first told by its process: the only one with no place that came
    * up while it could have. Never a guess: once a second such process was seen, neither is touched.
@@ -1179,10 +1180,16 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
       const windowId = await startPageWindowOf(machine, pid).catch(() => null);
       // Its window as it was known before still says what is open there, though no longer which process it is.
       const asked = { machine, pid, launchedAt: record.launchedAt, windowId: windowId ?? record.startPageWindow ?? null };
-      const holds = await openIn(host, asked);
+      const tookFile = record.unknown?.tookFile ?? null;
+      const holds = await openIn(host, asked, tookFile);
       if (!record.unknown || holds === 'unknown') continue;
       if (holds === 'gone') { letGo('it ended'); continue; }
-      if (holds !== 'empty') { letGo('a place is open in it, so it is left to whoever opened it'); continue; }
+      if (holds === 'place') { letGo('a place is open in it, so it is left to whoever opened it'); continue; }
+      if (holds === 'copy') {
+        const done = await endKept(asked, { tookFile }).catch(() => null);
+        if (done?.ended) letGo(`it had opened ${baseName(tookFile ?? '')}, the test copy it never answered for, and has been ended`);
+        continue;
+      }
       if (windowId) {
         letGo('it is empty');
         Object.assign(record, { outcome: 'starting', startPageWindow: windowId });

@@ -13,7 +13,7 @@
 // v2: lib/studio-identity.js (whole file).
 import { HEALTH_IDENTITY_MAX_CANDIDATES, HEALTH_STARTING_WINDOW_SECONDS, HEALTH_WINDOW_BEFORE_PROCESS_SLACK_MS } from '../../constants/health.js';
 import { isTestCopyFile, sameFile } from '../../machines/placeHost.js';
-import { claimsProcess, isLaunchedProcess, parseProcessRole } from '../launch/processMatch.js';
+import { claimsProcess, isLaunchedProcess, parseProcessRole, titledPlace } from '../launch/processMatch.js';
 import { TEST_COPIES_AGENT_NAME, TEST_COPIES_AGENT_NAME_PURPOSE_MAX_CHARS, TEST_COPIES_REFERENCE_AGENT_NAME } from '../../constants/testCopies.js';
 
 export { claimsProcess, parseProcessRole };
@@ -332,7 +332,9 @@ export function resolveStudios(studios, processes, { listedAt = null } = {}) {
   // Pass 3: Match Start Page Studios ("Place is not open") to unclaimed non-place, non-play-session processes.
   const startPages = studios.filter((s) => !bound.has(s.target_studio_id) && s.noPlaceOpen);
   if (startPages.length) {
-    const startProcs = unclaimed().filter((p) => !isPlayProc(p) && !posInt(p.proc.placeId) && !p.proc.file);
+    // One whose title names a place has it open, whatever its command line leaves out. With no window left (its tool link
+    // never came back) it would be a second answer for every home screen after it.
+    const startProcs = unclaimed().filter((p) => !isPlayProc(p) && !posInt(p.proc.placeId) && !p.proc.file && !titledPlace(p.proc));
     // One left on its Start Page by a place that never opened names that place on its command line, so its process is
     // not among these: without the times, the next empty Studio's process was taken for its window.
     const couldBe = (/** @type {ResolvableStudio} */ s, /** @type {{proc: StudioProcess}} */ p) => !(listedAt && s.firstSeenAt && p.proc.age != null

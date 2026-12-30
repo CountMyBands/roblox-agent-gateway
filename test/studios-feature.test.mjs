@@ -365,6 +365,21 @@ test('STUDIO_LAUNCH_START_PAGE_HOLDS_NO_PLACE: startPageWindowOfProcess names a 
   assert.equal(await s.studios.startPageWindowOfProcess('mac', 63), null, 'another machine');
 });
 
+test('a Studio with no window left that shows what it has open, by its title or its own log, never hides which process a new empty Studio is', async () => {
+  // 62: a place opened from its home screen (no file on its command line), and its tool link never came back.
+  const file = 'C:\\places\\harbor-20261230-122422.v3.rbxl';
+  for (const [title, log, told] of [[`${file} - Roblox Studio`, null, true], [`${file} @ 30 Dec 2026 - Roblox Studio`, null, true], [null, file, true], ['Roblox Studio', null, false], [null, null, false]]) {
+    const pc = fakeBackend('pc', [{ id: 'sp', noPlaceOpen: true }]);
+    const s = setup([pc], { deps: {
+      listStudioProcesses: async () => [{ pid: 62, age: 3000, title }, { pid: 63, age: 20, title: title && 'Roblox Studio' }],
+      withLogPlaces: async (_machine, list) => ({ procs: log ? list.map((p) => (p.pid === 62 ? { ...p, file: log, placeFrom: 'log' } : p)) : list, logProblem: null }),
+    } });
+    await s.list();
+    assert.equal(await s.studios.startPageWindowOfProcess('pc', 63), told ? 'pc:sp' : null, `${title} ${log}`);
+    assert.equal(await s.studios.startPageWindowOfProcess('pc', 62), null, 'nothing says which of two home screens it is: never a guess');
+  }
+});
+
 test('STUDIO_LAUNCH_START_PAGE_SETTLE_MS: startPageWindow finds a window listed since a launch that keeps answering "Place is not open"', async () => {
   const pc = fakeBackend('pc', [{ id: 'old', noPlaceOpen: true }, { id: 'harbor', name: 'Hollow Game', place: place(111, 'Hollow Game') }]);
   // 70 is the launch; 71 is another home screen that came up later: a person's, or an empty one kept for a test copy.
