@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { createFakeWorld } from '../src/machines/placeHostFake.js';
 import { createFeature as createLaunch } from '../src/features/launch/index.js';
 import { assessUnsaved, undoStep } from '../src/features/launch/unsaved.js';
-import { claimsProcess } from '../src/features/launch/processMatch.js';
+import { claimsProcess, emptyStudio } from '../src/features/launch/processMatch.js';
 import { parseStudioState, placeIdInName } from '../src/features/launch/studios.js';
 
 async function setup(o = {}) {
@@ -206,4 +206,57 @@ test("a refused close_studio says whose fault it is: the user's window the calle
   s.hosts.get('win').addProcess({ placeId: 5 }, 600);
   assert.equal((await s.close({ target_studio_id: 'win:mine' })).fault, 'yours');
   assert.equal((await s.close({ target_studio_id: 'win:mine', user_studio: true })).fault, 'user');
+});
+
+/** Start-page windows on a machine: Studio answers "Place is not open" for each. @param {*} s @param {string[]} ids */
+const startPages = (s, ids) => { for (const id of ids) s.studios.add('win', { id, name: 'Studio Start Page', noPlace: true }); };
+
+test('STUDIO_CLOSE_EMPTY_ARE_ALIKE: with several empty Studios open, closing one ends one that is proven empty (2026-12-30: eleven on one Mac, every Close refused)', async () => {
+  const s = await setup();
+  const host = s.hosts.get('win');
+  startPages(s, ['a', 'b', 'c']);
+  // A Mac: no titles, no command lines. One has a place open that a person opened from its home screen; one has no readable log.
+  const [mine, unread, newer, older] = [900, 901, 902, 903];
+  for (const [pid, age] of [[mine, 9000], [unread, 8000], [newer, 600], [older, 700]]) host.addProcess({ pid }, age);
+  host.logPlaces = [
+    { pid: mine, log: 'l0', placeId: null, file: null, noPlace: false },
+    { pid: newer, log: 'l2', placeId: null, file: null, noPlace: true },
+    { pid: older, log: 'l3', placeId: null, file: null, noPlace: true },
+  ];
+  const r = await s.close({ target_studio_id: 'win:a', user_studio: true });
+  assert.equal(r.closed, true, JSON.stringify(r));
+  assert.equal(r.pid, older);
+  assert.equal(r.unsaved_work, 'none', 'nothing is open in it, so no discard_unsaved is needed');
+  assert.match(r.message, /Several were open/);
+  assert.equal((await s.close({ target_studio_id: 'win:b', user_studio: true })).pid, newer);
+  // Only the ones not proven empty are left: neither is ever taken.
+  const last = await s.close({ target_studio_id: 'win:c', user_studio: true });
+  assert.equal(last.reason, 'no_process');
+  assert.deepEqual(host.stops.map((x) => x.pid), [older, newer]);
+  assert.ok(host.processes.has(mine) && host.processes.has(unread));
+});
+
+test('STUDIO_CLOSE_EMPTY_ARE_ALIKE: only for a window with no place open, by its title on Windows, and still only when the user asked', async () => {
+  const s = await setup();
+  const host = s.hosts.get('win');
+  startPages(s, ['a', 'b']);
+  s.studios.add('win', { id: 'game', name: 'Hollow' });
+  host.addProcess({ pid: 910, title: 'Roblox Studio' }, 50);
+  host.addProcess({ pid: 911, title: 'Roblox Studio' }, 60);
+  assert.equal((await s.close({ target_studio_id: 'win:a' })).reason, 'not_opened_by_gateway');
+  const game = await s.close({ target_studio_id: 'win:game', user_studio: true, discard_unsaved: true });
+  assert.equal(game.reason, 'no_process', 'a window with a place open is never closed by ending an empty one');
+  assert.equal(host.stops.length, 0);
+  assert.equal((await s.close({ target_studio_id: 'win:a', user_studio: true })).pid, 911);
+});
+
+test('emptyStudio: never one with a place, a play process, or one kept for the next test copy', () => {
+  const home = { title: 'Roblox Studio' };
+  const procs = [
+    { pid: 1, age: 90, ...home, placeId: 5 }, { pid: 2, age: 80, ...home, file: 'C:/a.rbxl' }, { pid: 3, age: 70, title: 'Hollow - Roblox Studio', noPlace: true },
+    { pid: 4, age: 60, ...home, commandLine: 'RobloxStudio -task StartServer' }, { pid: 5, age: 50 }, { pid: 6, age: 40, ...home }, { pid: 7, age: 30, noPlace: true },
+  ];
+  assert.equal(emptyStudio(procs)?.pid, 6);
+  assert.equal(emptyStudio(procs, (pid) => pid === 6)?.pid, 7);
+  assert.equal(emptyStudio(procs, (pid) => pid >= 6), null);
 });

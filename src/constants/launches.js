@@ -552,6 +552,15 @@ export const STUDIO_CLOSE_TEAM_CREATE_IS_SAVED = true;
 export const STUDIO_CLOSE_EXACT_PROCESS_ONLY = true;
 
 /**
+ * A window Studio itself says has no place open is closed by ending any Studio on that machine that is proven empty, when nothing tells which of them it is. Proven: its title is Studio's home screen (Windows), or its own log never opened a place (Mac). One the gateway keeps for the next test copy, or that can't be proven empty, is never taken.
+ *
+ * Why: Studio names no process for a window on its home screen, so with two or more open none could be closed from the gateway. Empty ones are alike: nothing is lost, and one fewer is open whichever ends.
+ * Learned from: 2026-12-30 (eleven empty Studios on one Mac, and Close refused every one)
+ * Applies to: close_studio, Devices' Close and Restart
+ */
+export const STUDIO_CLOSE_EMPTY_ARE_ALIKE = true;
+
+/**
  * When a Windows Studio process shows neither its place on its command line nor a window title, its place is read from its own Studio log (the log started with it, STUDIO_HOST_LOG_PROCESS_SLACK_SECONDS; the last STUDIO_HOST_LOG_OPEN_PLACE_PATTERN line), so Close, Restart and the window panel can find it.
  *
  * Why: A Windows PC's processes can show no window titles (a Studio started in another session's desktop), and a place opened from Studio's Start Page leaves the command line empty; Second PC had two such Studios and Restart on "its too soon for that" failed "could not find the matching Studio process". The match still has to be unique (STUDIO_CLOSE_EXACT_PROCESS_ONLY).
@@ -577,6 +586,14 @@ export const STUDIO_HOST_LOG_PROCESS_SLACK_SECONDS = 10;
  * Platform fact (Studio, Roblox or the OS).
  */
 export const STUDIO_HOST_LOG_OPEN_PLACE_PATTERN = 'open place \\(identifier = ([^)]+)\\)';
+
+/**
+ * The start of that line, also when it names no place (a new, unsaved one): a Studio log without it never had a place open.
+ *
+ * Learned from: 2026-12-30 (Mac logs: "open place (identifier = )" for a new place; none at all in eleven Studios that stayed on their home screen)
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const STUDIO_HOST_LOG_OPEN_PLACE_START = 'open place (identifier';
 
 /**
  * Wait before force-killing on a Mac (ms).

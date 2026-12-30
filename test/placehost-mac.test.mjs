@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createMacHost, macLaunchScript, macStop, macStopAll, macStudioBinary, parseMacProcesses } from '../src/machines/hosts/mac.js';
+import { createMacHost, macLaunchScript, macStop, macStopAll, macStudioBinary, parseMacLogPlaces, parseMacProcesses } from '../src/machines/hosts/mac.js';
 
 /** A POSIX sh to run a stop script in (Git Bash on Windows). */
 const shWorks = () => spawnSync('sh', ['-c', 'exit 0']).status === 0;
@@ -307,4 +307,28 @@ test('Mac on this Mac: test copies, captures and the Studio account are plain fi
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("Mac: each Studio's own log says whether it ever opened a place", async () => {
+  const said = [
+    'PID 87086 0.751.0.7511605_20261230T021243Z_Studio_b7c61_last.log',
+    'PID 88520 0.751.0.7511605_20261230T021620Z_Studio_1074d_last.log',
+    'OPEN 2026-12-30T02:17:00Z,1.0,1,6 [FLog::StudioKeyEvents] open place (identifier = ) [start]',
+    'PID 99999 0.751.0.7511605_20261230T021716Z_Studio_2c8e5_last.log',
+    'OPEN 2026-12-30T02:17:20Z,1.0,1,6 [FLog::StudioKeyEvents] open place (identifier = /Users/me/My Game.rbxl) [start]',
+    'GATEWAY_JSON:true',
+  ].join('\n');
+  const a = host([PS, said]);
+  assert.deepEqual((await a.host.studioLogPlaces()).map((l) => [l.pid, l.noPlace, l.file]), [
+    [87086, true, null],
+    [88520, false, null], // a new place, which has no name yet
+    [99999, false, '/Users/me/My Game.rbxl'],
+  ]);
+  const script = a.fake.calls[1].args.at(-1);
+  assert.match(script, /^for p in 87086 88520 99999; do /);
+  assert.doesNotMatch(script, /\bkill\b|\brm\b|>(?!\/dev\/null)/, 'it only reads');
+  assert.deepEqual(parseMacLogPlaces(said.replace('GATEWAY_JSON:true', '')), [], 'cut short: nothing is known');
+  const none = host(['']);
+  assert.deepEqual(await none.host.studioLogPlaces(), []);
+  assert.equal(none.fake.calls.length, 1);
 });

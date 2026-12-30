@@ -67,14 +67,14 @@ import { createMacHost } from './hosts/mac.js';
  * @property {(relative: string|string[]) => Promise<Buffer>} [readCapture]
  *   one file below Studio's tmp-capture-storage folder there, by its plain path segments (recordings)
  * @property {() => Promise<LogPlace[]>} [studioLogPlaces]
- *   per Studio process, the place its own log last opened (STUDIO_CLOSE_MATCH_BY_LOG; Windows)
+ *   per Studio process, the place its own log last opened (STUDIO_CLOSE_MATCH_BY_LOG)
  * @property {(value?: number|null) => Promise<import('./hosts/common.js').LagSwap>} [replicationLag]
  *   Studio's network delay in the machine's settings file: what it holds, and with value set to it (run_playtest network)
  * @property {() => Promise<string|null>} [tokenRenewedAt]
  *   when Studio there last renewed its sign-in token, from its logs (ISO time, null: none lately;
  *   playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN)
  *
- * @typedef {{pid: number, log: string|null, placeId: number|null, file: string|null}} LogPlace
+ * @typedef {{pid: number, log: string|null, placeId: number|null, file: string|null, noPlace?: boolean}} LogPlace  noPlace: its log never opened one (Mac)
  *
  * @typedef {import('./hosts/common.js').Run} Run
  * @typedef {{run?: Run, env?: Record<string, string|undefined>, home?: string, files?: typeof import('node:fs').promises}} HostDeps
@@ -214,7 +214,8 @@ export function realPlaceHosts({ rules, run, ...rest }) {
  * opened from the Start Page) get the place their own Studio log last opened (placeFrom: 'log'). The rest, and hosts
  * that can't read logs, are left as they are; a failed read is answered in logProblem so the caller can say why.
  * @param {PlaceHost} host @param {PlaceProcess[]} procs
- * @returns {Promise<{procs: (PlaceProcess & {placeFrom?: 'log'})[], logProblem: string|null}>}
+ * noPlace: its log was read and never opened a place.
+ * @returns {Promise<{procs: (PlaceProcess & {placeFrom?: 'log', noPlace?: true})[], logProblem: string|null}>}
  */
 export async function withLogPlaces(host, procs) {
   const blind = procs.filter((p) => !p.placeId && !p.file && !p.title);
@@ -226,7 +227,8 @@ export async function withLogPlaces(host, procs) {
   return {
     procs: procs.map((p) => {
       const l = blind.includes(p) ? byPid.get(p.pid) : null;
-      return l && (l.placeId || l.file) ? { ...p, placeId: l.placeId, file: l.file, placeFrom: /** @type {const} */ ('log') } : p;
+      return l && (l.placeId || l.file) ? { ...p, placeId: l.placeId, file: l.file, placeFrom: /** @type {const} */ ('log') }
+        : l?.noPlace ? { ...p, noPlace: /** @type {const} */ (true) } : p;
     }),
     logProblem: null,
   };

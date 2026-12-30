@@ -17,12 +17,12 @@
 // something was lost.
 // v2: lib/studio-closer.js (createStudioCloser).
 import { assessUnsaved } from './unsaved.js';
-import { claimsProcess, launchedProcess } from './processMatch.js';
+import { claimsProcess, emptyStudio, launchedProcess } from './processMatch.js';
 import { fill, errorText } from '../../core/text.js';
 import { refusalFault } from '../../core/fault.js';
 import { isTestCopyFile, processesShown, withLogPlaces } from '../../machines/placeHost.js';
 import {
-  STUDIO_CLOSE_EXACT_PROCESS_ONLY, STUDIO_CLOSE_GATEWAY_OPENED_ONLY, STUDIO_CLOSE_GATEWAY_OPENED_ONLY_TEXT, STUDIO_CLOSE_NOT_DURING_PLAYTEST,
+  STUDIO_CLOSE_EMPTY_ARE_ALIKE, STUDIO_CLOSE_EXACT_PROCESS_ONLY, STUDIO_CLOSE_GATEWAY_OPENED_ONLY, STUDIO_CLOSE_GATEWAY_OPENED_ONLY_TEXT, STUDIO_CLOSE_NOT_DURING_PLAYTEST,
   STUDIO_USER_ACTION_TEXTS,
 } from '../../constants/launches.js';
 
@@ -156,9 +156,10 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
     }
 
     // 3. Unsaved work.
-    const editRead = state || (ours && opened?.startPage) ? await studios.editState(id).catch((e) => ({ error: errorText(e) })) : { error: 'its mode could not be read (it may be unresponsive or not connected)' };
-    // A launch that failed on the Start Page (STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS): Studio itself says no place is open, so nothing can be lost.
-    const emptyStartPage = ours && opened?.startPage && 'error' in editRead && NO_PLACE_OPEN.test(String(editRead.error));
+    const asked = await studios.editState(id).catch((e) => ({ error: errorText(e) }));
+    // On its Start Page, whoever opened it: Studio itself says no place is open, so nothing can be lost.
+    const emptyStartPage = 'error' in asked && NO_PLACE_OPEN.test(String(asked.error));
+    const editRead = state || (ours && opened?.startPage) ? asked : { error: 'its mode could not be read (it may be unresponsive or not connected)' };
     const assessed = emptyStartPage ? { unsaved: 'none', why: 'it is on the Start Page with no place open' } : assessUnsaved(editRead, ours ? opened?.undoBaseline ?? null : null);
     const risky = assessed.unsaved === 'edited' || assessed.unsaved === 'unknown';
     if (risky && args.discard_unsaved !== true) { // STUDIO_CLOSE_UNSAVED_CHECK
@@ -194,6 +195,12 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
       const proc = p && 'pid' in p ? procs.find((q) => q.pid === p.pid) : null;
       if (proc) found = { proc };
     }
+    // STUDIO_CLOSE_EMPTY_ARE_ALIKE: nothing tells empty Studios apart, and nothing needs to.
+    let alike = false;
+    if ('problem' in found && emptyStartPage && STUDIO_CLOSE_EMPTY_ARE_ALIKE) {
+      const proc = emptyStudio(procs, (pid) => launcher.isKept(machine, pid));
+      if (proc) { found = { proc }; alike = true; }
+    }
     if ('problem' in found) {
       // Every pid and what it shows goes to Activity, so the log says why (the user, 2026-12-05: the app logs everything).
       const technical = `${found.problem}. ${machine}: ${processesShown(procs)}${read.logProblem ? `; ${read.logProblem}` : ''}`;
@@ -211,9 +218,13 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
       return reply({ ok: false, status: 'failed', target_studio_id: id, closed: false, error: `Could not close the Studio (pid ${proc.pid}) on '${machine}': ${e instanceof Error ? e.message : e}` });
     }
     const unsaved = risky ? 'discarded' : assessed.unsaved;
-    launcher.markClosed(id, `closed by close_studio (unsaved work: ${unsaved})`);
-    gone(id);
-    activity.event({ type: 'close-studio', machine, studio: id, message: `closed pid ${[proc, ...also].map((p) => p.pid).join(', ')}${proc.placeId ? ` (place ${proc.placeId})` : proc.file ? ` (${String(proc.file).split(/[\\/]/).pop()})` : ''}; ${ours ? 'opened by the gateway' : "the user's own (user_studio)"}; unsaved work: ${unsaved}${assessed.why ? ` - ${assessed.why}` : ''}` });
+    // One of several alike: which window went is the machine's to say, so this one is not taken off the list for it.
+    if (alike) await studios.listOn(machine).catch(() => null);
+    else {
+      launcher.markClosed(id, `closed by close_studio (unsaved work: ${unsaved})`);
+      gone(id);
+    }
+    activity.event({ type: 'close-studio', machine, studio: id, message: `closed pid ${[proc, ...also].map((p) => p.pid).join(', ')}${proc.placeId ? ` (place ${proc.placeId})` : proc.file ? ` (${String(proc.file).split(/[\\/]/).pop()})` : ''}; ${ours ? 'opened by the gateway' : "the user's own (user_studio)"}; unsaved work: ${unsaved}${assessed.why ? ` - ${assessed.why}` : ''}${alike ? '; one of several empty Studios there, which are alike' : ''}` });
     return reply({
       ok: true,
       target_studio_id: id,
@@ -224,7 +235,7 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
       unsaved_work: unsaved,
       unsaved_note: unsaved === 'discarded' ? `${describeUnsaved('discarded')} Why it was risky: ${assessed.why}.` : describeUnsaved(unsaved),
       ...(assessed.lastChange ? { last_change: assessed.lastChange } : {}),
-      message: 'Closed. To work in that place again, open it with open_place.',
+      message: alike ? 'Closed an empty Studio there. Several were open and nothing tells them apart, so this id may still be listed and another one gone.' : 'Closed. To work in that place again, open it with open_place.',
     });
   }
 

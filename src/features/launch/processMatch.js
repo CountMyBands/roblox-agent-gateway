@@ -77,6 +77,21 @@ export function titledPlace(proc) {
   return lower(title) === lower(HOME_TITLE) ? '' : title;
 }
 
+/**
+ * STUDIO_CLOSE_EMPTY_ARE_ALIKE: the longest running Studio process proven to have no place open, or null. Proven by its
+ * title (the home screen) or by its own log (noPlace, placeHost.js withLogPlaces); one that shows nothing is no proof.
+ * @template {ListedProcess & {noPlace?: boolean}} P
+ * @param {P[]} procs @param {(pid: number) => boolean} [taken]  a Studio kept for something else
+ * @returns {P|null}
+ */
+export function emptyStudio(procs, taken = () => false) {
+  const empty = procs.filter((p) => {
+    const title = titledPlace(p);
+    return !posInt(p.placeId) && !p.file && !isPlayProcess(p) && (title === '' || (title === null && p.noPlace === true)) && !taken(p.pid);
+  });
+  return empty.sort((a, b) => Number(b.age ?? 0) - Number(a.age ?? 0))[0] ?? null;
+}
+
 /** A multi-client test's own Studio: its server or one of its clients. @param {ListedProcess} proc */
 export const isPlayProcess = (proc) => { const { role } = parseProcessRole(proc); return role === 'server' || role === 'client'; };
 
