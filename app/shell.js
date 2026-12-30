@@ -72,6 +72,7 @@ import {
 } from '../src/constants/devices.js';
 import { MACHINES_MAC_STUDIO_MCP } from '../src/constants/machines.js';
 import { idFromName } from '../src/machines/machineId.js';
+import { createLoadMeter } from '../src/machines/load.js';
 import { ruleDefault } from '../src/rules/defaults.js';
 
 /** Lifecycle flags, sent to the running copy by starting the app again (APP_SINGLE_INSTANCE). */
@@ -699,6 +700,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
         // Behind the doorway the relay listens one above its public port, which Studios are still given.
         // On a Mac, machine_screenshot of the hub itself: no device link leads here, so the app takes it directly.
         features: {
+          deviceLoad: { meter: loadMeter() },
           ...(doorwayActive ? { transfer: { relayListenPort: ports.relayUpstream } } : {}),
           ...(macAccess ? { devices: { hubCapture: (/** @type {*} */ params) => macAccess.capture(params) } } : {}),
         },
@@ -823,6 +825,9 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     if (macAccess) void macAccess.checkAtStart().catch((/** @type {Error} */ e) => log(`[mac] permissions check failed: ${e.message}`));
   }
 
+  /** How busy this machine is, and whether someone is at it: only Electron knows when its mouse or keyboard was last used. */
+  const loadMeter = () => createLoadMeter({ platform, idle: () => electron.powerMonitor?.getSystemIdleTime() ?? null });
+
   // ------------------------------------------------------------ the device
 
   async function startDevice() {
@@ -836,7 +841,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     device = await deps.startDevice({
       secrets, studioMcp: pc.transport, version, log: (/** @type {string} */ line) => log(`[device] ${line}`),
       // Rojo projects the hub hosts here, with this app's own Rojo, their logs in this app's data folder (devices/rojoHost.js).
-      dataDir, run: deps.run,
+      dataDir, run: deps.run, loadMeter: loadMeter(),
       // On a Mac: screenshots and permissions for the hub (screen.capture, permissions.*: machine_screenshot).
       mac: macAccess,
       placeHost: deps.createPlaceHost({ machine: { id: os.hostname(), transport: pc.transport }, os: hostOs, remote: false, run: deps.run }),

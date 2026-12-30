@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createBlenderHost } from '../src/devices/blenderHost.js';
+import { RENDERED_ON_FILE } from '../src/devices/blenderCard.js';
 import WebSocket from 'ws';
 import { createGateway } from '../src/core/gateway.js';
 import { createDeviceClient } from '../src/devices/client.js';
@@ -42,6 +43,11 @@ export function fakeBlender({ versions = ['5.2.0', '5.0.0'], do: work = (p) => p
   return { host, started, dataDir, files, add: (/** @type {string} */ v) => { const f = path.join(dir, `blender-${v}`); fs.writeFileSync(f, v); files.unshift(f); } };
 }
 
+/** The job's own script in what its Blender was started with: the last --python. @param {*} p @returns {string} */
+export const scriptOf = (p) => p.args[p.args.lastIndexOf('--python') + 1];
+/** Notes what Cycles rendered on, as blenderCard.js does. @param {*} p @param {string} on */
+export const renders = (p, on) => fs.appendFileSync(path.join(path.dirname(p.args[p.args.indexOf('--python') + 1]), RENDERED_ON_FILE), `${on}\n`);
+
 /** A script's work: a log line and a result of several pieces, then the end. @param {*} p */
 export const exports = (p) => {
   p.say(`args ${p.args.slice(p.args.indexOf('--') + 1).join('|')}\n`);
@@ -52,12 +58,12 @@ export const exports = (p) => {
 };
 
 /** A gateway with a paired laptop whose app has the given Blender (blender: null: an app from before Blender jobs). */
-export async function withLaptop({ hub = null, blender = fakeBlender({ do: exports }), values = [], fetch: get = undefined } = /** @type {*} */ ({})) {
+export async function withLaptop({ hub = null, blender = fakeBlender({ do: exports }), values = [], fetch: get = undefined, load = undefined } = /** @type {*} */ ({})) {
   const dataDir = tmpDir();
   const hubHost = new FakePlaceHost({ machine: 'win', os: 'windows', remote: false, clock: new FakeClock() });
   const gw = await createGateway({
     machines: [mockMachine('win')], dataDir, port: 0, devicePort: 0, mode: 'full',
-    deps: testDeps({ placeHost: (/** @type {string} */ m) => (m === 'win' ? hubHost : null), features: { blender: { pollMs: 10, chunkBytes: CHUNK, ...(get ? { fetch: get } : {}), ...(hub ? { local: hub.host } : {}) } } }),
+    deps: testDeps({ placeHost: (/** @type {string} */ m) => (m === 'win' ? hubHost : null), features: { ...(load ? { deviceLoad: { meter: load } } : {}), blender: { pollMs: 10, chunkBytes: CHUNK, ...(get ? { fetch: get } : {}), ...(hub ? { local: hub.host } : {}) } } }),
   });
   const base = gw.url.replace(/\/mcp$/, '');
   /** @type {WebSocket[]} */

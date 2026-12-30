@@ -11,6 +11,8 @@ import { HEALTH_LOAD_MAC_PRESSURE_CRITICAL, HEALTH_LOAD_READ_TIMEOUT_MS } from '
  * @property {number|null} memoryPercent  how much of the memory is in use, what the OS can give back at once not counted
  * @property {boolean} memoryCritical     macOS itself calls its memory critical
  * @property {number} memoryBytes         all of its memory
+ * @property {number|null} gpuPercent     how busy its busiest graphics card is (null: it can't be read here)
+ * @property {number|null} idleSeconds    since someone last used its mouse or keyboard (null: only the app itself knows)
  */
 
 /** Percent of `part` in `whole`, a whole number. @param {number} part @param {number} whole */
@@ -31,10 +33,30 @@ function macMemory() {
 }
 
 /**
- * @param {{platform?: string, cpus?: () => {times: *}[], totalmem?: () => number, freemem?: () => number, mac?: typeof macMemory}} [o]
- *   tests pass fakes
+ * How busy the graphics card is: an NVIDIA card's own nvidia-smi, a Mac's driver through ioreg. Null for one that says
+ * neither way. One reading that finds no such program is the last: the machine has no such card.
+ * @param {string} platform @param {typeof execFile} [run]
  */
-export function createLoadMeter({ platform = process.platform, cpus = os.cpus, totalmem = os.totalmem, freemem = os.freemem, mac = macMemory } = {}) {
+export function createCardMeter(platform, run = execFile) {
+  let none = false;
+  const [command, args, percents] = platform === 'darwin'
+    ? ['/usr/sbin/ioreg', ['-r', '-d', '1', '-c', 'IOAccelerator'], /"Device Utilization %"=(\d+)/g]
+    : ['nvidia-smi', ['--query-gpu=utilization.gpu', '--format=csv,noheader,nounits'], /^\s*(\d+)\s*$/gm];
+  /** @returns {Promise<number|null>} */
+  return () => (none ? Promise.resolve(null) : new Promise((resolve) => {
+    run(command, args, { windowsHide: true, timeout: HEALTH_LOAD_READ_TIMEOUT_MS }, (e, out) => {
+      if (/** @type {*} */ (e)?.code === 'ENOENT') none = true;
+      const all = e ? [] : [...String(out).matchAll(percents)].map((m) => Number(m[1]));
+      resolve(all.length ? Math.max(...all) : null);
+    });
+  }));
+}
+
+/**
+ * @param {{platform?: string, cpus?: () => {times: *}[], totalmem?: () => number, freemem?: () => number, mac?: typeof macMemory, card?: () => Promise<number|null>, idle?: () => number|null}} [o]
+ *   idle: seconds since someone last used this machine, from the app (Electron's powerMonitor); tests pass fakes
+ */
+export function createLoadMeter({ platform = process.platform, cpus = os.cpus, totalmem = os.totalmem, freemem = os.freemem, mac = macMemory, card = createCardMeter(platform), idle = () => null } = {}) {
   /** @type {{idle: number, total: number}|null} the processor's counters at the last reading */
   let last = null;
   return {
@@ -49,11 +71,12 @@ export function createLoadMeter({ platform = process.platform, cpus = os.cpus, t
       const cpuPercent = last && span > 0 ? percent(span - (at.idle - last.idle), span) : null;
       last = at;
       const memoryBytes = totalmem();
+      const more = { memoryBytes, gpuPercent: await card(), idleSeconds: idle() };
       if (platform === 'darwin') {
         const m = await mac();
-        return { cpuPercent, memoryPercent: m ? percent(100 - m.availablePercent, 100) : null, memoryCritical: (m?.pressure ?? 0) >= HEALTH_LOAD_MAC_PRESSURE_CRITICAL, memoryBytes };
+        return { cpuPercent, memoryPercent: m ? percent(100 - m.availablePercent, 100) : null, memoryCritical: (m?.pressure ?? 0) >= HEALTH_LOAD_MAC_PRESSURE_CRITICAL, ...more };
       }
-      return { cpuPercent, memoryPercent: memoryBytes > 0 ? percent(memoryBytes - freemem(), memoryBytes) : null, memoryCritical: false, memoryBytes };
+      return { cpuPercent, memoryPercent: memoryBytes > 0 ? percent(memoryBytes - freemem(), memoryBytes) : null, memoryCritical: false, ...more };
     },
   };
 }

@@ -2,7 +2,7 @@
 // counts as overloaded, and what Devices, the tray answer and the panel say of it. It only says so.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createLoadMeter } from '../src/machines/load.js';
+import { createCardMeter, createLoadMeter } from '../src/machines/load.js';
 import { createFeature, gauge, settle } from '../src/features/deviceLoad/index.js';
 import { machineProblems as healthProblems } from '../src/features/deviceHealth/index.js';
 import { HEALTH_LOAD_STALE_MS, HEALTH_STATUS_CHECK_EVERY_MS } from '../src/constants/health.js';
@@ -15,17 +15,40 @@ const GB = 1024 ** 3;
 
 test('a machine reads its processor between two looks, and its memory', async () => {
   let idle = 0; let user = 0;
-  const m = createLoadMeter({ platform: 'win32', cpus: () => [{ times: { idle, user, sys: 0, nice: 0, irq: 0 } }], totalmem: () => 32 * GB, freemem: () => 8 * GB });
-  assert.deepEqual(await m.read(), { cpuPercent: null, memoryPercent: 75, memoryCritical: false, memoryBytes: 32 * GB }, 'the first look has nothing to compare with');
+  const m = createLoadMeter({ platform: 'win32', cpus: () => [{ times: { idle, user, sys: 0, nice: 0, irq: 0 } }], totalmem: () => 32 * GB, freemem: () => 8 * GB, card: async () => 7, idle: () => 90 });
+  assert.deepEqual(await m.read(), { cpuPercent: null, memoryPercent: 75, memoryCritical: false, memoryBytes: 32 * GB, gpuPercent: 7, idleSeconds: 90 }, 'the first look has nothing to compare with');
   idle += 25; user += 75;
   assert.equal((await m.read()).cpuPercent, 75);
 });
 
 test("a Mac's memory is what macOS itself says is left, never os.freemem", async () => {
-  const mac = (/** @type {*} */ said) => createLoadMeter({ platform: 'darwin', cpus: () => [], totalmem: () => 24 * GB, freemem: () => 0, mac: async () => said }).read();
-  assert.deepEqual(await mac({ availablePercent: 32, pressure: 2 }), { cpuPercent: null, memoryPercent: 68, memoryCritical: false, memoryBytes: 24 * GB });
+  const mac = (/** @type {*} */ said) => createLoadMeter({ platform: 'darwin', cpus: () => [], totalmem: () => 24 * GB, freemem: () => 0, mac: async () => said, card: async () => null }).read();
+  assert.deepEqual(await mac({ availablePercent: 32, pressure: 2 }), { cpuPercent: null, memoryPercent: 68, memoryCritical: false, memoryBytes: 24 * GB, gpuPercent: null, idleSeconds: null });
   assert.equal((await mac({ availablePercent: 32, pressure: 4 })).memoryCritical, true);
   assert.equal((await mac(null)).memoryPercent, null, 'unknown, not full');
+});
+
+test('how busy the graphics card is: the busiest one, a Mac its own way, and a machine without one is asked once', async () => {
+  let asked = 0;
+  const meter = (/** @type {string} */ platform, /** @type {*} */ e, out = '') => createCardMeter(platform, /** @type {*} */ ((/** @type {*} */ _c, /** @type {*} */ _a, /** @type {*} */ _o, /** @type {*} */ done) => { asked++; done(e, out); }));
+  assert.equal(await meter('win32', null, '4\n73\n')(), 73);
+  assert.equal(await meter('darwin', null, '"PerformanceStatistics" = {"Device Utilization %"=61,"Tiler Utilization %"=90}')(), 61);
+  assert.equal(await meter('win32', null, '[N/A]\n')(), null);
+  asked = 0;
+  const none = meter('win32', Object.assign(new Error('no'), { code: 'ENOENT' }));
+  assert.deepEqual([await none(), await none(), asked], [null, null, 1]);
+});
+
+test('a machine is in use while someone is at it or its graphics card is busy, on every machine alike', async () => {
+  const x = feature();
+  const calm = { cpuPercent: 10, memoryPercent: 50, memoryCritical: false };
+  /** @type {[*, string|null][]} */
+  const cases = [[calm, null], [{ ...calm, idleSeconds: 10 }, 'someone is using it'], [{ ...calm, idleSeconds: 300, gpuPercent: 49 }, null], [{ ...calm, idleSeconds: 9999, gpuPercent: 80 }, 'graphics card 80%']];
+  for (const [load, inUse] of cases) {
+    x.load.laptop = load; x.load.win = load;
+    await x.f.readAll();
+    assert.deepEqual([x.f.loadOf('laptop')?.inUse, x.f.loadOf('win')?.inUse], [inUse, inUse]);
+  }
 });
 
 test('a gauge turns only once every reading has said so for the whole time, both ways', () => {
@@ -49,7 +72,7 @@ function feature() {
   const load = { win: { cpuPercent: 10, memoryPercent: 50, memoryCritical: false }, laptop: { cpuPercent: 10, memoryPercent: 50, memoryCritical: false } };
   const asked = [];
   /** @type {Record<string, number>} */
-  const values = { 'health.overload.cpuPercent': 95, 'health.overload.memoryPercent': 95, 'health.overload.seconds': 60 };
+  const values = { 'health.overload.cpuPercent': 95, 'health.overload.memoryPercent': 95, 'health.overload.seconds': 60, 'health.inUse.minutes': 5, 'health.inUse.gpuPercent': 50 };
   const f = createFeature({
     rules: /** @type {*} */ ({ get: (/** @type {string} */ id) => values[id] }), now: () => t,
     router: { enabled: () => [{ id: 'win' }, { id: 'laptop', remote: true }, { id: 'old', remote: true }] },

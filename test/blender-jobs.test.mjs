@@ -7,10 +7,12 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { blenderPlaces, newerFirst, safeRelative } from '../src/devices/blenderHost.js';
+import { blenderPlaces, newerFirst, safeRelative, threadArgs } from '../src/devices/blenderHost.js';
+import { pickBlenderMachines } from '../src/features/blender/pick.js';
 import { filesOf } from '../src/features/blender/files.js';
+import { adviceFor, hubPathsIn } from '../src/features/blender/advice.js';
 import { BLENDER_START_ARGS } from '../src/constants/blender.js';
-import { allow, CHUNK, exports, fakeBlender, mode, sha256, slots, withLaptop } from './blenderFakes.mjs';
+import { allow, CHUNK, exports, fakeBlender, mode, renders, scriptOf, sha256, slots, withLaptop } from './blenderFakes.mjs';
 import { tmpDir, waitFor } from './helpers.mjs';
 
 test('a job runs on a paired machine and its results come back whole, with its log', async () => {
@@ -27,12 +29,76 @@ test('a job runs on a paired machine and its results come back whole, with its l
     assert.deepEqual(r.log, ['args a b|c']);
     const [p] = x.blender.started;
     assert.deepEqual(p.args.slice(0, BLENDER_START_ARGS.length), [...BLENDER_START_ARGS]);
-    assert.equal(p.args.at(p.args.indexOf('--python') + 1), path.join(p.cwd, 'script.py'));
+    assert.equal(scriptOf(p), path.join(p.cwd, 'script.py'));
     // Nothing of it is left on the machine, no room is held, and the answer can be read again.
     await waitFor(() => fs.readdirSync(x.blender.host.workDir).length === 0, 5000, 'its folder there to go');
     assert.equal(x.gw.features.testCopies.copies.blenderSlots('laptop'), 0);
     assert.equal((await x.call('blender_result', { job: r.job })).state, 'done');
   } finally { await x.close(); }
+});
+
+test('a job starts with its share of the cores and Cycles on the graphics card, and its answer says what it rendered on', async () => {
+  assert.deepEqual([threadArgs(50, 20), threadArgs(5, 4), threadArgs(100, 20), threadArgs(undefined, 20)], [['--threads', '10'], ['--threads', '1'], [], []]);
+  let step = 0;
+  const blender = fakeBlender({ do: (p) => { renders(p, 'Card One (OPTIX)'); renders(p, 'Card One (OPTIX)'); if (step++) renders(p, 'the processor, as the script or its .blend set'); p.end(0); } });
+  const x = await withLaptop({ blender, values: [allow('laptop'), mode('laptop', 'both')] });
+  try {
+    assert.deepEqual((await x.call('run_blender', { script: 'x' })).cycles_rendered_on, ['Card One (OPTIX)']);
+    const [p] = blender.started;
+    assert.equal(p.args[p.args.indexOf('--threads') + 1], threadArgs(50)[1]);
+    assert.equal(p.args.indexOf('--threads') < p.args.indexOf('--python'), true, 'Blender takes its arguments in order');
+    x.gw.store.set({ by: 'test', rule: 'blender.cpuPercent', scope: 'machine', target: 'laptop', value: 100 });
+    const both = await x.call('run_blender', { script: 'x' });
+    assert.deepEqual(both.cycles_rendered_on, ['Card One (OPTIX)', 'the processor, as the script or its .blend set']);
+    assert.equal(blender.started[1].args.includes('--threads'), false);
+    assert.deepEqual((await x.call('blender_result', { job: both.job })).cycles_rendered_on, both.cycles_rendered_on, 'kept with the job');
+  } finally { await x.close(); }
+});
+
+test('best first: nobody there, then in use, then overloaded; the order decides among equals', () => {
+  const machine = (/** @type {string} */ id, more = {}) => ({ id, connected: true, versions: ['5.2.0'], free: 2, ...more });
+  const rules = /** @type {*} */ ({ get: (/** @type {string} */ rule) => (rule === 'blender.allowed' ? true : rule === 'machines.mode' ? 'both' : rule === 'playtests.order' ? ['a', 'b', 'c', 'd'] : []) });
+  const order = (/** @type {*[]} */ ...machines) => pickBlenderMachines({ rules, machines, asked: null, via: null, version: '' }).candidates;
+  assert.deepEqual(order(machine('a', { overloaded: 'memory 96%' }), machine('b', { inUse: 'someone is using it' }), machine('c'), machine('d')), ['c', 'd', 'b', 'a']);
+  assert.deepEqual(order(machine('a', { inUse: 'graphics card 90%' })), ['a'], 'in use is no refusal');
+});
+
+test('an overloaded machine is picked last, and an agent that named it hears who has room', async () => {
+  const hub = fakeBlender({ do: exports });
+  let cpuPercent = 99;
+  const load = { read: async () => ({ cpuPercent, memoryPercent: 10, memoryCritical: false }) };
+  const x = await withLaptop({ hub, load, values: [allow('laptop'), allow('win'), mode('laptop', 'both'), mode('win', 'both'), slots('laptop', 2), { rule: 'playtests.order', scope: 'global', value: ['win', 'laptop'] }, { rule: 'health.overload.seconds', scope: 'global', value: 0 }] });
+  try {
+    const { deviceLoad } = x.gw.features;
+    await deviceLoad.readAll();
+    assert.ok(deviceLoad.loadOf('win')?.overloaded, 'win is overloaded');
+    const picked = await x.call('run_blender', { script: 'x' });
+    assert.equal(picked.machine, 'laptop', picked.text);
+    assert.equal(picked.advice, undefined);
+    const named = await x.call('run_blender', { script: 'x', machine: 'win' });
+    assert.equal(named.machine, 'win', 'it runs where its agent put it');
+    assert.match(named.advice[0], /'win' is overloaded \(processor 99%\), and there is room on: laptop/);
+    // Nowhere else to go: it is used all the same.
+    x.gw.store.set({ by: 'test', ...allow('laptop', false) });
+    const only = await x.call('run_blender', { script: 'x' });
+    assert.deepEqual([only.machine, only.advice], ['win', undefined], only.text);
+    x.gw.store.set({ by: 'test', ...allow('laptop') });
+    cpuPercent = 5;
+    await deviceLoad.readAll();
+    assert.equal((await x.call('run_blender', { script: 'x' })).machine, 'win', 'the order counts again');
+  } finally { await x.close(); }
+});
+
+test('a script with full paths of the hub is told how to run anywhere', () => {
+  const here = new Set(['C:\\Art', 'C:\\Art\\hat.blend', 'C:/Art', 'C:/Art/out']);
+  const win = { at: path.win32, exists: (/** @type {string} */ p) => here.has(p) };
+  assert.deepEqual(hubPathsIn('open("C:/Art/hat.fbx"); x = r"C:\\Art\\hat.blend"; y = "C:\\\\Art\\\\new.png"', win), ['C:/Art/hat.fbx', 'C:\\Art\\hat.blend', 'C:\\Art\\new.png']);
+  assert.deepEqual(hubPathsIn('f"C:/Art/out/{name}.png"', win), ['C:/Art/out/']);
+  assert.deepEqual(hubPathsIn('"D:/gone/a.png" "C:/a.png" "/Users/x/y/z.png" "tex.png" "https://a.b/c/d"', win), [], 'not there, a drive\'s own folder, another system\'s, a plain name, a link');
+  assert.deepEqual(hubPathsIn("p = '/Users/me/art/hat.blend'; q = '/tmp/x'", { at: path.posix, exists: () => true }), ['/Users/me/art/hat.blend']);
+  const real = path.join(tmpDir(), 'a.png').split(path.sep).join('/');
+  assert.match(adviceFor({ script: `x = '${real}'`, asked: null, others: [] })[0], /Pass those files in files/);
+  assert.deepEqual(adviceFor({ script: 'print(1)', asked: { id: 'win', why: 'has no room now' }, others: [] }), []);
 });
 
 test('a script that throws is its agent\'s fault, with the log; a version that is nowhere is refused', async () => {

@@ -388,6 +388,7 @@ export const DEVICES_OWN_MACHINE_SETTINGS = Object.freeze([
   'testCopies.maxPerMachine',
   'blender.allowed',
   'blender.slots',
+  'blender.cpuPercent',
   'app.notify.approval',
   'app.notify.signIn',
   'app.notify.updating',

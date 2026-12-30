@@ -4,8 +4,9 @@
 //
 //   A machine takes Blender jobs when "Can open Blender" (blender.allowed) is on for it and its Mode is not Off, its app is
 //   connected and new enough, and it has a Blender (the asked version). An agent on a paired device may use its own
-//   machine only, unless the hub gave that device devices.canRunBlender. Best first: playtests.order, then the most free
-//   test slots.
+//   machine only, unless the hub gave that device devices.canRunBlender. Best first: one nobody uses, then one
+//   in use (a person there, or a busy graphics card), then an overloaded one; among equals playtests.order, then the most
+//   free test slots. Only an order: each is still used when no better one has room.
 import { quoted } from '../../core/text.js';
 import { machineMode } from '../../core/machineMode.js';
 import { playtestOrder } from '../../core/playtestPick.js';
@@ -19,7 +20,12 @@ import { BLENDER_NONE_ALLOWED_TEXT, BLENDER_NO_MACHINE_TEXT } from '../../consta
  * @property {string[]|null} versions          the Blenders it has, newest first; null: it has not said yet
  * @property {{version: string}|null} [updating]  its app is about to install an update
  * @property {number} free                     test slots free there
+ * @property {string|null} [overloaded]        what is full there ("processor 98%"), or null
+ * @property {string|null} [inUse]             who or what uses it ("someone is using it"), or null
  */
+
+/** How much a job would be in the way there: 0 not at all, 1 it is in use, 2 it is overloaded. @param {BlenderMachine} m */
+export const inTheWay = (m) => (m.overloaded ? 2 : m.inUse ? 1 : 0);
 
 /** Whether a machine's versions hold the asked one, or a longer form of it (major.minor takes any patch). @param {string[]} versions @param {string} wanted */
 export const hasVersion = (versions, wanted) => versions.some((v) => !wanted || v === wanted || v.startsWith(`${wanted}.`));
@@ -60,7 +66,7 @@ export function pickBlenderMachines({ rules, machines, asked, via, version, tool
   };
   const looked = allowed.filter((m) => !asked || m.id === asked).map((m) => ({ m, no: unavailable(m) }));
   const at = playtestOrder(rules);
-  const ok = looked.filter((x) => !x.no).map((x) => x.m).sort((a, b) => at(a.id) - at(b.id) || b.free - a.free);
+  const ok = looked.filter((x) => !x.no).map((x) => x.m).sort((a, b) => inTheWay(a) - inTheWay(b) || at(a.id) - at(b.id) || b.free - a.free);
   if (ok.length) return { candidates: ok.map((m) => m.id) };
   const why = looked.map((x) => x.no?.why).join('; ');
   return {

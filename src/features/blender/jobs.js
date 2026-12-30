@@ -19,7 +19,7 @@ import { sleep as realSleep } from '../../core/sleep.js';
 import { refusalFault } from '../../core/fault.js';
 import { safeRelative } from '../../devices/blenderHost.js';
 import { SAVE_SCENE } from '../../devices/blenderSession.js';
-import { pickBlenderMachines } from './pick.js';
+import { inTheWay, pickBlenderMachines } from './pick.js';
 import { DEVICES_LINK_CHUNK_BYTES } from '../../constants/devices.js';
 import {
   BLENDER_ANSWER_LINE_CHARS, BLENDER_ANSWER_LOG_LINES, BLENDER_CLOSED_SCENE, BLENDER_FIND_EVERY_MS, BLENDER_IDLE_TEXT, BLENDER_LIVE_METHODS, BLENDER_METHODS, BLENDER_OPEN_METHOD, BLENDER_OUT_FOLDER, BLENDER_RESULTS_FOLDER,
@@ -51,11 +51,13 @@ const RESTARTED = 'the gateway restarted while it ran: run it again';
  * @property {string} [fault]            whose fault a refused job is (src/core/fault.js)
  * @property {boolean} [kept]            open_blender's: Blender stays open for steps
  * @property {boolean} [onScreen]        ... in the one a person has open there
+ * @property {string[]} [renderedOn]     what Cycles rendered on: its graphics card, or the processor and why
+ * @property {string[]} [advice]         how its agent could send it better (advice.js)
  * @property {string} [note]             why a kept one was closed for its agent
  * @property {string|null} [waitingFor]  why it waits (not saved)
  *
  * @typedef {{files: import('./files.js').SentFile[], script: string, blend: string|null, args: string[], timeoutSeconds: number}} Work
- * @typedef {{ok: boolean, result: *, printed: string, error: string|null}} StepAnswer
+ * @typedef {{ok: boolean, result: *, printed: string, error: string|null, renderedOn: string[]}} StepAnswer
  * @typedef {{n: number, answer: StepAnswer|null, files: JobFile[], broke: boolean, told: boolean, going: Promise<void>}} Step  told: its agent has its answer; files: those it made or changed; broke: it never ran to its end (the link, the machine), so its error is not its agent's
  * @typedef {{job: Job, work: Work, cancelled: boolean, closing: string|null, usedAt: number, step: Step|null, steps: number, leaving: {why: string, update: boolean, save: Step}|null, unsaved: {why: string, at: number}|null, fetched: Map<string, string>, ended: Promise<void>, finish: () => void}} Live
  *   closing: a kept one is to be closed, and why ('' for its agent's own wish); usedAt: its last call; step: its agent's newest,
@@ -64,6 +66,9 @@ const RESTARTED = 'the gateway restarted while it ran: run it again';
  *
  * @typedef {{id: string, version: string|null, blend: string|null, background: boolean, startedAt: string|null}} OpenThere  a Blender open on a machine that no job started
  */
+
+/** What a machine says Cycles rendered on; an app from before it says nothing. @param {*} v @returns {string[]} */
+const onOf = (v) => (Array.isArray(v) ? v.map(String) : []);
 
 export const ENDED = Object.freeze(['done', 'failed', 'stopped']);
 
@@ -75,10 +80,10 @@ const passing = (e) => e?.name === 'NotConnected' || /did not answer/.test(error
  *   rules: import('../../rules/registry.js').Registry, activity: import('../../core/activity.js').Activity, router: *, dataDir: string,
  *   copies: Pick<import('../testCopies/copies.js').TestCopies, 'claimBlender'|'openCount'>, now?: () => number, sleep?: (ms: number) => Promise<void>,
  *   devices: Pick<import('../../machines/deviceLink.js').DeviceLink, 'call'|'offers'|'describe'|'updateOf'>, local: import('../../devices/blenderHost.js').BlenderHost,
- *   roomChanged?: () => void, chunkBytes?: number, pollMs?: number,
- * }} o  local: the hub's own Blender host; roomChanged: told when a job gives its slots back; chunkBytes, pollMs: tests
+ *   loadOf?: import('../deviceLoad/index.js').DeviceLoad['loadOf'], roomChanged?: () => void, chunkBytes?: number, pollMs?: number,
+ * }} o  local: the hub's own Blender host; roomChanged: told when a job gives its slots back; loadOf: how busy a machine is; chunkBytes, pollMs: tests
  */
-export function createJobs({ rules, activity, router, dataDir, copies, devices, local, roomChanged = () => {}, now = Date.now, sleep = realSleep, chunkBytes = DEVICES_LINK_CHUNK_BYTES, pollMs = BLENDER_STATUS_POLL_MS }) {
+export function createJobs({ rules, activity, router, dataDir, copies, devices, local, loadOf = () => null, roomChanged = () => {}, now = Date.now, sleep = realSleep, chunkBytes = DEVICES_LINK_CHUNK_BYTES, pollMs = BLENDER_STATUS_POLL_MS }) {
   const folder = path.join(dataDir, BLENDER_RESULTS_FOLDER);
   const folderOf = (/** @type {string} */ id) => path.join(folder, id);
   const logFileOf = (/** @type {string} */ id) => path.join(folderOf(id), 'log.txt');
@@ -136,17 +141,29 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
   }
 
   /** Where a job may run now. @param {{asked: string|null, via: string|null, version: string, kept?: boolean}} o */
-  const pick = ({ asked, via, version, kept = false }) => pickBlenderMachines({
-    rules, asked, via, version, tool: kept ? 'open_blender' : 'run_blender',
-    machines: router.enabled().map((/** @type {{id: string}} */ b) => {
+  const pick = ({ asked, via, version, kept = false }) => pickBlenderMachines({ rules, asked, via, version, tool: kept ? 'open_blender' : 'run_blender', machines: machinesFor(kept) });
+  /** The enabled machines as pick.js looks at them. @param {boolean} kept @returns {import('./pick.js').BlenderMachine[]} */
+  function machinesFor(kept) {
+    return router.enabled().map((/** @type {{id: string}} */ b) => {
       const offers = isHub(b.id) ? null : [...BLENDER_METHODS, ...(kept ? BLENDER_LIVE_METHODS : [])].map((m) => devices.offers(b.id, m)).find((o) => !o.ok);
       const limit = rules.get('testCopies.maxPerMachine', { machine: b.id });
       return {
         id: b.id, connected: offers ? offers.connected : true, problem: offers?.connected ? offers.problem : null, versions: versionsOn(b.id),
         updating: isHub(b.id) ? null : devices.updateOf(b.id), free: limit === null ? Infinity : Number(limit) - copies.openCount(b.id),
+        overloaded: loadOf(b.id)?.overloaded?.what ?? null, inUse: loadOf(b.id)?.inUse ?? null,
       };
-    }),
-  });
+    });
+  }
+  /** Whether the machine an agent named is busy now, and which others would take its job at once with less in the way. @param {Parameters<typeof pick>[0]} o @returns {{asked: {id: string, why: string}|null, others: string[]}} */
+  function busy({ asked, via, version, kept = false }) {
+    const machines = machinesFor(kept);
+    const room = (/** @type {import('./pick.js').BlenderMachine} */ m) => m.free >= Number(rules.get('blender.slots', { machine: m.id }));
+    const named = machines.find((m) => m.id === asked);
+    const why = !named ? null : named.overloaded ? `is overloaded (${named.overloaded})` : !room(named) ? 'has no room now' : named.inUse ? `is in use (${named.inUse})` : null;
+    if (!asked || !named || !why) return { asked: null, others: [] };
+    const can = pick({ asked: null, via, version, kept }).candidates;
+    return { asked: { id: asked, why }, others: can.filter((id) => machines.some((m) => m.id === id && m.id !== asked && room(m) && (inTheWay(m) < inTheWay(named) || (!room(named) && !m.overloaded)))) };
+  }
 
   // ------------------------------------------------------------ one job
 
@@ -183,8 +200,9 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
     const { job, work } = l;
     const sent = await sendFiles(l, machine, work.files);
     if (!sent) return;
-    const { version } = job.kept ? await ask(machine, 'blender.open', { job: job.id, files: sent, blend: work.blend, version: job.version, onScreen: job.onScreen === true }, BLENDER_VERSION_TIMEOUT_MS * 2) : await ask(machine, 'blender.start', {
-      job: job.id, files: sent, script: work.script, blend: work.blend, args: work.args, version: job.version, timeoutSeconds: work.timeoutSeconds,
+    const cpuPercent = Number(rules.get('blender.cpuPercent', { machine }));
+    const { version } = job.kept ? await ask(machine, 'blender.open', { job: job.id, files: sent, blend: work.blend, version: job.version, onScreen: job.onScreen === true, cpuPercent }, BLENDER_VERSION_TIMEOUT_MS * 2) : await ask(machine, 'blender.start', {
+      job: job.id, files: sent, script: work.script, blend: work.blend, args: work.args, version: job.version, timeoutSeconds: work.timeoutSeconds, cpuPercent,
     }, BLENDER_VERSION_TIMEOUT_MS * 2);
     job.version = version;
   }
@@ -247,12 +265,12 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
         for (const f of changed) await insist(() => fetchOutput(l, machine, f));
         step.files = changed;
         const a = s.answer ?? {};
-        step.answer = { ok: a.ok === true, result: a.result ?? null, printed: String(a.printed ?? ''), error: a.error ? String(a.error) : null };
+        step.answer = { ok: a.ok === true, result: a.result ?? null, printed: String(a.printed ?? ''), error: a.error ? String(a.error) : null, renderedOn: onOf(s.renderedOn) };
         return;
       }
     } catch (e) {
       step.broke = true;
-      step.answer = { ok: false, result: null, printed: '', error: errorText(e) };
+      step.answer = { ok: false, result: null, printed: '', error: errorText(e), renderedOn: [] };
     }
   }
 
@@ -353,6 +371,7 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
       const log = Buffer.from(String(s.log ?? ''), 'base64');
       if (log.length) fs.appendFileSync(logFileOf(job.id), log);
       offset = Number(s.next) || offset;
+      if (onOf(s.renderedOn).length) job.renderedOn = onOf(s.renderedOn);
       if (s.more) continue;
       if (s.state === 'running') {
         if (job.kept) letGo(l, machine);
@@ -461,7 +480,7 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
   }
 
   return {
-    look, findOn, versionsOn, saidOn, lastSaidOn, ask, isHub, passing, pick, get, prune, folderOf, logFileOf,
+    look, findOn, versionsOn, saidOn, lastSaidOn, ask, isHub, passing, pick, busy, get, prune, folderOf, logFileOf,
     /** The Blenders open on a machine that no job started. @param {string} machine @returns {OpenThere[]} */
     othersOn: (machine) => { const o = others.get(machine); return o && o.link === linkOf(machine) ? o.open : []; },
     /** Gives a kept-open Blender its next step. @param {Live} l @param {{code: string, picture: string|null, files: import('./files.js').SentFile[]}} o picture: the name its picture gets @returns {Step} */
@@ -472,11 +491,11 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
       step.going = step.going.then(() => { l.usedAt = now(); });
       return step;
     },
-    /** Starts a job; it goes on by itself. @param {{work: Work, asked: string|null, via: string|null, purpose: string|null, version: string, kept?: boolean, onScreen?: boolean}} o @returns {Live} */
-    start({ work, asked, via, purpose, version, kept: open = false, onScreen: screen = false }) {
+    /** Starts a job; it goes on by itself. @param {{work: Work, asked: string|null, via: string|null, purpose: string|null, version: string, kept?: boolean, onScreen?: boolean, advice?: string[]}} o @returns {Live} */
+    start({ work, asked, via, purpose, version, kept: open = false, onScreen: screen = false, advice = [] }) {
       const id = crypto.randomBytes(ID_BYTES).toString('hex');
       /** @type {Job} */
-      const job = { id, state: 'waiting', asked, machine: null, via, purpose, version, createdAt: new Date(now()).toISOString(), startedAt: null, endedAt: null, exitCode: null, error: null, outputs: [], ...(open ? { kept: true } : {}), ...(screen ? { onScreen: true } : {}) };
+      const job = { id, state: 'waiting', asked, machine: null, via, purpose, version, createdAt: new Date(now()).toISOString(), startedAt: null, endedAt: null, exitCode: null, error: null, outputs: [], ...(open ? { kept: true } : {}), ...(screen ? { onScreen: true } : {}), ...(advice.length ? { advice } : {}) };
       fs.mkdirSync(path.join(folderOf(id), BLENDER_OUT_FOLDER), { recursive: true });
       let finish = () => {};
       const ended = /** @type {Promise<void>} */ (new Promise((resolve) => { finish = () => resolve(); }));

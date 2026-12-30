@@ -7,19 +7,21 @@
 //   blender.find                         {versions, mcp, canInstall, install}: every Blender here, newest first; the version of
 //                                        the MCP add-on in the newest (null: none); whether Install works here, and how one goes
 //   blender.put {job, file, index, data} one piece (base64) of one of the job's files, into the job's folder
-//   blender.start {job, files, script, blend, args, version, timeoutSeconds}
+//   blender.start {job, files, script, blend, args, version, timeoutSeconds, cpuPercent}
 //                                        the files checked against their sizes and sha256, then Blender started in the job's
-//                                        folder: --background (no window), factory settings, below normal priority
+//                                        folder: --background (no window), factory settings, below normal priority, at
+//                                        most cpuPercent of the cores, Cycles on the graphics card (blenderCard.js)
 //   blender.status {job, offset}         {state: running|done|failed|stopped|unknown, log (base64, from offset), next, more,
-//                                        and once ended: exitCode, error, outputs: [{name, size, sha256}]}
+//                                        renderedOn: [what Cycles rendered on], and once ended: exitCode, error, outputs:
+//                                        [{name, size, sha256}]}
 //   blender.read {job, file, offset}     {data}: one of its outputs from offset
 //   blender.stop {job}                   ends Blender and all it started
 //   blender.drop {job}                   deletes the job's folder
-//   blender.open {job, files, blend, version, onScreen}
+//   blender.open {job, files, blend, version, onScreen, cpuPercent}
 //                                        a Blender kept open for steps (blenderSession.js): its own in the background, or
 //                                        the one a person has open here (onScreen: no files, one agent at a time)
 //   blender.step {job, step, code, picture, files}   runs one step in it; asked twice, it runs once
-//   blender.stepAnswer {job, step}       {state: starting|running|done|ended, answer, outputs}; waits a little for it
+//   blender.stepAnswer {job, step}       {state: starting|running|done|ended, answer, outputs, renderedOn}; waits a little
 //   blender.end {job}                    closes it: the job is done
 //   blender.others {}                    every Blender open here that this did not start (blenderOpen.js)
 //   blender.install / blender.removeOld / blender.installStatus   the Install and Remove old versions buttons (blenderInstall.js)
@@ -33,6 +35,7 @@ import { fill } from '../core/text.js';
 import { sha256OfFile } from './releaseHost.js';
 import { createBlenderInstaller, mcpIn } from './blenderInstall.js';
 import { createBlenderList } from './blenderOpen.js';
+import { BLENDER_CARD_SCRIPT, RENDERED_ON_FILE } from './blenderCard.js';
 import { askScreen, BLENDER_SESSION_SCRIPT, screenCode, screenEndCode } from './blenderSession.js';
 import { errorText } from '../core/text.js';
 import { sleep } from '../core/sleep.js';
@@ -94,6 +97,13 @@ const askVersion = (file) => new Promise((resolve) => {
 /** @type {Start} the real start: hidden, nothing to type into (a kept-open one reads its steps there), its own process group off Windows so all of it can be ended */
 const startReal = (command, args, { cwd, env, log, steps }) => /** @type {Child} */ (spawn(command, args, { cwd, env, windowsHide: true, detached: process.platform !== 'win32', stdio: [steps ? 'pipe' : 'ignore', log, log] }));
 
+const PERCENT = 100; // not-a-rule: a whole
+/** The --threads a job gets for its share of the processor: none for all of it, or when the hub said none. @param {*} percent @param {number} [cores] @returns {string[]} */
+export function threadArgs(percent, cores = os.availableParallelism()) {
+  const share = Number(percent);
+  return share > 0 && share < PERCENT ? ['--threads', String(Math.max(1, Math.round((cores * share) / PERCENT)))] : [];
+}
+
 /** The environment a job gets: this app's, less what would change the Electron and Node programs a script starts. */
 function cleanEnv() {
   const env = { ...process.env };
@@ -132,6 +142,7 @@ export function createBlenderHost({ dataDir, places = blenderPlaces, version = a
    * @property {NodeJS.Timeout|null} timer
    * @property {Promise<void>} ended
    * @property {Kept|null} kept      a Blender kept open for steps; null: a job with its own script
+   * @property {number} noted        how much of what it rendered on the steps before the newest wrote
    * @property {Map<string, {key: string, sha256: string}>} hashes  its outputs' sha256, asked again only when a file changed
    *
    * @typedef {{write: (line: string) => void, onScreen: boolean, steps: Map<string, *>, last: string|null, close: AbortController, over: () => void}} Kept
@@ -266,7 +277,7 @@ export function createBlenderHost({ dataDir, places = blenderPlaces, version = a
   function make(id) {
     const base = path.join(workDir, id);
     /** @type {Job} */
-    const j = { id, dir: path.join(base, 'work'), logFile: path.join(base, 'log.txt'), putting: null, state: 'receiving', pid: null, exitCode: null, error: null, ending: null, outputs: [], timer: null, ended: Promise.resolve(), kept: null, hashes: new Map() };
+    const j = { id, dir: path.join(base, 'work'), logFile: path.join(base, 'log.txt'), putting: null, state: 'receiving', pid: null, exitCode: null, error: null, ending: null, outputs: [], timer: null, ended: Promise.resolve(), kept: null, noted: 0, hashes: new Map() };
     fs.mkdirSync(path.join(j.dir, BLENDER_OUT_FOLDER), { recursive: true });
     jobs.set(id, j);
     return j;
@@ -295,6 +306,16 @@ export function createBlenderHost({ dataDir, places = blenderPlaces, version = a
     if (closing) throw new Error('the app is quitting');
     if (jobs.get(j.id) !== j || j.state !== 'receiving') throw new Error('the job was given up meanwhile');
   }
+  /** What Blender starts with before the job's script: its share of the cores, its .blend, and Cycles on the card. @param {Job} j @param {string|null} blend @param {*} cpuPercent */
+  function startArgs(j, blend, cpuPercent) {
+    const card = path.join(path.dirname(j.dir), 'card.py');
+    fs.writeFileSync(card, BLENDER_CARD_SCRIPT);
+    return [...BLENDER_START_ARGS, ...threadArgs(cpuPercent), ...(blend ? [blend] : []), '--python', card, '--python'];
+  }
+  /** Each line it noted of what Cycles rendered on. @param {Job} j @returns {string[]} */
+  const notedBy = (j) => { try { return fs.readFileSync(path.join(path.dirname(j.dir), RENDERED_ON_FILE), 'utf8').split(/\r?\n/).filter(Boolean); } catch { return []; } };
+  /** What Cycles rendered on, each once: in the whole job, or since the newest step. @param {Job} j @param {number} [from] */
+  const renderedOn = (j, from = 0) => [...new Set(notedBy(j).slice(from))];
   const answersOf = (/** @type {Job} */ j) => path.join(path.dirname(j.dir), BLENDER_ANSWERS_FOLDER);
   const leftAnswer = (/** @type {Job} */ j, /** @type {string} */ name) => { try { return JSON.parse(fs.readFileSync(path.join(answersOf(j), `${name}.json`), 'utf8')); } catch { return null; } };
   /** @param {Job} j @returns {Kept} */
@@ -373,7 +394,7 @@ export function createBlenderHost({ dataDir, places = blenderPlaces, version = a
         j.timer.unref?.();
       }
       log(`job ${j.id} started in Blender ${blender.version}`);
-      j.ended = run(j, blender.file, [...BLENDER_START_ARGS, ...(blend ? [blend] : []), '--python', script, '--', ...args]);
+      j.ended = run(j, blender.file, [...startArgs(j, blend, p.cpuPercent), script, '--', ...args]);
       return { version: blender.version };
     },
     'blender.open': async (p) => {
@@ -395,7 +416,7 @@ export function createBlenderHost({ dataDir, places = blenderPlaces, version = a
       j.timer = setTimeout(() => { if (!leftAnswer(j, 'ready')) end(j, `stopped: Blender was not ready within ${Math.round(BLENDER_READY_TIMEOUT_MS / SECOND)} s`); }, BLENDER_READY_TIMEOUT_MS);
       j.timer.unref?.();
       log(`job ${j.id} keeps Blender ${blender.version} open`);
-      j.ended = run(j, blender.file, [...BLENDER_START_ARGS, ...(blend ? [blend] : []), '--python', script, '--', path.join(j.dir, BLENDER_OUT_FOLDER), answersOf(j)]);
+      j.ended = run(j, blender.file, [...startArgs(j, blend, p.cpuPercent), script, '--', path.join(j.dir, BLENDER_OUT_FOLDER), answersOf(j)]);
       return { version: blender.version };
     },
     'blender.step': async (p) => {
@@ -409,6 +430,7 @@ export function createBlenderHost({ dataDir, places = blenderPlaces, version = a
       if (kept.last !== null && !kept.steps.get(kept.last) && !leftAnswer(j, kept.last)) throw new Error('the step before still runs');
       kept.steps.set(step, null);
       kept.last = step;
+      j.noted = notedBy(j).length;
       const picture = p.picture ? path.join(j.dir, BLENDER_OUT_FOLDER, ...safeRelative(p.picture).split('/')) : null;
       const line = { step, code: String(p.code ?? ''), picture };
       if (!kept.onScreen) { kept.write(JSON.stringify(line)); return {}; }
@@ -424,7 +446,7 @@ export function createBlenderHost({ dataDir, places = blenderPlaces, version = a
       if (!kept.steps.has(step)) return { state: 'unknown' };
       for (const until = Date.now() + BLENDER_ANSWER_HOLD_MS; ; await sleep(BLENDER_ANSWER_LOOK_MS)) {
         const answer = kept.steps.get(step) ?? leftAnswer(j, step);
-        if (answer) { kept.steps.set(step, answer); return { state: 'done', answer, outputs: await outputsOf(j) }; }
+        if (answer) { kept.steps.set(step, answer); return { state: 'done', answer, outputs: await outputsOf(j), renderedOn: renderedOn(j, j.noted) }; }
         if (j.state !== 'running') return { state: 'ended' };
         if (Date.now() >= until || closing) return { state: kept.onScreen || leftAnswer(j, 'ready') ? 'running' : 'starting' };
       }
@@ -441,7 +463,7 @@ export function createBlenderHost({ dataDir, places = blenderPlaces, version = a
       const data = readPiece(j.logFile, offset, size);
       const next = offset + data.length;
       return {
-        state, log: data.toString('base64'), next, more: next < size,
+        state, log: data.toString('base64'), next, more: next < size, renderedOn: renderedOn(j),
         ...(state === 'running' || state === 'receiving' ? {} : { exitCode: j.exitCode, error: j.error, outputs: j.outputs }),
       };
     },
