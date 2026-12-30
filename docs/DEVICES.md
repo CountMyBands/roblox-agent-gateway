@@ -328,8 +328,13 @@ script writes into the folder `out` comes back to the hub (`<data>/blender/<job>
 
 **A Blender that stays open** (`open_blender`, `use_blender`): for work done step by step, an agent opens one and runs
 Python in it a step at a time; each answers with its result, what it printed, the files it wrote into `OUT` and, if
-asked, a picture. It is a job like any other (slots, its row and Stop, waited for by updates) until the agent closes it or
-leaves it unused for `testCopies.idleCloseMinutes`. Its steps go in through its standard input: it opens no port.
+asked, a picture. It is a job like any other (slots, its row and Stop) until the agent closes it or leaves it unused for
+`testCopies.idleCloseMinutes`. Its steps go in through its standard input: it opens no port.
+
+An update, the gateway's or that machine's app's, waits for a step that runs, not for the agent to be done: once it waits
+for nothing but open Blenders with no step running, they close. The gateway saves the scene first (`closed-scene.blend`
+among the job's results on the hub) and tells the agent where it is. If it can't be saved, that Blender stays open and the
+update goes on waiting and says why. One left unused is saved the same way, but closes either way.
 
 With `on_screen` an agent works in the Blender a person has open on the machine it names, through that Blender's own MCP
 add-on (Install turns it on; it listens on that machine only). That takes no slots, one agent at a time, and closing only

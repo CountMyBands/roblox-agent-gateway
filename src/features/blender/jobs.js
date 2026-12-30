@@ -8,7 +8,8 @@
 // Blender goes on there and its results are kept.
 // A job of open_blender (kept) has no script: Blender stays open and runs the steps use_blender gives it (step), each
 // step's files brought back as it ends, until its agent closes it, leaves it unused (testCopies.idleCloseMinutes, as a test
-// copy), or someone stops it. One on_screen works in the Blender a person has open there, so it takes no slots.
+// copy), or someone stops it, or an update waits for nothing else (letGo). The gateway saves its scene to the hub before it
+// closes one. One on_screen works in the Blender a person has open there: it takes no slots, and its end only lets go of it.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,11 +18,12 @@ import { writeFileAtomic } from '../../core/files.js';
 import { sleep as realSleep } from '../../core/sleep.js';
 import { refusalFault } from '../../core/fault.js';
 import { safeRelative } from '../../devices/blenderHost.js';
+import { SAVE_SCENE } from '../../devices/blenderSession.js';
 import { pickBlenderMachines } from './pick.js';
 import { DEVICES_LINK_CHUNK_BYTES } from '../../constants/devices.js';
 import {
-  BLENDER_ANSWER_LINE_CHARS, BLENDER_ANSWER_LOG_LINES, BLENDER_FIND_EVERY_MS, BLENDER_IDLE_TEXT, BLENDER_LIVE_METHODS, BLENDER_METHODS, BLENDER_OPEN_METHOD, BLENDER_OUT_FOLDER, BLENDER_RESULTS_FOLDER,
-  BLENDER_STATUS_POLL_MS, BLENDER_VERSION_TIMEOUT_MS, BLENDER_WAITING_ENDS_ON_UPDATE_TEXT,
+  BLENDER_ANSWER_LINE_CHARS, BLENDER_ANSWER_LOG_LINES, BLENDER_CLOSED_SCENE, BLENDER_FIND_EVERY_MS, BLENDER_IDLE_TEXT, BLENDER_LIVE_METHODS, BLENDER_METHODS, BLENDER_OPEN_METHOD, BLENDER_OUT_FOLDER, BLENDER_RESULTS_FOLDER,
+  BLENDER_SAVE_AGAIN_MS, BLENDER_SCENE_LOST_TEXT, BLENDER_SCENE_REOPEN_TEXT, BLENDER_SCENE_SAVED_TEXT, BLENDER_STATUS_POLL_MS, BLENDER_UPDATE_TEXT, BLENDER_VERSION_TIMEOUT_MS, BLENDER_WAITING_ENDS_ON_UPDATE_TEXT,
 } from '../../constants/blender.js';
 
 const ID_BYTES = 6; // not-a-rule: width of a job id
@@ -54,9 +56,10 @@ const RESTARTED = 'the gateway restarted while it ran: run it again';
  *
  * @typedef {{files: import('./files.js').SentFile[], script: string, blend: string|null, args: string[], timeoutSeconds: number}} Work
  * @typedef {{ok: boolean, result: *, printed: string, error: string|null}} StepAnswer
- * @typedef {{n: number, answer: StepAnswer|null, files: JobFile[], broke: boolean, going: Promise<void>}} Step  files: those it made or changed; broke: it never ran to its end (the link, the machine), so its error is not its agent's
- * @typedef {{job: Job, work: Work, cancelled: boolean, closing: string|null, usedAt: number, step: Step|null, fetched: Map<string, string>, ended: Promise<void>, finish: () => void}} Live
- *   closing: a kept one is to be closed, and why ('' for its agent's own wish); usedAt: its last call; step: its newest;
+ * @typedef {{n: number, answer: StepAnswer|null, files: JobFile[], broke: boolean, told: boolean, going: Promise<void>}} Step  told: its agent has its answer; files: those it made or changed; broke: it never ran to its end (the link, the machine), so its error is not its agent's
+ * @typedef {{job: Job, work: Work, cancelled: boolean, closing: string|null, usedAt: number, step: Step|null, steps: number, leaving: {why: string, update: boolean, save: Step}|null, unsaved: {why: string, at: number}|null, fetched: Map<string, string>, ended: Promise<void>, finish: () => void}} Live
+ *   closing: a kept one is to be closed, and why ('' for its agent's own wish); usedAt: its last call; step: its agent's newest,
+ *   steps: how many it got; leaving: its scene is being saved, then it closes; unsaved: why that failed last, for an update;
  *   fetched: the results on the hub already, by their sha256
  *
  * @typedef {{id: string, version: string|null, blend: string|null, background: boolean, startedAt: string|null}} OpenThere  a Blender open on a machine that no job started
@@ -250,7 +253,64 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
     } catch (e) {
       step.broke = true;
       step.answer = { ok: false, result: null, printed: '', error: errorText(e) };
-    } finally { l.usedAt = now(); }
+    }
+  }
+
+  /** @param {Live} l @param {{code: string, picture: string|null, files: import('./files.js').SentFile[]}} o @returns {Step} */
+  function nextStep(l, o) {
+    l.steps += 1;
+    /** @type {Step} */
+    const step = { n: l.steps, answer: null, files: [], broke: false, told: false, going: Promise.resolve() };
+    step.going = carryStep(l, step, o);
+    return step;
+  }
+
+  // ------------------------------------------------------------ closing a kept one for its agent
+
+  /** How a live job is named to a person or an update that waits for it. @param {Job} job */
+  const nameOf = (job) => `Blender job ${job.id}`;
+  /** Whether a kept one is open and its agent waits for nothing in it: no step runs, and the last one's answer was read. @param {Live} l */
+  const quiet = (l) => l.job.kept === true && l.job.state === 'running' && (!l.step || (l.step.answer !== null && (l.step.told || l.step.n === 1)));
+
+  /** Whether an update, the gateway's or the app's on its machine, waits for nothing but quiet open Blenders (BLENDER_UPDATE_TEXT). @param {string} machine */
+  function updateWaitsForQuiet(machine) {
+    const names = [...live.values()].filter(quiet).map((l) => nameOf(l.job));
+    return [router.updateHold(), isHub(machine) ? null : devices.updateOf(machine)].some((u) => u && u.waitingFor.length > 0 && u.waitingFor.every((/** @type {string} */ w) => names.some((n) => w.startsWith(n))));
+  }
+
+  /**
+   * Closes a kept one that is unused, or that an update waits for: its scene is saved to the hub first. One that can't be
+   * saved stays open for an update, which goes on waiting and says why. Called at every look at it. @param {Live} l @param {string} machine
+   */
+  function letGo(l, machine) {
+    const { job } = l;
+    if (l.closing !== null || l.cancelled) return;
+    if (!l.leaving) {
+      if (!quiet(l) && !(l.step?.answer)) return;
+      const minutes = Number(rules.get('testCopies.idleCloseMinutes', { machine }));
+      const unused = minutes > 0 && now() - l.usedAt >= minutes * MINUTE_MS;
+      const update = !unused && quiet(l) && !(l.unsaved && now() - l.unsaved.at < BLENDER_SAVE_AGAIN_MS) && updateWaitsForQuiet(machine);
+      if (!unused && !update) return;
+      const why = unused ? fill(BLENDER_IDLE_TEXT, { minutes }) : BLENDER_UPDATE_TEXT;
+      if (unused) activity.decide({ rule: 'testCopies.idleCloseMinutes', action: 'other', machine, summary: `Closed a Blender no agent used for ${minutes} min: ${job.purpose ?? job.id}`, detail: { minutes } });
+      // A person's own Blender is theirs to save: it is only let go of.
+      if (job.onScreen) { l.closing = why; return; }
+      l.leaving = { why, update, save: nextStep(l, { code: SAVE_SCENE, picture: null, files: [] }) };
+      return;
+    }
+    const { why, update, save: { answer } } = l.leaving;
+    if (!answer) return;
+    l.leaving = null;
+    const saved = answer.ok && l.fetched.has(BLENDER_CLOSED_SCENE);
+    const failed = saved ? '' : (answer.error ?? 'the file did not come').trim().split('\n').at(-1) ?? '';
+    if (!saved && update) {
+      l.unsaved = { why: failed, at: now() };
+      activity.event({ type: 'blender', machine, message: `An update waits for ${nameOf(job)}: ${fill(BLENDER_SCENE_LOST_TEXT, { why: failed })}` });
+      return;
+    }
+    const file = path.join(folderOf(job.id), BLENDER_OUT_FOLDER, BLENDER_CLOSED_SCENE);
+    l.closing = `${why}; ${saved ? fill(BLENDER_SCENE_SAVED_TEXT, { file }) + (job.via ? '' : BLENDER_SCENE_REOPEN_TEXT) : fill(BLENDER_SCENE_LOST_TEXT, { why: failed })}`;
+    if (update) activity.event({ type: 'blender', machine, message: `Closed ${nameOf(job)} for an update: ${job.purpose ?? job.id}` });
   }
 
   /**
@@ -279,7 +339,7 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
         await sleep(pollMs);
         continue;
       }
-      if (!l.step || l.step.answer) job.waitingFor = null;
+      if ((!l.step || l.step.answer) && !l.leaving) job.waitingFor = null;
       if (s.state === 'receiving' || (s.state === 'unknown' && !running)) return 'again';
       if (s.state === 'unknown') throw new Error(`the app on '${machine}' restarted while it ran: run it again`);
       if (!running) {
@@ -295,17 +355,13 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
       offset = Number(s.next) || offset;
       if (s.more) continue;
       if (s.state === 'running') {
-        const idle = job.kept && (!l.step || l.step.answer) ? Number(rules.get('testCopies.idleCloseMinutes', { machine })) : 0;
-        if (idle > 0 && l.closing === null && now() - l.usedAt >= idle * MINUTE_MS) {
-          l.closing = fill(BLENDER_IDLE_TEXT, { minutes: idle });
-          activity.decide({ rule: 'testCopies.idleCloseMinutes', action: 'other', machine, summary: `Closed a Blender no agent used for ${idle} min: ${job.purpose ?? job.id}`, detail: { minutes: idle } });
-          continue;
-        }
+        if (job.kept) letGo(l, machine);
+        if (l.closing !== null && !closed) continue;
         await sleep(pollMs);
         continue;
       }
       // Its last step hears that it ended, and lets go of the files.
-      await l.step?.going;
+      await Promise.all([l.step?.going, l.leaving?.save.going]);
       if (l.closing) job.note = l.closing;
       const outputs = Array.isArray(s.outputs) ? s.outputs : [];
       for (const f of outputs) await fetchOutput(l, machine, f);
@@ -336,7 +392,8 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
           giveUp: () => {
             if (l.cancelled || l.closing !== null || closing) return 'stopped';
             const hold = router.updateHold();
-            return hold && !hold.drain ? BLENDER_WAITING_ENDS_ON_UPDATE_TEXT : null;
+            // One to work in would only open to be closed again.
+            return hold && (job.kept || !hold.drain) ? BLENDER_WAITING_ENDS_ON_UPDATE_TEXT : null;
           },
           onWait: (why) => { job.waitingFor = why; },
         });
@@ -409,11 +466,10 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
     othersOn: (machine) => { const o = others.get(machine); return o && o.link === linkOf(machine) ? o.open : []; },
     /** Gives a kept-open Blender its next step. @param {Live} l @param {{code: string, picture: string|null, files: import('./files.js').SentFile[]}} o picture: the name its picture gets @returns {Step} */
     step(l, o) {
-      /** @type {Step} */
-      const step = { n: (l.step?.n ?? 0) + 1, answer: null, files: [], broke: false, going: Promise.resolve() };
-      l.step = step;
       l.usedAt = now();
-      step.going = carryStep(l, step, o);
+      const step = nextStep(l, o);
+      l.step = step;
+      step.going = step.going.then(() => { l.usedAt = now(); });
       return step;
     },
     /** Starts a job; it goes on by itself. @param {{work: Work, asked: string|null, via: string|null, purpose: string|null, version: string, kept?: boolean, onScreen?: boolean}} o @returns {Live} */
@@ -425,11 +481,14 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
       let finish = () => {};
       const ended = /** @type {Promise<void>} */ (new Promise((resolve) => { finish = () => resolve(); }));
       /** @type {Live} */
-      const l = { job, work, cancelled: false, closing: null, usedAt: now(), step: null, fetched: new Map(), ended, finish };
+      const l = { job, work, cancelled: false, closing: null, usedAt: now(), step: null, steps: 0, leaving: null, unsaved: null, fetched: new Map(), ended, finish };
       live.set(id, l);
       void carry(l);
       return l;
     },
+    /** The live jobs in a few words each, for an update that waits for them; on one machine, for its app's. @param {string} [machine] @returns {string[]} */
+    running: (machine) => [...live.values()].filter(({ job }) => !machine || job.machine === machine)
+      .map(({ job, unsaved }) => `${nameOf(job)}${job.machine ? ` on ${job.machine}` : ''}${job.purpose ? ` (${job.purpose})` : ''}${unsaved ? `: ${fill(BLENDER_SCENE_LOST_TEXT, { why: unsaved.why })}` : ''}`),
     /** The live jobs, oldest first. @returns {Live[]} */
     list: () => [...live.values()],
     liveOf: (/** @type {string} */ id) => live.get(id) ?? null,

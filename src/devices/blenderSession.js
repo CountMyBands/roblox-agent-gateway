@@ -7,7 +7,7 @@
 //                       connection on this machine's loopback, JSON ended by a zero byte.
 // blenderHost.js starts, watches and ends them.
 import net from 'node:net';
-import { BLENDER_ANSWER_MAX_CHARS, BLENDER_PICTURE_PX, BLENDER_SCREEN_CONNECT_TIMEOUT_MS, BLENDER_SCREEN_PORT } from '../constants/blender.js';
+import { BLENDER_ANSWER_MAX_CHARS, BLENDER_CLOSED_SCENE, BLENDER_PICTURE_PX, BLENDER_SCREEN_CONNECT_TIMEOUT_MS, BLENDER_SCREEN_PORT } from '../constants/blender.js';
 
 const CORNER = '(0.65, -1.0, 0.55)'; // not-a-rule: the way a picture without a camera looks from: front, right, above
 const TINY = 0.001; // not-a-rule: a scene of one point still has a size
@@ -123,6 +123,15 @@ def run_step(step, names, out, show=None):
         answer.update(ok=False, error=answer['error'] or 'the step ran, but its result could not be sent: ' + str(e))
     answer['printed'] = _cut(kept.getvalue())
     return answer
+`;
+
+/** A step that saves the scene as a copy into OUT, unsaved changes and all; the file it came from stays as it is. */
+export const SAVE_SCENE = `
+import os as _os
+_scene = _os.path.join(OUT, '${BLENDER_CLOSED_SCENE}')
+if _os.path.exists(_scene):
+    _os.remove(_scene)
+bpy.ops.wm.save_as_mainfile(filepath=_scene, copy=True, check_existing=False)
 `;
 
 /** The script an agent's own Blender runs: steps from standard input, one JSON line each, until its app closes it or is gone. */

@@ -7,7 +7,8 @@ use it: [docs/DEVICES.md](../../../docs/DEVICES.md), "Blender jobs".
 
 - `index.js`: the four tools, what a job or a step answers its agent, and Devices' rows and Stop.
 - `jobs.js`: one job from its place in line to its end (waiting, sending, running, then done, failed or stopped), its files
-  in `<data>/blender/<job>/` (`out/`, `log.txt`, `job.json`), a kept-open one's steps (`carryStep`), and which Blenders each
+  in `<data>/blender/<job>/` (`out/`, `log.txt`, `job.json`), a kept-open one's steps (`carryStep`) and its end when
+  it is unused or an update waits for it (`letGo`: its scene is saved first), and which Blenders each
   machine said it has and has open.
 - `pick.js`: where a job may run, best first, or why nowhere. Pure.
 - `files.js`: what a job sends: hub paths checked, everything in one folder.

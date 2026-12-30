@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createBlenderList } from '../src/devices/blenderOpen.js';
 import { decodePowerShell } from '../src/machines/hosts/common.js';
-import { BLENDER_ANSWERS_FOLDER } from '../src/constants/blender.js';
+import { BLENDER_ANSWERS_FOLDER, BLENDER_CLOSED_SCENE } from '../src/constants/blender.js';
 import { allow, exports, fakeBlender, mode, slots, withLaptop } from './blenderFakes.mjs';
 import { tmpDir, waitFor } from './helpers.mjs';
 
@@ -94,14 +94,105 @@ test('a step that throws is its agent\'s; one that takes long is waited for, and
   } finally { await x.close(); }
 });
 
-test('left unused it closes like a test copy, and says so', async () => {
-  const x = await withLaptop({ blender: fakeBlender({ do: session() }), values: [allow('laptop'), mode('laptop', 'both')] });
+/**
+ * A kept-open Blender that saves its scene when it is asked to; scene: what is in it, or null when it can't be saved.
+ * @param {{scene: string|null}} o @param {(step: *, p: *) => *} [on] its other steps
+ */
+const saves = (o, on = () => undefined) => session((s, p) => {
+  if (!s.code.includes('save_as_mainfile')) return on(s, p);
+  if (o.scene === null) return { ok: false, result: null, error: 'Traceback\nRuntimeError: No space left on device' };
+  fs.writeFileSync(path.join(p.out, BLENDER_CLOSED_SCENE), o.scene);
+  return undefined;
+});
+const savedAt = (/** @type {string} */ error) => /saved as (.+?closed-scene\.blend)/.exec(error)?.[1] ?? '';
+
+test('an update waits for a step that runs and its answer to be read, then saves the scene to the hub and closes: its agent hears why and where', async () => {
+  /** @type {*} */
+  let finish;
+  const blender = fakeBlender({ do: saves({ scene: 'the lamp' }, (s, p) => { if (s.code !== 'bake') return undefined; finish = () => p.leave(s.step, { ok: true, result: 'baked', printed: '', error: null }); return null; }) });
+  const x = await withLaptop({ blender, values: [allow('laptop'), mode('laptop', 'both')] });
+  try {
+    const { job } = await x.call('open_blender', { purpose: 'Shape the lamp' });
+    const l = x.gw.features.blender.jobs.liveOf(job);
+    await x.call('use_blender', { job, code: 'bake', wait_seconds: 0 });
+    await waitFor(() => finish, 5000, 'the step to run');
+    x.gw.router.holdForUpdate('test', { drain: true });
+    const waits = [`Blender job ${job} on laptop (Shape the lamp)`];
+    const looks = () => new Promise((resolve) => { setTimeout(resolve, 100); }); // several looks at 10 ms each
+    await looks();
+    assert.deepEqual([l.leaving, x.gw.router.updateHold()?.waitingFor], [null, waits], 'the step runs');
+    finish();
+    await l.step.going;
+    await looks();
+    assert.deepEqual([l.leaving, x.gw.router.updateHold()?.waitingFor], [null, waits], 'nobody has read its answer yet');
+    assert.equal((await x.call('use_blender', { job })).result, 'baked');
+    await l.ended;
+    assert.deepEqual(x.gw.router.updateHold()?.waitingFor, [], 'the update goes');
+    const gone = await x.call('use_blender', { job, code: 'x' });
+    assert.match(gone.error, /closed for an update; .*open_blender with it as blend_file/);
+    assert.equal(gone.fault, 'gateway');
+    assert.equal(fs.readFileSync(savedAt(gone.error), 'utf8'), 'the lamp');
+  } finally { await x.close(); }
+});
+
+test('a scene that can\'t be saved, or does not reach the hub, keeps its Blender open and the update waiting, which says why', async () => {
+  const o = /** @type {{scene: string|null}} */ ({ scene: null });
+  const blender = fakeBlender({ do: saves(o) });
+  const x = await withLaptop({ blender, values: [allow('laptop'), mode('laptop', 'both')] });
   try {
     const { job } = await x.call('open_blender', {});
     const l = x.gw.features.blender.jobs.liveOf(job);
-    l.usedAt -= 1000 * 60_000;
+    x.gw.router.holdForUpdate('test', { drain: true });
+    await waitFor(() => l.unsaved, 5000, 'the save to fail');
+    assert.match(x.gw.router.updateHold()?.waitingFor.join() ?? '', /could not be saved \(RuntimeError: No space left on device\)/);
+    assert.equal((await x.call('use_blender', { job, code: 'still here' })).result, 'still here');
+    // Saved there, but it can't be written on the hub: a folder is in its place.
+    o.scene = 'the lamp';
+    const file = path.join(x.gw.features.blender.jobs.folderOf(job), 'out', BLENDER_CLOSED_SCENE);
+    fs.mkdirSync(file);
+    const before = l.unsaved;
+    before.at = 0;
+    await waitFor(() => l.unsaved !== before, 5000, 'the second try');
+    assert.match(x.gw.router.updateHold()?.waitingFor.join() ?? '', /could not be saved \(E/);
+    assert.equal(l.job.state, 'running');
+    fs.rmdirSync(file);
+    l.unsaved.at = 0;
     await l.ended;
-    assert.match((await x.call('use_blender', { job, code: 'x' })).error, /unused for \d+ min/);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'the lamp');
+    assert.deepEqual(x.gw.router.updateHold()?.waitingFor, []);
+  } finally { await x.close(); }
+});
+
+test('an app\'s own update closes an open Blender the same way', async () => {
+  const x = await withLaptop({ blender: fakeBlender({ do: saves({ scene: 'the lamp' }) }), values: [allow('laptop'), mode('laptop', 'both')] });
+  try {
+    const { job } = await x.call('open_blender', {});
+    const l = x.gw.features.blender.jobs.liveOf(job);
+    const waits = x.app.testsEnded('3.0.1-test');
+    await l.ended;
+    // The hub looks again at the app's next message.
+    await x.gw.devices.call('laptop', 'ping', {});
+    assert.equal(await waits.done, true, 'the app may update');
+    assert.match((await x.call('use_blender', { job, code: 'x' })).error, /closed for an update/);
+  } finally { await x.close(); }
+});
+
+test('left unused it closes like a test copy, and says so', async () => {
+  const o = /** @type {{scene: string|null}} */ ({ scene: 'the lamp' });
+  const x = await withLaptop({ blender: fakeBlender({ do: saves(o) }), values: [allow('laptop'), mode('laptop', 'both')] });
+  try {
+    const unused = async () => {
+      const { job } = await x.call('open_blender', {});
+      const l = x.gw.features.blender.jobs.liveOf(job);
+      l.usedAt -= 1000 * 60_000;
+      await l.ended;
+      return { job, error: (await x.call('use_blender', { job, code: 'x' })).error };
+    };
+    const { job, error } = await unused();
+    assert.match(error, /unused for \d+ min/);
+    assert.equal(fs.readFileSync(savedAt(error), 'utf8'), 'the lamp');
+    o.scene = null;
+    assert.match((await unused()).error, /unused for \d+ min; its scene could not be saved/, 'no agent is left to wait for');
     assert.equal((await x.call('blender_result', { job })).state, 'done');
   } finally { await x.close(); }
 });
@@ -163,6 +254,15 @@ test('on_screen works in the Blender a person has open: no slots, one agent at a
     assert.equal((await x.call('use_blender', { job: o.job, close: true })).state, 'done');
     assert.equal(blender.started.length, 0, 'nothing was started, and nothing was closed');
     assert.match(asked.at(-1) ?? '', /sys\.modules\.pop/);
+    // An update only lets go of a person's Blender: nothing is saved or closed in it.
+    const again = await x.call('open_blender', { on_screen: true, machine: 'laptop' });
+    x.gw.router.holdForUpdate('test', { drain: true });
+    await x.gw.features.blender.jobs.liveOf(again.job)?.ended;
+    assert.match((await x.call('use_blender', { job: again.job, code: 'x' })).error, /\(closed for an update\)/);
+    assert.match(asked.at(-1) ?? '', /sys\.modules\.pop/);
+    assert.equal(asked.some((code) => /save_as_mainfile|quit_blender/.test(code)), false);
+    assert.deepEqual(x.gw.router.updateHold()?.waitingFor, []);
+    x.gw.router.pendingUpdate = null;
     open = false;
     assert.match((await x.call('open_blender', { on_screen: true, machine: 'laptop' })).error, /no Blender with its MCP add-on is open/);
   } finally { await x.close(); }

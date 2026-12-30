@@ -390,6 +390,42 @@ export const BLENDER_PICTURE_NAME = 'pictures/step-{step}.png';
 export const BLENDER_IDLE_TEXT = 'closed: unused for {minutes} min';
 
 /**
+ * Why an open Blender ended for an update, the gateway's or its machine's app's. An update waits for a step that runs, never
+ * for an agent to be done with its Blender: once only open Blenders with no step running are left, they are closed.
+ *
+ * Why: an agent may work in one for hours, and every update would wait as long.
+ * v2: none: new in v3
+ * Applies to: open_blender, use_blender, npm run update, a paired machine's app update
+ */
+export const BLENDER_UPDATE_TEXT = 'closed for an update';
+
+/**
+ * The file an open Blender's scene is saved in, among its results, before the gateway closes it (unused, or for an update).
+ * For an update it closes only once the file is on the hub: an agent's work is never lost to one.
+ */
+export const BLENDER_CLOSED_SCENE = 'closed-scene.blend';
+
+/** What is said of that file; {file} is where it is. Agents of a paired device can't name a file on the hub, so they hear only this. */
+export const BLENDER_SCENE_SAVED_TEXT = 'its scene is saved as {file}';
+/** The second part, for an agent of the hub's own. */
+export const BLENDER_SCENE_REOPEN_TEXT = '; open_blender with it as blend_file goes on from there';
+
+/** What is said when it could not be saved; {why}. */
+export const BLENDER_SCENE_LOST_TEXT = 'its scene could not be saved ({why})';
+
+/** What an agent is told when it gives a step to a Blender that is being closed; {why}. */
+export const BLENDER_CLOSING_TEXT = 'This Blender is being {why}. Its scene is being saved first: call use_blender again to hear where.';
+
+/**
+ * How long (ms) after a scene could not be saved for an update it is tried again.
+ *
+ * Why: a full disk or a slow link may be fine a minute later; the update waits and says why meanwhile.
+ * v2: none: new in v3
+ * Applies to: open_blender
+ */
+export const BLENDER_SAVE_AGAIN_MS = 60_000;
+
+/**
  * The device-link method a machine's app must offer for its Remove old versions button (src/devices/blenderRemove.js).
  *
  * Why: data only, as BLENDER_INSTALL_METHODS: the hub says "remove the old ones", and the app knows which and how.

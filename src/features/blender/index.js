@@ -16,7 +16,7 @@ import { TEST_COPIES_PURPOSE_MAX_CHARS } from '../../constants/testCopies.js';
 import { purposeFrom } from '../../core/testCopy.js';
 import { sleep } from '../../core/sleep.js';
 import {
-  BLENDER_ANSWER_FILES, BLENDER_ANSWER_LOOK_MS, BLENDER_NOT_OPEN_TEXT, BLENDER_PICTURE_NAME, BLENDER_SCREEN_NEEDS_MACHINE_TEXT, BLENDER_SCREEN_NO_FILE_TEXT, BLENDER_STEP_RUNS_TEXT, BLENDER_DEVICE_AGENTS_SEND_TEXT_ONLY, BLENDER_DEVICE_AGENTS_SEND_TEXT_ONLY_TEXT, BLENDER_OUT_ENV, BLENDER_OUT_FOLDER, BLENDER_WAIT_MAX_SECONDS, BLENDER_WAIT_SECONDS,
+  BLENDER_ANSWER_FILES, BLENDER_ANSWER_LOOK_MS, BLENDER_CLOSING_TEXT, BLENDER_NOT_OPEN_TEXT, BLENDER_UPDATE_TEXT, BLENDER_PICTURE_NAME, BLENDER_SCREEN_NEEDS_MACHINE_TEXT, BLENDER_SCREEN_NO_FILE_TEXT, BLENDER_STEP_RUNS_TEXT, BLENDER_DEVICE_AGENTS_SEND_TEXT_ONLY, BLENDER_DEVICE_AGENTS_SEND_TEXT_ONLY_TEXT, BLENDER_OUT_ENV, BLENDER_OUT_FOLDER, BLENDER_WAIT_MAX_SECONDS, BLENDER_WAIT_SECONDS,
 } from '../../constants/blender.js';
 
 const SECOND = 1000;
@@ -150,6 +150,7 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
     const out = path.join(jobs.folderOf(job.id), BLENDER_OUT_FOLDER);
     const where = { job: job.id, machine: job.machine, blender: job.version, step: step.n };
     const { answer: a } = step;
+    step.told = a !== null;
     if (!a) return json({ ok: true, ...where, state: 'running', ...(job.waitingFor ? { waiting_for: job.waitingFor } : {}), next: `The step still runs: use_blender { job: "${job.id}" } without code waits for it.` });
     const said = json({
       ok: a.ok, ...where, state: 'open', ...(a.error ? { error: a.error } : {}), result: a.result, ...(a.printed ? { printed: a.printed } : {}),
@@ -179,6 +180,7 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
     if (l.job.state !== 'running') return answer(l.job);
     const step = l.step ?? jobs.step(l, { code: FIRST_LOOK, picture: null, files: onScreen ? files.files : [] });
     await waitFor(l, left(), callCtx, step.going);
+    step.told = step.answer !== null;
     if (!step.answer?.ok) return l.step?.answer ? stepAnswer(l, step) : answer(l.job);
     const said = answer(l.job).structuredContent;
     delete said.log;
@@ -188,6 +190,13 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
   /** Once a job runs (or has ended). @param {Live} l */
   async function running(l) { while (!['running', ...ENDED].includes(l.job.state)) await sleep(BLENDER_ANSWER_LOOK_MS); }
 
+  /** What an agent hears of its Blender that is closed. @param {Job} job */
+  const notOpen = (job) => refused(fill(BLENDER_NOT_OPEN_TEXT, { job: job.id, why: job.note ?? job.error ?? 'closed' }), job.state === 'failed' || job.note?.startsWith(BLENDER_UPDATE_TEXT) ? 'gateway' : 'yours');
+  /** What it hears while the gateway closes it, else null. @param {Live} l */
+  const leaving = (l) => { const why = l.leaving?.why ?? l.closing; return why ? refused(fill(BLENDER_CLOSING_TEXT, { why }), 'gateway') : null; };
+  /** Once it is closed, or stays open after all. @param {Live} l */
+  async function settled(l) { while (leaving(l) && !ENDED.includes(l.job.state)) await sleep(BLENDER_ANSWER_LOOK_MS); }
+
   /** @param {Record<string, *>} args @param {CallCtx} callCtx */
   async function use(args, callCtx) {
     const id = String(args.job ?? '').trim();
@@ -196,13 +205,20 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
     if (!job || (via && job.via !== via)) return refused(fill(BLENDER_NOT_OPEN_TEXT, { job: `'${id}'`, why: 'no such job' }));
     const l = jobs.liveOf(id);
     if (!job.kept) return refused(fill(BLENDER_NOT_OPEN_TEXT, { job: id, why: 'it runs a script of its own: run_blender' }));
-    if (!l) return refused(fill(BLENDER_NOT_OPEN_TEXT, { job: id, why: job.note ?? job.error ?? 'closed' }), job.state === 'failed' ? 'gateway' : 'yours');
+    if (!l) return notOpen(job);
     const taken = notYours(id, callCtx);
     if (taken) return taken;
     const no = hubFiles(args, via);
     if (no) return no;
     const code = typeof args.code === 'string' && args.code.trim() ? args.code : null;
     const seconds = waitSeconds(args.wait_seconds);
+    // One the gateway is closing says where its scene is; one that could not be saved goes on.
+    if (leaving(l)) {
+      await waitFor(l, seconds, callCtx, settled(l));
+      if (ENDED.includes(job.state)) return notOpen(job);
+      const leaves = leaving(l);
+      if (leaves) return leaves;
+    }
     const asks = code !== null || args.picture === true || args.files?.length;
     /** @type {*} */
     let said = null;
@@ -215,10 +231,12 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
           if (l.step.n === 1) await waitFor(l, seconds, callCtx, l.step.going);
           if (!l.step.answer) return refused(fill(BLENDER_STEP_RUNS_TEXT, { step: l.step.n }));
         }
+        const leaves = leaving(l);
+        if (leaves) return leaves;
         /** @type {ReturnType<typeof filesOf>} */
         let files;
         try { files = filesOf({ files: args.files }, { script: false }); } catch (e) { return refused(errorText(e)); }
-        jobs.step(l, { code: code ?? '', picture: args.picture === true ? fill(BLENDER_PICTURE_NAME, { step: (l.step?.n ?? 0) + 1 }) : null, files: files.files });
+        jobs.step(l, { code: code ?? '', picture: args.picture === true ? fill(BLENDER_PICTURE_NAME, { step: l.steps + 1 }) : null, files: files.files });
       }
       const { step } = l;
       if (!step) return answer(job);
@@ -309,7 +327,7 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
       handler: (args, callCtx) => result(args ?? {}, callCtx ?? {}),
     }, {
       name: 'open_blender',
-      description: `Open a Blender that stays open, and work in it step by step with use_blender: look, change, look again. Use run_blender when one script does it all. It has no window and factory settings, takes test slots like a run_blender job, and closes when you close it or leave it unused. on_screen: true works in the Blender a person has open on machine instead (its MCP add-on must be on): only when the user asked for that, since they see every change and may be working in it.`,
+      description: `Open a Blender that stays open, and work in it step by step with use_blender: look, change, look again. Use run_blender when one script does it all. It has no window and factory settings, takes test slots like a run_blender job, and closes when you close it, leave it unused, or a gateway update needs it closed (its scene is then saved to the hub, and use_blender says where). on_screen: true works in the Blender a person has open on machine instead (its MCP add-on must be on): only when the user asked for that, since they see every change and may be working in it.`,
       inputSchema: {
         type: 'object',
         properties: {
@@ -360,7 +378,7 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
       return job ? [{ id: job.id, machine: slot.machine, slots: slot.slots, state: job.state, purpose: job.purpose, since: slot.since, startedAt: job.startedAt, version: job.startedAt ? job.version : null, kept: job.kept === true }] : [];
     }),
     /** The live jobs and installs in a few words each, for an update that waits for them; on one machine, for its app's update. @param {string} [machine] @returns {string[]} */
-    running: (machine) => [...installs.running(machine), ...jobs.list().filter(({ job }) => !machine || job.machine === machine).map(({ job }) => `Blender job ${job.id}${job.machine ? ` on ${job.machine}` : ''}${job.purpose ? ` (${job.purpose})` : ''}`)],
+    running: (machine) => [...installs.running(machine), ...jobs.running(machine)],
     /** Ends a job from Devices. @param {string} id @returns {boolean} whether there was one */
     stopJob(id) {
       const l = jobs.liveOf(id);
