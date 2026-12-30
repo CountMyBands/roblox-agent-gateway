@@ -12,14 +12,15 @@ const SECOND = 1000;
 
 /**
  * @typedef {import('../../machines/load.js').Load} Load
- * @typedef {{over: boolean, turnedAt: number|null, since: number|null}} Gauge
- *   over: past its setting, as last settled; turnedAt: since when its readings say the opposite; since: when it went over
+ * @typedef {{over: boolean, turnedAt: number|null, since: number|null, peak: number|null}} Gauge
+ *   over: past its setting, as last settled; turnedAt: since when its readings say the opposite; since: when it went over;
+ *   peak: its highest reading past the setting since it began to fill
  * @typedef {{load: Load, at: number, cpu: Gauge, memory: Gauge}} Reading
  * @typedef {{cpuPercent: number|null, memoryPercent: number|null, at: string, overloaded: {since: string, what: string}|null}} Shown
  */
 
 /** @returns {Gauge} */
-export const gauge = () => ({ over: false, turnedAt: null, since: null });
+export const gauge = () => ({ over: false, turnedAt: null, since: null, peak: null });
 
 /**
  * One reading into a gauge: it turns over (or back) once every reading has said so for holdMs.
@@ -33,6 +34,13 @@ export function settle(g, past, at, holdMs) {
   g.since = past ? g.turnedAt : null;
   g.turnedAt = null;
 }
+
+/**
+ * What fills a machine, in words: its reading now, or while that is back under its setting (over still, until it has been
+ * for the whole time) the highest it was: "memory 33%" beside "Overloaded" read as a mistake.
+ * @param {string} name @param {Gauge} g @param {number|null} percent
+ */
+const says = (name, g, percent) => (g.turnedAt === null || g.peak === null ? `${name} ${percent}%` : `${name} hit ${g.peak}%`);
 
 /**
  * @param {{
@@ -57,8 +65,13 @@ export function createFeature({ rules, router, now = Date.now, deps }) {
     const fresh = was && at - was.at <= HEALTH_LOAD_STALE_MS ? was : null;
     const r = { load, at, cpu: fresh?.cpu ?? gauge(), memory: fresh?.memory ?? gauge() };
     const holdMs = Number(rules.get('health.overload.seconds', { machine })) * SECOND;
-    if (load.cpuPercent !== null) settle(r.cpu, load.cpuPercent >= Number(rules.get('health.overload.cpuPercent', { machine })), at, holdMs);
-    if (load.memoryPercent !== null) settle(r.memory, load.memoryCritical || load.memoryPercent >= Number(rules.get('health.overload.memoryPercent', { machine })), at, holdMs);
+    const read = (/** @type {Gauge} */ g, /** @type {number} */ percent, /** @type {boolean} */ past) => {
+      settle(g, past, at, holdMs);
+      if (past) g.peak = Math.max(g.peak ?? 0, percent);
+      else if (!g.over) g.peak = null;
+    };
+    if (load.cpuPercent !== null) read(r.cpu, load.cpuPercent, load.cpuPercent >= Number(rules.get('health.overload.cpuPercent', { machine })));
+    if (load.memoryPercent !== null) read(r.memory, load.memoryPercent, load.memoryCritical || load.memoryPercent >= Number(rules.get('health.overload.memoryPercent', { machine })));
     readings.set(machine, r);
   }
 
@@ -83,7 +96,7 @@ export function createFeature({ rules, router, now = Date.now, deps }) {
       const r = readings.get(machine);
       if (!r || now() - r.at > HEALTH_LOAD_STALE_MS) return null;
       const { cpuPercent, memoryPercent } = r.load;
-      const full = [r.cpu.over && `processor ${cpuPercent}%`, r.memory.over && `memory ${memoryPercent}%`].filter(Boolean);
+      const full = [r.cpu.over && says('processor', r.cpu, cpuPercent), r.memory.over && says('memory', r.memory, memoryPercent)].filter(Boolean);
       const since = Math.min(...[r.cpu, r.memory].filter((g) => g.over).map((g) => g.since ?? r.at));
       return { cpuPercent, memoryPercent, at: new Date(r.at).toISOString(), overloaded: full.length ? { since: new Date(since).toISOString(), what: full.join(', ') } : null };
     },

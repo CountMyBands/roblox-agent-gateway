@@ -91,6 +91,22 @@ test('a machine is overloaded once its processor or memory was full for the whol
   assert.equal(x.f.loadOf('laptop')?.overloaded, null);
 });
 
+test('between two peaks an overloaded machine says how full it got, never the low number it reads now', async () => {
+  const x = feature();
+  const read = async (/** @type {number} */ memoryPercent, times = 1) => {
+    x.load.laptop = { cpuPercent: 10, memoryPercent, memoryCritical: false };
+    for (let i = 0; i < times; i++) await x.step(HEALTH_STATUS_CHECK_EVERY_MS);
+    return x.f.loadOf('laptop')?.overloaded?.what;
+  };
+  await read(96); await read(98);
+  assert.equal(await read(96, 4), 'memory 96%');
+  assert.equal(await read(33), 'memory hit 98%');
+  assert.equal(await read(97), 'memory 97%');
+  assert.equal(await read(33, 5), undefined, 'below for the whole time: no longer overloaded');
+  assert.equal(await read(95, 5), 'memory 95%');
+  assert.equal(await read(33), 'memory hit 95%', 'an earlier peak is forgotten');
+});
+
 test('Devices says a machine is overloaded, after anything that stops it working', () => {
   const m = { id: 'laptop', label: 'Laptop', enabled: true, connected: true, overloaded: { since: '2026-12-29T10:00:00Z', what: 'memory 97%' } };
   assert.deepEqual(healthProblems(m).map((p) => [p.reason, p.text, p.fix]), [['overloaded', 'Laptop is overloaded: memory 97%.', null]]);

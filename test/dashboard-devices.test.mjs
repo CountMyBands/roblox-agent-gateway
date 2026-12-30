@@ -1371,13 +1371,14 @@ test("a run's copy still being made (no window) has its test's clients too, unde
   assert.deepEqual(drawn(alone.rows.slice(-3)), [[false, 'Duel'], [true, 'Client 1'], [true, 'Client 2']]);
 });
 
-test("an asset warning (the user 2026-12-12: \"just a warning saying assets arent loading\") is a grey line on the card, never a problem or a colour", () => {
+test('an asset warning is for agents only: Devices says nothing of it (the user 2026-12-30: "remove assets arent loading")', () => {
   const m = { enabled: true, state: 'connected', signIn: 'signed_in', roles: [], assetWarning: { game: 'Hollow Game', text: "Assets aren't loading on Mac (Studio signed in as @other): …", account: '@other', at: new Date(NOW).toISOString() } };
   const out = D.machineState(m, { studios: 1, copies: 0, rojo: 0, hub: false, now: NOW });
   assert.equal(out.level, 'fine');
   assert.equal(out.error, null);
   assert.deepEqual(out.problems, []);
-  assert.equal(out.sub, 'Assets aren’t loading');
+  assert.equal(out.sub, '');
+  assert.doesNotMatch(fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf8'), /assetWarning|Assets aren/, 'nor its panel');
 });
 
 test('a project synced into a window on a machine that is offline (the user 2026-12-12): one grey line naming it, no row to move into', () => {
