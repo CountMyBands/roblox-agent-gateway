@@ -26,9 +26,9 @@ test('a card says what is open, counting a multiplayer test as its one copy', ()
     windows(row()),
     { key: '__copies', count: '3 of 3', rows: [row({ kind: 'copy' }), row({ kind: 'copy', branch: true }), row({ kind: 'copy', branch: true })] },
   ] });
-  assert.deepEqual(card(c), { level: 'fine', phrase: '', note: '', summary: '3 Rojo projects · 1 Studio window · 3 of 3 test copies', row: null });
+  assert.deepEqual(card(c), { level: 'fine', phrase: '', note: '', summary: '3 Rojo projects · 1 Studio window · 3 of 3 tasks', row: null });
   const noLimit = column({ machine: { testCopiesMax: null }, groups: [{ key: '__copies', count: '1 open', rows: [row({ kind: 'copy' })] }] });
-  assert.equal(card(noLimit).summary, '1 test copy');
+  assert.equal(card(noLimit).summary, '1 task');
 });
 
 test('a card with nothing on it says why', () => {

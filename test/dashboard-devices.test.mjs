@@ -175,7 +175,7 @@ test('machine levels (Alex 2026-12-07: "many of them overlap"; "for signed out t
   // Alex 2026-12-06: no counts the card's own lists already show.
   assert.equal(D.machineState(base, { studios: 2, copies: 0, rojo: 2, hub: true, now: NOW }).sub, '');
   assert.equal(D.machineState({ ...base, roles: ['playtests'], testCopiesMax: 3 }, { studios: 1, copies: 2, rojo: 0, hub: false, now: NOW }).sub, '');
-  // The Test copies box says "3 of 3" in its own header (Alex 2026-12-06), so the card's line never repeats it.
+  // The Tasks box says "3 of 3" in its own header (Alex 2026-12-06), so the card's line never repeats it.
   assert.equal(D.machineState({ ...base, roles: ['playtests'], testCopiesMax: 3 }, { studios: 1, copies: 3, rojo: 0, hub: false, now: NOW }).sub, '');
   assert.equal(D.machineState({ ...base, roles: ['playtests'], testCopiesMax: null }, { studios: 1, copies: 2, rojo: 0, hub: false, now: NOW }).sub, '');
   assert.equal(D.machineState({ ...base, enabled: false }, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW }).sub, 'Off');
@@ -200,10 +200,10 @@ test('the model: hub first; each machine\'s Rojo projects, Studio windows and te
   const mac = m.columns[1];
   assert.equal(mac.laptop, true);
   assert.equal(mac.state.sub, '', '2 of 3 copies: not full, nothing to say');
-  // Every copy sits in the machine's one "Test copies" group, last, never
+  // Every copy sits in the machine's one "Tasks" group, last, never
   // nested under its place, its second line just the game it was copied
   // from (Alex, 2026-12-04, 2026-12-05).
-  assert.deepEqual(mac.groups.map((g) => g.name), ['Studio windows', 'Test copies'], 'no projects list where none is active');
+  assert.deepEqual(mac.groups.map((g) => g.name), ['Studio windows', 'Tasks'], 'no projects list where none is active');
   const [harborGroup, copiesGroup] = mac.groups;
   assert.deepEqual(harborGroup.rows.map((r) => [r.kind, r.name, r.status.word]), [['studio', 'Hollow Game', 'Idle']]);
   assert.deepEqual(copiesGroup.rows.map((r) => [r.kind, r.name, r.status.word, Boolean(r.nested), r.from]), [
@@ -240,7 +240,7 @@ test('the model: a Rojo project hosted on the Mac sits in the Mac\'s column with
   map.rojo.push({ project: 'harbor-mac-1a2b', name: 'hollow-game', host: 'agent', port: 34880, state: 'running', holder: { studioId: 'agent:harbor' }, also: [], syncing: { target_studio_id: 'agent:harbor', machine: 'agent', name: 'Hollow Game', userStudio: true }, placeIds: [4417301] });
   const m = D.buildModel(map, NOW);
   const mac = m.columns.find((c) => c.id === 'agent');
-  assert.deepEqual(mac.groups.map((g) => [g.name, g.rows.map((r) => r.id)]), [['Rojo projects', ['harbor-mac-1a2b']], ['Studio windows', ['agent:harbor']], ['Test copies', ['agent:alley', 'agent:wave3']]], 'in its host\'s column, its own list');
+  assert.deepEqual(mac.groups.map((g) => [g.name, g.rows.map((r) => r.id)]), [['Rojo projects', ['harbor-mac-1a2b']], ['Studio windows', ['agent:harbor']], ['Tasks', ['agent:alley', 'agent:wave3']]], 'in its host\'s column, its own list');
   const row = mac.groups[0].rows[0];
   const harbor = mac.groups[1];
   assert.equal(row.port, 34880);
@@ -981,7 +981,7 @@ test('a copy from a place file with no place id ("Pyramid reference captures" la
   map.machines.find((m) => m.id === 'agent').projects.push({ key: null, name: null, rojo: [], studios: ['agent:ref'], testCopies: [] });
   const mac = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent');
   // A place_file copy of the project's own place ("Saved 20261205.rbxl") has no place id too: only kind says reference.
-  const copy = mac.groups.find((g) => g.name === 'Test copies').rows.find((r) => r.target === 'agent:pyr');
+  const copy = mac.groups.find((g) => g.name === 'Tasks').rows.find((r) => r.target === 'agent:pyr');
   assert.deepEqual([copy.name, copy.from, Boolean(copy.reference)], ['Pyramid reference captures', null, false], 'no place id, no kind: a test copy, no game line');
   assert.equal(D.isReferenceCopy({ kind: 'test', file: 'x.rbxl', placeId: null }), false);
   assert.equal(D.isReferenceCopy({ file: 'x.rbxl', placeId: null }), false, 'never guessed');
@@ -992,20 +992,20 @@ test('a copy from a place file with no place id ("Pyramid reference captures" la
   map.testCopies.at(-1).placeId = '10000000000004';
   map.machines.find((m) => m.id === 'agent').projects.find((p) => p.key === 'Chrono Game').testCopies[0].placeId = '10000000000004';
   const withPlaceCol = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent');
-  const box = withPlaceCol.groups.find((g) => g.name === 'Test copies');
+  const box = withPlaceCol.groups.find((g) => g.name === 'Tasks');
   const withPlace = box.rows.find((r) => r.target === 'agent:pyr');
   assert.equal(withPlace.from, 'Chrono Game', 'a copy of the game\'s own place is a test copy with its game line');
   assert.equal(box.count, `${box.rows.length} of ${map.machines.find((m) => m.id === 'agent').testCopiesMax}`, 'the box header says N of max');
   // A hub that sends no limit (every machine has one since 2026-12-07): "N open", grey, nothing about a second cap.
   const agentM = map.machines.find((m) => m.id === 'agent');
   agentM.testCopiesMax = null;
-  const open = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent').groups.find((g) => g.name === 'Test copies');
+  const open = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent').groups.find((g) => g.name === 'Tasks');
   assert.equal(open.count, `${open.rows.length} open`);
   assert.equal(open.full, false, 'never amber without a limit');
   assert.equal(open.countTip, null);
   const win = mac.groups.find((g) => g.name === 'Studio windows').rows.find((r) => r.id === 'agent:ref');
   assert.equal(win.kind, 'studio', 'an open_place window stays a Studio window');
-  assert.ok(!mac.groups.find((g) => g.name === 'Test copies').rows.some((r) => r.id === 'agent:ref'));
+  assert.ok(!mac.groups.find((g) => g.name === 'Tasks').rows.some((r) => r.id === 'agent:ref'));
 });
 
 test('a refused Move here reads as one short line naming machines as Alex knows them; the whole sentence is never shown (QA 2026-12-06; the user 2026-12-15: "remove technical stuff")', () => {
@@ -1040,8 +1040,8 @@ test('reference copies from the gateway (295b834): a studios row of kind referen
   assert.deepEqual([open.kind, open.name, open.reference], ['studio', 'Pt 2 Build the Pyramid', true]);
   const starting = windows.find((r) => r.reference && r.kind === 'copy');
   assert.equal(starting.name, 'Castle sketch', 'a reference copy with no window yet still shows, named after its file');
-  const box = col.groups.find((g) => g.name === 'Test copies');
-  assert.ok(!box.rows.some((r) => r.reference), 'never in the Test copies box');
+  const box = col.groups.find((g) => g.name === 'Tasks');
+  assert.ok(!box.rows.some((r) => r.reference), 'never in the Tasks box');
   assert.deepEqual([box.count, box.full], ['2 of 3', true], "the gateway's testCopiesOpen; full once references fill the limit");
   assert.match(box.countTip, /1 reference copy open too/);
   // With referenceCopies listed, a test copy with no place id is still a test copy (no guessing).
@@ -1122,7 +1122,7 @@ test('syncing.connected (13ee61e): Syncing only when the plugin confirms it; Con
   assert.equal(D.syncLink(entry({ connected: true, gone: true }), NOW), 'gone');
 });
 
-test("a copy still starting is its own Studio window: shown under Test copies with its purpose, never as a bare \"Test copy\" window; a full machine's count stays grey (edu, Alex 2026-12-07: \"why does this say 2/2\")", () => {
+test("a copy still starting is its own Studio window: shown under Tasks with its purpose, never as a bare \"Test copy\" window; a full machine's count stays grey (edu, Alex 2026-12-07: \"why does this say 2/2\")", () => {
   const map = sampleMap();
   const file = String.raw`C:\Users\tester\AppData\Local\RAG\places\jungle-base-20261207-143254.v3.rbxl`;
   map.studios.push({ id: 'agent:w1a', machine: 'agent', name: 'jungle-base-20261207-143254.v3.rbxl', place: null, project: null, kind: 'testCopy', testCopy: true, status: 'idle', inUse: false, heldBy: null, rojo: [], openedAt: null, lastCallAt: null, lastAgentCallAt: null });
@@ -1134,9 +1134,9 @@ test("a copy still starting is its own Studio window: shown under Test copies wi
   assert.equal(rows.filter((r) => r.kind === 'studio' && r.id === 'agent:w1a').length, 0, 'no bare window row for it');
   const copy = rows.find((r) => r.kind === 'copy' && r.name === 'W1a checkers A12-A14');
   assert.ok(copy, 'the copy row, with its purpose');
-  assert.equal(copy.group, 'Test copies');
+  assert.equal(copy.group, 'Tasks');
   assert.equal(copy.target, 'agent:w1a', 'it is that window');
-  const box = col.groups.find((g) => g.name === 'Test copies');
+  const box = col.groups.find((g) => g.name === 'Tasks');
   assert.equal(box.full, true, `${box.count}: at its limit`);
   assert.equal(box.countTip, null, 'the tooltip is the view\'s ("the next copy waits its turn"); the count is drawn grey');
 });
@@ -1291,7 +1291,7 @@ test("run_playtest's held room shows on Devices (the user 2026-12-12: an agent h
   agent.projects.push({ key: 'Hollow Game', name: null, rojo: [], studios: [], testCopies: rows.map((r) => ({ target: '', purpose: r.purpose, state: r.state, file: null, placeId: null, project: r.project })) });
   map.testCopies.push(...rows);
   const col = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent');
-  const box = col.groups.find((g) => g.name === 'Test copies');
+  const box = col.groups.find((g) => g.name === 'Tasks');
   assert.equal(box.count, '5 of 5');
   assert.equal(box.full, true);
   const names = box.rows.map((r) => [r.name, r.status.word]);
@@ -1344,14 +1344,14 @@ test("a run's copy still being made (no window) has its test's clients too, unde
   const agent = map.machines.find((m) => m.id === 'agent');
   agent.projects.push({ key: 'Hollow Game', name: null, rojo: [], studios: [], testCopies: [made, ...rows].map((r) => ({ target: '', purpose: r.purpose, state: r.state, file: null, placeId: null, project: r.project })) });
   map.testCopies.push(made, ...rows);
-  const box = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent').groups.find((g) => g.name === 'Test copies');
+  const box = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent').groups.find((g) => g.name === 'Tasks');
   const at = box.rows.findIndex((r) => r.name === 'Duel');
   const drawn = (/** @type {*[]} */ list) => list.map((r) => [Boolean(r.branch), r.name]);
   assert.deepEqual(drawn(box.rows.slice(at, at + 3)), [[false, 'Duel'], [true, 'Client 1'], [true, 'Client 2']]);
 
   map.testCopies.splice(map.testCopies.indexOf(made), 1);
   agent.projects.at(-1).testCopies.shift();
-  const alone = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent').groups.find((g) => g.name === 'Test copies');
+  const alone = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent').groups.find((g) => g.name === 'Tasks');
   assert.deepEqual(drawn(alone.rows.slice(-3)), [[false, 'Duel'], [true, 'Client 1'], [true, 'Client 2']]);
 });
 

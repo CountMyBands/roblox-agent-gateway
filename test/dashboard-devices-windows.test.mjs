@@ -116,7 +116,7 @@ test('Devices Mac card folds multi-client Server and player windows into their t
   })()`);
 
   const winGroup = card.find((g) => g.heading === 'Studio windows');
-  const copyGroup = card.find((g) => g.heading === 'Test copies');
+  const copyGroup = card.find((g) => g.heading === 'Tasks');
   assert.deepEqual(winGroup.rows.map((r) => [r.name, r.status]), [
     ["mainaccount's Place", null],
     ['Studio Start Page', null],
@@ -219,7 +219,7 @@ test('on a phone the machines are a plain list: a card opens its lists or its pa
     await page.goto(`${srv.base}/?n=phone#/devices&admin=test`);
     await page.waitFor(`document.querySelector('${mac} .dv-mcard-tog') !== null`, 15000, 'the list');
     assert.deepEqual(await page.eval(`[document.querySelector('.dv-canvas').offsetParent, document.querySelectorAll('.dv-list .dv-row').length, document.querySelectorAll('.dv-list > li').length]`), [null, 0, 2], 'no map, both machines, their lists closed');
-    assert.match(await page.eval(`document.querySelector('${mac} .dv-mcard-r2').textContent`), /2 Studio windows · 4 of 4 test copies/);
+    assert.match(await page.eval(`document.querySelector('${mac} .dv-mcard-r2').textContent`), /2 Studio windows · 4 of 4 tasks/);
 
     await page.eval(`document.querySelector('${mac} .dv-mcard-tog').click()`);
     const open = await page.eval(`(() => {

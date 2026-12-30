@@ -1,6 +1,6 @@
 // Devices on a phone (up to 600px, theme.css's narrow step): the map's machines as one plain list, no canvas to pan.
 // Each machine is a card: its name, one line of what is wrong or what is open, and a button that shows its Rojo
-// projects, Studio windows and test copies. A tap on the card or on a row opens the same side panel the map opens.
+// projects, Studio windows and tasks. A tap on the card or on a row opens the same side panel the map opens.
 // devices.js draws it from the map's own model (buildModel), so both always say the same.
 import { h, icon, rojoMark, ago, levelIcon, problemIcon, problemWord, LEVEL_RANK } from '../ui.js';
 
@@ -38,12 +38,12 @@ export function phoneCard(c, { rowProblem, emptyCardText }) {
   return { level: st.level, phrase: '', note: note || (summary ? '' : emptyCardText(c.machine, st)), summary, row: null };
 }
 
-/** One list in a few words: "3 Rojo projects", "2 Studio windows", "1 of 3 test copies". @param {*} g @param {*} m */
+/** One list in a few words: "3 Rojo projects", "2 Studio windows", "1 of 3 tasks". @param {*} g @param {*} m */
 function groupSummary(g, m) {
   const n = g.rows.filter((/** @type {*} */ r) => !r.branch).length;
   if (g.key === '__projects') return plural(n, 'Rojo project');
   if (g.key === '__windows') return plural(n, 'Studio window');
-  return m.testCopiesMax > 0 ? `${g.count} test copies` : plural(n, 'test copy', 'test copies');
+  return m.testCopiesMax > 0 ? `${g.count} tasks` : plural(n, 'task');
 }
 
 /** The machines that need the user first (red, then amber), the rest in the map's order. @param {*[]} columns @param {(c: *) => Level} levelOf */
