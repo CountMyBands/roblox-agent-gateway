@@ -2837,6 +2837,35 @@ test('overrides: the Luau wraps the module once and leaves nothing unfilled', ()
   assert.match(code, /does not resolve/);
 });
 
+test('overrides_module: a path no copy of the game can hold is refused; one the place itself may hold is not', () => {
+  const root = tmp();
+  const write = (/** @type {string} */ file, /** @type {*} */ body) => { fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true }); fs.writeFileSync(path.join(root, file), typeof body === 'string' ? body : JSON.stringify(body)); };
+  write('src/Shared/Settings/Body.luau', 'return {}');
+  write('src/Shared/Guns.luau', 'return {}');
+  write('src/Shared/Model.rbxm', 'x');
+  write('src/Kept/A.luau', 'return {}');
+  write('src/Kept/init.meta.json', { ignoreUnknownInstances: true });
+  write('src/Open/A.luau', 'return {}');
+  write('default.project.json', { name: 'Game', tree: { $className: 'DataModel', ReplicatedStorage: {
+    Shared: { $path: 'src/Shared' }, Kept: { $path: 'src/Kept' }, Open: { $path: 'src/Open', $ignoreUnknownInstances: true }, Gone: { $path: 'src/Gone' },
+  } } });
+  write('arena.project.json', { name: 'Arena', tree: { $path: 'default.project.json' } });
+  for (const file of ['default.project.json', 'arena.project.json']) {
+    const at = (/** @type {string} */ given) => resolveModule(path.join(root, file), given);
+    for (const [given, why] of /** @type {[string, RegExp][]} */ ([
+      ['ReplicatedStorage.Shared.Setings', /'ReplicatedStorage\.Shared\.Setings' is not in the game: src\/Shared has no 'Setings'/],
+      ['ReplicatedStorage.Shared.Settings.Legs', /src\/Shared\/Settings has no 'Legs'/],
+      ['src/Shared/Setings.luau', /src\/Shared has no 'Setings'/],
+    ])) assert.match(at(given).error, why, `${file} ${given}`);
+    for (const given of [
+      'ReplicatedStorage.Shared.Settings', 'ReplicatedStorage.Shared.Settings.Body', 'ReplicatedStorage.Shared.Guns', 'src/Shared/Guns.luau',
+      // The place's own, or inside a model file or a folder that can't be read: only the copy can tell.
+      'ReplicatedStorage.PlaceOnly', 'ServerStorage.PlaceOnly', 'ReplicatedStorage.Kept.PlaceOnly', 'ReplicatedStorage.Open.PlaceOnly', 'ReplicatedStorage.Shared.Model.Settings', 'ReplicatedStorage.Gone.Settings',
+    ]) assert.equal(at(given).error, undefined, `${file} ${given}`);
+  }
+  assert.match(resolveModule(path.join(root, 'default.project.json'), 'Shared.Settings').error, /begins with a service, and 'Shared' is none/);
+});
+
 test('overrides: in a settings Folder a key naming a whole module is refused, wherever it stands among the keys', () => {
   const code = overridesLuau(['ReplicatedStorage', 'Settings'], [{ key: 'Body.Machine', path: ['Body', 'Machine'], value: true }, { key: 'Body', path: ['Body'], value: 1 }]);
   const folder = code.slice(code.indexOf('elseif node:IsA("Folder") then'), code.indexOf('local rows = {}'));
