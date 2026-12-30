@@ -44,7 +44,7 @@ import {
   PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS, PLAYTESTS_TRANSIENT_ERROR_PATTERN,
   PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN, PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES, PLAYTESTS_SCRIPTED_PLAY_CRASH_PATTERN, PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES,
   PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN, PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES, PLAYTESTS_SCRIPTED_COPY_LOST_TEXT, PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT, PLAYTESTS_SCRIPTED_UNITS_SILENT_TEXT,
-  PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN, PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS, PLAYTESTS_SCRIPTED_ASSET_WARNING_TEXT,
+  PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN, PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS, PLAYTESTS_SCRIPTED_ASSET_WARNING_TEXT, PLAYTESTS_SCRIPTED_ASSET_REFUSED_PATTERN, PLAYTESTS_SCRIPTED_ASSETS_REFUSED_TEXT,
   PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT, PLAYTESTS_SCRIPTED_MULTI_CLIENT_TOKEN_TURN, PLAYTESTS_SCRIPTED_TOKEN_RENEW_EARLIEST_MS, PLAYTESTS_SCRIPTED_TOKEN_RENEW_LATEST_MS,
   PLAYTESTS_SCRIPTED_TOKEN_START_SPREAD_MS, PLAYTESTS_SCRIPTED_TOKEN_TURN_TEXT,
   PLAYTESTS_SCRIPTED_READY_CHECK_TIMEOUT_MS, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR, PLAYTESTS_SCRIPTED_RUNS_FILE, PLAYTESTS_SCRIPTED_RUN_LABEL, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS,
@@ -149,6 +149,7 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @property {string[]} failures   failing case lines
  * @property {string} [error]
  * @property {string} [asset_warning]  its copy failed to load some of the game's assets (PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN)
+ * @property {string[]} [assets_refused]  a copy its cases failed in was refused assets (PLAYTESTS_SCRIPTED_ASSETS_REFUSED_TEXT)
  * @property {string} [account_warning]  a copy ran on another Roblox account than its machine's copy before it (PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT)
  *
  * @typedef {{module: string, path: string[], overrides: import('./overrides.js').Override[]}} OverridePlan  run_playtest overrides: the
@@ -739,6 +740,7 @@ export function createFeature(ctx) {
   // against its machine: a machine takes copies whatever its copies failed to load (the user 2026-12-07).
   const ASSET_FAULT = new RegExp(PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN, 'i');
   const ASSET_AUDIO = new RegExp(PLAYTESTS_SCRIPTED_ASSET_AUDIO_PATTERN, 'i');
+  const ASSET_REFUSED = new RegExp(PLAYTESTS_SCRIPTED_ASSET_REFUSED_PATTERN, 'i');
   /**
    * Which asset a failure line is about: its asset id, else the instance it names (TexturePack lines), else the line
    * without its side, so one asset failing on both sides counts once.
@@ -767,6 +769,21 @@ export function createFeature(ctx) {
       }) : null,
       account,
       audio: count(sounds) >= PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS ? `${count(sounds)} of ${project.name}'s sounds did not load in this copy${where} (${sounds[0].slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}): checks that need them may be off; private audio fails in an unpublished copy on every machine` : null,
+    };
+  }
+  /**
+   * The assets Roblox refused a copy's account in Play (PLAYTESTS_SCRIPTED_ASSET_REFUSED_PATTERN), or null: how many
+   * different ones, the ids the lines name, and the text for beside its failed cases.
+   * @param {string|null} machine @param {string[]} errors
+   * @returns {{machine: string|null, account: string|null, count: number, ids: string[], text: string}|null}
+   */
+  function refusedAssets(machine, errors) {
+    const keys = [...new Set(errors.filter((e) => ASSET_REFUSED.test(e)).map(assetKey))];
+    if (!keys.length) return null;
+    const account = machine ? studioAccountOf(machine) : null;
+    return {
+      machine, account, count: keys.length, ids: keys.filter((k) => /^\d+$/.test(k)),
+      text: fill(PLAYTESTS_SCRIPTED_ASSETS_REFUSED_TEXT, { machine: machine ? machineLabel(machine) : 'this machine', account: account ? ` (Studio signed in as ${account})` : '', count: keys.length }),
     };
   }
   /** @param {string} machine */
@@ -2461,6 +2478,8 @@ export function createFeature(ctx) {
         if (machine && noted.asset) assetWarnings.set(`${machine}|${project.name}`, { machine, game: project.name, text: noted.asset, account: noted.account, at: now() });
         else if (machine) assetWarnings.delete(`${machine}|${project.name}`);
         if (noted.audio) out.audio_warning = noted.audio;
+        const refused = refusedAssets(machine, playErrors);
+        if (refused) out.assets_refused = refused;
       }
       // PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT: a copy that played on another account than its machine's copy before it.
       if (testsBegan) {
@@ -3047,6 +3066,8 @@ export function createFeature(ctx) {
     const fault = problems.map((p) => p.fault).find(Boolean);
     const checks = runs.map((r) => r.code_check).filter(Boolean);
     const places = [...new Set(runs.map((r) => r.place_file).filter(Boolean))];
+    // PLAYTESTS_SCRIPTED_ASSETS_REFUSED_TEXT: only for a copy that has failed cases, to stand beside them.
+    const refused = [...new Set(runs.filter((r) => r.assets_refused && countCases([r.unitReport, r.suiteReport].filter(Boolean)).failed).map((r) => r.assets_refused.text))];
     /** @type {Record<string, *>} */
     const out = {
       ...base,
@@ -3067,6 +3088,7 @@ export function createFeature(ctx) {
       ...(problems.length ? { error: problems.map((p) => p.text).join('; '), ...(fault ? { fault } : {}) } : {}),
       // PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN: assets a copy failed to load (checks that need them may be off).
       ...(runs.some((r) => r.asset_warning) ? { asset_warning: runs.filter((r) => r.asset_warning).map((r) => r.asset_warning).join('; ') } : {}),
+      ...(refused.length ? { assets_refused: refused } : {}),
       // PLAYTESTS_SCRIPTED_ACCOUNT_WARNING_TEXT: a copy ran on another account than its machine's copy before it.
       ...(runs.some((r) => r.account_warning) ? { account_warning: runs.filter((r) => r.account_warning).map((r) => r.account_warning).join('; ') } : {}),
       // TEST_COPIES_STALE_SOURCE_TEXT: a copy built while the project's sync was down: its results may test old code.
@@ -3077,7 +3099,7 @@ export function createFeature(ctx) {
       ...(runs.some((r) => r.audio_warning) ? { audio_warning: /** @type {*} */ (runs.find((r) => r.audio_warning)).audio_warning } : {}),
       // PLAYTESTS_SCRIPTED_UNITS_ONLY_WHEN_ASKED_TEXT: named suites ran without the game's unit tests.
       ...(unitsSkipped ? { units_skipped: PLAYTESTS_SCRIPTED_UNITS_ONLY_WHEN_ASKED_TEXT } : {}),
-      copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, ...(r.clients ? { clients: r.clients } : {}), ...(r.place ? { place: r.place } : {}), timing: r.timing, ...(r.hub_save ? { hub_save: r.hub_save } : {}), ...(r.warning ? { warning: r.warning } : {}), ...(r.stale_source ? { stale_source: true } : {}), ...(r.place_file ? { place_file: r.place_file } : {}), ...(r.staged_models ? { staged_models: r.staged_models } : {}), ...(r.code_check ? { code_check: r.code_check } : {}), ...(r.rojo_sync ? { rojo_sync: r.rojo_sync } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}), ...(r.asset_warning ? { asset_warning: r.asset_warning } : {}), ...(r.account_warning ? { account_warning: r.account_warning } : {}), ...(r.audio_warning ? { audio_warning: r.audio_warning } : {}), ...(r.network ? { network: r.network } : {}) })),
+      copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, ...(r.clients ? { clients: r.clients } : {}), ...(r.place ? { place: r.place } : {}), timing: r.timing, ...(r.hub_save ? { hub_save: r.hub_save } : {}), ...(r.warning ? { warning: r.warning } : {}), ...(r.stale_source ? { stale_source: true } : {}), ...(r.place_file ? { place_file: r.place_file } : {}), ...(r.staged_models ? { staged_models: r.staged_models } : {}), ...(r.code_check ? { code_check: r.code_check } : {}), ...(r.rojo_sync ? { rojo_sync: r.rojo_sync } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}), ...(r.asset_warning ? { asset_warning: r.asset_warning } : {}), ...(r.account_warning ? { account_warning: r.account_warning } : {}), ...(r.audio_warning ? { audio_warning: r.audio_warning } : {}), ...(r.assets_refused ? { assets_refused: r.assets_refused } : {}), ...(r.network ? { network: r.network } : {}) })),
       ...(runs.find((r) => r.clip) ? { clip: runs.find((r) => r.clip)?.clip } : {}),
       ...(packed ? { packed: true, packed_note: packed } : {}),
       // How often its copies went back in line (a crashed or lost copy, a machine that could not run it): the verdict's requeued.
@@ -3459,8 +3481,9 @@ export function createFeature(ctx) {
     const of = (/** @type {'passed'|'skipped'|'known_red'} */ what) => run.games.reduce((n, g) => n + (g.units?.[what] ?? 0) + (g.suites?.[what] ?? 0), 0);
     const passed = of('passed');
     const error = run.games.map((g) => g.error ?? g.untested).filter(Boolean).join('; ');
+    const refused = run.games.flatMap((g) => g.assets_refused ?? []);
     return {
-      ok: run.state === 'passed', games: run.games,
+      ok: run.state === 'passed', games: run.games, ...(refused.length ? { assets_refused: refused } : {}),
       ...(passed + failures.length ? { suites: { passed, failed: failures.length, skipped: of('skipped'), known_red: of('known_red'), ...(failures.length ? { failures: failures.map((line) => ({ line })) } : {}) } } : {}),
       ...(error || (run.state !== 'passed' && !failures.length) ? { error: error || run.state } : {}),
     };
@@ -3550,6 +3573,7 @@ export function createFeature(ctx) {
     failures: [...(r.units?.failures ?? []), ...(r.suites?.failures ?? [])].map((f) => f.line),
     ...(r.error ? { error: String(r.error) } : {}),
     ...(r.asset_warning ? { asset_warning: String(r.asset_warning) } : {}),
+    ...(r.assets_refused?.length ? { assets_refused: r.assets_refused } : {}),
     ...(r.account_warning ? { account_warning: String(r.account_warning) } : {}),
   });
 

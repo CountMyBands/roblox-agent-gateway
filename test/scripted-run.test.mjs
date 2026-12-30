@@ -26,6 +26,7 @@ import {
   caseKind, caseLine, discoverTests, injectLuau, injectSteps, logLuau, luauLongString, mergeReports, multiCleanLuau, multiPollLuau, multiStartLuau, partition, pollLuau, readyLuau, requestLuau,
   omittedLine, salvageCases, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, overridesLuau, OVERRIDES_HEAD, suiteManual, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from '../src/features/scripted/harness.js';
+import { answerLines, compactAnswer } from '../src/features/scripted/answer.js';
 import { parseOverrides, resolveModule } from '../src/features/scripted/overrides.js';
 import {
   PLAYTESTS_SCRIPTED_NOT_RUN_TEXT, PLAYTESTS_SCRIPTED_CLIENTS_NEVER_CONNECTED_TEXT,
@@ -2713,6 +2714,40 @@ test('PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN: assets a copy failed to load are r
   eduFails = false;
   await s.run({ project: 'Game', suites: ['Round'], unit: false });
   assert.deepEqual(s.feature.assetWarnings(), []);
+});
+
+test('PLAYTESTS_SCRIPTED_ASSETS_REFUSED_TEXT: a run with failed cases says right before them which machine and account were refused assets, and keeps the ids; a passing run and other load failures say nothing', async () => {
+  const { projects } = oneProject(tmp());
+  const refused = (/** @type {number} */ id) => ({ t: 1, k: 'E', m: `Failed to load sound rbxassetid://${id}: User is not authorized to access Asset.` });
+  const other = { t: 1, k: 'E', m: 'Failed to load animation with sanitized ID rbxassetid://9: Animation failed to load' };
+  let log = [refused(71), refused(72), refused(71), other];
+  let status = 'fail';
+  const s = setup({
+    projects, machines: () => ['edu'], studioAccount: () => '@other_acct',
+    studio: (kind, target, code, dm) => (kind === 'log' ? JSON.stringify(dm === 'Client' ? log : [])
+      : kind === 'poll' ? JSON.stringify({ Id: s.sent.get(target).id, Ok: true, Result: { Ok: status === 'pass', Seconds: 1, Cases: [{ Suite: 'Round', Case: 'plays its sound', Status: status, Seconds: 1, Side: 'Client', Message: 'silent' }] } }) : undefined),
+  });
+  const run = async () => (await s.run({ project: 'Game', suites: ['Round'], unit: false })).value;
+  const r = await run();
+  assert.equal(r.assets_refused.length, 1);
+  assert.match(r.assets_refused[0], /^ASSETS REFUSED on edu \(Studio signed in as @other_acct\): Roblox gave that account no permission for 2 of the assets/);
+  assert.deepEqual([r.copies[0].assets_refused.count, r.copies[0].assets_refused.ids], [2, ['71', '72']]);
+  const answer = compactAnswer(r, { run: r.run, budget: 3000, verbose: false });
+  assert.equal(answer.verdict, 'failed', 'the verdict stays the tests\' own');
+  assert.equal(answer.lines[0], r.assets_refused[0]);
+  assert.match(answer.lines[1], /^FAIL Round > plays its sound/);
+  assert.equal(answer.copies[0].assets_refused, undefined, 'the ids are in the whole answer only');
+  assert.deepEqual(s.feature.runs.list().find((x) => x.id === r.run).games[0].assets_refused, r.assets_refused);
+
+  // Nothing refused (another load failure), then nothing failed: no line.
+  log = [other];
+  assert.equal((await run()).assets_refused, undefined);
+  log = [refused(71)];
+  status = 'pass';
+  const passed = await run();
+  assert.equal(passed.ok, true, JSON.stringify(passed));
+  assert.equal(passed.assets_refused, undefined);
+  assert.deepEqual(answerLines(passed, false).filter((l) => /REFUSED/.test(l)), []);
 });
 
 test('PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS: fewer different assets than the minimum give no warning', async () => {
