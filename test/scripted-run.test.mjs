@@ -3486,3 +3486,27 @@ test("a project hosted on another machine is refused, and the hub's folder of th
   assert.equal(none.value.verdict, 'refused');
   assert.match(none.value.error, /Hollow Game was not tested/);
 });
+
+test("Places agents can't playtest: run_playtest of a listed place is refused at once, and 'all' leaves it out", async () => {
+  const rootA = tmp(); const rootB = tmp();
+  const a = makeRepo(rootA); const b = makeRepo(rootB);
+  const list = {
+    map: { id: 'map', name: 'Big Map', projectPath: a.projectPath, placeIds: [10] },
+    game: { id: 'game', name: 'Alpha', projectPath: path.join(rootA, path.basename(a.projectPath)), placeIds: [20] }, // same repo
+    other: { id: 'other', name: 'Beta', projectPath: b.projectPath, placeIds: [30] },
+  };
+  const projects = { find: (q) => (list[q] ? { project: list[q] } : { error: 'no' }), list: () => Object.keys(list).map((id) => ({ id })) };
+  const values = (...ids) => ({ global: { 'playtests.placesAgentsCantPlaytest': ids } });
+  const s = setup({ projects, values: values('10') });
+  for (const args of [{}, { report: true }, { async: true }, { unit: true }]) {
+    const { value, result } = await s.run({ project: 'map', ...args });
+    assert.deepEqual([value.verdict, value.fault, result.isError], ['refused', 'yours', true]);
+    assert.match(value.error, /^Place 10 is on the Places agents can't playtest list in Settings: .* put it in a test copy of another place of the game\./);
+  }
+  assert.equal(s.feature.runs.list().length, 0, 'no run started');
+  const { value } = await s.run({ project: 'all', report: true });
+  assert.deepEqual(value.passing.map((p) => p.project).sort(), ['Alpha', 'Beta'], 'the same repo is tested in its other place');
+  assert.match(fs.readFileSync(value.report.markdown, 'utf8'), /- Big Map: Place 10 is on the Places agents can't playtest list/);
+  const all = setup({ projects, values: values('10', '20', '30') });
+  assert.equal((await all.run({ project: 'all' })).value.verdict, 'refused');
+});

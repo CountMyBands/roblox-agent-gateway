@@ -11,7 +11,7 @@ import { realClock } from '../studios/health.js';
 import { createPlaytestQueue } from './queue.js';
 import { createPlay } from './play.js';
 import { CONSOLE_FILTER_PROPERTIES, createConsole } from './console.js';
-import { playRefusal, playSetting, windowRefusal } from './agentPlay.js';
+import { placeRefusal, playRefusal, playSetting, windowRefusal } from './agentPlay.js';
 import { createEmulatedDevice } from './device.js';
 import { PLAYTESTS_AUTO_PICK_NOT_HERE_TEXT, PLAYTESTS_AUTO_PICK_SKIP_UNKNOWN_PLACE, PLAYTESTS_AUTO_PICK_SKIP_UNRESPONSIVE, PLAYTESTS_TRANSITION_TOOLS } from '../../constants/playtests.js';
 import { DEVICES_UPDATES_WAIT_FOR_TESTS_TEXT } from '../../constants/devices.js';
@@ -84,6 +84,7 @@ export function createFeature(ctx) {
         : !s.agentPlay ? `Play is turned off for agents here (${playSetting(rules, s.machine)})`
         : PLAYTESTS_AUTO_PICK_SKIP_UNKNOWN_PLACE && !place ? `its place is not known (${s.placeProblem || 'unpublished, or not read yet'})`
         : windowRefusal({ fullId: s.target_studio_id, owner: s.owner }) ? (s.owner === 'startPage' ? 'on its Start Page (no place open)' : "the user's own Studio")
+        : placeRefusal({ rules, fullId: s.target_studio_id, placeId: place?.placeId }) ? "its place is on the Places agents can't playtest list"
         : null;
       return { target_studio_id: s.target_studio_id, name: s.name, place, ...(excluded ? { excluded } : {}) };
     });
@@ -95,7 +96,7 @@ export function createFeature(ctx) {
       parse: (raw) => studios.parse(raw),
       studioState: (fullId) => studios.studioState(fullId),
       playRefusal: (fullId) => playRefusal({ rules, fullId, label: labelOf(fullId) }),
-      windowRefusal: (fullId) => windowRefusal({ fullId, owner: studios.ownerOf?.(fullId) }),
+      windowRefusal: (fullId) => windowRefusal({ fullId, owner: studios.ownerOf?.(fullId) }) ?? placeRefusal({ rules, fullId, placeId: studios.placeEntry?.(fullId)?.info?.placeId }),
       playtestCandidates,
       studioClosed: (fullId) => studios.studioClosed(fullId),
       machineDown,

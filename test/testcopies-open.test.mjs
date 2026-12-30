@@ -11,7 +11,7 @@ import { createFakeWorld } from '../src/machines/placeHostFake.js';
 import { createFeature as createLaunch } from '../src/features/launch/index.js';
 import { createFeature as createSignIn } from '../src/features/signIn/index.js';
 import { createFeature as createTestCopies } from '../src/features/testCopies/index.js';
-import { isOwnPlaceFile, parseProjectJson, projectPlaceId } from '../src/features/testCopies/project.js';
+import { bannedPlace, isOwnPlaceFile, parseProjectJson, projectPlaceId } from '../src/features/testCopies/project.js';
 import { isTestCopyFile } from '../src/machines/placeHost.js';
 import { NotConnected } from '../src/machines/backend.js';
 import { TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS, TEST_COPIES_TOOLS_LISTED_WAIT_MS } from '../src/constants/testCopies.js';
@@ -1698,4 +1698,38 @@ test("a failed open_test_copy says whose fault it is: a cut link the gateway's, 
   assert.deepEqual([cut.ok, cut.stage, cut.fault], [false, 'deliver', 'gateway']);
   assert.equal((await s.open({ project: 'nope' })).fault, 'yours');
   assert.equal((await s.open({ ticket: 'nope' })).fault, 'yours');
+});
+
+const OFF_LIMITS = 'playtests.placesAgentsCantPlaytest';
+const banned = (...ids) => ({ ...AGENT_ALLOWED, global: { [OFF_LIMITS]: ids } });
+
+test("Places agents can't playtest: no copy of a listed place, whatever way it is asked for, and nothing is saved, downloaded or opened", async () => {
+  const s = await setup();
+  s.rules.useValues(banned('555'));
+  s.studios.add('win', { id: 'main', name: 'Hollow Game (placeId: 555)', placeId: PLACE });
+  const file = path.join(s.dataDir, 'Some piece.rbxl');
+  fs.writeFileSync(file, 'x');
+  for (const args of [{}, { place_id: 555 }, { place_file: file }, { open: false }, { machine: 'agent' }]) {
+    const r = await s.open({ project: 'harbor', ...args }, { intent: 'Look at the map only' });
+    assert.equal(r.ok, false, JSON.stringify(args));
+    assert.ok(r.error.startsWith("Place 555 is on the Places agents can't playtest list in Settings: it is off limits for playtests and test copies on every machine, copies opened only to look included. Test the piece by itself instead: put it in a test copy of another place of the game."), r.error);
+    assert.equal(r.ticket, undefined);
+  }
+  assert.deepEqual([s.studios.saved, s.roblox.calls.length, s.hosts.get('agent').launches.length, s.tc.copies.list().length], [[], 0, 0, 0]);
+  assert.equal(s.decisions().filter((d) => d.rule === OFF_LIMITS && d.action === 'refuse').length, 5);
+  s.rules.useValues(banned('777'));
+  assert.equal((await s.open({ project: 'harbor' })).ok, true, 'another place on the list holds nothing here');
+});
+
+test("Places agents can't playtest: which place a copy would be of", () => {
+  const map = { placeIds: [10] }; const game = { placeIds: [10, 20] }; const none = { placeIds: [] };
+  assert.equal(bannedPlace(map, {}, []), null);
+  assert.equal(bannedPlace(map, {}, ['10']), 10);
+  assert.equal(bannedPlace(map, { place_file: '/x/house.rbxl' }, ['10']), 10, 'any file under a project that has only that place');
+  assert.equal(bannedPlace(game, { place_id: 10 }, ['10']), 10);
+  assert.equal(bannedPlace(game, { place_id: 20 }, ['10']), null);
+  assert.equal(bannedPlace(game, { place_file: 'C:\\Places\\10.rbxl' }, ['10']), 10, 'a file named for it');
+  assert.equal(bannedPlace(game, { place_file: '/x/place 20.rbxl' }, ['10']), null);
+  assert.equal(bannedPlace(none, { place_file: '/x/place_10.rbxlx' }, ['10']), 10);
+  assert.equal(bannedPlace(none, {}, ['10']), null);
 });

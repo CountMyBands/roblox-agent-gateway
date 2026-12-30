@@ -396,6 +396,18 @@ test("Places agents can't open: a pasted roblox.com/games link keeps its place i
   } finally { await g.close(); }
 });
 
+test("Places agents can't playtest: one list for every machine, next to the playtest order; it takes place ids only", async () => {
+  assert.deepEqual(S.PAGES.all.sections[0].rows.slice(0, 2), ['playtests.order', 'playtests.placesAgentsCantPlaytest']);
+  const rule = 'playtests.placesAgentsCantPlaytest';
+  const g = await startGateway([mockMachine('win')]);
+  try {
+    assert.match((await g.api('POST', '/settings', { rule, scope: 'global', value: ['map'] })).text, /must be place ids/);
+    assert.match((await g.api('POST', '/settings', { rule, scope: 'machine', target: 'win', value: ['1234'] })).text, /can't be set per machine/);
+    const good = await g.api('POST', '/settings', { rule, scope: 'global', value: ['1234'] });
+    assert.equal(good.status, 200, good.text);
+  } finally { await g.close(); }
+});
+
 test("a device changes its own machine's Mode (was Playtests here) and Test copies at once, nothing else (the user 2026-12-18: \"devices should be able to turn off their playtests / change their own max playtests\")", () => {
   const you = { hub: false, device: 'office_pc', mayChange: ['machines.mode', 'testCopies.maxPerMachine'] };
   assert.equal(API.deviceMayChange(you, 'machines.mode', 'office_pc'), true);

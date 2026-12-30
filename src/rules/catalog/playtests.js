@@ -34,6 +34,16 @@ export default [
     appliesTo: copies, v2: 'new in v3',
   }),
   defineRule({
+    id: 'playtests.placesAgentsCantPlaytest', title: "Places agents can't playtest", group,
+    type: t.list('placeId'), default: [], scopes: ['global'], safetyRail: true, level: 'essential',
+    why: "Published places agents never make a test copy of or start Play in, on any machine, by place id: one so large that every copy fills a machine's memory, say. Copies opened only to look count too. Your own Studios and clicks are not affected. Only you change this list, here.",
+    learnedFrom: { date: '2026-12-29', ref: 'the user 2026-12-29: "ban playtests from the map place, they take up too much memory. if an agent wants to test something its going to have to isolate it"' },
+    applies: 'immediately',
+    agentText: "Place {place} is on the Places agents can't playtest list in Settings: it is off limits for playtests and test copies on every machine, copies opened only to look included. Test the piece by itself instead: put it in a test copy of another place of the game.",
+    appliesTo: [...copies, ...play],
+    v2: 'new in v3',
+  }),
+  defineRule({
     id: 'playtests.takeOutFailingMachines', title: 'Take failing machines out of playtests', group,
     type: t.switch(), default: true, scopes: ['global', 'machine'], safetyRail: false, level: 'advanced',
     why: 'On: a machine that fails twice in a row to open and connect a test copy, or to get a multiplayer test’s server and players up, is tried with an empty place before it gets another playtest (after failed multiplayer tests, with a server and two players in it). If that works, the machine is fine and the failure is put down to the game. If it fails too, the machine gets no more playtests until a later try works; the tries come after longer and longer gaps. With every machine out, test runs wait and say why. Off: it keeps getting playtests, and one already out goes straight back.',

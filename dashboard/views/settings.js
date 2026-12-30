@@ -51,7 +51,7 @@ export const PAGES = {
       // Agents starting Play and recording video are the start_stop_play and video_capture switches under Tools
       // (their own settings were retired 2026-12-04, the user: "remove settings that are already other settings").
       // Which machine fills first (the user 2026-12-07: "like i can pick where playtests go?"): orderRows.
-      { title: 'Playtests', rows: ['playtests.order', 'playtests.takeOutFailingMachines', 'testCopies.saveSyncHolder', 'testCopies.hubSaveTimeoutSeconds', 'testCopies.idleCloseMinutes', 'testCopies.keepStudioOpen'] },
+      { title: 'Playtests', rows: ['playtests.order', 'playtests.placesAgentsCantPlaytest', 'playtests.takeOutFailingMachines', 'testCopies.saveSyncHolder', 'testCopies.hubSaveTimeoutSeconds', 'testCopies.idleCloseMinutes', 'testCopies.keepStudioOpen'] },
       { title: 'Blender', rows: ['blender.slots'] },
       { title: 'Overload', note: 'Only warns, stops nothing', rows: ['health.overload.cpuPercent', 'health.overload.memoryPercent', 'health.overload.seconds'] },
       { title: 'Tools', rows: ['@tools'] },
@@ -183,6 +183,7 @@ const LINE = {
   'devices.canChangeSettings': 'On every machine and the hub, except these permissions.',
   'devices.canManageMachines': 'Pair, rename, update and remove them.',
   'studio.launch.placesAgentsCantOpen': "Agents' open_place refuses these here. Your clicks and test copies still open.",
+  'playtests.placesAgentsCantPlaytest': 'No test copies of these on any machine, not even to look.',
   'machines.mode': "Developer: agents open Studios here. Playtest: test copies only. Both: either. Off: neither.", // a machine's page shows its chosen Mode's line instead (modeLine)
   'testCopies.maxPerMachine': "Every agent's and run_playtest's copy here. A server and 2 players count as 3.",
   'testCopies.saveSyncHolder': 'Before a copy, save the Studio syncing the game, on any machine.',
@@ -258,9 +259,10 @@ const LIST_EMPTY = {
   'capture.saveImage.allowedFolders': 'None: any folder.',
   'rojo.picker.folders': 'None: the usual ones, ~/Documents/GitHub first.',
   'studio.launch.placesAgentsCantOpen': 'None.',
+  'playtests.placesAgentsCantPlaytest': 'None.',
 };
 /** The greyed example in a list row's new-item box. */
-const LIST_HINT = { 'transfer.insert.allowedFolders': '~/Documents/MyModels', 'capture.saveImage.allowedFolders': '~/Pictures/Screenshots', 'rojo.picker.folders': '~/Code', 'studio.launch.placesAgentsCantOpen': 'Place id or its roblox.com/games link' };
+const LIST_HINT = { 'transfer.insert.allowedFolders': '~/Documents/MyModels', 'capture.saveImage.allowedFolders': '~/Pictures/Screenshots', 'rojo.picker.folders': '~/Code', 'studio.launch.placesAgentsCantOpen': 'Place id or its roblox.com/games link', 'playtests.placesAgentsCantPlaytest': 'Place id or its roblox.com/games link' };
 
 /**
  * A typed place id as the list keeps it: the digits alone, also from a pasted roblox.com/games/<id> link.

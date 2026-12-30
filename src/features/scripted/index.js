@@ -78,6 +78,7 @@ import {
   PLAYTESTS_MACHINE_GAME_FAULT_TEXT, PLAYTESTS_MACHINE_TRIAL_CLIENTS, PLAYTESTS_MACHINE_TRIAL_DID_TEXT, PLAYTESTS_MACHINE_VERDICT_TEXT, PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR, PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT, PLAYTESTS_SCRIPTED_REPORT_UNREADABLE_TEXT, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT,
 } from '../../constants/playtests.js';
 import { createAgentTests } from './agentTests.js';
+import { bannedPlace } from '../testCopies/project.js';
 import { createMachineHealth } from './machineHealth.js';
 import { causeOf } from '../launch/copyStreaks.js';
 import { createNetwork, parseNetwork } from './network.js';
@@ -2718,6 +2719,8 @@ export function createFeature(ctx) {
       if (!project?.projectPath) continue;
       const away = hostedElsewhere(project);
       if (away) { elsewhere.push(away); continue; }
+      const offLimits = placeOffLimits(project);
+      if (offLimits) { elsewhere.push(`${project.name}: ${offLimits}`); continue; }
       const repo = path.dirname(project.projectPath).toLowerCase();
       if (PLAYTESTS_SCRIPTED_ALL_MEANS_ONE_PER_REPO && seen.has(repo)) continue;
       seen.add(repo);
@@ -2953,6 +2956,13 @@ export function createFeature(ctx) {
     return refusedAnswer(error);
   }
 
+  /** Why a project may not be tested (playtests.placesAgentsCantPlaytest), put down as a Decision, or null. @param {Project} project @returns {string|null} */
+  function placeOffLimits(project) {
+    const place = bannedPlace(project, {}, ctx.rules.get('playtests.placesAgentsCantPlaytest'));
+    if (!place) return null;
+    return activity.decide({ rule: 'playtests.placesAgentsCantPlaytest', action: 'refuse', summary: `Refused run_playtest of ${project.name}: place ${place} is on the Places agents can't playtest list`, detail: { place, project: project.id } }).forAgent();
+  }
+
   /** D1: a call that started nothing (a bad argument, an unknown run): verdict refused, the caller's to fix. @param {string} error @param {Record<string, *>} [extra] */
   const refusedAnswer = (error, extra = {}) => ({ value: { ok: false, verdict: 'refused', fault: 'yours', ...extra, error }, isError: true });
 
@@ -3146,6 +3156,8 @@ export function createFeature(ctx) {
       if ('error' in found) return refusedAnswer(found.error);
       const away = hostedElsewhere(found.project);
       if (away) return refusedAnswer(away);
+      const offLimits = placeOffLimits(found.project);
+      if (offLimits) return refusedAnswer(offLimits);
       projects = [found.project];
     }
     // change and source_dir: which code (sources.js). Everything else about them is read as the run starts.

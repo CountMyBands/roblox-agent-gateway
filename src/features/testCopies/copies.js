@@ -28,7 +28,7 @@ import { isJsonObject, readStore, writeFileAtomic } from '../../core/files.js';
 import { fill, errorText } from '../../core/text.js';
 import { refusalFault } from '../../core/fault.js';
 import { baseName, isPlaceFile, isTestCopyFile, processesShown, sameFile, withLogPlaces } from '../../machines/placeHost.js';
-import { hubFolder, isOwnPlaceFile, placeFileMismatch, placeFileName, projectPlaceId, servedPlaceIds } from './project.js';
+import { bannedPlace, hubFolder, isOwnPlaceFile, placeFileMismatch, placeFileName, projectPlaceId, servedPlaceIds } from './project.js';
 import { signedOutMessage } from '../signIn/scan.js';
 import {
   TEST_COPIES_CLOSE_MATCHES_PID_AND_FILE, TEST_COPIES_DELETE_ON_CLOSE, TEST_COPIES_DOWNLOAD_ERROR_CHARS, TEST_COPIES_DOWNLOAD_MIN_BYTES,
@@ -1279,6 +1279,11 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     const found = deps.projects.find(args.project);
     if ('error' in found) return { ok: false, error: found.error, fault: 'yours' };
     const project = found.project;
+    // The user's list of places no copy is made of: refused before anything is saved, downloaded or waited for.
+    const banned = bannedPlace(project, args, rules.get('playtests.placesAgentsCantPlaytest'));
+    if (banned) {
+      return refuse({ rule: 'playtests.placesAgentsCantPlaytest', summary: `Refused a test copy of ${project.name}: place ${banned} is on the Places agents can't playtest list`, detail: { place: banned, project: project.id } });
+    }
     const place = placeOf(project, args);
     if ('refusal' in place) return place.refusal;
     // TEST_COPIES_SAVE_HUB_STUDIOS_FIRST: before any room is taken or waited for, so a slow save holds none.
