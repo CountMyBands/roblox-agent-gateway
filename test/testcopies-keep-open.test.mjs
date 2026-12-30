@@ -277,6 +277,34 @@ test('the machine leaving playtests, or the gateway stopping, ends the empty Stu
   assert.deepEqual([starting.kept().length, starting.host.processes.size], [0, 0]);
 });
 
+test('a machine out of the playtest pool keeps no empty Studio, after a copy or a Blender job, until it is back', async () => {
+  const s = await setup({ maxPerMachine: 2 });
+  let out = false;
+  s.router.outOfPlaytests = () => out;
+  await s.once();
+  const [warm] = s.kept();
+  assert.ok(warm);
+  const r = await s.open({ project: 'harbor' });
+  await s.pass(40);
+  const blender = () => s.tc.copies.claimBlender({ id: 'b', asked: null, purpose: 'Export', machines: () => ({ candidates: ['agent'] }), weight: () => 1 });
+  await s.close(r.opened.target_studio_id);
+  await s.pass(40);
+  assert.equal(s.kept().length, 1);
+
+  out = true;
+  const before = s.homes();
+  const job = await blender();
+  await s.sweep();
+  assert.equal(s.kept().length, 0, 'ended: no copy goes there');
+  job.release();
+  await s.pass(60);
+  assert.equal(s.homes(), before, 'none starts once Blender is done');
+
+  out = false;
+  await s.once();
+  assert.equal(s.kept().length, 1, 'back in the pool: the next copy leaves one again');
+});
+
 test('an empty Studio a gateway that crashed left behind is ended by the next one', async () => {
   const s = await setup();
   await s.once();
