@@ -7,7 +7,8 @@
 //   Cycles begins its first render or bake (so an export does not wait for it), unless the script chose one. That is
 //   where cycles.engine.create is called: Blender tells its bake handlers nothing about a bake a script starts. A script that sets
 //   cycles.device = 'CPU', or picks its devices itself, keeps what it set; so does a .blend saved that way.
-//   No card Cycles can use: it renders on the processor.
+//   No card Cycles can use: it renders on the processor. That includes a card whose driver is older than this Blender
+//   needs: Cycles still lists it, then renders on the processor without a word, so its own has_active_device() is asked.
 //   read_factory_settings, which most scripts begin with, puts Blender's own defaults back: a load_post handler that
 //   survives it sets ours again.
 import { BLENDER_CARD_KINDS } from '../constants/blender.js';
@@ -36,15 +37,16 @@ def _agent_gateway_card():
         cycles = bpy.context.preferences.addons.get('cycles')
         return cycles.preferences if cycles else None
 
-    def in_use(prefs):
-        kind = prefs.compute_device_type
-        return [] if kind == 'NONE' else [d for d in prefs.devices if d.use and d.type == kind]
+    def chosen(prefs):
+        return sorted({d.name for d in prefs.devices if d.use and d.type == prefs.compute_device_type})
 
     def default_to_card(*_):
         if preferences() and bpy.context.scene:
             type(bpy.context.scene.cycles).device = bpy.props.EnumProperty(
                 name='Device', description='Device to use for rendering',
                 items=[('CPU', 'CPU', 'Use CPU for rendering', 0), ('GPU', 'GPU Compute', 'Use GPU compute device for rendering', 1)], default='GPU')
+
+    old_driver = []
 
     def find_card(prefs):
         for kind in kinds:
@@ -56,7 +58,9 @@ def _agent_gateway_card():
             if any(d.type == kind for d in prefs.devices):
                 for d in prefs.devices:
                     d.use = d.type == kind
-                return
+                if prefs.has_active_device():
+                    return
+                old_driver[:] = chosen(prefs)
         prefs.compute_device_type = 'NONE'
 
     rendering = []
@@ -71,8 +75,13 @@ def _agent_gateway_card():
             # A Mac starts with Metal chosen, but its devices not looked for yet: Cycles would find none.
             if prefs.compute_device_type == 'NONE' or not len(prefs.devices):
                 find_card(prefs)
-            cards = in_use(prefs)
-            on = ' + '.join(sorted({d.name for d in cards})) + ' (' + prefs.compute_device_type + ')' if cards else 'the processor: no graphics card here that Cycles can use'
+            cards = chosen(prefs)
+            if cards and prefs.has_active_device():
+                on = ' + '.join(cards) + ' (' + prefs.compute_device_type + ')'
+            elif cards or old_driver:
+                on = 'the processor: the driver of ' + ' + '.join(cards or old_driver) + ' is too old for this Blender'
+            else:
+                on = 'the processor: no graphics card here that Cycles can use'
         with open(notes, 'a', encoding='utf-8') as f:
             f.write(on + '\\n')
 
