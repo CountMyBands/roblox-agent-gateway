@@ -1280,10 +1280,12 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     if ('error' in found) return { ok: false, error: found.error, fault: 'yours' };
     const project = found.project;
     // The user's list of places no copy is made of: refused before anything is saved, downloaded or waited for.
-    const banned = bannedPlace(project, args, rules.get('playtests.placesAgentsCantPlaytest'));
-    if (banned) {
-      return refuse({ rule: 'playtests.placesAgentsCantPlaytest', summary: `Refused a test copy of ${project.name}: place ${banned} is on the Places agents can't playtest list`, detail: { place: banned, project: project.id } });
-    }
+    const offLimits = () => {
+      const banned = bannedPlace(project, args, rules.get('playtests.placesAgentsCantPlaytest'));
+      return banned ? refuse({ rule: 'playtests.placesAgentsCantPlaytest', summary: `Refused a test copy of ${project.name}: place ${banned} is on the Places agents can't playtest list`, detail: { place: banned, project: project.id } }) : null;
+    };
+    const listed = offLimits();
+    if (listed) return listed;
     const place = placeOf(project, args);
     if ('refusal' in place) return place.refusal;
     // TEST_COPIES_SAVE_HUB_STUDIOS_FIRST: before any room is taken or waited for, so a slow save holds none.
@@ -1301,9 +1303,25 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       if ('problem' in r) return refuse(r.problem);
       return make({ args, purpose, hub, project, place, saved, machine, reach: r, slot: null, waited: 0 });
     }
-    const picked = await claim(asked, room, scripted);
-    if ('refusal' in picked) return picked.refusal;
-    return openClaimed(picked, { args, purpose, hub, project, place, saved, scripted, room, callCtx });
+    // The list again while the copy waits, for room and for its launch turn: a place put on it meanwhile gets no copy.
+    /** @type {Record<string, *>|null} */
+    let barred = null;
+    const beforeLaunch = room?.beforeLaunch;
+    /** @type {Room} */
+    const waiting = {
+      ...room,
+      giveUp: () => room?.giveUp?.() ?? (barred ??= offLimits())?.error,
+      ...(beforeLaunch ? { beforeLaunch: async () => { await beforeLaunch(); barred ??= offLimits(); if (barred) throw new Error(barred.error); } } : {}),
+    };
+    const picked = await claim(asked, waiting, scripted);
+    if ('refusal' in picked) return barred ?? picked.refusal;
+    try {
+      const made = await openClaimed(picked, { args, purpose, hub, project, place, saved, scripted, room: waiting, callCtx });
+      return barred ?? made;
+    } catch (e) {
+      if (barred) return barred;
+      throw e;
+    }
   }
 
   /**

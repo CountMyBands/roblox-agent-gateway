@@ -3507,6 +3507,29 @@ test("Places agents can't playtest: run_playtest of a listed place is refused at
   const { value } = await s.run({ project: 'all', report: true });
   assert.deepEqual(value.passing.map((p) => p.project).sort(), ['Alpha', 'Beta'], 'the same repo is tested in its other place');
   assert.match(fs.readFileSync(value.report.markdown, 'utf8'), /- Big Map: Place 10 is on the Places agents can't playtest list/);
+  assert.equal(value.verdict, 'passed', 'a place left out fails nothing');
+  assert.equal(value.left_out.length, 1);
+  assert.match(value.left_out[0], /^Big Map: Place 10 is on the Places agents can't playtest list/);
+  assert.equal(value.hosted_elsewhere, undefined);
+  for (const args of [{ clients: 2 }, { copies: 3 }]) assert.equal((await s.run({ project: 'map', ...args })).value.verdict, 'refused');
   const all = setup({ projects, values: values('10', '20', '30') });
   assert.equal((await all.run({ project: 'all' })).value.verdict, 'refused');
+
+  // Listed while its copy waits: left out like the others, and the rest still counts.
+  const barred = "Place 10 is on the Places agents can't playtest list in Settings";
+  const late = (off) => {
+    const w = setup({ projects, values: values(), open: async (args, { target }) => {
+      if (!off.includes(args.project)) return null;
+      w.rules.useValues(values(...off.map((id) => String(list[id].placeIds[0]))));
+      return { ok: false, error: barred, fault: 'yours' };
+    } });
+    return w;
+  };
+  delete list.game;
+  const some = (await late(['map']).run({ project: 'all', report: true })).value;
+  assert.deepEqual([some.verdict, some.projects ?? some.passing.map((p) => p.project)].flat().map((p) => p.project ?? p), ['passed', 'Beta'], JSON.stringify(some));
+  assert.match(some.left_out[0], /^Big Map: .*Place 10 is on the Places agents can't playtest list/);
+  assert.match(fs.readFileSync(some.report.markdown, 'utf8'), /- Big Map: .*Place 10 is on/);
+  const nothing = (await late(['map', 'other']).run({ project: 'all' })).value;
+  assert.deepEqual([nothing.verdict, nothing.fault, nothing.left_out.length], ['untested', 'yours', 2], JSON.stringify(nothing));
 });

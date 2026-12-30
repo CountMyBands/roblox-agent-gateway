@@ -72,7 +72,7 @@ import { createCodeCheck, deliveryError } from './codeCheck.js';
 import { createScriptList, emptyRoot, shownPath, shownScript } from './scriptList.js';
 import { placeScriptEntries } from './placeScripts.js';
 import { sourceHash } from './layers.js';
-import { compactAnswer, pageAnswer, verdictIsError, verdictOf } from './answer.js';
+import { casesRan, compactAnswer, pageAnswer, verdictIsError, verdictOf } from './answer.js';
 import {
   PLAYTESTS_SCRIPTED_SOURCES_WRONG_TEXT, PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES, PLAYTESTS_SCRIPTED_DELIVERY_TEXT, PLAYTESTS_SCRIPTED_CLIENT_SEES_TEXT, PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT, PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_NO_LIST_TEXT, PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS,
   PLAYTESTS_MACHINE_GAME_FAULT_TEXT, PLAYTESTS_MACHINE_TRIAL_CLIENTS, PLAYTESTS_MACHINE_TRIAL_DID_TEXT, PLAYTESTS_MACHINE_VERDICT_TEXT, PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR, PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT, PLAYTESTS_SCRIPTED_REPORT_UNREADABLE_TEXT, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT,
@@ -2687,7 +2687,7 @@ export function createFeature(ctx) {
     return path.join(reportDir(), `${name}-${stamp}-${id.replace(/^run_/, '')}`);
   }
 
-  /** @param {Record<string, *>[]} results @param {string} base from reportBase @param {string[]} [elsewhere] projects left out (hostedElsewhere) */
+  /** @param {Record<string, *>[]} results @param {string} base from reportBase @param {string[]} [elsewhere] why each project was left out (allProjects) */
   function writeReport(results, base, elsewhere) {
     const when = new Date(now());
     files.mkdir(path.dirname(base));
@@ -2704,7 +2704,8 @@ export function createFeature(ctx) {
 
   /**
    * Every Rojo project on the hub, one per repo (PLAYTESTS_SCRIPTED_ALL_MEANS_ONE_PER_REPO), and why each one hosted
-   * on another machine is left out. @returns {{projects: Project[], elsewhere: string[]}}
+   * on another machine (elsewhere) or on the user's list (leftOut) is left out.
+   * @returns {{projects: Project[], elsewhere: string[], leftOut: string[]}}
    */
   function allProjects() {
     const projects = need('projects');
@@ -2713,6 +2714,8 @@ export function createFeature(ctx) {
     const out = [];
     /** @type {string[]} */
     const elsewhere = [];
+    /** @type {string[]} */
+    const leftOut = [];
     for (const listed of projects.list?.() ?? []) {
       const found = projects.find(listed.id);
       const project = 'project' in found ? found.project : null;
@@ -2720,13 +2723,13 @@ export function createFeature(ctx) {
       const away = hostedElsewhere(project);
       if (away) { elsewhere.push(away); continue; }
       const offLimits = placeOffLimits(project);
-      if (offLimits) { elsewhere.push(`${project.name}: ${offLimits}`); continue; }
+      if (offLimits) { leftOut.push(`${project.name}: ${offLimits}`); continue; }
       const repo = path.dirname(project.projectPath).toLowerCase();
       if (PLAYTESTS_SCRIPTED_ALL_MEANS_ONE_PER_REPO && seen.has(repo)) continue;
       seen.add(repo);
       out.push(project);
     }
-    return { projects: out, elsewhere };
+    return { projects: out, elsewhere, leftOut };
   }
 
   // ------------------------------------------------------------ recent runs
@@ -2956,9 +2959,12 @@ export function createFeature(ctx) {
     return refusedAnswer(error);
   }
 
+  /** @param {Project} project */
+  const offLimitsPlace = (project) => bannedPlace(project, {}, ctx.rules.get('playtests.placesAgentsCantPlaytest'));
+
   /** Why a project may not be tested (playtests.placesAgentsCantPlaytest), put down as a Decision, or null. @param {Project} project @returns {string|null} */
   function placeOffLimits(project) {
-    const place = bannedPlace(project, {}, ctx.rules.get('playtests.placesAgentsCantPlaytest'));
+    const place = offLimitsPlace(project);
     if (!place) return null;
     return activity.decide({ rule: 'playtests.placesAgentsCantPlaytest', action: 'refuse', summary: `Refused run_playtest of ${project.name}: place ${place} is on the Places agents can't playtest list`, detail: { place, project: project.id } }).forAgent();
   }
@@ -3147,10 +3153,10 @@ export function createFeature(ctx) {
     if (query.toLowerCase() === 'all') {
       const all = allProjects();
       projects = all.projects;
-      if (all.elsewhere.length) {
-        if (!projects.length) return refusedAnswer(all.elsewhere.join(' '));
-        args = { ...args, elsewhere: all.elsewhere };
-      }
+      const notTested = [...all.leftOut, ...all.elsewhere];
+      if (notTested.length && !projects.length) return refusedAnswer(notTested.join(' '));
+      if (all.elsewhere.length) args = { ...args, elsewhere: all.elsewhere };
+      if (all.leftOut.length) args = { ...args, leftOut: all.leftOut };
     } else {
       const found = need('projects').find(query);
       if ('error' in found) return refusedAnswer(found.error);
@@ -3217,6 +3223,9 @@ export function createFeature(ctx) {
       ...(idem ? { idempotencyKey: idem.key, argsDigest: idem.digest } : {}),
     };
     // The report's name is fixed now, so the run can say where it will be while it runs.
+    /** Why each project of an 'all' run was left out; one put on the user's list while the run waited joins them. @type {string[]} */
+    const leftOut = [...(args.leftOut ?? [])];
+    const notTested = () => [...leftOut, ...(args.elsewhere ?? [])];
     const base = args.report === true ? reportBase(record.project, startedAt, record.id) : null;
     if (base) record.report = { markdown: `${base}.md`, json: `${base}.json` };
     recent.unshift(record);
@@ -3250,11 +3259,16 @@ export function createFeature(ctx) {
         if (projects.length === 1) {
           const result = await runProject(projects[0], args, runCtx, onOpened, record.id);
           results = [result];
-          if (base) result.report = writeReport([result], base, args.elsewhere);
+          if (base) result.report = writeReport([result], base, notTested());
           value = result;
         } else {
           results = await Promise.all(projects.map((project) => runProject(project, { ...args, copies: args.copies || maxCopies() }, runCtx, onOpened, `${record.id}-${project.id}`)
             .catch((e) => ({ project: { id: project.id, name: project.name }, ok: false, error: errorText(e) }))));
+          // Its place was put on the user's list while it waited, so nothing of it ran: left out like the others, not failed.
+          const nowOffLimits = new Set(results.filter((r, i) => r.error && !casesRan(r) && offLimitsPlace(projects[i])));
+          for (const r of nowOffLimits) leftOut.push(`${r.project.name}: ${r.error}`);
+          const allOff = nowOffLimits.size === results.length;
+          results = results.filter((r) => !nowOffLimits.has(r));
           const tested = results.filter((r) => !r.untested);
           value = {
             ok: tested.every((r) => r.ok),
@@ -3262,17 +3276,19 @@ export function createFeature(ctx) {
             failing: tested.filter((r) => !r.ok),
             passing: tested.filter((r) => r.ok).map((r) => ({ project: r.project.name, units: passedText(r.units), suites: passedText(r.suites), seconds: r.seconds, ...(r.manual_note ? { manual_note: r.manual_note } : {}), ...(r.wire ? { wire: r.wire } : {}), ...(r.notes ? { notes: r.notes } : {}) })),
             no_tests: results.filter((r) => r.untested).map((r) => r.project.name),
+            ...(allOff ? { ok: false, error: leftOut.join(' '), fault: 'yours' } : {}),
           };
-          if (base) value.report = writeReport(results, base, args.elsewhere);
+          if (base) value.report = writeReport(results, base, notTested());
         }
       } catch (e) {
         value = { ok: false, error: errorText(e) };
         results = [{ project: { name: record.project }, ...value }];
         // report: true writes one even for a run that broke, so the agent finds an answer there.
-        if (base) { try { value.report = writeReport(results, base, args.elsewhere); } catch { /* the error answer still goes back */ } }
+        if (base) { try { value.report = writeReport(results, base, notTested()); } catch { /* the error answer still goes back */ } }
       }
       value.run = record.id;
       if (args.elsewhere) value.hosted_elsewhere = args.elsewhere;
+      if (leftOut.length) value.left_out = leftOut;
       if (cancelled.delete(record.id)) { value.ok = false; value.cancelled = true; value.error = value.error ?? PLAYTESTS_SCRIPTED_CANCEL_TEXT; }
       if (projects.length !== 1 && results.some((r) => r.requeued)) value.requeued = results.reduce((n, r) => n + (Number(r.requeued) || 0), 0);
       if (args.verbose === true) value.verbose = true;

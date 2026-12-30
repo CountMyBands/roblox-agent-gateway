@@ -1721,6 +1721,36 @@ test("Places agents can't playtest: no copy of a listed place, whatever way it i
   assert.equal((await s.open({ project: 'harbor' })).ok, true, 'another place on the list holds nothing here');
 });
 
+test("Places agents can't playtest: a place listed while copies wait in line gets none of them, and its open copy is left alone", async () => {
+  const cap = { machines: { agent: { 'machines.mode': 'both', 'testCopies.maxPerMachine': 1 } } };
+  const s = await setup({ values: cap });
+  const host = s.hosts.get('agent');
+  const open = await s.open({ project: 'harbor', purpose: 'already open' });
+  assert.equal(open.opened.status, 'connected', JSON.stringify(open));
+  // One waits as an agent's ticket, one as a run's copy with two players.
+  const ticket = await s.open({ project: 'harbor', purpose: 'agent' });
+  assert.equal(ticket.status, 'queued');
+  const run = s.tc.copies.open({ project: 'harbor', purpose: 'run' }, { room: { waitMs: Infinity, weight: 3 } });
+  await s.clock.sleep(1_000);
+  assert.equal(s.tc.copies.waitingForRoom(), 2);
+  s.rules.useValues({ ...cap, global: { [OFF_LIMITS]: ['555'] } });
+  for (const r of [await run, await collect(s, ticket.ticket)]) {
+    assert.equal(r.ok, false, JSON.stringify(r));
+    assert.match(r.error, /^Place 555 is on the Places agents can't playtest list/);
+  }
+  assert.equal(s.tc.copies.waitingForRoom(), 0);
+  assert.equal(host.launches.length, 1, 'nothing else was opened');
+  assert.deepEqual(s.tc.copies.list().map((c) => [c.purpose, c.state]), [['already open', 'open']]);
+});
+
+test("Places agents can't playtest: a place listed while a run's copy waits for its launch turn is not opened, and its room is free again", async () => {
+  const s = await setup();
+  const r = await s.tc.copies.open({ project: 'harbor', purpose: 'run' }, { room: { waitMs: Infinity, beforeLaunch: async () => { s.rules.useValues(banned('555')); } } });
+  assert.match(r.error, /^Place 555 is on the Places agents can't playtest list/);
+  assert.equal(s.hosts.get('agent').launches.length, 0);
+  assert.equal(s.tc.copies.openCount('agent'), 0);
+});
+
 test("Places agents can't playtest: which place a copy would be of", () => {
   const map = { placeIds: [10] }; const game = { placeIds: [10, 20] }; const none = { placeIds: [] };
   assert.equal(bannedPlace(map, {}, []), null);
