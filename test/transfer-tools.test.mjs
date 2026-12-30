@@ -97,6 +97,8 @@ function fakeStudios({ noNetwork = false, denied = [], payloadBytes = 128, studi
     if (code.startsWith('--[[gateway:inline-paste-chunk]]')) {
       const key = constant('KEY');
       const index = constant('INDEX');
+      // As Studio does: a StringValue takes fewer than 200,000 characters.
+      if (constant('DATA').length >= 200_000) return textResult('Unable to assign property Value. Provided string length (200000) is greater than or equal to max length (200000)', true);
       if (index === 1) stash.set(key, []);
       stash.get(key)[index - 1] = constant('DATA');
       return text({ index, stored: constant('DATA').length });
@@ -442,6 +444,18 @@ test('readModelFile: only from the folders insert_instance may read, a refusal a
   try {
     assert.equal(f.feature.readModelFile(path.join(allowed, 'a.rbxmx')).bytes?.toString(), '<roblox version="4"></roblox>');
     assert.match(f.feature.readModelFile(path.join(tmpDir(), 'b.rbxm')).error, /./);
+  } finally { await f.close(); }
+});
+
+test('insert_instance inline: a file longer than one piece goes in whole, in pieces a StringValue takes', async () => {
+  const allowed = tmpDir();
+  const model = path.join(allowed, 'big.rbxmx');
+  fs.writeFileSync(model, `<roblox version="4"><Item class="Model" referent="RBX0"><Properties><string name="Name">Big</string></Properties></Item><!--${'x'.repeat(400_000)}--></roblox>`);
+  const f = await fixture({ values: { global: { 'transfer.insert.allowedFolders': [allowed] } }, studio: { noNetwork: true } });
+  try {
+    const inserted = jsonText(await f.call('insert_instance', { target_studio_id: 'test:alpha', file_path: model, destination_parent: 'game.ReplicatedStorage' }));
+    assert.equal(inserted.ok, true, JSON.stringify(inserted));
+    assert.deepEqual([inserted.mode, inserted.bytes, inserted.instances], ['inline', fs.statSync(model).size, ['Big (Model)']]);
   } finally { await f.close(); }
 });
 
