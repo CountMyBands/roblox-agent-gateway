@@ -28,7 +28,8 @@ import { listPath, namesText, shownScript } from './scriptList.js';
  * @typedef {import('./scriptList.js').ScriptList} ScriptList
  * @typedef {import('./scriptList.js').Checked} Checked
  * @typedef {{text: string, isError: boolean, fault?: string}} Answer
- * @typedef {{list: ScriptList, stamp: string, placeFile: string}} Wanted  the copy's list, the mark a copy that holds it gets, and the name of the project's list of place-only scripts
+ * @typedef {{list: ScriptList, stamp: string, placeFile: string, settings?: ((target: string, side: string, datamodel: 'Edit'|'Server'|'Client') => Promise<void>)|null}} Wanted
+ *   the copy's list, the mark a copy that holds it gets, the name of the project's list of place-only scripts, and what throws when the settings the run set do not hold on a side
  * @typedef {{label: string, halt: () => void}} Who     the run, and what throws once it is cancelled
  * @typedef {{confirmed: number, not_there?: Record<string, number>, seconds: number}} Side
  *   confirmed: scripts this side has, each the run's; not_there: listed scripts it does not have, by service
@@ -90,6 +91,7 @@ export function createCodeCheck({ luau, callFault, lostError, activity, now, sle
     const c = await look(target, datamodel, wanted, who);
     const what = wrongWith(wanted.list, c, wanted.stamp);
     if (what) throw deliveryError(fill(PLAYTESTS_SCRIPTED_SOURCES_WRONG_IN_PLAY_TEXT, { side, what }));
+    await wanted.settings?.(target, side, datamodel);
     return sideOf(c);
   }
 
@@ -101,6 +103,7 @@ export function createCodeCheck({ luau, callFault, lostError, activity, now, sle
       if (what) throw deliveryError(fill(PLAYTESTS_SCRIPTED_SOURCES_WRONG_TEXT, { what }));
       const { Count, Names } = c.Unlisted;
       if (Count > 0) throw sourceError(fill(PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_UNLISTED_TEXT, { count: `${Count} script${Count === 1 ? '' : 's'}`, file: wanted.placeFile, names: namesText(Names.map(shownScript), Count) }), 'yours');
+      await wanted.settings?.(target, 'the copy', 'Edit');
       return c;
     },
     /** @param {string} target @param {Wanted} wanted @param {Who} who @returns {Promise<{server: Side, clients: Side[]}>} */

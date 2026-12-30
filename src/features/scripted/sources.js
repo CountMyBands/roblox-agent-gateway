@@ -26,6 +26,7 @@ import { sleep as realSleep } from '../../core/sleep.js';
 import { parseJsonc } from '../../core/jsonc.js';
 import { createGitSources } from './gitSources.js';
 import { diskLayer, each, isIn, sha256, sourceError, sourceHash } from './layers.js';
+import { gameFileOf } from './placeRows.js';
 import { placeScriptsFileOf, readPlaceScripts } from './placeScripts.js';
 import { namesText } from './scriptList.js';
 
@@ -172,6 +173,8 @@ export async function planOf(layer, projectFile) {
   await addProject(projectFile, await layer.look(projectFile), true);
   const placeList = await layer.look(placeScriptsFileOf(projectFile));
   if (placeList?.kind === 'file') plan.files.set(placeScriptsFileOf(projectFile), placeList);
+  const gameFile = await layer.look(gameFileOf(path.dirname(projectFile)));
+  if (gameFile?.kind === 'file') plan.files.set(gameFileOf(path.dirname(projectFile)), gameFile);
   // The harness and the tests, mapped by the project or not; a Controller linked to a shared framework's brings the
   // Runner beside it (harness.js discoverTests).
   const { serverDir, clientDir } = await harnessDirsIn(layer, path.dirname(projectFile));

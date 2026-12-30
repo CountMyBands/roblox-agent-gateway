@@ -60,13 +60,16 @@ import {
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS, PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS, PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS,
   PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE, PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS, PLAYTESTS_SCRIPTED_HOSTED_ELSEWHERE_TEXT,
+  PLAYTESTS_SCRIPTED_FOREIGN_PLACE_TEXT, PLAYTESTS_SCRIPTED_GAME_FILE, PLAYTESTS_SCRIPTED_MARKS_NOT_READ_TEXT, PLAYTESTS_SCRIPTED_OTHER_PLACE_TEXT, PLAYTESTS_SCRIPTED_PLACE_LINES_UNUSED_TEXT, PLAYTESTS_SCRIPTED_PLACE_NEEDS_FILE_TEXT,
+  PLAYTESTS_SCRIPTED_PLACE_NO_ROW_TEXT, PLAYTESTS_SCRIPTED_PLACE_ROW_NOT_SET_TEXT, PLAYTESTS_SCRIPTED_PLACE_UNSET, PLAYTESTS_SCRIPTED_SETTINGS_NOT_TAKEN_TEXT,
 } from '../../constants/playtests.js';
 import {
-  countCases, discoverTests, hasHarness, injectSteps, logLuau, mergeReports, noPassReasons, notRunCase, notRunReasons, playersLuau, multiCleanLuau, multiPollLuau, multiStartLuau, multiTrialLuau, nodeFiles, partition, pollLuau, readyLuau,
-  REPORT_PART, reportMarkdown, requestLuau, round, salvageCases, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, unitAckLuau, overridesLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, UNITS_SUITE, SUITES_FOLDER,
+  countCases, discoverTests, hasHarness, injectSteps, logLuau, mergeReports, noPassReasons, notRunCase, notRunReasons, playersLuau, multiCleanLuau, multiPollLuau, multiStartLuau, multiTrialLuau, nodeFiles, partition, spread, pollLuau, readyLuau,
+  REPORT_PART, reportMarkdown, requestLuau, round, salvageCases, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, unitAckLuau, overridesLuau, readSettingsLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, UNITS_SUITE, SUITES_FOLDER,
   manualSkippedText, helperNamedText, suiteHelper, suiteManual, unitHelpers, unitModules, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from './harness.js';
 import { parseOverrides, resolveModule } from './overrides.js';
+import { gameFileOf, notRead, parsePlace, placeText, planPlaces, planSettings, readBack, readGameFile, refusedOverride, suitePlace } from './placeRows.js';
 import { createSources } from './sources.js';
 import { createCodeCheck, deliveryError } from './codeCheck.js';
 import { createScriptList, emptyRoot, shownPath, shownScript } from './scriptList.js';
@@ -403,13 +406,14 @@ export function createFeature(ctx) {
    * Sets the run's overrides in this copy's settings module (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY) and answers each
    * key's old and new value, a Decision; throws when one does not resolve. A transient Studio error sends it again (it
    * wraps the module only once), as runUnits does. wrapped: each settings module it wrapped, for the code check.
-   * @param {string} target @param {OverridePlan} plan @param {string} label @param {RunCallCtx} callCtx
-   * @returns {Promise<{applied: {key: string, old: *, new: *}[], wrapped: {Path: string[], Was: string, Now: string}[]}>}
+   * place: the place this copy plays as, when its key is in this module; row: the name of the row that gave it (placeRows.js).
+   * @param {string} target @param {OverridePlan} plan @param {string} label @param {RunCallCtx} callCtx @param {import('./placeRows.js').PlacePlan|null} [place]
+   * @returns {Promise<{applied: {key: string, old: *, new: *}[], row: string|null, wrapped: {Path: string[], Was: string, Now: string}[]}>}
    */
-  async function applyOverrides(target, plan, label, callCtx) {
+  async function applyOverrides(target, plan, label, callCtx, place = null) {
     for (let hiccups = 0; ; hiccups++) {
       halt(callCtx);
-      const ran = await luau(target, overridesLuau(plan.path, plan.overrides), 'Edit', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS);
+      const ran = await luau(target, overridesLuau(plan.path, plan.overrides, place), 'Edit', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS);
       if (ran.isError && TRANSIENT_ERROR.test(ran.text) && hiccups < PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES) {
         activity.decide({
           constant: 'playtests.PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES', action: 'other', machine: machineOf(target), studio: target,
@@ -419,7 +423,7 @@ export function createFeature(ctx) {
         await sleep(PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS);
         continue;
       }
-      /** @type {{Key: string, Old?: *, OldText?: string}[]|null} */
+      /** @type {{Key: string, Old?: *, OldText?: string, Names?: {Shipped: string, Now: string}}[]|null} */
       let rows = null;
       const [, said, wraps] = /^OVERRIDES (.*)\nWRAPPED (.*)$/s.exec(ran.isError ? '' : ran.text) ?? [];
       let wrapped = [];
@@ -435,7 +439,45 @@ export function createFeature(ctx) {
         summary: `${label}: ${plan.module} set in ${target} for this run only: ${applied.map((a) => `${a.key} ${shown(a.old)} -> ${shown(a.new)}`).join(', ')}`,
         detail: { module: plan.module, path: plan.path.join('.'), applied },
       });
-      return { applied, wrapped };
+      const names = place && rows.find((r) => r.Key === place.set.key)?.Names;
+      // The place has no row of its own: the settings fell back to another one without saying so.
+      if (place && names?.Shipped === names?.Now) throw faulted(fill(PLAYTESTS_SCRIPTED_PLACE_NO_ROW_TEXT, { place: String(place.place), row: names?.Now ?? '?' }), 'yours');
+      return { applied: applied.filter((a) => a.key !== place?.set.key), row: names?.Now ?? null, wrapped };
+    }
+  }
+  /**
+   * Compares what the run set with what one side of a copy reads (read-settings.luau), and answers the name of the row in
+   * play. Throws when a key does not hold its value there: nothing is tested with settings the run did not ask for.
+   * @param {string} target @param {'Edit'|'Server'|'Client'} datamodel @param {string} side for people @param {import('./placeRows.js').SettingsPlan} plan
+   * @param {string|null} row the row's name, once known @param {string} label @param {RunCallCtx} callCtx @returns {Promise<string|null>}
+   */
+  async function readSettings(target, datamodel, side, plan, row, label, callCtx) {
+    const reads = readBack(plan, datamodel, row);
+    if (!reads.length) return row;
+    for (let hiccups = 0; ; hiccups++) {
+      halt(callCtx);
+      const ran = await luau(target, readSettingsLuau(reads), datamodel, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS);
+      const said = ran.text.split('\n')[0].slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS);
+      if (ran.isError && TRANSIENT_ERROR.test(ran.text) && hiccups < PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES) {
+        activity.decide({
+          constant: 'playtests.PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES', action: 'other', machine: machineOf(target), studio: target,
+          summary: `${label}: ${side} did not answer what its settings are (${said}); asking again in ${Math.round(PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS / SECOND)} s (${hiccups + 1} of at most ${PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES})`,
+          detail: { step: 'settings', datamodel, hiccups: hiccups + 1 },
+        });
+        await sleep(PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS);
+        continue;
+      }
+      if (ran.isError && datamodel !== 'Edit' && COPY_LOST.test(ran.text)) throw copyLostError(`the copy stopped answering what its settings are: ${said}`, [], [], callFault(ran));
+      /** @type {{Wrong: {Key: string, Is: string}[], Read: Record<string, string>}|null} */
+      let found = null;
+      try { found = JSON.parse(/^SETTINGS (.*)$/s.exec(ran.isError ? '' : ran.text)?.[1] ?? 'null'); } catch { /* not an answer */ }
+      const not = (/** @type {string} */ what) => fill(PLAYTESTS_SCRIPTED_SETTINGS_NOT_TAKEN_TEXT, { side, what });
+      if (!found) throw faulted(not(ran.text.replace(/^SETTINGS_ERROR /, '').slice(0, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS)), ran.isError ? callFault(ran) : 'yours');
+      const asked = new Map(reads.flatMap((r) => r.keys).map((k) => [k.Key, k.Value]));
+      // An empty Luau table encodes as an object or a list alike.
+      const wrong = Object.values(found.Wrong ?? []);
+      if (wrong.length) throw faulted(not(wrong.map((w) => `${w.Key} is ${w.Is.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}, not ${JSON.stringify(asked.get(w.Key)).slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`).join('; ')), 'yours');
+      return row ?? (plan.place ? found.Read?.[plan.place.name.key] ?? null : null);
     }
   }
   /**
@@ -1857,16 +1899,17 @@ export function createFeature(ctx) {
    * last Play stop, the network restore and the close run after (wrapUp), each copy listed for a pending update meanwhile
    * (detached()), and its slot frees only once the close is confirmed.
    * @param {Project} project @param {Tests} tests @param {string} label @param {RunCallCtx} callCtx
-   * @param {{unit: boolean, filter?: string, suites: string[], sessions: string[][], suiteTimeoutMs: number, device?: string, orientation?: string, clip: boolean, onOpened: (target: string) => void, clients?: number, wired?: string[], front?: boolean, avoid?: Set<string>, overrides?: OverridePlan|null, lag?: number, saved?: Promise<*>|null, code: RunCode}} o
+   * @param {{unit: boolean, filter?: string, suites: string[], sessions: string[][], suiteTimeoutMs: number, device?: string, orientation?: string, clip: boolean, onOpened: (target: string) => void, clients?: number, wired?: string[], front?: boolean, avoid?: Set<string>, settings?: import('./placeRows.js').SettingsPlan|null, lag?: number, saved?: Promise<*>|null, code: RunCode}} o
    *   code: the run's frozen code: what this copy, like every copy of the run, is given and checked against
    *   sessions: the suites in Play sessions of their own, one after another (a packed copy has one per copy it stands for)
    *   clients: more than 1: each session is a Studio multiplayer test with a server and this many clients (multiSession)
    *   wired: suites whose multi-client test is metered (`-- wire = true`)
-   *   overrides: set in the copy's settings before the harness, Units and Play (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY)
+   *   settings: the place this copy plays as and the run's overrides, set in its settings before the harness, Units and Play
+   *     (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY; placeRows.js)
    *   lag: run_playtest network's delay (seconds; 0: none), in this copy's Play only (PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE)
    *   saved: the run's hub save, started as it joined the line (copies.saveFirst); without it this share starts its own
    */
-  async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, sessions, suiteTimeoutMs, device, orientation, clip, onOpened, clients = 1, wired = [], front = false, avoid = undefined, overrides = null, lag = 0, saved = null, code }) {
+  async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, sessions, suiteTimeoutMs, device, orientation, clip, onOpened, clients = 1, wired = [], front = false, avoid = undefined, settings = null, lag = 0, saved = null, code }) {
     // A copy whose sessions start a server and clients holds a slot for each of them (clients + 1) while they run.
     // All of them on one machine, at most as many as the machine with the most slots has (takeSlot).
     const weight = clients > 1 ? clients + 1 : 1;
@@ -1981,10 +2024,13 @@ export function createFeature(ctx) {
 
       const list = code.list();
       // Before the harness, Units and Play, so whatever reads the settings at boot sees the overrides.
-      if (overrides) {
-        say(`setting ${overrides.module} in ${target} for this run only`);
-        const set = await applyOverrides(/** @type {string} */ (target), overrides, label, callCtx);
-        out.overrides = set.applied;
+      const playsAs = settings?.place ?? null;
+      if (playsAs) out.place = { id: playsAs.place, row: null };
+      for (const plan of settings?.modules ?? []) {
+        say(`setting ${plan.module} in ${target} for this run only`);
+        const set = await applyOverrides(/** @type {string} */ (target), plan, label, callCtx, playsAs?.place != null && plan.path === playsAs.path ? playsAs : null);
+        if (set.applied.length) out.overrides = [...(out.overrides ?? []), ...set.applied];
+        if (set.row !== null) out.place.row = set.row;
         // The one difference from the run's code there is meant to be.
         const wrong = set.wrapped.map((w) => list.overrode(w)).filter(Boolean);
         if (wrong.length) throw deliveryError(fill(PLAYTESTS_SCRIPTED_SOURCES_WRONG_TEXT, { what: `${wrong.length} different: ${wrong.join(', ')}` }));
@@ -2030,7 +2076,13 @@ export function createFeature(ctx) {
       // Nothing runs before the copy is known to hold exactly the run's code (codeCheck.js).
       say(`checking every script in ${target}`);
       const asking = { label, halt: () => halt(callCtx) };
-      const wanted = { list, stamp: `${code.id}:${list.summary().hash}`, placeFile: code.placeFile };
+      const wanted = {
+        list, stamp: `${code.id}:${list.summary().hash}`, placeFile: code.placeFile,
+        // What the run set is read back beside every look at the code: in Edit before the units, on each side before the suites.
+        settings: playsAs ? async (/** @type {string} */ at, /** @type {string} */ side, /** @type {'Edit'|'Server'|'Client'} */ datamodel) => {
+          out.place.row = await readSettings(at, datamodel, side, /** @type {import('./placeRows.js').SettingsPlan} */ (settings), out.place.row, label, callCtx);
+        } : null,
+      };
       const inEdit = await codeCheck.beforePlay(/** @type {string} */ (target), wanted, asking);
       const { PlaceOnly: own, NotThere: gone } = inEdit;
       out.code_check = {
@@ -2529,6 +2581,59 @@ export function createFeature(ctx) {
   }
 
   /**
+   * What each place's copies have set, and which suites play as it (placeRows.js), from the game's playtest file in the
+   * run's frozen code. out: the answer's fields on suites left out.
+   * @param {{project: Project, tests: Tests, frozen: import('./sources.js').Frozen, args: Record<string, *>, suites: string[], wantUnits: boolean, allSuites: boolean, overrides: OverridePlan|null, out: Record<string, *>}} o
+   * @returns {{groups: (import('./placeRows.js').PlaceGroup & {settings: import('./placeRows.js').SettingsPlan|null})[], badLines: {suite: string, why: string}[], notes: string[], error?: string}}
+   */
+  function placesFor({ project, tests, frozen, args, suites, wantUnits, allSuites, overrides, out }) {
+    const none = { groups: [], badLines: [], notes: [] };
+    const text = files.readFile(gameFileOf(frozen.repoDir));
+    if (text === null) {
+      if (args.playsAs != null) return { ...none, error: fill(PLAYTESTS_SCRIPTED_PLACE_NEEDS_FILE_TEXT, { file: PLAYTESTS_SCRIPTED_GAME_FILE }) };
+      const lined = suites.filter((name) => { const line = suitePlace(tests, name); return 'error' in line || line.place !== null; });
+      return {
+        ...none, groups: [{ place: null, suites, units: wantUnits, settings: overrides ? { modules: [overrides], place: null } : null }],
+        notes: lined.length ? [fill(PLAYTESTS_SCRIPTED_PLACE_LINES_UNUSED_TEXT, { suites: lined.join(', '), file: PLAYTESTS_SCRIPTED_GAME_FILE })] : [],
+      };
+    }
+    let game;
+    try { game = readGameFile(text); } catch (e) { return { ...none, error: errorText(e) }; }
+    const where = resolveModule(frozen.projectFile, game.settings, files);
+    if ('error' in where) return { ...none, error: where.error };
+    const split = planPlaces({ game, tests, suites, units: wantUnits, everySuite: allSuites, asked: args.playsAs, project: { name: project.name, file: path.basename(project.projectPath), placeIds: frozen.placeIds } });
+    if ('error' in split) return { ...none, error: split.error };
+    if (split.leftOut.length) {
+      const n = split.leftOut.length;
+      out.other_place = fill(PLAYTESTS_SCRIPTED_OTHER_PLACE_TEXT, { count: `${n} ${n === 1 ? 'suite' : 'suites'}`, suites: split.leftOut.map((s) => `${s.suite} belongs to place ${s.place}`).join(', ') });
+    }
+    const groups = [];
+    for (const group of split.groups) {
+      const settings = planSettings({ game, settingsPath: where.path, place: group.place, overrides });
+      if ('error' in settings) return { ...none, error: settings.error };
+      groups.push({ ...group, settings });
+    }
+    const own = new Set([...frozen.placeIds, ...(game.alsoPlays[path.basename(project.projectPath)] ?? [])]);
+    const notes = groups.filter((g) => g.place !== null && !own.has(g.place)).map((g) => fill(PLAYTESTS_SCRIPTED_FOREIGN_PLACE_TEXT, { suites: playedText(g), place: String(g.place), project: project.name }));
+    return { groups, badLines: split.bad, notes };
+  }
+  /** "the units, Round, Hud" @param {{units: boolean, suites: string[]}} g */
+  const playedText = (g) => [...(g.units ? ['the units'] : []), ...g.suites].join(', ');
+  /**
+   * The settings row the run played, by the name its settings gave: "Harbor (place 123)", or one line per place.
+   * @param {{group: import('./placeRows.js').PlaceGroup & {settings: import('./placeRows.js').SettingsPlan|null}}[]} shares @param {Record<string, *>[]} runs each share's result
+   */
+  function placeRowText(shares, runs) {
+    const groups = [...new Set(shares.map((s) => s.group))];
+    const lines = groups.filter((g) => g.settings?.place).map((g) => {
+      const row = runs.find((r, i) => shares[i].group === g && r.place?.row)?.place.row;
+      return { text: row ? `${row} (${placeText(g.place)})` : `${placeText(g.place)}, whose row was not read`, plays: playedText(g) };
+    });
+    if (!lines.length) return PLAYTESTS_SCRIPTED_PLACE_ROW_NOT_SET_TEXT;
+    return lines.length === 1 ? lines[0].text : lines.map((l) => `${l.text}: ${l.plays}`);
+  }
+
+  /**
    * @param {{project: Project, args: Record<string, *>, callCtx: RunCallCtx, onOpened: (target: string) => void, started: number, base: {project: {id: string, name: string}},
    *   frozen: import('./sources.js').Frozen, served: import('../rojo/exports.js').Served|null}} o
    */
@@ -2548,6 +2653,7 @@ export function createFeature(ctx) {
     // `-- manual` suites run only when named (PLAYTESTS_SCRIPTED_MANUAL_LINE): a suites 'all' pass leaves them out.
     const manual = allSuites ? suites.filter((name) => suiteManual(tests, name)) : [];
     if (manual.length) suites = suites.filter((name) => !manual.includes(name));
+    /** @type {Record<string, *>} what the answer says of suites left out and lines not read */
     const manualOut = manual.length ? { manual_skipped: manual, manual_note: manualSkippedText(manual) } : {};
     if (!hasHarness(tests)) {
       return { ...base, ok: false, fault: 'yours', error: `${project.name} has no PlayTest harness with a ${RUNNER_MODULE} (looked for PlayTest/${SERVER_MODULE}.lua, ${CLIENT_MODULE}.lua and ${RUNNER_MODULE}.lua under ${repoDir}/src).` };
@@ -2555,6 +2661,8 @@ export function createFeature(ctx) {
     // `-- helper` modules are no suites (PLAYTESTS_SCRIPTED_HELPER_LINE): 'all' never lists them (suiteNames), and one named is refused.
     const helpers = suites.filter((name) => suiteHelper(tests, name));
     if (helpers.length) return { ...base, ok: false, fault: 'yours', error: helperNamedText(helpers) };
+    const lookLike = notRead(tests, [...suites, ...manual], wantUnits);
+    if (lookLike.length) manualOut.marks_not_read = fill(PLAYTESTS_SCRIPTED_MARKS_NOT_READ_TEXT, { lines: lookLike.join('; ') });
     if (!wantUnits && !suites.length && manual.length) return { ...base, ok: true, ...manualOut };
     if (!wantUnits && !suites.length) {
       return { ...base, ok: true, untested: `no PlayTest/${UNITS_FOLDER} or PlayTest/${SUITES_FOLDER} modules${args.unit === true ? ` (unit: true, but PlayTest/${UNITS_FOLDER} is empty)` : ''}`, available: { units: units.map((u) => u.name), suites: available } };
@@ -2571,13 +2679,6 @@ export function createFeature(ctx) {
         summary: `${label}: ${over.join(', ')} asked for more than ${most} clients; they play with ${most}`, detail: { suites: over, most },
       });
     }
-    /** @type {Map<number, string[]>} multi-client suites by their number of clients */
-    const multi = new Map();
-    for (const name of suites) {
-      const n = Math.min(wantsClients(name), most);
-      if (n > 1) multi.set(n, [...(multi.get(n) ?? []), name]);
-    }
-    const solo = suites.filter((name) => Math.min(wantsClients(name), most) <= 1);
     /** @type {OverridePlan|null} the overrides, with their module's place in the frozen code */
     let overrides = null;
     if (args.overridePlan) {
@@ -2585,6 +2686,25 @@ export function createFeature(ctx) {
       if ('error' in where) return { ...base, ok: false, fault: 'yours', error: where.error };
       overrides = { ...args.overridePlan, path: where.path };
     }
+    // Which place each suite plays as, and what its copies have set for it (placeRows.js). Without the game's playtest
+    // file no place is set: one group, as ever.
+    const { groups, badLines, notes: placeNotes, error: placeError } = placesFor({ project, tests, frozen, args, suites, wantUnits, allSuites, overrides, out: manualOut });
+    if (placeError) return { ...base, ok: false, fault: 'yours', error: placeError, ...manualOut };
+    suites = groups.flatMap((g) => g.suites);
+    if (!groups.length && !badLines.length) return { ...base, ok: true, untested: manualOut.other_place, ...manualOut };
+    if (!groups.length) return { ...base, ok: false, fault: 'yours', error: badLines.map((b) => b.why).join('; '), ...manualOut };
+    /** Each place's suites: those that play alone, and the multi-client ones by their number of clients. */
+    const byPlace = groups.map((group) => {
+      /** @type {Map<number, string[]>} */
+      const multi = new Map();
+      for (const name of group.suites) {
+        const n = Math.min(wantsClients(name), most);
+        if (n > 1) multi.set(n, [...(multi.get(n) ?? []), name]);
+      }
+      return { ...group, multi, solo: group.suites.filter((name) => Math.min(wantsClients(name), most) <= 1) };
+    });
+    const solos = byPlace.map((g) => g.solo.length);
+    const soloCount = solos.reduce((a, b) => a + b, 0);
     // One hub save for the game's copies in this run, started before they join the line (copies.saveFirst).
     const saveFirst = deps.testCopies?.copies?.saveFirst;
     const saved = saveFirst ? saveFirst(project.id).catch((/** @type {unknown} */ e) => ({ status: 'failed', windows: [], error: errorText(e) })) : null;
@@ -2599,31 +2719,41 @@ export function createFeature(ctx) {
     const { file: placeFile, list: placeList } = frozen.placeScripts;
     /** @type {RunCode} */
     const code = { id: frozen.id, served, list: () => createScriptList({ root: structuredClone(root), fileOf: frozen.fileOf, placeList }), placeFile };
-    const asked = Math.max(1, Math.min(Number(args.copies) || PLAYTESTS_SCRIPTED_DEFAULT_COPIES, maxCopies(), Math.max(1, solo.length)));
+    const asked = Math.max(1, Math.min(Number(args.copies) || PLAYTESTS_SCRIPTED_DEFAULT_COPIES, maxCopies(), Math.max(1, soloCount)));
     // From here to taking the slots (runInCopy, up to its first wait) nothing waits, so the count holds.
-    const { copies, why } = solo.length > 1 ? copiesNow(asked, label, solo.length) : { copies: asked, why: null };
-    // The suites each asked-for copy would run; a packed copy runs those of several, each in a Play session of its own.
-    const wanted = solo.length ? partition(solo, asked) : (multi.size ? [] : [[]]);
-    /** @type {string[][][]} */
-    const buckets = Array.from({ length: Math.min(copies, wanted.length) }, () => []);
-    wanted.forEach((g, i) => buckets[i % buckets.length].push(g));
+    const { copies, why } = soloCount > 1 ? copiesNow(asked, label, soloCount) : { copies: asked, why: null };
+    // A place's settings are written into its copies, so no copy is shared between places: each has at least one of its own.
+    const [askedOf, copiesOf] = [spread(asked, solos), spread(copies, solos)];
+    /** @type {{sessions: string[][], group: typeof byPlace[number]}[]} */
+    const buckets = byPlace.flatMap((group, at) => {
+      // The suites each asked-for copy would run; a packed copy runs those of several, each in a Play session of its own.
+      const wanted = group.solo.length ? partition(group.solo, askedOf[at]) : (group.multi.size ? [] : [[]]);
+      /** @type {string[][][]} */
+      const mine = Array.from({ length: Math.min(group.solo.length ? copiesOf[at] : 1, wanted.length) }, () => []);
+      wanted.forEach((g, i) => mine[i % mine.length].push(g));
+      return mine.map((sessions) => ({ sessions, group }));
+    });
     const packed = why ? fill(PLAYTESTS_SCRIPTED_PACKED_TEXT, { copies: `${buckets.length} ${buckets.length === 1 ? 'copy' : 'copies'}`, asked, why }) : null;
     // Each copy's share: the solo copies first (they take their slots before a multi-client copy waits for its), then one
     // copy per number of clients with each of its suites in a multiplayer test of its own.
-    /** @type {{sessions: string[][], clients: number}[]} */
-    const shares = [...buckets.map((sessions) => ({ sessions, clients: 1 })), ...[...multi].map(([clients, names]) => ({ sessions: names.map((name) => [name]), clients }))];
+    /** @type {{sessions: string[][], clients: number, group: typeof byPlace[number]}[]} */
+    const shares = [...buckets.map((b) => ({ ...b, clients: 1 })), ...byPlace.flatMap((group) => [...group.multi].map(([clients, names]) => ({ sessions: names.map((name) => [name]), clients, group })))];
     const first = (/** @type {number} */ i) => i === 0 || !PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY;
+    // The units play as the run's own place, so in the first copy that does.
+    const unitsIn = (/** @type {number} */ i) => shares[i].group.units && (shares.findIndex((s) => s.group.units) === i || !PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY);
     const runs = await Promise.all(shares.map((share, i) => runShare(project, tests, label, callCtx, {
-      code, unit: wantUnits && first(i), saved, filter: args.filter, overrides, lag: Number(args.networkLag) || 0, suites: share.sessions.flat(), sessions: share.sessions, suiteTimeoutMs: PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS,
+      code, unit: wantUnits && unitsIn(i), saved, filter: args.filter, settings: share.group.settings, lag: Number(args.networkLag) || 0, suites: share.sessions.flat(), sessions: share.sessions, suiteTimeoutMs: PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS,
       // Emulated devices are the copy's own Play client's; a multi-client test's clients are Studios of their own (its clip
       // records its first player's Studio).
       // `-- wire = true` meters a multi-client suite's clients (PLAYTESTS_SCRIPTED_WIRE_LINE); a suite without clients has no meter.
       ...(share.clients > 1 ? { clients: share.clients, clip: args.clip === true && first(i), wired: share.sessions.flat().filter((name) => suiteWire(tests, name)) } : { device: args.device, orientation: args.orientation, clip: args.clip === true && first(i) }), onOpened,
     }).then((r) => (share.clients > 1 ? { ...r, clients: share.clients } : r))));
     const unitReports = runs.map((r) => r.unitReport).filter(Boolean);
-    const suiteReports = runs.map((r) => r.suiteReport).filter(Boolean);
+    // A suite whose place line cannot be read did not run; the others did.
+    const unread = badLines.length ? { Ok: false, Cases: badLines.map((b) => notRunCase(b.suite, '(not run)', b.why, 'yours', { Side: 'Server' })) } : null;
+    const suiteReports = [...runs.map((r) => r.suiteReport), unread].filter(Boolean);
     // What kept tests from answering: a copy's own error, else why its cases were not run.
-    const problems = runs.flatMap((r) => (r.error ? [{ text: String(r.error), fault: r.fault }] : notRunReasons([r.unitReport, r.suiteReport])));
+    const problems = [...runs.flatMap((r) => (r.error ? [{ text: String(r.error), fault: r.fault }] : notRunReasons([r.unitReport, r.suiteReport]))), ...(unread ? notRunReasons([unread]) : [])];
     // A suite asked for, or the unit pass, in which nothing passed proves nothing: the run is untested, whatever else
     // passed. Where nothing answered at all, the reasons above are every one's.
     if (!cancelledWhy(callCtx) && (!problems.length || Object.values(countCases([...unitReports, ...suiteReports])).some(Boolean))) {
@@ -2645,14 +2775,15 @@ export function createFeature(ctx) {
       // Exactly what was tested: the frozen code, the place it was put in, and what each side of the copies confirmed.
       code: {
         ...frozen.code, ...(served ? { scripts: code.list().summary() } : { note: PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT }),
-        ...(places.length ? { place_file: places.length === 1 ? places[0] : places } : {}), ...(overrides ? { overridden: overrides.path.join('.') } : {}),
+        ...(places.length ? { place_file: places.length === 1 ? places[0] : places } : {}), ...(shares.some((s) => s.group.settings?.modules.length) ? { overridden: [...new Set(shares.flatMap((s) => (s.group.settings?.modules ?? []).map((m) => m.path.join('.'))))].join(', ') } : {}),
         ...(checks.length ? checkedText(checks) : {}), ...(placeList ? { place_only_list: { file: placeFile, scripts: placeList.count } } : served ? { place_only_list: fill(PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_NO_LIST_TEXT, { file: placeFile }) } : {}), seconds: { freeze: round(frozen.ms / SECOND), list: round(listMs / SECOND) },
       },
       ...(unitReports.length ? { units: summarize(unitReports) } : {}),
       ...(unitReports[0]?.BootProblems ? { boot_problems: unitReports[0].BootProblems.slice(0, PLAYTESTS_SCRIPTED_BOOT_PROBLEMS_SHOWN) } : {}),
       ...(suiteReports.length ? { suites: summarize(suiteReports) } : {}),
       ...(runs.some((r) => r.wire) ? { wire: runs.flatMap((r) => r.wire || []) } : {}),
-      ...(runs.some((r) => r.notes) ? { notes: runs.flatMap((r) => r.notes || []) } : {}),
+      ...(placeNotes.length || runs.some((r) => r.notes) ? { notes: [...placeNotes, ...runs.flatMap((r) => r.notes || [])] } : {}),
+      place_row: placeRowText(shares, runs),
       ...manualOut,
       ...(runs.some((r) => r.errors) ? { errors: runs.flatMap((r) => r.errors || []).slice(0, PLAYTESTS_SCRIPTED_MAX_ERRORS) } : {}),
       ...(problems.length ? { error: problems.map((p) => p.text).join('; '), ...(fault ? { fault } : {}) } : {}),
@@ -2668,7 +2799,7 @@ export function createFeature(ctx) {
       ...(runs.some((r) => r.audio_warning) ? { audio_warning: /** @type {*} */ (runs.find((r) => r.audio_warning)).audio_warning } : {}),
       // PLAYTESTS_SCRIPTED_UNITS_ONLY_WHEN_ASKED_TEXT: named suites ran without the game's unit tests.
       ...(unitsSkipped ? { units_skipped: PLAYTESTS_SCRIPTED_UNITS_ONLY_WHEN_ASKED_TEXT } : {}),
-      copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, ...(r.clients ? { clients: r.clients } : {}), timing: r.timing, ...(r.hub_save ? { hub_save: r.hub_save } : {}), ...(r.warning ? { warning: r.warning } : {}), ...(r.stale_source ? { stale_source: true } : {}), ...(r.place_file ? { place_file: r.place_file } : {}), ...(r.code_check ? { code_check: r.code_check } : {}), ...(r.rojo_sync ? { rojo_sync: r.rojo_sync } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}), ...(r.asset_warning ? { asset_warning: r.asset_warning } : {}), ...(r.account_warning ? { account_warning: r.account_warning } : {}), ...(r.audio_warning ? { audio_warning: r.audio_warning } : {}), ...(r.network ? { network: r.network } : {}) })),
+      copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, ...(r.clients ? { clients: r.clients } : {}), ...(r.place ? { place: r.place } : {}), timing: r.timing, ...(r.hub_save ? { hub_save: r.hub_save } : {}), ...(r.warning ? { warning: r.warning } : {}), ...(r.stale_source ? { stale_source: true } : {}), ...(r.place_file ? { place_file: r.place_file } : {}), ...(r.code_check ? { code_check: r.code_check } : {}), ...(r.rojo_sync ? { rojo_sync: r.rojo_sync } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}), ...(r.asset_warning ? { asset_warning: r.asset_warning } : {}), ...(r.account_warning ? { account_warning: r.account_warning } : {}), ...(r.audio_warning ? { audio_warning: r.audio_warning } : {}), ...(r.network ? { network: r.network } : {}) })),
       ...(runs.find((r) => r.clip) ? { clip: runs.find((r) => r.clip)?.clip } : {}),
       ...(packed ? { packed: true, packed_note: packed } : {}),
       // How often its copies went back in line (a crashed or lost copy, a machine that could not run it): the verdict's requeued.
@@ -3183,7 +3314,24 @@ export function createFeature(ctx) {
       if (from === '') return refusedAnswer('source_dir is empty.');
       args = { ...args, change, source_dir: from };
     }
+    // place (PLAYTESTS_SCRIPTED_GAME_FILE): which of the game's places every suite plays as.
+    const playsAs = parsePlace(args.place);
+    if ('error' in playsAs) return refusedAnswer(playsAs.error);
+    if (playsAs.place !== undefined) {
+      if (query.toLowerCase() === 'all' || projects.length !== 1) return refusedAnswer("place names one of a game's places: run one project, not 'all'.");
+      args = { ...args, playsAs: playsAs.place };
+    }
+    /** The project folder's playtest file: overrides are then keys of the settings it names, unless overrides_module says otherwise. @type {import('./placeRows.js').GameFile|null} */
+    let game = null;
+    if (projects.length === 1 && query.toLowerCase() !== 'all') {
+      // The run reads it again in its own frozen code; when that is the project folder, a mistake in it answers now.
+      const its = !args.change && !args.source_dir;
+      const text = files.readFile(gameFileOf(path.dirname(projects[0].projectPath)));
+      try { game = text === null ? null : readGameFile(text); } catch (e) { if (its) return refusedAnswer(errorText(e)); }
+      if (its && !game && playsAs.place != null) return refusedAnswer(fill(PLAYTESTS_SCRIPTED_PLACE_NEEDS_FILE_TEXT, { file: PLAYTESTS_SCRIPTED_GAME_FILE }));
+    }
     // overrides (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY): checked and found now, so a bad one answers before any copy opens.
+    if (game && args.overrides != null && args.overrides_module == null) args = { ...args, overrides_module: game.settings };
     const asked = parseOverrides(args.overrides, args.overrides_module);
     if (asked && 'error' in asked) return refusedAnswer(asked.error);
     if (asked) {
@@ -3191,6 +3339,10 @@ export function createFeature(ctx) {
       // The run finds it in its own frozen code; when that is the project folder, a wrong path answers now.
       const where = args.change || args.source_dir ? null : resolveModule(projects[0].projectPath, String(args.overrides_module), files);
       if (where && 'error' in where) return refusedAnswer(where.error);
+      const settingsAt = game && where ? resolveModule(projects[0].projectPath, game.settings, files) : null;
+      // The game's own words on a key no run may pass, before anything is frozen or opened.
+      const refused = game && where && settingsAt && 'path' in settingsAt && settingsAt.path.join('.') === where.path.join('.') ? refusedOverride(game, asked.overrides) : null;
+      if (refused) return refusedAnswer(refused);
       args = { ...args, overridePlan: { module: String(args.overrides_module).trim(), path: [], overrides: asked.overrides } };
     }
     // network (PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE): checked now, so a bad value answers before any copy opens.
@@ -3281,7 +3433,7 @@ export function createFeature(ctx) {
             ok: tested.every((r) => r.ok),
             seconds: round((now() - startedAt) / SECOND),
             failing: tested.filter((r) => !r.ok),
-            passing: tested.filter((r) => r.ok).map((r) => ({ project: r.project.name, units: passedText(r.units), suites: passedText(r.suites), seconds: r.seconds, ...(r.manual_note ? { manual_note: r.manual_note } : {}), ...(r.wire ? { wire: r.wire } : {}), ...(r.notes ? { notes: r.notes } : {}) })),
+            passing: tested.filter((r) => r.ok).map((r) => ({ project: r.project.name, units: passedText(r.units), suites: passedText(r.suites), seconds: r.seconds, ...(r.manual_note ? { manual_note: r.manual_note } : {}), ...(r.place_row ? { place_row: r.place_row } : {}), ...(r.other_place ? { other_place: r.other_place } : {}), ...(r.marks_not_read ? { marks_not_read: r.marks_not_read } : {}), ...(r.wire ? { wire: r.wire } : {}), ...(r.notes ? { notes: r.notes } : {}) })),
             no_tests: results.filter((r) => r.untested).map((r) => r.project.name),
             ...(allOff ? { ok: false, error: leftOut.join(' '), fault: 'yours' } : {}),
           };
@@ -3357,7 +3509,8 @@ export function createFeature(ctx) {
         wait_seconds: { type: 'integer', minimum: 0, maximum: PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_SECONDS, description: 'With result_of (old name): as playtest_result wait_seconds.' },
         async: { type: 'boolean', description: 'Default true. false: wait for the whole run in this call.' },
         overrides: { type: 'object', description: 'This run only: settings to change in its own copies before Units and Play, as dotted keys into the table overrides_module returns, e.g. {"Body.Machine": true}. Values: JSON, no null. A key that does not resolve fails the run before Play. Nothing on disk or in other runs changes.', additionalProperties: true },
-        overrides_module: { type: 'string', description: 'The settings ModuleScript overrides change, or a Folder of them (each key starting with its child module): a repo path (src/Common/Shared/Settings) or a DataModel path (ReplicatedStorage.Common.Shared.Settings).' },
+        place: { description: `This run only: the place whose settings row every suite asked plays with, as a place id, or '${PLAYTESTS_SCRIPTED_PLACE_UNSET}' to leave the place unset. Needs the game's ${PLAYTESTS_SCRIPTED_GAME_FILE}. Default: the project's own place, and a suite's own '-- place = N' line before that; place_row in the answer names the row played.`, anyOf: [{ type: 'integer', minimum: 1 }, { type: 'string' }] },
+        overrides_module: { type: 'string', description: 'Not needed when the game has a playtest file and the keys are its settings. The settings ModuleScript overrides change, or a Folder of them (each key starting with its child module): a repo path (src/Common/Shared/Settings) or a DataModel path (ReplicatedStorage.Common.Shared.Settings).' },
         network: {
           type: 'object',
           description: `This run only: play its suites under network delay. incomingReplicationLag: seconds (0-${PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS}) Studio adds to everything each Studio of the test receives: the server and every player alike (Studio has no per-player, packet loss, jitter or bandwidth setting). Default 0: none. Set in the run's own copies only; the machine's Studio settings keep their value.`,

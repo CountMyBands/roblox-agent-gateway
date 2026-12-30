@@ -101,6 +101,7 @@ export function setup({ projects, open, studio, now, turn, dataDir, place, child
       : code.includes('PLAYERS_CONNECTED') ? 'players'
       : code.includes('SOURCES_CHECK') ? 'checkSources'
       : code.includes('"GatewayCode"') && !code.includes('ExecuteMultiplayerTestAsync') ? 'codeState'
+      : code.includes('SETTINGS_ERROR') ? 'readSettings'
       : code.includes('OVERRIDES_ERROR') ? 'overrides'
       : code.includes('ExecuteMultiplayerTestAsync') ? 'multiStart'
       : code.includes('ServerStatsItem') ? 'wireSample'

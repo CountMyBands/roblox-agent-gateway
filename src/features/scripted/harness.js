@@ -225,6 +225,20 @@ export function partition(names, n) {
   return groups;
 }
 
+/**
+ * Shares n copies out over groups of suites: one each to start with, then to whichever has the most suites a copy; never
+ * more than a group has suites. @param {number} n @param {number[]} sizes @returns {number[]}
+ */
+export function spread(n, sizes) {
+  const given = sizes.map((size) => Math.min(1, size));
+  for (let left = n - given.reduce((a, b) => a + b, 0); left > 0; left--) {
+    const at = sizes.reduce((best, size, i) => (given[i] < size && (best < 0 || size / given[i] > sizes[best] / given[best]) ? i : best), -1);
+    if (at < 0) break;
+    given[at] += 1;
+  }
+  return given;
+}
+
 // ------------------------------------------------------------ the Luau
 
 const LUAU_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'luau');
@@ -233,7 +247,7 @@ const INCLUDE = /^--@include ([\w-]+)[ \t]*$/gm;
 const load = (name) => fs.readFileSync(path.join(LUAU_DIR, `${name}.luau`), 'utf8').replace(/\r\n/g, '\n')
   .replace(INCLUDE, (_m, inner) => load(inner).replace(/\n$/, ''));
 const SCRIPTS = Object.freeze({
-  inject: load('inject'), overrides: load('overrides'), overridesTail: load('overrides-tail'), units: load('units'), unitsPoll: load('units-poll'), unitsAck: load('units-ack'), ready: load('ready'), request: load('request'), poll: load('poll'), log: load('log'),
+  inject: load('inject'), overrides: load('overrides'), overridesTail: load('overrides-tail'), readSettings: load('read-settings'), units: load('units'), unitsPoll: load('units-poll'), unitsAck: load('units-ack'), ready: load('ready'), request: load('request'), poll: load('poll'), log: load('log'),
   multiServer: load('multi-server'), multiClient: load('multi-client'), multiTrial: load('multi-trial'), multiStart: load('multi-start'), multiPoll: load('multi-poll'), multiClean: load('multi-clean'),
   checkSources: load('check-sources'),
   wireSample: load('wire-sample'), wireRead: load('wire-read'), wireState: load('wire-state'), players: load('players'),
@@ -335,15 +349,19 @@ export const OVERRIDES_HEAD = "-- run_playtest overrides, in this test copy only
 /**
  * Edit Luau that wraps the settings ModuleScript at modulePath (names from game) with these overrides and requires it
  * once: answers OVERRIDES <[{Key, Old}|{Key, OldText}]> and WRAPPED <[{Path, Was, Now}]>, or OVERRIDES_ERROR <why> (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY).
- * @param {string[]} modulePath @param {{key: string, path: string[], value: *}[]} overrides
+ * With place (the game's keys, placeRows.js) the place key's row also has Names: {Shipped, Now}, its row's name before and after.
+ * @param {string[]} modulePath @param {{key: string, path: string[], value: *}[]} overrides @param {{set: {key: string}, name: {path: string[]}}|null} [place]
  */
-export function overridesLuau(modulePath, overrides) {
-  const tail = fillLuau(SCRIPTS.overridesTail, { ...OVERRIDE_ATTRIBUTES, OVERRIDES: luauLongString(JSON.stringify(overrides.map((o) => ({ Key: o.key, Path: o.path, Value: o.value })))) });
+export function overridesLuau(modulePath, overrides, place = null) {
+  const tail = fillLuau(SCRIPTS.overridesTail, { ...OVERRIDE_ATTRIBUTES, PLACE: place ? `__RAG_HttpService:JSONDecode(${luauLongString(JSON.stringify({ Set: place.set.key, Name: place.name.path }))})` : 'nil', OVERRIDES: luauLongString(JSON.stringify(overrides.map((o) => ({ Key: o.key, Path: o.path, Value: o.value })))) });
   return fillLuau(SCRIPTS.overrides, {
     ...OVERRIDE_ATTRIBUTES, PATH: `{${modulePath.map(str).join(', ')}}`, KEYS: `{${overrides.map((o) => str(o.key)).join(', ')}}`,
     HEAD: luauLongString(OVERRIDES_HEAD), TAIL: luauLongString(tail),
   });
 }
+
+/** Luau for any side that compares the run's settings there (read-settings.luau): SETTINGS <{Wrong: [{Key, Is}], Read}> or SETTINGS_ERROR <why>. @param {ReturnType<typeof import('./placeRows.js').readBack>} reads */
+export const readSettingsLuau = (reads) => fillLuau(SCRIPTS.readSettings, { READS: luauLongString(JSON.stringify(reads.map((r) => ({ Path: r.path, Keys: r.keys })))) });
 
 /** Server Luau answering READY once the harness and its test player are ready. */
 export const readyLuau = () => fillLuau(SCRIPTS.ready, { ...PROTOCOL, READY_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_PROTOCOL_READY_ATTRIBUTE), WAIT_SECONDS: PLAYTESTS_SCRIPTED_READY_WAIT_SECONDS, POLL_SECONDS: PLAYTESTS_SCRIPTED_READY_POLL_SECONDS });
@@ -634,12 +652,15 @@ export function reportMarkdown(results, { when = new Date(), elsewhere = [] } = 
     if (game.error) lines.push('', `Error: ${game.error}`);
     if (game.untested) lines.push('', `No tests yet: ${game.untested}`);
     if (game.code) lines.push('', codeLine(game.code));
+    if (game.place_row) lines.push('', `Place row: ${[game.place_row].flat().join('; ')}.`);
     for (const [label, part] of /** @type {const} */ ([['Unit tests', game.units], ['Suites', game.suites]])) {
       if (!part) continue;
       lines.push('', `${label}: ${part.passed} passed, ${part.failed} failed, ${part.skipped ?? 0} skipped, ${part.known_red ?? 0} known red, ${part.seconds}s`);
       for (const left of [...(part.failures || []), ...(part.not_run || []), ...(part.set_aside || [])]) lines.push(`- ${left.line}`);
     }
     if (game.manual_skipped?.length) lines.push('', manualSkippedText(game.manual_skipped));
+    if (game.other_place) lines.push('', game.other_place);
+    if (game.marks_not_read) lines.push('', game.marks_not_read);
     if (game.wire?.length) { lines.push('', 'Wire meter:'); for (const w of game.wire) lines.push(`- ${w}`); }
     if (game.notes?.length) { lines.push('', 'Notes:'); for (const n of game.notes) lines.push(`- ${n}`); }
     if (game.errors?.length) { lines.push('', 'Console errors during Play:'); for (const e of game.errors) lines.push(`- ${e}`); }

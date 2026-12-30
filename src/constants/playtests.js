@@ -612,6 +612,82 @@ export const PLAYTESTS_SCRIPTED_HELPER_NAMED_TEXT = "{names} {are}, not {suites}
 export const PLAYTESTS_SCRIPTED_WIRE_LINE = '^\\s*--\\s*wire\\s*=\\s*true\\s*$';
 
 /**
+ * The line in a suite module that names the place whose settings row the suite plays with, as a regular expression over the
+ * module's source; its group is the place id. `-- place = 123456` on its own line in either half, read as `-- clients = N` is.
+ * A suite without one plays as the project's own place. Read only when the game has a playtest file
+ * (PLAYTESTS_SCRIPTED_GAME_FILE).
+ *
+ * The harness contract (features/scripted/README.md).
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_PLACE_LINE = '^[ \\t]*--[ \\t]*place[ \\t]*=[ \\t]*([1-9]\\d*)[ \\t\\r]*$';
+/**
+ * A comment line meant as a place line (PLAYTESTS_SCRIPTED_PLACE_LINE), written right or not: `place` with an equals sign after
+ * it, or with nothing but a number. One that is not written right is refused, never passed over.
+ *
+ * Why: a suite that quietly played with another place's settings would be tested in the wrong state.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_PLACE_LINE_MEANT = '^[ \\t]*--[ \\t]*place[ \\t]*(?:=.*|\\d+[ \\t\\r]*)$';
+/**
+ * Comment lines that look like one of the suite lines (manual, helper, clients, wire, place) but may carry more than the
+ * line allows, so nothing reads them: the answer names those of the suites a run asked for (marks_not_read).
+ *
+ * Why: suites with text after `-- manual` ran in every suites 'all' pass, and nothing said the line was not read. A word
+ *   alone is ordinary prose, so only the word with a bracket, a colon, an equals sign or a number after it counts.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_MARK_LIKE = '^[ \\t]*--[ \\t]*(?:(?:manual|helper)[ \\t]*[(:=]|(?:clients|wire|place)[ \\t]*[=\\d]).*$';
+/** What run_playtest says about lines nothing read (PLAYTESTS_SCRIPTED_MARK_LIKE). {lines}: "Round: '-- manual (long)'", one after another. Applies to: run_playtest */
+export const PLAYTESTS_SCRIPTED_MARKS_NOT_READ_TEXT = "these lines look like suite lines but were not read, since each must stand alone on its line ('-- manual', '-- helper', '-- clients = N', '-- wire = true', '-- place = N'): {lines}";
+
+/**
+ * A game's own file for run_playtest, at the root of its repo, part of the run's frozen code. It says how a run plays with
+ * the settings of one of the game's places: which setting names that place, and how to read back which row it gave.
+ *
+ *   { "settings": "src/Shared/Settings",
+ *     "place": { "set": "Places.StandIn", "name": "Places.Here.Name" },
+ *     "refuse": { "Places.Default.": "why, and what to use instead" },
+ *     "alsoPlays": { "default.project.json": [123456] } }
+ *
+ * settings: the settings module or folder, as overrides_module names one. place.set: the key that takes the place id;
+ * place.name: the key that reads the name of the row in play. refuse: override keys no run may pass, by how they start.
+ * alsoPlays: more places whose suites a project's suites 'all' pass plays, besides its servePlaceIds.
+ *
+ * Why: a test copy has no place id, so a game that keys its settings by place reads its default row there, which may be
+ *   no live place's. The game names its keys here; the gateway knows none of them.
+ * The harness contract (features/scripted/README.md).
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_GAME_FILE = 'playtest.json';
+/** Applies to: run_playtest. {file}: the game's playtest file, which cannot be used. See PLAYTESTS_SCRIPTED_GAME_FILE. */
+export const PLAYTESTS_SCRIPTED_GAME_FILE_INVALID_TEXT = 'nothing was tested: {file} {why}';
+/** run_playtest's `place` when the run leaves the place unset: the game's settings as a test copy reads them by itself. Applies to: run_playtest */
+export const PLAYTESTS_SCRIPTED_PLACE_UNSET = 'none';
+/** A run's place_row when the game has no playtest file (PLAYTESTS_SCRIPTED_GAME_FILE). Applies to: run_playtest */
+export const PLAYTESTS_SCRIPTED_PLACE_ROW_NOT_SET_TEXT = 'not set';
+/** Applies to: run_playtest. What it says of place lines and no playtest file. {suites}: their names; {file}: PLAYTESTS_SCRIPTED_GAME_FILE. */
+export const PLAYTESTS_SCRIPTED_PLACE_LINES_UNUSED_TEXT = "the '-- place' line of {suites} was not used: the game has no {file}";
+/** Applies to: run_playtest. run_playtest's place in a game with no playtest file. {file}: PLAYTESTS_SCRIPTED_GAME_FILE. */
+export const PLAYTESTS_SCRIPTED_PLACE_NEEDS_FILE_TEXT = "place needs the game's {file} at the root of its repo: it names the setting that takes the place id. Nothing was run";
+/** Applies to: run_playtest. A run that needs the project's own place, and the project names none or several. {project}, {places}: the ids, or "no place". */
+export const PLAYTESTS_SCRIPTED_PLACE_WHICH_TEXT = '{project} lists {places} in servePlaceIds, so say which place the run plays as: pass place with its id';
+/** Applies to: run_playtest. An override key the game's playtest file refuses. {key}, {why}: the game's own words. */
+export const PLAYTESTS_SCRIPTED_OVERRIDE_REFUSED_TEXT = "override '{key}' was refused by the game: {why}";
+/** Applies to: run_playtest. The place key passed by hand with another value than the run's. {key}, {value}: as passed; {place}: what the run plays as. */
+export const PLAYTESTS_SCRIPTED_PLACE_BY_HAND_TEXT = "override '{key}': {value} does not agree with the run, which plays as {place}. Leave it out; to change the place, pass place or give the suite a '-- place = N' line";
+/** Applies to: run_playtest. A suite's place line that cannot be read, or two that differ. {suite}, {lines}: the lines as written. */
+export const PLAYTESTS_SCRIPTED_PLACE_LINE_BAD_TEXT = "{suite}'s place cannot be told from {lines}: write one '-- place = N' line, with nothing after the number, the same in both halves";
+/** Applies to: run_playtest. The game's settings have no row for the run's place. {place}: its id; {row}: the row it read either way. */
+export const PLAYTESTS_SCRIPTED_PLACE_NO_ROW_TEXT = 'the settings have no row for place {place}: with and without it they read the row {row}, so nothing was tested as that place';
+/** Applies to: run_playtest. Settings that did not take. {side}: "the copy", "the server", "client 1"; {what}: each key, what it should be and what it is. */
+export const PLAYTESTS_SCRIPTED_SETTINGS_NOT_TAKEN_TEXT = 'the settings of this run did not take on {side}: {what}';
+/** Applies to: run_playtest. A suites 'all' pass leaves out suites of places the project does not play. {suites}: "A belongs to place 1, B to place 2". */
+export const PLAYTESTS_SCRIPTED_OTHER_PLACE_TEXT = '{count} left out: {suites} (they run here only when named in suites)';
+/** Applies to: run_playtest. A suite that played as a place its project is not for. {suites}, {place}, {project}. */
+export const PLAYTESTS_SCRIPTED_FOREIGN_PLACE_TEXT = "{suites} played with the settings of place {place}, in the place file of {project}, which is not that place's";
+
+/**
  * Workspace attribute the wire meter cuts its samples on: the suite's server half sets it to the phase's name; each
  * change closes one row and opens the next ("Start" until it is first set).
  *
