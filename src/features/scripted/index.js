@@ -686,15 +686,19 @@ export function createFeature(ctx) {
   /**
    * Where a copy needing weight slots goes now, or null: with a Playtest order set (playtests.order), the first machine
    * in it with that many slots free (fill in order: the next one only once it is full); without one, the machine with
-   * the most slots free (spread evenly). Of machines in the same place, an overloaded one comes after the others.
-   * @param {number} weight @param {{id: string, slots: number}[]} machines
+   * the most slots free (spread evenly). Of machines in the same place, an overloaded one comes after the others. While a
+   * multiplayer run waits in line, a copy needing one slot goes to a machine too small for that run first, whatever the
+   * order says: on the bigger one it would only keep it waiting.
+   * @param {number} weight @param {{id: string, slots: number, cap?: number}[]} machines
    */
   function pickFor(weight, machines) {
     const order = /** @type {string[]} */ (ctx.rules.get('playtests.order') ?? []);
     const at = playtestOrder(ctx.rules);
+    const multi = weight > 1 ? undefined : slotQueue.find((w) => w.weight > 1 && goes(w));
+    const small = multi ? machines.filter((m) => sizeOf(m) < needOf(multi.weight, machines) && m.slots - busyOn(m.id) >= weight) : [];
     /** @type {{id: string, key: number[]}|null} */
     let best = null;
-    for (const m of machines) {
+    for (const m of small.length ? small : machines) {
       const free = m.slots - busyOn(m.id);
       if (free < weight) continue;
       // Lower is better: the place in the order (all the same without one), not overloaded, then without an order more

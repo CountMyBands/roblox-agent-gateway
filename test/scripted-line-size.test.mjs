@@ -7,7 +7,13 @@ import path from 'node:path';
 import { PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS } from '../src/constants/playtests.js';
 import { oneProject, setup, textOf, tmp } from './scripted-fakes.mjs';
 
-const until = async (fn) => { while (!fn()) await new Promise((r) => setTimeout(r, 5)); };
+/** Waits for fn, at most 10 s: a run that never starts fails its test instead of hanging the file. */
+const until = async (fn) => {
+  for (const end = Date.now() + 10_000; !fn();) {
+    assert.ok(Date.now() < end, `never came: ${fn}`);
+    await new Promise((r) => setTimeout(r, 5));
+  }
+};
 const settle = () => new Promise((r) => setTimeout(r, 40));
 /** One big machine and two small ones. */
 const SIZES = { big: 4, small: 2, tiny: 2 };
@@ -103,4 +109,25 @@ test('with no machine big enough connected, a multiplayer run says so, and that 
   assert.match(duel.doing, /needs 3 places on one machine; no machine that big can take one now \('big' is not connected\), so it takes all of a smaller one; small 1 of 2 in use/);
   assert.deepEqual(duel.queue, { position: 1, estimatedWaitSeconds: 180 });
   await w.end(solo, duel);
+});
+
+test('while a multiplayer run waits, a one-place run ahead of it goes to a machine too small for it; with none waiting the Playtest order holds', async () => {
+  let theirs = { big: 4, small: 2 };
+  const w = world({ sizes: { big: 4, small: 2 }, order: ['big', 'small'], others: (m) => theirs[m] });
+  const solo = await w.solo('solo');
+  const duel = await w.duel('duel');
+  await settle();
+  assert.deepEqual(w.opened(), []);
+  // 3 places free on the big machine, 2 on the small one: both runs fit, if the one-place run leaves the big one alone.
+  theirs = { big: 1, small: 0 };
+  w.s.feature.machinesChanged();
+  await until(() => w.opened().length === 2);
+  assert.deepEqual(w.opened(), ['small', 'big']);
+  await w.end(solo, duel);
+
+  const alone = world({ sizes: { big: 4, small: 2 }, order: ['big', 'small'] });
+  const first = await alone.solo('nobody waits');
+  await until(() => alone.opened().length === 1);
+  assert.deepEqual(alone.opened(), ['big']);
+  await alone.end(first);
 });
