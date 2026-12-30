@@ -167,6 +167,24 @@ test('a Start Page window never gets the process of a Studio started after it wa
   assert.deepEqual(pids([older], [started], {}), [502]);
 });
 
+test('an empty Studio left open does not keep the next ones from being told apart', () => {
+  const listedAt = 10_000_000;
+  const proc = (pid, age, extra = {}) => ({ pid, age, placeId: null, file: null, commandLine: 'RobloxStudio', ...extra });
+  const win = (id, secondsAgo) => ({ target_studio_id: `mac:${id}`, listedName: null, noPlaceOpen: true, firstSeenAt: listedAt - secondsAgo * 1000 });
+  const pids = (studios, procs) => { const res = resolveStudios(studios, procs, { listedAt }); return studios.map((s) => res.get(s.target_studio_id).pid); };
+
+  // Studio updated itself and came back under a pid the gateway never started: that window can only be that process, so the new one is the other.
+  assert.deepEqual(pids([win('left', 3900), win('new', 10)], [proc(501, 3942), proc(502, 20)]), [501, 502]);
+  assert.deepEqual(pids([win('new', 10), win('left', 3900)], [proc(502, 20), proc(501, 3942)]), [502, 501], 'in any order');
+  assert.deepEqual(pids([win('a', 900), win('b', 600), win('c', 10)], [proc(501, 910), proc(502, 610), proc(503, 20)]), [501, 502, 503], 'one after another');
+  // Two older ones that could each be either stay unnamed, and so does a new one that could be theirs.
+  assert.deepEqual(pids([win('a', 600), win('b', 600), win('c', 10)], [proc(501, 910), proc(502, 905), proc(503, 20)]), [null, null, null]);
+  // Two windows that could only be the same process: neither is it for sure.
+  assert.deepEqual(pids([win('a', 600), win('b', 500), win('c', 10)], [proc(501, 910), proc(502, 20)]), [null, null, null]);
+  // A Studio whose place never opened is on its Start Page too, and any of these windows may be it: no working out from the others.
+  assert.deepEqual(pids([win('stuck', 900), win('new', 10)], [proc(500, 950, { placeId: 111 }), proc(501, 920), proc(502, 20)]), [null, null]);
+});
+
 test('resolveStudios folds booting/unprobed play-session windows into their parent copy even before probing completes', () => {
   const procs = parseMacProcesses(MAC_PS);
   const studios = [
