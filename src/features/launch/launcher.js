@@ -1423,7 +1423,6 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
 
   return {
     open, openStartPage, openHomeScreen, homeScreenDone, endKept, unknownEmpties, lookAtUnknown, openInWarmWindow, noteWarmStartPage, dropWarmStartPage, openedAs, stateOf, setUndoBaseline, markClosed, isClosed, isStarting, isOpening, resumeLeftover, summary, quietWindow, recentOpens,
-    isPrewarmed,
     /** @param {(machine: string) => Promise<void>} fn  runs under the machine lock right before each launch there */
     setBeforeLaunch(fn) { beforeLaunch = fn; },
     /** Before a restart: waiting calls answer 'starting' now; the record on disk lets the next process pick the window up. */
@@ -1431,6 +1430,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     shutdown() { stopping.abort(); saveNow(); },
     /** Resolves once launches.json holds every save so far (tests). */
     async flush() { while (writing) await writing; },
+    isPrewarmed,
   };
 }
 
