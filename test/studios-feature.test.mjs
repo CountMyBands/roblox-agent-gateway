@@ -389,6 +389,19 @@ test('STUDIO_LAUNCH_START_PAGE_SETTLE_MS: startPageWindow finds a window listed 
   assert.equal(s.studios.ownerOf('pc:nope'), 'unknown');
 });
 
+test('snapshot: an empty Studio waiting for the next test copy is prewarmed, from its start on; one a person opened, or opened a place in, is not', async () => {
+  const pc = fakeBackend('pc', [{ id: 'waiting', noPlaceOpen: true }, { id: 'mine', name: 'Hollow Game', place: place(111, 'Hollow Game') }, { id: 'starting', noPlaceOpen: true }]);
+  /** @type {Record<string, *>} */
+  const opened = { 'pc:waiting': { launched: true, homeScreen: true, pid: 70 }, 'pc:mine': { launched: true, homeScreen: true, pid: 71 } };
+  let known = true;
+  const s = setup([pc], { deps: { listStudioProcesses: async () => [{ pid: 70, age: 5 }, { pid: 71, age: 5 }, { pid: 72, age: 5 }], hooks: { openedAs: (id) => opened[id] ?? null, isPrewarmed: (machine, pid) => known && machine === 'pc' && pid === 72 } } });
+  await s.list();
+  const prewarmed = () => s.studios.snapshot().filter((r) => r.prewarmed).map((r) => r.target_studio_id).sort();
+  assert.deepEqual(prewarmed(), ['pc:starting', 'pc:waiting']);
+  known = false;
+  assert.deepEqual(prewarmed(), ['pc:waiting'], 'a home screen the gateway did not start is a plain Studio window');
+});
+
 test('a test copy with no place of its own (PlaceId 0) is named by its project, else its source place, never "Unidentified Studio"', async () => {
   const mac = fakeBackend('mac', [{ id: 'jb', name: 'jungle-base-20261206-010203.v3.rbxl' }, { id: 'old', name: 'x-20261206-010203.v3.rbxl' }], { remote: true });
   const s = setup([mac], {

@@ -579,6 +579,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     // A copy launched whose window lists before its launch connects: that window is the copy (never a plain Studio).
     copyLaunching: (machine, file) => testCopies.copies.launchingFor(machine, file),
     openedAs: (fullId) => L.launcher.openedAs(fullId),
+    isPrewarmed: (machine, pid) => L.launcher.isPrewarmed(machine, pid),
     rojoProjectsOf: (fullId) => rojo.rojoProjectsOf(fullId),
   });
   // A pending update (APP_UPDATE_WAITS_FOR_PLAYTESTS) waits for every playtest going, not only run_playtest's.

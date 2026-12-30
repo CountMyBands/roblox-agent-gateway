@@ -104,6 +104,7 @@ test('a closed copy ends its Studio and an empty one starts in its stead; the ne
   assert.notEqual(warm.pid, pid, 'a new process');
   const home = s.launch.launcher.openedAs(warm.windowId);
   assert.deepEqual([home.launched, home.homeScreen, home.pid], [true, true, warm.pid]);
+  assert.deepEqual([warm.pid, pid].map((p) => s.launch.launcher.isPrewarmed('agent', p)), [true, false], 'Devices lists it under Tasks');
   assert.ok(s.host.launches[1].at - s.host.launches[0].at >= 15_000, 'the gap between Studio starts holds');
 
   const before = s.clock.now();
@@ -114,6 +115,7 @@ test('a closed copy ends its Studio and an empty one starts in its stead; the ne
   assert.equal(s.clock.now() - before, 0, 'no wait: nothing starts');
   assert.equal(s.tc.copies.testCopyOf(r2.opened.target_studio_id).pid, warm.pid);
   assert.deepEqual([s.kept().length, s.host.launches.length], [0, 2]);
+  assert.equal(s.launch.launcher.isPrewarmed('agent', warm.pid), false, 'a test copy from now on');
   assert.equal((await s.close(r2.opened.target_studio_id)).pid, warm.pid, 'closed by its pid: its command line names no file');
   assert.ok(s.host.stops.some((x) => x.pid === warm.pid && x.file === r2.file), 'its file is deleted with it');
 });

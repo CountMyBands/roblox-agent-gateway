@@ -86,6 +86,8 @@ export function readableStudioName(studio, id) {
     if (COPY_FILE_NAME.test(t)) return 'Test copy';
     return t || null;
   };
+  // An empty Studio waiting for the next test copy: its own name, so it never reads as a window someone opened.
+  if (studio?.prewarmed) return 'Prewarmed Studio';
   const place = clean(studio?.place?.name);
   const own = clean(studio?.name);
   if (place && !GENERIC_DATAMODEL_NAME.test(place)) return place;

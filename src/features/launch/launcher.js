@@ -1256,6 +1256,9 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     warmWindows.delete(windowId);
   }
 
+  /** Whether that Studio process is an empty one started for the next test copy, from its start until a copy opens in it or it ends. @param {string} machine @param {number} pid */
+  const isPrewarmed = (machine, pid) => records.some((r) => r.homeScreen && r.machine === machine && r.pid === pid && !TERMINAL.has(r.outcome));
+
   // ------------------------------------------------------------ for other features
 
   /**
@@ -1420,6 +1423,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
 
   return {
     open, openStartPage, openHomeScreen, homeScreenDone, endKept, unknownEmpties, lookAtUnknown, openInWarmWindow, noteWarmStartPage, dropWarmStartPage, openedAs, stateOf, setUndoBaseline, markClosed, isClosed, isStarting, isOpening, resumeLeftover, summary, quietWindow, recentOpens,
+    isPrewarmed,
     /** @param {(machine: string) => Promise<void>} fn  runs under the machine lock right before each launch there */
     setBeforeLaunch(fn) { beforeLaunch = fn; },
     /** Before a restart: waiting calls answer 'starting' now; the record on disk lets the next process pick the window up. */
