@@ -24,7 +24,8 @@ import path from 'node:path';
 import { fill } from '../../core/text.js';
 import { RECORDINGS_CAPTURE_FOLDER_MAC } from '../../constants/capture.js';
 import {
-  STUDIO_CLOSE_ENDS_PLAY_CHILDREN, STUDIO_CLOSE_MAC_KILL_GRACE_MS, STUDIO_HOST_GLOBAL_SETTINGS_FILES, STUDIO_HOST_MAC_NOT_INSTALLED_MESSAGE,
+  STUDIO_CLOSE_ENDS_PLAY_CHILDREN, STUDIO_CLOSE_MAC_KILL_GRACE_MS, STUDIO_HOST_GLOBAL_SETTINGS_FILES, STUDIO_HOST_LOG_OPEN_PLACE_PATTERN,
+  STUDIO_HOST_LOG_OPEN_PLACE_START, STUDIO_HOST_MAC_NOT_INSTALLED_MESSAGE,
   STUDIO_HOST_MAC_PROCESS_LIST, STUDIO_HOST_MAC_PROCESS_TREE,
   STUDIO_HOST_MAC_STUDIO_MCP, STUDIO_HOST_SH, STUDIO_HOST_SIGN_IN_LINE_CHARS, STUDIO_HOST_SIGN_IN_LINES, STUDIO_HOST_SIGN_IN_LOG_NAME,
   STUDIO_HOST_SIGN_IN_PLACE_GREP, STUDIO_HOST_STOP_POLL_MS, STUDIO_HOST_STOP_SETTLE_MS, STUDIO_PATHS_MAC_STUDIO, STUDIO_PROCESS_NAMES,
@@ -137,7 +138,39 @@ export function macStopAll(pids) {
 export const macSignInScan = () => `d="$HOME"/${LOGS_BELOW}; cd "$d" 2>/dev/null && ls -t | grep -E ${shQuote(STUDIO_HOST_SIGN_IN_LOG_NAME)} | head -${SIGN_IN_LOGS_TO_SCAN} | while IFS= read -r f; do `
   + `echo "LOG $f"; grep -m1 -o -E -- ${shQuote(STUDIO_HOST_SIGN_IN_PLACE_GREP)} "$f" | head -1 | sed 's/^/PLACE /'; grep -E ${shQuote(SIGN_IN_EVENTS)} "$f" | tail -${STUDIO_HOST_SIGN_IN_LINES} | cut -c1-${STUDIO_HOST_SIGN_IN_LINE_CHARS}; done; echo ${MARK}true`;
 
+/**
+ * The log each Studio process holds open, and the last place that log says opened: `PID <pid> <log>`, then `OPEN <line>`
+ * when one was. A process with no such log, or more than one, is left out: nothing is known of it. Only reads.
+ * The pids are written into the script (macStopAll says why).
+ * @param {number[]} pids
+ */
+export const macStudioLogPlaces = (pids) => `for p in ${pids.map(checkPid).join(' ')}; do `
+  + `l=$(lsof -nP -p $p -Fn 2>/dev/null | sed -n 's/^n//p' | grep -E ${shQuote(STUDIO_HOST_SIGN_IN_LOG_NAME)} | sort -u); `
+  + `if [ -f "$l" ] && [ -r "$l" ]; then echo "PID $p $(basename "$l")"; grep -F ${shQuote(STUDIO_HOST_LOG_OPEN_PLACE_START)} "$l" | tail -1 | sed 's/^/OPEN /'; fi; done; echo ${MARK}true`;
+
 // ------------------------------------------------------------ parsing
+
+/**
+ * macStudioLogPlaces's answer. noPlace: its log never opened a place, not even a new one, which it names with nothing.
+ * @param {string} stdout @returns {import('../placeHost.js').LogPlace[]}
+ */
+export function parseMacLogPlaces(stdout) {
+  /** @type {import('../placeHost.js').LogPlace[]} */
+  const out = [];
+  if (!saidTrue(stdout)) return out;
+  for (const line of String(stdout).split(/\r?\n/)) {
+    const head = /^PID (\d+) (.+)$/.exec(line);
+    if (head) { out.push({ pid: Number(head[1]), log: head[2].trim(), placeId: null, file: null, noPlace: true }); continue; }
+    const last = out.at(-1);
+    if (!last || !line.startsWith('OPEN ')) continue;
+    last.noPlace = false;
+    const place = new RegExp(STUDIO_HOST_LOG_OPEN_PLACE_PATTERN).exec(line)?.[1].trim() ?? '';
+    const id = /^\d+$/.test(place) ? Number(place) : null;
+    last.placeId = id && Number.isSafeInteger(id) ? id : null;
+    last.file = place && !id ? place : null;
+  }
+  return out;
+}
 
 /**
  * `ps` output, Studio windows only (not StudioMCP, not the crash handler).
@@ -210,6 +243,11 @@ export function createMacHost({ machine, run, home = os.homedir(), files = fs.pr
     remote: false,
 
     async listStudioProcesses() { return parseMacProcesses(await sh(STUDIO_HOST_MAC_PROCESS_LIST)); },
+
+    async studioLogPlaces() {
+      const pids = (await this.listStudioProcesses()).map((p) => p.pid);
+      return pids.length ? parseMacLogPlaces(await sh(macStudioLogPlaces(pids))) : [];
+    },
 
     async fileExists(file) { return saidTrue(await sh(macFileExists(file))); },
 

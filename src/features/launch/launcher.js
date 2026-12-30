@@ -1130,6 +1130,9 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     settle(record, 'closed', message);
   }
 
+  /** Whether a machine's Studio process is one the gateway is starting, or keeps empty for the next test copy. @param {string} machine @param {number} pid */
+  const isKept = (machine, pid) => records.some((r) => r.machine === machine && r.pid === pid && !TERMINAL.has(r.outcome));
+
   /** The empty Studios started on a machine that may still run while what is open in them cannot be told, oldest first. @param {string} machine @returns {{pid: number|null, since: number, why: string}[]} */
   const unknownEmpties = (machine) => records.flatMap((r) => (r.unknown && r.machine === machine ? [{ pid: r.pid, since: r.unknown.since, why: r.unknown.why }] : []));
 
@@ -1419,7 +1422,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   }
 
   return {
-    open, openStartPage, openHomeScreen, homeScreenDone, endKept, unknownEmpties, lookAtUnknown, openInWarmWindow, noteWarmStartPage, dropWarmStartPage, openedAs, stateOf, setUndoBaseline, markClosed, isClosed, isStarting, isOpening, resumeLeftover, summary, quietWindow, recentOpens,
+    open, openStartPage, openHomeScreen, homeScreenDone, isKept, endKept, unknownEmpties, lookAtUnknown, openInWarmWindow, noteWarmStartPage, dropWarmStartPage, openedAs, stateOf, setUndoBaseline, markClosed, isClosed, isStarting, isOpening, resumeLeftover, summary, quietWindow, recentOpens,
     /** @param {(machine: string) => Promise<void>} fn  runs under the machine lock right before each launch there */
     setBeforeLaunch(fn) { beforeLaunch = fn; },
     /** Before a restart: waiting calls answer 'starting' now; the record on disk lets the next process pick the window up. */
