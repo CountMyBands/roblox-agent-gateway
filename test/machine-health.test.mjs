@@ -13,6 +13,7 @@ import { createFeature as createTestCopies } from '../src/features/testCopies/in
 import { createFeature as createScripted } from '../src/features/scripted/index.js';
 import { createMachineHealth } from '../src/features/scripted/machineHealth.js';
 import { createFeature as createStatus } from '../src/features/status/index.js';
+import { allThere } from './copy-code.mjs';
 import { STUDIO_LAUNCH_CONNECT_TIMEOUT_MS } from '../src/constants/launches.js';
 
 const RULE = 'playtests.takeOutFailingMachines';
@@ -46,6 +47,8 @@ async function setup(t, { machines = ['agent'], values = {}, dataDir } = {}) {
   const s = /** @type {*} */ ({ ...w, updating: false, players: () => 2, plays: [], trialSessions: 0 });
   /** @type {Set<string>} copies whose multi-client test is a trial's */
   const trials = new Set();
+  /** @type {Set<string>} copies a multi-client test was started in: its server and players are Studios of their own */
+  const tested = new Set();
   const project = repo(w.dataDir);
   const common = /** @type {*} */ ({ ...w, now: w.clock.now, ...(dataDir ? { dataDir } : {}) });
   const fetch = async (/** @type {*} */ url) => (String(url).startsWith('https://cdn.test/')
@@ -62,6 +65,7 @@ async function setup(t, { machines = ['agent'], values = {}, dataDir } = {}) {
     const host = /** @type {*} */ (w.hosts.get(machine));
     if (code.includes('ExecuteMultiplayerTestAsync')) {
       const trial = code.includes('"Trial":true');
+      tested.add(target);
       if (trial) { s.trialSessions++; trials.add(target); } else s.sessions = (s.sessions ?? 0) + 1;
       const pid = host.windowPids.get(target.split(':')[1]);
       host.addPlayTest(pid, s.players(machine, trial));
@@ -74,13 +78,16 @@ async function setup(t, { machines = ['agent'], values = {}, dataDir } = {}) {
       return text({ Ok: true, Cases: [{ Suite: 'Duel', Case: 'sees the other player', Status: 'pass', Checks: 1 }] });
     }
     if (code.includes('"CLEAN "')) return text('CLEAN 1');
-    if (code.includes('Instance.new("ModuleScript")')) return text('OK 5 PlayTest PlayTest');
+    if (code.includes('Instance.new("ModuleScript")')) return text('OK 5 PlayTest PlayTest AT {"Server":["ServerScriptService","PlayTest"],"Client":["ReplicatedStorage","PlayTest"]} LOADQ 0');
+    if (code.includes('SOURCES_CHECK')) return text(allThere(code));
+    if (code.includes('"GatewayCode"')) return text('ready');
     if (code.includes('UNITS_NOT_STARTED')) return text({ Ok: true, Cases: [{ Suite: 'Math', Case: 'adds', Status: 'pass', Checks: 1 }] });
     if (code.includes('RunUnits')) return text('STARTED');
     return text('ACKED');
   };
   s.scripted = createScripted({ ...common, deps: {
-    testCopies: s.tc, forward, sleep: w.clock.sleep, git: async () => null, projects: { find: () => ({ project }), list: () => [project] },
+    studios: { list: async () => ({ studios: [...tested].map((id) => ({ target_studio_id: id, playSessions: [['server', 1], ['client', 2], ['client', 3]].map(([role, n]) => ({ target_studio_id: `${id}-${n}`, role })) })) }) },
+    testCopies: s.tc, forward, sleep: w.clock.sleep, projects: { find: () => ({ project }), list: () => [project] },
     closeStudio: (/** @type {*} */ a) => s.launch.closer.close(a), updatePending: () => s.updating, updateEndsQueued: () => s.updating === true,
     playtests: { tools: [
       { name: 'wait_for_playtest', handler: async () => text({ status: 'granted', ticket: 'pt_1' }) },

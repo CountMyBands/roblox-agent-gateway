@@ -826,6 +826,9 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     return c ? { project: c.project, state: c.done ? 'done' : 'now' } : null;
   }
 
+  /** The windows a one-time sync runs in now, and what each syncs. @returns {{studioId: string, project: string}[]} */
+  const copySyncsNow = () => [...copySyncs].filter(([, c]) => !c.done).map(([studioId, c]) => ({ studioId, project: c.project }));
+
   /**
    * A window's sync is being set up: for ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS
    * its plugin's "not connected" reports leave the lease alone.
@@ -1053,7 +1056,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   }
 
   return {
-    connect, claim, send, expectSync, isConnecting, changed, holderView, disconnect, status, candidates, pick, map, projectsOf, syncMachines, accessRefusal, gameRefusal, compatibility, linkFor, gatewayWindow, record, sweep, preferredWindow, syncOrder, copySync, copySyncOf,
+    connect, claim, send, expectSync, isConnecting, changed, holderView, disconnect, status, candidates, pick, map, projectsOf, syncMachines, accessRefusal, gameRefusal, compatibility, linkFor, gatewayWindow, record, sweep, preferredWindow, syncOrder, copySync, copySyncOf, copySyncsNow,
     windowName, windowPlaceId, pickOnly,
     dropped, back, forgetDown, downOf, codeWarning, confirmSync, noteSyncing, syncingNow, syncsInPlay,
     /** When this window's plugin last reported (or a connect script answered there), or null. @param {string} fullId */

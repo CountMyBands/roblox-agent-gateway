@@ -24,6 +24,7 @@ v2: `lib/rojo-projects.js`, `lib/rojo-tools.js`, `server.js:2789-2829, 3024, 329
 | `pluginUpdates.js` | Keeping every machine's plugin current: an out-of-date or missing copy installed once per machine and build, windows still on the old one tagged for the person to restart |
 | `install.js` | Writing that copy on one machine: this PC, or another machine through its app over the device link |
 | `sync.js` | Exclusive leases (`core/rojoLease.js`), the plugin script through `execute_luau`, the picker and the map |
+| `exports.js` | Serving a test run's frozen code (`features/scripted/sources.js`): a Rojo server of its own, up only while the run or a copy's sync uses it, ended with the run, when the gateway stops, and by the next start after a crash (`ROJO_EXPORTS_FILE`). It is in no list of projects; only the copy syncing it can look it up |
 | `links.js` | How a project reaches a Studio on another machine (the app's tunnel, Tailscale, LAN): picks the link, keeps the tunnels, relays and advertised addresses in line with the leases |
 | `relay.js` | The Tailscale/LAN relay: one listener on this PC's tailnet or LAN address that forwards HTTP and WebSocket to the project's loopback Rojo, only for the lease holder's plugin secret; on the LAN only TLS with the hub's certificate (`src/tls/hubCert.js`) |
 | `tunnel.js` | One tunnel through a machine's app (`createAppTunnel` over `machines/linkTunnel.js`; R or L), retried on its own with a doubling gap |

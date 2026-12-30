@@ -897,7 +897,7 @@ export const PLAYTESTS_SCRIPTED_UNITS_BOX_PREFIX = '__RAGUnits_';
  * Applies to: run_playtest
  */
 export const PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY = true;
-/** Attribute the wrapped settings module carries once wrapped, so a resent apply wraps it only once. Applies to: run_playtest */
+/** Attribute the wrapped settings module carries once wrapped (the hash its source had), so a resent apply wraps it only once. Applies to: run_playtest */
 export const PLAYTESTS_SCRIPTED_OVERRIDES_MARK_ATTRIBUTE = '__RAGOverrides';
 /** Attribute where the wrapped module, required in Edit, leaves each key's old value (JSON) for the run's answer. Applies to: run_playtest */
 export const PLAYTESTS_SCRIPTED_OVERRIDES_APPLIED_ATTRIBUTE = '__RAGOverridesApplied';
@@ -1068,17 +1068,6 @@ export const PLAYTESTS_SCRIPTED_PROTOCOL_FOLDER = 'ReplicatedStorage.PlayTest';
  * Was the fixed rule playtests.scripted.protocol.readyAttribute.
  */
 export const PLAYTESTS_SCRIPTED_PROTOCOL_READY_ATTRIBUTE = 'PlayTestReady';
-
-/**
- * Changes not counted as uncommitted.
- *
- * Why: Test files being edited do not count as uncommitted game code in the report.
- * v2: lib/scripted-playtests.js:260
- * The harness contract: any game's PlayTest harness follows these names (features/scripted/README.md); they name no one's own folders.
- * Applies to: run_playtest
- * Was the fixed rule playtests.scripted.uncommittedIgnore.
- */
-export const PLAYTESTS_SCRIPTED_UNCOMMITTED_IGNORE = 'PlayTest/(Units|Suites)/';
 
 /**
  * Where agents learn the test layout.
@@ -1646,16 +1635,16 @@ export const PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS = 3_600_000;
 export const PLAYTESTS_SCRIPTED_BOOT_PROBLEMS_SHOWN = 10;
 
 /**
- * Reading the repo's commit and uncommitted files, time limit (ms).
+ * One git command on a run's source, time limit (ms); fetching and reading every file have PLAYTESTS_SCRIPTED_FETCH_TIMEOUT_MS.
  *
- * Why: The report says which commit the tests came from; a hung git must not hold the run.
+ * Why: a hung git must not hold the run.
  * v2: lib/scripted-playtests.js:252 (execFile git timeout 15_000)
  * Applies to: run_playtest
  */
 export const PLAYTESTS_SCRIPTED_GIT_TIMEOUT_MS = 15_000;
 
 /**
- * Largest git output read for the report (bytes).
+ * Largest text git may print for a run's source (bytes); file contents have no limit of their own.
  *
  * Why: git status of a big repo with many untracked files can be large; 16 MiB is far beyond any real one.
  * v2: lib/scripted-playtests.js:252 (maxBuffer 16 * 1024 * 1024)
@@ -1897,18 +1886,240 @@ export const PLAYTESTS_SCRIPTED_CANCEL_AT_TEXT = 'Cancelled by the session that 
 export const PLAYTESTS_SCRIPTED_RUN_LABEL = 'run_playtest {project}';
 
 /**
- * What a run_playtest copy without the project's current code answers; {why} is what its Rojo sync did
- * (testCopies.TEST_COPIES_ROJO_SYNC: it failed, was skipped, or could not apply every change). The copy is closed and
- * nothing runs in it. A sync that failed sends the share to another machine as a machine fault does
- * (PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES); a skip or a change that won't apply would be the same there, so the run ends
- * untested at once. Two copies have nothing to sync and are tested as they are: one of a project whose file maps no files,
- * and one on a gateway without the Rojo feature. open_test_copy keeps such a copy open, with a warning.
+ * What a run_playtest copy that did not get the run's code answers; {why} is what its Rojo sync did (it failed, was
+ * refused, or could not apply every change). Nothing runs in it: the code saved in the place is never tested instead. The
+ * share gets one fresh copy (PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES), then the run ends untested. A copy of a project whose
+ * file maps no files has nothing to sync: the place's own code is all there is. open_test_copy keeps such a copy, with a warning.
  *
  * Why: such a copy ran the code last saved in the place, and its passes were read as passes of the code on disk.
  * Applies to: run_playtest
- * Learned from: the user, 2026-12-28 (the playtest overhaul, step 1)
+ * Learned from: the user, 2026-12-28 (the playtest overhaul, steps 1 and 2)
  */
-export const PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT = "the copy did not have the project's current code, so nothing was tested in it: its Rojo sync {why}";
+export const PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT = "the copy did not get this run's code, so nothing was tested in it: its Rojo sync {why}";
+
+/**
+ * Fresh copies a run_playtest share gets when a copy did not hold exactly the run's code (its sync failed, or a script was
+ * missing, different or extra); every one is given the same frozen code.
+ *
+ * Why: a delivery that went wrong once usually works in a fresh copy; one that goes wrong twice is worth reading about.
+ * Applies to: run_playtest
+ * Learned from: the user, 2026-12-28 (the playtest overhaul, step 2)
+ */
+export const PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES = 1;
+
+/**
+ * A note of a run whose tests went on in a fresh copy (PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES).
+ *
+ * Why: which machine held the wrong code, and what was wrong with it, is worth reading about even when the run passed.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_DELIVERY_TEXT = "{suites} ran in a fresh copy on '{to}': the one on '{from}' did not hold this run's code ({why}).";
+
+/**
+ * Said beside what the clients confirmed, when the server has listed scripts they do not.
+ *
+ * Why: what a client cannot see is stated, never passed over.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_CLIENT_SEES_TEXT = 'a client never gets server-only code, so only the server confirmed that; scripts the game removes as it boots were confirmed before Play';
+
+/** What a project that maps no files tests. Applies to: run_playtest */
+export const PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT = "the project maps no files: the game code is the place's own, as saved; the harness and tests are the project folder's";
+
+/**
+ * Where each run's frozen code is kept while it runs, in the data folder (sources.js).
+ *
+ * Why: every copy of a run tests one set of code, whatever happens to the project folder meanwhile. Deleted when the run ends.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR = 'playtest-exports';
+
+/**
+ * Where the gateway keeps the base branch it fetched for change and source_dir runs, in the data folder: one bare git repo
+ * per checkout, borrowing the checkout's own objects.
+ *
+ * Why: a fetch in someone's checkout would move its remote branches; no checkout is ever written to.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_BASES_SUBDIR = 'playtest-bases';
+
+/**
+ * Files read and written at once while a run's code is frozen.
+ *
+ * Why: 6,000 files take about 2 s with 16 or more; more than this gains nothing.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_EXPORT_PARALLEL_FILES = 32;
+
+/**
+ * Wait before looking again at a project folder that changed while its code was being frozen (ms).
+ *
+ * Why: files are saved in bursts; the limit on the whole is the setting playtests.scripted.settleSeconds.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_EXPORT_SETTLE_PAUSE_MS = 250;
+
+/**
+ * The lowest marker a run's frozen project file carries among its place ids; a random one from here up names one run.
+ *
+ * Why: the Rojo server answering with it is the run's own, never another program or project on the same port. No Roblox
+ * place id is near this size, and it is still a whole number everywhere.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN = 2 ** 47;
+
+/**
+ * File contents asked of git in one go (bytes), for change and source_dir runs.
+ *
+ * Why: one git process per few thousand files, without holding a whole big game in memory at once.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_BLOB_BATCH_BYTES = 32 * 1024 * 1024;
+
+/**
+ * Links followed one after another before one counts as going round in circles.
+ *
+ * Why: the same number the operating systems use.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_LINK_HOPS = 40;
+
+/**
+ * Fetching the base branch, or reading a whole game's files from git, time limit (ms).
+ *
+ * Why: a fetch goes over the internet; a remote that never answers must not hold the run for ever.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_FETCH_TIMEOUT_MS = 120_000;
+
+/**
+ * What a run tested, in words, by where its code came from.
+ *
+ * Why: a result means something only beside the code it is about.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_SOURCE_WHAT_TEXT = Object.freeze({
+  folder: 'the project folder as it was when the run started',
+  change: '{branch} at {commit}, plus {files} from the project folder',
+  source_dir: 'source_dir merged with {branch} at {commit}',
+});
+
+/**
+ * Answers of a run whose code could not be frozen; nothing opens. {names}: the files.
+ *
+ * Why: a mistake in the source goes straight back to its author, by file name, before any machine is used.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT = 'nothing was tested: the project uses files that are not there: {names}';
+/** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT; the limit is playtests.scripted.settleSeconds. */
+export const PLAYTESTS_SCRIPTED_SOURCE_UNSETTLED_TEXT = 'nothing was tested: the project folder kept changing for {seconds} s, so no one version of it could be taken: {names}. Run again once it is quiet';
+/** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT. */
+export const PLAYTESTS_SCRIPTED_SOURCE_CONFLICT_TEXT = 'nothing was tested: source_dir has conflicts to resolve first: {names}';
+/** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT. */
+export const PLAYTESTS_SCRIPTED_SOURCE_FETCH_TEXT = 'nothing was tested: could not fetch {branch}: {why}';
+/** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT; the limit is playtests.scripted.exportsMaxMb. */
+export const PLAYTESTS_SCRIPTED_EXPORTS_FULL_TEXT = "nothing was tested: the frozen code of the runs going now fills the {max} MB set for it ('Disk for frozen test code'). Run again once another run has ended";
+
+/**
+ * Answer of a copy whose scripts are not exactly the run's, before Play. {what}: the scripts missing, different and extra.
+ *
+ * Why: a result from a mix of old and new code says nothing about either.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_SOURCES_WRONG_TEXT = "the copy did not hold exactly this run's code, so nothing was tested in it: {what}";
+/** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_SOURCES_WRONG_TEXT: the same once Play has booted. {side}: the server, or a client. */
+export const PLAYTESTS_SCRIPTED_SOURCES_WRONG_IN_PLAY_TEXT = "{side} did not run exactly this run's code, so no suite was started: {what}";
+
+/**
+ * What the name of a project's list of place-only scripts ends in, beside its project file: default.project.json has
+ * default.place-scripts.json.
+ *
+ * Why: a script saved in the place itself is in no file, so an old one there could reach a test unseen. Named after the
+ * project file, since a repo may hold several projects, each with a place of its own.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_SUFFIX = '.place-scripts.json';
+
+/**
+ * Answer of a copy with scripts only the place has that are not on the project's list. {file}: the list.
+ *
+ * Why: such a script may be old code. The saved place holds it, so another copy would too: none is opened.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_UNLISTED_TEXT = 'nothing was tested: the place has {count} that no file in the project makes and that {file} does not list: {names}. Delete what is old from the place; list what belongs there, by path and class';
+/** Applies to: run_playtest. {file}: the project's list of place-only scripts, which cannot be read. See PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_SUFFIX. */
+export const PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_INVALID_TEXT = 'nothing was tested: {file} {why}';
+/**
+ * What the answer says of a project without a list of its place-only scripts.
+ *
+ * Why: such a project's place-only scripts are counted and named but never stop a run, which its author should know.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_NO_LIST_TEXT = 'missing: scripts only the place has are named (place_only) but do not stop the run. To stop on any the project does not expect, list those it does in {file} beside its project file';
+
+/**
+ * Place-only scripts the whole answer names, ready for the project's list; past this they are only counted.
+ *
+ * Why: a project that maps no files has every script of its place here, thousands in a big game.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_SHOWN = 1000;
+
+/**
+ * Names shown when scripts or files are listed in an answer; the rest are counted.
+ *
+ * Why: a copy that got none of its code would list thousands.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_SOURCES_NAMED = 10;
+
+/**
+ * How much of each script's SHA-256 is compared (hex characters).
+ *
+ * Why: 64 bits tell any two scripts apart, and the list stays a few hundred KB for 6,000 of them.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_SOURCES_HASH_CHARS = 16;
+
+/**
+ * Services never looked into for a copy's scripts.
+ *
+ * Why: Roblox's own scripts live there; they are no part of a place.
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_SOURCES_SKIP_SERVICES = Object.freeze(['CoreGui', 'CorePackages']);
+
+/**
+ * The attribute a checked copy carries on ReplicatedStorage: the run and its list of scripts. Play's server and clients
+ * read it back, so what they run came from the copy that was checked.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_SOURCES_STAMP_ATTRIBUTE = 'GatewayTestedCode';
+
+/**
+ * Reading every script of a copy, time limit (ms).
+ *
+ * Why: 5,800 scripts (83 MB) take 0.3 to 0.7 s, 2.5 s while other players still start; past this Studio is stuck.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_SOURCES_TIMEOUT_MS = 60_000;
+
+/**
+ * The attribute a multi-client test's server and the gateway talk through before the suites: "ready" (every player has
+ * booted), then "go" (every side runs the run's code) or "stop".
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_SOURCES_STATE_ATTRIBUTE = 'GatewayCode';
+
+/**
+ * How long a multi-client test's server waits for the gateway to have checked every side's code (seconds).
+ *
+ * Why: the gateway finds the test's Studios and reads each one's scripts meanwhile, a few seconds in all; a gateway that
+ * is gone must not leave the test open for ever.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS = 120;
 
 /**
  * Error texts meaning "this machine can't run a playtest", not "the test failed" (a regular expression, case-insensitive):

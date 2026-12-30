@@ -78,6 +78,27 @@ export default [
     appliesTo: ['run_playtest'], v2: 'lib/scripted-playtests.js:34 (scriptedPlaytests.reportDir)',
   }),
   defineRule({
+    id: 'playtests.scripted.settleSeconds', title: 'Wait for a project folder to settle', group,
+    type: t.duration('s', { min: 0, max: 300 }), default: 20, level: 'advanced',
+    why: "run_playtest copies the project's code once as it starts and tests only that copy. When files change while it is being copied it copies those again, for up to this long; a folder that never stands still ends the run untested, naming the files.",
+    learnedFrom: { date: '2026-12-28', ref: 'the user approved the playtest overhaul’s step 2: every run tests one frozen, verified set of code' },
+    appliesTo: ['run_playtest'], v2: 'new in v3',
+  }),
+  defineRule({
+    id: 'playtests.scripted.exportsMaxMb', title: 'Disk for frozen test code', group,
+    type: t.number({ min: 100, max: 100000 }), default: 2048, level: 'advanced',
+    why: "The most disk (MB) the frozen code of all test runs going now may take in the gateway's data folder. Files with the same content are stored once, so many runs of one game take little more than one; each is deleted when its run ends. A run that would go over ends untested and says so.",
+    learnedFrom: { date: '2026-12-28', ref: 'the user approved the playtest overhaul’s step 2: a cap on the disk its copies use' },
+    appliesTo: ['run_playtest'], v2: 'new in v3',
+  }),
+  defineRule({
+    id: 'playtests.scripted.baseBranch', title: 'Base branch for change runs', group,
+    type: t.text(), default: 'main', level: 'advanced',
+    why: 'The branch run_playtest fetches from origin when it is given change (or source_dir) and puts those files on. Empty is main.',
+    learnedFrom: { date: '2026-12-28', ref: 'the user approved the playtest overhaul’s step 2: a change is tested on the newest main' },
+    appliesTo: ['run_playtest'], v2: 'new in v3',
+  }),
+  defineRule({
     id: 'playtests.transitionWaitSeconds', title: 'Wait for Play to start or stop', group,
     type: t.duration('s', { min: 0, max: 100 }), default: 30, scopes: ['global', 'machine'], level: 'advanced',
     why: 'While start_stop_play is starting or stopping Play in a Studio, an agent’s execute_luau, search_game_tree or script_read there waits up to this long for Play to be ready (or Edit to be back), then runs (0 off: sent at once). Sent mid-transition they fail on a missing datamodel or time out.',

@@ -815,6 +815,30 @@ export const ROJO_CONNECT_RELEASE_AFTER_GONE_MS_TEXT = "Rojo project '{project}'
 export const ROJO_PROJECTS_FILE = 'rojo-projects.json';
 
 /**
+ * The Rojo servers of test runs' frozen code running now (their pids), in the data folder.
+ *
+ * Why: such a server never outlives its run; one left by a gateway that crashed is ended by the next, which needs its pid.
+ * Applies to: run_playtest
+ */
+export const ROJO_EXPORTS_FILE = 'rojo-exports.json';
+
+/**
+ * How often a starting server of a run's frozen code is asked whether it serves yet (ms).
+ *
+ * Why: every copy's sync waits for it, and it serves a big game about 2 s after its start.
+ * Applies to: run_playtest
+ */
+export const ROJO_EXPORT_POLL_MS = 100;
+
+/**
+ * How long reading everything a Rojo server serves may hold the app's main thread before other work gets its turn (ms).
+ *
+ * Why: a big game's answer is tens of megabytes, and every agent's call runs on that thread.
+ * Applies to: run_playtest
+ */
+export const ROJO_READ_SLICE_MS = 10;
+
+/**
  * Server logs folder, under the data folder.
  *
  * Why: One log per project, as v2 keeps them.

@@ -37,6 +37,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError } from '@modelcontextprotocol/sdk/types.js';
 import fs from 'node:fs';
+import { allThere } from './copy-code.mjs';
 
 const NAME = process.env.MOCK_NAME || 'mock';
 const STUDIOS = JSON.parse(process.env.MOCK_STUDIOS || '[{"id":"alpha","name":"Alpha"},{"id":"beta","name":"Beta"}]');
@@ -74,7 +75,8 @@ function harness(args) {
   const code = String(args.code);
   const play = stateOf(args.studio_id).mode === 'Play';
   if (args.datamodel_type === 'Server' && !play) return text('Target is not reachable (the Server datamodel is not available)', true);
-  if (code.includes('Instance.new("ModuleScript")')) return text('OK 5 ServerScriptService.PlayTest ReplicatedStorage.PlayTest');
+  if (code.includes('Instance.new("ModuleScript")')) return text('OK 5 ServerScriptService.PlayTest ReplicatedStorage.PlayTest AT {"Server":["ServerScriptService","PlayTest"],"Client":["ReplicatedStorage","PlayTest"]} LOADQ 0');
+  if (code.includes('SOURCES_CHECK')) return text(allThere(code));
   if (code.includes('RunUnits')) return text('STARTED');
   if (code.includes('UNITS_NOT_STARTED')) return text(JSON.stringify({ Ok: true, Seconds: 0.1, Cases: [{ Suite: 'Math', Case: 'adds', Status: 'pass', Seconds: 0.01 }] }));
   if (code.includes('"READY"')) return text('READY');

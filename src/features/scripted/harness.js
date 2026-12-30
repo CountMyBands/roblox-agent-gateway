@@ -9,15 +9,16 @@
 // name under the repo's src, so no one's own folder layout is built in.
 // v2: lib/scripted-playtests.js (discoverTests, injectLuau, unitLuau,
 // READY_LUAU, requestLuau, pollLuau, logLuau, caseLine, summarize,
-// reportMarkdown, codeInfo).
+// reportMarkdown).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  PLAYTESTS_SCRIPTED_ERROR_MAX_CHARS, PLAYTESTS_SCRIPTED_GIT_MAX_BUFFER_BYTES, PLAYTESTS_SCRIPTED_GIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_LAYOUT_HARNESS_FOLDER,
+  PLAYTESTS_SCRIPTED_ERROR_MAX_CHARS, PLAYTESTS_SCRIPTED_LAYOUT_HARNESS_FOLDER,
   PLAYTESTS_SCRIPTED_LAYOUT_FILES, PLAYTESTS_SCRIPTED_LAYOUT_HOOK_MODULE, PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_DEPTH, PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_ROOT, PLAYTESTS_SCRIPTED_LAYOUT_TEST_FOLDERS, PLAYTESTS_SCRIPTED_MAX_ERRORS,
   PLAYTESTS_SCRIPTED_PROTOCOL_FOLDER, PLAYTESTS_SCRIPTED_PROTOCOL_READY_ATTRIBUTE, PLAYTESTS_SCRIPTED_READY_POLL_SECONDS, PLAYTESTS_SCRIPTED_READY_WAIT_SECONDS,
-  PLAYTESTS_SCRIPTED_REPORT_PART_BYTES, PLAYTESTS_SCRIPTED_RESULT_POLL_SECONDS, PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS, PLAYTESTS_SCRIPTED_UNCOMMITTED_IGNORE,
+  PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_SHOWN, PLAYTESTS_SCRIPTED_REPORT_PART_BYTES, PLAYTESTS_SCRIPTED_RESULT_POLL_SECONDS, PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS, PLAYTESTS_SCRIPTED_SOURCES_NAMED, PLAYTESTS_SCRIPTED_SOURCES_SKIP_SERVICES,
+  PLAYTESTS_SCRIPTED_SOURCES_STAMP_ATTRIBUTE, PLAYTESTS_SCRIPTED_SOURCES_STATE_ATTRIBUTE, PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MESSAGE_CHARS, PLAYTESTS_SCRIPTED_UNITS_BOX_SERVICE, PLAYTESTS_SCRIPTED_UNITS_BOX_PREFIX,
   PLAYTESTS_SCRIPTED_OVERRIDES_MARK_ATTRIBUTE, PLAYTESTS_SCRIPTED_OVERRIDES_APPLIED_ATTRIBUTE, PLAYTESTS_SCRIPTED_OVERRIDES_ERROR_ATTRIBUTE,
   PLAYTESTS_SCRIPTED_CLIENTS_LINE, PLAYTESTS_SCRIPTED_MULTI_CLIENT_ARGS_KEY, PLAYTESTS_SCRIPTED_CLIENT_NUMBER_ATTRIBUTE, PLAYTESTS_SCRIPTED_MULTI_CLIENT_SCRIPT,
@@ -28,7 +29,6 @@ import {
   PLAYTESTS_SCRIPTED_QUOTE_CHARS, PLAYTESTS_SCRIPTED_HELPER_LINE, PLAYTESTS_SCRIPTED_HELPER_NAMED_TEXT,
 } from '../../constants/playtests.js';
 import { DEVICES_LINK_CHUNK_BYTES } from '../../constants/devices.js';
-import { execFileOffThread } from '../../core/offThreadExec.js';
 import { fill } from '../../core/text.js';
 
 /**
@@ -40,7 +40,6 @@ import { fill } from '../../core/text.js';
  * @property {(dir: string) => void} mkdir           with parents
  * @property {(p: string, text: string) => void} writeFile
  *
- * @typedef {(cwd: string, args: string[]) => Promise<string|null>} Git  read-only git; null on failure
  * @typedef {{name: string, source: string}} Module
  * @typedef {{side: 'Server'|'Client', folder: string, path: string[], name: string, source: string|null}} Inner
  *   what lies below the top of PlayTest/Units and PlayTest/Suites (and a top-level folder): written in as Rojo syncs it
@@ -99,11 +98,6 @@ export const nodeFiles = {
   writeFile: (p, text) => { fs.writeFileSync(p, text, 'utf8'); },
 };
 
-/** @type {Git} The git process starts off the main thread (APP_EXEC_OFF_MAIN_THREAD). */
-export const nodeGit = (cwd, args) => new Promise((resolve) => {
-  execFileOffThread('git', ['-C', cwd, ...args], { timeout: PLAYTESTS_SCRIPTED_GIT_TIMEOUT_MS, windowsHide: true, maxBuffer: PLAYTESTS_SCRIPTED_GIT_MAX_BUFFER_BYTES }, (error, stdout) => resolve(error ? null : String(stdout)));
-});
-
 // ------------------------------------------------------------ the layout
 
 const LUA_FILE = /^([A-Za-z0-9_ .-]+)\.luau?$/; // not-a-rule: file-name pattern
@@ -117,8 +111,6 @@ const PROTOCOL_DOT = PLAYTESTS_SCRIPTED_PROTOCOL_FOLDER.indexOf('.');
 /** 'ReplicatedStorage.PlayTest': the service and the folder in it the harness talks through. */
 export const PROTOCOL_SERVICE = PLAYTESTS_SCRIPTED_PROTOCOL_FOLDER.slice(0, PROTOCOL_DOT);
 export const PROTOCOL_FOLDER = PLAYTESTS_SCRIPTED_PROTOCOL_FOLDER.slice(PROTOCOL_DOT + 1);
-/** Test-folder changes the report does not count as uncommitted game code. */
-const UNCOMMITTED_IGNORE = new RegExp(PLAYTESTS_SCRIPTED_UNCOMMITTED_IGNORE.replace(/\//g, '[\\\\/]'));
 
 /** A folder's init module as Rojo reads it (init.lua or init.luau), or null. @param {Files} files @param {string} dir */
 const initOf = (files, dir) => files.readFile(path.join(dir, 'init.lua')) ?? files.readFile(path.join(dir, 'init.luau'));
@@ -243,6 +235,7 @@ const load = (name) => fs.readFileSync(path.join(LUAU_DIR, `${name}.luau`), 'utf
 const SCRIPTS = Object.freeze({
   inject: load('inject'), overrides: load('overrides'), overridesTail: load('overrides-tail'), units: load('units'), unitsPoll: load('units-poll'), unitsAck: load('units-ack'), ready: load('ready'), request: load('request'), poll: load('poll'), log: load('log'),
   multiServer: load('multi-server'), multiClient: load('multi-client'), multiTrial: load('multi-trial'), multiStart: load('multi-start'), multiPoll: load('multi-poll'), multiClean: load('multi-clean'),
+  checkSources: load('check-sources'),
   wireSample: load('wire-sample'), wireRead: load('wire-read'), wireState: load('wire-state'), players: load('players'),
 });
 
@@ -341,7 +334,7 @@ const OVERRIDE_ATTRIBUTES = {
 export const OVERRIDES_HEAD = "-- run_playtest overrides, in this test copy only: the module's own code runs unchanged inside, then the keys are set.\nlocal __RAG_value = (function(...)";
 /**
  * Edit Luau that wraps the settings ModuleScript at modulePath (names from game) with these overrides and requires it
- * once: answers OVERRIDES <[{Key, Old}|{Key, OldText}]> or OVERRIDES_ERROR <why> (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY).
+ * once: answers OVERRIDES <[{Key, Old}|{Key, OldText}]> and WRAPPED <[{Path, Was, Now}]>, or OVERRIDES_ERROR <why> (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY).
  * @param {string[]} modulePath @param {{key: string, path: string[], value: *}[]} overrides
  */
 export function overridesLuau(modulePath, overrides) {
@@ -375,16 +368,18 @@ const MULTI = { SCRIPT: str(PLAYTESTS_SCRIPTED_MULTI_CLIENT_SCRIPT), MAX_CHARS: 
  * Edit Luau that writes the gateway's multi-client scripts into the copy and starts a Studio multiplayer test of
  * these suites with a server and `clients` clients; answers STARTED at once (multiPollLuau collects the report).
  *   wire: the test's server waits for the gateway's wire samplers before the suites and for their rows after (wire*Luau)
- * @param {{id: string, names: string[], clients: number, bootSeconds: number, suiteSeconds: number, wire?: boolean}} o
+ *   check: the server waits before the suites until the gateway has checked every side's code (stateLuau), and ends the test when it says stop
+ * @param {{id: string, names: string[], clients: number, bootSeconds: number, suiteSeconds: number, wire?: boolean, check?: boolean}} o
  */
-export function multiStartLuau({ id, names, clients, bootSeconds, suiteSeconds, wire = false }) {
+export function multiStartLuau({ id, names, clients, bootSeconds, suiteSeconds, wire = false, check = false }) {
   const server = fillLuau(SCRIPTS.multiServer, {
     ...LAYOUT, ...PROTOCOL, ...MULTI, ARGS_KEY: str(PLAYTESTS_SCRIPTED_MULTI_CLIENT_ARGS_KEY), READY_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_PROTOCOL_READY_ATTRIBUTE),
     CLIENT_NUMBER_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_CLIENT_NUMBER_ATTRIBUTE), CLIENT_API: str(PLAYTESTS_SCRIPTED_PROTOCOL_CLIENT_API), SUITES_FOLDER: str(SUITES_FOLDER),
     POLL_SECONDS: PLAYTESTS_SCRIPTED_READY_POLL_SECONDS, LOG_WAIT_SECONDS: PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS, WIRE_STATE_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_WIRE_STATE_ATTRIBUTE),
+    CODE_STATE_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_SOURCES_STATE_ATTRIBUTE),
   });
   const client = fillLuau(SCRIPTS.multiClient, { ...MULTI, BOOT_SECONDS: Math.ceil(bootSeconds) });
-  return startLuau(id, clients, server, client, { Id: id, Names: names, Clients: clients, BootSeconds: bootSeconds, SuiteSeconds: suiteSeconds, ...(wire ? { Wire: true, WireSeconds: PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS } : {}) });
+  return startLuau(id, clients, server, client, { Id: id, Names: names, Clients: clients, BootSeconds: bootSeconds, SuiteSeconds: suiteSeconds, ...(wire ? { Wire: true, WireSeconds: PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS } : {}), ...(check ? { Check: true, CheckSeconds: PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS } : {}) });
 }
 
 /** @param {string} id @param {number} clients @param {string} server @param {string} client @param {Record<string, *>} request what the test's arguments carry to the server script */
@@ -421,17 +416,32 @@ export const wireSampleLuau = (id) => fillLuau(SCRIPTS.wireSample, {
 /** Client Luau answering that client's wire rows as JSON ({Client, Closed, Rows}), or NONE. @param {string} id */
 export const wireReadLuau = (id) => fillLuau(SCRIPTS.wireRead, { KEY: wireKey(id), WAIT_SECONDS: PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS, POLL_SECONDS: PLAYTESTS_SCRIPTED_WIRE_SAMPLE_SECONDS });
 
-/**
- * Server Luau (in the test server's own Studio) setting the wire state attribute and/or waiting for it to read `want`
- * (up to the poll wait); answers its value.
- * @param {{set?: string, want?: string}} o
- */
 /** Server Luau: how many players a multi-client test's server has connected (joinCheck). */
 export const playersLuau = () => SCRIPTS.players;
 
-export const wireStateLuau = ({ set, want }) => fillLuau(SCRIPTS.wireState, {
-  STATE_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_WIRE_STATE_ATTRIBUTE), SET: set ? str(set) : 'nil', WANT: want ? str(want) : 'nil',
+/**
+ * Server Luau (in the test server's own Studio) setting a state attribute the gateway and the test's server share,
+ * and/or waiting for it to read `want` (up to the poll wait); answers its value.
+ * @param {string} attribute @param {{set?: string, want?: string}} o
+ */
+const stateLuau = (attribute, { set, want }) => fillLuau(SCRIPTS.wireState, {
+  STATE_ATTRIBUTE: str(attribute), SET: set ? str(set) : 'nil', WANT: want ? str(want) : 'nil',
   WAIT_SECONDS: PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS, POLL_SECONDS: PLAYTESTS_SCRIPTED_RESULT_POLL_SECONDS,
+});
+/** The wire meter's state (wireMeter). @param {{set?: string, want?: string}} o */
+export const wireStateLuau = (o) => stateLuau(PLAYTESTS_SCRIPTED_WIRE_STATE_ATTRIBUTE, o);
+/** The code check's state in a multi-client test: ready, then go or stop. @param {{set?: string, want?: string}} o */
+export const codeStateLuau = (o) => stateLuau(PLAYTESTS_SCRIPTED_SOURCES_STATE_ATTRIBUTE, o);
+
+/**
+ * Luau comparing every script here with the run's list (scriptList.js) and answering what it found as JSON (its Checked).
+ * In Edit (play: false) a copy that is all right is stamped; in Play the server and a client read the stamp back.
+ * @param {{play: boolean, list: string, harness: {Server?: string, Client?: string}, stamp: string, placeScripts: string}} o  list: encoded(); harness: each side's folder as listPath; placeScripts: placeScripts()
+ */
+export const checkSourcesLuau = ({ play, list, harness, stamp, placeScripts }) => fillLuau(SCRIPTS.checkSources, {
+  ...LAYOUT, PLAY: String(play), SKIP_SERVICES: `{${PLAYTESTS_SCRIPTED_SOURCES_SKIP_SERVICES.map(str).join(', ')}}`, LIST: luauLongString(list), HARNESS: luauLongString(JSON.stringify(harness)),
+  STAMP_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_SOURCES_STAMP_ATTRIBUTE), STAMP: str(stamp), NAMED: PLAYTESTS_SCRIPTED_SOURCES_NAMED,
+  PLACE_SCRIPTS: luauLongString(placeScripts), PLACE_SCRIPTS_SHOWN: PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_SHOWN,
 });
 
 /** One decimal place as text. @param {*} n */
@@ -603,6 +613,9 @@ export function salvageCases(text) {
 /** "1 manual suite skipped: NetTest (it runs only when named in suites)" @param {string[]} names */
 export const manualSkippedText = (names) => `${names.length} manual ${names.length === 1 ? 'suite' : 'suites'} skipped: ${names.join(', ')} (${names.length === 1 ? 'it runs' : 'they run'} only when named in suites)`;
 
+/** "Code: the project folder as it was when the run started (export 1a2b3c4d5e6f, 5777 scripts)" @param {Record<string, *>} code */
+const codeLine = (code) => `Code: ${code.what} (export ${String(code.hash).slice(0, 12)}${code.scripts ? `, ${code.scripts.count} scripts` : ''}).`; // not-a-rule: a short hash, for reading
+
 /**
  * The release-check report as markdown: failing games first.
  * @param {Record<string, *>|Record<string, *>[]} results @param {{when?: Date, elsewhere?: string[]}} [o]  elsewhere: why each project hosted on another machine was left out
@@ -620,6 +633,7 @@ export function reportMarkdown(results, { when = new Date(), elsewhere = [] } = 
     lines.push(`## ${game.ok ? 'PASS' : untested.includes(game) ? 'UNTESTED' : 'FAIL'}: ${game.project?.name || game.project}`);
     if (game.error) lines.push('', `Error: ${game.error}`);
     if (game.untested) lines.push('', `No tests yet: ${game.untested}`);
+    if (game.code) lines.push('', codeLine(game.code));
     for (const [label, part] of /** @type {const} */ ([['Unit tests', game.units], ['Suites', game.suites]])) {
       if (!part) continue;
       lines.push('', `${label}: ${part.passed} passed, ${part.failed} failed, ${part.skipped ?? 0} skipped, ${part.known_red ?? 0} known red, ${part.seconds}s`);
@@ -635,16 +649,4 @@ export function reportMarkdown(results, { when = new Date(), elsewhere = [] } = 
     lines.push('');
   }
   return lines.join('\n');
-}
-
-/**
- * The repo's state for the report: HEAD and how many files are uncommitted
- * outside the test folders (those are written in fresh every run).
- * @param {string} repoDir @param {Git} [git]
- */
-export async function codeInfo(repoDir, git = nodeGit) {
-  const head = (await git(repoDir, ['rev-parse', 'HEAD']))?.trim() || 'no-git';
-  const status = (await git(repoDir, ['status', '--porcelain=v1', '-uall'])) || '';
-  const changed = status.split(/\r?\n/).filter((line) => line && !UNCOMMITTED_IGNORE.test(line));
-  return { commit: head.slice(0, 7), uncommitted: changed.length }; // not-a-rule: git's short hash length
 }

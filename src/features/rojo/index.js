@@ -26,6 +26,7 @@ import { RojoLeases } from '../../core/rojoLease.js';
 import { fill, quoted, errorText } from '../../core/text.js';
 import { stripPlaceIdSuffix } from '../studios/identity.js';
 import { createProjects } from './projects.js';
+import { createExports } from './exports.js';
 import { createSync } from './sync.js';
 import { createManager } from './manager.js';
 import { createLinks } from './links.js';
@@ -160,6 +161,8 @@ export function createFeature(ctx) {
     // windows still on an older plugin are restarted when due (pluginUpdates.js).
     onTick: () => { sync.sweep(); noteSyncs(); void links.reconcile(leases.list()); void updates.tick(); },
   });
+  // A test run's frozen code, served to its own copies only (run_playtest).
+  const exports = createExports({ projects, processes: deps.processes ?? realProcesses, dataDir, activity, now, sleep });
   const links = createLinks({
     rules, activity, router, projects, now, sleep, managerPort,
     addresses: deps.addresses ?? (() => hubAddresses()),
@@ -971,6 +974,7 @@ export function createFeature(ctx) {
   async function shutdown({ quit = false } = {}) {
     saveLeases();
     links.stop();
+    await exports.stop();
     await projects.shutdown({ quit });
     await manager?.close();
   }
@@ -1001,6 +1005,8 @@ export function createFeature(ctx) {
       },
     },
     servers: projects,
+    /** Serving a test run's frozen code (exports.js), for run_playtest: copySync takes its id like a project's. */
+    exports,
     /**
      * TEST_COPIES_ROJO_SYNC and sync_test_copy: a test copy's sync of a project (sync.copySync), by project id. Only a
      * gateway test copy (deps.testCopyOf kind 'test') of that project, of one of the project's own places (placeRefusal):
@@ -1047,6 +1053,7 @@ export function createFeature(ctx) {
     async start() {
       links.start();
       await projects.start();
+      await exports.start();
       loadLeases();
       noteSyncs();
       // The tunnels and serve addresses the kept leases need (tunnels end with the gateway).

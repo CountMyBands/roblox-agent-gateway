@@ -213,6 +213,26 @@ test('TEST_COPIES_ROJO_SYNC: each opened copy gets one Rojo sync before the answ
   assert.equal(asked.length, before);
 });
 
+test("codeFrom: a run's frozen code is synced into the copy instead of the project's live one, once it is served, whatever the live sync does", async () => {
+  /** @type {*[]} */
+  const said = [];
+  const s = await setup({ deps: { syncCheck: async () => { said.push('live sync read'); return 'may be old'; }, copySync: async (/** @type {*[]} */ ...a) => { said.push(a[0]); return { ok: true, method: 'once' }; } } });
+  s.studios.add('win', { id: 'main', name: 'Hollow Game (placeId: 555)', placeId: PLACE });
+  const run = async (/** @type {() => Promise<*>} */ ready) => (await s.tc.copies.open({ project: 'harbor', purpose: 'x' }, { codeFrom: { id: 'run_1', ready } }));
+  const made = await run(async () => { said.push('served'); });
+  assert.deepEqual(said, ['served', 'run_1']);
+  assert.deepEqual(made.rojo_sync, { synced: true, method: 'once' });
+  assert.match(made.code, /^the run's frozen code, synced once/);
+  assert.equal(made.warning, undefined);
+  await s.close(made.opened.target_studio_id);
+
+  // Its server did not come up: the copy says so; the live project is never synced in its place.
+  said.length = 0;
+  const failed = await run(async () => { throw new Error('the server ended'); });
+  assert.deepEqual([said, failed.rojo_sync], [[], { synced: false, error: 'the server ended' }]);
+  await s.close(failed.opened.target_studio_id);
+});
+
 test("sync_test_copy (the user 2026-12-11): syncs only a gateway test copy, of its own project and place, and answers the commit, uncommitted files and seconds; any other Studio is refused with nothing asked", async () => {
   /** @type {*[]} */
   const asked = [];

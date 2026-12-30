@@ -5,11 +5,13 @@
 // (no Studio is ever touched), the device link's tunnels (FakeAppTunnels: no
 // app is reached) and the Tailscale/LAN relays (FakeRelays: no socket opened).
 // Used by test/rojo-*.test.mjs.
+import { readFileSync } from 'node:fs';
 import { SYNC_ONCE_OLD_PLUGIN } from './luau.js';
 
 /**
  * @typedef {import('./adapters.js').RojoProcesses} RojoProcesses
  * @typedef {{pid: number, command: string, args: string[], cwd: string, port: number, alive: boolean, rojo: boolean, serving: boolean}} FakeProc
+ * @typedef {{name: string, className: string, source?: string, keeps?: boolean, children?: FakeInstance[]}} FakeInstance  keeps: Rojo leaves what it does not know there alone
  */
 
 export class FakeRojoProcesses {
@@ -25,6 +27,10 @@ export class FakeRojoProcesses {
     this.spawned = [];
     /** @type {number[]} */
     this.killed = [];
+    /** What each server serves (instances), as a tree. @type {FakeInstance} */
+    this.tree = { name: 'DataModel', className: 'DataModel', children: [] };
+    /** Ports something else listens on. @type {Set<number>} */
+    this.takenPorts = new Set();
     /** @type {Error|null} the next spawn fails with this */
     this.failNext = null;
   }
@@ -37,6 +43,17 @@ export class FakeRojoProcesses {
       isRojo: async (pid) => Boolean(pid && this.procs.get(pid)?.alive && this.procs.get(pid)?.rojo),
       kill: async (pid) => { this.killed.push(pid); const p = this.procs.get(pid); if (p) { p.alive = false; p.serving = false; } },
       probe: async (port) => this.probe(port),
+      instances: async (_port, take) => {
+        let n = 0;
+        /** @param {FakeInstance} i @returns {string} */
+        const give = (i) => {
+          const id = `i${n++}`;
+          take(id, { Name: i.name, ClassName: i.className, Properties: i.source === undefined ? {} : { Source: { String: i.source } }, ...(i.keeps ? { Metadata: { ignoreUnknownInstances: true } } : {}), Children: (i.children ?? []).map(give) });
+          return id;
+        };
+        return give(this.tree);
+      },
+      portFree: async (port) => !this.takenPorts.has(port),
     };
   }
 
@@ -63,7 +80,12 @@ export class FakeRojoProcesses {
     const ext = this.external.get(port);
     if (ext) return { ...ext };
     const p = [...this.procs.values()].find((x) => x.alive && x.serving && x.port === port);
-    return p ? { projectName: `served ${port}`, serverVersion: '7.7.0', protocolVersion: 5, expectedPlaceIds: null } : null; // not-a-rule: fake Rojo protocol
+    return p ? { projectName: `served ${port}`, serverVersion: '7.7.0', protocolVersion: 5, expectedPlaceIds: this.placesOf(p) } : null; // not-a-rule: fake Rojo protocol
+  }
+
+  /** The served project file's servePlaceIds, as Rojo answers them. @param {FakeProc} p @returns {number[]|null} */
+  placesOf(p) {
+    try { return JSON.parse(readFileSync(p.args[1], 'utf8')).servePlaceIds ?? null; } catch { return null; }
   }
 
   /** A process left running from before (adopt tests). @param {{port: number, rojo?: boolean, serving?: boolean}} o */

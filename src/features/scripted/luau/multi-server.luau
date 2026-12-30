@@ -52,6 +52,17 @@ local function run()
 	local bootSeconds = os.clock() - started
 	for i, player in ready do player:SetAttribute(__CLIENT_NUMBER_ATTRIBUTE__, i) end
 
+	-- The gateway checks that this server and every client run the run's code (check-sources.luau in each); only its
+	-- "go" starts the suites.
+	if request.Check then
+		workspace:SetAttribute(__CODE_STATE_ATTRIBUTE__, "ready")
+		local function state() return workspace:GetAttribute(__CODE_STATE_ATTRIBUTE__) end
+		if not waitUntil(os.clock() + request.CheckSeconds, function() return state() ~= "ready" end) then
+			return { Ok = false, Cases = { { Suite = "(harness)", Case = "(code)", Side = "Server", Status = "not run", Fault = "gateway", Message = `the gateway did not check the test's code within {request.CheckSeconds}s` } } }
+		end
+		if state() ~= "go" then return { Ok = false, Cases = {} } end
+	end
+
 	-- A metered test: the gateway starts its wire sampler in every client (they need plugin capability), then says go.
 	local metered = false
 	if request.Wire then

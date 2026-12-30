@@ -124,7 +124,7 @@ export function compactAnswer(value, { run, budget, verbose, fullAnswer = null, 
   }
   for (const [k, x] of Object.entries(value ?? {})) if (!LEFT_OUT.has(k) && !(k in base)) base[k] = x;
   // Each copy without its timing and sync details (in the whole answer).
-  if (Array.isArray(value?.copies)) base.copies = value.copies.map((/** @type {Record<string, *>} */ { timing: _t, rojo_sync: _s, resynced: _r, ...c }) => c);
+  if (Array.isArray(value?.copies)) base.copies = value.copies.map((/** @type {Record<string, *>} */ { timing: _t, code_check: _c, place_file: _p, rojo_sync: _s, resynced: _r, ...c }) => c);
   if (value?.report) base.report = value.report;
   if (fullAnswer) base.full_answer = fullAnswer;
   const lines = answerLines(value, verbose);
