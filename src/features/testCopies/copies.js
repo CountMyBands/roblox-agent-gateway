@@ -1035,6 +1035,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   /** Why each machine that only failed too often takes no copy now (playtests.takeOutFailingMachines): runs wait for its trial. @returns {string[]} */
   const machinesOut = () => pickNow(false).skipped.filter((/** @type {import('../../core/playtestPick.js').Skipped} */ s) => s.decision.rule === 'playtests.takeOutFailingMachines').map((/** @type {{reason: string}} */ s) => s.reason);
 
+  /** Every machine in Playtest or Both mode that takes no copy now, and why, for the texts of runs that wait. @returns {{machine: string, reason: string}[]} */
+  const machinesAway = () => pickNow(false).skipped.map((/** @type {{machine: string, reason: string}} */ s) => ({ machine: s.machine, reason: s.reason }));
+
   /** Where a copy could go from what is known now, room left aside. @param {boolean} trial @returns {import('../../core/playtestPick.js').Pick} */
   function pickNow(trial) {
     /** @type {Record<string, {copies: number, queue: number, signIn?: 'signed_in'|'signed_out'|'unknown'}>} */
@@ -2410,7 +2413,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     /** How long a machine's last test copies took from being made to their window connecting, newest first; connected: false: it had not after that long. @param {string} machine */
     recentOpenings: (machine) => (openings.get(machine) ?? []).map((o) => ({ ...o })),
     whileReopening, windowGone, touch, notePlaytest, closeIdle, sweep, list, beingMade, launchingFor, byTarget, openCount, downloadPlace: download,
-    playChildren, stopPlayChildren, playtestMachines, machinesOut, openTrial, reserve, claimBlender,
+    playChildren, stopPlayChildren, playtestMachines, machinesOut, machinesAway, openTrial, reserve, claimBlender,
     /** The Blender jobs taking room now, and the slots they take on a machine. */
     blenders: () => [...blenders].map((b) => ({ ...b })),
     blenderSlots: blenderOn,

@@ -672,6 +672,15 @@ export function createFeature(ctx) {
   }
   /** Why no machine takes a copy now, when they are only out until their trial passes (playtests.takeOutFailingMachines). @returns {string} */
   const outText = () => (machinesNow().length ? '' : (deps.testCopies?.copies?.machinesOut?.() ?? []).join('; '));
+  /** A machine's size: its slots with nothing at all on it. What agents' copies hold there comes back as they close. @param {{slots: number, cap?: number}} m */
+  const sizeOf = (m) => m.cap ?? m.slots;
+  /**
+   * The slots a share needs at once: its weight, or a whole machine when none there is now is that big. By the machines'
+   * size, never by what is left of them just now: a share let in with fewer slots than its copy takes would hold them
+   * while it waits for the rest.
+   * @param {number} weight @param {{slots: number, cap?: number}[]} machines
+   */
+  const needOf = (weight, machines) => Math.min(weight, Math.max(0, ...machines.map(sizeOf)));
   /** Slots on every machine there is now. */
   const slotsNow = () => machinesNow().reduce((a, m) => a + m.slots, 0);
   /**
@@ -713,9 +722,8 @@ export function createFeature(ctx) {
    */
   const allows = (avoid, id, machines, weight) => {
     if (!avoid?.size || !avoid.has(id)) return true;
-    const size = (/** @type {{slots: number, cap?: number}} */ m) => m.cap ?? m.slots;
-    const need = Math.min(weight, Math.max(...machines.map(size)));
-    return !machines.some((m) => !avoid.has(m.id) && size(m) >= need);
+    const need = needOf(weight, machines);
+    return !machines.some((m) => !avoid.has(m.id) && sizeOf(m) >= need);
   };
   /** The machines a share may go to (allows). @param {Set<string>|undefined} avoid @param {{id: string, slots: number, cap?: number}[]} machines @param {number} weight */
   const usableFor = (avoid, machines, weight) => (avoid?.size ? machines.filter((m) => allows(avoid, m.id, machines, weight)) : machines);
@@ -917,22 +925,73 @@ export function createFeature(ctx) {
     if (s >= 0) return roomWaiting() + s + 1;
     return null;
   }
-  /** About how long the one at this place waits (s): whole rounds of every machine's slots, each as long as recent copies held their slot. @param {number} position */
-  function estimateSeconds(position) {
+  /**
+   * About how long a queued group waits (s), or null when nothing says: in rounds, each as long as recent copies held
+   * their slot. The line is played through on the machines there are now, front to back: a slot in use frees after one
+   * round, and each run takes the slots it needs on the machine of its size that has them first, so a multiplayer run
+   * counts only the machines that can hold it and what goes there before it. Null: no machine can take a copy, or those
+   * its size wait for agents' copies and Blender jobs to end, which nothing here can tell.
+   * @param {Group} group @returns {number|null}
+   */
+  function estimateSeconds(group) {
     const recentHolds = holds.length ? holds.reduce((a, b) => a + b, 0) / holds.length / SECOND : PLAYTESTS_SCRIPTED_ESTIMATE_DEFAULT_SECONDS;
-    return Math.round(Math.ceil(position / Math.max(1, slotsNow())) * recentHolds);
+    const machines = machinesNow();
+    // It has its slots and waits for room on their machine, in the test copies' line.
+    if (group.room) return Math.round(Math.ceil(group.room / Math.max(1, slotsNow())) * recentHolds);
+    const own = slotQueue.findIndex((w) => w.group === group);
+    if (own < 0) return null;
+    const frees = new Map(machines.map((m) => [m.id, Array.from({ length: m.slots }, (_, i) => (i < busyOn(m.id) ? 1 : 0))]));
+    /** The round it starts in, its slots taken from then on. @param {Pick<SlotWaiter, 'weight'|'avoid'>} w @returns {number|null} */
+    const start = (w) => {
+      const need = needOf(w.weight, machines);
+      /** @type {{slots: number[], at: number}|null} */
+      let best = null;
+      for (const m of usableFor(w.avoid, machines, w.weight)) {
+        const slots = (frees.get(m.id) ?? []).sort((a, b) => a - b);
+        if (slots.length >= need && need > 0 && (!best || slots[need - 1] < best.at)) best = { slots, at: slots[need - 1] };
+      }
+      if (!best) return null;
+      best.slots.fill(best.at + 1, 0, need);
+      return best.at;
+    };
+    // Agents' copies waiting for room go first (positionOf counts them too); the runs waiting there have their slots.
+    const runsThere = [...live.values()].flatMap((e) => e.groups).filter((g) => g.room).length;
+    for (let i = roomWaiting() - runsThere; i > 0; i--) start({ weight: 1 });
+    for (const w of slotQueue.slice(0, own)) start(w);
+    const at = start(slotQueue[own]);
+    return at === null ? null : Math.round(at * recentHolds);
+  }
+  /**
+   * What a run that needs several slots on one machine waits for: which machines are big enough now, and why the others
+   * its size take none. '' for a run needing one. @param {SlotWaiter|undefined} w
+   */
+  function needText(w) {
+    const machines = machinesNow();
+    if (!w || w.weight <= 1 || !machines.some((m) => m.id)) return '';
+    const away = (deps.testCopies?.copies?.machinesAway?.() ?? [])
+      .filter((/** @type {{machine: string}} */ a) => Number(ctx.rules.get('testCopies.maxPerMachine', { machine: a.machine }) ?? maxCopies()) >= w.weight)
+      .map((/** @type {{reason: string}} */ a) => a.reason).join('; ');
+    const why = away ? ` (${away})` : '';
+    const needs = `needs ${w.weight} places on one machine`;
+    const big = usableFor(w.avoid, machines, w.weight).filter((m) => sizeOf(m) >= w.weight);
+    if (!big.length) return `${needs}; no machine that big can take one now${why}, so it takes all of a smaller one`;
+    const names = big.map((m) => m.id).join(', ');
+    const held = big.every((m) => m.slots < w.weight) ? `; it waits for agents' own copies or Blender jobs there to end (${big.map((m) => `${m.others} of ${sizeOf(m)} places on ${m.id}`).join(', ')})` : '';
+    return `${needs}; big enough now: ${names}${why}${held}`;
   }
   /** The progress line for a queued group. @param {Group} group */
   function lineText(group) {
     const position = positionOf(group);
     if (position === null) return 'waiting for a copy';
     if (updateWaits() && slotQueue.find((w) => w.group === group)?.stays()) return PLAYTESTS_SCRIPTED_HELD_TEXT;
-    const minutes = Math.max(1, Math.round(estimateSeconds(position) / 60)); // not-a-rule: seconds to minutes
+    const seconds = estimateSeconds(group);
+    const about = seconds === null ? '' : `, about ${Math.max(1, Math.round((seconds * SECOND) / MINUTE))} min`;
+    const needs = needText(slotQueue.find((w) => w.group === group));
     // Why it waits, as Devices counts it (the user saw an agent told "full" while Devices counted fewer).
     const taken = slotsText();
     const out = outText();
     if (out) return `waiting in line for a test copy: ${position === 1 ? 'next' : `${position - 1} ahead`}; no machine can take one now: ${out}`;
-    return `waiting in line for a test copy: ${position === 1 ? 'next' : `${position - 1} ahead`}, about ${minutes} min${taken ? `; ${taken}` : ''}`;
+    return `waiting in line for a test copy: ${position === 1 ? 'next' : `${position - 1} ahead`}${about}${needs ? `; ${needs}` : ''}${taken ? `; ${taken}` : ''}`;
   }
   /** Everyone still in line hears their new place. */
   const moved = () => { for (const w of slotQueue) w.moved(); };
@@ -963,8 +1022,8 @@ export function createFeature(ctx) {
       const machines = machinesNow();
       // Playtests here, or agents' Play, off everywhere: straight on to open(), which refuses and says so.
       if (!machines.length && !anyAllowed()) return { machine: null, weight: 0 };
-      const w = Math.min(weight, Math.max(0, ...machines.map((m) => m.slots)));
-      // Every machine's slots taken by Studios run_playtest does not hold: it waits in line (w 0 would take none).
+      // Slots taken by Studios run_playtest does not hold count as taken: it waits in line for them.
+      const w = needOf(weight, machines);
       const m = machines.length && w > 0 ? pickFor(w, usableFor(avoid, machines, weight)) : null;
       if (m !== null) { pickedDecision(label, m, machines); take(m, w); return { machine: m, weight: w }; }
     }
@@ -1117,14 +1176,13 @@ export function createFeature(ctx) {
       return true;
     }
     noMachineSince = null;
-    const most = Math.max(...machines.map((m) => m.slots));
     // No machine has a slot left for run_playtest (Studios it does not hold take them all): everyone waits in line,
     // looked at again while they wait, as with a machine down. Nobody is let in with no slot to hold.
-    if (most <= 0) { armRecheck(); return false; }
+    if (machines.every((m) => m.slots <= 0)) { armRecheck(); return false; }
     for (;;) {
       const i = slotQueue.findIndex(goes);
       if (i < 0) break;
-      const w = Math.min(slotQueue[i].weight, most);
+      const w = needOf(slotQueue[i].weight, machines);
       const m = pickFor(w, usableFor(slotQueue[i].avoid, machines, slotQueue[i].weight));
       if (m === null) break;
       const [next] = slotQueue.splice(i, 1);
@@ -1135,13 +1193,13 @@ export function createFeature(ctx) {
     }
     const head = slotQueue.find(goes);
     if (!head) return any;
-    const w = Math.min(head.weight, most);
+    const w = needOf(head.weight, machines);
     // PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS: only slots that would sit free.
     while (w > 1) {
       const i = slotQueue.findIndex((x) => x !== head && x.weight === 1 && goes(x));
       if (i < 0) break;
       const open = machines.filter((m) => busyOn(m.id) < m.slots && allows(slotQueue[i].avoid, m.id, machines, 1));
-      const never = open.find((m) => m.slots < w);
+      const never = open.find((m) => sizeOf(m) < w);
       const bounded = head.backfilled < PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS ? open.find((m) => busyOn(m.id) + w > m.slots) : undefined;
       const m = never ?? bounded;
       if (!m) break;
@@ -1227,8 +1285,9 @@ export function createFeature(ctx) {
       if (!machine) return null;
       const machines = machinesNow();
       const here = machines.find((m) => m.id === machine);
-      if (!here || here.slots >= Math.min(weight, Math.max(1, ...machines.map((m) => m.slots)))) return null;
-      const elsewhere = machines.some((m) => m.id !== machine && m.slots > 0 && m.slots - busyOn(m.id) >= Math.min(weight, m.slots));
+      const need = needOf(weight, machines);
+      if (!here || here.slots >= need) return null;
+      const elsewhere = machines.some((m) => m.id !== machine && m.slots - busyOn(m.id) >= need);
       if (!elsewhere) return null;
       return fill(PLAYTESTS_SCRIPTED_ROOM_GONE_TEXT, { machine, why: `${here.slots} of its test copies at once are left for run_playtest (Studios it does not hold take the rest)` });
     };
@@ -3270,10 +3329,12 @@ export function createFeature(ctx) {
     // The front-most of its copies still in line: its place and about how long until it gets a copy.
     const places = going.map(positionOf).filter((p) => p !== null);
     const position = places.length ? Math.min(...places) : null;
+    const front = going.find((g) => position !== null && positionOf(g) === position);
+    const wait = front ? estimateSeconds(front) : null;
     const soFar = (entry?.groups ?? []).reduce((t, g) => (g.tally ? addCounts(t, g.tally) : t), countCases([]));
     return {
       ok: true, run: run.id, state, project: run.project, startedAt: run.startedAt,
-      ...(doing ? { doing } : {}), ...(position !== null ? { queue: { position, estimatedWaitSeconds: estimateSeconds(position) } } : {}), copies: run.copies,
+      ...(doing ? { doing } : {}), ...(position !== null ? { queue: { position, ...(wait !== null ? { estimatedWaitSeconds: wait } : {}) } } : {}), copies: run.copies,
       ...(Object.values(soFar).some(Boolean) ? { soFar } : {}),
       ...(run.report ? { report: run.report } : {}),
       ...notSaved(run),
@@ -3292,7 +3353,7 @@ export function createFeature(ctx) {
   function progressLine(run) {
     const a = stateAnswer(run);
     const parts = [`${run.id} ${a.state}`];
-    if (a.queue) parts.push(`${a.queue.position === 1 ? 'next in line' : `${a.queue.position - 1} ahead in line`}, about ${Math.max(1, Math.round((a.queue.estimatedWaitSeconds * SECOND) / MINUTE))} min`);
+    if (a.queue) parts.push(`${a.queue.position === 1 ? 'next in line' : `${a.queue.position - 1} ahead in line`}${a.queue.estimatedWaitSeconds === undefined ? '' : `, about ${Math.max(1, Math.round((a.queue.estimatedWaitSeconds * SECOND) / MINUTE))} min`}`);
     if (a.doing) parts.push(a.doing);
     if (a.soFar) parts.push(`so far ${a.soFar.passed} passed, ${a.soFar.failed} failed${a.soFar.skipped ? `, ${a.soFar.skipped} skipped` : ''}${a.soFar.known_red ? `, ${a.soFar.known_red} known red` : ''}`);
     return parts.join(' | ');

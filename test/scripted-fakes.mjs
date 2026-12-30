@@ -34,7 +34,7 @@ export function makeRepo(root, { units = ['Alpha', 'Beta'], serverSuites = ['Rou
  * Fakes for every dep. studio(target, code, datamodel) may override an
  * execute_luau answer (return undefined for the default).
  */
-export function setup({ ids = 'id', projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, startPlay, machines, values, allowed, others, clients, hostFor, quietWindow, resync, saveFirst, pipeline, studioAccount, exports, models } = {}) {
+export function setup({ ids = 'id', projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, startPlay, machines, values, allowed, others, away, clients, hostFor, quietWindow, resync, saveFirst, pipeline, studioAccount, exports, models } = {}) {
   const rules = createRegistry();
   // machines(): the machines a copy may go to now (testCopies' playtestMachines); values: rule values (testCopies.maxPerMachine).
   if (values) rules.useValues(values);
@@ -75,6 +75,8 @@ export function setup({ ids = 'id', projects, open, studio, now, turn, dataDir, 
       ...(machines ? { playtestMachines: () => machines() } : {}),
       // others(machine): copies agents opened there (openCount others), which run_playtest's slots leave room for.
       ...(others ? { openCount: (m, o) => (o?.others ? others(m) : 0) } : {}),
+      // away(): the machines in Playtest or Both mode that take no copy now, and why (copies.machinesAway).
+      ...(away ? { machinesAway: () => away() } : {}),
       // saveFirst(project): the hub save a run starts as it joins the line (copies.saveFirst).
       ...(saveFirst ? { saveFirst: (project) => { calls.push({ tool: 'saveFirst', project }); return saveFirst(project); } } : {}),
     },
