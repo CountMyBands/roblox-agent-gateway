@@ -52,7 +52,7 @@ for i, model in HttpService:JSONDecode(__LIST__) do
 	local wrong = check(model, box)
 	if wrong then return "MODELS_ERROR " .. model.File .. ": " .. wrong end
 	local parent, why = find(model.Parent)
-	if not parent then return "MODELS_ERROR " .. model.File .. ": its parent " .. table.concat(model.Parent, ".") .. " is not in the place: " .. why end
+	if not parent then return "MODELS_ERROR " .. model.File .. ": its parent " .. table.concat(model.Parent, ".") .. " cannot be used: " .. why end
 	local replaced = 0
 	for _, name in model.Roots do
 		local there = named(parent, name)
