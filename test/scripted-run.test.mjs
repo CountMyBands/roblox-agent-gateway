@@ -1370,6 +1370,33 @@ test('while a multi-client run at the front waits for all its slots, PLAYTESTS_S
   assert.equal(opened(), 5);
 });
 
+// 2026-12-30: a two-player run that both big machines had failed waited for a machine of 3 slots, and only
+// machines of 2 were left to it; six runs waited behind it with every machine empty.
+test('a multi-client run that failed on every machine big enough for it goes back to one of those, never waits for a smaller one', async () => {
+  const { projects } = duelProject(tmp());
+  let failures = 0;
+  const s = setup({
+    projects, values: perMachine({ big: 4, small: 2 }), machines: () => ['big', 'small'],
+    studio: (kind, target) => (kind === 'inject' && target.startsWith('big:') && failures++ === 0 ? { content: [{ type: 'text', text: 'MCP error -32603: Client proxy is out of date, restart to update' }], isError: true } : undefined),
+  });
+  const run = s.run({ project: 'Game', suites: ['Duel'], unit: false });
+  const { value } = await Promise.race([run, new Promise((_, no) => setTimeout(() => no(new Error('it waits in line with every machine empty')), 3000))]);
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.deepEqual(opens(s).map((c) => c.args.machine), ['big', 'big']);
+  assert.equal(s.feature.summary().running, 0, 'every slot back');
+});
+
+test('a multi-client run that failed on one machine goes to another that is big enough while there is one', async () => {
+  const { projects } = duelProject(tmp());
+  const s = setup({
+    projects, values: perMachine({ first: 5, second: 3, small: 2 }), machines: () => ['first', 'second', 'small'],
+    studio: (kind, target) => (kind === 'inject' && target.startsWith('first:') ? { content: [{ type: 'text', text: 'MCP error -32603: Client proxy is out of date, restart to update' }], isError: true } : undefined),
+  });
+  const { value } = await s.run({ project: 'Game', suites: ['Duel'], unit: false });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.deepEqual(opens(s).map((c) => c.args.machine), ['first', 'second']);
+});
+
 test('a multi-client run at the front lets nobody ahead into slots warm copies are giving up for it', async () => {
   const { projects } = duelProject(tmp());
   const s = setup({ projects });

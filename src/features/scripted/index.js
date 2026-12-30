@@ -624,11 +624,18 @@ export function createFeature(ctx) {
   }
   /**
    * A share may go to this machine: not one that already failed it (runShare's avoid), unless every machine there is
-   * now did (then any, as before). @param {Set<string>|undefined} avoid @param {string} id @param {{id: string}[]} machines
+   * now that is ever big enough for it did (then any, as before). Only smaller ones left is a wait with no end, for it
+   * and for everyone behind it, with every machine empty.
+   * @param {Set<string>|undefined} avoid @param {string} id @param {{id: string, slots: number, cap?: number}[]} machines @param {number} weight  slots it needs at once
    */
-  const allows = (avoid, id, machines) => !avoid?.size || !avoid.has(id) || machines.every((m) => avoid.has(m.id));
-  /** The machines a share may go to (allows). @param {Set<string>|undefined} avoid @param {{id: string, slots: number}[]} machines */
-  const usableFor = (avoid, machines) => (avoid?.size ? machines.filter((m) => allows(avoid, m.id, machines)) : machines);
+  const allows = (avoid, id, machines, weight) => {
+    if (!avoid?.size || !avoid.has(id)) return true;
+    const size = (/** @type {{slots: number, cap?: number}} */ m) => m.cap ?? m.slots;
+    const need = Math.min(weight, Math.max(...machines.map(size)));
+    return !machines.some((m) => !avoid.has(m.id) && size(m) >= need);
+  };
+  /** The machines a share may go to (allows). @param {Set<string>|undefined} avoid @param {{id: string, slots: number, cap?: number}[]} machines @param {number} weight */
+  const usableFor = (avoid, machines, weight) => (avoid?.size ? machines.filter((m) => allows(avoid, m.id, machines, weight)) : machines);
 
   // ------------------------------------------------------------ assets a copy failed to load
   // PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN: what a copy's Play logged failing to load is reported on the run, never held
@@ -835,7 +842,7 @@ export function createFeature(ctx) {
       if (!machines.length && !anyAllowed()) return { machine: null, weight: 0 };
       const w = Math.min(weight, Math.max(0, ...machines.map((m) => m.slots)));
       // Every machine's slots taken by Studios run_playtest does not hold: it waits in line (w 0 would take none).
-      const m = machines.length && w > 0 ? pickFor(w, usableFor(avoid, machines)) : null;
+      const m = machines.length && w > 0 ? pickFor(w, usableFor(avoid, machines, weight)) : null;
       if (m !== null) { pickedDecision(label, m, machines); take(m, w); return { machine: m, weight: w }; }
     }
     if (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE && queued() && endsQueued()) endForUpdate(label);
@@ -912,7 +919,7 @@ export function createFeature(ctx) {
       const i = slotQueue.findIndex((x) => x.ready());
       if (i < 0) break;
       const w = Math.min(slotQueue[i].weight, most);
-      const m = pickFor(w, usableFor(slotQueue[i].avoid, machines));
+      const m = pickFor(w, usableFor(slotQueue[i].avoid, machines, slotQueue[i].weight));
       if (m === null) break;
       const [next] = slotQueue.splice(i, 1);
       pickedDecision(next.label, m, machines);
@@ -927,7 +934,7 @@ export function createFeature(ctx) {
     while (w > 1) {
       const i = slotQueue.findIndex((x) => x !== head && x.weight === 1 && x.ready());
       if (i < 0) break;
-      const open = machines.filter((m) => busyOn(m.id) < m.slots && allows(slotQueue[i].avoid, m.id, machines));
+      const open = machines.filter((m) => busyOn(m.id) < m.slots && allows(slotQueue[i].avoid, m.id, machines, 1));
       const never = open.find((m) => m.slots < w);
       const bounded = head.backfilled < PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS ? open.find((m) => busyOn(m.id) + w > m.slots) : undefined;
       const m = never ?? bounded;
