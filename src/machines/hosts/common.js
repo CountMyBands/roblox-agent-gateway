@@ -103,7 +103,9 @@ function launchIntentFile(line) {
  * The place a Studio command line names, if any: `-placeId N` (opened from
  * the start page or by the gateway), `placeId:N` (a roblox-studio: protocol
  * launch) or a .rbxl/.rbxlx path - in a `-launchIntentString` JSON (Studio's
- * relaunch after an update), quoted, bare (`-localPlaceFile /a b.rbxl`) or a
+ * relaunch after an update), quoted, bare (`-localPlaceFile /a b.rbxl`; a
+ * multi-client test's Studios on Windows name C:/a/b.rbxl, with /; Studio's
+ * own .exe path is never its start) or a
  * file:// URL (the Mac protocol handler's form).
  * @param {*} commandLine @returns {{placeId: number|null, universeId: number|null, file: string|null}}
  */
@@ -113,7 +115,7 @@ export function placeFromCommandLine(commandLine) {
   const universe = /(?:-universeId\s+|[+:]universeId:)(\d+)/i.exec(line);
   const quoted = /"([^"]+\.rbxlx?)"/i.exec(line);
   const url = /file:\/\/(\/\S+?\.rbxlx?)(?=\s|$)/i.exec(line);
-  const bare = /(?:^|\s)((?:[A-Za-z]:\\|\/)\S[^"]*?\.rbxlx?)(?=\s+-|\s*$)/i.exec(line);
+  const bare = /(?:^|\s)(?![^"]*\.exe\s)((?:[A-Za-z]:[\\/]|\/)\S[^"]*?\.rbxlx?)(?=\s+-|\s*$)/i.exec(line);
   let file = launchIntentFile(line);
   if (!file && quoted) file = quoted[1];
   if (!file && url) { try { file = decodeURIComponent(url[1]); } catch { file = url[1]; } }

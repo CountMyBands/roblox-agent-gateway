@@ -203,6 +203,8 @@ test('Windows: a Studio that relaunched itself after updating names its place fi
   assert.equal(placeFromCommandLine(`RobloxStudioBeta.exe -launchIntentString ${json} -parentPid 3624`).file, copy);
   const mac = '/Users/me/.rag/places/harbor-20261218-175647.v3.rbxl';
   assert.equal(placeFromCommandLine(`-launchIntentString ${JSON.stringify({ task: 'EditFile', localplacefile: mac })}`).file, mac);
+  // A multi-client test's server and players name their file with / on Windows, bare.
+  assert.equal(placeFromCommandLine('C:\\Roblox\\RobloxStudioBeta.exe -task StartClient -localProjectFile C:/Users/me/AppData/Local/RAG/places/harbor-20261218-175647.v3.rbxl -editpid 12 -instanceId StudioPlayer_0').file, 'C:/Users/me/AppData/Local/RAG/places/harbor-20261218-175647.v3.rbxl');
   // An intent that names no place file leaves the other forms to answer.
   assert.equal(placeFromCommandLine(`-launchIntentString {"task":"EditPlace"} -placeId 5`).file, null);
 });
