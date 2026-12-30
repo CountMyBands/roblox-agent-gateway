@@ -54,6 +54,7 @@ const RESTARTED = 'the gateway restarted while it ran: run it again';
  * @property {boolean} [onScreen]        ... in the one a person has open there
  * @property {string[]} [renderedOn]     what Cycles rendered on: its graphics card, or the processor and why
  * @property {string[]} [advice]         how its agent could send it better (advice.js)
+ * @property {boolean} [runsOn]          it ended here while its machine was away: its Blender is still to be ended there
  * @property {string} [note]             why a kept one was closed for its agent
  * @property {string|null} [waitingFor]  why it waits (not saved)
  *
@@ -130,6 +131,13 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
       others.set(machine, { link, open: (Array.isArray(open) ? open : []).map((o) => ({ id: String(o?.id ?? ''), version: o?.version ? String(o.version) : null, blend: o?.blend ? String(o.blend) : null, background: o?.background === true, startedAt: Number.isFinite(Date.parse(o?.startedAt)) ? String(o.startedAt) : null })) });
     } catch { /* what it said last stays until the next look */ }
   }
+  /** A job that ended here while its Blender ran on is ended there too: the next start need not see to it. @param {string} id */
+  function endedThere(id) {
+    const job = get(id);
+    if (!job?.runsOn) return;
+    delete job.runsOn;
+    try { save(job); } catch { /* it is only asked for once more */ }
+  }
   /** Asks every machine that is new on the line, or not asked for BLENDER_FIND_EVERY_MS; and which Blenders are open on each. */
   async function look() {
     await Promise.all(router.enabled().map(async (/** @type {{id: string}} */ b) => {
@@ -138,7 +146,7 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
     }));
     const back = leftBehind.filter((l) => router.backends.has(l.machine) && linkOf(l.machine));
     leftBehind = leftBehind.filter((l) => !back.includes(l));
-    for (const l of back) void ask(l.machine, 'blender.drop', { job: l.id }).catch(() => {});
+    for (const l of back) void ask(l.machine, 'blender.drop', { job: l.id }).then(() => endedThere(l.id), (e) => { if (passing(e)) leftBehind.push(l); });
   }
 
   /** Where a job may run now. @param {{asked: string|null, via: string|null, version: string, kept?: boolean}} o */
@@ -358,6 +366,7 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
         // Nobody waits for it, and nothing says when that machine is back: it ends here now, and there once it is (look).
         if (e?.name === 'NotConnected' && (l.cancelled || l.closing !== null)) {
           leftBehind.push({ id: job.id, machine });
+          job.runsOn = true;
           if (l.closing) job.note = l.closing;
           Object.assign(job, l.cancelled ? { state: 'stopped', error: 'stopped' } : { state: 'done' });
           return 'ended';
@@ -544,7 +553,7 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
       leftBehind = kept().flatMap((k) => {
         try {
           const job = JSON.parse(fs.readFileSync(path.join(folderOf(k.id), 'job.json'), 'utf8'));
-          return ENDED.includes(job.state) || !job.machine ? [] : [{ id: k.id, machine: job.machine }];
+          return (ENDED.includes(job.state) && !job.runsOn) || !job.machine ? [] : [{ id: k.id, machine: job.machine }];
         } catch { return []; }
       });
       prune();
