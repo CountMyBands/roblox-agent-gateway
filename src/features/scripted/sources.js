@@ -18,7 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   PLAYTESTS_SCRIPTED_EXPORTS_FULL_TEXT, PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN,
-  PLAYTESTS_SCRIPTED_EXPORT_LATE_PAUSE_MS, PLAYTESTS_SCRIPTED_EXPORT_SETTLE_PAUSE_MS, PLAYTESTS_SCRIPTED_LAYOUT_FILES, PLAYTESTS_SCRIPTED_LAYOUT_HARNESS_FOLDER, PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_DEPTH,
+  PLAYTESTS_SCRIPTED_KEPT_CODE_LOST_TEXT, PLAYTESTS_SCRIPTED_KEPT_FORMAT, PLAYTESTS_SCRIPTED_EXPORT_LATE_PAUSE_MS, PLAYTESTS_SCRIPTED_EXPORT_SETTLE_PAUSE_MS, PLAYTESTS_SCRIPTED_LAYOUT_FILES, PLAYTESTS_SCRIPTED_LAYOUT_HARNESS_FOLDER, PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_DEPTH,
   PLAYTESTS_SCRIPTED_STAGED_CHANGED_TEXT, PLAYTESTS_SCRIPTED_STAGED_MODELS_SUBDIR,
   PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_ROOT, PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT, PLAYTESTS_SCRIPTED_SOURCE_UNSETTLED_TEXT,
 } from '../../constants/playtests.js';
@@ -47,7 +47,7 @@ import { readStaged } from './staged.js';
  * @property {number} files
  * @property {number} mb
  * @property {string} taken_at  when its last look at the folder began: the code is the folder as it was then
- * @property {{count: number, names: string}} [changed_since_call]  files that changed, came or went between the call and taken_at
+ * @property {{count: number, names: string}|string} [changed_since_call]  files that changed, came or went between the call and taken_at
  * @property {{branch: string, commit: string}} [main]
  * @property {string[]} [change]
  * @property {string[]} [unused_change]
@@ -120,6 +120,28 @@ export async function harnessDirsIn(layer, repoDir) {
   }
   return { serverDir, clientDir };
 }
+
+/** The files beside a run's frozen code that a restart needs (PLAYTESTS_SCRIPTED_KEPT_FORMAT). */
+const FROZEN_FILE = 'frozen.json';
+const AT_CALL_FILE = 'at-call.json';
+/**
+ * @typedef {object} Manifest  a run's frozen code as its folder says it; paths in the folder are relative to it
+ * @property {number} format
+ * @property {string} id
+ * @property {string} repo        the project file's own folder, where the code came from
+ * @property {string} repoDir
+ * @property {string} projectFile
+ * @property {number} marker
+ * @property {number[]} placeIds
+ * @property {(Omit<Frozen['models'][number], 'read'> & {kept: string})[]} models
+ * @property {boolean} mapsFiles
+ * @property {number} ms
+ * @property {import('./placeScripts.js').PlaceScripts} placeScripts
+ * @property {string[]} changed
+ * @property {CodeInfo} code
+ * @property {[string, string][]} files    every file and its content's hash
+ * @property {[string, string[]][]} scripts  the scripts by their source's hash: where each came from
+ */
 
 /**
  * A run's place in line while its folder is not quiet yet (index.js).
@@ -220,6 +242,7 @@ function commonFolder(all) {
  */
 export function createSources({ rules, activity, dataDir, now = Date.now, sleep = realSleep, git, layer = diskLayer(), readModelFile = (file) => ({ bytes: fs.readFileSync(file) }) }) {
   const root = path.join(dataDir, PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR);
+  const dirOf = (/** @type {string} */ id) => path.join(root, id.replace(/[^A-Za-z0-9_-]+/g, '-')); // not-a-rule: file-name characters
   const gitSources = createGitSources({ rules, dataDir, sleep, now, ...(git ? { run: git } : {}) });
   /** Each stored content, by its hash: where it is in the exports now, and its size. @type {Map<string, {at: Set<string>, size: number}>} */
   const stored = new Map();
@@ -235,6 +258,84 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
     bytesStored -= kept.size;
   };
 
+  /** Written beside it, then renamed: whoever reads it finds the whole of it or none. @param {string} file @param {*} value */
+  const writeJson = async (file, value) => {
+    await fs.promises.writeFile(`${file}.part`, JSON.stringify(value));
+    await fs.promises.rename(`${file}.part`, file);
+  };
+  /** Deletes an export. @param {Map<string, string>} written its files and the hash each is stored under @param {string} dir */
+  const dropper = (written, dir) => async () => {
+    for (const [file, hash] of written) forget(file, hash);
+    written.clear();
+    used.delete(dir);
+    await sweep();
+  };
+
+  /**
+   * A run's frozen code from what its folder's manifest says of it: as it was frozen, or read again after a restart.
+   * @param {Manifest} m @param {string} dir @param {Promise<void>} whole @param {() => Promise<void>} drop
+   * @returns {Frozen}
+   */
+  const frozenOf = (m, dir, whole, drop) => {
+    const byScript = new Map(m.scripts);
+    return {
+      id: m.id, repoDir: path.join(dir, m.repoDir), projectFile: path.join(dir, m.projectFile), marker: m.marker, placeIds: m.placeIds, mapsFiles: m.mapsFiles, ms: m.ms, whole, drop,
+      placeScripts: m.placeScripts, changed: m.changed, code: m.code,
+      models: m.models.map(({ kept, ...model }) => ({ ...model, read: () => fs.promises.readFile(path.join(dir, kept)) })),
+      fileOf: (hash, name) => {
+        const all = byScript.get(hash) ?? [];
+        const named = all.filter((at) => { const stem = path.basename(at).split('.')[0]; return stem === name || (stem === 'init' && path.basename(path.dirname(at)) === name); });
+        const at = named[0] ?? (all.length === 1 ? all[0] : null);
+        return at ? path.relative(m.repo, at).replaceAll('\\', '/') : null;
+      },
+    };
+  };
+
+  /** What the files of kept exports hold, by the file on the disk: runs share files with the same content. @type {Map<string, string>} */
+  const readBack = new Map();
+  /**
+   * A run's kept code after the gateway restarted: its frozen code, once every file is found to be what was frozen; when
+   * it was not all copied yet, what each file held at the call (freeze goes on from there); null when nothing was kept.
+   * Throws, saying why, when what was kept cannot be used.
+   * @param {string} id @returns {Promise<Frozen|{atCall: Map<string, string>}|null>}
+   */
+  async function revive(id) {
+    const dir = dirOf(id);
+    used.add(dir);
+    /** @type {Map<string, string>} */
+    const written = new Map();
+    const read = async (/** @type {string} */ name) => {
+      let text;
+      try { text = await fs.promises.readFile(path.join(dir, name), 'utf8'); } catch (e) { if (/** @type {*} */ (e)?.code === 'ENOENT') return null; throw e; }
+      const value = JSON.parse(text);
+      if (value?.format !== PLAYTESTS_SCRIPTED_KEPT_FORMAT) throw new Error('it was written by another version of the gateway');
+      return value;
+    };
+    try {
+      /** @type {Manifest|null} */
+      const m = await read(FROZEN_FILE);
+      if (!m) {
+        const call = await read(AT_CALL_FILE);
+        return call && { atCall: new Map(call.files) };
+      }
+      await each(m.files, async ([rel, hash]) => {
+        const file = path.join(dir, rel);
+        const { dev, ino, size } = await fs.promises.stat(file, { bigint: true });
+        const key = `${dev}:${ino}`;
+        const found = readBack.get(key) ?? sha256(await fs.promises.readFile(file));
+        readBack.set(key, found);
+        if (found !== hash) throw new Error(`${rel.replaceAll('\\', '/')} is not what was frozen`);
+        written.set(file, hash);
+        const kept = stored.get(hash);
+        if (kept) kept.at.add(file); else { stored.set(hash, { at: new Set([file]), size: Number(size) }); bytesStored += Number(size); }
+      });
+      return frozenOf(m, dir, Promise.resolve(), dropper(written, dir));
+    } catch (e) {
+      await dropper(written, dir)();
+      throw sourceError(fill(PLAYTESTS_SCRIPTED_KEPT_CODE_LOST_TEXT, { why: errorText(e) }), 'gateway');
+    }
+  }
+
   /** Deletes the exports no run uses: those a crash left, or whose delete failed. */
   async function sweep() {
     await gitSources.sweep();
@@ -249,25 +350,22 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
 
   /**
    * Freezes a project's code for one run.
-   * @param {{id: string, project: {name: string, projectPath: string}, change?: string[]|null, sourceDir?: string|null, stagedDir?: string|null, halt?: () => void, say?: (text: string) => void, line?: InLine|null}} o
+   * @param {{id: string, project: {name: string, projectPath: string}, change?: string[]|null, sourceDir?: string|null, stagedDir?: string|null, halt?: () => void, say?: (text: string) => void, line?: InLine|null, earlier?: Map<string, string>|null, onKept?: () => void}} o
    *   halt: throws once the run is cancelled; line: the run's place in line, taken when the folder is not quiet at once: it is
    *   looked at until the first quiet moment, at the longest until the run's turn comes. Without one, until playtests.scripted.settleSeconds is over.
+   *   earlier: what each file held when the run was asked for, from before a restart (revive); onKept: what a restart needs of it is on the disk
    * @returns {Promise<Frozen>}
    */
-  async function freeze({ id, project, change = null, sourceDir = null, stagedDir = null, halt = () => {}, say = () => {}, line = null }) {
+  async function freeze({ id, project, change = null, sourceDir = null, stagedDir = null, halt = () => {}, say = () => {}, line = null, earlier = null, onKept = () => {} }) {
     const started = now();
-    const dir = path.join(root, id.replace(/[^A-Za-z0-9_-]+/g, '-')); // not-a-rule: file-name characters
+    const dir = dirOf(id);
     used.add(dir);
     /** @type {Map<string, string>} the export's files and the hash each is stored under */
     const written = new Map();
-    const drop = async () => {
-      for (const [file, hash] of written) forget(file, hash);
-      written.clear();
-      used.delete(dir);
-      await sweep();
-    };
+    const drop = dropper(written, dir);
     try {
       await sweep();
+      if (earlier) for (const name of ['files', '.git-work', PLAYTESTS_SCRIPTED_STAGED_MODELS_SUBDIR]) await fs.promises.rm(path.join(dir, name), { recursive: true, force: true });
       halt();
       const takeStaged = () => (stagedDir ? readStaged(stagedDir, readModelFile) : Promise.resolve(null));
       if (stagedDir) say('reading staged_dir');
@@ -311,7 +409,8 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
       let base = null;
       const out = (/** @type {string} */ at) => path.join(dir, 'files', path.relative(/** @type {string} */ (base), at));
       /** Each file's content when the run was asked for, by the same path. @type {Map<string, string>} */
-      const atCall = new Map();
+      const atCall = new Map(earlier);
+      if (earlier) onKept();
       const differs = () => ({
         todo: [...plan.files].filter(([at, node]) => copied.get(at)?.stamp !== node.stamp), gone: [...copied.keys()].filter((at) => !plan.files.has(at)),
         dead: [...plan.dead].map(([at, to]) => `${nameOf(at)} (a link to nothing${to ? `: ${to}` : ''})`),
@@ -349,7 +448,7 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
           halt();
           const hash = sha256(bytes);
           for (const at of places.get(node) ?? []) {
-            if (looks === 0) atCall.set(at, hash);
+            if (looks === 0 && !earlier) atCall.set(at, hash);
             // A project file with a path from the drive's root would read the live folder: made relative.
             const value = plan.projects.get(at);
             const own = value && (at === project.projectPath || JSON.stringify(relativePaths(value.tree, path.dirname(at))) !== JSON.stringify(value.tree))
@@ -359,6 +458,10 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
             copied.set(at, { stamp: node.stamp, hash, size: bytes.length, script: LUA_FILE.test(at) ? (bytes.includes(13) ? sourceHash(bytes.toString('utf8')) : hash) : null }); // not-a-rule: 13 is a carriage return
           }
         });
+        if (looks === 0 && !earlier) {
+          await writeJson(path.join(dir, AT_CALL_FILE), { format: PLAYTESTS_SCRIPTED_KEPT_FORMAT, files: [...atCall] });
+          onKept();
+        }
         plan = await look();
       }
       // What was saved between the call and the moment the code was taken: the run tests that, not what its caller had then.
@@ -369,9 +472,9 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
       const models = [];
       if (staged?.models.length) await fs.promises.mkdir(path.join(dir, PLAYTESTS_SCRIPTED_STAGED_MODELS_SUBDIR), { recursive: true });
       for (const [i, { bytes, ...model }] of (staged?.models ?? []).entries()) {
-        const kept = path.join(dir, PLAYTESTS_SCRIPTED_STAGED_MODELS_SUBDIR, `${i + 1}${path.extname(model.file)}`);
-        await store(kept, bytes, model.hash, maxBytes, written);
-        models.push({ ...model, read: () => fs.promises.readFile(kept) });
+        const kept = path.join(PLAYTESTS_SCRIPTED_STAGED_MODELS_SUBDIR, `${i + 1}${path.extname(model.file)}`);
+        await store(path.join(dir, kept), bytes, model.hash, maxBytes, written);
+        models.push({ ...model, kept });
       }
       const linked = await gitSources.linkedRepos(plan, project.projectPath, sourceDir);
       await from.done();
@@ -390,23 +493,24 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
       const placeScripts = { file: path.basename(placeFile), list: plan.files.has(placeFile) ? readPlaceScripts(await fs.promises.readFile(out(placeFile), 'utf8'), path.basename(placeFile)) : null };
       const repo = path.dirname(project.projectPath);
       const value = plan.projects.get(project.projectPath);
-      return {
-        id, repoDir: out(repo), projectFile: out(project.projectPath), marker, placeIds: Array.isArray(value?.servePlaceIds) ? value.servePlaceIds.map(Number) : [], models, mapsFiles: pathsIn(value?.tree).length > 0, ms: now() - started, whole, drop, placeScripts, changed,
+      const inDir = (/** @type {string} */ at) => path.relative(dir, at);
+      /** @type {Manifest} */
+      const manifest = {
+        format: PLAYTESTS_SCRIPTED_KEPT_FORMAT, id, repo, repoDir: inDir(out(repo)), projectFile: inDir(out(project.projectPath)), marker, placeIds: Array.isArray(value?.servePlaceIds) ? value.servePlaceIds.map(Number) : [], models, mapsFiles: pathsIn(value?.tree).length > 0, ms: now() - started, placeScripts, changed,
         code: {
           source: sourceDir ? 'source_dir' : staged ? 'staged_dir' : change ? 'change' : 'folder',
           what: gitSources.describe({ sourceDir, change, staged, main: extra.main }),
           hash: sha256(rels.map((f) => `${f.rel}\0${f.hash}\n`).join('')), files: rels.length, mb: Math.round(size / MB * 10) / 10, // not-a-rule: one decimal
-          taken_at: new Date(takenAt).toISOString(), ...(changed.length ? { changed_since_call: { count: changed.length, names: namesText(changed) } } : {}), ...extra, ...(staged ? { staged: { folder: staged.folder, hash: staged.hash, ...extra.staged, models: models.map(({ read: _r, ...m }) => m) } } : {}), ...(linked.length ? { linked_repos: linked } : {}),
+          taken_at: new Date(takenAt).toISOString(), ...(changed.length ? { changed_since_call: { count: changed.length, names: namesText(changed) } } : {}), ...extra, ...(staged ? { staged: { folder: staged.folder, hash: staged.hash, ...extra.staged, models: models.map(({ kept: _k, ...m }) => m) } } : {}), ...(linked.length ? { linked_repos: linked } : {}),
         },
-        fileOf: (hash, name) => {
-          const all = byScript.get(hash) ?? [];
-          const named = all.filter((at) => { const stem = path.basename(at).split('.')[0]; return stem === name || (stem === 'init' && path.basename(path.dirname(at)) === name); });
-          const at = named[0] ?? (all.length === 1 ? all[0] : null);
-          return at ? path.relative(repo, at).replaceAll('\\', '/') : null;
-        },
+        files: [...written].map(([file, hash]) => [inDir(file), hash]), scripts: [...byScript],
       };
+      // The next gateway takes the run up from this, should this one stop while it waits in line.
+      await writeJson(path.join(dir, FROZEN_FILE), manifest);
+      return frozenOf(manifest, dir, whole, drop);
     } catch (e) {
-      await drop();
+      // The gateway stops while it waits: what is on the disk is the next one's.
+      if (!/** @type {*} */ (e)?.keep) await drop();
       throw e;
     }
   }
@@ -428,5 +532,10 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
     written.set(file, hash);
   }
 
-  return { freeze, sweep, /** Bytes the exports hold now. */ bytes: () => bytesStored };
+  return {
+    freeze, revive, sweep,
+    /** A kept run's folder is in use before anything is swept. @param {string} id */
+    keep: (id) => { used.add(dirOf(id)); },
+    /** Bytes the exports hold now. */ bytes: () => bytesStored,
+  };
 }

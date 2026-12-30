@@ -110,7 +110,7 @@ import {
  * @property {{started: (t: StudioRef) => void, collect: (t: StudioRef, r: ToolResult) => Promise<ToolResult>, takeStoppedByPlay: (fullId: string) => ToolResult|null, beforeStart?: (t: StudioRef) => Promise<void>, startFailed?: (t: StudioRef) => void}} [recordings]
  * @property {() => string[]} [playtestsRunning]  the playtests going now, for a pending update (updateHold)
  * @property {() => string[]} [updateNotes]  what a restart now would cut, never waited for (APP_UPDATE_NAMES_SYNCS_IN_PLAY)
- * @property {() => void} [updateHeld]  an update started waiting (holdForUpdate): run_playtest ends runs still queued for a copy
+ * @property {() => void} [updateHeld]  an update started waiting (holdForUpdate): run_playtest gives no copy to runs still in line
  */
 
 // Studio's own names for these tools and fields (protocol, not policy).
@@ -293,8 +293,8 @@ export class Router {
   /**
    * An update is waiting to stop the app (npm run update, APP_UPDATE_WAITS_FOR_PLAYTESTS): new playtests are turned
    * away until it goes, it is cancelled, or APP_UPDATE_PENDING_TTL_MS passes. by: who asked, for Activity. drain
-   * (APP_UPDATE_DRAIN): runs already queued for a copy still run, and the update waits for them too; without it they
-   * end at once (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE). Asked again without drain, a drain hold ends the queued runs.
+   * (APP_UPDATE_DRAIN): the playtests that have a copy get longer to end. Runs still in line for one stay there either
+   * way, and go on in the next gateway (PLAYTESTS_SCRIPTED_KEPT_FORMAT).
    * @param {string} by @param {{drain?: boolean}} [o]
    */
   holdForUpdate(by, { drain = false } = {}) {
@@ -305,8 +305,8 @@ export class Router {
     const latest = was?.latest ?? this.now() + (held ? APP_UPDATE_DRAIN_WAIT_MAX_MS : 0) + APP_UPDATE_WAIT_MAX_MS;
     this.pendingUpdate = { by: String(by || 'npm run update'), since: this.now(), drain: held, latest };
     this.activity.event({ type: 'update', message: this.pendingUpdate.drain
-      ? `An update is waiting for playtests to end; new ones are held for the new gateway and the ones already queued still run (${this.pendingUpdate.by})`
-      : `An update is waiting for playtests to end; new ones are held for the new gateway until it goes (${this.pendingUpdate.by})` });
+      ? `An update is waiting for playtests to end; new ones, and the ones still in line, are held for the new gateway; the ones going get longer to end (${this.pendingUpdate.by})`
+      : `An update is waiting for playtests to end; new ones, and the ones still in line, are held for the new gateway (${this.pendingUpdate.by})` });
     this.hooks.updateHeld?.();
     return this.updateHold();
   }
@@ -321,8 +321,8 @@ export class Router {
   }
 
   /**
-   * The update waiting now, with what it waits for (playtest calls in flight and playtests going, queued ones too; empty:
-   * it may stop the app), or null (none, or it outlived APP_UPDATE_PENDING_TTL_MS). drain: queued runs still run (APP_UPDATE_DRAIN).
+   * The update waiting now, with what it waits for (playtest calls in flight and playtests going, those still in line left out; empty:
+   * it may stop the app), or null (none, or it outlived APP_UPDATE_PENDING_TTL_MS). drain: APP_UPDATE_DRAIN.
    * notes: what the restart would cut but the update does not wait for (APP_UPDATE_NAMES_SYNCS_IN_PLAY).
    * @returns {{by: string, since: string, drain: boolean, waitingFor: string[], notes: string[]}|null}
    */

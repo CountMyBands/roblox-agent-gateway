@@ -1753,8 +1753,8 @@ export const PLAYTESTS_SCRIPTED_ASYNC_DEFAULT = true;
 
 /**
  * run_playtest waits in the test copies' line (TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED) until the Mac has room, instead
- * of giving up after TEST_COPIES_ROOM_WAIT_MS. A run still in line with no copy ends when an update starts waiting
- * (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE).
+ * of giving up after TEST_COPIES_ROOM_WAIT_MS. A run with no copy yet goes back to the run line when an update
+ * starts waiting, and on in the next gateway (PLAYTESTS_SCRIPTED_KEPT_FORMAT).
  *
  * Why: about 120 runs a day ended with "'agent' already has 4 test copies open, its limit, and none closed in the 60s"
  *   and their threads retried in a busy loop, losing their place each time (Daily Usage, 2026-12-06). Runs go in the
@@ -1901,18 +1901,37 @@ export const PLAYTESTS_SCRIPTED_HOSTED_ELSEWHERE_TEXT = "{project} was not teste
 export const PLAYTESTS_SCRIPTED_RUNS_FILE = 'playtest-runs.json';
 
 /**
- * A run_playtest still waiting for its first copy slot (testCopies.maxPerMachine) when an update starts waiting
- * (npm run update) ends at once with PLAYTESTS_SCRIPTED_UPDATE_TEXT; a run already in a copy goes on to the end.
+ * The form in which a run waiting in line is kept for the next gateway: what it was asked (PLAYTESTS_SCRIPTED_RUNS_FILE)
+ * and its frozen code (PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR). Counted up whenever either changes: a run kept in another
+ * form ends untested, saying so.
  *
- * Why: the update waits for every run_playtest call in flight, so a queue of runs behind the copy limit kept new runs
- *   turned away for many minutes (2026-12-06). A run that has not started loses nothing by ending.
- * v2: none: new in v3
+ * Why: an update used to end every run still in line, and each went to the back of the line when asked for again. A run
+ *   with no copy yet now takes none while an update waits, and goes on in the next gateway from the code it was asked to
+ *   test. The same holds for a gateway that crashed and for a restarted PC.
  * Applies to: run_playtest, npm run update
  */
-export const PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE = true;
+export const PLAYTESTS_SCRIPTED_KEPT_FORMAT = 1;
 
-/** What a run ended by PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE answers. */
-export const PLAYTESTS_SCRIPTED_UPDATE_TEXT = 'The gateway is updating; nothing ran. Re-run in a few minutes.';
+/** A run kept over a restart whose request or code cannot be used. {why}. Applies to: run_playtest */
+export const PLAYTESTS_SCRIPTED_KEPT_CODE_LOST_TEXT = 'nothing was tested: the gateway restarted while this run waited in line, and what was kept of it cannot be used ({why}). Run it again';
+
+/** What a run with no copy yet says while an update waits. Applies to: run_playtest */
+export const PLAYTESTS_SCRIPTED_HELD_TEXT = 'waiting for a gateway update to finish; this run keeps its place and its code, and goes on by itself after it';
+
+/**
+ * In the answer of a run that waited through an update or a restart (held_in_line). {why}: which; {code}:
+ * PLAYTESTS_SCRIPTED_HELD_CODE_TEXT. Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_HELD_IN_LINE_TEXT = 'This run {why}{code}';
+/** {why} of PLAYTESTS_SCRIPTED_HELD_IN_LINE_TEXT for an update. {seconds}: how long. Applies to: run_playtest */
+export const PLAYTESTS_SCRIPTED_HELD_UPDATE_TEXT = 'waited {seconds} s for a gateway update';
+/** {why} of PLAYTESTS_SCRIPTED_HELD_IN_LINE_TEXT when the gateway stopped without one. {time}: when it was back (UTC). Applies to: run_playtest */
+export const PLAYTESTS_SCRIPTED_HELD_RESTART_TEXT = 'was still in line when the gateway restarted, and went on at {time} UTC';
+/** {code} of PLAYTESTS_SCRIPTED_HELD_IN_LINE_TEXT. {time}: code.taken_at (UTC); {minutes}: how old its code was as its first copy opened. Applies to: run_playtest */
+export const PLAYTESTS_SCRIPTED_HELD_CODE_TEXT = '; its code is the project as it was at {time} UTC, {minutes} min before its copy opened';
+
+/** code.changed_since_call and asked_changed when the gateway stopped before it had read the project folder once. {time}: when it was read (UTC). Applies to: run_playtest */
+export const PLAYTESTS_SCRIPTED_CALL_CODE_UNKNOWN_TEXT = 'The gateway restarted before it had read the project folder for this run: it tested the folder as it was at {time} UTC, and what changed since the call is not known';
 
 /**
  * run_playtest's cancel: <run id> ends a run, and only the agent session that started it may: a run still queued

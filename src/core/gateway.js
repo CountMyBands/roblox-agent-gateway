@@ -530,8 +530,6 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       },
       forward: (name, args, o) => router.forward(name, args, o),
       updatePending: () => router.updateHold() !== null,
-      // A drain hold (APP_UPDATE_DRAIN) lets queued runs run: only a normal hold ends them.
-      updateEndsQueued: () => { const h = router.updateHold(); return h !== null && !h.drain; },
       // network: the machine's Studio settings file, swapped only while no Studio launches there.
       hostFor: (m) => L.hostFor(m),
       quietWindow: (m, task, label, o) => L.launcher.quietWindow(m, task, label, o),
@@ -816,6 +814,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
      */
     async close({ quitting = false, drainMs = 0 } = {}) {
       stoppingSince ??= `${new Date().toISOString().slice(11, 16)}Z`; // not-a-rule: the time part of an ISO string
+      scripted.drain();
       await server.close({ drainMs });
       await stopAll({ quitting });
     },

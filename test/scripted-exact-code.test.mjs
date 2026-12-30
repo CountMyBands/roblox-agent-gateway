@@ -654,20 +654,13 @@ test('a folder still not quiet as a machine is free ends untested, opens nothing
   assert.equal((await u.w.run({ project: 'Game' })).shown.verdict, 'passed');
 });
 
-test('a run waiting for its folder is cancelled, or ended by an update, like any other in line', async () => {
-  let updating = false;
+test('a run waiting for its folder is cancelled like any other in line', async () => {
   const u = await unquiet();
-  u.w.feature.setHooks({ updatePending: () => updating });
   const a = await u.start({});
   const said = JSON.parse((await u.w.feature.tools[0].handler({ project: 'Game', cancel: a.run }, { session: 'mine' })).content[0].text);
   assert.equal(said.cancelled, 'queued', JSON.stringify(said));
   assert.match((await u.result(a.run)).reason, /^Cancelled by the session/);
-  const b = await u.start({});
-  updating = true;
-  u.w.feature.updateHeld();
-  assert.match((await u.result(b.run)).reason, /gateway is updating/);
   assert.equal(u.w.feature.summary().inLine, 0);
-  updating = false;
   await u.end();
   assert.deepEqual(u.w.frozen(), []);
 });

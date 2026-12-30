@@ -92,7 +92,7 @@ async function setup(t, { machines = ['agent'], values = {}, dataDir } = {}) {
   s.scripted = createScripted({ ...common, deps: {
     studios: { list: async () => ({ studios: [...tested].map((id) => ({ target_studio_id: id, playSessions: [['server', 1], ['client', 2], ['client', 3]].map(([role, n]) => ({ target_studio_id: `${id}-${n}`, role })) })) }) },
     testCopies: s.tc, forward, sleep: w.clock.sleep, projects: { find: () => ({ project }), list: () => [project] },
-    closeStudio: (/** @type {*} */ a) => s.launch.closer.close(a), updatePending: () => s.updating, updateEndsQueued: () => s.updating === true,
+    closeStudio: (/** @type {*} */ a) => s.launch.closer.close(a), updatePending: () => s.updating,
     playtests: { tools: [
       { name: 'wait_for_playtest', handler: async () => text({ status: 'granted', ticket: 'pt_1' }) },
       { name: 'start_stop_play', handler: async (/** @type {*} */ a) => { s.plays.push([a.target_studio_id.split(':')[0], a.is_start]); return s.playFails ? text('Studio said no', true) : text('READY'); } },
@@ -561,7 +561,7 @@ test('the setting off puts a machine straight back and counts nothing; it stays 
   assert.deepEqual(await again.pool('agent'), { in: true });
 });
 
-test('an update ends runs that wait for a trial, a draining one too: no trial starts until it has gone', async (t) => {
+test('a run that waits for a trial stays in line while an update waits, and is not waited for: no trial starts until it has gone', async (t) => {
   const s = await setup(t);
   broken(s.host);
   await s.launched();
@@ -570,6 +570,7 @@ test('an update ends runs that wait for a trial, a draining one too: no trial st
   await s.scripted.tools[0].handler({ project: 'harbor', suites: [], async: true }, { intent: 'Check the round' });
   s.updating = 'drain';
   s.scripted.updateHeld();
-  await s.until(() => s.scripted.runs.list()[0].state !== 'running');
-  assert.equal(s.scripted.runs.list()[0].state, 'untested');
+  await s.until(() => !s.scripted.detached().length);
+  assert.equal(s.scripted.runs.list()[0].state, 'running');
+  assert.equal(s.scripted.summary().inLine, 1);
 });
