@@ -314,14 +314,21 @@ script writes into the folder `out` comes back to the hub (`<data>/blender/<job>
 `blender_result` waits for a longer job, reads it again or ends it.
 
 - **Which machines**: those with **Can open Blender** on (`blender.allowed`, off everywhere until the user or the person
-  at that machine turns it on), in any Mode but Off, that have Blender. `playtests.order` says which first, then the most
-  free slots. A script is the agent's own Python, running as the person signed in there: that is what the switch allows.
+  at that machine turns it on), in any Mode but Off, that have Blender. One nobody uses goes first, then one in use
+  (its mouse or keyboard used within `health.inUse.minutes`, or its graphics card past `health.inUse.gpuPercent`), then an
+  overloaded one; among equals `playtests.order`, then the most free slots. Each still takes a job no better one has room for. A script is the agent's own Python, running as the person signed in there: that is what the switch allows.
 - **Slots**: a job takes `blender.slots` test slots (2) from **Test copies at once**, in one line with test copies, so
   Blender and playtests never overfill a machine together. Where the limit is lower, a job has the machine to itself.
   Only Blender started this way counts, never the user's own window; every other Blender open on a machine is listed too,
   in its own **Blender** box on Devices, with the file it was opened with.
 - **On the machine**: its app finds Blender (the installer's folders, Steam, Applications, the PATH) and decides how it
   starts: in the background, no window, factory settings, below normal priority. The hub sends data, never a command.
+- **Graphics card**: Cycles renders and bakes on the machine's card (OptiX or CUDA, HIP, oneAPI, Metal), on the processor
+  only where there is none, or when the script or its `.blend` chose it. `cycles_rendered_on` in the answer says which.
+- **Processor**: a job uses at most `blender.cpuPercent` of the cores (**Processor per Blender job**, half), so whoever
+  sits there can keep working. A script that sets its own thread count goes past it.
+- **Advice**: the answer tells the agent when its script has full paths of the hub, so no other machine can run it, and
+  when the machine it named is busy while another has room. The job runs as it was sent either way.
 - **An agent on a paired device** uses its own machine, unless the hub gave that device **Can run Blender on other
   machines**, and sends its script as text: file paths are the hub's.
 - **A dropped link**: a job whose files were still on their way starts over; one already running goes on there and its
@@ -365,11 +372,11 @@ Messages (`src/devices/blenderHost.js` has their shapes): `blender.find`, `blend
 
 ### Load
 
-Every 15 seconds the hub reads how busy each machine is (`load.read`: processor and memory; a Mac's memory as macOS
-counts it). One whose processor or memory stays at 95% for a minute (`health.overload.*`) is **Overloaded** on Devices, in
-`list_devices` and in one notification (`app.notify.overload`), until the first reading below it. Nothing is held or
-refused because of it: a new test copy or Blender job goes to another machine first when Playtest order has them in the
-same place, and still goes there when no other has room.
+Every 15 seconds the hub reads how busy each machine is (`load.read`: processor and memory, a Mac's memory as macOS
+counts it; the graphics card, from NVIDIA's own tool or a Mac's driver; and how long ago someone used the mouse or keyboard). One whose processor or memory stays at 95% for a minute (`health.overload.*`) is **Overloaded** on Devices, in
+`list_devices` and in one notification (`app.notify.overload`), until the first reading below it. A new
+Blender job goes to another machine with room first, as it does for one someone is using. A new test copy does too, among the
+machines Playtest order has in the same place. Nothing is held or refused because of it.
 
 ## The app in device mode
 
@@ -556,7 +563,9 @@ being asked again, so it may have run, is not sent again and says so. A held cal
 error: the doorway's `NETWORK_DOORWAY_HOLD_MS_TEXT` when the new gateway does not come up
 within `NETWORK_DOORWAY_HOLD_MS`, or the tool's own error. A client that reaches the gateway
 port directly, not through the doorway, gets `APP_UPDATE_QUEUES_HELD_CALLS_TEXT`. Results
-of runs already started (`result_of`) and cancels are never held.
+of runs already started (`result_of`) and cancels are never held. A `run_playtest` that is
+in line with no copy yet takes none while the update waits, is not waited for, and goes on in
+the new gateway with its place, its id and its code (`PLAYTESTS_SCRIPTED_KEPT_FORMAT`).
 
 ### Deploy windows
 

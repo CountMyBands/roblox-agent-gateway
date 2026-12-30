@@ -87,14 +87,18 @@ async function linked({ platform = 'win32', release = true, fail, gate, badHash 
   const client = createDeviceClient({
     secrets: new MemorySecretStore(), placeHost: /** @type {*} */ (new FakePlaceHost({ machine: 'laptop', os: platform === 'win32' ? 'windows' : 'mac', remote: false, clock: new FakeClock() })),
     version: '3.0.0-test', hostname: 'laptop', platform, log: (l) => lines.push(l), releaseHost: host,
-    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 400, missedHeartbeats: 8 }, now: LINK_CLOCK.now,
+    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 3000, missedHeartbeats: 8 }, now: LINK_CLOCK.now, // pairing has this long too: a busy PC needs more than a moment
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'laptop-studio' } },
   });
-  const res = await fetch(`${base}/api/devices/pairing`, { method: 'POST', headers: { [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() } });
-  assert.equal(res.status, 201);
-  await client.pair({ hubUrl: `http://127.0.0.1:${gw.devices.listening.port}`, code: CODE });
-  client.start();
-  await waitFor(() => gw.devices.describe('laptop').connected, 15000, 'the app to connect');
+  const close = async () => { await client.stop(); await gw.close(); };
+  // Closed when it can't start too: a gateway left running keeps this file from ever ending.
+  try {
+    const res = await fetch(`${base}/api/devices/pairing`, { method: 'POST', headers: { [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() } });
+    assert.equal(res.status, 201);
+    await client.pair({ hubUrl: `http://127.0.0.1:${gw.devices.listening.port}`, code: CODE });
+    client.start();
+    await waitFor(() => gw.devices.describe('laptop').connected, 15000, 'the app to connect');
+  } catch (e) { await close(); throw e; }
   const work = tmpDir();
   return {
     gw, client, lines, plans, cache, appData, dataDir, work,
@@ -103,7 +107,7 @@ async function linked({ platform = 'win32', release = true, fail, gate, badHash 
     ask: (method, params) => gw.devices.call('laptop', method, params),
     /** The source put in one piece; its upload id. @param {Buffer} bytes */
     put: async (bytes) => { const upload = crypto.randomBytes(4).toString('hex'); await gw.devices.call('laptop', 'release.put', { upload, index: 0, data: bytes.toString('base64') }); return upload; },
-    close: async () => { await client.stop(); await gw.close(); },
+    close,
   };
 }
 

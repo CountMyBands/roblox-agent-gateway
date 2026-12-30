@@ -14,7 +14,7 @@ import { PLAYTESTS_SCRIPTED_EXPORT_PARALLEL_FILES } from '../../constants/playte
  *
  * @typedef {object} Layer  where a run's files are read from
  * @property {(at: string) => Promise<Node|null>} look  what is at an absolute path, links followed (null: nothing)
- * @property {(dir: DirNode) => Promise<{name: string, node: Node|null}[]>} list  a folder's entries (node null: a link to nothing)
+ * @property {(dir: DirNode) => Promise<{name: string, node: Node|null, to?: string}[]>} list  a folder's entries (node null: a link to nothing; to: where it points)
  * @property {(files: FileNode[], take: (file: FileNode, bytes: Buffer) => Promise<void>) => Promise<void>} read  every file's bytes, in any order; one gone since the look is left out
  */
 
@@ -73,7 +73,8 @@ export function diskLayer({ redirect } = {}) {
       return Promise.all(entries.map(async (e) => {
         const at = path.join(dir.real, e.name);
         // Only links need their real path looked up.
-        return { name: e.name, node: e.isDirectory() ? { kind: /** @type {const} */ ('dir'), real: at } : e.isSymbolicLink() ? await look(at) : await nodeOf(at) };
+        const node = e.isDirectory() ? { kind: /** @type {const} */ ('dir'), real: at } : e.isSymbolicLink() ? await look(at) : await nodeOf(at);
+        return { name: e.name, node, ...(!node && e.isSymbolicLink() ? { to: await fs.promises.readlink(at).catch(() => undefined) } : {}) };
       }));
     },
     read: (files, take) => each(files, async (file) => {

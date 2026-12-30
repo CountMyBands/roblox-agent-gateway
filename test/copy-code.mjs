@@ -9,7 +9,7 @@ const SEP = '\u0001';
 const none = () => ({ Count: 0, Names: [] });
 const some = (names) => ({ Count: names.length, Names: names.sort().slice(0, 10) });
 
-/** What a SOURCES_CHECK call asks: {play, stamp, list: Map path -> {class, hash}[], keeps, listed: the project's list of place-only scripts, "path\tclass" -> how many, or null}. */
+/** What a SOURCES_CHECK call asks: {play, stamp, list: Map path -> {class, hash}[], keeps, listed: the project's list of place-only scripts, "path\tclass" -> how many, or null, liveOnly: what is taken out first, "path\tclass"}. */
 export function readCheck(code) {
   const list = new Map();
   const keeps = new Map();
@@ -21,7 +21,8 @@ export function readCheck(code) {
   };
   walk(JSON.parse(/flatten\(HttpService:JSONDecode\(\[(=*)\[\n([\s\S]*?)\]\1\]\), ""\)/.exec(code)[2]), null);
   const { Listed, Scripts } = JSON.parse(/local LIST_OF_PLACE = HttpService:JSONDecode\(\[(=*)\[\n([\s\S]*?)\]\1\]\)/.exec(code)[2]);
-  return { listed: Listed ? new Map(Object.entries(Scripts)) : null, play: /local PLAY = true/.test(code), stamp: /SetAttribute\("GatewayTestedCode", "([^"]*)"\)/.exec(code)[1], list, keeps };
+  const liveOnly = new Set(JSON.parse(/in HttpService:JSONDecode\(\[(=*)\[\n([\s\S]*?)\]\1\]\) do/.exec(code)[2]));
+  return { liveOnly, listed: Listed ? new Map(Object.entries(Scripts)) : null, play: /local PLAY = true/.test(code), stamp: /SetAttribute\("GatewayTestedCode", "([^"]*)"\)/.exec(code)[1], list, keeps };
 }
 
 /** The answer of a copy that holds exactly the list; `more` changes it. */
@@ -33,10 +34,16 @@ export function allThere(code, more = {}) {
 
 /**
  * The answer of a copy with these scripts: Map of 'Service.Folder.Name' -> {class, source}.
- * @param {string} code @param {Map<string, {class: string, source: string}>} scripts @param {{stamp?: string}} copy its mark, set here in Edit when all is right
+ * @param {string} code @param {Map<string, {class: string, source: string}>} scripts @param {{stamp?: string, scripts?: Map<string, *>}} copy its mark, set here in Edit when all is right, and its scripts, for those taken out
  */
 export function compared(code, scripts, copy) {
-  const { play, stamp, list, keeps, listed } = readCheck(code);
+  const { play, stamp, list, keeps, listed, liveOnly } = readCheck(code);
+  const key = ([p, s]) => `${p.split('.').join(SEP)}\t${s.class}`;
+  const removed = [];
+  if (!play) for (const one of [...scripts]) {
+    const inside = [...scripts].filter(([p]) => p.startsWith(`${one[0]}.`));
+    if (liveOnly.has(key(one)) && inside.every((x) => liveOnly.has(key(x)) || list.has(x[0].split('.').join(SEP)))) { removed.push(key(one)); scripts.delete(one[0]); copy.scripts?.delete(one[0]); }
+  }
   const left = new Map([...list].map(([p, all]) => [p, [...all]]));
   const [different, extra, own, unlisted] = [[], [], [], []];
   let matched = 0;
@@ -64,7 +71,7 @@ export function compared(code, scripts, copy) {
   return JSON.stringify({
     Ok: ok, Total: [...list.values()].flat().length, Matched: matched, Stamp: copy.stamp, Different: some(different), Unreadable: none(), Extra: some(extra), Missing: some(missing), Away: away,
     PlaceOnly: { ...some(own.map((l) => l.split('\t')[0])), Scripts: own.sort(), ...(own.length ? { Hash: sourceHash(own.join('\n')).slice(0, 16) } : {}) },
-    Unlisted: some(unlisted), NotThere: some(play ? [] : [...(listed ?? [])].flatMap(([key, n]) => Array.from({ length: n }, () => key))), LoadQueue: 0, Seconds: 0.2,
+    Removed: { Count: removed.length, Scripts: removed.sort() }, Unlisted: some(unlisted), NotThere: some(play ? [] : [...(listed ?? [])].flatMap(([key, n]) => Array.from({ length: n }, () => key))), LoadQueue: 0, Seconds: 0.2,
   });
 }
 
@@ -86,7 +93,12 @@ export function served(projectFile) {
       scripts.set([...at, short].join('.'), { class: kind[1], source });
       return { name: short, className: kind[1], keeps: false, hash: sourceHash(source), children: [] };
     }
-    return { name, className: 'Folder', keeps: false, hash: null, children: fs.readdirSync(file).map((n) => fromDisk(n, path.join(file, n), own)).filter(Boolean) };
+    const meta = path.join(file, 'init.meta.json');
+    const keeps = fs.existsSync(meta) && JSON.parse(fs.readFileSync(meta, 'utf8')).ignoreUnknownInstances === true;
+    const init = path.join(file, 'init.luau');
+    const source = fs.existsSync(init) ? fs.readFileSync(init, 'utf8') : null;
+    if (source !== null) scripts.set(own.join('.'), { class: 'ModuleScript', source });
+    return { name, className: source === null ? 'Folder' : 'ModuleScript', keeps, hash: source === null ? null : sourceHash(source), children: fs.readdirSync(file).filter((n) => n !== 'init.luau').map((n) => fromDisk(n, path.join(file, n), own)).filter(Boolean) };
   };
   const node = (name, spec, at) => {
     if (spec.$path) return fromDisk(name, path.join(dir, spec.$path), at.slice(0, -1));

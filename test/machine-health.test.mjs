@@ -92,7 +92,7 @@ async function setup(t, { machines = ['agent'], values = {}, dataDir } = {}) {
   s.scripted = createScripted({ ...common, deps: {
     studios: { list: async () => ({ studios: [...tested].map((id) => ({ target_studio_id: id, playSessions: [['server', 1], ['client', 2], ['client', 3]].map(([role, n]) => ({ target_studio_id: `${id}-${n}`, role })) })) }) },
     testCopies: s.tc, forward, sleep: w.clock.sleep, projects: { find: () => ({ project }), list: () => [project] },
-    closeStudio: (/** @type {*} */ a) => s.launch.closer.close(a), updatePending: () => s.updating, updateEndsQueued: () => s.updating === true,
+    closeStudio: (/** @type {*} */ a) => s.launch.closer.close(a), updatePending: () => s.updating,
     playtests: { tools: [
       { name: 'wait_for_playtest', handler: async () => text({ status: 'granted', ticket: 'pt_1' }) },
       { name: 'start_stop_play', handler: async (/** @type {*} */ a) => { s.plays.push([a.target_studio_id.split(':')[0], a.is_start]); return s.playFails ? text('Studio said no', true) : text('READY'); } },
@@ -176,6 +176,7 @@ test('while a machine is checked no new copy goes there; asked for by name, it i
   await s.open();
   await s.until(() => Boolean(s.scripted.machineHealth.outOf('agent')));
   assert.equal(s.scripted.machineHealth.outOf('agent').checking, true);
+  assert.equal(s.router.outOfPlaytests('agent'), false, 'one being checked is not out');
   const pool = await s.pool('agent');
   assert.equal(pool.in, true);
   assert.equal(pool.checking, true);
@@ -197,6 +198,7 @@ test('two copies in a row that never connect, and an empty place that fails too,
   assert.equal(s.said().length, 0, 'one failure is chance');
   await s.launched();
   await s.takenOut();
+  assert.equal(s.router.outOfPlaytests('agent'), true);
   const [checking, taken] = s.said();
   assert.match(checking.summary, /^Checking agent label with an empty place before it takes more playtests: 2 test copies in a row did not open and connect there/);
   assert.equal(taken.action, 'hold');
@@ -222,6 +224,7 @@ test('two copies in a row that never connect, and an empty place that fails too,
   assert.deepEqual(s.plays, [['agent', true], ['agent', false]]);
   assert.match(s.host.launches.at(-1).spec.file, /playtest-trial-\d{8}-\d{6}\.v3\.rbxlx$/, 'an empty place, no game of anybody’s');
   assert.equal(s.tc.copies.list().length, 0, 'the trial closed its copy');
+  assert.equal(s.router.outOfPlaytests('agent'), false);
   assert.deepEqual(await s.pool('agent'), { in: true });
   assert.equal((await s.open()).ok, true);
 });
@@ -535,6 +538,48 @@ test('a trial respects the copy limit, an update that waits and the gap between 
   assert.ok(b.at - a.at >= 15_000);
 });
 
+test('a trial an update held back runs soon after it, however long the gap had grown', async (t) => {
+  const s = await setup(t);
+  broken(s.host);
+  await s.launched();
+  await s.launched();
+  await s.takenOut();
+  const outOf = () => s.scripted.machineHealth.outOf('agent');
+  await s.until(() => outOf().failedTrials === 5);
+  s.updating = true;
+  let since = s.clock.now();
+  await s.until(() => s.clock.now() - since > 60 * MINUTE);
+  const launches = s.host.launches.length;
+  fixed(s.host);
+  s.updating = false;
+  since = s.clock.now();
+  await s.until(() => s.host.launches.length > launches);
+  assert.ok(s.host.launches.at(-1).at - since <= MINUTE, 'not a whole gap later');
+  await s.until(() => outOf() === null);
+});
+
+test('while runs wait for a machine, one that is out is tried again within ten minutes of its last trial, not an hour', async (t) => {
+  const s = await setup(t);
+  broken(s.host);
+  await s.launched();
+  await s.launched();
+  await s.takenOut();
+  const outOf = () => s.scripted.machineHealth.outOf('agent');
+  const gap = () => Date.parse(outOf().nextTrialAt) - s.clock.now();
+  await s.until(() => outOf().failedTrials === 7 && !outOf().trialRunning);
+  assert.ok(gap() > 30 * MINUTE, 'nobody waits: up to an hour');
+  await s.scripted.tools[0].handler({ project: 'harbor', suites: [], async: true }, { intent: 'Check the round' });
+  await s.until(() => s.scripted.summary().inLine === 1);
+  await s.until(() => outOf().trialRunning || gap() <= 10 * MINUTE);
+  // Counted from here: the fake clock ran on while the run's files were really copied, so trials may have passed meanwhile.
+  const before = outOf().failedTrials;
+  await s.until(() => outOf().failedTrials > before && !outOf().trialRunning);
+  assert.ok(gap() <= 10 * MINUTE, 'nor does the gap grow past it');
+  fixed(s.host);
+  await s.until(() => s.scripted.runs.list()[0].state !== 'running');
+  assert.equal(s.scripted.runs.list()[0].state, 'passed');
+});
+
 test('the setting off puts a machine straight back and counts nothing; it stays out across a restart while it is on', async (t) => {
   const s = await setup(t);
   broken(s.host);
@@ -558,7 +603,7 @@ test('the setting off puts a machine straight back and counts nothing; it stays 
   assert.deepEqual(await again.pool('agent'), { in: true });
 });
 
-test('an update ends runs that wait for a trial, a draining one too: no trial starts until it has gone', async (t) => {
+test('a run that waits for a trial stays in line while an update waits, and is not waited for: no trial starts until it has gone', async (t) => {
   const s = await setup(t);
   broken(s.host);
   await s.launched();
@@ -567,6 +612,7 @@ test('an update ends runs that wait for a trial, a draining one too: no trial st
   await s.scripted.tools[0].handler({ project: 'harbor', suites: [], async: true }, { intent: 'Check the round' });
   s.updating = 'drain';
   s.scripted.updateHeld();
-  await s.until(() => s.scripted.runs.list()[0].state !== 'running');
-  assert.equal(s.scripted.runs.list()[0].state, 'untested');
+  await s.until(() => !s.scripted.detached().length);
+  assert.equal(s.scripted.runs.list()[0].state, 'running');
+  assert.equal(s.scripted.summary().inLine, 1);
 });

@@ -97,6 +97,8 @@ function fakeStudios({ noNetwork = false, denied = [], payloadBytes = 128, studi
     if (code.startsWith('--[[gateway:inline-paste-chunk]]')) {
       const key = constant('KEY');
       const index = constant('INDEX');
+      // As Studio does: a StringValue takes fewer than 200,000 characters.
+      if (constant('DATA').length >= 200_000) return textResult('Unable to assign property Value. Provided string length (200000) is greater than or equal to max length (200000)', true);
       if (index === 1) stash.set(key, []);
       stash.get(key)[index - 1] = constant('DATA');
       return text({ index, stored: constant('DATA').length });
@@ -417,6 +419,44 @@ test('insert_instance loads a model file from an allowed folder, over HTTP or in
       assert.equal(f.feature.store.list().length, 0, 'not even when the paste failed');
     } finally { await f.close(); }
   }
+});
+
+test("insertModels: a run's staged models go into its copy one after another, over HTTP or inline; one that fails is named and nothing stays parked", async () => {
+  const xml = (name) => Buffer.from(`<roblox version="4"><Item class="Folder" referent="R0"><Properties><string name="Name">${name}</string></Properties></Item></roblox>`);
+  const downs = (f) => f.fake.runs.filter((r) => /^--\[\[gateway:(transfer-download|inline-paste-end)\]\]/.test(r.code)).length;
+  for (const noNetwork of [false, true]) {
+    const f = await fixture({ studio: { noNetwork } });
+    try {
+      const [shop, map] = [{ name: 'Shop.rbxmx', bytes: xml('Shop'), parentPath: 'game.ServerStorage.Box.1' }, { name: 'Map.rbxmx', bytes: xml('Map'), parentPath: 'game.ServerStorage.Box.2' }];
+      assert.equal(await f.feature.insertModels('test:alpha', [shop, map]), null);
+      assert.equal(downs(f), 2);
+      assert.match(await f.feature.insertModels('test:alpha', [{ ...shop, parentPath: 'game.Missing' }, map]), /^Shop\.rbxmx: .*no child 'Missing'/);
+      assert.equal(downs(f), 3, 'the ones after it are not sent');
+      assert.equal(f.feature.store.list().length, 0);
+    } finally { await f.close(); }
+  }
+});
+
+test('readModelFile: only from the folders insert_instance may read, a refusal as an error', async () => {
+  const allowed = tmpDir();
+  fs.writeFileSync(path.join(allowed, 'a.rbxmx'), '<roblox version="4"></roblox>');
+  const f = await fixture({ values: { global: { 'transfer.insert.allowedFolders': [allowed] } } });
+  try {
+    assert.equal(f.feature.readModelFile(path.join(allowed, 'a.rbxmx')).bytes?.toString(), '<roblox version="4"></roblox>');
+    assert.match(f.feature.readModelFile(path.join(tmpDir(), 'b.rbxm')).error, /./);
+  } finally { await f.close(); }
+});
+
+test('insert_instance inline: a file longer than one piece goes in whole, in pieces a StringValue takes', async () => {
+  const allowed = tmpDir();
+  const model = path.join(allowed, 'big.rbxmx');
+  fs.writeFileSync(model, `<roblox version="4"><Item class="Model" referent="RBX0"><Properties><string name="Name">Big</string></Properties></Item><!--${'x'.repeat(400_000)}--></roblox>`);
+  const f = await fixture({ values: { global: { 'transfer.insert.allowedFolders': [allowed] } }, studio: { noNetwork: true } });
+  try {
+    const inserted = jsonText(await f.call('insert_instance', { target_studio_id: 'test:alpha', file_path: model, destination_parent: 'game.ReplicatedStorage' }));
+    assert.equal(inserted.ok, true, JSON.stringify(inserted));
+    assert.deepEqual([inserted.mode, inserted.bytes, inserted.instances], ['inline', fs.statSync(model).size, ['Big (Model)']]);
+  } finally { await f.close(); }
 });
 
 test('insert_instance refuses paths outside the allowed folders, odd paths and non-model files, each naming its reason', async () => {

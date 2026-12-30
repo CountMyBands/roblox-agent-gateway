@@ -9,6 +9,7 @@ import { createBlenderHost } from '../../devices/blenderHost.js';
 import { createJobs, ENDED } from './jobs.js';
 import { createInstalls } from './installs.js';
 import { filesOf } from './files.js';
+import { adviceFor } from './advice.js';
 import { errorText, fill } from '../../core/text.js';
 import { refusalFault } from '../../core/fault.js';
 import { HEALTH_STATUS_CHECK_EVERY_MS } from '../../constants/health.js';
@@ -33,6 +34,7 @@ const FIRST_LOOK = "result = {'file': bpy.data.filepath or None, 'scene': bpy.co
  * @typedef {object} Deps
  * @property {import('../testCopies/copies.js').TestCopies} copies   the line for test slots (claimBlender)
  * @property {import('../../machines/deviceLink.js').DeviceLink} devices
+ * @property {import('../deviceLoad/index.js').DeviceLoad['loadOf']} [loadOf]  how busy a machine is: one nobody uses is picked first
  * @property {() => void} [roomChanged]                    a job gave its slots back: run_playtest's own line looks again
  * @property {import('../../devices/blenderHost.js').BlenderHost} [local]  the hub's own Blender (tests pass a fake)
  * @property {typeof fetch} [fetch]                         the network, for what is newest (tests pass a fake)
@@ -49,7 +51,7 @@ const json = (value, isError = false) => ({ content: [{ type: 'text', text: JSON
 export function createFeature({ rules, activity, router, dataDir, now, deps }) {
   const local = deps.local ?? createBlenderHost({ dataDir, log: (line, o) => activity.event({ type: 'blender', machine: router.hub() ?? undefined, message: line, ...(o?.serious ? { serious: o.serious } : {}) }) });
   const jobs = createJobs({
-    rules, activity, router, dataDir, local, copies: deps.copies, devices: deps.devices, roomChanged: deps.roomChanged,
+    rules, activity, router, dataDir, local, copies: deps.copies, devices: deps.devices, roomChanged: deps.roomChanged, ...(deps.loadOf ? { loadOf: deps.loadOf } : {}),
     ...(now ? { now } : {}), ...(deps.chunkBytes ? { chunkBytes: deps.chunkBytes } : {}), ...(deps.pollMs ? { pollMs: deps.pollMs } : {}),
   });
   const installs = createInstalls({ activity, router, jobs, devices: deps.devices, ...(deps.fetch ? { get: deps.fetch } : {}), ...(now ? { now } : {}), ...(deps.pollMs ? { pollMs: deps.pollMs } : {}) });
@@ -69,7 +71,7 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
     const failed = job.state === 'failed';
     return json({
       ok: !failed, job: job.id, state: job.state, machine: job.machine, ...(job.startedAt ? { blender: job.version } : {}),
-      ...(job.waitingFor ? { waiting_for: job.waitingFor } : {}),
+      ...(job.waitingFor ? { waiting_for: job.waitingFor } : {}), ...(job.renderedOn ? { cycles_rendered_on: job.renderedOn } : {}),
       ...(job.startedAt ? { seconds: Math.round((Date.parse(job.endedAt ?? new Date((now ?? Date.now)()).toISOString()) - Date.parse(job.startedAt)) / SECOND) } : {}),
       ...(job.error && job.state !== 'stopped' ? { error: job.error } : {}), ...(job.note ? { note: job.note } : {}),
       ...(job.exitCode !== null ? { exit_code: job.exitCode } : {}),
@@ -77,7 +79,7 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
         folder: out, files: job.outputs.slice(0, BLENDER_ANSWER_FILES).map((f) => ({ path: path.join(out, ...f.name.split('/')), bytes: f.size })),
         ...(job.outputs.length > BLENDER_ANSWER_FILES ? { more_files: job.outputs.length - BLENDER_ANSWER_FILES } : {}),
       } : {}),
-      ...(job.startedAt ? { log: jobs.logTail(job.id), log_file: jobs.logFileOf(job.id) } : {}),
+      ...(job.startedAt ? { log: jobs.logTail(job.id), log_file: jobs.logFileOf(job.id) } : {}), ...(job.advice ? { advice: job.advice } : {}),
       ...(ended ? {} : { next: job.kept ? `It stays open for you: use_blender { job: "${job.id}", code } runs a step in it, and close: true closes it.` : `It goes on by itself: blender_result { job: "${job.id}" } waits for it.` }),
       // A script that threw is its agent's; a job that never ran, or was cut off, is what stopped it.
       ...(failed ? { fault: job.fault ?? (job.exitCode ? 'yours' : 'gateway') } : {}),
@@ -116,15 +118,23 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
     return null;
   }
 
+  /** A job's script as text, '' for one without. @param {ReturnType<typeof filesOf>} files */
+  function textOf({ files, script }) {
+    const f = files.find((one) => one.name === script);
+    return f?.bytes?.toString('utf8') ?? (f?.file ? fs.readFileSync(f.file, 'utf8') : '');
+  }
   /** Starts a job as its agent asks. @param {Record<string, *>} args @param {CallCtx} callCtx @param {ReturnType<typeof filesOf>} files @param {{kept?: boolean, onScreen?: boolean}} [o] */
   async function begin(args, callCtx, files, o = {}) {
     // A machine just paired, or just given Blender, counts from its first job on.
     await jobs.look();
     await Promise.all(router.enabled().filter((/** @type {{id: string}} */ b) => rules.get('blender.allowed', { machine: b.id }) === true && !jobs.versionsOn(b.id)?.length).map((/** @type {{id: string}} */ b) => jobs.findOn(b.id)));
     const minutes = Number(args.timeout_minutes);
+    const asked = String(args.machine ?? '').trim() || null;
+    const via = router.clients.deviceOf(callCtx.session);
+    const version = String(args.version ?? '').trim();
     const l = jobs.start({
       work: { ...files, args: (args.args ?? []).map(String), timeoutSeconds: Number.isFinite(minutes) && minutes > 0 ? minutes * MINUTE_SECONDS : 0 },
-      asked: String(args.machine ?? '').trim() || null, via: router.clients.deviceOf(callCtx.session), version: String(args.version ?? '').trim(),
+      asked, via, version, advice: o.onScreen ? [] : adviceFor({ script: via ? '' : textOf(files), ...jobs.busy({ asked, via, version, kept: o.kept }) }),
       purpose: purposeFrom({ ...args, intent: callCtx.intent ?? callCtx.rawArgs?.intent }, TEST_COPIES_PURPOSE_MAX_CHARS), ...o,
     });
     if (callCtx.session) sessions.set(l.job.id, callCtx.session);
@@ -153,7 +163,7 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
     step.told = a !== null;
     if (!a) return json({ ok: true, ...where, state: 'running', ...(job.waitingFor ? { waiting_for: job.waitingFor } : {}), next: `The step still runs: use_blender { job: "${job.id}" } without code waits for it.` });
     const said = json({
-      ok: a.ok, ...where, state: 'open', ...(a.error ? { error: a.error } : {}), result: a.result, ...(a.printed ? { printed: a.printed } : {}),
+      ok: a.ok, ...where, state: 'open', ...(a.error ? { error: a.error } : {}), result: a.result, ...(a.printed ? { printed: a.printed } : {}), ...(a.renderedOn.length ? { cycles_rendered_on: a.renderedOn } : {}),
       ...(step.files.length ? { files: step.files.slice(0, BLENDER_ANSWER_FILES).map((f) => ({ path: path.join(out, ...f.name.split('/')), bytes: f.size })) } : {}),
       ...(step.files.length > BLENDER_ANSWER_FILES ? { more_files: step.files.length - BLENDER_ANSWER_FILES } : {}),
       ...(a.ok ? {} : { fault: step.broke ? 'gateway' : 'yours' }),
@@ -289,7 +299,7 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
     name: 'blender',
     tools: [{
       name: 'run_blender',
-      description: `Run a Blender Python script (an export, a render, a bake, a mesh fix) on a machine that may open Blender and has room, and bring its results back to the hub. Use it instead of starting Blender yourself: a job takes test slots there, so Blender and playtests never overfill a machine. Blender runs in the background with factory settings and no window. The script, blend_file and files all land in one folder, which is Blender's working folder: open them by plain name. Write results into the folder '${BLENDER_OUT_FOLDER}' there (its full path is in the environment variable ${BLENDER_OUT_ENV}); only that folder comes back, and the answer lists each file's path on the hub with the end of the log. A full machine queues the job. A longer job goes on by itself: collect it with blender_result.`,
+      description: `Run a Blender Python script (an export, a render, a bake, a mesh fix) on a machine that may open Blender and has room, and bring its results back to the hub. Use it instead of starting Blender yourself: a job takes test slots there, so Blender and playtests never overfill a machine. Blender runs in the background with factory settings and no window; Cycles renders and bakes on the machine's graphics card unless the script sets cycles.device = 'CPU' or its own devices, and the answer says what it rendered on (cycles_rendered_on). The script, blend_file and files all land in one folder, which is Blender's working folder: open them by plain name. Write results into the folder '${BLENDER_OUT_FOLDER}' there (its full path is in the environment variable ${BLENDER_OUT_ENV}); only that folder comes back, and the answer lists each file's path on the hub with the end of the log. A full machine queues the job. A longer job goes on by itself: collect it with blender_result.`,
       inputSchema: {
         type: 'object',
         properties: {
@@ -299,7 +309,7 @@ export function createFeature({ rules, activity, router, dataDir, now, deps }) {
           files: { type: 'array', items: { type: 'string' }, description: 'Full paths on the hub of what else the script needs (models, textures, its own modules); a folder is sent with everything in it.' },
           args: { type: 'array', items: { type: 'string' }, description: "The script's arguments: sys.argv after '--'." },
           purpose: { type: 'string', description: 'What the job is for, in a few words; names it for the user. Default: your intent.' },
-          machine: { type: 'string', description: 'Machine to run it on. Leave it out: the gateway picks one with room.' },
+          machine: { type: 'string', description: 'Machine to run it on. Leave it out: the gateway picks one with room that nobody is using.' },
           version: { type: 'string', description: "Blender version, e.g. '5.2'. Default: the newest there." },
           timeout_minutes: { type: 'number', exclusiveMinimum: 0, description: 'Stop the job when it runs longer than this. Default: no limit.' },
           wait_seconds: wait,

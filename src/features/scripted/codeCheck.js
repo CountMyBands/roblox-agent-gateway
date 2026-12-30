@@ -1,8 +1,8 @@
 // @ts-check
 // Whether a copy holds exactly the run's code (scriptList.js has the list, luau/check-sources.luau looks):
 //
-//   beforePlay  in Edit, once the code, the run's overrides and its tests are in and no sync is connected: every script
-//               is compared. One that is missing, different or extra stops the copy, and so does one only the place has
+//   beforePlay  in Edit, once the code, the run's overrides and its tests are in and no sync is connected: what the live
+//               project folder had put in the place and the run's code has not is taken out, then every script is compared. One that is missing, different or extra stops the copy, and so does one only the place has
 //               that is not on the project's list of those (placeScripts.js).
 //   inPlay      once a solo Play has booted: the copy's server and its client each compare the scripts they have.
 //   gate        the same in a multi-client test, whose server waits for it before the suites (multi-server.luau): its
@@ -15,7 +15,7 @@
 // A copy that does not hold the run's code is a delivery fault (deliveryFault on the error): the share gets a fresh copy.
 // A script the project's list does not have is not: it is saved in the place, so every copy has it, and it is the caller's.
 import {
-  PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS, PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_UNLISTED_TEXT, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES,
+  PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_LIVE_FOLDER_UNREAD_TEXT, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS, PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_UNLISTED_TEXT, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES,
   PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS, PLAYTESTS_SCRIPTED_QUOTE_CHARS, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS, PLAYTESTS_SCRIPTED_SOURCES_TIMEOUT_MS,
   PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS, PLAYTESTS_SCRIPTED_SOURCES_WRONG_IN_PLAY_TEXT, PLAYTESTS_SCRIPTED_SOURCES_WRONG_TEXT, PLAYTESTS_TRANSIENT_ERROR_PATTERN,
 } from '../../constants/playtests.js';
@@ -28,7 +28,8 @@ import { listPath, namesText, shownScript } from './scriptList.js';
  * @typedef {import('./scriptList.js').ScriptList} ScriptList
  * @typedef {import('./scriptList.js').Checked} Checked
  * @typedef {{text: string, isError: boolean, fault?: string}} Answer
- * @typedef {{list: ScriptList, stamp: string, placeFile: string}} Wanted  the copy's list, the mark a copy that holds it gets, and the name of the project's list of place-only scripts
+ * @typedef {{list: ScriptList, stamp: string, placeFile: string, live?: () => Promise<{scripts: Iterable<string>, problem: string|null}>, settings?: ((target: string, side: string, datamodel: 'Edit'|'Server'|'Client') => Promise<void>)|null}} Wanted
+ *   the copy's list, the mark a copy that holds it gets, the name of the project's list of place-only scripts, the scripts the live project folder has had since the run began (scriptList.js eachScript) or why they are not all known, and what throws when the settings the run set do not hold on a side
  * @typedef {{label: string, halt: () => void}} Who     the run, and what throws once it is cancelled
  * @typedef {{confirmed: number, not_there?: Record<string, number>, seconds: number}} Side
  *   confirmed: scripts this side has, each the run's; not_there: listed scripts it does not have, by service
@@ -61,11 +62,12 @@ const sideOf = (c) => ({ confirmed: c.Matched, ...(Object.keys(c.Away ?? {}).len
 export function createCodeCheck({ luau, callFault, lostError, activity, now, sleep, listStudios }) {
   /**
    * One side's comparison. A call Studio could not answer just now is made again, as the run's other calls are.
-   * @param {string} target @param {'Edit'|'Server'|'Client'} datamodel @param {Wanted} wanted @param {Who} who @returns {Promise<Checked>}
+   * @param {string} target @param {'Edit'|'Server'|'Client'} datamodel @param {Wanted} wanted @param {Who} who @param {string} [liveOnly] list.liveOnly()
+   * @returns {Promise<Checked>}
    */
-  async function look(target, datamodel, { list, stamp }, { label, halt }) {
+  async function look(target, datamodel, { list, stamp }, { label, halt }, liveOnly) {
     const { Server = [], Client = [] } = list.harness();
-    const code = checkSourcesLuau({ play: datamodel !== 'Edit', list: list.encoded(), harness: { Server: listPath(Server), Client: listPath(Client) }, stamp, placeScripts: list.placeScripts() });
+    const code = checkSourcesLuau({ play: datamodel !== 'Edit', list: list.encoded(), harness: { Server: listPath(Server), Client: listPath(Client) }, stamp, placeScripts: list.placeScripts(), liveOnly });
     for (let hiccups = 0; ; hiccups++) {
       halt();
       const r = await luau(target, code, datamodel, PLAYTESTS_SCRIPTED_SOURCES_TIMEOUT_MS);
@@ -90,17 +92,20 @@ export function createCodeCheck({ luau, callFault, lostError, activity, now, sle
     const c = await look(target, datamodel, wanted, who);
     const what = wrongWith(wanted.list, c, wanted.stamp);
     if (what) throw deliveryError(fill(PLAYTESTS_SCRIPTED_SOURCES_WRONG_IN_PLAY_TEXT, { side, what }));
+    await wanted.settings?.(target, side, datamodel);
     return sideOf(c);
   }
 
   return {
     /** @param {string} target @param {Wanted} wanted @param {Who} who @returns {Promise<Checked>} */
     async beforePlay(target, wanted, who) {
-      const c = await look(target, 'Edit', wanted, who);
+      const live = await wanted.live?.();
+      const c = await look(target, 'Edit', wanted, who, live && wanted.list.liveOnly(live.scripts));
       const what = wrongWith(wanted.list, c, null);
       if (what) throw deliveryError(fill(PLAYTESTS_SCRIPTED_SOURCES_WRONG_TEXT, { what }));
       const { Count, Names } = c.Unlisted;
-      if (Count > 0) throw sourceError(fill(PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_UNLISTED_TEXT, { count: `${Count} script${Count === 1 ? '' : 's'}`, file: wanted.placeFile, names: namesText(Names.map(shownScript), Count) }), 'yours');
+      if (Count > 0) throw sourceError(fill(PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_UNLISTED_TEXT, { count: `${Count} script${Count === 1 ? '' : 's'}`, file: wanted.placeFile, names: namesText(Names.map(shownScript), Count), live: live?.problem ? fill(PLAYTESTS_SCRIPTED_LIVE_FOLDER_UNREAD_TEXT, { why: live.problem }) : '' }), 'yours');
+      await wanted.settings?.(target, 'the copy', 'Edit');
       return c;
     },
     /** @param {string} target @param {Wanted} wanted @param {Who} who @returns {Promise<{server: Side, clients: Side[]}>} */

@@ -530,8 +530,6 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       },
       forward: (name, args, o) => router.forward(name, args, o),
       updatePending: () => router.updateHold() !== null,
-      // A drain hold (APP_UPDATE_DRAIN) lets queued runs run: only a normal hold ends them.
-      updateEndsQueued: () => { const h = router.updateHold(); return h !== null && !h.drain; },
       // network: the machine's Studio settings file, swapped only while no Studio launches there.
       hostFor: (m) => L.hostFor(m),
       quietWindow: (m, task, label, o) => L.launcher.quietWindow(m, task, label, o),
@@ -539,21 +537,24 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       studioAccount: (m) => signIn.studioMcp.summaryOf(m)?.account ?? null,
       // A run's frozen code, served to its copies by its own Rojo server.
       exports: rojo.exports,
+      // staged_dir's models: read as insert_instance reads a file, and brought into a run's copies as it does.
+      models: transfer,
       ...(deps.sleep ? { sleep: deps.sleep } : {}),
       ...fd.scripted,
     },
   });
-  router.use({ hooks: { updateHeld: () => scripted.updateHeld(), agentLuau: (call, send) => scripted.agentLuau(call, send) } });
+  router.use({ hooks: { updateHeld: () => scripted.updateHeld(), turnTicket: (id) => playtests.playtests.queue.knows(id), agentLuau: (call, send) => scripted.agentLuau(call, send) } });
   // run_playtest network: Studio's settings file checked before each launch on a machine where a run plays with delay.
   L.launcher.setBeforeLaunch((m) => scripted.network.beforeStart(m));
+
+  // How busy each machine is, for Devices' Overloaded and where a Blender job goes.
+  const deviceLoad = createDeviceLoad({ rules, router, ...(deps.now ? { now: deps.now } : {}), deps: { devices, ...fd.deviceLoad } });
 
   // run_blender: Blender jobs on the machines that may open it, in test copies' own line for room.
   const blender = createBlender({
     ...ctx,
-    deps: { copies: testCopies.copies, devices, roomChanged: () => scripted.machinesChanged(), ...(deps.fetch ? { fetch: deps.fetch } : {}), ...fd.blender },
+    deps: { copies: testCopies.copies, devices, loadOf: (m) => deviceLoad.loadOf(m), roomChanged: () => scripted.machinesChanged(), ...(deps.fetch ? { fetch: deps.fetch } : {}), ...fd.blender },
   });
-  // How busy each machine is, for Devices' Overloaded and the picks.
-  const deviceLoad = createDeviceLoad({ rules, router, ...(deps.now ? { now: deps.now } : {}), deps: { devices, ...fd.deviceLoad } });
 
   // 12. gateway_status and gateway_restart, last: they read every other feature.
   const status = createStatus({
@@ -816,6 +817,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
      */
     async close({ quitting = false, drainMs = 0 } = {}) {
       stoppingSince ??= `${new Date().toISOString().slice(11, 16)}Z`; // not-a-rule: the time part of an ISO string
+      scripted.drain();
+      playtests.playtests.drain();
       await server.close({ drainMs });
       await stopAll({ quitting });
     },

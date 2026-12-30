@@ -25,6 +25,44 @@ export const BLENDER_METHODS = Object.freeze(['blender.find', 'blender.put', 'bl
 export const BLENDER_START_ARGS = Object.freeze(['--background', '--factory-startup', '-noaudio', '--python-exit-code', '1']);
 
 /**
+ * The kinds of graphics card Cycles can render on, best first: a job uses the first one its machine has, all cards of it.
+ *
+ * Why: OptiX before CUDA, the faster of the two ways into the same NVIDIA card; HIP is AMD, oneAPI Intel, Metal a Mac.
+ * Blender starts with none of them chosen, and Cycles then renders on every core of the processor.
+ * v2: none: new in v3
+ * Applies to: run_blender, open_blender (src/devices/blenderCard.js)
+ */
+export const BLENDER_CARD_KINDS = Object.freeze(['OPTIX', 'CUDA', 'HIP', 'ONEAPI', 'METAL']);
+
+/**
+ * What an agent hears when its script opens the hub's own full paths, which no other machine has.
+ *
+ * Why: the user (2026-12-30) asked why Blender takes so much of this PC: most jobs named it, because their scripts could
+ * run nowhere else.
+ * v2: none: new in v3
+ * Applies to: run_blender
+ */
+export const BLENDER_ADVICE_PATHS_TEXT = 'This script has full paths of this PC, so it runs on no other machine: {paths}. Pass those files in files (a folder comes whole), open them by plain name, write results into out, and leave machine out: then any machine with room takes it.';
+
+/**
+ * How many of a script's full paths that names.
+ *
+ * Why: enough to see which lines are meant; the rest are found the same way.
+ * v2: none: new in v3
+ * Applies to: run_blender
+ */
+export const BLENDER_ADVICE_PATHS_MAX = 3;
+
+/**
+ * What an agent hears when the machine it named is full, overloaded or in use while others would take the job at once.
+ *
+ * Why: a job stays where its agent put it, so only the agent can let it go elsewhere.
+ * v2: none: new in v3
+ * Applies to: run_blender, open_blender
+ */
+export const BLENDER_ADVICE_BUSY_TEXT = "'{machine}' {why}, and there is room on: {others}. Leave machine out and the gateway picks one of them.";
+
+/**
  * The folder in a job's working folder whose files come back as its results.
  *
  * Why: a script writes whatever else it likes (caches, copies of its inputs); only what it puts here is copied to the hub.
@@ -32,6 +70,28 @@ export const BLENDER_START_ARGS = Object.freeze(['--background', '--factory-star
  * Applies to: run_blender
  */
 export const BLENDER_OUT_FOLDER = 'out';
+
+/**
+ * What a job that crashed Blender answers; {how} is the signal or code it ended with, {report} where to look.
+ *
+ * Why: a crash ends Blender without a Python error, so the answer said "something else on that machine ended Blender" and
+ * blamed the gateway (2026-12-30, a crash made on purpose on a Mac).
+ * v2: none: new in v3
+ * Applies to: run_blender, open_blender
+ */
+export const BLENDER_CRASHED_TEXT = 'Blender itself crashed ({how}) while your script ran: {report}.';
+
+/** What {report} says when Blender left its own report, which the job brings back. */
+export const BLENDER_CRASHED_REPORT_TEXT = '{file} among its results says in which line of Python';
+
+/**
+ * The name Blender's own crash report gets among a job's results.
+ *
+ * Why: Blender writes it into that machine's temp folder, where the agent can't read it.
+ * v2: none: new in v3
+ * Applies to: run_blender, open_blender
+ */
+export const BLENDER_CRASH_REPORT = 'blender.crash.txt';
 
 /**
  * The environment variable naming that folder's full path.

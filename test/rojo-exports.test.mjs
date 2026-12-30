@@ -82,6 +82,27 @@ test('the list of scripts: what Rojo serves, folders without any left out unless
   assert.equal(w.running().length, 1, 'and its server ends again');
 });
 
+test("live: the scripts a project's live server serves now, and those of another project for the same place; never one that is off, elsewhere or for another place", async () => {
+  const w = await world();
+  const add = async (dir, name, places) => {
+    const p = w.feature.api.add({ projectPath: w.project(dir, { name, servePlaceIds: places, tree: { $className: 'DataModel', ServerStorage: { Server: { $path: 'src' } } } }) }).project;
+    await w.call('rojo_project', { action: 'start', project: name });
+    return p;
+  };
+  const beside = await add('orchard', 'Hollow Game (Kim)', [PLACE]);
+  const other = await add('igloo', 'Another Game', [777]);
+  const tree = (name) => ({ name: 'game', className: 'DataModel', keeps: true, children: [{ name: 'ServerStorage', className: 'ServerStorage', keeps: true, children: [{ name, className: 'ModuleScript', source: 'return 1' }] }] });
+  for (const [p, name] of [[w.live, 'Mine'], [beside, 'Theirs'], [other, 'Unrelated']]) w.procs.trees.set(p.port, tree(name));
+  const names = async (id) => (await w.feature.exports.live(id)).map((root) => root.children[0].children[0].name);
+  assert.deepEqual(await names(w.live.id), ['Mine', 'Theirs']);
+  assert.deepEqual(await names(other.id), ['Unrelated']);
+  await w.call('rojo_project', { action: 'stop', project: 'Hollow Game (Kim)' });
+  assert.deepEqual(await names(w.live.id), ['Mine']);
+  await w.call('rojo_project', { action: 'stop', project: w.live.id });
+  await assert.rejects(w.feature.exports.live(w.live.id), /Hollow Game's live Rojo server is stopped/);
+  await assert.rejects(w.feature.exports.live('gone'), /no Rojo project 'gone'/);
+});
+
 test('a gateway that stops ends its export servers; one that crashed has them ended by the next, and nothing else', async () => {
   const w = await world();
   await w.open().use();

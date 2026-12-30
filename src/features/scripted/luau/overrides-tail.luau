@@ -5,6 +5,18 @@
 local __RAG_HttpService = game:GetService("HttpService")
 local __RAG_overrides = __RAG_HttpService:JSONDecode(__OVERRIDES__)
 local __RAG_edit = not game:GetService("RunService"):IsRunning()
+-- The game's keys for the place this copy plays as ({Set, Name: a path}; nil: none): its row's name is read with the place as
+-- the module ships it and again once it is set, so a place with no row of its own is seen.
+local __RAG_place = __PLACE__
+local function __RAG_rowName(root)
+	local value, p = root, __RAG_place.Name
+	if __RAG_only ~= nil and p[1] ~= __RAG_only then error("the place and its row's name are in two modules: " .. __RAG_only .. " and " .. p[1], 0) end
+	for i = (if __RAG_only ~= nil then 2 else 1), #p do
+		value = if type(value) == "table" then value[p[i]] else nil
+	end
+	if type(value) ~= "string" then error(table.concat(p, ".") .. " is a " .. typeof(value) .. ", not a row's name", 0) end
+	return value
+end
 local function __RAG_apply(root)
 	if type(root) ~= "table" then
 		error(script:GetFullName() .. " returns a " .. typeof(root) .. ", not a table", 0)
@@ -33,6 +45,15 @@ local function __RAG_apply(root)
 		local old = t
 		local value = o.Value
 		local placed = false
+		local names = nil
+		if __RAG_edit and __RAG_place ~= nil and o.Key == __RAG_place.Set then
+			local holder, key = holders[#holders], keys[#keys]
+			-- Shipped as this very place: 0, which no place has, shows what a place without a row reads.
+			local swap = old == value and not table.isfrozen(holder)
+			if swap then holder[key] = 0 end
+			names = { Shipped = __RAG_rowName(root) }
+			if swap then holder[key] = old end
+		end
 		for i = #holders, 1, -1 do
 			local holder = holders[i]
 			if table.isfrozen(holder) then
@@ -47,7 +68,8 @@ local function __RAG_apply(root)
 			end
 		end
 		if not placed then root = value end
-		table.insert(applied, { Key = o.Key, Old = old })
+		if names ~= nil then names.Now = __RAG_rowName(root) end
+		table.insert(applied, { Key = o.Key, Old = old, Names = names })
 	end
 	return root, applied
 end
@@ -63,7 +85,7 @@ if __RAG_edit then
 		local kind = type(a.Old)
 		local plain = (kind == "string" or kind == "number" or kind == "boolean" or kind == "table")
 			and pcall(__RAG_HttpService.JSONEncode, __RAG_HttpService, { a.Old })
-		table.insert(rows, if plain then { Key = a.Key, Old = a.Old } else { Key = a.Key, OldText = if kind == "function" then tostring(a.Old) else typeof(a.Old) .. " " .. tostring(a.Old) })
+		table.insert(rows, if plain then { Key = a.Key, Old = a.Old, Names = a.Names } else { Key = a.Key, Names = a.Names, OldText = if kind == "function" then tostring(a.Old) else typeof(a.Old) .. " " .. tostring(a.Old) })
 	end
 	script:SetAttribute(__APPLIED_ATTRIBUTE__, __RAG_HttpService:JSONEncode(rows))
 end

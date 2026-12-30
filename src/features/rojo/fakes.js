@@ -29,6 +29,8 @@ export class FakeRojoProcesses {
     this.killed = [];
     /** What each server serves (instances), as a tree. @type {FakeInstance} */
     this.tree = { name: 'DataModel', className: 'DataModel', children: [] };
+    /** What the server on one port serves instead. @type {Map<number, FakeInstance>} */
+    this.trees = new Map();
     /** Ports something else listens on. @type {Set<number>} */
     this.takenPorts = new Set();
     /** @type {Error|null} the next spawn fails with this */
@@ -43,7 +45,7 @@ export class FakeRojoProcesses {
       isRojo: async (pid) => Boolean(pid && this.procs.get(pid)?.alive && this.procs.get(pid)?.rojo),
       kill: async (pid) => { this.killed.push(pid); const p = this.procs.get(pid); if (p) { p.alive = false; p.serving = false; } },
       probe: async (port) => this.probe(port),
-      instances: async (_port, take) => {
+      instances: async (port, take) => {
         let n = 0;
         /** @param {FakeInstance} i @returns {string} */
         const give = (i) => {
@@ -51,7 +53,7 @@ export class FakeRojoProcesses {
           take(id, { Name: i.name, ClassName: i.className, Properties: i.source === undefined ? {} : { Source: { String: i.source } }, ...(i.keeps ? { Metadata: { ignoreUnknownInstances: true } } : {}), Children: (i.children ?? []).map(give) });
           return id;
         };
-        return give(this.tree);
+        return give(this.trees.get(port) ?? this.tree);
       },
       portFree: async (port) => !this.takenPorts.has(port),
     };

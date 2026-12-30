@@ -16,6 +16,24 @@ import { heldReply } from '../src/core/agentEndpoint.js';
 import { updateHoldFlag } from '../app/shell.js';
 import { mockMachine, startGateway, textOf } from './helpers.mjs';
 
+test('a call an update holds keeps the copy it names in use, each time it is asked again, until its client gives up', () => {
+  const rules = createRegistry();
+  const router = new Router({ rules, activity: new Activity(rules), backends: [] });
+  const touched = [];
+  router.use({ hooks: { touch: (id, tool) => { touched.push([id, tool]); } } });
+  const call = (name, args = {}) => ({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name, arguments: args } });
+  router.heldByUpdate(call('wait_for_playtest', { target_studio_id: 'win:alpha' }));
+  assert.deepEqual(touched, [], 'no update waits: the call runs, and counts as any call does');
+  router.holdForUpdate('npm run update --drain', { drain: true });
+  // Its agent cannot play the copy while the call is held, so the idle sweep must not take it for a forgotten one.
+  assert.equal(router.heldByUpdate(call('wait_for_playtest', { target_studio_id: 'win:alpha' }))?.tool, 'wait_for_playtest');
+  router.heldByUpdate(call('wait_for_playtest', { target_studio_id: 'win:alpha' }));
+  assert.deepEqual(touched, [['win:alpha', undefined], ['win:alpha', undefined]], 'in use, not yet played');
+  router.heldByUpdate(call('open_test_copy'));
+  router.heldByUpdate(call('wait_for_playtest', { target_studio_id: 'alpha' }));
+  assert.equal(touched.length, 2, 'a call that names no Studio keeps none');
+});
+
 test('an update hold answers new playtests with the update header (nothing runs), lets other calls through, and shows in /api/status until released', async () => {
   const g = await startGateway([mockMachine('win')], { mode: 'full' });
   try {
@@ -74,7 +92,7 @@ test('a hold nobody releases ends on its own (an update that died while waiting)
   assert.equal(router.updateHold(), null);
 });
 
-test('a hold tells run_playtest at once (hooks.updateHeld), so runs queued for a copy end; the update gives up after APP_UPDATE_WAIT_MAX_MS (10 min)', () => {
+test('a hold tells run_playtest at once (hooks.updateHeld), so runs in line take no copy; the update gives up after APP_UPDATE_WAIT_MAX_MS (10 min)', () => {
   const rules = createRegistry();
   const router = new Router({ rules, activity: new Activity(rules), backends: [], now: () => Date.parse('2026-12-05T12:00:00Z') });
   let told = 0;
@@ -156,13 +174,23 @@ test('open_test_copy with a ticket collects or gives up a copy already asked for
   assert.equal(router.heldByUpdate(call({ ticket: ' ', release: true }))?.tool, 'open_test_copy', 'a blank ticket asks for a new copy');
 });
 
+test('wait_for_playtest with the ticket of a turn in line or held goes through; one the queue does not know starts a new wait and is held', () => {
+  const router = new Router({ rules: createRegistry(), activity: new Activity(createRegistry()), backends: [], now: () => Date.parse('2026-12-05T12:59:00Z') });
+  router.use({ hooks: { turnTicket: (id) => id === 'pt_1' } });
+  router.holdForUpdate('npm run update');
+  const held = (/** @type {*} */ args) => router.heldByUpdate({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'wait_for_playtest', arguments: { target_studio_id: 'win:s1', ...args } } })?.tool ?? null;
+  assert.equal(held({ ticket: 'pt_1' }), null);
+  assert.equal(held({ ticket: 'pt_0', release: true }), null, 'giving a turn up is never held');
+  for (const args of [{}, { ticket: 'pt_0' }, { ticket: ' ', release: true }]) assert.equal(held(args), 'wait_for_playtest', JSON.stringify(args));
+});
+
 test('npm run update reaches the running app with --hold-for-update and --release-update-hold', () => {
   assert.equal(updateHoldFlag(['exe', '--hold-for-update']), 'hold');
   assert.equal(updateHoldFlag(['exe', '--release-update-hold']), 'release');
   assert.equal(updateHoldFlag(['exe', '--stop']), null);
 });
 
-test('APP_UPDATE_DRAIN: a drain hold turns new playtests away, keeps queued runs (updateHeld ends nothing), says drain in /api/status; asked again without drain it is the normal hold', async () => {
+test('APP_UPDATE_DRAIN: a drain hold turns new playtests away, gives the ones going longer, says drain in /api/status; asked again without drain it is the normal hold', async () => {
   assert.equal(updateHoldFlag(['exe', '--hold-for-update-drain']), 'drain');
   const g = await startGateway([mockMachine('win')], { mode: 'full' });
   try {
@@ -171,7 +199,7 @@ test('APP_UPDATE_DRAIN: a drain hold turns new playtests away, keeps queued runs
     assert.equal(r.body.hold.drain, true);
     await assert.rejects(g.call('run_playtest', { intent: 'A new run during a drain' }), /^.*The gateway is updating.*did not run yet/, 'new runs still do not start');
     assert.equal((await (await fetch(`${g.base}/api/status`)).json()).updatePending.drain, true);
-    assert.ok((await g.activity()).some((e) => e.type === 'update' && /the ones already queued still run/.test(e.message ?? '')));
+    assert.ok((await g.activity()).some((e) => e.type === 'update' && /new ones, and the ones still in line, are held for the new gateway; the ones going get longer to end/.test(e.message ?? '')));
     const normal = await g.api('POST', '/update-hold', { by: 'npm run update' });
     assert.equal(normal.body.hold.drain, false, 'the drain ran out: the normal hold');
   } finally { await g.close(); }
@@ -182,9 +210,9 @@ test('APP_UPDATE_DRAIN: a drain hold turns new playtests away, keeps queued runs
   router.use({ hooks: { updateHeld: () => { told += 1; } } });
   router.holdForUpdate('npm run update', { drain: true });
   assert.equal(router.updateHold()?.drain, true);
-  assert.equal(told, 1, 'run_playtest is told either way; a drain hold ends nothing there (updateEndsQueued)');
+  assert.equal(told, 1, 'run_playtest is told either way');
   router.use({ hooks: { playtestsRunning: () => ['run_playtest Jungle Base (run_d2286d3c, started 01:57Z)'] } });
-  assert.deepEqual(router.updateHold()?.waitingFor, ['run_playtest Jungle Base (run_d2286d3c, started 01:57Z)'], 'a queued run is waited for');
+  assert.deepEqual(router.updateHold()?.waitingFor, ['run_playtest Jungle Base (run_d2286d3c, started 01:57Z)'], 'a run with a copy is waited for');
 });
 
 test('APP_UPDATE_NAMES_SYNCS_IN_PLAY: a pending update names the Rojo syncs in Play as notes, never as something it waits for', () => {

@@ -34,7 +34,7 @@ export function makeRepo(root, { units = ['Alpha', 'Beta'], serverSuites = ['Rou
  * Fakes for every dep. studio(target, code, datamodel) may override an
  * execute_luau answer (return undefined for the default).
  */
-export function setup({ projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, startPlay, machines, values, allowed, others, clients, hostFor, quietWindow, resync, saveFirst, pipeline, studioAccount, exports, overloaded } = {}) {
+export function setup({ ids = 'id', projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, startPlay, machines, values, allowed, others, away, clients, hostFor, quietWindow, resync, saveFirst, pipeline, studioAccount, exports, models, overloaded } = {}) {
   const rules = createRegistry();
   // machines(): the machines a copy may go to now (testCopies' playtestMachines); values: rule values (testCopies.maxPerMachine).
   if (values) rules.useValues(values);
@@ -75,6 +75,8 @@ export function setup({ projects, open, studio, now, turn, dataDir, place, child
       ...(machines ? { playtestMachines: () => machines() } : {}),
       // others(machine): copies agents opened there (openCount others), which run_playtest's slots leave room for.
       ...(others ? { openCount: (m, o) => (o?.others ? others(m) : 0) } : {}),
+      // away(): the machines in Playtest or Both mode that take no copy now, and why (copies.machinesAway).
+      ...(away ? { machinesAway: () => away() } : {}),
       // saveFirst(project): the hub save a run starts as it joins the line (copies.saveFirst).
       ...(saveFirst ? { saveFirst: (project) => { calls.push({ tool: 'saveFirst', project }); return saveFirst(project); } } : {}),
     },
@@ -98,9 +100,12 @@ export function setup({ projects, open, studio, now, turn, dataDir, place, child
     const { target_studio_id: target, code = '', datamodel_type: dm } = args;
     const kind = name !== 'execute_luau' ? name
       : code.includes('settings().Network.IncomingReplicationLag') ? 'lag'
+      : code.includes('MODELS_STAGED') ? 'modelsStage'
+      : code.includes('MODELS_PLACED') ? 'modelsPlace'
       : code.includes('PLAYERS_CONNECTED') ? 'players'
       : code.includes('SOURCES_CHECK') ? 'checkSources'
       : code.includes('"GatewayCode"') && !code.includes('ExecuteMultiplayerTestAsync') ? 'codeState'
+      : code.includes('SETTINGS_ERROR') ? 'readSettings'
       : code.includes('OVERRIDES_ERROR') ? 'overrides'
       : code.includes('ExecuteMultiplayerTestAsync') ? 'multiStart'
       : code.includes('ServerStatsItem') ? 'wireSample'
@@ -145,6 +150,9 @@ export function setup({ projects, open, studio, now, turn, dataDir, place, child
       case 'overrides': return text(`OVERRIDES ${JSON.stringify([...code.matchAll(/"Key":"([^"]+)"/g)].map((m) => ({ Key: m[1], Old: false })))}\nWRAPPED []`);
       // The copy holds exactly the run's code, on every side; a multi-client test's server waits for the check.
       case 'checkSources': return text(allThere(code));
+      // The staged models' boxes, then each model where its list says.
+      case 'modelsStage': return text(`MODELS_STAGED ${/for i = 1, (\d+) do/.exec(code)[1]}`);
+      case 'modelsPlace': return text(`MODELS_PLACED ${JSON.stringify(JSON.parse(/\[(=*)\[\n([\s\S]*?)\]\1\]/.exec(code)[2]).map((m) => ({ File: m.File, Parent: m.Parent.join('.'), Replaced: m.Replace ? 1 : 0 })))}`);
       case 'codeState': return text(/local SET = "([^"]+)"/.exec(code)?.[1] ?? 'ready');
       // A part before the last stages its modules; the last swaps them in (injectSteps).
       case 'inject': return code.includes('local LAST = false') ? text(`STAGED ${(code.match(/\},\n\{/g) || []).length + 1}`) : text(`OK ${(code.match(/ModuleScript/g) || []).length} Game.PlayTest Game.PlayTest AT {"Server":["ServerScriptService","PlayTest"],"Client":["ReplicatedStorage","PlayTest"]} LOADQ 0`);
@@ -194,7 +202,7 @@ export function setup({ projects, open, studio, now, turn, dataDir, place, child
   const feature = createFeature({
     rules, activity, router: { forward: () => { throw new Error('the fake forward should be used'); }, ...(allowed ? { playtestMachines: () => allowed() } : {}), ...(clients ? { clients } : {}), ...(overloaded ? { overloaded: (m) => overloaded.includes(m) } : {}) }, ...(now ? { now } : {}), ...(dataDir ? { dataDir } : {}),
     deps: {
-      testCopies, playtests, forward, closeStudio, projects, reportDir, ...(exports ? { exports } : {}),
+      testCopies, playtests, forward, closeStudio, projects, reportDir, ...(exports ? { exports } : {}), ...(models ? { models } : {}),
       // pipeline: the lines the run writes to logs/playtest-pipeline.jsonl ([kind, fields]).
       ...(pipeline ? { pipelineLog: { record: (kind, fields) => { pipeline.push([kind, fields]); }, file: '', flush: async () => {} } } : {}),
       ...(hostFor ? { hostFor } : {}), ...(quietWindow ? { quietWindow } : {}), ...(studioAccount ? { studioAccount } : {}),
@@ -202,7 +210,7 @@ export function setup({ projects, open, studio, now, turn, dataDir, place, child
       // By default a running test's own server and players, once it was started.
       studios: { list: async () => ({ studios: (sessions ? ['agent:copy1', 'agent:copy2', 'agent:copy3'] : [...multi.keys()]).map((id) => ({ target_studio_id: id, playSessions: (sessions ?? besides)(id) })) }) },
       sleep: async (ms) => { sleeps.push(ms); },
-      randomId: (() => { let n = 0; return () => `id${++n}`; })(),
+      randomId: (() => { let n = 0; return () => `${ids}${++n}`; })(),
     },
   });
   const run = async (args, callCtx = { intent: 'Check the round flow' }) => {

@@ -12,9 +12,11 @@
 //   npm run update -- --force              kill the old app if it will not stop by itself, and stop it even when
 //                                          playtests are still going after APP_UPDATE_WAIT_MAX_MS
 //   npm run update -- --with-uncommitted   ship the working tree, uncommitted edits included
-//   npm run update -- --drain              while it waits, runs already queued for a copy still run (only new ones are
-//                                          held for the new gateway); after APP_UPDATE_DRAIN_WAIT_MAX_MS, or --drain-minutes <n>, the
-//                                          runs still queued end and it waits for the running ones as usual
+//   npm run update -- --drain              the playtests that have a copy get longer to end (new ones, and those still in line, are
+//                                          held for the new gateway): APP_UPDATE_DRAIN_WAIT_MAX_MS, or --drain-minutes <n>,
+//                                          and then the usual wait
+//   npm run update -- --not-for <text>     what it waits for whose line holds this text (a job's id) is not waited for (repeatable):
+//                                          for one that can never end, such as a job on a machine that is gone
 //   npm run update -- --set <rule>=<json>[@machine]   change a setting while the app is stopped
 //       (repeatable), through the app's own rules store, recorded in its history as "npm run update";
 //       e.g. --set app.launchAtLogin=true@win. A running app would overwrite an edit made under it.
@@ -49,10 +51,12 @@ const NEXT_OUT = path.join(ROOT, "dist", "next");
 const NEXT = path.join(NEXT_OUT, "win-unpacked");
 const FORCE = process.argv.includes("--force");
 const WITH_UNCOMMITTED = process.argv.includes("--with-uncommitted");
-// --drain (APP_UPDATE_DRAIN): queued runs still run while the update waits, for up to --drain-minutes (default APP_UPDATE_DRAIN_WAIT_MAX_MS).
+// --drain (APP_UPDATE_DRAIN): the playtests that have a copy get up to --drain-minutes (default APP_UPDATE_DRAIN_WAIT_MAX_MS).
 const DRAIN = APP_UPDATE_DRAIN && process.argv.includes("--drain");
 const DRAIN_AT = process.argv.indexOf("--drain-minutes");
 const DRAIN_MS = DRAIN_AT >= 0 && Number(process.argv[DRAIN_AT + 1]) > 0 ? Number(process.argv[DRAIN_AT + 1]) * 60_000 : APP_UPDATE_DRAIN_WAIT_MAX_MS; // not-a-rule: minutes to ms
+// --not-for <text>: named by whoever runs the update, each said in its log.
+const NOT_FOR = process.argv.flatMap((arg, i) => (arg === "--not-for" && process.argv[i + 1] ? [process.argv[i + 1]] : []));
 const BY_AT = process.argv.indexOf("--by");
 const BY = BY_AT >= 0 && process.argv[BY_AT + 1] ? `${process.argv[BY_AT + 1]} (npm run update)` : "npm run update";
 const DATA_DIR = path.join(process.env.APPDATA || "", DATA_FOLDER_NAME);
@@ -151,18 +155,19 @@ async function waitForPlaytests(exe) {
   const first = await json(`${origin}/api/status`);
   if (!first || !("updatePending" in first)) { say("the running app does not know the update hold; stopping it as before"); return; }
   const tell = (flag) => spawn(exe, [flag], { detached: true, stdio: "ignore", windowsHide: true, env: cleanEnv() }).unref();
-  // --drain: queued runs still run until drainUntil; then the normal hold ends the ones still queued.
+  // --drain: playtests that have a copy get until drainUntil, then the usual wait. Those still in line go on in the new gateway.
   let draining = DRAIN;
   const drainUntil = Date.now() + DRAIN_MS;
   const holdFlag = () => (draining ? "--hold-for-update-drain" : "--hold-for-update");
   tell(holdFlag());
-  if (draining) say(`--drain: new playtests are held for the new gateway; runs already queued still run, for up to ${Math.round(DRAIN_MS / 60_000)} min`); // not-a-rule: ms to minutes
+  if (draining) say(`--drain: new playtests, and those still in line, are held for the new gateway; the ones going get up to ${Math.round(DRAIN_MS / 60_000)} min`); // not-a-rule: ms to minutes
   const giveUp = () => tell("--release-update-hold");
   process.once("SIGINT", () => { giveUp(); process.exit(1); });
   let until = Date.now() + (draining ? DRAIN_MS : APP_UPDATE_WAIT_MAX_MS);
   let quiet = 0;
   let said = "";
   let noted = "";
+  let passedOver = "";
   // APP_UPDATE_NAMES_SYNCS_IN_PLAY: syncs the restart pauses until their window leaves Play; said, never waited for.
   const note = (hold) => {
     const now = (hold?.notes ?? []).join("; ");
@@ -172,10 +177,9 @@ async function waitForPlaytests(exe) {
   while (Date.now() < until || draining) {
     await sleep(APP_UPDATE_WAIT_POLL_MS);
     if (draining && Date.now() >= drainUntil) {
-      // The drain ran out: the normal hold ends the runs still queued, and the running ones get the usual wait.
       draining = false;
       until = Date.now() + APP_UPDATE_WAIT_MAX_MS;
-      say("the drain ran out: the runs still queued end now; waiting for the running ones as usual");
+      say("the drain ran out: waiting for the running playtests as usual");
       tell(holdFlag());
       continue;
     }
@@ -186,6 +190,9 @@ async function waitForPlaytests(exe) {
     // (2026-12-11 05:25Z, a drain past APP_UPDATE_PENDING_TTL_MS: run_7a957165 started in the gap and the drain waited on it).
     if (Date.now() - Date.parse(hold.since) > APP_UPDATE_PENDING_TTL_MS / 2) tell(holdFlag()); // not-a-rule: half the time the app keeps it
     note(hold);
+    const skipped = hold.waitingFor.filter((w) => NOT_FOR.some((text) => w.includes(text)));
+    if (skipped.length && skipped.join() !== passedOver) { passedOver = skipped.join(); say(`not waited for (--not-for): ${skipped.join(", ")}`); }
+    hold.waitingFor = hold.waitingFor.filter((w) => !skipped.includes(w));
     if (!hold.waitingFor.length) { quiet += 1; if (quiet >= 2) return; continue; } // twice in a row, so a run starting between two checks is seen
     quiet = 0;
     const now = hold.waitingFor.join(", ");

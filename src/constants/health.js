@@ -690,8 +690,9 @@ export const HEALTH_STATUS_SIGNED_OUT_TEXT = 'Studio on {machine} is signed out:
 
 /**
  * A machine whose processor or memory has stayed full (health.overload.*) is one of its problems on Devices, last, with
- * what is full. It clears by itself. Nothing is held or refused for it: each machine's settings decide where playtests
- * and Blender jobs go, and it only comes last of the machines those put in the same place (router.overloaded).
+ * what is full. It clears by itself. Nothing is held or refused for it: a Blender job goes to a machine that is not
+ * overloaded when one has room, else to it all the same; a test copy does so among the machines playtests.order has in
+ * the same place (router.overloaded).
  *
  * Why: the user (2026-12-29): "a status thing that says when the device is overloaded".
  * Applies to: GET /api/devices-map machines[].problems (key overloaded), list_devices, the app's notification

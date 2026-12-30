@@ -420,77 +420,6 @@ test('run_playtest: result_of while the run is still going says so and names the
   assert.equal((await s.run({ project: 'Game', result_of: done.value.run }, {})).value.state, 'passed');
 });
 
-test('run_playtest: when an update starts waiting, a run still queued for its first copy ends at once (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE); runs in a copy go on', async () => {
-  const { projects } = oneProject(tmp());
-  let release;
-  const gate = new Promise((r) => { release = r; });
-  let pending = false;
-  const s = setup({ projects, turn: async () => { await gate; return text({ ok: true, status: 'granted', ticket: 'pt_1' }); } });
-  s.feature.setHooks({ updatePending: () => pending });
-  const said = [[], [], [], []];
-  const going = [0, 1, 2].map((i) => s.run({ project: 'Game', copies: 1 }, { intent: `run ${i}`, progress: (t) => said[i].push(t) }));
-  while (s.feature.summary().running < 3) await new Promise((r) => setTimeout(r, 5));
-  const queued = s.run({ project: 'Game', copies: 1 }, { intent: 'queued', progress: (t) => said[3].push(t) });
-  while (!said[3].some((l) => /waiting in line for a test copy: next, about 3 min/.test(l))) await new Promise((r) => setTimeout(r, 5));
-
-  pending = true;
-  s.feature.updateHeld();
-  const ended = await queued;
-  assert.equal(ended.result.isError, true);
-  assert.equal(ended.value.error, 'The gateway is updating; nothing ran. Re-run in a few minutes.');
-  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, 3, 'the queued run never opened a copy');
-  assert.ok(s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE'), 'a Decision says why');
-
-  release();
-  for (const r of await Promise.all(going)) assert.equal(r.value.ok, true, 'runs already in a copy finish');
-  assert.equal(s.feature.summary().running, 0);
-});
-
-test('run_playtest: a drain hold (APP_UPDATE_DRAIN) keeps a queued run, which opens its copy and finishes; once the hold is the normal one, a run still queued ends (Jungle Base, 2026-12-07)', async () => {
-  const { projects } = oneProject(tmp());
-  // The first four runs (three in copies, then the one queued before the hold) each wait for their own release.
-  /** @type {(() => void)[]} */
-  const waits = [];
-  /** @type {'none'|'drain'|'normal'} */
-  let hold = 'none';
-  const s = setup({ projects, turn: async () => { if (waits.length < 4) await new Promise((r) => { waits.push(() => r(undefined)); }); return text({ ok: true, status: 'granted', ticket: 'pt_1' }); } });
-  s.feature.setHooks({ updatePending: () => hold !== 'none', updateEndsQueued: () => hold === 'normal' });
-  const said = [[], [], [], [], []];
-  const going = [];
-  // Each has its code frozen and is in line before the next one asks.
-  for (const i of [0, 1, 2]) {
-    going.push(s.run({ project: 'Game', copies: 1 }, { intent: `run ${i}`, progress: (t) => said[i].push(t) }));
-    while (waits.length <= i) await new Promise((r) => setTimeout(r, 5));
-  }
-  const kept = s.run({ project: 'Game', copies: 1 }, { intent: 'queued before the hold', progress: (t) => said[3].push(t) });
-  while (!said[3].some((l) => /waiting in line for a test copy/.test(l))) await new Promise((r) => setTimeout(r, 5));
-  const late = s.run({ project: 'Game', copies: 1 }, { intent: 'queued behind it', progress: (t) => said[4].push(t) });
-  while (!said[4].some((l) => /waiting in line for a test copy/.test(l))) await new Promise((r) => setTimeout(r, 5));
-
-  hold = 'drain';
-  s.feature.updateHeld();
-  await new Promise((r) => setTimeout(r, 20)); // not-a-rule: a moment for anything the hold would end
-  assert.ok(!s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE'), 'a drain hold ends no queued run');
-
-  // One copy frees up: the run queued before the hold takes it while the update waits.
-  while (waits.length < 3) await new Promise((r) => setTimeout(r, 5));
-  waits[0]();
-  assert.equal((await going[0]).value.ok, true);
-  while (waits.length < 4) await new Promise((r) => setTimeout(r, 5));
-  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, 4, 'it opened its own copy during the drain');
-
-  // The drain ran out: the normal hold ends the run still queued; the one in a copy goes on.
-  hold = 'normal';
-  s.feature.updateHeld();
-  const second = await late;
-  assert.equal(second.value.error, 'The gateway is updating; nothing ran. Re-run in a few minutes.');
-  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, 4, 'the late run never opened a copy');
-  waits[1](); waits[2](); waits[3]();
-  for (const r of await Promise.all(going)) assert.equal(r.value.ok, true, 'runs already in a copy finish');
-  assert.equal((await kept).value.ok, true, 'the run queued before the hold ran to the end');
-  assert.equal(s.feature.summary().running, 0);
-});
-
 test('run_playtest: no harness, no tests and an unknown project answer as v2', async () => {
   const none = oneProject(tmp(), { harness: false });
   const a = setup({ projects: none.projects });
@@ -841,7 +770,7 @@ test('run_playtest waits its turn: a freed slot passes to the first run in line,
   assert.deepEqual(s.feature.runs.list().slice(0, 2).map((r) => [r.intent, r.state]), [['B', 'passed'], ['A', 'passed']]);
 });
 
-test('run_playtest on a full Mac waits in the test copies\' line with no give-up, shows its place there, and ends if an update starts while it has no copy', async () => {
+test('run_playtest on a full Mac waits in the test copies\' line with no give-up, and shows its place there', async () => {
   const { projects } = oneProject(tmp());
   let room;
   let let_in;
@@ -869,13 +798,6 @@ test('run_playtest on a full Mac waits in the test copies\' line with no give-up
   const done = JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', result_of: first.run, async: false }, {})));
   await until(() => s.feature.runs.list()[0].state !== 'running');
   assert.equal(s.feature.runs.list()[0].state, 'passed', JSON.stringify(done));
-
-  // An update while a run waits for room with no copy: it ends at once with the update's words (3bc00f7).
-  const t = setup({ projects, open: async (_args, _n, callCtx) => { room = callCtx.room; room.onWait({ position: 1, machine: 'agent', open: 4, limit: 4 }); await new Promise((r) => setTimeout(r, 20)); const why = room.giveUp(); return why ? { ok: false, error: why, ended: true } : undefined; } });
-  t.feature.setHooks({ updatePending: () => true });
-  const ended = await t.run({ project: 'Game' });
-  assert.equal(ended.value.error, 'The gateway is updating; nothing ran. Re-run in a few minutes.');
-  assert.ok(t.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE'));
 });
 
 test('time in line is timing.queue, never part of timing.open (live check 2026-12-06: open 1785 s was half an hour in line)', async () => {
@@ -1035,6 +957,32 @@ test('mergeReports: one report stands; several become one with every case, the s
   assert.deepEqual(mergeReports([one, { Ok: false, Seconds: 1.5, Cases: [{ Suite: 'B' }] }]), { Ok: false, Seconds: 3.5, Cases: [{ Suite: 'A' }, { Suite: 'B' }] });
   assert.equal(mergeReports([one, one]).Ok, true);
   assert.equal(mergeReports([]).Ok, false, 'nothing ran: not Ok');
+});
+
+test('a launch that is slow on one machine holds up no other machine (PLAYTESTS_SCRIPTED_OPEN_GAP_MS is per machine)', async () => {
+  const { projects } = oneProject(tmp(), { serverSuites: ['A', 'B'], clientSuites: [] });
+  /** @type {string[]} */
+  const launched = [];
+  /** @type {(() => void)[]} */
+  const slow = [];
+  const s = setup({
+    projects, machines: () => ['agent', 'home'],
+    open: async (args, _n, callCtx) => {
+      callCtx.room.onClaimed();
+      await callCtx.room.beforeLaunch(args.machine);
+      launched.push(args.machine);
+      if (args.machine === 'agent') await new Promise((r) => slow.push(() => r(undefined))); // its Studio takes its time
+      callCtx.room.onLaunched();
+      return undefined;
+    },
+  });
+  const going = s.run({ project: 'Game', copies: 2, unit: false });
+  await until(() => launched.length === 2);
+  assert.deepEqual([...launched].sort(), ['agent', 'home']);
+  assert.equal(s.sleeps.length, 0, 'no gap between two machines');
+  for (const go of slow) go();
+  const { value } = await going;
+  assert.equal(value.ok, true, JSON.stringify(value));
 });
 
 test('the next scripted copy opens once the previous one is launched, not connected; the open gap still spaces them (PLAYTESTS_SCRIPTED_OPEN_CHAIN_UNTIL_LAUNCHED)', async () => {
@@ -2853,6 +2801,35 @@ test('overrides: the Luau wraps the module once and leaves nothing unfilled', ()
   assert.ok(code.includes('"Value":"ends ]]"'), 'a value that closes a long string stays inside');
   assert.match(code, /table\.isfrozen\(holder\)/);
   assert.match(code, /does not resolve/);
+});
+
+test('overrides_module: a path no copy of the game can hold is refused; one the place itself may hold is not', () => {
+  const root = tmp();
+  const write = (/** @type {string} */ file, /** @type {*} */ body) => { fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true }); fs.writeFileSync(path.join(root, file), typeof body === 'string' ? body : JSON.stringify(body)); };
+  write('src/Shared/Settings/Body.luau', 'return {}');
+  write('src/Shared/Guns.luau', 'return {}');
+  write('src/Shared/Model.rbxm', 'x');
+  write('src/Kept/A.luau', 'return {}');
+  write('src/Kept/init.meta.json', { ignoreUnknownInstances: true });
+  write('src/Open/A.luau', 'return {}');
+  write('default.project.json', { name: 'Game', tree: { $className: 'DataModel', ReplicatedStorage: {
+    Shared: { $path: 'src/Shared' }, Kept: { $path: 'src/Kept' }, Open: { $path: 'src/Open', $ignoreUnknownInstances: true }, Gone: { $path: 'src/Gone' },
+  } } });
+  write('arena.project.json', { name: 'Arena', tree: { $path: 'default.project.json' } });
+  for (const file of ['default.project.json', 'arena.project.json']) {
+    const at = (/** @type {string} */ given) => resolveModule(path.join(root, file), given);
+    for (const [given, why] of /** @type {[string, RegExp][]} */ ([
+      ['ReplicatedStorage.Shared.Setings', /'ReplicatedStorage\.Shared\.Setings' is not in the game: src\/Shared has no 'Setings'/],
+      ['ReplicatedStorage.Shared.Settings.Legs', /src\/Shared\/Settings has no 'Legs'/],
+      ['src/Shared/Setings.luau', /src\/Shared has no 'Setings'/],
+    ])) assert.match(at(given).error, why, `${file} ${given}`);
+    for (const given of [
+      'ReplicatedStorage.Shared.Settings', 'ReplicatedStorage.Shared.Settings.Body', 'ReplicatedStorage.Shared.Guns', 'src/Shared/Guns.luau',
+      // The place's own, or inside a model file or a folder that can't be read: only the copy can tell.
+      'ReplicatedStorage.PlaceOnly', 'ServerStorage.PlaceOnly', 'ReplicatedStorage.Kept.PlaceOnly', 'ReplicatedStorage.Open.PlaceOnly', 'ReplicatedStorage.Shared.Model.Settings', 'ReplicatedStorage.Gone.Settings',
+    ]) assert.equal(at(given).error, undefined, `${file} ${given}`);
+  }
+  assert.match(resolveModule(path.join(root, 'default.project.json'), 'Shared.Settings').error, /begins with a service, and 'Shared' is none/);
 });
 
 test('overrides: in a settings Folder a key naming a whole module is refused, wherever it stands among the keys', () => {

@@ -8,6 +8,10 @@ local folder = stash(KEY, true)
 if INDEX == 1 then folder:ClearAllChildren() end
 local value = Instance.new("StringValue")
 value.Name = tostring(INDEX)
-value.Value = DATA
+local ok, why = pcall(function() value.Value = DATA end)
+if not ok then
+	folder:Destroy()
+	return "TRANSFER_ERROR: Studio did not take piece " .. INDEX .. " of the file: " .. tostring(why)
+end
 value.Parent = folder
 return HttpService:JSONEncode({ index = INDEX, stored = #DATA })

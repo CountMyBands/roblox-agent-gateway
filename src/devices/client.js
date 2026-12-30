@@ -653,6 +653,9 @@ export function createDeviceClient({
     return true;
   }
 
+  /** What dial() answers when the app stopped before there was a connection to close. */
+  const NOT_DIALLED = { welcomed: false, rejected: null, switched: false, reason: 'the app stopped its link', error: null, lasted: 0 };
+
   /**
    * One connection on one route, until it closes. A LAN route (the hub takes only TLS there: DEVICES_LINK_TLS) goes
    * only over TLS pinned to the hub's certificate, set up before a byte of the link is sent; when that fails the route
@@ -663,6 +666,8 @@ export function createDeviceClient({
    */
   async function dial(route, p) {
     await formFactorProbed;
+    // Stopped while this waited: stop() found no socket to close, and would wait for ever for one opened now.
+    if (stopped) return NOT_DIALLED;
     if (!tlsFor(route.url, p)) {
       // The hub takes only TLS on the LAN, and TLS needs the pin: with none, this route is skipped, never dialled plain.
       if (DEVICES_LINK_TLS && onLan(route.url)) {
@@ -680,6 +685,7 @@ export function createDeviceClient({
       log(`${route.kind} ${route.url}: no TLS (${why}); trying the next route, never the LAN in the clear`);
       return { welcomed: false, rejected: null, switched: false, reason: e instanceof PinMismatch ? why : 'could not connect over TLS', error: why, lasted: 0 };
     }
+    if (stopped) { secured.destroy(); return NOT_DIALLED; }
     return dialOn(route, p, secureUrl(route.url), { createConnection: () => secured });
   }
 

@@ -775,8 +775,10 @@ test('several machines: a copy asked for one machine waits only behind copies th
   // home's list lacks execute_luau (2026-12-07 11:57Z): it takes no copies until it has it.
   const home = s.backends.find((b) => b.id === 'home');
   const listed = home.tools;
+  assert.deepEqual(s.tc.copies.machinesAway(), []);
   home.tools = [{ name: 'list_roblox_studios' }];
   assert.deepEqual(s.tc.copies.playtestMachines(), ['agent']);
+  assert.deepEqual(s.tc.copies.machinesAway(), [{ machine: 'home', reason: "'home' lists no execute_luau yet (its Studio tools are not listed)" }], 'the machines that take playtests but not now, for a waiting run to name');
   const refused = await s.tc.copies.open({ project: 'harbor', machine: 'home' });
   assert.equal(refused.ok, false);
   assert.match(String(refused.error), /'home' lists no execute_luau yet/);
