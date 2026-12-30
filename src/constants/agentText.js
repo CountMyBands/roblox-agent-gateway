@@ -265,7 +265,7 @@ export const AGENT_TEXT_INSTRUCTIONS_USE_GATEWAY_TOOLS = "Use the gateway's tool
  * Only told to agents; the gateway does not enforce it.
  * Applies to: MCP instructions
  */
-export const AGENT_TEXT_INSTRUCTIONS_BLENDER = 'Run Blender scripts (exports, renders, bakes) with run_blender instead of starting Blender yourself: it picks a machine that has room and brings the files back.';
+export const AGENT_TEXT_INSTRUCTIONS_BLENDER = 'Run Blender scripts (exports, renders, bakes) with run_blender instead of starting Blender yourself: it picks a machine that has room and brings the files back. To work step by step (look, change, look again), open_blender keeps one open and use_blender runs each step in it.';
 
 /**
  * Uploads go through the approval queue.

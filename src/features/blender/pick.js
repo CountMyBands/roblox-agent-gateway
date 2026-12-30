@@ -11,8 +11,6 @@ import { machineMode } from '../../core/machineMode.js';
 import { playtestOrder } from '../../core/playtestPick.js';
 import { BLENDER_NONE_ALLOWED_TEXT, BLENDER_NO_MACHINE_TEXT } from '../../constants/blender.js';
 
-const TOOL = 'run_blender';
-
 /**
  * @typedef {object} BlenderMachine
  * @property {string} id
@@ -27,11 +25,11 @@ const TOOL = 'run_blender';
 export const hasVersion = (versions, wanted) => versions.some((v) => !wanted || v === wanted || v.startsWith(`${wanted}.`));
 
 /**
- * @param {{rules: import('../../rules/registry.js').Registry, machines: BlenderMachine[], asked: string|null, via: string|null, version: string}} o
- *   machines: the enabled ones; asked: the machine the agent named; via: the paired device the agent is on, null for the hub's
+ * @param {{rules: import('../../rules/registry.js').Registry, machines: BlenderMachine[], asked: string|null, via: string|null, version: string, tool?: string}} o
+ *   machines: the enabled ones; tool: the one that asks (run_blender, open_blender), which a machine may have turned off; asked: the machine the agent named; via: the paired device the agent is on, null for the hub's
  * @returns {import('../testCopies/copies.js').BlenderPick}
  */
-export function pickBlenderMachines({ rules, machines, asked, via, version }) {
+export function pickBlenderMachines({ rules, machines, asked, via, version, tool = 'run_blender' }) {
   /** @param {Omit<import('../../rules/decision.js').DecisionInit, 'action'>} refusal @returns {import('../testCopies/copies.js').BlenderPick} */
   const refuse = (refusal) => ({ candidates: [], refusal });
   if (asked && !machines.some((m) => m.id === asked)) {
@@ -51,7 +49,7 @@ export function pickBlenderMachines({ rules, machines, asked, via, version }) {
   /** Why a machine can't take one now, and whether that ends by itself; null when it can. @param {BlenderMachine} m @returns {{why: string, passing?: boolean}|null} */
   const unavailable = (m) => {
     if (machineMode(rules, m.id) === 'off') return { why: `'${m.id}' is in Off mode` };
-    if ([...rules.get('tools.disabled'), ...rules.get('tools.disabled', { machine: m.id })].includes(TOOL)) return { why: `'${m.id}' has ${TOOL} turned off` };
+    if ([...rules.get('tools.disabled'), ...rules.get('tools.disabled', { machine: m.id })].includes(tool)) return { why: `'${m.id}' has ${tool} turned off` };
     if (!m.connected) return { why: `'${m.id}' is not connected`, passing: true };
     if (m.problem) return { why: m.problem };
     if (m.updating) return { why: `'${m.id}' is about to update its app to ${m.updating.version}`, passing: true };

@@ -5,9 +5,10 @@
 // (the Programs folder of that person), the app from its disk image on a Mac (their own Applications folder).
 //
 //   blender.install {}        starts it (one at a time); answers blender.installStatus
-//   blender.installStatus {}  {state: idle|running|done|failed, step, percent, version, error}
-// What a person installed themselves is never touched: a newest Blender already here is used as it is, and an update goes
-// beside older ones. Only a folder this put there earlier is replaced.
+//   blender.removeOld {}      the Remove old versions button: every Blender but the newest goes (blenderRemove.js)
+//   blender.installStatus {}  {state: idle|running|done|failed, kind: install|remove, step, percent, version, removed, error}
+// An install never touches what a person installed themselves: a newest Blender already here is used as it is, and an
+// update goes beside older ones. Only a folder this put there earlier is replaced.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -16,6 +17,7 @@ import { execFile } from 'node:child_process';
 import { errorText, fill } from '../core/text.js';
 import { readStore, writeFileAtomic } from '../core/files.js';
 import { sleep } from '../core/sleep.js';
+import { removeOldBlenders } from './blenderRemove.js';
 import {
   BLENDER_DOWNLOAD_STALL_MS, BLENDER_INSTALL_FREE_GB, BLENDER_INSTALL_FREE_GB_TEXT, BLENDER_INSTALL_STEP_TIMEOUT_MS, BLENDER_MCP_RELEASE_URL, BLENDER_PAGE_TIMEOUT_MS,
   BLENDER_RELEASES_URL, BLENDER_SETUP_ARGS, BLENDER_SETUP_DONE, BLENDER_SETUP_SCRIPT,
@@ -27,7 +29,7 @@ const MOVE_TRIES = 20; // not-a-rule: a scanner lets go of new files within seco
 const MOVE_RETRY_MS = 500; // not-a-rule: between those tries
 
 /**
- * @typedef {{state: 'idle'|'running'|'done'|'failed', step: 'looking'|'downloading'|'unpacking'|'settingUp'|null, percent: number|null, version: string|null, error: string|null}} InstallStatus
+ * @typedef {{state: 'idle'|'running'|'done'|'failed', kind: 'install'|'remove', step: 'looking'|'downloading'|'unpacking'|'settingUp'|'removing'|null, percent: number|null, version: string|null, removed: string[], error: string|null}} InstallStatus
  * @typedef {{version: string, file: string}} FoundBlender
  * @typedef {(line: string, o?: {serious?: {kind: string, id: string}}) => void} Log  serious: the user has to know (PROBLEMS_SERIOUS)
  * @typedef {(command: string, args: string[], signal?: AbortSignal) => Promise<string>} Run  what it printed; throws when it fails
@@ -107,12 +109,12 @@ const runReal = (command, args, signal) => new Promise((resolve, reject) => {
 /**
  * @param {{
  *   dataDir: string, find: () => Promise<FoundBlender[]>, platform?: string, arch?: string, env?: NodeJS.ProcessEnv, home?: string,
- *   get?: typeof fetch, run?: Run, freeBytes?: (folder: string) => number, log?: Log,
- * }} o  find: the Blenders here (blenderHost); get, run, freeBytes: tests pass fakes
+ *   get?: typeof fetch, run?: Run, freeBytes?: (folder: string) => number, log?: Log, open?: () => Promise<string[]>,
+ * }} o  find: the Blenders here (blenderHost); open: the programs of those open now; get, run, freeBytes: tests pass fakes
  */
 export function createBlenderInstaller({
   dataDir, find, platform = process.platform, arch = process.arch, env = process.env, home = os.homedir(), get = fetch, run = runReal,
-  freeBytes = (folder) => { const s = fs.statfsSync(folder); return s.bavail * s.bsize; }, log = () => {},
+  freeBytes = (folder) => { const s = fs.statfsSync(folder); return s.bavail * s.bsize; }, log = () => {}, open = async () => [],
 }) {
   const suffix = buildSuffix(platform, arch);
   const workDir = path.join(dataDir, 'blender-install');
@@ -123,7 +125,7 @@ export function createBlenderInstaller({
   const programIn = (/** @type {string} */ folder) => (platform === 'win32' ? path.join(folder, 'blender.exe') : path.join(folder, 'Contents', 'MacOS', 'Blender'));
 
   /** @type {InstallStatus} */
-  let status = { state: 'idle', step: null, percent: null, version: null, error: null };
+  let status = { state: 'idle', kind: 'install', step: null, percent: null, version: null, removed: [], error: null };
   const abort = new AbortController();
   /** @type {Promise<void>} */
   let going = Promise.resolve();
@@ -248,23 +250,43 @@ export function createBlenderInstaller({
     } catch (e) { throw new Error(`Blender ${version} is installed, but its MCP add-on is not: ${errorText(e)}`); }
   }
 
+  async function removeOld() {
+    step('removing');
+    const found = await find();
+    if (!found.length) throw new Error('Blender is not on this machine');
+    const { data, error } = readStore(placedFile, (d) => Array.isArray(d.placed));
+    if (error) log(error.message, { serious: error.serious });
+    const { removed, stayed } = await removeOldBlenders({
+      found, open, placed: data?.placed ?? [], platform, env, run, signal: abort.signal,
+      onStep: (version) => { status = { ...status, version }; },
+    });
+    status = { ...status, removed, version: found[0].version };
+    if (removed.length) log(`removed Blender ${removed.join(', ')}; ${found[0].version} stays`);
+    if (stayed.length) throw new Error(stayed.map((s) => `Blender ${s.version} stays: ${s.why}`).join('. '));
+  }
+
+  /** Starts one of the two, unless one runs. @param {InstallStatus['kind']} kind @param {() => Promise<void>} work @returns {InstallStatus} */
+  function begin(kind, work) {
+    if (status.state !== 'running' && !abort.signal.aborted) {
+      status = { state: 'running', kind, step: 'looking', percent: null, version: null, removed: [], error: null };
+      // Over only once its download is gone: the next one may start at once.
+      going = work().then(() => null, errorText).then(async (error) => {
+        await gone(workDir);
+        status = { ...status, state: error === null ? 'done' : 'failed', step: null, percent: null, error };
+        if (error !== null) log(`${kind === 'install' ? 'not installed' : 'not all removed'}: ${error}`);
+      });
+    }
+    return { ...status };
+  }
+
   return {
     /** Whether this machine can install Blender at all. */
     can: Boolean(suffix),
     status: () => ({ ...status }),
-    /** Starts an install, unless one runs. @returns {InstallStatus} */
-    start() {
-      if (status.state !== 'running' && !abort.signal.aborted) {
-        status = { state: 'running', step: 'looking', percent: null, version: null, error: null };
-        // Over only once its download is gone: the next one may start at once.
-        going = install().then(() => null, errorText).then(async (error) => {
-          await gone(workDir);
-          status = { ...status, state: error === null ? 'done' : 'failed', step: null, percent: null, error };
-          if (error !== null) log(`not installed: ${error}`);
-        });
-      }
-      return { ...status };
-    },
+    /** Install or Update, unless one runs. */
+    start: () => begin('install', install),
+    /** Remove old versions, unless one runs. */
+    removeOld: () => begin('remove', removeOld),
     /** The app quits: an install under way ends, and what it unpacked so far goes. */
     async close() { abort.abort(new Error('the app quit')); await going; },
   };

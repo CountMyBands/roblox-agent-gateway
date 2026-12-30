@@ -318,3 +318,142 @@ bpy.context.preferences.addons['bl_ext.user_default.mcp'].preferences.use_autost
 bpy.ops.wm.save_userpref()
 print('${BLENDER_SETUP_DONE}')
 `;
+
+/**
+ * The device-link methods a machine's app must offer to keep a Blender open for an agent (src/devices/blenderSession.js), beside
+ * BLENDER_METHODS: one step, its answer, and the end.
+ *
+ * Why: as BLENDER_METHODS. An app from before them still runs jobs.
+ * v2: none: new in v3
+ * Applies to: open_blender, use_blender
+ */
+export const BLENDER_LIVE_METHODS = Object.freeze(['blender.open', 'blender.step', 'blender.stepAnswer', 'blender.end']);
+
+/**
+ * The folder beside a job's own where an agent's open Blender leaves each step's answer.
+ *
+ * Why: what a script prints goes to the log, so an answer needs its own way out; a file needs no port.
+ * v2: none: new in v3
+ * Applies to: use_blender
+ */
+export const BLENDER_ANSWERS_FOLDER = 'answers';
+
+/**
+ * How long (ms) an agent's own Blender may take to be ready for its first step.
+ *
+ * Why: the first start after an install, or a very large .blend, is slow; past this it hangs, and its slots go back.
+ * v2: none: new in v3
+ * Applies to: open_blender
+ */
+export const BLENDER_READY_TIMEOUT_MS = 600_000;
+
+/**
+ * Where Blender's MCP add-on listens, on its own machine only.
+ *
+ * Why: the add-on's own default (projects.blender.org/lab/blender_mcp); Install Blender leaves it as it is.
+ * v2: none: new in v3
+ * Applies to: open_blender on_screen
+ */
+export const BLENDER_SCREEN_PORT = 9876;
+
+/**
+ * How long (ms) the Blender open on a machine's screen may take to pick up the line.
+ *
+ * Why: on the same machine it answers at once; no answer means none is open.
+ * v2: none: new in v3
+ * Applies to: open_blender on_screen
+ */
+export const BLENDER_SCREEN_CONNECT_TIMEOUT_MS = 5000;
+
+/**
+ * The most characters of a step's result, and of what it printed, that go back to its agent.
+ *
+ * Why: a whole mesh as numbers would fill the agent's context; the step is told to write a file instead.
+ * v2: none: new in v3
+ * Applies to: use_blender
+ */
+export const BLENDER_ANSWER_MAX_CHARS = 20_000;
+
+/**
+ * The longer side (pixels) of the picture a step brings back.
+ *
+ * Why: enough to judge a shape by, and small in the agent's context. A real render is the step's own to make, into OUT.
+ * v2: none: new in v3
+ * Applies to: use_blender
+ */
+export const BLENDER_PICTURE_PX = 1024;
+
+/** The name of a step's picture among its files; {step} is its number. */
+export const BLENDER_PICTURE_NAME = 'pictures/step-{step}.png';
+
+/** Why an open Blender ended when its agent left it unused (testCopies.idleCloseMinutes, as a test copy). */
+export const BLENDER_IDLE_TEXT = 'closed: unused for {minutes} min';
+
+/**
+ * The device-link method a machine's app must offer for its Remove old versions button (src/devices/blenderRemove.js).
+ *
+ * Why: data only, as BLENDER_INSTALL_METHODS: the hub says "remove the old ones", and the app knows which and how.
+ * v2: none: new in v3
+ * Applies to: Devices, Settings
+ */
+export const BLENDER_REMOVE_METHODS = Object.freeze(['blender.removeOld', 'blender.installStatus']);
+
+/** Why an old Blender stays when someone has it open. */
+export const BLENDER_REMOVE_OPEN_TEXT = 'it is open';
+
+/** Why an old Blender stays when it came from somewhere the app can't undo (Steam, a zip, an app with things added inside). */
+export const BLENDER_REMOVE_UNKNOWN_TEXT = 'it was not put there by an installer the app knows, so remove it by hand';
+
+/** Why an old Blender stays when Windows' administrator question was not answered with Yes. */
+export const BLENDER_REMOVE_DECLINED_TEXT = 'nobody said Yes to Windows’ question on that PC';
+
+/**
+ * The device-link method that says which Blenders are open on a machine, whoever started them (src/devices/blenderOpen.js).
+ *
+ * Why: a Blender that was not started through run_blender takes no test slot, so without its row Devices would show a busy
+ * machine and no reason.
+ * v2: none: new in v3
+ * Learned from: the user, 2026-12-29 ("theres a blender open on my pc right now why isnt it show in the gateway")
+ * Applies to: Devices, list_devices
+ */
+export const BLENDER_OPEN_METHOD = 'blender.others';
+
+/**
+ * How long (ms) the machine's list of processes may take.
+ *
+ * Why: an instant normally; a machine too busy to answer is asked again at the next look.
+ * v2: none: new in v3
+ * Applies to: Devices
+ */
+export const BLENDER_LIST_TIMEOUT_MS = 20_000;
+
+/**
+ * How long (ms) a machine holds the hub's question for a step's answer before it says "still running".
+ *
+ * Why: most steps take a moment, so their answer goes back the moment it is there instead of at the next look; well inside
+ * DEVICES_REQUEST_TIMEOUT_MS.
+ * v2: none: new in v3
+ * Applies to: use_blender
+ */
+export const BLENDER_ANSWER_HOLD_MS = 10_000;
+
+/**
+ * How often (ms) the machine looks for a step's answer meanwhile.
+ *
+ * Why: a look at one file name; often enough that a step feels immediate.
+ * v2: none: new in v3
+ * Applies to: use_blender
+ */
+export const BLENDER_ANSWER_LOOK_MS = 50;
+
+/** What an agent is told when it gives a step to a Blender that still runs the one before. */
+export const BLENDER_STEP_RUNS_TEXT = 'Step {step} still runs in it: call use_blender without code to wait for it, or blender_result with cancel to end this Blender.';
+
+/** What an agent is told when a job id is no open Blender's (it ended, or it is a run_blender job). */
+export const BLENDER_NOT_OPEN_TEXT = 'Blender {job} is not open ({why}). open_blender opens another.';
+
+/** What an agent is told when on_screen comes without a machine. */
+export const BLENDER_SCREEN_NEEDS_MACHINE_TEXT = 'on_screen works in the Blender a person has open: name the machine it is on in machine.';
+
+/** What an agent is told when on_screen comes with files or a .blend: their Blender keeps the file its person has open. */
+export const BLENDER_SCREEN_NO_FILE_TEXT = 'on_screen works in the file that person has open: leave out blend_file and version.';

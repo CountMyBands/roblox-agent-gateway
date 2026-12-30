@@ -9,7 +9,7 @@ import { HEALTH_LOAD_STALE_MS, HEALTH_STATUS_CHECK_EVERY_MS } from '../src/const
 import { mockMachine, startGateway } from './helpers.mjs';
 
 globalThis.location ??= /** @type {*} */ ({ hash: '', pathname: '/', search: '' });
-const { blenderRow, blenderSays, buildModel, machineProblems, modeRows } = await import('../dashboard/views/devices.js');
+const { blenderIsOpen, blenderRow, blenderSays, buildModel, machineProblems, modeRows, openBlenderRow } = await import('../dashboard/views/devices.js');
 
 const GB = 1024 ** 3;
 
@@ -137,4 +137,14 @@ test('a Blender job is a row of its own in the Test copies box, under no game', 
   assert.deepEqual([box.name, box.count, box.full, box.active], ['Test copies', '2 of 3', false, true]);
   assert.deepEqual(box.rows.map((/** @type {*} */ r) => [r.kind, r.blender, r.id, r.name, r.from]), [['copy', true, 'held:blender:ab', 'Bake the lights', 'Blender 5.2.0 · 2 slots']]);
   assert.equal(blenderRow({ ...job, purpose: null, slots: 1, blender: { job: 'ab', state: 'sending', version: null } }).from, 'Blender · 1 slot');
+});
+
+test('a Blender someone opened stays selected while it is open: its row id is found on the map, and gone once it closed', () => {
+  const b = { id: 'p1', version: '5.3.1', blend: 'Harbor props.blend', background: false, startedAt: null };
+  const { id } = openBlenderRow('igloo', b);
+  const map = (/** @type {*[]} */ open) => ({ machines: [{ id: 'orchard' }, { id: 'igloo', blender: { open } }] });
+  assert.equal(blenderIsOpen(map([b]), id), true);
+  assert.equal(blenderIsOpen(map([]), id), false);
+  assert.equal(blenderIsOpen(map([b]), openBlenderRow('orchard', b).id), false, 'the same one on another machine is another');
+  assert.equal(blenderIsOpen(null, id), false);
 });

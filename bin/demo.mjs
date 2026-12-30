@@ -352,9 +352,11 @@ const installStatus = () => {
   return { ...none, state: 'done', version: '5.3.1' };
 };
 const imacBlender = BLENDER ? createBlenderHost({
-  installer: /** @type {*} */ ({ can: true, status: installStatus, start: () => { pretendInstall.startedAt ||= Date.now(); return installStatus(); }, close: async () => {} }),
+  installer: /** @type {*} */ ({ can: true, status: installStatus, start: () => { pretendInstall.startedAt ||= Date.now(); return installStatus(); }, removeOld: () => { pretendInstall.old = false; return { ...installStatus(), state: 'done', kind: 'remove', removed: ['5.2.0'], version: '5.3.1' }; }, close: async () => {} }),
+  // One the person there has open themselves.
+  list: async () => [{ pid: 1, file: blenderFile, blend: 'Harbor props.blend', background: false, startedAt: new Date(Date.now() - 25 * 60_000).toISOString() }],
   mcp: () => (pretendInstall.version === '5.3.1' ? '1.0.3' : null),
-  dataDir: path.join(dataDir, 'imac'), places: () => [blenderFile, ...(pretendInstall.version === '5.3.1' ? [blenderNewFile] : [])], version: async (f) => (f === blenderFile ? '5.2.0' : '5.3.1'),
+  dataDir: path.join(dataDir, 'imac'), places: () => [...(pretendInstall.old === false ? [] : [blenderFile]), ...(pretendInstall.version === '5.3.1' ? [blenderNewFile] : [])], version: async (f) => (f === blenderFile ? '5.2.0' : '5.3.1'),
   start: () => { const child = new EventEmitter(); blenders.push(child); return /** @type {*} */ (Object.assign(child, { pid: 2 ** 30 + blenders.length })); },
   killTree: async (pid) => { blenders[pid - 2 ** 30 - 1]?.emit('close', null); },
 }) : null;

@@ -8,9 +8,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { buildSuffix, createBlenderInstaller, mcpIn, newestBlender } from '../src/devices/blenderInstall.js';
 import { BLENDER_INSTALL_FREE_GB, BLENDER_MCP_RELEASE_URL, BLENDER_RELEASES_URL, BLENDER_SETUP_ARGS, BLENDER_SETUP_DONE } from '../src/constants/blender.js';
+import { decodePowerShell } from '../src/machines/hosts/common.js';
 import { tmpDir, waitFor } from './helpers.mjs';
 
-const { blenderOffer } = await import('../dashboard/ui.js');
+const { blenderOffer, blenderPost } = await import('../dashboard/ui.js');
 
 const BUILD = Buffer.from('a whole Blender');
 const MCP = Buffer.from('an add-on');
@@ -75,7 +76,7 @@ test('Windows: the newest build is downloaded, checked, unpacked for that person
   const x = machine();
   assert.equal(x.m.start().state, 'running');
   await x.done();
-  assert.deepEqual(x.m.status(), { state: 'done', step: null, percent: null, version: '5.3.1', error: null });
+  assert.deepEqual(x.m.status(), { state: 'done', kind: 'install', step: null, percent: null, version: '5.3.1', removed: [], error: null });
   const folder = path.join(x.home, 'local', 'Programs', 'Blender Foundation');
   assert.deepEqual(fs.readdirSync(folder), ['Blender 5.3.1']);
   assert.ok(fs.existsSync(path.join(folder, 'Blender 5.3.1', 'blender.exe')));
@@ -177,4 +178,74 @@ test('the button: what is missing, how it goes, and nothing when all is in', () 
   assert.equal(offer({ versions: ['5.2.0'], mcp: '1.0.0', newest: null }), null);
   assert.deepEqual(offer({ versions: [], install: { state: 'running', step: 'downloading', percent: 43 } }), ['Downloading 43%', null]);
   assert.equal(blenderOffer({ canInstall: true, versions: [], install: { state: 'failed', error: 'no space' } })?.error, 'no space');
+  // Old ones can go once the newest is in, never before; and only where its app knows how.
+  assert.deepEqual(offer({ versions: ['5.3.1', '5.2.0', '5.0.0'], mcp: '1.0.3', canRemove: true }), ['5.2.0, 5.0.0 are old', 'Remove old versions']);
+  assert.deepEqual(offer({ versions: ['5.2.0', '5.0.0'], mcp: '1.0.3', canRemove: true }), ['5.3.1 is out', 'Update']);
+  assert.equal(offer({ versions: ['5.3.1', '5.2.0'], mcp: '1.0.3', canRemove: false }), null);
+  assert.deepEqual(offer({ versions: ['5.3.1', '5.2.0'], install: { state: 'running', kind: 'remove', step: 'removing' } }), ['Removing…', null]);
+  assert.equal(blenderPost('a b', { does: 'remove' }), '/machines/a%20b/blender/remove-old');
+});
+
+// ------------------------------------------------------------ Remove old versions
+
+/** Blenders as folders on a machine; run answers for the programs a removal starts. @param {{platform?: string, versions: string[], put?: string[], open?: string[], answer?: (x: {command: string, args: string[], folder: (v: string) => string}) => string}} o */
+async function removal({ platform = 'win32', versions, put = [], open = [], answer = () => '' }) {
+  const root = tmpDir();
+  const dataDir = tmpDir();
+  const folder = (/** @type {string} */ v) => path.join(root, `Blender ${v}${platform === 'darwin' ? '.app' : ''}`);
+  const file = (/** @type {string} */ v) => (platform === 'darwin' ? path.posix.join(folder(v).split(path.sep).join('/'), 'Contents/MacOS/Blender') : path.join(folder(v), 'blender.exe'));
+  for (const v of versions) { fs.mkdirSync(path.dirname(file(v)), { recursive: true }); fs.writeFileSync(file(v), v); }
+  fs.writeFileSync(path.join(dataDir, 'blender-installed.json'), JSON.stringify({ placed: put.map((version) => ({ version, folder: platform === 'darwin' ? folder(version).split(path.sep).join('/') : folder(version) })) }));
+  /** @type {{command: string, args: string[]}[]} */
+  const ran = [];
+  const m = createBlenderInstaller({
+    dataDir, platform, arch: platform === 'darwin' ? 'arm64' : 'x64', env: { SystemRoot: 'C:\\Windows' }, home: root, find: async () => versions.map((version) => ({ version, file: file(version) })), open: async () => open.map(file),
+    run: async (command, args) => { ran.push({ command, args }); return answer({ command, args, folder }); },
+  });
+  m.removeOld();
+  await waitFor(() => m.status().state !== 'running', 5000, 'the removal to end');
+  return { status: m.status(), ran, folder, left: fs.readdirSync(root).sort() };
+}
+const GUIDS = { '5.2.0': '{72D5FB89-E923-4FC7-B2DE-14ED7C4B104F}', '5.0.0': '{42953594-7E2A-46C1-83C0-F536CDE28D69}' };
+/** Windows with Blender's installer behind 5.2.0 and 5.0.0. yes: whether someone says Yes to its question. */
+const windows = (/** @type {boolean} */ yes) => (/** @type {{command: string, args: string[], folder: (v: string) => string}} */ { command, args, folder }) => {
+  if (/reg\.exe$/.test(command)) return Object.entries(GUIDS).map(([v, id]) => `\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Uninstall\\${id}\r\n    InstallLocation    REG_SZ    ${folder(v)}\\\r\n    Publisher    REG_SZ    Blender Foundation\r\n`).join('');
+  const script = decodePowerShell(String(args.at(-1)));
+  if (!yes) throw new Error('The operation was canceled by the user');
+  for (const [v, id] of Object.entries(GUIDS)) if (script.includes(id)) fs.rmSync(path.join(folder(v), 'blender.exe'));
+  return '';
+};
+
+test('Remove old versions on Windows: one question for all from the installer, its own folders by itself, and the newest stays', async () => {
+  const x = await removal({ versions: ['5.3.1', '5.2.0', '5.1.0', '5.0.0'], put: ['5.1.0'], answer: windows(true) });
+  assert.equal(x.status.error, null);
+  assert.deepEqual([x.status.state, x.status.kind, x.status.version, [...x.status.removed].sort()], ['done', 'remove', '5.3.1', ['5.0.0', '5.1.0', '5.2.0']]);
+  assert.deepEqual(x.left, ['Blender 5.3.1'], 'the empty folders go too');
+  const asked = x.ran.filter((r) => /powershell\.exe$/.test(r.command));
+  assert.equal(asked.length, 1);
+  assert.match(decodePowerShell(String(asked[0].args.at(-1))), /-Verb RunAs[^]*msiexec \/x \{72D5[^]*& msiexec \/x \{4295/);
+});
+
+test('an old one stays, and says why: nobody said Yes, it is open, or it came another way', async () => {
+  const no = await removal({ versions: ['5.3.1', '5.2.0'], answer: windows(false) });
+  assert.equal(no.status.state, 'failed');
+  assert.match(no.status.error ?? '', /Blender 5\.2\.0 stays: nobody said Yes/);
+  const open = await removal({ versions: ['5.3.1', '5.2.0'], open: ['5.2.0'], answer: windows(true) });
+  assert.match(open.status.error ?? '', /5\.2\.0 stays: it is open/);
+  assert.deepEqual(open.ran, []);
+  const steam = await removal({ versions: ['5.3.1', '4.4.0'], answer: windows(true) });
+  assert.match(steam.status.error ?? '', /4\.4\.0 stays: it was not put there by an installer/);
+  assert.deepEqual([no.left, open.left, steam.left], [['Blender 5.2.0', 'Blender 5.3.1'], ['Blender 5.2.0', 'Blender 5.3.1'], ['Blender 4.4.0', 'Blender 5.3.1']]);
+  const alone = await removal({ versions: ['5.3.1'] });
+  assert.deepEqual([alone.status.state, alone.status.removed], ['done', []]);
+});
+
+test('on a Mac an app goes only when nothing was added inside it', async () => {
+  const x = await removal({ platform: 'darwin', versions: ['5.3.1', '5.2.0', '4.5.0'], answer: ({ command, args }) => {
+    assert.equal(command, '/usr/bin/codesign');
+    if (String(args.at(-1)).includes('4.5.0')) throw new Error('a sealed resource is missing or invalid');
+    return '';
+  } });
+  assert.deepEqual([x.status.removed, x.left], [['5.2.0'], ['Blender 4.5.0.app', 'Blender 5.3.1.app']]);
+  assert.match(x.status.error ?? '', /4\.5\.0 stays/);
 });

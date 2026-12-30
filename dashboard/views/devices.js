@@ -9,7 +9,7 @@
 // basics (uptime, place, state).
 // On a phone the map is a plain list of the same machines (devicesPhone.js).
 // Data: GET /api/devices-map every 3 s (paused while the page is hidden).
-import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, routeName, routeFailLine, ROUTE_WORDS, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK, panelRoute, agoWords, modeMarks, MODES, blenderOffer } from '../ui.js';
+import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, machineIconName, routeName, routeFailLine, ROUTE_WORDS, panelHead, listSig, STATE_ICONS, STATUS, syncDownLoud, syncDownStatus, levelIcon, problemIcon, problemOf, problemWord, problemTitle, problemTodo, PROBLEMS, LEVEL_RANK, panelRoute, agoWords, modeMarks, MODES, blenderFailed, blenderOffer, blenderPost } from '../ui.js';
 import { get, getShared, peekShared, post, isHub, can, deviceMayChange } from '../api.js';
 import { projectPanel } from './projectPanel.js';
 import { PHONE_QUERY, phoneCard, phoneMachine, phoneOrder } from './devicesPhone.js';
@@ -57,7 +57,22 @@ export function blenderRow(c, now = Date.now()) {
   const b = c.blender ?? {};
   return {
     kind: 'copy', blender: true, id: copyId(c), target: null, copy: c, name: c.purpose || 'Blender job', game: null, status: windowStatus(undefined, { copy: c, now }), syncDown: null, sessions: [], studio: null, reference: false, nested: false, solo: false,
-    from: [b.version ? `Blender ${b.version}` : 'Blender', plural(Number(c.slots) || 0, 'slot')].join(' · '), fromWhere: null,
+    // One in a person's own Blender takes no slots.
+    from: [b.version ? `Blender ${b.version}` : 'Blender', Number(c.slots) ? plural(Number(c.slots), 'slot') : null].filter(Boolean).join(' · '), fromWhere: null,
+  };
+}
+/** The id a Blender no job started is selected by. @param {string} machine @param {{id: string}} b */
+const openBlenderId = (machine, b) => `blender:${machine}:${b.id}`;
+/** Whether a Blender no job started is still open, by its row's id. @param {*} map the devices map @param {string} id */
+export const blenderIsOpen = (map, id) => (map?.machines ?? []).some((/** @type {*} */ m) => (m.blender?.open ?? []).some((/** @type {*} */ b) => openBlenderId(m.id, b) === id));
+/**
+ * A Blender open on a machine that no job started: its file, then its version.
+ * @param {string} machine @param {{id: string, version: string|null, blend: string|null, background: boolean, startedAt: string|null}} b
+ */
+export function openBlenderRow(machine, b) {
+  return {
+    kind: 'copy', blender: true, openThere: b, machine, id: openBlenderId(machine, b), target: null, copy: null, name: b.blend ?? 'Blender', game: null, status: { ...STATUS.idle, tip: 'Open on that machine', tone: 'idle' }, syncDown: null, sessions: [], studio: null, reference: false, nested: false, solo: false,
+    from: b.blend ? `Blender${b.version ? ` ${b.version}` : ''}` : b.version ?? '', fromWhere: null,
   };
 }
 /**
@@ -642,6 +657,7 @@ export function buildModel(map, now = Date.now()) {
       { key: '__projects', name: 'Rojo projects', source: { studios: [], testCopies: [] }, rows: projects, active: projects.some((r) => r.holder) },
       { key: '__windows', name: 'Studio windows', source: { studios: [], testCopies: [] }, rows: windows, active: windows.some((r) => r.status?.tone === 'use') },
       testCopies,
+      { key: '__blender', name: 'Blender', source: { studios: [], testCopies: [] }, rows: (m.blender?.open ?? []).map((/** @type {*} */ b) => openBlenderRow(m.id, b)), active: false },
     ].filter((g) => g.rows.length);
     const state = machineState(m, { studios: studioCount, copies: realCopies, rojo: hosted.length, hub, now });
     const link = (map.links ?? []).find((l) => l.machineId === m.id) ?? null;
@@ -1453,7 +1469,7 @@ export async function mount(ctx) {
           }
         }
         // A restart's closed window stays selectable while the gateway lists the restart (the user 2026-12-08).
-        const exists = (data.studios ?? []).some((s) => s.id === sel.id) || Boolean(findCopy(data, sel.id)) || (data.restarting ?? []).some((/** @type {*} */ r) => r.id === sel.id);
+        const exists = (data.studios ?? []).some((s) => s.id === sel.id) || Boolean(findCopy(data, sel.id)) || (data.restarting ?? []).some((/** @type {*} */ r) => r.id === sel.id) || blenderIsOpen(data, sel.id);
         if (!exists) { dismissSel(); return; }
       }
       ctx.read?.(true);
@@ -1519,16 +1535,16 @@ export async function mount(ctx) {
     await refresh();
   }
 
-  /** Install or Update Blender on a machine (POST /machines/:id/blender/install); its row says how it goes. @param {string} machineId */
-  async function installBlender(machineId) {
+  /** Installs, updates or removes old Blenders on a machine (blenderPost); its row says how it goes. @param {string} machineId @param {*} offer its blenderOffer */
+  async function installBlender(machineId, offer) {
     const k = `${machineId}|install`;
     if (playtestSaid.get(k)?.busy) return;
     playtestSaid.set(k, { busy: true }); lastPanelSig = ''; draw();
     try {
-      await post(`/machines/${encodeURIComponent(machineId)}/blender/install`, {});
+      await post(blenderPost(machineId, offer), {});
       await refresh();
       playtestSaid.delete(k);
-    } catch (e) { playtestSaid.set(k, { error: humanError(e, 'Could not install Blender.') }); }
+    } catch (e) { playtestSaid.set(k, { error: humanError(e, blenderFailed(offer)) }); }
     lastPanelSig = ''; draw();
   }
 
@@ -1918,6 +1934,24 @@ export async function mount(ctx) {
     ];
   }
 
+  /** The panel of a Blender no job started: its file, machine, version and how long it is open. @param {*} row an openBlenderRow */
+  function openBlenderPanel(row) {
+    const m = (data?.machines ?? []).find((/** @type {*} */ x) => x.id === row.machine);
+    const up = Date.parse(row.openThere.startedAt ?? '');
+    const prev = sel?.prev;
+    return [
+      panelHead({
+        pic: 'blender', title: row.name, onClose: dismissSel,
+        meta: [
+          prev ? { kind: 'back', text: 'Back', onclick: () => selectThing(prev.kind, prev.id) } : null,
+          Number.isFinite(up) ? { kind: 'age', text: uptimeText((Date.now() - up) / 1000), label: 'Up' } : null,
+          { kind: machineKind(row.machine), text: machineName(m?.label, row.machine), label: 'Machine', onclick: () => selectThing('machine', row.machine, { prev: { kind: 'copy', id: row.id } }) },
+          row.openThere.version ? { ic: 'blender', text: `Blender ${row.openThere.version}`, label: 'Runs in' } : null,
+        ],
+      }),
+    ];
+  }
+
   /** A Blender job's panel: what it is for, its machine, Blender, slots and time, and Stop. @param {*} row a blenderRow */
   function blenderPanel(row) {
     const { copy: c, id } = row;
@@ -2156,7 +2190,7 @@ export async function mount(ctx) {
         show.blender && offer ? h('div', { class: 'dv-pt-row dv-pt-sub' },
           h('span', { class: 'dv-pt-l' }, 'Blender'),
           h('span', { class: 'dv-pt-v', role: 'status' }, offer.text),
-          offer.button && mayInstall ? h('button', { type: 'button', class: 'btn small', disabled: Boolean(installSaid?.busy), onclick: () => void installBlender(c.id) }, offer.button) : null) : null,
+          offer.button && mayInstall ? h('button', { type: 'button', class: 'btn small', disabled: Boolean(installSaid?.busy), onclick: () => void installBlender(c.id, offer) }, offer.button) : null) : null,
         show.blender && installError ? h('div', { class: 'dv-pt-err', role: 'alert' }, problemIcon('actionFailed'), installError) : null,
         show.copies ? h('div', { class: 'dv-pt-row', 'data-rule': copiesRule },
           icon('flask'),
@@ -2206,7 +2240,8 @@ export async function mount(ctx) {
       const host = hostAction(c, { hub: can('devices.canManageRojo') });
       const agentInfo = latestAgentFor(activityEntries, { machineId: c.id });
       const studioRows = rows.filter((r) => r.kind === 'studio' || r.reference);
-      const copyRows = rows.filter((r) => r.kind === 'copy' && !r.reference);
+      const copyRows = rows.filter((r) => r.kind === 'copy' && !r.reference && !r.openThere);
+      const blenderRows = rows.filter((r) => r.openThere);
       const rojoRows = rows.filter((r) => r.kind === 'rojo');
       const panelSection = (title, items) => (items.length ? h('div', { class: 'dv-psec-group' },
         h('div', { class: 'dv-psec' }, h('h3', null, title)),
@@ -2284,6 +2319,7 @@ export async function mount(ctx) {
           playtestSection(c, m, hub),
           panelSection('Studio windows', studioRows),
           panelSection('Test copies', copyRows),
+          panelSection('Blender', blenderRows),
           panelSection('Rojo projects', rojoRows)));
       return;
     }
@@ -2307,7 +2343,7 @@ export async function mount(ctx) {
     const c = modelRow?.copy ?? findCopy(data, sel.id);
     // A restart whose window is closed (the user 2026-12-08: "i cant click on it"): its own short panel, never a dead row.
     if (!s && !c && modelRow?.restart) { render(panelEl, restartPanel(modelRow)); return; }
-    if (modelRow?.blender) { render(panelEl, blenderPanel(modelRow)); return; }
+    if (modelRow?.blender) { render(panelEl, modelRow.openThere ? openBlenderPanel(modelRow) : blenderPanel(modelRow)); return; }
     if (!s && !c) { if (hasFreshData) dismissSel(); else render(panelEl); return; }
     const mId = c?.machine || s?.machine || (studioId ? String(studioId).slice(0, Math.max(0, String(studioId).indexOf(':'))) : '');
     const machine = (data?.machines ?? []).find((x) => x.id === mId);

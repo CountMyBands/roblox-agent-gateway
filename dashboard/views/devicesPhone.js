@@ -43,6 +43,7 @@ function groupSummary(g, m) {
   const n = g.rows.filter((/** @type {*} */ r) => !r.branch).length;
   if (g.key === '__projects') return plural(n, 'Rojo project');
   if (g.key === '__windows') return plural(n, 'Studio window');
+  if (g.key === '__blender') return plural(n, 'Blender');
   return m.testCopiesMax > 0 ? `${g.count} test copies` : plural(n, 'test copy', 'test copies');
 }
 
