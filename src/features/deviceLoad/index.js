@@ -2,20 +2,24 @@
 // How busy each machine is, for Devices and list_devices: read every HEALTH_STATUS_CHECK_EVERY_MS, the hub's own here and
 // each paired machine's through its app (load.read, machines/load.js), and whether it is overloaded: its processor or
 // memory past its health.overload.* setting for the whole of health.overload.seconds, until the first reading below it.
-// It only says so (HEALTH_STATUS_OVERLOADED): no pick, launch or job reads it.
+// It says so (HEALTH_STATUS_OVERLOADED), and whether someone uses it: its mouse or keyboard was used
+// within health.inUse.minutes, or its graphics card is past health.inUse.gpuPercent (a game, a playtest, a render). A
+// Blender job goes to a machine that is neither first (features/blender/pick.js).
+// Nothing is held back for it, and no test copy reads it.
 import { createLoadMeter } from '../../machines/load.js';
 import { HEALTH_LOAD_STALE_MS, HEALTH_STATUS_CHECK_EVERY_MS } from '../../constants/health.js';
 
 /** The device-link method an app answers with its load (one from before this has none, so it shows no load). */
 export const LOAD_METHOD = 'load.read';
 const SECOND = 1000;
+const MINUTE_SECONDS = 60;
 
 /**
  * @typedef {import('../../machines/load.js').Load} Load
  * @typedef {{over: boolean, turnedAt: number|null, since: number|null}} Gauge
  *   over: past its setting, as last settled; turnedAt: since when its readings are past it, while not over yet; since: when it went over
  * @typedef {{load: Load, at: number, cpu: Gauge, memory: Gauge}} Reading
- * @typedef {{cpuPercent: number|null, memoryPercent: number|null, at: string, overloaded: {since: string, what: string}|null}} Shown
+ * @typedef {{cpuPercent: number|null, memoryPercent: number|null, gpuPercent: number|null, at: string, overloaded: {since: string, what: string}|null, inUse: string|null}} Shown  inUse: by whom or what, or null
  */
 
 /** @returns {Gauge} */
@@ -82,10 +86,14 @@ export function createFeature({ rules, router, now = Date.now, deps }) {
     loadOf(machine) {
       const r = readings.get(machine);
       if (!r || now() - r.at > HEALTH_LOAD_STALE_MS) return null;
-      const { cpuPercent, memoryPercent } = r.load;
+      const { cpuPercent, memoryPercent, gpuPercent = null, idleSeconds = null } = r.load;
+      const inUse = [
+        idleSeconds !== null && idleSeconds < Number(rules.get('health.inUse.minutes', { machine })) * MINUTE_SECONDS && 'someone is using it',
+        gpuPercent !== null && gpuPercent >= Number(rules.get('health.inUse.gpuPercent', { machine })) && `graphics card ${gpuPercent}%`,
+      ].filter(Boolean).join(', ') || null;
       const full = [r.cpu.over && `processor ${cpuPercent}%`, r.memory.over && `memory ${memoryPercent}%`].filter(Boolean);
       const since = Math.min(...[r.cpu, r.memory].filter((g) => g.over).map((g) => g.since ?? r.at));
-      return { cpuPercent, memoryPercent, at: new Date(r.at).toISOString(), overloaded: full.length ? { since: new Date(since).toISOString(), what: full.join(', ') } : null };
+      return { cpuPercent, memoryPercent, gpuPercent, inUse, at: new Date(r.at).toISOString(), overloaded: full.length ? { since: new Date(since).toISOString(), what: full.join(', ') } : null };
     },
     start() {
       if (timer) return;

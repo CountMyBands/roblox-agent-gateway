@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createBlenderHost } from '../src/devices/blenderHost.js';
+import { RENDERED_ON_FILE } from '../src/devices/blenderCard.js';
 import WebSocket from 'ws';
 import { createGateway } from '../src/core/gateway.js';
 import { createDeviceClient } from '../src/devices/client.js';
@@ -30,7 +31,7 @@ export function fakeBlender({ versions = ['5.2.0', '5.0.0'], do: work = (p) => p
     dataDir, chunkBytes: CHUNK, places: () => [...files, path.join(dir, 'gone')], version: async (f) => fs.readFileSync(f, 'utf8'), mcp, installer, list, ...(screen ? { screen } : {}),
     start: (command, args, o) => {
       const child = new EventEmitter();
-      const p = { command, args, cwd: o.cwd, out: o.env[BLENDER_OUT_ENV], say: (/** @type {string} */ t) => fs.writeSync(o.log, t), end: (/** @type {number|null} */ code) => { if (!p.ended) { p.ended = true; setImmediate(() => child.emit('close', code)); } }, ended: false, steps: new EventEmitter() };
+      const p = { command, args, cwd: o.cwd, out: o.env[BLENDER_OUT_ENV], say: (/** @type {string} */ t) => fs.writeSync(o.log, t), end: (/** @type {number|null} */ code, /** @type {string|null} */ signal = null) => { if (!p.ended) { p.ended = true; setImmediate(() => child.emit('close', code, signal)); } }, ended: false, steps: new EventEmitter() };
       /** @type {*} */ (child).stdin = o.steps ? { on: () => {}, write: (/** @type {string} */ line) => { setImmediate(() => p.steps.emit('step', JSON.parse(line))); } } : null;
       started.push(p);
       /** @type {*} */ (child).pid = 900_000_000 + started.length;
@@ -42,6 +43,11 @@ export function fakeBlender({ versions = ['5.2.0', '5.0.0'], do: work = (p) => p
   return { host, started, dataDir, files, add: (/** @type {string} */ v) => { const f = path.join(dir, `blender-${v}`); fs.writeFileSync(f, v); files.unshift(f); } };
 }
 
+/** The job's own script in what its Blender was started with: the last --python. @param {*} p @returns {string} */
+export const scriptOf = (p) => p.args[p.args.lastIndexOf('--python') + 1];
+/** Notes what Cycles rendered on, as blenderCard.js does. @param {*} p @param {string} on */
+export const renders = (p, on) => fs.appendFileSync(path.join(path.dirname(p.args[p.args.indexOf('--python') + 1]), RENDERED_ON_FILE), `${on}\n`);
+
 /** A script's work: a log line and a result of several pieces, then the end. @param {*} p */
 export const exports = (p) => {
   p.say(`args ${p.args.slice(p.args.indexOf('--') + 1).join('|')}\n`);
@@ -52,12 +58,12 @@ export const exports = (p) => {
 };
 
 /** A gateway with a paired laptop whose app has the given Blender (blender: null: an app from before Blender jobs). */
-export async function withLaptop({ hub = null, blender = fakeBlender({ do: exports }), values = [], fetch: get = undefined } = /** @type {*} */ ({})) {
+export async function withLaptop({ hub = null, blender = fakeBlender({ do: exports }), values = [], fetch: get = undefined, load = undefined } = /** @type {*} */ ({})) {
   const dataDir = tmpDir();
   const hubHost = new FakePlaceHost({ machine: 'win', os: 'windows', remote: false, clock: new FakeClock() });
   const gw = await createGateway({
     machines: [mockMachine('win')], dataDir, port: 0, devicePort: 0, mode: 'full',
-    deps: testDeps({ placeHost: (/** @type {string} */ m) => (m === 'win' ? hubHost : null), features: { blender: { pollMs: 10, chunkBytes: CHUNK, ...(get ? { fetch: get } : {}), ...(hub ? { local: hub.host } : {}) } } }),
+    deps: testDeps({ placeHost: (/** @type {string} */ m) => (m === 'win' ? hubHost : null), features: { ...(load ? { deviceLoad: { meter: load } } : {}), blender: { pollMs: 10, chunkBytes: CHUNK, ...(get ? { fetch: get } : {}), ...(hub ? { local: hub.host } : {}) } } }),
   });
   const base = gw.url.replace(/\/mcp$/, '');
   /** @type {WebSocket[]} */
@@ -72,10 +78,14 @@ export async function withLaptop({ hub = null, blender = fakeBlender({ do: expor
     const res = await fetch(`${base}/api${route}`, { method, headers: { 'content-type': 'application/json', [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() }, ...(body ? { body: JSON.stringify(body) } : {}) });
     return { status: res.status, body: await res.json() };
   };
-  const made = await api('POST', '/devices/pairing', {});
-  await app.pair({ hubUrl: /** @type {string} */ (gw.devices.base), code: made.body.code });
-  app.start();
-  await waitFor(() => gw.devices.describe('laptop').connected && gw.backends.get('laptop')?.state === 'connected' && gw.backends.get('win')?.state === 'connected', 15000, 'the machines to connect');
+  const close = async () => { await app.stop(); await gw.close(); };
+  // Closed when it can't start too: a machine left running keeps its test file from ever ending.
+  try {
+    const made = await api('POST', '/devices/pairing', {});
+    await app.pair({ hubUrl: /** @type {string} */ (gw.devices.base), code: made.body.code });
+    app.start();
+    await waitFor(() => gw.devices.describe('laptop').connected && gw.backends.get('laptop')?.state === 'connected' && gw.backends.get('win')?.state === 'connected', 15000, 'the machines to connect');
+  } catch (e) { await close(); throw e; }
   for (const v of values) gw.store.set({ by: 'test', ...v });
   return {
     gw, app, api, dataDir, blender, dropLink: () => sockets.at(-1)?.terminate(),
@@ -86,7 +96,7 @@ export async function withLaptop({ hub = null, blender = fakeBlender({ do: expor
       const r = await gw.router.call(name, { intent: 'test', ...args }, { session });
       return { ...(r.structuredContent ?? {}), text: r.content?.[0]?.text ?? '', isError: r.isError === true };
     },
-    close: async () => { await app.stop(); await gw.close(); },
+    close,
   };
 }
 export const allow = (/** @type {string} */ target, value = true) => ({ rule: 'blender.allowed', scope: 'machine', target, value });
