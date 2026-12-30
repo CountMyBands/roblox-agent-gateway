@@ -836,7 +836,7 @@ test('describeError and humanError: strip studio ids, RAG request failed, HTTP c
   assert.equal(humanError({ status: 502, body: { error: rawOldPlugin } }), 'This window runs an old plugin. Restart it to sync.');
 });
 
-test('device health statuses: pluginProblem (Old plugin), machine alerts (MCP off, Copies not connecting), and pickOnly in syncChoices', () => {
+test('device health statuses: pluginProblem (Old plugin), machine alerts (MCP off, Can’t playtest), and pickOnly in syncChoices', () => {
   const base = { id: 'agent', label: "Alex's MacBook", enabled: true, state: 'connected', roles: ['playtests'], testCopiesMax: 3 };
   // Calm when alerts is empty
   assert.equal(D.machineState({ ...base, problems: [] }, { studios: 1, copies: 0, rojo: 0, hub: false, now: NOW }).error, null);
@@ -846,12 +846,12 @@ test('device health statuses: pluginProblem (Old plugin), machine alerts (MCP of
     problems: [{ key: 'mcpOff', text: "Alex's MacBook: Studio's MCP server is off.", cause: 'left to owner', since: new Date(NOW - 120000).toISOString(), fix: 'turnOnMcp' }],
   }, { studios: 1, copies: 0, rojo: 0, hub: false, now: NOW });
   assert.equal(mcpOff.error?.word, 'MCP off');
-  // copiesNotConnecting -> Copies not connecting
+  // copiesNotConnecting -> what it means for the user (2026-12-29, of "Test copies don't connect": "i literally dont know what this means")
   const noConn = D.machineState({
     ...base,
     problems: [{ key: 'copiesNotConnecting', text: "Alex's MacBook: test copies aren't connecting", cause: 'Start Page', since: null, fix: 'activity' }],
   }, { studios: 1, copies: 0, rojo: 0, hub: false, now: NOW });
-  assert.equal(noConn.error?.word, 'Copies not connecting');
+  assert.equal(noConn.error?.word, 'Can’t playtest');
   // studios[].pluginProblem -> Old plugin (crit flag)
   const oldPlug = D.windowStatus({ id: 'win:harbor', status: 'idle', pluginProblem: { reason: 'oldPlugin', text: 'This window runs an old plugin. Restart it to sync.' } }, { now: NOW });
   assert.equal(oldPlug.word, 'Old plugin');

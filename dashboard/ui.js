@@ -146,9 +146,9 @@ const ICONS = {
  * dimmed: the machine is away; the gateway keeps retrying). label: the icon's accessible name (no tooltip).
  * The one wording table for each problem (the 2026-12-08 audit: six copies had drifted): word (the short tag; label when
  * absent), title (the side panel's heading; word when absent), todo (what to do or what's wrong, in a few words: the
- * banner and the "N need you" list). Read them through problemWord / problemTitle / problemTodo.
+ * banner and the "N need you" list), help (the banner's second line, where todo alone doesn't say what to do). Read them through problemWord / problemTitle / problemTodo.
  * @typedef {'fine'|'fixing'|'needs'|'critical'|'offline'} Level
- * @type {Record<string, {level: Level, icon: keyof typeof ICONS, label: string, word?: string, title?: string, todo?: string}>}
+ * @type {Record<string, {level: Level, icon: keyof typeof ICONS, label: string, word?: string, title?: string, todo?: string, help?: string}>}
  */
 export const PROBLEMS = {
   signedOut: { level: 'critical', icon: 'signedOut', label: 'Signed out', todo: 'Sign in to Studio there' },
@@ -157,7 +157,7 @@ export const PROBLEMS = {
   appTooOld: { level: 'critical', icon: 'updateApp', label: 'App too old', todo: 'Update the app' },
   mcpOff: { level: 'critical', icon: 'mcpOff', label: 'Studio MCP off', word: 'MCP off', title: 'Studio MCP is off', todo: 'Turn on Studio MCP' },
   studioMcpOff: { level: 'critical', icon: 'mcpOff', label: 'Studio MCP off', word: 'MCP off', title: 'Studio MCP is off', todo: 'Turn on Studio MCP' },
-  copiesNotConnecting: { level: 'critical', icon: 'copiesOff', label: 'Test copies not connecting', word: 'Copies not connecting', title: 'Test copies aren’t connecting', todo: 'Test copies don’t connect' },
+  copiesNotConnecting: { level: 'critical', icon: 'copiesOff', label: 'Can’t run playtests', word: 'Can’t playtest', title: 'Can’t run playtests', todo: 'Can’t run playtests', help: 'Studio is stuck. Quit it on that computer.' },
   mcpDisconnected: { level: 'critical', icon: 'linkBroken', label: 'MCP disconnected', todo: 'Studio isn’t answering' },
   notAnswering: { level: 'critical', icon: 'notAnswering', label: 'Not answering', todo: 'Not answering' },
   didntReopen: { level: 'critical', icon: 'windowX', label: 'Didn’t reopen', todo: 'Didn’t reopen' },

@@ -334,6 +334,7 @@
 .dv-banner.lv-critical .dv-bic { color: var(--critical); }
 .dv-banner-t { flex: 1; min-width: 0; }
 .dv-banner-t b { color: var(--ink); font-weight: 600; }
+.dv-banner-help { margin-top: 2px; }
 .dv-banner button { flex: none; }
 
 /* ---------- Get started (a new install's checklist, GET /api/setup): top left over the map, grey, no colour */
