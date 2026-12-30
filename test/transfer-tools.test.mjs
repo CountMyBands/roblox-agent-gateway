@@ -419,6 +419,32 @@ test('insert_instance loads a model file from an allowed folder, over HTTP or in
   }
 });
 
+test("insertModels: a run's staged models go into its copy one after another, over HTTP or inline; one that fails is named and nothing stays parked", async () => {
+  const xml = (name) => Buffer.from(`<roblox version="4"><Item class="Folder" referent="R0"><Properties><string name="Name">${name}</string></Properties></Item></roblox>`);
+  const downs = (f) => f.fake.runs.filter((r) => /^--\[\[gateway:(transfer-download|inline-paste-end)\]\]/.test(r.code)).length;
+  for (const noNetwork of [false, true]) {
+    const f = await fixture({ studio: { noNetwork } });
+    try {
+      const [shop, map] = [{ name: 'Shop.rbxmx', bytes: xml('Shop'), parentPath: 'game.ServerStorage.Box.1' }, { name: 'Map.rbxmx', bytes: xml('Map'), parentPath: 'game.ServerStorage.Box.2' }];
+      assert.equal(await f.feature.insertModels('test:alpha', [shop, map]), null);
+      assert.equal(downs(f), 2);
+      assert.match(await f.feature.insertModels('test:alpha', [{ ...shop, parentPath: 'game.Missing' }, map]), /^Shop\.rbxmx: .*no child 'Missing'/);
+      assert.equal(downs(f), 3, 'the ones after it are not sent');
+      assert.equal(f.feature.store.list().length, 0);
+    } finally { await f.close(); }
+  }
+});
+
+test('readModelFile: only from the folders insert_instance may read, a refusal as an error', async () => {
+  const allowed = tmpDir();
+  fs.writeFileSync(path.join(allowed, 'a.rbxmx'), '<roblox version="4"></roblox>');
+  const f = await fixture({ values: { global: { 'transfer.insert.allowedFolders': [allowed] } } });
+  try {
+    assert.equal(f.feature.readModelFile(path.join(allowed, 'a.rbxmx')).bytes?.toString(), '<roblox version="4"></roblox>');
+    assert.match(f.feature.readModelFile(path.join(tmpDir(), 'b.rbxm')).error, /./);
+  } finally { await f.close(); }
+});
+
 test('insert_instance refuses paths outside the allowed folders, odd paths and non-model files, each naming its reason', async () => {
   const allowed = tmpDir();
   const outside = tmpDir();

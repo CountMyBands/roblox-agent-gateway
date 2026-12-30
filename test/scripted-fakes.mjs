@@ -34,7 +34,7 @@ export function makeRepo(root, { units = ['Alpha', 'Beta'], serverSuites = ['Rou
  * Fakes for every dep. studio(target, code, datamodel) may override an
  * execute_luau answer (return undefined for the default).
  */
-export function setup({ projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, startPlay, machines, values, allowed, others, clients, hostFor, quietWindow, resync, saveFirst, pipeline, studioAccount, exports } = {}) {
+export function setup({ projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, startPlay, machines, values, allowed, others, clients, hostFor, quietWindow, resync, saveFirst, pipeline, studioAccount, exports, models } = {}) {
   const rules = createRegistry();
   // machines(): the machines a copy may go to now (testCopies' playtestMachines); values: rule values (testCopies.maxPerMachine).
   if (values) rules.useValues(values);
@@ -200,7 +200,7 @@ export function setup({ projects, open, studio, now, turn, dataDir, place, child
   const feature = createFeature({
     rules, activity, router: { forward: () => { throw new Error('the fake forward should be used'); }, ...(allowed ? { playtestMachines: () => allowed() } : {}), ...(clients ? { clients } : {}) }, ...(now ? { now } : {}), ...(dataDir ? { dataDir } : {}),
     deps: {
-      testCopies, playtests, forward, closeStudio, projects, reportDir, ...(exports ? { exports } : {}),
+      testCopies, playtests, forward, closeStudio, projects, reportDir, ...(exports ? { exports } : {}), ...(models ? { models } : {}),
       // pipeline: the lines the run writes to logs/playtest-pipeline.jsonl ([kind, fields]).
       ...(pipeline ? { pipelineLog: { record: (kind, fields) => { pipeline.push([kind, fields]); }, file: '', flush: async () => {} } } : {}),
       ...(hostFor ? { hostFor } : {}), ...(quietWindow ? { quietWindow } : {}), ...(studioAccount ? { studioAccount } : {}),

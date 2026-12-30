@@ -87,10 +87,11 @@ function world() {
   const exports = () => { const dir = path.join(root, 'data', 'playtest-exports'); return fs.existsSync(dir) ? fs.readdirSync(dir) : []; };
   return { root, home, staged, list, freeze, exports, tip: git(kim, 'rev-parse', 'HEAD') };
 }
-/** The run ends before anything opens, as the caller's to fix, saying this; and its frozen folder is gone. */
+/** The run ends before anything opens, as the caller's to fix, saying this; and its frozen folder is gone, others' stay. */
 const refused = async (w, said, o) => {
+  const others = w.exports();
   await assert.rejects(w.freeze(o), (e) => { assert.equal(e.fault, 'yours', e.message); assert.match(e.message, said); return true; });
-  assert.deepEqual(w.exports(), [], 'nothing of it stays');
+  assert.deepEqual(w.exports(), others, 'nothing of it stays');
 };
 
 test("staged_dir: the newest main plus the folder's code and models; the project folder's unfinished work stays out; the answer names each", async () => {

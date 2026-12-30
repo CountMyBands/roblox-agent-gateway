@@ -374,6 +374,61 @@ test('change and source_dir name one game, one at a time, and change lists files
   assert.equal(w.opens().length, 0);
 });
 
+/** A staged folder: a changed file, and a model that goes under one of the project's folders. */
+function stagedWorld(o = {}) {
+  const inserted = [];
+  const models = { readModelFile: (file) => ({ bytes: fs.readFileSync(file) }), insertModels: async (target, list) => { inserted.push({ target, list }); return o.problem?.(inserted.length) ?? null; } };
+  const w = world({ models, ...o });
+  const git = (...args) => execFileSync('git', args, { cwd: w.root, windowsHide: true, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@b.c', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@b.c' } }).trim();
+  const origin = tmp();
+  execFileSync('git', ['init', '--quiet', '--bare', '-b', 'main', origin], { windowsHide: true });
+  for (const args of [['init', '--quiet', '-b', 'main'], ['add', '-A'], ['commit', '--quiet', '-m', 'one'], ['remote', 'add', 'origin', origin], ['push', '--quiet', 'origin', 'main']]) git(...args);
+  w.write('src/Client/Hud.luau', 'return "half done');
+  const staged = tmp();
+  const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(staged, rel)), { recursive: true }); fs.writeFileSync(path.join(staged, rel), text); };
+  put('src/src/Server/Round.luau', 'return "staged"');
+  put('Shop.rbxmx', '<roblox version="4"><Item class="Folder" referent="R0"><Properties><string name="Name">Shop</string></Properties></Item></roblox>');
+  put('staged.json', JSON.stringify({ code: 'src', models: [{ file: 'Shop.rbxmx', parent: 'ReplicatedStorage.Client', roots: 'Shop', instances: 1, replace: true }] }));
+  return { ...w, staged, put, inserted };
+}
+
+test("staged_dir: the copy gets the folder's code and models before anything is checked, and the answer says what it took", async () => {
+  const w = stagedWorld();
+  const { shown, value } = await w.run({ project: 'Game', staged_dir: w.staged });
+  assert.equal(shown.verdict, 'passed', shown.reason);
+  const { scripts } = w.copies.get('agent:copy1');
+  assert.deepEqual([scripts.get('ServerStorage.Server.Round').source, scripts.get('ReplicatedStorage.Client.Hud').source], ['return "staged"', 'return "hud"'], "the folder's code on main, not the project folder's unfinished work");
+  assert.deepEqual(w.inserted.map((i) => [i.target, i.list.map((m) => [m.name, m.bytes.length > 0])]), [['agent:copy1', [['Shop.rbxmx', true]]]]);
+  const order = w.calls.map((c) => c.tool);
+  assert.ok(order.indexOf('modelsStage') >= 0 && order.indexOf('modelsStage') < order.indexOf('modelsPlace') && w.checks[0].at > order.indexOf('modelsPlace'), 'boxes, then their places, then the check');
+  assert.equal(shown.code.source, 'staged_dir');
+  assert.deepEqual(shown.code.staged.models.map((m) => [m.file, m.parent, m.instances]), [['Shop.rbxmx', 'ReplicatedStorage.Client', 1]]);
+  assert.deepEqual(value.copies[0].staged_models, [{ file: 'Shop.rbxmx', parent: 'ReplicatedStorage.Client', replaced: 1 }]);
+});
+
+test("staged_dir: models that did not reach a copy get a fresh one; ones its place does not take are the caller's, in one copy", async () => {
+  const once = stagedWorld({ problem: (n) => (n === 1 ? 'Shop.rbxmx: the link dropped' : null) });
+  const again = await once.run({ project: 'Game', staged_dir: once.staged });
+  assert.equal(again.shown.verdict, 'passed', again.shown.reason);
+  assert.equal(once.opens().length, 2);
+
+  const taken = stagedWorld({ studio: (kind) => (kind === 'modelsPlace' ? text('MODELS_ERROR Shop.rbxmx: ReplicatedStorage.Client has 2 children named Assets') : undefined) });
+  const { shown } = await taken.run({ project: 'Game', staged_dir: taken.staged });
+  assert.deepEqual([shown.verdict, shown.fault], ['untested', 'yours']);
+  assert.match(shown.reason, /Shop\.rbxmx: ReplicatedStorage\.Client has 2 children named Assets/);
+  assert.deepEqual([taken.opens().length, taken.ran()], [1, []]);
+});
+
+test('staged_dir is refused at once with source_dir, as a relative path, or without its list', async () => {
+  const w = stagedWorld();
+  for (const [args, said] of [[{ staged_dir: w.staged, source_dir: w.root }, /not both/], [{ staged_dir: 'staged' }, /full path/], [{ staged_dir: tmp() }, /staged\.json/], [{ project: 'all', staged_dir: w.staged }, /one project, not 'all'/]]) {
+    const { shown } = await w.run({ project: 'Game', ...args });
+    assert.equal(shown.verdict, 'refused', JSON.stringify(args));
+    assert.match(shown.error ?? shown.reason, said);
+  }
+  assert.equal(w.opens().length, 0);
+});
+
 test("change and source_dir: the newest main plus only the files named; the folder's other unfinished work is not tested", async () => {
   const w = world();
   const git = (cwd, ...args) => execFileSync('git', args, { cwd, windowsHide: true, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@b.c', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@b.c' } }).trim();
