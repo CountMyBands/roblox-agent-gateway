@@ -320,8 +320,10 @@ test('Install puts Blender on a machine from the dashboard: how it goes shows, a
     assert.deepEqual(x.gw.features.blender.running('laptop'), ['Blender being installed on laptop']);
     installer.set({ state: 'running', step: 'downloading', percent: 40 });
     await waitFor(async () => (await blenderAt(x)).install?.percent === 40, 5000, 'its progress');
+    const link = () => x.gw.devices.describe('laptop');
+    const was = link().connectedAt;
     x.dropLink();
-    await waitFor(async () => x.gw.devices.describe('laptop').connected, 5000, 'the link to be back');
+    await waitFor(async () => link().connected && link().connectedAt !== was, 15000, 'the link to be back');
     assert.deepEqual((await blenderAt(x)).versions, [], 'a link that came back does not make it forgotten');
     installer.set({ state: 'done', version: '5.3.1' });
     blender.add('5.3.1');

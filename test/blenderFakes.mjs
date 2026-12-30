@@ -78,10 +78,14 @@ export async function withLaptop({ hub = null, blender = fakeBlender({ do: expor
     const res = await fetch(`${base}/api${route}`, { method, headers: { 'content-type': 'application/json', [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() }, ...(body ? { body: JSON.stringify(body) } : {}) });
     return { status: res.status, body: await res.json() };
   };
-  const made = await api('POST', '/devices/pairing', {});
-  await app.pair({ hubUrl: /** @type {string} */ (gw.devices.base), code: made.body.code });
-  app.start();
-  await waitFor(() => gw.devices.describe('laptop').connected && gw.backends.get('laptop')?.state === 'connected' && gw.backends.get('win')?.state === 'connected', 15000, 'the machines to connect');
+  const close = async () => { await app.stop(); await gw.close(); };
+  // Closed when it can't start too: a machine left running keeps its test file from ever ending.
+  try {
+    const made = await api('POST', '/devices/pairing', {});
+    await app.pair({ hubUrl: /** @type {string} */ (gw.devices.base), code: made.body.code });
+    app.start();
+    await waitFor(() => gw.devices.describe('laptop').connected && gw.backends.get('laptop')?.state === 'connected' && gw.backends.get('win')?.state === 'connected', 15000, 'the machines to connect');
+  } catch (e) { await close(); throw e; }
   for (const v of values) gw.store.set({ by: 'test', ...v });
   return {
     gw, app, api, dataDir, blender, dropLink: () => sockets.at(-1)?.terminate(),
@@ -92,7 +96,7 @@ export async function withLaptop({ hub = null, blender = fakeBlender({ do: expor
       const r = await gw.router.call(name, { intent: 'test', ...args }, { session });
       return { ...(r.structuredContent ?? {}), text: r.content?.[0]?.text ?? '', isError: r.isError === true };
     },
-    close: async () => { await app.stop(); await gw.close(); },
+    close,
   };
 }
 export const allow = (/** @type {string} */ target, value = true) => ({ rule: 'blender.allowed', scope: 'machine', target, value });
