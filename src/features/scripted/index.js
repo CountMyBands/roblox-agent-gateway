@@ -78,7 +78,7 @@ import { placeScriptEntries } from './placeScripts.js';
 import { sourceHash } from './layers.js';
 import { casesRan, compactAnswer, pageAnswer, verdictIsError, verdictOf } from './answer.js';
 import {
-  PLAYTESTS_SCRIPTED_SOURCES_WRONG_TEXT, PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES, PLAYTESTS_SCRIPTED_DELIVERY_TEXT, PLAYTESTS_SCRIPTED_CLIENT_SEES_TEXT, PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT, PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_NO_LIST_TEXT, PLAYTESTS_SCRIPTED_REMOVED_TEXT, PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS,
+  PLAYTESTS_SCRIPTED_ASKED_CHANGED_TEXT, PLAYTESTS_SCRIPTED_SOURCES_WRONG_TEXT, PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES, PLAYTESTS_SCRIPTED_DELIVERY_TEXT, PLAYTESTS_SCRIPTED_CLIENT_SEES_TEXT, PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT, PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_NO_LIST_TEXT, PLAYTESTS_SCRIPTED_REMOVED_TEXT, PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS,
   PLAYTESTS_MACHINE_GAME_FAULT_TEXT, PLAYTESTS_MACHINE_TRIAL_CLIENTS, PLAYTESTS_MACHINE_TRIAL_DID_TEXT, PLAYTESTS_MACHINE_VERDICT_TEXT, PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR, PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT, PLAYTESTS_SCRIPTED_REPORT_UNREADABLE_TEXT, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT,
 } from '../../constants/playtests.js';
 import { createAgentTests } from './agentTests.js';
@@ -922,9 +922,11 @@ export function createFeature(ctx) {
    * @param {boolean} [front] it waited its turn once already (PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES): it goes first in line
    * @param {Set<string>} [avoid] machines that could not run it before (runShare): another one takes it while there is one
    * @param {() => boolean} [ready] its hub save has settled (default: at once)
+   * @param {HeldPlace|null} [held] the place its run took while its folder was not quiet yet: this one stands there now
    * @returns {Promise<Slot>}
    */
-  async function takeSlot(label, queued, group, onMove, weight = 1, front = false, avoid = undefined, ready = () => true) {
+  async function takeSlot(label, queued, group, onMove, weight = 1, front = false, avoid = undefined, ready = () => true, held = null) {
+    const at = held?.handOver() ?? -1;
     if (!slotQueue.length && ready()) {
       const machines = machinesNow();
       // Playtests here, or agents' Play, off everywhere: straight on to open(), which refuses and says so.
@@ -935,26 +937,108 @@ export function createFeature(ctx) {
       if (m !== null) { pickedDecision(label, m, machines); take(m, w); return { machine: m, weight: w }; }
     }
     if (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE && queued() && endsQueued()) endForUpdate(label);
+    const ahead = front ? 0 : at >= 0 ? at : slotQueue.length;
     // Only waiting on its own hub save, with nobody ahead: no hold to record.
     if (ready() || slotQueue.length) {
       const needs = weight > 1 ? `${weight} copy slots on one machine (a server and its players count as copies)` : 'a copy slot';
       const taken = slotsText();
       activity.decide({
         rule: weight > 1 ? 'playtests.scripted.maxClients' : 'testCopies.maxPerMachine', action: 'hold',
-        summary: `${label} waits in line for ${needs}: ${taken || outText() || 'no machine in Playtest or Both mode can take a copy now'}, and ${front ? 0 : slotQueue.length} ${!front && slotQueue.length === 1 ? 'run waits' : 'runs wait'} ahead${front ? ' (it goes first: its last copy was on a machine that could not run it)' : ''}`,
-        detail: { running: runningNow(), slots: Object.fromEntries(busy), label, ahead: front ? 0 : slotQueue.length, weight },
+        summary: `${label} waits in line for ${needs}: ${taken || outText() || 'no machine in Playtest or Both mode can take a copy now'}, and ${ahead} ${ahead === 1 ? 'run waits' : 'runs wait'} ahead${front ? ' (it goes first: its last copy was on a machine that could not run it)' : ''}`,
+        detail: { running: runningNow(), slots: Object.fromEntries(busy), label, ahead, weight },
       });
     }
     return new Promise((resolve, reject) => {
       if (!slotQueue.length) noMachineSince = null;
       /** @type {SlotWaiter} */
       const waiter = { group, label, weight, backfilled: 0, avoid, ready, queued, resolve, reject, moved: onMove };
-      if (front) slotQueue.unshift(waiter); else slotQueue.push(waiter);
+      slotQueue.splice(ahead, 0, waiter);
       onMove();
       // A multi-client run at the front may let this one into a free slot (PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS);
       // a machine may have room the line has not looked at yet.
       if (admit()) moved();
     });
+  }
+  /**
+   * A run's place in line while its project folder is not quiet yet (sources.js freeze). It would wait there anyway: it
+   * keeps looking meanwhile, and its first copy goes on from the same place (takeSlot). Its turn coming while the folder
+   * still changes is the last look's: the slot is held for that look alone.
+   * @typedef {import('./sources.js').InLine & {group: Group, settled: () => void, handOver: () => number, leave: () => void}} HeldPlace
+   * @param {Project} project @param {RunCallCtx} callCtx @returns {HeldPlace}
+   */
+  function heldPlace(project, callCtx) {
+    const label = fill(PLAYTESTS_SCRIPTED_RUN_LABEL, { project: project.name });
+    const who = callCtx.runId ? `${label} (${callCtx.runId})` : label;
+    const queued = () => !callCtx.started?.();
+    /** @type {Group} */
+    const group = { phase: 'queued', doing: '', target: null, suites: [], room: null };
+    /** @type {SlotWaiter|null} */
+    let waiter = null;
+    /** @type {Slot|null} */
+    let slot = null;
+    /** @type {Error|null} it was cancelled, or an update ended it */
+    let ended = null;
+    let joined = false;
+    let why = '';
+    let readyAt = Infinity;
+    let wake = () => {};
+    const ready = () => now() >= readyAt;
+    const tell = () => { group.doing = `${why}; ${lineText(group)}`; callCtx.progress?.(group.doing); };
+    const enter = (/** @type {number} */ at) => {
+      waiter = {
+        group, label: who, weight: 1, backfilled: 0, ready, queued, moved: tell,
+        resolve: (got) => { slot = got; waiter = null; wake(); },
+        reject: (e) => { ended = e; waiter = null; wake(); },
+      };
+      slotQueue.splice(at, 0, waiter);
+    };
+    const check = () => { if (ended) throw ended; };
+    return {
+      group,
+      join(text, at) {
+        check();
+        readyAt = at;
+        if (joined && text === why) return;
+        why = text;
+        if (!joined) {
+          if (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE && queued() && endsQueued()) endForUpdate(who);
+          joined = true;
+          if (!slotQueue.length) noMachineSince = null;
+          enter(slotQueue.length);
+          callCtx.groups?.push(group);
+          callCtx.placed?.();
+        }
+        tell();
+      },
+      up() { check(); return slot !== null; },
+      async rest(ms) {
+        const woken = new Promise((/** @type {(v: void) => void} */ resolve) => { wake = resolve; });
+        if (admit()) moved();
+        if (!slot && !ended) await Promise.race([sleep(ms), woken]);
+        check();
+      },
+      settled() {
+        readyAt = Infinity;
+        if (!slot) return;
+        // Its code still has to be built before its copy: whoever is ready takes the slot meanwhile, and this run is next.
+        const { machine, weight } = slot;
+        slot = null;
+        enter(0);
+        giveSlot(machine, weight);
+      },
+      handOver() {
+        const mine = callCtx.groups?.indexOf(group) ?? -1;
+        if (mine >= 0) callCtx.groups?.splice(mine, 1);
+        const at = waiter ? slotQueue.indexOf(waiter) : -1;
+        if (at >= 0) slotQueue.splice(at, 1);
+        waiter = null;
+        return at;
+      },
+      leave() {
+        const at = this.handOver();
+        if (slot) { const { machine, weight } = slot; slot = null; giveSlot(machine, weight); } else if (at >= 0) moved();
+      },
+    };
   }
   /** Gives back n slots on a machine: the first ready one in line takes them once its whole weight fits there (first come, first served). @param {string|null} machine @param {number} [n] */
   function giveSlot(machine, n = 1) {
@@ -1048,12 +1132,12 @@ export function createFeature(ctx) {
   /**
    * How many copies a game's suites spread over now (PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS): one while anyone
    * waits in line, else no more than the slots free now.
-   * @param {number} asked @param {string} label @param {number} suiteCount
+   * @param {number} asked @param {string} label @param {number} suiteCount @param {Group} own  the run's own held place in line, not counted
    * @returns {{copies: number, why: string|null}} why: why fewer than asked
    */
-  function copiesNow(asked, label, suiteCount) {
+  function copiesNow(asked, label, suiteCount, own) {
     if (!PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS || asked <= 1) return { copies: asked, why: null };
-    const waiting = slotQueue.length + launchWaiting + roomWaiting();
+    const waiting = slotQueue.filter((w) => w.group !== own).length + launchWaiting + roomWaiting();
     const slots = slotsNow();
     const free = slots - runningNow();
     const copies = waiting > 0 ? 1 : Math.max(1, Math.min(asked, free));
@@ -1935,9 +2019,10 @@ export function createFeature(ctx) {
    *   settings: the place this copy plays as and the run's overrides, set in its settings before the harness, Units and Play
    *     (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY; placeRows.js)
    *   lag: run_playtest network's delay (seconds; 0: none), in this copy's Play only (PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE)
+   *   held: the run's place in line from when its folder was not quiet yet (heldPlace)
    *   saved: the run's hub save, started as it joined the line (copies.saveFirst); without it this share starts its own
    */
-  async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, sessions, suiteTimeoutMs, device, orientation, clip, onOpened, clients = 1, wired = [], front = false, avoid = undefined, settings = null, lag = 0, saved = null, code }) {
+  async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, sessions, suiteTimeoutMs, device, orientation, clip, onOpened, clients = 1, wired = [], front = false, avoid = undefined, settings = null, lag = 0, saved = null, held = null, code }) {
     // A copy whose sessions start a server and clients holds a slot for each of them (clients + 1) while they run.
     // All of them on one machine, at most as many as the machine with the most slots has (takeSlot).
     const weight = clients > 1 ? clients + 1 : 1;
@@ -1986,7 +2071,7 @@ export function createFeature(ctx) {
     const who = callCtx.runId ? `${label} (${callCtx.runId})` : label;
     const joinedAt = now();
     /** @type {Slot} */
-    const slot = await takeSlot(who, () => !callCtx.started?.(), group, inLine, weight, front, avoid, () => saveSettled);
+    const slot = await takeSlot(who, () => !callCtx.started?.(), group, inLine, weight, front, avoid, () => saveSettled, held);
     const slotAt = now();
     // What its slots are for, as Devices lists them and the "full" texts count them (holdsNow): starting until its copy opens.
     /** @type {Hold} */
@@ -2571,11 +2656,14 @@ export function createFeature(ctx) {
     const halted = () => { halt(callCtx); if (stopping) throw new Error('the gateway is stopping'); };
     // Fetching main, or another checkout's work, may take a while: the call has its answer meanwhile.
     if (args.change || args.source_dir || args.staged_dir) callCtx.placed?.();
+    const held = heldPlace(project, callCtx);
     /** @type {import('./sources.js').Frozen} */
     let frozen;
     try {
-      frozen = await sources().freeze({ id, project, change: args.change ?? null, sourceDir: args.source_dir ?? null, stagedDir: args.staged_dir ?? null, halt: halted, say: callCtx.progress });
+      frozen = await sources().freeze({ id, project, change: args.change ?? null, sourceDir: args.source_dir ?? null, stagedDir: args.staged_dir ?? null, halt: halted, say: callCtx.progress, line: held });
+      held.settled();
     } catch (e) {
+      held.leave();
       const { fault } = /** @type {*} */ (e) ?? {};
       return { ...base, ok: false, error: errorText(e), fault: isFault(fault) ? fault : 'gateway' };
     }
@@ -2587,8 +2675,9 @@ export function createFeature(ctx) {
           id, from: { id: project.id, name: project.name, folderPath: path.dirname(project.projectPath) }, projectFile: frozen.projectFile, placeIds: frozen.placeIds, marker: frozen.marker,
         }));
       }
-      return await runFrozen({ project, args, callCtx, onOpened, started, base, frozen, served });
+      return await runFrozen({ project, args, callCtx, onOpened, started, base, frozen, served, held });
     } finally {
+      held.leave();
       const done = (async () => {
         await served?.close();
         await frozen.drop();
@@ -2597,6 +2686,33 @@ export function createFeature(ctx) {
       tails.add(done);
       void done.finally(() => tails.delete(done));
     }
+  }
+
+  /**
+   * PLAYTESTS_SCRIPTED_ASKED_CHANGED_TEXT, or null when nothing the run was asked for changed between the call and
+   * code.taken_at: a suite it names, the unit tests, or the module it overrides (its file, or one in its folder).
+   * @param {{frozen: import('./sources.js').Frozen, tests: Tests, suites: string[], wantUnits: boolean, module: string|null}} o
+   */
+  function askedChanged({ frozen, tests, suites, wantUnits, module }) {
+    if (!frozen.changed.length) return null;
+    const all = frozen.changed.map((name) => path.resolve(frozen.repoDir, name));
+    /** The test modules of a folder that changed. @param {string|null} dir @param {string} folder */
+    const modules = (dir, folder) => {
+      const top = dir && path.join(dir, folder);
+      return top ? all.map((at) => path.relative(top, at)).filter((rel) => rel && !rel.startsWith('..') && !path.isAbsolute(rel)).map((rel) => rel.split(path.sep)[0].replace(/(\.meta\.jsonc?|\.luau?)$/i, '')) : [];
+    };
+    const inSuites = new Set([...modules(tests.serverDir, SUITES_FOLDER), ...modules(tests.clientDir, SUITES_FOLDER)]);
+    const names = suites.filter((name) => inSuites.has(name)).map((name) => `suite ${name}`);
+    if (wantUnits && modules(tests.serverDir, UNITS_FOLDER).length) names.push('the unit tests');
+    const where = module ? resolveModule(frozen.projectFile, module, files) : null;
+    if (where && 'path' in where) {
+      const changed = all.some((at) => {
+        const found = /\.luau?$/i.test(at) ? resolveModule(frozen.projectFile, at, files) : null;
+        return found && 'path' in found && where.path.every((name, i) => found.path[i] === name);
+      });
+      if (changed) names.push(`overrides_module ${module}`);
+    }
+    return names.length ? fill(PLAYTESTS_SCRIPTED_ASKED_CHANGED_TEXT, { what: namesText(names), time: frozen.code.taken_at.slice(11, 19) }) : null; // not-a-rule: the time in an ISO date
   }
 
   /**
@@ -2677,9 +2793,9 @@ export function createFeature(ctx) {
 
   /**
    * @param {{project: Project, args: Record<string, *>, callCtx: RunCallCtx, onOpened: (target: string) => void, started: number, base: {project: {id: string, name: string}},
-   *   frozen: import('./sources.js').Frozen, served: import('../rojo/exports.js').Served|null}} o
+   *   frozen: import('./sources.js').Frozen, served: import('../rojo/exports.js').Served|null, held: HeldPlace}} o
    */
-  async function runFrozen({ project, args, callCtx, onOpened, started, base, frozen, served }) {
+  async function runFrozen({ project, args, callCtx, onOpened, started, base: game, frozen, served, held }) {
     const label = fill(PLAYTESTS_SCRIPTED_RUN_LABEL, { project: project.name });
     const repoDir = path.dirname(project.projectPath);
     const tests = discoverTests(frozen.repoDir, files);
@@ -2692,6 +2808,8 @@ export function createFeature(ctx) {
     /** @type {string[]} */
     let suites = allSuites ? available : (Array.isArray(args.suites) ? args.suites : [args.suites]).map(String);
     if (args.unit === true && args.suites == null) suites = [];
+    const changedAsked = askedChanged({ frozen, tests, suites, wantUnits, module: args.overridePlan?.module ?? null });
+    const base = { ...game, ...(changedAsked ? { asked_changed: changedAsked } : {}) };
     // `-- manual` suites run only when named (PLAYTESTS_SCRIPTED_MANUAL_LINE): a suites 'all' pass leaves them out.
     const manual = allSuites ? suites.filter((name) => suiteManual(tests, name)) : [];
     if (manual.length) suites = suites.filter((name) => !manual.includes(name));
@@ -2776,7 +2894,7 @@ export function createFeature(ctx) {
     const code = { id: frozen.id, served, list: () => createScriptList({ root: structuredClone(root), fileOf: frozen.fileOf, placeList }), placeFile, models: frozen.models, ...(served ? { live } : {}) };
     const asked = Math.max(1, Math.min(Number(args.copies) || PLAYTESTS_SCRIPTED_DEFAULT_COPIES, maxCopies(), Math.max(1, soloCount)));
     // From here to taking the slots (runInCopy, up to its first wait) nothing waits, so the count holds.
-    const { copies, why } = soloCount > 1 ? copiesNow(asked, label, soloCount) : { copies: asked, why: null };
+    const { copies, why } = soloCount > 1 ? copiesNow(asked, label, soloCount, held.group) : { copies: asked, why: null };
     // A place's settings are written into its copies, so no copy is shared between places: each has at least one of its own.
     const [askedOf, copiesOf] = [spread(asked, solos), spread(copies, solos)];
     /** @type {{sessions: string[][], group: typeof byPlace[number]}[]} */
@@ -2797,7 +2915,7 @@ export function createFeature(ctx) {
     // The units play as the run's own place, so in the first copy that does.
     const unitsIn = (/** @type {number} */ i) => shares[i].group.units && (shares.findIndex((s) => s.group.units) === i || !PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY);
     const runs = await Promise.all(shares.map((share, i) => runShare(project, tests, label, callCtx, {
-      code, unit: wantUnits && unitsIn(i), saved, filter: args.filter, settings: share.group.settings, lag: Number(args.networkLag) || 0, suites: share.sessions.flat(), sessions: share.sessions, suiteTimeoutMs: PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS,
+      code, unit: wantUnits && unitsIn(i), saved, held: i === 0 ? held : null, filter: args.filter, settings: share.group.settings, lag: Number(args.networkLag) || 0, suites: share.sessions.flat(), sessions: share.sessions, suiteTimeoutMs: PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS,
       // Emulated devices are the copy's own Play client's; a multi-client test's clients are Studios of their own (its clip
       // records its first player's Studio).
       // `-- wire = true` meters a multi-client suite's clients (PLAYTESTS_SCRIPTED_WIRE_LINE); a suite without clients has no meter.
@@ -2829,7 +2947,7 @@ export function createFeature(ctx) {
       ...base,
       // Exactly what was tested: the frozen code, the place it was put in, and what each side of the copies confirmed.
       code: {
-        ...frozen.code, ...(served ? { scripts: code.list().summary() } : { note: PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT }),
+        ...frozen.code, ...(frozen.changed.length ? { changed_files: frozen.changed } : {}), ...(served ? { scripts: code.list().summary() } : { note: PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT }),
         ...(places.length ? { place_file: places.length === 1 ? places[0] : places } : {}), ...(shares.some((s) => s.group.settings?.modules.length) ? { overridden: [...new Set(shares.flatMap((s) => (s.group.settings?.modules ?? []).map((m) => m.path.join('.'))))].join(', ') } : {}),
         ...(checks.length ? checkedText(checks) : {}), ...(placeList ? { place_only_list: { file: placeFile, scripts: placeList.count } } : served ? { place_only_list: fill(PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_NO_LIST_TEXT, { file: placeFile }) } : {}), seconds: { freeze: round(frozen.ms / SECOND), list: round(listMs / SECOND) },
       },
@@ -3492,7 +3610,7 @@ export function createFeature(ctx) {
             ok: tested.every((r) => r.ok),
             seconds: round((now() - startedAt) / SECOND),
             failing: tested.filter((r) => !r.ok),
-            passing: tested.filter((r) => r.ok).map((r) => ({ project: r.project.name, units: passedText(r.units), suites: passedText(r.suites), seconds: r.seconds, ...(r.manual_note ? { manual_note: r.manual_note } : {}), ...(r.place_row ? { place_row: r.place_row } : {}), ...(r.other_place ? { other_place: r.other_place } : {}), ...(r.marks_not_read ? { marks_not_read: r.marks_not_read } : {}), ...(r.wire ? { wire: r.wire } : {}), ...(r.notes ? { notes: r.notes } : {}) })),
+            passing: tested.filter((r) => r.ok).map((r) => ({ project: r.project.name, units: passedText(r.units), suites: passedText(r.suites), seconds: r.seconds, ...(r.asked_changed ? { asked_changed: r.asked_changed } : {}), ...(r.manual_note ? { manual_note: r.manual_note } : {}), ...(r.place_row ? { place_row: r.place_row } : {}), ...(r.other_place ? { other_place: r.other_place } : {}), ...(r.marks_not_read ? { marks_not_read: r.marks_not_read } : {}), ...(r.wire ? { wire: r.wire } : {}), ...(r.notes ? { notes: r.notes } : {}) })),
             no_tests: results.filter((r) => r.untested).map((r) => r.project.name),
             ...(allOff ? { ok: false, error: leftOut.join(' '), fault: 'yours' } : {}),
           };

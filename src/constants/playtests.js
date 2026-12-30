@@ -2036,6 +2036,26 @@ export const PLAYTESTS_SCRIPTED_EXPORT_PARALLEL_FILES = 32;
 export const PLAYTESTS_SCRIPTED_EXPORT_SETTLE_PAUSE_MS = 250;
 
 /**
+ * Wait before looking again once playtests.scripted.settleSeconds is over and the run waits in line for its copy (ms).
+ *
+ * Why: the run would wait in line anyway, so it keeps looking for a quiet moment; one look at a project of 6,000 files costs
+ *   about half a second of processor time, and several runs may wait for an hour.
+ * Applies to: run_playtest
+ * Learned from: three whole-folder runs untested in one morning while other agents were adding suites, 2026-12-30
+ */
+export const PLAYTESTS_SCRIPTED_EXPORT_LATE_PAUSE_MS = 5000;
+
+/**
+ * Said first in the answer when a suite the run asked for, its unit tests or its overrides_module changed between the call
+ * and the moment its code was taken. {what}: which; {time}: that moment (UTC).
+ *
+ * Why: a run's code may be taken well after the call, and its caller may have gone on editing: it must not take the answer
+ *   for one about what it had when it asked.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_ASKED_CHANGED_TEXT = '{what} changed after this run was asked for: it tested the project folder as it was at {time} UTC (code.changed_since_call has every file)';
+
+/**
  * The lowest marker a run's frozen project file carries among its place ids; a random one from here up names one run.
  *
  * Why: the Rojo server answering with it is the run's own, never another program or project on the same port. No Roblox
@@ -2134,7 +2154,7 @@ export const PLAYTESTS_SCRIPTED_STAGED_MODELS_SUBDIR = 'models';
  */
 export const PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT = 'nothing was tested: the project uses files that are not there: {names}';
 /** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT; the limit is playtests.scripted.settleSeconds. */
-export const PLAYTESTS_SCRIPTED_SOURCE_UNSETTLED_TEXT = 'nothing was tested: the project folder kept changing for {seconds} s, so no one version of it could be taken: {names}. Run again once it is quiet';
+export const PLAYTESTS_SCRIPTED_SOURCE_UNSETTLED_TEXT = 'nothing was tested: the project folder kept changing for {seconds} s, until a copy was free for the run, so no one version of it could be taken: {names}. Run again once it is quiet';
 /** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT. */
 export const PLAYTESTS_SCRIPTED_SOURCE_CONFLICT_TEXT = 'nothing was tested: source_dir has conflicts to resolve first: {names}';
 /** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT. */

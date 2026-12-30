@@ -12,7 +12,7 @@ import { Activity } from '../src/core/activity.js';
 import { createSources } from '../src/features/scripted/sources.js';
 import { diskLayer, sourceHash } from '../src/features/scripted/layers.js';
 import { discoverTests } from '../src/features/scripted/harness.js';
-import { PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN } from '../src/constants/playtests.js';
+import { PLAYTESTS_SCRIPTED_EXPORT_LATE_PAUSE_MS, PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN } from '../src/constants/playtests.js';
 
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-sources-')));
 const put = (root, files) => {
@@ -110,7 +110,75 @@ test('freeze: links become real files, folders outside the repo come along, and 
   assert.equal(read(path.join(at, 'Knit.lua')), 'return "knit"');
 
   fs.renameSync(path.join(both, 'framework'), path.join(both, 'gone'));
-  await assert.rejects(sources.freeze({ id: 'r2', project }), (e) => e.fault === 'yours' && /nothing was tested.*Framework \(a link to nothing\)/.test(e.message));
+  await assert.rejects(sources.freeze({ id: 'r2', project }), (e) => e.fault === 'yours' && /nothing was tested: the project uses files that are not there: src\/Server\/Framework \(a link to nothing: .*framework.src.?\)$/.test(e.message), 'named, with where it points');
+});
+
+/** A run's place in line: its turn comes at the nth rest. */
+const lineOf = (turnAt, onRest = () => {}) => {
+  const l = { joined: [], rests: [], join(why, at) { l.joined.push({ why, at }); }, up: () => l.rests.length >= turnAt, async rest(ms) { l.rests.push(ms); onRest(l.rests.length); } };
+  return l;
+};
+const changesUntil = (root, stop) => { let n = 0; return hooked({ onLook: (at) => { if (at.endsWith('default.project.json') && !stop()) put(root, { 'src/Server/Round.lua': `return ${++n}${'x'.repeat(n)}` }); } }); };
+
+test('freeze: while the run waits in line it keeps looking, takes the first quiet moment, and names what changed since the call', async () => {
+  const root = tmp();
+  const project = game(root);
+  put(root, { 'src/Server/Old.lua': 'return "old"' });
+  const line = lineOf(99, (n) => { if (n === 1) fs.rmSync(path.join(root, 'src/Server/Old.lua')); if (n === 2) put(root, { 'src/Server/New.lua': 'return "new"' }); });
+  const w = world({ values: { 'playtests.scripted.settleSeconds': 5 }, layer: changesUntil(root, () => line.rests.length >= 3) });
+  const run = await w.sources.freeze({ id: 'r1', project, line });
+  assert.equal(line.rests.length, 3, 'past the settle time it looks as long as it has no turn');
+  assert.ok(line.rests.every((ms) => ms === PLAYTESTS_SCRIPTED_EXPORT_LATE_PAUSE_MS));
+  assert.match(line.joined[0].why, /not quiet yet: src\/Server\/Round\.lua/);
+  assert.equal(read(path.join(run.repoDir, 'src/Server/Round.lua')), read(path.join(root, 'src/Server/Round.lua')));
+  assert.deepEqual(run.changed, ['src/Server/New.lua', 'src/Server/Old.lua', 'src/Server/Round.lua']);
+  assert.deepEqual(run.code.changed_since_call, { count: 3, names: 'src/Server/New.lua, src/Server/Old.lua, src/Server/Round.lua' });
+});
+
+test('freeze: a quiet folder takes no place in line and names nothing changed', async () => {
+  const project = game(tmp());
+  const line = lineOf(0);
+  const run = await world().sources.freeze({ id: 'r1', project, line });
+  assert.deepEqual([line.joined, line.rests, run.changed, run.code.changed_since_call], [[], [], [], undefined]);
+});
+
+test('freeze: its turn comes while the folder still changes: one more look, then untested with the files', async () => {
+  const root = tmp();
+  const project = game(root);
+  const line = lineOf(2);
+  const w = world({ values: { 'playtests.scripted.settleSeconds': 5 }, layer: changesUntil(root, () => false) });
+  await assert.rejects(w.sources.freeze({ id: 'r1', project, line }), (e) => e.fault === 'yours' && /kept changing.*src\/Server\/Round\.lua/.test(e.message));
+  assert.equal(line.rests.length, 2);
+  assert.deepEqual(left(w.exportsDir), []);
+});
+
+test('freeze: a project file caught half-written as its turn comes gets one more look, not a loop that holds the slot', async () => {
+  const root = tmp();
+  const project = game(root);
+  const line = lineOf(1);
+  let broken = 0;
+  let n = 0;
+  const w = world({ values: { 'playtests.scripted.settleSeconds': 5 }, layer: hooked({ onLook: (at) => {
+    if (!at.endsWith('default.project.json')) return;
+    if (line.up()) { broken++; fs.writeFileSync(project.projectPath, '{ "tree": '); } else put(root, { 'src/Server/Round.lua': `return ${++n}${'x'.repeat(n)}` });
+  } }) });
+  await assert.rejects(w.sources.freeze({ id: 'r1', project, line }), /default\.project\.json is not valid JSON/);
+  assert.equal(broken, 2);
+  assert.equal(line.rests.length, 1);
+});
+
+test('freeze: a link to nothing is waited for, never skipped; put right, its files count as changed since the call', async () => {
+  const both = tmp();
+  const root = path.join(both, 'game');
+  const project = game(root);
+  put(both, { 'framework/src/Knit.lua': 'return "knit"' });
+  link(path.join(both, 'framework', 'src'), path.join(root, 'src/Server/Framework'));
+  fs.renameSync(path.join(both, 'framework'), path.join(both, 'gone'));
+  const line = lineOf(99, (n) => { if (n === 1) put(root, { 'src/Server/Round.lua': 'return "later"' }); if (n === 2) fs.renameSync(path.join(both, 'gone'), path.join(both, 'framework')); });
+  const run = await world({ values: { 'playtests.scripted.settleSeconds': 1 } }).sources.freeze({ id: 'r1', project, line });
+  assert.match(line.joined[0].why, /src\/Server\/Framework \(a link to nothing: /);
+  assert.equal(read(path.join(run.repoDir, 'src/Server/Framework/Knit.lua')), 'return "knit"');
+  assert.deepEqual(run.changed, ['src/Server/Framework/Knit.lua', 'src/Server/Round.lua'], 'also what changed while the link was dead');
 });
 
 test('freeze: a path the project names that is not there, and a project file that is not JSON, are the caller\'s', async () => {

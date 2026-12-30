@@ -18,7 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   PLAYTESTS_SCRIPTED_EXPORTS_FULL_TEXT, PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN,
-  PLAYTESTS_SCRIPTED_EXPORT_SETTLE_PAUSE_MS, PLAYTESTS_SCRIPTED_LAYOUT_FILES, PLAYTESTS_SCRIPTED_LAYOUT_HARNESS_FOLDER, PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_DEPTH,
+  PLAYTESTS_SCRIPTED_EXPORT_LATE_PAUSE_MS, PLAYTESTS_SCRIPTED_EXPORT_SETTLE_PAUSE_MS, PLAYTESTS_SCRIPTED_LAYOUT_FILES, PLAYTESTS_SCRIPTED_LAYOUT_HARNESS_FOLDER, PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_DEPTH,
   PLAYTESTS_SCRIPTED_STAGED_CHANGED_TEXT, PLAYTESTS_SCRIPTED_STAGED_MODELS_SUBDIR,
   PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_ROOT, PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT, PLAYTESTS_SCRIPTED_SOURCE_UNSETTLED_TEXT,
 } from '../../constants/playtests.js';
@@ -38,7 +38,7 @@ import { readStaged } from './staged.js';
  * @typedef {import('./layers.js').FileNode} FileNode
  * @typedef {import('./layers.js').DirNode} DirNode
  *
- * @typedef {{files: Map<string, FileNode>, dirs: Set<string>, projects: Map<string, *>}} Plan  by absolute path as the project names it
+ * @typedef {{files: Map<string, FileNode>, dirs: Set<string>, projects: Map<string, *>, dead: Map<string, string>}} Plan  by absolute path as the project names it; dead: links to nothing, and where they point
  *
  * @typedef {object} CodeInfo  what a run says it tested (the answer's code)
  * @property {'folder'|'change'|'source_dir'|'staged_dir'} source
@@ -46,7 +46,8 @@ import { readStaged } from './staged.js';
  * @property {string} hash     the export's hash: every file's place and content
  * @property {number} files
  * @property {number} mb
- * @property {string} taken_at
+ * @property {string} taken_at  when its last look at the folder began: the code is the folder as it was then
+ * @property {{count: number, names: string}} [changed_since_call]  files that changed, came or went between the call and taken_at
  * @property {{branch: string, commit: string}} [main]
  * @property {string[]} [change]
  * @property {string[]} [unused_change]
@@ -65,6 +66,7 @@ import { readStaged } from './staged.js';
  * @property {boolean} mapsFiles   whether the project maps any file
  * @property {CodeInfo} code
  * @property {(import('./staged.js').StagedModel & {read: () => Promise<Buffer>})[]} models  staged_dir's models, in the order they go into a copy
+ * @property {string[]} changed  the files that changed, came or went between the call and code.taken_at, as paths from the project file's folder
  * @property {import('./placeScripts.js').PlaceScripts} placeScripts  the project's list of the scripts only its place has
  * @property {(sourceHash: string, name: string) => string|null} fileOf  the project file a script's source came from
  * @property {number} ms
@@ -120,12 +122,20 @@ export async function harnessDirsIn(layer, repoDir) {
 }
 
 /**
+ * A run's place in line while its folder is not quiet yet (index.js).
+ * @typedef {object} InLine
+ * @property {(why: string, readyAt: number) => void} join  takes the place (once; later calls say what still changes); its turn comes at readyAt at the earliest
+ * @property {() => boolean} up  its turn has come: a machine is free for its copy
+ * @property {(ms: number) => Promise<void>} rest  waits this long, or until its turn comes
+ */
+
+/**
  * Everything the project uses. Throws (the caller's to fix) when it names something that is not there.
  * @param {Layer} layer @param {string} projectFile @returns {Promise<Plan>}
  */
 export async function planOf(layer, projectFile) {
   /** @type {Plan} */
-  const plan = { files: new Map(), dirs: new Set(), projects: new Map() };
+  const plan = { files: new Map(), dirs: new Set(), projects: new Map(), dead: new Map() };
   const read = async (/** @type {FileNode} */ node) => {
     let text = '';
     await layer.read([node], async (_f, bytes) => { text = bytes.toString('utf8'); });
@@ -135,11 +145,12 @@ export async function planOf(layer, projectFile) {
   async function addDir(at, dir, above) {
     if (above.includes(dir.real) || plan.dirs.has(at)) return;
     plan.dirs.add(at);
-    await Promise.all((await layer.list(dir)).map(async ({ name, node }) => {
+    await Promise.all((await layer.list(dir)).map(async ({ name, node, to }) => {
       const inner = path.join(at, name);
       if (name === '.git') return;
-      if (!node) throw sourceError(fill(PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT, { names: `${inner} (a link to nothing)` }), 'yours');
-      if (node.kind === 'dir') await addDir(inner, node, [...above, dir.real]);
+      // Whoever works there may be about to put it right: the folder is not quiet while it has one (freeze).
+      if (!node) plan.dead.set(inner, to ?? '');
+      else if (node.kind === 'dir') await addDir(inner, node, [...above, dir.real]);
       else {
         plan.files.set(inner, node);
         if (PROJECT_FILE.test(name)) await addProject(inner, node, false);
@@ -238,11 +249,12 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
 
   /**
    * Freezes a project's code for one run.
-   * @param {{id: string, project: {name: string, projectPath: string}, change?: string[]|null, sourceDir?: string|null, stagedDir?: string|null, halt?: () => void, say?: (text: string) => void}} o
-   *   halt: throws once the run is cancelled
+   * @param {{id: string, project: {name: string, projectPath: string}, change?: string[]|null, sourceDir?: string|null, stagedDir?: string|null, halt?: () => void, say?: (text: string) => void, line?: InLine|null}} o
+   *   halt: throws once the run is cancelled; line: the run's place in line, taken when the folder is not quiet at once: it is
+   *   looked at until the first quiet moment, at the longest until the run's turn comes. Without one, until playtests.scripted.settleSeconds is over.
    * @returns {Promise<Frozen>}
    */
-  async function freeze({ id, project, change = null, sourceDir = null, stagedDir = null, halt = () => {}, say = () => {} }) {
+  async function freeze({ id, project, change = null, sourceDir = null, stagedDir = null, halt = () => {}, say = () => {}, line = null }) {
     const started = now();
     const dir = path.join(root, id.replace(/[^A-Za-z0-9_-]+/g, '-')); // not-a-rule: file-name characters
     used.add(dir);
@@ -266,25 +278,57 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
       const settleMs = Math.max(0, Number(rules.get('playtests.scripted.settleSeconds')) || 0) * SECOND;
       const marker = randomInt(PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN, PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN * 2); // not-a-rule: any number in one range
       say(`freezing ${project.name}'s code for this run`);
+      const settleBy = now() + settleMs;
+      const nameOf = (/** @type {string} */ at) => path.relative(path.dirname(project.projectPath), at).replaceAll('\\', '/');
+      const expired = () => now() >= settleBy && (!line || line.up());
+      /** When the look that is being used began: the code is the folder as it was then. */
+      let takenAt = now();
+      /** @param {string} why what is not quiet, for whoever waits for the run */
+      const pause = async (why) => {
+        halt();
+        line?.join(why, settleBy);
+        await (line && now() >= settleBy && !line.up() ? line.rest(PLAYTESTS_SCRIPTED_EXPORT_LATE_PAUSE_MS) : sleep(PLAYTESTS_SCRIPTED_EXPORT_SETTLE_PAUSE_MS));
+        halt();
+      };
+      /** One look at the whole of it. After the first, a project file caught half-written, or a folder being replaced, is looked at again. */
+      const look = async () => {
+        /** @type {number|null} */
+        let since = null;
+        for (;;) {
+          takenAt = now();
+          try { return await planOf(from.layer, project.projectPath); } catch (e) {
+            since ??= takenAt;
+            // Its turn has come: one more look, as the slot is held for it.
+            if (now() >= since + settleMs || (since !== takenAt && expired())) throw e;
+            await pause(errorText(e));
+          }
+        }
+      };
       let plan = await planOf(from.layer, project.projectPath);
       /** @type {Map<string, {stamp: string, hash: string, script: string|null, size: number}>} what was copied, by the path the project names */
       const copied = new Map();
       /** @type {string|null} */
       let base = null;
       const out = (/** @type {string} */ at) => path.join(dir, 'files', path.relative(/** @type {string} */ (base), at));
-      const settleBy = now() + settleMs;
-      /** The next look: a project file caught half-written, or a folder being replaced, is looked at again until the limit. */
-      const lookAgain = async () => {
-        for (;;) {
-          try { return await planOf(from.layer, project.projectPath); } catch (e) {
-            if (now() >= settleBy) throw e;
-            halt();
-            await sleep(PLAYTESTS_SCRIPTED_EXPORT_SETTLE_PAUSE_MS);
-          }
-        }
-      };
+      /** Each file's content when the run was asked for, by the same path. @type {Map<string, string>} */
+      const atCall = new Map();
+      const differs = () => ({
+        todo: [...plan.files].filter(([at, node]) => copied.get(at)?.stamp !== node.stamp), gone: [...copied.keys()].filter((at) => !plan.files.has(at)),
+        dead: [...plan.dead].map(([at, to]) => `${nameOf(at)} (a link to nothing${to ? `: ${to}` : ''})`),
+      });
       for (let looks = 0; ; looks++) {
         halt();
+        let { todo, gone, dead } = differs();
+        const moving = () => todo.length + gone.length > 0;
+        if (looks > 0 && (dead.length || (looks > 1 && moving()))) {
+          const names = namesText([...[...todo.map(([at]) => at), ...gone].map(nameOf), ...dead]);
+          if (expired()) throw sourceError(moving() ? fill(PLAYTESTS_SCRIPTED_SOURCE_UNSETTLED_TEXT, { seconds: Math.round((now() - started) / SECOND), names }) : fill(PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT, { names }), 'yours');
+          await pause(`${project.name}'s folder is not quiet yet: ${names}`);
+          // Long since the last look: another one now, so a quiet moment as short as a look is enough.
+          if (dead.length || now() >= settleBy) { plan = await look(); ({ todo, gone, dead } = differs()); }
+          if (dead.length && !moving()) continue;
+        }
+        if (looks > 0 && !dead.length && !moving()) break;
         const common = commonFolder([path.dirname(project.projectPath), ...plan.dirs, ...[...plan.files.keys()].map((f) => path.dirname(f))]);
         if (!common) throw sourceError(`${project.name}'s Rojo project uses files on more than one drive, which a test run cannot copy together`, 'yours');
         if (base !== common) {
@@ -295,13 +339,7 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
           await fs.promises.rm(path.join(dir, 'files'), { recursive: true, force: true });
           base = common;
         }
-        const todo = [...plan.files].filter(([at, node]) => copied.get(at)?.stamp !== node.stamp);
-        const gone = [...copied.keys()].filter((at) => !plan.files.has(at));
-        if (looks > 0 && !todo.length && !gone.length) break;
-        if (looks > 1 && now() >= settleBy) {
-          throw sourceError(fill(PLAYTESTS_SCRIPTED_SOURCE_UNSETTLED_TEXT, { seconds: Math.round(settleMs / SECOND), names: namesText([...todo.map(([at]) => at), ...gone].map((at) => path.relative(path.dirname(project.projectPath), at).replaceAll('\\', '/'))) }), 'yours');
-        }
-        if (looks > 1) await sleep(PLAYTESTS_SCRIPTED_EXPORT_SETTLE_PAUSE_MS);
+        if (!copied.size) ({ todo, gone, dead } = differs());
         await each([...new Set([...plan.dirs, ...[...plan.files.keys()].map((f) => path.dirname(f))])], async (at) => { await fs.promises.mkdir(out(at), { recursive: true }); });
         for (const at of gone) { forget(out(at), written.get(out(at))); written.delete(out(at)); copied.delete(at); await fs.promises.rm(out(at), { force: true }); }
         /** @type {Map<FileNode, string[]>} */
@@ -311,6 +349,7 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
           halt();
           const hash = sha256(bytes);
           for (const at of places.get(node) ?? []) {
+            if (looks === 0) atCall.set(at, hash);
             // A project file with a path from the drive's root would read the live folder: made relative.
             const value = plan.projects.get(at);
             const own = value && (at === project.projectPath || JSON.stringify(relativePaths(value.tree, path.dirname(at))) !== JSON.stringify(value.tree))
@@ -320,8 +359,10 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
             copied.set(at, { stamp: node.stamp, hash, size: bytes.length, script: LUA_FILE.test(at) ? (bytes.includes(13) ? sourceHash(bytes.toString('utf8')) : hash) : null }); // not-a-rule: 13 is a carriage return
           }
         });
-        plan = await lookAgain();
+        plan = await look();
       }
+      // What was saved between the call and the moment the code was taken: the run tests that, not what its caller had then.
+      const changed = [...[...copied].filter(([at, c]) => atCall.get(at) !== c.hash).map(([at]) => at), ...[...atCall.keys()].filter((at) => !copied.has(at))].map(nameOf).sort();
       const extra = from.info(plan);
       // Its code was read between two looks that found the same: what is tested is what the hash says.
       if (staged && (await takeStaged())?.hash !== staged.hash) throw sourceError(PLAYTESTS_SCRIPTED_STAGED_CHANGED_TEXT, 'yours');
@@ -350,12 +391,12 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
       const repo = path.dirname(project.projectPath);
       const value = plan.projects.get(project.projectPath);
       return {
-        id, repoDir: out(repo), projectFile: out(project.projectPath), marker, placeIds: Array.isArray(value?.servePlaceIds) ? value.servePlaceIds.map(Number) : [], models, mapsFiles: pathsIn(value?.tree).length > 0, ms: now() - started, whole, drop, placeScripts,
+        id, repoDir: out(repo), projectFile: out(project.projectPath), marker, placeIds: Array.isArray(value?.servePlaceIds) ? value.servePlaceIds.map(Number) : [], models, mapsFiles: pathsIn(value?.tree).length > 0, ms: now() - started, whole, drop, placeScripts, changed,
         code: {
           source: sourceDir ? 'source_dir' : staged ? 'staged_dir' : change ? 'change' : 'folder',
           what: gitSources.describe({ sourceDir, change, staged, main: extra.main }),
           hash: sha256(rels.map((f) => `${f.rel}\0${f.hash}\n`).join('')), files: rels.length, mb: Math.round(size / MB * 10) / 10, // not-a-rule: one decimal
-          taken_at: new Date(started).toISOString(), ...extra, ...(staged ? { staged: { folder: staged.folder, hash: staged.hash, ...extra.staged, models: models.map(({ read: _r, ...m }) => m) } } : {}), ...(linked.length ? { linked_repos: linked } : {}),
+          taken_at: new Date(takenAt).toISOString(), ...(changed.length ? { changed_since_call: { count: changed.length, names: namesText(changed) } } : {}), ...extra, ...(staged ? { staged: { folder: staged.folder, hash: staged.hash, ...extra.staged, models: models.map(({ read: _r, ...m }) => m) } } : {}), ...(linked.length ? { linked_repos: linked } : {}),
         },
         fileOf: (hash, name) => {
           const all = byScript.get(hash) ?? [];

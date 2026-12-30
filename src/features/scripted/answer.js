@@ -109,20 +109,24 @@ export function compactAnswer(value, { run, budget, verbose, fullAnswer = null, 
   /** @type {Record<string, *>} */
   const base = {
     ok: v.verdict === 'passed', verdict: v.verdict, run, state: v.verdict,
+    // What the run was asked for is not what its caller had when it asked: said before what it found.
+    ...(value?.asked_changed ? { asked_changed: value.asked_changed } : {}),
     ...(v.reason ? { reason: v.reason } : {}), ...(v.fault !== 'none' ? { fault: v.fault } : {}),
     // Whether it went back in line (a crashed or lost copy, a machine that could not run it): said on every untested run.
     ...(v.verdict === 'untested' || requeued ? { requeued } : {}),
   };
   if (many) {
     base.projects = [
-      ...(value.failing ?? []).map((/** @type {Record<string, *>} */ g) => ({ project: g?.project?.name ?? g?.project, ok: false, ...(counts(g.units) ? { units: counts(g.units) } : {}), ...(counts(g.suites) ? { suites: counts(g.suites) } : {}), ...(g.error ? { error: g.error } : {}) })),
-      ...(value.passing ?? []).map((/** @type {Record<string, *>} */ p) => ({ project: p.project, ok: true, units: p.units, suites: p.suites })),
+      ...(value.failing ?? []).map((/** @type {Record<string, *>} */ g) => ({ project: g?.project?.name ?? g?.project, ok: false, ...(g?.asked_changed ? { asked_changed: g.asked_changed } : {}), ...(counts(g.units) ? { units: counts(g.units) } : {}), ...(counts(g.suites) ? { suites: counts(g.suites) } : {}), ...(g.error ? { error: g.error } : {}) })),
+      ...(value.passing ?? []).map((/** @type {Record<string, *>} */ p) => ({ project: p.project, ok: true, ...(p.asked_changed ? { asked_changed: p.asked_changed } : {}), units: p.units, suites: p.suites })),
     ];
   } else {
     if (value.units) base.units = counts(value.units);
     if (value.suites) base.suites = counts(value.suites);
   }
   for (const [k, x] of Object.entries(value ?? {})) if (!LEFT_OUT.has(k) && !(k in base)) base[k] = x;
+  // Every file that changed since the call, by name (in the whole answer; the first few are in changed_since_call).
+  if (base.code?.changed_files) base.code = { ...base.code, changed_files: undefined };
   // Each copy without its timing and sync details (in the whole answer).
   if (Array.isArray(value?.copies)) base.copies = value.copies.map((/** @type {Record<string, *>} */ { timing: _t, code_check: _c, place_file: _p, rojo_sync: _s, resynced: _r, ...c }) => c);
   if (value?.report) base.report = value.report;
