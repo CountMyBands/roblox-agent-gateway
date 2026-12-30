@@ -20,6 +20,7 @@ import { refusalFault } from '../../core/fault.js';
 import { safeRelative } from '../../devices/blenderHost.js';
 import { SAVE_SCENE } from '../../devices/blenderSession.js';
 import { inTheWay, pickBlenderMachines } from './pick.js';
+import { APP_UPDATE_WAIT_MAX_MS } from '../../constants/app.js';
 import { DEVICES_LINK_CHUNK_BYTES } from '../../constants/devices.js';
 import {
   BLENDER_ANSWER_LINE_CHARS, BLENDER_ANSWER_LOG_LINES, BLENDER_CLOSED_SCENE, BLENDER_FIND_EVERY_MS, BLENDER_IDLE_TEXT, BLENDER_LIVE_METHODS, BLENDER_METHODS, BLENDER_OPEN_METHOD, BLENDER_OUT_FOLDER, BLENDER_RESULTS_FOLDER,
@@ -59,9 +60,9 @@ const RESTARTED = 'the gateway restarted while it ran: run it again';
  * @typedef {{files: import('./files.js').SentFile[], script: string, blend: string|null, args: string[], timeoutSeconds: number}} Work
  * @typedef {{ok: boolean, result: *, printed: string, error: string|null, renderedOn: string[]}} StepAnswer
  * @typedef {{n: number, answer: StepAnswer|null, files: JobFile[], broke: boolean, told: boolean, going: Promise<void>}} Step  told: its agent has its answer; files: those it made or changed; broke: it never ran to its end (the link, the machine), so its error is not its agent's
- * @typedef {{job: Job, work: Work, cancelled: boolean, closing: string|null, usedAt: number, step: Step|null, steps: number, leaving: {why: string, update: boolean, save: Step}|null, unsaved: {why: string, at: number}|null, fetched: Map<string, string>, ended: Promise<void>, finish: () => void}} Live
+ * @typedef {{job: Job, work: Work, cancelled: boolean, closing: string|null, usedAt: number, step: Step|null, steps: number, leaving: {why: string, update: boolean, save: Step}|null, unsaved: {why: string, at: number}|null, awaySince: number|null, fetched: Map<string, string>, ended: Promise<void>, finish: () => void}} Live
  *   closing: a kept one is to be closed, and why ('' for its agent's own wish); usedAt: its last call; step: its agent's newest,
- *   steps: how many it got; leaving: its scene is being saved, then it closes; unsaved: why that failed last, for an update;
+ *   steps: how many it got; leaving: its scene is being saved, then it closes; unsaved: why that failed last, for an update; awaySince: since when its machine is not connected;
  *   fetched: the results on the hub already, by their sha256
  *
  * @typedef {{id: string, version: string|null, blend: string|null, background: boolean, startedAt: string|null}} OpenThere  a Blender open on a machine that no job started
@@ -351,12 +352,14 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
         s = await ask(machine, 'blender.status', { job: job.id, offset });
       } catch (e) {
         if (!passing(e)) throw e;
+        if (e?.name === 'NotConnected') l.awaySince ??= now();
         // It never started, and nobody waits for it: its files there go when the app starts again.
         if (l.cancelled && !running) { Object.assign(job, { state: 'stopped', error: 'stopped' }); return 'ended'; }
         job.waitingFor = `'${machine}' is away; Blender goes on there`;
         await sleep(pollMs);
         continue;
       }
+      l.awaySince = null;
       if ((!l.step || l.step.answer) && !l.leaving) job.waitingFor = null;
       if (s.state === 'receiving' || (s.state === 'unknown' && !running)) return 'again';
       if (s.state === 'unknown') throw new Error(`the app on '${machine}' restarted while it ran: run it again`);
@@ -500,13 +503,18 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
       let finish = () => {};
       const ended = /** @type {Promise<void>} */ (new Promise((resolve) => { finish = () => resolve(); }));
       /** @type {Live} */
-      const l = { job, work, cancelled: false, closing: null, usedAt: now(), step: null, steps: 0, leaving: null, unsaved: null, fetched: new Map(), ended, finish };
+      const l = { job, work, cancelled: false, closing: null, usedAt: now(), step: null, steps: 0, leaving: null, unsaved: null, awaySince: null, fetched: new Map(), ended, finish };
       live.set(id, l);
       void carry(l);
       return l;
     },
-    /** The live jobs in a few words each, for an update that waits for them; on one machine, for its app's. @param {string} [machine] @returns {string[]} */
-    running: (machine) => [...live.values()].filter(({ job }) => !machine || job.machine === machine)
+    /**
+     * The live jobs in a few words each, for an update that waits for them; on one machine, for its app's. The gateway's
+     * own update does not wait for one whose machine has been away as long as it waits for anything
+     * (APP_UPDATE_WAIT_MAX_MS): nothing says when that machine is back. The restart ends the job, as a crash does (begin).
+     * @param {string} [machine] @returns {string[]}
+     */
+    running: (machine) => [...live.values()].filter(({ job, awaySince }) => (machine ? job.machine === machine : awaySince === null || now() - awaySince < APP_UPDATE_WAIT_MAX_MS))
       .map(({ job, unsaved }) => `${nameOf(job)}${job.machine ? ` on ${job.machine}` : ''}${job.purpose ? ` (${job.purpose})` : ''}${unsaved ? `: ${fill(BLENDER_SCENE_LOST_TEXT, { why: unsaved.why })}` : ''}`),
     /** The live jobs, oldest first. @returns {Live[]} */
     list: () => [...live.values()],

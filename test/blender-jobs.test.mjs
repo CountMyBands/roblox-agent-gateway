@@ -11,6 +11,7 @@ import { blenderPlaces, newerFirst, safeRelative, threadArgs } from '../src/devi
 import { pickBlenderMachines } from '../src/features/blender/pick.js';
 import { filesOf } from '../src/features/blender/files.js';
 import { adviceFor, hubPathsIn } from '../src/features/blender/advice.js';
+import { APP_UPDATE_WAIT_MAX_MS } from '../src/constants/app.js';
 import { BLENDER_START_ARGS } from '../src/constants/blender.js';
 import { allow, CHUNK, exports, fakeBlender, mode, renders, scriptOf, sha256, slots, withLaptop } from './blenderFakes.mjs';
 import { tmpDir, waitFor } from './helpers.mjs';
@@ -215,6 +216,28 @@ test('a link that drops while Blender runs is waited for: the job goes on there 
     assert.equal(done.files.length, 2);
     assert.equal(blender.started.length, 1, 'never run twice');
   } finally { await x.close(); }
+});
+
+// 2026-12-30: a machine went away for good 20 s after two jobs started there, and hours later an update waited for them
+// until it gave up.
+test('an update waits for a job on a machine that just dropped, and no longer once the machine has been away as long as an update waits', async () => {
+  const real = Date.now;
+  let ahead = 0;
+  Date.now = () => real() + ahead;
+  try {
+    const x = await withLaptop({ blender: fakeBlender({ do: () => {} }), values: [allow('laptop'), mode('laptop', 'both')] });
+    try {
+      const { blender } = x.gw.features;
+      const r = await x.call('run_blender', { script: 'x', purpose: 'Bake', wait_seconds: 0 });
+      await waitFor(() => blender.rows()[0]?.state === 'running', 5000, 'it to run');
+      await x.app.stop();
+      await waitFor(async () => /is away/.test((await x.call('blender_result', { job: r.job, wait_seconds: 0 })).waiting_for ?? ''), 5000, 'the machine to be away');
+      assert.equal(blender.running().length, 1, 'it may be back in a moment');
+      ahead = APP_UPDATE_WAIT_MAX_MS;
+      assert.deepEqual(blender.running(), []);
+      assert.equal(blender.running('laptop').length, 1, "that machine's own app still waits for it");
+    } finally { await x.close(); }
+  } finally { Date.now = real; }
 });
 
 test('the machine\'s end takes only plain names, whole files and its own jobs', async () => {
