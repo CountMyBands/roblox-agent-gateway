@@ -701,6 +701,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       recordings: images.recordings,
       callFailed: (o) => { staleLinks.note(o); },
       linkStale: (machine) => staleLinks.isStale(machine),
+      // health.overload.memoryPercent: no empty Studio waits for a test copy there meanwhile.
+      memoryFull: (machine) => deviceLoad.memoryFull(machine),
       // DEVICES_UNANSWERED_SKIPS_PLAYTESTS: its app let a request time out and has not answered one since.
       hostUnanswered: (machine) => devices.unanswered(machine),
       // DEVICES_UPDATES_WAIT_FOR_TESTS: its app has an update ready and restarts when its playtests end.

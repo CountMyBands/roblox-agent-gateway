@@ -376,7 +376,8 @@ Every 15 seconds the hub reads how busy each machine is (`load.read`: processor 
 counts it; the graphics card, from NVIDIA's own tool or a Mac's driver; and how long ago someone used the mouse or keyboard). One whose processor or memory stays at 95% for a minute (`health.overload.*`) is **Overloaded** on Devices, in
 `list_devices` and in one notification (`app.notify.overload`), until the first reading below it. A new
 Blender job goes to another machine with room first, as it does for one someone is using. A new test copy does too, among the
-machines Playtest order has in the same place. Nothing is held or refused because of it.
+machines Playtest order has in the same place. While the memory is what is full, no empty Studio waits there for the next
+test copy. Nothing else is held or refused because of it.
 
 ## The app in device mode
 

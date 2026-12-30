@@ -693,6 +693,7 @@ export const HEALTH_STATUS_SIGNED_OUT_TEXT = 'Studio on {machine} is signed out:
  * what is full. It clears by itself. Nothing is held or refused for it: a Blender job goes to a machine that is not
  * overloaded when one has room, else to it all the same; a test copy does so among the machines playtests.order has in
  * the same place (router.overloaded).
+ * While the memory is what is full, no empty Studio waits there for a test copy (testCopies.keepStudioOpen).
  *
  * Why: the user (2026-12-29): "a status thing that says when the device is overloaded".
  * Applies to: GET /api/devices-map machines[].problems (key overloaded), list_devices, the app's notification
