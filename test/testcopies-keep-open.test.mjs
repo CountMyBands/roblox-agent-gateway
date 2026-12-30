@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createFeature as createStatus } from '../src/features/status/index.js';
 import { createFakeWorld } from '../src/machines/placeHostFake.js';
 import { createFeature as createLaunch } from '../src/features/launch/index.js';
 import { createStudioAccess } from '../src/features/launch/studios.js';
@@ -86,7 +87,7 @@ async function setup(o = {}) {
   /** One copy opened and closed, and its empty Studio up. */
   const once = async () => { const r = await open({ project: 'harbor' }); assert.equal(r.ok, true, JSON.stringify(r)); await close(r.opened.target_studio_id); await pass(40); return r; };
   const homes = () => host.launches.filter((l) => l.spec.startPage).length;
-  return { ...w, set, host, launch, tc, open, close, sw, sweep, kept, pass, once, homes };
+  return { ...w, startPageWindowOf, set, host, launch, tc, open, close, sw, sweep, kept, pass, once, homes };
 }
 
 test('a closed copy ends its Studio and an empty one starts in its stead; the next copy opens a fresh file in it', async () => {
@@ -471,4 +472,146 @@ test('a kept Studio still busy with the copy it took, or that opened it late, en
     assert.equal(r.ok, true, JSON.stringify(r));
     assert.equal(s.host.processes.has(pid), false, String(title));
   }
+});
+
+/** A kept Studio on a machine with no window titles that answers nothing as the gateway lets it go: left open, and nothing can tell. */
+async function untold() {
+  const s = await withKept('the setting is turned off');
+  const [kept] = s.kept();
+  s.host.processes.get(kept.pid).title = null;
+  s.studios.get(kept.windowId).answers = false;
+  s.set('testCopies.keepStudioOpen', false);
+  await s.sweep();
+  s.set('testCopies.keepStudioOpen', true);
+  assert.equal(s.host.processes.has(kept.pid), true);
+  assert.equal(s.kept().length, 0);
+  return { ...s, ...kept };
+}
+const holds = (s) => s.decisions().filter((d) => d.constant === 'testCopies.TEST_COPIES_UNKNOWN_EMPTY_STUDIO_HOLDS_MORE');
+
+test('while an empty Studio cannot be told, no more start there: copies start their own, and the reason shows', async () => {
+  const s = await untold();
+  const homes = s.homes();
+  for (let i = 0; i < 4; i++) { await s.once(); await s.sweep(); }
+  assert.equal(s.homes(), homes, 'none piled up');
+  assert.deepEqual([...s.host.processes.keys()], [s.pid]);
+  const held = s.tc.copies.emptyStudiosHeld('agent');
+  assert.equal(held.pid, s.pid);
+  assert.match(held.why, /an empty Studio the gateway started there may still be open, and it cannot tell \(whether a place is open in it could not be told\)/);
+  assert.equal(holds(s).length, 1, 'said once');
+  const status = createStatus({ ...s, now: s.clock.now, deps: { testCopies: s.tc.copies } }).status.forAgents().machines;
+  assert.deepEqual(status.find((m) => m.name === 'agent').emptyStudiosHeld, held);
+  assert.ok(status.filter((m) => m.name !== 'agent').every((m) => !('emptyStudiosHeld' in m)), 'per machine');
+});
+
+test('an empty Studio that can be told again takes the next copy, and more may start', async () => {
+  const s = await untold();
+  s.studios.get(s.windowId).answers = true;
+  await s.sweep();
+  assert.deepEqual([s.kept().map((w) => w.pid), s.tc.copies.emptyStudiosHeld('agent')], [[s.pid], null]);
+  const launches = s.host.launches.length;
+  const r = await s.open({ project: 'harbor' });
+  assert.equal(s.tc.copies.testCopyOf(r.opened.target_studio_id).pid, s.pid);
+  assert.equal(s.host.launches.length, launches);
+  await s.close(r.opened.target_studio_id);
+  await s.pass(40);
+  assert.equal(s.kept().length, 1, 'the next one starts as before');
+});
+
+test('one that can be told again but is not needed ends', async () => {
+  const s = await untold();
+  await s.open({ project: 'harbor' });
+  s.studios.get(s.windowId).answers = true;
+  await s.sweep();
+  assert.deepEqual([s.host.processes.has(s.pid), s.kept().length, s.tc.copies.emptyStudiosHeld('agent')], [false, 0, null]);
+});
+
+test('one a person opened a place in is theirs, and one closed there is let go: either way more may start', async () => {
+  for (const end of ['place', 'closed']) {
+    const s = await untold();
+    if (end === 'closed') { s.host.processes.delete(s.pid); s.studios.remove(s.windowId); } else Object.assign(s.studios.get(s.windowId), { name: 'My Map', noPlace: false, undo: 'Insert Part', answers: true });
+    await s.sweep();
+    assert.equal(s.tc.copies.emptyStudiosHeld('agent'), null, end);
+    assert.equal(s.host.stops.some((x) => x.pid === s.pid), false);
+    assert.equal(s.kept().some((w) => w.pid === s.pid), false);
+    await s.once();
+    assert.equal(s.kept().length, 1);
+  }
+});
+
+/** The next gateway on the same data. */
+function restarted(s) {
+  s.launch.launcher.shutdown();
+  const launch = createLaunch({ ...s, now: s.clock.now, deps: { placeHost: s.placeHost, studios: s.studios, sleep: s.clock.sleep, findUniverse: async (id) => id, startPageWindowOf: s.startPageWindowOf } });
+  return launch.launcher;
+}
+
+test('a gateway restart forgets none: one that could not be told still counts, and one not told at the stop does too', async () => {
+  const s = await untold();
+  const next = restarted(s);
+  assert.deepEqual(next.unknownEmpties('agent').map((u) => u.pid), [s.pid]);
+  s.clock.advance(3 * 24 * 60 * MINUTE);
+  await next.openStartPage('agent');
+  assert.deepEqual(restarted({ ...s, launch: { launcher: next } }).unknownEmpties('agent').map((u) => u.pid), [s.pid], 'nor is it dropped for being old');
+
+  const stop = await withKept('the gateway stops');
+  const [{ pid, windowId }] = stop.kept();
+  stop.host.processes.get(pid).title = null;
+  stop.studios.get(windowId).answers = false;
+  await stop.tc.copies.closeAllWarm();
+  assert.deepEqual(restarted(stop).unknownEmpties('agent').map((u) => u.pid), [pid]);
+});
+
+/** A copy closed, and the machine answers nothing to the start of the empty Studio: did it come up (up)? */
+async function unanswered({ up = true, byHand = false } = {}) {
+  const s = await setup({ maxPerMachine: 1 });
+  const r = await s.open({ project: 'harbor' });
+  const launch = s.host.launch.bind(s.host);
+  s.host.launch = async (spec, o) => {
+    s.host.launch = launch;
+    if (up) await launch(spec, o);
+    if (byHand) s.host.addProcess({ title: null });
+    await s.clock.sleep(30_000);
+    throw new Error("'agent' did not answer host.launch within 30 s");
+  };
+  await s.close(r.opened.target_studio_id);
+  await s.pass(60);
+  assert.equal(s.kept().length, 0);
+  assert.match(s.tc.copies.emptyStudiosHeld('agent').why, /did not answer when it was started/);
+  await s.sweep();
+  assert.equal(s.kept().length, 0, 'not while another could still come up');
+  return s;
+}
+
+test('a start the machine never answered for is found once it is sure, and takes the next copy', async () => {
+  const s = await unanswered();
+  const [pid] = s.host.processes.keys();
+  await s.pass(180);
+  await s.sweep();
+  assert.deepEqual([s.kept().map((w) => w.pid), s.tc.copies.emptyStudiosHeld('agent')], [[pid], null]);
+  assert.equal(s.host.processes.size, 1);
+});
+
+test('a start that never came up holds nothing for long', async () => {
+  const s = await unanswered({ up: false });
+  await s.pass(180);
+  await s.sweep();
+  assert.equal(s.tc.copies.emptyStudiosHeld('agent'), null);
+  await s.once();
+  assert.equal(s.kept().length, 1);
+});
+
+test('Studio opened by hand during an unanswered start: neither is ever touched, also once only one is left', async () => {
+  const s = await unanswered({ byHand: true });
+  const pids = [...s.host.processes.keys()];
+  assert.equal(pids.length, 2);
+  await s.pass(180);
+  await s.sweep();
+  assert.ok(s.tc.copies.emptyStudiosHeld('agent'));
+  s.host.processes.delete(pids[0]);
+  await s.sweep();
+  assert.deepEqual([[...s.host.processes.keys()], s.kept().length], [[pids[1]], 0]);
+  s.host.processes.delete(pids[1]);
+  await s.sweep();
+  assert.equal(s.tc.copies.emptyStudiosHeld('agent'), null);
 });
