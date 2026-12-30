@@ -589,6 +589,36 @@ export function createFeature(ctx) {
     return json({ ok: true, stage: 'pasted', mode: check.mode, key, count: r.count, bytes: r.bytes, parent: r.parent, instances: r.instances, deletedFromGateway: r.deletedFromGateway, kept: r.kept });
   }
 
+  /**
+   * A model file's bytes into a Studio whose check already ran.
+   * @param {string} destination @param {CheckReport} check @param {Buffer} bytes @param {{name: string, source: string, parentPath: string}} o @returns {Promise<LuauReport>}
+   */
+  async function insertBytes(destination, check, bytes, { name, source, parentPath }) {
+    const meta = store.put(bytes, { name, source });
+    try { return await pasteParked(destination, meta.key, check, { parentPath, keep: false, tool: 'insert_instance' }); }
+    catch (e) { if (e instanceof RuleRefusal) throw e; return { error: errorText(e) }; }
+    finally { if (TRANSFER_INSERT_ALWAYS_DELETE) store.delete(meta.key); }
+  }
+
+  /**
+   * For run_playtest: staged models into one of its own copies, each under its own parent. Answers why it could not, or null.
+   * @param {string} destination @param {{name: string, bytes: Buffer, parentPath: string}[]} models @returns {Promise<string|null>}
+   */
+  async function insertModels(destination, models) {
+    const check = await transferCheck(destination);
+    const problem = checkProblems(check);
+    if (problem) return problem;
+    for (const { name, bytes, parentPath } of models) {
+      const down = await insertBytes(destination, check, bytes, { name, source: `run:${name}`, parentPath });
+      if (down.error !== undefined) return `${name}: ${down.error}`;
+    }
+    return null;
+  }
+  /** A model file as insert_instance reads it (its allowed folders, its size), a refusal as an error. @param {string} file */
+  const readModelFile = (file) => {
+    try { return readInsertFile(file, { rules, activity }); } catch (e) { if (e instanceof RuleRefusal) return { error: e.message }; throw e; }
+  };
+
   /** @param {Record<string, *>} args @returns {Promise<ToolResult>} */
   async function insertInstance(args = {}) {
     const raw = String(args.target_studio_id ?? '').trim();
@@ -604,12 +634,7 @@ export function createFeature(ctx) {
     const parentPath = String(args.destination_parent || TRANSFER_PASTE_DEFAULT_PARENT);
     const bytes = /** @type {Buffer} */ (read.bytes);
     const name = path.basename(read.file);
-    const meta = store.put(bytes, { name, source: `file:${read.file}` });
-    /** @type {LuauReport} */
-    let down;
-    try { down = await pasteParked(destination, meta.key, check, { parentPath, keep: false, tool: 'insert_instance' }); }
-    catch (e) { if (e instanceof RuleRefusal) throw e; down = { error: errorText(e) }; }
-    finally { if (TRANSFER_INSERT_ALWAYS_DELETE) store.delete(meta.key); }
+    const down = await insertBytes(destination, check, bytes, { name, source: `file:${read.file}`, parentPath });
     if (down.error !== undefined) return json({ ok: false, stage: 'insert', mode: check.mode, file: read.file, error: down.error }, true);
     const r = down.report;
     activity.event({ type: 'transfer', machine: machineOf(destination), studio: destination, message: `inserted ${name} (${bytes.length} bytes) into ${r.parent} (${check.mode})` });
@@ -803,6 +828,8 @@ export function createFeature(ctx) {
     relayUrlsFor,
     syncForwards,
     transferCheck,
+    insertModels,
+    readModelFile,
     checkStudioRelay,
     checkRelayFor,
     sweepStudioRelays,

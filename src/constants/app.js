@@ -343,6 +343,8 @@ export const APP_UPDATE_QUEUES_HELD_CALLS_TEXT = 'The gateway is updating (since
  * Why: runs go in the background (PLAYTESTS_SCRIPTED_ASYNC_DEFAULT) and are collected with result_of; a collect call starts
  *   nothing, and turning it away would leave a finished run's answer out of reach until the update went (2026-12-06).
  * open_test_copy with a ticket is the same: it collects a copy already asked for, whose place in line outlives the restart.
+ * So is wait_for_playtest with a ticket that is in line or has its turn: held, it would lose its place unasked. The update
+ * waits for the turn itself, once it has come; one never used still runs out (PLAYTESTS_QUEUE_GRANT_TTL_MS).
  * Applies to: run_playtest (result_of), open_test_copy (ticket), npm run update
  */
 export const APP_UPDATE_LETS_COLLECTS_THROUGH = true;
@@ -367,20 +369,19 @@ export const APP_UPDATE_HOLDS_INTENT_CHARS = 60;
 export const APP_UPDATE_WAIT_MAX_MS = 600_000;
 
 /**
- * npm run update --drain: while the update waits, new playtests are held for the new gateway but runs already queued for a copy
- * still run, and the update waits for them too; after APP_UPDATE_DRAIN_WAIT_MAX_MS (or --drain-minutes) the hold
- * becomes the normal one, which ends the runs still queued (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE).
+ * npm run update --drain: the update gives the playtests that have a copy longer to end (APP_UPDATE_DRAIN_WAIT_MAX_MS, or
+ * --drain-minutes) before the usual wait begins. Runs still in line for a copy are never waited for and never end: they
+ * keep their place and their code, and go on in the new gateway (PLAYTESTS_SCRIPTED_KEPT_FORMAT).
  *
- * Why: the normal hold ends every queued run at once, and each one is a worker's batched fix round that goes to the back
- * of a one-copy line when resubmitted. On 2026-12-07 Jungle Base had 14 runs queued for the Mac; the 03:30Z update
- * waited for them by hand (no hold until each had a copy) so none was dropped.
+ * Why: a run with several copies and suites can take longer than the usual wait. Until 2026-12-30 a drain also let queued
+ * runs run, as any other hold ended them; that held new playtests back for as long as the whole line took.
  * v2: none: new in v3
  * Applies to: npm run update, run_playtest
  * Learned from: Jungle Base's orchestrator and the gateway orchestrator, 2026-12-07 ("refuse new runs but let queued ones run")
  */
 export const APP_UPDATE_DRAIN = true;
 
-/** How long npm run update --drain lets queued runs drain before the hold becomes the normal one, which ends the runs still queued (ms; APP_UPDATE_DRAIN; --drain-minutes overrides it). */
+/** How long npm run update --drain lets the playtests that have a copy go on before the usual wait begins (ms; APP_UPDATE_DRAIN; --drain-minutes overrides it). */
 export const APP_UPDATE_DRAIN_WAIT_MAX_MS = 5_400_000;
 
 /**

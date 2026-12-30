@@ -110,7 +110,8 @@ import {
  * @property {{started: (t: StudioRef) => void, collect: (t: StudioRef, r: ToolResult) => Promise<ToolResult>, takeStoppedByPlay: (fullId: string) => ToolResult|null, beforeStart?: (t: StudioRef) => Promise<void>, startFailed?: (t: StudioRef) => void}} [recordings]
  * @property {() => string[]} [playtestsRunning]  the playtests going now, for a pending update (updateHold)
  * @property {() => string[]} [updateNotes]  what a restart now would cut, never waited for (APP_UPDATE_NAMES_SYNCS_IN_PLAY)
- * @property {() => void} [updateHeld]  an update started waiting (holdForUpdate): run_playtest ends runs still queued for a copy
+ * @property {(ticket: string) => boolean} [turnTicket]  a Play turn's ticket is in line or holds the turn (wait_for_playtest)
+ * @property {() => void} [updateHeld]  an update started waiting (holdForUpdate): run_playtest gives no copy to runs still in line
  */
 
 // Studio's own names for these tools and fields (protocol, not policy).
@@ -291,10 +292,21 @@ export class Router {
   // ------------------------------------------------------------ a pending update
 
   /**
+   * collects(), and wait_for_playtest with the ticket of a turn it already waits for or holds: turned away, the ticket
+   * would run out unasked (PLAYTESTS_QUEUE_WAITING_TTL_MS). One the queue does not know starts a new wait, and is held.
+   * @param {string} name @param {Record<string, *>} args
+   */
+  #collects(name, args) {
+    if (collects(name, args)) return true;
+    const ticket = name === 'wait_for_playtest' && args?.ticket != null ? String(args.ticket).trim() : '';
+    return ticket !== '' && APP_UPDATE_LETS_COLLECTS_THROUGH && (args.release === true || this.hooks.turnTicket?.(ticket) === true);
+  }
+
+  /**
    * An update is waiting to stop the app (npm run update, APP_UPDATE_WAITS_FOR_PLAYTESTS): new playtests are turned
    * away until it goes, it is cancelled, or APP_UPDATE_PENDING_TTL_MS passes. by: who asked, for Activity. drain
-   * (APP_UPDATE_DRAIN): runs already queued for a copy still run, and the update waits for them too; without it they
-   * end at once (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE). Asked again without drain, a drain hold ends the queued runs.
+   * (APP_UPDATE_DRAIN): the playtests that have a copy get longer to end. Runs still in line for one stay there either
+   * way, and go on in the next gateway (PLAYTESTS_SCRIPTED_KEPT_FORMAT).
    * @param {string} by @param {{drain?: boolean}} [o]
    */
   holdForUpdate(by, { drain = false } = {}) {
@@ -305,8 +317,8 @@ export class Router {
     const latest = was?.latest ?? this.now() + (held ? APP_UPDATE_DRAIN_WAIT_MAX_MS : 0) + APP_UPDATE_WAIT_MAX_MS;
     this.pendingUpdate = { by: String(by || 'npm run update'), since: this.now(), drain: held, latest };
     this.activity.event({ type: 'update', message: this.pendingUpdate.drain
-      ? `An update is waiting for playtests to end; new ones are held for the new gateway and the ones already queued still run (${this.pendingUpdate.by})`
-      : `An update is waiting for playtests to end; new ones are held for the new gateway until it goes (${this.pendingUpdate.by})` });
+      ? `An update is waiting for playtests to end; new ones, and the ones still in line, are held for the new gateway; the ones going get longer to end (${this.pendingUpdate.by})`
+      : `An update is waiting for playtests to end; new ones, and the ones still in line, are held for the new gateway (${this.pendingUpdate.by})` });
     this.hooks.updateHeld?.();
     return this.updateHold();
   }
@@ -321,8 +333,8 @@ export class Router {
   }
 
   /**
-   * The update waiting now, with what it waits for (playtest calls in flight and playtests going, queued ones too; empty:
-   * it may stop the app), or null (none, or it outlived APP_UPDATE_PENDING_TTL_MS). drain: queued runs still run (APP_UPDATE_DRAIN).
+   * The update waiting now, with what it waits for (playtest calls in flight and playtests going, those still in line left out; empty:
+   * it may stop the app), or null (none, or it outlived APP_UPDATE_PENDING_TTL_MS). drain: APP_UPDATE_DRAIN.
    * notes: what the restart would cut but the update does not wait for (APP_UPDATE_NAMES_SYNCS_IN_PLAY).
    * @returns {{by: string, since: string, drain: boolean, waitingFor: string[], notes: string[]}|null}
    */
@@ -357,7 +369,7 @@ export class Router {
       if (!m || typeof m !== 'object' || m.method !== 'tools/call') continue;
       const name = String(m.params?.name ?? '');
       const args = m.params?.arguments && typeof m.params.arguments === 'object' ? m.params.arguments : {};
-      if (!APP_UPDATE_HOLDS_TOOLS.includes(name) || collects(name, args)) continue;
+      if (!APP_UPDATE_HOLDS_TOOLS.includes(name) || this.#collects(name, args)) continue;
       const hold = this.updateHold();
       if (hold) { this.#noteHeld(session, m.id, name, args); return { tool: name, since: clock(hold.since) }; }
     }
@@ -633,7 +645,7 @@ export class Router {
     if (old) return textResult(fill(AGENT_TEXT_MACHINE_RENAMED, old), true);
     const args = given;
     const target = typeof args.target_studio_id === 'string' && args.target_studio_id.includes(':') ? args.target_studio_id : null;
-    const handle = this.clients.begin(session, name, { ...(typeof intent === 'string' && intent ? { intent } : {}), ...(target ? { target } : {}), ...(collects(name, args) ? { collect: true } : {}) });
+    const handle = this.clients.begin(session, name, { ...(typeof intent === 'string' && intent ? { intent } : {}), ...(target ? { target } : {}), ...(this.#collects(name, args) ? { collect: true } : {}) });
     try {
       return await this.#run(name, rawArgs ?? {}, args, intent, target, session, { progress, push, signal });
     } finally {
@@ -729,7 +741,7 @@ export class Router {
     if (r.get('tools.disabled').includes(name)) {
       this.#refuse({ rule: 'tools.disabled', machine, studio, summary: `Refused '${name}': turned off`, agentText: AGENT_TEXT_REFUSALS_TOOL_DISABLED, detail: { tool } });
     }
-    if (APP_UPDATE_HOLDS_TOOLS.includes(name) && !collects(name, args)) {
+    if (APP_UPDATE_HOLDS_TOOLS.includes(name) && !this.#collects(name, args)) {
       const hold = this.updateHold({ excluding: { tool: name, intent: typeof callCtx.intent === 'string' ? callCtx.intent : undefined } });
       if (hold) this.#refuse({ constant: 'app.APP_UPDATE_WAITS_FOR_PLAYTESTS', machine, studio, summary: `Turned away '${name}': an update is waiting for playtests to end`, agentText: this.#holdText(name, hold), detail: { tool, by: hold.by, waitingFor: hold.waitingFor } });
     }

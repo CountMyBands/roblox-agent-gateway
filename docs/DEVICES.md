@@ -562,7 +562,9 @@ being asked again, so it may have run, is not sent again and says so. A held cal
 error: the doorway's `NETWORK_DOORWAY_HOLD_MS_TEXT` when the new gateway does not come up
 within `NETWORK_DOORWAY_HOLD_MS`, or the tool's own error. A client that reaches the gateway
 port directly, not through the doorway, gets `APP_UPDATE_QUEUES_HELD_CALLS_TEXT`. Results
-of runs already started (`result_of`) and cancels are never held.
+of runs already started (`result_of`) and cancels are never held. A `run_playtest` that is
+in line with no copy yet takes none while the update waits, is not waited for, and goes on in
+the new gateway with its place, its id and its code (`PLAYTESTS_SCRIPTED_KEPT_FORMAT`).
 
 ### Deploy windows
 

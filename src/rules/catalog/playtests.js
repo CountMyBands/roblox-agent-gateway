@@ -90,7 +90,7 @@ export default [
   defineRule({
     id: 'playtests.scripted.settleSeconds', title: 'Wait for a project folder to settle', group,
     type: t.duration('s', { min: 0, max: 300 }), default: 20, level: 'advanced',
-    why: "run_playtest copies the project's code once as it starts and tests only that copy. When files change while it is being copied it copies those again, for up to this long; a folder that never stands still ends the run untested, naming the files.",
+    why: "run_playtest copies the project's code once as it starts and tests only that copy. When files change while it is being copied it copies those again. After this long it looks less often, for as long as the run waits in line anyway; a folder that never stood still until its copy was free ends the run untested, naming the files.",
     learnedFrom: { date: '2026-12-28', ref: 'the user approved the playtest overhaul’s step 2: every run tests one frozen, verified set of code' },
     appliesTo: ['run_playtest'], v2: 'new in v3',
   }),

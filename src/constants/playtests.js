@@ -1753,8 +1753,8 @@ export const PLAYTESTS_SCRIPTED_ASYNC_DEFAULT = true;
 
 /**
  * run_playtest waits in the test copies' line (TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED) until the Mac has room, instead
- * of giving up after TEST_COPIES_ROOM_WAIT_MS. A run still in line with no copy ends when an update starts waiting
- * (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE).
+ * of giving up after TEST_COPIES_ROOM_WAIT_MS. A run with no copy yet goes back to the run line when an update
+ * starts waiting, and on in the next gateway (PLAYTESTS_SCRIPTED_KEPT_FORMAT).
  *
  * Why: about 120 runs a day ended with "'agent' already has 4 test copies open, its limit, and none closed in the 60s"
  *   and their threads retried in a busy loop, losing their place each time (Daily Usage, 2026-12-06). Runs go in the
@@ -1901,18 +1901,37 @@ export const PLAYTESTS_SCRIPTED_HOSTED_ELSEWHERE_TEXT = "{project} was not teste
 export const PLAYTESTS_SCRIPTED_RUNS_FILE = 'playtest-runs.json';
 
 /**
- * A run_playtest still waiting for its first copy slot (testCopies.maxPerMachine) when an update starts waiting
- * (npm run update) ends at once with PLAYTESTS_SCRIPTED_UPDATE_TEXT; a run already in a copy goes on to the end.
+ * The form in which a run waiting in line is kept for the next gateway: what it was asked (PLAYTESTS_SCRIPTED_RUNS_FILE)
+ * and its frozen code (PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR). Counted up whenever either changes: a run kept in another
+ * form ends untested, saying so.
  *
- * Why: the update waits for every run_playtest call in flight, so a queue of runs behind the copy limit kept new runs
- *   turned away for many minutes (2026-12-06). A run that has not started loses nothing by ending.
- * v2: none: new in v3
+ * Why: an update used to end every run still in line, and each went to the back of the line when asked for again. A run
+ *   with no copy yet now takes none while an update waits, and goes on in the next gateway from the code it was asked to
+ *   test. The same holds for a gateway that crashed and for a restarted PC.
  * Applies to: run_playtest, npm run update
  */
-export const PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE = true;
+export const PLAYTESTS_SCRIPTED_KEPT_FORMAT = 1;
 
-/** What a run ended by PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE answers. */
-export const PLAYTESTS_SCRIPTED_UPDATE_TEXT = 'The gateway is updating; nothing ran. Re-run in a few minutes.';
+/** A run kept over a restart whose request or code cannot be used. {why}. Applies to: run_playtest */
+export const PLAYTESTS_SCRIPTED_KEPT_CODE_LOST_TEXT = 'nothing was tested: the gateway restarted while this run waited in line, and what was kept of it cannot be used ({why}). Run it again';
+
+/** What a run with no copy yet says while an update waits. Applies to: run_playtest */
+export const PLAYTESTS_SCRIPTED_HELD_TEXT = 'waiting for a gateway update to finish; this run keeps its place and its code, and goes on by itself after it';
+
+/**
+ * In the answer of a run that waited through an update or a restart (held_in_line). {why}: which; {code}:
+ * PLAYTESTS_SCRIPTED_HELD_CODE_TEXT. Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_HELD_IN_LINE_TEXT = 'This run {why}{code}';
+/** {why} of PLAYTESTS_SCRIPTED_HELD_IN_LINE_TEXT for an update. {seconds}: how long. Applies to: run_playtest */
+export const PLAYTESTS_SCRIPTED_HELD_UPDATE_TEXT = 'waited {seconds} s for a gateway update';
+/** {why} of PLAYTESTS_SCRIPTED_HELD_IN_LINE_TEXT when the gateway stopped without one. {time}: when it was back (UTC). Applies to: run_playtest */
+export const PLAYTESTS_SCRIPTED_HELD_RESTART_TEXT = 'was still in line when the gateway restarted, and went on at {time} UTC';
+/** {code} of PLAYTESTS_SCRIPTED_HELD_IN_LINE_TEXT. {time}: code.taken_at (UTC); {minutes}: how old its code was as its first copy opened. Applies to: run_playtest */
+export const PLAYTESTS_SCRIPTED_HELD_CODE_TEXT = '; its code is the project as it was at {time} UTC, {minutes} min before its copy opened';
+
+/** code.changed_since_call and asked_changed when the gateway stopped before it had read the project folder once. {time}: when it was read (UTC). Applies to: run_playtest */
+export const PLAYTESTS_SCRIPTED_CALL_CODE_UNKNOWN_TEXT = 'The gateway restarted before it had read the project folder for this run: it tested the folder as it was at {time} UTC, and what changed since the call is not known';
 
 /**
  * run_playtest's cancel: <run id> ends a run, and only the agent session that started it may: a run still queued
@@ -2036,6 +2055,26 @@ export const PLAYTESTS_SCRIPTED_EXPORT_PARALLEL_FILES = 32;
 export const PLAYTESTS_SCRIPTED_EXPORT_SETTLE_PAUSE_MS = 250;
 
 /**
+ * Wait before looking again once playtests.scripted.settleSeconds is over and the run waits in line for its copy (ms).
+ *
+ * Why: the run would wait in line anyway, so it keeps looking for a quiet moment; one look at a project of 6,000 files costs
+ *   about half a second of processor time, and several runs may wait for an hour.
+ * Applies to: run_playtest
+ * Learned from: three whole-folder runs untested in one morning while other agents were adding suites, 2026-12-30
+ */
+export const PLAYTESTS_SCRIPTED_EXPORT_LATE_PAUSE_MS = 5000;
+
+/**
+ * Said first in the answer when a suite the run asked for, its unit tests or its overrides_module changed between the call
+ * and the moment its code was taken. {what}: which; {time}: that moment (UTC).
+ *
+ * Why: a run's code may be taken well after the call, and its caller may have gone on editing: it must not take the answer
+ *   for one about what it had when it asked.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_ASKED_CHANGED_TEXT = '{what} changed after this run was asked for: it tested the project folder as it was at {time} UTC (code.changed_since_call has every file)';
+
+/**
  * The lowest marker a run's frozen project file carries among its place ids; a random one from here up names one run.
  *
  * Why: the Rojo server answering with it is the run's own, never another program or project on the same port. No Roblox
@@ -2078,7 +2117,53 @@ export const PLAYTESTS_SCRIPTED_SOURCE_WHAT_TEXT = Object.freeze({
   folder: 'the project folder as it was when the run started',
   change: '{branch} at {commit}, plus {files} from the project folder',
   source_dir: 'source_dir merged with {branch} at {commit}',
+  staged: '{branch} at {commit}, plus {staged} from staged_dir',
+  staged_change: '{branch} at {commit}, plus {staged} from staged_dir and {files} from the project folder',
 });
+
+/**
+ * run_playtest staged_dir: the file in that folder that says what the run takes from it (staged.js): its code folder, the
+ * repo files its work removes, and each model with where it goes, its top instances' names and how many instances it holds.
+ *
+ * Why: work that is not in the project folder yet (an import with its code and its models) could only be tried by hand in
+ *   an agent's own copy, which proves nothing about the code that ran. A list says what the owner expects, so a wrong file,
+ *   place or count stops the run instead of being tested.
+ * Applies to: run_playtest
+ * Learned from: Hollow Game's interface imports, 2026-12-30
+ */
+export const PLAYTESTS_SCRIPTED_STAGED_LIST = 'staged.json';
+/** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_STAGED_LIST. */
+export const PLAYTESTS_SCRIPTED_STAGED_NO_LIST_TEXT = 'nothing was tested: staged_dir {folder} has no {list}, the list of what the run takes from it';
+/** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_STAGED_LIST. */
+export const PLAYTESTS_SCRIPTED_STAGED_LIST_WRONG_TEXT = "nothing was tested: staged_dir's {list} is not right: {what}";
+/** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_STAGED_LIST. */
+export const PLAYTESTS_SCRIPTED_STAGED_OUTSIDE_TEXT = 'nothing was tested: {path} leads out of staged_dir or the project';
+/** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_STAGED_LIST. */
+export const PLAYTESTS_SCRIPTED_STAGED_MODEL_WRONG_TEXT = 'nothing was tested: the model {file} cannot be used: {what}';
+/** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_STAGED_LIST. */
+export const PLAYTESTS_SCRIPTED_STAGED_CHANGED_TEXT = 'nothing was tested: staged_dir changed while the run took it. Run again once it is quiet';
+/** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_STAGED_LIST. */
+export const PLAYTESTS_SCRIPTED_STAGED_BOTH_TEXT = 'nothing was tested: change and staged_dir both have {names}. Leave each file to one of them';
+/** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_STAGED_LIST. A code folder one level too high or too low looks like this. */
+export const PLAYTESTS_SCRIPTED_STAGED_UNUSED_TEXT = 'nothing was tested: the project uses none of the code in staged_dir ({names}). Its files must lie by their path in the repo';
+/** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_STAGED_LIST. */
+export const PLAYTESTS_SCRIPTED_STAGED_GONE_TEXT = '{names} is not in {branch}, so it cannot be removed';
+
+/**
+ * Where a copy holds the staged models until all are there and checked, and that folder's name.
+ *
+ * Why: a model is counted and its place looked at before it goes in, so a wrong one is never half in. ServerStorage reaches no client.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_STAGED_MODELS_SERVICE = 'ServerStorage';
+/** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_STAGED_MODELS_SERVICE. */
+export const PLAYTESTS_SCRIPTED_STAGED_MODELS_NAME = '__RAGStagedModels';
+/** A copy the staged models could not be brought into: a fresh one takes its place. Applies to: run_playtest. See PLAYTESTS_SCRIPTED_STAGED_MODELS_SERVICE. */
+export const PLAYTESTS_SCRIPTED_STAGED_MODELS_NOT_IN_TEXT = 'the staged models could not be brought into the copy: {why}';
+/** The place does not take a staged model as its list says. Applies to: run_playtest. See PLAYTESTS_SCRIPTED_STAGED_LIST. */
+export const PLAYTESTS_SCRIPTED_STAGED_MODEL_NOT_PLACED_TEXT = 'nothing was tested: a staged model did not go in: {what}';
+/** The frozen models' folder in a run's export. Applies to: run_playtest. See PLAYTESTS_SCRIPTED_STAGED_LIST. */
+export const PLAYTESTS_SCRIPTED_STAGED_MODELS_SUBDIR = 'models';
 
 /**
  * Answers of a run whose code could not be frozen; nothing opens. {names}: the files.
@@ -2088,7 +2173,7 @@ export const PLAYTESTS_SCRIPTED_SOURCE_WHAT_TEXT = Object.freeze({
  */
 export const PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT = 'nothing was tested: the project uses files that are not there: {names}';
 /** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT; the limit is playtests.scripted.settleSeconds. */
-export const PLAYTESTS_SCRIPTED_SOURCE_UNSETTLED_TEXT = 'nothing was tested: the project folder kept changing for {seconds} s, so no one version of it could be taken: {names}. Run again once it is quiet';
+export const PLAYTESTS_SCRIPTED_SOURCE_UNSETTLED_TEXT = 'nothing was tested: the project folder kept changing for {seconds} s, until a copy was free for the run, so no one version of it could be taken: {names}. Run again once it is quiet';
 /** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT. */
 export const PLAYTESTS_SCRIPTED_SOURCE_CONFLICT_TEXT = 'nothing was tested: source_dir has conflicts to resolve first: {names}';
 /** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT. */

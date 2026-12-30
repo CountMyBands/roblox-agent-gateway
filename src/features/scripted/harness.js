@@ -26,6 +26,7 @@ import {
   PLAYTESTS_SCRIPTED_WIRE_PHASE_ATTRIBUTE, PLAYTESTS_SCRIPTED_WIRE_MOVED_ATTRIBUTE, PLAYTESTS_SCRIPTED_WIRE_BURST_SECONDS, PLAYTESTS_SCRIPTED_WIRE_SAMPLE_SECONDS,
   PLAYTESTS_SCRIPTED_WIRE_STATE_ATTRIBUTE, PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS, PLAYTESTS_SCRIPTED_LAYOUT_MODULE_DEPTH,
   PLAYTESTS_SCRIPTED_INJECT_STAGING_SERVICE, PLAYTESTS_SCRIPTED_INJECT_STAGING_NAME, PLAYTESTS_SCRIPTED_INJECT_MODULE_TOO_BIG_TEXT,
+  PLAYTESTS_SCRIPTED_STAGED_MODELS_NAME, PLAYTESTS_SCRIPTED_STAGED_MODELS_SERVICE,
   PLAYTESTS_SCRIPTED_QUOTE_CHARS, PLAYTESTS_SCRIPTED_HELPER_LINE, PLAYTESTS_SCRIPTED_HELPER_NAMED_TEXT,
 } from '../../constants/playtests.js';
 import { DEVICES_LINK_CHUNK_BYTES } from '../../constants/devices.js';
@@ -247,7 +248,7 @@ const INCLUDE = /^--@include ([\w-]+)[ \t]*$/gm;
 const load = (name) => fs.readFileSync(path.join(LUAU_DIR, `${name}.luau`), 'utf8').replace(/\r\n/g, '\n')
   .replace(INCLUDE, (_m, inner) => load(inner).replace(/\n$/, ''));
 const SCRIPTS = Object.freeze({
-  inject: load('inject'), overrides: load('overrides'), overridesTail: load('overrides-tail'), readSettings: load('read-settings'), units: load('units'), unitsPoll: load('units-poll'), unitsAck: load('units-ack'), ready: load('ready'), request: load('request'), poll: load('poll'), log: load('log'),
+  inject: load('inject'), overrides: load('overrides'), overridesTail: load('overrides-tail'), readSettings: load('read-settings'), modelsStage: load('models-stage'), modelsPlace: load('models-place'), units: load('units'), unitsPoll: load('units-poll'), unitsAck: load('units-ack'), ready: load('ready'), request: load('request'), poll: load('poll'), log: load('log'),
   multiServer: load('multi-server'), multiClient: load('multi-client'), multiTrial: load('multi-trial'), multiStart: load('multi-start'), multiPoll: load('multi-poll'), multiClean: load('multi-clean'),
   checkSources: load('check-sources'),
   wireSample: load('wire-sample'), wireRead: load('wire-read'), wireState: load('wire-state'), players: load('players'),
@@ -360,8 +361,16 @@ export function overridesLuau(modulePath, overrides, place = null) {
   });
 }
 
+const MODELS_AT = { SERVICE: str(PLAYTESTS_SCRIPTED_STAGED_MODELS_SERVICE), NAME: str(PLAYTESTS_SCRIPTED_STAGED_MODELS_NAME) };
 /** Luau for any side that compares the run's settings there (read-settings.luau): SETTINGS <{Wrong: [{Key, Is}], Read}> or SETTINGS_ERROR <why>. @param {ReturnType<typeof import('./placeRows.js').readBack>} reads */
 export const readSettingsLuau = (reads) => fillLuau(SCRIPTS.readSettings, { READS: luauLongString(JSON.stringify(reads.map((r) => ({ Path: r.path, Keys: r.keys })))) });
+
+/** Edit Luau making an empty box for each of the run's staged models (models-stage.luau): MODELS_STAGED <boxes>. @param {number} count */
+export const stageModelsLuau = (count) => fillLuau(SCRIPTS.modelsStage, { ...MODELS_AT, COUNT: count });
+/** Edit Luau checking the staged models and moving them to their places (models-place.luau): MODELS_PLACED <json> or MODELS_ERROR <file>: <why>. @param {import('./staged.js').StagedModel[]} models */
+export const placeModelsLuau = (models) => fillLuau(SCRIPTS.modelsPlace, { ...MODELS_AT, LIST: luauLongString(JSON.stringify(models.map((m) => ({ File: m.file, Parent: m.parent.split('.'), Roots: m.roots, Instances: m.instances, Replace: m.replace })))) });
+/** The box a staged model's file is put in, as a path from game. @param {number} i its place in the list, from 0 */
+export const modelBox = (i) => `game.${PLAYTESTS_SCRIPTED_STAGED_MODELS_SERVICE}.${PLAYTESTS_SCRIPTED_STAGED_MODELS_NAME}.${i + 1}`;
 
 /** Server Luau answering READY once the harness and its test player are ready. */
 export const readyLuau = () => fillLuau(SCRIPTS.ready, { ...PROTOCOL, READY_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_PROTOCOL_READY_ATTRIBUTE), WAIT_SECONDS: PLAYTESTS_SCRIPTED_READY_WAIT_SECONDS, POLL_SECONDS: PLAYTESTS_SCRIPTED_READY_POLL_SECONDS });

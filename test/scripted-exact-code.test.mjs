@@ -389,6 +389,58 @@ function onMain(w) {
   return git(w.root, 'rev-parse', 'HEAD');
 }
 
+/** A staged folder: a changed file, and a model that goes under one of the project's folders. */
+function stagedWorld(o = {}) {
+  const inserted = [];
+  const models = { readModelFile: (file) => ({ bytes: fs.readFileSync(file) }), insertModels: async (target, list) => { inserted.push({ target, list }); return o.problem?.(inserted.length) ?? null; } };
+  const w = world({ models, ...o });
+  onMain(w);
+  w.write('src/Client/Hud.luau', 'return "half done');
+  const staged = tmp();
+  const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(staged, rel)), { recursive: true }); fs.writeFileSync(path.join(staged, rel), text); };
+  put('src/src/Server/Round.luau', 'return "staged"');
+  put('Shop.rbxmx', '<roblox version="4"><Item class="Folder" referent="R0"><Properties><string name="Name">Shop</string></Properties></Item></roblox>');
+  put('staged.json', JSON.stringify({ code: 'src', models: [{ file: 'Shop.rbxmx', parent: 'ReplicatedStorage.Client', roots: 'Shop', instances: 1, replace: true }] }));
+  return { ...w, staged, put, inserted };
+}
+
+test("staged_dir: the copy gets the folder's code and models before anything is checked, and the answer says what it took", async () => {
+  const w = stagedWorld();
+  const { shown, value } = await w.run({ project: 'Game', staged_dir: w.staged });
+  assert.equal(shown.verdict, 'passed', shown.reason);
+  const { scripts } = w.copies.get('agent:copy1');
+  assert.deepEqual([scripts.get('ServerStorage.Server.Round').source, scripts.get('ReplicatedStorage.Client.Hud').source], ['return "staged"', 'return "hud"'], "the folder's code on main, not the project folder's unfinished work");
+  assert.deepEqual(w.inserted.map((i) => [i.target, i.list.map((m) => [m.name, m.bytes.length > 0])]), [['agent:copy1', [['Shop.rbxmx', true]]]]);
+  const order = w.calls.map((c) => c.tool);
+  assert.ok(order.indexOf('modelsStage') >= 0 && order.indexOf('modelsStage') < order.indexOf('modelsPlace') && w.checks[0].at > order.indexOf('modelsPlace'), 'boxes, then their places, then the check');
+  assert.equal(shown.code.source, 'staged_dir');
+  assert.deepEqual(shown.code.staged.models.map((m) => [m.file, m.parent, m.instances]), [['Shop.rbxmx', 'ReplicatedStorage.Client', 1]]);
+  assert.deepEqual(value.copies[0].staged_models, [{ file: 'Shop.rbxmx', parent: 'ReplicatedStorage.Client', replaced: 1 }]);
+});
+
+test("staged_dir: models that did not reach a copy get a fresh one; ones its place does not take are the caller's, in one copy", async () => {
+  const once = stagedWorld({ problem: (n) => (n === 1 ? 'Shop.rbxmx: the link dropped' : null) });
+  const again = await once.run({ project: 'Game', staged_dir: once.staged });
+  assert.equal(again.shown.verdict, 'passed', again.shown.reason);
+  assert.equal(once.opens().length, 2);
+
+  const taken = stagedWorld({ studio: (kind) => (kind === 'modelsPlace' ? text('MODELS_ERROR Shop.rbxmx: ReplicatedStorage.Client has 2 children named Assets') : undefined) });
+  const { shown } = await taken.run({ project: 'Game', staged_dir: taken.staged });
+  assert.deepEqual([shown.verdict, shown.fault], ['untested', 'yours']);
+  assert.match(shown.reason, /Shop\.rbxmx: ReplicatedStorage\.Client has 2 children named Assets/);
+  assert.deepEqual([taken.opens().length, taken.ran()], [1, []]);
+});
+
+test('staged_dir is refused at once with source_dir, as a relative path, or without its list', async () => {
+  const w = stagedWorld();
+  for (const [args, said] of [[{ staged_dir: w.staged, source_dir: w.root }, /not both/], [{ staged_dir: 'staged' }, /full path/], [{ staged_dir: tmp() }, /staged\.json/], [{ project: 'all', staged_dir: w.staged }, /one project, not 'all'/]]) {
+    const { shown } = await w.run({ project: 'Game', ...args });
+    assert.equal(shown.verdict, 'refused', JSON.stringify(args));
+    assert.match(shown.error ?? shown.reason, said);
+  }
+  assert.equal(w.opens().length, 0);
+});
+
 test("change and source_dir: the newest main plus only the files named; the folder's other unfinished work is not tested", async () => {
   const w = world();
   const main = onMain(w);
@@ -533,4 +585,93 @@ test('the list is part of the frozen code: one saved while the run goes is the n
   const second = await w.run({ project: 'Game' });
   assert.equal(second.shown.verdict, 'untested');
   assert.notEqual(second.value.code?.hash, first.value.code.hash);
+});
+
+/** A game with a dead folder link in its code, and three runs of it holding every slot: free[i]() lets one end. */
+async function unquiet({ full = true, values = {}, ...o } = {}) {
+  const free = [];
+  let open = false;
+  const w = world({
+    ...o, values: { global: values },
+    turn: async () => { if (!open && free.length < 3 && full) await new Promise((r) => free.push(r)); return text({ ok: true, status: 'granted', ticket: 'pt_1' }); },
+  });
+  const going = full ? [0, 1, 2].map((i) => w.run({ project: 'Game', suites: ['Round'] }, { intent: `run ${i}` })) : [];
+  await until(() => free.length === going.length);
+  const at = path.join(w.root, 'src/Server/Framework');
+  const to = path.join(w.root, 'elsewhere');
+  fs.mkdirSync(to);
+  fs.symlinkSync(to, at, process.platform === 'win32' ? 'junction' : 'dir');
+  fs.rmdirSync(to);
+  const start = async (args, session = 'mine') => JSON.parse((await w.feature.tools[0].handler({ project: 'Game', suites: ['Round'], ...args }, { session, intent: 'waits' })).content[0].text);
+  /** Its answer once it has ended (the fake clock makes playtest_result's own wait no wait). */
+  const result = async (run) => {
+    for (;;) {
+      const a = JSON.parse((await w.feature.tools.find((t) => t.name === 'playtest_result').handler({ run, wait_seconds: 0 }, { session: 'mine' })).content[0].text);
+      if (a.verdict) return a;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+  };
+  return { w, free, start, result, put: () => { w.write('elsewhere/Knit.lua', 'return "knit"'); }, async end() { open = true; for (const f of free) f(); await Promise.all(going); } };
+}
+
+test('a folder that is not quiet yet keeps its place in line, and the answer says first when a suite it asked for changed meanwhile', async () => {
+  const u = await unquiet();
+  const a = await u.start({});
+  assert.equal(a.state, 'queued');
+  assert.equal(a.queue.position, 1);
+  assert.match(a.doing, /not quiet yet: src\/Server\/Framework \(a link to nothing: .*elsewhere.*waiting in line for a test copy: next/);
+  assert.equal(u.w.opens().length, 3);
+  u.w.write('src/Server/Services/Core/PlayTest/Suites/Round.lua', 'return "Round, edited"');
+  u.w.write('src/Server/Other.luau', 'return "other"');
+  u.put();
+  await until(() => u.w.servers.length === 4);
+  const b = await u.start({});
+  assert.equal(b.queue.position, 2, 'one that comes later is behind it');
+  u.free[0]();
+  await until(() => u.w.opens().length >= 4);
+  assert.equal(u.w.opens()[3].callCtx.codeFrom.id, a.run, 'the slot that frees is its');
+  await u.end();
+  const done = await u.result(a.run);
+  assert.equal(done.verdict, 'passed', done.reason);
+  assert.match(done.asked_changed, /^suite Round changed after this run was asked for: it tested the project folder as it was at \d\d:\d\d:\d\d UTC/);
+  assert.ok(Object.keys(done).indexOf('asked_changed') < Object.keys(done).indexOf('suites'), 'before what it found');
+  assert.equal(done.code.changed_since_call.count, 3);
+  assert.match(done.code.changed_since_call.names, /Knit\.lua.*Other\.luau.*Round\.lua/);
+  assert.equal(done.code.changed_files, undefined);
+  const other = await u.result(b.run);
+  assert.equal(other.asked_changed, undefined, 'nothing changed since that one was asked for');
+  assert.equal(other.code.changed_since_call, undefined);
+});
+
+test('a folder still not quiet as a machine is free ends untested, opens nothing and leaves its slot to the next', async () => {
+  const u = await unquiet({ full: false, values: { 'playtests.scripted.settleSeconds': 0 } });
+  const done = await u.w.run({ project: 'Game' });
+  assert.equal(done.shown.verdict, 'untested');
+  assert.match(done.shown.reason, /Framework \(a link to nothing: /);
+  assert.equal(u.w.opens().length, 0);
+  assert.deepEqual([u.w.feature.summary().running, u.w.feature.summary().inLine], [0, 0]);
+  u.put();
+  assert.equal((await u.w.run({ project: 'Game' })).shown.verdict, 'passed');
+});
+
+test('a run waiting for its folder is cancelled like any other in line', async () => {
+  const u = await unquiet();
+  const a = await u.start({});
+  const said = JSON.parse((await u.w.feature.tools[0].handler({ project: 'Game', cancel: a.run }, { session: 'mine' })).content[0].text);
+  assert.equal(said.cancelled, 'queued', JSON.stringify(said));
+  assert.match((await u.result(a.run)).reason, /^Cancelled by the session/);
+  assert.equal(u.w.feature.summary().inLine, 0);
+  await u.end();
+  assert.deepEqual(u.w.frozen(), []);
+});
+
+test("the module a run overrides changed while its folder was not quiet: said first", async () => {
+  const u = await unquiet({ full: false, files: { 'src/Client/Settings.luau': 'return { Fast = false }' } });
+  const run = u.w.run({ project: 'Game', overrides_module: 'src/Client/Settings.luau', overrides: { Fast: true } });
+  await until(() => u.w.feature.summary().inLine === 1);
+  u.w.write('src/Client/Settings.luau', 'return { Fast = false, Slow = 1 }');
+  u.put();
+  const { shown } = await run;
+  assert.equal(shown.verdict, 'passed', shown.reason);
+  assert.match(shown.asked_changed, /^overrides_module src\/Client\/Settings\.luau changed after/);
 });
