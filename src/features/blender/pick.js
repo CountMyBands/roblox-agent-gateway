@@ -4,8 +4,8 @@
 //
 //   A machine takes Blender jobs when "Can open Blender" (blender.allowed) is on for it and its Mode is not Off, its app is
 //   connected and new enough, and it has a Blender (the asked version). An agent on a paired device may use its own
-//   machine only, unless the hub gave that device devices.canRunBlender. Best first: playtests.order, then the most free
-//   test slots.
+//   machine only, unless the hub gave that device devices.canRunBlender. Best first: playtests.order, then machines
+//   that are not overloaded, then the most free test slots.
 import { quoted } from '../../core/text.js';
 import { machineMode } from '../../core/machineMode.js';
 import { playtestOrder } from '../../core/playtestPick.js';
@@ -18,6 +18,7 @@ import { BLENDER_NONE_ALLOWED_TEXT, BLENDER_NO_MACHINE_TEXT } from '../../consta
  * @property {string|null} [problem]           why its app can't run Blender jobs at all (too old), or null
  * @property {string[]|null} versions          the Blenders it has, newest first; null: it has not said yet
  * @property {{version: string}|null} [updating]  its app is about to install an update
+ * @property {boolean} [overloaded]              its processor or memory stays full: last of the machines in the same place
  * @property {number} free                     test slots free there
  */
 
@@ -60,7 +61,7 @@ export function pickBlenderMachines({ rules, machines, asked, via, version, tool
   };
   const looked = allowed.filter((m) => !asked || m.id === asked).map((m) => ({ m, no: unavailable(m) }));
   const at = playtestOrder(rules);
-  const ok = looked.filter((x) => !x.no).map((x) => x.m).sort((a, b) => at(a.id) - at(b.id) || b.free - a.free);
+  const ok = looked.filter((x) => !x.no).map((x) => x.m).sort((a, b) => at(a.id) - at(b.id) || Number(a.overloaded === true) - Number(b.overloaded === true) || b.free - a.free);
   if (ok.length) return { candidates: ok.map((m) => m.id) };
   const why = looked.map((x) => x.no?.why).join('; ');
   return {

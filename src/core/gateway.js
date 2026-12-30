@@ -552,7 +552,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     ...ctx,
     deps: { copies: testCopies.copies, devices, roomChanged: () => scripted.machinesChanged(), ...(deps.fetch ? { fetch: deps.fetch } : {}), ...fd.blender },
   });
-  // How busy each machine is, for Devices' Overloaded.
+  // How busy each machine is, for Devices' Overloaded and the picks.
   const deviceLoad = createDeviceLoad({ rules, router, ...(deps.now ? { now: deps.now } : {}), deps: { devices, ...fd.deviceLoad } });
 
   // 12. gateway_status and gateway_restart, last: they read every other feature.
@@ -706,6 +706,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       hostUpdating: (machine) => devices.updateOf(machine),
       // playtests.takeOutFailingMachines: out until a trial passes there.
       outOfPool: (machine) => scripted.machineHealth.outOf(machine),
+      // health.overload.*: of the machines a pick has in the same place, an overloaded one comes last.
+      overloaded: (machine) => Boolean(deviceLoad.loadOf(machine)?.overloaded),
     },
   });
 

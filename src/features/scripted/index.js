@@ -595,22 +595,24 @@ export function createFeature(ctx) {
   /**
    * Where a copy needing weight slots goes now, or null: with a Playtest order set (playtests.order), the first machine
    * in it with that many slots free (fill in order: the next one only once it is full); without one, the machine with
-   * the most slots free (spread evenly).
+   * the most slots free (spread evenly). Of machines in the same place, an overloaded one comes after the others.
    * @param {number} weight @param {{id: string, slots: number}[]} machines
    */
   function pickFor(weight, machines) {
     const order = /** @type {string[]} */ (ctx.rules.get('playtests.order') ?? []);
     const at = playtestOrder(ctx.rules);
+    /** @type {{id: string, key: number[]}|null} */
     let best = null;
-    let bestKey = Infinity;
     for (const m of machines) {
       const free = m.slots - busyOn(m.id);
       if (free < weight) continue;
-      // Lower is better: the place in the order, else fewer free slots loses.
-      const key = order.length ? at(m.id) : -free;
-      if (key < bestKey) { best = m.id; bestKey = key; }
+      // Lower is better: the place in the order (all the same without one), not overloaded, then without an order more
+      // free slots. Still the same: the first listed (playtestMachines is best first).
+      const key = [at(m.id), router?.overloaded?.(m.id) ? 1 : 0, order.length ? 0 : -free];
+      const i = best ? key.findIndex((k, n) => k !== /** @type {{key: number[]}} */ (best).key[n]) : 0;
+      if (!best || (i >= 0 && key[i] < best.key[i])) best = { id: m.id, key };
     }
-    return best;
+    return best?.id ?? null;
   }
   /**
    * With a Playtest order set, each pick is a Decision: "picked home (priority 1, 2 of 4 free)" (before it takes them).

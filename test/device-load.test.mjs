@@ -116,11 +116,13 @@ test("the hub's own load is on Devices, in list_devices and in the tray's answer
     const map = (await g.api('GET', '/devices-map')).body.machines[0];
     assert.deepEqual([map.load.cpuPercent, map.load.memoryPercent, map.load.overloaded], [12, 40, null]);
     assert.deepEqual((await g.api('GET', '/tray')).body.loads, [{ machine: 'win', label: 'win label', overloaded: null }]);
+    assert.equal(g.gw.router.overloaded('win'), false);
     load = { ...load, memoryPercent: 99 };
     await f.readAll();
     await new Promise((r) => setTimeout(r, 1100));
     await f.readAll();
     assert.deepEqual((await g.api('GET', '/tray')).body.loads, [{ machine: 'win', label: 'win label', overloaded: 'memory 99%' }]);
+    assert.equal(g.gw.router.overloaded('win'), true, 'the picks see it');
     const listed = (await g.call('list_devices', { intent: 'test' })).content[0].text;
     assert.match(listed, /"load":\s*\{[^}]*"overloaded":\s*\{[^}]*"what":\s*"memory 99%"/, listed);
     assert.match(listed, /"blender":\s*\{\s*"allowed":\s*false/);

@@ -115,6 +115,20 @@ test('playtests.order (Alex 2026-12-07): the first machine in the order comes fi
   assert.equal(pickedText('edu', ['home'], 1, 2), 'picked edu (not in Playtest order, 1 of 2 free)');
 });
 
+test('an overloaded machine comes after the others in the same place, never out of the pick, and never ahead of or behind the order the user set', () => {
+  const machines = [up('agent', { overloaded: true }), up('home', { copies: 1 }), up('edu', { copies: 2 })];
+  const allowed = allow('agent', 'home', 'edu');
+  // No order: after the rest, though it has the fewest copies.
+  assert.deepEqual(pick(rules({ machines: allowed }), { machines }), { candidates: ['home', 'edu', 'agent'], skipped: [] });
+  // Listed first, it stays first; left off the list, it is the last of those left off.
+  assert.deepEqual(pick(rules({ global: { 'playtests.order': ['agent'] }, machines: allowed }), { machines }).candidates, ['agent', 'home', 'edu']);
+  assert.deepEqual(pick(rules({ global: { 'playtests.order': ['edu'] }, machines: allowed }), { machines }).candidates, ['edu', 'home', 'agent']);
+  // The only one, all of them, or asked for by name: it takes the copy.
+  assert.deepEqual(pick(rules({ machines: allow('agent') }), { machines }).candidates, ['agent']);
+  assert.deepEqual(pick(rules({ machines: allowed }), { machines: machines.map((m) => ({ ...m, overloaded: true })) }).candidates, ['agent', 'home', 'edu']);
+  assert.deepEqual(pick(rules({ machines: allowed }), { machines, asked: 'agent' }).candidates, ['agent']);
+});
+
 test('each machine passed over gets a Decision naming its rule; none left refuses with every reason', () => {
   const r = rules({ machines: { ...allow('agent', 'mac2'), mac2: { 'machines.mode': 'both', 'testCopies.maxPerMachine': 1 } } });
   const machines = [up('win'), up('agent', { signIn: 'signed_out' }), up('mac2', { copies: 1 })];

@@ -367,8 +367,9 @@ Messages (`src/devices/blenderHost.js` has their shapes): `blender.find`, `blend
 
 Every 15 seconds the hub reads how busy each machine is (`load.read`: processor and memory; a Mac's memory as macOS
 counts it). One whose processor or memory stays at 95% for a minute (`health.overload.*`) is **Overloaded** on Devices, in
-`list_devices` and in one notification (`app.notify.overload`), until it has been below for as long. It only says so:
-nothing is held back or moved because of it.
+`list_devices` and in one notification (`app.notify.overload`), until the first reading below it. Nothing is held or
+refused because of it: a new test copy or Blender job goes to another machine first when Playtest order has them in the
+same place, and still goes there when no other has room.
 
 ## The app in device mode
 

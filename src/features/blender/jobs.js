@@ -142,7 +142,7 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
       const offers = isHub(b.id) ? null : [...BLENDER_METHODS, ...(kept ? BLENDER_LIVE_METHODS : [])].map((m) => devices.offers(b.id, m)).find((o) => !o.ok);
       const limit = rules.get('testCopies.maxPerMachine', { machine: b.id });
       return {
-        id: b.id, connected: offers ? offers.connected : true, problem: offers?.connected ? offers.problem : null, versions: versionsOn(b.id),
+        id: b.id, overloaded: router.overloaded?.(b.id) === true, connected: offers ? offers.connected : true, problem: offers?.connected ? offers.problem : null, versions: versionsOn(b.id),
         updating: isHub(b.id) ? null : devices.updateOf(b.id), free: limit === null ? Infinity : Number(limit) - copies.openCount(b.id),
       };
     }),

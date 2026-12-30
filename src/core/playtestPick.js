@@ -9,7 +9,8 @@
 //     a named machine must be one of them; with none named, every allowed
 //     machine that is connected, is signed in and has room
 //     under testCopies.maxPerMachine is a candidate: in playtests.order when
-//     one is set (fill in order), then fewest open copies first,
+//     one is set (fill in order), then an overloaded one after the others
+//     (health.overload.*: it still takes the copy when they can't), then fewest open copies first,
 //     then shortest playtest queue. If none can take it, the copy is refused:
 //     it never falls back to another machine (PLAYTESTS_MACHINE_DOWN_TEXT).
 //   No machine allows playtests: no copy opens anywhere (PLAYTESTS_NONE_ALLOWED_TEXT).
@@ -43,6 +44,7 @@ const PLAY_TOOL = 'start_stop_play';
  * @property {'signed_in'|'signed_out'|'unknown'} [signIn]
  * @property {number} [copies]  test copies open there now
  * @property {number} [queue]   agents waiting in its playtest queues
+ * @property {boolean} [overloaded]  its processor or memory stays full (features/deviceLoad): of machines in the same place, it comes last
  * @property {boolean|null} [studioTools]  it lists PLAYTESTS_MACHINE_NEEDS_TOOL (false: its list lacks it; null: it lists no tools at all, as with no Studio open there)
  * @property {boolean} [linkStale]  its Studio link is older than its Studio and restarts once its runs end (machines.staleLinkRestart)
  * @property {{method: string, at: string}|null} [unanswered]  its app let a request time out and has not answered one since (DEVICES_UNANSWERED_SKIPS_PLAYTESTS)
@@ -156,10 +158,11 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
     if (s) skipped.push(s); else ok.push(m);
   }
   // playtests.order: with an order set, the first listed machine that can take the copy comes first (fill in order);
-  // empty, the fewest open copies first (spread evenly). A machine that lists no tools yet comes after the rest.
+  // empty, the fewest open copies first (spread evenly). A machine that lists no tools yet comes after the rest. An
+  // overloaded one comes after those in the same place only: the order the user set stands.
   const at = playtestOrder(rules);
   const bare = (/** @type {PickMachine} */ m) => (m.studioTools === null ? 1 : 0);
-  const rank = (/** @type {PickMachine} */ a, /** @type {PickMachine} */ b) => bare(a) - bare(b) || at(a.id) - at(b.id) || (a.copies ?? 0) - (b.copies ?? 0) || (a.queue ?? 0) - (b.queue ?? 0);
+  const rank = (/** @type {PickMachine} */ a, /** @type {PickMachine} */ b) => bare(a) - bare(b) || at(a.id) - at(b.id) || Number(a.overloaded === true) - Number(b.overloaded === true) || (a.copies ?? 0) - (b.copies ?? 0) || (a.queue ?? 0) - (b.queue ?? 0);
   if (ok.length) return { candidates: ok.sort(rank).map((m) => m.id), skipped };
   // No allowed machine can take it: never another machine (PLAYTESTS_MACHINE_DOWN_TEXT).
 

@@ -60,7 +60,7 @@ export const PAGES = {
       // Which machine fills first (the user 2026-12-07: "like i can pick where playtests go?"): orderRows.
       { title: 'Playtests', rows: ['playtests.order', 'playtests.placesAgentsCantPlaytest', 'playtests.takeOutFailingMachines', 'testCopies.saveSyncHolder', 'testCopies.hubSaveTimeoutSeconds', 'testCopies.idleCloseMinutes', 'testCopies.keepStudioOpen'] },
       { title: 'Blender', rows: ['blender.slots'] },
-      { title: 'Overload', note: 'Only warns, stops nothing', rows: ['health.overload.cpuPercent', 'health.overload.memoryPercent', 'health.overload.seconds'] },
+      { title: 'Overload', note: 'Picked last, never stopped', rows: ['health.overload.cpuPercent', 'health.overload.memoryPercent', 'health.overload.seconds'] },
       { title: 'Tools', rows: ['@tools'] },
       { title: 'Studio timings', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'playtests.transitionWaitSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs', 'studio.launch.relaunchCooldownMinutes'] },
       { title: 'Studio windows', rows: ['studio.launch.closeStartPage'] },

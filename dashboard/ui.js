@@ -163,7 +163,7 @@ export const PROBLEMS = {
   didntReopen: { level: 'critical', icon: 'windowX', label: 'Didn’t reopen', todo: 'Didn’t reopen' },
   rojoFailed: { level: 'critical', icon: 'folderX', label: 'Rojo failed', todo: 'Rojo failed' },
   folderMissing: { level: 'critical', icon: 'folderOff', label: 'Folder missing', todo: 'Folder missing' },
-  // Its processor or memory has been full for a while (health.overload.*): it only says so, nothing is held back for it.
+  // Its processor or memory has been full for a while (health.overload.*): picks put it last of its equals, nothing is held back for it.
   overloaded: { level: 'needs', icon: 'gauge', label: 'Overloaded', todo: 'Overloaded' },
   pluginOld: { level: 'needs', icon: 'pluginOld', label: 'Old plugin', todo: 'Restart Studio to update' },
   // The plugin is installed but died in that window (the swap loop ran it out of memory, 2026-12-08): nothing syncs

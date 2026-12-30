@@ -2,7 +2,8 @@
 // How busy each machine is, for Devices and list_devices: read every HEALTH_STATUS_CHECK_EVERY_MS, the hub's own here and
 // each paired machine's through its app (load.read, machines/load.js), and whether it is overloaded: its processor or
 // memory past its health.overload.* setting for the whole of health.overload.seconds, until the first reading below it.
-// It only says so (HEALTH_STATUS_OVERLOADED): no pick, launch or job reads it.
+// Devices says so (HEALTH_STATUS_OVERLOADED), and picks put it after the machines in the same place (router.overloaded);
+// nothing is held or refused for it.
 import { createLoadMeter } from '../../machines/load.js';
 import { HEALTH_LOAD_STALE_MS, HEALTH_STATUS_CHECK_EVERY_MS } from '../../constants/health.js';
 
