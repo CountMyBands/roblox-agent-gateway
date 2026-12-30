@@ -698,7 +698,7 @@ export const HEALTH_STATUS_SIGNED_OUT_TEXT = 'Studio on {machine} is signed out:
  */
 export const HEALTH_STATUS_OVERLOADED = true;
 
-/** What Devices says for HEALTH_STATUS_OVERLOADED; {what} is what is full: "processor 98%", "memory 96%" or both; "memory hit 96%" while it is below its setting again but not for long enough. */
+/** What Devices says for HEALTH_STATUS_OVERLOADED; {what} is what is full: "processor 98%", "memory 96%" or both. */
 export const HEALTH_STATUS_OVERLOADED_TEXT = '{machine} is overloaded: {what}.';
 
 /**

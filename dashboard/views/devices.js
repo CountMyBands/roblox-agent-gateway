@@ -238,7 +238,8 @@ export function machineIssues(m) {
   // dropped is stale (the user 2026-12-07, edu): only an app that needs updating still says so (QA 2026-12-06, the iMac).
   const down = m && m.enabled !== false && m.state && m.state !== 'connected';
   return (Array.isArray(m?.problems) ? m.problems : [])
-    .filter((/** @type {*} */ p) => p?.key && !(down && p.key !== 'appTooOld'))
+    // Its load is newer than the list of problems: no longer overloaded, it goes now.
+    .filter((/** @type {*} */ p) => p?.key && !(down && p.key !== 'appTooOld') && !(p.key === 'overloaded' && m.load && !m.load.overloaded))
     .map((/** @type {*} */ p) => {
       // Studio MCP off: one short line here (its button beside it); the gateway's sentence and cause are list_devices'.
       const short = p.key === 'mcpOff' ? MCP_OFF_LINE : null;
