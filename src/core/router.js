@@ -258,6 +258,16 @@ export class Router {
   }
 
   /**
+   * Whether a machine is out of the playtest pool until a trial passes there (playtests.takeOutFailingMachines). One only
+   * being checked is not: its first trial says soon enough.
+   * @param {string} machine
+   */
+  outOfPlaytests(machine) {
+    const out = this.hooks.outOfPool?.(machine);
+    return Boolean(out && !out.checking);
+  }
+
+  /**
    * Whether a machine lists the tool playtests need (PLAYTESTS_MACHINE_NEEDS_TOOL); null when it lists no tools at all.
    * @param {string} machine @returns {boolean|null}
    */
