@@ -100,8 +100,20 @@ test("suites 'all': a line's suites play in copies of their own, one of a place 
   const units = w.calls.filter((c) => c.tool === 'units');
   assert.deepEqual(units.map((c) => w.set.get(c.target).get('Places.StandIn')), [HARBOR], "the units play as the run's place");
   assert.equal(value.other_place, `1 suite left out: Pick belongs to place ${ORCHARD} (they run here only when named in suites)`);
+  assert.deepEqual(value.other_place_suites, [{ suite: 'Pick', place: ORCHARD }]);
   assert.deepEqual(value.place_row, [`Harbor (place ${HARBOR}): the units, Hop, Round`, `Igloo (place ${IGLOO}): Snow`]);
   assert.match(fs.readFileSync(value.report.markdown, 'utf8'), /1 suite left out: Pick belongs to place 222/);
+});
+
+test('a run that leaves out or passes over many suites names the first few', async () => {
+  const many = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`Far${i + 10}`, `-- place = ${ORCHARD}`]));
+  const w = world({ suites: { Round: '', ...many } });
+  const { value, shown } = await w.run({ project: 'Game', unit: false });
+  assert.match(value.other_place, /^30 suites left out: Far10 belongs to place 222, .* and \d+ more \(they run here/);
+  assert.equal(value.other_place_suites.length, 30);
+  assert.equal(shown.other_place_suites, undefined, 'the whole answer has them all');
+  const bare = world({ game: null, suites: { Round: '', ...many } });
+  assert.match((await bare.run({ project: 'Game', unit: false })).value.notes.join(), /line of Far10, .* and \d+ more was not used/);
 });
 
 test('named in a project of another place, a suite plays there with its own row, and the answer says so', async () => {

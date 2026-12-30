@@ -77,7 +77,7 @@ export function answerLines(value, verbose) {
 const counts = (s) => (s ? { passed: s.passed, failed: s.failed, ...(s.skipped != null ? { skipped: s.skipped, known_red: s.known_red } : {}), ...(s.not_run?.length ? { not_run: s.not_run.length } : {}), ...(s.seconds != null ? { seconds: s.seconds } : {}) } : undefined);
 
 /** The fields a full answer carries that the compact one leaves to the full answer (or pages as lines). */
-const LEFT_OUT = new Set(['units', 'suites', 'errors', 'copies', 'failing', 'passing', 'report', 'ok', 'run', 'state', 'verdict', 'reason', 'fault', 'requeued', 'verbose']);
+const LEFT_OUT = new Set(['units', 'suites', 'errors', 'copies', 'failing', 'passing', 'report', 'ok', 'run', 'state', 'verdict', 'reason', 'fault', 'requeued', 'verbose', 'other_place_suites']);
 
 /**
  * Lines from `from` that fit in `budget` characters once added to `base`, at least one when any is left.

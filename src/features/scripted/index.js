@@ -72,7 +72,7 @@ import { parseOverrides, resolveModule } from './overrides.js';
 import { gameFileOf, notRead, parsePlace, placeText, planPlaces, planSettings, readBack, readGameFile, refusedOverride, suitePlace } from './placeRows.js';
 import { createSources } from './sources.js';
 import { createCodeCheck, deliveryError } from './codeCheck.js';
-import { createScriptList, emptyRoot, shownPath, shownScript } from './scriptList.js';
+import { createScriptList, emptyRoot, namesText, shownPath, shownScript } from './scriptList.js';
 import { placeScriptEntries } from './placeScripts.js';
 import { sourceHash } from './layers.js';
 import { casesRan, compactAnswer, pageAnswer, verdictIsError, verdictOf } from './answer.js';
@@ -2594,7 +2594,7 @@ export function createFeature(ctx) {
       const lined = suites.filter((name) => { const line = suitePlace(tests, name); return 'error' in line || line.place !== null; });
       return {
         ...none, groups: [{ place: null, suites, units: wantUnits, settings: overrides ? { modules: [overrides], place: null } : null }],
-        notes: lined.length ? [fill(PLAYTESTS_SCRIPTED_PLACE_LINES_UNUSED_TEXT, { suites: lined.join(', '), file: PLAYTESTS_SCRIPTED_GAME_FILE })] : [],
+        notes: lined.length ? [fill(PLAYTESTS_SCRIPTED_PLACE_LINES_UNUSED_TEXT, { suites: namesText(lined), file: PLAYTESTS_SCRIPTED_GAME_FILE })] : [],
       };
     }
     let game;
@@ -2605,7 +2605,9 @@ export function createFeature(ctx) {
     if ('error' in split) return { ...none, error: split.error };
     if (split.leftOut.length) {
       const n = split.leftOut.length;
-      out.other_place = fill(PLAYTESTS_SCRIPTED_OTHER_PLACE_TEXT, { count: `${n} ${n === 1 ? 'suite' : 'suites'}`, suites: split.leftOut.map((s) => `${s.suite} belongs to place ${s.place}`).join(', ') });
+      out.other_place = fill(PLAYTESTS_SCRIPTED_OTHER_PLACE_TEXT, { count: `${n} ${n === 1 ? 'suite' : 'suites'}`, suites: namesText(split.leftOut.map((s) => `${s.suite} belongs to place ${s.place}`)) });
+      // Every one of them, in the whole answer.
+      out.other_place_suites = split.leftOut;
     }
     const groups = [];
     for (const group of split.groups) {
@@ -2617,8 +2619,8 @@ export function createFeature(ctx) {
     const notes = groups.filter((g) => g.place !== null && !own.has(g.place)).map((g) => fill(PLAYTESTS_SCRIPTED_FOREIGN_PLACE_TEXT, { suites: playedText(g), place: String(g.place), project: project.name }));
     return { groups, badLines: split.bad, notes };
   }
-  /** "the units, Round, Hud" @param {{units: boolean, suites: string[]}} g */
-  const playedText = (g) => [...(g.units ? ['the units'] : []), ...g.suites].join(', ');
+  /** "the units, Round, Hud", the first few @param {{units: boolean, suites: string[]}} g */
+  const playedText = (g) => namesText([...(g.units ? ['the units'] : []), ...g.suites]);
   /**
    * The settings row the run played, by the name its settings gave: "Harbor (place 123)", or one line per place.
    * @param {{group: import('./placeRows.js').PlaceGroup & {settings: import('./placeRows.js').SettingsPlan|null}}[]} shares @param {Record<string, *>[]} runs each share's result
