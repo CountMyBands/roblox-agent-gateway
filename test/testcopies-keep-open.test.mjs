@@ -305,6 +305,37 @@ test('a machine out of the playtest pool keeps no empty Studio, after a copy or 
   assert.equal(s.kept().length, 1, 'back in the pool: the next copy leaves one again');
 });
 
+test('no empty Studio waits while the machine\'s memory is full; one due meanwhile starts once there is room, and one ended for it does not come back by itself', async () => {
+  const s = await setup({ maxPerMachine: 2 });
+  let full = null;
+  s.router.memoryFull = () => full;
+  await s.once();
+  assert.equal(s.kept().length, 1);
+  full = 97;
+  await s.sweep();
+  assert.equal(s.kept().length, 0, 'the waiting one ends');
+  const homes = s.homes();
+  full = null;
+  for (let i = 0; i < 3; i++) { await s.sweep(); await s.pass(40); }
+  assert.equal(s.homes(), homes, 'no starting and ending over and over');
+
+  // The memory reads full from before the used Studio ended, as after every large copy.
+  full = 98;
+  const r = await s.open({ project: 'harbor' });
+  assert.equal(r.ok, true, 'a copy still opens');
+  await s.close(r.opened.target_studio_id);
+  await s.pass(40);
+  await s.sweep();
+  assert.equal(s.homes(), homes, 'not while it is full');
+  full = null;
+  await s.sweep();
+  await s.pass(40);
+  assert.deepEqual([s.homes(), s.kept().length], [homes + 1, 1], 'it starts once there is room');
+  await s.sweep();
+  await s.pass(40);
+  assert.equal(s.homes(), homes + 1, 'once');
+});
+
 test('an empty Studio a gateway that crashed left behind is ended by the next one', async () => {
   const s = await setup();
   await s.once();

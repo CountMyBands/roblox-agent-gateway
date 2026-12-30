@@ -120,6 +120,22 @@ test('a machine is overloaded once its processor or memory was full for the whol
   assert.equal(x.f.loadOf('laptop')?.overloaded, null);
 });
 
+test('its memory counts as full on its own: a busy processor does not, and nothing is said from an old reading', async () => {
+  const x = feature();
+  const full = async (/** @type {number} */ cpuPercent, /** @type {number} */ memoryPercent) => {
+    x.load.laptop = { cpuPercent, memoryPercent, memoryCritical: false };
+    for (let i = 0; i < 6; i++) await x.step(HEALTH_STATUS_CHECK_EVERY_MS);
+    return x.f.memoryFull('laptop');
+  };
+  assert.equal(x.f.memoryFull('laptop'), null, 'never read');
+  assert.equal(await full(99, 60), null);
+  assert.ok(x.f.loadOf('laptop')?.overloaded, 'though it is overloaded');
+  assert.equal(await full(10, 97), 97);
+  assert.equal(x.f.memoryFull('win'), null);
+  x.pass(HEALTH_LOAD_STALE_MS + 1);
+  assert.equal(x.f.memoryFull('laptop'), null);
+});
+
 test('Devices says a machine is overloaded, after anything that stops it working', () => {
   const m = { id: 'laptop', label: 'Laptop', enabled: true, connected: true, overloaded: { since: '2026-12-29T10:00:00Z', what: 'memory 97%' } };
   assert.deepEqual(healthProblems(m).map((p) => [p.reason, p.text, p.fix]), [['overloaded', 'Laptop is overloaded: memory 97%.', null]]);
@@ -144,6 +160,7 @@ test("the hub's own load is on Devices, in list_devices and in the tray's answer
     await new Promise((r) => setTimeout(r, 1100));
     await f.readAll();
     assert.deepEqual((await g.api('GET', '/tray')).body.loads, [{ machine: 'win', label: 'win label', overloaded: 'memory 99%' }]);
+    assert.equal(g.gw.router.memoryFull('win'), 99, 'what empty Studios go by');
     const listed = (await g.call('list_devices', { intent: 'test' })).content[0].text;
     assert.match(listed, /"load":\s*\{[^}]*"overloaded":\s*\{[^}]*"what":\s*"memory 99%"/, listed);
     assert.match(listed, /"blender":\s*\{\s*"allowed":\s*false/);

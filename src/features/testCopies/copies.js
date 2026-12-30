@@ -649,6 +649,15 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     && (typeof router.playtestMachines === 'function' ? router.playtestMachines().includes(machine) : true);
   /** Out of the playtest pool until a trial passes (playtests.takeOutFailingMachines): no copy goes there, so an empty Studio would only take memory. @param {string} machine */
   const outOfPool = (machine) => typeof router.outOfPlaytests === 'function' && router.outOfPlaytests(machine);
+  /** How full a machine's memory is while it stays full (health.overload.memoryPercent), else null: an empty Studio would only make it worse. @param {string} machine @returns {number|null} */
+  const memoryFull = (machine) => (typeof router.memoryFull === 'function' ? router.memoryFull(machine) : null);
+  /**
+   * Empty Studios not started because the memory was full, by machine: they start once it has room (closeIdle). The last
+   * reading is often from before the used Studio ended, so without this a machine that fills up only during a test never
+   * had one. One ended for a full memory is not among them: it would start and end over and over.
+   * @type {Map<string, number>}
+   */
+  const waitingForMemory = new Map();
   /** testCopies.keepStudioOpen on this machine. @param {string} machine */
   const keepOpen = (machine) => rules.get('testCopies.keepStudioOpen', { machine }) !== false;
   /**
@@ -737,6 +746,12 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     if (ending || !keepOpen(machine) || typeof launcher.openHomeScreen !== 'function' || !studios.opensInStartPage?.(machine)) return;
     if (!playtestsAllowed(machine) || outOfPool(machine) || signIn?.problem(machine)) return;
     if (warmOn(machine).length + comingOn(machine).length >= warmRoom(machine)) return;
+    const full = memoryFull(machine);
+    if (full !== null) {
+      if (!waitingForMemory.has(machine)) activity.event({ type: 'test-copy', machine, keptStudio: true, message: `no empty Studio starts on '${machine}' until its memory has room (${full}% full)` });
+      waitingForMemory.set(machine, (waitingForMemory.get(machine) ?? 0) + 1);
+      return;
+    }
     const held = emptyStudiosHeld(machine);
     if (held) {
       if (!heldSaid.has(machine)) {
@@ -2160,8 +2175,13 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
           if (t - warm.missingSince >= TEST_COPIES_STRAY_CLOSE_MINUTES * MINUTE) { closed.push(await evictWarm(warm, 'its window left the Studio list')); continue; }
         }
       }
-      const why = !keepOpen(machine) ? 'Keep an empty Studio open is off' : !playtestsAllowed(machine) ? 'the machine takes no playtests now' : outOfPool(machine) ? 'the machine is out of the playtest pool' : signIn?.problem(machine) ? 'Studio is signed out there' : null;
+      const why = !keepOpen(machine) ? 'Keep an empty Studio open is off' : !playtestsAllowed(machine) ? 'the machine takes no playtests now' : outOfPool(machine) ? 'the machine is out of the playtest pool' : signIn?.problem(machine) ? 'Studio is signed out there' : memoryFull(machine) !== null ? `the machine's memory is full (${memoryFull(machine)}%)` : null;
       if (why) closed.push(await evictWarm(warm, why));
+    }
+    for (const [machine, count] of [...waitingForMemory]) {
+      if (memoryFull(machine) !== null) continue;
+      waitingForMemory.delete(machine);
+      for (let i = 0; i < count; i++) startEmpty(machine); // each looks at the room left itself
     }
     for (const machine of new Set(warmPool.map((w) => w.machine))) await trimWarm(machine, warmRoom(machine), 'more Studios are open than its test copies at once');
 

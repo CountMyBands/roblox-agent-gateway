@@ -28,7 +28,7 @@ export default [
     appliesTo: ['get_studio_state', 'list_roblox_studios'],
     v2: 'lib/target-health.js:13-15; server.js:2129 (health.probeTimeoutMs)',
   }),
-  // Read by src/features/deviceLoad: what Devices calls Overloaded. Nothing is held for it; a Blender job prefers another machine with room.
+  // Read by src/features/deviceLoad: what Devices calls Overloaded. No playtest or job is held for it; a Blender job prefers another machine with room, and no empty Studio waits while the memory is full.
   defineRule({
     id: 'health.overload.cpuPercent', title: 'Processor over', group,
     type: t.number({ min: 1, max: 100, unit: '%' }), default: 95, scopes: ['global', 'machine'],
@@ -39,7 +39,7 @@ export default [
   defineRule({
     id: 'health.overload.memoryPercent', title: 'Memory over', group,
     type: t.number({ min: 1, max: 100, unit: '%' }), default: 95, scopes: ['global', 'machine'],
-    why: 'A machine whose memory stays this full for the time below shows as Overloaded on Devices: past it everything there, Studio included, crawls. A Mac also counts as full when macOS itself calls its memory critical.',
+    why: 'A machine whose memory stays this full for the time below shows as Overloaded on Devices: past it everything there, Studio included, crawls. Meanwhile no empty Studio waits there for the next test copy (Keep an empty Studio open), so a copy starts its own. A Mac also counts as full when macOS itself calls its memory critical.',
     learnedFrom: OVERLOAD, applies: 'immediately', level: 'advanced',
     appliesTo: ['Devices', 'list_devices'], v2: 'none: new in v3',
   }),

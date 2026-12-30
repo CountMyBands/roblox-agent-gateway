@@ -101,6 +101,7 @@ import {
  * @property {(machine: string, studios: {id: string, name: string|null}[]) => void} [noteListed]  every Studio list, to the studios feature
  * @property {(fullId: string) => Promise<{text: string, replacedBy: string|null}|null>} [targetGone]  a failed call's Studio is no longer open: what to tell the agent (HEALTH_LIST_FROM_MAP)
  * @property {(o: {machine: string, studio: string, tool: string, error: string}) => void} [callFailed]  a Studio call's error (machines.staleLinkRestart)
+ * @property {(machine: string) => number|null} [memoryFull]  how full its memory is while it stays full (features/deviceLoad): no empty Studio waits there
  * @property {(machine: string) => boolean} [linkStale]  the machine waits for its link to restart: test copies pass it over (machines.staleLinkRestart)
  * @property {(machine: string) => {method: string, at: string}|null} [hostUnanswered]  its app let a request time out and has not answered one since: test copies pass it over (DEVICES_UNANSWERED_SKIPS_PLAYTESTS)
  * @property {(machine: string) => {version: string}|null} [hostUpdating]  its app waits for its playtests to end to install this update: nothing new goes there (DEVICES_UPDATES_WAIT_FOR_TESTS)
@@ -266,6 +267,11 @@ export class Router {
   outOfPlaytests(machine) {
     const out = this.hooks.outOfPool?.(machine);
     return Boolean(out && !out.checking);
+  }
+
+  /** How full a machine's memory is while it stays full (health.overload.memoryPercent), else null. @param {string} machine @returns {number|null} */
+  memoryFull(machine) {
+    return this.hooks.memoryFull?.(machine) ?? null;
   }
 
   /**
