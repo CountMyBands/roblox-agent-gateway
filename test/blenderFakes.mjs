@@ -31,7 +31,7 @@ export function fakeBlender({ versions = ['5.2.0', '5.0.0'], do: work = (p) => p
     dataDir, chunkBytes: CHUNK, places: () => [...files, path.join(dir, 'gone')], version: async (f) => fs.readFileSync(f, 'utf8'), mcp, installer, list, ...(screen ? { screen } : {}),
     start: (command, args, o) => {
       const child = new EventEmitter();
-      const p = { command, args, cwd: o.cwd, out: o.env[BLENDER_OUT_ENV], say: (/** @type {string} */ t) => fs.writeSync(o.log, t), end: (/** @type {number|null} */ code) => { if (!p.ended) { p.ended = true; setImmediate(() => child.emit('close', code)); } }, ended: false, steps: new EventEmitter() };
+      const p = { command, args, cwd: o.cwd, out: o.env[BLENDER_OUT_ENV], say: (/** @type {string} */ t) => fs.writeSync(o.log, t), end: (/** @type {number|null} */ code, /** @type {string|null} */ signal = null) => { if (!p.ended) { p.ended = true; setImmediate(() => child.emit('close', code, signal)); } }, ended: false, steps: new EventEmitter() };
       /** @type {*} */ (child).stdin = o.steps ? { on: () => {}, write: (/** @type {string} */ line) => { setImmediate(() => p.steps.emit('step', JSON.parse(line))); } } : null;
       started.push(p);
       /** @type {*} */ (child).pid = 900_000_000 + started.length;

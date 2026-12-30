@@ -72,6 +72,28 @@ export const BLENDER_ADVICE_BUSY_TEXT = "'{machine}' {why}, and there is room on
 export const BLENDER_OUT_FOLDER = 'out';
 
 /**
+ * What a job that crashed Blender answers; {how} is the signal or code it ended with, {report} where to look.
+ *
+ * Why: a crash ends Blender without a Python error, so the answer said "something else on that machine ended Blender" and
+ * blamed the gateway (2026-12-30, a crash made on purpose on a Mac).
+ * v2: none: new in v3
+ * Applies to: run_blender, open_blender
+ */
+export const BLENDER_CRASHED_TEXT = 'Blender itself crashed ({how}) while your script ran: {report}.';
+
+/** What {report} says when Blender left its own report, which the job brings back. */
+export const BLENDER_CRASHED_REPORT_TEXT = '{file} among its results says in which line of Python';
+
+/**
+ * The name Blender's own crash report gets among a job's results.
+ *
+ * Why: Blender writes it into that machine's temp folder, where the agent can't read it.
+ * v2: none: new in v3
+ * Applies to: run_blender, open_blender
+ */
+export const BLENDER_CRASH_REPORT = 'blender.crash.txt';
+
+/**
  * The environment variable naming that folder's full path.
  *
  * Why: a script that changes folder can still find it.

@@ -13,7 +13,7 @@
 //                                        most cpuPercent of the cores, Cycles on the graphics card (blenderCard.js)
 //   blender.status {job, offset}         {state: running|done|failed|stopped|unknown, log (base64, from offset), next, more,
 //                                        renderedOn: [what Cycles rendered on], and once ended: exitCode, error, outputs:
-//                                        [{name, size, sha256}]}
+//                                        [{name, size, sha256}], yours: whether that is its script's doing
 //   blender.read {job, file, offset}     {data}: one of its outputs from offset
 //   blender.stop {job}                   ends Blender and all it started
 //   blender.drop {job}                   deletes the job's folder
@@ -41,13 +41,19 @@ import { errorText } from '../core/text.js';
 import { sleep } from '../core/sleep.js';
 import { DEVICES_LINK_CHUNK_BYTES } from '../constants/devices.js';
 import {
-  BLENDER_ANSWER_HOLD_MS, BLENDER_ANSWER_LOOK_MS, BLENDER_ANSWERS_FOLDER, BLENDER_FILES_MAX_COUNT, BLENDER_FILES_MAX_COUNT_TEXT, BLENDER_FILES_MAX_MB, BLENDER_FILES_MAX_MB_TEXT, BLENDER_LOG_MAX_MB, BLENDER_LOG_MAX_MB_TEXT,
+  BLENDER_ANSWER_HOLD_MS, BLENDER_ANSWER_LOOK_MS, BLENDER_ANSWERS_FOLDER, BLENDER_CRASH_REPORT, BLENDER_CRASHED_REPORT_TEXT, BLENDER_CRASHED_TEXT, BLENDER_FILES_MAX_COUNT, BLENDER_FILES_MAX_COUNT_TEXT, BLENDER_FILES_MAX_MB, BLENDER_FILES_MAX_MB_TEXT, BLENDER_LOG_MAX_MB, BLENDER_LOG_MAX_MB_TEXT,
   BLENDER_OUT_ENV, BLENDER_OUT_FOLDER, BLENDER_READY_TIMEOUT_MS, BLENDER_START_ARGS, BLENDER_VERSION_TIMEOUT_MS, BLENDER_WORK_FOLDER,
 } from '../constants/blender.js';
 
 const MB = 1024 * 1024; // not-a-rule: bytes per MB
 const QUOTE_CHARS = 64; // not-a-rule: how much of a bad value an error quotes
 const SECOND = 1000;
+/** How a program that crashed ends: these signals on a Mac, a code from here up on Windows (its own error codes). */
+const CRASH_SIGNALS = new Set(['SIGSEGV', 'SIGABRT', 'SIGBUS', 'SIGILL', 'SIGFPE', 'SIGTRAP']);
+const CRASH_CODES_FROM = 0xC0000000; // not-a-rule: Windows' own error codes
+const SCRIPT_THREW = 1; // not-a-rule: what BLENDER_START_ARGS makes a script that threw end with
+/** Where Blender's log says it left its crash report. */
+const CRASH_REPORT = /^Writing: (.+\.crash\.txt)\s*$/gm;
 const CLOSED = 'closed'; // its agent closed a Blender kept open: that is how it ends well
 /** What no file name holds on some OS a job may run on: Windows' own characters, and control characters. */
 const BAD_IN_NAME = /[<>:"|?*\\\p{Cc}]/u;
@@ -138,6 +144,7 @@ export function createBlenderHost({ dataDir, places = blenderPlaces, version = a
    * @property {number|null} exitCode
    * @property {string|null} error
    * @property {string|null} ending  why it is being ended ('stopped', it ran too long, it printed too much)
+   * @property {boolean} yours       ... and its script's doing: it crashed Blender, ran past its own limit, printed too much
    * @property {JobFile[]} outputs
    * @property {NodeJS.Timeout|null} timer
    * @property {Promise<void>} ended
@@ -223,20 +230,31 @@ export function createBlenderHost({ dataDir, places = blenderPlaces, version = a
     return out;
   }
 
-  /** Ends a running job, saying why. @param {Job} j @param {string} why */
-  function end(j, why) {
+  /** Ends a running job, saying why. @param {Job} j @param {string} why @param {boolean} [yours] its script's doing */
+  function end(j, why, yours = false) {
     if (j.state !== 'running' || j.ending) return;
     j.ending = why;
+    j.yours = yours;
     j.kept?.close.abort();
     j.kept?.over();
     if (j.pid) void killTree(j.pid);
+  }
+
+  /** Blender's own report of a crash, which names the line of Python it was in, among the results: whether it left one. @param {Job} j */
+  function keepCrashReport(j) {
+    try {
+      const report = [...fs.readFileSync(j.logFile, 'utf8').matchAll(CRASH_REPORT)].at(-1)?.[1];
+      if (report) fs.copyFileSync(report, path.join(j.dir, BLENDER_OUT_FOLDER, BLENDER_CRASH_REPORT));
+      return Boolean(report);
+    } catch { return false; }
   }
 
   /** Runs a job to its end; never throws (the job says how it went). @param {Job} j @param {string} command @param {string[]} args */
   async function run(j, command, args) {
     const fd = fs.openSync(j.logFile, 'a');
     try {
-      j.exitCode = await new Promise((resolve, reject) => {
+      /** @type {{code: number|null, signal: string|null}} */
+      const { code, signal } = await new Promise((resolve, reject) => {
         const child = start(command, args, { cwd: j.dir, env: { ...cleanEnv(), [BLENDER_OUT_ENV]: path.join(j.dir, BLENDER_OUT_FOLDER) }, log: fd, steps: Boolean(j.kept) });
         j.pid = child.pid ?? null;
         if (j.kept) {
@@ -248,13 +266,16 @@ export function createBlenderHost({ dataDir, places = blenderPlaces, version = a
         // The person at this machine comes first: Blender gets what they leave.
         try { if (j.pid) os.setPriority(j.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* it ended already, or the OS said no */ }
         child.on('error', reject);
-        child.on('close', (code) => resolve(code));
+        child.on('close', (c, s) => resolve({ code: c, signal: s ?? null }));
       });
+      j.exitCode = code;
+      const crashed = !j.ending && code !== 0 && (keepCrashReport(j) || CRASH_SIGNALS.has(signal ?? '') || (code ?? 0) >= CRASH_CODES_FROM);
       const outputs = await outputsOf(j);
       if (j.ending === CLOSED) Object.assign(j, { state: 'done', outputs });
       else if (j.ending) Object.assign(j, { state: j.ending === 'stopped' ? 'stopped' : 'failed', error: j.ending, outputs });
+      else if (crashed) Object.assign(j, { state: 'failed', yours: true, error: fill(BLENDER_CRASHED_TEXT, { how: signal ?? `code ${code}`, report: outputs.some((f) => f.name === BLENDER_CRASH_REPORT) ? fill(BLENDER_CRASHED_REPORT_TEXT, { file: BLENDER_CRASH_REPORT }) : 'its log ends where it was' }), outputs });
       else if (j.exitCode === 0) Object.assign(j, { state: 'done', outputs });
-      else Object.assign(j, { state: 'failed', error: j.exitCode === null ? 'something else on that machine ended Blender' : `Blender ended with code ${j.exitCode}: its log says why`, outputs });
+      else Object.assign(j, { state: 'failed', error: j.exitCode === null ? 'something else on that machine ended Blender' : `Blender ended with code ${j.exitCode}: ${j.exitCode === SCRIPT_THREW ? 'its log says why' : 'its script ended it with that code, or it broke off where its log ends'}`, outputs });
     } catch (e) {
       Object.assign(j, { state: 'failed', error: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -277,7 +298,7 @@ export function createBlenderHost({ dataDir, places = blenderPlaces, version = a
   function make(id) {
     const base = path.join(workDir, id);
     /** @type {Job} */
-    const j = { id, dir: path.join(base, 'work'), logFile: path.join(base, 'log.txt'), putting: null, state: 'receiving', pid: null, exitCode: null, error: null, ending: null, outputs: [], timer: null, ended: Promise.resolve(), kept: null, noted: 0, hashes: new Map() };
+    const j = { id, dir: path.join(base, 'work'), logFile: path.join(base, 'log.txt'), putting: null, state: 'receiving', pid: null, exitCode: null, error: null, ending: null, yours: false, outputs: [], timer: null, ended: Promise.resolve(), kept: null, noted: 0, hashes: new Map() };
     fs.mkdirSync(path.join(j.dir, BLENDER_OUT_FOLDER), { recursive: true });
     jobs.set(id, j);
     return j;
@@ -390,7 +411,7 @@ export function createBlenderHost({ dataDir, places = blenderPlaces, version = a
       j.state = 'running';
       const seconds = Number(p.timeoutSeconds) || 0;
       if (seconds > 0) {
-        j.timer = setTimeout(() => end(j, `stopped: it ran longer than the ${seconds} s its agent gave it`), seconds * SECOND);
+        j.timer = setTimeout(() => end(j, `stopped: it ran longer than the ${seconds} s its agent gave it`, true), seconds * SECOND);
         j.timer.unref?.();
       }
       log(`job ${j.id} started in Blender ${blender.version}`);
@@ -458,13 +479,13 @@ export function createBlenderHost({ dataDir, places = blenderPlaces, version = a
       if (!j) return { state: 'unknown' };
       const { state } = j;
       const size = fs.existsSync(j.logFile) ? fs.statSync(j.logFile).size : 0;
-      if (size > BLENDER_LOG_MAX_MB * MB) end(j, fill(BLENDER_LOG_MAX_MB_TEXT, { max: BLENDER_LOG_MAX_MB }));
+      if (size > BLENDER_LOG_MAX_MB * MB) end(j, fill(BLENDER_LOG_MAX_MB_TEXT, { max: BLENDER_LOG_MAX_MB }), true);
       const offset = Math.min(int(p.offset ?? 0, 'an offset'), size);
       const data = readPiece(j.logFile, offset, size);
       const next = offset + data.length;
       return {
         state, log: data.toString('base64'), next, more: next < size, renderedOn: renderedOn(j),
-        ...(state === 'running' || state === 'receiving' ? {} : { exitCode: j.exitCode, error: j.error, outputs: j.outputs }),
+        ...(state === 'running' || state === 'receiving' ? {} : { exitCode: j.exitCode, error: j.error, yours: j.yours, outputs: j.outputs }),
       };
     },
     'blender.read': (p) => {

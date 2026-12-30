@@ -48,7 +48,7 @@ const RESTARTED = 'the gateway restarted while it ran: run it again';
  * @property {number|null} exitCode
  * @property {string|null} error
  * @property {JobFile[]} outputs
- * @property {string} [fault]            whose fault a refused job is (src/core/fault.js)
+ * @property {string} [fault]            whose fault it is that it was refused or failed (src/core/fault.js), when known
  * @property {boolean} [kept]            open_blender's: Blender stays open for steps
  * @property {boolean} [onScreen]        ... in the one a person has open there
  * @property {string[]} [renderedOn]     what Cycles rendered on: its graphics card, or the processor and why
@@ -384,7 +384,7 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
       if (l.closing) job.note = l.closing;
       const outputs = Array.isArray(s.outputs) ? s.outputs : [];
       for (const f of outputs) await fetchOutput(l, machine, f);
-      Object.assign(job, { state: s.state, error: s.state === 'done' ? null : s.error ?? null, exitCode: s.exitCode ?? null, outputs });
+      Object.assign(job, { state: s.state, error: s.state === 'done' ? null : s.error ?? null, exitCode: s.exitCode ?? null, outputs, ...(s.state === 'failed' && s.yours === true ? { fault: 'yours' } : {}) });
       return 'ended';
     }
   }

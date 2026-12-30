@@ -236,6 +236,27 @@ test('the machine\'s end takes only plain names, whole files and its own jobs', 
   await host.close();
 });
 
+test('a crash of Blender itself says so, brings its report back, and is not blamed on the machine', async () => {
+  const report = path.join(tmpDir(), 'blender.crash.txt');
+  fs.writeFileSync(report, '# Python backtrace: script.py line 3');
+  /** @type {((p: *) => void)[]} */
+  const ends = [(p) => { p.say(`about to\nWriting: ${report}\n`); p.end(null, 'SIGSEGV'); }, (p) => p.end(0xC0000005), (p) => p.end(null, 'SIGKILL'), (p) => p.end(3)];
+  const x = await withLaptop({ blender: fakeBlender({ do: (p) => ends.shift()?.(p) }), values: [allow('laptop'), mode('laptop', 'both')] });
+  try {
+    const mac = await x.call('run_blender', { script: 'x' });
+    assert.deepEqual([mac.state, mac.fault], ['failed', 'yours'], mac.text);
+    assert.match(mac.error, /Blender itself crashed \(SIGSEGV\).*blender\.crash\.txt among its results/);
+    assert.match(fs.readFileSync(mac.files[0].path, 'utf8'), /line 3/);
+    const win = await x.call('run_blender', { script: 'x' });
+    assert.match(win.error, /crashed \(code 3221225477\).*its log ends/);
+    const killed = await x.call('run_blender', { script: 'x' });
+    assert.deepEqual([killed.fault, killed.error], ['gateway', 'something else on that machine ended Blender']);
+    const three = await x.call('run_blender', { script: 'x' });
+    assert.deepEqual([three.fault, three.exit_code], ['yours', 3]);
+    assert.match(three.error, /ended with code 3: .*where its log ends/);
+  } finally { await x.close(); }
+});
+
 test('too long, or closed with its app: Blender is ended and says why', async () => {
   const { host } = fakeBlender({ do: () => {} });
   const m = host.methods;
@@ -243,9 +264,10 @@ test('too long, or closed with its app: Blender is ended and says why', async ()
   await go('aa', 0.05);
   await waitFor(() => m['blender.status']({ job: 'aa' }).state === 'failed', 5000, 'the time limit');
   assert.match(m['blender.status']({ job: 'aa' }).error, /ran longer than/);
+  assert.equal(m['blender.status']({ job: 'aa' }).yours, true, 'its own limit');
   await go('bb');
   await host.close();
-  assert.equal(m['blender.status']({ job: 'bb' }).state, 'stopped');
+  assert.deepEqual([m['blender.status']({ job: 'bb' }).state, m['blender.status']({ job: 'bb' }).yours], ['stopped', false]);
   await assert.rejects(go('cc'), /quitting/);
 });
 
