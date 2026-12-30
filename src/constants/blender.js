@@ -94,6 +94,16 @@ export const BLENDER_CRASHED_REPORT_TEXT = '{file} among its results says in whi
 export const BLENDER_CRASH_REPORT = 'blender.crash.txt';
 
 /**
+ * What a job waits for while its machine is not connected.
+ *
+ * Why: its results are fetched when that machine is back, but nothing says when that is: on 2026-12-30 two jobs stayed
+ * "running" for hours on a PC that was off. Only the agent knows whether it can wait.
+ * v2: none: new in v3
+ * Applies to: run_blender, blender_result, open_blender
+ */
+export const BLENDER_AWAY_TEXT = "'{machine}' is away; Blender goes on there if that machine is still on, and its results come when it is back. If you can't wait, end this one (cancel: true, or close: true for an open Blender) and run it again without machine";
+
+/**
  * The environment variable naming that folder's full path.
  *
  * Why: a script that changes folder can still find it.

@@ -9,10 +9,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { blenderPlaces, newerFirst, safeRelative, threadArgs } from '../src/devices/blenderHost.js';
 import { pickBlenderMachines } from '../src/features/blender/pick.js';
+import { createJobs } from '../src/features/blender/jobs.js';
 import { filesOf } from '../src/features/blender/files.js';
 import { adviceFor, hubPathsIn } from '../src/features/blender/advice.js';
 import { APP_UPDATE_WAIT_MAX_MS } from '../src/constants/app.js';
-import { BLENDER_START_ARGS } from '../src/constants/blender.js';
+import { BLENDER_ANSWERS_FOLDER, BLENDER_START_ARGS } from '../src/constants/blender.js';
 import { allow, CHUNK, exports, fakeBlender, mode, renders, scriptOf, sha256, slots, withLaptop } from './blenderFakes.mjs';
 import { tmpDir, waitFor } from './helpers.mjs';
 
@@ -238,6 +239,51 @@ test('an update waits for a job on a machine that just dropped, and no longer on
       assert.equal(blender.running('laptop').length, 1, "that machine's own app still waits for it");
     } finally { await x.close(); }
   } finally { Date.now = real; }
+});
+
+test('a job stopped, or a Blender closed, while its machine is away ends at once, and there when it is back', async () => {
+  const blender = fakeBlender({ do: (p) => { if (p.args.at(-1).endsWith(BLENDER_ANSWERS_FOLDER)) fs.writeFileSync(path.join(p.args.at(-1), 'ready.json'), '{"ok":true}'); } });
+  const x = await withLaptop({ blender, values: [allow('laptop'), mode('laptop', 'both'), slots('laptop', 8)] });
+  try {
+    const { jobs } = x.gw.features.blender;
+    const runs = [];
+    for (const [tool, args] of /** @type {[string, *][]} */ ([['run_blender', { script: 'x' }], ['run_blender', { script: 'x' }], ['open_blender', {}]])) runs.push((await x.call(tool, { ...args, wait_seconds: 0 })).job);
+    await waitFor(() => runs.every((id) => jobs.get(id)?.state === 'running'), 5000, 'all to run');
+    await x.app.stop();
+    await waitFor(() => runs.slice(0, 2).every((id) => /is away.*cancel: true/.test(jobs.get(id)?.waitingFor ?? '')), 5000, 'the machine to be away');
+    assert.equal((await x.call('blender_result', { job: runs[0], cancel: true, wait_seconds: 5 })).state, 'stopped');
+    assert.equal((await x.api('POST', '/blender/stop', { job: runs[1] })).status, 200);
+    await waitFor(() => jobs.get(runs[1])?.state === 'stopped', 5000, 'Stop on Devices to end it');
+    const closed = await x.call('use_blender', { job: runs[2], close: true, wait_seconds: 5 });
+    assert.equal(closed.state, 'done', closed.text);
+    assert.deepEqual([x.gw.features.blender.running(), x.gw.features.testCopies.copies.blenderSlots('laptop')], [[], 0], 'nothing waits for them and their room is free');
+    assert.equal(blender.started.filter((p) => p.ended).length, 0, 'they still run there');
+    // A gateway that starts before that machine is back reads it from disk.
+    const saved = (/** @type {string} */ id) => JSON.parse(fs.readFileSync(path.join(jobs.folderOf(id), 'job.json'), 'utf8'));
+    assert.deepEqual(runs.map((id) => saved(id).runsOn), [true, true, true]);
+    const { router } = x.gw;
+    /** @type {string[]} */
+    const dropped = [];
+    let answers = false;
+    const next = createJobs({
+      rules: x.gw.rules, activity: x.gw.activity, router, dataDir: x.dataDir, copies: x.gw.features.testCopies.copies, local: fakeBlender().host,
+      devices: /** @type {*} */ ({ describe: () => ({ connectedAt: 'now' }), offers: () => ({ ok: false }), updateOf: () => null, call: async (/** @type {string} */ _m, /** @type {string} */ method, /** @type {*} */ p) => { if (!answers) throw new Error('laptop did not answer'); if (method === 'blender.drop') dropped.push(p.job); return {}; } }),
+    });
+    next.begin();
+    await next.look();
+    await new Promise((resolve) => { setImmediate(resolve); });
+    assert.deepEqual(dropped, [], 'one that did not answer is asked again');
+    assert.equal(saved(runs[0]).runsOn, true);
+    answers = true;
+    await next.look();
+    await waitFor(() => dropped.length === 3 && runs.every((id) => !saved(id).runsOn), 5000, 'each to be ended there once');
+    assert.deepEqual([...dropped].sort(), [...runs].sort());
+    assert.equal(next.get(runs[0])?.state, 'stopped');
+
+    x.app.start();
+    await waitFor(() => x.gw.devices.describe('laptop').connected, 15000, 'it to be back');
+    await waitFor(async () => { await jobs.look(); return blender.started.every((p) => p.ended); }, 5000, 'them to end there');
+  } finally { await x.close(); }
 });
 
 test('the machine\'s end takes only plain names, whole files and its own jobs', async () => {
