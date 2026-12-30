@@ -176,6 +176,7 @@ test('while a machine is checked no new copy goes there; asked for by name, it i
   await s.open();
   await s.until(() => Boolean(s.scripted.machineHealth.outOf('agent')));
   assert.equal(s.scripted.machineHealth.outOf('agent').checking, true);
+  assert.equal(s.router.outOfPlaytests('agent'), false, 'one being checked is not out');
   const pool = await s.pool('agent');
   assert.equal(pool.in, true);
   assert.equal(pool.checking, true);
@@ -197,6 +198,7 @@ test('two copies in a row that never connect, and an empty place that fails too,
   assert.equal(s.said().length, 0, 'one failure is chance');
   await s.launched();
   await s.takenOut();
+  assert.equal(s.router.outOfPlaytests('agent'), true);
   const [checking, taken] = s.said();
   assert.match(checking.summary, /^Checking agent label with an empty place before it takes more playtests: 2 test copies in a row did not open and connect there/);
   assert.equal(taken.action, 'hold');
@@ -222,6 +224,7 @@ test('two copies in a row that never connect, and an empty place that fails too,
   assert.deepEqual(s.plays, [['agent', true], ['agent', false]]);
   assert.match(s.host.launches.at(-1).spec.file, /playtest-trial-\d{8}-\d{6}\.v3\.rbxlx$/, 'an empty place, no game of anybody’s');
   assert.equal(s.tc.copies.list().length, 0, 'the trial closed its copy');
+  assert.equal(s.router.outOfPlaytests('agent'), false);
   assert.deepEqual(await s.pool('agent'), { in: true });
   assert.equal((await s.open()).ok, true);
 });

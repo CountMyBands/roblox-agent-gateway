@@ -647,6 +647,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   /** @param {string} machine */
   const playtestsAllowed = (machine) => (typeof router.playtestsHere === 'function' ? router.playtestsHere(machine) : true)
     && (typeof router.playtestMachines === 'function' ? router.playtestMachines().includes(machine) : true);
+  /** Out of the playtest pool until a trial passes (playtests.takeOutFailingMachines): no copy goes there, so an empty Studio would only take memory. @param {string} machine */
+  const outOfPool = (machine) => typeof router.outOfPlaytests === 'function' && router.outOfPlaytests(machine);
   /** testCopies.keepStudioOpen on this machine. @param {string} machine */
   const keepOpen = (machine) => rules.get('testCopies.keepStudioOpen', { machine }) !== false;
   /**
@@ -733,7 +735,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    */
   function startEmpty(machine) {
     if (ending || !keepOpen(machine) || typeof launcher.openHomeScreen !== 'function' || !studios.opensInStartPage?.(machine)) return;
-    if (!playtestsAllowed(machine) || signIn?.problem(machine)) return;
+    if (!playtestsAllowed(machine) || outOfPool(machine) || signIn?.problem(machine)) return;
     if (warmOn(machine).length + comingOn(machine).length >= warmRoom(machine)) return;
     const held = emptyStudiosHeld(machine);
     if (held) {
@@ -2155,7 +2157,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
           if (t - warm.missingSince >= TEST_COPIES_STRAY_CLOSE_MINUTES * MINUTE) { closed.push(await evictWarm(warm, 'its window left the Studio list')); continue; }
         }
       }
-      const why = !keepOpen(machine) ? 'Keep an empty Studio open is off' : !playtestsAllowed(machine) ? 'the machine takes no playtests now' : signIn?.problem(machine) ? 'Studio is signed out there' : null;
+      const why = !keepOpen(machine) ? 'Keep an empty Studio open is off' : !playtestsAllowed(machine) ? 'the machine takes no playtests now' : outOfPool(machine) ? 'the machine is out of the playtest pool' : signIn?.problem(machine) ? 'Studio is signed out there' : null;
       if (why) closed.push(await evictWarm(warm, why));
     }
     for (const machine of new Set(warmPool.map((w) => w.machine))) await trimWarm(machine, warmRoom(machine), 'more Studios are open than its test copies at once');
