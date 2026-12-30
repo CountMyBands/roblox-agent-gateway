@@ -32,10 +32,11 @@ export default [
     why: "The GitHub repository (owner/name) the hub fetches releases from, with this PC's GitHub CLI login.",
     appliesTo: ['Devices', 'Updates'], v2: 'lib/updates.js:17 (updates.repo)',
   }),
-  // Desktop notifications, read by the app (app/shell.js) for its own machine, like app.launchAtLogin.
+  // Desktop notifications, read by the app (app/shell.js) for its own machine, like app.launchAtLogin. Each app has its
+  // own: no value for every machine, and Settings shows them only for the app it is open in (General, the user 2026-12-30).
   defineRule({
     id: 'app.notify.approval', title: 'Notify: upload needs approval', group,
-    type: t.switch(), default: true, scopes: ['global', 'machine'],
+    type: t.switch(), default: true, scopes: ['machine'],
     why: 'A waiting upload holds up an agent, so the app notifies and flashes its taskbar button. Only on machines that can approve.',
     applies: 'immediately', level: 'advanced',
     appliesTo: ['Approvals', 'Tray'],
@@ -43,7 +44,7 @@ export default [
   }),
   defineRule({
     id: 'app.notify.signIn', title: 'Notify: Studio signed out', group,
-    type: t.switch(), default: true, scopes: ['global', 'machine'],
+    type: t.switch(), default: true, scopes: ['machine'],
     why: 'A signed-out Studio refuses every launch until someone signs in by hand. The tray and badge say so either way.',
     applies: 'immediately', level: 'advanced',
     appliesTo: ['Tray'],
@@ -51,7 +52,7 @@ export default [
   }),
   defineRule({
     id: 'app.notify.updating', title: 'Notify: app is updating', group,
-    type: t.switch(), default: true, scopes: ['global', 'machine'],
+    type: t.switch(), default: true, scopes: ['machine'],
     why: 'The app quits and restarts to install an update; the notification says why it vanished.',
     applies: 'immediately', level: 'advanced',
     appliesTo: ['Updates'],
@@ -59,7 +60,7 @@ export default [
   }),
   defineRule({
     id: 'app.notify.failure', title: 'Notify: serious failure', group,
-    type: t.switch(), default: true, scopes: ['global', 'machine'],
+    type: t.switch(), default: true, scopes: ['machine'],
     why: "Out of memory, the gateway stopping unexpectedly, a saved file that can't be read or an update that did not install: nothing else says so. Each is told once and stays under Activity › Problems.",
     applies: 'immediately', level: 'advanced',
     appliesTo: ['Tray', 'Activity'],
@@ -67,7 +68,7 @@ export default [
   }),
   defineRule({
     id: 'app.notify.overload', title: 'Notify: machine overloaded', group,
-    type: t.switch(), default: true, scopes: ['global', 'machine'],
+    type: t.switch(), default: true, scopes: ['machine'],
     why: 'A machine whose processor or memory stays full makes everything on it crawl. Each time one starts is told once; Devices shows it for as long as it lasts.',
     learnedFrom: { date: '2026-12-29', ref: 'the user: "notifications or like a status thing that says when the device is overloaded"' },
     applies: 'immediately', level: 'advanced',

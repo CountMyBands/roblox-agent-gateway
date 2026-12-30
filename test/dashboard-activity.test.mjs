@@ -202,6 +202,7 @@ test("Open setting goes to the page Settings itself shows the setting on", async
     const has = (/** @type {string} */ id, /** @type {string} */ page, machine = null) => assert.equal(S.settingRoute(id, { rules, machine }).split('?')[0], `#/settings/${page}`, id);
     has('data.images.keepDays', 'storage'); has('network.port', 'network'); has('playtests.scripted.maxClients', 'agents');
     has('transfer.insert.allowedFolders', 'agents'); has('rojo.maySync', 'machine/win', 'win'); has('uploads.locked', 'uploads', 'win');
+    has('app.notify.overload', 'general', 'win'); // each app's own, on no machine's page
     assert.equal(S.settingRoute('gone.setting', { rules }), '#/settings');
   } finally { await g.close(); }
 });

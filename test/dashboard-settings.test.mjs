@@ -23,13 +23,25 @@ const API = await import('../dashboard/api.js');
 const defs = createRegistry().list();
 const ids = new Set(defs.map((d) => d.id));
 
+/** The rows Settings shows only for the app it is open in (PAGES sections marked own). */
+const ownRows = Object.values(S.PAGES).flatMap((p) => p.sections.filter((s) => s.own).flatMap((s) => s.rows));
+
+test('notifications are each app\'s own: under General for the app Settings is open in, never on All machines or a machine\'s page, with no value for every machine (the user, 2026-12-30)', () => {
+  const notify = defs.filter((d) => d.id.startsWith('app.notify.'));
+  assert.deepEqual([...ownRows].sort(), notify.map((d) => d.id).sort());
+  for (const d of notify) assert.deepEqual([...d.scopes], ['machine'], d.id);
+  assert.deepEqual(S.PAGES.general.sections.find((s) => s.own)?.title, 'Notifications');
+  const placed = S.placeRules(defs.map((d) => ({ id: d.id, scopes: [...d.scopes] })));
+  for (const id of ownRows) { assert.equal(placed.global.get(id), 'general'); assert.ok(!placed.machine.has(id), `${id} not on a machine's page`); }
+});
+
 test('every rule has a place: global ones on a page, machine-only ones on each machine page', () => {
   const placed = S.placeRules(defs.map((d) => ({ id: d.id, scopes: [...d.scopes] })));
   assert.deepEqual(placed.otherGlobal, [], 'global rules no page shows (they would fall under General · Other)');
   assert.deepEqual(placed.otherMachine, [], 'machine rules no machine section shows');
   for (const d of defs) {
     if (d.scopes.includes('global')) assert.ok(placed.global.has(d.id), `${d.id} on a global page`);
-    if (d.scopes.includes('machine') && !S.NOT_SHOWN_YET.has(d.id)) assert.ok(placed.machine.has(d.id), `${d.id} on the machine page`);
+    if (d.scopes.includes('machine') && !S.NOT_SHOWN_YET.has(d.id) && !ownRows.includes(d.id)) assert.ok(placed.machine.has(d.id), `${d.id} on the machine page`);
   }
 });
 
@@ -50,7 +62,7 @@ test('the layout names only real rules, and each in a scope it has', () => {
   for (const p of Object.values(S.PAGES)) for (const s of p.sections) for (const r of s.rows) {
     if (r.startsWith('@')) continue;
     assert.ok(ids.has(r), `${r} is a rule`);
-    assert.ok(defs.find((d) => d.id === r).scopes.includes('global'), `${r} has a global value`);
+    assert.ok(defs.find((d) => d.id === r).scopes.includes(s.own ? 'machine' : 'global'), `${r} has a ${s.own ? 'per-machine' : 'global'} value`);
   }
   for (const s of S.MACHINE_SECTIONS) for (const r of s.rows) {
     if (r.startsWith('@')) continue;
@@ -89,9 +101,9 @@ test('Sync order (rojo.syncOrder, a setting so no machine is named in code): Rul
 
 test("Alex's annotation (2026-12-04): All machines holds Tools and the timings, machine pages go Permissions, Playtests, Rojo, Tools, Studio timings; Screening above an Approval table by asset type", () => {
   assert.deepEqual(Object.keys(S.PAGES), ['general', 'agents', 'uploads', 'rojo', 'network', 'storage', 'updates', 'all'], 'no Studio page: its timings are on All machines');
-  assert.deepEqual(S.PAGES.all.sections.map((s) => s.title), ['Playtests', 'Blender', 'Overload', 'Tools', 'Studio timings', 'Studio windows', 'Studio updates', 'Notifications', 'App'], 'Agents may start Play is the start_stop_play switch under Tools (Alex, Q1: remove it)');
+  assert.deepEqual(S.PAGES.all.sections.map((s) => s.title), ['Playtests', 'Blender', 'Overload', 'Tools', 'Studio timings', 'Studio windows', 'Studio updates', 'App'], 'Agents may start Play is the start_stop_play switch under Tools (Alex, Q1: remove it)');
   assert.ok(!S.PAGES.agents.sections.some((s) => s.rows.includes('@tools') || s.rows.includes('playtests.agentPlay')), 'Agents no longer holds Tools or Agents may start Play');
-  assert.deepEqual(S.MACHINE_SECTIONS.map((s) => s.title), ['Connection', 'Routes', 'Mode', 'Blender', 'Permissions', 'Playtests', 'Rojo', 'Tools', 'Studio timings', 'Overload', 'Studio updates', 'Notifications', 'App']);
+  assert.deepEqual(S.MACHINE_SECTIONS.map((s) => s.title), ['Connection', 'Routes', 'Mode', 'Blender', 'Permissions', 'Playtests', 'Rojo', 'Tools', 'Studio timings', 'Overload', 'Studio updates', 'App']);
   assert.deepEqual(S.PAGES.uploads.sections.map((s) => s.title), ['Screening', 'Approval', 'New on Roblox']);
   assert.deepEqual(S.PAGES.uploads.sections[1].rows, ['uploads.locked', '@approval', 'uploads.approvalExpiryHours']);
   assert.deepEqual(S.APPROVAL_TYPES.map((t) => [t.title, t.screened]), [
@@ -104,7 +116,7 @@ test("Alex's annotation (2026-12-04): All machines holds Tools and the timings, 
   assert.equal(placed.global.get('tools.disabled'), 'all');
 });
 
-test('the settings made visible 2026-12-08 sit where a user would look: uploads on Uploads, launches and copies under All machines and each machine, the app beside Notifications', () => {
+test('the settings made visible 2026-12-08 sit where a user would look: uploads on Uploads, launches and copies under All machines and each machine, the app under App', () => {
   const placed = S.placeRules(defs.map((d) => ({ id: d.id, scopes: [...d.scopes] })));
   const section = (/** @type {*[]} */ sections, /** @type {string} */ id) => sections.find((s) => s.rows.includes(id))?.title;
   assert.deepEqual(['uploads.approvalExpiryHours', 'uploads.monetization.createOnSale', 'uploads.badges.createActive', 'uploads.attribution', 'uploads.altKey.grantUse'].map((id) => [placed.global.get(id), section(S.PAGES.uploads.sections, id)]),
