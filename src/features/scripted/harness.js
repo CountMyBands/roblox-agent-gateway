@@ -454,12 +454,12 @@ export const codeStateLuau = (o) => stateLuau(PLAYTESTS_SCRIPTED_SOURCES_STATE_A
 /**
  * Luau comparing every script here with the run's list (scriptList.js) and answering what it found as JSON (its Checked).
  * In Edit (play: false) a copy that is all right is stamped; in Play the server and a client read the stamp back.
- * @param {{play: boolean, list: string, harness: {Server?: string, Client?: string}, stamp: string, placeScripts: string}} o  list: encoded(); harness: each side's folder as listPath; placeScripts: placeScripts()
+ * @param {{play: boolean, list: string, harness: {Server?: string, Client?: string}, stamp: string, placeScripts: string, liveOnly?: string}} o  list: encoded(); harness: each side's folder as listPath; placeScripts: placeScripts(); liveOnly: liveOnly(), what an Edit check takes out of the copy first
  */
-export const checkSourcesLuau = ({ play, list, harness, stamp, placeScripts }) => fillLuau(SCRIPTS.checkSources, {
+export const checkSourcesLuau = ({ play, list, harness, stamp, placeScripts, liveOnly = '[]' }) => fillLuau(SCRIPTS.checkSources, {
   ...LAYOUT, PLAY: String(play), SKIP_SERVICES: `{${PLAYTESTS_SCRIPTED_SOURCES_SKIP_SERVICES.map(str).join(', ')}}`, LIST: luauLongString(list), HARNESS: luauLongString(JSON.stringify(harness)),
   STAMP_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_SOURCES_STAMP_ATTRIBUTE), STAMP: str(stamp), NAMED: PLAYTESTS_SCRIPTED_SOURCES_NAMED,
-  PLACE_SCRIPTS: luauLongString(placeScripts), PLACE_SCRIPTS_SHOWN: PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_SHOWN,
+  LIVE_ONLY: luauLongString(liveOnly), PLACE_SCRIPTS: luauLongString(placeScripts), PLACE_SCRIPTS_SHOWN: PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_SHOWN,
 });
 
 /** One decimal place as text. @param {*} n */

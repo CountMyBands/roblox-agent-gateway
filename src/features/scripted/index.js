@@ -72,12 +72,12 @@ import { parseOverrides, resolveModule } from './overrides.js';
 import { gameFileOf, notRead, parsePlace, placeText, planPlaces, planSettings, readBack, readGameFile, refusedOverride, suitePlace } from './placeRows.js';
 import { createSources } from './sources.js';
 import { createCodeCheck, deliveryError } from './codeCheck.js';
-import { createScriptList, emptyRoot, namesText, shownPath, shownScript } from './scriptList.js';
+import { createScriptList, eachScript, emptyRoot, namesText, shownPath, shownScript } from './scriptList.js';
 import { placeScriptEntries } from './placeScripts.js';
 import { sourceHash } from './layers.js';
 import { casesRan, compactAnswer, pageAnswer, verdictIsError, verdictOf } from './answer.js';
 import {
-  PLAYTESTS_SCRIPTED_SOURCES_WRONG_TEXT, PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES, PLAYTESTS_SCRIPTED_DELIVERY_TEXT, PLAYTESTS_SCRIPTED_CLIENT_SEES_TEXT, PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT, PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_NO_LIST_TEXT, PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS,
+  PLAYTESTS_SCRIPTED_SOURCES_WRONG_TEXT, PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES, PLAYTESTS_SCRIPTED_DELIVERY_TEXT, PLAYTESTS_SCRIPTED_CLIENT_SEES_TEXT, PLAYTESTS_SCRIPTED_NOTHING_MAPPED_TEXT, PLAYTESTS_SCRIPTED_PLACE_SCRIPTS_NO_LIST_TEXT, PLAYTESTS_SCRIPTED_REMOVED_TEXT, PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS,
   PLAYTESTS_MACHINE_GAME_FAULT_TEXT, PLAYTESTS_MACHINE_TRIAL_CLIENTS, PLAYTESTS_MACHINE_TRIAL_DID_TEXT, PLAYTESTS_MACHINE_VERDICT_TEXT, PLAYTESTS_SCRIPTED_ANSWERS_SUBDIR, PLAYTESTS_SCRIPTED_NOT_CURRENT_CODE_TEXT, PLAYTESTS_SCRIPTED_REPORT_UNREADABLE_TEXT, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS, PLAYTESTS_SCRIPTED_IDEMPOTENCY_KEYS_TEXT, PLAYTESTS_SCRIPTED_KEY_NOT_SAVED_TEXT,
 } from '../../constants/playtests.js';
 import { createAgentTests } from './agentTests.js';
@@ -101,8 +101,9 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @typedef {import('./scriptList.js').ScriptNode} ScriptNode
  * @typedef {import('./scriptList.js').ScriptList} ScriptList
  * @typedef {import('./codeCheck.js').Side} Side
- * @typedef {{id: string, served: import('../rojo/exports.js').Served|null, list: () => ScriptList, placeFile: string}} RunCode  the run's frozen code:
- *   served: its Rojo server (null: the project maps no files); list: a copy's own list of scripts; placeFile: the name of the project's list of place-only scripts
+ * @typedef {{id: string, served: import('../rojo/exports.js').Served|null, list: () => ScriptList, placeFile: string, live?: () => Promise<{scripts: Set<string>, problem: string|null}>}} RunCode  the run's frozen code:
+ *   served: its Rojo server (null: the project maps no files); list: a copy's own list of scripts; placeFile: the name of the project's list of place-only scripts;
+ *   live: looks at the live project folder now; answers every script it has had at any look of this run (none: the project maps no files)
  * @typedef {import('./harness.js').Tests} Tests
  * @typedef {{id: string, name: string, projectPath: string, host?: string|null}} Project  host: the machine its files are on (none: the hub)
  * @typedef {(name: string, args: Record<string, *>, o?: {timeoutMs?: number}) => Promise<ToolResult>} Forward
@@ -122,7 +123,8 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @property {(machine: string) => string|null} [studioAccount]  the Roblox account Studio there runs as, when read (signIn.studioMcp): named in asset warnings
  * @property {Forward} [forward]   execute_luau and video_capture as the router forwards Studio tools; o.timeoutMs is the call's own limit. Default: ctx.router.forward
  * @property {Files} [files]       the hub's disk (default: node fs)
- * @property {{open: (o: import('../rojo/exports.js').ExportInit) => import('../rojo/exports.js').Served}} [exports]  serves a run's frozen code to its copies (the Rojo feature's; required for a project that maps files)
+ * @property {{open: (o: import('../rojo/exports.js').ExportInit) => import('../rojo/exports.js').Served, live?: (projectId: string) => Promise<ScriptNode[]>}} [exports]  serves a run's frozen code to its copies (the Rojo feature's; required for a project that maps files);
+ *   live: what the live syncs into the project's place serve now
  * @property {import('./gitSources.js').RunGit} [git]  git for change and source_dir (default: git, off the main thread)
  * @property {string} [reportDir]  release-check reports (default: playtests.scripted.reportDir; empty: PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR in the data folder)
  * @property {string} [homeDir]
@@ -2077,16 +2079,17 @@ export function createFeature(ctx) {
       say(`checking every script in ${target}`);
       const asking = { label, halt: () => halt(callCtx) };
       const wanted = {
-        list, stamp: `${code.id}:${list.summary().hash}`, placeFile: code.placeFile,
+        list, stamp: `${code.id}:${list.summary().hash}`, placeFile: code.placeFile, live: code.live,
         // What the run set is read back beside every look at the code: in Edit before the units, on each side before the suites.
         settings: playsAs ? async (/** @type {string} */ at, /** @type {string} */ side, /** @type {'Edit'|'Server'|'Client'} */ datamodel) => {
           out.place.row = await readSettings(at, datamodel, side, /** @type {import('./placeRows.js').SettingsPlan} */ (settings), out.place.row, label, callCtx);
         } : null,
       };
       const inEdit = await codeCheck.beforePlay(/** @type {string} */ (target), wanted, asking);
-      const { PlaceOnly: own, NotThere: gone } = inEdit;
+      const { PlaceOnly: own, NotThere: gone, Removed: taken } = inEdit;
       out.code_check = {
         before_play: { confirmed: inEdit.Matched, seconds: inEdit.Seconds },
+        ...(taken?.Count ? { removed: { count: taken.Count, names: taken.Scripts.map(shownScript) } } : {}),
         ...(own.Count || gone.Count ? { place_only: {
           count: own.Count, ...(own.Count ? { hash: own.Hash, names: own.Names.map(shownPath), scripts: placeScriptEntries(own.Scripts.map(shownPath)) } : {}),
           ...(gone.Count ? { not_there: { count: gone.Count, names: gone.Names.map(shownScript) } } : {}),
@@ -2573,8 +2576,12 @@ export function createFeature(ctx) {
     const server = least(checks.map((c) => c.server).filter(Boolean));
     const clients = least(checks.flatMap((c) => c.clients ?? []));
     const alone = checks.find((c) => c.place_only)?.place_only;
+    // Copies are saved and opened at their own times, so one may have held more of it than another.
+    const removed = [...new Set(checks.flatMap((c) => c.removed?.names ?? []))].sort();
+    const most = Math.max(removed.length, ...checks.map((c) => c.removed?.count ?? 0));
     return {
       checked: { copies: checks.length, before_play: { confirmed: Math.min(...checks.map((c) => c.before_play.confirmed)) }, ...(server ? { server } : {}), ...(clients ? { clients } : {}), ...(clients?.not_there ? { note: PLAYTESTS_SCRIPTED_CLIENT_SEES_TEXT } : {}) },
+      ...(most ? { removed: { count: most, names: namesText(removed, most), why: PLAYTESTS_SCRIPTED_REMOVED_TEXT } } : {}),
       // Every one of them, ready for the project's list, is in the whole answer (each copy's code_check).
       ...(alone ? { place_only: { ...alone, scripts: undefined } } : {}),
     };
@@ -2710,6 +2717,18 @@ export function createFeature(ctx) {
     // One hub save for the game's copies in this run, started before they join the line (copies.saveFirst).
     const saveFirst = deps.testCopies?.copies?.saveFirst;
     const saved = saveFirst ? saveFirst(project.id).catch((/** @type {unknown} */ e) => ({ status: 'failed', windows: [], error: errorText(e) })) : null;
+    // What the live project folder has: looked at now, once the place is saved, and as each copy is checked, so a file that
+    // was renamed or deleted since the save is still known as the folder's.
+    /** @type {Set<string>} */
+    const liveScripts = new Set();
+    const live = async () => {
+      /** @type {string|null} */
+      let problem = null;
+      try { for (const tree of await deps.exports?.live?.(project.id) ?? []) eachScript(tree, (key) => liveScripts.add(key)); } catch (e) { problem = errorText(e); }
+      return { scripts: liveScripts, problem };
+    };
+    const looked = served ? live() : null;
+    if (served) void saved?.then(live);
     // Every script a copy must hold, as Rojo builds the game from the frozen code; code Rojo cannot build opens no copy.
     const listAt = now();
     /** @type {ScriptNode} */
@@ -2717,10 +2736,11 @@ export function createFeature(ctx) {
     try { [root] = await Promise.all([served ? served.scripts(sourceHash) : emptyRoot(), frozen.whole]); } catch (e) {
       return { ...base, ok: false, error: `nothing was tested: ${errorText(e)}`, fault: /** @type {*} */ (e)?.fault ?? 'gateway' };
     }
+    await looked;
     const listMs = now() - listAt;
     const { file: placeFile, list: placeList } = frozen.placeScripts;
     /** @type {RunCode} */
-    const code = { id: frozen.id, served, list: () => createScriptList({ root: structuredClone(root), fileOf: frozen.fileOf, placeList }), placeFile };
+    const code = { id: frozen.id, served, list: () => createScriptList({ root: structuredClone(root), fileOf: frozen.fileOf, placeList }), placeFile, ...(served ? { live } : {}) };
     const asked = Math.max(1, Math.min(Number(args.copies) || PLAYTESTS_SCRIPTED_DEFAULT_COPIES, maxCopies(), Math.max(1, soloCount)));
     // From here to taking the slots (runInCopy, up to its first wait) nothing waits, so the count holds.
     const { copies, why } = soloCount > 1 ? copiesNow(asked, label, soloCount) : { copies: asked, why: null };

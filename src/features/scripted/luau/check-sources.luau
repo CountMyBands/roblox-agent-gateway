@@ -1,7 +1,8 @@
 --@include source-hash
 --@include find-folders
 -- SOURCES_CHECK: compares every script here with the run's list (scriptList.js) and answers what it found as JSON.
--- Edit, before Play: a script that is missing, different or extra stops the run; one that lives only in the place, where
+-- Edit, before Play: first the scripts that came into the place from the live project folder and are not in the run's code
+-- (LIVE_ONLY) are taken out of this copy. Then a script that is missing, different or extra stops the run; one that lives only in the place, where
 -- the project leaves room for it, is counted, and stops the run too when the project lists its place-only scripts
 -- (placeScripts.js) and it is not on that list. When all is right the copy is stamped with the run and the list.
 -- Play, after boot: a listed script that is here must be the listed one, and the stamp must be the run's; one that is
@@ -13,6 +14,11 @@ local SEP = "\1"
 local startedAt = os.clock()
 -- {Listed: the project has a list of its place-only scripts, Scripts: how many it expects, by "<path>\t<class>"}
 local LIST_OF_PLACE = HttpService:JSONDecode(__PLACE_SCRIPTS__)
+-- Scripts the live project folder has and the run's code has not, as "<path>\t<class>" (scriptList.js liveOnly).
+local LIVE_ONLY = {}
+for _, key in HttpService:JSONDecode(__LIVE_ONLY__) do
+	LIVE_ONLY[key] = true
+end
 local function shown(path)
 	return (string.gsub(path, SEP, "."))
 end
@@ -72,6 +78,41 @@ for _, service in game:GetChildren() do
 			end
 		end
 	end
+end
+
+-- A sync may leave them: a folder's own settings can tell Rojo to keep what it does not know. One that holds a script
+-- neither the run's code nor the live folder has stays, with that script, for the comparison below to judge.
+local removed = {}
+if not PLAY and next(LIVE_ONLY) then
+	local byItem, gone = {}, {}
+	for _, found in here do
+		byItem[found.item] = found
+	end
+	local function leaves(found)
+		return LIVE_ONLY[found.path .. "\t" .. found.class] == true
+	end
+	for _, found in here do
+		if gone[found.item] or not leaves(found) then continue end
+		local with, known = { found }, true
+		for _, item in found.item:GetDescendants() do
+			if item:IsA("LuaSourceContainer") then
+				local inside = byItem[item]
+				if not inside or not (leaves(inside) or wanted[inside.path]) then known = false; break end
+				table.insert(with, inside)
+			end
+		end
+		if known and pcall(function() found.item:Destroy() end) then
+			for _, each in with do
+				gone[each.item] = true
+				if leaves(each) then table.insert(removed, each.path .. "\t" .. each.class) end
+			end
+		end
+	end
+	local stay = {}
+	for _, found in here do
+		if not gone[found.item] then table.insert(stay, found) end
+	end
+	here = stay
 end
 
 local matched, others = 0, {}
@@ -137,6 +178,7 @@ local function some(list)
 	return { Count = #list, Names = table.move(list, 1, math.min(#list, __NAMED__), 1, table.create(__NAMED__)) }
 end
 table.sort(placeOnly)
+table.sort(removed)
 local own, scripts = {}, {}
 for i, line in placeOnly do
 	local part = string.split(line, "\t")
@@ -147,6 +189,7 @@ return HttpService:JSONEncode({
 	Ok = ok, Total = total, Matched = matched, Stamp = storage:GetAttribute(__STAMP_ATTRIBUTE__),
 	Different = some(different), Unreadable = some(unreadable), Extra = some(extra), Missing = some(missing), Away = away,
 	PlaceOnly = { Count = #placeOnly, Hash = if #placeOnly > 0 then sourceHash(table.concat(placeOnly, "\n")) else nil, Names = some(own).Names, Scripts = scripts },
+	Removed = { Count = #removed, Scripts = table.move(removed, 1, math.min(#removed, __PLACE_SCRIPTS_SHOWN__), 1, table.create(8)) },
 	Unlisted = some(unlisted), NotThere = some(notThere),
 	-- A place still loading its assets as Play is about to start (the gateway's Play-crash log).
 	LoadQueue = if PLAY then nil else game:GetService("ContentProvider").RequestQueueSize,

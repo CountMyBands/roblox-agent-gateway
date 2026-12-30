@@ -4,6 +4,8 @@
 // it), and ends with its run, however the run ends. Its pid is kept on disk, so a gateway that starts after a crash ends
 // the ones left (never a process that is no longer Rojo, never a project's own server).
 //
+// live() reads what the project's live servers serve instead, for telling a copy's leftovers of them from the place's own.
+//
 // To the rest of the feature it is a project with an id of its own (projects.exported): a copy's one-time sync, its
 // tunnel and its secret check work as for any project. It is in no list but the one the copy syncing it is given.
 import fs from 'node:fs';
@@ -89,6 +91,43 @@ export function createExports({ projects, processes, dataDir, activity, now, sle
     if (pid) await end(pid);
   }
 
+  /** Every script the Rojo server on a port serves, and what is kept beside them. @param {number} port @param {(source: string) => string} hashOf @returns {Promise<ScriptNode>} */
+  async function scriptsOn(port, hashOf) {
+    if (!processes.instances) throw new Error('this gateway cannot read what Rojo serves');
+    /** @type {Map<string, ScriptNode & {ids: string[]}>} */
+    const all = new Map();
+    const root = await processes.instances(port, (id, i) => {
+      const script = SCRIPTS.has(i.ClassName);
+      all.set(id, { name: i.Name, className: i.ClassName, keeps: i.Metadata?.ignoreUnknownInstances === true, hash: script ? hashOf(String(i.Properties?.Source?.String ?? '')) : null, children: [], ids: i.Children ?? [] });
+    });
+    /** What is worth keeping of an instance: its scripts, and where what is kept changes. @param {string} id @param {boolean|null} above @returns {ScriptNode|null} */
+    const pruned = (id, above) => {
+      const n = all.get(id);
+      if (!n) return null;
+      const children = n.ids.map((c) => pruned(c, n.keeps)).filter((c) => c !== null);
+      return n.hash !== null || children.length || n.keeps !== above ? { name: n.name, className: n.className, keeps: n.keeps, hash: n.hash, children } : null;
+    };
+    const tree = pruned(root, null);
+    if (!tree) throw new Error('Rojo served nothing');
+    return tree;
+  }
+
+  /**
+   * The scripts the live syncs into a project's place serve now: the project's own, and those of any other project here
+   * for one of the same places (two people's folders of one game). Their sources are not hashed: hash is ''.
+   * @param {string} projectId @returns {Promise<ScriptNode[]>}
+   */
+  async function live(projectId) {
+    const all = projects.list();
+    const own = all.find((p) => p.id === projectId);
+    if (!own) throw new Error(`no Rojo project '${projectId}'`);
+    if (own.state !== 'running') throw new Error(`${own.name}'s live Rojo server is ${own.state ?? 'not running'}`);
+    const places = new Set(own.placeIds ?? []);
+    const here = (/** @type {{id: string}} */ p) => { const { project } = projects.find(p.id); return Boolean(project && !projects.isRemote(project)); };
+    const beside = all.filter((p) => p === own || (p.state === 'running' && here(p) && (p.placeIds ?? []).some((/** @type {number} */ id) => places.has(id))));
+    return Promise.all(beside.map((p) => scriptsOn(p.port, () => '')));
+  }
+
   /** @param {ExportInit} o @returns {Served} */
   function open(o) {
     const logPath = path.join(projects.logsDir, `${o.id}.log`);
@@ -127,25 +166,7 @@ export function createExports({ projects, processes, dataDir, activity, now, sle
       id: p.id, use,
       async scripts(hashOf) {
         const release = await use();
-        try {
-          if (!processes.instances) throw new Error('this gateway cannot read what Rojo serves');
-          /** @type {Map<string, ScriptNode & {ids: string[]}>} */
-          const all = new Map();
-          const root = await processes.instances(p.port, (id, i) => {
-            const script = SCRIPTS.has(i.ClassName);
-            all.set(id, { name: i.Name, className: i.ClassName, keeps: i.Metadata?.ignoreUnknownInstances === true, hash: script ? hashOf(String(i.Properties?.Source?.String ?? '')) : null, children: [], ids: i.Children ?? [] });
-          });
-          /** What is worth keeping of an instance: its scripts, and where what is kept changes. @param {string} id @param {boolean|null} above @returns {ScriptNode|null} */
-          const pruned = (id, above) => {
-            const n = all.get(id);
-            if (!n) return null;
-            const children = n.ids.map((c) => pruned(c, n.keeps)).filter((c) => c !== null);
-            return n.hash !== null || children.length || n.keeps !== above ? { name: n.name, className: n.className, keeps: n.keeps, hash: n.hash, children } : null;
-          };
-          const tree = pruned(root, null);
-          if (!tree) throw new Error('Rojo served nothing');
-          return tree;
-        } finally { void release(); }
+        try { return await scriptsOn(p.port, hashOf); } finally { void release(); }
       },
       async close() {
         closed = true;
@@ -157,7 +178,7 @@ export function createExports({ projects, processes, dataDir, activity, now, sle
   }
 
   return {
-    open,
+    open, live,
     /** Ends the servers a gateway before this one left. */
     async start() {
       stopped = false;
