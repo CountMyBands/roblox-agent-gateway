@@ -62,10 +62,11 @@ import {
   PLAYTESTS_SCRIPTED_NETWORK_KEEPS_MACHINE_FILE, PLAYTESTS_SCRIPTED_NETWORK_LAG_MAX_SECONDS, PLAYTESTS_SCRIPTED_HOSTED_ELSEWHERE_TEXT,
   PLAYTESTS_SCRIPTED_FOREIGN_PLACE_TEXT, PLAYTESTS_SCRIPTED_GAME_FILE, PLAYTESTS_SCRIPTED_MARKS_NOT_READ_TEXT, PLAYTESTS_SCRIPTED_OTHER_PLACE_TEXT, PLAYTESTS_SCRIPTED_PLACE_LINES_UNUSED_TEXT, PLAYTESTS_SCRIPTED_PLACE_NEEDS_FILE_TEXT,
   PLAYTESTS_SCRIPTED_PLACE_NO_ROW_TEXT, PLAYTESTS_SCRIPTED_PLACE_ROW_NOT_SET_TEXT, PLAYTESTS_SCRIPTED_PLACE_UNSET, PLAYTESTS_SCRIPTED_SETTINGS_NOT_TAKEN_TEXT,
+  PLAYTESTS_SCRIPTED_STAGED_LIST, PLAYTESTS_SCRIPTED_STAGED_MODEL_NOT_PLACED_TEXT, PLAYTESTS_SCRIPTED_STAGED_MODELS_NOT_IN_TEXT, PLAYTESTS_SCRIPTED_STAGED_NO_LIST_TEXT,
 } from '../../constants/playtests.js';
 import {
   countCases, discoverTests, hasHarness, injectSteps, logLuau, mergeReports, noPassReasons, notRunCase, notRunReasons, playersLuau, multiCleanLuau, multiPollLuau, multiStartLuau, multiTrialLuau, nodeFiles, partition, spread, pollLuau, readyLuau,
-  REPORT_PART, reportMarkdown, requestLuau, round, salvageCases, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, unitAckLuau, overridesLuau, readSettingsLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, UNITS_SUITE, SUITES_FOLDER,
+  REPORT_PART, reportMarkdown, requestLuau, round, salvageCases, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, unitAckLuau, overridesLuau, modelBox, placeModelsLuau, stageModelsLuau, readSettingsLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, UNITS_SUITE, SUITES_FOLDER,
   manualSkippedText, helperNamedText, suiteHelper, suiteManual, unitHelpers, unitModules, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from './harness.js';
 import { parseOverrides, resolveModule } from './overrides.js';
@@ -101,8 +102,8 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @typedef {import('./scriptList.js').ScriptNode} ScriptNode
  * @typedef {import('./scriptList.js').ScriptList} ScriptList
  * @typedef {import('./codeCheck.js').Side} Side
- * @typedef {{id: string, served: import('../rojo/exports.js').Served|null, list: () => ScriptList, placeFile: string}} RunCode  the run's frozen code:
- *   served: its Rojo server (null: the project maps no files); list: a copy's own list of scripts; placeFile: the name of the project's list of place-only scripts
+ * @typedef {{id: string, served: import('../rojo/exports.js').Served|null, list: () => ScriptList, placeFile: string, models: import('./sources.js').Frozen['models']}} RunCode  the run's frozen code:
+ *   served: its Rojo server (null: the project maps no files); list: a copy's own list of scripts; placeFile: the name of the project's list of place-only scripts; models: staged_dir's
  * @typedef {import('./harness.js').Tests} Tests
  * @typedef {{id: string, name: string, projectPath: string, host?: string|null}} Project  host: the machine its files are on (none: the hub)
  * @typedef {(name: string, args: Record<string, *>, o?: {timeoutMs?: number}) => Promise<ToolResult>} Forward
@@ -123,7 +124,9 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @property {Forward} [forward]   execute_luau and video_capture as the router forwards Studio tools; o.timeoutMs is the call's own limit. Default: ctx.router.forward
  * @property {Files} [files]       the hub's disk (default: node fs)
  * @property {{open: (o: import('../rojo/exports.js').ExportInit) => import('../rojo/exports.js').Served}} [exports]  serves a run's frozen code to its copies (the Rojo feature's; required for a project that maps files)
- * @property {import('./gitSources.js').RunGit} [git]  git for change and source_dir (default: git, off the main thread)
+ * @property {import('./gitSources.js').RunGit} [git]  git for change, source_dir and staged_dir (default: git, off the main thread)
+ * @property {{readModelFile: (file: string) => {error: string}|{bytes?: Buffer}, insertModels: (target: string, models: {name: string, bytes: Buffer, parentPath: string}[]) => Promise<string|null>}} [models]
+ *   staged_dir's models (the transfer feature's): reading a file, and bringing them into a copy (its answer: why it could not, or null)
  * @property {string} [reportDir]  release-check reports (default: playtests.scripted.reportDir; empty: PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR in the data folder)
  * @property {string} [homeDir]
  * @property {(ms: number) => Promise<void>} [sleep]
@@ -370,7 +373,7 @@ export function createFeature(ctx) {
   // The code each run tests, frozen once (sources.js). A gateway without a data folder (tests) keeps it in a temp folder.
   /** @type {ReturnType<typeof createSources>|null} */
   let madeSources = null;
-  const sources = () => (madeSources ??= createSources({ rules: ctx.rules, activity, dataDir: ctx.dataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-')), now, sleep, ...(deps.git ? { git: deps.git } : {}) }));
+  const sources = () => (madeSources ??= createSources({ rules: ctx.rules, activity, dataDir: ctx.dataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-')), now, sleep, ...(deps.git ? { git: deps.git } : {}), ...(deps.models ? { readModelFile: (/** @type {string} */ file) => /** @type {NonNullable<Deps['models']>} */ (deps.models).readModelFile(file) } : {}) }));
   const codeCheck = createCodeCheck({
     luau, callFault, activity, now, sleep, listStudios: () => deps.studios?.list,
     lostError: (r) => (COPY_LOST.test(r.text) ? copyLostError(`the copy stopped answering the code check: ${r.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`, [], [], callFault(r)) : null),
@@ -444,6 +447,29 @@ export function createFeature(ctx) {
       if (place && names?.Shipped === names?.Now) throw faulted(fill(PLAYTESTS_SCRIPTED_PLACE_NO_ROW_TEXT, { place: String(place.place), row: names?.Now ?? '?' }), 'yours');
       return { applied: applied.filter((a) => a.key !== place?.set.key), row: names?.Now ?? null, wrapped };
     }
+  }
+  /**
+   * Puts the run's staged models into a copy (staged.js): each file into a box of its own first, then, once checked there,
+   * where its list says. A copy they could not be brought into is replaced by a fresh one; one whose place does not take
+   * them is the caller's to fix.
+   * @param {string} target @param {RunCode['models']} models @param {RunCallCtx} callCtx
+   * @returns {Promise<{file: string, parent: string, replaced: number}[]>}
+   */
+  async function putModels(target, models, callCtx) {
+    const notIn = (/** @type {string} */ why) => deliveryError(fill(PLAYTESTS_SCRIPTED_STAGED_MODELS_NOT_IN_TEXT, { why: why.slice(0, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS) }));
+    halt(callCtx);
+    const staged = await luau(target, stageModelsLuau(models.length), 'Edit', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS);
+    if (staged.isError || !/^MODELS_STAGED /.test(staged.text)) throw notIn(staged.text);
+    const files = await Promise.all(models.map(async (m, i) => ({ name: path.posix.basename(m.file), bytes: await m.read(), parentPath: modelBox(i) })));
+    const problem = await need('models').insertModels(target, files);
+    if (problem) throw notIn(problem);
+    halt(callCtx);
+    const placed = await luau(target, placeModelsLuau(models), 'Edit', PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS);
+    const [, wrong] = /^MODELS_ERROR (.*)$/s.exec(placed.isError ? '' : placed.text) ?? [];
+    if (wrong) throw faulted(fill(PLAYTESTS_SCRIPTED_STAGED_MODEL_NOT_PLACED_TEXT, { what: wrong.slice(0, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS) }), 'yours');
+    const [, rows] = /^MODELS_PLACED (.*)$/s.exec(placed.isError ? '' : placed.text) ?? [];
+    if (!rows) throw notIn(placed.text);
+    return JSON.parse(rows).map((/** @type {{File: string, Parent: string, Replaced: number}} */ r) => ({ file: r.File, parent: r.Parent, replaced: r.Replaced }));
   }
   /**
    * Compares what the run set with what one side of a copy reads (read-settings.luau), and answers the name of the row in
@@ -2022,6 +2048,13 @@ export function createFeature(ctx) {
       mark += inLineMs;
       lap('open');
 
+      // staged_dir's models, before anything reads the place.
+      if (code.models.length) {
+        say(`putting ${code.models.length === 1 ? '1 staged model' : `${code.models.length} staged models`} into ${target}`);
+        out.staged_models = await putModels(/** @type {string} */ (target), code.models, callCtx);
+        lap('models');
+      }
+
       const list = code.list();
       // Before the harness, Units and Play, so whatever reads the settings at boot sees the overrides.
       const playsAs = settings?.place ?? null;
@@ -2534,11 +2567,11 @@ export function createFeature(ctx) {
     const base = { project: { id: project.id, name: project.name } };
     const halted = () => { halt(callCtx); if (stopping) throw new Error('the gateway is stopping'); };
     // Fetching main, or another checkout's work, may take a while: the call has its answer meanwhile.
-    if (args.change || args.source_dir) callCtx.placed?.();
+    if (args.change || args.source_dir || args.staged_dir) callCtx.placed?.();
     /** @type {import('./sources.js').Frozen} */
     let frozen;
     try {
-      frozen = await sources().freeze({ id, project, change: args.change ?? null, sourceDir: args.source_dir ?? null, halt: halted, say: callCtx.progress });
+      frozen = await sources().freeze({ id, project, change: args.change ?? null, sourceDir: args.source_dir ?? null, stagedDir: args.staged_dir ?? null, halt: halted, say: callCtx.progress });
     } catch (e) {
       const { fault } = /** @type {*} */ (e) ?? {};
       return { ...base, ok: false, error: errorText(e), fault: isFault(fault) ? fault : 'gateway' };
@@ -2720,7 +2753,7 @@ export function createFeature(ctx) {
     const listMs = now() - listAt;
     const { file: placeFile, list: placeList } = frozen.placeScripts;
     /** @type {RunCode} */
-    const code = { id: frozen.id, served, list: () => createScriptList({ root: structuredClone(root), fileOf: frozen.fileOf, placeList }), placeFile };
+    const code = { id: frozen.id, served, list: () => createScriptList({ root: structuredClone(root), fileOf: frozen.fileOf, placeList }), placeFile, models: frozen.models };
     const asked = Math.max(1, Math.min(Number(args.copies) || PLAYTESTS_SCRIPTED_DEFAULT_COPIES, maxCopies(), Math.max(1, soloCount)));
     // From here to taking the slots (runInCopy, up to its first wait) nothing waits, so the count holds.
     const { copies, why } = soloCount > 1 ? copiesNow(asked, label, soloCount) : { copies: asked, why: null };
@@ -2801,7 +2834,7 @@ export function createFeature(ctx) {
       ...(runs.some((r) => r.audio_warning) ? { audio_warning: /** @type {*} */ (runs.find((r) => r.audio_warning)).audio_warning } : {}),
       // PLAYTESTS_SCRIPTED_UNITS_ONLY_WHEN_ASKED_TEXT: named suites ran without the game's unit tests.
       ...(unitsSkipped ? { units_skipped: PLAYTESTS_SCRIPTED_UNITS_ONLY_WHEN_ASKED_TEXT } : {}),
-      copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, ...(r.clients ? { clients: r.clients } : {}), ...(r.place ? { place: r.place } : {}), timing: r.timing, ...(r.hub_save ? { hub_save: r.hub_save } : {}), ...(r.warning ? { warning: r.warning } : {}), ...(r.stale_source ? { stale_source: true } : {}), ...(r.place_file ? { place_file: r.place_file } : {}), ...(r.code_check ? { code_check: r.code_check } : {}), ...(r.rojo_sync ? { rojo_sync: r.rojo_sync } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}), ...(r.asset_warning ? { asset_warning: r.asset_warning } : {}), ...(r.account_warning ? { account_warning: r.account_warning } : {}), ...(r.audio_warning ? { audio_warning: r.audio_warning } : {}), ...(r.network ? { network: r.network } : {}) })),
+      copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, ...(r.clients ? { clients: r.clients } : {}), ...(r.place ? { place: r.place } : {}), timing: r.timing, ...(r.hub_save ? { hub_save: r.hub_save } : {}), ...(r.warning ? { warning: r.warning } : {}), ...(r.stale_source ? { stale_source: true } : {}), ...(r.place_file ? { place_file: r.place_file } : {}), ...(r.staged_models ? { staged_models: r.staged_models } : {}), ...(r.code_check ? { code_check: r.code_check } : {}), ...(r.rojo_sync ? { rojo_sync: r.rojo_sync } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}), ...(r.asset_warning ? { asset_warning: r.asset_warning } : {}), ...(r.account_warning ? { account_warning: r.account_warning } : {}), ...(r.audio_warning ? { audio_warning: r.audio_warning } : {}), ...(r.network ? { network: r.network } : {}) })),
       ...(runs.find((r) => r.clip) ? { clip: runs.find((r) => r.clip)?.clip } : {}),
       ...(packed ? { packed: true, packed_note: packed } : {}),
       // How often its copies went back in line (a crashed or lost copy, a machine that could not run it): the verdict's requeued.
@@ -3306,15 +3339,19 @@ export function createFeature(ctx) {
       if (offLimits) return refusedAnswer(offLimits);
       projects = [found.project];
     }
-    // change and source_dir: which code (sources.js). Everything else about them is read as the run starts.
-    if (args.change != null || args.source_dir != null) {
+    // change, source_dir and staged_dir: which code (sources.js). Everything else about them is read as the run starts.
+    if (args.change != null || args.source_dir != null || args.staged_dir != null) {
       if (args.change != null && args.source_dir != null) return refusedAnswer('Give change or source_dir, not both.');
-      if (query.toLowerCase() === 'all') return refusedAnswer("change and source_dir name one game's code: run one project, not 'all'.");
+      if (args.staged_dir != null && args.source_dir != null) return refusedAnswer('Give staged_dir or source_dir, not both: staged_dir goes on top of the newest main.');
+      if (query.toLowerCase() === 'all') return refusedAnswer("change, source_dir and staged_dir name one game's code: run one project, not 'all'.");
       const change = args.change == null ? null : [args.change].flat().map((/** @type {*} */ p) => String(p).trim());
       if (change && (!change.length || change.some((/** @type {string} */ p) => !p))) return refusedAnswer('change lists the files this run is about, e.g. ["src/Server/Round.luau"].');
       const from = args.source_dir == null ? null : String(args.source_dir).trim();
       if (from === '') return refusedAnswer('source_dir is empty.');
-      args = { ...args, change, source_dir: from };
+      const staged = args.staged_dir == null ? null : String(args.staged_dir).trim();
+      if (staged !== null && !path.isAbsolute(staged)) return refusedAnswer('staged_dir is the full path of a folder on the hub.');
+      if (staged !== null && !files.exists(path.join(staged, PLAYTESTS_SCRIPTED_STAGED_LIST))) return refusedAnswer(fill(PLAYTESTS_SCRIPTED_STAGED_NO_LIST_TEXT, { folder: staged, list: PLAYTESTS_SCRIPTED_STAGED_LIST }));
+      args = { ...args, change, source_dir: from, staged_dir: staged };
     }
     // place (PLAYTESTS_SCRIPTED_GAME_FILE): which of the game's places every suite plays as.
     const playsAs = parsePlace(args.place);
@@ -3327,7 +3364,7 @@ export function createFeature(ctx) {
     let game = null;
     if (projects.length === 1 && query.toLowerCase() !== 'all') {
       // The run reads it again in its own frozen code; when that is the project folder, a mistake in it answers now.
-      const its = !args.change && !args.source_dir;
+      const its = !args.change && !args.source_dir && !args.staged_dir;
       const text = files.readFile(gameFileOf(path.dirname(projects[0].projectPath)));
       try { game = text === null ? null : readGameFile(text); } catch (e) { if (its) return refusedAnswer(errorText(e)); }
       if (its && !game && playsAs.place != null) return refusedAnswer(fill(PLAYTESTS_SCRIPTED_PLACE_NEEDS_FILE_TEXT, { file: PLAYTESTS_SCRIPTED_GAME_FILE }));
@@ -3339,7 +3376,7 @@ export function createFeature(ctx) {
     if (asked) {
       if (query.toLowerCase() === 'all' || projects.length !== 1) return refusedAnswer("overrides name one game's settings: run one project, not 'all'.");
       // The run finds it in its own frozen code; when that is the project folder, a wrong path answers now.
-      const where = args.change || args.source_dir ? null : resolveModule(projects[0].projectPath, String(args.overrides_module), files);
+      const where = args.change || args.source_dir || args.staged_dir ? null : resolveModule(projects[0].projectPath, String(args.overrides_module), files);
       if (where && 'error' in where) return refusedAnswer(where.error);
       const settingsAt = game && where ? resolveModule(projects[0].projectPath, game.settings, files) : null;
       // The game's own words on a key no run may pass, before anything is frozen or opened.
@@ -3500,6 +3537,7 @@ export function createFeature(ctx) {
         clients: { type: 'integer', minimum: 1, description: `Play every suite asked with a server and this many clients (at most the Players in a multiplayer test setting), each suite in its own test. A suite can ask itself with a '-- clients = N' line, and for its clients' network KB/s per phase with '-- wire = true'.` },
         change: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'The files this run is about, as paths in the project folder: it then tests the newest main plus only these, leaving out everything else unfinished there. List every file you added, edited or deleted. Default: the whole project folder as it is now.' },
         source_dir: { type: 'string', description: "Only when your task tells you to test a git worktree: its folder on the hub. The run tests that worktree's files as they are (commits, uncommitted edits and new files) merged with the newest main; a conflict ends it before anything opens, naming the files. A linked repo beside the worktree is used in place of the project folder's. Your worktree is not changed. Default: the registered project folder." },
+        staged_dir: { type: 'string', description: `A folder on the hub with work that is not in the project folder yet: the run tests the newest main plus its code and its Roblox model files, in its own copies only. Its ${PLAYTESTS_SCRIPTED_STAGED_LIST} says what to take: {"code": "src" (the folder in it whose files lie by their path in the repo), "gone": [repo files to leave out], "models": [{"file", "parent": "ReplicatedStorage.Assets", "roots": [names of its top instances], "instances": how many it holds with them, "replace": true to take out what has those names there}]}. Models go in in that order and hold no scripts. Anything that is not as the list says leaves the run untested. With change: each file in one of the two.` },
         device: { type: 'string', description: 'Emulated device during Play, as set_emulated_device.' },
         orientation: { type: 'string', enum: ['portrait', 'landscape'] },
         clip: { type: 'boolean', description: 'Record one clip of the suite run.' },

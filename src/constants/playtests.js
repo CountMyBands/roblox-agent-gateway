@@ -2078,7 +2078,53 @@ export const PLAYTESTS_SCRIPTED_SOURCE_WHAT_TEXT = Object.freeze({
   folder: 'the project folder as it was when the run started',
   change: '{branch} at {commit}, plus {files} from the project folder',
   source_dir: 'source_dir merged with {branch} at {commit}',
+  staged: '{branch} at {commit}, plus {staged} from staged_dir',
+  staged_change: '{branch} at {commit}, plus {staged} from staged_dir and {files} from the project folder',
 });
+
+/**
+ * run_playtest staged_dir: the file in that folder that says what the run takes from it (staged.js): its code folder, the
+ * repo files its work removes, and each model with where it goes, its top instances' names and how many instances it holds.
+ *
+ * Why: work that is not in the project folder yet (an import with its code and its models) could only be tried by hand in
+ *   an agent's own copy, which proves nothing about the code that ran. A list says what the owner expects, so a wrong file,
+ *   place or count stops the run instead of being tested.
+ * Applies to: run_playtest
+ * Learned from: Hollow Game's interface imports, 2026-12-30
+ */
+export const PLAYTESTS_SCRIPTED_STAGED_LIST = 'staged.json';
+/** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_STAGED_LIST. */
+export const PLAYTESTS_SCRIPTED_STAGED_NO_LIST_TEXT = 'nothing was tested: staged_dir {folder} has no {list}, the list of what the run takes from it';
+/** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_STAGED_LIST. */
+export const PLAYTESTS_SCRIPTED_STAGED_LIST_WRONG_TEXT = "nothing was tested: staged_dir's {list} is not right: {what}";
+/** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_STAGED_LIST. */
+export const PLAYTESTS_SCRIPTED_STAGED_OUTSIDE_TEXT = 'nothing was tested: {path} leads out of staged_dir or the project';
+/** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_STAGED_LIST. */
+export const PLAYTESTS_SCRIPTED_STAGED_MODEL_WRONG_TEXT = 'nothing was tested: the model {file} cannot be used: {what}';
+/** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_STAGED_LIST. */
+export const PLAYTESTS_SCRIPTED_STAGED_CHANGED_TEXT = 'nothing was tested: staged_dir changed while the run took it. Run again once it is quiet';
+/** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_STAGED_LIST. */
+export const PLAYTESTS_SCRIPTED_STAGED_BOTH_TEXT = 'nothing was tested: change and staged_dir both have {names}. Leave each file to one of them';
+/** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_STAGED_LIST. A code folder one level too high or too low looks like this. */
+export const PLAYTESTS_SCRIPTED_STAGED_UNUSED_TEXT = 'nothing was tested: the project uses none of the code in staged_dir ({names}). Its files must lie by their path in the repo';
+/** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_STAGED_LIST. */
+export const PLAYTESTS_SCRIPTED_STAGED_GONE_TEXT = '{names} is not in {branch}, so it cannot be removed';
+
+/**
+ * Where a copy holds the staged models until all are there and checked, and that folder's name.
+ *
+ * Why: a model is counted and its place looked at before it goes in, so a wrong one is never half in. ServerStorage reaches no client.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_STAGED_MODELS_SERVICE = 'ServerStorage';
+/** Applies to: run_playtest. See PLAYTESTS_SCRIPTED_STAGED_MODELS_SERVICE. */
+export const PLAYTESTS_SCRIPTED_STAGED_MODELS_NAME = '__RAGStagedModels';
+/** A copy the staged models could not be brought into: a fresh one takes its place. Applies to: run_playtest. See PLAYTESTS_SCRIPTED_STAGED_MODELS_SERVICE. */
+export const PLAYTESTS_SCRIPTED_STAGED_MODELS_NOT_IN_TEXT = 'the staged models could not be brought into the copy: {why}';
+/** The place does not take a staged model as its list says. Applies to: run_playtest. See PLAYTESTS_SCRIPTED_STAGED_LIST. */
+export const PLAYTESTS_SCRIPTED_STAGED_MODEL_NOT_PLACED_TEXT = 'nothing was tested: a staged model did not go in: {what}';
+/** The frozen models' folder in a run's export. Applies to: run_playtest. See PLAYTESTS_SCRIPTED_STAGED_LIST. */
+export const PLAYTESTS_SCRIPTED_STAGED_MODELS_SUBDIR = 'models';
 
 /**
  * Answers of a run whose code could not be frozen; nothing opens. {names}: the files.

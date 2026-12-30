@@ -8,7 +8,7 @@
 //              then did every file hold what was copied at one moment. A folder that keeps changing past
 //              playtests.scripted.settleSeconds ends the run untested, naming the files.
 //   layers     where files are read from: this PC's disk (diskLayer), or a commit with some files from disk
-//              (gitSources.js: change and source_dir). Links are followed, so the copy holds real files only.
+//              (gitSources.js: change, source_dir and staged_dir). Links are followed, so the copy holds real files only.
 //   the copy   keeps every file's place relative to the others, so the project's own relative paths work in it.
 //
 // No source folder is ever written to. Files with the same content are stored once (hard links), all exports together
@@ -19,6 +19,7 @@ import path from 'node:path';
 import {
   PLAYTESTS_SCRIPTED_EXPORTS_FULL_TEXT, PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR, PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN,
   PLAYTESTS_SCRIPTED_EXPORT_SETTLE_PAUSE_MS, PLAYTESTS_SCRIPTED_LAYOUT_FILES, PLAYTESTS_SCRIPTED_LAYOUT_HARNESS_FOLDER, PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_DEPTH,
+  PLAYTESTS_SCRIPTED_STAGED_CHANGED_TEXT, PLAYTESTS_SCRIPTED_STAGED_MODELS_SUBDIR,
   PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_ROOT, PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT, PLAYTESTS_SCRIPTED_SOURCE_UNSETTLED_TEXT,
 } from '../../constants/playtests.js';
 import { errorText, fill } from '../../core/text.js';
@@ -29,6 +30,7 @@ import { diskLayer, each, isIn, sha256, sourceError, sourceHash } from './layers
 import { gameFileOf } from './placeRows.js';
 import { placeScriptsFileOf, readPlaceScripts } from './placeScripts.js';
 import { namesText } from './scriptList.js';
+import { readStaged } from './staged.js';
 
 /**
  * @typedef {import('./layers.js').Layer} Layer
@@ -39,7 +41,7 @@ import { namesText } from './scriptList.js';
  * @typedef {{files: Map<string, FileNode>, dirs: Set<string>, projects: Map<string, *>}} Plan  by absolute path as the project names it
  *
  * @typedef {object} CodeInfo  what a run says it tested (the answer's code)
- * @property {'folder'|'change'|'source_dir'} source
+ * @property {'folder'|'change'|'source_dir'|'staged_dir'} source
  * @property {string} what     in words
  * @property {string} hash     the export's hash: every file's place and content
  * @property {number} files
@@ -49,6 +51,8 @@ import { namesText } from './scriptList.js';
  * @property {string[]} [change]
  * @property {string[]} [unused_change]
  * @property {string} [source_commit]
+ * @property {{folder: string, hash: string, added: string[], replaced: string[], gone: string[], unused?: string[], models: import('./staged.js').StagedModel[]}} [staged]
+ *   what came from staged_dir; hash: all of it; unused: code no project path uses
  * @property {string[]} [from_project_folder]
  * @property {{repo: string, commit: string, changed_files: number}[]} [linked_repos]
  *
@@ -60,6 +64,7 @@ import { namesText } from './scriptList.js';
  * @property {number[]} placeIds   the places that file is for
  * @property {boolean} mapsFiles   whether the project maps any file
  * @property {CodeInfo} code
+ * @property {(import('./staged.js').StagedModel & {read: () => Promise<Buffer>})[]} models  staged_dir's models, in the order they go into a copy
  * @property {import('./placeScripts.js').PlaceScripts} placeScripts  the project's list of the scripts only its place has
  * @property {(sourceHash: string, name: string) => string|null} fileOf  the project file a script's source came from
  * @property {number} ms
@@ -199,9 +204,10 @@ function commonFolder(all) {
  * @param {{
  *   rules: import('../../rules/registry.js').Registry, activity: import('../../core/activity.js').Activity, dataDir: string,
  *   now?: () => number, sleep?: (ms: number) => Promise<void>, git?: import('./gitSources.js').RunGit, layer?: Layer,
- * }} o  layer: tests' own disk
+ *   readModelFile?: (file: string) => {error: string}|{bytes?: Buffer},
+ * }} o  layer: tests' own disk; readModelFile: a staged model's file, read as insert_instance reads one
  */
-export function createSources({ rules, activity, dataDir, now = Date.now, sleep = realSleep, git, layer = diskLayer() }) {
+export function createSources({ rules, activity, dataDir, now = Date.now, sleep = realSleep, git, layer = diskLayer(), readModelFile = (file) => ({ bytes: fs.readFileSync(file) }) }) {
   const root = path.join(dataDir, PLAYTESTS_SCRIPTED_EXPORTS_SUBDIR);
   const gitSources = createGitSources({ rules, dataDir, sleep, now, ...(git ? { run: git } : {}) });
   /** Each stored content, by its hash: where it is in the exports now, and its size. @type {Map<string, {at: Set<string>, size: number}>} */
@@ -232,11 +238,11 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
 
   /**
    * Freezes a project's code for one run.
-   * @param {{id: string, project: {name: string, projectPath: string}, change?: string[]|null, sourceDir?: string|null, halt?: () => void, say?: (text: string) => void}} o
+   * @param {{id: string, project: {name: string, projectPath: string}, change?: string[]|null, sourceDir?: string|null, stagedDir?: string|null, halt?: () => void, say?: (text: string) => void}} o
    *   halt: throws once the run is cancelled
    * @returns {Promise<Frozen>}
    */
-  async function freeze({ id, project, change = null, sourceDir = null, halt = () => {}, say = () => {} }) {
+  async function freeze({ id, project, change = null, sourceDir = null, stagedDir = null, halt = () => {}, say = () => {} }) {
     const started = now();
     const dir = path.join(root, id.replace(/[^A-Za-z0-9_-]+/g, '-')); // not-a-rule: file-name characters
     used.add(dir);
@@ -251,7 +257,11 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
     try {
       await sweep();
       halt();
-      const from = change || sourceDir ? await gitSources.open({ projectFile: project.projectPath, change, sourceDir, halt, say, scratch: path.join(dir, '.git-work') }) : { layer, info: () => ({}), done: async () => {} };
+      const takeStaged = () => (stagedDir ? readStaged(stagedDir, readModelFile) : Promise.resolve(null));
+      if (stagedDir) say('reading staged_dir');
+      const staged = await takeStaged();
+      halt();
+      const from = change || sourceDir || staged ? await gitSources.open({ projectFile: project.projectPath, change, sourceDir, staged, halt, say, scratch: path.join(dir, '.git-work') }) : { layer, info: () => ({}), done: async () => {} };
       const maxBytes = Math.max(1, Number(rules.get('playtests.scripted.exportsMaxMb')) || 1) * MB;
       const settleMs = Math.max(0, Number(rules.get('playtests.scripted.settleSeconds')) || 0) * SECOND;
       const marker = randomInt(PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN, PLAYTESTS_SCRIPTED_EXPORT_MARKER_MIN * 2); // not-a-rule: any number in one range
@@ -313,6 +323,15 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
         plan = await lookAgain();
       }
       const extra = from.info(plan);
+      // Its code was read between two looks that found the same: what is tested is what the hash says.
+      if (staged && (await takeStaged())?.hash !== staged.hash) throw sourceError(PLAYTESTS_SCRIPTED_STAGED_CHANGED_TEXT, 'yours');
+      const models = [];
+      if (staged?.models.length) await fs.promises.mkdir(path.join(dir, PLAYTESTS_SCRIPTED_STAGED_MODELS_SUBDIR), { recursive: true });
+      for (const [i, { bytes, ...model }] of (staged?.models ?? []).entries()) {
+        const kept = path.join(dir, PLAYTESTS_SCRIPTED_STAGED_MODELS_SUBDIR, `${i + 1}${path.extname(model.file)}`);
+        await store(kept, bytes, model.hash, maxBytes, written);
+        models.push({ ...model, read: () => fs.promises.readFile(kept) });
+      }
       const linked = await gitSources.linkedRepos(plan, project.projectPath, sourceDir);
       await from.done();
       const rels = [...copied].map(([at, c]) => ({ rel: path.relative(/** @type {string} */ (base), at).replaceAll('\\', '/'), at, ...c })).sort((a, b) => (a.rel < b.rel ? -1 : 1));
@@ -331,12 +350,12 @@ export function createSources({ rules, activity, dataDir, now = Date.now, sleep 
       const repo = path.dirname(project.projectPath);
       const value = plan.projects.get(project.projectPath);
       return {
-        id, repoDir: out(repo), projectFile: out(project.projectPath), marker, placeIds: Array.isArray(value?.servePlaceIds) ? value.servePlaceIds.map(Number) : [], mapsFiles: pathsIn(value?.tree).length > 0, ms: now() - started, whole, drop, placeScripts,
+        id, repoDir: out(repo), projectFile: out(project.projectPath), marker, placeIds: Array.isArray(value?.servePlaceIds) ? value.servePlaceIds.map(Number) : [], models, mapsFiles: pathsIn(value?.tree).length > 0, ms: now() - started, whole, drop, placeScripts,
         code: {
-          source: sourceDir ? 'source_dir' : change ? 'change' : 'folder',
-          what: gitSources.describe({ sourceDir, change, main: extra.main }),
+          source: sourceDir ? 'source_dir' : staged ? 'staged_dir' : change ? 'change' : 'folder',
+          what: gitSources.describe({ sourceDir, change, staged, main: extra.main }),
           hash: sha256(rels.map((f) => `${f.rel}\0${f.hash}\n`).join('')), files: rels.length, mb: Math.round(size / MB * 10) / 10, // not-a-rule: one decimal
-          taken_at: new Date(started).toISOString(), ...extra, ...(linked.length ? { linked_repos: linked } : {}),
+          taken_at: new Date(started).toISOString(), ...extra, ...(staged ? { staged: { folder: staged.folder, hash: staged.hash, ...extra.staged, models: models.map(({ read: _r, ...m }) => m) } } : {}), ...(linked.length ? { linked_repos: linked } : {}),
         },
         fileOf: (hash, name) => {
           const all = byScript.get(hash) ?? [];

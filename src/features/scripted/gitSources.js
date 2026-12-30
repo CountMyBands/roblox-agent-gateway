@@ -5,6 +5,8 @@
 //               was deleted there is left out).
 //   source_dir  another checkout of the same repo, its uncommitted work included, merged with that branch. A conflict
 //               ends the run before anything opens, naming the files.
+//   staged_dir  the base branch as for change, plus the code in a folder outside the checkout (staged.js); with change too,
+//               each file from one of them.
 //
 // No checkout is written to. A fetch in someone's checkout moves its remote branches and FETCH_HEAD, so none is run there:
 // the gateway keeps a bare repo of its own per checkout (PLAYTESTS_SCRIPTED_BASES_SUBDIR) that borrows the checkout's
@@ -21,6 +23,8 @@ import {
   PLAYTESTS_SCRIPTED_BASES_SUBDIR, PLAYTESTS_SCRIPTED_BLOB_BATCH_BYTES, PLAYTESTS_SCRIPTED_EXPORT_SETTLE_PAUSE_MS, PLAYTESTS_SCRIPTED_FETCH_TIMEOUT_MS, PLAYTESTS_SCRIPTED_GIT_MAX_BUFFER_BYTES,
   PLAYTESTS_SCRIPTED_GIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_LINK_HOPS, PLAYTESTS_SCRIPTED_SOURCE_CONFLICT_TEXT, PLAYTESTS_SCRIPTED_SOURCE_FETCH_TEXT,
   PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT, PLAYTESTS_SCRIPTED_SOURCE_UNSETTLED_TEXT, PLAYTESTS_SCRIPTED_SOURCE_WHAT_TEXT,
+  PLAYTESTS_SCRIPTED_STAGED_BOTH_TEXT, PLAYTESTS_SCRIPTED_STAGED_GONE_TEXT, PLAYTESTS_SCRIPTED_STAGED_LIST, PLAYTESTS_SCRIPTED_STAGED_LIST_WRONG_TEXT,
+  PLAYTESTS_SCRIPTED_STAGED_OUTSIDE_TEXT, PLAYTESTS_SCRIPTED_STAGED_UNUSED_TEXT,
 } from '../../constants/playtests.js';
 import { STUDIO_HOST_INPUT_CHUNK_BYTES, STUDIO_HOST_STDERR_KEEP_CHARS } from '../../constants/launches.js';
 import { runOffThread } from '../../core/offThreadExec.js';
@@ -37,6 +41,7 @@ import { namesText } from './scriptList.js';
  * @typedef {{env?: Record<string, string>, input?: Buffer, timeoutMs?: number}} GitOptions
  * @typedef {(args: string[], o?: GitOptions) => Promise<{code: number|null, stdout: Buffer, stderr: string, problem?: string}>} RunGit
  * @typedef {{top: string, common: string}} Checkout  its folder and its shared .git folder
+ * @typedef {'disk'|'gone'|{staged: string}} Over  what lies over a commit's file: the project folder's own, none, or a staged one (where it is)
  * @typedef {{layer: Layer, info: (plan: Plan) => Record<string, *>, done: () => Promise<void>}} Opened
  */
 
@@ -55,6 +60,8 @@ export const runGit = async (args, { env = {}, input, timeoutMs = PLAYTESTS_SCRI
 
 /** @param {string} rel @returns {string} the folder a repo path is in ('' for the top) */
 const parentOf = (rel) => (rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
+/** A path as this PC's disk tells files apart. @param {string} s */
+const fold = (s) => (process.platform === 'win32' || process.platform === 'darwin' ? s.toLowerCase() : s);
 const slashed = (/** @type {string} */ p) => p.replaceAll('\\', '/');
 
 /**
@@ -158,13 +165,15 @@ export function createGitSources({ rules, dataDir, sleep, now, run = runGit }) {
 
   /**
    * A commit's files (treeish in gitDir), with some of the checkout's own on top.
-   * @param {{root: string, gitDir: string, treeish: string, env: Record<string, string>, overlay: Map<string, 'disk'|'gone'>, ignored: Map<string, string>, reals: string[], outside?: (at: string) => string}} o
+   * @param {{root: string, gitDir: string, treeish: string, env: Record<string, string>, overlay: Map<string, Over>, ignored: Map<string, string>, reals: string[], outside?: (at: string) => string}} o
    *   root: the checkout's folder as the project names it; ignored: each ignored path and the checkout it is read from;
    *   reals: the checkouts' real folders, whose tracked files are only ever the commit's; outside: where a path that leads out of the checkout is
    * @returns {Promise<Layer>}
    */
   async function treeLayer({ root, gitDir, treeish, env, overlay, ignored, reals, outside = (at) => at }) {
-    const fold = (/** @type {string} */ s) => (process.platform === 'win32' || process.platform === 'darwin' ? s.toLowerCase() : s);
+    /** Over a path, whatever its case where the disk has none. @type {Map<string, Over>} */
+    const over = new Map([...overlay].map(([rel, how]) => [fold(rel), how]));
+    const staged = diskLayer();
     /** @type {Map<string, {rel: string, mode: string, sha: string, size: number}>} */
     const entries = new Map();
     /** @type {Map<string, Map<string, string>>} each folder's names */
@@ -183,11 +192,11 @@ export function createGitSources({ rules, dataDir, sleep, now, run = runGit }) {
       const m = /^(\d+) \w+ ([0-9a-f]+) +(\d+|-)\t([\s\S]+)$/.exec(row);
       if (!m) continue;
       const [, mode, sha, size, rel] = m;
-      if (overlay.get(rel) === 'gone') continue;
+      if (over.get(fold(rel)) === 'gone') continue;
       entries.set(fold(rel), { rel, mode, sha, size: Number(size) || 0 });
       name(rel);
     }
-    for (const [rel, how] of overlay) if (how === 'disk') name(rel);
+    for (const [rel, how] of overlay) if (how !== 'gone') name(rel);
     for (const rel of ignored.keys()) if (!folders.has(fold(rel)) && !entries.has(fold(rel))) name(rel);
 
     /** @param {string[]} shas @param {(sha: string, bytes: Buffer) => Promise<void>} take */
@@ -214,7 +223,7 @@ export function createGitSources({ rules, dataDir, sleep, now, run = runGit }) {
       for (const top of reals) {
         if (!isIn(top, real)) continue;
         const rel = slashed(path.relative(top, real));
-        if (overlay.get(rel) === 'disk' || ignoredAt(rel)) return undefined;
+        if (over.get(fold(rel)) === 'disk' || ignoredAt(rel)) return undefined;
         return look(path.join(root, rel));
       }
       return undefined;
@@ -224,8 +233,10 @@ export function createGitSources({ rules, dataDir, sleep, now, run = runGit }) {
     async function child(dir, part, hops) {
       if (dir.tree === undefined) return disk.look(path.join(dir.real, part));
       const rel = dir.tree ? `${dir.tree}/${part}` : part;
-      if (overlay.get(rel) === 'gone') return null;
-      if (overlay.get(rel) === 'disk') return disk.look(path.join(root, rel));
+      const how = over.get(fold(rel));
+      if (how === 'gone') return null;
+      if (how === 'disk') return disk.look(path.join(root, rel));
+      if (how) return staged.look(how.staged);
       const entry = entries.get(fold(rel));
       if (entry?.mode === LINK_MODE) {
         const to = targets.get(entry.sha) ?? '';
@@ -290,14 +301,14 @@ export function createGitSources({ rules, dataDir, sleep, now, run = runGit }) {
   }
 
   /**
-   * The code for change or source_dir, as a layer to freeze from.
-   * @param {{projectFile: string, change: string[]|null, sourceDir: string|null, scratch: string, halt: () => void, say: (text: string) => void}} o
+   * The code for change, source_dir or staged_dir, as a layer to freeze from.
+   * @param {{projectFile: string, change: string[]|null, sourceDir: string|null, staged?: import('./staged.js').Staged|null, scratch: string, halt: () => void, say: (text: string) => void}} o
    * @returns {Promise<Opened>}
    */
-  async function open({ projectFile, change, sourceDir, scratch, halt, say }) {
+  async function open({ projectFile, change, sourceDir, staged = null, scratch, halt, say }) {
     const folder = path.dirname(projectFile);
     const checkout = await checkoutOf(folder);
-    if (!checkout) throw sourceError(`${folder} is not in a git checkout, so ${sourceDir ? 'source_dir' : 'change'} has no branch to start from`, 'yours');
+    if (!checkout) throw sourceError(`${folder} is not in a git checkout, so ${sourceDir ? 'source_dir' : change ? 'change' : 'staged_dir'} has no branch to start from`, 'yours');
     const real = await fs.promises.realpath(checkout.top);
     // The checkout's folder by the path the project is registered under.
     const root = path.resolve(folder, ...path.relative(real, await fs.promises.realpath(folder)).split(/[\\/]/).filter(Boolean).map(() => '..'));
@@ -307,7 +318,7 @@ export function createGitSources({ rules, dataDir, sleep, now, run = runGit }) {
     const base = await fetchBase(checkout, url);
     halt();
     const main = { branch: base.branch, commit: base.commit };
-    /** @type {Map<string, 'disk'|'gone'>} */
+    /** @type {Map<string, Over>} */
     const overlay = new Map();
     /** @type {Map<string, string>} */
     const ignored = new Map();
@@ -343,15 +354,54 @@ export function createGitSources({ rules, dataDir, sleep, now, run = runGit }) {
       else missing.push(given);
     }
     if (missing.length) throw sourceError(fill(PLAYTESTS_SCRIPTED_SOURCE_MISSING_TEXT, { names: namesText(missing) }), 'yours');
+    const put = staged ? await putOver(staged, { root, bare, overlay, ignored, branch: base.branch }) : null;
     const layer = await treeLayer({ root, gitDir: base.gitDir, treeish: base.commit, env: {}, overlay, ignored, reals: [real] });
     return {
       layer, done: async () => {},
       info: (plan) => {
         const reals = new Set([...plan.files.values()].map((f) => f.real));
         const unused = [...overlay].filter(([rel, how]) => how === 'disk' && !reals.has(path.join(real, rel))).map(([rel]) => rel);
-        return { main, change: change ?? [], ...(unused.length ? { unused_change: unused } : {}), ...ignoredUsed(plan, ignored, [real]) };
+        const idle = staged && put ? [...staged.files].filter(([, at]) => !reals.has(at)).map(([rel]) => rel) : [];
+        if (staged?.files.size && idle.length === staged.files.size) throw sourceError(fill(PLAYTESTS_SCRIPTED_STAGED_UNUSED_TEXT, { names: namesText(idle) }), 'yours');
+        const code = put ? { ...put, ...(idle.length ? { unused: idle } : {}) } : null;
+        return { main, ...(change || !staged ? { change: change ?? [] } : {}), ...(code ? { staged: code } : {}), ...(unused.length ? { unused_change: unused } : {}), ...ignoredUsed(plan, ignored, [real]) };
       },
     };
+  }
+
+  /**
+   * Lays a staged folder's code over the base branch, and says what it added, replaced and removed there.
+   * @param {import('./staged.js').Staged} staged @param {{root: string, bare: Layer, overlay: Map<string, Over>, ignored: Map<string, string>, branch: string}} o  bare: the branch as it is
+   * @returns {Promise<{added: string[], replaced: string[], gone: string[]}>}
+   */
+  async function putOver(staged, { root, bare, overlay, ignored, branch }) {
+    const aside = new Set([...ignored.keys()].map(fold));
+    const named = new Set([...overlay.keys()].map(fold));
+    const both = [...staged.files.keys(), ...staged.gone].filter((rel) => named.has(fold(rel)));
+    if (both.length) throw sourceError(fill(PLAYTESTS_SCRIPTED_STAGED_BOTH_TEXT, { names: namesText(both) }), 'yours');
+    /** Whether the branch has a file there. A path through a link or a submodule is another repo's, and one git ignores is in no commit. @param {string} rel */
+    const has = async (rel) => {
+      for (let at = rel; at; at = parentOf(at)) if (aside.has(fold(at))) throw sourceError(fill(PLAYTESTS_SCRIPTED_STAGED_OUTSIDE_TEXT, { path: rel }), 'yours');
+      for (let at = parentOf(rel); at; at = parentOf(at)) {
+        const dir = await bare.look(path.join(root, at));
+        if (!dir) continue;
+        if (dir.kind !== 'dir' || dir.tree === undefined) throw sourceError(fill(PLAYTESTS_SCRIPTED_STAGED_OUTSIDE_TEXT, { path: rel }), 'yours');
+        break;
+      }
+      const was = await bare.look(path.join(root, rel));
+      if (was && (was.kind === 'dir' || !was.blob)) throw sourceError(fill(PLAYTESTS_SCRIPTED_STAGED_OUTSIDE_TEXT, { path: rel }), 'yours');
+      return was !== null;
+    };
+    /** @type {string[]} */ const added = [];
+    /** @type {string[]} */ const replaced = [];
+    for (const [rel, at] of staged.files) {
+      (await has(rel) ? replaced : added).push(rel);
+      overlay.set(rel, { staged: at });
+    }
+    /** @type {string[]} */ const missing = [];
+    for (const rel of staged.gone) { if (await has(rel)) overlay.set(rel, 'gone'); else missing.push(rel); }
+    if (missing.length) throw sourceError(fill(PLAYTESTS_SCRIPTED_STAGED_LIST_WRONG_TEXT, { list: PLAYTESTS_SCRIPTED_STAGED_LIST, what: fill(PLAYTESTS_SCRIPTED_STAGED_GONE_TEXT, { names: namesText(missing), branch }) }), 'yours');
+    return { added, replaced, gone: staged.gone };
   }
 
   /**
@@ -419,10 +469,12 @@ export function createGitSources({ rules, dataDir, sleep, now, run = runGit }) {
     }));
   }
 
-  /** What was tested, in words. @param {{sourceDir: string|null, change: string[]|null, main?: {branch: string, commit: string}}} o */
-  function describe({ sourceDir, change, main }) {
-    const kind = sourceDir ? 'source_dir' : change ? 'change' : 'folder';
-    return fill(PLAYTESTS_SCRIPTED_SOURCE_WHAT_TEXT[kind], { branch: main?.branch ?? '', commit: main?.commit.slice(0, 7) ?? '', files: change?.length === 1 ? '1 file' : `${change?.length ?? 0} files` }); // not-a-rule: git's short hash length
+  /** What was tested, in words. @param {{sourceDir: string|null, change: string[]|null, staged?: import('./staged.js').Staged|null, main?: {branch: string, commit: string}}} o */
+  function describe({ sourceDir, change, staged = null, main }) {
+    const kind = sourceDir ? 'source_dir' : staged ? (change ? 'staged_change' : 'staged') : change ? 'change' : 'folder';
+    const some = (/** @type {number} */ n, /** @type {string} */ what) => (n ? [`${n} ${what}${n === 1 ? '' : 's'}`] : []);
+    const taken = staged ? [...some(staged.files.size + staged.gone.length, 'file'), ...some(staged.models.length, 'model')].join(' and ') : '';
+    return fill(PLAYTESTS_SCRIPTED_SOURCE_WHAT_TEXT[kind], { staged: taken, branch: main?.branch ?? '', commit: main?.commit.slice(0, 7) ?? '', files: change?.length === 1 ? '1 file' : `${change?.length ?? 0} files` }); // not-a-rule: git's short hash length
   }
 
   return { open, linkedRepos, describe, sweep };

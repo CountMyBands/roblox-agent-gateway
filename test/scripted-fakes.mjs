@@ -98,6 +98,8 @@ export function setup({ projects, open, studio, now, turn, dataDir, place, child
     const { target_studio_id: target, code = '', datamodel_type: dm } = args;
     const kind = name !== 'execute_luau' ? name
       : code.includes('settings().Network.IncomingReplicationLag') ? 'lag'
+      : code.includes('MODELS_STAGED') ? 'modelsStage'
+      : code.includes('MODELS_PLACED') ? 'modelsPlace'
       : code.includes('PLAYERS_CONNECTED') ? 'players'
       : code.includes('SOURCES_CHECK') ? 'checkSources'
       : code.includes('"GatewayCode"') && !code.includes('ExecuteMultiplayerTestAsync') ? 'codeState'
@@ -146,6 +148,9 @@ export function setup({ projects, open, studio, now, turn, dataDir, place, child
       case 'overrides': return text(`OVERRIDES ${JSON.stringify([...code.matchAll(/"Key":"([^"]+)"/g)].map((m) => ({ Key: m[1], Old: false })))}\nWRAPPED []`);
       // The copy holds exactly the run's code, on every side; a multi-client test's server waits for the check.
       case 'checkSources': return text(allThere(code));
+      // The staged models' boxes, then each model where its list says.
+      case 'modelsStage': return text(`MODELS_STAGED ${/for i = 1, (\d+) do/.exec(code)[1]}`);
+      case 'modelsPlace': return text(`MODELS_PLACED ${JSON.stringify(JSON.parse(/\[(=*)\[\n([\s\S]*?)\]\1\]/.exec(code)[2]).map((m) => ({ File: m.File, Parent: m.Parent.join('.'), Replaced: m.Replace ? 1 : 0 })))}`);
       case 'codeState': return text(/local SET = "([^"]+)"/.exec(code)?.[1] ?? 'ready');
       // A part before the last stages its modules; the last swaps them in (injectSteps).
       case 'inject': return code.includes('local LAST = false') ? text(`STAGED ${(code.match(/\},\n\{/g) || []).length + 1}`) : text(`OK ${(code.match(/ModuleScript/g) || []).length} Game.PlayTest Game.PlayTest AT {"Server":["ServerScriptService","PlayTest"],"Client":["ReplicatedStorage","PlayTest"]} LOADQ 0`);

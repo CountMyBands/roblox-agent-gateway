@@ -539,6 +539,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       studioAccount: (m) => signIn.studioMcp.summaryOf(m)?.account ?? null,
       // A run's frozen code, served to its copies by its own Rojo server.
       exports: rojo.exports,
+      // staged_dir's models: read as insert_instance reads a file, and brought into a run's copies as it does.
+      models: transfer,
       ...(deps.sleep ? { sleep: deps.sleep } : {}),
       ...fd.scripted,
     },
