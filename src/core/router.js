@@ -355,10 +355,14 @@ export class Router {
   }
 
   /**
-   * A held call was asked again (APP_UPDATE_LISTS_HELD_CALLS): it is listed until it stops being asked.
+   * A held call was asked again: the Studio it names is in use, and it is listed (APP_UPDATE_LISTS_HELD_CALLS) until it stops being asked.
    * @param {string|undefined} session @param {*} id the request's JSON-RPC id @param {string} tool @param {Record<string, *>} args
    */
   #noteHeld(session, id, tool, args) {
+    // Its agent waits to play this copy and cannot use it meanwhile: the wait is use of it, or the idle sweep
+    // (testCopies.idleCloseMinutes) closes it, with what was made in it, before the update is done.
+    const target = typeof args.target_studio_id === 'string' && args.target_studio_id.includes(':') ? args.target_studio_id : null;
+    if (target) this.#hook(() => this.hooks.touch?.(target));
     if (!APP_UPDATE_LISTS_HELD_CALLS) return;
     const key = `${session ?? ''}|${JSON.stringify(id ?? null)}|${tool}`;
     const at = this.now();
