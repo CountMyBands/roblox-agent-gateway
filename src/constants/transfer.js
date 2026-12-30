@@ -254,12 +254,13 @@ export const TRANSFER_INLINE_COPY_CHUNK_CHARS = 90_000;
 /**
  * Inline paste chunk (chars).
  *
- * Why: Keeps each paste request comfortably inside one MCP hop.
- * v2: server.js:729
+ * Why: Keeps each paste request comfortably inside one MCP hop, and each piece waits in a StringValue, which takes fewer
+ *   than 200,000 characters: pieces of exactly that many failed every file over about 150 KB.
+ * v2: server.js:729 (200,000)
  * Applies to: copy_instance, paste_instance, insert_instance
  * Was the fixed rule transfer.inline.pasteChunkChars.
  */
-export const TRANSFER_INLINE_PASTE_CHUNK_CHARS = 200_000;
+export const TRANSFER_INLINE_PASTE_CHUNK_CHARS = 199_000;
 
 // ---------------------------------------------------------------- copy and paste
 
