@@ -306,7 +306,7 @@ export const APP_REOPEN_WINDOW_FILE = 'reopen-window.json';
 export const APP_UPDATE_WAITS_FOR_PLAYTESTS = true;
 
 /** The tools that start a playtest (or a copy to play in) or a Blender job, which an update pending holds for the new gateway (APP_UPDATE_QUEUES_HELD_CALLS) and waits for. */
-export const APP_UPDATE_HOLDS_TOOLS = Object.freeze(['run_playtest', 'open_test_copy', 'wait_for_playtest', 'run_blender']);
+export const APP_UPDATE_HOLDS_TOOLS = Object.freeze(['run_playtest', 'open_test_copy', 'wait_for_playtest', 'run_blender', 'open_blender']);
 
 /**
  * What an agent is told when an update pending turns its call away (APP_UPDATE_WAITS_FOR_PLAYTESTS); {tool}, {since}, {count}, {runs}.

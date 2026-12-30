@@ -8,7 +8,7 @@
 // failed write shows its error under the row. "Recent changes" at the foot of
 // the System pages (#/settings/changes) lists each change with Undo. A rule not placed below
 // still shows, under "Other", so a new rule is never hidden.
-import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName, problemIcon, agoText, routeName, routeEntry, MODES, blenderOffer } from '../ui.js';
+import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName, machineIconName, problemIcon, agoText, routeName, routeEntry, MODES, blenderFailed, blenderOffer, blenderPost } from '../ui.js';
 import { get, getShared, post, del, isHub, can, deviceMayChange } from '../api.js';
 
 const INSTALL_POLL_MS = 1500;
@@ -1384,7 +1384,7 @@ export async function mount(ctx) {
         since ? h('div', { class: 'set-desc' }, since.charAt(0).toUpperCase() + since.slice(1)) : null));
   }
 
-  /** The Blender a machine has, and Install or Update when there is something to put there. @param {*} m */
+  /** The Blender a machine has, and the button for what can be done about it (blenderOffer). @param {*} m */
   function blenderInstallRow(m) {
     const b = (cache.map?.machines ?? []).find((x) => x.id === m.id)?.blender;
     if (!Array.isArray(b?.versions)) return null;
@@ -1394,8 +1394,9 @@ export async function mount(ctx) {
     if (b.install?.state === 'running') followInstall();
     const has = b.versions.length ? [b.versions.join(', '), b.mcp ? `MCP add-on ${b.mcp}` : null].filter(Boolean).join(' · ') : null;
     const install = async () => {
+      if (!offer) return;
       st.errors.delete(key);
-      try { await post(`/machines/${encodeURIComponent(m.id)}/blender/install`, {}); await readMap(); } catch (e) { st.errors.set(key, humanError(e, 'Could not install Blender.')); }
+      try { await post(blenderPost(m.id, offer), {}); await readMap(); } catch (e) { st.errors.set(key, humanError(e, blenderFailed(offer))); }
       bumpDataRev();
       if (alive) draw();
     };

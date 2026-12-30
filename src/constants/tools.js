@@ -328,9 +328,9 @@ export const TOOLS_INTENT_REQUIRED_TEXT = "One specific sentence on why you make
  * Same for everyone: which tools take a machine argument is fixed by their schemas.
  * v2: server.js:1963-1967 (backend openPlace: false stopped both tools per machine; v3 uses the machine's tool switches instead)
  * Learned from: the user, 2026-12-04: "Per-machine tool switches take over" (machines.allowOpenPlace removed)
- * Applies to: open_place, open_test_copy, run_blender
+ * Applies to: open_place, open_test_copy, run_blender, open_blender
  */
-export const TOOLS_MACHINE_ARGUMENT = Object.freeze(['open_place', 'open_test_copy', 'run_blender']);
+export const TOOLS_MACHINE_ARGUMENT = Object.freeze(['open_place', 'open_test_copy', 'run_blender', 'open_blender']);
 
 /**
  * Each tool's name in plain English, as Settings shows it above the tool's id.
@@ -375,6 +375,7 @@ export const TOOLS_PLAIN_NAMES = Object.freeze({
   list_roblox_studios: 'List open Studios',
   machine_screenshot: 'Screenshot a machine',
   multi_edit: 'Edit a script',
+  open_blender: 'Open a Blender',
   open_cloud_invoke: 'Call Open Cloud',
   open_place: 'Open a place',
   open_plugin: 'Open a plugin',

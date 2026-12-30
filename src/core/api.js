@@ -287,7 +287,7 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
     // Blender jobs (features/blender) take test slots too: each is a row of its own, with the slots it takes.
     const blenderJobs = (features.blender?.rows() ?? []).map((/** @type {import('../features/blender/index.js').JobRow} */ j) => ({
       target: '', machine: j.machine, file: '', project: '', purpose: j.purpose, kind: 'test', openedAt: j.startedAt ?? j.since, lastUsedAt: j.since,
-      heldId: `blender:${j.id}`, state: 'blender', slots: j.slots, blender: { job: j.id, state: j.state, version: j.version },
+      heldId: `blender:${j.id}`, state: 'blender', slots: j.slots, blender: { job: j.id, state: j.state, version: j.version, kept: j.kept },
     }));
     const held = [...heldRows(features.scripted?.holds?.() ?? [], listedCopies, playSessionsOf(listed)), ...blenderJobs];
     /** @type {Map<string, number>} */
@@ -646,6 +646,13 @@ export function apiRouter({ rules, store, settings: given = null, activity, rout
   api.post('/machines/:id/blender/install', need('devices.canManageMachines', 'install Blender on a machine', (req, device) => req.params.id === device), full('install Blender on a machine'), route(async (req) => {
     const { id } = knownMachine(req);
     const out = await features.blender.installs.start(id);
+    if (!out.ok) throw refuse(out.error);
+    return out;
+  }));
+  // Remove old versions: that machine keeps its newest Blender (devices/blenderRemove.js). {ok}; how it goes is there too.
+  api.post('/machines/:id/blender/remove-old', need('devices.canManageMachines', 'remove old Blenders from a machine', (req, device) => req.params.id === device), full('remove old Blenders from a machine'), route(async (req) => {
+    const { id } = knownMachine(req);
+    const out = await features.blender.installs.start(id, 'remove');
     if (!out.ok) throw refuse(out.error);
     return out;
   }));

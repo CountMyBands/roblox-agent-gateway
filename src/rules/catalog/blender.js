@@ -4,14 +4,14 @@
 import { defineRule, t } from '../define.js';
 
 const group = 'blender';
-const tools = ['run_blender', 'Devices'];
+const tools = ['run_blender', 'open_blender', 'Devices'];
 const ASKED = { date: '2026-12-29', ref: 'the user: "just have a setting on each device saying can open Blender"; "Blender slot should count as like a test slot. Maybe two test slots."' };
 
 export default [
   defineRule({
     id: 'blender.allowed', title: 'Can open Blender', group,
     type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
-    why: "On: agents' Blender jobs may run on this machine, in the background with no window, and take test slots while they do. A job is a Python script the agent wrote, so it can read and change files here as the person signed in could. Off: agents open no Blender here.",
+    why: "On: agents' Blender jobs may run on this machine, in the background with no window, and take test slots while they do. A job is Python the agent wrote, so it can read and change files here as the person signed in could. An agent can also be asked to work in the Blender someone has open here, when its MCP add-on is on. Off: agents open no Blender here.",
     learnedFrom: ASKED, applies: 'immediately',
     agentText: "'{machine}' may not open Blender: \"Can open Blender\" is off for it. Leave out machine, or use one of: {allowed}.",
     appliesTo: tools, v2: 'none: new in v3',

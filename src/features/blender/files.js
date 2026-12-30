@@ -1,5 +1,6 @@
 // @ts-check
-// The files a Blender job sends in: the agent's hub paths, checked and given their names in the job's one folder.
+// The files a Blender job (or one step in an open Blender) sends in: the agent's hub paths, checked and given their names
+// in the job's one folder.
 import fs from 'node:fs';
 import path from 'node:path';
 import { expandHome } from '../transfer/insert.js';
@@ -14,10 +15,11 @@ const MB = 1024 * 1024; // not-a-rule: bytes per MB
 /** @typedef {{name: string, file?: string, bytes?: Buffer}} SentFile  name: its path in the job's folder; its hub file, or its bytes */
 
 /**
- * What a job sends, from run_blender's arguments. Throws with what is wrong (the agent's to fix).
- * @param {Record<string, *>} args @returns {{files: SentFile[], script: string, blend: string|null}}
+ * What a job sends, from its tool's arguments. Throws with what is wrong (the agent's to fix).
+ * @param {Record<string, *>} args @param {{script?: boolean}} [o] script: it must bring its own (run_blender), or has none
+ * @returns {{files: SentFile[], script: string, blend: string|null}}
  */
-export function filesOf(args) {
+export function filesOf(args, { script: needed = true } = {}) {
   /** @type {Map<string, SentFile>} by name without case, as Windows and macOS keep them */
   const files = new Map();
   let bytes = 0;
@@ -46,8 +48,8 @@ export function filesOf(args) {
     return name;
   };
   const text = typeof args.script === 'string' && args.script.trim() ? args.script : null;
-  if (Boolean(text) === Boolean(args.script_file)) throw new Error('give the job one script: its text in script, or its path on the hub in script_file');
-  const script = text ? add({ name: BLENDER_SCRIPT_NAME, bytes: Buffer.from(text, 'utf8') }, Buffer.byteLength(text)) : addPath(args.script_file);
+  if (needed && Boolean(text) === Boolean(args.script_file)) throw new Error('give the job one script: its text in script, or its path on the hub in script_file');
+  const script = !needed ? '' : text ? add({ name: BLENDER_SCRIPT_NAME, bytes: Buffer.from(text, 'utf8') }, Buffer.byteLength(text)) : addPath(args.script_file);
   const blend = args.blend_file ? addPath(args.blend_file) : null;
   for (const f of Array.isArray(args.files) ? args.files : []) addPath(f, true);
   return { files: [...files.values()], script, blend };

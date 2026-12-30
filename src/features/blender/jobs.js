@@ -6,22 +6,29 @@
 //   waiting → sending → running → done | failed | stopped
 // A link that drops while the files are sent starts the job over; one that drops while Blender runs is waited for, since
 // Blender goes on there and its results are kept.
+// A job of open_blender (kept) has no script: Blender stays open and runs the steps use_blender gives it (step), each
+// step's files brought back as it ends, until its agent closes it, leaves it unused (testCopies.idleCloseMinutes, as a test
+// copy), or someone stops it, or an update waits for nothing else (letGo). The gateway saves its scene to the hub before it
+// closes one. One on_screen works in the Blender a person has open there: it takes no slots, and its end only lets go of it.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { errorText } from '../../core/text.js';
+import { errorText, fill } from '../../core/text.js';
 import { writeFileAtomic } from '../../core/files.js';
 import { sleep as realSleep } from '../../core/sleep.js';
+import { refusalFault } from '../../core/fault.js';
 import { safeRelative } from '../../devices/blenderHost.js';
+import { SAVE_SCENE } from '../../devices/blenderSession.js';
 import { pickBlenderMachines } from './pick.js';
 import { DEVICES_LINK_CHUNK_BYTES } from '../../constants/devices.js';
 import {
-  BLENDER_ANSWER_LINE_CHARS, BLENDER_ANSWER_LOG_LINES, BLENDER_FIND_EVERY_MS, BLENDER_METHODS, BLENDER_OUT_FOLDER, BLENDER_RESULTS_FOLDER,
-  BLENDER_STATUS_POLL_MS, BLENDER_VERSION_TIMEOUT_MS, BLENDER_WAITING_ENDS_ON_UPDATE_TEXT,
+  BLENDER_ANSWER_LINE_CHARS, BLENDER_ANSWER_LOG_LINES, BLENDER_CLOSED_SCENE, BLENDER_FIND_EVERY_MS, BLENDER_IDLE_TEXT, BLENDER_LIVE_METHODS, BLENDER_METHODS, BLENDER_OPEN_METHOD, BLENDER_OUT_FOLDER, BLENDER_RESULTS_FOLDER,
+  BLENDER_SAVE_AGAIN_MS, BLENDER_SCENE_LOST_TEXT, BLENDER_SCENE_REOPEN_TEXT, BLENDER_SCENE_SAVED_TEXT, BLENDER_STATUS_POLL_MS, BLENDER_UPDATE_TEXT, BLENDER_VERSION_TIMEOUT_MS, BLENDER_WAITING_ENDS_ON_UPDATE_TEXT,
 } from '../../constants/blender.js';
 
 const ID_BYTES = 6; // not-a-rule: width of a job id
 const DAY_MS = 24 * 60 * 60 * 1000;
+const MINUTE_MS = 60 * 1000;
 const RESTARTED = 'the gateway restarted while it ran: run it again';
 
 /**
@@ -42,10 +49,20 @@ const RESTARTED = 'the gateway restarted while it ran: run it again';
  * @property {string|null} error
  * @property {JobFile[]} outputs
  * @property {string} [fault]            whose fault a refused job is (src/core/fault.js)
+ * @property {boolean} [kept]            open_blender's: Blender stays open for steps
+ * @property {boolean} [onScreen]        ... in the one a person has open there
+ * @property {string} [note]             why a kept one was closed for its agent
  * @property {string|null} [waitingFor]  why it waits (not saved)
  *
  * @typedef {{files: import('./files.js').SentFile[], script: string, blend: string|null, args: string[], timeoutSeconds: number}} Work
- * @typedef {{job: Job, work: Work, cancelled: boolean, ended: Promise<void>, finish: () => void}} Live
+ * @typedef {{ok: boolean, result: *, printed: string, error: string|null}} StepAnswer
+ * @typedef {{n: number, answer: StepAnswer|null, files: JobFile[], broke: boolean, told: boolean, going: Promise<void>}} Step  told: its agent has its answer; files: those it made or changed; broke: it never ran to its end (the link, the machine), so its error is not its agent's
+ * @typedef {{job: Job, work: Work, cancelled: boolean, closing: string|null, usedAt: number, step: Step|null, steps: number, leaving: {why: string, update: boolean, save: Step}|null, unsaved: {why: string, at: number}|null, fetched: Map<string, string>, ended: Promise<void>, finish: () => void}} Live
+ *   closing: a kept one is to be closed, and why ('' for its agent's own wish); usedAt: its last call; step: its agent's newest,
+ *   steps: how many it got; leaving: its scene is being saved, then it closes; unsaved: why that failed last, for an update;
+ *   fetched: the results on the hub already, by their sha256
+ *
+ * @typedef {{id: string, version: string|null, blend: string|null, background: boolean, startedAt: string|null}} OpenThere  a Blender open on a machine that no job started
  */
 
 export const ENDED = Object.freeze(['done', 'failed', 'stopped']);
@@ -69,6 +86,8 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
   const live = new Map();
   /** @type {Map<string, {versions: string[], mcp: string|null, canInstall: boolean, install: import('../../devices/blenderInstall.js').InstallStatus|null, link: string, at: number}>} what each machine said it has, on which link */
   const found = new Map();
+  /** @type {Map<string, {open: OpenThere[], link: string}>} the Blenders open on each machine that no job started */
+  const others = new Map();
   /** @type {{id: string, machine: string}[]} jobs a crashed gateway left on machines: ended there once their app is back */
   let leftBehind = [];
   let closing = false;
@@ -96,21 +115,31 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
   const lastSaidOn = (machine) => (linkOf(machine) ? found.get(machine) ?? null : null);
   /** The Blenders a machine has, newest first; null while it has not said on this link. @param {string} machine @returns {string[]|null} */
   const versionsOn = (machine) => saidOn(machine)?.versions ?? null;
-  /** Asks every machine that is new on the line, or not asked for BLENDER_FIND_EVERY_MS. */
+  /** Which Blenders are open on a machine that no job started. @param {string} machine */
+  async function lookOpen(machine) {
+    const link = linkOf(machine);
+    if (!link || !versionsOn(machine)?.length || (!isHub(machine) && !devices.offers(machine, BLENDER_OPEN_METHOD).ok)) { others.delete(machine); return; }
+    try {
+      const { open } = await ask(machine, BLENDER_OPEN_METHOD, {});
+      others.set(machine, { link, open: (Array.isArray(open) ? open : []).map((o) => ({ id: String(o?.id ?? ''), version: o?.version ? String(o.version) : null, blend: o?.blend ? String(o.blend) : null, background: o?.background === true, startedAt: Number.isFinite(Date.parse(o?.startedAt)) ? String(o.startedAt) : null })) });
+    } catch { /* what it said last stays until the next look */ }
+  }
+  /** Asks every machine that is new on the line, or not asked for BLENDER_FIND_EVERY_MS; and which Blenders are open on each. */
   async function look() {
     await Promise.all(router.enabled().map(async (/** @type {{id: string}} */ b) => {
       if (!versionsOn(b.id) || now() - (found.get(b.id)?.at ?? 0) >= BLENDER_FIND_EVERY_MS) await findOn(b.id);
+      await lookOpen(b.id);
     }));
     const back = leftBehind.filter((l) => router.backends.has(l.machine) && linkOf(l.machine));
     leftBehind = leftBehind.filter((l) => !back.includes(l));
     for (const l of back) void ask(l.machine, 'blender.drop', { job: l.id }).catch(() => {});
   }
 
-  /** Where a job may run now. @param {{asked: string|null, via: string|null, version: string}} o */
-  const pick = ({ asked, via, version }) => pickBlenderMachines({
-    rules, asked, via, version,
+  /** Where a job may run now. @param {{asked: string|null, via: string|null, version: string, kept?: boolean}} o */
+  const pick = ({ asked, via, version, kept = false }) => pickBlenderMachines({
+    rules, asked, via, version, tool: kept ? 'open_blender' : 'run_blender',
     machines: router.enabled().map((/** @type {{id: string}} */ b) => {
-      const offers = isHub(b.id) ? null : BLENDER_METHODS.map((m) => devices.offers(b.id, m)).find((o) => !o.ok);
+      const offers = isHub(b.id) ? null : [...BLENDER_METHODS, ...(kept ? BLENDER_LIVE_METHODS : [])].map((m) => devices.offers(b.id, m)).find((o) => !o.ok);
       const limit = rules.get('testCopies.maxPerMachine', { machine: b.id });
       return {
         id: b.id, connected: offers ? offers.connected : true, problem: offers?.connected ? offers.problem : null, versions: versionsOn(b.id),
@@ -124,11 +153,11 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
   /** @param {Job} job */
   const save = (job) => { const { waitingFor: _, ...kept } = job; writeFileAtomic(path.join(folderOf(job.id), 'job.json'), JSON.stringify(kept)); };
 
-  /** The job's files, then Blender started. @param {Live} l @param {string} machine */
-  async function send({ job, work }, machine) {
+  /** Files into the job's folder on its machine; null when it was given up meanwhile. @param {Live} l @param {string} machine @param {import('./files.js').SentFile[]} files @returns {Promise<JobFile[]|null>} */
+  async function sendFiles({ job }, machine, files) {
     /** @type {JobFile[]} */
     const sent = [];
-    for (const f of work.files) {
+    for (const f of files) {
       const hash = crypto.createHash('sha256');
       const fd = f.file ? fs.openSync(f.file, 'r') : null;
       let size = 0;
@@ -141,19 +170,28 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
           hash.update(data);
           size += data.length;
           await ask(machine, 'blender.put', { job: job.id, file: f.name, index, data: data.toString('base64') });
-          if (closing || live.get(job.id)?.cancelled) return;
+          if (closing || !live.has(job.id) || live.get(job.id)?.cancelled) return null;
         }
       } finally { if (fd !== null) fs.closeSync(fd); }
       sent.push({ name: f.name, size, sha256: hash.digest('hex') });
     }
-    const { version } = await ask(machine, 'blender.start', {
+    return sent;
+  }
+
+  /** The job's files, then Blender started. @param {Live} l @param {string} machine */
+  async function send(l, machine) {
+    const { job, work } = l;
+    const sent = await sendFiles(l, machine, work.files);
+    if (!sent) return;
+    const { version } = job.kept ? await ask(machine, 'blender.open', { job: job.id, files: sent, blend: work.blend, version: job.version, onScreen: job.onScreen === true }, BLENDER_VERSION_TIMEOUT_MS * 2) : await ask(machine, 'blender.start', {
       job: job.id, files: sent, script: work.script, blend: work.blend, args: work.args, version: job.version, timeoutSeconds: work.timeoutSeconds,
     }, BLENDER_VERSION_TIMEOUT_MS * 2);
     job.version = version;
   }
 
-  /** One result file, into the job's out folder on the hub. @param {Job} job @param {string} machine @param {JobFile} f */
-  async function fetchOutput(job, machine, f) {
+  /** One result file, into the job's out folder on the hub, unless it is there already. @param {Live} l @param {string} machine @param {JobFile} f */
+  async function fetchOutput({ job, fetched }, machine, f) {
+    if (fetched.get(f.name) === f.sha256) return;
     // The name comes from another machine: only a plain one is written here.
     const to = path.join(folderOf(job.id), BLENDER_OUT_FOLDER, ...safeRelative(f.name).split('/'));
     fs.mkdirSync(path.dirname(to), { recursive: true });
@@ -175,6 +213,104 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
       }
     } finally { fs.closeSync(fd); }
     if (hash.digest('hex') !== f.sha256) throw new Error(`${f.name} changed on the way from '${machine}'`);
+    fetched.set(f.name, f.sha256);
+  }
+
+  /**
+   * One step in a kept-open Blender, to its answer. A link that drops is waited for: the step goes on there, and a step
+   * asked twice runs once. Never throws: a step that could not run says why. @param {Live} l @param {Step} step
+   * @param {{code: string, picture: string|null, files: import('./files.js').SentFile[]}} o
+   */
+  async function carryStep(l, step, { code, picture, files }) {
+    const { job } = l;
+    const machine = /** @type {string} */ (job.machine);
+    /** @template T @param {() => Promise<T>} work @returns {Promise<T>} */
+    const insist = async (work) => {
+      for (;;) {
+        try { return await work(); } catch (e) {
+          if (!passing(e) || closing || !live.has(job.id)) throw e;
+          await sleep(pollMs);
+        }
+      }
+    };
+    try {
+      await insist(async () => {
+        const sent = await sendFiles(l, machine, files);
+        if (sent) await ask(machine, 'blender.step', { job: job.id, step: step.n, code, picture, files: sent });
+      });
+      for (;;) {
+        const s = await insist(() => ask(machine, 'blender.stepAnswer', { job: job.id, step: step.n }));
+        if (s.state === 'ended' || s.state === 'unknown') throw new Error('this Blender ended before the step did');
+        if (s.state !== 'done') { job.waitingFor = s.state === 'starting' ? 'Blender is still starting' : null; continue; }
+        job.waitingFor = null;
+        const changed = (Array.isArray(s.outputs) ? s.outputs : []).filter((/** @type {JobFile} */ f) => l.fetched.get(f.name) !== f.sha256);
+        for (const f of changed) await insist(() => fetchOutput(l, machine, f));
+        step.files = changed;
+        const a = s.answer ?? {};
+        step.answer = { ok: a.ok === true, result: a.result ?? null, printed: String(a.printed ?? ''), error: a.error ? String(a.error) : null };
+        return;
+      }
+    } catch (e) {
+      step.broke = true;
+      step.answer = { ok: false, result: null, printed: '', error: errorText(e) };
+    }
+  }
+
+  /** @param {Live} l @param {{code: string, picture: string|null, files: import('./files.js').SentFile[]}} o @returns {Step} */
+  function nextStep(l, o) {
+    l.steps += 1;
+    /** @type {Step} */
+    const step = { n: l.steps, answer: null, files: [], broke: false, told: false, going: Promise.resolve() };
+    step.going = carryStep(l, step, o);
+    return step;
+  }
+
+  // ------------------------------------------------------------ closing a kept one for its agent
+
+  /** How a live job is named to a person or an update that waits for it. @param {Job} job */
+  const nameOf = (job) => `Blender job ${job.id}`;
+  /** Whether a kept one is open and its agent waits for nothing in it: no step runs, and the last one's answer was read. @param {Live} l */
+  const quiet = (l) => l.job.kept === true && l.job.state === 'running' && (!l.step || (l.step.answer !== null && (l.step.told || l.step.n === 1)));
+
+  /** Whether an update, the gateway's or the app's on its machine, waits for nothing but quiet open Blenders (BLENDER_UPDATE_TEXT). @param {string} machine */
+  function updateWaitsForQuiet(machine) {
+    const names = [...live.values()].filter(quiet).map((l) => nameOf(l.job));
+    return [router.updateHold(), isHub(machine) ? null : devices.updateOf(machine)].some((u) => u && u.waitingFor.length > 0 && u.waitingFor.every((/** @type {string} */ w) => names.some((n) => w.startsWith(n))));
+  }
+
+  /**
+   * Closes a kept one that is unused, or that an update waits for: its scene is saved to the hub first. One that can't be
+   * saved stays open for an update, which goes on waiting and says why. Called at every look at it. @param {Live} l @param {string} machine
+   */
+  function letGo(l, machine) {
+    const { job } = l;
+    if (l.closing !== null || l.cancelled) return;
+    if (!l.leaving) {
+      if (!quiet(l) && !(l.step?.answer)) return;
+      const minutes = Number(rules.get('testCopies.idleCloseMinutes', { machine }));
+      const unused = minutes > 0 && now() - l.usedAt >= minutes * MINUTE_MS;
+      const update = !unused && quiet(l) && !(l.unsaved && now() - l.unsaved.at < BLENDER_SAVE_AGAIN_MS) && updateWaitsForQuiet(machine);
+      if (!unused && !update) return;
+      const why = unused ? fill(BLENDER_IDLE_TEXT, { minutes }) : BLENDER_UPDATE_TEXT;
+      if (unused) activity.decide({ rule: 'testCopies.idleCloseMinutes', action: 'other', machine, summary: `Closed a Blender no agent used for ${minutes} min: ${job.purpose ?? job.id}`, detail: { minutes } });
+      // A person's own Blender is theirs to save: it is only let go of.
+      if (job.onScreen) { l.closing = why; return; }
+      l.leaving = { why, update, save: nextStep(l, { code: SAVE_SCENE, picture: null, files: [] }) };
+      return;
+    }
+    const { why, update, save: { answer } } = l.leaving;
+    if (!answer) return;
+    l.leaving = null;
+    const saved = answer.ok && l.fetched.has(BLENDER_CLOSED_SCENE);
+    const failed = saved ? '' : (answer.error ?? 'the file did not come').trim().split('\n').at(-1) ?? '';
+    if (!saved && update) {
+      l.unsaved = { why: failed, at: now() };
+      activity.event({ type: 'blender', machine, message: `An update waits for ${nameOf(job)}: ${fill(BLENDER_SCENE_LOST_TEXT, { why: failed })}` });
+      return;
+    }
+    const file = path.join(folderOf(job.id), BLENDER_OUT_FOLDER, BLENDER_CLOSED_SCENE);
+    l.closing = `${why}; ${saved ? fill(BLENDER_SCENE_SAVED_TEXT, { file }) + (job.via ? '' : BLENDER_SCENE_REOPEN_TEXT) : fill(BLENDER_SCENE_LOST_TEXT, { why: failed })}`;
+    if (update) activity.event({ type: 'blender', machine, message: `Closed ${nameOf(job)} for an update: ${job.purpose ?? job.id}` });
   }
 
   /**
@@ -186,12 +322,14 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
     let offset = 0;
     let running = false;
     let told = false;
+    let closed = false;
     for (;;) {
       if (closing) return 'ended';
       /** @type {*} */
       let s;
       try {
         if (l.cancelled && !told) { await ask(machine, 'blender.stop', { job: job.id }); told = true; }
+        if (l.closing !== null && !closed) { await ask(machine, 'blender.end', { job: job.id }); closed = true; }
         s = await ask(machine, 'blender.status', { job: job.id, offset });
       } catch (e) {
         if (!passing(e)) throw e;
@@ -201,7 +339,7 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
         await sleep(pollMs);
         continue;
       }
-      job.waitingFor = null;
+      if ((!l.step || l.step.answer) && !l.leaving) job.waitingFor = null;
       if (s.state === 'receiving' || (s.state === 'unknown' && !running)) return 'again';
       if (s.state === 'unknown') throw new Error(`the app on '${machine}' restarted while it ran: run it again`);
       if (!running) {
@@ -209,18 +347,35 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
         job.state = 'running';
         job.startedAt = new Date(now()).toISOString();
         save(job);
-        activity.event({ type: 'blender', machine, message: `Blender ${job.version} started: ${job.purpose ?? job.id}` });
+        activity.event({ type: 'blender', machine, message: `Blender ${job.version} ${job.onScreen ? 'on screen, an agent works in it' : job.kept ? 'opened' : 'started'}: ${job.purpose ?? job.id}` });
+        l.usedAt = now();
       }
       const log = Buffer.from(String(s.log ?? ''), 'base64');
       if (log.length) fs.appendFileSync(logFileOf(job.id), log);
       offset = Number(s.next) || offset;
       if (s.more) continue;
-      if (s.state === 'running') { await sleep(pollMs); continue; }
+      if (s.state === 'running') {
+        if (job.kept) letGo(l, machine);
+        if (l.closing !== null && !closed) continue;
+        await sleep(pollMs);
+        continue;
+      }
+      // Its last step hears that it ended, and lets go of the files.
+      await Promise.all([l.step?.going, l.leaving?.save.going]);
+      if (l.closing) job.note = l.closing;
       const outputs = Array.isArray(s.outputs) ? s.outputs : [];
-      for (const f of outputs) await fetchOutput(job, machine, f);
+      for (const f of outputs) await fetchOutput(l, machine, f);
       Object.assign(job, { state: s.state, error: s.state === 'done' ? null : s.error ?? null, exitCode: s.exitCode ?? null, outputs });
       return 'ended';
     }
+  }
+
+  /** The machine whose open Blender a job works in: that one takes its room already, so no slots and no line. @param {Job} job */
+  function onScreen(job) {
+    const { candidates, refusal } = pick(job);
+    if (candidates.length) return { machine: candidates[0], slots: 0, release: () => {} };
+    const d = activity.decide({ action: 'refuse', ...(refusal ?? { rule: 'blender.allowed', summary: 'Refused to work in an open Blender' }) });
+    return { refusal: { error: d.forAgent(), fault: refusalFault(d, d.forAgent()) } };
   }
 
   /** Runs a job from its place in line to its end; never throws (the job says how it went). @param {Live} l */
@@ -231,18 +386,19 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
     const leave = () => { if (!room) return; room.release(); room = null; roomChanged(); };
     try {
       for (let again = false; ; again = true) {
-        const got = await copies.claimBlender({
+        const got = job.onScreen ? onScreen(job) : await copies.claimBlender({
           id: job.id, asked: job.asked, purpose: job.purpose, patient: again,
           machines: () => pick(job), weight: (machine) => Number(rules.get('blender.slots', { machine })),
           giveUp: () => {
-            if (l.cancelled || closing) return 'stopped';
+            if (l.cancelled || l.closing !== null || closing) return 'stopped';
             const hold = router.updateHold();
-            return hold && !hold.drain ? BLENDER_WAITING_ENDS_ON_UPDATE_TEXT : null;
+            // One to work in would only open to be closed again.
+            return hold && (job.kept || !hold.drain) ? BLENDER_WAITING_ENDS_ON_UPDATE_TEXT : null;
           },
           onWait: (why) => { job.waitingFor = why; },
         });
         if ('refusal' in got) {
-          Object.assign(job, { state: l.cancelled ? 'stopped' : 'failed', error: got.refusal.error, fault: got.refusal.fault });
+          Object.assign(job, { state: l.cancelled || l.closing !== null ? 'stopped' : 'failed', error: got.refusal.error, fault: got.refusal.fault });
           return;
         }
         room = got;
@@ -272,7 +428,7 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
       job.endedAt = new Date(now()).toISOString();
       job.waitingFor = null;
       try { save(job); } catch (e) { activity.event({ type: 'blender', message: `could not save Blender job ${job.id}: ${errorText(e)}` }); }
-      if (job.startedAt) activity.event({ type: 'blender', ...(job.machine ? { machine: job.machine } : {}), message: `Blender ${job.state === 'done' ? 'finished' : job.state === 'stopped' ? 'was stopped' : `failed (${job.error})`}: ${job.purpose ?? job.id}` });
+      if (job.startedAt) activity.event({ type: 'blender', ...(job.machine ? { machine: job.machine } : {}), message: `Blender ${job.state === 'done' ? (job.kept ? 'closed' : 'finished') : job.state === 'stopped' ? 'was stopped' : `failed (${job.error})`}: ${job.purpose ?? job.id}` });
     }
     live.delete(job.id);
     l.finish();
@@ -306,20 +462,33 @@ export function createJobs({ rules, activity, router, dataDir, copies, devices, 
 
   return {
     look, findOn, versionsOn, saidOn, lastSaidOn, ask, isHub, passing, pick, get, prune, folderOf, logFileOf,
-    /** Starts a job; it goes on by itself. @param {{work: Work, asked: string|null, via: string|null, purpose: string|null, version: string}} o @returns {Live} */
-    start({ work, asked, via, purpose, version }) {
+    /** The Blenders open on a machine that no job started. @param {string} machine @returns {OpenThere[]} */
+    othersOn: (machine) => { const o = others.get(machine); return o && o.link === linkOf(machine) ? o.open : []; },
+    /** Gives a kept-open Blender its next step. @param {Live} l @param {{code: string, picture: string|null, files: import('./files.js').SentFile[]}} o picture: the name its picture gets @returns {Step} */
+    step(l, o) {
+      l.usedAt = now();
+      const step = nextStep(l, o);
+      l.step = step;
+      step.going = step.going.then(() => { l.usedAt = now(); });
+      return step;
+    },
+    /** Starts a job; it goes on by itself. @param {{work: Work, asked: string|null, via: string|null, purpose: string|null, version: string, kept?: boolean, onScreen?: boolean}} o @returns {Live} */
+    start({ work, asked, via, purpose, version, kept: open = false, onScreen: screen = false }) {
       const id = crypto.randomBytes(ID_BYTES).toString('hex');
       /** @type {Job} */
-      const job = { id, state: 'waiting', asked, machine: null, via, purpose, version, createdAt: new Date(now()).toISOString(), startedAt: null, endedAt: null, exitCode: null, error: null, outputs: [] };
+      const job = { id, state: 'waiting', asked, machine: null, via, purpose, version, createdAt: new Date(now()).toISOString(), startedAt: null, endedAt: null, exitCode: null, error: null, outputs: [], ...(open ? { kept: true } : {}), ...(screen ? { onScreen: true } : {}) };
       fs.mkdirSync(path.join(folderOf(id), BLENDER_OUT_FOLDER), { recursive: true });
       let finish = () => {};
       const ended = /** @type {Promise<void>} */ (new Promise((resolve) => { finish = () => resolve(); }));
       /** @type {Live} */
-      const l = { job, work, cancelled: false, ended, finish };
+      const l = { job, work, cancelled: false, closing: null, usedAt: now(), step: null, steps: 0, leaving: null, unsaved: null, fetched: new Map(), ended, finish };
       live.set(id, l);
       void carry(l);
       return l;
     },
+    /** The live jobs in a few words each, for an update that waits for them; on one machine, for its app's. @param {string} [machine] @returns {string[]} */
+    running: (machine) => [...live.values()].filter(({ job }) => !machine || job.machine === machine)
+      .map(({ job, unsaved }) => `${nameOf(job)}${job.machine ? ` on ${job.machine}` : ''}${job.purpose ? ` (${job.purpose})` : ''}${unsaved ? `: ${fill(BLENDER_SCENE_LOST_TEXT, { why: unsaved.why })}` : ''}`),
     /** The live jobs, oldest first. @returns {Live[]} */
     list: () => [...live.values()],
     liveOf: (/** @type {string} */ id) => live.get(id) ?? null,

@@ -15,7 +15,14 @@
 //   blender.read {job, file, offset}     {data}: one of its outputs from offset
 //   blender.stop {job}                   ends Blender and all it started
 //   blender.drop {job}                   deletes the job's folder
-//   blender.install / blender.installStatus   the Install button (blenderInstall.js)
+//   blender.open {job, files, blend, version, onScreen}
+//                                        a Blender kept open for steps (blenderSession.js): its own in the background, or
+//                                        the one a person has open here (onScreen: no files, one agent at a time)
+//   blender.step {job, step, code, picture, files}   runs one step in it; asked twice, it runs once
+//   blender.stepAnswer {job, step}       {state: starting|running|done|ended, answer, outputs}; waits a little for it
+//   blender.end {job}                    closes it: the job is done
+//   blender.others {}                    every Blender open here that this did not start (blenderOpen.js)
+//   blender.install / blender.removeOld / blender.installStatus   the Install and Remove old versions buttons (blenderInstall.js)
 // Blender writes its log straight to a file beside the job's folder, so a chatty script costs this app nothing.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -25,22 +32,27 @@ import { killProcessTree } from '../core/processes.js';
 import { fill } from '../core/text.js';
 import { sha256OfFile } from './releaseHost.js';
 import { createBlenderInstaller, mcpIn } from './blenderInstall.js';
+import { createBlenderList } from './blenderOpen.js';
+import { askScreen, BLENDER_SESSION_SCRIPT, screenCode, screenEndCode } from './blenderSession.js';
+import { errorText } from '../core/text.js';
+import { sleep } from '../core/sleep.js';
 import { DEVICES_LINK_CHUNK_BYTES } from '../constants/devices.js';
 import {
-  BLENDER_FILES_MAX_COUNT, BLENDER_FILES_MAX_COUNT_TEXT, BLENDER_FILES_MAX_MB, BLENDER_FILES_MAX_MB_TEXT, BLENDER_LOG_MAX_MB, BLENDER_LOG_MAX_MB_TEXT,
-  BLENDER_OUT_ENV, BLENDER_OUT_FOLDER, BLENDER_START_ARGS, BLENDER_VERSION_TIMEOUT_MS, BLENDER_WORK_FOLDER,
+  BLENDER_ANSWER_HOLD_MS, BLENDER_ANSWER_LOOK_MS, BLENDER_ANSWERS_FOLDER, BLENDER_FILES_MAX_COUNT, BLENDER_FILES_MAX_COUNT_TEXT, BLENDER_FILES_MAX_MB, BLENDER_FILES_MAX_MB_TEXT, BLENDER_LOG_MAX_MB, BLENDER_LOG_MAX_MB_TEXT,
+  BLENDER_OUT_ENV, BLENDER_OUT_FOLDER, BLENDER_READY_TIMEOUT_MS, BLENDER_START_ARGS, BLENDER_VERSION_TIMEOUT_MS, BLENDER_WORK_FOLDER,
 } from '../constants/blender.js';
 
 const MB = 1024 * 1024; // not-a-rule: bytes per MB
 const QUOTE_CHARS = 64; // not-a-rule: how much of a bad value an error quotes
 const SECOND = 1000;
+const CLOSED = 'closed'; // its agent closed a Blender kept open: that is how it ends well
 /** What no file name holds on some OS a job may run on: Windows' own characters, and control characters. */
 const BAD_IN_NAME = /[<>:"|?*\\\p{Cc}]/u;
 
 /**
  * @typedef {{version: string, file: string}} FoundBlender
- * @typedef {{pid?: number, on: (event: 'error'|'close', fn: (...args: any[]) => void) => *}} Child
- * @typedef {(command: string, args: string[], o: {cwd: string, env: NodeJS.ProcessEnv, log: number}) => Child} Start  log: the open log file its output goes to
+ * @typedef {{pid?: number, stdin?: import('node:stream').Writable|null, on: (event: 'error'|'close', fn: (...args: any[]) => void) => *}} Child
+ * @typedef {(command: string, args: string[], o: {cwd: string, env: NodeJS.ProcessEnv, log: number, steps: boolean}) => Child} Start  log: the open log file its output goes to; steps: its input stays open for steps
  * @typedef {{name: string, size: number, sha256: string}} JobFile
  */
 
@@ -79,8 +91,8 @@ const askVersion = (file) => new Promise((resolve) => {
   execFile(file, ['--version'], { windowsHide: true, timeout: BLENDER_VERSION_TIMEOUT_MS }, (_e, out) => resolve(/^Blender\s+(\d[\w.]*)/m.exec(String(out ?? ''))?.[1] ?? null));
 });
 
-/** @type {Start} the real start: hidden, nothing to type into, its own process group off Windows so all of it can be ended */
-const startReal = (command, args, { cwd, env, log }) => spawn(command, args, { cwd, env, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', log, log] });
+/** @type {Start} the real start: hidden, nothing to type into (a kept-open one reads its steps there), its own process group off Windows so all of it can be ended */
+const startReal = (command, args, { cwd, env, log, steps }) => /** @type {Child} */ (spawn(command, args, { cwd, env, windowsHide: true, detached: process.platform !== 'win32', stdio: [steps ? 'pipe' : 'ignore', log, log] }));
 
 /** The environment a job gets: this app's, less what would change the Electron and Node programs a script starts. */
 function cleanEnv() {
@@ -93,13 +105,14 @@ function cleanEnv() {
  * @param {{
  *   dataDir: string, places?: () => string[], version?: (file: string) => Promise<string|null>, start?: Start,
  *   killTree?: (pid: number) => Promise<void>, chunkBytes?: number, log?: import('./blenderInstall.js').Log,
- *   mcp?: (version: string) => string|null, installer?: Pick<import('./blenderInstall.js').BlenderInstaller, 'can'|'status'|'start'|'close'>|null,
+ *   mcp?: (version: string) => string|null, installer?: Pick<import('./blenderInstall.js').BlenderInstaller, 'can'|'status'|'start'|'removeOld'|'close'>|null,
+ *   list?: () => Promise<import('./blenderOpen.js').OpenBlender[]>, screen?: typeof askScreen,
  * }} o
  *   dataDir: the app's data folder (jobs run in its BLENDER_WORK_FOLDER); places, version, start, killTree: tests pass fakes
  *   (no Blender ever starts there); chunkBytes: tests pass smaller pieces; mcp, installer: tests pass fakes (nothing is
- *   ever installed there)
+ *   ever installed there); list, screen: the Blenders open here and the way into the one on screen (tests pass fakes)
  */
-export function createBlenderHost({ dataDir, places = blenderPlaces, version = askVersion, start = startReal, killTree = killProcessTree, chunkBytes = DEVICES_LINK_CHUNK_BYTES, log = () => {}, mcp = mcpIn, installer: ownInstaller }) {
+export function createBlenderHost({ dataDir, places = blenderPlaces, version = askVersion, start = startReal, killTree = killProcessTree, chunkBytes = DEVICES_LINK_CHUNK_BYTES, log = () => {}, mcp = mcpIn, installer: ownInstaller, list = createBlenderList(), screen = askScreen }) {
   const workDir = path.join(dataDir, BLENDER_WORK_FOLDER);
   // What an earlier run of the app left behind: a job cut off, whose results nobody can ask for any more.
   try { fs.rmSync(workDir, { recursive: true, force: true }); } catch { /* a file still held; the next start tries again */ }
@@ -118,6 +131,12 @@ export function createBlenderHost({ dataDir, places = blenderPlaces, version = a
    * @property {JobFile[]} outputs
    * @property {NodeJS.Timeout|null} timer
    * @property {Promise<void>} ended
+   * @property {Kept|null} kept      a Blender kept open for steps; null: a job with its own script
+   * @property {Map<string, {key: string, sha256: string}>} hashes  its outputs' sha256, asked again only when a file changed
+   *
+   * @typedef {{write: (line: string) => void, onScreen: boolean, steps: Map<string, *>, last: string|null, close: AbortController, over: () => void}} Kept
+   *   steps: each step given, with its answer once there is one; last: the newest; close: ends a wait for the one on screen;
+   *   over: the one on screen is let go
    */
   /** @type {Map<string, Job>} */
   const jobs = new Map();
@@ -149,7 +168,7 @@ export function createBlenderHost({ dataDir, places = blenderPlaces, version = a
     return found.sort((a, b) => newerFirst(a.version, b.version));
   }
 
-  const installer = ownInstaller ?? createBlenderInstaller({ dataDir, find, log });
+  const installer = ownInstaller ?? createBlenderInstaller({ dataDir, find, log, open: async () => (await list()).map((b) => b.file) });
 
   /** @param {*} v @param {string} what */
   const int = (v, what) => { const n = Number(v); if (!Number.isSafeInteger(n) || n < 0) throw new Error(`not ${what}: ${String(v).slice(0, QUOTE_CHARS)}`); return n; };
@@ -183,7 +202,13 @@ export function createBlenderHost({ dataDir, places = blenderPlaces, version = a
     files.sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
     /** @type {JobFile[]} */
     const out = [];
-    for (const f of files) out.push({ name: f.name, size: f.size, sha256: await sha256OfFile(f.file) });
+    for (const f of files) {
+      const st = fs.statSync(f.file);
+      const key = `${st.size}|${st.mtimeMs}`;
+      let known = j.hashes.get(f.name);
+      if (known?.key !== key) { known = { key, sha256: await sha256OfFile(f.file) }; j.hashes.set(f.name, known); }
+      out.push({ name: f.name, size: st.size, sha256: known.sha256 });
+    }
     return out;
   }
 
@@ -191,6 +216,8 @@ export function createBlenderHost({ dataDir, places = blenderPlaces, version = a
   function end(j, why) {
     if (j.state !== 'running' || j.ending) return;
     j.ending = why;
+    j.kept?.close.abort();
+    j.kept?.over();
     if (j.pid) void killTree(j.pid);
   }
 
@@ -199,15 +226,22 @@ export function createBlenderHost({ dataDir, places = blenderPlaces, version = a
     const fd = fs.openSync(j.logFile, 'a');
     try {
       j.exitCode = await new Promise((resolve, reject) => {
-        const child = start(command, args, { cwd: j.dir, env: { ...cleanEnv(), [BLENDER_OUT_ENV]: path.join(j.dir, BLENDER_OUT_FOLDER) }, log: fd });
+        const child = start(command, args, { cwd: j.dir, env: { ...cleanEnv(), [BLENDER_OUT_ENV]: path.join(j.dir, BLENDER_OUT_FOLDER) }, log: fd, steps: Boolean(j.kept) });
         j.pid = child.pid ?? null;
+        if (j.kept) {
+          const { stdin } = child;
+          // One that is gone says so by ending; a step written to it then is no error of this app's.
+          stdin?.on('error', () => {});
+          j.kept.write = (line) => { stdin?.write(`${line}\n`); };
+        }
         // The person at this machine comes first: Blender gets what they leave.
         try { if (j.pid) os.setPriority(j.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* it ended already, or the OS said no */ }
         child.on('error', reject);
         child.on('close', (code) => resolve(code));
       });
       const outputs = await outputsOf(j);
-      if (j.ending) Object.assign(j, { state: j.ending === 'stopped' ? 'stopped' : 'failed', error: j.ending, outputs });
+      if (j.ending === CLOSED) Object.assign(j, { state: 'done', outputs });
+      else if (j.ending) Object.assign(j, { state: j.ending === 'stopped' ? 'stopped' : 'failed', error: j.ending, outputs });
       else if (j.exitCode === 0) Object.assign(j, { state: 'done', outputs });
       else Object.assign(j, { state: 'failed', error: j.exitCode === null ? 'something else on that machine ended Blender' : `Blender ended with code ${j.exitCode}: its log says why`, outputs });
     } catch (e) {
@@ -228,6 +262,65 @@ export function createBlenderHost({ dataDir, places = blenderPlaces, version = a
     try { return buf.subarray(0, fs.readSync(fd, buf, 0, buf.length, offset)); } finally { fs.closeSync(fd); }
   }
 
+  /** A job's folder, made at its first file. @param {string} id @returns {Job} */
+  function make(id) {
+    const base = path.join(workDir, id);
+    /** @type {Job} */
+    const j = { id, dir: path.join(base, 'work'), logFile: path.join(base, 'log.txt'), putting: null, state: 'receiving', pid: null, exitCode: null, error: null, ending: null, outputs: [], timer: null, ended: Promise.resolve(), kept: null, hashes: new Map() };
+    fs.mkdirSync(path.join(j.dir, BLENDER_OUT_FOLDER), { recursive: true });
+    jobs.set(id, j);
+    return j;
+  }
+  /** Throws unless every file named has arrived as it was sent. @param {Job} j @param {*} given @returns {Promise<Set<string>>} their names */
+  async function arrived(j, given) {
+    /** @type {JobFile[]} */
+    const files = Array.isArray(given) ? given : [];
+    for (const f of files) {
+      const file = pathIn(j, f.name);
+      const size = fs.existsSync(file) ? fs.statSync(file).size : null;
+      if (size !== int(f.size, 'a size') || await sha256OfFile(file) !== f.sha256) throw new Error(`${f.name} did not arrive whole: not started`);
+    }
+    return new Set(files.map((f) => f.name));
+  }
+  /** The Blender here a job asks for. @param {*} version @returns {Promise<FoundBlender>} */
+  async function blenderFor(version) {
+    const wanted = String(version ?? '').trim();
+    const all = await find();
+    const blender = all.find((b) => !wanted || b.version === wanted || b.version.startsWith(`${wanted}.`));
+    if (!blender) throw new Error(all.length ? `Blender ${wanted} is not on this machine (it has ${all.map((b) => b.version).join(', ')})` : 'Blender is not on this machine');
+    return blender;
+  }
+  /** Nothing starts when the app quits or the job was dropped while its files were checked. @param {Job} j */
+  function stillWanted(j) {
+    if (closing) throw new Error('the app is quitting');
+    if (jobs.get(j.id) !== j || j.state !== 'receiving') throw new Error('the job was given up meanwhile');
+  }
+  const answersOf = (/** @type {Job} */ j) => path.join(path.dirname(j.dir), BLENDER_ANSWERS_FOLDER);
+  const leftAnswer = (/** @type {Job} */ j, /** @type {string} */ name) => { try { return JSON.parse(fs.readFileSync(path.join(answersOf(j), `${name}.json`), 'utf8')); } catch { return null; } };
+  /** @param {Job} j @returns {Kept} */
+  const keptOf = (j) => { if (!j.kept) throw new Error('that job runs its own script: it takes no steps'); return j.kept; };
+
+  /** The Blender a person has open here, for one agent at a time. @param {Job} j @returns {Promise<{version: string}>} */
+  async function openOnScreen(j) {
+    if ([...jobs.values()].some((o) => o !== j && o.state === 'running' && o.kept?.onScreen)) throw new Error('another agent works in the Blender open there now');
+    let over = () => {};
+    const close = new AbortController();
+    j.kept = { write: () => {}, onScreen: true, steps: new Map(), last: null, close, over: () => over() };
+    j.state = 'running';
+    j.ended = new Promise((/** @type {(v: void) => void} */ resolve) => { over = resolve; }).then(async () => {
+      j.outputs = await outputsOf(j).catch(() => []);
+      Object.assign(j, j.ending === CLOSED ? { state: 'done' } : { state: j.ending === 'stopped' ? 'stopped' : 'failed', error: j.ending });
+      void screen(screenEndCode(j.id)).catch(() => {});
+      log(`job ${j.id} let go of the open Blender`);
+    });
+    try {
+      const said = await screen('import bpy\nresult = {"version": bpy.app.version_string.split()[0]}', { signal: close.signal });
+      if (said.status !== 'ok') throw new Error(said.message ?? 'the Blender open there did not answer');
+      log(`job ${j.id} works in the Blender open here`);
+      return { version: String(said.result?.version ?? '') };
+    } catch (e) { end(j, errorText(e)); throw e; }
+  }
+
   /** @type {Record<string, (p: *) => Promise<*>|*>} */
   const methods = {
     'blender.find': async () => {
@@ -235,20 +328,23 @@ export function createBlenderHost({ dataDir, places = blenderPlaces, version = a
       return { versions, mcp: versions.length ? mcp(versions[0]) : null, canInstall: installer.can, install: installer.status() };
     },
     'blender.install': () => { if (closing) throw new Error('the app is quitting'); return installer.start(); },
+    'blender.removeOld': () => { if (closing) throw new Error('the app is quitting'); return installer.removeOld(); },
     'blender.installStatus': () => installer.status(),
+    'blender.others': async () => {
+      // Blender started for an install, or to say its version, is nobody's.
+      if (installer.status().state === 'running') return { open: [] };
+      const own = new Set([...jobs.values()].map((j) => j.pid));
+      const open = (await list()).filter((b) => !own.has(b.pid));
+      return { open: open.map((b) => ({ id: `${b.pid}`, version: versions.get(b.file)?.version ?? null, blend: b.blend, background: b.background, startedAt: b.startedAt })) };
+    },
     'blender.put': (p) => {
       if (closing) throw new Error('the app is quitting');
       const id = idOf(p.job);
       const name = safeRelative(p.file);
       const index = int(p.index, 'a piece number');
-      let j = jobs.get(id);
-      if (!j) {
-        const base = path.join(workDir, id);
-        j = { id, dir: path.join(base, 'work'), logFile: path.join(base, 'log.txt'), putting: null, state: 'receiving', pid: null, exitCode: null, error: null, ending: null, outputs: [], timer: null, ended: Promise.resolve() };
-        fs.mkdirSync(path.join(j.dir, BLENDER_OUT_FOLDER), { recursive: true });
-        jobs.set(id, j);
-      }
-      if (j.state !== 'receiving') throw new Error(`the job is ${j.state}: it takes no more files`);
+      const j = jobs.get(id) ?? make(id);
+      // One kept open takes the files of its next step too.
+      if (j.state !== 'receiving' && !(j.state === 'running' && j.kept)) throw new Error(`the job is ${j.state}: it takes no more files`);
       const file = pathIn(j, name);
       if (index === 0) {
         fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -263,24 +359,13 @@ export function createBlenderHost({ dataDir, places = blenderPlaces, version = a
     'blender.start': async (p) => {
       const j = jobOf(p.job);
       if (j.state !== 'receiving') throw new Error(`the job is ${j.state} already`);
-      /** @type {JobFile[]} */
-      const files = Array.isArray(p.files) ? p.files : [];
-      for (const f of files) {
-        const file = pathIn(j, f.name);
-        const size = fs.existsSync(file) ? fs.statSync(file).size : null;
-        if (size !== int(f.size, 'a size') || await sha256OfFile(file) !== f.sha256) throw new Error(`${f.name} did not arrive whole: not started`);
-      }
-      const sent = new Set(files.map((f) => f.name));
+      const sent = await arrived(j, p.files);
       const named = (/** @type {*} */ name) => { if (!sent.has(name)) throw new Error(`${String(name).slice(0, QUOTE_CHARS)} is not one of the job's files`); return pathIn(j, name); };
       const script = named(p.script);
       const blend = p.blend ? named(p.blend) : null;
       const args = (Array.isArray(p.args) ? p.args : []).map(String);
-      const wanted = String(p.version ?? '').trim();
-      const all = await find();
-      const blender = all.find((b) => !wanted || b.version === wanted || b.version.startsWith(`${wanted}.`));
-      if (!blender) throw new Error(all.length ? `Blender ${wanted} is not on this machine (it has ${all.map((b) => b.version).join(', ')})` : 'Blender is not on this machine');
-      if (closing) throw new Error('the app is quitting');
-      if (jobs.get(j.id) !== j || j.state !== 'receiving') throw new Error('the job was given up meanwhile');
+      const blender = await blenderFor(p.version);
+      stillWanted(j);
       j.state = 'running';
       const seconds = Number(p.timeoutSeconds) || 0;
       if (seconds > 0) {
@@ -291,6 +376,60 @@ export function createBlenderHost({ dataDir, places = blenderPlaces, version = a
       j.ended = run(j, blender.file, [...BLENDER_START_ARGS, ...(blend ? [blend] : []), '--python', script, '--', ...args]);
       return { version: blender.version };
     },
+    'blender.open': async (p) => {
+      if (closing) throw new Error('the app is quitting');
+      const id = idOf(p.job);
+      const j = jobs.get(id) ?? make(id);
+      if (j.state !== 'receiving') throw new Error(`the job is ${j.state} already`);
+      if (p.onScreen === true) return openOnScreen(j);
+      const sent = await arrived(j, p.files);
+      if (p.blend && !sent.has(p.blend)) throw new Error(`${String(p.blend).slice(0, QUOTE_CHARS)} is not one of the job's files`);
+      const blend = p.blend ? pathIn(j, p.blend) : null;
+      const blender = await blenderFor(p.version);
+      stillWanted(j);
+      const script = path.join(path.dirname(j.dir), 'steps.py');
+      fs.mkdirSync(answersOf(j), { recursive: true });
+      fs.writeFileSync(script, BLENDER_SESSION_SCRIPT);
+      j.kept = { write: () => {}, onScreen: false, steps: new Map(), last: null, close: new AbortController(), over: () => {} };
+      j.state = 'running';
+      j.timer = setTimeout(() => { if (!leftAnswer(j, 'ready')) end(j, `stopped: Blender was not ready within ${Math.round(BLENDER_READY_TIMEOUT_MS / SECOND)} s`); }, BLENDER_READY_TIMEOUT_MS);
+      j.timer.unref?.();
+      log(`job ${j.id} keeps Blender ${blender.version} open`);
+      j.ended = run(j, blender.file, [...BLENDER_START_ARGS, ...(blend ? [blend] : []), '--python', script, '--', path.join(j.dir, BLENDER_OUT_FOLDER), answersOf(j)]);
+      return { version: blender.version };
+    },
+    'blender.step': async (p) => {
+      const j = jobOf(p.job);
+      const kept = keptOf(j);
+      const step = String(int(p.step, 'a step number'));
+      if (kept.steps.has(step)) return {};
+      if (j.state !== 'running') throw new Error(`this Blender is ${j.state}`);
+      await arrived(j, p.files);
+      if (kept.steps.has(step)) return {};
+      if (kept.last !== null && !kept.steps.get(kept.last) && !leftAnswer(j, kept.last)) throw new Error('the step before still runs');
+      kept.steps.set(step, null);
+      kept.last = step;
+      const picture = p.picture ? path.join(j.dir, BLENDER_OUT_FOLDER, ...safeRelative(p.picture).split('/')) : null;
+      const line = { step, code: String(p.code ?? ''), picture };
+      if (!kept.onScreen) { kept.write(JSON.stringify(line)); return {}; }
+      void screen(screenCode(j.id, line, path.join(j.dir, BLENDER_OUT_FOLDER)), { signal: kept.close.signal })
+        .then((said) => (said.status === 'ok' ? said.result : { ok: false, result: null, printed: '', error: said.message ?? 'Blender did not say why' }), (e) => ({ ok: false, result: null, printed: '', error: errorText(e) }))
+        .then((answer) => { kept.steps.set(step, answer); });
+      return {};
+    },
+    'blender.stepAnswer': async (p) => {
+      const j = jobOf(p.job);
+      const kept = keptOf(j);
+      const step = String(int(p.step, 'a step number'));
+      if (!kept.steps.has(step)) return { state: 'unknown' };
+      for (const until = Date.now() + BLENDER_ANSWER_HOLD_MS; ; await sleep(BLENDER_ANSWER_LOOK_MS)) {
+        const answer = kept.steps.get(step) ?? leftAnswer(j, step);
+        if (answer) { kept.steps.set(step, answer); return { state: 'done', answer, outputs: await outputsOf(j) }; }
+        if (j.state !== 'running') return { state: 'ended' };
+        if (Date.now() >= until || closing) return { state: kept.onScreen || leftAnswer(j, 'ready') ? 'running' : 'starting' };
+      }
+    },
+    'blender.end': (p) => { const j = jobs.get(idOf(p.job)); if (j) end(j, CLOSED); return {}; },
     'blender.status': (p) => {
       const j = jobs.get(idOf(p.job));
       // The app restarted since: an answer, not an error, so the hub tells it from a dropped link.
@@ -308,9 +447,11 @@ export function createBlenderHost({ dataDir, places = blenderPlaces, version = a
     },
     'blender.read': (p) => {
       const j = jobOf(p.job);
-      const out = j.outputs.find((f) => f.name === p.file);
-      if (!out) throw new Error(`${String(p.file).slice(0, QUOTE_CHARS)} is not one of the job's results`);
-      return { data: readPiece(path.join(j.dir, BLENDER_OUT_FOLDER, ...out.name.split('/')), int(p.offset, 'an offset'), out.size).toString('base64') };
+      // One kept open has results while it runs: what is in its folder, by its plain name.
+      const known = j.kept ? j.hashes.has(p.file) : j.outputs.some((f) => f.name === p.file);
+      if (!known) throw new Error(`${String(p.file).slice(0, QUOTE_CHARS)} is not one of the job's results`);
+      const file = path.join(j.dir, BLENDER_OUT_FOLDER, ...safeRelative(p.file).split('/'));
+      return { data: readPiece(file, int(p.offset, 'an offset'), fs.statSync(file).size).toString('base64') };
     },
     'blender.stop': (p) => { const j = jobs.get(idOf(p.job)); if (j) end(j, 'stopped'); return {}; },
     'blender.drop': async (p) => {

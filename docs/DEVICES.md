@@ -318,7 +318,8 @@ script writes into the folder `out` comes back to the hub (`<data>/blender/<job>
   free slots. A script is the agent's own Python, running as the person signed in there: that is what the switch allows.
 - **Slots**: a job takes `blender.slots` test slots (2) from **Test copies at once**, in one line with test copies, so
   Blender and playtests never overfill a machine together. Where the limit is lower, a job has the machine to itself.
-  Only Blender started this way counts, never the user's own window.
+  Only Blender started this way counts, never the user's own window; every other Blender open on a machine is listed too,
+  in its own **Blender** box on Devices, with the file it was opened with.
 - **On the machine**: its app finds Blender (the installer's folders, Steam, Applications, the PATH) and decides how it
   starts: in the background, no window, factory settings, below normal priority. The hub sends data, never a command.
 - **An agent on a paired device** uses its own machine, unless the hub gave that device **Can run Blender on other
@@ -326,6 +327,20 @@ script writes into the folder `out` comes back to the hub (`<data>/blender/<job>
 - **A dropped link**: a job whose files were still on their way starts over; one already running goes on there and its
   results are fetched when the link is back. If the app itself restarts, the job ends and says so.
 - **Updates** wait for running jobs as they do for playtests. Devices lists each job in the Tasks box, with Stop.
+
+**A Blender that stays open** (`open_blender`, `use_blender`): for work done step by step, an agent opens one and runs
+Python in it a step at a time; each answers with its result, what it printed, the files it wrote into `OUT` and, if
+asked, a picture. It is a job like any other (slots, its row and Stop) until the agent closes it or leaves it unused for
+`testCopies.idleCloseMinutes`. Its steps go in through its standard input: it opens no port.
+
+An update, the gateway's or that machine's app's, waits for a step that runs, not for the agent to be done: once it waits
+for nothing but open Blenders with no step running, they close. The gateway saves the scene first (`closed-scene.blend`
+among the job's results on the hub) and tells the agent where it is. If it can't be saved, that Blender stays open and the
+update goes on waiting and says why. One left unused is saved the same way, but closes either way.
+
+With `on_screen` an agent works in the Blender a person has open on the machine it names, through that Blender's own MCP
+add-on (Install turns it on; it listens on that machine only). That takes no slots, one agent at a time, and closing only
+lets go of it: the person's Blender stays open. A step already running there can't be stopped from outside.
 
 **Install** (Devices and that machine's Settings page; **Update** when a newer one is out) puts the newest Blender on a
 machine, for whoever has **Can manage machines** or sits at it (`POST /api/machines/<id>/blender/install`):
@@ -338,8 +353,15 @@ machine, for whoever has **Can manage machines** or sits at it (`POST /api/machi
 - Blenders the person installed stay as they are; only one this put there before, of the same series, is replaced.
 - It does not turn **Can open Blender** on: that stays its own switch.
 
+**Remove old versions** (the same place, once the newest is in; `POST /api/machines/<id>/blender/remove-old`) removes every
+Blender but the newest, each the way it came: one the app put there, its folder; one from Blender's own installer on
+Windows, through Windows, which asks once for an administrator on that PC's screen; an app on a Mac, when nothing was
+added inside it. One that is open, or came another way (Steam, a zip), stays and the row says why. Settings and add-ons
+are kept.
+
 Messages (`src/devices/blenderHost.js` has their shapes): `blender.find`, `blender.put`, `blender.start`,
-`blender.status`, `blender.read`, `blender.stop`, `blender.drop`, `blender.install`, `blender.installStatus`. An app without them is skipped, and says it needs an update.
+`blender.status`, `blender.read`, `blender.stop`, `blender.drop`, `blender.open`, `blender.step`, `blender.stepAnswer`, `blender.end`, `blender.others`, `blender.install`,
+`blender.removeOld`, `blender.installStatus`. An app without them is skipped, and says it needs an update.
 
 ### Load
 

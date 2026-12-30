@@ -146,9 +146,9 @@ const ICONS = {
  * dimmed: the machine is away; the gateway keeps retrying). label: the icon's accessible name (no tooltip).
  * The one wording table for each problem (the 2026-12-08 audit: six copies had drifted): word (the short tag; label when
  * absent), title (the side panel's heading; word when absent), todo (what to do or what's wrong, in a few words: the
- * banner and the "N need you" list). Read them through problemWord / problemTitle / problemTodo.
+ * banner and the "N need you" list), help (the banner's second line, where todo alone doesn't say what to do). Read them through problemWord / problemTitle / problemTodo.
  * @typedef {'fine'|'fixing'|'needs'|'critical'|'offline'} Level
- * @type {Record<string, {level: Level, icon: keyof typeof ICONS, label: string, word?: string, title?: string, todo?: string}>}
+ * @type {Record<string, {level: Level, icon: keyof typeof ICONS, label: string, word?: string, title?: string, todo?: string, help?: string}>}
  */
 export const PROBLEMS = {
   signedOut: { level: 'critical', icon: 'signedOut', label: 'Signed out', todo: 'Sign in to Studio there' },
@@ -157,7 +157,7 @@ export const PROBLEMS = {
   appTooOld: { level: 'critical', icon: 'updateApp', label: 'App too old', todo: 'Update the app' },
   mcpOff: { level: 'critical', icon: 'mcpOff', label: 'Studio MCP off', word: 'MCP off', title: 'Studio MCP is off', todo: 'Turn on Studio MCP' },
   studioMcpOff: { level: 'critical', icon: 'mcpOff', label: 'Studio MCP off', word: 'MCP off', title: 'Studio MCP is off', todo: 'Turn on Studio MCP' },
-  copiesNotConnecting: { level: 'critical', icon: 'copiesOff', label: 'Test copies not connecting', word: 'Copies not connecting', title: 'Test copies aren’t connecting', todo: 'Test copies don’t connect' },
+  copiesNotConnecting: { level: 'critical', icon: 'copiesOff', label: 'Can’t run playtests', word: 'Can’t playtest', title: 'Can’t run playtests', todo: 'Can’t run playtests', help: 'Studio is stuck. Quit it on that computer.' },
   mcpDisconnected: { level: 'critical', icon: 'linkBroken', label: 'MCP disconnected', todo: 'Studio isn’t answering' },
   notAnswering: { level: 'critical', icon: 'notAnswering', label: 'Not answering', todo: 'Not answering' },
   didntReopen: { level: 'critical', icon: 'windowX', label: 'Didn’t reopen', todo: 'Didn’t reopen' },
@@ -886,21 +886,32 @@ export function navIcon(name) {
   return /** @type {SVGElement} */ (tpl.cloneNode(true));
 }
 
-const INSTALL_STEPS = { looking: 'Starting', downloading: 'Downloading', unpacking: 'Unpacking', settingUp: 'Setting up' };
+/** The route a blenderOffer's button posts to. @param {string} machine @param {{does: 'install'|'remove'}} offer */
+export const blenderPost = (machine, offer) => `/machines/${encodeURIComponent(machine)}/blender/${offer.does === 'remove' ? 'remove-old' : 'install'}`;
+/** What it says when that did not start. @param {{does: 'install'|'remove'}} offer */
+export const blenderFailed = (offer) => (offer.does === 'remove' ? 'Could not remove them.' : 'Could not install Blender.');
+
+const INSTALL_STEPS = { looking: 'Starting', downloading: 'Downloading', unpacking: 'Unpacking', settingUp: 'Setting up', removing: 'Removing' };
 /**
- * What the Install Blender button says of a machine (/api/devices-map's machine.blender): how an install goes, or what is
- * missing there with the button that puts it there. Null when nothing is to be done, or its app can't do it.
- * @param {*} blender @returns {{text: string, button: 'Install'|'Update'|null, error: string|null}|null}
+ * What the Blender button says of a machine (/api/devices-map's machine.blender): how an install or a removal goes, what is
+ * missing there with the button that puts it there, or, once the newest is in, the old versions that can go. Null when
+ * nothing is to be done, or its app can't do it. does: which of the two the button starts (blenderPost).
+ * @param {*} blender @returns {{text: string, button: 'Install'|'Update'|'Remove old versions'|null, does: 'install'|'remove', error: string|null}|null}
  */
 export function blenderOffer(blender) {
-  const { versions, mcp, newest, canInstall, install } = blender ?? {};
-  if (install?.state === 'running') return { text: `${INSTALL_STEPS[install.step] ?? 'Installing'}${install.percent === null || install.percent === undefined ? '…' : ` ${install.percent}%`}`, button: null, error: null };
-  if (!canInstall || !Array.isArray(versions)) return null;
+  const { versions, mcp, newest, canInstall, canRemove, install } = blender ?? {};
+  const does = 'install';
+  if (install?.state === 'running') return { text: `${INSTALL_STEPS[install.step] ?? 'Installing'}${install.percent === null || install.percent === undefined ? '…' : ` ${install.percent}%`}`, button: null, does, error: null };
+  if (!Array.isArray(versions)) return null;
   const error = install?.state === 'failed' ? install.error : null;
   const older = (/** @type {string} */ a, /** @type {string|undefined} */ b) => Boolean(b) && a.localeCompare(/** @type {string} */ (b), 'en', { numeric: true }) < 0;
-  if (!versions.length) return { text: 'Not installed', button: 'Install', error };
-  if (older(versions[0], newest?.blender)) return { text: `${newest.blender} is out`, button: 'Update', error };
-  if (!mcp) return { text: 'No MCP add-on', button: 'Install', error };
-  if (older(mcp, newest?.mcp)) return { text: `MCP add-on ${newest.mcp} is out`, button: 'Update', error };
-  return null;
+  if (canInstall) {
+    if (!versions.length) return { text: 'Not installed', button: 'Install', does, error };
+    if (older(versions[0], newest?.blender)) return { text: `${newest.blender} is out`, button: 'Update', does, error };
+    if (!mcp) return { text: 'No MCP add-on', button: 'Install', does, error };
+    if (older(mcp, newest?.mcp)) return { text: `MCP add-on ${newest.mcp} is out`, button: 'Update', does, error };
+  }
+  if (!canRemove) return null;
+  const old = [...new Set(versions.slice(1))].filter((v) => v !== versions[0]);
+  return { text: `${old.join(', ')} ${old.length === 1 ? 'is' : 'are'} old`, button: 'Remove old versions', does: 'remove', error };
 }
