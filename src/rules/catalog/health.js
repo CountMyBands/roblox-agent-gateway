@@ -28,11 +28,11 @@ export default [
     appliesTo: ['get_studio_state', 'list_roblox_studios'],
     v2: 'lib/target-health.js:13-15; server.js:2129 (health.probeTimeoutMs)',
   }),
-  // Read by src/features/deviceLoad: what Devices calls Overloaded. Nothing is held for it; a Blender job prefers another machine with room.
+  // Read by src/features/deviceLoad: what Devices calls Overloaded. Nothing is held for it; a Blender job or test copy prefers another machine with room.
   defineRule({
     id: 'health.overload.cpuPercent', title: 'Processor over', group,
     type: t.number({ min: 1, max: 100, unit: '%' }), default: 95, scopes: ['global', 'machine'],
-    why: 'A machine whose processor stays this busy for the time below shows as Overloaded on Devices. Nothing is held back for it: playtests still go there, and a Blender job goes to another machine with room first.',
+    why: 'A machine whose processor stays this busy for the time below shows as Overloaded on Devices. Nothing is held back for it: a Blender job goes to another machine with room first, and a playtest does too when Playtest order has them in the same place.',
     learnedFrom: OVERLOAD, applies: 'immediately', level: 'advanced',
     appliesTo: ['Devices', 'list_devices'], v2: 'none: new in v3',
   }),

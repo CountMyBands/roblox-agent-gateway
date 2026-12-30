@@ -707,6 +707,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       hostUpdating: (machine) => devices.updateOf(machine),
       // playtests.takeOutFailingMachines: out until a trial passes there.
       outOfPool: (machine) => scripted.machineHealth.outOf(machine),
+      // health.overload.*: of the machines a pick has in the same place, an overloaded one comes last.
+      overloaded: (machine) => Boolean(deviceLoad.loadOf(machine)?.overloaded),
     },
   });
 

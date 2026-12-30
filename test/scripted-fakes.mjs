@@ -34,7 +34,7 @@ export function makeRepo(root, { units = ['Alpha', 'Beta'], serverSuites = ['Rou
  * Fakes for every dep. studio(target, code, datamodel) may override an
  * execute_luau answer (return undefined for the default).
  */
-export function setup({ ids = 'id', projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, startPlay, machines, values, allowed, others, away, clients, hostFor, quietWindow, resync, saveFirst, pipeline, studioAccount, exports, models } = {}) {
+export function setup({ ids = 'id', projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, startPlay, machines, values, allowed, others, away, clients, hostFor, quietWindow, resync, saveFirst, pipeline, studioAccount, exports, models, overloaded } = {}) {
   const rules = createRegistry();
   // machines(): the machines a copy may go to now (testCopies' playtestMachines); values: rule values (testCopies.maxPerMachine).
   if (values) rules.useValues(values);
@@ -200,7 +200,7 @@ export function setup({ ids = 'id', projects, open, studio, now, turn, dataDir, 
   const sleeps = [];
   const reportDir = tmp();
   const feature = createFeature({
-    rules, activity, router: { forward: () => { throw new Error('the fake forward should be used'); }, ...(allowed ? { playtestMachines: () => allowed() } : {}), ...(clients ? { clients } : {}) }, ...(now ? { now } : {}), ...(dataDir ? { dataDir } : {}),
+    rules, activity, router: { forward: () => { throw new Error('the fake forward should be used'); }, ...(allowed ? { playtestMachines: () => allowed() } : {}), ...(clients ? { clients } : {}), ...(overloaded ? { overloaded: (m) => overloaded.includes(m) } : {}) }, ...(now ? { now } : {}), ...(dataDir ? { dataDir } : {}),
     deps: {
       testCopies, playtests, forward, closeStudio, projects, reportDir, ...(exports ? { exports } : {}), ...(models ? { models } : {}),
       // pipeline: the lines the run writes to logs/playtest-pipeline.jsonl ([kind, fields]).

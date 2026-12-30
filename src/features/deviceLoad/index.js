@@ -5,7 +5,8 @@
 // It says so (HEALTH_STATUS_OVERLOADED), and whether someone uses it: its mouse or keyboard was used
 // within health.inUse.minutes, or its graphics card is past health.inUse.gpuPercent (a game, a playtest, a render). A
 // Blender job goes to a machine that is neither first (features/blender/pick.js).
-// Nothing is held back for it, and no test copy reads it.
+// A test copy goes to an overloaded one last of the machines playtests.order has in the same place (router.overloaded).
+// Nothing is held back for it.
 import { createLoadMeter } from '../../machines/load.js';
 import { HEALTH_LOAD_STALE_MS, HEALTH_STATUS_CHECK_EVERY_MS } from '../../constants/health.js';
 

@@ -2057,6 +2057,24 @@ test('playtests.order: a two-player test goes to the first machine in the order 
   assert.equal(even.activity.list().filter((e) => e.rule === 'playtests.order').length, 0, 'no order: no pick Decisions');
 });
 
+test('an overloaded machine takes a run only when no other in the same place has room, and stays first where the order puts it', async () => {
+  const { projects } = oneProject(tmp());
+  /** Where runs go, in turn, with agent overloaded. @param {Record<string, *>} global @param {number} runs */
+  const goes = async (global, runs) => {
+    const g = gated();
+    const s = setup({ projects, machines: () => ['home', 'agent'], values: { global, ...perMachine({ agent: 3, home: 2 }) }, overloaded: ['agent'], studio: g.studio });
+    for (let i = 0; i < runs; i++) await startRun(s, { suites: ['Round'] }, `run ${i}`);
+    await until(() => opens(s).length === runs);
+    const at = opens(s).map((c) => c.args.machine);
+    g.release();
+    await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
+    return at;
+  };
+  // agent has the most room, but is overloaded: home fills first, then agent still takes the rest.
+  assert.deepEqual(await goes({}, 4), ['home', 'home', 'agent', 'agent']);
+  assert.deepEqual(await goes({ 'playtests.order': ['agent'] }, 4), ['agent', 'agent', 'agent', 'home']);
+});
+
 test('several machines: a multi-client copy takes all its slots on one machine, waits while no single machine has them free, and never splits', async () => {
   const { projects } = duelProject(tmp());
   const g = gated();
