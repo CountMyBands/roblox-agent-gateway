@@ -571,7 +571,9 @@ test('while runs wait for a machine, one that is out is tried again within ten m
   await s.scripted.tools[0].handler({ project: 'harbor', suites: [], async: true }, { intent: 'Check the round' });
   await s.until(() => s.scripted.summary().inLine === 1);
   await s.until(() => outOf().trialRunning || gap() <= 10 * MINUTE);
-  await s.until(() => outOf().failedTrials === 8 && !outOf().trialRunning);
+  // Counted from here: the fake clock ran on while the run's files were really copied, so trials may have passed meanwhile.
+  const before = outOf().failedTrials;
+  await s.until(() => outOf().failedTrials > before && !outOf().trialRunning);
   assert.ok(gap() <= 10 * MINUTE, 'nor does the gap grow past it');
   fixed(s.host);
   await s.until(() => s.scripted.runs.list()[0].state !== 'running');

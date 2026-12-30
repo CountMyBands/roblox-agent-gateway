@@ -15,6 +15,8 @@
 //   npm run update -- --drain              the playtests that have a copy get longer to end (new ones, and those still in line, are
 //                                          held for the new gateway): APP_UPDATE_DRAIN_WAIT_MAX_MS, or --drain-minutes <n>,
 //                                          and then the usual wait
+//   npm run update -- --not-for <text>     what it waits for whose line holds this text (a job's id) is not waited for (repeatable):
+//                                          for one that can never end, such as a job on a machine that is gone
 //   npm run update -- --set <rule>=<json>[@machine]   change a setting while the app is stopped
 //       (repeatable), through the app's own rules store, recorded in its history as "npm run update";
 //       e.g. --set app.launchAtLogin=true@win. A running app would overwrite an edit made under it.
@@ -53,6 +55,8 @@ const WITH_UNCOMMITTED = process.argv.includes("--with-uncommitted");
 const DRAIN = APP_UPDATE_DRAIN && process.argv.includes("--drain");
 const DRAIN_AT = process.argv.indexOf("--drain-minutes");
 const DRAIN_MS = DRAIN_AT >= 0 && Number(process.argv[DRAIN_AT + 1]) > 0 ? Number(process.argv[DRAIN_AT + 1]) * 60_000 : APP_UPDATE_DRAIN_WAIT_MAX_MS; // not-a-rule: minutes to ms
+// --not-for <text>: named by whoever runs the update, each said in its log.
+const NOT_FOR = process.argv.flatMap((arg, i) => (arg === "--not-for" && process.argv[i + 1] ? [process.argv[i + 1]] : []));
 const BY_AT = process.argv.indexOf("--by");
 const BY = BY_AT >= 0 && process.argv[BY_AT + 1] ? `${process.argv[BY_AT + 1]} (npm run update)` : "npm run update";
 const DATA_DIR = path.join(process.env.APPDATA || "", DATA_FOLDER_NAME);
@@ -163,6 +167,7 @@ async function waitForPlaytests(exe) {
   let quiet = 0;
   let said = "";
   let noted = "";
+  let passedOver = "";
   // APP_UPDATE_NAMES_SYNCS_IN_PLAY: syncs the restart pauses until their window leaves Play; said, never waited for.
   const note = (hold) => {
     const now = (hold?.notes ?? []).join("; ");
@@ -185,6 +190,9 @@ async function waitForPlaytests(exe) {
     // (2026-12-11 05:25Z, a drain past APP_UPDATE_PENDING_TTL_MS: run_7a957165 started in the gap and the drain waited on it).
     if (Date.now() - Date.parse(hold.since) > APP_UPDATE_PENDING_TTL_MS / 2) tell(holdFlag()); // not-a-rule: half the time the app keeps it
     note(hold);
+    const skipped = hold.waitingFor.filter((w) => NOT_FOR.some((text) => w.includes(text)));
+    if (skipped.length && skipped.join() !== passedOver) { passedOver = skipped.join(); say(`not waited for (--not-for): ${skipped.join(", ")}`); }
+    hold.waitingFor = hold.waitingFor.filter((w) => !skipped.includes(w));
     if (!hold.waitingFor.length) { quiet += 1; if (quiet >= 2) return; continue; } // twice in a row, so a run starting between two checks is seen
     quiet = 0;
     const now = hold.waitingFor.join(", ");
