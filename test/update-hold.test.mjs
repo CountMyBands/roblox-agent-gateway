@@ -16,6 +16,24 @@ import { heldReply } from '../src/core/agentEndpoint.js';
 import { updateHoldFlag } from '../app/shell.js';
 import { mockMachine, startGateway, textOf } from './helpers.mjs';
 
+test('a call an update holds keeps the copy it names in use, each time it is asked again, until its client gives up', () => {
+  const rules = createRegistry();
+  const router = new Router({ rules, activity: new Activity(rules), backends: [] });
+  const touched = [];
+  router.use({ hooks: { touch: (id, tool) => { touched.push([id, tool]); } } });
+  const call = (name, args = {}) => ({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name, arguments: args } });
+  router.heldByUpdate(call('wait_for_playtest', { target_studio_id: 'win:alpha' }));
+  assert.deepEqual(touched, [], 'no update waits: the call runs, and counts as any call does');
+  router.holdForUpdate('npm run update --drain', { drain: true });
+  // Its agent cannot play the copy while the call is held, so the idle sweep must not take it for a forgotten one.
+  assert.equal(router.heldByUpdate(call('wait_for_playtest', { target_studio_id: 'win:alpha' }))?.tool, 'wait_for_playtest');
+  router.heldByUpdate(call('wait_for_playtest', { target_studio_id: 'win:alpha' }));
+  assert.deepEqual(touched, [['win:alpha', undefined], ['win:alpha', undefined]], 'in use, not yet played');
+  router.heldByUpdate(call('open_test_copy'));
+  router.heldByUpdate(call('wait_for_playtest', { target_studio_id: 'alpha' }));
+  assert.equal(touched.length, 2, 'a call that names no Studio keeps none');
+});
+
 test('an update hold answers new playtests with the update header (nothing runs), lets other calls through, and shows in /api/status until released', async () => {
   const g = await startGateway([mockMachine('win')], { mode: 'full' });
   try {
