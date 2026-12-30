@@ -125,8 +125,8 @@ import { BLENDER_NO_MACHINE_TEXT } from '../../constants/blender.js';
  * @property {Place} [place]  its place in line; one already in line (a ticket carried over a restart) keeps it
  * @property {string} [ticket]  the open_test_copy ticket the copy is for
  * @property {() => boolean} [detached]  its caller answered already (a ticket): the wait for room does not come off the connect wait
- * @property {() => Promise<void>} [beforeLaunch]  awaited right before the launch (launcher.open), after the copy is built,
- *   checked for stale code, delivered and recorded: run_playtest takes its turn in its launch chain here, so the download and
+ * @property {(machine?: string) => Promise<void>} [beforeLaunch]  awaited right before the launch (launcher.open), after the copy is built,
+ *   checked for stale code, delivered and recorded: run_playtest takes its turn in that machine's launch chain here, so the download and
  *   delivery run outside it. Never called when the copy fails or is refused before its launch (onLaunched then is not either);
  *   a throw ends the open with that error, the copy unlaunched
  * @property {string} [run]  the run_playtest run it is for (its id), so the copies one run spreads over read as parts of it
@@ -1323,7 +1323,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     const waiting = {
       ...room,
       giveUp: () => room?.giveUp?.() ?? (barred ??= offLimits())?.error,
-      ...(beforeLaunch ? { beforeLaunch: async () => { await beforeLaunch(); barred ??= offLimits(); if (barred) throw new Error(barred.error); } } : {}),
+      ...(beforeLaunch ? { beforeLaunch: async (on) => { await beforeLaunch(on); barred ??= offLimits(); if (barred) throw new Error(barred.error); } } : {}),
     };
     const picked = await claim(asked, waiting, scripted);
     if ('refusal' in picked) return barred ?? picked.refusal;
@@ -1398,7 +1398,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   /**
    * Builds, delivers and (unless open: false) opens the copy on the chosen machine.
    * @param {{args: Record<string, *>, purpose: string|null, hub: string, project: Project, place: {placeId: number|null, placeFile: string|null, reference: string|null}, saved: HubSave|null,
-   *   machine: string, reach: Reach, slot: {machine: string, file: string|null}|null, waited: number, detached?: boolean, onLaunched?: () => void, beforeLaunch?: () => Promise<void>, wanted?: () => boolean, scripted?: boolean, run?: string, ticket?: string, codeFrom?: CodeFrom}} o
+   *   machine: string, reach: Reach, slot: {machine: string, file: string|null}|null, waited: number, detached?: boolean, onLaunched?: () => void, beforeLaunch?: (machine?: string) => Promise<void>, wanted?: () => boolean, scripted?: boolean, run?: string, ticket?: string, codeFrom?: CodeFrom}} o
    *   saved: the pre-copy save (saveFirst); waited: ms it waited for room; detached: its caller answered already (a ticket), so
    *   the wait for room does not come off the connect wait; scripted: run_playtest's copy (it came with a room), which
    *   run_playtest counts in its own slots (openCount others)
@@ -1504,7 +1504,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       if (!opened) {
         await trimWarm(machine, warmRoom(machine, slot?.extra ?? 0), 'making room for a test copy');
         // Room.beforeLaunch: run_playtest takes its launch turn only now; building, delivering and the save ran outside it.
-        if (beforeLaunch) await beforeLaunch();
+        if (beforeLaunch) await beforeLaunch(machine);
         opened = await launcher.open({ machine, file, ...(waitSeconds != null ? { wait_seconds: waitSeconds } : {}) }, { testCopy: true, ...(onLaunched ? { onLaunched } : {}), ...(wanted ? { wanted } : {}) });
       }
       value.opened = opened;

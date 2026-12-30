@@ -819,9 +819,10 @@ export function createFeature(ctx) {
   let noMachineSince = null;
   /** @type {NodeJS.Timeout|null} looks again while runs wait: a machine may join, come back or have its setting changed */
   let recheck = null;
-  let lastOpenAt = 0;
-  /** @type {Promise<unknown>} */
-  let openChain = Promise.resolve();
+  /** @type {Map<string, number>} when each machine's last scripted copy was launched */
+  const lastOpenAt = new Map();
+  /** @type {Map<string, Promise<unknown>>} each machine's launch chain */
+  const openChains = new Map();
   /** @type {Set<string>} copies open right now, for stop() */
   const openCopies = new Set();
 
@@ -831,7 +832,7 @@ export function createFeature(ctx) {
   //      (copies.saveFirst) and is let in only once that save has settled, keeping its place meanwhile: the save holds
   //      no slot and no launch turn, and runs behind it that are ready go first;
   //   2. waiting for room on its machine (test copies' own line, which open_test_copy shares): copies.waitingForRoom().
-  // The launch chain (one scripted launch at a time, PLAYTESTS_SCRIPTED_OPEN_GAP_MS apart) is taken for the launch
+  // A machine's launch chain (one scripted launch there at a time, PLAYTESTS_SCRIPTED_OPEN_GAP_MS apart) is taken for the launch
   // alone (Room.beforeLaunch), after the copy's download and delivery, and released once it is launched.
   // A slot that frees passes straight to the first ready one in slotQueue, so nobody arriving later takes it. A copy's
   // slot frees only once its close is confirmed (finishCopy), never while its Studio may still run.
@@ -939,6 +940,7 @@ export function createFeature(ctx) {
   const anyAllowed = () => (typeof router?.playtestMachines === 'function' ? router.playtestMachines().some((/** @type {string} */ m) => agentPlay(ctx.rules, m)) : true);
   /** Looks at the line again in a while (PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS) while anyone waits in it. */
   function armRecheck() {
+    if (slotQueue.some((w) => w.ready())) health.runsWait();
     if (recheck || stopping) return;
     recheck = setTimeout(() => { recheck = null; if (admit()) moved(); }, PLAYTESTS_SCRIPTED_MACHINE_RECHECK_MS);
     recheck.unref?.();
@@ -1194,7 +1196,7 @@ export function createFeature(ctx) {
   }
 
   /**
-   * Opens a fresh copy. Its launch waits its turn in the launch chain (copies launched within a few seconds of each other
+   * Opens a fresh copy. Its launch waits its turn in its machine's launch chain (copies launched within a few seconds of each other
    * can lose their MCP connection), but its download and delivery do not. On a full machine it waits in the test copies'
    * line until room frees (PLAYTESTS_SCRIPTED_WAIT_FOR_ROOM).
    * @param {Project} project @param {string} label @param {RunCallCtx} callCtx @param {Group} group @param {(p: Group['phase']) => void} phase @param {() => void} onMove
@@ -1235,27 +1237,29 @@ export function createFeature(ctx) {
     let release = null;
     const launched = () => { const r = release; release = null; r?.(); };
     let tookTurn = false;
-    const beforeLaunch = async () => {
+    /** @param {string} [on] the machine it launches on */
+    const beforeLaunch = async (on = machine ?? '') => {
       if (tookTurn) return;
       tookTurn = true;
       /** @type {() => void} */
       let free = () => {};
       const mine = new Promise((resolve) => { free = () => resolve(undefined); });
-      const previous = openChain;
-      openChain = previous.then(() => mine);
+      const previous = openChains.get(on) ?? Promise.resolve();
+      openChains.set(on, previous.then(() => mine));
       launchWaiting++;
       try { await previous; } finally { launchWaiting--; }
       release = free;
       // PLAYTESTS_SCRIPTED_OPEN_CHAIN_UNTIL_LAUNCHED off: the turn is held until open() ends.
-      const wait = lastOpenAt + PLAYTESTS_SCRIPTED_OPEN_GAP_MS - now();
-      if (lastOpenAt && wait > 0) {
+      const last = lastOpenAt.get(on);
+      const wait = last === undefined ? 0 : last + PLAYTESTS_SCRIPTED_OPEN_GAP_MS - now();
+      if (wait > 0) {
         activity.decide({
-          constant: 'playtests.PLAYTESTS_SCRIPTED_OPEN_GAP_MS', action: 'hold',
-          summary: `Held a scripted copy of ${project.name} ${Math.round(wait / SECOND)} s: copies launched seconds apart lose their connection`, detail: { waitMs: wait, label },
+          constant: 'playtests.PLAYTESTS_SCRIPTED_OPEN_GAP_MS', action: 'hold', ...(on ? { machine: on } : {}),
+          summary: `Held a scripted copy of ${project.name} ${Math.round(wait / SECOND)} s: copies launched seconds apart on one machine lose their connection`, detail: { waitMs: wait, label },
         });
         await sleep(wait);
       }
-      lastOpenAt = now();
+      lastOpenAt.set(on, now());
     };
     /** @type {Promise<() => Promise<void>>|undefined} this copy's use of the server */
     let use;
@@ -1522,6 +1526,7 @@ export function createFeature(ctx) {
     rules: ctx.rules, activity, now, trial: tryOut, label: machineLabel,
     ...(ctx.dataDir ? { dataDir: ctx.dataDir } : {}), ...(deps.sleep ? { sleep: deps.sleep } : {}),
     known: (machine) => router?.backends?.has?.(machine) !== false,
+    waited: () => slotQueue.some((w) => w.ready()),
     // Runs in line go on at once when a machine comes back, and hear why they wait when the last one leaves.
     changed: () => { admit(); moved(); },
   });
