@@ -1066,10 +1066,12 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
    * open when its process, its window title, its Studio log (no title: a Mac) or Studio itself says so, whatever the rest say;
    * empty takes Studio's own "Place is not open" or a title that names none.
    * file: a copy it was asked to open while empty, so a place that is open is that copy ('copy') unless it names another.
-   * @param {PlaceHost} host @param {KeptStudio} kept @param {string|null} [file]
+   * later: long after it was asked, so a person may have opened their own place since: only a process, title or log that
+   * names the copy makes it that copy; a place open that nothing names is 'unknown'.
+   * @param {PlaceHost} host @param {KeptStudio} kept @param {string|null} [file] @param {{later?: boolean}} [o]
    * @returns {Promise<'gone'|'empty'|'place'|'copy'|'unknown'>}
    */
-  async function openIn(host, kept, file = null) {
+  async function openIn(host, kept, file = null, { later = false } = {}) {
     // Asked first and its title read last: while a place is opening, Studio still answers that none is.
     const said = kept.windowId ? await studios.editState(kept.windowId).catch(() => null) : null;
     const listed = await host.listStudioProcesses({ fresh: true }).catch(() => null);
@@ -1082,24 +1084,25 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     const title = titledPlace(proc);
     // A local file's title holds its whole path.
     if (title) return file && title.toLowerCase().includes(baseName(file).toLowerCase()) ? 'copy' : 'place';
-    if (said && 'report' in said) return file ? 'copy' : 'place';
+    if (said && 'report' in said) return !file ? 'place' : later ? 'unknown' : 'copy';
     return title === '' || (said && NO_PLACE_OPEN.test(said.error)) ? 'empty' : 'unknown';
   }
 
   /**
    * Ends an empty Studio the gateway started, only while it is still that Studio and still empty (openIn): one with a
    * place open, or that cannot be told, is left open, and is the person's from then on. tookFile: the copy Studio was
-   * asked to open in it while it was empty and never answered for, so what is in it is that copy.
-   * @param {KeptStudio} kept @param {{tookFile?: string|null}} [o]
+   * asked to open in it while it was empty and never answered for, so what is in it is that copy; later: only while
+   * something names that copy (openIn), on this last look too.
+   * @param {KeptStudio} kept @param {{tookFile?: string|null, later?: boolean}} [o]
    * @returns {Promise<{ended: boolean, left?: string, unknown?: boolean}>} ended: it runs no more; left: why it was left open; unknown: because it cannot be told
    */
-  async function endKept(kept, { tookFile = null } = {}) {
+  async function endKept(kept, { tookFile = null, later = false } = {}) {
     const reach = hostFor(kept.machine);
     if ('problem' in reach) throw new Error(reach.problem.summary);
-    const holds = await openIn(reach.host, kept, tookFile);
+    const holds = await openIn(reach.host, kept, tookFile, { later });
     if (holds === 'gone') return { ended: true };
     if (holds === 'place') return { ended: false, left: 'a place is open in it' };
-    if (holds === 'unknown' && !tookFile) return { ended: false, left: 'whether a place is open in it could not be told', unknown: true };
+    if (holds === 'unknown' && (!tookFile || later)) return { ended: false, left: 'whether a place is open in it could not be told', unknown: true };
     await reach.host.stopStudio(kept.pid, { file: null });
     return { ended: true };
   }
@@ -1137,8 +1140,9 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   const unknownEmpties = (machine) => records.flatMap((r) => (r.unknown && r.machine === machine ? [{ pid: r.pid, since: r.unknown.since, why: r.unknown.why }] : []));
 
   /**
-   * Looks at those again. One that ended, or that a person opened a place in, is let go; one with the copy in it that it
-   * was asked to open (tookFile) is ended, for no one else knows of that copy; one that is empty is the
+   * Looks at those again. One that ended, or that a person opened a place in, is let go; one that names the copy it
+   * was asked to open (tookFile) is ended, for no one else knows of that copy, and one with a place in it that nothing
+   * names stays open and held; one that is empty is the
    * gateway's again: answered here when its home screen is listed (the caller keeps it for a copy or ends it), ended
    * now when not. One whose start was never confirmed is first told by its process: the only one with no place that came
    * up while it could have. Never a guess: once a second such process was seen, neither is touched.
@@ -1181,12 +1185,12 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
       // Its window as it was known before still says what is open there, though no longer which process it is.
       const asked = { machine, pid, launchedAt: record.launchedAt, windowId: windowId ?? record.startPageWindow ?? null };
       const tookFile = record.unknown?.tookFile ?? null;
-      const holds = await openIn(host, asked, tookFile);
+      const holds = await openIn(host, asked, tookFile, { later: true });
       if (!record.unknown || holds === 'unknown') continue;
       if (holds === 'gone') { letGo('it ended'); continue; }
       if (holds === 'place') { letGo('a place is open in it, so it is left to whoever opened it'); continue; }
       if (holds === 'copy') {
-        const done = await endKept(asked, { tookFile }).catch(() => null);
+        const done = await endKept(asked, { tookFile, later: true }).catch(() => null);
         if (done?.ended) letGo(`it had opened ${baseName(tookFile ?? '')}, the test copy it never answered for, and has been ended`);
         continue;
       }
