@@ -524,7 +524,7 @@ test("TEST_COPIES_REFERENCE_COPIES: a place_file that isn't the project's own is
   assert.match(ref.file, /\/pt-2-build-the-pyramid-\d{8}-\d{6}\.v3\.rbxl$/, 'the copy file is named after the reference');
   assert.ok(isTestCopyFile(ref.file), 'still a gateway copy file');
   const target = ref.opened.target_studio_id;
-  assert.deepEqual(s.tc.copies.testCopyOf(target), { machine: 'agent', file: ref.file, pid: s.tc.copies.testCopyOf(target).pid, launchedAt: s.tc.copies.testCopyOf(target).launchedAt, purpose: 'Pyramid reference captures', project: 'Hollow Game', placeId: null, kind: 'reference', reference: 'Pt 2 Build the Pyramid' });
+  assert.deepEqual(s.tc.copies.testCopyOf(target), { machine: 'agent', file: ref.file, pid: s.tc.copies.testCopyOf(target).pid, launchedAt: s.tc.copies.testCopyOf(target).launchedAt, purpose: 'Pyramid reference captures', project: null, placeId: null, kind: 'reference', reference: 'Pt 2 Build the Pyramid' });
   assert.deepEqual(s.tc.copies.list().map((c) => [c.kind, c.reference]), [['reference', 'Pt 2 Build the Pyramid']]);
   // The project's own places stay test copies: its folder, its name or a word of it, a place it serves, a name that says nothing.
   const repo = path.join(s.dataDir, fs.readdirSync(s.dataDir).find((n) => n.startsWith('repo-')));
@@ -544,6 +544,35 @@ test("TEST_COPIES_REFERENCE_COPIES: a place_file that isn't the project's own is
   // It survives a restart as a reference copy.
   const again = createTestCopies({ ...s, now: s.clock.now, deps: { launch: s.launch, projects: { find: () => ({ error: 'x' }) } } });
   assert.deepEqual(again.copies.list().map((c) => c.kind), ['reference', 'test']);
+});
+
+test('TEST_COPIES_REFERENCE_NO_PROJECT: a place_file opens without a project, and no reference copy carries the name of one', async () => {
+  const s = await setup();
+  const fileNamed = (name) => { const f = path.join(s.dataDir, name); fs.writeFileSync(f, '<roblox place bytes>'); return f; };
+  const alone = await s.open({ place_file: fileNamed('Signal order.rbxl'), purpose: 'Measure signal order' });
+  assert.equal(alone.ok, true, JSON.stringify(alone));
+  assert.deepEqual([alone.kind, alone.reference, alone.project, alone.repo, alone.hub_save], ['reference', 'Signal order', undefined, undefined, undefined]);
+  assert.match(alone.file, /\/signal-order-\d{8}-\d{6}\.v3\.rbxl$/);
+  assert.equal(s.tc.copies.testCopyOf(alone.opened.target_studio_id).project, null);
+  // A project named for a file that is not its own leaves no trace of it either.
+  const borrowed = await s.open({ project: 'harbor', place_file: fileNamed('Obby Reference Map.rbxl') });
+  assert.deepEqual([borrowed.ok, borrowed.kind, borrowed.project, borrowed.repo], [true, 'reference', undefined, undefined]);
+  assert.deepEqual(s.tc.copies.list().map((c) => [c.reference, c.project]), [['Signal order', undefined], ['Obby Reference Map', undefined]]);
+  // With no project every file is only itself, one named like a project or saying nothing included.
+  for (const name of ['Hollow Game backup.rbxl', 'Jungle Base.rbxl', 'place.rbxlx']) {
+    const r = await s.open({ project: ' ', place_file: fileNamed(name), open: false });
+    assert.deepEqual([r.ok, r.reference], [true, name.replace(/\.rbxlx?$/, '')], name);
+  }
+  // A published place and the harness still need the project they belong to.
+  for (const args of [{}, { place_id: PLACE }]) {
+    const r = await s.open(args);
+    assert.deepEqual([r.ok, r.fault], [false, 'yours']);
+    assert.match(r.error, /^Name the project to copy/);
+  }
+  assert.match((await s.open({ place_file: fileNamed('Signal order.rbxl'), harness: true })).error, /^harness: true writes in a project's/);
+  assert.match((await s.open({ place_file: path.join(s.dataDir, 'gone.rbxl') })).error, /There is no file at/);
+  assert.equal(s.roblox.calls.length, 0, 'nothing was downloaded');
+  assert.deepEqual(s.tc.tools[0].inputSchema.required ?? [], [], 'the tool asks for no project');
 });
 
 test('machine choice: only machines that allow playtests; the hub is refused while one does', async () => {

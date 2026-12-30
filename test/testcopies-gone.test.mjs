@@ -130,6 +130,8 @@ test('TEST_COPIES_REFERENCE_COPIES: a copy of a reference place file is a Studio
   assert.deepEqual([agent.testCopiesOpen, agent.referenceCopiesOpen], [0, 1]);
   const groups = agent.projects.filter((p) => p.studios.includes(target));
   assert.deepEqual(groups.map((p) => [p.key, p.testCopies.length]), [[null, 0]], 'under Studio windows, in no project');
+  const listed = json(await g.call('gateway_status', { intent: 'What is open' })).testCopies.find((c) => c.target === target);
+  assert.deepEqual([listed.reference, listed.project], ['Pt 2 Build the Pyramid', undefined], 'gateway_status names no game for it');
 
   // What agents see it as (list_roblox_studios names windows as the snapshot does), and it is still the agent's own copy to Play in.
   const entry = S.snapshot().find((s) => s.target_studio_id === target);
