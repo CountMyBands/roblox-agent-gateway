@@ -1887,6 +1887,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     return true;
   };
 
+  /** The Studio that has a copy's file open: never its test's server or players, which name the file too. @param {import('../../machines/placeHost.js').PlaceProcess[]} procs @param {string} file */
+  const holderOf = (procs, file) => procs.find((p) => sameFile(p.file, file) && !isPlayProcess(p)) ?? null;
+
   /**
    * Whether a copy's Studio still runs on its machine (a process on its file, or its pid), from the machine's own
    * process list; null when that list cannot be read.
@@ -1897,7 +1900,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     if ('problem' in reach) return null;
     try {
       const procs = await reach.host.listStudioProcesses({ fresh: true });
-      return procs.some((p) => (p.file && sameFile(p.file, copy.file)) || (copy.pid != null && p.pid === copy.pid));
+      return Boolean(holderOf(procs, copy.file)) || procs.some((p) => copy.pid != null && p.pid === copy.pid);
     } catch {
       return null;
     }
@@ -2012,7 +2015,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     // Only a process that has this copy open: a recorded pid can have been reused.
     let proc = copyProcessIn(procs, copy);
     // A copy Studio reopened by itself (STUDIO_LAUNCH_ADOPT_REOPENED_COPIES) may name no file on its command line: its Studio log does.
-    if (!proc && copy.reopened) proc = (await withLogPlaces(reach.host, procs)).procs.find((p) => sameFile(p.file, copy.file));
+    if (!proc && copy.reopened) proc = holderOf((await withLogPlaces(reach.host, procs)).procs, copy.file);
     // STUDIO_CLOSE_EXACT_PROCESS_ONLY: a window still listed while its machine runs an edit Studio whose place can't be
     // read may be that Studio (a command line no parser reads). Refused, never guessed, and never forgotten as closed:
     // a forgotten copy keeps running with no slot, no sweep and no close (a copy whose Studio relaunched itself to update).
@@ -2367,7 +2370,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   function copyProcessIn(procs, copy) {
     const launch = { pid: copy.pid, launchedAt: copy.launchedAt ?? null, processFile: copy.processFile ?? null, place: { file: copy.file } };
     return launchedProcess(procs, launch, now(), { holdsFile: TEST_COPIES_CLOSE_MATCHES_PID_AND_FILE })
-      ?? procs.find((p) => sameFile(p.file, copy.file)) ?? null;
+      ?? holderOf(procs, copy.file);
   }
 
   /**

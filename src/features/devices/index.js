@@ -25,7 +25,7 @@ import path from 'node:path';
 import { fill } from '../../core/text.js';
 import { errorText } from '../../machines/backend.js';
 import { placeFromListedName } from '../studios/identity.js';
-import { claimsProcess, launchedProcess } from '../launch/processMatch.js';
+import { claimsProcess, isPlayProcess, launchedProcess } from '../launch/processMatch.js';
 import { IMAGES_FOLDER, SCREENSHOTS_APP_NEEDED_TEXT, SCREENSHOTS_NEED_TARGET_TEXT, SCREENSHOTS_TIMEOUT_MS, SCREENSHOTS_VIA_APP_ONLY, SCREENSHOTS_VIA_APP_ONLY_TEXT } from '../../constants/capture.js';
 import { DEVICES_LIST_STATE_NOTES, DEVICES_NO_APP_CONNECTED_TEXT, DEVICES_NO_SUCH_DEVICE_TEXT, DEVICES_TOKEN_SECRET_PREFIX } from '../../constants/devices.js';
 
@@ -146,7 +146,7 @@ export function createFeature(ctx) {
     // Its launch's pid only while that process is still the launch's (processMatch.js, as close_studio asks).
     const launched = launchedProcess(procs, opened, now());
     if (launched) return { pid: launched.pid };
-    let matches = opened?.place?.file ? procs.filter((p) => p.file && base(p.file) === base(opened.place.file)) : [];
+    let matches = opened?.place?.file ? procs.filter((p) => p.file && base(p.file) === base(opened.place.file) && !isPlayProcess(p)) : [];
     if (!matches.length) {
       const entry = deps.studios?.placeEntry(fullId) ?? null;
       const place = entry?.info || entry?.lastGood?.info || null;
