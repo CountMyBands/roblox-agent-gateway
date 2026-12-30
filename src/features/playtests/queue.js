@@ -684,6 +684,8 @@ export function createPlaytestQueue({ rules, activity, studio, clock = realClock
       const tick = () => { sweep().catch(() => {}); timer = clock.setTimer(tick, PLAYTESTS_QUEUE_POLL_MS); };
       timer = clock.setTimer(tick, PLAYTESTS_QUEUE_POLL_MS);
     },
+    /** This ticket waits for a turn or has it. @param {string} id */
+    knows: (id) => tickets.has(id),
     /** Before a restart: every long-poll answers "waiting" now. */
     drain() { draining = true; wakeAll(); },
     stop() { if (timer) clock.clearTimer(timer); timer = null; wakeAll(); },

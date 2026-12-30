@@ -174,6 +174,16 @@ test('open_test_copy with a ticket collects or gives up a copy already asked for
   assert.equal(router.heldByUpdate(call({ ticket: ' ', release: true }))?.tool, 'open_test_copy', 'a blank ticket asks for a new copy');
 });
 
+test('wait_for_playtest with the ticket of a turn in line or held goes through; one the queue does not know starts a new wait and is held', () => {
+  const router = new Router({ rules: createRegistry(), activity: new Activity(createRegistry()), backends: [], now: () => Date.parse('2026-12-05T12:59:00Z') });
+  router.use({ hooks: { turnTicket: (id) => id === 'pt_1' } });
+  router.holdForUpdate('npm run update');
+  const held = (/** @type {*} */ args) => router.heldByUpdate({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'wait_for_playtest', arguments: { target_studio_id: 'win:s1', ...args } } })?.tool ?? null;
+  assert.equal(held({ ticket: 'pt_1' }), null);
+  assert.equal(held({ ticket: 'pt_0', release: true }), null, 'giving a turn up is never held');
+  for (const args of [{}, { ticket: 'pt_0' }, { ticket: ' ', release: true }]) assert.equal(held(args), 'wait_for_playtest', JSON.stringify(args));
+});
+
 test('npm run update reaches the running app with --hold-for-update and --release-update-hold', () => {
   assert.equal(updateHoldFlag(['exe', '--hold-for-update']), 'hold');
   assert.equal(updateHoldFlag(['exe', '--release-update-hold']), 'release');

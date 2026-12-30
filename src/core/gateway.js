@@ -543,7 +543,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       ...fd.scripted,
     },
   });
-  router.use({ hooks: { updateHeld: () => scripted.updateHeld(), agentLuau: (call, send) => scripted.agentLuau(call, send) } });
+  router.use({ hooks: { updateHeld: () => scripted.updateHeld(), turnTicket: (id) => playtests.playtests.queue.knows(id), agentLuau: (call, send) => scripted.agentLuau(call, send) } });
   // run_playtest network: Studio's settings file checked before each launch on a machine where a run plays with delay.
   L.launcher.setBeforeLaunch((m) => scripted.network.beforeStart(m));
 
@@ -815,6 +815,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     async close({ quitting = false, drainMs = 0 } = {}) {
       stoppingSince ??= `${new Date().toISOString().slice(11, 16)}Z`; // not-a-rule: the time part of an ISO string
       scripted.drain();
+      playtests.playtests.drain();
       await server.close({ drainMs });
       await stopAll({ quitting });
     },

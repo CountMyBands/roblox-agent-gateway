@@ -3261,7 +3261,7 @@ export function createFeature(ctx) {
     const entry = live.get(run.id);
     const going = (entry?.groups ?? []).filter((g) => g.phase !== 'done');
     const state = going.some((g) => g.phase === 'running') ? 'running' : going.length && going.every((g) => g.phase === 'queued') ? 'queued' : 'opening';
-    const doing = going.length ? going.map((g) => g.doing).filter(Boolean).join('; ') : entry?.doing ?? '';
+    const doing = going.length ? [...new Set(going.map((g) => g.doing).filter(Boolean))].join('; ') : entry?.doing ?? '';
     // The front-most of its copies still in line: its place and about how long until it gets a copy.
     const places = going.map(positionOf).filter((p) => p !== null);
     const position = places.length ? Math.min(...places) : null;

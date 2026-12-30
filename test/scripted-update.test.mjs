@@ -115,7 +115,7 @@ test('a run in line is cancelled while the update waits, and in the next gateway
   await g.stop();
   // Its slots are taken there: B waits.
   let full = true;
-  const n = await next(g, { machines: () => [{ id: 'agent', slots: full ? 0 : 3 }], clients: { sessions: new Map([['mine', {}], ['other', {}]]), list: () => [] } });
+  const n = await next(g, { machines: () => ['agent'], others: () => (full ? 99 : 0), clients: { sessions: new Map([['mine', {}], ['other', {}]]), list: () => [] } });
   assert.equal(n.record(a.run).state, 'untested', 'cancelled stays cancelled');
   await until(() => n.s.feature.summary().inLine === 1);
   assert.equal((await n.call({ cancel: b.run }, { session: 'other' })).verdict, 'refused');

@@ -343,6 +343,8 @@ export const APP_UPDATE_QUEUES_HELD_CALLS_TEXT = 'The gateway is updating (since
  * Why: runs go in the background (PLAYTESTS_SCRIPTED_ASYNC_DEFAULT) and are collected with result_of; a collect call starts
  *   nothing, and turning it away would leave a finished run's answer out of reach until the update went (2026-12-06).
  * open_test_copy with a ticket is the same: it collects a copy already asked for, whose place in line outlives the restart.
+ * So is wait_for_playtest with a ticket that is in line or has its turn: held, it would lose its place unasked. The update
+ * waits for the turn itself, once it has come; one never used still runs out (PLAYTESTS_QUEUE_GRANT_TTL_MS).
  * Applies to: run_playtest (result_of), open_test_copy (ticket), npm run update
  */
 export const APP_UPDATE_LETS_COLLECTS_THROUGH = true;
