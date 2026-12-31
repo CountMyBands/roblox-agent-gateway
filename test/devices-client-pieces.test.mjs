@@ -57,7 +57,7 @@ class NoRoute extends EventEmitter {
  * A paired app connected to a fake hub; clock moves its now(). better: the pairing also names a higher route, which
  * answers only while better.up.
  */
-async function app(t, { better = null } = /** @type {{better?: {up: boolean}|null}} */ ({})) {
+async function app(t, { better = null, endLeftovers = null } = /** @type {{better?: {up: boolean}|null, endLeftovers?: import('../src/machines/leftoverStudioMcp.js').EndLeftovers|null}} */ ({})) {
   const dir = tmpDir();
   const script = path.join(dir, 'studio-mcp.mjs');
   const pids = path.join(dir, 'pids.txt');
@@ -80,7 +80,7 @@ async function app(t, { better = null } = /** @type {{better?: {up: boolean}|nul
       return /** @type {*} */ (hub);
     },
     fetch: /** @type {*} */ (async () => { if (!better?.up) throw new Error('nothing there'); return { ok: true }; }),
-    timing: { betterRouteCheckMs: 25 },
+    timing: { betterRouteCheckMs: 25 }, endLeftovers,
   });
   client.start();
   await waitFor(() => client.state.state === 'connected', 5000, 'the app to connect');
@@ -129,6 +129,27 @@ test('a StudioMCP open that waited its turn starts nothing once the app has stop
   await waitFor(() => a.lines.some((l) => l === 'Studio MCP: not started, the app stopped its link'), 10000, 'the queued open to give up');
   assert.equal(a.started(), 1, 'no second StudioMCP was started after the stop');
   await waitFor(() => a.alive().length === 0, 5000, 'the first StudioMCP to end with the app');
+});
+
+test('the StudioMCPs left over there are ended before the app starts its own, and its log says so; none starts once the link closed meanwhile', async (t) => {
+  let looks = 0;
+  const second = Promise.withResolvers();
+  const a = await app(t, { endLeftovers: async (say, link) => {
+    looks += 1;
+    assert.equal(link.command, process.execPath, 'told what the link starts');
+    assert.equal(a.alive().length, 0, 'before this app starts its own');
+    say('ended one', []);
+    if (looks === 2) await second.promise;
+  } });
+  await a.hub.ask('mcp.open', { channel: 1 });
+  assert.ok(a.lines.includes('Studio MCP: ended one'));
+  await waitFor(() => a.started() === 1, 10000, 'the StudioMCP to note its pid');
+  void a.hub.ask('mcp.open', { channel: 2 }).catch(() => {});
+  await waitFor(() => looks === 2, 10000, 'the second look');
+  await a.client.stop();
+  second.resolve(undefined);
+  await new Promise((resolve) => { setTimeout(resolve, 300); });
+  assert.equal(a.started(), 1, 'nobody would end one started now');
 });
 
 test('a StudioMCP open asked on a link that has since closed starts nothing; the next link opens as before', async (t) => {

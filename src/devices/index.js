@@ -23,6 +23,7 @@ import { createRojoHost } from './rojoHost.js';
 import { createReleaseHost } from './releaseHost.js';
 import { createBlenderHost } from './blenderHost.js';
 import { errorText } from '../machines/backend.js';
+import { createEndLeftovers } from '../machines/leftoverStudioMcp.js';
 import { DEVICES_LISTEN_RETRY_MS } from '../constants/devices.js';
 
 /**
@@ -31,7 +32,8 @@ import { DEVICES_LISTEN_RETRY_MS } from '../constants/devices.js';
  *   resolveAgentMcpPort() with the hub's gateway port, following the hub when it says another. dataDir: the app's
  *   data folder: with it this machine hosts Rojo projects for the hub (rojoHost.js; its server logs in
  *   <dataDir>/logs/rojo), cloning with run (the app's process runner), and builds releases for the hub's npm run release
- *   (releaseHost.js; their output in <dataDir>/logs/release) and runs its agents' Blender jobs (blenderHost.js)
+ *   (releaseHost.js; their output in <dataDir>/logs/release) and runs its agents' Blender jobs (blenderHost.js).
+ *   With run, the Studio MCP servers left over here are ended before its Studio link opens (machines/leftoverStudioMcp.js)
  */
 export async function startDevice(o) {
   const log = o.log ?? (() => {});
@@ -47,6 +49,7 @@ export async function startDevice(o) {
     rojoHost,
     releaseHost,
     blenderHost,
+    endLeftovers: o.endLeftovers ?? (o.run ? createEndLeftovers({ run: o.run }) : null),
     onAgentPort: (port) => {
       o.onAgentPort?.(port);
       hubPort = port;

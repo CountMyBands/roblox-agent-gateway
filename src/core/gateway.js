@@ -33,6 +33,7 @@ import { createPipelineLog } from './pipelineLog.js';
 import { DATA_DEVICE_ROUTES_FILE, DATA_LOGS_DEVICES_FILE, DATA_LOGS_DEVICES_MAX_BYTES, DATA_LOGS_ROJO_SYNC_FILE, DATA_LOGS_ROJO_SYNC_MAX_BYTES } from '../constants/data.js';
 import { Backend } from '../machines/backend.js';
 import { createStudioMcpResolver } from '../machines/studioMcpPath.js';
+import { createEndLeftovers } from '../machines/leftoverStudioMcp.js';
 import { Router, machineBasics } from './router.js';
 import { startServer } from './server.js';
 import { stopStep } from './stopStep.js';
@@ -257,7 +258,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       continue;
     }
     // A local machine follows Studio updates; with a real runner the roblox-studio: registry key is read too (MACHINES_FOLLOW_STUDIO_UPDATES).
-    backends.push(new Backend(m, { rules, activity, cacheDir, clientVersion: VERSION, deviceLink: devices, ...(deps.run ? { studioMcp: createStudioMcpResolver({ run: deps.run }) } : {}) }));
+    backends.push(new Backend(m, { rules, activity, cacheDir, clientVersion: VERSION, deviceLink: devices, ...(deps.run ? { studioMcp: createStudioMcpResolver({ run: deps.run }), endLeftovers: createEndLeftovers({ run: deps.run }) } : {}) }));
   }
   const router = new Router({ rules, activity, backends, ...(mode ? { mode } : {}) });
   routerRef = router;

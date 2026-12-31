@@ -105,6 +105,18 @@ export const HEALTH_STOP_CLOSE_TIMEOUT_MS = 10_000;
 export const HEALTH_STUDIO_MCP_END_WAIT_MS = 2_000;
 
 /**
+ * How long opening a machine's Studio link waits for the Studio MCP servers left over there to be found and ended (ms).
+ *
+ * Why: A server that hung and outlived the app that started it keeps the port every Studio there connects to, so it has
+ * to be gone before the link starts its own. Listing the processes takes a second or two, and much longer on a PC short of
+ * memory: the link then opens without waiting, well within the time the hub gives an app to open it
+ * (DEVICES_REQUEST_TIMEOUT_MS), and what is still found is ended all the same.
+ * Learned from: two playtest machines that took no test copy for hours, until a person could end the process there (2026-12-31)
+ * Applies to: the hub's own Studio link and each paired machine's (src/machines/leftoverStudioMcp.js)
+ */
+export const HEALTH_LEFTOVER_STUDIO_MCP_WAIT_MS = 10_000;
+
+/**
  * Longest wait for each step of stopping the gateway (ms): each feature, the device link, the machines.
  *
  * Why: A step whose stop never settled kept the whole gateway from stopping: clean checks hung after their last test,

@@ -70,21 +70,33 @@ const SECOND_MS = 1000; // not-a-rule: milliseconds in a second
 
 /**
  * A stdio link whose close() leaves nothing it started running: the SDK's own kills only the process it started, which
- * on Windows is the cmd.exe around StudioMCP.exe (HEALTH_STUDIO_MCP_END_WAIT_MS).
+ * on Windows is the cmd.exe around StudioMCP.exe (HEALTH_STUDIO_MCP_END_WAIT_MS). Before it starts its server, the ones
+ * left over from an earlier app are ended (leftoverStudioMcp.js).
  */
 class StudioMcpTransport extends StdioClientTransport {
   /** @type {Promise<void>|null} */
   #closing = null;
+  #closed = false;
 
-  /** @param {import('@modelcontextprotocol/sdk/client/stdio.js').StdioServerParameters} server @param {{killTree: (pid: number) => Promise<void>, endWaitMs: number}} o */
-  constructor(server, { killTree, endWaitMs }) {
+  /** @param {import('@modelcontextprotocol/sdk/client/stdio.js').StdioServerParameters} server @param {{killTree: (pid: number) => Promise<void>, endWaitMs: number, before: (() => Promise<void>)|null}} o */
+  constructor(server, { killTree, endWaitMs, before }) {
     super(server);
+    this.before = before;
     this.killTree = killTree;
     this.endWaitMs = endWaitMs;
   }
 
   /** @returns {Promise<void>} */
+  async start() {
+    await this.before?.();
+    // Closed meanwhile: nobody would end a server started now.
+    if (this.#closed) throw new Error('the Studio MCP link was closed before its server started');
+    await super.start();
+  }
+
+  /** @returns {Promise<void>} */
   close() {
+    this.#closed = true;
     this.#closing ??= this.#end().finally(() => { this.#closing = null; });
     return this.#closing;
   }
@@ -114,16 +126,17 @@ class StudioMcpTransport extends StdioClientTransport {
  * The stdio link to a local Studio MCP command (the hub's own StudioMCP). The
  * device's app (src/devices/client.js) starts its own StudioMCP with this too.
  * @param {Transport} t
- * @param {{killTree?: (pid: number) => Promise<void>, endWaitMs?: number}} [o]  tests pass their own
+ * @param {{killTree?: (pid: number) => Promise<void>, endWaitMs?: number, before?: (() => Promise<void>)|null}} [o]
+ *   before: done before the server starts (ending the leftover ones); the rest: tests pass their own
  */
-export function studioMcpTransport(t, { killTree = killProcessTree, endWaitMs = HEALTH_STUDIO_MCP_END_WAIT_MS } = {}) {
+export function studioMcpTransport(t, { killTree = killProcessTree, endWaitMs = HEALTH_STUDIO_MCP_END_WAIT_MS, before = null } = {}) {
   return new StudioMcpTransport({
     command: t.command,
     args: t.args ?? [],
     // StudioMCP (mcp.bat on Windows) needs more than the SDK's reduced default environment.
     env: /** @type {Record<string, string>} */ ({ ...process.env, ...(t.env ?? {}) }),
     stderr: 'pipe',
-  }, { killTree, endWaitMs });
+  }, { killTree, endWaitMs, before });
 }
 
 // Accepts anything shaped like a tool list; the tools are cleaned up after.
@@ -150,20 +163,23 @@ export class Backend {
 
   /**
    * @param {Machine} machine
-   * @param {{rules: Registry, activity: Activity, cacheDir?: string, clientVersion?: string, deviceLink?: DeviceLinks|null, studioMcp?: import('./studioMcpPath.js').StudioMcpResolver|null}} o
+   * @param {{rules: Registry, activity: Activity, cacheDir?: string, clientVersion?: string, deviceLink?: DeviceLinks|null, studioMcp?: import('./studioMcpPath.js').StudioMcpResolver|null, endLeftovers?: import('./leftoverStudioMcp.js').EndLeftovers|null}} o
    *   deviceLink: how a machine paired by code is reached (src/core/gateway.js passes the hub's device link)
    *   studioMcp: which StudioMCP.exe a local machine runs at each connect (studioMcpPath.js, MACHINES_FOLLOW_STUDIO_UPDATES);
    *     default on a Windows hub: the newest Studio version folder, without the registry (gateway.js passes one that reads it
    *     through deps.run); null: always the configured command
+   *   endLeftovers: ends the Studio MCP servers left over on this computer before a local machine's link starts its own
+   *     (leftoverStudioMcp.js; gateway.js passes it with deps.run)
    * @param {{closeTimeoutMs?: number, killTree?: (pid: number) => Promise<void>}} [timing]
    *   closeTimeoutMs: how long stop() waits for the link to close (HEALTH_STOP_CLOSE_TIMEOUT_MS; tests shorten it);
    *   killTree: what ends the process tree after that (killProcessTree)
    */
-  constructor(machine, { rules, activity, cacheDir, clientVersion = '', deviceLink = null, studioMcp }, { closeTimeoutMs = HEALTH_STOP_CLOSE_TIMEOUT_MS, killTree = killProcessTree } = {}) {
+  constructor(machine, { rules, activity, cacheDir, clientVersion = '', deviceLink = null, studioMcp, endLeftovers = null }, { closeTimeoutMs = HEALTH_STOP_CLOSE_TIMEOUT_MS, killTree = killProcessTree } = {}) {
     this.machine = machine;
     this.closeTimeoutMs = closeTimeoutMs;
     this.killTree = killTree;
     this.deviceLink = deviceLink;
+    this.endLeftovers = endLeftovers;
     this.studioMcp = studioMcp !== undefined ? studioMcp : process.platform === 'win32' ? createStudioMcpResolver() : null;
     /** @type {string|null} the StudioMCP command the last connect ran, so a change of path is logged once */
     this.studioMcpCommand = null;
@@ -276,7 +292,8 @@ export class Backend {
           if (!t?.command) throw new Error(`machine '${this.id}' has no Studio MCP command`);
           const command = await this.#currentCommand(t.command);
           if (generation !== this.generation || !this.enabled) return false;
-          const stdio = studioMcpTransport(command === t.command ? t : { ...t, command });
+          const server = command === t.command ? t : { ...t, command };
+          const stdio = studioMcpTransport(server, { before: () => this.#endLeftovers(server) });
           link = transport = stdio;
           const stderr = stdio.stderr;
           if (stderr) {
@@ -328,6 +345,15 @@ export class Backend {
       }
     })();
     return this.connecting;
+  }
+
+  /** Ends the Studio MCP servers left over on this computer; Activity says each one and why. @param {Transport} server what the link starts */
+  async #endLeftovers(server) {
+    await this.endLeftovers?.((line, ended) => {
+      const summary = `Machine '${this.id}': ${line}`;
+      if (ended.length) this.activity.decide({ constant: 'health.HEALTH_LEFTOVER_STUDIO_MCP_WAIT_MS', action: 'close', machine: this.id, summary, detail: { ended } });
+      else this.activity.event({ type: 'machine', machine: this.id, message: line });
+    }, server);
   }
 
   /**

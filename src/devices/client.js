@@ -174,6 +174,7 @@ export { hubBase };
  *   rojoHost?: import('./rojoHost.js').RojoHost|null,
  *   releaseHost?: import('./releaseHost.js').ReleaseHost|null, blenderHost?: import('./blenderHost.js').BlenderHost|null,
  *   loadMeter?: import('../machines/load.js').LoadMeter,
+ *   endLeftovers?: import('../machines/leftoverStudioMcp.js').EndLeftovers|null,
  *   version?: string,
  *   hostname?: string,
  *   platform?: string,
@@ -197,6 +198,7 @@ export { hubBase };
  *   then says this app is too old to host them)
  *   releaseHost: release builds here for the hub's npm run release (releaseHost.js createReleaseHost); null: not offered
  *   blenderHost: Blender jobs here for the hub's agents (blenderHost.js createBlenderHost); null: not offered
+ *   endLeftovers: ends the Studio MCP servers left over here before this app starts its own (index.js passes the real one)
  *   loadMeter: how busy this machine is (machines/load.js; tests pass a fake)
  *   (the hub then says to update the app)
  *   onAgentPort: the hub's gateway port (its welcome's agentPort), each time it says one: index.js moves this machine's agents' endpoint to it
@@ -206,7 +208,7 @@ export { hubBase };
  *   formFactor: this machine's laptop-or-desktop probe (machines/formFactor.js localFormFactor; tests: a fake)
  */
 export function createDeviceClient({
-  secrets, studioMcp, placeHost = null, mac = null, pluginsDir = null, rojoHost = null, releaseHost = null, blenderHost = null, loadMeter = createLoadMeter(), version = '', hostname = os.hostname(), platform = process.platform,
+  secrets, studioMcp, placeHost = null, mac = null, pluginsDir = null, rojoHost = null, releaseHost = null, blenderHost = null, endLeftovers = null, loadMeter = createLoadMeter(), version = '', hostname = os.hostname(), platform = process.platform,
   timing = {}, log = () => {}, onState = () => {}, onAgentPort = () => {}, fetch: doFetch = fetch, connect = (url, options) => new WebSocket(url, options), now = Date.now, rojoForward = {}, tlsConnect = undefined,
   formFactor = localFormFactor, tunnels: tunnelOptions = {},
 }) {
@@ -450,7 +452,7 @@ export function createDeviceClient({
       log(`Studio MCP: not started, ${gone}`);
       throw new Error(`Studio MCP not started: ${gone}`);
     }
-    const transport = studioMcpTransport(studioMcp);
+    const transport = studioMcpTransport(studioMcp, { before: async () => { await endLeftovers?.((line) => log(`Studio MCP: ${line}`), studioMcp); } });
     const entry = { channel, transport, closing: false };
     mcp = entry;
     transport.onmessage = (message) => {
