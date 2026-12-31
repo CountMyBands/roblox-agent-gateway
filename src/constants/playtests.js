@@ -476,7 +476,7 @@ export const PLAYTESTS_SCRIPTED_CLIENTS_NEVER_CONNECTED_TEXT = "{connected} of {
 /**
  * How many runs needing one copy slot may go ahead of a multi-client run at the front of the line, into slots that
  * would otherwise sit free while it waits for all the slots it needs (its server and players, clients + 1). After that the
- * line drains for it: nobody else starts until it fits.
+ * line drains for it: nobody else starts until it fits, except on a machine it never goes to (too small for it, or one that failed it).
  *
  * Why: strictly first come, first served, a two-player run at the front kept two of the three slots empty for 20+
  *   minutes behind one long copy while nineteen runs waited (another game, 2026-12-07). Letting a bounded number go
@@ -783,7 +783,7 @@ export const PLAYTESTS_SCRIPTED_ROOM_WAIT_FREES_LAUNCH_TURN = true;
 /**
  * A scripted copy waiting for room on a machine that can no longer hold it (its "Test copies at once" all taken by
  * Studios outside run_playtest's slots, such as copies that would not close: TEST_COPIES_COUNT_UNTRACKED_PROCESSES)
- * stops waiting there once another machine has room for it; the share goes back to the front of the line for that
+ * stops waiting there once another machine has room for it; the share goes back to its run's place in line for that
  * machine (it matches PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN). With room on no other machine it keeps waiting there,
  * and with no slot left for run_playtest on any machine, runs wait in line (none is let in to a machine with no slot).
  *
@@ -2303,7 +2303,7 @@ export const PLAYTESTS_SCRIPTED_SOURCES_WAIT_SECONDS = 120;
  * that let a host call time out or is passed over for it (DEVICES_UNANSWERED_SKIPS_PLAYTESTS), or whose link dropped,
  * or a machine whose Studios could not be listed before the launch, so nothing was launched there, or one taken out of
  * the playtest pool or being checked meanwhile (PLAYTESTS_MACHINE_OUT_TEXT, PLAYTESTS_MACHINE_CHECKING_TEXT).
- * A run_playtest copy that fails with one before any test ran goes back to the front of the line for another machine
+ * A run_playtest copy that fails with one before any test ran goes back to its run's place in line for another machine
  * (PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES), never again to one that failed it while another can take playtests.
  *
  * Why: home's 0-tools state failed six Jungle Base runs in two minutes (2026-12-07 11:57-11:59Z, run_75eb62ef,
@@ -2438,7 +2438,8 @@ export const PLAYTESTS_MACHINE_OUT_TEXT = "'{machine}' is out of the playtest po
 /**
  * How many times one run_playtest copy goes back in line after its machine could not run it
  * (PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN, before any test ran), each a Decision, before the run reports the error.
- * It goes to the front of the line, since it already waited its turn.
+ * Its place is the one its run was asked for, never ahead of a run asked for earlier: at the front, runs that kept losing a
+ *   copy there passed every older two-player run, which waited up to two hours for places on one machine (2026-12-31).
  *
  * Why: home's 0-tools state failed six Jungle Base runs at once (2026-12-07 11:57Z); the machine was at fault, not the
  *   game, so the run is tried on another machine instead of reported as a test failure. Two bounds a machine that keeps
@@ -2469,8 +2470,8 @@ export const PLAYTESTS_SCRIPTED_PLAY_CRASH_PATTERN = "disconnected from .+ Studi
 /**
  * How many times one run_playtest copy goes back in line after its Studio went away as Play started
  * (PLAYTESTS_SCRIPTED_PLAY_CRASH_PATTERN, before any suite was sent), each a Decision, before the run reports the error.
- * It goes to the front of the line, since it already waited its turn, and may go to the same machine: the crash is
- * Studio's, not the machine's.
+ * It goes back to its run's place in line (as PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES), and may go to the same machine:
+ * the crash is Studio's, not the machine's.
  *
  * Why: the crash is rare (about one Play start in 300 on the MacBook, 2026-11-30 to 2026-12-07), so one new copy
  *   almost always plays; a second crash in a row is reported, so a game that crashes Studio every time is not retried
@@ -2500,8 +2501,8 @@ export const PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN = "got no answer from .+ withi
 
 /**
  * How many times one run_playtest copy's unanswered suites go back in line after the copy stopped answering or its
- * machine dropped mid-run (PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN), each a Decision. They go to the front of the line,
- * never to the machine that lost them while another can take playtests; the suites that answered keep their results.
+ * machine dropped mid-run (PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN), each a Decision. They go back to their run's place in
+ * line (as PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES), never to the machine that lost them while another can take playtests; the suites that answered keep their results.
  * The run says where they ran again (PLAYTESTS_SCRIPTED_COPY_LOST_TEXT). A second loss is reported: each suite left is
  * listed as not run with PLAYTESTS_SCRIPTED_COPY_LOST_NOT_RUN_TEXT, and the run is untested unless a case really failed.
  *

@@ -18,16 +18,25 @@ const settle = () => new Promise((r) => setTimeout(r, 40));
 /** One big machine and two small ones. */
 const SIZES = { big: 4, small: 2, tiny: 2 };
 
-/** A game with a solo suite (Round) and a two-player one (Duel); every copy plays until released. */
+/** What a call to a copy answers once its Studio is gone (PLAYTESTS_SCRIPTED_COPY_LOST_PATTERN). */
+const gone = (target) => ({ content: [{ type: 'text', text: `Tool 'execute_luau' got no answer from ${target} within 40s` }], isError: true });
+
+/** A game with a solo suite (Round) and a two-player one (Duel); every copy plays until released, or until lose(target). */
 function world({ sizes = SIZES, here = Object.keys(sizes), order, ...more } = {}) {
   const made = oneProject(tmp(), { serverSuites: ['Round', 'Duel'], clientSuites: ['Duel'] });
   fs.writeFileSync(path.join(made.repo.client, 'Suites', 'Duel.luau'), '-- clients = 2\nreturn function(t) end');
   let open;
   const gate = new Promise((r) => { open = r; });
+  /** @type {Map<string, {lose: () => void, lost: Promise<*>}>} */
+  const copies = new Map();
+  const copy = (target) => {
+    if (!copies.has(target)) { let lose; const lost = new Promise((r) => { lose = () => r(gone(target)); }); copies.set(target, { lose, lost }); }
+    return copies.get(target);
+  };
   const s = setup({
     projects: made.projects, machines: () => here,
     values: { ...(order ? { global: { 'playtests.order': order } } : {}), machines: Object.fromEntries(Object.entries(sizes).map(([m, n]) => [m, { 'testCopies.maxPerMachine': n }])) },
-    studio: (kind) => (kind === 'poll' || kind === 'multiStart' ? gate.then(() => undefined) : undefined), ...more,
+    studio: (kind, target) => (kind === 'poll' || kind === 'multiStart' ? Promise.race([copy(target).lost, gate.then(() => undefined)]) : undefined), ...more,
   });
   const call = async (args, intent) => JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', ...args }, { intent })));
   return {
@@ -35,7 +44,12 @@ function world({ sizes = SIZES, here = Object.keys(sizes), order, ...more } = {}
     solo: (intent) => call({ unit: false, suites: ['Round'] }, intent),
     duel: (intent) => call({ unit: false, suites: ['Duel'] }, intent),
     state: (run) => call({ result_of: run.run, async: false }),
+    /** That copy's Studio goes away while its suite plays. */
+    lose: (target) => copy(target).lose(),
+    both: (intent) => call({ unit: false, suites: ['Round', 'Duel'] }, intent),
     opened: () => s.calls.filter((c) => c.tool === 'open_test_copy').map((c) => c.args.machine),
+    /** The copies opened so far, as "<intent> on <machine>". */
+    went: () => s.calls.filter((c) => c.tool === 'open_test_copy').map((c) => `${c.args.purpose} on ${c.args.machine}`),
     async end(...runs) {
       open();
       await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
@@ -130,4 +144,72 @@ test('while a multiplayer run waits, a one-place run ahead of it goes to a machi
   await until(() => alone.opened().length === 1);
   assert.deepEqual(alone.opened(), ['big']);
   await alone.end(first);
+});
+
+// 2026-12-31: one machine lost most of its copies, and each run that lost one went to the front of the line. Two-player
+// runs asked for hours earlier never got their places on a bigger machine.
+test('a run whose copy was lost goes back to the place it was asked for: an older two-player run goes first, and nobody newer waits for it', async () => {
+  let theirs = 3;
+  const w = world({ sizes: { big: 3, small: 1 }, others: (m) => (m === 'big' ? theirs : 0) });
+  const duel = await w.duel('duel');
+  // Its first copy on the small machine goes away.
+  w.lose('small:copy1');
+  const late = await w.solo('late');
+  await until(() => w.s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES'));
+  await until(() => w.s.feature.summary().inLine === 2);
+  assert.equal((await w.state(duel)).queue.position, 1);
+  assert.equal((await w.state(late)).queue.position, 2, 'behind the run asked for before it');
+  assert.match(w.s.activity.list().filter((e) => e.action === 'hold').at(-1).summary, /and 1 run waits ahead \(back at the place its run was asked for: its last copy could not finish\)/);
+
+  // The small machine is free: neither of the two may go there, and the next run does not wait behind them.
+  const newer = await w.solo('newer');
+  await until(() => w.went().length === 2);
+  assert.deepEqual(w.went(), ['late on small', 'newer on small']);
+
+  theirs = 0;
+  w.s.feature.machinesChanged();
+  await until(() => w.went().length === 3);
+  await settle();
+  assert.deepEqual(w.went().slice(2), ['duel on big'], 'all three places are the older run\'s');
+  await w.end(duel, late, newer);
+  assert.equal(w.went().at(-1), 'late on big');
+});
+
+test('an old run whose copy was lost still goes before the runs asked for after it', async () => {
+  let theirs = 2;
+  const w = world({ sizes: { big: 2, small: 1 }, others: (m) => (m === 'big' ? theirs : 0) });
+  const old = await w.solo('old');
+  await until(() => w.went().length === 1);
+  const second = await w.solo('second');
+  const third = await w.solo('third');
+  w.lose('small:copy1');
+  // The place it gives back is on the machine that failed it: the next run takes it.
+  await until(() => w.went().length === 2);
+  assert.deepEqual(w.went(), ['old on small', 'second on small']);
+  await until(() => w.s.feature.summary().inLine === 2);
+  assert.deepEqual([(await w.state(old)).queue.position, (await w.state(third)).queue.position], [1, 2]);
+  theirs = 1;
+  w.s.feature.machinesChanged();
+  await until(() => w.went().length === 3);
+  assert.equal(w.went().at(-1), 'old on big');
+  await w.end(old, second, third);
+});
+
+test("a run's later part keeps the run's place: its two-player part goes before runs asked for after it", async () => {
+  let theirs = 3;
+  const w = world({ sizes: { big: 3, small: 1 }, others: (m) => (m === 'big' ? theirs : 0) });
+  const first = await w.both('first');
+  await until(() => w.went().length === 1);
+  const after = await w.duel('after');
+  // Its one-player part is lost and comes back: beside its other part, ahead of the later run.
+  w.lose('small:copy1');
+  await until(() => w.s.feature.summary().inLine === 3);
+  assert.equal((await w.state(after)).queue.position, 3);
+  theirs = 0;
+  w.s.feature.machinesChanged();
+  await until(() => w.went().length === 2);
+  await settle();
+  assert.deepEqual(w.went(), ['first on small', 'first on big']);
+  await w.end(first, after);
+  assert.equal(w.went().at(-1), 'after on big');
 });
