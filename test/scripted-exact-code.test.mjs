@@ -23,7 +23,7 @@ const until = async (cond) => { while (!cond()) await new Promise((r) => setTime
  *   plant(scripts, n): changes copy n's scripts once its sync is done; inPlay(side, scripts, n): what a side has in Play
  *   place: scripts only the place has; sync(n): the sync's own answer for copy n; opened(n): as copy n opens, before its sync
  */
-function world({ tree = TREE, plant, inPlay, place = {}, sync, opened, studio, repo: repoOptions, files = {}, dataDir = tmp(), liveOff = false, ...rest } = {}) {
+function world({ tree = TREE, plant, inPlay, place = {}, sync, opened, studio, repo: repoOptions, files = {}, dataDir = tmp(), liveOff = false, listing, ...rest } = {}) {
   const root = tmp();
   const made = oneProject(root, repoOptions);
   const write = (rel, source) => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), source); };
@@ -42,7 +42,7 @@ function world({ tree = TREE, plant, inPlay, place = {}, sync, opened, studio, r
       return {
         id: init.id,
         async use() { assert.ok(!s.closed, 'used after it closed'); s.uses++; s.most = Math.max(s.most, s.uses); let on = true; return async () => { if (on) { on = false; s.uses--; } }; },
-        async scripts() { return served(init.projectFile).root; },
+        async scripts() { await listing?.(init.id); return served(init.projectFile).root; },
         async close() { s.closed = true; },
       };
     },
@@ -641,6 +641,30 @@ test('a folder that is not quiet yet keeps its place in line, and the answer say
   const other = await u.result(b.run);
   assert.equal(other.asked_changed, undefined, 'nothing changed since that one was asked for');
   assert.equal(other.code.changed_since_call, undefined);
+});
+
+test('a run whose code took longer to read joins the line at the place it was asked for, before a newer run that was ready sooner', async () => {
+  let slow = null;
+  let go;
+  const read = new Promise((r) => { go = r; });
+  const u = await unquiet({ listing: (id) => (id === slow ? read : undefined) });
+  u.put();
+  const before = new Set(u.w.feature.runs.list().map((r) => r.id));
+  const older = u.start({});
+  slow = u.w.feature.runs.list().find((r) => !before.has(r.id)).id;
+  await until(() => u.w.servers.length === 4);
+  const newer = await u.start({});
+  assert.equal(newer.queue.position, 1, 'the older one is not in line yet');
+  go();
+  assert.equal((await older).run, slow);
+  await until(() => u.w.feature.summary().inLine === 2);
+  const state = async (run) => JSON.parse((await u.w.feature.tools.find((t) => t.name === 'playtest_result').handler({ run, wait_seconds: 0 }, { session: 'mine' })).content[0].text);
+  assert.deepEqual([(await state(slow)).queue.position, (await state(newer.run)).queue.position], [1, 2]);
+  u.free[0]();
+  await until(() => u.w.opens().length >= 4);
+  assert.equal(u.w.opens()[3].callCtx.codeFrom.id, slow, 'the slot that frees is the older one\'s');
+  await u.end();
+  for (const run of [slow, newer.run]) assert.equal((await u.result(run)).verdict, 'passed');
 });
 
 test('a folder still not quiet as a machine is free ends untested, opens nothing and leaves its slot to the next', async () => {

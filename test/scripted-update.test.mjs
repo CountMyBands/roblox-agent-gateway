@@ -164,7 +164,7 @@ test('after a crash: runs in line go on, a run that had a copy is cut off, and o
   g.end();
 });
 
-test('a run that waits for room on its machine gives its slot back for the update and stands first in line', async () => {
+test('a run that waits for room on its machine gives its slot back for the update and keeps its place in line', async () => {
   let room = null;
   let asked = 0;
   const g = gateway({ open: async (args, _n, callCtx) => {

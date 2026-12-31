@@ -185,6 +185,7 @@ import { noPipelineLog } from '../../core/pipelineLog.js';
  * @property {Record<string, *>} [rawArgs]
  * @property {string} [session]
  * @property {string} [runId]  the run's id: the line's decisions name it, so their order can be followed run by run
+ * @property {{askedAt: number, nth: number}} [turn]  the run's place in the line for every one of its copies (startRun sets it)
  * @property {(text: string) => void} [progress]  the run's progress line (the caller's keep-alive while anyone waits on it)
  * @property {(text: string) => void} [push]  a line sent on the caller's stream at once (result_of's progress, PLAYTESTS_SCRIPTED_RESULT_OF_PROGRESS_MS)
  * @property {AbortSignal} [signal]  aborted when the caller cancels its call (notifications/cancelled): a waiting result_of stops waiting
@@ -857,7 +858,8 @@ export function createFeature(ctx) {
   const openCopies = new Set();
 
   // ------------------------------------------------------------ the line for a copy
-  // One line, first come first served, front to back:
+  // One line, in the order the runs were asked for, front to back. A run keeps that place for every one of its copies: the
+  // later ones, and one that goes back in line because its copy or its machine failed (joinLine):
   //   1. waiting for a scripted copy slot (testCopies.maxPerMachine): slotQueue. A run joins it as its hub save starts
   //      (copies.saveFirst) and is let in only once that save has settled, keeping its place meanwhile: the save holds
   //      no slot and no launch turn, and runs behind it that are ready go first;
@@ -868,7 +870,10 @@ export function createFeature(ctx) {
   // slot frees only once its close is confirmed (finishCopy), never while its Studio may still run.
 
   /**
+   * @typedef {{askedAt: number, nth: number}} Turn  a run's place in the order: when it was asked for (a restart keeps it), then
+   *   which of those asked for at the same moment came first
    * @typedef {object} SlotWaiter
+   * @property {Turn} turn
    * @property {Group} group
    * @property {string} label
    * @property {number} weight    slots it needs at once (a multi-client copy: its server and players, clients + 1; else 1)
@@ -887,6 +892,22 @@ export function createFeature(ctx) {
    */
   /** @type {SlotWaiter[]} */
   const slotQueue = [];
+  /** Runs started since the gateway did (Turn.nth). */
+  let runCount = 0;
+  /** A call with no run of its own stands last. @param {RunCallCtx} callCtx @returns {Turn} */
+  const turnOf = (callCtx) => callCtx.turn ?? { askedAt: Infinity, nth: 0 };
+  /** How many in line were asked for before this run, its own other copies included. @param {Turn} turn */
+  const aheadOf = (turn) => {
+    const at = slotQueue.findIndex((w) => (w.turn.askedAt - turn.askedAt || w.turn.nth - turn.nth) > 0);
+    return at < 0 ? slotQueue.length : at;
+  };
+  /** Joins the line at its run's place (Turn). @param {SlotWaiter} waiter @returns {boolean} others wait behind it: their place changed */
+  function joinLine(waiter) {
+    if (!slotQueue.length) noMachineSince = null;
+    const at = aheadOf(waiter.turn);
+    slotQueue.splice(at, 0, waiter);
+    return at < slotQueue.length - 1;
+  }
   /** Runs waiting for the launch chain (Room.beforeLaunch), for the line's length. */
   let launchWaiting = 0;
   /** @type {number[]} how long each recent copy held its slot (ms), newest last, for the wait estimate */
@@ -1031,15 +1052,16 @@ export function createFeature(ctx) {
    * Takes scripted copy slots on one machine, waiting in line for them (testCopies.maxPerMachine per machine), and
    * only once ready() (its hub save has settled). Answers the machine and the slots held there.
    * @param {string} label @param {() => boolean} stays it takes no slot while an update waits (RunCallCtx) @param {Group} group @param {() => void} onMove
+   * @param {Turn} turn its run's place in the line
    * @param {number} [weight] slots needed at once on one machine (a multi-client copy: clients + 1)
-   * @param {boolean} [front] it waited its turn once already (PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES): it goes first in line
+   * @param {boolean} [again] it had a slot before (runShare): back at its run's place, never ahead of runs asked for earlier
    * @param {Set<string>} [avoid] machines that could not run it before (runShare): another one takes it while there is one
    * @param {() => boolean} [ready] its hub save has settled (default: at once)
    * @param {HeldPlace|null} [held] the place its run took while its folder was not quiet yet: this one stands there now
    * @returns {Promise<Slot>}
    */
-  async function takeSlot(label, stays, group, onMove, weight = 1, front = false, avoid = undefined, ready = () => true, held = null) {
-    const at = held?.handOver() ?? -1;
+  async function takeSlot(label, stays, group, onMove, turn, weight = 1, again = false, avoid = undefined, ready = () => true, held = null) {
+    held?.handOver();
     if (!slotQueue.length && goes({ ready, stays })) {
       const machines = machinesNow();
       // Playtests here, or agents' Play, off everywhere: straight on to open(), which refuses and says so.
@@ -1049,33 +1071,30 @@ export function createFeature(ctx) {
       const m = machines.length && w > 0 ? pickFor(w, usableFor(avoid, machines, weight)) : null;
       if (m !== null) { pickedDecision(label, m, machines); take(m, w); return { machine: m, weight: w }; }
     }
-    const ahead = front ? 0 : at >= 0 ? at : slotQueue.length;
+    const ahead = aheadOf(turn);
     // Only waiting on its own hub save, with nobody ahead: no hold to record.
     if (ready() || slotQueue.length) {
       const needs = weight > 1 ? `${weight} copy slots on one machine (a server and its players count as copies)` : 'a copy slot';
       const taken = slotsText();
       activity.decide({
         rule: weight > 1 ? 'playtests.scripted.maxClients' : 'testCopies.maxPerMachine', action: 'hold',
-        summary: `${label} waits in line for ${needs}: ${taken || outText() || 'no machine in Playtest or Both mode can take a copy now'}, and ${ahead} ${ahead === 1 ? 'run waits' : 'runs wait'} ahead${front ? ' (it goes first: its last copy was on a machine that could not run it)' : ''}`,
+        summary: `${label} waits in line for ${needs}: ${taken || outText() || 'no machine in Playtest or Both mode can take a copy now'}, and ${ahead} ${ahead === 1 ? 'run waits' : 'runs wait'} ahead${again ? ' (back at the place its run was asked for: its last copy could not finish)' : ''}`,
         detail: { running: runningNow(), slots: Object.fromEntries(busy), label, ahead, weight },
       });
     }
     return new Promise((resolve, reject) => {
-      if (!slotQueue.length) noMachineSince = null;
-      /** @type {SlotWaiter} */
-      const waiter = { group, label, weight, backfilled: 0, avoid, ready, stays, resolve, reject, moved: onMove };
-      slotQueue.splice(ahead, 0, waiter);
+      const others = joinLine({ turn, group, label, weight, backfilled: 0, avoid, ready, stays, resolve, reject, moved: onMove });
       onMove();
       // A multi-client run at the front may let this one into a free slot (PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS);
       // a machine may have room the line has not looked at yet.
-      if (admit()) moved();
+      if (admit() || others) moved();
     });
   }
   /**
    * A run's place in line while its project folder is not quiet yet (sources.js freeze). It would wait there anyway: it
    * keeps looking meanwhile, and its first copy goes on from the same place (takeSlot). Its turn coming while the folder
    * still changes is the last look's: the slot is held for that look alone.
-   * @typedef {import('./sources.js').InLine & {group: Group, settled: () => void, handOver: () => number, leave: () => void}} HeldPlace
+   * @typedef {import('./sources.js').InLine & {group: Group, settled: () => void, handOver: () => boolean, leave: () => void}} HeldPlace  handOver: it left the line, where it stood
    * @param {Project} project @param {RunCallCtx} callCtx @returns {HeldPlace}
    */
   function heldPlace(project, callCtx) {
@@ -1096,13 +1115,13 @@ export function createFeature(ctx) {
     let wake = () => {};
     const ready = () => now() >= readyAt;
     const tell = () => { group.doing = `${why}; ${lineText(group)}`; callCtx.progress?.(group.doing); };
-    const enter = (/** @type {number} */ at) => {
+    const enter = () => {
       waiter = {
-        group, label: who, weight: 1, backfilled: 0, ready, stays, moved: tell,
+        turn: turnOf(callCtx), group, label: who, weight: 1, backfilled: 0, ready, stays, moved: tell,
         resolve: (got) => { slot = got; waiter = null; wake(); },
         reject: (e) => { ended = e; waiter = null; wake(); },
       };
-      slotQueue.splice(at, 0, waiter);
+      return joinLine(waiter);
     };
     const check = () => { if (ended) throw ended; };
     return {
@@ -1114,9 +1133,8 @@ export function createFeature(ctx) {
         why = text;
         if (!joined) {
           joined = true;
-          if (!slotQueue.length) noMachineSince = null;
-          enter(slotQueue.length);
           callCtx.groups?.push(group);
+          if (enter()) moved();
           callCtx.placed?.();
         }
         tell();
@@ -1131,10 +1149,10 @@ export function createFeature(ctx) {
       settled() {
         readyAt = Infinity;
         if (!slot) return;
-        // Its code still has to be built before its copy: whoever is ready takes the slot meanwhile, and this run is next.
+        // Its code still has to be built before its copy: whoever is ready takes the slot meanwhile, and this run is back at its place.
         const { machine, weight } = slot;
         slot = null;
-        enter(0);
+        enter();
         giveSlot(machine, weight);
       },
       handOver() {
@@ -1143,11 +1161,11 @@ export function createFeature(ctx) {
         const at = waiter ? slotQueue.indexOf(waiter) : -1;
         if (at >= 0) slotQueue.splice(at, 1);
         waiter = null;
-        return at;
+        return at >= 0;
       },
       leave() {
-        const at = this.handOver();
-        if (slot) { const { machine, weight } = slot; slot = null; giveSlot(machine, weight); } else if (at >= 0) moved();
+        const left = this.handOver();
+        if (slot) { const { machine, weight } = slot; slot = null; giveSlot(machine, weight); } else if (left) moved();
       },
     };
   }
@@ -1163,8 +1181,8 @@ export function createFeature(ctx) {
   /**
    * Lets the first ready one in line in while its weight fits on some machine (the one with the most slots free); while
    * it fits nowhere, a bounded number of ready runs behind it needing one slot take slots that would sit free
-   * (backfill). A machine whose slots could never hold the first in line takes runs behind it freely: that takes
-   * nothing from it. Runs whose hub save is still going keep their place and are passed over until it settles.
+   * (backfill). A machine the first in line never goes to (its slots could never hold it, or it failed it) takes runs
+   * behind it freely: that takes nothing from it. Runs whose hub save is still going keep their place and are passed over until it settles.
    * @returns {boolean} anyone was let in
    */
   function admit() {
@@ -1216,15 +1234,22 @@ export function createFeature(ctx) {
     const head = slotQueue.find(goes);
     if (!head) return any;
     const w = needOf(head.weight, machines);
-    // PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS: only slots that would sit free.
-    while (w > 1) {
-      const i = slotQueue.findIndex((x) => x !== head && x.weight === 1 && goes(x));
-      if (i < 0) break;
-      const open = machines.filter((m) => busyOn(m.id) < m.slots && allows(slotQueue[i].avoid, m.id, machines, 1));
-      const never = open.find((m) => sizeOf(m) < w);
-      const bounded = head.backfilled < PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS ? open.find((m) => busyOn(m.id) + w > m.slots) : undefined;
-      const m = never ?? bounded;
-      if (!m) break;
+    // Only slots that would sit free: on a machine the first in line never goes to (too small for it, or one that failed it),
+    // any run behind it; on one it waits for, PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS runs.
+    /** Where a run behind the first in line may go now. @param {SlotWaiter} x */
+    const spareFor = (x) => {
+      if (x === head || x.weight !== 1 || !goes(x)) return null;
+      const open = machines.filter((m) => busyOn(m.id) < m.slots && allows(x.avoid, m.id, machines, 1));
+      const never = open.find((m) => sizeOf(m) < w || !allows(head.avoid, m.id, machines, head.weight));
+      const m = never ?? (head.backfilled < PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS ? open.find((o) => busyOn(o.id) + w > o.slots) : undefined);
+      return m ? { m, never } : null;
+    };
+    for (;;) {
+      // The first of them with somewhere to go: one that may not go to the only free machine holds nobody up.
+      const i = slotQueue.findIndex((x) => spareFor(x) !== null);
+      const spare = i < 0 ? null : spareFor(slotQueue[i]);
+      if (!spare) break;
+      const { m, never } = spare;
       const [next] = slotQueue.splice(i, 1);
       pickedDecision(next.label, m.id, machines);
       take(m.id, 1);
@@ -2114,7 +2139,7 @@ export function createFeature(ctx) {
    * last Play stop, the network restore and the close run after (wrapUp), each copy listed for a pending update meanwhile
    * (detached()), and its slot frees only once the close is confirmed.
    * @param {Project} project @param {Tests} tests @param {string} label @param {RunCallCtx} callCtx
-   * @param {{unit: boolean, filter?: string, suites: string[], sessions: string[][], suiteTimeoutMs: number, device?: string, orientation?: string, clip: boolean, onOpened: (target: string) => void, clients?: number, wired?: string[], front?: boolean, avoid?: Set<string>, settings?: import('./placeRows.js').SettingsPlan|null, lag?: number, saved?: Promise<*>|null, code: RunCode}} o
+   * @param {{unit: boolean, filter?: string, suites: string[], sessions: string[][], suiteTimeoutMs: number, device?: string, orientation?: string, clip: boolean, onOpened: (target: string) => void, clients?: number, wired?: string[], again?: boolean, avoid?: Set<string>, settings?: import('./placeRows.js').SettingsPlan|null, lag?: number, saved?: Promise<*>|null, code: RunCode}} o
    *   code: the run's frozen code: what this copy, like every copy of the run, is given and checked against
    *   sessions: the suites in Play sessions of their own, one after another (a packed copy has one per copy it stands for)
    *   clients: more than 1: each session is a Studio multiplayer test with a server and this many clients (multiSession)
@@ -2125,7 +2150,7 @@ export function createFeature(ctx) {
    *   held: the run's place in line from when its folder was not quiet yet (heldPlace)
    *   saved: the run's hub save, started as it joined the line (copies.saveFirst); without it this share starts its own
    */
-  async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, sessions, suiteTimeoutMs, device, orientation, clip, onOpened, clients = 1, wired = [], front = false, avoid = undefined, settings = null, lag = 0, saved = null, held = null, code }) {
+  async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, sessions, suiteTimeoutMs, device, orientation, clip, onOpened, clients = 1, wired = [], again = false, avoid = undefined, settings = null, lag = 0, saved = null, held = null, code }) {
     // A copy whose sessions start a server and clients holds a slot for each of them (clients + 1) while they run.
     // All of them on one machine, at most as many as the machine with the most slots has (takeSlot).
     const weight = clients > 1 ? clients + 1 : 1;
@@ -2174,7 +2199,7 @@ export function createFeature(ctx) {
     const who = callCtx.runId ? `${label} (${callCtx.runId})` : label;
     const joinedAt = now();
     /** @type {Slot} */
-    const slot = await takeSlot(who, () => Boolean(callCtx.stays?.()), group, inLine, weight, front, avoid, () => saveSettled, held);
+    const slot = await takeSlot(who, () => Boolean(callCtx.stays?.()), group, inLine, turnOf(callCtx), weight, again, avoid, () => saveSettled, held);
     const slotAt = now();
     // What its slots are for, as Devices lists them and the "full" texts count them (holdsNow): starting until its copy opens.
     /** @type {Hold} */
@@ -2610,10 +2635,10 @@ export function createFeature(ctx) {
   /**
    * One copy's share of a run (runInCopy). A copy whose machine could not run a playtest before any test ran (its Studio
    * tools missing or not listed, or Playtests here turned off meanwhile: PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN) is not
-   * a test failure: the share goes back to the front of the line for another machine (never one that failed it, while
+   * a test failure: the share goes back in line, at the place its run was asked for, for another machine (never one that failed it, while
    * another can take playtests), at most PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES times, each a Decision. A copy whose
    * Studio went away as Play started, before any suite was sent (PLAYTESTS_SCRIPTED_PLAY_CRASH_PATTERN), goes back to
-   * the front of the line too, any machine (the crash is Studio's), at most PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES times.
+   * that place too, any machine (the crash is Studio's), at most PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES times.
    * So does one whose copy did not hold the run's code, for a fresh copy of the same code, at most
    * PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES times.
    * @param {Project} project @param {*} tests @param {string} label @param {RunCallCtx} callCtx @param {*} opts runInCopy's options
@@ -2626,7 +2651,7 @@ export function createFeature(ctx) {
     let losses = 0;
     let machineTries = 0;
     let deliveries = 0;
-    /** It gave its slot back for an update while it waited for room there: it goes on from the front of the line. */
+    /** It gave its slot back for an update while it waited for room there: it goes on from its run's place in line. */
     let back = false;
     /** @type {{from: string, why: string, suites: string[], units: boolean, partial: Record<string, *>|null, r: Record<string, *>, text: string}|null} the copy whose results stand while the rest runs elsewhere (PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES, PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES); text: the note about it */
     let carried = null;
@@ -2686,7 +2711,7 @@ export function createFeature(ctx) {
       share = { ...share, unit: broken.units, suites: broken.suites, sessions: share.sessions.map((/** @type {string[]} */ x) => x.filter((name) => broken.suites.includes(name))).filter((/** @type {string[]} */ x) => x.length), clip: false };
     };
     for (let tries = 0; ; ) {
-      const { machineFault, playCrash, copyLost, delivery, partial, notUp, notUpOn, notUpAt, landed, wrapped, held, ...r } = await runInCopy(project, tests, label, callCtx, { ...share, front: back || tries + crashes + losses + deliveries > 0, avoid });
+      const { machineFault, playCrash, copyLost, delivery, partial, notUp, notUpOn, notUpAt, landed, wrapped, held, ...r } = await runInCopy(project, tests, label, callCtx, { ...share, again: back || tries + crashes + losses + deliveries > 0, avoid });
       // A share sent back in line saves the hub Studios again for its fresh copy: the run's first save is minutes old.
       share = { ...share, saved: null };
       if (cancelledWhy(callCtx) || stopping) return answer(r, false);
@@ -2708,7 +2733,7 @@ export function createFeature(ctx) {
         avoid.add(copyLost.machine);
         activity.decide({
           constant: 'playtests.PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES', action: 'other', machine: copyLost.machine, ...(r.target_studio_id ? { studio: r.target_studio_id } : {}),
-          summary: `${who}: the copy on '${copyLost.machine}' stopped answering mid-run (${copyLost.why}); ${[...(copyLost.units ? ['the unit tests'] : []), ...copyLost.suites].join(', ')} go back to the front of the line for another machine (${losses} of at most ${PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES}); what answered keeps its results`,
+          summary: `${who}: the copy on '${copyLost.machine}' stopped answering mid-run (${copyLost.why}); ${[...(copyLost.units ? ['the unit tests'] : []), ...copyLost.suites].join(', ')} go back to their place in line for another machine (${losses} of at most ${PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES}); what answered keeps its results`,
           detail: { label, run: callCtx.runId ?? null, machine: copyLost.machine, studio: r.target_studio_id ?? null, suites: copyLost.suites, units: copyLost.units, error: r.error },
         });
         carry(copyLost, partial, r, PLAYTESTS_SCRIPTED_COPY_LOST_TEXT);
@@ -2719,7 +2744,7 @@ export function createFeature(ctx) {
         avoid.add(delivery.machine);
         activity.decide({
           constant: 'playtests.PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES', action: 'other', machine: delivery.machine, ...(r.target_studio_id ? { studio: r.target_studio_id } : {}),
-          summary: `${who}: ${delivery.why}; back to the front of the line for a fresh copy of the same code (${deliveries} of at most ${PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES})`,
+          summary: `${who}: ${delivery.why}; back to its place in line for a fresh copy of the same code (${deliveries} of at most ${PLAYTESTS_SCRIPTED_DELIVERY_REQUEUES})`,
           detail: { label, run: callCtx.runId ?? null, machine: delivery.machine, studio: r.target_studio_id ?? null, error: r.error },
         });
         // What the copy answered while it held the run's code stands.
@@ -2734,7 +2759,7 @@ export function createFeature(ctx) {
         crashes++;
         activity.decide({
           constant: 'playtests.PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES', action: 'other', machine: playCrash, ...(r.target_studio_id ? { studio: r.target_studio_id } : {}),
-          summary: `${callCtx.runId ? `${label} (${callCtx.runId})` : label}: the copy's Studio on '${playCrash}' went away as Play started, before any suite ran (${String(r.error).slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}); back to the front of the line for a fresh copy (${crashes} of at most ${PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES})`,
+          summary: `${callCtx.runId ? `${label} (${callCtx.runId})` : label}: the copy's Studio on '${playCrash}' went away as Play started, before any suite ran (${String(r.error).slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}); back to its place in line for a fresh copy (${crashes} of at most ${PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES})`,
           detail: { label, run: callCtx.runId ?? null, machine: playCrash, studio: r.target_studio_id ?? null, error: r.error },
         });
         continue;
@@ -2745,7 +2770,7 @@ export function createFeature(ctx) {
       avoid.add(machineFault);
       activity.decide({
         constant: 'playtests.PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES', action: 'other', machine: machineFault,
-        summary: `${callCtx.runId ? `${label} (${callCtx.runId})` : label}: '${machineFault}' could not run it before any test ran (${String(r.error).slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}); back to the front of the line for another machine (${tries} of at most ${PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES})`,
+        summary: `${callCtx.runId ? `${label} (${callCtx.runId})` : label}: '${machineFault}' could not run it before any test ran (${String(r.error).slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}); back to its place in line for another machine (${tries} of at most ${PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES})`,
         detail: { label, run: callCtx.runId ?? null, machine: machineFault, error: r.error },
       });
     }
@@ -3789,7 +3814,7 @@ export function createFeature(ctx) {
     progress('starting');
     /** @type {Promise<void>[]} */
     const wrapUps = [];
-    const runCtx = { ...callCtx, runId: record.id, progress, started: () => record.copies.length > 0, stays: () => entry.stays(), left, resumed: again !== null,
+    const runCtx = { ...callCtx, runId: record.id, turn: { askedAt: startedAt, nth: ++runCount }, progress, started: () => record.copies.length > 0, stays: () => entry.stays(), left, resumed: again !== null,
       kept: (/** @type {string} */ part) => { parts.add(part); noteHeld(); },
       going: () => { if (entry.heldSince === null) return; entry.heldMs += now() - entry.heldSince; entry.heldSince = null; },
       placed, groups: entry.groups, wrapUps };

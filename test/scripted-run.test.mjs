@@ -2435,7 +2435,7 @@ test('units: polls that stay UNITS_PENDING stop at PLAYTESTS_SCRIPTED_UNIT_TIMEO
   assert.equal(value.verdict, 'failed', 'Studio answered: what does not end is the game\'s');
 });
 
-test('PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES: a copy on a machine without execute_luau goes back to the front of the line for another machine, not reported as a test failure (home, 2026-12-07)', async () => {
+test('PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES: a copy on a machine without execute_luau goes back to its place in line for another machine, not reported as a test failure (home, 2026-12-07)', async () => {
   const { projects } = oneProject(tmp());
   let homeHasTools = true;
   const s = setup({
@@ -2457,7 +2457,7 @@ test('PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES: a copy on a machine without exe
   const back = s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES');
   assert.equal(back.length, 1);
   assert.equal(back[0].machine, 'home');
-  assert.match(back[0].summary, /'home' could not run it before any test ran \(writing the tests into the copy failed: Tool 'execute_luau' is not provided by machine 'home'.*back to the front of the line for another machine \(1 of at most 2\)/);
+  assert.match(back[0].summary, /'home' could not run it before any test ran \(writing the tests into the copy failed: Tool 'execute_luau' is not provided by machine 'home'.*back to its place in line for another machine \(1 of at most 2\)/);
   assert.equal(s.feature.summary().running, 0);
   assert.ok(s.feature.summary().machines.every((m) => m.running === 0), 'every slot is given back');
 });
@@ -2529,7 +2529,7 @@ test("PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN: a machine whose Studio link is o
 /** Studio MCP's answer when a Studio drops mid-call (backend.js), as an error result. */
 const droppedMidCall = (target, tool) => text(fill(HEALTH_END_CALLS_ON_STUDIO_DISCONNECT_TEXT, { target, machine: target.split(':')[0], tool, seconds: 3 }), true);
 
-test("PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES: a copy whose Studio crashes as Play starts (the MacBook's 'quit unexpectedly', 2026-12-07 run_4f93f313) goes back to the front of the line for a fresh copy on any machine, not reported as a failure", async () => {
+test("PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES: a copy whose Studio crashes as Play starts (the MacBook's 'quit unexpectedly', 2026-12-07 run_4f93f313) goes back to its place in line for a fresh copy on any machine, not reported as a failure", async () => {
   const { projects } = oneProject(tmp());
   const s = setup({
     projects,
@@ -2550,7 +2550,7 @@ test("PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES: a copy whose Studio crashes as Pla
   assert.equal(back.length, 1);
   assert.equal(back[0].machine, 'agent');
   assert.equal(back[0].studio, 'agent:copy1');
-  assert.match(back[0].summary, new RegExp(`the copy's Studio on 'agent' went away as Play started, before any suite ran \\(Play did not start: Studio agent:copy1 disconnected .*back to the front of the line for a fresh copy \\(1 of at most ${PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES}\\)`));
+  assert.match(back[0].summary, new RegExp(`the copy's Studio on 'agent' went away as Play started, before any suite ran \\(Play did not start: Studio agent:copy1 disconnected .*back to its place in line for a fresh copy \\(1 of at most ${PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES}\\)`));
   assert.equal(s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES').length, 0);
   assert.equal(s.feature.summary().running, 0);
   assert.ok(s.feature.summary().machines.every((m) => m.running === 0), 'every slot is given back');
@@ -2630,7 +2630,7 @@ test("PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES: a copy whose machine stops answerin
   const back = s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES');
   assert.equal(back.length, 1);
   assert.equal(back[0].machine, from);
-  assert.match(back[0].summary, new RegExp(`the copy on '${from}' stopped answering mid-run .*Hud go back to the front of the line for another machine \\(1 of at most ${PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES}\\)`));
+  assert.match(back[0].summary, new RegExp(`the copy on '${from}' stopped answering mid-run .*Hud go back to their place in line for another machine \\(1 of at most ${PLAYTESTS_SCRIPTED_COPY_LOST_REQUEUES}\\)`));
   assert.equal(s.feature.summary().running, 0);
   assert.ok(s.feature.summary().machines.every((m) => m.running === 0), 'every slot is given back');
 });
@@ -2975,7 +2975,7 @@ test('2026-12-10 wedge: a copy waiting for room on a full machine frees the laun
   assert.equal(waitedOnEdu[0], Infinity);
   const gone = s.activity.list().find((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_ROOM_GONE_TEXT');
   assert.match(gone.summary, /stopped waiting for room on 'edu': 'edu' has no room left for this copy: 0 of its test copies at once are left for run_playtest/);
-  assert.ok(s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES' && e.machine === 'edu'), 'back to the front of the line for another machine');
+  assert.ok(s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES' && e.machine === 'edu'), 'back in line for another machine');
   // Each copy gives its slot back once it has closed, just after its run answers.
   await until(() => s.feature.summary().running === 0);
   assert.deepEqual(s.feature.summary().machines.map((m) => [m.machine, m.running, m.slots]), [['edu', 0, 0], ['agent', 0, 2]]);
